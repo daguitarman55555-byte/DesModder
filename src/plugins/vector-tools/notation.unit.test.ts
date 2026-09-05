@@ -2,6 +2,7 @@ import {
   hasNotationGlyph,
   NOTATION_TRIGGERS,
   recognizeRow,
+  substitute,
   substituteGlyphs,
 } from "./notation";
 
@@ -54,6 +55,44 @@ describe("Vector Tools derivative notation", () => {
   test("leaves alone what has no trigger in it", () => {
     expect(substituteGlyphs("x^{2}+y^{2}")).toBeUndefined();
     expect(substituteGlyphs("\\frac{d}{dx}f\\left(x\\right)")).toBeUndefined();
+    expect(substitute("x^{2}+y^{2}")).toBeUndefined();
+  });
+
+  describe("carries the cursor across the swap", () => {
+    // The swap happens in a field the user is typing in, and MathQuill drops
+    // the cursor at the end of whatever latex it is given. Left alone that
+    // throws them out of the denominator half way through writing it.
+    const typed =
+      "\\frac{\\operatorname{par}}{\\operatorname{par}\\ x}f\\left(x,y\\right)";
+    const swapped = "\\frac{d}{dx}f\\left(x,y\\right)";
+    const at = (index: number) => substitute(typed)!.mapIndex(index);
+
+    test("swaps both triggers", () => {
+      expect(substitute(typed)!.latex).toBe(swapped);
+    });
+
+    test("holds a cursor in the denominator, where the user is typing", () => {
+      // Just after the `x` of `par x`, which is the closing brace of the
+      // denominator: index 47 of the typed form, 11 of the swapped one.
+      expect(typed.indexOf("x}")).toBe(46);
+      expect(at(47)).toBe(11);
+      expect(swapped.slice(0, at(47))).toBe("\\frac{d}{dx");
+    });
+
+    test("holds a cursor after the body, past both swaps", () => {
+      expect(at(typed.length)).toBe(swapped.length);
+    });
+
+    test("leaves a cursor before both swaps where it was", () => {
+      expect(at(3)).toBe(3);
+    });
+
+    test("puts a cursor inside a swapped trigger after the glyph", () => {
+      // Mid-`\operatorname{par}` there is nowhere exact to land; the end of the
+      // `d` that replaced it is where the typing was headed.
+      expect(at(15)).toBe(7);
+      expect(swapped.slice(0, 7)).toBe("\\frac{d");
+    });
   });
 
   test("reads the operator form and keeps the body it applies to", () => {

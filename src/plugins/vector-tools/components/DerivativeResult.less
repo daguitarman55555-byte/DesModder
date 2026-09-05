@@ -17,6 +17,17 @@ var.dsm-vector-tools-partial-d {
   }
 }
 
+// A recognized row is one this plugin has answered underneath, so Desmos's
+// complaint about it is noise: `∇f` is an unparseable character to Desmos, and
+// even a real `d/dx` row usually errors, because a partial like `2y` depends on
+// the other variable and so is not a graphable equation on its own.
+//
+// The triangle is removed outright rather than left to `hide-errors`, which
+// only fades it to half opacity, and only once its metadata has caught up.
+.dsm-vector-tools-notation-row .dcg-icon-error {
+  display: none;
+}
+
 // Matches Desmos's own evaluation row rather than inventing a style for it:
 // right-aligned, 0.95rem, 4px gap, pulled up 4px, with the equals sign faded to
 // 0.55 the way Desmos fades its own. Read off the live stylesheet, not guessed.

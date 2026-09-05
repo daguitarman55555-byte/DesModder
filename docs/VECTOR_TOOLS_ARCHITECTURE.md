@@ -136,6 +136,44 @@ that is no longer the field's component. Writes in the other direction use
 `setExpression`, which merges into an existing expression and so leaves
 `folderId` and `colorLatex` on the rest of the field alone.
 
+## Derivative notation
+
+`notation.ts` lets a row be written the way a multivariable course writes it.
+Typing `par` produces `\operatorname{par}`, because that is all MathQuill's
+`autoOperatorNames` can emit, and the plugin swaps that token for an ordinary
+`d`. So `par/par x` becomes `\frac{d}{dx}` — the operator described above, which
+really evaluates — and the `d` glyphs are then only _drawn_ as `∂`, by a class
+the plugin puts on those specific elements. The LaTeX and the DOM both still say
+`d`, so MathQuill and the model never disagree and a shared graph still reads
+correctly without the extension. `grad` has no operator underneath it and stays
+the character `∇`.
+
+Three things about the swap are load-bearing:
+
+- It waits `NOTATION_REWRITE_DELAY_MS` for typing to pause. On the keystroke
+  itself MathQuill is still converting the word, and replacing the content
+  underneath loses the conversion.
+- It happens **in place, in the row the user is still in**, and carries the
+  cursor across by mapping its index through the edit (`substitute` returns
+  `mapIndex` for exactly this). MathQuill drops the cursor at the end of any
+  LaTeX it is handed, which would throw the user out of the denominator they
+  were half way through writing. Deferring the swap until the row was left
+  avoided that but left `par/par x` on screen, looking broken, for as long as
+  the user stayed put.
+- It only ever writes `focusedMathQuill` when that field belongs to the row
+  being rewritten. `focusedMathQuill` is whichever field has the caret, which
+  after a click is a different row's.
+
+A recognized row's error triangle is removed by a class on the row
+(`NOTATION_ROW_CLASS`) and a stylesheet rule, applied the moment the row is
+recognized — including while the trigger is still `\operatorname{par}`, since
+recognition reads through a pending swap. `hide-errors` is still asked to hide
+the error, but for what else that suppresses (chiefly Desmos's offer to make a
+slider for the variable a partial legitimately still depends on); it is not what
+removes the triangle, because its flag is metadata applied a render later and
+only fades the triangle to half opacity. Rows this plugin hid are recorded, so
+they can be handed back when the row stops being notation.
+
 ## Flow visualizer
 
 `flow/` holds the only rendering code in the plugin. It is a deliberate,

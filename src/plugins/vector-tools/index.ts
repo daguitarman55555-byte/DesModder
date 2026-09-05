@@ -42,12 +42,15 @@ import {
 import { differentiate, identifiersIn, toLatex } from "./symbolic";
 import {
   mightBeDerivativeNotation,
+  NOTATION_ROW_CLASS,
   NOTATION_TRIGGERS,
   partialGlyphSpans,
   PARTIAL_GLYPH_CLASS,
   recognizeRow,
+  substitute,
   substituteGlyphs,
   type DerivativeRow,
+  type Substitution,
 } from "./notation";
 import { DerivativeResultFn } from "./components/DerivativeResult";
 import {
@@ -181,10 +184,10 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
   >();
   /** Answers for recognized derivative rows, keyed by expression id. */
   private readonly derivativeResults = new Map<string, DerivativeResultState>();
-  /** Rows whose glyphs need repainting after every render. */
-  private readonly paintedRows = new Map<string, DerivativeRow>();
-  /** Rows waiting to be rewritten until the user has left them. */
-  private readonly pendingSubstitution = new Set<string>();
+  /** Rows recognized as derivative notation, which this plugin has taken over. */
+  private readonly notationRows = new Map<string, DerivativeRow>();
+  /** Rows whose Desmos error this plugin hid, and so may put back. */
+  private readonly hiddenByPlugin = new Set<string>();
   private paintFrame?: ReturnType<typeof requestAnimationFrame>;
 
   afterEnable() {
@@ -210,13 +213,15 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
       // Only a fresh edit can introduce notation; rewriting on undo would put
       // back what the user just undid.
       if (event.type === "set-item-latex" && typeof event.id === "string") {
+        // The swap itself waits for a pause in typing, but whether the row is
+        // notation at all is settled now: the error it raises must never be
+        // shown, not even for the one render between the keystroke and the
+        // rewrite.
+        this.claimRowIfNotation(event.id);
         this.scheduleNotationRewrite(event.id);
       }
-      // Any event can be the one where focus moved off a row that was waiting
-      // to be rewritten, and any render can have wiped the painted glyphs.
-      // The rewrite dispatches, and a dispatch raised from inside a dispatcher
-      // callback is dropped, so it has to wait for this one to finish.
-      setTimeout(() => this.flushPendingSubstitutions(), 0);
+      // Any render can have wiped the classes off the row, so they go back on
+      // after every one.
       this.schedulePaint();
     });
   }
@@ -231,8 +236,9 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
     for (const timer of this.notationTimers.values()) clearTimeout(timer);
     this.notationTimers.clear();
     this.derivativeResults.clear();
-    this.paintedRows.clear();
-    this.pendingSubstitution.clear();
+    for (const id of this.notationRows.keys()) this.unmarkNotationRow(id);
+    this.notationRows.clear();
+    this.hiddenByPlugin.clear();
     if (this.paintFrame !== undefined) cancelAnimationFrame(this.paintFrame);
     this.removeNotationTriggers();
     this.detachPanelElement();
@@ -608,9 +614,14 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
   private installNotationTriggers() {
     if (this.oldMathquillConfig !== undefined) return;
     const { cc } = this;
-    this.oldMathquillConfig = cc.getMathquillConfig;
+    // The closure holds the old hook itself rather than reading the field it
+    // was stored in. Disabling the plugin renders one more time, on its way
+    // out, and a field built during that render still reaches this wrapper —
+    // by which point the field has been cleared and only the local is left.
+    const old = cc.getMathquillConfig;
+    this.oldMathquillConfig = old;
     cc.getMathquillConfig = (options) => {
-      const config = this.oldMathquillConfig!.call(cc, options);
+      const config = old.call(cc, options);
       config.autoOperatorNames += ` ${NOTATION_TRIGGERS.join(" ")}`;
       return config;
     };
@@ -652,70 +663,141 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
     const model = this.cc.getItemModel(id);
     if (model?.type !== "expression" || typeof model.latex !== "string") return;
 
-    const substituted = substituteGlyphs(model.latex);
-    if (substituted !== undefined && this.isRowFocused(id)) {
-      // Replacing the content of a field being typed in resets the cursor to
-      // the end, which throws the user out of the fraction denominator they
-      // were half way through filling. Wait until they leave the row.
-      this.pendingSubstitution.add(id);
-      return;
-    }
-    this.pendingSubstitution.delete(id);
-    if (substituted !== undefined) {
+    const substitution = substitute(model.latex);
+    if (substitution !== undefined) {
       // While a row is being typed in, MathQuill owns its content and rewrites
       // the model back from its own DOM, so `setExpression` is silently undone.
       // Writing the field alone has the opposite problem: the glyphs change but
       // the model, which is what everything else reads, does not. Both have to
       // move, and the dispatch is what Desmos itself uses to do that.
-      this.calc.focusedMathQuill?.mq.latex(substituted);
-      this.cc.dispatch({ type: "set-item-latex", id, latex: substituted });
+      this.writeFocusedField(id, substitution);
+      this.cc.dispatch({
+        type: "set-item-latex",
+        id,
+        latex: substitution.latex,
+      });
     }
-    this.readDerivativeRow(id, substituted ?? model.latex);
+    this.readDerivativeRow(id, substitution?.latex ?? model.latex);
   }
 
   /**
-   * Works out what a row carrying `∂` or `∇` is asking for, and answers it.
+   * Replaces the content of the field the user is typing in, leaving the cursor
+   * where they left it.
    *
-   * Desmos cannot parse either character, so a recognized row is always an
-   * error to Desmos. Its error is hidden — but only while the row is one this
-   * understands, so a genuine mistake still shows up as a mistake.
+   * Only ever this row's own field. `focusedMathQuill` is whichever field has
+   * the caret, which after a click is somebody else's — writing this row's
+   * latex into it would overwrite a row the user never touched.
+   */
+  private writeFocusedField(id: string, substitution: Substitution) {
+    if (this.cc.getSelectedItem()?.id !== id) return;
+    const mq = this.calc.focusedMathQuill?.mq;
+    if (mq === undefined) return;
+    const before = mq.selection();
+    mq.latex(substitution.latex);
+    mq.selection({
+      latex: substitution.latex,
+      startIndex: substitution.mapIndex(before.startIndex),
+      endIndex: substitution.mapIndex(before.endIndex),
+    });
+  }
+
+  /**
+   * Works out what a derivative row is asking for, and answers it.
+   *
+   * The answer is claimed along with the row's error display, and both are
+   * given back the moment the row stops being notation this understands, so a
+   * genuine mistake still shows up as a mistake.
    */
   private readDerivativeRow(id: string, latex: string) {
-    if (!mightBeDerivativeNotation(latex)) {
-      this.paintedRows.delete(id);
-      if (this.derivativeResults.delete(id)) {
-        this.dsm.hideErrors?.hideError(id);
-        this.util.tick();
-      }
-      return;
-    }
-
-    const row = recognizeRow(latex, (name) => this.functionArguments(name));
+    const row = this.readRow(latex);
+    this.claimRow(id, row);
+    this.suppressRowError(id, row !== undefined);
     if (row === undefined) {
       // A fraction starting with `d` that is not a derivative is an
       // ordinary expression; claiming it, and hiding its error, would be
       // worse than saying nothing at all.
-      this.paintedRows.delete(id);
       if (this.derivativeResults.delete(id)) this.util.tick();
       return;
     }
-    const result = this.answerDerivativeRow(row);
-    this.derivativeResults.set(id, result);
-    this.paintedRows.set(id, row);
+    this.derivativeResults.set(id, this.answerDerivativeRow(row));
     // The tick below re-renders the row and discards any class put on its
     // elements, so the paint has to be re-applied after it, not before.
     this.schedulePaint();
-    // Recognized rows keep their error hidden. A `∂` or `∇` row cannot parse at
-    // all; a real `d/dx` row parses fine but usually still errors, because a
-    // partial derivative like `2y` depends on the other variable and so is not
-    // a graphable equation on its own. Either way the answer is in the box, and
-    // the triangle is noise.
-    const hasError =
-      (this.cc.getItemModel(id) as { error?: unknown })?.error !== undefined;
-    if (hasError && this.dsm.hideErrors?.isErrorHidden(id) !== true) {
-      this.dsm.hideErrors?.hideError(id);
-    }
     this.util.tick();
+  }
+
+  /**
+   * Reads a row as derivative notation, seeing through a trigger the user has
+   * typed but that has not been swapped for its glyph yet.
+   *
+   * The swap waits for a pause in typing, and for those few hundred
+   * milliseconds the row already *is* the notation — so it has to be recognized
+   * as such, or its error surfaces in the gap.
+   */
+  private readRow(latex: string): DerivativeRow | undefined {
+    const settled = substituteGlyphs(latex) ?? latex;
+    // The cheap test first: recognizing a row means parsing the expression list
+    // to look up function definitions, and this runs on every keystroke.
+    if (!mightBeDerivativeNotation(settled)) return undefined;
+    return recognizeRow(settled, (name) => this.functionArguments(name));
+  }
+
+  /**
+   * Takes over a row's error triangle, or gives it back.
+   *
+   * Touches the DOM and nothing else, so it is safe to call from inside a
+   * dispatcher callback — where a dispatch would be an invariant violation.
+   * `suppressRowError` is the half that has to wait.
+   */
+  private claimRow(id: string, row: DerivativeRow | undefined) {
+    if (row === undefined) {
+      if (this.notationRows.delete(id)) this.unmarkNotationRow(id);
+      return;
+    }
+    this.notationRows.set(id, row);
+    this.markNotationRow(id);
+  }
+
+  /**
+   * Hides or restores the row's error through `hide-errors`.
+   *
+   * The class from `claimRow` is what removes the triangle. This is for the
+   * rest of what an error drags in — chiefly Desmos's offer to make a slider
+   * for the variable a partial derivative legitimately still depends on.
+   *
+   * It dispatches, so it may only be called from outside a dispatcher
+   * callback: the rewrite timer, never the listener itself.
+   */
+  private suppressRowError(id: string, recognized: boolean) {
+    if (!recognized) {
+      // Only an error this plugin hid is put back. A row the user hid by hand
+      // is theirs, and stays hidden.
+      if (this.hiddenByPlugin.delete(id)) this.dsm.hideErrors?.showError(id);
+      return;
+    }
+    if (this.dsm.hideErrors?.isErrorHidden(id) === true) return;
+    this.dsm.hideErrors?.hideError(id);
+    this.hiddenByPlugin.add(id);
+  }
+
+  /** Claims a row the moment it is typed, before the trigger is swapped. */
+  private claimRowIfNotation(id: string) {
+    const model = this.cc.getItemModel(id);
+    if (model?.type !== "expression" || typeof model.latex !== "string") return;
+    this.claimRow(id, this.readRow(model.latex));
+  }
+
+  private notationRowElement(id: string) {
+    return (this.cc.getItemModel(id) as { rootViewNode?: Element })
+      ?.rootViewNode;
+  }
+
+  private markNotationRow(id: string) {
+    this.notationRowElement(id)?.classList.add(NOTATION_ROW_CLASS);
+  }
+
+  private unmarkNotationRow(id: string) {
+    this.notationRowElement(id)?.classList.remove(NOTATION_ROW_CLASS);
   }
 
   /**
@@ -765,8 +847,7 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
    * `d/dx` is an ordinary derivative and `∂` would be wrong notation.
    */
   private paintPartialGlyphs(id: string, row: DerivativeRow) {
-    const root = (this.cc.getItemModel(id) as { rootViewNode?: Element })
-      ?.rootViewNode;
+    const root = this.notationRowElement(id);
     if (root === undefined || row.kind !== "partial") return;
     for (const glyph of root.querySelectorAll(`.${PARTIAL_GLYPH_CLASS}`)) {
       glyph.classList.remove(PARTIAL_GLYPH_CLASS);
@@ -777,35 +858,21 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
     }
   }
 
-  /** Whether the user is currently typing in this row. */
-  private isRowFocused(id: string) {
-    return (
-      this.calc.focusedMathQuill !== undefined &&
-      this.cc.getSelectedItem()?.id === id
-    );
-  }
-
-  /** Rewrites any row the user has now left. */
-  private flushPendingSubstitutions() {
-    for (const id of [...this.pendingSubstitution]) {
-      if (this.isRowFocused(id)) continue;
-      this.pendingSubstitution.delete(id);
-      this.rewriteNotationIn(id);
-    }
-  }
-
   /**
-   * Re-applies the `∂` paint after the render that follows a change.
+   * Re-applies the `∂` paint, and the row's claim, after the render that
+   * follows a change.
    *
-   * The classes live on elements MathQuill owns and rebuilds, so they cannot be
-   * set once. A frame later the row exists again and the paint sticks.
+   * The classes live on elements MathQuill and DCGView own and rebuild, so they
+   * cannot be set once. A frame later the row exists again and they stick.
    */
   private schedulePaint() {
     if (this.paintFrame !== undefined) return;
     this.paintFrame = requestAnimationFrame(() => {
       this.paintFrame = undefined;
-      for (const [id, row] of this.paintedRows)
+      for (const [id, row] of this.notationRows) {
+        this.markNotationRow(id);
         this.paintPartialGlyphs(id, row);
+      }
     });
   }
 

@@ -11,12 +11,17 @@
  *    render, correctly and at the right size.
  *  - Neither character parses. Desmos calls both an unrecognized symbol.
  *
- * So a row can show the notation or evaluate, never both, and this module
- * chooses to show it: `par` becomes `∂` and `grad` becomes `∇` as you type, the
- * row keeps the mathematics you wrote, and the plugin reads that row, works out
- * the derivative symbolically, and reports it separately. The Desmos error that
- * the unrecognized symbol causes is suppressed for exactly the rows recognized
- * here.
+ * So a row can show the notation or evaluate, never both — unless the notation
+ * is only ever *drawn*. `par` becomes an ordinary `d`, making `par/par x` into
+ * `\frac{d}{dx}`, which is Desmos's own derivative operator and evaluates like
+ * any other; the `d` glyphs are then painted as `∂` by a stylesheet, so the
+ * text and the model never disagree. `grad` has no such operator underneath and
+ * stays notation-only, as the character `∇`.
+ *
+ * Either way the plugin reads the row, works out the derivative symbolically,
+ * and reports it separately. The Desmos error a recognized row raises — an
+ * unparseable `∇`, or a partial that is not a graphable equation on its own —
+ * is suppressed for exactly the rows recognized here.
  *
  * ## Why `par` and not `del`
  *
@@ -41,20 +46,87 @@ const NAME = String.raw`([a-zA-Z](?:_\{[a-zA-Z0-9]+\})?)`;
 const SPACE = String.raw`(?:\\ |\s)*`;
 
 /**
+ * A typed trigger, and what it stands for.
+ *
+ * `par` becomes an ordinary `d`, so `par/par x` is literally `\frac{d}{dx}` —
+ * Desmos's real derivative operator, which evaluates, graphs, and composes. It
+ * is only *drawn* as `∂`; see `partialGlyphSpans`.
+ */
+const TRIGGER_TOKEN = /\\operatorname\{(par|grad)\}(?:\\ )?/g;
+const GLYPH_FOR: Record<string, string> = { par: "d", grad: NABLA };
+
+/** One trigger token, and the glyph written over it. */
+interface Edit {
+  at: number;
+  removed: number;
+  added: number;
+}
+
+/** The result of swapping every trigger in a row for what it stands for. */
+export interface Substitution {
+  latex: string;
+  /**
+   * Where a cursor at `index` in the original latex belongs afterwards.
+   *
+   * The substitution is applied to a field the user may be typing in, and
+   * MathQuill puts the cursor at the end of whatever latex it is handed. Left
+   * alone that throws the user out of the fraction denominator they were half
+   * way through filling, so the position is carried across by hand.
+   */
+  mapIndex: (index: number) => number;
+}
+
+/**
  * Turns the typed trigger tokens into the characters they stand for.
  *
  * MathQuill can only produce `\operatorname{par}` from a typed word — its
  * operator-name list cannot emit a character — so the glyph substitution
  * happens here instead. Returns undefined when there was nothing to change.
  */
+export function substitute(latex: string): Substitution | undefined {
+  const edits: Edit[] = [];
+  let next = "";
+  let read = 0;
+  TRIGGER_TOKEN.lastIndex = 0;
+  for (
+    let match = TRIGGER_TOKEN.exec(latex);
+    match !== null;
+    match = TRIGGER_TOKEN.exec(latex)
+  ) {
+    const glyph = GLYPH_FOR[match[1]];
+    next += latex.slice(read, match.index) + glyph;
+    edits.push({
+      at: match.index,
+      removed: match[0].length,
+      added: glyph.length,
+    });
+    read = match.index + match[0].length;
+  }
+  if (edits.length === 0) return undefined;
+  next += latex.slice(read);
+  return { latex: next, mapIndex: (index) => mapIndex(edits, index) };
+}
+
+/** The substituted latex alone, for callers with no cursor to carry. */
 export function substituteGlyphs(latex: string): string | undefined {
-  const next = latex
-    // `par` becomes an ordinary `d`, so `par/par x` is literally
-    // `\frac{d}{dx}` — Desmos's real derivative operator, which evaluates,
-    // graphs, and composes. It is only *drawn* as `∂`; see `partialGlyphSpans`.
-    .replace(/\\operatorname\{par\}(?:\\ )?/g, "d")
-    .replace(/\\operatorname\{grad\}(?:\\ )?/g, NABLA);
-  return next === latex ? undefined : next;
+  return substitute(latex)?.latex;
+}
+
+function mapIndex(edits: readonly Edit[], index: number) {
+  let delta = 0;
+  for (const edit of edits) {
+    // Edits are in ascending order, so the first one starting at or after the
+    // cursor means nothing further can move it.
+    if (edit.at >= index) break;
+    if (edit.at + edit.removed <= index) {
+      delta += edit.added - edit.removed;
+      continue;
+    }
+    // The cursor was inside the token that has just been replaced, so it has
+    // no exact destination. The end of the glyph is where the user was headed.
+    return edit.at + delta + edit.added;
+  }
+  return index + delta;
 }
 
 /** `d/dx <body>` — the real operator, which is drawn as `∂/∂x`. */
@@ -153,6 +225,19 @@ export function mightBeDerivativeNotation(latex: string) {
 
 /** The class that makes a `d` glyph draw as `∂`. */
 export const PARTIAL_GLYPH_CLASS = "dsm-vector-tools-partial-d";
+
+/**
+ * The class that marks a row as notation this plugin has taken responsibility
+ * for, which is what removes its error triangle.
+ *
+ * The triangle has to go for every recognized row, in every state, including
+ * the moment between the keystroke and the evaluation that raises the error.
+ * `hide-errors` cannot do that: its flag is bookkeeping in the graph's
+ * metadata, applied a render later, and even then it only fades the triangle to
+ * half opacity rather than removing it. A class on the row and a stylesheet
+ * rule take it away outright, with no state in which it can appear.
+ */
+export const NOTATION_ROW_CLASS = "dsm-vector-tools-notation-row";
 
 /**
  * The `d` glyphs of a `d/dx` fraction inside a rendered row, so they can be

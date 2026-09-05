@@ -15,6 +15,15 @@ export default class HideErrors extends PluginController {
     });
   }
 
+  /** Puts an error back, for a caller that hid it and no longer needs to. */
+  showError(id: string) {
+    this.cc.dispatch({
+      type: "dsm-manage-metadata-update-for-expr",
+      id,
+      obj: { errorHidden: false },
+    });
+  }
+
   toggleErrorHidden(id: string) {
     this.cc.dispatch({
       type: "dsm-manage-metadata-update-for-expr",
