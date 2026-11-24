@@ -101,19 +101,32 @@ void (async () => {
   await browser.close();
   for (const [latex, error] of results.definitionErrors)
     console.log(`DEFINITION ERROR  ${latex}\n  ${error}`);
+  // Failures are counted and fail the run (2026-11-24 review: a missing value
+  // counted as zero toward the worst error, and a discrepancy printed an
+  // arrow while the process still succeeded). Absolute error is what matters
+  // near a root, relative error in a small nonzero tail; both are shown.
   let worst = 0;
+  let failures = results.definitionErrors.length;
   probes.forEach((p, i) => {
     const got = results.values[i];
-    const error =
-      typeof got === "number"
-        ? Math.abs(got - p.expected) / Math.max(1, Math.abs(p.expected))
-        : Infinity;
-    worst = Math.max(worst, error === Infinity ? 0 : error);
-    const flag = error > 1e-8 ? "  <-- " : "";
+    const finite = typeof got === "number" && Number.isFinite(got);
+    const absolute = finite ? Math.abs(got - p.expected) : Infinity;
+    const relative =
+      finite && p.expected !== 0 ? absolute / Math.abs(p.expected) : absolute;
+    const mixed = absolute / Math.max(1, Math.abs(p.expected));
+    worst = Math.max(worst, mixed);
+    const bad =
+      !finite ||
+      mixed > 1e-8 ||
+      (Math.abs(p.expected) < 1 && p.expected !== 0 && relative > 1e-6);
+    if (bad) failures += 1;
     console.log(
-      `${p.symbol}(${p.args.join(", ")})  desmos ${got}  js ${p.expected}  rel ${error.toExponential(1)}${flag}`
+      `${p.symbol}(${p.args.join(", ")})  desmos ${got}  js ${p.expected}  abs ${absolute.toExponential(1)}  rel ${relative.toExponential(1)}${bad ? "  <-- FAIL" : ""}`
     );
   });
-  console.log(`worst relative error ${worst.toExponential(2)}`);
+  console.log(
+    `worst mixed error ${worst.toExponential(2)}; ${failures} failure${failures === 1 ? "" : "s"}`
+  );
   fs.rmSync(out, { force: true });
+  if (failures > 0) process.exitCode = 1;
 })();

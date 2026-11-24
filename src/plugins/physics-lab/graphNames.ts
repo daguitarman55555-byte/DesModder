@@ -29,13 +29,51 @@ import {
  */
 const CONSTANT = /^[CKD](?:_[0-9]+)?$/;
 
-/** The name a definition line defines, when it is a plain identifier. */
+/**
+ * Greek names, which the shared identifier scanner skips as commands. Here
+ * they matter: with α = 3 in the graph, an answer that needs α = 2 dropped
+ * its definition and left its curve bound to 3 (2026-11-24 review).
+ */
+const GREEK =
+  "alpha|beta|gamma|delta|epsilon|varepsilon|zeta|eta|theta|vartheta|iota|kappa|lambda|mu|nu|xi|rho|sigma|tau|upsilon|phi|varphi|chi|psi|omega|Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|Upsilon|Phi|Psi|Omega";
+const SUBSCRIPT = String.raw`(?:_(?:\{[A-Za-z0-9]*\}|[A-Za-z0-9]))?`;
+const GREEK_NAME = new RegExp(
+  String.raw`\\(?:${GREEK})(?![A-Za-z])${SUBSCRIPT}`,
+  "g"
+);
+
+/** Canonical Greek names: `\alpha_{1}` as `\alpha_1`. */
+function greekNames(latex: string): Set<string> {
+  const out = new Set<string>();
+  for (const match of latex.matchAll(GREEK_NAME))
+    out.add(canonicalIdentifier(match[0]));
+  return out;
+}
+
+function names(latex: string): Set<string> {
+  return new Set([...identifierNames(latex), ...greekNames(latex)]);
+}
+
+const isGreek = (name: string) => name.startsWith("\\");
+
+/** Every occurrence of one name replaced, Greek ones included. */
+function rename(latex: string, from: string, to: string): string {
+  if (!isGreek(from)) return renameIdentifier(latex, from, to);
+  return latex.replace(GREEK_NAME, (found) =>
+    canonicalIdentifier(found) === from ? to : found
+  );
+}
+
+/**
+ * The name a definition line defines, letter or Greek, with or without an
+ * argument list, and only when an `=` follows the head: `f(x)+1` is not a
+ * definition of f, though its head looks like one.
+ */
 function definedName(latex: string): string | undefined {
-  const match =
-    /^\s*([A-Za-z](?:_(?:\{[A-Za-z0-9]*\}|[A-Za-z0-9]))?)\s*(?:=|\\left\(|\()/.exec(
-      latex
-    );
-  return match === null ? undefined : canonicalIdentifier(match[1]);
+  const head = new RegExp(
+    String.raw`^\s*([A-Za-z]${SUBSCRIPT}|\\(?:${GREEK})(?![A-Za-z])${SUBSCRIPT})\s*(?:\\left\([^=]*\\right\)|\([^=]*\))?\s*=`
+  ).exec(latex);
+  return head === null ? undefined : canonicalIdentifier(head[1]);
 }
 
 export interface PlacedAnswer {
@@ -61,15 +99,16 @@ export function placeAnswer(
 ): PlacedAnswer {
   const taken = new Set<string>();
   for (const latex of existing)
-    for (const name of identifierNames(latex)) taken.add(name);
-  const inInput = identifierNames(options.input ?? "");
+    for (const name of names(latex)) taken.add(name);
+  const inInput = names(options.input ?? "");
   const inAnswer = new Set<string>();
   for (const latex of [...items, ...(options.definitions ?? [])])
-    for (const name of identifierNames(latex)) inAnswer.add(name);
+    for (const name of names(latex)) inAnswer.add(name);
 
   const renamed = new Map<string, string>();
   const fresh = (name: string) => {
-    const [base] = name;
+    // The name without its subscript: C for C_1, lpha for lpha_2.
+    const base = name.replace(/_[A-Za-z0-9]+$/, "");
     for (let k = 1; ; k++) {
       const candidate = `${base}_${k}`;
       if (!taken.has(candidate) && !inAnswer.has(candidate)) {
@@ -106,7 +145,7 @@ export function placeAnswer(
 
   const apply = (latex: string) => {
     let out = latex;
-    for (const [from, to] of renamed) out = renameIdentifier(out, from, to);
+    for (const [from, to] of renamed) out = rename(out, from, to);
     return out;
   };
   return {

@@ -56,6 +56,29 @@ describe("placeAnswer", () => {
     expect(placed.items).toEqual(["y=g_{1}(x)"]);
   });
 
+  test("a Greek definition that means something else is renamed too", () => {
+    // 2026-11-24 review: with α = 3 in the graph, the answer's α = 2 was
+    // dropped and its curve left bound to 3.
+    const placed = placeAnswer(
+      [String.raw`y=\alpha x`],
+      [String.raw`\alpha=3`],
+      {
+        definitions: [String.raw`\alpha=2`],
+      }
+    );
+    expect(placed.definitions).toEqual([String.raw`\alpha_{1}=2`]);
+    // The space after \alpha is the input's own, kept.
+    expect(placed.items).toEqual([String.raw`y=\alpha_{1} x`]);
+  });
+
+  test("a line without = defines nothing", () => {
+    // f(x)+1 has the head of a definition and is not one.
+    const placed = placeAnswer(["y=f(x)"], ["f(x)=x"], {
+      definitions: ["f(x)+1"],
+    });
+    expect(placed.items).toEqual(["y=f(x)"]);
+  });
+
   test("\\tan and \\operatorname names are not mistaken for constants", () => {
     const placed = placeAnswer(
       ["y=\\operatorname{Ci}\\left(x\\right)+\\tan x+C"],

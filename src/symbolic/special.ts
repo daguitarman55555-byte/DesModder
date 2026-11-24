@@ -628,7 +628,9 @@ export const SPECIAL_FUNCTIONS: readonly SpecialFunction[] = [
     arity: 2,
     evaluate: besselJ,
     definitions: [
-      `\\operatorname{BesselJ}${L("n,z")}=\\frac{1}{\\pi}\\int_{0}^{\\pi}\\cos${L(`n${U}-z\\sin${L(U)}`)}d${U}`,
+      // Bessel's integral is J_n for whole n only, so any other order is
+      // undefined rather than a finite wrong value (2026-11-24 review).
+      `\\operatorname{BesselJ}${L("n,z")}=\\left\\{\\operatorname{mod}${L("n,1")}=0:\\frac{1}{\\pi}\\int_{0}^{\\pi}\\cos${L(`n${U}-z\\sin${L(U)}`)}d${U}\\right\\}`,
     ],
     needs: [],
     domain: "whole orders n (Bessel's integral); BesselJ(n, z) is J_n(z)",
