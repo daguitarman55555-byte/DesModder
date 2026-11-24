@@ -14,6 +14,8 @@ import {
   Ei,
   ellipticK,
   erf,
+  erfc,
+  fresnelC,
   fresnelS,
   lambertW,
   li,
@@ -71,6 +73,14 @@ describe("values known to many digits", () => {
   // held relatively, since e^{−30} is below any absolute tolerance.
   test.each<[string, () => number, number]>([
     ["E_{1,1}(−30) = e^{−30}", () => mittagLeffler(1, 1, -30), Math.exp(-30)],
+    ["E_{1,1}(100) = e^{100}", () => mittagLeffler(1, 1, 100), Math.exp(100)],
+    ["erfc(5)", () => erfc(5), 1.537459794428035e-12],
+    ["erfc(10)", () => erfc(10), 2.088487583762545e-45],
+    ["C(1024), Fresnel", () => fresnelC(1024), 0.4999999999056373],
+    ["S(1024), Fresnel", () => fresnelS(1024), 0.4996891505017737],
+    ["B(20, 20)", () => beta(20, 20), 7.254444551924844e-13],
+    ["J₀(120)", () => besselJ(0, 120), 0.07182341582915613],
+    ["ζ(−3) = 1/120", () => zeta(-3), 1 / 120],
     [
       "E_{1/2,1}(−4.3) = erfcx(4.3)",
       () => mittagLeffler(0.5, 1, -4.3),

@@ -84,9 +84,25 @@ export function digamma(x: number): number {
 export const beta = (a: number, b: number) =>
   (gamma(a) * gamma(b)) / gamma(a + b);
 
-/** ζ(s) by Euler–Maclaurin from N = 10; s ≠ 1. */
+/**
+ * ζ(s) by Euler–Maclaurin from N = 10 for s ≥ 1/2, and by the functional
+ * equation below that, where the sum is not accurate: ζ(−12) came out 1664
+ * instead of 0 (2026-11-24 review). The trivial zeros are exactly 0.
+ */
 export function zeta(s: number): number {
   if (s === 1) return NaN;
+  if (s < 0.5) {
+    if (s < 0 && Number.isInteger(s) && s % 2 === 0) return 0;
+    // The equation multiplies sin 0 by the pole ζ(1) here.
+    if (s === 0) return -0.5;
+    return (
+      2 ** s *
+      Math.PI ** (s - 1) *
+      Math.sin((Math.PI * s) / 2) *
+      gamma(1 - s) *
+      zeta(1 - s)
+    );
+  }
   const N = 10;
   let total = 0;
   for (let n = 1; n < N; n += 1) total += n ** -s;
@@ -108,7 +124,21 @@ export function erf(x: number): number {
   );
 }
 
-export const erfc = (x: number) => 1 - erf(x);
+/**
+ * erfc, with its tail computed directly: 1 − erf(x) is 1 − 0.99999… and
+ * loses every digit past x ≈ 5 (2026-11-24 review). Above x = 0.5 the
+ * continued fraction erfc x = e^{−x²}/(√π (x + ½/(x + 1/(x + 3/2/(x + …)))))
+ * is used, evaluated from the bottom up.
+ */
+export function erfc(x: number): number {
+  if (x < -0.5) return 2 - erfc(-x);
+  if (x < 0.5) return 1 - erf(x);
+  if (x > 27) return 0;
+  const depth = x > 3 ? 60 : 400;
+  let f = 0;
+  for (let n = depth; n >= 1; n -= 1) f = n / 2 / (x + f);
+  return Math.exp(-x * x) / (Math.sqrt(Math.PI) * (x + f));
+}
 
 export const erfi = (x: number) =>
   (2 / Math.sqrt(Math.PI)) * integrate((t) => Math.exp(t * t), 0, x, 0.25);
@@ -153,18 +183,80 @@ export function dilog(z: number): number {
   return total;
 }
 
-export const fresnelS = (x: number) =>
-  integrate((t) => Math.sin((Math.PI * t * t) / 2), 0, x, 0.25);
-export const fresnelC = (x: number) =>
-  integrate((t) => Math.cos((Math.PI * t * t) / 2), 0, x, 0.25);
+/**
+ * Fresnel C and S together: the series below 1.5 and the continued fraction
+ * for erfc above it (Numerical Recipes' frenel), the same method as the
+ * shader. Quadrature of cos(πt²/2) out to t = 1024 gave −0.88 for C(1024),
+ * which is 0.5 (2026-11-24 review).
+ */
+function fresnel(x: number): [number, number] {
+  const t = Math.abs(x);
+  const sign = Math.sign(x);
+  if (t < 1.5) {
+    const p = (Math.PI / 2) * t * t;
+    let c = 0;
+    let s = 0;
+    let term = t;
+    for (let k = 0; k < 80; k += 1) {
+      if (k > 0) term *= p / k;
+      const add = term / (2 * k + 1);
+      const sgn = k % 4 < 2 ? 1 : -1;
+      if (k % 2 === 0) c += sgn * add;
+      else s += sgn * add;
+      if (add < 1e-17) break;
+    }
+    return [sign * c, sign * s];
+  }
+  type C = [number, number];
+  const mul = (a: C, b: C): C => [
+    a[0] * b[0] - a[1] * b[1],
+    a[0] * b[1] + a[1] * b[0],
+  ];
+  const inv = (b: C): C => {
+    const d = b[0] * b[0] + b[1] * b[1];
+    return [b[0] / d, -b[1] / d];
+  };
+  const pt2 = Math.PI * t * t;
+  let b: C = [1, -pt2];
+  let c: C = [1e300, 0];
+  let d = inv(b);
+  let h = d;
+  let n = -1;
+  for (let k = 2; k < 200; k += 1) {
+    n += 2;
+    const a = -n * (n + 1);
+    b = [b[0] + 4, b[1]];
+    d = inv([a * d[0] + b[0], a * d[1] + b[1]]);
+    const ic = inv(c);
+    c = [b[0] + a * ic[0], b[1] + a * ic[1]];
+    const del = mul(c, d);
+    h = mul(h, del);
+    if (Math.abs(del[0] - 1) + Math.abs(del[1]) < 1e-16) break;
+  }
+  h = mul([t, -t], h);
+  // The phase πt²/2 taken mod 2π through t² mod 4, exact for t² < 2⁵³.
+  const r = (t * t) % 4;
+  const e: C = [Math.cos((Math.PI / 2) * r), Math.sin((Math.PI / 2) * r)];
+  const eh = mul(e, h);
+  const cs = mul([0.5, 0.5], [1 - eh[0], -eh[1]]);
+  return [sign * cs[0], sign * cs[1]];
+}
+export const fresnelS = (x: number) => fresnel(x)[1];
+export const fresnelC = (x: number) => fresnel(x)[0];
 
 /** J_ν(x): Bessel's integral for a whole order, the series otherwise. */
 export function besselJ(nu: number, x: number): number {
-  if (Number.isInteger(nu))
-    return (
-      integrate((u) => Math.cos(nu * u - x * Math.sin(u)), 0, Math.PI, 0.1) /
-      Math.PI
-    );
+  if (x === 0) return nu === 0 ? 1 : Number.isInteger(nu) || nu > 0 ? 0 : NaN;
+  if (Number.isInteger(nu)) {
+    // The trapezoid rule on the even, periodic integrand: its error is
+    // J_{2N±ν}(x), so N clears the order and |x| with room to spare.
+    const N = Math.ceil((Math.abs(nu) + Math.abs(x)) / 2) + 40;
+    const h = Math.PI / N;
+    let total = 0.5 * (1 + Math.cos(nu * Math.PI));
+    for (let i = 1; i < N; i += 1)
+      total += Math.cos(nu * i * h - x * Math.sin(i * h));
+    return (total * h) / Math.PI;
+  }
   let total = 0;
   for (let k = 0; k < 120; k += 1) {
     const term =
@@ -269,11 +361,39 @@ export function mittagLefflerAsymptotic(
   return sum;
 }
 
+/** ln Γ(x) for x > 0, by Stirling after shifting x past 15. */
+function lnGammaPositive(x: number): number {
+  let shift = 0;
+  while (x < 15) {
+    shift -= Math.log(x);
+    x += 1;
+  }
+  return (
+    shift +
+    (x - 0.5) * Math.log(x) -
+    x +
+    0.9189385332046728 +
+    1 / (12 * x) -
+    1 / (360 * x ** 3) +
+    1 / (1260 * x ** 5)
+  );
+}
+
 function mittagLefflerSeries(a: number, b: number, z: number): number {
+  // Each term through logarithms once Γ is large: z^k and Γ(ak + b) both
+  // overflow long before their ratio does, and E_{1,1}(100) = e^100 came
+  // out non-finite (2026-11-24 review).
+  const lz = Math.log(Math.abs(z));
   let sum = 0;
   let quiet = 0;
-  for (let k = 0; k < 600; k += 1) {
-    const term = z === 0 && k > 0 ? 0 : z ** k * reciprocalGamma(a * k + b);
+  for (let k = 0; k < 2000; k += 1) {
+    const arg = a * k + b;
+    let term: number;
+    if (k > 0 && z === 0) term = 0;
+    else if (arg > 30) {
+      const sgn = z < 0 && k % 2 === 1 ? -1 : 1;
+      term = sgn * Math.exp(k * lz - lnGammaPositive(arg));
+    } else term = z ** k * reciprocalGamma(arg);
     sum += term;
     if (Math.abs(term) <= 1e-17 * Math.max(1, Math.abs(sum))) {
       quiet += 1;

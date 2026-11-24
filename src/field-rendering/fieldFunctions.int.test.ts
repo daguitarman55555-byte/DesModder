@@ -419,6 +419,73 @@ const SPECIAL_CASES: [
   [R`E_{ML}\left(1,2,y\right)`, "E_ML", (_, y) => [1, 2, y], 1e-4],
 ];
 
+/**
+ * Inputs from the 2026-11-24 review's sweep, against its 70-digit mpmath
+ * references, held relatively: Beta(20,20) and erfc(5) are tiny, and an
+ * absolute floor of 1e-5 passed them at 100% relative error.
+ * [LaTeX, reference, relative tolerance].
+ */
+const REVIEW_CASES: [string, number, number][] = [
+  [R`\operatorname{erfc}\left(5\right)`, 1.537459794428035e-12, 1e-4],
+  [R`\operatorname{erfc}\left(2\right)`, 0.004677734981047266, 1e-4],
+  [R`\operatorname{erfc}\left(1.2\right)`, 0.08968602177036462, 1e-4],
+  [R`\operatorname{Beta}\left(20,20\right)`, 7.254444551924844e-13, 1e-4],
+  [R`\psi\left(-1.5\right)`, 0.7031566406452432, 1e-4],
+  [R`\operatorname{li}\left(0.9999\right)`, -8.63317470749144, 1e-4],
+  [R`\operatorname{FresnelC}\left(1024\right)`, 0.4999999999056373, 1e-5],
+  [R`\operatorname{FresnelS}\left(1024\right)`, 0.4996891505017737, 1e-5],
+  [R`\operatorname{erfi}\left(9.5\right)`, 9.358770288532334e37, 1e-4],
+  [R`\operatorname{BesselJ}\left(32,0\right)`, 0, 0],
+  [R`\operatorname{BesselJ}\left(0,120\right)`, 0.07182341582915613, 1e-4],
+  [R`E_{ML}\left(1,1,-30\right)`, 9.357622968840175e-14, 1e-4],
+];
+
+testWithPageAndOpts(
+  "the special functions hold relatively where the review found them failing",
+  { timeout: 120000 },
+  async (driver) => {
+    const mismatches: string[] = [];
+    for (const [latex, reference, tolerance] of REVIEW_CASES) {
+      const compiled = compileFieldComponentToGLSL(latex, env);
+      if (!compiled.ok) {
+        mismatches.push(`${latex}: refused, ${compiled.error}`);
+        continue;
+      }
+      const gpu = await gpuValues(
+        driver,
+        compiled.glsl,
+        compiled.helpers.map((h) => h.glsl).join("\n")
+      );
+      if (!Array.isArray(gpu)) {
+        mismatches.push(`${latex}: GPU ${gpu.error}`);
+        continue;
+      }
+      const [value] = gpu;
+      const error =
+        reference === 0
+          ? Math.abs(value)
+          : Math.abs(value - reference) / Math.abs(reference);
+      if (!(error <= tolerance))
+        mismatches.push(`${latex}: reference ${reference}, GPU ${value}`);
+    }
+    // A fractional order is refused rather than drawn wrong.
+    const half = compileFieldComponentToGLSL(
+      R`\operatorname{BesselJ}\left(0.5,x\right)`,
+      env
+    );
+    if (half.ok) {
+      const gpu = await gpuValues(
+        driver,
+        half.glsl,
+        half.helpers.map((h) => h.glsl).join("\n")
+      );
+      if (Array.isArray(gpu) && gpu.some((v) => Number.isFinite(v)))
+        mismatches.push(`BesselJ(0.5, x): finite ${gpu.join(", ")}`);
+    }
+    expect(mismatches).toEqual([]);
+  }
+);
+
 testWithPageAndOpts(
   "the field compiler draws the special functions Desmos lacks as special.ts computes them",
   { timeout: 240000 },

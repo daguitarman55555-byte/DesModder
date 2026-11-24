@@ -21,7 +21,24 @@ float vtRGamma(float z) {
   if (z <= 0.0 && z == floor(z)) return 0.0;
   return 1.0 / vtGamma(z);
 }
+// ln Gamma(x) for x > 0: shifted past 10, then Stirling.
+float vtLnGammaPos(float x) {
+  float shift = 0.0;
+  for (int i = 0; i < 12; i++) {
+    if (x >= 10.0) break;
+    shift -= log(x);
+    x += 1.0;
+  }
+  float r = 1.0 / x;
+  return shift + (x - 0.5) * log(x) - x + 0.91893853320467274
+    + r / 12.0 - r * r * r / 360.0;
+}
 float vtBeta(float a, float b) {
+  // Through logarithms for positive arguments: Gamma(20)Gamma(20)/Gamma(40)
+  // overflows a float in each factor, and Beta(20,20) came out 0
+  // (2026-11-24 review).
+  if (a > 0.0 && b > 0.0)
+    return exp(vtLnGammaPos(a) + vtLnGammaPos(b) - vtLnGammaPos(a + b));
   return vtGamma(a) * vtGamma(b) / vtGamma(a + b);
 }
 float vtDigamma(float x) {
@@ -29,7 +46,10 @@ float vtDigamma(float x) {
   float acc = 0.0;
   // psi(x) = psi(1 - x) - pi cot(pi x)
   if (x < 0.5) {
-    acc -= VT_PI / tan(VT_PI * x);
+    // tan(pi x) taken at x's distance from the nearest whole number, which
+    // is exact in a float; pi x itself is not, and near a pole the error
+    // was 0.34 of the value (2026-11-24 review).
+    acc -= VT_PI / tan(VT_PI * (x - floor(x + 0.5)));
     x = 1.0 - x;
   }
   for (int i = 0; i < 16; i++) {
@@ -66,9 +86,32 @@ float vtZeta(float s) {
   return exp(s * log(2.0)) * exp((s - 1.0) * log(VT_PI)) * sin(VT_PI * s / 2.0)
     * vtGamma(1.0 - s) * vtZetaEM(1.0 - s);
 }
-float vtErfc(float z) { return 1.0 - vtErf(z); }
+// erfc with its tail direct: 1 - erf(5) is 1 - 0.9999999999985 and nothing
+// survives in a float (2026-11-24 review). From 1 up, the continued fraction,
+// from the bottom up, e^{-z^2}/(sqrt(pi)(z + 1/2/(z + 1/(z + 3/2/(z + ...))))).
+float vtErfc(float z) {
+  if (z < 1.0) return 1.0 - vtErf(z);
+  if (z > 10.0) return 0.0;
+  float f = 0.0;
+  for (int n = 90; n >= 1; n--) f = float(n) * 0.5 / (z + f);
+  return exp(-z * z) / (1.7724538509055160 * (z + f));
+}
 // Every term has the sign of z, so the series never cancels.
 float vtErfi(float z) {
+  // Past 5 the asymptotic e^{z^2}/(z sqrt(pi)) (1 + 1/(2z^2) + 3/(4z^4) + ...),
+  // in logarithms: the series' own terms overflowed before erfi(9.5),
+  // 9.4e37, did (2026-11-24 review).
+  if (abs(z) > 5.0) {
+    float a = abs(z);
+    float r = 1.0 / (2.0 * a * a);
+    float series = 1.0;
+    float term = 1.0;
+    for (int k = 1; k < 10; k++) {
+      term *= float(2 * k - 1) * r;
+      series += term;
+    }
+    return sign(z) * exp(a * a - log(a * 1.7724538509055160) + log(series));
+  }
   float z2 = z * z;
   float term = z;
   float sum = z;
@@ -112,7 +155,13 @@ float vtEi(float x) {
 }
 float vtLi(float z) {
   if (z <= 0.0 || z == 1.0) return vtUndefined();
-  return vtEi(log(z));
+  // ln z near 1 from w = z - 1, which a float holds exactly there: log(z)
+  // itself carried a relative error of 3e-2 at z = 0.99999994.
+  float w = z - 1.0;
+  float lz = abs(w) < 0.05
+    ? w * (1.0 - w * (0.5 - w * (1.0 / 3.0 - w * (0.25 - w * 0.2))))
+    : log(z);
+  return vtEi(lz);
 }
 // Shi and Chi: every term positive, so the series is safe at any size.
 float vtShi(float z) {
@@ -143,7 +192,14 @@ float vtChi(float z) {
 vec2 vtCMul(vec2 a, vec2 b) {
   return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
 }
-vec2 vtCInv(vec2 b) { return vec2(b.x, -b.y) / dot(b, b); }
+// 1/b with the magnitude scaled out first, so |b|^2 cannot overflow: with
+// b = (1e30, 0) dot(b, b) was infinite and 1/b came out 0, not 1e-30.
+vec2 vtCInv(vec2 b) {
+  float m = max(abs(b.x), abs(b.y));
+  if (m == 0.0) return vec2(1.0 / m, 0.0);
+  vec2 u = b / m;
+  return vec2(u.x, -u.y) / (dot(u, u) * m);
+}
 // Ci and Si together, as (Ci, Si), for t > 0: the series below 2, where
 // no term is above 2, and above it E1(it) by the complex continued
 // fraction (modified Lentz), which takes 25 steps at 2 and 4 at 30. Both
@@ -256,7 +312,17 @@ vec2 vtFresnelCS(float z) {
     if (abs(del.x - 1.0) + abs(del.y) < 1e-7) break;
   }
   h = vtCMul(vec2(t, -t), h);
-  vec2 e = vec2(cos(0.5 * pt2), sin(0.5 * pt2));
+  // The phase pi t^2/2 reduced through t^2 mod 4, built from pieces a float
+  // holds exactly: t = n + a + b with n whole, a on a 1/4096 grid. At
+  // t = 1024 pi t^2/2 itself is 1.6e6 rad and the error passed 1e-5.
+  float whole = floor(t);
+  float rest = t - whole;
+  float grid = floor(rest * 4096.0) / 4096.0;
+  float fine = rest - grid;
+  float u = mod(whole * whole, 4.0) + mod(2.0 * whole * grid, 4.0)
+    + 2.0 * whole * fine + rest * rest;
+  u = mod(u, 4.0);
+  vec2 e = vec2(cos(0.5 * VT_PI * u), sin(0.5 * VT_PI * u));
   return s * vtCMul(vec2(0.5, 0.5), vec2(1.0, 0.0) - vtCMul(e, h));
 }
 float vtFresnel(float z, bool sine) {
@@ -268,6 +334,10 @@ float vtFresnel(float z, bool sine) {
 // passes |z|: 16 + |z| points (at most 64) hold to 2e-7 where Simpson's
 // rule took 129 and did worse.
 float vtBesselJ(float n, float z) {
+  // Bessel's integral is for whole orders only; a fractional one would come
+  // back finite and wrong (J_{1/2}(0) as 0.636, 2026-11-24 review).
+  if (n != floor(n)) return vtUndefined();
+  if (z == 0.0) return n == 0.0 ? 1.0 : 0.0;
   // The rule's error is J_{2N−n}(z) and the like, so 2N has to clear the
   // order as well as |z|: with N = 16, cos(32u) aliased onto the constant
   // and J_32(0) came out 1 (2026-11-24 review). Past what 128 points can

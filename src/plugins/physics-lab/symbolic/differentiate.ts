@@ -480,19 +480,19 @@ const FUNCTION_RULES: Record<string, FunctionRule> = {
     "step",
     "Derivative of a step function",
     () => number(0),
-    "⌊u⌋ is flat between its steps, so it differentiates to 0, undefined where u is a whole number"
+    "⌊u⌋ is flat between its steps, so it differentiates to 0, except where u crosses a whole number: there it jumps and has no derivative. Where u only touches one, as x² touches 0, it does not jump and the derivative is 0"
   ),
   ceil: rule(
     "step",
     "Derivative of a step function",
     () => number(0),
-    "⌈u⌉ is flat between its steps, so it differentiates to 0, undefined where u is a whole number"
+    "⌈u⌉ is flat between its steps, so it differentiates to 0, except where u crosses a whole number: there it jumps and has no derivative. Where u only touches one, it does not jump and the derivative is 0"
   ),
   sign: rule(
     "step",
     "Derivative of a step function",
     () => number(0),
-    "sign(u) is flat on each side of 0, so it differentiates to 0, undefined where u is 0"
+    "sign(u) is flat on each side of 0, so it differentiates to 0, except where u changes sign: there it jumps and has no derivative"
   ),
 };
 

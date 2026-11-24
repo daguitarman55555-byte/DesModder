@@ -169,7 +169,7 @@ describe("every function in the table differentiates to something true", () => {
       const { result, root } = derive(fn(name, mul(number(2), x)));
       expect(emit(result)).toBe("0");
       const said = JSON.stringify(root);
-      expect(said).toContain("undefined where u is");
+      expect(said).toContain("has no derivative");
     }
   });
 
