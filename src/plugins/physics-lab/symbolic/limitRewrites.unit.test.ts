@@ -1,4 +1,8 @@
-import { logSubstitution, parametricLimit } from "./limitRewrites";
+import {
+  logSubstitution,
+  parametricLimit,
+  parametricScope,
+} from "./limitRewrites";
 import { findLimit } from "./limit";
 import { toLatex, type Node } from "../../../symbolic";
 import { AugBuilders, buildConfig } from "../../../../text-mode-core";
@@ -47,6 +51,33 @@ describe("a limit with a parameter, by L'Hôpital's rule on the tree", () => {
     );
     expect(found?.applications).toBe(2);
     expect(found && emit(found.value)).toBe("\\frac{k^{2}}{2}");
+  });
+
+  test("a letter inside a logarithm is not claimed for every value", () => {
+    // 2026-11-24 review: a limit was reported "for every a" although there
+    // is no real approach at a = 7. sin(x ln|a − 7|)/x → ln|a − 7| holds
+    // only where ln|a − 7| is defined.
+    const a7 = fn("abs", sub(id("a"), number(7)));
+    const found = parametricLimit(
+      div(fn("sin", mul(x, fn("ln", a7))), x),
+      "x",
+      zero,
+      "both"
+    );
+    expect(found?.everyValue).toBe(false);
+    expect(found && parametricScope(found, emit)).toContain(
+      "where the expression is defined"
+    );
+  });
+
+  test("sin(ax)/x is claimed for every a: nothing in it can be undefined", () => {
+    const found = parametricLimit(
+      div(fn("sin", mul(id("a"), x)), x),
+      "x",
+      zero,
+      "both"
+    );
+    expect(found?.everyValue).toBe(true);
   });
 
   test("no parameter, or not 0/0: left to the engine", () => {

@@ -210,6 +210,66 @@ export function ellipticK(k: number): number {
 
 /** E_{a,b}(z) = Σ zᵏ/Γ(ak + b). */
 export function mittagLeffler(a: number, b: number, z: number): number {
+  // For z < 0 the series alternates, its largest term is near e^{|z|^{1/a}},
+  // and the sum is small: at z = −30 a double keeps ~10⁻³ of noise around
+  // e^{−30} (2026-11-24 review). There the closed form for a = 1 and the
+  // asymptotic expansion otherwise are used instead.
+  if (z < 0 && a > 0 && a <= 2) {
+    const closed = mittagLefflerOne(a, b, z);
+    if (closed !== undefined) return closed;
+    // Past r = |z|^{1/a} = 14 the series loses more (~1e-13·e^r, the
+    // largest term times 1/Γ's own error) than the expansion leaves out
+    // (~0.1·e^{−r}, measured against erfcx for a = 1/2): both ~1e-7 there.
+    if (Math.abs(z) ** (1 / a) > 14) return mittagLefflerAsymptotic(a, b, z);
+  }
+  return mittagLefflerSeries(a, b, z);
+}
+
+/** E_{1,b}(z) = z^{1−b}(e^z − Σ_{k<b−1} z^k/k!) for whole b from 1 to 8. */
+function mittagLefflerOne(a: number, b: number, z: number) {
+  if (a !== 1 || !Number.isInteger(b) || b < 1 || b > 8) return undefined;
+  let partial = 0;
+  let term = 1;
+  for (let k = 0; k < b - 1; k += 1) {
+    partial += term;
+    term *= z / (k + 1);
+  }
+  return z ** (1 - b) * (Math.exp(z) - partial);
+}
+
+/**
+ * E_{a,b}(z) for z → −∞ and 0 < a ≤ 2 (Gorenflo, Kilbas, Mainardi and
+ * Rogosin, §4.7): −Σ z^{−k}/Γ(b − ak), cut where its terms stop shrinking,
+ * plus for a > 1 the pair of decaying exponentials from t = |z|^{1/a}e^{±iπ/a}.
+ */
+export function mittagLefflerAsymptotic(
+  a: number,
+  b: number,
+  z: number
+): number {
+  let sum = 0;
+  let previous = Infinity;
+  for (let k = 1; k <= 80; k += 1) {
+    const term = -(z ** -k) * reciprocalGamma(b - a * k);
+    if (term !== 0) {
+      if (Math.abs(term) > previous) break;
+      previous = Math.abs(term);
+    }
+    sum += term;
+  }
+  if (a > 1) {
+    const r = Math.abs(z) ** (1 / a);
+    const theta = Math.PI / a;
+    sum +=
+      (2 / a) *
+      r ** (1 - b) *
+      Math.exp(r * Math.cos(theta)) *
+      Math.cos((1 - b) * theta + r * Math.sin(theta));
+  }
+  return sum;
+}
+
+function mittagLefflerSeries(a: number, b: number, z: number): number {
   let sum = 0;
   let quiet = 0;
   for (let k = 0; k < 600; k += 1) {

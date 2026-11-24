@@ -658,6 +658,44 @@ export function leadingTermExactly(
   }
 }
 
+/**
+ * Whether a step function in `node` has its argument on a jump at the point:
+ * ⌊g⌋ or ⌈g⌉ with g(a) whole, round with g(a) a half, sign with g(a) zero.
+ * Undecidable counts as yes, which only sends the limit the slower way.
+ */
+function stepAtPoint(
+  node: Node,
+  variable: string,
+  approach: Approach & { kind: "point" }
+): boolean {
+  let found = false;
+  visit(node, (child) => {
+    if (found || child.type !== "FunctionCall" || child.args.length !== 1)
+      return;
+    const name = child.callee.symbol;
+    if (!["floor", "ceil", "round", "sign"].includes(name)) return;
+    const [arg] = child.args;
+    if (!dependsOn(arg, variable)) return;
+    const value = exactConstant(
+      replaceIdentifier(arg, variable, approach.node)
+    );
+    if (value === undefined) {
+      found = true;
+      return;
+    }
+    const r = X.asRational(value);
+    if (r === undefined) {
+      // Irrational, so not whole and not a half; but zero for sign is
+      // rational, so nothing here is a jump.
+      return;
+    }
+    if (name === "sign") found = r.n === 0n;
+    else if (name === "round") found = r.d === 2n;
+    else found = r.d === 1n;
+  });
+  return found;
+}
+
 function limitByRules(
   node: Node,
   variable: string,
@@ -668,8 +706,11 @@ function limitByRules(
     const value = exactConstant(node);
     return value === undefined ? undefined : { kind: "finite", value };
   }
-  // Continuous at a finite point: just substitute.
-  if (approach.kind === "point") {
+  // Continuous at a finite point: just substitute. Not across a step: two
+  // samples cannot see the jump of ⌊1 − x⁴⌋ at 0, because 1 − x⁴ is 1 in a
+  // double there, so a step function whose argument lands on a jump is left
+  // to the one-sided rule, which proves the side.
+  if (approach.kind === "point" && !stepAtPoint(node, variable, approach)) {
     const at = evaluate(node, { [variable]: approach.value });
     const beside = evaluate(node, { [variable]: near(approach) });
     if (
@@ -1032,13 +1073,52 @@ function functionLimit(
       };
     }
     const n = Number(r.n);
-    const offset = evaluate(node.args[0], { [variable]: near(approach) }) - v;
-    if (!Number.isFinite(offset)) return undefined;
+    // Which side of n the argument is on, proved: a sample cannot say.
+    // ⌊1 − x⁴⌋ at 0⁺ has 1 − 10⁻²⁸ beside the point, which is 1 in a
+    // double, and reading that off gave 1 where the answer is 0.
+    const offset = eventualSign(
+      {
+        type: "BinaryOperator",
+        name: "Subtract",
+        left: node.args[0],
+        right: numberNode(n),
+      },
+      variable,
+      approach
+    );
+    if (offset === undefined) return undefined;
     record("one-sided");
     const below = offset < 0;
     const above = offset > 0;
     const k = name === "floor" ? (below ? n - 1 : n) : above ? n + 1 : n;
     return { kind: "finite", value: X.fromInteger(k) };
+  }
+  // sign at 0 and round at a half: the side, proved, as for floor above.
+  if (name === "sign" || name === "round") {
+    const r = X.asRational(inner.value);
+    const jump = r !== undefined && (name === "sign" ? r.n === 0n : r.d === 2n);
+    if (jump) {
+      const side = eventualSign(
+        {
+          type: "BinaryOperator",
+          name: "Subtract",
+          left: node.args[0],
+          right: X.toNode(inner.value),
+        },
+        variable,
+        approach
+      );
+      if (side === undefined) return undefined;
+      record("one-sided");
+      if (name === "sign")
+        return { kind: "finite", value: X.fromInteger(side) };
+      const half = Number(r.n) / Number(r.d);
+      // Desmos rounds a half away from zero... only at the point itself;
+      // beside it the side decides.
+      const k =
+        side > 0 ? half + 0.5 : side < 0 ? half - 0.5 : Math.round(half);
+      return { kind: "finite", value: X.fromInteger(k) };
+    }
   }
   if (inner.value.length === 0) {
     if (name === "ln") {

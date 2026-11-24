@@ -76,7 +76,11 @@ import {
   type Bound,
   type Limit,
 } from "./symbolic/definite";
-import { logSubstitution, parametricLimit } from "./symbolic/limitRewrites";
+import {
+  logSubstitution,
+  parametricLimit,
+  parametricScope,
+} from "./symbolic/limitRewrites";
 import {
   findLimit,
   numericEvidence,
@@ -2544,7 +2548,7 @@ export default class PhysicsLabSession {
                 name: "L'Hôpital's rule, with letters",
                 steps: [
                   {
-                    say: `Top and bottom are both 0 at the point whatever ${names} is, so L'Hôpital's rule applies${parametric.applications > 1 ? `, ${parametric.applications} times` : ""}, with ${names} kept as ${parametric.parameters.length > 1 ? "letters" : "a letter"}.`,
+                    say: `Top and bottom are both 0 at the point ${parametric.everyValue ? `whatever ${names} is` : `for every ${names} where the expression is defined`}, so L'Hôpital's rule applies${parametric.applications > 1 ? `, ${parametric.applications} times` : ""}, with ${names} kept as ${parametric.parameters.length > 1 ? "letters" : "a letter"}.`,
                     lines: [
                       {
                         kind: "limit",
@@ -2559,11 +2563,8 @@ export default class PhysicsLabSession {
                         equals: true,
                       },
                     ],
-                    why:
-                      parametric.condition === undefined
-                        ? `It holds for every value of ${names}.`
-                        : `It holds wherever ${emit(parametric.condition)} ≠ 0.`,
-                    proof: `Each zero at the point is structural, the same for every value of ${names}. The formula was also checked against the limit proved with numbers put in for ${names}, at ${parametric.checkedAt.length} sets of values.`,
+                    why: parametricScope(parametric, emit),
+                    proof: `Each zero at the point is structural: the same for every value of ${names} at which the expression is defined. The formula was also checked against the limit proved with numbers put in for ${names}, at ${parametric.checkedAt.length} sets of values.`,
                   },
                 ],
               },

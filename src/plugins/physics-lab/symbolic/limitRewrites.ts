@@ -53,7 +53,70 @@ export interface ParametricLimit {
   condition?: Node;
   /** Parameter values at which the engine's proved limit agreed. */
   checkedAt: Record<string, number>[];
+  /**
+   * Whether the formula is claimed for every value of the letters. Only
+   * when everything in the expression is defined on the whole real line;
+   * otherwise it holds where the expression is defined near the point.
+   */
+  everyValue: boolean;
+  /** Sampled values with no real approach to the point, e.g. a = 7. */
+  noApproachAt: Record<string, number>[];
 }
+
+/**
+ * Functions defined, and smooth, at every real argument. Anything else (a
+ * root, a logarithm, a power with a fractional exponent, a pole) can have no
+ * real values near the point for some values of the letters: the
+ * 2026-11-24 review found a limit claimed "for every a" with no real
+ * approach at all at a = 7.
+ */
+const TOTAL = new Set([
+  "sin",
+  "cos",
+  "exp",
+  "sinh",
+  "cosh",
+  "tanh",
+  "arctan",
+  "arcsinh",
+  "abs",
+  "erf",
+]);
+
+function definedEverywhere(node: Node, variable: string): boolean {
+  let ok = true;
+  visit(node, (child) => {
+    if (!ok) return;
+    if (child.type === "FunctionCall" && !TOTAL.has(child.callee.symbol))
+      ok = false;
+    if (child.type === "BinaryOperator" && child.name === "Exponent") {
+      const n = constantValue(child.right);
+      if (n === undefined || !Number.isInteger(n) || n < 0) {
+        // e^{u} is fine; anything else to a non-whole power is not.
+        const eBase =
+          child.left.type === "Identifier" && child.left.symbol === "e";
+        if (!eBase) ok = false;
+      }
+    }
+  });
+  // Divisions inside the numerator or denominator could vanish for some
+  // value of a letter; only the one top-level bar is accounted for.
+  const ratio = asRatio(fold(node));
+  for (const side of [ratio.numerator, ratio.denominator])
+    visit(side, (child) => {
+      if (
+        child.type === "BinaryOperator" &&
+        child.name === "Divide" &&
+        !dependsOn(child.right, variable) &&
+        constantValue(child.right) === undefined
+      )
+        ok = false;
+    });
+  return ok;
+}
+
+/** Whole numbers and halves in [−10, 10], 0 and 1 included. */
+const GRID = Array.from({ length: 41 }, (_, i) => -10 + i / 2);
 
 const NOT_PARAMETERS = new Set(["e", "pi", "tau"]);
 
@@ -69,11 +132,6 @@ function parametersOf(node: Node, variable: string): string[] {
 }
 
 const isZero = (node: Node) => constantValue(fold(node)) === 0;
-
-/** Parameter values to check at: away from 0, 1 and each other, and
- * exact, since the engine decides with exact numbers and 0.7 as a double is
- * not 7/10. */
-const SAMPLES = [2, -3, 5, 0.5];
 
 export function parametricLimit(
   node: Node,
@@ -108,15 +166,17 @@ export function parametricLimit(
   }
   if (value === undefined || applications === 0) return undefined;
 
-  // Held to the engine's proved limits with numbers in place of the letters.
+  // Held to the engine's proved limits with numbers in place of the letters,
+  // over a grid of whole numbers and halves, each letter offset from the
+  // next so that two letters are not always equal. A disagreement anywhere
+  // refuses the formula; a value with no approach is recorded and said.
   const checkedAt: Record<string, number>[] = [];
-  for (let i = 0; i < SAMPLES.length; i++) {
+  const noApproachAt: Record<string, number>[] = [];
+  for (let i = 0; i < GRID.length; i++) {
     const bindings: Record<string, number> = {};
     parameters.forEach((p, j) => {
-      bindings[p] = SAMPLES[(i + j) % SAMPLES.length];
+      bindings[p] = GRID[(i + 7 * j) % GRID.length];
     });
-    const expected = evaluate(value, bindings);
-    if (!Number.isFinite(expected)) continue;
     let numeric = node;
     for (const p of parameters)
       numeric = replaceIdentifier(numeric, p, {
@@ -124,14 +184,69 @@ export function parametricLimit(
         value: bindings[p],
       });
     const found = findLimit(numeric, variable, at, side).answer;
-    if (found.kind !== "value" || found.limit.kind !== "finite") continue;
+    if (found.kind === "no-approach" || found.kind === "one-side-only") {
+      noApproachAt.push(bindings);
+      continue;
+    }
+    const expected = evaluate(value, bindings);
+    if (found.kind !== "value") continue;
+    if (found.limit.kind !== "finite" || !Number.isFinite(expected)) {
+      // The formula says nothing finite where the limit is a number, or
+      // the other way round: only allowed where the stated condition fails.
+      if (condition !== undefined && evaluate(condition, bindings) === 0)
+        continue;
+      return undefined;
+    }
     const got = X.toNumber(found.limit.value);
     if (Math.abs(got - expected) > 1e-9 * Math.max(1, Math.abs(expected)))
       return undefined;
     checkedAt.push(bindings);
   }
-  if (checkedAt.length < 2) return undefined;
-  return { value, parameters, applications, condition, checkedAt };
+  if (checkedAt.length < 4) return undefined;
+  const everyValue =
+    noApproachAt.length === 0 && definedEverywhere(node, variable);
+  return {
+    value,
+    parameters,
+    applications,
+    condition,
+    checkedAt,
+    everyValue,
+    noApproachAt,
+  };
+}
+
+/**
+ * Where a parametric limit holds, in words, for the panel and the Calculus
+ * tab alike: every value only when nothing in it can be undefined, and
+ * otherwise where the expression is defined near the point, with any value
+ * found to have no approach named.
+ */
+export function parametricScope(
+  found: ParametricLimit,
+  emit: (node: Node) => string
+): string {
+  const names = found.parameters.join(", ");
+  const parts: string[] = [];
+  if (found.everyValue && found.condition === undefined)
+    return `It holds for every value of ${names}.`;
+  if (found.everyValue)
+    return `It holds wherever ${emit(found.condition!)} ≠ 0.`;
+  parts.push(
+    `It holds for the values of ${names} where the expression is defined near the point${found.condition === undefined ? "" : ` and ${emit(found.condition)} ≠ 0`}.`
+  );
+  if (found.noApproachAt.length > 0) {
+    const shown = found.noApproachAt
+      .slice(0, 3)
+      .map((b) =>
+        Object.entries(b)
+          .map(([k, v]) => `${k} = ${v}`)
+          .join(", ")
+      )
+      .join("; ");
+    parts.push(`There is no real approach at all at ${shown}.`);
+  }
+  return parts.join(" ");
 }
 
 export interface LogSubstitution {

@@ -389,6 +389,33 @@ const SPECIAL_CASES: [
     1e-5,
   ],
   [R`E_{ML}\left(0.5,1,x\right)`, "E_ML", (x) => [0.5, 1, x], 1e-4],
+  // 2026-11-24 review: J_32(0) came out 1 (the trapezoid rule aliased), and
+  // E_{1,1}(-30) came out -1521480 (the series cancelled in a float).
+  [
+    R`\operatorname{BesselJ}\left(32,x-0.7\right)`,
+    "BesselJ",
+    (x) => [32, x - 0.7],
+    1e-5,
+  ],
+  [
+    R`\operatorname{BesselJ}\left(5,30y\right)`,
+    "BesselJ",
+    (_, y) => [5, 30 * y],
+    1e-5,
+  ],
+  [R`E_{ML}\left(1,1,10x-37\right)`, "E_ML", (x) => [1, 1, 10 * x - 37], 1e-5],
+  [
+    R`E_{ML}\left(1.5,1,-30-10y\right)`,
+    "E_ML",
+    (_, y) => [1.5, 1, -30 - 10 * y],
+    1e-4,
+  ],
+  [
+    R`E_{ML}\left(0.5,1,3x-6.5\right)`,
+    "E_ML",
+    (x) => [0.5, 1, 3 * x - 6.5],
+    1e-4,
+  ],
   [R`E_{ML}\left(1,2,y\right)`, "E_ML", (_, y) => [1, 2, y], 1e-4],
 ];
 

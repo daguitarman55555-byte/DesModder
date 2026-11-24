@@ -57,8 +57,27 @@ describe("values known to many digits", () => {
     ["K(1/√2)", () => ellipticK(Math.SQRT1_2), 1.8540746773013719],
     ["E_{1,1}(1) = e", () => mittagLeffler(1, 1, 1), Math.E],
     ["E_{2,1}(−π²) = cos π", () => mittagLeffler(2, 1, -Math.PI * Math.PI), -1],
+    ["E_{2,1}(−400) = cos 20", () => mittagLeffler(2, 1, -400), Math.cos(20)],
+    [
+      "E_{1,2}(−20) = (e^{−20} − 1)/(−20)",
+      () => mittagLeffler(1, 2, -20),
+      (Math.exp(-20) - 1) / -20,
+    ],
   ])("%s", (_, f, expected) => {
     expect(f()).toBeCloseTo(expected, 10);
+  });
+
+  // 2026-11-24 review: the series cancels for large negative z; these are
+  // held relatively, since e^{−30} is below any absolute tolerance.
+  test.each<[string, () => number, number]>([
+    ["E_{1,1}(−30) = e^{−30}", () => mittagLeffler(1, 1, -30), Math.exp(-30)],
+    [
+      "E_{1/2,1}(−4.3) = erfcx(4.3)",
+      () => mittagLeffler(0.5, 1, -4.3),
+      0.12791372014976288,
+    ],
+  ])("%s", (_, f, expected) => {
+    expect(Math.abs(f() - expected) / expected).toBeLessThan(1e-8);
   });
 });
 

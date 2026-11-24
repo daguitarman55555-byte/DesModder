@@ -4,7 +4,12 @@
  * off the screen.
  */
 import { integrate } from "./integrate";
-import { definiteIntegral, DefiniteError, type Bound } from "./definite";
+import {
+  definiteIntegral,
+  DefiniteError,
+  limitOf,
+  type Bound,
+} from "./definite";
 import * as X from "./exact";
 import type { Node } from "../../../symbolic";
 import { AugBuilders } from "../../../../text-mode-core";
@@ -192,5 +197,29 @@ describe("what it refuses rather than getting wrong", () => {
         n(1)
       )
     ).toThrow(DefiniteError);
+  });
+});
+
+describe("limitOf at a jump of a step function, proved not sampled", () => {
+  // 2026-11-24 review: 1 − x⁴ is 1 in a double beside 0, and the helper read
+  // ⌊1 − x⁴⌋ there as 1. It is 0 on all of 0 < x < 1.
+  const right = {
+    kind: "point" as const,
+    node: number(0),
+    value: 0,
+    side: 1 as const,
+  };
+  const show = (node: Node) => {
+    const found = limitOf(node, "x", right);
+    return found?.kind === "finite" ? X.toLatex(found.value) : String(found);
+  };
+  test("⌊1 − x⁴⌋ at 0⁺ is 0", () => {
+    expect(
+      show(fn("floor", binop("Subtract", number(1), pow(x, number(4)))))
+    ).toBe("0");
+  });
+  test("⌈x⁴⌉ at 0⁺ is 1, and sign(x³) at 0⁺ is 1", () => {
+    expect(show(fn("ceil", pow(x, number(4))))).toBe("1");
+    expect(show(fn("sign", pow(x, number(3))))).toBe("1");
   });
 });

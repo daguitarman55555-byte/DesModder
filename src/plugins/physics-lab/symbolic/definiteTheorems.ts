@@ -34,6 +34,7 @@ import {
   power,
   quotientFactors,
   replaceIdentifier,
+  replaceSubtree,
   sameTree,
   subtract,
   topLevelTerms,
@@ -63,14 +64,19 @@ const SAMPLES = 24;
 
 const at = (b: Bound) => (b.kind === "finite" ? b.value : b.sign * Infinity);
 
-/** `c` when the node is `c·x` for a rational `c`, else undefined. */
+/**
+ * `c` when the node is `c·x` for a rational `c`, else undefined.
+ *
+ * Read off the exact polynomial, not off samples. It used to check x = 0, 1
+ * and 3, and `x + x(x−1)(x−3)` agrees with `x` at all three: the
+ * 2026-11-24 review fed Frullani such an argument and got ln 2 "proved" for
+ * an integral strictly below it.
+ */
 function rateIn(node: Node, variable: string): number | undefined {
-  const at0 = evaluate(node, { [variable]: 0 });
-  const at1 = evaluate(node, { [variable]: 1 });
-  const at3 = evaluate(node, { [variable]: 3 });
-  if (at0 !== 0 || !Number.isFinite(at1) || Math.abs(at3 - 3 * at1) > 1e-12)
-    return undefined;
-  return Q.fromNumber(at1) === undefined ? undefined : at1;
+  const poly = asQPoly(node, variable);
+  if (poly === undefined || poly.length !== 2) return undefined;
+  if (!Q.isZero(poly[0]) || Q.isZero(poly[1])) return undefined;
+  return Q.toNumber(poly[1]);
 }
 
 function rationalNodeOf(value: number): Node | undefined {
@@ -269,16 +275,17 @@ const logAffineCosine: Named = (f, variable, lower, upper) => {
   if (!isZeroBound(lower) || !isMultipleOfPi(upper, 1)) return undefined;
   if (!isCall(f, "ln") || f.type !== "FunctionCall") return undefined;
   const [inside] = f.args;
-  // A + B cos x, read at three points.
-  const cosAt = (x: number) => evaluate(inside, { [variable]: x });
-  const A = cosAt(Math.PI / 2);
-  const B = cosAt(0) - A;
-  for (const x of [0.3, 1.1, 2.4])
-    if (Math.abs(cosAt(x) - (A + B * Math.cos(x))) > 1e-12) return undefined;
-  const qa = Q.fromNumber(A);
-  const qb = Q.fromNumber(B);
-  if (qa === undefined || qb === undefined || !(A > Math.abs(B)))
-    return undefined;
+  // A + B cos x, read exactly: cos x replaced by a fresh name, nothing else
+  // in the variable may be left, and what remains must be linear in it.
+  // Three sample points used to decide this, which is not a proof.
+  const c = "c_{osx}";
+  const inC = replaceSubtree(inside, call("cos", id(variable)), id(c));
+  if (dependsOn(inC, variable)) return undefined;
+  const poly = asQPoly(inC, c);
+  if (poly === undefined || poly.length !== 2) return undefined;
+  const A = Q.toNumber(poly[0]);
+  const B = Q.toNumber(poly[1]);
+  if (!(A > Math.abs(B))) return undefined;
   const root = power(
     rationalNodeOf(A * A - B * B)!,
     divide(number(1), number(2))
@@ -530,3 +537,6 @@ export function theoremDefinite(
   } else if (!found.proved) return undefined;
   return { ...found, value };
 }
+
+/** For tests: the shape readers, which must be exact, not sampled. */
+export const forTesting = { rateIn };

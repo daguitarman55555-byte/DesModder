@@ -214,6 +214,21 @@ const piecewise = (condition: Node, consequent: Node, alternate: Node) =>
 /** How Desmos parses a missing "otherwise". */
 const UNDEFINED = { type: "Constant", value: NaN } as unknown as Node;
 
+describe("a step whose argument lands on a jump, decided by a proof", () => {
+  // Reported by the 2026-11-24 review: 1 − x⁴ is 1 in a double beside 0, so
+  // sampling read ⌊1 − x⁴⌋ there as 1. It is 0 on all of 0 < x < 1.
+  test("⌊1 − x⁴⌋ at 0⁺ is 0", () => {
+    const f = fn("floor", sub(n(1), pow(x, n(4))));
+    expect(limit(f, ZERO, "right")).toBe("0");
+    expect(limit(f, ZERO)).toBe("0");
+  });
+  test("⌈x⁴⌉ at 0 is 1, ⌊−x²⌋ is −1, sign(x³) differs by side", () => {
+    expect(limit(fn("ceil", pow(x, n(4))), ZERO)).toBe("1");
+    expect(limit(fn("floor", negative(pow(x, n(2)))), ZERO)).toBe("-1");
+    expect(limit(fn("sign", pow(x, n(3))), ZERO)).toBe("DNE -1 1");
+  });
+});
+
 describe("piecewise functions and jumps, side by side", () => {
   const ONE = at(n(1), 1);
   const TWO = at(n(2), 2);

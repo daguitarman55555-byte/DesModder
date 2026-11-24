@@ -4586,6 +4586,8 @@ var CalcEngine = (() => {
       case "BinaryOperator":
         return binaryDerivative(node, variable);
       case "FunctionCall":
+        if (node.callee.symbol !== variable && !node.args.some((arg) => dependsOn(arg, variable)))
+          return number2(0);
         return functionCallDerivative(node, variable);
       case "Factorial":
         if (!dependsOn(node.arg, variable))
@@ -5089,6 +5091,46 @@ var CalcEngine = (() => {
     return Math.PI / (2 * a);
   }
   function mittagLeffler(a, b, z) {
+    if (z < 0 && a > 0 && a <= 2) {
+      const closed = mittagLefflerOne(a, b, z);
+      if (closed !== void 0)
+        return closed;
+      if (Math.abs(z) ** (1 / a) > 14)
+        return mittagLefflerAsymptotic(a, b, z);
+    }
+    return mittagLefflerSeries(a, b, z);
+  }
+  function mittagLefflerOne(a, b, z) {
+    if (a !== 1 || !Number.isInteger(b) || b < 1 || b > 8)
+      return void 0;
+    let partial = 0;
+    let term2 = 1;
+    for (let k = 0; k < b - 1; k += 1) {
+      partial += term2;
+      term2 *= z / (k + 1);
+    }
+    return z ** (1 - b) * (Math.exp(z) - partial);
+  }
+  function mittagLefflerAsymptotic(a, b, z) {
+    let sum3 = 0;
+    let previous = Infinity;
+    for (let k = 1; k <= 80; k += 1) {
+      const term2 = -(z ** -k) * reciprocalGamma(b - a * k);
+      if (term2 !== 0) {
+        if (Math.abs(term2) > previous)
+          break;
+        previous = Math.abs(term2);
+      }
+      sum3 += term2;
+    }
+    if (a > 1) {
+      const r = Math.abs(z) ** (1 / a);
+      const theta = Math.PI / a;
+      sum3 += 2 / a * r ** (1 - b) * Math.exp(r * Math.cos(theta)) * Math.cos((1 - b) * theta + r * Math.sin(theta));
+    }
+    return sum3;
+  }
+  function mittagLefflerSeries(a, b, z) {
     let sum3 = 0;
     let quiet = 0;
     for (let k = 0; k < 600; k += 1) {
@@ -8951,11 +8993,22 @@ var CalcEngine = (() => {
         return void 0;
     }
   }
+  function exactCoefficient(v) {
+    for (let d = 1; d <= 1e3; d++) {
+      const n = Math.round(v * d);
+      if (Math.abs(n / d - v) < 1e-12 * Math.max(1, Math.abs(v)))
+        return rationalNode({ n, d });
+    }
+    return void 0;
+  }
   function fromPoly(p, u) {
     let out = number2(0);
     for (const [k, v] of p) {
       const [c, s] = parse2(k);
-      let term2 = number2(v);
+      const coefficient = exactCoefficient(v);
+      if (coefficient === void 0)
+        return void 0;
+      let term2 = coefficient;
       if (c > 0)
         term2 = multiply(
           term2,
@@ -16290,12 +16343,43 @@ var CalcEngine = (() => {
       throw error2;
     }
   }
+  function stepAtPoint(node, variable, approach) {
+    let found = false;
+    visit(node, (child) => {
+      if (found || child.type !== "FunctionCall" || child.args.length !== 1)
+        return;
+      const name = child.callee.symbol;
+      if (!["floor", "ceil", "round", "sign"].includes(name))
+        return;
+      const [arg] = child.args;
+      if (!dependsOn(arg, variable))
+        return;
+      const value = exactConstant(
+        replaceIdentifier(arg, variable, approach.node)
+      );
+      if (value === void 0) {
+        found = true;
+        return;
+      }
+      const r = asRational(value);
+      if (r === void 0) {
+        return;
+      }
+      if (name === "sign")
+        found = r.n === 0n;
+      else if (name === "round")
+        found = r.d === 2n;
+      else
+        found = r.d === 1n;
+    });
+    return found;
+  }
   function limitByRules(node, variable, approach, record2) {
     if (!dependsOn(node, variable)) {
       const value = exactConstant(node);
       return value === void 0 ? void 0 : { kind: "finite", value };
     }
-    if (approach.kind === "point") {
+    if (approach.kind === "point" && !stepAtPoint(node, variable, approach)) {
       const at2 = evaluate(node, { [variable]: approach.value });
       const beside = evaluate(node, { [variable]: near(approach) });
       if (Number.isFinite(at2) && Number.isFinite(beside) && Math.abs(at2 - beside) < 1e-4 * Math.max(1, Math.abs(at2))) {
@@ -16568,14 +16652,47 @@ var CalcEngine = (() => {
         };
       }
       const n = Number(r.n);
-      const offset = evaluate(node.args[0], { [variable]: near(approach) }) - v;
-      if (!Number.isFinite(offset))
+      const offset = eventualSign(
+        {
+          type: "BinaryOperator",
+          name: "Subtract",
+          left: node.args[0],
+          right: number2(n)
+        },
+        variable,
+        approach
+      );
+      if (offset === void 0)
         return void 0;
       record2("one-sided");
       const below = offset < 0;
       const above = offset > 0;
       const k = name === "floor" ? below ? n - 1 : n : above ? n + 1 : n;
       return { kind: "finite", value: fromInteger(k) };
+    }
+    if (name === "sign" || name === "round") {
+      const r = asRational(inner.value);
+      const jump = r !== void 0 && (name === "sign" ? r.n === 0n : r.d === 2n);
+      if (jump) {
+        const side = eventualSign(
+          {
+            type: "BinaryOperator",
+            name: "Subtract",
+            left: node.args[0],
+            right: toNode(inner.value)
+          },
+          variable,
+          approach
+        );
+        if (side === void 0)
+          return void 0;
+        record2("one-sided");
+        if (name === "sign")
+          return { kind: "finite", value: fromInteger(side) };
+        const half2 = Number(r.n) / Number(r.d);
+        const k = side > 0 ? half2 + 0.5 : side < 0 ? half2 - 0.5 : Math.round(half2);
+        return { kind: "finite", value: fromInteger(k) };
+      }
     }
     if (inner.value.length === 0) {
       if (name === "ln") {
@@ -17241,12 +17358,12 @@ var CalcEngine = (() => {
   var SAMPLES2 = 24;
   var at = (b) => b.kind === "finite" ? b.value : b.sign * Infinity;
   function rateIn(node, variable) {
-    const at0 = evaluate(node, { [variable]: 0 });
-    const at1 = evaluate(node, { [variable]: 1 });
-    const at3 = evaluate(node, { [variable]: 3 });
-    if (at0 !== 0 || !Number.isFinite(at1) || Math.abs(at3 - 3 * at1) > 1e-12)
+    const poly = asQPoly(node, variable);
+    if (poly === void 0 || poly.length !== 2)
       return void 0;
-    return fromNumber(at1) === void 0 ? void 0 : at1;
+    if (!isZero(poly[0]) || isZero(poly[1]))
+      return void 0;
+    return toNumber(poly[1]);
   }
   function rationalNodeOf(value) {
     const q2 = fromNumber(value);
@@ -17420,15 +17537,16 @@ var CalcEngine = (() => {
     if (!isCall(f, "ln") || f.type !== "FunctionCall")
       return void 0;
     const [inside] = f.args;
-    const cosAt = (x) => evaluate(inside, { [variable]: x });
-    const A = cosAt(Math.PI / 2);
-    const B = cosAt(0) - A;
-    for (const x of [0.3, 1.1, 2.4])
-      if (Math.abs(cosAt(x) - (A + B * Math.cos(x))) > 1e-12)
-        return void 0;
-    const qa = fromNumber(A);
-    const qb = fromNumber(B);
-    if (qa === void 0 || qb === void 0 || !(A > Math.abs(B)))
+    const c = "c_{osx}";
+    const inC = replaceSubtree(inside, call("cos", id3(variable)), id3(c));
+    if (dependsOn(inC, variable))
+      return void 0;
+    const poly = asQPoly(inC, c);
+    if (poly === void 0 || poly.length !== 2)
+      return void 0;
+    const A = toNumber(poly[0]);
+    const B = toNumber(poly[1]);
+    if (!(A > Math.abs(B)))
       return void 0;
     const root2 = power2(
       rationalNodeOf(A * A - B * B),
@@ -19111,6 +19229,43 @@ var CalcEngine = (() => {
   }
 
   // src/plugins/physics-lab/symbolic/limitRewrites.ts
+  var TOTAL = /* @__PURE__ */ new Set([
+    "sin",
+    "cos",
+    "exp",
+    "sinh",
+    "cosh",
+    "tanh",
+    "arctan",
+    "arcsinh",
+    "abs",
+    "erf"
+  ]);
+  function definedEverywhere(node, variable) {
+    let ok = true;
+    visit(node, (child) => {
+      if (!ok)
+        return;
+      if (child.type === "FunctionCall" && !TOTAL.has(child.callee.symbol))
+        ok = false;
+      if (child.type === "BinaryOperator" && child.name === "Exponent") {
+        const n = constantValue(child.right);
+        if (n === void 0 || !Number.isInteger(n) || n < 0) {
+          const eBase = child.left.type === "Identifier" && child.left.symbol === "e";
+          if (!eBase)
+            ok = false;
+        }
+      }
+    });
+    const ratio = asRatio(fold(node));
+    for (const side of [ratio.numerator, ratio.denominator])
+      visit(side, (child) => {
+        if (child.type === "BinaryOperator" && child.name === "Divide" && !dependsOn(child.right, variable) && constantValue(child.right) === void 0)
+          ok = false;
+      });
+    return ok;
+  }
+  var GRID = Array.from({ length: 41 }, (_, i) => -10 + i / 2);
   var NOT_PARAMETERS = /* @__PURE__ */ new Set(["e", "pi", "tau"]);
   function parametersOf(node, variable) {
     const callees = /* @__PURE__ */ new Set();
@@ -19123,7 +19278,6 @@ var CalcEngine = (() => {
     );
   }
   var isZero3 = (node) => constantValue(fold(node)) === 0;
-  var SAMPLES3 = [2, -3, 5, 0.5];
   function parametricLimit(node, variable, at2, side) {
     if (at2.kind !== "finite")
       return void 0;
@@ -19157,14 +19311,12 @@ var CalcEngine = (() => {
     if (value === void 0 || applications === 0)
       return void 0;
     const checkedAt = [];
-    for (let i = 0; i < SAMPLES3.length; i++) {
+    const noApproachAt = [];
+    for (let i = 0; i < GRID.length; i++) {
       const bindings = {};
       parameters.forEach((p, j) => {
-        bindings[p] = SAMPLES3[(i + j) % SAMPLES3.length];
+        bindings[p] = GRID[(i + 7 * j) % GRID.length];
       });
-      const expected = evaluate(value, bindings);
-      if (!Number.isFinite(expected))
-        continue;
       let numeric = node;
       for (const p of parameters)
         numeric = replaceIdentifier(numeric, p, {
@@ -19172,16 +19324,53 @@ var CalcEngine = (() => {
           value: bindings[p]
         });
       const found = findLimit(numeric, variable, at2, side).answer;
-      if (found.kind !== "value" || found.limit.kind !== "finite")
+      if (found.kind === "no-approach" || found.kind === "one-side-only") {
+        noApproachAt.push(bindings);
         continue;
+      }
+      const expected = evaluate(value, bindings);
+      if (found.kind !== "value")
+        continue;
+      if (found.limit.kind !== "finite" || !Number.isFinite(expected)) {
+        if (condition !== void 0 && evaluate(condition, bindings) === 0)
+          continue;
+        return void 0;
+      }
       const got = toNumber2(found.limit.value);
       if (Math.abs(got - expected) > 1e-9 * Math.max(1, Math.abs(expected)))
         return void 0;
       checkedAt.push(bindings);
     }
-    if (checkedAt.length < 2)
+    if (checkedAt.length < 4)
       return void 0;
-    return { value, parameters, applications, condition, checkedAt };
+    const everyValue = noApproachAt.length === 0 && definedEverywhere(node, variable);
+    return {
+      value,
+      parameters,
+      applications,
+      condition,
+      checkedAt,
+      everyValue,
+      noApproachAt
+    };
+  }
+  function parametricScope(found, emit2) {
+    const names = found.parameters.join(", ");
+    const parts = [];
+    if (found.everyValue && found.condition === void 0)
+      return `It holds for every value of ${names}.`;
+    if (found.everyValue)
+      return `It holds wherever ${emit2(found.condition)} \u2260 0.`;
+    parts.push(
+      `It holds for the values of ${names} where the expression is defined near the point${found.condition === void 0 ? "" : ` and ${emit2(found.condition)} \u2260 0`}.`
+    );
+    if (found.noApproachAt.length > 0) {
+      const shown = found.noApproachAt.slice(0, 3).map(
+        (b) => Object.entries(b).map(([k, v]) => `${k} = ${v}`).join(", ")
+      ).join("; ");
+      parts.push(`There is no real approach at all at ${shown}.`);
+    }
+    return parts.join(" ");
   }
   function logSubstitution(node, variable, at2, side) {
     let target;
@@ -19846,9 +20035,9 @@ var CalcEngine = (() => {
     const inPosition = linearIn(inVelocity.b, dependent);
     if (inPosition === void 0)
       return notLinear(dependent, dependent, independent);
-    const p = exactCoefficient(inVelocity.a);
-    const q2 = exactCoefficient(inPosition.a);
-    const r = exactCoefficient(inPosition.b);
+    const p = exactCoefficient2(inVelocity.a);
+    const q2 = exactCoefficient2(inPosition.a);
+    const r = exactCoefficient2(inPosition.b);
     if (p === void 0 || q2 === void 0 || r === void 0) {
       return {
         ok: false,
@@ -19936,7 +20125,7 @@ var CalcEngine = (() => {
       method: "Complex characteristic roots, a damped oscillation"
     };
   }
-  function exactCoefficient(node) {
+  function exactCoefficient2(node) {
     const value = evaluateExact(node);
     if (value === void 0)
       return void 0;
@@ -21784,10 +21973,10 @@ var CalcEngine = (() => {
       return {
         latex: emit(parametric.value),
         verdict: "Proved",
-        method: `L'H\xF4pital's rule ${parametric.applications === 1 ? "once" : `${parametric.applications} times`}, with ${names} left as ${parametric.parameters.length > 1 ? "letters" : "a letter"}: numerator and denominator are both 0 at the point whatever the value${parametric.parameters.length > 1 ? "s" : ""} of ${names}.`,
+        method: `L'H\xF4pital's rule ${parametric.applications === 1 ? "once" : `${parametric.applications} times`}, with ${names} left as ${parametric.parameters.length > 1 ? "letters" : "a letter"}: numerator and denominator are both 0 at the point ${parametric.everyValue ? `whatever the value${parametric.parameters.length > 1 ? "s" : ""} of ${names}` : `for every ${names} where the expression is defined`}.`,
         notes: [
-          parametric.condition === void 0 ? `This holds for every value of ${names}.` : `This holds wherever \\(${emit(parametric.condition)}\\neq0\\).`,
-          `Checked against the limit proved with numbers in place of the letters: ${checked}.`
+          parametricScope(parametric, emit),
+          `Checked against the limit proved with numbers in place of the letters, at ${parametric.checkedAt.length} sets of values (whole numbers and halves from \u221210 to 10), e.g. ${checked.split("; ").slice(0, 2).join("; ")}.`
         ]
       };
     }

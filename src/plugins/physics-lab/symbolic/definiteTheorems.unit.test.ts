@@ -2,7 +2,7 @@
  * Exact definite integrals from theorems about the interval: the book of
  * integrals' F17–F24 exercises that have no antiderivative to evaluate.
  */
-import { theoremDefinite } from "./definiteTheorems";
+import { forTesting, theoremDefinite } from "./definiteTheorems";
 import type { Bound } from "./definite";
 import { evaluate, type Node } from "../../../symbolic";
 import { AugBuilders } from "../../../../text-mode-core";
@@ -59,6 +59,33 @@ describe("named results", () => {
       (Math.PI / 2) * Math.LN2,
       true
     );
+  });
+
+  test("Frullani refuses an argument that only looks like c·x at samples", () => {
+    // 2026-11-24 review: x + x(x−1)(x−3) agrees with x at 0, 1 and 3, the
+    // old sampled check, and Frullani "proved" ln 2 for an integral that is
+    // strictly smaller. The shape is now read off the exact polynomial.
+    const fake = add(x, mul(mul(x, sub(x, number(1))), sub(x, number(3))));
+    const integrand = div(
+      sub(pow(id("e"), neg(fake)), pow(id("e"), neg(mul(number(2), x)))),
+      x
+    );
+    expect(forTesting.rateIn(fake, "x")).toBeUndefined();
+    expect(forTesting.rateIn(mul(number(3), x), "x")).toBe(3);
+    const result = theoremDefinite(integrand, "x", n(0), INF);
+    if (result !== undefined) expect(result.value).not.toBeCloseTo(Math.LN2, 6);
+  });
+
+  test("ln(A + B cos x) is read exactly, not at three points", () => {
+    // Agrees with 2 + cos x at π/2, 0, 0.3, 1.1 and 2.4 only by being built to.
+    const bump = mul(
+      mul(mul(sub(x, number(0.3)), sub(x, number(1.1))), sub(x, number(2.4))),
+      mul(x, sub(x, div(pi, number(2))))
+    );
+    const inside = add(add(number(2), fn("cos", x)), bump);
+    const result = theoremDefinite(fn("ln", inside), "x", n(0), bound(pi));
+    if (result !== undefined)
+      expect(result.method).not.toContain("A + B cos x");
   });
 
   test("#424: ln x/(x² + 1) on [0, ∞) is 0", () => {

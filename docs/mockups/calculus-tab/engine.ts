@@ -51,6 +51,7 @@ import {
 import {
   logSubstitution,
   parametricLimit,
+  parametricScope,
 } from "../../../src/plugins/physics-lab/symbolic/limitRewrites";
 import { solveFirstOrder } from "../../../src/plugins/physics-lab/symbolic/ode";
 import {
@@ -1204,12 +1205,10 @@ function rewrittenLimit(
     return {
       latex: emit(parametric.value),
       verdict: "Proved",
-      method: `L'Hôpital's rule ${parametric.applications === 1 ? "once" : `${parametric.applications} times`}, with ${names} left as ${parametric.parameters.length > 1 ? "letters" : "a letter"}: numerator and denominator are both 0 at the point whatever the value${parametric.parameters.length > 1 ? "s" : ""} of ${names}.`,
+      method: `L'Hôpital's rule ${parametric.applications === 1 ? "once" : `${parametric.applications} times`}, with ${names} left as ${parametric.parameters.length > 1 ? "letters" : "a letter"}: numerator and denominator are both 0 at the point ${parametric.everyValue ? `whatever the value${parametric.parameters.length > 1 ? "s" : ""} of ${names}` : `for every ${names} where the expression is defined`}.`,
       notes: [
-        parametric.condition === undefined
-          ? `This holds for every value of ${names}.`
-          : `This holds wherever \\(${emit(parametric.condition)}\\neq0\\).`,
-        `Checked against the limit proved with numbers in place of the letters: ${checked}.`,
+        parametricScope(parametric, emit),
+        `Checked against the limit proved with numbers in place of the letters, at ${parametric.checkedAt.length} sets of values (whole numbers and halves from −10 to 10), e.g. ${checked.split("; ").slice(0, 2).join("; ")}.`,
       ],
     };
   }

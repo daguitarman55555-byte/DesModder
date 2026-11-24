@@ -268,10 +268,16 @@ float vtFresnel(float z, bool sine) {
 // passes |z|: 16 + |z| points (at most 64) hold to 2e-7 where Simpson's
 // rule took 129 and did worse.
 float vtBesselJ(float n, float z) {
-  float N = clamp(ceil(abs(z)) + 16.0, 16.0, 64.0);
+  // The rule's error is J_{2N−n}(z) and the like, so 2N has to clear the
+  // order as well as |z|: with N = 16, cos(32u) aliased onto the constant
+  // and J_32(0) came out 1 (2026-11-24 review). Past what 128 points can
+  // resolve, no value is better than a wrong one.
+  float need = ceil(0.5 * (abs(n) + abs(z))) + 12.0;
+  if (need > 128.0) return vtUndefined();
+  float N = max(need, 16.0);
   float h = VT_PI / N;
   float sum = 0.5 * (1.0 + cos(n * VT_PI));
-  for (int i = 1; i < 64; i++) {
+  for (int i = 1; i < 128; i++) {
     if (float(i) >= N) break;
     float u = h * float(i);
     sum += cos(n * u - z * sin(u));
@@ -324,7 +330,50 @@ float vtLnGammaLarge(float x) {
 }
 // E_{a,b}(z): the series, with each large term taken through logarithms so
 // that z^k / Gamma(ak + b) does not overflow a float on the way.
+// E_{a,b}(z) for z < 0, as special.ts does it: the series there alternates
+// around a small value with terms near e^{|z|^{1/a}}, and E_{1,1}(-30) came
+// out -1521480 in a float (2026-11-24 review). a = 1 with a whole b has a
+// closed form; otherwise past r = |z|^{1/a} = 6, where a float series has
+// lost more than the asymptotic expansion leaves out (both ~3e-4 there),
+// the expansion: -sum z^{-k}/Gamma(b - ak) cut where its terms stop
+// shrinking, plus for a > 1 the two decaying exponentials.
+float vtMittagLefflerNegative(float a, float b, float z) {
+  if (a == 1.0 && b == floor(b) && b >= 1.0 && b <= 8.0) {
+    float partial = 0.0;
+    float term = 1.0;
+    for (int k = 0; k < 7; k++) {
+      if (float(k) >= b - 1.0) break;
+      partial += term;
+      term *= z / float(k + 1);
+    }
+    return vtPow(z, 1.0 - b) * (exp(z) - partial);
+  }
+  float lz = log(-z);
+  float sum = 0.0;
+  float previous = 1e30;
+  for (int k = 1; k <= 40; k++) {
+    float sgn = mod(float(k), 2.0) > 0.5 ? 1.0 : -1.0;
+    float term = sgn * exp(-float(k) * lz) * vtRGamma(b - a * float(k));
+    if (term != 0.0) {
+      if (abs(term) > previous) break;
+      previous = abs(term);
+    }
+    sum += term;
+  }
+  if (a > 1.0) {
+    float r = exp(lz / a);
+    float theta = VT_PI / a;
+    sum += (2.0 / a) * exp((1.0 - b) * log(r) + r * cos(theta))
+      * cos((1.0 - b) * theta + r * sin(theta));
+  }
+  return sum;
+}
 float vtMittagLeffler(float a, float b, float z) {
+  if (z < 0.0 && a > 0.0 && a <= 2.0) {
+    if (a == 1.0 && b == floor(b) && b >= 1.0 && b <= 8.0)
+      return vtMittagLefflerNegative(a, b, z);
+    if (exp(log(-z) / a) > 6.0) return vtMittagLefflerNegative(a, b, z);
+  }
   float sum = 0.0;
   float lz = log(abs(z));
   for (int k = 0; k <= 100; k++) {
