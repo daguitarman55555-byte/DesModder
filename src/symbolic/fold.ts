@@ -94,6 +94,20 @@ export function fold(node: Node): Node {
     }
     case "FunctionCall": {
       const args = node.args.map(fold);
+      // √(u²) is |u| everywhere, never u: a limit that returned √((a−7)²)
+      // read as a − 7 to anyone not checking the sign (2026-11-24 review).
+      if (
+        node.callee.symbol === "sqrt" &&
+        args.length === 1 &&
+        args[0].type === "BinaryOperator" &&
+        args[0].name === "Exponent" &&
+        constantValue(args[0].right) === 2
+      )
+        return {
+          type: "FunctionCall",
+          callee: id("abs"),
+          args: [args[0].left],
+        };
       const folded =
         foldKnownValue(node.callee.symbol, args) ??
         foldInverse(node.callee.symbol, args) ??

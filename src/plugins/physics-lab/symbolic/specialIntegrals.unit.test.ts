@@ -85,3 +85,12 @@ describe("one integration by parts first", () => {
   test("eˣ ln x = eˣ ln x − Ei(x)", () =>
     check(mul(pow(id("e"), x), fn("ln", x)), "Ei"));
 });
+
+describe("the cosine integrals on both sides of 0", () => {
+  // 2026-11-24 review: Ci(x) was emitted for cos x/x, and Ci is defined for
+  // positive arguments only. Ci(|x|) differentiates back on each side.
+  test("cos x/x and cosh x/x checked at negative x too", () => {
+    check(div(fn("cos", x), x), "Ci", [-2.1, -0.7, 0.6, 1.9]);
+    check(div(fn("cosh", x), x), "Chi", [-2.1, -0.7, 0.6, 1.9]);
+  });
+});

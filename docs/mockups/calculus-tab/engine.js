@@ -3585,6 +3585,12 @@ var CalcEngine = (() => {
       }
       case "FunctionCall": {
         const args = node.args.map(fold);
+        if (node.callee.symbol === "sqrt" && args.length === 1 && args[0].type === "BinaryOperator" && args[0].name === "Exponent" && constantValue(args[0].right) === 2)
+          return {
+            type: "FunctionCall",
+            callee: id3("abs"),
+            args: [args[0].left]
+          };
         const folded = foldKnownValue(node.callee.symbol, args) ?? foldInverse(node.callee.symbol, args) ?? foldParity(node.callee.symbol, args);
         return folded ?? { ...node, args };
       }
@@ -3729,9 +3735,9 @@ var CalcEngine = (() => {
       if (a !== void 0 && b !== void 0) {
         if (node.name === "Multiply")
           return rationalNode({ n: a.n * b.n, d: a.d * b.d });
-        const sign3 = node.name === "Add" ? 1 : -1;
+        const sign4 = node.name === "Add" ? 1 : -1;
         return rationalNode({
-          n: a.n * b.d + sign3 * b.n * a.d,
+          n: a.n * b.d + sign4 * b.n * a.d,
           d: a.d * b.d
         });
       }
@@ -4355,9 +4361,9 @@ var CalcEngine = (() => {
   // src/symbolic/radicals.ts
   var gcd = (a, b) => b === 0 ? a : gcd(b, a % b);
   function q(n, d = 1) {
-    const sign3 = d < 0 ? -1 : 1;
+    const sign4 = d < 0 ? -1 : 1;
     const g = gcd(Math.abs(n), Math.abs(d)) || 1;
-    return { n: sign3 * n / g, d: Math.abs(d) / g };
+    return { n: sign4 * n / g, d: Math.abs(d) / g };
   }
   var qAdd = (a, b) => q(a.n * b.d + b.n * a.d, a.d * b.d);
   var qSub = (a, b) => q(a.n * b.d - b.n * a.d, a.d * b.d);
@@ -4417,6 +4423,7 @@ var CalcEngine = (() => {
   function collect(entries) {
     const powers = [];
     const constants = [];
+    const rooted = [];
     let merged = false;
     for (const { node, inNumerator } of entries) {
       if (constantValue(node) !== void 0) {
@@ -4425,17 +4432,24 @@ var CalcEngine = (() => {
       }
       const power8 = asPower(node);
       const exponent2 = inNumerator ? power8.exponent : q(-power8.exponent.n, power8.exponent.d);
+      const even = power8.exponent.d % 2 === 0;
       const at2 = powers.findIndex((p) => sameTree(p.base, power8.base));
       if (at2 >= 0) {
         powers[at2] = {
           base: powers[at2].base,
           exponent: qAdd(powers[at2].exponent, exponent2)
         };
+        rooted[at2] ||= even;
         merged = true;
-      } else
+      } else {
         powers.push({ base: power8.base, exponent: exponent2 });
+        rooted.push(even);
+      }
     }
-    return { powers, constants, merged };
+    const widens = powers.some(
+      (p, i) => rooted[i] && p.exponent.d % 2 === 1 && !provablyPositive(p.base)
+    );
+    return { powers, constants, merged: merged && !widens, widens };
   }
   function cancelInProduct(node) {
     const entries = [];
@@ -4453,7 +4467,9 @@ var CalcEngine = (() => {
       pulled = true;
       quotientFactors(out, entry.inNumerator, opened2);
     }
-    const { powers, constants, merged } = collect(opened2);
+    const { powers, constants, merged, widens } = collect(opened2);
+    if (widens)
+      return void 0;
     if (!merged && !pulled && !reducible(constants))
       return void 0;
     return rebuild(powers, constants);
@@ -4542,6 +4558,43 @@ var CalcEngine = (() => {
         left
       );
     }
+    return void 0;
+  }
+  function provablyPositive(node) {
+    return sign(node) === "positive";
+  }
+  function sign(node) {
+    const value = constantValue(node);
+    if (value !== void 0)
+      return value > 0 ? "positive" : value === 0 ? "nonnegative" : void 0;
+    if (node.type === "Identifier")
+      return node.symbol === "e" || node.symbol === "pi" ? "positive" : void 0;
+    if (node.type === "FunctionCall" && node.args.length === 1) {
+      const name = node.callee.symbol;
+      if (name === "exp" || name === "cosh")
+        return "positive";
+      if (name === "abs")
+        return "nonnegative";
+      return void 0;
+    }
+    if (node.type !== "BinaryOperator")
+      return void 0;
+    if (node.name === "Exponent") {
+      if (node.left.type === "Identifier" && node.left.symbol === "e")
+        return "positive";
+      const n = constantValue(node.right);
+      if (n !== void 0 && Number.isInteger(n) && n % 2 === 0)
+        return sign(node.left) === "positive" ? "positive" : "nonnegative";
+      return sign(node.left) === "positive" ? "positive" : void 0;
+    }
+    const a = sign(node.left);
+    const b = sign(node.right);
+    if (a === void 0 || b === void 0)
+      return void 0;
+    if (node.name === "Add")
+      return a === "positive" || b === "positive" ? "positive" : "nonnegative";
+    if (node.name === "Multiply" || node.name === "Divide")
+      return a === "positive" && b === "positive" ? "positive" : "nonnegative";
     return void 0;
   }
 
@@ -5690,6 +5743,9 @@ var CalcEngine = (() => {
     return (forward - 2 * middle + backward) / (h * h);
   }
   function agreesOnSamples(left, right, samples2, tolerance = 1e-4) {
+    return compareOnSamples(left, right, samples2, tolerance).verdict === "agree";
+  }
+  function compareOnSamples(left, right, samples2, tolerance = 1e-4, needed = Math.ceil(samples2.length / 3)) {
     let checked = 0;
     for (const bindings of samples2) {
       const a = left(bindings);
@@ -5699,9 +5755,9 @@ var CalcEngine = (() => {
       checked += 1;
       const scale = Math.max(1, Math.abs(a), Math.abs(b));
       if (Math.abs(a - b) > tolerance * scale)
-        return false;
+        return { verdict: "disagree", checked };
     }
-    return checked >= Math.ceil(samples2.length / 3);
+    return { verdict: checked >= needed ? "agree" : "insufficient", checked };
   }
 
   // node_modules/decimal.js/decimal.mjs
@@ -6896,13 +6952,13 @@ var CalcEngine = (() => {
         a.shift();
     }
     return function(x, y, pr, rm, dp, base2) {
-      var cmp, e, i, k, logBase, more, prod, prodL, q2, qd, rem, remL, rem0, sd, t, xi, xL, yd0, yL, yz, Ctor = x.constructor, sign3 = x.s == y.s ? 1 : -1, xd = x.d, yd = y.d;
+      var cmp, e, i, k, logBase, more, prod, prodL, q2, qd, rem, remL, rem0, sd, t, xi, xL, yd0, yL, yz, Ctor = x.constructor, sign4 = x.s == y.s ? 1 : -1, xd = x.d, yd = y.d;
       if (!xd || !xd[0] || !yd || !yd[0]) {
         return new Ctor(
           // Return NaN if either NaN, or both Infinity or 0.
           !x.s || !y.s || (xd ? yd && xd[0] == yd[0] : !yd) ? NaN : (
             // Return ±0 if x is 0 or y is ±Infinity, or return ±Infinity as y is 0.
-            xd && xd[0] == 0 || !yd ? sign3 * 0 : sign3 / 0
+            xd && xd[0] == 0 || !yd ? sign4 * 0 : sign4 / 0
           )
         );
       }
@@ -6916,7 +6972,7 @@ var CalcEngine = (() => {
       }
       yL = yd.length;
       xL = xd.length;
-      q2 = new Ctor(sign3);
+      q2 = new Ctor(sign4);
       qd = q2.d = [];
       for (i = 0; yd[i] == (xd[i] || 0); i++)
         ;
@@ -7873,7 +7929,7 @@ var CalcEngine = (() => {
     Decimal2.pow = pow;
     Decimal2.random = random;
     Decimal2.round = round;
-    Decimal2.sign = sign;
+    Decimal2.sign = sign2;
     Decimal2.sin = sin;
     Decimal2.sinh = sinh;
     Decimal2.sqrt = sqrt;
@@ -8014,7 +8070,7 @@ var CalcEngine = (() => {
   function round(x) {
     return finalise(x = new this(x), x.e + 1, this.rounding);
   }
-  function sign(x) {
+  function sign2(x) {
     x = new this(x);
     return x.d ? x.d[0] ? x.s : 0 * x.s : x.s || NaN;
   }
@@ -8888,14 +8944,92 @@ var CalcEngine = (() => {
     }
   }
 
+  // src/plugins/physics-lab/symbolic/rational.ts
+  function gcd2(a, b) {
+    let x = a < 0n ? -a : a;
+    let y = b < 0n ? -b : b;
+    while (y !== 0n)
+      [x, y] = [y, x % y];
+    return x;
+  }
+  function rational(n, d = 1n) {
+    if (d === 0n)
+      throw new Error("A rational cannot have a zero denominator.");
+    if (d < 0n)
+      [n, d] = [-n, -d];
+    const g = gcd2(n, d);
+    return g === 0n ? { n: 0n, d: 1n } : { n: n / g, d: d / g };
+  }
+  var ZERO = rational(0n);
+  var ONE = rational(1n);
+  var isZero = (q2) => q2.n === 0n;
+  var isOne = (q2) => q2.n === 1n && q2.d === 1n;
+  var isInteger = (q2) => q2.d === 1n;
+  var isNegative = (q2) => q2.n < 0n;
+  var add4 = (a, b) => rational(a.n * b.d + b.n * a.d, a.d * b.d);
+  var subtract3 = (a, b) => rational(a.n * b.d - b.n * a.d, a.d * b.d);
+  var multiply3 = (a, b) => rational(a.n * b.n, a.d * b.d);
+  var negate = (a) => ({ n: -a.n, d: a.d });
+  function divide4(a, b) {
+    if (isZero(b))
+      throw new Error("Division by zero.");
+    return rational(a.n * b.d, a.d * b.n);
+  }
+  function floorSplit(q2) {
+    let whole = q2.n / q2.d;
+    if (q2.n < 0n && whole * q2.d !== q2.n)
+      whole -= 1n;
+    return { whole, frac: subtract3(q2, rational(whole)) };
+  }
+  function pow2(base2, exponent2) {
+    if (exponent2 < 0n)
+      return pow2(divide4(ONE, base2), -exponent2);
+    let result = ONE;
+    let acc = base2;
+    for (let e = exponent2; e > 0n; e >>= 1n) {
+      if (e & 1n)
+        result = multiply3(result, acc);
+      acc = multiply3(acc, acc);
+    }
+    return result;
+  }
+  var equals = (a, b) => a.n === b.n && a.d === b.d;
+  var compare = (a, b) => {
+    const left = a.n * b.d;
+    const right = b.n * a.d;
+    return left < right ? -1 : left > right ? 1 : 0;
+  };
+  var toNumber = (q2) => Number(q2.n) / Number(q2.d);
+  function fromNumber(value) {
+    if (!Number.isFinite(value))
+      return void 0;
+    if (Number.isInteger(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER)
+      return rational(BigInt(value));
+    const text3 = String(value);
+    const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(text3);
+    if (!match)
+      return void 0;
+    const [, sign4, whole, decimals = ""] = match;
+    const scale = 10n ** BigInt(decimals.length);
+    const magnitude = BigInt(whole) * scale + BigInt(decimals || "0");
+    return rational(sign4 === "-" ? -magnitude : magnitude, scale);
+  }
+  function toLatex2(q2) {
+    if (isInteger(q2))
+      return String(q2.n);
+    const sign4 = q2.n < 0n ? "-" : "";
+    const magnitude = q2.n < 0n ? -q2.n : q2.n;
+    return `${sign4}\\frac{${magnitude}}{${q2.d}}`;
+  }
+
   // src/plugins/physics-lab/symbolic/trigCancel.ts
   var key = (c, s) => `${c},${s}`;
   var parse2 = (k) => k.split(",").map(Number);
-  function plus(a, b, sign3 = 1) {
+  function plus(a, b, sign4 = 1) {
     const out = new Map(a);
     for (const [k, v] of b) {
-      const next = (out.get(k) ?? 0) + sign3 * v;
-      if (Math.abs(next) < 1e-12)
+      const next = add4(out.get(k) ?? ZERO, sign4 === 1 ? v : negate(v));
+      if (isZero(next))
         out.delete(k);
       else
         out.set(k, next);
@@ -8908,11 +9042,11 @@ var CalcEngine = (() => {
       for (const [kb, vb] of b) {
         const [ca, sa] = parse2(ka);
         const [cb, sb] = parse2(kb);
-        out = plus(out, /* @__PURE__ */ new Map([[key(ca + cb, sa + sb), va * vb]]));
+        out = plus(out, /* @__PURE__ */ new Map([[key(ca + cb, sa + sb), multiply3(va, vb)]]));
       }
     return out;
   }
-  var constantPoly = (v) => v === 0 ? /* @__PURE__ */ new Map() : /* @__PURE__ */ new Map([[key(0, 0), v]]);
+  var constantPoly = (v) => isZero(v) ? /* @__PURE__ */ new Map() : /* @__PURE__ */ new Map([[key(0, 0), v]]);
   function leading(p) {
     let best;
     for (const [k, v] of p) {
@@ -8934,16 +9068,27 @@ var CalcEngine = (() => {
       const s = top[1] - lead[1];
       if (c < 0 || s < 0)
         return void 0;
-      const term2 = /* @__PURE__ */ new Map([[key(c, s), top[2] / lead[2]]]);
+      const term2 = /* @__PURE__ */ new Map([[key(c, s), divide4(top[2], lead[2])]]);
       quotient = plus(quotient, term2);
       rest = plus(rest, times(term2, d), -1);
     }
-    return rest.size === 0 ? quotient : void 0;
+    if (rest.size !== 0)
+      return void 0;
+    const back = plus(times(quotient, d), n, -1);
+    return back.size === 0 ? quotient : void 0;
+  }
+  function exactConstant(node) {
+    const r = rationalOf(node);
+    if (r !== void 0)
+      return rational(BigInt(r.n), BigInt(r.d));
+    const v = constantValue(node);
+    return v === void 0 ? void 0 : fromNumber(v);
   }
   function toPoly(node, u) {
-    const value = constantValue(node);
-    if (value !== void 0)
-      return constantPoly(value);
+    if (constantValue(node) !== void 0 || rationalOf(node) !== void 0) {
+      const q2 = exactConstant(node);
+      return q2 === void 0 ? void 0 : constantPoly(q2);
+    }
     switch (node.type) {
       case "Negative": {
         const inner = toPoly(node.arg, u);
@@ -8956,12 +9101,12 @@ var CalcEngine = (() => {
         if (name !== "sin" && name !== "cos")
           return void 0;
         const [arg] = node.args;
-        const s = /* @__PURE__ */ new Map([[key(0, 1), 1]]);
-        const c = /* @__PURE__ */ new Map([[key(1, 0), 1]]);
+        const s = /* @__PURE__ */ new Map([[key(0, 1), ONE]]);
+        const c = /* @__PURE__ */ new Map([[key(1, 0), ONE]]);
         if (sameTree(fold(arg), u))
           return name === "sin" ? s : c;
         if (sameTree(fold(arg), fold(multiply(number2(2), u))))
-          return name === "sin" ? times(constantPoly(2), times(s, c)) : plus(times(c, c), times(s, s), -1);
+          return name === "sin" ? times(constantPoly(rational(2n)), times(s, c)) : plus(times(c, c), times(s, s), -1);
         return void 0;
       }
       case "BinaryOperator": {
@@ -8972,10 +9117,17 @@ var CalcEngine = (() => {
           const base2 = toPoly(node.left, u);
           if (base2 === void 0)
             return void 0;
-          let out = constantPoly(1);
+          let out = constantPoly(ONE);
           for (let i = 0; i < n; i++)
             out = times(out, base2);
           return out;
+        }
+        if (node.name === "Divide") {
+          const k = exactConstant(node.right);
+          const left2 = toPoly(node.left, u);
+          if (k === void 0 || isZero(k) || left2 === void 0)
+            return void 0;
+          return times(left2, constantPoly(divide4(ONE, k)));
         }
         const left = toPoly(node.left, u);
         const right = toPoly(node.right, u);
@@ -8993,19 +9145,18 @@ var CalcEngine = (() => {
         return void 0;
     }
   }
-  function exactCoefficient(v) {
-    for (let d = 1; d <= 1e3; d++) {
-      const n = Math.round(v * d);
-      if (Math.abs(n / d - v) < 1e-12 * Math.max(1, Math.abs(v)))
-        return rationalNode({ n, d });
-    }
-    return void 0;
+  function coefficientNode(q2) {
+    const n = Number(q2.n);
+    const d = Number(q2.d);
+    if (!Number.isSafeInteger(n) || !Number.isSafeInteger(d))
+      return void 0;
+    return rationalNode({ n, d });
   }
   function fromPoly(p, u) {
     let out = number2(0);
     for (const [k, v] of p) {
       const [c, s] = parse2(k);
-      const coefficient = exactCoefficient(v);
+      const coefficient = coefficientNode(v);
       if (coefficient === void 0)
         return void 0;
       let term2 = coefficient;
@@ -9200,16 +9351,16 @@ var CalcEngine = (() => {
       switch (child.callee.symbol) {
         case "tan":
           rewrote = true;
-          return divide4(sin2, cos2);
+          return divide5(sin2, cos2);
         case "cot":
           rewrote = true;
-          return divide4(cos2, sin2);
+          return divide5(cos2, sin2);
         case "sec":
           rewrote = true;
-          return divide4(one(), cos2);
+          return divide5(one(), cos2);
         case "csc":
           rewrote = true;
-          return divide4(one(), sin2);
+          return divide5(one(), sin2);
         default:
           return child;
       }
@@ -9220,7 +9371,7 @@ var CalcEngine = (() => {
   function one() {
     return { type: "Constant", value: 1 };
   }
-  function divide4(left, right) {
+  function divide5(left, right) {
     return { type: "BinaryOperator", name: "Divide", left, right };
   }
   function mapTree(node, on) {
@@ -9409,7 +9560,7 @@ var CalcEngine = (() => {
     const rewritten = walk(node);
     return rewrote ? fold(rewritten) : void 0;
   }
-  function gcd2(a, b) {
+  function gcd3(a, b) {
     let x = Math.abs(a);
     let y = Math.abs(b);
     while (y !== 0)
@@ -9438,8 +9589,8 @@ var CalcEngine = (() => {
     const e = base2.type === "Identifier" && base2.symbol === "e";
     if (!e && !(Number(rationalOf(base2)?.n) > 0))
       return void 0;
-    const numerator = slopes.reduce((g, s) => gcd2(g, s.n), 0);
-    const denominator = slopes.reduce((l, s) => l * s.d / gcd2(l, s.d), 1);
+    const numerator = slopes.reduce((g, s) => gcd3(g, s.n), 0);
+    const denominator = slopes.reduce((l, s) => l * s.d / gcd3(l, s.d), 1);
     const k = { n: numerator, d: denominator };
     const name = freshName(node, ["u", "w", "s", "v"]);
     const u = id3(name);
@@ -9450,7 +9601,7 @@ var CalcEngine = (() => {
         if (linear2 === void 0 || slope === void 0)
           return n;
         const ratio2 = { n: slope.n * k.d, d: slope.d * k.n };
-        const g = gcd2(ratio2.n, ratio2.d);
+        const g = gcd3(ratio2.n, ratio2.d);
         const exponent2 = rationalNode({ n: ratio2.n / g, d: ratio2.d / g });
         return multiply(power2(n.left, linear2.b), power2(u, exponent2));
       }
@@ -9748,10 +9899,10 @@ var CalcEngine = (() => {
     }
     return number2(value);
   }
-  function polynomialOf(coefficients, variable) {
+  function polynomialOf(coefficients2, variable) {
     let result = number2(0);
-    for (let degree3 = 0; degree3 < coefficients.length; degree3 += 1) {
-      const coefficient = coefficients[degree3];
+    for (let degree3 = 0; degree3 < coefficients2.length; degree3 += 1) {
+      const coefficient = coefficients2[degree3];
       if (coefficient === 0)
         continue;
       const term2 = degree3 === 0 ? exactNumber(coefficient) : multiply(
@@ -9864,84 +10015,6 @@ var CalcEngine = (() => {
     );
   }
 
-  // src/plugins/physics-lab/symbolic/rational.ts
-  function gcd3(a, b) {
-    let x = a < 0n ? -a : a;
-    let y = b < 0n ? -b : b;
-    while (y !== 0n)
-      [x, y] = [y, x % y];
-    return x;
-  }
-  function rational(n, d = 1n) {
-    if (d === 0n)
-      throw new Error("A rational cannot have a zero denominator.");
-    if (d < 0n)
-      [n, d] = [-n, -d];
-    const g = gcd3(n, d);
-    return g === 0n ? { n: 0n, d: 1n } : { n: n / g, d: d / g };
-  }
-  var ZERO = rational(0n);
-  var ONE = rational(1n);
-  var isZero = (q2) => q2.n === 0n;
-  var isOne = (q2) => q2.n === 1n && q2.d === 1n;
-  var isInteger = (q2) => q2.d === 1n;
-  var isNegative = (q2) => q2.n < 0n;
-  var add4 = (a, b) => rational(a.n * b.d + b.n * a.d, a.d * b.d);
-  var subtract3 = (a, b) => rational(a.n * b.d - b.n * a.d, a.d * b.d);
-  var multiply3 = (a, b) => rational(a.n * b.n, a.d * b.d);
-  var negate = (a) => ({ n: -a.n, d: a.d });
-  function divide5(a, b) {
-    if (isZero(b))
-      throw new Error("Division by zero.");
-    return rational(a.n * b.d, a.d * b.n);
-  }
-  function floorSplit(q2) {
-    let whole = q2.n / q2.d;
-    if (q2.n < 0n && whole * q2.d !== q2.n)
-      whole -= 1n;
-    return { whole, frac: subtract3(q2, rational(whole)) };
-  }
-  function pow2(base2, exponent2) {
-    if (exponent2 < 0n)
-      return pow2(divide5(ONE, base2), -exponent2);
-    let result = ONE;
-    let acc = base2;
-    for (let e = exponent2; e > 0n; e >>= 1n) {
-      if (e & 1n)
-        result = multiply3(result, acc);
-      acc = multiply3(acc, acc);
-    }
-    return result;
-  }
-  var equals = (a, b) => a.n === b.n && a.d === b.d;
-  var compare = (a, b) => {
-    const left = a.n * b.d;
-    const right = b.n * a.d;
-    return left < right ? -1 : left > right ? 1 : 0;
-  };
-  var toNumber = (q2) => Number(q2.n) / Number(q2.d);
-  function fromNumber(value) {
-    if (!Number.isFinite(value))
-      return void 0;
-    if (Number.isInteger(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER)
-      return rational(BigInt(value));
-    const text3 = String(value);
-    const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(text3);
-    if (!match)
-      return void 0;
-    const [, sign3, whole, decimals = ""] = match;
-    const scale = 10n ** BigInt(decimals.length);
-    const magnitude = BigInt(whole) * scale + BigInt(decimals || "0");
-    return rational(sign3 === "-" ? -magnitude : magnitude, scale);
-  }
-  function toLatex2(q2) {
-    if (isInteger(q2))
-      return String(q2.n);
-    const sign3 = q2.n < 0n ? "-" : "";
-    const magnitude = q2.n < 0n ? -q2.n : q2.n;
-    return `${sign3}\\frac{${magnitude}}{${q2.d}}`;
-  }
-
   // src/plugins/physics-lab/symbolic/field.ts
   var RATIONALS = {
     key: "Q",
@@ -9951,7 +10024,7 @@ var CalcEngine = (() => {
     add: add4,
     subtract: subtract3,
     multiply: multiply3,
-    divide: divide5,
+    divide: divide4,
     negate,
     isZero,
     equals,
@@ -10029,7 +10102,7 @@ var CalcEngine = (() => {
     const one2 = make(ONE, ZERO);
     const isZero5 = (x) => isZero(x.a) && isZero(x.b);
     const qSign = (q2) => q2.n < 0n ? -1 : q2.n > 0n ? 1 : 0;
-    const sign3 = (x) => {
+    const sign4 = (x) => {
       const sa = qSign(x.a);
       const sb = qSign(x.b);
       if (sb === 0)
@@ -10059,22 +10132,22 @@ var CalcEngine = (() => {
           multiply3(D, multiply3(y.b, y.b))
         );
         const top = field.multiply(x, make(y.a, negate(y.b)));
-        return make(divide5(top.a, norm), divide5(top.b, norm));
+        return make(divide4(top.a, norm), divide4(top.b, norm));
       },
       negate: (x) => make(negate(x.a), negate(x.b)),
       isZero: isZero5,
       equals: (x, y) => equals(x.a, y.a) && equals(x.b, y.b),
-      sign: sign3,
+      sign: sign4,
       sqrt: (x) => {
         if (isZero5(x))
           return zero;
-        if (sign3(x) < 0)
+        if (sign4(x) < 0)
           return void 0;
         if (isZero(x.b)) {
           const plain = exactSquareRoot(x.a);
           if (plain !== void 0)
             return make(plain, ZERO);
-          const over = exactSquareRoot(divide5(x.a, D));
+          const over = exactSquareRoot(divide4(x.a, D));
           return over === void 0 ? void 0 : make(ZERO, over);
         }
         const disc = exactSquareRoot(
@@ -10090,10 +10163,10 @@ var CalcEngine = (() => {
           const p = exactSquareRoot(P2);
           if (p === void 0 || isZero(p))
             continue;
-          const root2 = make(p, divide5(x.b, multiply3(rational(2n), p)));
+          const root2 = make(p, divide4(x.b, multiply3(rational(2n), p)));
           if (!field.equals(field.multiply(root2, root2), x))
             continue;
-          return sign3(root2) < 0 ? field.negate(root2) : root2;
+          return sign4(root2) < 0 ? field.negate(root2) : root2;
         }
         return void 0;
       },
@@ -10139,7 +10212,7 @@ var CalcEngine = (() => {
     for (let i = remainder.length - 1; i >= d; i -= 1) {
       if (isZero(remainder[i]))
         continue;
-      const factor = divide5(remainder[i], divisor[d]);
+      const factor = divide4(remainder[i], divisor[d]);
       quotient[i - d] = factor;
       for (let j = 0; j <= d; j += 1)
         remainder[i - d + j] = subtract3(
@@ -10152,7 +10225,7 @@ var CalcEngine = (() => {
   function monic(p) {
     const t = trim2(p);
     const lead = t[t.length - 1];
-    return t.map((c) => divide5(c, lead));
+    return t.map((c) => divide4(c, lead));
   }
   function gcd4(a, b) {
     let x = trim2(a);
@@ -10203,8 +10276,8 @@ var CalcEngine = (() => {
       content = bigGcd(content, c);
     if (content === 0n)
       content = 1n;
-    const sign3 = ints[ints.length - 1] < 0n ? -1n : 1n;
-    return ints.map((c) => sign3 * c / content);
+    const sign4 = ints[ints.length - 1] < 0n ? -1n : 1n;
+    return ints.map((c) => sign4 * c / content);
   }
   function evaluateInt(p, x) {
     let total = 0n;
@@ -10237,7 +10310,7 @@ var CalcEngine = (() => {
         basis = multiply4(basis, [rational(-xs[j]), ONE]);
         denominator = multiply3(denominator, rational(xs[i] - xs[j]));
       }
-      const scale = divide5(rational(ys[i]), denominator);
+      const scale = divide4(rational(ys[i]), denominator);
       const term2 = basis.map((c) => multiply3(c, scale));
       const length = Math.max(result.length, term2.length);
       const sum3 = [];
@@ -10402,7 +10475,7 @@ var CalcEngine = (() => {
     if (degree3 < 1 || degree3 > MAX_DEGREE)
       return void 0;
     const leading2 = current[degree3];
-    current = current.map((value) => divide5(value, leading2));
+    current = current.map((value) => divide4(value, leading2));
     const roots = [];
     while (degreeOf2(F, current) > 2) {
       const root2 = rationalRoot(current);
@@ -10423,7 +10496,7 @@ var CalcEngine = (() => {
       if (d === 0)
         continue;
       if (d === 1) {
-        roots.push(negate(divide5(factor[0], factor[1])));
+        roots.push(negate(divide4(factor[0], factor[1])));
         continue;
       }
       if (d === 2) {
@@ -10515,7 +10588,7 @@ var CalcEngine = (() => {
   }
   function splitQuartic(monic2) {
     const F = RATIONALS;
-    const shift = divide5(monic2[3], rational(4n));
+    const shift = divide4(monic2[3], rational(4n));
     const depressed = shiftPoly(F, monic2, negate(shift));
     const [s, r, q2] = depressed;
     const resolvent = [
@@ -10618,7 +10691,7 @@ var CalcEngine = (() => {
     let current = trim3(RATIONALS, poly);
     while (degreeOf2(RATIONALS, current) >= 1) {
       if (degreeOf2(RATIONALS, current) === 1) {
-        out.push(negate(divide5(current[0], current[1])));
+        out.push(negate(divide4(current[0], current[1])));
         break;
       }
       if (degreeOf2(RATIONALS, current) === 2) {
@@ -10630,8 +10703,8 @@ var CalcEngine = (() => {
         const root3 = RATIONALS.sqrt(disc);
         if (root3 !== void 0) {
           const twice2 = multiply3(rational(2n), a);
-          out.push(divide5(subtract3(negate(b), root3), twice2));
-          out.push(divide5(add4(negate(b), root3), twice2));
+          out.push(divide4(subtract3(negate(b), root3), twice2));
+          out.push(divide4(add4(negate(b), root3), twice2));
         }
         break;
       }
@@ -10656,8 +10729,8 @@ var CalcEngine = (() => {
     const leading2 = cleared[degree3].n < 0n ? -cleared[degree3].n : cleared[degree3].n;
     for (const p of divisors(constant3)) {
       for (const q2 of divisors(leading2)) {
-        for (const sign3 of [1n, -1n]) {
-          const candidate = rational(sign3 * p, q2);
+        for (const sign4 of [1n, -1n]) {
+          const candidate = rational(sign4 * p, q2);
           if (isZero(evaluatePoly(RATIONALS, cleared, candidate)))
             return candidate;
         }
@@ -10840,7 +10913,7 @@ var CalcEngine = (() => {
       total = add(
         total,
         multiply(
-          rationalNode2(divide5(coefficient, rational(BigInt(k + 1)))),
+          rationalNode2(divide4(coefficient, rational(BigInt(k + 1)))),
           raised2
         )
       );
@@ -11066,13 +11139,14 @@ var CalcEngine = (() => {
         return child;
       const base2 = child.left;
       const exponent2 = constantValue(child.right);
-      if (exponent2 === void 0 || !Number.isInteger(exponent2) || base2.type !== "BinaryOperator" || base2.name !== "Multiply" && base2.name !== "CrossMultiply") {
+      if (exponent2 === void 0 || !Number.isInteger(exponent2) || base2.type !== "BinaryOperator" || base2.name !== "Multiply" && base2.name !== "CrossMultiply" && base2.name !== "Divide") {
         return child;
       }
-      return multiply(
+      const parts = [
         powersOfProducts(power2(base2.left, child.right)),
         powersOfProducts(power2(base2.right, child.right))
-      );
+      ];
+      return base2.name === "Divide" ? divide(parts[0], parts[1]) : multiply(parts[0], parts[1]);
     });
   }
   function asRootPowers(node) {
@@ -11142,14 +11216,14 @@ var CalcEngine = (() => {
       return void 0;
     if (node.name !== "Add" && node.name !== "Subtract")
       return void 0;
-    const sign3 = node.name === "Add" ? 1 : -1;
+    const sign4 = node.name === "Add" ? 1 : -1;
     const left = squareCoefficient(node.left, variable);
     const right = squareCoefficient(node.right, variable);
     if (left !== void 0 && !dependsOn(node.right, variable)) {
-      return { constant: node.right, squareSign: 1, constantSign: sign3, m: left };
+      return { constant: node.right, squareSign: 1, constantSign: sign4, m: left };
     }
     if (right !== void 0 && !dependsOn(node.left, variable)) {
-      return { constant: node.left, squareSign: sign3, constantSign: 1, m: right };
+      return { constant: node.left, squareSign: sign4, constantSign: 1, m: right };
     }
     return void 0;
   }
@@ -11580,27 +11654,27 @@ var CalcEngine = (() => {
     return isLinear(inside, variable) ? named("li") : void 0;
   }
   function gaussian(factors, variable) {
-    let sign3;
+    let sign4;
     for (const factor of factors) {
       if (!factor.inNumerator)
         return void 0;
       const exponent2 = exponentOf(factor.node);
       if (exponent2 !== void 0) {
-        if (sign3 !== void 0)
+        if (sign4 !== void 0)
           return void 0;
         const q2 = quadratic(exponent2, variable);
         if (q2 === void 0)
           return void 0;
-        sign3 = Math.sign(q2[2]);
+        sign4 = Math.sign(q2[2]);
         continue;
       }
       const m = monomialPower(factor.node, variable);
       if (m === void 0 || m % 2 !== 0)
         return void 0;
     }
-    if (sign3 === void 0)
+    if (sign4 === void 0)
       return void 0;
-    return named(sign3 < 0 ? "erf" : "erfi");
+    return named(sign4 < 0 ? "erf" : "erfi");
   }
   function fresnel(factors, variable) {
     let found = false;
@@ -11674,9 +11748,9 @@ var CalcEngine = (() => {
     let m = ZERO;
     let found;
     for (const { node, inNumerator } of factors) {
-      const sign3 = inNumerator ? ONE : rational(-1n);
+      const sign4 = inNumerator ? ONE : rational(-1n);
       if (node.type === "Identifier" && node.symbol === variable) {
-        m = add4(m, sign3);
+        m = add4(m, sign4);
         continue;
       }
       let base2 = node;
@@ -11694,7 +11768,7 @@ var CalcEngine = (() => {
         exponent2 = e;
       }
       if (base2.type === "Identifier" && base2.symbol === variable) {
-        m = add4(m, multiply3(sign3, exponent2));
+        m = add4(m, multiply3(sign4, exponent2));
         continue;
       }
       if (found !== void 0)
@@ -11702,7 +11776,7 @@ var CalcEngine = (() => {
       const n = binomialPower(base2, variable);
       if (n === void 0)
         return void 0;
-      found = { n, p: multiply3(sign3, exponent2) };
+      found = { n, p: multiply3(sign4, exponent2) };
     }
     if (found === void 0)
       return void 0;
@@ -11739,7 +11813,7 @@ var CalcEngine = (() => {
   }
   function chebyshevElementary(parts) {
     const { m, n, p } = parts;
-    const k = divide5(add4(m, ONE), n);
+    const k = divide4(add4(m, ONE), n);
     return isInteger(p) || isInteger(k) || isInteger(add4(p, k));
   }
   function binomialDifferential(factors, variable) {
@@ -11768,11 +11842,11 @@ var CalcEngine = (() => {
         out[i + j] = add4(out[i + j], multiply3(a[i], b[j]));
     return trim4(out);
   }
-  function addP(a, b, sign3 = 1) {
+  function addP(a, b, sign4 = 1) {
     const out = [];
     for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
       const right = b[i] ?? ZERO;
-      out.push(add4(a[i] ?? ZERO, sign3 < 0 ? negate(right) : right));
+      out.push(add4(a[i] ?? ZERO, sign4 < 0 ? negate(right) : right));
     }
     return trim4(out);
   }
@@ -11863,7 +11937,7 @@ var CalcEngine = (() => {
         continue;
       [m[r], m[p]] = [m[p], m[r]];
       const lead = m[r][c];
-      m[r] = m[r].map((v) => divide5(v, lead));
+      m[r] = m[r].map((v) => divide4(v, lead));
       for (let i = 0; i < m.length; i += 1) {
         if (i === r || isZero(m[i][c]))
           continue;
@@ -11975,7 +12049,7 @@ var CalcEngine = (() => {
         return void 0;
       [m[c], m[p]] = [m[p], m[c]];
       const lead = m[c][c];
-      m[c] = m[c].map((v) => divide5(v, lead));
+      m[c] = m[c].map((v) => divide4(v, lead));
       for (let i = 0; i < n; i += 1) {
         if (i === c || isZero(m[i][c]))
           continue;
@@ -12186,7 +12260,7 @@ var CalcEngine = (() => {
       rate = negate(rate);
     const swaps = /* @__PURE__ */ new Map();
     for (const f of found) {
-      const k = divide5(f.rate, rate);
+      const k = divide4(f.rate, rate);
       if (!isInteger(k))
         return void 0;
       swaps.set(f.node, power2(id3(PLACEHOLDER), number2(Number(k.n))));
@@ -12358,7 +12432,7 @@ var CalcEngine = (() => {
     if (quadratic2 === void 0 || quadratic2.length !== 3 || !isZero(quadratic2[0]) || isZero(quadratic2[1]))
       return void 0;
     const k = top.reduce((a, f) => multiply(a, f.node), number2(1));
-    const coefficient = rationalNode2(divide5(rational(-2n), quadratic2[1]));
+    const coefficient = rationalNode2(divide4(rational(-2n), quadratic2[1]));
     return fold(
       divide(multiply(multiply(coefficient, k), root2.node), id3(variable))
     );
@@ -12822,10 +12896,10 @@ var CalcEngine = (() => {
         )
       );
     }
-    const coefficients = coefficientsIn(node, variable, 8);
-    if (coefficients === void 0 || coefficients.length < 2)
+    const coefficients2 = coefficientsIn(node, variable, 8);
+    if (coefficients2 === void 0 || coefficients2.length < 2)
       return void 0;
-    const values = coefficients.map((c) => constantValue(fold(c)));
+    const values = coefficients2.map((c) => constantValue(fold(c)));
     if (values.some((value) => value === void 0 || !Number.isInteger(value)))
       return void 0;
     let content = 0;
@@ -13303,12 +13377,12 @@ var CalcEngine = (() => {
     }
   }
   function dividedByLinear(piece, linear2, variable) {
-    const coefficients = coefficientsIn(fold(expand(piece).node), variable, 12);
+    const coefficients2 = coefficientsIn(fold(expand(piece).node), variable, 12);
     const a = rationalOf(fold(linear2.a));
     const b = rationalOf(fold(linear2.b));
-    if (coefficients === void 0 || a === void 0 || b === void 0)
+    if (coefficients2 === void 0 || a === void 0 || b === void 0)
       return void 0;
-    const q2 = coefficients.map((c) => rationalOf(fold(c)));
+    const q2 = coefficients2.map((c) => rationalOf(fold(c)));
     if (q2.some((c) => c === void 0))
       return void 0;
     const values = q2.map((c) => c.n / c.d);
@@ -14246,8 +14320,8 @@ var CalcEngine = (() => {
         return void 0;
     }
   }
-  function rebuild2(coefficients, variable) {
-    return coefficients.reduce(
+  function rebuild2(coefficients2, variable) {
+    return coefficients2.reduce(
       (sum3, coefficient, index) => index === 0 ? coefficient : add(sum3, multiply(coefficient, power2(id3(variable), number2(index)))),
       number2(0)
     );
@@ -14624,7 +14698,7 @@ var CalcEngine = (() => {
     const inverse = /* @__PURE__ */ new Map();
     for (const [atom, exponent2] of divisor.factors)
       inverse.set(atom, negate(exponent2));
-    const reciprocal = normalize(divide5(ONE, divisor.coeff), inverse);
+    const reciprocal = normalize(divide4(ONE, divisor.coeff), inverse);
     return reciprocal === void 0 ? void 0 : multiply5(a, [reciprocal]);
   }
   var MAX_EXPANSION = 12n;
@@ -14668,8 +14742,8 @@ var CalcEngine = (() => {
     const raised2 = /* @__PURE__ */ new Map();
     for (const [atom, e] of factors)
       raised2.set(atom, multiply3(e, exponent2));
-    const sign3 = negativeBase && exponent2.n % 2n !== 0n ? rational(-1n) : ONE;
-    const result = normalize(sign3, raised2);
+    const sign4 = negativeBase && exponent2.n % 2n !== 0n ? rational(-1n) : ONE;
+    const result = normalize(sign4, raised2);
     return result === void 0 ? ZERO2 : [result];
   }
   function asRational(value) {
@@ -14895,7 +14969,7 @@ var CalcEngine = (() => {
             bernoulliCache[k]
           )
         );
-      bernoulliCache.push(negate(divide5(sum3, rational(BigInt(n + 1)))));
+      bernoulliCache.push(negate(divide4(sum3, rational(BigInt(n + 1)))));
     }
     return bernoulliCache[m];
   }
@@ -14946,9 +15020,9 @@ var CalcEngine = (() => {
     if (s <= 0) {
       const n = -s;
       const b = bernoulli(n + 1);
-      const sign3 = n % 2 === 0 ? ONE : rational(-1n);
+      const sign4 = n % 2 === 0 ? ONE : rational(-1n);
       return fromRational(
-        multiply3(sign3, divide5(b, rational(BigInt(n + 1))))
+        multiply3(sign4, divide4(b, rational(BigInt(n + 1))))
       );
     }
     if (s % 2 === 0) {
@@ -15103,7 +15177,7 @@ var CalcEngine = (() => {
     add: add4,
     negate,
     multiply: multiply3,
-    inverse: (a) => isZero(a) ? void 0 : divide5(ONE, a),
+    inverse: (a) => isZero(a) ? void 0 : divide4(ONE, a),
     isZero,
     power: (a, r) => {
       if (isInteger(r)) {
@@ -15148,7 +15222,7 @@ var CalcEngine = (() => {
     scale(s, by) {
       return { v: s.v, c: s.c.map((value) => this.F.multiply(value, by)) };
     }
-    add(a, b, cap, sign3 = 1) {
+    add(a, b, cap, sign4 = 1) {
       const order = Math.min(orderOf(a), orderOf(b), cap);
       const v = Math.min(a.v, b.v);
       const c = [];
@@ -15157,7 +15231,7 @@ var CalcEngine = (() => {
         c.push(
           this.F.add(
             this.coefficient(a, e),
-            sign3 < 0 ? this.F.negate(right) : right
+            sign4 < 0 ? this.F.negate(right) : right
           )
         );
       }
@@ -15366,11 +15440,11 @@ var CalcEngine = (() => {
         return value;
       };
       const composed = (fn) => this.compose(MACLAURIN[fn], w, wide);
-      const pair = (first, second, a, b, sign3) => this.add(
+      const pair = (first, second, a, b, sign4) => this.add(
         this.scale(composed(first), a),
         this.scale(composed(second), b),
         cap,
-        sign3
+        sign4
       );
       switch (name) {
         case "exp":
@@ -15458,7 +15532,7 @@ var CalcEngine = (() => {
     let total = ONE;
     for (let i = 0; i < k; i += 1)
       total = multiply3(total, subtract3(r, rational(BigInt(i))));
-    return divide5(total, rational(factorial3(k)));
+    return divide4(total, rational(factorial3(k)));
   }
   var MACLAURIN = {
     exp: (k) => rational(1n, factorial3(k)),
@@ -15522,7 +15596,7 @@ var CalcEngine = (() => {
       const bottom = rationalOfNode(folded.right);
       if (top === void 0 || bottom === void 0 || isZero(bottom))
         return void 0;
-      return divide5(top, bottom);
+      return divide4(top, bottom);
     }
     return void 0;
   }
@@ -15546,7 +15620,7 @@ var CalcEngine = (() => {
         logarithm3 = fold(multiply(rationalNode2(c), call("ln", call("abs", x))));
         continue;
       }
-      const raised2 = divide5(c, rational(BigInt(e + 1)));
+      const raised2 = divide4(c, rational(BigInt(e + 1)));
       pieces.push(fold(multiply(rationalNode2(raised2), power2(x, number2(e + 1)))));
     }
     if (pieces.length === 0 && logarithm3 === void 0) {
@@ -15603,10 +15677,10 @@ var CalcEngine = (() => {
     }
   }
   var limitAtInfinity = (node, variable) => limitOf(node, variable, AT_INFINITY);
-  var sign2 = (value) => Math.sign(toNumber2(value));
+  var sign3 = (value) => Math.sign(toNumber2(value));
   var positive2 = (q2) => !isZero(q2) && !isNegative(q2);
   function limitOfSize(size, variable) {
-    const s = sign2(size.c) < 0 ? -1 : 1;
+    const s = sign3(size.c) < 0 ? -1 : 1;
     if (size.E !== void 0) {
       const to = limitAtInfinity(size.E, variable);
       if (to?.kind !== "infinite")
@@ -15641,11 +15715,11 @@ var CalcEngine = (() => {
   }
   function withExponential(size, E2, variable) {
     const settle = (value) => {
-      const factor = exactConstant(power2(id3("e"), toNode(value)));
+      const factor = exactConstant2(power2(id3("e"), toNode(value)));
       return factor === void 0 ? void 0 : { ...size, c: multiply5(size.c, factor) };
     };
     if (!dependsOn(E2, variable)) {
-      const value = exactConstant(E2);
+      const value = exactConstant2(E2);
       return value === void 0 ? void 0 : settle(value);
     }
     const to = limitAtInfinity(E2, variable);
@@ -15697,7 +15771,7 @@ var CalcEngine = (() => {
   }
   function measure(node, variable) {
     if (!dependsOn(node, variable)) {
-      const value = exactConstant(node);
+      const value = exactConstant2(node);
       return value === void 0 || certainlyZero(value) !== false ? void 0 : constant2(value);
     }
     switch (node.type) {
@@ -15778,7 +15852,7 @@ var CalcEngine = (() => {
       );
     }
     const constantSide = !dependsOn(right, variable) ? { f: left, c: negate2(q2.c) } : !dependsOn(left, variable) ? { f: right, c: negate2(p.c), flip: negated } : void 0;
-    if (constantSide === void 0 || sign2(constantSide.c) <= 0)
+    if (constantSide === void 0 || sign3(constantSide.c) <= 0)
       return void 0;
     const log3 = logNode(constantSide.f);
     if (log3 === void 0)
@@ -15835,7 +15909,7 @@ var CalcEngine = (() => {
   }
   function exponential(base2, exponent2, variable) {
     if (!dependsOn(exponent2, variable)) {
-      const r = asRational(exactConstant(exponent2) ?? []);
+      const r = asRational(exactConstant2(exponent2) ?? []);
       const inner = r && sizeOf(base2, variable);
       return r && inner && raised(inner, r);
     }
@@ -15875,7 +15949,7 @@ var CalcEngine = (() => {
         return logarithm2(arg, variable);
       case "log": {
         const inner = logarithm2(arg, variable);
-        const ln10 = exactConstant(call("ln", number2(10)));
+        const ln10 = exactConstant2(call("ln", number2(10)));
         const scale = ln10 && divide7(fromInteger(1), ln10);
         return inner && scale && times2(inner, constant2(scale), variable);
       }
@@ -15883,7 +15957,7 @@ var CalcEngine = (() => {
         const inner = sizeOf(arg, variable);
         return inner && {
           ...inner,
-          c: sign2(inner.c) < 0 ? negate2(inner.c) : inner.c
+          c: sign3(inner.c) < 0 ? negate2(inner.c) : inner.c
         };
       }
       default:
@@ -15910,7 +15984,7 @@ var CalcEngine = (() => {
     if (written2 !== void 0)
       return sizeOf(fold(written2), variable);
     const inner = sizeOf(arg, variable);
-    if (inner === void 0 || sign2(inner.c) <= 0)
+    if (inner === void 0 || sign3(inner.c) <= 0)
       return void 0;
     if (inner.E !== void 0)
       return sizeOf(inner.E, variable);
@@ -15918,7 +15992,7 @@ var CalcEngine = (() => {
       return { c: fromRational(inner.a), a: ZERO, b: ONE };
     if (!isZero(inner.b))
       return void 0;
-    const ln3 = exactConstant(call("ln", toNode(inner.c)));
+    const ln3 = exactConstant2(call("ln", toNode(inner.c)));
     if (ln3 === void 0)
       return void 0;
     if (certainlyZero(ln3) === false)
@@ -15947,12 +16021,12 @@ var CalcEngine = (() => {
       6: fromInteger(1)
     };
     const fold180 = k > 12 ? k - 12 : k;
-    const sign3 = k > 12 ? -1 : 1;
+    const sign4 = k > 12 ? -1 : 1;
     const first = fold180 > 6 ? 12 - fold180 : fold180;
     const value = table3[first];
     if (value === void 0)
       return void 0;
-    return sign3 < 0 ? negate2(value) : value;
+    return sign4 < 0 ? negate2(value) : value;
   }
   var equal = (a, b) => subtract4(a, b).length === 0;
   function arcsineOf(value) {
@@ -15999,7 +16073,7 @@ var CalcEngine = (() => {
     const twelfths = multiply3(single2.coeff, rational(12n));
     return isInteger(twelfths) ? Number(twelfths.n) : void 0;
   }
-  function exactConstant(node) {
+  function exactConstant2(node) {
     const numeric = evaluate(node, {});
     if (!Number.isFinite(numeric) || Math.abs(numeric) > 1e12)
       return void 0;
@@ -16030,12 +16104,12 @@ var CalcEngine = (() => {
       case "Identifier":
         return evaluateExact(node);
       case "Negative": {
-        const inner = exactConstant(node.arg);
+        const inner = exactConstant2(node.arg);
         return inner === void 0 ? void 0 : negate2(inner);
       }
       case "BinaryOperator": {
-        const left = exactConstant(node.left);
-        const right = exactConstant(node.right);
+        const left = exactConstant2(node.left);
+        const right = exactConstant2(node.right);
         if (left === void 0 || right === void 0)
           return void 0;
         switch (node.name) {
@@ -16061,14 +16135,14 @@ var CalcEngine = (() => {
       }
       case "FunctionCall": {
         if (SPECIAL_VALUE_FUNCTIONS.has(node.callee.symbol)) {
-          const args = node.args.map((arg) => exactConstant(arg));
+          const args = node.args.map((arg) => exactConstant2(arg));
           if (args.some((a) => a === void 0))
             return void 0;
           return specialValue(node.callee.symbol, args);
         }
         if (node.args.length !== 1)
           return void 0;
-        const inner = exactConstant(node.args[0]);
+        const inner = exactConstant2(node.args[0]);
         if (inner === void 0)
           return void 0;
         const name = node.callee.symbol;
@@ -16078,7 +16152,7 @@ var CalcEngine = (() => {
         const parity = PARITY2[name];
         if (parity === void 0 || !(toNumber2(inner) < 0))
           return void 0;
-        const mirrored = exactConstant(call(name, toNode(negate2(inner))));
+        const mirrored = exactConstant2(call(name, toNode(negate2(inner))));
         if (mirrored === void 0)
           return void 0;
         return parity === "odd" ? negate2(mirrored) : mirrored;
@@ -16249,16 +16323,16 @@ var CalcEngine = (() => {
       return toNumber2(value) < 0 ? -1 : 1;
     };
     if (!dependsOn(node, variable)) {
-      const value = exactConstant(node);
+      const value = exactConstant2(node);
       return value === void 0 ? void 0 : signOf(value);
     }
     const found = limitOf(node, variable, approach);
     if (found?.kind === "infinite")
       return found.sign;
     if (found !== void 0) {
-      const sign4 = signOf(found.value);
-      if (sign4 !== 0)
-        return sign4;
+      const sign5 = signOf(found.value);
+      if (sign5 !== 0)
+        return sign5;
     }
     const lead = leadingTermExactly(
       movedToZero(node, variable, approach),
@@ -16266,8 +16340,8 @@ var CalcEngine = (() => {
     );
     if (lead === void 0)
       return void 0;
-    const sign3 = signOf(lead.coefficient);
-    return sign3 === 0 ? void 0 : sign3;
+    const sign4 = signOf(lead.coefficient);
+    return sign4 === 0 ? void 0 : sign4;
   }
   var decided2 = (found) => found.kind === "infinite" || certainlyZero(found.value) !== void 0;
   function seriesLimit(node, variable, approach, record2) {
@@ -16294,7 +16368,7 @@ var CalcEngine = (() => {
         variable,
         divide(number2(approach.sign), h)
       );
-    const at2 = asRational(exactConstant(approach.node) ?? []);
+    const at2 = asRational(exactConstant2(approach.node) ?? []);
     const centre = at2 === void 0 ? approach.node : toNode(fromRational(at2));
     return replaceIdentifier(
       node,
@@ -16319,8 +16393,8 @@ var CalcEngine = (() => {
       return zero;
     },
     power: power5,
-    constant: (node) => exactConstant(node),
-    apply: (name, c) => exactConstant(applied(name, toNode(c)))
+    constant: (node) => exactConstant2(node),
+    apply: (name, c) => exactConstant2(applied(name, toNode(c)))
   };
   function leadingTermExactly(node, variable) {
     try {
@@ -16354,7 +16428,7 @@ var CalcEngine = (() => {
       const [arg] = child.args;
       if (!dependsOn(arg, variable))
         return;
-      const value = exactConstant(
+      const value = exactConstant2(
         replaceIdentifier(arg, variable, approach.node)
       );
       if (value === void 0) {
@@ -16376,7 +16450,7 @@ var CalcEngine = (() => {
   }
   function limitByRules(node, variable, approach, record2) {
     if (!dependsOn(node, variable)) {
-      const value = exactConstant(node);
+      const value = exactConstant2(node);
       return value === void 0 ? void 0 : { kind: "finite", value };
     }
     if (approach.kind === "point" && !stepAtPoint(node, variable, approach)) {
@@ -16384,19 +16458,19 @@ var CalcEngine = (() => {
       const beside = evaluate(node, { [variable]: near(approach) });
       if (Number.isFinite(at2) && Number.isFinite(beside) && Math.abs(at2 - beside) < 1e-4 * Math.max(1, Math.abs(at2))) {
         const substituted = replaceIdentifier(node, variable, approach.node);
-        const value = zeroToTheZero(substituted) ? void 0 : exactConstant(substituted);
+        const value = zeroToTheZero(substituted) ? void 0 : exactConstant2(substituted);
         if (value !== void 0) {
           record2("substitution");
           return { kind: "finite", value };
         }
       }
     }
-    const sign3 = (n) => evaluate(n, { [variable]: near(approach) }) < 0 ? -1 : 1;
+    const sign4 = (n) => evaluate(n, { [variable]: near(approach) }) < 0 ? -1 : 1;
     const zero = (l) => l.kind === "finite" && l.value.length === 0;
     const recurse = (n) => limitOf(n, variable, approach, record2);
     switch (node.type) {
       case "Identifier":
-        return approach.kind === "infinite" ? { kind: "infinite", sign: approach.sign } : { kind: "finite", value: exactConstant(approach.node) ?? ZERO2 };
+        return approach.kind === "infinite" ? { kind: "infinite", sign: approach.sign } : { kind: "finite", value: exactConstant2(approach.node) ?? ZERO2 };
       case "Negative": {
         const inner = recurse(node.arg);
         if (inner === void 0)
@@ -16452,7 +16526,7 @@ var CalcEngine = (() => {
               };
             if (zero(left) || zero(right))
               return dominated(node, variable, approach, record2);
-            return { kind: "infinite", sign: sign3(node) };
+            return { kind: "infinite", sign: sign4(node) };
           }
           case "Divide": {
             if (left === void 0 || right === void 0)
@@ -16462,12 +16536,12 @@ var CalcEngine = (() => {
                 if (zero(left))
                   return dominated(node, variable, approach, record2);
                 record2("one-sided");
-                return { kind: "infinite", sign: sign3(node) };
+                return { kind: "infinite", sign: sign4(node) };
               }
               const value = divide7(left.value, right.value);
               if (value !== void 0)
                 return { kind: "finite", value };
-              const direct2 = exactConstant(
+              const direct2 = exactConstant2(
                 divide(toNode(left.value), toNode(right.value))
               );
               return direct2 === void 0 ? void 0 : { kind: "finite", value: direct2 };
@@ -16477,7 +16551,7 @@ var CalcEngine = (() => {
             if (left.kind === "infinite" && right.kind === "finite") {
               if (right.value.length === 0)
                 record2("one-sided");
-              return { kind: "infinite", sign: sign3(node) };
+              return { kind: "infinite", sign: sign4(node) };
             }
             return dominated(node, variable, approach, record2);
           }
@@ -16500,7 +16574,7 @@ var CalcEngine = (() => {
         return multiply(node.right, call("ln", node.left));
     }
     if (node.type === "BinaryOperator" && (node.name === "Add" || node.name === "Subtract")) {
-      const other = (dominant, rest, sign3) => {
+      const other = (dominant, rest, sign4) => {
         const ratio = limitOf(divide(rest, dominant), variable, approach);
         if (ratio?.kind !== "finite" || certainlyZero(ratio.value) !== true)
           return void 0;
@@ -16514,7 +16588,7 @@ var CalcEngine = (() => {
             "ln",
             add(
               number2(1),
-              sign3 > 0 ? small : multiply(number2(-1), small)
+              sign4 > 0 ? small : multiply(number2(-1), small)
             )
           )
         );
@@ -16563,7 +16637,7 @@ var CalcEngine = (() => {
         record2("exp-log");
       return found;
     }
-    const r = asRational(exactConstant(right) ?? []);
+    const r = asRational(exactConstant2(right) ?? []);
     if (r === void 0)
       return void 0;
     const base2 = limitOf(left, variable, approach, record2);
@@ -16703,7 +16777,7 @@ var CalcEngine = (() => {
         return { kind: "infinite", sign: -1 };
       }
     }
-    const value = exactConstant(applied(name, toNode(inner.value)));
+    const value = exactConstant2(applied(name, toNode(inner.value)));
     return value === void 0 ? void 0 : { kind: "finite", value };
   }
   function polynomialRatio(node, variable, approach, record2) {
@@ -16721,7 +16795,7 @@ var CalcEngine = (() => {
     if (m === n)
       return {
         kind: "finite",
-        value: fromRational(divide5(top[m], bottom[n]))
+        value: fromRational(divide4(top[m], bottom[n]))
       };
     const s = evaluate(node, { [variable]: near(approach) }) < 0 ? -1 : 1;
     return { kind: "infinite", sign: s };
@@ -16732,7 +16806,7 @@ var CalcEngine = (() => {
       return void 0;
     const out = [];
     for (const part of parts) {
-      const value = asRational(exactConstant(fold(part)) ?? []);
+      const value = asRational(exactConstant2(fold(part)) ?? []);
       if (value === void 0)
         return void 0;
       out.push(value);
@@ -16957,7 +17031,7 @@ var CalcEngine = (() => {
       );
     if (approach.kind === "point") {
       const at2 = evaluate(factor, { [variable]: approach.value });
-      const exponent3 = factor.type === "BinaryOperator" && factor.name === "Exponent" ? asRational(exactConstant(factor.right) ?? []) : ONE;
+      const exponent3 = factor.type === "BinaryOperator" && factor.name === "Exponent" ? asRational(exactConstant2(factor.right) ?? []) : ONE;
       const base2 = factor.type === "BinaryOperator" && factor.name === "Exponent" ? factor.left : factor;
       if (exponent3 === void 0)
         return void 0;
@@ -17159,10 +17233,10 @@ var CalcEngine = (() => {
       }
     }
     if (infinities.length > 0) {
-      const sign3 = infinities.every((s) => s === infinities[0]) ? infinities[0] : 0;
+      const sign4 = infinities.every((s) => s === infinities[0]) ? infinities[0] : 0;
       return {
-        value: sign3 === 0 ? NaN : sign3 * Infinity,
-        diverges: sign3,
+        value: sign4 === 0 ? NaN : sign4 * Infinity,
+        diverges: sign4,
         improper: true
       };
     }
@@ -17210,8 +17284,8 @@ var CalcEngine = (() => {
         const linear2 = linearIn(argument, variable);
         if (linear2 === void 0)
           return;
-        const slope = exactConstant(linear2.a);
-        const shift = exactConstant(linear2.b);
+        const slope = exactConstant2(linear2.a);
+        const shift = exactConstant2(linear2.b);
         const s = slope === void 0 ? NaN : toNumber2(slope);
         if (slope === void 0 || !(s !== 0) || shift === void 0) {
           giveUp = true;
@@ -17254,7 +17328,7 @@ var CalcEngine = (() => {
       for (const factor of factors ?? []) {
         if (factor.length !== 2)
           continue;
-        consider(fromRational(negate(divide5(factor[0], factor[1]))));
+        consider(fromRational(negate(divide4(factor[0], factor[1]))));
       }
     }
     if (found.length > MAX_BREAKS)
@@ -17303,8 +17377,8 @@ var CalcEngine = (() => {
       const middle = Number.isFinite(p) && Number.isFinite(q2) ? (p + q2) / 2 : Number.isFinite(p) ? p + 1 : Number.isFinite(q2) ? q2 - 1 : 0;
       let body = integrand;
       for (const inside of insides) {
-        const sign3 = evaluate(inside, { [variable]: middle });
-        const replaced = sign3 >= 0 ? inside : negative2(inside);
+        const sign4 = evaluate(inside, { [variable]: middle });
+        const replaced = sign4 >= 0 ? inside : negative2(inside);
         body = replaceSubtree(body, call("abs", inside), replaced);
       }
       pieces.push({
@@ -17388,12 +17462,22 @@ var CalcEngine = (() => {
     return void 0;
   }
   function exactOf2(node) {
-    return exactConstant(fold(node));
+    return exactConstant2(fold(node));
   }
   var isZeroBound = (b) => b.kind === "finite" && b.value === 0;
   var isOneBound = (b) => b.kind === "finite" && b.value === 1;
   var isPlusInfinity = (b) => b.kind === "infinite" && b.sign === 1;
-  var isMultipleOfPi = (b, k) => b.kind === "finite" && Math.abs(b.value - k * Math.PI) < 1e-14;
+  var isMultipleOfPi = (b, k) => {
+    if (b.kind !== "finite")
+      return false;
+    const value = exactConstant2(b.node);
+    if (value === void 0)
+      return false;
+    const kq = fromNumber(k);
+    if (kq === void 0)
+      return false;
+    return subtract4(value, multiply5(PI_VALUE, fromRational(kq))).length === 0;
+  };
   var powerOverLog = (f, variable, lower, upper) => {
     if (!isZeroBound(lower) || !isOneBound(upper))
       return void 0;
@@ -17733,9 +17817,23 @@ var CalcEngine = (() => {
       found = { exact, method: hit.method, proved: true };
       break;
     }
-    found ??= bySymmetry(integrand, variable, lower, upper);
+    let bySymmetryRule = false;
+    if (found === void 0) {
+      found = bySymmetry(integrand, variable, lower, upper);
+      bySymmetryRule = found !== void 0;
+    }
     if (found === void 0)
       return void 0;
+    if (bySymmetryRule) {
+      const fx = (x) => evaluate(integrand, { [variable]: x });
+      const lo = Math.min(at(lower), at(upper));
+      const hi = Math.max(at(lower), at(upper));
+      if (!Number.isFinite(lo) || !Number.isFinite(hi) || interiorSingularity(fx, lo, hi) || // |f|, not f: an odd pole cancels in the numbers exactly as it does in
+      // the false proof, so only absolute convergence is evidence here.
+      // Each half on its own, since |f| has a corner at the middle.
+      quadrature((x) => Math.abs(fx(x)), lo, (lo + hi) / 2) === void 0 || quadrature((x) => Math.abs(fx(x)), (lo + hi) / 2, hi) === void 0)
+        return void 0;
+    }
     const value = toNumber2(found.exact);
     const a = at(lower);
     const b = at(upper);
@@ -17754,24 +17852,35 @@ var CalcEngine = (() => {
   }
 
   // src/plugins/physics-lab/symbolic/specialIntegrals.ts
+  function coefficients(node, variable) {
+    const parts = coefficientsIn(fold(node), variable, 8);
+    if (parts === void 0)
+      return void 0;
+    const out = [];
+    for (const part of parts) {
+      const folded = fold(part);
+      if (dependsOn(folded, variable))
+        return void 0;
+      const v = evaluate(folded, {});
+      if (!Number.isFinite(v))
+        return void 0;
+      out.push(v);
+    }
+    while (out.length > 0 && out[out.length - 1] === 0)
+      out.pop();
+    return out;
+  }
   function linear(node, variable) {
-    const b = evaluate(node, { [variable]: 0 });
-    const a = evaluate(node, { [variable]: 1 }) - b;
-    const check = evaluate(node, { [variable]: 2.5 });
-    if (!Number.isFinite(a) || !Number.isFinite(b) || a === 0)
+    const c = coefficients(node, variable);
+    if (c === void 0 || c.length !== 2)
       return void 0;
-    if (Math.abs(check - (a * 2.5 + b)) > 1e-12 * Math.max(1, Math.abs(check)))
-      return void 0;
-    return { a, b };
+    return { a: c[1], b: c[0] };
   }
   function pureSquare(node, variable) {
-    const k = evaluate(node, { [variable]: 1 });
-    if (!Number.isFinite(k) || k === 0)
+    const c = coefficients(node, variable);
+    if (c === void 0 || c.length !== 3 || c[0] !== 0 || c[1] !== 0)
       return void 0;
-    for (const x of [0, 2, -1.5])
-      if (Math.abs(evaluate(node, { [variable]: x }) - k * x * x) > 1e-12)
-        return void 0;
-    return k;
+    return c[2];
   }
   var num = (v) => v < 0 ? negative2(number2(-v)) : number2(v);
   function exponent(node) {
@@ -17826,8 +17935,12 @@ var CalcEngine = (() => {
             const name = { sin: "Si", cos: "Ci", sinh: "Shi", cosh: "Chi" }[t.callee.symbol];
             const even = t.callee.symbol === "cos" || t.callee.symbol === "cosh";
             const rate = even ? Math.abs(w.a) : w.a;
+            const argument = multiply(num(rate), x);
             return {
-              value: divide(call(name, multiply(num(rate), x)), num(p)),
+              value: divide(
+                call(name, even ? call("abs", argument) : argument),
+                num(p)
+              ),
               uses: [name]
             };
           }
@@ -17957,10 +18070,28 @@ var CalcEngine = (() => {
 
   // src/plugins/physics-lab/symbolic/fractional.ts
   var EULER_GAMMA = 0.5772156649015329;
+  function exactOrder(latex) {
+    const t = latex.replace(/\\left|\\right|\s/g, "").replace(/^\((.*)\)$/, "$1");
+    const decimal = /^(-?)(\d+)(?:\.(\d+))?$/.exec(t);
+    if (decimal) {
+      const [, sign4, whole, digits = ""] = decimal;
+      const scale = 10n ** BigInt(digits.length);
+      const magnitude = BigInt(whole) * scale + BigInt(digits || "0");
+      return rational(sign4 === "-" ? -magnitude : magnitude, scale);
+    }
+    const fraction = /^(-?)\\frac\{(\d+)\}\{(\d+)\}$/.exec(t);
+    if (fraction) {
+      const [, sign4, top, bottom] = fraction;
+      if (BigInt(bottom) === 0n)
+        return void 0;
+      return rational((sign4 === "-" ? -1n : 1n) * BigInt(top), BigInt(bottom));
+    }
+    return void 0;
+  }
   function shiftLatex(offset, req) {
-    const q2 = fromNumber(req.order);
+    const q2 = exactOrder(req.orderLatex);
     const p = fromNumber(offset);
-    if (q2 !== void 0 && p !== void 0 && /^[-\d.\\{}frac\s]*$/.test(req.orderLatex))
+    if (q2 !== void 0 && p !== void 0)
       return toLatex2(subtract3(p, q2));
     const a = req.orderLatex.trim();
     const negated = a.startsWith("-") ? a.slice(1) : void 0;
@@ -17994,31 +18125,35 @@ var CalcEngine = (() => {
     return kept.map((p, i) => i === 0 || p.startsWith("-") ? p : `+${p}`).join("");
   }
   function rateOf2(node, variable) {
-    const at0 = evaluate(node, { [variable]: 0 });
-    const at1 = evaluate(node, { [variable]: 1 });
-    const at3 = evaluate(node, { [variable]: 3 });
-    if (at0 !== 0 || !Number.isFinite(at1) || Math.abs(at3 - 3 * at1) > 1e-12)
+    const parts = coefficientsIn(fold(node), variable, 8);
+    if (parts === void 0 || parts.length > 2 || parts.length < 2)
       return void 0;
-    return at1;
+    const [b, a] = parts.map((part) => fold(part));
+    if (dependsOn(a, variable) || dependsOn(b, variable))
+      return void 0;
+    if (evaluate(b, {}) !== 0)
+      return void 0;
+    const rate = evaluate(a, {});
+    return Number.isFinite(rate) && rate !== 0 ? rate : void 0;
   }
   function shapeOf(node, variable, inNumerator) {
-    const sign3 = inNumerator ? 1 : -1;
+    const sign4 = inNumerator ? 1 : -1;
     if (node.type === "Identifier" && node.symbol === variable)
-      return { kind: "power", p: sign3 };
+      return { kind: "power", p: sign4 };
     if (node.type === "BinaryOperator" && node.name === "Exponent") {
       if (node.left.type === "Identifier" && node.left.symbol === variable && !dependsOn(node.right, variable))
-        return { kind: "power", p: sign3 * evaluate(node.right, {}) };
+        return { kind: "power", p: sign4 * evaluate(node.right, {}) };
       if (node.left.type === "Identifier" && node.left.symbol === "e") {
         const b = rateOf2(node.right, variable);
         if (b !== void 0)
-          return { kind: "exp", b: sign3 * b };
+          return { kind: "exp", b: sign4 * b };
       }
     }
     if (node.type === "FunctionCall" && node.args.length === 1) {
       const [arg] = node.args;
       const name = node.callee.symbol;
       if (name === "sqrt" && arg.type === "Identifier" && arg.symbol === variable)
-        return { kind: "power", p: sign3 * 0.5 };
+        return { kind: "power", p: sign4 * 0.5 };
       if (!inNumerator)
         return void 0;
       if (name === "exp") {
@@ -18078,13 +18213,15 @@ var CalcEngine = (() => {
   }
   var derivativeCache = /* @__PURE__ */ new WeakMap();
   function derivatives(f, variable, upTo) {
-    const cached2 = derivativeCache.get(f);
-    if (cached2 !== void 0 && cached2.length > upTo)
-      return cached2;
-    const out = [fold(f)];
-    for (let k = 1; k <= upTo; k += 1)
+    let byVariable = derivativeCache.get(f);
+    if (byVariable === void 0) {
+      byVariable = /* @__PURE__ */ new Map();
+      derivativeCache.set(f, byVariable);
+    }
+    const out = byVariable.get(variable) ?? [fold(f)];
+    for (let k = out.length; k <= upTo; k += 1)
       out.push(fold(differentiate(out[k - 1], variable)));
-    derivativeCache.set(f, out);
+    byVariable.set(variable, out);
     return out;
   }
   function caputoNumeric(f, req, n, x) {
@@ -18595,8 +18732,8 @@ var CalcEngine = (() => {
     const a = req.orderLatex.trim();
     if (a === "\\pi")
       return "\\frac{\\pi^{2}}{2}";
-    const q2 = fromNumber(req.order);
-    if (q2 !== void 0 && /^[-\d.\\{}frac\s]*$/.test(a)) {
+    const q2 = exactOrder(a);
+    if (q2 !== void 0) {
       const h = multiply3(q2, rational(1n, 2n));
       if (isOne(h))
         return "\\pi";
@@ -18627,18 +18764,18 @@ var CalcEngine = (() => {
       const Dd = decimalContext(digits);
       if (b.kind === "infinite")
         return new Dd(NaN);
-      const exact = exactConstant(b.node);
+      const exact = exactConstant2(b.node);
       return exact === void 0 ? new Dd(b.value) : new Dd(toDecimal(exact, digits));
     };
     const halfPi = D.acos(-1).div(2);
     let rule2;
-    let sign3 = 1;
+    let sign4 = 1;
     let lo = lower;
     let hi = upper;
     const order = (b) => b.kind === "infinite" ? b.sign * Infinity : b.value;
     if (order(lo) > order(hi)) {
       [lo, hi] = [hi, lo];
-      sign3 = -1;
+      sign4 = -1;
     }
     if (order(lo) === order(hi))
       return { value: new D(0), digits: target };
@@ -18747,7 +18884,7 @@ var CalcEngine = (() => {
       const converging = previousDifference !== void 0 && difference.lte(previousDifference);
       if (digits >= target && converging)
         return {
-          value: sign3 < 0 ? estimate.neg() : estimate,
+          value: sign4 < 0 ? estimate.neg() : estimate,
           digits: Math.min(digits, WORKING - 10)
         };
       const resolution = mass.times(h);
@@ -18967,7 +19104,7 @@ var CalcEngine = (() => {
     const offset = name === "round" ? 0.5 : 0;
     const jump = Math.round(value - offset) + offset;
     const exactJump = fromRational(
-      divide5(rational(BigInt(Math.round(2 * jump))), rational(2n))
+      divide4(rational(BigInt(Math.round(2 * jump))), rational(2n))
     );
     const atJump = certainlyZero(subtract4(found.value, exactJump));
     if (atJump === void 0)
@@ -19297,8 +19434,12 @@ var CalcEngine = (() => {
       if (isZero3(t) && isZero3(b)) {
         if (applications === 3)
           return void 0;
-        top = differentiate(top, variable);
-        bottom = differentiate(bottom, variable);
+        try {
+          top = differentiate(top, variable);
+          bottom = differentiate(bottom, variable);
+        } catch {
+          return void 0;
+        }
         continue;
       }
       if (isZero3(b) || dependsOn(t, variable) || dependsOn(b, variable))
@@ -19735,10 +19876,10 @@ var CalcEngine = (() => {
     );
   }
   function logistic(emit2, f, independent, dependent) {
-    const coefficients = coefficientsIn(f, dependent, 2);
-    if (coefficients === void 0 || coefficients.length !== 3)
+    const coefficients2 = coefficientsIn(f, dependent, 2);
+    if (coefficients2 === void 0 || coefficients2.length !== 3)
       return void 0;
-    const [constant3, linear2, quadratic2] = coefficients.map((c) => fold(c));
+    const [constant3, linear2, quadratic2] = coefficients2.map((c) => fold(c));
     if (!isZero4(constant3))
       return void 0;
     if (isZero4(quadratic2))
@@ -20035,9 +20176,9 @@ var CalcEngine = (() => {
     const inPosition = linearIn(inVelocity.b, dependent);
     if (inPosition === void 0)
       return notLinear(dependent, dependent, independent);
-    const p = exactCoefficient2(inVelocity.a);
-    const q2 = exactCoefficient2(inPosition.a);
-    const r = exactCoefficient2(inPosition.b);
+    const p = exactCoefficient(inVelocity.a);
+    const q2 = exactCoefficient(inPosition.a);
+    const r = exactCoefficient(inPosition.b);
     if (p === void 0 || q2 === void 0 || r === void 0) {
       return {
         ok: false,
@@ -20055,7 +20196,7 @@ var CalcEngine = (() => {
           error: "A constant term with no y to balance it makes this non-homogeneous in a way this does not solve."
         };
       }
-      equilibrium = toNode(fromRational(negate(divide5(r, q2))));
+      equilibrium = toNode(fromRational(negate(divide4(r, q2))));
     }
     const built = isZero(discriminant) ? repeatedRoot(halfP) : compare(discriminant, ZERO) > 0 ? distinctRealRoots(halfP, discriminant, half2) : complexRoots(halfP, discriminant, half2);
     if (built === void 0) {
@@ -20125,7 +20266,7 @@ var CalcEngine = (() => {
       method: "Complex characteristic roots, a damped oscillation"
     };
   }
-  function exactCoefficient2(node) {
+  function exactCoefficient(node) {
     const value = evaluateExact(node);
     if (value === void 0)
       return void 0;
@@ -20322,14 +20463,14 @@ var CalcEngine = (() => {
     let outerPower = 0;
     let inner;
     for (const { node: factor, inNumerator } of factors) {
-      const sign3 = inNumerator ? 1 : -1;
+      const sign4 = inNumerator ? 1 : -1;
       if (!dependsOn(factor, variable)) {
         constant3 = inNumerator ? multiply(constant3, factor) : divide(constant3, factor);
         continue;
       }
       const monomial = asMonomialPower(factor, variable);
       if (monomial !== void 0) {
-        outerPower += sign3 * monomial;
+        outerPower += sign4 * monomial;
         continue;
       }
       if (inner !== void 0) {
@@ -20456,19 +20597,19 @@ var CalcEngine = (() => {
     const intervals = /* @__PURE__ */ new Set();
     let order;
     for (const { term: term2, negated } of signed) {
-      const sign3 = (value) => negated ? { type: "Negative", arg: value } : value;
+      const sign4 = (value) => negated ? { type: "Negative", arg: value } : value;
       const closed = tryClosed(term2, variable);
       if (closed !== void 0) {
         parts.push({ integrand: term2, kind: "closed" });
-        sums2.push(sign3(closed));
-        partials.push(sign3(closed));
+        sums2.push(sign4(closed));
+        partials.push(sign4(closed));
         continue;
       }
       const series = tryGeneral(term2, variable, terms);
       if (series !== void 0) {
         parts.push({ integrand: term2, kind: "series" });
-        sums2.push(sign3(series.sum));
-        partials.push(sign3(series.partial));
+        sums2.push(sign4(series.sum));
+        partials.push(sign4(series.partial));
         general.push(series);
         intervals.add(series.interval);
         continue;
@@ -20477,8 +20618,8 @@ var CalcEngine = (() => {
       if (truncated === void 0)
         return void 0;
       parts.push({ integrand: term2, kind: "truncated" });
-      sums2.push(sign3(truncated.polynomial));
-      partials.push(sign3(truncated.partial));
+      sums2.push(sign4(truncated.polynomial));
+      partials.push(sign4(truncated.partial));
       order = order === void 0 ? truncated.order : Math.min(order, truncated.order);
       intervals.add("x near 0 (the radius is not worked out here)");
     }
@@ -20692,7 +20833,7 @@ var CalcEngine = (() => {
     };
   }
   function identify(value, tolerance, digits, precision, towers) {
-    const sign3 = value.isNegative() ? -1 : 1;
+    const sign4 = value.isNegative() ? -1 : 1;
     const size = value.abs();
     const matches = (candidate) => {
       const got = valueAt(candidate.node, precision);
@@ -20727,7 +20868,7 @@ var CalcEngine = (() => {
     if (found.length === 0)
       return void 0;
     const best = found.reduce((a, b) => b.cost < a.cost ? b : a);
-    return sign3 < 0 ? { ...best, node: negative2(best.node) } : best;
+    return sign4 < 0 ? { ...best, node: negative2(best.node) } : best;
   }
   function atoms() {
     const pi = id3("pi");
@@ -20956,7 +21097,7 @@ var CalcEngine = (() => {
       const whole = size.n / size.d;
       const part = subtract3(size, rational(whole));
       const raised2 = rational(prime ** whole);
-      coefficient = isNegative(q2) ? divide5(coefficient, raised2) : multiply3(coefficient, raised2);
+      coefficient = isNegative(q2) ? divide4(coefficient, raised2) : multiply3(coefficient, raised2);
       if (isZero(part))
         return;
       if (equals(part, rational(1n, 2n))) {
@@ -21533,7 +21674,7 @@ var CalcEngine = (() => {
     if (variable === void 0 && free.length === 1)
       variable = free[0];
     if (variable === void 0 && operation === "none" && free.length === 0) {
-      const exact = exactConstant(fold(normsToAbs(body)));
+      const exact = exactConstant2(fold(normsToAbs(body)));
       if (exact !== void 0) {
         const latex2 = emit(tidySigns(fold(toNode(exact))));
         return {
@@ -21700,18 +21841,44 @@ var CalcEngine = (() => {
       graph: [{ latex: `y=${result}` }]
     };
   }
+  var CHECK_POINTS = [
+    0.31,
+    0.77,
+    1.4,
+    2.3,
+    3.7,
+    -0.6,
+    -2.9,
+    7.3,
+    13.1,
+    27.9,
+    55.5,
+    104.2,
+    210.7,
+    509.3,
+    131.9,
+    377.7,
+    1003.1,
+    -12.7,
+    -55.1,
+    -230.9,
+    -745.3
+  ];
   function checkAntiderivative(F, f, variable) {
-    return agreesOnSamples(
-      (b) => (evaluate(F, { ...b, [variable]: b[variable] + 1e-5 }) - evaluate(F, { ...b, [variable]: b[variable] - 1e-5 })) / 2e-5,
-      (b) => evaluate(f, b),
-      [0.31, 0.77, 1.4, 2.3, 3.7, -0.6].map((x) => ({
-        [variable]: x,
-        ...Object.fromEntries(
-          identifiersIn(f).filter((n) => n !== variable && !SPECIAL.has(n)).map((n, i) => [n, 1.3 + 0.4 * i])
-        )
-      })),
-      1e-3
+    const parameters = Object.fromEntries(
+      identifiersIn(f).filter((n) => n !== variable && !SPECIAL.has(n)).map((n, i) => [n, 1.3 + 0.4 * i])
     );
+    return compareOnSamples(
+      (b) => {
+        const x = b[variable];
+        const h = 1e-5 * Math.max(1, Math.abs(x));
+        return (evaluate(F, { ...b, [variable]: x + h }) - evaluate(F, { ...b, [variable]: x - h })) / (2 * h);
+      },
+      (b) => evaluate(f, b),
+      CHECK_POINTS.map((x) => ({ [variable]: x, ...parameters })),
+      1e-3,
+      4
+    ).verdict;
   }
   function integralAnswer(body, variable, options) {
     const integrand = normsToAbs(implicitProducts2(body, variable));
@@ -21720,12 +21887,23 @@ var CalcEngine = (() => {
       const constant3 = freshName(integrand, ["C", "K", "D"]);
       const latex = emit(add(found.value, id3(constant3)));
       const checked = checkAntiderivative(found.value, integrand, variable);
+      if (checked === "disagree")
+        return {
+          latex: "",
+          verdict: "Not decided",
+          method: "An antiderivative was found, but it does not differentiate back to the integrand, so it is not shown.",
+          steps: [],
+          notes: [],
+          graph: []
+        };
       return {
         latex,
-        verdict: checked ? "Proved, checked by differentiating back" : "Checked numerically, not proved",
+        verdict: checked === "agree" ? "Proved, checked by differentiating back" : "Proved, not checked",
         method: describeMethod(found.techniques),
         steps: [],
-        notes: [],
+        notes: checked === "agree" ? [] : [
+          "Differentiating back found no sample point where both are defined, so this was not checked numerically."
+        ],
         graph: [{ latex: `y=${latex}`, slider: `${constant3}=0` }]
       };
     } catch (error2) {
@@ -21739,7 +21917,7 @@ var CalcEngine = (() => {
           return void 0;
         }
       });
-      if (named2 !== void 0 && checkAntiderivative(named2.value, integrand, variable)) {
+      if (named2 !== void 0 && checkAntiderivative(named2.value, integrand, variable) === "agree") {
         const constant3 = freshName(integrand, ["C", "K", "D"]);
         const latex = emit(add(named2.value, id3(constant3)));
         const definitions = desmosDefinitions(named2.uses);

@@ -67,6 +67,7 @@ import {
 import {
   add,
   agreesOnSamples,
+  compareOnSamples,
   condense,
   desmosDefinitions,
   ensureSpecialFunctions,
@@ -455,6 +456,7 @@ export type Verdict =
   | "Proved"
   | "Proved, checked by differentiating back"
   | "Checked numerically, not proved"
+  | "Proved, not checked"
   | "Series answer"
   | "Not decided"
   | "Refused";
@@ -852,23 +854,36 @@ function derivativeAnswer(
   };
 }
 
+/**
+ * Differentiating back, numerically, with a verdict that keeps "they differ"
+ * apart from "there was nowhere to look": the points run out to ±500 so a
+ * domain such as x ≥ 100 is reached, and at least four must be finite.
+ */
+const CHECK_POINTS = [
+  0.31, 0.77, 1.4, 2.3, 3.7, -0.6, -2.9, 7.3, 13.1, 27.9, 55.5, 104.2, 210.7,
+  509.3, 131.9, 377.7, 1003.1, -12.7, -55.1, -230.9, -745.3,
+];
 function checkAntiderivative(F: Node, f: Node, variable: string) {
-  return agreesOnSamples(
-    (b: Bindings) =>
-      (evaluate(F, { ...b, [variable]: b[variable] + 1e-5 }) -
-        evaluate(F, { ...b, [variable]: b[variable] - 1e-5 })) /
-      2e-5,
-    (b: Bindings) => evaluate(f, b),
-    [0.31, 0.77, 1.4, 2.3, 3.7, -0.6].map((x) => ({
-      [variable]: x,
-      ...Object.fromEntries(
-        identifiersIn(f)
-          .filter((n) => n !== variable && !SPECIAL.has(n))
-          .map((n, i) => [n, 1.3 + 0.4 * i])
-      ),
-    })),
-    1e-3
+  const parameters = Object.fromEntries(
+    identifiersIn(f)
+      .filter((n) => n !== variable && !SPECIAL.has(n))
+      .map((n, i) => [n, 1.3 + 0.4 * i])
   );
+  return compareOnSamples(
+    (b: Bindings) => {
+      const x = b[variable];
+      const h = 1e-5 * Math.max(1, Math.abs(x));
+      return (
+        (evaluate(F, { ...b, [variable]: x + h }) -
+          evaluate(F, { ...b, [variable]: x - h })) /
+        (2 * h)
+      );
+    },
+    (b: Bindings) => evaluate(f, b),
+    CHECK_POINTS.map((x) => ({ [variable]: x, ...parameters })),
+    1e-3,
+    4
+  ).verdict;
 }
 
 function integralAnswer(
@@ -882,14 +897,31 @@ function integralAnswer(
     const constant = freshName(integrand, ["C", "K", "D"]);
     const latex = emit(add(found.value, id(constant)));
     const checked = checkAntiderivative(found.value, integrand, variable);
+    // A disagreement is never shown: the answer is wrong somewhere.
+    if (checked === "disagree")
+      return {
+        latex: "",
+        verdict: "Not decided",
+        method:
+          "An antiderivative was found, but it does not differentiate back to the integrand, so it is not shown.",
+        steps: [],
+        notes: [],
+        graph: [],
+      };
     return {
       latex,
-      verdict: checked
-        ? "Proved, checked by differentiating back"
-        : "Checked numerically, not proved",
+      verdict:
+        checked === "agree"
+          ? "Proved, checked by differentiating back"
+          : "Proved, not checked",
       method: describeMethod(found.techniques),
       steps: [],
-      notes: [],
+      notes:
+        checked === "agree"
+          ? []
+          : [
+              "Differentiating back found no sample point where both are defined, so this was not checked numerically.",
+            ],
       graph: [{ latex: `y=${latex}`, slider: `${constant}=0` }],
     };
   } catch (error) {
@@ -906,7 +938,7 @@ function integralAnswer(
     });
     if (
       named !== undefined &&
-      checkAntiderivative(named.value, integrand, variable)
+      checkAntiderivative(named.value, integrand, variable) === "agree"
     ) {
       const constant = freshName(integrand, ["C", "K", "D"]);
       const latex = emit(add(named.value, id(constant)));

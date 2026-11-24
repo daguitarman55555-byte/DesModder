@@ -270,6 +270,23 @@ export function agreesOnSamples(
   samples: readonly Bindings[],
   tolerance = 1e-4
 ): boolean {
+  return compareOnSamples(left, right, samples, tolerance).verdict === "agree";
+}
+
+/**
+ * {@link agreesOnSamples}, with the reason when it is not agreement. A
+ * boolean hid the difference between "they differ" and "there was nowhere
+ * to compare them": ∫√(x−100) had every sample outside its domain, and a
+ * deliberately wrong antiderivative got the same `false` as a right one
+ * (2026-11-24 review). The caller must treat the three differently.
+ */
+export function compareOnSamples(
+  left: (bindings: Bindings) => number,
+  right: (bindings: Bindings) => number,
+  samples: readonly Bindings[],
+  tolerance = 1e-4,
+  needed = Math.ceil(samples.length / 3)
+): { verdict: "agree" | "disagree" | "insufficient"; checked: number } {
   let checked = 0;
   for (const bindings of samples) {
     const a = left(bindings);
@@ -277,7 +294,8 @@ export function agreesOnSamples(
     if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
     checked += 1;
     const scale = Math.max(1, Math.abs(a), Math.abs(b));
-    if (Math.abs(a - b) > tolerance * scale) return false;
+    if (Math.abs(a - b) > tolerance * scale)
+      return { verdict: "disagree", checked };
   }
-  return checked >= Math.ceil(samples.length / 3);
+  return { verdict: checked >= needed ? "agree" : "insufficient", checked };
 }

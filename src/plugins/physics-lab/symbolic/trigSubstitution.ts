@@ -175,14 +175,22 @@ function powersOfProducts(node: Node): Node {
       exponent === undefined ||
       !Number.isInteger(exponent) ||
       base.type !== "BinaryOperator" ||
-      (base.name !== "Multiply" && base.name !== "CrossMultiply")
+      (base.name !== "Multiply" &&
+        base.name !== "CrossMultiply" &&
+        base.name !== "Divide")
     ) {
       return child;
     }
-    return multiply(
+    // A quotient too: x = (√6/2)tanθ makes x² into ((√6 tanθ)/2)², which
+    // stopped x²/√(2x²+3) here (2026-11-24 review). (a/b)ⁿ = aⁿ/bⁿ for a
+    // whole n wherever b ≠ 0, which the quotient already required.
+    const parts = [
       powersOfProducts(power(base.left, child.right)),
-      powersOfProducts(power(base.right, child.right))
-    );
+      powersOfProducts(power(base.right, child.right)),
+    ] as const;
+    return base.name === "Divide"
+      ? divide(parts[0], parts[1])
+      : multiply(parts[0], parts[1]);
   });
 }
 

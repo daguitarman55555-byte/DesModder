@@ -159,6 +159,8 @@ interface Collected {
   /** Constants, kept apart so fold can do the arithmetic. */
   constants: { node: Node; inNumerator: boolean }[];
   merged: boolean;
+  /** Merging would add points to the domain; the caller keeps the input. */
+  widens: boolean;
 }
 
 function collect(
@@ -166,6 +168,8 @@ function collect(
 ): Collected {
   const powers: Power[] = [];
   const constants: { node: Node; inNumerator: boolean }[] = [];
+  /** Per base: whether a factor had an even root, which says base ≥ 0. */
+  const rooted: boolean[] = [];
   let merged = false;
   for (const { node, inNumerator } of entries) {
     if (constantValue(node) !== undefined) {
@@ -176,16 +180,28 @@ function collect(
     const exponent = inNumerator
       ? power.exponent
       : q(-power.exponent.n, power.exponent.d);
+    const even = power.exponent.d % 2 === 0;
     const at = powers.findIndex((p) => sameTree(p.base, power.base));
     if (at >= 0) {
       powers[at] = {
         base: powers[at].base,
         exponent: qAdd(powers[at].exponent, exponent),
       };
+      rooted[at] ||= even;
       merged = true;
-    } else powers.push({ base: power.base, exponent });
+    } else {
+      powers.push({ base: power.base, exponent });
+      rooted.push(even);
+    }
   }
-  return { powers, constants, merged };
+  // A merge that turns an even root into a power without one widens the
+  // domain: √x·√x is x, defined at −1 where the original is not
+  // (2026-11-24 review). Kept only where the base is provably positive,
+  // so the domain it drops was the whole line anyway.
+  const widens = powers.some(
+    (p, i) => rooted[i] && p.exponent.d % 2 === 1 && !provablyPositive(p.base)
+  );
+  return { powers, constants, merged: merged && !widens, widens };
 }
 
 function cancelInProduct(node: Node): Node | undefined {
@@ -204,7 +220,8 @@ function cancelInProduct(node: Node): Node | undefined {
     pulled = true;
     quotientFactors(out, entry.inNumerator, opened);
   }
-  const { powers, constants, merged } = collect(opened);
+  const { powers, constants, merged, widens } = collect(opened);
+  if (widens) return undefined;
   if (!merged && !pulled && !reducible(constants)) return undefined;
   return rebuild(powers, constants);
 }
@@ -315,5 +332,45 @@ function pullOutOfSum(sum: Node, onlyNegative = false): Node | undefined {
       left
     );
   }
+  return undefined;
+}
+
+/**
+ * Positive for every real value of its variables, by its shape alone: a
+ * positive number, e^u, cosh u, a sum of such with squares and even powers.
+ * x² + 1 is; x² is not (0 at 0), and neither is anything unrecognised.
+ */
+function provablyPositive(node: Node): boolean {
+  return sign(node) === "positive";
+}
+
+function sign(node: Node): "positive" | "nonnegative" | undefined {
+  const value = constantValue(node);
+  if (value !== undefined)
+    return value > 0 ? "positive" : value === 0 ? "nonnegative" : undefined;
+  if (node.type === "Identifier")
+    return node.symbol === "e" || node.symbol === "pi" ? "positive" : undefined;
+  if (node.type === "FunctionCall" && node.args.length === 1) {
+    const name = node.callee.symbol;
+    if (name === "exp" || name === "cosh") return "positive";
+    if (name === "abs") return "nonnegative";
+    return undefined;
+  }
+  if (node.type !== "BinaryOperator") return undefined;
+  if (node.name === "Exponent") {
+    if (node.left.type === "Identifier" && node.left.symbol === "e")
+      return "positive";
+    const n = constantValue(node.right);
+    if (n !== undefined && Number.isInteger(n) && n % 2 === 0)
+      return sign(node.left) === "positive" ? "positive" : "nonnegative";
+    return sign(node.left) === "positive" ? "positive" : undefined;
+  }
+  const a = sign(node.left);
+  const b = sign(node.right);
+  if (a === undefined || b === undefined) return undefined;
+  if (node.name === "Add")
+    return a === "positive" || b === "positive" ? "positive" : "nonnegative";
+  if (node.name === "Multiply" || node.name === "Divide")
+    return a === "positive" && b === "positive" ? "positive" : "nonnegative";
   return undefined;
 }

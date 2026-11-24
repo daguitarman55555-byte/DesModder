@@ -75,7 +75,11 @@ describe("cancelPowers", () => {
       ),
       String.raw`\frac{-2x^{2}+1}{\sqrt{1-x^{2}}}`,
     ],
-    ["a root times itself", mul(sqrt(x), sqrt(x)), "x"],
+    [
+      "a root of something positive times itself",
+      mul(sqrt(x2Plus1), sqrt(x2Plus1)),
+      String.raw`x^{2}+1`,
+    ],
     [
       "a cube root over its base",
       div(pow(x, div(number(1), number(3))), x),
@@ -90,6 +94,8 @@ describe("cancelPowers", () => {
   test.each<[string, Node]>([
     // √(x²) is |x|: composing the powers would be wrong for x < 0.
     ["√(x²)/x", div(sqrt(pow(x, number(2))), x)],
+    // 2026-11-24 review: √x·√x is not x, which is defined at −1.
+    ["√x·√x, whose domain would widen", mul(sqrt(x), sqrt(x))],
     // Nothing shares a base.
     ["sin x/(x+1)", div(functionCall(id("sin"), x), add(x, number(1)))],
     ["x²+2x", add(pow(x, number(2)), mul(number(2), x))],

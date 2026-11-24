@@ -45,6 +45,7 @@ import * as Q from "./rational";
 import {
   definiteIntegral,
   exactConstant,
+  interiorSingularity,
   quadrature,
   type Bound,
 } from "./definite";
@@ -130,8 +131,17 @@ type Named = (
 const isZeroBound = (b: Bound) => b.kind === "finite" && b.value === 0;
 const isOneBound = (b: Bound) => b.kind === "finite" && b.value === 1;
 const isPlusInfinity = (b: Bound) => b.kind === "infinite" && b.sign === 1;
-const isMultipleOfPi = (b: Bound, k: number) =>
-  b.kind === "finite" && Math.abs(b.value - k * Math.PI) < 1e-14;
+/** The bound is exactly kπ, as an exact value, not within a tolerance. */
+const isMultipleOfPi = (b: Bound, k: number) => {
+  if (b.kind !== "finite") return false;
+  const value = exactConstant(b.node);
+  if (value === undefined) return false;
+  const kq = Q.fromNumber(k);
+  if (kq === undefined) return false;
+  return (
+    X.subtract(value, X.multiply(X.PI_VALUE, X.fromRational(kq))).length === 0
+  );
+};
 
 /** ∫₀¹ Σcᵢx^{pᵢ}/ln x = Σcᵢ ln(pᵢ + 1) when Σcᵢ = 0 (F22, #417). */
 const powerOverLog: Named = (f, variable, lower, upper) => {
@@ -520,8 +530,32 @@ export function theoremDefinite(
     found = { exact, method: hit.method, proved: true };
     break;
   }
-  found ??= bySymmetry(integrand, variable, lower, upper);
+  let bySymmetryRule = false;
+  if (found === undefined) {
+    found = bySymmetry(integrand, variable, lower, upper);
+    bySymmetryRule = found !== undefined;
+  }
   if (found === undefined) return undefined;
+  // Cancelling halves needs each half to converge: 1/x on [−1, 1] is odd
+  // and its ordinary improper integral diverges, yet it came back "proved 0"
+  // (2026-11-24 review). A symmetry answer needs the integrand to have no
+  // singularity inside and the integral to converge numerically.
+  if (bySymmetryRule) {
+    const fx = (x: number) => evaluate(integrand, { [variable]: x });
+    const lo = Math.min(at(lower), at(upper));
+    const hi = Math.max(at(lower), at(upper));
+    if (
+      !Number.isFinite(lo) ||
+      !Number.isFinite(hi) ||
+      interiorSingularity(fx, lo, hi) ||
+      // |f|, not f: an odd pole cancels in the numbers exactly as it does in
+      // the false proof, so only absolute convergence is evidence here.
+      // Each half on its own, since |f| has a corner at the middle.
+      quadrature((x) => Math.abs(fx(x)), lo, (lo + hi) / 2) === undefined ||
+      quadrature((x) => Math.abs(fx(x)), (lo + hi) / 2, hi) === undefined
+    )
+      return undefined;
+  }
   const value = X.toNumber(found.exact);
   const a = at(lower);
   const b = at(upper);

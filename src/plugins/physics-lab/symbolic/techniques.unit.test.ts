@@ -13,6 +13,7 @@
  * derivative of the answer against the integrand at five points, which no
  * plausible wrong answer survives.
  */
+import { cancelTrigQuotient } from "./trigCancel";
 import {
   describeMethod,
   integrate,
@@ -416,6 +417,16 @@ describe("a trigonometric quotient that divides exactly", () => {
     );
     expect(emit(result)).not.toMatch(/0\.5/);
     expect(emit(result)).toContain("\\frac");
+  });
+
+  test("a remainder of 10⁻¹³ is a remainder, not rounding", () => {
+    // 2026-11-24 review: (cos 2x + 10⁻¹³)/(cos x + sin x) divided to
+    // cos x − sin x under a float tolerance.
+    expect(
+      cancelTrigQuotient(
+        div(add(fn("cos", twoX), number(1e-13)), add(cos, sin))
+      )
+    ).toBeUndefined();
   });
 
   test("one that does not divide is left to the other routes", () => {

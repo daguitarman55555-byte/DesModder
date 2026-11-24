@@ -40,6 +40,7 @@ import {
 } from "../../../symbolic";
 import * as Q from "./rational";
 import { quadrature } from "./definite";
+import { coefficientsIn } from "./integrate";
 import {
   desmosDefinitions,
   digamma,
@@ -118,16 +119,35 @@ export interface FractionalResult {
 
 // ---- LaTeX helpers -------------------------------------------------------------
 
+/**
+ * The order exactly as it was typed, when it is a rational: `\frac{1}{3}` is
+ * 1/3, `0.7` is 7/10, `-2` is −2. Read from the LaTeX, not the double: ⅓ as
+ * a double came back as 3333333333333333/10¹⁶ in every exponent (2026-11-24
+ * review). Undefined for anything else (π, √2), which stays symbolic.
+ */
+export function exactOrder(latex: string): Q.Rational | undefined {
+  const t = latex.replace(/\\left|\\right|\s/g, "").replace(/^\((.*)\)$/, "$1");
+  const decimal = /^(-?)(\d+)(?:\.(\d+))?$/.exec(t);
+  if (decimal) {
+    const [, sign, whole, digits = ""] = decimal;
+    const scale = 10n ** BigInt(digits.length);
+    const magnitude = BigInt(whole) * scale + BigInt(digits || "0");
+    return Q.rational(sign === "-" ? -magnitude : magnitude, scale);
+  }
+  const fraction = /^(-?)\\frac\{(\d+)\}\{(\d+)\}$/.exec(t);
+  if (fraction) {
+    const [, sign, top, bottom] = fraction;
+    if (BigInt(bottom) === 0n) return undefined;
+    return Q.rational((sign === "-" ? -1n : 1n) * BigInt(top), BigInt(bottom));
+  }
+  return undefined;
+}
+
 /** `offset − α` as LaTeX, exact when α is rational. */
 function shiftLatex(offset: number, req: FractionalRequest): string {
-  const q = Q.fromNumber(req.order);
+  const q = exactOrder(req.orderLatex);
   const p = Q.fromNumber(offset);
-  if (
-    q !== undefined &&
-    p !== undefined &&
-    /^[-\d.\\{}frac\s]*$/.test(req.orderLatex)
-  )
-    return Q.toLatex(Q.subtract(p, q));
+  if (q !== undefined && p !== undefined) return Q.toLatex(Q.subtract(p, q));
   const a = req.orderLatex.trim();
   const negated = a.startsWith("-") ? a.slice(1) : undefined;
   const head = offset === 0 ? "" : formatNumber(offset);
@@ -190,13 +210,21 @@ interface Term {
   node: Node;
 }
 
+/**
+ * b when the node is exactly b·x, read off its polynomial coefficients. It
+ * used to sample x = 0, 1, 3, which x + x(x−1)(x−3) passes, and
+ * e^{x + x(x−1)(x−3)} got e^{x}'s fractional derivative (2026-11-24 review).
+ * The rate may be any constant, π included.
+ */
 function rateOf(node: Node, variable: string): number | undefined {
-  const at0 = evaluate(node, { [variable]: 0 });
-  const at1 = evaluate(node, { [variable]: 1 });
-  const at3 = evaluate(node, { [variable]: 3 });
-  if (at0 !== 0 || !Number.isFinite(at1) || Math.abs(at3 - 3 * at1) > 1e-12)
+  const parts = coefficientsIn(fold(node), variable, 8);
+  if (parts === undefined || parts.length > 2 || parts.length < 2)
     return undefined;
-  return at1;
+  const [b, a] = parts.map((part) => fold(part));
+  if (dependsOn(a, variable) || dependsOn(b, variable)) return undefined;
+  if (evaluate(b, {}) !== 0) return undefined;
+  const rate = evaluate(a, {});
+  return Number.isFinite(rate) && rate !== 0 ? rate : undefined;
 }
 
 function shapeOf(
@@ -289,14 +317,20 @@ function readTerms(f: Node, req: FractionalRequest): Term[] {
 
 // ---- numerical routes, for any term ---------------------------------------------
 
-const derivativeCache = new WeakMap<Node, Node[]>();
+// Keyed by the tree and the variable: keyed by the tree alone, d/dx(xy)
+// cached y and then answered d/dy(xy) with y too (2026-11-24 review). A
+// longer request extends what is cached rather than starting again.
+const derivativeCache = new WeakMap<Node, Map<string, Node[]>>();
 function derivatives(f: Node, variable: string, upTo: number): Node[] {
-  const cached = derivativeCache.get(f);
-  if (cached !== undefined && cached.length > upTo) return cached;
-  const out = [fold(f)];
-  for (let k = 1; k <= upTo; k += 1)
+  let byVariable = derivativeCache.get(f);
+  if (byVariable === undefined) {
+    byVariable = new Map();
+    derivativeCache.set(f, byVariable);
+  }
+  const out = byVariable.get(variable) ?? [fold(f)];
+  for (let k = out.length; k <= upTo; k += 1)
     out.push(fold(differentiate(out[k - 1], variable)));
-  derivativeCache.set(f, out);
+  byVariable.set(variable, out);
   return out;
 }
 
@@ -941,8 +975,8 @@ function topLevelComma(s: string): number {
 function halfPiTimesOrder(req: FractionalRequest): string {
   const a = req.orderLatex.trim();
   if (a === "\\pi") return "\\frac{\\pi^{2}}{2}";
-  const q = Q.fromNumber(req.order);
-  if (q !== undefined && /^[-\d.\\{}frac\s]*$/.test(a)) {
+  const q = exactOrder(a);
+  if (q !== undefined) {
     const h = Q.multiply(q, Q.rational(1n, 2n));
     if (Q.isOne(h)) return "\\pi";
     const top = h.n === 1n ? "" : h.n === -1n ? "-" : String(h.n);

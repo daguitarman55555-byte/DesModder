@@ -76,6 +76,18 @@ describe("named results", () => {
     if (result !== undefined) expect(result.value).not.toBeCloseTo(Math.LN2, 6);
   });
 
+  test("an odd integrand with a pole is not 'proved 0': it diverges", () => {
+    // 2026-11-24 review: 1/x on [−1, 1] came back proved 0.
+    expect(
+      theoremDefinite(div(number(1), x), "x", n(-1), n(1))
+    ).toBeUndefined();
+    expect(
+      theoremDefinite(div(number(1), pow(x, number(3))), "x", n(-2), n(2))
+    ).toBeUndefined();
+    // Odd and bounded is still 0.
+    expectValue(fn("sin", pow(x, number(3))), n(-1), n(1), 0);
+  });
+
   test("ln(A + B cos x) is read exactly, not at three points", () => {
     // Agrees with 2 + cos x at π/2, 0, 0.3, 1.1 and 2.4 only by being built to.
     const bump = mul(

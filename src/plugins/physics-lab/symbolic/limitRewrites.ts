@@ -154,8 +154,15 @@ export function parametricLimit(
     const b = atPoint(bottom);
     if (isZero(t) && isZero(b)) {
       if (applications === 3) return undefined;
-      top = differentiate(top, variable);
-      bottom = differentiate(bottom, variable);
+      // A derivative this does not know (floor, a special function) is a
+      // refusal of this route, not an error out of the whole limit:
+      // (sin(ax) + ⌊x⌋)/x threw "The derivative of floor is not known".
+      try {
+        top = differentiate(top, variable);
+        bottom = differentiate(bottom, variable);
+      } catch {
+        return undefined;
+      }
       continue;
     }
     if (isZero(b) || dependsOn(t, variable) || dependsOn(b, variable))

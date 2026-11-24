@@ -38,6 +38,7 @@ import {
   topLevelTerms,
   type Node,
 } from "../../../symbolic";
+import { coefficientsIn } from "./integrate";
 
 export interface SpecialAntiderivative {
   value: Node;
@@ -47,25 +48,40 @@ export interface SpecialAntiderivative {
   byParts?: boolean;
 }
 
-/** `a` when the node is `a·x + b`, with `b`; numbers only. */
-function linear(node: Node, variable: string) {
-  const b = evaluate(node, { [variable]: 0 });
-  const a = evaluate(node, { [variable]: 1 }) - b;
-  const check = evaluate(node, { [variable]: 2.5 });
-  if (!Number.isFinite(a) || !Number.isFinite(b) || a === 0) return undefined;
-  if (Math.abs(check - (a * 2.5 + b)) > 1e-12 * Math.max(1, Math.abs(check)))
-    return undefined;
-  return { a, b };
+/**
+ * Exact polynomial coefficients as numbers, or undefined. Shapes were read
+ * from samples (x = 0, 1, 2.5), which a polynomial built to agree there
+ * passes, and a NaN residual compared false and passed too (2026-11-24
+ * review). Coefficients may be any constant, π included.
+ */
+function coefficients(node: Node, variable: string): number[] | undefined {
+  const parts = coefficientsIn(fold(node), variable, 8);
+  if (parts === undefined) return undefined;
+  const out: number[] = [];
+  for (const part of parts) {
+    const folded = fold(part);
+    if (dependsOn(folded, variable)) return undefined;
+    const v = evaluate(folded, {});
+    if (!Number.isFinite(v)) return undefined;
+    out.push(v);
+  }
+  while (out.length > 0 && out[out.length - 1] === 0) out.pop();
+  return out;
 }
 
-/** `k` when the node is `k·x²`. */
+/** `a` when the node is exactly `a·x + b` with a ≠ 0, with `b`. */
+function linear(node: Node, variable: string) {
+  const c = coefficients(node, variable);
+  if (c === undefined || c.length !== 2) return undefined;
+  return { a: c[1], b: c[0] };
+}
+
+/** `k` when the node is exactly `k·x²`. */
 function pureSquare(node: Node, variable: string): number | undefined {
-  const k = evaluate(node, { [variable]: 1 });
-  if (!Number.isFinite(k) || k === 0) return undefined;
-  for (const x of [0, 2, -1.5])
-    if (Math.abs(evaluate(node, { [variable]: x }) - k * x * x) > 1e-12)
-      return undefined;
-  return k;
+  const c = coefficients(node, variable);
+  if (c === undefined || c.length !== 3 || c[0] !== 0 || c[1] !== 0)
+    return undefined;
+  return c[2];
 }
 
 const num = (v: number): Node => (v < 0 ? negative(number(-v)) : number(v));
@@ -148,10 +164,17 @@ function shape(
           const name = { sin: "Si", cos: "Ci", sinh: "Shi", cosh: "Chi" }[
             t.callee.symbol
           ]!;
+          // Ci and Chi are defined for positive arguments only, while
+          // cos(ax)/x lives on both sides of 0: Ci(|ax|) differentiates
+          // to cos(ax)/x on each (2026-11-24 review: Ci(x) at x = −1).
           const even = t.callee.symbol === "cos" || t.callee.symbol === "cosh";
           const rate = even ? Math.abs(w.a) : w.a;
+          const argument = multiply(num(rate), x);
           return {
-            value: divide(call(name, multiply(num(rate), x)), num(p)),
+            value: divide(
+              call(name, even ? call("abs", argument) : argument),
+              num(p)
+            ),
             uses: [name],
           };
         }

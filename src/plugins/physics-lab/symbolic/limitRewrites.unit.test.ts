@@ -70,6 +70,31 @@ describe("a limit with a parameter, by L'Hôpital's rule on the tree", () => {
     );
   });
 
+  test("the review's sin(x√((a−7)² − x²))/x: |a − 7|, not for every a", () => {
+    const a7 = sub(id("a"), number(7));
+    const root = fn("sqrt", sub(pow(a7, number(2)), pow(x, number(2))));
+    const found = parametricLimit(
+      div(fn("sin", mul(x, root)), x),
+      "x",
+      zero,
+      "both"
+    );
+    expect(found && emit(found.value)).toBe(String.raw`\left|a-7\right|`);
+    expect(found?.everyValue).toBe(false);
+    expect(found?.noApproachAt).toContainEqual({ a: 7 });
+  });
+
+  test("a derivative it does not know is a refusal, not a throw", () => {
+    expect(() =>
+      parametricLimit(
+        div(binop("Add", fn("sin", mul(id("a"), x)), fn("floor", x)), x),
+        "x",
+        zero,
+        "both"
+      )
+    ).not.toThrow();
+  });
+
   test("sin(ax)/x is claimed for every a: nothing in it can be undefined", () => {
     const found = parametricLimit(
       div(fn("sin", mul(id("a"), x)), x),

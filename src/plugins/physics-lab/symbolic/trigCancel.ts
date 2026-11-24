@@ -23,22 +23,31 @@ import {
   power,
   quotientFactors,
   rationalNode,
+  rationalOf,
   sameTree,
   visit,
   type Node,
 } from "../../../symbolic";
+import * as Q from "./rational";
 
-/** Coefficients keyed by `${power of c},${power of s}`. */
-type Poly = Map<string, number>;
+/**
+ * Coefficients keyed by `${power of c},${power of s}`, as exact rationals.
+ * They were doubles with a 1e-12 tolerance, so (cos 2x + 10⁻¹³)/(cos x +
+ * sin x) "divided" to cos x − sin x and dropped a term that is unbounded
+ * near the denominator's zeros (2026-11-24 review). Now a remainder is
+ * zero exactly or the quotient is refused, and a constant that is not an
+ * exact rational refuses the whole reading.
+ */
+type Poly = Map<string, Q.Rational>;
 
 const key = (c: number, s: number) => `${c},${s}`;
 const parse = (k: string) => k.split(",").map(Number) as [number, number];
 
-function plus(a: Poly, b: Poly, sign = 1): Poly {
+function plus(a: Poly, b: Poly, sign: 1 | -1 = 1): Poly {
   const out = new Map(a);
   for (const [k, v] of b) {
-    const next = (out.get(k) ?? 0) + sign * v;
-    if (Math.abs(next) < 1e-12) out.delete(k);
+    const next = Q.add(out.get(k) ?? Q.ZERO, sign === 1 ? v : Q.negate(v));
+    if (Q.isZero(next)) out.delete(k);
     else out.set(k, next);
   }
   return out;
@@ -50,17 +59,17 @@ function times(a: Poly, b: Poly): Poly {
     for (const [kb, vb] of b) {
       const [ca, sa] = parse(ka);
       const [cb, sb] = parse(kb);
-      out = plus(out, new Map([[key(ca + cb, sa + sb), va * vb]]));
+      out = plus(out, new Map([[key(ca + cb, sa + sb), Q.multiply(va, vb)]]));
     }
   return out;
 }
 
-const constantPoly = (v: number): Poly =>
-  v === 0 ? new Map() : new Map([[key(0, 0), v]]);
+const constantPoly = (v: Q.Rational): Poly =>
+  Q.isZero(v) ? new Map() : new Map([[key(0, 0), v]]);
 
 /** Highest power of c first, then of s. */
-function leading(p: Poly): [number, number, number] | undefined {
-  let best: [number, number, number] | undefined;
+function leading(p: Poly): [number, number, Q.Rational] | undefined {
+  let best: [number, number, Q.Rational] | undefined;
   for (const [k, v] of p) {
     const [c, s] = parse(k);
     if (best === undefined || c > best[0] || (c === best[0] && s > best[1]))
@@ -79,17 +88,31 @@ function divideExactly(n: Poly, d: Poly): Poly | undefined {
     const c = top[0] - lead[0];
     const s = top[1] - lead[1];
     if (c < 0 || s < 0) return undefined;
-    const term: Poly = new Map([[key(c, s), top[2] / lead[2]]]);
+    const term: Poly = new Map([[key(c, s), Q.divide(top[2], lead[2])]]);
     quotient = plus(quotient, term);
     rest = plus(rest, times(term, d), -1);
   }
-  return rest.size === 0 ? quotient : undefined;
+  if (rest.size !== 0) return undefined;
+  // And the check the review asked for, done exactly: quotient × divisor
+  // is the numerator, term for term.
+  const back = plus(times(quotient, d), n, -1);
+  return back.size === 0 ? quotient : undefined;
+}
+
+/** A constant as an exact rational: 2, 1/2, 0.25; undefined for 10⁻¹³. */
+function exactConstant(node: Node): Q.Rational | undefined {
+  const r = rationalOf(node);
+  if (r !== undefined) return Q.rational(BigInt(r.n), BigInt(r.d));
+  const v = constantValue(node);
+  return v === undefined ? undefined : Q.fromNumber(v);
 }
 
 /** The node as a polynomial in sin u and cos u, or undefined. */
 function toPoly(node: Node, u: Node): Poly | undefined {
-  const value = constantValue(node);
-  if (value !== undefined) return constantPoly(value);
+  if (constantValue(node) !== undefined || rationalOf(node) !== undefined) {
+    const q = exactConstant(node);
+    return q === undefined ? undefined : constantPoly(q);
+  }
   switch (node.type) {
     case "Negative": {
       const inner = toPoly(node.arg, u);
@@ -100,12 +123,12 @@ function toPoly(node: Node, u: Node): Poly | undefined {
       const name = node.callee.symbol;
       if (name !== "sin" && name !== "cos") return undefined;
       const [arg] = node.args;
-      const s: Poly = new Map([[key(0, 1), 1]]);
-      const c: Poly = new Map([[key(1, 0), 1]]);
+      const s: Poly = new Map([[key(0, 1), Q.ONE]]);
+      const c: Poly = new Map([[key(1, 0), Q.ONE]]);
       if (sameTree(fold(arg), u)) return name === "sin" ? s : c;
       if (sameTree(fold(arg), fold(multiply(number(2), u))))
         return name === "sin"
-          ? times(constantPoly(2), times(s, c))
+          ? times(constantPoly(Q.rational(2n)), times(s, c))
           : plus(times(c, c), times(s, s), -1);
       return undefined;
     }
@@ -116,9 +139,17 @@ function toPoly(node: Node, u: Node): Poly | undefined {
           return undefined;
         const base = toPoly(node.left, u);
         if (base === undefined) return undefined;
-        let out = constantPoly(1);
+        let out = constantPoly(Q.ONE);
         for (let i = 0; i < n; i++) out = times(out, base);
         return out;
+      }
+      if (node.name === "Divide") {
+        // Only by an exact constant: anything else is not a polynomial.
+        const k = exactConstant(node.right);
+        const left = toPoly(node.left, u);
+        if (k === undefined || Q.isZero(k) || left === undefined)
+          return undefined;
+        return times(left, constantPoly(Q.divide(Q.ONE, k)));
       }
       const left = toPoly(node.left, u);
       const right = toPoly(node.right, u);
@@ -134,25 +165,18 @@ function toPoly(node: Node, u: Node): Poly | undefined {
   }
 }
 
-/**
- * A coefficient as an exact fraction. Division by a leading coefficient of 2
- * gives 0.5, and an answer must never carry a decimal; every coefficient
- * here is a ratio of the small integers the input was written with.
- */
-function exactCoefficient(v: number): Node | undefined {
-  for (let d = 1; d <= 1000; d++) {
-    const n = Math.round(v * d);
-    if (Math.abs(n / d - v) < 1e-12 * Math.max(1, Math.abs(v)))
-      return rationalNode({ n, d });
-  }
-  return undefined;
+function coefficientNode(q: Q.Rational): Node | undefined {
+  const n = Number(q.n);
+  const d = Number(q.d);
+  if (!Number.isSafeInteger(n) || !Number.isSafeInteger(d)) return undefined;
+  return rationalNode({ n, d });
 }
 
 function fromPoly(p: Poly, u: Node): Node | undefined {
   let out: Node = number(0);
   for (const [k, v] of p) {
     const [c, s] = parse(k);
-    const coefficient = exactCoefficient(v);
+    const coefficient = coefficientNode(v);
     if (coefficient === undefined) return undefined;
     let term: Node = coefficient;
     if (c > 0)

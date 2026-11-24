@@ -157,3 +157,52 @@ describe("graphing with the special functions defined", () => {
     ).toBe(true);
   });
 });
+
+// From the 2026-11-24 review.
+describe("exact orders, exact shapes, and a cache keyed by variable", () => {
+  test("order 1/3 stays a fraction in the formula", () => {
+    const result = fractionalDerivatives(
+      request(number(1), 1 / 3, String.raw`\frac{1}{3}`)
+    );
+    const { latex } = answer(result, "riemannLiouville");
+    expect(latex).toContain(String.raw`-\frac{1}{3}`);
+    expect(latex).toContain(String.raw`\frac{2}{3}`);
+    expect(latex).not.toMatch(/3333|6666/);
+  });
+
+  test("e^{x + x(x−1)(x−3)} is not read as eˣ", () => {
+    const fake = add(
+      x,
+      binop(
+        "Multiply",
+        binop("Multiply", x, binop("Subtract", x, number(1))),
+        binop("Subtract", x, number(3))
+      )
+    );
+    const plain = answer(
+      fractionalDerivatives(
+        request(pow(id("e"), x), 0.5, String.raw`\frac{1}{2}`)
+      ),
+      "riemannLiouville"
+    ).latex;
+    const other = answer(
+      fractionalDerivatives(
+        request(pow(id("e"), fake), 0.5, String.raw`\frac{1}{2}`)
+      ),
+      "riemannLiouville"
+    ).latex;
+    expect(other).not.toBe(plain);
+  });
+
+  test("the same tree differentiated in x and then in y", () => {
+    const xy = binop("Multiply", x, id("y"));
+    const inX = fractionalDerivatives(request(xy, 1, "1"));
+    const inY = fractionalDerivatives({
+      ...request(xy, 1, "1"),
+      variable: "y",
+      variableLatex: "y",
+    });
+    expect(answer(inX, "riemannLiouville").latex).toContain("y");
+    expect(answer(inY, "riemannLiouville").latex).toContain("x");
+  });
+});

@@ -54,6 +54,7 @@ export {
 export { dedupe, type SimplificationNote } from "./notes";
 export {
   agreesOnSamples,
+  compareOnSamples,
   conditionHolds,
   evaluate,
   gamma,
