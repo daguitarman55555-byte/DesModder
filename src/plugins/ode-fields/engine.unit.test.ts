@@ -261,3 +261,32 @@ describe("higher-order equations after first-order reduction", () => {
     expect(trace.points.at(-1)!.state[1]).toBeCloseTo(0, 8);
   });
 });
+
+describe("Desmos's arithmetic where JavaScript's differs", () => {
+  // Desmos gives (-8)^{1/3} = -2 and \sqrt[3]{-8} = -2; the integration test
+  // measures that against Desmos itself. Below the axis these are the slopes
+  // of y' = y^{1/3}, the classic non-unique initial value problem at y = 0.
+  test.each([
+    String.raw`y'=y^{\frac{1}{3}}`,
+    String.raw`y'=\sqrt[3]{y}`,
+    String.raw`y'=\left(y\right)^{\frac{1}{3}}`,
+  ])("%s has a real slope below the axis", (s) => {
+    const [slope] = sample(s, 0, -8).values;
+    expect(slope).toBeCloseTo(-2, 12);
+  });
+  test("an even root of a negative stays undefined", () =>
+    expect(sample(String.raw`y'=\sqrt{y}`, 0, -4).values).toEqual([]));
+  test("odd numerator and denominator", () =>
+    expect(sample(String.raw`y'=y^{\frac{2}{3}}`, 0, -8).values[0]).toBeCloseTo(
+      4,
+      12
+    ));
+  test("logarithm to a base", () =>
+    expect(sample(String.raw`y'=\log_{2}y`, 0, 8).values[0]).toBeCloseTo(
+      3,
+      12
+    ));
+});
+
+test("an integral's dx is not a differential form", () =>
+  expect(normalizeODE(String.raw`\int_{0}^{1}xdx+dy`)).toBeUndefined());

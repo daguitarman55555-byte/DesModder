@@ -109,3 +109,47 @@ environment: Chromium could not create its required process socket. Unit tests
 and successful packaging do not replace that test. Before declaring a stable
 release, verify typing, undo/redo, save/reload, folder hiding, graph resizing,
 native style menus, and coexistence with the other fork plugins in desktop Chrome.
+
+## Review on merge into the foundation branch (2026-12-04)
+
+GPT Work's draft was merged as it was, then reviewed against a real Desmos in
+the integration harness. `ode-fields.int.test.ts` is now that missing browser
+test. It runs alongside the Physics Lab and Vector Tools suites, which still
+pass, and it writes the `docs/assets/ode-fields-*.png` pictures.
+
+The mathematics held up in the browser: the field, both branches of
+`(y')^2 = y`, the logistic and second-order curves are right in the pictures,
+and Desmos reports no error on any ODE row. What the browser showed that jsdom
+could not:
+
+- **Every ODE row had a −10…10 slider.** The evaluator was handed `y=0` in
+  place of each ODE row, which Desmos reads as a definition of y. It is now
+  handed a blank statement.
+- **Curves were re-integrated on every frame of a pan**, under a wall-clock
+  limit. That made panning cost a full integration per curve, and let where a
+  curve ended depend on machine load. Traces are now cached over three screen
+  widths and redone only when the view leaves that range or the zoom changes by
+  a factor of two. Step counts, not milliseconds, bound the work.
+- **A curve leaving the screen was reported as "Curve stopped".** The growth
+  bound is where the trace was told to stop, so it is no longer a failure.
+- **Desmos's arithmetic.** `\sqrt[3]{y}` and `\log_b` were refused, and
+  `y^{1/3}` was NaN below the axis. Desmos gives −2 for `\sqrt[3]{-8}` and for
+  `(-8)^{1/3}`, which the integration test measures. Both now follow Desmos, so
+  the textbook non-unique problem `y' = \sqrt[3]{y}` draws.
+- **An integral's `dx`** could make a row look like a differential form. Rows
+  with `\int` are no longer taken over.
+
+Still open, and not decided here:
+
+- **Exact solutions.** Physics Lab's `symbolic/ode.ts` solves separable and
+  linear equations exactly and checks each answer. These rows show only a
+  numerical curve. The solver cannot be imported from another plugin, so it
+  would either move down into a shared package or this plugin would become part
+  of Physics Lab.
+- **Status lines are added inside Desmos's expression rows.** They work live,
+  but Physics Lab chose not to add to the expression DOM, so this is a
+  deliberate exception.
+- **The field is drawn on a 2D canvas.** The shared WebGL renderer in
+  `src/field-rendering/` is not used. The 2D canvas follows row colours and
+  shows several branches at a point, which the shared renderer would need
+  changes to do.

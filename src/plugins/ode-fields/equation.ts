@@ -142,6 +142,34 @@ export function expandDefinitions(
   }
 }
 
+/** The real n-th root, negative for a negative radicand when n is odd. */
+function realRoot(u: number, n: number): number {
+  if (u < 0 && Number.isInteger(n) && Math.abs(n) % 2 === 1)
+    return -((-u) ** (1 / n));
+  return u ** (1 / n);
+}
+
+/** p/q when a node is a literal fraction of integers, such as `1/3` or `-2/5`. */
+function integerRatio(n: Node): [number, number] | undefined {
+  if (n.type === "Negative") {
+    const r = integerRatio(n.arg);
+    return r && [-r[0], r[1]];
+  }
+  if (
+    n.type === "BinaryOperator" &&
+    n.name === "Divide" &&
+    n.left.type === "Constant" &&
+    n.right.type === "Constant" &&
+    Number.isInteger(n.left.value) &&
+    Number.isInteger(n.right.value) &&
+    n.right.value !== 0
+  )
+    return n.right.value < 0
+      ? [-n.left.value, -n.right.value]
+      : [n.left.value, n.right.value];
+  return undefined;
+}
+
 function compileNumber(
   n: Node,
   locals: Set<string>,
@@ -192,6 +220,17 @@ function compileNumber(
       }
       if (special && special.arity === args.length)
         return (e) => special.evaluate(...args.map((a) => a(e)));
+      // `\sqrt[n]{u}` arrives as nthroot(u, n) and `\log_b u` as
+      // logbase(u, b). The draft refused both, and `y' = \sqrt[3]{y}` is the
+      // textbook example of a non-unique solution.
+      if (name === "nthroot" && args.length === 2) {
+        const [u, n] = args;
+        return (e) => realRoot(u(e), n(e));
+      }
+      if (name === "logbase" && args.length === 2) {
+        const [u, base] = args;
+        return (e) => Math.log(u(e)) / Math.log(base(e));
+      }
       throw Error(`Unsupported function in ODE: ${name}.`);
     }
     case "Factorial": {
@@ -216,8 +255,18 @@ function compileNumber(
         case "Divide":
           denominators.push(b);
           return (e) => a(e) / b(e);
-        case "Exponent":
+        case "Exponent": {
+          // Desmos reads `(-8)^{1/3}` as −2, a real odd root, where JavaScript
+          // gives NaN. Followed when the exponent is written as a fraction of
+          // integers with an odd denominator, which is how `y^{1/3}` is typed;
+          // a decimal exponent keeps JavaScript's rule.
+          const ratio = integerRatio(n.right);
+          if (ratio && ratio[1] % 2 !== 0 && ratio[1] !== 1) {
+            const [p, q] = ratio;
+            return (e) => realRoot(a(e), q) ** p;
+          }
           return (e) => a(e) ** b(e);
+        }
       }
       break;
     }

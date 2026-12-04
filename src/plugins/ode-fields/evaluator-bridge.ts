@@ -34,7 +34,10 @@ export class EvaluatorBridge {
       const statements = { ...change.statements };
       for (const [id, statement] of Object.entries(statements)) {
         if (typeof statement.latex === "string" && this.owns(id))
-          statements[id] = { ...statement, latex: "y=0", shouldGraph: false };
+          // Blank, not `y=0`: Desmos analyses `y=0` as a definition of y and
+          // gives the row a −10…10 slider, which the jsdom tests could not see
+          // and the first live screenshot showed on every ODE row.
+          statements[id] = { ...statement, latex: "", shouldGraph: false };
       }
       return { ...change, statements };
     };

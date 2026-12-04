@@ -96,6 +96,9 @@ export function normalizeODE(
     // Differential one-forms M(x,y) dx + N(x,y) dy = 0.
     // Longer words/operators are not reinterpreted as differentials.
     if (s.includes("\\operatorname")) return undefined;
+    // An integral's dx is a differential of integration, not a one-form; the
+    // draft would have taken over `\int_0^1 x dx + dy` rows and hidden them.
+    if (s.includes("\\int")) return undefined;
     s = s.replace(/dy/g, `(${derivative("y", "x", 1)})`).replace(/dx/g, "(1)");
     differentialForm = true;
   }

@@ -87,7 +87,7 @@ test("native expression edits draw without opening settings; lifecycle restores 
   expect(document.querySelector(".dsm-ode-status")?.textContent).toContain(
     "ODE"
   );
-  expect(evaluator.popChangeSet().statements.ic.latex).toBe("y=0");
+  expect(evaluator.popChangeSet().statements.ic.latex).toBe("");
   expect(rows[1].latex).toBe("y(0)=1");
   // A slider change and an ODE edit work with no panel ever mounted.
   rows[2].latex = "a=2";

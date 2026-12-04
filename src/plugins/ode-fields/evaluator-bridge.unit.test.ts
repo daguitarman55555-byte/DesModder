@@ -21,7 +21,7 @@ test("outgoing ODE and IC statements are masked without modifying saved input", 
   );
   const outgoing = evaluator.popChangeSet()!;
   expect(refresh).toHaveBeenCalledTimes(1);
-  expect(outgoing.statements!.ode.latex).toBe("y=0");
+  expect(outgoing.statements!.ode.latex).toBe("");
   expect(outgoing.statements!.initial.shouldGraph).toBe(false);
   expect(outgoing.statements!.normal).toBe(statements.normal);
   expect(statements.ode.latex).toBe("y'=x-y");

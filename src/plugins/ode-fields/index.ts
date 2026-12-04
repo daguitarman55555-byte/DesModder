@@ -32,6 +32,23 @@ interface Status {
   text: string;
   error: boolean;
 }
+/**
+ * One initial value's curves, integrated once and drawn on every frame after.
+ *
+ * GPT's draft integrated every curve on every frame, under a wall-clock budget.
+ * That made a pan cost one full integration per curve per frame, and made where
+ * a curve ended depend on how busy the machine was, so it could flicker while
+ * panning. A trace now covers three screen widths, and is redone only when the
+ * view leaves that range or the zoom moves by a factor of two, which is when
+ * the step cap and growth bound chosen for the old view stop fitting.
+ */
+interface CachedTraces {
+  key: string;
+  left: number;
+  right: number;
+  /** Per branch, the backward and forward halves. */
+  branches: Trace[][];
+}
 export default class ODEFields extends PluginController<Settings> {
   static id = "ode-fields" as const;
   static enabledByDefault = true;
@@ -47,6 +64,7 @@ export default class ODEFields extends PluginController<Settings> {
   private fields: Field[] = [];
   private statuses = new Map<string, Status>();
   private owned = new Set<string>();
+  private readonly traces = new Map<string, CachedTraces>();
   /** Public diagnostics for reproducible integration tests and troubleshooting. */
   diagnostics = {
     fields: 0,
@@ -135,6 +153,8 @@ export default class ODEFields extends PluginController<Settings> {
     ]);
     if (signature === this.signature) return;
     this.signature = signature;
+    // Every cached key carries the old signature, so none can be reused.
+    this.traces.clear();
     const cfg = buildConfigFromGlobals(Desmos, this.calc);
     const definitions: Definitions = new Map();
     const oldOwned = this.owned;
@@ -429,42 +449,18 @@ export default class ODEFields extends PluginController<Settings> {
           });
           continue;
         }
+        const cached = this.tracesFor(row.id, eq, condition.at, values, b);
         const reasons: string[] = [];
-        for (let branch = 0; branch < initialRoots.values.length; branch++) {
-          if (performance.now() - started > 250) {
-            reasons.push("time-limit");
-            break;
-          }
-          // Sorted branches are safe only while their count stays fixed. Never
-          // silently jump onto another branch at a fold or singular point.
-          const slope = (x: number, state: readonly number[]) => {
-            const roots = eq.sample(x, state);
-            return roots.values.length === initialRoots.values.length
-              ? roots.values[branch]
-              : NaN;
-          };
-          const f = (x: number, state: readonly number[]) => [
-            ...state.slice(1),
-            slope(x, state),
-          ];
-          const opts = {
-            rtol: 10 ** -this.settings.tolerance,
-            atol: 10 ** (-this.settings.tolerance - 2),
-            maxStep: (b.right - b.left) / 160,
-            maxSteps: 4000,
-            maxMilliseconds: 35,
-            maxMagnitude:
-              Math.max(1, Math.abs(b.top), Math.abs(b.bottom)) * 1000,
-            guard: (x: number, state: readonly number[]) =>
-              eq.guards(x, state, slope(x, state)),
-          };
+        cached.branches.forEach((halves, branch) => {
           ctx.strokeStyle = row.color;
           ctx.lineWidth = 2.5;
           ctx.setLineDash(branch ? [7, 4] : []);
-          for (const target of [b.left, b.right]) {
-            const trace = traceIVP(f, condition.at, values, target, opts);
+          for (const trace of halves) {
             this.diagnostics.traceReasons.push(trace.reason);
-            reasons.push(trace.reason);
+            // Leaving the screen by a thousand screen heights is where the
+            // trace was told to stop, not a failure of the solution: the
+            // draft reported it as "curve stopped".
+            if (trace.reason !== "growth-limit") reasons.push(trace.reason);
             ctx.beginPath();
             trace.points.forEach((point, i) =>
               i
@@ -474,7 +470,7 @@ export default class ODEFields extends PluginController<Settings> {
             ctx.stroke();
           }
           this.diagnostics.curves++;
-        }
+        });
         ctx.setLineDash([]);
         ctx.fillStyle = row.color;
         ctx.beginPath();
@@ -484,7 +480,7 @@ export default class ODEFields extends PluginController<Settings> {
         this.statuses.set(row.id, {
           text: stopped
             ? `Curve stopped: ${stopped.replace(/-/g, " ")} · no continuation assumed`
-            : initialRoots.values.length > 1
+            : cached.branches.length > 1
               ? "Numerical curves · separate slope branches"
               : "Numerical solution · uniqueness not certified",
           error: false,
@@ -494,7 +490,74 @@ export default class ODEFields extends PluginController<Settings> {
     this.badges();
     this.diagnostics.renderMilliseconds = performance.now() - started;
   }
+  /**
+   * The curves through one initial value, from the cache when it still covers
+   * the view.
+   *
+   * The budget is a step count, not milliseconds, so the same equation draws
+   * the same curve on every machine and every frame. The draft's 35 ms limit
+   * is kept only as a backstop against a pathological right-hand side, and a
+   * trace it cuts short is cached like any other rather than retried per frame.
+   */
+  private tracesFor(
+    id: string,
+    eq: Equation,
+    at: number,
+    values: number[],
+    b: { left: number; right: number; top: number; bottom: number }
+  ): CachedTraces {
+    const width = b.right - b.left;
+    const height = Math.max(1, Math.abs(b.top), Math.abs(b.bottom));
+    const key = JSON.stringify([
+      this.signature,
+      this.settings.tolerance,
+      at,
+      values,
+      Math.round(Math.log2(width)),
+      Math.round(Math.log2(height)),
+    ]);
+    const old = this.traces.get(id);
+    if (old?.key === key && old.left <= b.left && old.right >= b.right)
+      return old;
+    const left = Math.min(at, b.left - width);
+    const right = Math.max(at, b.right + width);
+    const initial = eq.sample(at, values);
+    const branches: Trace[][] = [];
+    for (let branch = 0; branch < initial.values.length; branch++) {
+      // Sorted branches are safe only while their count stays fixed. Never
+      // silently jump onto another branch at a fold or singular point.
+      const slope = (x: number, state: readonly number[]) => {
+        const roots = eq.sample(x, state);
+        return roots.values.length === initial.values.length
+          ? roots.values[branch]
+          : NaN;
+      };
+      const f = (x: number, state: readonly number[]) => [
+        ...state.slice(1),
+        slope(x, state),
+      ];
+      const opts = {
+        rtol: 10 ** -this.settings.tolerance,
+        atol: 10 ** (-this.settings.tolerance - 2),
+        maxStep: width / 160,
+        maxSteps: 6000,
+        maxMilliseconds: 60,
+        maxMagnitude: height * 1000,
+        guard: (x: number, state: readonly number[]) =>
+          eq.guards(x, state, slope(x, state)),
+      };
+      branches.push([
+        traceIVP(f, at, values, left, opts),
+        traceIVP(f, at, values, right, opts),
+      ]);
+    }
+    const traces = { key, left, right, branches };
+    this.traces.set(id, traces);
+    return traces;
+  }
+
   afterDisable() {
+    this.traces.clear();
     this.active = false;
     this.bridge?.stop(this.owned);
     this.bridge = undefined;
