@@ -573,3 +573,40 @@ export function parseInitialCondition(
     valueLatex: match[4],
   };
 }
+
+/**
+ * The slope of a single-slope first-order row as a line field: a number,
+ * ±∞ on a vertical, NaN where no one direction is defined.
+ *
+ * Exactly on a vertical the row's slope is c/0 or ∞ − ∞ and the row gives
+ * nothing. It is a vertical line there if, on both sides, the slope grows
+ * like 1/distance: steep, and about ten times steeper ten times closer. A
+ * fixed steepness cutoff misses slow verticals, such as (3, 0) on the
+ * triple-ring field, where the slope 4·10⁻⁷ away is only 2·10⁵.
+ */
+export function lineSlopeOf(eq: Equation, x: number, y: number) {
+  const roots = eq.sample(x, [y]).values;
+  if (roots.length === 1) return roots[0];
+  if (roots.length > 1) return NaN;
+  const d = 1e-6 * (1 + Math.abs(x));
+  const at = (t: number) => {
+    const s = eq.sample(t, [y]).values;
+    return s.length === 1 ? Math.abs(s[0]) : NaN;
+  };
+  const vertical = [-1, 1].every((side) => {
+    const far = at(x + side * d);
+    const near = at(x + (side * d) / 10);
+    return far > 1e3 && near > 5 * far;
+  });
+  return vertical ? Infinity : NaN;
+}
+
+/** A first-order initial value placed exactly on a vertical tangent. */
+export function startsVertical(eq: Equation, at: number, values: number[]) {
+  return (
+    eq.order === 1 &&
+    values.length === 1 &&
+    !eq.sample(at, values).values.length &&
+    lineSlopeOf(eq, at, values[0]) === Infinity
+  );
+}

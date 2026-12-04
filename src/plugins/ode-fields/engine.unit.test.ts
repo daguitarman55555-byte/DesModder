@@ -2,6 +2,7 @@ import "../../tests/run_calc_for_tests";
 import { buildConfigFromGlobals, parseLatex } from "../../../text-mode-core";
 import {
   compileEquation,
+  lineSlopeOf,
   parseInitialCondition,
   type Definitions,
 } from "./equation";
@@ -370,15 +371,7 @@ describe("integral curves through vertical tangents", () => {
   /** The plugin's slope for the line field, ±∞ on a vertical. */
   function lineSlope(latex: string) {
     const eq = equation(latex);
-    return (x: number, y: number) => {
-      const roots = eq.sample(x, [y]).values;
-      if (roots.length === 1) return roots[0];
-      const d = 1e-7 * (1 + Math.abs(x));
-      const sides = [x - d, x + d].map((t) => eq.sample(t, [y]).values);
-      return sides.every((s) => s.length === 1 && Math.abs(s[0]) > 1e6)
-        ? Infinity
-        : NaN;
-    };
+    return (x: number, y: number) => lineSlopeOf(eq, x, y);
   }
   const box = { left: -10, right: 10, bottom: -10, top: 10 };
   const opts = {

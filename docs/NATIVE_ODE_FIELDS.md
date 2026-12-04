@@ -197,6 +197,39 @@ is still what an exact formula is checked against. The test is independent:
 the traced curve stays within 5e-3 of the planar system's own trajectory,
 integrated in time to 1e-11. See `docs/assets/ode-fields-loop-field.png`.
 
+## Five stress fields (2026-12-04)
+
+GPT Work sent five planar systems written as one slope: a four-leaf clover
+limit cycle, a triple-ring vortex, a sinusoidal vortex lattice, a circular
+vortex dipole and a quadruple spiral attractor. `gallery.fixtures.ts` holds
+them with their systems and invariants. `gallery.int.test.ts` draws them live
+(`docs/assets/ode-fields-gallery-*.png`), and `gallery.unit.test.ts` checks
+every curve against its system integrated in time to 1e-11, and against each
+exact invariant (G = 1 on the clover, r = 1, 2, 3, H constant on the lattice,
+the dipole's circles x² + (y − C)² = C² − 1 and its solution y = 0).
+
+They found three things the earlier fields had not:
+
+- **An initial value on a vertical tangent was refused.** `y(1)=0` on the
+  clover and `y(r)=0` on each ring are points where the cycle turns, so the
+  row has no finite slope there. A start where the slope grows like
+  1/distance on both sides now begins an integral curve. A fixed steepness
+  cutoff missed (3, 0), where the slope 4·10⁻⁷ away is only 2·10⁵.
+- **Curves went through equilibria.** A spiral into a focus has finite arc
+  length, so the trace reached each focus of the quadruple spiral and came out
+  on another trajectory. An integral curve now ends where it curls tighter
+  than the close tolerance, or where the line field's doubled angle winds
+  round a small circle about the point, which is a node, saddle or focus
+  inside it.
+- **Cycles have an unstable sense.** A line field has no time direction, so
+  a cycle is stable traced one way and unstable the other. On the repelling
+  ring r = 2 one sense drifted off before closing. Both senses are tried now,
+  and either closing is the cycle.
+
+GPT's note stands: a slope field cannot show the direction of circulation,
+or whether a cycle attracts or repels. Those belong to the planar system, not
+to the row. Showing them would need a system row (ẋ, ẏ), which is not built.
+
 Still open:
 
 - **Second-order exact solutions.** `solveSecondOrder` exists, but

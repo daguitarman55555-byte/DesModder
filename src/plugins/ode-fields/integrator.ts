@@ -31,7 +31,8 @@ export interface Trace {
     | "time-limit"
     | "step-underflow"
     | "closed"
-    | "left-view";
+    | "left-view"
+    | "equilibrium";
   evaluations: number;
 }
 const A = [
@@ -376,6 +377,35 @@ export function traceLineField(
   };
   let previous: [number, number] = [x0, y0];
   const { box } = opts;
+  /**
+   * Whether a singular point of the line field lies within `radius` of
+   * (x, y): a node, saddle or focus of the planar system the slope came from.
+   *
+   * A line has a direction only up to a half turn, so the doubled angle is
+   * what is continuous. Away from a singular point it comes back to itself
+   * around a small circle; around one it winds by a nonzero multiple of 2π
+   * (4π for a node or focus, −4π for a saddle).
+   */
+  const windsAround = (x: number, y: number, radius: number) => {
+    const samples = 12;
+    let total = 0;
+    let last: number | undefined;
+    for (let k = 0; k <= samples; k++) {
+      const a = (2 * Math.PI * k) / samples;
+      const t = tangent(x + radius * Math.cos(a), y + radius * Math.sin(a));
+      if (!t) return false;
+      const doubled = 2 * Math.atan2(t[1], t[0]);
+      if (last !== undefined) {
+        let d = doubled - last;
+        while (d > Math.PI) d -= 2 * Math.PI;
+        while (d < -Math.PI) d += 2 * Math.PI;
+        total += d;
+      }
+      last = doubled;
+    }
+    return Math.abs(total) > Math.PI;
+  };
+  let heading = start;
   const trace = traceExplicit(
     (_s, [x, y]) => oriented(x, y) ?? [NaN, NaN],
     0,
@@ -393,11 +423,24 @@ export function traceLineField(
         reference = t;
         if (x < box.left || x > box.right || y < box.bottom || y > box.top)
           return "left-view";
+        const [px, py] = previous;
+        previous = [x, y];
+        // An equilibrium is where a trajectory ends, but an arc-length trace
+        // reaches it in finite length (a spiral into a focus is finitely
+        // long) and would step across it onto another trajectory. It ends
+        // there if the curve curls tighter than the close tolerance, or if a
+        // singular point lies within a step or two of where it is.
+        const h = Math.hypot(x - px, y - py);
+        const turn = Math.acos(
+          Math.max(-1, Math.min(1, t[0] * heading[0] + t[1] * heading[1]))
+        );
+        heading = t;
+        if (turn > 0 && h / turn < opts.closeTolerance) return "equilibrium";
+        if (windsAround(x, y, Math.max(1.5 * h, opts.closeTolerance)))
+          return "equilibrium";
         // Closed when a later step passes the start heading the same way.
         // Measured to the segment just taken, since an adaptive step can
         // carry the curve past the start between two accepted points.
-        const [px, py] = previous;
-        previous = [x, y];
         if (s < 4 * opts.closeTolerance + 2 * opts.maxStep) return;
         const dx = x - px;
         const dy = y - py;

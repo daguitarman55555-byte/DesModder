@@ -5,7 +5,9 @@ import {
 } from "../../../text-mode-core";
 import {
   compileEquation,
+  lineSlopeOf,
   parseInitialCondition,
+  startsVertical,
   type Equation,
   type Definitions,
   type InitialCondition,
@@ -57,6 +59,7 @@ interface CachedTraces {
    */
   drawn?: Trace[][];
 }
+
 export default class ODEFields extends PluginController<Settings> {
   static id = "ode-fields" as const;
   static enabledByDefault = true;
@@ -437,7 +440,10 @@ export default class ODEFields extends PluginController<Settings> {
           continue;
         }
         const initialRoots = eq.sample(condition.at, values);
-        if (!initialRoots.values.length) {
+        if (
+          !initialRoots.values.length &&
+          !this.startsVertical(eq, condition.at, values)
+        ) {
           this.statuses.set(row.id, {
             text: "No isolated real direction at this initial point.",
             error: true,
@@ -476,15 +482,16 @@ export default class ODEFields extends PluginController<Settings> {
         // An integral curve winding onto a cycle never closes exactly, so it
         // runs until its step budget, which is an expected end for it too.
         const normal = cached.drawn
-          ? ["complete", "closed", "left-view", "step-limit"]
+          ? ["complete", "closed", "left-view", "step-limit", "equilibrium"]
           : ["complete"];
         const stopped = reasons.find((r) => !normal.includes(r));
         const closed = reasons.includes("closed");
+        const settles = reasons.includes("equilibrium");
         this.statuses.set(row.id, {
           text: stopped
             ? `Curve stopped: ${stopped.replace(/-/g, " ")} · no continuation assumed`
             : cached.drawn
-              ? `Integral curve${closed ? ", a closed loop" : ""} · followed through vertical tangents, where y is not a function of x`
+              ? `Integral curve${closed ? ", a closed loop" : settles ? ", ending at an equilibrium" : ""} · followed through vertical tangents, where y is not a function of x`
               : cached.branches.length > 1
                 ? "Numerical curves · separate slope branches"
                 : "Numerical solution · uniqueness not certified",
@@ -690,27 +697,20 @@ export default class ODEFields extends PluginController<Settings> {
     // followed on as an integral curve of the field, if the setting allows.
     // The y(x) halves are kept: they are what the exact solution is checked
     // against, because a formula y = Y(x) can only describe that part.
-    const stoppedAtVertical = branches[0]?.some((half) =>
-      ["domain", "step-underflow"].includes(half.reason)
-    );
+    // A start exactly on a vertical tangent has no y(x) curve at all: a point
+    // on a cycle where it turns, such as (1, 0) on the unit circle.
+    const stoppedAtVertical =
+      startsVertical(eq, at, values) ||
+      branches[0]?.some((half) =>
+        ["domain", "step-underflow"].includes(half.reason)
+      );
     if (
       this.settings.throughVertical &&
       eq.order === 1 &&
-      initial.values.length === 1 &&
+      initial.values.length <= 1 &&
       stoppedAtVertical
     ) {
-      const lineSlope = (x: number, y: number) => {
-        const roots = eq.sample(x, [y]).values;
-        if (roots.length === 1) return roots[0];
-        if (roots.length > 1) return NaN;
-        // Exactly on the vertical, the slope is ∞ − ∞ and the row gives
-        // nothing. It is a vertical line if both sides are steep.
-        const d = 1e-7 * (1 + Math.abs(x));
-        const sides = [x - d, x + d].map((t) => eq.sample(t, [y]).values);
-        return sides.every((s) => s.length === 1 && Math.abs(s[0]) > 1e6)
-          ? Infinity
-          : NaN;
-      };
+      const lineSlope = (x: number, y: number) => lineSlopeOf(eq, x, y);
       const span = Math.hypot(width, b.top - b.bottom);
       const opts = {
         rtol: 10 ** -this.settings.tolerance,
@@ -726,15 +726,30 @@ export default class ODEFields extends PluginController<Settings> {
         },
         closeTolerance: span / 2000,
       };
+      // A line field has no direction of time, so a cycle is stable traced
+      // one way round and unstable the other: on the repelling ring r = 2 of
+      // the triple-ring field, one sense drifts off before it closes. Either
+      // sense closing is the cycle.
       const forward = traceLineField(lineSlope, at, values[0], 1, opts);
-      traces.drawn = [
+      const backward =
         forward.reason === "closed"
+          ? undefined
+          : traceLineField(lineSlope, at, values[0], -1, opts);
+      traces.drawn = [
+        !backward
           ? [forward]
-          : [traceLineField(lineSlope, at, values[0], -1, opts), forward],
+          : backward.reason === "closed"
+            ? [backward]
+            : [backward, forward],
       ];
     }
     this.traces.set(id, traces);
     return traces;
+  }
+
+  /** Whether a row's initial value starts an integral curve on a vertical. */
+  private startsVertical(eq: Equation, at: number, values: number[]) {
+    return this.settings.throughVertical && startsVertical(eq, at, values);
   }
 
   afterDisable() {
