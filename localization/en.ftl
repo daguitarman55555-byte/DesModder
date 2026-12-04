@@ -409,3 +409,19 @@ physics-lab-desc = Tools for AP Physics 1 and 2 and AP Calculus AB and BC: exact
 ## Color Input
 color-input-name = Color Input
 color-input-desc = Edit expressions' colors directly.
+
+## ODE Fields
+ode-fields-name = ODE Fields
+ode-fields-desc = Draw direction fields and numerical solutions directly from differential equations and initial conditions in the expression list.
+ode-fields-opt-spacing-name = Segment spacing
+ode-fields-opt-spacing-desc = Distance between field samples in screen pixels.
+ode-fields-opt-length-name = Segment length
+ode-fields-opt-length-desc = Length of each slope mark in screen pixels.
+ode-fields-opt-opacity-name = Field opacity
+ode-fields-opt-opacity-desc = Opacity of slope marks. Colors follow the expression rows.
+ode-fields-opt-lineWidth-name = Segment thickness
+ode-fields-opt-lineWidth-desc = Thickness of slope marks in screen pixels.
+ode-fields-opt-tolerance-name = Curve accuracy digits
+ode-fields-opt-tolerance-desc = Local relative error target: 10 raised to minus this value. This is not a global error guarantee.
+ode-fields-opt-slopeLimit-name = Implicit slope search bound
+ode-fields-opt-slopeLimit-desc = Search interval for nonpolynomial implicit equations. This search can miss roots; polynomial equations use a separate root solver.

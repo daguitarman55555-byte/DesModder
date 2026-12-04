@@ -29,6 +29,7 @@ import VideoCreator from "./video-creator";
 import VectorTools from "./vector-tools";
 import AudioLab from "./audio-lab";
 import PhysicsLab from "./physics-lab";
+import ODEFields from "./ode-fields";
 import Wakatime from "./wakatime";
 import WolframToDesmos from "./wolfram2desmos";
 import BetterNavigation from "./better-navigation";
@@ -151,6 +152,7 @@ export const keyToPlugin = {
   vectorTools: VectorTools,
   audioLab: AudioLab,
   physicsLab: PhysicsLab,
+  odeFields: ODEFields,
   wakatime: Wakatime,
   findReplace: FindReplace,
   showTips: ShowTips,
@@ -213,6 +215,7 @@ export class TransparentPlugins implements KeyToPluginInstance {
   get vectorTools () { return this.ep["vector-tools"]; }
   get audioLab () { return this.ep["audio-lab"]; }
   get physicsLab () { return this.ep["physics-lab"]; }
+  get odeFields () { return this.ep["ode-fields"]; }
   get wakatime () { return this.ep["wakatime"]; }
   get findReplace () { return this.ep["find-and-replace"]; }
   get showTips () { return this.ep["show-tips"]; }

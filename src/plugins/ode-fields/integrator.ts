@@ -1,0 +1,337 @@
+/** Dormand–Prince 5(4), local error control and explicit termination reasons.
+ * A requested tolerance is an error estimate, not a global error guarantee. */
+export type StateFunction = (x: number, state: readonly number[]) => number[];
+export interface TraceOptions {
+  rtol: number;
+  atol: number;
+  maxStep: number;
+  maxSteps?: number;
+  maxMilliseconds?: number;
+  maxMagnitude?: number;
+  method?: "auto" | "explicit" | "stiff";
+  /** Domain guard evaluated on accepted steps (e.g. denominator signs). */
+  guard?: (x: number, state: readonly number[]) => readonly number[];
+}
+export interface Trace {
+  points: { x: number; state: number[] }[];
+  reason:
+    | "complete"
+    | "domain"
+    | "step-limit"
+    | "growth-limit"
+    | "time-limit"
+    | "step-underflow";
+  evaluations: number;
+}
+const A = [
+  [],
+  [1 / 5],
+  [3 / 40, 9 / 40],
+  [44 / 45, -56 / 15, 32 / 9],
+  [19372 / 6561, -25360 / 2187, 64448 / 6561, -212 / 729],
+  [9017 / 3168, -355 / 33, 46732 / 5247, 49 / 176, -5103 / 18656],
+  [35 / 384, 0, 500 / 1113, 125 / 192, -2187 / 6784, 11 / 84],
+];
+const C = [0, 1 / 5, 3 / 10, 4 / 5, 8 / 9, 1, 1];
+const [, , , , , , B] = A;
+const E = [
+  35 / 384 - 5179 / 57600,
+  0,
+  500 / 1113 - 7571 / 16695,
+  125 / 192 - 393 / 640,
+  -2187 / 6784 + 92097 / 339200,
+  11 / 84 - 187 / 2100,
+  -1 / 40,
+];
+function traceExplicit(
+  f: StateFunction,
+  x0: number,
+  initial: readonly number[],
+  target: number,
+  opts: TraceOptions
+): Trace {
+  const deadline =
+    opts.maxMilliseconds === undefined
+      ? Infinity
+      : performance.now() + opts.maxMilliseconds;
+  const points = [{ x: x0, state: [...initial] }];
+  let evaluations = 0;
+  let x = x0;
+  let state = [...initial];
+  const finish = (reason: Trace["reason"]): Trace => ({
+    points,
+    reason,
+    evaluations,
+  });
+  if (![x0, target, ...initial].every(Number.isFinite)) return finish("domain");
+  if (!(opts.maxStep > 0 && opts.atol > 0 && opts.rtol > 0))
+    return finish("domain");
+  const direction = Math.sign(target - x0);
+  if (!direction) return finish("complete");
+  let h = direction * Math.min(opts.maxStep / 4, Math.abs(target - x0));
+  let guards = opts.guard?.(x, state);
+  if (guards?.some((g) => !Number.isFinite(g) || g === 0))
+    return finish("domain");
+  for (let attempt = 0; attempt < (opts.maxSteps ?? 12000); attempt++) {
+    if (deadline !== Infinity && performance.now() >= deadline)
+      return finish("time-limit");
+    h = direction * Math.min(Math.abs(h), Math.abs(target - x), opts.maxStep);
+    if (
+      x + h === x ||
+      Math.abs(h) < 32 * Number.EPSILON * Math.max(1, Math.abs(x))
+    )
+      return finish("step-underflow");
+    const k: number[][] = [];
+    let invalid = false;
+    for (let stage = 0; stage < 7; stage++) {
+      const y = state.map(
+        (v, j) => v + h * A[stage].reduce((sum, a, i) => sum + a * k[i][j], 0)
+      );
+      const values = f(x + C[stage] * h, y);
+      evaluations++;
+      if (values.length !== state.length || !values.every(Number.isFinite)) {
+        invalid = true;
+        break;
+      }
+      k.push(values);
+    }
+    if (invalid) {
+      h /= 4;
+      if (Math.abs(h) < 1e-12 * Math.max(1, Math.abs(x)))
+        return finish("domain");
+      continue;
+    }
+    const next = state.map(
+      (v, j) => v + h * B.reduce((sum, b, i) => sum + b * k[i][j], 0)
+    );
+    const error = Math.max(
+      ...state.map(
+        (v, j) =>
+          Math.abs(h * E.reduce((sum, e, i) => sum + e * k[i][j], 0)) /
+          (opts.atol + opts.rtol * Math.max(Math.abs(v), Math.abs(next[j])))
+      )
+    );
+    if (!Number.isFinite(error)) return finish("domain");
+    const nextGuards = opts.guard?.(x + h, next);
+    if (
+      nextGuards?.some(
+        (g, i) =>
+          !Number.isFinite(g) ||
+          g === 0 ||
+          Math.sign(g) !== Math.sign(guards![i])
+      )
+    ) {
+      h /= 2;
+      if (Math.abs(h) < 1e-10 * Math.max(1, Math.abs(x)))
+        return finish("domain");
+      continue;
+    }
+    if (error <= 1) {
+      x += h;
+      state = next;
+      guards = nextGuards;
+      if (state.some((v) => Math.abs(v) > (opts.maxMagnitude ?? 1e8)))
+        return finish("growth-limit");
+      points.push({ x, state: [...state] });
+      if (direction * (target - x) <= 0) return finish("complete");
+    }
+    h *= Math.min(5, Math.max(0.1, error === 0 ? 5 : 0.9 * error ** -0.2));
+  }
+  return finish("step-limit");
+}
+
+/** Pivoted elimination for the small state vectors used by scalar ODEs. */
+function solveLinear(matrix: number[][], rhs: number[]): number[] | undefined {
+  const n = rhs.length;
+  const a = matrix.map((row, i) => [...row, rhs[i]]);
+  for (let j = 0; j < n; j++) {
+    let pivot = j;
+    for (let i = j + 1; i < n; i++)
+      if (Math.abs(a[i][j]) > Math.abs(a[pivot][j])) pivot = i;
+    if (!Number.isFinite(a[pivot][j]) || Math.abs(a[pivot][j]) < 1e-15)
+      return undefined;
+    [a[pivot], a[j]] = [a[j], a[pivot]];
+    const scale = a[j][j];
+    for (let k = j; k <= n; k++) a[j][k] /= scale;
+    for (let i = 0; i < n; i++)
+      if (i !== j) {
+        const factor = a[i][j];
+        for (let k = j; k <= n; k++) a[i][k] -= factor * a[j][k];
+      }
+  }
+  return a.map((row) => row[n]);
+}
+
+/** L-stable two-stage SDIRK, with step doubling and Newton iteration.
+ * Used after an explicit solver exhausts its work budget, or on request.
+ * It does not make discontinuities or nonunique IVPs well-posed. */
+function traceStiff(
+  f: StateFunction,
+  x0: number,
+  initial: readonly number[],
+  target: number,
+  opts: TraceOptions
+): Trace {
+  const deadline =
+    opts.maxMilliseconds === undefined
+      ? Infinity
+      : performance.now() + opts.maxMilliseconds;
+  let evaluations = 0;
+  let x = x0;
+  let state = [...initial];
+  const points = [{ x, state: [...state] }];
+  const direction = Math.sign(target - x0);
+  const gamma = 1 - 1 / Math.sqrt(2);
+  const finish = (reason: Trace["reason"]): Trace => ({
+    points,
+    evaluations,
+    reason,
+  });
+  if (
+    ![x0, target, ...initial].every(Number.isFinite) ||
+    !(opts.maxStep > 0 && opts.rtol > 0 && opts.atol > 0)
+  )
+    return finish("domain");
+  if (!direction) return finish("complete");
+  let h = direction * Math.min(opts.maxStep / 4, Math.abs(target - x0));
+  let guards = opts.guard?.(x, state);
+  if (guards?.some((g) => !Number.isFinite(g) || g === 0))
+    return finish("domain");
+  const evaluate = (x: number, y: readonly number[]) => {
+    evaluations++;
+    return f(x, y);
+  };
+  function stage(
+    t: number,
+    base: number[],
+    step: number
+  ): number[] | undefined {
+    let z = [...base];
+    for (let iteration = 0; iteration < 12; iteration++) {
+      const values = evaluate(t, z);
+      if (values.length !== base.length || !values.every(Number.isFinite))
+        return undefined;
+      const residual = z.map((v, i) => v - base[i] - gamma * step * values[i]);
+      if (
+        Math.max(
+          ...residual.map(
+            (v, i) =>
+              Math.abs(v) /
+              (opts.atol +
+                opts.rtol * Math.max(Math.abs(z[i]), Math.abs(base[i])))
+          )
+        ) < 0.05
+      )
+        return z;
+      const matrix = z.map(() => z.map(() => 0));
+      for (let j = 0; j < z.length; j++) {
+        const delta = Math.sqrt(Number.EPSILON) * Math.max(1, Math.abs(z[j]));
+        const perturbed = [...z];
+        perturbed[j] += delta;
+        const next = evaluate(t, perturbed);
+        for (let i = 0; i < z.length; i++)
+          matrix[i][j] =
+            (i === j ? 1 : 0) - (gamma * step * (next[i] - values[i])) / delta;
+      }
+      const correction = solveLinear(
+        matrix,
+        residual.map((v) => -v)
+      );
+      if (!correction?.every(Number.isFinite)) return undefined;
+      z = z.map((v, i) => v + correction[i]);
+    }
+    return undefined;
+  }
+  function step(t: number, y: number[], h: number): number[] | undefined {
+    const first = stage(t + gamma * h, y, h);
+    if (!first) return undefined;
+    const k = evaluate(t + gamma * h, first);
+    return stage(
+      t + h,
+      y.map((v, i) => v + h * (1 - gamma) * k[i]),
+      h
+    );
+  }
+  for (let attempt = 0; attempt < (opts.maxSteps ?? 12000); attempt++) {
+    if (deadline !== Infinity && performance.now() >= deadline)
+      return finish("time-limit");
+    h = direction * Math.min(Math.abs(h), opts.maxStep, Math.abs(target - x));
+    if (
+      x + h === x ||
+      Math.abs(h) < 32 * Number.EPSILON * Math.max(1, Math.abs(x))
+    )
+      return finish("step-underflow");
+    const coarse = step(x, state, h);
+    const half = step(x, state, h / 2);
+    const fine = half && step(x + h / 2, half, h / 2);
+    if (!coarse || !fine?.every(Number.isFinite)) {
+      h /= 4;
+      continue;
+    }
+    const error = Math.max(
+      ...fine.map(
+        (v, i) =>
+          Math.abs(v - coarse[i]) /
+          (3 *
+            (opts.atol + opts.rtol * Math.max(Math.abs(v), Math.abs(state[i]))))
+      )
+    );
+    const nextGuards = opts.guard?.(x + h, fine);
+    if (
+      nextGuards?.some(
+        (g, i) =>
+          !Number.isFinite(g) ||
+          g === 0 ||
+          Math.sign(g) !== Math.sign(guards![i])
+      )
+    ) {
+      h /= 2;
+      continue;
+    }
+    if (error <= 1) {
+      x += h;
+      state = fine;
+      guards = nextGuards;
+      if (state.some((v) => Math.abs(v) > (opts.maxMagnitude ?? 1e8)))
+        return finish("growth-limit");
+      points.push({ x, state: [...state] });
+      if (direction * (target - x) <= 0) return finish("complete");
+    }
+    h *= Math.min(3, Math.max(0.1, error === 0 ? 3 : 0.85 * error ** (-1 / 3)));
+  }
+  return finish("step-limit");
+}
+export function traceIVP(
+  f: StateFunction,
+  x0: number,
+  initial: readonly number[],
+  target: number,
+  opts: TraceOptions
+): Trace {
+  if (opts.method === "stiff") return traceStiff(f, x0, initial, target, opts);
+  const started = performance.now();
+  const explicit = traceExplicit(f, x0, initial, target, {
+    ...opts,
+    maxMilliseconds:
+      opts.maxMilliseconds === undefined || opts.method === "explicit"
+        ? opts.maxMilliseconds
+        : opts.maxMilliseconds / 2,
+  });
+  if (
+    opts.method === "explicit" ||
+    !["step-limit", "step-underflow", "time-limit"].includes(explicit.reason)
+  )
+    return explicit;
+  const stiff = traceStiff(f, x0, initial, target, {
+    ...opts,
+    maxMilliseconds:
+      opts.maxMilliseconds === undefined
+        ? undefined
+        : Math.max(0, opts.maxMilliseconds - (performance.now() - started)),
+  });
+  return stiff.reason === "complete" ||
+    Math.abs(stiff.points.at(-1)!.x - x0) >
+      Math.abs(explicit.points.at(-1)!.x - x0)
+    ? { ...stiff, evaluations: explicit.evaluations + stiff.evaluations }
+    : { ...explicit, evaluations: explicit.evaluations + stiff.evaluations };
+}

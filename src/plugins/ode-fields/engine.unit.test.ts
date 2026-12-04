@@ -1,0 +1,263 @@
+import "../../tests/run_calc_for_tests";
+import { buildConfigFromGlobals, parseLatex } from "../../../text-mode-core";
+import {
+  compileEquation,
+  parseInitialCondition,
+  type Definitions,
+} from "./equation";
+import { normalizeODE } from "./notation";
+import { realRoots } from "./polynomial";
+import { traceIVP } from "./integrator";
+
+const calc = window.Desmos.GraphingCalculator(
+  document.getElementById("graph-container")!
+);
+const cfg = buildConfigFromGlobals(window.Desmos, calc);
+const equation = (s: string, defs?: Definitions, degrees = false) => {
+  const eq = compileEquation(s, cfg, defs, degrees);
+  if (!eq) throw Error(`Not an ODE: ${s}`);
+  return eq;
+};
+const sample = (s: string, x = 2, y = 1) => equation(s).sample(x, [y]);
+
+describe("native derivative notation", () => {
+  test.each([
+    "y'=x-y",
+    "y′=x-y",
+    "y'(x)=x-y",
+    "y'\\left(x\\right)=x-y",
+    "\\frac{dy}{dx}=x-y",
+    "\\frac{d}{dx}y=x-y",
+    "\\frac{d}{dx}y(x)=x-y",
+    "dy/dx=x-y",
+    "y^{(1)}=x-y",
+  ])("%s", (s) => expect(sample(s).values).toEqual([1]));
+  test("dots bind t rather than silently using x", () => {
+    const eq = equation("\\dot{y}=t-y");
+    expect(eq.independent).toBe("t");
+    expect(eq.sample(3, [1]).values).toEqual([2]);
+  });
+  test("named dependent functions", () =>
+    expect(equation("f'(t)=t-f(t)").sample(3, [1]).values).toEqual([2]));
+  test("defined functions keep their ordinary derivative meaning", () => {
+    const defs: Definitions = new Map([
+      ["f", { args: ["x"], body: parseLatex(cfg, "x^2") }],
+    ]);
+    expect(compileEquation("f'(x)=2x", cfg, defs)).toBeUndefined();
+  });
+  test("ordinary expressions are untouched", () =>
+    expect(normalizeODE("y=x^2")).toBeUndefined());
+  test("mixed variables are refused", () =>
+    expect(() => normalizeODE("\\frac{dy}{dx}+\\frac{dy}{dt}=0")).toThrow(
+      "Mixed"
+    ));
+});
+describe("first-order equations", () => {
+  test.each([
+    ["y'=xy", 2],
+    ["y'+y=x", 1],
+    ["y'=x+y^2", 3],
+    ["y'=y(1-y)", 0],
+    ["y'=\\sin(x)+y", 1 + Math.sin(2)],
+    ["y'=e^x", Math.exp(2)],
+    ["y'=\\frac{x+y}{x-y}", 3],
+    ["(x+y)y'+x=0", -2 / 3],
+    ["y'=\\sqrt{y}", 1],
+  ])("%s", (s, expected) =>
+    expect(sample(s).values[0]).toBeCloseTo(expected, 12)
+  );
+  test("both implicit branches", () =>
+    expect(sample("(y')^2=y", 0, 4).values).toEqual([-2, 2]));
+  test("no real branches", () =>
+    expect(sample("(y')^2=y", 0, -1).status).toBe("none"));
+  test("differential forms retain vertical directions", () => {
+    expect(sample("x dx+y dy=0", 2, 1).values).toEqual([-2]);
+    expect(sample("x dx+y dy=0", 2, 0).values).toEqual([Infinity]);
+  });
+  test("degenerate equations do not invent a zero slope", () =>
+    expect(sample("xy'=0", 0, 1).status).toBe("all"));
+  test("an inconsistent linear residual has no finite slope", () =>
+    expect(sample("xy'=1", 0, 1).status).toBe("none"));
+  test("domain holes survive coefficient extraction", () =>
+    expect(sample("y'=\\frac{x}{x}", 0, 1).values).toEqual([]));
+  test("nonlinear functions of the derivative are explicitly incomplete", () => {
+    const eq = equation("\\sin(y')=0");
+    expect(eq.kind).toBe("bounded-implicit");
+    expect(eq.sample(0, [0]).status).toBe("unresolved");
+    expect(
+      eq.sample(0, [0]).values.some((v) => Math.abs(v - Math.PI) < 1e-7)
+    ).toBe(true);
+  });
+  test("poles are not roots", () =>
+    expect(sample("\\frac{1}{y'}=0").values).toEqual([]));
+  test("parameters and functions expand from expression rows", () => {
+    const defs: Definitions = new Map([
+      ["a", { args: [], body: parseLatex(cfg, "2") }],
+      ["f", { args: ["u"], body: parseLatex(cfg, "au^2") }],
+    ]);
+    expect(equation("y'=f(y)+a", defs).sample(0, [3]).values).toEqual([20]);
+  });
+  test("undefined parameters produce an actionable error", () =>
+    expect(() => equation("y'=ky")).toThrow("Define k"));
+  test("ordinary defined derivatives can occur inside an ODE", () => {
+    const defs: Definitions = new Map([
+      ["f", { args: ["u"], body: parseLatex(cfg, "u^3") }],
+    ]);
+    expect(equation("y'=f'(x)-y", defs).sample(2, [1]).values).toEqual([11]);
+  });
+  test("graph definitions keep their own scope", () => {
+    const defs: Definitions = new Map([
+      ["t", { args: [], body: parseLatex(cfg, "3") }],
+      ["a", { args: [], body: parseLatex(cfg, "2t") }],
+    ]);
+    expect(equation("\\frac{dy}{dt}=a-y", defs).sample(10, [1]).values).toEqual(
+      [5]
+    );
+  });
+  test("undefined globals are not captured by ODE coordinates", () => {
+    const defs: Definitions = new Map([
+      ["f", { args: ["u"], body: parseLatex(cfg, "u+x") }],
+    ]);
+    expect(() => equation("y'=f(y)", defs)).toThrow("Define x");
+  });
+  test("piecewise explicit slopes", () => {
+    expect(sample("y'=\\left\\{x<0:-1,1\\right\\}", -2, 0).values).toEqual([
+      -1,
+    ]);
+    expect(sample("y'=\\left\\{x<0:-1,1\\right\\}", 2, 0).values).toEqual([1]);
+  });
+  test("degree mode matches the graph", () =>
+    expect(
+      equation("y'=\\sin(x)", undefined, true).sample(90, [0]).values[0]
+    ).toBeCloseTo(1, 12));
+  test("initial values allow exact constants", () =>
+    expect(
+      parseInitialCondition("y\\left(\\pi\\right)=\\frac{1}{2}", cfg, new Map())
+    ).toEqual({ dependent: "y", at: Math.PI, value: 0.5, order: 0 }));
+});
+describe("root isolation", () => {
+  test.each([
+    [
+      [-6, 11, -6, 1],
+      [1, 2, 3],
+    ],
+    [[1, -4, 6, -4, 1], [1]],
+    [[0, 0, 0, 1], [0]],
+    [
+      [4, 0, -5, 0, 1],
+      [-2, -1, 1, 2],
+    ],
+  ])("polynomial %j", (coefficients, roots) => {
+    const actual = realRoots(coefficients).values;
+    expect(actual).toHaveLength(roots.length);
+    roots.forEach((r, i) => expect(actual[i]).toBeCloseTo(r, 7));
+  });
+  test("small leading terms are not silently removed", () =>
+    expect(realRoots([-1, 1e-20]).values[0]).toBeCloseTo(1e20, -6));
+});
+describe("adaptive integration", () => {
+  const options = { rtol: 1e-9, atol: 1e-11, maxStep: 0.1 };
+  test.each([[-3], [3]])("linear exact solution at %s", (end) => {
+    const result = traceIVP((x, y) => [x - y[0]], 0, [1], end, options);
+    expect(result.reason).toBe("complete");
+    expect(result.points.at(-1)!.state[0]).toBeCloseTo(
+      end - 1 + 2 * Math.exp(-end),
+      7
+    );
+  });
+  test("logistic solution", () => {
+    const result = traceIVP(
+      (_x, y) => [y[0] * (1 - y[0])],
+      0,
+      [0.5],
+      4,
+      options
+    );
+    expect(result.points.at(-1)!.state[0]).toBeCloseTo(
+      1 / (1 + Math.exp(-4)),
+      8
+    );
+  });
+  test("a denominator guard prevents crossing a pole", () => {
+    const result = traceIVP((x) => [1 / x], -1, [0], 1, {
+      ...options,
+      guard: (x) => [x],
+    });
+    expect(result.reason).not.toBe("complete");
+    expect(result.points.every((p) => p.x < 0)).toBe(true);
+  });
+  test("finite-time blow-up terminates", () => {
+    const result = traceIVP((_x, y) => [y[0] ** 2], 0, [1], 2, {
+      ...options,
+      maxMagnitude: 1e5,
+    });
+    expect(result.reason).toBe("growth-limit");
+    expect(result.points.at(-1)!.x).toBeLessThan(1);
+  });
+  test("the work budget is enforced", () =>
+    expect(
+      traceIVP((_x, y) => [-1e6 * y[0]], 0, [1], 10, {
+        ...options,
+        maxSteps: 20,
+        method: "explicit",
+      }).reason
+    ).toBe("step-limit"));
+  test("the wall-clock budget terminates without claiming a full trace", () => {
+    expect(
+      traceIVP((_x, y) => y.slice(), 0, [1], 2, {
+        ...options,
+        maxMilliseconds: 0,
+      }).reason
+    ).toBe("time-limit");
+  });
+  test("stiff relaxation follows the known forced solution", () => {
+    const result = traceIVP(
+      (x, y) => [-1e5 * (y[0] - Math.cos(x)) - Math.sin(x)],
+      0,
+      [1],
+      2,
+      { rtol: 1e-7, atol: 1e-9, maxStep: 0.05, method: "stiff" }
+    );
+    expect(result.reason).toBe("complete");
+    expect(result.points.at(-1)!.state[0]).toBeCloseTo(Math.cos(2), 6);
+  });
+});
+
+describe("higher-order equations after first-order reduction", () => {
+  test.each([
+    "y''=-y",
+    "\\frac{d^{2}y}{dx^{2}}=-y",
+    "y^{(2)}=-y",
+    "y''(x)=-y(x)",
+  ])("%s", (s) => {
+    const eq = equation(s);
+    expect(eq.order).toBe(2);
+    expect(eq.sample(0, [2, 3]).values).toEqual([-2]);
+  });
+  test("damped oscillator includes the first derivative state", () =>
+    expect(equation("y''+2y'+y=0").sample(0, [2, 3]).values).toEqual([-8]));
+  test("third and fourth order", () => {
+    expect(equation("y'''=y''-y'").sample(0, [0, 2, 3]).values).toEqual([1]);
+    expect(equation("y''''=y").sample(0, [2, 0, 0, 0]).values).toEqual([2]);
+  });
+  test("derivative initial conditions", () =>
+    expect(parseInitialCondition("y'(0)=2", cfg, new Map())).toEqual({
+      dependent: "y",
+      order: 1,
+      at: 0,
+      value: 2,
+    }));
+  test("harmonic oscillator preserves the analytic trajectory", () => {
+    const eq = equation("y''=-y");
+    const trace = traceIVP(
+      (x, y) => [y[1], eq.sample(x, y).values[0]],
+      0,
+      [1, 0],
+      2 * Math.PI,
+      { rtol: 1e-9, atol: 1e-11, maxStep: 0.05 }
+    );
+    expect(trace.reason).toBe("complete");
+    expect(trace.points.at(-1)!.state[0]).toBeCloseTo(1, 8);
+    expect(trace.points.at(-1)!.state[1]).toBeCloseTo(0, 8);
+  });
+});
