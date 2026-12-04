@@ -37,7 +37,8 @@ const subtract = (a: Node, b: Node) => binop("Subtract", a, b);
 const CONSTANT = "C";
 
 export type InitialResult =
-  | { ok: true; latex: string; value: number }
+  /** `node` is the constant's exact value, for putting back into the solution. */
+  | { ok: true; latex: string; value: number; node: Node }
   | { ok: false; error: string };
 
 /** What a solution has to expose for a point to be put through it. */
@@ -152,7 +153,12 @@ function report(emit: (node: Node) => string, value: Node): InitialResult {
         "That point gives no finite value for the constant — it may be an equilibrium the family never leaves.",
     };
   }
-  return { ok: true, latex: `${CONSTANT}=${emit(value)}`, value: numeric };
+  return {
+    ok: true,
+    latex: `${CONSTANT}=${emit(value)}`,
+    value: numeric,
+    node: value,
+  };
 }
 
 function isZero(node: Node) {

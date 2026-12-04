@@ -8,6 +8,7 @@ import {
 import { normalizeODE } from "./notation";
 import { realRoots } from "./polynomial";
 import { traceIVP } from "./integrator";
+import { exactSolution } from "./exact";
 
 const calc = window.Desmos.GraphingCalculator(
   document.getElementById("graph-container")!
@@ -133,7 +134,7 @@ describe("first-order equations", () => {
   test("initial values allow exact constants", () =>
     expect(
       parseInitialCondition("y\\left(\\pi\\right)=\\frac{1}{2}", cfg, new Map())
-    ).toEqual({ dependent: "y", at: Math.PI, value: 0.5, order: 0 }));
+    ).toMatchObject({ dependent: "y", at: Math.PI, value: 0.5, order: 0 }));
 });
 describe("root isolation", () => {
   test.each([
@@ -241,7 +242,7 @@ describe("higher-order equations after first-order reduction", () => {
     expect(equation("y''''=y").sample(0, [2, 0, 0, 0]).values).toEqual([2]);
   });
   test("derivative initial conditions", () =>
-    expect(parseInitialCondition("y'(0)=2", cfg, new Map())).toEqual({
+    expect(parseInitialCondition("y'(0)=2", cfg, new Map())).toMatchObject({
       dependent: "y",
       order: 1,
       at: 0,
@@ -290,3 +291,77 @@ describe("Desmos's arithmetic where JavaScript's differs", () => {
 
 test("an integral's dx is not a differential form", () =>
   expect(normalizeODE(String.raw`\int_{0}^{1}xdx+dy`)).toBeUndefined());
+
+describe("no elementary solution: y' = cos(e^{y^2})", () => {
+  // Rafael's example. No formula exists, so the curve is the numerical one and
+  // its accuracy has to be measured against something independent. The
+  // equation is autonomous, so x is a function of y along a solution:
+  //   x − x₀ = ∫_{y₀}^{y} ds / cos(e^{s²}),
+  // an ordinary integral that composite Simpson's rule settles to ~1e-12 while
+  // the integrand stays away from zero. The solution can never reach a zero of
+  // cos(e^{y²}), since those are equilibria; it approaches the nearest one.
+  const latex = String.raw`y'=\cos\left(e^{y^{2}}\right)`;
+  const g = (s: number) => 1 / Math.cos(Math.exp(s * s));
+  function simpson(a: number, b: number, n = 20000) {
+    const h = (b - a) / n;
+    let sum = g(a) + g(b);
+    for (let i = 1; i < n; i++) sum += (i % 2 ? 4 : 2) * g(a + i * h);
+    return (sum * h) / 3;
+  }
+  /** The plugin's own trace, at the plugin's default tolerance of 1e-7. */
+  function trace(y0: number, end = 6) {
+    const eq = equation(latex);
+    return traceIVP(
+      (x, state) => [eq.sample(x, state).values[0]],
+      0,
+      [y0],
+      end,
+      { rtol: 1e-7, atol: 1e-9, maxStep: 0.1, maxSteps: 6000 }
+    );
+  }
+
+  test.each([[0], [1.2], [-0.5]])(
+    "from y(0) = %s the curve matches the quadrature",
+    (y0) => {
+      const result = trace(y0);
+      expect(result.reason).toBe("complete");
+      let checked = 0;
+      for (const { x, state } of result.points) {
+        const [y] = state;
+        // Where the integrand is large, the solution has nearly reached its
+        // equilibrium and x(y) is ill-conditioned; check the rest.
+        if (Math.abs(Math.cos(Math.exp(y * y))) < 0.05) continue;
+        expect(Math.abs(simpson(y0, y) - x)).toBeLessThan(1e-6);
+        checked++;
+      }
+      expect(checked).toBeGreaterThan(5);
+    }
+  );
+
+  test("it settles on the equilibrium the field predicts", () => {
+    // From y = 0, y' = cos(1) > 0 and y rises to the first zero of
+    // cos(e^{y²}): e^{y²} = π/2, y = √(ln(π/2)).
+    // The approach is exponential at rate 2y*·π/2 ≈ 2.1, so by x = 20 the
+    // remaining gap is far below the tolerance checked.
+    const [final] = trace(0, 20).points.at(-1)!.state;
+    expect(final).toBeCloseTo(Math.sqrt(Math.log(Math.PI / 2)), 9);
+  });
+
+  test("the exact path refuses it, and nothing waits on that", () => {
+    const eq = equation(latex);
+    const condition = parseInitialCondition(
+      String.raw`y\left(0\right)=0`,
+      cfg,
+      new Map()
+    )!;
+    const halves = [-3, 3].map((end) =>
+      traceIVP((x, state) => [eq.sample(x, state).values[0]], 0, [0], end, {
+        rtol: 1e-7,
+        atol: 1e-9,
+        maxStep: 0.1,
+      })
+    );
+    const result = exactSolution(cfg, eq, new Map(), condition, halves, false);
+    expect(result.ok).toBe(false);
+  });
+});

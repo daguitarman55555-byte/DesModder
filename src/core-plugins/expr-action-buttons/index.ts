@@ -27,7 +27,14 @@ export default class ExprActionButtons extends PluginController<undefined> {
 }
 
 export interface ActionButton {
+  /** A localization key, used when `label` is not given. */
   tooltip: string;
+  /**
+   * Text that depends on the row, in place of the localized `tooltip`. Also
+   * the button's accessible name. ODE Fields uses it to report what it made
+   * of each row, which no fixed string can say.
+   */
+  label?: (m: ItemModel) => string;
   buttonClass: string;
   iconClass: string;
   predicate: (m: ItemModel) => boolean;

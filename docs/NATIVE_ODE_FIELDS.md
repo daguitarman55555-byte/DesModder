@@ -139,17 +139,55 @@ could not:
 - **An integral's `dx`** could make a row look like a differential form. Rows
   with `\int` are no longer taken over.
 
-Still open, and not decided here:
+## Exact solutions, and diagnostics on the action strip (2026-12-04)
 
-- **Exact solutions.** Physics Lab's `symbolic/ode.ts` solves separable and
-  linear equations exactly and checks each answer. These rows show only a
-  numerical curve. The solver cannot be imported from another plugin, so it
-  would either move down into a shared package or this plugin would become part
-  of Physics Lab.
-- **Status lines are added inside Desmos's expression rows.** They work live,
-  but Physics Lab chose not to add to the expression DOM, so this is a
-  deliberate exception.
-- **The field is drawn on a 2D canvas.** The shared WebGL renderer in
-  `src/field-rendering/` is not used. The 2D canvas follows row colours and
-  shows several branches at a point, which the shared renderer would need
-  changes to do.
+Decided with GPT Work and Rafael: the solver moves down, and ODE Fields stays
+its own plugin.
+
+**The calculus engine is `src/calculus/`.** It was Physics Lab's `symbolic/`.
+All 40 files moved as renames, since none depended on Physics Lab. Physics Lab
+and ODE Fields now run the same solver.
+
+**Exact solutions never block plotting.** The field and the numerical curve
+draw first. The solve runs afterwards, one initial value per timer tick, and
+its result is kept until the traces it was checked on change. `exact.ts`
+accepts a particular solution only after these checks:
+
+- it meets the initial value to 1e-9;
+- its derivative, by converging central differences, is one of the original
+  row's slopes, as compiled by `equation.ts` and not by the solver;
+- it matches the numerical trace to 1e-3 relative. That says "same curve";
+  the trace's own error grows near a blow-up.
+
+Its domain ends at a pole or where the formula stops being finite, so the
+added row carries a restriction: `y' = y²` through (0, 1) adds
+`y=\frac{1}{1-x}\left\{x<1\right\}`. Equilibria are looked for before solving,
+which keeps the y = y₀ solutions that separation divides away. When f is not
+Lipschitz at the point, the diagnostic says other solutions can leave it.
+That catches `y' = \sqrt[3]{y}` at the origin. It is a warning, not a list of
+the other solutions: those are not enumerated.
+
+**With no formula, the curve is still the accurate one.** `y' = cos(e^{y²})`
+has no elementary solution. Its curve is checked against the independent
+quadrature x(y) = ∫ dy / cos(e^{y²}) to 1e-6. It settles on the predicted
+equilibrium √ln(π/2) to nine decimals. Where |y| ≳ 2, that field oscillates
+faster than the mark spacing and the marks alias. The curves do not use the
+marks.
+
+**Diagnostics are on the row's action strip**, the
+`expr-action-buttons` convention Pin Expressions uses, in edit-list mode. The
+message is the tooltip and the accessible name, and tapping shows it as a
+toast. A row with an exact solution gets a + that adds it as a dashed row in
+the row's colour, which is Physics Lab's "Add to graph". Nothing is added to
+Desmos's row DOM any more. The trade-off is discoverability: a diagnostic is
+one click away (the wrench) rather than always visible.
+
+Still open:
+
+- **Second-order exact solutions.** `solveSecondOrder` exists, but
+  `particularConstant` fits one constant and these need two.
+- **Parameters are inlined.** A slider value appears as its number in the added
+  formula, not as its name.
+- **The field is drawn on a 2D canvas**, not the shared WebGL renderer. That
+  renderer would first need row colours and several branches at a point, and
+  a measured gain.

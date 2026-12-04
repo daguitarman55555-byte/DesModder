@@ -45,6 +45,7 @@ test("native expression edits draw without opening settings; lifecycle restores 
     evaluator,
     subscribeToChanges: () => unsubscribe,
     showToast: jest.fn(),
+    updateViews: jest.fn(),
   };
   const fakeCalc = {
     controller: cc,
@@ -84,9 +85,9 @@ test("native expression edits draw without opening settings; lifecycle restores 
   rows[2].latex = "a=1";
   plugin.afterHandleDispatchedAction();
   jest.advanceTimersByTime(100);
-  expect(document.querySelector(".dsm-ode-status")?.textContent).toContain(
-    "ODE"
-  );
+  // Diagnostics are on the row's action buttons now, not added to its DOM.
+  expect(plugin.statusText(rows[0].id)).toContain("ODE");
+  expect(document.querySelector(".dsm-ode-status")).toBeNull();
   expect(evaluator.popChangeSet().statements.ic.latex).toBe("");
   expect(rows[1].latex).toBe("y(0)=1");
   // A slider change and an ODE edit work with no panel ever mounted.

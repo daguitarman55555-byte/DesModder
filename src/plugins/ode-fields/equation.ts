@@ -540,6 +540,9 @@ export interface InitialCondition {
   order: number;
   at: number;
   value: number;
+  /** The point as typed, so an exact solution can use π rather than 3.14159. */
+  atLatex: string;
+  valueLatex: string;
 }
 export function parseInitialCondition(
   source: string,
@@ -561,5 +564,12 @@ export function parseInitialCondition(
   const value = numeric(match[4]);
   if (![at, value].every(Number.isFinite))
     throw Error("Initial conditions must evaluate to finite numbers.");
-  return { dependent: canonical(match[1]), order: match[2].length, at, value };
+  return {
+    dependent: canonical(match[1]),
+    order: match[2].length,
+    at,
+    value,
+    atLatex: match[3],
+    valueLatex: match[4],
+  };
 }

@@ -14,6 +14,9 @@ import { normalizeODE } from "./notation";
 import { EvaluatorBridge, type Evaluator } from "./evaluator-bridge";
 import { traceIVP, type Trace } from "./integrator";
 import { config, type Settings } from "./config";
+import { exactSolution, type Exact } from "./exact";
+import type { Config } from "../../../text-mode-core";
+import type { ActionButton } from "../../core-plugins/expr-action-buttons";
 import "./style.less";
 
 interface Row {
@@ -65,6 +68,15 @@ export default class ODEFields extends PluginController<Settings> {
   private statuses = new Map<string, Status>();
   private owned = new Set<string>();
   private readonly traces = new Map<string, CachedTraces>();
+  /** Exact solutions by initial-value row, keyed like the traces they were checked on. */
+  private readonly exact = new Map<string, { key: string; result?: Exact }>();
+  private exactQueue: (() => void)[] = [];
+  private exactHandle?: number;
+  private context?: {
+    cfg: Config;
+    definitions: Definitions;
+    degreeMode: boolean;
+  };
   /** Public diagnostics for reproducible integration tests and troubleshooting. */
   diagnostics = {
     fields: 0,
@@ -157,6 +169,8 @@ export default class ODEFields extends PluginController<Settings> {
     this.traces.clear();
     const cfg = buildConfigFromGlobals(Desmos, this.calc);
     const definitions: Definitions = new Map();
+    this.context = { cfg, definitions, degreeMode };
+    this.exact.clear();
     const oldOwned = this.owned;
     this.owned = new Set();
     this.statuses = new Map();
@@ -285,31 +299,8 @@ export default class ODEFields extends PluginController<Settings> {
     this.observer = new ResizeObserver(() => this.requestDraw());
     this.observer.observe(graph.parentElement);
   }
-  private badges() {
-    document
-      .querySelectorAll<HTMLElement>(".dcg-expressionitem")
-      .forEach((el) => {
-        const id = el.getAttribute("expr-id") ?? el.getAttribute("data-id");
-        const status = id ? this.statuses.get(id) : undefined;
-        let badge = el.querySelector<HTMLElement>(".dsm-ode-status");
-        el.classList.toggle("dsm-ode-owned", status !== undefined);
-        if (!status) {
-          badge?.remove();
-          return;
-        }
-        if (!badge) {
-          badge = document.createElement("div");
-          badge.className = "dsm-ode-status";
-          badge.setAttribute("role", "status");
-          el.append(badge);
-        }
-        badge.textContent = status.text;
-        badge.classList.toggle("dsm-ode-error", status.error);
-      });
-  }
   private draw() {
     const started = performance.now();
-    this.badges();
     if (!this.owned.size) {
       this.canvas?.remove();
       this.canvas = undefined;
@@ -336,7 +327,6 @@ export default class ODEFields extends PluginController<Settings> {
           text: "ODE Fields currently requires linear graph axes.",
           error: true,
         });
-      this.badges();
       return;
     }
     const b = this.calc.graphpaperBounds.mathCoordinates;
@@ -485,11 +475,140 @@ export default class ODEFields extends PluginController<Settings> {
               : "Numerical solution · uniqueness not certified",
           error: false,
         });
+        if (eq.order === 1 && cached.branches.length === 1)
+          this.queueExact(row.id, eq, condition, cached);
       }
     }
-    this.badges();
     this.diagnostics.renderMilliseconds = performance.now() - started;
   }
+  /**
+   * What the plugin made of each row, on the row's own action strip.
+   *
+   * GPT's draft wrote these as lines inside Desmos's expression rows. Physics
+   * Lab chose not to add to Desmos's row DOM, and the fork already has a
+   * place for a plugin to speak to one row: the action buttons Pin Expressions
+   * uses. The message is the tooltip and the accessible name; tapping shows it
+   * as a toast. An exact solution gets a second button that adds it to the
+   * graph, which is Physics Lab's "Add to graph" convention.
+   */
+  actionButtons: ActionButton[] = [
+    {
+      tooltip: "ode-fields-name",
+      label: (m) => this.statusText(m.id),
+      buttonClass: "dsm-ode-status-button",
+      iconClass: "dcg-icon-scientific",
+      predicate: (m) =>
+        this.statuses.has(m.id) && !this.statuses.get(m.id)!.error,
+      onTap: (m) => this.cc.showToast({ message: this.statusText(m.id) }),
+    },
+    {
+      tooltip: "ode-fields-name",
+      label: (m) => this.statusText(m.id),
+      buttonClass: "dsm-ode-status-button dsm-ode-error",
+      iconClass: "dcg-icon-error",
+      predicate: (m) => this.statuses.get(m.id)?.error === true,
+      onTap: (m) => this.cc.showToast({ message: this.statusText(m.id) }),
+    },
+    {
+      tooltip: "ode-fields-name",
+      label: (m) => {
+        const exact = this.exact.get(m.id)?.result;
+        return exact?.ok ? `Add the exact solution: ${exact.latex}` : "";
+      },
+      buttonClass: "dsm-ode-add-exact",
+      iconClass: "dcg-icon-plus",
+      predicate: (m) => this.exact.get(m.id)?.result?.ok === true,
+      onTap: (m) => this.addExact(m.id),
+    },
+  ];
+
+  /** The row's diagnostic, with the exact solution's outcome where there is one. */
+  statusText(id: string): string {
+    const status = this.statuses.get(id);
+    if (!status) return "";
+    const exact = this.exact.get(id);
+    if (!exact) return status.text;
+    if (!exact.result) return `${status.text} · looking for an exact solution`;
+    const { result } = exact;
+    if (!result.ok)
+      return `${status.text} · no exact solution: ${result.reason}`;
+    const kind =
+      result.kind === "equilibrium"
+        ? "Equilibrium solution"
+        : result.kind === "relation"
+          ? "Exact solution as a relation; its graph can include other branches"
+          : "Exact solution";
+    const unique = result.unique
+      ? ""
+      : " · not unique here: the equation is not Lipschitz at this point, so other solutions can leave it";
+    return `${kind}, checked against the equation and the numerical curve: ${result.latex}${unique}`;
+  }
+
+  private addExact(id: string) {
+    const result = this.exact.get(id)?.result;
+    const row = this.rows().find((r) => r.id === id);
+    if (!result?.ok || !row) return;
+    this.calc.setExpression({
+      id: `ode-exact-${id}`,
+      latex: result.latex,
+      color: row.color,
+      lineStyle: "DASHED",
+    });
+  }
+
+  /**
+   * Solves exactly after the draw, never before it.
+   *
+   * The numerical field and curve are already on screen when this runs. The
+   * solver is synchronous, so the work goes to an idle callback one row at a
+   * time, and a result is kept until the traces it was checked against
+   * change.
+   */
+  private queueExact(
+    id: string,
+    eq: Equation,
+    condition: InitialCondition,
+    traces: CachedTraces
+  ) {
+    const existing = this.exact.get(id);
+    if (existing?.key === traces.key) return;
+    const entry: { key: string; result?: Exact } = { key: traces.key };
+    this.exact.set(id, entry);
+    this.exactQueue.push(() => {
+      const { context } = this;
+      if (this.exact.get(id) !== entry || !context) return;
+      try {
+        entry.result = exactSolution(
+          context.cfg,
+          eq,
+          context.definitions,
+          condition,
+          traces.branches[0],
+          context.degreeMode
+        );
+      } catch (error) {
+        entry.result = {
+          ok: false,
+          reason: error instanceof Error ? error.message : "solver error",
+        };
+      }
+    });
+    this.runExactQueue();
+  }
+
+  private runExactQueue() {
+    if (this.exactHandle !== undefined || !this.exactQueue.length) return;
+    // setTimeout, not requestIdleCallback: an idle callback can wait for
+    // seconds on a busy page, and the answer is wanted soon, just not before
+    // the plot.
+    this.exactHandle = window.setTimeout(() => {
+      this.exactHandle = undefined;
+      this.exactQueue.shift()?.();
+      if (this.exactQueue.length) this.runExactQueue();
+      else this.cc.updateViews();
+    }, 0);
+  }
+
   /**
    * The curves through one initial value, from the cache when it still covers
    * the view.
@@ -573,7 +692,10 @@ export default class ODEFields extends PluginController<Settings> {
     this.canvas = undefined;
     this.owned.clear();
     this.statuses.clear();
+    this.exact.clear();
+    this.exactQueue = [];
+    if (this.exactHandle !== undefined) clearTimeout(this.exactHandle);
+    this.exactHandle = undefined;
     this.signature = "";
-    this.badges();
   }
 }

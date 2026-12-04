@@ -20,13 +20,15 @@ export function ActionButtons(eab: ExprActionButtons, m: ItemModel) {
 }
 
 function ActionButtonView(b: ActionButton, m: ItemModel) {
+  const text = () => (b.label ? b.label(m) : format(b.tooltip));
   return (
-    <Tooltip tooltip={format(b.tooltip)} gravity="s">
+    <Tooltip tooltip={text} gravity="s">
       <span
         class={b.buttonClass + " dsm-stay-edit-list-mode dcg-exp-action-button"}
         handleEvent="true"
         role="button"
         tabindex="0"
+        aria-label={text}
         onTap={() => b.onTap(m)}
       >
         <i class={b.iconClass + " dsm-stay-edit-list-mode"}></i>

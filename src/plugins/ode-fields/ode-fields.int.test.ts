@@ -57,11 +57,37 @@ async function diagnostics(driver: Driver): Promise<Diagnostics> {
   );
 }
 
+/**
+ * Each row's diagnostic, as its action button reports it. Rows with none are
+ * left out, so ordinary rows give an empty list.
+ */
 async function statuses(driver: Driver): Promise<string[]> {
-  return await driver.evaluate(() =>
-    [...document.querySelectorAll(".dsm-ode-status")].map(
-      (el) => el.textContent ?? ""
-    )
+  return await driver.evaluate(() => {
+    const plugin = DSM.odeFields as unknown as {
+      statusText: (id: string) => string;
+    };
+    return Calc.getExpressions()
+      .map((e) => plugin.statusText(e.id ?? ""))
+      .filter((text) => text !== "");
+  });
+}
+
+/** The status of one row once the exact solver has finished with it. */
+async function settledStatus(driver: Driver, id: string): Promise<string> {
+  await driver.page.waitForFunction(
+    (rowId: string) =>
+      !(DSM.odeFields as unknown as { statusText: (id: string) => string })
+        .statusText(rowId)
+        .includes("looking for an exact solution"),
+    { timeout: 10000 },
+    id
+  );
+  return await driver.evaluate(
+    (rowId: string) =>
+      (
+        DSM.odeFields as unknown as { statusText: (id: string) => string }
+      ).statusText(rowId),
+    id
   );
 }
 
@@ -96,8 +122,10 @@ testWithPage(
     // heights before reaching the end of the traced range, which is where it
     // is meant to stop.
     expect(d.traceReasons).toEqual(["growth-limit", "complete"]);
-    expect((await statuses(driver))[1]).toBe(
-      "Numerical solution · uniqueness not certified"
+    // Nothing is added inside Desmos's rows any more.
+    await driver.assertSelectorNot(".dsm-ode-status");
+    expect(await settledStatus(driver, "ode-1")).toBe(
+      "Exact solution, checked against the equation and the numerical curve: y=x-1+2e^{-x}"
     );
 
     // Panning inside the traced range reuses the curve instead of
@@ -228,6 +256,63 @@ testWithPage(
     expect(d.fields).toBe(0);
     expect(await statuses(driver)).toEqual([]);
     await driver.assertSelectorNot(CANVAS);
+    await driver.setBlank();
+    return clean;
+  },
+  40000
+);
+
+/** y' = y² through (0, 1), restricted to the side of the pole it starts on. */
+const POLE_SOLUTION = String.raw`y=\frac{1}{1-x}\left\{x<1\right\}`;
+
+testWithPage(
+  "the exact solution is offered on the row and added on request",
+  async (driver) => {
+    await driver.setBlank();
+    await setRows(driver, ["y'=y^{2}", String.raw`y\left(0\right)=1`]);
+    expect(await settledStatus(driver, "ode-1")).toContain(POLE_SOLUTION);
+    // The diagnostic lives on the row's action strip, shown in edit-list mode,
+    // where Pin Expressions' buttons are.
+    await driver.enterEditListMode();
+    await driver.assertSelector(".dsm-ode-add-exact", ".dsm-ode-status-button");
+    await driver.page.screenshot({
+      path: "docs/assets/ode-fields-exact-button.png",
+    });
+    await driver.click(".dsm-ode-add-exact");
+    await driver.waitForSync();
+    await driver.exitEditListMode();
+    const added = (await driver.getState()).expressions.list.find(
+      (item) => item.id === "ode-exact-ode-1"
+    );
+    expect(added && "latex" in added && added.latex).toBe(POLE_SOLUTION);
+    // Desmos takes the restricted formula as an ordinary curve.
+    expect(await desmosErrors(driver)).toEqual([]);
+    await driver.page.screenshot({
+      path: "docs/assets/ode-fields-exact-pole.png",
+    });
+    await driver.setBlank();
+    return clean;
+  },
+  40000
+);
+
+testWithPage(
+  "no elementary solution still draws, and says why there is no formula",
+  async (driver) => {
+    await driver.setBlank();
+    await setRows(driver, [
+      String.raw`y'=\cos\left(e^{y^{2}}\right)`,
+      String.raw`y\left(0\right)=0`,
+      String.raw`y\left(-4\right)=1.2`,
+      String.raw`y\left(-6\right)=-1.5`,
+    ]);
+    const d = await diagnostics(driver);
+    expect(d.curves).toBe(3);
+    expect(d.traceReasons.every((r) => r === "complete")).toBe(true);
+    expect(await settledStatus(driver, "ode-1")).toContain("no exact solution");
+    await driver.page.screenshot({
+      path: "docs/assets/ode-fields-no-elementary.png",
+    });
     await driver.setBlank();
     return clean;
   },
