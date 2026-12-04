@@ -41,11 +41,11 @@ import {
   add as addExact,
   negate as negateExact,
   ZERO as EXACT_ZERO,
-} from "./symbolic/exact";
-import { solveFirstOrder, type ODEResult } from "./symbolic/ode";
-import { resolvePrimes, solveSecondOrder } from "./symbolic/secondOrder";
-import { recognizeDecimal, significantDigits } from "./symbolic/recognize";
-import { particularConstant, type InitialResult } from "./symbolic/initial";
+} from "../../calculus/exact";
+import { solveFirstOrder, type ODEResult } from "../../calculus/ode";
+import { resolvePrimes, solveSecondOrder } from "../../calculus/secondOrder";
+import { recognizeDecimal, significantDigits } from "../../calculus/recognize";
+import { particularConstant, type InitialResult } from "../../calculus/initial";
 import {
   differentiate,
   DifferentiationError,
@@ -55,18 +55,21 @@ import {
   similarExample,
   type Derivation,
   type DerivationNode,
-} from "./symbolic/differentiate";
+} from "../../calculus/differentiate";
 import {
   describeMethod,
   implicitProducts,
   integrateWithMethod,
   IntegrationError,
   NonElementaryError,
-} from "./symbolic/integrate";
-import { seriesFallback, type PartKind } from "./symbolic/seriesSum";
-import { quadratureSteps, type QuadratureResult } from "./symbolic/quadrature";
-import { absoluteDefinite } from "./symbolic/absolute";
-import { theoremDefinite } from "./symbolic/definiteTheorems";
+} from "../../calculus/integrate";
+import { seriesFallback, type PartKind } from "../../calculus/seriesSum";
+import {
+  quadratureSteps,
+  type QuadratureResult,
+} from "../../calculus/quadrature";
+import { absoluteDefinite } from "../../calculus/absolute";
+import { theoremDefinite } from "../../calculus/definiteTheorems";
 import {
   definiteIntegral,
   DefiniteError,
@@ -75,19 +78,19 @@ import {
   type Approach,
   type Bound,
   type Limit,
-} from "./symbolic/definite";
+} from "../../calculus/definite";
 import {
   logSubstitution,
   parametricLimit,
   parametricScope,
-} from "./symbolic/limitRewrites";
+} from "../../calculus/limitRewrites";
 import {
   findLimit,
   numericEvidence,
   type IndeterminateForm,
   type LimitMethod,
-} from "./symbolic/limit";
-import { limitRoutes, type LimitStep } from "./symbolic/limitSteps";
+} from "../../calculus/limit";
+import { limitRoutes, type LimitStep } from "../../calculus/limitSteps";
 import {
   add,
   agreesOnSamples,

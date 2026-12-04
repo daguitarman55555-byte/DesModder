@@ -56,8 +56,8 @@ import type {
   LimitStepView,
   ShownStep,
 } from "../PhysicsLabSession";
-import { secondOrderHint } from "../symbolic/secondOrder";
-import { MAX_REPORTED_DIGITS } from "../symbolic/limit";
+import { secondOrderHint } from "../../../calculus/secondOrder";
+import { MAX_REPORTED_DIGITS } from "../../../calculus/limit";
 import "./PhysicsLabPanel.less";
 
 interface Choice<T extends string> {

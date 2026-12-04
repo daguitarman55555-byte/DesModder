@@ -3,7 +3,7 @@
  * behind one function that reads any request.
  *
  * Nothing here is a stand-in. Derivatives, integrals, limits, ODEs and the
- * decimal recogniser are the code in src/plugins/physics-lab/symbolic and
+ * decimal recogniser are the code in src/calculus and
  * src/symbolic, bundled by build.mjs. What is new, and what the mock-up is
  * for, is the layer in front of them: one input instead of six tabs, any
  * variable names, graph sliders and functions pulled in, and the request
@@ -16,10 +16,7 @@ import {
   type Aug,
   type Config,
 } from "../../../text-mode-core";
-import {
-  differentiate,
-  stepsOf,
-} from "../../../src/plugins/physics-lab/symbolic/differentiate";
+import { differentiate, stepsOf } from "../../../src/calculus/differentiate";
 import {
   describeMethod,
   implicitProducts,
@@ -27,7 +24,7 @@ import {
   IntegrationError,
   NonElementaryError,
   tidySigns,
-} from "../../../src/plugins/physics-lab/symbolic/integrate";
+} from "../../../src/calculus/integrate";
 import {
   definiteIntegral,
   DefiniteError,
@@ -35,35 +32,32 @@ import {
   interiorSingularity,
   type Bound,
   type Limit,
-} from "../../../src/plugins/physics-lab/symbolic/definite";
-import { absoluteDefinite } from "../../../src/plugins/physics-lab/symbolic/absolute";
-import { theoremDefinite } from "../../../src/plugins/physics-lab/symbolic/definiteTheorems";
-import { specialAntiderivative } from "../../../src/plugins/physics-lab/symbolic/specialIntegrals";
+} from "../../../src/calculus/definite";
+import { absoluteDefinite } from "../../../src/calculus/absolute";
+import { theoremDefinite } from "../../../src/calculus/definiteTheorems";
+import { specialAntiderivative } from "../../../src/calculus/specialIntegrals";
 import {
   fractionalDerivatives,
   type FractionalResult,
-} from "../../../src/plugins/physics-lab/symbolic/fractional";
-import { preciseIntegral } from "../../../src/plugins/physics-lab/symbolic/quadrature";
-import {
-  describeLimitMethod,
-  findLimit,
-} from "../../../src/plugins/physics-lab/symbolic/limit";
+} from "../../../src/calculus/fractional";
+import { preciseIntegral } from "../../../src/calculus/quadrature";
+import { describeLimitMethod, findLimit } from "../../../src/calculus/limit";
 import {
   logSubstitution,
   parametricLimit,
   parametricScope,
-} from "../../../src/plugins/physics-lab/symbolic/limitRewrites";
-import { solveFirstOrder } from "../../../src/plugins/physics-lab/symbolic/ode";
+} from "../../../src/calculus/limitRewrites";
+import { solveFirstOrder } from "../../../src/calculus/ode";
 import {
   resolvePrimes,
   solveSecondOrder,
-} from "../../../src/plugins/physics-lab/symbolic/secondOrder";
-import { seriesFallback } from "../../../src/plugins/physics-lab/symbolic/seriesSum";
-import { recognizeDecimal } from "../../../src/plugins/physics-lab/symbolic/recognize";
+} from "../../../src/calculus/secondOrder";
+import { seriesFallback } from "../../../src/calculus/seriesSum";
+import { recognizeDecimal } from "../../../src/calculus/recognize";
 import {
   toNode as exactToNode,
   toNumber as exactToNumber,
-} from "../../../src/plugins/physics-lab/symbolic/exact";
+} from "../../../src/calculus/exact";
 import {
   add,
   agreesOnSamples,

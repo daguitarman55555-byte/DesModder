@@ -12,7 +12,7 @@
 import { clean, Driver, testWithPage } from "../../tests/puppeteer-utils";
 import type { Calc as CalcType } from "#globals";
 import { PANEL_TABS, type PanelTab, type PhysicsLabConfig } from "./model";
-import { SPECIAL_CONSTANTS } from "./symbolic/specialConstants";
+import { SPECIAL_CONSTANTS } from "../../calculus/specialConstants";
 
 declare let Calc: CalcType;
 declare let DSM: Window["DSM"];
