@@ -7,7 +7,7 @@ import {
 } from "./equation";
 import { normalizeODE } from "./notation";
 import { realRoots } from "./polynomial";
-import { traceIVP } from "./integrator";
+import { traceIVP, traceLineField } from "./integrator";
 import { exactSolution } from "./exact";
 
 const calc = window.Desmos.GraphingCalculator(
@@ -363,5 +363,101 @@ describe("no elementary solution: y' = cos(e^{y^2})", () => {
     );
     const result = exactSolution(cfg, eq, new Map(), condition, halves, false);
     expect(result.ok).toBe(false);
+  });
+});
+
+describe("integral curves through vertical tangents", () => {
+  /** The plugin's slope for the line field, ±∞ on a vertical. */
+  function lineSlope(latex: string) {
+    const eq = equation(latex);
+    return (x: number, y: number) => {
+      const roots = eq.sample(x, [y]).values;
+      if (roots.length === 1) return roots[0];
+      const d = 1e-7 * (1 + Math.abs(x));
+      const sides = [x - d, x + d].map((t) => eq.sample(t, [y]).values);
+      return sides.every((s) => s.length === 1 && Math.abs(s[0]) > 1e6)
+        ? Infinity
+        : NaN;
+    };
+  }
+  const box = { left: -10, right: 10, bottom: -10, top: 10 };
+  const opts = {
+    rtol: 1e-9,
+    atol: 1e-11,
+    maxStep: 0.05,
+    maxSteps: 20000,
+    maxLength: 100,
+    box,
+    closeTolerance: 1e-3,
+  };
+
+  test("y' = −x/y closes into a circle", () => {
+    // As y(x) it stops at (±1, 0), where the slope is vertical.
+    const trace = traceLineField(lineSlope("y'=-\\frac{x}{y}"), 0, 1, 1, opts);
+    expect(trace.reason).toBe("closed");
+    for (const { x, state } of trace.points)
+      expect(Math.abs(Math.hypot(x, state[0]) - 1)).toBeLessThan(1e-6);
+    // It went all the way round: through both vertical tangents.
+    expect(Math.min(...trace.points.map((p) => p.state[0]))).toBeLessThan(
+      -0.99
+    );
+  });
+
+  test("y' = 1/x follows its asymptote and never crosses it", () => {
+    const trace = traceLineField(lineSlope("y'=\\frac{1}{x}"), -1, 0, 1, opts);
+    expect(trace.reason).toBe("left-view");
+    expect(trace.points.every((p) => p.x < 0)).toBe(true);
+  });
+
+  test("Rafael's loop field follows the planar system it came from", () => {
+    // With u = y − (3/10)sin 2x the row is x' = A x(x²−1) − x u,
+    // u' = A u + x²(x²−1), A = ¼(½ − (x²−1)² − 2u²), written as one slope.
+    // Integrating that system in time is an independent reference for where
+    // the integral curve has to go, vertical tangents included.
+    const latex = String.raw`y'=\frac{\frac{1}{4}\left(\frac{1}{2}-\left(x^{2}-1\right)^{2}-2\left(y-\frac{3}{10}\sin\left(2x\right)\right)^{2}\right)\left(y-\frac{3}{10}\sin\left(2x\right)\right)+x^{2}\left(x^{2}-1\right)}{\frac{1}{4}\left(\frac{1}{2}-\left(x^{2}-1\right)^{2}-2\left(y-\frac{3}{10}\sin\left(2x\right)\right)^{2}\right)x\left(x^{2}-1\right)-x\left(y-\frac{3}{10}\sin\left(2x\right)\right)}+\frac{3}{5}\cos\left(2x\right)`;
+    const x0 = 0.5;
+    const y0 = 0.2;
+    const system = (_t: number, [x, u]: readonly number[]) => {
+      const A = 0.25 * (0.5 - (x * x - 1) ** 2 - 2 * u * u);
+      return [A * x * (x * x - 1) - x * u, A * u + x * x * (x * x - 1)];
+    };
+    const u0 = y0 - 0.3 * Math.sin(2 * x0);
+    const reference = [-1, 1].flatMap((direction) =>
+      traceIVP(system, 0, [x0, u0], 40 * direction, {
+        rtol: 1e-11,
+        atol: 1e-13,
+        maxStep: 0.01,
+        maxSteps: 200000,
+      }).points.map((p) => [
+        p.state[0],
+        p.state[1] + 0.3 * Math.sin(2 * p.state[0]),
+      ])
+    );
+    const traced = [1, -1].flatMap(
+      (sense) =>
+        traceLineField(lineSlope(latex), x0, y0, sense as 1 | -1, {
+          ...opts,
+          rtol: 1e-7,
+          atol: 1e-9,
+          maxStep: 0.02,
+          maxLength: 15,
+        }).points
+    );
+    // The curve does pass vertical tangents: x turns back on itself.
+    const xs = traced.map((p) => p.x);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(0.5);
+    let worst = 0;
+    // Every point against every reference sample is quadratic; 300 spread
+    // over the whole curve are enough to find a wrong turn anywhere.
+    const every = Math.max(1, Math.floor(traced.length / 300));
+    for (const { x, state } of traced.filter((_, i) => i % every === 0)) {
+      let nearest = Infinity;
+      for (const [rx, ry] of reference)
+        nearest = Math.min(nearest, Math.hypot(rx - x, ry - state[0]));
+      worst = Math.max(worst, nearest);
+    }
+    // The reference is sampled every ≤ 0.01 in time, so a point between two
+    // samples can be up to about half a sample's travel away from both.
+    expect(worst).toBeLessThan(5e-3);
   });
 });

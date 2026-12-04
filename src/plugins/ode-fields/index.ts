@@ -12,7 +12,7 @@ import {
 } from "./equation";
 import { normalizeODE } from "./notation";
 import { EvaluatorBridge, type Evaluator } from "./evaluator-bridge";
-import { traceIVP, type Trace } from "./integrator";
+import { traceIVP, traceLineField, type Trace } from "./integrator";
 import { config, type Settings } from "./config";
 import { exactSolution, type Exact } from "./exact";
 import type { Config } from "../../../text-mode-core";
@@ -51,6 +51,11 @@ interface CachedTraces {
   right: number;
   /** Per branch, the backward and forward halves. */
   branches: Trace[][];
+  /**
+   * What is drawn, when it is not `branches`: the integral curve through a
+   * vertical tangent, by arc length.
+   */
+  drawn?: Trace[][];
 }
 export default class ODEFields extends PluginController<Settings> {
   static id = "ode-fields" as const;
@@ -441,7 +446,7 @@ export default class ODEFields extends PluginController<Settings> {
         }
         const cached = this.tracesFor(row.id, eq, condition.at, values, b);
         const reasons: string[] = [];
-        cached.branches.forEach((halves, branch) => {
+        (cached.drawn ?? cached.branches).forEach((halves, branch) => {
           ctx.strokeStyle = row.color;
           ctx.lineWidth = 2.5;
           ctx.setLineDash(branch ? [7, 4] : []);
@@ -466,13 +471,23 @@ export default class ODEFields extends PluginController<Settings> {
         ctx.beginPath();
         ctx.arc(X(condition.at), Y(condition.value), 4, 0, 2 * Math.PI);
         ctx.fill();
-        const stopped = reasons.find((r) => r !== "complete");
+        // Closing up and leaving the traced area are where an integral curve
+        // is meant to end.
+        // An integral curve winding onto a cycle never closes exactly, so it
+        // runs until its step budget, which is an expected end for it too.
+        const normal = cached.drawn
+          ? ["complete", "closed", "left-view", "step-limit"]
+          : ["complete"];
+        const stopped = reasons.find((r) => !normal.includes(r));
+        const closed = reasons.includes("closed");
         this.statuses.set(row.id, {
           text: stopped
             ? `Curve stopped: ${stopped.replace(/-/g, " ")} · no continuation assumed`
-            : cached.branches.length > 1
-              ? "Numerical curves · separate slope branches"
-              : "Numerical solution · uniqueness not certified",
+            : cached.drawn
+              ? `Integral curve${closed ? ", a closed loop" : ""} · followed through vertical tangents, where y is not a function of x`
+              : cached.branches.length > 1
+                ? "Numerical curves · separate slope branches"
+                : "Numerical solution · uniqueness not certified",
           error: false,
         });
         if (eq.order === 1 && cached.branches.length === 1)
@@ -670,7 +685,54 @@ export default class ODEFields extends PluginController<Settings> {
         traceIVP(f, at, values, right, opts),
       ]);
     }
-    const traces = { key, left, right, branches };
+    const traces: CachedTraces = { key, left, right, branches };
+    // A first-order, single-slope curve that stopped at a vertical tangent is
+    // followed on as an integral curve of the field, if the setting allows.
+    // The y(x) halves are kept: they are what the exact solution is checked
+    // against, because a formula y = Y(x) can only describe that part.
+    const stoppedAtVertical = branches[0]?.some((half) =>
+      ["domain", "step-underflow"].includes(half.reason)
+    );
+    if (
+      this.settings.throughVertical &&
+      eq.order === 1 &&
+      initial.values.length === 1 &&
+      stoppedAtVertical
+    ) {
+      const lineSlope = (x: number, y: number) => {
+        const roots = eq.sample(x, [y]).values;
+        if (roots.length === 1) return roots[0];
+        if (roots.length > 1) return NaN;
+        // Exactly on the vertical, the slope is ∞ − ∞ and the row gives
+        // nothing. It is a vertical line if both sides are steep.
+        const d = 1e-7 * (1 + Math.abs(x));
+        const sides = [x - d, x + d].map((t) => eq.sample(t, [y]).values);
+        return sides.every((s) => s.length === 1 && Math.abs(s[0]) > 1e6)
+          ? Infinity
+          : NaN;
+      };
+      const span = Math.hypot(width, b.top - b.bottom);
+      const opts = {
+        rtol: 10 ** -this.settings.tolerance,
+        atol: 10 ** (-this.settings.tolerance - 2),
+        maxStep: span / 200,
+        maxSteps: 6000,
+        maxLength: 40 * span,
+        box: {
+          left,
+          right,
+          bottom: b.bottom - (b.top - b.bottom),
+          top: b.top + (b.top - b.bottom),
+        },
+        closeTolerance: span / 2000,
+      };
+      const forward = traceLineField(lineSlope, at, values[0], 1, opts);
+      traces.drawn = [
+        forward.reason === "closed"
+          ? [forward]
+          : [traceLineField(lineSlope, at, values[0], -1, opts), forward],
+      ];
+    }
     this.traces.set(id, traces);
     return traces;
   }

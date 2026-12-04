@@ -11,6 +11,15 @@ export interface TraceOptions {
   method?: "auto" | "explicit" | "stiff";
   /** Domain guard evaluated on accepted steps (e.g. denominator signs). */
   guard?: (x: number, state: readonly number[]) => readonly number[];
+  /**
+   * Called after every accepted step of the explicit method; a reason ends the
+   * trace there. The line-field trace uses it to move its orientation forward
+   * and to notice a closed loop.
+   */
+  accepted?: (
+    x: number,
+    state: readonly number[]
+  ) => Trace["reason"] | undefined;
 }
 export interface Trace {
   points: { x: number; state: number[] }[];
@@ -20,7 +29,9 @@ export interface Trace {
     | "step-limit"
     | "growth-limit"
     | "time-limit"
-    | "step-underflow";
+    | "step-underflow"
+    | "closed"
+    | "left-view";
   evaluations: number;
 }
 const A = [
@@ -133,6 +144,8 @@ function traceExplicit(
       if (state.some((v) => Math.abs(v) > (opts.maxMagnitude ?? 1e8)))
         return finish("growth-limit");
       points.push({ x, state: [...state] });
+      const stopped = opts.accepted?.(x, state);
+      if (stopped) return finish(stopped);
       if (direction * (target - x) <= 0) return finish("complete");
     }
     h *= Math.min(5, Math.max(0.1, error === 0 ? 5 : 0.9 * error ** -0.2));
@@ -301,6 +314,117 @@ function traceStiff(
   }
   return finish("step-limit");
 }
+export interface LineFieldOptions {
+  rtol: number;
+  atol: number;
+  /** Longest step, in arc length. */
+  maxStep: number;
+  maxSteps: number;
+  /** Total arc length before the trace ends. */
+  maxLength: number;
+  box: { left: number; right: number; bottom: number; top: number };
+  /** How near the start a later pass has to come to count as closing up. */
+  closeTolerance: number;
+}
+
+/**
+ * An integral curve of the slope field, followed by arc length, so it can
+ * pass a vertical tangent.
+ *
+ * A y(x) solution has to end where y' is infinite. The integral curve does
+ * not: it turns there and comes back, which is how the circles of
+ * y' = −x/y and the loops of a planar system written as one slope are drawn.
+ * The slope field is a field of lines, not arrows, so the direction of travel
+ * is carried along: every stage of a step is oriented to agree with the
+ * tangent accepted at the start of that step. Within a step the oriented field
+ * is smooth even through a vertical tangent, where the slope jumps from +∞ to
+ * −∞ but the line does not move.
+ *
+ * `slope` returns the slope, ±Infinity for a vertical line, or NaN where there
+ * is none (a singular point, or outside the real domain), which ends the
+ * trace. `sense` +1 starts towards +x (towards +y if the start is vertical).
+ *
+ * In the returned trace each point's x is the curve's x, not its arc length.
+ */
+export function traceLineField(
+  slope: (x: number, y: number) => number,
+  x0: number,
+  y0: number,
+  sense: 1 | -1,
+  opts: LineFieldOptions
+): Trace {
+  const tangent = (x: number, y: number): [number, number] | undefined => {
+    const s = slope(x, y);
+    if (Number.isNaN(s)) return undefined;
+    if (!Number.isFinite(s)) return [0, 1];
+    const norm = Math.hypot(1, s);
+    return [1 / norm, s / norm];
+  };
+  const first = tangent(x0, y0);
+  if (!first)
+    return {
+      points: [{ x: x0, state: [y0] }],
+      reason: "domain",
+      evaluations: 1,
+    };
+  let reference: [number, number] = [sense * first[0], sense * first[1]];
+  const start = reference;
+  const oriented = (x: number, y: number): [number, number] | undefined => {
+    const t = tangent(x, y);
+    if (!t) return undefined;
+    return t[0] * reference[0] + t[1] * reference[1] < 0 ? [-t[0], -t[1]] : t;
+  };
+  let previous: [number, number] = [x0, y0];
+  const { box } = opts;
+  const trace = traceExplicit(
+    (_s, [x, y]) => oriented(x, y) ?? [NaN, NaN],
+    0,
+    [x0, y0],
+    opts.maxLength,
+    {
+      rtol: opts.rtol,
+      atol: opts.atol,
+      maxStep: opts.maxStep,
+      maxSteps: opts.maxSteps,
+      maxMagnitude: Infinity,
+      accepted: (s, [x, y]) => {
+        const t = oriented(x, y);
+        if (!t) return "domain";
+        reference = t;
+        if (x < box.left || x > box.right || y < box.bottom || y > box.top)
+          return "left-view";
+        // Closed when a later step passes the start heading the same way.
+        // Measured to the segment just taken, since an adaptive step can
+        // carry the curve past the start between two accepted points.
+        const [px, py] = previous;
+        previous = [x, y];
+        if (s < 4 * opts.closeTolerance + 2 * opts.maxStep) return;
+        const dx = x - px;
+        const dy = y - py;
+        const length2 = dx * dx + dy * dy;
+        const along = length2
+          ? Math.max(
+              0,
+              Math.min(1, ((x0 - px) * dx + (y0 - py) * dy) / length2)
+            )
+          : 0;
+        const gap = Math.hypot(px + along * dx - x0, py + along * dy - y0);
+        if (
+          gap < opts.closeTolerance &&
+          t[0] * start[0] + t[1] * start[1] > 0.5
+        )
+          return "closed";
+      },
+    }
+  );
+  const points = trace.points.map((p) => ({
+    x: p.state[0],
+    state: [p.state[1]],
+  }));
+  if (trace.reason === "closed") points.push({ x: x0, state: [y0] });
+  return { ...trace, points };
+}
+
 export function traceIVP(
   f: StateFunction,
   x0: number,

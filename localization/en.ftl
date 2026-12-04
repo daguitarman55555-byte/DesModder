@@ -425,3 +425,5 @@ ode-fields-opt-tolerance-name = Curve accuracy digits
 ode-fields-opt-tolerance-desc = Local relative error target: 10 raised to minus this value. This is not a global error guarantee.
 ode-fields-opt-slopeLimit-name = Implicit slope search bound
 ode-fields-opt-slopeLimit-desc = Search interval for nonpolynomial implicit equations. This search can miss roots; polynomial equations use a separate root solver.
+ode-fields-opt-throughVertical-name = Follow curves through vertical tangents
+ode-fields-opt-throughVertical-desc = Where the slope becomes vertical, keep tracing the curve along the field instead of stopping. Past that point y is no longer a function of x, so the curve shows the field's integral curve, such as a closed loop.

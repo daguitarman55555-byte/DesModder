@@ -262,6 +262,45 @@ testWithPage(
   40000
 );
 
+/**
+ * Rafael's field, 2026-12-04: a planar system written as one slope. With
+ * u = y − (3/10)sin 2x it is x′ = A x(x²−1) − x u, u′ = A u + x²(x²−1), with
+ * A = ¼(½ − (x²−1)² − 2u²). The denominator vanishes on whole curves, so the
+ * field has vertical tangents and its solution curves close into loops.
+ */
+const LOOP_FIELD = String.raw`y'=\frac{\frac{1}{4}\left(\frac{1}{2}-\left(x^{2}-1\right)^{2}-2\left(y-\frac{3}{10}\sin\left(2x\right)\right)^{2}\right)\left(y-\frac{3}{10}\sin\left(2x\right)\right)+x^{2}\left(x^{2}-1\right)}{\frac{1}{4}\left(\frac{1}{2}-\left(x^{2}-1\right)^{2}-2\left(y-\frac{3}{10}\sin\left(2x\right)\right)^{2}\right)x\left(x^{2}-1\right)-x\left(y-\frac{3}{10}\sin\left(2x\right)\right)}+\frac{3}{5}\cos\left(2x\right)`;
+
+testWithPage(
+  "a slope with vertical tangents along whole curves",
+  async (driver) => {
+    await driver.setBlank();
+    await driver.evaluate(() =>
+      Calc.setMathBounds({ left: -2.5, right: 2.5, bottom: -2, top: 2 })
+    );
+    await setRows(driver, [
+      LOOP_FIELD,
+      String.raw`y\left(0.5\right)=0.2`,
+      String.raw`y\left(-1.2\right)=0.5`,
+    ]);
+    const d = await diagnostics(driver);
+    expect(d.fields).toBe(1);
+    expect(await desmosErrors(driver)).toEqual([]);
+    // Both curves pass their vertical tangents and wind onto the cycles around
+    // x = ±1. Neither stops at a vertical tangent any more.
+    expect(d.curves).toBe(2);
+    expect(d.traceReasons).not.toContain("domain");
+    const status = await statuses(driver);
+    expect(status[1]).toContain("Integral curve");
+    expect(status[1]).not.toContain("Curve stopped");
+    await driver.page.screenshot({
+      path: "docs/assets/ode-fields-loop-field.png",
+    });
+    await driver.setBlank();
+    return clean;
+  },
+  40000
+);
+
 /** y' = y² through (0, 1), restricted to the side of the pole it starts on. */
 const POLE_SOLUTION = String.raw`y=\frac{1}{1-x}\left\{x<1\right\}`;
 

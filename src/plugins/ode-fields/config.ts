@@ -6,6 +6,7 @@ export interface Settings {
   lineWidth: number;
   tolerance: number;
   slopeLimit: number;
+  throughVertical: boolean;
 }
 export const config = [
   {
@@ -61,5 +62,10 @@ export const config = [
     max: 256,
     step: 4,
     variant: "number",
+  },
+  {
+    type: "boolean",
+    key: "throughVertical",
+    default: true,
   },
 ] satisfies ConfigItem[];

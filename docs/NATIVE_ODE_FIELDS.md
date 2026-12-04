@@ -182,6 +182,21 @@ the row's colour, which is Physics Lab's "Add to graph". Nothing is added to
 Desmos's row DOM any more. The trade-off is discoverability: a diagnostic is
 one click away (the wrench) rather than always visible.
 
+**Curves through vertical tangents.** Rafael's test field is a planar system
+written as one slope. With u = y − (3/10)sin 2x it is x′ = A x(x²−1) − x u,
+u′ = A u + x²(x²−1), with A = ¼(½ − (x²−1)² − 2u²). Its denominator vanishes
+along whole curves, and as y(x) problems its solutions end at every vertical
+tangent. When a first-order, single-slope curve stops there, it is now
+followed on as an integral curve of the slope field, by arc length. The
+direction of travel is carried through each step, so the curve turns at the
+fold instead of stopping. That draws the circles of `y' = −x/y` and the loops
+of that field. On `y' = 1/x` it follows the asymptote without crossing it. Past
+a vertical tangent y is no longer a function of x, so this is behind the
+setting "Follow curves through vertical tangents", default on. The y(x) part
+is still what an exact formula is checked against. The test is independent:
+the traced curve stays within 5e-3 of the planar system's own trajectory,
+integrated in time to 1e-11. See `docs/assets/ode-fields-loop-field.png`.
+
 Still open:
 
 - **Second-order exact solutions.** `solveSecondOrder` exists, but
