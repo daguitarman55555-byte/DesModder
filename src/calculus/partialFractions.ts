@@ -988,6 +988,62 @@ function asPoly(node: Node, variable: string): Poly<Q.Rational> | undefined {
   return trim(RATIONALS, out);
 }
 
+/**
+ * A proper or improper rational function split for the integral transforms:
+ * its polynomial part, and its partial-fraction pieces over the smallest
+ * exact field its denominator factors in. Inverting a Laplace or Z transform
+ * is reading these pieces off a table, one at a time, so the transforms need
+ * the pieces themselves rather than their integrals.
+ */
+export interface RationalPieces {
+  field: Field<unknown>;
+  /** The polynomial part, lowest power first; empty when there is none. */
+  whole: Poly<Q.Rational>;
+  pieces: Piece<unknown>[];
+}
+
+export function partialFractionPieces(
+  numerator: Poly<Q.Rational>,
+  denominator: Poly<Q.Rational>
+): RationalPieces | undefined {
+  const F = RATIONALS;
+  let top = trim(F, numerator);
+  let bottom = trim(F, denominator);
+  if (degreeOf(F, bottom) < 0) return undefined;
+  const common = polyGcd(F, top, bottom);
+  if (degreeOf(F, common) > 0) {
+    top = polyDivide(F, top, common).quotient;
+    bottom = polyDivide(F, bottom, common).quotient;
+  }
+  let whole: Poly<Q.Rational> = [];
+  if (degreeOf(F, top) >= degreeOf(F, bottom)) {
+    const { quotient, remainder } = polyDivide(F, top, bottom);
+    whole = trim(F, quotient);
+    top = remainder;
+  }
+  if (isZeroPoly(F, top) || degreeOf(F, bottom) < 1)
+    return { field: F as Field<unknown>, whole, pieces: [] };
+  const factored = factorise(bottom);
+  if (factored === undefined) return undefined;
+  const { field: G, leading } = factored;
+  const monic = lift(G, bottom).map((value) => G.divide(value, leading));
+  const scaled = lift(G, top).map((value) => G.divide(value, leading));
+  const pieces = decompose(G, scaled, factored.factors, monic);
+  return pieces === undefined ? undefined : { field: G, whole, pieces };
+}
+
+export type { Factor, Piece, Poly };
+export {
+  degreeOf,
+  isZeroPoly,
+  polyDivide,
+  polyGcd,
+  polyMultiply,
+  trim,
+  factorise,
+  asPoly,
+};
+
 /** Kept for the tests, which check the factoring and the solve separately. */
 export const forTesting = {
   factorise,

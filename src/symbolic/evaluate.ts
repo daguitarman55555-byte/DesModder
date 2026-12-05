@@ -54,6 +54,9 @@ export const FUNCTIONS: Record<string, (x: number) => number> = {
   sqrt: Math.sqrt,
   abs: Math.abs,
   sign: Math.sign,
+  // The unit step, typed by name for the transforms. One at 0, as Desmos's
+  // own piecewise {x ≥ 0: 1, 0} would be.
+  heaviside: (x) => (Number.isNaN(x) ? NaN : x >= 0 ? 1 : 0),
   floor: Math.floor,
   ceil: Math.ceil,
   round: Math.round,
