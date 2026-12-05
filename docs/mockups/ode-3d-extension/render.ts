@@ -8,6 +8,8 @@ import { program } from "../vector-3d-arrows/gl";
 import {
   curve,
   arrows,
+  characteristicRows,
+  colourMap,
   colouredSurface,
   point,
 } from "../../../src/plugins/ode-fields/desmos3d";
@@ -99,7 +101,8 @@ export function* nativeRows(scene: any): Generator<any> {
     );
   }
   const tris = [...scene.triangles, ...(scene.walls ?? [])];
-  if (tris.length) {
+  const f = scene.formula;
+  if (tris.length || f) {
     let lo = Infinity,
       hi = -Infinity;
     for (const t of tris)
@@ -107,10 +110,19 @@ export function* nativeRows(scene: any): Generator<any> {
         lo = Math.min(lo, p[2]);
         hi = Math.max(hi, p[2]);
       }
-    // Each triangle coloured from its own height by Desmos, through the
-    // same map as the overlays: no bands. These rows carry colorLatex, so
-    // main.ts writes them with setState (SURFACE_KEY).
-    yield* colouredSurface(SURFACE_KEY, tris, lo, hi);
+    for (const u of f?.g ?? []) {
+      lo = Math.min(lo, u);
+      hi = Math.max(hi, u);
+    }
+    // Coloured by height at every pixel by Desmos, through the same map as
+    // the overlays. These rows carry colorLatex, so main.ts writes them
+    // with setState (SURFACE_KEY).
+    if (f) {
+      const map = colourMap(SURFACE_KEY + "f", lo, hi);
+      yield map.row;
+      yield* characteristicRows(SURFACE_KEY + "f", f, map.name);
+    }
+    if (tris.length) yield* colouredSurface(SURFACE_KEY + "w", tris, lo, hi);
   }
 }
 /** Ids of the native surface's rows start with this. */

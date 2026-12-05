@@ -13,7 +13,7 @@ import {
   shockCurves,
 } from "../../../src/plugins/ode-fields/characteristics";
 import { gridTriangles } from "../../../src/plugins/ode-fields/desmos3d";
-import { shockSurface } from "./surface";
+import { characteristicSurface, shockSurface } from "./surface";
 // Messages cross a browser boundary. Reader validation happens before sending;
 // computations below still refuse non-finite geometry before rendering.
 export function compute(j: any, emit: (v: any) => void) {
@@ -197,6 +197,7 @@ export function compute(j: any, emit: (v: any) => void) {
   }
 
   const n = j.resolution;
+  const native = j.mode === "native" || j.mode === "hybrid";
   if (j.fold === "fold") {
     // Match equal signed characteristic steps; never extend a stopped curve.
     const max = Math.max(...sol.chars.map((c) => c.points.length - c.origin));
@@ -206,6 +207,27 @@ export function compute(j: any, emit: (v: any) => void) {
       return p ? [p.h, p.v, p.u] : undefined;
     }).tris;
     scene.profile = foldProfile(sol, j.time).map((a) => a.map(point));
+    // Native rows: the fold as Desmos's own smooth formula surface, where
+    // the PDE is a conservation law with data along a time row.
+    if (native && pde.speed && q.fixed === 1) {
+      const formula = characteristicSurface(
+        {
+          g: data.g,
+          speed: pde.speed,
+          profile: () => ({ u: [] }),
+          shocksAt: () => [],
+        },
+        view.left,
+        view.right,
+        data.at,
+        view.top,
+        false
+      );
+      if (formula) {
+        scene.formula = formula;
+        scene.triangles = [];
+      }
+    }
   } else {
     const ent = entropy(pde, data, view);
     if (failed(ent)) throw Error(ent.error);
@@ -213,12 +235,10 @@ export function compute(j: any, emit: (v: any) => void) {
     // walls apart. WebGL takes a fine mesh. Canvas 2D fills and sorts every
     // triangle each frame, so it gets a middle mesh: the fine one cost it
     // 40-60 ms a frame.
-    const native = j.mode === "native" || j.mode === "hybrid";
     const canvas = j.mode === "canvas";
-    // Native rows colour each triangle flat, so they need squarish ones:
-    // long thin triangles alternate between two rows' heights and show a
-    // sawtooth of colour. 60 x 80 is about 9 500 triangles, one list, in
-    // one setState of about 50 ms (measured 2026-12-05).
+    // Native rows, where no formula surface applies, take squarish
+    // triangles: 60 x 80 is about 9 500, one list, in one setState of about
+    // 50 ms (measured 2026-12-05).
     const rowsUp = native
       ? Math.max(60, 2 * n)
       : canvas
@@ -232,6 +252,30 @@ export function compute(j: any, emit: (v: any) => void) {
       (_, i) => view.left + ((view.right - view.left) * i) / (across - 1)
     );
     const bottom = Math.max(data.at, view.bottom);
+    // Native rows: the sheets as Desmos's own smooth formula surface, each
+    // characteristic ending where it meets a shock; the walls stay
+    // triangles. Not where it cannot be the solution (a fan, or a check
+    // that fails): then the triangles go.
+    const formula =
+      native && pde.speed && q.fixed === 1
+        ? characteristicSurface(
+            {
+              g: data.g,
+              speed: pde.speed,
+              profile: (v, hs) => ent.profile(v, hs, true),
+              shocksAt: ent.shocksAt,
+            },
+            view.left,
+            view.right,
+            bottom,
+            view.top,
+            true
+          )
+        : undefined;
+    if (native && pde.speed && q.fixed === 1 && !formula)
+      scene.findings.push(
+        "Drawn as triangles: a formula surface along characteristics would not be this solution here."
+      );
     const surface = shockSurface(
       { profile: (v, hs) => ent.profile(v, hs, true), shocksAt: ent.shocksAt },
       view.left,
@@ -240,10 +284,13 @@ export function compute(j: any, emit: (v: any) => void) {
         { length: rowsUp },
         (_, i) => bottom + ((view.top - bottom) * i) / (rowsUp - 1)
       ),
-      across
+      // With a formula surface only the walls are kept, and they need the
+      // shocks, not a fine sheet: a coarse pass, much cheaper.
+      formula ? 24 : across
     );
-    scene.triangles = surface.sheets;
+    scene.triangles = formula ? [] : surface.sheets;
     scene.walls = surface.walls;
+    if (formula) scene.formula = formula;
     scene.shocks = shockCurves(
       ent,
       data,

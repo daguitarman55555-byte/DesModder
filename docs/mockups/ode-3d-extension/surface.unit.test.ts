@@ -1,4 +1,5 @@
 import {
+  characteristicSurface,
   colorAt,
   COLOR_STOPS,
   shockSurface,
@@ -115,4 +116,51 @@ test("the colour map blends between its stops", () => {
       (COLOR_STOPS[0][k] + COLOR_STOPS[1][k]) / 2,
       12
     );
+});
+
+// Burgers, f(u) = u²/2, so c(u) = u.
+const burgersJump = {
+  ...jump,
+  g: (s: number) => (s < 0 ? 1 : 0),
+  speed: (u: number) => u,
+};
+
+test("characteristics end where they meet the shock", () => {
+  const f = characteristicSurface(burgersJump, -2, 3, 0, 2, true);
+  expect(f).toBeDefined();
+  const step = 2 / 100;
+  f!.g.forEach((_, i) => {
+    const s = f!.s0 + i * f!.ds;
+    // From the left at speed 1 it meets x = t/2 at t = -2s; from the right,
+    // standing still, at t = 2s; beyond t = 2, never.
+    const exact = Math.min(2, 2 * Math.abs(s));
+    if (s + f!.c[i] * exact >= -2 && Math.abs(s) > 2 * f!.ds)
+      expect(Math.abs(f!.T[i] - exact)).toBeLessThan(2 * step);
+  });
+});
+
+test("a jump that opens a fan is not a characteristic surface", () => {
+  const up = {
+    profile: (v: number, hs: number[]) => ({ u: hs.map(() => 0) }),
+    shocksAt: () => [],
+    g: (s: number) => (s < 0 ? 0 : 1),
+    speed: (u: number) => u,
+  };
+  expect(characteristicSurface(up, -2, 3, 0, 2, true)).toBeUndefined();
+});
+
+test("the fold keeps every characteristic for the whole time", () => {
+  const f = characteristicSurface(
+    { ...burgersJump, g: (s: number) => Math.exp(-s * s) },
+    -3,
+    3,
+    0,
+    4,
+    false
+  );
+  expect(f!.T.every((t) => t === 4)).toBe(true);
+  // Its samples reach as far as a characteristic can come from: speed 1
+  // for time 4.
+  // (The fastest speed is sampled, so to within the sampling.)
+  expect(f!.s0).toBeCloseTo(-3 - 4, 2);
 });

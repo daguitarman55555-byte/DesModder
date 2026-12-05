@@ -239,6 +239,141 @@ export function shockSurface(
   return { sheets, walls };
 }
 
+/**
+ * The solution of a conservation law u_t + f(u)_x = 0 as a parametric
+ * surface Desmos draws itself, smoothly: the characteristic from s carries
+ * u = g(s) at speed c = f'(g(s)), so (s + c(s)τ, t0 + τ, g(s)) for τ from 0
+ * to T(s), where T(s) is how long it lives before it runs into a shock (in
+ * shock mode), or the whole time span (the fold). Desmos gets g, c and T
+ * sampled at evenly spaced s and interpolates between them.
+ */
+export interface CharacteristicSurface {
+  s0: number;
+  ds: number;
+  g: number[];
+  c: number[];
+  T: number[];
+  t0: number;
+}
+
+export interface CharacteristicSource extends ShockSource {
+  g: (s: number) => number;
+  speed: (u: number) => number;
+}
+
+/**
+ * The surface, or undefined where it cannot be the solution: data with a
+ * jump that opens a fan (a rarefaction comes from one point, which no
+ * characteristic from the data reaches), or values that do not agree with
+ * the entropy solution at sampled places.
+ */
+export function characteristicSurface(
+  src: CharacteristicSource,
+  left: number,
+  right: number,
+  t0: number,
+  top: number,
+  shock: boolean,
+  samples = 600,
+  steps = 100
+): CharacteristicSurface | undefined {
+  const width = right - left;
+  const span = top - t0;
+  if (!(width > 0 && span > 0)) return undefined;
+  // Characteristics from outside the view can come into it.
+  let fastest = 0;
+  for (const s of gridOf(left, right, 200)) {
+    const c = src.speed(src.g(s));
+    if (Number.isFinite(c)) fastest = Math.max(fastest, Math.abs(c));
+  }
+  const reach = Math.min(3 * width, fastest * span);
+  const s0 = left - reach;
+  const ds = (width + 2 * reach) / (samples - 1);
+  const s = Array.from({ length: samples }, (_, i) => s0 + i * ds);
+  const g = s.map(src.g);
+  const c = g.map(src.speed);
+  if (![...g, ...c].every(Number.isFinite)) return undefined;
+  const T = s.map(() => span);
+  if (!shock) return { s0, ds, g, c, T, t0 };
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const u of g) {
+    lo = Math.min(lo, u);
+    hi = Math.max(hi, u);
+  }
+  const height = hi - lo > 0 ? hi - lo : 1;
+  // A jump whose right side is faster opens a fan: not this surface.
+  for (let i = 0; i + 1 < samples; i++)
+    if (Math.abs(g[i + 1] - g[i]) > 0.1 * height && c[i + 1] > c[i] + 1e-9)
+      return undefined;
+  const tolerance = 1e-3 * height;
+  const grid = gridOf(left, right, 400);
+  const xAt = (i: number, t: number) => s[i] + c[i] * (t - t0);
+  const nearest = (cuts: Cut[], x: number) =>
+    cuts.reduce<Cut | undefined>(
+      (best, k) =>
+        !best || Math.abs(k.h - x) < Math.abs(best.h - x) ? k : best,
+      undefined
+    );
+  const live = new Set(s.map((_, i) => i));
+  let tp = t0;
+  let cutsBefore = src.shocksAt(t0 + 1e-7 * span, grid);
+  for (let k = 1; k <= steps && live.size; k++) {
+    const t = t0 + (span * k) / steps;
+    // The live characteristics in view, left to right, against the
+    // entropy solution's own value there.
+    const here = [...live]
+      .filter((i) => {
+        const x = xAt(i, t);
+        return x >= left && x <= right;
+      })
+      .sort((a, b) => xAt(a, t) - xAt(b, t));
+    if (!here.length) {
+      tp = t;
+      continue;
+    }
+    const { u } = src.profile(
+      t,
+      here.map((i) => xAt(i, t))
+    );
+    const cuts = src.shocksAt(t, grid);
+    here.forEach((i, j) => {
+      if (Math.abs(u[j] - g[i]) <= tolerance) return;
+      live.delete(i);
+      // Where it met the shock: the shock nearest it, moving straight
+      // between the two times, against the characteristic's own line.
+      const a = nearest(cutsBefore, xAt(i, tp));
+      const b = nearest(cuts, xAt(i, t));
+      let end = (tp + t) / 2;
+      if (a && b) {
+        const gapBefore = xAt(i, tp) - a.h;
+        const gapAfter = xAt(i, t) - b.h;
+        if (gapBefore !== gapAfter) {
+          const f = gapBefore / (gapBefore - gapAfter);
+          if (f >= 0 && f <= 1) end = tp + (t - tp) * f;
+        }
+      }
+      T[i] = end - t0;
+    });
+    tp = t;
+    cutsBefore = cuts;
+  }
+  // Check between the steps: inside its life, every characteristic carries
+  // the entropy solution's value.
+  let checked = 0;
+  let wrong = 0;
+  for (let i = 0; i < samples; i += 7)
+    for (const f of [0.3, 0.6, 0.9]) {
+      const t = t0 + T[i] * f;
+      const x = xAt(i, t);
+      if (x < left || x > right || T[i] <= 0) continue;
+      checked++;
+      if (Math.abs(src.profile(t, [x]).u[0] - g[i]) > 5 * tolerance) wrong++;
+    }
+  if (checked && wrong / checked > 0.02) return undefined;
+  return { s0, ds, g, c, T, t0 };
+}
+
 /** Strips per cliff wall, top to bottom. */
 export const WALL_STRIPS = 16;
 
