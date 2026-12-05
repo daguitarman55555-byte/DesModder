@@ -1,0 +1,17 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <script src="https://www.desmos.com/api/v1.11/calculator.js?apiKey=dcb31709b452b1cf9dc26972add0fda6"></script>
+  </head>
+  <body style="margin: 0">
+    <div id="c" style="width: 1200px; height: 800px"></div>
+    <script>
+      // ?panel=0 hides the expression list, so rows are never typeset.
+      const panel = new URLSearchParams(location.search).get("panel") !== "0";
+      window.calc = Desmos.Calculator3D(document.getElementById("c"), {
+        expressions: panel,
+      });
+    </script>
+  </body>
+</html>
