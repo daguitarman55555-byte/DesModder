@@ -1,0 +1,1025 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ODE systems mock-up</title>
+    <!--
+      A mock-up of ODE Fields reading two rows x' = …, y' = … as one planar
+      system. The graph is real Desmos (public API, demo key). The rows on the
+      left stand in for native expression rows, which the plugin already takes
+      over through its evaluator bridge. Every number is real: rows are
+      compiled by ODE Fields' compiler and integrated by its integrator
+      (engine.js, bundled from src/ by build.mjs). Serve docs/mockups and open
+      /ode-systems/.
+    -->
+    <script src="https://www.desmos.com/api/v1.11/calculator.js?apiKey=dcb31709b452b1cf9dc26972add0fda6"></script>
+    <script src="engine.js"></script>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+        color: #222;
+        background: #fff;
+      }
+      #list {
+        position: absolute;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        width: 360px;
+        border-right: 1px solid #ccc;
+        display: flex;
+        flex-direction: column;
+        background: #fff;
+      }
+      #list header {
+        height: 46px;
+        background: #f3f3f3;
+        border-bottom: 1px solid #ddd;
+        display: flex;
+        align-items: center;
+        padding: 0 12px;
+        font-size: 15px;
+        color: #555;
+        gap: 8px;
+      }
+      #rows {
+        flex: 0 1 auto;
+        overflow-y: auto;
+      }
+      .row {
+        display: flex;
+        min-height: 54px;
+        border-bottom: 1px solid #e6e6e6;
+      }
+      .row .tab {
+        width: 46px;
+        flex: none;
+        background: #f6f6f6;
+        border-right: 1px solid #e2e2e2;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding-top: 6px;
+        font-size: 10px;
+        color: #999;
+        gap: 6px;
+      }
+      .row .dot {
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        border: 2px solid currentColor;
+      }
+      .row .dot.filled {
+        background: currentColor;
+      }
+      .row .math {
+        flex: 1;
+        padding: 14px 10px;
+        font-size: 17px;
+        min-width: 0;
+        position: relative;
+      }
+      .row .math .dcg-mq-editable-field,
+      .row .math .mq-editable-field {
+        border: none !important;
+        box-shadow: none !important;
+        width: 100%;
+      }
+      .row .note {
+        position: absolute;
+        right: 6px;
+        bottom: 2px;
+        font-size: 11px;
+        color: #999;
+      }
+      .row .note.error {
+        color: #c0392b;
+      }
+      .row .remove {
+        width: 26px;
+        border: none;
+        background: none;
+        color: #bbb;
+        font-size: 18px;
+        cursor: pointer;
+      }
+      #add {
+        margin: 8px 12px;
+        font-size: 13px;
+        color: #2f72dc;
+        background: none;
+        border: none;
+        cursor: pointer;
+        text-align: left;
+      }
+      #examples {
+        margin-top: auto;
+        border-top: 1px solid #e2e2e2;
+        padding: 10px 12px 14px;
+        font-size: 12px;
+        color: #666;
+      }
+      #examples .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 6px;
+      }
+      .chip {
+        border: 1px solid #d6d6d6;
+        background: #f6f6f6;
+        border-radius: 14px;
+        padding: 4px 10px;
+        font-size: 12px;
+        cursor: pointer;
+        color: #333;
+      }
+      .chip.on {
+        background: #2f72dc;
+        border-color: #2f72dc;
+        color: #fff;
+      }
+      #graph {
+        position: absolute;
+        top: 0;
+        left: 360px;
+        right: 0;
+        bottom: 0;
+      }
+      #calculator {
+        position: absolute;
+        inset: 0;
+      }
+      #overlay {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
+      #settings {
+        position: absolute;
+        top: 10px;
+        left: 12px;
+        background: #fff;
+        border: 1px solid #ccc;
+        border-radius: 6px;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+        padding: 10px 12px;
+        font-size: 12px;
+        color: #444;
+        width: 250px;
+      }
+      #settings h3 {
+        margin: 0 0 6px;
+        font-size: 12px;
+        font-weight: 600;
+        color: #666;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+      #settings .group {
+        display: flex;
+        gap: 4px;
+        flex-wrap: wrap;
+        margin: 3px 0 8px;
+      }
+      #settings label {
+        display: block;
+        margin: 3px 0;
+      }
+      #timebar {
+        position: absolute;
+        left: 12px;
+        bottom: 12px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        background: #fff;
+        border: 1px solid #ccc;
+        border-radius: 6px;
+        padding: 6px 10px;
+        font-size: 13px;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+      }
+      #play {
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        border: 1px solid #ccc;
+        background: #fff;
+        cursor: pointer;
+      }
+      #tip {
+        position: absolute;
+        pointer-events: none;
+        background: rgba(255, 255, 255, 0.95);
+        border: 1px solid #bbb;
+        border-radius: 4px;
+        padding: 4px 7px;
+        font-size: 12px;
+        color: #333;
+        white-space: nowrap;
+        display: none;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
+      }
+      #findings {
+        position: absolute;
+        right: 58px;
+        bottom: 12px;
+        max-width: 380px;
+        background: rgba(255, 255, 255, 0.95);
+        border: 1px solid #ccc;
+        border-radius: 6px;
+        padding: 8px 10px;
+        font-size: 12px;
+        color: #444;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+      }
+      #findings b {
+        color: #222;
+      }
+      #findings .muted {
+        color: #888;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Desmos scopes its MathQuill styles under these two classes. -->
+    <div id="list" class="dcg-calculator-api-container-v1_11">
+      <div class="dcg-container" style="display: contents">
+        <header>
+          <span style="font-size: 20px; color: #888">+</span>
+          <span>Expressions</span>
+          <span style="margin-left: auto; font-size: 11px; color: #999"
+            >stands in for native rows</span
+          >
+        </header>
+        <div id="rows"></div>
+        <button id="add">+ add a row</button>
+        <div id="examples">
+          Examples
+          <div class="chips" id="chips"></div>
+        </div>
+      </div>
+    </div>
+    <div id="graph">
+      <div id="calculator"></div>
+      <canvas id="overlay"></canvas>
+      <div id="tip"></div>
+      <div id="settings">
+        <h3>ODE Fields · looks</h3>
+        Field marks
+        <div class="group" id="marks"></div>
+        Arrow length
+        <div class="group" id="length"></div>
+        <label
+          ><input type="checkbox" id="past" checked /> Show the past (backward
+          in time), lighter</label
+        >
+        <label
+          ><input type="checkbox" id="labels" checked /> Label equilibria and
+          cycles</label
+        >
+        <div style="color: #888; margin-top: 4px">
+          Click the graph to start a trajectory there.
+        </div>
+      </div>
+      <div id="timebar">
+        <button id="play" title="Play time">▶</button>
+        <span>t =</span>
+        <input type="range" id="t" min="0" max="20" step="0.01" value="0" />
+        <span id="tval">0.00</span>
+      </div>
+      <div id="findings"></div>
+    </div>
+
+    <script>
+      const COLORS = [
+        "#c74440",
+        "#2d70b3",
+        "#388c46",
+        "#6042a6",
+        "#fa7e19",
+        "#000000",
+      ];
+      const EXAMPLES = [
+        {
+          name: "Damped pendulum",
+          bounds: [-9, 9, -4.5, 4.5],
+          rows: [
+            String.raw`x'=y`,
+            String.raw`y'=-\sin\left(x\right)-by`,
+            String.raw`b=0.25`,
+            String.raw`\left(-7,3\right)`,
+            String.raw`\left(0.5,2.4\right)`,
+          ],
+        },
+        {
+          name: "Van der Pol",
+          bounds: [-5, 5, -4, 4],
+          rows: [
+            String.raw`x'=y`,
+            String.raw`y'=\mu\left(1-x^{2}\right)y-x`,
+            String.raw`\mu=1`,
+            String.raw`\left(0.1,0\right)`,
+            String.raw`\left(3.5,3\right)`,
+          ],
+        },
+        {
+          name: "Lotka–Volterra",
+          bounds: [-1, 9, -0.5, 6],
+          rows: [
+            String.raw`x'=\alpha x-\beta xy`,
+            String.raw`y'=\delta xy-\gamma y`,
+            String.raw`\alpha=1`,
+            String.raw`\beta=0.5`,
+            String.raw`\gamma=0.6`,
+            String.raw`\delta=0.2`,
+            String.raw`x\left(0\right)=1`,
+            String.raw`y\left(0\right)=1`,
+          ],
+        },
+        {
+          name: "Clover cycle",
+          bounds: [-2.2, 2.2, -1.8, 1.8],
+          rows: [
+            String.raw`x'=\left(1-x^{4}-y^{4}+1.5x^{2}y^{2}\right)x\left(4x^{2}-3y^{2}\right)-y\left(4y^{2}-3x^{2}\right)`,
+            String.raw`y'=x\left(4x^{2}-3y^{2}\right)+\left(1-x^{4}-y^{4}+1.5x^{2}y^{2}\right)y\left(4y^{2}-3x^{2}\right)`,
+            String.raw`\left(0.3,0\right)`,
+            String.raw`\left(1.4,0.6\right)`,
+          ],
+        },
+        {
+          name: "Triple rings",
+          bounds: [-4.5, 4.5, -3.7, 3.7],
+          rows: [
+            String.raw`x'=-20y-x\left(x^{2}+y^{2}-1\right)\left(x^{2}+y^{2}-4\right)\left(x^{2}+y^{2}-9\right)`,
+            String.raw`y'=20x-y\left(x^{2}+y^{2}-1\right)\left(x^{2}+y^{2}-4\right)\left(x^{2}+y^{2}-9\right)`,
+            String.raw`\left(1.5,0\right)`,
+            String.raw`\left(2.5,0\right)`,
+            String.raw`\left(3.5,0\right)`,
+          ],
+        },
+        {
+          name: "Quadruple spiral",
+          bounds: [-2.2, 2.2, -1.8, 1.8],
+          rows: [
+            String.raw`x'=-x\left(x^{2}-1\right)-y\left(y^{2}-1\right)`,
+            String.raw`y'=x\left(x^{2}-1\right)-y\left(y^{2}-1\right)`,
+            String.raw`\left(0.2,0.1\right)`,
+            String.raw`\left(1.6,0.4\right)`,
+            String.raw`\left(-1.2,-1.5\right)`,
+          ],
+        },
+        {
+          name: "Forced Duffing (depends on t)",
+          bounds: [-2.5, 2.5, -2, 2],
+          rows: [
+            String.raw`x'=y`,
+            String.raw`y'=x-x^{3}-0.3y+0.5\cos\left(1.2t\right)`,
+            String.raw`\left(1,0\right)`,
+          ],
+        },
+      ];
+
+      const state = {
+        marks: "arrows",
+        length: "uniform",
+        rows: [],
+        example: 0,
+        t: 0,
+        playing: false,
+      };
+
+      const calc = Desmos.GraphingCalculator(
+        document.getElementById("calculator"),
+        {
+          expressions: false,
+          settingsMenu: false,
+          border: false,
+          keypad: false,
+        }
+      );
+      SystemEngine.init(Desmos, calc);
+      const MQ = Desmos.MathQuill.getInterface
+        ? Desmos.MathQuill.getInterface(2)
+        : Desmos.MathQuill;
+      const mqConfig = calc.controller.getMathquillConfig({});
+
+      const $ = (s) => document.querySelector(s);
+      const el = (tag, attrs = {}, ...kids) => {
+        const node = document.createElement(tag);
+        for (const [k, v] of Object.entries(attrs)) {
+          if (k === "class") node.className = v;
+          else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+          else node.setAttribute(k, v);
+        }
+        for (const kid of kids.flat())
+          node.append(kid instanceof Node ? kid : document.createTextNode(kid));
+        return node;
+      };
+
+      // ---- the rows -------------------------------------------------------
+      let fields = [];
+      function renderRows() {
+        const box = $("#rows");
+        box.textContent = "";
+        fields = [];
+        state.rows.forEach((row, i) => {
+          const math = el("div", { class: "math" });
+          const span = el("span");
+          math.append(span);
+          const note = el("span", { class: "note" });
+          math.append(note);
+          const dot = el("div", { class: "dot", style: `color:${row.color}` });
+          const node = el(
+            "div",
+            { class: "row" },
+            el("div", { class: "tab" }, String(i + 1), dot),
+            math,
+            el(
+              "button",
+              {
+                class: "remove",
+                title: "Delete",
+                onclick: () => {
+                  state.rows.splice(i, 1);
+                  renderRows();
+                  recompute();
+                },
+              },
+              "×"
+            )
+          );
+          box.append(node);
+          const field = MQ.MathField(span, {
+            ...mqConfig,
+            handlers: {
+              edit: () => {
+                row.latex = field.latex();
+                scheduleRecompute();
+              },
+            },
+          });
+          field.latex(row.latex);
+          fields.push({ field, note, dot });
+        });
+      }
+      $("#add").onclick = () => {
+        state.rows.push({
+          latex: "",
+          color: COLORS[state.rows.length % COLORS.length],
+        });
+        renderRows();
+        fields.at(-1).field.focus();
+      };
+
+      function loadExample(i) {
+        state.example = i;
+        const ex = EXAMPLES[i];
+        state.rows = ex.rows.map((latex, k) => ({
+          latex,
+          color: COLORS[k % COLORS.length],
+        }));
+        const [left, right, bottom, top] = ex.bounds;
+        calc.setMathBounds({ left, right, bottom, top });
+        state.t = 0;
+        renderRows();
+        renderChips();
+        recompute();
+      }
+      function renderChips() {
+        const box = $("#chips");
+        box.textContent = "";
+        EXAMPLES.forEach((ex, i) =>
+          box.append(
+            el(
+              "button",
+              {
+                class: `chip${i === state.example ? " on" : ""}`,
+                onclick: () => loadExample(i),
+              },
+              ex.name
+            )
+          )
+        );
+      }
+      function renderToggles() {
+        const group = (id, key, options) => {
+          const box = $(id);
+          box.textContent = "";
+          for (const [value, label] of options)
+            box.append(
+              el(
+                "button",
+                {
+                  class: `chip${state[key] === value ? " on" : ""}`,
+                  onclick: () => {
+                    state[key] = value;
+                    renderToggles();
+                    draw();
+                  },
+                },
+                label
+              )
+            );
+        };
+        group("#marks", "marks", [
+          ["arrows", "Arrows (direction of time)"],
+          ["slopes", "Slope marks (what y′ alone gives)"],
+        ]);
+        group("#length", "length", [
+          ["uniform", "Uniform, shade by speed"],
+          ["speed", "Scaled by speed"],
+        ]);
+      }
+      $("#past").onchange = draw;
+      $("#labels").onchange = draw;
+
+      // ---- the mathematics ------------------------------------------------
+      let system;
+      let results = { trajectories: [], equilibria: [], error: undefined };
+      let timer;
+      function scheduleRecompute() {
+        clearTimeout(timer);
+        timer = setTimeout(recompute, 150);
+      }
+      function mathBounds() {
+        const m = calc.graphpaperBounds.mathCoordinates;
+        return { left: m.left, right: m.right, bottom: m.bottom, top: m.top };
+      }
+      function recompute() {
+        const started = performance.now();
+        const read = SystemEngine.readSystem(state.rows.map((r) => r.latex));
+        fields.forEach(({ note, dot }, i) => {
+          note.textContent = "";
+          note.className = "note";
+          dot.className = "dot";
+        });
+        if ("error" in read) {
+          system = undefined;
+          results = { trajectories: [], equilibria: [], error: read.error };
+          window.lastStats = { error: read.error };
+          draw();
+          return;
+        }
+        system = read;
+        read.rows.forEach((r, i) => {
+          const f = fields[i];
+          if (!f) return;
+          if (r.error) {
+            f.note.textContent = r.error;
+            f.note.className = "note error";
+          } else if (r.kind === "derivative") f.note.textContent = "system";
+          if (r.kind === "derivative" || r.kind.startsWith("initial"))
+            f.dot.className = "dot filled";
+        });
+        const b = mathBounds();
+        const equilibria = SystemEngine.equilibria(read, b);
+        const trajectories = read.initial.map((p) => ({
+          ...SystemEngine.trajectory(read, p.x, p.y, p.t, b),
+          color: state.rows[p.row].color,
+          start: p,
+        }));
+        results = { trajectories, equilibria, error: undefined };
+        // For the screenshot script: what was found, and how long it took.
+        window.lastStats = {
+          milliseconds: performance.now() - started,
+          autonomous: read.autonomous,
+          equilibria: equilibria.map((e) => ({
+            x: +e.x.toFixed(6),
+            y: +e.y.toFixed(6),
+            kind: e.kind,
+            by: e.decidedBy,
+            eigen: e.eigen,
+          })),
+          trajectories: trajectories.map((t) => ({
+            start: [t.start.x, t.start.y],
+            forwardEnd: t.forwardEnd,
+            backwardEnd: t.backwardEnd,
+            cycles: t.cycles.map((c) => ({
+              period: +c.period.toFixed(5),
+              stability: c.stability,
+              found: c.found,
+            })),
+          })),
+        };
+        draw();
+      }
+      calc.observe("graphpaperBounds", scheduleRecompute);
+
+      // ---- drawing --------------------------------------------------------
+      const canvas = $("#overlay");
+      const ctx = canvas.getContext("2d");
+      let hotspots = [];
+      function view() {
+        const g = calc.graphpaperBounds;
+        const m = g.mathCoordinates;
+        const p = g.pixelCoordinates;
+        return {
+          m,
+          W: p.width,
+          H: p.height,
+          X: (x) => ((x - m.left) / (m.right - m.left)) * p.width,
+          Y: (y) => ((m.top - y) / (m.top - m.bottom)) * p.height,
+        };
+      }
+      function arrowHead(x, y, ux, uy, size) {
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(
+          x - size * ux - 0.55 * size * uy,
+          y - size * uy + 0.55 * size * ux
+        );
+        ctx.lineTo(
+          x - size * ux + 0.55 * size * uy,
+          y - size * uy - 0.55 * size * ux
+        );
+        ctx.closePath();
+        ctx.fill();
+      }
+      function draw() {
+        const v = view();
+        const dpr = window.devicePixelRatio || 1;
+        canvas.width = v.W * dpr;
+        canvas.height = v.H * dpr;
+        canvas.style.width = `${v.W}px`;
+        canvas.style.height = `${v.H}px`;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, v.W, v.H);
+        hotspots = [];
+        renderFindings();
+        if (!system) return;
+        const fieldRow = system.rows.findIndex((r) => r.kind === "derivative");
+        const fieldColor = state.rows[fieldRow]?.color ?? "#2d70b3";
+        const t = state.t;
+        // The field. Speeds are compared in screen units, so the shading
+        // and lengths mean the same at any zoom.
+        const spacing = 34;
+        const sx = (v.m.right - v.m.left) / v.W;
+        const sy = (v.m.top - v.m.bottom) / v.H;
+        const samples = [];
+        for (let py = spacing / 2; py < v.H; py += spacing)
+          for (let px = spacing / 2; px < v.W; px += spacing) {
+            const x = v.m.left + px * sx;
+            const y = v.m.top - py * sy;
+            const [a, b] = system.f(x, y, t);
+            const ux = a / sx;
+            const uy = -b / sy;
+            const speed = Math.hypot(ux, uy);
+            if (Number.isFinite(speed)) samples.push({ px, py, ux, uy, speed });
+          }
+        const sorted = samples.map((s) => s.speed).sort((a, b) => a - b);
+        const ref = sorted[Math.floor(sorted.length * 0.9)] || 1;
+        ctx.strokeStyle = fieldColor;
+        ctx.fillStyle = fieldColor;
+        for (const s of samples) {
+          if (!(s.speed > 0)) continue;
+          const dx = s.ux / s.speed;
+          const dy = s.uy / s.speed;
+          const shade = Math.min(1, Math.log1p(s.speed / ref) / Math.log(2));
+          const len =
+            state.length === "speed"
+              ? spacing * 0.85 * Math.min(1, s.speed / ref)
+              : spacing * 0.7;
+          ctx.globalAlpha =
+            state.length === "speed" ? 0.75 : 0.25 + 0.6 * shade;
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          if (state.marks === "slopes") {
+            ctx.moveTo(s.px - (dx * len) / 2, s.py - (dy * len) / 2);
+            ctx.lineTo(s.px + (dx * len) / 2, s.py + (dy * len) / 2);
+            ctx.stroke();
+          } else {
+            const x0 = s.px - (dx * len) / 2;
+            const y0 = s.py - (dy * len) / 2;
+            const x1 = s.px + (dx * len) / 2;
+            const y1 = s.py + (dy * len) / 2;
+            ctx.moveTo(x0, y0);
+            ctx.lineTo(x1 - dx * 3, y1 - dy * 3);
+            ctx.stroke();
+            if (len > 6) arrowHead(x1, y1, dx, dy, Math.min(6, len * 0.35));
+          }
+        }
+        ctx.globalAlpha = 1;
+        // Trajectories, with heads along them in the direction of time.
+        const drawnCycles = [];
+        for (const tr of results.trajectories) {
+          const path = (points, alpha, dashed) => {
+            ctx.globalAlpha = alpha;
+            ctx.strokeStyle = tr.color;
+            ctx.lineWidth = 2.5;
+            ctx.setLineDash(dashed ? [6, 5] : []);
+            ctx.beginPath();
+            points.forEach((p, i) =>
+              i
+                ? ctx.lineTo(v.X(p.x), v.Y(p.y))
+                : ctx.moveTo(v.X(p.x), v.Y(p.y))
+            );
+            ctx.stroke();
+            ctx.setLineDash([]);
+          };
+          if ($("#past").checked) path(tr.backward, 0.35, false);
+          path(tr.forward, 1, false);
+          // Heads every 140 px of path.
+          ctx.fillStyle = tr.color;
+          // Only along the first stretch of the path: once a trajectory has
+          // settled onto a cycle, every loop would add heads on top of the
+          // last. The cycle gets its own heads.
+          const budget = 2 * (v.W + v.H);
+          const heads = (points, alpha) => {
+            ctx.globalAlpha = alpha;
+            let travelled = 0;
+            let total = 0;
+            for (let i = 1; i < points.length && total < budget; i++) {
+              const ax = v.X(points[i - 1].x);
+              const ay = v.Y(points[i - 1].y);
+              const bx = v.X(points[i].x);
+              const by = v.Y(points[i].y);
+              const d = Math.hypot(bx - ax, by - ay);
+              travelled += d;
+              total += d;
+              if (travelled > 140 && d > 0) {
+                travelled = 0;
+                // Backward points run into the past; their heads point
+                // the way time goes, towards the start.
+                const s = points === tr.backward ? -1 : 1;
+                arrowHead(bx, by, (s * (bx - ax)) / d, (s * (by - ay)) / d, 9);
+              }
+            }
+          };
+          heads(tr.forward, 1);
+          if ($("#past").checked) heads(tr.backward, 0.35);
+          ctx.globalAlpha = 1;
+          // Closed orbits: solid if attracting, dashed if repelling. One
+          // cycle reached by several trajectories is drawn once.
+          for (const c of tr.cycles) {
+            const xs = c.points.map((p) => v.X(p[0]));
+            const ys = c.points.map((p) => v.Y(p[1]));
+            const box = [
+              Math.min(...xs),
+              Math.max(...xs),
+              Math.min(...ys),
+              Math.max(...ys),
+            ];
+            if (
+              drawnCycles.some((d) =>
+                d.every((z, k) => Math.abs(z - box[k]) < 3)
+              )
+            )
+              continue;
+            drawnCycles.push(box);
+            ctx.strokeStyle = "#111";
+            ctx.lineWidth = 2;
+            ctx.setLineDash(
+              c.stability === "repelling"
+                ? [7, 5]
+                : c.stability === "attracting"
+                  ? []
+                  : [2, 4]
+            );
+            ctx.beginPath();
+            c.points.forEach(([x, y], i) =>
+              i ? ctx.lineTo(v.X(x), v.Y(y)) : ctx.moveTo(v.X(x), v.Y(y))
+            );
+            ctx.closePath();
+            ctx.stroke();
+            ctx.setLineDash([]);
+            // Four heads round the cycle, the way time turns it.
+            ctx.fillStyle = "#111";
+            for (let q = 0; q < 4; q++) {
+              const i = Math.floor(((q + 0.5) * c.points.length) / 4);
+              const [ax, ay] = c.points[Math.max(0, i - 1)];
+              const [bx, by] = c.points[Math.min(c.points.length - 1, i + 1)];
+              const dx = v.X(bx) - v.X(ax);
+              const dy = v.Y(by) - v.Y(ay);
+              const d = Math.hypot(dx, dy);
+              if (d > 0)
+                arrowHead(
+                  v.X(c.points[i][0]),
+                  v.Y(c.points[i][1]),
+                  dx / d,
+                  dy / d,
+                  11
+                );
+            }
+            const top = c.points.reduce((a, b) => (b[1] > a[1] ? b : a));
+            const text = `${c.stability} cycle · period ${c.period.toFixed(3)}`;
+            hotspots.push({ x: v.X(top[0]), y: v.Y(top[1]), text });
+            if ($("#labels").checked) label(v.X(top[0]), v.Y(top[1]) - 8, text);
+          }
+          // Where the trajectory is at time t.
+          const at = pointAt(tr, t);
+          if (at) {
+            ctx.fillStyle = tr.color;
+            ctx.strokeStyle = "#fff";
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(v.X(at.x), v.Y(at.y), 6, 0, 2 * Math.PI);
+            ctx.fill();
+            ctx.stroke();
+          }
+          // The initial point.
+          ctx.fillStyle = tr.color;
+          ctx.beginPath();
+          ctx.arc(v.X(tr.start.x), v.Y(tr.start.y), 4, 0, 2 * Math.PI);
+          ctx.fill();
+        }
+        // Equilibria: filled attracts, hollow repels, half-filled is a
+        // saddle, a ring round a dot is a center.
+        for (const e of results.equilibria) {
+          const x = v.X(e.x);
+          const y = v.Y(e.y);
+          const k = e.kind;
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = "#111";
+          ctx.fillStyle = "#fff";
+          ctx.beginPath();
+          ctx.arc(x, y, 6, 0, 2 * Math.PI);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = "#111";
+          if (/^stable|attracting/.test(k)) {
+            ctx.beginPath();
+            ctx.arc(x, y, 6, 0, 2 * Math.PI);
+            ctx.fill();
+          } else if (/saddle/.test(k)) {
+            ctx.beginPath();
+            ctx.arc(x, y, 6, Math.PI / 2, (3 * Math.PI) / 2);
+            ctx.fill();
+          } else if (k === "center") {
+            ctx.beginPath();
+            ctx.arc(x, y, 2.2, 0, 2 * Math.PI);
+            ctx.fill();
+          }
+          const text = `(${e.x.toFixed(3)}, ${e.y.toFixed(3)}) · ${k}${e.decidedBy === "trajectories" ? " (decided by trajectories)" : ""} · ${e.eigen}`;
+          hotspots.push({ x, y, text });
+          if ($("#labels").checked) label(x + 9, y - 9, k);
+        }
+      }
+      function label(x, y, text) {
+        ctx.font = "12px Helvetica Neue, Arial, sans-serif";
+        const w = ctx.measureText(text).width;
+        ctx.fillStyle = "rgba(255,255,255,0.85)";
+        ctx.fillRect(x - 2, y - 11, w + 4, 15);
+        ctx.fillStyle = "#333";
+        ctx.fillText(text, x, y);
+      }
+      function pointAt(tr, t) {
+        const points = t >= tr.start.t ? tr.forward : tr.backward;
+        if (!points.length) return undefined;
+        const last = points.at(-1);
+        if (
+          (t - last.t) * (t - tr.start.t) > 0 &&
+          Math.abs(t - tr.start.t) > Math.abs(last.t - tr.start.t)
+        )
+          return last;
+        for (let i = 1; i < points.length; i++) {
+          const a = points[i - 1];
+          const b = points[i];
+          if ((t - a.t) * (t - b.t) <= 0) {
+            const s = b.t === a.t ? 0 : (t - a.t) / (b.t - a.t);
+            return { x: a.x + s * (b.x - a.x), y: a.y + s * (b.y - a.y) };
+          }
+        }
+        return points[0];
+      }
+      function renderFindings() {
+        const box = $("#findings");
+        box.textContent = "";
+        if (results.error) {
+          box.append(el("div", {}, results.error));
+          return;
+        }
+        if (!system) return;
+        const counts = {};
+        for (const e of results.equilibria)
+          counts[e.kind] = (counts[e.kind] || 0) + 1;
+        const eq = Object.entries(counts)
+          .map(([k, n]) => `${n} ${k}`)
+          .join(", ");
+        const seen = new Set();
+        const cycles = results.trajectories
+          .flatMap((t) => t.cycles)
+          .filter((c) => {
+            const reach = Math.max(
+              ...c.points.map((p) => Math.hypot(p[0], p[1]))
+            );
+            const key = `${c.stability} ${c.period.toFixed(3)} ${reach.toFixed(2)}`;
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+          });
+        box.append(
+          el(
+            "div",
+            {},
+            el("b", {}, `${system.names[0]}, ${system.names[1]} system`),
+            system.autonomous
+              ? ""
+              : ` · depends on t: the field is drawn at t = ${state.t.toFixed(2)}`
+          ),
+          el(
+            "div",
+            {},
+            system.autonomous
+              ? `Equilibria in view: ${eq || "none"}`
+              : "No fixed equilibria: the field changes with time."
+          ),
+          el(
+            "div",
+            {},
+            cycles.length
+              ? `Closed orbits: ${cycles.map((c) => `${c.stability}, period ${c.period.toFixed(3)}`).join("; ")}`
+              : "Closed orbits: none reached by these trajectories"
+          ),
+          el(
+            "div",
+            { class: "muted" },
+            "In the plugin these would be point labels on the graph and the row's action strip, not a panel."
+          )
+        );
+      }
+
+      // ---- interaction ----------------------------------------------------
+      const graph = $("#graph");
+      const tip = $("#tip");
+      graph.addEventListener("mousemove", (ev) => {
+        const r = graph.getBoundingClientRect();
+        const x = ev.clientX - r.left;
+        const y = ev.clientY - r.top;
+        const hit = hotspots.find((h) => Math.hypot(h.x - x, h.y - y) < 9);
+        if (!hit) {
+          tip.style.display = "none";
+          return;
+        }
+        tip.textContent = hit.text;
+        tip.style.display = "block";
+        tip.style.left = `${hit.x + 12}px`;
+        tip.style.top = `${hit.y + 12}px`;
+      });
+      // A click starts a trajectory; a drag is Desmos's pan.
+      let down;
+      graph.addEventListener("mousedown", (ev) => {
+        down = [ev.clientX, ev.clientY];
+      });
+      graph.addEventListener("click", (ev) => {
+        if (ev.target.closest("#settings, #timebar, #findings")) return;
+        if (
+          ev.target.closest(
+            '[class*="pillbox"], [class*="zoom"], [class*="branding"], button'
+          )
+        )
+          return;
+        if (!down || Math.hypot(ev.clientX - down[0], ev.clientY - down[1]) > 4)
+          return;
+        const r = graph.getBoundingClientRect();
+        const v = view();
+        const px = ev.clientX - r.left;
+        const py = ev.clientY - r.top;
+        const x = v.m.left + (px / v.W) * (v.m.right - v.m.left);
+        const y = v.m.top - (py / v.H) * (v.m.top - v.m.bottom);
+        const round = (z) => +z.toFixed(2);
+        state.rows.push({
+          latex: `\\left(${round(x)},${round(y)}\\right)`,
+          color: COLORS[state.rows.length % COLORS.length],
+        });
+        renderRows();
+        recompute();
+      });
+      const slider = $("#t");
+      slider.oninput = () => {
+        state.t = +slider.value;
+        $("#tval").textContent = state.t.toFixed(2);
+        if (system && !system.autonomous) renderFindings();
+        draw();
+      };
+      $("#play").onclick = () => {
+        state.playing = !state.playing;
+        $("#play").textContent = state.playing ? "❚❚" : "▶";
+        let last = performance.now();
+        const step = (now) => {
+          if (!state.playing) return;
+          state.t = (state.t + (now - last) / 1000) % 20;
+          last = now;
+          slider.value = state.t;
+          $("#tval").textContent = state.t.toFixed(2);
+          draw();
+          requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      };
+      new ResizeObserver(draw).observe(graph);
+
+      renderToggles();
+      loadExample(0);
+    </script>
+  </body>
+</html>

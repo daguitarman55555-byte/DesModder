@@ -379,6 +379,23 @@ function polynomial(
   return undefined;
 }
 
+/**
+ * One right-hand side as a number function of named variables, compiled as
+ * an ODE row's is: Desmos's parser, graph definitions inlined, Desmos's
+ * arithmetic. A system `x' = …, y' = …` is one of these per row.
+ */
+export function compileExpression(
+  latex: string,
+  cfg: Config,
+  variables: readonly string[],
+  definitions: Definitions = new Map(),
+  degreeMode = false
+): (values: Record<string, number>) => number {
+  const locals = new Set(variables);
+  const node = expandDefinitions(parseLatex(cfg, latex), definitions, locals);
+  return compileNumber(node, locals, degreeMode, []);
+}
+
 export interface Equation extends Notation {
   kind: "polynomial" | "bounded-implicit";
   sample: (x: number, state: readonly number[]) => Roots;
