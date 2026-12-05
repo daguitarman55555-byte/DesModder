@@ -163,7 +163,13 @@
             .filter((e) => !TransformEngine.rowRequest(e.latex))
             .map((e) => e.latex)
         );
-        const valuesKey = JSON.stringify(values);
+        const paper = calc.graphpaperBounds.mathCoordinates;
+        const visible = [paper.left, paper.right];
+        // The dots cover the screen, so a pan or zoom asks again.
+        const valuesKey = JSON.stringify([
+          values,
+          visible.map((v) => Number(v.toPrecision(3))),
+        ]);
         const changed = [];
         let restyled = false;
         for (const e of own) {
@@ -183,7 +189,7 @@
           let answer;
           let error;
           try {
-            answer = TransformEngine.answerRow(e.latex, values);
+            answer = TransformEngine.answerRow(e.latex, values, visible);
           } catch (err) {
             error = String(err.message || err);
           }
@@ -292,7 +298,12 @@
         }
         g.restore();
       }
-      calc.observe("graphpaperBounds", drawOverlay);
+      calc.observe("graphpaperBounds", () => {
+        drawOverlay();
+        clearTimeout(viewTimer);
+        viewTimer = setTimeout(update, 250);
+      });
+      let viewTimer;
       window.addEventListener("resize", drawOverlay);
 
       // ---- one line under each transform row -----------------------------------
@@ -344,20 +355,10 @@
           badge.className = `badge ${a.verdict}`;
           badge.textContent =
             a.verdict === "exact" ? "Exact" : "Numerical only";
-          box.append(badge, prose(a.status));
-          if (a.answer) {
-            const line = document.createElement("span");
-            line.className = "answer";
-            line.append(
-              math(
-                a.answer
-                  .replace(/\\mathcal\{L\}/g, "ℒ")
-                  .replace(/\\mathcal\{F\}/g, "ℱ")
-                  .replace(/\\mathcal\{([A-Z])\}/g, "$1")
-              )
-            );
-            box.append(line);
-          }
+          // Only the verdict shows (Rafael, 2026-12-05); what was checked and
+          // where it holds is the badge's tooltip, for whoever wants it.
+          badge.title = a.status.replace(/\\\(|\\\)/g, "");
+          box.append(badge);
         }
       }
       // Desmos redraws its rows; the lines go back after it does.

@@ -23,3 +23,5 @@ docs/mockups/calculus-tab/engine.js
 docs/mockups/ode-systems/engine.js
 docs/research/integral-families/GUIDE.md
 docs/research/integral-families/RESULTS.md
+# Built from docs/mockups/transforms/engine.ts by its build.mjs
+docs/mockups/transforms/engine.js

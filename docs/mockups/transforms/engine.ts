@@ -26,6 +26,8 @@ import { numericValue } from "../../../src/calculus/transforms/ratfunc";
 import {
   add,
   fold,
+  identifiersIn,
+  implicitProducts,
   negative,
   normsToAbs,
   ensureSpecialFunctions,
@@ -167,7 +169,11 @@ function drawable(node: Node): Node {
 const asX = (node: Node, v: string) =>
   emit(drawable(v === "x" ? node : replaceIdentifier(node, v, id("x"))));
 
-const isZero = (node: Node) => numericValue(node) === 0;
+// Zero with no free letters: a piecewise in t evaluates to its last branch
+// when t has no value, and {t>=2: 1, 0} is not zero.
+const isZero = (node: Node) =>
+  identifiersIn(node).every((n) => n === "pi" || n === "e") &&
+  numericValue(node) === 0;
 
 const fmt = (x: number) => {
   if (!Number.isFinite(x)) return "0";
@@ -396,7 +402,9 @@ export function run(
   chip: TransformKind,
   values: Record<string, number>,
   /** The output variable a row names, as in F(s) = ℒ(…). */
-  toOverride?: string
+  toOverride?: string,
+  /** The graph's visible x-range, which the numerical dots cover. */
+  view?: [number, number]
 ): View {
   const started = performance.now();
   const request = read(latex, chip);
@@ -507,9 +515,35 @@ export function run(
   }
 
   // The numerical transform, always: points, so it reads as computed.
-  const count = info.discreteOut ? Math.round(b - a) + 1 : 48;
+  // The dots cover what is on screen, inside the region where the transform
+  // exists: a fixed range left them stopping at 10 while the curve went on.
+  let [from0, to0] = [a, b];
+  if (view) {
+    // An inverse Laplace transform is a signal that starts at t = 0.
+    const [lo, hi] =
+      exact?.range ??
+      (chip === "invlaplace" ? [0, Infinity] : [-Infinity, Infinity]);
+    // Without a closed form the region is not known: the domain's own
+    // lower edge stands in for it (a Laplace transform's s > abscissa).
+    const floor = Number.isFinite(lo)
+      ? lo + 1e-6 * Math.max(1, Math.abs(lo))
+      : exact
+        ? -Infinity
+        : a;
+    from0 = Math.max(view[0], floor);
+    to0 = Math.min(
+      view[1],
+      Number.isFinite(hi) ? hi - 1e-6 * Math.max(1, Math.abs(hi)) : Infinity
+    );
+    if (info.discreteOut) {
+      from0 = Math.max(0, Math.ceil(from0));
+      to0 = Math.min(from0 + 200, Math.floor(to0));
+    }
+    if (!(to0 > from0)) [from0, to0] = [a, b];
+  }
+  const count = info.discreteOut ? Math.round(to0 - from0) + 1 : 64;
   const xs = Array.from({ length: count }, (_, i) =>
-    info.discreteOut ? a + i : a + ((b - a) * (i + 0.5)) / count
+    info.discreteOut ? from0 + i : from0 + ((to0 - from0) * (i + 0.5)) / count
   );
   const values2 = xs.map((x) => {
     try {
@@ -694,9 +728,17 @@ export interface RowAnswer {
 
 /** In Desmos's own variable: x on the axis, unless the row names one. */
 function onAxis(latex: string, to: string, variable: string | undefined) {
-  if (variable !== undefined) return latex;
   try {
-    return asX(parseLatex(cfg, latex) as Node, to);
+    // z(x - 1) is a product, not a call of z: Desmos's parser reads it as
+    // a call, and renaming z to x then missed it.
+    const node = implicitProducts(
+      parseLatex(cfg, latex) as Node,
+      new Set([to, ...(variable === undefined ? [] : [variable])])
+    );
+    // A named row keeps its variable, but still needs heaviside and dirac
+    // written as Desmos can draw them, or its curve never appears.
+    if (variable !== undefined) return emit(drawable(node));
+    return asX(node, to);
   } catch {
     return latex;
   }
@@ -707,14 +749,25 @@ const SEQUENCE = "\\left[0...40\\right]";
 
 export function answerRow(
   latex: string,
-  values: Record<string, number>
+  values: Record<string, number>,
+  window?: [number, number]
 ): RowAnswer | undefined {
   const request = rowRequest(latex);
   if (!request) return undefined;
-  const view = run(request.call, request.kind, values, request.variable);
+  const view = run(
+    request.call,
+    request.kind,
+    values,
+    request.variable,
+    window
+  );
   const v = request.variable;
   const vLatex = v === undefined ? "x" : emit(id(v));
-  const [lo, hi] = view.range ?? [-Infinity, Infinity];
+  // An inverse Laplace transform is a signal from t = 0 on: drawn further
+  // left, e^{-t}sin 2t ran off the top of the graph.
+  const [lo, hi] =
+    view.range ??
+    (request.kind === "invlaplace" ? [0, Infinity] : [-Infinity, Infinity]);
   const restrictIn = (name: string) =>
     Number.isFinite(lo) || Number.isFinite(hi)
       ? `\\left\\{${Number.isFinite(lo) ? `${fmt(lo)}<` : ""}${name}${Number.isFinite(hi) ? `<${fmt(hi)}` : ""}\\right\\}`
@@ -790,7 +843,11 @@ export function answerRow(
         ? "δ spikes are drawn as sticks as tall as their weight"
         : "not checked: no numerical value to compare";
     const where = view.condition ? `, for \\(${view.condition}\\)` : "";
-    status = `${checked.charAt(0).toUpperCase()}${checked.slice(1)}${where}.`;
+    // A capital for a word, not for δ, which would become Δ.
+    const lead = /[a-z]/.test(checked.charAt(0))
+      ? checked.charAt(0).toUpperCase()
+      : checked.charAt(0);
+    status = `${lead}${checked.slice(1)}${where}.`;
   } else {
     status = view.refusal ?? "No exact rule reaches this signal.";
   }
