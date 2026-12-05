@@ -1,0 +1,1192 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>First-order PDE mock-up</title>
+    <!--
+      A mock-up of ODE Fields solving first-order PDEs a u_x + b u_t = c by
+      characteristics. The graph is real Desmos (public API, demo key). The
+      rows on the left stand in for native expression rows. Every number is
+      the plugin's own engine, src/plugins/ode-fields/characteristics.ts,
+      bundled by build.mjs. Serve docs/mockups and open /pde-characteristics/.
+    -->
+    <script src="https://www.desmos.com/api/v1.11/calculator.js?apiKey=dcb31709b452b1cf9dc26972add0fda6"></script>
+    <script src="engine.js"></script>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+        color: #222;
+        background: #fff;
+      }
+      #list {
+        position: absolute;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        width: 380px;
+        border-right: 1px solid #ccc;
+        display: flex;
+        flex-direction: column;
+        background: #fff;
+      }
+      #list header {
+        height: 46px;
+        background: #f3f3f3;
+        border-bottom: 1px solid #ddd;
+        display: flex;
+        align-items: center;
+        padding: 0 12px;
+        font-size: 15px;
+        color: #555;
+        gap: 8px;
+      }
+      #rows {
+        flex: 0 1 auto;
+        overflow-y: auto;
+      }
+      .row {
+        display: flex;
+        min-height: 54px;
+        border-bottom: 1px solid #e6e6e6;
+      }
+      .row .tab {
+        width: 46px;
+        flex: none;
+        background: #f6f6f6;
+        border-right: 1px solid #e2e2e2;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding-top: 6px;
+        font-size: 10px;
+        color: #999;
+        gap: 6px;
+      }
+      .row .dot {
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        border: 2px solid currentColor;
+      }
+      .row .dot.filled {
+        background: currentColor;
+      }
+      .row .math {
+        flex: 1;
+        padding: 14px 10px 18px;
+        font-size: 17px;
+        min-width: 0;
+        position: relative;
+      }
+      .row .math .dcg-mq-editable-field,
+      .row .math .mq-editable-field {
+        border: none !important;
+        box-shadow: none !important;
+        width: 100%;
+      }
+      .row .note {
+        position: absolute;
+        right: 6px;
+        bottom: 2px;
+        font-size: 11px;
+        color: #999;
+      }
+      .row .note.error {
+        color: #c0392b;
+        left: 10px;
+        text-align: right;
+      }
+      .row .remove {
+        width: 26px;
+        border: none;
+        background: none;
+        color: #bbb;
+        font-size: 18px;
+        cursor: pointer;
+      }
+      #add {
+        margin: 8px 12px;
+        font-size: 13px;
+        color: #2f72dc;
+        background: none;
+        border: none;
+        cursor: pointer;
+        text-align: left;
+      }
+      #examples {
+        margin-top: auto;
+        border-top: 1px solid #e2e2e2;
+        padding: 10px 12px 14px;
+        font-size: 12px;
+        color: #666;
+      }
+      .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 6px;
+      }
+      .chip {
+        border: 1px solid #d6d6d6;
+        background: #f6f6f6;
+        border-radius: 14px;
+        padding: 4px 10px;
+        font-size: 12px;
+        cursor: pointer;
+        color: #333;
+      }
+      .chip.on {
+        background: #2f72dc;
+        border-color: #2f72dc;
+        color: #fff;
+      }
+      .chip:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+      #graph {
+        position: absolute;
+        top: 0;
+        left: 380px;
+        right: 0;
+        bottom: 0;
+      }
+      #calculator {
+        position: absolute;
+        inset: 0;
+      }
+      #overlay {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
+      .panel {
+        position: absolute;
+        background: #fff;
+        border: 1px solid #ccc;
+        border-radius: 6px;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+        font-size: 12px;
+        color: #444;
+      }
+      #settings {
+        top: 10px;
+        left: 12px;
+        padding: 10px 12px;
+        width: 270px;
+      }
+      #settings h3 {
+        margin: 0 0 6px;
+        font-size: 12px;
+        font-weight: 600;
+        color: #666;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+      #settings .group {
+        display: flex;
+        gap: 4px;
+        flex-wrap: wrap;
+        margin: 3px 0 8px;
+      }
+      #settings label {
+        display: block;
+        margin: 3px 0;
+      }
+      #timebar {
+        left: 12px;
+        bottom: 12px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 10px;
+        font-size: 13px;
+      }
+      #timebar input {
+        width: 220px;
+      }
+      #play {
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        border: 1px solid #ccc;
+        background: #fff;
+        cursor: pointer;
+      }
+      #tip {
+        position: absolute;
+        pointer-events: none;
+        background: rgba(255, 255, 255, 0.96);
+        border: 1px solid #bbb;
+        border-radius: 4px;
+        padding: 4px 7px;
+        font-size: 12px;
+        color: #333;
+        white-space: nowrap;
+        display: none;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
+      }
+      #findings {
+        right: 58px;
+        bottom: 12px;
+        max-width: 420px;
+        padding: 8px 10px;
+        background: rgba(255, 255, 255, 0.96);
+      }
+      #findings div + div {
+        margin-top: 3px;
+      }
+      #findings b {
+        color: #222;
+      }
+      #findings .takeaway {
+        font-style: italic;
+        color: #2a5d9f;
+      }
+      #findings .muted {
+        color: #888;
+      }
+      #legend {
+        right: 58px;
+        top: 10px;
+        padding: 6px 8px;
+        display: none;
+        align-items: center;
+        gap: 6px;
+      }
+      #legend canvas {
+        width: 140px;
+        height: 10px;
+        border-radius: 2px;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Desmos scopes its MathQuill styles under these two classes. -->
+    <div id="list" class="dcg-calculator-api-container-v1_11">
+      <div class="dcg-container" style="display: contents">
+        <header>
+          <span style="font-size: 20px; color: #888">+</span>
+          <span>Expressions</span>
+          <span style="margin-left: auto; font-size: 11px; color: #999"
+            >stands in for native rows</span
+          >
+        </header>
+        <div id="rows"></div>
+        <button id="add">+ add a row</button>
+        <div id="examples">
+          Examples
+          <div class="chips" id="chips"></div>
+        </div>
+      </div>
+    </div>
+    <div id="graph">
+      <div id="calculator"></div>
+      <canvas id="overlay"></canvas>
+      <div id="tip"></div>
+      <div id="settings" class="panel">
+        <h3>ODE Fields · first-order PDE</h3>
+        Graph
+        <div class="group" id="view"></div>
+        <label
+          ><input type="checkbox" id="lines" checked /> Characteristic
+          curves</label
+        >
+        <label><input type="checkbox" id="colour" checked /> Colour by u</label>
+        Where characteristics meet
+        <div class="group" id="after"></div>
+      </div>
+      <div id="legend" class="panel">
+        <span id="lo"></span><canvas id="bar" width="140" height="10"></canvas
+        ><span id="hi"></span>
+      </div>
+      <div id="timebar" class="panel">
+        <button id="play" title="Play time">▶</button>
+        <span id="tname">t</span> =
+        <input type="range" id="t" min="0" max="3" step="0.005" value="0" />
+        <span id="tval">0.00</span>
+      </div>
+      <div id="findings" class="panel"></div>
+    </div>
+
+    <script>
+      /** Fixed decimals, without the minus sign of a rounded-away −0. */
+      const fx = (x, d) => x.toFixed(d).replace(/^-(0\.?0*)$/, "$1");
+      const COLORS = ["#c74440", "#2d70b3", "#388c46", "#6042a6", "#fa7e19"];
+      // Each example: rows, the plane's view and the profile's u range, and
+      // what to take away from it.
+      const EXAMPLES = [
+        {
+          name: "Transport",
+          plane: [-3, 7, -0.3, 4],
+          u: [-0.3, 1.3],
+          t: 2,
+          takeaway:
+            "The bump rides along the lines x − ct = constant and keeps its shape.",
+          rows: [
+            String.raw`u_{t}+cu_{x}=0\left\{e^{-x^{2}}\right\}`,
+            String.raw`c=1.5`,
+          ],
+        },
+        {
+          name: "Decay on the way",
+          plane: [-3, 7, -0.3, 4],
+          u: [-0.3, 1.3],
+          t: 2,
+          takeaway:
+            "Along every line u shrinks by the same factor e^{−kt}: the source term acts on each line separately.",
+          rows: [
+            String.raw`u_{t}+u_{x}=-ku\left\{e^{-x^{2}}\right\}`,
+            String.raw`k=0.5`,
+          ],
+        },
+        {
+          name: "Spreading",
+          plane: [-6, 6, -0.3, 2],
+          u: [-0.3, 1.3],
+          t: 1.2,
+          takeaway:
+            "The lines x = x₀eᵗ fan out, so the bump widens but keeps its height.",
+          rows: [
+            String.raw`u_{t}+xu_{x}=0`,
+            String.raw`u\left(x,0\right)=e^{-x^{2}}`,
+          ],
+        },
+        {
+          name: "Burgers: a wave breaks",
+          plane: [-3, 6, -0.3, 4],
+          u: [-0.3, 1.3],
+          t: 2.5,
+          takeaway:
+            "Taller parts move faster (speed = u), catch up, and the wave breaks at t = √(e/2) ≈ 1.166. Then a shock.",
+          rows: [String.raw`u_{t}+uu_{x}=0\left\{e^{-x^{2}}\right\}`],
+        },
+        {
+          name: "Burgers: a box",
+          plane: [-2.5, 4, -0.2, 6],
+          u: [-0.3, 1.3],
+          t: 1.5,
+          takeaway:
+            "The back of the box spreads into a fan; the front is a shock moving at ½. When the fan catches it (t = 2) the shock slows down.",
+          rows: [
+            String.raw`u_{t}+uu_{x}=0\left\{\left\{x<-1:0,x<0:1,0\right\}\right\}`,
+          ],
+        },
+        {
+          name: "Traffic: red light",
+          plane: [-4, 3, -0.2, 6],
+          u: [-0.1, 1.15],
+          t: 3,
+          takeaway:
+            "Every car moves forward (speed 1 − ρ), but the back of the queue moves backward at 1 − ρL − ρR = −0.25.",
+          rows: [
+            String.raw`\rho_{t}+\left(1-2\rho\right)\rho_{x}=0`,
+            String.raw`\rho\left(x,0\right)=\left\{x<0:0.25,1\right\}`,
+          ],
+        },
+        {
+          name: "Traffic: green light",
+          plane: [-4, 4, -0.2, 3],
+          u: [-0.1, 1.15],
+          t: 2,
+          takeaway:
+            "When the light turns green the queue does not leave as a block: it thins out as a fan between speeds −1 and 1.",
+          rows: [
+            String.raw`\rho_{t}+\left(1-2\rho\right)\rho_{x}=0`,
+            String.raw`\rho\left(x,0\right)=\left\{x<0:1,0\right\}`,
+          ],
+        },
+        {
+          name: "Rays (x and y)",
+          plane: [-4, 4, -0.5, 3.5],
+          u: [-3.5, 3.5],
+          t: 2,
+          takeaway:
+            "The characteristics are rays from the origin, and u grows in proportion along each: u = y sin(x/y).",
+          rows: [
+            String.raw`xu_{x}+yu_{y}=u`,
+            String.raw`u\left(x,1\right)=\sin x`,
+          ],
+        },
+      ];
+
+      const state = {
+        view: "plane",
+        after: "shock",
+        rows: [],
+        example: 0,
+        t: 0,
+        playing: false,
+        bounds: { plane: null, profile: null },
+      };
+
+      const calc = Desmos.GraphingCalculator(
+        document.getElementById("calculator"),
+        {
+          expressions: false,
+          settingsMenu: false,
+          border: false,
+          keypad: false,
+        }
+      );
+      PDEEngine.init(Desmos, calc);
+      const MQ = Desmos.MathQuill.getInterface
+        ? Desmos.MathQuill.getInterface(2)
+        : Desmos.MathQuill;
+      const mqConfig = calc.controller.getMathquillConfig({});
+
+      const $ = (s) => document.querySelector(s);
+      const el = (tag, attrs = {}, ...kids) => {
+        const node = document.createElement(tag);
+        for (const [k, v] of Object.entries(attrs)) {
+          if (k === "class") node.className = v;
+          else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+          else node.setAttribute(k, v);
+        }
+        for (const kid of kids.flat())
+          node.append(kid instanceof Node ? kid : document.createTextNode(kid));
+        return node;
+      };
+
+      // ---- the rows -------------------------------------------------------
+      let fields = [];
+      function renderRows() {
+        const box = $("#rows");
+        box.textContent = "";
+        fields = [];
+        state.rows.forEach((row, i) => {
+          const math = el("div", { class: "math" });
+          const span = el("span");
+          math.append(span);
+          const note = el("span", { class: "note" });
+          math.append(note);
+          const dot = el("div", { class: "dot", style: `color:${row.color}` });
+          box.append(
+            el(
+              "div",
+              { class: "row" },
+              el("div", { class: "tab" }, String(i + 1), dot),
+              math,
+              el(
+                "button",
+                {
+                  class: "remove",
+                  title: "Delete",
+                  onclick: () => {
+                    state.rows.splice(i, 1);
+                    renderRows();
+                    recompute();
+                  },
+                },
+                "×"
+              )
+            )
+          );
+          const field = MQ.MathField(span, {
+            ...mqConfig,
+            handlers: {
+              edit: () => {
+                row.latex = field.latex();
+                scheduleRecompute();
+              },
+            },
+          });
+          field.latex(row.latex);
+          fields.push({ field, note, dot });
+        });
+      }
+      $("#add").onclick = () => {
+        state.rows.push({
+          latex: "",
+          color: COLORS[state.rows.length % COLORS.length],
+        });
+        renderRows();
+        fields.at(-1).field.focus();
+      };
+
+      function loadExample(i) {
+        state.example = i;
+        const ex = EXAMPLES[i];
+        state.rows = ex.rows.map((latex, k) => ({
+          latex,
+          color: COLORS[k % COLORS.length],
+        }));
+        const [left, right, bottom, top] = ex.plane;
+        state.bounds.plane = { left, right, bottom, top };
+        state.bounds.profile = { left, right, bottom: ex.u[0], top: ex.u[1] };
+        state.t = ex.t;
+        $("#t").max = top;
+        $("#t").value = state.t;
+        $("#tval").textContent = fx(state.t, 2);
+        renderRows();
+        renderChips();
+        applyBounds();
+        recompute();
+      }
+      function renderChips() {
+        const box = $("#chips");
+        box.textContent = "";
+        EXAMPLES.forEach((ex, i) =>
+          box.append(
+            el(
+              "button",
+              {
+                class: `chip${i === state.example ? " on" : ""}`,
+                onclick: () => loadExample(i),
+              },
+              ex.name
+            )
+          )
+        );
+      }
+      function renderToggles() {
+        const group = (id, key, options, after) => {
+          const box = $(id);
+          box.textContent = "";
+          for (const [value, label, disabled] of options) {
+            const b = el(
+              "button",
+              {
+                class: `chip${state[key] === value ? " on" : ""}`,
+                onclick: () => {
+                  state[key] = value;
+                  renderToggles();
+                  after();
+                },
+              },
+              label
+            );
+            b.disabled = !!disabled;
+            box.append(b);
+          }
+        };
+        const names = read?.pde?.names ?? ["x", "t"];
+        const unknown = read?.pde ? display(read.pde.unknown) : "u";
+        group(
+          "#view",
+          "view",
+          [
+            ["plane", `The ${names[0]}–${names[1]} plane`],
+            [
+              "profile",
+              `${unknown}(${names[0]}) at ${names[1]}`,
+              read?.data && read.data.fixed !== 1,
+            ],
+          ],
+          () => {
+            applyBounds();
+            draw();
+          }
+        );
+        group(
+          "#after",
+          "after",
+          [
+            ["shock", "Shock (physical)"],
+            ["fold", "Fold (every curve)"],
+          ],
+          draw
+        );
+      }
+      $("#lines").onchange = () => draw();
+      $("#colour").onchange = () => draw();
+
+      // ---- views ----------------------------------------------------------
+      // The plane and the profile share x; each keeps its own vertical range.
+      let applying = false;
+      function applyBounds() {
+        applying = true;
+        calc.setMathBounds(state.bounds[state.view]);
+        setTimeout(() => (applying = false), 50);
+      }
+      calc.observe("graphpaperBounds", () => {
+        if (applying) return;
+        const m = calc.graphpaperBounds.mathCoordinates;
+        const b = {
+          left: m.left,
+          right: m.right,
+          bottom: m.bottom,
+          top: m.top,
+        };
+        state.bounds[state.view] = b;
+        const other = state.view === "plane" ? "profile" : "plane";
+        state.bounds[other] = {
+          ...state.bounds[other],
+          left: b.left,
+          right: b.right,
+        };
+        scheduleRecompute();
+      });
+
+      // ---- the mathematics ------------------------------------------------
+      let read;
+      let sol;
+      let ent;
+      let shocks = [];
+      let fans = [];
+      let raster;
+      let timer;
+      function scheduleRecompute() {
+        clearTimeout(timer);
+        timer = setTimeout(recompute, 150);
+      }
+      const display = (name) =>
+        ({ rho: "ρ", alpha: "α", beta: "β", phi: "φ", psi: "ψ" })[name] ?? name;
+
+      function recompute() {
+        const started = performance.now();
+        read = PDEEngine.read(state.rows.map((r) => r.latex));
+        fields.forEach(({ note, dot }, i) => {
+          const r = read.rows[i];
+          note.textContent = r?.error ?? r?.kind ?? "";
+          note.className = r?.error ? "note error" : "note";
+          dot.className =
+            r && !r.error && /PDE|data/.test(r.kind) ? "dot filled" : "dot";
+        });
+        sol = ent = raster = undefined;
+        shocks = [];
+        fans = [];
+        if (read.pde && read.data) {
+          const b = state.bounds.plane;
+          sol = PDEEngine.solve(read.pde, read.data, b);
+          if (read.pde.speed && read.data.fixed === 1) {
+            ent = PDEEngine.entropy(read.pde, read.data, b);
+            if (!PDEEngine.failed(ent)) {
+              shocks = PDEEngine.shockCurves(ent, read.data, b, sol.breaking);
+              fans = findFans(b);
+            }
+          }
+        }
+        if (state.view === "profile" && read.data?.fixed === 0) {
+          state.view = "plane";
+          applyBounds();
+        }
+        renderToggles();
+        $("#tname").textContent = read.pde?.names[1] ?? "t";
+        const ms = performance.now() - started;
+        // For the screenshot script: what was found, and how long it took.
+        window.lastStats = {
+          milliseconds: Math.round(ms),
+          error: read.error ?? sol?.error,
+          kind: read.pde?.kind,
+          conservation: !!read.pde?.speed,
+          characteristics: sol?.chars.length,
+          breaking: sol?.breaking && {
+            atOnce: !!sol.breaking.atOnce,
+            [read.pde.names[1]]: +fx(sol.breaking.v, 6),
+            [read.pde.names[0]]: +fx(sol.breaking.h, 6),
+          },
+          flux: ent && !PDEEngine.failed(ent) ? ent.flux : ent?.error,
+          shocks: shocks.length,
+          fans: fans.length,
+        };
+        draw();
+      }
+
+      /** Fans: runs of h at the top of the view served by a single foot. */
+      function findFans(b) {
+        const v0 = read.data.at;
+        const T = b.top;
+        if (!(T > v0)) return [];
+        const W = b.right - b.left;
+        const hs = Array.from(
+          { length: 500 },
+          (_, i) => b.left - 0.2 * W + (1.4 * W * i) / 499
+        );
+        // The engine flags h that no characteristic from the data reaches.
+        const { foot, fan } = ent.profile(T, hs);
+        const out = [];
+        let run = null;
+        for (let k = 0; k < hs.length; k++) {
+          if (fan[k]) {
+            if (!run) run = { foot: foot[k], from: hs[k], to: hs[k] };
+            run.to = hs[k];
+          } else if (run) {
+            out.push(run);
+            run = null;
+          }
+        }
+        if (run) out.push(run);
+        return out.filter((f) => f.to > f.from);
+      }
+
+      // ---- drawing --------------------------------------------------------
+      const canvas = $("#overlay");
+      const ctx = canvas.getContext("2d");
+      let hotspots = [];
+      function view() {
+        const g = calc.graphpaperBounds;
+        const m = g.mathCoordinates;
+        const p = g.pixelCoordinates;
+        return {
+          m,
+          W: p.width,
+          H: p.height,
+          X: (x) => ((x - m.left) / (m.right - m.left)) * p.width,
+          Y: (y) => ((m.top - y) / (m.top - m.bottom)) * p.height,
+        };
+      }
+      // Viridis, by five stops: dark is low u, yellow is high.
+      const STOPS = [
+        [68, 1, 84],
+        [59, 82, 139],
+        [33, 145, 140],
+        [94, 201, 98],
+        [253, 231, 37],
+      ];
+      function colourOf(z) {
+        const t = Math.max(0, Math.min(1, z)) * (STOPS.length - 1);
+        const i = Math.min(STOPS.length - 2, Math.floor(t));
+        const f = t - i;
+        const c = STOPS[i].map((a, k) =>
+          Math.round(a + f * (STOPS[i + 1][k] - a))
+        );
+        return `rgb(${c[0]},${c[1]},${c[2]})`;
+      }
+      function uRange() {
+        let lo = Infinity;
+        let hi = -Infinity;
+        for (const c of sol.chars)
+          for (const p of c.points) {
+            if (!Number.isFinite(p.u)) continue;
+            lo = Math.min(lo, p.u);
+            hi = Math.max(hi, p.u);
+          }
+        if (!(hi > lo)) hi = lo + 1;
+        return [lo, hi];
+      }
+      function segmentsCross(a, b, c, d) {
+        const o = (p, q, r) =>
+          (q.h - p.h) * (r.v - p.v) - (q.v - p.v) * (r.h - p.h);
+        const d1 = o(a, b, c);
+        const d2 = o(a, b, d);
+        const d3 = o(c, d, a);
+        const d4 = o(c, d, b);
+        if (d1 * d2 < 0 && d3 * d4 < 0) {
+          const w = d3 / (d3 - d4);
+          return { h: a.h + w * (b.h - a.h), v: a.v + w * (b.v - a.v) };
+        }
+        return null;
+      }
+      /** A path cut where it first meets a shock, after the data line. */
+      function untilShock(points) {
+        if (!shocks.length) return points;
+        const out = [points[0]];
+        for (let i = 1; i < points.length; i++) {
+          const a = points[i - 1];
+          const b = points[i];
+          if (b.v > read.data.at)
+            for (const s of shocks)
+              for (let k = 1; k < s.length; k++) {
+                const hit = segmentsCross(a, b, s[k - 1], s[k]);
+                if (hit) {
+                  out.push(hit);
+                  return out;
+                }
+              }
+          out.push(b);
+        }
+        return out;
+      }
+      function polyline(points, X, Y) {
+        ctx.beginPath();
+        points.forEach((p, i) =>
+          i ? ctx.lineTo(X(p.h), Y(p.v)) : ctx.moveTo(X(p.h), Y(p.v))
+        );
+        ctx.stroke();
+      }
+      function useShock() {
+        return state.after === "shock" && ent && !PDEEngine.failed(ent);
+      }
+
+      function draw() {
+        const v = view();
+        const dpr = window.devicePixelRatio || 1;
+        canvas.width = v.W * dpr;
+        canvas.height = v.H * dpr;
+        canvas.style.width = `${v.W}px`;
+        canvas.style.height = `${v.H}px`;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, v.W, v.H);
+        hotspots = [];
+        renderFindings();
+        $("#legend").style.display = "none";
+        if (!sol || sol.error) return;
+        if (state.view === "plane") drawPlane(v);
+        else drawProfile(v);
+      }
+
+      function drawPlane(v) {
+        const [lo, hi] = uRange();
+        const z = (u) => (u - lo) / (hi - lo);
+        const at = read.data.at;
+        const vertical = read.data.fixed === 1;
+        if ($("#colour").checked) {
+          $("#legend").style.display = "flex";
+          $("#lo").textContent = fx(lo, 2);
+          $("#hi").textContent = fx(hi, 2);
+          const bar = $("#bar").getContext("2d");
+          for (let i = 0; i < 140; i++) {
+            bar.fillStyle = colourOf(i / 139);
+            bar.fillRect(i, 0, 1, 10);
+          }
+          ctx.globalAlpha = state.after === "fold" ? 0.45 : 0.6;
+          // The characteristics' own values: quads between neighbours. In
+          // the fold they overlap, and the overlap shows darker.
+          const chars = sol.chars;
+          for (let i = 0; i + 1 < chars.length; i++) {
+            const A = chars[i];
+            const B = chars[i + 1];
+            const lowA = -A.origin;
+            const lowB = -B.origin;
+            const from = Math.max(lowA, lowB);
+            const to =
+              Math.min(A.points.length - A.origin, B.points.length - B.origin) -
+              1;
+            for (let j = from; j < to; j += 2) {
+              const a0 = A.points[A.origin + j];
+              const a1 = A.points[A.origin + Math.min(j + 2, to)];
+              const b0 = B.points[B.origin + j];
+              const b1 = B.points[B.origin + Math.min(j + 2, to)];
+              if (useShock() && vertical && Math.min(a0.v, b0.v) >= at)
+                continue;
+              ctx.fillStyle = colourOf(z((a0.u + b0.u) / 2));
+              ctx.beginPath();
+              ctx.moveTo(v.X(a0.h), v.Y(a0.v));
+              ctx.lineTo(v.X(a1.h), v.Y(a1.v));
+              ctx.lineTo(v.X(b1.h), v.Y(b1.v));
+              ctx.lineTo(v.X(b0.h), v.Y(b0.v));
+              ctx.closePath();
+              ctx.fill();
+            }
+          }
+          // After the data line, the shock solution: a raster.
+          if (useShock()) {
+            const cols = 180;
+            const rows = 100;
+            const m = v.m;
+            const hs = Array.from(
+              { length: cols },
+              (_, k) => m.left + ((k + 0.5) * (m.right - m.left)) / cols
+            );
+            const cw = v.W / cols + 0.6;
+            const ch = v.H / rows + 0.6;
+            for (let r = 0; r < rows; r++) {
+              const T = m.top - ((r + 0.5) * (m.top - m.bottom)) / rows;
+              if (T < at) continue;
+              const { u } = ent.profile(T, hs, false);
+              for (let k = 0; k < cols; k++) {
+                ctx.fillStyle = colourOf(z(u[k]));
+                ctx.fillRect(v.X(hs[k]) - cw / 2, v.Y(T) - ch / 2, cw, ch);
+              }
+            }
+          }
+          ctx.globalAlpha = 1;
+        }
+        if ($("#lines").checked) {
+          // About one curve every 30 px along the data line.
+          const px = vertical
+            ? v.W / (v.m.right - v.m.left)
+            : v.H / (v.m.top - v.m.bottom);
+          const gap =
+            sol.chars.length > 1
+              ? (sol.chars[1].foot - sol.chars[0].foot) * px
+              : 30;
+          const every = Math.max(1, Math.round(30 / gap));
+          ctx.lineWidth = 1.2;
+          ctx.strokeStyle = "rgba(20,20,20,0.7)";
+          sol.chars.forEach((c, i) => {
+            if (i % every) return;
+            const pts = useShock() ? untilShock(c.points) : c.points;
+            polyline(pts, v.X, v.Y);
+          });
+          // A fan's rays: characteristics from the jump, one per speed.
+          if (useShock())
+            for (const f of fans) {
+              const n = Math.max(2, Math.round(((f.to - f.from) * px) / 30));
+              for (let k = 0; k <= n; k++) {
+                const h = f.from + ((f.to - f.from) * k) / n;
+                const ray = [
+                  { h: f.foot, v: at },
+                  { h, v: v.m.top },
+                ];
+                ctx.setLineDash([4, 3]);
+                polyline(untilShock(ray), v.X, v.Y);
+                ctx.setLineDash([]);
+              }
+            }
+        }
+        // The data line.
+        ctx.strokeStyle = "#c74440";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        if (vertical) {
+          ctx.moveTo(0, v.Y(at));
+          ctx.lineTo(v.W, v.Y(at));
+        } else {
+          ctx.moveTo(v.X(at), 0);
+          ctx.lineTo(v.X(at), v.H);
+        }
+        ctx.stroke();
+        // Shocks.
+        if (useShock()) {
+          ctx.strokeStyle = "#111";
+          ctx.lineWidth = 3.5;
+          for (const s of shocks) polyline(s, v.X, v.Y);
+        } else if (sol.folds.length) {
+          // The fold's edge: where neighbouring curves first meet.
+          ctx.fillStyle = "#111";
+          for (const f of sol.folds) {
+            ctx.beginPath();
+            ctx.arc(v.X(f.h), v.Y(f.v), 1.8, 0, 2 * Math.PI);
+            ctx.fill();
+          }
+        }
+        // The breaking point.
+        if (sol.breaking) {
+          const x = v.X(sol.breaking.h);
+          const y = v.Y(sol.breaking.v);
+          ctx.fillStyle = "#fff";
+          ctx.strokeStyle = "#111";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(x, y, 6, 0, 2 * Math.PI);
+          ctx.fill();
+          ctx.stroke();
+          const [h, vn] = read.pde.names;
+          hotspots.push({
+            x,
+            y,
+            text: sol.breaking.atOnce
+              ? `The data jumps at ${h} = ${fx(sol.breaking.h, 4)}: the curves cross at once`
+              : `Characteristics first meet: ${vn} = ${fx(sol.breaking.v, 4)}, ${h} = ${fx(sol.breaking.h, 4)}`,
+          });
+        }
+        // The time line.
+        if (vertical) {
+          ctx.strokeStyle = "#2d70b3";
+          ctx.setLineDash([6, 4]);
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(0, v.Y(state.t));
+          ctx.lineTo(v.W, v.Y(state.t));
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+
+      function drawProfile(v) {
+        const T = state.t;
+        const m = v.m;
+        // The data, for comparison.
+        ctx.strokeStyle = "rgba(0,0,0,0.3)";
+        ctx.setLineDash([5, 4]);
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        for (let k = 0; k <= 400; k++) {
+          const h = m.left + ((m.right - m.left) * k) / 400;
+          const u = read.data.g(h);
+          k ? ctx.lineTo(v.X(h), v.Y(u)) : ctx.moveTo(v.X(h), v.Y(u));
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+        const shock = useShock() && T > read.data.at;
+        // The fold: every characteristic's value. Behind the shock, faint.
+        ctx.strokeStyle = "#2d70b3";
+        ctx.globalAlpha = shock ? 0.3 : 1;
+        ctx.lineWidth = shock ? 2 : 3;
+        for (const piece of PDEEngine.foldProfile(sol, T))
+          polyline(
+            piece.map((p) => ({ h: p.h, v: p.u })),
+            v.X,
+            v.Y
+          );
+        ctx.globalAlpha = 1;
+        if (!shock) return;
+        const hs = Array.from(
+          { length: 700 },
+          (_, k) => m.left + ((m.right - m.left) * k) / 699
+        );
+        const { u } = ent.profile(T, hs);
+        const found = ent.shocksAt(T, hs);
+        ctx.strokeStyle = "#c74440";
+        ctx.lineWidth = 3;
+        // Broken at each shock, which is drawn as a dotted vertical jump.
+        let k0 = 0;
+        const cuts = found.map((s) => hs.findIndex((h) => h > s.h));
+        for (const k1 of [...cuts, hs.length]) {
+          ctx.beginPath();
+          for (let k = k0; k < k1; k++)
+            k > k0
+              ? ctx.lineTo(v.X(hs[k]), v.Y(u[k]))
+              : ctx.moveTo(v.X(hs[k]), v.Y(u[k]));
+          ctx.stroke();
+          k0 = k1;
+        }
+        for (const s of found) {
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.moveTo(v.X(s.h), v.Y(s.left));
+          ctx.lineTo(v.X(s.h), v.Y(s.right));
+          ctx.stroke();
+          ctx.setLineDash([]);
+          hotspots.push({
+            x: v.X(s.h),
+            y: v.Y((s.left + s.right) / 2),
+            text: shockText(s),
+          });
+        }
+      }
+
+      /** Rankine–Hugoniot: the shock's speed is the flux's average slope. */
+      function shockSpeed(s) {
+        const n = 200;
+        let sum = 0;
+        for (let i = 0; i < n; i++)
+          sum += read.pde.speed(s.right + ((i + 0.5) * (s.left - s.right)) / n);
+        return sum / n;
+      }
+      function shockText(s) {
+        const [h] = read.pde.names;
+        const u = display(read.pde.unknown);
+        return `Shock at ${h} = ${fx(s.h, 3)}: ${u} jumps ${fx(s.left, 3)} → ${fx(s.right, 3)}, moving at ${shockSpeed(s).toFixed(3)}`;
+      }
+
+      function renderFindings() {
+        const box = $("#findings");
+        box.textContent = "";
+        const ex = EXAMPLES[state.example];
+        if (ex) box.append(el("div", { class: "takeaway" }, ex.takeaway));
+        if (!read) return;
+        const error = read.error ?? sol?.error;
+        if (error) {
+          box.append(el("div", {}, error));
+          return;
+        }
+        const [h, vn] = read.pde.names;
+        const u = display(read.pde.unknown);
+        box.append(
+          el(
+            "div",
+            {},
+            el(
+              "b",
+              {},
+              `${read.pde.kind[0].toUpperCase()}${read.pde.kind.slice(1)} PDE in ${u}(${h}, ${vn})`
+            ),
+            read.pde.speed
+              ? ` · a conservation law${ent && !PDEEngine.failed(ent) ? `, ${ent.flux} flux` : ""}`
+              : ""
+          )
+        );
+        box.append(
+          el(
+            "div",
+            {},
+            sol.breaking?.atOnce
+              ? `The data jumps at ${h} = ${fx(sol.breaking.h, 4)}: characteristics from either side cross at once, so a shock starts there.`
+              : sol.breaking
+                ? `Characteristics first meet at ${vn} = ${fx(sol.breaking.v, 4)}, ${h} = ${fx(sol.breaking.h, 4)}: the solution breaks.`
+                : "Characteristics do not meet in view: the solution stays smooth."
+          )
+        );
+        if (state.after === "shock" && sol.breaking) {
+          if (!ent) {
+            box.append(
+              el(
+                "div",
+                { class: "muted" },
+                "Not a conservation law, so there is no shock rule: showing the fold."
+              )
+            );
+          } else if (PDEEngine.failed(ent)) {
+            box.append(el("div", { class: "muted" }, ent.error));
+          } else if (read.data.fixed === 1 && state.t > read.data.at) {
+            const W = state.bounds.plane.right - state.bounds.plane.left;
+            const hs = Array.from(
+              { length: 400 },
+              (_, k) => state.bounds.plane.left + (W * k) / 399
+            );
+            const found = ent.shocksAt(state.t, hs);
+            box.append(
+              el(
+                "div",
+                {},
+                found.length
+                  ? `At ${vn} = ${fx(state.t, 2)}: ${found.map(shockText).join("; ")}`
+                  : `At ${vn} = ${fx(state.t, 2)}: no shock yet.`
+              )
+            );
+          }
+        }
+        if (useShock() && fans.length)
+          box.append(
+            el(
+              "div",
+              {},
+              `A fan (rarefaction) from ${h} = ${fans.map((f) => fx(f.foot, 3)).join(", ")}: no characteristic from the data reaches it, so ${u} takes every value in between.`
+            )
+          );
+        if (state.after === "fold" && sol.breaking)
+          box.append(
+            el(
+              "div",
+              { class: "muted" },
+              `Past ${vn} = ${fx(sol.breaking.v, 3)} the fold gives ${u} several values at one ${h}: what the equation literally says, but not what a fluid or traffic does.`
+            )
+          );
+      }
+
+      // ---- interaction ----------------------------------------------------
+      const graph = $("#graph");
+      const tip = $("#tip");
+      graph.addEventListener("mousemove", (ev) => {
+        const r = graph.getBoundingClientRect();
+        const x = ev.clientX - r.left;
+        const y = ev.clientY - r.top;
+        const hit = hotspots.find((h) => Math.hypot(h.x - x, h.y - y) < 10);
+        if (!hit) {
+          tip.style.display = "none";
+          return;
+        }
+        tip.textContent = hit.text;
+        tip.style.display = "block";
+        tip.style.left = `${Math.min(hit.x + 12, r.width - 380)}px`;
+        tip.style.top = `${hit.y + 12}px`;
+      });
+      const slider = $("#t");
+      slider.oninput = () => {
+        state.t = +slider.value;
+        $("#tval").textContent = fx(state.t, 2);
+        draw();
+      };
+      $("#play").onclick = () => {
+        state.playing = !state.playing;
+        $("#play").textContent = state.playing ? "❚❚" : "▶";
+        let last = performance.now();
+        const step = (now) => {
+          if (!state.playing) return;
+          const top = +slider.max;
+          state.t = (state.t + (now - last) / 2000) % top;
+          last = now;
+          slider.value = state.t;
+          $("#tval").textContent = fx(state.t, 2);
+          draw();
+          requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      };
+      new ResizeObserver(() => draw()).observe(graph);
+
+      renderToggles();
+      loadExample(0);
+    </script>
+  </body>
+</html>

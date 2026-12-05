@@ -71,6 +71,26 @@ function matchingOpen(latex: string): number {
 
 const POINT = /^\\left\((.*)\\right\)$/;
 
+/** A fragment with every `\left…\right` group's inside removed. */
+function outer(latex: string): string {
+  let out = "";
+  let depth = 0;
+  for (let i = 0; i < latex.length; i++) {
+    if (latex.startsWith("\\left", i) && !/[a-z]/.test(latex[i + 5] ?? "")) {
+      depth++;
+      i += 5;
+      continue;
+    }
+    if (latex.startsWith("\\right", i)) {
+      depth--;
+      i += 6;
+      continue;
+    }
+    if (!depth) out += latex[i];
+  }
+  return out;
+}
+
 export function splitStarts(source: string): Split {
   let latex = source.trimEnd();
   const starts: string[][] = [];
@@ -79,7 +99,10 @@ export function splitStarts(source: string): Split {
     if (open <= 0) break;
     const inside = latex.slice(open + OPEN.length, -CLOSE.length);
     const parts = topLevelParts(inside);
-    if (!parts.length || parts.some((p) => !p || COMPARES.test(p))) break;
+    // Only a top-level comparison makes a restriction: a piecewise value
+    // inside, as in {{x<0:1,0}}, is still a value.
+    if (!parts.length || parts.some((p) => !p || COMPARES.test(outer(p))))
+      break;
     const points = parts.map((p) => {
       const m = POINT.exec(p);
       return m ? topLevelParts(m[1]) : undefined;

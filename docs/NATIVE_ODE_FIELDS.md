@@ -303,3 +303,40 @@ Not built yet:
   equations.
 - Moving the analysis to a worker. A search costs 11–140 ms in the mock-up,
   and 780 ms for the rings' trajectories, once per settled view.
+
+## First-order PDEs by characteristics: engine and mock-up (2026-12-04)
+
+This is step 2 of widening ODE support. The engine is
+`src/plugins/ode-fields/characteristics.ts`. Nothing in the plugin calls it
+yet: the mock-up `docs/mockups/pde-characteristics` is there to settle how
+PDEs are typed and drawn first. Its README lists the examples, the measured
+numbers and four open choices.
+
+- **Reading.** A row such as `u_{t}+uu_{x}=0` is read as a u_x + b u_t = c.
+  - It is checked to be first order in the derivatives, and refused by name
+    when it is not.
+  - It is sorted as linear, semilinear or quasilinear.
+  - It is recognised as a conservation law when c = 0 and a/b depends on u
+    alone.
+- **Data.** Give it either way:
+  - typed after the equation, `{e^{-x^2}}`, as for ODE starts. `starts.ts`
+    now treats only a top-level comparison as a restriction, so piecewise
+    data inside braces stays data;
+  - as a row `u(x,0)=…` or `u(0,t)=…`.
+- **Characteristics.** Dormand–Prince traces them in screen-normalised
+  arclength and resamples them by cubic Hermite.
+- **Breaking.** The variational equation finds where the curves first meet.
+  A jump in the data is located in the data itself, on the data line.
+- **Shocks.** They come from the Lax–Oleinik formula, for a convex or
+  concave flux, with G = ∫g by adaptive Simpson. Shocks and fans are found
+  exactly. A flux with an inflection point is refused by name.
+
+Unit tests: 19 in `characteristics.unit.test.ts`, against closed forms:
+
+- transport, stretching, decay, and rays in (x, y), all within 1e-7;
+- Burgers breaking at √(e/2), x = √2;
+- shock speed ½, the fan u = x/t, and the traffic queue's −0.25, all within
+  1e-6;
+- mass conservation after the shock.
+
+Screenshots are `docs/assets/pde-*.png`.
