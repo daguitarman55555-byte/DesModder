@@ -8,8 +8,7 @@ import { program } from "../vector-3d-arrows/gl";
 import {
   curve,
   arrows,
-  bandedSurface,
-  BANDS,
+  colouredSurface,
   point,
 } from "../../../src/plugins/ode-fields/desmos3d";
 import { COLOR_STOPS, colorAt, vertexNormals, type P3 } from "./surface";
@@ -67,8 +66,11 @@ export function* nativeRows(scene: any): Generator<any> {
     };
   for (const [i, c] of scene.curves.entries()) {
     for (let k = 0; k < c.points.length - 1; k += 119)
+      // Grey characteristics are guides over a surface: thin, so they do
+      // not hide it, as the default tubes did.
       yield* curve(`${PREFIX}c${i}n${k}`, c.points.slice(k, k + 120), {
         color: c.color,
+        width: c.color === "#555555" ? 1 : undefined,
       });
     const pairs = [];
     for (let k = 100; k < c.points.length; k += 100)
@@ -98,21 +100,21 @@ export function* nativeRows(scene: any): Generator<any> {
   }
   const tris = [...scene.triangles, ...(scene.walls ?? [])];
   if (tris.length) {
-    const values = tris.map(
-      (t: any) => t.reduce((s: number, p: any) => s + p[2], 0) / 3
-    );
     let lo = Infinity,
       hi = -Infinity;
-    for (const v of values) {
-      lo = Math.min(lo, v);
-      hi = Math.max(hi, v);
-    }
-    // One set of rows per colour band for the whole surface, each list cut
-    // at 10 000 inside bandedSurface: at most four rows a band. Banding
-    // every 120 triangles apart made about 1300 rows for one surface.
-    yield* bandedSurface(PREFIX + "s", tris, values, lo, hi, BANDS);
+    for (const t of tris)
+      for (const p of t) {
+        lo = Math.min(lo, p[2]);
+        hi = Math.max(hi, p[2]);
+      }
+    // Each triangle coloured from its own height by Desmos, through the
+    // same map as the overlays: no bands. These rows carry colorLatex, so
+    // main.ts writes them with setState (SURFACE_KEY).
+    yield* colouredSurface(SURFACE_KEY, tris, lo, hi);
   }
 }
+/** Ids of the native surface's rows start with this. */
+export const SURFACE_KEY = PREFIX + "s";
 export class Renderer {
   canvas: HTMLCanvasElement;
   private camera: any;

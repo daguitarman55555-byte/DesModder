@@ -4,6 +4,7 @@ import {
   shockSurface,
   vertexNormals,
   zip,
+  WALL_STRIPS,
   type P3,
   type ShockSource,
 } from "./surface";
@@ -50,23 +51,38 @@ test("no sheet triangle crosses the shock, and the walls meet the sheets", () =>
     expect(sides.includes(1) && sides.includes(-1)).toBe(false);
   }
   const sheetPoints = new Set(sheets.flat().map((p) => p.join()));
-  // Every wall corner is a sheet corner: watertight at the cliff.
+  // Every wall's top and bottom corner is a sheet corner: watertight at the
+  // cliff. (Its strips' inner corners lie on the wall alone.)
   for (const p of walls.flat())
-    if (p[1] > 0) expect(sheetPoints.has(p.join())).toBe(true);
+    if (p[1] > 0 && (p[2] === 0 || p[2] === 1))
+      expect(sheetPoints.has(p.join())).toBe(true);
   // The cliff is the full jump: top 1, bottom 0, at x = t/2.
   const tops = walls.flat().filter((p) => p[1] === 2);
-  expect(new Set(tops.map((p) => p[2]))).toEqual(new Set([1, 0]));
+  expect(Math.max(...tops.map((p) => p[2]))).toBe(1);
+  expect(Math.min(...tops.map((p) => p[2]))).toBe(0);
   for (const p of tops) expect(p[0]).toBeCloseTo(1, 12);
+  // In strips: no wall triangle spans more than a strip of the jump, so a
+  // triangle coloured by its mean height is close to its own height.
+  for (const t of walls) {
+    const us = t.map((p) => p[2]);
+    expect(Math.max(...us) - Math.min(...us)).toBeLessThan(
+      1 / WALL_STRIPS + 1e-12
+    );
+  }
 });
 
 test("a shock born mid-way starts as a wall of no height", () => {
   const { sheets, walls } = shockSurface(born, -2, 2, levels(41, 3), 60);
   expect(sheets.length).toBeGreaterThan(0);
-  const heights = walls.map(
-    (t) => Math.max(...t.map((p) => p[2])) - Math.min(...t.map((p) => p[2]))
-  );
-  // The first wall, at its birth, has no height; later ones grow to 2.
-  expect(Math.min(...heights)).toBeLessThan(0.2);
+  // The wall's height on each row it reaches, all its strips together.
+  const byRow = new Map<number, number[]>();
+  for (const p of walls.flat())
+    byRow.set(p[1], [...(byRow.get(p[1]) ?? []), p[2]]);
+  const heights = [...byRow.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([, us]) => Math.max(...us) - Math.min(...us));
+  // The wall, at its birth, has no height; later it grows to 2.
+  expect(heights[0]).toBeLessThan(0.2);
   expect(Math.max(...heights)).toBeCloseTo(2, 6);
   // No sheet before birth crosses x = 0 with a jump: the sheet is continuous.
   for (const tri of sheets) {

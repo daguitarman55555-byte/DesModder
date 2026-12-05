@@ -6,9 +6,14 @@
  * - A curve is a list of points with lines on: Desmos draws it as a tube.
  * - An arrow is `vector(A, B)`, Desmos 3D's arrow from A to B; with lists
  *   it draws one arrow per pair.
- * - A surface is `triangle(P, Q, R)` with lists. A colour list does not
- *   colour triangles one by one (measured 2026-12-04), so a surface coloured
- *   by a value is cut into bands of equal colour, one row per band.
+ * - A surface is `triangle(P, Q, R)` with lists. A list of colours in
+ *   `colorLatex` colours the triangles one by one, so `colouredSurface`
+ *   blends each triangle's colour from its own height, in Desmos itself.
+ *   But `setExpression` silently drops `colorLatex` (the 2026-12-04
+ *   measurement that found "one colour only" went through it): rows that
+ *   carry it must be written with `getState`/`setState`, as Vector Tools
+ *   does (measured 2026-12-05). `bandedSurface` is the older fallback, a
+ *   row per band of equal colour, for a writer that has only setExpression.
  *
  * Desmos refuses a list longer than 10 000, so every list here is cut into
  * pieces of at most `LIST_LIMIT`, each its own row.
@@ -32,6 +37,8 @@ export interface Row3D {
   pointSize?: string;
   lineOpacity?: string;
   fillOpacity?: string;
+  /** Kept only through setState: see the note at the top. */
+  colorLatex?: string;
 }
 
 export interface Style {
@@ -201,6 +208,76 @@ export function bandedSurface(
       ? triangles(`${key}k${k}`, band, { color: colors[k], opacity })
       : []
   );
+}
+
+/**
+ * A surface coloured continuously by height: each triangle's colour is the
+ * colour map at the mean height of its corners, blended between `stops`
+ * from `lo` to `hi`, worked out by Desmos from the triangle lists, so no
+ * colour list is sent as text. One set of rows per LIST_LIMIT triangles,
+ * plus the map's three channel lists once. The triangle rows carry
+ * `colorLatex`: write these rows with setState (see the note at the top).
+ */
+export function colouredSurface(
+  key: string,
+  tris: readonly Triangle[],
+  lo: number,
+  hi: number,
+  stops: readonly string[] = BANDS,
+  opacity = 0.9
+): Row3D[] {
+  if (stops.length < 2) throw Error("A colour map needs two stops.");
+  const hidden = { hidden: true, secret: true };
+  const channel = (c: number) =>
+    stops.map((s) => String(parseInt(s.slice(1 + 2 * c, 3 + 2 * c), 16)));
+  const S = ["r", "g", "b"].map((c) => name("S", key + c, 0));
+  const rows: Row3D[] = S.map((s, c) => ({
+    id: `${key}-s${"rgb"[c]}`,
+    latex: `${s}=\\left[${channel(c).join(",")}\\right]`,
+    ...hidden,
+  }));
+  const last = stops.length - 1;
+  chunks(tris).forEach((piece, i) => {
+    const [p, q, r, t, k, c] = ["P", "Q", "R", "T", "K", "C"].map((l) =>
+      name(l, key, i)
+    );
+    const at = (s: string, j: string) => `${s}\\left[${k}+${j}\\right]`;
+    const blend = (s: string) =>
+      `${at(s, "1")}+\\left(${at(s, "2")}-${at(s, "1")}\\right)\\left(${t}-${k}\\right)`;
+    rows.push(
+      ...[p, q, r].map((n, corner) => ({
+        id: `${key}-${"pqr"[corner]}${i}`,
+        latex: `${n}=${list(piece.map((tri) => tri[corner]))}`,
+        ...hidden,
+      })),
+      // Where each triangle's mean height falls on the map, 0 to `last`.
+      {
+        id: `${key}-u${i}`,
+        latex: `${t}=${last}\\max\\left(0,\\min\\left(1,\\frac{\\frac{${p}.z+${q}.z+${r}.z}{3}-${num(lo)}}{${num(hi - lo || 1)}}\\right)\\right)`,
+        ...hidden,
+      },
+      // The stop below it, so that one above it always exists.
+      {
+        id: `${key}-k${i}`,
+        latex: `${k}=\\min\\left(\\operatorname{floor}\\left(${t}\\right),${last - 1}\\right)`,
+        ...hidden,
+      },
+      {
+        id: `${key}-c${i}`,
+        latex: `${c}=\\operatorname{rgb}\\left(${S.map(blend).join(",")}\\right)`,
+        ...hidden,
+      },
+      {
+        id: `${key}-t${i}`,
+        latex: `\\operatorname{triangle}\\left(${p},${q},${r}\\right)`,
+        color: stops[0],
+        colorLatex: c,
+        fillOpacity: String(opacity),
+        secret: true,
+      }
+    );
+  });
+  return rows;
 }
 
 /**

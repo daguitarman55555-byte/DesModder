@@ -100,19 +100,59 @@ export function shockSurface(
     [...ent.shocksAt(v, gridOf(left, right, columns))].sort((p, q) => p.h - q.h)
   );
   const valueAt = (v: number, h: number) => ent.profile(v, [h]).u[0];
+  // The height range, so steepness is judged as the box shows it.
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const v of [levels[0], levels[levels.length - 1]])
+    for (const u of ent.profile(v, gridOf(left, right, 2 * columns)).u)
+      if (Number.isFinite(u)) {
+        lo = Math.min(lo, u);
+        hi = Math.max(hi, u);
+      }
+  const height = hi - lo > 0 ? hi - lo : 1;
   // A row of points across [a, b] on level v, with the ends set to the
   // one-sided values at the shocks that bound the piece.
   const row = (v: number, a: number, b: number, ua?: number, ub?: number) => {
     const m = Math.max(2, Math.ceil((columns * (b - a)) / width) + 1);
-    const hs = Array.from({ length: m }, (_, i) => a + ((b - a) * i) / (m - 1));
+    const hs = spacedByArc(v, a, b, m);
     // Exactly the cut's place, not a + (b − a) rounded: the wall's edge must
     // be the very same point, or the cliff shows hairline cracks.
+    hs[0] = a;
     hs[m - 1] = b;
     const { u } = ent.profile(v, hs);
     if (ua !== undefined) u[0] = ua;
     if (ub !== undefined) u[m - 1] = ub;
     return hs.map((h, i): P3 => [h, v, u[i]]);
   };
+  // m places across [a, b], half spread evenly and half by the profile's
+  // length as the box shows it: where the sheet is steep the points crowd,
+  // so its triangles stay small there. A triangle of one colour (Desmos's
+  // own rows) over a steep flank otherwise shows a sawtooth of colour.
+  function spacedByArc(v: number, a: number, b: number, m: number) {
+    const n = 4 * (m - 1) + 1;
+    const fine = gridOf(a, b, n);
+    const { u } = ent.profile(v, fine);
+    const along = [0];
+    for (let i = 1; i < n; i++) {
+      const dx = (fine[i] - fine[i - 1]) / width;
+      const du = Number.isFinite(u[i] - u[i - 1])
+        ? (u[i] - u[i - 1]) / height
+        : 0;
+      along.push(along[i - 1] + 0.5 * dx + 0.5 * Math.hypot(dx, du));
+    }
+    const total = along[n - 1];
+    const hs: number[] = [];
+    let i = 1;
+    for (let j = 0; j < m; j++) {
+      const s = (total * j) / (m - 1);
+      while (i < n - 1 && along[i] < s) i++;
+      const f = (s - along[i - 1]) / (along[i] - along[i - 1] || 1);
+      hs.push(
+        fine[i - 1] + (fine[i] - fine[i - 1]) * Math.min(1, Math.max(0, f))
+      );
+    }
+    return hs;
+  }
   for (let k = 0; k + 1 < levels.length; k++) {
     const v0 = levels[k];
     const v1 = levels[k + 1];
@@ -174,17 +214,33 @@ export function shockSurface(
       );
       sheets.push(...zip(r0, r1));
     }
-    // The walls: from each cut's left value to its right, row to row.
+    // The walls: from each cut's left value to its right, row to row, in
+    // WALL_STRIPS strips. One quad of two triangles, one with two top
+    // corners and one with two bottom, shows as stripes where a triangle
+    // takes one colour (Desmos's own rows); strips keep each close to one
+    // height. The ends are the cut's own values, exactly.
     for (const { a, b } of both) {
-      const A: P3 = [a.h, v0, a.left];
-      const B: P3 = [a.h, v0, a.right];
-      const C: P3 = [b.h, v1, b.right];
-      const D: P3 = [b.h, v1, b.left];
-      walls.push([A, B, C], [A, C, D]);
+      const at = (c: Cut, v: number, f: number): P3 => [
+        c.h,
+        v,
+        f === 0 ? c.left : f === 1 ? c.right : c.left + (c.right - c.left) * f,
+      ];
+      for (let s = 0; s < WALL_STRIPS; s++) {
+        const f0 = s / WALL_STRIPS;
+        const f1 = (s + 1) / WALL_STRIPS;
+        const A = at(a, v0, f0);
+        const B = at(a, v0, f1);
+        const C = at(b, v1, f1);
+        const D = at(b, v1, f0);
+        walls.push([A, B, C], [A, C, D]);
+      }
     }
   }
   return { sheets, walls };
 }
+
+/** Strips per cliff wall, top to bottom. */
+export const WALL_STRIPS = 16;
 
 function gridOf(left: number, right: number, n: number) {
   return Array.from(

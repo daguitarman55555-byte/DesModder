@@ -1,7 +1,7 @@
 import { installTyping } from "./typing";
 import { read } from "./read";
 import { point } from "../../../src/plugins/ode-fields/desmos3d";
-import { Renderer, nativeRows, PREFIX } from "./render";
+import { Renderer, nativeRows, PREFIX, SURFACE_KEY } from "./render";
 import { examples } from "./examples";
 import { EvaluatorBridge } from "../../../src/plugins/ode-fields/evaluator-bridge";
 // MAIN-world entry; the isolated content script supplies only the worker URL.
@@ -97,9 +97,14 @@ async function start(workerURL: string) {
     renderer.setMode(mode);
     await clear();
     if (mode === "native" || mode === "hybrid") {
-      const rows = nativeRows(s);
-      for (const r of rows) {
+      const surface: any[] = [];
+      for (const r of nativeRows(s)) {
         if (stopped || id !== generation) return;
+        // setExpression drops colorLatex: the surface goes in one setState.
+        if (r.id.startsWith(SURFACE_KEY)) {
+          surface.push(r);
+          continue;
+        }
         await safe(() => {
           const t = performance.now();
           calc.setExpression(r);
@@ -112,6 +117,22 @@ async function start(workerURL: string) {
         metric.submittedRows++;
         await wait();
       }
+      if (surface.length && !stopped && id === generation)
+        await safe(() => {
+          const t = performance.now();
+          // The user's rows stay as they are, where they are; ours go after.
+          const state = calc.getState();
+          state.expressions.list.push(
+            ...surface.map((r) => ({ type: "expression", ...r }))
+          );
+          calc.setState(state, { allowUndo: true });
+          metric.maxSubmissionMs = Math.max(
+            metric.maxSubmissionMs,
+            performance.now() - t
+          );
+          for (const r of surface) added.add(r.id);
+          metric.submittedRows += surface.length;
+        });
     }
     renderer.draw();
     metric.ready = true;

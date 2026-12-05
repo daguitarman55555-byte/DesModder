@@ -210,18 +210,22 @@ export function compute(j: any, emit: (v: any) => void) {
     const ent = entropy(pde, data, view);
     if (failed(ent)) throw Error(ent.error);
     // Smooth sheets between shocks, cut exactly at them, with the cliff
-    // walls apart. The overlays take a fine mesh; native rows a coarse one,
-    // as every triangle there is text Desmos must parse.
-    // Canvas 2D fills and sorts every triangle each frame, so it gets a
-    // middle mesh: the fine one cost it 40-60 ms a frame.
+    // walls apart. WebGL takes a fine mesh. Canvas 2D fills and sorts every
+    // triangle each frame, so it gets a middle mesh: the fine one cost it
+    // 40-60 ms a frame.
     const native = j.mode === "native" || j.mode === "hybrid";
     const canvas = j.mode === "canvas";
-    const rowsUp = native ? n : canvas ? Math.max(30, n) : Math.max(60, 2 * n);
-    const across = native
-      ? n
+    // Native rows colour each triangle flat, so they need squarish ones:
+    // long thin triangles alternate between two rows' heights and show a
+    // sawtooth of colour. 60 x 80 is about 9 500 triangles, one list, in
+    // one setState of about 50 ms (measured 2026-12-05).
+    const rowsUp = native
+      ? Math.max(60, 2 * n)
       : canvas
-        ? Math.max(80, 3 * n)
-        : Math.max(160, 5 * n);
+        ? Math.max(30, n)
+        : Math.max(60, 2 * n);
+    const across =
+      native || canvas ? Math.max(80, 3 * n) : Math.max(160, 5 * n);
     // The profile at the time bar is drawn as finely as the surface.
     const xs = Array.from(
       { length: across },
