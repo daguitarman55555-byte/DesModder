@@ -52,6 +52,10 @@ interface Desmos extends DesmosPublic {
 
 interface MathQuillApi {
   latex: () => string;
+  /** Acts as if the named key were pressed, such as "Backspace". */
+  keystroke: (key: string) => void;
+  /** Inserts text as if typed, one character at a time. */
+  typedText: (text: string) => void;
 }
 
 export interface LabelOptionsBase {
