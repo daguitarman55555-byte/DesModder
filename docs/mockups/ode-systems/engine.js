@@ -683,7 +683,7 @@ var SystemEngine = (() => {
     equilibria: () => equilibria,
     init: () => init,
     readSystem: () => readSystem,
-    trajectory: () => trajectory
+    trajectory: () => trajectory2
   });
 
   // text-mode-core/TextAST/index.ts
@@ -7298,6 +7298,374 @@ var SystemEngine = (() => {
     return stiff.reason === "complete" || Math.abs(stiff.points.at(-1).x - x0) > Math.abs(explicit.points.at(-1).x - x0) ? { ...stiff, evaluations: explicit.evaluations + stiff.evaluations } : { ...explicit, evaluations: explicit.evaluations + stiff.evaluations };
   }
 
+  // src/plugins/ode-fields/system.ts
+  function boxOf(b) {
+    const w = b.right - b.left;
+    const h = b.top - b.bottom;
+    return { w, h, scale: Math.hypot(w, h) };
+  }
+  function jacobian(sys, x, y, t = 0) {
+    const dx = 1e-6 * (1 + Math.abs(x));
+    const dy = 1e-6 * (1 + Math.abs(y));
+    const [a1, b1] = sys.f(x + dx, y, t);
+    const [a0, b0] = sys.f(x - dx, y, t);
+    const [a3, b3] = sys.f(x, y + dy, t);
+    const [a2, b2] = sys.f(x, y - dy, t);
+    return [
+      [(a1 - a0) / (2 * dx), (a3 - a2) / (2 * dy)],
+      [(b1 - b0) / (2 * dx), (b3 - b2) / (2 * dy)]
+    ];
+  }
+  function rateOf(sys, b) {
+    const { w, h } = boxOf(b);
+    const sizes = [];
+    for (let i = 0; i < 8; i++)
+      for (let j = 0; j < 8; j++) {
+        const J = jacobian(
+          sys,
+          b.left + w * (i + 0.5) / 8,
+          b.bottom + h * (j + 0.5) / 8
+        );
+        const s = Math.hypot(J[0][0], J[0][1], J[1][0], J[1][1]);
+        if (Number.isFinite(s))
+          sizes.push(s);
+      }
+    sizes.sort((p, q) => p - q);
+    return sizes[Math.floor(sizes.length / 2)] || 1;
+  }
+  function integrate2(sys, x0, y0, t0, duration, region, maxStep, rtol) {
+    const trace = traceIVP(
+      (t, [x, y]) => sys.f(x, y, t),
+      t0,
+      [x0, y0],
+      t0 + duration,
+      {
+        rtol,
+        atol: rtol * 0.01,
+        maxStep,
+        maxSteps: 2e4,
+        // A backstop only: the step count is what bounds a trajectory, so the
+        // same system draws the same curve on every machine.
+        maxMilliseconds: 250,
+        method: "explicit",
+        // Leaving the traced region ends the trajectory, as for a single
+        // ODE's curve.
+        guard: (_t, [x, y]) => [
+          x - region.left,
+          region.right - x,
+          y - region.bottom,
+          region.top - y
+        ]
+      }
+    );
+    return {
+      points: trace.points.map((p) => ({
+        t: p.x,
+        x: p.state[0],
+        y: p.state[1]
+      })),
+      reason: trace.reason
+    };
+  }
+  function trajectory(sys, x0, y0, t0, view, region = view, rtol = 1e-9) {
+    const { scale } = boxOf(view);
+    const duration = 60;
+    const maxStep = scale / 300;
+    const fwd = integrate2(sys, x0, y0, t0, duration, region, maxStep, rtol);
+    const bwd = integrate2(sys, x0, y0, t0, -duration, region, maxStep, rtol);
+    return {
+      forward: fwd.points,
+      backward: bwd.points,
+      forwardEnd: fwd.reason,
+      backwardEnd: bwd.reason
+    };
+  }
+  function crossings(points, p, n, f) {
+    const out = [];
+    const side = (q) => (q[0] - p[0]) * n[0] + (q[1] - p[1]) * n[1];
+    for (let i = 1; i < points.length; i++) {
+      const A2 = points[i - 1];
+      const B2 = points[i];
+      const a = side([A2.x, A2.y]);
+      const c = side([B2.x, B2.y]);
+      if (!(a < 0 && c >= 0))
+        continue;
+      const dt = B2.t - A2.t;
+      const va = f ? f(A2.x, A2.y, A2.t) : [(B2.x - A2.x) / dt, (B2.y - A2.y) / dt];
+      const vb = f ? f(B2.x, B2.y, B2.t) : va;
+      const at = (s2) => {
+        const h00 = 2 * s2 ** 3 - 3 * s2 ** 2 + 1;
+        const h10 = s2 ** 3 - 2 * s2 ** 2 + s2;
+        const h01 = -2 * s2 ** 3 + 3 * s2 ** 2;
+        const h11 = s2 ** 3 - s2 ** 2;
+        return [
+          h00 * A2.x + h10 * dt * va[0] + h01 * B2.x + h11 * dt * vb[0],
+          h00 * A2.y + h10 * dt * va[1] + h01 * B2.y + h11 * dt * vb[1]
+        ];
+      };
+      let lo = 0;
+      let hi = 1;
+      for (let k = 0; k < 60; k++) {
+        const mid = (lo + hi) / 2;
+        if (side(at(mid)) < 0)
+          lo = mid;
+        else
+          hi = mid;
+      }
+      const s = (lo + hi) / 2;
+      out.push({ t: A2.t + s * dt, at: at(s) });
+    }
+    return out;
+  }
+  function closedOrbit(sys, points, scale, sign2) {
+    if (points.length < 50)
+      return void 0;
+    const end = points.at(-1);
+    const v = sys.f(end.x, end.y, end.t).map((c2) => sign2 * c2);
+    const speed = Math.hypot(...v);
+    if (!(speed > 1e-9))
+      return void 0;
+    const n = [v[0] / speed, v[1] / speed];
+    const near = crossings(points, [end.x, end.y], n, sys.f).filter(
+      (c2) => Math.hypot(c2.at[0] - end.x, c2.at[1] - end.y) < scale / 20
+    );
+    if (near.length < 3)
+      return void 0;
+    const [a, b, c] = near.slice(-3);
+    const d1 = Math.hypot(b.at[0] - a.at[0], b.at[1] - a.at[1]);
+    const d2 = Math.hypot(c.at[0] - b.at[0], c.at[1] - b.at[1]);
+    if (d2 > scale * 2e-4)
+      return void 0;
+    if (d2 > d1 * 1.01 && d2 > scale * 1e-5)
+      return void 0;
+    const period = Math.abs(c.t - b.t);
+    const loop = points.filter(
+      (p) => sign2 === 1 ? p.t >= b.t && p.t <= c.t : p.t <= b.t && p.t >= c.t
+    ).map((p) => [p.x, p.y]);
+    const xs = loop.map((p) => p[0]);
+    const ys = loop.map((p) => p[1]);
+    const extent = Math.hypot(
+      Math.max(...xs) - Math.min(...xs),
+      Math.max(...ys) - Math.min(...ys)
+    );
+    if (!(extent > scale * 5e-3))
+      return void 0;
+    return { points: loop, period };
+  }
+  function stabilityOf(sys, orbit, scale) {
+    const [px, py] = orbit.points[0];
+    const v = sys.f(px, py, 0);
+    const speed = Math.hypot(...v);
+    const normal = [-v[1] / speed, v[0] / speed];
+    const delta = scale * 2e-3;
+    const fates = [-1, 1].map((side) => {
+      const x0 = px + side * delta * normal[0];
+      const y0 = py + side * delta * normal[1];
+      const trace = traceIVP(
+        (t, [x, y]) => sys.f(x, y, t),
+        0,
+        [x0, y0],
+        4 * orbit.period,
+        {
+          rtol: 1e-10,
+          atol: 1e-12,
+          maxStep: orbit.period / 50,
+          maxSteps: 2e4,
+          method: "explicit"
+        }
+      );
+      const hits = crossings(
+        trace.points.map((p) => ({ t: p.x, x: p.state[0], y: p.state[1] })),
+        [px, py],
+        [v[0] / speed, v[1] / speed],
+        sys.f
+      );
+      const last = hits.at(-1);
+      if (!last)
+        return 1;
+      return Math.hypot(last.at[0] - px, last.at[1] - py) / delta;
+    });
+    const shrinks = fates.map((r) => r < 0.9);
+    const grows = fates.map((r) => r > 1.1);
+    if (shrinks.every(Boolean))
+      return "attracting";
+    if (grows.every(Boolean))
+      return "repelling";
+    if (shrinks.some(Boolean) && grows.some(Boolean))
+      return "semi-stable";
+    return "neutral";
+  }
+  function placeOf(p) {
+    const xs = p.map((q) => q[0]);
+    const ys = p.map((q) => q[1]);
+    return {
+      mx: Math.max(...xs) + Math.min(...xs),
+      my: Math.max(...ys) + Math.min(...ys),
+      reach: Math.max(...p.map((q) => Math.hypot(q[0], q[1])))
+    };
+  }
+  function sameCycle(a, b, scale) {
+    const p = placeOf(a);
+    const q = placeOf(b);
+    return Math.hypot(p.mx - q.mx, p.my - q.my) < scale * 2e-3 && Math.abs(p.reach - q.reach) < scale * 2e-3;
+  }
+  function cyclesOf(sys, traj, view) {
+    if (!sys.autonomous)
+      return [];
+    const { scale } = boxOf(view);
+    const cycles = [];
+    const start = traj.forward[0];
+    for (const [points, sign2, found] of [
+      [traj.forward, 1, "forward"],
+      [traj.backward, -1, "backward"]
+    ]) {
+      const orbit = closedOrbit(sys, points, scale, sign2);
+      if (!orbit)
+        continue;
+      if (cycles.some((c) => sameCycle(c.points, orbit.points, scale)))
+        continue;
+      const startsOn = start !== void 0 && Math.hypot(orbit.points[0][0] - start.x, orbit.points[0][1] - start.y) < scale * 1e-4;
+      cycles.push({
+        ...orbit,
+        stability: stabilityOf(sys, orbit, scale),
+        found: startsOn ? "on it" : found
+      });
+    }
+    return cycles;
+  }
+  function equilibria(sys, b) {
+    if (!sys.autonomous)
+      return [];
+    const { w, h, scale } = boxOf(b);
+    const rate = rateOf(sys, b);
+    const zero = 1e-9 * rate * scale;
+    const candidates = [];
+    const jac = (x, y) => jacobian(sys, x, y);
+    const n = 16;
+    for (let i = 0; i <= n; i++)
+      for (let j = 0; j <= n; j++) {
+        let x = b.left + w * i / n;
+        let y = b.bottom + h * j / n;
+        let ok = false;
+        for (let k = 0; k < 40; k++) {
+          const [u2, v2] = sys.f(x, y, 0);
+          if (!Number.isFinite(u2) || !Number.isFinite(v2))
+            break;
+          if (Math.hypot(u2, v2) < zero * 1e-3) {
+            ok = true;
+            break;
+          }
+          const [[a, c], [d, e]] = jac(x, y);
+          const det = a * e - c * d;
+          if (!Number.isFinite(det) || det === 0) {
+            const gx = 2 * (u2 * a + v2 * d);
+            const gy = 2 * (u2 * c + v2 * e);
+            const g = Math.hypot(gx, gy);
+            if (!g)
+              break;
+            x -= gx / g * Math.min(scale / 100, Math.hypot(u2, v2));
+            y -= gy / g * Math.min(scale / 100, Math.hypot(u2, v2));
+            continue;
+          }
+          x -= (e * u2 - c * v2) / det;
+          y -= (a * v2 - d * u2) / det;
+          if (Math.abs(x - b.left) > 3 * w || Math.abs(y - b.bottom) > 3 * h)
+            break;
+        }
+        const [u, v] = sys.f(x, y, 0);
+        const residual = Math.hypot(u, v);
+        if (!ok)
+          ok = residual < zero;
+        if (!ok)
+          continue;
+        if (x < b.left || x > b.right || y < b.bottom || y > b.top)
+          continue;
+        candidates.push({ x, y, residual });
+      }
+    candidates.sort((p, q) => p.residual - q.residual);
+    const kept = [];
+    for (const p of candidates)
+      if (!kept.some((q) => Math.hypot(q.x - p.x, q.y - p.y) < scale * 2e-3))
+        kept.push(p);
+    return kept.map(({ x, y }) => ({
+      x,
+      y,
+      ...classify(sys, x, y, jac(x, y), scale, rate)
+    }));
+  }
+  function classify(sys, x, y, [[a, c], [d, e]], scale, rate) {
+    const tr = a + e;
+    const det = a * e - c * d;
+    const size = Math.max(
+      Math.abs(a),
+      Math.abs(c),
+      Math.abs(d),
+      Math.abs(e),
+      1e-300
+    );
+    const disc = tr * tr - 4 * det;
+    const fmt = (z) => Math.abs(z) < 1e-9 * size ? "0" : z.toPrecision(3);
+    const eigen = disc >= 0 ? `\u03BB = ${fmt((tr + Math.sqrt(disc)) / 2)}, ${fmt((tr - Math.sqrt(disc)) / 2)}` : `\u03BB = ${fmt(tr / 2)} \xB1 ${fmt(Math.sqrt(-disc) / 2)}i`;
+    const tiny = 1e-7 * size;
+    const degenerate = size < 1e-3 * rate || Math.abs(det) < tiny * size;
+    if (!degenerate && det < 0)
+      return { kind: "saddle", decidedBy: "linearisation", eigen };
+    if (!degenerate && Math.abs(tr) > tiny) {
+      const stable = tr < 0;
+      const kind2 = disc < 0 ? "spiral" : "node";
+      return {
+        kind: `${stable ? "stable" : "unstable"} ${kind2}`,
+        decidedBy: "linearisation",
+        eigen
+      };
+    }
+    const r = scale * 0.01;
+    const fates = [];
+    let turns = 0;
+    for (let k = 0; k < 8; k++) {
+      const angle = k * Math.PI / 4 + 0.1;
+      const x0 = x + r * Math.cos(angle);
+      const y0 = y + r * Math.sin(angle);
+      const trace = traceIVP((t, [p, q]) => sys.f(p, q, t), 0, [x0, y0], 1e5, {
+        rtol: 1e-10,
+        atol: 1e-14,
+        maxStep: Infinity,
+        maxSteps: 4e3,
+        method: "explicit",
+        guard: (_t, [p, q]) => [10 * r - Math.hypot(p - x, q - y)]
+      });
+      const last = trace.points.at(-1);
+      fates.push(Math.hypot(last.state[0] - x, last.state[1] - y) / r);
+      let angleTravelled = 0;
+      for (let i = 1; i < trace.points.length; i++) {
+        const p0 = trace.points[i - 1].state;
+        const p1 = trace.points[i].state;
+        let d\u03B8 = Math.atan2(p1[1] - y, p1[0] - x) - Math.atan2(p0[1] - y, p0[0] - x);
+        while (d\u03B8 > Math.PI)
+          d\u03B8 -= 2 * Math.PI;
+        while (d\u03B8 < -Math.PI)
+          d\u03B8 += 2 * Math.PI;
+        angleTravelled += d\u03B8;
+      }
+      turns = Math.max(turns, Math.abs(angleTravelled) / (2 * Math.PI));
+    }
+    const away = fates.filter((f) => f > 2).length;
+    const toward = fates.filter((f) => f < 0.5).length;
+    const circling = turns > 2;
+    let kind;
+    if (away === 8)
+      kind = circling ? "unstable spiral (weak)" : "repelling (degenerate)";
+    else if (toward === 8)
+      kind = circling ? "stable spiral (weak)" : "attracting (degenerate)";
+    else if (!away && !toward && circling)
+      kind = "center";
+    else if (away && toward)
+      kind = "degenerate saddle-like";
+    else
+      kind = "undecided";
+    return { kind, decidedBy: "trajectories", eigen };
+  }
+
   // docs/mockups/ode-systems/engine.ts
   var cfg;
   function init(desmos, calc) {
@@ -7443,358 +7811,17 @@ var SystemEngine = (() => {
     );
     return { names, f, autonomous, initial, rows };
   }
-  function boxOf(b) {
+  function trajectory2(sys, x0, y0, t0, b) {
     const w = b.right - b.left;
     const h = b.top - b.bottom;
-    return { w, h, scale: Math.hypot(w, h) };
-  }
-  function jacobian(sys, x, y, t = 0) {
-    const dx = 1e-6 * (1 + Math.abs(x));
-    const dy = 1e-6 * (1 + Math.abs(y));
-    const [a1, b1] = sys.f(x + dx, y, t);
-    const [a0, b0] = sys.f(x - dx, y, t);
-    const [a3, b3] = sys.f(x, y + dy, t);
-    const [a2, b2] = sys.f(x, y - dy, t);
-    return [
-      [(a1 - a0) / (2 * dx), (a3 - a2) / (2 * dy)],
-      [(b1 - b0) / (2 * dx), (b3 - b2) / (2 * dy)]
-    ];
-  }
-  function rateOf(sys, b) {
-    const { w, h } = boxOf(b);
-    const sizes = [];
-    for (let i = 0; i < 8; i++)
-      for (let j = 0; j < 8; j++) {
-        const J = jacobian(
-          sys,
-          b.left + w * (i + 0.5) / 8,
-          b.bottom + h * (j + 0.5) / 8
-        );
-        const s = Math.hypot(J[0][0], J[0][1], J[1][0], J[1][1]);
-        if (Number.isFinite(s))
-          sizes.push(s);
-      }
-    sizes.sort((p, q) => p - q);
-    return sizes[Math.floor(sizes.length / 2)] || 1;
-  }
-  function integrate2(sys, x0, y0, t0, duration, b, maxStep = 0.05) {
-    const { w, h } = boxOf(b);
-    const cx = (b.left + b.right) / 2;
-    const cy = (b.bottom + b.top) / 2;
-    const trace = traceIVP(
-      (t, [x, y]) => sys.f(x, y, t),
-      t0,
-      [x0, y0],
-      t0 + duration,
-      {
-        rtol: 1e-9,
-        atol: 1e-11,
-        maxStep,
-        maxSteps: 2e4,
-        method: "explicit",
-        // Leaving three views ends the trace, as for a single ODE's curve.
-        guard: (_t, [x, y]) => [
-          1.5 * w - Math.abs(x - cx),
-          1.5 * h - Math.abs(y - cy)
-        ]
-      }
-    );
-    return {
-      points: trace.points.map((p) => ({ t: p.x, x: p.state[0], y: p.state[1] })),
-      reason: trace.reason
+    const region = {
+      left: b.left - w,
+      right: b.right + w,
+      bottom: b.bottom - h,
+      top: b.top + h
     };
-  }
-  function crossings(points, p, n, f) {
-    const out = [];
-    const side = (q) => (q[0] - p[0]) * n[0] + (q[1] - p[1]) * n[1];
-    for (let i = 1; i < points.length; i++) {
-      const A2 = points[i - 1];
-      const B2 = points[i];
-      const a = side([A2.x, A2.y]);
-      const c = side([B2.x, B2.y]);
-      if (!(a < 0 && c >= 0))
-        continue;
-      const dt = B2.t - A2.t;
-      const va = f ? f(A2.x, A2.y, A2.t) : [(B2.x - A2.x) / dt, (B2.y - A2.y) / dt];
-      const vb = f ? f(B2.x, B2.y, B2.t) : va;
-      const at = (s2) => {
-        const h00 = 2 * s2 ** 3 - 3 * s2 ** 2 + 1;
-        const h10 = s2 ** 3 - 2 * s2 ** 2 + s2;
-        const h01 = -2 * s2 ** 3 + 3 * s2 ** 2;
-        const h11 = s2 ** 3 - s2 ** 2;
-        return [
-          h00 * A2.x + h10 * dt * va[0] + h01 * B2.x + h11 * dt * vb[0],
-          h00 * A2.y + h10 * dt * va[1] + h01 * B2.y + h11 * dt * vb[1]
-        ];
-      };
-      let lo = 0;
-      let hi = 1;
-      for (let k = 0; k < 60; k++) {
-        const mid = (lo + hi) / 2;
-        if (side(at(mid)) < 0)
-          lo = mid;
-        else
-          hi = mid;
-      }
-      const s = (lo + hi) / 2;
-      out.push({ t: A2.t + s * dt, at: at(s) });
-    }
-    return out;
-  }
-  function closedOrbit(sys, points, scale, sign2) {
-    if (points.length < 50)
-      return void 0;
-    const end = points.at(-1);
-    const v = sys.f(end.x, end.y, end.t).map((c2) => sign2 * c2);
-    const speed = Math.hypot(...v);
-    if (!(speed > 1e-9))
-      return void 0;
-    const n = [v[0] / speed, v[1] / speed];
-    const near = crossings(points, [end.x, end.y], n, sys.f).filter(
-      (c2) => Math.hypot(c2.at[0] - end.x, c2.at[1] - end.y) < scale / 20
-    );
-    if (near.length < 3)
-      return void 0;
-    const [a, b, c] = near.slice(-3);
-    const d1 = Math.hypot(b.at[0] - a.at[0], b.at[1] - a.at[1]);
-    const d2 = Math.hypot(c.at[0] - b.at[0], c.at[1] - b.at[1]);
-    if (d2 > scale * 2e-4)
-      return void 0;
-    if (d2 > d1 * 1.01 && d2 > scale * 1e-5)
-      return void 0;
-    const period = Math.abs(c.t - b.t);
-    const loop = points.filter(
-      (p) => sign2 === 1 ? p.t >= b.t && p.t <= c.t : p.t <= b.t && p.t >= c.t
-    ).map((p) => [p.x, p.y]);
-    const xs = loop.map((p) => p[0]);
-    const ys = loop.map((p) => p[1]);
-    const extent = Math.hypot(
-      Math.max(...xs) - Math.min(...xs),
-      Math.max(...ys) - Math.min(...ys)
-    );
-    if (!(extent > scale * 5e-3))
-      return void 0;
-    return { points: loop, period };
-  }
-  function stabilityOf(sys, orbit, scale) {
-    const [px, py] = orbit.points[0];
-    const v = sys.f(px, py, 0);
-    const speed = Math.hypot(...v);
-    const normal = [-v[1] / speed, v[0] / speed];
-    const delta = scale * 2e-3;
-    const fates = [-1, 1].map((side) => {
-      const x0 = px + side * delta * normal[0];
-      const y0 = py + side * delta * normal[1];
-      const trace = traceIVP(
-        (t, [x, y]) => sys.f(x, y, t),
-        0,
-        [x0, y0],
-        4 * orbit.period,
-        {
-          rtol: 1e-10,
-          atol: 1e-12,
-          maxStep: orbit.period / 50,
-          maxSteps: 2e4,
-          method: "explicit"
-        }
-      );
-      const hits = crossings(
-        trace.points.map((p) => ({ t: p.x, x: p.state[0], y: p.state[1] })),
-        [px, py],
-        [v[0] / speed, v[1] / speed],
-        sys.f
-      );
-      const last = hits.at(-1);
-      if (!last)
-        return 1;
-      return Math.hypot(last.at[0] - px, last.at[1] - py) / delta;
-    });
-    const shrinks = fates.map((r) => r < 0.9);
-    const grows = fates.map((r) => r > 1.1);
-    if (shrinks.every(Boolean))
-      return "attracting";
-    if (grows.every(Boolean))
-      return "repelling";
-    if (shrinks.some(Boolean) && grows.some(Boolean))
-      return "semi-stable";
-    return "neutral";
-  }
-  function trajectory(sys, x0, y0, t0, b) {
-    const { scale } = boxOf(b);
-    const duration = 60;
-    const maxStep = scale / 300;
-    const fwd = integrate2(sys, x0, y0, t0, duration, b, maxStep);
-    const bwd = integrate2(sys, x0, y0, t0, -duration, b, maxStep);
-    const cycles = [];
-    if (sys.autonomous)
-      for (const [points, sign2, found] of [
-        [fwd.points, 1, "forward"],
-        [bwd.points, -1, "backward"]
-      ]) {
-        const orbit = closedOrbit(sys, points, scale, sign2);
-        if (!orbit)
-          continue;
-        const startsOn = Math.hypot(orbit.points[0][0] - x0, orbit.points[0][1] - y0) < scale * 1e-4;
-        const middle = (p) => {
-          const xs = p.map((q) => q[0]);
-          const ys = p.map((q) => q[1]);
-          return [
-            Math.max(...xs) + Math.min(...xs),
-            Math.max(...ys) + Math.min(...ys)
-          ];
-        };
-        const [mx, my] = middle(orbit.points);
-        const reach = (p) => Math.max(...p.map((q) => Math.hypot(q[0], q[1])));
-        if (cycles.some((c) => {
-          const [cx, cy] = middle(c.points);
-          return Math.hypot(cx - mx, cy - my) < scale * 2e-3 && Math.abs(reach(c.points) - reach(orbit.points)) < scale * 2e-3;
-        }))
-          continue;
-        cycles.push({
-          ...orbit,
-          stability: stabilityOf(sys, orbit, scale),
-          found: startsOn ? "on it" : found
-        });
-      }
-    return {
-      forward: fwd.points,
-      backward: bwd.points,
-      forwardEnd: fwd.reason,
-      backwardEnd: bwd.reason,
-      cycles
-    };
-  }
-  function equilibria(sys, b) {
-    if (!sys.autonomous)
-      return [];
-    const { w, h, scale } = boxOf(b);
-    const rate = rateOf(sys, b);
-    const zero = 1e-9 * rate * scale;
-    const candidates = [];
-    const jac = (x, y) => jacobian(sys, x, y);
-    const n = 16;
-    for (let i = 0; i <= n; i++)
-      for (let j = 0; j <= n; j++) {
-        let x = b.left + w * i / n;
-        let y = b.bottom + h * j / n;
-        let ok = false;
-        for (let k = 0; k < 40; k++) {
-          const [u2, v2] = sys.f(x, y, 0);
-          if (!Number.isFinite(u2) || !Number.isFinite(v2))
-            break;
-          if (Math.hypot(u2, v2) < zero * 1e-3) {
-            ok = true;
-            break;
-          }
-          const [[a, c], [d, e]] = jac(x, y);
-          const det = a * e - c * d;
-          if (!Number.isFinite(det) || det === 0) {
-            const gx = 2 * (u2 * a + v2 * d);
-            const gy = 2 * (u2 * c + v2 * e);
-            const g = Math.hypot(gx, gy);
-            if (!g)
-              break;
-            x -= gx / g * Math.min(scale / 100, Math.hypot(u2, v2));
-            y -= gy / g * Math.min(scale / 100, Math.hypot(u2, v2));
-            continue;
-          }
-          x -= (e * u2 - c * v2) / det;
-          y -= (a * v2 - d * u2) / det;
-          if (Math.abs(x - b.left) > 3 * w || Math.abs(y - b.bottom) > 3 * h)
-            break;
-        }
-        const [u, v] = sys.f(x, y, 0);
-        const residual = Math.hypot(u, v);
-        if (!ok)
-          ok = residual < zero;
-        if (!ok)
-          continue;
-        if (x < b.left || x > b.right || y < b.bottom || y > b.top)
-          continue;
-        candidates.push({ x, y, residual });
-      }
-    candidates.sort((p, q) => p.residual - q.residual);
-    const kept = [];
-    for (const p of candidates)
-      if (!kept.some((q) => Math.hypot(q.x - p.x, q.y - p.y) < scale * 2e-3))
-        kept.push(p);
-    return kept.map(({ x, y }) => ({
-      x,
-      y,
-      ...classify(sys, x, y, jac(x, y), scale, rate)
-    }));
-  }
-  function classify(sys, x, y, [[a, c], [d, e]], scale, rate) {
-    const tr = a + e;
-    const det = a * e - c * d;
-    const size = Math.max(
-      Math.abs(a),
-      Math.abs(c),
-      Math.abs(d),
-      Math.abs(e),
-      1e-300
-    );
-    const disc = tr * tr - 4 * det;
-    const fmt = (z) => Math.abs(z) < 1e-9 * size ? "0" : z.toPrecision(3);
-    const eigen = disc >= 0 ? `\u03BB = ${fmt((tr + Math.sqrt(disc)) / 2)}, ${fmt((tr - Math.sqrt(disc)) / 2)}` : `\u03BB = ${fmt(tr / 2)} \xB1 ${fmt(Math.sqrt(-disc) / 2)}i`;
-    const tiny = 1e-7 * size;
-    const degenerate = size < 1e-3 * rate || Math.abs(det) < tiny * size;
-    if (!degenerate && det < 0)
-      return { kind: "saddle", decidedBy: "linearisation", eigen };
-    if (!degenerate && Math.abs(tr) > tiny) {
-      const stable = tr < 0;
-      const kind2 = disc < 0 ? "spiral" : "node";
-      return {
-        kind: `${stable ? "stable" : "unstable"} ${kind2}`,
-        decidedBy: "linearisation",
-        eigen
-      };
-    }
-    const r = scale * 0.01;
-    const fates = [];
-    let turns = 0;
-    for (let k = 0; k < 8; k++) {
-      const angle = k * Math.PI / 4 + 0.1;
-      const x0 = x + r * Math.cos(angle);
-      const y0 = y + r * Math.sin(angle);
-      const trace = traceIVP((t, [p, q]) => sys.f(p, q, t), 0, [x0, y0], 1e5, {
-        rtol: 1e-10,
-        atol: 1e-14,
-        maxStep: Infinity,
-        maxSteps: 4e3,
-        method: "explicit",
-        guard: (_t, [p, q]) => [10 * r - Math.hypot(p - x, q - y)]
-      });
-      const last = trace.points.at(-1);
-      fates.push(Math.hypot(last.state[0] - x, last.state[1] - y) / r);
-      let angleTravelled = 0;
-      for (let i = 1; i < trace.points.length; i++) {
-        const p0 = trace.points[i - 1].state;
-        const p1 = trace.points[i].state;
-        let d\u03B8 = Math.atan2(p1[1] - y, p1[0] - x) - Math.atan2(p0[1] - y, p0[0] - x);
-        while (d\u03B8 > Math.PI)
-          d\u03B8 -= 2 * Math.PI;
-        while (d\u03B8 < -Math.PI)
-          d\u03B8 += 2 * Math.PI;
-        angleTravelled += d\u03B8;
-      }
-      turns = Math.max(turns, Math.abs(angleTravelled) / (2 * Math.PI));
-    }
-    const away = fates.filter((f) => f > 2).length;
-    const toward = fates.filter((f) => f < 0.5).length;
-    const circling = turns > 2;
-    let kind;
-    if (away === 8)
-      kind = circling ? "unstable spiral (weak)" : "repelling (degenerate)";
-    else if (toward === 8)
-      kind = circling ? "stable spiral (weak)" : "attracting (degenerate)";
-    else if (!away && !toward && circling)
-      kind = "center";
-    else if (away && toward)
-      kind = "degenerate saddle-like";
-    else
-      kind = "undecided";
-    return { kind, decidedBy: "trajectories", eigen };
+    const traj = trajectory(sys, x0, y0, t0, b, region);
+    return { ...traj, cycles: cyclesOf(sys, traj, b) };
   }
   return __toCommonJS(engine_exports);
 })();

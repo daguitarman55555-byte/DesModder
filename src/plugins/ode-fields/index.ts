@@ -5,6 +5,9 @@ import {
 } from "../../../text-mode-core";
 import {
   compileEquation,
+  compileExpression,
+  constantOf,
+  identifiersOf,
   lineSlopeOf,
   parseInitialCondition,
   startsVertical,
@@ -13,8 +16,20 @@ import {
   type InitialCondition,
 } from "./equation";
 import { normalizeODE } from "./notation";
+import { splitStarts } from "./starts";
 import { EvaluatorBridge, type Evaluator } from "./evaluator-bridge";
 import { traceIVP, traceLineField, type Trace } from "./integrator";
+import {
+  cyclesOf,
+  equilibria,
+  sameCycle,
+  trajectory,
+  type Bounds,
+  type Cycle,
+  type Equilibrium,
+  type PlanarSystem,
+  type Trajectory,
+} from "./system";
 import { config, type Settings } from "./config";
 import { exactSolution, type Exact } from "./exact";
 import type { Config } from "../../../text-mode-core";
@@ -28,10 +43,26 @@ interface Row {
   hidden: boolean;
   folderId?: string;
 }
+/** A starting point typed in the ODE's own row: `y' = x + y {1, 0}`. */
+interface InlineStart {
+  at: number;
+  values: number[];
+  condition: InitialCondition;
+}
 interface Field {
   row: Row;
   equation: Equation;
   conditions: { row: Row; condition: InitialCondition }[];
+  inline: InlineStart[];
+}
+/** Two rows `x' = …`, `y' = …` read as one planar system in t. */
+interface SystemField {
+  /** In list order. */
+  rows: [Row, Row];
+  system: PlanarSystem;
+  /** The time the field is drawn at: a `t` slider's value, else 0. */
+  time: number;
+  starts: { row: Row; x: number; y: number }[];
 }
 interface Status {
   text: string;
@@ -59,6 +90,48 @@ interface CachedTraces {
    */
   drawn?: Trace[][];
 }
+/** A system trajectory, cached like a single ODE's curve. */
+interface CachedTrajectory {
+  key: string;
+  region: Bounds;
+  traj: Trajectory;
+}
+/**
+ * A system's equilibria and cycles. Found after the field is drawn, never
+ * before it, and kept on screen until a new view's are ready.
+ */
+interface Analysis {
+  key: string;
+  equilibria?: Equilibrium[];
+  cycles?: Cycle[];
+  run?: () => void;
+}
+/** Something on the graph with a label shown on hover. */
+interface Feature {
+  /** Screen points: one for an equilibrium, a polyline for a cycle. */
+  points: [number, number][];
+  lines: string[];
+}
+interface Mark {
+  px: number;
+  py: number;
+  /** Unit direction on screen. */
+  ux: number;
+  uy: number;
+  /** How fast the field is here, for the speed options. */
+  speed: number;
+}
+
+// A derivative row's left side, as Desmos stores it: x', \dot{x}, dx/dt.
+const DERIVATIVE = [
+  /^([a-zA-Z])'\s*=(.+)$/,
+  /^\\dot\{([a-zA-Z])\}\s*=(.+)$/,
+  /^\\frac\{d([a-zA-Z])\}\{dt\}\s*=(.+)$/,
+];
+
+/** A number for a label: four figures, no trailing zeros, no −0. */
+const short = (v: number) =>
+  Math.abs(v) < 1e-9 ? "0" : String(Number(v.toPrecision(4)));
 
 export default class ODEFields extends PluginController<Settings> {
   static id = "ode-fields" as const;
@@ -68,14 +141,22 @@ export default class ODEFields extends PluginController<Settings> {
   private unsubscribe?: () => void;
   private canvas?: HTMLCanvasElement;
   private observer?: ResizeObserver;
+  private hoverTarget?: Document;
   private timer?: ReturnType<typeof setTimeout>;
   private frame?: number;
   private active = false;
   private signature = "";
   private fields: Field[] = [];
+  private systems: SystemField[] = [];
   private statuses = new Map<string, Status>();
   private owned = new Set<string>();
   private readonly traces = new Map<string, CachedTraces>();
+  private readonly trajectories = new Map<string, CachedTrajectory>();
+  private readonly analyses = new Map<string, Analysis>();
+  private analysisTimer?: ReturnType<typeof setTimeout>;
+  private features: Feature[] = [];
+  private hovered?: Feature;
+  private pointer?: [number, number];
   /** Exact solutions by initial-value row, keyed like the traces they were checked on. */
   private readonly exact = new Map<string, { key: string; result?: Exact }>();
   private exactQueue: (() => void)[] = [];
@@ -92,6 +173,12 @@ export default class ODEFields extends PluginController<Settings> {
     curves: 0,
     traceReasons: [] as Trace["reason"][],
     renderMilliseconds: 0,
+    systems: [] as {
+      names: [string, string];
+      trajectories: number;
+      equilibria: { x: number; y: number; kind: string }[];
+      cycles: { period: number; stability: string }[];
+    }[],
   };
 
   afterEnable() {
@@ -175,6 +262,8 @@ export default class ODEFields extends PluginController<Settings> {
     this.signature = signature;
     // Every cached key carries the old signature, so none can be reused.
     this.traces.clear();
+    this.trajectories.clear();
+    this.analyses.clear();
     const cfg = buildConfigFromGlobals(Desmos, this.calc);
     const definitions: Definitions = new Map();
     this.context = { cfg, definitions, degreeMode };
@@ -183,10 +272,14 @@ export default class ODEFields extends PluginController<Settings> {
     this.owned = new Set();
     this.statuses = new Map();
     this.fields = [];
+    this.systems = [];
+    // Starting points typed after an equation are not part of it.
+    const split = new Map(rows.map((r) => [r.id, splitStarts(r.latex)]));
+    const latexOf = (row: Row) => split.get(row.id)!.latex;
     // Definitions use Desmos's native parser; reserve coordinates and ODE rows.
     for (const row of rows) {
       try {
-        if (normalizeODE(row.latex)) continue;
+        if (normalizeODE(latexOf(row))) continue;
         const node = parseRootLatex(cfg, row.latex);
         if (
           node.type === "Assignment" &&
@@ -202,7 +295,9 @@ export default class ODEFields extends PluginController<Settings> {
         /* Incomplete ordinary rows stay with Desmos. */
       }
     }
+    const inSystem = this.scanSystems(rows, latexOf, split, cfg, definitions);
     for (const row of rows) {
+      if (inSystem.has(row.id)) continue;
       // Initial arguments may be exact constants or graph parameters. Check
       // them before interpreting y'(a) as a new independent-variable choice.
       try {
@@ -212,23 +307,31 @@ export default class ODEFields extends PluginController<Settings> {
       }
       try {
         const equation = compileEquation(
-          row.latex,
+          latexOf(row),
           cfg,
           definitions,
           degreeMode,
           this.settings.slopeLimit
         );
         if (!equation) continue;
-        this.fields.push({ row, equation, conditions: [] });
+        const field: Field = { row, equation, conditions: [], inline: [] };
+        this.fields.push(field);
         this.owned.add(row.id);
+        const startError = this.readInlineStarts(
+          field,
+          split.get(row.id)!.starts,
+          cfg,
+          definitions
+        );
         this.statuses.set(row.id, {
           text:
-            equation.order > 1
+            startError ??
+            (equation.order > 1 && !field.inline.length
               ? `Order ${equation.order} · add ${equation.order} initial values to draw a curve`
               : equation.kind === "bounded-implicit"
                 ? `Implicit ODE · incomplete slope search within ±${this.settings.slopeLimit}`
-                : "ODE · slope field",
-          error: false,
+                : "ODE · slope field"),
+          error: startError !== undefined,
         });
       } catch (error) {
         if (/['′’]|\\frac\{d|\\dot|\\ddot|dy\/dx/.test(row.latex)) {
@@ -285,6 +388,177 @@ export default class ODEFields extends PluginController<Settings> {
     this.bridge?.resend(changed);
     this.requestDraw();
   }
+
+  /**
+   * A single ODE's starts typed in its own row. An order-n equation takes
+   * n + 1 numbers: `{x₀, y₀}` for y′, `{x₀, y₀, y′₀}` for y″.
+   */
+  private readInlineStarts(
+    field: Field,
+    starts: string[][],
+    cfg: Config,
+    definitions: Definitions
+  ): string | undefined {
+    const { order, dependent } = field.equation;
+    for (const entries of starts) {
+      if (entries.length !== order + 1)
+        return order === 1
+          ? `A starting point is two numbers, {x, ${dependent}}, such as {1, 0}.`
+          : `An order-${order} equation starts from ${order + 1} numbers: {x, ${dependent}, ${dependent}′${order > 2 ? ", …" : ""}}.`;
+      try {
+        const numbers = entries.map((e) => constantOf(e, cfg, definitions));
+        field.inline.push({
+          at: numbers[0],
+          values: numbers.slice(1),
+          condition: {
+            dependent,
+            order: 0,
+            at: numbers[0],
+            value: numbers[1],
+            atLatex: entries[0],
+            valueLatex: entries[1],
+          },
+        });
+      } catch (error) {
+        return error instanceof Error ? error.message : "Not a number.";
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Pairs derivative rows into planar systems, and returns the rows used.
+   *
+   * Two rows pair when one uses the other's variable, as in `x' = y`,
+   * `y' = -x`, or when they are `x'` and `y'`: an `x'` row says x is a
+   * function of time, so the pair is a system even uncoupled, like the
+   * saddle `x' = x`, `y' = -y`. Alone, `y' = -x` is still a single ODE in
+   * y(x).
+   */
+  private scanSystems(
+    rows: Row[],
+    latexOf: (row: Row) => string,
+    split: Map<string, ReturnType<typeof splitStarts>>,
+    cfg: Config,
+    definitions: Definitions
+  ): Set<string> {
+    const used = new Set<string>();
+    const candidates = rows.flatMap((row) => {
+      // Spaces are meaningful: Desmos writes `\alpha x`, not `\alphax`.
+      const latex = latexOf(row).trim();
+      for (const re of DERIVATIVE) {
+        const m = re.exec(latex);
+        if (!m) continue;
+        let mentions: Set<string>;
+        try {
+          mentions = identifiersOf(m[2], cfg);
+        } catch {
+          mentions = new Set();
+        }
+        return [{ row, name: m[1], rhs: m[2], mentions }];
+      }
+      return [];
+    });
+    for (let i = 0; i < candidates.length; i++) {
+      const a = candidates[i];
+      if (used.has(a.row.id)) continue;
+      const b = candidates.find(
+        (b, j) =>
+          j > i &&
+          !used.has(b.row.id) &&
+          b.row.folderId === a.row.folderId &&
+          b.name !== a.name &&
+          (a.mentions.has(b.name) ||
+            b.mentions.has(a.name) ||
+            [a.name, b.name].sort().join() === "x,y")
+      );
+      if (!b) continue;
+      used.add(a.row.id);
+      used.add(b.row.id);
+      this.owned.add(a.row.id);
+      this.owned.add(b.row.id);
+      // x is across and y up whatever their order; otherwise the first row's
+      // variable is across.
+      const [h, v] = b.name === "x" && a.name === "y" ? [b, a] : [a, b];
+      const names: [string, string] = [h.name, v.name];
+      const fail = (message: string) => {
+        for (const row of [a.row, b.row])
+          this.statuses.set(row.id, { text: message, error: true });
+      };
+      let system: PlanarSystem;
+      try {
+        const variables = [...names, "t"];
+        const fh = compileExpression(
+          h.rhs,
+          cfg,
+          variables,
+          definitions,
+          this.context!.degreeMode
+        );
+        const fv = compileExpression(
+          v.rhs,
+          cfg,
+          variables,
+          definitions,
+          this.context!.degreeMode
+        );
+        const env: Record<string, number> = {};
+        system = {
+          names,
+          f: (x, y, t) => {
+            env[names[0]] = x;
+            env[names[1]] = y;
+            env.t = t;
+            return [fh(env), fv(env)];
+          },
+          autonomous: !a.mentions.has("t") && !b.mentions.has("t"),
+        };
+      } catch (error) {
+        fail(error instanceof Error ? error.message : "Could not read it.");
+        continue;
+      }
+      let time = 0;
+      if (!system.autonomous && definitions.get("t")?.args.length === 0)
+        try {
+          time = constantOf("t", cfg, definitions);
+        } catch {
+          /* An unusable t slider leaves the field at t = 0. */
+        }
+      const field: SystemField = {
+        rows: [a.row, b.row],
+        system,
+        time,
+        starts: [],
+      };
+      let startError: string | undefined;
+      for (const row of field.rows)
+        for (const entries of split.get(row.id)!.starts) {
+          if (entries.length !== 2) {
+            startError = `A system starts from a point {${names[0]}, ${names[1]}}, such as {1, 0}.`;
+            continue;
+          }
+          try {
+            const [x, y] = entries.map((e) => constantOf(e, cfg, definitions));
+            field.starts.push({ row, x, y });
+          } catch (error) {
+            startError =
+              error instanceof Error ? error.message : "Not a number.";
+          }
+        }
+      this.systems.push(field);
+      const what = `System in t · ${names[0]} across, ${names[1]} up`;
+      const when = system.autonomous
+        ? ""
+        : ` · field drawn at t = ${short(time)}`;
+      for (const row of field.rows)
+        this.statuses.set(row.id, {
+          text: startError ?? `${what}${when}`,
+          error: startError !== undefined,
+        });
+    }
+    return used;
+  }
+
   private requestDraw() {
     if (!this.active || this.frame !== undefined) return;
     this.frame = requestAnimationFrame(() => {
@@ -300,16 +574,70 @@ export default class ODEFields extends PluginController<Settings> {
     if (this.canvas?.parentElement === graph.parentElement) return;
     this.canvas?.remove();
     this.observer?.disconnect();
+    this.unhover();
     this.canvas = document.createElement("canvas");
     this.canvas.className = "dsm-ode-canvas";
     this.canvas.setAttribute("aria-hidden", "true");
     graph.parentElement.append(this.canvas);
     this.observer = new ResizeObserver(() => this.requestDraw());
     this.observer.observe(graph.parentElement);
+    // The canvas lets every pointer event through to Desmos, and Desmos's
+    // own layers over the graph are not inside the canvas's parent, so the
+    // pointer is watched on the document, without catching anything.
+    this.hoverTarget = document;
+    document.addEventListener("pointermove", this.onPointerMove, {
+      capture: true,
+      passive: true,
+    });
   }
+  private unhover() {
+    this.hoverTarget?.removeEventListener("pointermove", this.onPointerMove, {
+      capture: true,
+    });
+    this.hoverTarget = undefined;
+    this.hovered = undefined;
+  }
+  private readonly onPointerMove = (e: PointerEvent) => {
+    const rect = this.canvas?.getBoundingClientRect();
+    if (!rect) return;
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+    this.pointer = [px, py];
+    const inside = px >= 0 && py >= 0 && px <= rect.width && py <= rect.height;
+    const hit = inside ? this.featureAt(px, py) : undefined;
+    const same =
+      hit && this.hovered
+        ? sameFeature(hit, this.hovered)
+        : hit === this.hovered;
+    if (!same) {
+      this.hovered = hit;
+      this.requestDraw();
+    }
+  };
+  /** The labelled feature under the pointer: equilibria first, then cycles. */
+  featureAt(px: number, py: number): Feature | undefined {
+    let best: Feature | undefined;
+    let bestDistance = Infinity;
+    for (const feature of this.features) {
+      const { points } = feature;
+      let d = Infinity;
+      if (points.length === 1)
+        d = Math.hypot(points[0][0] - px, points[0][1] - py) - 4;
+      else
+        for (let i = 1; i < points.length; i++)
+          d = Math.min(d, segmentDistance(points[i - 1], points[i], px, py));
+      if (d < 8 && d < bestDistance) {
+        best = feature;
+        bestDistance = d;
+      }
+    }
+    return best;
+  }
+
   private draw() {
     const started = performance.now();
     if (!this.owned.size) {
+      this.unhover();
       this.canvas?.remove();
       this.canvas = undefined;
       return;
@@ -343,12 +671,14 @@ export default class ODEFields extends PluginController<Settings> {
     const X = (x: number) => (x - b.left) * sx;
     const Y = (y: number) => (b.top - y) * sy;
     this.diagnostics = {
-      fields: this.fields.length,
+      fields: this.fields.length + this.systems.length,
       segments: 0,
       curves: 0,
       traceReasons: [],
       renderMilliseconds: 0,
+      systems: [],
     };
+    this.features = [];
     // Increasing spacing on large screens bounds total work without changing slopes.
     const spacing = Math.max(
       this.settings.spacing,
@@ -365,14 +695,13 @@ export default class ODEFields extends PluginController<Settings> {
         continue;
       }
       const eq = field.equation;
-      ctx.strokeStyle = field.row.color;
       ctx.lineWidth = this.settings.lineWidth;
-      ctx.globalAlpha = this.settings.opacity;
       let undefinedCount = 0;
       let degenerateCount = 0;
       let unresolvedCount = 0;
+      const status = this.statuses.get(field.row.id)!;
       if (eq.order === 1) {
-        ctx.beginPath();
+        const marks: Mark[] = [];
         let budgetReached = false;
         for (let px = spacing / 2; px < width && !budgetReached; px += spacing)
           for (let py = spacing / 2; py < height; py += spacing) {
@@ -386,27 +715,33 @@ export default class ODEFields extends PluginController<Settings> {
             if (!roots.values.length) undefinedCount++;
             for (const slope of roots.values) {
               const angle = Math.atan2(-sy * slope, sx);
-              const dx = half * Math.cos(angle);
-              const dy = half * Math.sin(angle);
-              ctx.moveTo(px - dx, py - dy);
-              ctx.lineTo(px + dx, py + dy);
-              this.diagnostics.segments++;
+              // A single equation has no speed; its steepness stands in.
+              marks.push({
+                px,
+                py,
+                ux: Math.cos(angle),
+                uy: Math.sin(angle),
+                speed: Math.hypot(1, slope),
+              });
             }
           }
-        ctx.stroke();
-        const status = this.statuses.get(field.row.id)!;
-        status.text = budgetReached
-          ? "Partial field · computation budget reached; increase segment spacing"
-          : eq.kind === "bounded-implicit"
-            ? `Implicit ODE · incomplete slope search within ±${this.settings.slopeLimit}`
-            : unresolvedCount
-              ? "ODE · some slopes could not be resolved numerically"
-              : degenerateCount
-                ? "ODE · undetermined directions omitted"
-                : undefinedCount
-                  ? "ODE · points without a defined real slope omitted"
-                  : `ODE · ${eq.independent}, ${eq.dependent} slope field`;
-      }
+        this.drawMarks(ctx, marks, field.row.color, half, false);
+        if (!status.error)
+          status.text = budgetReached
+            ? "Partial field · computation budget reached; increase segment spacing"
+            : eq.kind === "bounded-implicit"
+              ? `Implicit ODE · incomplete slope search within ±${this.settings.slopeLimit}`
+              : unresolvedCount
+                ? "ODE · some slopes could not be resolved numerically"
+                : degenerateCount
+                  ? "ODE · undetermined directions omitted"
+                  : undefinedCount
+                    ? "ODE · points without a defined real slope omitted"
+                    : `ODE · ${eq.independent}, ${eq.dependent} slope field`;
+      } else if (!status.error)
+        status.text = field.inline.length
+          ? `Order ${eq.order} ODE`
+          : `Order ${eq.order} · add ${eq.order} initial values to draw a curve`;
       ctx.globalAlpha = 1;
       for (const { row, condition } of field.conditions) {
         if (row.hidden || condition.order !== 0) continue;
@@ -439,70 +774,557 @@ export default class ODEFields extends PluginController<Settings> {
           });
           continue;
         }
-        const initialRoots = eq.sample(condition.at, values);
-        if (
-          !initialRoots.values.length &&
-          !this.startsVertical(eq, condition.at, values)
-        ) {
-          this.statuses.set(row.id, {
-            text: "No isolated real direction at this initial point.",
-            error: true,
-          });
-          continue;
-        }
-        const cached = this.tracesFor(row.id, eq, condition.at, values, b);
-        const reasons: string[] = [];
-        (cached.drawn ?? cached.branches).forEach((halves, branch) => {
-          ctx.strokeStyle = row.color;
-          ctx.lineWidth = 2.5;
-          ctx.setLineDash(branch ? [7, 4] : []);
-          for (const trace of halves) {
-            this.diagnostics.traceReasons.push(trace.reason);
-            // Leaving the screen by a thousand screen heights is where the
-            // trace was told to stop, not a failure of the solution: the
-            // draft reported it as "curve stopped".
-            if (trace.reason !== "growth-limit") reasons.push(trace.reason);
-            ctx.beginPath();
-            trace.points.forEach((point, i) =>
-              i
-                ? ctx.lineTo(X(point.x), Y(point.state[0]))
-                : ctx.moveTo(X(point.x), Y(point.state[0]))
-            );
-            ctx.stroke();
-          }
-          this.diagnostics.curves++;
-        });
-        ctx.setLineDash([]);
-        ctx.fillStyle = row.color;
-        ctx.beginPath();
-        ctx.arc(X(condition.at), Y(condition.value), 4, 0, 2 * Math.PI);
-        ctx.fill();
-        // Closing up and leaving the traced area are where an integral curve
-        // is meant to end.
-        // An integral curve winding onto a cycle never closes exactly, so it
-        // runs until its step budget, which is an expected end for it too.
-        const normal = cached.drawn
-          ? ["complete", "closed", "left-view", "step-limit", "equilibrium"]
-          : ["complete"];
-        const stopped = reasons.find((r) => !normal.includes(r));
-        const closed = reasons.includes("closed");
-        const settles = reasons.includes("equilibrium");
-        this.statuses.set(row.id, {
-          text: stopped
-            ? `Curve stopped: ${stopped.replace(/-/g, " ")} · no continuation assumed`
-            : cached.drawn
-              ? `Integral curve${closed ? ", a closed loop" : settles ? ", ending at an equilibrium" : ""} · followed through vertical tangents, where y is not a function of x`
-              : cached.branches.length > 1
-                ? "Numerical curves · separate slope branches"
-                : "Numerical solution · uniqueness not certified",
-          error: false,
-        });
-        if (eq.order === 1 && cached.branches.length === 1)
-          this.queueExact(row.id, eq, condition, cached);
+        const outcome = this.drawCurve(
+          ctx,
+          X,
+          Y,
+          b,
+          eq,
+          row.id,
+          row.color,
+          condition.at,
+          values
+        );
+        this.statuses.set(row.id, outcome);
+        if (outcome.cached && eq.order === 1)
+          this.queueExact(row.id, eq, condition, outcome.cached);
+      }
+      if (status.error) continue;
+      // Starts typed in the row itself: their outcome joins the row's own.
+      const outcomes = field.inline.map((start, k) =>
+        this.drawCurve(
+          ctx,
+          X,
+          Y,
+          b,
+          eq,
+          `${field.row.id}#${k}`,
+          field.row.color,
+          start.at,
+          start.values
+        )
+      );
+      const failed = outcomes.find((o) => o.error);
+      if (failed) {
+        this.statuses.set(field.row.id, failed);
+      } else if (outcomes.length) {
+        status.text =
+          outcomes.length === 1
+            ? `${status.text} · ${outcomes[0].text}`
+            : `${status.text} · ${outcomes.length} curves`;
+        const only = outcomes[0].cached;
+        if (outcomes.length === 1 && only && eq.order === 1)
+          this.queueExact(field.row.id, eq, field.inline[0].condition, only);
       }
     }
+    for (const field of this.systems) this.drawSystem(ctx, field, b, half);
+    this.drawHover(ctx, width, height);
     this.diagnostics.renderMilliseconds = performance.now() - started;
   }
+
+  /**
+   * Field marks, of one length unless the speed options say otherwise.
+   *
+   * Rafael's choice (2026-12-04): plain slope marks of one length by default;
+   * length and shade by speed, and arrows, are options. Speed is ranked on a
+   * log scale between this view's 10th and 90th percentiles, because a
+   * field's speed spans decades: the triple rings go as r⁶.
+   */
+  private drawMarks(
+    ctx: CanvasRenderingContext2D,
+    marks: Mark[],
+    color: string,
+    half: number,
+    arrows: boolean
+  ) {
+    const { speedLength, speedColor, opacity } = this.settings;
+    const speeds = marks
+      .map((m) => m.speed)
+      .filter((s) => s > 0 && Number.isFinite(s))
+      .sort((p, q) => p - q);
+    const lo = speeds[Math.floor(0.1 * (speeds.length - 1))];
+    const hi = speeds[Math.floor(0.9 * (speeds.length - 1))];
+    const level = (s: number) =>
+      !(s > 0)
+        ? 0
+        : !(hi > lo)
+          ? 1
+          : Math.min(1, Math.max(0, Math.log(s / lo) / Math.log(hi / lo)));
+    // Eight shades, each stroked once: a stroke per mark would be slow.
+    const bins: number[][] = Array.from({ length: 8 }, () => []);
+    for (const m of marks) {
+      const l = level(m.speed);
+      const len = half * (speedLength ? 0.25 + 0.75 * l : 1);
+      const lines = bins[speedColor ? Math.round(l * 7) : 7];
+      const tx = m.px + m.ux * len;
+      const ty = m.py + m.uy * len;
+      lines.push(m.px - m.ux * len, m.py - m.uy * len, tx, ty);
+      if (arrows) {
+        const head = Math.min(5, len * 0.8);
+        for (const turn of [0.45, -0.45]) {
+          const c = Math.cos(turn);
+          const s = Math.sin(turn);
+          lines.push(
+            tx,
+            ty,
+            tx - head * (m.ux * c - m.uy * s),
+            ty - head * (m.ux * s + m.uy * c)
+          );
+        }
+      }
+      this.diagnostics.segments++;
+    }
+    ctx.strokeStyle = color;
+    ctx.lineWidth = this.settings.lineWidth;
+    bins.forEach((lines, i) => {
+      if (!lines.length) return;
+      ctx.globalAlpha = opacity * (speedColor ? 0.15 + (0.85 * i) / 7 : 1);
+      ctx.beginPath();
+      for (let k = 0; k < lines.length; k += 4) {
+        ctx.moveTo(lines[k], lines[k + 1]);
+        ctx.lineTo(lines[k + 2], lines[k + 3]);
+      }
+      ctx.stroke();
+    });
+    ctx.globalAlpha = 1;
+  }
+
+  /** One start's curves for a single ODE, and what the row should say. */
+  private drawCurve(
+    ctx: CanvasRenderingContext2D,
+    X: (x: number) => number,
+    Y: (y: number) => number,
+    b: Bounds,
+    eq: Equation,
+    id: string,
+    color: string,
+    at: number,
+    values: number[]
+  ): Status & { cached?: CachedTraces } {
+    const initialRoots = eq.sample(at, values);
+    if (!initialRoots.values.length && !this.startsVertical(eq, at, values))
+      return {
+        text: "No isolated real direction at this initial point.",
+        error: true,
+      };
+    const cached = this.tracesFor(id, eq, at, values, b);
+    const reasons: string[] = [];
+    (cached.drawn ?? cached.branches).forEach((halves, branch) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash(branch ? [7, 4] : []);
+      for (const trace of halves) {
+        this.diagnostics.traceReasons.push(trace.reason);
+        // Leaving the screen by a thousand screen heights is where the
+        // trace was told to stop, not a failure of the solution: the
+        // draft reported it as "curve stopped".
+        if (trace.reason !== "growth-limit") reasons.push(trace.reason);
+        ctx.beginPath();
+        trace.points.forEach((point, i) =>
+          i
+            ? ctx.lineTo(X(point.x), Y(point.state[0]))
+            : ctx.moveTo(X(point.x), Y(point.state[0]))
+        );
+        ctx.stroke();
+      }
+      this.diagnostics.curves++;
+    });
+    ctx.setLineDash([]);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(X(at), Y(values[0]), 4, 0, 2 * Math.PI);
+    ctx.fill();
+    // Closing up and leaving the traced area are where an integral curve
+    // is meant to end. An integral curve winding onto a cycle never closes
+    // exactly, so it runs until its step budget, which is an expected end
+    // for it too.
+    const normal = cached.drawn
+      ? ["complete", "closed", "left-view", "step-limit", "equilibrium"]
+      : ["complete"];
+    const stopped = reasons.find((r) => !normal.includes(r));
+    const closed = reasons.includes("closed");
+    const settles = reasons.includes("equilibrium");
+    return {
+      text: stopped
+        ? `Curve stopped: ${stopped.replace(/-/g, " ")} · no continuation assumed`
+        : cached.drawn
+          ? `Integral curve${closed ? ", a closed loop" : settles ? ", ending at an equilibrium" : ""} · followed through vertical tangents, where y is not a function of x`
+          : cached.branches.length > 1
+            ? "Numerical curves · separate slope branches"
+            : "Numerical solution · uniqueness not certified",
+      error: false,
+      cached: cached.branches.length === 1 ? cached : undefined,
+    };
+  }
+
+  /**
+   * A planar system: its field, its trajectories with time's direction, and
+   * once found, its equilibria and cycles, labelled on hover.
+   */
+  private drawSystem(
+    ctx: CanvasRenderingContext2D,
+    field: SystemField,
+    b: Bounds,
+    half: number
+  ) {
+    const [first] = field.rows;
+    if (field.rows.every((r) => r.hidden)) return;
+    const { canvas } = ctx;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    const sx = width / (b.right - b.left);
+    const sy = height / (b.top - b.bottom);
+    const X = (x: number) => (x - b.left) * sx;
+    const Y = (y: number) => (b.top - y) * sy;
+    const { system, time } = field;
+    const spacing = Math.max(
+      this.settings.spacing,
+      Math.sqrt((width * height) / 1600)
+    );
+    const marks: Mark[] = [];
+    for (let px = spacing / 2; px < width; px += spacing)
+      for (let py = spacing / 2; py < height; py += spacing) {
+        const [u, v] = system.f(b.left + px / sx, b.top - py / sy, time);
+        const su = sx * u;
+        const sv = -sy * v;
+        const screen = Math.hypot(su, sv);
+        if (!(screen > 0) || !Number.isFinite(screen)) continue;
+        marks.push({
+          px,
+          py,
+          ux: su / screen,
+          uy: sv / screen,
+          speed: Math.hypot(u, v),
+        });
+      }
+    if (!first.hidden)
+      this.drawMarks(
+        ctx,
+        marks,
+        first.color,
+        half,
+        this.settings.marks === "arrows"
+      );
+
+    // Trajectories: the future solid with heads along it, the past lighter.
+    const w = b.right - b.left;
+    const h = b.top - b.bottom;
+    const region = {
+      left: b.left - w,
+      right: b.right + w,
+      bottom: b.bottom - h,
+      top: b.top + h,
+    };
+    const trajectories: Trajectory[] = [];
+    const stops: string[] = [];
+    field.starts.forEach((start, k) => {
+      if (start.row.hidden) return;
+      const id = `${field.rows[0].id}~${k}`;
+      const key = JSON.stringify([
+        this.signature,
+        this.settings.tolerance,
+        start.x,
+        start.y,
+        Math.round(Math.log2(w)),
+        Math.round(Math.log2(h)),
+      ]);
+      let cached = this.trajectories.get(id);
+      if (
+        cached?.key !== key ||
+        cached.region.left > b.left ||
+        cached.region.right < b.right ||
+        cached.region.bottom > b.bottom ||
+        cached.region.top < b.top
+      ) {
+        cached = {
+          key,
+          region,
+          traj: trajectory(
+            system,
+            start.x,
+            start.y,
+            0,
+            b,
+            region,
+            10 ** -this.settings.tolerance
+          ),
+        };
+        this.trajectories.set(id, cached);
+      }
+      const { traj } = cached;
+      trajectories.push(traj);
+      for (const end of [traj.forwardEnd, traj.backwardEnd])
+        if (!["complete", "domain", "step-limit"].includes(end))
+          stops.push(end);
+      const line = (points: { x: number; y: number }[]) => {
+        ctx.beginPath();
+        points.forEach((p, i) =>
+          i ? ctx.lineTo(X(p.x), Y(p.y)) : ctx.moveTo(X(p.x), Y(p.y))
+        );
+        ctx.stroke();
+      };
+      ctx.strokeStyle = start.row.color;
+      ctx.fillStyle = start.row.color;
+      ctx.lineWidth = 2.5;
+      // Choice 4 was left to me: the past is drawn, lighter, so a whole orbit
+      // shows while the way time runs stays plain.
+      ctx.globalAlpha = 0.35;
+      line(traj.backward);
+      ctx.globalAlpha = 1;
+      line(traj.forward);
+      this.arrowheads(
+        ctx,
+        traj.forward.map((p) => [X(p.x), Y(p.y)])
+      );
+      ctx.beginPath();
+      ctx.arc(X(start.x), Y(start.y), 4, 0, 2 * Math.PI);
+      ctx.fill();
+      this.diagnostics.curves++;
+    });
+
+    // Equilibria and cycles: from the last finished analysis, while a new
+    // one for this view waits for the panning to stop.
+    const { id } = first;
+    const key = JSON.stringify([
+      this.signature,
+      Math.round(Math.log2(w)),
+      Math.round(Math.log2(h)),
+      Math.round((4 * b.left) / w),
+      Math.round((4 * b.bottom) / h),
+      [...this.trajectories.entries()]
+        .filter(([k]) => k.startsWith(`${id}~`))
+        .map(([, c]) => c.key),
+    ]);
+    let analysis = this.analyses.get(id);
+    if (analysis?.key !== key) {
+      const area = {
+        left: b.left - w / 4,
+        right: b.right + w / 4,
+        bottom: b.bottom - h / 4,
+        top: b.top + h / 4,
+      };
+      const view = { ...b };
+      const next: Analysis = {
+        key,
+        equilibria: analysis?.equilibria,
+        cycles: analysis?.cycles,
+      };
+      next.run = () => {
+        next.run = undefined;
+        next.equilibria = equilibria(system, area);
+        const cycles: Cycle[] = [];
+        const scale = Math.hypot(w, h);
+        for (const traj of trajectories)
+          for (const c of cyclesOf(system, traj, view))
+            if (!cycles.some((d) => sameCycle(d.points, c.points, scale)))
+              cycles.push(c);
+        next.cycles = cycles;
+      };
+      analysis = next;
+      this.analyses.set(id, next);
+      this.scheduleAnalysis();
+    }
+    const found = analysis.equilibria ?? [];
+    const cycles = analysis.cycles ?? [];
+    for (const cycle of cycles) {
+      const points = cycle.points.map(
+        ([x, y]) => [X(x), Y(y)] as [number, number]
+      );
+      ctx.strokeStyle = first.color;
+      ctx.lineWidth = 3;
+      ctx.setLineDash(
+        cycle.stability === "repelling"
+          ? [8, 5]
+          : cycle.stability === "semi-stable"
+            ? [2, 4]
+            : []
+      );
+      ctx.beginPath();
+      points.forEach(([px, py], i) =>
+        i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)
+      );
+      ctx.closePath();
+      ctx.stroke();
+      ctx.setLineDash([]);
+      this.features.push({
+        points: [...points, points[0]],
+        lines: [
+          `${cycle.stability[0].toUpperCase()}${cycle.stability.slice(1)} cycle`,
+          `period ${short(cycle.period)}`,
+        ],
+      });
+    }
+    for (const e of found) {
+      if (e.x < b.left || e.x > b.right || e.y < b.bottom || e.y > b.top)
+        continue;
+      this.equilibriumMarker(ctx, X(e.x), Y(e.y), e.kind, first.color);
+      this.features.push({
+        points: [[X(e.x), Y(e.y)]],
+        lines: [
+          `${e.kind[0].toUpperCase()}${e.kind.slice(1)} at (${short(e.x)}, ${short(e.y)})`,
+          e.decidedBy === "linearisation"
+            ? e.eigen
+            : `${e.eigen} · decided by trajectories nearby`,
+        ],
+      });
+    }
+    this.diagnostics.systems.push({
+      names: system.names,
+      trajectories: trajectories.length,
+      equilibria: found.map(({ x, y, kind }) => ({ x, y, kind })),
+      cycles: cycles.map(({ period, stability }) => ({ period, stability })),
+    });
+    const base = this.statuses.get(first.id);
+    if (base && !base.error) {
+      const parts = [
+        `System in t · ${system.names[0]} across, ${system.names[1]} up`,
+      ];
+      if (!system.autonomous)
+        parts.push(`field drawn at t = ${short(field.time)}`);
+      if (stops.length)
+        parts.push(
+          `a trajectory stopped: ${stops[0].replace(/-/g, " ")} · no continuation assumed`
+        );
+      if (analysis.equilibria) {
+        const n = found.length;
+        const m = cycles.length;
+        const counts = [
+          n ? `${n} equilibri${n === 1 ? "um" : "a"}` : "",
+          m ? `${m} cycle${m === 1 ? "" : "s"}` : "",
+        ].filter(Boolean);
+        if (counts.length)
+          parts.push(`${counts.join(", ")}; hover a marker to name it`);
+      } else if (system.autonomous) parts.push("looking for equilibria");
+      for (const row of field.rows)
+        this.statuses.set(row.id, { text: parts.join(" · "), error: false });
+    }
+  }
+
+  /** Heads along a path in its direction of travel, every 150 pixels. */
+  private arrowheads(
+    ctx: CanvasRenderingContext2D,
+    points: [number, number][]
+  ) {
+    let next = 60;
+    let travelled = 0;
+    for (let i = 1; i < points.length; i++) {
+      const [ax, ay] = points[i - 1];
+      const [bx, by] = points[i];
+      const d = Math.hypot(bx - ax, by - ay);
+      if (!(d > 0)) continue;
+      for (; travelled + d >= next; next += 150) {
+        const s = (next - travelled) / d;
+        const px = ax + s * (bx - ax);
+        const py = ay + s * (by - ay);
+        const ux = (bx - ax) / d;
+        const uy = (by - ay) / d;
+        ctx.beginPath();
+        ctx.moveTo(px + 6 * ux, py + 6 * uy);
+        ctx.lineTo(px - 5 * ux - 4.5 * uy, py - 5 * uy + 4.5 * ux);
+        ctx.lineTo(px - 5 * ux + 4.5 * uy, py - 5 * uy - 4.5 * ux);
+        ctx.closePath();
+        ctx.fill();
+      }
+      travelled += d;
+      if (next > 2 * (ctx.canvas.clientWidth + ctx.canvas.clientHeight)) break;
+    }
+  }
+
+  /**
+   * Filled attracts, hollow repels, half-filled is a saddle, a ring round a
+   * dot is a center: the mock-up's markers.
+   */
+  private equilibriumMarker(
+    ctx: CanvasRenderingContext2D,
+    px: number,
+    py: number,
+    kind: string,
+    color: string
+  ) {
+    const r = 5.5;
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = "#fff";
+    ctx.beginPath();
+    ctx.arc(px, py, r, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.fillStyle = color;
+    if (/^(stable|attracting)/.test(kind)) {
+      ctx.fill();
+    } else if (kind.includes("saddle")) {
+      ctx.beginPath();
+      ctx.arc(px, py, r, Math.PI / 2, (3 * Math.PI) / 2);
+      ctx.closePath();
+      ctx.fill();
+    } else if (kind === "center") {
+      ctx.beginPath();
+      ctx.arc(px, py, 2, 0, 2 * Math.PI);
+      ctx.fill();
+    } else if (!/^(unstable|repelling)/.test(kind)) {
+      ctx.setLineDash([2, 2]);
+    }
+    ctx.beginPath();
+    ctx.arc(px, py, r, 0, 2 * Math.PI);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  /** The hovered feature's label, beside the pointer. */
+  private drawHover(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number
+  ) {
+    const feature =
+      this.hovered && this.features.find((f) => sameFeature(f, this.hovered!));
+    if (!feature) {
+      this.hovered = undefined;
+      return;
+    }
+    this.hovered = feature;
+    const [ax, ay] =
+      feature.points.length === 1
+        ? feature.points[0]
+        : (this.pointer ?? feature.points[0]);
+    ctx.font = "13px Arial, sans-serif";
+    const lineHeight = 17;
+    const boxW =
+      Math.max(...feature.lines.map((l) => ctx.measureText(l).width)) + 16;
+    const boxH = feature.lines.length * lineHeight + 10;
+    let x = ax + 12;
+    let y = ay - boxH - 8;
+    if (x + boxW > width) x = ax - boxW - 12;
+    if (y < 0) y = ay + 12;
+    if (y + boxH > height) y = height - boxH;
+    ctx.globalAlpha = 0.95;
+    ctx.fillStyle = "#fff";
+    ctx.strokeStyle = "#999";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(x, y, boxW, boxH, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = "#222";
+    feature.lines.forEach((line, i) =>
+      ctx.fillText(line, x + 8, y + 5 + lineHeight * (i + 1) - 4)
+    );
+  }
+
+  /**
+   * Equilibria and cycles once the view has settled: 150 ms after the last
+   * change, so a pan does not search the plane on every frame.
+   */
+  private scheduleAnalysis() {
+    if (this.analysisTimer !== undefined) clearTimeout(this.analysisTimer);
+    this.analysisTimer = setTimeout(() => {
+      this.analysisTimer = undefined;
+      for (const analysis of this.analyses.values()) analysis.run?.();
+      this.requestDraw();
+      this.cc.updateViews();
+    }, 150);
+  }
+
   /**
    * What the plugin made of each row, on the row's own action strip.
    *
@@ -754,6 +1576,8 @@ export default class ODEFields extends PluginController<Settings> {
 
   afterDisable() {
     this.traces.clear();
+    this.trajectories.clear();
+    this.analyses.clear();
     this.active = false;
     this.bridge?.stop(this.owned);
     this.bridge = undefined;
@@ -762,9 +1586,12 @@ export default class ODEFields extends PluginController<Settings> {
     this.calc.unobserve("graphpaperBounds.odeFields");
     if (this.timer !== undefined) clearTimeout(this.timer);
     if (this.frame !== undefined) cancelAnimationFrame(this.frame);
+    if (this.analysisTimer !== undefined) clearTimeout(this.analysisTimer);
     this.timer = undefined;
     this.frame = undefined;
+    this.analysisTimer = undefined;
     this.observer?.disconnect();
+    this.unhover();
     this.canvas?.remove();
     this.canvas = undefined;
     this.owned.clear();
@@ -775,4 +1602,31 @@ export default class ODEFields extends PluginController<Settings> {
     this.exactHandle = undefined;
     this.signature = "";
   }
+}
+
+/** Distance from a point to a segment, in pixels. */
+function segmentDistance(
+  [ax, ay]: [number, number],
+  [bx, by]: [number, number],
+  px: number,
+  py: number
+) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len = dx * dx + dy * dy;
+  const s = len
+    ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len))
+    : 0;
+  return Math.hypot(ax + s * dx - px, ay + s * dy - py);
+}
+
+/** The same feature in a new frame: same label, same place. */
+function sameFeature(a: Feature, b: Feature) {
+  return (
+    a.lines.join() === b.lines.join() &&
+    Math.hypot(
+      a.points[0][0] - b.points[0][0],
+      a.points[0][1] - b.points[0][1]
+    ) < 1
+  );
 }

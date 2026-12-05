@@ -239,3 +239,67 @@ Still open:
 - **The field is drawn on a 2D canvas**, not the shared WebGL renderer. That
   renderer would first need row colours and several branches at a point, and
   a measured gain.
+
+## Starting points in the row, and planar systems (2026-12-04)
+
+Built from the mock-up in `docs/mockups/ode-systems`, with Rafael's answers
+to its five open choices:
+
+1. **Starting points are typed in the ODE's own row**, after the equation:
+   `y' = x + y {0, 1}` starts a curve at (0, 1). Several are `{1,0}{2,1}` or
+   `{(1,0),(2,1)}`. An order-n equation takes n + 1 numbers,
+   `{x₀, y₀, y′₀, …}`. A brace group whose entries compare anything, such as
+   `{x > 0}`, is still a restriction. Separate `y(0) = 1` rows still work.
+2. **The field is plain slope marks by default**, for systems too. Arrows
+   are a setting ("Field marks for systems").
+3. **Every mark has one length by default.** "Length by speed" and "Shade by
+   speed" are settings. Speed is ranked on a log scale between the view's
+   10th and 90th percentiles, because a field's speed spans decades. A single
+   equation has no speed, so its steepness √(1 + y′²) stands in.
+4. **A trajectory's past is drawn lighter.** Rafael left this one to me. The
+   whole orbit shows, and the way time runs stays plain from the heads on the
+   future part.
+5. **Labels show on hover**, for equilibria and cycles. The pointer is
+   watched on the document, because Desmos's own layers over the graph are not
+   inside the overlay canvas's parent.
+
+Two derivative rows form one system in t when either uses the other's
+variable (`x' = y`, `y' = -x`), or when they are `x'` and `y'`. The second
+rule catches an uncoupled pair such as the saddle `x' = x`, `y' = -y`. A lone
+`y' = -x` is still a single ODE in y(x). x runs across and y up, whatever the
+order of the rows. If `t` appears in a row, the field is drawn at the value of
+a `t` slider, or at t = 0, and the row says which.
+
+The analysis is the mock-up's, moved into `system.ts`, and the mock-up now
+imports it:
+
+- Equilibria are found by Newton's method from a grid and classified by the
+  linearisation. Where the linearisation cannot decide, trajectories run
+  round the point decide.
+- Cycles are found where a trajectory's section crossings converge. Each is
+  called attracting, repelling, semi-stable or neutral by perturbing it.
+
+The field and trajectories draw first. Equilibria and cycles are searched
+150 ms after the view stops changing. The last results stay on screen while a
+new search waits.
+
+| Live test (`systems.int.test.ts`)   | Checked                                                                                                 |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `y'=x+y{0,1` typed key by key       | Desmos stores `\left\{0,1\right\}`; the curve draws; the exact solution with e^{x} is found and checked |
+| Van der Pol                         | attracting cycle, period within 10⁻³ of 6.663287; one unstable spiral; label on hover                   |
+| Triple rings, arrows, speed options | r = 1 and 3 attracting, r = 2 repelling, each kept once                                                 |
+| `x'=x`, `y'=-y`                     | paired; one saddle; `y'=-y` alone stays a single ODE                                                    |
+| Lotka–Volterra with sliders         | center at (3, 2) within 10⁻⁶                                                                            |
+
+Screenshots: `docs/assets/ode-fields-inline-start.png`,
+`ode-fields-system-vdp.png`, `ode-fields-system-vdp-hover.png`,
+`ode-fields-system-rings-speed.png`, `ode-fields-system-lotka-volterra.png`.
+
+Not built yet:
+
+- Clicking the graph to add a trajectory, which the mock-up has.
+- Initial times other than 0 for a system's start.
+- Systems of more than two equations, and phase portraits of higher-order
+  equations.
+- Moving the analysis to a worker. A search costs 11–140 ms in the mock-up,
+  and 780 ms for the rings' trajectories, once per settled view.

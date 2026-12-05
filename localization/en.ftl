@@ -427,3 +427,11 @@ ode-fields-opt-slopeLimit-name = Implicit slope search bound
 ode-fields-opt-slopeLimit-desc = Search interval for nonpolynomial implicit equations. This search can miss roots; polynomial equations use a separate root solver.
 ode-fields-opt-throughVertical-name = Follow curves through vertical tangents
 ode-fields-opt-throughVertical-desc = Where the slope becomes vertical, keep tracing the curve along the field instead of stopping. Past that point y is no longer a function of x, so the curve shows the field's integral curve, such as a closed loop.
+ode-fields-opt-marks-name = Field marks for systems
+ode-fields-opt-marks-desc = How a system x′ = …, y′ = … draws its field: plain slope marks, or arrows that point the way time runs.
+ode-fields-opt-marks-slope = Slope marks
+ode-fields-opt-marks-arrows = Arrows
+ode-fields-opt-speedLength-name = Length by speed
+ode-fields-opt-speedLength-desc = Longer marks where the field is faster: the speed of a system, the steepness of a single equation. Off, every mark has the same length.
+ode-fields-opt-speedColor-name = Shade by speed
+ode-fields-opt-speedColor-desc = Stronger color where the field is faster: the speed of a system, the steepness of a single equation.

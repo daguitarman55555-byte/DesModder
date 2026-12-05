@@ -396,6 +396,32 @@ export function compileExpression(
   return compileNumber(node, locals, degreeMode, []);
 }
 
+/** Every name a right-hand side uses, as Desmos's parser reads it. */
+export function identifiersOf(latex: string, cfg: Config): Set<string> {
+  const names = new Set<string>();
+  visit(parseLatex(cfg, latex), (node) => {
+    if (node.type === "Identifier") names.add(node.symbol);
+  });
+  return names;
+}
+
+/** A constant row value such as `1`, `-\frac{1}{2}`, `\pi` or a slider `a`. */
+export function constantOf(
+  latex: string,
+  cfg: Config,
+  definitions: Definitions
+): number {
+  const value = compileNumber(
+    expandDefinitions(parseLatex(cfg, latex), definitions, new Set()),
+    new Set(),
+    false,
+    []
+  )({});
+  if (!Number.isFinite(value))
+    throw Error("Starting values must evaluate to finite numbers.");
+  return value;
+}
+
 export interface Equation extends Notation {
   kind: "polynomial" | "bounded-implicit";
   sample: (x: number, state: readonly number[]) => Roots;

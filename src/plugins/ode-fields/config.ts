@@ -7,6 +7,9 @@ export interface Settings {
   tolerance: number;
   slopeLimit: number;
   throughVertical: boolean;
+  marks: "slope" | "arrows";
+  speedLength: boolean;
+  speedColor: boolean;
 }
 export const config = [
   {
@@ -67,5 +70,24 @@ export const config = [
     type: "boolean",
     key: "throughVertical",
     default: true,
+  },
+  {
+    key: "marks",
+    type: "segmented-options",
+    options: [
+      { name: "slope", i18nKey: "ode-fields-opt-marks-slope" },
+      { name: "arrows", i18nKey: "ode-fields-opt-marks-arrows" },
+    ],
+    default: "slope",
+  },
+  {
+    type: "boolean",
+    key: "speedLength",
+    default: false,
+  },
+  {
+    type: "boolean",
+    key: "speedColor",
+    default: false,
   },
 ] satisfies ConfigItem[];

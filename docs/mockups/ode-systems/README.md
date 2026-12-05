@@ -70,11 +70,14 @@ Recompute times in headless Chrome: 11–140 ms, 780 ms for the rings, whose
 trajectories use their full 20 000 steps turning at 20 rad per unit time. The
 plugin would need the trace cache it already has, and probably a worker.
 
-## Open choices for Rafael
+## Rafael's answers (2026-12-04), now built into the plugin
 
-1. Initial values as a point row `(1, 0)`, as `x(0)=1` and `y(0)=0`, or both
-   (the mock-up reads both).
-2. Field marks by default: arrows, or slope marks.
-3. Arrow length: uniform and shaded by speed, or scaled by speed.
-4. The past of a trajectory: lighter, or not drawn.
-5. Equilibrium and cycle labels: always, or on hover only.
+1. Initial values are typed in the ODE's own row: `y' = … {1, 0}`.
+2. Slope marks by default; arrows are a setting.
+3. One length by default; length and shade by speed are settings.
+4. The past (left to me): drawn lighter.
+5. Labels on hover.
+
+See "Starting points in the row, and planar systems" in
+`docs/NATIVE_ODE_FIELDS.md`. The mock-up's analysis moved into
+`src/plugins/ode-fields/system.ts`, which `engine.ts` now imports.
