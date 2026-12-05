@@ -1,0 +1,5 @@
+[
+  {
+    "blocked": "Error: Failed to launch the browser process!\n[43:43:1205/074342.949529:FATAL:process_singleton_posix.cc(292)] Check failed: . socket() failed: Operation not permitted (1)\n[1205/074342.949784:ERROR:scoped_ptrace_attach.cc(27)] ptrace: Operation not permitted (1)\n\n\nTROUBLESHOOTING: https://pptr.dev/troubleshooting\n"
+  }
+]

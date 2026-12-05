@@ -1,0 +1,11 @@
+Cached Desmos SHA-256: 064bc79f5084e2d27aa1c8cf710d5d351d64be0074b7f6197d0da4bc0cd6e2d1
+PASS docs/mockups/ode-3d-extension/compute.unit.test.ts (6.285 s)
+PASS docs/mockups/ode-3d-extension/reader.unit.test.ts
+PASS src/plugins/ode-fields/worker-tree.unit.test.ts
+PASS docs/mockups/ode-3d-extension/clip.unit.test.ts
+
+Test Suites: 4 passed, 4 total
+Tests:       36 passed, 36 total
+Snapshots:   0 total
+Time:        7.42 s
+Ran all test suites matching /docs\/mockups\/ode-3d-extension|src\/plugins\/ode-fields\/worker-tree.unit.test.ts/i.

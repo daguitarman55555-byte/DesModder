@@ -1,0 +1,25 @@
+{
+  "extends": "../../../tsconfig-base.json",
+  "compilerOptions": {
+    "composite": false,
+    "emitDeclarationOnly": false,
+    "noEmit": true,
+    "target": "es2020",
+    "lib": [
+      "ES2024.Object",
+      "ES2023.Array",
+      "ESNext.Iterator",
+      "ES2021.String",
+      "DOM"
+    ],
+    "noUnusedLocals": false,
+    "noUnusedParameters": false
+  },
+  "include": [
+    "*.ts",
+    "../../../src/types/**/*.d.ts",
+    "../../../localization/**/*.d.ts",
+    "../../../src/globals/**/*.ts"
+  ],
+  "exclude": ["*.unit.test.ts"]
+}
