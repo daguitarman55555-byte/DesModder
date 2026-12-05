@@ -15,6 +15,13 @@ request. What he asked for, in his words:
 > if necessary, ask gpt to make a mockup extension just for this […] so all
 > you have to do is clean it up and make it more efficient
 
+> also ask gpt if we can create our own operators like nabla and del so we
+> can create custom functions like partial derivatives and gradients (kind of
+> like how you added the Ei function and such, add the nabla symbol and the
+> del symbol so that if you type nabla/grad and del/par they appear and then
+> some system like the ode system picks it up on the expression list and
+> evaluates it as it should be evaluated)
+
 Paste everything below the line.
 
 ---
@@ -333,9 +340,10 @@ A zip containing, under `docs/mockups/ode-3d-extension/`:
 
 - It runs in a real desmos.com page inside an extension: no server, no
   external service, nothing sent off the machine.
-- Desmos can't be taught new notation (`Desmos.Private.Parser` has no
-  operator registry). Read rows with the fork's parser, as the 2D mock-ups
-  do.
+- Desmos's evaluator can't be taught new notation
+  (`Desmos.Private.Parser` has no operator registry). What _can_ be
+  changed is what the user is able to type, and what we read: see Part 2.
+  Read rows with the fork's parser, as the 2D mock-ups do.
 - **No dispatch inside a render.** Creating Desmos expressions dispatches.
   Doing it inside DCGView's render throws, and wedges the panel. Defer it,
   and check `isDispatching()`.
@@ -361,3 +369,117 @@ A zip containing, under `docs/mockups/ode-3d-extension/`:
   it.
 - **Don't make product decisions.** Where you would, list the options and
   what each costs.
+
+---
+
+# Part 2 — our own operators: ∇ (nabla, grad) and ∂ (del, partial)
+
+This is a separate question. Answer it with research, a design, and a
+working prototype inside the same mock-up extension.
+
+Rafael wants to type `nabla` (or `grad`) and get ∇, and to type `del` (or
+`par`) and get ∂, in the ordinary Desmos expression list. Rows using them
+should then mean what they mean in mathematics. Some system like ODE
+Fields, which already picks its rows out of the expression list, would
+read them and evaluate them. Cases:
+
+- ∂f/∂x;
+- ∂²f/∂x∂y;
+- ∇f, the gradient, as a vector;
+- ∇·F, the divergence;
+- ∇×F, the curl;
+- ∇²f, the Laplacian;
+- PDEs written with ∂, such as ∂u/∂t + u ∂u/∂x = 0. This is the
+  characteristics engine's input, in the notation of a textbook rather than
+  the subscripts it takes now.
+
+## What already exists to build on
+
+**Special functions** (Ei, Si, Ci, li, Γ, ψ, ζ and others) are made
+typeable by wrapping Desmos's `getMathquillConfig`:
+
+- their names go into MathQuill's `autoOperatorNames`;
+- Greek words go into `autoCommands`;
+- typed key by key, `Ei` becomes `\operatorname{Ei}` and stays that way when
+  the line is edited.
+
+They are then defined as hidden, secret, readonly rows that Desmos itself
+evaluates. Read:
+
+- `src/symbolic/graphInstall.ts`: the install, counted per owner;
+- `src/symbolic/special.ts`: the catalogue, and `ensureSpecialFunctions`;
+- `src/plugins/custom-mathquill-config/index.ts`;
+- the watcher in `src/plugins/physics-lab/index.ts`;
+- `scripts/check-special-functions.cjs`.
+
+Lessons that were measured, not guessed:
+
+- A pasted `\operatorname{Ei}` that wasn't typeable turned back into the
+  letters E·i the moment the line was edited.
+- A single-letter name broke every `+C`.
+- `setState` while the user types steals the cursor. `setExpressions`
+  doesn't, but it drops a folder's `secret`.
+- Test with real key events, typed one key at a time. Text inserted in one
+  go is ignored by MathQuill.
+
+**Rows Desmos can't evaluate.** ODE Fields reads rows such as `y' = …` and
+`u_t + u u_x = 0` out of the expression list itself, through the fork's
+parser (`text-mode-core`, `compileExpression`), and draws them. See
+`src/plugins/ode-fields/index.ts`.
+
+## The difference from Ei
+
+∇ and ∂ are **symbols**, not function names.
+
+- Find out whether MathQuill as Desmos configures it will:
+  - produce `\nabla` and `\partial` from typed words;
+  - keep them through editing;
+  - lay out `\frac{\partial f}{\partial x}`.
+- Then find out what Desmos's parser does with them. It may raise an
+  error, which ODE Fields can tolerate, as it does for its own rows. It
+  may silently misread them. That would be worse: say which.
+- **Check what typing does to the user's ordinary words.** `del`, `par`
+  and `grad` are letters people type: `grad` inside `gradient`, `par`
+  inside `parabola`, and d·e·l as a product of variables. Is there a
+  trigger that turns them into symbols without breaking ordinary typing?
+  Options to compare:
+  - a backslash command (`\nabla`);
+  - a palette key;
+  - only inside our own rows;
+  - only while a plugin is on.
+
+## Two ways the meaning could reach the graph
+
+- **Rewrite into Desmos.** Desmos already differentiates: `\frac{d}{dx}`
+  of an expression in several variables treats the others as constants.
+  So ∂f/∂x could become hidden rows that Desmos evaluates and plots
+  natively:
+  - the gradient becomes a point or a vector;
+  - the divergence becomes a sum of `d/dx` terms.
+    Find out what that costs, what breaks, and whether it works in 3D, so
+    that ∇f can be drawn with `vector()`.
+- **Read and evaluate it ourselves,** as ODE Fields does. The symbolic
+  derivative is in `src/symbolic/` and Physics Lab. The rows are drawn by
+  our renderers.
+
+For each, give:
+
+- what the user sees in the expression list (the row's own result or
+  error);
+- whether it survives save and reload, and sharing to someone without the
+  extension;
+- the cost in typing latency;
+- how it interacts with Vector Tools, whose fields could then be written
+  ∇φ.
+
+## Deliver for Part 2
+
+- A written answer: can it be done, which way, and what it costs.
+- A prototype in the mock-up extension: typing produces ∇ and ∂, and at
+  least ∂f/∂x, ∇f (drawn as 3D arrows) and the ∂-form of the Burgers
+  equation work end to end.
+- Unit tests for the reading and the rewriting.
+- A puppeteer script that types with real key events and screenshots the
+  result.
+- The open choices for Rafael: the trigger words and the two ways above.
+  Don't choose.
