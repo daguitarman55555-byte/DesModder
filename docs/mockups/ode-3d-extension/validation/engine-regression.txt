@@ -1,0 +1,10 @@
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+PASS src/plugins/ode-fields/engine.unit.test.ts (7.441 s)
+PASS src/plugins/ode-fields/characteristics.unit.test.ts (5.692 s)
+PASS src/plugins/ode-fields/system3.unit.test.ts
+
+Test Suites: 3 passed, 3 total
+Tests:       99 passed, 99 total
+Snapshots:   0 total
+Time:        14.897 s
+Ran all test suites matching /src\/plugins\/ode-fields\/engine.unit.test.ts|src\/plugins\/ode-fields\/characteristics.unit.test.ts|src\/plugins\/ode-fields\/system3.unit.test.ts/i.

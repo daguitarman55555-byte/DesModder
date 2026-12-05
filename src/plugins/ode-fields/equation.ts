@@ -393,7 +393,18 @@ export function compileExpression(
 ): (values: Record<string, number>) => number {
   const locals = new Set(variables);
   const node = expandDefinitions(parseLatex(cfg, latex), definitions, locals);
-  return compileNumber(node, locals, degreeMode, []);
+  return compileExpressionTree(node, variables, degreeMode);
+}
+
+/** Compile an already expanded, structured-cloneable tree in a worker.
+ * Keep the numeric semantics identical to native-row compilation; never ship
+ * executable source or recreate Desmos's parser in the worker. */
+export function compileExpressionTree(
+  node: Node,
+  variables: readonly string[],
+  degreeMode = false
+): (values: Record<string, number>) => number {
+  return compileNumber(node, new Set(variables), degreeMode, []);
 }
 
 /** Every name a right-hand side uses, as Desmos's parser reads it. */

@@ -59,7 +59,7 @@ const config = () => {
 };
 
 // A derivative row's left side, as Desmos stores it: x', \dot{x}, dx/dt.
-const DERIVATIVE = [
+export const DERIVATIVE = [
   /^([a-zA-Z])'\s*=(.+)$/,
   /^\\dot\{([a-zA-Z])\}\s*=(.+)$/,
   /^\\frac\{d([a-zA-Z])\}\{dt\}\s*=(.+)$/,
