@@ -12,6 +12,48 @@ import {
   BANDS,
   point,
 } from "../../../src/plugins/ode-fields/desmos3d";
+import { COLOR_STOPS, colorAt, vertexNormals, type P3 } from "./surface";
+
+// The surface shader: u is the height, blended through the colour map per
+// pixel, and lit by an interpolated normal, so neither the colour nor the
+// light steps from triangle to triangle. Lit from both sides, as the
+// camera may look from under the sheet. Pixels outside the box are dropped,
+// as Desmos drops its own surfaces there.
+const SURFACE_VERTEX = `#version 300 es
+in vec3 p;in vec3 n;uniform mat4 m;
+out vec3 world;out vec3 normal;
+void main(){world=p;normal=n;gl_Position=m*vec4(p,1.);}`;
+const SURFACE_FRAGMENT = `#version 300 es
+precision highp float;
+in vec3 world;in vec3 normal;
+uniform vec2 range;uniform vec3 stops[${COLOR_STOPS.length}];
+uniform vec3 lo;uniform vec3 hi;
+out vec4 c;
+void main(){
+  if(any(lessThan(world,lo))||any(greaterThan(world,hi)))discard;
+  float t=clamp((world.z-range.x)/max(range.y-range.x,1e-12),0.,1.)*${COLOR_STOPS.length - 1}.;
+  int i=min(int(floor(t)),${COLOR_STOPS.length - 2});
+  vec3 col=mix(stops[i],stops[i+1],t-float(i));
+  float light=0.55+0.45*abs(dot(normalize(normal),normalize(vec3(0.35,0.45,1.))));
+  c=vec4(col*light,1.);
+}`;
+/** A colour as #rrggbb, darkened by `light` (1 is unchanged). */
+function hex(rgb: P3, light = 1) {
+  return (
+    "#" +
+    rgb
+      .map((v) =>
+        Math.round(Math.min(1, Math.max(0, v * light)) * 255)
+          .toString(16)
+          .padStart(2, "0")
+      )
+      .join("")
+  );
+}
+/** The same light as the shader, from the up component of a unit normal. */
+function shade(nz: number) {
+  return 0.55 + 0.45 * nz;
+}
 export const PREFIX =
   "odemock" + Math.random().toString(36).slice(2).replace(/[0-9]/g, "a");
 export function* nativeRows(scene: any): Generator<any> {
@@ -54,8 +96,9 @@ export function* nativeRows(scene: any): Generator<any> {
       { color: "#888888" }
     );
   }
-  if (scene.triangles.length) {
-    const values = scene.triangles.map(
+  const tris = [...scene.triangles, ...(scene.walls ?? [])];
+  if (tris.length) {
+    const values = tris.map(
       (t: any) => t.reduce((s: number, p: any) => s + p[2], 0) / 3
     );
     let lo = Infinity,
@@ -64,15 +107,10 @@ export function* nativeRows(scene: any): Generator<any> {
       lo = Math.min(lo, v);
       hi = Math.max(hi, v);
     }
-    for (let i = 0; i < scene.triangles.length; i += 120)
-      yield* bandedSurface(
-        PREFIX + "s" + i,
-        scene.triangles.slice(i, i + 120),
-        values.slice(i, i + 120),
-        lo,
-        hi,
-        BANDS
-      );
+    // One set of rows per colour band for the whole surface, each list cut
+    // at 10 000 inside bandedSurface: at most four rows a band. Banding
+    // every 120 triangles apart made about 1300 rows for one surface.
+    yield* bandedSurface(PREFIX + "s", tris, values, lo, hi, BANDS);
   }
 }
 export class Renderer {
@@ -84,6 +122,12 @@ export class Renderer {
   private gl: any;
   private shader: any;
   private buffer: any;
+  // The smooth surface: its own program, and buffers built once per scene.
+  private surfaceShader: any;
+  private surfaceBuffers: any;
+  private surfaceOf: any;
+  private flat: any[] = [];
+  private flatOf: any;
   scene: any;
   mode = "canvas";
   time = 0;
@@ -122,6 +166,9 @@ export class Renderer {
     if (this.mode === mode && (this.ctx || this.gl)) return;
     this.gl?.deleteBuffer(this.buffer);
     this.gl?.deleteProgram(this.shader);
+    this.dropSurface();
+    this.gl?.deleteProgram(this.surfaceShader);
+    this.surfaceShader = undefined;
     this.gl?.getExtension("WEBGL_lose_context")?.loseContext();
     this.frames = [];
     this.redrawIntervals = [];
@@ -146,8 +193,127 @@ export class Renderer {
         `#version 300 es\nprecision highp float;uniform vec4 color;out vec4 c;void main(){c=color;}`
       );
       this.buffer = gl.createBuffer();
+      this.surfaceShader = program(gl, SURFACE_VERTEX, SURFACE_FRAGMENT);
     } else this.ctx = this.canvas.getContext("2d");
     this.draw();
+  }
+  private dropSurface() {
+    for (const b of this.surfaceBuffers?.buffers ?? [])
+      this.gl?.deleteBuffer(b);
+    this.surfaceBuffers = undefined;
+    this.surfaceOf = undefined;
+  }
+  /**
+   * Positions, values and normals of the sheets and walls, uploaded once
+   * per scene. Sheets and walls get their normals apart, so a cliff's
+   * shading never bleeds into the sheet along its top edge.
+   */
+  private surfaceMesh(gl: WebGL2RenderingContext) {
+    if (this.surfaceOf === this.scene && this.surfaceBuffers)
+      return this.surfaceBuffers;
+    this.dropSurface();
+    const box = this.scene.box;
+    const scale: P3 = [
+      box.xmax - box.xmin || 1,
+      box.ymax - box.ymin || 1,
+      box.zmax - box.zmin || 1,
+    ];
+    const groups = [this.scene.triangles, this.scene.walls ?? []];
+    const position: number[] = [];
+    let normal: number[] = [];
+    for (const g of groups) {
+      for (const t of g) for (const p of t) position.push(p[0], p[1], p[2]);
+      // concat, not push(...): a fine sheet has more normals than a call
+      // may take arguments.
+      normal = normal.concat(vertexNormals(g, scale));
+    }
+    const upload = (data: number[]) => {
+      const b = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
+      return b;
+    };
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let i = 2; i < position.length; i += 3) {
+      lo = Math.min(lo, position[i]);
+      hi = Math.max(hi, position[i]);
+    }
+    const buffers = [upload(position), upload(normal)];
+    this.surfaceBuffers = {
+      buffers,
+      count: position.length / 3,
+      lo,
+      hi,
+      scale,
+    };
+    this.surfaceOf = this.scene;
+    return this.surfaceBuffers;
+  }
+  private drawSurface(gl: WebGL2RenderingContext, matrix: number[]) {
+    if (!this.scene.triangles.length) return;
+    const mesh = this.surfaceMesh(gl);
+    const s = this.surfaceShader;
+    gl.useProgram(s);
+    const u = (name: string) => gl.getUniformLocation(s, name);
+    gl.uniformMatrix4fv(u("m"), false, new Float32Array(matrix));
+    gl.uniform2f(u("range"), mesh.lo, mesh.hi);
+    gl.uniform3fv(u("scale"), mesh.scale);
+    gl.uniform3fv(u("stops"), COLOR_STOPS.flat());
+    // Keep only what lies in the box, as Desmos shows it.
+    const v =
+      this.calc.controller.grapher3d.viewportController?.getViewport?.() ??
+      this.scene.box;
+    gl.uniform3f(u("lo"), v.xmin, v.ymin, v.zmin);
+    gl.uniform3f(u("hi"), v.xmax, v.ymax, v.zmax);
+    [
+      ["p", mesh.buffers[0]],
+      ["n", mesh.buffers[1]],
+    ].forEach(([name, b]) => {
+      const at = gl.getAttribLocation(s, name);
+      gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      gl.enableVertexAttribArray(at);
+      gl.vertexAttribPointer(at, 3, gl.FLOAT, false, 0, 0);
+    });
+    gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+    for (const name of ["p", "n"])
+      gl.disableVertexAttribArray(gl.getAttribLocation(s, name));
+  }
+  /** Canvas 2D's surface: coloured, shaded triangles, made once a scene. */
+  private flatSurface(): any[] {
+    if (this.flatOf === this.scene) return this.flat;
+    const box = this.scene.box;
+    const scale: P3 = [
+      box.xmax - box.xmin || 1,
+      box.ymax - box.ymin || 1,
+      box.zmax - box.zmin || 1,
+    ];
+    let lo = Infinity,
+      hi = -Infinity;
+    for (const g of [this.scene.triangles, this.scene.walls ?? []])
+      for (const t of g)
+        for (const p of t) {
+          lo = Math.min(lo, p[2]);
+          hi = Math.max(hi, p[2]);
+        }
+    this.flat = [];
+    // Sheets and walls normalled apart, as in WebGL.
+    for (const g of [this.scene.triangles, this.scene.walls ?? []]) {
+      const normals = vertexNormals(g, scale);
+      g.forEach((t: any, f: number) => {
+        const value = t.reduce((s: number, p: any) => s + p[2], 0) / 3;
+        const nz = Math.abs(
+          (normals[9 * f + 2] + normals[9 * f + 5] + normals[9 * f + 8]) / 3
+        );
+        this.flat.push({
+          p: t,
+          color: hex(colorAt((value - lo) / (hi - lo || 1)), shade(nz)),
+          surface: true,
+        });
+      });
+    }
+    this.flatOf = this.scene;
+    return this.flat;
   }
   draw() {
     if (!this.camera || !this.scene || this.mode === "native") {
@@ -189,25 +355,10 @@ export class Renderer {
           });
       for (const a of this.scene.arrows)
         primitives.push({ p: a, color: "#888888", arrow: true });
-      const tris = this.scene.triangles,
-        values = tris.flatMap((t: any) => t.map((p: any) => p[2]));
-      let lo = Infinity,
-        hi = -Infinity;
-      for (const v of values) {
-        lo = Math.min(lo, v);
-        hi = Math.max(hi, v);
-      }
-      for (const t of tris) {
-        const value = t.reduce((s: number, p: any) => s + p[2], 0) / 3;
-        const k = Math.max(
-          0,
-          Math.min(
-            BANDS.length - 1,
-            Math.floor(((value - lo) / (hi - lo || 1)) * BANDS.length)
-          )
-        );
-        primitives.push({ p: t, color: BANDS[k] });
-      }
+      // WebGL draws the surface itself, smoothly (drawSurface). Canvas 2D
+      // fills each triangle with the colour map at its mean u, lit by its
+      // own slope: on the fine mesh the steps are too small to see.
+      if (!this.gl) primitives = primitives.concat(this.flatSurface());
     }
     for (const p of this.scene.profile ?? [])
       for (let i = 1; i < p.length; i++)
@@ -265,6 +416,7 @@ export class Renderer {
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.enable(gl.DEPTH_TEST);
+      if (this.mode !== "hybrid") this.drawSurface(gl, matrix);
       gl.useProgram(this.shader);
       gl.uniformMatrix4fv(
         gl.getUniformLocation(this.shader, "m"),
@@ -329,6 +481,12 @@ export class Renderer {
         if (p.q.length === 3) {
           ctx.closePath();
           ctx.fill();
+          // Stroked in its own colour, thinly: covers the hairline seams
+          // antialiasing leaves between neighbouring fills.
+          if (p.surface) {
+            ctx.lineWidth = 0.75;
+            ctx.stroke();
+          }
         } else if (p.q.length === 1) {
           ctx.arc(p.q[0].x, p.q[0].y, 4, 0, 2 * Math.PI);
           ctx.fill();
@@ -361,6 +519,8 @@ export class Renderer {
       g.onRedraw3dResults = this.original;
     this.gl?.deleteBuffer(this.buffer);
     this.gl?.deleteProgram(this.shader);
+    this.dropSurface();
+    this.gl?.deleteProgram(this.surfaceShader);
     this.canvas.remove();
   }
 }

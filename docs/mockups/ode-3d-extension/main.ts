@@ -214,6 +214,8 @@ async function start(workerURL: string) {
             resolution: Number(el("resolution").value),
             time,
             fold,
+            // How fine a surface to build: native rows are parsed as text.
+            mode,
             degreeMode: !!calc.getState().graph?.degreeMode,
           });
         })

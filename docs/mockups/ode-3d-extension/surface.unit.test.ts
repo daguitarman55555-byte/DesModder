@@ -1,0 +1,102 @@
+import {
+  colorAt,
+  COLOR_STOPS,
+  shockSurface,
+  vertexNormals,
+  zip,
+  type P3,
+  type ShockSource,
+} from "./surface";
+
+const levels = (n: number, top: number) =>
+  Array.from({ length: n }, (_, i) => (top * i) / (n - 1));
+
+// Burgers from a jump down 1 → 0: a shock at x = t/2 from the start.
+const jump: ShockSource = {
+  profile: (v, hs) => ({ u: hs.map((h) => (h < v / 2 ? 1 : 0)) }),
+  shocksAt: (v) => (v > 0 ? [{ h: v / 2, left: 1, right: 0 }] : []),
+};
+
+// A shock born at t = 1 at x = 0, its jump growing from nothing; before it,
+// a continuous ramp, and after it the same ramp with the jump added.
+const jumpAt = (v: number) => (v > 1 ? Math.min(1, v - 1) : 0);
+const born: ShockSource = {
+  profile: (v, hs) => ({
+    u: hs.map((h) => Math.tanh(-h) + (h < 0 ? jumpAt(v) : -jumpAt(v))),
+  }),
+  shocksAt: (v) =>
+    v > 1 ? [{ h: 1e-9, left: jumpAt(v), right: -jumpAt(v) }] : [],
+};
+
+test("zip joins two rows of different lengths with no gaps", () => {
+  const a: P3[] = [0, 1, 2].map((x) => [x, 0, 0]);
+  const b: P3[] = [0, 0.5, 1, 1.5, 2].map((x) => [x, 1, 0]);
+  const t = zip(a, b);
+  expect(t).toHaveLength(a.length + b.length - 2);
+  // Every point is used.
+  for (const p of [...a, ...b])
+    expect(t.some((tri) => tri.includes(p))).toBe(true);
+});
+
+test("no sheet triangle crosses the shock, and the walls meet the sheets", () => {
+  const { sheets, walls } = shockSurface(jump, -2, 3, levels(20, 2), 50);
+  for (const tri of sheets) {
+    // A triangle spans two rows; on each, its points sit on one side of
+    // that row's shock, or on it.
+    // (A data jump's shock starts a hair above t = 0, at x = 5e-9.)
+    const sides = tri.map((p) =>
+      Math.sign(Math.round((p[0] - p[1] / 2) * 1e6))
+    );
+    expect(sides.includes(1) && sides.includes(-1)).toBe(false);
+  }
+  const sheetPoints = new Set(sheets.flat().map((p) => p.join()));
+  // Every wall corner is a sheet corner: watertight at the cliff.
+  for (const p of walls.flat())
+    if (p[1] > 0) expect(sheetPoints.has(p.join())).toBe(true);
+  // The cliff is the full jump: top 1, bottom 0, at x = t/2.
+  const tops = walls.flat().filter((p) => p[1] === 2);
+  expect(new Set(tops.map((p) => p[2]))).toEqual(new Set([1, 0]));
+  for (const p of tops) expect(p[0]).toBeCloseTo(1, 12);
+});
+
+test("a shock born mid-way starts as a wall of no height", () => {
+  const { sheets, walls } = shockSurface(born, -2, 2, levels(41, 3), 60);
+  expect(sheets.length).toBeGreaterThan(0);
+  const heights = walls.map(
+    (t) => Math.max(...t.map((p) => p[2])) - Math.min(...t.map((p) => p[2]))
+  );
+  // The first wall, at its birth, has no height; later ones grow to 2.
+  expect(Math.min(...heights)).toBeLessThan(0.2);
+  expect(Math.max(...heights)).toBeCloseTo(2, 6);
+  // No sheet before birth crosses x = 0 with a jump: the sheet is continuous.
+  for (const tri of sheets) {
+    const us = tri.map((p) => p[2]);
+    expect(Math.max(...us) - Math.min(...us)).toBeLessThan(0.5);
+  }
+});
+
+test("normals of a tilted plane are its own normal, at every vertex", () => {
+  const a: P3[] = [0, 1, 2].map((x) => [x, 0, x]);
+  const b: P3[] = [0, 1, 2].map((x) => [x, 1, x]);
+  const n = vertexNormals(zip(a, b), [1, 1, 1]);
+  for (let i = 0; i < n.length; i += 3) {
+    expect(n[i]).toBeCloseTo(-Math.SQRT1_2, 12);
+    expect(n[i + 1]).toBeCloseTo(0, 12);
+    expect(n[i + 2]).toBeCloseTo(Math.SQRT1_2, 12);
+  }
+  // A box ten times as long in x is squeezed to fit: the same slope looks
+  // ten times as steep, and is shaded so.
+  const m = vertexNormals(zip(a, b), [10, 1, 1]);
+  expect(m[2]).toBeCloseTo(1 / Math.hypot(1, 10), 12);
+});
+
+test("the colour map blends between its stops", () => {
+  expect(colorAt(0)).toEqual(COLOR_STOPS[0]);
+  expect(colorAt(1)).toEqual(COLOR_STOPS[COLOR_STOPS.length - 1]);
+  const half = colorAt(0.5 / (COLOR_STOPS.length - 1));
+  for (let k = 0; k < 3; k++)
+    expect(half[k]).toBeCloseTo(
+      (COLOR_STOPS[0][k] + COLOR_STOPS[1][k]) / 2,
+      12
+    );
+});

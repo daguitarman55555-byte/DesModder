@@ -13,6 +13,7 @@ import {
   shockCurves,
 } from "../../../src/plugins/ode-fields/characteristics";
 import { gridTriangles } from "../../../src/plugins/ode-fields/desmos3d";
+import { shockSurface } from "./surface";
 // Messages cross a browser boundary. Reader validation happens before sending;
 // computations below still refuse non-finite geometry before rendering.
 export function compute(j: any, emit: (v: any) => void) {
@@ -31,8 +32,11 @@ export function compute(j: any, emit: (v: any) => void) {
     scene.curves.push({ points, color });
   };
   if (q.kind === "scalar") {
+    // The overlays take a fine grid, for a smooth sheet; native rows keep
+    // the coarse one, as every triangle there is text Desmos must parse.
+    const native = j.mode === "native" || j.mode === "hybrid";
     const f = compileExpressionTree(q.tree, ["x", "y", "z"], j.degreeMode),
-      n = j.resolution;
+      n = native ? j.resolution : Math.max(100, j.resolution);
     scene.triangles = gridTriangles(n, n, (i, k) => {
       const x = j.box.xmin + ((j.box.xmax - j.box.xmin) * i) / (n - 1),
         y = j.box.ymin + ((j.box.ymax - j.box.ymin) * k) / (n - 1),
@@ -205,39 +209,37 @@ export function compute(j: any, emit: (v: any) => void) {
   } else {
     const ent = entropy(pde, data, view);
     if (failed(ent)) throw Error(ent.error);
+    // Smooth sheets between shocks, cut exactly at them, with the cliff
+    // walls apart. The overlays take a fine mesh; native rows a coarse one,
+    // as every triangle there is text Desmos must parse.
+    // Canvas 2D fills and sorts every triangle each frame, so it gets a
+    // middle mesh: the fine one cost it 40-60 ms a frame.
+    const native = j.mode === "native" || j.mode === "hybrid";
+    const canvas = j.mode === "canvas";
+    const rowsUp = native ? n : canvas ? Math.max(30, n) : Math.max(60, 2 * n);
+    const across = native
+      ? n
+      : canvas
+        ? Math.max(80, 3 * n)
+        : Math.max(160, 5 * n);
+    // The profile at the time bar is drawn as finely as the surface.
     const xs = Array.from(
-      { length: n },
-      (_, i) => view.left + ((view.right - view.left) * i) / (n - 1)
+      { length: across },
+      (_, i) => view.left + ((view.right - view.left) * i) / (across - 1)
     );
-    const levels = Array.from(
-      { length: n },
-      (_, i) =>
-        Math.max(data.at, view.bottom) +
-        ((view.top - Math.max(data.at, view.bottom)) * i) / (n - 1)
+    const bottom = Math.max(data.at, view.bottom);
+    const surface = shockSurface(
+      { profile: (v, hs) => ent.profile(v, hs, true), shocksAt: ent.shocksAt },
+      view.left,
+      view.right,
+      Array.from(
+        { length: rowsUp },
+        (_, i) => bottom + ((view.top - bottom) * i) / (rowsUp - 1)
+      ),
+      across
     );
-    const profiles = levels.map((t) => ent.profile(t, xs, true));
-    const shocks = levels.map((t) => ent.shocksAt(t, xs));
-    scene.triangles = gridTriangles(
-      n,
-      n,
-      (i, k) => [xs[i], levels[k], profiles[k].u[i]],
-      undefined,
-      (a, b) => {
-        const k = Math.max(
-          0,
-          Math.min(
-            n - 1,
-            Math.round(
-              (((a[1] + b[1]) / 2 - levels[0]) / (levels[n - 1] - levels[0])) *
-                (n - 1)
-            )
-          )
-        );
-        return shocks[k].some(
-          (s) => Math.min(a[0], b[0]) <= s.h && s.h <= Math.max(a[0], b[0])
-        );
-      }
-    ).tris;
+    scene.triangles = surface.sheets;
+    scene.walls = surface.walls;
     scene.shocks = shockCurves(
       ent,
       data,
@@ -261,21 +263,6 @@ export function compute(j: any, emit: (v: any) => void) {
     scene.findings.push(
       "Grey characteristics show the continuing fold, not entropy trajectories after breaking."
     );
-    // A cliff is a separate wall at the shock location, never a stretched
-    // cell of the smooth surface. Do not bridge topology changes.
-    for (let k = 1; k < shocks.length; k++)
-      for (const a of shocks[k - 1]) {
-        const candidates = shocks[k].filter(
-          (b) => Math.abs(b.h - a.h) < (4 * (view.right - view.left)) / (n - 1)
-        );
-        if (candidates.length !== 1) continue;
-        const b = candidates[0];
-        const A = [a.h, levels[k - 1], a.left],
-          B = [a.h, levels[k - 1], a.right],
-          C = [b.h, levels[k], b.right],
-          D = [b.h, levels[k], b.left];
-        scene.triangles.push([A, B, C], [A, C, D]);
-      }
     scene.findings.push(
       "Shock walls visualize the discontinuity; their interior is not a classical PDE solution."
     );
