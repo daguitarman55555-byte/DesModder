@@ -294,6 +294,64 @@ export function oscillatoryTail(g: Fn, A: number, half: number): number {
   return wynn(sums);
 }
 
+/**
+ * ∫_A^∞ g for a g that oscillates at a frequency nobody told us: the tail is
+ * cut at g's own zero crossings, each lobe integrated, and the alternating
+ * partial sums accelerated. The Hilbert transform of cos t needs this: its
+ * integrand decays only as 1/τ.
+ */
+export function zeroCrossingTail(g: Fn, A: number): number {
+  const zeros: number[] = [A];
+  const step = 0.05;
+  let previous = g(A);
+  for (let t = A + step; t < A + 600 && zeros.length < 41; t += step) {
+    const value = g(t);
+    if (
+      Number.isFinite(value) &&
+      Number.isFinite(previous) &&
+      value * previous < 0
+    ) {
+      let lo = t - step;
+      let hi = t;
+      for (let i = 0; i < 40; i++) {
+        const mid = (lo + hi) / 2;
+        if (g(mid) * g(lo) <= 0) hi = mid;
+        else lo = mid;
+      }
+      zeros.push((lo + hi) / 2);
+    }
+    previous = value;
+  }
+  if (zeros.length < 8) return expSinh(g, A);
+  const sums: number[] = [];
+  let total = 0;
+  for (let k = 0; k + 1 < zeros.length; k++) {
+    total += gaussPanels(g, zeros[k], zeros[k + 1], 2);
+    sums.push(total);
+  }
+  return wynn(sums);
+}
+
+/** ∫_0^∞ g for a g that may not decay fast: a core, then a lobe-by-lobe tail. */
+export function slowHalfLine(g: Fn, breaks: number[] = []): number {
+  if (decayEdge(g, 1, 1e-10) <= 400) return halfLine(g, breaks);
+  const A = 60;
+  const cuts = [
+    0,
+    ...breaks.filter((b) => b > 0 && b < A).sort((p, q) => p - q),
+    A,
+  ];
+  let core = 0;
+  for (let i = 0; i + 1 < cuts.length; i++)
+    core += gaussPanels(
+      g,
+      cuts[i],
+      cuts[i + 1],
+      Math.max(4, Math.ceil(4 * (cuts[i + 1] - cuts[i])))
+    );
+  return core + zeroCrossingTail(g, A);
+}
+
 const CORE = 60;
 
 /** Whether |f| falls well below its peak far out on one side. */

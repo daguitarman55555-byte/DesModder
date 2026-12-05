@@ -15,6 +15,7 @@
 import {
   add,
   dependsOn,
+  fold,
   evaluate,
   identifiersIn,
   implicitProducts,
@@ -42,10 +43,12 @@ import {
   inverseZNumeric,
   oscillatoryWholeLine,
   oscillatoryTail,
+  slowHalfLine,
   talbot,
   type C,
 } from "./numeric";
 import { numericValue, ratFromNode } from "./ratfunc";
+import { tidySigns } from "./signs";
 import * as Q from "../rational";
 
 export { TransformError };
@@ -504,7 +507,7 @@ function numericFor(
     case "hilbert":
       return (x) =>
         real(
-          halfLine((tau) => (at(x - tau) - at(x + tau)) / tau, []) / Math.PI
+          slowHalfLine((tau) => (at(x - tau) - at(x + tau)) / tau) / Math.PI
         );
   }
 }
@@ -590,7 +593,7 @@ export function transform(
         ? "No exact rule reaches this signal; the numerical transform still works."
         : error.message;
   try {
-    exact = exactFor(kind, f, from, to);
+    exact = tidy(exactFor(kind, f, from, to));
   } catch (error) {
     if (!(error instanceof TransformError)) throw error;
     refusal = reason(error);
@@ -599,7 +602,7 @@ export function transform(
     const s = substitute(f, values, from);
     if (s.used.length) {
       try {
-        exact = exactFor(kind, s.node, from, to);
+        exact = tidy(exactFor(kind, s.node, from, to));
         substituted = s.used;
         refusal = undefined;
       } catch (again) {
@@ -632,6 +635,19 @@ export function transform(
       !!info.discreteOut
     );
   return answer;
+}
+
+/**
+ * The tables build answers term by term, and a sign can come out twice:
+ * fold collects, and tidySigns puts each minus where a reader writes it:
+ * 2w/q rather than -(-2w)/q, b - a rather than -(a - b).
+ */
+function tidy(exact: ExactAnswer): ExactAnswer {
+  return {
+    ...exact,
+    re: tidySigns(fold(exact.re)),
+    im: tidySigns(fold(exact.im)),
+  };
 }
 
 /** The free letter the signal is a function of, when the default is absent. */

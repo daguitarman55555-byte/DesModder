@@ -17,7 +17,7 @@ const cfg = buildConfigFromGlobals(window.Desmos, calc);
 const parse = (latex: string) => parseLatex(cfg, latex);
 const emitCfg = buildConfig({
   commandNames:
-    "sin cos tan sec csc cot ln log exp sqrt sinh cosh tanh arcsin arccos arctan omega",
+    "sin cos tan sec csc cot ln log exp sqrt sinh cosh tanh arcsin arccos arctan omega pi",
 });
 const emit = (node: Node) => toLatex(emitCfg, node);
 
@@ -53,6 +53,33 @@ const cases: [TransformKind, string, string][] = [
   ["hankel", String.raw`e^{-r^{2}}`, ""],
   ["hilbert", String.raw`\frac{1}{t^{2}+1}`, String.raw`\frac{x}{x^{2}+1}`],
   ["hilbert", String.raw`\frac{1}{\left(t^{2}+1\right)^{2}}`, ""],
+  // The box as people type it, with bars in the condition: the numerical
+  // side read the bars as false and gave 0 everywhere.
+  ["fourier", String.raw`\left\{\left|t\right|<1:1,0\right\}`, ""],
+  // An integrand that decays only as 1/τ: the tail is summed lobe by lobe.
+  ["hilbert", String.raw`\cos t`, ""],
+  ["hilbert", String.raw`\sin\left(2t\right)`, ""],
+  // Signs where a reader puts them, and a half under a bar.
+  [
+    "fouriersin",
+    String.raw`te^{-t}`,
+    String.raw`\frac{2\omega}{\left(\omega^{2}+1\right)^{2}}`,
+  ],
+  [
+    "fouriercos",
+    String.raw`\frac{1}{t^{2}+1}`,
+    String.raw`\frac{\pi e^{-\left|\omega\right|}}{2}`,
+  ],
+  [
+    "invfourier",
+    String.raw`\frac{2}{\omega^{2}+1}`,
+    String.raw`e^{-\left|t\right|}`,
+  ],
+  [
+    "hankel",
+    String.raw`r^{2}e^{-r^{2}}`,
+    String.raw`\frac{e^{-\frac{k^{2}}{4}}}{2}-\frac{e^{-\frac{k^{2}}{4}}k^{2}}{8}`,
+  ],
 ];
 
 describe.each(cases)("%s of %s", (kind, f, expected) => {

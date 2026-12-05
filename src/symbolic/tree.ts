@@ -430,8 +430,34 @@ export function mapChildNodes(node: Node, on: (child: Node) => Node): Node {
  */
 export function normsToAbs(node: Node): Node {
   if (node.type === "Norm") return call("abs", normsToAbs(node.arg));
+  // mapChildNodes stops at a piecewise; |t| < 1 in its condition is the
+  // commonest place to type bars, and a Norm left there made the condition
+  // false at every point, so a box evaluated to 0 everywhere.
+  if (CONDITIONAL.has(node.type)) {
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(node))
+      out[key] = Array.isArray(value)
+        ? value.map((v) => (isChild(v) ? normsToAbs(v) : v))
+        : isChild(value)
+          ? normsToAbs(value)
+          : value;
+    return out as unknown as Node;
+  }
   return mapChildNodes(node, normsToAbs);
 }
+
+const CONDITIONAL = new Set([
+  "Piecewise",
+  "Restriction",
+  "Comparator",
+  "ComparatorChain",
+  "Or",
+]);
+
+const isChild = (value: unknown): value is Node =>
+  value !== null &&
+  typeof value === "object" &&
+  typeof (value as { type?: unknown }).type === "string";
 
 /** A name nothing in `node` already uses, for a substitution's placeholder. */
 export function freshName(node: Node, preferred: readonly string[]): string {

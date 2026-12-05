@@ -15,6 +15,7 @@ import {
   greatestCommonDivisor,
   identifiersIn,
   nodeCount,
+  normsToAbs,
   quotientFactors,
   rationalNode,
   rationalOf,
@@ -238,5 +239,43 @@ describe("comparing two trees", () => {
     void args;
     expect(sameTree(call, withoutArgs as unknown as Node)).toBe(false);
     expect(sameTree(withoutArgs as unknown as Node, call)).toBe(false);
+  });
+});
+
+describe("normsToAbs", () => {
+  const bars = { type: "Norm", arg: x } as unknown as Node;
+  test("reaches into a piecewise condition", () => {
+    // {|x| < 1: 1, 0}: bars in a condition are the commonest bars of all.
+    const box = {
+      type: "Piecewise",
+      condition: {
+        type: "Comparator",
+        operator: "<",
+        left: bars,
+        right: number(1),
+      },
+      consequent: number(1),
+      alternate: number(0),
+    } as unknown as Node;
+    expect(JSON.stringify(normsToAbs(box))).not.toContain("Norm");
+  });
+  test("and into a chain of comparisons", () => {
+    const chain = {
+      type: "ComparatorChain",
+      symbols: ["<", "<"],
+      args: [number(0), bars, number(1)],
+    } as unknown as Node;
+    expect(JSON.stringify(normsToAbs(chain))).not.toContain("Norm");
+  });
+});
+
+describe("toLatex after a command", () => {
+  const withPi = buildConfig({ commandNames: "sin cos exp ln sqrt pi" });
+  test("keeps a space between the command and a letter", () => {
+    // Dropping the dot left \pis: one unknown command, not π times s.
+    expect(toLatex(withPi, mul(id("pi"), id("s")))).toBe(String.raw`\pi s`);
+  });
+  test("and still drops the dot before a letter after a number", () => {
+    expect(toLatex(withPi, mul(number(2), id("s")))).toBe("2s");
   });
 });

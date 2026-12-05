@@ -110,10 +110,11 @@ export function dropRedundantParens(latex: string): string {
 export function toLatex(cfg: Config, node: Node): string {
   return dropRedundantParens(
     absToBars(
-      latexTreeToString(cfg, bracketFractionPowers(node)).replace(
-        /\\cdot (?=[A-Za-z\\])/g,
-        ""
-      )
+      latexTreeToString(cfg, bracketFractionPowers(node))
+        // After a command the dot becomes a space: dropped, \pi\cdot e
+        // would be \pie, one unknown command, not π times e.
+        .replace(/(\\[A-Za-z]+)\\cdot (?=[A-Za-z])/g, "$1 ")
+        .replace(/\\cdot (?=[A-Za-z\\])/g, "")
     )
   );
 }

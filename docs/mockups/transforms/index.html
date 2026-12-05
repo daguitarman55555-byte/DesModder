@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Transforms mock-up</title>
+    <!--
+      The integral transforms typed in Desmos's own expression rows, as ODEs
+      are: ℒ(t^2 e^{-t}) or F(s) = ℒ(…) in a row, answered in that row. A real
+      Desmos graph (the public API, with Desmos's demo key) and the real engine
+      in src/calculus/transforms (engine.js, bundled by build.mjs). Serve
+      docs/mockups and open /transforms/.
+    -->
+    <script src="https://www.desmos.com/api/v1.11/calculator.js?apiKey=dcb31709b452b1cf9dc26972add0fda6"></script>
+    <script src="engine.js"></script>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+      }
+      #calculator {
+        position: absolute;
+        inset: 0;
+      }
+      /* One line under a transform row, as the ODE rows say what they did. */
+      .tf-status {
+        margin: -2px 10px 8px 46px;
+        font-size: 12.5px;
+        line-height: 1.45;
+        color: #555;
+        white-space: normal;
+      }
+      .tf-status .badge {
+        display: inline-block;
+        padding: 0 7px;
+        margin-right: 6px;
+        border-radius: 9px;
+        color: #fff;
+        font-weight: 600;
+        font-size: 11.5px;
+      }
+      .tf-status .badge.exact {
+        background: #2e7d32;
+      }
+      .tf-status .badge.numeric {
+        background: #b26a00;
+      }
+      .tf-status .answer {
+        display: block;
+        margin-top: 3px;
+        font-size: 14px;
+        color: #222;
+        overflow-x: auto;
+      }
+      #hint {
+        position: absolute;
+        right: 14px;
+        bottom: 14px;
+        max-width: 330px;
+        background: #fff;
+        border: 1px solid #ccc;
+        border-radius: 8px;
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+        padding: 9px 12px;
+        font-size: 12.5px;
+        line-height: 1.5;
+        color: #444;
+        z-index: 5;
+      }
+      #hint b {
+        color: #222;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="calculator"></div>
+    <div id="hint">
+      <b>Type a transform in any row.</b> <i>laplace</i> becomes ℒ and
+      <i>fourier</i> ℱ; <b>^-1</b> after the letter is the inverse. ztrans,
+      mellin, hankel, hilbert, bilaplace, fouriercos and fouriersin stay names.
+      Name the answer to use it elsewhere: <b>F(s)=ℒ(…)</b>, then F(2).
+    </div>
+    <script>
+      const calc = Desmos.GraphingCalculator(
+        document.getElementById("calculator"),
+        {
+          expressionsCollapsed: false,
+          border: false,
+        }
+      );
+      TransformEngine.init(Desmos, calc);
+      // Desmos's own fields learn the names: laplace, fourier, ztrans …
+      TransformEngine.installNames(calc);
+      const MQ = Desmos.MathQuill.getInterface
+        ? Desmos.MathQuill.getInterface(2)
+        : Desmos.MathQuill;
+      const mqConfig = TransformEngine.withNames(
+        calc.controller.getMathquillConfig({})
+      );
+
+      /** Row id → its answer, for the latex and values it was worked out from. */
+      const answers = new Map();
+
+      // ---- the row's statement, as the evaluator sees it ----------------------
+      // As ODE Fields does: the row keeps what was typed (in the list, in undo,
+      // in the save), and the evaluator gets the answer instead, so Desmos
+      // draws it in the row's own colour and F(2) works anywhere.
+      const evaluator = calc.controller.evaluator;
+      const original = evaluator.popChangeSet;
+      evaluator.popChangeSet = function () {
+        const change = original.call(evaluator);
+        if (!change?.statements) return change;
+        const statements = { ...change.statements };
+        let pending = false;
+        for (const [id, s] of Object.entries(statements)) {
+          if (
+            typeof s.latex !== "string" ||
+            !TransformEngine.rowRequest(s.latex)
+          )
+            continue;
+          const entry = answers.get(id);
+          if (entry && entry.latex === s.latex && entry.answer) {
+            const a = entry.answer;
+            statements[id] = {
+              ...s,
+              latex: a.statement,
+              points: a.points ? true : s.points,
+              lines: a.points ? false : s.lines,
+              shouldGraph: s.shouldGraph !== false && a.statement !== "",
+            };
+          } else {
+            statements[id] = { ...s, latex: "", shouldGraph: false };
+            pending = true;
+          }
+        }
+        if (pending) schedule();
+        return { ...change, statements };
+      };
+      const resend = (ids) => {
+        const all = evaluator.changeSets.cumulativeChangeSet?.statements ?? {};
+        for (const id of ids) if (all[id]) evaluator.addStatement(all[id]);
+      };
+
+      // ---- working out the rows -----------------------------------------------
+      let timer;
+      function schedule() {
+        clearTimeout(timer);
+        timer = setTimeout(update, 120);
+      }
+
+      function update() {
+        const list = calc.getExpressions();
+        const expressions = list.filter(
+          (e) => e.type === "expression" && typeof e.latex === "string"
+        );
+        const own = expressions.filter((e) =>
+          TransformEngine.rowRequest(e.latex)
+        );
+        const values = TransformEngine.readValues(
+          expressions
+            .filter((e) => !TransformEngine.rowRequest(e.latex))
+            .map((e) => e.latex)
+        );
+        const valuesKey = JSON.stringify(values);
+        const changed = [];
+        let restyled = false;
+        for (const e of own) {
+          const previous = answers.get(e.id);
+          if (
+            previous &&
+            previous.latex === e.latex &&
+            previous.values === valuesKey
+          ) {
+            if (previous.hidden !== !!e.hidden || previous.color !== e.color) {
+              previous.hidden = !!e.hidden;
+              previous.color = e.color;
+              restyled = true;
+            }
+            continue;
+          }
+          let answer;
+          let error;
+          try {
+            answer = TransformEngine.answerRow(e.latex, values);
+          } catch (err) {
+            error = String(err.message || err);
+          }
+          answers.set(e.id, {
+            latex: e.latex,
+            values: valuesKey,
+            hidden: !!e.hidden,
+            color: e.color,
+            answer,
+            error,
+          });
+          changed.push(e.id);
+        }
+        // Rows that stopped being transforms, or were deleted.
+        const live = new Set(own.map((e) => e.id));
+        for (const id of [...answers.keys()])
+          if (!live.has(id)) answers.delete(id);
+        for (const id of changed) {
+          const a = answers.get(id)?.answer;
+          if (a) TransformEngine.defineSpecialFunctionsFor(calc, a.statement);
+        }
+        if (changed.length) resend(changed);
+        if (changed.length || restyled) drawOverlay();
+        showStatuses();
+      }
+
+      // ---- the drawings beside each row's own graph ---------------------------
+      // As ODE Fields draws its curves: on a canvas over the graph paper, so
+      // the list holds what was typed and nothing else.
+      const canvas = document.createElement("canvas");
+      canvas.style.cssText =
+        "position:absolute;inset:0;pointer-events:none;z-index:3";
+      document.getElementById("calculator").append(canvas);
+      function drawOverlay() {
+        const host = document.getElementById("calculator");
+        const ratio = window.devicePixelRatio || 1;
+        canvas.width = host.clientWidth * ratio;
+        canvas.height = host.clientHeight * ratio;
+        canvas.style.width = `${host.clientWidth}px`;
+        canvas.style.height = `${host.clientHeight}px`;
+        const g = canvas.getContext("2d");
+        g.setTransform(ratio, 0, 0, ratio, 0, 0);
+        const paper = calc.graphpaperBounds.pixelCoordinates;
+        g.save();
+        g.beginPath();
+        g.rect(paper.left, paper.top, paper.width, paper.height);
+        g.clip();
+        const at = (p) => calc.mathToPixels({ x: p.x, y: p.y });
+        const ok = (p) => Number.isFinite(p.x) && Number.isFinite(p.y);
+        const dots = (list, color, open) => {
+          for (const p of list.filter(ok)) {
+            const q = at(p);
+            g.beginPath();
+            g.arc(q.x, q.y, open ? 3.2 : 3.6, 0, 2 * Math.PI);
+            if (open) {
+              g.fillStyle = "#fff";
+              g.fill();
+              g.lineWidth = 1.6;
+              g.strokeStyle = color;
+              g.stroke();
+            } else {
+              g.fillStyle = color;
+              g.fill();
+            }
+          }
+        };
+        for (const entry of answers.values()) {
+          const o = entry.answer?.overlay;
+          if (!o || entry.hidden) continue;
+          const color = entry.color;
+          // The exact imaginary part, dashed, as the row draws the real part solid.
+          if (o.imCurve.length) {
+            g.setLineDash([8, 6]);
+            g.lineWidth = 2.5;
+            g.strokeStyle = color;
+            g.beginPath();
+            let pen = false;
+            for (const p of o.imCurve) {
+              if (!ok(p)) {
+                pen = false;
+                continue;
+              }
+              const q = at(p);
+              pen ? g.lineTo(q.x, q.y) : g.moveTo(q.x, q.y);
+              pen = true;
+            }
+            g.stroke();
+            g.setLineDash([]);
+          }
+          // δ spikes: a stick as tall as the weight, with a dot at the top.
+          for (const s of o.spikes) {
+            const base = at({ x: s.at, y: 0 });
+            const tip = at({ x: s.at, y: s.weight });
+            g.setLineDash(s.part === "im" ? [6, 5] : []);
+            g.lineWidth = 2.5;
+            g.strokeStyle = color;
+            g.beginPath();
+            g.moveTo(base.x, base.y);
+            g.lineTo(tip.x, tip.y);
+            g.stroke();
+            g.setLineDash([]);
+            dots([{ x: s.at, y: s.weight }], color, false);
+          }
+          dots(o.dots, color, true);
+          dots(o.imDots, color, true);
+        }
+        g.restore();
+      }
+      calc.observe("graphpaperBounds", drawOverlay);
+      window.addEventListener("resize", drawOverlay);
+
+      // ---- one line under each transform row -----------------------------------
+      const math = (latex) => {
+        const span = document.createElement("span");
+        try {
+          MQ.StaticMath(span, mqConfig).latex(latex);
+        } catch {
+          span.textContent = latex;
+        }
+        return span;
+      };
+      const prose = (text) => {
+        const span = document.createElement("span");
+        text
+          .split(/\\\((.+?)\\\)/)
+          .forEach((part, i) => span.append(i % 2 ? math(part) : part));
+        return span;
+      };
+      function showStatuses() {
+        // A row that stopped being a transform loses its line.
+        for (const box of document.querySelectorAll(".tf-status")) {
+          const id = box
+            .closest(".dcg-expressionitem")
+            ?.getAttribute("expr-id");
+          if (!answers.has(id)) box.remove();
+        }
+        for (const [id, entry] of answers) {
+          const row = document.querySelector(
+            `.dcg-expressionitem[expr-id="${id}"]`
+          );
+          if (!row) continue;
+          const key = `${entry.latex}|${entry.values}|${entry.error ?? ""}`;
+          let box = row.querySelector(":scope > .tf-status");
+          if (box && box.dataset.key === key) continue;
+          if (!box) {
+            box = document.createElement("div");
+            box.className = "tf-status";
+            row.append(box);
+          }
+          box.dataset.key = key;
+          box.replaceChildren();
+          if (entry.error) {
+            box.append(entry.error);
+            continue;
+          }
+          const a = entry.answer;
+          const badge = document.createElement("span");
+          badge.className = `badge ${a.verdict}`;
+          badge.textContent =
+            a.verdict === "exact" ? "Exact" : "Numerical only";
+          box.append(badge, prose(a.status));
+          if (a.answer) {
+            const line = document.createElement("span");
+            line.className = "answer";
+            line.append(
+              math(
+                a.answer
+                  .replace(/\\mathcal\{L\}/g, "ℒ")
+                  .replace(/\\mathcal\{F\}/g, "ℱ")
+                  .replace(/\\mathcal\{([A-Z])\}/g, "$1")
+              )
+            );
+            box.append(line);
+          }
+        }
+      }
+      // Desmos redraws its rows; the lines go back after it does.
+      new MutationObserver(() => {
+        clearTimeout(showStatuses.timer);
+        showStatuses.timer = setTimeout(showStatuses, 50);
+      }).observe(document.getElementById("calculator"), {
+        childList: true,
+        subtree: true,
+      });
+
+      // ---- laplace becomes ℒ, fourier ℱ, in Desmos's own fields -------------------
+      // The name has just been finished, so the cursor sits right after it:
+      // backspace over it and write the letter, and the cursor stays put.
+      function lettersForNames() {
+        // The field being typed in: Desmos marks it, which is surer than
+        // document.activeElement.
+        const root =
+          document.activeElement?.closest(
+            ".dcg-expressionitem .dcg-mq-editable-field"
+          ) ??
+          document.querySelector(
+            ".dcg-expressionitem .dcg-mq-editable-field.dcg-mq-focused"
+          );
+        if (!root) return;
+        const field = MQ(root);
+        if (!field) return;
+        for (const [name, letter] of Object.entries(TransformEngine.LETTERS)) {
+          const typed = `\\operatorname{${name}}`;
+          const before = field.latex();
+          if (!before.includes(typed)) continue;
+          for (let i = 0; i < name.length; i++) field.keystroke("Backspace");
+          field.write(letter);
+          if (field.latex() !== before.replace(typed, letter))
+            field.latex(before.split(typed).join(letter));
+        }
+      }
+
+      calc.observeEvent("change", () => {
+        // Not inside Desmos's dispatch: the swap types into the field.
+        setTimeout(lettersForNames, 0);
+        schedule();
+      });
+
+      calc.setExpressions([
+        { id: "a", latex: "a=2", sliderBounds: { min: 0, max: 5 } },
+        {
+          id: "r1",
+          latex: String.raw`F\left(s\right)=ℒ\left(\sin\left(at\right)e^{-t}\right)`,
+          color: Desmos.Colors.RED,
+        },
+        {
+          id: "r2",
+          latex: String.raw`ℒ^{-1}\left(\frac{1}{s^{2}+2s+5}\right)`,
+          color: Desmos.Colors.BLUE,
+          hidden: true,
+        },
+        {
+          id: "r3",
+          latex: String.raw`ℱ\left(te^{-\left|t\right|}\right)`,
+          color: Desmos.Colors.PURPLE,
+          hidden: true,
+        },
+        {
+          id: "r4",
+          latex: String.raw`ℒ\left(e^{-t^{3}}\right)`,
+          color: Desmos.Colors.ORANGE,
+          hidden: true,
+        },
+        {
+          id: "r5",
+          latex: String.raw`\operatorname{ztrans}\left(0.8^{n}\cos\left(n\right)\right)`,
+          color: Desmos.Colors.GREEN,
+          hidden: true,
+        },
+        { id: "r6", latex: String.raw`F\left(2\right)` },
+      ]);
+      calc.setMathBounds({ left: -2, right: 8, bottom: -0.6, top: 1.2 });
+      schedule();
+    </script>
+  </body>
+</html>
