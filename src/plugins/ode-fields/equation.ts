@@ -820,6 +820,13 @@ export interface Equation extends Notation {
   /** The sign of ∂F/∂y⁽ⁿ⁾ at a slope, which tells neighbouring roots apart. */
   side: (x: number, state: readonly number[], slope: number) => number;
   guards: (x: number, state: readonly number[], slope: number) => number[];
+  /** F(x, y, …, y⁽ⁿ⁾) itself: 0 on a solution. */
+  residual: (x: number, state: readonly number[], slope: number) => number;
+  /**
+   * Whether y⁽ⁿ⁾ enters other than linearly, as in (y′)² = 4y or
+   * sin(y′) = x: then slopes can meet and part, and a curve can end in a cusp.
+   */
+  implicitSlope: boolean;
 }
 export function compileEquation(
   source: string,
@@ -1005,6 +1012,8 @@ export function compileEquation(
     side,
     guards: (x, state, slope) =>
       denominators.map((f) => f(env(x, state, slope))),
+    residual: (x, state, slope) => fn(env(x, state, slope)),
+    implicitSlope: !coefficients || coefficients.length > 2,
   };
 }
 

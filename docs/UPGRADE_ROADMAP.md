@@ -286,3 +286,27 @@ eight unused exports (`a76935f7`).
    built and committed cleanly while failing the type check (fixed in
    `81c3294e`). Running `npm run lint:types` before pushing would catch the
    next one locally.
+
+## ODE Fields next (added 2026-12-06)
+
+The order agreed after GPT's PDE research (`GPT_PDE_GENERAL_SOLVER_BRIEF.md`).
+The four wrong-answer bugs it found are fixed (`07300b1a`).
+
+1. **Implicit curves stop at what they meet** (in progress). Tracing
+   (y′)³ + xy′ − y = sin(xy′) from y(0) = 1 runs into a cusp at
+   x ≈ −1.4284. It used to run out of time there. Trace by slope near such
+   points, end the curve at the cusp and name it, and give every stop its
+   own reason.
+2. **The pencil menu**, after Rafael's verdict on `docs/mockups/edit-menu`.
+   First fix two things in the mock-up: the "edges without a row are open"
+   text (they reflect), and symmetric versus pinned colour ranges (they are
+   independent). Save the settings in `dsm-metadata`.
+3. **A stiff solver: Crank–Nicolson or ETDRK4.** Rafael's choice. Then
+   systems (Gray–Scott), outgoing wave edges, and shocks (Godunov).
+4. **Correct mathematical notation for every function.** Rafael, 2026-12-06:
+   "the renaming every single function desmos has and the ones we added so
+   it has the correct mathematical notation, as well as fixing any bugs with
+   those". Go through every Desmos built-in and every name the plugins add
+   (Γ, ℒ, ℱ, nCr and so on). Each must be typeable, display in textbook
+   notation, and evaluate correctly; fix what doesn't. Mock up the
+   notations first.

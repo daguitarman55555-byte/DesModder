@@ -32,7 +32,14 @@ export interface Trace {
     | "step-underflow"
     | "closed"
     | "left-view"
-    | "equilibrium";
+    | "equilibrium"
+    // An implicit curve's own ends (implicit-trace.ts): steep enough in y′
+    // to trace by y′ instead; a cusp, where it turns back; a point where two
+    // slopes meet and which way on is a choice; a vertical slope.
+    | "switch-chart"
+    | "cusp"
+    | "slopes-meet"
+    | "vertical";
   evaluations: number;
 }
 const A = [

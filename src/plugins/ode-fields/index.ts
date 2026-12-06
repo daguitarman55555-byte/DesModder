@@ -18,7 +18,8 @@ import {
 import { normalizeODE } from "./notation";
 import { splitStarts } from "./starts";
 import { EvaluatorBridge, type Evaluator } from "./evaluator-bridge";
-import { traceIVP, traceLineField, type Trace } from "./integrator";
+import { traceLineField, type Trace } from "./integrator";
+import { traceBranch } from "./implicit-trace";
 import {
   cyclesOf,
   equilibria,
@@ -1580,6 +1581,7 @@ export default class ODEFields extends PluginController<Settings> {
       };
     const cached = this.tracesFor(id, eq, at, values, b);
     const reasons: string[] = [];
+    const ends: { reason: string; x: number; y: number }[] = [];
     (cached.drawn ?? cached.branches).forEach((halves, branch) => {
       ctx.strokeStyle = color;
       ctx.lineWidth = 2.5;
@@ -1590,6 +1592,8 @@ export default class ODEFields extends PluginController<Settings> {
         // trace was told to stop, not a failure of the solution: the
         // draft reported it as "curve stopped".
         if (trace.reason !== "growth-limit") reasons.push(trace.reason);
+        const end = trace.points[trace.points.length - 1];
+        ends.push({ reason: trace.reason, x: end.x, y: end.state[0] });
         ctx.beginPath();
         trace.points.forEach((point, i) =>
           i
@@ -1601,6 +1605,15 @@ export default class ODEFields extends PluginController<Settings> {
       this.diagnostics.curves++;
     });
     ctx.setLineDash([]);
+    // A cusp, or where two slopes meet, is a place on the curve, not a
+    // failure: marked with a ring.
+    ctx.lineWidth = 2;
+    for (const end of ends)
+      if (end.reason === "cusp" || end.reason === "slopes-meet") {
+        ctx.beginPath();
+        ctx.arc(X(end.x), Y(end.y), 5, 0, 2 * Math.PI);
+        ctx.stroke();
+      }
     ctx.fillStyle = color;
     ctx.beginPath();
     ctx.arc(X(at), Y(values[0]), 4, 0, 2 * Math.PI);
@@ -1615,9 +1628,22 @@ export default class ODEFields extends PluginController<Settings> {
     const stopped = reasons.find((r) => !normal.includes(r));
     const closed = reasons.includes("closed");
     const settles = reasons.includes("equilibrium");
+    const end = ends.find((e) => e.reason === stopped);
+    const where = end ? `(${short(end.x)}, ${short(end.y)})` : "";
+    const stops: Record<string, string> = {
+      cusp: `Curve ends at a cusp at ${where}: two slopes meet and the solution turns back, so y(x) stops there`,
+      "slopes-meet": `Curve stops at ${where}, where two slopes meet: more than one solution goes on from there, so none is assumed`,
+      vertical: `Curve stops at ${where}, where its slope passes ±${this.settings.slopeLimit}`,
+      domain: `Curve stops at ${where}: no real slope past there`,
+      "step-underflow": `Curve stops at ${where}: the steps shrank to nothing there`,
+      "time-limit": `Curve stopped at ${where}: out of time, not a property of the solution`,
+      "step-limit": `Curve stopped at ${where}: out of steps, not a property of the solution`,
+    };
     return {
       text: stopped
-        ? `Curve stopped: ${stopped.replace(/-/g, " ")} · no continuation assumed`
+        ? stopped === "cusp" || stopped === "slopes-meet"
+          ? stops[stopped]
+          : `${stops[stopped] ?? `Curve stopped: ${stopped.replace(/-/g, " ")}`} · no continuation assumed`
         : cached.drawn
           ? `Integral curve${closed ? ", a closed loop" : settles ? ", ending at an equilibrium" : ""} · followed through vertical tangents, where y is not a function of x`
           : cached.branches.length > 1
@@ -2765,35 +2791,9 @@ export default class ODEFields extends PluginController<Settings> {
     const initial = eq.sample(at, values);
     const branches: Trace[][] = [];
     for (let branch = 0; branch < initial.values.length; branch++) {
-      // Sorted branches are safe only while their count stays fixed. Never
-      // silently jump onto another branch at a fold or singular point.
-      const start = initial.values[branch];
-      const side = eq.side(at, values, start);
-      // An implicit equation's search costs ~200 evaluations; Newton from the
-      // last slope, kept on this branch by the sign of ∂F/∂y′, costs a few.
-      // The search is the fallback, with its count check, when Newton fails.
-      let last = start;
-      const slope = (x: number, state: readonly number[]) => {
-        if (eq.kind === "bounded-implicit" && side) {
-          const s = eq.follow(x, state, last, side);
-          if (Number.isFinite(s)) return (last = s);
-        }
-        const roots = eq.sample(x, state);
-        const s =
-          roots.values.length === initial.values.length
-            ? roots.values[branch]
-            : NaN;
-        if (Number.isFinite(s)) last = s;
-        return s;
-      };
-      const f = (x: number, state: readonly number[]) => [
-        ...state.slice(1),
-        slope(x, state),
-      ];
-      const fresh = <T>(trace: () => T) => {
-        last = start;
-        return trace();
-      };
+      // Never silently jump onto another branch at a fold or singular point:
+      // traceBranch follows one slope by Newton, ends a curve at a cusp, and
+      // stops where two slopes meet.
       const opts = {
         rtol: 10 ** -this.settings.tolerance,
         atol: 10 ** (-this.settings.tolerance - 2),
@@ -2801,13 +2801,19 @@ export default class ODEFields extends PluginController<Settings> {
         maxSteps: 6000,
         maxMilliseconds: 60,
         maxMagnitude: height * 1000,
-        guard: (x: number, state: readonly number[]) =>
-          eq.guards(x, state, slope(x, state)),
       };
-      branches.push([
-        fresh(() => traceIVP(f, at, values, left, opts)),
-        fresh(() => traceIVP(f, at, values, right, opts)),
-      ]);
+      const half = (to: number) =>
+        traceBranch(
+          eq,
+          at,
+          values,
+          branch,
+          initial.values,
+          to,
+          opts,
+          this.settings.slopeLimit
+        );
+      branches.push([half(left), half(right)]);
     }
     const traces: CachedTraces = { key, left, right, branches };
     // A first-order, single-slope curve that stopped at a vertical tangent is
@@ -2819,7 +2825,7 @@ export default class ODEFields extends PluginController<Settings> {
     const stoppedAtVertical =
       startsVertical(eq, at, values) ||
       branches[0]?.some((half) =>
-        ["domain", "step-underflow"].includes(half.reason)
+        ["domain", "step-underflow", "vertical"].includes(half.reason)
       );
     if (
       this.settings.throughVertical &&

@@ -122,6 +122,15 @@ const CASES = {
     view: "Curve only",
     pan: true,
   },
+  // Clairaut: the lines y = ±x + 1 stop where they touch the envelope.
+  clairaut: {
+    rows: [
+      String.raw`y=xy'+\left(y'\right)^{2}`,
+      String.raw`y\left(0\right)=1`,
+    ],
+    bounds: { left: -5, right: 5, bottom: -5, top: 5 },
+    view: "Curve only",
+  },
   // KdV: a soliton 2 sech² x moving right at speed 4, the ends joined.
   kdv: {
     rows: [
