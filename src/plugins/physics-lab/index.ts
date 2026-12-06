@@ -24,6 +24,7 @@ import {
   releaseSpecialFunctions,
   useSpecialFunctions,
 } from "../../symbolic/graphInstall";
+import { releaseNotation, useNotation } from "../../symbolic/notationInstall";
 
 interface PhysicsLabSettings {
   /**
@@ -85,6 +86,7 @@ export default class PhysicsLab extends PluginController<PhysicsLabSettings> {
   afterEnable() {
     // Γ, Ei, Li₂ and the rest, typeable and defined (src/symbolic/graphInstall.ts).
     useSpecialFunctions("physics-lab", this.calc);
+    useNotation("physics-lab", this.calc);
     this.dsm.pillboxMenus?.addPillboxButton({
       id: "dsm-physics-lab-menu",
       tooltip: "physics-lab-name",
@@ -101,6 +103,7 @@ export default class PhysicsLab extends PluginController<PhysicsLabSettings> {
     this.currentSession = undefined;
     this.dsm.pillboxMenus?.removePillboxButton("dsm-physics-lab-menu");
     releaseSpecialFunctions("physics-lab");
+    releaseNotation("physics-lab");
   }
 
   /**

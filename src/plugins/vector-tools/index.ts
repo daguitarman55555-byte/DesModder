@@ -3,6 +3,7 @@ import {
   releaseSpecialFunctions,
   useSpecialFunctions,
 } from "../../symbolic/graphInstall";
+import { releaseNotation, useNotation } from "../../symbolic/notationInstall";
 import { PluginController } from "../PluginController";
 import { VectorToolsPanelFunc } from "./components/VectorToolsPanel";
 import { PresetWindow } from "./components/PresetWindow";
@@ -987,6 +988,7 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
     // Γ, Ei, Li₂ and the rest, typeable and defined, so a field can use
     // them (src/symbolic/graphInstall.ts, field-rendering/specialGLSL.ts).
     useSpecialFunctions("vector-tools", this.calc);
+    useNotation("vector-tools", this.calc);
     this.ensureStoredConfigIsCurrent();
     this.syncPresetWindow();
     this.refreshArrows();
@@ -2183,6 +2185,7 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
 
   afterDisable() {
     releaseSpecialFunctions("vector-tools");
+    releaseNotation("vector-tools");
     this.calc.unobserve(LINES_VIEW_KEY);
     if (this.chargeLinesTimer !== undefined)
       clearTimeout(this.chargeLinesTimer);

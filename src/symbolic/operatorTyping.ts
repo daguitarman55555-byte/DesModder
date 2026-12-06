@@ -52,9 +52,34 @@ export interface Step {
   before?: Swap;
   /** Swapped after this key is handled: at the next key, or a pause. */
   after?: Swap;
+  /** Replaces the name and this key, which is not typed. */
+  bracket?: Bracket;
 }
 
-const words = () => [...Object.keys(OPERATOR_TRIGGERS), ...KEEP_AS_LETTERS];
+/**
+ * Functions Desmos knows by name that a reader writes as a symbol: the name
+ * followed by ( becomes the symbol, with the cursor where the argument goes.
+ * desmosNotation.ts hands the evaluator the function back.
+ *
+ * floor and ceil are not here: they stay Desmos's own block and are only
+ * drawn as ⌊⌋ and ⌈⌉ (notationDisplay.ts). Typed as characters, a / after
+ * ⌊x took ⌊x as its numerator (measured 2026-12-05).
+ */
+export const BRACKET_TRIGGERS: Readonly<Record<string, string>> = {
+  nCr: "binom",
+};
+
+/** A name followed by (, to be replaced by its symbol. */
+export interface Bracket {
+  typed: string;
+  name: string;
+}
+
+const words = () => [
+  ...Object.keys(OPERATOR_TRIGGERS),
+  ...Object.keys(BRACKET_TRIGGERS),
+  ...KEEP_AS_LETTERS,
+];
 const longer = (run: string) =>
   words().some((w) => w.length > run.length && w.startsWith(run));
 
@@ -69,6 +94,8 @@ export function swapFor(typed: string): Swap | undefined {
 
 /** What a key does to the word being typed. `key` is KeyboardEvent.key. */
 export function step(run: Run, key: string): Step {
+  if (key === "(" && run && BRACKET_TRIGGERS[run] !== undefined)
+    return { run: "", bracket: { typed: run, name: run } };
   if (!/^[a-zA-Z]$/.test(key)) {
     // The word ends: settle what was waiting, then the key lands after it.
     return { run: "", before: run ? swapFor(run) : undefined };
@@ -78,7 +105,9 @@ export function step(run: Run, key: string): Step {
   if (KEEP_AS_LETTERS.includes(next)) return { run: null };
   if (OPERATOR_TRIGGERS[next] !== undefined && !longer(next))
     return { run: "", after: swapFor(next) };
-  if (longer(next)) return { run: next };
+  // A bracket name waits for its (.
+  if (BRACKET_TRIGGERS[next] !== undefined || longer(next))
+    return { run: next };
   // This letter leads nowhere: settle what was waiting, the letter after.
   return { run: null, before: run ? swapFor(run) : undefined };
 }
@@ -87,14 +116,37 @@ export function step(run: Run, key: string): Step {
 interface Field {
   keystroke: (key: string) => void;
   typedText: (text: string) => void;
+  write: (latex: string) => void;
 }
 
-/** Swap in the field being typed in now, looked up at the moment of use. */
-function apply(s: Swap) {
-  const el = document.activeElement?.closest(".dcg-math-field");
-  const field = el
+/**
+ * The field being typed in now, looked up at the moment of use; or `where`,
+ * the field a word was typed in, once the focus has left it.
+ */
+function focusedField(where?: Element | null): Field | null {
+  const el = where ?? document.activeElement?.closest(".dcg-math-field");
+  return el
     ? (window.Desmos.MathQuill.getApiInstanceForElement(el) as Field | null)
     : null;
+}
+
+/** The name goes, and its symbol comes with the cursor inside it. */
+function applyBracket(b: Bracket) {
+  const field = focusedField();
+  if (!field) return;
+  for (const _ of b.typed) field.keystroke("Backspace");
+  const symbol = BRACKET_TRIGGERS[b.name];
+  if (symbol === "binom") {
+    field.write(String.raw`\binom{}{}`);
+    // From after the binomial into its top slot.
+    field.keystroke("Left");
+    field.keystroke("Up");
+  }
+}
+
+/** Swap in the field being typed in now, or in `where`. */
+function apply(s: Swap, where?: Element | null) {
+  const field = focusedField(where);
   if (!field) return;
   for (const _ of s.typed) field.keystroke("Backspace");
   field.typedText(s.symbol + s.rest);
@@ -104,9 +156,19 @@ function apply(s: Swap) {
  * Watches typing in the page's math fields. Returns the function that stops
  * it. Listens in the capture phase, so a swap lands before MathQuill
  * handles the key that follows the word.
+ *
+ * `commit` tells Desmos what a row now holds, given the row's expression id
+ * and LaTeX. A swap made through the field's API reaches Desmos's model only
+ * with the next real key (measured 2026-12-05), so one made as the focus
+ * leaves the row, with no key to follow, is committed this way.
  */
-export function watchOperatorTyping(root: Document = document): () => void {
+export function watchOperatorTyping(
+  root: Document = document,
+  commit?: (id: string, latex: string) => void
+): () => void {
   let run: Run = "";
+  /** The field the word is being typed in. */
+  let where: Element | null = null;
   let pending: Swap | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const settle = () => {
@@ -117,7 +179,23 @@ export function watchOperatorTyping(root: Document = document): () => void {
   };
   const reset = () => {
     settle();
+    // A word still waiting, as delt waits to see whether delta comes, is
+    // finished by leaving the row: swapped in the row it was typed in, as
+    // the focus may already have gone (the graph paper takes it on
+    // pointerdown, before any mousedown).
+    const waiting = run ? swapFor(run) : undefined;
+    if (waiting && where?.isConnected) {
+      apply(waiting, where);
+      const id = where.closest(".dcg-expressionitem")?.getAttribute("expr-id");
+      const latex = (
+        focusedField(where) as (Field & { latex?: () => string }) | null
+      )?.latex?.();
+      // After Desmos has handled the click or blur that ended the word.
+      if (commit && id && latex !== undefined)
+        setTimeout(() => commit(id, latex), 0);
+    }
     run = "";
+    where = null;
   };
   const onKey = (e: KeyboardEvent) => {
     settle();
@@ -126,9 +204,17 @@ export function watchOperatorTyping(root: Document = document): () => void {
       run = "";
       return;
     }
+    where = inField;
     if (e.key === "Shift") return;
     const s = step(run, e.key);
     ({ run } = s);
+    if (s.bracket) {
+      // The ( is not typed: the symbol stands for it and its partner.
+      e.preventDefault();
+      e.stopPropagation();
+      applyBracket(s.bracket);
+      return;
+    }
     if (s.before) apply(s.before);
     if (s.after) {
       // After MathQuill has inserted this letter.
@@ -138,12 +224,16 @@ export function watchOperatorTyping(root: Document = document): () => void {
   };
   root.addEventListener("keydown", onKey, true);
   // Moving to another row, by click, Tab, arrows or code, starts a new word.
+  root.addEventListener("pointerdown", reset, true);
   root.addEventListener("mousedown", reset, true);
   root.addEventListener("focusin", reset, true);
+  root.addEventListener("focusout", reset, true);
   return () => {
     clearTimeout(timer);
     root.removeEventListener("keydown", onKey, true);
+    root.removeEventListener("pointerdown", reset, true);
     root.removeEventListener("mousedown", reset, true);
     root.removeEventListener("focusin", reset, true);
+    root.removeEventListener("focusout", reset, true);
   };
 }

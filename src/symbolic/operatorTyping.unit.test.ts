@@ -1,4 +1,10 @@
-import { step, swapFor, type Run, type Swap } from "./operatorTyping";
+import {
+  BRACKET_TRIGGERS,
+  step,
+  swapFor,
+  type Run,
+  type Swap,
+} from "./operatorTyping";
 
 /**
  * What a row ends up holding when `keys` are typed, by replaying the steps
@@ -11,17 +17,26 @@ function typeKeys(keys: string): string {
   const apply = (s: Swap) => {
     text = text.slice(0, text.length - s.typed.length) + s.symbol + s.rest;
   };
+  // Closing marks of brackets typed, which the cursor stays before.
+  let closes = "";
   for (const key of keys) {
     if (pending) apply(pending);
     pending = undefined;
     const s = step(run, key);
     ({ run } = s);
+    if (s.bracket) {
+      // A binomial, written C(…) in this plain-text replay.
+      expect(BRACKET_TRIGGERS[s.bracket.name]).toBe("binom");
+      text = `${text.slice(0, text.length - s.bracket.typed.length)}C(`;
+      closes = `)${closes}`;
+      continue;
+    }
     if (s.before) apply(s.before);
     text += key;
     pending = s.after;
   }
   if (pending) apply(pending);
-  return text;
+  return text + closes;
 }
 
 test.each([
@@ -58,4 +73,21 @@ test("the swap keeps the letters after the longest trigger", () => {
     rest: "",
   });
   expect(swapFor("xyz")).toBeUndefined();
+});
+
+test.each([
+  ["nCr(5", "C(5)"],
+  ["2+nCr(n", "2+C(n)"],
+  // Only the name followed by ( becomes the symbol; floor stays Desmos's
+  // own block, drawn as ⌊⌋ (notationDisplay.ts).
+  ["nCr", "nCr"],
+  ["floor(x", "floor(x"],
+])("typing %s gives %s", (keys, row) => {
+  expect(typeKeys(keys)).toBe(row);
+});
+
+test("nCr( asks for a binomial", () => {
+  let run: Run = "";
+  for (const key of "nCr") ({ run } = step(run, key));
+  expect(step(run, "(").bracket).toEqual({ typed: "nCr", name: "nCr" });
 });

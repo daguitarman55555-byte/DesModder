@@ -1,0 +1,139 @@
+/**
+ * floor(x) and ceil(x) drawn as ⌊x⌋ and ⌈x⌉, in every Desmos math field and
+ * every piece of static maths on the page.
+ *
+ * Only the drawing changes. The row still holds Desmos's own
+ * \operatorname{floor}\left(x\right), so typing behaves exactly as Desmos
+ * does (x/2 typed inside stays inside, as the bracket is a real block), the
+ * graph evaluates with nothing in between, and a saved graph opens as
+ * floor(x) without the extension. Typing the symbols as characters was tried
+ * first and measured worse: a / after ⌊x took ⌊x as its numerator.
+ *
+ * MathQuill draws the name as one var.dcg-mq-operator-name per letter and
+ * the bracket as two scaled SVGs (measured 2026-12-05); this hides the
+ * letters and gives the SVGs the floor or ceiling shape, in the same
+ * viewBox, so they stretch with what is inside as the round ones do.
+ */
+
+const HIDDEN = "dsm-notation-hidden";
+const SHAPED = "data-dsm-notation";
+
+// In the paren's own viewBox, 3 0 106 186: a stem and a foot.
+const SHAPES: Record<string, [string, string]> = {
+  floor: [
+    "M46 0 L56 0 L56 178 L96 178 L96 186 L46 186 Z",
+    "M53 0 L63 0 L63 186 L13 186 L13 178 L53 178 Z",
+  ],
+  ceil: [
+    "M46 0 L96 0 L96 8 L56 8 L56 186 L46 186 Z",
+    "M13 0 L63 0 L63 186 L53 186 L53 8 L13 8 Z",
+  ],
+};
+
+const isName = (el: Element | null): el is Element =>
+  el?.tagName === "VAR" && el.classList.contains("dcg-mq-operator-name");
+
+/** The letters of the operator name that ends just before `container`. */
+function nameBefore(container: Element): Element[] {
+  const letters: Element[] = [];
+  let el = container.previousElementSibling;
+  while (isName(el)) {
+    letters.unshift(el);
+    el = el.previousElementSibling;
+  }
+  return letters;
+}
+
+function setPath(side: Element | null, d: string | undefined) {
+  const path = side?.querySelector("svg path");
+  if (!path) return;
+  if (d === undefined) {
+    // Back to the paren MathQuill drew.
+    const original = path.getAttribute(`${SHAPED}-was`);
+    if (original !== null) path.setAttribute("d", original);
+    path.removeAttribute(`${SHAPED}-was`);
+    return;
+  }
+  if (!path.hasAttribute(`${SHAPED}-was`))
+    path.setAttribute(`${SHAPED}-was`, path.getAttribute("d") ?? "");
+  path.setAttribute("d", d);
+}
+
+/** Draws every floor and ceil under `root`, and undraws what stopped being one. */
+export function decorate(root: ParentNode) {
+  // What was drawn before and is no longer a floor: a letter deleted, say.
+  for (const el of root.querySelectorAll(`.${HIDDEN}`))
+    el.classList.remove(HIDDEN);
+  for (const container of root.querySelectorAll(".dcg-mq-bracket-container")) {
+    const letters = nameBefore(container);
+    const name = letters.map((l) => l.textContent).join("");
+    // Only the whole name: arcfloor is not floor.
+    const shape = Object.keys(SHAPES).find((n) => name === n);
+    const left = container.querySelector(":scope > .dcg-mq-bracket-l");
+    const right = container.querySelector(":scope > .dcg-mq-bracket-r");
+    const isParen = left?.classList.contains("dcg-mq-paren");
+    if (shape === undefined || !isParen) {
+      if (container.hasAttribute(SHAPED)) {
+        setPath(left, undefined);
+        setPath(right, undefined);
+        container.removeAttribute(SHAPED);
+      }
+      continue;
+    }
+    for (const l of letters) l.classList.add(HIDDEN);
+    if (container.getAttribute(SHAPED) !== shape) {
+      setPath(left, SHAPES[shape][0]);
+      setPath(right, SHAPES[shape][1]);
+      container.setAttribute(SHAPED, shape);
+    }
+  }
+}
+
+/**
+ * Keeps the page's maths drawn so, as Desmos and MathQuill redraw it.
+ * Returns the function that stops it and puts the round brackets back.
+ */
+export function watchNotationDisplay(root: Document = document): () => void {
+  const style = root.createElement("style");
+  style.textContent = `.${HIDDEN}{display:none!important}`;
+  root.head.append(style);
+  let frame: number | undefined;
+  const pending = new Set<Element>();
+  const flush = () => {
+    frame = undefined;
+    for (const block of pending) if (block.isConnected) decorate(block);
+    pending.clear();
+  };
+  const observer = new MutationObserver((records) => {
+    for (const r of records) {
+      const target =
+        r.target instanceof Element ? r.target : r.target.parentElement;
+      // The whole field: a name and its bracket can sit in different nodes.
+      const block =
+        target?.closest(".dcg-mq-root-block") ??
+        target?.closest(".dcg-expressionlist") ??
+        null;
+      if (block) pending.add(block);
+      else if (target) pending.add(target);
+    }
+    frame ??= requestAnimationFrame(flush);
+  });
+  observer.observe(root.body, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+  });
+  decorate(root.body);
+  return () => {
+    observer.disconnect();
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    style.remove();
+    for (const el of root.querySelectorAll(`.${HIDDEN}`))
+      el.classList.remove(HIDDEN);
+    for (const c of root.querySelectorAll(`[${SHAPED}]`)) {
+      setPath(c.querySelector(":scope > .dcg-mq-bracket-l"), undefined);
+      setPath(c.querySelector(":scope > .dcg-mq-bracket-r"), undefined);
+      c.removeAttribute(SHAPED);
+    }
+  };
+}

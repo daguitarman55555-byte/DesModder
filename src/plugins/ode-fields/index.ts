@@ -35,6 +35,8 @@ import { exactSolution, type Exact } from "./exact";
 import type { Config } from "../../../text-mode-core";
 import type { ActionButton } from "../../core-plugins/expr-action-buttons";
 import "./style.less";
+import { releaseNotation, useNotation } from "../../symbolic/notationInstall";
+import { toDesmosNotation } from "../../symbolic/desmosNotation";
 
 interface Row {
   id: string;
@@ -182,6 +184,8 @@ export default class ODEFields extends PluginController<Settings> {
   };
 
   afterEnable() {
+    // ∇, ∂, ⌊⌋ typed by name, on 3D too: a PDE row is typed there as well.
+    useNotation("ode-fields", this.calc);
     if (this.cc.is3dProduct()) return;
     this.active = true;
     this.scan();
@@ -238,7 +242,8 @@ export default class ODEFields extends PluginController<Settings> {
         ? [
             {
               id: e.id,
-              latex: e.latex,
+              // ⌊x⌋ and its kin read as Desmos's floor(x), as Desmos reads them.
+              latex: toDesmosNotation(e.latex),
               color: e.color ?? "#2d70b3",
               hidden:
                 e.hidden === true ||
@@ -1581,6 +1586,9 @@ export default class ODEFields extends PluginController<Settings> {
     this.active = false;
     this.bridge?.stop(this.owned);
     this.bridge = undefined;
+    // After the bridge, which wrapped the evaluator after the notation did:
+    // unwrapped in the opposite order, each finds its own wrapper on top.
+    releaseNotation("ode-fields");
     this.unsubscribe?.();
     this.unsubscribe = undefined;
     this.calc.unobserve("graphpaperBounds.odeFields");
