@@ -48,6 +48,8 @@ test.each([
   ["pars", "∂s"],
   ["delt+u", "∂t+u"],
   ["partialf/delx", "∂f/∂x"],
+  ["divF", String.raw`∇\cdotF`],
+  ["curlF", String.raw`∇\timesF`],
   // A trigger counts only at the start of a word: after a letter, a space
   // starts one (MathQuill keeps no space, the watcher sees the key).
   ["u+u parx", "u+u ∂x"],

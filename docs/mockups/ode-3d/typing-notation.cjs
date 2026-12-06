@@ -61,10 +61,15 @@ const CASES = [
   await page.evaluate(() => window.Notation.useNotation("test", Calc));
   let failures = 0;
   const typeRow = async (keys, extra = []) => {
-    await page.evaluate(() => Calc.setBlank());
-    await new Promise((r) => setTimeout(r, 500));
-    const ta = await page.$(".dcg-expressionitem.dcg-mathitem textarea");
-    await ta.focus();
+    await page.evaluate(() => {
+      Calc.setBlank();
+      Calc.setExpression({ id: "t", latex: "" });
+    });
+    await page.waitForSelector(
+      ".dcg-expressionitem.dcg-mathitem .dcg-math-field"
+    );
+    const ta = await page.$(".dcg-expressionitem.dcg-mathitem .dcg-math-field");
+    await ta.click();
     for (const k of keys)
       if (k === "→") await page.keyboard.press("ArrowRight");
       else await page.keyboard.type(k, { delay: 35 });

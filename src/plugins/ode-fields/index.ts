@@ -671,6 +671,9 @@ export default class ODEFields extends PluginController<Settings> {
     // row puts its ∇ in the plane even when the row has no y of its own.
     const PLANE_DATA = /^\\?[a-zA-Z]+\\left\([^,]+,[^,]+,(0|t)\\right\)=/;
     for (const row of rows) {
+      // A PDE is an equation. ∂f/∂x or ∇f alone is an expression to work
+      // out (Vector Rows does), not a PDE that cannot be read.
+      if (!row.latex.includes("=")) continue;
       const below = rows.slice(rows.indexOf(row) + 1);
       const symbols = subscriptForm(
         row.latex,

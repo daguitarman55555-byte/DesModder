@@ -1,6 +1,7 @@
 /**
- * floor(x) and ceil(x) drawn as ⌊x⌋ and ⌈x⌉, in every Desmos math field and
- * every piece of static maths on the page.
+ * floor(x) and ceil(x) drawn as ⌊x⌋ and ⌈x⌉, and sign(x) as sgn(x) (see
+ * SHORT_NAMES), in every Desmos math field and every piece of static maths
+ * on the page.
  *
  * Only the drawing changes. The row still holds Desmos's own
  * \operatorname{floor}\left(x\right), so typing behaves exactly as Desmos
@@ -29,6 +30,30 @@ const SHAPES: Record<string, [string, string]> = {
     "M13 0 L63 0 L63 186 L53 186 L53 8 L13 8 Z",
   ],
 };
+
+/**
+ * Names a textbook writes shorter (Rafael, 2026-12-06): sign as sgn, trace
+ * as tr, the plugins' FresnelS as S and so on. Drawn by hiding the letters
+ * that are not in the short name; the row keeps Desmos's own.
+ */
+const SHORT_NAMES: Readonly<Record<string, string>> = {
+  sign: "sgn",
+  trace: "tr",
+  FresnelS: "S",
+  FresnelC: "C",
+  Beta: "B",
+  EllipticK: "K",
+};
+
+/** The letters of `name` to hide so the rest spell `short`. */
+function hiddenFor(name: string, short: string): number[] {
+  const hide: number[] = [];
+  let j = 0;
+  for (let i = 0; i < name.length; i++)
+    if (j < short.length && name[i] === short[j]) j++;
+    else hide.push(i);
+  return hide;
+}
 
 const isName = (el: Element | null): el is Element =>
   el?.tagName === "VAR" && el.classList.contains("dcg-mq-operator-name");
@@ -72,6 +97,11 @@ export function decorate(root: ParentNode) {
     const left = container.querySelector(":scope > .dcg-mq-bracket-l");
     const right = container.querySelector(":scope > .dcg-mq-bracket-r");
     const isParen = left?.classList.contains("dcg-mq-paren");
+    const short = Object.prototype.hasOwnProperty.call(SHORT_NAMES, name)
+      ? SHORT_NAMES[name]
+      : undefined;
+    if (short !== undefined && isParen)
+      for (const i of hiddenFor(name, short)) letters[i].classList.add(HIDDEN);
     if (shape === undefined || !isParen) {
       if (container.hasAttribute(SHAPED)) {
         setPath(left, undefined);

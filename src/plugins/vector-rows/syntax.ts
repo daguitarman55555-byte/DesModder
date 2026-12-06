@@ -388,11 +388,16 @@ export function formatText(parts: string[], form: Form = "angles"): string {
  * < … > is only read as brackets where a vector can start: after =, an
  * operator, an opening bracket or a comma, and with a comma inside. y<3 and
  * a<b<c stay inequalities.
+ *
+ * In the row being typed in, Desmos closes vec( at once, so vec(a) already
+ * reads as finished while "arrow" is half typed (Rafael, 2026-12-06): there
+ * the name gets its arrow only once something follows the ).
  */
-export function rewriteTyped(latex: string): string {
+export function rewriteTyped(latex: string, typing = false): string {
   let out = latex.replace(
     new RegExp(
-      String.raw`(?:\\operatorname\{vec\}|(?<![A-Za-z\\])vec)\\left\((${NAME})\\right\)`,
+      String.raw`(?:\\operatorname\{vec\}|(?<![A-Za-z\\])vec)\\left\((${NAME})\\right\)` +
+        (typing ? "(?=.)" : ""),
       "g"
     ),
     String.raw`\overrightarrow{$1}`

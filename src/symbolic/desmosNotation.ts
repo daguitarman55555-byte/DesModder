@@ -18,9 +18,32 @@ const PAIRS: readonly [string, string, string][] = [
   ["⌈", "⌉", "ceil"],
 ];
 
-/** Whether `latex` holds anything {@link toDesmosNotation} rewrites. */
-export function hasNotation(latex: string): boolean {
-  return /[⌊⌋⌈⌉]|\\binom/.test(latex);
+/** A matrix's name followed by ^T: its transpose (Rafael, 2026-12-06). */
+const TRANSPOSE = /([A-Z](?:_\{[A-Za-z0-9]+\})?)\^\{T\}/g;
+
+/**
+ * Whether `latex` holds anything {@link toDesmosNotation} rewrites.
+ * `matrices` names the graph's matrices, whose ^T is a transpose and not a
+ * power of some T.
+ */
+export function hasNotation(
+  latex: string,
+  matrices: ReadonlySet<string> = new Set()
+): boolean {
+  if (/[⌊⌋⌈⌉]|\\binom/.test(latex)) return true;
+  return [...latex.matchAll(TRANSPOSE)].some((m) => matrices.has(m[1]));
+}
+
+/** The matrix rows' names, A = [ … ], in `latexList`: none if T is defined. */
+export function matrixNames(latexList: Iterable<string>): Set<string> {
+  const out = new Set<string>();
+  for (const raw of latexList) {
+    const latex = raw.trim();
+    if (/^T(?:\\left\(.*\\right\))?=/.test(latex)) return new Set();
+    const m = /^([A-Z](?:_\{[A-Za-z0-9]+\})?)=\\begin\{bmatrix\}/.exec(latex);
+    if (m) out.add(m[1]);
+  }
+  return out;
 }
 
 /** The index just past the `{…}` group that opens at `start`, or -1. */
@@ -65,9 +88,16 @@ function balanced(latex: string, open: string, close: string): boolean {
 }
 
 /** `latex` with ⌊…⌋, ⌈…⌉ and \binom{n}{k} as Desmos's own functions. */
-export function toDesmosNotation(latex: string): string {
-  if (!hasNotation(latex)) return latex;
-  let s = binomials(latex);
+export function toDesmosNotation(
+  latex: string,
+  matrices: ReadonlySet<string> = new Set()
+): string {
+  if (!hasNotation(latex, matrices)) return latex;
+  let s = binomials(latex).replace(TRANSPOSE, (m, name: string) =>
+    matrices.has(name)
+      ? String.raw`\operatorname{transpose}\left(${name}\right)`
+      : m
+  );
   for (const [open, close, name] of PAIRS)
     if (s.includes(open) && balanced(s, open, close))
       s = s

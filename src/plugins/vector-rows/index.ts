@@ -60,11 +60,21 @@ import {
   type CalculusRow,
 } from "./calculus";
 import { desmosDefinitions } from "../../symbolic";
+import { releaseNotation, useNotation } from "../../symbolic/notationInstall";
+import { toDesmosNotation } from "../../symbolic/desmosNotation";
 import {
   Scene3DLayer,
   type SceneProbe3D,
 } from "../../field-rendering/Scene3DLayer";
 import { RowLine, type LineInfo } from "./RowLine";
+import {
+  arrowAfterNabla,
+  readNablaRow,
+  scalarDefinitions,
+  workOutNabla,
+  type NablaResult,
+  type NablaRow,
+} from "./notation";
 import "./style.less";
 
 interface Row {
@@ -183,6 +193,10 @@ export default class VectorRows extends PluginController {
   >();
   private calculusResults = new Map<string, CalculusResult>();
   private calculusCache = new Map<string, CalculusResult>();
+  /** ∂ and ∇ rows, read this pass, and what they work out to. */
+  private readonly nablaRows = new Map<string, { row: Row; nabla: NablaRow }>();
+  private nablaResults = new Map<string, NablaResult>();
+  private nablaCache = new Map<string, NablaResult>();
 
   afterEnable() {
     this.dims = this.cc.is3dProduct() ? 3 : 2;
@@ -221,6 +235,8 @@ export default class VectorRows extends PluginController {
     this.installNames();
     document.documentElement.classList.add("dsm-vr-on");
     this.stopArrows = watchArrows();
+    // ∂ and ∇ typed by name, ⌊x⌋ drawn for floor(x) …: the shared notation.
+    useNotation("vector-rows", this.calc);
     this.unsubscribe = this.cc.subscribeToChanges(() => this.schedule());
     this.calc.observe("graphpaperBounds.vectorRows", () => this.schedule());
     document.addEventListener("pointerdown", this.onPointerDown, true);
@@ -329,11 +345,19 @@ export default class VectorRows extends PluginController {
     this.rows = rows;
     this.reads.clear();
     this.calculusRows.clear();
+    this.nablaRows.clear();
     for (const row of rows) {
-      const read = readRow(row.latex, this.dims);
+      const nabla = readNablaRow(row.latex);
+      if (nabla) {
+        this.nablaRows.set(row.id, { row, nabla });
+        continue;
+      }
+      // ⌊x⌋ and the stacked binomial read as Desmos's floor(x) and nCr.
+      const latex = toDesmosNotation(row.latex);
+      const read = readRow(latex, this.dims);
       if (read) this.reads.set(row.id, { row, read });
       else {
-        const calculus = readCalculusRow(row.latex);
+        const calculus = readCalculusRow(latex);
         if (calculus) this.calculusRows.set(row.id, { row, calculus });
       }
     }
@@ -344,6 +368,24 @@ export default class VectorRows extends PluginController {
     for (const { row, read } of this.reads.values())
       statements.set(row.id, this.translateRow(row, read, extras));
     const uses = new Set<string>();
+    let n = 0;
+    for (const [id, result] of this.workOutNablaRows()) {
+      const { row } = this.nablaRows.get(id)!;
+      n++;
+      if (result.parts) {
+        // ∇f, and ∇×F⃗ in space: drawn as the field they are.
+        const [x, y, z] = result.parts;
+        const field: VectorRow = {
+          kind: "field",
+          name: `n${n}`,
+          native: `D_{vecn${n}}`,
+          x,
+          y,
+          ...(z === undefined ? {} : { z }),
+        };
+        statements.set(id, this.translateRow(row, field, extras));
+      } else statements.set(id, result.plot ?? STAND_IN);
+    }
     for (const [id, result] of this.workOutCalculusRows()) {
       if (result.plot) statements.set(id, result.plot);
       if (result.plot) result.uses?.forEach((u) => uses.add(u));
@@ -426,6 +468,38 @@ export default class VectorRows extends PluginController {
     }
     this.calculusCache = kept;
     this.calculusResults = out;
+    return out;
+  }
+
+  /**
+   * Each ∂ and ∇ row worked out, kept until it or what it differentiates
+   * changes: reads come on every drag frame.
+   */
+  private workOutNablaRows(): Map<string, NablaResult> {
+    const out = new Map<string, NablaResult>();
+    this.nablaResults = out;
+    if (!this.nablaRows.size) return out;
+    let cfg;
+    try {
+      cfg = buildConfigFromGlobals(Desmos, this.calc);
+    } catch {
+      return out;
+    }
+    const scalars = scalarDefinitions(this.rows.map((r) => r.latex));
+    const fields = new Map<string, string[]>();
+    for (const { read } of this.reads.values())
+      if (read.kind === "field")
+        fields.set(read.name, [read.x, read.y, ...(read.z ? [read.z] : [])]);
+    const kept = new Map<string, NablaResult>();
+    for (const [id, { nabla }] of this.nablaRows) {
+      const key = JSON.stringify([nabla, this.dims, [...scalars], [...fields]]);
+      const result =
+        this.nablaCache.get(key) ??
+        workOutNabla(nabla, scalars, fields, cfg, this.dims);
+      kept.set(key, result);
+      out.set(id, result);
+    }
+    this.nablaCache = kept;
     return out;
   }
 
@@ -622,19 +696,32 @@ export default class VectorRows extends PluginController {
       return;
     }
     // Typing: vec(v) becomes v⃗, <a,b> becomes ⟨a,b⟩.
+    // ∇·F gets F's arrow once the row is left: rewriting the row being
+    // typed in throws its cursor to the end.
+    const typing = this.calc.focusedMathQuill
+      ? this.cc.getSelectedItem()?.id
+      : undefined;
     for (const row of this.expressionRows()) {
-      const next = rewriteTyped(row.latex);
+      const typed = rewriteTyped(row.latex, row.id === typing);
+      const next = row.id === typing ? typed : arrowAfterNabla(typed);
       if (next !== row.latex)
         this.calc.setExpression({ id: row.id, latex: next });
     }
     this.read();
     // The 3D calculator has vectors already; the graphing one needs its
     // evaluator in geometry mode for them.
-    this.bridge.setGeometry(this.dims === 2 && this.reads.size > 0);
+    const gradients = [...this.nablaResults.values()].some((r) => r.parts);
+    this.bridge.setGeometry(
+      this.dims === 2 && (this.reads.size > 0 || gradients)
+    );
     this.bridge.setExtras(this.extras);
     if (!this.resent) {
       this.resent = true;
-      this.bridge.resend([...this.reads.keys(), ...this.calculusRows.keys()]);
+      this.bridge.resend([
+        ...this.reads.keys(),
+        ...this.calculusRows.keys(),
+        ...this.nablaRows.keys(),
+      ]);
     }
     for (const { row, read } of this.reads.values()) {
       // A curve's own letter runs from 0 to 2π unless the row says else.
@@ -666,9 +753,13 @@ export default class VectorRows extends PluginController {
    * the field typed. Hidden for field rows only.
    */
   private hideFieldValues() {
-    const ids = [...this.reads]
-      .filter(([, { read }]) => read.kind === "field")
-      .map(([id]) => id);
+    const ids = [
+      ...[...this.reads]
+        .filter(([, { read }]) => read.kind === "field")
+        .map(([id]) => id),
+      // A ∂ or ∇ row's answer is on the line under it.
+      ...this.nablaRows.keys(),
+    ];
     const css = ids
       .map(
         (id) =>
@@ -764,7 +855,7 @@ export default class VectorRows extends PluginController {
 
   lineFor(id: string): LineInfo | undefined {
     const entry = this.reads.get(id);
-    if (!entry) return this.calculusLine(id);
+    if (!entry) return this.calculusLine(id) ?? this.nablaLine(id);
     const { read } = entry;
     if (read.kind === "unsupported")
       return { label: "Not yet", error: read.message };
@@ -812,6 +903,17 @@ export default class VectorRows extends PluginController {
     const result = this.calculusResults.get(id);
     if (!this.calculusRows.has(id) || !result) return undefined;
     return { label: result.label, exact: result.latex, note: result.note };
+  }
+
+  /** A ∂ or ∇ row: its answer, a formula or a vector, or what is missing. */
+  private nablaLine(id: string): LineInfo | undefined {
+    const result = this.nablaResults.get(id);
+    if (!result) return undefined;
+    if (result.error) return { label: result.label, error: result.error };
+    const exact = result.parts
+      ? String.raw`\left\langle ${result.parts.join(",")}\right\rangle`
+      : result.latex;
+    return { label: result.label, exact };
   }
 
   private writePlacement(id: string, next: Placement) {
@@ -1222,6 +1324,7 @@ export default class VectorRows extends PluginController {
     this.restoreMathquill = undefined;
     this.stopArrows?.();
     this.stopArrows = undefined;
+    releaseNotation("vector-rows");
     this.unsubscribe?.();
     this.unsubscribe = undefined;
     this.calc.unobserve("graphpaperBounds.vectorRows");

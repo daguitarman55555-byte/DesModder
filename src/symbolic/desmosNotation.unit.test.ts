@@ -1,4 +1,4 @@
-import { toDesmosNotation } from "./desmosNotation";
+import { hasNotation, matrixNames, toDesmosNotation } from "./desmosNotation";
 
 test.each([
   ["y=⌊x⌋", String.raw`y=\operatorname{floor}\left(x\right)`],
@@ -20,4 +20,25 @@ test.each([
   ["y=x^{2}", "y=x^{2}"],
 ])("%s is read as %s", (row, desmos) => {
   expect(toDesmosNotation(row)).toBe(desmos);
+});
+
+test("Aᵀ is a transpose only when A is a matrix", () => {
+  const matrices = matrixNames([
+    String.raw`A=\begin{bmatrix}1&2\\3&4\end{bmatrix}`,
+    "B=3",
+  ]);
+  expect([...matrices]).toEqual(["A"]);
+  expect(toDesmosNotation("A^{T}", matrices)).toBe(
+    String.raw`\operatorname{transpose}\left(A\right)`
+  );
+  expect(toDesmosNotation("B^{T}", matrices)).toBe("B^{T}");
+  expect(hasNotation("B^{T}", matrices)).toBe(false);
+});
+
+test("a defined T makes ^T a power again", () => {
+  const matrices = matrixNames([
+    String.raw`A=\begin{bmatrix}1&2\\3&4\end{bmatrix}`,
+    "T=2",
+  ]);
+  expect(toDesmosNotation("A^{T}", matrices)).toBe("A^{T}");
 });

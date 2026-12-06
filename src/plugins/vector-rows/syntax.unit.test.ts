@@ -16,6 +16,13 @@ const V = (a: string, b: string) =>
 
 describe("typing", () => {
   test("vec(name) becomes the arrowed name, in either form MathQuill leaves", () => {
+    // While typed in, vec(a) may be the start of vec(arrow): it waits.
+    expect(rewriteTyped(String.raw`vec\left(a\right)`, true)).toBe(
+      String.raw`vec\left(a\right)`
+    );
+    expect(rewriteTyped(String.raw`vec\left(arrow\right)=`, true)).toBe(
+      String.raw`\overrightarrow{arrow}=`
+    );
     expect(rewriteTyped(String.raw`vec\left(v\right)`)).toBe(
       String.raw`\overrightarrow{v}`
     );

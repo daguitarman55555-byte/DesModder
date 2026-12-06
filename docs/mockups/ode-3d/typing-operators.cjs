@@ -17,13 +17,15 @@ const CASES = [
   ["partialu", "∂u"],
   ["delu", "∂u"],
   ["paru", "∂u"],
-  ["nabla f", String.raw`∇\ f`],
+  // A space right after a swapped symbol is not typed (2026-12-06): it
+  // would put only f on the top of ∂ f/∂x.
+  ["nabla f", "∇f"],
   ["pars", "∂s"],
   ["delt+u", "∂t+u"],
   ["delx", "∂x"],
   // After a letter, a trigger needs a space to start its word, and the
-  // space stays: the cost of counting triggers only as whole words.
-  ["u partial x", String.raw`u\ ∂\ x`],
+  // space before it stays: the cost of counting triggers only as whole words.
+  ["u partial x", String.raw`u\ ∂x`],
   ["upartialx", "upartialx"],
   ["spare", "spare"],
   ["theta", String.raw`\theta`],
@@ -56,10 +58,17 @@ const CASES = [
     await page.evaluate(code);
     await page.evaluate(() => window.OperatorTyping.watchOperatorTyping());
     const typeRow = async (keys) => {
-      await page.evaluate(() => Calc.setBlank());
-      await new Promise((r) => setTimeout(r, 500));
-      const ta = await page.$(".dcg-expressionitem.dcg-mathitem textarea");
-      await ta.focus();
+      await page.evaluate(() => {
+        Calc.setBlank();
+        Calc.setExpression({ id: "t", latex: "" });
+      });
+      await page.waitForSelector(
+        ".dcg-expressionitem.dcg-mathitem .dcg-math-field"
+      );
+      const ta = await page.$(
+        ".dcg-expressionitem.dcg-mathitem .dcg-math-field"
+      );
+      await ta.click();
       for (const k of keys) await page.keyboard.type(k, { delay: 35 });
       await new Promise((r) => setTimeout(r, 500));
       return page.evaluate(() => Calc.getExpressions()[0].latex);

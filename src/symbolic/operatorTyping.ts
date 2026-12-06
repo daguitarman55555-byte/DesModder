@@ -28,6 +28,9 @@ export const OPERATOR_TRIGGERS: Readonly<Record<string, string>> = {
   partial: "∂",
   del: "∂",
   par: "∂",
+  // ∇· and ∇×, divergence and curl (Rafael, 2026-12-06).
+  div: String.raw`∇\cdot`,
+  curl: String.raw`∇\times`,
   // The transforms as their script letters; ^-1 after one is the inverse.
   laplace: "ℒ",
   fourier: "ℱ",
@@ -152,7 +155,9 @@ function apply(s: Swap, where?: Element | null) {
   const field = focusedField(where);
   if (!field) return;
   for (const _ of s.typed) field.keystroke("Backspace");
-  field.typedText(s.symbol + s.rest);
+  // Written, not typed: typing \cdot would give a backslash and letters.
+  field.write(s.symbol);
+  if (s.rest) field.typedText(s.rest);
 }
 
 /**
@@ -174,11 +179,16 @@ export function watchOperatorTyping(
   let where: Element | null = null;
   let pending: Swap | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** Whether the last thing done in the field was a swap. */
+  let swapped = false;
   const settle = () => {
     clearTimeout(timer);
     const s = pending;
     pending = undefined;
-    if (s) apply(s);
+    if (s) {
+      apply(s);
+      swapped = true;
+    }
   };
   const reset = () => {
     settle();
@@ -202,6 +212,8 @@ export function watchOperatorTyping(
   };
   const onKey = (e: KeyboardEvent) => {
     settle();
+    const afterSwap = swapped;
+    swapped = false;
     const inField = (e.target as Element | null)?.closest?.(".dcg-math-field");
     if (!inField || e.ctrlKey || e.metaKey || e.altKey) {
       run = "";
@@ -219,6 +231,13 @@ export function watchOperatorTyping(
       return;
     }
     if (s.before) apply(s.before);
+    // A space after a swapped word is MathQuill's "\ " in the row, and
+    // ∂ f/… would then put only the f on the fraction's top: not typed.
+    if (e.key === " " && (afterSwap || s.before)) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     if (s.after) {
       // After MathQuill has inserted this letter.
       pending = s.after;

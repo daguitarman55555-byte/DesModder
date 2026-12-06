@@ -2,10 +2,11 @@
  * Mathematical notation in Desmos's own rows, switched on for whichever
  * plugins read those rows: ODE Fields, Physics Lab and Vector Tools.
  *
- * - Typing: nabla or grad gives ∇, partial or del gives ∂, nCr( a binomial
- *   (operatorTyping.ts).
- * - Drawing: Desmos's floor(x) and ceil(x) are drawn as ⌊x⌋ and ⌈x⌉, the row
- *   unchanged (notationDisplay.ts).
+ * - Typing: nabla or grad gives ∇, partial or del gives ∂, div ∇·, curl ∇×,
+ *   nCr( a binomial (operatorTyping.ts).
+ * - Drawing: Desmos's floor(x) and ceil(x) are drawn as ⌊x⌋ and ⌈x⌉, sign
+ *   as sgn, trace as tr, FresnelS as S …, the row unchanged
+ *   (notationDisplay.ts).
  * - Reading: the evaluator is handed nCr where a row shows a binomial, and
  *   floor and ceil for ⌊ ⌋ ⌈ ⌉ pasted as characters (desmosNotation.ts); the
  *   row itself, and what is saved, keeps the symbol.
@@ -14,7 +15,7 @@
  * the last plugin using it is disabled.
  */
 import type { Calc } from "#globals";
-import { hasNotation, toDesmosNotation } from "./desmosNotation";
+import { hasNotation, matrixNames, toDesmosNotation } from "./desmosNotation";
 import { watchNotationDisplay } from "./notationDisplay";
 import { watchOperatorTyping } from "./operatorTyping";
 
@@ -38,10 +39,16 @@ let installed: { stop: () => void } | undefined;
 /** Every statement the evaluator holds whose row shows notation. */
 function withNotation(evaluator: Evaluator): Statement[] {
   const all = evaluator.changeSets?.cumulativeChangeSet?.statements ?? {};
+  const matrices = matrixNames(latexOf(all));
   return Object.values(all).filter(
-    (s) => typeof s.latex === "string" && hasNotation(s.latex)
+    (s) => typeof s.latex === "string" && hasNotation(s.latex, matrices)
   );
 }
+
+const latexOf = (statements: Record<string, Statement>) =>
+  Object.values(statements).flatMap((s) =>
+    typeof s.latex === "string" ? [s.latex] : []
+  );
 
 function translate(calc: Calc): () => void {
   const evaluator = calc.controller.evaluator as unknown as Evaluator;
@@ -52,10 +59,15 @@ function translate(calc: Calc): () => void {
     const change = original.call(evaluator);
     if (!active || !change?.statements) return change;
     let statements: Record<string, Statement> | undefined;
+    // Aᵀ is a transpose only for a matrix A: the graph's, and this change's.
+    const matrices = matrixNames([
+      ...latexOf(evaluator.changeSets?.cumulativeChangeSet?.statements ?? {}),
+      ...latexOf(change.statements),
+    ]);
     for (const [id, s] of Object.entries(change.statements))
-      if (typeof s.latex === "string" && hasNotation(s.latex)) {
+      if (typeof s.latex === "string" && hasNotation(s.latex, matrices)) {
         statements ??= { ...change.statements };
-        statements[id] = { ...s, latex: toDesmosNotation(s.latex) };
+        statements[id] = { ...s, latex: toDesmosNotation(s.latex, matrices) };
       }
     return statements ? { ...change, statements } : change;
   };
