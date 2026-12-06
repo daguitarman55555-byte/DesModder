@@ -724,6 +724,57 @@ export function compileExpression(
   return compileNumber(node, locals, degreeMode, []);
 }
 
+/**
+ * How `latex` depends on the name `p`, read from its syntax tree rather than
+ * from sample values, which a term such as sin(4πp) can fool by vanishing at
+ * every sample: "absent"; "nonlinear" when it is not visibly a·p + b with a
+ * and b free of p (products of two terms with p, p inside a function, p in a
+ * denominator or a power); else the names its coefficient a depends on. A
+ * term that is linear only after cancelling, such as p² − p² + p, is called
+ * nonlinear: refusing is safe, solving the wrong equation is not.
+ */
+export function dependenceOn(
+  latex: string,
+  cfg: Config,
+  variables: readonly string[],
+  definitions: Definitions,
+  p: string
+): "absent" | "nonlinear" | { coefficient: Set<string> } {
+  const node = expandDefinitions(
+    parse(cfg, latex),
+    definitions,
+    new Set(variables)
+  );
+  if (!contains(node, p)) return "absent";
+  /** The names the coefficient of p uses, or undefined if not affine. */
+  const affine = (n: Node): Set<string> | undefined => {
+    if (!contains(n, p)) return new Set();
+    if (n.type === "Identifier") return new Set();
+    if (n.type === "Negative" || n.type === "Positive") return affine(n.arg);
+    if (n.type !== "BinaryOperator") return undefined;
+    const withL = contains(n.left, p);
+    const withR = contains(n.right, p);
+    if (n.name === "Add" || n.name === "Subtract") {
+      const a = affine(n.left);
+      const b = affine(n.right);
+      return a && b ? new Set([...a, ...b]) : undefined;
+    }
+    if (n.name === "Multiply" || n.name === "CrossMultiply") {
+      if (withL && withR) return undefined;
+      const inner = affine(withL ? n.left : n.right);
+      const factor = identifiersIn(withL ? n.right : n.left);
+      return inner && new Set([...inner, ...factor]);
+    }
+    if (n.name === "Divide" && !withR) {
+      const inner = affine(n.left);
+      return inner && new Set([...inner, ...identifiersIn(n.right)]);
+    }
+    return undefined;
+  };
+  const coefficient = affine(node);
+  return coefficient ? { coefficient } : "nonlinear";
+}
+
 /** Every name a right-hand side uses, as Desmos's parser reads it. */
 export function identifiersOf(latex: string, cfg: Config): Set<string> {
   const names = new Set<string>();

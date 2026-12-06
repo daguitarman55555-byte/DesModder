@@ -20,6 +20,7 @@ import type { Config } from "../../../text-mode-core";
 import {
   compileExpression,
   constantOf,
+  dependenceOn,
   splitEquals,
   type Definitions,
 } from "./equation";
@@ -146,6 +147,7 @@ export interface Evolution {
 }
 
 const sym = (u: string, vars: string) => `${u}_${vars}`;
+const short = (v: number) => Number(v.toPrecision(3));
 const env: Record<string, number> = {};
 
 /**
@@ -244,39 +246,43 @@ export function readEvolution(
       env[sym(unknown, "yx")] = env[sym(unknown, "xy")];
     return R(env);
   };
-  const probe = new Float64Array(D + derivs.length);
   const top = timeOrder ? sym(unknown, "t".repeat(timeOrder)) : "";
-  // The top derivative's coefficient, if the same at every probe: then each
-  // step evaluates the equation once per point, not twice.
-  const coefficients: number[] = [];
-  for (const seed of [0.37, -1.21, 0.83]) {
-    for (let k = 0; k < probe.length; k++)
-      probe[k] = seed * (1 + 0.31 * k) * (k % 2 ? -1 : 1);
-    if (!timeOrder) {
-      // Elliptic: the residual must grow with u_xx + u_yy, or relaxation
-      // would run the wrong way.
-      continue;
-    }
-    const r0 = residual(probe, 0);
-    const r1 = residual(probe, 1);
-    const r2 = residual(probe, 2.5);
-    if (
-      [r0, r1, r2].every(Number.isFinite) &&
-      Math.abs(r2 - (r0 + 2.5 * (r1 - r0))) >
-        1e-8 * (1 + Math.abs(r0) + Math.abs(r1))
-    )
-      return { error: `${top} must appear to the first power.` };
-    if (Number.isFinite(r1 - r0) && r1 === r0)
+  // Whether the equation is linear in its top derivative, and whether that
+  // derivative's coefficient is a number, are read from the equation itself:
+  // sampled values can agree by accident at every sample.
+  let constant: number | undefined;
+  if (timeOrder) {
+    const shape = dependenceOn(
+      String.raw`\left(${sides[0]}\right)-\left(${sides[1]}\right)`,
+      cfg,
+      names,
+      definitions,
+      top
+    );
+    if (shape === "absent")
       return { error: `Nothing to solve for: ${top} does not appear.` };
-    coefficients.push(r1 - r0);
+    if (shape === "nonlinear")
+      return {
+        error: `${top} must appear to the first power, times a factor without ${top}.`,
+      };
+    if (!names.some((name) => name !== top && shape.coefficient.has(name))) {
+      // Free of x, y, t, u and its derivatives: one number, so each step
+      // evaluates the equation once per point instead of twice.
+      // Its value is the same at any point; a few, in case one is outside
+      // the domain of another term, such as ln(x) at x = 0.
+      const probe = new Float64Array(D + derivs.length);
+      let c = NaN;
+      for (const seed of [0.37, -1.21, 0.83]) {
+        for (let k = 0; k < probe.length; k++)
+          probe[k] = seed * (1 + 0.31 * k) * (k % 2 ? -1 : 1);
+        c = residual(probe, 1) - residual(probe, 0);
+        if (Number.isFinite(c)) break;
+      }
+      if (c === 0 || !Number.isFinite(c))
+        return { error: `The factor in front of ${top} is 0 or undefined.` };
+      constant = c;
+    }
   }
-  const [c0] = coefficients;
-  const constant =
-    timeOrder > 0 &&
-    Number.isFinite(c0) &&
-    coefficients.every((c) => Math.abs(c - c0) <= 1e-12 * Math.abs(c0))
-      ? c0
-      : undefined;
   if (starts.length > 1 || (starts[0] && starts[0].length !== 1))
     return { error: `Type the start as one function: {e^{-x^2}}.` };
   return {
@@ -504,12 +510,22 @@ export function startRun(
   const ys = Float64Array.from({ length: ny }, (_, j) => y0 + j * dy);
   const u = new Float64Array(nx * ny);
   const v = new Float64Array(nx * ny);
+  // Data undefined somewhere on the domain is a different problem, not a
+  // zero there: the run stops before it starts and says where.
+  let undefinedAt: string | undefined;
+  const where = (x: number, y: number) =>
+    ev.dims === 2 ? `(${short(x)}, ${short(y)})` : `x = ${short(x)}`;
   for (let j = 0; j < ny; j++)
     for (let i = 0; i < nx; i++) {
       const k = j * nx + i;
       const f = ev.timeOrder ? (data.initial?.f(xs[i], ys[j]) ?? 0) : 0;
+      const g = data.velocity?.(xs[i], ys[j]) ?? 0;
+      if (!Number.isFinite(f))
+        undefinedAt ??= `${ev.unknown} at t = 0 is undefined at ${where(xs[i], ys[j])}`;
+      else if (!Number.isFinite(g))
+        undefinedAt ??= `${ev.unknown}_t at t = 0 is undefined at ${where(xs[i], ys[j])}`;
       u[k] = Number.isFinite(f) ? f : 0;
-      v[k] = data.velocity?.(xs[i], ys[j]) ?? 0;
+      v[k] = Number.isFinite(g) ? g : 0;
     }
   const run: Run = {
     nx,
@@ -525,6 +541,23 @@ export function startRun(
     steps: 0,
   };
   holdEdges(run, domain, u, 0);
+  if (!undefinedAt)
+    for (const [k, x] of [0, nx - 1].entries()) {
+      const edge = domain.edges[0][k];
+      if (edge && edge.kind !== "periodic")
+        for (let j = 0; j < ny && !undefinedAt; j++)
+          if (!Number.isFinite(edge.g(ys[j], 0)))
+            undefinedAt = `the edge row is undefined at ${where(xs[x], ys[j])}`;
+    }
+  if (!undefinedAt && ny > 1)
+    for (const [k, y] of [0, ny - 1].entries()) {
+      const edge = domain.edges[1][k];
+      if (edge && edge.kind !== "periodic")
+        for (let i = 0; i < nx && !undefinedAt; i++)
+          if (!Number.isFinite(edge.g(xs[i], 0)))
+            undefinedAt = `the edge row is undefined at ${where(xs[i], ys[y])}`;
+    }
+  if (undefinedAt) run.stopped = { t: 0, reason: undefinedAt };
   run.snapshots.push(Float64Array.from(u));
   return run;
 }
@@ -794,7 +827,12 @@ export function extendRun(
     run.steps++;
     holdEdges(run, domain, s[0], run.t);
     if (!finite) {
-      run.stopped = { t: run.t, reason: "the solution blew up" };
+      // Not "the solution blew up": an undefined value in the data or the
+      // equation, or the method failing, look the same from here.
+      run.stopped = {
+        t: run.t,
+        reason: "the values became infinite or undefined",
+      };
       return;
     }
     if (dt < 1e-9 * Math.max(1, until)) {
@@ -830,6 +868,10 @@ function relax(ev: Evolution, run: Run, domain: Domain, budget: number) {
     const at = pad(run, domain, u, 0, P);
     let moved = 0;
     let size = 0;
+    // A point whose equation does not change with u there cannot be solved
+    // by moving u: unless it already holds, the relaxation is stuck, however
+    // still it stands.
+    let stuck: { x: number; y: number } | undefined;
     for (let j = 0; j < ny; j++)
       for (let i = 0; i < nx; i++) {
         if (held(run, domain, i, j)) continue;
@@ -842,8 +884,11 @@ function relax(ev: Evolution, run: Run, domain: Domain, budget: number) {
         fill(ev, run, P, at, i, j, 0, undefined, slots);
         const r1 = ev.F(slots);
         const slope = (r1 - r0) / h;
-        const step = slope ? (-omega * r0) / slope : 0;
-        const next = Number.isFinite(step) ? u0 + step : u0;
+        const step = (-omega * r0) / slope;
+        let next = u0;
+        if (Number.isFinite(step)) next = u0 + step;
+        else if (!(Math.abs(r0) <= 1e-9))
+          stuck ??= { x: run.xs[i], y: run.ys[j] };
         P[c] = next;
         u[j * nx + i] = next;
         moved = Math.max(moved, Math.abs(next - u0));
@@ -855,8 +900,23 @@ function relax(ev: Evolution, run: Run, domain: Domain, budget: number) {
       run.stopped = { t: run.steps, reason: "the relaxation diverged" };
       break;
     }
-    if (moved <= 1e-9 * (1 + size) || run.steps > 4000) {
+    if (stuck) {
+      const where = `(${short(stuck.x)}, ${short(stuck.y)})`;
+      run.stopped = {
+        t: run.steps,
+        reason: `the equation cannot be met at ${where}: it does not change with ${ev.unknown} there`,
+      };
+      break;
+    }
+    if (moved <= 1e-9 * (1 + size)) {
       run.settled = true;
+      break;
+    }
+    if (run.steps >= 4000) {
+      run.stopped = {
+        t: run.steps,
+        reason: "not settled after 4000 sweeps; the picture is unfinished",
+      };
       break;
     }
   }

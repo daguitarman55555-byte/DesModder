@@ -207,3 +207,52 @@ test("refusals say what to change", () => {
   const squared = readEvolution("u_{t}^{2}=u_{xx}", cfg, new Map());
   expect(squared && "error" in squared && squared.error).toMatch(/first power/);
 });
+
+// Counterexamples from the 2026-12-06 audit: each once gave a wrong answer
+// without a word. Sampled values cannot settle linearity or constancy.
+describe("no wrong answers from sampling", () => {
+  const slotsWith = (ev: Evolution, d: string, value: number, x = 0) => {
+    const s = new Float64Array(5 + ev.derivs.length);
+    s[0] = x;
+    s[5 + ev.derivs.indexOf(d)] = value;
+    return s;
+  };
+
+  test("a nonlinear u_t that vanishes at every probe is refused", () => {
+    const e = readEvolution(
+      String.raw`u_{t}+\sin\left(4\pi u_{t}\right)=u_{xx}`,
+      cfg,
+      new Map()
+    );
+    expect(e && "error" in e && e.error).toMatch(/first power/);
+  });
+
+  test("a coefficient equal to 1 at the probes still varies with x", () => {
+    const ev = evolution(
+      String.raw`\left(1+\left(x-0.37\right)\left(x+1.21\right)\left(x-0.83\right)\right)u_{t}=u_{xx}`
+    );
+    const c = 1 + -0.37 * 1.21 * -0.83;
+    expect(ev.F(slotsWith(ev, "xx", 2, 0))).toBeCloseTo(2 / c, 12);
+    // A coefficient of parameters only is still one number, and right.
+    const k = evolution(String.raw`\frac{u_{t}}{\pi}=3u_{xx}`);
+    expect(k.F(slotsWith(k, "xx", 2))).toBeCloseTo(6 * Math.PI, 12);
+  });
+
+  test("0 = 1 is never 'settled'", () => {
+    const ev = evolution(String.raw`u_{xx}-u_{xx}+u_{yy}-u_{yy}=1`);
+    const { run } = solveTo(ev, [], 0);
+    expect(run.settled).toBeFalsy();
+    expect(run.stopped?.reason).toMatch(/cannot be met/);
+  });
+
+  test("starting data undefined on the domain stops the run", () => {
+    const ev = evolution("u_{t}=u_{xx}");
+    const { run } = solveTo(
+      ev,
+      [String.raw`u\left(x,0\right)=\ln\left(x\right)`],
+      0.1
+    );
+    expect(run.stopped?.reason).toMatch(/undefined at x = -1/);
+    expect(run.t).toBe(0);
+  });
+});
