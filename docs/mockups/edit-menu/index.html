@@ -1,0 +1,1138 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Mock-up: a pencil on every row, for its own settings</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font:
+          14px/1.35 "Helvetica Neue",
+          Arial,
+          sans-serif;
+        color: #222;
+        display: flex;
+        height: 100vh;
+        overflow: hidden;
+      }
+      #list {
+        width: 380px;
+        border-right: 1px solid #ccc;
+        background: #fff;
+        overflow-y: auto;
+        position: relative;
+        z-index: 2;
+      }
+      .top {
+        height: 44px;
+        background: #f2f2f2;
+        border-bottom: 1px solid #ddd;
+        display: flex;
+        align-items: center;
+        padding: 0 12px;
+        color: #666;
+        font-size: 12px;
+      }
+      .row {
+        display: flex;
+        border-bottom: 1px solid #e5e5e5;
+        min-height: 70px;
+        position: relative;
+      }
+      .row.open {
+        background: #f6f9ff;
+      }
+      .gutter {
+        width: 44px;
+        background: #f2f2f2;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding-top: 8px;
+        gap: 6px;
+        font-size: 10px;
+        color: #888;
+      }
+      .icon {
+        width: 26px;
+        height: 26px;
+        border-radius: 50%;
+        border: 2px solid;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .icon.off {
+        background: #fff !important;
+      }
+      .body {
+        flex: 1;
+        padding: 10px 40px 8px 12px;
+      }
+      .math {
+        font:
+          italic 18px "Times New Roman",
+          serif;
+      }
+      .math sub,
+      .math sup {
+        font-size: 12px;
+      }
+      .chips {
+        margin-top: 6px;
+        display: flex;
+        gap: 4px;
+        flex-wrap: wrap;
+      }
+      .chip {
+        font: bold 11px Arial;
+        padding: 2px 7px;
+        border-radius: 9px;
+        color: #fff;
+      }
+      .pencil {
+        position: absolute;
+        right: 8px;
+        top: 10px;
+        width: 26px;
+        height: 26px;
+        border: 1px solid #ccc;
+        border-radius: 5px;
+        background: #fff;
+        cursor: pointer;
+        font-size: 14px;
+        color: #555;
+      }
+      .pencil:hover,
+      .row.open .pencil {
+        background: #2f72dc;
+        color: #fff;
+        border-color: #2f72dc;
+      }
+      #menu {
+        position: absolute;
+        left: 384px;
+        width: 330px;
+        background: #fff;
+        border: 1px solid #bbb;
+        border-radius: 8px;
+        box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+        z-index: 5;
+        display: none;
+        max-height: calc(100vh - 20px);
+        overflow-y: auto;
+      }
+      #menu header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 10px 12px;
+        border-bottom: 1px solid #eee;
+        font-weight: bold;
+      }
+      #menu header button {
+        border: 0;
+        background: none;
+        font-size: 18px;
+        cursor: pointer;
+        color: #888;
+      }
+      .tabs {
+        display: flex;
+        border-bottom: 1px solid #eee;
+      }
+      .tabs button {
+        flex: 1;
+        border: 0;
+        background: none;
+        padding: 8px 0;
+        cursor: pointer;
+        color: #666;
+        border-bottom: 2px solid transparent;
+      }
+      .tabs button.on {
+        color: #2f72dc;
+        border-color: #2f72dc;
+        font-weight: bold;
+      }
+      .pane {
+        padding: 10px 12px 12px;
+        display: none;
+      }
+      .pane.on {
+        display: block;
+      }
+      .field {
+        margin: 9px 0;
+      }
+      .field > label {
+        display: block;
+        font-size: 12px;
+        color: #555;
+        margin-bottom: 4px;
+      }
+      .pair {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+      }
+      .pair input[type="number"] {
+        width: 70px;
+        padding: 4px;
+        border: 1px solid #ccc;
+        border-radius: 4px;
+      }
+      input[type="range"] {
+        width: 100%;
+      }
+      .seg {
+        display: flex;
+        border: 1px solid #ccc;
+        border-radius: 5px;
+        overflow: hidden;
+      }
+      .seg button {
+        flex: 1;
+        border: 0;
+        background: #fff;
+        padding: 5px 4px;
+        cursor: pointer;
+        font-size: 12px;
+      }
+      .seg button.on {
+        background: #2f72dc;
+        color: #fff;
+      }
+      .swatches {
+        display: flex;
+        gap: 6px;
+      }
+      .swatches span {
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        cursor: pointer;
+        border: 2px solid #fff;
+        box-shadow: 0 0 0 1px #ccc;
+      }
+      .swatches span.on {
+        box-shadow: 0 0 0 2px #222;
+      }
+      .palettes {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 6px;
+      }
+      .palettes div {
+        cursor: pointer;
+        border: 1px solid #ddd;
+        border-radius: 5px;
+        padding: 3px;
+        font-size: 11px;
+        color: #555;
+      }
+      .palettes div.on {
+        border-color: #2f72dc;
+        box-shadow: 0 0 0 1px #2f72dc;
+      }
+      .palettes canvas {
+        width: 100%;
+        height: 12px;
+        display: block;
+        border-radius: 3px;
+      }
+      .hint {
+        font-size: 11px;
+        color: #888;
+        margin-top: 3px;
+      }
+      .foot {
+        display: flex;
+        justify-content: space-between;
+        padding: 8px 12px;
+        border-top: 1px solid #eee;
+      }
+      .foot button {
+        border: 1px solid #ccc;
+        background: #fff;
+        border-radius: 4px;
+        padding: 4px 9px;
+        cursor: pointer;
+        font-size: 12px;
+      }
+      #graph {
+        flex: 1;
+        position: relative;
+      }
+      #graph canvas {
+        position: absolute;
+        inset: 0;
+      }
+      #note {
+        position: absolute;
+        left: 12px;
+        bottom: 10px;
+        background: rgba(255, 255, 255, 0.9);
+        padding: 6px 9px;
+        border-radius: 5px;
+        font-size: 12px;
+        color: #555;
+        max-width: 520px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="list">
+      <div class="top">
+        Mock-up · the pencil on each row opens that row's own settings
+      </div>
+    </div>
+    <div id="menu"></div>
+    <div id="graph">
+      <canvas id="c"></canvas>
+      <div id="note"></div>
+    </div>
+    <script>
+      // ---------- colour scales ----------
+      const PALETTES = {
+        "Cool–warm": ["#3b4cc0", "#8db0fe", "#dddddd", "#f49a7b", "#b40426"],
+        Viridis: ["#440154", "#3b528b", "#21918c", "#5ec962", "#fde725"],
+        Magma: [
+          "#000004",
+          "#3b0f70",
+          "#8c2981",
+          "#de4968",
+          "#fe9f6d",
+          "#fcfdbf",
+        ],
+        "Diverging at 0": [
+          "#2166ac",
+          "#92c5de",
+          "#f7f7f7",
+          "#f4a582",
+          "#b2182b",
+        ],
+        "Row colour": null,
+        Grey: ["#f0f0f0", "#202020"],
+      };
+      const COLOURS = [
+        "#c74440",
+        "#2d70b3",
+        "#388c46",
+        "#6042a6",
+        "#fa7e19",
+        "#000000",
+      ];
+      const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+      function scale(name, rowColour, w) {
+        const stops = (PALETTES[name] ?? ["#ffffff", rowColour]).map(hex);
+        const p = Math.max(0, Math.min(1, w)) * (stops.length - 1);
+        const i = Math.min(stops.length - 2, Math.floor(p));
+        const f = p - i;
+        return stops[i].map((a, k) =>
+          Math.round(a + f * (stops[i + 1][k] - a))
+        );
+      }
+      const rgb = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+
+      // ---------- rows ----------
+      const rows = [
+        {
+          id: "ode",
+          kind: "ODE",
+          math: "y′ = sin(xy)",
+          chips: [
+            ["ODE", "#2f72dc"],
+            ["Numerical", "#b8710a"],
+          ],
+          shown: true,
+          s: {
+            colour: "#c74440",
+            view: "Field and curves",
+            marks: "Slopes",
+            spacing: 28,
+            length: 0.8,
+            colourBy: "Row colour",
+            palette: "Viridis",
+            starts: "-2, -1, 0.5, 1.5, 2.5",
+            xmin: -6,
+            xmax: 6,
+            width: 2.5,
+            opacity: 0.55,
+          },
+        },
+        {
+          id: "heat2",
+          kind: "PDE in x, y",
+          math: "∂u/∂t = ∇²u",
+          chips: [
+            ["PDE", "#2f72dc"],
+            ["Numerical", "#b8710a"],
+          ],
+          shown: true,
+          s: {
+            palette: "Cool–warm",
+            range: "Automatic",
+            lo: 0,
+            hi: 1,
+            x0: 1,
+            x1: 5.5,
+            y0: -3.5,
+            y1: 1,
+            points: 61,
+            t: 0.15,
+            opacity: 0.85,
+            contours: true,
+            contourCount: 8,
+            colour: "#2d70b3",
+          },
+        },
+        {
+          id: "heat1",
+          kind: "PDE on a line",
+          math: "∂T/∂t = ∂²T/∂x²",
+          chips: [
+            ["PDE", "#2f72dc"],
+            ["Numerical", "#b8710a"],
+          ],
+          shown: false,
+          s: {
+            colour: "#388c46",
+            t: 0.4,
+            x0: -6,
+            x1: 6,
+            start: "Dashed",
+            colourBy: "Row colour",
+            palette: "Magma",
+            width: 2.5,
+            points: 161,
+          },
+        },
+      ];
+
+      // ---------- the list ----------
+      const list = document.getElementById("list");
+      let open = null;
+      let tab = 0;
+      function renderList() {
+        list.querySelectorAll(".row").forEach((r) => r.remove());
+        rows.forEach((row, i) => {
+          const el = document.createElement("div");
+          el.className = "row" + (open === row ? " open" : "");
+          el.innerHTML = `
+      <div class="gutter">${i + 1}<div class="icon ${row.shown ? "" : "off"}"
+        style="border-color:${row.s.colour};background:${row.s.colour}" title="Show or hide"></div></div>
+      <div class="body"><div class="math">${row.math}</div>
+        <div class="chips">${row.chips.map(([t, c]) => `<span class="chip" style="background:${c}">${t}</span>`).join("")}</div></div>
+      <button class="pencil" title="Edit this row's settings">✎</button>`;
+          el.querySelector(".icon").onclick = () => {
+            row.shown = !row.shown;
+            renderList();
+            draw();
+          };
+          el.querySelector(".pencil").onclick = () => {
+            open = open === row ? null : row;
+            tab = 0;
+            renderList();
+            renderMenu(el);
+            draw();
+          };
+          list.appendChild(el);
+          if (open === row) requestAnimationFrame(() => renderMenu(el));
+        });
+      }
+
+      // ---------- the menu ----------
+      const menu = document.getElementById("menu");
+      const TABS = {
+        ODE: ["Look", "Colour", "Range"],
+        "PDE in x, y": ["Colour", "Domain", "Time"],
+        "PDE on a line": ["Look", "Colour", "Domain"],
+      };
+      function control(row, key, spec) {
+        const v = row.s[key];
+        const id = `${row.id}-${key}`;
+        if (spec.type === "seg")
+          return `<div class="field"><label>${spec.label}</label><div class="seg" data-key="${key}">${spec.options
+            .map(
+              (o) =>
+                `<button class="${o === v ? "on" : ""}" data-v="${o}">${o === true ? "On" : o === false ? "Off" : o}</button>`
+            )
+            .join(
+              ""
+            )}</div>${spec.hint ? `<div class="hint">${spec.hint}</div>` : ""}</div>`;
+        if (spec.type === "range")
+          return `<div class="field"><label>${spec.label}: <b id="${id}-v">${v}</b>${spec.unit ?? ""}</label>
+      <input type="range" data-key="${key}" min="${spec.min}" max="${spec.max}" step="${spec.step}" value="${v}">${spec.hint ? `<div class="hint">${spec.hint}</div>` : ""}</div>`;
+        if (spec.type === "swatch")
+          return `<div class="field"><label>${spec.label}</label><div class="swatches" data-key="${key}">${COLOURS.map(
+            (c) =>
+              `<span class="${c === v ? "on" : ""}" style="background:${c}" data-v="${c}"></span>`
+          ).join("")}</div></div>`;
+        if (spec.type === "palette")
+          return `<div class="field"><label>${spec.label}</label><div class="palettes" data-key="${key}">${Object.keys(
+            PALETTES
+          )
+            .map(
+              (p) =>
+                `<div class="${p === v ? "on" : ""}" data-v="${p}"><canvas data-palette="${p}"></canvas>${p}</div>`
+            )
+            .join(
+              ""
+            )}</div>${spec.hint ? `<div class="hint">${spec.hint}</div>` : ""}</div>`;
+        if (spec.type === "pair")
+          return `<div class="field"><label>${spec.label}</label><div class="pair">
+      <input type="number" step="0.1" data-key="${spec.keys[0]}" value="${row.s[spec.keys[0]]}"> to
+      <input type="number" step="0.1" data-key="${spec.keys[1]}" value="${row.s[spec.keys[1]]}"></div>${spec.hint ? `<div class="hint">${spec.hint}</div>` : ""}</div>`;
+        if (spec.type === "text")
+          return `<div class="field"><label>${spec.label}</label><input data-key="${key}" value="${v}" style="width:100%;padding:4px;border:1px solid #ccc;border-radius:4px">${spec.hint ? `<div class="hint">${spec.hint}</div>` : ""}</div>`;
+        return "";
+      }
+      function panes(row) {
+        const s = row.s;
+        if (row.id === "ode")
+          return [
+            [
+              [
+                "view",
+                {
+                  type: "seg",
+                  label: "Show",
+                  options: ["Field and curves", "Curve only", "Field only"],
+                  hint: "Curve only skips the slope search in every cell: the cheap view.",
+                },
+              ],
+              [
+                "marks",
+                {
+                  type: "seg",
+                  label: "Marks",
+                  options: ["Slopes", "Arrows", "Dots"],
+                },
+              ],
+              [
+                "spacing",
+                {
+                  type: "range",
+                  label: "Spacing",
+                  min: 12,
+                  max: 60,
+                  step: 2,
+                  unit: " px",
+                },
+              ],
+              [
+                "length",
+                {
+                  type: "range",
+                  label: "Mark length",
+                  min: 0.3,
+                  max: 1,
+                  step: 0.05,
+                  unit: " of a cell",
+                },
+              ],
+              [
+                "width",
+                {
+                  type: "range",
+                  label: "Curve width",
+                  min: 1,
+                  max: 6,
+                  step: 0.5,
+                  unit: " px",
+                },
+              ],
+            ],
+            [
+              ["colour", { type: "swatch", label: "Row colour" }],
+              [
+                "colourBy",
+                {
+                  type: "seg",
+                  label: "Colour the field by",
+                  options: ["Row colour", "Steepness", "y"],
+                },
+              ],
+              ...(s.colourBy !== "Row colour"
+                ? [["palette", { type: "palette", label: "Gradient" }]]
+                : []),
+              [
+                "opacity",
+                {
+                  type: "range",
+                  label: "Field opacity",
+                  min: 0.1,
+                  max: 1,
+                  step: 0.05,
+                },
+              ],
+            ],
+            [
+              [
+                "xs",
+                {
+                  type: "pair",
+                  keys: ["xmin", "xmax"],
+                  label: "Trace curves for x from",
+                  hint: "Curves stop at these x instead of a screen past each edge.",
+                },
+              ],
+              [
+                "starts",
+                {
+                  type: "text",
+                  label: "Start values y(0) = …",
+                  hint: "One curve per value, the same as rows y(0) = … below.",
+                },
+              ],
+            ],
+          ];
+        if (row.id === "heat2")
+          return [
+            [
+              ["palette", { type: "palette", label: "Colour scale" }],
+              [
+                "range",
+                {
+                  type: "seg",
+                  label: "Scale limits",
+                  options: ["Automatic", "Pinned", "Symmetric"],
+                  hint: "Pinned keeps colours fixed while t moves; symmetric centres 0.",
+                },
+              ],
+              ...(s.range === "Pinned"
+                ? [
+                    [
+                      "lohi",
+                      { type: "pair", keys: ["lo", "hi"], label: "u from" },
+                    ],
+                  ]
+                : []),
+              [
+                "opacity",
+                {
+                  type: "range",
+                  label: "Opacity",
+                  min: 0.2,
+                  max: 1,
+                  step: 0.05,
+                },
+              ],
+              [
+                "contours",
+                { type: "seg", label: "Contour lines", options: [true, false] },
+              ],
+              ...(s.contours
+                ? [
+                    [
+                      "contourCount",
+                      {
+                        type: "range",
+                        label: "Contours",
+                        min: 3,
+                        max: 16,
+                        step: 1,
+                      },
+                    ],
+                  ]
+                : []),
+            ],
+            [
+              [
+                "xs",
+                {
+                  type: "pair",
+                  keys: ["x0", "x1"],
+                  label: "x from",
+                  hint: "Edges without a row are open; these bound the grid.",
+                },
+              ],
+              ["ys", { type: "pair", keys: ["y0", "y1"], label: "y from" }],
+              [
+                "points",
+                {
+                  type: "range",
+                  label: "Grid points per side",
+                  min: 21,
+                  max: 121,
+                  step: 10,
+                  hint: "More points: finer, and slower by the square.",
+                },
+              ],
+            ],
+            [
+              [
+                "t",
+                {
+                  type: "range",
+                  label: "Time t",
+                  min: 0,
+                  max: 1,
+                  step: 0.01,
+                  hint: "Or follow the graph's t slider.",
+                },
+              ],
+            ],
+          ];
+        return [
+          [
+            [
+              "start",
+              {
+                type: "seg",
+                label: "The start, T(x, 0)",
+                options: ["Dashed", "Hidden"],
+              },
+            ],
+            [
+              "width",
+              {
+                type: "range",
+                label: "Curve width",
+                min: 1,
+                max: 6,
+                step: 0.5,
+                unit: " px",
+              },
+            ],
+          ],
+          [
+            ["colour", { type: "swatch", label: "Row colour" }],
+            [
+              "colourBy",
+              {
+                type: "seg",
+                label: "Colour the curve by",
+                options: ["Row colour", "Value"],
+              },
+            ],
+            ...(s.colourBy === "Value"
+              ? [["palette", { type: "palette", label: "Gradient" }]]
+              : []),
+          ],
+          [
+            ["xs", { type: "pair", keys: ["x0", "x1"], label: "x from" }],
+            [
+              "t",
+              { type: "range", label: "Time t", min: 0, max: 3, step: 0.05 },
+            ],
+            [
+              "points",
+              {
+                type: "range",
+                label: "Grid points",
+                min: 41,
+                max: 321,
+                step: 20,
+              },
+            ],
+          ],
+        ];
+      }
+      function renderMenu(anchor) {
+        if (!open) {
+          menu.style.display = "none";
+          return;
+        }
+        const row = open;
+        const all = panes(row);
+        menu.innerHTML = `<header>Row ${rows.indexOf(row) + 1} · ${row.kind}<button title="Close">×</button></header>
+    <div class="tabs">${TABS[row.kind].map((t, i) => `<button class="${i === tab ? "on" : ""}" data-tab="${i}">${t}</button>`).join("")}</div>
+    ${all.map((p, i) => `<div class="pane ${i === tab ? "on" : ""}">${p.map(([k, spec]) => control(row, k, spec)).join("")}</div>`).join("")}
+    <div class="foot"><button data-act="reset">Reset to the plugin's defaults</button><button data-act="all">Use for all ${row.kind} rows</button></div>`;
+        menu.style.display = "block";
+        const top = Math.min(
+          anchor.getBoundingClientRect().top,
+          innerHeight - menu.offsetHeight - 10
+        );
+        menu.style.top = `${Math.max(10, top)}px`;
+        menu.querySelector("header button").onclick = () => {
+          open = null;
+          renderList();
+          renderMenu();
+          draw();
+        };
+        menu.querySelectorAll("[data-tab]").forEach(
+          (b) =>
+            (b.onclick = () => {
+              tab = +b.dataset.tab;
+              renderMenu(anchor);
+            })
+        );
+        menu.querySelectorAll("canvas[data-palette]").forEach((cv) => {
+          cv.width = 120;
+          cv.height = 12;
+          const g = cv.getContext("2d");
+          for (let i = 0; i < 120; i++) {
+            g.fillStyle = rgb(scale(cv.dataset.palette, row.s.colour, i / 119));
+            g.fillRect(i, 0, 1, 12);
+          }
+        });
+        const set = (key, value, rerender) => {
+          row.s[key] = value;
+          if (rerender) {
+            renderList();
+          } else draw();
+        };
+        menu.querySelectorAll(".seg, .swatches, .palettes").forEach((box) =>
+          box.querySelectorAll("[data-v]").forEach(
+            (b) =>
+              (b.onclick = () => {
+                const raw = b.dataset.v;
+                set(
+                  box.dataset.key,
+                  raw === "true" ? true : raw === "false" ? false : raw,
+                  true
+                );
+              })
+          )
+        );
+        menu.querySelectorAll("input[type=range]").forEach(
+          (inp) =>
+            (inp.oninput = () => {
+              row.s[inp.dataset.key] = +inp.value;
+              const label = document.getElementById(
+                `${row.id}-${inp.dataset.key}-v`
+              );
+              if (label) label.textContent = inp.value;
+              draw();
+            })
+        );
+        menu
+          .querySelectorAll("input[type=number]")
+          .forEach(
+            (inp) => (inp.onchange = () => set(inp.dataset.key, +inp.value))
+          );
+        menu
+          .querySelectorAll("input:not([type])")
+          .forEach(
+            (inp) => (inp.onchange = () => set(inp.dataset.key, inp.value))
+          );
+        menu.querySelector('[data-act="reset"]').onclick = () => {
+          Object.assign(row.s, row.defaults);
+          renderList();
+        };
+        menu.querySelector('[data-act="all"]').onclick = (e) => {
+          e.target.textContent = "Applied (one row of this kind here)";
+        };
+        draw();
+      }
+      rows.forEach((r) => (r.defaults = { ...r.s }));
+
+      // ---------- the graph ----------
+      const canvas = document.getElementById("c");
+      const ctx = canvas.getContext("2d");
+      const view = { left: -7, right: 7, bottom: -4.5, top: 4.5 };
+      let W, H, X, Y;
+      function resize() {
+        const box = canvas.parentElement.getBoundingClientRect();
+        const dpr = devicePixelRatio || 1;
+        canvas.width = box.width * dpr;
+        canvas.height = box.height * dpr;
+        canvas.style.width = box.width + "px";
+        canvas.style.height = box.height + "px";
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        W = box.width;
+        H = box.height;
+        const sx = W / (view.right - view.left);
+        view.top = H / sx / 2;
+        view.bottom = -view.top;
+        X = (x) => (x - view.left) * sx;
+        Y = (y) => (view.top - y) * sx;
+        draw();
+      }
+      function grid() {
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(0, 0, W, H);
+        for (let x = Math.ceil(view.left); x <= view.right; x++) {
+          ctx.strokeStyle = x ? "#e6e6e6" : "#444";
+          ctx.lineWidth = x ? 1 : 1.5;
+          ctx.beginPath();
+          ctx.moveTo(X(x), 0);
+          ctx.lineTo(X(x), H);
+          ctx.stroke();
+        }
+        for (let y = Math.ceil(view.bottom); y <= view.top; y++) {
+          ctx.strokeStyle = y ? "#e6e6e6" : "#444";
+          ctx.lineWidth = y ? 1 : 1.5;
+          ctx.beginPath();
+          ctx.moveTo(0, Y(y));
+          ctx.lineTo(W, Y(y));
+          ctx.stroke();
+        }
+        ctx.fillStyle = "#777";
+        ctx.font = "11px Arial";
+        for (let x = Math.ceil(view.left); x <= view.right; x += 2)
+          if (x) ctx.fillText(x, X(x) - 4, Y(0) + 13);
+        for (let y = Math.ceil(view.bottom); y <= view.top; y += 2)
+          if (y) ctx.fillText(y, X(0) + 4, Y(y) + 4);
+      }
+      // Heat in the plane from a Gaussian bump, exactly: u = s/(s+t) e^{−r²/4(s+t)}.
+      const heat2 = (x, y, t, cx, cy) => {
+        const s = 0.15;
+        return (
+          (s / (s + t)) *
+          Math.exp(-((x - cx) ** 2 + (y - cy) ** 2) / (4 * (s + t)))
+        );
+      };
+      function drawHeat2(row) {
+        const s = row.s;
+        const n = s.points;
+        const cx = s.x0 + 0.35 * (s.x1 - s.x0),
+          cy = s.y0 + 0.6 * (s.y1 - s.y0);
+        const vals = [];
+        for (let j = 0; j < n; j++)
+          for (let i = 0; i < n; i++) {
+            const x = s.x0 + (i / (n - 1)) * (s.x1 - s.x0);
+            const y = s.y0 + (j / (n - 1)) * (s.y1 - s.y0);
+            // Two bumps, one of them negative, so the diverging scale has a 0 to centre.
+            vals.push(
+              heat2(x, y, s.t, cx, cy) -
+                0.6 * heat2(x, y, s.t, s.x1 - 1, s.y0 + 1)
+            );
+          }
+        let lo = Math.min(...vals),
+          hi = Math.max(...vals);
+        if (s.range === "Pinned") {
+          lo = s.lo;
+          hi = s.hi;
+        }
+        if (s.range === "Symmetric") {
+          const m = Math.max(-lo, hi);
+          lo = -m;
+          hi = m;
+        }
+        if (hi === lo) hi = lo + 1;
+        const off = document.createElement("canvas");
+        off.width = n;
+        off.height = n;
+        const g = off.getContext("2d");
+        const img = g.createImageData(n, n);
+        vals.forEach((v, k) => {
+          const i = k % n,
+            j = Math.floor(k / n);
+          const c = scale(s.palette, s.colour, (v - lo) / (hi - lo));
+          img.data.set([...c, 255 * s.opacity], 4 * ((n - 1 - j) * n + i));
+        });
+        g.putImageData(img, 0, 0);
+        ctx.imageSmoothingEnabled = n < 100;
+        ctx.drawImage(
+          off,
+          X(s.x0),
+          Y(s.y1),
+          X(s.x1) - X(s.x0),
+          Y(s.y0) - Y(s.y1)
+        );
+        if (s.contours) {
+          // Marching squares, coarse, on the same grid.
+          ctx.strokeStyle = "rgba(0,0,0,.45)";
+          ctx.lineWidth = 1;
+          const P = (i, j) => [
+            X(s.x0 + (i / (n - 1)) * (s.x1 - s.x0)),
+            Y(s.y0 + (j / (n - 1)) * (s.y1 - s.y0)),
+          ];
+          for (let c = 1; c <= s.contourCount; c++) {
+            const level = lo + (c / (s.contourCount + 1)) * (hi - lo);
+            ctx.beginPath();
+            for (let j = 0; j < n - 1; j++)
+              for (let i = 0; i < n - 1; i++) {
+                const v = [
+                  vals[j * n + i],
+                  vals[j * n + i + 1],
+                  vals[(j + 1) * n + i + 1],
+                  vals[(j + 1) * n + i],
+                ];
+                const corners = [
+                  [i, j],
+                  [i + 1, j],
+                  [i + 1, j + 1],
+                  [i, j + 1],
+                ];
+                const pts = [];
+                for (let e = 0; e < 4; e++) {
+                  const a = v[e] - level,
+                    b = v[(e + 1) % 4] - level;
+                  if (a < 0 !== b < 0) {
+                    const f = a / (a - b);
+                    const [p, q] = [corners[e], corners[(e + 1) % 4]];
+                    pts.push(
+                      P(p[0] + f * (q[0] - p[0]), p[1] + f * (q[1] - p[1]))
+                    );
+                  }
+                }
+                if (pts.length >= 2) {
+                  ctx.moveTo(...pts[0]);
+                  ctx.lineTo(...pts[1]);
+                }
+              }
+            ctx.stroke();
+          }
+        }
+        // The scale, top right, as the plugin draws it.
+        const x = W - 200,
+          y = 12;
+        ctx.fillStyle = "rgba(255,255,255,.92)";
+        ctx.fillRect(x - 8, y - 6, 196, 42);
+        for (let k = 0; k < 180; k++) {
+          ctx.fillStyle = rgb(scale(s.palette, s.colour, k / 179));
+          ctx.fillRect(x + k, y, 1, 12);
+        }
+        ctx.fillStyle = "#333";
+        ctx.font = "11px Arial";
+        ctx.fillText(lo.toPrecision(3), x, y + 26);
+        ctx.fillText(hi.toPrecision(3), x + 150, y + 26);
+        ctx.fillText(`u at t = ${s.t}`, x + 62, y + 26);
+      }
+      const odeF = (x, y) => Math.sin(x * y);
+      function drawODE(row) {
+        const s = row.s;
+        const sx = X(1) - X(0);
+        const steep = (m) => Math.atan(Math.abs(m)) / (Math.PI / 2);
+        if (s.view !== "Curve only") {
+          const d = s.spacing / sx;
+          const half = (s.spacing * s.length) / 2;
+          ctx.globalAlpha = s.opacity;
+          ctx.lineWidth = 1.5;
+          for (let x = Math.ceil(view.left / d) * d; x <= view.right; x += d)
+            for (
+              let y = Math.ceil(view.bottom / d) * d;
+              y <= view.top;
+              y += d
+            ) {
+              const m = odeF(x, y);
+              const c =
+                s.colourBy === "Row colour"
+                  ? hex(s.colour)
+                  : scale(
+                      s.palette,
+                      s.colour,
+                      s.colourBy === "Steepness"
+                        ? steep(m)
+                        : (y - view.bottom) / (view.top - view.bottom)
+                    );
+              ctx.strokeStyle = ctx.fillStyle = rgb(c);
+              const a = Math.atan(m),
+                ux = Math.cos(a) * half,
+                uy = -Math.sin(a) * half;
+              const px = X(x),
+                py = Y(y);
+              if (s.marks === "Dots") {
+                ctx.beginPath();
+                ctx.arc(px, py, 1.8, 0, 7);
+                ctx.fill();
+                continue;
+              }
+              ctx.beginPath();
+              ctx.moveTo(px - ux, py - uy);
+              ctx.lineTo(px + ux, py + uy);
+              ctx.stroke();
+              if (s.marks === "Arrows") {
+                const h = 4,
+                  b = Math.atan2(uy, ux);
+                ctx.beginPath();
+                ctx.moveTo(px + ux, py + uy);
+                ctx.lineTo(
+                  px + ux - h * Math.cos(b - 0.5),
+                  py + uy - h * Math.sin(b - 0.5)
+                );
+                ctx.lineTo(
+                  px + ux - h * Math.cos(b + 0.5),
+                  py + uy - h * Math.sin(b + 0.5)
+                );
+                ctx.fill();
+              }
+            }
+          ctx.globalAlpha = 1;
+        }
+        if (s.view === "Field only") return;
+        const starts = s.starts.split(",").map(Number).filter(Number.isFinite);
+        ctx.strokeStyle = s.colour;
+        ctx.lineWidth = s.width;
+        for (const y0 of starts)
+          for (const dir of [-1, 1]) {
+            let x = 0,
+              y = y0;
+            const h = 0.01 * dir;
+            ctx.beginPath();
+            ctx.moveTo(X(x), Y(y));
+            while (x >= s.xmin && x <= s.xmax && Math.abs(y) < 50) {
+              const k1 = odeF(x, y),
+                k2 = odeF(x + h / 2, y + (h / 2) * k1),
+                k3 = odeF(x + h / 2, y + (h / 2) * k2),
+                k4 = odeF(x + h, y + h * k3);
+              y += (h / 6) * (k1 + 2 * k2 + 2 * k3 + k4);
+              x += h;
+              ctx.lineTo(X(x), Y(y));
+            }
+            ctx.stroke();
+            ctx.fillStyle = s.colour;
+            ctx.beginPath();
+            ctx.arc(X(0), Y(y0), 4, 0, 7);
+            ctx.fill();
+          }
+        // Where tracing stops, if inside the screen.
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = "rgba(0,0,0,.35)";
+        ctx.lineWidth = 1;
+        for (const x of [s.xmin, s.xmax])
+          if (x > view.left && x < view.right) {
+            ctx.beginPath();
+            ctx.moveTo(X(x), 0);
+            ctx.lineTo(X(x), H);
+            ctx.stroke();
+          }
+        ctx.setLineDash([]);
+      }
+      // T = Gaussian spread on a line, exactly.
+      const heat1 = (x, t) =>
+        3 * Math.sqrt(0.3 / (0.3 + t)) * Math.exp(-(x * x) / (4 * (0.3 + t)));
+      function drawHeat1(row) {
+        const s = row.s;
+        const n = s.points;
+        const curve = (t, dashed) => {
+          const pts = Array.from({ length: n }, (_, i) => {
+            const x = s.x0 + (i / (n - 1)) * (s.x1 - s.x0);
+            return [x, heat1(x, t)];
+          });
+          ctx.setLineDash(dashed ? [6, 5] : []);
+          ctx.lineWidth = dashed ? 1.5 : s.width;
+          for (let i = 1; i < n; i++) {
+            const c =
+              s.colourBy === "Value"
+                ? scale(s.palette, s.colour, pts[i][1] / 3)
+                : hex(s.colour);
+            ctx.strokeStyle = rgb(c, dashed ? 0.45 : 1);
+            ctx.beginPath();
+            ctx.moveTo(X(pts[i - 1][0]), Y(pts[i - 1][1]));
+            ctx.lineTo(X(pts[i][0]), Y(pts[i][1]));
+            ctx.stroke();
+          }
+          ctx.setLineDash([]);
+        };
+        if (s.start === "Dashed") curve(0, true);
+        curve(s.t, false);
+      }
+      function draw() {
+        if (!W) return;
+        grid();
+        for (const row of rows) {
+          if (!row.shown) continue;
+          if (row.id === "heat2") drawHeat2(row);
+          if (row.id === "ode") drawODE(row);
+          if (row.id === "heat1") drawHeat1(row);
+        }
+        document.getElementById("note").textContent = open
+          ? `Editing row ${rows.indexOf(open) + 1}: every change redraws at once. Settings belong to this row only; the plugin's own settings stay the defaults.`
+          : "Click ✎ on a row to edit that row: bounds, colour gradient, marks, grid. Click a row's circle to show or hide it.";
+      }
+      addEventListener("resize", resize);
+      renderList();
+      resize();
+    </script>
+  </body>
+</html>
