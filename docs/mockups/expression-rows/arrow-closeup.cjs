@@ -23,7 +23,7 @@ const path = require("node:path");
   await new Promise((r) => setTimeout(r, 2500));
   await page.screenshot({
     path: path.join(__dirname, "../../assets/expression-rows-arrows.png"),
-    clip: { x: 0, y: 40, width: 300, height: 400 },
+    clip: { x: 0, y: 40, width: 300, height: 560 },
   });
   await browser.close();
 })();

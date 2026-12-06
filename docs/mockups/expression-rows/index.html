@@ -107,47 +107,98 @@
         color: #fff;
       }
 
-      /* A vector's arrow as LaTeX draws it (Rafael: "a proper latex arrow").
-         Desmos's line is a thin border across the whole name, kept; its
-         head is a filled ➤ at half the font size, too big. It is replaced
-         by an open tip of the line's own weight, in em, so it scales with
-         the text and sits at the end of the line whatever the name's
-         length. */
+      /* A vector's arrow built as LaTeX builds \overrightarrow (Rafael: "a
+         latex arrow instead of a picture"): \rightarrowfill is a rule of
+         the arrow's own stroke weight ending in the font's real → glyph.
+         Desmos draws a thin border and a filled ➤; both go. The head is the
+         same → Desmos's own \vec uses, in its math font. The glyph's shaft
+         thickness, height and tip are measured from the font in use
+         (measureArrow); the values here are Symbola's, until then. --xr-y
+         is where the shaft's centre sits in the name's box. As in LaTeX,
+         a name narrower than the arrow is centred under it. */
+      :root {
+        --xr-thick: 0.05em;
+        --xr-mid: 0.5275em;
+        --xr-ink: 0.035em;
+        --xr-head: 0.35em;
+      }
       .dcg-mq-overarrow > .dcg-mq-arrow-right-content {
         font-size: 0 !important;
       }
+      .dcg-mq-overarrow {
+        --xr-y: 0.02em;
+        border-top-color: transparent !important;
+        display: inline-block;
+        min-width: calc(var(--xr-head) + 0.3em);
+        text-align: center;
+      }
       /* LaTeX puts the arrow just above the name's own height: lower over
          v or arrow than over F or AB. Desmos's box is as tall for any
-         letter, so the line is drawn here instead of by its border, and
-         over a name of short letters only (xr-short, set by the layer) it
-         is dropped by --xr-drop. Line and tip move together. */
-      .dcg-mq-overarrow {
-        --xr-drop: 0em;
-        border-top-color: transparent !important;
-      }
+         letter, so over a name of short letters only (xr-short, set by the
+         layer) the arrow comes down. */
       .dcg-mq-overarrow.xr-short {
-        --xr-drop: 0.2em;
+        --xr-y: 0.2em;
       }
       .dcg-mq-overarrow::before {
         content: "";
         position: absolute;
         left: 0.04em;
-        right: 0.03em;
-        top: calc(-0.04em + var(--xr-drop));
-        border-top: 0.045em solid currentColor;
+        right: calc(var(--xr-head) + 0.02em);
+        top: calc(var(--xr-y) - var(--xr-thick) / 2);
+        height: var(--xr-thick);
+        background: currentColor;
       }
       .dcg-mq-overarrow::after {
-        content: "";
+        content: "→";
         position: absolute;
-        /* Centred on the line. */
-        top: calc(-0.14em + var(--xr-drop));
-        right: 0.01em;
-        width: 0.2em;
-        height: 0.2em;
-        border-top: 0.045em solid currentColor;
-        border-right: 0.045em solid currentColor;
-        transform: rotate(45deg);
-        box-sizing: border-box;
+        right: calc(0.02em - var(--xr-ink));
+        top: calc(var(--xr-y) - var(--xr-mid));
+        /* Only the head shows; the rule is the shaft. Clipped from the
+           left (rtl), so the glyph stays pinned to the right. */
+        width: calc(var(--xr-head) + var(--xr-ink) + 0.06em);
+        overflow: hidden;
+        direction: rtl;
+        white-space: nowrap;
+        height: 1em;
+        font-family: Symbola, "Times New Roman", serif;
+        font-size: 1em;
+        font-style: normal;
+        line-height: 1em;
+      }
+      /* The colour circle on a row the layer takes over, and its menu. */
+      .xr-swatch {
+        cursor: pointer;
+      }
+      .xr-palette {
+        position: fixed;
+        z-index: 1000;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 8px;
+        background: #fff;
+        border-radius: 8px;
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+      }
+      .xr-palette button {
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        border: 0;
+        cursor: pointer;
+      }
+      .xr-palette button.on {
+        box-shadow:
+          0 0 0 2px #fff,
+          0 0 0 4px #888;
+      }
+      .xr-palette button.xr-hide {
+        width: auto;
+        height: auto;
+        border-radius: 4px;
+        padding: 3px 8px;
+        background: #eee;
+        font: 13px sans-serif;
       }
       /* An unbounded ∫: its empty bound boxes go, until the row is selected
          (Rafael: "reappear when you select it"). */
@@ -270,7 +321,11 @@
         lines: new Map(),
         claimed: new Set(),
         helperLatex: new Map(),
+        /** User rows faded under a graph transform: id → their opacity. */
+        faded: new Map(),
       };
+      /** The opacity of an original under a matrix transforming the graph. */
+      const FADE = 0.3;
       const fmt = (x) => Number(x.toPrecision(4)).toString();
 
       function matrixValue(id) {
@@ -328,6 +383,9 @@
         const helpers = [];
         const lines = new Map();
         const claimed = new Set();
+        const fade = new Set();
+        // A row's colour circle sets its drawings' colour, and hiding the
+        // row hides them.
         const add = (row, list) =>
           list.forEach((h, k) =>
             helpers.push({
@@ -335,8 +393,18 @@
               secret: true,
               color: row.color,
               ...h,
+              // Always sent: Desmos keeps a hidden left out.
+              hidden: !!(h.hidden || row.hidden),
             })
           );
+        // Under a matrix that transforms the graph, the originals fade and
+        // the transformed copies are drawn solid (Rafael, 2026-12-06).
+        const faded = (list) =>
+          list.map((h) => ({
+            ...h,
+            lineOpacity: FADE,
+            ...(h.fillOpacity ? { fillOpacity: FADE } : {}),
+          }));
 
         // Matrices, and which of them are used in a product.
         const matrices = new Map();
@@ -344,6 +412,10 @@
           const m = MATRIX.exec(row.latex ?? "");
           if (m) matrices.set(m[1], { row, value: matrixValue(row.id) });
         }
+        // Desmos evaluates after the first change event: read again until
+        // every matrix has its value.
+        if ([...matrices.values()].some((m) => !m.value))
+          setTimeout(() => schedule(), 250);
         const multiplied = new Set();
         for (const row of rows) {
           const p = PRODUCT.exec(row.latex ?? "");
@@ -372,20 +444,16 @@
               continue;
             }
             const P = native(name);
+            const original = arrow(P, row.color, head);
             add(row, [
               {
                 latex: `${P}=\\left(${parts[0]},${parts[1]}\\right)`,
                 hidden: true,
               },
-              ...arrow(P, row.color, head),
+              ...(graphMatrices.length ? faded(original) : original),
             ]);
             for (const [, mat] of graphMatrices)
-              add(row, [
-                ...arrow(applyTo(mat.value, P), row.color, head).map((h) => ({
-                  ...h,
-                  lineStyle: "DASHED",
-                })),
-              ]);
+              add(row, arrow(applyTo(mat.value, P), row.color, head));
             lines.set(row.id, {
               badge: "Vector",
               math: `\\left|\\overrightarrow{${name}}\\right|=`,
@@ -447,19 +515,20 @@
                       "t"
                     );
               const curve = `\\left(${sub(parts[0])},${sub(parts[1])}\\right)`;
-              add(row, [
+              const original = [
                 {
                   latex: curve,
                   parametricDomain: { min: "0", max: "2\\pi" },
                   lineWidth: 3,
                 },
-              ]);
+              ];
+              add(row, graphMatrices.length ? faded(original) : original);
               for (const [, mat] of graphMatrices)
                 add(row, [
                   {
                     latex: applyTo(mat.value, curve),
                     parametricDomain: { min: "0", max: "2\\pi" },
-                    lineStyle: "DASHED",
+                    lineWidth: 3,
                   },
                 ]);
               lines.set(row.id, {
@@ -501,8 +570,8 @@
               add(row, [
                 {
                   latex: `\\operatorname{polygon}\\left(${splitTop(poly[1]).join(",")}\\right)`,
-                  lineStyle: "DASHED",
-                  fillOpacity: 0.1,
+                  lineOpacity: FADE,
+                  fillOpacity: 0.08,
                 },
                 {
                   latex: `\\operatorname{polygon}\\left(${points.join(",")}\\right)`,
@@ -511,7 +580,7 @@
               ]);
               lines.set(row.id, {
                 badge: "Transformed",
-                text: `${m[1]} applied to the polygon · the original dashed`,
+                text: `${m[1]} applied to the polygon · the original faded`,
               });
             } else if (vec) {
               add(row, arrow(applyTo(mat, native(vec[1])), row.color, head));
@@ -535,11 +604,28 @@
               {
                 latex: applyTo(mat.value, point),
                 parametricDomain: { min: "-30", max: "30" },
-                lineStyle: "DASHED",
+                lineWidth: 2.5,
               },
             ]);
           }
+          if ((y || f) && graphMatrices.length) fade.add(row.id);
         }
+        // The user's own y = … rows fade under the transform, and get their
+        // opacity back when it is switched off.
+        const opacity = [];
+        for (const id of fade)
+          if (!state.faded.has(id)) {
+            const row = rows.find((r) => r.id === id);
+            state.faded.set(id, row.lineOpacity);
+            opacity.push({ id, lineOpacity: String(FADE) });
+          }
+        for (const [id, was] of state.faded)
+          if (!fade.has(id)) {
+            state.faded.delete(id);
+            if (rows.some((r) => r.id === id))
+              opacity.push({ id, lineOpacity: was ?? "1" });
+          }
+        if (opacity.length) calc.setExpressions(opacity);
         // The grid itself, bent by each matrix that transforms the graph.
         for (const [, mat] of graphMatrices) {
           const [[a, b2], [c, d]] = mat.value;
@@ -562,6 +648,11 @@
         sync(helpers);
         state.lines = lines;
         state.claimed = claimed;
+        state.style = new Map(
+          rows
+            .filter((r) => claimed.has(r.id))
+            .map((r) => [r.id, { color: r.color, hidden: !!r.hidden }])
+        );
         document.getElementById("claimed").textContent = [...claimed]
           .map(
             (id) =>
@@ -655,8 +746,163 @@
         );
       }
 
+      /** The → glyph of the math font actually in use, measured in its own
+       *  pixels, so the arrow's rule is exactly as thick and as high as the
+       *  glyph's shaft whatever font the browser falls back to. Sets, in em:
+       *  --xr-thick (shaft thickness), --xr-mid (shaft centre below the top
+       *  of a 1em line box), --xr-ink (blank after the head's tip) and
+       *  --xr-head (width of the head, from its back to its tip). */
+      function measureArrow(family) {
+        const S = 200;
+        const c = document.createElement("canvas");
+        c.width = 2 * S;
+        c.height = 2 * S;
+        const g = c.getContext("2d");
+        g.font = `${S}px ${family}`;
+        const m = g.measureText("→");
+        // A 1em line box: the content area centred in it, as CSS does.
+        const top =
+          S / 2 - (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent) / 2;
+        const baseline = top + m.fontBoundingBoxAscent;
+        g.fillText("→", 0, baseline);
+        const d = g.getImageData(0, 0, 2 * S, 2 * S).data;
+        const inked = (x, y) => d[(y * 2 * S + x) * 4 + 3] > 127;
+        const column = (x) => {
+          const ys = [];
+          for (let y = 0; y < 2 * S; y++) if (inked(x, y)) ys.push(y);
+          return ys;
+        };
+        let right = 0;
+        let left = 2 * S;
+        for (let x = 0; x < 2 * S; x++)
+          if (column(x).length) {
+            left = Math.min(left, x);
+            right = x;
+          }
+        // The shaft is the thinnest column near the back; the head starts
+        // where the columns grow past it.
+        const shaft = column(left + Math.round(S * 0.05));
+        let head = left;
+        while (head < right && column(head).length <= shaft.length * 1.5)
+          head++;
+        const em = (px) => `${(px / S).toFixed(4)}em`;
+        const root = document.documentElement.style;
+        root.setProperty("--xr-thick", em(shaft.length));
+        root.setProperty(
+          "--xr-mid",
+          em((shaft[0] + shaft[shaft.length - 1] + 1) / 2 - top)
+        );
+        root.setProperty("--xr-ink", em(m.width - right - 1));
+        root.setProperty("--xr-head", em(right - head));
+      }
+
+      /** Desmos's colour circle, on the rows the layer takes over, where
+       *  Desmos would show its error icon. The plugin keeps Desmos's own
+       *  circle (its evaluator bridge stops the error); the public API
+       *  cannot, so this one is drawn with Desmos's own classes. Its colour
+       *  is the row's colour, which the row's drawings use, and tapping it
+       *  opens the colours and Hide / Show, as Desmos's menu does. */
+      function drawSwatches() {
+        document.querySelectorAll(".xr-swatch").forEach((el) => {
+          if (!state.style?.has(el.dataset.id)) el.remove();
+        });
+        for (const [id, { color, hidden }] of state.style ?? []) {
+          const box = document.querySelector(
+            `.dcg-expressionitem[expr-id="${id}"] .dcg-expression-icon-container`
+          );
+          if (!box) continue;
+          let el = box.querySelector(".xr-swatch");
+          // Only where Desmos shows its error icon: a row Desmos reads
+          // itself (R·polygon) keeps Desmos's own circle.
+          if (!box.querySelector(".dcg-tooltipped-error-container")) {
+            el?.remove();
+            continue;
+          }
+          const key = `${color}|${hidden}`;
+          if (el && el.dataset.key === key) continue;
+          if (!el) {
+            el = document.createElement("div");
+            el.className = "xr-swatch dcg-circular-icon-container";
+            el.dataset.id = id;
+            el.setAttribute("role", "button");
+            el.tabIndex = 0;
+            el.innerHTML = `<span class="dcg-circular-icon dcg-colored-icon"></span>`;
+            el.addEventListener("pointerdown", (e) => e.stopPropagation());
+            el.onclick = (e) => {
+              e.stopPropagation();
+              openPalette(id, el);
+            };
+            box.append(el);
+          }
+          el.dataset.key = key;
+          el.setAttribute(
+            "aria-label",
+            `${hidden ? "Show" : "Hide"} or recolour: Expression`
+          );
+          const dot = el.firstElementChild;
+          dot.style.background = hidden ? "#fff" : color;
+          dot.style.boxShadow = hidden ? `inset 0 0 0 2px ${color}` : "";
+        }
+      }
+      function openPalette(id, anchor) {
+        document.querySelector(".xr-palette")?.remove();
+        const style = state.style.get(id);
+        const pop = document.createElement("div");
+        pop.className = "xr-palette";
+        const r = anchor.getBoundingClientRect();
+        pop.style.left = `${r.right + 8}px`;
+        pop.style.top = `${r.top - 6}px`;
+        for (const c of [
+          Desmos.Colors.RED,
+          Desmos.Colors.BLUE,
+          Desmos.Colors.GREEN,
+          Desmos.Colors.PURPLE,
+          Desmos.Colors.ORANGE,
+          Desmos.Colors.BLACK,
+        ]) {
+          const b = document.createElement("button");
+          b.style.background = c;
+          b.className = c === style.color ? "on" : "";
+          b.setAttribute("aria-label", c);
+          b.onclick = () => {
+            calc.setExpression({ id, color: c });
+            pop.remove();
+          };
+          pop.append(b);
+        }
+        const toggle = document.createElement("button");
+        toggle.className = "xr-hide";
+        toggle.textContent = style.hidden ? "Show" : "Hide";
+        toggle.onclick = () => {
+          calc.setExpression({ id, hidden: !style.hidden });
+          pop.remove();
+        };
+        pop.append(toggle);
+        document.body.append(pop);
+        setTimeout(() =>
+          document.addEventListener(
+            "pointerdown",
+            function close(e) {
+              if (pop.contains(e.target)) return;
+              pop.remove();
+              document.removeEventListener("pointerdown", close);
+            },
+            true
+          )
+        );
+      }
+
       /** The line under each row, put back whenever Desmos redraws the list. */
       function drawLines() {
+        // Measured once the math font has loaded; before, the canvas would
+        // measure the fallback font.
+        if (!state.arrowMeasured && document.fonts.status === "loaded") {
+          const any = document.querySelector(".dcg-mq-root-block");
+          if (any) {
+            measureArrow(getComputedStyle(any).fontFamily);
+            state.arrowMeasured = true;
+          }
+        }
         // Arrows over names of short letters sit lower (the CSS above).
         document
           .querySelectorAll(".dcg-mq-overarrow:not(.xr-checked)")
@@ -668,6 +914,7 @@
             if (/^[acemnorsuvwxz]+$/.test(letters))
               el.classList.add("xr-short");
           });
+        drawSwatches();
         document.querySelectorAll(".xr-line").forEach((el) => {
           if (!state.lines.has(el.dataset.id)) el.remove();
         });
@@ -758,6 +1005,12 @@
         }, 120);
       };
       calc.observeEvent("change", schedule);
+      // A font arriving (Symbola, after the first rows) means measuring
+      // the arrow again.
+      document.fonts.addEventListener("loadingdone", () => {
+        state.arrowMeasured = false;
+        drawLines();
+      });
       new MutationObserver(() => drawLines()).observe(
         document.getElementById("calc"),
         { childList: true, subtree: true }
@@ -767,6 +1020,7 @@
         const s = SCENES[name];
         state.graphTransform.clear();
         state.helperLatex.clear();
+        state.faded.clear();
         calc.setBlank();
         calc.setExpressions(
           s.rows.map((latex, i) => ({ id: `r${i + 1}`, latex }))

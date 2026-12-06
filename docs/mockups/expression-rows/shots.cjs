@@ -67,6 +67,83 @@ const check = (ok, what, detail = "") => {
     "f'(x), df/dx and d/dx f(x) all give the derivative"
   );
 
+  // A matrix transforming the graph: the originals fade, the copies are
+  // solid; switched off, the user's row gets its opacity back.
+  await open("matrices");
+  const fade = await page.evaluate(async () => {
+    const get = (id) => calc.getExpressions().find((e) => e.id === id);
+    const vec = () =>
+      calc
+        .getExpressions()
+        .filter((e) => e.id.startsWith("xr-r3-") && !e.hidden);
+    const on = {
+      sin: get("r2").lineOpacity,
+      faded: vec().filter(
+        (e) => e.lineOpacity === 0.3 || e.lineOpacity === "0.3"
+      ).length,
+      dashed: vec().filter((e) => e.lineStyle === "DASHED").length,
+    };
+    document.querySelector('[expr-id="r1"] .xr-seg').lastElementChild.click();
+    await new Promise((r) => setTimeout(r, 1200));
+    return { on, off: get("r2").lineOpacity, copies: vec().length };
+  });
+  check(
+    fade.on.sin === "0.3" &&
+      fade.on.faded === 2 &&
+      fade.on.dashed === 0 &&
+      fade.off !== "0.3" &&
+      fade.copies === 2,
+    "under the transform the originals fade and the copies are solid; off restores",
+    JSON.stringify(fade)
+  );
+
+  // The colour circle: Desmos's colours, and the drawings follow; Hide
+  // hides them. Only rows Desmos marks as errors get one.
+  await open("vectors");
+  const colour = await page.evaluate(async () => {
+    const pause = () => new Promise((r) => setTimeout(r, 800));
+    const circles = [...document.querySelectorAll(".xr-swatch")].map(
+      (e) => e.dataset.id
+    );
+    document.querySelector('[expr-id="r1"] .xr-swatch').click();
+    document.querySelectorAll(".xr-palette button")[2].click();
+    await pause();
+    const colours = new Set(
+      calc
+        .getExpressions()
+        .filter((e) => e.id.startsWith("xr-r1-"))
+        .map((e) => e.color)
+    );
+    document.querySelector('[expr-id="r1"] .xr-swatch').click();
+    document.querySelector(".xr-palette .xr-hide").click();
+    await pause();
+    const hidden = calc
+      .getExpressions()
+      .filter((e) => e.id.startsWith("xr-r1-"))
+      .every((e) => e.hidden);
+    calc.setExpression({ id: "r1", hidden: false });
+    await pause();
+    const shown = calc
+      .getExpressions()
+      .filter((e) => e.id.startsWith("xr-r1-"))
+      .filter((e) => !e.hidden).length;
+    return {
+      circles,
+      colours: [...colours],
+      green: Desmos.Colors.GREEN,
+      hidden,
+      shown,
+    };
+  });
+  check(
+    colour.circles.join() === "r1,r2,r3,r4" &&
+      colour.colours.join() === colour.green &&
+      colour.hidden &&
+      colour.shown === 2,
+    "the colour circle sets the vector's colour, and hides and shows it",
+    JSON.stringify(colour)
+  );
+
   // Typed, key by key: vec(w)=<1,-3>.
   await open("vectors");
   await newRow();

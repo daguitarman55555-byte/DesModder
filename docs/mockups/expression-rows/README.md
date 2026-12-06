@@ -21,16 +21,16 @@ there for judging; they are not part of the design.
 
 ## What it does
 
-| Typed                                                | What the row becomes                                                                                                                                                                                                                                         |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `vec(v)=<3,2>`                                       | `v` with an arrow over it, `= ⟨3, 2⟩`, drawn from the origin, its length under the row. `vec(` becomes the arrow when its `)` is typed; `<…>` becomes ⟨…⟩ when its `>` is typed, so the cursor is already past it.                                           |
-| `vec(arrow)=<-2,3>`                                  | One arrow over the whole name (`\overrightarrow`), not over each letter. The tip is a thin open LaTeX-style tip drawn in CSS, in em, in place of Desmos's large filled ➤. Over names of short letters only (`v`, `arrow`) the arrow sits lower, as in LaTeX. |
-| `vec(F)(x,y)=<-y,x>`                                 | A vector field: an arrow per grid cell in its direction.                                                                                                                                                                                                     |
-| `vec(r)(t)=<4cos t, 3sin 2t>`                        | A parametric curve, t from 0 to 2π. Any single letter can stand for t.                                                                                                                                                                                       |
-| `A=[1 1; 0 1]` alone                                 | Transforms the graph: the grid, `y = …` curves, vectors and curves are bent by A, drawn dashed. An On/Off switch is in the row's line.                                                                                                                       |
-| `R·polygon(…)`, `R·vec(v)`                           | R transforms what it multiplies, and no longer transforms the graph. The original is drawn dashed.                                                                                                                                                           |
-| `f'(x)`, `df/dx`, `d/dx f(x)`, with `f(x)=…` defined | The simplified symbolic derivative under the row, from Physics Lab's real differentiator, with its verdict. Desmos refuses `df/dx` by itself; here it is drawn.                                                                                              |
-| `∫ x cos x dx`, no bounds                            | The empty bound boxes are hidden until the row is selected. The antiderivative appears under the row, from the real integrator, and is drawn with C = 0.                                                                                                     |
+| Typed                                                | What the row becomes                                                                                                                                                                                                                                                                                                                                                                               |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `vec(v)=<3,2>`                                       | `v` with an arrow over it, `= ⟨3, 2⟩`, drawn from the origin, its length under the row. `vec(` becomes the arrow when its `)` is typed; `<…>` becomes ⟨…⟩ when its `>` is typed, so the cursor is already past it.                                                                                                                                                                                 |
+| `vec(arrow)=<-2,3>`                                  | One arrow over the whole name (`\overrightarrow`), built as LaTeX's `\rightarrowfill`: a rule of the arrow's stroke weight ending in the math font's own → glyph, the same → Desmos's `\vec` uses. The glyph's weight, height and tip are measured from the font in use. A name narrower than the arrow is centred under it; over names of short letters only (`v`, `arrow`) the arrow sits lower. |
+| `vec(F)(x,y)=<-y,x>`                                 | A vector field: an arrow per grid cell in its direction.                                                                                                                                                                                                                                                                                                                                           |
+| `vec(r)(t)=<4cos t, 3sin 2t>`                        | A parametric curve, t from 0 to 2π. Any single letter can stand for t.                                                                                                                                                                                                                                                                                                                             |
+| `A=[1 1; 0 1]` alone                                 | Transforms the graph: the grid, `y = …` curves, vectors and curves are bent by A and drawn solid; the originals fade. An On/Off switch is in the row's line; Off gives the rows their opacity back.                                                                                                                                                                                                |
+| `R·polygon(…)`, `R·vec(v)`                           | R transforms what it multiplies, and no longer transforms the graph. The original fades.                                                                                                                                                                                                                                                                                                           |
+| `f'(x)`, `df/dx`, `d/dx f(x)`, with `f(x)=…` defined | The simplified symbolic derivative under the row, from Physics Lab's real differentiator, with its verdict. Desmos refuses `df/dx` by itself; here it is drawn.                                                                                                                                                                                                                                    |
+| `∫ x cos x dx`, no bounds                            | The empty bound boxes are hidden until the row is selected. The antiderivative appears under the row, from the real integrator, and is drawn with C = 0.                                                                                                                                                                                                                                           |
 
 What is real: the Desmos graph, its editor, typing, and every derivative and
 integral. What is mock-up: the reading of rows is a few regular expressions in
@@ -54,12 +54,14 @@ helper rows, because the public API has no `segment()` or `vector()`.
 - The v1.13 API reads bmatrix and matrix products. It has no `segment()` or
   `vector()`.
 
-## Open questions for Rafael
+## Rafael's decisions (2026-12-06)
 
-- A row the plugin takes over loses Desmos's colour circle, because Desmos puts
-  its error icon there. In the plugin the evaluator bridge stops the error, so
-  the circle would stay. Here the place is blank.
-- With a matrix transforming the graph, the originals stay as they were and the
-  transformed copies are dashed. Should the originals fade instead?
-- 3-component vectors and fields in x, y, z belong on the 3D calculator. Here
-  they only say so.
+- Under a matrix that transforms the graph, the originals fade.
+- A row the plugin takes over keeps its colour circle, and the circle sets the
+  colour of everything the row draws. Desmos puts its error icon there; the
+  plugin's evaluator bridge stops the error, so Desmos's own circle stays.
+  The public API cannot, so the mock-up draws one with Desmos's own classes:
+  tapping it gives Desmos's colours and Hide / Show. Rows Desmos reads itself
+  (`R·polygon(…)`) keep Desmos's circle.
+- 3-component vectors and fields in x, y, z come later, once the 2D rows are
+  right. Here they only say so.
