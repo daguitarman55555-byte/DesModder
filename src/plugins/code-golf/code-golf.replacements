@@ -4,7 +4,12 @@
 
 ## Add a character count to each expression in the exppanel
 
-*Description* `Show how many characters used by an expression in the exppanel`
+*Description* `Show how many characters used by an expression in the exppanel, and ODE Fields' line under its rows`
+
+ODE Fields shares this place: two replacements may not overlap, and its
+verdict line sits under the row as the character count does.
+
+*plugin* `code-golf` `ode-fields`
 
 *Find* => `math_item`
 ```js
@@ -32,7 +37,8 @@ $createElement2("div", {
 *Replace* `__children__` with
 ```js
 __children__,
-DesModder.insertElement(() => ( DSM.codeGolf?.expressionItemCostPanel(this.model, this._rootNode)  ))
+DesModder.insertElement(() => ( DSM.codeGolf?.expressionItemCostPanel(this.model, this._rootNode)  )),
+DesModder.insertElement(() => DSM.odeFields?.rowStatus(this.model))
 ```
 
 ## Add total counts to folders in exppanel

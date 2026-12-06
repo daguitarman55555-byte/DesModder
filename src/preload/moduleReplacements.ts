@@ -38,6 +38,7 @@ const pluginNames = [
   "override-keystroke",
   "quake-pro",
   "color-input",
+  "ode-fields",
 ];
 
 replacements.forEach((r) => {

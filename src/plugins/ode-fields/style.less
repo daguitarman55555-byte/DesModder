@@ -1,9 +1,54 @@
 // All editable settings use DesModder's existing settings components.
-// Diagnostics use the expression action buttons, not added row content.
+// Diagnostics show in a line under each row (RowStatus.tsx).
 .dsm-ode-canvas {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   pointer-events: none;
+}
+
+// The line under an ODE row (RowStatus.tsx), as the transform rows show
+// theirs: a badge, its sentence on hover.
+.dsm-ode-row-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: -4px 0 6px 54px;
+  font-size: 12px;
+  line-height: 18px;
+}
+.dsm-ode-badge {
+  display: inline-block;
+  padding: 0 7px;
+  border-radius: 9px;
+  color: #fff;
+  font-weight: 600;
+  font-size: 11.5px;
+  cursor: pointer;
+  background: #6b7280;
+}
+.dsm-ode-badge-exact {
+  background: #2e7d32;
+}
+.dsm-ode-badge-numeric {
+  background: #b26a00;
+}
+.dsm-ode-badge-pending {
+  background: #9ca3af;
+}
+.dsm-ode-badge-error {
+  background: #c62828;
+}
+.dsm-ode-row-message {
+  color: #c62828;
+}
+.dsm-ode-add-button {
+  color: #2d70b3;
+  font-weight: 600;
+  cursor: pointer;
+  &:hover {
+    text-decoration: underline;
+  }
 }

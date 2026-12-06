@@ -1,4 +1,4 @@
-import { EvaluatorBridge, type Evaluator } from "./evaluator-bridge";
+import { EvaluatorBridge, STAND_IN, type Evaluator } from "./evaluator-bridge";
 
 test("outgoing ODE and IC statements are masked without modifying saved input", () => {
   const statements = {
@@ -21,8 +21,8 @@ test("outgoing ODE and IC statements are masked without modifying saved input", 
   );
   const outgoing = evaluator.popChangeSet()!;
   expect(refresh).toHaveBeenCalledTimes(1);
-  expect(outgoing.statements!.ode.latex).toBe("");
-  expect(outgoing.statements!.initial.shouldGraph).toBe(false);
+  expect(outgoing.statements!.ode.latex).toBe(STAND_IN);
+  expect(outgoing.statements!.initial.latex).toBe(STAND_IN);
   expect(outgoing.statements!.normal).toBe(statements.normal);
   expect(statements.ode.latex).toBe("y'=x-y");
   expect(statements.initial.latex).toBe("y(1)=2");

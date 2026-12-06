@@ -16,9 +16,12 @@ export const config = [
     type: "number",
     key: "spacing",
     default: 32,
-    min: 18,
+    // Down to 4 px, a mark every few pixels, for a field as dense as a
+    // texture (Rafael, 2026-12-05). The draw keeps its time budget; past it
+    // the row says so.
+    min: 4,
     max: 80,
-    step: 2,
+    step: 1,
     variant: "range",
   },
   {

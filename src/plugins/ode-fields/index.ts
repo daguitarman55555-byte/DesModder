@@ -35,6 +35,10 @@ import { exactSolution, type Exact } from "./exact";
 import type { Config } from "../../../text-mode-core";
 import type { ActionButton } from "../../core-plugins/expr-action-buttons";
 import "./style.less";
+import { RowStatus, type RowBadge } from "./RowStatus";
+import type { Roots } from "./polynomial";
+import type { Inserter } from "../PluginController";
+import type { ItemModel } from "#globals";
 import { releaseNotation, useNotation } from "../../symbolic/notationInstall";
 import { toDesmosNotation } from "../../symbolic/desmosNotation";
 
@@ -114,6 +118,24 @@ interface Feature {
   points: [number, number][];
   lines: string[];
 }
+/**
+ * A field's slopes, sampled on a grid fixed to the graph rather than to the
+ * screen, at one scale. A pan reuses every cell still on screen and samples
+ * only the new edge; an implicit equation, which costs a root search per
+ * cell, used to search them all again on every frame of a pan.
+ */
+interface SlopeCache {
+  /** The cell size in graph units, dx and dy, as a key. */
+  scale: string;
+  cells: Map<number, Roots>;
+}
+/** Cells kept per field before the cache starts over. */
+const CACHE_CELLS = 400_000;
+/** Fields this dense are allowed: a mark every 4 px on a laptop screen. */
+const MAX_MARKS = 40_000;
+/** Sampling time a frame may spend; what is left waits for the next frame. */
+const SAMPLE_BUDGET_MS = 40;
+
 interface Mark {
   px: number;
   py: number;
@@ -149,6 +171,8 @@ export default class ODEFields extends PluginController<Settings> {
   private active = false;
   private signature = "";
   private fields: Field[] = [];
+  /** Per field, so a rescan that builds new fields starts afresh. */
+  private readonly slopes = new WeakMap<Field, SlopeCache>();
   private systems: SystemField[] = [];
   private statuses = new Map<string, Status>();
   private owned = new Set<string>();
@@ -684,11 +708,15 @@ export default class ODEFields extends PluginController<Settings> {
       systems: [],
     };
     this.features = [];
-    // Increasing spacing on large screens bounds total work without changing slopes.
+    // Increasing spacing on very large screens bounds total work without
+    // changing slopes. It was 1600 marks, which floored the spacing near
+    // 21 px on a laptop whatever the setting said.
     const spacing = Math.max(
       this.settings.spacing,
-      Math.sqrt((width * height) / 1600)
+      Math.sqrt((width * height) / MAX_MARKS)
     );
+    let samplingLeft = false;
+    const sampleStart = performance.now();
     const half = Math.min(this.settings.length, spacing * 0.8) / 2;
     for (const field of this.fields) {
       if (field.row.hidden) continue;
@@ -707,14 +735,39 @@ export default class ODEFields extends PluginController<Settings> {
       const status = this.statuses.get(field.row.id)!;
       if (eq.order === 1) {
         const marks: Mark[] = [];
-        let budgetReached = false;
-        for (let px = spacing / 2; px < width && !budgetReached; px += spacing)
-          for (let py = spacing / 2; py < height; py += spacing) {
-            if (performance.now() - started > 150) {
-              budgetReached = true;
-              break;
+        // The grid is fixed to the graph: cell (i, j) is centred on
+        // ((i + ½)dx, (j + ½)dy) whatever is on screen.
+        const dx = spacing / sx;
+        const dy = spacing / sy;
+        const scale = `${dx.toPrecision(12)},${dy.toPrecision(12)}`;
+        let cache = this.slopes.get(field);
+        if (!cache || cache.scale !== scale || cache.cells.size > CACHE_CELLS) {
+          cache = { scale, cells: new Map() };
+          this.slopes.set(field, cache);
+        }
+        const i0 = Math.floor(b.left / dx - 0.5);
+        const i1 = Math.ceil(b.right / dx);
+        const j0 = Math.floor(b.bottom / dy - 0.5);
+        const j1 = Math.ceil(b.top / dy);
+        for (let i = i0; i <= i1; i++)
+          for (let j = j0; j <= j1; j++) {
+            const x = (i + 0.5) * dx;
+            const y = (j + 0.5) * dy;
+            const px = (x - b.left) * sx;
+            const py = (b.top - y) * sy;
+            if (px < 0 || px > width || py < 0 || py > height) continue;
+            // Cantor-free key: i and j stay well inside ±2^25.
+            const key = (i + 33554432) * 67108864 + (j + 33554432);
+            let roots = cache.cells.get(key);
+            if (roots === undefined) {
+              if (performance.now() - sampleStart > SAMPLE_BUDGET_MS) {
+                // The rest is sampled over the next frames.
+                samplingLeft = true;
+                continue;
+              }
+              roots = eq.sample(x, [y]);
+              cache.cells.set(key, roots);
             }
-            const roots = eq.sample(b.left + px / sx, [b.top - py / sy]);
             if (roots.status === "all") degenerateCount++;
             if (roots.status === "unresolved") unresolvedCount++;
             if (!roots.values.length) undefinedCount++;
@@ -732,8 +785,8 @@ export default class ODEFields extends PluginController<Settings> {
           }
         this.drawMarks(ctx, marks, field.row.color, half, false);
         if (!status.error)
-          status.text = budgetReached
-            ? "Partial field · computation budget reached; increase segment spacing"
+          status.text = samplingLeft
+            ? "ODE · filling in the slope field"
             : eq.kind === "bounded-implicit"
               ? `Implicit ODE · incomplete slope search within ±${this.settings.slopeLimit}`
               : unresolvedCount
@@ -744,9 +797,12 @@ export default class ODEFields extends PluginController<Settings> {
                     ? "ODE · points without a defined real slope omitted"
                     : `ODE · ${eq.independent}, ${eq.dependent} slope field`;
       } else if (!status.error)
-        status.text = field.inline.length
-          ? `Order ${eq.order} ODE`
-          : `Order ${eq.order} · add ${eq.order} initial values to draw a curve`;
+        // Starts in the row or initial-value rows below it both draw curves.
+        status.text =
+          field.inline.length ||
+          field.conditions.some((c) => !c.row.hidden && c.condition.order === 0)
+            ? `Order ${eq.order} ODE`
+            : `Order ${eq.order} · add ${eq.order} initial values to draw a curve`;
       ctx.globalAlpha = 1;
       for (const { row, condition } of field.conditions) {
         if (row.hidden || condition.order !== 0) continue;
@@ -825,6 +881,10 @@ export default class ODEFields extends PluginController<Settings> {
     for (const field of this.systems) this.drawSystem(ctx, field, b, half);
     this.drawHover(ctx, width, height);
     this.diagnostics.renderMilliseconds = performance.now() - started;
+    // Cells not sampled yet in this frame: the next frame does more of them,
+    // so a dense or implicit field appears over a few frames instead of the
+    // page freezing until all of it is done.
+    if (samplingLeft) this.requestDraw();
   }
 
   /**
@@ -1370,6 +1430,45 @@ export default class ODEFields extends PluginController<Settings> {
       onTap: (m) => this.addExact(m.id),
     },
   ];
+
+  /** The line under a row (RowStatus.tsx), for rows this plugin reads. */
+  rowStatus(model: ItemModel): Inserter {
+    if (!this.active) return undefined;
+    return () => RowStatus(this, () => model.id);
+  }
+
+  /** What a row's line shows: a short verdict, the whole status behind it. */
+  badgeFor(id: string): RowBadge | undefined {
+    const status = this.statuses.get(id);
+    if (!status) return undefined;
+    const text = this.statusText(id);
+    if (status.error)
+      return { label: "Error", kind: "error", text, canAdd: false };
+    const exact = this.exact.get(id);
+    if (exact?.result?.ok)
+      return { label: "Exact", kind: "exact", text, canAdd: true };
+    if (exact && !exact.result)
+      return { label: "Solving…", kind: "pending", text, canAdd: false };
+    if (/Numerical solution|\d+ curves\b/.test(status.text))
+      return { label: "Numerical", kind: "numeric", text, canAdd: false };
+    // What the row is, in the status's own first words: Initial value,
+    // Order 2 ODE, Implicit ODE, Slope field.
+    const [head] = status.text.split(" · ");
+    return {
+      label: head === "ODE" ? "Slope field" : head,
+      kind: "info",
+      text,
+      canAdd: false,
+    };
+  }
+
+  showStatus(id: string) {
+    this.cc.showToast({ message: this.statusText(id) });
+  }
+
+  addExactFor(id: string) {
+    this.addExact(id);
+  }
 
   /** The row's diagnostic, with the exact solution's outcome where there is one. */
   statusText(id: string): string {

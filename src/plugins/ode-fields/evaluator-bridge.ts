@@ -17,6 +17,18 @@ export interface Evaluator {
   addStatement: (statement: Statement) => void;
   changeSets: { cumulativeChangeSet?: ChangeSet };
 }
+/**
+ * What Desmos evaluates in place of a row this plugin draws: a graph that
+ * draws nothing, y = 0 on the empty set x < x.
+ *
+ * Not `y=0`: Desmos reads that as a definition of y and gives the row a
+ * −10…10 slider, which the first live screenshot showed on every ODE row.
+ * Not blank, as it was: a blank statement is not graphable, so the row lost
+ * its icon, and with it the menu where its colour and style are changed,
+ * which ODE Fields draws with (Rafael could not recolour a curve). Measured on
+ * desmos.com 2026-12-05: graphable, no value shown, no slider, nothing drawn.
+ */
+export const STAND_IN = String.raw`y=0\left\{x<x\right\}`;
 export class EvaluatorBridge {
   private readonly original: Evaluator["popChangeSet"];
   private readonly wrapped: Evaluator["popChangeSet"];
@@ -34,10 +46,7 @@ export class EvaluatorBridge {
       const statements = { ...change.statements };
       for (const [id, statement] of Object.entries(statements)) {
         if (typeof statement.latex === "string" && this.owns(id))
-          // Blank, not `y=0`: Desmos analyses `y=0` as a definition of y and
-          // gives the row a −10…10 slider, which the jsdom tests could not see
-          // and the first live screenshot showed on every ODE row.
-          statements[id] = { ...statement, latex: "", shouldGraph: false };
+          statements[id] = { ...statement, latex: STAND_IN };
       }
       return { ...change, statements };
     };
