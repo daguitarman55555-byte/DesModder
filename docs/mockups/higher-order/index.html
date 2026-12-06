@@ -1,0 +1,924 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Higher-order ODEs and PDEs: five ways to draw them</title>
+    <style>
+      body {
+        margin: 0;
+        font:
+          14px/1.45 system-ui,
+          sans-serif;
+        background: #f4f5f7;
+        color: #222;
+      }
+      h1 {
+        font-size: 19px;
+        margin: 18px 24px 4px;
+      }
+      p.lead {
+        margin: 0 24px 14px;
+        color: #555;
+        max-width: 1100px;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(600px, 1fr));
+        gap: 16px;
+        padding: 0 24px 24px;
+      }
+      .card {
+        background: #fff;
+        border: 1px solid #dcdfe4;
+        border-radius: 8px;
+        padding: 12px 14px 14px;
+      }
+      .card.wide {
+        grid-column: 1 / -1;
+      }
+      .card h2 {
+        font-size: 15px;
+        margin: 0 0 2px;
+      }
+      .typed {
+        font:
+          italic 17px "Times New Roman",
+          serif;
+        background: #f7f7f7;
+        border-left: 4px solid #c74440;
+        padding: 3px 10px;
+        margin: 6px 0;
+        display: inline-block;
+      }
+      .note {
+        color: #555;
+        font-size: 13px;
+        margin: 4px 0 8px;
+      }
+      canvas {
+        display: block;
+        border: 1px solid #e3e3e3;
+        border-radius: 4px;
+        cursor: crosshair;
+        touch-action: none;
+      }
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 14px;
+        align-items: center;
+        margin-top: 8px;
+      }
+      .controls label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .controls input[type="range"] {
+        width: 170px;
+      }
+      .val {
+        font:
+          13px ui-monospace,
+          monospace;
+        min-width: 52px;
+      }
+      button {
+        font: inherit;
+        padding: 2px 10px;
+        border: 1px solid #bbb;
+        border-radius: 4px;
+        background: #fff;
+        cursor: pointer;
+      }
+      .row {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .tag {
+        font-size: 11.5px;
+        font-weight: 600;
+        color: #fff;
+        border-radius: 9px;
+        padding: 0 7px;
+      }
+      .exact {
+        background: #2e7d32;
+      }
+      .numeric {
+        background: #b26a00;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Higher-order ODEs and PDEs: five ways to draw them</h1>
+    <p class="lead">
+      Each picture really computes. Click a plane to start a solution there;
+      drag the 3D box to turn it. The red bar is what you would type in a Desmos
+      row.
+    </p>
+    <div class="grid">
+      <div class="card">
+        <h2>1 · Slice with a slider (second-order ODE)</h2>
+        <div class="typed">y″ = −y − 0.25y′ + cos x</div>
+        <div class="note">
+          With y′ fixed at v every mark has the same slope v, so a plain slope
+          field would be identical lines. Each mark here is instead the start of
+          the solution through that point: slope v, bent by y″. Blue bends up,
+          red bends down. Click to draw the solution that starts there with y′ =
+          v.
+        </div>
+        <canvas id="slice" width="580" height="360"></canvas>
+        <div class="controls">
+          <label
+            >y′ = v
+            <input
+              id="sliceV"
+              type="range"
+              min="-2.5"
+              max="2.5"
+              step="0.05"
+              value="0.5" /><span class="val" id="sliceVVal"></span
+          ></label>
+          <button id="sliceClear">Clear curves</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>2 · Phase plane (no x in the equation)</h2>
+        <div class="typed">y″ = −sin y − b·y′</div>
+        <div class="note">
+          Arrows in the (y, y′) plane: exact, one picture for every x, because x
+          never appears. Each curve is a whole motion of the damped pendulum.
+          Click to start one.
+        </div>
+        <canvas id="phase" width="580" height="360"></canvas>
+        <div class="controls">
+          <label
+            >damping b
+            <input
+              id="phaseB"
+              type="range"
+              min="0"
+              max="1"
+              step="0.01"
+              value="0.2" /><span class="val" id="phaseBVal"></span
+          ></label>
+          <button id="phaseClear">Clear curves</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>3 · 3D direction field on /3d</h2>
+        <div class="typed">y″ = −y − 0.25y′ + cos x</div>
+        <div class="note">
+          Arrows in (x, y, y′): the true field of a second-order equation, every
+          arrow (1, y′, y″). The purple curve is one solution; the grey plane is
+          the slice from picture 1. Drag to turn.
+        </div>
+        <canvas id="three" width="580" height="360"></canvas>
+        <div class="controls">
+          <label
+            >slice y′ =
+            <input
+              id="threeV"
+              type="range"
+              min="-2.5"
+              max="2.5"
+              step="0.05"
+              value="0.5" /><span class="val" id="threeVVal"></span
+          ></label>
+          <label
+            ><input id="threeSpin" type="checkbox" checked /> turn slowly</label
+          >
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>5 · Characteristics (first-order PDE)</h2>
+        <div class="typed">
+          ∂u/∂t + c(x)·∂u/∂x = 0,&nbsp; c(x) = 1 + 0.6 sin x
+        </div>
+        <div class="note">
+          The one PDE picture that is a direction field: marks along dx/dt =
+          c(x) in the (x, t) plane. u is constant along each curve, so it
+          carries the starting bump; the colour under it is u.
+        </div>
+        <canvas id="chars" width="580" height="360"></canvas>
+        <div class="controls">
+          <label
+            ><input id="charsHeat" type="checkbox" checked /> colour by u</label
+          >
+          <label
+            ><input id="charsCurves" type="checkbox" checked /> characteristic
+            curves</label
+          >
+        </div>
+      </div>
+
+      <div class="card wide">
+        <h2>4 · Heat equation: the solution itself</h2>
+        <div class="typed">∂T/∂t = ∇²T,&nbsp; T(0, t) = T(π, t) = 0</div>
+        <div class="note">
+          No slope field exists for this. Left: the curve T(x) at the time on
+          the slider; press Play to watch it cool. Right: all times at once, x
+          across and t up, with the slider's time as a line. Computed as a sine
+          series of the starting shape <span class="tag exact">Exact</span> for
+          the parabola, <span class="tag numeric">Numerical</span> (200 terms)
+          for the others.
+        </div>
+        <div class="row">
+          <canvas id="heatCurve" width="580" height="340"></canvas>
+          <canvas id="heatMap" width="580" height="340"></canvas>
+        </div>
+        <div class="controls">
+          <label
+            >t
+            <input
+              id="heatT"
+              type="range"
+              min="0"
+              max="2"
+              step="0.005"
+              value="0" /><span class="val" id="heatTVal"></span
+          ></label>
+          <button id="heatPlay">Play</button>
+          <label
+            >start shape
+            <select id="heatInit">
+              <option value="parab">x(π − x)</option>
+              <option value="step">a hot middle (step)</option>
+              <option value="two">two hot spots</option>
+            </select>
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      "use strict";
+      // ---- shared ---------------------------------------------------------------
+      const RED = "#c74440",
+        BLUE = "#2d70b3",
+        PURPLE = "#6042a6",
+        GREEN = "#388c46";
+
+      function plane(canvas, b) {
+        const g = canvas.getContext("2d");
+        const W = canvas.width,
+          H = canvas.height;
+        const X = (x) => ((x - b.left) / (b.right - b.left)) * W;
+        const Y = (y) => H - ((y - b.bottom) / (b.top - b.bottom)) * H;
+        const invX = (px) => b.left + (px / W) * (b.right - b.left);
+        const invY = (py) => b.bottom + ((H - py) / H) * (b.top - b.bottom);
+        function axes(xl, yl) {
+          g.fillStyle = "#fff";
+          g.fillRect(0, 0, W, H);
+          g.strokeStyle = "#eee";
+          g.lineWidth = 1;
+          for (let x = Math.ceil(b.left); x <= b.right; x++) {
+            g.beginPath();
+            g.moveTo(X(x), 0);
+            g.lineTo(X(x), H);
+            g.stroke();
+          }
+          for (let y = Math.ceil(b.bottom); y <= b.top; y++) {
+            g.beginPath();
+            g.moveTo(0, Y(y));
+            g.lineTo(W, Y(y));
+            g.stroke();
+          }
+          g.strokeStyle = "#555";
+          g.lineWidth = 1.2;
+          if (b.bottom < 0 && b.top > 0) {
+            g.beginPath();
+            g.moveTo(0, Y(0));
+            g.lineTo(W, Y(0));
+            g.stroke();
+          }
+          if (b.left < 0 && b.right > 0) {
+            g.beginPath();
+            g.moveTo(X(0), 0);
+            g.lineTo(X(0), H);
+            g.stroke();
+          }
+          g.fillStyle = "#333";
+          g.font = "italic 15px 'Times New Roman', serif";
+          g.fillText(xl, W - 16, (b.bottom < 0 && b.top > 0 ? Y(0) : H) - 6);
+          g.fillText(yl, (b.left < 0 && b.right > 0 ? X(0) : 0) + 6, 15);
+        }
+        function path(pts, colour, width = 2.5) {
+          g.strokeStyle = colour;
+          g.lineWidth = width;
+          g.lineJoin = "round";
+          g.beginPath();
+          let pen = false;
+          for (const [x, y] of pts) {
+            if (!isFinite(y) || Math.abs(y) > 1e3) {
+              pen = false;
+              continue;
+            }
+            if (pen) g.lineTo(X(x), Y(y));
+            else {
+              g.moveTo(X(x), Y(y));
+              pen = true;
+            }
+          }
+          g.stroke();
+        }
+        return { g, W, H, X, Y, invX, invY, axes, path };
+      }
+
+      function rk4(f, s, h) {
+        const n = s.length,
+          add = (a, k, c) => a.map((v, i) => v + c * k[i]);
+        const k1 = f(s),
+          k2 = f(add(s, k1, h / 2)),
+          k3 = f(add(s, k2, h / 2)),
+          k4 = f(add(s, k3, h));
+        const out = new Array(n);
+        for (let i = 0; i < n; i++)
+          out[i] = s[i] + (h / 6) * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]);
+        return out;
+      }
+      // Integrate state [x, y, v] both ways from a start, h in x.
+      function solve2(F, x0, y0, v0, left, right, h = 0.02) {
+        const deriv = ([x, y, v]) => [1, v, F(x, y, v)];
+        const fwd = [],
+          back = [];
+        let s = [x0, y0, v0];
+        while (s[0] < right && Math.abs(s[1]) < 50) {
+          fwd.push(s);
+          s = rk4(deriv, s, h);
+        }
+        s = [x0, y0, v0];
+        while (s[0] > left && Math.abs(s[1]) < 50) {
+          back.push(s);
+          s = rk4(deriv, s, -h);
+        }
+        return back.reverse().concat(fwd);
+      }
+      function slider(id, fmt = (v) => v.toFixed(2)) {
+        const el = document.getElementById(id),
+          out = document.getElementById(id + "Val");
+        const read = () => {
+          const v = parseFloat(el.value);
+          if (out) out.textContent = fmt(v);
+          return v;
+        };
+        read();
+        return { el, read };
+      }
+      function heat(u) {
+        // u in [0, 1]: a cool-to-warm ramp, like a thermal camera.
+        const stops = [
+          [49, 54, 149],
+          [69, 117, 180],
+          [171, 217, 233],
+          [254, 224, 144],
+          [244, 109, 67],
+          [165, 0, 38],
+        ];
+        const p = Math.max(0, Math.min(1, u)) * (stops.length - 1),
+          i = Math.min(stops.length - 2, Math.floor(p)),
+          t = p - i;
+        return stops[i].map((c, k) =>
+          Math.round(c + t * (stops[i + 1][k] - c))
+        );
+      }
+
+      // ---- 1 · slice -------------------------------------------------------------
+      const springF = (x, y, v) => -y - 0.25 * v + Math.cos(x);
+      {
+        const canvas = document.getElementById("slice");
+        const P = plane(canvas, { left: -6, right: 6, bottom: -3, top: 3 });
+        const vS = slider("sliceV");
+        let starts = [[0, 1]];
+        function draw() {
+          const v = vS.read();
+          P.axes("x", "y");
+          const step = 0.5,
+            h = 0.2;
+          for (let x = -6 + step / 2; x < 6; x += step)
+            for (let y = -3 + step / 2; y < 3; y += step) {
+              const f = springF(x, y, v);
+              const pts = [];
+              for (let k = -6; k <= 6; k++) {
+                const d = (k / 6) * h;
+                pts.push([x + d, y + v * d + 0.5 * f * d * d]);
+              }
+              const a = Math.min(1, Math.abs(f) / 2.5);
+              P.path(
+                pts,
+                f > 0
+                  ? `rgba(45,112,179,${0.35 + 0.65 * a})`
+                  : `rgba(199,68,64,${0.35 + 0.65 * a})`,
+                1.6
+              );
+            }
+          for (const [x0, y0] of starts) {
+            P.path(
+              solve2(springF, x0, y0, v, -6.2, 6.2).map((s) => [s[0], s[1]]),
+              PURPLE,
+              2.6
+            );
+            P.g.fillStyle = PURPLE;
+            P.g.beginPath();
+            P.g.arc(P.X(x0), P.Y(y0), 4.5, 0, 7);
+            P.g.fill();
+          }
+        }
+        vS.el.addEventListener("input", draw);
+        canvas.addEventListener("pointerdown", (e) => {
+          starts.push([P.invX(e.offsetX), P.invY(e.offsetY)]);
+          draw();
+        });
+        document.getElementById("sliceClear").onclick = () => {
+          starts = [];
+          draw();
+        };
+        draw();
+      }
+
+      // ---- 2 · phase plane -------------------------------------------------------
+      {
+        const canvas = document.getElementById("phase");
+        const P = plane(canvas, { left: -7, right: 7, bottom: -3.5, top: 3.5 });
+        const bS = slider("phaseB");
+        let starts = [
+          [-6.5, 2.6],
+          [0, 2.2],
+          [2.5, 0],
+          [-6.5, 3.2],
+        ];
+        function draw() {
+          const b = bS.read();
+          const F = (y, v) => -Math.sin(y) - b * v;
+          P.axes("y", "y′");
+          const step = 0.5;
+          for (let y = -7 + step / 2; y < 7; y += step)
+            for (let v = -3.5 + step / 2; v < 3.5; v += step) {
+              const dy = v,
+                dv = F(y, v),
+                m = Math.hypot(dy, dv) || 1;
+              const L = 0.2,
+                ex = y + (dy / m) * L,
+                ev = v + (dv / m) * L;
+              const sp = Math.min(1, m / 3);
+              const col = `rgb(${Math.round(90 + 140 * sp)},${Math.round(110 - 60 * sp)},${Math.round(200 - 140 * sp)})`;
+              P.g.strokeStyle = col;
+              P.g.fillStyle = col;
+              P.g.lineWidth = 1.4;
+              P.g.beginPath();
+              P.g.moveTo(P.X(y - (dy / m) * L), P.Y(v - (dv / m) * L));
+              P.g.lineTo(P.X(ex), P.Y(ev));
+              P.g.stroke();
+              const ang = Math.atan2(P.Y(ev) - P.Y(v), P.X(ex) - P.X(y));
+              P.g.beginPath();
+              P.g.moveTo(P.X(ex), P.Y(ev));
+              P.g.lineTo(
+                P.X(ex) - 6 * Math.cos(ang - 0.45),
+                P.Y(ev) - 6 * Math.sin(ang - 0.45)
+              );
+              P.g.lineTo(
+                P.X(ex) - 6 * Math.cos(ang + 0.45),
+                P.Y(ev) - 6 * Math.sin(ang + 0.45)
+              );
+              P.g.fill();
+            }
+          for (const [y0, v0] of starts) {
+            const pts = [];
+            let s = [y0, v0];
+            for (let k = 0; k < 3000; k++) {
+              pts.push(s);
+              s = rk4(([y, v]) => [v, F(y, v)], s, 0.01);
+            }
+            P.path(pts, RED, 2.4);
+            P.g.fillStyle = RED;
+            P.g.beginPath();
+            P.g.arc(P.X(y0), P.Y(v0), 4.5, 0, 7);
+            P.g.fill();
+          }
+        }
+        bS.el.addEventListener("input", draw);
+        canvas.addEventListener("pointerdown", (e) => {
+          starts.push([P.invX(e.offsetX), P.invY(e.offsetY)]);
+          draw();
+        });
+        document.getElementById("phaseClear").onclick = () => {
+          starts = [];
+          draw();
+        };
+        draw();
+      }
+
+      // ---- 3 · 3D direction field -----------------------------------------------
+      {
+        const canvas = document.getElementById("three"),
+          g = canvas.getContext("2d");
+        const W = canvas.width,
+          H = canvas.height;
+        const vS = slider("threeV"),
+          spin = document.getElementById("threeSpin");
+        let yaw = -0.7,
+          pitch = 0.45,
+          dragging = null;
+        const R = { x: 4, y: 3, v: 2.5 };
+        // Screen axes: x right, y′ into the screen, y up (y is the height, as on /3d's z).
+        function project(x, y, v) {
+          const px = x / R.x,
+            py = v / R.v,
+            pz = y / R.y;
+          const cx = Math.cos(yaw) * px - Math.sin(yaw) * py;
+          const cy = Math.sin(yaw) * px + Math.cos(yaw) * py;
+          const sy = Math.cos(pitch) * pz - Math.sin(pitch) * cy;
+          const depth = Math.sin(pitch) * pz + Math.cos(pitch) * cy;
+          return [W / 2 + cx * 150, H / 2 - sy * 120, depth];
+        }
+        const sol = solve2(springF, 0, 1, 0.5, -R.x, R.x, 0.02).filter(
+          (s) => Math.abs(s[1]) <= R.y && Math.abs(s[2]) <= R.v
+        );
+        function line(a, b, col, w) {
+          g.strokeStyle = col;
+          g.lineWidth = w;
+          g.beginPath();
+          g.moveTo(a[0], a[1]);
+          g.lineTo(b[0], b[1]);
+          g.stroke();
+        }
+        function draw() {
+          const vSlice = vS.read();
+          g.fillStyle = "#fff";
+          g.fillRect(0, 0, W, H);
+          // Box.
+          const c = [-1, 1],
+            corners = [];
+          for (const a of c)
+            for (const b of c)
+              for (const d of c) corners.push([a * R.x, b * R.y, d * R.v]);
+          for (let i = 0; i < 8; i++)
+            for (let j = i + 1; j < 8; j++) {
+              const diff = corners[i].filter(
+                (q, k) => q !== corners[j][k]
+              ).length;
+              if (diff === 1)
+                line(project(...corners[i]), project(...corners[j]), "#ccc", 1);
+            }
+          // Slice plane y′ = v.
+          const q = [
+            [-R.x, -R.y],
+            [R.x, -R.y],
+            [R.x, R.y],
+            [-R.x, R.y],
+          ].map(([x, y]) => project(x, y, vSlice));
+          g.fillStyle = "rgba(120,120,120,0.12)";
+          g.strokeStyle = "rgba(90,90,90,0.5)";
+          g.beginPath();
+          q.forEach((p, i) =>
+            i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])
+          );
+          g.closePath();
+          g.fill();
+          g.stroke();
+          // Arrows (1, v, F), drawn far to near.
+          const arrows = [];
+          const n = 6;
+          for (let i = 0; i < n; i++)
+            for (let j = 0; j < n; j++)
+              for (let k = 0; k < n; k++) {
+                const x = -R.x + (2 * R.x * (i + 0.5)) / n,
+                  y = -R.y + (2 * R.y * (j + 0.5)) / n,
+                  v = -R.v + (2 * R.v * (k + 0.5)) / n;
+                const d = [1 / R.x, v / R.y, springF(x, y, v) / R.v];
+                const m = Math.hypot(...d),
+                  L = 0.11;
+                const e = [
+                  x + (d[0] / m) * L * R.x,
+                  y + (d[1] / m) * L * R.y,
+                  v + (d[2] / m) * L * R.v,
+                ];
+                const s0 = project(x, y, v),
+                  s1 = project(...e);
+                arrows.push({
+                  s0,
+                  s1,
+                  depth: s0[2],
+                  near: Math.abs(v - vSlice) < R.v / n,
+                });
+              }
+          arrows.sort((a, b) => b.depth - a.depth);
+          for (const a of arrows) {
+            const shade = Math.round(150 - 70 * (1 - (a.depth + 1.5) / 3));
+            const col = a.near ? BLUE : `rgb(${shade},${shade},${shade + 20})`;
+            line(a.s0, a.s1, col, a.near ? 2 : 1.3);
+            const ang = Math.atan2(a.s1[1] - a.s0[1], a.s1[0] - a.s0[0]);
+            g.fillStyle = col;
+            g.beginPath();
+            g.moveTo(a.s1[0], a.s1[1]);
+            g.lineTo(
+              a.s1[0] - 6 * Math.cos(ang - 0.45),
+              a.s1[1] - 6 * Math.sin(ang - 0.45)
+            );
+            g.lineTo(
+              a.s1[0] - 6 * Math.cos(ang + 0.45),
+              a.s1[1] - 6 * Math.sin(ang + 0.45)
+            );
+            g.fill();
+          }
+          // Solution curve, and its shadow on the floor y = −3.
+          g.setLineDash([4, 4]);
+          g.beginPath();
+          sol.forEach(([x, , v], i) => {
+            const p = project(x, -R.y, v);
+            i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]);
+          });
+          g.strokeStyle = "rgba(96,66,166,0.45)";
+          g.lineWidth = 1.5;
+          g.stroke();
+          g.setLineDash([]);
+          g.beginPath();
+          sol.forEach(([x, y, v], i) => {
+            const p = project(x, y, v);
+            i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]);
+          });
+          g.strokeStyle = PURPLE;
+          g.lineWidth = 3;
+          g.stroke();
+          // Axis names.
+          g.fillStyle = "#333";
+          g.font = "italic 16px 'Times New Roman', serif";
+          const lab = (t, p) => g.fillText(t, p[0], p[1]);
+          lab("x", project(R.x * 1.12, -R.y, -R.v));
+          lab("y′", project(-R.x, -R.y, R.v * 1.15));
+          lab("y", project(-R.x, R.y * 1.1, -R.v));
+        }
+        canvas.addEventListener("pointerdown", (e) => {
+          dragging = [e.offsetX, e.offsetY];
+          spin.checked = false;
+          canvas.setPointerCapture(e.pointerId);
+        });
+        canvas.addEventListener("pointermove", (e) => {
+          if (!dragging) return;
+          yaw += (e.offsetX - dragging[0]) * 0.01;
+          pitch = Math.max(
+            -1.4,
+            Math.min(1.4, pitch + (e.offsetY - dragging[1]) * 0.01)
+          );
+          dragging = [e.offsetX, e.offsetY];
+          draw();
+        });
+        canvas.addEventListener("pointerup", () => (dragging = null));
+        vS.el.addEventListener("input", draw);
+        (function tick() {
+          if (spin.checked) {
+            yaw += 0.004;
+            draw();
+          }
+          requestAnimationFrame(tick);
+        })();
+        draw();
+      }
+
+      // ---- 4 · heat equation -------------------------------------------------------
+      {
+        const cCurve = document.getElementById("heatCurve"),
+          cMap = document.getElementById("heatMap");
+        const P = plane(cCurve, {
+          left: -0.2,
+          right: Math.PI + 0.2,
+          bottom: -0.15,
+          top: 2.7,
+        });
+        const tS = slider("heatT", (v) => v.toFixed(3));
+        const init = document.getElementById("heatInit");
+        const shapes = {
+          parab: (x) => x * (Math.PI - x),
+          step: (x) => (x > 1 && x < 2.1 ? 2 : 0),
+          two: (x) =>
+            2 * Math.exp(-40 * (x - 0.9) ** 2) +
+            1.4 * Math.exp(-40 * (x - 2.3) ** 2),
+        };
+        const N = 200;
+        let coef = [];
+        function coefficients() {
+          const f = shapes[init.value];
+          if (init.value === "parab") {
+            // Exact: x(π − x) = Σ 8/(π n³) sin nx over odd n.
+            coef = Array.from({ length: N }, (_, i) =>
+              (i + 1) % 2 ? 8 / (Math.PI * (i + 1) ** 3) : 0
+            );
+            return;
+          }
+          const M = 2000,
+            dx = Math.PI / M;
+          coef = Array.from({ length: N }, (_, i) => {
+            let s = 0;
+            for (let k = 1; k < M; k++)
+              s += f(k * dx) * Math.sin((i + 1) * k * dx);
+            return (2 / Math.PI) * s * dx;
+          });
+        }
+        const T = (x, t) => {
+          let s = 0;
+          for (let n = 1; n <= N; n++) {
+            const c = coef[n - 1];
+            if (c) s += c * Math.exp(-n * n * t) * Math.sin(n * x);
+          }
+          return s;
+        };
+        let mapImage;
+        function renderMap() {
+          const g = cMap.getContext("2d"),
+            W = cMap.width,
+            H = cMap.height;
+          const img = g.createImageData(W, H),
+            maxT = 2.5;
+          const cols = 160,
+            rows = 120,
+            grid = new Float64Array(cols * rows);
+          for (let r = 0; r < rows; r++)
+            for (let c = 0; c < cols; c++)
+              grid[r * cols + c] = T(
+                ((c + 0.5) / cols) * Math.PI,
+                (1 - (r + 0.5) / rows) * 2
+              );
+          for (let py = 0; py < H; py++)
+            for (let px = 0; px < W; px++) {
+              const c = Math.min(cols - 1, Math.floor((px / W) * cols)),
+                r = Math.min(rows - 1, Math.floor((py / H) * rows));
+              const [R_, G_, B_] = heat(grid[r * cols + c] / maxT),
+                o = 4 * (py * W + px);
+              img.data[o] = R_;
+              img.data[o + 1] = G_;
+              img.data[o + 2] = B_;
+              img.data[o + 3] = 255;
+            }
+          mapImage = img;
+        }
+        function draw() {
+          const t = tS.read();
+          P.axes("x", "T");
+          P.g.fillStyle = "#888";
+          P.g.font = "13px system-ui";
+          P.g.fillText(`t = ${t.toFixed(3)}`, P.W - 86, 20);
+          const f = shapes[init.value],
+            start = [],
+            now = [];
+          for (let i = 0; i <= 400; i++) {
+            const x = (i / 400) * Math.PI;
+            start.push([x, f(x)]);
+            now.push([x, T(x, t)]);
+          }
+          P.g.setLineDash([5, 5]);
+          P.path(start, "#999", 1.5);
+          P.g.setLineDash([]);
+          P.path(now, RED, 3);
+          const g = cMap.getContext("2d"),
+            W = cMap.width,
+            H = cMap.height;
+          g.putImageData(mapImage, 0, 0);
+          const y = H * (1 - t / 2);
+          g.strokeStyle = "#fff";
+          g.lineWidth = 2;
+          g.beginPath();
+          g.moveTo(0, y);
+          g.lineTo(W, y);
+          g.stroke();
+          g.fillStyle = "#fff";
+          g.font = "italic 15px 'Times New Roman', serif";
+          g.fillText("x →", W - 34, H - 8);
+          g.fillText("t ↑", 6, 18);
+          g.font = "12px system-ui";
+          g.fillText("t = 2", 44, 17);
+          g.fillText("t = 0", 6, H - 8);
+        }
+        let playing = false;
+        document.getElementById("heatPlay").onclick = (e) => {
+          playing = !playing;
+          e.target.textContent = playing ? "Pause" : "Play";
+          if (playing && tS.read() >= 2) tS.el.value = 0;
+        };
+        (function tick() {
+          if (playing) {
+            const t = Math.min(2, tS.read() + 0.004 * (0.3 + tS.read()));
+            tS.el.value = t;
+            if (t >= 2) {
+              playing = false;
+              document.getElementById("heatPlay").textContent = "Play";
+            }
+            draw();
+          }
+          requestAnimationFrame(tick);
+        })();
+        tS.el.addEventListener("input", draw);
+        init.addEventListener("change", () => {
+          coefficients();
+          renderMap();
+          draw();
+        });
+        coefficients();
+        renderMap();
+        draw();
+      }
+
+      // ---- 5 · characteristics ---------------------------------------------------
+      {
+        const canvas = document.getElementById("chars");
+        const b = { left: -1, right: 11, bottom: 0, top: 4 };
+        const P = plane(canvas, b);
+        const c = (x) => 1 + 0.6 * Math.sin(x);
+        const u0 = (x) =>
+          Math.exp(-2 * (x - 1.5) ** 2) + 0.6 * Math.exp(-3 * (x - 4) ** 2);
+        const heatBox = document.getElementById("charsHeat"),
+          curveBox = document.getElementById("charsCurves");
+        // u(x, t): follow the characteristic back to t = 0.
+        const back = (x, t) => {
+          let s = [x];
+          const n = Math.ceil(t / 0.05),
+            h = -t / n;
+          for (let i = 0; i < n; i++) s = rk4(([q]) => [c(q)], s, h);
+          return s[0];
+        };
+        let field;
+        function renderField() {
+          const g = P.g,
+            img = g.createImageData(P.W, P.H),
+            cols = 145,
+            rows = 70,
+            grid = new Float64Array(cols * rows);
+          for (let r = 0; r < rows; r++)
+            for (let k = 0; k < cols; k++) {
+              const x = b.left + ((k + 0.5) / cols) * (b.right - b.left),
+                t = b.bottom + (1 - (r + 0.5) / rows) * (b.top - b.bottom);
+              grid[r * cols + k] = u0(back(x, t));
+            }
+          for (let py = 0; py < P.H; py++)
+            for (let px = 0; px < P.W; px++) {
+              const k = Math.min(cols - 1, Math.floor((px / P.W) * cols)),
+                r = Math.min(rows - 1, Math.floor((py / P.H) * rows));
+              // Warm colours over white: u = 0 stays white, so the bumps stand out.
+              const u = grid[r * cols + k],
+                [R_, G_, B_] = heat(0.45 + 0.55 * u),
+                a = Math.min(1, 1.3 * u) * 0.8,
+                o = 4 * (py * P.W + px);
+              img.data[o] = 255 - a * (255 - R_);
+              img.data[o + 1] = 255 - a * (255 - G_);
+              img.data[o + 2] = 255 - a * (255 - B_);
+              img.data[o + 3] = 255;
+            }
+          field = img;
+        }
+        function draw() {
+          P.axes("x", "t");
+          if (heatBox.checked) {
+            P.g.putImageData(field, 0, 0);
+            P.g.strokeStyle = "#555";
+            P.g.lineWidth = 1.2;
+            P.g.beginPath();
+            P.g.moveTo(P.X(0), 0);
+            P.g.lineTo(P.X(0), P.H);
+            P.g.stroke();
+            P.g.fillStyle = "#333";
+            P.g.font = "italic 15px 'Times New Roman', serif";
+            P.g.fillText("t", P.X(0) + 6, 15);
+            P.g.fillText("x", P.W - 16, P.H - 22);
+          }
+          // Direction marks: the characteristic direction (dx, dt) = (c, 1).
+          for (let x = -0.75; x < 11; x += 0.5)
+            for (let t = 0.2; t < 4; t += 0.4) {
+              const dx = c(x),
+                m = Math.hypot(dx / 12, 1 / 4) || 1,
+                L = 0.045;
+              P.g.strokeStyle = "#333";
+              P.g.lineWidth = 1.3;
+              P.g.beginPath();
+              P.g.moveTo(P.X(x - (dx / m) * L), P.Y(t - (1 / m) * L));
+              P.g.lineTo(P.X(x + (dx / m) * L), P.Y(t + (1 / m) * L));
+              P.g.stroke();
+            }
+          if (curveBox.checked)
+            for (let x0 = -1; x0 <= 8; x0 += 0.75) {
+              const pts = [];
+              let s = [x0];
+              for (let t = 0; t <= 4.001; t += 0.02) {
+                pts.push([s[0], t]);
+                s = rk4(([q]) => [c(q)], s, 0.02);
+              }
+              const [R_, G_, B_] = heat(0.15 + 0.85 * u0(x0));
+              P.path(pts, `rgb(${R_},${G_},${B_})`, 2.4);
+            }
+          P.g.fillStyle = "rgba(255,255,255,0.9)";
+          P.g.fillRect(4, P.H - 24, 262, 20);
+          P.g.fillStyle = "#333";
+          P.g.font = "12px system-ui";
+          P.g.fillText("u(x, 0): two bumps, at x = 1.5 and x = 4", 10, P.H - 8);
+        }
+        heatBox.onchange = draw;
+        curveBox.onchange = draw;
+        renderField();
+        draw();
+      }
+    </script>
+  </body>
+</html>
