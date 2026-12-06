@@ -37,11 +37,146 @@ const CASES = {
     bounds: { left: -5, right: 5, bottom: -5, top: 5 },
     spacing: 4,
   },
+  // ∂T/∂t = ∇²T on [0, π], at a t slider, then over all t at once.
+  heat: {
+    rows: [
+      String.raw`\frac{∂T}{∂t}=∇^{2}T`,
+      String.raw`T\left(x,0\right)=x\left(\pi-x\right)+\sin\left(3x\right)`,
+      String.raw`T\left(0,t\right)=0`,
+      String.raw`T\left(\pi,t\right)=0`,
+      "t=0.2",
+    ],
+    bounds: { left: -0.5, right: 3.7, bottom: -1, top: 3.5 },
+  },
+  heatmap: {
+    rows: [
+      String.raw`\frac{∂T}{∂t}=∇^{2}T`,
+      String.raw`T\left(x,0\right)=x\left(\pi-x\right)+\sin\left(3x\right)`,
+      String.raw`T\left(0,t\right)=0`,
+      String.raw`T\left(\pi,t\right)=0`,
+      "t=0.2",
+    ],
+    bounds: { left: -0.5, right: 3.7, bottom: -0.2, top: 2 },
+    view: "x–t heatmap",
+  },
+  // A plucked string: u_tt = u_xx, u_t(x, 0) = 0 assumed.
+  wave: {
+    rows: [
+      String.raw`\frac{∂^{2}u}{∂t^{2}}=\frac{∂^{2}u}{∂x^{2}}`,
+      String.raw`u\left(x,0\right)=\max\left(0,1-\left|x-2\right|\right)`,
+      String.raw`u\left(0,t\right)=0`,
+      String.raw`u\left(6,t\right)=0`,
+      "t=1.5",
+    ],
+    bounds: { left: -0.5, right: 6.5, bottom: -1.5, top: 1.5 },
+  },
+  // Burgers: characteristics in the (x, t) plane, coloured by u.
+  burgers: {
+    rows: [
+      String.raw`\frac{∂u}{∂t}+u\frac{∂u}{∂x}=0`,
+      String.raw`u\left(x,0\right)=e^{-x^{2}}`,
+    ],
+    bounds: { left: -3, right: 4, bottom: -0.3, top: 3 },
+  },
+  // A damped pendulum in its phase plane.
+  pendulum: {
+    rows: [
+      String.raw`y''=-\sin\left(y\right)-0.2y'`,
+      String.raw`y\left(0\right)=-6`,
+      String.raw`y'\left(0\right)=2.6`,
+    ],
+    bounds: { left: -8, right: 8, bottom: -4, top: 4 },
+    view: "Phase plane",
+  },
+  // Special functions inside ODEs: Γ, a sum, ℒ and nCr.
+  special: {
+    rows: [
+      String.raw`y'=\frac{\sum_{n=1}^{4}\frac{\sin\left(nx\right)}{n}}{\Gamma\left(1.5\right)}-\frac{y}{\binom{4}{2}}`,
+      String.raw`y\left(0\right)=1`,
+      String.raw`z'=ℒ\left(e^{-t}\cos\left(t\right)\right)\left(x+2\right)-0.3z`,
+      String.raw`z\left(0\right)=-1`,
+    ],
+    bounds: { left: -6, right: 6, bottom: -3, top: 3 },
+  },
   // An implicit equation: slopes by root search at every cell.
   implicit: {
     rows: [String.raw`\left(y'\right)^{3}+xy'-y=\sin\left(xy'\right)`],
     bounds: { left: -5, right: 5, bottom: -5, top: 5 },
     pan: true,
+  },
+  // The same with a start, field and curves, then the curves alone.
+  implicitField: {
+    rows: [
+      String.raw`\left(y'\right)^{3}+xy'-y=\sin\left(xy'\right)`,
+      String.raw`y\left(0\right)=1`,
+    ],
+    bounds: { left: -5, right: 5, bottom: -5, top: 5 },
+    pan: true,
+  },
+  implicitCurve: {
+    rows: [
+      String.raw`\left(y'\right)^{3}+xy'-y=\sin\left(xy'\right)`,
+      String.raw`y\left(0\right)=1`,
+    ],
+    bounds: { left: -5, right: 5, bottom: -5, top: 5 },
+    view: "Curve only",
+    pan: true,
+  },
+  // KdV: a soliton 2 sech² x moving right at speed 4, the ends joined.
+  kdv: {
+    rows: [
+      String.raw`\frac{∂u}{∂t}+6u\frac{∂u}{∂x}+\frac{∂^{3}u}{∂x^{3}}=0`,
+      String.raw`u\left(x,0\right)=\frac{2}{\cosh\left(x+4\right)^{2}}`,
+      String.raw`u\left(-10,t\right)=u\left(10,t\right)`,
+      "t=1",
+    ],
+    bounds: { left: -10.5, right: 10.5, bottom: -0.5, top: 2.5 },
+  },
+  // A beam pinned at both ends: fourth order in x, second in t.
+  beam: {
+    rows: [
+      String.raw`\frac{∂^{2}u}{∂t^{2}}=-\frac{∂^{4}u}{∂x^{4}}`,
+      String.raw`u\left(x,0\right)=\sin\left(x\right)+0.3\sin\left(3x\right)`,
+      String.raw`u\left(0,t\right)=0`,
+      String.raw`u\left(\pi,t\right)=0`,
+      "t=0.4",
+    ],
+    bounds: { left: -0.3, right: 3.5, bottom: -1.5, top: 1.5 },
+  },
+  // Allen–Cahn: a reaction term that sharpens the start into fronts.
+  allenCahn: {
+    rows: [
+      String.raw`\frac{∂u}{∂t}=0.01\frac{∂^{2}u}{∂x^{2}}+u-u^{3}`,
+      String.raw`u\left(x,0\right)=0.5\sin\left(3x\right)`,
+      String.raw`u_{x}\left(0,t\right)=0`,
+      String.raw`u_{x}\left(\pi,t\right)=0`,
+    ],
+    bounds: { left: -0.2, right: 3.4, bottom: -0.2, top: 4 },
+    view: "x–t heatmap",
+  },
+  // Heat in the plane, a hot square corner cooling, at the t slider.
+  heat2d: {
+    rows: [
+      String.raw`\frac{∂u}{∂t}=∇^{2}u`,
+      String.raw`u\left(x,y,0\right)=e^{-4\left(\left(x-1\right)^{2}+\left(y-1\right)^{2}\right)}`,
+      String.raw`u\left(0,y,t\right)=0`,
+      String.raw`u\left(3,y,t\right)=0`,
+      String.raw`u\left(x,0,t\right)=0`,
+      String.raw`u\left(x,3,t\right)=0`,
+      "t=0.05",
+    ],
+    bounds: { left: -0.2, right: 3.2, bottom: -0.2, top: 3.2 },
+  },
+  // Laplace: a plate held hot along one edge.
+  laplace: {
+    rows: [
+      String.raw`∇^{2}u=0`,
+      String.raw`u\left(0,y\right)=0`,
+      String.raw`u\left(2,y\right)=0`,
+      String.raw`u\left(x,0\right)=0`,
+      String.raw`u\left(x,2\right)=\sin\left(\frac{\pi x}{2}\right)`,
+    ],
+    bounds: { left: -0.2, right: 2.2, bottom: -0.2, top: 2.2 },
   },
 };
 
@@ -72,8 +207,14 @@ const CASES = {
       );
       Calc.setMathBounds(c.bounds);
       const plugin = DSM.enabledPlugins["ode-fields"];
+      // Each case starts from each row's first view.
+      plugin.views.clear();
       for (let i = 0; i < 200 && plugin.diagnostics.fields === 0; i++)
         await wait(50);
+      if (c.view) {
+        plugin.setView("r0", c.view);
+        await wait(300);
+      }
       await wait(1500);
       if (c.recolour) {
         Calc.setExpression({ id: "r0", color: c.recolour });

@@ -49,6 +49,40 @@ import type { Inserter } from "../PluginController";
 import type { ItemModel } from "#globals";
 import { releaseNotation, useNotation } from "../../symbolic/notationInstall";
 import { toDesmosNotation } from "../../symbolic/desmosNotation";
+import {
+  domainOf,
+  extendRun,
+  partialsIn,
+  profileAt,
+  readEvolution,
+  readEvolutionData,
+  sampleProfile,
+  startRun,
+  subscriptForm,
+  type Domain,
+  type Evolution,
+  type EvolutionData,
+  type Run,
+} from "./pde";
+import {
+  failed,
+  foldProfile,
+  inlineData,
+  readData,
+  readPDE,
+  solve as solveCharacteristics,
+  type Data,
+  type PDE,
+  type Solution,
+} from "./characteristics";
+import { css, heatColor } from "./colors";
+import {
+  characteristics3D,
+  evolution3D,
+  secondOrder3D,
+  type Box,
+} from "./view3d";
+import type { Row3D } from "./desmos3d";
 
 interface Row {
   id: string;
@@ -77,7 +111,40 @@ interface SystemField {
   /** The time the field is drawn at: a `t` slider's value, else 0. */
   time: number;
   starts: { row: Row; x: number; y: number }[];
+  /** What the row's line calls it, when not a system in t: Phase plane. */
+  label?: string;
 }
+/**
+ * A PDE row and the rows below it that give its data. Two kinds: an
+ * evolution equation solved by the method of lines (pde.ts), or a
+ * first-order equation solved by characteristics (characteristics.ts).
+ */
+type PDEField =
+  | {
+      kind: "evolution";
+      /** The row's line before the draw adds where it stands. */
+      base?: string;
+      row: Row;
+      ev: Evolution;
+      data: EvolutionData;
+      dataRows: Row[];
+    }
+  | {
+      kind: "first";
+      base?: string;
+      row: Row;
+      pde: PDE & { inline?: string };
+      data?: Data;
+      dataRows: Row[];
+    };
+/** The views a row's line offers, by the row's kind. */
+export const VIEWS = {
+  ode2: ["Solution", "Phase plane"],
+  // A root search per screen cell is the slow part of an implicit field.
+  implicit: ["Field and curves", "Curve only"],
+  evolution: ["Curve at t", "x–t heatmap"],
+  first: ["Characteristics", "Curve at t"],
+} as const;
 interface Status {
   text: string;
   error: boolean;
@@ -226,6 +293,28 @@ export default class ODEFields extends PluginController<Settings> {
   /** Per field, so a rescan that builds new fields starts afresh. */
   private readonly slopes = new WeakMap<Field, SlopeCache>();
   private systems: SystemField[] = [];
+  private pdes: PDEField[] = [];
+  /** Fields drawn as a phase plane instead: their rows' ids. */
+  private phase = new Set<string>();
+  /**
+   * The view each row's line has chosen, by row id. Kept for the session,
+   * not saved with the graph: the graph's rows are Desmos's own.
+   */
+  private readonly views = new Map<string, string>();
+  /** Solved PDEs, by row id, kept while their key holds. */
+  private readonly runs = new Map<
+    string,
+    { key: string; run: Run; domain: Domain }
+  >();
+  private readonly characteristicRuns = new Map<
+    string,
+    { key: string; view: Bounds; sol: Solution }
+  >();
+  /** On /3d: the helper rows drawn, and what they were drawn from. */
+  private helpers3d = new Set<string>();
+  private key3d = "";
+  private dataSignature = "";
+  private offscreen?: HTMLCanvasElement;
   private statuses = new Map<string, Status>();
   private owned = new Set<string>();
   private readonly traces = new Map<string, CachedTraces>();
@@ -262,11 +351,18 @@ export default class ODEFields extends PluginController<Settings> {
   afterEnable() {
     // ∇, ∂, ⌊⌋ typed by name, on 3D too: a PDE row is typed there as well.
     useNotation("ode-fields", this.calc);
-    if (this.cc.is3dProduct()) return;
     this.active = true;
     this.scan();
     const evaluator = this.cc.evaluator as unknown as Evaluator;
-    if (typeof evaluator.popChangeSet !== "function" || !evaluator.changeSets) {
+    const bridgeable =
+      typeof evaluator?.popChangeSet === "function" && !!evaluator.changeSets;
+    if (!bridgeable && this.cc.is3dProduct()) {
+      // On /3d the rows still draw; Desmos only shows its own error on them.
+      this.unsubscribe = this.cc.subscribeToChanges(() => this.schedule());
+      this.schedule();
+      return;
+    }
+    if (!bridgeable) {
       this.active = false;
       this.cc.showToast({
         message:
@@ -319,7 +415,9 @@ export default class ODEFields extends PluginController<Settings> {
         .map((e) => e.id)
     );
     return expressions.flatMap((e) =>
-      e.type === "expression" && typeof e.latex === "string"
+      e.type === "expression" &&
+      typeof e.latex === "string" &&
+      !e.id.startsWith("ode3d-")
         ? [
             {
               id: e.id,
@@ -343,9 +441,18 @@ export default class ODEFields extends PluginController<Settings> {
       rows,
       degreeMode,
       this.settings.slopeLimit,
+      [...this.views],
     ]);
     if (signature === this.signature) return;
     this.signature = signature;
+    // What a PDE's solution depends on: every row but the t slider, which
+    // only says which time to show.
+    this.dataSignature = JSON.stringify([
+      rows
+        .filter((r) => !/^t=[^=]*$/.test(r.latex.replace(/\s/g, "")))
+        .map((r) => r.latex),
+      degreeMode,
+    ]);
     // Every cached key carries the old signature, so none can be reused.
     this.traces.clear();
     this.trajectories.clear();
@@ -359,6 +466,8 @@ export default class ODEFields extends PluginController<Settings> {
     this.statuses = new Map();
     this.fields = [];
     this.systems = [];
+    this.pdes = [];
+    this.phase = new Set();
     // Starting points typed after an equation are not part of it.
     const split = new Map(rows.map((r) => [r.id, splitStarts(r.latex)]));
     const latexOf = (row: Row) => split.get(row.id)!.latex;
@@ -381,9 +490,16 @@ export default class ODEFields extends PluginController<Settings> {
         /* Incomplete ordinary rows stay with Desmos. */
       }
     }
-    const inSystem = this.scanSystems(rows, latexOf, split, cfg, definitions);
+    this.scanPDEs(rows, cfg, definitions);
+    const inSystem = this.scanSystems(
+      rows.filter((r) => !this.owned.has(r.id)),
+      latexOf,
+      split,
+      cfg,
+      definitions
+    );
     for (const row of rows) {
-      if (inSystem.has(row.id)) continue;
+      if (inSystem.has(row.id) || this.owned.has(row.id)) continue;
       // Initial arguments may be exact constants or graph parameters. Check
       // them before interpreting y'(a) as a new independent-variable choice.
       try {
@@ -466,6 +582,7 @@ export default class ODEFields extends PluginController<Settings> {
         /* Ordinary function equations remain native. */
       }
     }
+    for (const field of this.fields) this.phasePlane(field);
     // y(c) under an ODE: the solution's value there.
     this.queries = new Map();
     for (const row of rows) {
@@ -532,6 +649,277 @@ export default class ODEFields extends PluginController<Settings> {
       }
     }
     return undefined;
+  }
+
+  /**
+   * PDE rows and the data rows below each. A row with ∂ or ∇ is a PDE even
+   * when it cannot be read, so it says why; a row in bare subscripts, u_{t},
+   * is one only when it reads as one, since u_{1} = 3 is an ordinary row.
+   */
+  private scanPDEs(rows: Row[], cfg: Config, definitions: Definitions) {
+    // A start or edge in three arguments, u(x, y, 0) or u(a, y, t), below a
+    // row puts its ∇ in the plane even when the row has no y of its own.
+    const PLANE_DATA = /^\\?[a-zA-Z]+\\left\([^,]+,[^,]+,(0|t)\\right\)=/;
+    for (const row of rows) {
+      const below = rows.slice(rows.indexOf(row) + 1);
+      const symbols = subscriptForm(
+        row.latex,
+        below.some(
+          (r) => r.folderId === row.folderId && PLANE_DATA.test(r.latex)
+        )
+      );
+      const latex = symbols ?? row.latex;
+      if (!symbols && !partialsIn(latex).some((p) => p.vars.length)) continue;
+      const fail = (text: string) => {
+        if (!symbols) return;
+        this.owned.add(row.id);
+        this.statuses.set(row.id, { text, error: true });
+      };
+      const ev = readEvolution(latex, cfg, definitions);
+      if (ev && "error" in ev) {
+        fail(ev.error);
+        continue;
+      }
+      // First order on a line: characteristics when they apply, which are
+      // exact along each curve and show shocks; the grid only when not.
+      const firstOrder =
+        ev && ev.dims === 1 && ev.timeOrder === 1 && ev.spaceOrder === 1;
+      if (ev && !(firstOrder && !failed(readPDE(latex, cfg, definitions)))) {
+        this.pdes.push({
+          kind: "evolution",
+          row,
+          ev,
+          data: { boundaries: [] },
+          dataRows: [],
+        });
+        this.owned.add(row.id);
+        continue;
+      }
+      const pde = readPDE(latex, cfg, definitions);
+      if (failed(pde)) {
+        fail(pde.error);
+        continue;
+      }
+      const field: PDEField = { kind: "first", row, pde, dataRows: [] };
+      if (pde.inline) {
+        const data = inlineData(pde, pde.inline, cfg, definitions);
+        if (failed(data)) {
+          this.owned.add(row.id);
+          this.statuses.set(row.id, { text: data.error, error: true });
+          continue;
+        }
+        field.data = data;
+      }
+      this.pdes.push(field);
+      this.owned.add(row.id);
+    }
+    // Data rows: u(x, 0) = f(x) and the ends, linked to the PDE above them.
+    for (const row of rows) {
+      if (this.owned.has(row.id)) continue;
+      const above = this.pdes.filter(
+        (p) =>
+          p.row.folderId === row.folderId &&
+          rows.indexOf(p.row) < rows.indexOf(row)
+      );
+      for (const field of above.reverse()) {
+        if (field.kind === "evolution") {
+          const d = readEvolutionData(row.latex, field.ev, cfg, definitions);
+          if (!d) continue;
+          this.owned.add(row.id);
+          field.dataRows.push(row);
+          if ("error" in d) {
+            this.statuses.set(row.id, { text: d.error, error: true });
+          } else {
+            if (d.what === "initial") field.data.initial = d;
+            else if (d.what === "velocity") field.data.velocity = d.f;
+            else field.data.boundaries.push(d.boundary);
+            this.statuses.set(row.id, {
+              text: `${d.what === "boundary" ? "Boundary value" : "Initial value"} · linked to the PDE in ${field.ev.unknown}`,
+              error: false,
+            });
+          }
+          break;
+        }
+        const d = readData(
+          subscriptForm(row.latex) ?? row.latex,
+          field.pde,
+          cfg,
+          definitions
+        );
+        if (!d) continue;
+        this.owned.add(row.id);
+        field.dataRows.push(row);
+        if (failed(d))
+          this.statuses.set(row.id, { text: d.error, error: true });
+        else {
+          field.data = d;
+          this.statuses.set(row.id, {
+            text: `Initial value · linked to the PDE in ${field.pde.unknown}`,
+            error: false,
+          });
+        }
+        break;
+      }
+    }
+    for (const field of this.pdes) {
+      const unknown =
+        field.kind === "evolution" ? field.ev.unknown : field.pde.unknown;
+      if (field.kind === "evolution") {
+        const { ev, data } = field;
+        const space = ev.dims === 1 ? "x" : "x, y";
+        if (!data.initial && ev.inline)
+          try {
+            const f = compileExpression(
+              ev.inline,
+              cfg,
+              ev.dims === 1 ? ["x"] : ["x", "y"],
+              definitions
+            );
+            data.initial = { f: (x, y) => f({ x, y }), latex: ev.inline };
+          } catch (e) {
+            this.statuses.set(field.row.id, {
+              text: (e as Error).message,
+              error: true,
+            });
+            continue;
+          }
+        const missing =
+          ev.timeOrder === 0
+            ? data.boundaries.length
+              ? ""
+              : `give its edges below it, as ${unknown}(0, y) = … and ${unknown}(x, 1) = …`
+            : !data.initial
+              ? `add ${unknown}(${space}, 0) = … below it`
+              : ev.timeOrder === 2 && !data.velocity
+                ? `${unknown}_t(${space}, 0) = 0 assumed; add a row to change it`
+                : "";
+        const kind =
+          ev.timeOrder === 0
+            ? "steady equation in x and y, solved numerically by relaxation"
+            : `${ev.timeOrder === 1 ? "evolution" : "wave-type"} equation${ev.dims === 2 ? " in x and y" : ""}, solved numerically by the method of lines`;
+        field.base = `PDE · ${kind}${missing ? ` · ${missing}` : ""}`;
+      } else
+        field.base = `PDE · first order, ${field.pde.kind}, solved numerically along its characteristics${field.data ? "" : ` · add ${unknown}(${field.pde.names[0]}, 0) = … below it`}`;
+      this.statuses.set(field.row.id, { text: field.base, error: false });
+    }
+  }
+
+  /** The view a row's line has chosen, or its kind's first. */
+  viewOf(id: string, kind: keyof typeof VIEWS): string {
+    const chosen = this.views.get(id);
+    return chosen && (VIEWS[kind] as readonly string[]).includes(chosen)
+      ? chosen
+      : VIEWS[kind][0];
+  }
+  /** The view a row's line shows as chosen. */
+  currentView(id: string): string | undefined {
+    const views = this.viewsFor(id);
+    if (!views) return undefined;
+    const chosen = this.views.get(id);
+    return chosen && views.includes(chosen) ? chosen : views[0];
+  }
+  setView(id: string, view: string) {
+    this.views.set(id, view);
+    this.schedule();
+    this.cc.updateViews();
+  }
+  /** The views a row offers, if it offers a choice. */
+  viewsFor(id: string): readonly string[] | undefined {
+    const field = this.fields.find((f) => f.row.id === id);
+    if (field && field.equation.order === 2 && this.autonomous(field))
+      return VIEWS.ode2;
+    if (
+      field?.equation.order === 1 &&
+      field.equation.kind === "bounded-implicit"
+    )
+      return VIEWS.implicit;
+    const pde = this.pdes.find((p) => p.row.id === id);
+    if (pde?.kind === "evolution")
+      return pde.ev.dims === 1 ? VIEWS.evolution : undefined;
+    if (pde?.kind === "first" && pde.pde.names[1] === "t") return VIEWS.first;
+    return undefined;
+  }
+  /** Whether a row offers adding a t slider: a time view and no t. */
+  wantsSlider(id: string): boolean {
+    const pde = this.pdes.find((p) => p.row.id === id);
+    if (!pde || (pde.kind === "evolution" && pde.ev.timeOrder === 0))
+      return false;
+    return (
+      this.viewOf(id, pde.kind) === "Curve at t" &&
+      !this.context?.definitions.has("t")
+    );
+  }
+  addSlider() {
+    const slider: Parameters<typeof this.calc.setExpression>[0] = {
+      id: "ode-t-slider",
+      latex: "t=0",
+      sliderBounds: { min: "0", max: "5", step: "" },
+    };
+    this.calc.setExpression(slider);
+  }
+
+  /** x does not appear: then (y, y′) alone fixes y″, and the plane is exact. */
+  private autonomous(field: Field): boolean {
+    const eq = field.equation;
+    if (eq.order !== 2) return false;
+    for (const [y, v] of [
+      [0.37, -0.81],
+      [1.3, 0.6],
+      [-0.9, 1.7],
+    ]) {
+      const a = eq.sample(0.41, [y, v]).values;
+      const b = eq.sample(2.93, [y, v]).values;
+      if (a.length !== b.length) return false;
+      if (a.some((s, i) => Math.abs(s - b[i]) > 1e-12 * (1 + Math.abs(s))))
+        return false;
+    }
+    return true;
+  }
+
+  /**
+   * A second-order ODE with no x, drawn in its phase plane when its line says
+   * so: (y, y′) moves by (y′, y″), a planar system, drawn as one with its
+   * equilibria and cycles. Its starts are the initial values (y₀, y′₀).
+   */
+  private phasePlane(field: Field) {
+    const { row, equation: eq } = field;
+    if (
+      this.viewOf(row.id, "ode2") !== "Phase plane" ||
+      !this.autonomous(field)
+    )
+      return;
+    this.phase.add(row.id);
+    const prime = `${eq.dependent}′`;
+    const system: PlanarSystem = {
+      names: [eq.dependent, prime],
+      f: (y, v) => {
+        const roots = eq.sample(0, [y, v]).values;
+        return [v, roots.length === 1 ? roots[0] : NaN];
+      },
+      autonomous: true,
+    };
+    const starts: SystemField["starts"] = field.inline
+      .filter((s) => s.values.length === 2)
+      .map((s) => ({ row, x: s.values[0], y: s.values[1] }));
+    for (const { row: r, condition } of field.conditions) {
+      if (condition.order !== 0) continue;
+      const slope = field.conditions.find(
+        (c) => c.condition.order === 1 && c.condition.at === condition.at
+      );
+      if (slope)
+        starts.push({ row: r, x: condition.value, y: slope.condition.value });
+    }
+    this.systems.push({
+      rows: [row, row],
+      system,
+      time: 0,
+      starts,
+      label: `Phase plane · ${eq.dependent} across, ${prime} up`,
+    });
+    this.statuses.set(row.id, {
+      text: `Phase plane · ${eq.dependent} across, ${prime} up`,
+      error: false,
+    });
   }
 
   /**
@@ -742,7 +1130,131 @@ export default class ODEFields extends PluginController<Settings> {
     return best;
   }
 
+  /** The 3D calculator's box: its view's x, y and z ranges. */
+  private box3D(): Box {
+    const settings = this.calc.settings as unknown as Record<string, unknown>;
+    const range = (lo: string, hi: string): [number, number] => {
+      const a = Number(settings[lo]);
+      const b = Number(settings[hi]);
+      return Number.isFinite(a) && Number.isFinite(b) && b > a
+        ? [a, b]
+        : [-10, 10];
+    };
+    const view = (
+      this.calc as unknown as {
+        graphpaperBounds?: {
+          mathCoordinates?: {
+            left: number;
+            right: number;
+            bottom: number;
+            top: number;
+          };
+        };
+      }
+    ).graphpaperBounds?.mathCoordinates;
+    return {
+      x:
+        view && view.right > view.left
+          ? [view.left, view.right]
+          : range("xmin", "xmax"),
+      y:
+        view && view.top > view.bottom
+          ? [view.bottom, view.top]
+          : range("ymin", "ymax"),
+      z: range("zmin", "zmax"),
+    };
+  }
+
+  /**
+   * On /3d: each row's picture as Desmos rows of its own, rebuilt only when
+   * the rows, the box or the t slider change.
+   */
+  private draw3D() {
+    const box = this.box3D();
+    const t = this.sliderT();
+    const key = JSON.stringify([this.signature, box, t]);
+    if (key === this.key3d) return;
+    this.key3d = key;
+    const out: Row3D[] = [];
+    const prefix = (rows: Row3D[]) =>
+      rows.map((r) => ({ ...r, id: `ode3d-${r.id}` }));
+    this.fields.forEach((field, i) => {
+      const { row, equation: eq } = field;
+      if (row.hidden) return;
+      if (eq.order !== 2) {
+        this.statuses.set(row.id, {
+          text: `Order ${eq.order} ODE · the 3D calculator draws second-order equations, as arrows in (x, ${eq.dependent}, ${eq.dependent}′); slope fields are drawn on the 2D calculator`,
+          error: false,
+        });
+        return;
+      }
+      const starts = field.inline.map((s) => ({ at: s.at, values: s.values }));
+      for (const { condition } of field.conditions) {
+        if (condition.order !== 0) continue;
+        const slope = field.conditions.find(
+          (c) => c.condition.order === 1 && c.condition.at === condition.at
+        );
+        if (slope)
+          starts.push({
+            at: condition.at,
+            values: [condition.value, slope.condition.value],
+          });
+      }
+      out.push(...prefix(secondOrder3D(`o${i}`, eq, starts, row.color, box)));
+      const d = eq.dependent;
+      this.statuses.set(row.id, {
+        text: `3D direction field · arrows (1, ${d}′, ${d}″) at (x, ${d}, z = ${d}′)${
+          starts.length
+            ? ` · ${starts.length} solution${starts.length > 1 ? "s" : ""}, numerical`
+            : ` · add ${d}(a) and ${d}′(a) to draw a solution`
+        }`,
+        error: false,
+      });
+    });
+    this.pdes.forEach((field, i) => {
+      const status = this.statuses.get(field.row.id);
+      if (field.row.hidden || status?.error) return;
+      if (field.kind === "evolution") {
+        if (!field.data.initial && field.ev.timeOrder) return;
+        const { rows, note } = evolution3D(
+          `p${i}`,
+          field.ev,
+          field.data,
+          field.row.color,
+          box,
+          t
+        );
+        out.push(...prefix(rows));
+        this.statuses.set(field.row.id, {
+          text: `${field.base ?? "PDE"} · ${note}`,
+          error: false,
+        });
+      } else if (field.data) {
+        out.push(
+          ...prefix(characteristics3D(`p${i}`, field.pde, field.data, box))
+        );
+        this.statuses.set(field.row.id, {
+          text: `${field.base ?? "PDE"} · each characteristic at the height of the ${field.pde.unknown} it carries`,
+          error: false,
+        });
+      }
+    });
+    const ids = new Set(out.map((r) => r.id));
+    const stale = [...this.helpers3d].filter((id) => !ids.has(id));
+    if (stale.length) this.calc.removeExpressions(stale.map((id) => ({ id })));
+    if (out.length)
+      this.calc.setExpressions(
+        out as unknown as Parameters<typeof this.calc.setExpressions>[0]
+      );
+    this.helpers3d = ids;
+    this.cc.updateViews();
+  }
+
   private draw() {
+    if (this.cc.is3dProduct()) {
+      this.draw3D();
+      return;
+    }
     const started = performance.now();
     if (!this.owned.size) {
       this.unhover();
@@ -779,7 +1291,7 @@ export default class ODEFields extends PluginController<Settings> {
     const X = (x: number) => (x - b.left) * sx;
     const Y = (y: number) => (b.top - y) * sy;
     this.diagnostics = {
-      fields: this.fields.length + this.systems.length,
+      fields: this.fields.length + this.systems.length + this.pdes.length,
       segments: 0,
       curves: 0,
       traceReasons: [],
@@ -798,7 +1310,7 @@ export default class ODEFields extends PluginController<Settings> {
     const sampleStart = performance.now();
     const half = Math.min(this.settings.length, spacing * 0.8) / 2;
     for (const field of this.fields) {
-      if (field.row.hidden) continue;
+      if (field.row.hidden || this.phase.has(field.row.id)) continue;
       if (performance.now() - started > 250) {
         this.statuses.set(field.row.id, {
           text: "Render budget reached · hide other ODEs or increase segment spacing",
@@ -812,7 +1324,20 @@ export default class ODEFields extends PluginController<Settings> {
       let degenerateCount = 0;
       let unresolvedCount = 0;
       const status = this.statuses.get(field.row.id)!;
-      if (eq.order === 1) {
+      const curveOnly =
+        eq.order === 1 &&
+        this.viewOf(field.row.id, "implicit") === "Curve only";
+      if (curveOnly) {
+        if (!status.error)
+          status.text = `Implicit ODE · the curves only, each slope found from the last${
+            field.inline.length ||
+            field.conditions.some(
+              (c) => !c.row.hidden && c.condition.order === 0
+            )
+              ? ""
+              : ` · add ${eq.dependent}(0) = … below it`
+          }`;
+      } else if (eq.order === 1) {
         const marks: Mark[] = [];
         // The grid is fixed to the graph: cell (i, j) is centred on
         // ((i + ½)dx, (j + ½)dy) whatever is on screen.
@@ -957,6 +1482,8 @@ export default class ODEFields extends PluginController<Settings> {
           this.queueExact(field.row.id, eq, field.inline[0].condition, only);
       }
     }
+    for (const field of this.pdes)
+      if (!field.row.hidden) this.drawPDE(ctx, field, b, width, height);
     for (const field of this.systems) this.drawSystem(ctx, field, b, half);
     this.drawHover(ctx, width, height);
     this.diagnostics.renderMilliseconds = performance.now() - started;
@@ -1321,7 +1848,8 @@ export default class ODEFields extends PluginController<Settings> {
     const base = this.statuses.get(first.id);
     if (base && !base.error) {
       const parts = [
-        `System in t · ${system.names[0]} across, ${system.names[1]} up`,
+        field.label ??
+          `System in t · ${system.names[0]} across, ${system.names[1]} up`,
       ];
       if (!system.autonomous)
         parts.push(`field drawn at t = ${short(field.time)}`);
@@ -1342,6 +1870,435 @@ export default class ODEFields extends PluginController<Settings> {
       for (const row of field.rows)
         this.statuses.set(row.id, { text: parts.join(" · "), error: false });
     }
+  }
+
+  /** The t slider's value, when the graph has one. */
+  private sliderT(): number | undefined {
+    const { context } = this;
+    if (!context || context.definitions.get("t")?.args.length !== 0)
+      return undefined;
+    try {
+      return constantOf("t", context.cfg, context.definitions);
+    } catch {
+      return undefined;
+    }
+  }
+
+  private drawPDE(
+    ctx: CanvasRenderingContext2D,
+    field: PDEField,
+    b: Bounds,
+    width: number,
+    height: number
+  ) {
+    const status = this.statuses.get(field.row.id);
+    if (!status || status.error) return;
+    if (field.kind === "first") {
+      this.drawCharacteristics(ctx, field, b, width, height);
+      return;
+    }
+    const { row, ev, data } = field;
+    if (!data.initial && ev.timeOrder) return;
+    const view = this.viewOf(row.id, "evolution");
+    const tSlider = this.sliderT();
+    const w = b.right - b.left;
+    const h = b.top - b.bottom;
+    const sx = width / w;
+    const sy = height / h;
+    const X = (x: number) => (x - b.left) * sx;
+    const Y = (y: number) => (b.top - y) * sy;
+    // Edges given fence the region. An open line runs a screen-width past
+    // each side, where nothing yet has arrived; an open plane is the screen,
+    // rounded so a small pan keeps the solution.
+    const unit = 2 ** Math.round(Math.log2(w));
+    const round = (lo: number, hi: number): [number, number] => [
+      Math.floor(lo / unit) * unit,
+      Math.ceil(hi / unit) * unit,
+    ];
+    const domain = domainOf(
+      data,
+      ev.dims,
+      ev.dims === 1
+        ? { x: round(b.left - w, b.right + w), y: [0, 0] }
+        : { x: round(b.left, b.right), y: round(b.bottom, b.top) }
+    );
+    const steady = ev.timeOrder === 0;
+    const needed = steady
+      ? 0
+      : view === "x–t heatmap" && ev.dims === 1
+        ? Math.max(0, b.top)
+        : Math.max(0, tSlider ?? 0);
+    const every = steady
+      ? 0
+      : 2 ** Math.ceil(Math.log2(Math.max(1, needed) / 256));
+    const key = JSON.stringify([this.dataSignature, domain, every]);
+    let entry = this.runs.get(row.id);
+    if (entry?.key !== key) {
+      entry = { key, run: startRun(ev, data, domain, every), domain };
+      this.runs.set(row.id, entry);
+    }
+    const { run } = entry;
+    extendRun(ev, run, domain, needed, 25);
+    const pending =
+      !run.stopped && (steady ? !run.settled : run.t < needed - 1e-9);
+    if (pending) this.requestDraw();
+    const u = ev.unknown;
+    const parts = [field.base ?? "PDE"];
+    const open = domain.edges
+      .slice(0, ev.dims)
+      .flat()
+      .filter((e) => !e).length;
+    if (ev.dims === 2) {
+      const t = steady ? 0 : Math.min(tSlider ?? 0, run.t);
+      const profile = profileAt(run, t);
+      if (profile) this.drawPlane(ctx, run, profile, b, width, height, u);
+      if (steady)
+        parts.push(
+          pending
+            ? `relaxing, sweep ${run.steps}`
+            : `settled after ${run.steps} sweeps; colour is ${u}`
+        );
+      else
+        parts.push(
+          tSlider === undefined
+            ? `${u}(x, y, 0) as colour; add a t slider to move in time`
+            : `${u}(x, y, ${short(t)}) as colour`
+        );
+      if (!steady && pending) parts.push(`solving, now at t = ${short(run.t)}`);
+      if (run.stopped)
+        parts.push(
+          `stopped${steady ? "" : ` at t = ${short(run.stopped.t)}`}: ${run.stopped.reason}`
+        );
+      if (open)
+        parts.push(
+          `${open} edge${open === 1 ? "" : "s"} open (no row given): the slope across ${open === 1 ? "it" : "them"} is taken as 0`
+        );
+      this.statuses.set(row.id, { text: parts.join(" · "), error: false });
+      return;
+    }
+    if (view === "x–t heatmap") this.drawHeatmap(ctx, run, b, width, height, u);
+    else {
+      const t = Math.min(tSlider ?? 0, run.t);
+      const line = (values: Float64Array) => {
+        ctx.beginPath();
+        let pen = false;
+        values.forEach((v, i) => {
+          const px = X(run.xs[i]);
+          const py = Y(v);
+          if (!Number.isFinite(py) || Math.abs(py) > 1e5) pen = false;
+          else if (pen) ctx.lineTo(px, py);
+          else {
+            ctx.moveTo(px, py);
+            pen = true;
+          }
+        });
+        ctx.stroke();
+      };
+      ctx.strokeStyle = row.color;
+      ctx.lineWidth = 1.5;
+      ctx.globalAlpha = 0.45;
+      ctx.setLineDash([6, 5]);
+      line(run.snapshots[0]);
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 2.5;
+      const profile = profileAt(run, t);
+      if (profile) line(profile);
+      this.diagnostics.curves++;
+      parts.push(
+        tSlider === undefined
+          ? `${u} at t = 0, dashed; add a t slider to move in time`
+          : `${u}(x, ${short(t)}) solid, the start dashed`
+      );
+    }
+    if (pending) parts.push(`solving, now at t = ${short(run.t)}`);
+    if (run.stopped)
+      parts.push(
+        `stopped at t = ${short(run.stopped.t)}: ${run.stopped.reason}`
+      );
+    if (domain.periodic) parts.push("the ends joined");
+    else if (open)
+      parts.push(
+        open === 1
+          ? "one end given; the other is open, a screen away"
+          : "no ends given: the line is open, its ends a screen away"
+      );
+    this.statuses.set(row.id, { text: parts.join(" · "), error: false });
+  }
+
+  /** u over the plane at one time: colour per screen cell, with a scale. */
+  private drawPlane(
+    ctx: CanvasRenderingContext2D,
+    run: Run,
+    profile: Float64Array,
+    b: Bounds,
+    width: number,
+    height: number,
+    name: string
+  ) {
+    const cols = Math.min(320, Math.ceil(width / 3));
+    const rowsN = Math.min(240, Math.ceil(height / 3));
+    const w = b.right - b.left;
+    const h = b.top - b.bottom;
+    const values = new Float64Array(cols * rowsN);
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let j = 0; j < rowsN; j++) {
+      const y = b.top - ((j + 0.5) / rowsN) * h;
+      for (let i = 0; i < cols; i++) {
+        const v = sampleProfile(
+          run,
+          profile,
+          b.left + ((i + 0.5) / cols) * w,
+          y
+        );
+        values[j * cols + i] = v;
+        if (Number.isFinite(v)) {
+          lo = Math.min(lo, v);
+          hi = Math.max(hi, v);
+        }
+      }
+    }
+    if (!(hi >= lo)) return;
+    if (hi === lo) hi = lo + 1;
+    const off = (this.offscreen ??= document.createElement("canvas"));
+    off.width = cols;
+    off.height = rowsN;
+    const g = off.getContext("2d")!;
+    const image = g.createImageData(cols, rowsN);
+    for (let k = 0; k < values.length; k++) {
+      const v = values[k];
+      if (!Number.isFinite(v)) continue;
+      const [r, gg, bb] = heatColor((v - lo) / (hi - lo));
+      image.data.set([r, gg, bb, 215], 4 * k);
+    }
+    g.putImageData(image, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(off, 0, 0, width, height);
+    this.colorScale(ctx, width, lo, hi, name);
+  }
+
+  /**
+   * u over x and t at once: x across, t up, colour for u, one pixel block per
+   * screen cell, blended between the stored times. The t slider's time is a
+   * line across it, and a scale in the corner gives the colours' values.
+   */
+  private drawHeatmap(
+    ctx: CanvasRenderingContext2D,
+    run: Run,
+    b: Bounds,
+    width: number,
+    height: number,
+    name: string
+  ) {
+    const cols = Math.min(320, Math.ceil(width / 3));
+    const rowsN = Math.min(240, Math.ceil(height / 3));
+    const w = b.right - b.left;
+    const h = b.top - b.bottom;
+    const dx = run.xs[1] - run.xs[0];
+    const [x0] = run.xs;
+    const n = run.xs.length;
+    const values = new Float64Array(cols * rowsN).fill(NaN);
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let j = 0; j < rowsN; j++) {
+      const t = b.top - ((j + 0.5) / rowsN) * h;
+      if (t < 0 || t > run.t) continue;
+      const profile = profileAt(run, t);
+      if (!profile) continue;
+      for (let i = 0; i < cols; i++) {
+        const x = b.left + ((i + 0.5) / cols) * w;
+        const k = (x - x0) / dx;
+        if (k < 0 || k > n - 1) continue;
+        const a = Math.floor(k);
+        const v =
+          a >= n - 1
+            ? profile[n - 1]
+            : profile[a] + (k - a) * (profile[a + 1] - profile[a]);
+        values[j * cols + i] = v;
+        if (Number.isFinite(v)) {
+          lo = Math.min(lo, v);
+          hi = Math.max(hi, v);
+        }
+      }
+    }
+    if (!(hi >= lo)) return;
+    if (hi === lo) hi = lo + 1;
+    const off = (this.offscreen ??= document.createElement("canvas"));
+    off.width = cols;
+    off.height = rowsN;
+    const g = off.getContext("2d")!;
+    const image = g.createImageData(cols, rowsN);
+    for (let k = 0; k < values.length; k++) {
+      const v = values[k];
+      if (!Number.isFinite(v)) continue;
+      const [r, gg, bb] = heatColor((v - lo) / (hi - lo));
+      image.data.set([r, gg, bb, 215], 4 * k);
+    }
+    g.putImageData(image, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(off, 0, 0, width, height);
+    const tSlider = this.sliderT();
+    if (tSlider !== undefined && tSlider >= b.bottom && tSlider <= b.top) {
+      const py = ((b.top - tSlider) / h) * height;
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, py);
+      ctx.lineTo(width, py);
+      ctx.stroke();
+    }
+    this.colorScale(ctx, width, lo, hi, `${name}, t up`);
+  }
+
+  /** The colours' values, top right: low on the left, high on the right. */
+  private colorScale(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    lo: number,
+    hi: number,
+    label: string
+  ) {
+    const x = width - 190;
+    const y = 12;
+    ctx.globalAlpha = 0.9;
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(x - 8, y - 6, 186, 44);
+    ctx.globalAlpha = 1;
+    for (let i = 0; i < 160; i++) {
+      ctx.fillStyle = css(heatColor(i / 159));
+      ctx.fillRect(x + i, y, 1.5, 10);
+    }
+    ctx.fillStyle = "#222";
+    ctx.font = "12px Arial, sans-serif";
+    ctx.fillText(short(lo), x, y + 24);
+    const high = short(hi);
+    ctx.fillText(high, x + 160 - ctx.measureText(high).width, y + 24);
+    ctx.fillText(label, x + 80 - ctx.measureText(label).width / 2, y + 35);
+  }
+
+  /**
+   * A first-order PDE: its characteristics in the (x, t) plane, coloured by
+   * the u each carries; or the solution at the t slider's time, which past
+   * the breaking time is the fold, several values of u at one x.
+   */
+  private drawCharacteristics(
+    ctx: CanvasRenderingContext2D,
+    field: Extract<PDEField, { kind: "first" }>,
+    b: Bounds,
+    width: number,
+    height: number
+  ) {
+    const { row, pde, data } = field;
+    if (!data) return;
+    const w = b.right - b.left;
+    const h = b.top - b.bottom;
+    const sx = width / w;
+    const sy = height / h;
+    const X = (x: number) => (x - b.left) * sx;
+    const Y = (y: number) => (b.top - y) * sy;
+    const view =
+      pde.names[1] === "t" ? this.viewOf(row.id, "first") : "Characteristics";
+    const key = JSON.stringify([
+      this.dataSignature,
+      Math.round(Math.log2(w)),
+      Math.round(Math.log2(h)),
+    ]);
+    let entry = this.characteristicRuns.get(row.id);
+    if (
+      entry?.key !== key ||
+      entry.view.left > b.left ||
+      entry.view.right < b.right ||
+      entry.view.bottom > b.bottom ||
+      entry.view.top < b.top
+    ) {
+      // Solved for this view, which traces feet a screen each side of it;
+      // kept while the view stays within half a screen of where it was.
+      entry = {
+        key,
+        view: {
+          left: b.left - w / 2,
+          right: b.right + w / 2,
+          bottom: b.bottom - h / 2,
+          top: b.top + h / 2,
+        },
+        sol: solveCharacteristics(pde, data, { ...b }),
+      };
+      this.characteristicRuns.set(row.id, entry);
+    }
+    const { sol } = entry;
+    const parts = [field.base ?? "PDE"];
+    if (sol.error) {
+      this.statuses.set(row.id, { text: sol.error, error: true });
+      return;
+    }
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const c of sol.chars)
+      for (const p of c.points)
+        if (Number.isFinite(p.u)) {
+          lo = Math.min(lo, p.u);
+          hi = Math.max(hi, p.u);
+        }
+    if (hi === lo) hi = lo + 1;
+    if (view === "Characteristics") {
+      // Twelve colours, each stroked once.
+      const bins: number[][] = Array.from({ length: 12 }, () => []);
+      for (const c of sol.chars)
+        for (let i = 1; i < c.points.length; i++) {
+          const p = c.points[i - 1];
+          const q = c.points[i];
+          const k = Math.min(
+            11,
+            Math.max(0, Math.floor(((p.u - lo) / (hi - lo)) * 12))
+          );
+          if (!Number.isFinite(k)) continue;
+          bins[k].push(X(p.h), Y(p.v), X(q.h), Y(q.v));
+        }
+      ctx.lineWidth = 1.8;
+      bins.forEach((lines, k) => {
+        ctx.strokeStyle = css(heatColor((k + 0.5) / 12));
+        ctx.beginPath();
+        for (let i = 0; i < lines.length; i += 4) {
+          ctx.moveTo(lines[i], lines[i + 1]);
+          ctx.lineTo(lines[i + 2], lines[i + 3]);
+        }
+        ctx.stroke();
+      });
+      this.diagnostics.curves += sol.chars.length;
+      this.colorScale(
+        ctx,
+        width,
+        lo,
+        hi,
+        `${pde.unknown} carried along each curve`
+      );
+      parts.push(
+        `${sol.chars.length} characteristics, ${pde.names[0]} across, ${pde.names[1]} up`
+      );
+    } else {
+      const t = this.sliderT() ?? 0;
+      ctx.strokeStyle = row.color;
+      ctx.lineWidth = 2.5;
+      for (const piece of foldProfile(sol, t)) {
+        ctx.beginPath();
+        piece.forEach((p, i) =>
+          i ? ctx.lineTo(X(p.h), Y(p.u)) : ctx.moveTo(X(p.h), Y(p.u))
+        );
+        ctx.stroke();
+      }
+      this.diagnostics.curves++;
+      parts.push(
+        this.sliderT() === undefined
+          ? `${pde.unknown} at t = 0; add a t slider to move in time`
+          : `${pde.unknown}(${pde.names[0]}, ${short(t)})`
+      );
+    }
+    if (sol.breaking && sol.breaking.v > 0)
+      parts.push(
+        `the characteristics first cross at t = ${short(sol.breaking.v)}; past it ${pde.unknown} has several values, the fold`
+      );
+    this.statuses.set(row.id, { text: parts.join(" · "), error: false });
   }
 
   /** Heads along a path in its direction of travel, every 150 pixels. */
@@ -1656,7 +2613,11 @@ export default class ODEFields extends PluginController<Settings> {
       return { label: "Exact", kind: "exact", text, canAdd: true };
     if (exact && !exact.result)
       return { label: "Solving…", kind: "pending", text, canAdd: false };
-    if (/Numerical solution|numerical value|\d+ curves\b/.test(status.text))
+    if (
+      /Numerical solution|numerical value|\d+ curves\b|solved numerically/.test(
+        status.text
+      )
+    )
       return {
         label: "Numerical",
         kind: "numeric",
@@ -1806,16 +2767,33 @@ export default class ODEFields extends PluginController<Settings> {
     for (let branch = 0; branch < initial.values.length; branch++) {
       // Sorted branches are safe only while their count stays fixed. Never
       // silently jump onto another branch at a fold or singular point.
+      const start = initial.values[branch];
+      const side = eq.side(at, values, start);
+      // An implicit equation's search costs ~200 evaluations; Newton from the
+      // last slope, kept on this branch by the sign of ∂F/∂y′, costs a few.
+      // The search is the fallback, with its count check, when Newton fails.
+      let last = start;
       const slope = (x: number, state: readonly number[]) => {
+        if (eq.kind === "bounded-implicit" && side) {
+          const s = eq.follow(x, state, last, side);
+          if (Number.isFinite(s)) return (last = s);
+        }
         const roots = eq.sample(x, state);
-        return roots.values.length === initial.values.length
-          ? roots.values[branch]
-          : NaN;
+        const s =
+          roots.values.length === initial.values.length
+            ? roots.values[branch]
+            : NaN;
+        if (Number.isFinite(s)) last = s;
+        return s;
       };
       const f = (x: number, state: readonly number[]) => [
         ...state.slice(1),
         slope(x, state),
       ];
+      const fresh = <T>(trace: () => T) => {
+        last = start;
+        return trace();
+      };
       const opts = {
         rtol: 10 ** -this.settings.tolerance,
         atol: 10 ** (-this.settings.tolerance - 2),
@@ -1827,8 +2805,8 @@ export default class ODEFields extends PluginController<Settings> {
           eq.guards(x, state, slope(x, state)),
       };
       branches.push([
-        traceIVP(f, at, values, left, opts),
-        traceIVP(f, at, values, right, opts),
+        fresh(() => traceIVP(f, at, values, left, opts)),
+        fresh(() => traceIVP(f, at, values, right, opts)),
       ]);
     }
     const traces: CachedTraces = { key, left, right, branches };
@@ -1892,6 +2870,12 @@ export default class ODEFields extends PluginController<Settings> {
   }
 
   afterDisable() {
+    if (this.helpers3d.size)
+      this.calc.removeExpressions([...this.helpers3d].map((id) => ({ id })));
+    this.helpers3d.clear();
+    this.key3d = "";
+    this.runs.clear();
+    this.characteristicRuns.clear();
     this.traces.clear();
     this.trajectories.clear();
     this.analyses.clear();

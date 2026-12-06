@@ -28,6 +28,9 @@ export const OPERATOR_TRIGGERS: Readonly<Record<string, string>> = {
   partial: "∂",
   del: "∂",
   par: "∂",
+  // The transforms as their script letters; ^-1 after one is the inverse.
+  laplace: "ℒ",
+  fourier: "ℱ",
 };
 
 /** Words that start with a trigger but stay letters. */

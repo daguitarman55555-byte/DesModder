@@ -42,6 +42,8 @@ import { evaluate, fold as simplify, toLatex, type Node } from "../../symbolic";
 import { derivativeSymbol } from "./notation";
 import {
   expandDefinitions,
+  splitEquals,
+  transformNames,
   type Definitions,
   type Equation,
   type InitialCondition,
@@ -76,7 +78,7 @@ function rightHandSide(
   eq: Equation,
   definitions: Definitions
 ): Node | undefined {
-  const sides = eq.latex.split(/=(?!=)/);
+  const sides = splitEquals(eq.latex);
   if (sides.length !== 2) return undefined;
   const p = derivativeSymbol(1);
   const locals = new Set([eq.dependent, eq.independent, p]);
@@ -84,8 +86,8 @@ function rightHandSide(
     {
       type: "BinaryOperator",
       name: "Subtract",
-      left: parseLatex(cfg, sides[0]),
-      right: parseLatex(cfg, sides[1]),
+      left: parseLatex(cfg, transformNames(sides[0])),
+      right: parseLatex(cfg, transformNames(sides[1])),
     },
     definitions,
     locals
@@ -270,7 +272,11 @@ export function exactSolution(
   const general = solveFirstOrder(cfg, f, xName, yName);
   if (!general.ok) return refuse(general.error);
   const node = (latex: string) =>
-    expandDefinitions(parseLatex(cfg, latex), definitions, locals);
+    expandDefinitions(
+      parseLatex(cfg, transformNames(latex)),
+      definitions,
+      locals
+    );
   const constant = particularConstant(
     cfg,
     general.solution,

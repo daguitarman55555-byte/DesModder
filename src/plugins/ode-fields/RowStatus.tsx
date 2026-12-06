@@ -65,6 +65,43 @@ export function RowStatus(plugin: ODEFields, id: () => string) {
               </span>
             )}
           </If>
+          <If predicate={() => plugin.viewsFor(id()) !== undefined}>
+            {() => (
+              <span class="dsm-ode-views" role="group" aria-label="Draw as">
+                {[0, 1].map((k) => {
+                  // Every kind offers two views (VIEWS in index.ts).
+                  const view = () => plugin.viewsFor(id())?.[k] ?? "";
+                  return (
+                    <span
+                      class={() => ({
+                        "dsm-ode-view": true,
+                        "dsm-ode-view-active":
+                          plugin.currentView(id()) === view(),
+                      })}
+                      role="button"
+                      tabindex="0"
+                      onTap={() => plugin.setView(id(), view())}
+                    >
+                      {view}
+                    </span>
+                  );
+                })}
+              </span>
+            )}
+          </If>
+          <If predicate={() => plugin.wantsSlider(id())}>
+            {() => (
+              <span
+                class="dsm-ode-add-button"
+                role="button"
+                tabindex="0"
+                title="Add a slider for t, the time shown"
+                onTap={() => plugin.addSlider()}
+              >
+                + Add t slider
+              </span>
+            )}
+          </If>
           <If predicate={() => badge()?.canAdd === true}>
             {() => (
               <span

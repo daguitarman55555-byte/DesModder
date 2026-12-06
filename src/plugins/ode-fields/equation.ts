@@ -10,6 +10,83 @@ import { FUNCTIONS } from "../../symbolic/evaluate";
 import { specialFunction } from "../../symbolic/special";
 import { normalizeODE, derivativeSymbol, type Notation } from "./notation";
 import { realRoots, type Roots } from "./polynomial";
+import { integrate } from "./quadrature";
+import {
+  TRANSFORMS,
+  transform,
+  type TransformKind,
+} from "../../calculus/transforms";
+
+/**
+ * ℒ, ℱ and their inverses written back as operator names, which Desmos's
+ * parser reads as functions: ℒ^{-1}(F)(t) as invlaplace(F)(t).
+ */
+export function transformNames(latex: string): string {
+  let out = latex;
+  for (const [letter, name] of [
+    ["ℒ", "laplace"],
+    ["ℱ", "fourier"],
+  ])
+    out = out
+      .split(`${letter}^{-1}`)
+      .join(`\\operatorname{inv${name}}`)
+      .split(`\\operatorname{${name}}^{-1}`)
+      .join(`\\operatorname{inv${name}}`)
+      .split(letter)
+      .join(`\\operatorname{${name}}`);
+  return out;
+}
+const parse = (cfg: Config, latex: string) =>
+  parseLatex(cfg, transformNames(latex));
+const TRANSFORM_NAMES = new Set(TRANSFORMS.map((t) => t.name));
+
+/**
+ * Desmos's two-argument functions. nCr and nPr take any real arguments, as
+ * Desmos's do, through Γ; whole numbers keep the exact product.
+ */
+function choose(n: number, k: number) {
+  if (Number.isInteger(n) && Number.isInteger(k)) {
+    if (k < 0 || (n >= 0 && k > n)) return 0;
+    let r = 1;
+    for (let i = 1; i <= k; i++) r = (r * (n - k + i)) / i;
+    return r;
+  }
+  return gammaOf(n + 1) / (gammaOf(k + 1) * gammaOf(n - k + 1));
+}
+const gammaOf = (z: number) =>
+  evaluate({ type: "Factorial", arg: { type: "Constant", value: z - 1 } }, {});
+function gcd(a: number, b: number): number {
+  a = Math.abs(Math.round(a));
+  b = Math.abs(Math.round(b));
+  while (b) [a, b] = [b, a % b];
+  return a;
+}
+const TWO_ARGUMENTS: Record<string, (a: number, b: number) => number> = {
+  nCr: choose,
+  nPr: (n, k) =>
+    Number.isInteger(n) && Number.isInteger(k) && k >= 0 && k <= n
+      ? Array.from({ length: k }, (_, i) => n - i).reduce((p, v) => p * v, 1)
+      : gammaOf(n + 1) / gammaOf(n - k + 1),
+  // Desmos's mod takes the divisor's sign: mod(−1, 3) = 2.
+  mod: (a, b) => a - b * Math.floor(a / b),
+  max: Math.max,
+  min: Math.min,
+  gcd,
+  lcm: (a, b) => {
+    const g = gcd(a, b);
+    return g ? Math.abs(Math.round(a) * Math.round(b)) / g : 0;
+  },
+  arctan: Math.atan2,
+  round: (a, n) => Math.round(a * 10 ** n) / 10 ** n,
+};
+const MANY_ARGUMENTS: Record<string, (...a: number[]) => number> = {
+  max: Math.max,
+  min: Math.min,
+  gcd: (...a) => a.reduce(gcd),
+  lcm: (...a) => a.reduce((p, v) => TWO_ARGUMENTS.lcm(p, v)),
+  total: (...a) => a.reduce((s, v) => s + v, 0),
+  mean: (...a) => a.reduce((s, v) => s + v, 0) / a.length,
+};
 
 export interface Definition {
   args: string[];
@@ -69,6 +146,27 @@ export function expandDefinitions(
     case "Constant":
       return node;
     case "FunctionCall": {
+      // A transform's input is a function of its own variable (t for ℒ),
+      // which a graph slider of that name must not capture.
+      if (TRANSFORM_NAMES.has(node.callee.symbol)) {
+        const kind = node.callee.symbol as TransformKind;
+        const from =
+          node.args[1]?.type === "Identifier"
+            ? node.args[1].symbol
+            : TRANSFORMS.find((t) => t.kind === kind)!.from;
+        return {
+          ...node,
+          args: node.args.map((a) =>
+            expandDefinitions(
+              a,
+              definitions,
+              new Set([...locals, from]),
+              stack,
+              budget
+            )
+          ),
+        };
+      }
       const args = node.args.map(expand);
       const def = definitions.get(node.callee.symbol);
       if (
@@ -137,6 +235,52 @@ export function expandDefinitions(
     }
     case "ComparatorChain":
       return { ...node, args: node.args.map(expand) };
+    case "List": {
+      const list: Node = { ...node, args: node.args.map(expand) };
+      return list;
+    }
+    case "ListAccess": {
+      const access: Node = {
+        ...node,
+        list: expand(node.list),
+        index: expand(node.index),
+      };
+      return access;
+    }
+    // Σ, Π and ∫ bind their own variable: a slider named n or s outside
+    // is not the index inside.
+    case "RepeatedOperator": {
+      const inner = new Set([...locals, node.index.symbol]);
+      return {
+        ...node,
+        start: expand(node.start),
+        end: expand(node.end),
+        expression: expandDefinitions(
+          node.expression,
+          definitions,
+          inner,
+          stack,
+          budget
+        ),
+      };
+    }
+    case "Integral": {
+      if (node.differential.type !== "Identifier")
+        throw Error("An integral needs a d and a variable, as in ds.");
+      const inner = new Set([...locals, node.differential.symbol]);
+      return {
+        ...node,
+        start: expand(node.start),
+        end: expand(node.end),
+        integrand: expandDefinitions(
+          node.integrand,
+          definitions,
+          inner,
+          stack,
+          budget
+        ),
+      };
+    }
     default:
       throw Error(`The ODE evaluator does not support ${node.type} yet.`);
   }
@@ -184,6 +328,7 @@ function compileNumber(
     case "Identifier": {
       if (n.symbol === "pi") return () => Math.PI;
       if (n.symbol === "e") return () => Math.E;
+      if (n.symbol === "infty") return () => Infinity;
       if (!locals.has(n.symbol))
         throw Error(`Define ${n.symbol} in an expression row first.`);
       return (env) => env[n.symbol];
@@ -199,8 +344,17 @@ function compileNumber(
       return (e) => Math.abs(a(e));
     }
     case "FunctionCall": {
-      const args = n.args.map(compile);
+      // max([a, b, c]), total([…]): a written list is its elements.
+      const listed =
+        n.args.length === 1 && n.args[0].type === "List"
+          ? n.args[0].args
+          : n.args;
       const name = n.callee.symbol;
+      if (TRANSFORM_NAMES.has(name))
+        throw Error(
+          `${name === "laplace" ? "ℒ" : name === "fourier" ? "ℱ" : name}(f) is a function: give it a point, as in ${name === "laplace" ? "ℒ" : name}(f)(x).`
+        );
+      const args = listed.map(compile);
       const fn = FUNCTIONS[name];
       const special = specialFunction(name);
       if (fn && args.length === 1) {
@@ -231,7 +385,86 @@ function compileNumber(
         const [u, base] = args;
         return (e) => Math.log(u(e)) / Math.log(base(e));
       }
+      const two = TWO_ARGUMENTS[name];
+      if (two && args.length === 2) {
+        const [a, b] = args;
+        return (e) => two(a(e), b(e));
+      }
+      const many = MANY_ARGUMENTS[name];
+      if (many && args.length >= 1)
+        return (e) => many(...args.map((a) => a(e)));
+      // π(x + 5), or k(x + 1) with k a number or a local, is a product, as
+      // Desmos reads it, not a call.
+      if (args.length === 1) {
+        let value: Numeric | undefined;
+        try {
+          value = compile({ ...n.callee, type: "Identifier", symbol: name });
+        } catch {
+          value = undefined;
+        }
+        if (value) {
+          const [arg] = args;
+          const v = value;
+          return (e) => v(e) * arg(e);
+        }
+      }
       throw Error(`Unsupported function in ODE: ${name}.`);
+    }
+    case "ListAccess": {
+      // [a, b, c][k], counted from 1 as Desmos counts.
+      if (n.list.type !== "List")
+        throw Error("Only a written list can be indexed inside an ODE.");
+      const items = n.list.args.map(compile);
+      const index = compile(n.index);
+      return (e) => {
+        const k = Math.round(index(e));
+        return k >= 1 && k <= items.length ? items[k - 1](e) : NaN;
+      };
+    }
+    case "RepeatedOperator": {
+      const index = n.index.symbol;
+      const inner = new Set([...locals, index]);
+      const body = compileNumber(n.expression, inner, degreeMode, []);
+      const from = compile(n.start);
+      const to = compile(n.end);
+      const isSum = n.name === "Sum";
+      return (e) => {
+        // Desmos rounds the bounds.
+        const a = Math.round(from(e));
+        const b = Math.round(to(e));
+        if (!Number.isFinite(a) || !Number.isFinite(b) || b - a > 1e5)
+          return NaN;
+        const saved = e[index];
+        let total = isSum ? 0 : 1;
+        for (let i = a; i <= b; i++) {
+          e[index] = i;
+          total = isSum ? total + body(e) : total * body(e);
+        }
+        e[index] = saved;
+        return total;
+      };
+    }
+    case "Integral": {
+      if (n.differential.type !== "Identifier")
+        throw Error("An integral needs a d and a variable, as in ds.");
+      const variable = n.differential.symbol;
+      const inner = new Set([...locals, variable]);
+      const body = compileNumber(n.integrand, inner, degreeMode, []);
+      const from = compile(n.start);
+      const to = compile(n.end);
+      return (e) => {
+        const saved = e[variable];
+        const value = integrate(
+          (s) => {
+            e[variable] = s;
+            return body(e);
+          },
+          from(e),
+          to(e)
+        );
+        e[variable] = saved;
+        return value;
+      };
     }
     case "Factorial": {
       const a = compile(n.arg);
@@ -242,6 +475,19 @@ function compileNumber(
         );
     }
     case "BinaryOperator": {
+      // ℒ(f)(s): Desmos's parser reads the point as a product.
+      if (
+        n.name === "Multiply" &&
+        n.left.type === "FunctionCall" &&
+        TRANSFORM_NAMES.has(n.left.callee.symbol)
+      )
+        return compileTransform(
+          n.left.callee.symbol as TransformKind,
+          n.left.args,
+          compile(n.right),
+          locals,
+          degreeMode
+        );
       const a = compile(n.left);
       const b = compile(n.right);
       switch (n.name) {
@@ -315,6 +561,88 @@ function compileNumber(
   }
   throw Error(`The ODE evaluator does not support ${n.type} yet.`);
 }
+/** Splits at every `=` outside braces and brackets. */
+export function splitEquals(latex: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let from = 0;
+  for (let i = 0; i < latex.length; i++) {
+    const c = latex[i];
+    if (c === "{" || c === "(" || c === "[") depth++;
+    else if (c === "}" || c === ")" || c === "]") depth--;
+    else if (c === "=" && depth === 0 && latex[i + 1] !== "=") {
+      parts.push(latex.slice(from, i));
+      from = i + 1;
+    }
+  }
+  parts.push(latex.slice(from));
+  return parts;
+}
+
+/** The output variable of a transform inside a row, never a user's name. */
+const POINT = "dsmtransformpoint";
+
+/**
+ * ℒ(f)(s) and its kin inside an ODE or PDE: the exact transform, found once
+ * here, when there is one; else the numerical transform at each point. Only
+ * a real value is a slope, so a complex one is NaN, a point with no slope.
+ */
+function compileTransform(
+  kind: TransformKind,
+  args: Node[],
+  point: Numeric,
+  locals: Set<string>,
+  degreeMode: boolean
+): Numeric {
+  const [input, fromNode] = args;
+  if (!input) throw Error("A transform needs a function to transform.");
+  const from = fromNode?.type === "Identifier" ? fromNode.symbol : undefined;
+  const answer = transform(kind, input, { from, to: POINT });
+  const real = (re: number, im: number) =>
+    Math.abs(im) <= 1e-9 * (1 + Math.abs(re)) ? re : NaN;
+  const inner = new Set([...locals, POINT]);
+  if (answer.exact) {
+    try {
+      const re = compileNumber(answer.exact.re, inner, degreeMode, []);
+      const im = compileNumber(answer.exact.im, inner, degreeMode, []);
+      return (e) => {
+        e[POINT] = point(e);
+        return real(re(e), im(e));
+      };
+    } catch {
+      /* An answer this evaluator cannot read: the numerical transform. */
+    }
+  }
+  const free = [...identifiersIn(input)].filter(
+    (name) => name !== answer.from && name !== "pi" && name !== "e"
+  );
+  if (free.length)
+    throw Error(
+      `This transform has no closed form, and its numerical value needs ${free.join(", ")} to be a number.`
+    );
+  // The same points recur (a slope field's grid, a curve's steps): kept.
+  const memo = new Map<number, number>();
+  return (e) => {
+    const s = point(e);
+    let v = memo.get(s);
+    if (v === undefined) {
+      const c = answer.numeric(s);
+      v = real(c.re, c.im);
+      if (memo.size > 20000) memo.clear();
+      memo.set(s, v);
+    }
+    return v;
+  };
+}
+
+function identifiersIn(n: Node): Set<string> {
+  const names = new Set<string>();
+  visit(n, (node) => {
+    if (node.type === "Identifier") names.add(node.symbol);
+  });
+  return names;
+}
+
 function contains(n: Node, symbol: string): boolean {
   if (n.type === "Identifier") return n.symbol === symbol;
   return Object.values(n).some((v) =>
@@ -392,14 +720,14 @@ export function compileExpression(
   degreeMode = false
 ): (values: Record<string, number>) => number {
   const locals = new Set(variables);
-  const node = expandDefinitions(parseLatex(cfg, latex), definitions, locals);
+  const node = expandDefinitions(parse(cfg, latex), definitions, locals);
   return compileNumber(node, locals, degreeMode, []);
 }
 
 /** Every name a right-hand side uses, as Desmos's parser reads it. */
 export function identifiersOf(latex: string, cfg: Config): Set<string> {
   const names = new Set<string>();
-  visit(parseLatex(cfg, latex), (node) => {
+  visit(parse(cfg, latex), (node) => {
     if (node.type === "Identifier") names.add(node.symbol);
   });
   return names;
@@ -412,7 +740,7 @@ export function constantOf(
   definitions: Definitions
 ): number {
   const value = compileNumber(
-    expandDefinitions(parseLatex(cfg, latex), definitions, new Set()),
+    expandDefinitions(parse(cfg, latex), definitions, new Set()),
     new Set(),
     false,
     []
@@ -425,6 +753,21 @@ export function constantOf(
 export interface Equation extends Notation {
   kind: "polynomial" | "bounded-implicit";
   sample: (x: number, state: readonly number[]) => Roots;
+  /**
+   * The highest derivative near `guess` by Newton's method, a handful of
+   * evaluations instead of a full search, or NaN when it does not settle or
+   * lands on a root whose ∂F/∂y⁽ⁿ⁾ has the other sign than `side`: between
+   * two simple roots that sign alternates, so the next root over is never
+   * taken for this one.
+   */
+  follow: (
+    x: number,
+    state: readonly number[],
+    guess: number,
+    side: number
+  ) => number;
+  /** The sign of ∂F/∂y⁽ⁿ⁾ at a slope, which tells neighbouring roots apart. */
+  side: (x: number, state: readonly number[], slope: number) => number;
   guards: (x: number, state: readonly number[], slope: number) => number[];
 }
 export function compileEquation(
@@ -447,7 +790,8 @@ export function compileEquation(
   const independent = canonical(notation.independent);
   // A defined f'(x) remains an ordinary Desmos derivative.
   if (definitions.has(dependent)) return undefined;
-  const sides = notation.latex.split(/=(?!=)/);
+  // The equation's own =, not one inside braces: Σ_{n=1} has one.
+  const sides = splitEquals(notation.latex);
   if (sides.length !== 2)
     throw Error(
       "Use one equality for the ODE; piecewise equalities are not supported yet."
@@ -462,8 +806,8 @@ export function compileEquation(
   const raw: Node = {
     type: "BinaryOperator",
     name: "Subtract",
-    left: parseLatex(cfg, sides[0]),
-    right: parseLatex(cfg, sides[1]),
+    left: parse(cfg, sides[0]),
+    right: parse(cfg, sides[1]),
   };
   if (degreeMode) {
     let ordinaryDerivative = false;
@@ -567,12 +911,47 @@ export function compileEquation(
       status: "unresolved",
     };
   }
+  const slopeOf = (e: Environment, slope: number) => {
+    const h = 1e-7 * (1 + Math.abs(slope));
+    e[p] = slope + h;
+    const up = fn(e);
+    e[p] = slope - h;
+    return (up - fn(e)) / (2 * h);
+  };
+  function side(x: number, state: readonly number[], slope: number) {
+    return Math.sign(slopeOf(env(x, state), slope));
+  }
+  function follow(
+    x: number,
+    state: readonly number[],
+    guess: number,
+    want: number
+  ) {
+    const e = env(x, state);
+    let s = guess;
+    for (let n = 0; n < 8; n++) {
+      e[p] = s;
+      const r = fn(e);
+      const d = slopeOf(e, s);
+      if (!Number.isFinite(r) || !Number.isFinite(d) || d === 0) return NaN;
+      const step = r / d;
+      s -= step;
+      if (Math.abs(step) <= 1e-11 * (1 + Math.abs(s))) {
+        e[p] = s;
+        if (!(Math.abs(fn(e)) < 1e-8) || Math.abs(s) > slopeLimit) return NaN;
+        return Math.sign(slopeOf(e, s)) === want ? s : NaN;
+      }
+    }
+    return NaN;
+  }
   return {
     ...notation,
     dependent,
     independent,
     kind: coefficients ? "polynomial" : "bounded-implicit",
     sample,
+    follow,
+    side,
     guards: (x, state, slope) =>
       denominators.map((f) => f(env(x, state, slope))),
   };
@@ -598,7 +977,7 @@ export function parseInitialCondition(
   if (!match || definitions.has(canonical(match[1]))) return undefined;
   const numeric = (s: string) =>
     compileNumber(
-      expandDefinitions(parseLatex(cfg, s), definitions, new Set()),
+      expandDefinitions(parse(cfg, s), definitions, new Set()),
       new Set(),
       false,
       []

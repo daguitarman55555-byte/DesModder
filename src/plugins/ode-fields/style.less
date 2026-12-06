@@ -47,6 +47,33 @@
   font-size: 15px;
   color: #222;
 }
+// Two views of one row, as a small segmented switch: Solution | Phase plane.
+.dsm-ode-views {
+  display: inline-flex;
+  border: 1px solid #c8ccd2;
+  border-radius: 9px;
+  overflow: hidden;
+}
+.dsm-ode-view {
+  padding: 0 7px;
+  font-size: 11.5px;
+  color: #444;
+  cursor: pointer;
+  background: #fff;
+  & + & {
+    border-left: 1px solid #c8ccd2;
+  }
+  &:hover {
+    background: #f0f3f7;
+  }
+}
+.dsm-ode-view-active {
+  background: #2d70b3;
+  color: #fff;
+  &:hover {
+    background: #2d70b3;
+  }
+}
 .dsm-ode-row-message {
   color: #c62828;
 }
