@@ -176,6 +176,18 @@ function record<T>(
   }
 }
 
+/**
+ * What the rational rule did over `denominator`: over a quadratic it
+ * completes the square; over x or 3x + 1 it is a logarithm from the table,
+ * and "completing the square" would name a step that never happened.
+ */
+function rationalTechnique(denominator: Node, variable: string): Technique {
+  const degree = polynomialDegree(denominator, variable);
+  return degree !== undefined && degree <= 1
+    ? TECHNIQUES.table
+    : TECHNIQUES.completingSquare;
+}
+
 /** `record` for a technique that throws rather than returning nothing. */
 function recorded<T>(technique: Technique, run: () => T): T {
   return record(technique, run) as T;
@@ -1645,7 +1657,7 @@ function binaryIntegral(
           trace.length = between;
           return split;
         }
-        const rational = record(TECHNIQUES.completingSquare, () =>
+        const rational = record(rationalTechnique(right, variable), () =>
           rationalIntegral(left, right, variable, (piece) =>
             antiderivative(piece, variable, depth)
           )
@@ -1705,7 +1717,7 @@ function binaryIntegral(
       // can do `1/(x(1-x))`; the one above writes it as `ln|x| - ln|1-x|`,
       // which is the answer in the book, and this one writes the same function
       // through `2ax+b±√D`, which is the answer in a table of integrals.
-      const rational = record(TECHNIQUES.completingSquare, () =>
+      const rational = record(rationalTechnique(right, variable), () =>
         rationalIntegral(left, right, variable, (piece) =>
           antiderivative(piece, variable, depth)
         )

@@ -27,6 +27,8 @@ export interface LineInfo {
   attached?: string;
   direction?: Direction;
   length?: Length;
+  /** Why a derivative or antiderivative is right, or why there is none. */
+  note?: string;
   /** How the row writes its vectors; offered on every row that has one. */
   form?: Form;
 }
@@ -133,6 +135,9 @@ export function RowLine(plugin: VectorRows, id: () => string) {
                 <StaticMathquillView latex={() => info()?.exact ?? ""} />
               </span>
             )}
+          </If>
+          <If predicate={() => info()?.note !== undefined}>
+            {() => <span class="dsm-vr-note">{() => info()?.note ?? ""}</span>}
           </If>
           <If predicate={() => info()?.values !== undefined}>
             {() => (

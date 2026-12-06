@@ -130,3 +130,29 @@ html.dsm-vr-grabbing * {
   font-size: 13.8px;
   color: #333;
 }
+
+.dsm-vr-note {
+  color: #666;
+  font-size: 12px;
+}
+
+// An integral with no bounds: its empty bound boxes go until the row is
+// selected (Rafael, 2026-12-06: "reappear when you select it").
+html.dsm-vr-on
+  .dcg-expressionitem:not(.dcg-selected)
+  .dcg-mq-int
+  .dcg-mq-empty {
+  // The upper box is an inline span, where width means nothing.
+  display: inline-block !important;
+  overflow: hidden !important;
+  &::before,
+  &::after {
+    content: none !important;
+  }
+  background: none !important;
+  min-width: 0 !important;
+  width: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  outline: 0 !important;
+}

@@ -791,6 +791,17 @@ describe("the method, as the branch that finished it recorded it", () => {
     // A product of polynomials is multiplied out, not integrated by parts.
     expect(method(mul(x, add(x, number(1))))).toBe("Power rule");
   });
+
+  test("a constant over a linear term is the table's logarithm", () => {
+    // Not "completing the square": there is no square to complete.
+    expect(method(div(number(1), x))).toBe("Standard integral");
+    expect(method(div(number(2), add(mul(number(3), x), number(1))))).toBe(
+      "Standard integral"
+    );
+    expect(method(div(number(1), add(pow(x, number(2)), number(1))))).not.toBe(
+      "Standard integral"
+    );
+  });
 });
 
 describe("a call of the variable is a product", () => {

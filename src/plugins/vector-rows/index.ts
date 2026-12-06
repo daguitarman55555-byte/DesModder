@@ -53,6 +53,13 @@ import {
 } from "./placement";
 import { watchArrows } from "./arrow";
 import {
+  definitionsOf as functionDefinitions,
+  readCalculusRow,
+  workOutCalculus,
+  type CalculusResult,
+  type CalculusRow,
+} from "./calculus";
+import {
   Scene3DLayer,
   type SceneProbe3D,
 } from "../../field-rendering/Scene3DLayer";
@@ -168,6 +175,13 @@ export default class VectorRows extends PluginController {
   /** Grab handles on tips and tails in space, where Desmos drags nothing. */
   private layer3d?: Scene3DLayer;
   private fieldStyle?: HTMLStyleElement;
+  /** Derivative and unbounded-integral rows, read this pass. */
+  private readonly calculusRows = new Map<
+    string,
+    { row: Row; calculus: CalculusRow }
+  >();
+  private calculusResults = new Map<string, CalculusResult>();
+  private calculusCache = new Map<string, CalculusResult>();
 
   afterEnable() {
     this.dims = this.cc.is3dProduct() ? 3 : 2;
@@ -204,6 +218,7 @@ export default class VectorRows extends PluginController {
       return;
     }
     this.installNames();
+    document.documentElement.classList.add("dsm-vr-on");
     this.stopArrows = watchArrows();
     this.unsubscribe = this.cc.subscribeToChanges(() => this.schedule());
     this.calc.observe("graphpaperBounds.vectorRows", () => this.schedule());
@@ -312,9 +327,14 @@ export default class VectorRows extends PluginController {
     this.signature = signature;
     this.rows = rows;
     this.reads.clear();
+    this.calculusRows.clear();
     for (const row of rows) {
       const read = readRow(row.latex, this.dims);
       if (read) this.reads.set(row.id, { row, read });
+      else {
+        const calculus = readCalculusRow(row.latex);
+        if (calculus) this.calculusRows.set(row.id, { row, calculus });
+      }
     }
     this.findCurves();
     this.workOutRows();
@@ -322,6 +342,8 @@ export default class VectorRows extends PluginController {
     const extras = new Map<string, Extra>();
     for (const { row, read } of this.reads.values())
       statements.set(row.id, this.translateRow(row, read, extras));
+    for (const [id, result] of this.workOutCalculusRows())
+      if (result.plot) statements.set(id, result.plot);
     for (const [id, { k, curve }] of this.curves) {
       extras.set(`dsm-vr-curve-${id}`, {
         latex: String.raw`c_{vrp${k}}\left(${PARAMETER}\right)=${curve.body}`,
@@ -363,6 +385,38 @@ export default class VectorRows extends PluginController {
       const worked = workOut(value, definitions, this.dims, cfg);
       if (worked) this.worked.set(row.id, worked);
     }
+  }
+
+  /**
+   * Each derivative and unbounded-integral row worked out, kept until its
+   * row or the function it differentiates changes: the integrator is too
+   * slow to run on every read, and reads come on every drag frame.
+   */
+  private workOutCalculusRows(): Map<string, CalculusResult> {
+    const out = new Map<string, CalculusResult>();
+    if (!this.calculusRows.size) return out;
+    let cfg;
+    try {
+      cfg = buildConfigFromGlobals(Desmos, this.calc);
+    } catch {
+      return out;
+    }
+    const definitions = functionDefinitions(this.rows.map((r) => r.latex));
+    const kept = new Map<string, CalculusResult>();
+    for (const [id, { calculus }] of this.calculusRows) {
+      const key = JSON.stringify([
+        calculus,
+        calculus.kind === "derivative" ? definitions.get(calculus.fn) : null,
+      ]);
+      const result =
+        this.calculusCache.get(key) ??
+        workOutCalculus(calculus, definitions, cfg);
+      kept.set(key, result);
+      out.set(id, result);
+    }
+    this.calculusCache = kept;
+    this.calculusResults = out;
+    return out;
   }
 
   /** The curves vectors can be attached to: every other row that draws one. */
@@ -570,7 +624,7 @@ export default class VectorRows extends PluginController {
     this.bridge.setExtras(this.extras);
     if (!this.resent) {
       this.resent = true;
-      this.bridge.resend(this.reads.keys());
+      this.bridge.resend([...this.reads.keys(), ...this.calculusRows.keys()]);
     }
     for (const { row, read } of this.reads.values()) {
       // A curve's own letter runs from 0 to 2π unless the row says else.
@@ -700,7 +754,7 @@ export default class VectorRows extends PluginController {
 
   lineFor(id: string): LineInfo | undefined {
     const entry = this.reads.get(id);
-    if (!entry) return undefined;
+    if (!entry) return this.calculusLine(id);
     const { read } = entry;
     if (read.kind === "unsupported")
       return { label: "Not yet", error: read.message };
@@ -741,6 +795,13 @@ export default class VectorRows extends PluginController {
       info.length = placement.length ?? "typed";
     }
     return info;
+  }
+
+  /** A derivative or antiderivative, with why it is right or why none. */
+  private calculusLine(id: string): LineInfo | undefined {
+    const result = this.calculusResults.get(id);
+    if (!this.calculusRows.has(id) || !result) return undefined;
+    return { label: result.label, exact: result.latex, note: result.note };
   }
 
   private writePlacement(id: string, next: Placement) {
@@ -1131,6 +1192,7 @@ export default class VectorRows extends PluginController {
 
   afterDisable() {
     this.active = false;
+    document.documentElement.classList.remove("dsm-vr-on");
     this.layer3d?.stop();
     this.layer3d = undefined;
     this.fieldStyle?.remove();
@@ -1144,7 +1206,7 @@ export default class VectorRows extends PluginController {
     document.removeEventListener("pointermove", this.onPointerMove, true);
     document.removeEventListener("pointerup", this.onPointerUp, true);
     document.removeEventListener("pointercancel", this.onPointerUp, true);
-    this.bridge?.stop([...this.reads.keys()]);
+    this.bridge?.stop([...this.reads.keys(), ...this.calculusRows.keys()]);
     this.bridge = undefined;
     this.restoreMathquill?.();
     this.restoreMathquill = undefined;
