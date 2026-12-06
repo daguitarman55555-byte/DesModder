@@ -1,0 +1,720 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Mock-up · Textbook notation, ∂ and ∇</title>
+    <!--
+      Rafael, 2026-12-06: every Desmos function and every name the plugins
+      add, written as a textbook writes it, and ∂ and ∇ working. A real
+      Desmos graph (the public API, demo key) with a thin layer that does
+      what the plugin would: rows keep the textbook form, the evaluator
+      sees a translation, and ∂ / ∇ are worked out by the real
+      differentiator (engine.js, built by build.mjs). See README.md.
+    -->
+    <script src="https://www.desmos.com/api/v1.13/calculator.js?apiKey=dcb31709b452b1cf9dc26972add0fda6"></script>
+    <script src="engine.js"></script>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        font-family: Arial, sans-serif;
+      }
+      #calc {
+        position: absolute;
+        inset: 0 330px 0 0;
+      }
+      #panel {
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: 330px;
+        overflow-y: auto;
+        border-left: 1px solid #d8dbe0;
+        background: #fafbfc;
+        font-size: 13px;
+        color: #222;
+      }
+      #panel h2 {
+        font-size: 14px;
+        margin: 14px 14px 4px;
+      }
+      #panel p {
+        margin: 4px 14px 8px;
+        color: #555;
+        line-height: 1.4;
+      }
+      #scenes {
+        display: flex;
+        gap: 6px;
+        padding: 10px 14px;
+        border-bottom: 1px solid #d8dbe0;
+        position: sticky;
+        top: 0;
+        background: #fafbfc;
+        z-index: 2;
+      }
+      #scenes button,
+      .chip {
+        font: inherit;
+        border: 1px solid #c8ccd2;
+        background: #fff;
+        border-radius: 6px;
+        padding: 3px 9px;
+        cursor: pointer;
+      }
+      #scenes button.on,
+      .chip.on {
+        background: #2d70b3;
+        color: #fff;
+        border-color: #2d70b3;
+      }
+      .q {
+        margin: 6px 14px 12px;
+        padding: 8px 10px;
+        background: #fff;
+        border: 1px solid #e1e4e8;
+        border-radius: 8px;
+      }
+      .q .title {
+        font-weight: 600;
+        margin-bottom: 6px;
+      }
+      .q .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+      }
+      .q .chip .mq {
+        pointer-events: none;
+      }
+      table.names {
+        margin: 4px 14px 14px;
+        border-collapse: collapse;
+        width: calc(100% - 28px);
+      }
+      table.names td {
+        padding: 3px 4px;
+        border-bottom: 1px solid #eceef1;
+        vertical-align: middle;
+      }
+      table.names td:first-child {
+        color: #777;
+        font-family: monospace;
+        font-size: 11.5px;
+      }
+
+      /* The line under a row: what the layer made of it. */
+      .nt-line {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        margin: -4px 8px 8px 54px;
+        font-size: 12px;
+        line-height: 20px;
+        color: #333;
+      }
+      .nt-badge {
+        padding: 0 7px;
+        border-radius: 9px;
+        color: #fff;
+        font-weight: 600;
+        font-size: 11.5px;
+        background: #6b7280;
+      }
+      .nt-badge.exact {
+        background: #2e7d32;
+      }
+      .nt-badge.symbolic {
+        background: #2d70b3;
+      }
+      .nt-badge.error {
+        background: #c62828;
+      }
+      .nt-math {
+        font-size: 15px;
+      }
+      .nt-desmos {
+        color: #888;
+      }
+    </style>
+    <style id="claimed"></style>
+  </head>
+  <body>
+    <div id="calc"></div>
+    <div id="panel" class="dcg-calculator-api-container">
+      <div id="scenes">
+        <button data-scene="calculus">∂ and ∇</button>
+        <button data-scene="names">Names</button>
+        <button data-scene="typing">Typing</button>
+      </div>
+      <div id="help"></div>
+      <h2>Your choices</h2>
+      <p>
+        Where a function has more than one textbook spelling. Each chip rewrites
+        the rows of the Names example, so you can see it on the graph.
+      </p>
+      <div id="choices"></div>
+      <h2>Every name, Desmos → textbook</h2>
+      <p>
+        The rest, where textbooks agree. Desmos's own spelling on the left;
+        typing it still works and turns into the right-hand form.
+      </p>
+      <table class="names" id="names"></table>
+    </div>
+    <script>
+      const L = String.raw;
+      const calc = Desmos.GraphingCalculator(document.getElementById("calc"), {
+        expressionsCollapsed: false,
+        border: false,
+      });
+      window.calc = calc;
+      NotationEngine.init(Desmos, calc);
+      NotationEngine.initNotation(Desmos, calc);
+      const MQ = Desmos.MathQuill.getInterface
+        ? Desmos.MathQuill.getInterface(2)
+        : Desmos.MathQuill;
+      const staticMath = (el, latex) => {
+        const span = document.createElement("span");
+        span.className = "mq";
+        el.append(span);
+        MQ.StaticMath(span).latex(latex);
+        return span;
+      };
+
+      // ---- the choices that are Rafael's ------------------------------------
+      const CHOICES = [
+        {
+          key: "arc",
+          title: "Inverse trig",
+          options: [
+            ["arc", L`\arcsin x`],
+            ["inv", L`\sin^{-1}x`],
+          ],
+        },
+        {
+          key: "ar",
+          title: "Inverse hyperbolic",
+          options: [
+            ["ar", L`\operatorname{arsinh}x`],
+            ["inv", L`\sinh^{-1}x`],
+            ["arc", L`\operatorname{arcsinh}x`],
+          ],
+        },
+        {
+          key: "choose",
+          title: "Choose",
+          options: [
+            ["binom", L`\binom{n}{k}`],
+            ["pre", L`{}_{n}C_{k}`],
+            ["desmos", L`\operatorname{nCr}\left(n,k\right)`],
+          ],
+        },
+        {
+          key: "perm",
+          title: "Permutations",
+          options: [
+            ["pre", L`{}_{n}P_{k}`],
+            ["fn", L`P\left(n,k\right)`],
+            ["desmos", L`\operatorname{nPr}\left(n,k\right)`],
+          ],
+        },
+        {
+          key: "fresnel",
+          title: "Fresnel integrals (C is also every +C)",
+          options: [
+            [
+              "letter",
+              L`\operatorname{S}\left(x\right),\operatorname{C}\left(x\right)`,
+            ],
+            ["word", L`\operatorname{FresnelS}\left(x\right)`],
+          ],
+        },
+        {
+          key: "transpose",
+          title: "Transpose",
+          options: [
+            ["T", L`A^{T}`],
+            ["top", L`A^{⊤}`],
+          ],
+        },
+        {
+          key: "draw",
+          title: "∂f/∂x of f(x, y), on the plane",
+          options: [
+            ["levels", "level curves"],
+            ["none", "formula only"],
+          ],
+        },
+      ];
+      const STACK = (a, b) =>
+        `(<span style="display:inline-flex;flex-direction:column;line-height:1;font-size:85%;vertical-align:middle"><i>${a}</i><i>${b}</i></span>)`;
+      const LABELS = {
+        [L`\arcsin x`]: "arcsin <i>x</i>",
+        [L`\sin^{-1}x`]: "sin<sup>−1</sup><i>x</i>",
+        [L`\operatorname{arsinh}x`]: "arsinh <i>x</i>",
+        [L`\sinh^{-1}x`]: "sinh<sup>−1</sup><i>x</i>",
+        [L`\operatorname{arcsinh}x`]: "arcsinh <i>x</i>",
+        [L`\binom{n}{k}`]: STACK("n", "k"),
+        [L`{}_{n}C_{k}`]: "<sub><i>n</i></sub><i>C</i><sub><i>k</i></sub>",
+        [L`\operatorname{nCr}\left(n,k\right)`]: "nCr(<i>n</i>, <i>k</i>)",
+        [L`{}_{n}P_{k}`]: "<sub><i>n</i></sub><i>P</i><sub><i>k</i></sub>",
+        [L`P\left(n,k\right)`]: "<i>P</i>(<i>n</i>, <i>k</i>)",
+        [L`\operatorname{nPr}\left(n,k\right)`]: "nPr(<i>n</i>, <i>k</i>)",
+        [L`\operatorname{S}\left(x\right),\operatorname{C}\left(x\right)`]:
+          "S(<i>x</i>), C(<i>x</i>)",
+        [L`\operatorname{FresnelS}\left(x\right)`]: "FresnelS(<i>x</i>)",
+        [L`A^{T}`]: "<i>A</i><sup><i>T</i></sup>",
+        [L`A^{⊤}`]: "<i>A</i><sup>⊤</sup>",
+      };
+      const choice = Object.fromEntries(
+        CHOICES.map((c) => [c.key, c.options[0][0]])
+      );
+      function drawChoices() {
+        const box = document.getElementById("choices");
+        box.replaceChildren();
+        for (const c of CHOICES) {
+          const q = document.createElement("div");
+          q.className = "q";
+          q.innerHTML = `<div class="title"></div><div class="chips"></div>`;
+          q.querySelector(".title").textContent = c.title;
+          for (const [value, latex] of c.options) {
+            const chip = document.createElement("button");
+            chip.className = "chip" + (choice[c.key] === value ? " on" : "");
+            // Labels as HTML: MathQuill's static maths is unstyled outside
+            // the calculator.
+            chip.innerHTML = LABELS[latex] ?? latex;
+            chip.onclick = () => {
+              choice[c.key] = value;
+              drawChoices();
+              if (state.scene) scene(state.scene);
+            };
+            q.querySelector(".chips").append(chip);
+          }
+          box.append(q);
+        }
+      }
+
+      // Where textbooks agree: Desmos's spelling → the textbook's.
+      const i = (v) => `<i>${v}</i>`;
+      const AGREED = [
+        ["floor(x)", `⌊${i("x")}⌋`],
+        ["ceil(x)", `⌈${i("x")}⌉`],
+        ["abs(x)", `|${i("x")}|`],
+        ["sign(x)", `sgn ${i("x")}`],
+        ["mod(a,b)", `${i("a")} mod ${i("b")}`],
+        ["trace(A)", `tr ${i("A")}`],
+        ["inv(A)", `${i("A")}<sup>−1</sup>`],
+        ["det(A)", `det ${i("A")}`],
+        ["Beta(a,b)", `B(${i("a")}, ${i("b")})`],
+        ["BesselJ(ν,x)", `${i("J")}<sub>${i("ν")}</sub>(${i("x")})`],
+        ["EllipticK(k)", `K(${i("k")})`],
+        ["E_ML(a,b,z)", `${i("E")}<sub>${i("a")},${i("b")}</sub>(${i("z")})`],
+        ["Gamma_r(z)", `1/Γ(${i("z")})`],
+        ["Gamma, psi, zeta", "Γ, ψ, ζ"],
+        [
+          "Ei Si Ci li Li_2 W_0",
+          `Ei, Si, Ci, li, Li<sub>2</sub>, ${i("W")}<sub>0</sub>`,
+        ],
+        ["laplace, fourier", `ℒ{${i("f")}}(${i("s")}), ℱ{${i("f")}}`],
+        ["partial", `∂${i("f")}/∂${i("x")}`],
+        ["nabla, del, grad", `∇${i("f")}`],
+        ["div, curl", `∇·${i("F")}⃗, ∇×${i("F")}⃗`],
+      ];
+      function drawNames() {
+        const t = document.getElementById("names");
+        for (const [desmos, book] of AGREED) {
+          const tr = document.createElement("tr");
+          const a = document.createElement("td");
+          a.textContent = desmos;
+          const b = document.createElement("td");
+          b.innerHTML = book;
+          tr.append(a, b);
+          t.append(tr);
+        }
+      }
+
+      // ---- the scenes ------------------------------------------------------
+      const SCENES = {
+        calculus: () => ({
+          bounds: { left: -6, right: 6, bottom: -4, top: 4 },
+          help: "f is harmonic, so ∇²f is 0. F is a rotation: no divergence, curl 2. Drawn: ∂f/∂x as level curves and ∇f as arrows; click the other rows' circles to draw them.",
+          hidden: [3, 4, 5, 8],
+          rows: [
+            L`f\left(x,y\right)=x^{2}y-\frac{y^{3}}{3}`,
+            L`\frac{∂f}{∂x}`,
+            L`\frac{∂f}{∂y}`,
+            L`\frac{∂^{2}f}{∂x∂y}`,
+            L`\frac{∂}{∂x}\sin\left(xy\right)`,
+            L`∇f`,
+            L`∇^{2}f`,
+            L`\overrightarrow{F}\left(x,y\right)=\left\langle -y,x\right\rangle`,
+            L`∇\cdot\overrightarrow{F}`,
+            L`∇\times\overrightarrow{F}`,
+          ],
+        }),
+        names: () => {
+          const arc = {
+            arc: L`\arcsin x`,
+            inv: L`\sin^{-1}x`,
+          }[choice.arc];
+          const ar = {
+            ar: L`\operatorname{arsinh}x`,
+            inv: L`\sinh^{-1}x`,
+            arc: L`\operatorname{arcsinh}x`,
+          }[choice.ar];
+          const choose = {
+            binom: L`\binom{7}{3}`,
+            pre: L`{}_{7}C_{3}`,
+            desmos: L`\operatorname{nCr}\left(7,3\right)`,
+          }[choice.choose];
+          const perm = {
+            pre: L`{}_{7}P_{3}`,
+            fn: L`P\left(7,3\right)`,
+            desmos: L`\operatorname{nPr}\left(7,3\right)`,
+          }[choice.perm];
+          const fresnel =
+            choice.fresnel === "letter"
+              ? L`\operatorname{S}\left(x\right)`
+              : L`\operatorname{FresnelS}\left(x\right)`;
+          const T = choice.transpose === "T" ? "A^{T}" : "A^{⊤}";
+          return {
+            bounds: { left: -5, right: 5, bottom: -3, top: 4 },
+            help: "Each row is written the textbook way; the grey text is how Desmos spells it.",
+            rows: [
+              L`y=⌊x⌋`,
+              L`y=⌈x⌉`,
+              L`y=\operatorname{sgn}x`,
+              L`y=${arc}`,
+              L`y=${ar}`,
+              choose,
+              perm,
+              L`17\operatorname{mod}5`,
+              L`A=\begin{bmatrix}1&2\\3&4\end{bmatrix}`,
+              T,
+              L`\operatorname{tr}A`,
+              L`y=J_{0}\left(x\right)`,
+              L`y=${fresnel}`,
+              L`\operatorname{B}\left(2,3\right)`,
+              L`\operatorname{K}\left(0.5\right)`,
+            ],
+          };
+        },
+        typing: () => ({
+          bounds: { left: -6, right: 6, bottom: -4, top: 4 },
+          help: "Click the empty row and type: partial f / partial x, nabla f, del f, grad f, div F, curl F, floor(x), nCr(5,2), sign(x). Each word becomes its symbol as you type.",
+          rows: [
+            L`f\left(x,y\right)=x^{2}y-\frac{y^{3}}{3}`,
+            L`\overrightarrow{F}\left(x,y\right)=\left\langle -y,x\right\rangle`,
+            "",
+          ],
+        }),
+      };
+
+      // ---- the layer ---------------------------------------------------------
+      const state = { scene: undefined, lines: new Map(), helpers: new Set() };
+
+      /** Words typed in a row, turned into their symbols. */
+      function rewriteTyped(latex) {
+        let s = latex;
+        s = s.replace(/partial/g, "∂");
+        s = s.replace(/nabla|grad/g, "∇");
+        // del, but not the start of delta.
+        s = s.replace(/del(?!t)(?=.)/g, "∇");
+        s = s.replace(/\\operatorname\{div\}|div/g, L`∇\cdot `);
+        s = s.replace(/curl/g, L`∇\times `);
+        // A space typed after a symbol is Desmos's "\ ": not wanted there.
+        s = s.replace(/(∂|∇|∇\\cdot|∇\\times)(?:\\ )+/g, "$1 ");
+        // ∂f/∂x typed: "/" took only the f, so ∂ goes back on top.
+        s = s.replace(/∂ ?\\frac\{/g, L`\frac{∂`);
+        s = s.replace(
+          /\\operatorname\{floor\}\\left\(([^()]*?)\\right\)/g,
+          "⌊$1⌋"
+        );
+        s = s.replace(
+          /\\operatorname\{ceil\}\\left\(([^()]*?)\\right\)/g,
+          "⌈$1⌉"
+        );
+        s = s.replace(/\\operatorname\{sign\}/g, L`\operatorname{sgn}`);
+        s = s.replace(
+          /\\operatorname\{nCr\}\\left\(([^(),]*),([^(),]*)\\right\)/g,
+          L`\binom{$1}{$2}`
+        );
+        // A field's name after ∇· or ∇× gets its arrow.
+        s = s.replace(
+          /(∇\\(?:cdot|times) ?)([A-Z])(?![a-zA-Z])/g,
+          L`$1\overrightarrow{$2}`
+        );
+        return s.replace(/(∂|∇|∇\\cdot|∇\\times) /g, "$1");
+      }
+
+      const SCALAR_DEF = /^([a-z])\\left\(x,y\\right\)=(.+)$/;
+      const FIELD_DEF =
+        /^\\overrightarrow\{([A-Z])\}\\left\(x,y\\right\)=\\left\\langle (.+)\\right\\rangle$/;
+      const MATRIX_DEF = /^([A-Z])=\\begin\{bmatrix\}/;
+
+      function splitTop(s) {
+        const out = [];
+        let depth = 0,
+          start = 0;
+        for (let i = 0; i < s.length; i++) {
+          if (s.startsWith("\\left", i)) depth++;
+          else if (s.startsWith("\\right", i)) depth--;
+          else if (s[i] === "{") depth++;
+          else if (s[i] === "}") depth--;
+          else if (s[i] === "," && depth === 0) {
+            out.push(s.slice(start, i));
+            start = i + 1;
+          }
+        }
+        out.push(s.slice(start));
+        return out;
+      }
+
+      function read() {
+        const rows = calc
+          .getExpressions()
+          .filter((e) => e.type === "expression" && !e.id.startsWith("nt-"));
+        const fixes = rows
+          .map((e) => ({ id: e.id, latex: rewriteTyped(e.latex ?? "") }))
+          .filter((f, i) => f.latex !== (rows[i].latex ?? ""));
+        if (fixes.length) {
+          calc.setExpressions(fixes);
+          return;
+        }
+        const scalars = new Map();
+        const fields = new Map();
+        const matrices = new Set();
+        for (const r of rows) {
+          const latex = r.latex ?? "";
+          let m;
+          if ((m = SCALAR_DEF.exec(latex))) scalars.set(m[1], m[2]);
+          if ((m = FIELD_DEF.exec(latex)))
+            fields.set(m[1], splitTop(m[2]).slice(0, 2));
+          if ((m = MATRIX_DEF.exec(latex))) matrices.add(m[1]);
+        }
+        const helpers = [];
+        const lines = new Map();
+        const claimed = new Set();
+        const b = calc.graphpaperBounds.mathCoordinates;
+        const step = Number(((b.right - b.left) / 18).toPrecision(2));
+        const add = (row, h) =>
+          helpers.push({
+            id: `nt-${row.id}-${helpers.length}`,
+            secret: true,
+            color: row.color,
+            ...h,
+            hidden: !!(h.hidden || row.hidden),
+          });
+        const arrows = (row, P, Q) => {
+          const g = `G_{${row.id.replace(/\W/g, "")}}`;
+          add(row, {
+            latex: L`${g}=\left[\left(${step}i,${step}j\right)\operatorname{for}i=\left[-12...12\right],j=\left[-8...8\right]\right]`,
+            hidden: true,
+          });
+          // Each lone x or y (not a letter of \cos or \operatorname{max}).
+          const at = (e) =>
+            e.replace(
+              /(?<!\\[a-zA-Z]*|\\operatorname\{[a-zA-Z]*)([xy])/g,
+              (_m, v) => L`\left(${g}.${v}\right)`
+            );
+          const W = L`\left(${at(P)},${at(Q)}\right)`;
+          const len = L`\operatorname{distance}\left(${W},\left(0,0\right)\right)`;
+          const tip = L`${g}+${0.4 * step}\frac{${W}}{${len}}`;
+          const tail = L`${g}-${0.4 * step}\frac{${W}}{${len}}`;
+          add(row, {
+            latex: L`\operatorname{polygon}\left(${tail},${tip}\right)`,
+            fillOpacity: 0,
+            lineWidth: 1.5,
+            lineOpacity: 0.7,
+          });
+          add(row, {
+            latex: L`\left(${tip}\right)`,
+            pointSize: 4,
+          });
+        };
+        for (const row of rows) {
+          const latex = row.latex ?? "";
+          let m;
+          if ((m = FIELD_DEF.exec(latex))) {
+            claimed.add(row.id);
+            const [P, Q] = fields.get(m[1]);
+            arrows(row, P, Q);
+            lines.set(row.id, { badge: "Vector field", kind: "" });
+            continue;
+          }
+          const answer = NotationEngine.vectorCalculus(latex, scalars, fields);
+          if (answer) {
+            claimed.add(row.id);
+            if (answer.kind === "error") {
+              lines.set(row.id, {
+                badge: "Error",
+                kind: "error",
+                text: answer.message,
+              });
+              continue;
+            }
+            if (answer.kind === "vector") {
+              arrows(row, answer.parts[0], answer.parts[1]);
+              lines.set(row.id, {
+                badge: "Symbolic",
+                kind: "symbolic",
+                math: `=${answer.latex}`,
+              });
+              continue;
+            }
+            const constant = !/[xy]/.test(
+              answer.latex.replace(/\\[a-z]+/g, "")
+            );
+            lines.set(row.id, {
+              badge: constant ? "Exact" : "Symbolic",
+              kind: constant ? "exact" : "symbolic",
+              math: `=${answer.latex}`,
+            });
+            if (!constant && choice.draw === "levels")
+              add(row, {
+                latex: L`${answer.desmos}=\left[-4,-3,-2,-1,0,1,2,3,4\right]`,
+                lineOpacity: 0.55,
+                lineWidth: 1.5,
+              });
+            continue;
+          }
+          // Textbook names: the evaluator gets the translation.
+          const desmos = NotationEngine.toDesmos(latex, matrices);
+          if (desmos !== latex) {
+            claimed.add(row.id);
+            NotationEngine.defineSpecialFunctionsFor(calc, desmos);
+            const drawn = /^y=/.test(desmos);
+            add(row, { latex: desmos, hidden: !drawn, lineWidth: 2.5 });
+            lines.set(row.id, {
+              badge: "Desmos",
+              kind: "",
+              desmos,
+              numberOf: drawn ? undefined : desmos,
+            });
+          }
+        }
+        sync(helpers);
+        state.lines = lines;
+        document.getElementById("claimed").textContent = [...claimed]
+          .map(
+            (id) =>
+              `.dcg-expressionitem[expr-id="${id}"] .dcg-tooltipped-error-container{display:none!important}` +
+              `.dcg-expressionitem[expr-id="${id}"] .dcg-evaluation-container{display:none!important}` +
+              `.dcg-expressionitem[expr-id="${id}"] .dcg-create-sliders{display:none!important}`
+          )
+          .join("\n");
+        watchValues();
+        drawLines();
+      }
+
+      function sync(helpers) {
+        const keep = new Set(helpers.map((h) => h.id));
+        const gone = [...state.helpers].filter((id) => !keep.has(id));
+        if (gone.length) calc.removeExpressions(gone.map((id) => ({ id })));
+        calc.setExpressions(helpers);
+        state.helpers = keep;
+      }
+
+      // Numbers, from Desmos itself, for rows that are a value.
+      const values = new Map();
+      const watchers = new Map();
+      function watchValues() {
+        for (const [, line] of state.lines) {
+          const l = line.numberOf;
+          if (!l || watchers.has(l)) continue;
+          const h = calc.HelperExpression({ latex: l });
+          h.observe("numericValue", () => {
+            values.set(l, h.numericValue);
+            drawLines();
+          });
+          watchers.set(l, h);
+        }
+      }
+
+      function drawLines() {
+        document.querySelectorAll(".nt-line").forEach((el) => {
+          if (!state.lines.has(el.dataset.id)) el.remove();
+        });
+        for (const [id, line] of state.lines) {
+          const item = document.querySelector(
+            `.dcg-expressionitem[expr-id="${id}"]`
+          );
+          if (!item) continue;
+          const value = line.numberOf ? values.get(line.numberOf) : undefined;
+          const key = JSON.stringify(line) + String(value);
+          let el = item.querySelector(".nt-line");
+          if (el && el.dataset.key === key) continue;
+          if (!el) {
+            el = document.createElement("div");
+            el.className = "nt-line";
+            el.dataset.id = id;
+            item.querySelector(".dcg-fade-container")?.append(el);
+          }
+          el.dataset.key = key;
+          el.replaceChildren();
+          const badge = document.createElement("span");
+          badge.className = `nt-badge ${line.kind ?? ""}`;
+          badge.textContent = line.badge;
+          el.append(badge);
+          if (line.math) staticMath(el, line.math).classList.add("nt-math");
+          if (line.desmos) {
+            const d = staticMath(el, line.desmos);
+            d.classList.add("nt-desmos");
+          }
+          if (value !== undefined && Number.isFinite(value))
+            staticMath(el, `=${Number(value.toPrecision(8))}`).classList.add(
+              "nt-math"
+            );
+          if (line.text) {
+            const t = document.createElement("span");
+            t.textContent = line.text;
+            el.append(t);
+          }
+        }
+      }
+
+      let timer;
+      const schedule = () => {
+        clearTimeout(timer);
+        timer = setTimeout(read, 150);
+      };
+      calc.observeEvent("change", schedule);
+      new MutationObserver(() => drawLines()).observe(
+        document.getElementById("calc"),
+        { childList: true, subtree: true }
+      );
+
+      function scene(name) {
+        state.scene = name;
+        const s = SCENES[name]();
+        state.helpers.clear();
+        calc.setBlank();
+        calc.setExpressions(
+          s.rows.map((latex, i) => ({
+            id: `r${i + 1}`,
+            latex,
+            // One drawing at a time is easier to read; the circles bring
+            // the rest back.
+            hidden: (s.hidden ?? []).includes(i + 1),
+          }))
+        );
+        calc.setMathBounds(s.bounds);
+        document.getElementById("help").innerHTML = `<p>${s.help}</p>`;
+        document
+          .querySelectorAll("#scenes button")
+          .forEach((b) => b.classList.toggle("on", b.dataset.scene === name));
+      }
+      document
+        .querySelectorAll("#scenes button")
+        .forEach((b) => (b.onclick = () => scene(b.dataset.scene)));
+      drawChoices();
+      drawNames();
+      scene(
+        location.hash.slice(1) in SCENES ? location.hash.slice(1) : "calculus"
+      );
+    </script>
+  </body>
+</html>
