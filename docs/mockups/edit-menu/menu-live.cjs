@@ -187,6 +187,32 @@ const check = (ok, what, detail = "") => {
     `${JSON.stringify(shaded)} → ${JSON.stringify(undone)}`
   );
 
+  // 6b. Use for all: the row's settings become the plugin's defaults, and
+  // the row keeps only what is its alone, its x range.
+  await clickText("Use for all");
+  const defaults = await page.evaluate(() => ({
+    spacing: DSM.pluginSettings["ode-fields"].spacing,
+    curveWidth: DSM.pluginSettings["ode-fields"].curveWidth,
+  }));
+  s = await state();
+  check(
+    defaults.spacing === 60 &&
+      defaults.curveWidth === 6 &&
+      JSON.stringify(s.saved) === JSON.stringify({ xFrom: -2, xTo: 2 }),
+    "Use for all makes the row's settings the plugin's, keeping its x range",
+    `${JSON.stringify(defaults)} · row ${JSON.stringify(s.saved)}`
+  );
+  check(
+    s.segments > 0 && s.segments < before.segments / 2,
+    "and the row still draws with them, now as defaults",
+    `${s.segments} marks`
+  );
+  await page.evaluate(() => {
+    DSM.setPluginSetting("ode-fields", "spacing", 32);
+    DSM.setPluginSetting("ode-fields", "curveWidth", 2.5);
+  });
+  await wait(500);
+
   // 7. Reset removes the row's own settings.
   await clickText("Reset this row to the plugin's settings");
   s = await state();

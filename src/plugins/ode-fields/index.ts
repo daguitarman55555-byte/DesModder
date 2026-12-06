@@ -40,6 +40,7 @@ import { RowStatus, type RowBadge } from "./RowStatus";
 import {
   colourRange,
   resolve,
+  ROW_ONLY,
   validRowSettings,
   withChange,
   type Resolved,
@@ -842,12 +843,12 @@ export default class ODEFields extends PluginController<Settings> {
     return resolve(this.settings, this.rowSettings(id));
   }
   /**
-   * Change a row's own settings; undefined puts one back to the default,
-   * and an empty change with `reset` removes them all.
+   * Change a row's own settings; undefined puts one back to the default.
+   * With `reset` the change replaces them all: {} removes every one.
    */
   changeRow(id: string, change: RowSettings, reset = false) {
     const next = reset
-      ? {}
+      ? validRowSettings(change)
       : withChange(this.settings, this.rowSettings(id), change);
     const odeFields = Object.keys(next).length ? { ...next } : undefined;
     const dispatch = () =>
@@ -859,6 +860,22 @@ export default class ODEFields extends PluginController<Settings> {
     // From a tap this is outside any dispatch; if not, after it.
     if (this.dispatching()) setTimeout(dispatch, 0);
     else dispatch();
+  }
+
+  /**
+   * "Use for all": the row's own settings become the plugin's, so every row
+   * without its own follows them, in every graph. The row then has only
+   * what is its alone, its x range, pinned colours and view.
+   */
+  useAsDefaults(id: string) {
+    const over = this.rowSettings(id);
+    const rowOnly: RowSettings = {};
+    for (const [key, value] of Object.entries(over)) {
+      if ((ROW_ONLY as readonly string[]).includes(key))
+        Object.assign(rowOnly, { [key]: value });
+      else this.dsm.setPluginSetting("ode-fields", key, value);
+    }
+    this.changeRow(id, rowOnly, true);
   }
 
   /**

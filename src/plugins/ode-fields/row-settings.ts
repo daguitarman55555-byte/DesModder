@@ -46,38 +46,27 @@ export interface RowSettings {
 }
 
 export type Resolved = Settings &
-  Required<
-    Pick<
-      RowSettings,
-      "show" | "curveWidth" | "heatOpacity" | "scale" | "symmetric" | "start"
-    >
-  > &
   Pick<RowSettings, "xFrom" | "xTo" | "lo" | "hi" | "view">;
 
-/** The settings a row adds to the plugin's, and their defaults. */
-export const ROW_DEFAULTS = {
-  show: "both",
-  curveWidth: 2.5,
-  heatOpacity: 0.85,
-  scale: "auto",
-  symmetric: false,
-  start: "dashed",
-} as const;
+/**
+ * Settings only a row has: where its own curves run, its own pinned
+ * colours, its view. Every other setting is also a plugin setting, so
+ * "Use for all" can make it the default.
+ */
+export const ROW_ONLY = ["xFrom", "xTo", "lo", "hi", "view"] as const;
 
-export const CURVE_WIDTH = { min: 0.5, max: 8, step: 0.5 };
-export const HEAT_OPACITY = { min: 0.2, max: 1, step: 0.05 };
-
-const CHOICES: Partial<Record<keyof RowSettings, readonly string[]>> = {
-  show: ["both", "curves", "field"],
-  marks: ["slope", "arrows"],
-  scale: ["auto", "pinned"],
-  start: ["dashed", "hidden"],
-};
+/** A row setting's choices, from the plugin's own settings. */
+const CHOICES: Partial<Record<keyof RowSettings, readonly string[]>> =
+  Object.fromEntries(
+    config.flatMap((c) =>
+      c.type === "segmented-options"
+        ? [[c.key, c.options.map((o) => o.name)]]
+        : []
+    )
+  );
 
 /** Ranges from the plugin's own settings, so the two never disagree. */
-function rangeOf(key: keyof RowSettings) {
-  if (key === "curveWidth") return CURVE_WIDTH;
-  if (key === "heatOpacity") return HEAT_OPACITY;
+export function rangeOf(key: keyof RowSettings) {
   const item = config.find((c) => c.key === key);
   return item && item.type === "number"
     ? { min: item.min, max: item.max, step: item.step }
@@ -140,7 +129,7 @@ export function validRowSettings(raw: unknown): RowSettings {
 
 /** The plugin's settings with a row's own on top. */
 export function resolve(global: Settings, row: RowSettings): Resolved {
-  return { ...global, ...ROW_DEFAULTS, ...row };
+  return { ...global, ...row };
 }
 
 /**
@@ -153,7 +142,7 @@ export function withChange(
   change: RowSettings
 ): RowSettings {
   const next: Record<string, unknown> = { ...over };
-  const defaults: Record<string, unknown> = { ...global, ...ROW_DEFAULTS };
+  const defaults: Record<string, unknown> = { ...global };
   for (const [key, value] of Object.entries(change)) {
     // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
     if (value === undefined || value === defaults[key]) delete next[key];

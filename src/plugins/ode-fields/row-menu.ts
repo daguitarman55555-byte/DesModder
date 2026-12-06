@@ -9,8 +9,7 @@
  * one drag is one step of undo.
  */
 import type ODEFields from ".";
-import { config } from "./config";
-import { CURVE_WIDTH, HEAT_OPACITY, type RowSettings } from "./row-settings";
+import { rangeOf, ROW_ONLY, type RowSettings } from "./row-settings";
 
 export type MenuKind =
   | "ode"
@@ -56,16 +55,8 @@ const NAMES: Record<MenuKind, string> = {
   "pde-plane": "PDE in x and y",
 };
 
-function rangeOf(key: Key, label: string, unit?: string): Control {
-  const item = config.find((c) => c.key === key);
-  const r =
-    key === "curveWidth"
-      ? CURVE_WIDTH
-      : key === "heatOpacity"
-        ? HEAT_OPACITY
-        : item && item.type === "number"
-          ? item
-          : { min: 0, max: 1, step: 0.1 };
+function slider(key: Key, label: string, unit?: string): Control {
+  const r = rangeOf(key) ?? { min: 0, max: 1, step: 0.1 };
   return {
     type: "range",
     key,
@@ -93,12 +84,12 @@ function tabsFor(
   s: RowSettings & { scale?: string }
 ): [string, Control[]][] {
   const marks: Control[] = [
-    rangeOf("spacing", "Spacing", " px"),
-    rangeOf("length", "Mark length", " px"),
-    rangeOf("lineWidth", "Mark width", " px"),
+    slider("spacing", "Spacing", " px"),
+    slider("length", "Mark length", " px"),
+    slider("lineWidth", "Mark width", " px"),
   ];
   const shading: Control[] = [
-    rangeOf("opacity", "Field opacity"),
+    slider("opacity", "Field opacity"),
     onOff("speedColor", "Shade by steepness", "Steeper marks darker."),
     onOff("speedLength", "Length by steepness", "Steeper marks longer."),
   ];
@@ -122,7 +113,7 @@ function tabsFor(
     },
     ...(s.scale === "pinned" ? [pinned] : []),
     onOff("symmetric", "Centre on 0", "The same reach above and below 0."),
-    rangeOf("heatOpacity", "Opacity"),
+    slider("heatOpacity", "Opacity"),
   ];
   const range: Control = {
     type: "pair",
@@ -131,7 +122,7 @@ function tabsFor(
     placeholder: ["screen", "screen"],
     hint: "Empty: a screen past each edge of the view.",
   };
-  const accuracy = rangeOf("tolerance", "Accuracy", " digits");
+  const accuracy = slider("tolerance", "Accuracy", " digits");
   switch (kind) {
     case "ode":
     case "implicit":
@@ -154,7 +145,7 @@ function tabsFor(
                   : undefined,
             },
             ...marks,
-            rangeOf("curveWidth", "Curve width", " px"),
+            slider("curveWidth", "Curve width", " px"),
           ],
         ],
         ["Colour", shading],
@@ -163,7 +154,7 @@ function tabsFor(
           [
             range,
             accuracy,
-            rangeOf("slopeLimit", "Slopes searched within ±"),
+            slider("slopeLimit", "Slopes searched within ±"),
             onOff(
               "throughVertical",
               "Follow through vertical tangents",
@@ -174,7 +165,7 @@ function tabsFor(
       ];
     case "ode-higher":
       return [
-        ["Look", [rangeOf("curveWidth", "Curve width", " px"), ...marks]],
+        ["Look", [slider("curveWidth", "Curve width", " px"), ...marks]],
         ["Curves", [range, accuracy]],
       ];
     case "system":
@@ -202,7 +193,7 @@ function tabsFor(
               ],
             },
             ...marks,
-            rangeOf("curveWidth", "Path width", " px"),
+            slider("curveWidth", "Path width", " px"),
           ],
         ],
         [
@@ -231,7 +222,7 @@ function tabsFor(
                 ["hidden", "Hidden"],
               ],
             },
-            rangeOf("curveWidth", "Curve width", " px"),
+            slider("curveWidth", "Curve width", " px"),
           ],
         ],
         ["Heatmap colours", colours],
@@ -405,6 +396,19 @@ export class RowMenu {
     reset.disabled = !changed;
     reset.onclick = () => this.plugin.changeRow(this.id, {}, true);
     foot.append(reset);
+    // Rafael, 2026-12-06: "Use for all" sets a new default. This row's
+    // settings become the plugin's, which every row without its own follows,
+    // in every graph; the rows that have their own keep them.
+    const shared = Object.keys(over).filter(
+      (k) => !(ROW_ONLY as readonly string[]).includes(k)
+    );
+    if (shared.length) {
+      const all = el("button", "", "Use for all");
+      all.title =
+        "Make this row's settings the plugin's defaults: every row without its own follows them, in every graph";
+      all.onclick = () => this.plugin.useAsDefaults(this.id);
+      foot.append(all);
+    }
     this.root.append(foot);
     this.position();
   }

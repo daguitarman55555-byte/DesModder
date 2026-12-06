@@ -10,6 +10,14 @@ export interface Settings {
   marks: "slope" | "arrows";
   speedLength: boolean;
   speedColor: boolean;
+  // Also each row's own, through its pencil (row-settings.ts); a row's
+  // "Use for all" makes its settings these defaults.
+  curveWidth: number;
+  show: "both" | "curves" | "field";
+  heatOpacity: number;
+  scale: "auto" | "pinned";
+  symmetric: boolean;
+  start: "dashed" | "hidden";
 }
 export const config = [
   {
@@ -92,5 +100,56 @@ export const config = [
     type: "boolean",
     key: "speedColor",
     default: false,
+  },
+  {
+    type: "number",
+    key: "curveWidth",
+    default: 2.5,
+    min: 0.5,
+    max: 8,
+    step: 0.5,
+    variant: "range",
+  },
+  {
+    key: "show",
+    type: "segmented-options",
+    options: [
+      { name: "both", i18nKey: "ode-fields-opt-show-both" },
+      { name: "curves", i18nKey: "ode-fields-opt-show-curves" },
+      { name: "field", i18nKey: "ode-fields-opt-show-field" },
+    ],
+    default: "both",
+  },
+  {
+    type: "number",
+    key: "heatOpacity",
+    default: 0.85,
+    min: 0.2,
+    max: 1,
+    step: 0.05,
+    variant: "range",
+  },
+  {
+    key: "scale",
+    type: "segmented-options",
+    options: [
+      { name: "auto", i18nKey: "ode-fields-opt-scale-auto" },
+      { name: "pinned", i18nKey: "ode-fields-opt-scale-pinned" },
+    ],
+    default: "auto",
+  },
+  {
+    type: "boolean",
+    key: "symmetric",
+    default: false,
+  },
+  {
+    key: "start",
+    type: "segmented-options",
+    options: [
+      { name: "dashed", i18nKey: "ode-fields-opt-start-dashed" },
+      { name: "hidden", i18nKey: "ode-fields-opt-start-hidden" },
+    ],
+    default: "dashed",
   },
 ] satisfies ConfigItem[];

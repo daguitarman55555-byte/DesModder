@@ -18,6 +18,12 @@ const global: Settings = {
   marks: "slope",
   speedLength: false,
   speedColor: false,
+  curveWidth: 2.5,
+  show: "both",
+  heatOpacity: 0.85,
+  scale: "auto",
+  symmetric: false,
+  start: "dashed",
 };
 
 describe("a row's own settings", () => {
@@ -59,6 +65,19 @@ describe("a row's own settings", () => {
     expect(resolve({ ...global, spacing: 40 }, { lineWidth: 3 })).toMatchObject(
       { spacing: 40, lineWidth: 3, show: "both", curveWidth: 2.5 }
     );
+  });
+
+  test("the row's choices and ranges are the plugin settings'", () => {
+    // Every setting a row can have is a plugin setting too, except where
+    // its own curves run, its pinned colours and its view.
+    expect(validRowSettings({ show: "field", start: "hidden" })).toEqual({
+      show: "field",
+      start: "hidden",
+    });
+    expect(validRowSettings({ curveWidth: 99, heatOpacity: 0 })).toEqual({
+      curveWidth: 8,
+      heatOpacity: 0.2,
+    });
   });
 
   test("pinned and symmetric colour ranges are separate choices", () => {
