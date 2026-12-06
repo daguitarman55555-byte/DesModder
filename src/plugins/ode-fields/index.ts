@@ -37,6 +37,15 @@ import type { Config } from "../../../text-mode-core";
 import type { ActionButton } from "../../core-plugins/expr-action-buttons";
 import "./style.less";
 import { RowStatus, type RowBadge } from "./RowStatus";
+import {
+  colourRange,
+  resolve,
+  validRowSettings,
+  withChange,
+  type Resolved,
+  type RowSettings,
+} from "./row-settings";
+import { RowMenu, type MenuKind } from "./row-menu";
 import type { Roots } from "./polynomial";
 import {
   numberLatex,
@@ -297,11 +306,8 @@ export default class ODEFields extends PluginController<Settings> {
   private pdes: PDEField[] = [];
   /** Fields drawn as a phase plane instead: their rows' ids. */
   private phase = new Set<string>();
-  /**
-   * The view each row's line has chosen, by row id. Kept for the session,
-   * not saved with the graph: the graph's rows are Desmos's own.
-   */
-  private readonly views = new Map<string, string>();
+  /** The pencil's menu, when one is open. */
+  private menu?: RowMenu;
   /** Solved PDEs, by row id, kept while their key holds. */
   private readonly runs = new Map<
     string,
@@ -399,6 +405,7 @@ export default class ODEFields extends PluginController<Settings> {
       this.timer = undefined;
       this.scan();
       this.requestDraw();
+      this.menu?.refresh();
     }, 60);
   }
   private rows(): Row[] {
@@ -442,7 +449,8 @@ export default class ODEFields extends PluginController<Settings> {
       rows,
       degreeMode,
       this.settings.slopeLimit,
-      [...this.views],
+      // A row's own settings, the pencil's, change what it draws.
+      rows.map((r) => this.dsm.metadata?.getDsmItemModel(r.id)?.odeFields),
     ]);
     if (signature === this.signature) return;
     this.signature = signature;
@@ -514,7 +522,7 @@ export default class ODEFields extends PluginController<Settings> {
           cfg,
           definitions,
           degreeMode,
-          this.settings.slopeLimit
+          this.settingsFor(row.id).slopeLimit
         );
         if (!equation) continue;
         const field: Field = { row, equation, conditions: [], inline: [] };
@@ -532,7 +540,7 @@ export default class ODEFields extends PluginController<Settings> {
             (equation.order > 1 && !field.inline.length
               ? `Order ${equation.order} · add ${equation.order} initial values to draw a curve`
               : equation.kind === "bounded-implicit"
-                ? `Implicit ODE · incomplete slope search within ±${this.settings.slopeLimit}`
+                ? `Implicit ODE · incomplete slope search within ±${this.settingsFor(row.id).slopeLimit}`
                 : "ODE · slope field"),
           error: startError !== undefined,
         });
@@ -807,7 +815,7 @@ export default class ODEFields extends PluginController<Settings> {
 
   /** The view a row's line has chosen, or its kind's first. */
   viewOf(id: string, kind: keyof typeof VIEWS): string {
-    const chosen = this.views.get(id);
+    const chosen = this.rowSettings(id).view;
     return chosen && (VIEWS[kind] as readonly string[]).includes(chosen)
       ? chosen
       : VIEWS[kind][0];
@@ -816,13 +824,103 @@ export default class ODEFields extends PluginController<Settings> {
   currentView(id: string): string | undefined {
     const views = this.viewsFor(id);
     if (!views) return undefined;
-    const chosen = this.views.get(id);
+    const chosen = this.rowSettings(id).view;
     return chosen && views.includes(chosen) ? chosen : views[0];
   }
+  /** Saved with the row, like the pencil's settings. */
   setView(id: string, view: string) {
-    this.views.set(id, view);
-    this.schedule();
-    this.cc.updateViews();
+    const views = this.viewsFor(id);
+    this.changeRow(id, { view: view === views?.[0] ? undefined : view });
+  }
+
+  /** What a row changed from the plugin's settings, checked. */
+  rowSettings(id: string): RowSettings {
+    return validRowSettings(this.dsm.metadata?.getDsmItemModel(id)?.odeFields);
+  }
+  /** The settings a row draws with: the plugin's, then its own. */
+  settingsFor(id: string): Resolved {
+    return resolve(this.settings, this.rowSettings(id));
+  }
+  /**
+   * Change a row's own settings; undefined puts one back to the default,
+   * and an empty change with `reset` removes them all.
+   */
+  changeRow(id: string, change: RowSettings, reset = false) {
+    const next = reset
+      ? {}
+      : withChange(this.settings, this.rowSettings(id), change);
+    const odeFields = Object.keys(next).length ? { ...next } : undefined;
+    const dispatch = () =>
+      this.cc.dispatch({
+        type: "dsm-manage-metadata-update-for-expr",
+        id,
+        obj: { odeFields },
+      });
+    // From a tap this is outside any dispatch; if not, after it.
+    if (this.dispatching()) setTimeout(dispatch, 0);
+    else dispatch();
+  }
+
+  /**
+   * Field, curves or both. An implicit row's line has its own switch for
+   * curves only, which is the same choice: one setting, shown in both.
+   */
+  showOf(id: string): Resolved["show"] {
+    const field = this.fields.find((f) => f.row.id === id);
+    if (
+      field?.equation.kind === "bounded-implicit" &&
+      this.viewOf(id, "implicit") === "Curve only"
+    )
+      return "curves";
+    return this.settingsFor(id).show;
+  }
+  setShow(id: string, show: Resolved["show"]) {
+    const field = this.fields.find((f) => f.row.id === id);
+    if (field?.equation.kind === "bounded-implicit")
+      this.changeRow(id, {
+        show: show === "curves" ? undefined : show,
+        view: show === "curves" ? "Curve only" : undefined,
+      });
+    else this.changeRow(id, { show });
+  }
+
+  /** Which menu the pencil opens for a row, if it has one. */
+  menuKind(id: string): MenuKind | undefined {
+    if (!this.statuses.has(id)) return undefined;
+    const field = this.fields.find((f) => f.row.id === id);
+    if (field)
+      return field.equation.order === 1
+        ? field.equation.kind === "bounded-implicit"
+          ? "implicit"
+          : "ode"
+        : "ode-higher";
+    if (this.systems.some((s) => s.rows[0].id === id)) return "system";
+    const pde = this.pdes.find((p) => p.row.id === id);
+    if (pde?.kind === "evolution")
+      return pde.ev.dims === 2 ? "pde-plane" : "pde-line";
+    return undefined;
+  }
+  /** The row's number in the list, as Desmos shows it. */
+  rowNumber(id: string): number {
+    const index = this.calc.getExpressions().findIndex((e) => e.id === id);
+    return index + 1;
+  }
+  /** Open or close the pencil's menu for a row, by its pencil. */
+  toggleMenu(id: string, anchor: HTMLElement) {
+    if (this.menu?.id === id) {
+      this.closeMenu();
+      return;
+    }
+    this.closeMenu();
+    this.menu = new RowMenu(this, id, anchor);
+  }
+  closeMenu() {
+    this.menu?.destroy();
+    this.menu = undefined;
+  }
+  /** Whether a row's menu is open: its pencil shows pressed. */
+  menuOpenFor(id: string) {
+    return this.menu?.id === id;
   }
   /** The views a row offers, if it offers a choice. */
   viewsFor(id: string): readonly string[] | undefined {
@@ -1303,13 +1401,11 @@ export default class ODEFields extends PluginController<Settings> {
     // Increasing spacing on very large screens bounds total work without
     // changing slopes. It was 1600 marks, which floored the spacing near
     // 21 px on a laptop whatever the setting said.
-    const spacing = Math.max(
-      this.settings.spacing,
-      Math.sqrt((width * height) / MAX_MARKS)
-    );
+    const spacingOf = (s: Resolved) =>
+      Math.max(s.spacing, Math.sqrt((width * height) / MAX_MARKS));
+    const halfOf = (s: Resolved) => Math.min(s.length, spacingOf(s) * 0.8) / 2;
     let samplingLeft = false;
     const sampleStart = performance.now();
-    const half = Math.min(this.settings.length, spacing * 0.8) / 2;
     for (const field of this.fields) {
       if (field.row.hidden || this.phase.has(field.row.id)) continue;
       if (performance.now() - started > 250) {
@@ -1320,17 +1416,20 @@ export default class ODEFields extends PluginController<Settings> {
         continue;
       }
       const eq = field.equation;
-      ctx.lineWidth = this.settings.lineWidth;
+      const s = this.settingsFor(field.row.id);
+      const spacing = spacingOf(s);
+      const half = halfOf(s);
+      ctx.lineWidth = s.lineWidth;
       let undefinedCount = 0;
       let degenerateCount = 0;
       let unresolvedCount = 0;
       const status = this.statuses.get(field.row.id)!;
-      const curveOnly =
-        eq.order === 1 &&
-        this.viewOf(field.row.id, "implicit") === "Curve only";
+      const show = this.showOf(field.row.id);
+      const curveOnly = eq.order === 1 && show === "curves";
+      const fieldOnly = eq.order === 1 && show === "field";
       if (curveOnly) {
         if (!status.error)
-          status.text = `Implicit ODE · the curves only, each slope found from the last${
+          status.text = `${eq.kind === "bounded-implicit" ? "Implicit ODE · the curves only, each slope found from the last" : "ODE · the curves only, no field"}${
             field.inline.length ||
             field.conditions.some(
               (c) => !c.row.hidden && c.condition.order === 0
@@ -1388,12 +1487,12 @@ export default class ODEFields extends PluginController<Settings> {
               });
             }
           }
-        this.drawMarks(ctx, marks, field.row.color, half, false);
+        this.drawMarks(ctx, marks, field.row.color, half, false, s);
         if (!status.error)
           status.text = samplingLeft
             ? "ODE · filling in the slope field"
             : eq.kind === "bounded-implicit"
-              ? `Implicit ODE · incomplete slope search within ±${this.settings.slopeLimit}`
+              ? `Implicit ODE · incomplete slope search within ±${s.slopeLimit}`
               : unresolvedCount
                 ? "ODE · some slopes could not be resolved numerically"
                 : degenerateCount
@@ -1409,6 +1508,10 @@ export default class ODEFields extends PluginController<Settings> {
             ? `Order ${eq.order} ODE`
             : `Order ${eq.order} · add ${eq.order} initial values to draw a curve`;
       ctx.globalAlpha = 1;
+      if (fieldOnly) {
+        if (!status.error) status.text += " · the field only, no curves";
+        continue;
+      }
       for (const { row, condition } of field.conditions) {
         if (row.hidden || condition.order !== 0) continue;
         if (performance.now() - started > 250) {
@@ -1449,7 +1552,8 @@ export default class ODEFields extends PluginController<Settings> {
           row.id,
           row.color,
           condition.at,
-          values
+          values,
+          s
         );
         this.statuses.set(row.id, outcome);
         if (outcome.cached && eq.order === 1)
@@ -1467,7 +1571,8 @@ export default class ODEFields extends PluginController<Settings> {
           `${field.row.id}#${k}`,
           field.row.color,
           start.at,
-          start.values
+          start.values,
+          s
         )
       );
       const failed = outcomes.find((o) => o.error);
@@ -1485,7 +1590,10 @@ export default class ODEFields extends PluginController<Settings> {
     }
     for (const field of this.pdes)
       if (!field.row.hidden) this.drawPDE(ctx, field, b, width, height);
-    for (const field of this.systems) this.drawSystem(ctx, field, b, half);
+    for (const field of this.systems) {
+      const s = this.settingsFor(field.rows[0].id);
+      this.drawSystem(ctx, field, b, halfOf(s), s);
+    }
     this.drawHover(ctx, width, height);
     this.diagnostics.renderMilliseconds = performance.now() - started;
     // Cells not sampled yet in this frame: the next frame does more of them,
@@ -1507,9 +1615,10 @@ export default class ODEFields extends PluginController<Settings> {
     marks: Mark[],
     color: string,
     half: number,
-    arrows: boolean
+    arrows: boolean,
+    s: Resolved
   ) {
-    const { speedLength, speedColor, opacity } = this.settings;
+    const { speedLength, speedColor, opacity } = s;
     const speeds = marks
       .map((m) => m.speed)
       .filter((s) => s > 0 && Number.isFinite(s))
@@ -1547,7 +1656,7 @@ export default class ODEFields extends PluginController<Settings> {
       this.diagnostics.segments++;
     }
     ctx.strokeStyle = color;
-    ctx.lineWidth = this.settings.lineWidth;
+    ctx.lineWidth = s.lineWidth;
     bins.forEach((lines, i) => {
       if (!lines.length) return;
       ctx.globalAlpha = opacity * (speedColor ? 0.15 + (0.85 * i) / 7 : 1);
@@ -1571,20 +1680,21 @@ export default class ODEFields extends PluginController<Settings> {
     id: string,
     color: string,
     at: number,
-    values: number[]
+    values: number[],
+    s: Resolved
   ): Status & { cached?: CachedTraces } {
     const initialRoots = eq.sample(at, values);
-    if (!initialRoots.values.length && !this.startsVertical(eq, at, values))
+    if (!initialRoots.values.length && !this.startsVertical(eq, at, values, s))
       return {
         text: "No isolated real direction at this initial point.",
         error: true,
       };
-    const cached = this.tracesFor(id, eq, at, values, b);
+    const cached = this.tracesFor(id, eq, at, values, b, s);
     const reasons: string[] = [];
     const ends: { reason: string; x: number; y: number }[] = [];
     (cached.drawn ?? cached.branches).forEach((halves, branch) => {
       ctx.strokeStyle = color;
-      ctx.lineWidth = 2.5;
+      ctx.lineWidth = s.curveWidth;
       ctx.setLineDash(branch ? [7, 4] : []);
       for (const trace of halves) {
         this.diagnostics.traceReasons.push(trace.reason);
@@ -1633,7 +1743,7 @@ export default class ODEFields extends PluginController<Settings> {
     const stops: Record<string, string> = {
       cusp: `Curve ends at a cusp at ${where}: two slopes meet and the solution turns back, so y(x) stops there`,
       "slopes-meet": `Curve stops at ${where}, where two slopes meet: more than one solution goes on from there, so none is assumed`,
-      vertical: `Curve stops at ${where}, where its slope passes ±${this.settings.slopeLimit}`,
+      vertical: `Curve stops at ${where}, where its slope passes ±${s.slopeLimit}`,
       domain: `Curve stops at ${where}: no real slope past there`,
       "step-underflow": `Curve stops at ${where}: the steps shrank to nothing there`,
       "time-limit": `Curve stopped at ${where}: out of time, not a property of the solution`,
@@ -1662,7 +1772,8 @@ export default class ODEFields extends PluginController<Settings> {
     ctx: CanvasRenderingContext2D,
     field: SystemField,
     b: Bounds,
-    half: number
+    half: number,
+    s: Resolved
   ) {
     const [first] = field.rows;
     if (field.rows.every((r) => r.hidden)) return;
@@ -1674,10 +1785,7 @@ export default class ODEFields extends PluginController<Settings> {
     const X = (x: number) => (x - b.left) * sx;
     const Y = (y: number) => (b.top - y) * sy;
     const { system, time } = field;
-    const spacing = Math.max(
-      this.settings.spacing,
-      Math.sqrt((width * height) / 1600)
-    );
+    const spacing = Math.max(s.spacing, Math.sqrt((width * height) / 1600));
     const marks: Mark[] = [];
     for (let px = spacing / 2; px < width; px += spacing)
       for (let py = spacing / 2; py < height; py += spacing) {
@@ -1694,14 +1802,8 @@ export default class ODEFields extends PluginController<Settings> {
           speed: Math.hypot(u, v),
         });
       }
-    if (!first.hidden)
-      this.drawMarks(
-        ctx,
-        marks,
-        first.color,
-        half,
-        this.settings.marks === "arrows"
-      );
+    if (!first.hidden && s.show !== "curves")
+      this.drawMarks(ctx, marks, first.color, half, s.marks === "arrows", s);
 
     // Trajectories: the future solid with heads along it, the past lighter.
     const w = b.right - b.left;
@@ -1719,7 +1821,7 @@ export default class ODEFields extends PluginController<Settings> {
       const id = `${field.rows[0].id}~${k}`;
       const key = JSON.stringify([
         this.signature,
-        this.settings.tolerance,
+        s.tolerance,
         start.x,
         start.y,
         Math.round(Math.log2(w)),
@@ -1743,7 +1845,7 @@ export default class ODEFields extends PluginController<Settings> {
             0,
             b,
             region,
-            10 ** -this.settings.tolerance
+            10 ** -s.tolerance
           ),
         };
         this.trajectories.set(id, cached);
@@ -1753,6 +1855,9 @@ export default class ODEFields extends PluginController<Settings> {
       for (const end of [traj.forwardEnd, traj.backwardEnd])
         if (!["complete", "domain", "step-limit"].includes(end))
           stops.push(end);
+      // Field only: the trajectories are still followed, for the cycles
+      // they find, but not drawn.
+      if (s.show === "field") return;
       const line = (points: { x: number; y: number }[]) => {
         ctx.beginPath();
         points.forEach((p, i) =>
@@ -1762,7 +1867,7 @@ export default class ODEFields extends PluginController<Settings> {
       };
       ctx.strokeStyle = start.row.color;
       ctx.fillStyle = start.row.color;
-      ctx.lineWidth = 2.5;
+      ctx.lineWidth = s.curveWidth;
       // Choice 4 was left to me: the past is drawn, lighter, so a whole orbit
       // shows while the way time runs stays plain.
       ctx.globalAlpha = 0.35;
@@ -1926,6 +2031,7 @@ export default class ODEFields extends PluginController<Settings> {
     const { row, ev, data } = field;
     if (!data.initial && ev.timeOrder) return;
     const view = this.viewOf(row.id, "evolution");
+    const s = this.settingsFor(row.id);
     const tSlider = this.sliderT();
     const w = b.right - b.left;
     const h = b.top - b.bottom;
@@ -1977,7 +2083,7 @@ export default class ODEFields extends PluginController<Settings> {
     if (ev.dims === 2) {
       const t = steady ? 0 : Math.min(tSlider ?? 0, run.t);
       const profile = profileAt(run, t);
-      if (profile) this.drawPlane(ctx, run, profile, b, width, height, u);
+      if (profile) this.drawPlane(ctx, run, profile, b, width, height, u, s);
       if (steady)
         parts.push(
           pending
@@ -2002,7 +2108,8 @@ export default class ODEFields extends PluginController<Settings> {
       this.statuses.set(row.id, { text: parts.join(" · "), error: false });
       return;
     }
-    if (view === "x–t heatmap") this.drawHeatmap(ctx, run, b, width, height, u);
+    if (view === "x–t heatmap")
+      this.drawHeatmap(ctx, run, b, width, height, u, s);
     else {
       const t = Math.min(tSlider ?? 0, run.t);
       const line = (values: Float64Array) => {
@@ -2021,20 +2128,22 @@ export default class ODEFields extends PluginController<Settings> {
         ctx.stroke();
       };
       ctx.strokeStyle = row.color;
-      ctx.lineWidth = 1.5;
-      ctx.globalAlpha = 0.45;
-      ctx.setLineDash([6, 5]);
-      line(run.snapshots[0]);
-      ctx.setLineDash([]);
-      ctx.globalAlpha = 1;
-      ctx.lineWidth = 2.5;
+      if (s.start === "dashed") {
+        ctx.lineWidth = Math.max(1, s.curveWidth * 0.6);
+        ctx.globalAlpha = 0.45;
+        ctx.setLineDash([6, 5]);
+        line(run.snapshots[0]);
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+      }
+      ctx.lineWidth = s.curveWidth;
       const profile = profileAt(run, t);
       if (profile) line(profile);
       this.diagnostics.curves++;
       parts.push(
         tSlider === undefined
-          ? `${u} at t = 0, dashed; add a t slider to move in time`
-          : `${u}(x, ${short(t)}) solid, the start dashed`
+          ? `${u} at t = 0${s.start === "dashed" ? ", dashed" : ""}; add a t slider to move in time`
+          : `${u}(x, ${short(t)})${s.start === "dashed" ? " solid, the start dashed" : ""}`
       );
     }
     if (pending) parts.push(`solving, now at t = ${short(run.t)}`);
@@ -2060,7 +2169,8 @@ export default class ODEFields extends PluginController<Settings> {
     b: Bounds,
     width: number,
     height: number,
-    name: string
+    name: string,
+    s: Resolved
   ) {
     const cols = Math.min(320, Math.ceil(width / 3));
     const rowsN = Math.min(240, Math.ceil(height / 3));
@@ -2086,17 +2196,18 @@ export default class ODEFields extends PluginController<Settings> {
       }
     }
     if (!(hi >= lo)) return;
-    if (hi === lo) hi = lo + 1;
+    [lo, hi] = colourRange(s, lo, hi);
     const off = (this.offscreen ??= document.createElement("canvas"));
     off.width = cols;
     off.height = rowsN;
     const g = off.getContext("2d")!;
     const image = g.createImageData(cols, rowsN);
+    const alpha = Math.round(255 * s.heatOpacity);
     for (let k = 0; k < values.length; k++) {
       const v = values[k];
       if (!Number.isFinite(v)) continue;
       const [r, gg, bb] = heatColor((v - lo) / (hi - lo));
-      image.data.set([r, gg, bb, 215], 4 * k);
+      image.data.set([r, gg, bb, alpha], 4 * k);
     }
     g.putImageData(image, 0, 0);
     ctx.imageSmoothingEnabled = true;
@@ -2115,7 +2226,8 @@ export default class ODEFields extends PluginController<Settings> {
     b: Bounds,
     width: number,
     height: number,
-    name: string
+    name: string,
+    s: Resolved
   ) {
     const cols = Math.min(320, Math.ceil(width / 3));
     const rowsN = Math.min(240, Math.ceil(height / 3));
@@ -2149,17 +2261,18 @@ export default class ODEFields extends PluginController<Settings> {
       }
     }
     if (!(hi >= lo)) return;
-    if (hi === lo) hi = lo + 1;
+    [lo, hi] = colourRange(s, lo, hi);
     const off = (this.offscreen ??= document.createElement("canvas"));
     off.width = cols;
     off.height = rowsN;
     const g = off.getContext("2d")!;
     const image = g.createImageData(cols, rowsN);
+    const alpha = Math.round(255 * s.heatOpacity);
     for (let k = 0; k < values.length; k++) {
       const v = values[k];
       if (!Number.isFinite(v)) continue;
       const [r, gg, bb] = heatColor((v - lo) / (hi - lo));
-      image.data.set([r, gg, bb, 215], 4 * k);
+      image.data.set([r, gg, bb, alpha], 4 * k);
     }
     g.putImageData(image, 0, 0);
     ctx.imageSmoothingEnabled = true;
@@ -2185,7 +2298,8 @@ export default class ODEFields extends PluginController<Settings> {
     hi: number,
     label: string
   ) {
-    const x = width - 190;
+    // Clear of the toolbar Desmos keeps down the right edge.
+    const x = width - 250;
     const y = 12;
     ctx.globalAlpha = 0.9;
     ctx.fillStyle = "#fff";
@@ -2771,23 +2885,34 @@ export default class ODEFields extends PluginController<Settings> {
     eq: Equation,
     at: number,
     values: number[],
-    b: { left: number; right: number; top: number; bottom: number }
+    b: { left: number; right: number; top: number; bottom: number },
+    s: Resolved
   ): CachedTraces {
     const width = b.right - b.left;
     const height = Math.max(1, Math.abs(b.top), Math.abs(b.bottom));
     const key = JSON.stringify([
       this.signature,
-      this.settings.tolerance,
+      s.tolerance,
+      s.slopeLimit,
+      s.throughVertical,
+      s.xFrom,
+      s.xTo,
       at,
       values,
       Math.round(Math.log2(width)),
       Math.round(Math.log2(height)),
     ]);
+    // A row's own x range holds whatever the view; otherwise the curves
+    // run a screen past each edge, and are traced again when panned past.
     const old = this.traces.get(id);
-    if (old?.key === key && old.left <= b.left && old.right >= b.right)
+    if (
+      old?.key === key &&
+      (s.xFrom !== undefined || old.left <= b.left) &&
+      (s.xTo !== undefined || old.right >= b.right)
+    )
       return old;
-    const left = Math.min(at, b.left - width);
-    const right = Math.max(at, b.right + width);
+    const left = Math.min(at, s.xFrom ?? b.left - width);
+    const right = Math.max(at, s.xTo ?? b.right + width);
     const initial = eq.sample(at, values);
     const branches: Trace[][] = [];
     for (let branch = 0; branch < initial.values.length; branch++) {
@@ -2795,8 +2920,8 @@ export default class ODEFields extends PluginController<Settings> {
       // traceBranch follows one slope by Newton, ends a curve at a cusp, and
       // stops where two slopes meet.
       const opts = {
-        rtol: 10 ** -this.settings.tolerance,
-        atol: 10 ** (-this.settings.tolerance - 2),
+        rtol: 10 ** -s.tolerance,
+        atol: 10 ** (-s.tolerance - 2),
         maxStep: width / 160,
         maxSteps: 6000,
         maxMilliseconds: 60,
@@ -2811,7 +2936,7 @@ export default class ODEFields extends PluginController<Settings> {
           initial.values,
           to,
           opts,
-          this.settings.slopeLimit
+          s.slopeLimit
         );
       branches.push([half(left), half(right)]);
     }
@@ -2823,12 +2948,12 @@ export default class ODEFields extends PluginController<Settings> {
     // A start exactly on a vertical tangent has no y(x) curve at all: a point
     // on a cycle where it turns, such as (1, 0) on the unit circle.
     const stoppedAtVertical =
-      startsVertical(eq, at, values) ||
+      this.startsVertical(eq, at, values, s) ||
       branches[0]?.some((half) =>
         ["domain", "step-underflow", "vertical"].includes(half.reason)
       );
     if (
-      this.settings.throughVertical &&
+      s.throughVertical &&
       eq.order === 1 &&
       initial.values.length <= 1 &&
       stoppedAtVertical
@@ -2836,8 +2961,8 @@ export default class ODEFields extends PluginController<Settings> {
       const lineSlope = (x: number, y: number) => lineSlopeOf(eq, x, y);
       const span = Math.hypot(width, b.top - b.bottom);
       const opts = {
-        rtol: 10 ** -this.settings.tolerance,
-        atol: 10 ** (-this.settings.tolerance - 2),
+        rtol: 10 ** -s.tolerance,
+        atol: 10 ** (-s.tolerance - 2),
         maxStep: span / 200,
         maxSteps: 6000,
         maxLength: 40 * span,
@@ -2871,11 +2996,17 @@ export default class ODEFields extends PluginController<Settings> {
   }
 
   /** Whether a row's initial value starts an integral curve on a vertical. */
-  private startsVertical(eq: Equation, at: number, values: number[]) {
-    return this.settings.throughVertical && startsVertical(eq, at, values);
+  private startsVertical(
+    eq: Equation,
+    at: number,
+    values: number[],
+    s: Resolved
+  ) {
+    return s.throughVertical && startsVertical(eq, at, values);
   }
 
   afterDisable() {
+    this.closeMenu();
     if (this.helpers3d.size)
       this.calc.removeExpressions([...this.helpers3d].map((id) => ({ id })));
     this.helpers3d.clear();

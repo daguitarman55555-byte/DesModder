@@ -297,10 +297,19 @@ The four wrong-answer bugs it found are fixed (`07300b1a`).
    x ≈ −1.4284. It used to run out of time there. Trace by slope near such
    points, end the curve at the cusp and name it, and give every stop its
    own reason.
-2. **The pencil menu**, after Rafael's verdict on `docs/mockups/edit-menu`.
-   First fix two things in the mock-up: the "edges without a row are open"
-   text (they reflect), and symmetric versus pinned colour ranges (they are
-   independent). Save the settings in `dsm-metadata`.
+2. **The pencil menu** (built 2026-12-06). A pencil on each ODE, system and
+   evolution-PDE row opens that row's own settings (`row-menu.ts`), saved in
+   `dsm-metadata` under the row's id as only what differs from the plugin's
+   settings (`row-settings.ts`); the row line's view choice is saved there
+   too. Pinned and centred colour ranges are separate choices. Checked live
+   by `docs/mockups/edit-menu/menu-live.cjs`: drawing, save and restore,
+   undo, Reset, Escape. Left:
+   - "Use for all rows of this kind": GPT points out it can mean defaults
+     for new rows or applying to existing ones. Rafael's choice; not built.
+   - PDE domain, grid size and boundary type per row (the mock-up's
+     Domain tab); first-order PDEs (characteristics) and /3d have no menu.
+   - Colour the field by y with a gradient (the mock-up's Colour tab).
+   - Not yet tried: dark mode, a phone-sized screen, saving to an account.
 3. **A stiff solver: Crank–Nicolson or ETDRK4.** Rafael's choice. Then
    systems (Gray–Scott), outgoing wave edges, and shocks (Godunov).
 4. **Correct mathematical notation for every function.** Rafael, 2026-12-06:

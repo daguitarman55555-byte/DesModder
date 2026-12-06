@@ -58,6 +58,35 @@ export function RowStatus(plugin: ODEFields, id: () => string) {
               </span>
             )}
           </If>
+          <If predicate={() => plugin.menuKind(id()) !== undefined}>
+            {() => (
+              <span
+                class={() => ({
+                  "dsm-ode-pencil": true,
+                  "dsm-ode-pencil-open": plugin.menuOpenFor(id()),
+                  "dsm-ode-pencil-changed": Object.keys(
+                    plugin.rowSettings(id())
+                  ).some((k) => k !== "view"),
+                })}
+                data-ode-pencil={id}
+                role="button"
+                tabindex="0"
+                title="This row's own settings"
+                aria-label={() => `Settings for row ${plugin.rowNumber(id())}`}
+                aria-haspopup="dialog"
+                aria-expanded={() => String(plugin.menuOpenFor(id()))}
+                onTap={(e: Event) => {
+                  const pencil = (e.target as Element | null)?.closest?.(
+                    "[data-ode-pencil]"
+                  );
+                  if (pencil instanceof HTMLElement)
+                    plugin.toggleMenu(id(), pencil);
+                }}
+              >
+                ✎
+              </span>
+            )}
+          </If>
           <If predicate={() => badge()?.kind === "error"}>
             {() => (
               <span class="dsm-ode-row-message">

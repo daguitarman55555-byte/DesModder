@@ -216,8 +216,8 @@ const CASES = {
       );
       Calc.setMathBounds(c.bounds);
       const plugin = DSM.enabledPlugins["ode-fields"];
-      // Each case starts from each row's first view.
-      plugin.views.clear();
+      // Each case starts from each row's first view: setBlank clears the
+      // rows' saved views with the rest of dsm-metadata.
       for (let i = 0; i < 200 && plugin.diagnostics.fields === 0; i++)
         await wait(50);
       if (c.view) {

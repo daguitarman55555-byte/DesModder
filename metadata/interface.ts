@@ -8,4 +8,11 @@ export interface Expression {
   errorHidden?: boolean;
   glesmos?: boolean;
   glesmosLinesConfirmed?: boolean;
+  /**
+   * ODE Fields: what this row changed from the plugin's settings (the
+   * pencil). Checked when read, by validRowSettings in
+   * src/plugins/ode-fields/row-settings.ts, since a shared note can hold
+   * anything.
+   */
+  odeFields?: Record<string, unknown>;
 }
