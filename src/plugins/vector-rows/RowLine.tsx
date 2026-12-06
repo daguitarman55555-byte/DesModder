@@ -8,6 +8,7 @@
  */
 import { jsx } from "#DCGView";
 import { If } from "../../components/desmosComponents";
+import StaticMathquillView from "../../components/StaticMathQuillView";
 import type VectorRows from ".";
 import type { Direction, Length } from "./placement";
 
@@ -15,6 +16,8 @@ export interface LineInfo {
   label: string;
   /** Why the row draws nothing yet. */
   error?: string;
+  /** The value worked out symbolically, as LaTeX: ⟨1, −a, ab⟩. */
+  exact?: string;
   /** ⟨a, b⟩ and its length. */
   values?: string;
   /** Where a free vector's tail is, when not the origin. */
@@ -96,6 +99,17 @@ export function RowLine(plugin: VectorRows, id: () => string) {
           </span>
           <If predicate={() => info()?.error !== undefined}>
             {() => <span>{() => info()?.error ?? ""}</span>}
+          </If>
+          <If predicate={() => info()?.exact !== undefined}>
+            {() => (
+              <span
+                class="dsm-vr-exact"
+                title="Worked out from the components typed"
+              >
+                <span>=</span>
+                <StaticMathquillView latex={() => info()?.exact ?? ""} />
+              </span>
+            )}
           </If>
           <If predicate={() => info()?.values !== undefined}>
             {() => (

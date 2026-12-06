@@ -25,7 +25,6 @@ const ARROW = new RegExp(String.raw`\\overrightarrow\{(${NAME})\}`, "g");
 
 /** What Desmos evaluates in place of a row the plugin draws nothing for. */
 export const STAND_IN = String.raw`y=0\left\{x<x\right\}`;
-const ORIGIN = String.raw`\left(0,0\right)`;
 
 /**
  * The Desmos identifier standing for a vector name: v → v_{vec},
@@ -178,10 +177,13 @@ export function rewriteTyped(latex: string): string {
 
 // ---- reading a row --------------------------------------------------------
 
+/** 2 on the graphing calculator, 3 on the 3D calculator. */
+export type Dimensions = 2 | 3;
+
 export type VectorRow =
   /** vec(v)=… : a vector, defined and drawn. */
   | { kind: "vector"; name: string; native: string; value: string }
-  /** vec(r)(t)=⟨a,b⟩ : a parametric curve in one letter. */
+  /** vec(r)(t)=⟨a,b⟩, or ⟨a,b,c⟩ in 3D : a parametric curve in one letter. */
   | {
       kind: "curve";
       name: string;
@@ -189,6 +191,7 @@ export type VectorRow =
       parameter: string;
       x: string;
       y: string;
+      z?: string;
     }
   /** vec(F)(x,y)=⟨P,Q⟩ : a field. */
   | { kind: "field"; name: string; native: string; x: string; y: string }
@@ -204,7 +207,7 @@ const FUNCTION = new RegExp(
 const ANGLES = /^\\left\\langle (.*)\\right\\rangle$/;
 
 /** The parts of ⟨…⟩ when that is all `value` is. */
-function components(value: string): string[] | undefined {
+export function components(value: string): string[] | undefined {
   const trimmed = value.trim();
   if (!trimmed.startsWith("\\left\\langle")) return undefined;
   if (groupEnd(trimmed, 0) !== trimmed.length) return undefined;
@@ -217,7 +220,20 @@ export function isVectorRow(latex: string): boolean {
   return /\\overrightarrow\{|\\left\\langle/.test(latex);
 }
 
-export function readRow(raw: string): VectorRow | undefined {
+/** Why `n` components cannot be drawn here, if they cannot. */
+function countProblem(n: number, dims: Dimensions): string | undefined {
+  if (n === 2 || (n === 3 && dims === 3)) return undefined;
+  if (n === 3)
+    return "Vectors with three components are drawn on the 3D calculator.";
+  return dims === 3
+    ? "A vector here has two or three components: ⟨x, y, z⟩."
+    : "A vector here has two components: ⟨x, y⟩.";
+}
+
+export function readRow(
+  raw: string,
+  dims: Dimensions = 2
+): VectorRow | undefined {
   const latex = raw.trim();
   if (!isVectorRow(latex)) return undefined;
   const fn = FUNCTION.exec(latex);
@@ -230,24 +246,8 @@ export function readRow(raw: string): VectorRow | undefined {
         kind: "unsupported",
         message: "A vector function is written with angle brackets: ⟨…, …⟩.",
       };
-    if (parts.length === 3)
-      return {
-        kind: "unsupported",
-        message: "Vectors with three components come with the 3D calculator.",
-      };
-    if (parts.length !== 2)
-      return {
-        kind: "unsupported",
-        message: "A vector here has two components: ⟨x, y⟩.",
-      };
-    if (args.length === 2 && args[0] === "x" && args[1] === "y")
-      return {
-        kind: "field",
-        name,
-        native: nativeName(name),
-        x: parts[0],
-        y: parts[1],
-      };
+    const problem = countProblem(parts.length, dims);
+    if (problem) return { kind: "unsupported", message: problem };
     if (args.length === 1 && /^[A-Za-z]$|^\\[a-z]+$/.test(args[0]))
       return {
         kind: "curve",
@@ -256,29 +256,32 @@ export function readRow(raw: string): VectorRow | undefined {
         parameter: args[0],
         x: parts[0],
         y: parts[1],
+        ...(parts.length === 3 ? { z: parts[2] } : {}),
+      };
+    if (args.join() === "x,y" && parts.length === 2)
+      return {
+        kind: "field",
+        name,
+        native: nativeName(name),
+        x: parts[0],
+        y: parts[1],
       };
     return {
       kind: "unsupported",
       message:
-        args.length > 2 || (args.length === 2 && args.join() !== "x,y")
-          ? "A field here is in x and y; more inputs come with the 3D calculator."
-          : "A vector function takes one letter, as r(t), or x and y, as F(x, y).",
+        dims === 3 && args.join() === "x,y,z"
+          ? "Fields in space come next; this one is not drawn yet."
+          : args.length >= 2
+            ? "A field here is in x and y, with two components."
+            : "A vector function takes one letter, as r(t), or x and y, as F(x, y).",
     };
   }
   const def = DEFINITION.exec(latex);
   if (def) {
     const [, name, rhs] = def;
     const parts = components(rhs);
-    if (parts && parts.length === 3)
-      return {
-        kind: "unsupported",
-        message: "Vectors with three components come with the 3D calculator.",
-      };
-    if (parts && parts.length !== 2)
-      return {
-        kind: "unsupported",
-        message: "A vector here has two components: ⟨x, y⟩.",
-      };
+    const problem = parts && countProblem(parts.length, dims);
+    if (problem) return { kind: "unsupported", message: problem };
     return { kind: "vector", name, native: nativeName(name), value: rhs };
   }
   return { kind: "expression", value: latex };
@@ -286,17 +289,39 @@ export function readRow(raw: string): VectorRow | undefined {
 
 // ---- translating ----------------------------------------------------------
 
+export interface TranslateOptions {
+  dims?: Dimensions;
+  /**
+   * What ⟨…⟩ becomes, from its parts. Desmos's own vector from the origin
+   * when absent; the symbolic reading wants a plain point.
+   */
+  literal?: (parts: string[]) => string;
+}
+
 /**
  * A vector expression as Desmos reads it: names to their identifiers, ⟨a,b⟩
  * to vector((0,0),(a,b)), and the plugin's functions to their formulas.
  *
- *   proj(a, b)  the projection of a onto b:  (a·b / b·b) b
- *   unit(a)     a over its length
- *   angle(a, b) the angle between them, in the graph's angle unit
+ *   proj(a, b)   the projection of a onto b:  (a·b / b·b) b
+ *   unit(a)      a over its length
+ *   angle(a, b)  the angle between them, in the graph's angle unit
+ *   cross(a, b)  a × b, which the 3D calculator has as an operator
  *
- * Desmos's own angle(A, B, C) takes three points and is left alone.
+ * Desmos's own angle(A, B, C) takes three points and is left alone. In 3D a
+ * vector typed with two components lies in the xy-plane.
  */
-export function translate(latex: string): string {
+export function translate(
+  latex: string,
+  options: TranslateOptions = {}
+): string {
+  const dims = options.dims ?? 2;
+  const literal =
+    options.literal ??
+    ((parts: string[]) => {
+      const origin = dims === 3 ? "0,0,0" : "0,0";
+      const padded = dims === 3 && parts.length === 2 ? [...parts, "0"] : parts;
+      return String.raw`\operatorname{vector}\left(\left(${origin}\right),\left(${padded.join(",")}\right)\right)`;
+    });
   // After a command (\cdot, \times) a space keeps the name its own token.
   let out = latex.replace(
     ARROW,
@@ -304,12 +329,8 @@ export function translate(latex: string): string {
       (/\\[A-Za-z]+$/.test(whole.slice(0, offset)) ? " " : "") +
       nativeName(name)
   );
-  out = replaceGroups(
-    out,
-    "\\left\\langle",
-    "\\right\\rangle",
-    (inside) =>
-      String.raw`\operatorname{vector}\left(${ORIGIN},\left(${inside.trim()}\right)\right)`
+  out = replaceGroups(out, "\\left\\langle", "\\right\\rangle", (inside) =>
+    literal(splitTop(inside.trim()))
   );
   out = replaceCalls(out, "proj", (args) => {
     if (args.length !== 2) return undefined;
@@ -325,6 +346,11 @@ export function translate(latex: string): string {
     if (args.length !== 2) return undefined;
     const [a, b] = args.map(paren);
     return String.raw`\arccos\left(\frac{${a}\cdot${b}}{\left|${a}\right|\left|${b}\right|}\right)`;
+  });
+  out = replaceCalls(out, "cross", (args) => {
+    if (args.length !== 2) return undefined;
+    const [a, b] = args.map(paren);
+    return paren(String.raw`${a}\times${b}`);
   });
   return out;
 }

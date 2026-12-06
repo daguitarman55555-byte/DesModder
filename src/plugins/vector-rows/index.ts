@@ -23,9 +23,13 @@ import {
   rewriteTyped,
   splitTop,
   STAND_IN,
-  translate,
+  translate as translateLatex,
+  components,
+  type Dimensions,
   type VectorRow,
 } from "./syntax";
+import { definitionsOf, workOut, type Worked } from "./symbolic";
+import { buildConfigFromGlobals } from "../../../text-mode-core";
 import {
   attachedVector,
   curveOfRow,
@@ -63,7 +67,7 @@ const companion = (native: string, tag: string) =>
   native.replace("_{vec", `_{${tag}`);
 
 /** Typed in rows as operator names: vec(v), proj(u,v), unit(v), angle(u,v). */
-const OPERATOR_NAMES = ["vec", "proj", "unit", "angle"];
+const OPERATOR_NAMES = ["vec", "proj", "unit", "angle", "cross"];
 
 const SAMPLES = 200;
 
@@ -138,10 +142,14 @@ export default class VectorRows extends PluginController {
   /** Rows given a default domain already, so a cleared one stays cleared. */
   private readonly domained = new Set<string>();
   private drag?: Drag;
+  /** 3 on the 3D calculator, where Desmos's vectors need no geometry mode. */
+  private dims: Dimensions = 2;
+  /** Each row's value worked out symbolically, where it has a rule. */
+  private readonly worked = new Map<string, Worked>();
   private hover?: Part;
 
   afterEnable() {
-    if (this.cc.is3dProduct()) return;
+    this.dims = this.cc.is3dProduct() ? 3 : 2;
     const evaluator = this.cc.evaluator as unknown as Evaluator;
     if (
       typeof evaluator?.popChangeSet !== "function" ||
@@ -282,10 +290,13 @@ export default class VectorRows extends PluginController {
     this.rows = rows;
     this.reads.clear();
     for (const row of rows) {
-      const read = readRow(row.latex);
+      const read = readRow(row.latex, this.dims);
       if (read) this.reads.set(row.id, { row, read });
     }
-    this.findCurves();
+    // Attaching and dragging are on the flat graph only, so far.
+    if (this.dims === 2) this.findCurves();
+    else this.curves.clear();
+    this.workOutRows();
     const statements = new Map<string, string>();
     const extras = new Map<string, Extra>();
     for (const { row, read } of this.reads.values())
@@ -303,6 +314,36 @@ export default class VectorRows extends PluginController {
     this.extras = extras;
   }
 
+  /**
+   * Each vector and expression row worked out symbolically. Only shown where
+   * it says more than the row: not for a vector typed as ⟨…⟩ itself.
+   */
+  private workOutRows() {
+    this.worked.clear();
+    const reads = [...this.reads.values()];
+    if (!reads.length) return;
+    let cfg;
+    try {
+      cfg = buildConfigFromGlobals(Desmos, this.calc);
+    } catch {
+      return;
+    }
+    const definitions = definitionsOf(reads.map(({ read }) => read));
+    for (const { row, read } of reads) {
+      const value =
+        read.kind === "vector"
+          ? read.value
+          : read.kind === "expression"
+            ? read.value
+            : undefined;
+      if (value === undefined) continue;
+      // ⟨k, 1⟩ worked out is ⟨k, 1⟩ again: nothing to add.
+      if (read.kind === "vector" && components(value)) continue;
+      const worked = workOut(value, definitions, this.dims, cfg);
+      if (worked) this.worked.set(row.id, worked);
+    }
+  }
+
   /** The curves vectors can be attached to: every other row that draws one. */
   private findCurves() {
     this.curves.clear();
@@ -311,7 +352,7 @@ export default class VectorRows extends PluginController {
       let curve: Curve | undefined;
       if (read?.kind === "curve") {
         const part = (c: string) =>
-          renameVariable(translate(c), read.parameter, PARAMETER);
+          renameVariable(translateLatex(c), read.parameter, PARAMETER);
         curve = {
           body: String.raw`\left(${part(read.x)},${part(read.y)}\right)`,
           lo: orDefault(row.domain?.min, "0"),
@@ -339,10 +380,16 @@ export default class VectorRows extends PluginController {
     read: VectorRow,
     extras: Map<string, Extra>
   ): string {
-    const O = String.raw`\left(0,0\right)`;
+    const space = this.dims === 3;
+    const O = space
+      ? String.raw`\left(0,0,0\right)`
+      : String.raw`\left(0,0\right)`;
+    const translate = (latex: string) =>
+      translateLatex(latex, { dims: this.dims });
     switch (read.kind) {
       case "vector": {
-        const placement = this.livePlacement(row.id);
+        // In space a vector is drawn from the origin, for now.
+        const placement = space ? {} : this.livePlacement(row.id);
         const value = placement.value
           ? String.raw`\left\langle ${numberLatex(placement.value[0])},${numberLatex(placement.value[1])}\right\rangle`
           : read.value;
@@ -370,17 +417,19 @@ export default class VectorRows extends PluginController {
           latex: `${read.native}=${definition}`,
         });
         extras.set(`dsm-vr-tail-${row.id}`, {
-          latex: `${tail}=${tailLatex(placement, c)}`,
+          latex: `${tail}=${space ? O : tailLatex(placement, c)}`,
         });
         return String.raw`\operatorname{vector}\left(${tail},${tail}+${read.native}\right)`;
       }
       case "curve": {
-        const x = translate(read.x);
-        const y = translate(read.y);
+        const parts = [read.x, read.y, ...(read.z ? [read.z] : [])].map(
+          translate
+        );
+        if (space && parts.length === 2) parts.push("0");
         extras.set(`dsm-vr-def-${row.id}`, {
-          latex: String.raw`${read.native}\left(${read.parameter}\right)=\operatorname{vector}\left(${O},\left(${x},${y}\right)\right)`,
+          latex: String.raw`${read.native}\left(${read.parameter}\right)=\operatorname{vector}\left(${O},\left(${parts.join(",")}\right)\right)`,
         });
-        return String.raw`\left(${inT(x, read.parameter)},${inT(y, read.parameter)}\right)`;
+        return String.raw`\left(${parts.map((p) => inT(p, read.parameter)).join(",")}\right)`;
       }
       case "field": {
         const grid = companion(read.native, "vrg");
@@ -438,7 +487,9 @@ export default class VectorRows extends PluginController {
         this.calc.setExpression({ id: row.id, latex: next });
     }
     this.read();
-    this.bridge.setGeometry(this.reads.size > 0);
+    // The 3D calculator has vectors already; the graphing one needs its
+    // evaluator in geometry mode for them.
+    this.bridge.setGeometry(this.dims === 2 && this.reads.size > 0);
     this.bridge.setExtras(this.extras);
     if (!this.resent) {
       this.resent = true;
@@ -468,7 +519,12 @@ export default class VectorRows extends PluginController {
 
   private valuesLatex(native: string) {
     const t = companion(native, "vrt");
-    return String.raw`\left[${native}.x,${native}.y,${t}.x,${t}.y\right]`;
+    const axes = this.dims === 3 ? ["x", "y", "z"] : ["x", "y"];
+    const parts = [
+      ...axes.map((a) => `${native}.${a}`),
+      ...axes.map((a) => `${t}.${a}`),
+    ];
+    return String.raw`\left[${parts.join(",")}\right]`;
   }
 
   private samplesLatex(k: number, axis: string) {
@@ -504,8 +560,9 @@ export default class VectorRows extends PluginController {
     const read = this.reads.get(id)?.read;
     if (read?.kind !== "vector") return undefined;
     const v = this.helpers.get(this.valuesLatex(read.native))?.listValue;
-    if (!v || v.length !== 4 || !v.every(Number.isFinite)) return undefined;
-    return { n: [v[0], v[1]] as const, t: [v[2], v[3]] as const };
+    const d = this.dims;
+    if (v?.length !== 2 * d || !v.every(Number.isFinite)) return undefined;
+    return { n: v.slice(0, d), t: v.slice(d) };
   }
 
   private samplesOf(id: string) {
@@ -534,17 +591,19 @@ export default class VectorRows extends PluginController {
       return { label: "Not yet", error: read.message };
     if (read.kind === "curve") return { label: "Vector curve" };
     if (read.kind === "field") return { label: "Vector field" };
-    if (read.kind === "expression") return { label: "Vector expression" };
+    const exact = this.worked.get(id)?.latex;
+    if (read.kind === "expression")
+      return { label: "Vector expression", exact };
     const values = this.valuesOf(id);
     const placement = this.livePlacement(id);
     const on = placement.on ? this.curves.get(placement.on) : undefined;
     const curveRow = on && this.rows.find((r) => r.id === placement.on);
-    const info: LineInfo = { label: "Vector" };
+    const info: LineInfo = { label: "Vector", exact };
     if (values) {
-      const [a, b] = values.n;
-      info.values = `⟨${shown(a)}, ${shown(b)}⟩   |${read.name.replace(/_\{(.*)\}/, "$1")}| = ${shown(Math.hypot(a, b))}`;
-      if (!on && (values.t[0] !== 0 || values.t[1] !== 0))
-        info.tail = `from (${shown(values.t[0])}, ${shown(values.t[1])})`;
+      const name = read.name.replace(/_\{(.*)\}/, "$1");
+      info.values = `⟨${values.n.map(shown).join(", ")}⟩   |${name}| = ${shown(Math.hypot(...values.n))}`;
+      if (!on && values.t.some((c) => c !== 0))
+        info.tail = `from (${values.t.map(shown).join(", ")})`;
     }
     if (on && curveRow) {
       info.attached = `on row ${curveRow.index + 1} at ${on.curve.shown} = ${shown(placement.at ?? 0)}`;
@@ -675,7 +734,7 @@ export default class VectorRows extends PluginController {
   }
 
   private readonly onPointerDown = (e: PointerEvent) => {
-    if (!this.active || e.button !== 0) return;
+    if (!this.active || this.dims !== 2 || e.button !== 0) return;
     const p = this.toMath(e);
     if (!p) return;
     const target = e.target as Element | null;
@@ -704,7 +763,7 @@ export default class VectorRows extends PluginController {
   };
 
   private readonly onPointerMove = (e: PointerEvent) => {
-    if (!this.active) return;
+    if (!this.active || this.dims !== 2) return;
     const p = this.toMath(e);
     if (!this.drag) {
       const part = p ? this.hit(p)?.part : undefined;

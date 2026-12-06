@@ -152,6 +152,37 @@ describe("translating", () => {
   });
 });
 
+describe("in space", () => {
+  test("three components are a vector, a curve in 3D", () => {
+    expect(
+      readRow(String.raw`\overrightarrow{v}=\left\langle 1,2,3\right\rangle`, 3)
+    ).toMatchObject({ kind: "vector", native: "v_{vec}" });
+    expect(
+      readRow(
+        String.raw`\overrightarrow{r}\left(t\right)=\left\langle \cos t,\sin t,t\right\rangle`,
+        3
+      )
+    ).toMatchObject({ kind: "curve", z: "t" });
+  });
+  test("vectors start at the 3D origin; two components lie flat", () => {
+    expect(
+      translate(String.raw`\left\langle 1,2\right\rangle`, { dims: 3 })
+    ).toBe(
+      String.raw`\operatorname{vector}\left(\left(0,0,0\right),\left(1,2,0\right)\right)`
+    );
+  });
+  test("cross(a, b) is the 3D calculator's ×", () => {
+    expect(
+      translate(
+        String.raw`\operatorname{cross}\left(\overrightarrow{u},\overrightarrow{w}\right)`,
+        { dims: 3 }
+      )
+    ).toBe(
+      String.raw`\left(\left(u_{vec}\right)\times\left(w_{vec}\right)\right)`
+    );
+  });
+});
+
 describe("helpers", () => {
   test("groups and their parts", () => {
     const s = String.raw`\left(a,\left(b,c\right)\right)+1`;
