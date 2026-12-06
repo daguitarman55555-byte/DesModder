@@ -75,6 +75,7 @@ function getDefaultValue(key: keyof Expression) {
     case "glesmosLinesConfirmed":
       return false;
     case "odeFields":
+    case "vectorRows":
       return undefined;
     default: {
       const _exhaustive: never = key;

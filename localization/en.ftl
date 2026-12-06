@@ -410,6 +410,10 @@ physics-lab-desc = Tools for AP Physics 1 and 2 and AP Calculus AB and BC: exact
 color-input-name = Color Input
 color-input-desc = Edit expressions' colors directly.
 
+## Vector Rows
+vector-rows-name = Vector Rows
+vector-rows-desc = Type vectors into the expression list: vec(v)=<3,2> draws v with an arrow over its name. Add, scale and dot them, drag their tips and tails, and attach them to curves as tangents or normals.
+
 ## ODE Fields
 ode-fields-name = ODE Fields
 ode-fields-desc = Draw direction fields and numerical solutions directly from differential equations and initial conditions in the expression list.

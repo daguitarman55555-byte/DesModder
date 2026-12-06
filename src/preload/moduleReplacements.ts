@@ -39,6 +39,7 @@ const pluginNames = [
   "quake-pro",
   "color-input",
   "ode-fields",
+  "vector-rows",
 ];
 
 replacements.forEach((r) => {

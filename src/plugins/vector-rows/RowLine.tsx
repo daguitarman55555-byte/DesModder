@@ -1,0 +1,145 @@
+/**
+ * One line under a vector row: what it is, its components and length, and
+ * where it is drawn from. Attached to a curve, it says where, and offers
+ * which way the vector points (as typed, along the tangent, along the
+ * normal) and how long it is (as typed, one unit, as long as the
+ * derivative), with a way off the curve. The trade-offs are the user's, so
+ * they are choices on the row, each defaulting to what was typed.
+ */
+import { jsx } from "#DCGView";
+import { If } from "../../components/desmosComponents";
+import type VectorRows from ".";
+import type { Direction, Length } from "./placement";
+
+export interface LineInfo {
+  label: string;
+  /** Why the row draws nothing yet. */
+  error?: string;
+  /** ⟨a, b⟩ and its length. */
+  values?: string;
+  /** Where a free vector's tail is, when not the origin. */
+  tail?: string;
+  /** Where on which curve, when attached. */
+  attached?: string;
+  direction?: Direction;
+  length?: Length;
+}
+
+const DIRECTIONS: [Direction, string, string][] = [
+  ["typed", "As typed", "Points the way its components say"],
+  ["tangent", "Tangent", "Along the curve, the way it runs"],
+  ["normal", "Normal", "Across the curve, a quarter turn left of the tangent"],
+  [
+    "acceleration",
+    "Acceleration",
+    "The curve's second derivative there: how its velocity is changing",
+  ],
+];
+const LENGTHS: [Length, string, string][] = [
+  ["typed", "Typed length", "As long as the vector typed"],
+  ["unit", "Unit", "One unit long"],
+  [
+    "derivative",
+    "Derivative",
+    "As long as the derivative it comes from: the velocity, or the acceleration",
+  ],
+];
+
+export function RowLine(plugin: VectorRows, id: () => string) {
+  const info = () => plugin.lineFor(id());
+  const chip = (
+    on: () => boolean,
+    label: string,
+    title: string,
+    tap: () => void
+  ) => (
+    <span
+      class={() => ({ "dsm-vr-chip": true, "dsm-vr-chip-on": on() })}
+      role="button"
+      tabindex="0"
+      title={title}
+      aria-pressed={() => String(on())}
+      onTap={tap}
+    >
+      {label}
+    </span>
+  );
+  const direction = (i: number) => {
+    const [d, label, title] = DIRECTIONS[i];
+    return chip(
+      () => info()?.direction === d,
+      label,
+      title,
+      () => plugin.setDirection(id(), d)
+    );
+  };
+  const length = (i: number) => {
+    const [l, label, title] = LENGTHS[i];
+    return chip(
+      () => info()?.length === l,
+      label,
+      title,
+      () => plugin.setLength(id(), l)
+    );
+  };
+  return (
+    <If predicate={() => info() !== undefined}>
+      {() => (
+        <div class="dsm-vr-line dsm-stay-edit-list-mode">
+          <span
+            class={() => ({
+              "dsm-vr-badge": true,
+              "dsm-vr-badge-error": info()?.error !== undefined,
+            })}
+          >
+            {() => info()?.label ?? ""}
+          </span>
+          <If predicate={() => info()?.error !== undefined}>
+            {() => <span>{() => info()?.error ?? ""}</span>}
+          </If>
+          <If predicate={() => info()?.values !== undefined}>
+            {() => (
+              <span class="dsm-vr-math">{() => info()?.values ?? ""}</span>
+            )}
+          </If>
+          <If predicate={() => info()?.tail !== undefined}>
+            {() => <span>{() => info()?.tail ?? ""}</span>}
+          </If>
+          <If predicate={() => info()?.attached !== undefined}>
+            {() => (
+              <span class="dsm-vr-attached">
+                <span>{() => info()?.attached ?? ""}</span>
+                <span class="dsm-vr-chips">
+                  {direction(0)}
+                  {direction(1)}
+                  {direction(2)}
+                  {direction(3)}
+                </span>
+                <If
+                  predicate={() => (info()?.direction ?? "typed") !== "typed"}
+                >
+                  {() => (
+                    <span class="dsm-vr-chips">
+                      {length(0)}
+                      {length(1)}
+                      {length(2)}
+                    </span>
+                  )}
+                </If>
+                <span
+                  class="dsm-vr-button"
+                  role="button"
+                  tabindex="0"
+                  title="Take the vector off the curve, its tail staying put"
+                  onTap={() => plugin.detach(id())}
+                >
+                  Detach
+                </span>
+              </span>
+            )}
+          </If>
+        </div>
+      )}
+    </If>
+  );
+}

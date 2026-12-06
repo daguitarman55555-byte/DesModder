@@ -1,0 +1,125 @@
+// The arrow over a vector's name (arrow.ts says why it is built this way).
+// Only while the plugin is on: arrow.ts sets .dsm-vector-rows on <html>.
+.dsm-vector-rows {
+  --dsm-vr-mid: 0.5275em;
+  --dsm-vr-ink: 0.035em;
+  --dsm-vr-head: 0.35em;
+  --dsm-vr-lead: 0.035em;
+  --dsm-vr-shaft: 0.5em;
+
+  .dcg-mq-overarrow > .dcg-mq-arrow-right-content {
+    font-size: 0 !important;
+  }
+  .dcg-mq-overarrow {
+    --dsm-vr-y: 0.02em;
+    border-top-color: transparent !important;
+    display: inline-block;
+    // A name narrower than the arrow is centred under it, as in LaTeX.
+    min-width: calc(var(--dsm-vr-head) + 0.3em);
+    text-align: center;
+  }
+  // LaTeX puts the arrow just above the name's own height.
+  .dcg-mq-overarrow.dsm-vr-short {
+    --dsm-vr-y: 0.2em;
+  }
+  .dcg-mq-overarrow::before,
+  .dcg-mq-overarrow::after {
+    content: "→";
+    position: absolute;
+    top: calc(var(--dsm-vr-y) - var(--dsm-vr-mid));
+    height: 1em;
+    overflow: hidden;
+    white-space: nowrap;
+    font-family: Symbola, "Times New Roman", serif;
+    font-size: 1em;
+    font-style: normal;
+    line-height: 1em;
+  }
+  // The shaft: the glyph's own, clipped and stretched to the name.
+  .dcg-mq-overarrow::before {
+    left: 0.04em;
+    width: var(--dsm-vr-shaft);
+    text-indent: calc(-1 * var(--dsm-vr-lead));
+    transform: scaleX(var(--dsm-vr-k, 1));
+    transform-origin: left center;
+  }
+  // The head, clipped from the left so the glyph stays pinned right.
+  .dcg-mq-overarrow::after {
+    right: calc(0.02em - var(--dsm-vr-ink));
+    width: calc(var(--dsm-vr-head) + var(--dsm-vr-ink) + 0.06em);
+    direction: rtl;
+  }
+}
+
+// The line under a vector row: what it is, its components and length, and
+// where it is attached.
+.dsm-vr-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 6px 44px;
+  font-size: 12px;
+  color: #555;
+}
+.dsm-vr-badge {
+  padding: 1px 7px;
+  border-radius: 9px;
+  background: #6b7280;
+  color: #fff;
+  font-weight: 600;
+}
+.dsm-vr-badge-error {
+  background: #c74440;
+}
+.dsm-vr-math {
+  font-family: Symbola, "Times New Roman", serif;
+  font-size: 13.8px;
+  color: #333;
+}
+.dsm-vr-chips {
+  display: inline-flex;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.dsm-vr-chip {
+  padding: 1px 7px;
+  cursor: pointer;
+  user-select: none;
+  &:hover {
+    background: #eee;
+  }
+}
+.dsm-vr-chip-on {
+  background: #2d70b3;
+  color: #fff;
+  &:hover {
+    background: #2d70b3;
+  }
+}
+.dsm-vr-button {
+  padding: 1px 7px;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  cursor: pointer;
+  user-select: none;
+  &:hover {
+    background: #eee;
+  }
+}
+.dsm-vr-attached {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+// Over a vector's tip or shaft: it can be dragged.
+html.dsm-vr-grab .dcg-graph-outer,
+html.dsm-vr-grab .dcg-graph-outer * {
+  cursor: grab !important;
+}
+html.dsm-vr-grabbing,
+html.dsm-vr-grabbing * {
+  cursor: grabbing !important;
+}

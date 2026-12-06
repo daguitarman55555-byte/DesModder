@@ -9,7 +9,7 @@
 ODE Fields shares this place: two replacements may not overlap, and its
 verdict line sits under the row as the character count does.
 
-*plugin* `code-golf` `ode-fields`
+*plugin* `code-golf` `ode-fields` `vector-rows`
 
 *Find* => `math_item`
 ```js
@@ -38,7 +38,8 @@ $createElement2("div", {
 ```js
 __children__,
 DesModder.insertElement(() => ( DSM.codeGolf?.expressionItemCostPanel(this.model, this._rootNode)  )),
-DesModder.insertElement(() => DSM.odeFields?.rowStatus(this.model))
+DesModder.insertElement(() => DSM.odeFields?.rowStatus(this.model)),
+DesModder.insertElement(() => DSM.vectorRows?.rowStatus(this.model))
 ```
 
 ## Add total counts to folders in exppanel

@@ -48,6 +48,7 @@ const categoryPlugins: Record<string, PluginID[]> = {
     "audio-lab",
     "physics-lab",
     "ode-fields",
+    "vector-rows",
     "right-click-tray",
     "duplicate-expression-hotkey",
     "folder-tools",
