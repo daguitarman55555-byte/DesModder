@@ -36,7 +36,13 @@ export class EvaluatorBridge {
   constructor(
     private readonly evaluator: Evaluator,
     private readonly owns: (id: string) => boolean,
-    private readonly refresh: () => void
+    private readonly refresh: () => void,
+    /**
+     * What a row evaluates as, in place of the stand-in: a value row such as
+     * y(3.76) is handed its number, so Desmos shows it as it shows any value.
+     */
+    private readonly statementFor: (id: string) => string | undefined = () =>
+      undefined
   ) {
     this.original = evaluator.popChangeSet;
     this.wrapped = () => {
@@ -46,7 +52,10 @@ export class EvaluatorBridge {
       const statements = { ...change.statements };
       for (const [id, statement] of Object.entries(statements)) {
         if (typeof statement.latex === "string" && this.owns(id))
-          statements[id] = { ...statement, latex: STAND_IN };
+          statements[id] = {
+            ...statement,
+            latex: this.statementFor(id) ?? STAND_IN,
+          };
       }
       return { ...change, statements };
     };

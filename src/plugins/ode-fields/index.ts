@@ -37,6 +37,14 @@ import type { ActionButton } from "../../core-plugins/expr-action-buttons";
 import "./style.less";
 import { RowStatus, type RowBadge } from "./RowStatus";
 import type { Roots } from "./polynomial";
+import {
+  numberLatex,
+  parseValueQuery,
+  solutionAt,
+  type ValueQuery,
+} from "./values";
+import { recognizeDecimal } from "../../calculus/recognize";
+import { toLatex } from "../../symbolic/latex";
 import type { Inserter } from "../PluginController";
 import type { ItemModel } from "#globals";
 import { releaseNotation, useNotation } from "../../symbolic/notationInstall";
@@ -73,6 +81,25 @@ interface SystemField {
 interface Status {
   text: string;
   error: boolean;
+  /** For a value row: the constant its decimal was recognised as. */
+  matches?: string;
+}
+
+/** Recognised constants as plain text for the row's line: \frac{\pi}{2} as π/2. */
+function plainMath(latex: string): string {
+  let s = latex.replace(/\\left|\\right/g, "");
+  for (let k = 0; k < 4; k++)
+    s = s
+      .replace(/\\frac\{([^{}]*)\}\{([^{}]*)\}/g, "($1)/($2)")
+      .replace(/\\sqrt\{([^{}]*)\}/g, "√($1)")
+      .replace(/\^\{([^{}]*)\}/g, "^($1)");
+  return s
+    .replace(/\\pi/g, "π")
+    .replace(/\\cdot/g, "·")
+    .replace(/\\ln/g, "ln")
+    .replace(/\\(?:operatorname\{([a-zA-Z]+)\}|([a-zA-Z]+))/g, "$1$2")
+    .replace(/\(([A-Za-z0-9.π]+)\)/g, "$1")
+    .replace(/[{}]/g, "");
 }
 /**
  * One initial value's curves, integrated once and drawn on every frame after.
@@ -171,6 +198,31 @@ export default class ODEFields extends PluginController<Settings> {
   private active = false;
   private signature = "";
   private fields: Field[] = [];
+  /** Rows such as y(3.76): the solution's value asked for, by row id. */
+  private queries = new Map<
+    string,
+    { row: Row; field: Field; query: ValueQuery }
+  >();
+  /** What each value row evaluates as: its number, once known. */
+  private readonly answers = new Map<
+    string,
+    { key: string; latex: string; status: Status }
+  >();
+  /**
+   * One HelperExpression per point typed, so Desmos evaluates c as it would
+   * anywhere: Γ, sliders, degrees. Kept, as a helper has no documented
+   * teardown (Vector Tools keeps its own the same way).
+   */
+  private readonly points = new Map<
+    string,
+    {
+      helper: {
+        numericValue: number;
+        observe: (e: string, cb: () => void) => void;
+      };
+    }
+  >();
+  private answerTimer?: ReturnType<typeof setTimeout>;
   /** Per field, so a rescan that builds new fields starts afresh. */
   private readonly slopes = new WeakMap<Field, SlopeCache>();
   private systems: SystemField[] = [];
@@ -225,7 +277,12 @@ export default class ODEFields extends PluginController<Settings> {
     this.bridge = new EvaluatorBridge(
       evaluator,
       (id) => this.owned.has(id),
-      () => this.scan()
+      () => this.scan(),
+      // As 1·value: Desmos shows no "= …" beside a bare number.
+      (id) => {
+        const latex = this.answers.get(id)?.latex;
+        return latex ? `1\\cdot${latex}` : undefined;
+      }
     );
     this.bridge.resend(this.owned);
     this.unsubscribe = this.cc.subscribeToChanges(() => this.schedule());
@@ -409,6 +466,28 @@ export default class ODEFields extends PluginController<Settings> {
         /* Ordinary function equations remain native. */
       }
     }
+    // y(c) under an ODE: the solution's value there.
+    this.queries = new Map();
+    for (const row of rows) {
+      if (this.owned.has(row.id)) continue;
+      const query = parseValueQuery(row.latex);
+      if (!query || definitions.has(query.dependent)) continue;
+      const candidates = this.fields.filter(
+        (f) =>
+          f.equation.dependent === query.dependent &&
+          f.row.folderId === row.folderId &&
+          rows.indexOf(f.row) < rows.indexOf(row)
+      );
+      const owner = candidates.at(-1);
+      if (!owner) continue;
+      this.owned.add(row.id);
+      this.queries.set(row.id, { row, field: owner, query });
+      this.statuses.set(row.id, {
+        text: "Value of the solution · waiting for the point's value",
+        error: false,
+      });
+    }
+    this.scheduleAnswers();
     const changed = new Set(
       [...oldOwned, ...this.owned].filter(
         (id) => oldOwned.has(id) !== this.owned.has(id)
@@ -1431,6 +1510,134 @@ export default class ODEFields extends PluginController<Settings> {
     },
   ];
 
+  /** Whether Desmos is mid-dispatch, when making a helper would throw. */
+  private dispatching() {
+    const { dispatcher } = this.cc as unknown as {
+      dispatcher?: { isDispatching?: () => boolean };
+    };
+    return dispatcher?.isDispatching?.() === true;
+  }
+
+  private scheduleAnswers() {
+    if (this.answerTimer !== undefined) return;
+    this.answerTimer = setTimeout(() => {
+      this.answerTimer = undefined;
+      this.answerQueries();
+    }, 0);
+  }
+
+  /** The field's one complete start: in its row, or in rows below it. */
+  private startOf(field: Field): { at: number; values: number[] } | undefined {
+    const { order } = field.equation;
+    const inline = field.inline.find((s) => s.values.length === order);
+    if (inline) return { at: inline.at, values: inline.values };
+    const shown = field.conditions.filter((c) => !c.row.hidden);
+    for (const { condition } of shown.filter((c) => c.condition.order === 0)) {
+      const values = [condition.value];
+      for (let k = 1; k < order; k++) {
+        const match = shown.find(
+          (c) => c.condition.order === k && c.condition.at === condition.at
+        );
+        if (!match) break;
+        values.push(match.condition.value);
+      }
+      if (values.length === order) return { at: condition.at, values };
+    }
+    return undefined;
+  }
+
+  /**
+   * Each value row's number: c as Desmos evaluates it, the solution
+   * integrated to c, and the decimal read back as a constant where its
+   * digits are enough to say so.
+   */
+  private answerQueries() {
+    if (!this.active || !this.context) return;
+    if (this.dispatching()) {
+      this.scheduleAnswers();
+      return;
+    }
+    const changed: string[] = [];
+    for (const [id, { field, query }] of this.queries) {
+      let point = this.points.get(query.argLatex);
+      if (!point) {
+        const helper = this.calc.HelperExpression({
+          latex: query.argLatex,
+        }) as unknown as {
+          numericValue: number;
+          observe: (e: string, cb: () => void) => void;
+        };
+        point = { helper };
+        this.points.set(query.argLatex, point);
+        helper.observe("numericValue", () => this.scheduleAnswers());
+      }
+      const target = point.helper.numericValue;
+      const start = this.startOf(field);
+      const eq = field.equation;
+      const name = `${eq.dependent}${"′".repeat(query.order)}`;
+      const key = JSON.stringify([field.row.latex, start, target, query.order]);
+      const previous = this.answers.get(id);
+      if (previous?.key === key) {
+        if (previous.status) this.statuses.set(id, previous.status);
+        continue;
+      }
+      let status: Status;
+      let latex = "";
+      if (!start)
+        status = {
+          text: `Value of the solution · the ODE needs ${eq.order} initial value${eq.order > 1 ? "s" : ""} at one point first`,
+          error: true,
+        };
+      else if (!Number.isFinite(target))
+        status = {
+          text: "Value of the solution · waiting for the point's value; it must be a number",
+          error: false,
+        };
+      else {
+        const r = solutionAt(eq, start.at, start.values, target, query.order);
+        if ("reason" in r)
+          status = {
+            text: `Cannot read ${name} there: ${r.reason}`,
+            error: true,
+          };
+        else {
+          latex = numberLatex(r.value);
+          // As many digits as the two runs agree on, and no more.
+          const digits = Math.max(
+            3,
+            Math.min(
+              13,
+              Math.floor(
+                -Math.log10(
+                  Math.max(r.error, 1e-15) / Math.max(Math.abs(r.value), 1e-300)
+                )
+              )
+            )
+          );
+          const recognised = recognizeDecimal(r.value.toPrecision(digits));
+          const matches = recognised
+            ? plainMath(toLatex(this.context.cfg, recognised.node))
+            : undefined;
+          status = {
+            text:
+              `${name}(${Number(target.toPrecision(10))}) = ${r.value.toPrecision(digits)} · numerical value of the solution, ` +
+              `the two integrations agreeing to ${r.error.toExponential(0)}` +
+              (matches ? ` · matches ${matches}` : ""),
+            error: false,
+            matches,
+          };
+        }
+      }
+      this.statuses.set(id, status);
+      this.answers.set(id, { key, latex, status });
+      changed.push(id);
+    }
+    if (changed.length) {
+      this.bridge?.resend(changed);
+      this.cc.updateViews();
+    }
+  }
+
   /** The line under a row (RowStatus.tsx), for rows this plugin reads. */
   rowStatus(model: ItemModel): Inserter {
     if (!this.active) return undefined;
@@ -1449,8 +1656,14 @@ export default class ODEFields extends PluginController<Settings> {
       return { label: "Exact", kind: "exact", text, canAdd: true };
     if (exact && !exact.result)
       return { label: "Solving…", kind: "pending", text, canAdd: false };
-    if (/Numerical solution|\d+ curves\b/.test(status.text))
-      return { label: "Numerical", kind: "numeric", text, canAdd: false };
+    if (/Numerical solution|numerical value|\d+ curves\b/.test(status.text))
+      return {
+        label: "Numerical",
+        kind: "numeric",
+        text,
+        canAdd: false,
+        constant: status.matches,
+      };
     // What the row is, in the status's own first words: Initial value,
     // Order 2 ODE, Implicit ODE, Slope field.
     const [head] = status.text.split(" · ");

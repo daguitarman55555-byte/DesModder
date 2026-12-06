@@ -16,6 +16,8 @@ const CASES = {
       String.raw`\left(1+x^{2}\right)^{2}\left(yy''-\left(y'\right)^{2}\right)+2x\left(1+x^{2}\right)yy'+2y^{2}\ln\left(y\right)^{3}=0`,
       String.raw`y\left(0\right)=1`,
       String.raw`y'\left(0\right)=1`,
+      // Γ(¼) as Desmos writes it: (−¾)!.
+      String.raw`y\left(\tan\left(\frac{\left(\left(-\frac{3}{4}\right)!\right)^{2}}{4\sqrt{2\pi}}\right)\right)`,
     ],
     bounds: { left: -1, right: 6, bottom: -0.5, top: 4 },
   },
@@ -130,6 +132,10 @@ const CASES = {
               ".dcg-expression-icon-container .dcg-popover-with-anchor"
             ),
             desmos: Calc.expressionAnalysis[`r${i}`]?.errorMessage ?? "ok",
+            value: Calc.expressionAnalysis[`r${i}`]?.evaluation?.value,
+            shown:
+              row?.querySelector(".dcg-evaluation")?.textContent ?? undefined,
+            status: plugin.statusText?.(`r${i}`),
           };
         }),
       };

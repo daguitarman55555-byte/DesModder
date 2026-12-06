@@ -3,6 +3,7 @@ import ODEFields from ".";
 import type DSM from "#DSM";
 import type { Calc } from "#globals";
 import { config } from "./config";
+import { STAND_IN } from "./evaluator-bridge";
 jest.mock("./style.less", () => ({}));
 
 test("native expression edits draw without opening settings; lifecycle restores sources", () => {
@@ -88,7 +89,7 @@ test("native expression edits draw without opening settings; lifecycle restores 
   // Diagnostics are on the row's action buttons now, not added to its DOM.
   expect(plugin.statusText(rows[0].id)).toContain("ODE");
   expect(document.querySelector(".dsm-ode-status")).toBeNull();
-  expect(evaluator.popChangeSet().statements.ic.latex).toBe("");
+  expect(evaluator.popChangeSet().statements.ic.latex).toBe(STAND_IN);
   expect(rows[1].latex).toBe("y(0)=1");
   // A slider change and an ODE edit work with no panel ever mounted.
   rows[2].latex = "a=2";

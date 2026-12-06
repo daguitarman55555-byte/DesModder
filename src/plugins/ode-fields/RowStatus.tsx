@@ -10,7 +10,7 @@
  * sentence in view, since it says what to change.
  */
 import { jsx } from "#DCGView";
-import { If } from "#components";
+import { If } from "../../components/desmosComponents";
 import type ODEFields from ".";
 
 export interface RowBadge {
@@ -21,6 +21,12 @@ export interface RowBadge {
   text: string;
   /** Whether "Add exact solution" goes beside the badge. */
   canAdd: boolean;
+  /**
+   * For a value row whose decimal was recognised: the constant, such as e,
+   * shown beside the badge. Recognised from the digits the integration
+   * agrees on, not proved, so the badge still says Numerical.
+   */
+  constant?: string;
 }
 
 export function RowStatus(plugin: ODEFields, id: () => string) {
@@ -42,6 +48,16 @@ export function RowStatus(plugin: ODEFields, id: () => string) {
           >
             {() => badge()?.label ?? ""}
           </span>
+          <If predicate={() => badge()?.constant !== undefined}>
+            {() => (
+              <span
+                class="dsm-ode-row-constant"
+                title={() => badge()?.text ?? ""}
+              >
+                {() => `= ${badge()?.constant ?? ""}`}
+              </span>
+            )}
+          </If>
           <If predicate={() => badge()?.kind === "error"}>
             {() => (
               <span class="dsm-ode-row-message">
