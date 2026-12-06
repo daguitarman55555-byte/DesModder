@@ -121,6 +121,8 @@
         --xr-mid: 0.5275em;
         --xr-ink: 0.035em;
         --xr-head: 0.35em;
+        --xr-lead: 0.035em;
+        --xr-shaft: 0.5em;
       }
       .dcg-mq-overarrow > .dcg-mq-arrow-right-content {
         font-size: 0 !important;
@@ -139,31 +141,38 @@
       .dcg-mq-overarrow.xr-short {
         --xr-y: 0.2em;
       }
-      .dcg-mq-overarrow::before {
-        content: "";
-        position: absolute;
-        left: 0.04em;
-        right: calc(var(--xr-head) + 0.02em);
-        top: calc(var(--xr-y) - var(--xr-thick) / 2);
-        height: var(--xr-thick);
-        background: currentColor;
-      }
+      /* Shaft and head are both the → glyph, set at the same height, so the
+         browser snaps them to the same pixel row at any size (a CSS rule
+         beside a glyph lands half a pixel off at small sizes: the step
+         Rafael saw in the magnitude line). The shaft is the glyph's own
+         shaft, clipped and stretched sideways by --xr-k, which the layer
+         sets from the name's width. */
+      .dcg-mq-overarrow::before,
       .dcg-mq-overarrow::after {
         content: "→";
         position: absolute;
-        right: calc(0.02em - var(--xr-ink));
         top: calc(var(--xr-y) - var(--xr-mid));
-        /* Only the head shows; the rule is the shaft. Clipped from the
-           left (rtl), so the glyph stays pinned to the right. */
-        width: calc(var(--xr-head) + var(--xr-ink) + 0.06em);
-        overflow: hidden;
-        direction: rtl;
-        white-space: nowrap;
         height: 1em;
+        overflow: hidden;
+        white-space: nowrap;
         font-family: Symbola, "Times New Roman", serif;
         font-size: 1em;
         font-style: normal;
         line-height: 1em;
+      }
+      .dcg-mq-overarrow::before {
+        left: 0.04em;
+        width: var(--xr-shaft);
+        text-indent: calc(-1 * var(--xr-lead));
+        transform: scaleX(var(--xr-k, 1));
+        transform-origin: left center;
+      }
+      .dcg-mq-overarrow::after {
+        right: calc(0.02em - var(--xr-ink));
+        /* Only the head, and a little shaft: clipped from the left (rtl),
+           so the glyph stays pinned to the right. */
+        width: calc(var(--xr-head) + var(--xr-ink) + 0.06em);
+        direction: rtl;
       }
       /* The colour circle on a row the layer takes over, and its menu. */
       .xr-swatch {
@@ -794,6 +803,16 @@
         );
         root.setProperty("--xr-ink", em(m.width - right - 1));
         root.setProperty("--xr-head", em(right - head));
+        // The plain shaft: from the glyph's back to where the head starts.
+        root.setProperty("--xr-lead", em(left));
+        root.setProperty("--xr-shaft", em(head - left));
+        state.arrowEm = {
+          head: (right - head) / S,
+          shaft: (head - left) / S,
+        };
+        document
+          .querySelectorAll(".dcg-mq-overarrow")
+          .forEach((el) => delete el.dataset.xrWidth);
       }
 
       /** Desmos's colour circle, on the rows the layer takes over, where
@@ -977,6 +996,23 @@
             el.append(seg);
           }
         }
+        stretchArrows();
+      }
+
+      /** Each arrow's shaft spans its name: the glyph's shaft, stretched
+       *  from the back of the box to just under the head. */
+      function stretchArrows() {
+        const a = state.arrowEm ?? { head: 0.35, shaft: 0.5 };
+        document.querySelectorAll(".dcg-mq-overarrow").forEach((el) => {
+          const w = el.offsetWidth;
+          if (!w || el.dataset.xrWidth === String(w)) return;
+          el.dataset.xrWidth = String(w);
+          const fs = parseFloat(getComputedStyle(el).fontSize);
+          // Back at 0.04em, tip 0.02em from the right; 0.04em of overlap
+          // under the head.
+          const length = w / fs - 0.04 - 0.02 - a.head + 0.04;
+          el.style.setProperty("--xr-k", String(Math.max(length, 0) / a.shaft));
+        });
       }
 
       // Vector lengths, from Desmos itself, so sliders in a vector work.
