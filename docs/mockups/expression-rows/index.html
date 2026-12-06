@@ -1,0 +1,787 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Mock-up · Everything typed in rows</title>
+    <!--
+      Rafael, 2026-12-06: remove the tabs; vectors, fields, matrices and
+      calculus are typed straight into expression rows. A real Desmos graph
+      (the public API, demo key) with a thin layer that reads each row the
+      way the plugin would. Derivatives and integrals come from Physics Lab's
+      real engines (engine.js, built by build.mjs). See README.md.
+    -->
+    <script src="https://www.desmos.com/api/v1.13/calculator.js?apiKey=dcb31709b452b1cf9dc26972add0fda6"></script>
+    <script src="engine.js"></script>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        font-family: Arial, sans-serif;
+      }
+      #calc {
+        position: absolute;
+        inset: 0;
+      }
+      /* The scenes: example rows to judge, not part of the design. */
+      #scenes {
+        position: absolute;
+        z-index: 10;
+        right: 64px;
+        bottom: 16px;
+        display: flex;
+        gap: 6px;
+        background: #fff;
+        padding: 6px;
+        border: 1px solid #d0d4da;
+        border-radius: 8px;
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+        font-size: 13px;
+      }
+      #scenes span {
+        color: #666;
+        align-self: center;
+        padding: 0 4px;
+      }
+      #scenes button {
+        font: inherit;
+        border: 1px solid #c8ccd2;
+        background: #fff;
+        border-radius: 6px;
+        padding: 4px 10px;
+        cursor: pointer;
+      }
+      #scenes button.on {
+        background: #2d70b3;
+        color: #fff;
+        border-color: #2d70b3;
+      }
+
+      /* The line under a row the layer reads: what it made of the row. */
+      .xr-line {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        margin: -4px 8px 8px 54px;
+        font-size: 12px;
+        line-height: 20px;
+        color: #333;
+      }
+      .xr-badge {
+        padding: 0 7px;
+        border-radius: 9px;
+        color: #fff;
+        font-weight: 600;
+        font-size: 11.5px;
+        background: #6b7280;
+      }
+      .xr-badge.exact {
+        background: #2e7d32;
+      }
+      .xr-badge.numeric {
+        background: #b26a00;
+      }
+      .xr-badge.error {
+        background: #c62828;
+      }
+      .xr-math {
+        font-size: 15px;
+      }
+      .xr-seg {
+        display: inline-flex;
+        border: 1px solid #c8ccd2;
+        border-radius: 9px;
+        overflow: hidden;
+      }
+      .xr-seg span {
+        padding: 0 7px;
+        cursor: pointer;
+        background: #fff;
+      }
+      .xr-seg span + span {
+        border-left: 1px solid #c8ccd2;
+      }
+      .xr-seg span.on {
+        background: #2d70b3;
+        color: #fff;
+      }
+
+      /* A vector's arrow as LaTeX draws it (Rafael: "a proper latex arrow").
+         Desmos's line is a thin border across the whole name, kept; its
+         head is a filled ➤ at half the font size, too big. It is replaced
+         by an open tip of the line's own weight, in em, so it scales with
+         the text and sits at the end of the line whatever the name's
+         length. */
+      .dcg-mq-overarrow > .dcg-mq-arrow-right-content {
+        font-size: 0 !important;
+      }
+      /* LaTeX puts the arrow just above the name's own height: lower over
+         v or arrow than over F or AB. Desmos's box is as tall for any
+         letter, so the line is drawn here instead of by its border, and
+         over a name of short letters only (xr-short, set by the layer) it
+         is dropped by --xr-drop. Line and tip move together. */
+      .dcg-mq-overarrow {
+        --xr-drop: 0em;
+        border-top-color: transparent !important;
+      }
+      .dcg-mq-overarrow.xr-short {
+        --xr-drop: 0.2em;
+      }
+      .dcg-mq-overarrow::before {
+        content: "";
+        position: absolute;
+        left: 0.04em;
+        right: 0.03em;
+        top: calc(-0.04em + var(--xr-drop));
+        border-top: 0.045em solid currentColor;
+      }
+      .dcg-mq-overarrow::after {
+        content: "";
+        position: absolute;
+        /* Centred on the line. */
+        top: calc(-0.14em + var(--xr-drop));
+        right: 0.01em;
+        width: 0.2em;
+        height: 0.2em;
+        border-top: 0.045em solid currentColor;
+        border-right: 0.045em solid currentColor;
+        transform: rotate(45deg);
+        box-sizing: border-box;
+      }
+      /* An unbounded ∫: its empty bound boxes go, until the row is selected
+         (Rafael: "reappear when you select it"). */
+      .dcg-expressionitem:not(.dcg-selected) .dcg-mq-int .dcg-mq-empty {
+        background: none !important;
+        min-width: 0 !important;
+        width: 0 !important;
+        padding: 0 !important;
+        border: 0 !important;
+        outline: 0 !important;
+      }
+    </style>
+    <style id="claimed"></style>
+  </head>
+  <body>
+    <div id="calc"></div>
+    <div id="scenes">
+      <span>Examples:</span>
+      <button data-scene="vectors">Vectors</button>
+      <button data-scene="matrices">Matrices</button>
+      <button data-scene="calculus">Calculus</button>
+    </div>
+    <script>
+      const calc = Desmos.GraphingCalculator(document.getElementById("calc"), {
+        expressionsCollapsed: false,
+        border: false,
+      });
+      window.calc = calc;
+      CalcEngine.init(Desmos, calc);
+      const MQ = Desmos.MathQuill.getInterface
+        ? Desmos.MathQuill.getInterface(2)
+        : Desmos.MathQuill;
+
+      const SCENES = {
+        vectors: {
+          bounds: { left: -8, right: 8, bottom: -5, top: 5 },
+          rows: [
+            String.raw`\overrightarrow{v}=\left\langle 3,2\right\rangle`,
+            String.raw`\overrightarrow{arrow}=\left\langle -2,3\right\rangle`,
+            String.raw`\overrightarrow{F}\left(x,y\right)=\left\langle -y,x\right\rangle`,
+            String.raw`\overrightarrow{r}\left(t\right)=\left\langle 4\cos t,3\sin 2t\right\rangle`,
+          ],
+        },
+        matrices: {
+          bounds: { left: -6, right: 6, bottom: -4, top: 4 },
+          rows: [
+            String.raw`A=\begin{bmatrix}1&1\\0&1\end{bmatrix}`,
+            String.raw`y=\sin x`,
+            String.raw`\overrightarrow{v}=\left\langle 2,1\right\rangle`,
+            String.raw`R=\begin{bmatrix}0&-1\\1&0\end{bmatrix}`,
+            String.raw`R\cdot\operatorname{polygon}\left(\left(1,0\right),\left(3,0\right),\left(3,1\right),\left(1,1\right)\right)`,
+          ],
+        },
+        calculus: {
+          bounds: { left: -4, right: 4, bottom: -6, top: 6 },
+          rows: [
+            String.raw`f\left(x\right)=x^{2}\sin x`,
+            String.raw`f'\left(x\right)`,
+            String.raw`\frac{df}{dx}`,
+            String.raw`\frac{d}{dx}f\left(x\right)`,
+            String.raw`\int_{ }^{ }x\cos x\ dx`,
+          ],
+        },
+      };
+
+      // ---- reading LaTeX -----------------------------------------------
+      /** Split at commas outside brackets. */
+      function splitTop(s) {
+        const out = [];
+        let depth = 0;
+        let start = 0;
+        for (let i = 0; i < s.length; i++) {
+          if (s.startsWith("\\left", i)) depth++;
+          else if (s.startsWith("\\right", i)) depth--;
+          else if (s[i] === "{") depth++;
+          else if (s[i] === "}") depth--;
+          else if (s[i] === "," && depth === 0) {
+            out.push(s.slice(start, i));
+            start = i + 1;
+          }
+        }
+        out.push(s.slice(start));
+        return out.map((p) => p.trim());
+      }
+      /** The native name standing for a vector name: v → v_{vec}. */
+      const native = (name) => `${name[0]}_{vec${name.slice(1)}}`;
+      /** Every \overrightarrow{n} in a row as its native name. */
+      const nativeRefs = (latex) =>
+        latex.replace(/\\overrightarrow\{([A-Za-z]+)\}/g, (_, n) => native(n));
+      /** x replaced by t, for drawing y = f(x) as a curve. */
+      const xToT = (latex) =>
+        latex.replace(/(?<![A-Za-z\\])x(?![A-Za-z])/g, "t");
+
+      /**
+       * What typing gives, rewritten as it is typed: vec(name) becomes the
+       * arrowed name once its ")" is typed, and <…> after a vector's "="
+       * becomes ⟨…⟩ once its ">" is typed, so the cursor is already past it.
+       */
+      function rewrite(latex) {
+        let r = latex.replace(
+          /vec\\left\(([A-Za-z]+)\\right\)/g,
+          "\\overrightarrow{$1}"
+        );
+        if (r.startsWith("\\overrightarrow"))
+          r = r.replace(/=<(.*)>$/, "=\\left\\langle $1\\right\\rangle");
+        return r;
+      }
+
+      const VEC =
+        /^\\overrightarrow\{([A-Za-z]+)\}=\\left\\langle (.*)\\right\\rangle$/;
+      const VEC_FN =
+        /^\\overrightarrow\{([A-Za-z]+)\}\\left\(([^)]*)\\right\)=\\left\\langle (.*)\\right\\rangle$/;
+      const MATRIX = /^([A-Z])=\\begin\{bmatrix\}/;
+      const PRODUCT = /^([A-Z])(?:\\cdot)?(.+)$/;
+
+      // ---- the layer -----------------------------------------------------
+      const state = {
+        /** Per matrix row: whether it transforms the graph. */
+        graphTransform: new Map(),
+        lines: new Map(),
+        claimed: new Set(),
+        helperLatex: new Map(),
+      };
+      const fmt = (x) => Number(x.toPrecision(4)).toString();
+
+      function matrixValue(id) {
+        const value = calc.expressionAnalysis[id]?.evaluation?.value;
+        return Array.isArray(value) &&
+          value.length === 2 &&
+          value.every((r) => Array.isArray(r) && r.length === 2)
+          ? value
+          : undefined;
+      }
+      /** A point's LaTeX through a 2×2 matrix. */
+      function applyTo([[a, b], [c, d]], p) {
+        const X = `\\left(${p}\\right).x`;
+        const Y = `\\left(${p}\\right).y`;
+        return `\\left(${a}${X}+${b}${Y},${c}${X}+${d}${Y}\\right)`;
+      }
+      /** An arrow from the origin to a point, as helper rows. */
+      function arrow(P, color, size) {
+        const L = `\\operatorname{distance}\\left(${P},\\left(0,0\\right)\\right)`;
+        const u = `\\frac{${P}}{${L}}`;
+        const n = `\\frac{\\left(-\\left(${P}\\right).y,\\left(${P}\\right).x\\right)}{${L}}`;
+        return [
+          {
+            // The API has no segment(): a polygon of two points is one.
+            latex: `\\operatorname{polygon}\\left(\\left(0,0\\right),${P}\\right)`,
+            color,
+            lineWidth: 3,
+            fillOpacity: 0,
+          },
+          {
+            latex: `\\operatorname{polygon}\\left(${P},${P}-${size}${u}+${size / 2}${n},${P}-${size}${u}-${size / 2}${n}\\right)`,
+            color,
+            fillOpacity: 1,
+            lineWidth: 0,
+          },
+        ];
+      }
+
+      function read() {
+        const rows = calc
+          .getExpressions()
+          .filter((e) => e.type === "expression" && !e.id.startsWith("xr-"));
+        // Rewrite what was just typed.
+        const fixes = rows
+          .map((e) => ({ id: e.id, latex: rewrite(e.latex ?? "") }))
+          .filter((f, i) => f.latex !== (rows[i].latex ?? ""));
+        if (fixes.length) {
+          calc.setExpressions(fixes);
+          return;
+        }
+
+        const b = calc.graphpaperBounds.mathCoordinates;
+        const span = b.right - b.left;
+        const head = Number((span / 45).toPrecision(2));
+        const helpers = [];
+        const lines = new Map();
+        const claimed = new Set();
+        const add = (row, list) =>
+          list.forEach((h, k) =>
+            helpers.push({
+              id: `xr-${row.id}-${helpers.length}-${k}`,
+              secret: true,
+              color: row.color,
+              ...h,
+            })
+          );
+
+        // Matrices, and which of them are used in a product.
+        const matrices = new Map();
+        for (const row of rows) {
+          const m = MATRIX.exec(row.latex ?? "");
+          if (m) matrices.set(m[1], { row, value: matrixValue(row.id) });
+        }
+        const multiplied = new Set();
+        for (const row of rows) {
+          const p = PRODUCT.exec(row.latex ?? "");
+          if (p && matrices.has(p[1]) && !MATRIX.test(row.latex))
+            multiplied.add(p[1]);
+        }
+        const graphMatrices = [...matrices.entries()].filter(
+          ([name, m]) =>
+            !multiplied.has(name) &&
+            m.value &&
+            state.graphTransform.get(m.row.id) !== false
+        );
+
+        for (const row of rows) {
+          const latex = row.latex ?? "";
+          let m;
+          if ((m = VEC.exec(latex))) {
+            const [, name, inside] = m;
+            const parts = splitTop(nativeRefs(inside));
+            claimed.add(row.id);
+            if (parts.length !== 2) {
+              lines.set(row.id, {
+                badge: "Vector",
+                text: `${parts.length} components: drawn on the 3D calculator`,
+              });
+              continue;
+            }
+            const P = native(name);
+            add(row, [
+              {
+                latex: `${P}=\\left(${parts[0]},${parts[1]}\\right)`,
+                hidden: true,
+              },
+              ...arrow(P, row.color, head),
+            ]);
+            for (const [, mat] of graphMatrices)
+              add(row, [
+                ...arrow(applyTo(mat.value, P), row.color, head).map((h) => ({
+                  ...h,
+                  lineStyle: "DASHED",
+                })),
+              ]);
+            lines.set(row.id, {
+              badge: "Vector",
+              math: `\\left|\\overrightarrow{${name}}\\right|=`,
+              lengthOf: P,
+            });
+          } else if ((m = VEC_FN.exec(latex))) {
+            const [, name, argsText, inside] = m;
+            const args = splitTop(argsText);
+            const parts = splitTop(nativeRefs(inside));
+            claimed.add(row.id);
+            const fn = native(name);
+            if (args.join() === "x,y" && parts.length === 2) {
+              // A field: an arrow per grid cell, each the field's direction.
+              const s = Number((span / 22).toPrecision(2));
+              const W = `${fn}\\left(G.x,G.y\\right)`;
+              const G = `\\left[\\left(${s}i,${s}j\\right)\\operatorname{for}i=\\left[-30...30\\right],j=\\left[-30...30\\right]\\right]`;
+              add(row, [
+                {
+                  latex: `${fn}\\left(x,y\\right)=\\left(${parts[0]},${parts[1]}\\right)`,
+                  hidden: true,
+                },
+                {
+                  id: `xr-${row.id}-grid`,
+                  latex: `G_{${row.id.replace(/\W/g, "")}}=${G}`,
+                  hidden: true,
+                },
+              ]);
+              const g = `G_{${row.id.replace(/\W/g, "")}}`;
+              const Wg = `${fn}\\left(${g}.x,${g}.y\\right)`;
+              const L = `\\operatorname{distance}\\left(${Wg},\\left(0,0\\right)\\right)`;
+              const tip = `${g}+${0.4 * s}\\frac{${Wg}}{${L}}`;
+              const tail = `${g}-${0.4 * s}\\frac{${Wg}}{${L}}`;
+              const n = `\\frac{\\left(-${Wg}.y,${Wg}.x\\right)}{${L}}`;
+              add(row, [
+                {
+                  latex: `\\operatorname{polygon}\\left(${tail},${tip}\\right)`,
+                  fillOpacity: 0,
+                  lineWidth: 1.5,
+                  lineOpacity: 0.7,
+                },
+                {
+                  latex: `\\operatorname{polygon}\\left(${tip},${tip}-${0.25 * s}\\frac{${Wg}}{${L}}+${0.12 * s}${n},${tip}-${0.25 * s}\\frac{${Wg}}{${L}}-${0.12 * s}${n}\\right)`,
+                  fillOpacity: 0.7,
+                  lineWidth: 0,
+                },
+              ]);
+              lines.set(row.id, {
+                badge: "Vector field",
+                text: "in x and y · arrows give its direction; the pencil would set spacing and length",
+              });
+            } else if (args.length === 1 && parts.length === 2) {
+              // A parametric curve, in whatever its one letter is.
+              const v = args[0];
+              const sub = (p) =>
+                v === "t"
+                  ? p
+                  : p.replace(
+                      new RegExp(`(?<![A-Za-z\\\\])${v}(?![A-Za-z])`, "g"),
+                      "t"
+                    );
+              const curve = `\\left(${sub(parts[0])},${sub(parts[1])}\\right)`;
+              add(row, [
+                {
+                  latex: curve,
+                  parametricDomain: { min: "0", max: "2\\pi" },
+                  lineWidth: 3,
+                },
+              ]);
+              for (const [, mat] of graphMatrices)
+                add(row, [
+                  {
+                    latex: applyTo(mat.value, curve),
+                    parametricDomain: { min: "0", max: "2\\pi" },
+                    lineStyle: "DASHED",
+                  },
+                ]);
+              lines.set(row.id, {
+                badge: "Parametric curve",
+                text: `${v} from 0 to 2π · the pencil would set the range`,
+              });
+            } else
+              lines.set(row.id, {
+                badge: "Vector function",
+                text: `${args.length} inputs, ${parts.length} components: drawn on the 3D calculator`,
+              });
+          } else if ((m = MATRIX.exec(latex))) {
+            const value = matrixValue(row.id);
+            if (!value) continue;
+            const [[a, b2], [c, d]] = value;
+            const det = a * d - b2 * c;
+            const used = multiplied.has(m[1]);
+            lines.set(row.id, {
+              badge: "Matrix",
+              text: used
+                ? `2×2 · det ${fmt(det)} · transforms what it multiplies`
+                : `2×2 · det ${fmt(det)} · transforms the graph`,
+              toggle: used ? undefined : row.id,
+            });
+          } else if (
+            (m = PRODUCT.exec(latex)) &&
+            matrices.has(m[1]) &&
+            !MATRIX.test(latex)
+          ) {
+            const mat = matrices.get(m[1]).value;
+            if (!mat) continue;
+            const rest = m[2];
+            const poly =
+              /^\\operatorname\{polygon\}\\left\((.*)\\right\)$/.exec(rest);
+            const vec = /^\\overrightarrow\{([A-Za-z]+)\}$/.exec(rest);
+            claimed.add(row.id);
+            if (poly) {
+              const points = splitTop(poly[1]).map((p) => applyTo(mat, p));
+              add(row, [
+                {
+                  latex: `\\operatorname{polygon}\\left(${splitTop(poly[1]).join(",")}\\right)`,
+                  lineStyle: "DASHED",
+                  fillOpacity: 0.1,
+                },
+                {
+                  latex: `\\operatorname{polygon}\\left(${points.join(",")}\\right)`,
+                  fillOpacity: 0.35,
+                },
+              ]);
+              lines.set(row.id, {
+                badge: "Transformed",
+                text: `${m[1]} applied to the polygon · the original dashed`,
+              });
+            } else if (vec) {
+              add(row, arrow(applyTo(mat, native(vec[1])), row.color, head));
+              lines.set(row.id, {
+                badge: "Transformed",
+                text: `${m[1]} applied to the vector`,
+              });
+            } else claimed.delete(row.id);
+          } else {
+            calculus(row, latex, lines, claimed, add);
+          }
+          // Ordinary rows: y = f(x) bent by a matrix that transforms the graph.
+          const y = /^y=(.+)$/.exec(latex);
+          const f = /^([a-z])\\left\(x\\right\)=/.exec(latex);
+          for (const [, mat] of graphMatrices) {
+            if (!y && !f) break;
+            const point = y
+              ? `\\left(t,${xToT(y[1])}\\right)`
+              : `\\left(t,${f[1]}\\left(t\\right)\\right)`;
+            add(row, [
+              {
+                latex: applyTo(mat.value, point),
+                parametricDomain: { min: "-30", max: "30" },
+                lineStyle: "DASHED",
+              },
+            ]);
+          }
+        }
+        // The grid itself, bent by each matrix that transforms the graph.
+        for (const [, mat] of graphMatrices) {
+          const [[a, b2], [c, d]] = mat.value;
+          const k = `\\left[-30...30\\right]`;
+          for (const [p, q] of [
+            ["k", "t"],
+            ["t", "k"],
+          ])
+            helpers.push({
+              id: `xr-${mat.row.id}-grid-${p}`,
+              secret: true,
+              latex: `\\left(${a}${p}+${b2}${q},${c}${p}+${d}${q}\\right)\\operatorname{with}k=${k}`,
+              parametricDomain: { min: "-30", max: "30" },
+              color: mat.row.color,
+              lineOpacity: 0.35,
+              lineWidth: 1,
+            });
+        }
+
+        sync(helpers);
+        state.lines = lines;
+        state.claimed = claimed;
+        document.getElementById("claimed").textContent = [...claimed]
+          .map(
+            (id) =>
+              `.dcg-expressionitem[expr-id="${id}"] .dcg-tooltipped-error-container{display:none!important}`
+          )
+          .join("\n");
+        drawLines();
+      }
+
+      /** Derivatives and unbounded integrals, from the real engine. */
+      function calculus(row, latex, lines, claimed, add) {
+        const defs = () =>
+          CalcEngine.readGraph(
+            calc
+              .getExpressions()
+              .filter((e) => e.latex && !e.id.startsWith("xr-"))
+              .map((e) => e.latex)
+          );
+        const opts = {
+          useSliderValues: false,
+          depth: "standard",
+          seriesTerms: 6,
+        };
+        let request;
+        let plot;
+        let m;
+        if ((m = /^([a-z])'\\left\(x\\right\)$/.exec(latex))) {
+          request = `\\frac{d}{dx}${m[1]}\\left(x\\right)`;
+        } else if (
+          (m = /^\\frac\{d\}\{dx\}([a-z])\\left\(x\\right\)$/.exec(latex))
+        ) {
+          request = latex;
+        } else if ((m = /^\\frac\{d([a-z])\}\{dx\}$/.exec(latex))) {
+          // Desmos refuses df/dx; it is drawn as f'(x).
+          request = `\\frac{d}{dx}${m[1]}\\left(x\\right)`;
+          plot = `y=${m[1]}'\\left(x\\right)`;
+          claimed.add(row.id);
+        } else if ((m = /^\\int(?:_\{\s*\}\^\{\s*\})?(?!_)(.+)$/.exec(latex))) {
+          request = `\\int ${m[1]}`;
+          claimed.add(row.id);
+        } else return;
+        let a;
+        try {
+          a = CalcEngine.analyze(request, defs(), opts);
+        } catch (e) {
+          lines.set(row.id, {
+            badge: "Error",
+            kind: "error",
+            text: String(e.message ?? e),
+          });
+          return;
+        }
+        const answer = a.answers?.[0] ?? a.answer;
+        if (a.status !== "ok" || !answer) {
+          lines.set(row.id, {
+            badge: a.status === "error" ? "Error" : "Not decided",
+            kind: "error",
+            text: a.error ?? a.summary ?? "",
+          });
+          return;
+        }
+        const integral = request.startsWith("\\int");
+        const ans = answer.latex;
+        if (integral) {
+          const drawn = ans.replace(/\+C$/, "");
+          plot = `y=${drawn}`;
+        }
+        if (plot) add(row, [{ latex: plot, lineWidth: 2.5 }]);
+        lines.set(row.id, {
+          badge: integral ? "Antiderivative" : "Derivative",
+          kind: /Proved/.test(answer.verdict ?? "") ? "exact" : "numeric",
+          math: `${integral ? "" : `\\frac{d}{dx}=`}`,
+          answer: ans,
+          text: `${answer.verdict ?? ""}${integral ? " · drawn with C = 0" : ""}`,
+        });
+      }
+
+      /** Helper rows: added, changed or removed to match. */
+      function sync(helpers) {
+        const want = new Map(helpers.map((h) => [h.id, h]));
+        const remove = [...state.helperLatex.keys()].filter(
+          (id) => !want.has(id)
+        );
+        if (remove.length) calc.removeExpressions(remove.map((id) => ({ id })));
+        const changed = helpers.filter(
+          (h) => state.helperLatex.get(h.id) !== JSON.stringify(h)
+        );
+        if (changed.length) calc.setExpressions(changed);
+        state.helperLatex = new Map(
+          helpers.map((h) => [h.id, JSON.stringify(h)])
+        );
+      }
+
+      /** The line under each row, put back whenever Desmos redraws the list. */
+      function drawLines() {
+        // Arrows over names of short letters sit lower (the CSS above).
+        document
+          .querySelectorAll(".dcg-mq-overarrow:not(.xr-checked)")
+          .forEach((el) => {
+            el.classList.add("xr-checked");
+            const letters = [...el.querySelectorAll(":scope > var")]
+              .map((v) => v.textContent)
+              .join("");
+            if (/^[acemnorsuvwxz]+$/.test(letters))
+              el.classList.add("xr-short");
+          });
+        document.querySelectorAll(".xr-line").forEach((el) => {
+          if (!state.lines.has(el.dataset.id)) el.remove();
+        });
+        for (const [id, line] of state.lines) {
+          const item = document.querySelector(
+            `.dcg-expressionitem[expr-id="${id}"]`
+          );
+          if (!item) continue;
+          const key =
+            JSON.stringify(line) +
+            (state.lengths?.get(line.lengthOf) ?? "") +
+            String(state.graphTransform.get(id));
+          let el = item.querySelector(".xr-line");
+          if (el && el.dataset.key === key) continue;
+          if (!el) {
+            el = document.createElement("div");
+            el.className = "xr-line";
+            el.dataset.id = id;
+            item.querySelector(".dcg-fade-container")?.append(el);
+          }
+          el.dataset.key = key;
+          el.replaceChildren();
+          const badge = document.createElement("span");
+          badge.className = `xr-badge ${line.kind ?? ""}`;
+          badge.textContent = line.badge;
+          el.append(badge);
+          const math = (latex) => {
+            const span = document.createElement("span");
+            span.className = "xr-math";
+            el.append(span);
+            MQ.StaticMath(span).latex(latex);
+          };
+          if (line.lengthOf) {
+            const len = state.lengths?.get(line.lengthOf);
+            if (len !== undefined) math(`${line.math}${fmt(len)}`);
+          } else if (line.answer) math(`=${line.answer}`);
+          if (line.text) {
+            const t = document.createElement("span");
+            t.textContent = line.text;
+            el.append(t);
+          }
+          if (line.toggle) {
+            const seg = document.createElement("span");
+            seg.className = "xr-seg";
+            const on = state.graphTransform.get(id) !== false;
+            for (const [value, label] of [
+              [true, "On"],
+              [false, "Off"],
+            ]) {
+              const s = document.createElement("span");
+              s.textContent = label;
+              s.className = on === value ? "on" : "";
+              s.onclick = (e) => {
+                e.stopPropagation();
+                state.graphTransform.set(id, value);
+                read();
+              };
+              seg.append(s);
+            }
+            el.append(seg);
+          }
+        }
+      }
+
+      // Vector lengths, from Desmos itself, so sliders in a vector work.
+      state.lengths = new Map();
+      const lengthHelpers = new Map();
+      function watchLengths() {
+        for (const [, line] of state.lines) {
+          if (!line.lengthOf || lengthHelpers.has(line.lengthOf)) continue;
+          const h = calc.HelperExpression({
+            latex: `\\operatorname{distance}\\left(${line.lengthOf},\\left(0,0\\right)\\right)`,
+          });
+          h.observe("numericValue", () => {
+            state.lengths.set(line.lengthOf, h.numericValue);
+            drawLines();
+          });
+          lengthHelpers.set(line.lengthOf, h);
+        }
+      }
+
+      let timer;
+      const schedule = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          read();
+          watchLengths();
+        }, 120);
+      };
+      calc.observeEvent("change", schedule);
+      new MutationObserver(() => drawLines()).observe(
+        document.getElementById("calc"),
+        { childList: true, subtree: true }
+      );
+
+      function scene(name) {
+        const s = SCENES[name];
+        state.graphTransform.clear();
+        state.helperLatex.clear();
+        calc.setBlank();
+        calc.setExpressions(
+          s.rows.map((latex, i) => ({ id: `r${i + 1}`, latex }))
+        );
+        calc.setMathBounds(s.bounds);
+        document
+          .querySelectorAll("#scenes button")
+          .forEach((b) => b.classList.toggle("on", b.dataset.scene === name));
+      }
+      document
+        .querySelectorAll("#scenes button")
+        .forEach((b) => (b.onclick = () => scene(b.dataset.scene)));
+      scene(
+        location.hash.slice(1) in SCENES ? location.hash.slice(1) : "vectors"
+      );
+    </script>
+  </body>
+</html>

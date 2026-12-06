@@ -25,3 +25,5 @@ docs/research/integral-families/GUIDE.md
 docs/research/integral-families/RESULTS.md
 # Built from docs/mockups/transforms/engine.ts by its build.mjs
 docs/mockups/transforms/engine.js
+# Built from docs/mockups/calculus-tab/engine.ts by expression-rows/build.mjs
+docs/mockups/expression-rows/engine.js
