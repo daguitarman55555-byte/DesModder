@@ -59,6 +59,7 @@ import {
   type CalculusResult,
   type CalculusRow,
 } from "./calculus";
+import { desmosDefinitions } from "../../symbolic";
 import {
   Scene3DLayer,
   type SceneProbe3D,
@@ -342,8 +343,16 @@ export default class VectorRows extends PluginController {
     const extras = new Map<string, Extra>();
     for (const { row, read } of this.reads.values())
       statements.set(row.id, this.translateRow(row, read, extras));
-    for (const [id, result] of this.workOutCalculusRows())
+    const uses = new Set<string>();
+    for (const [id, result] of this.workOutCalculusRows()) {
       if (result.plot) statements.set(id, result.plot);
+      if (result.plot) result.uses?.forEach((u) => uses.add(u));
+    }
+    // Special functions an answer draws with, unless the graph has them.
+    const typed = new Set(this.rows.map((r) => r.latex.trim()));
+    desmosDefinitions(uses).forEach((latex, i) => {
+      if (!typed.has(latex)) extras.set(`dsm-vr-sf-${i}`, { latex });
+    });
     for (const [id, { k, curve }] of this.curves) {
       extras.set(`dsm-vr-curve-${id}`, {
         latex: String.raw`c_{vrp${k}}\left(${PARAMETER}\right)=${curve.body}`,
@@ -406,11 +415,12 @@ export default class VectorRows extends PluginController {
     for (const [id, { calculus }] of this.calculusRows) {
       const key = JSON.stringify([
         calculus,
+        this.dims,
         calculus.kind === "derivative" ? definitions.get(calculus.fn) : null,
       ]);
       const result =
         this.calculusCache.get(key) ??
-        workOutCalculus(calculus, definitions, cfg);
+        workOutCalculus(calculus, definitions, cfg, this.dims);
       kept.set(key, result);
       out.set(id, result);
     }
@@ -797,7 +807,7 @@ export default class VectorRows extends PluginController {
     return info;
   }
 
-  /** A derivative or antiderivative, with why it is right or why none. */
+  /** A derivative or integral: Exact, Symbolic, Series or Numerical. */
   private calculusLine(id: string): LineInfo | undefined {
     const result = this.calculusResults.get(id);
     if (!this.calculusRows.has(id) || !result) return undefined;

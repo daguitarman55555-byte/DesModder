@@ -1,39 +1,64 @@
 /**
- * Derivatives and antiderivatives typed straight into rows (Rafael's
- * notation, 2026-12-06): with f(x) = … defined, f′(x), d/dx f(x) and df/dx
- * show the simplified symbolic derivative under the row, and an integral
- * without bounds, ∫ x cos x dx, shows its antiderivative.
+ * Derivatives and integrals typed straight into rows (Rafael's notation,
+ * 2026-12-06): with f(x) = … defined, f′(x), d/dx f(x) and df/dx show the
+ * simplified derivative under the row; ∫ x cos x dx shows its
+ * antiderivative; ∫₀¹ x² dx its exact value; and integrals nest,
+ * ∫∫ xy dx dy, with or without bounds on each.
  *
- * The answers come from Physics Lab's own engines: the differentiator, whose
- * every step is a rule, and the integrator, whose answer is differentiated
- * back on sample points before it is shown. An antiderivative that does not
- * check is never shown.
+ * Each answer carries one word and nothing else (Rafael, 2026-12-06):
+ *   Exact      a number, worked out exactly;
+ *   Symbolic   a formula: a derivative, an antiderivative;
+ *   Series     a Taylor series about 0, when no closed form exists;
+ *   Numerical  no formula at all: Desmos works it out numerically.
  *
- * Every row draws, whether or not a formula is found (Rafael, 2026-12-05):
+ * An antiderivative is looked for in elementary functions first, then in
+ * special functions (Ei, Si, erf, li, Li₂ …, defined in the graph so they
+ * draw), then as a series, and each one found is differentiated back on
+ * sample points before it is shown. One that does not check is never shown.
+ *
+ * Every row draws (Rafael, 2026-12-05):
  *   f′(x), d/dx f(x)   Desmos draws these itself;
  *   df/dx              Desmos refuses it alone, so it is drawn as f′(x);
  *   ∫ f dx             the antiderivative with C = 0 when one is found, and
- *                      otherwise Desmos's own ∫ₐˣ f(t) dt, numerically.
+ *                      otherwise Desmos's own ∫ₐˣ f(t) dt, numerically;
+ *   ∫ₐᵇ f dx           Desmos's own.
  */
 import { parseLatex, type Config } from "../../../text-mode-core";
 import { differentiate } from "../../calculus/differentiate";
 import {
-  describeMethod,
   implicitProducts,
+  integrate,
   integrateWithMethod,
   IntegrationError,
-  NonElementaryError,
 } from "../../calculus/integrate";
+import { seriesFallback } from "../../calculus/seriesSum";
+import { specialAntiderivative } from "../../calculus/specialIntegrals";
 import {
+  call,
   compareOnSamples,
+  DESMOS_AUTO_COMMANDS,
+  DESMOS_OPERATOR_NAMES,
   evaluate,
+  fold,
   identifiersIn,
   normsToAbs,
+  number,
+  replaceIdentifier,
+  replaceSubtree,
+  subtract,
   toLatex,
+  visit,
   type Bindings,
   type Node,
 } from "../../symbolic";
 import { groupEnd, renameVariable } from "./syntax";
+
+/** One ∫ of a row, innermost first: its letter and its bounds, if any. */
+export interface Layer {
+  variable: string;
+  lower?: string;
+  upper?: string;
+}
 
 export type CalculusRow =
   /** f′(x), f″(x), d/dx f(x), df/dx: a defined function's derivative. */
@@ -46,8 +71,8 @@ export type CalculusRow =
     }
   /** d/dx (…): the derivative of what is written, which Desmos draws. */
   | { kind: "derivativeOf"; body: string }
-  /** ∫ … dx without bounds. */
-  | { kind: "antiderivative"; integrand: string; variable: string };
+  /** ∫ … dx, nested or not, each with bounds or without. */
+  | { kind: "integral"; body: string; layers: Layer[] };
 
 const FN = String.raw`[A-Za-z](?:_\{[A-Za-z0-9]+\})?`;
 const PRIMES = new RegExp(String.raw`^(${FN})('+)\\left\(x\\right\)$`);
@@ -59,11 +84,10 @@ const D2F_DX2 = new RegExp(
   String.raw`^\\frac\{d\^\{2\}(${FN})\}\{dx\^\{2\}\}$`
 );
 const D_DX = /^\\frac\{d\}\{dx\}(.+)$/;
-/** An integral whose bound boxes are empty or absent, ending in d and a letter. */
-const UNBOUNDED =
-  /^\\int(?:_\{\s*\}\^\{\s*\}|\^\{\s*\}_\{\s*\}|\s)?(?![_^])(.+?)(?:\\[,;: ]|\s)*d([a-z])$/;
+/** The last differential of an integrand: d and a letter, spaces before. */
+const DIFFERENTIAL = /(?:\\[,;: ]|\s)*d([a-z])(?:\\[,;: ]|\s)*$/;
 
-/** What a row asks for, if it is a derivative or an unbounded integral. */
+/** What a row asks for, if it is a derivative or an integral. */
 export function readCalculusRow(raw: string): CalculusRow | undefined {
   const latex = raw.trim();
   let m = PRIMES.exec(latex);
@@ -76,8 +100,66 @@ export function readCalculusRow(raw: string): CalculusRow | undefined {
   if ((m = D2F_DX2.exec(latex)))
     return { kind: "derivative", fn: m[1], order: 2, native: false };
   if ((m = D_DX.exec(latex))) return { kind: "derivativeOf", body: m[1] };
-  if ((m = UNBOUNDED.exec(latex)) && m[1].trim() !== "")
-    return { kind: "antiderivative", integrand: m[1].trim(), variable: m[2] };
+  return readIntegral(latex);
+}
+
+/**
+ * ∫_a^b ∫_c^d f dy dx: the ∫ signs in front, outermost first, and the
+ * differentials behind, innermost first, paired off from the inside out.
+ */
+function readIntegral(latex: string): CalculusRow | undefined {
+  const outerFirst: { lower?: string; upper?: string }[] = [];
+  let at = 0;
+  while (latex.startsWith("\\int", at)) {
+    at += "\\int".length;
+    const bounds: { lower?: string; upper?: string } = {};
+    for (let k = 0; k < 2; k++) {
+      while (latex[at] === " ") at++;
+      const mark = latex[at];
+      if (mark !== "_" && mark !== "^") break;
+      const read = script(latex, at + 1);
+      if (!read) return undefined;
+      if (read.text.trim() !== "")
+        bounds[mark === "_" ? "lower" : "upper"] = read.text.trim();
+      at = read.end;
+    }
+    // Both bounds or neither: ∫_0 f dx is not an integral of anything.
+    if ((bounds.lower === undefined) !== (bounds.upper === undefined))
+      return undefined;
+    outerFirst.push(bounds);
+  }
+  if (!outerFirst.length) return undefined;
+  let body = latex.slice(at);
+  const innerFirst: string[] = [];
+  while (innerFirst.length < outerFirst.length) {
+    const m = DIFFERENTIAL.exec(body);
+    if (!m) return undefined;
+    // Read from the end, so the outermost comes off first.
+    innerFirst.unshift(m[1]);
+    body = body.slice(0, m.index);
+  }
+  body = body.trim();
+  if (body === "") return undefined;
+  const layers = innerFirst.map((variable, k) => ({
+    variable,
+    ...outerFirst[outerFirst.length - 1 - k],
+  }));
+  return { kind: "integral", body, layers };
+}
+
+/** A sub- or superscript: {…} or one character. */
+function script(latex: string, at: number) {
+  if (latex[at] !== "{") {
+    const one = /^(\\[a-zA-Z]+|[^\s\\])/.exec(latex.slice(at))?.[0];
+    return one === undefined ? undefined : { text: one, end: at + one.length };
+  }
+  let depth = 0;
+  for (let i = at; i < latex.length; i++) {
+    if (latex[i] === "\\") i++;
+    else if (latex[i] === "{") depth++;
+    else if (latex[i] === "}" && --depth === 0)
+      return { text: latex.slice(at + 1, i), end: i + 1 };
+  }
   return undefined;
 }
 
@@ -100,14 +182,18 @@ export function definitionsOf(latexList: readonly string[]): Definitions {
   return out;
 }
 
+export type CalculusLabel = "Exact" | "Symbolic" | "Series" | "Numerical";
+
 export interface CalculusResult {
-  label: "Derivative" | "Antiderivative";
+  label: CalculusLabel;
   /** The answer, as LaTeX; absent when none was found. */
   latex?: string;
-  /** Why it is right, or why there is none. */
-  note: string;
+  /** Only when nothing can be shown: what is missing. */
+  note?: string;
   /** What Desmos draws in the row's place; absent when it draws the row. */
   plot?: string;
+  /** Special functions the plot calls, to be defined alongside it. */
+  uses?: string[];
 }
 
 /** Points to differentiate back on, out to ±1000 so far domains are reached. */
@@ -117,11 +203,22 @@ const CHECK_POINTS = [
 ];
 const CONSTANTS = new Set(["pi", "e", "tau", "infty"]);
 
+/** Letters that are not called as functions and are not π or e. */
+function freeLetters(node: Node): string[] {
+  const callees = new Set<string>();
+  visit(node, (child) => {
+    if (child.type === "FunctionCall") callees.add(child.callee.symbol);
+  });
+  return identifiersIn(node).filter(
+    (n) => !CONSTANTS.has(n) && !callees.has(n)
+  );
+}
+
 /** Bindings for every other letter: a slider's value is not needed to check. */
 function parameters(node: Node, variable: string): Bindings {
   return Object.fromEntries(
-    identifiersIn(node)
-      .filter((n) => n !== variable && !CONSTANTS.has(n))
+    freeLetters(node)
+      .filter((n) => n !== variable)
       .map((n, i) => [n, 1.3 + 0.4 * i])
   );
 }
@@ -146,8 +243,8 @@ export function differentiatesBack(F: Node, f: Node, variable: string) {
   ).verdict;
 }
 
-/** The plugin's integration letter: Desmos refuses ∫ over a defined name. */
-const DUMMY = "t_{vri}";
+/** The plugin's integration letters: Desmos refuses ∫ over a defined name. */
+const DUMMIES = ["t_{vri}", "s_{vri}", "u_{vri}", "w_{vri}"];
 
 function derivativeOf(
   cfg: Config,
@@ -162,10 +259,11 @@ function derivativeOf(
 }
 
 /**
- * Desmos's own names for the functions it knows. The config read from
- * Desmos's editor lists only its auto-commands (π, √ …), so without these
- * the answers come out as \operatorname{sin}\left(x\right) where Desmos
- * writes \sin\left(x\right).
+ * Desmos's own names for the functions it knows, and the special functions'
+ * names. The config read from Desmos's editor lists only its auto-commands
+ * (π, √ …), so without these the answers come out as
+ * \operatorname{sin}\left(x\right) where Desmos writes \sin\left(x\right),
+ * and Ei as the product E·i.
  */
 const FUNCTION_NAMES = [
   "sin",
@@ -185,10 +283,15 @@ const FUNCTION_NAMES = [
   "exp",
 ];
 
-function withFunctionNames(cfg: Config): Config {
+export function withFunctionNames(cfg: Config): Config {
   return {
     ...cfg,
-    commandNames: new Set([...cfg.commandNames, ...FUNCTION_NAMES]),
+    operatorNames: new Set([...cfg.operatorNames, ...DESMOS_OPERATOR_NAMES]),
+    commandNames: new Set([
+      ...cfg.commandNames,
+      ...FUNCTION_NAMES,
+      ...DESMOS_AUTO_COMMANDS,
+    ]),
   };
 }
 
@@ -214,18 +317,15 @@ export function forDesmos(latex: string): string {
 export function workOutCalculus(
   row: CalculusRow,
   definitions: Definitions,
-  desmosConfig: Config
+  desmosConfig: Config,
+  dims: 2 | 3 = 2
 ): CalculusResult {
   const cfg = withFunctionNames(desmosConfig);
   if (row.kind === "derivativeOf") {
     try {
-      return {
-        label: "Derivative",
-        latex: derivativeOf(cfg, row.body, "x", 1),
-        note: "Proved: each step one differentiation rule.",
-      };
+      return { label: "Symbolic", latex: derivativeOf(cfg, row.body, "x", 1) };
     } catch (error) {
-      return { label: "Derivative", note: messageOf(error) };
+      return { label: "Numerical", note: messageOf(error) };
     }
   }
   if (row.kind === "derivative") {
@@ -237,82 +337,256 @@ export function workOutCalculus(
     const definition = definitions.get(row.fn);
     if (!definition)
       return {
-        label: "Derivative",
+        label: "Numerical",
         note: `Define ${row.fn}(x) = … in a row to see its derivative.`,
         plot,
       };
     try {
       const body = renameVariable(definition.body, definition.variable, "x");
       return {
-        label: "Derivative",
+        label: "Symbolic",
         latex: derivativeOf(cfg, body, "x", row.order),
-        note: "Proved: each step one differentiation rule.",
         plot,
       };
-    } catch (error) {
-      return { label: "Derivative", note: messageOf(error), plot };
+    } catch {
+      return { label: "Numerical", plot };
     }
   }
-  return antiderivative(row.integrand, row.variable, cfg);
+  return integral(row.body, row.layers, cfg, dims);
 }
 
-function antiderivative(
-  integrandLatex: string,
-  variable: string,
-  cfg: Config
-): CalculusResult {
-  // Drawn in x whatever letter it was typed in.
-  const inX = (latex: string) => renameVariable(latex, variable, "x");
-  let integrand: Node | undefined;
-  let why = "";
+// ---- integrals ---------------------------------------------------------
+
+interface Found {
+  value: Node;
+  kind: "closed" | "series";
+  uses: string[];
+}
+
+const SERIES_TERMS = 20;
+
+/**
+ * An antiderivative of `f` in `v`: elementary, then in special functions,
+ * then a Taylor series about 0. Undefined when there is none of the three.
+ */
+function antiderivative(f: Node, v: string): Found | undefined {
   try {
-    integrand = normsToAbs(
-      implicitProducts(parseLatex(cfg, integrandLatex), variable)
-    );
-    const found = integrateWithMethod(integrand, variable);
-    const checked = differentiatesBack(found.value, integrand, variable);
-    // An answer that does not differentiate back is wrong somewhere.
-    if (checked === "disagree")
-      why =
-        "An antiderivative was found, but it does not differentiate back to the integrand, so it is not shown.";
-    else {
-      const F = toLatex(cfg, found.value);
-      return {
-        label: "Antiderivative",
-        latex: `${F}+C`,
-        note:
-          (checked === "agree"
-            ? "Proved, checked by differentiating back. "
-            : "Proved; no sample point to check it on. ") +
-          `${sentence(describeMethod(found.techniques))} Drawn with C = 0.`,
-        plot: `y=${forDesmos(inX(F))}`,
-      };
-    }
+    const found = integrateWithMethod(f, v);
+    if (differentiatesBack(found.value, f, v) !== "disagree")
+      return { value: found.value, kind: "closed", uses: [] };
   } catch (error) {
-    if (!(error instanceof IntegrationError)) why = messageOf(error);
-    else
-      why =
-        error instanceof NonElementaryError
-          ? `No elementary antiderivative (it needs ${error.special}).`
-          : error.message;
+    if (!(error instanceof IntegrationError)) return undefined;
   }
-  // No formula: Desmos integrates it numerically, from a point where the
-  // integrand is defined, so the curve is always there.
-  const from = startPoint(integrand, variable);
-  const t = renameVariable(integrandLatex, variable, DUMMY);
-  return {
-    label: "Antiderivative",
-    note: `${why} Drawn numerically: the area from ${from} to x.`,
-    plot: String.raw`y=\int_{${from}}^{x}${t}d${DUMMY}`,
+  try {
+    const special = specialAntiderivative(f, v, (term) => {
+      try {
+        return integrate(term, v);
+      } catch {
+        return undefined;
+      }
+    });
+    if (special && differentiatesBack(special.value, f, v) !== "disagree")
+      return { value: special.value, kind: "closed", uses: special.uses };
+  } catch {
+    // On to the series.
+  }
+  try {
+    const series = seriesFallback(f, v, SERIES_TERMS);
+    if (series) return { value: series.sum, kind: "series", uses: [] };
+  } catch {
+    // Nothing: numerical.
+  }
+  return undefined;
+}
+
+/** The same with the first few terms written out, for reading. */
+function seriesPartial(f: Node, v: string): Node | undefined {
+  try {
+    return seriesFallback(f, v, SERIES_TERMS)?.partial;
+  } catch {
+    return undefined;
+  }
+}
+
+function integral(
+  body: string,
+  layers: readonly Layer[],
+  cfg: Config,
+  dims: 2 | 3
+): CalculusResult {
+  const unbounded = layers.filter((l) => l.lower === undefined);
+  const definite = unbounded.length === 0;
+  // Infinite bounds are left to Desmos, which integrates them numerically.
+  const infinite = layers.some((l) =>
+    [l.lower, l.upper].some((b) => b?.includes("\\infty"))
+  );
+  const numerical = (): CalculusResult => ({
+    label: "Numerical",
+    plot: definite ? undefined : numericPlot(body, layers, cfg, dims),
+  });
+  if (infinite) return numerical();
+
+  let tree: Node;
+  try {
+    tree = parseLatex(cfg, body);
+    for (const { variable } of layers) tree = implicitProducts(tree, variable);
+    tree = normsToAbs(tree);
+  } catch {
+    return numerical();
+  }
+  const integrand = tree;
+
+  let series = false;
+  const uses = new Set<string>();
+  let shown: Node | undefined;
+  for (const layer of layers) {
+    const found = antiderivative(tree, layer.variable);
+    if (!found) return numerical();
+    if (found.kind === "series") {
+      series = true;
+      // One unbounded ∫ in series reads best as its first few terms.
+      if (layers.length === 1 && !definite)
+        shown = seriesPartial(tree, layer.variable);
+    }
+    found.uses.forEach((u) => uses.add(u));
+    if (layer.lower === undefined || layer.upper === undefined) {
+      tree = found.value;
+      continue;
+    }
+    let lower: Node, upper: Node;
+    try {
+      lower = parseLatex(cfg, layer.lower);
+      upper = parseLatex(cfg, layer.upper);
+    } catch {
+      return numerical();
+    }
+    tree = zeroAtZero(
+      fold(
+        subtract(
+          replaceIdentifier(found.value, layer.variable, upper),
+          replaceIdentifier(found.value, layer.variable, lower)
+        )
+      )
+    );
+  }
+
+  const constant = Number.isFinite(safeEvaluate(tree, {}));
+  if (definite) {
+    // A number from an antiderivative is right only where the integrand has
+    // no pole between the bounds: compare with quadrature to be sure.
+    if (constant) {
+      const check = quadrature(integrand, layers, cfg);
+      const value = safeEvaluate(tree, {});
+      if (
+        check === undefined ||
+        Math.abs(check - value) > 1e-2 * Math.max(1, Math.abs(value))
+      )
+        return numerical();
+    } else if (!Number.isFinite(sampleAnywhere(tree))) return numerical();
+  }
+
+  // A series between bounds is a long finite sum: its value reads better.
+  const latex =
+    series && definite && constant
+      ? String.raw`\approx ${Number(safeEvaluate(tree, {}).toPrecision(10))}`
+      : toLatex(cfg, shown ?? tree);
+  const label: CalculusLabel = series
+    ? "Series"
+    : definite && constant
+      ? "Exact"
+      : "Symbolic";
+  const result: CalculusResult = {
+    label,
+    latex: definite
+      ? latex
+      : shown
+        ? String.raw`${latex}+\ldots+C`
+        : `${latex}+C`,
   };
+  if (uses.size) result.uses = [...uses];
+  if (!definite) {
+    const plot = plotFor(
+      toLatex(cfg, tree),
+      unbounded.map((l) => l.variable),
+      dims
+    );
+    if (plot) result.plot = plot;
+  }
+  return result;
+}
+
+/** Functions that vanish at 0, which the folder does not know. */
+const ZERO_AT_ZERO = [
+  "erf",
+  "erfi",
+  "Si",
+  "Shi",
+  "FresnelS",
+  "FresnelC",
+  "arcsin",
+  "arctan",
+  "sinh",
+  "tanh",
+];
+
+/** erfi(0) − … read as − …: a bound of 0 leaves these behind. */
+function zeroAtZero(node: Node): Node {
+  let out = node;
+  for (const name of ZERO_AT_ZERO)
+    out = replaceSubtree(out, call(name, number(0)), number(0));
+  return out === node ? node : fold(out);
+}
+
+/** A formula in free letters, as y = … on the plane and z = … in space. */
+function plotFor(
+  latex: string,
+  letters: readonly string[],
+  dims: 2 | 3
+): string | undefined {
+  const free = [...new Set(letters)];
+  const axes = dims === 2 ? ["x"] : ["x", "y"];
+  if (free.length > axes.length) return undefined;
+  // Drawn in x (and y) whatever letters it was typed in.
+  let out = latex;
+  const keep = free.every((l) => axes.includes(l));
+  if (!keep) {
+    free.forEach((l, i) => (out = renameVariable(out, l, `q_{vrz${i}}`)));
+    free.forEach((_, i) => (out = renameVariable(out, `q_{vrz${i}}`, axes[i])));
+  }
+  return `${dims === 2 ? "y" : "z"}=${forDesmos(out)}`;
+}
+
+/**
+ * Desmos's own numerical integral in the row's place: each unbounded ∫ runs
+ * from a point where the integrand is defined up to its letter.
+ */
+function numericPlot(
+  body: string,
+  layers: readonly Layer[],
+  cfg: Config,
+  dims: 2 | 3
+): string | undefined {
+  let inner = body;
+  for (const [k, layer] of layers.entries()) {
+    const dummy = DUMMIES[k];
+    if (!dummy) return undefined;
+    const from = layer.lower ?? String(startPoint(body, layer.variable, cfg));
+    const to = layer.upper ?? layer.variable;
+    inner = String.raw`\int_{${from}}^{${to}}${renameVariable(inner, layer.variable, dummy)}d${dummy}`;
+  }
+  return plotFor(
+    inner,
+    layers.filter((l) => l.lower === undefined).map((l) => l.variable),
+    dims
+  );
 }
 
 /** 0 unless the integrand is undefined there (1/x, ln x), then 1. */
-function startPoint(integrand: Node | undefined, variable: string): number {
-  if (!integrand) return 0;
+function startPoint(body: string, variable: string, cfg: Config): number {
   try {
-    const value = evaluate(integrand, {
-      ...parameters(integrand, variable),
+    const node = parseLatex(cfg, body);
+    const value = evaluate(node, {
+      ...parameters(node, variable),
       [variable]: 0,
     });
     return Number.isFinite(value) ? 0 : 1;
@@ -321,10 +595,83 @@ function startPoint(integrand: Node | undefined, variable: string): number {
   }
 }
 
-/** A phrase ended as a sentence: "Integration by parts" gets its full stop. */
-function sentence(text: string): string {
-  const t = text.trim();
-  return t === "" || /[.!?]$/.test(t) ? t : `${t}.`;
+function safeEvaluate(node: Node, bindings: Bindings): number {
+  try {
+    return evaluate(node, bindings);
+  } catch {
+    return NaN;
+  }
+}
+
+/** The value at some ordinary point, to catch a result that is nowhere defined. */
+function sampleAnywhere(node: Node): number {
+  const free = freeLetters(node);
+  for (const at of [0.37, 1.3, -0.81, 2.9]) {
+    const value = safeEvaluate(
+      node,
+      Object.fromEntries(free.map((n, i) => [n, at + 0.11 * i]))
+    );
+    if (Number.isFinite(value)) return value;
+  }
+  return NaN;
+}
+
+/** Gauss–Legendre nodes and weights on [−1, 1], ten points. */
+const GL_X = [
+  0.1488743389816312, 0.4333953941292472, 0.6794095682990244,
+  0.8650633666889845, 0.9739065285171717,
+];
+const GL_W = [
+  0.2955242247147529, 0.2692667193099963, 0.219086362515982, 0.1494513491505806,
+  0.0666713443086881,
+];
+
+/**
+ * The integral by nested Gauss–Legendre quadrature, outermost first, each
+ * inner bound evaluated at the outer letters. No end point is ever
+ * evaluated, so ln x from 0 is fine; a pole inside makes it disagree.
+ */
+function quadrature(
+  integrand: Node,
+  layers: readonly Layer[],
+  cfg: Config
+): number | undefined {
+  let bounds: { lower: Node; upper: Node; variable: string }[];
+  try {
+    bounds = [...layers].reverse().map((l) => ({
+      variable: l.variable,
+      lower: parseLatex(cfg, l.lower!),
+      upper: parseLatex(cfg, l.upper!),
+    }));
+  } catch {
+    return undefined;
+  }
+  const panels = [16, 6, 3][bounds.length - 1];
+  if (panels === undefined) return undefined;
+  const level = (i: number, b: Bindings): number => {
+    if (i === bounds.length) return evaluate(integrand, b);
+    const { lower, upper, variable } = bounds[i];
+    const lo = evaluate(lower, b);
+    const hi = evaluate(upper, b);
+    const width = (hi - lo) / panels;
+    let total = 0;
+    for (let p = 0; p < panels; p++) {
+      const mid = lo + (p + 0.5) * width;
+      for (let j = 0; j < GL_X.length; j++)
+        for (const s of [-1, 1]) {
+          const at = mid + (s * GL_X[j] * width) / 2;
+          total +=
+            ((GL_W[j] * width) / 2) * level(i + 1, { ...b, [variable]: at });
+        }
+    }
+    return total;
+  };
+  try {
+    const value = level(0, {});
+    return Number.isFinite(value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function messageOf(error: unknown): string {

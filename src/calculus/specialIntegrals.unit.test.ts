@@ -74,6 +74,34 @@ describe("special-function antiderivatives", () => {
   });
 });
 
+describe("whole families, by reduction", () => {
+  test("eˣ/x² and e^{2x}/x⁴ through Ei", () => {
+    check(div(pow(id("e"), x), pow(x, number(2))), "Ei");
+    check(div(pow(id("e"), mul(number(2), x)), pow(x, number(4))), "Ei");
+  });
+  test("sin x/x² through Ci, cos(2x)/x³ through Ci", () => {
+    check(div(fn("sin", x), pow(x, number(2))), "Ci");
+    check(div(fn("cos", mul(number(2), x)), pow(x, number(3))), "Ci");
+  });
+  test("x² e^{−x²} and x⁴ e^{−x²} through erf", () => {
+    const g = pow(id("e"), neg(pow(x, number(2))));
+    check(mul(pow(x, number(2)), g), "erf");
+    check(mul(pow(x, number(4)), g), "erf");
+  });
+  test("e^{−x² + 2x}: the square completed", () =>
+    check(pow(id("e"), add(neg(pow(x, number(2))), mul(number(2), x))), "erf"));
+  test("1/ln²x = −x/ln x + li(x)", () =>
+    check(div(number(1), pow(fn("ln", x), number(2))), "li", [1.5, 2, 3, 4]));
+  test("ln x/(1 − x) = Li₂(1 − x)", () =>
+    check(div(fn("ln", x), sub(number(1), x)), "Li_2", [0.3, 0.6, 2, 3]));
+});
+
+describe("the special functions themselves, by parts", () => {
+  test("∫ erf x = x erf x + e^{−x²}/√π", () => check(fn("erf", x), "erf"));
+  test("∫ Si x = x Si x + cos x", () => check(fn("Si", x), "Si"));
+  test("∫ Ei x = x Ei x − eˣ", () => check(fn("Ei", x), "Ei"));
+});
+
 describe("one integration by parts first", () => {
   test("e^{−x} ln x = Ei(−x) − e^{−x} ln x", () => {
     const integrand = mul(pow(id("e"), neg(x)), fn("ln", x));

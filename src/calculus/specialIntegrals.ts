@@ -257,7 +257,203 @@ function shape(
       }
     }
   }
+  return moreShapes(top, bottom, variable);
+}
+
+/** n when the node is the variable to an integer power n. */
+function powerOfX(node: Node, variable: string): number | undefined {
+  if (node.type === "Identifier" && node.symbol === variable) return 1;
+  if (
+    node.type === "BinaryOperator" &&
+    node.name === "Exponent" &&
+    node.left.type === "Identifier" &&
+    node.left.symbol === variable &&
+    !dependsOn(node.right, variable)
+  ) {
+    const n = evaluate(fold(node.right), {});
+    return Number.isInteger(n) ? n : undefined;
+  }
   return undefined;
+}
+
+const isCallOf = (node: Node, names: readonly string[]) =>
+  node.type === "FunctionCall" &&
+  node.args.length === 1 &&
+  names.includes(node.callee.symbol);
+
+/** The highest power a reduction formula is run down from. */
+const MAX_POWER = 12;
+
+/**
+ * The families the shapes above start, run down by a reduction formula to
+ * the one special function each ends in, and a few single shapes besides.
+ * Every answer is differentiated back by the caller before it is used.
+ *
+ * - e^{ax+b}/xⁿ = −e^{ax+b}/((n−1)xⁿ⁻¹) + a/(n−1) ∫e^{ax+b}/xⁿ⁻¹  → Ei
+ * - sin(ax)/xⁿ, cos(ax)/xⁿ, each to the other one power down       → Si, Ci
+ * - x²ᵐ e^{kx²} = x²ᵐ⁻¹e^{kx²}/(2k) − (2m−1)/(2k) ∫x²ᵐ⁻² e^{kx²}  → erf, erfi
+ * - e^{kx²+bx+c}, the square completed                               → erf, erfi
+ * - 1/ln²x = −x/ln x + li(x)                                         → li
+ * - ln x/(q(1−x)) = Li₂(1−x)/q                                       → Li₂
+ */
+function moreShapes(
+  top: Node[],
+  bottom: Node[],
+  variable: string
+): SpecialAntiderivative | undefined {
+  const x = id(variable);
+  if (top.length === 1 && bottom.length === 1) {
+    const [t] = top;
+    const n = powerOfX(bottom[0], variable);
+    if (n !== undefined && n >= 2 && n <= MAX_POWER) {
+      const ex = exponent(t);
+      const e = ex && linear(ex, variable);
+      if (e) return expOverPower(t, e.a, n, variable);
+      if (isCallOf(t, ["sin", "cos"]) && t.type === "FunctionCall") {
+        const w = linear(t.args[0], variable);
+        if (w !== undefined && w.b === 0)
+          return trigOverPower(
+            t.callee.symbol as "sin" | "cos",
+            w.a,
+            n,
+            variable
+          );
+      }
+    }
+    // ln x / (q − qx)
+    if (
+      t.type === "FunctionCall" &&
+      t.callee.symbol === "ln" &&
+      t.args.length === 1 &&
+      t.args[0].type === "Identifier" &&
+      t.args[0].symbol === variable
+    ) {
+      const den = linear(bottom[0], variable);
+      if (den !== undefined && den.b !== 0 && Math.abs(den.a + den.b) < 1e-12)
+        return {
+          value: divide(call("Li_2", add(number(1), negative(x))), num(den.b)),
+          uses: ["Li_2"],
+        };
+    }
+  }
+  // 1/ln²x
+  if (top.length === 0 && bottom.length === 1) {
+    const [b] = bottom;
+    if (
+      b.type === "BinaryOperator" &&
+      b.name === "Exponent" &&
+      isCallOf(b.left, ["ln"]) &&
+      b.left.type === "FunctionCall" &&
+      b.left.args[0].type === "Identifier" &&
+      b.left.args[0].symbol === variable &&
+      !dependsOn(b.right, variable) &&
+      evaluate(fold(b.right), {}) === 2
+    )
+      return {
+        value: add(negative(divide(x, call("ln", x))), call("li", x)),
+        uses: ["li"],
+      };
+  }
+  // xⁿ e^{kx²}, n even
+  if (top.length === 2 && bottom.length === 0) {
+    for (const [i, j] of [
+      [0, 1],
+      [1, 0],
+    ]) {
+      const ex = exponent(top[i]);
+      const n = powerOfX(top[j], variable);
+      if (ex === undefined || n === undefined) continue;
+      const k = pureSquare(ex, variable);
+      if (k !== undefined && n % 2 === 0 && n >= 2 && n <= MAX_POWER)
+        return gaussMoment(top[i], k, n, variable);
+    }
+  }
+  // e^{kx² + bx + c}: the square completed, then erf or erfi.
+  if (top.length === 1 && bottom.length === 0) {
+    const ex = exponent(top[0]);
+    const c = ex && coefficients(ex, variable);
+    if (c && c.length === 3 && c[2] !== 0 && (c[1] !== 0 || c[0] !== 0)) {
+      const [, , k] = c;
+      const h = c[1] / (2 * k);
+      const m = c[0] - (c[1] * c[1]) / (4 * k);
+      const half = divide(number(1), number(2));
+      const root = power(num(Math.abs(k)), half);
+      const name = k < 0 ? "erf" : "erfi";
+      const front = divide(
+        multiply(power(id("e"), num(m)), power(id("pi"), half)),
+        multiply(number(2), root)
+      );
+      return {
+        value: multiply(front, call(name, multiply(root, add(x, num(h))))),
+        uses: [name],
+      };
+    }
+  }
+  return undefined;
+}
+
+/** ∫ E/xⁿ, E = e^{ax+b}, by reduction down to Ei. */
+function expOverPower(
+  E: Node,
+  a: number,
+  n: number,
+  variable: string
+): SpecialAntiderivative | undefined {
+  const x = id(variable);
+  if (n === 1) return shape([E], [x], variable);
+  const below = expOverPower(E, a, n - 1, variable);
+  if (below === undefined) return undefined;
+  return {
+    value: add(
+      negative(divide(E, multiply(number(n - 1), power(x, number(n - 1))))),
+      multiply(num(a / (n - 1)), below.value)
+    ),
+    uses: below.uses,
+  };
+}
+
+/** ∫ sin(ax)/xⁿ or cos(ax)/xⁿ, each by reduction to the other. */
+function trigOverPower(
+  f: "sin" | "cos",
+  a: number,
+  n: number,
+  variable: string
+): SpecialAntiderivative | undefined {
+  const x = id(variable);
+  const g = call(f, multiply(num(a), x));
+  if (n === 1) return shape([g], [x], variable);
+  const other = f === "sin" ? "cos" : "sin";
+  const below = trigOverPower(other, a, n - 1, variable);
+  if (below === undefined) return undefined;
+  // d/dx sin(ax) = a cos(ax); d/dx cos(ax) = −a sin(ax).
+  const sign = f === "sin" ? 1 : -1;
+  return {
+    value: add(
+      negative(divide(g, multiply(number(n - 1), power(x, number(n - 1))))),
+      multiply(num((sign * a) / (n - 1)), below.value)
+    ),
+    uses: below.uses,
+  };
+}
+
+/** ∫ xⁿ e^{kx²}, n even, by reduction down to erf or erfi. */
+function gaussMoment(
+  E: Node,
+  k: number,
+  n: number,
+  variable: string
+): SpecialAntiderivative | undefined {
+  const x = id(variable);
+  if (n === 0) return shape([E], [], variable);
+  const below = gaussMoment(E, k, n - 2, variable);
+  if (below === undefined) return undefined;
+  return {
+    value: add(
+      divide(multiply(power(x, number(n - 1)), E), num(2 * k)),
+      multiply(num(-(n - 1) / (2 * k)), below.value)
+    ),
+    uses: below.uses,
+  };
 }
 
 /**
@@ -278,6 +474,25 @@ export function specialAntiderivative(
 
 /** Factors whose derivative is simpler than they are: the u of LIATE. */
 const PARTS_U = new Set(["ln", "log", "arctan", "arcsin", "arccos"]);
+
+/**
+ * Special functions integrated by parts with u the function itself: its
+ * derivative is elementary, so ∫ erf x dx = x erf x + e^{−x²}/√π and the
+ * like need nothing special in what is left.
+ */
+const SPECIAL_U = new Set([
+  "erf",
+  "erfi",
+  "erfc",
+  "Si",
+  "Ci",
+  "Shi",
+  "Chi",
+  "Ei",
+  "li",
+  "FresnelS",
+  "FresnelC",
+]);
 
 /**
  * One integration by parts, with the integral that is left done by the
@@ -302,25 +517,41 @@ function byPartsOnce(
     (f) =>
       f.inNumerator &&
       f.node.type === "FunctionCall" &&
-      PARTS_U.has(f.node.callee.symbol) &&
+      (PARTS_U.has(f.node.callee.symbol) ||
+        SPECIAL_U.has(f.node.callee.symbol)) &&
       dependsOn(f.node, variable)
   );
   if (at < 0) return undefined;
   const u = factors[at].node;
+  const uSpecial =
+    u.type === "FunctionCall" && SPECIAL_U.has(u.callee.symbol)
+      ? u.callee.symbol
+      : undefined;
   let dv: Node = number(1);
   factors.forEach((f, i) => {
     if (i === at) return;
     dv = f.inNumerator ? multiply(dv, f.node) : divide(dv, f.node);
   });
-  if (!dependsOn(dv, variable)) return undefined;
+  // ∫ ln x alone is the integrator's; ∫ erf x alone is this rule's.
+  if (!dependsOn(dv, variable) && uSpecial === undefined) return undefined;
   const v = elementary(fold(dv));
   if (v === undefined) return undefined;
   const du = differentiate(u, variable);
-  const rest = termByTerm(fold(multiply(v, du)), variable, elementary);
-  if (rest === undefined) return undefined;
+  const left = fold(multiply(v, du));
+  const rest = termByTerm(left, variable, elementary);
+  if (rest !== undefined)
+    return {
+      value: fold(add(multiply(u, v), negative(rest.value))),
+      uses: uSpecial ? [...new Set([uSpecial, ...rest.uses])] : rest.uses,
+      byParts: true,
+    };
+  // u special: what is left may well be elementary.
+  if (uSpecial === undefined) return undefined;
+  const plain = elementary(left);
+  if (plain === undefined) return undefined;
   return {
-    value: fold(add(multiply(u, v), negative(rest.value))),
-    uses: rest.uses,
+    value: fold(add(multiply(u, v), negative(plain))),
+    uses: [uSpecial],
     byParts: true,
   };
 }

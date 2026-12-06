@@ -22,7 +22,7 @@ const check = (ok, what, detail = "") => {
     headless: "new",
     args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
   });
-  const page = await browser.newPage();
+  let page = await browser.newPage();
   await page.setViewport({ width: 1300, height: 820 });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -101,24 +101,29 @@ const check = (ok, what, detail = "") => {
     "∫ x cos x dx = x sin x + cos x + C",
     r[0].exact
   );
-  check(/checked by differentiating back/.test(r[0].note ?? ""), "and checked");
+  check(
+    r[0].label === "Symbolic" && r[0].note === undefined,
+    "one word, Symbolic, and no explanation",
+    JSON.stringify([r[0].label, r[0].note])
+  );
   check(!r[0].error && r[0].drawn, "and drawn", r[0].error);
   check(/\\ln/.test(r[1].exact ?? ""), "∫ 1/x dx has a logarithm", r[1].exact);
   check(r[1].drawn && !r[1].error, "and is drawn", r[1].error);
   check(
-    r[2].exact === undefined && /numerically/.test(r[2].note ?? ""),
-    "∫ e^(−x²) dx has no formula, says so",
-    r[2].note
+    /erf/.test(r[2].exact ?? "") && r[2].label === "Symbolic",
+    "∫ e^(−x²) dx in erf",
+    r[2].exact
   );
+  check(r[2].drawn && !r[2].error, "and drawn", r[2].error);
   check(
-    r[2].drawn && !r[2].error,
-    "and is drawn numerically all the same",
-    r[2].error
+    /\\operatorname\{Si\}/.test(r[3].exact ?? ""),
+    "∫ sin x / x dx = Si(x)",
+    r[3].exact
   );
   check(
     r[3].drawn && !r[3].error,
-    "∫ sin x / x dx drawn numerically",
-    r[3].note
+    "and drawn, Si defined behind the scenes",
+    r[3].error
   );
   // The empty bound boxes are hidden while the row is not selected.
   const boxes = await page.evaluate(() =>
@@ -134,6 +139,60 @@ const check = (ok, what, detail = "") => {
     JSON.stringify(boxes)
   );
   await page.screenshot({ path: shot("antiderivatives") });
+
+  await setRows([
+    String.raw`\int_{0}^{1}x^{2}dx`,
+    String.raw`\int_{0}^{1}\int_{0}^{x}xydydx`,
+    String.raw`\int_{-1}^{1}\frac{1}{x^{2}}dx`,
+    String.raw`\int_{0}^{1}\int_{ }^{ }xtdxdt`,
+    String.raw`\int_{ }^{ }\sin\left(\sin x\right)dx`,
+    String.raw`\int_{ }^{ }x^{x}dx`,
+    String.raw`\int_{0}^{1}e^{x^{2}}dx`,
+  ]);
+  r = await report();
+  console.log(JSON.stringify(r, null, 1));
+  check(
+    r[0].label === "Exact" && r[0].exact === String.raw`\frac{1}{3}`,
+    "∫₀¹ x² dx: Exact 1/3",
+    JSON.stringify([r[0].label, r[0].exact])
+  );
+  check(!r[0].error, "Desmos evaluates the row itself", r[0].error);
+  check(
+    r[1].label === "Exact" && r[1].exact === String.raw`\frac{1}{8}`,
+    "∫₀¹∫₀ˣ xy dy dx: Exact 1/8",
+    JSON.stringify([r[1].label, r[1].exact])
+  );
+  check(
+    r[2].label === "Numerical" && r[2].exact === undefined,
+    "∫₋₁¹ 1/x² dx: no false exact value across the pole",
+    JSON.stringify([r[2].label, r[2].exact])
+  );
+  check(
+    r[3].label === "Symbolic" && r[3].drawn && !r[3].error,
+    "∫₀¹∫ xt dx dt: Symbolic x²/4, drawn",
+    JSON.stringify([r[3].label, r[3].exact, r[3].error])
+  );
+  check(
+    r[4].label === "Series" &&
+      /\\ldots\+C$/.test(r[4].exact ?? "") &&
+      r[4].drawn &&
+      !r[4].error,
+    "∫ sin(sin x) dx: a Taylor series, drawn",
+    JSON.stringify([r[4].label, r[4].exact, r[4].error])
+  );
+  check(
+    r[5].label === "Numerical" && r[5].drawn && !r[5].error,
+    "∫ xˣ dx: Numerical, drawn by Desmos",
+    JSON.stringify([r[5].label, r[5].error])
+  );
+  check(
+    r[6].label === "Exact" &&
+      /erfi/.test(r[6].exact ?? "") &&
+      !/erfi\}\\left\(0/.test(r[6].exact ?? ""),
+    "∫₀¹ e^(x²) dx: Exact, in erfi",
+    JSON.stringify([r[6].label, r[6].exact])
+  );
+  await page.screenshot({ path: shot("definite-and-double") });
 
   // Typed key by key: f(x) = ln x, then df/dx.
   await page.evaluate(() => {
@@ -158,6 +217,25 @@ const check = (ok, what, detail = "") => {
     JSON.stringify(typed)
   );
   await page.screenshot({ path: shot("typed") });
+
+  // A double antiderivative is a surface: z = x²y²/4 on /3d.
+  // A tab of its own: /calculator to /3d in one tab may never finish.
+  page = await browser.newPage();
+  await page.setViewport({ width: 1300, height: 820 });
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("https://www.desmos.com/3d");
+  await page.waitForSelector(".dsm-pillbox-and-popover", { timeout: 60000 });
+  await page.evaluate(() => DSM.enablePlugin("vector-rows"));
+  await page.waitForFunction(() => DSM.enabledPlugins["vector-rows"]);
+  await setRows([String.raw`\int_{ }^{ }\int_{ }^{ }xy\ dx\ dy`]);
+  r = await report();
+  console.log(JSON.stringify(r, null, 1));
+  check(
+    r[0].label === "Symbolic" && /\+C$/.test(r[0].exact ?? "") && !r[0].error,
+    "∫∫ xy dx dy on /3d: Symbolic, drawn as a surface",
+    JSON.stringify([r[0].label, r[0].exact, r[0].error])
+  );
+  await page.screenshot({ path: shot("double-3d") });
 
   check(errors.length === 0, "no page errors", errors.join(" | "));
   console.log(failures ? `${failures} FAILED` : "ALL PASSED");

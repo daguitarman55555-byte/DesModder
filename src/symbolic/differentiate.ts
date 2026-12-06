@@ -27,6 +27,7 @@ import {
   call,
   dependsOn,
   divide,
+  id,
   multiply,
   negative,
   number,
@@ -68,7 +69,32 @@ const FUNCTION_DERIVATIVES: Record<string, (arg: Node) => Node> = {
   cosh: (u) => call("sinh", u),
   tanh: (u) => divide(number(1), power(call("cosh", u), number(2))),
   abs: (u) => call("sign", u),
+  // The special functions' derivatives are elementary: each is defined as
+  // the integral of the expression here (special.ts).
+  erf: (u) => multiply(twoOverRootPi(), call("exp", negative(square(u)))),
+  erfi: (u) => multiply(twoOverRootPi(), call("exp", square(u))),
+  erfc: (u) =>
+    negative(multiply(twoOverRootPi(), call("exp", negative(square(u))))),
+  Si: (u) => divide(call("sin", u), u),
+  Ci: (u) => divide(call("cos", u), u),
+  Shi: (u) => divide(call("sinh", u), u),
+  Chi: (u) => divide(call("cosh", u), u),
+  Ei: (u) => divide(call("exp", u), u),
+  li: (u) => divide(number(1), call("ln", u)),
+  Li_2: (u) => negative(divide(call("ln", subtract(number(1), u)), u)),
+  FresnelS: (u) => call("sin", halfPiSquare(u)),
+  FresnelC: (u) => call("cos", halfPiSquare(u)),
 };
+
+/** 2/√π, the front of erf′. */
+function twoOverRootPi(): Node {
+  return divide(number(2), call("sqrt", id("pi")));
+}
+
+/** πu²/2, the Fresnel integrals' phase. */
+function halfPiSquare(u: Node): Node {
+  return divide(multiply(id("pi"), square(u)), number(2));
+}
 
 /**
  * The partial derivative of `node` with respect to `variable`, simplified.
