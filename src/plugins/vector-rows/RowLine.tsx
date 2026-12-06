@@ -11,6 +11,7 @@ import { If } from "../../components/desmosComponents";
 import StaticMathquillView from "../../components/StaticMathQuillView";
 import type VectorRows from ".";
 import type { Direction, Length } from "./placement";
+import type { Form } from "./syntax";
 
 export interface LineInfo {
   label: string;
@@ -26,7 +27,20 @@ export interface LineInfo {
   attached?: string;
   direction?: Direction;
   length?: Length;
+  /** How the row writes its vectors; offered on every row that has one. */
+  form?: Form;
 }
+
+const FORMS: [Form, string, string][] = [
+  ["angles", "⟨ ⟩", "Write it as ⟨a, b, c⟩"],
+  ["matrix", "Row [ ]", "Write it as a one-row matrix [a b c]"],
+  [
+    "column",
+    "Column [ ]",
+    "Write it as a one-column matrix, a above b above c",
+  ],
+  ["hats", "î ĵ k̂", "Write it as a sum of unit vectors: a î + b ĵ + c k̂"],
+];
 
 const DIRECTIONS: [Direction, string, string][] = [
   ["typed", "As typed", "Points the way its components say"],
@@ -85,6 +99,15 @@ export function RowLine(plugin: VectorRows, id: () => string) {
       () => plugin.setLength(id(), l)
     );
   };
+  const form = (i: number) => {
+    const [f, label, title] = FORMS[i];
+    return chip(
+      () => info()?.form === f,
+      label,
+      title,
+      () => plugin.setForm(id(), f)
+    );
+  };
   return (
     <If predicate={() => info() !== undefined}>
       {() => (
@@ -118,6 +141,16 @@ export function RowLine(plugin: VectorRows, id: () => string) {
           </If>
           <If predicate={() => info()?.tail !== undefined}>
             {() => <span>{() => info()?.tail ?? ""}</span>}
+          </If>
+          <If predicate={() => info()?.form !== undefined}>
+            {() => (
+              <span class="dsm-vr-chips dsm-vr-forms">
+                {form(0)}
+                {form(1)}
+                {form(2)}
+                {form(3)}
+              </span>
+            )}
           </If>
           <If predicate={() => info()?.attached !== undefined}>
             {() => (

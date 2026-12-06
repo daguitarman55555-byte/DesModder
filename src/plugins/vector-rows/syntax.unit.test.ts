@@ -1,6 +1,9 @@
 import {
+  formatText,
+  formatVector,
   groupEnd,
   inT,
+  normalizeForms,
   nativeName,
   readRow,
   rewriteTyped,
@@ -199,5 +202,97 @@ describe("helpers", () => {
     expect(inT(String.raw`s\cdot\operatorname{sign}\left(s\right)`, "s")).toBe(
       String.raw`t\cdot\operatorname{sign}\left(t\right)`
     );
+  });
+});
+
+describe("other ways to write a vector", () => {
+  const A = (...parts: string[]) =>
+    String.raw`\left\langle ${parts.join(",")}\right\rangle`;
+
+  test("hat(i) is typed like vec(v)", () => {
+    expect(rewriteTyped(String.raw`3hat\left(i\right)+hat\left(j\right)`)).toBe(
+      String.raw`3\hat{i}+\hat{j}`
+    );
+  });
+
+  test("a one-row matrix is ⟨…⟩; a taller one is left alone", () => {
+    expect(
+      normalizeForms(
+        String.raw`\overrightarrow{v}=\begin{bmatrix}1&-2&a\end{bmatrix}`
+      )
+    ).toBe(String.raw`\overrightarrow{v}=` + A("1", "-2", "a"));
+    // One column reads the same as one row.
+    expect(
+      normalizeForms(
+        String.raw`\overrightarrow{v}=\begin{bmatrix}1\\-2\\\left(a+1\right)\end{bmatrix}`
+      )
+    ).toBe(
+      String.raw`\overrightarrow{v}=` +
+        A("1", "-2", String.raw`\left(a+1\right)`)
+    );
+    const square = String.raw`\begin{bmatrix}1&2\\3&4\end{bmatrix}`;
+    expect(normalizeForms(square)).toBe(square);
+  });
+
+  test("a sum of unit vectors is one ⟨…⟩, a curve too", () => {
+    expect(
+      normalizeForms(String.raw`\overrightarrow{v}=3\hat{i}-\hat{j}`)
+    ).toBe(String.raw`\overrightarrow{v}=` + A("3", "-1"));
+    expect(
+      normalizeForms(
+        String.raw`\overrightarrow{r}\left(t\right)=\cos t\hat{i}+\sin t\hat{j}+t\hat{k}`
+      )
+    ).toBe(
+      String.raw`\overrightarrow{r}\left(t\right)=` +
+        A(String.raw`\cos t`, String.raw`\sin t`, "t")
+    );
+    // In space a flat sum still has three components.
+    expect(normalizeForms(String.raw`\overrightarrow{v}=\hat{i}`, 3)).toBe(
+      String.raw`\overrightarrow{v}=` + A("1", "0", "0")
+    );
+  });
+
+  test("a unit vector inside other algebra becomes its own ⟨…⟩", () => {
+    expect(normalizeForms(String.raw`\hat{i}\cdot\overrightarrow{u}`)).toBe(
+      A("1", "0") + String.raw`\cdot\overrightarrow{u}`
+    );
+  });
+
+  test("read as vectors, drawn as Desmos vectors", () => {
+    expect(readRow(String.raw`\overrightarrow{v}=2\hat{i}+5\hat{j}`)).toEqual({
+      kind: "vector",
+      name: "v",
+      native: "v_{vec}",
+      value: A("2", "5"),
+    });
+    expect(translate(String.raw`\begin{bmatrix}1&2\end{bmatrix}`)).toBe(
+      V("1", "2")
+    );
+  });
+
+  test("written back in each form", () => {
+    expect(formatVector(["1", "-2", "a+b"], "matrix")).toBe(
+      String.raw`\begin{bmatrix}1&-2&a+b\end{bmatrix}`
+    );
+    expect(formatVector(["1", "-2", "a+b"], "hats")).toBe(
+      String.raw`\hat{i}-2\hat{j}+\left(a+b\right)\hat{k}`
+    );
+    expect(formatVector(["0", "3"], "hats")).toBe(String.raw`3\hat{j}`);
+    expect(formatText(["1", "−2", "0"], "hats")).toBe("î − 2ĵ");
+    expect(formatText(["1", "2"], "matrix")).toBe("[1  2]");
+  });
+
+  test("each form read back is the same vector", () => {
+    expect(formatVector(["1", "2"], "column")).toBe(
+      String.raw`\begin{bmatrix}1\\2\end{bmatrix}`
+    );
+    for (const form of ["angles", "matrix", "column", "hats"] as const)
+      expect(
+        normalizeForms(
+          String.raw`\overrightarrow{v}=` +
+            formatVector(["4", "-1", "x"], form),
+          3
+        )
+      ).toBe(String.raw`\overrightarrow{v}=` + A("4", "-1", "x"));
   });
 });

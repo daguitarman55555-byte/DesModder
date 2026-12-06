@@ -25,7 +25,12 @@ import {
   STAND_IN,
   translate as translateLatex,
   components,
+  formatText,
+  formatVector,
+  friendlyMessage,
+  typedForm,
   type Dimensions,
+  type Form,
   type VectorRow,
 } from "./syntax";
 import { definitionsOf, workOut, type Worked } from "./symbolic";
@@ -39,6 +44,7 @@ import {
   PARAMETER,
   roundTo,
   tailLatex,
+  tailPoint,
   validPlacement,
   type Curve,
   type Direction,
@@ -46,6 +52,10 @@ import {
   type Placement,
 } from "./placement";
 import { watchArrows } from "./arrow";
+import {
+  Scene3DLayer,
+  type SceneProbe3D,
+} from "../../field-rendering/Scene3DLayer";
 import { RowLine, type LineInfo } from "./RowLine";
 import "./style.less";
 
@@ -71,15 +81,16 @@ const OPERATOR_NAMES = ["vec", "proj", "unit", "angle", "cross"];
 
 const SAMPLES = 200;
 
-/** ⟨a, b⟩ as numbers, when that is exactly what was typed. */
-function literal(value: string): [number, number] | undefined {
+/** ⟨a, b⟩ or ⟨a, b, c⟩ as numbers, when that is exactly what was typed. */
+function literal(value: string): number[] | undefined {
   const v = value.trim();
   if (!v.startsWith("\\left\\langle") || groupEnd(v, 0) !== v.length)
     return undefined;
   const inside = v.slice("\\left\\langle".length, -"\\right\\rangle".length);
   const parts = splitTop(inside).map((p) => Number(p.replace(/\s/g, "")));
-  return parts.length === 2 && parts.every(Number.isFinite)
-    ? [parts[0], parts[1]]
+  return (parts.length === 2 || parts.length === 3) &&
+    parts.every(Number.isFinite)
+    ? parts
     : undefined;
 }
 
@@ -102,8 +113,15 @@ interface Drag {
   id: string;
   part: Part;
   /** Tail minus where the pointer went down, in math units. */
-  offset: [number, number];
-  tail: [number, number];
+  offset: number[];
+  tail: number[];
+}
+
+/** The 3D calculator's box, read from its settings. */
+interface Box {
+  x: [number, number];
+  y: [number, number];
+  z: [number, number];
 }
 
 export default class VectorRows extends PluginController {
@@ -131,7 +149,7 @@ export default class VectorRows extends PluginController {
   /** Live changes while dragging, written to the row when the drag ends. */
   private readonly overrides = new Map<
     string,
-    Placement & { value?: [number, number] }
+    Placement & { value?: number[] }
   >();
   /**
    * HelperExpressions by LaTeX: a vector's numbers, a curve's samples. Kept,
@@ -147,6 +165,9 @@ export default class VectorRows extends PluginController {
   /** Each row's value worked out symbolically, where it has a rule. */
   private readonly worked = new Map<string, Worked>();
   private hover?: Part;
+  /** Grab handles on tips and tails in space, where Desmos drags nothing. */
+  private layer3d?: Scene3DLayer;
+  private fieldStyle?: HTMLStyleElement;
 
   afterEnable() {
     this.dims = this.cc.is3dProduct() ? 3 : 2;
@@ -283,7 +304,9 @@ export default class VectorRows extends PluginController {
       rows,
       rows.map((r) => this.dsm.metadata?.getDsmItemModel(r.id)?.vectorRows),
       [...this.overrides],
-      bounds && [bounds.left, bounds.right, bounds.bottom, bounds.top],
+      this.dims === 3
+        ? this.box()
+        : bounds && [bounds.left, bounds.right, bounds.bottom, bounds.top],
     ]);
     if (signature === this.signature) return;
     this.signature = signature;
@@ -293,9 +316,7 @@ export default class VectorRows extends PluginController {
       const read = readRow(row.latex, this.dims);
       if (read) this.reads.set(row.id, { row, read });
     }
-    // Attaching and dragging are on the flat graph only, so far.
-    if (this.dims === 2) this.findCurves();
-    else this.curves.clear();
+    this.findCurves();
     this.workOutRows();
     const statements = new Map<string, string>();
     const extras = new Map<string, Extra>();
@@ -352,15 +373,23 @@ export default class VectorRows extends PluginController {
       let curve: Curve | undefined;
       if (read?.kind === "curve") {
         const part = (c: string) =>
-          renameVariable(translateLatex(c), read.parameter, PARAMETER);
+          renameVariable(
+            translateLatex(c, { dims: this.dims }),
+            read.parameter,
+            PARAMETER
+          );
+        const parts = [read.x, read.y, ...(read.z ? [read.z] : [])].map(part);
+        if (this.dims === 3 && parts.length === 2) parts.push("0");
         curve = {
-          body: String.raw`\left(${part(read.x)},${part(read.y)}\right)`,
+          body: String.raw`\left(${parts.join(",")}\right)`,
           lo: orDefault(row.domain?.min, "0"),
           hi: orDefault(row.domain?.max, "1"),
           shown: read.parameter,
+          size: parts.length as 2 | 3,
         };
       } else if (!read) curve = curveOfRow(row.latex, row.domain);
-      if (!curve) continue;
+      // In space, y = f(x) is a surface: only curves in three coordinates.
+      if (!curve || curve.size !== this.dims) continue;
       let k = this.curveNumbers.get(row.id);
       if (k === undefined) {
         k = this.curveNumbers.size + 1;
@@ -388,10 +417,9 @@ export default class VectorRows extends PluginController {
       translateLatex(latex, { dims: this.dims });
     switch (read.kind) {
       case "vector": {
-        // In space a vector is drawn from the origin, for now.
-        const placement = space ? {} : this.livePlacement(row.id);
+        const placement = this.livePlacement(row.id);
         const value = placement.value
-          ? String.raw`\left\langle ${numberLatex(placement.value[0])},${numberLatex(placement.value[1])}\right\rangle`
+          ? String.raw`\left\langle ${placement.value.map(numberLatex).join(",")}\right\rangle`
           : read.value;
         const typed = translate(value);
         const on = placement.on ? this.curves.get(placement.on) : undefined;
@@ -410,15 +438,20 @@ export default class VectorRows extends PluginController {
             numberLatex(placement.at ?? 0),
             direction,
             length,
-            raw
+            raw,
+            this.dims
           );
         }
         extras.set(`dsm-vr-def-${row.id}`, {
           latex: `${read.native}=${definition}`,
         });
-        extras.set(`dsm-vr-tail-${row.id}`, {
-          latex: `${tail}=${space ? O : tailLatex(placement, c)}`,
-        });
+        const from =
+          c && placement.at !== undefined
+            ? tailLatex(placement, c)
+            : placement.tail?.length === this.dims
+              ? tailPoint(placement.tail)
+              : O;
+        extras.set(`dsm-vr-tail-${row.id}`, { latex: `${tail}=${from}` });
         return String.raw`\operatorname{vector}\left(${tail},${tail}+${read.native}\right)`;
       }
       case "curve": {
@@ -434,15 +467,22 @@ export default class VectorRows extends PluginController {
       case "field": {
         const grid = companion(read.native, "vrg");
         const step = companion(read.native, "vrs");
+        const inputs = space ? "x,y,z" : "x,y";
+        const parts = [read.x, read.y, ...(read.z ? [read.z] : [])]
+          .map(translate)
+          .join(",");
         extras.set(`dsm-vr-def-${row.id}`, {
-          latex: String.raw`${read.native}\left(x,y\right)=\operatorname{vector}\left(${O},\left(${translate(read.x)},${translate(read.y)}\right)\right)`,
+          latex: String.raw`${read.native}\left(${inputs}\right)=\operatorname{vector}\left(${O},\left(${parts}\right)\right)`,
         });
-        const g = this.grid();
+        const g = space ? this.grid3D() : this.grid();
         extras.set(`dsm-vr-grid-${row.id}`, { latex: `${grid}=${g.latex}` });
         extras.set(`dsm-vr-step-${row.id}`, {
           latex: `${step}=${numberLatex(g.step)}`,
         });
-        const v = String.raw`${read.native}\left(${grid}.x,${grid}.y\right)`;
+        const at = space
+          ? `${grid}.x,${grid}.y,${grid}.z`
+          : `${grid}.x,${grid}.y`;
+        const v = String.raw`${read.native}\left(${at}\right)`;
         return String.raw`\operatorname{vector}\left(${grid},${grid}+0.8${step}\frac{${v}}{\max\left(\left|${v}\right|\right)}\right)`;
       }
       case "expression":
@@ -469,6 +509,43 @@ export default class VectorRows extends PluginController {
     return {
       step,
       latex: String.raw`\left(${numberLatex(x0)}+${s}i,${numberLatex(y0)}+${s}j\right)\operatorname{for}i=\left[0,...,${n}\right],j=\left[0,...,${m}\right]`,
+    };
+  }
+
+  /** The 3D calculator's box, from its settings; ±10 where unset. */
+  private box(): Box {
+    const settings = this.calc.settings as unknown as Record<string, unknown>;
+    const range = (lo: string, hi: string): [number, number] => {
+      const a = Number(settings[lo]);
+      const b = Number(settings[hi]);
+      return Number.isFinite(a) && Number.isFinite(b) && b > a
+        ? [a, b]
+        : [-10, 10];
+    };
+    return {
+      x: range("xmin", "xmax"),
+      y: range("ymin", "ymax"),
+      z: range("zmin", "zmax"),
+    };
+  }
+
+  /**
+   * A field's arrows in space: a grid through the box, 7 a side, so 343
+   * arrows. Denser hides the shape behind its own arrowheads.
+   */
+  private grid3D() {
+    const b = this.box();
+    const step = niceStep(
+      Math.max(b.x[1] - b.x[0], b.y[1] - b.y[0], b.z[1] - b.z[0]) / 7
+    );
+    const start = (r: [number, number]) => Math.ceil(r[0] / step) * step;
+    const count = (r: [number, number]) =>
+      Math.max(0, Math.floor((r[1] - start(r)) / step));
+    const s = numberLatex(step);
+    const [x0, y0, z0] = [start(b.x), start(b.y), start(b.z)].map(numberLatex);
+    return {
+      step,
+      latex: String.raw`\left(${x0}+${s}i,${y0}+${s}j,${z0}+${s}k\right)\operatorname{for}i=\left[0,...,${count(b.x)}\right],j=\left[0,...,${count(b.y)}\right],k=\left[0,...,${count(b.z)}\right]`,
     };
   }
 
@@ -512,14 +589,48 @@ export default class VectorRows extends PluginController {
       if (read.kind === "vector") this.helper(this.valuesLatex(read.native));
     }
     for (const { k } of this.curves.values()) {
-      for (const axis of ["x", "y"]) this.helper(this.samplesLatex(k, axis));
+      for (const axis of this.axes()) this.helper(this.samplesLatex(k, axis));
       this.helper(this.rangeLatex(k));
     }
+    if (this.dims === 3) this.placeHandles3D();
+    this.hideFieldValues();
+  }
+
+  /**
+   * A field row evaluates to the list of its arrows, which Desmos shows as
+   * "315 element list" under it: true, but about the plugin's drawing, not
+   * the field typed. Hidden for field rows only.
+   */
+  private hideFieldValues() {
+    const ids = [...this.reads]
+      .filter(([, { read }]) => read.kind === "field")
+      .map(([id]) => id);
+    const css = ids
+      .map(
+        (id) =>
+          `.dcg-expressionitem[expr-id="${CSS.escape(id)}"] .dcg-evaluation-container{display:none}`
+      )
+      .join("\n");
+    if (!css) {
+      this.fieldStyle?.remove();
+      this.fieldStyle = undefined;
+      return;
+    }
+    if (!this.fieldStyle) {
+      this.fieldStyle = document.createElement("style");
+      this.fieldStyle.dataset.dsm = "vector-rows-fields";
+      document.head.appendChild(this.fieldStyle);
+    }
+    if (this.fieldStyle.textContent !== css) this.fieldStyle.textContent = css;
+  }
+
+  private axes() {
+    return this.dims === 3 ? ["x", "y", "z"] : ["x", "y"];
   }
 
   private valuesLatex(native: string) {
     const t = companion(native, "vrt");
-    const axes = this.dims === 3 ? ["x", "y", "z"] : ["x", "y"];
+    const axes = this.axes();
     const parts = [
       ...axes.map((a) => `${native}.${a}`),
       ...axes.map((a) => `${t}.${a}`),
@@ -568,12 +679,16 @@ export default class VectorRows extends PluginController {
   private samplesOf(id: string) {
     const c = this.curves.get(id);
     if (!c) return undefined;
-    const xs = this.helpers.get(this.samplesLatex(c.k, "x"))?.listValue;
-    const ys = this.helpers.get(this.samplesLatex(c.k, "y"))?.listValue;
+    const lists = this.axes().map(
+      (axis) => this.helpers.get(this.samplesLatex(c.k, axis))?.listValue
+    );
     const range = this.helpers.get(this.rangeLatex(c.k))?.listValue;
-    return xs && ys && range?.length === 2 && xs.length === ys.length
-      ? { xs, ys, lo: range[0], hi: range[1] }
-      : undefined;
+    const [xs] = lists;
+    if (!xs || range?.length !== 2) return undefined;
+    if (lists.some((l) => l?.length !== xs.length)) return undefined;
+    // Each sample as a point: (x, y) or (x, y, z).
+    const points = xs.map((_, i) => lists.map((l) => l![i]));
+    return { points, lo: range[0], hi: range[1] };
   }
 
   // ---- the line under a row -----------------------------------------------
@@ -589,19 +704,34 @@ export default class VectorRows extends PluginController {
     const { read } = entry;
     if (read.kind === "unsupported")
       return { label: "Not yet", error: read.message };
-    if (read.kind === "curve") return { label: "Vector curve" };
-    if (read.kind === "field") return { label: "Vector field" };
-    const exact = this.worked.get(id)?.latex;
-    if (read.kind === "expression")
-      return { label: "Vector expression", exact };
-    const values = this.valuesOf(id);
     const placement = this.livePlacement(id);
+    const form: Form = placement.form ?? typedForm(entry.row.latex);
+    // Desmos's own complaint, in the names the user typed.
+    const analysis = (
+      this.calc.expressionAnalysis as Record<
+        string,
+        { isError?: boolean; errorMessage?: string } | undefined
+      >
+    )[id];
+    if (analysis?.isError && analysis.errorMessage)
+      return {
+        label: "Vector",
+        error: friendlyMessage(analysis.errorMessage),
+      };
+    if (read.kind === "curve") return { label: "Vector curve", form };
+    if (read.kind === "field") return { label: "Vector field", form };
+    const worked = this.worked.get(id)?.latex;
+    const parts = worked === undefined ? undefined : components(worked);
+    const exact = parts ? formatVector(parts, form) : worked;
+    if (read.kind === "expression")
+      return { label: "Vector expression", exact, form };
+    const values = this.valuesOf(id);
     const on = placement.on ? this.curves.get(placement.on) : undefined;
     const curveRow = on && this.rows.find((r) => r.id === placement.on);
-    const info: LineInfo = { label: "Vector", exact };
+    const info: LineInfo = { label: "Vector", exact, form };
     if (values) {
       const name = read.name.replace(/_\{(.*)\}/, "$1");
-      info.values = `⟨${values.n.map(shown).join(", ")}⟩   |${name}| = ${shown(Math.hypot(...values.n))}`;
+      info.values = `${formatText(values.n.map(shown), form)}   |${name}| = ${shown(Math.hypot(...values.n))}`;
       if (!on && values.t.some((c) => c !== 0))
         info.tail = `from (${values.t.map(shown).join(", ")})`;
     }
@@ -647,8 +777,33 @@ export default class VectorRows extends PluginController {
     const values = this.valuesOf(id);
     const p = this.placementOf(id);
     this.writePlacement(id, {
-      tail: values ? [values.t[0], values.t[1]] : p.tail,
+      tail: values ? [...values.t] : p.tail,
+      ...(p.form ? { form: p.form } : {}),
     });
+  }
+
+  /**
+   * How the row shows its vector: ⟨…⟩, [ … ] or a sum of î, ĵ, k̂. A row
+   * defined by its components is rewritten in the new form too, so what is
+   * typed and what is shown agree.
+   */
+  setForm(id: string, form: Form) {
+    const p = this.placementOf(id);
+    // Kept even for ⟨…⟩: a row typed with î shows ⟨…⟩ once that is chosen.
+    this.writePlacement(id, { ...p, form });
+    const entry = this.reads.get(id);
+    if (!entry) return;
+    const { row, read } = entry;
+    let parts: string[] | undefined;
+    if (read.kind === "vector") parts = components(read.value);
+    else if (read.kind === "curve" || read.kind === "field")
+      parts = [read.x, read.y, ...(read.z === undefined ? [] : [read.z])];
+    const eq = row.latex.indexOf("=");
+    if (!parts || eq < 0) return;
+    const latex = row.latex.slice(0, eq + 1) + formatVector(parts, form);
+    const write = () => this.calc.setExpression({ id, latex });
+    if (this.dispatching()) setTimeout(write, 0);
+    else write();
   }
 
   // ---- dragging -----------------------------------------------------------
@@ -812,19 +967,27 @@ export default class VectorRows extends PluginController {
     this.requestViews();
   };
 
-  /** The closest sampled point of these curves to `p`, in pixels. */
-  private nearestOnCurves(p: [number, number], ids: string[]) {
+  /**
+   * The closest sampled point of these curves to `p`: in pixels on the flat
+   * graph, in space as a share of the box's longest side.
+   */
+  private nearestOnCurves(p: readonly number[], ids: string[]) {
     let best: { id: string; at: number; d: number; shown: string } | undefined;
+    const side = this.boxSide();
+    const measure = (q: number[]) =>
+      this.dims === 3
+        ? Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) / side
+        : this.distance(q, p);
     for (const id of ids) {
       const c = this.curves.get(id);
       const samples = this.samplesOf(id);
       if (!c || !samples) continue;
       const row = this.rows.find((r) => r.id === id);
       if (!row || row.hidden) continue;
-      const { xs, ys, lo, hi } = samples;
-      for (let i = 0; i < xs.length; i++) {
-        if (!Number.isFinite(xs[i]) || !Number.isFinite(ys[i])) continue;
-        const d = this.distance([xs[i], ys[i]], p);
+      const { points, lo, hi } = samples;
+      for (let i = 0; i < points.length; i++) {
+        if (!points[i].every(Number.isFinite)) continue;
+        const d = measure(points[i]);
         if (!best || d < best.d)
           best = {
             id,
@@ -847,37 +1010,131 @@ export default class VectorRows extends PluginController {
     this.setCursor(undefined);
     e.preventDefault();
     e.stopImmediatePropagation();
-    const override = this.overrides.get(drag.id);
-    this.overrides.delete(drag.id);
-    const entry = this.reads.get(drag.id);
+    this.commit(drag.id);
+  };
+
+  /** A drag's live changes written to the row: its value, or its tail. */
+  private commit(id: string) {
+    const override = this.overrides.get(id);
+    this.overrides.delete(id);
+    const entry = this.reads.get(id);
     if (!override || entry?.read.kind !== "vector") {
       this.schedule();
       return;
     }
     if (override.value) {
-      const [a, b] = override.value;
       this.calc.setExpression({
-        id: drag.id,
-        latex: String.raw`\overrightarrow{${entry.read.name}}=\left\langle ${numberLatex(a)},${numberLatex(b)}\right\rangle`,
+        id,
+        latex: String.raw`\overrightarrow{${entry.read.name}}=${formatVector(
+          override.value.map(numberLatex),
+          this.placementOf(id).form
+        )}`,
       });
     } else {
       const { value: _value, ...placement } = override;
-      const next: Placement = { ...this.placementOf(drag.id), ...placement };
+      const next: Placement = { ...this.placementOf(id), ...placement };
       if (next.on === undefined) {
         delete next.on;
         delete next.at;
       } else delete next.tail;
       this.writePlacement(
-        drag.id,
+        id,
         Object.fromEntries(
           Object.entries(next).filter(([, v]) => v !== undefined)
         ) as Placement
       );
     }
-  };
+  }
+
+  // ---- dragging in space --------------------------------------------------
+
+  /** The box's longest side, the unit nearness is judged by in space. */
+  private boxSide() {
+    const b = this.box();
+    return Math.max(b.x[1] - b.x[0], b.y[1] - b.y[0], b.z[1] - b.z[0]);
+  }
+
+  /**
+   * A tip and a tail handle for each shown vector. Desmos 3D drags no point
+   * of its own, so the shared scene layer takes the press, moves the handle
+   * in the plane facing the viewer, and lets go; the row is written once,
+   * on release, as on the flat graph.
+   */
+  private placeHandles3D() {
+    this.layer3d ??= new Scene3DLayer(this.calc);
+    const probes: SceneProbe3D[] = [];
+    const point = (v: readonly number[]) =>
+      v.length === 3 ? ([v[0], v[1], v[2]] as const) : undefined;
+    for (const [id, { row, read }] of this.reads) {
+      if (read.kind !== "vector" || row.hidden) continue;
+      const placement = this.livePlacement(id);
+      const tipFree =
+        (placement.direction === undefined || !placement.on) &&
+        literal(read.value) !== undefined;
+      probes.push({
+        at: () => {
+          const v = this.valuesOf(id);
+          return v && point(v.t);
+        },
+        move: (to) => this.moveTail3D(id, to),
+        release: () => this.commit(id),
+      });
+      if (tipFree)
+        probes.push({
+          at: () => {
+            const v = this.valuesOf(id);
+            return v && point(v.t.map((t, i) => t + v.n[i]));
+          },
+          move: (to) => {
+            const v = this.valuesOf(id);
+            if (!v) return;
+            const step = dragStep(this.boxSide() / 600);
+            this.moveLive(id, {
+              value: to.map((c, i) => roundTo(c - v.t[i], step)),
+            });
+          },
+          release: () => this.commit(id),
+        });
+    }
+    this.layer3d.set([], probes);
+  }
+
+  /** A tail dragged in space: onto a curve when near one, else free. */
+  private moveTail3D(id: string, to: readonly number[]) {
+    const step = dragStep(this.boxSide() / 600);
+    const attachedTo = this.livePlacement(id).on;
+    const near = this.nearestOnCurves(
+      to,
+      attachedTo ? [attachedTo] : [...this.curves.keys()]
+    );
+    // A twenty-fifth of the box takes hold; a tenth lets go.
+    const keep = attachedTo ? 0.1 : 0.04;
+    this.moveLive(
+      id,
+      near && near.d < keep
+        ? { on: near.id, at: near.at, tail: undefined }
+        : {
+            on: undefined,
+            at: undefined,
+            tail: to.map((c) => roundTo(c, step)),
+          }
+    );
+  }
+
+  /** A drag's change shown at once, written to the row on release. */
+  private moveLive(id: string, change: Placement & { value?: number[] }) {
+    this.overrides.set(id, { ...this.overrides.get(id), ...change });
+    this.read();
+    this.bridge?.setExtras(this.extras);
+    this.requestViews();
+  }
 
   afterDisable() {
     this.active = false;
+    this.layer3d?.stop();
+    this.layer3d = undefined;
+    this.fieldStyle?.remove();
+    this.fieldStyle = undefined;
     this.drag = undefined;
     this.overrides.clear();
     this.setCursor(undefined);

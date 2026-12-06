@@ -37,6 +37,26 @@ export function nativeName(name: string): string {
   return `${base[0]}_{vec${base.slice(1)}${sub}}`;
 }
 
+/**
+ * A Desmos message with the plugin's identifiers named as the user typed
+ * them: 'v_{vec}' is v⃗, v_{vrt} is v⃗'s tail, c_{vrp1} the curve it is on.
+ */
+export function friendlyMessage(message: string): string {
+  return message
+    .replace(
+      // Desmos writes q_{vec} as q_vec in its messages.
+      /([A-Za-z])_\{?vec([A-Za-z]*)([0-9]*)\}?/g,
+      (_, first: string, rest: string, sub: string) =>
+        `${first}${rest}${sub ? `_${sub}` : ""}⃗`
+    )
+    .replace(
+      /([A-Za-z])_\{?vr[trgs]([A-Za-z]*)([0-9]*)\}?/g,
+      (_, first: string, rest: string, sub: string) =>
+        `${first}${rest}${sub ? `_${sub}` : ""}⃗ (drawn by Vector Rows)`
+    )
+    .replace(/[a-z]_\{?vrp[0-9]*\}?/g, "a curve's point");
+}
+
 // ---- balanced groups ------------------------------------------------------
 
 /**
@@ -143,6 +163,221 @@ function replaceCalls(
 
 const paren = (s: string) => String.raw`\left(${s}\right)`;
 
+// ---- other ways to write a vector -----------------------------------------
+
+/**
+ * How a vector is written: ⟨a, b, c⟩, a one-row matrix [a b c], a
+ * one-column matrix, or a sum of the unit vectors a î + b ĵ + c k̂. All are
+ * read alike; the form only says how a row shows it.
+ */
+export type Form = "angles" | "matrix" | "column" | "hats";
+
+const BEGIN = "\\begin{bmatrix}";
+const END = "\\end{bmatrix}";
+const HAT = /\\hat\{([ijk])\}/;
+const BASIS = ["i", "j", "k"];
+
+/**
+ * Depth-aware scan: calls `at` for every top-level character index, and
+ * stops when it returns true.
+ */
+function scanTop(s: string, at: (i: number) => unknown) {
+  let depth = 0;
+  for (let i = 0; i < s.length; i++) {
+    if (s.startsWith("\\left", i) || s.startsWith("\\begin", i)) depth++;
+    else if (s.startsWith("\\right", i) || s.startsWith("\\end", i)) depth--;
+    else if (s[i] === "{") depth++;
+    else if (s[i] === "}") depth--;
+    else if (depth === 0 && at(i) === true) return;
+  }
+}
+
+/** The end of the bmatrix starting at `start`, just past its \end{bmatrix}. */
+function matrixEnd(s: string, start: number): number {
+  let depth = 0;
+  for (let i = start; i < s.length; i++) {
+    if (s.startsWith(BEGIN, i)) depth++;
+    else if (s.startsWith(END, i) && --depth === 0) return i + END.length;
+  }
+  return -1;
+}
+
+/**
+ * The entries of a matrix's inside when it is a vector: one row [a b c] or
+ * one column [a; b; c], with two entries or more. Undefined for anything
+ * squarer, which stays Desmos's matrix.
+ */
+function vectorEntries(inside: string): string[] | undefined {
+  const grid: string[][] = [[]];
+  let from = 0;
+  const cut = (i: number, newRow: boolean, width: number) => {
+    grid[grid.length - 1].push(inside.slice(from, i).trim());
+    if (newRow) grid.push([]);
+    from = i + width;
+  };
+  scanTop(inside, (i) => {
+    // The second backslash of \\ is not the start of another.
+    if (i < from) return;
+    if (inside.startsWith("\\\\", i)) cut(i, true, 2);
+    else if (inside[i] === "&") cut(i, false, 1);
+  });
+  cut(inside.length, false, 0);
+  if (grid.length === 1 && grid[0].length >= 2) return grid[0];
+  if (grid.length >= 2 && grid.every((row) => row.length === 1))
+    return grid.map((row) => row[0]);
+  return undefined;
+}
+
+/**
+ * `a\hat{i}+b\hat{j}+c\hat{k}` as its components, when that is all it is:
+ * every term a coefficient times one unit vector. 2 parts unless k̂ is used
+ * or the graph is in space.
+ */
+function hatComponents(s: string, dims: Dimensions): string[] | undefined {
+  if (!HAT.test(s)) return undefined;
+  const terms: string[] = [];
+  let from = 0;
+  scanTop(s, (i) => {
+    if ((s[i] === "+" || s[i] === "-") && i > 0) {
+      terms.push(s.slice(from, i));
+      from = i;
+    }
+  });
+  terms.push(s.slice(from));
+  const sums: string[][] = [[], [], []];
+  for (const raw of terms) {
+    const term = raw.trim();
+    const m = /^(.*?)(?:\\cdot)?\s*\\hat\{([ijk])\}$/.exec(term);
+    if (!m || HAT.test(m[1])) return undefined;
+    let coefficient = m[1].trim();
+    if (coefficient === "" || coefficient === "+") coefficient += "1";
+    else if (coefficient === "-") coefficient = "-1";
+    sums[BASIS.indexOf(m[2])].push(coefficient);
+  }
+  const join = (cs: string[]) =>
+    cs.length === 0
+      ? "0"
+      : cs
+          .map((c, i) =>
+            i === 0 ? c.replace(/^\+/, "") : /^[+-]/.test(c) ? c : `+${c}`
+          )
+          .join("");
+  const size = dims === 3 || sums[2].length > 0 ? 3 : 2;
+  return sums.slice(0, size).map(join);
+}
+
+const angles = (parts: string[]) =>
+  String.raw`\left\langle ${parts.join(",")}\right\rangle`;
+
+/**
+ * A row with its vectors in the plugin's one notation, ⟨…⟩: one-row
+ * matrices and unit-vector sums turned into angle brackets. A whole side
+ * that is a sum of unit vectors becomes one ⟨…⟩, so r(t) = cos t î + sin t ĵ
+ * is a curve; a unit vector anywhere else becomes its own ⟨…⟩.
+ */
+export function normalizeForms(latex: string, dims: Dimensions = 2): string {
+  let out = latex;
+  // One-row matrices, innermost last-first, as replaceGroups does.
+  for (let guard = 0; guard < 50; guard++) {
+    let start = out.lastIndexOf(BEGIN);
+    let replaced = false;
+    while (start >= 0) {
+      const end = matrixEnd(out, start);
+      const entries =
+        end > 0 &&
+        vectorEntries(out.slice(start + BEGIN.length, end - END.length));
+      if (entries) {
+        out = out.slice(0, start) + angles(entries) + out.slice(end);
+        replaced = true;
+        break;
+      }
+      // lastIndexOf(…, -1) still finds a match at 0: stop there instead.
+      start = start === 0 ? -1 : out.lastIndexOf(BEGIN, start - 1);
+    }
+    if (!replaced) break;
+  }
+  if (!HAT.test(out)) return out;
+  // A whole side of `=` that is a unit-vector sum.
+  let eq = -1;
+  scanTop(out, (i) => {
+    if (out[i] === "=") {
+      eq = i;
+      return true;
+    }
+  });
+  const lhs = out.slice(0, eq + 1);
+  const whole = hatComponents(out.slice(eq + 1), dims);
+  if (whole) return lhs + angles(whole);
+  const unit = (b: string) => {
+    const n = dims === 3 || b === "k" ? 3 : 2;
+    return angles(
+      Array.from({ length: n }, (_, i) => (BASIS[i] === b ? "1" : "0"))
+    );
+  };
+  return out.replace(new RegExp(HAT.source, "g"), (_, b: string) => unit(b));
+}
+
+/** A coefficient needs brackets before î when it is a sum, not a product. */
+function coefficient(c: string): string | undefined {
+  const t = c.trim();
+  if (t === "0") return undefined;
+  if (t === "1") return "";
+  if (t === "-1") return "-";
+  let sum = false;
+  scanTop(t, (i) => {
+    if ((t[i] === "+" || t[i] === "-") && i > 0) sum = true;
+    return sum;
+  });
+  return sum ? paren(t) : t;
+}
+
+/** The form a row was typed in: what it shows until another is chosen. */
+export function typedForm(latex: string): Form {
+  if (/\\hat\{[ijk]\}/.test(latex)) return "hats";
+  const start = latex.indexOf(BEGIN);
+  if (start < 0) return "angles";
+  const end = matrixEnd(latex, start);
+  const inside = latex.slice(start + BEGIN.length, end - END.length);
+  return end > 0 && inside.includes("\\\\") ? "column" : "matrix";
+}
+
+/** Components written in `form`, as Desmos LaTeX. */
+export function formatVector(parts: string[], form: Form = "angles"): string {
+  if (form === "matrix")
+    return String.raw`\begin{bmatrix}${parts.join("&")}\end{bmatrix}`;
+  if (form === "column")
+    return String.raw`\begin{bmatrix}${parts.join("\\\\")}\end{bmatrix}`;
+  if (form === "angles" || parts.length > 3) return angles(parts);
+  const terms = parts
+    .map((p, i) => {
+      const c = coefficient(p);
+      return c === undefined ? undefined : String.raw`${c}\hat{${BASIS[i]}}`;
+    })
+    .filter((t): t is string => t !== undefined);
+  if (terms.length === 0) return String.raw`0\hat{i}`;
+  return terms
+    .map((t, i) => (i > 0 && !t.startsWith("-") ? `+${t}` : t))
+    .join("");
+}
+
+/** Components written in `form` as plain text, for the line under a row. */
+export function formatText(parts: string[], form: Form = "angles"): string {
+  if (form === "matrix") return `[${parts.join("  ")}]`;
+  if (form === "column") return `[${parts.join("; ")}]`;
+  if (form === "angles" || parts.length > 3) return `⟨${parts.join(", ")}⟩`;
+  const units = ["î", "ĵ", "k̂"];
+  const terms: string[] = [];
+  parts.forEach((p, i) => {
+    if (p === "0") return;
+    const negative = p.startsWith("−") || p.startsWith("-");
+    const size = negative ? p.slice(1) : p;
+    const body = `${size === "1" ? "" : size}${units[i]}`;
+    if (terms.length === 0) terms.push(negative ? `−${body}` : body);
+    else terms.push(negative ? `− ${body}` : `+ ${body}`);
+  });
+  return terms.length ? terms.join(" ") : "0";
+}
+
 // ---- typing ---------------------------------------------------------------
 
 /**
@@ -161,6 +396,11 @@ export function rewriteTyped(latex: string): string {
       "g"
     ),
     String.raw`\overrightarrow{$1}`
+  );
+  // hat(i), hat(j), hat(k): the unit vectors, typed the way vec(v) is.
+  out = out.replace(
+    /(?:\\operatorname\{hat\}|(?<![A-Za-z\\])hat)\\left\(([ijk])\\right\)/g,
+    String.raw`\hat{$1}`
   );
   if (!/\\overrightarrow|\\langle/.test(out)) return out;
   for (let guard = 0; guard < 20; guard++) {
@@ -194,7 +434,14 @@ export type VectorRow =
       z?: string;
     }
   /** vec(F)(x,y)=⟨P,Q⟩ : a field. */
-  | { kind: "field"; name: string; native: string; x: string; y: string }
+  | {
+      kind: "field";
+      name: string;
+      native: string;
+      x: string;
+      y: string;
+      z?: string;
+    }
   /** Anything else that uses a vector: drawn or shown as Desmos does. */
   | { kind: "expression"; value: string }
   /** Read as a vector row, but not one that can be drawn yet. */
@@ -215,9 +462,13 @@ export function components(value: string): string[] | undefined {
   return m ? splitTop(m[1]) : undefined;
 }
 
-/** Whether a row is the plugin's: it uses a vector name or ⟨…⟩. */
+/**
+ * Whether a row is the plugin's: it uses a vector name, ⟨…⟩ or a unit
+ * vector. A one-row matrix alone is Desmos's matrix, M = [1 2]; it is read
+ * as a vector only in a row that is already a vector row.
+ */
 export function isVectorRow(latex: string): boolean {
-  return /\\overrightarrow\{|\\left\\langle/.test(latex);
+  return /\\overrightarrow\{|\\left\\langle|\\hat\{[ijk]\}/.test(latex);
 }
 
 /** Why `n` components cannot be drawn here, if they cannot. */
@@ -234,8 +485,8 @@ export function readRow(
   raw: string,
   dims: Dimensions = 2
 ): VectorRow | undefined {
-  const latex = raw.trim();
-  if (!isVectorRow(latex)) return undefined;
+  if (!isVectorRow(raw)) return undefined;
+  const latex = normalizeForms(raw.trim(), dims);
   const fn = FUNCTION.exec(latex);
   if (fn) {
     const [, name, argText, rhs] = fn;
@@ -258,7 +509,7 @@ export function readRow(
         y: parts[1],
         ...(parts.length === 3 ? { z: parts[2] } : {}),
       };
-    if (args.join() === "x,y" && parts.length === 2)
+    if (dims === 2 && args.join() === "x,y" && parts.length === 2)
       return {
         kind: "field",
         name,
@@ -266,11 +517,22 @@ export function readRow(
         x: parts[0],
         y: parts[1],
       };
+    if (dims === 3 && args.join() === "x,y,z" && parts.length === 3)
+      return {
+        kind: "field",
+        name,
+        native: nativeName(name),
+        x: parts[0],
+        y: parts[1],
+        z: parts[2],
+      };
     return {
       kind: "unsupported",
       message:
-        dims === 3 && args.join() === "x,y,z"
-          ? "Fields in space come next; this one is not drawn yet."
+        dims === 3
+          ? args.length >= 2
+            ? "A field in space is in x, y and z, with three components: F(x, y, z) = ⟨P, Q, R⟩."
+            : "A vector function takes one letter, as r(t), or x, y and z, as F(x, y, z)."
           : args.length >= 2
             ? "A field here is in x and y, with two components."
             : "A vector function takes one letter, as r(t), or x and y, as F(x, y).",
@@ -323,7 +585,7 @@ export function translate(
       return String.raw`\operatorname{vector}\left(\left(${origin}\right),\left(${padded.join(",")}\right)\right)`;
     });
   // After a command (\cdot, \times) a space keeps the name its own token.
-  let out = latex.replace(
+  let out = normalizeForms(latex, dims).replace(
     ARROW,
     (_, name: string, offset: number, whole: string) =>
       (/\\[A-Za-z]+$/.test(whole.slice(0, offset)) ? " " : "") +

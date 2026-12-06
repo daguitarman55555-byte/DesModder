@@ -15,8 +15,8 @@ export type Direction = "typed" | "tangent" | "normal" | "acceleration";
 export type Length = "typed" | "unit" | "derivative";
 
 export interface Placement {
-  /** A free tail; the origin when absent. */
-  tail?: [number, number];
+  /** A free tail, with z in 3D; the origin when absent. */
+  tail?: number[];
   /** The row of the curve it is attached to. */
   on?: string;
   /** Where on that curve: its x, or its parameter. */
@@ -25,6 +25,8 @@ export interface Placement {
   direction?: "tangent" | "normal" | "acceleration";
   /** Absent means as typed. Only read when attached and not as typed. */
   length?: "unit" | "derivative";
+  /** How the row shows its vector; absent means as it was typed. */
+  form?: "angles" | "matrix" | "column" | "hats";
 }
 
 /** A row's field as typed, or `fallback` when it is blank. */
@@ -41,8 +43,12 @@ export function validPlacement(raw: unknown): Placement {
   if (!raw || typeof raw !== "object") return {};
   const r = raw as Record<string, unknown>;
   const out: Placement = {};
-  if (Array.isArray(r.tail) && r.tail.length === 2 && r.tail.every(finite))
-    out.tail = [r.tail[0], r.tail[1]];
+  if (
+    Array.isArray(r.tail) &&
+    (r.tail.length === 2 || r.tail.length === 3) &&
+    r.tail.every(finite)
+  )
+    out.tail = [...r.tail];
   if (typeof r.on === "string" && r.on && finite(r.at)) {
     out.on = r.on;
     out.at = r.at;
@@ -54,6 +60,13 @@ export function validPlacement(raw: unknown): Placement {
   )
     out.direction = r.direction;
   if (r.length === "unit" || r.length === "derivative") out.length = r.length;
+  if (
+    r.form === "angles" ||
+    r.form === "matrix" ||
+    r.form === "column" ||
+    r.form === "hats"
+  )
+    out.form = r.form;
   return out;
 }
 
@@ -69,6 +82,8 @@ export interface Curve {
   hi?: string;
   /** What the parameter is called where the row is shown: x, t, θ … */
   shown: string;
+  /** Its points' coordinates: 2 on the flat graph, 3 in space. */
+  size: 2 | 3;
 }
 
 const FUNCTION_ROW =
@@ -92,17 +107,19 @@ export function curveOfRow(
     return {
       body: String.raw`\left(${PARAMETER},${fn[1]}\left(${PARAMETER}\right)\right)`,
       shown: "x",
+      size: 2,
     };
   const graph = /^y=(.+)$/.exec(s);
   if (graph && !/(?<![A-Za-z\\])y(?![A-Za-z_])/.test(graph[1]))
     return {
       body: String.raw`\left(${PARAMETER},${renameVariable(graph[1], "x", PARAMETER)}\right)`,
       shown: "x",
+      size: 2,
     };
   const parametric = /^\\left\((.+)\\right\)$/.exec(s);
   if (parametric && /(?<![A-Za-z\\])t(?![A-Za-z_])/.test(s)) {
     const inside = renameVariable(parametric[1], "t", PARAMETER);
-    // Exactly two parts: a point, not a list or a call.
+    // A point's parts, not a list's or a call's.
     let depth = 0;
     let commas = 0;
     for (let i = 0; i < inside.length; i++) {
@@ -112,12 +129,14 @@ export function curveOfRow(
       else if (inside[i] === "}") depth--;
       else if (inside[i] === "," && depth === 0) commas++;
     }
-    if (commas !== 1) return undefined;
+    // Two parts on the flat graph; three is a curve in space.
+    if (commas !== 1 && commas !== 2) return undefined;
     return {
       body: String.raw`\left(${inside}\right)`,
       lo: orDefault(domain?.min, "0"),
       hi: orDefault(domain?.max, "1"),
       shown: "t",
+      size: commas === 2 ? 3 : 2,
     };
   }
   return undefined;
@@ -131,25 +150,37 @@ export function curveOfRow(
  * The tangent is c′ at `at`: for y = f(x), ⟨1, f′(x)⟩; for a parametric
  * curve, its velocity. Desmos differentiates a point-valued function to a
  * point (measured on desmos.com 2026-12-06), so the vector is built from it.
+ *
+ * In space no single quarter turn is "left", so the normal there is the
+ * principal normal: the part of the acceleration across the velocity,
+ * a − (a·v / v·v) v, pointing the way the curve turns. On a helix it points
+ * at the axis. Where the curve runs straight it is zero and has no
+ * direction; Desmos then draws nothing, which is the truth.
  */
 export function attachedVector(
   c: string,
   at: string,
   direction: Direction,
   length: Length,
-  typed: string
+  typed: string,
+  dims: 2 | 3 = 2
 ): string {
   if (direction === "typed") return typed;
+  const origin = dims === 3 ? "0,0,0" : "0,0";
+  const vec = (p: string) =>
+    String.raw`\operatorname{vector}\left(\left(${origin}\right),${p}\right)`;
   const d = String.raw`${c}'\left(${at}\right)`;
+  const dd = String.raw`${c}''\left(${at}\right)`;
+  let v: string;
+  if (direction === "tangent") v = vec(d);
   // Acceleration is c″: for y = f(x), ⟨0, f″(x)⟩; for a parametric curve,
   // the second derivative of its position.
-  const along =
-    direction === "tangent"
-      ? d
-      : direction === "acceleration"
-        ? String.raw`${c}''\left(${at}\right)`
-        : String.raw`\left(-${d}.y,${d}.x\right)`;
-  const v = String.raw`\operatorname{vector}\left(\left(0,0\right),${along}\right)`;
+  else if (direction === "acceleration") v = vec(dd);
+  else if (dims === 2) v = vec(String.raw`\left(-${d}.y,${d}.x\right)`);
+  else {
+    const [vel, acc] = [vec(d), vec(dd)];
+    v = String.raw`\left(${acc}-\frac{${acc}\cdot${vel}}{${vel}\cdot${vel}}${vel}\right)`;
+  }
   if (length === "derivative") return v;
   const unit = String.raw`\frac{${v}}{\left|${v}\right|}`;
   if (length === "unit") return unit;
@@ -160,8 +191,12 @@ export function attachedVector(
 export function tailLatex(placement: Placement, curve?: string): string {
   if (curve && placement.at !== undefined)
     return String.raw`${curve}\left(${numberLatex(placement.at)}\right)`;
-  const [x, y] = placement.tail ?? [0, 0];
-  return String.raw`\left(${numberLatex(x)},${numberLatex(y)}\right)`;
+  return tailPoint(placement.tail ?? [0, 0]);
+}
+
+/** A point as Desmos LaTeX, in two or three coordinates. */
+export function tailPoint(coordinates: readonly number[]): string {
+  return String.raw`\left(${coordinates.map(numberLatex).join(",")}\right)`;
 }
 
 /** A number as Desmos LaTeX: no exponent, no needless digits. */

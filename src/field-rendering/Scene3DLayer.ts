@@ -34,6 +34,11 @@ export interface SceneProbe3D {
   at: () => Vec3 | undefined;
   /** The probe dragged here. */
   move: (to: Vec3) => void;
+  /**
+   * The drag is over, after its last move: for a probe whose moves are
+   * shown live and written to its row once (Vector Rows' tips and tails).
+   */
+  release?: () => void;
 }
 
 /** How near the cursor must be to the probe's centre to take hold, in px. */
@@ -290,6 +295,7 @@ export class Scene3DLayer {
     const to = this.pendingMove;
     this.pendingMove = undefined;
     if (to !== undefined) target?.move(to);
+    target?.release?.();
   }
 }
 
