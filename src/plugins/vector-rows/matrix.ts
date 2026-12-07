@@ -48,6 +48,29 @@ export type MatrixRead =
   | { kind: "timesPoint"; A: string; p: string; q: string }
   | { kind: "product"; A: string; B: string };
 
+/**
+ * det(A) written out as ad − bc, for each matrix in `matrices` that has x
+ * or y in it. Desmos holds no matrix of expressions, so it cannot take
+ * det(A) of one ("'det' cannot be applied to a number"), and an integral
+ * of it needs the formula (dailyintegral, easy, 2026-12-07). `latex` is
+ * returned unchanged when it names none of them.
+ */
+export function inlineDeterminants(
+  latex: string,
+  matrices: ReadonlyMap<string, Entries>
+): string {
+  if (!matrices.size) return latex;
+  return latex.replace(
+    /(?:\\det|\\operatorname\{det\})\\left\(([A-Z])\\right\)/g,
+    (whole, name: string) => {
+      const m = matrices.get(name);
+      if (!m) return whole;
+      const [[a, b], [c, d]] = m.map((r) => r.map((e) => L`\left(${e}\right)`));
+      return L`\left(${a}${d}-${b}${c}\right)`;
+    }
+  );
+}
+
 /** Whether `letter` stands alone in `s`: the x of x², not of \exp. */
 export const lone = (letter: string, s: string) =>
   new RegExp(L`(?<![A-Za-z\\])${letter}(?![A-Za-z])`).test(s);

@@ -24,6 +24,7 @@
  */
 import { Aug } from "../../text-mode-core";
 import { cancelTrigQuotient } from "./trigCancel";
+import { withDenominatorsFactored } from "./commonFactor";
 import {
   cancelPowers,
   collectLikeTerms,
@@ -1215,6 +1216,22 @@ function byRewrite(
       );
     } catch (error) {
       if (!(error instanceof IntegrationError)) throw error;
+    }
+  }
+
+  // After everything: a factor shared by every term below the line, taken
+  // out. x + x√(ln x) is x(1 + √(ln x)), and the 1/x that u = ln x needs
+  // appears. Last, because taking a factor out sends an integral others
+  // finish neatly down the half-angle route instead. Algebra, not a
+  // technique: whatever finishes the integral is what is recorded.
+  const factored = withDenominatorsFactored(node);
+  if (factored !== undefined) {
+    const mark = trace.length;
+    try {
+      return antiderivative(factored, variable, depth + 1);
+    } catch (error) {
+      if (!(error instanceof IntegrationError)) throw error;
+      trace.length = mark;
     }
   }
   return undefined;

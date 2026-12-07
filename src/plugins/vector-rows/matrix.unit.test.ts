@@ -1,6 +1,8 @@
 import { describe, expect, test } from "@jest/globals";
 import {
   axisLabels,
+  inlineDeterminants,
+  type Entries,
   describeHessian,
   marchingSquares,
   readDrawn,
@@ -188,5 +190,25 @@ describe("a matrix row's settings", () => {
       point: [1, 0.6],
     });
     expect(validPlacement({ transform: "yes", point: [1, "a"] })).toEqual({});
+  });
+});
+
+describe("det of a matrix of expressions", () => {
+  test("is written out, because Desmos has no matrix of x", () => {
+    const m = new Map<string, Entries>([
+      [
+        "A",
+        [
+          ["a", "b"],
+          ["c", "d"],
+        ],
+      ],
+    ]);
+    expect(inlineDeterminants(L`\int\det\left(A\right)dx`, m)).toBe(
+      L`\int\left(\left(a\right)\left(d\right)-\left(b\right)\left(c\right)\right)dx`
+    );
+    expect(inlineDeterminants(L`\det\left(B\right)`, m)).toBe(
+      L`\det\left(B\right)`
+    );
   });
 });

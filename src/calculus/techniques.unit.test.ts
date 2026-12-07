@@ -969,3 +969,26 @@ describe("what had to be found rather than matched", () => {
     );
   });
 });
+
+describe("a factor shared below the line, taken out", () => {
+  test("x + x√(ln x) is x(1 + √(ln x)), and u = ln x finishes it", () => {
+    // dailyintegral, easy, 2026-12-07: det of the matrix in the problem.
+    // The 1/x that u = ln x needs was hidden inside the sum below the line.
+    const ln = fn("ln", x);
+    const root = fn("sqrt", ln);
+    const integrand = sub(
+      div(add(ln, root), add(x, mul(x, root))),
+      div(fn("ln", ln), mul(x, ln))
+    );
+    const result = integrate(integrand, "x");
+    // ln x > 0 is needed throughout, so the samples sit above e.
+    const samples = [3, 4.5, 6, 8, 11].map((value) => ({ x: value }));
+    expect(
+      agreesOnSamples(
+        (bindings) => numericDerivative(result, "x", bindings),
+        (bindings) => evaluate(integrand, bindings),
+        samples
+      )
+    ).toBe(true);
+  });
+});

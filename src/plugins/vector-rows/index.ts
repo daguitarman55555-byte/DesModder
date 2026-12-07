@@ -78,7 +78,9 @@ import {
 import {
   buildMatrixLayer,
   MatrixEngine,
+  inlineDeterminants,
   readMatrixRow,
+  type Entries,
   type ChipAction,
   type MatrixLayer,
   type MatrixRead,
@@ -393,6 +395,15 @@ export default class VectorRows extends PluginController {
     this.calculusRows.clear();
     this.nablaRows.clear();
     this.matrixReads.clear();
+    // Matrices with x or y in them, whose det(A) Desmos cannot take.
+    const varying = new Map<string, Entries>();
+    if (this.dims === 2)
+      for (const row of rows) {
+        const m = readMatrixRow(toDesmosNotation(row.latex));
+        if (m?.kind === "matrix" && m.varies) varying.set(m.name, m.entries);
+      }
+    /** Rows with det(A) written out: what Desmos is handed for them. */
+    const written = new Map<string, string>();
     for (const row of rows) {
       const nabla = readNablaRow(row.latex);
       if (nabla) {
@@ -400,12 +411,14 @@ export default class VectorRows extends PluginController {
         continue;
       }
       // ⌊x⌋ and the stacked binomial read as Desmos's floor(x) and nCr.
-      const latex = toDesmosNotation(row.latex);
+      let latex = toDesmosNotation(row.latex);
       const matrix = this.dims === 2 ? readMatrixRow(latex) : undefined;
       if (matrix) {
         this.matrixReads.set(row.id, matrix);
         continue;
       }
+      const inlined = inlineDeterminants(latex, varying);
+      if (inlined !== latex) written.set(row.id, (latex = inlined));
       const read = readRow(latex, this.dims);
       if (read) this.reads.set(row.id, { row, read });
       else {
@@ -462,6 +475,10 @@ export default class VectorRows extends PluginController {
         statements.set(id, latex);
       for (const [id, extra] of this.matrixLayer.extras) extras.set(id, extra);
     }
+    // A row with det(A) written out that nothing above drew: Desmos gets the
+    // written-out row, a function of x it can draw or a number it can show.
+    for (const [id, latex] of written)
+      if (!statements.has(id)) statements.set(id, latex);
     this.statements = statements;
     this.extras = extras;
   }
