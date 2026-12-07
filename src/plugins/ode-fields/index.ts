@@ -33,6 +33,8 @@ import {
 } from "./system";
 import { config, type Settings } from "./config";
 import { exactSolution, type Exact } from "./exact";
+import { solvePDE } from "../../calculus/pdeExact";
+import { evaluate } from "../../symbolic";
 import type { Config } from "../../../text-mode-core";
 import type { ActionButton } from "../../core-plugins/expr-action-buttons";
 import "./style.less";
@@ -897,7 +899,54 @@ export default class ODEFields extends PluginController<Settings> {
       } else
         field.base = `PDE · first order, ${field.pde.kind}, solved numerically along its characteristics${field.data ? "" : ` · add ${unknown}(${field.pde.names[0]}, 0) = … below it`}`;
       this.statuses.set(field.row.id, { text: field.base, error: false });
+      this.queuePDEExact(field, cfg, definitions);
     }
+  }
+
+  /**
+   * The PDE's exact solution, looked for after the draw like an ODE's. Only a
+   * found one is kept: a PDE with no formula is the numerical solver's to
+   * draw, and saying so on every row would be noise.
+   */
+  private queuePDEExact(
+    field: PDEField,
+    cfg: Config,
+    definitions: Definitions
+  ) {
+    if (field.kind === "evolution" && field.system) return;
+    const equation = field.kind === "first" ? field.pde.latex : field.ev.latex;
+    const data = field.dataRows.map((r) => r.latex);
+    if (field.kind === "evolution" && field.ev.inline)
+      data.push(`${field.ev.unknown}\\left(x,0\\right)=${field.ev.inline}`);
+    if (!data.length) return;
+    const values: Record<string, number> = {};
+    for (const [name, def] of definitions)
+      if (!def.args.length) {
+        const v = evaluate(def.body, {});
+        if (Number.isFinite(v)) values[name] = v;
+      }
+    const key = JSON.stringify([equation, data, values]);
+    const { id } = field.row;
+    if (this.exact.get(id)?.key === key) return;
+    const entry: { key: string; result?: Exact } = { key };
+    this.exact.set(id, entry);
+    this.exactQueue.push(() => {
+      if (this.exact.get(id) !== entry) return;
+      try {
+        const answer = solvePDE(cfg, { equation, data, values });
+        entry.result = {
+          ok: true,
+          kind: "explicit",
+          latex: answer.latex,
+          method: answer.method,
+          checked: [0, 0],
+          unique: true,
+        };
+      } catch {
+        this.exact.delete(id);
+      }
+    });
+    this.runExactQueue();
   }
 
   /** The view a row's line has chosen, or its kind's first. */

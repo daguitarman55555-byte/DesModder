@@ -1745,233 +1745,233 @@
   "pde-01": {
     "cat": "pdes",
     "case": "constant-speed transport",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=e^{-\\left(x-2t\\right)^{2}}"
   },
   "pde-02": {
     "cat": "pdes",
     "case": "transport with speed x (exponential characteristics)",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=\\operatorname{sin}\\left(\\left|x\\right|e^{-t}\\right)"
   },
   "pde-03": {
     "cat": "pdes",
     "case": "damped transport",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=\\operatorname{cos}\\left(x-t\\right)e^{-t}"
   },
   "pde-04": {
     "cat": "pdes",
     "case": "heat equation, one Fourier mode",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=e^{-t}\\operatorname{sin}\\left(x\\right)"
   },
   "pde-05": {
     "cat": "pdes",
     "case": "heat equation with diffusivity and a higher mode",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=e^{-18t}\\operatorname{cos}\\left(3x\\right)"
   },
   "pde-06": {
     "cat": "pdes",
     "case": "heat kernel from Gaussian data",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=\\left(1+4t\\right)^{-\\frac{1}{2}}e^{-\\frac{x^{2}}{1+4t}}"
   },
   "pde-07": {
     "cat": "pdes",
     "case": "wave equation, standing wave",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=\\operatorname{cos}\\left(t\\right)\\operatorname{sin}\\left(x\\right)"
   },
   "pde-08": {
     "cat": "pdes",
     "case": "wave equation from a velocity only (d'Alembert)",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=\\frac{\\operatorname{sin}\\left(2t\\right)\\operatorname{cos}\\left(x\\right)}{2}"
   },
   "pde-09": {
     "cat": "pdes",
     "case": "wave equation, Gaussian splitting in two",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=\\frac{e^{-\\left(x-t\\right)^{2}}+e^{-\\left(x+t\\right)^{2}}}{2}"
   },
   "pde-10": {
     "cat": "pdes",
     "case": "inviscid Burgers, linear data (rarefying)",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=\\frac{x}{1+t}"
   },
   "pde-11": {
     "cat": "pdes",
     "case": "inviscid Burgers, compressive data before the blow-up",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=-\\frac{x}{1-t}"
   },
   "pde-12": {
     "cat": "pdes",
     "case": "inviscid Burgers, affine data",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=-\\frac{-2x-1}{1+2t}"
   },
   "pde-13": {
     "cat": "pdes",
     "case": "linear reaction–diffusion",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=e^{-6t}\\operatorname{sin}\\left(2x\\right)"
   },
   "pde-14": {
     "cat": "pdes",
     "case": "advection–diffusion",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=e^{-t}\\operatorname{cos}\\left(t\\right)\\operatorname{sin}\\left(x\\right)-e^{-t}\\operatorname{sin}\\left(t\\right)\\operatorname{cos}\\left(x\\right)"
   },
   "pde-15": {
     "cat": "pdes",
     "case": "Laplace equation, Cauchy data on y = 0",
-    "status": "missing",
-    "label": "Boundary value",
-    "why": "Boundary value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,y\\right)=\\operatorname{cosh}\\left(y\\right)\\operatorname{sin}\\left(x\\right)"
   },
   "pde-16": {
     "cat": "pdes",
     "case": "telegraph equation",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=e^{-\\frac{t}{2}}\\operatorname{cos}\\left(\\frac{\\sqrt{3}t}{2}\\right)\\operatorname{sin}\\left(x\\right)+\\frac{e^{-\\frac{t}{2}}\\operatorname{sin}\\left(\\frac{\\sqrt{3}t}{2}\\right)\\left(\\sqrt{3}\\operatorname{sin}\\left(x\\right)\\right)}{3}"
   },
   "pde-17": {
     "cat": "pdes",
     "case": "Klein–Gordon equation",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=\\operatorname{cos}\\left(\\sqrt{2}t\\right)\\operatorname{cos}\\left(x\\right)"
   },
   "pde-18": {
     "cat": "pdes",
     "case": "first order with a growing coefficient u_t = xu_x",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=e^{2t}x^{2}"
   },
   "pde-19": {
     "cat": "pdes",
     "case": "time-dependent speed u_t + tu_x = 0",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=\\operatorname{sin}\\left(x-\\frac{t^{2}}{2}\\right)"
   },
   "pde-20": {
     "cat": "pdes",
     "case": "transport with a source in t",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=x-t+\\frac{t^{2}}{2}"
   },
   "pde-21": {
     "cat": "pdes",
     "case": "transport with a quadratic reaction u²",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=\\frac{1}{\\left(1+\\left(x-t\\right)^{2}\\right)\\left(1-\\frac{t}{1+\\left(x-t\\right)^{2}}\\right)}"
   },
   "pde-22": {
     "cat": "pdes",
     "case": "quasilinear u_t + u²u_x = 0 (quadratic in u)",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=\\frac{2x}{1+\\sqrt{1+4tx}}"
   },
   "pde-23": {
     "cat": "pdes",
     "case": "heat equation with a steady source",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=\\operatorname{sin}\\left(x\\right)-e^{-t}\\operatorname{sin}\\left(x\\right)"
   },
   "pde-24": {
     "cat": "pdes",
     "case": "heat polynomial x²",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=x^{2}+2t"
   },
   "pde-25": {
     "cat": "pdes",
     "case": "heat polynomial x³",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=x^{3}+6tx"
   },
   "pde-26": {
     "cat": "pdes",
     "case": "wave equation with polynomial data",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=x^{2}+t^{2}"
   },
   "pde-27": {
     "cat": "pdes",
     "case": "Hamilton–Jacobi u_t + u_x² = 0, quadratic data",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=\\frac{x^{2}}{1+4t}"
   },
   "pde-28": {
     "cat": "pdes",
     "case": "Hamilton–Jacobi with linear data",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=x-t"
   },
   "pde-29": {
     "cat": "pdes",
     "case": "Euler's homogeneous-function equation xu_x + yu_y = 2u",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,y\\right)=\\left|y\\right|x"
   },
   "pde-30": {
     "cat": "pdes",
     "case": "rotation-invariant yu_x − xu_y = 0",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,y\\right)=x^{2}+y^{2}"
   },
   "pde-31": {
     "cat": "pdes",
     "case": "first order with a constant source in y",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,y\\right)=\\operatorname{sin}\\left(x-y\\right)+y"
   },
   "pde-33": {
     "cat": "pdes",
     "case": "wave speed from a slider",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "PDE · wave-type equation, solved numerically by the method of lines · u at t = 0, dashed; add a t slider to move in time · no ends given: the line is open, its ends a screen away, where waves leave instead of reflecting"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=\\operatorname{cos}\\left(3t\\right)\\operatorname{sin}\\left(x\\right)"
   },
   "pde-34": {
     "cat": "pdes",
     "case": "heat equation with growing data cosh x",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=e^{t}\\operatorname{cosh}\\left(x\\right)"
   },
   "pde-32": {
     "cat": "pdes",
@@ -1982,114 +1982,114 @@
   "pde-35": {
     "cat": "pdes",
     "case": "heat equation with exponential data",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=e^{t+x}"
   },
   "pde-36": {
     "cat": "pdes",
     "case": "drift–diffusion u_t = u_xx + 2u_x",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=e^{-t}\\operatorname{cos}\\left(2t\\right)\\operatorname{sin}\\left(x\\right)+e^{-t}\\operatorname{sin}\\left(2t\\right)\\operatorname{cos}\\left(x\\right)"
   },
   "pde-37": {
     "cat": "pdes",
     "case": "viscous Burgers by Cole–Hopf",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=\\frac{e^{t-x}}{\\frac{1}{2}+\\frac{e^{t-x}}{2}}"
   },
   "pde-38": {
     "cat": "pdes",
     "case": "heat equation, superposed modes",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=e^{-9t}\\operatorname{sin}\\left(3x\\right)+e^{-t}\\operatorname{sin}\\left(x\\right)"
   },
   "pde-39": {
     "cat": "pdes",
     "case": "wave equation, superposed modes",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=\\operatorname{cos}\\left(t\\right)\\operatorname{cos}\\left(x\\right)+\\operatorname{cos}\\left(2t\\right)\\operatorname{cos}\\left(2x\\right)"
   },
   "pde-40": {
     "cat": "pdes",
     "case": "Laplace equation from a normal derivative",
-    "status": "missing",
-    "label": "Boundary value",
-    "why": "Boundary value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,y\\right)=\\operatorname{sinh}\\left(y\\right)\\operatorname{sin}\\left(x\\right)"
   },
   "pde-41": {
     "cat": "pdes",
     "case": "modified Helmholtz u_xx + u_yy + u = 0",
-    "status": "missing",
-    "label": "Boundary value",
-    "why": "Boundary value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,y\\right)=\\operatorname{cosh}\\left(\\sqrt{3}y\\right)\\operatorname{cos}\\left(2x\\right)"
   },
   "pde-42": {
     "cat": "pdes",
     "case": "transport with a source in x",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=tx-\\frac{3t^{2}}{2}"
   },
   "pde-43": {
     "cat": "pdes",
     "case": "diffusivity growing in time u_t = tu_xx",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=e^{-\\frac{t^{2}}{2}}\\operatorname{sin}\\left(x\\right)"
   },
   "pde-44": {
     "cat": "pdes",
     "case": "heat equation with xeˣ data",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=e^{t+x}x+2\\left(te^{t+x}\\right)"
   },
   "pde-45": {
     "cat": "pdes",
     "case": "forced wave equation",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=\\operatorname{sin}\\left(x\\right)-\\operatorname{cos}\\left(t\\right)\\operatorname{sin}\\left(x\\right)"
   },
   "pde-46": {
     "cat": "pdes",
     "case": "wave equation from a linear velocity",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=tx"
   },
   "pde-47": {
     "cat": "pdes",
     "case": "Hamilton–Jacobi u_t = u_x²",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=2x+4t"
   },
   "pde-48": {
     "cat": "pdes",
     "case": "transport with speed 1 + x² (tangent characteristics)",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=\\operatorname{tan}\\left(\\operatorname{arctan}\\left(x\\right)-t\\right)"
   },
   "pde-49": {
     "cat": "pdes",
     "case": "Euler-type diffusion u_t = x²u_xx",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=e^{6t}x^{3}"
   },
   "pde-50": {
     "cat": "pdes",
     "case": "first order with both coefficients variable xu_x + tu_t = u",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to the PDE in u"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=\\operatorname{sin}\\left(\\frac{\\left|x\\right|}{\\left|t\\right|}\\right)\\left|t\\right|"
   },
   "vec-01": {
     "cat": "vectors",

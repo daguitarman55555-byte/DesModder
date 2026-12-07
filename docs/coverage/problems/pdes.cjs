@@ -17,7 +17,7 @@ const XY = { vars: ["x", "y"] };
 const at0 = (f) => L`u\left(x,0\right)=${f}`;
 const ut0 = (f) => L`u_{t}\left(x,0\right)=${f}`;
 
-module.exports = [
+const problems = [
   { id: "pde-01", case: "constant-speed transport", rows: [L`u_{t}+2u_{x}=0`, at0(L`e^{-x^{2}}`)], check: pde((x, t, d) => d.ut + 2 * d.ux, (x) => exp(-x * x), (x, t) => exp(-((x - 2 * t) ** 2))) },
   { id: "pde-02", case: "transport with speed x (exponential characteristics)", rows: [L`u_{t}+xu_{x}=0`, at0(L`\sin x`)], check: pde((x, t, d) => d.ut + x * d.ux, sin, (x, t) => sin(x * exp(-t))) },
   { id: "pde-03", case: "damped transport", rows: [L`u_{t}+u_{x}=-u`, at0(L`\cos x`)], check: pde((x, t, d) => d.ut + d.ux + d.u, cos, (x, t) => exp(-t) * cos(x - t)) },
@@ -69,3 +69,6 @@ module.exports = [
   { id: "pde-49", case: "Euler-type diffusion u_t = x²u_xx", rows: [L`u_{t}=x^{2}u_{xx}`, at0(L`x^{3}`)], check: pde((x, t, d) => d.ut - x * x * d.uxx, (x) => x ** 3, (x, t) => x ** 3 * exp(6 * t)) },
   { id: "pde-50", case: "first order with both coefficients variable xu_x + tu_t = u", rows: [L`xu_{x}+tu_{t}=u`, L`u\left(x,1\right)=\sin x`], check: pde((x, t, d) => x * d.ux + t * d.ut - d.u, sin, (x, t) => t * sin(x / t), { t0: 1, domain: [[0.2, 2.2], [0.5, 1.5]] }) },
 ];
+
+// The answer belongs to the PDE row, the first, unless a definition comes first.
+module.exports = problems.map((p) => ({ target: 0, ...p }));
