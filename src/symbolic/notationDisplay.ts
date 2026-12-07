@@ -41,9 +41,30 @@ const SHORT_NAMES: Readonly<Record<string, string>> = {
   trace: "tr",
   FresnelS: "S",
   FresnelC: "C",
-  Beta: "B",
+  // Rafael, 2026-12-06: the Greek letter, not a Latin B. The row keeps
+  // Beta, so β stays free as a variable (β = v/c) and Beta(a, b) still
+  // evaluates in a graph opened without the extension.
+  Beta: "β",
   EllipticK: "K",
 };
+
+/**
+ * A short name that is not a subsequence of the long one (β of Beta): the
+ * first letter draws the glyph instead of itself, the rest are hidden.
+ */
+const GLYPH = "dsm-notation-glyph";
+const GLYPH_TEXT = "data-dsm-glyph";
+
+function drawShort(letters: Element[], name: string, short: string) {
+  const hide = hiddenFor(name, short);
+  if (name.length - hide.length === short.length) {
+    for (const i of hide) letters[i].classList.add(HIDDEN);
+    return;
+  }
+  letters[0].classList.add(GLYPH);
+  letters[0].setAttribute(GLYPH_TEXT, short);
+  for (const l of letters.slice(1)) l.classList.add(HIDDEN);
+}
 
 /** The letters of `name` to hide so the rest spell `short`. */
 function hiddenFor(name: string, short: string): number[] {
@@ -89,6 +110,10 @@ export function decorate(root: ParentNode) {
   // What was drawn before and is no longer a floor: a letter deleted, say.
   for (const el of root.querySelectorAll(`.${HIDDEN}`))
     el.classList.remove(HIDDEN);
+  for (const el of root.querySelectorAll(`.${GLYPH}`)) {
+    el.classList.remove(GLYPH);
+    el.removeAttribute(GLYPH_TEXT);
+  }
   for (const container of root.querySelectorAll(".dcg-mq-bracket-container")) {
     const letters = nameBefore(container);
     const name = letters.map((l) => l.textContent).join("");
@@ -100,8 +125,7 @@ export function decorate(root: ParentNode) {
     const short = Object.prototype.hasOwnProperty.call(SHORT_NAMES, name)
       ? SHORT_NAMES[name]
       : undefined;
-    if (short !== undefined && isParen)
-      for (const i of hiddenFor(name, short)) letters[i].classList.add(HIDDEN);
+    if (short !== undefined && isParen) drawShort(letters, name, short);
     if (shape === undefined || !isParen) {
       if (container.hasAttribute(SHAPED)) {
         setPath(left, undefined);
@@ -125,7 +149,13 @@ export function decorate(root: ParentNode) {
  */
 export function watchNotationDisplay(root: Document = document): () => void {
   const style = root.createElement("style");
-  style.textContent = `.${HIDDEN}{display:none!important}`;
+  // The glyph's own letter is kept for its width and made see-through; the
+  // glyph sits over it in the text's real colour (currentcolor is not
+  // touched by text-fill-color), so dark mode draws it light.
+  style.textContent =
+    `.${HIDDEN}{display:none!important}` +
+    `.${GLYPH}{position:relative;-webkit-text-fill-color:transparent}` +
+    `.${GLYPH}::before{content:attr(${GLYPH_TEXT});position:absolute;left:0;right:0;text-align:center;-webkit-text-fill-color:currentcolor}`;
   root.head.append(style);
   let frame: number | undefined;
   const pending = new Set<Element>();
@@ -160,6 +190,10 @@ export function watchNotationDisplay(root: Document = document): () => void {
     style.remove();
     for (const el of root.querySelectorAll(`.${HIDDEN}`))
       el.classList.remove(HIDDEN);
+    for (const el of root.querySelectorAll(`.${GLYPH}`)) {
+      el.classList.remove(GLYPH);
+      el.removeAttribute(GLYPH_TEXT);
+    }
     for (const c of root.querySelectorAll(`[${SHAPED}]`)) {
       setPath(c.querySelector(":scope > .dcg-mq-bracket-l"), undefined);
       setPath(c.querySelector(":scope > .dcg-mq-bracket-r"), undefined);

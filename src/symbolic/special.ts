@@ -454,7 +454,7 @@ export const SPECIAL_FUNCTIONS: readonly SpecialFunction[] = [
   },
   {
     symbol: "Beta",
-    name: "the beta function B",
+    name: "the beta function β",
     notation: `\\operatorname{Beta}${L("#1,#2")}`,
     arity: 2,
     evaluate: beta,
