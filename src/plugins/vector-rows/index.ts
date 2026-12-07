@@ -117,7 +117,9 @@ const companion = (native: string, tag: string) =>
   native.replace("_{vec", `_{${tag}`);
 
 /** Typed in rows as operator names: vec(v), proj(u,v), unit(v), angle(u,v). */
-const OPERATOR_NAMES = ["vec", "proj", "unit", "angle", "cross"];
+// lim: typed li then m, it is the limit, worked out in the row (Rafael,
+// 2026-12-07).
+const OPERATOR_NAMES = ["vec", "proj", "unit", "angle", "cross", "lim"];
 
 const SAMPLES = 200;
 

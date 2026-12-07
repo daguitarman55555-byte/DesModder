@@ -136,3 +136,37 @@ test("a right antiderivative near a pole is not read as wrong", () => {
     "disagree"
   );
 });
+
+describe("reading limit rows", () => {
+  test("lim typed as a name, at a point, from a side, at infinity", () => {
+    expect(
+      readCalculusRow(
+        String.raw`\operatorname{lim}_{x\to0}\frac{\sin\left(3x\right)}{x}`
+      )
+    ).toEqual({
+      kind: "limit",
+      variable: "x",
+      to: "0",
+      side: "both",
+      body: String.raw`\frac{\sin\left(3x\right)}{x}`,
+    });
+    expect(
+      readCalculusRow(String.raw`\lim_{x\to0^{+}}x\ln\left(x\right)`)
+    ).toMatchObject({ to: "0", side: "right" });
+    expect(readCalculusRow(String.raw`\lim_{t\to1^-}t`)).toMatchObject({
+      variable: "t",
+      to: "1",
+      side: "left",
+    });
+    expect(
+      readCalculusRow(String.raw`\operatorname{lim}_{n\to-\infty}e^{n}`)
+    ).toMatchObject({ to: String.raw`-\infty`, side: "both" });
+  });
+
+  test("not a limit without where it goes, or without a body", () => {
+    expect(
+      readCalculusRow(String.raw`\operatorname{lim}_{x}x`)
+    ).toBeUndefined();
+    expect(readCalculusRow(String.raw`\lim_{x\to0}`)).toBeUndefined();
+  });
+});

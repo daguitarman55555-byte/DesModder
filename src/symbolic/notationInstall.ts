@@ -3,7 +3,8 @@
  * plugins read those rows: ODE Fields, Physics Lab and Vector Tools.
  *
  * - Typing: nabla or grad gives ∇, partial or del gives ∂, div ∇·, curl ∇×,
- *   nCr( a binomial (operatorTyping.ts).
+ *   nCr( a binomial (operatorTyping.ts); in lim's subscript, -> is →,
+ *   inf ∞, and + or - after the value the side (limitTyping.ts).
  * - Drawing: Desmos's floor(x) and ceil(x) are drawn as ⌊x⌋ and ⌈x⌉, sign
  *   as sgn, trace as tr, FresnelS as S …, the row unchanged
  *   (notationDisplay.ts).
@@ -18,6 +19,7 @@ import type { Calc } from "#globals";
 import { hasNotation, matrixNames, toDesmosNotation } from "./desmosNotation";
 import { watchNotationDisplay } from "./notationDisplay";
 import { watchOperatorTyping } from "./operatorTyping";
+import { watchLimitTyping } from "./limitTyping";
 
 interface Statement {
   latex?: string;
@@ -89,16 +91,19 @@ function translate(calc: Calc): () => void {
 export function useNotation(owner: string, calc: Calc) {
   owners.add(owner);
   if (installed !== undefined) return;
-  const stopTyping = watchOperatorTyping(document, (id, latex) => {
+  const commit = (id: string, latex: string) => {
     const row = calc.getExpressions().find((e) => e.id === id);
     if (row && "latex" in row && row.latex !== latex)
       calc.setExpression({ id, latex });
-  });
+  };
+  const stopTyping = watchOperatorTyping(document, commit);
+  const stopLimits = watchLimitTyping(document, commit);
   const stopDrawing = watchNotationDisplay();
   const stopTranslating = translate(calc);
   installed = {
     stop: () => {
       stopTyping();
+      stopLimits();
       stopDrawing();
       stopTranslating();
     },

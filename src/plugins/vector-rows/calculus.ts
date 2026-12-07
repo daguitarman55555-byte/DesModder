@@ -33,7 +33,8 @@ import {
 } from "../../calculus/integrate";
 import { seriesFallback } from "../../calculus/seriesSum";
 import { toNode as exactNode } from "../../calculus/exact";
-import { exactConstant } from "../../calculus/definite";
+import { exactConstant, type Bound, type Limit } from "../../calculus/definite";
+import { findLimit } from "../../calculus/limit";
 import { specialAntiderivative } from "../../calculus/specialIntegrals";
 import {
   call,
@@ -53,7 +54,7 @@ import {
   type Bindings,
   type Node,
 } from "../../symbolic";
-import { groupEnd, renameVariable } from "./syntax";
+import { groupEnd, renameVariable, STAND_IN } from "./syntax";
 
 /** One ∫ of a row, innermost first: its letter and its bounds, if any. */
 export interface Layer {
@@ -74,7 +75,16 @@ export type CalculusRow =
   /** d/dx (…): the derivative of what is written, which Desmos draws. */
   | { kind: "derivativeOf"; body: string }
   /** ∫ … dx, nested or not, each with bounds or without. */
-  | { kind: "integral"; body: string; layers: Layer[] };
+  | { kind: "integral"; body: string; layers: Layer[] }
+  /** lim_{x→a} …, from one side with a⁺ or a⁻, or at ±∞. */
+  | {
+      kind: "limit";
+      variable: string;
+      /** Where it goes, as typed: 0, \frac{\pi}{2}, \infty, -\infty. */
+      to: string;
+      side: "both" | "left" | "right";
+      body: string;
+    };
 
 const FN = String.raw`[A-Za-z](?:_\{[A-Za-z0-9]+\})?`;
 const PRIMES = new RegExp(String.raw`^(${FN})('+)\\left\(x\\right\)$`);
@@ -102,7 +112,33 @@ export function readCalculusRow(raw: string): CalculusRow | undefined {
   if ((m = D2F_DX2.exec(latex)))
     return { kind: "derivative", fn: m[1], order: 2, native: false };
   if ((m = D_DX.exec(latex))) return { kind: "derivativeOf", body: m[1] };
-  return readIntegral(latex);
+  return readLimit(latex) ?? readIntegral(latex);
+}
+
+/** lim typed as a name (li then m), or pasted as \lim. */
+const LIM = /^(?:\\lim|\\operatorname\{lim\})\s*_/;
+
+/** lim_{x→a} f: the letter, where it goes, from which side, and f. */
+function readLimit(latex: string): CalculusRow | undefined {
+  const m = LIM.exec(latex);
+  if (!m) return undefined;
+  const sub = script(latex, m[0].length);
+  if (!sub) return undefined;
+  const head = /^([a-z])\s*(?:\\to|\\rightarrow|→)\s*(.+)$/.exec(
+    sub.text.trim()
+  );
+  if (!head) return undefined;
+  let to = head[2].trim();
+  let side: "both" | "left" | "right" = "both";
+  // 0^{+} or 0^+: from the right; 0^{-}: from the left.
+  const oneSide = /^(.+?)\^\{?([+-])\}?$/.exec(to);
+  if (oneSide) {
+    to = oneSide[1].trim();
+    side = oneSide[2] === "+" ? "right" : "left";
+  }
+  const body = latex.slice(sub.end).trim();
+  if (!to || !body) return undefined;
+  return { kind: "limit", variable: head[1], to, side, body };
 }
 
 /**
@@ -184,7 +220,17 @@ export function definitionsOf(latexList: readonly string[]): Definitions {
   return out;
 }
 
-export type CalculusLabel = "Exact" | "Symbolic" | "Series" | "Numerical";
+export type CalculusLabel =
+  | "Exact"
+  | "Symbolic"
+  | "Series"
+  | "Numerical"
+  /** A limit proved not to exist: the sides differ, or it oscillates. */
+  | "No limit"
+  /** A limit that exists from one side, where both were asked for. */
+  | "One side"
+  /** A limit the engine could not decide; Desmos has no lim to fall back on. */
+  | "Undecided";
 
 export interface CalculusResult {
   label: CalculusLabel;
@@ -363,7 +409,96 @@ export function workOutCalculus(
       return { label: "Numerical", plot };
     }
   }
+  if (row.kind === "limit") return limitRow(row, cfg);
   return integral(row.body, row.layers, cfg, dims);
+}
+
+// ---- limits -------------------------------------------------------------
+
+/**
+ * lim_{x→a} f by the limit engine (src/calculus/limit.ts): exact where it
+ * proves a value, "No limit" where it proves there is none, and Undecided
+ * otherwise. Desmos has no lim, so the row hands it the value to show, or a
+ * stand-in, and never the typed row, which it would mark as an error.
+ */
+function limitRow(
+  row: Extract<CalculusRow, { kind: "limit" }>,
+  cfg: Config
+): CalculusResult {
+  const undecided = (note: string): CalculusResult => ({
+    label: "Undecided",
+    note,
+    plot: STAND_IN,
+  });
+  let body: Node;
+  let at: Bound;
+  try {
+    body = normsToAbs(
+      implicitProducts(parseLatex(cfg, row.body), row.variable)
+    );
+    const infinity = /^([+-])?\\infty$/.exec(row.to);
+    if (infinity) at = { kind: "infinite", sign: infinity[1] === "-" ? -1 : 1 };
+    else {
+      const node = parseLatex(cfg, row.to);
+      const value = safeEvaluate(node, {});
+      if (!Number.isFinite(value))
+        return undecided(`Where ${row.variable} goes needs to be a number.`);
+      at = { kind: "finite", node, value };
+    }
+  } catch (error) {
+    return undecided(messageOf(error));
+  }
+  let answer;
+  try {
+    ({ answer } = findLimit(body, row.variable, at, row.side));
+  } catch (error) {
+    return undecided(messageOf(error));
+  }
+  const shown = (limit: Limit) =>
+    limit.kind === "infinite"
+      ? limit.sign > 0
+        ? String.raw`\infty`
+        : String.raw`-\infty`
+      : toLatex(cfg, exactNode(limit.value));
+  const plotOf = (limit: Limit) =>
+    limit.kind === "finite" ? forDesmos(shown(limit)) : STAND_IN;
+  switch (answer.kind) {
+    case "value": {
+      const result: CalculusResult = {
+        label: "Exact",
+        latex: shown(answer.limit),
+        plot: plotOf(answer.limit),
+      };
+      if (row.side === "both" && answer.side !== undefined)
+        result.note = `Only from the ${answer.side > 0 ? "right" : "left"}: the function is not defined on the other side.`;
+      return result;
+    }
+    case "one-side-only":
+      return {
+        label: "One side",
+        latex: shown(answer.limit),
+        note: answer.missing,
+        plot: plotOf(answer.limit),
+      };
+    case "sides-differ":
+      return {
+        label: "No limit",
+        // No \text: the line's static math drops it (measured 2026-12-07).
+        latex: String.raw`${shown(answer.left)}\ne ${shown(answer.right)}`,
+        note: "From the left and from the right, it tends to different values.",
+        plot: STAND_IN,
+      };
+    case "oscillates":
+      return {
+        label: "No limit",
+        note: "It keeps oscillating, between values that stay apart.",
+        plot: STAND_IN,
+      };
+    case "no-approach":
+      return { label: "No limit", note: answer.reason, plot: STAND_IN };
+    case "unknown":
+      return undecided("Not decided: none of the limit methods settles it.");
+  }
 }
 
 // ---- integrals ---------------------------------------------------------
