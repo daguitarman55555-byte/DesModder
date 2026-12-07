@@ -359,6 +359,65 @@ The four wrong-answer bugs it found are fixed (`07300b1a`).
      so a pattern at t = 300 takes about a minute. FFTs instead of the
      dense transforms would help most.
 
+   **FFTs, systems in 3D, Godunov for systems, a matched layer** (done
+   2026-12-07). Rafael: "complete all of these".
+
+   - Speed. Profiled first: the transforms were 30% of a Gray–Scott step,
+     rebuilding ETDRK4's coefficients whenever the step changed 20%, and
+     evaluating the equation most of the rest. Now:
+     - `fft.ts` is a mixed-radix FFT (radix 2, 3, 4, 5 butterflies), with
+       sine and cosine modes along each wall axis, two grid lines per FFT.
+     - Steps sit on a ladder of quarter powers of 2, and their coefficients
+       are cached.
+     - Each equation gets its own variable object.
+       Gray–Scott to t = 60 on 61×61: 19.7 s → 7.6 s, about 2.6× faster. The
+       equation's evaluation is now the main cost; compiling rows to plain
+       functions would be the next step, if Desmos's page allows it.
+   - Systems in 3D: each row draws its own unknown's surface from one
+     shared run per draw, on a line (u(x, t)) and in the plane (u(x, y) at
+     the t slider).
+   - Godunov for systems: two or more rows first order in t and space,
+     linear in their space derivatives (any hyperbolic system typed in
+     quasi-linear form). The scheme is HLL with MUSCL-minmod and SSP-RK3,
+     path-conservative (Castro, Gallardo & Parés 2006). Wave speeds are
+     the eigenvalues of the flux Jacobian, probed from the rows. Rows in
+     conservation form reduce to plain HLL flux differences: shallow water
+     typed in h and hu moves its shock at the Rankine–Hugoniot speed √3.
+     The status names which quantities the rows conserve. Shallow water in
+     h and u also conserves, but it conserves u instead of hu, so its
+     shocks are not water's; which quantities to conserve is physics, not
+     something the scheme can know. Sod's tube in ρ, u, p is not in
+     conservation form: its shock lands close, and the status says how to
+     make it exact. Left:
+     - Typing a flux's derivative directly, ∂ₓ(m²/h + gh²/2). Today the rows
+       must be expanded by hand.
+     - Godunov for systems is slow: 3 to 9 s for 241 points on a line.
+       Each face costs about 30 evaluations of the rows. In the plane it
+       would be slower still.
+   - A perfectly matched layer at a line's open ends, for rows first order
+     in t (convolutional PML, every derivative a chain of D⁺/D⁻/D⁰ links,
+     each with a memory). It is measured against the same grid on an
+     endless line, stepped exactly by FFT (`pml.unit.test.ts`):
+
+     | case                           | damping layer | PML      |
+     | ------------------------------ | ------------- | -------- |
+     | wave pair u_t = v_x, v_t = u_x | 2.5·10⁻⁵      | 1.0·10⁻⁶ |
+     | Schrödinger, k = 2             | 7.0·10⁻²      | 1.3·10⁻⁵ |
+     | Schrödinger, slow packet       | 0.26          | 4.4·10⁻⁶ |
+     | Airy u_t = −u_xxx              | 8.2·10⁻²      | 8.5·10⁻⁴ |
+
+     A pair like Schrödinger's carries waves with no odd derivative. It
+     used to get no open edge at all; now the system's symbol says it
+     carries waves (`systemCarriesWaves`). Settings come from the
+     measurements:
+
+     - first derivatives alone: σ = 20c/L with no frequency shift;
+     - any second difference: σ = 10c/L, with α = σ/20 on its links.
+       A line with the layer steps by Crank–Nicolson rather than ETDRK4,
+       because the memories' x-dependent decay is no constant-coefficient
+       part. Left: the plane keeps the damping layer, since there the
+       memories would be up to eight arrays per unknown.
+
 4. **Correct mathematical notation for every function.** Rafael, 2026-12-06:
    "the renaming every single function desmos has and the ones we added so
    it has the correct mathematical notation, as well as fixing any bugs with

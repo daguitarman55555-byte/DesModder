@@ -69,7 +69,7 @@ import {
   readEvolutionData,
   sampleProfile,
   systemDomains,
-  carriesWaves,
+  systemCarriesWaves,
   systemsOf,
   timedUnknown,
   componentOf,
@@ -1417,17 +1417,14 @@ export default class ODEFields extends PluginController<Settings> {
         error: false,
       });
     });
+    // A system's members share one run per draw; each draws its unknown.
+    const runs = new Map<string, Run>();
     this.pdes.forEach((field, i) => {
       const status = this.statuses.get(field.row.id);
       if (field.row.hidden || status?.error) return;
       if (field.kind === "evolution") {
-        if (field.system) {
-          this.statuses.set(field.row.id, {
-            text: `${field.base ?? "PDE"} · systems draw in 2D for now`,
-            error: false,
-          });
-          return;
-        }
+        const members = field.system?.members;
+        if (members?.some((f) => !f.data.initial && f.ev.timeOrder)) return;
         if (!field.data.initial && field.ev.timeOrder) return;
         const { rows, note } = evolution3D(
           `p${i}`,
@@ -1435,7 +1432,13 @@ export default class ODEFields extends PluginController<Settings> {
           field.data,
           field.row.color,
           box,
-          t
+          t,
+          members && {
+            evs: members.map((f) => f.ev),
+            datas: members.map((f) => f.data),
+            c: members.indexOf(field),
+            runs,
+          }
         );
         out.push(...prefix(rows));
         this.statuses.set(field.row.id, {
@@ -2168,7 +2171,7 @@ export default class ODEFields extends PluginController<Settings> {
     // them out past the screen. The plane then runs a quarter screen past
     // each side for it; diffusion alone keeps the screen.
     const evs = members.map((f) => f.ev);
-    const waves = ev.timeOrder !== 0 && evs.some(carriesWaves);
+    const waves = ev.timeOrder !== 0 && systemCarriesWaves(evs);
     const m = ev.dims === 2 && waves ? 0.25 : 0;
     const fallback: { x: [number, number]; y: [number, number] } =
       ev.dims === 1

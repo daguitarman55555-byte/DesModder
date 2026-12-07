@@ -81,13 +81,154 @@ export class FluxTable {
   }
 }
 
+/**
+ * The eigenvalues of the real m × m matrix A (row-major), as real and
+ * imaginary parts: m ≤ 2 in closed form; otherwise the characteristic
+ * polynomial by Faddeev–LeVerrier and its roots by Durand–Kerner.
+ */
+export function eigenvalues(
+  A: Float64Array,
+  m: number
+): { re: Float64Array; im: Float64Array } {
+  if (m === 1) return { re: Float64Array.of(A[0]), im: Float64Array.of(0) };
+  if (m === 2) {
+    const half = (A[0] + A[3]) / 2;
+    const det = A[0] * A[3] - A[1] * A[2];
+    const disc = half * half - det;
+    const r = Math.sqrt(Math.abs(disc));
+    return disc >= 0
+      ? { re: Float64Array.of(half - r, half + r), im: Float64Array.of(0, 0) }
+      : { re: Float64Array.of(half, half), im: Float64Array.of(-r, r) };
+  }
+  // det(λI − A) = λ^m + c[m−1] λ^{m−1} + … + c[0].
+  const c = new Float64Array(m + 1);
+  c[m] = 1;
+  let M = new Float64Array(m * m);
+  for (let k = 1; k <= m; k++) {
+    // M_k = A M_{k−1} + c_{m−k+1} I; c_{m−k} = −tr(A M_k)/k.
+    const next = new Float64Array(m * m);
+    for (let i = 0; i < m; i++)
+      for (let j = 0; j < m; j++) {
+        let s = 0;
+        for (let q = 0; q < m; q++) s += A[i * m + q] * M[q * m + j];
+        next[i * m + j] = s + (i === j ? c[m - k + 1] : 0);
+      }
+    M = next;
+    let tr = 0;
+    for (let i = 0; i < m; i++)
+      for (let q = 0; q < m; q++) tr += A[i * m + q] * M[q * m + i];
+    c[m - k] = -tr / k;
+  }
+  let R = 0;
+  for (let k = 0; k < m; k++) R = Math.max(R, Math.abs(c[k]));
+  R += 1;
+  const zr = new Float64Array(m);
+  const zi = new Float64Array(m);
+  for (let k = 0; k < m; k++) {
+    const a = (2 * Math.PI * k) / m + 0.4;
+    zr[k] = R * Math.cos(a);
+    zi[k] = R * Math.sin(a);
+  }
+  for (let it = 0; it < 200; it++) {
+    let moved = 0;
+    for (let k = 0; k < m; k++) {
+      // p(z_k) by Horner.
+      let pr = 1;
+      let pi = 0;
+      for (let q = m - 1; q >= 0; q--) {
+        [pr, pi] = [pr * zr[k] - pi * zi[k] + c[q], pr * zi[k] + pi * zr[k]];
+      }
+      // Π (z_k − z_j), j ≠ k.
+      let dr = 1;
+      let di = 0;
+      for (let j = 0; j < m; j++) {
+        if (j === k) continue;
+        const er = zr[k] - zr[j];
+        const ei = zi[k] - zi[j];
+        [dr, di] = [dr * er - di * ei, dr * ei + di * er];
+      }
+      const dd = dr * dr + di * di;
+      if (!(dd > 0)) continue;
+      const qr = (pr * dr + pi * di) / dd;
+      const qi = (pi * dr - pr * di) / dd;
+      zr[k] -= qr;
+      zi[k] -= qi;
+      moved = Math.max(moved, Math.hypot(qr, qi));
+    }
+    if (moved <= 1e-12 * R) break;
+  }
+  for (let k = 0; k < m; k++) if (Math.abs(zi[k]) <= 1e-9 * R) zi[k] = 0;
+  return { re: zr, im: zi };
+}
+
+/**
+ * The interval holding every eigenvalue of A, a complex pair widened by its
+ * imaginary part: the slowest and fastest waves a system carries.
+ */
+export function spectrum(A: Float64Array, m: number): [number, number] {
+  const { re, im } = eigenvalues(A, m);
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (let k = 0; k < m; k++) {
+    lo = Math.min(lo, re[k] - Math.abs(im[k]));
+    hi = Math.max(hi, re[k] + Math.abs(im[k]));
+  }
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
+    // Gershgorin's discs, if the roots did not settle.
+    lo = Infinity;
+    hi = -Infinity;
+    for (let i = 0; i < m; i++) {
+      let r = 0;
+      for (let j = 0; j < m; j++) if (j !== i) r += Math.abs(A[i * m + j]);
+      lo = Math.min(lo, A[i * m + i] - r);
+      hi = Math.max(hi, A[i * m + i] + r);
+    }
+  }
+  return [lo, hi];
+}
+
+/**
+ * HLL's fluctuations at a face, written for a path-conservative scheme
+ * (Castro, Gallardo & Parés 2006): with the slowest and fastest waves sL ≤
+ * sR and Â·ΔU, the jump in flux between the face's two states, D⁻ goes to
+ * the cell on the left and D⁺ = Â·ΔU − D⁻ to the right. For a system in
+ * conservation form Â·ΔU is f(U_R) − f(U_L) and these are HLL's flux
+ * differences exactly.
+ */
+export function hll(
+  sL: number,
+  sR: number,
+  AdU: Float64Array,
+  dU: Float64Array,
+  minus: Float64Array,
+  plus: Float64Array
+) {
+  const l = Math.min(sL, 0);
+  const r = Math.max(sR, 0);
+  const m = dU.length;
+  if (!(r - l > 0)) {
+    for (let c = 0; c < m; c++) {
+      minus[c] = AdU[c] / 2;
+      plus[c] = AdU[c] / 2;
+    }
+    return;
+  }
+  for (let c = 0; c < m; c++) {
+    minus[c] = (l * (r * dU[c] - AdU[c])) / (r - l);
+    plus[c] = AdU[c] - minus[c];
+  }
+}
+
 export interface ShockSystem {
   n: number;
   /** The space operator: u_t at every point, edges held at 0. */
   rate: (state: Float64Array[], t: number, out: Float64Array[]) => void;
   /** Puts held points back on their edge values. */
   hold: (state: Float64Array[], t: number) => void;
-  /** The longest stable forward Euler step from this state. */
+  /**
+   * The longest stable forward Euler step from this state, called right
+   * after `rate` at it, whose wave speeds it may use.
+   */
   stable: (state: Float64Array[], t: number) => number;
 }
 
@@ -109,14 +250,15 @@ export class Ssprk3 implements Stepper {
 
   step(state: Float64Array[], t: number, hMax: number): number | string {
     const { sys, k, u1 } = this;
+    // u1 = u + h L(u), L(u) first: its wave speeds set the step.
+    sys.rate(state, t, k);
     const limit = 0.9 * sys.stable(state, t);
     const h = Math.min(limit, hMax);
     this.h = limit;
     if (!(h > 1e-12 * Math.max(1, Math.abs(t))))
       return "the step became too small: waves here move too fast for the grid";
-    const m = state.length;
-    // u1 = u + h L(u)
-    sys.rate(state, t, k);
+    // The unknowns: a layer's memories, if any, are not Godunov's.
+    const m = k.length;
     for (let c = 0; c < m; c++)
       for (let i = 0; i < sys.n; i++) u1[c][i] = state[c][i] + h * k[c][i];
     sys.hold(u1, t + h);

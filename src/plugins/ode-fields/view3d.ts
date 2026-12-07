@@ -22,15 +22,58 @@ import {
 } from "./desmos3d";
 import type { Equation } from "./equation";
 import {
+  componentOf,
   domainOf,
   extendRun,
   profileAt,
   sampleProfile,
   startRun,
+  systemDomains,
   type Evolution,
   type EvolutionData,
+  type Run,
 } from "./pde";
 import { solve, type Data, type PDE } from "./characteristics";
+
+/**
+ * A row that is one of a system's: every member's equation and data, which
+ * one this row draws, and runs shared by the members within one draw.
+ */
+export interface Member {
+  evs: Evolution[];
+  datas: EvolutionData[];
+  c: number;
+  runs: Map<string, Run>;
+}
+
+/** The run for these rows, one per system and range within a draw. */
+function runFor(
+  ev: Evolution,
+  data: EvolutionData,
+  member: Member | undefined,
+  fallback: { x: [number, number]; y: [number, number] },
+  to: number,
+  every: number,
+  budget: { steps: number; ms: number }
+) {
+  const evs = member?.evs ?? [ev];
+  const datas = member?.datas ?? [data];
+  const domains = member
+    ? systemDomains(datas, ev.dims, fallback)
+    : [domainOf(data, ev.dims, fallback)];
+  const key = JSON.stringify([evs.map((e) => e.latex), fallback, to, every]);
+  let run = member?.runs.get(key);
+  if (!run) {
+    run = startRun(evs, datas, domains, every);
+    const steady = ev.timeOrder === 0;
+    for (let k = 0; k < budget.steps && !run.stopped; k++) {
+      if (steady ? run.settled : run.t >= to) break;
+      extendRun(evs, run, domains, to, budget.ms);
+    }
+    member?.runs.set(key, run);
+  }
+  return { run, domain: domains[member?.c ?? 0] };
+}
 
 export interface Box {
   x: [number, number];
@@ -157,18 +200,22 @@ export function evolution3D(
   data: EvolutionData,
   color: string,
   box: Box,
-  slider?: number
+  slider?: number,
+  member?: Member
 ): { rows: Row3D[]; note: string } {
-  if (ev.dims === 2) return plane3D(key, ev, data, box, slider);
+  if (ev.dims === 2) return plane3D(key, ev, data, box, slider, member);
   const wide = box.x[1] - box.x[0];
-  const domain = domainOf(data, 1, {
-    x: [box.x[0] - wide, box.x[1] + wide],
-    y: [0, 0],
-  });
   const top = box.y[1] > 0 ? box.y[1] : 5;
-  const run = startRun(ev, data, domain, top / 64);
-  for (let k = 0; k < 40 && run.t < top && !run.stopped; k++)
-    extendRun(ev, run, domain, top, 100);
+  const { run, domain } = runFor(
+    ev,
+    data,
+    member,
+    { x: [box.x[0] - wide, box.x[1] + wide], y: [0, 0] },
+    top,
+    top / 64,
+    { steps: 40, ms: 100 }
+  );
+  const c = member?.c ?? 0;
   const tMax = Math.min(top, run.t);
   const columns = 61;
   const rowsN = 41;
@@ -176,7 +223,7 @@ export function evolution3D(
   const x1 = Math.min(domain.x[1], box.x[1]);
   const valueAt = (x: number, t: number) => {
     const profile = profileAt(run, t);
-    return profile ? sampleProfile(run, profile, x) : NaN;
+    return profile ? sampleProfile(run, componentOf(run, profile, c), x) : NaN;
   };
   const { tris, values } = gridTriangles(columns, rowsN, (i, j) => {
     const x = x0 + ((x1 - x0) * i) / (columns - 1);
@@ -217,18 +264,26 @@ function plane3D(
   ev: Evolution,
   data: EvolutionData,
   box: Box,
-  slider?: number
+  slider?: number,
+  member?: Member
 ): { rows: Row3D[]; note: string } {
-  const domain = domainOf(data, 2, { x: box.x, y: box.y });
   const steady = ev.timeOrder === 0;
   const t = steady ? 0 : Math.max(0, slider ?? 0);
-  const run = startRun(ev, data, domain, steady ? 0 : Math.max(t, 1e-9) / 64);
-  for (let k = 0; k < 60 && !run.stopped; k++) {
-    if (steady ? run.settled : run.t >= t) break;
-    extendRun(ev, run, domain, t, 100);
-  }
+  const { run, domain } = runFor(
+    ev,
+    data,
+    member,
+    { x: box.x, y: box.y },
+    t,
+    steady ? 0 : Math.max(t, 1e-9) / 64,
+    { steps: 60, ms: 100 }
+  );
   const reached = steady ? 0 : Math.min(t, run.t);
-  const profile = profileAt(run, reached) ?? run.snapshots[0];
+  const profile = componentOf(
+    run,
+    profileAt(run, reached) ?? run.snapshots[0],
+    member?.c ?? 0
+  );
   const n = 49;
   const [x0, x1] = [
     Math.max(domain.x[0], box.x[0]),

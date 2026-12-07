@@ -32,6 +32,8 @@
  */
 
 /** The semi-discrete system: the grid, the rates, the held points. */
+import { Fft, Trig, type Reflect } from "./fft";
+
 export interface System {
   nx: number;
   ny: number;
@@ -68,7 +70,11 @@ const TOO_SMALL = "the step became too small: the error estimate never settled";
 
 function size(arrays: Float64Array[]) {
   let s = 0;
-  for (const a of arrays) for (const v of a) s = Math.max(s, Math.abs(v));
+  for (const a of arrays)
+    for (const x of a) {
+      const v = Math.abs(x);
+      if (v > s || Number.isNaN(v)) s = v;
+    }
   return s;
 }
 const zeros = (m: number, n: number) =>
@@ -447,7 +453,7 @@ export class CrankNicolson implements Stepper {
 // --------------------------------------------------------------- ETDRK4
 
 /** How an edge reflects for the transform: odd at a held value, else even. */
-export type Reflect = "odd" | "even";
+export type { Reflect };
 
 /** The constant-coefficient linear part ETDRK4 takes exactly. */
 export interface Linear {
@@ -466,85 +472,6 @@ export const TAKEN = {
   periodic: ["x", "xx", "xxx", "xxxx"],
   walls: ["xx", "xxxx", "yy"],
 };
-
-/** Inverts a small dense matrix by Gauss–Jordan with partial pivoting. */
-function invert(A: Float64Array, n: number): Float64Array {
-  const a = Float64Array.from(A);
-  const inv = new Float64Array(n * n);
-  for (let i = 0; i < n; i++) inv[i * n + i] = 1;
-  for (let k = 0; k < n; k++) {
-    let best = k;
-    for (let i = k + 1; i < n; i++)
-      if (Math.abs(a[i * n + k]) > Math.abs(a[best * n + k])) best = i;
-    if (best !== k)
-      for (let j = 0; j < n; j++) {
-        [a[k * n + j], a[best * n + j]] = [a[best * n + j], a[k * n + j]];
-        [inv[k * n + j], inv[best * n + j]] = [
-          inv[best * n + j],
-          inv[k * n + j],
-        ];
-      }
-    const pivot = a[k * n + k];
-    for (let j = 0; j < n; j++) {
-      a[k * n + j] /= pivot;
-      inv[k * n + j] /= pivot;
-    }
-    for (let i = 0; i < n; i++) {
-      if (i === k) continue;
-      const f = a[i * n + k];
-      if (f === 0) continue;
-      for (let j = 0; j < n; j++) {
-        a[i * n + j] -= f * a[k * n + j];
-        inv[i * n + j] -= f * inv[k * n + j];
-      }
-    }
-  }
-  return inv;
-}
-
-/**
- * One axis between walls: the points the transform moves (held edges are
- * not among them), its modes (sines at an odd edge, cosines at an even one,
- * quarter waves when the two differ) and u_xx's eigenvalue on each.
- */
-interface Axis {
-  first: number;
-  count: number;
-  V: Float64Array;
-  inverse: Float64Array;
-  /** u_xx's eigenvalue on each mode. */
-  mu: Float64Array;
-}
-function axis(points: number, d: number, [lo, hi]: [Reflect, Reflect]): Axis {
-  if (points === 1)
-    return {
-      first: 0,
-      count: 1,
-      V: Float64Array.of(1),
-      inverse: Float64Array.of(1),
-      mu: Float64Array.of(0),
-    };
-  const N = points - 1;
-  const first = lo === "odd" ? 1 : 0;
-  const last = hi === "odd" ? N - 1 : N;
-  const count = last - first + 1;
-  const quarter = lo !== hi;
-  const mode = (k: number, i: number) => {
-    const theta =
-      ((quarter ? k + 0.5 : k + (lo === "odd" ? 1 : 0)) * Math.PI) / N;
-    return {
-      theta,
-      v: lo === "odd" ? Math.sin(theta * i) : Math.cos(theta * i),
-    };
-  };
-  const V = new Float64Array(count * count);
-  const mu = new Float64Array(count);
-  for (let k = 0; k < count; k++) {
-    mu[k] = (-4 * Math.sin(mode(k, 0).theta / 2) ** 2) / (d * d);
-    for (let r = 0; r < count; r++) V[r * count + k] = mode(k, first + r).v;
-  }
-  return { first, count, V, inverse: invert(V, count), mu };
-}
 
 /** φ1, φ2, φ3 at a complex z: (e^z − 1)/z and so on, with care near 0. */
 function phis(zr: number, zi: number, out: Float64Array) {
@@ -587,6 +514,10 @@ function phis(zr: number, zi: number, out: Float64Array) {
 }
 
 type Pair = [Float64Array, Float64Array];
+type Coefficients = Record<
+  "E" | "E2" | "Q" | "f1" | "f2" | "f3" | "g1" | "g2",
+  Pair
+>;
 
 /**
  * One unknown's modes: the transform that diagonalises its linear part,
@@ -597,12 +528,10 @@ class Modes {
   readonly K: number;
   readonly lr: Float64Array;
   readonly li: Float64Array;
-  /** The coefficients for the step they were made for. */
-  private made = NaN;
-  readonly co: Record<
-    "E" | "E2" | "Q" | "f1" | "f2" | "f3" | "g1" | "g2",
-    Pair
-  >;
+  /** The coefficients for the last step asked for. */
+  co!: Coefficients;
+  /** Coefficients by step: a few step lengths recur. */
+  private readonly made = new Map<number, Coefficients>();
   readonly forward: (
     x: Float64Array,
     re: Float64Array,
@@ -618,37 +547,24 @@ class Modes {
     const pair = (): Pair => [new Float64Array(n), new Float64Array(n)];
     const c = (k: string) => lin.d[k] ?? 0;
     if (sys.periodic) {
-      // The discrete Fourier transform on the joined line; each
+      // The discrete Fourier transform on the joined line, by FFT; each
       // difference's symbol at θ = 2πk/n.
       this.K = nx;
-      const cos = Float64Array.from({ length: nx }, (_, j) =>
-        Math.cos((2 * Math.PI * j) / nx)
-      );
-      const sin = Float64Array.from({ length: nx }, (_, j) =>
-        Math.sin((2 * Math.PI * j) / nx)
-      );
+      const fft = new Fft(nx);
+      const sr = new Float64Array(nx);
+      const si = new Float64Array(nx);
       this.forward = (x, re, im) => {
-        for (let k = 0; k < nx; k++) {
-          let sr = 0;
-          let si = 0;
-          for (let j = 0, q = 0; j < nx; j++, q += k) {
-            if (q >= nx) q -= nx;
-            sr += x[j] * cos[q];
-            si -= x[j] * sin[q];
-          }
-          re[k] = sr;
-          im[k] = si;
+        for (let j = 0; j < nx; j++) {
+          re[j] = x[j];
+          im[j] = 0;
         }
+        fft.transform(re, im, -1);
       };
       this.back = (re, im, x) => {
-        for (let j = 0; j < nx; j++) {
-          let s = 0;
-          for (let k = 0, q = 0; k < nx; k++, q += j) {
-            if (q >= nx) q -= nx;
-            s += re[k] * cos[q] - im[k] * sin[q];
-          }
-          x[j] = s / nx;
-        }
+        sr.set(re.subarray(0, nx));
+        si.set(im.subarray(0, nx));
+        fft.transform(sr, si, 1);
+        for (let j = 0; j < nx; j++) x[j] = sr[j] / nx;
       };
       this.lr = new Float64Array(nx);
       this.li = new Float64Array(nx);
@@ -669,37 +585,33 @@ class Modes {
         ["even", "even"],
         ["even", "even"],
       ];
-      const X = axis(nx, lin.dx, ex);
-      const Y = axis(ny, lin.dy, ey);
+      const X = new Trig(nx, lin.dx, ex);
+      const Y = new Trig(ny, lin.dy, ey);
       this.K = X.count * Y.count;
       const cx = X.count;
       const cy = Y.count;
-      const tmp = new Float64Array(this.K);
       const dense = new Float64Array(this.K);
-      // out = A · grid · Bᵀ over the free rectangle, row by row.
-      const apply2 = (
-        grid: Float64Array,
-        A: Float64Array,
-        B: Float64Array,
-        out: Float64Array
-      ) => {
-        for (let q = 0; q < cy; q++) {
-          const row = q * cx;
-          for (let r = 0; r < cx; r++) {
-            let s = 0;
-            const a = r * cx;
-            for (let i = 0; i < cx; i++) s += A[a + i] * grid[row + i];
-            tmp[row + r] = s;
+      const colA = new Float64Array(cy);
+      const colB = new Float64Array(cy);
+      // Sines and cosines along each line, two lines to an FFT.
+      const both = (toModes: boolean) => {
+        for (let q = 0; q < cy; q += 2)
+          X.pair(
+            toModes,
+            dense.subarray(q * cx, (q + 1) * cx),
+            q + 1 < cy ? dense.subarray((q + 1) * cx, (q + 2) * cx) : undefined
+          );
+        if (cy === 1) return;
+        for (let r = 0; r < cx; r += 2) {
+          const two = r + 1 < cx;
+          for (let q = 0; q < cy; q++) {
+            colA[q] = dense[q * cx + r];
+            if (two) colB[q] = dense[q * cx + r + 1];
           }
-        }
-        out.fill(0, 0, this.K);
-        for (let q = 0; q < cy; q++) {
-          const row = q * cx;
-          for (let j = 0; j < cy; j++) {
-            const b = B[q * cy + j];
-            if (b === 0) continue;
-            const from = j * cx;
-            for (let r = 0; r < cx; r++) out[row + r] += b * tmp[from + r];
+          Y.pair(toModes, colA, two ? colB : undefined);
+          for (let q = 0; q < cy; q++) {
+            dense[q * cx + r] = colA[q];
+            if (two) dense[q * cx + r + 1] = colB[q];
           }
         }
       };
@@ -707,11 +619,13 @@ class Modes {
         for (let q = 0; q < cy; q++)
           for (let r = 0; r < cx; r++)
             dense[q * cx + r] = x[(q + Y.first) * nx + r + X.first];
-        apply2(dense, X.inverse, Y.inverse, re);
+        both(true);
+        re.set(dense);
         im.fill(0);
       };
       this.back = (re, _im, x) => {
-        apply2(re, X.V, Y.V, dense);
+        dense.set(re.subarray(0, this.K));
+        both(false);
         for (let q = 0; q < cy; q++)
           for (let r = 0; r < cx; r++)
             x[(q + Y.first) * nx + r + X.first] = dense[q * cx + r];
@@ -726,7 +640,25 @@ class Modes {
             c("xxxx") * X.mu[r] ** 2 +
             c("yy") * Y.mu[q];
     }
-    this.co = {
+    this.n = n;
+    for (const k of ["u", "a", "b", "c", "Nu", "Na", "Nb", "Nc", "u1", "e"])
+      this.buf[k] = pair();
+    this.one = [new Float64Array(n).fill(1), new Float64Array(n)];
+  }
+
+  private readonly n: number;
+
+  coefficients(h: number) {
+    const known = this.made.get(h);
+    if (known) {
+      this.co = known;
+      return;
+    }
+    const pair = (): Pair => [
+      new Float64Array(this.n),
+      new Float64Array(this.n),
+    ];
+    const co: Coefficients = {
       E: pair(),
       E2: pair(),
       Q: pair(),
@@ -736,15 +668,7 @@ class Modes {
       g1: pair(),
       g2: pair(),
     };
-    for (const k of ["u", "a", "b", "c", "Nu", "Na", "Nb", "Nc", "u1", "e"])
-      this.buf[k] = pair();
-    this.one = [new Float64Array(n).fill(1), new Float64Array(n)];
-  }
-
-  coefficients(h: number) {
-    if (h === this.made) return;
-    this.made = h;
-    const { E, E2, Q, f1, f2, f3, g1, g2 } = this.co;
+    const { E, E2, Q, f1, f2, f3, g1, g2 } = co;
     const ph = new Float64Array(6);
     const set = (to: Pair, k: number, r: number, i: number) => {
       to[0][k] = r;
@@ -767,6 +691,9 @@ class Modes {
       set(g1, k, h * p1r, h * p1i);
       set(g2, k, h * p2r, h * p2i);
     }
+    if (this.made.size >= 8) this.made.delete(this.made.keys().next().value!);
+    this.made.set(h, co);
+    this.co = co;
   }
 
   /** N̂ = T(rate) − λ x̂, for a state whose transform is xh. */
@@ -830,7 +757,11 @@ export class Etdrk4 implements Stepper {
       modes.forEach((md, c) => md.nonlinear(f[c], md.buf[key], md.buf[into]));
     };
     for (let tries = 0; tries < 60; tries++) {
-      const h = Math.min(this.h, hMax);
+      // Steps on a ladder of quarter powers of 2, so the coefficients of
+      // a few lengths serve the whole run; a step that reaches the next
+      // snapshot lands on it.
+      const h =
+        hMax <= this.h ? hMax : 2 ** (Math.floor(4 * Math.log2(this.h)) / 4);
       if (!(h > 1e-12 * Math.max(1, Math.abs(t)))) return TOO_SMALL;
       for (const md of modes) {
         md.coefficients(h);

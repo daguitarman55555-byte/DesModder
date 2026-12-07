@@ -35,7 +35,15 @@ import {
   type Stepper,
   type System,
 } from "./stiff";
-import { FluxTable, minmod, Ssprk3, type ShockSystem } from "./shocks";
+import {
+  eigenvalues,
+  FluxTable,
+  hll,
+  minmod,
+  spectrum,
+  Ssprk3,
+  type ShockSystem,
+} from "./shocks";
 
 const NAME = String.raw`([a-zA-Z]|\\[a-zA-Z]+)`;
 const VAR = String.raw`([a-zA-Z])`;
@@ -173,7 +181,6 @@ const otherSlot = (derivs: number, k: number) => D + derivs + k * (1 + derivs);
 
 const sym = (u: string, vars: string) => `${u}_${vars}`;
 const short = (v: number) => Number(v.toPrecision(3));
-const env: Record<string, number> = {};
 
 /**
  * Any PDE in u of x (and y) and t that is linear in its highest time
@@ -303,13 +310,23 @@ export function readEvolution(
     const at = otherSlot(derivs.length, k);
     bind(o, at, at + 1);
   });
+  // Its own variables, every name set from the start in one order, so the
+  // engine keeps them as a fixed shape instead of a dictionary shared with
+  // every other row's names.
+  const env: Record<string, number> = { x: 0, y: 0, t: 0 };
+  env[ut] = 0;
+  env[tt] = 0;
+  for (const [name] of bound) env[name] = 0;
+  const boundNames = bound.map(([name]) => name);
+  const boundSlots = Int32Array.from(bound, ([, slot]) => slot);
   const residual = (s: Float64Array, w: number) => {
     env.x = s[X];
     env.y = s[Y];
     env.t = s[T];
     env[ut] = timeOrder === 1 ? w : s[UT];
     env[tt] = timeOrder === 2 ? w : 0;
-    for (const [name, slot] of bound) env[name] = s[slot];
+    for (let k = 0; k < boundNames.length; k++)
+      env[boundNames[k]] = s[boundSlots[k]];
     return R(env);
   };
   const top = timeOrder ? sym(unknown, "t".repeat(timeOrder)) : "";
@@ -520,6 +537,52 @@ export function carriesWaves(ev: Evolution): boolean {
       if (Number.isFinite(f0) && Number.isFinite(f1) && f1 !== f0) return true;
     }
   }
+  return false;
+}
+
+/**
+ * Whether rows solved together carry waves: one of them does alone, or
+ * their even derivatives couple them into oscillation, as Schrödinger's
+ * u_t = −v_xx, v_t = u_xx do. The second is read from the symbol: with
+ * u ∝ e^{ikx}, an even derivative of order p is (ik)^p, real, and the
+ * system's matrix of them has a complex eigenvalue (a wave) where the
+ * coupling turns, and only real ones (decay) for diffusion.
+ */
+export function systemCarriesWaves(evs: Evolution[]): boolean {
+  if (evs.some(carriesWaves)) return true;
+  const m = evs.length;
+  if (m < 2 || evs.some((e) => e.timeOrder !== 1)) return false;
+  const index = (u: string) => evs.findIndex((e) => e.unknown === u);
+  const M = new Float64Array(m * m);
+  for (const axis of ["x", "y"])
+    for (let trial = 0; trial < 3; trial++) {
+      M.fill(0);
+      evs.forEach((ev, c) => {
+        const nd = ev.derivs.length;
+        const s = new Float64Array(slotCount(nd, ev.others.length));
+        s.forEach((_, k) => (s[k] = Math.sin(1.7 * k + 2.3 * trial + 0.4)));
+        const f0 = ev.F(s);
+        ev.derivs.forEach((d, q) => {
+          if (d.length % 2 || [...d].some((v) => v !== axis)) return;
+          // (ik)^p at k = 1: −1 for second derivatives, 1 for fourth.
+          const symbol = d.length % 4 === 2 ? -1 : 1;
+          const slope = (slot: number) => {
+            const keep = s[slot];
+            s[slot] = keep + 0.5;
+            const f1 = ev.F(s);
+            s[slot] = keep;
+            const r = (f1 - f0) / 0.5;
+            return Number.isFinite(r) ? r : 0;
+          };
+          M[c * m + c] += symbol * slope(D + q);
+          ev.others.forEach((o, k) => {
+            M[c * m + index(o)] += symbol * slope(otherSlot(nd, k) + 1 + q);
+          });
+        });
+      });
+      const { im } = eigenvalues(M, m);
+      if (im.some((v) => v !== 0)) return true;
+    }
   return false;
 }
 
@@ -867,6 +930,182 @@ function spongeShape(run: Run, d: Domain): Float64Array | undefined {
   return shape;
 }
 
+/**
+ * A perfectly matched layer past each open end of a line, for rows first
+ * order in t (Bérenger's layer in its convolutional form, Roden & Gedney
+ * 2000, with Kuzuoglu & Mittra's frequency shift α). Inside the layer x is
+ * stretched, ∂_x → s/(s + σ(x)) ∂_x in Laplace's s: in time, every link of a
+ * derivative becomes its difference plus a memory ψ, ψ_t = −(σ + α)ψ −
+ * σ·(the difference). A derivative is a chain of links, D⁻D⁺ for u_xx,
+ * D⁰D⁻D⁺ for u_xxx, (D⁻D⁺)² for u_xxxx, D⁰ for u_x: with every ψ = 0 these
+ * are exactly the grid's own differences, so the screen is untouched.
+ * Stretching is the same coordinate change for any equation, which is why
+ * the layer is matched to all of them: no wave reflects where it starts,
+ * long or short, and every wave decays inside it. Each memory is one more
+ * array of the state, stepped with the rest.
+ */
+interface Pml {
+  /** Memory arrays it adds to the state. */
+  count: number;
+  /** σ at its strongest, set once the waves' speed is known. */
+  sigmaMax: number;
+  /** Every derivative is a first one: no second difference anywhere. */
+  firstOnly: boolean;
+  /**
+   * Stretched derivatives of every unknown from the padded arrays, and the
+   * memories' rates into out[first …].
+   */
+  stretch: (
+    state: Float64Array[],
+    P: Float64Array[],
+    out: Float64Array[]
+  ) => void;
+  /** Unknown d's stretched derivative `name` at the grid's points. */
+  field: (d: number, name: string) => Float64Array;
+}
+
+/** Each derivative as its links, applied left to right. */
+/**
+ * σ at its strongest, in waves' speed over the layer's depth, and the
+ * frequency shift α as a share of it. Measured against the same grid on an
+ * endless line (edges.unit.test.ts): rows with first derivatives alone
+ * take 20 with no shift, a pulse leaving 10⁻⁶ of itself; any second
+ * difference wants a gentler 10 and α = σ/20 on its links, without which
+ * Schrödinger's slow waves, stretched hardest, reflect off the grid.
+ */
+const PML_STRENGTH = { first: 20, higher: 10 };
+const PML_SHIFT = 0.05;
+
+const LINKS: Record<string, string> = {
+  x: "c",
+  xx: "pm",
+  xxx: "pmc",
+  xxxx: "pmpm",
+};
+
+function linePml(evs: Evolution[], run: Run, domains: Domain[]): Pml {
+  const { nx, xs, dx } = run;
+  const W = nx + 2 * G;
+  const m = evs.length;
+  const first = run.state.length;
+  const index = (u: string) => evs.findIndex((e) => e.unknown === u);
+  // Which derivatives of each unknown any row reads.
+  const wanted = evs.map(() => new Set<string>());
+  for (const ev of evs) {
+    for (const d of ev.derivs) {
+      wanted[index(ev.unknown)].add(d);
+      for (const o of ev.others) wanted[index(o)].add(d);
+    }
+  }
+  // Every prefix of every chain, once: its memory array and whether it
+  // sits between grid points (after a D⁺ not yet undone by a D⁻).
+  const nodes = wanted.map((names) => {
+    const found = new Map<string, { memory: number; half: boolean }>();
+    for (const name of names) {
+      const chain = LINKS[name];
+      for (let k = 1; k <= chain.length; k++) {
+        const path = chain.slice(0, k);
+        if (found.has(path)) continue;
+        const half =
+          [...path].filter((c) => c === "p").length >
+          [...path].filter((c) => c === "m").length;
+        found.set(path, { memory: -1, half });
+      }
+    }
+    return found;
+  });
+  let count = 0;
+  for (const found of nodes)
+    for (const node of found.values()) node.memory = first + count++;
+  // σ's shape at the points and halfway between them: 0 inside, rising as
+  // ((L − depth)/L)² to 1 at each open end.
+  const shapeAt = (x: number, d: Domain) => {
+    const L = d.sponge ?? 0;
+    let most = 0;
+    for (const end of [0, 1] as const) {
+      if (d.edges[0][end] !== undefined || !L) continue;
+      const depth = Math.abs(x - d.x[end]);
+      if (depth < L) most = Math.max(most, ((L - depth) / L) ** 2);
+    }
+    return most;
+  };
+  const shapes = domains.map((d) => ({
+    whole: Float64Array.from({ length: nx }, (_, i) => shapeAt(xs[i], d)),
+    half: Float64Array.from({ length: nx }, (_, i) =>
+      shapeAt(xs[0] + (i + 0.5) * dx, d)
+    ),
+  }));
+  // Scratch over the padded line, and the stretched derivatives.
+  const values = new Map<string, Float64Array>();
+  const raw = new Float64Array(W);
+  const fields = wanted.map(
+    (names) => new Map([...names].map((name) => [name, new Float64Array(nx)]))
+  );
+  const pml: Pml = {
+    count,
+    sigmaMax: 0,
+    firstOnly: wanted.every((names) => [...names].every((n) => n === "x")),
+    field: (d, name) => fields[d].get(name)!,
+    stretch: (state, P, out) => {
+      const alpha = pml.sigmaMax * PML_SHIFT;
+      for (let d = 0; d < m; d++) {
+        values.clear();
+        const shape = shapes[d];
+        // Each prefix from its parent: index i + G is grid point i.
+        const valid = new Map<string, [number, number]>([
+          ["", [-G, nx - 1 + G]],
+        ]);
+        const sorted = [...nodes[d].keys()].sort((a, b) => a.length - b.length);
+        for (const path of sorted) {
+          const parent = path.slice(0, -1);
+          const f = parent ? values.get(parent)! : P[d];
+          const [lo, hi] = valid.get(parent)!;
+          const op = path[path.length - 1];
+          const range: [number, number] =
+            op === "p"
+              ? [lo, hi - 1]
+              : op === "m"
+                ? [lo + 1, hi]
+                : [lo + 1, hi - 1];
+          const v = new Float64Array(W);
+          const [from, to] = range;
+          for (let i = from; i <= to; i++) {
+            const c = i + G;
+            raw[c] =
+              op === "p"
+                ? (f[c + 1] - f[c]) / dx
+                : op === "m"
+                  ? (f[c] - f[c - 1]) / dx
+                  : (f[c + 1] - f[c - 1]) / (2 * dx);
+            v[c] = raw[c];
+          }
+          const { memory, half } = nodes[d].get(path)!;
+          const psi = state[memory];
+          const rate = out[memory];
+          const sigma = half ? shape.half : shape.whole;
+          for (let i = 0; i < nx; i++) {
+            if (i < from || i > to) {
+              rate[i] = 0;
+              continue;
+            }
+            const s = pml.sigmaMax * sigma[i];
+            v[i + G] = raw[i + G] + psi[i];
+            rate[i] =
+              -(s + (path === "c" ? 0 : alpha)) * psi[i] - s * raw[i + G];
+          }
+          values.set(path, v);
+          valid.set(path, range);
+        }
+        for (const [name, field] of fields[d]) {
+          const v = values.get(LINKS[name])!;
+          for (let i = 0; i < nx; i++) field[i] = v[i + G];
+        }
+      }
+    },
+  };
+  return pml;
+}
+
 interface Side {
   axis: 0 | 1;
   end: 0 | 1;
@@ -1149,7 +1388,6 @@ function semiDiscrete(evs: Evolution[], run: Run, domains: Domain[]): Semi {
   const W = nx + 2 * G;
   const size = W * (ny > 1 ? ny + 2 * G : 1);
   const second = evs.length === 1 && evs[0].timeOrder === 2;
-  const m = run.state.length;
   const P = evs.map(() => new Float64Array(size));
   const slots = evs.map(
     (e) => new Float64Array(slotCount(e.derivs.length, e.others.length))
@@ -1178,18 +1416,54 @@ function semiDiscrete(evs: Evolution[], run: Run, domains: Domain[]): Semi {
   // tenth of a broad bump's height. First order in t: that layer, as
   // nothing simpler fits every system; σ rises as the square of the depth
   // and pulls the solution back to where it started, u' = F − σ(u − u₀).
-  const leave = !!domains[0].sponge && evs.some(carriesWaves);
+  // On a line, first order in t: a perfectly matched layer instead, which
+  // lets slow waves out too (linePml). In the plane its memories would be
+  // eight arrays an unknown, so the plane keeps the damping layer.
+  const leave = !!domains[0].sponge && systemCarriesWaves(evs);
+  const pml =
+    leave && !second && ny === 1 && !domains[0].periodic
+      ? linePml(evs, run, domains)
+      : undefined;
+  if (pml)
+    for (let k = 0; k < pml.count; k++) run.state.push(new Float64Array(n));
+  const m = run.state.length;
   const shapes = evs.map((_, c) =>
-    leave && !second ? spongeShape(run, domains[c]) : undefined
+    leave && !second && !pml ? spongeShape(run, domains[c]) : undefined
   );
   const start = run.state.map((u) => Float64Array.from(u));
   let sigma = 0;
   const sides = outgoingSides(run, domains[0], second && leave, evs[0]);
+  /** The slots at point i of a line from the layer's stretched derivatives. */
+  const stretched = (
+    c: number,
+    i: number,
+    t: number,
+    state: Float64Array[]
+  ) => {
+    const ev = evs[c];
+    const s = slots[c];
+    const nd = ev.derivs.length;
+    s[X] = run.xs[i];
+    [s[Y]] = run.ys;
+    s[T] = t;
+    s[U] = state[c][i];
+    s[UT] = 0;
+    ev.derivs.forEach((d, q) => (s[D + q] = pml!.field(c, d)[i]));
+    ev.others.forEach((o, k) => {
+      const d = evs.findIndex((e) => e.unknown === o);
+      const base = otherSlot(nd, k);
+      s[base] = state[d][i];
+      ev.derivs.forEach(
+        (name, q) => (s[base + 1 + q] = pml!.field(d, name)[i])
+      );
+    });
+  };
   const rate = (state: Float64Array[], t: number, out: Float64Array[]) => {
     const at = padAll(state, t);
     const v = second ? state[1] : undefined;
     for (const side of sides)
       letOut(side, evs[0], run, P[0], at, t, v!, slots[0]);
+    if (pml) pml.stretch(state, P, out);
     for (let c = 0; c < evs.length; c++) {
       const ev = evs[c];
       const mask = masks[c];
@@ -1204,7 +1478,8 @@ function semiDiscrete(evs: Evolution[], run: Run, domains: Domain[]): Semi {
             if (second) out[0][k] = 0;
             continue;
           }
-          fill(ev, run, P[c], at, i, j, t, v, s, others[c]);
+          if (pml) stretched(c, i, t, state);
+          else fill(ev, run, P[c], at, i, j, t, v, s, others[c]);
           dv[k] = ev.F(s);
           if (second) out[0][k] = v![k];
           if (shape) dv[k] -= sigma * shape[k] * (state[c][k] - start[c][k]);
@@ -1265,8 +1540,17 @@ function semiDiscrete(evs: Evolution[], run: Run, domains: Domain[]): Semi {
         if (Number.isFinite(mag)) lambda = Math.max(lambda, mag);
       }
     });
-    return lambda + sigma;
+    return lambda + sigma + (pml?.sigmaMax ?? 0);
   };
+  if (pml) {
+    // As for the damping layer below: c ≈ λh, and σ so that a wave going in
+    // and coming back out loses e^(−2σL/3c) each way, about 10⁻⁶ in all;
+    // capped at λ so explicit steps stay as long as they were.
+    const lambda = stiffness(run.state, run.t);
+    const c = lambda * run.dx;
+    const strength = pml.firstOnly ? PML_STRENGTH.first : PML_STRENGTH.higher;
+    pml.sigmaMax = Math.min(lambda, (strength * c) / domains[0].sponge!);
+  }
   if (shapes.some(Boolean)) {
     // The layer's strength from the fastest wave the grid carries, read
     // off the stiffness: c ≈ λh (λh/2 for u_tt). Attenuation through a
@@ -1285,7 +1569,10 @@ function semiDiscrete(evs: Evolution[], run: Run, domains: Domain[]): Semi {
     m,
     second,
     rate,
-    held: second ? [masks[0], masks[0]] : masks,
+    // The layer's memories are never held.
+    held: second
+      ? [masks[0], masks[0]]
+      : [...masks, ...run.state.slice(evs.length).map(() => new Uint8Array(n))],
     hold: (state, t) => {
       if (second) holdEdges(run, domains[0], state[0], t);
       else evs.forEach((_, c) => holdEdges(run, domains[c], state[c], t));
@@ -1438,7 +1725,6 @@ function shockOperator(
       mask[j * nx + i] = held(run, domain, i, j) ? 1 : 0;
   const tables = [new FluxTable(), new FluxTable()];
   const faces = new Float64Array(Math.max(nx, ny) + 1);
-  const across = new Float64Array(n);
   let speeds = [0, 0];
 
   /** F's slope in the slot, at s. */
@@ -1565,13 +1851,396 @@ function shockOperator(
     rate,
     hold: (state, t) => holdEdges(run, domain, state[0], t),
     stable: (state, t) => {
-      // The speeds from the state itself, and the source's own rate.
-      rate(state, t, [across]);
+      // The speeds the last rate found, which was at this state, and the
+      // source's own rate.
       const waves = speeds[0] / dx + (plane ? speeds[1] / dy : 0);
       const source = Math.max(0, stiffness(state, t) - waves);
       const lambda = waves + source;
       // Forward Euler's limit for MUSCL with minmod, and for LLF, is half
       // a cell a step.
+      return lambda > 0 ? 0.5 / lambda : run.every;
+    },
+  };
+}
+
+/**
+ * A system's rows as functions of the state: F_c at a point with the
+ * unknowns' values W and their derivatives along one axis Z, the other
+ * axis's derivatives 0. Rows first order in space and linear in their
+ * derivatives are u_t = −A(u) u_x − B(u) u_y + s(u), so F_c(W, Z) −
+ * F_c(W, 0) is −(A Z)_c.
+ */
+function systemRows(evs: Evolution[]) {
+  const m = evs.length;
+  const index = (u: string) => evs.findIndex((e) => e.unknown === u);
+  const slots = evs.map(
+    (e) => new Float64Array(slotCount(e.derivs.length, e.others.length))
+  );
+  /** Per row, per unknown: its value's slot and its x and y slopes', or −1. */
+  const where = evs.map((ev) => {
+    const nd = ev.derivs.length;
+    const qx = ev.derivs.indexOf("x");
+    const qy = ev.derivs.indexOf("y");
+    const value = new Int32Array(m).fill(-1);
+    const dx = new Int32Array(m).fill(-1);
+    const dy = new Int32Array(m).fill(-1);
+    const own = index(ev.unknown);
+    value[own] = U;
+    if (qx >= 0) dx[own] = D + qx;
+    if (qy >= 0) dy[own] = D + qy;
+    ev.others.forEach((o, k) => {
+      const d = index(o);
+      const base = otherSlot(nd, k);
+      value[d] = base;
+      if (qx >= 0) dx[d] = base + 1 + qx;
+      if (qy >= 0) dy[d] = base + 1 + qy;
+    });
+    return { value, dx, dy };
+  });
+  const F = (
+    c: number,
+    x: number,
+    y: number,
+    t: number,
+    W: Float64Array,
+    Z: Float64Array | undefined,
+    axis: number
+  ) => {
+    const s = slots[c];
+    s.fill(0);
+    s[X] = x;
+    s[Y] = y;
+    s[T] = t;
+    const w = where[c];
+    const along = axis ? w.dy : w.dx;
+    for (let d = 0; d < m; d++) {
+      if (w.value[d] >= 0) s[w.value[d]] = W[d];
+      if (Z && along[d] >= 0) s[along[d]] = Z[d];
+    }
+    return evs[c].F(s);
+  };
+  const Wq = new Float64Array(m);
+  const base = new Float64Array(m);
+  /**
+   * Â·ΔU = ∫₀¹ A(W(σ)) ΔU dσ along the straight path from Wa to Wb, by
+   * three-point Gauss: the jump in flux between them for a conservation
+   * law, and the path-conservative jump otherwise.
+   */
+  const jump = (
+    x: number,
+    y: number,
+    t: number,
+    Wa: Float64Array,
+    Wb: Float64Array,
+    dU: Float64Array,
+    axis: number,
+    out: Float64Array
+  ) => {
+    out.fill(0);
+    for (let q = 0; q < 3; q++) {
+      const sigma = GAUSS_X[q];
+      for (let d = 0; d < m; d++) Wq[d] = Wa[d] + sigma * (Wb[d] - Wa[d]);
+      for (let c = 0; c < m; c++)
+        out[c] -=
+          GAUSS_W[q] *
+          (F(c, x, y, t, Wq, dU, axis) - F(c, x, y, t, Wq, undefined, axis));
+    }
+  };
+  const unit = new Float64Array(m);
+  /** A (or B on axis 1) at W, row-major. */
+  const matrix = (
+    x: number,
+    y: number,
+    t: number,
+    W: Float64Array,
+    axis: number,
+    A: Float64Array
+  ) => {
+    for (let c = 0; c < m; c++) base[c] = F(c, x, y, t, W, undefined, axis);
+    for (let d = 0; d < m; d++) {
+      unit.fill(0);
+      unit[d] = 1;
+      for (let c = 0; c < m; c++) {
+        const v = -(F(c, x, y, t, W, unit, axis) - base[c]);
+        A[c * m + d] = Number.isFinite(v) ? v : 0;
+      }
+    }
+  };
+  return { m, F, jump, matrix };
+}
+
+const GAUSS_X = [0.5 - Math.sqrt(15) / 10, 0.5, 0.5 + Math.sqrt(15) / 10];
+const GAUSS_W = [5 / 18, 8 / 18, 5 / 18];
+
+/**
+ * Whether Godunov takes the system: two or more rows first order in t and
+ * at most first in space, some in space, each linear in the derivatives.
+ * Linearity is probed at points of the solution: F(2Z) − F(0) =
+ * 2(F(Z) − F(0)) for random slopes Z.
+ */
+function systemShockable(evs: Evolution[], run: Run): boolean {
+  if (evs.length < 2) return false;
+  if (evs.some((e) => e.timeOrder !== 1 || e.spaceOrder > 1)) return false;
+  if (!evs.some((e) => e.spaceOrder === 1)) return false;
+  const rows = systemRows(evs);
+  const { m } = rows;
+  const n = run.nx * run.ny;
+  const W = new Float64Array(m);
+  const Z = new Float64Array(m);
+  const Z2 = new Float64Array(m);
+  let seed = 4242;
+  const random = () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return (2 * seed) / 2147483648 - 1;
+  };
+  const stride = Math.max(1, Math.floor(n / 12));
+  for (let k = 0; k < n; k += stride) {
+    const x = run.xs[k % run.nx];
+    const y = run.ys[Math.floor(k / run.nx)];
+    for (let d = 0; d < m; d++) {
+      W[d] = run.state[d][k];
+      Z[d] = random() * (1 + Math.abs(W[d]));
+      Z2[d] = 2 * Z[d];
+    }
+    for (let axis = 0; axis < (run.ny > 1 ? 2 : 1); axis++)
+      for (let c = 0; c < m; c++) {
+        const f0 = rows.F(c, x, y, run.t, W, undefined, axis);
+        const f1 = rows.F(c, x, y, run.t, W, Z, axis);
+        const f2 = rows.F(c, x, y, run.t, W, Z2, axis);
+        if (![f0, f1, f2].every(Number.isFinite)) return false;
+        const a = f2 - f0;
+        const b = 2 * (f1 - f0);
+        if (Math.abs(a - b) > 1e-6 * (1 + Math.abs(a) + Math.abs(b)))
+          return false;
+      }
+  }
+  return true;
+}
+
+/**
+ * Whether the system is in conservation form, u_t + f(u)_x + g(u)_y = s:
+ * the jump in flux between two states the same along a straight path and
+ * along a staircase through each unknown in turn, and the same at another
+ * place. Checked between points of the solution and states moved off it.
+ */
+function systemConserved(evs: Evolution[], run: Run): boolean {
+  const rows = systemRows(evs);
+  const { m } = rows;
+  const n = run.nx * run.ny;
+  const Wa = new Float64Array(m);
+  const Wb = new Float64Array(m);
+  const Wc = new Float64Array(m);
+  const Wd = new Float64Array(m);
+  const dU = new Float64Array(m);
+  const straight = new Float64Array(m);
+  const leg = new Float64Array(m);
+  const stairs = new Float64Array(m);
+  let seed = 99;
+  const random = () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 2147483648;
+  };
+  const stride = Math.max(1, Math.floor(n / 8));
+  for (let k = 0; k < n; k += stride) {
+    const x = run.xs[k % run.nx];
+    const y = run.ys[Math.floor(k / run.nx)];
+    for (let d = 0; d < m; d++) {
+      Wa[d] = run.state[d][k];
+      // Moved by up to a fifth of its size, keeping its sign.
+      Wb[d] = Wa[d] + (0.05 + 0.15 * random()) * (Math.abs(Wa[d]) || 0.1);
+      dU[d] = Wb[d] - Wa[d];
+    }
+    for (let axis = 0; axis < (run.ny > 1 ? 2 : 1); axis++) {
+      rows.jump(x, y, run.t, Wa, Wb, dU, axis, straight);
+      stairs.fill(0);
+      Wc.set(Wa);
+      for (let d = 0; d < m; d++) {
+        Wd.set(Wc);
+        Wd[d] = Wb[d];
+        const step = new Float64Array(m);
+        step[d] = dU[d];
+        rows.jump(x, y, run.t, Wc, Wd, step, axis, leg);
+        for (let c = 0; c < m; c++) stairs[c] += leg[c];
+        Wc.set(Wd);
+      }
+      rows.jump(x + 1.37, y - 0.61, run.t, Wa, Wb, dU, axis, leg);
+      for (let c = 0; c < m; c++) {
+        const size = 1e-6 * (1 + Math.abs(straight[c]));
+        if (!(Math.abs(straight[c] - stairs[c]) <= size)) return false;
+        if (!(Math.abs(straight[c] - leg[c]) <= size)) return false;
+      }
+    }
+  }
+  return true;
+}
+
+/**
+ * Godunov-type steps for a system first order in space (shallow water,
+ * Euler's gas, any hyperbolic system typed in quasi-linear form): MUSCL's
+ * minmod slopes for each unknown, HLL's fluctuations at each face with the
+ * slowest and fastest waves from the eigenvalues of A on either side, and
+ * the path-conservative jump inside each cell (Castro, Gallardo & Parés
+ * 2006). For rows in conservation form the sum telescopes to HLL's flux
+ * differences, so shocks move at their true speed.
+ */
+function systemShockOperator(
+  evs: Evolution[],
+  run: Run,
+  domains: Domain[],
+  stiffness: (state: Float64Array[], t: number) => number
+): ShockSystem {
+  const { nx, ny, dx, dy, xs, ys } = run;
+  const n = nx * ny;
+  const plane = ny > 1;
+  const rows = systemRows(evs);
+  const { m } = rows;
+  const W = nx + 2 * G;
+  const P = evs.map(() => new Float64Array(W * (plane ? ny + 2 * G : 1)));
+  const masks = domains.map((d) => {
+    const mask = new Uint8Array(n);
+    for (let j = 0; j < ny; j++)
+      for (let i = 0; i < nx; i++)
+        mask[j * nx + i] = held(run, d, i, j) ? 1 : 0;
+    return mask;
+  });
+  const longest = Math.max(nx, ny) + 2 * G;
+  // A line of cells, −2 … len + 1, each unknown; slopes, wave bounds.
+  const V = Array.from({ length: m }, () => new Float64Array(longest));
+  const S = Array.from({ length: m }, () => new Float64Array(longest));
+  const lo = new Float64Array(longest);
+  const hi = new Float64Array(longest);
+  const A = new Float64Array(m * m);
+  const Wk = new Float64Array(m);
+  const UL = new Float64Array(m);
+  const UR = new Float64Array(m);
+  const dU = new Float64Array(m);
+  const AdU = new Float64Array(m);
+  const Dm = new Float64Array(m);
+  const Dp = new Float64Array(m);
+  let speeds = [0, 0];
+  const xAt = (i: number) => xs[0] + i * dx;
+  const yAt = (j: number) => (plane ? ys[0] + j * dy : ys[0]);
+
+  /**
+   * One line of cells: `len` of them, cell k's unknown d at value(d, k),
+   * k = −2 … len + 1, its position at place(k); add(d, k, r) adds r to
+   * cell k's rate.
+   */
+  const sweep = (
+    len: number,
+    value: (d: number, k: number) => number,
+    place: (k: number) => [number, number],
+    h: number,
+    axis: number,
+    t: number,
+    add: (d: number, k: number, r: number) => void
+  ) => {
+    const o = G;
+    for (let d = 0; d < m; d++)
+      for (let k = -G; k < len + G; k++) V[d][k + o] = value(d, k);
+    let fastest = 0;
+    for (let k = -1; k <= len; k++) {
+      for (let d = 0; d < m; d++)
+        S[d][k + o] = minmod(
+          V[d][k + o] - V[d][k + o - 1],
+          V[d][k + o + 1] - V[d][k + o]
+        );
+      for (let d = 0; d < m; d++) Wk[d] = V[d][k + o];
+      const [x, y] = place(k);
+      rows.matrix(x, y, t, Wk, axis, A);
+      [lo[k + o], hi[k + o]] = spectrum(A, m);
+    }
+    // Faces k + ½, k = −1 … len − 1.
+    for (let k = -1; k < len; k++) {
+      for (let d = 0; d < m; d++) {
+        UL[d] = V[d][k + o] + S[d][k + o] / 2;
+        UR[d] = V[d][k + o + 1] - S[d][k + o + 1] / 2;
+        dU[d] = UR[d] - UL[d];
+      }
+      const [xa, ya] = place(k);
+      const [xb, yb] = place(k + 1);
+      rows.jump((xa + xb) / 2, (ya + yb) / 2, t, UL, UR, dU, axis, AdU);
+      const sL = Math.min(lo[k + o], lo[k + o + 1]);
+      const sR = Math.max(hi[k + o], hi[k + o + 1]);
+      if (Number.isFinite(sL) && Number.isFinite(sR))
+        fastest = Math.max(fastest, Math.abs(sL), Math.abs(sR));
+      hll(sL, sR, AdU, dU, Dm, Dp);
+      for (let d = 0; d < m; d++) {
+        if (k >= 0) add(d, k, -Dm[d] / h);
+        if (k + 1 < len) add(d, k + 1, -Dp[d] / h);
+      }
+    }
+    // Inside each cell, from its left face's state to its right's.
+    for (let k = 0; k < len; k++) {
+      let flat = true;
+      for (let d = 0; d < m; d++) {
+        UL[d] = V[d][k + o] - S[d][k + o] / 2;
+        UR[d] = V[d][k + o] + S[d][k + o] / 2;
+        dU[d] = S[d][k + o];
+        if (dU[d] !== 0) flat = false;
+      }
+      if (flat) continue;
+      const [x, y] = place(k);
+      rows.jump(x, y, t, UL, UR, dU, axis, AdU);
+      for (let d = 0; d < m; d++) add(d, k, -AdU[d] / h);
+    }
+    return fastest;
+  };
+
+  const rate = (state: Float64Array[], t: number, out: Float64Array[]) => {
+    let at = pad(run, domains[0], state[0], t, P[0]);
+    for (let c = 1; c < m; c++) at = pad(run, domains[c], state[c], t, P[c]);
+    // The sources: each row with every slope 0.
+    for (let k = 0; k < n; k++) {
+      for (let d = 0; d < m; d++) Wk[d] = state[d][k];
+      const x = xs[k % nx];
+      const y = ys[Math.floor(k / nx)];
+      for (let c = 0; c < m; c++)
+        out[c][k] = rows.F(c, x, y, t, Wk, undefined, 0);
+    }
+    let sx = 0;
+    let sy = 0;
+    for (let j = 0; j < ny; j++)
+      sx = Math.max(
+        sx,
+        sweep(
+          nx,
+          (d, k) => P[d][at(k, j)],
+          (k) => [xAt(k), yAt(j)],
+          dx,
+          0,
+          t,
+          (d, k, r) => (out[d][j * nx + k] += r)
+        )
+      );
+    if (plane)
+      for (let i = 0; i < nx; i++)
+        sy = Math.max(
+          sy,
+          sweep(
+            ny,
+            (d, k) => P[d][at(i, k)],
+            (k) => [xAt(i), yAt(k)],
+            dy,
+            1,
+            t,
+            (d, k, r) => (out[d][k * nx + i] += r)
+          )
+        );
+    speeds = [sx, sy];
+    for (let c = 0; c < m; c++)
+      for (let k = 0; k < n; k++) if (masks[c][k]) out[c][k] = 0;
+  };
+  return {
+    n,
+    rate,
+    hold: (state, t) =>
+      evs.forEach((_, c) => holdEdges(run, domains[c], state[c], t)),
+    stable: (state, t) => {
+      // The speeds the last rate found, which was at this state.
+      const waves = speeds[0] / dx + (plane ? speeds[1] / dy : 0);
+      const source = Math.max(0, stiffness(state, t) - waves);
+      const lambda = waves + source;
       return lambda > 0 ? 0.5 / lambda : run.every;
     },
   };
@@ -1585,26 +2254,42 @@ function choose(
   semi: Semi
 ): { used: Used; why?: string; lins?: Linear[]; law?: boolean } {
   const { stiffness } = semi;
-  const shocks = shockable(evs);
+  const system = evs.length > 1;
+  const shocks = system ? systemShockable(evs, run) : shockable(evs);
   const law = () =>
-    conservationLaw(evs[0], run.nx * run.ny, semi.filler(0, run.state, run.t));
+    system
+      ? systemConserved(evs, run)
+      : conservationLaw(
+          evs[0],
+          run.nx * run.ny,
+          semi.filler(0, run.state, run.t)
+        );
   const godunov = (auto: boolean) => {
     const conserved = law();
     return {
       used: "godunov" as const,
       law: conserved,
       why: `${auto ? "Auto: first order in space, where shocks form; " : ""}${
-        conserved
-          ? "a conservation law, so shocks move at their true speed"
-          : "read as u_t = F(u_x), kinks kept sharp (local Lax–Friedrichs)"
+        system
+          ? conserved
+            ? `conservation laws for ${evs.map((e) => e.unknown).join(", ")} as typed (HLL fluxes), so each shock moves at the speed that conserves them; which quantities a shock must conserve is physics, such as h and hu for water`
+            : "not in conservation form, so a shock's speed is read along straight paths between states (HLL); rows for conserved quantities, such as h and hu, make it exact"
+          : conserved
+            ? "a conservation law, so shocks move at their true speed"
+            : "read as u_t = F(u_x), kinks kept sharp (local Lax–Friedrichs)"
       }`,
     };
   };
   const lambda = stiffness(run.state, run.t);
   const explicit = lambda > 0 ? 2.4 / lambda : Infinity;
   const n = run.nx * run.ny;
+  // A matched layer's memories decay at rates that vary along x, stiffly:
+  // no constant-coefficient part takes them, and ETDRK4's explicit rest
+  // cannot, so a line with one steps by Crank–Nicolson instead.
+  const own = evs.length === 1 && evs[0].timeOrder === 2 ? 2 : evs.length;
+  const layered = run.state.length > own;
   const linear = (): Linear[] | undefined => {
-    if (evs.some((e) => e.timeOrder !== 1)) return undefined;
+    if (evs.some((e) => e.timeOrder !== 1) || layered) return undefined;
     return evs.map((ev, c) => {
       const domain = domains[c];
       const found = linearPart(ev, n, semi.filler(c, run.state, run.t));
@@ -1653,7 +2338,7 @@ function choose(
         ? godunov(false)
         : {
             used: "rk4",
-            why: "Godunov takes a row alone, first order in t and in space; RK4 instead",
+            why: "Godunov takes rows first order in t and in space, linear in their space derivatives; RK4 instead",
           };
     case "rk4":
       return { used: "rk4" };
@@ -1664,7 +2349,9 @@ function choose(
       if (!lins)
         return {
           used: "cn",
-          why: "ETDRK4 takes equations first order in t; Crank–Nicolson instead",
+          why: layered
+            ? "ETDRK4 cannot step the matched layer at the open ends; Crank–Nicolson instead"
+            : "ETDRK4 takes equations first order in t; Crank–Nicolson instead",
         };
       return { used: "etdrk4", lins };
     }
@@ -1721,12 +2408,24 @@ export function extendRun(
     const first = Math.min(run.every, lambda > 0 ? 240 / lambda : Infinity);
     if (used === "cn") run.stepper = new CrankNicolson(system, first);
     if (used === "etdrk4" && lins)
-      run.stepper = new Etdrk4(system, lins, first);
+      run.stepper = new Etdrk4(
+        system,
+        // The layer's memories have no linear part of their own.
+        [
+          ...lins,
+          ...run.state
+            .slice(evs.length)
+            .map(() => ({ ...lins[0], u: 0, d: {} })),
+        ],
+        first
+      );
     if (used === "godunov")
       run.stepper = new Ssprk3(
-        shockOperator(evs[0], run, domains[0], !!law, stiffness),
+        evs.length > 1
+          ? systemShockOperator(evs, run, domains, stiffness)
+          : shockOperator(evs[0], run, domains[0], !!law, stiffness),
         first,
-        1
+        evs.length
       );
   }
   const { stepper } = run;

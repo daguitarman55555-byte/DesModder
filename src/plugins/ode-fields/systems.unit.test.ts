@@ -16,7 +16,9 @@ import {
   type Evolution,
   type EvolutionData,
   type Method,
+  type Run,
 } from "./pde";
+import { evolution3D } from "./view3d";
 
 const calc = window.Desmos.GraphingCalculator(
   document.getElementById("graph-container")!
@@ -65,6 +67,7 @@ function solveSystem(
   return {
     run,
     evs,
+    datas,
     value: (c: number, x: number, y = 0) =>
       sampleProfile(run, componentOf(run, at, c), x, y),
   };
@@ -198,5 +201,43 @@ describe("Gray–Scott in the plane", () => {
     );
     expect(value(0, 1, 1)).toBeCloseTo(1, 9);
     expect(value(1, 1, 1)).toBeCloseTo(0, 9);
+  });
+});
+
+describe("systems in 3D", () => {
+  test("each row draws its own unknown from one shared run", () => {
+    const { evs, datas } = solveSystem(
+      [L`u_{t}=u_{xx}-v`, L`v_{t}=v_{xx}+u`],
+      [
+        L`u\left(x,0\right)=\sin\left(x\right)`,
+        L`v\left(x,0\right)=0`,
+        L`u\left(0,t\right)=0`,
+        L`u\left(\pi,t\right)=0`,
+        L`v\left(0,t\right)=0`,
+        L`v\left(\pi,t\right)=0`,
+      ],
+      0.1
+    );
+    const runs = new Map<string, Run>();
+    const box = {
+      x: [0, Math.PI] as [number, number],
+      y: [0, 1] as [number, number],
+      z: [-1, 1] as [number, number],
+    };
+    const drawn = [0, 1].map((c) =>
+      evolution3D(`p${c}`, evs[c], datas[c], "#000", box, undefined, {
+        evs,
+        datas,
+        c,
+        runs,
+      })
+    );
+    expect(runs.size).toBe(1);
+    const [run] = runs.values();
+    expect(run.k).toBe(2);
+    expect(run.stopped).toBeUndefined();
+    expect(drawn[0].note).toMatch(/surface u\(x, t\)/);
+    expect(drawn[1].note).toMatch(/surface v\(x, t\)/);
+    for (const d of drawn) expect(d.rows.length).toBeGreaterThan(0);
   });
 });

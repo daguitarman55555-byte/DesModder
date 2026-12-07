@@ -175,6 +175,76 @@ const show = (page, rows, bounds) =>
     path: path.join(ROOT, "docs/assets/pde-shock-godunov.png"),
   });
 
+  // Schrödinger's packet, u + iv, leaves an open line through the matched
+  // layer: |ψ| on screen falls to almost nothing once it has gone.
+  await show(
+    page,
+    [
+      L`u_{t}=-v_{xx}`,
+      L`v_{t}=u_{xx}`,
+      L`u\left(x,0\right)=e^{-x^{2}}\cos\left(2x\right)`,
+      L`v\left(x,0\right)=e^{-x^{2}}\sin\left(2x\right)`,
+      "t=6",
+    ],
+    { left: -10, right: 10, bottom: -1.2, top: 1.2 }
+  );
+  const schr = await settle(page, "r0", 120);
+  check(
+    /waves leave/.test(schr),
+    "Schrödinger's open line lets waves out",
+    schr
+  );
+  const kept = await page.evaluate(() => {
+    const { run } = DSM.enabledPlugins["ode-fields"].runs.get("r0");
+    const last = run.snapshots[run.snapshots.length - 1];
+    const n = run.nx;
+    let w = 0;
+    run.xs.forEach((x, i) => {
+      if (Math.abs(x) < 4) w = Math.max(w, Math.hypot(last[i], last[n + i]));
+    });
+    return { w, t: run.t };
+  });
+  // The free packet's own slow tail: |ψ| ≤ (1 + 16t²)^(−1/4) ≈ 0.2 at t = 6;
+  // walls would send back a third of it.
+  check(
+    kept.t >= 6 && kept.w < 0.25,
+    "the packet leaves without coming back",
+    JSON.stringify(kept)
+  );
+  await page.screenshot({
+    path: path.join(ROOT, "docs/assets/pde-schrodinger-pml.png"),
+  });
+
+  // Shallow water as h and hu: a dam breaks, Godunov with HLL fluxes.
+  await show(
+    page,
+    [
+      L`h_{t}=-m_{x}`,
+      {
+        latex: L`m_{t}=-\left(\frac{2m}{h}m_{x}-\frac{m^{2}}{h^{2}}h_{x}+9.8hh_{x}\right)`,
+        hidden: true,
+      },
+      L`h\left(x,0\right)=1.5-0.5\tanh\left(10x\right)`,
+      L`m\left(x,0\right)=0`,
+      L`h_{x}\left(-5,t\right)=0`,
+      L`h_{x}\left(5,t\right)=0`,
+      L`m\left(-5,t\right)=0`,
+      L`m\left(5,t\right)=0`,
+      "t=0.5",
+    ],
+    { left: -5.5, right: 5.5, bottom: 0.5, top: 2.3 }
+  );
+  const dam = await settle(page, "r0", 120);
+  check(/Godunov/.test(dam), "the dam break is solved by Godunov", dam);
+  check(
+    /conservation laws for h, m/.test(dam),
+    "and read as conservation laws for h and m",
+    dam
+  );
+  await page.screenshot({
+    path: path.join(ROOT, "docs/assets/pde-shallow-water.png"),
+  });
+
   check(errors.length === 0, "no page errors", errors.join(" | "));
   await browser.close();
   console.log(failures ? `\n${failures} failed` : "\nall passed");

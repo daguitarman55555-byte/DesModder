@@ -33,6 +33,14 @@ const CASES = {
     String.raw`u\left(x,-5\right)=0`,
     String.raw`u\left(x,5\right)=5\sin\left(\frac{\pi\left(x+5\right)}{10}\right)`,
   ],
+  // Two rows solved together: each draws its own surface, u(x, t) and
+  // v(x, t), from one run.
+  system: [
+    String.raw`u_{t}=u_{xx}-v`,
+    String.raw`v_{t}=v_{xx}+u`,
+    String.raw`u\left(x,0\right)=5e^{-x^{2}}`,
+    String.raw`v\left(x,0\right)=0`,
+  ],
   // Heat in the plane at the slider's time.
   heat2d: [
     String.raw`\frac{∂u}{∂t}=∇^{2}u`,
@@ -93,6 +101,8 @@ const CASES = {
     }, rows);
     console.log(`=== ${name}`);
     console.log(JSON.stringify(report));
+    // Software WebGL can lag the helpers by a few seconds.
+    await new Promise((r) => setTimeout(r, 4000));
     await page.screenshot({
       path: path.join(ROOT, `docs/assets/ode-live-3d-${name}.png`),
     });
