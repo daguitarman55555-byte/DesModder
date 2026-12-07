@@ -410,7 +410,9 @@ export function rewriteTyped(latex: string, typing = false): string {
   if (!/\\overrightarrow|\\langle/.test(out)) return out;
   for (let guard = 0; guard < 20; guard++) {
     const m =
-      /(^|=|\+|-|\\cdot|\\left\(|\\left\\langle |,)<([^<>]*,[^<>]*)>/.exec(out);
+      /(^|=|\+|-|\\cdot|\\left\(|\\left\\langle ?|,)<([^<>]*,[^<>]*)>/.exec(
+        out
+      );
     if (!m) break;
     out =
       out.slice(0, m.index) +
@@ -456,7 +458,8 @@ const DEFINITION = new RegExp(String.raw`^\\overrightarrow\{(${NAME})\}=(.+)$`);
 const FUNCTION = new RegExp(
   String.raw`^\\overrightarrow\{(${NAME})\}\\left\(([^()]*)\\right\)=(.+)$`
 );
-const ANGLES = /^\\left\\langle (.*)\\right\\rangle$/;
+// Desmos writes no space before a sign: ⟨−x, y⟩ is \left\langle-x,y….
+const ANGLES = /^\\left\\langle ?(.*)\\right\\rangle$/;
 
 /** The parts of ⟨…⟩ when that is all `value` is. */
 export function components(value: string): string[] | undefined {
@@ -474,6 +477,16 @@ export function components(value: string): string[] | undefined {
  */
 export function isVectorRow(latex: string): boolean {
   return /\\overrightarrow\{|\\left\\langle|\\hat\{[ijk]\}/.test(latex);
+}
+
+/**
+ * Whether `latex` uses one of the letters in `axes` as a variable: not the
+ * x in \exp or \operatorname{max}, not x_{1}. Letters side by side, as in
+ * xy, are a product in Desmos and count.
+ */
+function usesAxis(latex: string, axes: string): boolean {
+  const bare = latex.replace(/\\operatorname\{[^}]*\}|\\[A-Za-z]+/g, " ");
+  return new RegExp(`[${axes}](?!_)`).test(bare);
 }
 
 /** Why `n` components cannot be drawn here, if they cannot. */
@@ -549,6 +562,18 @@ export function readRow(
     const parts = components(rhs);
     const problem = parts && countProblem(parts.length, dims);
     if (problem) return { kind: "unsupported", message: problem };
+    // r⃗ = ⟨−x, y⟩: x and y inside make it a field, as if r⃗(x, y) had been
+    // written; Desmos alone said "Too many variables" (Rafael, 2026-12-07).
+    const axes = dims === 3 ? "xyz" : "xy";
+    if (parts && parts.length === dims && parts.some((p) => usesAxis(p, axes)))
+      return {
+        kind: "field",
+        name,
+        native: nativeName(name),
+        x: parts[0],
+        y: parts[1],
+        ...(dims === 3 ? { z: parts[2] } : {}),
+      };
     return { kind: "vector", name, native: nativeName(name), value: rhs };
   }
   return { kind: "expression", value: latex };

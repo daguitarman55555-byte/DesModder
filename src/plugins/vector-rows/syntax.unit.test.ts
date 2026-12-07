@@ -83,6 +83,32 @@ describe("reading a row", () => {
       )
     ).toMatchObject({ kind: "field", native: "F_{vec}", x: "-y", y: "x" });
   });
+  test("a sign right after ⟨, as Desmos stores it, is still a field", () => {
+    // Desmos writes no space there: this row said "written with angle
+    // brackets" (Rafael's screenshot, 2026-12-07).
+    expect(
+      readRow(
+        String.raw`\overrightarrow{f}\left(x,y\right)=\left\langle-x,y\right\rangle`
+      )
+    ).toMatchObject({ kind: "field", x: "-x", y: "y" });
+  });
+  test("x and y inside a vector make it a field", () => {
+    expect(
+      readRow(String.raw`\overrightarrow{r}=\left\langle-x,y\right\rangle`)
+    ).toMatchObject({ kind: "field", native: "r_{vec}", x: "-x", y: "y" });
+    expect(
+      readRow(String.raw`\overrightarrow{r}=\left\langle xy,1\right\rangle`)
+    ).toMatchObject({ kind: "field" });
+    // Not the x in \exp or \max, not x₁.
+    expect(
+      readRow(
+        String.raw`\overrightarrow{c}=\left\langle x_{1},\max\left(1,\exp\left(2\right)\right)\right\rangle`
+      )
+    ).toMatchObject({ kind: "vector" });
+    expect(
+      readRow(String.raw`\overrightarrow{c}=\left\langle1,2\right\rangle`)
+    ).toMatchObject({ kind: "vector" });
+  });
   test("a vector defined from others is still a vector", () => {
     expect(
       readRow(String.raw`\overrightarrow{w}=2\overrightarrow{v}`)
