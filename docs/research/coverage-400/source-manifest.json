@@ -1,0 +1,132 @@
+{
+  "docs/mockups/series-limits/engine.ts": {
+    "sha256": "e09fb36abbc512d95a4b319a1f111943a2f5238a75c356895771b67721bbb48e",
+    "lines": 379,
+    "url": "https://github.com/daguitarman55555-byte/DesModder/blob/aabbdfc1c0bc681070b6f649ed1b2fd20f7dcf5e/docs/mockups/series-limits/engine.ts"
+  },
+  "src/calculus/asymptotic.ts": {
+    "sha256": "ce56ffbdc4eb2075b03ad265359ed2aafdc1c5674eeaaab870d815a79542c548",
+    "lines": 585,
+    "url": "https://github.com/daguitarman55555-byte/DesModder/blob/aabbdfc1c0bc681070b6f649ed1b2fd20f7dcf5e/src/calculus/asymptotic.ts"
+  },
+  "src/calculus/definite.ts": {
+    "sha256": "37aa59afeb0c993484580e440b5e7ec8269df3efe09e19c19b41efd0138e0be4",
+    "lines": 1931,
+    "url": "https://github.com/daguitarman55555-byte/DesModder/blob/aabbdfc1c0bc681070b6f649ed1b2fd20f7dcf5e/src/calculus/definite.ts"
+  },
+  "src/calculus/differentiate.ts": {
+    "sha256": "b3c6c5d152bf1758c7e55b3921efc062ab8ee80fc60dbede562618983bd66602",
+    "lines": 1182,
+    "url": "https://github.com/daguitarman55555-byte/DesModder/blob/aabbdfc1c0bc681070b6f649ed1b2fd20f7dcf5e/src/calculus/differentiate.ts"
+  },
+  "src/calculus/feynman.ts": {
+    "sha256": "09132273c4492ffd499468977933c358c6d13272a0d4b214cbb8da59cb2c056e",
+    "lines": 191,
+    "url": "https://github.com/daguitarman55555-byte/DesModder/blob/aabbdfc1c0bc681070b6f649ed1b2fd20f7dcf5e/src/calculus/feynman.ts"
+  },
+  "src/calculus/fractional.ts": {
+    "sha256": "4d3b7ebd27ea421fabbfc31b2876ef0877d6e956ed3ea19cb8a990c515fffb1b",
+    "lines": 991,
+    "url": "https://github.com/daguitarman55555-byte/DesModder/blob/aabbdfc1c0bc681070b6f649ed1b2fd20f7dcf5e/src/calculus/fractional.ts"
+  },
+  "src/calculus/integrate.ts": {
+    "sha256": "31d47c729518117d18afa926dde04b08e626f31068026791bb718cd79c5893cd",
+    "lines": 2968,
+    "url": "https://github.com/daguitarman55555-byte/DesModder/blob/aabbdfc1c0bc681070b6f649ed1b2fd20f7dcf5e/src/calculus/integrate.ts"
+  },
+  "src/calculus/limit.ts": {
+    "sha256": "317598a6e31be63c75354e6c96508e0e4f36b48cca224bff501abbbef7afdb1c",
+    "lines": 985,
+    "url": "https://github.com/daguitarman55555-byte/DesModder/blob/aabbdfc1c0bc681070b6f649ed1b2fd20f7dcf5e/src/calculus/limit.ts"
+  },
+  "src/calculus/powerSeries.ts": {
+    "sha256": "27fbc6dd840d90c1e38cdd1ebc75c9c244072415b78e6ec0ceb2cef10fc90b51",
+    "lines": 685,
+    "url": "https://github.com/daguitarman55555-byte/DesModder/blob/aabbdfc1c0bc681070b6f649ed1b2fd20f7dcf5e/src/calculus/powerSeries.ts"
+  },
+  "src/calculus/series.ts": {
+    "sha256": "5831562b7996a2ed61afc6ae1c4eb14d18e7ac296ce03b051b34db08c18b7220",
+    "lines": 494,
+    "url": "https://github.com/daguitarman55555-byte/DesModder/blob/aabbdfc1c0bc681070b6f649ed1b2fd20f7dcf5e/src/calculus/series.ts"
+  },
+  "src/calculus/seriesSum.ts": {
+    "sha256": "86f827713d9cd04e3171606462a3a6322684411fa5f19e5682aa9d26f68d8821",
+    "lines": 145,
+    "url": "https://github.com/daguitarman55555-byte/DesModder/blob/aabbdfc1c0bc681070b6f649ed1b2fd20f7dcf5e/src/calculus/seriesSum.ts"
+  },
+  "src/calculus/specialIntegrals.ts": {
+    "sha256": "f0f8e5ff5e516437253a9e9a758fcd6b5d40489191533e4fe3dc4b2f8f4149e3",
+    "lines": 583,
+    "url": "https://github.com/daguitarman55555-byte/DesModder/blob/aabbdfc1c0bc681070b6f649ed1b2fd20f7dcf5e/src/calculus/specialIntegrals.ts"
+  },
+  "src/calculus/transforms/fourier.ts": {
+    "sha256": "c47fe7b378e53fcc23f6e0c39486aa74045fa6838d44ddabe11141a024d84eb5",
+    "lines": 664,
+    "url": "https://github.com/daguitarman55555-byte/DesModder/blob/aabbdfc1c0bc681070b6f649ed1b2fd20f7dcf5e/src/calculus/transforms/fourier.ts"
+  },
+  "src/plugins/ode-fields/equation.ts": {
+    "sha256": "6b40fdcfd2f235fd36956a4a56ecb8c54366e7e03ef67879b718a3452ff24b81",
+    "lines": 1094,
+    "url": "https://github.com/daguitarman55555-byte/DesModder/blob/aabbdfc1c0bc681070b6f649ed1b2fd20f7dcf5e/src/plugins/ode-fields/equation.ts"
+  },
+  "src/plugins/ode-fields/implicit-trace.ts": {
+    "sha256": "a8def94f638d36524c9e692d9a6b5ceed82dffc8a15ffae0e7affadfe65be2fa",
+    "lines": 276,
+    "url": "https://github.com/daguitarman55555-byte/DesModder/blob/aabbdfc1c0bc681070b6f649ed1b2fd20f7dcf5e/src/plugins/ode-fields/implicit-trace.ts"
+  },
+  "src/plugins/ode-fields/integrator.ts": {
+    "sha256": "217521dbf3626491bdaea1769ee52fe8b27144859f3c9bd3de4bb11cda309e4c",
+    "lines": 511,
+    "url": "https://github.com/daguitarman55555-byte/DesModder/blob/aabbdfc1c0bc681070b6f649ed1b2fd20f7dcf5e/src/plugins/ode-fields/integrator.ts"
+  },
+  "src/plugins/ode-fields/notation.ts": {
+    "sha256": "bb0e252ad419c4106460c7e61d1e72e3614ac924cea6b895e591db040e3d1baf",
+    "lines": 122,
+    "url": "https://github.com/daguitarman55555-byte/DesModder/blob/aabbdfc1c0bc681070b6f649ed1b2fd20f7dcf5e/src/plugins/ode-fields/notation.ts"
+  },
+  "src/plugins/ode-fields/pde.ts": {
+    "sha256": "f97dc3eea20d46fcd8d4d9673a9869e54e7bc53b2a54c5e51fc844c45ec62a37",
+    "lines": 2632,
+    "url": "https://github.com/daguitarman55555-byte/DesModder/blob/aabbdfc1c0bc681070b6f649ed1b2fd20f7dcf5e/src/plugins/ode-fields/pde.ts"
+  },
+  "src/plugins/ode-fields/shocks.ts": {
+    "sha256": "d686a3cf7bbc779877f5cdffd88c700b5a24ec3a7be372dd0cfb239b0d3cdf05",
+    "lines": 284,
+    "url": "https://github.com/daguitarman55555-byte/DesModder/blob/aabbdfc1c0bc681070b6f649ed1b2fd20f7dcf5e/src/plugins/ode-fields/shocks.ts"
+  },
+  "src/plugins/ode-fields/stiff.ts": {
+    "sha256": "2c8e052bc6f5ffe77f15b3a9a5801d6855e6a53714ccd1060968f336741de829",
+    "lines": 843,
+    "url": "https://github.com/daguitarman55555-byte/DesModder/blob/aabbdfc1c0bc681070b6f649ed1b2fd20f7dcf5e/src/plugins/ode-fields/stiff.ts"
+  },
+  "src/plugins/ode-fields/system3.ts": {
+    "sha256": "ecff316901634327c5bf627add42665b934e3bade163b505c3aa2d474f4e1f07",
+    "lines": 344,
+    "url": "https://github.com/daguitarman55555-byte/DesModder/blob/aabbdfc1c0bc681070b6f649ed1b2fd20f7dcf5e/src/plugins/ode-fields/system3.ts"
+  },
+  "src/plugins/vector-rows/calculus.ts": {
+    "sha256": "64510f698c47435085fca7c5009d338f838411cda792725c98da97d1cdfbbc35",
+    "lines": 1006,
+    "url": "https://github.com/daguitarman55555-byte/DesModder/blob/aabbdfc1c0bc681070b6f649ed1b2fd20f7dcf5e/src/plugins/vector-rows/calculus.ts"
+  },
+  "src/plugins/vector-rows/matrix.ts": {
+    "sha256": "329c1ae441dd13ab36910760dc33d2648973819766875e2aa12a0e2685b192de",
+    "lines": 1215,
+    "url": "https://github.com/daguitarman55555-byte/DesModder/blob/aabbdfc1c0bc681070b6f649ed1b2fd20f7dcf5e/src/plugins/vector-rows/matrix.ts"
+  },
+  "src/plugins/vector-rows/symbolic.ts": {
+    "sha256": "a059dddf8e5787fd32aa09157e6fb61e72a99885fbf833f3ab761b2833b5d64f",
+    "lines": 264,
+    "url": "https://github.com/daguitarman55555-byte/DesModder/blob/aabbdfc1c0bc681070b6f649ed1b2fd20f7dcf5e/src/plugins/vector-rows/symbolic.ts"
+  },
+  "src/plugins/vector-rows/syntax.ts": {
+    "sha256": "35cef625721fa6526ba656f29feb93fd8e50cf07416fd3188d09dd241f62f1d7",
+    "lines": 667,
+    "url": "https://github.com/daguitarman55555-byte/DesModder/blob/aabbdfc1c0bc681070b6f649ed1b2fd20f7dcf5e/src/plugins/vector-rows/syntax.ts"
+  },
+  "src/symbolic/differentiate.ts": {
+    "sha256": "5d964d5657772b8224feab15de13e3ab7d90f668a5fd7c4e88226d031708c324",
+    "lines": 292,
+    "url": "https://github.com/daguitarman55555-byte/DesModder/blob/aabbdfc1c0bc681070b6f649ed1b2fd20f7dcf5e/src/symbolic/differentiate.ts"
+  }
+}

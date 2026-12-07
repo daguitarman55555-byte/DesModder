@@ -1,0 +1,16 @@
+# External research sources
+
+These primary references guide proposed methods and terminology. They do not prove absence of a feature in this fork, validate all 400 cases, or imply their code can be copied into the extension. Accessed 2026-12-07. No online solver or remote computation is required by the proposed design.
+
+1. NIST DLMF §16.25, Methods of Computation: https://dlmf.nist.gov/16.25 — power series, asymptotic expansions, integral representations, ODEs and recurrences are complementary routes for generalized special functions. Some growth configurations require a boundary formulation to avoid unstable recurrence directions. Relevant to INT-01 through INT-10 and advanced series/asymptotic targets.
+2. NIST DLMF §16.5, Integral Representations: https://dlmf.nist.gov/16.5 — reference for generalized hypergeometric integral structure; continuation and convergence must be stated.
+3. SymPy series module: https://docs.sympy.org/latest/modules/series/series.html — reference implementation/documentation for limits, asymptotic comparison and expansions. It is a possible offline test oracle for supported subcases, not a universal solution guarantee.
+4. SymPy concrete module: https://docs.sympy.org/latest/modules/concrete.html — symbolic sums/products and algorithmic summation interfaces. Relevant to SER-13 through SER-18 and product contracts.
+5. SUNDIALS IDA mathematical considerations: https://sundials.readthedocs.io/en/latest/ida/Mathematics_link.html — residual-form DAEs, consistent initialization and BDF integration. Relevant to ODE-14/15; a standard explicit IVP state is insufficient to enforce algebraic constraints.
+6. SciPy solve_ivp: https://docs.scipy.org/doc/scipy/reference/generated/scipy.integrate.solve_ivp.html — numerical IVP semantics, event interfaces and complex-domain restrictions. Reference for what ordinary integration does and does not establish.
+7. SciPy linear algebra: https://docs.scipy.org/doc/scipy/reference/linalg.html — documented dense/structured solves, factorizations, matrix functions and related numerical tools. Relevant as reference oracles for matrix targets, with exact arithmetic handled separately.
+8. SymPy matrix expressions: https://docs.sympy.org/latest/modules/matrices/expressions.html — symbolic dimensions, noncommuting products and matrix derivatives. Useful design reference for a typed matrix AST.
+9. SymPy scalar/vector fields: https://docs.sympy.org/latest/modules/vector/fields.html — coordinate systems and differential field operations. Useful reference for separating component expressions from geometric objects.
+10. deal.II step-22: https://dealii.org/current/doxygen/deal.II/step_22.html — mixed Stokes formulation, pressure/velocity spaces and block linear solvers. Relevant to PDE-02 and the need for constraint-aware spatial discretization.
+
+The formulas, problem selection, gap classifications and implementation roadmap in this package are our synthesis. Research-grade targets such as gauge-field evolution, rough stochastic integration and validated PDE enclosures require their own focused literature and implementation review before development; the links above are not being presented as detailed derivations of those topics.

@@ -1,0 +1,15 @@
+PASS docs/research/coverage-400/gap-probes.unit.test.ts
+  ✓ existing 2x2 matrix route works (negative gap control) (2 ms)
+  ✓ 3-square matrix cannot enter present row route
+  ✓ 4-square matrix cannot enter present row route
+  ✓ 5-square matrix cannot enter present row route (1 ms)
+  ✓ 8-square matrix cannot enter present row route
+  ✓ four-component vector lacks the native vector row route (1 ms)
+  ✓ scalar order five is refused rather than misread (7 ms)
+  ✓ scalar fourth order still works (negative gap control)
+
+Test Suites: 1 passed, 1 total
+Tests:       8 passed, 8 total
+Snapshots:   0 total
+Time:        2.827 s
+Ran all test suites matching /docs\/research\/coverage-400\/gap-probes.unit.test.ts/i.

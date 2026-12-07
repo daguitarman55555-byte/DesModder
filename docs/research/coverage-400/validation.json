@@ -1,0 +1,21 @@
+{
+  "total": 400,
+  "per_category": {
+    "Integrals": 50,
+    "Derivatives": 50,
+    "Limits": 50,
+    "Series": 50,
+    "ODEs": 50,
+    "PDEs": 50,
+    "Vectors": 50,
+    "Matrices": 50
+  },
+  "unique_titles": 400,
+  "unique_problem_forms": 400,
+  "verification_status": {
+    "source_scoped_generalization_target": 348,
+    "row_interface_gap": 52
+  },
+  "mathematical_independence": "Editorial review; lexical checks cannot certify semantic independence",
+  "full_solver_runs": 0
+}
