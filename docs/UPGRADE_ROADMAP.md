@@ -292,7 +292,7 @@ eight unused exports (`a76935f7`).
 The order agreed after GPT's PDE research (`GPT_PDE_GENERAL_SOLVER_BRIEF.md`).
 The four wrong-answer bugs it found are fixed (`07300b1a`).
 
-1. **Implicit curves stop at what they meet** (in progress). Tracing
+1. **Implicit curves stop at what they meet** (done, `472c5e1d`). Tracing
    (y′)³ + xy′ − y = sin(xy′) from y(0) = 1 runs into a cusp at
    x ≈ −1.4284. It used to run out of time there. Trace by slope near such
    points, end the curve at the cusp and name it, and give every stop its
@@ -318,4 +318,8 @@ The four wrong-answer bugs it found are fixed (`07300b1a`).
    those". Go through every Desmos built-in and every name the plugins add
    (Γ, ℒ, ℱ, nCr and so on). Each must be typeable, display in textbook
    notation, and evaluate correctly; fix what doesn't. Mock up the
-   notations first.
+   notations first. Done 2026-12-06: the shared notation (β, ⌊x⌋, stacked
+   binomial, S(x)/C(x), A^T, ∂ and ∇ rows), and from it matrix rows that
+   move the graph with J(A) and H(f) (`ae00612b`,
+   `docs/mockups/matrix-rows`). Left from matrices: products of matrices
+   with x or y inside, 3×3 and the 3D calculator.
