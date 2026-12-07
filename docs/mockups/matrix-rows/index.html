@@ -147,10 +147,12 @@
         <button data-scene="hessian">Hessian</button>
       </div>
       <div id="help"></div>
-      <h2>Your choices</h2>
+      <h2>Decided</h2>
       <p>
-        Each chip changes the example at once, so you can see it on the graph.
-        The first chip in each is my suggestion.
+        No map rows: a matrix may hold x and y. J(A) and H(f). A matrix moves
+        every row, one at a time, and then only the transformed plane shows,
+        numbered along its bent axes. Switching on slides, and jumps instead
+        when the slide gets slow.
       </p>
       <div id="choices"></div>
     </div>
@@ -178,16 +180,8 @@
       // A(x, y)·(x, y), so [x −y; y x] is z². The Jacobian is J(A), the
       // Hessian H(f). A matrix moves every row, one matrix at a time, and
       // once it is on only the transformed plane is shown. Still open:
-      const CHOICES = [
-        {
-          key: "start",
-          title: "Switching a matrix on",
-          options: [
-            ["animate", "slides from where things were"],
-            ["jump", "jumps straight there"],
-          ],
-        },
-      ];
+      // Nothing left open: slide, jumping when it gets expensive.
+      const CHOICES = [];
       const choice = Object.fromEntries(
         CHOICES.map((c) => [c.key, c.options[0][0]])
       );
@@ -337,6 +331,7 @@
         ]);
         if (!force && signature === state.signature) return;
         state.signature = signature;
+        state.rowsKey = JSON.stringify(rows.map((r) => r.latex));
         build(rows, b);
       }
 
@@ -416,6 +411,14 @@
             T = {
               m: (i, X, Y) => E(r.name, i, X, Y),
               constant: !r.varies,
+              // Where (X, Y) lands, worked out here: to find coordinate
+              // numbers that land on the same spot.
+              image: (X, Y) => {
+                const at = (e) =>
+                  MatrixEngine.valueAt(e, { ...sliders, x: X, y: Y });
+                const [[a, b], [c, d]] = r.entries;
+                return [at(a) * X + at(b) * Y, at(c) * X + at(d) * Y];
+              },
             };
         }
 
@@ -754,6 +757,70 @@
               lineOpacity: opacity,
             })
           );
+          // Coordinates on the transformed plane: each number where its
+          // point of the axis went, (k, 0) and (0, k), so a coordinate can
+          // still be read off the bent grid. Spaced as Desmos spaces its
+          // own: 1, 2 or 5 times a power of ten, about ten across.
+          const raw = (bounds.right - bounds.left) / 10;
+          const ten = 10 ** Math.floor(Math.log10(raw));
+          const tick = [1, 2, 5, 10].map((m) => m * ten).find((v) => v >= raw);
+          const label = (k) =>
+            String(Number(k.toPrecision(6))).replace("-", "−");
+          // A fold sends two coordinates to one spot (squaring: 2 and −2
+          // both to 4); they share one number there, ±2.
+          const spots = new Map();
+          for (let i = -Math.floor(20 / tick); i <= 20 / tick; i++) {
+            const k = i * tick;
+            const axes =
+              i === 0
+                ? [[0, 0, "below_left"]]
+                : [
+                    [k, 0, "below"],
+                    [0, k, "left"],
+                  ];
+            for (const [a, b, side] of axes) {
+              const p = T.image?.(a, b);
+              const key =
+                p && p.every(Number.isFinite)
+                  ? p.map((v) => Math.round(v / (tick * 1e-4))).join(",")
+                  : `${a},${b}`;
+              if (!spots.has(key)) spots.set(key, { a, b, side, values: [] });
+              spots.get(key).values.push([b === 0 ? "x" : "y", a || b]);
+            }
+          }
+          // One number reads as on any axis. Several on one spot name their
+          // axis, since a fold can lay the x and y axes on the same line.
+          const merged = (axis, vs) => {
+            const d = [...new Set(vs)];
+            const n =
+              d.length === 2 && d[0] === -d[1]
+                ? `±${label(Math.abs(d[0]))}`
+                : d.map(label).join(", ");
+            return `${axis} = ${n}`;
+          };
+          [...spots.values()].forEach(({ a, b, side, values }, n) => {
+            const text =
+              values.length === 1 || values.every(([, v]) => v === 0)
+                ? label(values[0][1])
+                : ["x", "y"]
+                    .map((axis) => [
+                      axis,
+                      values.filter(([w]) => w === axis).map(([, v]) => v),
+                    ])
+                    .filter(([, vs]) => vs.length)
+                    .map(([axis, vs]) => merged(axis, vs))
+                    .join("; ");
+            add({
+              id: `mr-tick${n}`,
+              latex: place(a, b),
+              color: "#3d5f8f",
+              pointSize: 5,
+              label: text,
+              showLabel: true,
+              labelOrientation: values.length > 1 ? "below" : side,
+              labelSize: "0.85",
+            });
+          });
         }
         const settings = JSON.stringify(!!T);
         if (settings !== state.settings) {
@@ -1024,7 +1091,7 @@
       }
       function animateChip(actions) {
         const key = "again:animate";
-        actions.set(key, () => slideIn(true));
+        actions.set(key, () => slideIn());
         return { key, label: "▶ Again", on: false };
       }
       function applyChip(id, actions, what, on) {
@@ -1037,10 +1104,28 @@
         return { key, label: `Apply ${what} to the graph`, on };
       }
       /** s from 0 to 1: everything slides from where it was. */
-      function slideIn(always = false) {
-        if (choice.start !== "animate" && !always) return;
+      // Rafael, 2026-12-06: slide, but jump when the slide gets expensive.
+      // Two frames slower than SLOW_FRAME ms (Desmos redrawing everything
+      // the matrix moves, each step) and it jumps to the end; that graph
+      // then jumps straight away until its rows change.
+      const SLOW_FRAME = 70;
+      function slideIn() {
+        const end = () => {
+          state.s = 1;
+          calc.setExpression({ id: "mr-s", latex: "s_{mr}=1" });
+        };
+        if (state.slow === state.rowsKey) return end();
         const t0 = performance.now();
+        let last = t0;
+        let slow = 0;
         const step = (now) => {
+          if (now - last > SLOW_FRAME && now - t0 > 2 * SLOW_FRAME) slow++;
+          last = now;
+          if (slow >= 2) {
+            state.slow = state.rowsKey;
+            state.jumped = true;
+            return end();
+          }
           const u = Math.min(1, (now - t0) / 1200);
           state.s = 0.5 - 0.5 * Math.cos(Math.PI * u);
           calc.setExpression({
@@ -1051,6 +1136,7 @@
           else state.s = 1;
         };
         state.s = 0;
+        state.jumped = false;
         requestAnimationFrame(step);
       }
 

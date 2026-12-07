@@ -684,7 +684,8 @@ var MatrixEngine = (() => {
     implicitSegments: () => implicitSegments,
     init: () => init,
     jacobian: () => jacobian,
-    simplify: () => simplify
+    simplify: () => simplify,
+    valueAt: () => valueAt
   });
 
   // text-mode-core/TextAST/index.ts
@@ -7681,6 +7682,9 @@ var MatrixEngine = (() => {
         }
       }
     return out;
+  }
+  function valueAt(latex, bindings) {
+    return evaluate(tree(latex), bindings);
   }
   function bmatrix([[a, b], [c, e]]) {
     return String.raw`\begin{bmatrix}${a}&${b}\\${c}&${e}\end{bmatrix}`;

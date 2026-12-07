@@ -145,6 +145,11 @@ export function implicitSegments(
   return out;
 }
 
+/** The number `latex` stands for, at these values (x, y and sliders). */
+export function valueAt(latex: string, bindings: Record<string, number>) {
+  return evaluate(tree(latex), bindings);
+}
+
 /** A matrix as Desmos writes it. */
 export function bmatrix([[a, b], [c, e]]: Matrix): string {
   return String.raw`\begin{bmatrix}${a}&${b}\\${c}&${e}\end{bmatrix}`;

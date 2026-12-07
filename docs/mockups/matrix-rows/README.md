@@ -57,6 +57,17 @@ node docs/mockups/matrix-rows/shots.cjs   # pictures, and every helper checked
 - API v1.13 has no `segment`; a parametric over lists does it, and bends.
 - `y = 2` must not be read as a slider.
 
-## Still open (a chip on the page)
+## Slide, and the coordinates on the bent plane
 
-Switching a matrix on: slide from where things were, or jump straight there.
+Rafael, 2026-12-06: "Slide, jump when slide animation becomes expensive",
+and the coordinates should still be readable on the transformed grid.
+
+- Switching a matrix on slides everything from where it was over 1.2 s.
+  Two frames slower than 70 ms and it jumps to the end, and that graph then
+  jumps straight away until its rows change. Measured headless: the shear
+  and swirl slide to the end; with every frame held 150 ms, it jumps after
+  the second.
+- The bent axes carry numbers where (k, 0) and (0, k) landed, spaced as
+  Desmos spaces its own (1, 2 or 5 times a power of ten, about ten across).
+  Where a fold sends several to one spot they share a label that names its
+  axis: squaring sends x = ±2 to 4 and y = ±2 to −4.
