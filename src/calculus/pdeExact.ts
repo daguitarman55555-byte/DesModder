@@ -55,6 +55,7 @@ import {
   topLevelTerms,
   visit,
   call,
+  cancelPowers,
   type Node,
 } from "../symbolic";
 
@@ -255,18 +256,24 @@ function niceLatex(
  * as a call of a function s, so a product sign goes between them first.
  */
 function template(cfg: Config, latex: string): Node {
-  return parseLatex(cfg, latex.replace(/([sX])\\left\(/g, "$1\\cdot\\left("));
+  // Not the s that ends a command such as \cos.
+  return parseLatex(
+    cfg,
+    latex.replace(/(^|[^a-zA-Z\\])([sX])\\left\(/g, "$1$2\\cdot\\left(")
+  );
 }
 
 /** |a| as a where a is positive along the line, as in ln|1 + eˣ|. */
-function dropAbs(node: Node, x: string): Node {
-  const inner = mapChildNodes(node, (child) => dropAbs(child, x));
+function dropAbs(
+  node: Node,
+  x: string,
+  near: readonly number[] = [-3, -1.2, -0.3, 0, 0.4, 1.1, 2.5, 4]
+): Node {
+  const inner = mapChildNodes(node, (child) => dropAbs(child, x, near));
   if (
     inner.type === "FunctionCall" &&
     inner.callee.symbol === "abs" &&
-    [-3, -1.2, -0.3, 0, 0.4, 1.1, 2.5, 4].every(
-      (v) => at(inner.args[0], { [x]: v }) > 0
-    )
+    near.every((v) => at(inner.args[0], { [x]: v }) > 0)
   )
     return inner.args[0];
   return inner;
@@ -350,6 +357,7 @@ function tidy(node: Node): Node {
     }
   };
   tryAdd(() => fold(collectLikeTerms(first)));
+  tryAdd(() => fold(cancelPowers(first)));
   if (nodeCount(first) < 400)
     tryAdd(() => fold(collectLikeTerms(fold(expand(first).node))));
   const letters = lettersOf(first);
@@ -1333,4 +1341,16 @@ export const forTesting = {
   methods: METHODS,
   verifies,
   tidy,
+};
+
+/** The pieces the ODE solver shares: rewriting, inverting, recognising. */
+export const tools = {
+  tidy,
+  solveFor,
+  dropAbs,
+  rationalOf,
+  surdLatex,
+  template,
+  separate,
+  lettersOf,
 };

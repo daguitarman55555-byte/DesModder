@@ -15,7 +15,7 @@ import {
   type Definitions,
   type InitialCondition,
 } from "./equation";
-import { normalizeODE } from "./notation";
+import { normalizeODE, derivativeSymbol } from "./notation";
 import { splitStarts } from "./starts";
 import { EvaluatorBridge, type Evaluator } from "./evaluator-bridge";
 import { traceLineField, type Trace } from "./integrator";
@@ -32,7 +32,8 @@ import {
   type Trajectory,
 } from "./system";
 import { config, type Settings } from "./config";
-import { exactSolution, type Exact } from "./exact";
+import { exactSolution, residualOf, type Exact } from "./exact";
+import { solveSecondOrder } from "../../calculus/odeExact2";
 import { solvePDE } from "../../calculus/pdeExact";
 import { evaluate } from "../../symbolic";
 import type { Config } from "../../../text-mode-core";
@@ -904,6 +905,54 @@ export default class ODEFields extends PluginController<Settings> {
   }
 
   /**
+   * A second-order initial value problem's exact solution, after the draw.
+   * As for a PDE, only a found one is kept.
+   */
+  private queueSecondOrderExact(
+    ids: readonly string[],
+    eq: Equation,
+    x0: number,
+    values: readonly number[]
+  ) {
+    const key = JSON.stringify([eq.latex, x0, values]);
+    const [id] = ids;
+    if (this.exact.get(id)?.key === key) return;
+    const entry: { key: string; result?: Exact } = { key };
+    for (const each of ids) this.exact.set(each, entry);
+    this.exactQueue.push(() => {
+      const { context } = this;
+      if (this.exact.get(id) !== entry || !context) return;
+      try {
+        const residual = residualOf(context.cfg, eq, context.definitions);
+        if (!residual) throw new Error("no residual");
+        const answer = solveSecondOrder(context.cfg, {
+          residual,
+          names: {
+            x: eq.independent,
+            y: eq.dependent,
+            y1: derivativeSymbol(1),
+            y2: derivativeSymbol(2),
+          },
+          x0,
+          y0: values[0],
+          y1: values[1],
+        });
+        entry.result = {
+          ok: true,
+          kind: "explicit",
+          latex: `${eq.dependent}=${toLatex(context.cfg, answer.value)}`,
+          method: answer.method,
+          checked: [x0, x0],
+          unique: true,
+        };
+      } catch {
+        for (const each of ids) this.exact.delete(each);
+      }
+    });
+    this.runExactQueue();
+  }
+
+  /**
    * The PDE's exact solution, looked for after the draw like an ODE's. Only a
    * found one is kept: a PDE with no formula is the numerical solver's to
    * draw, and saying so on every row would be noise.
@@ -1688,6 +1737,7 @@ export default class ODEFields extends PluginController<Settings> {
           continue;
         }
         const values = [condition.value];
+        const linked = [row.id];
         let valid = true;
         for (let order = 1; order < eq.order; order++) {
           const matches = field.conditions.filter(
@@ -1701,6 +1751,7 @@ export default class ODEFields extends PluginController<Settings> {
             break;
           }
           values.push(matches[0].condition.value);
+          linked.push(matches[0].row.id);
         }
         if (!valid) {
           this.statuses.set(row.id, {
@@ -1724,6 +1775,8 @@ export default class ODEFields extends PluginController<Settings> {
         this.statuses.set(row.id, outcome);
         if (outcome.cached && eq.order === 1)
           this.queueExact(row.id, eq, condition, outcome.cached);
+        else if (eq.order === 2)
+          this.queueSecondOrderExact(linked, eq, condition.at, values);
       }
       if (status.error) continue;
       // Starts typed in the row itself: their outcome joins the row's own.

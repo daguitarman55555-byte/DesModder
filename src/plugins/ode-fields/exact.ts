@@ -102,6 +102,31 @@ function rightHandSide(
   });
 }
 
+/**
+ * The row as one residual R = 0 in x, y and the derivative symbols up to
+ * its order, the graph's own definitions expanded.
+ */
+export function residualOf(
+  cfg: Config,
+  eq: Equation,
+  definitions: Definitions
+): Node | undefined {
+  const sides = splitEquals(eq.latex);
+  if (sides.length !== 2) return undefined;
+  const locals = new Set([eq.dependent, eq.independent]);
+  for (let k = 1; k <= eq.order; k++) locals.add(derivativeSymbol(k));
+  return expandDefinitions(
+    {
+      type: "BinaryOperator",
+      name: "Subtract",
+      left: parseLatex(cfg, transformNames(sides[0])),
+      right: parseLatex(cfg, transformNames(sides[1])),
+    },
+    definitions,
+    locals
+  );
+}
+
 /** x-values along the trace, outward from x₀, with the numerical y there. */
 function tracePoints(halves: Trace[]) {
   return halves.flatMap((half) =>
