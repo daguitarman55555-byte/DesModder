@@ -1,0 +1,2742 @@
+{
+  "int-01": {
+    "cat": "integrals",
+    "case": "substitution then parts: x³e^{x²}",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{x^{2}e^{x^{2}}-e^{x^{2}}}{2}+C"
+  },
+  "int-02": {
+    "cat": "integrals",
+    "case": "cyclic parts: e^{ax}sin(bx)",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{e^{2x}\\left(2\\sin\\left(3x\\right)-3\\cos\\left(3x\\right)\\right)}{13}+C"
+  },
+  "int-03": {
+    "cat": "integrals",
+    "case": "odd power of secant by reduction",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{\\sec\\left(x\\right)\\tan\\left(x\\right)+\\ln\\left|\\sec\\left(x\\right)+\\tan\\left(x\\right)\\right|}{2}+C"
+  },
+  "int-04": {
+    "cat": "integrals",
+    "case": "quartic denominator x⁴+1 (real quadratic factors)",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{\\sqrt{2}\\ln\\left|x^{2}+\\sqrt{2}x+1\\right|}{8}+\\frac{\\sqrt{2}\\arctan\\left(\\sqrt{2}x+1\\right)}{4}+\\frac{\\sqrt{2}\\arctan\\left(\\sqrt{2}x-1\\right)}{4}-\\frac{\\sqrt{2}\\ln\\left|x^{2}-\\sqrt{2}x+1\\right|}{8}+C"
+  },
+  "int-06": {
+    "cat": "integrals",
+    "case": "rational in eˣ",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "x-\\ln\\left|1+e^{x}\\right|+C"
+  },
+  "int-07": {
+    "cat": "integrals",
+    "case": "linear over irreducible quadratic, completing the square",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{\\ln\\left|x^{2}+2x+5\\right|}{2}-\\frac{\\arctan\\left(\\frac{x+1}{2}\\right)}{2}+C"
+  },
+  "int-05": {
+    "cat": "integrals",
+    "case": "√tan x (Euler substitution to a quartic)",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{\\sqrt{2}\\arctan\\left(\\sqrt{2}\\sqrt{\\tan\\left(x\\right)}+1\\right)}{2}-\\frac{\\sqrt{2}\\ln\\left|\\tan\\left(x\\right)+\\sqrt{2}\\sqrt{\\tan\\left(x\\right)}+1\\right|}{4}+\\frac{\\sqrt{2}\\ln\\left|\\tan\\left(x\\right)-\\sqrt{2}\\sqrt{\\tan\\left(x\\right)}+1\\right|}{4}+\\frac{\\sqrt{2}\\arctan\\left(\\sqrt{2}\\sqrt{\\tan\\left(x\\right)}-1\\right)}{2}+C"
+  },
+  "int-08": {
+    "cat": "integrals",
+    "case": "partial fractions with a repeated linear factor",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{5\\ln\\left|x-1\\right|}{9}-\\frac{5\\ln\\left|x+2\\right|}{9}-\\frac{1}{3\\left(x+2\\right)}+C"
+  },
+  "int-09": {
+    "cat": "integrals",
+    "case": "parts with an inverse trig factor: x·arctan x",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{\\arctan\\left(x\\right)x^{2}}{2}-\\frac{x}{2}+\\frac{\\arctan\\left(x\\right)}{2}+C"
+  },
+  "int-10": {
+    "cat": "integrals",
+    "case": "parts on a log of a polynomial: ln(x²+1)",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "x\\ln\\left(x^{2}+1\\right)-2x+2\\arctan\\left(x\\right)+C"
+  },
+  "int-12": {
+    "cat": "integrals",
+    "case": "circle area: trig substitution √(a²−x²)",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{x\\sqrt{4-x^{2}}}{2}+2\\arcsin\\left(\\frac{x}{2}\\right)+C"
+  },
+  "int-13": {
+    "cat": "integrals",
+    "case": "Weierstrass substitution 1/(a+b cos x)",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{2\\arctan\\left(\\frac{\\tan\\left(\\frac{x}{2}\\right)}{3}\\right)}{3}+C"
+  },
+  "int-14": {
+    "cat": "integrals",
+    "case": "u-substitution under a root: x²√(x³+1)",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{2\\left(x^{3}+1\\right)^{\\frac{3}{2}}}{9}+C"
+  },
+  "int-15": {
+    "cat": "integrals",
+    "case": "even powers of sine and cosine together",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{x}{16}-\\frac{\\sin\\left(4x\\right)}{64}-\\frac{\\left(\\sin\\left(2x\\right)\\right)^{3}}{48}+C"
+  },
+  "int-16": {
+    "cat": "integrals",
+    "case": "1/(sin x cos x): log of tangent",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{\\ln\\left|\\left(\\tan\\left(\\frac{x}{2}\\right)\\right)^{2}\\right|}{2}-\\ln\\left|\\left(\\tan\\left(\\frac{x}{2}\\right)\\right)^{2}-1\\right|+C"
+  },
+  "int-17": {
+    "cat": "integrals",
+    "case": "the (f + f′)eˣ pattern: xeˣ/(x+1)²",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{e^{x}}{x+1}+C"
+  },
+  "int-19": {
+    "cat": "integrals",
+    "case": "inverse function by parts: arcsin x",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "x\\arcsin\\left(x\\right)+\\sqrt{1-x^{2}}+C"
+  },
+  "int-20": {
+    "cat": "integrals",
+    "case": "power times log: x⁵ln x",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{\\ln\\left(x\\right)x^{6}}{6}-\\frac{x^{6}}{36}+C"
+  },
+  "int-11": {
+    "cat": "integrals",
+    "case": "arcsec form 1/(x√(x²−1))",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "int-21": {
+    "cat": "integrals",
+    "case": "parts with a hyperbolic factor: x sinh x",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "x\\cosh\\left(x\\right)-\\sinh\\left(x\\right)+C"
+  },
+  "int-22": {
+    "cat": "integrals",
+    "case": "sum of cubes denominator 1/(x³+1)",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{\\ln\\left|x+1\\right|}{3}+\\frac{\\arctan\\left(\\frac{2x-1}{\\sqrt{3}}\\right)}{\\sqrt{3}}-\\frac{\\ln\\left|x^{2}-x+1\\right|}{6}+C"
+  },
+  "int-23": {
+    "cat": "integrals",
+    "case": "substitution of a root inside exp: e^{√x}",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "2\\sqrt{x}e^{\\sqrt{x}}-2e^{\\sqrt{x}}+C"
+  },
+  "int-24": {
+    "cat": "integrals",
+    "case": "odd power over a squared quadratic: x³/(x²+1)²",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{\\ln\\left|x^{2}+1\\right|}{2}+\\frac{1}{2\\left(x^{2}+1\\right)}+C"
+  },
+  "int-25": {
+    "cat": "integrals",
+    "case": "tanⁿ secᵐ with odd n: tan³x sec x",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{1}{3\\left(\\cos\\left(x\\right)\\right)^{3}}-\\frac{1}{\\cos\\left(x\\right)}+C"
+  },
+  "int-26": {
+    "cat": "integrals",
+    "case": "1/√(quadratic): arsinh after completing the square",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\operatorname{arcsinh}\\left(\\frac{x+3}{2}\\right)+C"
+  },
+  "int-27": {
+    "cat": "integrals",
+    "case": "trig of a log: cos(ln x)",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{x\\left(\\cos\\left(\\ln\\left(x\\right)\\right)+\\sin\\left(\\ln\\left(x\\right)\\right)\\right)}{2}+C"
+  },
+  "int-28": {
+    "cat": "integrals",
+    "case": "repeated parts: (ln x)²",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "x\\left(\\ln\\left(x\\right)\\right)^{2}-2\\left(x\\ln\\left(x\\right)-x\\right)+C"
+  },
+  "int-18": {
+    "cat": "integrals",
+    "case": "half-integer power of a quadratic: (1+x²)^{−3/2}",
+    "status": "missing",
+    "label": "Series",
+    "why": ""
+  },
+  "int-29": {
+    "cat": "integrals",
+    "case": "substitution to arcsin: x/√(1−x⁴)",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{\\arcsin\\left(x^{2}\\right)}{2}+C"
+  },
+  "int-30": {
+    "cat": "integrals",
+    "case": "partial fractions mixing x² and x²+1",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "-\\arctan\\left(x\\right)-\\frac{1}{x}+C"
+  },
+  "int-34": {
+    "cat": "integrals",
+    "case": "log over 1−x: −ζ(2)",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "-\\frac{\\pi^{2}}{6}"
+  },
+  "int-35": {
+    "cat": "integrals",
+    "case": "log of sine over a quarter period",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "-\\frac{\\pi\\ln\\left(2\\right)}{2}"
+  },
+  "int-31": {
+    "cat": "integrals",
+    "case": "Gamma function at an integer: ∫₀^∞ x³e^{−x}",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "int-32": {
+    "cat": "integrals",
+    "case": "Gaussian half-line",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "int-33": {
+    "cat": "integrals",
+    "case": "Dirichlet integral sin x/x",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "int-36": {
+    "cat": "integrals",
+    "case": "rational on the half-line 1/(1+x⁴)",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "int-37": {
+    "cat": "integrals",
+    "case": "whole line, shifted quadratic",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "int-38": {
+    "cat": "integrals",
+    "case": "improper at 0, √x ln x",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "int-39": {
+    "cat": "integrals",
+    "case": "King's rule x ↦ π − x",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "int-41": {
+    "cat": "integrals",
+    "case": "full period of 1/(a + b cos x)",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{2\\left(\\pi\\sqrt{3}\\right)}{3}"
+  },
+  "int-40": {
+    "cat": "integrals",
+    "case": "Bose integral x/(eˣ−1)",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "int-45": {
+    "cat": "integrals",
+    "case": "Beta-type (1−x²)^{3/2}",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{3\\pi}{16}"
+  },
+  "int-42": {
+    "cat": "integrals",
+    "case": "Serret's integral ln(1+x)/(1+x²)",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "int-43": {
+    "cat": "integrals",
+    "case": "Laplace transform at a point: cos(2x)e^{−x}",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "int-44": {
+    "cat": "integrals",
+    "case": "Gaussian moment x²e^{−x²}",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "int-47": {
+    "cat": "integrals",
+    "case": "Wallis, odd power",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{16}{35}"
+  },
+  "int-50": {
+    "cat": "integrals",
+    "case": "polynomial division leaving arctan: 22/7 − π",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "-\\pi+\\frac{22}{7}"
+  },
+  "der-01": {
+    "cat": "derivatives",
+    "case": "variable base and exponent: xˣ",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "x^{x}\\left(\\ln\\left(x\\right)+1\\right)"
+  },
+  "int-46": {
+    "cat": "integrals",
+    "case": "Euler–Mascheroni: e^{−x}ln x",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "der-02": {
+    "cat": "derivatives",
+    "case": "function to a function power: (sin x)^{cos x}",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\left(\\sin\\left(x\\right)\\right)^{\\cos\\left(x\\right)}\\left(\\frac{\\left(\\cos\\left(x\\right)\\right)^{2}}{\\sin\\left(x\\right)}-\\sin\\left(x\\right)\\ln\\left(\\sin\\left(x\\right)\\right)\\right)"
+  },
+  "int-48": {
+    "cat": "integrals",
+    "case": "Beta function x^{−1/2}/(1+x)",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "der-04": {
+    "cat": "derivatives",
+    "case": "arcsec with its absolute value",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{1}{\\left|x\\right|\\sqrt{x^{2}-1}}"
+  },
+  "int-49": {
+    "cat": "integrals",
+    "case": "improper to infinity by parts: ln x/x²",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "der-05": {
+    "cat": "derivatives",
+    "case": "arccot",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "-\\frac{1}{1+x^{2}}"
+  },
+  "der-06": {
+    "cat": "derivatives",
+    "case": "inverse hyperbolic sine",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{1}{\\sqrt{x^{2}+1}}"
+  },
+  "der-07": {
+    "cat": "derivatives",
+    "case": "inverse hyperbolic cosine",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{1}{\\sqrt{x^{2}-1}}"
+  },
+  "der-08": {
+    "cat": "derivatives",
+    "case": "inverse hyperbolic tangent",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{1}{1-x^{2}}"
+  },
+  "der-10": {
+    "cat": "derivatives",
+    "case": "sign function times a power",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "2\\operatorname{sign}\\left(x\\right)x"
+  },
+  "der-03": {
+    "cat": "derivatives",
+    "case": "logarithm to another base",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "logbase takes more than one argument, so it cannot be differentiated here."
+  },
+  "der-12": {
+    "cat": "derivatives",
+    "case": "product of three factors",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\left(e^{x}\\sin\\left(x\\right)+e^{x}\\cos\\left(x\\right)\\right)\\cos\\left(x\\right)-e^{x}\\left(\\sin\\left(x\\right)\\right)^{2}"
+  },
+  "der-13": {
+    "cat": "derivatives",
+    "case": "second derivative through a defined function",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "2\\left(\\left(\\sec\\left(x\\right)\\right)^{2}\\tan\\left(x\\right)\\right)"
+  },
+  "der-14": {
+    "cat": "derivatives",
+    "case": "third derivative: x²ln x",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{2}{x}"
+  },
+  "der-09": {
+    "cat": "derivatives",
+    "case": "absolute value to a power: |x|³",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "`Norm` cannot be differentiated here."
+  },
+  "der-11": {
+    "cat": "derivatives",
+    "case": "cube root of a polynomial",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "nthroot takes more than one argument, so it cannot be differentiated here."
+  },
+  "der-18": {
+    "cat": "derivatives",
+    "case": "logarithmic differentiation of a quotient of powers",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{\\frac{\\frac{3x^{5}}{2}+\\frac{23x^{4}}{2}+\\frac{61x^{3}}{2}+\\frac{69x^{2}}{2}+16x+2}{\\sqrt{x}}}{\\left(x+2\\right)^{4}}"
+  },
+  "der-15": {
+    "cat": "derivatives",
+    "case": "implicit differentiation dy/dx",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "Define y(x) = … in a row to see its derivative."
+  },
+  "der-20": {
+    "cat": "derivatives",
+    "case": "hyperbolic secant",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "-\\left(\\operatorname{sech}\\left(x\\right)\\tanh\\left(x\\right)\\right)"
+  },
+  "der-17": {
+    "cat": "derivatives",
+    "case": "Leibniz rule, both limits variable",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "An integral cannot be differentiated here."
+  },
+  "der-21": {
+    "cat": "derivatives",
+    "case": "hyperbolic cotangent",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "-\\left(\\operatorname{csch}\\left(x\\right)\\right)^{2}"
+  },
+  "der-23": {
+    "cat": "derivatives",
+    "case": "power tower x^{x^{x}}",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "x^{x^{x}}\\left(x^{x}\\left(\\ln\\left(x\\right)+1\\right)\\ln\\left(x\\right)+x^{x-1}\\right)"
+  },
+  "der-19": {
+    "cat": "derivatives",
+    "case": "error function",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "The derivative of erf is not known."
+  },
+  "der-22": {
+    "cat": "derivatives",
+    "case": "derivative that simplifies to sec x",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "`Norm` cannot be differentiated here."
+  },
+  "der-24": {
+    "cat": "derivatives",
+    "case": "finite sum with a symbolic body",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "A sum or product cannot be differentiated here."
+  },
+  "der-25": {
+    "cat": "derivatives",
+    "case": "finite product",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "A sum or product cannot be differentiated here."
+  },
+  "der-16": {
+    "cat": "derivatives",
+    "case": "parametric dy/dx",
+    "status": "wrong",
+    "label": "Symbolic",
+    "latex": "3x^{2}-1",
+    "why": "at 0.7769280000000001: null, expected 0.5218317215700814"
+  },
+  "der-27": {
+    "cat": "derivatives",
+    "case": "composition that simplifies (double angle in arcsin)",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{\\frac{-4x^{2}+2}{\\sqrt{1-x^{2}}}}{\\sqrt{1-\\left(2x\\sqrt{1-x^{2}}\\right)^{2}}}"
+  },
+  "der-29": {
+    "cat": "derivatives",
+    "case": "polynomial base to a variable power",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\left(x^{2}+1\\right)^{x}\\left(\\ln\\left(x^{2}+1\\right)+\\frac{2x^{2}}{x^{2}+1}\\right)"
+  },
+  "der-30": {
+    "cat": "derivatives",
+    "case": "partial derivative of a mixed expression",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "2xy^{3}+e^{xy}y"
+  },
+  "der-31": {
+    "cat": "derivatives",
+    "case": "mixed second partial of a named function",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "3x^{2}\\cos\\left(y\\right)+\\frac{1}{x}"
+  },
+  "der-26": {
+    "cat": "derivatives",
+    "case": "piecewise function",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "A piecewise cannot be differentiated here."
+  },
+  "der-28": {
+    "cat": "derivatives",
+    "case": "log with a variable base",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "logbase takes more than one argument, so it cannot be differentiated here."
+  },
+  "der-32": {
+    "cat": "derivatives",
+    "case": "fundamental theorem with a lower constant",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "An integral cannot be differentiated here."
+  },
+  "der-33": {
+    "cat": "derivatives",
+    "case": "product with an accumulation function",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "An integral cannot be differentiated here."
+  },
+  "der-34": {
+    "cat": "derivatives",
+    "case": "chain through another row's function",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "der-36": {
+    "cat": "derivatives",
+    "case": "derivative that simplifies to a constant form",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{1-x+1+x}{\\left(1-x\\right)^{2}\\left(1+\\left(\\frac{1+x}{1-x}\\right)^{2}\\right)}"
+  },
+  "der-39": {
+    "cat": "derivatives",
+    "case": "triple composition",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\cos\\left(\\sin\\left(\\sin\\left(x\\right)\\right)\\right)\\left(\\cos\\left(\\sin\\left(x\\right)\\right)\\cos\\left(x\\right)\\right)"
+  },
+  "der-40": {
+    "cat": "derivatives",
+    "case": "double exponential",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "e^{e^{x}+x}"
+  },
+  "der-41": {
+    "cat": "derivatives",
+    "case": "iterated logarithm",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{1}{x\\ln\\left(x\\right)\\ln\\left(\\ln\\left(x\\right)\\right)}"
+  },
+  "der-37": {
+    "cat": "derivatives",
+    "case": "absolute value of a function",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "`Norm` cannot be differentiated here."
+  },
+  "der-38": {
+    "cat": "derivatives",
+    "case": "max of two functions",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "max takes more than one argument, so it cannot be differentiated here."
+  },
+  "der-42": {
+    "cat": "derivatives",
+    "case": "nested radicals",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{1+\\frac{1+\\frac{1}{2\\sqrt{x}}}{2\\sqrt{x+\\sqrt{x}}}}{2\\sqrt{x+\\sqrt{x+\\sqrt{x}}}}"
+  },
+  "der-43": {
+    "cat": "derivatives",
+    "case": "inverse hyperbolic of a composite",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{2x}{\\sqrt{x^{4}-1}}"
+  },
+  "der-45": {
+    "cat": "derivatives",
+    "case": "log base 10 of a trig function",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "-\\frac{\\sin\\left(x\\right)}{\\cos\\left(x\\right)\\ln\\left(10\\right)}"
+  },
+  "der-35": {
+    "cat": "derivatives",
+    "case": "n-th derivative with n a slider",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "der-48": {
+    "cat": "derivatives",
+    "case": "polar curve slope dy/dx",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "Define y(x) = … in a row to see its derivative."
+  },
+  "der-49": {
+    "cat": "derivatives",
+    "case": "derivative with a parameter (symbolic constant)",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{a\\left(cx+d\\right)-\\left(ax+b\\right)c}{\\left(cx+d\\right)^{2}}"
+  },
+  "der-44": {
+    "cat": "derivatives",
+    "case": "derivative at a point",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "der-46": {
+    "cat": "derivatives",
+    "case": "derivative of an inverse function at a point",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "lim-01": {
+    "cat": "limits",
+    "case": "1^∞ with a coefficient: (1+2/x)^{3x}",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "e^{6}"
+  },
+  "lim-02": {
+    "cat": "limits",
+    "case": "∞⁰: x^{1/x}",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "1"
+  },
+  "lim-03": {
+    "cat": "limits",
+    "case": "1^∞ near 0 with a sinc base",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{1}{e^{\\frac{1}{6}}}"
+  },
+  "lim-04": {
+    "cat": "limits",
+    "case": "third-order cancellation (tan x − x)/x³",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{1}{3}"
+  },
+  "der-50": {
+    "cat": "derivatives",
+    "case": "gradient-free directional derivative of a scalar",
+    "status": "missing",
+    "label": "Vector",
+    "why": "Subscripts may only contain letters and digits. 'operatorname{vector}' is not allowed."
+  },
+  "lim-05": {
+    "cat": "limits",
+    "case": "Taylor remainder of eˣ over x³",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{1}{6}"
+  },
+  "lim-06": {
+    "cat": "limits",
+    "case": "0·∞ one-sided: x ln x",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "0"
+  },
+  "lim-07": {
+    "cat": "limits",
+    "case": "∞ − ∞ of reciprocals: 1/x − 1/sin x",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "0"
+  },
+  "lim-08": {
+    "cat": "limits",
+    "case": "∞ − ∞ with a log: 1/ln x − 1/(x−1)",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{1}{2}"
+  },
+  "lim-09": {
+    "cat": "limits",
+    "case": "∞ − ∞ under a square root",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{1}{2}"
+  },
+  "der-47": {
+    "cat": "derivatives",
+    "case": "second derivative of a parametric curve",
+    "status": "wrong",
+    "label": "Symbolic",
+    "latex": "-\\sin\\left(x\\right)",
+    "why": "at 0.7769280000000001: null, expected -2.901847832737526"
+  },
+  "lim-12": {
+    "cat": "limits",
+    "case": "1^∞ of cosine",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{1}{\\sqrt{e}}"
+  },
+  "lim-13": {
+    "cat": "limits",
+    "case": "inverse trig series: (arcsin x − x)/x³",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{1}{6}"
+  },
+  "lim-14": {
+    "cat": "limits",
+    "case": "0⁰ inside a quotient: (xˣ − 1)/(x ln x)",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "1"
+  },
+  "lim-15": {
+    "cat": "limits",
+    "case": "difference of exponentials (2ˣ − 3ˣ)/x",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\ln\\left(2\\right)-\\ln\\left(3\\right)"
+  },
+  "lim-10": {
+    "cat": "limits",
+    "case": "∞ − ∞ under a cube root",
+    "status": "missing",
+    "label": "Undecided",
+    "why": "Not decided: none of the limit methods settles it."
+  },
+  "lim-11": {
+    "cat": "limits",
+    "case": "∞·0 with arctan's tail",
+    "status": "missing",
+    "label": "Undecided",
+    "why": "Not decided: none of the limit methods settles it."
+  },
+  "lim-18": {
+    "cat": "limits",
+    "case": "sequence 1^∞: ((n+1)/(n−1))ⁿ",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "e^{2}"
+  },
+  "lim-19": {
+    "cat": "limits",
+    "case": "log of cosine over x²",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "-\\frac{1}{2}"
+  },
+  "lim-20": {
+    "cat": "limits",
+    "case": "ratio of two cubic remainders",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "-\\frac{1}{2}"
+  },
+  "lim-21": {
+    "cat": "limits",
+    "case": "log beats any power: ln x/x^{0.1}",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "0"
+  },
+  "lim-16": {
+    "cat": "limits",
+    "case": "Riemann sum as n → ∞",
+    "status": "missing",
+    "label": "Undecided",
+    "why": "Not decided: none of the limit methods settles it."
+  },
+  "lim-17": {
+    "cat": "limits",
+    "case": "Stirling: ⁿ√(n!)/n",
+    "status": "missing",
+    "label": "Undecided",
+    "why": "Not decided: none of the limit methods settles it."
+  },
+  "lim-22": {
+    "cat": "limits",
+    "case": "seventh-order cancellation sin(tan x) − tan(sin x)",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "-\\frac{1}{30}"
+  },
+  "lim-25": {
+    "cat": "limits",
+    "case": "1^∞ approaching from below: (x/(x+1))ˣ",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{1}{e}"
+  },
+  "lim-24": {
+    "cat": "limits",
+    "case": "rationalising a difference of roots",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "1"
+  },
+  "lim-26": {
+    "cat": "limits",
+    "case": "composed exponentials e^{sin x} − eˣ",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "-\\frac{1}{6}"
+  },
+  "lim-27": {
+    "cat": "limits",
+    "case": "nested cosine 1 − cos(1 − cos x)",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{1}{8}"
+  },
+  "lim-29": {
+    "cat": "limits",
+    "case": "x(ⁿ√2 − 1): a derivative in disguise",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\ln\\left(2\\right)"
+  },
+  "lim-30": {
+    "cat": "limits",
+    "case": "arctan series (arctan x − x)/x³",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "-\\frac{1}{3}"
+  },
+  "lim-31": {
+    "cat": "limits",
+    "case": "∞ − ∞ of trig at π/2: sec x − tan x",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "0"
+  },
+  "lim-23": {
+    "cat": "limits",
+    "case": "symbolic exponent: (xᵃ − 1)/(x − 1)",
+    "status": "missing",
+    "label": "Undecided",
+    "why": "Not decided: none of the limit methods settles it."
+  },
+  "lim-32": {
+    "cat": "limits",
+    "case": "hyperbolic minus circular",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{1}{3}"
+  },
+  "lim-33": {
+    "cat": "limits",
+    "case": "0⁰ with a sine exponent",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "1"
+  },
+  "lim-36": {
+    "cat": "limits",
+    "case": "second-order term of (1+1/x)ˣ",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "-\\frac{e}{2}"
+  },
+  "lim-28": {
+    "cat": "limits",
+    "case": "squeeze with an oscillating factor",
+    "status": "missing",
+    "label": "Undecided",
+    "why": "Not decided: none of the limit methods settles it."
+  },
+  "lim-37": {
+    "cat": "limits",
+    "case": "special function: erf(x)/x",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{2}{\\sqrt{\\pi}}"
+  },
+  "lim-39": {
+    "cat": "limits",
+    "case": "log series third term",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{1}{3}"
+  },
+  "lim-34": {
+    "cat": "limits",
+    "case": "floor over x at infinity",
+    "status": "missing",
+    "label": "Undecided",
+    "why": "Parsing threw an error"
+  },
+  "lim-35": {
+    "cat": "limits",
+    "case": "floor of a reciprocal near 0",
+    "status": "missing",
+    "label": "Undecided",
+    "why": "Parsing threw an error"
+  },
+  "lim-41": {
+    "cat": "limits",
+    "case": "∞ − ∞ against a log: x − x²ln(1 + 1/x)",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{1}{2}"
+  },
+  "lim-38": {
+    "cat": "limits",
+    "case": "0^{0} with a log exponent: (π/2 − arctan x)^{1/ln x}",
+    "status": "missing",
+    "label": "Undecided",
+    "why": "Not decided: none of the limit methods settles it."
+  },
+  "lim-44": {
+    "cat": "limits",
+    "case": "substitution t = 1/x: x sin(1/x)",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "1"
+  },
+  "lim-40": {
+    "cat": "limits",
+    "case": "ratio of different roots at 1",
+    "status": "missing",
+    "label": "Undecided",
+    "why": "Not decided: none of the limit methods settles it."
+  },
+  "lim-45": {
+    "cat": "limits",
+    "case": "toward −∞ with a root: √(x²+2x) + x",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "-1"
+  },
+  "lim-46": {
+    "cat": "limits",
+    "case": "∞ − ∞ with cot²",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{2}{3}"
+  },
+  "lim-42": {
+    "cat": "limits",
+    "case": "two symbolic bases (aˣ − bˣ)/x",
+    "status": "missing",
+    "label": "Undecided",
+    "why": "Not decided: none of the limit methods settles it."
+  },
+  "lim-47": {
+    "cat": "limits",
+    "case": "derivative of (1+x)^{1/x} at 0",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "-\\frac{e}{2}"
+  },
+  "lim-43": {
+    "cat": "limits",
+    "case": "symbolic frequencies sin(ax)/sin(bx)",
+    "status": "missing",
+    "label": "Undecided",
+    "why": "Not decided: none of the limit methods settles it."
+  },
+  "lim-48": {
+    "cat": "limits",
+    "case": "fourth-order cancellation of two even series",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "-\\frac{1}{12}"
+  },
+  "lim-49": {
+    "cat": "limits",
+    "case": "Euler–Mascheroni: H_n − ln n",
+    "status": "missing",
+    "label": "Undecided",
+    "why": "Not decided: none of the limit methods settles it."
+  },
+  "lim-50": {
+    "cat": "limits",
+    "case": "a limit of an integral: n∫₀¹ xⁿ dx",
+    "status": "missing",
+    "label": "Undecided",
+    "why": "Not decided: none of the limit methods settles it."
+  },
+  "ser-01": {
+    "cat": "series",
+    "case": "Basel problem ζ(2)",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-02": {
+    "cat": "series",
+    "case": "alternating harmonic",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-03": {
+    "cat": "series",
+    "case": "telescoping 1/(n(n+1))",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-04": {
+    "cat": "series",
+    "case": "arithmetico-geometric n/2ⁿ",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-05": {
+    "cat": "series",
+    "case": "polynomial times geometric n²/2ⁿ",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-06": {
+    "cat": "series",
+    "case": "exponential series 1/n!",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-07": {
+    "cat": "series",
+    "case": "Leibniz series for π/4",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-08": {
+    "cat": "series",
+    "case": "ζ(4)",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-09": {
+    "cat": "series",
+    "case": "1/(n²+1): coth by partial fractions in ℂ",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-10": {
+    "cat": "series",
+    "case": "telescoping 1/(4n²−1)",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-11": {
+    "cat": "series",
+    "case": "log series at 1/2: 1/(n2ⁿ)",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-12": {
+    "cat": "series",
+    "case": "power series of eˣ",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-13": {
+    "cat": "series",
+    "case": "power series with even powers: cos x",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-14": {
+    "cat": "series",
+    "case": "logarithmic power series xⁿ/n",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-15": {
+    "cat": "series",
+    "case": "differentiated geometric series nxⁿ",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-16": {
+    "cat": "series",
+    "case": "central binomial generating function",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-17": {
+    "cat": "series",
+    "case": "alternating ζ(2): η(2)",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-18": {
+    "cat": "series",
+    "case": "odd reciprocal squares",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-19": {
+    "cat": "series",
+    "case": "Apéry's constant ζ(3)",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-20": {
+    "cat": "series",
+    "case": "Bessel value 1/(n!)² = I₀(2)",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-21": {
+    "cat": "series",
+    "case": "Fourier value sin n/n",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-22": {
+    "cat": "series",
+    "case": "real part of a complex geometric series",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-23": {
+    "cat": "series",
+    "case": "telescoping with factorials n/(n+1)!",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-24": {
+    "cat": "series",
+    "case": "three-factor telescoping",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-25": {
+    "cat": "series",
+    "case": "alternating arithmetico-geometric",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-26": {
+    "cat": "series",
+    "case": "reciprocal central binomials",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-27": {
+    "cat": "series",
+    "case": "polynomial over factorial (n+1)²/n!",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-28": {
+    "cat": "series",
+    "case": "telescoping from 2: 1/(n²−1)",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-30": {
+    "cat": "series",
+    "case": "log of a product (infinite product)",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-29": {
+    "cat": "series",
+    "case": "telescoping arctangents",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-32": {
+    "cat": "series",
+    "case": "integrated geometric series xⁿ/(n+1)",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-31": {
+    "cat": "series",
+    "case": "telescoping 1/n² − 1/(n+1)²",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-33": {
+    "cat": "series",
+    "case": "arctan power series",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-34": {
+    "cat": "series",
+    "case": "cubic over geometric n³/3ⁿ",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-35": {
+    "cat": "series",
+    "case": "even factorials: cosh 1",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-36": {
+    "cat": "series",
+    "case": "alternating log series at 1/3",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-37": {
+    "cat": "series",
+    "case": "dilogarithm at 1/2",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-38": {
+    "cat": "series",
+    "case": "multisection: every third term of eˣ",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-40": {
+    "cat": "series",
+    "case": "Fourier sawtooth sin(nx)/n",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-39": {
+    "cat": "series",
+    "case": "Fourier series cos(nx)/n² (a parabola)",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-41": {
+    "cat": "series",
+    "case": "alternating Fourier series: x/2",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-42": {
+    "cat": "series",
+    "case": "digamma-type 1/(3n+1) alternating",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-44": {
+    "cat": "series",
+    "case": "exponential decay ke^{−k}",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-43": {
+    "cat": "series",
+    "case": "ζ(6)",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-45": {
+    "cat": "series",
+    "case": "finite power sum in closed form Σk³",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-46": {
+    "cat": "series",
+    "case": "finite binomial identity Σ C(n,k)²",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-47": {
+    "cat": "series",
+    "case": "finite telescoping Σ 1/(k(k+1))",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-48": {
+    "cat": "series",
+    "case": "finite geometric with a symbolic ratio",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-49": {
+    "cat": "series",
+    "case": "partial fractions with a log: 1/(n(2n+1))",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ser-50": {
+    "cat": "series",
+    "case": "power series nxⁿ/n! = xeˣ",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ode-02": {
+    "cat": "odes",
+    "case": "Bernoulli n = 3: y′ + y = xy³",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "This is not separable into a function of x times a function of y, and no other method is available here."
+  },
+  "ode-01": {
+    "cat": "odes",
+    "case": "Riccati with constant coefficients y′ = y² − 1",
+    "status": "missing",
+    "label": "Curve stopped at (27.7, -1): out of time, not a property of the solution",
+    "why": "The relation disagrees with the numerical solution."
+  },
+  "ode-03": {
+    "cat": "odes",
+    "case": "exact equation M + Ny′ = 0",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\frac{-3x}{x^{2}-1}-\\frac{1}{x^{2}-1}\\left\\{x>-1\\right\\}\\left\\{x<1\\right\\}"
+  },
+  "ode-04": {
+    "cat": "odes",
+    "case": "homogeneous (x² + y²)/(xy)",
+    "status": "missing",
+    "label": "Integral curve",
+    "why": "That point gives no finite value for the constant — it may be an equilibrium the family never leaves."
+  },
+  "ode-07": {
+    "cat": "odes",
+    "case": "logistic with harvesting",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "Every rational function has an elementary antiderivative, and this one does too — but its denominator does not factor into pieces this can write exactly: the factors it would need involve cube roots or worse. So it is refused rather than shown in an approximate form."
+  },
+  "ode-05": {
+    "cat": "odes",
+    "case": "linear with a 1/x coefficient and trig forcing",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ode-08": {
+    "cat": "odes",
+    "case": "linear substitution u = x + y: y′ = sin(x+y)",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "This is not separable into a function of x times a function of y, and no other method is available here."
+  },
+  "ode-09": {
+    "cat": "odes",
+    "case": "homogeneous with tan(y/x)",
+    "status": "missing",
+    "label": "Integral curve, ending at an equilibrium",
+    "why": "That point gives no finite value for the constant — it may be an equilibrium the family never leaves."
+  },
+  "ode-06": {
+    "cat": "odes",
+    "case": "separable with arctan on both sides",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\operatorname{arctan}\\left(y\\right)=\\operatorname{arctan}\\left(x\\right)+\\operatorname{arctan}\\left(1\\right)-\\operatorname{arctan}\\left(0\\right)"
+  },
+  "ode-11": {
+    "cat": "odes",
+    "case": "variation of parameters eˣ/x, double root",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to y"
+  },
+  "ode-10": {
+    "cat": "odes",
+    "case": "second order, resonance with sin",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to y"
+  },
+  "ode-12": {
+    "cat": "odes",
+    "case": "Euler–Cauchy, repeated root",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to y"
+  },
+  "ode-13": {
+    "cat": "odes",
+    "case": "Euler–Cauchy, complex roots",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to y"
+  },
+  "ode-15": {
+    "cat": "odes",
+    "case": "autonomous second order y″ = (y′)²",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to y"
+  },
+  "ode-16": {
+    "cat": "odes",
+    "case": "scale-invariant yy″ = (y′)²",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to y"
+  },
+  "ode-17": {
+    "cat": "odes",
+    "case": "undetermined coefficients, polynomial forcing with a zero root",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to y"
+  },
+  "ode-14": {
+    "cat": "odes",
+    "case": "variation of parameters sec x",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ode-18": {
+    "cat": "odes",
+    "case": "resonant exponential forcing",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to y"
+  },
+  "ode-19": {
+    "cat": "odes",
+    "case": "damped resonance e^{−x}cos 2x",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to y"
+  },
+  "ode-20": {
+    "cat": "odes",
+    "case": "Legendre equation, ℓ = 2",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to y"
+  },
+  "ode-21": {
+    "cat": "odes",
+    "case": "Hermite equation, n = 3",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to y"
+  },
+  "ode-22": {
+    "cat": "odes",
+    "case": "Bessel equation of order ½",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to y"
+  },
+  "ode-23": {
+    "cat": "odes",
+    "case": "Laguerre equation, n = 2",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to y"
+  },
+  "ode-24": {
+    "cat": "odes",
+    "case": "Chebyshev equation, n = 3",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to y"
+  },
+  "ode-25": {
+    "cat": "odes",
+    "case": "nonlinear autonomous y″ = 2y³",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to y"
+  },
+  "ode-26": {
+    "cat": "odes",
+    "case": "linear in x as a function of y",
+    "status": "missing",
+    "label": "Integral curve, ending at an equilibrium",
+    "why": "This is not separable into a function of x times a function of y, and no other method is available here."
+  },
+  "ode-27": {
+    "cat": "odes",
+    "case": "Riccati with a known rational particular solution",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "This is not separable into a function of x times a function of y, and no other method is available here."
+  },
+  "ode-28": {
+    "cat": "odes",
+    "case": "linear with piecewise forcing",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "A product of two expressions that both contain the variable needs integration by parts, and neither factor is a polynomial this can reduce."
+  },
+  "ode-29": {
+    "cat": "odes",
+    "case": "Bernoulli n = ½",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "This is not separable into a function of x times a function of y, and no other method is available here."
+  },
+  "ode-30": {
+    "cat": "odes",
+    "case": "integrating factor μ(x) for a non-exact equation",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "That point gives no finite value for the constant — it may be an equilibrium the family never leaves."
+  },
+  "ode-31": {
+    "cat": "odes",
+    "case": "shifted homogeneous (x+y+1)/(x−y+3)",
+    "status": "missing",
+    "label": "Integral curve, ending at an equilibrium",
+    "why": "This is not separable into a function of x times a function of y, and no other method is available here."
+  },
+  "ode-32": {
+    "cat": "odes",
+    "case": "resonant polynomial-exponential forcing xeˣ",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to y"
+  },
+  "ode-35": {
+    "cat": "odes",
+    "case": "missing y: reduce the order",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to y"
+  },
+  "ode-33": {
+    "cat": "odes",
+    "case": "double resonance x sin x",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ode-36": {
+    "cat": "odes",
+    "case": "curvature equation (a circle)",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to y"
+  },
+  "ode-34": {
+    "cat": "odes",
+    "case": "trig-power forcing resonant at 3: cos³x",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ode-37": {
+    "cat": "odes",
+    "case": "variation of parameters with a log term",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to y"
+  },
+  "ode-38": {
+    "cat": "odes",
+    "case": "Bernoulli with variable coefficients xy′ + y = x³y²",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "This is not separable into a function of x times a function of y, and no other method is available here."
+  },
+  "ode-39": {
+    "cat": "odes",
+    "case": "cubic autonomous y′ = y − y³",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "The relation disagrees with the numerical solution."
+  },
+  "ode-41": {
+    "cat": "odes",
+    "case": "homogeneous Riccati (y² + 2xy)/x²",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "That point gives no finite value for the constant — it may be an equilibrium the family never leaves."
+  },
+  "ode-40": {
+    "cat": "odes",
+    "case": "linear with cot coefficient",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ode-42": {
+    "cat": "odes",
+    "case": "oscillator with a slider frequency",
+    "status": "missing",
+    "label": "Order 2 ODE",
+    "why": "Order 2 ODE"
+  },
+  "ode-43": {
+    "cat": "odes",
+    "case": "constant coefficients, data away from 0",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to y"
+  },
+  "ode-44": {
+    "cat": "odes",
+    "case": "boundary value problem y(0), y(π/2)",
+    "status": "missing",
+    "label": "Error",
+    "why": "Needs derivatives through order 1 at this point."
+  },
+  "ode-45": {
+    "cat": "odes",
+    "case": "second order with piecewise forcing",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to y"
+  },
+  "ode-47": {
+    "cat": "odes",
+    "case": "homogeneous x/y + y/x",
+    "status": "missing",
+    "label": "Integral curve",
+    "why": "The constant does not appear in a way this can solve for. It handles C on its own, and C in a denominator."
+  },
+  "ode-48": {
+    "cat": "odes",
+    "case": "nonhomogeneous Euler–Cauchy",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to y"
+  },
+  "ode-46": {
+    "cat": "odes",
+    "case": "Gompertz-type y′ = y ln y",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "ode-49": {
+    "cat": "odes",
+    "case": "homogeneous with a log: (y/x)ln(y/x)",
+    "status": "missing",
+    "label": "Integral curve, ending at an equilibrium",
+    "why": "This is not separable into a function of x times a function of y, and no other method is available here."
+  },
+  "ode-50": {
+    "cat": "odes",
+    "case": "Clairaut-free implicit: (y′)² = 4y, nonnegative branch",
+    "status": "missing",
+    "label": "Curve stops at (2, 0), where two slopes meet: more than one solution goes on from there, so none is assumed",
+    "why": "Curve stops at (2, 0), where two slopes meet: more than one solution goes on from there, so none is assumed"
+  },
+  "pde-01": {
+    "cat": "pdes",
+    "case": "constant-speed transport",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-02": {
+    "cat": "pdes",
+    "case": "transport with speed x (exponential characteristics)",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-03": {
+    "cat": "pdes",
+    "case": "damped transport",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-04": {
+    "cat": "pdes",
+    "case": "heat equation, one Fourier mode",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-05": {
+    "cat": "pdes",
+    "case": "heat equation with diffusivity and a higher mode",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-06": {
+    "cat": "pdes",
+    "case": "heat kernel from Gaussian data",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-07": {
+    "cat": "pdes",
+    "case": "wave equation, standing wave",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-08": {
+    "cat": "pdes",
+    "case": "wave equation from a velocity only (d'Alembert)",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-09": {
+    "cat": "pdes",
+    "case": "wave equation, Gaussian splitting in two",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-10": {
+    "cat": "pdes",
+    "case": "inviscid Burgers, linear data (rarefying)",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-11": {
+    "cat": "pdes",
+    "case": "inviscid Burgers, compressive data before the blow-up",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-12": {
+    "cat": "pdes",
+    "case": "inviscid Burgers, affine data",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-13": {
+    "cat": "pdes",
+    "case": "linear reaction–diffusion",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-14": {
+    "cat": "pdes",
+    "case": "advection–diffusion",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-15": {
+    "cat": "pdes",
+    "case": "Laplace equation, Cauchy data on y = 0",
+    "status": "missing",
+    "label": "Boundary value",
+    "why": "Boundary value · linked to the PDE in u"
+  },
+  "pde-16": {
+    "cat": "pdes",
+    "case": "telegraph equation",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-17": {
+    "cat": "pdes",
+    "case": "Klein–Gordon equation",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-18": {
+    "cat": "pdes",
+    "case": "first order with a growing coefficient u_t = xu_x",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-19": {
+    "cat": "pdes",
+    "case": "time-dependent speed u_t + tu_x = 0",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-20": {
+    "cat": "pdes",
+    "case": "transport with a source in t",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-21": {
+    "cat": "pdes",
+    "case": "transport with a quadratic reaction u²",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-22": {
+    "cat": "pdes",
+    "case": "quasilinear u_t + u²u_x = 0 (quadratic in u)",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-23": {
+    "cat": "pdes",
+    "case": "heat equation with a steady source",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-24": {
+    "cat": "pdes",
+    "case": "heat polynomial x²",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-25": {
+    "cat": "pdes",
+    "case": "heat polynomial x³",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-26": {
+    "cat": "pdes",
+    "case": "wave equation with polynomial data",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-27": {
+    "cat": "pdes",
+    "case": "Hamilton–Jacobi u_t + u_x² = 0, quadratic data",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-28": {
+    "cat": "pdes",
+    "case": "Hamilton–Jacobi with linear data",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-29": {
+    "cat": "pdes",
+    "case": "Euler's homogeneous-function equation xu_x + yu_y = 2u",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-30": {
+    "cat": "pdes",
+    "case": "rotation-invariant yu_x − xu_y = 0",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-31": {
+    "cat": "pdes",
+    "case": "first order with a constant source in y",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-33": {
+    "cat": "pdes",
+    "case": "wave speed from a slider",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "PDE · wave-type equation, solved numerically by the method of lines · u at t = 0, dashed; add a t slider to move in time · no ends given: the line is open, its ends a screen away, where waves leave instead of reflecting"
+  },
+  "pde-34": {
+    "cat": "pdes",
+    "case": "heat equation with growing data cosh x",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-32": {
+    "cat": "pdes",
+    "case": "mixed derivative u_xt = 1 with data on both axes",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "pde-35": {
+    "cat": "pdes",
+    "case": "heat equation with exponential data",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-36": {
+    "cat": "pdes",
+    "case": "drift–diffusion u_t = u_xx + 2u_x",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-37": {
+    "cat": "pdes",
+    "case": "viscous Burgers by Cole–Hopf",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-38": {
+    "cat": "pdes",
+    "case": "heat equation, superposed modes",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-39": {
+    "cat": "pdes",
+    "case": "wave equation, superposed modes",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-40": {
+    "cat": "pdes",
+    "case": "Laplace equation from a normal derivative",
+    "status": "missing",
+    "label": "Boundary value",
+    "why": "Boundary value · linked to the PDE in u"
+  },
+  "pde-41": {
+    "cat": "pdes",
+    "case": "modified Helmholtz u_xx + u_yy + u = 0",
+    "status": "missing",
+    "label": "Boundary value",
+    "why": "Boundary value · linked to the PDE in u"
+  },
+  "pde-42": {
+    "cat": "pdes",
+    "case": "transport with a source in x",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-43": {
+    "cat": "pdes",
+    "case": "diffusivity growing in time u_t = tu_xx",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-44": {
+    "cat": "pdes",
+    "case": "heat equation with xeˣ data",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-45": {
+    "cat": "pdes",
+    "case": "forced wave equation",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-46": {
+    "cat": "pdes",
+    "case": "wave equation from a linear velocity",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-47": {
+    "cat": "pdes",
+    "case": "Hamilton–Jacobi u_t = u_x²",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-48": {
+    "cat": "pdes",
+    "case": "transport with speed 1 + x² (tangent characteristics)",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-49": {
+    "cat": "pdes",
+    "case": "Euler-type diffusion u_t = x²u_xx",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "pde-50": {
+    "cat": "pdes",
+    "case": "first order with both coefficients variable xu_x + tu_t = u",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to the PDE in u"
+  },
+  "vec-01": {
+    "cat": "vectors",
+    "case": "cross product in space",
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "\\left\\langle 27,6,-13\\right\\rangle"
+  },
+  "vec-02": {
+    "cat": "vectors",
+    "case": "scalar triple product",
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "-61"
+  },
+  "vec-03": {
+    "cat": "vectors",
+    "case": "vector triple product",
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "\\left\\langle 36,-27,6\\right\\rangle"
+  },
+  "vec-04": {
+    "cat": "vectors",
+    "case": "vector projection with a fraction",
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "\\left\\langle \\frac{48}{77},-\\frac{60}{77},\\frac{72}{77}\\right\\rangle"
+  },
+  "vec-05": {
+    "cat": "vectors",
+    "case": "scalar component (signed length of the projection)",
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "\\frac{12}{\\sqrt{77}}"
+  },
+  "vec-06": {
+    "cat": "vectors",
+    "case": "exact angle between 3D vectors",
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "\\operatorname{arccos}\\left(\\frac{1}{2}\\right)"
+  },
+  "vec-07": {
+    "cat": "vectors",
+    "case": "unit vector with a surd norm",
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "\\left\\langle \\frac{1}{\\sqrt{3}},\\frac{1}{\\sqrt{3}},\\frac{1}{\\sqrt{3}}\\right\\rangle"
+  },
+  "vec-08": {
+    "cat": "vectors",
+    "case": "triangle area from three points",
+    "status": "missing",
+    "label": "Vector",
+    "why": "Try adding 'z=' to the beginning of this equation."
+  },
+  "vec-09": {
+    "cat": "vectors",
+    "case": "parallelepiped volume",
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "\\left|1\\left(-5\\cdot 1-6\\cdot 1\\right)+2\\left(6\\cdot -2-4\\cdot 1\\right)+3\\left(4\\cdot 1--5\\cdot -2\\right)\\right|"
+  },
+  "vec-11": {
+    "cat": "vectors",
+    "case": "gradient of a scalar field in space",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\left\\langle 2xy,x^{2}+z^{3},3yz^{2}\\right\\rangle"
+  },
+  "vec-14": {
+    "cat": "vectors",
+    "case": "Laplacian in space",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "2y+6z"
+  },
+  "vec-10": {
+    "cat": "vectors",
+    "case": "distance from a point to a line in space",
+    "status": "missing",
+    "label": "Vector",
+    "why": "Cannot take the cross product of a number and a 3d vector."
+  },
+  "vec-15": {
+    "cat": "vectors",
+    "case": "scalar curl in the plane",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "y^{2}-x^{2}"
+  },
+  "vec-16": {
+    "cat": "vectors",
+    "case": "divergence in the plane with composite components",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "e^{x}y+\\cos\\left(xy\\right)x"
+  },
+  "vec-12": {
+    "cat": "vectors",
+    "case": "divergence in space",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "2xy+z+x^{2}"
+  },
+  "vec-13": {
+    "cat": "vectors",
+    "case": "curl of a non-conservative field",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\left\\langle xz-x,-y-yz,2z\\right\\rangle"
+  },
+  "vec-19": {
+    "cat": "vectors",
+    "case": "circulation of a rotation field around a circle",
+    "status": "wrong",
+    "label": "Vector expression",
+    "latex": "\\int_{0}^{2\\pi}F_{vec}\\left(r_{vec}\\left(t\\right)\\right)r_{vec}'\\left(t\\right)dt",
+    "why": "value null, expected 6.283185307179586"
+  },
+  "vec-20": {
+    "cat": "vectors",
+    "case": "work of a conservative field (path independence)",
+    "status": "missing",
+    "label": "Vector",
+    "why": "Function 'F⃗' requires 3 arguments. For example, try typing: F⃗(1, 2, 3)."
+  },
+  "vec-17": {
+    "cat": "vectors",
+    "case": "directional derivative at a point",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "vec-18": {
+    "cat": "vectors",
+    "case": "gradient evaluated at a point",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "vec-21": {
+    "cat": "vectors",
+    "case": "arc length of a helix",
+    "status": "wrong",
+    "label": "Vector expression",
+    "latex": "\\int_{0}^{2\\pi}\\left|r_{vec}'\\left(t\\right)\\right|dt",
+    "why": "value null, expected 8.885765876316732"
+  },
+  "vec-22": {
+    "cat": "vectors",
+    "case": "curvature of a twisted cubic",
+    "status": "missing",
+    "label": "Vector",
+    "why": "Try adding 'z=' to the beginning of this equation."
+  },
+  "vec-23": {
+    "cat": "vectors",
+    "case": "unit tangent of a helix",
+    "status": "missing",
+    "label": "Vector",
+    "why": "Too many variables. Try defining 't'."
+  },
+  "vec-24": {
+    "cat": "vectors",
+    "case": "velocity of a conical spiral",
+    "status": "missing",
+    "label": "Vector",
+    "why": "Too many variables. Try defining 't'."
+  },
+  "vec-25": {
+    "cat": "vectors",
+    "case": "definite integral of a vector function",
+    "status": "missing",
+    "label": "Vector",
+    "why": "Cannot take the integral of a 3d vector."
+  },
+  "vec-26": {
+    "cat": "vectors",
+    "case": "derivative of a dot product of vector functions",
+    "status": "missing",
+    "label": "Vector",
+    "why": "Too many variables. Try defining 'a⃗', 't' or 'b⃗'."
+  },
+  "vec-27": {
+    "cat": "vectors",
+    "case": "tangential acceleration",
+    "status": "wrong",
+    "label": "Vector expression",
+    "latex": "\\frac{r_{vec}'\\left(t\\right)r_{vec}''\\left(t\\right)}{\\left|r_{vec}'\\left(t\\right)\\right|}",
+    "why": "at 0.7769280000000001: null, expected 1.6818188333620665"
+  },
+  "vec-28": {
+    "cat": "vectors",
+    "case": "symbolic components in a cross product",
+    "status": "missing",
+    "label": "Vector",
+    "why": "Too many variables. Try defining 'a', 'b' or 'c'."
+  },
+  "vec-29": {
+    "cat": "vectors",
+    "case": "speed simplified symbolically",
+    "status": "missing",
+    "label": "Vector",
+    "why": "Try adding 'z=' to the beginning of this equation."
+  },
+  "vec-30": {
+    "cat": "vectors",
+    "case": "derivative of a magnitude",
+    "status": "missing",
+    "label": "Vector",
+    "why": "Try adding 'y=' to the beginning of this equation."
+  },
+  "vec-34": {
+    "cat": "vectors",
+    "case": "gradient of a log in the plane",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\left\\langle \\frac{2x}{x^{2}+y^{2}},\\frac{2y}{x^{2}+y^{2}}\\right\\rangle"
+  },
+  "vec-31": {
+    "cat": "vectors",
+    "case": "identity: curl of a gradient is zero",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "vec-35": {
+    "cat": "vectors",
+    "case": "divergence of the inverse-square field",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{\\left(x^{2}+y^{2}+z^{2}\\right)^{\\frac{3}{2}}-3\\left(x^{2}\\sqrt{x^{2}+y^{2}+z^{2}}\\right)}{\\left(\\left(x^{2}+y^{2}+z^{2}\\right)^{\\frac{3}{2}}\\right)^{2}}+\\frac{\\left(x^{2}+y^{2}+z^{2}\\right)^{\\frac{3}{2}}-3\\left(y^{2}\\sqrt{x^{2}+y^{2}+z^{2}}\\right)}{\\left(\\left(x^{2}+y^{2}+z^{2}\\right)^{\\frac{3}{2}}\\right)^{2}}+\\frac{\\left(x^{2}+y^{2}+z^{2}\\right)^{\\frac{3}{2}}-3\\left(z^{2}\\sqrt{x^{2}+y^{2}+z^{2}}\\right)}{\\left(\\left(x^{2}+y^{2}+z^{2}\\right)^{\\frac{3}{2}}\\right)^{2}}"
+  },
+  "vec-32": {
+    "cat": "vectors",
+    "case": "identity: divergence of a curl is zero",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "vec-38": {
+    "cat": "vectors",
+    "case": "gradient of 1/|r|",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\left\\langle -\\frac{x}{\\sqrt{x^{2}+y^{2}+z^{2}}\\left(x^{2}+y^{2}+z^{2}\\right)},-\\frac{y}{\\sqrt{x^{2}+y^{2}+z^{2}}\\left(x^{2}+y^{2}+z^{2}\\right)},-\\frac{z}{\\sqrt{x^{2}+y^{2}+z^{2}}\\left(x^{2}+y^{2}+z^{2}\\right)}\\right\\rangle"
+  },
+  "vec-33": {
+    "cat": "vectors",
+    "case": "vector Laplacian, component by component",
+    "status": "unread",
+    "why": "no plugin claimed the row"
+  },
+  "vec-36": {
+    "cat": "vectors",
+    "case": "curl of a cyclic quadratic field",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\left\\langle -2z,-2x,-2y\\right\\rangle"
+  },
+  "vec-39": {
+    "cat": "vectors",
+    "case": "divergence with every component composite",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\cos\\left(xy\\right)y-\\sin\\left(yz\\right)z+e^{xz}x"
+  },
+  "vec-40": {
+    "cat": "vectors",
+    "case": "line integral of a non-conservative field along a helix",
+    "status": "missing",
+    "label": "Vector",
+    "why": "Function 'F⃗' requires 3 arguments. For example, try typing: F⃗(1, 2, 3)."
+  },
+  "vec-41": {
+    "cat": "vectors",
+    "case": "scalar line integral ∫ f ds",
+    "status": "missing",
+    "label": "Vector",
+    "why": "Function 'f' requires 2 arguments. For example, try typing: f(1, 2)."
+  },
+  "vec-44": {
+    "cat": "vectors",
+    "case": "reflection across a line through 0",
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "\\left\\langle 1,3\\right\\rangle"
+  },
+  "vec-42": {
+    "cat": "vectors",
+    "case": "area by Green's theorem (ellipse)",
+    "status": "missing",
+    "label": "Vector",
+    "why": "Function 'F⃗' requires 2 arguments. For example, try typing: F⃗(1, 2)."
+  },
+  "vec-43": {
+    "cat": "vectors",
+    "case": "planar cross product (a scalar)",
+    "status": "missing",
+    "label": "Vector",
+    "why": "Cannot multiply a vector by a vector."
+  },
+  "vec-37": {
+    "cat": "vectors",
+    "case": "harmonic function: Laplacian zero",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "0"
+  },
+  "vec-45": {
+    "cat": "vectors",
+    "case": "distance from a point to a plane",
+    "status": "missing",
+    "label": "Vector",
+    "why": "Try adding 'z=' to the beginning of this equation."
+  },
+  "vec-46": {
+    "cat": "vectors",
+    "case": "vector between named points",
+    "status": "missing",
+    "label": "Vector",
+    "why": "Try adding 'z=' to the beginning of this equation."
+  },
+  "vec-47": {
+    "cat": "vectors",
+    "case": "unit normal of a circle",
+    "status": "missing",
+    "label": "Vector",
+    "why": "Too many variables. Try defining 't'."
+  },
+  "vec-48": {
+    "cat": "vectors",
+    "case": "speed of a cusp curve",
+    "status": "missing",
+    "label": "Vector",
+    "why": "Try adding 'y=' to the beginning of this equation."
+  },
+  "vec-50": {
+    "cat": "vectors",
+    "case": "gradient of a radial power rⁿ (n a slider)",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\left\\langle n\\left(x^{2}+y^{2}+z^{2}\\right)^{\\frac{n}{2}-1}x,n\\left(x^{2}+y^{2}+z^{2}\\right)^{\\frac{n}{2}-1}y,n\\left(x^{2}+y^{2}+z^{2}\\right)^{\\frac{n}{2}-1}z\\right\\rangle"
+  },
+  "vec-49": {
+    "cat": "vectors",
+    "case": "derivative of r × r′ is r × r″",
+    "status": "missing",
+    "label": "Vector",
+    "why": "Too many variables. Try defining 't'."
+  },
+  "mat-01": {
+    "cat": "matrices",
+    "case": "3×3 determinant by cofactors",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "24"
+  },
+  "mat-02": {
+    "cat": "matrices",
+    "case": "2×2 inverse with fractions",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\begin{bmatrix}2&-5\\\\-1&3\\end{bmatrix}"
+  },
+  "mat-03": {
+    "cat": "matrices",
+    "case": "3×3 inverse",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\begin{bmatrix}\\frac{5}{12}&\\frac{1}{6}&-\\frac{1}{12}\\\\-\\frac{1}{6}&\\frac{1}{3}&-\\frac{1}{6}\\\\\\frac{1}{24}&-\\frac{1}{12}&\\frac{7}{24}\\end{bmatrix}"
+  },
+  "mat-04": {
+    "cat": "matrices",
+    "case": "eigenvalues of a 2×2 with real distinct roots",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\left[2,5\\right]"
+  },
+  "mat-05": {
+    "cat": "matrices",
+    "case": "eigenvalues of a symmetric tridiagonal 3×3 (surds)",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\left[2-\\sqrt{2},2,2+\\sqrt{2}\\right]"
+  },
+  "mat-06": {
+    "cat": "matrices",
+    "case": "characteristic polynomial det(A − λI)",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\operatorname{lambda}^{2}-5\\operatorname{lambda}-2"
+  },
+  "mat-07": {
+    "cat": "matrices",
+    "case": "rank of a singular matrix",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "2"
+  },
+  "mat-08": {
+    "cat": "matrices",
+    "case": "trace",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "9"
+  },
+  "mat-09": {
+    "cat": "matrices",
+    "case": "Gram matrix AᵀA of a non-square matrix",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\begin{bmatrix}35&44\\\\44&56\\end{bmatrix}"
+  },
+  "mat-10": {
+    "cat": "matrices",
+    "case": "integer power A⁵",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\begin{bmatrix}1&31\\\\0&32\\end{bmatrix}"
+  },
+  "mat-11": {
+    "cat": "matrices",
+    "case": "exponential of a nilpotent matrix",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\begin{bmatrix}1&1&\\frac{7}{2}\\\\0&1&3\\\\0&0&1\\end{bmatrix}"
+  },
+  "mat-12": {
+    "cat": "matrices",
+    "case": "e^{At} for a rotation generator",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\begin{bmatrix}\\operatorname{cos}\\left(t\\right)&-\\operatorname{sin}\\left(t\\right)\\\\\\operatorname{sin}\\left(t\\right)&\\operatorname{cos}\\left(t\\right)\\end{bmatrix}"
+  },
+  "mat-13": {
+    "cat": "matrices",
+    "case": "reduced row echelon form of an augmented system",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\begin{bmatrix}1&0&0&5\\\\0&1&0&3\\\\0&0&1&-2\\end{bmatrix}"
+  },
+  "mat-14": {
+    "cat": "matrices",
+    "case": "rref of a rank-deficient matrix",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\begin{bmatrix}1&0&1\\\\0&1&1\\\\0&0&0\\end{bmatrix}"
+  },
+  "mat-15": {
+    "cat": "matrices",
+    "case": "adjugate",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\begin{bmatrix}10&4&-2\\\\-4&8&-4\\\\1&-2&7\\end{bmatrix}"
+  },
+  "mat-16": {
+    "cat": "matrices",
+    "case": "symbolic 2×2 determinant",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "ad-bc"
+  },
+  "mat-17": {
+    "cat": "matrices",
+    "case": "Vandermonde determinant, factored",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "bc^{2}-b^{2}c-ac^{2}+ab^{2}+a^{2}c-a^{2}b"
+  },
+  "mat-18": {
+    "cat": "matrices",
+    "case": "symbolic 2×2 inverse",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\begin{bmatrix}\\frac{d}{ad-bc}&-\\frac{b}{ad-bc}\\\\-\\frac{c}{ad-bc}&\\frac{a}{ad-bc}\\end{bmatrix}"
+  },
+  "mat-19": {
+    "cat": "matrices",
+    "case": "inverse of an upper triangular matrix",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\begin{bmatrix}\\frac{1}{2}&-\\frac{1}{2}&\\frac{1}{10}\\\\0&1&-\\frac{4}{5}\\\\0&0&\\frac{1}{5}\\end{bmatrix}"
+  },
+  "mat-20": {
+    "cat": "matrices",
+    "case": "Cayley–Hamilton gives the zero matrix",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\begin{bmatrix}0&0\\\\0&0\\end{bmatrix}"
+  },
+  "mat-21": {
+    "cat": "matrices",
+    "case": "product of non-square matrices (2×3)(3×2)",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\begin{bmatrix}58&64\\\\139&154\\end{bmatrix}"
+  },
+  "mat-22": {
+    "cat": "matrices",
+    "case": "outer product of a column and a row",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\begin{bmatrix}4&5&6\\\\8&10&12\\\\12&15&18\\end{bmatrix}"
+  },
+  "mat-23": {
+    "cat": "matrices",
+    "case": "Jordan block to a symbolic power n",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\begin{bmatrix}2^{n}&n\\cdot 2^{n-1}\\\\0&2^{n}\\end{bmatrix}"
+  },
+  "mat-24": {
+    "cat": "matrices",
+    "case": "Fibonacci matrix power",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\begin{bmatrix}89&55\\\\55&34\\end{bmatrix}"
+  },
+  "mat-25": {
+    "cat": "matrices",
+    "case": "4×4 determinant",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "30"
+  },
+  "mat-26": {
+    "cat": "matrices",
+    "case": "eigenvalues of a triangular matrix",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\left[-2,3,5\\right]"
+  },
+  "mat-27": {
+    "cat": "matrices",
+    "case": "repeated eigenvalue of a defective matrix",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\left[2,2\\right]"
+  },
+  "mat-28": {
+    "cat": "matrices",
+    "case": "eigenvalues of a companion matrix",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\left[-2,-1\\right]"
+  },
+  "mat-29": {
+    "cat": "matrices",
+    "case": "projection matrix onto a line vvᵀ/(vᵀv)",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\begin{bmatrix}\\frac{1}{9}&\\frac{2}{9}&\\frac{2}{9}\\\\\\frac{2}{9}&\\frac{4}{9}&\\frac{4}{9}\\\\\\frac{2}{9}&\\frac{4}{9}&\\frac{4}{9}\\end{bmatrix}"
+  },
+  "mat-30": {
+    "cat": "matrices",
+    "case": "determinant with a parameter",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "-3k+27"
+  },
+  "mat-31": {
+    "cat": "matrices",
+    "case": "least-squares solution (AᵀA)⁻¹Aᵀb",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\begin{bmatrix}5\\\\-3\\end{bmatrix}"
+  },
+  "mat-32": {
+    "cat": "matrices",
+    "case": "rotation composition R(α)R(β) = R(α+β)",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\begin{bmatrix}\\operatorname{cos}\\left(a\\right)\\operatorname{cos}\\left(b\\right)-\\operatorname{sin}\\left(a\\right)\\operatorname{sin}\\left(b\\right)&-\\left(\\operatorname{cos}\\left(a\\right)\\operatorname{sin}\\left(b\\right)\\right)-\\operatorname{sin}\\left(a\\right)\\operatorname{cos}\\left(b\\right)\\\\\\operatorname{sin}\\left(a\\right)\\operatorname{cos}\\left(b\\right)+\\operatorname{cos}\\left(a\\right)\\operatorname{sin}\\left(b\\right)&\\operatorname{cos}\\left(a\\right)\\operatorname{cos}\\left(b\\right)-\\operatorname{sin}\\left(a\\right)\\operatorname{sin}\\left(b\\right)\\end{bmatrix}"
+  },
+  "mat-36": {
+    "cat": "matrices",
+    "case": "Jacobian matrix of polar coordinates",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\begin{bmatrix}\\operatorname{cos}\\left(\\theta\\right)&-\\left(r\\operatorname{sin}\\left(\\theta\\right)\\right)\\\\\\operatorname{sin}\\left(\\theta\\right)&r\\operatorname{cos}\\left(\\theta\\right)\\end{bmatrix}"
+  },
+  "mat-33": {
+    "cat": "matrices",
+    "case": "similarity P⁻¹AP diagonalises",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\begin{bmatrix}5&0\\\\0&2\\end{bmatrix}"
+  },
+  "mat-34": {
+    "cat": "matrices",
+    "case": "trace of a cube",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "155"
+  },
+  "mat-35": {
+    "cat": "matrices",
+    "case": "Hessian matrix of a function",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\begin{bmatrix}6xy+e^{xy}y^{2}&3x^{2}+e^{xy}xy+e^{xy}\\\\3x^{2}+e^{xy}yx+e^{xy}&e^{xy}x^{2}\\end{bmatrix}"
+  },
+  "mat-37": {
+    "cat": "matrices",
+    "case": "Jacobian determinant of spherical coordinates",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "-\\left(\\left(\\operatorname{cos}\\left(\\phi\\right)\\right)^{2}r^{2}\\operatorname{sin}\\left(\\phi\\right)\\left(\\operatorname{sin}\\left(\\theta\\right)\\right)^{2}\\right)-\\left(\\operatorname{cos}\\left(\\phi\\right)\\right)^{2}r^{2}\\left(\\operatorname{cos}\\left(\\theta\\right)\\right)^{2}\\operatorname{sin}\\left(\\phi\\right)-r^{2}\\left(\\operatorname{sin}\\left(\\phi\\right)\\right)^{3}\\left(\\operatorname{cos}\\left(\\theta\\right)\\right)^{2}-r^{2}\\left(\\operatorname{sin}\\left(\\phi\\right)\\right)^{3}\\left(\\operatorname{sin}\\left(\\theta\\right)\\right)^{2}"
+  },
+  "mat-38": {
+    "cat": "matrices",
+    "case": "exponential of a diagonalisable upper triangular matrix",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\begin{bmatrix}\\operatorname{exp}\\left(1\\right)&\\operatorname{exp}\\left(2\\right)-\\operatorname{exp}\\left(1\\right)\\\\0&\\operatorname{exp}\\left(2\\right)\\end{bmatrix}"
+  },
+  "mat-39": {
+    "cat": "matrices",
+    "case": "characteristic polynomial of a 3×3",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "6\\operatorname{lambda}^{2}-\\operatorname{lambda}^{3}-10\\operatorname{lambda}+4"
+  },
+  "mat-40": {
+    "cat": "matrices",
+    "case": "symbolic determinant that factors (x−1)²(x+2)",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "x^{3}-3x+2"
+  },
+  "mat-41": {
+    "cat": "matrices",
+    "case": "3×3 inverse with fractional entries",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\begin{bmatrix}-\\frac{1}{5}&\\frac{3}{5}&-\\frac{1}{5}\\\\\\frac{3}{5}&-\\frac{3}{10}&\\frac{1}{10}\\\\-\\frac{1}{5}&\\frac{1}{10}&\\frac{3}{10}\\end{bmatrix}"
+  },
+  "mat-42": {
+    "cat": "matrices",
+    "case": "quadratic form vᵀAv",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "6"
+  },
+  "mat-43": {
+    "cat": "matrices",
+    "case": "solving Ax = b by the inverse",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\begin{bmatrix}1\\\\-1\\end{bmatrix}"
+  },
+  "mat-44": {
+    "cat": "matrices",
+    "case": "det(AB) = det A · det B",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "10"
+  },
+  "mat-45": {
+    "cat": "matrices",
+    "case": "commutator AB − BA",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\begin{bmatrix}7&1\\\\9&-7\\end{bmatrix}"
+  },
+  "mat-46": {
+    "cat": "matrices",
+    "case": "symmetric part (A + Aᵀ)/2",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\begin{bmatrix}1&3\\\\3&3\\end{bmatrix}"
+  },
+  "mat-47": {
+    "cat": "matrices",
+    "case": "Frobenius norm",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "5"
+  },
+  "mat-48": {
+    "cat": "matrices",
+    "case": "square root of a matrix (positive definite)",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\begin{bmatrix}2&1\\\\1&2\\end{bmatrix}"
+  },
+  "mat-49": {
+    "cat": "matrices",
+    "case": "orthonormal basis by Gram–Schmidt (Q of QR)",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\begin{bmatrix}\\frac{3}{5}&-\\frac{4}{5}\\\\\\frac{4}{5}&\\frac{3}{5}\\end{bmatrix}"
+  },
+  "mat-50": {
+    "cat": "matrices",
+    "case": "inverse with a symbolic parameter (where it exists)",
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\begin{bmatrix}1&-k\\\\0&1\\end{bmatrix}"
+  }
+}

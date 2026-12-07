@@ -88,6 +88,13 @@ import {
 import { DrawOrder } from "./draw-order";
 import { RowFlow } from "./flow";
 import { VectorRowMenu } from "./row-menu";
+import {
+  claimsLinearAlgebra,
+  linearDefinitions,
+  workOutLinearAlgebra,
+  type LinearDefinitions,
+  type LinearResult,
+} from "./linear-algebra";
 import "./style.less";
 
 interface Row {
@@ -223,6 +230,10 @@ export default class VectorRows extends PluginController {
   private nablaCache = new Map<string, NablaResult>();
   /** Matrix, J(A), H(f) and product rows, read this pass. */
   private readonly matrixReads = new Map<string, MatrixRead>();
+  /** A⁻¹, det, eigenvalues, e^{At} … of any size, read this pass. */
+  private readonly linearRows = new Map<string, string>();
+  private linearResults = new Map<string, LinearResult>();
+  private linearCache = new Map<string, LinearResult>();
   private matrixLayer?: MatrixLayer;
   private matrixEngine?: MatrixEngine;
   /** How far the slide into a matrix has got: 1 once it is in. */
@@ -400,6 +411,10 @@ export default class VectorRows extends PluginController {
     this.calculusRows.clear();
     this.nablaRows.clear();
     this.matrixReads.clear();
+    this.linearRows.clear();
+    const linear = linearDefinitions(
+      rows.map((r) => toDesmosNotation(r.latex))
+    );
     // Matrices with x or y in them, whose det(A) Desmos cannot take.
     const varying = new Map<string, Entries>();
     if (this.dims === 2)
@@ -418,11 +433,15 @@ export default class VectorRows extends PluginController {
       // ⌊x⌋ and the stacked binomial read as Desmos's floor(x) and nCr.
       let latex = toDesmosNotation(row.latex);
       const matrix = this.dims === 2 ? readMatrixRow(latex) : undefined;
+      const inlined = inlineDeterminants(latex, varying);
+      if (claimsLinearAlgebra(latex, matrix, linear) && inlined === latex) {
+        this.linearRows.set(row.id, latex);
+        continue;
+      }
       if (matrix) {
         this.matrixReads.set(row.id, matrix);
         continue;
       }
-      const inlined = inlineDeterminants(latex, varying);
       if (inlined !== latex) written.set(row.id, (latex = inlined));
       const read = readRow(latex, this.dims);
       if (read) this.reads.set(row.id, { row, read });
@@ -460,6 +479,10 @@ export default class VectorRows extends PluginController {
       if (result.plot) statements.set(id, result.plot);
       if (result.plot) result.uses?.forEach((u) => uses.add(u));
     }
+    // Desmos has no inverse or eigenvalues: it is handed the number where
+    // the answer is one, and nothing to draw otherwise.
+    for (const [id, result] of this.workOutLinearRows(linear))
+      statements.set(id, result.plot ?? STAND_IN);
     // Special functions an answer draws with, unless the graph has them.
     const typed = new Set(this.rows.map((r) => r.latex.trim()));
     desmosDefinitions(uses).forEach((latex, i) => {
@@ -770,6 +793,39 @@ export default class VectorRows extends PluginController {
   }
 
   /**
+   * Each linear-algebra row worked out, kept until it or a matrix or
+   * function it names changes: reads come on every drag frame.
+   */
+  private workOutLinearRows(
+    defs: LinearDefinitions
+  ): Map<string, LinearResult> {
+    const out = new Map<string, LinearResult>();
+    this.linearResults = out;
+    if (!this.linearRows.size) return out;
+    let cfg;
+    try {
+      cfg = buildConfigFromGlobals(Desmos, this.calc);
+    } catch {
+      return out;
+    }
+    const kept = new Map<string, LinearResult>();
+    const context = JSON.stringify([
+      [...defs.matrices],
+      [...defs.scalars],
+      [...defs.maps],
+    ]);
+    for (const [id, latex] of this.linearRows) {
+      const key = JSON.stringify([latex, context]);
+      const result =
+        this.linearCache.get(key) ?? workOutLinearAlgebra(latex, defs, cfg);
+      kept.set(key, result);
+      out.set(id, result);
+    }
+    this.linearCache = kept;
+    return out;
+  }
+
+  /**
    * Each ∂ and ∇ row worked out, kept until it or what it differentiates
    * changes: reads come on every drag frame.
    */
@@ -1023,6 +1079,7 @@ export default class VectorRows extends PluginController {
       this.bridge.resend([
         ...this.reads.keys(),
         ...this.calculusRows.keys(),
+        ...this.linearRows.keys(),
         ...this.nablaRows.keys(),
         ...this.matrixReads.keys(),
       ]);
@@ -1263,7 +1320,12 @@ export default class VectorRows extends PluginController {
   lineFor(id: string): LineInfo | undefined {
     const entry = this.reads.get(id);
     if (!entry)
-      return this.matrixLine(id) ?? this.calculusLine(id) ?? this.nablaLine(id);
+      return (
+        this.matrixLine(id) ??
+        this.calculusLine(id) ??
+        this.linearLine(id) ??
+        this.nablaLine(id)
+      );
     const { read } = entry;
     if (read.kind === "unsupported")
       return { label: "Not yet", error: read.message };
@@ -1321,6 +1383,14 @@ export default class VectorRows extends PluginController {
     const result = this.calculusResults.get(id);
     if (!this.calculusRows.has(id) || !result) return undefined;
     return { label: result.label, exact: result.latex, note: result.note };
+  }
+
+  /** A⁻¹, det, eigenvalues …: the answer, or why there is none yet. */
+  private linearLine(id: string): LineInfo | undefined {
+    const result = this.linearResults.get(id);
+    if (!this.linearRows.has(id) || !result) return undefined;
+    if (!result.latex) return { label: "Not yet", error: result.note };
+    return { label: result.label, exact: result.latex };
   }
 
   /** A ∂ or ∇ row: its answer, a formula or a vector, or what is missing. */
@@ -1789,6 +1859,7 @@ export default class VectorRows extends PluginController {
     this.bridge?.stop([
       ...this.reads.keys(),
       ...this.calculusRows.keys(),
+      ...this.linearRows.keys(),
       ...this.matrixReads.keys(),
     ]);
     this.bridge = undefined;
