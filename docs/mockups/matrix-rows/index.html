@@ -1,0 +1,1380 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Mock-up · Matrices, maps, Jacobians and Hessians in rows</title>
+    <!--
+      Rafael, 2026-12-06: a matrix in a row transforms what it is multiplied
+      with; on its own it transforms the whole graph, switched on and off,
+      the originals fading. Then: Jacobians and Hessians, which "actually
+      twist space". A real Desmos graph (public API, demo key) with a thin
+      layer doing what the plugin would; the formulas come from the real
+      differentiator (engine.js, built by build.mjs). See README.md.
+    -->
+    <script src="https://www.desmos.com/api/v1.13/calculator.js?apiKey=dcb31709b452b1cf9dc26972add0fda6"></script>
+    <script src="engine.js"></script>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        font-family: Arial, sans-serif;
+      }
+      #calc {
+        position: absolute;
+        inset: 0 330px 0 0;
+      }
+      #panel {
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: 330px;
+        overflow-y: auto;
+        border-left: 1px solid #d8dbe0;
+        background: #fafbfc;
+        font-size: 13px;
+        color: #222;
+      }
+      #panel h2 {
+        font-size: 14px;
+        margin: 14px 14px 4px;
+      }
+      #panel p {
+        margin: 4px 14px 8px;
+        color: #555;
+        line-height: 1.4;
+      }
+      #scenes {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        padding: 10px 14px;
+        border-bottom: 1px solid #d8dbe0;
+        position: sticky;
+        top: 0;
+        background: #fafbfc;
+        z-index: 2;
+      }
+      #scenes button,
+      .chip {
+        font: inherit;
+        border: 1px solid #c8ccd2;
+        background: #fff;
+        border-radius: 6px;
+        padding: 3px 9px;
+        cursor: pointer;
+      }
+      #scenes button.on,
+      .chip.on {
+        background: #2d70b3;
+        color: #fff;
+        border-color: #2d70b3;
+      }
+      .q {
+        margin: 6px 14px 12px;
+        padding: 8px 10px;
+        background: #fff;
+        border: 1px solid #e1e4e8;
+        border-radius: 8px;
+      }
+      .q .title {
+        font-weight: 600;
+        margin-bottom: 6px;
+      }
+      .q .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+      }
+      /* The line under a row: what the layer made of it. */
+      .mr-line {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        margin: -4px 8px 8px 54px;
+        font-size: 12px;
+        line-height: 20px;
+        color: #333;
+      }
+      .mr-badge {
+        padding: 0 7px;
+        border-radius: 9px;
+        color: #fff;
+        font-weight: 600;
+        font-size: 11.5px;
+        background: #6b7280;
+      }
+      .mr-badge.symbolic {
+        background: #2d70b3;
+      }
+      .mr-badge.on {
+        background: #2e7d32;
+      }
+      .mr-line .chip {
+        padding: 0 8px;
+        font-size: 11.5px;
+        line-height: 18px;
+      }
+      .mr-matrix {
+        display: inline-grid;
+        grid-template-columns: auto auto;
+        gap: 2px 12px;
+        padding: 2px 6px;
+        border-left: 1.5px solid #333;
+        border-right: 1.5px solid #333;
+        border-radius: 3px;
+        text-align: center;
+      }
+      .mr-math {
+        font-size: 14px;
+      }
+      .mr-note {
+        color: #666;
+      }
+    </style>
+    <style id="claimed"></style>
+  </head>
+  <body>
+    <div id="calc"></div>
+    <div id="panel" class="dcg-calculator-api-container">
+      <div id="scenes">
+        <button data-scene="matrix">Matrix</button>
+        <button data-scene="twist">Map T</button>
+        <button data-scene="multiply">Multiply</button>
+        <button data-scene="jacobian">Jacobian</button>
+        <button data-scene="hessian">Hessian</button>
+      </div>
+      <div id="help"></div>
+      <h2>Your choices</h2>
+      <p>
+        Each chip changes the example at once, so you can see it on the graph.
+        The first chip in each is my suggestion.
+      </p>
+      <div id="choices"></div>
+    </div>
+    <script>
+      const L = String.raw;
+      const calc = Desmos.GraphingCalculator(document.getElementById("calc"), {
+        expressionsCollapsed: false,
+        border: false,
+      });
+      window.calc = calc;
+      MatrixEngine.init(Desmos, calc);
+      const MQ = Desmos.MathQuill.getInterface
+        ? Desmos.MathQuill.getInterface(2)
+        : Desmos.MathQuill;
+      const staticMath = (el, latex) => {
+        const span = document.createElement("span");
+        span.className = "mq";
+        el.append(span);
+        MQ.StaticMath(span).latex(latex);
+        return span;
+      };
+
+      // ---- Rafael's choices ---------------------------------------------
+      const JAC = {
+        J: (T) => L`J_{${T}}`,
+        D: (T) => L`D${T}`,
+        frac: () => L`\frac{∂\left(u,v\right)}{∂\left(x,y\right)}`,
+      };
+      const HESS = {
+        H: (f) => L`H_{${f}}`,
+        D2: (f) => L`D^{2}${f}`,
+        Hess: (f) => L`\operatorname{Hess}${f}`,
+      };
+      const CHOICES = [
+        {
+          key: "jac",
+          title: "Writing the Jacobian of T",
+          options: [
+            ["J", "<i>J</i><sub><i>T</i></sub>"],
+            ["D", "<i>DT</i>"],
+            ["frac", "∂(<i>u</i>, <i>v</i>) / ∂(<i>x</i>, <i>y</i>)"],
+          ],
+        },
+        {
+          key: "hess",
+          title: "Writing the Hessian of f",
+          options: [
+            ["H", "<i>H</i><sub><i>f</i></sub>"],
+            ["D2", "<i>D</i><sup>2</sup><i>f</i>"],
+            ["Hess", "Hess <i>f</i>"],
+          ],
+        },
+        {
+          key: "which",
+          title: "What a lone matrix or map moves",
+          options: [
+            ["all", "every row"],
+            ["below", "only the rows below it"],
+          ],
+        },
+        {
+          key: "start",
+          title: "Switching a transform on",
+          options: [
+            ["animate", "slides from where things were"],
+            ["jump", "jumps straight there"],
+          ],
+        },
+        {
+          key: "grid",
+          title: "The grid under a transform",
+          options: [
+            ["bend", "a bent copy of the grid"],
+            ["keep", "leave the grid alone"],
+          ],
+        },
+      ];
+      const choice = Object.fromEntries(
+        CHOICES.map((c) => [c.key, c.options[0][0]])
+      );
+      function drawChoices() {
+        const box = document.getElementById("choices");
+        box.replaceChildren();
+        for (const c of CHOICES) {
+          const q = document.createElement("div");
+          q.className = "q";
+          q.innerHTML = `<div class="title"></div><div class="chips"></div>`;
+          q.querySelector(".title").textContent = c.title;
+          for (const [value, label] of c.options) {
+            const chip = document.createElement("button");
+            chip.className = "chip" + (choice[c.key] === value ? " on" : "");
+            chip.dataset.choice = `${c.key}:${value}`;
+            chip.innerHTML = label;
+            chip.onclick = () => {
+              choice[c.key] = value;
+              drawChoices();
+              respell();
+              read(true);
+            };
+            q.querySelector(".chips").append(chip);
+          }
+          box.append(q);
+        }
+      }
+      /** The Jacobian and Hessian rows, written the chosen way. */
+      function respell() {
+        const fixes = [];
+        for (const e of calc.getExpressions()) {
+          const r = readRow(e.latex ?? "");
+          if (r?.kind === "jacobian")
+            fixes.push({ id: e.id, latex: JAC[choice.jac](r.map) });
+          if (r?.kind === "hessian")
+            fixes.push({ id: e.id, latex: HESS[choice.hess](r.fn) });
+        }
+        fixes.forEach((f) => calc.setExpression(f));
+      }
+
+      // ---- reading rows --------------------------------------------------
+      function splitTop(s) {
+        const out = [];
+        let depth = 0,
+          start = 0;
+        for (let i = 0; i < s.length; i++) {
+          if (s.startsWith("\\left", i)) depth++;
+          else if (s.startsWith("\\right", i)) depth--;
+          else if (s[i] === "{") depth++;
+          else if (s[i] === "}") depth--;
+          else if (s[i] === "," && depth === 0) {
+            out.push(s.slice(start, i));
+            start = i + 1;
+          }
+        }
+        out.push(s.slice(start));
+        return out;
+      }
+      const lone = (letter, s) =>
+        new RegExp(`(?<![A-Za-z\\\\])${letter}(?![A-Za-z])`).test(s);
+      /** Every lone x and y replaced at once (not the x of \exp). */
+      const subXY = (s, X, Y) =>
+        s.replace(/(?<![A-Za-z\\])([xy])(?![A-Za-z])/g, (_m, v) =>
+          v === "x" ? X : Y
+        );
+
+      function readRow(latex) {
+        let m;
+        if (
+          (m = /^([A-Z])=\\begin\{bmatrix\}(.+)\\end\{bmatrix\}$/.exec(latex))
+        ) {
+          const rows = m[2].split("\\\\").map((r) => r.split("&"));
+          if (rows.length === 2 && rows.every((r) => r.length === 2))
+            return { kind: "matrix", name: m[1], entries: rows };
+        }
+        if (
+          (m = /^([A-Z])\\left\(x,y\\right\)=\\left\((.+)\\right\)$/.exec(
+            latex
+          ))
+        ) {
+          const parts = splitTop(m[2]);
+          if (parts.length === 2)
+            return { kind: "map", name: m[1], P: parts[0], Q: parts[1] };
+        }
+        if ((m = /^([a-z])\\left\(x,y\\right\)=(.+)$/.exec(latex)))
+          return { kind: "scalar", name: m[1], body: m[2] };
+        if (
+          (m =
+            /^\\overrightarrow\{([a-z])\}=\\left\\langle (.+)\\right\\rangle$/.exec(
+              latex
+            ))
+        ) {
+          const parts = splitTop(m[2]);
+          if (parts.length === 2)
+            return { kind: "vector", name: m[1], a: parts[0], b: parts[1] };
+        }
+        if (
+          (m = /^([A-Z])(?:\\cdot )?\\overrightarrow\{([a-z])\}$/.exec(latex))
+        )
+          return { kind: "timesVector", A: m[1], v: m[2] };
+        if ((m = /^([A-Z])(?:\\cdot )?\\left\((.+)\\right\)$/.exec(latex))) {
+          const parts = splitTop(m[2]);
+          if (parts.length === 2)
+            return { kind: "timesPoint", A: m[1], p: parts[0], q: parts[1] };
+        }
+        if ((m = /^([A-Z])(?:\\cdot )?([A-Z])$/.exec(latex)))
+          return { kind: "product", A: m[1], B: m[2] };
+        if (
+          (m = /^J_\{([A-Z])\}$|^D([A-Z])$/.exec(latex)) ||
+          latex === L`\frac{∂\left(u,v\right)}{∂\left(x,y\right)}`
+        )
+          return { kind: "jacobian", map: m ? (m[1] ?? m[2]) : undefined };
+        if (
+          (m =
+            /^H_\{([a-z])\}$|^D\^\{2\}([a-z])$|^\\operatorname\{Hess\}([a-z])$/.exec(
+              latex
+            ))
+        )
+          return { kind: "hessian", fn: m[1] ?? m[2] ?? m[3] };
+        // Something drawn: what a transform moves.
+        if (/^[a-z\\]+(?:_\{[^{}]*\})?=-?[0-9.]+$/.test(latex))
+          return undefined;
+        if ((m = /^y=(.+)$/.exec(latex)) && !lone("y", m[1]))
+          return { kind: "explicit", of: "x", body: m[1] };
+        if ((m = /^x=(.+)$/.exec(latex)) && !lone("x", m[1]))
+          return { kind: "explicit", of: "y", body: m[1] };
+        if ((m = /^\\left\((.+)\\right\)$/.exec(latex))) {
+          const parts = splitTop(m[1]);
+          if (parts.length === 2)
+            return lone("t", m[1])
+              ? { kind: "parametric", a: parts[0], b: parts[1] }
+              : { kind: "point", a: parts[0], b: parts[1] };
+        }
+        if (
+          /[=<>]|\\le|\\ge/.test(latex) &&
+          (lone("x", latex) || lone("y", latex))
+        )
+          return { kind: "implicit", latex };
+        return undefined;
+      }
+
+      // ---- the layer -----------------------------------------------------
+      const state = {
+        scene: "matrix",
+        signature: "",
+        helpers: new Set(),
+        /** Lone matrices and maps switched off, by row id. */
+        off: new Set(),
+        /** J(p) or H(p) applied to the graph, by row id. */
+        applied: new Set(),
+        lines: new Map(),
+        actions: new Map(),
+        s: 1,
+      };
+      const STICKY = new Set(["mr-pa", "mr-pb"]);
+
+      function read(force = false) {
+        const rows = calc
+          .getExpressions()
+          .filter((e) => e.type === "expression" && !e.id.startsWith("mr-"));
+        const b = calc.graphpaperBounds.mathCoordinates;
+        const signature = JSON.stringify([
+          rows.map((r) => [r.id, r.latex, r.hidden, r.color]),
+          [...state.off],
+          [...state.applied],
+          choice,
+          [b.left, b.right, b.bottom, b.top].map((v) => Math.round(v)),
+        ]);
+        if (!force && signature === state.signature) return;
+        state.signature = signature;
+        build(rows, b);
+      }
+
+      function build(rows, bounds) {
+        const read = rows.map((r) => ({ row: r, r: readRow(r.latex ?? "") }));
+        const byName = new Map();
+        for (const { row, r } of read)
+          if (r?.name) byName.set(r.name, { row, r });
+        const helpers = [];
+        const lines = new Map();
+        const claimed = new Set();
+        const actions = new Map();
+        const fade = new Set();
+        let n = 0;
+        const add = (h) => helpers.push({ secret: true, ...h });
+        const name = (letter) => `${letter}_{mr${++n}}`;
+        const num = (v) => Number(Number(v).toPrecision(4));
+
+        // Matrix entries and maps' own functions.
+        for (const { r } of read) {
+          if (r?.kind === "matrix")
+            r.entries.flat().forEach((e, i) =>
+              add({
+                id: `mr-e-${r.name}${i}`,
+                latex: `e_{mr${r.name}${i}}=${e}`,
+              })
+            );
+          if (r?.kind === "map") {
+            add({
+              id: `mr-P-${r.name}`,
+              latex: L`P_{mr${r.name}}\left(x,y\right)=${r.P}`,
+            });
+            add({
+              id: `mr-Q-${r.name}`,
+              latex: L`Q_{mr${r.name}}\left(x,y\right)=${r.Q}`,
+            });
+          }
+        }
+        const E = (A, i) => `e_{mr${A}${i}}`;
+
+        // The draggable point p of a Jacobian or Hessian row.
+        const needsPoint = read.some(
+          ({ r }) => r?.kind === "jacobian" || r?.kind === "hessian"
+        );
+        const pa = "a_{mrp}",
+          pb = "b_{mrp}";
+        if (needsPoint) {
+          const start = SCENES[state.scene]().point ?? [1, 0.5];
+          add({ id: "mr-pa", latex: `${pa}=${start[0]}` });
+          add({ id: "mr-pb", latex: `${pb}=${start[1]}` });
+          add({
+            id: "mr-p",
+            latex: L`\left(${pa},${pb}\right)`,
+            color: "#000000",
+            dragMode: "XY",
+            pointSize: 12,
+            label: "p",
+            showLabel: true,
+          });
+        }
+
+        // The transforms in force, in row order: each as its own (x, y) ↦ …
+        const transforms = [];
+        for (const { row, r } of read) {
+          if (row.hidden) continue;
+          if (r?.kind === "matrix") {
+            const line = {
+              badge: state.off.has(row.id) ? "Off" : "Transforms the graph",
+              kind: state.off.has(row.id) ? "" : "on",
+              chips: [onOff(row.id, actions)],
+            };
+            if (r && !state.off.has(row.id)) {
+              line.chips.push(animateChip(row.id, actions));
+              transforms.push({
+                index: row.index ?? rows.indexOf(row),
+                row,
+                linear: true,
+                m: [E(r.name, 0), E(r.name, 1), E(r.name, 2), E(r.name, 3)],
+              });
+            }
+            lines.set(row.id, line);
+          }
+          if (r?.kind === "map") {
+            const on = !state.off.has(row.id);
+            lines.set(row.id, {
+              badge: on ? "Bends the plane" : "Off",
+              kind: on ? "on" : "",
+              chips: on
+                ? [onOff(row.id, actions), animateChip(row.id, actions)]
+                : [onOff(row.id, actions)],
+            });
+            if (on)
+              transforms.push({
+                index: rows.indexOf(row),
+                row,
+                linear: false,
+                P: `P_{mr${r.name}}`,
+                Q: `Q_{mr${r.name}}`,
+              });
+          }
+        }
+
+        // ---- Jacobian and Hessian rows ----
+        for (const { row, r } of read) {
+          if (r?.kind === "jacobian") {
+            claimed.add(row.id);
+            const mapName =
+              r.map ??
+              [...byName.values()].find((x) => x.r.kind === "map")?.r.name;
+            const map = byName.get(mapName)?.r;
+            if (map?.kind !== "map") {
+              lines.set(row.id, {
+                badge: "Not yet",
+                text: "Define T(x, y) = (…, …) in a row first.",
+              });
+              continue;
+            }
+            const J = MatrixEngine.jacobian(map.P, map.Q);
+            const det = MatrixEngine.determinant(J);
+            J.flat().forEach((e, i) =>
+              add({
+                id: `mr-j${i}`,
+                latex: L`j_{mr${i}}\left(x,y\right)=${e}`,
+              })
+            );
+            const at = (i) => L`j_{mr${i}}\left(${pa},${pb}\right)`;
+            const P = `P_{mr${map.name}}`,
+              Q = `Q_{mr${map.name}}`;
+            jacobianPicture(add, row.color, P, Q, at, pa, pb);
+            const applied = state.applied.has(row.id);
+            if (applied)
+              transforms.push({
+                index: rows.indexOf(row),
+                row,
+                linear: true,
+                m: [0, 1, 2, 3].map((i) => `k_{mrj${i}}`),
+              });
+            [0, 1, 2, 3].forEach((i) =>
+              add({ id: `mr-jk${i}`, latex: `k_{mrj${i}}=${at(i)}` })
+            );
+            lines.set(row.id, {
+              badge: "Symbolic",
+              kind: "symbolic",
+              matrix: J,
+              text: "",
+              after: [L`\det=${det}`],
+              watch: {
+                det: L`k_{mrj0}k_{mrj3}-k_{mrj1}k_{mrj2}`,
+              },
+              describe: (v) =>
+                v.det === undefined
+                  ? ""
+                  : `at p: areas ×${num(Math.abs(v.det))}${v.det < 0 ? ", flipped" : ""}`,
+              chips: [applyChip(row.id, actions, "J(p)")],
+            });
+          }
+          if (r?.kind === "hessian") {
+            claimed.add(row.id);
+            const f = byName.get(r.fn)?.r;
+            if (f?.kind !== "scalar") {
+              lines.set(row.id, {
+                badge: "Not yet",
+                text: `Define ${r.fn}(x, y) = … in a row first.`,
+              });
+              continue;
+            }
+            const H = MatrixEngine.hessian(f.body);
+            H.flat().forEach((e, i) =>
+              add({
+                id: `mr-h${i}`,
+                latex: L`h_{mr${i}}\left(x,y\right)=${e}`,
+              })
+            );
+            [0, 1, 2, 3].forEach((i) =>
+              add({
+                id: `mr-hk${i}`,
+                latex: L`k_{mrh${i}}=h_{mr${i}}\left(${pa},${pb}\right)`,
+              })
+            );
+            const g = MatrixEngine.jacobian(f.body, "0")[0];
+            add({
+              id: "mr-g0",
+              latex: L`k_{mrg0}=${subXY(g[0], `\\left(${pa}\\right)`, `\\left(${pb}\\right)`)}`,
+            });
+            add({
+              id: "mr-g1",
+              latex: L`k_{mrg1}=${subXY(g[1], `\\left(${pa}\\right)`, `\\left(${pb}\\right)`)}`,
+            });
+            hessianPicture(add, f.body, pa, pb);
+            if (state.applied.has(row.id))
+              transforms.push({
+                index: rows.indexOf(row),
+                row,
+                linear: true,
+                m: [0, 1, 2, 3].map((i) => `k_{mrh${i}}`),
+              });
+            lines.set(row.id, {
+              badge: "Symbolic",
+              kind: "symbolic",
+              matrix: H,
+              watch: {
+                a: "k_{mrh0}",
+                b: "k_{mrh1}",
+                d: "k_{mrh3}",
+                gx: "k_{mrg0}",
+                gy: "k_{mrg1}",
+              },
+              describe: describeHessian,
+              chips: [applyChip(row.id, actions, "H(p)")],
+            });
+          }
+        }
+
+        // ---- composing the transforms ----
+        // X_k, Y_k: the first k transforms one after another; then the
+        // slide from where things were, s from 0 to 1.
+        const N = transforms.length;
+        add({ id: "mr-s", latex: `s_{mr}=${state.s}` });
+        for (let k = 1; k <= N; k++) {
+          const t = transforms[k - 1];
+          const X0 = k === 1 ? "x" : L`X_{mr${k - 1}}\left(x,y\right)`;
+          const Y0 = k === 1 ? "y" : L`Y_{mr${k - 1}}\left(x,y\right)`;
+          const [Xk, Yk] = t.linear
+            ? [
+                L`${t.m[0]}\left(${X0}\right)+${t.m[1]}\left(${Y0}\right)`,
+                L`${t.m[2]}\left(${X0}\right)+${t.m[3]}\left(${Y0}\right)`,
+              ]
+            : [
+                L`${t.P}\left(${X0},${Y0}\right)`,
+                L`${t.Q}\left(${X0},${Y0}\right)`,
+              ];
+          add({ id: `mr-X${k}`, latex: L`X_{mr${k}}\left(x,y\right)=${Xk}` });
+          add({ id: `mr-Y${k}`, latex: L`Y_{mr${k}}\left(x,y\right)=${Yk}` });
+          add({
+            id: `mr-SX${k}`,
+            latex: L`U_{mr${k}}\left(x,y\right)=\left(1-s_{mr}\right)x+s_{mr}X_{mr${k}}\left(x,y\right)`,
+          });
+          add({
+            id: `mr-SY${k}`,
+            latex: L`V_{mr${k}}\left(x,y\right)=\left(1-s_{mr}\right)y+s_{mr}Y_{mr${k}}\left(x,y\right)`,
+          });
+          // While every transform so far is a matrix, the composite is one
+          // too, and its inverse moves curves given only by an equation.
+          if (transforms.slice(0, k).every((t) => t.linear)) {
+            const M = (i) => `n_{mr${k}${i}}`;
+            const prev = (i) =>
+              k === 1 ? ["1", "0", "0", "1"][i] : `c_{mr${k - 1}${i}}`;
+            const prod = [
+              L`${t.m[0]}${prev(0)}+${t.m[1]}${prev(2)}`,
+              L`${t.m[0]}${prev(1)}+${t.m[1]}${prev(3)}`,
+              L`${t.m[2]}${prev(0)}+${t.m[3]}${prev(2)}`,
+              L`${t.m[2]}${prev(1)}+${t.m[3]}${prev(3)}`,
+            ];
+            prod.forEach((p, i) =>
+              add({ id: `mr-c${k}${i}`, latex: `c_{mr${k}${i}}=${p}` })
+            );
+            ["1", "0", "0", "1"].forEach((id, i) =>
+              add({
+                id: `mr-n${k}${i}`,
+                latex: L`${M(i)}=\left(1-s_{mr}\right)${id}+s_{mr}c_{mr${k}${i}}`,
+              })
+            );
+            const D = L`\left(${M(0)}${M(3)}-${M(1)}${M(2)}\right)`;
+            transforms[k - 1].inverse = [
+              L`\frac{${M(3)}x-${M(1)}y}{${D}}`,
+              L`\frac{-${M(2)}x+${M(0)}y}{${D}}`,
+            ];
+          }
+        }
+        const mapsFor = (row) => {
+          if (choice.which === "all") return N;
+          const at = rows.indexOf(row);
+          return transforms.filter((t) => rows.indexOf(t.row) < at).length;
+        };
+        const U = (k, a, b) => L`U_{mr${k}}\left(${a},${b}\right)`;
+        const V = (k, a, b) => L`V_{mr${k}}\left(${a},${b}\right)`;
+
+        // ---- vectors and products ----
+        const vectors = new Map();
+        for (const { row, r } of read)
+          if (r?.kind === "vector") vectors.set(r.name, { row, r });
+        for (const { row, r } of read) {
+          if (r?.kind === "vector") {
+            claimed.add(row.id);
+            const k = row.hidden ? 0 : mapsFor(row);
+            const multiplied = read.some(
+              (x) =>
+                x.r?.kind === "timesVector" && x.r.v === r.name && !x.row.hidden
+            );
+            if (!row.hidden)
+              arrow(
+                add,
+                `v${row.id}`,
+                L`\left(0,0\right)`,
+                L`\left(${r.a},${r.b}\right)`,
+                row.color,
+                k || multiplied ? 0.3 : 1
+              );
+            if (k && !row.hidden)
+              arrow(
+                add,
+                `V${row.id}`,
+                L`\left(${U(k, 0, 0)},${V(k, 0, 0)}\right)`,
+                L`\left(${U(k, r.a, r.b)},${V(k, r.a, r.b)}\right)`,
+                row.color,
+                1
+              );
+            lines.set(row.id, { badge: "Vector" });
+          }
+          if (r?.kind === "timesVector") {
+            claimed.add(row.id);
+            const v = vectors.get(r.v)?.r;
+            const A = byName.get(r.A)?.r;
+            if (!v || A?.kind !== "matrix") {
+              lines.set(row.id, {
+                badge: "Not yet",
+                text: `Define the matrix ${r.A} and the vector ${r.v} first.`,
+              });
+              continue;
+            }
+            const X = L`${E(r.A, 0)}\left(${v.a}\right)+${E(r.A, 1)}\left(${v.b}\right)`;
+            const Y = L`${E(r.A, 2)}\left(${v.a}\right)+${E(r.A, 3)}\left(${v.b}\right)`;
+            if (!row.hidden)
+              arrow(
+                add,
+                `p${row.id}`,
+                L`\left(0,0\right)`,
+                L`\left(${X},${Y}\right)`,
+                row.color,
+                1
+              );
+            lines.set(row.id, {
+              badge: "Vector",
+              watch: { x: X, y: Y },
+              describe: (w) =>
+                w.x === undefined ? "" : `= ⟨${num(w.x)}, ${num(w.y)}⟩`,
+            });
+          }
+          if (r?.kind === "timesPoint") {
+            const A = byName.get(r.A)?.r;
+            if (A?.kind !== "matrix") continue;
+            claimed.add(row.id);
+            const X = L`${E(r.A, 0)}\left(${r.p}\right)+${E(r.A, 1)}\left(${r.q}\right)`;
+            const Y = L`${E(r.A, 2)}\left(${r.p}\right)+${E(r.A, 3)}\left(${r.q}\right)`;
+            if (!row.hidden) {
+              add({
+                id: `mr-tp0${row.id}`,
+                latex: L`\left(${r.p},${r.q}\right)`,
+                color: row.color,
+                pointOpacity: 0.3,
+              });
+              add({
+                id: `mr-tp1${row.id}`,
+                latex: L`\left(${X},${Y}\right)`,
+                color: row.color,
+              });
+            }
+            lines.set(row.id, {
+              badge: "Point",
+              watch: { x: X, y: Y },
+              describe: (w) =>
+                w.x === undefined ? "" : `= (${num(w.x)}, ${num(w.y)})`,
+            });
+          }
+          if (r?.kind === "product") {
+            const A = byName.get(r.A)?.r,
+              B = byName.get(r.B)?.r;
+            if (A?.kind !== "matrix" || B?.kind !== "matrix") continue;
+            claimed.add(row.id);
+            const e = (i, j) =>
+              L`${E(r.A, 2 * i)}${E(r.B, j)}+${E(r.A, 2 * i + 1)}${E(r.B, 2 + j)}`;
+            lines.set(row.id, {
+              badge: "Matrix",
+              watch: { a: e(0, 0), b: e(0, 1), c: e(1, 0), d: e(1, 1) },
+              describeMatrix: (w) =>
+                w.a === undefined
+                  ? undefined
+                  : [
+                      [num(w.a), num(w.b)],
+                      [num(w.c), num(w.d)],
+                    ].map((r) => r.map(String)),
+              text: `${r.B} first, then ${r.A}`,
+            });
+          }
+        }
+
+        // ---- moved copies of what the rows draw ----
+        const xs = [bounds.left, bounds.right];
+        const span = xs[1] - xs[0];
+        const domain = {
+          min: String(Math.floor(xs[0] - span)),
+          max: String(Math.ceil(xs[1] + span)),
+        };
+        for (const { row, r } of read) {
+          if (!r || row.hidden) continue;
+          const k = mapsFor(row);
+          if (!k) continue;
+          const copy = (h) =>
+            add({ id: `mr-copy-${row.id}`, color: row.color, ...h });
+          if (r.kind === "explicit") {
+            fade.add(row.id);
+            // Hidden: Desmos draws g(x) = … itself.
+            add({
+              id: `mr-g-${row.id}`,
+              latex: L`g_{mrc${row.id.replace(/\W/g, "")}}\left(${r.of}\right)=${r.body}`,
+              hidden: true,
+            });
+            const g = L`g_{mrc${row.id.replace(/\W/g, "")}}\left(t\right)`;
+            const [a, b] = r.of === "x" ? ["t", g] : [g, "t"];
+            copy({
+              latex: L`\left(${U(k, a, b)},${V(k, a, b)}\right)`,
+              parametricDomain: domain,
+            });
+          } else if (r.kind === "parametric" || r.kind === "point") {
+            fade.add(row.id);
+            copy({
+              latex: L`\left(${U(k, r.a, r.b)},${V(k, r.a, r.b)}\right)`,
+              ...(r.kind === "parametric"
+                ? {
+                    parametricDomain: row.parametricDomain ?? {
+                      min: "0",
+                      max: "1",
+                    },
+                  }
+                : {}),
+            });
+          } else if (r.kind === "implicit") {
+            const inv = transforms[k - 1].inverse;
+            if (!inv) {
+              lines.set(row.id, {
+                badge: "Not moved",
+                text: "A curve given only by an equation needs the map's inverse.",
+              });
+              continue;
+            }
+            fade.add(row.id);
+            copy({
+              latex: subXY(
+                r.latex,
+                L`\left(${inv[0]}\right)`,
+                L`\left(${inv[1]}\right)`
+              ),
+            });
+          }
+        }
+
+        // The grid: x = k and y = k, moved by every transform.
+        if (N && choice.grid === "bend") {
+          add({ id: "mr-K", latex: L`K_{mr}=\left[-12,...,12\right]` });
+          for (const [i, [a, b]] of [
+            ["K_{mr}", "t"],
+            ["t", "K_{mr}"],
+          ].entries())
+            add({
+              id: `mr-grid${i}`,
+              latex: L`\left(${U(N, a, b)},${V(N, a, b)}\right)`,
+              parametricDomain: { min: "-12", max: "12" },
+              color: "#6b8fb8",
+              lineWidth: 1,
+              lineOpacity: 0.45,
+            });
+        }
+
+        // Originals fade under a transform; back when it is off.
+        for (const row of rows) {
+          const want = fade.has(row.id) ? "0.25" : "1";
+          if (
+            (row.lineOpacity ?? "1") !== want ||
+            (row.pointOpacity ?? "1") !== want
+          )
+            calc.setExpression({
+              id: row.id,
+              lineOpacity: want,
+              pointOpacity: want,
+            });
+        }
+
+        state.lines = lines;
+        state.actions = actions;
+        sync(helpers);
+        document.getElementById("claimed").textContent = [...claimed]
+          .map(
+            (id) =>
+              `.dcg-expressionitem[expr-id="${id}"] .dcg-tooltipped-error-container{display:none!important}` +
+              `.dcg-expressionitem[expr-id="${id}"] .dcg-evaluation-container{display:none!important}` +
+              `.dcg-expressionitem[expr-id="${id}"] .dcg-create-sliders{display:none!important}`
+          )
+          .join("\n");
+        watchValues();
+        drawLines();
+      }
+
+      /** An arrow from tail to tip: a segment and a head, by Desmos. */
+      function arrow(add, key, tail, tip, color, opacity) {
+        const T = `T_{mra${key}}`,
+          P = `P_{mra${key}}`,
+          D = `D_{mra${key}}`,
+          N = `N_{mra${key}}`;
+        add({ id: `mr-aT${key}`, latex: `${T}=${tail}`, hidden: true });
+        add({ id: `mr-aP${key}`, latex: `${P}=${tip}`, hidden: true });
+        add({
+          id: `mr-aD${key}`,
+          latex: L`${D}=\frac{${P}-${T}}{\operatorname{distance}\left(${P},${T}\right)}`,
+          hidden: true,
+        });
+        add({
+          id: `mr-aN${key}`,
+          latex: L`${N}=\left(-${D}.y,${D}.x\right)`,
+          hidden: true,
+        });
+        add({
+          id: `mr-aS${key}`,
+          latex: L`\left(${T}.x+t\left(${P}.x-${T}.x\right),${T}.y+t\left(${P}.y-${T}.y\right)\right)`,
+          parametricDomain: { min: "0", max: "1" },
+          color,
+          lineWidth: 3,
+          lineOpacity: opacity,
+        });
+        add({
+          id: `mr-aH${key}`,
+          latex: L`\operatorname{polygon}\left(${P},${P}-0.3${D}+0.13${N},${P}-0.3${D}-0.13${N}\right)`,
+          color,
+          fillOpacity: opacity,
+          lineOpacity: opacity,
+        });
+      }
+
+      /**
+       * At p: a small square, what T makes of it (bent), and what J(p)
+       * makes of it (a parallelogram at T(p)): the Jacobian is the best
+       * straight approximation of the bend. î and ĵ go where J sends them.
+       */
+      function jacobianPicture(add, color, P, Q, at, a, b) {
+        const h = "0.6";
+        const T = (u, v) =>
+          L`\left(${P}\left(${u},${v}\right),${Q}\left(${u},${v}\right)\right)`;
+        const sq = [
+          ["-1", "-1"],
+          ["1", "-1"],
+          ["1", "1"],
+          ["-1", "1"],
+        ];
+        add({
+          id: "mr-jsq",
+          latex: L`\operatorname{polygon}\left(${sq
+            .map(
+              ([u, v]) =>
+                L`\left(${a}+${u}\cdot${h}/2,${b}+${v}\cdot${h}/2\right)`
+            )
+            .join(",")}\right)`,
+          color: "#6b7280",
+          fillOpacity: 0.12,
+          lineOpacity: 0.6,
+        });
+        // The bent square: each side carried by T itself.
+        const sides = [
+          [L`${a}+\left(t-0.5\right)${h}`, L`${b}-${h}/2`],
+          [L`${a}+${h}/2`, L`${b}+\left(t-0.5\right)${h}`],
+          [L`${a}-\left(t-0.5\right)${h}`, L`${b}+${h}/2`],
+          [L`${a}-${h}/2`, L`${b}-\left(t-0.5\right)${h}`],
+        ];
+        sides.forEach(([u, v], i) =>
+          add({
+            id: `mr-jside${i}`,
+            latex: T(u, v),
+            parametricDomain: { min: "0", max: "1" },
+            color: "#c74440",
+            lineWidth: 2.5,
+          })
+        );
+        // The straight version: T(p) + J(p)·(corner − p).
+        const corner = ([u, v]) =>
+          L`\left(${P}\left(${a},${b}\right)+${at(0)}\cdot${u}\cdot${h}/2+${at(1)}\cdot${v}\cdot${h}/2,${Q}\left(${a},${b}\right)+${at(2)}\cdot${u}\cdot${h}/2+${at(3)}\cdot${v}\cdot${h}/2\right)`;
+        add({
+          id: "mr-jpar",
+          latex: L`\operatorname{polygon}\left(${sq.map(corner).join(",")}\right)`,
+          color: "#2d70b3",
+          fillOpacity: 0.18,
+          lineStyle: "DASHED",
+        });
+        // î and ĵ at p, and where J(p) sends them at T(p).
+        const Tp = T(a, b);
+        arrow(
+          add,
+          "ji",
+          L`\left(${a},${b}\right)`,
+          L`\left(${a}+${h}/2,${b}\right)`,
+          "#388c46",
+          0.6
+        );
+        arrow(
+          add,
+          "jj",
+          L`\left(${a},${b}\right)`,
+          L`\left(${a},${b}+${h}/2\right)`,
+          "#c74440",
+          0.6
+        );
+        arrow(
+          add,
+          "Ji",
+          Tp,
+          L`${Tp}+\left(${at(0)}${h}/2,${at(2)}${h}/2\right)`,
+          "#388c46",
+          1
+        );
+        arrow(
+          add,
+          "Jj",
+          Tp,
+          L`${Tp}+\left(${at(1)}${h}/2,${at(3)}${h}/2\right)`,
+          "#c74440",
+          1
+        );
+        add({
+          id: "mr-jTp",
+          latex: Tp,
+          color: "#000000",
+          label: "T(p)",
+          showLabel: true,
+        });
+      }
+
+      /**
+       * At p: the contours of f, the two directions f curves most and
+       * least (blue curving up, red curving down), and the shape of
+       * f's second-order part, an ellipse for a bowl or cap, a hyperbola for
+       * a saddle.
+       */
+      function hessianPicture(add, body, a, b) {
+        add({ id: "mr-hf", latex: L`F_{mrh}\left(x,y\right)=${body}` });
+        add({
+          id: "mr-hlev",
+          // F(x, y) = [...] would define F again; this is a curve.
+          latex: L`F_{mrh}\left(x,y\right)-\left[-6,-5.5,...,6\right]=0`,
+          color: "#9aa5b1",
+          lineWidth: 1,
+          lineOpacity: 0.55,
+        });
+        const c = (i) => `k_{mrh${i}}`;
+        add({
+          id: "mr-hl1",
+          latex: L`l_{mr1}=\frac{${c(0)}+${c(3)}}{2}+\sqrt{\left(\frac{${c(0)}-${c(3)}}{2}\right)^{2}+${c(1)}^{2}}`,
+        });
+        add({
+          id: "mr-hl2",
+          latex: L`l_{mr2}=\frac{${c(0)}+${c(3)}}{2}-\sqrt{\left(\frac{${c(0)}-${c(3)}}{2}\right)^{2}+${c(1)}^{2}}`,
+        });
+        add({
+          id: "mr-hphi",
+          latex: L`\phi_{mr}=\frac{1}{2}\arctan\left(2${c(1)},${c(0)}-${c(3)}\right)`,
+        });
+        add({
+          id: "mr-hmax",
+          latex: L`m_{mrh}=\max\left(\left|l_{mr1}\right|,\left|l_{mr2}\right|,0.000001\right)`,
+        });
+        const dirs = [
+          ["l_{mr1}", L`\cos\phi_{mr}`, L`\sin\phi_{mr}`],
+          ["l_{mr2}", L`-\sin\phi_{mr}`, L`\cos\phi_{mr}`],
+        ];
+        dirs.forEach(([l, ex, ey], i) => {
+          const len = L`1.4\frac{\left|${l}\right|}{m_{mrh}}`;
+          for (const [sign, color] of [
+            [">", "#2d70b3"],
+            ["<", "#c74440"],
+          ])
+            add({
+              id: `mr-hax${i}${sign === ">" ? "p" : "n"}`,
+              latex: L`\left(${a}+t${len}\left(${ex}\right),${b}+t${len}\left(${ey}\right)\right)\left\{${l}${sign}0\right\}`,
+              parametricDomain: { min: "-1", max: "1" },
+              color,
+              lineWidth: 4,
+            });
+        });
+        const q = L`${c(0)}\left(x-${a}\right)^{2}+2${c(1)}\left(x-${a}\right)\left(y-${b}\right)+${c(3)}\left(y-${b}\right)^{2}`;
+        for (const [i, side] of ["", "-"].entries())
+          add({
+            id: `mr-hq${i}`,
+            latex: L`${q}=${side}0.5m_{mrh}`,
+            color: "#7b4ea8",
+            lineWidth: 2,
+          });
+      }
+
+      function describeHessian(w) {
+        if (w.a === undefined || w.d === undefined) return "";
+        const mean = (w.a + w.d) / 2;
+        const r = Math.hypot((w.a - w.d) / 2, w.b ?? 0);
+        const [l1, l2] = [mean + r, mean - r];
+        const flat = Math.max(Math.abs(l1), Math.abs(l2)) * 1e-6 + 1e-9;
+        const shape =
+          l1 > flat && l2 > flat
+            ? "a bowl: curves up every way"
+            : l1 < -flat && l2 < -flat
+              ? "a cap: curves down every way"
+              : Math.abs(l2) <= flat || Math.abs(l1) <= flat
+                ? "a trough: flat one way"
+                : "a saddle: up one way, down the other";
+        const critical = Math.hypot(w.gx ?? 1, w.gy ?? 1) < 0.02;
+        const verdict = critical
+          ? l1 > flat && l2 > flat
+            ? " · ∇f = 0 here: a local minimum"
+            : l1 < -flat && l2 < -flat
+              ? " · ∇f = 0 here: a local maximum"
+              : " · ∇f = 0 here: a saddle point"
+          : "";
+        const n = (v) => Number(v.toPrecision(3));
+        return `at p: λ = ${n(l1)}, ${n(l2)}, ${shape}${verdict}`;
+      }
+
+      function onOff(id, actions) {
+        const key = `${id}:onoff`;
+        actions.set(key, () => {
+          if (state.off.has(id)) {
+            state.off.delete(id);
+            slideIn();
+          } else state.off.add(id);
+          read(true);
+        });
+        return {
+          key,
+          label: state.off.has(id) ? "Switch on" : "Switch off",
+          on: false,
+        };
+      }
+      function animateChip(id, actions) {
+        const key = `${id}:animate`;
+        actions.set(key, () => slideIn(true));
+        return { key, label: "▶ Again", on: false };
+      }
+      function applyChip(id, actions, what) {
+        const key = `${id}:apply`;
+        actions.set(key, () => {
+          if (state.applied.has(id)) state.applied.delete(id);
+          else {
+            state.applied.add(id);
+            slideIn();
+          }
+          read(true);
+        });
+        return {
+          key,
+          label: `Apply ${what} to the graph`,
+          on: state.applied.has(id),
+        };
+      }
+      /** s from 0 to 1: everything slides from where it was. */
+      function slideIn(always = false) {
+        if (choice.start !== "animate" && !always) return;
+        const t0 = performance.now();
+        const step = (now) => {
+          const u = Math.min(1, (now - t0) / 1200);
+          state.s = 0.5 - 0.5 * Math.cos(Math.PI * u);
+          calc.setExpression({
+            id: "mr-s",
+            latex: `s_{mr}=${state.s.toFixed(4)}`,
+          });
+          if (u < 1) requestAnimationFrame(step);
+          else state.s = 1;
+        };
+        state.s = 0;
+        requestAnimationFrame(step);
+      }
+
+      function sync(helpers) {
+        const keep = new Set(helpers.map((h) => h.id));
+        const gone = [...state.helpers].filter((id) => !keep.has(id));
+        if (gone.length) calc.removeExpressions(gone.map((id) => ({ id })));
+        const have = new Set(calc.getExpressions().map((e) => e.id));
+        calc.setExpressions(
+          helpers.filter((h) => !(STICKY.has(h.id) && have.has(h.id)))
+        );
+        state.helpers = keep;
+      }
+
+      // Numbers from Desmos itself, for the lines.
+      const values = new Map();
+      const watchers = new Map();
+      function watchValues() {
+        for (const [, line] of state.lines)
+          for (const latex of Object.values(line.watch ?? {})) {
+            if (watchers.has(latex)) continue;
+            const h = calc.HelperExpression({ latex });
+            h.observe("numericValue", () => {
+              values.set(latex, h.numericValue);
+              drawLines();
+            });
+            watchers.set(latex, h);
+          }
+      }
+
+      function drawLines() {
+        document.querySelectorAll(".mr-line").forEach((el) => {
+          if (!state.lines.has(el.dataset.id)) el.remove();
+        });
+        for (const [id, line] of state.lines) {
+          const item = document.querySelector(
+            `.dcg-expressionitem[expr-id="${id}"]`
+          );
+          if (!item) continue;
+          const w = Object.fromEntries(
+            Object.entries(line.watch ?? {}).map(([k, l]) => [k, values.get(l)])
+          );
+          const text = [line.text, line.describe?.(w)]
+            .filter(Boolean)
+            .join(" ");
+          const matrix = line.matrix ?? line.describeMatrix?.(w);
+          const key = JSON.stringify([
+            line.badge,
+            matrix,
+            line.after,
+            line.chips,
+            text,
+          ]);
+          let el = item.querySelector(".mr-line");
+          if (el && el.dataset.key === key) continue;
+          if (!el) {
+            el = document.createElement("div");
+            el.className = "mr-line";
+            el.dataset.id = id;
+            item.querySelector(".dcg-fade-container")?.append(el);
+          }
+          el.dataset.key = key;
+          el.replaceChildren();
+          const badge = document.createElement("span");
+          badge.className = `mr-badge ${line.kind ?? ""}`;
+          badge.textContent = line.badge;
+          el.append(badge);
+          // Static MathQuill cannot draw bmatrix: a matrix is a 2×2 grid of
+          // entries between CSS brackets.
+          if (matrix) {
+            staticMath(el, "=").classList.add("mr-math");
+            const grid = document.createElement("span");
+            grid.className = "mr-matrix";
+            for (const entry of matrix.flat())
+              staticMath(grid, entry).classList.add("mr-math");
+            el.append(grid);
+          }
+          for (const m of line.after ?? [])
+            staticMath(el, m).classList.add("mr-math");
+          if (text) {
+            const t = document.createElement("span");
+            t.className = "mr-note";
+            t.textContent = text;
+            el.append(t);
+          }
+          for (const c of line.chips ?? []) {
+            const chip = document.createElement("button");
+            chip.className = "chip" + (c.on ? " on" : "");
+            chip.textContent = c.label;
+            chip.dataset.action = c.key;
+            chip.onmousedown = (e) => e.stopPropagation();
+            chip.onclick = (e) => {
+              e.stopPropagation();
+              state.actions.get(c.key)?.();
+            };
+            el.append(chip);
+          }
+        }
+      }
+
+      let timer;
+      const schedule = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => read(), 120);
+      };
+      calc.observeEvent("change", schedule);
+      calc.observe("graphpaperBounds", schedule);
+      new MutationObserver(() => drawLines()).observe(
+        document.getElementById("calc"),
+        {
+          childList: true,
+          subtree: true,
+        }
+      );
+
+      // ---- scenes ----------------------------------------------------------
+      const SCENES = {
+        matrix: () => ({
+          rows: [
+            L`A=\begin{bmatrix}1&k\\0&1\end{bmatrix}`,
+            "k=1",
+            L`y=\sin x`,
+            L`x^{2}+y^{2}=4`,
+            L`\left(2,1\right)`,
+            L`\overrightarrow{v}=\left\langle 1,2\right\rangle`,
+          ],
+          bounds: { left: -8, right: 8, bottom: -5, top: 5 },
+          help: "A matrix on its own row transforms the whole graph: the sine, the circle, the point and the vector move, and the originals fade. Drag k, switch A off and on, or ▶ to watch it slide from the identity.",
+        }),
+        twist: () => ({
+          rows: [
+            L`T\left(x,y\right)=\left(x+\frac{\sin\left(y\right)}{2},y+\frac{\sin\left(x\right)}{2}\right)`,
+            L`y=\frac{x^{2}}{4}-2`,
+            L`\left(3\cos t,3\sin t\right)`,
+            L`\left(1,1\right)`,
+            L`x^{2}-y^{2}=1`,
+          ],
+          domains: { 3: { min: "0", max: L`2\pi` } },
+          bounds: { left: -8, right: 8, bottom: -5, top: 5 },
+          help: "A map T(x, y) = (…, …), written with round brackets as a point is, bends the plane the way a matrix shears it: straight grid lines come out curved. The hyperbola, given only by an equation, is not moved: that would need T's inverse.",
+        }),
+        multiply: () => ({
+          rows: [
+            L`A=\begin{bmatrix}\cos a&-\sin a\\\sin a&\cos a\end{bmatrix}`,
+            "a=0.8",
+            L`B=\begin{bmatrix}2&0\\0&1\end{bmatrix}`,
+            L`\overrightarrow{v}=\left\langle 2,1\right\rangle`,
+            L`A\overrightarrow{v}`,
+            L`B\left(1,1\right)`,
+            "BA",
+          ],
+          off: [1, 3],
+          bounds: { left: -6, right: 6, bottom: -4, top: 4 },
+          help: "A matrix multiplied with something moves only that: A times the vector v is v turned by the angle a (Desmos keeps θ for polar graphs, so it cannot be a slider), B(1, 1) the point stretched. BA is A then B. A and B are switched off here; switch both on and the graph is turned, then stretched.",
+        }),
+        jacobian: () => ({
+          rows: [
+            L`T\left(x,y\right)=\left(x^{2}-y^{2},2xy\right)`,
+            JAC[choice.jac]("T"),
+          ],
+          off: [1],
+          point: [1, 0.6],
+          bounds: { left: -1.5, right: 3.5, bottom: -0.5, top: 2.5 },
+          help: "Drag p. The grey square near p is carried by T to the red bent shape near T(p); J(p) makes the dashed blue parallelogram, the best straight copy of the bend. det J is how much areas grow there. ‘Apply J(p) to the graph’ makes J(p) a matrix that moves everything.",
+        }),
+        hessian: () => ({
+          rows: [L`f\left(x,y\right)=x^{3}-3x+y^{2}`, HESS[choice.hess]("f")],
+          point: [0.4, 0.8],
+          bounds: { left: -3.5, right: 3.5, bottom: -2.3, top: 2.3 },
+          help: "Drag p over the contours of f. The bars are where f curves most and least (blue up, red down), and the purple curve is the shape of f near p: an ellipse over a bowl, a hyperbola over a saddle. At (1, 0) it is a minimum, at (−1, 0) a saddle.",
+        }),
+      };
+
+      function scene(name) {
+        state.scene = name;
+        const s = SCENES[name]();
+        state.helpers.clear();
+        state.off = new Set((s.off ?? []).map((i) => `r${i}`));
+        state.applied.clear();
+        state.s = 1;
+        values.clear();
+        calc.setBlank();
+        calc.setExpressions(
+          s.rows.map((latex, i) => ({
+            id: `r${i + 1}`,
+            latex,
+            ...(s.domains?.[i + 1]
+              ? { parametricDomain: s.domains[i + 1] }
+              : {}),
+          }))
+        );
+        // One unit the same length both ways, or a square looks like a
+        // rectangle and a turn looks like a shear.
+        const box = document.getElementById("calc").getBoundingClientRect();
+        const graphWidth = box.width - 373;
+        const yMid = (s.bounds.top + s.bounds.bottom) / 2;
+        const half =
+          ((s.bounds.right - s.bounds.left) * box.height) / graphWidth / 2;
+        calc.setMathBounds({
+          ...s.bounds,
+          bottom: yMid - half,
+          top: yMid + half,
+        });
+        document.getElementById("help").innerHTML = `<p>${s.help}</p>`;
+        document
+          .querySelectorAll("#scenes button")
+          .forEach((b) => b.classList.toggle("on", b.dataset.scene === name));
+        read(true);
+      }
+      document
+        .querySelectorAll("#scenes button")
+        .forEach((b) => (b.onclick = () => scene(b.dataset.scene)));
+      drawChoices();
+      scene(
+        location.hash.slice(1) in SCENES ? location.hash.slice(1) : "matrix"
+      );
+    </script>
+  </body>
+</html>

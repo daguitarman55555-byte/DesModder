@@ -29,3 +29,4 @@ docs/mockups/transforms/engine.js
 docs/mockups/expression-rows/engine.js
 # Built from docs/mockups/notation/engine.ts by its build.mjs
 docs/mockups/notation/engine.js
+docs/mockups/matrix-rows/engine.js
