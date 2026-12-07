@@ -31,6 +31,11 @@ export interface Placement {
   transform?: true;
   /** A J(A) or H(f) row: where its point p is. */
   point?: number[];
+  /**
+   * A field row drawn as flowing particles instead of arrows; absent means
+   * arrows. One row at a time (Rafael, 2026-12-07).
+   */
+  draw?: "flow";
 }
 
 /** A row's field as typed, or `fallback` when it is blank. */
@@ -74,6 +79,7 @@ export function validPlacement(raw: unknown): Placement {
   if (r.transform === true) out.transform = true;
   if (Array.isArray(r.point) && r.point.length === 2 && r.point.every(finite))
     out.point = [...r.point];
+  if (r.draw === "flow") out.draw = "flow";
   return out;
 }
 

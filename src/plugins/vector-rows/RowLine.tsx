@@ -32,6 +32,8 @@ export interface LineInfo {
   note?: string;
   /** How the row writes its vectors; offered on every row that has one. */
   form?: Form;
+  /** A field row on the graphing calculator: drawn as arrows or as flow. */
+  draw?: "arrows" | "flow";
   /** A matrix row whose transform is moving the graph. */
   on?: boolean;
   /** A 2×2 matrix worked out, its four entries as LaTeX, row by row. */
@@ -119,6 +121,13 @@ export function RowLine(plugin: VectorRows, id: () => string) {
       () => plugin.setForm(id(), f)
     );
   };
+  const draw = (d: "arrows" | "flow", label: string, title: string) =>
+    chip(
+      () => info()?.draw === d,
+      label,
+      title,
+      () => plugin.setDraw(id(), d)
+    );
   const entry = (i: number) => (
     <StaticMathquillView latex={() => info()?.matrix?.[i] ?? ""} />
   );
@@ -217,6 +226,18 @@ export function RowLine(plugin: VectorRows, id: () => string) {
                 {form(1)}
                 {form(2)}
                 {form(3)}
+              </span>
+            )}
+          </If>
+          <If predicate={() => info()?.draw !== undefined}>
+            {() => (
+              <span class="dsm-vr-chips">
+                {draw("arrows", "Arrows", "Draw the field as arrows")}
+                {draw(
+                  "flow",
+                  "Flow",
+                  "Draw the field as particles flowing along it. One field flows at a time: choosing it here gives any other its arrows back"
+                )}
               </span>
             )}
           </If>

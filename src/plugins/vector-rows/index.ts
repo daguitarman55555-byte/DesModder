@@ -84,6 +84,7 @@ import {
   type MatrixRead,
 } from "./matrix";
 import { DrawOrder } from "./draw-order";
+import { RowFlow } from "./flow";
 import "./style.less";
 
 interface Row {
@@ -233,6 +234,12 @@ export default class VectorRows extends PluginController {
   private claimed = new Set<string>();
   /** What the 2D grapher draws: the plugin's drawings in, moved rows out. */
   private drawOrder?: DrawOrder;
+  /** The one field row drawn as flow, on the graphing calculator. */
+  private flow?: RowFlow;
+  /** Why the flow overlay stopped drawing, by row id. */
+  private readonly flowFailures = new Map<string, string>();
+  /** Rows to send again once the next pass has translated them. */
+  private readonly resendNext = new Set<string>();
 
   afterEnable() {
     this.dims = this.cc.is3dProduct() ? 3 : 2;
@@ -886,6 +893,9 @@ export default class VectorRows extends PluginController {
         extras.set(`dsm-vr-step-${row.id}`, {
           latex: `${step}=${numberLatex(g.step)}`,
         });
+        // Drawn as flow by the overlay instead: no arrows.
+        if (!space && this.placementOf(row.id).draw === "flow")
+          return String.raw`\left[\right]`;
         const at = space
           ? `${grid}.x,${grid}.y,${grid}.z`
           : `${grid}.x,${grid}.y`;
@@ -1003,6 +1013,8 @@ export default class VectorRows extends PluginController {
       ...[...this.claimed].filter((id) => !claimed.has(id)),
     ];
     this.claimed = claimed;
+    changed.push(...this.resendNext);
+    this.resendNext.clear();
     if (changed.length) this.bridge.resend(changed);
     this.placeDrawings();
     this.showPlane(layer?.on === true);
@@ -1030,6 +1042,53 @@ export default class VectorRows extends PluginController {
     }
     if (this.dims === 3) this.placeHandles3D();
     this.hideFieldValues();
+    this.updateFlow();
+  }
+
+  /** The field row chosen as flow, drawn by the overlay; none, stopped. */
+  private updateFlow() {
+    let chosen: { id: string; x: string; y: string } | undefined;
+    if (this.dims === 2)
+      for (const { row, read } of this.reads.values())
+        if (
+          read.kind === "field" &&
+          !row.hidden &&
+          this.placementOf(row.id).draw === "flow"
+        ) {
+          chosen = { id: row.id, x: read.x, y: read.y };
+          break;
+        }
+    if (!chosen && !this.flow) return;
+    this.flow ??= new RowFlow(this.calc, (id, message) => {
+      if (id === undefined) return;
+      if (message) this.flowFailures.set(id, message);
+      else this.flowFailures.delete(id);
+      this.schedule();
+    });
+    this.flow.show(chosen, this.cc.getAllItemModels());
+  }
+
+  /**
+   * A field row as arrows or as flow. Flow is one row at a time: choosing
+   * it on one row gives every other its arrows back.
+   */
+  setDraw(id: string, draw: "arrows" | "flow") {
+    if (draw === "flow")
+      for (const [other, { read }] of this.reads)
+        if (
+          other !== id &&
+          read.kind === "field" &&
+          this.placementOf(other).draw === "flow"
+        ) {
+          const { draw: _, ...rest } = this.placementOf(other);
+          this.writePlacement(other, rest);
+          this.resendNext.add(other);
+        }
+    const { draw: _, ...rest } = this.placementOf(id);
+    this.writePlacement(id, draw === "flow" ? { ...rest, draw } : rest);
+    // The row's statement changes between arrows and none: sent again once
+    // the next pass has translated it.
+    this.resendNext.add(id);
   }
 
   /**
@@ -1160,7 +1219,17 @@ export default class VectorRows extends PluginController {
         error: friendlyMessage(analysis.errorMessage),
       };
     if (read.kind === "curve") return { label: "Vector curve", form };
-    if (read.kind === "field") return { label: "Vector field", form };
+    if (read.kind === "field") {
+      if (this.dims === 3) return { label: "Vector field", form };
+      const flow = placement.draw === "flow" && !entry.row.hidden;
+      const error = this.flow?.errors.get(id) ?? this.flowFailures.get(id);
+      return {
+        label: "Vector field",
+        form,
+        draw: placement.draw ?? "arrows",
+        ...(flow && error ? { error } : {}),
+      };
+    }
     const worked = this.worked.get(id)?.latex;
     const parts = worked === undefined ? undefined : components(worked);
     const exact = parts ? formatVector(parts, form) : worked;
@@ -1641,6 +1710,8 @@ export default class VectorRows extends PluginController {
     this.showPlane(false);
     this.drawOrder?.stop();
     this.drawOrder = undefined;
+    this.flow?.stop();
+    this.flow = undefined;
     this.matrixLayer = undefined;
     this.claimed = new Set();
     this.setCursor(undefined);
