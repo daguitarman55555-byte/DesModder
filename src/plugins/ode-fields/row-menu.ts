@@ -17,7 +17,8 @@ export type MenuKind =
   | "ode-higher"
   | "system"
   | "pde-line"
-  | "pde-plane";
+  | "pde-plane"
+  | "pde-steady";
 
 type Key = keyof RowSettings;
 type Control =
@@ -53,6 +54,7 @@ const NAMES: Record<MenuKind, string> = {
   system: "System",
   "pde-line": "PDE on a line",
   "pde-plane": "PDE in x and y",
+  "pde-steady": "Steady PDE in x and y",
 };
 
 function slider(key: Key, label: string, unit?: string): Control {
@@ -123,6 +125,23 @@ function tabsFor(
     hint: "Empty: a screen past each edge of the view.",
   };
   const accuracy = slider("tolerance", "Accuracy", " digits");
+  const solving: [string, Control[]] = [
+    "Solving",
+    [
+      {
+        type: "seg",
+        key: "solver",
+        label: "Time stepping",
+        options: [
+          ["auto", "Auto"],
+          ["rk4", "RK4"],
+          ["cn", "Crank–Nicolson"],
+          ["etdrk4", "ETDRK4"],
+        ],
+        hint: "Auto: RK4 unless the equation is stiff; then ETDRK4 if the stiff part is linear, otherwise Crank–Nicolson. The row's status line says which ran.",
+      },
+    ],
+  ];
   switch (kind) {
     case "ode":
     case "implicit":
@@ -226,8 +245,11 @@ function tabsFor(
           ],
         ],
         ["Heatmap colours", colours],
+        solving,
       ];
     case "pde-plane":
+      return [["Colours", colours], solving];
+    case "pde-steady":
       return [["Colours", colours]];
   }
 }

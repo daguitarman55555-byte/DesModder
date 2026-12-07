@@ -25,6 +25,15 @@ import {
   type Definitions,
 } from "./equation";
 import { splitStarts, topLevelParts } from "./starts";
+import {
+  CrankNicolson,
+  Etdrk4,
+  TAKEN,
+  type Linear,
+  type Reflect,
+  type Stepper,
+  type System,
+} from "./stiff";
 
 const NAME = String.raw`([a-zA-Z]|\\[a-zA-Z]+)`;
 const VAR = String.raw`([a-zA-Z])`;
@@ -485,7 +494,32 @@ export interface Run {
   state: Float64Array[];
   t: number;
   steps: number;
+  /** The method asked for: Auto picks one when the run starts. */
+  method: Method;
+  /** The method stepping, once chosen, and why Auto chose it. */
+  used?: Used;
+  why?: string;
+  /** The chosen method's own state: its step, its matrices. */
+  stepper?: Stepper;
+  /** The grid's rates, built once. */
+  semi?: Semi;
+  /** RK4's step, from its stability bound. */
+  dt?: number;
 }
+
+/**
+ * How a run steps in time. Auto: RK4 where explicit steps are not much
+ * shorter than the snapshots, ETDRK4 where the stiffness is all in a
+ * constant-coefficient part a transform takes exactly, Crank–Nicolson for
+ * every other stiff equation.
+ */
+export type Method = "auto" | "rk4" | "cn" | "etdrk4";
+export type Used = Exclude<Method, "auto">;
+export const METHOD_NAMES: Record<Used, string> = {
+  rk4: "RK4",
+  cn: "Crank–Nicolson",
+  etdrk4: "ETDRK4",
+};
 
 /** Points along a line by space order, and across the plane. */
 // Explicit steps shrink as dx^order, so higher orders take fewer points: a
@@ -497,7 +531,8 @@ export function startRun(
   ev: Evolution,
   data: EvolutionData,
   domain: Domain,
-  every: number
+  every: number,
+  method: Method = "auto"
 ): Run {
   const nx = ev.dims === 1 ? LINE_POINTS[ev.spaceOrder] : PLANE_POINTS;
   const ny = ev.dims === 1 ? 1 : PLANE_POINTS;
@@ -539,6 +574,7 @@ export function startRun(
     state: ev.timeOrder === 2 ? [u, v] : [u],
     t: 0,
     steps: 0,
+    method,
   };
   holdEdges(run, domain, u, 0);
   if (!undefinedAt)
@@ -726,11 +762,234 @@ function reach(run: Run, d: string) {
 }
 
 /**
+ * The method of lines: u on the grid, each point's rate from F and the
+ * finite differences, held points still. Every method steps this.
+ */
+interface Semi {
+  system: System;
+  stiffness: (
+    state: Float64Array[],
+    t: number,
+    taken?: { u: number; d: number[] }
+  ) => number;
+}
+function semiDiscrete(ev: Evolution, run: Run, domain: Domain): Semi {
+  const { nx, ny } = run;
+  const n = nx * ny;
+  const W = nx + 2 * G;
+  const P = new Float64Array(W * (ny > 1 ? ny + 2 * G : 1));
+  const slots = new Float64Array(D + ev.derivs.length);
+  const m = run.state.length as 1 | 2;
+  const heldMask = new Uint8Array(n);
+  for (let j = 0; j < ny; j++)
+    for (let i = 0; i < nx; i++)
+      heldMask[j * nx + i] = held(run, domain, i, j) ? 1 : 0;
+  const rate = (state: Float64Array[], t: number, out: Float64Array[]) => {
+    const [u, v] = state;
+    const at = pad(run, domain, u, t, P);
+    const dv = m === 2 ? out[1] : out[0];
+    for (let j = 0; j < ny; j++)
+      for (let i = 0; i < nx; i++) {
+        const k = j * nx + i;
+        if (heldMask[k]) {
+          dv[k] = 0;
+          if (m === 2) out[0][k] = 0;
+          continue;
+        }
+        fill(ev, run, P, at, i, j, t, v, slots);
+        dv[k] = ev.F(slots);
+        if (m === 2) out[0][k] = v[k];
+      }
+  };
+  /**
+   * How fast F changes with u and each derivative at sampled points, each
+   * derivative times how far its difference can amplify: the largest
+   * eigenvalue RK4 must resolve. `taken` subtracts coefficients a linear
+   * part takes exactly, for what is left.
+   */
+  const stiffness = (
+    state: Float64Array[],
+    t: number,
+    taken?: { u: number; d: number[] }
+  ) => {
+    const [u, v] = state;
+    const at = pad(run, domain, u, t, P);
+    let lambda = 0;
+    const stride = Math.max(1, Math.floor(n / 60));
+    for (let k = 0; k < n; k += stride) {
+      const i = k % nx;
+      const j = Math.floor(k / nx);
+      fill(ev, run, P, at, i, j, t, v, slots);
+      const f0 = ev.F(slots);
+      const rate1 = (slot: number, minus = 0) => {
+        const h = 1e-4 * (1 + Math.abs(slots[slot]));
+        const keep = slots[slot];
+        slots[slot] = keep + h;
+        const df = (ev.F(slots) - f0) / h;
+        slots[slot] = keep;
+        return Number.isFinite(df) ? Math.abs(df - minus) : 0;
+      };
+      let space = rate1(U, taken?.u);
+      ev.derivs.forEach(
+        (d, q) => (space += rate1(D + q, taken?.d[q]) * reach(run, d))
+      );
+      const mag =
+        ev.timeOrder === 1 ? space : Math.sqrt(space) + (v ? rate1(UT) : 0);
+      if (Number.isFinite(mag)) lambda = Math.max(lambda, mag);
+    }
+    return lambda;
+  };
+  const system: System = {
+    nx,
+    ny,
+    n,
+    m,
+    rate,
+    held: heldMask,
+    hold: (u, t) => holdEdges(run, domain, u, t),
+    reach: ny > 1 ? [1, 1] : [ev.derivs.some((d) => d.length > 2) ? 2 : 1, 0],
+    periodic: !!domain.periodic,
+  };
+  return { system, stiffness };
+}
+
+/**
+ * The coefficients of u and of each derivative, where they are numbers:
+ * F's slope in each, at grid points and at points moved off the solution,
+ * agreeing everywhere. Whatever L this finds, ETDRK4's split stays exact
+ * (N is the rate minus L u); a wrong one would only make it slower.
+ */
+function linearPart(
+  ev: Evolution,
+  run: Run,
+  domain: Domain,
+  t: number
+): { u: number; d: number[] } {
+  const { nx, ny } = run;
+  const n = nx * ny;
+  const W = nx + 2 * G;
+  const P = new Float64Array(W * (ny > 1 ? ny + 2 * G : 1));
+  const slots = new Float64Array(D + ev.derivs.length);
+  const at = pad(run, domain, run.state[0], t, P);
+  const which = [U, ...ev.derivs.map((_, q) => D + q)];
+  const seen = which.map(() => [] as number[]);
+  let seed = 12345;
+  const random = () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return (2 * seed) / 2147483648 - 1;
+  };
+  const stride = Math.max(1, Math.floor(n / 30));
+  for (let k = 0; k < n; k += stride)
+    for (let moved = 0; moved < 3; moved++) {
+      fill(ev, run, P, at, k % nx, Math.floor(k / nx), t, undefined, slots);
+      if (moved)
+        for (const s of which) slots[s] += random() * (1 + Math.abs(slots[s]));
+      which.forEach((s, q) => {
+        const h = 1e-3 * (1 + Math.abs(slots[s]));
+        const keep = slots[s];
+        slots[s] = keep + h;
+        const up = ev.F(slots);
+        slots[s] = keep - h;
+        const down = ev.F(slots);
+        slots[s] = keep;
+        const slope = (up - down) / (2 * h);
+        if (Number.isFinite(slope)) seen[q].push(slope);
+      });
+    }
+  const constant = which.map((_, q) => {
+    const values = seen[q];
+    if (!values.length) return 0;
+    const lo = Math.min(...values);
+    const hi = Math.max(...values);
+    return hi - lo <= 1e-6 * (1 + Math.abs(hi)) ? (lo + hi) / 2 : 0;
+  });
+  return { u: constant[0], d: constant.slice(1) };
+}
+
+/** Auto's pick, or the method asked for where it applies. */
+function choose(
+  ev: Evolution,
+  run: Run,
+  domain: Domain,
+  stiffness: Semi["stiffness"]
+): { used: Used; why?: string; lin?: Linear } {
+  const lambda = stiffness(run.state, run.t);
+  const explicit = lambda > 0 ? 2.4 / lambda : Infinity;
+  const fits = (lin: Linear | undefined) =>
+    lin !== undefined &&
+    stiffness(run.state, run.t, {
+      u: lin.u,
+      d: ev.derivs.map((d) => lin.d[d] ?? 0),
+    });
+  const linear = (): Linear | undefined => {
+    if (ev.timeOrder !== 1) return undefined;
+    const found = linearPart(ev, run, domain, run.t);
+    const taken = domain.periodic ? TAKEN.periodic : TAKEN.walls;
+    const d: Linear["d"] = {};
+    ev.derivs.forEach((name, q) => {
+      if (taken.includes(name) && found.d[q]) d[name] = found.d[q];
+    });
+    const reflect = (b: Boundary | undefined): Reflect =>
+      b?.kind === "value" ? "odd" : "even";
+    return {
+      u: found.u,
+      d,
+      dx: run.dx,
+      dy: run.dy,
+      edges: domain.periodic
+        ? undefined
+        : [
+            [reflect(domain.edges[0][0]), reflect(domain.edges[0][1])],
+            [reflect(domain.edges[1][0]), reflect(domain.edges[1][1])],
+          ],
+    };
+  };
+  // A small step as 2.31·10⁻⁴, not 0.000231.
+  const figure = (v: number) => {
+    if (v >= 1e-3) return String(short(v));
+    const e = Math.floor(Math.log10(v));
+    const sup = [...String(-e)].map((c) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[Number(c)]).join("");
+    return `${Number((v / 10 ** e).toPrecision(3))}·10⁻${sup}`;
+  };
+  const ratio = (h: number) =>
+    h === Infinity ? "" : `, RK4 would need steps of ${figure(h)}`;
+  switch (run.method) {
+    case "rk4":
+      return { used: "rk4" };
+    case "cn":
+      return { used: "cn" };
+    case "etdrk4": {
+      const lin = linear();
+      if (!lin)
+        return {
+          used: "cn",
+          why: "ETDRK4 takes equations first order in t; Crank–Nicolson instead",
+        };
+      return { used: "etdrk4", lin };
+    }
+    default: {
+      if (explicit >= run.every / 4)
+        return { used: "rk4", why: "Auto: not stiff" };
+      const lin = linear();
+      const rest = fits(lin);
+      if (lin && rest !== false && (rest === 0 || 2.8 / rest >= run.every / 4))
+        return {
+          used: "etdrk4",
+          why: `Auto: stiff${ratio(explicit)}; the stiff part is linear`,
+          lin,
+        };
+      return { used: "cn", why: `Auto: stiff${ratio(explicit)}` };
+    }
+  }
+}
+
+/**
  * Runs on to time `until`, or for `budget` milliseconds, whichever comes
- * first; call again to go on. Each step is as long as RK4's stability allows
- * for this equation here: how fast F changes with u and each derivative,
- * probed across the grid, bounds the step through the largest eigenvalue of
- * each difference. A steady equation relaxes instead (relax, below).
+ * first; call again to go on. The run's method steps (Method, above); RK4's
+ * step is as long as its stability allows for this equation here, the
+ * implicit and exponential methods' as long as their error estimates allow.
+ * Every method lands on each snapshot's time. A steady equation relaxes
+ * instead (relax, below).
  */
 export function extendRun(
   ev: Evolution,
@@ -746,65 +1005,55 @@ export function extendRun(
   }
   if (run.t >= until) return;
   const started = performance.now();
-  const { nx, ny } = run;
-  const n = nx * ny;
-  const W = nx + 2 * G;
-  const P = new Float64Array(W * (ny > 1 ? ny + 2 * G : 1));
-  const slots = new Float64Array(D + ev.derivs.length);
+  run.semi ??= semiDiscrete(ev, run, domain);
+  const { system, stiffness } = run.semi;
+  if (!run.used) {
+    const { used, why, lin } = choose(ev, run, domain, stiffness);
+    run.used = used;
+    run.why = why;
+    // A first step no longer than a snapshot, nor than a hundred explicit
+    // ones; the error estimate takes it from there.
+    const lambda = stiffness(run.state, run.t);
+    const first = Math.min(run.every, lambda > 0 ? 240 / lambda : Infinity);
+    if (used === "cn") run.stepper = new CrankNicolson(system, first);
+    if (used === "etdrk4" && lin) run.stepper = new Etdrk4(system, lin, first);
+  }
+  const { stepper } = run;
+  if (stepper) {
+    while (run.t < until) {
+      if (performance.now() - started > budget) return;
+      const nextSnap = run.snapshots.length * run.every;
+      const taken = stepper.step(run.state, run.t, nextSnap - run.t);
+      if (typeof taken === "string") {
+        run.stopped = { t: run.t, reason: taken };
+        return;
+      }
+      run.t += taken;
+      run.steps++;
+      if (Math.abs(run.t - nextSnap) < 1e-12 * Math.max(1, nextSnap)) {
+        run.t = nextSnap;
+        run.snapshots.push(Float64Array.from(run.state[0]));
+      }
+    }
+    return;
+  }
+  const { n } = system;
   const m = run.state.length;
   const stage = () => Array.from({ length: m }, () => new Float64Array(n));
   const [k1, k2, k3, k4, tmp] = [stage(), stage(), stage(), stage(), stage()];
-  const rate = (state: Float64Array[], t: number, out: Float64Array[]) => {
-    const [u, v] = state;
-    const at = pad(run, domain, u, t, P);
-    const dv = m === 2 ? out[1] : out[0];
-    for (let j = 0; j < ny; j++)
-      for (let i = 0; i < nx; i++) {
-        const k = j * nx + i;
-        if (held(run, domain, i, j)) {
-          dv[k] = 0;
-          if (m === 2) out[0][k] = 0;
-          continue;
-        }
-        fill(ev, run, P, at, i, j, t, v, slots);
-        dv[k] = ev.F(slots);
-        if (m === 2) out[0][k] = v[k];
-      }
-  };
+  const { rate } = system;
   const shifted = (s: Float64Array[], k: Float64Array[], c: number) => {
     for (let j = 0; j < m; j++)
       for (let i = 0; i < n; i++) tmp[j][i] = s[j][i] + c * k[j][i];
     return tmp;
   };
   const stableStep = (state: Float64Array[], t: number) => {
-    const [u, v] = state;
-    const at = pad(run, domain, u, t, P);
-    let lambda = 0;
-    const stride = Math.max(1, Math.floor(n / 60));
-    for (let k = 0; k < n; k += stride) {
-      const i = k % nx;
-      const j = Math.floor(k / nx);
-      fill(ev, run, P, at, i, j, t, v, slots);
-      const f0 = ev.F(slots);
-      const rate1 = (slot: number) => {
-        const h = 1e-4 * (1 + Math.abs(slots[slot]));
-        const keep = slots[slot];
-        slots[slot] = keep + h;
-        const df = (ev.F(slots) - f0) / h;
-        slots[slot] = keep;
-        return Number.isFinite(df) ? Math.abs(df) : 0;
-      };
-      let space = rate1(U);
-      ev.derivs.forEach((d, q) => (space += rate1(D + q) * reach(run, d)));
-      const mag =
-        ev.timeOrder === 1 ? space : Math.sqrt(space) + (v ? rate1(UT) : 0);
-      if (Number.isFinite(mag)) lambda = Math.max(lambda, mag);
-    }
+    const lambda = stiffness(state, t);
     return lambda > 0 ? 2.4 / lambda : run.every / 4;
   };
-  let dt = stableStep(run.state, run.t);
+  let dt = run.dt ?? stableStep(run.state, run.t);
   while (run.t < until) {
-    if (performance.now() - started > budget) return;
+    if (performance.now() - started > budget) break;
     if (run.steps % 20 === 0) dt = stableStep(run.state, run.t);
     const nextSnap = run.snapshots.length * run.every;
     const h = Math.min(dt, nextSnap - run.t, run.every);
@@ -838,7 +1087,8 @@ export function extendRun(
     if (dt < 1e-9 * Math.max(1, until)) {
       run.stopped = {
         t: run.t,
-        reason: "the step became too small: the equation is too stiff here",
+        reason:
+          "the step became too small: the equation is too stiff here for RK4; Crank–Nicolson, in the row's pencil menu, takes long steps",
       };
       return;
     }
@@ -847,6 +1097,7 @@ export function extendRun(
       run.snapshots.push(Float64Array.from(s[0]));
     }
   }
+  run.dt = dt;
 }
 
 /**

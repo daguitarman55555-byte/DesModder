@@ -24,6 +24,7 @@ const global: Settings = {
   scale: "auto",
   symmetric: false,
   start: "dashed",
+  solver: "auto",
 };
 
 describe("a row's own settings", () => {

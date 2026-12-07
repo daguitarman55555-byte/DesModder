@@ -43,6 +43,8 @@ export interface RowSettings {
   heatOpacity?: number;
   /** A PDE on a line: the start, u(x, 0), dashed or hidden. */
   start?: "dashed" | "hidden";
+  /** A PDE's time stepping: Auto, or one method by name. */
+  solver?: Settings["solver"];
 }
 
 export type Resolved = Settings &

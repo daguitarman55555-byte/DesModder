@@ -458,3 +458,9 @@ ode-fields-opt-start-name = PDE start curve
 ode-fields-opt-start-desc = For a PDE on a line: the start, at t = 0, dashed behind the solution or hidden.
 ode-fields-opt-start-dashed = Dashed
 ode-fields-opt-start-hidden = Hidden
+ode-fields-opt-solver-name = PDE time stepping
+ode-fields-opt-solver-desc = Auto uses RK4 when the equation is not stiff, ETDRK4 when the stiff part is linear with constant coefficients, and Crank–Nicolson for any other stiff equation. Every method adjusts its own step.
+ode-fields-opt-solver-auto = Auto
+ode-fields-opt-solver-rk4 = RK4
+ode-fields-opt-solver-cn = Crank–Nicolson
+ode-fields-opt-solver-etdrk4 = ETDRK4

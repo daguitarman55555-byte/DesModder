@@ -69,6 +69,7 @@ import {
   readEvolutionData,
   sampleProfile,
   startRun,
+  METHOD_NAMES,
   subscriptForm,
   type Domain,
   type Evolution,
@@ -261,6 +262,12 @@ const DERIVATIVE = [
 /** A number for a label: four figures, no trailing zeros, no −0. */
 const short = (v: number) =>
   Math.abs(v) < 1e-9 ? "0" : String(Number(v.toPrecision(4)));
+
+/** How a PDE run steps: the method, its steps, and why Auto took it. */
+const stepping = (run: Run) =>
+  run.used
+    ? `${METHOD_NAMES[run.used]}, ${run.steps} step${run.steps === 1 ? "" : "s"}${run.why ? ` (${run.why})` : ""}`
+    : "";
 
 export default class ODEFields extends PluginController<Settings> {
   static id = "ode-fields" as const;
@@ -917,7 +924,11 @@ export default class ODEFields extends PluginController<Settings> {
     if (this.systems.some((s) => s.rows[0].id === id)) return "system";
     const pde = this.pdes.find((p) => p.row.id === id);
     if (pde?.kind === "evolution")
-      return pde.ev.dims === 2 ? "pde-plane" : "pde-line";
+      return pde.ev.timeOrder === 0
+        ? "pde-steady"
+        : pde.ev.dims === 2
+          ? "pde-plane"
+          : "pde-line";
     return undefined;
   }
   /** The row's number in the list, as Desmos shows it. */
@@ -2083,10 +2094,10 @@ export default class ODEFields extends PluginController<Settings> {
     const every = steady
       ? 0
       : 2 ** Math.ceil(Math.log2(Math.max(1, needed) / 256));
-    const key = JSON.stringify([this.dataSignature, domain, every]);
+    const key = JSON.stringify([this.dataSignature, domain, every, s.solver]);
     let entry = this.runs.get(row.id);
     if (entry?.key !== key) {
-      entry = { key, run: startRun(ev, data, domain, every), domain };
+      entry = { key, run: startRun(ev, data, domain, every, s.solver), domain };
       this.runs.set(row.id, entry);
     }
     const { run } = entry;
@@ -2117,6 +2128,7 @@ export default class ODEFields extends PluginController<Settings> {
             : `${u}(x, y, ${short(t)}) as colour`
         );
       if (!steady && pending) parts.push(`solving, now at t = ${short(run.t)}`);
+      if (!steady && run.used) parts.push(stepping(run));
       if (run.stopped)
         parts.push(
           `stopped${steady ? "" : ` at t = ${short(run.stopped.t)}`}: ${run.stopped.reason}`
@@ -2167,6 +2179,7 @@ export default class ODEFields extends PluginController<Settings> {
       );
     }
     if (pending) parts.push(`solving, now at t = ${short(run.t)}`);
+    if (run.used) parts.push(stepping(run));
     if (run.stopped)
       parts.push(
         `stopped at t = ${short(run.stopped.t)}: ${run.stopped.reason}`

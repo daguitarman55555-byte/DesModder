@@ -18,6 +18,7 @@ export interface Settings {
   scale: "auto" | "pinned";
   symmetric: boolean;
   start: "dashed" | "hidden";
+  solver: "auto" | "rk4" | "cn" | "etdrk4";
 }
 export const config = [
   {
@@ -151,5 +152,16 @@ export const config = [
       { name: "hidden", i18nKey: "ode-fields-opt-start-hidden" },
     ],
     default: "dashed",
+  },
+  {
+    key: "solver",
+    type: "segmented-options",
+    options: [
+      { name: "auto", i18nKey: "ode-fields-opt-solver-auto" },
+      { name: "rk4", i18nKey: "ode-fields-opt-solver-rk4" },
+      { name: "cn", i18nKey: "ode-fields-opt-solver-cn" },
+      { name: "etdrk4", i18nKey: "ode-fields-opt-solver-etdrk4" },
+    ],
+    default: "auto",
   },
 ] satisfies ConfigItem[];

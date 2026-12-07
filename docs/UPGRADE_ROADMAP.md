@@ -310,8 +310,24 @@ The four wrong-answer bugs it found are fixed (`07300b1a`).
      Domain tab); first-order PDEs (characteristics) and /3d have no menu.
    - Colour the field by y with a gradient (the mock-up's Colour tab).
    - Not yet tried: dark mode, a phone-sized screen, saving to an account.
-3. **A stiff solver: Crank–Nicolson or ETDRK4.** Rafael's choice. Then
-   systems (Gray–Scott), outgoing wave edges, and shocks (Godunov).
+3. **Stiff solvers: Crank–Nicolson and ETDRK4** (done 2026-12-06,
+   `stiff.ts`). Rafael: "do both and make it adaptable". Both step with
+   their own adaptive step. A row's pencil (Solving tab) picks Auto, RK4,
+   Crank–Nicolson or ETDRK4, and the status line names the method used and
+   why Auto took it. Auto: RK4 when it isn't stiff, ETDRK4 when the stiff
+   part is constant-coefficient linear (Fourier on joined ends, sine/cosine
+   between walls), Crank–Nicolson otherwise. Checked live by
+   `docs/mockups/pde-solvers/solvers-live.cjs`. Left:
+   - Snapshots still cap every step at the snapshot spacing (T/256 in the
+     app). Steps past a snapshot, with the snapshot interpolated, would let
+     the stiff methods take far longer steps.
+   - The transforms are O(n²) matrix products, not FFTs. They're fine at 241
+     points on a line and 61×61 in the plane, but the plane is no faster
+     than RK4 there.
+   - ETDRK4 for u_tt (2×2 blocks per mode) is not built; it falls back to
+     Crank–Nicolson and says so.
+     Next on the PDE list: systems (Gray–Scott), outgoing wave edges, and
+     shocks (Godunov).
 4. **Correct mathematical notation for every function.** Rafael, 2026-12-06:
    "the renaming every single function desmos has and the ones we added so
    it has the correct mathematical notation, as well as fixing any bugs with
