@@ -37,14 +37,16 @@ export interface System {
   ny: number;
   /** Points: nx·ny. */
   n: number;
-  /** 1: the state is [u]; 2: [u, u_t]. */
-  m: 1 | 2;
+  /** Arrays in the state: [u]; [u, u_t] when second; [u, v, …] a system. */
+  m: number;
+  /** One unknown, second order in t: the state is [u, u_t]. */
+  second: boolean;
   /** The state's time derivative; held points get 0. */
   rate: (state: Float64Array[], t: number, out: Float64Array[]) => void;
-  /** 1 where a value edge holds the point. */
-  held: Uint8Array;
-  /** Sets the held points of u to their edge values at t. */
-  hold: (u: Float64Array, t: number) => void;
+  /** Per state array, 1 where a value edge holds the point. */
+  held: Uint8Array[];
+  /** Sets the held points of each unknown to its edge values at t. */
+  hold: (state: Float64Array[], t: number) => void;
   /** How many grid points a rate reads along x and along y. */
   reach: [number, number];
   periodic: boolean;
@@ -164,8 +166,14 @@ function multiply(M: Band, x: Float64Array, out: Float64Array) {
  * stencils share no row are moved together, coloured greedily.
  */
 class Jacobian {
-  /** ∂(u_t or u_tt)/∂u, held rows and columns left out. */
+  /**
+   * ∂(u_t or u_tt)/∂u, held rows and columns left out. A system's unknowns
+   * are interleaved point by point, (point, unknown) at point·m + unknown,
+   * so the matrix stays banded.
+   */
   readonly J: Band;
+  /** Unknowns interleaved in J: 1 for one row (u_tt included), m a system. */
+  readonly mj: number;
   /** ∂u_tt/∂u_t at each point: u_t enters a point's rate only there. */
   readonly Jv: Float64Array;
   private readonly groups: number[][] = [];
@@ -175,7 +183,13 @@ class Jacobian {
   constructor(private readonly sys: System) {
     const { nx, ny, n, periodic, reach } = sys;
     const [rx, ry] = reach;
-    this.J = band(n, periodic ? n - 1 : Math.min(n - 1, rx + ry * nx));
+    const mj = sys.second ? 1 : sys.m;
+    this.mj = mj;
+    const N = mj * n;
+    this.J = band(
+      N,
+      periodic ? N - 1 : Math.min(N - 1, mj * (rx + ry * nx) + mj - 1)
+    );
     this.Jv = new Float64Array(n);
     this.bumped = zeros(sys.m, n);
     this.out = zeros(sys.m, n);
@@ -209,29 +223,36 @@ class Jacobian {
 
   /** Builds J (and Jv) at the state, whose rates are `base`. */
   build(state: Float64Array[], t: number, base: Float64Array[]) {
-    const { sys, J, bumped, out } = this;
-    const top = sys.m - 1;
+    const { sys, J, bumped, out, mj } = this;
+    const { held } = sys;
     J.a.fill(0);
     copyInto(bumped, state);
     const eps = (v: number) => 1.5e-8 * (1 + Math.abs(v));
-    for (const group of this.groups) {
-      for (const c of group) bumped[0][c] += eps(state[0][c]);
-      sys.rate(bumped, t, out);
-      for (const c of group) {
-        const e = eps(state[0][c]);
-        bumped[0][c] = state[0][c];
-        if (sys.held[c]) continue;
-        for (const r of this.rows(c)) {
-          if (sys.held[r]) continue;
-          J.a[r * J.w + c - r + J.b] = (out[top][r] - base[top][r]) / e;
+    for (const group of this.groups)
+      for (let from = 0; from < mj; from++) {
+        const col = bumped[from];
+        for (const c of group) col[c] += eps(state[from][c]);
+        sys.rate(bumped, t, out);
+        for (const c of group) {
+          const e = eps(state[from][c]);
+          col[c] = state[from][c];
+          if (held[from][c]) continue;
+          const q = c * mj + from;
+          for (const r of this.rows(c))
+            for (let to = 0; to < mj; to++) {
+              // u_tt's rates are the second array's.
+              const rates = sys.second ? 1 : to;
+              if (held[sys.second ? 0 : to][r]) continue;
+              const p = r * mj + to;
+              J.a[p * J.w + q - p + J.b] = (out[rates][r] - base[rates][r]) / e;
+            }
         }
       }
-    }
-    if (sys.m === 2) {
+    if (sys.second) {
       for (let i = 0; i < sys.n; i++) bumped[1][i] += eps(state[1][i]);
       sys.rate(bumped, t, out);
       for (let i = 0; i < sys.n; i++)
-        this.Jv[i] = sys.held[i]
+        this.Jv[i] = held[0][i]
           ? 0
           : (out[1][i] - base[1][i]) / eps(state[1][i]);
     }
@@ -271,8 +292,8 @@ export class CrankNicolson implements Stepper {
     [this.f0, this.fBefore, this.f1, this.p, this.w, this.r, this.y0] =
       Array.from({ length: 7 }, () => zeros(m, n));
     this.jac = new Jacobian(sys);
-    this.M = band(n, this.jac.J.b);
-    this.scratch = new Float64Array(n);
+    this.M = band(this.jac.J.n, this.jac.J.b);
+    this.scratch = new Float64Array(this.jac.J.n);
   }
 
   /** M = I − hθJ, or for u_tt the reduced I − (hθ)²J − hθ·Jv. */
@@ -280,26 +301,36 @@ export class CrankNicolson implements Stepper {
     const { M, jac, sys } = this;
     const { J, Jv } = jac;
     for (let i = 0; i < M.a.length; i++)
-      M.a[i] = sys.m === 2 ? -ht * ht * J.a[i] : -ht * J.a[i];
+      M.a[i] = sys.second ? -ht * ht * J.a[i] : -ht * J.a[i];
     for (let i = 0; i < M.n; i++)
-      M.a[i * M.w + M.b] += 1 - (sys.m === 2 ? ht * Jv[i] : 0);
+      M.a[i * M.w + M.b] += 1 - (sys.second ? ht * Jv[i] : 0);
     this.factoredFor = factor(M) ? ht : 0;
     return this.factoredFor !== 0;
   }
 
   /** Solves the Newton system in place: x ← (I − hθF′)⁻¹ x. */
   private apply(x: Float64Array[], ht: number) {
-    const { sys, M } = this;
+    const { sys, M, scratch } = this;
     if (sys.m === 1) {
       solve(M, x[0]);
       return;
     }
+    if (!sys.second) {
+      // A system: interleave, solve, and back.
+      const { m, n } = sys;
+      for (let c = 0; c < m; c++)
+        for (let i = 0; i < n; i++) scratch[i * m + c] = x[c][i];
+      solve(M, scratch);
+      for (let c = 0; c < m; c++)
+        for (let i = 0; i < n; i++) x[c][i] = scratch[i * m + c];
+      return;
+    }
     // δu − hθ δv = ru, δv − hθ(J δu + Jv δv) = rv: eliminate δu.
     const [ru, rv] = x;
-    multiply(this.jac.J, ru, this.scratch);
-    for (let i = 0; i < sys.n; i++) rv[i] += ht * this.scratch[i];
+    multiply(this.jac.J, ru, scratch);
+    for (let i = 0; i < sys.n; i++) rv[i] += ht * scratch[i];
     solve(M, rv);
-    for (let i = 0; i < sys.n; i++) if (!sys.held[i]) ru[i] += ht * rv[i];
+    for (let i = 0; i < sys.n; i++) if (!sys.held[0][i]) ru[i] += ht * rv[i];
   }
 
   step(state: Float64Array[], t: number, hMax: number): number | string {
@@ -326,7 +357,7 @@ export class CrankNicolson implements Stepper {
               ? h * f0[c][i]
               : (h / 2) *
                 ((2 + ratio) * f0[c][i] - ratio * this.fBefore[c][i]));
-      sys.hold(p[0], t1);
+      sys.hold(p, t1);
       copyInto(w, p);
       // A new Jacobian when Newton slowed on the old one; a new
       // factorisation when the step moved far from the one it was made for.
@@ -350,7 +381,7 @@ export class CrankNicolson implements Stepper {
         for (let c = 0; c < m; c++)
           for (let i = 0; i < n; i++)
             r[c][i] =
-              c === 0 && sys.held[i]
+              sys.held[c][i] && (c === 0 || !sys.second)
                 ? 0
                 : -(
                     w[c][i] -
@@ -366,7 +397,7 @@ export class CrankNicolson implements Stepper {
             moved = Math.max(moved, Math.abs(r[c][i]));
             if (!Number.isFinite(w[c][i])) finite = false;
           }
-        sys.hold(w[0], t1);
+        sys.hold(w, t1);
         if (!finite) break;
         if (moved <= 0.03 * RTOL * Math.max(scale, size(w))) {
           converged = true;
@@ -555,41 +586,36 @@ function phis(zr: number, zi: number, out: Float64Array) {
   }
 }
 
-export class Etdrk4 implements Stepper {
+type Pair = [Float64Array, Float64Array];
+
+/**
+ * One unknown's modes: the transform that diagonalises its linear part,
+ * the eigenvalues λ, and ETDRK4's coefficients for a step.
+ */
+class Modes {
   /** Modes. */
-  private readonly K: number;
-  private readonly lr: Float64Array;
-  private readonly li: Float64Array;
+  readonly K: number;
+  readonly lr: Float64Array;
+  readonly li: Float64Array;
   /** The coefficients for the step they were made for. */
   private made = NaN;
-  private readonly co: Record<
+  readonly co: Record<
     "E" | "E2" | "Q" | "f1" | "f2" | "f3" | "g1" | "g2",
-    [Float64Array, Float64Array]
+    Pair
   >;
-  private readonly forward: (
+  readonly forward: (
     x: Float64Array,
     re: Float64Array,
     im: Float64Array
   ) => void;
-  private readonly back: (
-    re: Float64Array,
-    im: Float64Array,
-    x: Float64Array
-  ) => void;
-  private readonly f: Float64Array[];
-  private readonly g: Float64Array;
-  private readonly buf: Record<string, [Float64Array, Float64Array]> = {};
+  readonly back: (re: Float64Array, im: Float64Array, x: Float64Array) => void;
+  readonly buf: Record<string, Pair> = {};
+  /** Ones, for a term with no coefficient. */
+  readonly one: Pair;
 
-  constructor(
-    private readonly sys: System,
-    lin: Linear,
-    public h: number
-  ) {
+  constructor(sys: System, lin: Linear) {
     const { nx, ny, n } = sys;
-    const pair = (): [Float64Array, Float64Array] => [
-      new Float64Array(n),
-      new Float64Array(n),
-    ];
+    const pair = (): Pair => [new Float64Array(n), new Float64Array(n)];
     const c = (k: string) => lin.d[k] ?? 0;
     if (sys.periodic) {
       // The discrete Fourier transform on the joined line; each
@@ -712,21 +738,15 @@ export class Etdrk4 implements Stepper {
     };
     for (const k of ["u", "a", "b", "c", "Nu", "Na", "Nb", "Nc", "u1", "e"])
       this.buf[k] = pair();
-    this.f = zeros(1, n);
-    this.g = new Float64Array(n);
+    this.one = [new Float64Array(n).fill(1), new Float64Array(n)];
   }
 
-  private coefficients(h: number) {
+  coefficients(h: number) {
     if (h === this.made) return;
     this.made = h;
     const { E, E2, Q, f1, f2, f3, g1, g2 } = this.co;
     const ph = new Float64Array(6);
-    const set = (
-      to: [Float64Array, Float64Array],
-      k: number,
-      r: number,
-      i: number
-    ) => {
+    const set = (to: Pair, k: number, r: number, i: number) => {
       to[0][k] = r;
       to[1][k] = i;
     };
@@ -749,15 +769,9 @@ export class Etdrk4 implements Stepper {
     }
   }
 
-  /** N̂ = T(rate(x)) − λ x̂ for the state x whose transform is xh. */
-  private nonlinear(
-    x: Float64Array,
-    t: number,
-    xh: [Float64Array, Float64Array],
-    out: [Float64Array, Float64Array]
-  ) {
-    this.sys.rate([x], t, this.f);
-    this.forward(this.f[0], out[0], out[1]);
+  /** N̂ = T(rate) − λ x̂, for a state whose transform is xh. */
+  nonlinear(rate: Float64Array, xh: Pair, out: Pair) {
+    this.forward(rate, out[0], out[1]);
     for (let k = 0; k < this.K; k++) {
       out[0][k] -= this.lr[k] * xh[0][k] - this.li[k] * xh[1][k];
       out[1][k] -= this.lr[k] * xh[1][k] + this.li[k] * xh[0][k];
@@ -765,14 +779,7 @@ export class Etdrk4 implements Stepper {
   }
 
   /** to = Σ coefficient·vector over the terms, as complex numbers. */
-  private combine(
-    to: [Float64Array, Float64Array],
-    terms: [
-      [Float64Array, Float64Array],
-      [Float64Array, Float64Array],
-      number,
-    ][]
-  ) {
+  combine(to: Pair, terms: [Pair, Pair, number][]) {
     for (let k = 0; k < this.K; k++) {
       let r = 0;
       let i = 0;
@@ -784,89 +791,122 @@ export class Etdrk4 implements Stepper {
       to[1][k] = i;
     }
   }
+}
+
+export class Etdrk4 implements Stepper {
+  /** Per unknown. */
+  private readonly modes: Modes[];
+  private readonly f: Float64Array[];
+  private readonly g: Float64Array[];
+
+  constructor(
+    private readonly sys: System,
+    lins: Linear[],
+    public h: number
+  ) {
+    this.modes = lins.map((lin) => new Modes(sys, lin));
+    this.f = zeros(sys.m, sys.n);
+    this.g = zeros(sys.m, sys.n);
+  }
 
   step(state: Float64Array[], t: number, hMax: number): number | string {
-    const { sys, buf, co } = this;
-    const [u0] = state;
-    const { u, a, b, c, Nu, Na, Nb, Nc, u1, e } = buf;
-    this.forward(u0, u[0], u[1]);
-    this.nonlinear(u0, t, u, Nu);
-    const xa = Float64Array.from(u0);
-    const xb = Float64Array.from(u0);
-    const xc = Float64Array.from(u0);
-    const x1 = Float64Array.from(u0);
+    const { sys, modes, f } = this;
+    const m = modes.length;
+    const stage = () => state.map((u) => Float64Array.from(u));
+    const [xa, xb, xc, x1] = [stage(), stage(), stage(), stage()];
+    sys.rate(state, t, f);
+    modes.forEach((md, c) => {
+      md.forward(state[c], md.buf.u[0], md.buf.u[1]);
+      md.nonlinear(f[c], md.buf.u, md.buf.Nu);
+    });
+    /** Each unknown's x̂ back on the grid at time s, edges held. */
+    const at = (key: string, x: Float64Array[], s: number) => {
+      modes.forEach((md, c) => md.back(md.buf[key][0], md.buf[key][1], x[c]));
+      sys.hold(x, s);
+    };
+    /** The rates at x, and each unknown's N̂ from them. */
+    const N = (x: Float64Array[], s: number, key: string, into: string) => {
+      sys.rate(x, s, f);
+      modes.forEach((md, c) => md.nonlinear(f[c], md.buf[key], md.buf[into]));
+    };
     for (let tries = 0; tries < 60; tries++) {
       const h = Math.min(this.h, hMax);
       if (!(h > 1e-12 * Math.max(1, Math.abs(t)))) return TOO_SMALL;
-      this.coefficients(h);
-      const { E, E2, Q, f1, f2, f3, g1, g2 } = co;
-      const one: [Float64Array, Float64Array] = [this.ones(), this.zeros()];
-      const at = (
-        xh: [Float64Array, Float64Array],
-        x: Float64Array,
-        s: number
-      ) => {
-        this.back(xh[0], xh[1], x);
-        sys.hold(x, s);
-      };
-      this.combine(a, [
-        [E2, u, 1],
-        [Q, Nu, 1],
-      ]);
-      at(a, xa, t + h / 2);
-      this.nonlinear(xa, t + h / 2, a, Na);
-      this.combine(b, [
-        [E2, u, 1],
-        [Q, Na, 1],
-      ]);
-      at(b, xb, t + h / 2);
-      this.nonlinear(xb, t + h / 2, b, Nb);
+      for (const md of modes) {
+        md.coefficients(h);
+        const { E2, Q } = md.co;
+        const { u, a, Nu } = md.buf;
+        md.combine(a, [
+          [E2, u, 1],
+          [Q, Nu, 1],
+        ]);
+      }
+      at("a", xa, t + h / 2);
+      N(xa, t + h / 2, "a", "Na");
+      for (const md of modes) {
+        const { E2, Q } = md.co;
+        md.combine(md.buf.b, [
+          [E2, md.buf.u, 1],
+          [Q, md.buf.Na, 1],
+        ]);
+      }
+      at("b", xb, t + h / 2);
+      N(xb, t + h / 2, "b", "Nb");
       // c = E2 a + Q (2 Nb − Nu)
-      this.combine(c, [
-        [E2, a, 1],
-        [Q, Nb, 2],
-        [Q, Nu, -1],
-      ]);
-      at(c, xc, t + h);
-      this.nonlinear(xc, t + h, c, Nc);
-      this.combine(u1, [
-        [E, u, 1],
-        [f1, Nu, 1],
-        [f2, Na, 2],
-        [f2, Nb, 2],
-        [f3, Nc, 1],
-      ]);
-      // The second-order step from the same stages: E u + g1 Nu + g2 (Nc − Nu).
-      this.combine(e, [
-        [one, u1, 1],
-        [E, u, -1],
-        [g1, Nu, -1],
-        [g2, Nc, -1],
-        [g2, Nu, 1],
-      ]);
-      at(u1, x1, t + h);
-      this.g.fill(0);
-      this.back(e[0], e[1], this.g);
-      let finite = true;
-      for (const v of x1) if (!Number.isFinite(v)) finite = false;
-      const err = finite
-        ? size([this.g]) / (RTOL * Math.max(size([u0]), size([x1])) + 1e-300)
-        : Infinity;
+      for (const md of modes) {
+        const { E2, Q } = md.co;
+        md.combine(md.buf.c, [
+          [E2, md.buf.a, 1],
+          [Q, md.buf.Nb, 2],
+          [Q, md.buf.Nu, -1],
+        ]);
+      }
+      at("c", xc, t + h);
+      N(xc, t + h, "c", "Nc");
+      for (const md of modes) {
+        const { E, f1, f2, f3, g1, g2 } = md.co;
+        const { u, Nu, Na, Nb, Nc, u1, e } = md.buf;
+        md.combine(u1, [
+          [E, u, 1],
+          [f1, Nu, 1],
+          [f2, Na, 2],
+          [f2, Nb, 2],
+          [f3, Nc, 1],
+        ]);
+        // The second-order step from the same stages: E u + g1 Nu + g2 (Nc − Nu).
+        md.combine(e, [
+          [md.one, u1, 1],
+          [E, u, -1],
+          [g1, Nu, -1],
+          [g2, Nc, -1],
+          [g2, Nu, 1],
+        ]);
+      }
+      at("u1", x1, t + h);
+      let err = 0;
+      for (let c = 0; c < m; c++) {
+        const g = this.g[c];
+        g.fill(0);
+        modes[c].back(modes[c].buf.e[0], modes[c].buf.e[1], g);
+        let finite = true;
+        for (const v of x1[c]) if (!Number.isFinite(v)) finite = false;
+        // Each unknown against its own size: v may be far smaller than u.
+        const scale = Math.max(size([state[c]]), size([x1[c]]));
+        err = Math.max(
+          err,
+          finite ? size([g]) / (RTOL * scale + 1e-300) : Infinity
+        );
+      }
       if (!(err <= 1)) {
-        this.h = h * clamp(finite ? 0.9 * err ** (-1 / 3) : 0.25, 0.1, 0.5);
+        this.h =
+          h *
+          clamp(Number.isFinite(err) ? 0.9 * err ** (-1 / 3) : 0.25, 0.1, 0.5);
         continue;
       }
-      u0.set(x1);
+      copyInto(state, x1);
       this.h = nextStep(h, this.h, err, 3);
       return h;
     }
     return TOO_SMALL;
-  }
-
-  private ones() {
-    return new Float64Array(this.K).fill(1);
-  }
-  private zeros() {
-    return new Float64Array(this.K);
   }
 }

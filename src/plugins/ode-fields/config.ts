@@ -18,7 +18,7 @@ export interface Settings {
   scale: "auto" | "pinned";
   symmetric: boolean;
   start: "dashed" | "hidden";
-  solver: "auto" | "rk4" | "cn" | "etdrk4";
+  solver: "auto" | "rk4" | "cn" | "etdrk4" | "godunov";
 }
 export const config = [
   {
@@ -161,6 +161,7 @@ export const config = [
       { name: "rk4", i18nKey: "ode-fields-opt-solver-rk4" },
       { name: "cn", i18nKey: "ode-fields-opt-solver-cn" },
       { name: "etdrk4", i18nKey: "ode-fields-opt-solver-etdrk4" },
+      { name: "godunov", i18nKey: "ode-fields-opt-solver-godunov" },
     ],
     default: "auto",
   },

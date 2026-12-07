@@ -318,6 +318,7 @@ The four wrong-answer bugs it found are fixed (`07300b1a`).
    part is constant-coefficient linear (Fourier on joined ends, sine/cosine
    between walls), Crank–Nicolson otherwise. Checked live by
    `docs/mockups/pde-solvers/solvers-live.cjs`. Left:
+
    - Snapshots still cap every step at the snapshot spacing (T/256 in the
      app). Steps past a snapshot, with the snapshot interpolated, would let
      the stiff methods take far longer steps.
@@ -326,8 +327,38 @@ The four wrong-answer bugs it found are fixed (`07300b1a`).
      than RK4 there.
    - ETDRK4 for u_tt (2×2 blocks per mode) is not built; it falls back to
      Crank–Nicolson and says so.
-     Next on the PDE list: systems (Gray–Scott), outgoing wave edges, and
-     shocks (Godunov).
+
+   **Systems, open edges, shocks** (done 2026-12-07). Rafael: "Gray–Scott
+   systems edges and then shocks". Checked live by
+   `docs/mockups/pde-solvers/systems-live.cjs`.
+
+   - Systems: rows in a folder that read each other's unknowns
+     (u_t = …v…, v_t = …u…) are solved together by any of the four methods,
+     with one shared range and each unknown's own edges. Each row draws its
+     own unknown; hide one to see the other. Left: systems in 3D, systems
+     second order in t, steady systems, and Godunov for systems (it needs
+     a Riemann solver per system).
+   - Open edges that let waves out. A u_tt row's open edge is an outgoing
+     condition u_t ± c u_n = 0, with c read from the row. On a line it is
+     exact, and a pulse leaves with under 1% coming back. A row first
+     order in t that carries waves (u_x, u_xxx, or a system like
+     u_t = v_x) gets a damping layer in the off-screen margin instead. The
+     plane runs a quarter screen past each side for this. Diffusion alone
+     keeps insulated open edges. Left: a damping layer sends back about a
+     tenth of a wave longer than itself; a PML would not, but needs each
+     equation's structure.
+   - Shocks: a row alone, first order in t and in space, is solved by
+     Godunov's scheme (`shocks.ts`), and Auto picks it. A conservation law
+     u_t + f(u)\_x + g(u)\_y = s gets the exact Godunov flux, MUSCL with
+     minmod, and SSP-RK3, so shocks move at the Rankine–Hugoniot speed.
+     Any other row is read as Hamilton–Jacobi and solved by local
+     Lax–Friedrichs on ENO slopes, which keeps kinks sharp. On a line,
+     first-order rows still go to characteristics first; the grid takes
+     them only when characteristics can't, and the plane always does.
+   - Gray–Scott in the plane is slow: about 0.1 s per ETDRK4 step on 61×61,
+     so a pattern at t = 300 takes about a minute. FFTs instead of the
+     dense transforms would help most.
+
 4. **Correct mathematical notation for every function.** Rafael, 2026-12-06:
    "the renaming every single function desmos has and the ones we added so
    it has the correct mathematical notation, as well as fixing any bugs with

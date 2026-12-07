@@ -137,8 +137,9 @@ function tabsFor(
           ["rk4", "RK4"],
           ["cn", "Crank–Nicolson"],
           ["etdrk4", "ETDRK4"],
+          ["godunov", "Godunov"],
         ],
-        hint: "Auto: RK4 unless the equation is stiff; then ETDRK4 if the stiff part is linear, otherwise Crank–Nicolson. The row's status line says which ran.",
+        hint: "Auto: Godunov for a row first order in space, where shocks form; otherwise RK4 unless the equation is stiff, then ETDRK4 if the stiff part is linear, or else Crank–Nicolson. The row's status line says which ran.",
       },
     ],
   ];

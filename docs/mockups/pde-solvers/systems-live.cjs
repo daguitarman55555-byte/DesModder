@@ -1,0 +1,182 @@
+/* eslint-disable no-console, @typescript-eslint/no-require-imports */
+// Systems, open edges and shocks on desmos.com with the built extension
+// (dist): Gray–Scott's two rows solved together, a pulse leaving an open
+// line, and Burgers' front in the plane under Godunov, with pictures for
+// docs/assets.
+//   npm run build && node docs/mockups/pde-solvers/systems-live.cjs
+const puppeteer = require("puppeteer");
+const path = require("node:path");
+
+const ROOT = path.join(__dirname, "../../..");
+const ext = path.join(ROOT, "dist");
+const L = String.raw;
+
+let failures = 0;
+const check = (ok, what, detail = "") => {
+  if (!ok) failures++;
+  console.log(ok ? "PASS" : "FAIL", what, detail);
+};
+
+const status = (page, id) =>
+  page.evaluate((id) => DSM.enabledPlugins["ode-fields"].statusText(id), id);
+
+/** The row's status once its run has finished. */
+const settle = async (page, id, seconds = 60) => {
+  for (let k = 0; k < seconds * 4; k++) {
+    const text = await status(page, id);
+    if (text && /\d+ steps?/.test(text) && !/solving/.test(text)) return text;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  return status(page, id);
+};
+
+const show = (page, rows, bounds) =>
+  page.evaluate(
+    ({ rows, bounds }) => {
+      Calc.setBlank();
+      Calc.setExpressions(
+        rows.map((row, i) =>
+          typeof row === "string"
+            ? { id: `r${i}`, latex: row }
+            : { id: `r${i}`, ...row }
+        )
+      );
+      Calc.setMathBounds(bounds);
+    },
+    { rows, bounds }
+  );
+
+(async () => {
+  const browser = await puppeteer.launch({
+    headless: "new",
+    args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
+  });
+  const page = await browser.newPage();
+  await page.setViewport({ width: 1400, height: 860 });
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("https://www.desmos.com/calculator");
+  await page.waitForSelector(".dsm-pillbox-and-popover", { timeout: 60000 });
+  await page.evaluate(() => DSM.enablePlugin("ode-fields"));
+  await page.waitForFunction(() => DSM.enabledPlugins["ode-fields"]);
+
+  // Gray–Scott: u feeds v, v eats u. The u row is hidden, so the plane
+  // shows v, the pattern.
+  const edges = [
+    L`u_{x}\left(-5,y,t\right)=0`,
+    L`u_{x}\left(5,y,t\right)=0`,
+    L`u_{y}\left(x,-5,t\right)=0`,
+    L`u_{y}\left(x,5,t\right)=0`,
+  ];
+  await show(
+    page,
+    [
+      {
+        latex: L`u_{t}=0.01\left(u_{xx}+u_{yy}\right)-uv^{2}+0.04\left(1-u\right)`,
+        hidden: true,
+      },
+      L`v_{t}=0.005\left(v_{xx}+v_{yy}\right)+uv^{2}-0.1v`,
+      L`u\left(x,y,0\right)=1-\frac{1}{2}e^{-\left(x^{2}+\left(y-\frac{x}{3}\right)^{2}\right)}`,
+      L`v\left(x,y,0\right)=\frac{1}{4}e^{-\left(x^{2}+\left(y-\frac{x}{3}\right)^{2}\right)}`,
+      ...edges,
+      "t=300",
+    ],
+    { left: -5.5, right: 5.5, bottom: -5.5, top: 5.5 }
+  );
+  const gs = await settle(page, "r1", 400);
+  check(
+    /system in u, v/.test(gs),
+    "Gray–Scott: the two rows are one system",
+    gs
+  );
+  check(
+    /\d+ steps?/.test(gs) && !/stopped/.test(gs),
+    "Gray–Scott runs to t = 300",
+    gs
+  );
+  const shared = await page.evaluate(() => {
+    const p = DSM.enabledPlugins["ode-fields"];
+    return { lead: p.runs.has("r0"), member: p.runs.has("r1") };
+  });
+  check(
+    shared.lead && !shared.member,
+    "one run for both rows, kept under the first",
+    JSON.stringify(shared)
+  );
+  await page.screenshot({
+    path: path.join(ROOT, "docs/assets/pde-system-gray-scott.png"),
+  });
+
+  // A pulse on an open line leaves through both ends.
+  await show(
+    page,
+    [
+      L`u_{tt}=u_{xx}`,
+      L`u\left(x,0\right)=e^{-x^{2}}`,
+      L`u_{t}\left(x,0\right)=0`,
+      "t=14",
+    ],
+    { left: -6, right: 6, bottom: -0.4, top: 1.2 }
+  );
+  const wave = await settle(page, "r0");
+  check(/waves leave/.test(wave), "the open line says waves leave", wave);
+  const left = await page.evaluate(() => {
+    const { run } = DSM.enabledPlugins["ode-fields"].runs.get("r0");
+    const last = run.snapshots[run.snapshots.length - 1];
+    let w = 0;
+    run.xs.forEach((x, i) => {
+      if (Math.abs(x) < 6) w = Math.max(w, Math.abs(last[i]));
+    });
+    return { w, t: run.t };
+  });
+  check(
+    left.t >= 14 && left.w < 0.01,
+    "by t = 14 nothing has come back on screen",
+    JSON.stringify(left)
+  );
+  // As an x–t heatmap both halves run off the screen and nothing returns.
+  await page.evaluate(() =>
+    DSM.enabledPlugins["ode-fields"].setView("r0", "x–t heatmap")
+  );
+  // t runs up the screen: up to 14, past the time both halves leave.
+  await page.evaluate(() =>
+    Calc.setMathBounds({ left: -8, right: 8, bottom: -0.5, top: 14 })
+  );
+  await settle(page, "r0");
+  await new Promise((r) => setTimeout(r, 1500));
+  await page.screenshot({
+    path: path.join(ROOT, "docs/assets/pde-open-edges.png"),
+  });
+
+  // Burgers' front in the plane: Godunov, no wiggle.
+  await show(
+    page,
+    [
+      L`u_{t}=-u\left(u_{x}+u_{y}\right)`,
+      L`u\left(x,y,0\right)=\frac{1}{2}-\frac{1}{2}\tanh\left(4\left(x+y\right)+2\cos\left(2y\right)\right)`,
+      "t=1.5",
+    ],
+    { left: -3, right: 3, bottom: -3, top: 3 }
+  );
+  const shock = await settle(page, "r0");
+  check(/Godunov,/.test(shock), "Auto picks Godunov", shock);
+  check(/conservation law/.test(shock), "and reads a conservation law", shock);
+  const range = await page.evaluate(() => {
+    const { run } = DSM.enabledPlugins["ode-fields"].runs.get("r0");
+    const last = run.snapshots[run.snapshots.length - 1];
+    return { lo: Math.min(...last), hi: Math.max(...last) };
+  });
+  check(
+    range.lo > -1e-6 && range.hi < 1 + 1e-6,
+    "the front makes no new extreme",
+    JSON.stringify(range)
+  );
+  await page.screenshot({
+    path: path.join(ROOT, "docs/assets/pde-shock-godunov.png"),
+  });
+
+  check(errors.length === 0, "no page errors", errors.join(" | "));
+  await browser.close();
+  console.log(failures ? `\n${failures} failed` : "\nall passed");
+  process.exit(failures ? 1 : 0);
+})();

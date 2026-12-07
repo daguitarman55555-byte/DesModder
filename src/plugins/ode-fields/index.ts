@@ -68,6 +68,11 @@ import {
   readEvolution,
   readEvolutionData,
   sampleProfile,
+  systemDomains,
+  carriesWaves,
+  systemsOf,
+  timedUnknown,
+  componentOf,
   startRun,
   METHOD_NAMES,
   subscriptForm,
@@ -140,6 +145,11 @@ type PDEField =
       ev: Evolution;
       data: EvolutionData;
       dataRows: Row[];
+      /**
+       * Rows solved together, u_t = … and v_t = … reading each other: every
+       * member's field, this one among them, the first leading.
+       */
+      system?: { members: EvolutionField[] };
     }
   | {
       kind: "first";
@@ -149,6 +159,7 @@ type PDEField =
       data?: Data;
       dataRows: Row[];
     };
+type EvolutionField = Extract<PDEField, { kind: "evolution" }>;
 /** The views a row's line offers, by the row's kind. */
 export const VIEWS = {
   ode2: ["Solution", "Phase plane"],
@@ -677,16 +688,51 @@ export default class ODEFields extends PluginController<Settings> {
     // A start or edge in three arguments, u(x, y, 0) or u(a, y, t), below a
     // row puts its ∇ in the plane even when the row has no y of its own.
     const PLANE_DATA = /^\\?[a-zA-Z]+\\left\([^,]+,[^,]+,(0|t)\\right\)=/;
+    const planeBelow = (row: Row) =>
+      rows
+        .slice(rows.indexOf(row) + 1)
+        .some((r) => r.folderId === row.folderId && PLANE_DATA.test(r.latex));
+    // Rows that differentiate in t, by folder: those reading one another's
+    // unknowns are one system, u_t = … and v_t = … solved together.
+    const timed = new Map<
+      string,
+      { row: Row; latex: string; unknown: string }[]
+    >();
+    for (const row of rows) {
+      if (!row.latex.includes("=")) continue;
+      const latex = subscriptForm(row.latex, planeBelow(row)) ?? row.latex;
+      const unknown = timedUnknown(latex);
+      if (!unknown) continue;
+      const folder = row.folderId ?? "";
+      timed.set(folder, [
+        ...(timed.get(folder) ?? []),
+        { row, latex, unknown },
+      ]);
+    }
+    const partners = new Map<string, { others: string[]; plane: boolean }>();
+    for (const list of timed.values())
+      for (const group of systemsOf(list, cfg)) {
+        if (group.length < 2) continue;
+        const members = group.map((i) => list[i]);
+        const plane = members.some(
+          (m) => planeBelow(m.row) || /_\{?[xt]*y/.test(m.latex)
+        );
+        for (const m of members)
+          partners.set(m.row.id, {
+            others: members
+              .map((o) => o.unknown)
+              .filter((u) => u !== m.unknown),
+            plane,
+          });
+      }
     for (const row of rows) {
       // A PDE is an equation. ∂f/∂x or ∇f alone is an expression to work
       // out (Vector Rows does), not a PDE that cannot be read.
       if (!row.latex.includes("=")) continue;
-      const below = rows.slice(rows.indexOf(row) + 1);
+      const partner = partners.get(row.id);
       const symbols = subscriptForm(
         row.latex,
-        below.some(
-          (r) => r.folderId === row.folderId && PLANE_DATA.test(r.latex)
-        )
+        Boolean(partner?.plane) || planeBelow(row)
       );
       const latex = symbols ?? row.latex;
       if (!symbols && !partialsIn(latex).some((p) => p.vars.length)) continue;
@@ -695,7 +741,13 @@ export default class ODEFields extends PluginController<Settings> {
         this.owned.add(row.id);
         this.statuses.set(row.id, { text, error: true });
       };
-      const ev = readEvolution(latex, cfg, definitions);
+      const ev = readEvolution(
+        latex,
+        cfg,
+        definitions,
+        partner?.others,
+        partner?.plane
+      );
       if (ev && "error" in ev) {
         fail(ev.error);
         continue;
@@ -703,7 +755,11 @@ export default class ODEFields extends PluginController<Settings> {
       // First order on a line: characteristics when they apply, which are
       // exact along each curve and show shocks; the grid only when not.
       const firstOrder =
-        ev && ev.dims === 1 && ev.timeOrder === 1 && ev.spaceOrder === 1;
+        ev &&
+        !ev.others.length &&
+        ev.dims === 1 &&
+        ev.timeOrder === 1 &&
+        ev.spaceOrder === 1;
       if (ev && !(firstOrder && !failed(readPDE(latex, cfg, definitions)))) {
         this.pdes.push({
           kind: "evolution",
@@ -781,6 +837,22 @@ export default class ODEFields extends PluginController<Settings> {
         break;
       }
     }
+    // Members of one system share it, so they run once, together.
+    const evolutions = this.pdes.filter(
+      (f): f is EvolutionField => f.kind === "evolution"
+    );
+    for (const field of evolutions) {
+      if (!field.ev.others.length || field.system) continue;
+      const system = {
+        members: evolutions.filter(
+          (f) =>
+            f.row.folderId === field.row.folderId &&
+            f.ev.dims === field.ev.dims &&
+            (f === field || field.ev.others.includes(f.ev.unknown))
+        ),
+      };
+      for (const f of system.members) f.system = system;
+    }
     for (const field of this.pdes) {
       const unknown =
         field.kind === "evolution" ? field.ev.unknown : field.pde.unknown;
@@ -817,7 +889,11 @@ export default class ODEFields extends PluginController<Settings> {
           ev.timeOrder === 0
             ? "steady equation in x and y, solved numerically by relaxation"
             : `${ev.timeOrder === 1 ? "evolution" : "wave-type"} equation${ev.dims === 2 ? " in x and y" : ""}, solved numerically by the method of lines`;
-        field.base = `PDE · ${kind}${missing ? ` · ${missing}` : ""}`;
+        const names = field.system?.members.map((f) => f.ev.unknown);
+        const what = names
+          ? `system in ${names.join(", ")}${ev.dims === 2 ? " in x and y" : ""}, solved together numerically by the method of lines`
+          : kind;
+        field.base = `PDE · ${what}${missing ? ` · ${missing}` : ""}`;
       } else
         field.base = `PDE · first order, ${field.pde.kind}, solved numerically along its characteristics${field.data ? "" : ` · add ${unknown}(${field.pde.names[0]}, 0) = … below it`}`;
       this.statuses.set(field.row.id, { text: field.base, error: false });
@@ -1345,6 +1421,13 @@ export default class ODEFields extends PluginController<Settings> {
       const status = this.statuses.get(field.row.id);
       if (field.row.hidden || status?.error) return;
       if (field.kind === "evolution") {
+        if (field.system) {
+          this.statuses.set(field.row.id, {
+            text: `${field.base ?? "PDE"} · systems draw in 2D for now`,
+            error: false,
+          });
+          return;
+        }
         if (!field.data.initial && field.ev.timeOrder) return;
         const { rows, note } = evolution3D(
           `p${i}`,
@@ -2060,7 +2143,10 @@ export default class ODEFields extends PluginController<Settings> {
       return;
     }
     const { row, ev, data } = field;
-    if (!data.initial && ev.timeOrder) return;
+    const members = field.system?.members ?? [field];
+    const c = members.indexOf(field);
+    const [lead] = members;
+    if (ev.timeOrder && members.some((f) => !f.data.initial)) return;
     const view = this.viewOf(row.id, "evolution");
     const s = this.settingsFor(row.id);
     const tSlider = this.sliderT();
@@ -2078,13 +2164,34 @@ export default class ODEFields extends PluginController<Settings> {
       Math.floor(lo / unit) * unit,
       Math.ceil(hi / unit) * unit,
     ];
-    const domain = domainOf(
-      data,
-      ev.dims,
+    // Waves leave through open edges: a layer half the margin deep takes
+    // them out past the screen. The plane then runs a quarter screen past
+    // each side for it; diffusion alone keeps the screen.
+    const evs = members.map((f) => f.ev);
+    const waves = ev.timeOrder !== 0 && evs.some(carriesWaves);
+    const m = ev.dims === 2 && waves ? 0.25 : 0;
+    const fallback: { x: [number, number]; y: [number, number] } =
       ev.dims === 1
         ? { x: round(b.left - w, b.right + w), y: [0, 0] }
-        : { x: round(b.left, b.right), y: round(b.bottom, b.top) }
-    );
+        : {
+            x: round(b.left - m * w, b.right + m * w),
+            y: round(b.bottom - m * h, b.top + m * h),
+          };
+    const sponge = waves
+      ? ev.dims === 1
+        ? w / 2
+        : m * Math.min(w, h)
+      : undefined;
+    const domains = (
+      field.system
+        ? systemDomains(
+            members.map((f) => f.data),
+            ev.dims,
+            fallback
+          )
+        : [domainOf(data, ev.dims, fallback)]
+    ).map((d) => ({ ...d, sponge }));
+    const domain = domains[c];
     const steady = ev.timeOrder === 0;
     const needed = steady
       ? 0
@@ -2094,14 +2201,28 @@ export default class ODEFields extends PluginController<Settings> {
     const every = steady
       ? 0
       : 2 ** Math.ceil(Math.log2(Math.max(1, needed) / 256));
-    const key = JSON.stringify([this.dataSignature, domain, every, s.solver]);
-    let entry = this.runs.get(row.id);
+    // A system steps as its first row's Solving setting says.
+    const { solver } = this.settingsFor(lead.row.id);
+    const key = JSON.stringify([this.dataSignature, domains, every, solver]);
+    let entry = this.runs.get(lead.row.id);
     if (entry?.key !== key) {
-      entry = { key, run: startRun(ev, data, domain, every, s.solver), domain };
-      this.runs.set(row.id, entry);
+      entry = {
+        key,
+        run: startRun(
+          evs,
+          members.map((f) => f.data),
+          domains,
+          every,
+          solver
+        ),
+        domain,
+      };
+      this.runs.set(lead.row.id, entry);
     }
     const { run } = entry;
-    extendRun(ev, run, domain, needed, 25);
+    // Each member drawn extends the run; together they keep one budget.
+    extendRun(evs, run, domains, needed, 25 / members.length);
+    const part = (p: Float64Array | undefined) => p && componentOf(run, p, c);
     const pending =
       !run.stopped && (steady ? !run.settled : run.t < needed - 1e-9);
     if (pending) this.requestDraw();
@@ -2113,7 +2234,7 @@ export default class ODEFields extends PluginController<Settings> {
       .filter((e) => !e).length;
     if (ev.dims === 2) {
       const t = steady ? 0 : Math.min(tSlider ?? 0, run.t);
-      const profile = profileAt(run, t);
+      const profile = part(profileAt(run, t));
       if (profile) this.drawPlane(ctx, run, profile, b, width, height, u, s);
       if (steady)
         parts.push(
@@ -2135,13 +2256,15 @@ export default class ODEFields extends PluginController<Settings> {
         );
       if (open)
         parts.push(
-          `${open} edge${open === 1 ? "" : "s"} open (no row given): the slope across ${open === 1 ? "it" : "them"} is taken as 0`
+          domain.sponge
+            ? `${open} edge${open === 1 ? "" : "s"} open (no row given): waves leave past the screen instead of reflecting`
+            : `${open} edge${open === 1 ? "" : "s"} open (no row given): the slope across ${open === 1 ? "it" : "them"} is taken as 0`
         );
       this.statuses.set(row.id, { text: parts.join(" · "), error: false });
       return;
     }
     if (view === "x–t heatmap")
-      this.drawHeatmap(ctx, run, b, width, height, u, s);
+      this.drawHeatmap(ctx, run, b, width, height, u, s, c);
     else {
       const t = Math.min(tSlider ?? 0, run.t);
       const line = (values: Float64Array) => {
@@ -2164,12 +2287,12 @@ export default class ODEFields extends PluginController<Settings> {
         ctx.lineWidth = Math.max(1, s.curveWidth * 0.6);
         ctx.globalAlpha = 0.45;
         ctx.setLineDash([6, 5]);
-        line(run.snapshots[0]);
+        line(componentOf(run, run.snapshots[0], c));
         ctx.setLineDash([]);
         ctx.globalAlpha = 1;
       }
       ctx.lineWidth = s.curveWidth;
-      const profile = profileAt(run, t);
+      const profile = part(profileAt(run, t));
       if (profile) line(profile);
       this.diagnostics.curves++;
       parts.push(
@@ -2187,9 +2310,10 @@ export default class ODEFields extends PluginController<Settings> {
     if (domain.periodic) parts.push("the ends joined");
     else if (open)
       parts.push(
-        open === 1
+        (open === 1
           ? "one end given; the other is open, a screen away"
-          : "no ends given: the line is open, its ends a screen away"
+          : "no ends given: the line is open, its ends a screen away") +
+          (domain.sponge ? ", where waves leave instead of reflecting" : "")
       );
     this.statuses.set(row.id, { text: parts.join(" · "), error: false });
   }
@@ -2260,7 +2384,9 @@ export default class ODEFields extends PluginController<Settings> {
     width: number,
     height: number,
     name: string,
-    s: Resolved
+    s: Resolved,
+    /** In a system, which unknown. */
+    c = 0
   ) {
     const cols = Math.min(320, Math.ceil(width / 3));
     const rowsN = Math.min(240, Math.ceil(height / 3));
@@ -2275,8 +2401,9 @@ export default class ODEFields extends PluginController<Settings> {
     for (let j = 0; j < rowsN; j++) {
       const t = b.top - ((j + 0.5) / rowsN) * h;
       if (t < 0 || t > run.t) continue;
-      const profile = profileAt(run, t);
-      if (!profile) continue;
+      const whole = profileAt(run, t);
+      if (!whole) continue;
+      const profile = componentOf(run, whole, c);
       for (let i = 0; i < cols; i++) {
         const x = b.left + ((i + 0.5) / cols) * w;
         const k = (x - x0) / dx;
