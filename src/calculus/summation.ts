@@ -1019,8 +1019,12 @@ function logSeries(arg: Node, n: string, a: number): Node {
   return call("ln", product);
 }
 
-/** Σ_{n≥a} arctan(1/(An² + Bn + C)), when it telescopes. */
-function arctanSeries(arg: Node, n: string, a: number): Node {
+/**
+ * Σ_{n≥a} arctan(1/(An² + Bn + C)), when it telescopes; with an upper end U,
+ * the finite Σ_{n=a}^{U} = arctan(g(U + 1)) − arctan(g(a)), which is what
+ * ∫ arctan(1/(⌊x⌋² + ⌊x⌋ + 1)) dx needs.
+ */
+function arctanSeries(arg: Node, n: string, a: number, U?: Node): Node {
   const r = ratFromNode(arg, n);
   if (!r || r.num.length !== 1 || r.den.length !== 3)
     throw new SumError("Only arctan(k/(quadratic)) telescopes here.");
@@ -1044,6 +1048,10 @@ function arctanSeries(arg: Node, n: string, a: number): Node {
       : Q.equals(g, q(-1))
         ? negative(divide(PI, number(4)))
         : call("arctan", qNode(g));
+  if (U) {
+    const top = add(multiply(qNode(p), add(U, number(1))), qNode(qq));
+    return subtract(call("arctan", top), exact);
+  }
   return subtract(multiply(number(sign), divide(PI, number(2))), exact);
 }
 
@@ -1686,6 +1694,23 @@ function finite(
       method = "Faulhaber, telescoping, or θ on a finite geometric sum";
     } catch (error) {
       if (!(error instanceof SumError)) throw error;
+    }
+    const head = stripConstant(term, k);
+    if (
+      !value &&
+      head.inner.type === "FunctionCall" &&
+      head.inner.callee.symbol === "arctan" &&
+      head.inner.args.length === 1
+    ) {
+      try {
+        value = multiply(
+          head.factor,
+          arctanSeries(head.inner.args[0], k, a, upper)
+        );
+        method = "telescoping arctangents";
+      } catch (error) {
+        if (!(error instanceof SumError)) throw error;
+      }
     }
   }
   if (!value && upperLetters.length === 1 && upper.type === "Identifier") {

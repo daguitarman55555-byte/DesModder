@@ -1,7 +1,15 @@
 import "../../tests/run_calc_for_tests";
-import { buildConfigFromGlobals } from "../../../text-mode-core";
+import { buildConfigFromGlobals, parseLatex } from "../../../text-mode-core";
 import { compileEquation } from "./equation";
-import { numberLatex, parseValueQuery, solutionAt } from "./values";
+import {
+  numberLatex,
+  parseSolveQuery,
+  parseValueQuery,
+  rootsOf,
+  solutionAt,
+  SOLUTION_NAME,
+} from "./values";
+import { evaluate } from "../../symbolic";
 
 test("value rows are y(c) and y′(c), never conditions or products", () => {
   expect(parseValueQuery(String.raw`y\left(3\right)`)).toEqual({
@@ -65,4 +73,42 @@ test("y(tan(Γ²(¼)/(4√(2π)))) = e for the screenshot's equation", () => {
   // There y′ = 0: the curve's highest point.
   const dy = solutionAt(eq, 0, [1, 1], Math.tan(halfVarpi), 1);
   expect("value" in dy && Math.abs(dy.value)).toBeLessThan(1e-7);
+});
+
+describe("equation rows in f(x), solved for x", () => {
+  const L = String.raw;
+  const row = L`-\frac{f\left(x\right)}{e^{i\pi}}=\sqrt{\frac{e}{7}}\sin\left(\sqrt{\frac{7}{4}}\right)+\frac{1}{2}`;
+
+  test("dailyintegral's easy DE: e^{iπ} is −1, f(x) the solution, x = 1", () => {
+    const residual = parseSolveQuery(row, "f", "x");
+    expect(residual).toBeDefined();
+    const calc = window.Desmos.GraphingCalculator(
+      document.getElementById("graph-container")!
+    );
+    const cfg = buildConfigFromGlobals(window.Desmos, calc);
+    const node = parseLatex(cfg, residual!);
+    // f = ½ + e^{x/2} sin(√7 x/2)/√7, the exact solution.
+    const f = (x: number) =>
+      0.5 + (Math.exp(x / 2) * Math.sin((Math.sqrt(7) * x) / 2)) / Math.sqrt(7);
+    const g = (x: number) => evaluate(node, { x, [SOLUTION_NAME]: f(x) });
+    const roots = rootsOf(g, -20, 20).sort((a, b) => Math.abs(a) - Math.abs(b));
+    expect(roots[0]).toBeCloseTo(1, 12);
+  });
+
+  test("definitions, conditions and other uses of f are not equation rows", () => {
+    expect(parseSolveQuery(L`f\left(x\right)=x^{2}`, "f", "x")).toBeUndefined();
+    expect(parseSolveQuery(L`f\left(0\right)=1`, "f", "x")).toBeUndefined();
+    expect(
+      parseSolveQuery(L`f\left(x\right)+f'\left(x\right)=1`, "f", "x")
+    ).toBeUndefined();
+    expect(parseSolveQuery(L`f\left(x\right)<1`, "f", "x")).toBeUndefined();
+    expect(parseSolveQuery(L`\frac{f\left(x\right)}{2}=1`, "f", "x")).toBe(
+      L`\frac{q_{dsmodesol}}{2}-\left(1\right)`
+    );
+  });
+
+  test("a pole is not a root", () => {
+    expect(rootsOf((x) => 1 / x, -1, 1.3)).toEqual([]);
+    expect(rootsOf((x) => x * x - 2, 0, 3)[0]).toBeCloseTo(Math.SQRT2, 12);
+  });
 });

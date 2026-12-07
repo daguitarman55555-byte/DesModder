@@ -2,6 +2,7 @@ import { PluginController } from "../PluginController";
 import {
   buildConfigFromGlobals,
   parseRootLatex,
+  parseLatex,
 } from "../../../text-mode-core";
 import {
   compileEquation,
@@ -35,7 +36,7 @@ import { config, type Settings } from "./config";
 import { exactSolution, residualOf, type Exact } from "./exact";
 import { solveSecondOrder } from "../../calculus/odeExact2";
 import { solvePDE } from "../../calculus/pdeExact";
-import { evaluate } from "../../symbolic";
+import { differentiate, evaluate } from "../../symbolic";
 import type { Config } from "../../../text-mode-core";
 import type { ActionButton } from "../../core-plugins/expr-action-buttons";
 import "./style.less";
@@ -54,6 +55,10 @@ import type { Roots } from "./polynomial";
 import {
   numberLatex,
   parseValueQuery,
+  parseSolveQuery,
+  rootsOf,
+  SOLUTION_NAME,
+  completeValues,
   solutionAt,
   type ValueQuery,
 } from "./values";
@@ -301,6 +306,11 @@ export default class ODEFields extends PluginController<Settings> {
   private queries = new Map<
     string,
     { row: Row; field: Field; query: ValueQuery }
+  >();
+  /** Rows such as f(x) = c: an equation in the solution, solved for x. */
+  private solves = new Map<
+    string,
+    { row: Row; field: Field; residual: string }
   >();
   /** What each value row evaluates as: its number, once known. */
   private readonly answers = new Map<
@@ -632,6 +642,29 @@ export default class ODEFields extends PluginController<Settings> {
       this.queries.set(row.id, { row, field: owner, query });
       this.statuses.set(row.id, {
         text: "Value of the solution · waiting for the point's value",
+        error: false,
+      });
+    }
+    // An equation in f(x) and x under an ODE in f: solved for x.
+    this.solves = new Map();
+    for (const row of rows) {
+      if (this.owned.has(row.id)) continue;
+      const owner = this.fields
+        .filter(
+          (f) =>
+            f.row.folderId === row.folderId &&
+            rows.indexOf(f.row) < rows.indexOf(row) &&
+            !definitions.has(f.equation.dependent)
+        )
+        .at(-1);
+      if (!owner) continue;
+      const { dependent, independent } = owner.equation;
+      const residual = parseSolveQuery(row.latex, dependent, independent);
+      if (!residual) continue;
+      this.owned.add(row.id);
+      this.solves.set(row.id, { row, field: owner, residual });
+      this.statuses.set(row.id, {
+        text: `Solved for ${independent} · waiting for the exact solution`,
         error: false,
       });
     }
@@ -1736,24 +1769,25 @@ export default class ODEFields extends PluginController<Settings> {
           });
           continue;
         }
-        const values = [condition.value];
+        // Orders 0…n at this point; a missing y′ can come from y⁽ⁿ⁾.
+        const known: (number | undefined)[] = [condition.value];
         const linked = [row.id];
         let valid = true;
-        for (let order = 1; order < eq.order; order++) {
+        for (let order = 1; order <= eq.order; order++) {
           const matches = field.conditions.filter(
             (c) =>
               !c.row.hidden &&
               c.condition.order === order &&
               c.condition.at === condition.at
           );
-          if (matches.length !== 1) {
-            valid = false;
-            break;
-          }
-          values.push(matches[0].condition.value);
-          linked.push(matches[0].row.id);
+          if (matches.length > 1) valid = false;
+          known.push(matches[0]?.condition.value);
+          if (matches.length === 1) linked.push(matches[0].row.id);
         }
-        if (!valid) {
+        const values = valid
+          ? completeValues(eq, condition.at, known)
+          : undefined;
+        if (!values) {
           this.statuses.set(row.id, {
             text: `Needs derivatives through order ${eq.order - 1} at this point.`,
             error: true,
@@ -2888,6 +2922,48 @@ export default class ODEFields extends PluginController<Settings> {
     }, 0);
   }
 
+  /**
+   * The exact solution found for the start at x₀, as something to evaluate:
+   * y or one of its derivatives at a point, undefined where it is not finite.
+   */
+  private exactFormula(
+    field: Field,
+    at: number
+  ):
+    | { latex: string; at: (x: number, order: number) => number | undefined }
+    | undefined {
+    const { context } = this;
+    if (!context) return undefined;
+    for (const { row, condition } of field.conditions) {
+      if (condition.order !== 0 || condition.at !== at) continue;
+      const result = this.exact.get(row.id)?.result;
+      if (!result?.ok || result.kind !== "explicit") continue;
+      // y = f(x), with any restriction braces dropped.
+      const rhs = result.latex
+        .replace(/^[^=]*=/, "")
+        .replace(/(\\left\\\{[^}]*\\right\\\})+$/, "");
+      try {
+        const { independent } = field.equation;
+        const base = parseLatex(context.cfg, rhs);
+        const derivatives = [base];
+        return {
+          latex: result.latex,
+          at: (x, order) => {
+            while (derivatives.length <= order)
+              derivatives.push(
+                differentiate(derivatives[derivatives.length - 1], independent)
+              );
+            const v = evaluate(derivatives[order], { [independent]: x });
+            return Number.isFinite(v) ? v : undefined;
+          },
+        };
+      } catch {
+        return undefined;
+      }
+    }
+    return undefined;
+  }
+
   /** The field's one complete start: in its row, or in rows below it. */
   private startOf(field: Field): { at: number; values: number[] } | undefined {
     const { order } = field.equation;
@@ -2895,15 +2971,15 @@ export default class ODEFields extends PluginController<Settings> {
     if (inline) return { at: inline.at, values: inline.values };
     const shown = field.conditions.filter((c) => !c.row.hidden);
     for (const { condition } of shown.filter((c) => c.condition.order === 0)) {
-      const values = [condition.value];
-      for (let k = 1; k < order; k++) {
-        const match = shown.find(
-          (c) => c.condition.order === k && c.condition.at === condition.at
-        );
-        if (!match) break;
-        values.push(match.condition.value);
-      }
-      if (values.length === order) return { at: condition.at, values };
+      const known = Array.from(
+        { length: order + 1 },
+        (_, k) =>
+          shown.find(
+            (c) => c.condition.order === k && c.condition.at === condition.at
+          )?.condition.value
+      );
+      const values = completeValues(field.equation, condition.at, known);
+      if (values) return { at: condition.at, values };
     }
     return undefined;
   }
@@ -2937,7 +3013,14 @@ export default class ODEFields extends PluginController<Settings> {
       const start = this.startOf(field);
       const eq = field.equation;
       const name = `${eq.dependent}${"′".repeat(query.order)}`;
-      const key = JSON.stringify([field.row.latex, start, target, query.order]);
+      const exact = start && this.exactFormula(field, start.at);
+      const key = JSON.stringify([
+        field.row.latex,
+        start,
+        target,
+        query.order,
+        exact?.latex,
+      ]);
       const previous = this.answers.get(id);
       if (previous?.key === key) {
         if (previous.status) this.statuses.set(id, previous.status);
@@ -2956,7 +3039,13 @@ export default class ODEFields extends PluginController<Settings> {
           error: false,
         };
       else {
-        const r = solutionAt(eq, start.at, start.values, target, query.order);
+        // The exact solution, where there is one: no integration to c at
+        // all, so y(1000) is as quick and as sure as y(1).
+        const fromExact = exact?.at(target, query.order);
+        const r =
+          fromExact !== undefined
+            ? { value: fromExact, error: 0 }
+            : solutionAt(eq, start.at, start.values, target, query.order);
         if ("reason" in r)
           status = {
             text: `Cannot read ${name} there: ${r.reason}`,
@@ -2982,8 +3071,10 @@ export default class ODEFields extends PluginController<Settings> {
             : undefined;
           status = {
             text:
-              `${name}(${Number(target.toPrecision(10))}) = ${r.value.toPrecision(digits)} · numerical value of the solution, ` +
-              `the two integrations agreeing to ${r.error.toExponential(0)}` +
+              `${name}(${Number(target.toPrecision(10))}) = ${r.value.toPrecision(digits)} · ` +
+              (fromExact !== undefined
+                ? `from the exact solution ${exact!.latex}`
+                : `numerical value of the solution, the two integrations agreeing to ${r.error.toExponential(0)}`) +
               (matches ? ` · matches ${matches}` : ""),
             error: false,
             matches,
@@ -2994,10 +3085,109 @@ export default class ODEFields extends PluginController<Settings> {
       this.answers.set(id, { key, latex, status });
       changed.push(id);
     }
+    for (const [id, { field, residual }] of this.solves) {
+      const start = this.startOf(field);
+      const exact = start && this.exactFormula(field, start.at);
+      const key = JSON.stringify([
+        field.row.latex,
+        start,
+        residual,
+        exact?.latex,
+      ]);
+      const previous = this.answers.get(id);
+      if (previous?.key === key) {
+        this.statuses.set(id, previous.status);
+        continue;
+      }
+      const status = this.solveStatus(field, residual, start, exact);
+      this.statuses.set(id, status);
+      this.answers.set(id, { key, latex: "", status });
+      changed.push(id);
+    }
     if (changed.length) {
       this.bridge?.resend(changed);
       this.cc.updateViews();
     }
+  }
+
+  /**
+   * An equation row's x: every root within 20 of x₀ of the residual with the
+   * exact solution put in for f(x), the one nearest x₀ first.
+   */
+  private solveStatus(
+    field: Field,
+    residual: string,
+    start: { at: number; values: number[] } | undefined,
+    exact: ReturnType<ODEFields["exactFormula"]>
+  ): Status {
+    const { independent: x, dependent } = field.equation;
+    const head = `Solved for ${x}`;
+    if (!start)
+      return {
+        text: `${head} · the ODE needs its initial values at one point first`,
+        error: true,
+      };
+    if (!exact)
+      return {
+        text: `${head} · waiting for the exact solution of ${dependent}; an equation in ${dependent}(${x}) is solved from it`,
+        error: false,
+      };
+    if (!this.context) return { text: head, error: false };
+    let node;
+    try {
+      node = parseLatex(this.context.cfg, residual);
+    } catch {
+      return { text: `${head} · the row could not be read`, error: true };
+    }
+    const g = (v: number) => {
+      const f = exact.at(v, 0);
+      return f === undefined
+        ? NaN
+        : evaluate(node, { [x]: v, [SOLUTION_NAME]: f });
+    };
+    if (
+      !Number.isFinite(g(start.at + 0.123)) &&
+      !Number.isFinite(g(start.at + 0.77))
+    )
+      return {
+        text: `${head} · the row has names other than ${x} and ${dependent}(${x})`,
+        error: true,
+      };
+    const [lo, hi] = [start.at - 20, start.at + 20];
+    const roots = rootsOf(g, lo, hi).sort(
+      (a, b) => Math.abs(a - start.at) - Math.abs(b - start.at)
+    );
+    if (!roots.length)
+      return {
+        text: `${head} · no ${x} in [${lo}, ${hi}] solves it, by the exact solution ${exact.latex}`,
+        error: true,
+      };
+    const show = (v: number) => {
+      const r = Math.round(v);
+      return Math.abs(v - r) < 1e-9
+        ? String(r)
+        : String(Number(v.toPrecision(10)));
+    };
+    const [best] = roots;
+    const recognised = recognizeDecimal(best.toPrecision(12));
+    const matches = recognised
+      ? plainMath(toLatex(this.context.cfg, recognised.node))
+      : undefined;
+    const others = roots
+      .slice(1)
+      .sort((a, b) => a - b)
+      .slice(0, 6)
+      .map(show);
+    return {
+      text:
+        `${head} · ${x} = ${show(best)}, the root nearest ${x}₀ = ${start.at}, from the exact solution ${exact.latex}` +
+        (others.length
+          ? ` · ${roots.length} roots in [${lo}, ${hi}]; the others: ${others.join(", ")}${roots.length > 7 ? ", …" : ""}`
+          : "") +
+        (matches && matches !== show(best) ? ` · matches ${matches}` : ""),
+      error: false,
+      matches,
+    };
   }
 
   /** The line under a row (RowStatus.tsx), for rows this plugin reads. */
@@ -3132,7 +3322,11 @@ export default class ODEFields extends PluginController<Settings> {
       this.exactHandle = undefined;
       this.exactQueue.shift()?.();
       if (this.exactQueue.length) this.runExactQueue();
-      else this.cc.updateViews();
+      else {
+        this.cc.updateViews();
+        // A value row may read the solution just found.
+        this.scheduleAnswers();
+      }
     }, 0);
   }
 

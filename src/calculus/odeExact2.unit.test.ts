@@ -96,3 +96,47 @@ describe("second-order catalogue ODEs", () => {
       }
     });
 });
+
+describe("dailyintegral's second-order DEs", () => {
+  const names = { x: "x", y: "y", y1: "q_dsmode1", y2: "q_dsmode2" };
+  const L = String.raw;
+
+  test("easy: f″ + 2f = f′ + 1 gives ½ + e^{x/2}sin(√7x/2)/√7, no decimals", () => {
+    const residual = subtract(
+      parse(L`q_{dsmode2}+2y`),
+      parse(L`q_{dsmode1}+1`)
+    );
+    const r = solveSecondOrder(cfg, {
+      residual,
+      names,
+      x0: 0,
+      y0: 0.5,
+      y1: 0.5,
+    });
+    const want = (x: number) =>
+      0.5 + (Math.exp(x / 2) * Math.sin((Math.sqrt(7) * x) / 2)) / Math.sqrt(7);
+    for (const x of [0.3, 1, 2.2])
+      expect(evaluate(r.value, { x })).toBeCloseTo(want(x), 10);
+    expect(JSON.stringify(r.value)).not.toMatch(/2\.645/);
+  });
+
+  test("medium: y″ + e^{−x}y′ − y = e^{−x}cosh x is exact with μ = eˣ", () => {
+    const residual = subtract(
+      parse(L`q_{dsmode2}+e^{-x}q_{dsmode1}-y`),
+      parse(L`e^{-x}\cosh\left(x\right)`)
+    );
+    // y″(0) = 0 fixes y′(0) = 2 through the equation.
+    const r = solveSecondOrder(cfg, { residual, names, x0: 0, y0: 1, y1: 2 });
+    expect(r.method).toMatch(/integrating factor/);
+    const h = 1e-4;
+    const y = (x: number) => evaluate(r.value, { x });
+    for (const x of [0.4, 1.3]) {
+      const y1 = (y(x + h) - y(x - h)) / (2 * h);
+      const y2 = (y(x + h) - 2 * y(x) + y(x - h)) / (h * h);
+      expect(y2 + Math.exp(-x) * y1 - y(x)).toBeCloseTo(
+        Math.exp(-x) * Math.cosh(x),
+        5
+      );
+    }
+  });
+});

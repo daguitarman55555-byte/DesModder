@@ -35,6 +35,7 @@
 import type { Config } from "../../../text-mode-core";
 import { parseLatex } from "../../../text-mode-core";
 import { solveFirstOrder } from "../../calculus/ode";
+import { firstOrderCandidates } from "../../calculus/odeExact1";
 import { particularConstant, substitute } from "../../calculus/initial";
 import { linearIn } from "../../calculus/integrate";
 import { recognizeDecimal } from "../../calculus/recognize";
@@ -294,14 +295,49 @@ export function exactSolution(
   const locals = new Set([xName, yName]);
   const f = rightHandSide(cfg, eq, definitions);
   if (!f) return refuse("The equation is not linear in the derivative.");
-  const general = solveFirstOrder(cfg, f, xName, yName);
-  if (!general.ok) return refuse(general.error);
+  // "The same curve", not a precision test: the initial value is held to 1e-9
+  // and the row's own slopes to 1e-4 below. The trace's global error grows
+  // with the problem's conditioning: approaching the pole of y' = y² it
+  // reaches 2e-4 relative at y = 10⁴ from a local tolerance of 1e-7. A
+  // formula that is wrong, with a misfitted constant or the other branch,
+  // is off by order one.
+  const tolerance = (y: number) => 1e-3 * (1 + Math.abs(y));
   const node = (latex: string) =>
     expandDefinitions(
       parseLatex(cfg, transformNames(latex)),
       definitions,
       locals
     );
+  // The textbook substitutions, for what the general solver cannot finish:
+  // Bernoulli, homogeneous, Riccati, ⌊x⌋ in a separable row, and the rest.
+  const fallback = (): Exact | undefined => {
+    for (const c of firstOrderCandidates(
+      f,
+      { x: xName, y: yName },
+      node(condition.atLatex),
+      node(condition.valueLatex)
+    )) {
+      let r: Exact;
+      try {
+        r = explicit(c.value, c.method);
+      } catch {
+        continue;
+      }
+      if (r.ok) return r;
+    }
+    return undefined;
+  };
+  let general: ReturnType<typeof solveFirstOrder>;
+  try {
+    general = solveFirstOrder(cfg, f, xName, yName);
+  } catch (error) {
+    // ⌊x⌋ has no symbolic derivative, and the general solver differentiates.
+    return (
+      fallback() ??
+      refuse(error instanceof Error ? error.message : String(error))
+    );
+  }
+  if (!general.ok) return fallback() ?? refuse(general.error);
   const constant = particularConstant(
     cfg,
     general.solution,
@@ -310,19 +346,26 @@ export function exactSolution(
     xName,
     yName
   );
-  if (!constant.ok) return refuse(constant.error);
-
-  // "The same curve", not a precision test: the initial value is held to 1e-9
-  // and the row's own slopes to 1e-4 below. The trace's global error grows
-  // with the problem's conditioning: approaching the pole of y' = y² it
-  // reaches 2e-4 relative at y = 10⁴ from a local tolerance of 1e-7. A
-  // formula that is wrong, with a misfitted constant or the other branch,
-  // is off by order one.
-  const tolerance = (y: number) => 1e-3 * (1 + Math.abs(y));
+  if (!constant.ok) return fallback() ?? refuse(constant.error);
   const { tree, relation } = general.solution;
 
   if (tree) {
-    const solution = simplify(substitute(tree, "C", constant.node));
+    const r = explicit(
+      simplify(substitute(tree, "C", constant.node)),
+      general.solution.method
+    );
+    return r.ok ? r : (fallback() ?? r);
+  }
+  if (relation) {
+    const r = relationResult(relation, constant.node, general.solution.method);
+    return r.ok ? r : (fallback() ?? r);
+  }
+  return (
+    fallback() ??
+    refuse("The solver gave no form to put the initial value through.")
+  );
+
+  function explicit(solution: Node, method: string): Exact {
     const Y = (x: number) => evaluate(solution, { [xName]: x });
     if (!(Math.abs(Y(x0) - y0) <= 1e-9 * (1 + Math.abs(y0))))
       return refuse("The formula misses the initial value.");
@@ -393,19 +436,23 @@ export function exactSolution(
       ok: true,
       kind: "explicit",
       latex: `${yName}=${toLatex(cfg, solution)}${restriction}`,
-      method: general.solution.method,
+      method,
       checked,
       unique,
     };
   }
 
-  if (relation) {
+  function relationResult(
+    relation: { left: Node; right: Node },
+    constantNode: Node,
+    method: string
+  ): Exact {
     // L(y) = R(x) + C. Every trace point has to lie on it.
     const right = simplify({
       type: "BinaryOperator",
       name: "Add",
       left: relation.right,
-      right: constant.node,
+      right: constantNode,
     });
     const gap = (x: number, y: number) =>
       evaluate(relation.left, { [yName]: y }) - evaluate(right, { [xName]: x });
@@ -422,10 +469,9 @@ export function exactSolution(
       ok: true,
       kind: "relation",
       latex: `${toLatex(cfg, relation.left)}=${toLatex(cfg, right)}`,
-      method: general.solution.method,
+      method,
       checked,
       unique,
     };
   }
-  return refuse("The solver gave no form to put the initial value through.");
 }

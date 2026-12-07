@@ -18,6 +18,7 @@ import type { Config } from "../../text-mode-core";
 import * as Q from "./rational";
 import { integrate } from "./integrate";
 import { tools } from "./pdeExact";
+import { firstOrder } from "./odeExact1";
 import {
   add,
   constantValue,
@@ -37,8 +38,7 @@ import {
 } from "../symbolic";
 
 const L = String.raw;
-const { tidy, solveFor, dropAbs, rationalOf, surdLatex, template, separate } =
-  tools;
+const { tidy, dropAbs, rationalOf, surdLatex, template } = tools;
 
 export class ODE2Error extends Error {}
 
@@ -61,6 +61,12 @@ function numNode(cfg: Config, v: number): Node {
   if (r) return template(cfg, Q.toLatex(r));
   const k = rationalOf(v / Math.PI);
   if (k) return template(cfg, L`${Q.toLatex(k)}\pi`);
+  // A surd: v² rational, as √7 in W = √7/2·e^{x}.
+  const s = rationalOf(v * v);
+  if (s && !Q.isNegative(s)) {
+    const root = template(cfg, surdLatex(s));
+    return v < 0 ? negative(root) : root;
+  }
   return number(v);
 }
 
@@ -164,52 +170,7 @@ function numberQ(r: Q.Rational): Node {
   return divide(number(Number(r.n)), number(Number(r.d)));
 }
 
-// ---- first order -----------------------------------------------------------
-
-/** a/(b/c) as ac/b and (a/b)/c as a/(bc), so 1/(1/v) integrates as v. */
-function flat(node: Node): Node {
-  if (node.type !== "BinaryOperator") return node;
-  const left = flat(node.left);
-  const right = flat(node.right);
-  if (node.name === "Divide") {
-    if (right.type === "BinaryOperator" && right.name === "Divide")
-      return flat(fold(divide(multiply(left, right.right), right.left)));
-    if (left.type === "BinaryOperator" && left.name === "Divide")
-      return flat(fold(divide(left.left, multiply(left.right, right))));
-  }
-  return { ...node, left, right };
-}
-
-/** y′ = F(x, y), y(x₀) = y₀: linear, or separable. */
-function firstOrder(
-  F: Node,
-  xs: string,
-  ys: string,
-  x0: Node,
-  y0: Node
-): Node | undefined {
-  const atX0 = (n: Node) => fold(replaceIdentifier(n, xs, x0));
-  const dF = fold(differentiate(F, ys));
-  if (!dependsOn(dF, ys)) {
-    const P = fold(negative(dF));
-    const f = fold(replaceIdentifier(F, ys, number(0)));
-    const c = at(x0, {});
-    const near = [c - 0.3, c - 0.1, c, c + 0.1, c + 0.3, c + 0.5];
-    const M = tidy(power(id("e"), dropAbs(integrate(P, xs), xs, near)));
-    let top: Node = multiply(y0, atX0(M));
-    if (constantValue(f) !== 0) {
-      const I = integrate(tidy(multiply(M, f)), xs);
-      top = add(top, subtract(I, atX0(I)));
-    }
-    return divide(top, M);
-  }
-  const parts = separate(F, xs, ys);
-  if (!parts) return undefined;
-  const G = integrate(flat(fold(divide(number(1), parts.Qt))), ys);
-  const H = integrate(parts.P, xs);
-  const rhs = add(fold(replaceIdentifier(G, ys, y0)), subtract(H, atX0(H)));
-  return solveFor(G, ys, rhs);
-}
+// The first-order steps live in odeExact1.
 
 // ---- methods ---------------------------------------------------------------
 
@@ -301,7 +262,12 @@ function linear(p: Problem): Node | undefined {
   if (!basis) return undefined;
   const [y1, y2] = basis.map((b) => tidy(b));
   let yp: Node = number(0);
-  if (constantValue(F) !== 0) {
+  const guessed =
+    Pq && Qq && constantValue(F) !== 0
+      ? undetermined(p.cfg, P, Qc, F)
+      : undefined;
+  if (guessed) yp = guessed;
+  else if (constantValue(F) !== 0) {
     // Abel: W = k·e^{−∫P}, so cos² + sin² never reaches the integrator.
     const raw = subtract(
       multiply(y1, differentiate(y2, X)),
@@ -334,6 +300,152 @@ function linear(p: Problem): Node | undefined {
   const C1 = tidy(divide(subtract(multiply(r0, e), multiply(b, r1)), det));
   const C2 = tidy(divide(subtract(multiply(a, r1), multiply(c, r0)), det));
   return add(yp, add(multiply(C1, y1), multiply(C2, y2)));
+}
+
+/**
+ * Undetermined coefficients, for constant P and Q: a particular solution as a
+ * combination of F, its derivatives, and those times x and x² (resonance),
+ * the coefficients fitted and kept only when they come out rational. Gives
+ * y = ½ where variation of parameters gives ½(sin² + cos²).
+ */
+function undetermined(
+  cfg: Config,
+  P: Node,
+  Qc: Node,
+  F: Node
+): Node | undefined {
+  const derivs: Node[] = [F];
+  for (let k = 0; k < 5; k++) derivs.push(fold(differentiate(derivs[k], X)));
+  const family: Node[] = [];
+  const xs = Array.from({ length: 24 }, (_, i) => -0.9 + 0.083 * i);
+  const columns: number[][] = [];
+  const Lof = (u: Node) => {
+    const u1 = fold(differentiate(u, X));
+    const u2 = fold(differentiate(u1, X));
+    return add(u2, add(multiply(P, u1), multiply(Qc, u)));
+  };
+  for (const power_ of [0, 1, 2])
+    for (const g of derivs) {
+      const u = power_ ? fold(multiply(power(id(X), number(power_)), g)) : g;
+      const col = xs.map((x) => at(u, { x }));
+      if (!col.every(Number.isFinite)) return undefined;
+      // Keep it only when it is new: Gram–Schmidt against those kept.
+      const r = [...col];
+      for (const c of columns) {
+        const dot = c.reduce((s, v, i) => s + v * r[i], 0);
+        c.forEach((v, i) => (r[i] -= dot * v));
+      }
+      const norm = Math.hypot(...r);
+      if (norm < 1e-8 * (1 + Math.hypot(...col))) continue;
+      columns.push(r.map((v) => v / norm));
+      family.push(u);
+    }
+  if (family.length > 12) return undefined;
+  // Least squares for Σ cᵢ L[uᵢ] = F, by normal equations.
+  const Lcols = family.map((u) => {
+    const Lu = Lof(u);
+    return xs.map((x) => at(Lu, { x }));
+  });
+  const rhs = xs.map((x) => at(F, { x }));
+  const n = family.length;
+  const A = Lcols.map((ci) => [
+    ...Lcols.map((cj) => ci.reduce((s, v, i) => s + v * cj[i], 0)),
+    ci.reduce((s, v, i) => s + v * rhs[i], 0),
+  ]);
+  for (let col = 0; col < n; col++) {
+    let best = col;
+    for (let r = col + 1; r < n; r++)
+      if (Math.abs(A[r][col]) > Math.abs(A[best][col])) best = r;
+    if (Math.abs(A[best][col]) < 1e-12) return undefined;
+    [A[col], A[best]] = [A[best], A[col]];
+    for (let r = 0; r < n; r++) {
+      if (r === col) continue;
+      const f = A[r][col] / A[col][col];
+      for (let j = col; j <= n; j++) A[r][j] -= f * A[col][j];
+    }
+  }
+  let yp: Node | undefined;
+  for (let i = 0; i < n; i++) {
+    const c = A[i][n] / A[i][i];
+    if (Math.abs(c) < 1e-10) continue;
+    const r = rationalOf(c);
+    if (!r) return undefined;
+    const term = multiply(template(cfg, Q.toLatex(r)), family[i]);
+    yp = yp ? add(yp, term) : term;
+  }
+  if (!yp) return undefined;
+  const check = fold(subtract(Lof(yp), F));
+  if (
+    xs.some(
+      (x) => Math.abs(at(check, { x })) > 1e-8 * (1 + Math.abs(at(F, { x })))
+    )
+  )
+    return undefined;
+  return tidy(yp);
+}
+
+/**
+ * An integrating factor μ that makes a₂y″ + a₁y′ + a₀y = F exact:
+ * (μa₂)″ − (μa₁)′ + μa₀ = 0. Then μa₂y′ + (μa₁ − (μa₂)′)y = ∫μF + C is
+ * first order and linear. dailyintegral's y″ + e^{−x}y′ − y = e^{−x}cosh x
+ * is exact with μ = eˣ.
+ */
+function exactness(p: Problem): Node | undefined {
+  const { R } = p;
+  const names = ["Y", "Y1", "Y2"];
+  const coef = names.map((k) => fold(differentiate(R, k)));
+  if (coef.some((c) => names.some((k) => dependsOn(c, k)))) return undefined;
+  const [a0, a1, a2] = coef;
+  if (constantValue(a2) === 0) return undefined;
+  const F = fold(
+    negative(names.reduce((n, k) => replaceIdentifier(n, k, number(0)), R))
+  );
+  const d = (n: Node) => fold(differentiate(n, X));
+  const x0 = at(p.x0, {});
+  const samples = [x0 - 0.4, x0 - 0.15, x0 + 0.1, x0 + 0.35, x0 + 0.6];
+  const candidates = [
+    "1",
+    "e^{x}",
+    "e^{-x}",
+    "x",
+    "x^{2}",
+    L`\frac{1}{x}`,
+    "e^{2x}",
+    "e^{-2x}",
+  ];
+  for (const muLatex of candidates) {
+    const mu = template(p.cfg, muLatex);
+    const m2 = fold(multiply(mu, a2));
+    const m1 = fold(multiply(mu, a1));
+    const adj = fold(add(subtract(d(d(m2)), d(m1)), multiply(mu, a0)));
+    const vals = samples.map((x) => at(adj, { x }));
+    if (!vals.every((v) => Number.isFinite(v) && Math.abs(v) < 1e-9)) continue;
+    // μ = 1 with a₂′ = a₁ is exact too, but then the equation is already a
+    // derivative; either way the first integral is the same formula.
+    const b = fold(subtract(m1, d(m2)));
+    let rhs: Node;
+    try {
+      const I = integrate(tidy(multiply(mu, F)), X);
+      const C = fold(
+        subtract(
+          add(multiply(eAt(m2, p.x0), p.y1), multiply(eAt(b, p.x0), p.y0)),
+          eAt(I, p.x0)
+        )
+      );
+      rhs = add(I, C);
+    } catch {
+      continue;
+    }
+    // y′ = (rhs − b y) / (μa₂), y(x₀) = y₀.
+    const slope = fold(divide(subtract(rhs, multiply(b, id("Y"))), m2));
+    try {
+      const y = firstOrder(tidy(slope), X, "Y", p.x0, p.y0);
+      if (y) return y;
+    } catch {
+      continue;
+    }
+  }
+  return undefined;
 }
 
 /** y″ = G: the equation solved for y″, when it is linear in it. */
@@ -409,6 +521,10 @@ const METHODS: [string, (p: Problem) => Node | undefined][] = [
   [
     "as a linear equation: a basis of solutions, the forcing by variation of parameters",
     linear,
+  ],
+  [
+    "made exact by an integrating factor μ, then first order and linear",
+    exactness,
   ],
   ["with y missing: first order in y′, then integrated", missingY],
   ["with x missing: v dv/dy = y″ for v = y′, then dy/dx = v", missingX],

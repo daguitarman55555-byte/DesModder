@@ -45,6 +45,157 @@ export function parseValueQuery(latex: string): ValueQuery | undefined {
   };
 }
 
+/**
+ * The n starting values y, y′, …, y⁽ⁿ⁻¹⁾ at one point, from what the rows
+ * give there, indexed by order 0…n. All n lower ones given: those. One of
+ * them missing but y⁽ⁿ⁾ given: the equation itself fixes the missing one,
+ * as dailyintegral's y(0) = 1, y″(0) = 0 fixes y′(0) = 2. Undefined when
+ * that leaves no value or more than one.
+ */
+export function completeValues(
+  eq: Equation,
+  at: number,
+  known: readonly (number | undefined)[]
+): number[] | undefined {
+  const n = eq.order;
+  const lower = known.slice(0, n);
+  const missing = Array.from({ length: n }, (_, k) => k).filter(
+    (k) => lower[k] === undefined
+  );
+  if (!missing.length) return lower as number[];
+  const top = known[n];
+  if (missing.length !== 1 || top === undefined) return undefined;
+  const [k] = missing;
+  const gap = (v: number) => {
+    const state = lower.map((value, i) => (i === k ? v : value!));
+    // y⁽ⁿ⁾ is the row's slope: the derivative of the last state entry.
+    return eq.residual(at, state, top);
+  };
+  // Sign changes over a wide grid, each refined by bisection.
+  const grid: number[] = [0];
+  for (let e = -3; e <= 4; e += 0.05) grid.push(10 ** e, -(10 ** e));
+  grid.sort((a, b) => a - b);
+  const roots: number[] = [];
+  let [prevX, prevY] = [grid[0], gap(grid[0])];
+  for (const x of grid.slice(1)) {
+    const y = gap(x);
+    if (Number.isFinite(prevY) && Number.isFinite(y)) {
+      if (y === 0) roots.push(x);
+      else if (prevY !== 0 && Math.sign(y) !== Math.sign(prevY)) {
+        let [a, b, fa] = [prevX, x, prevY];
+        for (let i = 0; i < 200; i++) {
+          const m = (a + b) / 2;
+          const fm = gap(m);
+          if (Math.sign(fm) === Math.sign(fa)) [a, fa] = [m, fm];
+          else b = m;
+        }
+        roots.push((a + b) / 2);
+      }
+    }
+    [prevX, prevY] = [x, y];
+  }
+  const distinct = roots.filter(
+    (r, i) => !roots.slice(0, i).some((s) => Math.abs(s - r) < 1e-9)
+  );
+  if (distinct.length !== 1) return undefined;
+  const [v] = distinct;
+  // A whole number or simple fraction that solves it is the value meant.
+  for (let d = 1; d <= 12; d++) {
+    const r = Math.round(v * d) / d;
+    if (Math.abs(r - v) < 1e-9 && Math.abs(gap(r)) < 1e-12) {
+      return lower.map((value, i) => (i === k ? r : value!));
+    }
+  }
+  return lower.map((value, i) => (i === k ? v : value!));
+}
+
+/** The name f(x) is read as in an equation row, for evaluation. */
+export const SOLUTION_NAME = "q_dsmodesol";
+
+/** A name as typed: y, or y_{1} for y_1. */
+function nameLatex(name: string): string {
+  const [base, sub] = name.split("_");
+  return sub === undefined ? base : `${base}_{${sub}}`;
+}
+
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * A row such as −f(x)/e^{iπ} = √(e/7)·sin(√7/2) + ½ under an ODE in f(x):
+ * an equation in the solution and x, to be solved for x. Returns the
+ * residual left − (right) as LaTeX with f(x) written q_{dsmodesol}, or
+ * undefined when the row is not one. e^{iπ} is read as −1, Euler's identity,
+ * since Desmos has no i outside complex mode. A row f(x) = … is Desmos's own
+ * function definition, not a question.
+ */
+export function parseSolveQuery(
+  latex: string,
+  dependent: string,
+  independent: string
+): string | undefined {
+  const s = latex.replace(/\s/g, "").replace(/\\ /g, "");
+  const sides = s.split("=");
+  if (sides.length !== 2 || !sides[0] || !sides[1]) return undefined;
+  if (/[<>]|\\(?:le|ge|ne)q?(?![a-zA-Z])/.test(s)) return undefined;
+  const f = escapeRegex(nameLatex(dependent));
+  const x = escapeRegex(nameLatex(independent));
+  const call = `${f}\\\\left\\(${x}\\\\right\\)`;
+  if (new RegExp(`^${call}$`).test(sides[0])) return undefined;
+  const calls = new RegExp(`(^|[^a-zA-Z\\\\])${call}`, "g");
+  if (!calls.test(s)) return undefined;
+  // Any other use of the name, as f(2) or f′(x), is not read here.
+  const rest = s.replace(calls, "$1");
+  if (new RegExp(`(^|[^a-zA-Z\\\\])${f}(?![a-zA-Z_])`).test(rest))
+    return undefined;
+  const body = s
+    .replace(calls, `$1q_{dsmodesol}`)
+    .replace(
+      /e\^\{(?:i\\pi|\\pii|\\pi i|\\pi\\cdoti|i\\cdot\\pi)\}/g,
+      "\\left(-1\\right)"
+    );
+  const [l, r] = body.split("=");
+  return `${l}-\\left(${r}\\right)`;
+}
+
+/**
+ * Every root of g on [lo, hi], by sign changes on a fine grid, each refined
+ * by bisection; a double root that only touches zero is missed.
+ */
+export function rootsOf(
+  g: (x: number) => number,
+  lo: number,
+  hi: number,
+  steps = 8000
+): number[] {
+  const roots: number[] = [];
+  let px = lo;
+  let py = g(lo);
+  if (py === 0) roots.push(lo);
+  for (let i = 1; i <= steps; i++) {
+    const x = lo + ((hi - lo) * i) / steps;
+    const y = g(x);
+    if (Number.isFinite(py) && Number.isFinite(y)) {
+      if (y === 0) roots.push(x);
+      else if (py !== 0 && Math.sign(y) !== Math.sign(py)) {
+        let [a, b, fa] = [px, x, py];
+        for (let k = 0; k < 100; k++) {
+          const m = (a + b) / 2;
+          const fm = g(m);
+          if (!Number.isFinite(fm)) break;
+          if (Math.sign(fm) === Math.sign(fa)) [a, fa] = [m, fm];
+          else b = m;
+        }
+        // A pole flips the sign too: keep only where g is small.
+        const m = (a + b) / 2;
+        if (Math.abs(g(m)) < 1e-6 * (1 + Math.abs(py) + Math.abs(y)))
+          roots.push(m);
+      }
+    }
+    [px, py] = [x, y];
+  }
+  return roots;
+}
+
 /** A number as Desmos LaTeX: 1e-20 as 1\times10^{-20}. */
 export function numberLatex(value: number): string {
   const text = String(value);

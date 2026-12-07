@@ -952,6 +952,35 @@ function separate(
 ): { P: Node; Qt: Node } | undefined {
   if (!dependsOn(b, t)) return { P: b, Qt: number(1) };
   if (!dependsOn(b, x)) return { P: number(1), Qt: b };
+  // A product whose factors each hold one letter splits as written, so no
+  // constant such as arctan(1/3) is left over in the t part.
+  const factors: { node: Node; up: boolean }[] = [];
+  const collect = (node: Node, up: boolean) => {
+    if (node.type === "BinaryOperator" && node.name === "Multiply") {
+      collect(node.left, up);
+      collect(node.right, up);
+    } else if (node.type === "BinaryOperator" && node.name === "Divide") {
+      collect(node.left, up);
+      collect(node.right, !up);
+    } else if (node.type === "Negative") {
+      factors.push({ node: number(-1), up });
+      collect(node.arg, up);
+    } else factors.push({ node, up });
+  };
+  collect(b, true);
+  if (factors.every((f) => !dependsOn(f.node, x) || !dependsOn(f.node, t))) {
+    const join = (keep: (f: { node: Node }) => boolean) =>
+      factors
+        .filter(keep)
+        .reduce<Node>(
+          (acc, f) => (f.up ? multiply(acc, f.node) : divide(acc, f.node)),
+          number(1)
+        );
+    return {
+      P: fold(join((f) => !dependsOn(f.node, t))),
+      Qt: fold(join((f) => dependsOn(f.node, t))),
+    };
+  }
   for (const [xs, ts] of [
     [1, 1],
     [2, 2],
