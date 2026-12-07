@@ -141,7 +141,7 @@
     <div id="panel" class="dcg-calculator-api-container">
       <div id="scenes">
         <button data-scene="matrix">Matrix</button>
-        <button data-scene="twist">Map T</button>
+        <button data-scene="swirl">Swirl</button>
         <button data-scene="multiply">Multiply</button>
         <button data-scene="jacobian">Jacobian</button>
         <button data-scene="hessian">Hessian</button>
@@ -173,58 +173,18 @@
         return span;
       };
 
-      // ---- Rafael's choices ---------------------------------------------
-      const JAC = {
-        J: (T) => L`J_{${T}}`,
-        D: (T) => L`D${T}`,
-        frac: () => L`\frac{∂\left(u,v\right)}{∂\left(x,y\right)}`,
-      };
-      const HESS = {
-        H: (f) => L`H_{${f}}`,
-        D2: (f) => L`D^{2}${f}`,
-        Hess: (f) => L`\operatorname{Hess}${f}`,
-      };
+      // ---- Rafael's choices, 2026-12-06 ---------------------------------
+      // No map rows: a matrix may hold x and y, and moves (x, y) to
+      // A(x, y)·(x, y), so [x −y; y x] is z². The Jacobian is J(A), the
+      // Hessian H(f). A matrix moves every row, one matrix at a time, and
+      // once it is on only the transformed plane is shown. Still open:
       const CHOICES = [
         {
-          key: "jac",
-          title: "Writing the Jacobian of T",
-          options: [
-            ["J", "<i>J</i><sub><i>T</i></sub>"],
-            ["D", "<i>DT</i>"],
-            ["frac", "∂(<i>u</i>, <i>v</i>) / ∂(<i>x</i>, <i>y</i>)"],
-          ],
-        },
-        {
-          key: "hess",
-          title: "Writing the Hessian of f",
-          options: [
-            ["H", "<i>H</i><sub><i>f</i></sub>"],
-            ["D2", "<i>D</i><sup>2</sup><i>f</i>"],
-            ["Hess", "Hess <i>f</i>"],
-          ],
-        },
-        {
-          key: "which",
-          title: "What a lone matrix or map moves",
-          options: [
-            ["all", "every row"],
-            ["below", "only the rows below it"],
-          ],
-        },
-        {
           key: "start",
-          title: "Switching a transform on",
+          title: "Switching a matrix on",
           options: [
             ["animate", "slides from where things were"],
             ["jump", "jumps straight there"],
-          ],
-        },
-        {
-          key: "grid",
-          title: "The grid under a transform",
-          options: [
-            ["bend", "a bent copy of the grid"],
-            ["keep", "leave the grid alone"],
           ],
         },
       ];
@@ -247,25 +207,12 @@
             chip.onclick = () => {
               choice[c.key] = value;
               drawChoices();
-              respell();
               read(true);
             };
             q.querySelector(".chips").append(chip);
           }
           box.append(q);
         }
-      }
-      /** The Jacobian and Hessian rows, written the chosen way. */
-      function respell() {
-        const fixes = [];
-        for (const e of calc.getExpressions()) {
-          const r = readRow(e.latex ?? "");
-          if (r?.kind === "jacobian")
-            fixes.push({ id: e.id, latex: JAC[choice.jac](r.map) });
-          if (r?.kind === "hessian")
-            fixes.push({ id: e.id, latex: HESS[choice.hess](r.fn) });
-        }
-        fixes.forEach((f) => calc.setExpression(f));
       }
 
       // ---- reading rows --------------------------------------------------
@@ -301,17 +248,19 @@
         ) {
           const rows = m[2].split("\\\\").map((r) => r.split("&"));
           if (rows.length === 2 && rows.every((r) => r.length === 2))
-            return { kind: "matrix", name: m[1], entries: rows };
+            return {
+              kind: "matrix",
+              name: m[1],
+              entries: rows,
+              // Entries with x or y in them: the matrix differs from point
+              // to point, and bends the plane instead of shearing it.
+              varies: rows.flat().some((e) => lone("x", e) || lone("y", e)),
+            };
         }
-        if (
-          (m = /^([A-Z])\\left\(x,y\\right\)=\\left\((.+)\\right\)$/.exec(
-            latex
-          ))
-        ) {
-          const parts = splitTop(m[2]);
-          if (parts.length === 2)
-            return { kind: "map", name: m[1], P: parts[0], Q: parts[1] };
-        }
+        if ((m = /^J\\left\(([A-Z])\\right\)$/.exec(latex)))
+          return { kind: "jacobian", of: m[1] };
+        if ((m = /^H\\left\(([a-z])\\right\)$/.exec(latex)))
+          return { kind: "hessian", fn: m[1] };
         if ((m = /^([a-z])\\left\(x,y\\right\)=(.+)$/.exec(latex)))
           return { kind: "scalar", name: m[1], body: m[2] };
         if (
@@ -335,20 +284,9 @@
         }
         if ((m = /^([A-Z])(?:\\cdot )?([A-Z])$/.exec(latex)))
           return { kind: "product", A: m[1], B: m[2] };
-        if (
-          (m = /^J_\{([A-Z])\}$|^D([A-Z])$/.exec(latex)) ||
-          latex === L`\frac{∂\left(u,v\right)}{∂\left(x,y\right)}`
-        )
-          return { kind: "jacobian", map: m ? (m[1] ?? m[2]) : undefined };
-        if (
-          (m =
-            /^H_\{([a-z])\}$|^D\^\{2\}([a-z])$|^\\operatorname\{Hess\}([a-z])$/.exec(
-              latex
-            ))
-        )
-          return { kind: "hessian", fn: m[1] ?? m[2] ?? m[3] };
-        // Something drawn: what a transform moves.
-        if (/^[a-z\\]+(?:_\{[^{}]*\})?=-?[0-9.]+$/.test(latex))
+        // Something drawn: what a matrix moves.
+        // y = 2 is a line, not a slider.
+        if (/^(?![xy]=)[a-z\\]+(?:_\{[^{}]*\})?=-?[0-9.]+$/.test(latex))
           return undefined;
         if ((m = /^y=(.+)$/.exec(latex)) && !lone("y", m[1]))
           return { kind: "explicit", of: "x", body: m[1] };
@@ -374,13 +312,15 @@
         scene: "matrix",
         signature: "",
         helpers: new Set(),
-        /** Lone matrices and maps switched off, by row id. */
-        off: new Set(),
-        /** J(p) or H(p) applied to the graph, by row id. */
-        applied: new Set(),
+        /**
+         * The one transform in force: a matrix row's id, or a J(A) or H(f)
+         * row's id when its matrix at p is applied. One at a time.
+         */
+        active: null,
         lines: new Map(),
         actions: new Map(),
         s: 1,
+        settings: "",
       };
       const STICKY = new Set(["mr-pa", "mr-pb"]);
 
@@ -391,8 +331,7 @@
         const b = calc.graphpaperBounds.mathCoordinates;
         const signature = JSON.stringify([
           rows.map((r) => [r.id, r.latex, r.hidden, r.color]),
-          [...state.off],
-          [...state.applied],
+          state.active,
           choice,
           [b.left, b.right, b.bottom, b.top].map((v) => Math.round(v)),
         ]);
@@ -410,33 +349,33 @@
         const lines = new Map();
         const claimed = new Set();
         const actions = new Map();
-        const fade = new Set();
-        let n = 0;
+        const moved = new Set();
         const add = (h) => helpers.push({ secret: true, ...h });
-        const name = (letter) => `${letter}_{mr${++n}}`;
         const num = (v) => Number(Number(v).toPrecision(4));
+        // Slider values, for tracing a curve given only by an equation.
+        const sliders = {};
+        for (const row of rows) {
+          const m = /^([a-z])=(-?[0-9.]+)$/.exec(row.latex ?? "");
+          if (m) sliders[m[1]] = Number(m[2]);
+        }
+        const G = (s) => L`\left(${s}\right)`;
 
-        // Matrix entries and maps' own functions.
-        for (const { r } of read) {
+        // Each matrix entry a function of (x, y), constant or not.
+        for (const { r } of read)
           if (r?.kind === "matrix")
             r.entries.flat().forEach((e, i) =>
               add({
                 id: `mr-e-${r.name}${i}`,
-                latex: `e_{mr${r.name}${i}}=${e}`,
+                latex: L`e_{mr${r.name}${i}}\left(x,y\right)=${e}`,
               })
             );
-          if (r?.kind === "map") {
-            add({
-              id: `mr-P-${r.name}`,
-              latex: L`P_{mr${r.name}}\left(x,y\right)=${r.P}`,
-            });
-            add({
-              id: `mr-Q-${r.name}`,
-              latex: L`Q_{mr${r.name}}\left(x,y\right)=${r.Q}`,
-            });
-          }
-        }
-        const E = (A, i) => `e_{mr${A}${i}}`;
+        const E = (A, i, X = "x", Y = "y") =>
+          L`e_{mr${A}${i}}\left(${X},${Y}\right)`;
+        /** A·(X, Y), with A's entries taken at (X, Y). */
+        const times = (A, X, Y) => [
+          L`${E(A, 0, X, Y)}${G(X)}+${E(A, 1, X, Y)}${G(Y)}`,
+          L`${E(A, 2, X, Y)}${G(X)}+${E(A, 3, X, Y)}${G(Y)}`,
+        ];
 
         // The draggable point p of a Jacobian or Hessian row.
         const needsPoint = read.some(
@@ -459,63 +398,44 @@
           });
         }
 
-        // The transforms in force, in row order: each as its own (x, y) ↦ …
-        const transforms = [];
+        // The one transform in force, as entries m(i, X, Y).
+        let T;
         for (const { row, r } of read) {
-          if (row.hidden) continue;
-          if (r?.kind === "matrix") {
-            const line = {
-              badge: state.off.has(row.id) ? "Off" : "Transforms the graph",
-              kind: state.off.has(row.id) ? "" : "on",
-              chips: [onOff(row.id, actions)],
+          if (r?.kind !== "matrix" || row.hidden) continue;
+          const on = state.active === row.id;
+          lines.set(row.id, {
+            badge: on ? "Transforms the graph" : "Off",
+            kind: on ? "on" : "",
+            text: r.varies ? "x and y inside: it bends the plane" : "",
+            chips: on
+              ? [onOff(row.id, actions, true), animateChip(actions)]
+              : [onOff(row.id, actions, false)],
+          });
+          if (r.varies) claimed.add(row.id);
+          if (on)
+            T = {
+              m: (i, X, Y) => E(r.name, i, X, Y),
+              constant: !r.varies,
             };
-            if (r && !state.off.has(row.id)) {
-              line.chips.push(animateChip(row.id, actions));
-              transforms.push({
-                index: row.index ?? rows.indexOf(row),
-                row,
-                linear: true,
-                m: [E(r.name, 0), E(r.name, 1), E(r.name, 2), E(r.name, 3)],
-              });
-            }
-            lines.set(row.id, line);
-          }
-          if (r?.kind === "map") {
-            const on = !state.off.has(row.id);
-            lines.set(row.id, {
-              badge: on ? "Bends the plane" : "Off",
-              kind: on ? "on" : "",
-              chips: on
-                ? [onOff(row.id, actions), animateChip(row.id, actions)]
-                : [onOff(row.id, actions)],
-            });
-            if (on)
-              transforms.push({
-                index: rows.indexOf(row),
-                row,
-                linear: false,
-                P: `P_{mr${r.name}}`,
-                Q: `Q_{mr${r.name}}`,
-              });
-          }
         }
 
-        // ---- Jacobian and Hessian rows ----
+        // ---- J(A) and H(f) ----
         for (const { row, r } of read) {
           if (r?.kind === "jacobian") {
             claimed.add(row.id);
-            const mapName =
-              r.map ??
-              [...byName.values()].find((x) => x.r.kind === "map")?.r.name;
-            const map = byName.get(mapName)?.r;
-            if (map?.kind !== "map") {
+            const A = byName.get(r.of)?.r;
+            if (A?.kind !== "matrix") {
               lines.set(row.id, {
                 badge: "Not yet",
-                text: "Define T(x, y) = (…, …) in a row first.",
+                text: `Define the matrix ${r.of} in a row first.`,
               });
               continue;
             }
-            const J = MatrixEngine.jacobian(map.P, map.Q);
+            // A moves (x, y) to (P, Q) = A(x, y)·(x, y).
+            const [[a, b], [c, d]] = A.entries;
+            const P = L`${G(a)}x+${G(b)}y`;
+            const Q = L`${G(c)}x+${G(d)}y`;
+            const J = MatrixEngine.jacobian(P, Q);
             const det = MatrixEngine.determinant(J);
             J.flat().forEach((e, i) =>
               add({
@@ -523,35 +443,27 @@
                 latex: L`j_{mr${i}}\left(x,y\right)=${e}`,
               })
             );
+            const [PA, QA] = times(r.of, "x", "y");
+            add({ id: "mr-jP", latex: L`P_{mrJ}\left(x,y\right)=${PA}` });
+            add({ id: "mr-jQ", latex: L`Q_{mrJ}\left(x,y\right)=${QA}` });
             const at = (i) => L`j_{mr${i}}\left(${pa},${pb}\right)`;
-            const P = `P_{mr${map.name}}`,
-              Q = `Q_{mr${map.name}}`;
-            jacobianPicture(add, row.color, P, Q, at, pa, pb);
-            const applied = state.applied.has(row.id);
-            if (applied)
-              transforms.push({
-                index: rows.indexOf(row),
-                row,
-                linear: true,
-                m: [0, 1, 2, 3].map((i) => `k_{mrj${i}}`),
-              });
             [0, 1, 2, 3].forEach((i) =>
               add({ id: `mr-jk${i}`, latex: `k_{mrj${i}}=${at(i)}` })
             );
+            jacobianPicture(add, "P_{mrJ}", "Q_{mrJ}", at, pa, pb);
+            const on = state.active === row.id;
+            if (on) T = { m: (i) => `k_{mrj${i}}`, constant: true };
             lines.set(row.id, {
               badge: "Symbolic",
               kind: "symbolic",
               matrix: J,
-              text: "",
               after: [L`\det=${det}`],
-              watch: {
-                det: L`k_{mrj0}k_{mrj3}-k_{mrj1}k_{mrj2}`,
-              },
+              watch: { det: L`k_{mrj0}k_{mrj3}-k_{mrj1}k_{mrj2}` },
               describe: (v) =>
                 v.det === undefined
                   ? ""
                   : `at p: areas ×${num(Math.abs(v.det))}${v.det < 0 ? ", flipped" : ""}`,
-              chips: [applyChip(row.id, actions, "J(p)")],
+              chips: [applyChip(row.id, actions, "J(p)", on)],
             });
           }
           if (r?.kind === "hessian") {
@@ -578,22 +490,15 @@
               })
             );
             const g = MatrixEngine.jacobian(f.body, "0")[0];
-            add({
-              id: "mr-g0",
-              latex: L`k_{mrg0}=${subXY(g[0], `\\left(${pa}\\right)`, `\\left(${pb}\\right)`)}`,
-            });
-            add({
-              id: "mr-g1",
-              latex: L`k_{mrg1}=${subXY(g[1], `\\left(${pa}\\right)`, `\\left(${pb}\\right)`)}`,
-            });
+            g.forEach((gi, i) =>
+              add({
+                id: `mr-g${i}`,
+                latex: L`k_{mrg${i}}=${subXY(gi, G(pa), G(pb))}`,
+              })
+            );
             hessianPicture(add, f.body, pa, pb);
-            if (state.applied.has(row.id))
-              transforms.push({
-                index: rows.indexOf(row),
-                row,
-                linear: true,
-                m: [0, 1, 2, 3].map((i) => `k_{mrh${i}}`),
-              });
+            const on = state.active === row.id;
+            if (on) T = { m: (i) => `k_{mrh${i}}`, constant: true };
             lines.set(row.id, {
               badge: "Symbolic",
               kind: "symbolic",
@@ -606,74 +511,50 @@
                 gy: "k_{mrg1}",
               },
               describe: describeHessian,
-              chips: [applyChip(row.id, actions, "H(p)")],
+              chips: [applyChip(row.id, actions, "H(p)", on)],
             });
           }
         }
 
-        // ---- composing the transforms ----
-        // X_k, Y_k: the first k transforms one after another; then the
-        // slide from where things were, s from 0 to 1.
-        const N = transforms.length;
+        // ---- the transform, and the slide into it ----
+        // U, V: where (x, y) is drawn, s of the way from itself to T(x, y).
         add({ id: "mr-s", latex: `s_{mr}=${state.s}` });
-        for (let k = 1; k <= N; k++) {
-          const t = transforms[k - 1];
-          const X0 = k === 1 ? "x" : L`X_{mr${k - 1}}\left(x,y\right)`;
-          const Y0 = k === 1 ? "y" : L`Y_{mr${k - 1}}\left(x,y\right)`;
-          const [Xk, Yk] = t.linear
-            ? [
-                L`${t.m[0]}\left(${X0}\right)+${t.m[1]}\left(${Y0}\right)`,
-                L`${t.m[2]}\left(${X0}\right)+${t.m[3]}\left(${Y0}\right)`,
-              ]
-            : [
-                L`${t.P}\left(${X0},${Y0}\right)`,
-                L`${t.Q}\left(${X0},${Y0}\right)`,
-              ];
-          add({ id: `mr-X${k}`, latex: L`X_{mr${k}}\left(x,y\right)=${Xk}` });
-          add({ id: `mr-Y${k}`, latex: L`Y_{mr${k}}\left(x,y\right)=${Yk}` });
+        let inverse;
+        if (T) {
+          const X = L`${T.m(0, "x", "y")}x+${T.m(1, "x", "y")}y`;
+          const Y = L`${T.m(2, "x", "y")}x+${T.m(3, "x", "y")}y`;
+          add({ id: "mr-X", latex: L`X_{mr}\left(x,y\right)=${X}` });
+          add({ id: "mr-Y", latex: L`Y_{mr}\left(x,y\right)=${Y}` });
           add({
-            id: `mr-SX${k}`,
-            latex: L`U_{mr${k}}\left(x,y\right)=\left(1-s_{mr}\right)x+s_{mr}X_{mr${k}}\left(x,y\right)`,
+            id: "mr-U",
+            latex: L`U_{mr}\left(x,y\right)=\left(1-s_{mr}\right)x+s_{mr}X_{mr}\left(x,y\right)`,
           });
           add({
-            id: `mr-SY${k}`,
-            latex: L`V_{mr${k}}\left(x,y\right)=\left(1-s_{mr}\right)y+s_{mr}Y_{mr${k}}\left(x,y\right)`,
+            id: "mr-V",
+            latex: L`V_{mr}\left(x,y\right)=\left(1-s_{mr}\right)y+s_{mr}Y_{mr}\left(x,y\right)`,
           });
-          // While every transform so far is a matrix, the composite is one
-          // too, and its inverse moves curves given only by an equation.
-          if (transforms.slice(0, k).every((t) => t.linear)) {
-            const M = (i) => `n_{mr${k}${i}}`;
-            const prev = (i) =>
-              k === 1 ? ["1", "0", "0", "1"][i] : `c_{mr${k - 1}${i}}`;
-            const prod = [
-              L`${t.m[0]}${prev(0)}+${t.m[1]}${prev(2)}`,
-              L`${t.m[0]}${prev(1)}+${t.m[1]}${prev(3)}`,
-              L`${t.m[2]}${prev(0)}+${t.m[3]}${prev(2)}`,
-              L`${t.m[2]}${prev(1)}+${t.m[3]}${prev(3)}`,
-            ];
-            prod.forEach((p, i) =>
-              add({ id: `mr-c${k}${i}`, latex: `c_{mr${k}${i}}=${p}` })
-            );
+          // A matrix of numbers has an inverse, which moves a curve given
+          // only by an equation.
+          if (T.constant) {
+            const M = (i) => `n_{mr${i}}`;
             ["1", "0", "0", "1"].forEach((id, i) =>
               add({
-                id: `mr-n${k}${i}`,
-                latex: L`${M(i)}=\left(1-s_{mr}\right)${id}+s_{mr}c_{mr${k}${i}}`,
+                id: `mr-n${i}`,
+                latex: L`${M(i)}=\left(1-s_{mr}\right)${id}+s_{mr}${T.m(i, "0", "0")}`,
               })
             );
             const D = L`\left(${M(0)}${M(3)}-${M(1)}${M(2)}\right)`;
-            transforms[k - 1].inverse = [
+            inverse = [
               L`\frac{${M(3)}x-${M(1)}y}{${D}}`,
               L`\frac{-${M(2)}x+${M(0)}y}{${D}}`,
             ];
           }
         }
-        const mapsFor = (row) => {
-          if (choice.which === "all") return N;
-          const at = rows.indexOf(row);
-          return transforms.filter((t) => rows.indexOf(t.row) < at).length;
-        };
-        const U = (k, a, b) => L`U_{mr${k}}\left(${a},${b}\right)`;
-        const V = (k, a, b) => L`V_{mr${k}}\left(${a},${b}\right)`;
+        const U = (a, b) => L`U_{mr}\left(${a},${b}\right)`;
+        const V = (a, b) => L`V_{mr}\left(${a},${b}\right)`;
+        /** Where a point of the plane is drawn. */
+        const place = (a, b) =>
+          T ? L`\left(${U(a, b)},${V(a, b)}\right)` : L`\left(${a},${b}\right)`;
 
         // ---- vectors and products ----
         const vectors = new Map();
@@ -682,7 +563,6 @@
         for (const { row, r } of read) {
           if (r?.kind === "vector") {
             claimed.add(row.id);
-            const k = row.hidden ? 0 : mapsFor(row);
             const multiplied = read.some(
               (x) =>
                 x.r?.kind === "timesVector" && x.r.v === r.name && !x.row.hidden
@@ -691,19 +571,10 @@
               arrow(
                 add,
                 `v${row.id}`,
-                L`\left(0,0\right)`,
-                L`\left(${r.a},${r.b}\right)`,
+                place(0, 0),
+                place(r.a, r.b),
                 row.color,
-                k || multiplied ? 0.3 : 1
-              );
-            if (k && !row.hidden)
-              arrow(
-                add,
-                `V${row.id}`,
-                L`\left(${U(k, 0, 0)},${V(k, 0, 0)}\right)`,
-                L`\left(${U(k, r.a, r.b)},${V(k, r.a, r.b)}\right)`,
-                row.color,
-                1
+                multiplied && !T ? 0.3 : 1
               );
             lines.set(row.id, { badge: "Vector" });
           }
@@ -718,17 +589,9 @@
               });
               continue;
             }
-            const X = L`${E(r.A, 0)}\left(${v.a}\right)+${E(r.A, 1)}\left(${v.b}\right)`;
-            const Y = L`${E(r.A, 2)}\left(${v.a}\right)+${E(r.A, 3)}\left(${v.b}\right)`;
+            const [X, Y] = times(r.A, v.a, v.b);
             if (!row.hidden)
-              arrow(
-                add,
-                `p${row.id}`,
-                L`\left(0,0\right)`,
-                L`\left(${X},${Y}\right)`,
-                row.color,
-                1
-              );
+              arrow(add, `p${row.id}`, place(0, 0), place(X, Y), row.color, 1);
             lines.set(row.id, {
               badge: "Vector",
               watch: { x: X, y: Y },
@@ -740,21 +603,22 @@
             const A = byName.get(r.A)?.r;
             if (A?.kind !== "matrix") continue;
             claimed.add(row.id);
-            const X = L`${E(r.A, 0)}\left(${r.p}\right)+${E(r.A, 1)}\left(${r.q}\right)`;
-            const Y = L`${E(r.A, 2)}\left(${r.p}\right)+${E(r.A, 3)}\left(${r.q}\right)`;
+            const [X, Y] = times(r.A, r.p, r.q);
             if (!row.hidden) {
-              add({
-                id: `mr-tp0${row.id}`,
-                latex: L`\left(${r.p},${r.q}\right)`,
-                color: row.color,
-                pointOpacity: 0.3,
-              });
+              if (!T)
+                add({
+                  id: `mr-tp0${row.id}`,
+                  latex: L`\left(${r.p},${r.q}\right)`,
+                  color: row.color,
+                  pointOpacity: 0.3,
+                });
               add({
                 id: `mr-tp1${row.id}`,
-                latex: L`\left(${X},${Y}\right)`,
+                latex: place(X, Y),
                 color: row.color,
               });
             }
+            moved.add(row.id);
             lines.set(row.id, {
               badge: "Point",
               watch: { x: X, y: Y },
@@ -767,8 +631,15 @@
               B = byName.get(r.B)?.r;
             if (A?.kind !== "matrix" || B?.kind !== "matrix") continue;
             claimed.add(row.id);
+            if (A.varies || B.varies) {
+              lines.set(row.id, {
+                badge: "Not yet",
+                text: "Products of matrices with x or y inside are for later.",
+              });
+              continue;
+            }
             const e = (i, j) =>
-              L`${E(r.A, 2 * i)}${E(r.B, j)}+${E(r.A, 2 * i + 1)}${E(r.B, 2 + j)}`;
+              L`${E(r.A, 2 * i, 0, 0)}${E(r.B, j, 0, 0)}+${E(r.A, 2 * i + 1, 0, 0)}${E(r.B, 2 + j, 0, 0)}`;
             lines.set(row.id, {
               badge: "Matrix",
               watch: { a: e(0, 0), b: e(0, 1), c: e(1, 0), d: e(1, 1) },
@@ -791,79 +662,112 @@
           min: String(Math.floor(xs[0] - span)),
           max: String(Math.ceil(xs[1] + span)),
         };
-        for (const { row, r } of read) {
-          if (!r || row.hidden) continue;
-          const k = mapsFor(row);
-          if (!k) continue;
-          const copy = (h) =>
-            add({ id: `mr-copy-${row.id}`, color: row.color, ...h });
-          if (r.kind === "explicit") {
-            fade.add(row.id);
-            // Hidden: Desmos draws g(x) = … itself.
-            add({
-              id: `mr-g-${row.id}`,
-              latex: L`g_{mrc${row.id.replace(/\W/g, "")}}\left(${r.of}\right)=${r.body}`,
-              hidden: true,
-            });
-            const g = L`g_{mrc${row.id.replace(/\W/g, "")}}\left(t\right)`;
-            const [a, b] = r.of === "x" ? ["t", g] : [g, "t"];
-            copy({
-              latex: L`\left(${U(k, a, b)},${V(k, a, b)}\right)`,
-              parametricDomain: domain,
-            });
-          } else if (r.kind === "parametric" || r.kind === "point") {
-            fade.add(row.id);
-            copy({
-              latex: L`\left(${U(k, r.a, r.b)},${V(k, r.a, r.b)}\right)`,
-              ...(r.kind === "parametric"
-                ? {
-                    parametricDomain: row.parametricDomain ?? {
-                      min: "0",
-                      max: "1",
-                    },
-                  }
-                : {}),
-            });
-          } else if (r.kind === "implicit") {
-            const inv = transforms[k - 1].inverse;
-            if (!inv) {
-              lines.set(row.id, {
-                badge: "Not moved",
-                text: "A curve given only by an equation needs the map's inverse.",
+        if (T)
+          for (const { row, r } of read) {
+            if (!r || row.hidden) continue;
+            const copy = (h) =>
+              add({ id: `mr-copy-${row.id}`, color: row.color, ...h });
+            if (r.kind === "explicit") {
+              moved.add(row.id);
+              // Hidden: Desmos draws g(x) = … itself.
+              const g = `g_{mrc${row.id.replace(/\W/g, "")}}`;
+              add({
+                id: `mr-g-${row.id}`,
+                latex: L`${g}\left(${r.of}\right)=${r.body}`,
+                hidden: true,
               });
-              continue;
+              const gt = L`${g}\left(t\right)`;
+              const [a, b] = r.of === "x" ? ["t", gt] : [gt, "t"];
+              copy({ latex: place(a, b), parametricDomain: domain });
+            } else if (r.kind === "parametric" || r.kind === "point") {
+              moved.add(row.id);
+              copy({
+                latex: place(r.a, r.b),
+                ...(r.kind === "parametric"
+                  ? {
+                      parametricDomain: row.parametricDomain ?? {
+                        min: "0",
+                        max: "1",
+                      },
+                    }
+                  : {}),
+              });
+            } else if (r.kind === "implicit") {
+              if (inverse) {
+                moved.add(row.id);
+                copy({ latex: subXY(r.latex, G(inverse[0]), G(inverse[1])) });
+              } else if (r.latex.split("=").length === 2) {
+                // No inverse to write down: the curve is traced here, and
+                // Desmos carries the ends of its short pieces through the
+                // matrix, live (sliders, the slide in).
+                const pad = span / 2;
+                const seg = MatrixEngine.implicitSegments(
+                  r.latex,
+                  {
+                    left: bounds.left - pad,
+                    right: bounds.right + pad,
+                    bottom: bounds.bottom - pad,
+                    top: bounds.top + pad,
+                  },
+                  sliders,
+                  320
+                );
+                const id = row.id.replace(/\W/g, "");
+                const list = (k) => L`Z_{mr${k.toLowerCase()}${id}}`;
+                for (const k of ["x1", "y1", "x2", "y2"])
+                  add({
+                    id: `mr-i${k}-${row.id}`,
+                    latex: L`${list(k)}=\left[${seg[k].map((v) => v.toFixed(4)).join(",")}\right]`,
+                  });
+                moved.add(row.id);
+                const along = (a, b) =>
+                  L`${list(a)}+t\left(${list(b)}-${list(a)}\right)`;
+                copy({
+                  latex: place(along("x1", "x2"), along("y1", "y2")),
+                  parametricDomain: { min: "0", max: "1" },
+                  lineWidth: 2.5,
+                });
+              }
             }
-            fade.add(row.id);
-            copy({
-              latex: subXY(
-                r.latex,
-                L`\left(${inv[0]}\right)`,
-                L`\left(${inv[1]}\right)`
-              ),
-            });
           }
-        }
 
-        // The grid: x = k and y = k, moved by every transform.
-        if (N && choice.grid === "bend") {
-          add({ id: "mr-K", latex: L`K_{mr}=\left[-12,...,12\right]` });
-          for (const [i, [a, b]] of [
-            ["K_{mr}", "t"],
-            ["t", "K_{mr}"],
-          ].entries())
+        // The plane itself: x = k and y = k, the axes darker. Only the
+        // transformed plane is shown, so Desmos's own grid goes.
+        if (T) {
+          add({
+            id: "mr-K",
+            latex: L`K_{mr}=\left[-20,-19.5,...,20\right]`,
+          });
+          const lines2 = [
+            ["K_{mr}", "t", "#6b8fb8", 1, 0.5],
+            ["t", "K_{mr}", "#6b8fb8", 1, 0.5],
+            ["0", "t", "#3d5f8f", 2.2, 0.95],
+            ["t", "0", "#3d5f8f", 2.2, 0.95],
+          ];
+          lines2.forEach(([a, b, color, width, opacity], i) =>
             add({
               id: `mr-grid${i}`,
-              latex: L`\left(${U(N, a, b)},${V(N, a, b)}\right)`,
-              parametricDomain: { min: "-12", max: "12" },
-              color: "#6b8fb8",
-              lineWidth: 1,
-              lineOpacity: 0.45,
-            });
+              latex: place(a, b),
+              parametricDomain: { min: "-20", max: "20" },
+              color,
+              lineWidth: width,
+              lineOpacity: opacity,
+            })
+          );
+        }
+        const settings = JSON.stringify(!!T);
+        if (settings !== state.settings) {
+          state.settings = settings;
+          calc.updateSettings({
+            showGrid: !T,
+            showXAxis: !T,
+            showYAxis: !T,
+          });
         }
 
-        // Originals fade under a transform; back when it is off.
+        // Under a transform the originals go: only the moved copies show.
         for (const row of rows) {
-          const want = fade.has(row.id) ? "0.25" : "1";
+          const want = T && moved.has(row.id) ? "0" : "1";
           if (
             (row.lineOpacity ?? "1") !== want ||
             (row.pointOpacity ?? "1") !== want
@@ -930,7 +834,7 @@
        * makes of it (a parallelogram at T(p)): the Jacobian is the best
        * straight approximation of the bend. î and ĵ go where J sends them.
        */
-      function jacobianPicture(add, color, P, Q, at, a, b) {
+      function jacobianPicture(add, P, Q, at, a, b) {
         const h = "0.6";
         const T = (u, v) =>
           L`\left(${P}\left(${u},${v}\right),${Q}\left(${u},${v}\right)\right)`;
@@ -1108,41 +1012,29 @@
         return `at p: λ = ${n(l1)}, ${n(l2)}, ${shape}${verdict}`;
       }
 
-      function onOff(id, actions) {
+      /** Switching a matrix on switches any other transform off. */
+      function onOff(id, actions, on) {
         const key = `${id}:onoff`;
         actions.set(key, () => {
-          if (state.off.has(id)) {
-            state.off.delete(id);
-            slideIn();
-          } else state.off.add(id);
+          state.active = on ? null : id;
+          if (!on) slideIn();
           read(true);
         });
-        return {
-          key,
-          label: state.off.has(id) ? "Switch on" : "Switch off",
-          on: false,
-        };
+        return { key, label: on ? "Switch off" : "Switch on", on: false };
       }
-      function animateChip(id, actions) {
-        const key = `${id}:animate`;
+      function animateChip(actions) {
+        const key = "again:animate";
         actions.set(key, () => slideIn(true));
         return { key, label: "▶ Again", on: false };
       }
-      function applyChip(id, actions, what) {
+      function applyChip(id, actions, what, on) {
         const key = `${id}:apply`;
         actions.set(key, () => {
-          if (state.applied.has(id)) state.applied.delete(id);
-          else {
-            state.applied.add(id);
-            slideIn();
-          }
+          state.active = on ? null : id;
+          if (!on) slideIn();
           read(true);
         });
-        return {
-          key,
-          label: `Apply ${what} to the graph`,
-          on: state.applied.has(id),
-        };
+        return { key, label: `Apply ${what} to the graph`, on };
       }
       /** s from 0 to 1: everything slides from where it was. */
       function slideIn(always = false) {
@@ -1275,6 +1167,7 @@
       );
 
       // ---- scenes ----------------------------------------------------------
+      const SWIRL = L`we^{-\frac{x^{2}+y^{2}}{8}}`;
       const SCENES = {
         matrix: () => ({
           rows: [
@@ -1285,20 +1178,24 @@
             L`\left(2,1\right)`,
             L`\overrightarrow{v}=\left\langle 1,2\right\rangle`,
           ],
+          active: 1,
           bounds: { left: -8, right: 8, bottom: -5, top: 5 },
-          help: "A matrix on its own row transforms the whole graph: the sine, the circle, the point and the vector move, and the originals fade. Drag k, switch A off and on, or ▶ to watch it slide from the identity.",
+          help: "A matrix on its own row transforms the whole graph, and only the transformed plane is shown: the grid, the axes, the sine, the circle, the point and the vector, all sheared. Drag k, switch A off and on, or ▶ to watch it slide from where things were.",
         }),
-        twist: () => ({
+        swirl: () => ({
           rows: [
-            L`T\left(x,y\right)=\left(x+\frac{\sin\left(y\right)}{2},y+\frac{\sin\left(x\right)}{2}\right)`,
-            L`y=\frac{x^{2}}{4}-2`,
-            L`\left(3\cos t,3\sin t\right)`,
-            L`\left(1,1\right)`,
-            L`x^{2}-y^{2}=1`,
+            L`A=\begin{bmatrix}\cos\left(${SWIRL}\right)&-\sin\left(${SWIRL}\right)\\\sin\left(${SWIRL}\right)&\cos\left(${SWIRL}\right)\end{bmatrix}`,
+            "w=2",
+            L`y=\frac{x}{2}+1`,
+            "y=-2",
+            L`\frac{x^{2}}{9}+\frac{y^{2}}{4}=1`,
+            L`\left(2+\cos t,\sin t\right)`,
+            L`\left(2,0\right)`,
           ],
-          domains: { 3: { min: "0", max: L`2\pi` } },
-          bounds: { left: -8, right: 8, bottom: -5, top: 5 },
-          help: "A map T(x, y) = (…, …), written with round brackets as a point is, bends the plane the way a matrix shears it: straight grid lines come out curved. The hyperbola, given only by an equation, is not moved: that would need T's inverse.",
+          domains: { 6: { min: "0", max: L`2\pi` } },
+          active: 1,
+          bounds: { left: -6, right: 6, bottom: -4, top: 4 },
+          help: "A rotation whose angle depends on where you are: w at the centre, nothing far away. A matrix with x and y inside twists the plane instead of shearing it. Every row moves, the ellipse too, though it is given only by an equation. Drag w.",
         }),
         multiply: () => ({
           rows: [
@@ -1310,22 +1207,22 @@
             L`B\left(1,1\right)`,
             "BA",
           ],
-          off: [1, 3],
           bounds: { left: -6, right: 6, bottom: -4, top: 4 },
-          help: "A matrix multiplied with something moves only that: A times the vector v is v turned by the angle a (Desmos keeps θ for polar graphs, so it cannot be a slider), B(1, 1) the point stretched. BA is A then B. A and B are switched off here; switch both on and the graph is turned, then stretched.",
+          help: "A matrix multiplied with something works that out: A times the vector v is v turned by the angle a (Desmos keeps θ for polar graphs, so it cannot be a slider), B(1, 1) the point stretched, BA is A then B. Switch A or B on and it moves the whole graph; switching one on switches the other off.",
         }),
         jacobian: () => ({
           rows: [
-            L`T\left(x,y\right)=\left(x^{2}-y^{2},2xy\right)`,
-            JAC[choice.jac]("T"),
+            L`A=\begin{bmatrix}x&-y\\y&x\end{bmatrix}`,
+            L`J\left(A\right)`,
+            "y=1",
+            L`\left(x-2\right)^{2}+y^{2}=0.5`,
           ],
-          off: [1],
           point: [1, 0.6],
           bounds: { left: -1.5, right: 3.5, bottom: -0.5, top: 2.5 },
-          help: "Drag p. The grey square near p is carried by T to the red bent shape near T(p); J(p) makes the dashed blue parallelogram, the best straight copy of the bend. det J is how much areas grow there. ‘Apply J(p) to the graph’ makes J(p) a matrix that moves everything.",
+          help: "A = [x −y; y x] sends (x, y) to (x² − y², 2xy): squaring, for complex numbers. Drag p: the grey square near p is carried by A to the red bent shape; J(A) at p makes the dashed blue parallelogram, the best straight copy of the bend, and det J is how much areas grow there. Switch A on to see the whole plane folded.",
         }),
         hessian: () => ({
-          rows: [L`f\left(x,y\right)=x^{3}-3x+y^{2}`, HESS[choice.hess]("f")],
+          rows: [L`f\left(x,y\right)=x^{3}-3x+y^{2}`, L`H\left(f\right)`],
           point: [0.4, 0.8],
           bounds: { left: -3.5, right: 3.5, bottom: -2.3, top: 2.3 },
           help: "Drag p over the contours of f. The bars are where f curves most and least (blue up, red down), and the purple curve is the shape of f near p: an ellipse over a bowl, a hyperbola over a saddle. At (1, 0) it is a minimum, at (−1, 0) a saddle.",
@@ -1336,9 +1233,9 @@
         state.scene = name;
         const s = SCENES[name]();
         state.helpers.clear();
-        state.off = new Set((s.off ?? []).map((i) => `r${i}`));
-        state.applied.clear();
+        state.active = s.active ? `r${s.active}` : null;
         state.s = 1;
+        state.settings = "";
         values.clear();
         calc.setBlank();
         calc.setExpressions(

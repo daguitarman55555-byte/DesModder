@@ -8,7 +8,13 @@ const path = require("node:path");
 
 const ROOT = path.join(__dirname, "../../..");
 const URL = "http://localhost:8765/matrix-rows/index.html";
-const SCENES = ["matrix", "twist", "multiply", "jacobian", "hessian"];
+const SCENES = ["matrix", "swirl", "multiply", "jacobian", "hessian"];
+// After the first picture: a chip to press, for a second picture.
+const THEN = {
+  matrix: ["again:animate", "mid", 500],
+  multiply: ["r1:onoff", "on", 2500],
+  jacobian: ["r1:onoff", "on", 2500],
+};
 
 (async () => {
   const browser = await puppeteer.launch({ headless: true });
@@ -41,23 +47,17 @@ const SCENES = ["matrix", "twist", "multiply", "jacobian", "hessian"];
     await page.screenshot({
       path: path.join(ROOT, `docs/assets/matrix-rows-${scene}.png`),
     });
-    // The same scene with every transform it offers switched on.
-    const chips = await page.$$eval(".mr-line .chip", (cs) =>
-      cs
-        .map((c) => c.dataset.action)
-        .filter((a) => a.endsWith(":onoff") || a.endsWith(":apply"))
-    );
-    const toClick = chips.filter((a) =>
-      scene === "multiply" ? a.endsWith(":onoff") : a.endsWith(":apply")
-    );
-    if (!toClick.length) continue;
-    for (const action of toClick) {
-      await page.click(`.mr-line .chip[data-action="${action}"]`);
-      await new Promise((r) => setTimeout(r, 600));
-    }
-    await new Promise((r) => setTimeout(r, 2500));
+    if (!THEN[scene]) continue;
+    const [action, suffix, wait] = THEN[scene];
+    await page.click(`.mr-line .chip[data-action="${action}"]`);
+    // Squaring folds the whole plane: worth seeing from further out.
+    if (scene === "jacobian")
+      await page.evaluate(() =>
+        calc.setMathBounds({ left: -5, right: 7, bottom: -7, top: 7 })
+      );
+    await new Promise((r) => setTimeout(r, wait));
     await page.screenshot({
-      path: path.join(ROOT, `docs/assets/matrix-rows-${scene}-on.png`),
+      path: path.join(ROOT, `docs/assets/matrix-rows-${scene}-${suffix}.png`),
     });
   }
   await browser.close();

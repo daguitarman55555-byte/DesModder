@@ -681,6 +681,7 @@ var MatrixEngine = (() => {
     bmatrix: () => bmatrix,
     determinant: () => determinant,
     hessian: () => hessian,
+    implicitSegments: () => implicitSegments,
     init: () => init,
     jacobian: () => jacobian,
     simplify: () => simplify
@@ -4513,7 +4514,7 @@ var MatrixEngine = (() => {
     },
     {
       symbol: "Beta",
-      name: "the beta function B",
+      name: "the beta function \u03B2",
       notation: `\\operatorname{Beta}${L("#1,#2")}`,
       arity: 2,
       evaluate: beta,
@@ -4732,6 +4733,9 @@ var MatrixEngine = (() => {
     }
   ];
   var BY_SYMBOL = new Map(SPECIAL_FUNCTIONS.map((f) => [f.symbol, f]));
+  function specialFunction(symbol) {
+    return BY_SYMBOL.get(symbol);
+  }
   var DESMOS_OPERATOR_NAMES = [
     // Not B, S, C, J, K: single letters a graph already uses for its own
     // things (C is every integration constant).
@@ -4759,6 +4763,44 @@ var MatrixEngine = (() => {
   });
 
   // src/symbolic/evaluate.ts
+  var FUNCTIONS = {
+    sin: Math.sin,
+    cos: Math.cos,
+    tan: Math.tan,
+    cot: (x) => 1 / Math.tan(x),
+    sec: (x) => 1 / Math.cos(x),
+    csc: (x) => 1 / Math.sin(x),
+    arcsin: Math.asin,
+    arccos: Math.acos,
+    arctan: Math.atan,
+    arccot: (x) => Math.PI / 2 - Math.atan(x),
+    arcsec: (x) => Math.acos(1 / x),
+    arccsc: (x) => Math.asin(1 / x),
+    sinh: Math.sinh,
+    cosh: Math.cosh,
+    tanh: Math.tanh,
+    // The reciprocal hyperbolics, which the derivative table emits and JavaScript
+    // does not provide. Without them a correct derivative of tanh evaluates to
+    // NaN and the numeric check passes by never having tested anything.
+    coth: (x) => 1 / Math.tanh(x),
+    sech: (x) => 1 / Math.cosh(x),
+    csch: (x) => 1 / Math.sinh(x),
+    arcsinh: Math.asinh,
+    arccosh: Math.acosh,
+    arctanh: Math.atanh,
+    exp: Math.exp,
+    ln: Math.log,
+    log: Math.log10,
+    sqrt: Math.sqrt,
+    abs: Math.abs,
+    sign: Math.sign,
+    // The unit step, typed by name for the transforms. One at 0, as Desmos's
+    // own piecewise {x ≥ 0: 1, 0} would be.
+    heaviside: (x) => Number.isNaN(x) ? NaN : x >= 0 ? 1 : 0,
+    floor: Math.floor,
+    ceil: Math.ceil,
+    round: Math.round
+  };
   var LANCZOS = [
     0.9999999999998099,
     676.5203681218851,
@@ -4781,6 +4823,109 @@ var MatrixEngine = (() => {
     for (let i = 1; i < LANCZOS.length; i += 1)
       a += LANCZOS[i] / (w + i);
     return Math.sqrt(2 * Math.PI) * Math.pow(t, w + 0.5) * Math.exp(-t) * a;
+  }
+  function evaluate(node, bindings) {
+    switch (node.type) {
+      case "Constant":
+        return node.value;
+      case "Identifier": {
+        if (node.symbol === "pi")
+          return Math.PI;
+        if (node.symbol === "e")
+          return Math.E;
+        return bindings[node.symbol] ?? NaN;
+      }
+      case "Negative":
+        return -evaluate(node.arg, bindings);
+      case "FunctionCall": {
+        const fn = FUNCTIONS[node.callee.symbol];
+        if (fn !== void 0 && node.args.length === 1)
+          return fn(evaluate(node.args[0], bindings));
+        const special = specialFunction(node.callee.symbol);
+        if (special === void 0 || special.arity !== node.args.length)
+          return NaN;
+        return special.evaluate(
+          ...node.args.map((arg) => evaluate(arg, bindings))
+        );
+      }
+      case "Factorial": {
+        const value = evaluate(node.arg, bindings);
+        if (Number.isInteger(value)) {
+          if (value < 0)
+            return NaN;
+          let total = 1;
+          for (let i = 2; i <= value; i += 1)
+            total *= i;
+          return total;
+        }
+        return gamma(value + 1);
+      }
+      case "RepeatedOperator": {
+        const start = Math.round(evaluate(node.start, bindings));
+        const end = Math.round(evaluate(node.end, bindings));
+        if (!Number.isFinite(start) || !Number.isFinite(end))
+          return NaN;
+        const isSum = node.name === "Sum";
+        let total = isSum ? 0 : 1;
+        for (let i = start; i <= end; i += 1) {
+          const value = evaluate(node.expression, {
+            ...bindings,
+            [node.index.symbol]: i
+          });
+          if (isSum)
+            total += value;
+          else
+            total *= value;
+        }
+        return total;
+      }
+      case "Piecewise": {
+        const holds = node.condition === true || conditionHolds(node.condition, bindings);
+        return evaluate(holds ? node.consequent : node.alternate, bindings);
+      }
+      case "BinaryOperator": {
+        const left = evaluate(node.left, bindings);
+        const right = evaluate(node.right, bindings);
+        switch (node.name) {
+          case "Add":
+            return left + right;
+          case "Subtract":
+            return left - right;
+          case "Multiply":
+          case "CrossMultiply":
+            return left * right;
+          case "Divide":
+            return left / right;
+          case "Exponent":
+            return Math.pow(left, right);
+        }
+        return NaN;
+      }
+      default:
+        return NaN;
+    }
+  }
+  var COMPARE = {
+    "<": (a, b) => a < b,
+    "<=": (a, b) => a <= b,
+    "=": (a, b) => a === b,
+    ">=": (a, b) => a >= b,
+    ">": (a, b) => a > b
+  };
+  function conditionHolds(condition, bindings) {
+    const links = condition.type === "Comparator" ? [[condition.left, condition.operator, condition.right]] : condition.type === "ComparatorChain" ? condition.symbols.map((symbol, i) => [
+      condition.args[i],
+      symbol,
+      condition.args[i + 1]
+    ]) : [];
+    if (links.length === 0)
+      return false;
+    return links.every(
+      ([left, operator, right]) => (COMPARE[operator] ?? (() => false))(
+        evaluate(left, bindings),
+        evaluate(right, bindings)
+      )
+    );
   }
 
   // node_modules/decimal.js/decimal.mjs
@@ -7482,6 +7627,60 @@ var MatrixEngine = (() => {
   var g = (s) => String.raw`\left(${s}\right)`;
   function determinant([[a, b], [c, e]]) {
     return simplify(`${g(a)}${g(e)}-${g(b)}${g(c)}`);
+  }
+  function implicitSegments(latex, box, bindings, cells = 160) {
+    const [lhs, rhs] = latex.split("=");
+    const l = tree(lhs);
+    const r = tree(rhs ?? "0");
+    const F = (x, y) => {
+      const b = { ...bindings, x, y };
+      return evaluate(l, b) - evaluate(r, b);
+    };
+    const out = {
+      x1: [],
+      y1: [],
+      x2: [],
+      y2: []
+    };
+    const nx = cells;
+    const ny = Math.round(
+      cells * (box.top - box.bottom) / (box.right - box.left)
+    );
+    const hx = (box.right - box.left) / nx;
+    const hy = (box.top - box.bottom) / ny;
+    const v = [];
+    for (let i = 0; i <= nx; i++) {
+      v.push([]);
+      for (let j = 0; j <= ny; j++)
+        v[i].push(F(box.left + i * hx, box.bottom + j * hy));
+    }
+    const cross = (xa, ya, fa, xb, yb, fb) => {
+      if (!Number.isFinite(fa) || !Number.isFinite(fb))
+        return void 0;
+      if (fa < 0 === fb < 0)
+        return void 0;
+      const t = fa / (fa - fb);
+      return [xa + t * (xb - xa), ya + t * (yb - ya)];
+    };
+    for (let i = 0; i < nx; i++)
+      for (let j = 0; j < ny; j++) {
+        const x0 = box.left + i * hx, x1 = x0 + hx;
+        const y0 = box.bottom + j * hy, y1 = y0 + hy;
+        const [a, b, c, d2] = [v[i][j], v[i + 1][j], v[i + 1][j + 1], v[i][j + 1]];
+        const hits = [
+          cross(x0, y0, a, x1, y0, b),
+          cross(x1, y0, b, x1, y1, c),
+          cross(x1, y1, c, x0, y1, d2),
+          cross(x0, y1, d2, x0, y0, a)
+        ].filter((p) => p !== void 0);
+        for (let k = 0; k + 1 < hits.length; k += 2) {
+          out.x1.push(hits[k][0]);
+          out.y1.push(hits[k][1]);
+          out.x2.push(hits[k + 1][0]);
+          out.y2.push(hits[k + 1][1]);
+        }
+      }
+    return out;
   }
   function bmatrix([[a, b], [c, e]]) {
     return String.raw`\begin{bmatrix}${a}&${b}\\${c}&${e}\end{bmatrix}`;
