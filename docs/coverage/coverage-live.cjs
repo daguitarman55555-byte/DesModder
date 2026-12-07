@@ -412,8 +412,15 @@ async function runOne(page, p) {
     return { status: "missing", label: answer.label, why: answer.note ?? "" };
   // The row itself goes before the check: while it is in the graph the
   // plugin works it out again on every change, and the check's helper rows
-  // wait behind that. Its definitions stay, for answers that name them.
-  await page.evaluate((id) => Calc.removeExpression({ id }), target);
+  // wait behind that. The special functions' definitions are the plugin's,
+  // not rows, and go with it: an answer naming one (ζ, Li₂, Γ, ψ) keeps
+  // its row.
+  const special =
+    /\\zeta|\\Gamma|\\psi|\\operatorname\{(?:Li|Ei|Si|Ci|li|erf|erfi|erfc|Beta|BesselJ)\}/.test(
+      answer.latex ?? ""
+    );
+  if (!special)
+    await page.evaluate((id) => Calc.removeExpression({ id }), target);
   await wait(300);
   let result;
   try {

@@ -1051,302 +1051,352 @@
   "ser-01": {
     "cat": "series",
     "case": "Basel problem ζ(2)",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{\\pi^{2}}{6}"
   },
   "ser-02": {
     "cat": "series",
     "case": "alternating harmonic",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\ln\\left(2\\right)"
   },
   "ser-03": {
     "cat": "series",
     "case": "telescoping 1/(n(n+1))",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "1"
   },
   "ser-04": {
     "cat": "series",
     "case": "arithmetico-geometric n/2ⁿ",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "2"
   },
   "ser-05": {
     "cat": "series",
     "case": "polynomial times geometric n²/2ⁿ",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "6"
   },
   "ser-06": {
     "cat": "series",
     "case": "exponential series 1/n!",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "e"
   },
   "ser-07": {
     "cat": "series",
     "case": "Leibniz series for π/4",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{\\pi}{4}"
   },
   "ser-08": {
     "cat": "series",
     "case": "ζ(4)",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{\\pi^{4}}{90}"
   },
   "ser-09": {
     "cat": "series",
     "case": "1/(n²+1): coth by partial fractions in ℂ",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{\\pi\\operatorname{coth}\\left(\\pi\\right)}{2}-\\frac{1}{2}"
   },
   "ser-10": {
     "cat": "series",
     "case": "telescoping 1/(4n²−1)",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{1}{2}"
   },
   "ser-11": {
     "cat": "series",
     "case": "log series at 1/2: 1/(n2ⁿ)",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\ln\\left(2\\right)"
   },
   "ser-12": {
     "cat": "series",
     "case": "power series of eˣ",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "e^{x}"
   },
   "ser-13": {
     "cat": "series",
     "case": "power series with even powers: cos x",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\cos\\left(x\\right)"
   },
   "ser-14": {
     "cat": "series",
     "case": "logarithmic power series xⁿ/n",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "-\\ln\\left(1-x\\right)"
   },
   "ser-15": {
     "cat": "series",
     "case": "differentiated geometric series nxⁿ",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{x}{\\left(x-1\\right)^{2}}"
   },
   "ser-16": {
     "cat": "series",
     "case": "central binomial generating function",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{1}{\\sqrt{-4x+1}}"
   },
   "ser-17": {
     "cat": "series",
     "case": "alternating ζ(2): η(2)",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{\\pi^{2}}{12}"
   },
   "ser-18": {
     "cat": "series",
     "case": "odd reciprocal squares",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{\\pi^{2}}{8}"
   },
   "ser-19": {
     "cat": "series",
     "case": "Apéry's constant ζ(3)",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\zeta\\left(3\\right)"
   },
   "ser-20": {
     "cat": "series",
     "case": "Bessel value 1/(n!)² = I₀(2)",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "missing",
+    "label": "Undecided",
+    "why": "This term's shape has no method here."
   },
   "ser-21": {
     "cat": "series",
     "case": "Fourier value sin n/n",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{\\pi-1}{2}"
   },
   "ser-22": {
     "cat": "series",
     "case": "real part of a complex geometric series",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{1-\\frac{\\cos\\left(1\\right)}{2}}{\\frac{5}{4}-\\cos\\left(1\\right)}"
   },
   "ser-23": {
     "cat": "series",
     "case": "telescoping with factorials n/(n+1)!",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "1"
   },
   "ser-24": {
     "cat": "series",
     "case": "three-factor telescoping",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{1}{4}"
   },
   "ser-25": {
     "cat": "series",
     "case": "alternating arithmetico-geometric",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "-\\frac{3}{16}"
   },
   "ser-26": {
     "cat": "series",
     "case": "reciprocal central binomials",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{1}{3}+\\frac{4\\arcsin\\left(\\frac{1}{2}\\right)}{3\\sqrt{3}}"
   },
   "ser-27": {
     "cat": "series",
     "case": "polynomial over factorial (n+1)²/n!",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "5e"
   },
   "ser-28": {
     "cat": "series",
     "case": "telescoping from 2: 1/(n²−1)",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{3}{4}"
   },
   "ser-30": {
     "cat": "series",
     "case": "log of a product (infinite product)",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "-\\ln\\left(2\\right)"
   },
   "ser-29": {
     "cat": "series",
     "case": "telescoping arctangents",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{\\pi}{4}"
   },
   "ser-32": {
     "cat": "series",
     "case": "integrated geometric series xⁿ/(n+1)",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "-\\frac{\\ln\\left(1-x\\right)}{x}"
   },
   "ser-31": {
     "cat": "series",
     "case": "telescoping 1/n² − 1/(n+1)²",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "1"
   },
   "ser-33": {
     "cat": "series",
     "case": "arctan power series",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\arctan\\left(x\\right)"
   },
   "ser-34": {
     "cat": "series",
     "case": "cubic over geometric n³/3ⁿ",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{33}{8}"
   },
   "ser-35": {
     "cat": "series",
     "case": "even factorials: cosh 1",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\cosh\\left(1\\right)"
   },
   "ser-36": {
     "cat": "series",
     "case": "alternating log series at 1/3",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\ln\\left(\\frac{4}{3}\\right)"
   },
   "ser-37": {
     "cat": "series",
     "case": "dilogarithm at 1/2",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\operatorname{Li}_{2}\\left(\\frac{1}{2}\\right)"
   },
   "ser-38": {
     "cat": "series",
     "case": "multisection: every third term of eˣ",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{e^{x}+2\\left(e^{-\\frac{x}{2}}\\cos\\left(\\frac{x\\sqrt{3}}{2}\\right)\\right)}{3}"
   },
   "ser-40": {
     "cat": "series",
     "case": "Fourier sawtooth sin(nx)/n",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{\\pi-\\operatorname{mod}\\left(x,2\\pi\\right)}{2}"
   },
   "ser-39": {
     "cat": "series",
     "case": "Fourier series cos(nx)/n² (a parabola)",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{\\left(\\operatorname{mod}\\left(x,2\\pi\\right)\\right)^{2}}{4}-\\frac{\\pi\\operatorname{mod}\\left(x,2\\pi\\right)}{2}+\\frac{\\pi^{2}}{6}"
   },
   "ser-41": {
     "cat": "series",
     "case": "alternating Fourier series: x/2",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "-\\frac{\\pi-\\operatorname{mod}\\left(x+\\pi,2\\pi\\right)}{2}"
   },
   "ser-42": {
     "cat": "series",
     "case": "digamma-type 1/(3n+1) alternating",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{\\pi\\sqrt{3}}{9}+\\frac{\\ln\\left(2\\right)}{3}"
   },
   "ser-44": {
     "cat": "series",
     "case": "exponential decay ke^{−k}",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{1}{\\frac{1}{e}-2+e}"
   },
   "ser-43": {
     "cat": "series",
     "case": "ζ(6)",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{\\pi^{6}}{945}"
   },
   "ser-45": {
     "cat": "series",
     "case": "finite power sum in closed form Σk³",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{n^{4}+2n^{3}+n^{2}}{4}"
   },
   "ser-46": {
     "cat": "series",
     "case": "finite binomial identity Σ C(n,k)²",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{\\left(2n\\right)!}{n!^{2}}"
   },
   "ser-47": {
     "cat": "series",
     "case": "finite telescoping Σ 1/(k(k+1))",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "1-\\frac{1}{n+1}"
   },
   "ser-48": {
     "cat": "series",
     "case": "finite geometric with a symbolic ratio",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{1-r^{n+1}}{1-r}"
   },
   "ser-49": {
     "cat": "series",
     "case": "partial fractions with a log: 1/(n(2n+1))",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "2-\\ln\\left(4\\right)"
   },
   "ser-50": {
     "cat": "series",
     "case": "power series nxⁿ/n! = xeˣ",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "xe^{x}"
   },
   "ode-02": {
     "cat": "odes",

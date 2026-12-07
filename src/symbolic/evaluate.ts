@@ -93,6 +93,20 @@ export function gamma(z: number): number {
   return Math.sqrt(2 * Math.PI) * Math.pow(t, w + 0.5) * Math.exp(-t) * a;
 }
 
+/**
+ * Desmos's nCr: the product formula at whole numbers, which stays exact past
+ * where Γ's ratio would round, and Γ(n+1)/(Γ(k+1)Γ(n−k+1)) elsewhere.
+ */
+function choose(n: number, k: number): number {
+  if (Number.isInteger(n) && Number.isInteger(k)) {
+    if (k < 0 || (n >= 0 && k > n)) return 0;
+    let out = 1;
+    for (let i = 0; i < k; i++) out = (out * (n - i)) / (i + 1);
+    return out;
+  }
+  return gamma(n + 1) / (gamma(k + 1) * gamma(n - k + 1));
+}
+
 export function evaluate(node: Node, bindings: Bindings): number {
   switch (node.type) {
     case "Constant":
@@ -108,6 +122,17 @@ export function evaluate(node: Node, bindings: Bindings): number {
       const fn = FUNCTIONS[node.callee.symbol];
       if (fn !== undefined && node.args.length === 1)
         return fn(evaluate(node.args[0], bindings));
+      // Desmos's mod(a, b) takes the sign of b: a − b⌊a/b⌋.
+      if (node.callee.symbol === "mod" && node.args.length === 2) {
+        const a = evaluate(node.args[0], bindings);
+        const b = evaluate(node.args[1], bindings);
+        return a - b * Math.floor(a / b);
+      }
+      if (node.callee.symbol === "nCr" && node.args.length === 2)
+        return choose(
+          evaluate(node.args[0], bindings),
+          evaluate(node.args[1], bindings)
+        );
       // Γ, ψ, Li₂, Si, Ei and the rest (special.ts), looked up at call time
       // because that module imports gamma from this one.
       const special = specialFunction(node.callee.symbol);

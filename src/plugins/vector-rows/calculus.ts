@@ -36,6 +36,7 @@ import { seriesFallback } from "../../calculus/seriesSum";
 import { toNode as exactNode } from "../../calculus/exact";
 import { exactConstant, type Bound, type Limit } from "../../calculus/definite";
 import { findLimit } from "../../calculus/limit";
+import { sumInClosedForm } from "../../calculus/summation";
 import { theoremDefinite } from "../../calculus/definiteTheorems";
 import {
   agreesUnderTheSign,
@@ -104,7 +105,9 @@ export type CalculusRow =
       to: string;
       side: "both" | "left" | "right";
       body: string;
-    };
+    }
+  /** Σ_{n=a}^{∞} …, or Σ_{k=a}^{N} … with a letter in N. */
+  | { kind: "sum"; latex: string };
 
 const FN = String.raw`[A-Za-z](?:_\{[A-Za-z0-9]+\})?`;
 const PRIMES = new RegExp(String.raw`^(${FN})('+)\\left\(x\\right\)$`);
@@ -132,7 +135,35 @@ export function readCalculusRow(raw: string): CalculusRow | undefined {
   if ((m = D2F_DX2.exec(latex)))
     return { kind: "derivative", fn: m[1], order: 2, native: false };
   if ((m = D_DX.exec(latex))) return { kind: "derivativeOf", body: m[1] };
-  return readLimit(latex) ?? readIntegral(latex) ?? readDefinedIntegral(latex);
+  return (
+    readSum(latex) ??
+    readLimit(latex) ??
+    readIntegral(latex) ??
+    readDefinedIntegral(latex)
+  );
+}
+
+/**
+ * Σ to ∞, or to a bound with a letter in it: the sums Desmos cannot do.
+ * Between two numbers Desmos adds the terms itself, so the row is left to it.
+ */
+function readSum(latex: string): CalculusRow | undefined {
+  if (!latex.startsWith("\\sum_")) return undefined;
+  const sub = script(latex, "\\sum_".length);
+  if (!sub || !/^[a-z]\s*=/.test(sub.text.trim())) return undefined;
+  let at = sub.end;
+  while (latex[at] === " ") at++;
+  if (latex[at] !== "^") return undefined;
+  const sup = script(latex, at + 1);
+  if (!sup) return undefined;
+  const upper = sup.text.trim();
+  if (
+    upper !== "\\infty" &&
+    !/[a-zA-Z]/.test(upper.replace(/\\[a-zA-Z]+/g, ""))
+  )
+    return undefined;
+  if (!latex.slice(sup.end).trim()) return undefined;
+  return { kind: "sum", latex };
 }
 
 /** I(t) = ∫_a^b f dx, every ∫ with its bounds. */
@@ -442,6 +473,7 @@ export function workOutCalculus(
     }
   }
   if (row.kind === "limit") return limitRow(row, cfg);
+  if (row.kind === "sum") return sumRow(row.latex, cfg);
   const result = integral(row.body, row.layers, cfg, dims);
   // I(t) = ∫…: Desmos evaluates the definition itself; the row only shows.
   if (row.defines) delete result.plot;
@@ -593,6 +625,53 @@ function limitRow(
       return { label: "No limit", note: answer.reason, plot: STAND_IN };
     case "unknown":
       return undecided("Not decided: none of the limit methods settles it.");
+  }
+}
+
+// ---- sums ---------------------------------------------------------------
+
+/**
+ * Σ in closed form by the summation engine (src/calculus/summation.ts), which
+ * checks every answer against partial sums before it is shown. A finite sum
+ * whose closed form was fitted, not derived, says so.
+ */
+function sumRow(latex: string, cfg: Config): CalculusResult {
+  const refuse = (note: string): CalculusResult => ({
+    label: "Undecided",
+    note,
+    plot: STAND_IN,
+  });
+  try {
+    const tree = parseLatex(cfg, latex);
+    if (tree.type !== "RepeatedOperator" || tree.name !== "Sum")
+      return refuse("This is not a sum.");
+    const n = tree.index.symbol;
+    const a = safeEvaluate(tree.start, {});
+    if (!Number.isInteger(a))
+      return refuse("The sum needs to start at a whole number.");
+    const upper =
+      tree.end.type === "Identifier" && tree.end.symbol === "infty"
+        ? "infinity"
+        : tree.end;
+    const answer = sumInClosedForm(
+      normsToAbs(implicitProducts(tree.expression, n)),
+      n,
+      a,
+      upper
+    );
+    const shown = toLatex(cfg, answer.value);
+    const constant = !freeLetters(answer.value).length;
+    return {
+      label: constant && answer.proved ? "Exact" : "Symbolic",
+      latex: shown,
+      note: answer.proved
+        ? `By ${answer.method}. Checked against the partial sums.`
+        : `Found by fitting the first values (${answer.method}) and checked on thirty more; not proved.`,
+      plot: forDesmos(shown),
+      uses: answer.uses,
+    };
+  } catch (error) {
+    return refuse(messageOf(error));
   }
 }
 
