@@ -429,6 +429,20 @@ describe("a trigonometric quotient that divides exactly", () => {
     ).toBeUndefined();
   });
 
+  test("sin²x(csc²x + cot²x) is 1 + cos²x, with no arctan(tan)", () => {
+    // dailyintegral, beginner, 2026-12-07: the half-angle route answered
+    // x/2 + 2arctan(tan(x/2)) + sin 2x/4, which jumps at every odd π.
+    const two = number(2);
+    const result = integrate(
+      mul(pow(sin, two), add(pow(fn("csc", x), two), pow(fn("cot", x), two))),
+      "x"
+    );
+    expect(emit(result)).toBe(
+      "\\frac{3x}{2}+\\frac{\\sin\\left(2x\\right)}{4}"
+    );
+    expect(cancelTrigQuotient(mul(fn("tan", x), cos))).toEqual(sin);
+  });
+
   test("one that does not divide is left to the other routes", () => {
     // 1/(sin x + cos x) has a remainder, so the half-angle route answers it.
     const result = integrate(div(number(1), add(sin, cos)), "x");

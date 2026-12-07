@@ -32,6 +32,8 @@ import {
   IntegrationError,
 } from "../../calculus/integrate";
 import { seriesFallback } from "../../calculus/seriesSum";
+import { toNode as exactNode } from "../../calculus/exact";
+import { exactConstant } from "../../calculus/definite";
 import { specialAntiderivative } from "../../calculus/specialIntegrals";
 import {
   call,
@@ -471,6 +473,12 @@ function integral(
   }
 
   const constant = Number.isFinite(safeEvaluate(tree, {}));
+  // F(b) − F(a) in its simplest exact form: sin 2π is 0, and
+  // 3π/2 + sin(2π)/4 − 3π/4 − sin(π)/4 is 3π/4.
+  if (definite && constant && !series) {
+    const exact = exactConstant(tree);
+    if (exact) tree = exactNode(exact);
+  }
   if (definite) {
     // A number from an antiderivative is right only where the integrand has
     // no pole between the bounds: compare with quadrature to be sure.

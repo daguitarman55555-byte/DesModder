@@ -79,6 +79,7 @@ export {
   multiply,
   negative,
   exceedsNodeCount,
+  mapChildNodes,
   nodeCount,
   normsToAbs,
   number,

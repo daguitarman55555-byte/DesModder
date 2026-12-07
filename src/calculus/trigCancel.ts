@@ -17,8 +17,11 @@ import {
   add,
   call,
   constantValue,
+  divide,
   fold,
+  mapChildNodes,
   multiply,
+  nodeCount,
   number,
   power,
   quotientFactors,
@@ -39,6 +42,42 @@ import * as Q from "./rational";
  * exact rational refuses the whole reading.
  */
 type Poly = Map<string, Q.Rational>;
+
+/**
+ * csc, sec, cot and tan of u written with sin u and cos u. A whole-number
+ * power of one is taken through the bar, (1/sin u)² = 1/sin²u, so the
+ * factors read as a quotient.
+ */
+function asSinCos(node: Node): Node {
+  const inner = mapChildNodes(node, asSinCos);
+  if (
+    inner.type === "BinaryOperator" &&
+    inner.name === "Exponent" &&
+    inner.left.type === "BinaryOperator" &&
+    inner.left.name === "Divide" &&
+    Number.isInteger(constantValue(inner.right))
+  )
+    return divide(
+      power(inner.left.left, inner.right),
+      power(inner.left.right, inner.right)
+    );
+  if (inner.type !== "FunctionCall" || inner.args.length !== 1) return inner;
+  const [u] = inner.args;
+  const sin = call("sin", u);
+  const cos = call("cos", u);
+  switch (inner.callee.symbol) {
+    case "csc":
+      return divide(number(1), sin);
+    case "sec":
+      return divide(number(1), cos);
+    case "cot":
+      return divide(cos, sin);
+    case "tan":
+      return divide(sin, cos);
+    default:
+      return inner;
+  }
+}
 
 const key = (c: number, s: number) => `${c},${s}`;
 const parse = (k: string) => k.split(",").map(Number) as [number, number];
@@ -197,7 +236,15 @@ function fromPoly(p: Poly, u: Node): Node | undefined {
 /** The quotient divided out, or undefined if it does not divide exactly. */
 export function cancelTrigQuotient(node: Node): Node | undefined {
   const factors: { node: Node; inNumerator: boolean }[] = [];
-  quotientFactors(fold(node), true, factors);
+  // csc, sec, cot and tan as the quotients of sines and cosines they are,
+  // so sin²x csc²x is seen to be sin²x/sin²x = 1. Without it the half-angle
+  // substitution answered 2arctan(tan(x/2)) for ∫sin²x csc²x dx, which is x
+  // only between the jumps (a dailyintegral problem, 2026-12-07). When
+  // folding the rewrite alone already makes it shorter, that is the answer.
+  const folded = fold(node);
+  const rewritten = fold(asSinCos(node));
+  if (nodeCount(rewritten) < nodeCount(folded)) return rewritten;
+  quotientFactors(rewritten, true, factors);
   const below = factors.filter((f) => !f.inNumerator);
   if (below.length === 0) return undefined;
   // Every sine and cosine argument is a candidate for the base angle.
