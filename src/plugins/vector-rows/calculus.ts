@@ -26,6 +26,7 @@
 import { parseLatex, type Config } from "../../../text-mode-core";
 import { differentiate } from "../../calculus/differentiate";
 import {
+  assumingGenericExponents,
   implicitProducts,
   integrate,
   integrateWithMethod,
@@ -35,6 +36,15 @@ import { seriesFallback } from "../../calculus/seriesSum";
 import { toNode as exactNode } from "../../calculus/exact";
 import { exactConstant, type Bound, type Limit } from "../../calculus/definite";
 import { findLimit } from "../../calculus/limit";
+import { theoremDefinite } from "../../calculus/definiteTheorems";
+import {
+  agreesUnderTheSign,
+  byFeynman,
+  parametersOf,
+  partial,
+  underTheSign,
+  type Integrator,
+} from "../../calculus/feynman";
 import { specialAntiderivative } from "../../calculus/specialIntegrals";
 import {
   call,
@@ -43,6 +53,7 @@ import {
   DESMOS_OPERATOR_NAMES,
   evaluate,
   fold,
+  id,
   identifiersIn,
   normsToAbs,
   number,
@@ -75,7 +86,16 @@ export type CalculusRow =
   /** d/dx (…): the derivative of what is written, which Desmos draws. */
   | { kind: "derivativeOf"; body: string }
   /** ∫ … dx, nested or not, each with bounds or without. */
-  | { kind: "integral"; body: string; layers: Layer[] }
+  | {
+      kind: "integral";
+      body: string;
+      layers: Layer[];
+      /**
+       * I(t) = ∫_a^b … dx: a function defined by an integral between
+       * bounds, which Desmos evaluates itself; its answer is shown only.
+       */
+      defines?: { fn: string; variable: string };
+    }
   /** lim_{x→a} …, from one side with a⁺ or a⁻, or at ±∞. */
   | {
       kind: "limit";
@@ -112,7 +132,17 @@ export function readCalculusRow(raw: string): CalculusRow | undefined {
   if ((m = D2F_DX2.exec(latex)))
     return { kind: "derivative", fn: m[1], order: 2, native: false };
   if ((m = D_DX.exec(latex))) return { kind: "derivativeOf", body: m[1] };
-  return readLimit(latex) ?? readIntegral(latex);
+  return readLimit(latex) ?? readIntegral(latex) ?? readDefinedIntegral(latex);
+}
+
+/** I(t) = ∫_a^b f dx, every ∫ with its bounds. */
+function readDefinedIntegral(latex: string): CalculusRow | undefined {
+  const m = DEFINITION.exec(latex);
+  if (!m?.[3].trim().startsWith("\\int")) return undefined;
+  const read = readIntegral(m[3].trim());
+  if (read?.kind !== "integral") return undefined;
+  if (read.layers.some((l) => l.lower === undefined)) return undefined;
+  return { ...read, defines: { fn: m[1], variable: m[2] } };
 }
 
 /** lim typed as a name (li then m), or pasted as \lim. */
@@ -398,6 +428,8 @@ export function workOutCalculus(
         note: `Define ${row.fn}(x) = … in a row to see its derivative.`,
         plot,
       };
+    const leibniz = underTheSignRow(cfg, definition, row.order);
+    if (leibniz) return { ...leibniz, plot };
     try {
       const body = renameVariable(definition.body, definition.variable, "x");
       return {
@@ -410,7 +442,70 @@ export function workOutCalculus(
     }
   }
   if (row.kind === "limit") return limitRow(row, cfg);
-  return integral(row.body, row.layers, cfg, dims);
+  const result = integral(row.body, row.layers, cfg, dims);
+  // I(t) = ∫…: Desmos evaluates the definition itself; the row only shows.
+  if (row.defines) delete result.plot;
+  return result;
+}
+
+/**
+ * I′(t) for I(t) = ∫_a^b f(x, t) dx: differentiated under the integral sign
+ * (Leibniz's rule, the first step of Feynman's technique), ∫_a^b ∂f/∂t dx,
+ * in x as derivative rows are written. Checked against a numerical
+ * integration at several t; undefined when it does not apply or agree.
+ */
+function underTheSignRow(
+  cfg: Config,
+  definition: { variable: string; body: string },
+  order: number
+): CalculusResult | undefined {
+  const read = readIntegral(definition.body.trim());
+  if (read?.kind !== "integral" || read.layers.length !== 1) return undefined;
+  const [layer] = read.layers;
+  const p = definition.variable;
+  if (
+    layer.lower === undefined ||
+    layer.upper === undefined ||
+    layer.variable === p
+  )
+    return undefined;
+  try {
+    const f = normsToAbs(
+      implicitProducts(parseLatex(cfg, read.body), layer.variable)
+    );
+    const lower = boundOf(cfg, layer.lower);
+    const upper = boundOf(cfg, layer.upper);
+    if (lower?.kind !== "finite" || upper?.kind !== "finite") return undefined;
+    const G = underTheSign(
+      f,
+      layer.variable,
+      lower.node,
+      upper.node,
+      p,
+      feynmanIntegrator,
+      order
+    );
+    if (
+      !G ||
+      !agreesUnderTheSign(
+        G,
+        partial(f, p, order),
+        layer.variable,
+        lower.value,
+        upper.value,
+        p,
+        0
+      )
+    )
+      return undefined;
+    return {
+      label: "Symbolic",
+      latex: toLatex(cfg, replaceIdentifier(G, p, id("x"))),
+      note: `Differentiated under the integral sign in ${p} (Leibniz's rule, the first step of Feynman's technique), then integrated in ${layer.variable}. Checked numerically.`,
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 // ---- limits -------------------------------------------------------------
@@ -554,6 +649,81 @@ function seriesPartial(f: Node, v: string): Node | undefined {
   }
 }
 
+/** A bound as the definite-integral theorems take it; undefined if not a number. */
+function boundOf(cfg: Config, latex: string): Bound | undefined {
+  const infinity = /^([+-])?\\infty$/.exec(latex.trim());
+  if (infinity) return { kind: "infinite", sign: infinity[1] === "-" ? -1 : 1 };
+  const node = parseLatex(cfg, latex);
+  const value = safeEvaluate(node, {});
+  return Number.isFinite(value) ? { kind: "finite", node, value } : undefined;
+}
+
+/**
+ * The integrator for Feynman's technique: closed forms only, and xⁿ for a
+ * symbolic n by the power rule, which the technique's numerical check
+ * guards (feynman.ts).
+ */
+const feynmanIntegrator: Integrator = (f, v) =>
+  assumingGenericExponents(() => {
+    const found = antiderivative(f, v);
+    return found?.kind === "closed" ? found.value : undefined;
+  });
+
+/**
+ * ∫_a^b f dx that no antiderivative finishes: a theorem about the interval
+ * when f has no parameter (src/calculus/definiteTheorems.ts, which also has
+ * the named results Feynman's technique proves), and Feynman's technique
+ * itself when it has one. Undefined when neither settles it.
+ */
+function beyondAntiderivatives(
+  body: string,
+  layer: Layer,
+  cfg: Config
+): CalculusResult | undefined {
+  const { variable } = layer;
+  let f: Node;
+  let lower: Bound | undefined;
+  let upper: Bound | undefined;
+  try {
+    f = normsToAbs(implicitProducts(parseLatex(cfg, body), variable));
+    lower = boundOf(cfg, layer.lower!);
+    upper = boundOf(cfg, layer.upper!);
+  } catch {
+    return undefined;
+  }
+  if (!lower || !upper) return undefined;
+  if (parametersOf(f, variable).length === 0) {
+    let theorem;
+    try {
+      theorem = theoremDefinite(f, variable, lower, upper);
+    } catch {
+      return undefined;
+    }
+    if (!theorem) return undefined;
+    return {
+      label: "Exact",
+      latex: toLatex(cfg, exactNode(theorem.exact)),
+      note: theorem.proved
+        ? theorem.method
+        : `${theorem.method} The identity it rests on was checked at sample points.`,
+    };
+  }
+  if (lower.kind !== "finite" || upper.kind !== "finite") return undefined;
+  let found;
+  try {
+    found = byFeynman(f, variable, lower.node, upper.node, feynmanIntegrator);
+  } catch {
+    return undefined;
+  }
+  if (!found) return undefined;
+  const p = found.parameter;
+  return {
+    label: "Symbolic",
+    latex: toLatex(cfg, found.value),
+    note: `By Feynman's technique: differentiated in ${p} under the integral sign, integrated in ${variable}, then integrated back in ${p} from ${p} = ${found.from}. Checked numerically at several values of ${p}.`,
+  };
+}
+
 function integral(
   body: string,
   layers: readonly Layer[],
@@ -570,7 +740,12 @@ function integral(
     label: "Numerical",
     plot: definite ? undefined : numericPlot(body, layers, cfg, dims),
   });
-  if (infinite) return numerical();
+  // One ∫ between bounds that no antiderivative finishes.
+  const beyond = () =>
+    layers.length === 1 && definite
+      ? beyondAntiderivatives(body, layers[0], cfg)
+      : undefined;
+  if (infinite) return beyond() ?? numerical();
 
   let tree: Node;
   try {
@@ -587,7 +762,7 @@ function integral(
   let shown: Node | undefined;
   for (const layer of layers) {
     const found = antiderivative(tree, layer.variable);
-    if (!found) return numerical();
+    if (!found) return beyond() ?? numerical();
     if (found.kind === "series") {
       series = true;
       // One unbounded ∫ in series reads best as its first few terms.
@@ -633,7 +808,7 @@ function integral(
         check === undefined ||
         Math.abs(check - value) > 1e-2 * Math.max(1, Math.abs(value))
       )
-        return numerical();
+        return beyond() ?? numerical();
     } else if (!Number.isFinite(sampleAnywhere(tree))) return numerical();
   }
 

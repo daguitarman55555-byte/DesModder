@@ -430,6 +430,26 @@ export function integrate(node: Node, variable: string): Node {
   return integrateWithMethod(node, variable).value;
 }
 
+/** Set inside {@link assumingGenericExponents}. */
+let genericExponents = false;
+
+/**
+ * `work`, with xⁿ for a symbolic n integrated as xⁿ⁺¹/(n + 1): n is assumed
+ * not to be −1. Only for a caller that checks its answer numerically at
+ * values of n away from −1, as Feynman's technique does; everywhere else a
+ * symbolic exponent is refused, since n = −1 would be a division by zero the
+ * reader never sees.
+ */
+export function assumingGenericExponents<T>(work: () => T): T {
+  const before = genericExponents;
+  genericExponents = true;
+  try {
+    return work();
+  } finally {
+    genericExponents = before;
+  }
+}
+
 /** An antiderivative and the techniques that produced it, outermost first. */
 export interface IntegrationResult {
   value: Node;
@@ -2849,8 +2869,15 @@ function exponentIntegral(
     // produces the moment anything is integrated against a square root.
     const rational = rationalOf(exponent);
     if (rational === undefined) {
-      throw new IntegrationError(
-        "A symbolic exponent could be -1, where the power rule does not apply, so this is not integrated."
+      if (!genericExponents)
+        throw new IntegrationError(
+          "A symbolic exponent could be -1, where the power rule does not apply, so this is not integrated."
+        );
+      // Asked for by a caller that checks the answer numerically at values
+      // of the exponent away from -1 (Feynman's technique, feynman.ts).
+      const raised = fold(add(exponent, number(1)));
+      return recorded(TECHNIQUES.power, () =>
+        divide(divide(power(base, raised), raised), linear.a)
       );
     }
     if (rational.n === -rational.d) {

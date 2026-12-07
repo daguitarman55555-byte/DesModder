@@ -170,3 +170,18 @@ describe("reading limit rows", () => {
     expect(readCalculusRow(String.raw`\lim_{x\to0}`)).toBeUndefined();
   });
 });
+
+test("I(t) = ∫ between bounds is read, and a ∫ without bounds is not", () => {
+  expect(
+    readCalculusRow(
+      String.raw`I\left(t\right)=\int_{0}^{1}\frac{x^{t}-1}{\ln\left(x\right)}dx`
+    )
+  ).toMatchObject({
+    kind: "integral",
+    layers: [{ variable: "x", lower: "0", upper: "1" }],
+    defines: { fn: "I", variable: "t" },
+  });
+  expect(
+    readCalculusRow(String.raw`F\left(t\right)=\int_{ }^{ }x^{t}dx`)
+  ).toBeUndefined();
+});
