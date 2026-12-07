@@ -1194,7 +1194,11 @@ export default class VectorRows extends PluginController {
   /** A ∂ or ∇ row: its answer, a formula or a vector, or what is missing. */
   private nablaLine(id: string): LineInfo | undefined {
     const result = this.nablaResults.get(id);
-    if (!result) return undefined;
+    // A ∂ still being typed, or one in an equation another plugin reads,
+    // such as ∂T/∂t = ∇²T: no line. A hint there read as a parse error
+    // (Rafael, 2026-12-07).
+    if (!result || this.nablaRows.get(id)?.nabla.kind === "unknown")
+      return undefined;
     if (result.error) return { label: result.label, error: result.error };
     const exact = result.parts
       ? String.raw`\left\langle ${result.parts.join(",")}\right\rangle`

@@ -54,11 +54,14 @@ test.each([
   // starts one (MathQuill keeps no space, the watcher sees the key).
   ["u+u parx", "u+u ∂x"],
   ["u+uparx", "u+uparx"],
+  // del waits for ta: delta is δ, delt still ∂t (Rafael, 2026-12-07).
+  ["delta", String.raw`\delta`],
+  ["delta+delx", String.raw`\delta+∂x`],
 ])("typing %s gives %s", (keys, row) => {
   expect(typeKeys(keys)).toBe(row);
 });
 
-test.each(["spare", "delta", "theta", "gradeless", "x+parse"])(
+test.each(["spare", "theta", "gradeless", "x+parse"])(
   "%s stays as typed",
   (keys) => {
     // gradeless: "grad" fires at once, as no longer trigger starts with it.

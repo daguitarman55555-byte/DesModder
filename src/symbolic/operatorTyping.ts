@@ -34,10 +34,13 @@ export const OPERATOR_TRIGGERS: Readonly<Record<string, string>> = {
   // The transforms as their script letters; ^-1 after one is the inverse.
   laplace: "ℒ",
   fourier: "ℱ",
+  // del waits for ta: delta is δ, which Desmos's own typing never makes
+  // (Rafael, 2026-12-07).
+  delta: String.raw`\delta`,
 };
 
 /** Words that start with a trigger but stay letters. */
-export const KEEP_AS_LETTERS: readonly string[] = ["delta"];
+export const KEEP_AS_LETTERS: readonly string[] = [];
 
 /**
  * Letters typed since the word began, while they can still become a
@@ -190,6 +193,15 @@ export function watchOperatorTyping(
       swapped = true;
     }
   };
+  /** Tells Desmos what the field `el` now holds. */
+  const commitField = (el: Element | null) => {
+    const id = el?.closest(".dcg-expressionitem")?.getAttribute("expr-id");
+    const latex = (
+      focusedField(el) as (Field & { latex?: () => string }) | null
+    )?.latex?.();
+    if (commit && id && latex !== undefined)
+      setTimeout(() => commit(id, latex), 0);
+  };
   const reset = () => {
     settle();
     // A word still waiting, as delt waits to see whether delta comes, is
@@ -199,13 +211,8 @@ export function watchOperatorTyping(
     const waiting = run ? swapFor(run) : undefined;
     if (waiting && where?.isConnected) {
       apply(waiting, where);
-      const id = where.closest(".dcg-expressionitem")?.getAttribute("expr-id");
-      const latex = (
-        focusedField(where) as (Field & { latex?: () => string }) | null
-      )?.latex?.();
       // After Desmos has handled the click or blur that ended the word.
-      if (commit && id && latex !== undefined)
-        setTimeout(() => commit(id, latex), 0);
+      commitField(where);
     }
     run = "";
     where = null;
@@ -241,7 +248,13 @@ export function watchOperatorTyping(
     if (s.after) {
       // After MathQuill has inserted this letter.
       pending = s.after;
-      timer = setTimeout(settle, 30);
+      // A word that ends the row, as delta often does, has no next key to
+      // carry its swap to Desmos: the pause commits it.
+      const at = where;
+      timer = setTimeout(() => {
+        settle();
+        commitField(at);
+      }, 30);
     }
   };
   root.addEventListener("keydown", onKey, true);

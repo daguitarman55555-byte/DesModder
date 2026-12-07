@@ -29,7 +29,8 @@ const CASES = [
   ["upartialx", "upartialx"],
   ["spare", "spare"],
   ["theta", String.raw`\theta`],
-  ["delta", "delta"],
+  ["delta", String.raw`\delta`],
+  ["delta+delx", String.raw`\delta+∂x`],
 ];
 
 (async () => {
@@ -56,7 +57,13 @@ const CASES = [
     });
     await new Promise((r) => setTimeout(r, 1500));
     await page.evaluate(code);
-    await page.evaluate(() => window.OperatorTyping.watchOperatorTyping());
+    // Committed as notationInstall.ts commits.
+    await page.evaluate(() =>
+      window.OperatorTyping.watchOperatorTyping(document, (id, latex) => {
+        const row = Calc.getExpressions().find((e) => e.id === id);
+        if (row && row.latex !== latex) Calc.setExpression({ id, latex });
+      })
+    );
     const typeRow = async (keys) => {
       await page.evaluate(() => {
         Calc.setBlank();
