@@ -1,10 +1,10 @@
 /**
  * One line under a vector row: what it is, its components and length, and
- * where it is drawn from. Attached to a curve, it says where, and offers
- * which way the vector points (as typed, along the tangent, along the
- * normal) and how long it is (as typed, one unit, as long as the
- * derivative), with a way off the curve. The trade-offs are the user's, so
- * they are choices on the row, each defaulting to what was typed.
+ * where it is drawn from. Its settings (how it is written, its tail, which
+ * way an attached vector points and how long it is, arrows or flow) are
+ * behind the pencil at the end of the line (row-menu.ts), each defaulting
+ * to what was typed. A field keeps Arrows and Flow on the line as well, as
+ * the ODE rows keep their views.
  */
 import { jsx } from "#DCGView";
 import { If } from "../../components/desmosComponents";
@@ -44,37 +44,6 @@ export interface LineInfo {
   chips?: { action: ChipAction; label: string; title: string; on: boolean }[];
 }
 
-const FORMS: [Form, string, string][] = [
-  ["angles", "⟨ ⟩", "Write it as ⟨a, b, c⟩"],
-  ["matrix", "Row [ ]", "Write it as a one-row matrix [a b c]"],
-  [
-    "column",
-    "Column [ ]",
-    "Write it as a one-column matrix, a above b above c",
-  ],
-  ["hats", "î ĵ k̂", "Write it as a sum of unit vectors: a î + b ĵ + c k̂"],
-];
-
-const DIRECTIONS: [Direction, string, string][] = [
-  ["typed", "As typed", "Points the way its components say"],
-  ["tangent", "Tangent", "Along the curve, the way it runs"],
-  ["normal", "Normal", "Across the curve, a quarter turn left of the tangent"],
-  [
-    "acceleration",
-    "Acceleration",
-    "The curve's second derivative there: how its velocity is changing",
-  ],
-];
-const LENGTHS: [Length, string, string][] = [
-  ["typed", "Typed length", "As long as the vector typed"],
-  ["unit", "Unit", "One unit long"],
-  [
-    "derivative",
-    "Derivative",
-    "As long as the derivative it comes from: the velocity, or the acceleration",
-  ],
-];
-
 export function RowLine(plugin: VectorRows, id: () => string) {
   const info = () => plugin.lineFor(id());
   const chip = (
@@ -94,33 +63,6 @@ export function RowLine(plugin: VectorRows, id: () => string) {
       {label}
     </span>
   );
-  const direction = (i: number) => {
-    const [d, label, title] = DIRECTIONS[i];
-    return chip(
-      () => info()?.direction === d,
-      label,
-      title,
-      () => plugin.setDirection(id(), d)
-    );
-  };
-  const length = (i: number) => {
-    const [l, label, title] = LENGTHS[i];
-    return chip(
-      () => info()?.length === l,
-      label,
-      title,
-      () => plugin.setLength(id(), l)
-    );
-  };
-  const form = (i: number) => {
-    const [f, label, title] = FORMS[i];
-    return chip(
-      () => info()?.form === f,
-      label,
-      title,
-      () => plugin.setForm(id(), f)
-    );
-  };
   const draw = (d: "arrows" | "flow", label: string, title: string) =>
     chip(
       () => info()?.draw === d,
@@ -221,11 +163,27 @@ export function RowLine(plugin: VectorRows, id: () => string) {
           </If>
           <If predicate={() => info()?.form !== undefined}>
             {() => (
-              <span class="dsm-vr-chips dsm-vr-forms">
-                {form(0)}
-                {form(1)}
-                {form(2)}
-                {form(3)}
+              <span
+                class={() => ({
+                  "dsm-ode-pencil": true,
+                  "dsm-ode-pencil-open": plugin.menuOpenFor(id()),
+                })}
+                data-vr-pencil={id}
+                role="button"
+                tabindex="0"
+                title="This row's own settings: how it is written, where it is drawn from, arrows or flow"
+                aria-label={() => `Settings for row ${plugin.rowNumber(id())}`}
+                aria-haspopup="dialog"
+                aria-expanded={() => String(plugin.menuOpenFor(id()))}
+                onTap={(e: Event) => {
+                  const pencil = (e.target as Element | null)?.closest?.(
+                    "[data-vr-pencil]"
+                  );
+                  if (pencil instanceof HTMLElement)
+                    plugin.toggleMenu(id(), pencil);
+                }}
+              >
+                ✎
               </span>
             )}
           </If>
@@ -245,32 +203,6 @@ export function RowLine(plugin: VectorRows, id: () => string) {
             {() => (
               <span class="dsm-vr-attached">
                 <span>{() => info()?.attached ?? ""}</span>
-                <span class="dsm-vr-chips">
-                  {direction(0)}
-                  {direction(1)}
-                  {direction(2)}
-                  {direction(3)}
-                </span>
-                <If
-                  predicate={() => (info()?.direction ?? "typed") !== "typed"}
-                >
-                  {() => (
-                    <span class="dsm-vr-chips">
-                      {length(0)}
-                      {length(1)}
-                      {length(2)}
-                    </span>
-                  )}
-                </If>
-                <span
-                  class="dsm-vr-button"
-                  role="button"
-                  tabindex="0"
-                  title="Take the vector off the curve, its tail staying put"
-                  onTap={() => plugin.detach(id())}
-                >
-                  Detach
-                </span>
               </span>
             )}
           </If>

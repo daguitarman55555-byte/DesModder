@@ -87,6 +87,7 @@ import {
 } from "./matrix";
 import { DrawOrder } from "./draw-order";
 import { RowFlow } from "./flow";
+import { VectorRowMenu } from "./row-menu";
 import "./style.less";
 
 interface Row {
@@ -242,6 +243,8 @@ export default class VectorRows extends PluginController {
   private readonly flowFailures = new Map<string, string>();
   /** Rows to send again once the next pass has translated them. */
   private readonly resendNext = new Set<string>();
+  /** The pencil's menu, open for one row at a time. */
+  private menu?: VectorRowMenu;
 
   afterEnable() {
     this.dims = this.cc.is3dProduct() ? 3 : 2;
@@ -1060,6 +1063,47 @@ export default class VectorRows extends PluginController {
     if (this.dims === 3) this.placeHandles3D();
     this.hideFieldValues();
     this.updateFlow();
+    this.menu?.refresh();
+  }
+
+  // ---- the pencil -----------------------------------------------------------
+
+  menuOpenFor(id: string) {
+    return this.menu?.id === id;
+  }
+
+  toggleMenu(id: string, pencil: HTMLElement) {
+    const open = this.menu?.id === id;
+    this.closeMenu();
+    if (!open) this.menu = new VectorRowMenu(this, id, pencil);
+    this.requestViews();
+  }
+
+  closeMenu() {
+    if (!this.menu) return;
+    this.menu.destroy();
+    this.menu = undefined;
+    this.requestViews();
+  }
+
+  rowNumber(id: string) {
+    const row = this.rows.find((r) => r.id === id);
+    return row ? row.index + 1 : 0;
+  }
+
+  /** Where a free vector's tail is: as evaluated, else as saved, else 0. */
+  tailOf(id: string): number[] {
+    return (
+      this.valuesOf(id)?.t ??
+      this.placementOf(id).tail ??
+      new Array<number>(this.dims).fill(0)
+    );
+  }
+
+  /** A free vector's tail, typed in the pencil's menu. */
+  setTail(id: string, tail: number[]) {
+    if (tail.length !== this.dims) return;
+    this.writePlacement(id, { ...this.placementOf(id), tail: [...tail] });
   }
 
   /** The field row chosen as flow, drawn by the overlay; none, stopped. */
@@ -1729,6 +1773,8 @@ export default class VectorRows extends PluginController {
     this.drawOrder = undefined;
     this.flow?.stop();
     this.flow = undefined;
+    this.menu?.destroy();
+    this.menu = undefined;
     this.matrixLayer = undefined;
     this.claimed = new Set();
     this.setCursor(undefined);
