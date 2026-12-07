@@ -123,6 +123,20 @@ html.dsm-vr-grabbing,
 html.dsm-vr-grabbing * {
   cursor: grabbing !important;
 }
+.dsm-vr-badge-on {
+  background: #2d70b3;
+}
+// Static MathQuill cannot draw bmatrix: a 2×2 grid between brackets.
+.dsm-vr-matrix {
+  display: inline-grid;
+  grid-template-columns: auto auto;
+  gap: 1px 10px;
+  padding: 1px 6px;
+  border-left: 1.5px solid #333;
+  border-right: 1.5px solid #333;
+  border-radius: 3px;
+  text-align: center;
+}
 .dsm-vr-exact {
   display: inline-flex;
   align-items: center;

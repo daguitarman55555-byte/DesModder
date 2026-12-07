@@ -75,6 +75,15 @@ import {
   type NablaResult,
   type NablaRow,
 } from "./notation";
+import {
+  buildMatrixLayer,
+  MatrixEngine,
+  readMatrixRow,
+  type ChipAction,
+  type MatrixLayer,
+  type MatrixRead,
+} from "./matrix";
+import { DrawOrder } from "./draw-order";
 import "./style.less";
 
 interface Row {
@@ -82,8 +91,17 @@ interface Row {
   latex: string;
   hidden: boolean;
   index: number;
+  color: string;
   domain?: { min?: string; max?: string };
 }
+
+/**
+ * Rafael, 2026-12-06: switching a matrix on slides everything from where it
+ * was, but jumps to the end instead when the slide gets slow: two frames
+ * slower than this many milliseconds.
+ */
+const SLOW_FRAME = 70;
+const SLIDE_MS = 1200;
 
 interface Helper {
   listValue?: number[];
@@ -197,6 +215,24 @@ export default class VectorRows extends PluginController {
   private readonly nablaRows = new Map<string, { row: Row; nabla: NablaRow }>();
   private nablaResults = new Map<string, NablaResult>();
   private nablaCache = new Map<string, NablaResult>();
+  /** Matrix, J(A), H(f) and product rows, read this pass. */
+  private readonly matrixReads = new Map<string, MatrixRead>();
+  private matrixLayer?: MatrixLayer;
+  private matrixEngine?: MatrixEngine;
+  /** How far the slide into a matrix has got: 1 once it is in. */
+  private slideS = 1;
+  private slideFrame?: number;
+  /** The rows of a graph whose slide was slow: it jumps from then on. */
+  private slowRows?: string;
+  /** Where a J(A) or H(f) row's p is while it is dragged. */
+  private readonly pointOverrides = new Map<string, [number, number]>();
+  private pointDrag?: string;
+  /** Desmos's grid and axes as they were before a matrix hid them. */
+  private planeSettings?: Record<string, boolean>;
+  /** Rows whose statement the plugin replaces, as last sent. */
+  private claimed = new Set<string>();
+  /** What the 2D grapher draws: the plugin's drawings in, moved rows out. */
+  private drawOrder?: DrawOrder;
 
   afterEnable() {
     this.dims = this.cc.is3dProduct() ? 3 : 2;
@@ -301,6 +337,7 @@ export default class VectorRows extends PluginController {
       latex?: string;
       hidden?: boolean;
       folderId?: string;
+      color?: string;
       parametricDomain?: { min?: string; max?: string };
     }[];
     const hiddenFolders = new Set(
@@ -316,6 +353,7 @@ export default class VectorRows extends PluginController {
                 e.hidden === true ||
                 (e.folderId !== undefined && hiddenFolders.has(e.folderId)),
               index,
+              color: e.color ?? "#000000",
               domain: e.parametricDomain,
             },
           ]
@@ -336,6 +374,7 @@ export default class VectorRows extends PluginController {
       rows,
       rows.map((r) => this.dsm.metadata?.getDsmItemModel(r.id)?.vectorRows),
       [...this.overrides],
+      [...this.pointOverrides],
       this.dims === 3
         ? this.box()
         : bounds && [bounds.left, bounds.right, bounds.bottom, bounds.top],
@@ -346,6 +385,7 @@ export default class VectorRows extends PluginController {
     this.reads.clear();
     this.calculusRows.clear();
     this.nablaRows.clear();
+    this.matrixReads.clear();
     for (const row of rows) {
       const nabla = readNablaRow(row.latex);
       if (nabla) {
@@ -354,6 +394,11 @@ export default class VectorRows extends PluginController {
       }
       // ⌊x⌋ and the stacked binomial read as Desmos's floor(x) and nCr.
       const latex = toDesmosNotation(row.latex);
+      const matrix = this.dims === 2 ? readMatrixRow(latex) : undefined;
+      if (matrix) {
+        this.matrixReads.set(row.id, matrix);
+        continue;
+      }
       const read = readRow(latex, this.dims);
       if (read) this.reads.set(row.id, { row, read });
       else {
@@ -404,8 +449,232 @@ export default class VectorRows extends PluginController {
       extras.set(`dsm-vr-lo-${id}`, { latex: `l_{vrp${k}}=${lo}` });
       extras.set(`dsm-vr-hi-${id}`, { latex: `h_{vrp${k}}=${hi}` });
     }
+    this.matrixLayer = this.buildMatrices(bounds);
+    if (this.matrixLayer) {
+      for (const [id, latex] of this.matrixLayer.statements)
+        statements.set(id, latex);
+      for (const [id, extra] of this.matrixLayer.extras) extras.set(id, extra);
+    }
     this.statements = statements;
     this.extras = extras;
+  }
+
+  /**
+   * Matrices, J(A) and H(f): their lines, and when one is switched on, the
+   * whole graph moved by it (matrix.ts).
+   */
+  private buildMatrices(
+    bounds:
+      | { left: number; right: number; bottom: number; top: number }
+      | undefined
+  ): MatrixLayer | undefined {
+    if (!this.matrixReads.size || !bounds) return undefined;
+    if (!this.matrixEngine) {
+      try {
+        this.matrixEngine = new MatrixEngine(
+          buildConfigFromGlobals(Desmos, this.calc)
+        );
+      } catch {
+        return undefined;
+      }
+    }
+    const read = new Set([
+      ...this.reads.keys(),
+      ...this.nablaRows.keys(),
+      ...this.calculusRows.keys(),
+    ]);
+    const vectors = [];
+    const curves = [];
+    const fields = [];
+    for (const { row, read: r } of this.reads.values()) {
+      if (r.kind === "vector")
+        vectors.push({
+          id: row.id,
+          name: r.name,
+          native: r.native,
+          tail: companion(r.native, "vrt"),
+          hidden: row.hidden,
+          color: row.color,
+        });
+      else if (r.kind === "curve" && !row.hidden) {
+        const parts = [r.x, r.y].map((c) =>
+          inT(translateLatex(c, { dims: 2 }), r.parameter)
+        );
+        curves.push({
+          id: row.id,
+          color: row.color,
+          parts,
+          domain: {
+            min: orDefault(row.domain?.min, "0"),
+            max: orDefault(row.domain?.max, String.raw`2\pi`),
+          },
+        });
+      } else if (r.kind === "field" && !row.hidden) {
+        const grid = companion(r.native, "vrg");
+        const step = companion(r.native, "vrs");
+        const v = String.raw`${r.native}\left(${grid}.x,${grid}.y\right)`;
+        fields.push({
+          id: row.id,
+          color: row.color,
+          grid,
+          end: String.raw`${grid}+0.8${step}\frac{${v}}{\max\left(\left|${v}\right|\right)}`,
+        });
+      }
+    }
+    let active: string | undefined;
+    const points = new Map<string, [number, number]>();
+    for (const id of this.matrixReads.keys()) {
+      const placement = this.placementOf(id);
+      if (placement.transform && active === undefined) active = id;
+      const p = this.pointOverrides.get(id) ?? placement.point;
+      if (p?.length === 2) points.set(id, [p[0], p[1]]);
+    }
+    return buildMatrixLayer({
+      rows: this.rows
+        .filter((r) => !read.has(r.id))
+        .map((r) => ({ ...r, latex: toDesmosNotation(r.latex) })),
+      matrices: this.matrixReads,
+      vectors,
+      curves,
+      fields,
+      active,
+      s: this.slideS,
+      points,
+      bounds,
+      engine: this.matrixEngine,
+    });
+  }
+
+  /** What the line under a matrix row says, with Desmos's numbers in. */
+  private matrixLine(id: string): LineInfo | undefined {
+    const line = this.matrixLayer?.lines.get(id);
+    if (!line) return undefined;
+    const values = line.watch
+      ? this.helpers.get(line.watch)?.listValue
+      : undefined;
+    const said =
+      values && line.describe ? line.describe([...values]) : undefined;
+    const note = [line.note, said?.note].filter(Boolean).join(" · ");
+    return {
+      label: line.label,
+      error: line.error,
+      on: line.transforming,
+      matrix: said?.matrix ?? line.matrix,
+      after: line.after,
+      note: note || undefined,
+      chips: line.chips?.map((c) => ({ ...c })),
+    };
+  }
+
+  /** A chip on a matrix row's line pressed. */
+  matrixChip(id: string, action: ChipAction) {
+    if (action === "again") {
+      this.slideIn();
+      return;
+    }
+    const on = this.placementOf(id).transform === true;
+    // One transform at a time: switching one on switches the others off.
+    for (const other of this.matrixReads.keys()) {
+      const p = this.placementOf(other);
+      if (other !== id && p.transform) {
+        const { transform: _t, ...rest } = p;
+        this.writePlacement(other, rest);
+      }
+    }
+    const { transform: _t, ...rest } = this.placementOf(id);
+    this.writePlacement(id, on ? rest : { ...rest, transform: true });
+    if (!on) this.slideIn();
+    else this.stopSlide(1);
+  }
+
+  private stopSlide(s: number) {
+    if (this.slideFrame !== undefined) cancelAnimationFrame(this.slideFrame);
+    this.slideFrame = undefined;
+    this.setSlide(s);
+  }
+
+  private setSlide(s: number) {
+    this.slideS = s;
+    const slide = this.matrixLayer?.slide;
+    if (!slide) return;
+    const extra = { latex: slide.latex(s) };
+    this.extras.set(slide.id, extra);
+    this.bridge?.setExtra(slide.id, extra);
+  }
+
+  /** s from 0 to 1: everything slides from where it was, or jumps if slow. */
+  private slideIn() {
+    const rowsKey = JSON.stringify(this.rows.map((r) => r.latex));
+    if (this.slowRows === rowsKey) {
+      this.stopSlide(1);
+      return;
+    }
+    this.stopSlide(0);
+    const t0 = performance.now();
+    let last = t0;
+    let slow = 0;
+    const step = (now: number) => {
+      this.slideFrame = undefined;
+      if (!this.active) return;
+      if (now - last > SLOW_FRAME && now - t0 > 2 * SLOW_FRAME) slow++;
+      last = now;
+      if (slow >= 2) {
+        this.slowRows = rowsKey;
+        this.setSlide(1);
+        return;
+      }
+      const u = Math.min(1, (now - t0) / SLIDE_MS);
+      this.setSlide(0.5 - 0.5 * Math.cos(Math.PI * u));
+      if (u < 1) this.slideFrame = requestAnimationFrame(step);
+    };
+    this.slideFrame = requestAnimationFrame(step);
+  }
+
+  /**
+   * The plugin's drawings into the grapher's draw order, the bent plane
+   * under the rows, and the rows a matrix moved out of it.
+   */
+  private placeDrawings() {
+    if (this.dims !== 2) return;
+    if (!this.drawOrder) {
+      const grapher = (this.cc as unknown as { grapher2d?: unknown })
+        .grapher2d as ConstructorParameters<typeof DrawOrder>[0] | undefined;
+      if (typeof grapher?.setDrawLayers !== "function") return;
+      this.drawOrder = new DrawOrder(grapher);
+    }
+    const under: string[] = [];
+    const over: string[] = [];
+    for (const [id, extra] of this.extras)
+      if (extra.graph && !extra.graph.hidden)
+        (id.startsWith("dsm-vr-m-grid") ? under : over).push(id);
+    this.drawOrder.set(under, over, this.matrixLayer?.hide ?? new Set());
+  }
+
+  /** Desmos's own grid and axes hidden while a matrix moves the plane. */
+  private showPlane(transformed: boolean) {
+    const settings = this.calc.settings as unknown as Record<string, unknown>;
+    const update = (s: Record<string, boolean>) =>
+      (
+        this.calc as unknown as {
+          updateSettings: (s: Record<string, boolean>) => void;
+        }
+      ).updateSettings(s);
+    if (transformed && !this.planeSettings) {
+      const was = {
+        showGrid: settings.showGrid !== false,
+        showXAxis: settings.showXAxis !== false,
+        showYAxis: settings.showYAxis !== false,
+      };
+      // All three off: a graph saved while transformed, hidden by the
+      // plugin itself. Switching off then shows them.
+      this.planeSettings = Object.values(was).some(Boolean)
+        ? was
+        : { showGrid: true, showXAxis: true, showYAxis: true };
+      update({ showGrid: false, showXAxis: false, showYAxis: false });
+    } else if (!transformed && this.planeSettings) {
+      update(this.planeSettings);
+      this.planeSettings = undefined;
+    }
   }
 
   /**
@@ -711,8 +980,10 @@ export default class VectorRows extends PluginController {
     // The 3D calculator has vectors already; the graphing one needs its
     // evaluator in geometry mode for them.
     const gradients = [...this.nablaResults.values()].some((r) => r.parts);
+    const layer = this.matrixLayer;
     this.bridge.setGeometry(
-      this.dims === 2 && (this.reads.size > 0 || gradients)
+      this.dims === 2 &&
+        (this.reads.size > 0 || gradients || layer?.usesVectors === true)
     );
     this.bridge.setExtras(this.extras);
     if (!this.resent) {
@@ -721,8 +992,22 @@ export default class VectorRows extends PluginController {
         ...this.reads.keys(),
         ...this.calculusRows.keys(),
         ...this.nablaRows.keys(),
+        ...this.matrixReads.keys(),
       ]);
     }
+    // A row claimed or let go because of another row (A(1, 1) once A is a
+    // matrix) is sent again, translated or as typed.
+    const claimed = new Set(this.statements.keys());
+    const changed = [
+      ...[...claimed].filter((id) => !this.claimed.has(id)),
+      ...[...this.claimed].filter((id) => !claimed.has(id)),
+    ];
+    this.claimed = claimed;
+    if (changed.length) this.bridge.resend(changed);
+    this.placeDrawings();
+    this.showPlane(layer?.on === true);
+    for (const line of layer?.lines.values() ?? [])
+      if (line.watch) this.helper(line.watch);
     for (const { row, read } of this.reads.values()) {
       // A curve's own letter runs from 0 to 2π unless the row says else.
       if (
@@ -855,7 +1140,8 @@ export default class VectorRows extends PluginController {
 
   lineFor(id: string): LineInfo | undefined {
     const entry = this.reads.get(id);
-    if (!entry) return this.calculusLine(id) ?? this.nablaLine(id);
+    if (!entry)
+      return this.matrixLine(id) ?? this.calculusLine(id) ?? this.nablaLine(id);
     const { read } = entry;
     if (read.kind === "unsupported")
       return { label: "Not yet", error: read.message };
@@ -1067,6 +1353,18 @@ export default class VectorRows extends PluginController {
     if (!p) return;
     const target = e.target as Element | null;
     if (!target?.closest?.(".dcg-graph-outer, .dcg-grapher")) return;
+    // A J(A) or H(f) row's point p.
+    const handle = this.matrixLayer?.handles.find(
+      (h) => this.distance(h.at, p) < 10
+    );
+    if (handle) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      this.pointDrag = handle.id;
+      this.drag = { id: handle.id, part: "tail", offset: [0, 0], tail: [0, 0] };
+      this.setCursor("tail", true);
+      return;
+    }
     const hit = this.hit(p);
     if (!hit) return;
     const v = this.valuesOf(hit.id);
@@ -1104,6 +1402,17 @@ export default class VectorRows extends PluginController {
     e.preventDefault();
     e.stopImmediatePropagation();
     if (!p) return;
+    if (this.pointDrag) {
+      const [sx, sy] = this.perPixel();
+      this.pointOverrides.set(this.pointDrag, [
+        roundTo(p[0], dragStep(sx)),
+        roundTo(p[1], dragStep(sy)),
+      ]);
+      this.read();
+      this.bridge?.setExtras(this.extras);
+      this.requestViews();
+      return;
+    }
     const { id, part } = this.drag;
     const [sx, sy] = this.perPixel();
     const stepX = dragStep(sx);
@@ -1183,6 +1492,15 @@ export default class VectorRows extends PluginController {
     this.setCursor(undefined);
     e.preventDefault();
     e.stopImmediatePropagation();
+    const point = this.pointDrag;
+    if (point) {
+      this.pointDrag = undefined;
+      const at = this.pointOverrides.get(point);
+      this.pointOverrides.delete(point);
+      if (at)
+        this.writePlacement(point, { ...this.placementOf(point), point: at });
+      return;
+    }
     this.commit(drag.id);
   };
 
@@ -1311,6 +1629,16 @@ export default class VectorRows extends PluginController {
     this.fieldStyle = undefined;
     this.drag = undefined;
     this.overrides.clear();
+    this.pointDrag = undefined;
+    this.pointOverrides.clear();
+    if (this.slideFrame !== undefined) cancelAnimationFrame(this.slideFrame);
+    this.slideFrame = undefined;
+    this.slideS = 1;
+    this.showPlane(false);
+    this.drawOrder?.stop();
+    this.drawOrder = undefined;
+    this.matrixLayer = undefined;
+    this.claimed = new Set();
     this.setCursor(undefined);
     document.removeEventListener("pointerdown", this.onPointerDown, true);
     document.removeEventListener("mousedown", this.onBlocked, true);
@@ -1318,7 +1646,11 @@ export default class VectorRows extends PluginController {
     document.removeEventListener("pointermove", this.onPointerMove, true);
     document.removeEventListener("pointerup", this.onPointerUp, true);
     document.removeEventListener("pointercancel", this.onPointerUp, true);
-    this.bridge?.stop([...this.reads.keys(), ...this.calculusRows.keys()]);
+    this.bridge?.stop([
+      ...this.reads.keys(),
+      ...this.calculusRows.keys(),
+      ...this.matrixReads.keys(),
+    ]);
     this.bridge = undefined;
     this.restoreMathquill?.();
     this.restoreMathquill = undefined;

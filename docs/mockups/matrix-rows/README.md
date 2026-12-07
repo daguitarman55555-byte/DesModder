@@ -57,6 +57,33 @@ node docs/mockups/matrix-rows/shots.cjs   # pictures, and every helper checked
 - API v1.13 has no `segment`; a parametric over lists does it, and bends.
 - `y = 2` must not be read as a slider.
 
+## Built into Vector Rows
+
+Rafael, 2026-12-06: "Yes, build it". The layer is now
+`src/plugins/vector-rows/matrix.ts`, on desmos.com itself:
+
+- The matrix, J(A), H(f) and product rows are read before vector rows. The
+  line under each has the chips: Switch on / off, ▶ Again, Apply J(p) /
+  H(p). The matrix in force and each p are saved with the row
+  (`vectorRows.transform`, `vectorRows.point`), so a saved graph reopens
+  transformed. p is dragged like a vector's tip.
+- Everything is drawn from statements the plugin hands Desmos's evaluator,
+  never from rows added to the graph. Desmos draws a statement only if its id
+  is in the grapher's draw order, which the expression list sets.
+  `draw-order.ts` wraps that: the bent plane goes under the rows, the rest
+  over, and the rows a matrix moved leave it. That hides them without
+  changing what they evaluate to.
+- Arrows are a segment and a head, not `vector()`, which needs geometry mode.
+- `y = −2` showing a slider is Desmos's own: plain desmos.com does it too.
+
+```
+npm run build && node docs/mockups/matrix-rows/plugin-live.cjs
+```
+
+The script types each scene, switches its matrix on with the row's chip,
+checks where Desmos puts points (U, V), the lines' numbers, a drag of p and
+the slide, then takes `docs/assets/matrix-rows-plugin-*.png`.
+
 ## Slide, and the coordinates on the bent plane
 
 Rafael, 2026-12-06: "Slide, jump when slide animation becomes expensive",

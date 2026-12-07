@@ -256,6 +256,14 @@ export class VectorBridge {
       this.evaluator.addStatement(this.extras.get(id)!.statement);
   }
 
+  /** One statement of the plugin's own, sent at once: a slide's frame. */
+  setExtra(id: string, extra: Extra) {
+    const key = JSON.stringify(extra);
+    if (this.extras.get(id)?.key === key) return;
+    this.extras.set(id, { key, statement: statementOf(id, extra) });
+    this.evaluator.addStatement(this.extras.get(id)!.statement);
+  }
+
   /** Rows read again, as the evaluator holds them, now translated. */
   resend(ids: Iterable<string>) {
     const statements =

@@ -12,6 +12,7 @@ import StaticMathquillView from "../../components/StaticMathQuillView";
 import type VectorRows from ".";
 import type { Direction, Length } from "./placement";
 import type { Form } from "./syntax";
+import type { ChipAction } from "./matrix";
 
 export interface LineInfo {
   label: string;
@@ -31,6 +32,14 @@ export interface LineInfo {
   note?: string;
   /** How the row writes its vectors; offered on every row that has one. */
   form?: Form;
+  /** A matrix row whose transform is moving the graph. */
+  on?: boolean;
+  /** A 2×2 matrix worked out, its four entries as LaTeX, row by row. */
+  matrix?: string[];
+  /** LaTeX after the matrix: its determinant. */
+  after?: string;
+  /** Up to two buttons: switch a matrix on or off, slide again, apply J(p). */
+  chips?: { action: ChipAction; label: string; title: string; on: boolean }[];
 }
 
 const FORMS: [Form, string, string][] = [
@@ -110,6 +119,31 @@ export function RowLine(plugin: VectorRows, id: () => string) {
       () => plugin.setForm(id(), f)
     );
   };
+  const entry = (i: number) => (
+    <StaticMathquillView latex={() => info()?.matrix?.[i] ?? ""} />
+  );
+  // Labels change as a matrix is switched on and off: read on every render.
+  const action = (i: number) => (
+    <If predicate={() => info()?.chips?.[i] !== undefined}>
+      {() => (
+        <span
+          class={() => ({
+            "dsm-vr-chip": true,
+            "dsm-vr-chip-on": info()?.chips?.[i]?.on === true,
+          })}
+          role="button"
+          tabindex="0"
+          title={() => info()?.chips?.[i]?.title ?? ""}
+          onTap={() => {
+            const c = info()?.chips?.[i];
+            if (c) plugin.matrixChip(id(), c.action);
+          }}
+        >
+          {() => info()?.chips?.[i]?.label ?? ""}
+        </span>
+      )}
+    </If>
+  );
   return (
     <If predicate={() => info() !== undefined}>
       {() => (
@@ -118,6 +152,7 @@ export function RowLine(plugin: VectorRows, id: () => string) {
             class={() => ({
               "dsm-vr-badge": true,
               "dsm-vr-badge-error": info()?.error !== undefined,
+              "dsm-vr-badge-on": info()?.on === true,
             })}
           >
             {() => info()?.label ?? ""}
@@ -136,6 +171,26 @@ export function RowLine(plugin: VectorRows, id: () => string) {
               </span>
             )}
           </If>
+          <If predicate={() => info()?.matrix !== undefined}>
+            {() => (
+              <span class="dsm-vr-exact">
+                <span>=</span>
+                <span class="dsm-vr-matrix">
+                  {entry(0)}
+                  {entry(1)}
+                  {entry(2)}
+                  {entry(3)}
+                </span>
+              </span>
+            )}
+          </If>
+          <If predicate={() => info()?.after !== undefined}>
+            {() => (
+              <span class="dsm-vr-exact">
+                <StaticMathquillView latex={() => info()?.after ?? ""} />
+              </span>
+            )}
+          </If>
           <If predicate={() => info()?.note !== undefined}>
             {() => <span class="dsm-vr-note">{() => info()?.note ?? ""}</span>}
           </If>
@@ -146,6 +201,14 @@ export function RowLine(plugin: VectorRows, id: () => string) {
           </If>
           <If predicate={() => info()?.tail !== undefined}>
             {() => <span>{() => info()?.tail ?? ""}</span>}
+          </If>
+          <If predicate={() => info()?.chips !== undefined}>
+            {() => (
+              <span class="dsm-vr-chips">
+                {action(0)}
+                {action(1)}
+              </span>
+            )}
           </If>
           <If predicate={() => info()?.form !== undefined}>
             {() => (

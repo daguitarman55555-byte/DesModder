@@ -27,6 +27,10 @@ export interface Placement {
   length?: "unit" | "derivative";
   /** How the row shows its vector; absent means as it was typed. */
   form?: "angles" | "matrix" | "column" | "hats";
+  /** A matrix, J(A) or H(f) row: its transform moves the graph. */
+  transform?: true;
+  /** A J(A) or H(f) row: where its point p is. */
+  point?: number[];
 }
 
 /** A row's field as typed, or `fallback` when it is blank. */
@@ -67,6 +71,9 @@ export function validPlacement(raw: unknown): Placement {
     r.form === "hats"
   )
     out.form = r.form;
+  if (r.transform === true) out.transform = true;
+  if (Array.isArray(r.point) && r.point.length === 2 && r.point.every(finite))
+    out.point = [...r.point];
   return out;
 }
 
