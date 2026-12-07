@@ -1,0 +1,53 @@
+{
+  "timings": [
+    {
+      "case": "geometric",
+      "elapsed_ms": 1611
+    },
+    {
+      "case": "basel",
+      "elapsed_ms": 179
+    },
+    {
+      "case": "telescoping",
+      "elapsed_ms": 174
+    },
+    {
+      "case": "harmonic",
+      "elapsed_ms": 173
+    },
+    {
+      "case": "apery",
+      "elapsed_ms": 157
+    },
+    {
+      "case": "alternating",
+      "elapsed_ms": 158
+    },
+    {
+      "case": "dilog-derivative",
+      "elapsed_ms": 1329
+    },
+    {
+      "case": "trig-limit",
+      "elapsed_ms": 208
+    },
+    {
+      "case": "right-limit",
+      "elapsed_ms": 184
+    },
+    {
+      "case": "exponential-limit",
+      "elapsed_ms": 156
+    },
+    {
+      "case": "oscillation",
+      "elapsed_ms": 144
+    },
+    {
+      "case": "ode-limit",
+      "elapsed_ms": 192
+    }
+  ],
+  "errors": []
+}

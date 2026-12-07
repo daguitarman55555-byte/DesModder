@@ -1,0 +1,69 @@
+[
+  {
+    "name": "geometric",
+    "latex": "\\sum_{n=1}^{\\infty}\\left(\\frac{1}{2}\\right)^{n}",
+    "value": 1
+  },
+  {
+    "name": "basel",
+    "latex": "\\sum_{n=1}^{\\infty}\\frac{1}{n^{2}}",
+    "value": 1.6449340668482264
+  },
+  {
+    "name": "telescoping",
+    "latex": "\\sum_{n=1}^{\\infty}\\arctan\\left(\\frac{1}{n^{2}+n+1}\\right)",
+    "value": 0.7853981633974483
+  },
+  {
+    "name": "harmonic",
+    "latex": "\\sum_{n=1}^{\\infty}\\frac{1}{n}",
+    "contains": "diverges"
+  },
+  {
+    "name": "apery",
+    "latex": "\\sum_{n=1}^{\\infty}\\frac{1}{n^{3}}",
+    "contains": "zeta"
+  },
+  {
+    "name": "alternating",
+    "latex": "\\sum_{n=1}^{\\infty}\\frac{\\left(-1\\right)^{n+1}}{n}",
+    "value": 0.6931471805599453
+  },
+  {
+    "name": "dilog-derivative",
+    "rows": [
+      "f\\left(x\\right)=\\sum_{n=1}^{\\infty}\\left(\\operatorname{Li}_{2}\\left(\\frac{1+x}{1-x}\\right)-\\operatorname{Li}_{2}\\left(\\frac{1}{1-x}\\right)\\right)^{n}"
+    ],
+    "latex": "f'\\left(-1\\right)",
+    "value": 0.0612851303671916
+  },
+  {
+    "name": "trig-limit",
+    "latex": "\\lim_{x\\to0}\\frac{\\sin\\left(3x\\right)}{\\sin\\left(5x\\right)}",
+    "value": 0.6
+  },
+  {
+    "name": "right-limit",
+    "latex": "\\lim_{x\\to0^{+}}x\\ln\\left(x\\right)",
+    "value": 0
+  },
+  {
+    "name": "exponential-limit",
+    "latex": "\\lim_{x\\to\\infty}\\left(1+\\frac{1}{x}\\right)^{x}",
+    "value": 2.718281828459045
+  },
+  {
+    "name": "oscillation",
+    "latex": "\\lim_{x\\to0}\\sin\\left(\\frac{1}{x}\\right)",
+    "contains": "exist"
+  },
+  {
+    "name": "ode-limit",
+    "rows": [
+      "\\frac{y'}{1+y^{2}}=\\arctan\\left(\\frac{1}{\\operatorname{floor}\\left(x\\right)^{2}+\\operatorname{floor}\\left(x\\right)+1}\\right)",
+      "y\\left(1\\right)=0"
+    ],
+    "latex": "\\lim_{x\\to\\infty}y\\left(x\\right)",
+    "value": 1
+  }
+]

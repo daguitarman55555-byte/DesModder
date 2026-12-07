@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width"
+  /><title>Series and limits · native rows</title>
+  <script src="https://www.desmos.com/api/v1.13/calculator.js?apiKey=dcb31709b452b1cf9dc26972add0fda6"></script>
+  <script src="engine.js"></script>
+  <style>
+    html,
+    body,
+    #calc {
+      height: 100%;
+      margin: 0;
+    }
+    .sl-answer {
+      font: 13px Arial;
+      padding: 8px 12px;
+      color: #253749;
+      border-top: 1px solid #eee;
+    }
+    .sl-answer strong {
+      color: #2266bb;
+      margin-right: 8px;
+    }
+    .sl-answer details {
+      padding-top: 6px;
+    }
+    .sl-answer code {
+      white-space: normal;
+      word-break: break-word;
+    }
+    #error {
+      position: fixed;
+      bottom: 0;
+      background: #fff0c5;
+      z-index: 100;
+      font: 14px Arial;
+    }
+  </style>
+  <div id="calc"></div>
+  <div id="error"></div>
+  <script>
+    const E = SeriesLimitsEngine;
+    window.calc = Desmos.GraphingCalculator(document.getElementById("calc"));
+    E.init(Desmos, calc);
+    E.installSpecialFunctionNames(calc);
+    window.examples = [
+      "\\sum_{n=1}^{\\infty}\\left(\\frac{1}{2}\\right)^{n}",
+      "\\sum_{n=1}^{\\infty}\\frac{1}{n^{2}}",
+      "\\sum_{n=1}^{\\infty}\\arctan\\left(\\frac{1}{n^{2}+n+1}\\right)",
+      "\\sum_{n=1}^{\\infty}\\frac{1}{n}",
+      "\\sum_{n=1}^{\\infty}\\frac{1}{n^{3}}",
+      "\\sum_{n=1}^{\\infty}\\frac{\\left(-1\\right)^{n+1}}{n}",
+      "f\\left(x\\right)=\\sum_{n=1}^{\\infty}\\left(\\operatorname{Li}_{2}\\left(\\frac{1+x}{1-x}\\right)-\\operatorname{Li}_{2}\\left(\\frac{1}{1-x}\\right)\\right)^{n}",
+      "f'\\left(-1\\right)",
+      "\\lim_{x\\to0}\\frac{\\sin\\left(3x\\right)}{\\sin\\left(5x\\right)}",
+      "\\lim_{x\\to0^{+}}x\\ln\\left(x\\right)",
+      "\\lim_{x\\to\\infty}\\left(1+\\frac{1}{x}\\right)^{x}",
+      "\\lim_{x\\to0}\\sin\\left(\\frac{1}{x}\\right)",
+      "\\frac{y'}{1+y^{2}}=\\arctan\\left(\\frac{1}{\\operatorname{floor}\\left(x\\right)^{2}+\\operatorname{floor}\\left(x\\right)+1}\\right)",
+      "y\\left(1\\right)=0",
+      "\\lim_{x\\to\\infty}y\\left(x\\right)",
+    ];
+    let answers = new Map(),
+      translations = new Map(),
+      extras = new Map(),
+      key = "",
+      scheduled = false,
+      disposed = false;
+    const settings = new Map();
+    let defaults = 80;
+    function rows() {
+      return calc.getExpressions().filter((r) => r.type === "expression");
+    }
+    function read() {
+      let all = rows();
+      let next = JSON.stringify(
+        all.map((r) => [r.id, r.latex, r.hidden, r.color])
+      );
+      if (key === next) return false;
+      key = next;
+      answers = new Map();
+      translations = new Map();
+      extras = new Map();
+      let defs = all.map((r) => r.latex);
+      for (const r of all) {
+        let a = E.solve(r.latex, defs, settings.get(r.id) || defaults);
+        if (!a) continue;
+        answers.set(r.id, a);
+        translations.set(r.id, a.translation || "");
+        a.graphs.forEach((latex, i) => {
+          if (latex.includes("text{")) return;
+          extras.set("sl-" + r.id + "-" + i, {
+            latex,
+            graph: { color: r.color || "#2d70b3", hidden: !!r.hidden },
+          });
+        });
+      }
+      window.results = Object.fromEntries(answers);
+      return true;
+    }
+    const cc = calc.controller,
+      evaluator = cc.evaluator;
+    let bridge;
+    try {
+      bridge = new E.VectorBridge(
+        evaluator,
+        (id) => translations.get(id),
+        read,
+        () => extras
+      );
+      if (!bridge.supported) throw Error("Evaluator bridge unsupported");
+    } catch (e) {
+      document.getElementById("error").textContent =
+        "This Desmos build could not connect: " + e;
+    }
+    function draw() {
+      for (const el of document.querySelectorAll(".sl-answer"))
+        if (!answers.has(el.dataset.id)) el.remove();
+      for (const [id, a] of answers) {
+        const row = [...document.querySelectorAll(".dcg-expressionitem")].find(
+          (e) => e.getAttribute("expr-id") === id
+        );
+        if (!row) continue;
+        let el = row.querySelector(".sl-answer");
+        const k = JSON.stringify(a);
+        if (el?.dataset.key === k) continue;
+        if (!el) {
+          el = document.createElement("div");
+          el.className = "sl-answer";
+          el.dataset.id = id;
+          (row.querySelector(".dcg-fade-container") || row).append(el);
+        }
+        el.dataset.key = k;
+        el.replaceChildren();
+        let b = document.createElement("strong");
+        b.textContent = a.label;
+        let math = document.createElement("code");
+        math.textContent = a.answer;
+        el.append(b, math);
+        try {
+          const MQ = Desmos.MathQuill.getInterface
+            ? Desmos.MathQuill.getInterface(2)
+            : Desmos.MathQuill;
+          MQ.StaticMath(math).latex(a.answer);
+        } catch {}
+        if (a.condition) {
+          let note = document.createElement("p");
+          note.textContent = "Only where " + a.condition;
+          el.append(note);
+        }
+        let d = document.createElement("details"),
+          s = document.createElement("summary");
+        s.textContent = "Why";
+        d.append(s, document.createTextNode(a.proof));
+        el.append(d);
+        let menu = document.createElement("details"),
+          title = document.createElement("summary");
+        title.textContent = "✎ Plot settings";
+        menu.append(title);
+        let label = document.createElement("label");
+        label.textContent = "Partial sums to draw ";
+        let input = document.createElement("input");
+        input.type = "number";
+        input.min = 1;
+        input.max = 300;
+        input.value = settings.get(id) || defaults;
+        input.onchange = () => {
+          settings.set(
+            id,
+            Math.min(300, Math.max(1, Number(input.value) || 80))
+          );
+          key = "";
+          schedule();
+        };
+        label.append(input);
+        menu.append(label);
+        let reset = document.createElement("button");
+        reset.textContent = "Reset";
+        reset.onclick = () => {
+          settings.delete(id);
+          key = "";
+          schedule();
+        };
+        let all = document.createElement("button");
+        all.textContent = "Use for all series";
+        all.onclick = () => {
+          defaults = Math.min(300, Math.max(1, Number(input.value) || 80));
+          settings.clear();
+          key = "";
+          schedule();
+        };
+        menu.append(reset, all);
+        el.append(menu);
+      }
+    }
+    function schedule() {
+      if (scheduled || disposed) return;
+      scheduled = true;
+      setTimeout(() => {
+        scheduled = false;
+        if (cc.isDispatching?.()) {
+          schedule();
+          return;
+        }
+        for (const r of rows()) E.defineSpecialFunctionsFor(calc, r.latex);
+        const changed = read();
+        if (changed) bridge?.resend(rows().map((r) => r.id));
+        draw();
+      }, 80);
+    }
+    calc.observeEvent("change", schedule);
+    const observer = new MutationObserver(draw);
+    observer.observe(document.getElementById("calc"), {
+      childList: true,
+      subtree: true,
+    });
+    calc.setExpressions(
+      examples.map((latex, i) => ({ id: "example-" + i, latex }))
+    );
+    schedule();
+    window.dispose = () => {
+      disposed = true;
+      observer.disconnect();
+      calc.unobserveEvent("change", schedule);
+      bridge?.stop(answers.keys());
+      document.querySelectorAll(".sl-answer").forEach((e) => e.remove());
+    };
+  </script>
+</html>
