@@ -606,9 +606,15 @@ export function toLatex(value: ExactValue): string {
  */
 export function toNode(value: ExactValue): Node {
   if (value.length === 0) return number(0);
+  // A negative term after the first is subtracted: an Add of a Negative
+  // prints as `+-` (4√2/3 + −2/3, dailyintegral easy, 2026-12-07).
   return value
     .map((t) => termNode(t))
-    .reduce((sum, term) => binop("Add", sum, term));
+    .reduce((sum, term) =>
+      term.type === "Negative"
+        ? binop("Subtract", sum, term.arg)
+        : binop("Add", sum, term)
+    );
 }
 
 /**

@@ -225,18 +225,27 @@ function parameters(node: Node, variable: string): Bindings {
   );
 }
 
-/** Whether F′ = f on the sample points, by a central difference. */
+/**
+ * Whether F′ = f on the sample points, by a central difference with one
+ * Richardson step.
+ *
+ * The step is small and the estimate fourth-order because a periodic
+ * integrand has poles at every size of x: at x = −230.9, (1 − tan x)/
+ * (1 − sin x) is 6·10⁻⁴ from one, and a step of 10⁻⁵|x| straddled it, so a
+ * right antiderivative read as wrong and the row fell back to Numerical
+ * (dailyintegral, medium, 2026-12-07). The tolerance is unchanged.
+ */
 export function differentiatesBack(F: Node, f: Node, variable: string) {
   const fixed = parameters(f, variable);
   return compareOnSamples(
     (b) => {
       const x = b[variable];
-      const h = 1e-5 * Math.max(1, Math.abs(x));
-      return (
+      const central = (h: number) =>
         (evaluate(F, { ...b, [variable]: x + h }) -
           evaluate(F, { ...b, [variable]: x - h })) /
-        (2 * h)
-      );
+        (2 * h);
+      const h = 1e-7 * Math.max(1, Math.abs(x));
+      return (4 * central(h / 2) - central(h)) / 3;
     },
     (b) => evaluate(f, b),
     CHECK_POINTS.map((x) => ({ ...fixed, [variable]: x })),

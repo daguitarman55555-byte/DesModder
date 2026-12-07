@@ -1,4 +1,11 @@
-import { definitionsOf, forDesmos, readCalculusRow } from "./calculus";
+import {
+  definitionsOf,
+  differentiatesBack,
+  forDesmos,
+  readCalculusRow,
+} from "./calculus";
+import { integrateWithMethod } from "../../calculus/integrate";
+import { AugBuilders } from "../../../text-mode-core";
 
 // Working rows out needs Desmos's parser: docs/mockups/vector-rows/calculus-live.cjs.
 test("ln|u| plotted as ln(|u|), which Desmos accepts", () => {
@@ -111,4 +118,21 @@ test("the graph's functions, by name", () => {
   expect(defs.get("f")).toEqual({ variable: "x", body: "x^{2}" });
   expect(defs.get("g")).toEqual({ variable: "t", body: String.raw`\sin t` });
   expect(defs.has("a")).toBe(false);
+});
+
+test("a right antiderivative near a pole is not read as wrong", () => {
+  // dailyintegral, medium, 2026-12-07: (1 − tan x)/(1 − sin x) is 6·10⁻⁴
+  // from a pole at x = −230.9, one of the check points.
+  const { binop, functionCall, id, number } = AugBuilders;
+  const x = id("x");
+  const f = binop(
+    "Divide",
+    binop("Subtract", number(1), functionCall(id("tan"), x)),
+    binop("Subtract", number(1), functionCall(id("sin"), x))
+  );
+  const F = integrateWithMethod(f, "x").value;
+  expect(differentiatesBack(F, f, "x")).toBe("agree");
+  expect(differentiatesBack(functionCall(id("sin"), x), f, "x")).toBe(
+    "disagree"
+  );
 });
