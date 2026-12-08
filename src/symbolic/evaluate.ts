@@ -128,6 +128,22 @@ export function evaluate(node: Node, bindings: Bindings): number {
         const b = evaluate(node.args[1], bindings);
         return a - b * Math.floor(a / b);
       }
+      if (node.args.length === 2) {
+        const [a, b] = node.args.map((arg) => evaluate(arg, bindings));
+        switch (node.callee.symbol) {
+          case "logbase":
+            return Math.log(a) / Math.log(b);
+          case "nthroot":
+            // An odd root of a negative number is real, as in Desmos.
+            return a < 0 && Math.abs(b % 2) === 1
+              ? -Math.pow(-a, 1 / b)
+              : Math.pow(a, 1 / b);
+          case "max":
+            return Math.max(a, b);
+          case "min":
+            return Math.min(a, b);
+        }
+      }
       if (node.callee.symbol === "nCr" && node.args.length === 2)
         return choose(
           evaluate(node.args[0], bindings),
@@ -156,6 +172,9 @@ export function evaluate(node: Node, bindings: Bindings): number {
       }
       return gamma(value + 1);
     }
+    case "Norm":
+      // |u| typed with bars; the scalar case is all a check meets.
+      return Math.abs(evaluate(node.arg, bindings));
     case "RepeatedOperator": {
       // A finite sum or product. Needed because a series antiderivative *is*
       // one of these, and a check that cannot evaluate the answer is not a

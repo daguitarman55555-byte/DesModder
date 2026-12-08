@@ -795,17 +795,25 @@ export default class VectorRows extends PluginController {
     } catch {
       return out;
     }
-    const definitions = functionDefinitions(this.rows.map((r) => r.latex));
+    const latexes = this.rows.map((r) => r.latex);
+    const definitions = functionDefinitions(latexes);
     const kept = new Map<string, CalculusResult>();
     for (const [id, { calculus }] of this.calculusRows) {
       const key = JSON.stringify([
         calculus,
         this.dims,
         calculus.kind === "derivative" ? definitions.get(calculus.fn) : null,
+        // dy/dx of a parametric, polar or implicit curve reads other rows,
+        // f′(2) reads f's and any function it calls, dⁿ/dxⁿ reads n's row.
+        (calculus.kind === "derivative" && calculus.fn === "y") ||
+        calculus.kind === "derivativeAt" ||
+        calculus.kind === "derivativeOf"
+          ? latexes
+          : null,
       ]);
       const result =
         this.calculusCache.get(key) ??
-        workOutCalculus(calculus, definitions, cfg, this.dims);
+        workOutCalculus(calculus, definitions, cfg, this.dims, latexes);
       kept.set(key, result);
       out.set(id, result);
     }

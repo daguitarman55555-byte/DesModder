@@ -87,12 +87,11 @@ describe("exact solutions through an initial value", () => {
     expect(result).toMatchObject({ ok: true, unique: true });
   });
 
-  test("what the solver cannot integrate is reported, not hidden", () => {
-    // Away from 0, y' = ∛y is unique, but y^{-1/3} is beyond the integrator.
-    // The numerical curve still draws; only the formula is missing.
+  test("y' = ∛y through (0, 1) is solved", () => {
+    // Refused until 2026-12-07, when the evaluator learned nthroot and the
+    // trace check could read the integral of y^{-1/3}: y = (2x/3 + 1)^{3/2}.
     const result = solve("y'=\\sqrt[3]{y}", "y\\left(0\\right)=1", 2);
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.reason).toContain("integrated");
+    expect(result.ok).toBe(true);
   });
 
   test("a negative starting value keeps its branch", () => {

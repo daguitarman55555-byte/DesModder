@@ -66,6 +66,7 @@ import {
   dependsOn,
   fold as simplify,
   rebuildSum,
+  replaceIdentifier,
   topLevelTerms,
   toLatex,
 } from "../symbolic";
@@ -129,7 +130,11 @@ export type RuleName =
   | "absolute"
   | "step"
   | "logarithmic-differentiation"
-  | "implicit";
+  | "implicit"
+  | "special-function"
+  | "rewrite"
+  | "fundamental-theorem"
+  | "piecewise";
 
 /**
  * The rule in general, for the rules that have a form worth memorising.
@@ -494,6 +499,95 @@ const FUNCTION_RULES: Record<string, FunctionRule> = {
     () => number(0),
     "sign(u) is flat on each side of 0, so it differentiates to 0, except where u changes sign: there it jumps and has no derivative"
   ),
+
+  // The special functions are integrals of elementary ones, so each
+  // differentiates back to its integrand: the fundamental theorem, once.
+  erf: rule(
+    "special-function",
+    "Derivative of the error function",
+    (u) =>
+      multiply(
+        divide(number(2), call("sqrt", id("pi"))),
+        power(id("e"), negative(square(u)))
+      ),
+    "erf(u) = (2/√π)∫₀ᵘ e^{−t²} dt differentiates to (2/√π)e^{−u²}"
+  ),
+  erfc: rule(
+    "special-function",
+    "Derivative of the complementary error function",
+    (u) =>
+      negative(
+        multiply(
+          divide(number(2), call("sqrt", id("pi"))),
+          power(id("e"), negative(square(u)))
+        )
+      ),
+    "erfc(u) = 1 − erf(u) differentiates to −(2/√π)e^{−u²}"
+  ),
+  erfi: rule(
+    "special-function",
+    "Derivative of the imaginary error function",
+    (u) =>
+      multiply(
+        divide(number(2), call("sqrt", id("pi"))),
+        power(id("e"), square(u))
+      ),
+    "erfi(u) = (2/√π)∫₀ᵘ e^{t²} dt differentiates to (2/√π)e^{u²}"
+  ),
+  Si: rule(
+    "special-function",
+    "Derivative of the sine integral",
+    (u) => divide(call("sin", u), u),
+    "Si(u) = ∫₀ᵘ sin t/t dt differentiates to sin(u)/u"
+  ),
+  Ci: rule(
+    "special-function",
+    "Derivative of the cosine integral",
+    (u) => divide(call("cos", u), u),
+    "Ci(u) differentiates to cos(u)/u"
+  ),
+  Shi: rule(
+    "special-function",
+    "Derivative of the hyperbolic sine integral",
+    (u) => divide(call("sinh", u), u),
+    "Shi(u) = ∫₀ᵘ sinh t/t dt differentiates to sinh(u)/u"
+  ),
+  Chi: rule(
+    "special-function",
+    "Derivative of the hyperbolic cosine integral",
+    (u) => divide(call("cosh", u), u),
+    "Chi(u) differentiates to cosh(u)/u"
+  ),
+  Ei: rule(
+    "special-function",
+    "Derivative of the exponential integral",
+    (u) => divide(power(id("e"), u), u),
+    "Ei(u) differentiates to eᵘ/u"
+  ),
+  li: rule(
+    "special-function",
+    "Derivative of the logarithmic integral",
+    (u) => divide(number(1), call("ln", u)),
+    "li(u) = ∫₀ᵘ dt/ln t differentiates to 1/ln(u)"
+  ),
+  Li_2: rule(
+    "special-function",
+    "Derivative of the dilogarithm",
+    (u) => negative(divide(call("ln", subtract(number(1), u)), u)),
+    "Li₂(u) = −∫₀ᵘ ln(1 − t)/t dt differentiates to −ln(1 − u)/u"
+  ),
+  FresnelS: rule(
+    "special-function",
+    "Derivative of the Fresnel sine integral",
+    (u) => call("sin", divide(multiply(id("pi"), square(u)), number(2))),
+    "S(u) = ∫₀ᵘ sin(πt²/2) dt differentiates to sin(πu²/2)"
+  ),
+  FresnelC: rule(
+    "special-function",
+    "Derivative of the Fresnel cosine integral",
+    (u) => call("cos", divide(multiply(id("pi"), square(u)), number(2))),
+    "C(u) = ∫₀ᵘ cos(πt²/2) dt differentiates to cos(πu²/2)"
+  ),
 };
 
 function rule(
@@ -546,7 +640,66 @@ function derive(cfg: Config, node: Node, variable: string): Working {
     });
   }
 
+  const equivalent = rewriteForDerivative(node, variable);
+  if (equivalent !== undefined) {
+    const inner = derive(cfg, equivalent.node, variable);
+    return {
+      derivative: inner.derivative,
+      step: {
+        rule: "rewrite",
+        title: equivalent.title,
+        recognition: equivalent.recognition,
+        detail: "Written that way, the usual rules apply.",
+        importance: "supporting",
+        before: node,
+        intermediate: pending(equivalent.node, variable),
+        after: inner.derivative,
+        substitutions: [],
+        domain: [],
+        children: [inner.step],
+      },
+    };
+  }
+
   switch (node.type) {
+    case "Integral":
+      return leibnizRule(cfg, node, variable);
+
+    case "Piecewise": {
+      const branches: Working[] = [];
+      const walk = (p: Node): Node => {
+        if (p.type !== "Piecewise") {
+          const w = derive(cfg, p, variable);
+          branches.push(w);
+          return w.derivative;
+        }
+        return {
+          type: "Piecewise",
+          condition: p.condition,
+          consequent: walk(p.consequent),
+          alternate: walk(p.alternate),
+        };
+      };
+      const derivative = walk(node);
+      return {
+        derivative,
+        step: {
+          rule: "piecewise",
+          title: "Piecewise derivative",
+          recognition:
+            "The function is given by a different formula on each piece.",
+          detail:
+            "Each piece is differentiated on its own, under the same condition. Where two pieces meet the derivative exists only if the function is smooth there, so check the joins separately.",
+          importance: "major",
+          before: node,
+          after: derivative,
+          substitutions: [],
+          domain: [],
+          children: branches.map((b) => b.step),
+        },
+      };
+    }
+
     case "Identifier":
       return leaf({
         rule: "identity",
@@ -996,6 +1149,117 @@ function functionCallRule(
       childRoles: ["u"],
       domain: [],
       children: [inner.step],
+    },
+  };
+}
+
+/**
+ * A form the rules can read, for one they cannot: |u| as abs(u), log_b(u) as
+ * ln u/ln b, ⁿ√u as u^{1/n}, max and min as a piecewise, and a sum or
+ * product with whole-number bounds written out term by term.
+ */
+function rewriteForDerivative(
+  node: Node,
+  variable: string
+): { node: Node; title: string; recognition: string } | undefined {
+  if (node.type === "Norm")
+    return {
+      node: call("abs", node.arg),
+      title: "Absolute value",
+      recognition: "Bars are the absolute value function.",
+    };
+  if (node.type === "FunctionCall") {
+    const [u, b] = node.args;
+    const name = node.callee.symbol;
+    if (name === "logbase" && node.args.length === 2)
+      return {
+        node: divide(call("ln", u), call("ln", b)),
+        title: "Change of base",
+        recognition: "A logarithm to another base is ln u / ln b.",
+      };
+    if (name === "nthroot" && node.args.length === 2)
+      return {
+        node: power(u, divide(number(1), b)),
+        title: "Root as a power",
+        recognition: "An n-th root is the power 1/n.",
+      };
+    if ((name === "max" || name === "min") && node.args.length === 2) {
+      const operator = name === "max" ? ">" : "<";
+      return {
+        node: {
+          type: "Piecewise",
+          condition: { type: "Comparator", left: u, operator, right: b },
+          consequent: u,
+          alternate: b,
+        },
+        title: `${name} as a piecewise`,
+        recognition: `${name}(a, b) is a where a ${operator} b, and b otherwise.`,
+      };
+    }
+  }
+  if (node.type === "RepeatedOperator") {
+    const start = simplify(node.start);
+    const end = simplify(node.end);
+    if (
+      start.type === "Constant" &&
+      end.type === "Constant" &&
+      Number.isInteger(start.value) &&
+      Number.isInteger(end.value) &&
+      end.value >= start.value &&
+      end.value - start.value < 60 &&
+      node.index.symbol !== variable
+    ) {
+      const terms: Node[] = [];
+      for (let k = start.value; k <= end.value; k++)
+        terms.push(
+          replaceIdentifier(node.expression, node.index.symbol, number(k))
+        );
+      const join = node.name === "Sum" ? add : multiply;
+      return {
+        node: terms.reduce((acc, t) => join(acc, t)),
+        title: node.name === "Sum" ? "Sum written out" : "Product written out",
+        recognition: `The ${node.name === "Sum" ? "sum" : "product"} has ${terms.length} terms, so it can be written out.`,
+      };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * d/dx ∫_{a(x)}^{b(x)} f(t) dt = f(b)·b′ − f(a)·a′: the fundamental theorem
+ * with the chain rule at each end. Only for an integrand free of x; one that
+ * depends on x as well needs the full Leibniz rule, an integral of ∂f/∂x.
+ */
+function leibnizRule(
+  cfg: Config,
+  node: Aug.Latex.Integral,
+  variable: string
+): Working {
+  const t = node.differential.symbol;
+  if (t === variable || dependsOn(node.integrand, variable))
+    throw new DifferentiationError(
+      "An integral whose integrand depends on the variable cannot be differentiated here."
+    );
+  const at = (bound: Node) => replaceIdentifier(node.integrand, t, bound);
+  const upper = derive(cfg, node.end, variable);
+  const lower = derive(cfg, node.start, variable);
+  const derivative = subtract(
+    multiply(at(node.end), upper.derivative),
+    multiply(at(node.start), lower.derivative)
+  );
+  return {
+    derivative,
+    step: {
+      rule: "fundamental-theorem",
+      title: "Fundamental theorem of calculus",
+      recognition: `This is an accumulation function: the integral of a function of ${t} up to a bound that moves with ${variable}.`,
+      detail: `The derivative of ∫ₐᵇ f(${t}) d${t} is f(b)·b′ − f(a)·a′: the integrand at each bound, times how fast that bound moves.`,
+      importance: "major",
+      before: node,
+      after: derivative,
+      substitutions: [],
+      domain: [],
+      children: [upper.step, lower.step],
     },
   };
 }

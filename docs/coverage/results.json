@@ -408,9 +408,9 @@
   "der-03": {
     "cat": "derivatives",
     "case": "logarithm to another base",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "logbase takes more than one argument, so it cannot be differentiated here."
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{2x}{\\left(x^{2}+1\\right)\\ln\\left(2\\right)}"
   },
   "der-12": {
     "cat": "derivatives",
@@ -424,7 +424,7 @@
     "case": "second derivative through a defined function",
     "status": "covered",
     "label": "Symbolic",
-    "latex": "2\\left(\\left(\\sec\\left(x\\right)\\right)^{2}\\tan\\left(x\\right)\\right)"
+    "latex": "2\\tan\\left(x\\right)\\left(\\sec\\left(x\\right)\\right)^{2}"
   },
   "der-14": {
     "cat": "derivatives",
@@ -436,16 +436,16 @@
   "der-09": {
     "cat": "derivatives",
     "case": "absolute value to a power: |x|³",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "`Norm` cannot be differentiated here."
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "3\\left|x\\right|^{2}\\operatorname{sign}\\left(x\\right)"
   },
   "der-11": {
     "cat": "derivatives",
     "case": "cube root of a polynomial",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "nthroot takes more than one argument, so it cannot be differentiated here."
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{2\\left(x^{2}+1\\right)^{-\\frac{2}{3}}x}{3}"
   },
   "der-18": {
     "cat": "derivatives",
@@ -457,9 +457,9 @@
   "der-15": {
     "cat": "derivatives",
     "case": "implicit differentiation dy/dx",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "Define y(x) = … in a row to see its derivative."
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "-\\frac{2yx-2}{x^{2}+3y^{2}}"
   },
   "der-20": {
     "cat": "derivatives",
@@ -471,9 +471,9 @@
   "der-17": {
     "cat": "derivatives",
     "case": "Leibniz rule, both limits variable",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "An integral cannot be differentiated here."
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "2\\sin\\left(x^{4}\\right)x-\\sin\\left(x^{2}\\right)"
   },
   "der-21": {
     "cat": "derivatives",
@@ -492,38 +492,37 @@
   "der-19": {
     "cat": "derivatives",
     "case": "error function",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "The derivative of erf is not known."
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{2e^{-x^{2}}}{\\sqrt{\\pi}}"
   },
   "der-22": {
     "cat": "derivatives",
     "case": "derivative that simplifies to sec x",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "`Norm` cannot be differentiated here."
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{\\operatorname{sign}\\left(\\sec\\left(x\\right)+\\tan\\left(x\\right)\\right)\\left(\\sec\\left(x\\right)\\tan\\left(x\\right)+\\left(\\sec\\left(x\\right)\\right)^{2}\\right)}{\\left|\\sec\\left(x\\right)+\\tan\\left(x\\right)\\right|}"
   },
   "der-24": {
     "cat": "derivatives",
     "case": "finite sum with a symbolic body",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "A sum or product cannot be differentiated here."
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "1+x+x^{2}+x^{3}+x^{4}"
   },
   "der-25": {
     "cat": "derivatives",
     "case": "finite product",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "A sum or product cannot be differentiated here."
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\left(x+2+x+1\\right)\\left(x+3\\right)+\\left(x+1\\right)\\left(x+2\\right)"
   },
   "der-16": {
     "cat": "derivatives",
     "case": "parametric dy/dx",
-    "status": "wrong",
+    "status": "covered",
     "label": "Symbolic",
-    "latex": "3x^{2}-1",
-    "why": "at 0.7769280000000001: null, expected 0.5218317215700814"
+    "latex": "\\frac{3t^{2}-1}{2t}"
   },
   "der-27": {
     "cat": "derivatives",
@@ -556,37 +555,37 @@
   "der-26": {
     "cat": "derivatives",
     "case": "piecewise function",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "A piecewise cannot be differentiated here."
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\left\\{x<1:2x^{1},2-0\\right\\}"
   },
   "der-28": {
     "cat": "derivatives",
     "case": "log with a variable base",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "logbase takes more than one argument, so it cannot be differentiated here."
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "-\\frac{\\ln\\left(3\\right)}{x\\left(\\ln\\left(x\\right)\\right)^{2}}"
   },
   "der-32": {
     "cat": "derivatives",
     "case": "fundamental theorem with a lower constant",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "An integral cannot be differentiated here."
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "e^{-x^{2}}"
   },
   "der-33": {
     "cat": "derivatives",
     "case": "product with an accumulation function",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "An integral cannot be differentiated here."
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\int_{0}^{x}\\cos\\left(t\\right)dt+x\\cos\\left(x\\right)"
   },
   "der-34": {
     "cat": "derivatives",
     "case": "chain through another row's function",
-    "status": "missing",
-    "label": "Numerical",
-    "why": ""
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "2\\cos\\left(x^{2}+1\\right)x"
   },
   "der-36": {
     "cat": "derivatives",
@@ -619,16 +618,16 @@
   "der-37": {
     "cat": "derivatives",
     "case": "absolute value of a function",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "`Norm` cannot be differentiated here."
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\operatorname{sign}\\left(\\sin\\left(x\\right)\\right)\\cos\\left(x\\right)"
   },
   "der-38": {
     "cat": "derivatives",
     "case": "max of two functions",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "max takes more than one argument, so it cannot be differentiated here."
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\left\\{x^{2}>x:2x^{1},1\\right\\}"
   },
   "der-42": {
     "cat": "derivatives",
@@ -654,15 +653,16 @@
   "der-35": {
     "cat": "derivatives",
     "case": "n-th derivative with n a slider",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "xe^{x}+ne^{x}"
   },
   "der-48": {
     "cat": "derivatives",
     "case": "polar curve slope dy/dx",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "Define y(x) = … in a row to see its derivative."
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{\\left(1+\\cos\\left(\\theta\\right)\\right)\\cos\\left(\\theta\\right)-\\left(\\sin\\left(\\theta\\right)\\right)^{2}}{-\\left(\\sin\\left(\\theta\\right)\\cos\\left(\\theta\\right)\\right)-\\left(1+\\cos\\left(\\theta\\right)\\right)\\sin\\left(\\theta\\right)}"
   },
   "der-49": {
     "cat": "derivatives",
@@ -674,14 +674,16 @@
   "der-44": {
     "cat": "derivatives",
     "case": "derivative at a point",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "10"
   },
   "der-46": {
     "cat": "derivatives",
     "case": "derivative of an inverse function at a point",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{1}{4}"
   },
   "lim-01": {
     "cat": "limits",
@@ -714,9 +716,9 @@
   "der-50": {
     "cat": "derivatives",
     "case": "gradient-free directional derivative of a scalar",
-    "status": "missing",
-    "label": "Vector",
-    "why": "Subscripts may only contain letters and digits. 'operatorname{vector}' is not allowed."
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{3\\left(2xy\\right)+4x^{2}}{5}"
   },
   "lim-05": {
     "cat": "limits",
@@ -756,10 +758,9 @@
   "der-47": {
     "cat": "derivatives",
     "case": "second derivative of a parametric curve",
-    "status": "wrong",
+    "status": "covered",
     "label": "Symbolic",
-    "latex": "-\\sin\\left(x\\right)",
-    "why": "at 0.7769280000000001: null, expected -2.901847832737526"
+    "latex": "\\frac{-\\left(\\sin\\left(t\\right)\\right)^{2}-\\left(\\cos\\left(t\\right)\\right)^{2}}{\\left(\\sin\\left(t\\right)\\right)^{3}}"
   },
   "lim-12": {
     "cat": "limits",

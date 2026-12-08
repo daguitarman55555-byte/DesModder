@@ -14,8 +14,11 @@ import { parseLatex, type Config } from "../../../text-mode-core";
 import { implicitProducts } from "../../calculus/integrate";
 import {
   add,
+  call,
   differentiate,
+  divide,
   fold,
+  multiply,
   identifiersIn,
   number,
   subtract,
@@ -53,10 +56,21 @@ export type NablaRow =
   | { kind: "laplacian"; fn: string }
   | { kind: "divergence"; field: string }
   | { kind: "curl"; field: string }
+  /** D_{⟨a,b⟩}f: the rate of change of f along a direction, ∇f·û. */
+  | { kind: "directional"; fn: string; direction: string[] }
   /** Has ∂ or ∇, but in no form above. */
   | { kind: "unknown" };
 
 export function readNablaRow(raw: string): NablaRow | undefined {
+  const directional = new RegExp(
+    L`^D_\{\\left\\langle(.+)\\right\\rangle\}(${FN})$`
+  ).exec(raw.replace(/\\[,;: ]|\s+/g, ""));
+  if (directional)
+    return {
+      kind: "directional",
+      fn: directional[2],
+      direction: directional[1].split(","),
+    };
   if (!/[∂∇]/.test(raw)) return undefined;
   // ∂f/∂x while it is typed: "/" took only the f as the fraction's top.
   const s = raw.replace(/\\[,;: ]|\s+/g, "").replace(/∂\\frac\{/g, L`\frac{∂`);
@@ -185,6 +199,23 @@ export function workOutNabla(
       case "gradient": {
         const f = scalar(row.fn);
         return vector(axes.map((v) => d(f, v)));
+      }
+      case "directional": {
+        const f = scalar(row.fn);
+        const u = row.direction.map(tree);
+        if (u.length !== axes.length)
+          throw new Error(
+            `The direction needs ${axes.length} components, one per letter ${axes.join(", ")}.`
+          );
+        // ∇f·u/|u|: the direction counts, its length does not.
+        const length = call(
+          "sqrt",
+          u.map((c) => multiply(c, c)).reduce((a, b) => add(a, b))
+        );
+        const along = axes
+          .map((v, i) => multiply(d(f, v), u[i]))
+          .reduce((a, b) => add(a, b));
+        return one(divide(along, length));
       }
       case "laplacian": {
         const f = scalar(row.fn);

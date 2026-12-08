@@ -565,10 +565,74 @@ describe("a call of the variable is a product", () => {
 
 describe("what it refuses", () => {
   test("a function it does not know", () => {
-    expect(() => derive(fn("erf", x))).toThrow(DifferentiationError);
+    expect(() => derive(fn("EllipticK", x))).toThrow(DifferentiationError);
   });
 
   test("a list, an integral, anything that is not an expression", () => {
     expect(() => derive(fn("mod", x))).toThrow(DifferentiationError);
+  });
+});
+
+describe("forms the rules reach by rewriting (coverage derivatives)", () => {
+  // The evaluator has no logbase, nthroot, max or bars: known values.
+  const at = (node: Node, v: number) => evaluate(derive(node).result, { x: v });
+  test("log base 2 by change of base, cube root as a power", () => {
+    const u = add(pow(x, number(2)), number(1));
+    expect(at(functionCall(id("logbase"), u, number(2)), 1.5)).toBeCloseTo(
+      3 / (3.25 * Math.LN2),
+      12
+    );
+    expect(at(functionCall(id("nthroot"), u, number(3)), 1.5)).toBeCloseTo(
+      (2 * 1.5) / (3 * Math.cbrt(3.25) ** 2),
+      12
+    );
+  });
+  test("|x|³ through bars, max as a piecewise", () => {
+    const cube = pow({ type: "Norm", arg: x }, number(3));
+    expect(at(cube, -1.5)).toBeCloseTo(-3 * 2.25, 12);
+    const max = functionCall(id("max"), pow(x, number(2)), x);
+    expect(at(max, 0.5)).toBeCloseTo(1, 12);
+    expect(at(max, 2)).toBeCloseTo(4, 12);
+  });
+  test("a finite sum and product written out", () => {
+    const n = id("n");
+    checkValue({
+      type: "RepeatedOperator",
+      name: "Sum",
+      index: n,
+      start: number(1),
+      end: number(5),
+      expression: div(pow(x, n), n),
+    });
+    checkValue({
+      type: "RepeatedOperator",
+      name: "Product",
+      index: n,
+      start: number(1),
+      end: number(3),
+      expression: add(x, n),
+    });
+  });
+  test("erf differentiates to (2/√π)e^{−x²}", () => {
+    const { result } = derive(fn("erf", x));
+    expect(evaluate(result, { x: 0.5 })).toBeCloseTo(
+      (2 / Math.sqrt(Math.PI)) * Math.exp(-0.25),
+      12
+    );
+  });
+  test("Leibniz: d/dx ∫_x^{x²} sin(t²) dt = 2x sin(x⁴) − sin(x²)", () => {
+    const t = id("t");
+    const { result } = derive({
+      type: "Integral",
+      differential: t,
+      start: x,
+      end: pow(x, number(2)),
+      integrand: fn("sin", pow(t, number(2))),
+    });
+    for (const v of [0.4, 0.9, 1.3])
+      expect(evaluate(result, { x: v })).toBeCloseTo(
+        2 * v * Math.sin(v ** 4) - Math.sin(v * v),
+        12
+      );
   });
 });

@@ -24,7 +24,15 @@
  *   ∫ₐᵇ f dx           Desmos's own.
  */
 import { parseLatex, type Config } from "../../../text-mode-core";
-import { differentiate } from "../../calculus/differentiate";
+import {
+  differentiate,
+  implicitDerivative,
+} from "../../calculus/differentiate";
+import {
+  nthDerivative,
+  nthDerivativeFormula,
+  Unsupported as HighOrderUnsupported,
+} from "../../calculus/highOrder";
 import {
   assumingGenericExponents,
   implicitProducts,
@@ -91,7 +99,20 @@ export type CalculusRow =
       native: boolean;
     }
   /** d/dx (…): the derivative of what is written, which Desmos draws. */
-  | { kind: "derivativeOf"; body: string }
+  | {
+      kind: "derivativeOf";
+      body: string;
+      /** dⁿ/dxⁿ: the order as typed, a number or a slider's letter. */
+      order?: string;
+    }
+  /** f′(a) or (f⁻¹)′(a): a defined function's derivative at a point. */
+  | {
+      kind: "derivativeAt";
+      fn: string;
+      order: number;
+      at: string;
+      inverse: boolean;
+    }
   /** ∫ … dx, nested or not, each with bounds or without. */
   | {
       kind: "integral";
@@ -125,6 +146,18 @@ const D2F_DX2 = new RegExp(
   String.raw`^\\frac\{d\^\{2\}(${FN})\}\{dx\^\{2\}\}$`
 );
 const D_DX = /^\\frac\{d\}\{dx\}(.+)$/;
+/** dⁿ/dxⁿ (…), n a number or a slider's letter. */
+const DN_DX = /^\\frac\{d\^\{([a-z]|\d+)\}\}\{dx\^\{\1\}\}(.+)$/;
+/** f^{(n)}(x): the n-th derivative of a defined f, n a number or a letter. */
+const F_N = new RegExp(
+  String.raw`^(${FN})\^\{\\left\(([a-z]|\d+)\\right\)\}\\left\(x\\right\)$`
+);
+/** f′(2), f″(a): a derivative at a point. */
+const PRIMES_AT = new RegExp(String.raw`^(${FN})('+)\\left\((.+)\\right\)$`);
+/** (f⁻¹)′(2): the inverse function's derivative at a point. */
+const INVERSE_AT = new RegExp(
+  String.raw`^\\left\((${FN})\^\{-1\}\\right\)'\\left\((.+)\\right\)$`
+);
 /** The last differential of an integrand: d and a letter, spaces before. */
 const DIFFERENTIAL = /(?:\\[,;: ]|\s)*d([a-z])(?:\\[,;: ]|\s)*$/;
 
@@ -141,6 +174,30 @@ export function readCalculusRow(raw: string): CalculusRow | undefined {
   if ((m = D2F_DX2.exec(latex)))
     return { kind: "derivative", fn: m[1], order: 2, native: false };
   if ((m = D_DX.exec(latex))) return { kind: "derivativeOf", body: m[1] };
+  if ((m = DN_DX.exec(latex)))
+    return { kind: "derivativeOf", body: m[2], order: m[1] };
+  if ((m = F_N.exec(latex)))
+    return {
+      kind: "derivativeOf",
+      body: String.raw`${m[1]}\left(x\right)`,
+      order: m[2],
+    };
+  if ((m = INVERSE_AT.exec(latex)))
+    return {
+      kind: "derivativeAt",
+      fn: m[1],
+      order: 1,
+      at: m[2],
+      inverse: true,
+    };
+  if ((m = PRIMES_AT.exec(latex)))
+    return {
+      kind: "derivativeAt",
+      fn: m[1],
+      order: m[2].length,
+      at: m[3],
+      inverse: false,
+    };
   return (
     readSum(latex) ??
     readLimit(latex) ??
@@ -370,16 +427,287 @@ export function differentiatesBack(F: Node, f: Node, variable: string) {
 /** The plugin's integration letters: Desmos refuses ∫ over a defined name. */
 const DUMMIES = ["t_{vri}", "s_{vri}", "u_{vri}", "w_{vri}"];
 
+/** dⁿ/dxⁿ's order: as typed, or the value of a slider row n = 4. */
+function orderOf(
+  typed: string | undefined,
+  rows: readonly string[]
+): number | undefined {
+  if (typed === undefined) return 1;
+  if (/^\d+$/.test(typed)) return Number(typed);
+  for (const raw of rows) {
+    const m = new RegExp(`^${typed}=(\\d+)$`).exec(raw.replace(/\s/g, ""));
+    if (m) return Number(m[1]);
+  }
+  return undefined;
+}
+
+/**
+ * f′(a), and (f⁻¹)′(a) = 1/f′(b) where f(b) = a: the inverse function
+ * theorem, with b found where f crosses a. Exact when the value is.
+ */
+function derivativeAt(
+  cfg: Config,
+  row: Extract<CalculusRow, { kind: "derivativeAt" }>,
+  definitions: Definitions
+): CalculusResult {
+  const definition = definitions.get(row.fn);
+  if (!definition)
+    return {
+      label: "Numerical",
+      note: `Define ${row.fn}(x) = … in a row to see its derivative.`,
+    };
+  try {
+    const v = definition.variable;
+    const f = inlineDefinitions(
+      cfg,
+      implicitProducts(parseLatex(cfg, definition.body), v),
+      definitions
+    );
+    let d = f;
+    for (let k = 0; k < row.order; k++) d = differentiate(cfg, d, v).result;
+    const point = parseLatex(cfg, row.at);
+    let value: Node;
+    if (!row.inverse) value = fold(replaceIdentifier(d, v, point));
+    else {
+      const a = evaluate(point, {});
+      const g = (x: number) => evaluate(f, { [v]: x }) - a;
+      const b = crossing(g);
+      if (b === undefined)
+        return {
+          label: "Numerical",
+          note: `${row.fn} never reaches ${row.at}, so its inverse is not defined there.`,
+        };
+      // A crossing at a whole number is that number, exactly.
+      const bNode =
+        Math.abs(Math.round(b) - b) < 1e-9 ? number(Math.round(b)) : number(b);
+      value = fold({
+        type: "BinaryOperator",
+        name: "Divide",
+        left: number(1),
+        right: replaceIdentifier(d, v, bNode),
+      });
+    }
+    const exact = exactConstant(value);
+    if (exact) return { label: "Exact", latex: toLatex(cfg, exactNode(exact)) };
+    return { label: "Symbolic", latex: toLatex(cfg, value) };
+  } catch (error) {
+    return { label: "Numerical", note: messageOf(error) };
+  }
+}
+
+/** Where g changes sign, scanning out from 0, refined by bisection. */
+function crossing(g: (x: number) => number): number | undefined {
+  const steps = [0];
+  for (let r = 0.25; r <= 1000; r *= 1.25) steps.push(r, -r);
+  for (const x of steps) if (g(x) === 0) return x;
+  let previous = 0;
+  for (let r = 0.05; r <= 1000; r *= 1.1) {
+    for (const [lo, hi] of [
+      [previous, r],
+      [-r, -previous],
+    ]) {
+      if (
+        Number.isFinite(g(lo)) &&
+        Number.isFinite(g(hi)) &&
+        g(lo) * g(hi) < 0
+      ) {
+        let a = lo;
+        let b = hi;
+        for (let i = 0; i < 200; i++) {
+          const m = (a + b) / 2;
+          if (g(a) * g(m) <= 0) b = m;
+          else a = m;
+        }
+        return (a + b) / 2;
+      }
+    }
+    previous = r;
+  }
+  return undefined;
+}
+
+/** Where a row's top-level = is, or −1. */
+function equalsAt(latex: string): number {
+  let depth = 0;
+  for (let i = 0; i < latex.length; i++) {
+    const c = latex[i];
+    if (c === "{" || latex.startsWith("\\left", i)) depth++;
+    else if (c === "}" || latex.startsWith("\\right", i)) depth--;
+    else if (c === "=" && depth === 0) return i;
+  }
+  return -1;
+}
+
+/**
+ * dy/dx (or d²y/dx²) when y is not a function of x: a curve given by x(t)
+ * and y(t), by r(θ), or by an equation in x and y. Parametric:
+ * dy/dx = y′(t)/x′(t), and d²y/dx² = (d/dt dy/dx)/x′(t). Polar: x = r cos θ,
+ * y = r sin θ, the same with θ for t. Implicit: −F_x/F_y, and for the
+ * second derivative the total derivative of that with y′ put back in.
+ */
+function curveDerivative(
+  cfg: Config,
+  order: number,
+  definitions: Definitions,
+  rows: readonly string[]
+): CalculusResult | undefined {
+  if (order > 2) return undefined;
+  const parse = (s: string, v: string) =>
+    implicitProducts(parseLatex(cfg, s), v);
+  const d = (n: Node, v: string) => differentiate(cfg, n, v).result;
+  const ratio = (dy: Node, dx: Node, t: string) => {
+    const first = fold({
+      type: "BinaryOperator",
+      name: "Divide",
+      left: dy,
+      right: dx,
+    });
+    if (order === 1) return first;
+    return fold({
+      type: "BinaryOperator",
+      name: "Divide",
+      left: d(first, t),
+      right: dx,
+    });
+  };
+  const shown = (node: Node): CalculusResult => ({
+    label: "Symbolic",
+    latex: toLatex(cfg, node),
+  });
+  const xd = definitions.get("x");
+  const yd = definitions.get("y");
+  if (xd && yd && xd.variable === yd.variable && xd.variable !== "x") {
+    const t = xd.variable;
+    const X = parse(xd.body, t);
+    const Y = parse(yd.body, t);
+    return shown(ratio(d(Y, t), d(X, t), t));
+  }
+  if (yd) return undefined;
+  for (const raw of rows) {
+    const latex = raw.trim();
+    const polar = /^r=(.+)$/.exec(latex);
+    if (polar) {
+      const R = parse(polar[1], "theta");
+      const th = id("theta");
+      const dR = d(R, "theta");
+      const mul = (a: Node, b: Node): Node => ({
+        type: "BinaryOperator",
+        name: "Multiply",
+        left: a,
+        right: b,
+      });
+      const plus = (a: Node, b: Node): Node => ({
+        type: "BinaryOperator",
+        name: "Add",
+        left: a,
+        right: b,
+      });
+      const dx = subtract(mul(dR, call("cos", th)), mul(R, call("sin", th)));
+      const dy = plus(mul(dR, call("sin", th)), mul(R, call("cos", th)));
+      return shown(ratio(dy, dx, "theta"));
+    }
+  }
+  for (const raw of rows) {
+    const latex = raw.trim();
+    const at = equalsAt(latex);
+    if (at < 0) continue;
+    const leftText = latex.slice(0, at);
+    if (/^[a-zA-Z](?:_\{[^}]*\})?(?:\\left\(.*\\right\))?$/.test(leftText))
+      continue;
+    let left: Node, right: Node;
+    try {
+      left = parseLatex(cfg, leftText);
+      right = parseLatex(cfg, latex.slice(at + 1));
+    } catch {
+      continue;
+    }
+    const names = new Set([...identifiersIn(left), ...identifiersIn(right)]);
+    if (!names.has("x") || !names.has("y")) continue;
+    const first = implicitDerivative(cfg, left, right, "x", "y").result;
+    if (order === 1) return shown(first);
+    // y″ = G_x + G_y·G, where G = y′ as a function of x and y.
+    const second = fold({
+      type: "BinaryOperator",
+      name: "Add",
+      left: d(first, "x"),
+      right: {
+        type: "BinaryOperator",
+        name: "Multiply",
+        left: d(first, "y"),
+        right: first,
+      },
+    });
+    return shown(second);
+  }
+  return undefined;
+}
+
+/**
+ * Calls of functions defined in other rows replaced by their bodies:
+ * h(x) = sin(g(x)) with g(x) = x² + 1 differentiates as sin(x² + 1).
+ */
+function inlineDefinitions(
+  cfg: Config,
+  node: Node,
+  definitions: Definitions,
+  depth = 0
+): Node {
+  if (depth > 6 || !definitions.size) return node;
+  let changed = false;
+  const walk = (n: Node): Node => {
+    if (n.type === "FunctionCall" && n.args.length === 1) {
+      const def = definitions.get(n.callee.symbol);
+      if (def) {
+        changed = true;
+        const body = implicitProducts(parseLatex(cfg, def.body), def.variable);
+        return replaceIdentifier(body, def.variable, walk(n.args[0]));
+      }
+    }
+    if (n.type === "Negative") return { ...n, arg: walk(n.arg) };
+    if (n.type === "FunctionCall") return { ...n, args: n.args.map(walk) };
+    if (n.type === "BinaryOperator")
+      return { ...n, left: walk(n.left), right: walk(n.right) };
+    return n;
+  };
+  const out = walk(node);
+  return changed ? inlineDefinitions(cfg, out, definitions, depth + 1) : out;
+}
+
 function derivativeOf(
   cfg: Config,
   body: string,
   variable: string,
-  order: number
+  order: number,
+  definitions?: Definitions
 ): string {
   let tree = implicitProducts(parseLatex(cfg, body), variable);
+  if (definitions) tree = inlineDefinitions(cfg, tree, definitions);
+  // Past the first, a collected sum of monomials (highOrder.ts): rules
+  // applied to a tree again and again swell past use by the eighth.
+  if (order >= 2) {
+    try {
+      return toLatex(cfg, nthDerivative(tree, variable, order));
+    } catch (error) {
+      if (!(error instanceof HighOrderUnsupported)) throw error;
+      if (error.message.includes("terms, too many")) throw error;
+    }
+  }
   for (let k = 0; k < order; k++)
     tree = differentiate(cfg, tree, variable).result;
   return toLatex(cfg, tree);
+}
+
+/** dⁿ/dxⁿ as a formula in the letter n, where the function has one. */
+function derivativeFormula(
+  cfg: Config,
+  body: string,
+  letter: string,
+  definitions: Definitions
+): string | undefined {
+  let tree = implicitProducts(parseLatex(cfg, body), "x");
+  tree = inlineDefinitions(cfg, tree, definitions);
+  const formula = nthDerivativeFormula(tree, "x", id(letter));
+  return formula && toLatex(cfg, formula);
 }
 
 /**
@@ -431,12 +759,35 @@ export function workOutCalculus(
   row: CalculusRow,
   definitions: Definitions,
   desmosConfig: Config,
-  dims: 2 | 3 = 2
+  dims: 2 | 3 = 2,
+  rows: readonly string[] = []
 ): CalculusResult {
   const cfg = withFunctionNames(desmosConfig);
+  if (row.kind === "derivativeAt") return derivativeAt(cfg, row, definitions);
   if (row.kind === "derivativeOf") {
     try {
-      return { label: "Symbolic", latex: derivativeOf(cfg, row.body, "x", 1) };
+      // A letter order: the formula in that letter, good for every order
+      // at once; a slider row then picks one. Without a formula, the
+      // slider's value is the order.
+      if (row.order && !/^\d+$/.test(row.order)) {
+        const formula = derivativeFormula(
+          cfg,
+          row.body,
+          row.order,
+          definitions
+        );
+        if (formula) return { label: "Symbolic", latex: formula };
+      }
+      const order = orderOf(row.order, rows);
+      if (order === undefined)
+        return {
+          label: "Numerical",
+          note: `This function has no formula in ${row.order}. Give ${row.order} a whole-number value in a row, such as ${row.order}=4.`,
+        };
+      return {
+        label: "Symbolic",
+        latex: derivativeOf(cfg, row.body, "x", order, definitions),
+      };
     } catch (error) {
       return { label: "Numerical", note: messageOf(error) };
     }
@@ -448,6 +799,15 @@ export function workOutCalculus(
       ? undefined
       : String.raw`y=${row.fn}${primes}\left(x\right)`;
     const definition = definitions.get(row.fn);
+    // dy/dx of a curve: y is a function of t or θ, or not a function at all.
+    if (row.fn === "y" && !row.native && definition?.variable !== "x") {
+      try {
+        const curve = curveDerivative(cfg, row.order, definitions, rows);
+        if (curve) return curve;
+      } catch (error) {
+        return { label: "Numerical", note: messageOf(error) };
+      }
+    }
     if (!definition)
       return {
         label: "Numerical",
@@ -460,11 +820,11 @@ export function workOutCalculus(
       const body = renameVariable(definition.body, definition.variable, "x");
       return {
         label: "Symbolic",
-        latex: derivativeOf(cfg, body, "x", row.order),
+        latex: derivativeOf(cfg, body, "x", row.order, definitions),
         plot,
       };
-    } catch {
-      return { label: "Numerical", plot };
+    } catch (error) {
+      return { label: "Numerical", note: messageOf(error), plot };
     }
   }
   if (row.kind === "limit") return limitRow(row, cfg);
