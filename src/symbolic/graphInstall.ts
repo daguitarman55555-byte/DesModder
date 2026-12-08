@@ -1,6 +1,6 @@
 /**
  * The special functions, switched on in the calculator for whichever
- * plugins use them: Physics Lab, Vector Tools and Audio Lab.
+ * plugins use them: Vector Rows, ODE Fields, Physics Lab and Vector Tools.
  *
  * Two things, both needed for Γ(0.5) typed into the expression list to be
  * √π rather than an error:
@@ -9,8 +9,9 @@
  *   \operatorname{Ei}, Gamma writes Γ. Without this, a definition like
  *   Ei(z) = … survives being pasted but breaks into E·i the first time its
  *   line is edited.
- * - Whenever a line calls one, the whole library goes into the graph's
- *   locked, hidden folder (special.ts, definitionFolderItems).
+ * - The whole library is defined in the evaluator, all the time
+ *   (hiddenDefinitions.ts): any row can call any of them, and none of it
+ *   is in the expression list, the saved graph or the drawing.
  *
  * Shared rather than owned by one plugin, because a field in Vector Tools
  * and a curve in Physics Lab read the same graph. The install is counted:
@@ -19,11 +20,11 @@
  */
 import type { Calc } from "#globals";
 import {
-  SPECIAL_FUNCTIONS,
-  ensureSpecialFunctions,
-  specialFunctionsIn,
+  SPECIAL_FUNCTIONS_FOLDER_ID,
   withSpecialFunctionNames,
 } from "./special";
+import type { Evaluator } from "./evaluatorStatements";
+import { HiddenDefinitions } from "./hiddenDefinitions";
 
 type MathquillConfig = Calc["controller"]["getMathquillConfig"];
 
@@ -64,38 +65,51 @@ export function releaseSpecialFunctions(owner: string) {
 }
 
 /**
- * Checked shortly after a change rather than during it: a state change
- * inside Desmos's own dispatch throws.
+ * The library defined in the evaluator for as long as it is installed, and
+ * the folder an older version put in the graph taken out: with both, every
+ * function would be defined twice. The folder is removed shortly after a
+ * change rather than during it (a state change inside Desmos's own dispatch
+ * throws), and never while a line has the cursor.
  */
 function watch(calc: Calc): () => void {
+  const { evaluator } = calc.controller as unknown as {
+    evaluator?: Evaluator;
+  };
+  const usable =
+    typeof evaluator?.popChangeSet === "function" &&
+    typeof evaluator.addStatement === "function" &&
+    typeof evaluator.removeStatement === "function";
+  const hidden = usable
+    ? new HiddenDefinitions(evaluator, () =>
+        calc
+          .getExpressions()
+          .flatMap((e) =>
+            "latex" in e && typeof e.latex === "string" ? [e.latex] : []
+          )
+      )
+    : undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const check = () => {
     timer = undefined;
-    const used = new Set<string>();
-    for (const e of calc.getExpressions())
-      if ("latex" in e && typeof e.latex === "string")
-        for (const s of specialFunctionsIn(e.latex)) used.add(s);
-    if (used.size === 0) return;
-    // The whole library, once one is in use: typing the next works too.
-    // While a line has the cursor, the definitions go in without moving it;
-    // the next check after the cursor leaves tidies them into the folder.
-    ensureSpecialFunctions(
-      calc as unknown as Parameters<typeof ensureSpecialFunctions>[0],
-      SPECIAL_FUNCTIONS.map((f) => f.symbol),
-      {
-        // Keyboard focus in an expression line, not Desmos's notion of a
-        // selected item, which outlives Escape.
-        editing: document.activeElement?.closest(".dcg-expressionitem") != null,
-      }
-    );
+    // Keyboard focus in an expression line, not Desmos's notion of a
+    // selected item, which outlives Escape.
+    if (document.activeElement?.closest(".dcg-expressionitem")) return;
+    if (typeof calc.getState !== "function") return;
+    const state = calc.getState();
+    const list = state.expressions.list as { id: string; folderId?: string }[];
+    const old = (e: { id: string; folderId?: string }) =>
+      e.id === SPECIAL_FUNCTIONS_FOLDER_ID ||
+      e.folderId === SPECIAL_FUNCTIONS_FOLDER_ID;
+    if (!list.some(old)) return;
+    state.expressions.list = list.filter((e) => !old(e)) as never;
+    calc.setState(state, { allowUndo: true });
   };
   const schedule = () => {
     if (timer !== undefined) return;
     timer = setTimeout(check, 400);
   };
   const unsubscribe = calc.controller.subscribeToChanges(schedule);
-  // Leaving a line changes nothing in the graph, so it is watched on its
-  // own: that is when the definitions move into their folder.
+  // Leaving a line changes nothing in the graph, so it is watched on its own.
   document.addEventListener("focusout", schedule);
   schedule();
   return () => {
@@ -103,5 +117,6 @@ function watch(calc: Calc): () => void {
     document.removeEventListener("focusout", schedule);
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
+    hidden?.stop();
   };
 }

@@ -59,9 +59,12 @@ import {
   type CalculusResult,
   type CalculusRow,
 } from "./calculus";
-import { desmosDefinitions, specialFunctionsIn } from "../../symbolic";
 import { SPECIAL_CONSTANTS } from "../../calculus/specialConstants";
 import { releaseNotation, useNotation } from "../../symbolic/notationInstall";
+import {
+  releaseSpecialFunctions,
+  useSpecialFunctions,
+} from "../../symbolic/graphInstall";
 import { toDesmosNotation } from "../../symbolic/desmosNotation";
 import {
   Scene3DLayer,
@@ -303,6 +306,9 @@ export default class VectorRows extends PluginController {
     this.stopArrows = watchArrows();
     // ∂ and ∇ typed by name, ⌊x⌋ drawn for floor(x) …: the shared notation.
     useNotation("vector-rows", this.calc);
+    // Γ, Li₃, W₀ and the rest: typeable, and defined (hidden) for every row
+    // and every answer.
+    useSpecialFunctions("vector-rows", this.calc);
     this.unsubscribe = this.cc.subscribeToChanges(() => this.schedule());
     this.calc.observe("graphpaperBounds.vectorRows", () => this.schedule());
     document.addEventListener("pointerdown", this.onPointerDown, true);
@@ -461,7 +467,6 @@ export default class VectorRows extends PluginController {
     const extras = new Map<string, Extra>();
     for (const { row, read } of this.reads.values())
       statements.set(row.id, this.translateRow(row, read, extras));
-    const uses = new Set<string>();
     let n = 0;
     for (const [id, result] of this.workOutNablaRows()) {
       const { row } = this.nablaRows.get(id)!;
@@ -483,11 +488,6 @@ export default class VectorRows extends PluginController {
     const constants = new Set<string>();
     for (const [id, result] of this.workOutCalculusRows()) {
       if (result.plot) statements.set(id, result.plot);
-      if (result.plot) result.uses?.forEach((u) => uses.add(u));
-      // Whatever the drawing names, however the answer was found: an inner
-      // substitution returns W₀ or Ti₂ without listing it in uses.
-      if (result.plot)
-        for (const symbol of specialFunctionsIn(result.plot)) uses.add(symbol);
       // An answer such as −γ: its constant defined, so the row evaluates.
       for (const c of SPECIAL_CONSTANTS) {
         const name = c.definition.slice(0, c.definition.indexOf("="));
@@ -503,11 +503,8 @@ export default class VectorRows extends PluginController {
     // the answer is one, and nothing to draw otherwise.
     for (const [id, result] of this.workOutLinearRows(linear))
       statements.set(id, result.plot ?? STAND_IN);
-    // Special functions an answer draws with, unless the graph has them.
-    const typed = new Set(this.rows.map((r) => r.latex.trim()));
-    desmosDefinitions(uses).forEach((latex, i) => {
-      if (!typed.has(latex)) extras.set(`dsm-vr-sf-${i}`, { latex });
-    });
+    // Special functions an answer draws with are always defined, hidden
+    // (symbolic/hiddenDefinitions.ts), so nothing is added for them here.
     // Unless the graph has its own γ: the user's letter wins.
     [...constants].forEach((latex, i) => {
       const name = latex.slice(0, latex.indexOf("="));
@@ -1977,6 +1974,8 @@ export default class VectorRows extends PluginController {
       ...this.matrixReads.keys(),
     ]);
     this.bridge = undefined;
+    // Wrapped after installNames, so undone before it.
+    releaseSpecialFunctions("vector-rows");
     this.restoreMathquill?.();
     this.restoreMathquill = undefined;
     this.stopArrows?.();

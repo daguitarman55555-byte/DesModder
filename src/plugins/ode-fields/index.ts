@@ -68,6 +68,10 @@ import { toLatex } from "../../symbolic/latex";
 import type { Inserter } from "../PluginController";
 import type { ItemModel } from "#globals";
 import { releaseNotation, useNotation } from "../../symbolic/notationInstall";
+import {
+  releaseSpecialFunctions,
+  useSpecialFunctions,
+} from "../../symbolic/graphInstall";
 import { toDesmosNotation } from "../../symbolic/desmosNotation";
 import {
   domainOf,
@@ -410,6 +414,8 @@ export default class ODEFields extends PluginController<Settings> {
   afterEnable() {
     // ∇, ∂, ⌊⌋ typed by name, on 3D too: a PDE row is typed there as well.
     useNotation("ode-fields", this.calc);
+    // Exact solutions name W₀, erf, Bessel functions: defined, hidden.
+    useSpecialFunctions("ode-fields", this.calc);
     this.active = true;
     this.scan();
     const evaluator = this.cc.evaluator as unknown as Evaluator;
@@ -3693,6 +3699,7 @@ export default class ODEFields extends PluginController<Settings> {
     this.bridge = undefined;
     // After the bridge, which wrapped the evaluator after the notation did:
     // unwrapped in the opposite order, each finds its own wrapper on top.
+    releaseSpecialFunctions("ode-fields");
     releaseNotation("ode-fields");
     this.unsubscribe?.();
     this.unsubscribe = undefined;

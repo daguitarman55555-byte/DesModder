@@ -1,8 +1,8 @@
 /**
  * The special functions of `src/symbolic/special.ts`, on the GPU.
  *
- * Desmos has none of them, so the graph gets each as a definition in a
- * locked folder (special.ts, definitionFolderItems). A field component is not
+ * Desmos has none of them, so each is defined for the graph in its
+ * evaluator, hidden (symbolic/hiddenDefinitions.ts). A field component is not
  * evaluated by Desmos, though: it is compiled to GLSL, and the compiler read
  * `\Gamma` or `\operatorname{Ei}` as names it had never heard of. So each has
  * a float implementation here, chosen for a shader rather than copied from
