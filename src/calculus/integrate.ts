@@ -24,6 +24,7 @@
  */
 import { Aug } from "../../text-mode-core";
 import { cancelTrigQuotient } from "./trigCancel";
+import { integrateByFamily } from "./family";
 import { withDenominatorsFactored } from "./commonFactor";
 import {
   cancelPowers,
@@ -32,6 +33,7 @@ import {
   differentiate,
   expand,
   fold,
+  identifiersIn,
   implicitProducts as sharedImplicitProducts,
   rationalNode,
   rationalOf,
@@ -139,6 +141,8 @@ export const TECHNIQUES = {
   reversedProduct: "The product rule backwards: (e^{ax}H)′ = e^{ax}(aH + H′)",
   halfAngle: "Tangent half-angle substitution",
   liouville: "Solving y′ + g′y = f for y·e^g (Liouville)",
+  family:
+    "A general family: the generating integral differentiated in its parameter",
   expTrig: "Undetermined coefficients for e^{ax}(U cos bx + V sin bx)",
 } as const;
 
@@ -477,7 +481,55 @@ export function integrateWithMethod(
     : result;
 }
 
+/**
+ * The rules, and beside them the general families (./family): an integrand
+ * that is a member of one is integrated by the family's formula, the n-th
+ * parameter derivative of its generating integral. When both answer, the
+ * shorter is kept, as between the two routes below; a family answer alone
+ * stands, which is how ∫x²e^{ax}sin(bx)dx is answered for letters a and b.
+ */
 function integrateUntidied(node: Node, variable: string): IntegrationResult {
+  const folded = fold(implicitProducts(node, variable));
+  const found = integrateByFamily(folded, variable);
+  // x^s for a letter s holds for s ≠ −1 only, which is refused unless the
+  // caller has said it checks that case (see assumingGenericExponents).
+  const member =
+    found?.assumes?.includes("s ≠ −1") && !genericExponents ? undefined : found;
+  // With letters in it the integrand is a family, and the family's formula
+  // is the answer; otherwise the rules answer and the family is the fallback.
+  const callees = new Set<string>();
+  visit(folded, (n) => {
+    if (n.type === "FunctionCall") callees.add(n.callee.symbol);
+  });
+  const parametric = identifiersIn(folded).some(
+    (name) => !callees.has(name) && !["e", "pi", variable].includes(name)
+  );
+  if (member && parametric) return familyResult(member.value, variable);
+  try {
+    return integrateByRules(node, variable);
+  } catch (error) {
+    if (!(error instanceof IntegrationError) || !member) throw error;
+    return familyResult(member.value, variable);
+  }
+}
+
+function familyResult(value: Node, variable: string): IntegrationResult {
+  const opened = fold(collectLikeTerms(fold(expand(value).node)));
+  const factored = factorCommonExponential(opened, variable);
+  const shortest = [
+    opened,
+    ...(factored === undefined ? [] : [factored]),
+  ].reduce(
+    (best, next) => (nodeCount(next) < nodeCount(best) ? next : best),
+    fold(value)
+  );
+  return {
+    value: tidySigns(shortest),
+    techniques: [TECHNIQUES.family],
+  };
+}
+
+function integrateByRules(node: Node, variable: string): IntegrationResult {
   // Simplified going in as well as coming out. The rules below match on shape,
   // so an integrand that has not been folded first gets refused for the shape
   // it happens to have been written in rather than for what it is: `(x+1)(x+1)`
