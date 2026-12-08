@@ -57,8 +57,30 @@ import {
   replaceSubtree,
   subtract,
   visit,
+  evaluate,
+  identifiersIn,
   type Node,
 } from "../symbolic";
+
+/**
+ * Whether f(−x) = −f(x) where the secant's root is real on both sides.
+ * x = a·secθ only reaches x > a; an odd integrand has an even
+ * antiderivative, so the left branch is the right one mirrored: θ becomes
+ * arcsec(|x|/a) and 1/(x√(x²−1)) integrates to arcsec|x| on both sides.
+ */
+function oddBeyond(node: Node, variable: string, a: Node): boolean {
+  const scale = evaluate(a, {});
+  if (!Number.isFinite(scale)) return false;
+  return [1.3, 1.9, 2.7, 4.1].every((t) => {
+    const x = t * Math.abs(scale);
+    const right = evaluate(node, { [variable]: x });
+    const left = evaluate(node, { [variable]: -x });
+    return (
+      Number.isFinite(right) &&
+      Math.abs(left + right) <= 1e-9 * Math.max(1, Math.abs(right))
+    );
+  });
+}
 
 /** One of the three shapes, already recognised. */
 interface Form {
@@ -160,7 +182,16 @@ export function findTrigSubstitution(
   return {
     integrand,
     name,
-    back: (answer) => fold(backSubstitute(answer, name, variable, form)),
+    back: (answer) =>
+      fold(
+        backSubstitute(
+          answer,
+          name,
+          variable,
+          form,
+          kind === "secant" && oddBeyond(node, variable, a)
+        )
+      ),
   };
 }
 
@@ -199,17 +230,13 @@ function asRootPowers(node: Node): Node {
   return mapTree(node, (child) => {
     if (child.type !== "BinaryOperator" || child.name !== "Exponent")
       return child;
-    const exponent = fold(child.right);
-    if (
-      exponent.type !== "BinaryOperator" ||
-      exponent.name !== "Divide" ||
-      constantValue(exponent.right) !== 2
-    ) {
-      return child;
-    }
-    const top = constantValue(exponent.left);
-    if (top === undefined || !Number.isInteger(top) || Math.abs(top) % 2 !== 1)
-      return child;
+    // By value, not shape: −3/2 folds to a Negative or a −1.5, and
+    // (1+x²)^{−3/2} is as much a root as (1+x²)^{3/2}.
+    if (identifiersIn(child.right).length) return child;
+    const value = evaluate(child.right, {});
+    if (!Number.isFinite(value)) return child;
+    const top = 2 * value;
+    if (!Number.isInteger(top) || Math.abs(top) % 2 !== 1) return child;
     return {
       type: "BinaryOperator",
       name: "Exponent",
@@ -355,7 +382,8 @@ function backSubstitute(
   answer: Node,
   name: string,
   variable: string,
-  form: Form
+  form: Form,
+  mirrored = false
 ): Node {
   const x = id(variable);
   const { scale: a, kind, coefficient } = form;
@@ -393,7 +421,9 @@ function backSubstitute(
       ? call("arcsin", divide(x, a))
       : kind === "tangent"
         ? call("arctan", divide(x, a))
-        : call("arccos", divide(a, x));
+        : mirrored
+          ? call("arcsec", divide(call("abs", x), a))
+          : call("arccos", divide(a, x));
 
   const opened = openDoubleAngles(answer, name);
   const replaced = replaceTrigCalls(opened, name, table);

@@ -150,15 +150,20 @@ function components(latex) {
  * which Desmos refuses as typed input ("Use parentheses").
  */
 function lnAbs(latex) {
-  const OPEN = String.raw`\ln\left|`;
+  // Any named function on bars: arcsec|x| is refused just as ln|x| is.
+  const OPEN =
+    /\\(?:ln|log|operatorname\{[a-zA-Z]+\}|arc(?:sin|cos|tan|sec|csc|cot))\\left\|/g;
   let out = "";
   let i = 0;
   for (;;) {
-    const at = latex.indexOf(OPEN, i);
-    if (at < 0) return out + latex.slice(i);
+    OPEN.lastIndex = i;
+    const hit = OPEN.exec(latex);
+    if (!hit) return out + latex.slice(i);
+    const at = hit.index;
+    const name = hit[0].slice(0, -String.raw`\left|`.length);
     out += latex.slice(i, at);
     let depth = 1;
-    let j = at + OPEN.length;
+    let j = at + hit[0].length;
     while (j < latex.length && depth) {
       if (latex.startsWith(String.raw`\left`, j)) {
         depth++;
@@ -169,8 +174,8 @@ function lnAbs(latex) {
         j += 6;
       } else j++;
     }
-    const inner = latex.slice(at + OPEN.length, j);
-    out += String.raw`\ln\left(\left|${lnAbs(inner)}\right|\right)`;
+    const inner = latex.slice(at + hit[0].length, j);
+    out += `${name}${String.raw`\left(\left|`}${lnAbs(inner)}${String.raw`\right|\right)`}`;
     i = j + String.raw`\right|`.length;
   }
 }
@@ -221,6 +226,15 @@ function pointsFor(c, vars, range) {
   return samples(c.domain ?? vars.map(() => range));
 }
 
+/** Desmos's own complaint about the answer, when it gave no number. */
+async function whyNull(page, v) {
+  if (Number.isFinite(v)) return "";
+  const said = await page.evaluate(
+    () => window.__covLast?.analysis?.errorMessage ?? ""
+  );
+  return said ? ` (Desmos: ${said})` : "";
+}
+
 async function verify(page, p, answer) {
   const c = p.check;
   const latex = cleaned(answer.latex ?? "");
@@ -232,7 +246,10 @@ async function verify(page, p, answer) {
       const [v] = await at(latex, [], []);
       return close(v, c.value, tol)
         ? { ok: true }
-        : { ok: false, why: `value ${v}, expected ${c.value}` };
+        : {
+            ok: false,
+            why: `value ${v}, expected ${c.value}${await whyNull(page, v)}`,
+          };
     }
     case "fn": {
       const vars = c.vars ?? ["x"];
@@ -413,10 +430,10 @@ async function runOne(page, p) {
   // The row itself goes before the check: while it is in the graph the
   // plugin works it out again on every change, and the check's helper rows
   // wait behind that. The special functions' definitions are the plugin's,
-  // not rows, and go with it: an answer naming one (ζ, Li₂, Γ, ψ) keeps
+  // not rows, and go with it: an answer naming one (ζ, Li₂, Γ, ψ, γ) keeps
   // its row.
   const special =
-    /\\zeta|\\Gamma|\\psi|\\operatorname\{(?:Li|Ei|Si|Ci|li|erf|erfi|erfc|Beta|BesselJ)\}/.test(
+    /\\zeta|\\Gamma|\\psi|\\gamma|G_\{c\}|\\operatorname\{(?:Li|Ei|Si|Ci|li|erf|erfi|erfc|Beta|BesselJ)\}/.test(
       answer.latex ?? ""
     );
   if (!special)

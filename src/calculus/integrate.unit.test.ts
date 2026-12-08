@@ -350,3 +350,33 @@ describe("a sum over one denominator, split term by term", () => {
     expect(emit(result)).toContain("\\sqrt{x^{2}+4}");
   });
 });
+
+describe("secant and negative half powers (coverage int-11, int-18)", () => {
+  const both = [-3.3, -2.6, -1.9, -1.2, 1.2, 1.9, 2.6, 3.3].map((v) => ({
+    x: v,
+  }));
+  test("1/(x√(x²−1)) is arcsec|x|, right on both sides of the gap", () => {
+    const f = div(
+      number(1),
+      mul(x, fn("sqrt", sub(pow(x, number(2)), number(1))))
+    );
+    const result = integrate(f, "x");
+    expect(emit(result)).toContain("arcsec");
+    expect(
+      agreesOnSamples(
+        (b) => numericDerivative(result, "x", b),
+        (b) => evaluate(f, b),
+        both
+      )
+    ).toBe(true);
+  });
+  test("(1+x²)^{−3/2} is x/√(x²+1)", () => {
+    const f = pow(
+      add(number(1), pow(x, number(2))),
+      negative(div(number(3), number(2)))
+    );
+    const result = integrate(f, "x");
+    expect(isAntiderivativeOf(result, f)).toBe(true);
+    expect(emit(result)).toContain(String.raw`\sqrt{x^{2}+1}`);
+  });
+});

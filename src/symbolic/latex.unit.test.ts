@@ -39,3 +39,12 @@ test("ln|u| gets parentheses, in both spellings", () => {
     L`\operatorname{ln}\left(\left|x-1\right|\right)`
   );
 });
+
+test("any named function on bars gets parentheses: arcsec|x|", () => {
+  expect(logBarsForDesmos(L`\operatorname{arcsec}\left|x\right|`)).toBe(
+    L`\operatorname{arcsec}\left(\left|x\right|\right)`
+  );
+  expect(logBarsForDesmos(L`2\cdot\left|x\right|`)).toBe(
+    L`2\cdot\left|x\right|`
+  );
+});

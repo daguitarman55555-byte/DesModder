@@ -199,3 +199,37 @@ describe("symmetry", () => {
     ).toBeUndefined();
   });
 });
+
+describe("Mellin transforms on [0, ∞)", () => {
+  const e = (a: Node) => pow(id("e"), a);
+  test("Bose: x/(eˣ − 1) is π²/6", () => {
+    expectValue(div(x, sub(e(x), number(1))), n(0), INF, Math.PI ** 2 / 6);
+  });
+  test("x³/(eˣ − 1) is π⁴/15", () => {
+    expectValue(
+      div(pow(x, number(3)), sub(e(x), number(1))),
+      n(0),
+      INF,
+      Math.PI ** 4 / 15
+    );
+  });
+  test("Gaussian moment: x²e^{−x²} is √π/4", () => {
+    expectValue(
+      mul(pow(x, number(2)), e(neg(pow(x, number(2))))),
+      n(0),
+      INF,
+      Math.sqrt(Math.PI) / 4
+    );
+  });
+  test("Dirichlet: sin x/x is π/2", () => {
+    expectValue(div(fn("sin", x), x), n(0), INF, Math.PI / 2);
+  });
+  test("1/(1 + x⁴) is π/(2√2)", () => {
+    expectValue(
+      div(number(1), add(number(1), pow(x, number(4)))),
+      n(0),
+      INF,
+      Math.PI / (2 * Math.SQRT2)
+    );
+  });
+});

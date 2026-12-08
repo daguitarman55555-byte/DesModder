@@ -60,6 +60,7 @@ import {
   type CalculusRow,
 } from "./calculus";
 import { desmosDefinitions } from "../../symbolic";
+import { SPECIAL_CONSTANTS } from "../../calculus/specialConstants";
 import { releaseNotation, useNotation } from "../../symbolic/notationInstall";
 import { toDesmosNotation } from "../../symbolic/desmosNotation";
 import {
@@ -96,6 +97,8 @@ import {
   type LinearResult,
 } from "./linear-algebra";
 import "./style.less";
+
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 interface Row {
   id: string;
@@ -475,9 +478,20 @@ export default class VectorRows extends PluginController {
         statements.set(id, this.translateRow(row, field, extras));
       } else statements.set(id, result.plot ?? STAND_IN);
     }
+    const constants = new Set<string>();
     for (const [id, result] of this.workOutCalculusRows()) {
       if (result.plot) statements.set(id, result.plot);
       if (result.plot) result.uses?.forEach((u) => uses.add(u));
+      // An answer such as −γ: its constant defined, so the row evaluates.
+      for (const c of SPECIAL_CONSTANTS) {
+        const name = c.definition.slice(0, c.definition.indexOf("="));
+        if (
+          new RegExp(`${escapeRegex(name)}(?![a-zA-Z])`).test(
+            result.latex ?? ""
+          )
+        )
+          constants.add(c.definition);
+      }
     }
     // Desmos has no inverse or eigenvalues: it is handed the number where
     // the answer is one, and nothing to draw otherwise.
@@ -487,6 +501,14 @@ export default class VectorRows extends PluginController {
     const typed = new Set(this.rows.map((r) => r.latex.trim()));
     desmosDefinitions(uses).forEach((latex, i) => {
       if (!typed.has(latex)) extras.set(`dsm-vr-sf-${i}`, { latex });
+    });
+    // Unless the graph has its own γ: the user's letter wins.
+    [...constants].forEach((latex, i) => {
+      const name = latex.slice(0, latex.indexOf("="));
+      const defined = this.rows.some((r) =>
+        r.latex.replace(/\s/g, "").startsWith(`${name}=`)
+      );
+      if (!defined) extras.set(`dsm-vr-sc-${i}`, { latex });
     });
     for (const [id, { k, curve }] of this.curves) {
       extras.set(`dsm-vr-curve-${id}`, {

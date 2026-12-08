@@ -114,7 +114,12 @@ export function dropRedundantParens(latex: string): string {
  */
 export function logBarsForDesmos(latex: string): string {
   let out = latex;
-  const open = /\\(?:ln|log|operatorname\{(?:ln|log)\})(?=\\left\|)/g;
+  // Every named function, not only ln: arcsec|x| is refused the same way.
+  const names = ["ln", "log", ...BARE_FUNCTIONS].join("|");
+  const open = new RegExp(
+    String.raw`\\(?:${names}|operatorname\{(?:${names})\})(?=\\left\|)`,
+    "g"
+  );
   let match: RegExpExecArray | null;
   while ((match = open.exec(out))) {
     const start = match.index + match[0].length;

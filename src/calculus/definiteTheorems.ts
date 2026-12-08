@@ -80,8 +80,22 @@ function rateIn(node: Node, variable: string): number | undefined {
   return Q.toNumber(poly[1]);
 }
 
+/**
+ * The value as p/q. The numbers here come out of arithmetic, not typing:
+ * ζ(2)'s 1/6 arrives as 0.16666666666666666, which read as a decimal is
+ * 8333333333333333/5·10¹⁶ and no exact value at all. So a small
+ * denominator that reproduces the double is preferred to the decimal.
+ */
 function rationalNodeOf(value: number): Node | undefined {
-  const q = Q.fromNumber(value);
+  if (!Number.isFinite(value)) return undefined;
+  let q = Q.fromNumber(value);
+  for (let d = 1; d <= 5000; d++) {
+    const n = Math.round(value * d);
+    if (Math.abs(n / d - value) <= 1e-14 * Math.max(1, Math.abs(value))) {
+      q = Q.rational(BigInt(n), BigInt(d));
+      break;
+    }
+  }
   if (q === undefined) return undefined;
   const magnitude = number(Math.abs(Number(q.n)));
   const body = q.d === 1n ? magnitude : divide(magnitude, number(Number(q.d)));
@@ -362,7 +376,250 @@ const logSine: Named = (f, variable, lower, upper) => {
   };
 };
 
+// ---- Mellin transforms on [0, ∞) ----------------------------------------------
+
+/** n! for small whole n. */
+function factorial(n: number): number {
+  let out = 1;
+  for (let k = 2; k <= n; k++) out *= k;
+  return out;
+}
+
+/**
+ * Γ(s) as a node: (s − 1)! at whole s, a rational times √π at half-integers
+ * (Γ(½) = √π, Γ(s + 1) = sΓ(s)), and Γ(s) as written otherwise.
+ */
+function gammaNode(s: number): Node {
+  if (Number.isInteger(s) && s >= 1 && s <= 20) return number(factorial(s - 1));
+  const half = s - 0.5;
+  if (Number.isInteger(half) && half >= 0 && half <= 20) {
+    // Γ(k + ½) = (2k)!/(4ᵏ k!) √π.
+    const k = half;
+    const c = rationalNodeOf(factorial(2 * k) / (4 ** k * factorial(k)))!;
+    return multiply(c, power(id("pi"), divide(number(1), number(2))));
+  }
+  return call("Gamma", rationalNodeOf(s) ?? number(s));
+}
+
+/** B₂ₖ for k = 1…5. */
+const BERNOULLI = [1 / 6, -1 / 30, 1 / 42, -1 / 30, 5 / 66];
+
+/** ζ(s) as a node: rational·π^{s} at even s (Euler), ζ(s) as written otherwise. */
+function zetaNode(s: number): Node {
+  if (Number.isInteger(s) && s % 2 === 0 && s >= 2 && s <= 10) {
+    const k = s / 2;
+    // ζ(2k) = (−1)^{k+1} B₂ₖ (2π)^{2k} / (2 (2k)!).
+    const c =
+      ((-1) ** (k + 1) * BERNOULLI[k - 1] * 2 ** s) / (2 * factorial(s));
+    return multiply(rationalNodeOf(c)!, power(id("pi"), number(s)));
+  }
+  return call("zeta", rationalNodeOf(s) ?? number(s));
+}
+
+/** a^{p} for rational a > 0 and p, written plainly. */
+function rationalPower(a: number, p: number): Node {
+  if (a === 1 || p === 0) return number(1);
+  const base = rationalNodeOf(a)!;
+  return p === 1 ? base : power(base, rationalNodeOf(p)!);
+}
+
+/**
+ * ∫₀^∞ c·xᵐ·K(x) dx for the kernels whose Mellin transform is a textbook
+ * constant:
+ * - e^{−a xⁿ}: Γ((m+1)/n)/(n a^{(m+1)/n}), the Gaussian and Γ integrals
+ * - 1/(e^{ax} − 1): Γ(m+1)ζ(m+1)/a^{m+1}, Bose–Einstein
+ * - 1/(1 + xⁿ): π/(n sin(π(m+1)/n)), Euler's reflection through β
+ * - sin(ax) with m = −1: (π/2)·sign a, Dirichlet
+ * - e^{−ax}·ln x with m = 0: (ψ(1) − ln a)/a, where ψ(1) = Γ′(1) = −γ
+ */
+const mellin: Named = (f, variable, lower, upper) => {
+  if (!isZeroBound(lower) || !isPlusInfinity(upper)) return undefined;
+  let m = 0;
+  const kernels: { node: Node; up: boolean }[] = [];
+  const constants: { node: Node; up: boolean }[] = [];
+  const xPower = (node: Node): number | undefined => {
+    if (isVariable(node, variable)) return 1;
+    if (isCall(node, "sqrt") && node.type === "FunctionCall")
+      return isVariable(node.args[0], variable) ? 0.5 : undefined;
+    if (
+      node.type === "BinaryOperator" &&
+      node.name === "Exponent" &&
+      isVariable(node.left, variable) &&
+      !dependsOn(node.right, variable)
+    ) {
+      const p = evaluate(node.right, {});
+      return Number.isFinite(p) ? p : undefined;
+    }
+    return undefined;
+  };
+  for (const { node, inNumerator } of factorList(fold(f))) {
+    if (!dependsOn(node, variable)) {
+      constants.push({ node, up: inNumerator });
+      continue;
+    }
+    const p = xPower(node);
+    if (p !== undefined) m += inNumerator ? p : -p;
+    else kernels.push({ node, up: inNumerator });
+  }
+  const c = constants.reduce<Node>(
+    (acc, k) => (k.up ? multiply(acc, k.node) : divide(acc, k.node)),
+    number(1)
+  );
+  const s = m + 1;
+  const done = (node: Node, method: string) => ({
+    node: multiply(c, node),
+    method,
+  });
+  /** −a xⁿ as [a, n], a > 0, n > 0. */
+  const monomial = (node: Node): [number, number] | undefined => {
+    const poly = asQPoly(node, variable);
+    if (poly === undefined) return undefined;
+    const nonzero = poly
+      .map((q, i) => [Q.toNumber(q), i] as const)
+      .filter(([v]) => v !== 0);
+    if (nonzero.length !== 1) return undefined;
+    const [[v, n]] = nonzero;
+    return n > 0 ? [-v, n] : undefined;
+  };
+  if (kernels.length === 1) {
+    const [{ node: K, up }] = kernels;
+    const exponent = up ? exponentOf(K) : undefined;
+    const mono = exponent && monomial(exponent);
+    if (mono && mono[0] > 0 && s > 0) {
+      const [a, n] = mono;
+      return done(
+        divide(gammaNode(s / n), multiply(number(n), rationalPower(a, s / n))),
+        "∫₀^∞ xᵐe^{−axⁿ} dx = Γ((m + 1)/n)/(n·a^{(m+1)/n}): substituting t = axⁿ turns it into Euler's integral for Γ."
+      );
+    }
+    // 1/(e^{ax} − 1).
+    if (
+      !up &&
+      K.type === "BinaryOperator" &&
+      K.name === "Subtract" &&
+      evaluate(K.right, {}) === 1
+    ) {
+      const e = exponentOf(K.left);
+      const rate = e && rateIn(e, variable);
+      if (rate !== undefined && rate > 0 && s > 1)
+        return done(
+          divide(multiply(gammaNode(s), zetaNode(s)), rationalPower(rate, s)),
+          "∫₀^∞ xᵐ/(e^{ax} − 1) dx = Γ(m + 1)ζ(m + 1)/a^{m+1}: expanding 1/(e^{ax} − 1) = Σ e^{−kax} gives Γ(m + 1)/(ka)^{m+1} for each k."
+        );
+    }
+    // 1/(1 + xⁿ).
+    if (!up) {
+      const poly = asQPoly(K, variable);
+      if (poly !== undefined && poly.length >= 2) {
+        const n = poly.length - 1;
+        const plain =
+          Q.isOne(poly[0]) &&
+          Q.isOne(poly[n]) &&
+          poly.slice(1, n).every((q) => Q.isZero(q));
+        if (plain && s > 0 && s < n) {
+          const angle = rationalNodeOf(s / n)!;
+          return done(
+            divide(
+              id("pi"),
+              multiply(number(n), call("sin", multiply(angle, id("pi"))))
+            ),
+            "∫₀^∞ xᵐ/(1 + xⁿ) dx = π/(n sin(π(m + 1)/n)): t = xⁿ makes it the beta integral B(s, 1 − s) = π/sin πs."
+          );
+        }
+      }
+    }
+    // sin(ax)/x.
+    if (up && m === -1 && isCall(K, "sin") && K.type === "FunctionCall") {
+      const rate = rateIn(K.args[0], variable);
+      if (rate !== undefined && rate !== 0)
+        return done(
+          divide(multiply(number(Math.sign(rate)), id("pi")), number(2)),
+          "Dirichlet's integral: ∫₀^∞ sin(ax)/x dx = (π/2)·sign a."
+        );
+    }
+  }
+  // e^{−ax}·ln x.
+  if (kernels.length === 2 && m === 0 && kernels.every((k) => k.up)) {
+    const log = kernels.find((k) => isCall(k.node, "ln"));
+    const exp = kernels.find((k) => exponentOf(k.node) !== undefined);
+    if (
+      log?.node.type === "FunctionCall" &&
+      isVariable(log.node.args[0], variable) &&
+      exp
+    ) {
+      const rate = rateIn(exponentOf(exp.node)!, variable);
+      if (rate !== undefined && rate < 0) {
+        const a = -rate;
+        const psi1 = call("psi", number(1));
+        const top =
+          a === 1 ? psi1 : subtract(psi1, call("ln", rationalNodeOf(a)!));
+        return done(
+          a === 1 ? top : divide(top, rationalNodeOf(a)!),
+          "∫₀^∞ e^{−ax} ln x dx = (ψ(1) − ln a)/a, the derivative of Γ(s)/aˢ at s = 1; ψ(1) = Γ′(1) = −γ, the Euler–Mascheroni constant."
+        );
+      }
+    }
+  }
+  return undefined;
+};
+
+/**
+ * King's rule: ∫ₐᵇ x·g(x) dx = (a + b)/2 ∫ₐᵇ g(x) dx when g(a + b − x) =
+ * g(x). ∫₀^π x sin x/(1 + cos²x) dx = π²/4 this way.
+ */
+const king: Named = (f, variable, lower, upper) => {
+  if (lower.kind !== "finite" || upper.kind !== "finite") return undefined;
+  const factors = factorList(fold(f));
+  const at = factors.findIndex(
+    (k) => k.inNumerator && isVariable(k.node, variable)
+  );
+  if (at < 0) return undefined;
+  const g = factors
+    .filter((_, i) => i !== at)
+    .reduce<Node>(
+      (acc, k) => (k.inNumerator ? multiply(acc, k.node) : divide(acc, k.node)),
+      number(1)
+    );
+  const a = lower.value;
+  const b = upper.value;
+  const symmetric = [0.13, 0.31, 0.47, 0.71, 0.89].every((t) => {
+    const x = a + (b - a) * t;
+    const u = evaluate(g, { [variable]: x });
+    const v = evaluate(g, { [variable]: a + b - x });
+    return Number.isFinite(u) && Math.abs(u - v) <= 1e-10 * (1 + Math.abs(u));
+  });
+  if (!symmetric) return undefined;
+  const inner = exactly(fold(g), variable, lower, upper);
+  if (inner === undefined) return undefined;
+  return {
+    node: multiply(
+      divide(add(lower.node, upper.node), number(2)),
+      X.toNode(inner)
+    ),
+    method:
+      "King's rule: x ↦ a + b − x leaves g alone, so ∫ x g = ∫ (a + b − x) g, and the integral is (a + b)/2 times ∫ g.",
+  };
+};
+
+/** Serret: ∫₀¹ ln(1 + x)/(1 + x²) dx = (π/8) ln 2, by x = tan θ and θ ↦ π/4 − θ. */
+const serret: Named = (f, variable, lower, upper) => {
+  if (!isZeroBound(lower) || !isOneBound(upper)) return undefined;
+  const want = (x: number) => Math.log(1 + x) / (1 + x * x);
+  const same = [0.1, 0.37, 0.62, 0.9].every(
+    (x) => Math.abs(evaluate(f, { [variable]: x }) - want(x)) < 1e-12
+  );
+  if (!same) return undefined;
+  return {
+    node: multiply(divide(id("pi"), number(8)), call("ln", number(2))),
+    method:
+      "Serret's integral: x = tan θ gives ∫₀^{π/4} ln(1 + tan θ) dθ, and θ ↦ π/4 − θ turns ln(1 + tan θ) into ln 2 − ln(1 + tan θ), so twice the integral is (π/4) ln 2.",
+  };
+};
+
 const NAMED: Named[] = [
+  mellin,
+  king,
+  serret,
   powerOverLog,
   frullani,
   logOverSquare,

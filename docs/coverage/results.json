@@ -128,9 +128,9 @@
   "int-11": {
     "cat": "integrals",
     "case": "arcsec form 1/(x√(x²−1))",
-    "status": "missing",
-    "label": "Numerical",
-    "why": ""
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\operatorname{arcsec}\\left|x\\right|+C"
   },
   "int-21": {
     "cat": "integrals",
@@ -191,9 +191,9 @@
   "int-18": {
     "cat": "integrals",
     "case": "half-integer power of a quadratic: (1+x²)^{−3/2}",
-    "status": "missing",
-    "label": "Series",
-    "why": ""
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{x}{\\sqrt{x^{2}+1}}+C"
   },
   "int-29": {
     "cat": "integrals",
@@ -226,51 +226,51 @@
   "int-31": {
     "cat": "integrals",
     "case": "Gamma function at an integer: ∫₀^∞ x³e^{−x}",
-    "status": "missing",
-    "label": "Numerical",
-    "why": ""
+    "status": "covered",
+    "label": "Exact",
+    "latex": "6"
   },
   "int-32": {
     "cat": "integrals",
     "case": "Gaussian half-line",
-    "status": "missing",
-    "label": "Numerical",
-    "why": ""
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{\\sqrt{\\pi}}{2}"
   },
   "int-33": {
     "cat": "integrals",
     "case": "Dirichlet integral sin x/x",
-    "status": "missing",
-    "label": "Numerical",
-    "why": ""
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{\\pi}{2}"
   },
   "int-36": {
     "cat": "integrals",
     "case": "rational on the half-line 1/(1+x⁴)",
-    "status": "missing",
-    "label": "Numerical",
-    "why": ""
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{\\pi\\sqrt{2}}{4}"
   },
   "int-37": {
     "cat": "integrals",
     "case": "whole line, shifted quadratic",
-    "status": "missing",
-    "label": "Numerical",
-    "why": ""
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\pi"
   },
   "int-38": {
     "cat": "integrals",
     "case": "improper at 0, √x ln x",
-    "status": "missing",
-    "label": "Numerical",
-    "why": ""
+    "status": "covered",
+    "label": "Exact",
+    "latex": "-\\frac{4}{9}"
   },
   "int-39": {
     "cat": "integrals",
     "case": "King's rule x ↦ π − x",
-    "status": "missing",
-    "label": "Numerical",
-    "why": ""
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{\\pi^{2}}{4}"
   },
   "int-41": {
     "cat": "integrals",
@@ -282,9 +282,9 @@
   "int-40": {
     "cat": "integrals",
     "case": "Bose integral x/(eˣ−1)",
-    "status": "missing",
-    "label": "Numerical",
-    "why": ""
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{\\pi^{2}}{6}"
   },
   "int-45": {
     "cat": "integrals",
@@ -296,23 +296,23 @@
   "int-42": {
     "cat": "integrals",
     "case": "Serret's integral ln(1+x)/(1+x²)",
-    "status": "missing",
-    "label": "Numerical",
-    "why": ""
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{\\pi\\ln\\left(2\\right)}{8}"
   },
   "int-43": {
     "cat": "integrals",
     "case": "Laplace transform at a point: cos(2x)e^{−x}",
-    "status": "missing",
-    "label": "Numerical",
-    "why": ""
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{1}{5}"
   },
   "int-44": {
     "cat": "integrals",
     "case": "Gaussian moment x²e^{−x²}",
-    "status": "missing",
-    "label": "Numerical",
-    "why": ""
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{\\sqrt{\\pi}}{4}"
   },
   "int-47": {
     "cat": "integrals",
@@ -338,9 +338,9 @@
   "int-46": {
     "cat": "integrals",
     "case": "Euler–Mascheroni: e^{−x}ln x",
-    "status": "missing",
-    "label": "Numerical",
-    "why": ""
+    "status": "covered",
+    "label": "Exact",
+    "latex": "-\\gamma"
   },
   "der-02": {
     "cat": "derivatives",
@@ -352,9 +352,9 @@
   "int-48": {
     "cat": "integrals",
     "case": "Beta function x^{−1/2}/(1+x)",
-    "status": "missing",
-    "label": "Numerical",
-    "why": ""
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\pi"
   },
   "der-04": {
     "cat": "derivatives",
@@ -366,9 +366,9 @@
   "int-49": {
     "cat": "integrals",
     "case": "improper to infinity by parts: ln x/x²",
-    "status": "missing",
-    "label": "Numerical",
-    "why": ""
+    "status": "covered",
+    "label": "Exact",
+    "latex": "1"
   },
   "der-05": {
     "cat": "derivatives",

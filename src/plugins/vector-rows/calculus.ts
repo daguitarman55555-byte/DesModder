@@ -34,7 +34,12 @@ import {
 } from "../../calculus/integrate";
 import { seriesFallback } from "../../calculus/seriesSum";
 import { toNode as exactNode } from "../../calculus/exact";
-import { exactConstant, type Bound, type Limit } from "../../calculus/definite";
+import {
+  definiteIntegral,
+  exactConstant,
+  type Bound,
+  type Limit,
+} from "../../calculus/definite";
 import { findLimit } from "../../calculus/limit";
 import { sumInClosedForm } from "../../calculus/summation";
 import { theoremDefinite } from "../../calculus/definiteTheorems";
@@ -762,6 +767,36 @@ function beyondAntiderivatives(
   }
   if (!lower || !upper) return undefined;
   if (parametersOf(f, variable).length === 0) {
+    // The fundamental theorem with limits: F at an infinite bound, or at a
+    // bound where F has no value (ln 0 in ∫₀¹ √x ln x), is its one-sided
+    // limit there. Γ(4) = ∫₀^∞ x³e^{−x} = 6 this way.
+    const F = antiderivative(f, variable);
+    if (F?.kind === "closed") {
+      try {
+        const result = definiteIntegral(f, F.value, variable, lower, upper);
+        if (result.exact !== undefined)
+          return {
+            label: "Exact",
+            latex: toLatex(cfg, exactNode(result.exact)),
+            note: result.improper
+              ? "An improper integral: the antiderivative's limits at the ends."
+              : undefined,
+          };
+        if (result.diverges !== undefined)
+          return {
+            label: "Exact",
+            latex:
+              result.diverges === 1
+                ? "\\infty"
+                : result.diverges === -1
+                  ? "-\\infty"
+                  : "\\text{diverges}",
+            note: "The integral diverges.",
+          };
+      } catch {
+        // Not settled by limits: the theorems below may still apply.
+      }
+    }
     let theorem;
     try {
       theorem = theoremDefinite(f, variable, lower, upper);
@@ -878,7 +913,8 @@ function integral(
         Math.abs(check - value) > 1e-2 * Math.max(1, Math.abs(value))
       )
         return beyond() ?? numerical();
-    } else if (!Number.isFinite(sampleAnywhere(tree))) return numerical();
+    } else if (!Number.isFinite(sampleAnywhere(tree)))
+      return beyond() ?? numerical();
   }
 
   // A series between bounds is a long finite sum: its value reads better.
