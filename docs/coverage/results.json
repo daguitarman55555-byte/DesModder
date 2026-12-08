@@ -1401,16 +1401,16 @@
   "ode-02": {
     "cat": "odes",
     "case": "Bernoulli n = 3: y′ + y = xy³",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "This is not separable into a function of x times a function of y, and no other method is available here."
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\left(x+\\frac{e^{2x}}{2}+\\frac{1}{2}\\right)^{-\\frac{1}{2}}\\left\\{x>-0.639232\\right\\}"
   },
   "ode-01": {
     "cat": "odes",
     "case": "Riccati with constant coefficients y′ = y² − 1",
-    "status": "missing",
-    "label": "Curve stopped at (27.7, -1): out of time, not a property of the solution",
-    "why": "The relation disagrees with the numerical solution."
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=-1+\\frac{1}{\\frac{e^{2x}}{2}+\\frac{1}{2}}"
   },
   "ode-03": {
     "cat": "odes",
@@ -1422,16 +1422,16 @@
   "ode-04": {
     "cat": "odes",
     "case": "homogeneous (x² + y²)/(xy)",
-    "status": "missing",
-    "label": "Integral curve",
-    "why": "That point gives no finite value for the constant — it may be an equilibrium the family never leaves."
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\sqrt{\\left(4+2\\operatorname{ln}\\left(\\left|x\\right|\\right)\\right)x^{2}}\\left\\{x>e^{-2}\\right\\}"
   },
   "ode-07": {
     "cat": "odes",
     "case": "logistic with harvesting",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "Every rational function has an elementary antiderivative, and this one does too — but its denominator does not factor into pieces this can write exactly: the factors it would need involve cube roots or worse. So it is refused rather than shown in an approximate form."
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\frac{1}{3}+\\frac{1}{3e^{-\\frac{x}{3}}+3}"
   },
   "ode-05": {
     "cat": "odes",
@@ -1463,85 +1463,86 @@
   "ode-11": {
     "cat": "odes",
     "case": "variation of parameters eˣ/x, double root",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to y"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=xe^{x}\\operatorname{ln}\\left(\\left|x\\right|\\right)-e^{x}x+e^{x}"
   },
   "ode-10": {
     "cat": "odes",
     "case": "second order, resonance with sin",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to y"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\frac{\\left(\\operatorname{sin}\\left(2x\\right)\\right)^{3}}{8}-\\operatorname{cos}\\left(2x\\right)\\left(\\frac{x}{4}-\\frac{\\operatorname{sin}\\left(4x\\right)}{16}\\right)"
   },
   "ode-12": {
     "cat": "odes",
     "case": "Euler–Cauchy, repeated root",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to y"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\frac{1}{x}+\\frac{\\operatorname{ln}\\left(x\\right)}{x}"
   },
   "ode-13": {
     "cat": "odes",
     "case": "Euler–Cauchy, complex roots",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to y"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\operatorname{sin}\\left(2\\operatorname{ln}\\left(x\\right)\\right)"
   },
   "ode-15": {
     "cat": "odes",
     "case": "autonomous second order y″ = (y′)²",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to y"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=-\\operatorname{ln}\\left(\\left|x-1\\right|\\right)"
   },
   "ode-16": {
     "cat": "odes",
     "case": "scale-invariant yy″ = (y′)²",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to y"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=e^{2x}"
   },
   "ode-17": {
     "cat": "odes",
     "case": "undetermined coefficients, polynomial forcing with a zero root",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to y"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=2x-x^{2}-2+\\frac{x^{3}}{3}+2e^{-x}"
   },
   "ode-14": {
     "cat": "odes",
     "case": "variation of parameters sec x",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\operatorname{sin}\\left(x\\right)x+\\operatorname{cos}\\left(x\\right)\\operatorname{ln}\\left(\\left|\\operatorname{cos}\\left(x\\right)\\right|\\right)"
   },
   "ode-18": {
     "cat": "odes",
     "case": "resonant exponential forcing",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to y"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=e^{2x}x-e^{2x}+e^{x}"
   },
   "ode-19": {
     "cat": "odes",
     "case": "damped resonance e^{−x}cos 2x",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to y"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=e^{-x}\\operatorname{sin}\\left(2x\\right)\\left(\\frac{x}{4}+\\frac{\\operatorname{sin}\\left(4x\\right)}{16}\\right)-\\frac{e^{-x}\\operatorname{cos}\\left(2x\\right)\\left(\\operatorname{sin}\\left(2x\\right)\\right)^{2}}{8}+e^{-x}\\operatorname{cos}\\left(2x\\right)+\\frac{e^{-x}\\operatorname{sin}\\left(2x\\right)}{2}"
   },
   "ode-20": {
     "cat": "odes",
     "case": "Legendre equation, ℓ = 2",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to y"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\frac{3x^{2}-1}{2}"
   },
   "ode-21": {
     "cat": "odes",
     "case": "Hermite equation, n = 3",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to y"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=8x^{3}-12x"
   },
   "ode-22": {
     "cat": "odes",
@@ -1553,16 +1554,16 @@
   "ode-23": {
     "cat": "odes",
     "case": "Laguerre equation, n = 2",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to y"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\frac{2-4x+x^{2}}{2}"
   },
   "ode-24": {
     "cat": "odes",
     "case": "Chebyshev equation, n = 3",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to y"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=4x^{3}-3x"
   },
   "ode-25": {
     "cat": "odes",
@@ -1581,9 +1582,9 @@
   "ode-27": {
     "cat": "odes",
     "case": "Riccati with a known rational particular solution",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "This is not separable into a function of x times a function of y, and no other method is available here."
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\frac{x^{2}}{\\frac{x^{3}}{3}+\\frac{1}{6}}-\\frac{1}{x}\\left\\{x>-2.52146e-27\\right\\}"
   },
   "ode-28": {
     "cat": "odes",
@@ -1595,9 +1596,9 @@
   "ode-29": {
     "cat": "odes",
     "case": "Bernoulli n = ½",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "This is not separable into a function of x times a function of y, and no other method is available here."
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\left(e^{0.5x}\\left(3-xe^{-0.5x}-2e^{-0.5x}\\right)\\right)^{2}"
   },
   "ode-30": {
     "cat": "odes",
@@ -1616,22 +1617,23 @@
   "ode-32": {
     "cat": "odes",
     "case": "resonant polynomial-exponential forcing xeˣ",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to y"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\frac{e^{x}x^{2}}{4}-\\frac{e^{x}x}{4}+\\frac{e^{x}}{8}-\\frac{e^{-x}}{8}"
   },
   "ode-35": {
     "cat": "odes",
     "case": "missing y: reduce the order",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to y"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\frac{x^{4}}{8}+\\frac{1}{8}-\\frac{x^{2}}{4}"
   },
   "ode-33": {
     "cat": "odes",
     "case": "double resonance x sin x",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\operatorname{sin}\\left(x\\right)\\left(\\frac{x\\left(\\operatorname{sin}\\left(x\\right)\\right)^{2}}{2}-\\frac{x}{4}+\\frac{\\operatorname{sin}\\left(2x\\right)}{8}\\right)-\\operatorname{cos}\\left(x\\right)\\left(\\frac{x^{2}}{4}-\\frac{x\\operatorname{sin}\\left(2x\\right)}{4}-\\frac{\\operatorname{cos}\\left(2x\\right)}{8}\\right)-\\frac{\\operatorname{cos}\\left(x\\right)}{8}"
   },
   "ode-36": {
     "cat": "odes",
@@ -1643,29 +1645,30 @@
   "ode-34": {
     "cat": "odes",
     "case": "trig-power forcing resonant at 3: cos³x",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\operatorname{sin}\\left(3x\\right)\\left(\\frac{x}{24}+\\frac{\\operatorname{sin}\\left(2x\\right)}{16}+\\frac{\\operatorname{sin}\\left(4x\\right)}{32}+\\frac{\\operatorname{sin}\\left(6x\\right)}{144}\\right)-\\operatorname{cos}\\left(3x\\right)\\left(-\\frac{\\operatorname{cos}\\left(2x\\right)}{16}-\\frac{\\operatorname{cos}\\left(4x\\right)}{32}-\\frac{\\operatorname{cos}\\left(6x\\right)}{144}\\right)-\\frac{29\\operatorname{cos}\\left(3x\\right)}{288}"
   },
   "ode-37": {
     "cat": "odes",
     "case": "variation of parameters with a log term",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to y"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=xe^{-2x}-e^{-2x}-e^{-2x}\\operatorname{ln}\\left(\\left|x\\right|\\right)"
   },
   "ode-38": {
     "cat": "odes",
     "case": "Bernoulli with variable coefficients xy′ + y = x³y²",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "This is not separable into a function of x times a function of y, and no other method is available here."
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\frac{1}{\\left(\\frac{3}{2}-\\frac{x^{2}}{2}\\right)x}\\left\\{x>6.23781e-29\\right\\}\\left\\{x<\\sqrt{3}\\right\\}"
   },
   "ode-39": {
     "cat": "odes",
     "case": "cubic autonomous y′ = y − y³",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "The relation disagrees with the numerical solution."
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\left(3e^{-2x}+1\\right)^{-\\frac{1}{2}}"
   },
   "ode-41": {
     "cat": "odes",
@@ -1677,8 +1680,9 @@
   "ode-40": {
     "cat": "odes",
     "case": "linear with cot coefficient",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\operatorname{sin}\\left(x\\right)+\\frac{\\left(2-\\operatorname{sin}\\left(\\frac{\\pi}{2}\\right)\\right)\\operatorname{sin}\\left(\\frac{\\pi}{2}\\right)}{\\operatorname{sin}\\left(x\\right)}\\left\\{x>-2.6199e-29\\right\\}\\left\\{x<\\pi\\right\\}"
   },
   "ode-42": {
     "cat": "odes",
@@ -1690,9 +1694,9 @@
   "ode-43": {
     "cat": "odes",
     "case": "constant coefficients, data away from 0",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to y"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\frac{3e^{2\\left(x-1\\right)}}{5}+\\frac{2e^{-3\\left(x-1\\right)}}{5}"
   },
   "ode-44": {
     "cat": "odes",
@@ -1711,22 +1715,23 @@
   "ode-47": {
     "cat": "odes",
     "case": "homogeneous x/y + y/x",
-    "status": "missing",
-    "label": "Integral curve",
-    "why": "The constant does not appear in a way this can solve for. It handles C on its own, and C in a denominator."
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\sqrt{\\left(1+2\\operatorname{ln}\\left(\\left|x\\right|\\right)\\right)x^{2}}\\left\\{x>e^{-\\frac{1}{2}}\\right\\}"
   },
   "ode-48": {
     "cat": "odes",
     "case": "nonhomogeneous Euler–Cauchy",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to y"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\frac{x^{3}}{2}+\\frac{x}{2}-x^{2}"
   },
   "ode-46": {
     "cat": "odes",
     "case": "Gompertz-type y′ = y ln y",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\operatorname{ln}\\left(\\left|\\operatorname{ln}\\left(y\\right)\\right|\\right)=x"
   },
   "ode-49": {
     "cat": "odes",
@@ -2206,10 +2211,9 @@
   "vec-19": {
     "cat": "vectors",
     "case": "circulation of a rotation field around a circle",
-    "status": "wrong",
-    "label": "Vector expression",
-    "latex": "\\int_{0}^{2\\pi}F_{vec}\\left(r_{vec}\\left(t\\right)\\right)r_{vec}'\\left(t\\right)dt",
-    "why": "value null, expected 6.283185307179586"
+    "status": "missing",
+    "label": "Vector",
+    "why": "Function 'F⃗' requires 2 arguments. For example, try typing: F⃗(1, 2)."
   },
   "vec-20": {
     "cat": "vectors",
@@ -2233,10 +2237,9 @@
   "vec-21": {
     "cat": "vectors",
     "case": "arc length of a helix",
-    "status": "wrong",
+    "status": "missing",
     "label": "Vector expression",
-    "latex": "\\int_{0}^{2\\pi}\\left|r_{vec}'\\left(t\\right)\\right|dt",
-    "why": "value null, expected 8.885765876316732"
+    "why": ""
   },
   "vec-22": {
     "cat": "vectors",
@@ -2276,10 +2279,9 @@
   "vec-27": {
     "cat": "vectors",
     "case": "tangential acceleration",
-    "status": "wrong",
-    "label": "Vector expression",
-    "latex": "\\frac{r_{vec}'\\left(t\\right)r_{vec}''\\left(t\\right)}{\\left|r_{vec}'\\left(t\\right)\\right|}",
-    "why": "at 0.7769280000000001: null, expected 1.6818188333620665"
+    "status": "missing",
+    "label": "Vector",
+    "why": "Try adding 'y=' to the beginning of this equation."
   },
   "vec-28": {
     "cat": "vectors",
