@@ -171,6 +171,14 @@ export function isLinearAlgebraRow(
     /^[A-Za-z](?:_\{[A-Za-z0-9]+\})?(?:\\left\([^()]*\\right\))?=/.test(s)
   )
     return false;
+  // f⃗ = [y!  Γ(xy)]: a vector written with brackets, which the vector rows
+  // read as ⟨y!, Γ(xy)⟩. Claimed here it was "cannot read \overrightar…"
+  // (Rafael, 2026-12-08).
+  const vector =
+    /^\\overrightarrow\{[^{}]+\}(?:\\left\([^()]*\\right\))?=\\begin\{bmatrix\}(.*)\\end\{bmatrix\}$/.exec(
+      s
+    );
+  if (vector && !vector[1].includes("\\begin{bmatrix}")) return false;
   if (OPERATOR.test(s)) return true;
   // Names are single letters, so AB, uv and At name them side by side;
   // only the letters of commands (\det, \operatorname{tr}) are not names.

@@ -46,6 +46,8 @@ import {
   tailLatex,
   tailPoint,
   validPlacement,
+  arrowStyleOf,
+  type ArrowStyle,
   type Curve,
   type Direction,
   type Length,
@@ -99,6 +101,7 @@ import {
   type LinearDefinitions,
   type LinearResult,
 } from "./linear-algebra";
+import { paletteLatex } from "../../field-rendering/palettes";
 import "./style.less";
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -196,6 +199,9 @@ export default class VectorRows extends PluginController {
   private rows: Row[] = [];
   private readonly reads = new Map<string, { row: Row; read: VectorRow }>();
   private statements = new Map<string, string>();
+  /** A field row's arrows' colour and opacity, beside its statement. */
+  private styles = new Map<string, Record<string, string>>();
+  private styling = new Map<string, Record<string, string>>();
   private extras = new Map<string, Extra>();
   /** Curves a vector can be attached to, by row id. */
   private readonly curves = new Map<string, { k: number; curve: Curve }>();
@@ -285,6 +291,7 @@ export default class VectorRows extends PluginController {
     this.bridge = new VectorBridge(
       evaluator,
       (id) => this.statements.get(id),
+      (id) => this.styles.get(id),
       () => this.read(),
       () => this.extras,
       () => {
@@ -465,6 +472,7 @@ export default class VectorRows extends PluginController {
     this.workOutRows();
     const statements = new Map<string, string>();
     const extras = new Map<string, Extra>();
+    this.styling = new Map();
     for (const { row, read } of this.reads.values())
       statements.set(row.id, this.translateRow(row, read, extras));
     let n = 0;
@@ -533,6 +541,7 @@ export default class VectorRows extends PluginController {
     for (const [id, latex] of written)
       if (!statements.has(id)) statements.set(id, latex);
     this.statements = statements;
+    this.styles = this.styling;
     this.extras = extras;
   }
 
@@ -1082,7 +1091,71 @@ export default class VectorRows extends PluginController {
           ? `${grid}.x,${grid}.y,${grid}.z`
           : `${grid}.x,${grid}.y`;
         const v = String.raw`${read.native}\left(${at}\right)`;
-        return String.raw`\operatorname{vector}\left(${grid},${grid}+0.8${step}\frac{${v}}{\max\left(\left|${v}\right|\right)}\right)`;
+        const len = companion(read.native, "vrl");
+        extras.set(`dsm-vr-len-${row.id}`, {
+          latex: String.raw`${len}=\left|${v}\right|`,
+        });
+        const p = this.placementOf(row.id);
+        // Every arrow the same length by default, showing the field's
+        // direction only (Rafael, 2026-12-08): one pole, as in ⟨y!, Γ(xy)⟩,
+        // can no longer shrink every other arrow to nothing. Its size is an
+        // option, in the arrows' length, colour or opacity.
+        const sized =
+          p.arrowLength === "magnitude" ||
+          p.arrowColor === "magnitude" ||
+          p.arrowOpacity === "magnitude";
+        const style: Record<string, string> = {};
+        const shade = companion(read.native, "vrq");
+        if (p.arrowColor === "direction") {
+          const paint = companion(read.native, "vrc");
+          const angle = companion(read.native, "vra");
+          const part = (i: number, tag: string) => {
+            const f = companion(read.native, tag);
+            extras.set(`dsm-vr-${tag}-${row.id}`, {
+              latex: String.raw`${f}\left(${inputs}\right)=${translate([read.x, read.y][i])}`,
+            });
+            return String.raw`${f}\left(${at}\right)`;
+          };
+          extras.set(`dsm-vr-paint-${row.id}`, {
+            latex: String.raw`${paint}\left(t\right)=${paletteLatex("direction-hue", "t", numberLatex)}`,
+          });
+          extras.set(`dsm-vr-angle-${row.id}`, {
+            latex: String.raw`${angle}=\operatorname{mod}\left(\frac{\arctan\left(${part(1, "vry")},${part(0, "vrx")}\right)}{2\pi},1\right)`,
+          });
+          style.colorLatex = String.raw`${paint}\left(${angle}\right)`;
+        } else if (p.arrowColor === "magnitude") {
+          const paint = companion(read.native, "vrc");
+          extras.set(`dsm-vr-paint-${row.id}`, {
+            latex: String.raw`${paint}\left(t\right)=${paletteLatex("spectral", "t", numberLatex)}`,
+          });
+          style.colorLatex = String.raw`${paint}\left(${shade}\right)`;
+        }
+        if (p.arrowOpacity === "magnitude")
+          style.lineOpacity = String.raw`0.15+0.85${shade}`;
+        this.styling.set(row.id, style);
+        const unit = String.raw`\operatorname{vector}\left(${grid},${grid}+0.8${step}\frac{${v}}{${len}}\right)`;
+        if (!sized) return unit;
+        // Each vector's size as a number from 0 to 1. |v|/max|v| let one
+        // pole decide it: in ⟨y!, Γ(xy)⟩, Γ is undefined at 0, −1 … and
+        // passes 10¹⁰⁰ in the corner. Undefined lengths are left out, and an
+        // ordinary field (longest within 4× the 90th percentile) keeps the
+        // linear scale; a field whose lengths span orders of magnitude is
+        // compressed as ln(1 + |v|/m), m the median, so a longer arrow is
+        // still a larger vector.
+        const scale = shade;
+        // 0 < L < 10³⁰⁰ keeps the finite lengths: L > 0 alone kept Γ's
+        // undefined values at the negative integers, and the scale with them.
+        const finite = String.raw`${len}\left[0<${len}<10^{300}\right]`;
+        const top = String.raw`\max\left(${finite}\right)`;
+        const q = String.raw`\operatorname{quantile}\left(${finite},0.9\right)`;
+        const m = String.raw`\operatorname{quantile}\left(${finite},0.5\right)`;
+        const log = (x: string) =>
+          String.raw`\ln\left(1+\frac{${x}}{${m}}\right)`;
+        extras.set(`dsm-vr-scale-${row.id}`, {
+          latex: String.raw`${scale}=\left\{${top}\le4${q}:\frac{${len}}{${top}},\frac{${log(len)}}{${log(top)}}\right\}`,
+        });
+        if (p.arrowLength !== "magnitude") return unit;
+        return String.raw`\operatorname{vector}\left(${grid},${grid}+0.8${step}\frac{${scale}}{${len}}${v}\right)`;
       }
       case "expression":
         return translate(read.value);
@@ -1452,13 +1525,15 @@ export default class VectorRows extends PluginController {
       };
     if (read.kind === "curve") return { label: "Vector curve", form };
     if (read.kind === "field") {
-      if (this.dims === 3) return { label: "Vector field", form };
+      const arrows = arrowStyleOf(placement);
+      if (this.dims === 3) return { label: "Vector field", form, arrows };
       const flow = placement.draw === "flow" && !entry.row.hidden;
       const error = this.flow?.errors.get(id) ?? this.flowFailures.get(id);
       return {
         label: "Vector field",
         form,
         draw: placement.draw ?? "arrows",
+        ...(placement.draw === "flow" ? {} : { arrows }),
         ...(flow && error ? { error } : {}),
       };
     }
@@ -1546,6 +1621,23 @@ export default class VectorRows extends PluginController {
       ...p,
       length: length === "typed" ? undefined : length,
     });
+  }
+
+  /** A field's arrows: their length, colour or opacity. */
+  setArrows(id: string, change: ArrowStyle) {
+    const p = this.placementOf(id);
+    const next = { ...p };
+    if (change.length !== undefined)
+      next.arrowLength =
+        change.length === "magnitude" ? "magnitude" : undefined;
+    if (change.color !== undefined)
+      next.arrowColor = change.color === "row" ? undefined : change.color;
+    if (change.opacity !== undefined)
+      next.arrowOpacity =
+        change.opacity === "magnitude" ? "magnitude" : undefined;
+    this.writePlacement(id, next);
+    // Its colour is not in its LaTeX: the statement is sent again.
+    this.resendNext.add(id);
   }
 
   /** Off its curve, the tail staying where it was. */

@@ -36,6 +36,33 @@ export interface Placement {
    * arrows. One row at a time (Rafael, 2026-12-07).
    */
   draw?: "flow";
+  /**
+   * A field's arrows. Absent: every arrow the same length, showing only the
+   * field's direction (Rafael, 2026-12-08). "magnitude": as long as the
+   * vector, compressed logarithmically when the lengths span magnitudes.
+   */
+  arrowLength?: "magnitude";
+  /** Absent: the row's colour. Else by the vector's size, or its direction. */
+  arrowColor?: ArrowColor;
+  /** Absent: solid. "magnitude": a small vector fades. */
+  arrowOpacity?: "magnitude";
+}
+
+export type ArrowColor = "row" | "magnitude" | "direction";
+
+/** A field's arrows as the pencil offers them; absent, unchanged. */
+export interface ArrowStyle {
+  length?: "direction" | "magnitude";
+  color?: ArrowColor;
+  opacity?: "solid" | "magnitude";
+}
+
+export function arrowStyleOf(p: Placement): Required<ArrowStyle> {
+  return {
+    length: p.arrowLength ?? "direction",
+    color: p.arrowColor ?? "row",
+    opacity: p.arrowOpacity ?? "solid",
+  };
 }
 
 /** A row's field as typed, or `fallback` when it is blank. */
@@ -80,6 +107,10 @@ export function validPlacement(raw: unknown): Placement {
   if (Array.isArray(r.point) && r.point.length === 2 && r.point.every(finite))
     out.point = [...r.point];
   if (r.draw === "flow") out.draw = "flow";
+  if (r.arrowLength === "magnitude") out.arrowLength = "magnitude";
+  if (r.arrowColor === "magnitude" || r.arrowColor === "direction")
+    out.arrowColor = r.arrowColor;
+  if (r.arrowOpacity === "magnitude") out.arrowOpacity = "magnitude";
   return out;
 }
 

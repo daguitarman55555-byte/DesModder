@@ -43,6 +43,10 @@ export class VectorBridge {
     private readonly evaluator: Evaluator,
     /** What a row the plugin reads evaluates as; undefined if not its. */
     private readonly statementFor: (id: string) => string | undefined,
+    /** A row's own colour or opacity in place of the one it was given. */
+    private readonly styleFor: (
+      id: string
+    ) => Record<string, string> | undefined,
     /** Read the rows again before the evaluator sees them. */
     private readonly refresh: () => void,
     /** The plugin's own statements, as the rows just read need them. */
@@ -67,7 +71,8 @@ export class VectorBridge {
       for (const [id, s] of Object.entries(change.statements ?? {})) {
         if (typeof s?.latex !== "string") continue;
         const latex = this.statementFor(id);
-        if (latex !== undefined) statements[id] = { ...s, latex };
+        if (latex !== undefined)
+          statements[id] = { ...s, ...this.styleFor(id), latex };
       }
       // The definitions a row uses go in with it, so it is never evaluated
       // against a name not yet defined. A whole new state (setState, undo

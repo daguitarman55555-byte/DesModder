@@ -10,7 +10,8 @@ import { jsx } from "#DCGView";
 import { If } from "../../components/desmosComponents";
 import StaticMathquillView from "../../components/StaticMathQuillView";
 import type VectorRows from ".";
-import type { Direction, Length } from "./placement";
+import { plainMath } from "../../symbolic/plainMath";
+import type { ArrowStyle, Direction, Length } from "./placement";
 import type { Form } from "./syntax";
 import type { ChipAction } from "./matrix";
 
@@ -34,6 +35,8 @@ export interface LineInfo {
   form?: Form;
   /** A field row on the graphing calculator: drawn as arrows or as flow. */
   draw?: "arrows" | "flow";
+  /** A field drawn as arrows: how they show the vector's size. */
+  arrows?: Required<ArrowStyle>;
   /** A matrix row whose transform is moving the graph. */
   on?: boolean;
   /** A 2×2 matrix worked out, its four entries as LaTeX, row by row. */
@@ -143,7 +146,11 @@ export function RowLine(plugin: VectorRows, id: () => string) {
             )}
           </If>
           <If predicate={() => info()?.note !== undefined}>
-            {() => <span class="dsm-vr-note">{() => info()?.note ?? ""}</span>}
+            {() => (
+              <span class="dsm-vr-note">
+                {() => plainMath(info()?.note ?? "")}
+              </span>
+            )}
           </If>
           <If predicate={() => info()?.values !== undefined}>
             {() => (

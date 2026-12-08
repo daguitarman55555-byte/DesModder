@@ -51,6 +51,32 @@
   }
 }
 
+// A unit vector's hat as LaTeX's \hat{\imath}: a small circumflex in the
+// math font over the letter, not Desmos's stretched ^ (arrow.ts, fitHats).
+.dsm-vector-rows {
+  .dcg-mq-non-leaf
+    > .dcg-mq-hat-prefix:has(+ .dcg-mq-hat-stem[data-dsm-vr-hat]) {
+    display: none !important;
+  }
+  .dcg-mq-hat-stem[data-dsm-vr-hat] {
+    position: relative;
+    display: inline-block;
+    border: 0 !important;
+    margin-top: 0 !important;
+    padding-top: 0 !important;
+  }
+  .dcg-mq-hat-stem[data-dsm-vr-hat]::before {
+    content: "\02C6";
+    position: absolute;
+    left: 0;
+    top: 0;
+    font-style: normal;
+    line-height: inherit;
+    pointer-events: none;
+    transform: translate(var(--dsm-vr-hx, 0), var(--dsm-vr-hy, 0));
+  }
+}
+
 // The line under a vector row: what it is, its components and length, and
 // where it is attached.
 .dsm-vr-line {

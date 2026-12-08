@@ -1,4 +1,5 @@
 import {
+  arrowStyleOf,
   attachedVector,
   curveOfRow,
   dragStep,
@@ -18,6 +19,27 @@ describe("placement read back", () => {
       validPlacement({ tail: [1, "x"], on: "3", direction: "sideways" })
     ).toEqual({});
     expect(validPlacement({ on: "3", at: 1.5 })).toEqual({ on: "3", at: 1.5 });
+  });
+
+  test("a field's arrows: direction only and row colour unless saved", () => {
+    expect(arrowStyleOf(validPlacement({}))).toEqual({
+      length: "direction",
+      color: "row",
+      opacity: "solid",
+    });
+    const saved = validPlacement({
+      arrowLength: "magnitude",
+      arrowColor: "direction",
+      arrowOpacity: "magnitude",
+    });
+    expect(arrowStyleOf(saved)).toEqual({
+      length: "magnitude",
+      color: "direction",
+      opacity: "magnitude",
+    });
+    expect(
+      validPlacement({ arrowLength: 2, arrowColor: "red", arrowOpacity: true })
+    ).toEqual({});
   });
 });
 

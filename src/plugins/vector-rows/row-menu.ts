@@ -11,7 +11,7 @@
  */
 import type VectorRows from ".";
 import type { LineInfo } from "./RowLine";
-import type { Direction, Length } from "./placement";
+import type { ArrowColor, Direction, Length } from "./placement";
 import type { Form } from "./syntax";
 
 type Option<T> = [T, string, string];
@@ -55,6 +55,34 @@ const DRAWS: Option<"arrows" | "flow">[] = [
     "Flow",
     "Draw the field as particles flowing along it. One field flows at a time: choosing it here gives any other its arrows back",
   ],
+];
+
+const ARROW_LENGTHS: Option<"direction" | "magnitude">[] = [
+  ["direction", "Direction", "Every arrow the same length: only the direction"],
+  [
+    "magnitude",
+    "Magnitude",
+    "As long as the vector, compressed logarithmically when lengths span orders of magnitude",
+  ],
+];
+
+const ARROW_COLORS: Option<ArrowColor>[] = [
+  ["row", "Row colour", "The row's own colour"],
+  [
+    "magnitude",
+    "Magnitude",
+    "Blue for the smallest vectors, red for the largest",
+  ],
+  [
+    "direction",
+    "Direction",
+    "A hue for each direction, round the colour wheel",
+  ],
+];
+
+const ARROW_OPACITIES: Option<"solid" | "magnitude">[] = [
+  ["solid", "Solid", "Every arrow fully drawn"],
+  ["magnitude", "Magnitude", "Small vectors fade, large ones stand out"],
 ];
 
 export class VectorRowMenu {
@@ -152,6 +180,7 @@ export class VectorRowMenu {
       info.label,
       info.form,
       info.draw,
+      info.arrows,
       info.attached,
       info.direction,
       info.length,
@@ -186,6 +215,19 @@ export class VectorRowMenu {
       body.append(
         seg("Draw as", DRAWS, info.draw, (d) => this.plugin.setDraw(id, d))
       );
+    if (info.arrows !== undefined) {
+      body.append(
+        seg("Arrow length", ARROW_LENGTHS, info.arrows.length, (length) =>
+          this.plugin.setArrows(id, { length })
+        ),
+        seg("Colour", ARROW_COLORS, info.arrows.color, (color) =>
+          this.plugin.setArrows(id, { color })
+        ),
+        seg("Opacity", ARROW_OPACITIES, info.arrows.opacity, (opacity) =>
+          this.plugin.setArrows(id, { opacity })
+        )
+      );
+    }
     body.append(
       seg("Written as", FORMS, info.form, (f) => this.plugin.setForm(id, f))
     );
