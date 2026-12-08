@@ -12,7 +12,7 @@
 const path = require("node:path");
 const fs = require("node:fs");
 
-const CATEGORIES = ["integrals", "derivatives", "limits", "series", "odes", "pdes", "vectors", "matrices"];
+const CATEGORIES = ["integrals", "derivatives", "limits", "series", "odes", "pdes", "vectors", "matrices", "benchmark"];
 const all = [];
 for (const cat of CATEGORIES) {
   const file = path.join(__dirname, "problems", `${cat}.cjs`);
@@ -38,7 +38,7 @@ for (const p of all) {
 }
 for (const cat of CATEGORIES) {
   const n = all.filter((p) => p.cat === cat).length;
-  if (n !== 50) console.log("FAIL", cat, `has ${n} problems, not 50`), failures++;
+  if (cat !== "benchmark" && n !== 50) console.log("FAIL", cat, `has ${n} problems, not 50`), failures++;
 }
 
 // ---- derivatives: ref against a difference quotient of f ---------------------------
@@ -91,7 +91,7 @@ for (const p of all.filter((q) => q.cat === "series" && q.check.kind === "fn" &&
 }
 
 // ---- PDEs: the known solution satisfies the equation and the data -----------------
-for (const p of all.filter((q) => q.cat === "pdes")) {
+for (const p of all.filter((q) => q.check.kind === "pde")) {
   const c = p.check;
   const u = c.exact;
   const dom = c.domain ?? [[0.2, 2.2], [0.1, 1.1]];
@@ -119,7 +119,7 @@ for (const p of all.filter((q) => q.cat === "pdes")) {
 }
 
 // ---- ODEs: the data is consistent with a solution (RK4 from the first datum) -------
-for (const p of all.filter((q) => q.cat === "odes")) {
+for (const p of all.filter((q) => q.check.kind === "ode")) {
   const c = p.check;
   const second = c.initial.some(([, , order]) => order === 1) || c.initial.length > 1;
   // Only first-order explicit problems and y″ = g(x, y, y′) problems that

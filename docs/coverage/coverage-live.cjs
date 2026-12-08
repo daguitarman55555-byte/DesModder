@@ -31,6 +31,7 @@ const CATEGORIES = [
   "pdes",
   "vectors",
   "matrices",
+  "benchmark",
 ];
 const PAGES = 4;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));

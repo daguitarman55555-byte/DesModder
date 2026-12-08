@@ -1,0 +1,249 @@
+{
+  "working_decimal_precision": 50,
+  "tolerance": "1e-35",
+  "cases": 40,
+  "passed": 40,
+  "total_checks": 155,
+  "results": {
+    "A01": {
+      "pass": true,
+      "max_scaled_error": "2.6727647e-51",
+      "checks": 3,
+      "method": "antiderivative derivative"
+    },
+    "A02": {
+      "pass": true,
+      "max_scaled_error": "1.8751811e-51",
+      "checks": 3,
+      "method": "antiderivative derivative"
+    },
+    "A03": {
+      "pass": true,
+      "max_scaled_error": "1.6704779e-52",
+      "checks": 3,
+      "method": "antiderivative derivative"
+    },
+    "A04": {
+      "pass": true,
+      "max_scaled_error": "3.3409559e-52",
+      "checks": 3,
+      "method": "antiderivative derivative"
+    },
+    "A05": {
+      "pass": true,
+      "max_scaled_error": "0.0",
+      "checks": 3,
+      "method": "antiderivative derivative"
+    },
+    "A06": {
+      "pass": true,
+      "max_scaled_error": "0.0",
+      "checks": 3,
+      "method": "antiderivative derivative"
+    },
+    "A07": {
+      "pass": true,
+      "max_scaled_error": "3.3409559e-52",
+      "checks": 3,
+      "method": "antiderivative derivative"
+    },
+    "A08": {
+      "pass": true,
+      "max_scaled_error": "6.6819118e-52",
+      "checks": 3,
+      "method": "antiderivative derivative"
+    },
+    "A09": {
+      "pass": true,
+      "max_scaled_error": "5.3286084e-51",
+      "checks": 3,
+      "method": "antiderivative derivative"
+    },
+    "A10": {
+      "pass": true,
+      "max_scaled_error": "1.3363824e-51",
+      "checks": 3,
+      "method": "antiderivative derivative"
+    },
+    "D01": {
+      "pass": true,
+      "max_scaled_error": "6.0137206e-51",
+      "checks": 1,
+      "method": "reduced quadrature"
+    },
+    "D02": {
+      "pass": true,
+      "max_scaled_error": "2.6600421e-51",
+      "checks": 1,
+      "method": "reduced quadrature"
+    },
+    "D03": {
+      "pass": true,
+      "max_scaled_error": "2.5956317e-51",
+      "checks": 1,
+      "method": "reduced quadrature"
+    },
+    "D04": {
+      "pass": true,
+      "max_scaled_error": "8.3746625e-51",
+      "checks": 1,
+      "method": "reduced quadrature"
+    },
+    "D05": {
+      "pass": true,
+      "max_scaled_error": "1.0858107e-51",
+      "checks": 1,
+      "method": "reduced quadrature"
+    },
+    "D06": {
+      "pass": true,
+      "max_scaled_error": "0.0",
+      "checks": 1,
+      "method": "reduced quadrature"
+    },
+    "D07": {
+      "pass": true,
+      "max_scaled_error": "5.8848746e-49",
+      "checks": 1,
+      "method": "reduced quadrature"
+    },
+    "D08": {
+      "pass": true,
+      "max_scaled_error": "1.3723924e-51",
+      "checks": 1,
+      "method": "reduced quadrature"
+    },
+    "D09": {
+      "pass": true,
+      "max_scaled_error": "2.5775805e-51",
+      "checks": 1,
+      "method": "reduced quadrature"
+    },
+    "D10": {
+      "pass": true,
+      "max_scaled_error": "1.511704e-51",
+      "checks": 1,
+      "method": "reduced quadrature"
+    },
+    "O01": {
+      "pass": true,
+      "max_scaled_error": "2.6727647e-51",
+      "checks": 4,
+      "method": "ODE residual and prescribed conditions"
+    },
+    "O02": {
+      "pass": true,
+      "max_scaled_error": "1.3363824e-51",
+      "checks": 4,
+      "method": "ODE residual and prescribed conditions"
+    },
+    "O03": {
+      "pass": true,
+      "max_scaled_error": "1.0691059e-50",
+      "checks": 4,
+      "method": "ODE residual and prescribed conditions"
+    },
+    "O04": {
+      "pass": true,
+      "max_scaled_error": "8.0182941e-51",
+      "checks": 4,
+      "method": "ODE residual and prescribed conditions"
+    },
+    "O05": {
+      "pass": true,
+      "max_scaled_error": "2.6727647e-51",
+      "checks": 4,
+      "method": "ODE residual and prescribed conditions"
+    },
+    "O06": {
+      "pass": true,
+      "max_scaled_error": "2.6727647e-51",
+      "checks": 4,
+      "method": "ODE residual and prescribed conditions"
+    },
+    "O07": {
+      "pass": true,
+      "max_scaled_error": "3.3409559e-52",
+      "checks": 5,
+      "method": "ODE residual and prescribed conditions"
+    },
+    "O08": {
+      "pass": true,
+      "max_scaled_error": "3.3409559e-52",
+      "checks": 6,
+      "method": "both Airy bases"
+    },
+    "O09": {
+      "pass": true,
+      "max_scaled_error": "2.1382118e-50",
+      "checks": 6,
+      "method": "both Bessel bases"
+    },
+    "O10": {
+      "pass": true,
+      "max_scaled_error": "1.3363824e-51",
+      "checks": 8,
+      "method": "coupled system and data"
+    },
+    "P01": {
+      "pass": true,
+      "max_scaled_error": "6.6819118e-52",
+      "checks": 6,
+      "method": "PDE residual and prescribed data"
+    },
+    "P02": {
+      "pass": true,
+      "max_scaled_error": "6.6819118e-52",
+      "checks": 6,
+      "method": "PDE residual and prescribed data"
+    },
+    "P03": {
+      "pass": true,
+      "max_scaled_error": "2.1382118e-50",
+      "checks": 6,
+      "method": "PDE residual and prescribed data"
+    },
+    "P04": {
+      "pass": true,
+      "max_scaled_error": "3.3409559e-52",
+      "checks": 6,
+      "method": "PDE residual and prescribed data"
+    },
+    "P05": {
+      "pass": true,
+      "max_scaled_error": "6.6819118e-52",
+      "checks": 6,
+      "method": "PDE residual and prescribed data"
+    },
+    "P06": {
+      "pass": true,
+      "max_scaled_error": "2.6727647e-51",
+      "checks": 9,
+      "method": "PDE residual and prescribed data"
+    },
+    "P07": {
+      "pass": true,
+      "max_scaled_error": "2.6727647e-51",
+      "checks": 9,
+      "method": "PDE residual and prescribed data"
+    },
+    "P08": {
+      "pass": true,
+      "max_scaled_error": "5.3455294e-51",
+      "checks": 6,
+      "method": "PDE residual and prescribed data"
+    },
+    "P09": {
+      "pass": true,
+      "max_scaled_error": "5.5961011e-51",
+      "checks": 6,
+      "method": "PDE residual and prescribed data"
+    },
+    "P10": {
+      "pass": true,
+      "max_scaled_error": "6.6819118e-52",
+      "checks": 6,
+      "method": "PDE residual and prescribed data"
+    }
+  }
+}

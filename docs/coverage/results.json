@@ -2798,5 +2798,285 @@
     "status": "covered",
     "label": "Symbolic",
     "latex": "\\begin{bmatrix}1&-k\\\\0&1\\end{bmatrix}"
+  },
+  "bm-A04": {
+    "cat": "benchmark",
+    "case": "A04 Hermite reduction inside z = (x − 1/x)/2",
+    "status": "missing",
+    "label": "Series",
+    "why": ""
+  },
+  "bm-A02": {
+    "cat": "benchmark",
+    "case": "A02 elliptic third kind Π(3/4; arctan ln x | 1/2) by rationalizing",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "bm-A03": {
+    "cat": "benchmark",
+    "case": "A03 Lambert W, Gaussian reduction: erf(W₀(x)) and W₀e^{−W₀²}",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "bm-A01": {
+    "cat": "benchmark",
+    "case": "A01 polylogarithm ladder under h = arsinh x + arctan x (Li₂, Li₃, Li₄)",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "bm-A08": {
+    "cat": "benchmark",
+    "case": "A08 inverse tangent integral, Im Li₂(it) with t = √ln(1+x)",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "bm-A05": {
+    "cat": "benchmark",
+    "case": "A05 binomial differential, ₂F₁(1/2, 1/3; 4/3; −T⁵) with T = x + √(1+x²)",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "bm-A06": {
+    "cat": "benchmark",
+    "case": "A06 shifted exponential integrals Ei(2t) − e^{−2}Ei(2t + 2), t = ln(1+x²)",
+    "status": "missing",
+    "label": "Series",
+    "why": ""
+  },
+  "bm-A07": {
+    "cat": "benchmark",
+    "case": "A07 Bessel product t²(J₀² + J₁²)/2, t = arctan eˣ (₀F₁ typed as J₀)",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "bm-A10": {
+    "cat": "benchmark",
+    "case": "A10 Fresnel S through arctan(sinh x) = arcsin(tanh x)",
+    "status": "missing",
+    "label": "Series",
+    "why": ""
+  },
+  "bm-A09": {
+    "cat": "benchmark",
+    "case": "A09 Gamma duplication: Γ(t)ψ(t), t = 2 + arctan x (needs ψ₁)",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "bm-D02": {
+    "cat": "benchmark",
+    "case": "D02 Lambert W and beta derivatives: Γ²(1/4)(π² + 16G)/(64√(2π))",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "bm-D05": {
+    "cat": "benchmark",
+    "case": "D05 Binet's formula: ½ln(Γ(1/3)/Γ(2/3)) + (1/12)ln(2/9) − 1/6",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "bm-D04": {
+    "cat": "benchmark",
+    "case": "D04 Tricomi U and Bessel K₀ Mellin: (π²/4)((γ + 3ln 2)² + π²/3) (needs U)",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "bm-D06": {
+    "cat": "benchmark",
+    "case": "D06 logarithmic Frullani: (ln²2 − ln²3)/2 − γ ln(3/2)",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "bm-D07": {
+    "cat": "benchmark",
+    "case": "D07 Dirichlet beta: ∫ arsinh⁴x/(2(1+x²)) = 5π⁵/64",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "bm-D08": {
+    "cat": "benchmark",
+    "case": "D08 Gaussian log moments: (√π/8)((γ + 2ln 2)² + π²/2)",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "bm-D09": {
+    "cat": "benchmark",
+    "case": "D09 coupled double integral: −ζ(5)",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "bm-O01": {
+    "cat": "benchmark",
+    "case": "O01 separable to Lambert W: y = W₀(e^{1+h(x)})",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y+\\operatorname{ln}\\left(\\left|y\\right|\\right)=\\operatorname{arcsinh}\\left(x\\right)+\\operatorname{arctan}\\left(x\\right)+1-\\operatorname{arcsinh}\\left(0\\right)-\\operatorname{arctan}\\left(0\\right)"
+  },
+  "bm-D10": {
+    "cat": "benchmark",
+    "case": "D10 quadratic Mellin kernel: 16π³/(81√3)",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "bm-D03": {
+    "cat": "benchmark",
+    "case": "D03 polylogarithm at one half: 2Li₄(1/2) + (7/4)ζ(3)ln 2 − …",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
+  },
+  "bm-O03": {
+    "cat": "benchmark",
+    "case": "O03 Bernoulli y′ + y/x = x²e^{−x}y³",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\left(\\left(1+2e^{-x}-\\frac{2}{e}\\right)x^{2}\\right)^{-\\frac{1}{2}}"
+  },
+  "bm-O02": {
+    "cat": "benchmark",
+    "case": "O02 linear with Fresnel forcing: e^{−h²}√(π/2)C(√(2/π)h), h = arsinh x",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "The derivative of arcsinh is not known."
+  },
+  "bm-O04": {
+    "cat": "benchmark",
+    "case": "O04 Riccati y′ = y² + 1 − x² by erfi",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "This is not separable into a function of x times a function of y, and no other method is available here."
+  },
+  "bm-O05": {
+    "cat": "benchmark",
+    "case": "O05 exact: e^{xy} + ln(1+y²) + x² = 1 + ln 2",
+    "status": "missing",
+    "label": "Curve stopped at (-0.9244, 0.373): out of time, not a property of the solution",
+    "why": "This is not separable into a function of x times a function of y, and no other method is available here."
+  },
+  "bm-O07": {
+    "cat": "benchmark",
+    "case": "O07 resonant Cauchy–Euler: x²ln³x/6",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\frac{\\left(\\operatorname{ln}\\left(x\\right)\\right)^{3}x^{2}}{6}"
+  },
+  "bm-O08": {
+    "cat": "benchmark",
+    "case": "O08 hidden Airy equation in arsinh x (initial values added)",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to y"
+  },
+  "bm-O09": {
+    "cat": "benchmark",
+    "case": "O09 gauge-transformed Bessel J₁/₃, Y₁/₃ of ln x (initial values added)",
+    "status": "missing",
+    "label": "Initial value",
+    "why": "Initial value · linked to y"
+  },
+  "bm-O10": {
+    "cat": "benchmark",
+    "case": "O10 coupled system: logistic radius, phase ln(1+t²) (no system check yet)",
+    "status": "missing",
+    "label": "System in t",
+    "why": "System in t · x across, y up · field drawn at t = 0"
+  },
+  "bm-P01": {
+    "cat": "benchmark",
+    "case": "P01 transport at speed √(1+x²)/(1+t)",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "PDE · first order, linear, solved numerically along its characteristics · 181 characteristics, x across, t up"
+  },
+  "bm-O06": {
+    "cat": "benchmark",
+    "case": "O06 homogeneous, cubic inversion: 2x sinh(⅓arsinh(3ln x/2))",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{\\left(\\frac{y}{x}\\right)^{3}}{3}+\\frac{y}{x}=\\operatorname{ln}\\left(\\left|x\\right|\\right)+C-C"
+  },
+  "bm-P02": {
+    "cat": "benchmark",
+    "case": "P02 transport with reaction and source u_t + xu_x + 2u = x²",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=\\operatorname{sin}\\left(\\left|x\\right|e^{-t}\\right)e^{-2t}+\\frac{\\left|x\\right|^{2}}{4}-\\frac{e^{-4t}\\left|x\\right|^{2}}{4}"
+  },
+  "bm-P03": {
+    "cat": "benchmark",
+    "case": "P03 nonlinear transport to Lambert W: W₀(te^{x+x³})/t",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "PDE · first order, quasilinear, solved numerically along its characteristics · 99 characteristics, x across, t up"
+  },
+  "bm-P04": {
+    "cat": "benchmark",
+    "case": "P04 Hamilton–Jacobi u_t + (1+x²)u_x²/2 = 0, cubic inversion",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "PDE · evolution equation, solved numerically by the method of lines · u at t = 0, dashed; add a t slider to move in time · no ends given: the line is open, its ends a screen away, where waves leave instead of reflecting"
+  },
+  "bm-P05": {
+    "cat": "benchmark",
+    "case": "P05 variable-coefficient heat equation u_t = (1+x²)u_xx + xu_x",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "PDE · evolution equation, solved numerically by the method of lines · u at t = 0, dashed; add a t slider to move in time · no ends given: the line is open, its ends a screen away, where waves leave instead of reflecting"
+  },
+  "bm-P06": {
+    "cat": "benchmark",
+    "case": "P06 wave equation in ln x with an erf profile (c = 2)",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "PDE · wave-type equation, solved numerically by the method of lines · u at t = 0, dashed; add a t slider to move in time · stopped at t = 0: u at t = 0 is undefined at x = -32 · no ends given: the line is open, its ends a screen away, where waves leave instead of reflecting"
+  },
+  "bm-P07": {
+    "cat": "benchmark",
+    "case": "P07 Laplace on the annulus 1 < r < 2, three modes (polar boundary rows)",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "PDE · steady equation in x and y, solved numerically by relaxation · give its edges below it, as u(0, y) = … and u(x, 1) = … · settled after 1 sweeps; colour is u · 4 edges open (no row given): the slope across them is taken as 0"
+  },
+  "bm-P08": {
+    "cat": "benchmark",
+    "case": "P08 Poisson on the unit disk, exponential and polynomial modes",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "PDE · steady equation in x and y, solved numerically by relaxation · give its edges below it, as u(0, y) = … and u(x, 1) = … · settled after 1 sweeps; colour is u · stopped: the equation cannot be met at (-16, -16): it does not change with u there · 4 edges open (no row given): the slope across them is taken as 0"
+  },
+  "bm-P09": {
+    "cat": "benchmark",
+    "case": "P09 Helmholtz Δu + u = 0 on the unit disk, J₂ and J₃ modes",
+    "status": "missing",
+    "label": "Numerical",
+    "why": "PDE · steady equation in x and y, solved numerically by relaxation · give its edges below it, as u(0, y) = … and u(x, 1) = … · settled after 1 sweeps; colour is u · 4 edges open (no row given): the slope across them is taken as 0"
+  },
+  "bm-P10": {
+    "cat": "benchmark",
+    "case": "P10 viscous Burgers by Cole–Hopf, periodic data",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=-\\frac{-2\\left(e^{-t}\\operatorname{sin}\\left(x\\right)\\right)}{e^{-t}\\operatorname{cos}\\left(x\\right)+2}"
+  },
+  "bm-D01": {
+    "cat": "benchmark",
+    "case": "D01 multiple zeta value: 8ζ(5) − (2π²/3)ζ(3)",
+    "status": "missing",
+    "label": "Numerical",
+    "why": ""
   }
 }
