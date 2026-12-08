@@ -106,6 +106,27 @@ export function dropRedundantParens(latex: string): string {
   return result;
 }
 
+/**
+ * `\ln\left|u\right|` as `\ln\left(\left|u\right|\right)`, which Desmos
+ * accepts: it refuses a log whose argument is in bars alone ("Use
+ * parentheses around the argument of 'ln'"). For LaTeX that Desmos will
+ * evaluate or draw; the barred form stays the one to read.
+ */
+export function logBarsForDesmos(latex: string): string {
+  let out = latex;
+  const open = /\\(?:ln|log|operatorname\{(?:ln|log)\})(?=\\left\|)/g;
+  let match: RegExpExecArray | null;
+  while ((match = open.exec(out))) {
+    const start = match.index + match[0].length;
+    const close = matchingRight(out, start + LEFT.length + 1);
+    if (close < 0) break;
+    const end = close + RIGHT.length + 1;
+    out = `${out.slice(0, start)}${LEFT}(${out.slice(start, end)}${RIGHT})${out.slice(end)}`;
+    open.lastIndex = end;
+  }
+  return out;
+}
+
 /** A tree as readable Desmos LaTeX. */
 export function toLatex(cfg: Config, node: Node): string {
   return dropRedundantParens(

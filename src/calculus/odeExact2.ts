@@ -18,7 +18,7 @@ import type { Config } from "../../text-mode-core";
 import * as Q from "./rational";
 import { integrate } from "./integrate";
 import { tools } from "./pdeExact";
-import { firstOrder } from "./odeExact1";
+import { cancelExponentials, firstOrder, integrateX } from "./odeExact1";
 import {
   add,
   constantValue,
@@ -280,8 +280,10 @@ function linear(p: Problem): Node | undefined {
     );
     const k = at(raw, { x: c + 0.1 }) / at(abel, { x: c + 0.1 });
     const W = tidy(multiply(numNode(p.cfg, k), abel));
-    const I1 = integrate(tidy(divide(multiply(y2, F), W)), X);
-    const I2 = integrate(tidy(divide(multiply(y1, F), W)), X);
+    const vop = (u: Node) =>
+      integrateX(cancelExponentials(tidy(divide(multiply(u, F), W)), X), X);
+    const I1 = vop(y2);
+    const I2 = vop(y1);
     yp = tidy(subtract(multiply(y2, I2), multiply(y1, I1)));
   }
   const d = (n: Node) => fold(differentiate(n, X));
@@ -483,27 +485,40 @@ function missingX(p: Problem): Node | undefined {
 function verifies(p: Problem, y: Node): boolean {
   let y1: Node;
   let y2: Node;
+  let D1: (x: number) => number;
+  let D2: (x: number) => number;
+  let tol = 1e-7;
   try {
     y1 = fold(differentiate(y, X));
     y2 = fold(differentiate(y1, X));
+    D1 = (x) => at(y1, { x });
+    D2 = (x) => at(y2, { x });
   } catch {
-    return false;
+    // ln|x| has no symbolic derivative here: differences, Richardson-
+    // extrapolated, and a looser tolerance to match.
+    const Y = (x: number) => at(y, { x });
+    const d1 = (x: number, h: number) => (Y(x + h) - Y(x - h)) / (2 * h);
+    const d2 = (x: number, h: number) =>
+      (Y(x + h) - 2 * Y(x) + Y(x - h)) / (h * h);
+    D1 = (x) => (4 * d1(x, 5e-4) - d1(x, 1e-3)) / 3;
+    D2 = (x) => (4 * d2(x, 1e-3) - d2(x, 2e-3)) / 3;
+    tol = 1e-5;
   }
   const x0 = at(p.x0, {});
-  const close = (a: number, b: number) =>
+  const close = (a: number, b: number, t = tol) =>
     Number.isFinite(a) &&
     Number.isFinite(b) &&
-    Math.abs(a - b) <= 1e-7 * (1 + Math.abs(b));
-  if (!close(at(y, { x: x0 }), at(p.y0, {}))) return false;
-  if (!close(at(y1, { x: x0 }), at(p.y1, {}))) return false;
+    Math.abs(a - b) <= t * (1 + Math.abs(b));
+  if (!close(at(y, { x: x0 }), at(p.y0, {}), 1e-7)) return false;
+  if (!close(D1(x0), at(p.y1, {}))) return false;
   let finite = 0;
   for (const dx of [-0.25, -0.1, 0.1, 0.25, 0.4]) {
     const x = x0 + dx;
     const bind = {
       x,
       Y: at(y, { x }),
-      Y1: at(y1, { x }),
-      Y2: at(y2, { x }),
+      Y1: D1(x),
+      Y2: D2(x),
     };
     if (![bind.Y, bind.Y1, bind.Y2].every(Number.isFinite)) continue;
     finite++;

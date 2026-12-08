@@ -126,3 +126,38 @@ describe("exact solutions through an initial value", () => {
       }).ok
     ).toBe(false));
 });
+
+describe("textbook substitutions, with the interval cut where the trace turns stiff", () => {
+  const L = String.raw;
+  test.each([
+    // Bernoulli n = 3: a pole where x + ½ + ½e^{2x} = 0.
+    [L`y'+y=xy^{3}`, L`y\left(0\right)=1`, L`\left\{x>-0.639232\right\}`],
+    // Homogeneous: the square root ends at x = e^{−2}.
+    [
+      L`y'=\frac{x^{2}+y^{2}}{xy}`,
+      L`y\left(1\right)=2`,
+      L`\left\{x>e^{-2}\right\}`,
+    ],
+    // Homogeneous Riccati: singular at x = 0, a pole at x = 2.
+    [
+      L`y'=\frac{y^{2}+2xy}{x^{2}}`,
+      L`y\left(1\right)=1`,
+      L`\left\{x>0\right\}\left\{x<2\right\}`,
+    ],
+    [
+      L`y'=\frac{x}{y}+\frac{y}{x}`,
+      L`y\left(1\right)=1`,
+      L`\left\{x>e^{-\frac{1}{2}}\right\}`,
+    ],
+  ])("%s", (ode, initial, bound) => {
+    const result = solve(ode, initial);
+    expect(result).toMatchObject({ ok: true, kind: "explicit" });
+    if (result.ok) expect(result.latex).toContain(bound);
+  });
+
+  test("y′ = sin(x + y) is refused: arctan's branch cannot follow u past π", () => {
+    expect(solve(L`y'=\sin\left(x+y\right)`, L`y\left(0\right)=0`).ok).toBe(
+      false
+    );
+  });
+});

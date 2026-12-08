@@ -31,6 +31,7 @@ import {
   mapChildNodes,
   multiply,
   negative,
+  nodeCount,
   number,
   power,
   replaceIdentifier,
@@ -63,11 +64,19 @@ export function flat(node: Node): Node {
  * f(x) with every eᵏˣ written wᵏ for w = e^{sx}, s = ±1; undefined when x
  * appears other than through e^{kx}, sinh, cosh.
  */
-function inExponentials(f: Node, xs: string, s: number): Node | undefined {
+function inExponentials(
+  f: Node,
+  xs: string,
+  s: number,
+  keepX = false
+): Node | undefined {
   const w = id("w");
   const rec = (node: Node): Node => {
     if (!dependsOn(node, xs)) return node;
-    if (node.type === "Identifier") throw new Error("bare x");
+    if (node.type === "Identifier") {
+      if (keepX) return node;
+      throw new Error("bare x");
+    }
     if (
       node.type === "FunctionCall" &&
       node.args.length === 1 &&
@@ -115,6 +124,88 @@ function inExponentials(f: Node, xs: string, s: number): Node | undefined {
 }
 
 /**
+ * f with its exponentials cancelled: x eˣ·(eˣ/x)/e^{2x} is 1. Each eᵏˣ is
+ * written wᵏ, folded, and written back; kept only when it agrees with f and
+ * is smaller.
+ */
+export function cancelExponentials(f: Node, xs: string): Node {
+  const g = inExponentials(f, xs, 1, true);
+  if (!g) return f;
+  let back: Node;
+  try {
+    back = tidy(
+      replaceIdentifier(tidy(flat(fold(g))), "w", power(id("e"), id(xs)))
+    );
+  } catch {
+    return f;
+  }
+  const same = [0.37, 0.81, 1.43, 2.2].every((x) => {
+    const a = at(f, { [xs]: x });
+    const b = at(back, { [xs]: x });
+    return (
+      (!Number.isFinite(a) && !Number.isFinite(b)) ||
+      Math.abs(a - b) <= 1e-9 * (1 + Math.abs(a))
+    );
+  });
+  return same && nodeCount(back) < nodeCount(f) ? back : f;
+}
+
+/**
+ * ∫f dx for a trigonometric polynomial: f = a₀ + Σ aₖcos kx + bₖsin kx,
+ * its coefficients read from samples and kept only when all are rational and
+ * the sum reproduces f. sin 3x·cos³x, which needs product-to-sum by hand,
+ * is (sin 6x + 2 sin 4x + 3 sin 2x)/8 term by term.
+ */
+function trigPolynomialIntegral(f: Node, xs: string): Node | undefined {
+  const N = 64;
+  const K = 12;
+  const pts = Array.from({ length: N }, (_, i) => (2 * Math.PI * i) / N);
+  const vals = pts.map((x) => at(f, { [xs]: x }));
+  if (!vals.every(Number.isFinite)) return undefined;
+  const terms: Node[] = [];
+  const x = id(xs);
+  const coef = (v: number) => {
+    if (Math.abs(v) < 1e-10) return null;
+    const r = rationalOf(v);
+    return r ? divide(number(Number(r.n)), number(Number(r.d))) : undefined;
+  };
+  const a0 = coef(vals.reduce((s, v) => s + v, 0) / N);
+  if (a0 === undefined) return undefined;
+  if (a0) terms.push(multiply(a0, x));
+  const fourier: [number, number, number][] = [];
+  for (let k = 1; k <= K; k++) {
+    let a = 0;
+    let b = 0;
+    pts.forEach((t, i) => {
+      a += vals[i] * Math.cos(k * t);
+      b += vals[i] * Math.sin(k * t);
+    });
+    [a, b] = [(2 * a) / N, (2 * b) / N];
+    fourier.push([k, a, b]);
+    const ca = coef(a);
+    const cb = coef(b);
+    if (ca === undefined || cb === undefined) return undefined;
+    const kx = k === 1 ? x : multiply(number(k), x);
+    // ∫cos kx = sin kx / k, ∫sin kx = −cos kx / k.
+    if (ca) terms.push(divide(multiply(ca, call("sin", kx)), number(k)));
+    if (cb)
+      terms.push(negative(divide(multiply(cb, call("cos", kx)), number(k))));
+  }
+  // Off the sample grid too, so a non-trigonometric f is not mistaken.
+  const a0v = vals.reduce((s, v) => s + v, 0) / N;
+  const ok = [0.31, 1.7, 2.9, 4.4, 5.83].every((t) => {
+    const want = at(f, { [xs]: t });
+    const got = fourier.reduce(
+      (s, [k, a, b]) => s + a * Math.cos(k * t) + b * Math.sin(k * t),
+      a0v
+    );
+    return Math.abs(want - got) <= 1e-9 * (1 + Math.abs(want));
+  });
+  if (!ok || !terms.length) return undefined;
+  return fold(terms.reduce((s, t) => add(s, t)));
+}
+
+/**
  * ∫f dx, and when the integrator gives up and x enters only through
  * exponentials, by w = e^{±x}: ∫ e^{−e^{−x}}(…)e^{−2x} dx is ∫ e^{−w}·poly dw.
  */
@@ -137,6 +228,8 @@ export function integrateX(f: Node, xs: string): Node {
         continue;
       }
     }
+    const trig = trigPolynomialIntegral(f, xs);
+    if (trig) return trig;
     throw error;
   }
 }
@@ -197,6 +290,14 @@ export function firstOrder(
         const I = integrateX(tidy(multiply(M, f)), xs);
         top = add(top, subtract(I, atX0(I)));
       }
+      // 1/e^{A} as e^{−A}, so the answer reads e^{2x}(…), not (…)/e^{−2x}.
+      if (
+        M.type === "BinaryOperator" &&
+        M.name === "Exponent" &&
+        M.left.type === "Identifier" &&
+        M.left.symbol === "e"
+      )
+        return multiply(tidy(power(id("e"), negative(M.right))), top);
       return divide(top, M);
     }
     if (constantValue(P) === 0) return add(y0, integralFrom(f, xs, x0));

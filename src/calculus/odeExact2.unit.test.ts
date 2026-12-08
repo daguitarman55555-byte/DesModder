@@ -59,10 +59,6 @@ const REFUSED = new Set([
  * expects the refusal, so it fails once the gap closes and should move up.
  */
 const GAPS = new Set([
-  "ode-11", // ∫ of the e^{x}/x variation-of-parameters terms
-  "ode-37", // the same with e^{−2x}/x²
-  "ode-14", // sec x forcing: ∫ sin x sec x
-  "ode-34", // cos³x against cos 3x, sin 3x
   "ode-25", // y″ = 2y³: dy/dx = y² after the first step
   "ode-36", // ∫(1 + v²)^{−3/2} needs a trigonometric substitution
 ]);

@@ -65,8 +65,9 @@ import {
   visit,
   type Bindings,
   type Node,
+  logBarsForDesmos,
 } from "../../symbolic";
-import { groupEnd, renameVariable, STAND_IN } from "./syntax";
+import { renameVariable, STAND_IN } from "./syntax";
 
 /** One ∫ of a row, innermost first: its letter and its bounds, if any. */
 export interface Layer {
@@ -418,18 +419,7 @@ export function withFunctionNames(cfg: Config): Config {
  * parentheses around the argument"), so the plotted copy reads ln(|x|).
  */
 export function forDesmos(latex: string): string {
-  let out = latex;
-  for (let i = out.indexOf("\\ln\\left|"); i >= 0; ) {
-    const open = i + "\\ln".length;
-    const end = groupEnd(out, open);
-    if (end < 0) break;
-    out =
-      out.slice(0, open) +
-      String.raw`\left(${out.slice(open, end)}\right)` +
-      out.slice(end);
-    i = out.indexOf("\\ln\\left|", end);
-  }
-  return out;
+  return logBarsForDesmos(latex);
 }
 
 export function workOutCalculus(

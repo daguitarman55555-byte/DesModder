@@ -39,7 +39,13 @@ import { firstOrderCandidates } from "../../calculus/odeExact1";
 import { particularConstant, substitute } from "../../calculus/initial";
 import { linearIn } from "../../calculus/integrate";
 import { recognizeDecimal } from "../../calculus/recognize";
-import { evaluate, fold as simplify, toLatex, type Node } from "../../symbolic";
+import {
+  evaluate,
+  fold as simplify,
+  logBarsForDesmos,
+  toLatex,
+  type Node,
+} from "../../symbolic";
 import { derivativeSymbol } from "./notation";
 import {
   expandDefinitions,
@@ -171,7 +177,61 @@ function boundLatex(cfg: Config, value: number): string {
     if (Math.abs(exact - value) <= 1e-9 * Math.max(1, Math.abs(value)))
       return toLatex(cfg, recognized.node);
   }
+  // e^{r} with r a simple fraction: 1 + 2 ln x ≥ 0 ends at e^{−1/2}.
+  if (value > 0) {
+    const r = Math.log(value);
+    for (let d = 1; d <= 6; d++) {
+      const n = Math.round(r * d);
+      if (n !== 0 && Math.abs(r * d - n) < 1e-9 * d) {
+        const g =
+          d === 1
+            ? String(n)
+            : `${n < 0 ? "-" : ""}\\frac{${Math.abs(n)}}{${d}}`;
+        return `e^{${g}}`;
+      }
+    }
+  }
   return String(Number(value.toPrecision(6)));
+}
+
+/**
+ * The first x from `from` toward `to` where the row has no single finite
+ * slope along the formula, or one far steeper than the formula's own, by
+ * bisection.
+ */
+function singularPoint(
+  eq: Equation,
+  Y: (x: number) => number,
+  from: number,
+  to: number
+): number | undefined {
+  const bad = (x: number) => {
+    const y = Y(x);
+    if (!Number.isFinite(y)) return true;
+    const s = eq.sample(x, [y]).values;
+    return s.length !== 1 || !Number.isFinite(s[0]);
+  };
+  // The trace's last good point can sit just past a singular point such as
+  // x = 0 in y′ = (y² + 2xy)/x², which no sampled x hits exactly.
+  const near = Math.round(from * 2) / 2;
+  if (Math.abs(near - from) < 0.01 && bad(near)) return near;
+  const steps = 4000;
+  let good = from;
+  for (let i = 1; i <= steps; i++) {
+    const x = from + ((to - from) * i) / steps;
+    if (!bad(x)) {
+      good = x;
+      continue;
+    }
+    let [lo, hi] = [good, x];
+    for (let n = 0; n < 80; n++) {
+      const mid = (lo + hi) / 2;
+      if (bad(mid)) hi = mid;
+      else lo = mid;
+    }
+    return (lo + hi) / 2;
+  }
+  return undefined;
 }
 
 /**
@@ -372,17 +432,40 @@ export function exactSolution(
     // Against the trace, every accepted point. The last point of a half that
     // stopped early is where the numerical solver gave up near a singularity,
     // and may be off by more than the tolerance.
-    for (const half of halves) {
+    // A trace that turns stiff, its slope far larger than its value, is
+    // running into a pole or a singular point of the equation. There the
+    // trace is what is wrong, not the formula; the interval ends at the last
+    // point that agreed, once enough have.
+    const cuts: (number | undefined)[] = halves.map(() => undefined);
+    for (const [h, half] of halves.entries()) {
       const last =
         half.reason === "complete" ? Infinity : half.points.length - 1;
       for (let i = 0; i < half.points.length; i++) {
         if (i >= last) break;
         const { x, state } = half.points[i];
         const y = Y(x);
-        if (!Number.isFinite(y) || Math.abs(y - state[0]) > tolerance(state[0]))
+        if (
+          !Number.isFinite(y) ||
+          Math.abs(y - state[0]) > tolerance(state[0])
+        ) {
+          const slopes = eq.sample(x, [state[0]]).values;
+          // ∂f/∂y huge is a singular point too: (y² + 2xy)/x² near x = 0.
+          const d = 1e-6 * (1 + Math.abs(state[0]));
+          const [up] = eq.sample(x, [state[0] + d]).values;
+          const [down] = eq.sample(x, [state[0] - d]).values;
+          const lipschitz = Math.abs((up - down) / (2 * d));
+          const stiff =
+            slopes.length !== 1 ||
+            Math.abs(slopes[0]) > 100 * (1 + Math.abs(state[0])) ||
+            !(lipschitz < 1e3);
+          if (stiff && i >= 5) {
+            cuts[h] = half.points[i - 1].x;
+            break;
+          }
           return refuse(
             "The formula disagrees with the numerical solution, so it is not shown."
           );
+        }
       }
     }
     // Against the original row: the formula's derivative, taken numerically,
@@ -417,10 +500,15 @@ export function exactSolution(
         less: true,
       },
     ];
-    for (const { half, to, less } of ends) {
-      if (!half || half.reason === "complete") continue;
-      const lastX = half.points.at(-1)!.x;
-      const end = domainEnd(Y, lastX, to);
+    for (const [h, { half, to, less }] of ends.entries()) {
+      const cut = cuts[h];
+      if (!half || (half.reason === "complete" && cut === undefined)) continue;
+      const lastX = cut ?? half.points.at(-1)!.x;
+      let end = domainEnd(Y, lastX, to);
+      // Where the formula goes on but the equation does not: its singular
+      // point, as y′ = (y² + 2xy)/x² at x = 0.
+      if (end === undefined && cut !== undefined)
+        end = singularPoint(eq, Y, lastX, to);
       if (end === undefined) continue;
       bounds.push(
         less
@@ -435,7 +523,9 @@ export function exactSolution(
     return {
       ok: true,
       kind: "explicit",
-      latex: `${yName}=${toLatex(cfg, solution)}${restriction}`,
+      latex: logBarsForDesmos(
+        `${yName}=${toLatex(cfg, solution)}${restriction}`
+      ),
       method,
       checked,
       unique,
@@ -468,7 +558,9 @@ export function exactSolution(
     return {
       ok: true,
       kind: "relation",
-      latex: `${toLatex(cfg, relation.left)}=${toLatex(cfg, right)}`,
+      latex: logBarsForDesmos(
+        `${toLatex(cfg, relation.left)}=${toLatex(cfg, right)}`
+      ),
       method,
       checked,
       unique,

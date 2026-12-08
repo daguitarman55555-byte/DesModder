@@ -14,6 +14,19 @@ test("ln|u| plotted as ln(|u|), which Desmos accepts", () => {
   );
 });
 
+test("operatorname{ln} in bars too: ODE Fields writes it that way", () => {
+  expect(
+    forDesmos(
+      String.raw`\sqrt{\left(1+2\operatorname{ln}\left|x\right|\right)x^{2}}`
+    )
+  ).toBe(
+    String.raw`\sqrt{\left(1+2\operatorname{ln}\left(\left|x\right|\right)\right)x^{2}}`
+  );
+  // Already bracketed, or not a log: left alone.
+  const done = String.raw`\ln\left(\left|x\right|\right)+\left|x\right|`;
+  expect(forDesmos(done)).toBe(done);
+});
+
 describe("reading derivative rows", () => {
   test("f′(x) and f″(x), which Desmos draws itself", () => {
     expect(readCalculusRow(String.raw`f'\left(x\right)`)).toEqual({
