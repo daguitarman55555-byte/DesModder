@@ -109,6 +109,57 @@ export function completeValues(
   return lower.map((value, i) => (i === k ? v : value!));
 }
 
+/**
+ * A second-order boundary value problem, y(x₀) = y₀ and y(x₁) = y₁, turned
+ * into an initial value problem by shooting: y′(x₀) = s is chosen so the
+ * curve from x₀ reaches y₁ at x₁, by the secant method on the miss. For a
+ * linear equation the miss is linear in s and the second shot is exact. No
+ * slope, or a miss that does not depend on s (y″ + y = 0 from 0 to π, where
+ * every curve through the start passes the same point), is undefined: the
+ * problem has no solution or infinitely many, and neither is guessed.
+ */
+export function shootSlope(
+  eq: Equation,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number
+): number | undefined {
+  if (eq.order !== 2 || x0 === x1) return undefined;
+  const f = (x: number, state: readonly number[]) => {
+    const roots = eq.sample(x, state).values;
+    return [state[1], roots.length === 1 ? roots[0] : NaN];
+  };
+  const miss = (s: number) => {
+    const trace = traceIVP(f, x0, [y0, s], x1, {
+      rtol: 1e-11,
+      atol: 1e-12,
+      maxStep: Math.abs(x1 - x0) / 50,
+      maxMilliseconds: 40,
+      method: "explicit",
+    });
+    const end = trace.points.at(-1)!;
+    return trace.reason === "complete" ? end.state[0] - y1 : NaN;
+  };
+  let [a, b] = [0, 1];
+  let [fa, fb] = [miss(a), miss(b)];
+  for (let i = 0; i < 40; i++) {
+    if (!Number.isFinite(fa) || !Number.isFinite(fb)) return undefined;
+    if (Math.abs(fb) < 1e-10) break;
+    const slope = (fb - fa) / (b - a);
+    if (Math.abs(slope) < 1e-9) return undefined;
+    [a, fa] = [b, fb];
+    b -= fb / slope;
+    fb = miss(b);
+  }
+  if (!(Math.abs(fb) < 1e-8)) return undefined;
+  for (let d = 1; d <= 12; d++) {
+    const r = Math.round(b * d) / d;
+    if (Math.abs(r - b) < 1e-8) return r;
+  }
+  return b;
+}
+
 /** The name f(x) is read as in an equation row, for evaluation. */
 export const SOLUTION_NAME = "q_dsmodesol";
 

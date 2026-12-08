@@ -17,10 +17,12 @@
 import type { Config } from "../../text-mode-core";
 import * as Q from "./rational";
 import { integrate } from "./integrate";
+import { solveAcrossBreaks } from "./piecewise";
 import { tools } from "./pdeExact";
 import { cancelExponentials, firstOrder, integrateX } from "./odeExact1";
 import {
   add,
+  call,
   constantValue,
   dependsOn,
   differentiate,
@@ -50,9 +52,25 @@ export interface ODE2Input {
   x0: number;
   y0: number;
   y1: number;
+  /** Slider values: the names stay letters in the answer. */
+  parameters?: Record<string, number>;
+  /**
+   * A boundary value problem: y(x) = y here instead of y′(x₀) = y1. The
+   * general solution's two constants are fitted to the two values.
+   */
+  boundary?: { x: number; y: number };
 }
 
-const at = (node: Node, bind: Record<string, number>) => evaluate(node, bind);
+/**
+ * The values of the graph's sliders while a problem is solved. A slider stays
+ * a letter in the answer, which is then live in it; its value only decides
+ * which case applies and checks the answer.
+ */
+let parameters: Record<string, number> = {};
+const at = (node: Node, bind: Record<string, number>) =>
+  evaluate(node, { ...parameters, ...bind });
+const hasParameters = (node: Node) =>
+  Object.keys(parameters).some((name) => dependsOn(node, name));
 const X = "x";
 
 /** A number as a node: rational, or a rational multiple of π. */
@@ -103,7 +121,7 @@ function rootBasis(
 }
 
 function constantOf(node: Node): Q.Rational | undefined {
-  if (dependsOn(node, X)) return undefined;
+  if (dependsOn(node, X) || hasParameters(node)) return undefined;
   return rationalOf(constantValue(node) ?? at(node, {}));
 }
 
@@ -180,6 +198,8 @@ interface Problem {
   x0: Node;
   y0: Node;
   y1: Node;
+  /** y(x₁) = y₁ in place of y′(x₀), for a boundary value problem. */
+  boundary?: { x: Node; y: Node };
 }
 
 function linear(p: Problem): Node | undefined {
@@ -196,7 +216,15 @@ function linear(p: Problem): Node | undefined {
   let basis: Node[] | undefined;
   const Pq = constantOf(P);
   const Qq = constantOf(Qc);
-  if (Pq && Qq) {
+  const lettered =
+    !Pq || !Qq
+      ? !dependsOn(P, X) &&
+        !dependsOn(Qc, X) &&
+        (hasParameters(P) || hasParameters(Qc))
+      : false;
+  if (lettered)
+    basis = letteredBasis(P, Qc, constantValue(F) === 0 ? p.x0 : undefined);
+  else if (Pq && Qq) {
     // Translation invariant: written in x − x₀, so the constants stay simple.
     // Not with forcing: e^{x−1}·e^{x} would not cancel inside the integrals.
     const shift = constantValue(F) === 0 ? fold(subtract(id(X), p.x0)) : id(X);
@@ -228,7 +256,7 @@ function linear(p: Problem): Node | undefined {
     else {
       const polys = polynomialSolutions(a2, a1, a0);
       // Homogeneous data on one polynomial solution: a multiple of it.
-      if (constantValue(F) === 0) {
+      if (constantValue(F) === 0 && !p.boundary) {
         const x0 = at(p.x0, {});
         const [v0, v1] = [at(p.y0, {}), at(p.y1, {})];
         for (const y1 of polys) {
@@ -298,12 +326,56 @@ function linear(p: Problem): Node | undefined {
   }
   const a = eAt(y1, p.x0);
   const b = eAt(y2, p.x0);
-  const c = eAt(d(y1), p.x0);
-  const e = eAt(d(y2), p.x0);
+  // The second condition: the slope at x₀, or the value at x₁.
+  const B = p.boundary;
+  const c = B ? eAt(y1, B.x) : eAt(d(y1), p.x0);
+  const e = B ? eAt(y2, B.x) : eAt(d(y2), p.x0);
+  if (B) {
+    const r = fold(subtract(B.y, eAt(yp, B.x)));
+    const det = at(subtract(multiply(a, e), multiply(b, c)), {});
+    // y(x₀) and y(x₁) fix nothing when the two points are a half-period
+    // apart and the basis vanishes at both: no solution, or infinitely many.
+    if (!(Math.abs(det) > 1e-12)) return undefined;
+    const C1 = numNode(
+      p.cfg,
+      at(subtract(multiply(r0, e), multiply(b, r)), {}) / det
+    );
+    const C2 = numNode(
+      p.cfg,
+      at(subtract(multiply(a, r), multiply(c, r0)), {}) / det
+    );
+    return add(yp, add(multiply(C1, y1), multiply(C2, y2)));
+  }
   const det = subtract(multiply(a, e), multiply(b, c));
   const C1 = tidy(divide(subtract(multiply(r0, e), multiply(b, r1)), det));
   const C2 = tidy(divide(subtract(multiply(a, r1), multiply(c, r0)), det));
   return add(yp, add(multiply(C1, y1), multiply(C2, y2)));
+}
+
+/**
+ * y″ + Py′ + Qy = 0 with P and Q constants written in sliders: the family
+ * e^{rx} gives P(r)e^{rx} = (r² + Pr + Q)e^{rx}, so r is a root of
+ * r² + Pr + Q, here written in the letters. Which case holds, oscillating,
+ * two real roots or one double root, is read from the sliders' values; the
+ * answer is the formula for that case, live in the sliders within it.
+ */
+function letteredBasis(P: Node, Qc: Node, x0?: Node): Node[] {
+  const t = x0 ? fold(subtract(id(X), x0)) : id(X);
+  const alpha = fold(divide(negative(P), number(2)));
+  const D = tidy(subtract(divide(power(P, number(2)), number(4)), Qc));
+  const d = at(D, {});
+  const e = (r: Node) => power(id("e"), multiply(r, t));
+  const root = (u: Node) => signedAt(tidy(call("sqrt", u)), parameters);
+  if (Math.abs(d) < 1e-12) return [e(alpha), multiply(t, e(alpha))];
+  if (d > 0) {
+    const w = root(D);
+    return [e(fold(add(alpha, w))), e(fold(subtract(alpha, w)))];
+  }
+  const w = root(tidy(negative(D)));
+  return [
+    multiply(e(alpha), call("cos", multiply(w, t))),
+    multiply(e(alpha), call("sin", multiply(w, t))),
+  ];
 }
 
 /**
@@ -553,7 +625,10 @@ function verifies(p: Problem, y: Node): boolean {
     Number.isFinite(b) &&
     Math.abs(a - b) <= t * (1 + Math.abs(b));
   if (!close(at(y, { x: x0 }), at(p.y0, {}), 1e-7)) return false;
-  if (!close(D1(x0), at(p.y1, {}))) return false;
+  if (p.boundary) {
+    const xb = at(p.boundary.x, {});
+    if (!close(at(y, { x: xb }), at(p.boundary.y, {}), 1e-7)) return false;
+  } else if (!close(D1(x0), at(p.y1, {}))) return false;
   let finite = 0;
   for (const dx of [-0.25, -0.1, 0.1, 0.25, 0.4]) {
     const x = x0 + dx;
@@ -608,23 +683,59 @@ export function solveSecondOrder(
     x0: numNode(cfg, input.x0),
     y0: numNode(cfg, input.y0),
     y1: numNode(cfg, input.y1),
+    boundary: input.boundary && {
+      x: numNode(cfg, input.boundary.x),
+      y: numNode(cfg, input.boundary.y),
+    },
   };
+  const before = parameters;
+  parameters = input.parameters ?? {};
+  const named = (value: Node) =>
+    names.x === X ? value : replaceIdentifier(value, X, id(names.x));
+  try {
+    const found = solveProblem(p);
+    if (found) return { value: named(found.value), method: found.method };
+    // Forcing that switches at a point: each side on its own, y and y′
+    // carried across the break.
+    if (!p.boundary) {
+      let method = "";
+      const value = solveAcrossBreaks(
+        p.R,
+        X,
+        p.x0,
+        [p.y0, p.y1],
+        (R, x0, [y0, y1]) => {
+          const side = solveProblem({ ...p, R: fold(R), x0, y0, y1 });
+          method ||= side?.method ?? "";
+          return side?.value;
+        },
+        (y) => fold(differentiate(y, X))
+      );
+      if (value)
+        return {
+          value: named(value),
+          method: `piece by piece, y and y′ carried across the break: ${method}`,
+        };
+    }
+  } finally {
+    parameters = before;
+  }
+  throw new ODE2Error("no exact method fits this second-order equation");
+}
+
+function solveProblem(p: Problem): { value: Node; method: string } | undefined {
   for (const [method, solve] of METHODS) {
     let value: Node | undefined;
     try {
       value = solve(p);
       if (!value) continue;
-      value = tidy(value);
+      value = tidy(signedAt(value, parameters));
     } catch {
       continue;
     }
-    if (verifies(p, value))
-      return {
-        value: names.x === X ? value : replaceIdentifier(value, X, id(names.x)),
-        method,
-      };
+    if (verifies(p, value)) return { value, method };
   }
-  throw new ODE2Error("no exact method fits this second-order equation");
+  return undefined;
 }
 
 export const forTesting = { methods: METHODS, verifies, numNode };

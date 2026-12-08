@@ -44,6 +44,7 @@
  * values, checked on more, and said to be fitted.
  */
 import * as Q from "./rational";
+import { specialFunction } from "../symbolic/special";
 import { rationalNode as qNode, surdNode } from "./field";
 import { factorise, partialFractionPieces } from "./partialFractions";
 import {
@@ -119,6 +120,8 @@ interface Parts {
   z?: Node;
   /** 1/(kn + s)! in the denominator. */
   factorial?: { k: number; s: number };
+  /** A second 1/(n + s)!, as in 1/(n!)²: the ₀F₁, Bessel's series. */
+  factorial2?: { k: number; s: number };
   /** cos(θn + φ) or sin(θn + φ), at most one. */
   trig?: { fn: "cos" | "sin"; theta: Node; phase: Node };
   /** C(2n, n) to the power ±1. */
@@ -195,6 +198,8 @@ function partsOf(term: Node, n: string): Parts | undefined {
           if (dependsOn(exponent, n)) return false;
           const k = wholeOf(exponent);
           if (k === undefined) return false;
+          if (base.type === "Factorial" && k === -2 * sign)
+            return walk(base, -1) && walk(base, -1);
           if (base.type === "Factorial" || isCentral(base, n)) {
             if (Math.abs(k) !== 1) return false;
             return walk(base, sign * k);
@@ -205,11 +210,12 @@ function partsOf(term: Node, n: string): Parts | undefined {
       }
       case "Factorial": {
         const lin = linearIn(node.arg, n);
-        if (!lin || sign > 0 || parts.factorial) return false;
+        if (!lin || sign > 0 || parts.factorial2) return false;
         const k = wholeOf(lin[1]);
         const s = wholeOf(lin[0]);
         if (k === undefined || s === undefined || k < 1) return false;
-        parts.factorial = { k, s };
+        if (parts.factorial) parts.factorial2 = { k, s };
+        else parts.factorial = { k, s };
         return true;
       }
       case "FunctionCall": {
@@ -735,6 +741,52 @@ function multisection(k: number, s: number, negativeRatio: boolean): Node {
     );
   }
   return divide(total(terms), number(k));
+}
+
+/**
+ * Σ_{n≥a} C zⁿ/((n + p)!(n + q)!), whose term ratio z/((n + p + 1)(n + q + 1))
+ * makes it a ₀F₁. With m = n + p and ν = q − p ≥ 0,
+ * Σ_{m≥0} z^m/(m!(m + ν)!) = z^{−ν/2} I_ν(2√z) for z > 0, and
+ * w^{−ν/2} J_ν(2√w) for z = −w < 0: the defining series of the Bessel
+ * functions. A start past m = 0 takes the first terms off, exactly.
+ */
+function besselSeries(parts: Parts, a: number): Node {
+  const [f1, f2] = [parts.factorial!, parts.factorial2!];
+  const { rational } = parts;
+  if (
+    f1.k !== 1 ||
+    f2.k !== 1 ||
+    rational.num.length !== 1 ||
+    rational.den.length !== 1 ||
+    !Q.isOne(Q.divide(rational.num[0], rational.den[0]))
+  )
+    throw new SumError("Only zⁿ/((n + p)!(n + q)!) is a Bessel series here.");
+  const p = Math.min(f1.s, f2.s);
+  const nu = Math.abs(f1.s - f2.s);
+  const z = parts.z ?? number(1);
+  const zv = constantValue(fold(z));
+  if (zv === undefined || zv === 0)
+    throw new SumError("A Bessel series needs a known z ≠ 0.");
+  const from = a + p;
+  if (from < 0) throw new SumError("A factorial of a negative number.");
+  const w = zv > 0 ? z : fold(negative(z));
+  const bessel = functionCall(
+    zv > 0 ? "BesselI" : "BesselJ",
+    number(nu),
+    multiply(number(2), call("sqrt", w))
+  );
+  let full: Node = multiply(power(w, number(-nu / 2)), bessel);
+  const fact = (m: number) => {
+    let r = 1;
+    for (let i = 2; i <= m; i++) r *= i;
+    return r;
+  };
+  for (let m = 0; m < from; m++)
+    full = subtract(
+      full,
+      divide(power(z, number(m)), number(fact(m) * fact(m + nu)))
+    );
+  return multiply(parts.coefficient, multiply(power(z, number(-p)), full));
 }
 
 /** Σ_{n≥a} C P(n) zⁿ/(kn + s)!. */
@@ -1608,6 +1660,9 @@ export function sumInClosedForm(
     } else if (parts.trig) {
       value = fourierSeries(term, n, parts, a);
       method = "a geometric series in e^{iθ} (Fourier)";
+    } else if (parts.factorial2) {
+      value = besselSeries(parts, a);
+      method = "the ₀F₁ series of the Bessel functions";
     } else if (parts.factorial) {
       value = multiply(
         parts.coefficient,
@@ -1647,8 +1702,11 @@ export function sumInClosedForm(
   value = tidy(value);
   if (!checksOut(value, term, n, a, letters))
     throw new SumError("The closed form did not match the partial sums.");
-  for (const special of ["Gamma", "zeta", "Li_2"])
-    if (JSON.stringify(value).includes(`"${special}"`)) uses.add(special);
+  // Every special function in the answer, so the row installs its definition.
+  visit(value, (node) => {
+    if (node.type === "FunctionCall" && specialFunction(node.callee.symbol))
+      uses.add(node.callee.symbol);
+  });
   return { value, method, uses: [...uses], proved: true };
 }
 

@@ -6,6 +6,7 @@ import {
   number,
   replaceIdentifier,
   subtract,
+  toLatex,
   type Node,
 } from "../symbolic";
 import { solveSecondOrder } from "./odeExact2";
@@ -43,15 +44,15 @@ function read(rows: readonly string[]) {
     return [evaluate(parse(m[1]), {}), evaluate(parse(m[2]), {})];
   };
   const [x0, y0] = data(a);
-  const [, y1] = data(b);
+  const [xb, y1] = data(b);
+  // y(x₁) instead of y′(x₀): a boundary value problem.
+  if (!b.startsWith("y'"))
+    return { residual, x0, y0, y1: NaN, boundary: { x: xb, y: y1 } };
   return { residual, x0, y0, y1 };
 }
 
 /** Ones this cannot solve exactly, and why that is right. */
-const REFUSED = new Set([
-  "ode-44", // a boundary value problem, not two values at one point
-  "ode-45", // piecewise forcing
-]);
+const REFUSED = new Set<string>([]);
 
 /**
  * Not yet: the integrator cannot do the integral the method needs. Each test
@@ -87,6 +88,43 @@ describe("second-order catalogue ODEs", () => {
         expect(evaluate(value, { x })).toBeCloseTo(want, 6);
       }
     });
+});
+
+describe("constant coefficients written in sliders stay letters", () => {
+  const names = { x: "x", y: "y", y1: "q_dsmode1", y2: "q_dsmode2" };
+  const L = String.raw;
+  const solve = (lhs: string, k: number, y0: number, y1: number) =>
+    solveSecondOrder(cfg, {
+      residual: parse(lhs),
+      names,
+      x0: 0,
+      y0,
+      y1,
+      parameters: { k },
+    }).value;
+
+  test("y″ + k²y = 0 is cos(kx), live in k", () => {
+    const v = solve(L`q_{dsmode2}+k^{2}y`, 3, 1, 0);
+    expect(toLatex(cfg, v)).toContain("k");
+    for (const x of [0.2, 0.7])
+      expect(evaluate(v, { k: 3, x })).toBeCloseTo(Math.cos(3 * x), 10);
+  });
+
+  test("y″ − k²y = 0 has the real roots ±k", () => {
+    const v = solve(L`q_{dsmode2}-k^{2}y`, 2, 1, 0);
+    expect(toLatex(cfg, v)).toContain("k");
+    for (const x of [0.2, 0.7])
+      expect(evaluate(v, { k: 2, x })).toBeCloseTo(Math.cosh(2 * x), 10);
+  });
+
+  test("y″ + 2ky′ + k²y = 0, the double root −k", () => {
+    const v = solve(L`q_{dsmode2}+2kq_{dsmode1}+k^{2}y`, 1.5, 1, 0);
+    for (const x of [0.2, 0.7])
+      expect(evaluate(v, { k: 1.5, x })).toBeCloseTo(
+        (1 + 1.5 * x) * Math.exp(-1.5 * x),
+        10
+      );
+  });
 });
 
 describe("dailyintegral's second-order DEs", () => {

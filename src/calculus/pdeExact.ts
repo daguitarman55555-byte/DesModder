@@ -377,6 +377,28 @@ function expLogs(node: Node): Node {
 const PROBES = [0.37, 0.71, 1.23];
 
 /** The shortest of a few rewrites that is still the same function. */
+/** (ab)ⁿ as aⁿbⁿ for a whole n, so (4x)²/16 can cancel to x². */
+function spreadPowers(node: Node): Node {
+  const inner = mapChildNodes(node, spreadPowers);
+  if (
+    inner.type !== "BinaryOperator" ||
+    inner.name !== "Exponent" ||
+    !Number.isInteger(constantValue(inner.right))
+  )
+    return inner;
+  const base =
+    inner.left.type === "Seq" && inner.left.args.length === 1
+      ? inner.left.args[0]
+      : inner.left;
+  if (base.type !== "BinaryOperator") return inner;
+  if (base.name !== "Multiply" && base.name !== "Divide") return inner;
+  const make = base.name === "Multiply" ? multiply : divide;
+  return make(
+    spreadPowers(power(base.left, inner.right)),
+    spreadPowers(power(base.right, inner.right))
+  );
+}
+
 function tidy(node: Node): Node {
   const first = fold(expLogs(fold(node)));
   const candidates = [first];
@@ -389,8 +411,12 @@ function tidy(node: Node): Node {
   };
   tryAdd(() => fold(collectLikeTerms(first)));
   tryAdd(() => fold(cancelPowers(first)));
-  if (nodeCount(first) < 400)
+  if (nodeCount(first) < 400) {
     tryAdd(() => fold(collectLikeTerms(fold(expand(first).node))));
+    tryAdd(() =>
+      fold(collectLikeTerms(fold(expand(fold(spreadPowers(first))).node)))
+    );
+  }
   const letters = lettersOf(first);
   const bind = (v: number) =>
     Object.fromEntries(letters.map((s, i) => [s, v + 0.17 * i]));

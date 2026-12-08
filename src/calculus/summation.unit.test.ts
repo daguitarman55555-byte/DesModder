@@ -44,10 +44,7 @@ function sum(latex: string) {
 }
 
 /** Ones this cannot sum, and why that is right. */
-const REFUSED: Record<string, string> = {
-  // I₀(2): a modified Bessel value Desmos has no function for.
-  "ser-20": "shape",
-};
+const REFUSED: Record<string, string> = {};
 
 describe("the catalogue's series", () => {
   for (const p of problems) {
@@ -98,6 +95,34 @@ describe("closed forms read as a textbook writes them", () => {
     const a = sum(L`\sum_{k=0}^{n}\operatorname{nCr}\left(n,k\right)^{2}`);
     expect(a.proved).toBe(false);
     expect(sum(L`\sum_{k=1}^{n}k^{3}`).proved).toBe(true);
+  });
+});
+
+describe("Bessel's series, the ₀F₁", () => {
+  test("Σ1/(n!)² is I₀(2)", () => {
+    const answer = sum(L`\sum_{n=0}^{\infty}\frac{1}{\left(n!\right)^{2}}`);
+    expect(toLatex(cfg, answer.value)).toContain("BesselI");
+    // The row installs the definition it draws with.
+    expect(answer.uses).toContain("BesselI");
+  });
+  test("Σ(−1)ⁿ/(n!(n+1)!) is J₁(2), and a later start drops terms", () => {
+    const J1 = 0.5767248077568734;
+    expect(
+      evaluate(
+        sum(
+          L`\sum_{n=0}^{\infty}\frac{\left(-1\right)^{n}}{n!\left(n+1\right)!}`
+        ).value,
+        {}
+      )
+    ).toBeCloseTo(J1, 12);
+    expect(
+      evaluate(
+        sum(
+          L`\sum_{n=1}^{\infty}\frac{\left(-1\right)^{n}}{n!\left(n+1\right)!}`
+        ).value,
+        {}
+      )
+    ).toBeCloseTo(J1 - 1, 12);
   });
 });
 

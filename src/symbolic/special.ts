@@ -268,6 +268,31 @@ export function besselJ(nu: number, x: number): number {
   return total;
 }
 
+/**
+ * I_ν(x), the modified Bessel function: J's integral with the oscillation
+ * taken out, (1/π)∫₀^π e^{x cos u} cos(νu) du for a whole order, its series
+ * otherwise. Both converge fast; the trapezoid rule on the periodic integrand
+ * is spectrally accurate, as it is for J.
+ */
+export function besselI(nu: number, x: number): number {
+  if (x === 0) return nu === 0 ? 1 : Number.isInteger(nu) || nu > 0 ? 0 : NaN;
+  if (Number.isInteger(nu)) {
+    const N = Math.ceil(Math.abs(nu) + 2 * Math.abs(x)) + 40;
+    const h = Math.PI / N;
+    let total = 0.5 * (Math.exp(x) + Math.exp(-x) * Math.cos(nu * Math.PI));
+    for (let i = 1; i < N; i += 1)
+      total += Math.exp(x * Math.cos(i * h)) * Math.cos(nu * i * h);
+    return (total * h) / Math.PI;
+  }
+  let total = 0;
+  for (let k = 0; k < 200; k += 1) {
+    const term = (x / 2) ** (2 * k + nu) / (gamma(k + 1) * gamma(k + nu + 1));
+    total += term;
+    if (Math.abs(term) < 1e-18 * Math.max(1, Math.abs(total)) && k > x) break;
+  }
+  return total;
+}
+
 /** Lambert W, the principal branch, by Halley's iteration. */
 export function lambertW(x: number): number {
   const branch = -1 / Math.E;
@@ -636,6 +661,19 @@ export const SPECIAL_FUNCTIONS: readonly SpecialFunction[] = [
     domain: "whole orders n (Bessel's integral); BesselJ(n, z) is J_n(z)",
   },
   {
+    symbol: "BesselI",
+    name: "the modified Bessel function of the first kind I",
+    notation: `\\operatorname{BesselI}${L("#1,#2")}`,
+    arity: 2,
+    evaluate: besselI,
+    definitions: [
+      // Whole orders only, as for BesselJ: the integral is I_n for whole n.
+      `\\operatorname{BesselI}${L("n,z")}=\\left\\{\\operatorname{mod}${L("n,1")}=0:\\frac{1}{\\pi}\\int_{0}^{\\pi}e^{z\\cos${L(U)}}\\cos${L(`n${U}`)}d${U}\\right\\}`,
+    ],
+    needs: [],
+    domain: "whole orders n; BesselI(n, z) is I_n(z)",
+  },
+  {
     symbol: "W_0",
     name: "the Lambert W function, principal branch W₀",
     notation: `W_{0}${L("#1")}`,
@@ -724,6 +762,7 @@ export const DESMOS_OPERATOR_NAMES = [
   "FresnelS",
   "FresnelC",
   "BesselJ",
+  "BesselI",
   "EllipticK",
   "Ei",
   "Si",

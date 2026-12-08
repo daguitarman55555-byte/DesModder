@@ -1185,9 +1185,10 @@
   "ser-20": {
     "cat": "series",
     "case": "Bessel value 1/(n!)² = I₀(2)",
-    "status": "missing",
-    "label": "Undecided",
-    "why": "This term's shape has no method here."
+    "status": "wrong",
+    "label": "Exact",
+    "latex": "\\operatorname{BesselI}\\left(0,2\\right)",
+    "why": "value null, expected 2.2795853023360673"
   },
   "ser-21": {
     "cat": "series",
@@ -1437,15 +1438,16 @@
   "ode-05": {
     "cat": "odes",
     "case": "linear with a 1/x coefficient and trig forcing",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\operatorname{sin}\\left(x\\right)+\\frac{2\\operatorname{cos}\\left(x\\right)}{x}-\\frac{2\\operatorname{sin}\\left(x\\right)}{x^{2}}-\\frac{\\left(\\operatorname{sin}\\left(\\pi\\right)+\\frac{2\\operatorname{cos}\\left(\\pi\\right)}{\\pi}-\\frac{2\\operatorname{sin}\\left(\\pi\\right)}{\\pi^{2}}\\right)\\pi^{2}}{x^{2}}"
   },
   "ode-08": {
     "cat": "odes",
     "case": "linear substitution u = x + y: y′ = sin(x+y)",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "This is not separable into a function of x times a function of y, and no other method is available here."
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\frac{\\pi}{2}-x+2\\operatorname{arctan}\\left(x-1\\right)"
   },
   "ode-09": {
     "cat": "odes",
@@ -1590,9 +1592,9 @@
   "ode-28": {
     "cat": "odes",
     "case": "linear with piecewise forcing",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "A product of two expressions that both contain the variable needs integration by parts, and neither factor is a polynomial this can reduce."
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\left\\{x<1:1-e^{-x},\\left(1-\\frac{1}{e}\\right)e^{1-x}\\right\\}"
   },
   "ode-29": {
     "cat": "odes",
@@ -1688,9 +1690,9 @@
   "ode-42": {
     "cat": "odes",
     "case": "oscillator with a slider frequency",
-    "status": "missing",
-    "label": "Order 2 ODE",
-    "why": "Order 2 ODE"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\operatorname{cos}\\left(kx\\right)"
   },
   "ode-43": {
     "cat": "odes",
@@ -1702,16 +1704,16 @@
   "ode-44": {
     "cat": "odes",
     "case": "boundary value problem y(0), y(π/2)",
-    "status": "missing",
-    "label": "Error",
-    "why": "Needs derivatives through order 1 at this point."
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\operatorname{sin}\\left(x\\right)"
   },
   "ode-45": {
     "cat": "odes",
     "case": "second order with piecewise forcing",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to y"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\left\\{x<\\pi:1-\\operatorname{cos}\\left(x\\right),2\\operatorname{cos}\\left(x-\\pi\\right)\\right\\}"
   },
   "ode-47": {
     "cat": "odes",
@@ -1744,9 +1746,9 @@
   "ode-50": {
     "cat": "odes",
     "case": "Clairaut-free implicit: (y′)² = 4y, nonnegative branch",
-    "status": "missing",
-    "label": "Curve stops at (2, 0), where two slopes meet: more than one solution goes on from there, so none is assumed",
-    "why": "Curve stops at (2, 0), where two slopes meet: more than one solution goes on from there, so none is assumed"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=x^{2}"
   },
   "pde-01": {
     "cat": "pdes",

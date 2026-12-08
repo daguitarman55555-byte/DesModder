@@ -211,6 +211,7 @@ export function specialValue(
       return isZero(0)
         ? X.multiply(X.PI_VALUE, X.fromRational(half))
         : undefined;
+    case "BesselI":
     case "BesselJ": {
       const [n] = r;
       if (n === undefined || !Q.isInteger(n) || !isZero(1)) return undefined;
@@ -255,5 +256,6 @@ export const SPECIAL_VALUE_FUNCTIONS = new Set([
   "W_0",
   "EllipticK",
   "BesselJ",
+  "BesselI",
   "E_ML",
 ]);

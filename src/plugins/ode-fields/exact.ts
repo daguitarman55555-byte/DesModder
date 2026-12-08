@@ -36,14 +36,29 @@ import type { Config } from "../../../text-mode-core";
 import { parseLatex } from "../../../text-mode-core";
 import { solveFirstOrder } from "../../calculus/ode";
 import { solveBySymmetry } from "../../calculus/lieSymmetry";
+import { tools } from "../../calculus/pdeExact";
 import { firstOrderCandidates } from "../../calculus/odeExact1";
 import { particularConstant, substitute } from "../../calculus/initial";
-import { linearIn } from "../../calculus/integrate";
+import { coefficientsIn, linearIn } from "../../calculus/integrate";
+import {
+  breakIn,
+  solveAcrossBreaks,
+  type SideSolver,
+} from "../../calculus/piecewise";
 import { recognizeDecimal } from "../../calculus/recognize";
 import {
+  add,
+  call,
+  dependsOn,
+  divide,
   evaluate,
   fold as simplify,
   id,
+  multiply,
+  negative,
+  number,
+  power,
+  subtract,
   logBarsForDesmos,
   replaceIdentifier,
   toLatex,
@@ -77,16 +92,49 @@ export type Exact =
 const refuse = (reason: string): Exact => ({ ok: false, reason });
 
 /**
+ * a(y′)² + by′ + c = 0 solved for the root that is `start.slope` at the start:
+ * (−b ± √(b² − 4ac))/(2a), the sign chosen there and kept, since the two
+ * roots only meet where b² = 4ac, and a curve that reaches that is where the
+ * branch ends.
+ */
+function quadraticRoot(
+  residual: Node,
+  p: string,
+  start: { bind: Record<string, number>; slope: number }
+): Node | undefined {
+  const c = coefficientsIn(residual, p, 2);
+  if (c?.length !== 3) return undefined;
+  const [c0, b, a] = c;
+  const root = call(
+    "sqrt",
+    subtract(power(b, number(2)), multiply(number(4), multiply(a, c0)))
+  );
+  for (const sign of [1, -1]) {
+    const f = simplify(
+      divide(
+        sign > 0 ? subtract(root, b) : negative(add(root, b)),
+        multiply(number(2), a)
+      )
+    );
+    const v = evaluate(f, start.bind);
+    if (Math.abs(v - start.slope) <= 1e-6 * (1 + Math.abs(v))) return f;
+  }
+  return undefined;
+}
+
+/**
  * The right-hand side f of y' = f, from the normalised row.
  *
  * Any equation linear in y' will do, `x y' = y` as much as `y' = y/x`: the
  * row's two sides are subtracted and solved for y' symbolically. An equation
- * that is not linear in y' has several slopes at a point and no single f.
+ * that is not linear in y' has several slopes at a point and no single f;
+ * one quadratic in y′ has two, and given a branch's start, its own root is f.
  */
 function rightHandSide(
   cfg: Config,
   eq: Equation,
-  definitions: Definitions
+  definitions: Definitions,
+  start?: { bind: Record<string, number>; slope: number }
 ): Node | undefined {
   const sides = splitEquals(eq.latex);
   if (sides.length !== 2) return undefined;
@@ -103,7 +151,7 @@ function rightHandSide(
     locals
   );
   const linear = linearIn(residual, p);
-  if (!linear) return undefined;
+  if (!linear) return start && quadraticRoot(residual, p, start);
   const { a, b } = linear;
   if (a.type === "Constant" && a.value === 0) return undefined;
   return simplify({
@@ -119,11 +167,13 @@ function rightHandSide(
 export function residualOf(
   cfg: Config,
   eq: Equation,
-  definitions: Definitions
+  definitions: Definitions,
+  /** Names left as letters, as sliders are for an answer live in them. */
+  keep: readonly string[] = []
 ): Node | undefined {
   const sides = splitEquals(eq.latex);
   if (sides.length !== 2) return undefined;
-  const locals = new Set([eq.dependent, eq.independent]);
+  const locals = new Set([eq.dependent, eq.independent, ...keep]);
   for (let k = 1; k <= eq.order; k++) locals.add(derivativeSymbol(k));
   return expandDefinitions(
     {
@@ -317,7 +367,9 @@ export function exactSolution(
   definitions: Definitions,
   condition: InitialCondition,
   halves: Trace[],
-  degreeMode: boolean
+  degreeMode: boolean,
+  /** For a row with several slopes: the start slope of the branch traced. */
+  startSlope?: number
 ): Exact {
   if (eq.order !== 1) return refuse("Exact solutions are first-order only.");
   if (eq.differentialForm)
@@ -356,7 +408,14 @@ export function exactSolution(
     };
 
   const locals = new Set([xName, yName]);
-  const f = rightHandSide(cfg, eq, definitions);
+  const f = rightHandSide(
+    cfg,
+    eq,
+    definitions,
+    startSlope === undefined
+      ? undefined
+      : { bind: { [xName]: x0, [yName]: y0 }, slope: startSlope }
+  );
   if (!f) return refuse("The equation is not linear in the derivative.");
   // "The same curve", not a precision test: the initial value is held to 1e-9
   // and the row's own slopes to 1e-4 below. The trace's global error grows
@@ -394,6 +453,47 @@ export function exactSolution(
     }
     return undefined;
   };
+  // A right-hand side that switches at x = c: each side is an ordinary
+  // equation, solved in turn, y carried across the break.
+  const cut = breakIn(f, xName);
+  if (cut) {
+    let method = "";
+    const side: SideSolver = (g, a, [b]) => {
+      try {
+        const sideGeneral = solveFirstOrder(cfg, g, xName, yName);
+        if (!sideGeneral.ok || !sideGeneral.solution.tree) return undefined;
+        const k = particularConstant(
+          cfg,
+          sideGeneral.solution,
+          a,
+          b,
+          xName,
+          yName
+        );
+        if (!k.ok) return undefined;
+        method ||= sideGeneral.solution.method;
+        return simplify(substitute(sideGeneral.solution.tree, "C", k.node));
+      } catch {
+        return undefined;
+      }
+    };
+    const value = solveAcrossBreaks(
+      f,
+      xName,
+      node(condition.atLatex),
+      [node(condition.valueLatex)],
+      side,
+      (y) => y
+    );
+    if (value) {
+      const r = explicit(
+        value,
+        `piece by piece, y carried across the break: ${method}`,
+        evaluate(cut.at, {})
+      );
+      if (r.ok) return r;
+    }
+  }
   let general: ReturnType<typeof solveFirstOrder>;
   try {
     general = solveFirstOrder(cfg, f, xName, yName);
@@ -432,7 +532,7 @@ export function exactSolution(
     refuse("The solver gave no form to put the initial value through.")
   );
 
-  function explicit(solution: Node, method: string): Exact {
+  function explicit(solution: Node, method: string, kink?: number): Exact {
     const Y = (x: number) => evaluate(solution, { [xName]: x });
     if (!(Math.abs(Y(x0) - y0) <= 1e-9 * (1 + Math.abs(y0))))
       return refuse("The formula misses the initial value.");
@@ -480,6 +580,9 @@ export function exactSolution(
     for (const x of xs) {
       const y = Y(x);
       if (!Number.isFinite(y)) continue;
+      // At a break the slope jumps; a difference across it is neither one.
+      if (kink !== undefined && Math.abs(x - kink) < 1e-3 * (1 + Math.abs(x)))
+        continue;
       const derivative = numericDerivative(Y, x);
       if (derivative === undefined) continue;
       const slopes = eq.sample(x, [y]).values;
@@ -597,6 +700,10 @@ export function exactSolution(
       if (!(off <= tolerance(y)) && Math.abs(value - c) > 1e-9)
         return refuse("The relation disagrees with the numerical solution.");
     }
+    // Solved for y where L can be inverted, √y = x as y = x², and checked
+    // as any explicit answer is; the relation stands where it cannot.
+    const solvedImplicit = inverted(left, right, method);
+    if (solvedImplicit) return solvedImplicit;
     return {
       ok: true,
       kind: "relation",
@@ -605,6 +712,18 @@ export function exactSolution(
       checked,
       unique,
     };
+  }
+
+  /**
+   * L(y) = R(x) solved for y where L can be inverted, √y = x as y = x², and
+   * checked as any explicit answer is; the relation stands where it cannot.
+   */
+  function inverted(left: Node, right: Node, method: string) {
+    if (dependsOn(right, yName)) return undefined;
+    const solved = tools.solveFor(left, yName, right);
+    if (!solved) return undefined;
+    const r = explicit(tools.tidy(solved), method);
+    return r.ok ? r : undefined;
   }
 
   function relationResult(
@@ -630,6 +749,8 @@ export function exactSolution(
       )
         return refuse("The relation disagrees with the numerical solution.");
     }
+    const solved = inverted(relation.left, right, method);
+    if (solved) return solved;
     return {
       ok: true,
       kind: "relation",

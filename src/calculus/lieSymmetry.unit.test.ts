@@ -66,5 +66,12 @@ describe("first-order equations by a Lie symmetry", () => {
     expect(
       at(String.raw`\frac{y}{x}+\tan\left(\frac{y}{x}\right)`, 1, 1, 0.5)
     ).toBeCloseTo(0.5 * Math.asin(0.5 * Math.sin(1)), 10);
+    // y′ = sin(x + y): π/2 − x + 2arctan(x − 1), on past x = 2 where the
+    // half-angle form 2arctan(x/(2 − x)) − x jumps by 2π.
+    for (const x of [1, 3, 6])
+      expect(at(String.raw`\sin\left(x+y\right)`, 0, 0, x)).toBeCloseTo(
+        Math.PI / 2 - x + 2 * Math.atan(x - 1),
+        10
+      );
   });
 });

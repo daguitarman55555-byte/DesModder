@@ -31,6 +31,7 @@ import {
   add,
   asRatio,
   call,
+  constantValue,
   dependsOn,
   differentiate,
   divide,
@@ -38,6 +39,7 @@ import {
   expand,
   fold,
   id,
+  mapChildNodes,
   multiply,
   negative,
   number,
@@ -48,7 +50,7 @@ import {
   visit,
   type Node,
 } from "../symbolic";
-import { integrate } from "./integrate";
+import { integrate, linearIn } from "./integrate";
 import { tools } from "./pdeExact";
 
 const { tidy, solveFor, signedAt: signed } = tools;
@@ -308,6 +310,55 @@ function periodicIn(node: Node, v: string): boolean {
   return found;
 }
 
+/**
+ * arctan of a Möbius function g = (ax + b)/(cx + d) jumps by π where g has
+ * its pole, so a formula through it stops being the solution there: the
+ * tangent half-angle substitution leaves y′ = sin(x + y) as
+ * 2arctan(x/(2 − x)) − x, which fails past x = 2. By the tangent subtraction
+ * formula, tan(arctan g − φ) = (g − tan φ)/(1 + g tan φ), and tan φ = −c/a
+ * makes that linear: h = ((a² + c²)x + ab + cd)/(ad − bc). So
+ * arctan g = K + arctan h, K a constant fixed at the start, and arctan h is
+ * continuous for every x: 2arctan(x − 1) + π/2 − x, the whole solution.
+ */
+function continuousArctan(node: Node, x0: number): Node {
+  const inner = mapChildNodes(node, (n) => continuousArctan(n, x0));
+  if (
+    inner.type !== "FunctionCall" ||
+    inner.callee.symbol !== "arctan" ||
+    inner.args.length !== 1
+  )
+    return inner;
+  const [g] = inner.args;
+  const { numerator, denominator } = asRatio(g);
+  const top = linearIn(fold(expand(numerator).node), X);
+  const bottom = linearIn(fold(expand(denominator).node), X);
+  if (!top || !bottom || constantValue(bottom.a) === 0) return inner;
+  const [a, b, c, d] = [top.a, top.b, bottom.a, bottom.b].map((n) =>
+    evaluate(n, {})
+  );
+  const det = a * d - b * c;
+  if (![a, b, c, d].every(Number.isFinite) || a === 0 || det === 0)
+    return inner;
+  const h = divide(
+    add(
+      multiply(
+        fold(add(multiply(top.a, top.a), multiply(bottom.a, bottom.a))),
+        id(X)
+      ),
+      fold(add(multiply(top.a, top.b), multiply(bottom.a, bottom.b)))
+    ),
+    fold(subtract(multiply(top.a, bottom.b), multiply(top.b, bottom.a)))
+  );
+  const gAt = evaluate(g, { [X]: x0 });
+  const K = Math.atan(gAt) - Math.atan(evaluate(h, { [X]: x0 }));
+  const k = tools.rationalOf(K / Math.PI);
+  if (!Number.isFinite(gAt) || !k) return inner;
+  const constant = fold(
+    multiply(divide(number(Number(k.n)), number(Number(k.d))), id("pi"))
+  );
+  return add(constant, call("arctan", fold(h)));
+}
+
 /** y(x₀) = y₀ and y′ = f(x, y) a little way along. */
 function solves(y: Node, f: Node, x0: number, y0: number): boolean {
   const dy = fold(differentiate(y, X));
@@ -391,7 +442,8 @@ export function solveBySymmetry(
           R,
           tidy(subtract(c.s, right))
         );
-        const y = rOf && tidy(signed(c.yOf(rOf), {}));
+        const y =
+          rOf && tidy(continuousArctan(tidy(signed(c.yOf(rOf), {})), x0v));
         if (y && solves(y, f, x0v, y0v)) explicit = y;
       }
       // A relation periodic in y, as tan((x + y)/2) is, draws a copy of the

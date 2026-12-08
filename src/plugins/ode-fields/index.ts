@@ -59,6 +59,7 @@ import {
   rootsOf,
   SOLUTION_NAME,
   completeValues,
+  shootSlope,
   solutionAt,
   type ValueQuery,
 } from "./values";
@@ -522,7 +523,12 @@ export default class ODEFields extends PluginController<Settings> {
           !["x", "y"].includes(node.left.symbol)
         )
           definitions.set(node.left.symbol, { args: [], body: node.right });
-        if (node.type === "FunctionDefinition")
+        // y(π) = 0 parses as a definition with π for its parameter; Desmos
+        // refuses that, and here it is an initial value.
+        if (
+          node.type === "FunctionDefinition" &&
+          !node.argSymbols.some((a) => ["pi", "e", "tau"].includes(a.symbol))
+        )
           definitions.set(node.symbol.symbol, {
             args: node.argSymbols.map((a) => a.symbol),
             body: node.definition,
@@ -945,9 +951,10 @@ export default class ODEFields extends PluginController<Settings> {
     ids: readonly string[],
     eq: Equation,
     x0: number,
-    values: readonly number[]
+    values: readonly number[],
+    boundary?: { x: number; y: number }
   ) {
-    const key = JSON.stringify([eq.latex, x0, values]);
+    const key = JSON.stringify([eq.latex, x0, values, boundary]);
     const [id] = ids;
     if (this.exact.get(id)?.key === key) return;
     const entry: { key: string; result?: Exact } = { key };
@@ -956,9 +963,21 @@ export default class ODEFields extends PluginController<Settings> {
       const { context } = this;
       if (this.exact.get(id) !== entry || !context) return;
       try {
-        const residual = residualOf(context.cfg, eq, context.definitions);
+        // Sliders, a = 3, stay letters: the answer is live in them, and
+        // their values only choose the case and check it.
+        const parameters: Record<string, number> = {};
+        for (const [name, def] of context.definitions)
+          if (!def.args.length && def.body.type === "Constant")
+            parameters[name] = def.body.value;
+        const residual = residualOf(
+          context.cfg,
+          eq,
+          context.definitions,
+          Object.keys(parameters)
+        );
         if (!residual) throw new Error("no residual");
         const answer = solveSecondOrder(context.cfg, {
+          parameters,
           residual,
           names: {
             x: eq.independent,
@@ -969,6 +988,7 @@ export default class ODEFields extends PluginController<Settings> {
           x0,
           y0: values[0],
           y1: values[1],
+          boundary,
         });
         entry.result = {
           ok: true,
@@ -1786,9 +1806,49 @@ export default class ODEFields extends PluginController<Settings> {
           known.push(matches[0]?.condition.value);
           if (matches.length === 1) linked.push(matches[0].row.id);
         }
-        const values = valid
+        let values = valid
           ? completeValues(eq, condition.at, known)
           : undefined;
+        // Two values y(x₀), y(x₁) and no slope: a boundary value problem,
+        // drawn from the first by the slope that reaches the second.
+        let boundary: { x: number; y: number } | undefined;
+        const ends = field.conditions.filter(
+          (c) => !c.row.hidden && c.condition.order === 0
+        );
+        if (
+          !values &&
+          valid &&
+          eq.order === 2 &&
+          ends.length === 2 &&
+          ends[0].condition.at !== ends[1].condition.at &&
+          !field.conditions.some((c) => !c.row.hidden && c.condition.order > 0)
+        ) {
+          const [first, other] = ends;
+          if (first.row.id !== row.id) {
+            this.statuses.set(row.id, {
+              text: "Boundary value · the curve is drawn from the other one",
+              error: false,
+            });
+            continue;
+          }
+          const slope = shootSlope(
+            eq,
+            condition.at,
+            condition.value,
+            other.condition.at,
+            other.condition.value
+          );
+          if (slope === undefined) {
+            this.statuses.set(row.id, {
+              text: "No single solution meets both boundary values: none, or infinitely many",
+              error: true,
+            });
+            continue;
+          }
+          values = [condition.value, slope];
+          boundary = { x: other.condition.at, y: other.condition.value };
+          linked.push(other.row.id);
+        }
         if (!values) {
           this.statuses.set(row.id, {
             text: `Needs derivatives through order ${eq.order - 1} at this point.`,
@@ -1811,8 +1871,31 @@ export default class ODEFields extends PluginController<Settings> {
         this.statuses.set(row.id, outcome);
         if (outcome.cached && eq.order === 1)
           this.queueExact(row.id, eq, condition, outcome.cached);
+        else if (
+          eq.order === 1 &&
+          eq.implicitSlope &&
+          outcome.traces?.branches.length === 2
+        )
+          // Two slopes, as (y′)² = 4y has: the answer given is the principal
+          // root's branch, y′ = +√…, the one with the larger slope.
+          this.queueExact(
+            row.id,
+            eq,
+            condition,
+            outcome.traces,
+            largestSlope(eq.sample(condition.at, [condition.value]).values)
+          );
         else if (eq.order === 2)
-          this.queueSecondOrderExact(linked, eq, condition.at, values);
+          // The equation's own row shows it too, when this is its one curve.
+          this.queueSecondOrderExact(
+            field.conditions.length === eq.order
+              ? [...linked, field.row.id]
+              : linked,
+            eq,
+            condition.at,
+            values,
+            boundary
+          );
       }
       if (status.error) continue;
       // Starts typed in the row itself: their outcome joins the row's own.
@@ -1937,7 +2020,7 @@ export default class ODEFields extends PluginController<Settings> {
     at: number,
     values: number[],
     s: Resolved
-  ): Status & { cached?: CachedTraces } {
+  ): Status & { cached?: CachedTraces; traces?: CachedTraces } {
     const initialRoots = eq.sample(at, values);
     if (!initialRoots.values.length && !this.startsVertical(eq, at, values, s))
       return {
@@ -2016,6 +2099,7 @@ export default class ODEFields extends PluginController<Settings> {
             : "Numerical solution · uniqueness not certified",
       error: false,
       cached: cached.branches.length === 1 ? cached : undefined,
+      traces: cached,
     };
   }
 
@@ -3287,11 +3371,13 @@ export default class ODEFields extends PluginController<Settings> {
     id: string,
     eq: Equation,
     condition: InitialCondition,
-    traces: CachedTraces
+    traces: CachedTraces,
+    branch = 0
   ) {
+    const key = `${traces.key}#${branch}`;
     const existing = this.exact.get(id);
-    if (existing?.key === traces.key) return;
-    const entry: { key: string; result?: Exact } = { key: traces.key };
+    if (existing?.key === key) return;
+    const entry: { key: string; result?: Exact } = { key };
     this.exact.set(id, entry);
     this.exactQueue.push(() => {
       const { context } = this;
@@ -3302,8 +3388,11 @@ export default class ODEFields extends PluginController<Settings> {
           eq,
           context.definitions,
           condition,
-          traces.branches[0],
-          context.degreeMode
+          traces.branches[branch],
+          context.degreeMode,
+          traces.branches.length > 1
+            ? eq.sample(condition.at, [condition.value]).values[branch]
+            : undefined
         );
       } catch (error) {
         entry.result = {
@@ -3507,6 +3596,11 @@ export default class ODEFields extends PluginController<Settings> {
 }
 
 /** Distance from a point to a segment, in pixels. */
+/** Which of the start's slopes is largest: branch k starts on slope k. */
+function largestSlope(slopes: readonly number[]): number {
+  return slopes.indexOf(Math.max(...slopes));
+}
+
 function segmentDistance(
   [ax, ay]: [number, number],
   [bx, by]: [number, number],

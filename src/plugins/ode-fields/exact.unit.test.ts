@@ -50,6 +50,51 @@ describe("exact solutions through an initial value", () => {
     expect(result.latex).toBe("y=x-1+2e^{-x}");
   });
 
+  test("forcing switched off at x = 1: each side solved, y carried over", () => {
+    const result = solve(
+      "y'+y=\\left\\{x<1:1,0\\right\\}",
+      "y\\left(0\\right)=0",
+      3
+    );
+    expect(result).toMatchObject({ ok: true, kind: "explicit" });
+    if (!result.ok) return;
+    expect(result.latex).toContain("x<1");
+    expect(result.method).toContain("break");
+  });
+
+  test("(y′)² = 4y: the principal branch y′ = 2√y is y = x²", () => {
+    const eq = compileEquation(
+      "\\left(y'\\right)^{2}=4y",
+      cfg,
+      new Map(),
+      false
+    )!;
+    const condition = parseInitialCondition(
+      "y\\left(1\\right)=1",
+      cfg,
+      new Map()
+    )!;
+    const roots = eq.sample(1, [1]).values;
+    const k = roots.indexOf(Math.max(...roots));
+    const f = (x: number, state: readonly number[]) => [
+      eq.follow(x, state, 2 * Math.sqrt(Math.max(state[0], 0)), 1),
+    ];
+    const opts = { rtol: 1e-9, atol: 1e-11, maxStep: 0.05, maxSteps: 4000 };
+    const halves = [0.2, 3].map((end) => traceIVP(f, 1, [1], end, opts));
+    const result = exactSolution(
+      cfg,
+      eq,
+      new Map(),
+      condition,
+      halves,
+      false,
+      roots[k]
+    );
+    expect(result).toMatchObject({ ok: true, kind: "explicit" });
+    if (!result.ok) return;
+    expect(result.latex.startsWith("y=x^{2}")).toBe(true);
+  });
+
   test("an exact initial point stays exact", () => {
     const result = solve("y'=y", "y\\left(\\pi\\right)=1");
     expect(result.ok && result.latex).toBe("y=e^{x-\\pi}");
@@ -154,9 +199,9 @@ describe("textbook substitutions, with the interval cut where the trace turns st
     if (result.ok) expect(result.latex).toContain(bound);
   });
 
-  test("y′ = sin(x + y) is refused: arctan's branch cannot follow u past π", () => {
+  test("y′ = sin(x + y) is solved: arctan's branch is kept continuous past u = π", () => {
     expect(solve(L`y'=\sin\left(x+y\right)`, L`y\left(0\right)=0`).ok).toBe(
-      false
+      true
     );
   });
 });
