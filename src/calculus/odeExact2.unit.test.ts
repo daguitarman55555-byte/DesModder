@@ -49,7 +49,6 @@ function read(rows: readonly string[]) {
 
 /** Ones this cannot solve exactly, and why that is right. */
 const REFUSED = new Set([
-  "ode-22", // Bessel of order ½: no basis family here gives sin x/√x
   "ode-44", // a boundary value problem, not two values at one point
   "ode-45", // piecewise forcing
 ]);
@@ -58,10 +57,7 @@ const REFUSED = new Set([
  * Not yet: the integrator cannot do the integral the method needs. Each test
  * expects the refusal, so it fails once the gap closes and should move up.
  */
-const GAPS = new Set([
-  "ode-25", // y″ = 2y³: dy/dx = y² after the first step
-  "ode-36", // ∫(1 + v²)^{−3/2} needs a trigonometric substitution
-]);
+const GAPS = new Set<string>([]);
 
 const second = problems.filter(
   (p) => p.rows.some((r) => r.includes("y''")) && !REFUSED.has(p.id)

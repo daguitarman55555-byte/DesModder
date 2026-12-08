@@ -38,7 +38,7 @@ import {
 } from "../symbolic";
 
 const L = String.raw;
-const { tidy, dropAbs, rationalOf, surdLatex, template } = tools;
+const { tidy, signedAt, dropAbs, rationalOf, surdLatex, template } = tools;
 
 export class ODE2Error extends Error {}
 
@@ -219,10 +219,12 @@ function linear(p: Problem): Node | undefined {
       }) &&
       xp &&
       xq;
+    const normal = eulerOk ? undefined : normalForm(p, P, Qc);
     if (eulerOk)
       basis = rootBasis(Q.subtract(xp, Q.ONE), xq, true).map((s2) =>
         replaceIdentifier(template(p.cfg, s2), "X", id(X))
       );
+    else if (normal) basis = normal;
     else {
       const polys = polynomialSolutions(a2, a1, a0);
       // Homogeneous data on one polynomial solution: a multiple of it.
@@ -302,6 +304,46 @@ function linear(p: Problem): Node | undefined {
   const C1 = tidy(divide(subtract(multiply(r0, e), multiply(b, r1)), det));
   const C2 = tidy(divide(subtract(multiply(a, r1), multiply(c, r0)), det));
   return add(yp, add(multiply(C1, y1), multiply(C2, y2)));
+}
+
+/**
+ * The normal form: y = m·u with m = e^{−½∫P} removes the y′ term, leaving
+ * u″ + I u = 0 with the invariant I = Q − P′/2 − P²/4. When I is a constant,
+ * or k/x², u has the constant-coefficient or Euler–Cauchy basis and
+ * y = m·u. Bessel's equation of order ½ is the textbook case: P = 1/x,
+ * I = 1, so y = (A cos x + B sin x)/√x.
+ */
+function normalForm(p: Problem, P: Node, Qc: Node): Node[] | undefined {
+  const c = at(p.x0, {});
+  const near = [c - 0.3, c - 0.1, c, c + 0.1, c + 0.3, c + 0.5];
+  const m = tidy(
+    power(
+      id("e"),
+      negative(divide(dropAbs(integrate(P, X), X, near), number(2)))
+    )
+  );
+  const I = fold(
+    subtract(
+      subtract(Qc, divide(differentiate(P, X), number(2))),
+      divide(power(P, number(2)), number(4))
+    )
+  );
+  const xs = [c + 0.1, c + 0.37, c + 0.71];
+  const steady = (scale: (x: number) => number) => {
+    const ks = xs.map((x) => at(I, { x }) * scale(x));
+    return ks.every((k) => Math.abs(k - ks[0]) <= 1e-9 * (1 + Math.abs(k)))
+      ? rationalOf(ks[0])
+      : undefined;
+  };
+  const k = steady(() => 1);
+  const kEuler = k ? undefined : steady((x) => x * x);
+  if (!k && !kEuler) return undefined;
+  const basis = k
+    ? rootBasis(Q.ZERO, k, false)
+    : rootBasis(Q.negate(Q.ONE), kEuler!, true);
+  return basis.map((s) =>
+    fold(multiply(m, replaceIdentifier(template(p.cfg, s), "X", id(X))))
+  );
 }
 
 /**
@@ -463,7 +505,7 @@ function missingY(p: Problem): Node | undefined {
   if (!G) return undefined;
   const V = firstOrder(replaceIdentifier(G, "Y1", id("v")), X, "v", p.x0, p.y1);
   if (!V) return undefined;
-  const K = integrate(tidy(V), X);
+  const K = integrate(signedAt(tidy(V), { x: at(p.x0, {}) }), X);
   return add(p.y0, subtract(K, eAt(K, p.x0)));
 }
 
@@ -479,7 +521,8 @@ function missingX(p: Problem): Node | undefined {
   const want = at(p.y1, {});
   if (Math.abs(at(V, { Y: y0 }) - want) > 1e-9 * (1 + Math.abs(want)))
     V = negative(V);
-  return firstOrder(tidy(V), X, "Y", p.x0, p.y0);
+  // √(Y⁴) is |Y|², on the branch through the start: Y².
+  return firstOrder(signedAt(tidy(V), { Y: y0 }), X, "Y", p.x0, p.y0);
 }
 
 function verifies(p: Problem, y: Node): boolean {

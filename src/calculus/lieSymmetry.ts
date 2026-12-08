@@ -38,7 +38,6 @@ import {
   expand,
   fold,
   id,
-  mapChildNodes,
   multiply,
   negative,
   number,
@@ -52,7 +51,7 @@ import {
 import { integrate } from "./integrate";
 import { tools } from "./pdeExact";
 
-const { tidy, solveFor } = tools;
+const { tidy, solveFor, signedAt: signed } = tools;
 
 /** ξ = a₁ + a₂x + a₃y, η = b₁ + b₂x + b₃y. */
 type Symmetry = [number, number, number, number, number, number];
@@ -307,18 +306,6 @@ function periodicIn(node: Node, v: string): boolean {
       found = true;
   });
   return found;
-}
-
-/** |u| as ±u, with the sign u has at the given point. */
-function signed(node: Node, at: Record<string, number>): Node {
-  const inner = mapChildNodes(node, (child) => signed(child, at));
-  if (inner.type === "FunctionCall" && inner.callee.symbol === "abs") {
-    const [u] = inner.args;
-    const value = evaluate(u, at);
-    if (value > 0) return u;
-    if (value < 0) return negative(u);
-  }
-  return inner;
 }
 
 /** y(x₀) = y₀ and y′ = f(x, y) a little way along. */

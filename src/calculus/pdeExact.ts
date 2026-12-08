@@ -48,6 +48,7 @@ import {
   normsToAbs,
   number,
   power,
+  rationalNode,
   rebuildSum,
   replaceIdentifier,
   subtract,
@@ -264,6 +265,36 @@ function template(cfg: Config, latex: string): Node {
 }
 
 /** |a| as a where a is positive along the line, as in ln|1 + eˣ|. */
+/**
+ * The branch through a point: |u| as ±u and √(u²ᵏ) as (±u)ᵏ, each sign the
+ * one u has there. Along a solution through the point nothing under the bars
+ * changes sign, so this is that solution's formula, not an approximation.
+ */
+function signedAt(node: Node, point: Record<string, number>): Node {
+  const inner = mapChildNodes(node, (child) => signedAt(child, point));
+  const sign = (u: Node) => Math.sign(at(u, point));
+  if (inner.type === "FunctionCall" && inner.args.length === 1) {
+    const [u] = inner.args;
+    if (inner.callee.symbol === "abs") {
+      if (sign(u) > 0) return u;
+      if (sign(u) < 0) return negative(u);
+    }
+    if (
+      inner.callee.symbol === "sqrt" &&
+      u.type === "BinaryOperator" &&
+      u.name === "Exponent"
+    ) {
+      const n = constantValue(u.right);
+      const s = sign(u.left);
+      if (n !== undefined && n > 0 && n % 2 === 0 && s !== 0) {
+        const half = power(u.left, number(n / 2));
+        return s > 0 || (n / 2) % 2 === 0 ? half : negative(half);
+      }
+    }
+  }
+  return inner;
+}
+
 function dropAbs(
   node: Node,
   x: string,
@@ -412,11 +443,54 @@ function solveFor(node: Node, x: string, rhs: Node): Node | undefined {
     // (ax + b)/(cx + d) = w, a Möbius map: x = (b − dw)/(cw − a).
     const top = node.name === "Divide" ? linearIn(left, x) : undefined;
     const bottom = top && linearIn(right, x);
-    if (!top || !bottom) return undefined;
-    return divide(
-      subtract(top.b, multiply(bottom.b, rhs)),
-      subtract(multiply(bottom.a, rhs), top.a)
-    );
+    if (top && bottom)
+      return divide(
+        subtract(top.b, multiply(bottom.b, rhs)),
+        subtract(multiply(bottom.a, rhs), top.a)
+      );
+    // cx/√(αx² + β) = w with β > 0, the inverse of a tangent or sine
+    // substitution: x has w's sign, so x = (w/c)√(β/(1 − αw²/c²)).
+    if (
+      node.name === "Divide" &&
+      top &&
+      constantValue(top.b) === 0 &&
+      right.type === "FunctionCall" &&
+      right.callee.symbol === "sqrt"
+    ) {
+      const [q] = right.args;
+      const qAt = (v: number) => at(q, { [x]: v });
+      const beta = qAt(0);
+      const alpha = qAt(1) - beta;
+      if (
+        beta > 0 &&
+        [2, -1.5, 0.5].every(
+          (v) => Math.abs(qAt(v) - (alpha * v * v + beta)) < 1e-9
+        )
+      ) {
+        const a = rationalOf(alpha);
+        const b = rationalOf(beta);
+        if (!a || !b) return undefined;
+        const w = divide(rhs, top.a);
+        // Over one root, so the integral of the result is a substitution.
+        return divide(
+          multiply(
+            w,
+            call("sqrt", rationalNode({ n: Number(b.n), d: Number(b.d) }))
+          ),
+          call(
+            "sqrt",
+            subtract(
+              number(1),
+              multiply(
+                rationalNode({ n: Number(a.n), d: Number(a.d) }),
+                power(w, number(2))
+              )
+            )
+          )
+        );
+      }
+    }
+    return undefined;
   }
   switch (node.name) {
     case "Add":
@@ -1390,6 +1464,7 @@ export const forTesting = {
 export const tools = {
   tidy,
   solveFor,
+  signedAt,
   dropAbs,
   rationalOf,
   surdLatex,
