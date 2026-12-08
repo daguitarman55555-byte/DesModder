@@ -36,7 +36,7 @@ import { config, type Settings } from "./config";
 import { exactSolution, residualOf, type Exact } from "./exact";
 import { solveSecondOrder } from "../../calculus/odeExact2";
 import { solvePDE } from "../../calculus/pdeExact";
-import { differentiate, evaluate } from "../../symbolic";
+import { differentiate, evaluate, logBarsForDesmos } from "../../symbolic";
 import type { Config } from "../../../text-mode-core";
 import type { ActionButton } from "../../core-plugins/expr-action-buttons";
 import "./style.less";
@@ -973,7 +973,9 @@ export default class ODEFields extends PluginController<Settings> {
         entry.result = {
           ok: true,
           kind: "explicit",
-          latex: `${eq.dependent}=${toLatex(context.cfg, answer.value)}`,
+          latex: logBarsForDesmos(
+            `${eq.dependent}=${toLatex(context.cfg, answer.value)}`
+          ),
           method: answer.method,
           checked: [x0, x0],
           unique: true,
@@ -1019,7 +1021,7 @@ export default class ODEFields extends PluginController<Settings> {
         entry.result = {
           ok: true,
           kind: "explicit",
-          latex: answer.latex,
+          latex: logBarsForDesmos(answer.latex),
           method: answer.method,
           checked: [0, 0],
           unique: true,

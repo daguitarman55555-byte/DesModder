@@ -127,6 +127,163 @@ export function logBarsForDesmos(latex: string): string {
   return out;
 }
 
+const BARE_FUNCTIONS = new Set([
+  "sin",
+  "cos",
+  "tan",
+  "sec",
+  "csc",
+  "cot",
+  "sinh",
+  "cosh",
+  "tanh",
+  "sech",
+  "csch",
+  "coth",
+  "arcsin",
+  "arccos",
+  "arctan",
+  "arcsec",
+  "arccsc",
+  "arccot",
+  "ln",
+  "log",
+  "exp",
+]);
+/** Commands that are a factor on their own: \pi, \theta, …. */
+const NOT_A_FACTOR = new Set(["left", "right", "cdot", "times", "div", "frac"]);
+
+/**
+ * `\cos x` as `\cos\left(x\right)`: a function's argument typed without
+ * brackets, bracketed the way live Desmos reads it. The argument is the
+ * whole product that follows (`\sin 2x` is sin(2x), `y\ln y` is y·ln(y)), and
+ * ends at +, −, =, a comma, a closing bracket or another function
+ * (bareArgumentEnd in field-rendering, measured 2026-10-03). Text-mode-core's
+ * parser reads `\cos x` as one name, `cosx`. Anything it cannot place is
+ * left as typed.
+ */
+export function bracketBareArguments(latex: string): string {
+  let out = "";
+  let i = 0;
+  const skipSpaces = (at: number) => {
+    let j = at;
+    while (latex[j] === " ") j++;
+    return j;
+  };
+  /** The index after a balanced {…} starting at `at`, or -1. */
+  const braced = (at: number) => {
+    if (latex[at] !== "{") return -1;
+    let depth = 0;
+    for (let j = at; j < latex.length; j++) {
+      if (latex[j] === "{") depth++;
+      else if (latex[j] === "}" && --depth === 0) return j + 1;
+    }
+    return -1;
+  };
+  /** After `^{…}` or `^c` at `at`, else `at`. */
+  const exponent = (at: number) => {
+    if (latex[at] !== "^") return at;
+    if (latex[at + 1] === "{") return braced(at + 1);
+    return /[A-Za-z0-9]/.test(latex[at + 1] ?? "") ? at + 2 : -1;
+  };
+  /** One factor at `at`: its end and whether it was a letter, or undefined. */
+  const factor = (
+    at: number,
+    afterLetter: boolean
+  ): { end: number; letter: boolean } | undefined => {
+    const rest = latex.slice(at);
+    const num = /^\d*\.?\d+/.exec(rest);
+    if (num) return { end: at + num[0].length, letter: false };
+    const letter = /^[A-Za-z](?:_\{[A-Za-z0-9]+\}|_[A-Za-z0-9])?/.exec(rest);
+    if (letter) return { end: at + letter[0].length, letter: true };
+    if (rest.startsWith("\\frac")) {
+      const a = braced(at + 5);
+      const b = a < 0 ? -1 : braced(a);
+      return b < 0 ? undefined : { end: b, letter: false };
+    }
+    if (rest.startsWith("\\left(")) {
+      if (afterLetter) return undefined;
+      const close = matchingRight(latex, at + LEFT.length + 1);
+      return close < 0
+        ? undefined
+        : { end: close + RIGHT.length + 1, letter: false };
+    }
+    const command = /^\\([A-Za-z]+)/.exec(rest);
+    if (
+      command &&
+      !BARE_FUNCTIONS.has(command[1]) &&
+      !NOT_A_FACTOR.has(command[1]) &&
+      command[1] !== "operatorname" &&
+      command[1] !== "sqrt"
+    )
+      return { end: at + command[0].length, letter: true };
+    return undefined;
+  };
+  while (i < latex.length) {
+    const head = /^\\(?:operatorname\{([A-Za-z]+)\}|([A-Za-z]+))/.exec(
+      latex.slice(i)
+    );
+    const name = head && (head[1] ?? head[2]);
+    if (!head || !name || !BARE_FUNCTIONS.has(name)) {
+      out += head ? head[0] : latex[i];
+      i += head ? head[0].length : 1;
+      continue;
+    }
+    let j = i + head[0].length;
+    // \sin^{2}x: the power belongs to the function.
+    const powered = exponent(j);
+    if (powered < 0) {
+      out += head[0];
+      i = j;
+      continue;
+    }
+    j = powered;
+    const argStart = skipSpaces(j);
+    if (
+      latex.startsWith("\\left(", argStart) ||
+      latex[argStart] === "_" ||
+      argStart >= latex.length
+    ) {
+      out += latex.slice(i, j);
+      i = j;
+      continue;
+    }
+    // The product that follows.
+    let k = argStart;
+    let afterLetter = false;
+    // The end of the last whole factor: a dangling \cdot is not taken.
+    let argEnd = -1;
+    for (;;) {
+      const f = factor(k, afterLetter);
+      if (!f) break;
+      const end = exponent(f.end);
+      if (end < 0) break;
+      argEnd = end;
+      afterLetter = f.letter && end === f.end;
+      k = skipSpaces(end);
+      if (
+        latex.startsWith("\\cdot", k) &&
+        !/[A-Za-z]/.test(latex[k + 5] ?? "")
+      ) {
+        k = skipSpaces(k + 5);
+        afterLetter = false;
+      } else if (latex[k] === "/") {
+        k = skipSpaces(k + 1);
+        afterLetter = false;
+      }
+    }
+    if (argEnd < 0) {
+      out += latex.slice(i, j);
+      i = j;
+      continue;
+    }
+    const arg = latex.slice(argStart, argEnd);
+    out += `${latex.slice(i, j)}${LEFT}(${bracketBareArguments(arg)}${RIGHT})`;
+    i = argEnd;
+  }
+  return out;
+}
+
 /** A tree as readable Desmos LaTeX. */
 export function toLatex(cfg: Config, node: Node): string {
   return dropRedundantParens(

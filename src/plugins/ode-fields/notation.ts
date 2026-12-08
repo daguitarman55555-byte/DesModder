@@ -1,3 +1,4 @@
+import { bracketBareArguments } from "../../symbolic/latex";
 /** Recognize notation before Desmos tries to interpret an unknown function. */
 export const derivativeSymbol = (order: number) => `q_dsmode${order}`;
 const marker = (order: number) => `q_{dsmode${order}}`;
@@ -17,7 +18,8 @@ export function normalizeODE(
     throw Error("This equation exceeds the ODE expression limit.");
   if (/q_\{?dsmode/.test(source))
     throw Error("The name q_dsmode is reserved for ODE derivatives.");
-  let s = source
+  // Before the spaces go, or cos x would run together as one unknown name.
+  let s = bracketBareArguments(source)
     .replace(/\s+/g, "")
     .replace(/\\left|\\right/g, "")
     .replace(/[′’]/g, "'");

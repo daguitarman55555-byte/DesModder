@@ -44,6 +44,7 @@ export {
 } from "./differentiate";
 export {
   absToBars,
+  bracketBareArguments,
   dropRedundantParens,
   logBarsForDesmos,
   toLatex,

@@ -1,5 +1,6 @@
 import { parseLatex, type Config } from "../../../text-mode-core";
 import {
+  bracketBareArguments,
   evaluate,
   differentiate,
   replaceIdentifier,
@@ -19,10 +20,12 @@ import {
 
 /**
  * ℒ, ℱ and their inverses written back as operator names, which Desmos's
- * parser reads as functions: ℒ^{-1}(F)(t) as invlaplace(F)(t).
+ * parser reads as functions: ℒ^{-1}(F)(t) as invlaplace(F)(t). Bare
+ * arguments such as cos x are bracketed first: the parser reads them as one
+ * name, cosx.
  */
 export function transformNames(latex: string): string {
-  let out = latex;
+  let out = bracketBareArguments(latex);
   for (const [letter, name] of [
     ["ℒ", "laplace"],
     ["ℱ", "fourier"],
