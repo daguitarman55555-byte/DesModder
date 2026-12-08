@@ -122,3 +122,17 @@ describe("the cosine integrals on both sides of 0", () => {
     check(div(fn("cosh", x), x), "Chi", [-2.1, -0.7, 0.6, 1.9]);
   });
 });
+
+describe("half-integer powers of a logarithm, by v = √(α ln x + β)", () => {
+  const ln = fn("ln", x);
+  const inside = [0.15, 0.4, 0.7, 0.9];
+  test("√(−ln x) = x√(−ln x) − (√π/2) erf(√(−ln x))", () =>
+    check(fn("sqrt", neg(ln)), "erf", inside));
+  test("(−ln x)^{3/2} reduces one step further", () =>
+    check(pow(neg(ln), number(1.5)), "erf", inside));
+  test("1/√(−ln x)", () => check(pow(neg(ln), number(-0.5)), "erf", inside));
+  test("√(ln x) for x > 1, through erfi", () =>
+    check(fn("sqrt", ln), "erfi", [1.3, 2, 3.5, 6]));
+  test("√(2 ln x + 1)", () =>
+    check(fn("sqrt", add(mul(number(2), ln), number(1))), "erfi", [1, 1.8, 3]));
+});

@@ -89,6 +89,7 @@ import {
   type Node,
   logBarsForDesmos,
 } from "../../symbolic";
+import { latexToPlain } from "../../symbolic/plainMath";
 import { renameVariable, STAND_IN } from "./syntax";
 
 /** One ∫ of a row, innermost first: its letter and its bounds, if any. */
@@ -1333,7 +1334,7 @@ function substitutedTheorem(
       ...theorem,
       exact,
       value: flipped ? -theorem.value : theorem.value,
-      method: `Substituting u = ${toLatex(cfg, s.u)}. ${theorem.method}`,
+      method: `Substituting u = ${latexToPlain(toLatex(cfg, s.u))}. ${theorem.method}`,
     };
   }
   return undefined;
@@ -1499,6 +1500,14 @@ function integral(
   if (definite && constant && !series) {
     const exact = exactConstant(tree);
     if (exact) tree = exactNode(exact);
+    else {
+      // F(b) − F(a) with no exact value is often F where it has none:
+      // erf(√(−ln 0)) in ∫₀¹√(−ln t)dt, which a double evaluates to 1 and
+      // which is no answer to show. Its one-sided limit is (Rafael,
+      // 2026-12-08); the limits are taken where one ∫ allows it.
+      const limited = beyond();
+      if (limited) return limited;
+    }
   }
   if (definite) {
     // A number from an antiderivative is right only where the integrand has

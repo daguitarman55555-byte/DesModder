@@ -1033,8 +1033,16 @@ function functionLimit(
           return { kind: "infinite", sign: s };
         case "arctan":
           return { kind: "finite", value: PI_OVER(s, 2) };
+        // tanh, and the error function's tails: the Gaussian's whole mass,
+        // ±1. Asked of ∫₀¹√(−ln t)dt, whose antiderivative has
+        // erf(√(−ln t)) and t → 0⁺ (Rafael, 2026-12-08).
         case "tanh":
+        case "erf":
           return { kind: "finite", value: X.fromInteger(s) };
+        case "erfc":
+          return { kind: "finite", value: X.fromInteger(1 - s) };
+        case "erfi":
+          return { kind: "infinite", sign: s };
         default:
           // sin and cos at infinity oscillate and have no limit.
           return undefined;
@@ -1279,7 +1287,10 @@ export function range(node: Node): [number, number] | undefined {
         case "cos":
         case "tanh":
         case "sign":
+        case "erf":
           return [-1, 1];
+        case "erfc":
+          return [0, 2];
         case "arctan":
           return [-Math.PI / 2, Math.PI / 2];
         default:

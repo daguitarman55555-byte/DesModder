@@ -70,6 +70,7 @@ import {
   reciprocalXRoot,
   reversedProductRule,
 } from "./specialForms";
+import { towerAnsatz } from "./towerAnsatz";
 import {
   add,
   binop,
@@ -145,6 +146,8 @@ export const TECHNIQUES = {
   family:
     "A general family: the generating integral differentiated in its parameter",
   expTrig: "Undetermined coefficients for e^{ax}(U cos bx + V sin bx)",
+  ansatz:
+    "Undetermined coefficients over the integrand's own functions (Risch–Norman)",
 } as const;
 
 export type Technique = (typeof TECHNIQUES)[keyof typeof TECHNIQUES];
@@ -552,8 +555,17 @@ function integrateUntidied(node: Node, variable: string): IntegrationResult {
   try {
     return integrateByRules(node, variable);
   } catch (error) {
-    if (!(error instanceof IntegrationError) || !member) throw error;
-    return familyResult(member.value, variable);
+    if (!(error instanceof IntegrationError)) throw error;
+    if (member) return familyResult(member.value, variable);
+    // Last, the ansatz over the integrand's own functions: it answers what
+    // no single rule reduces, such as the derivative of e^{u}cos v written
+    // out. A proof of non-elementarity is an answer already, so it stands.
+    if (!(error instanceof NonElementaryError)) {
+      const found = towerAnsatz(folded, variable);
+      if (found !== undefined)
+        return { value: tidySigns(found), techniques: [TECHNIQUES.ansatz] };
+    }
+    throw error;
   }
 }
 

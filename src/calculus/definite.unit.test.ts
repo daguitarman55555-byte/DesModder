@@ -11,6 +11,7 @@ import {
   type Bound,
 } from "./definite";
 import * as X from "./exact";
+import { specialAntiderivative } from "./specialIntegrals";
 import type { Node } from "../symbolic";
 import { AugBuilders } from "../../text-mode-core";
 
@@ -133,6 +134,15 @@ describe("improper integrals, as limits", () => {
     expect(result.improper).toBe(true);
     // x ln x - x at zero: a power beats a logarithm.
     exactly(fn("ln", x), n(0), n(1), "-1");
+  });
+
+  test("through the error function's tail: ∫₀¹√(−ln x)dx = √π/2", () => {
+    const integrand = fn("sqrt", neg(fn("ln", x)));
+    const F = specialAntiderivative(integrand, "x", () => undefined)!.value;
+    const result = definiteIntegral(integrand, F, "x", n(0), n(1));
+    expect(result.exact).toBeDefined();
+    expect(X.toNumber(result.exact!)).toBeCloseTo(Math.sqrt(Math.PI) / 2, 12);
+    expect(X.toLatex(result.exact!)).not.toMatch(/erf|ln/);
   });
 
   test("a divergent one says so", () => {

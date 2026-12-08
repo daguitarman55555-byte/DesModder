@@ -70,6 +70,7 @@ import {
   topLevelTerms,
   toLatex,
 } from "../symbolic";
+import { latexToPlain } from "../symbolic/plainMath";
 
 const { number, binop, functionCall, id, negative } = AugBuilders;
 
@@ -1291,7 +1292,7 @@ export function implicitDerivative(
     rule: "implicit",
     title: "Implicit differentiation",
     recognition: `${dependent} is not given as a function of ${independent}, so it cannot be differentiated directly.`,
-    detail: `Move everything to one side as F = ${toLatex(cfg, f)}, then take one partial derivative in each variable.`,
+    detail: `Move everything to one side as F = ${latexToPlain(toLatex(cfg, f))}, then take one partial derivative in each variable.`,
     importance: "major",
     before: f,
     after: raw,

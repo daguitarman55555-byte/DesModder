@@ -37,6 +37,14 @@ import {
   power,
   quotientFactors,
   topLevelTerms,
+  constantValue,
+  freshName,
+  mapChildNodes,
+  replaceIdentifier,
+  replaceSubtree,
+  sameTree,
+  subtract,
+  visit,
   type Node,
 } from "../symbolic";
 import { coefficientsIn } from "./integrate";
@@ -674,8 +682,119 @@ export function specialAntiderivative(
 ): SpecialAntiderivative | undefined {
   return (
     termByTerm(node, variable, elementary) ??
-    byPartsOnce(node, variable, elementary)
+    byPartsOnce(node, variable, elementary) ??
+    rootOfLogarithm(node, variable, elementary)
   );
+}
+
+/** The L of √L or L^{k/2} (k odd) that depends on the variable, or undefined. */
+function rootRadicand(node: Node, variable: string): Node | undefined {
+  let found: Node | undefined;
+  visit(node, (n) => {
+    if (found) return;
+    let inner: Node | undefined;
+    if (
+      n.type === "FunctionCall" &&
+      n.callee.symbol === "sqrt" &&
+      n.args.length === 1
+    )
+      [inner] = n.args;
+    if (n.type === "BinaryOperator" && n.name === "Exponent") {
+      const k = constantValue(n.right);
+      if (k !== undefined && Number.isInteger(2 * k) && !Number.isInteger(k))
+        inner = n.left;
+    }
+    if (inner && dependsOn(inner, variable)) found = inner;
+  });
+  return found;
+}
+
+/**
+ * A root of a linear function of ln x, rationalised: v = √(α ln x + β) gives
+ * x = e^{(v² − β)/α} and dx = (2v/α)·x dv, so the root is a plain v and the
+ * logarithm a plain v². ∫√(−ln t) dt becomes −2∫v²e^{−v²} dv, the Gaussian
+ * moment, which reduces to erf; v = √(−ln t) is put back afterwards. The same
+ * substitution answers every half-integer power of a logarithm — the
+ * incomplete gamma function at half-integer order is erf plus elementary
+ * terms — without a new special function.
+ */
+function rootOfLogarithm(
+  node: Node,
+  variable: string,
+  elementary: (term: Node) => Node | undefined
+): SpecialAntiderivative | undefined {
+  const L = rootRadicand(node, variable);
+  if (L === undefined) return undefined;
+  const lnx = call("ln", id(variable));
+  const s = freshName(node, ["s", "s_1"]);
+  const inS = replaceSubtree(L, lnx, id(s));
+  if (dependsOn(inS, variable)) return undefined;
+  const line = linear(inS, s);
+  if (line === undefined) return undefined;
+  const { a: alpha, b: beta } = line;
+  const v = freshName(node, ["v", "v_1"]);
+  const V = id(v);
+  const logOfV = divide(
+    subtract(power(V, number(2)), exact(beta)),
+    exact(alpha)
+  );
+  // e^{−β/α}·e^{v²/α}, the constant split off: the Gaussian shapes want a
+  // pure k·v² in the exponent.
+  const xOfV =
+    beta === 0
+      ? call("exp", divide(power(V, number(2)), exact(alpha)))
+      : multiply(
+          call("exp", exact(-beta / alpha)),
+          call("exp", divide(power(V, number(2)), exact(alpha)))
+        );
+  const rooted = (n: Node): Node => {
+    if (
+      n.type === "FunctionCall" &&
+      n.callee.symbol === "sqrt" &&
+      sameTree(n.args[0], L)
+    )
+      return V;
+    if (
+      n.type === "BinaryOperator" &&
+      n.name === "Exponent" &&
+      sameTree(n.left, L)
+    ) {
+      const k = constantValue(n.right);
+      if (k !== undefined && Number.isInteger(2 * k))
+        return power(V, exact(2 * k));
+    }
+    return mapChildNodes(n, rooted);
+  };
+  let g = replaceSubtree(rooted(node), lnx, logOfV);
+  g = replaceIdentifier(g, variable, xOfV);
+  const inV = fold(
+    multiply(g, multiply(divide(multiply(number(2), V), exact(alpha)), xOfV))
+  );
+  const found =
+    termByTerm(inV, v, elementary) ?? byPartsOnce(inV, v, elementary);
+  if (found === undefined) return undefined;
+  // Back to x: v² is L itself, so e^{c·v²} reads as a power of x, and the
+  // remaining v is the root.
+  const back = replaceSubtree(found.value, power(V, number(2)), L);
+  const unlogged = (n: Node): Node => {
+    const arg = exponent(n);
+    if (arg !== undefined) {
+      const folded = fold(arg);
+      // e^{c ln x} = xᶜ: what e^{−v²} becomes once v² is ln x again.
+      const c = linear(replaceSubtree(folded, lnx, id(s)), s);
+      if (
+        c !== undefined &&
+        c.b === 0 &&
+        !dependsOn(replaceSubtree(folded, lnx, id(s)), variable)
+      )
+        return c.a === 1 ? id(variable) : power(id(variable), exact(c.a));
+    }
+    return mapChildNodes(n, unlogged);
+  };
+  return {
+    value: fold(unlogged(fold(replaceIdentifier(back, v, call("sqrt", L))))),
+    uses: found.uses,
+  };
 }
 
 /** Factors whose derivative is simpler than they are: the u of LIATE. */
