@@ -468,6 +468,9 @@ async function runOne(page, p) {
     });
     browsers.push(browser);
     const [page] = await browser.pages();
+    // COVERAGE_CONSOLE=1 relays the page's console, for debugging one row.
+    if (process.env.COVERAGE_CONSOLE)
+      page.on("console", (m) => console.log("[page]", m.text().slice(0, 400)));
     await page.setViewport({ width: 1200, height: 800 });
     await page.goto(`https://www.desmos.com/${where}`);
     await page.waitForSelector(".dsm-pillbox-and-popover", { timeout: 90000 });

@@ -12,6 +12,7 @@ import {
   subtract,
   type Node,
 } from "../symbolic";
+import { solveBySymmetry } from "./lieSymmetry";
 import { firstOrderCandidates } from "./odeExact1";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -52,14 +53,15 @@ function solves(f: Node, x0: number, y0: number, value: Node): boolean {
   return finite >= 3;
 }
 
+/** The plugin's order: a Lie symmetry, then the substitutions it misses. */
 function solve(row: string, x0: number, y0: number) {
   const f = slopeOf(row);
-  return firstOrderCandidates(
-    f,
-    { x: "x", y: "y" },
-    number(x0),
-    number(y0)
-  ).find((c) => solves(f, x0, y0, c.value));
+  const lie = solveBySymmetry(f, number(x0), number(y0));
+  const candidates = [
+    ...(lie?.explicit ? [{ value: lie.explicit, method: lie.method }] : []),
+    ...firstOrderCandidates(f, { x: "x", y: "y" }, number(x0), number(y0)),
+  ];
+  return candidates.find((c) => solves(f, x0, y0, c.value));
 }
 
 /** The catalogue rows whose substitution this module is for. */
@@ -74,7 +76,7 @@ const CASES: [string, string, number, number][] = [
   ["ode-27 Riccati with 2/x", L`y'=-y^{2}+\frac{2}{x^{2}}`, 1, 1],
 ];
 
-describe("first-order substitutions", () => {
+describe("first-order rows: a symmetry, or a substitution it misses", () => {
   test.each(CASES)("%s", (_, row, x0, y0) => {
     expect(solve(row, x0, y0)).toBeDefined();
   });

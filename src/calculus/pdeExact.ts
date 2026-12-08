@@ -28,7 +28,7 @@ import type { Config } from "../../text-mode-core";
 import { parseLatex } from "../../text-mode-core";
 import * as Q from "./rational";
 import { factorise } from "./partialFractions";
-import { integrate } from "./integrate";
+import { integrate, linearIn } from "./integrate";
 import {
   add,
   collectLikeTerms,
@@ -390,6 +390,11 @@ function solveFor(node: Node, x: string, rhs: Node): Node | undefined {
       exp: (r) => call("ln", r),
       arctan: (r) => call("tan", r),
       tan: (r) => call("arctan", r),
+      // The principal branch; callers check the result against the start.
+      sin: (r) => call("arcsin", r),
+      arcsin: (r) => call("sin", r),
+      cos: (r) => call("arccos", r),
+      arccos: (r) => call("cos", r),
       sinh: (r) => call("arcsinh", r),
       arcsinh: (r) => call("sinh", r),
       tanh: (r) => call("arctanh", r),
@@ -403,7 +408,16 @@ function solveFor(node: Node, x: string, rhs: Node): Node | undefined {
   if (node.type !== "BinaryOperator") return undefined;
   const { left, right } = node;
   const inLeft = dependsOn(left, x);
-  if (inLeft && dependsOn(right, x)) return undefined;
+  if (inLeft && dependsOn(right, x)) {
+    // (ax + b)/(cx + d) = w, a Möbius map: x = (b − dw)/(cw − a).
+    const top = node.name === "Divide" ? linearIn(left, x) : undefined;
+    const bottom = top && linearIn(right, x);
+    if (!top || !bottom) return undefined;
+    return divide(
+      subtract(top.b, multiply(bottom.b, rhs)),
+      subtract(multiply(bottom.a, rhs), top.a)
+    );
+  }
   switch (node.name) {
     case "Add":
       return inLeft

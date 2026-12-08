@@ -376,98 +376,6 @@ function bernoulli({ f, x0, y0 }: IVP): Node | undefined {
   return undefined;
 }
 
-/** f(tx, ty) = f(x, y): v = y/x is separable. */
-function homogeneous({ f, x0, y0 }: IVP): Node | undefined {
-  const scaled = (s: number) =>
-    [
-      [0.7, 1.3],
-      [1.9, 0.4],
-    ].every(([x, y]) => {
-      const a = at(f, { x, y });
-      const b = at(f, { x: s * x, y: s * y });
-      return Math.abs(a - b) <= 1e-9 * (1 + Math.abs(a));
-    });
-  if (!scaled(2.3) || !scaled(0.6)) return undefined;
-  // x v′ = F(v) − v, F(v) = f(1, v).
-  const Fv = fold(
-    replaceIdentifier(replaceIdentifier(f, X, number(1)), Y, id("v"))
-  );
-  const slope = fold(divide(tidy(subtract(Fv, id("v"))), id(X)));
-  const v0 = fold(divide(y0, x0));
-  const V = firstOrder(slope, X, "v", x0, v0);
-  return V && multiply(id(X), V);
-}
-
-/** f = (a₁x + b₁y + c₁)/(a₂x + b₂y + c₂): moved to where the lines cross. */
-function shiftedHomogeneous(ivp: IVP): Node | undefined {
-  const { f, x0, y0 } = ivp;
-  if (f.type !== "BinaryOperator" || f.name !== "Divide") return undefined;
-  const affine = (n: Node) => {
-    const c = at(n, { x: 0, y: 0 });
-    const a = at(n, { x: 1, y: 0 }) - c;
-    const b = at(n, { x: 0, y: 1 }) - c;
-    const ok = [
-      [0.7, 1.9],
-      [-1.3, 0.4],
-    ].every(([x, y]) => Math.abs(at(n, { x, y }) - (a * x + b * y + c)) < 1e-9);
-    return ok ? [a, b, c] : undefined;
-  };
-  const top = affine(f.left);
-  const bottom = affine(f.right);
-  if (!top || !bottom) return undefined;
-  const [a1, b1, c1] = top;
-  const [a2, b2, c2] = bottom;
-  const det = a1 * b2 - a2 * b1;
-  if (Math.abs(det) < 1e-12 || (c1 === 0 && c2 === 0)) return undefined;
-  const h = rationalOf((-c1 * b2 + c2 * b1) / det);
-  const k = rationalOf((-a1 * c2 + a2 * c1) / det);
-  if (!h || !k) return undefined;
-  const hn = divide(number(Number(h.n)), number(Number(h.d)));
-  const kn = divide(number(Number(k.n)), number(Number(k.d)));
-  // X = x − h, Y = y − k: dY/dX = f(X + h, Y + k), homogeneous.
-  const moved = fold(
-    replaceIdentifier(
-      replaceIdentifier(f, X, add(id(X), hn)),
-      Y,
-      add(id(Y), kn)
-    )
-  );
-  const inner = homogeneous({
-    f: moved,
-    x0: fold(subtract(x0, hn)),
-    y0: fold(subtract(y0, kn)),
-  });
-  if (!inner) return undefined;
-  return add(replaceIdentifier(inner, X, subtract(id(X), hn)), kn);
-}
-
-/** f = F(ax + by): u = ax + by has u′ = a + b F(u). */
-function linearArgument({ f, x0, y0 }: IVP): Node | undefined {
-  const fx = fold(differentiate(f, X));
-  const fy = fold(differentiate(f, Y));
-  const pts = [
-    [0.3, 0.8],
-    [1.1, -0.4],
-    [2.2, 1.5],
-  ];
-  const ratios = pts.map(([x, y]) => at(fx, { x, y }) / at(fy, { x, y }));
-  if (
-    !ratios.every((r) => Number.isFinite(r) && Math.abs(r - ratios[0]) < 1e-9)
-  )
-    return undefined;
-  const r = rationalOf(ratios[0]);
-  if (!r || r.n === 0n) return undefined;
-  // u = r x + y; F(u) = f(0, u).
-  const rn = divide(number(Number(r.n)), number(Number(r.d)));
-  const Fu = fold(
-    replaceIdentifier(replaceIdentifier(f, X, number(0)), Y, id("u"))
-  );
-  const slope = fold(add(rn, Fu));
-  const u0 = fold(add(multiply(rn, x0), y0));
-  const U = firstOrder(slope, X, "u", x0, u0);
-  return U && subtract(U, multiply(rn, id(X)));
-}
-
 /** f = a y² + b y + c with a particular kxᵐ: y = yₚ + 1/v, v linear. */
 function riccati({ f, x0, y0 }: IVP): Node | undefined {
   const d2 = fold(differentiate(differentiate(f, Y), Y));
@@ -519,9 +427,6 @@ function riccati({ f, x0, y0 }: IVP): Node | undefined {
 const METHODS: [string, (p: IVP) => Node | undefined][] = [
   ["linear or separable", ({ f, x0, y0 }) => firstOrder(f, X, Y, x0, y0)],
   ["Bernoulli: v = y^{1−n} is linear", bernoulli],
-  ["homogeneous: v = y/x is separable", homogeneous],
-  ["shifted to where the lines cross, then homogeneous", shiftedHomogeneous],
-  ["u = ax + by is separable", linearArgument],
   ["Riccati from a particular solution kx^m", riccati],
 ];
 

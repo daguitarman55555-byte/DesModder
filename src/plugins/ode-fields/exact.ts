@@ -35,6 +35,7 @@
 import type { Config } from "../../../text-mode-core";
 import { parseLatex } from "../../../text-mode-core";
 import { solveFirstOrder } from "../../calculus/ode";
+import { solveBySymmetry } from "../../calculus/lieSymmetry";
 import { firstOrderCandidates } from "../../calculus/odeExact1";
 import { particularConstant, substitute } from "../../calculus/initial";
 import { linearIn } from "../../calculus/integrate";
@@ -42,7 +43,9 @@ import { recognizeDecimal } from "../../calculus/recognize";
 import {
   evaluate,
   fold as simplify,
+  id,
   logBarsForDesmos,
+  replaceIdentifier,
   toLatex,
   type Node,
 } from "../../symbolic";
@@ -368,9 +371,13 @@ export function exactSolution(
       definitions,
       locals
     );
-  // The textbook substitutions, for what the general solver cannot finish:
-  // Bernoulli, homogeneous, Riccati, ⌊x⌋ in a separable row, and the rest.
+  // For what the general solver cannot finish, Lie's method first: a symmetry
+  // of the equation, found rather than guessed, and one quadrature in its
+  // canonical coordinates. Then the substitutions it does not cover:
+  // Bernoulli, Riccati, ⌊x⌋ in a separable row.
   const fallback = (): Exact | undefined => {
+    const lie = bySymmetry();
+    if (lie?.ok) return lie;
     for (const c of firstOrderCandidates(
       f,
       { x: xName, y: yName },
@@ -526,6 +533,74 @@ export function exactSolution(
       latex: logBarsForDesmos(
         `${yName}=${toLatex(cfg, solution)}${restriction}`
       ),
+      method,
+      checked,
+      unique,
+    };
+  }
+
+  function bySymmetry(): Exact | undefined {
+    // Both names at once, through placeholders, so x↔y swaps cleanly.
+    const rename = (n: Node, from: [string, string], to: [string, string]) => {
+      let out = n;
+      from.forEach((name, i) => {
+        out = replaceIdentifier(out, name, id(`t_{${i}lie}`));
+      });
+      to.forEach((name, i) => {
+        out = replaceIdentifier(out, `t_{${i}lie}`, id(name));
+      });
+      return out;
+    };
+    let solved;
+    try {
+      solved = solveBySymmetry(
+        rename(f!, [xName, yName], ["x", "y"]),
+        node(condition.atLatex),
+        node(condition.valueLatex)
+      );
+    } catch {
+      return undefined;
+    }
+    if (!solved) return undefined;
+    const back = (n: Node) => rename(n, ["x", "y"], [xName, yName]);
+    if (solved.explicit) {
+      const r = explicit(back(solved.explicit), solved.method);
+      if (r.ok || solved.periodic) return r;
+    }
+    return implicitResult(
+      back(solved.relation.left),
+      back(solved.relation.right),
+      solved.method
+    );
+  }
+
+  /**
+   * Φ(x, y) = c through every trace point. The gap is the point's distance
+   * from the level set, |Φ − c|/|∇Φ|, held to the tolerance an explicit
+   * formula gets. Measured in Φ it would grow without bound near a singular
+   * point, where Φ is steep and the trace least accurate (ln x − ln|y/(x + y)|
+   * at x = 0.002); measured in y alone it fails where the curve stands
+   * vertical, as x = y² does at its nose.
+   */
+  function implicitResult(left: Node, right: Node, method: string): Exact {
+    const c = evaluate(right, {});
+    const phi = (x: number, y: number) =>
+      evaluate(left, { [xName]: x, [yName]: y });
+    for (const { x, y } of points) {
+      const value = phi(x, y);
+      if (!Number.isFinite(value)) continue;
+      const hx = 1e-6 * (1 + Math.abs(x));
+      const hy = 1e-6 * (1 + Math.abs(y));
+      const gx = (phi(x + hx, y) - phi(x - hx, y)) / (2 * hx);
+      const gy = (phi(x, y + hy) - phi(x, y - hy)) / (2 * hy);
+      const off = Math.abs(value - c) / Math.hypot(gx, gy);
+      if (!(off <= tolerance(y)) && Math.abs(value - c) > 1e-9)
+        return refuse("The relation disagrees with the numerical solution.");
+    }
+    return {
+      ok: true,
+      kind: "relation",
+      latex: logBarsForDesmos(`${toLatex(cfg, left)}=${toLatex(cfg, right)}`),
       method,
       checked,
       unique,
