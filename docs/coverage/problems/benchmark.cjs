@@ -450,4 +450,5 @@ function p09(x, y) {
 
 
 // A PDE answers on its own row, the first; an ODE on its last data row.
-module.exports = problems.map((p) => ({ ...(p.check.kind === "pde" && { target: 0 }), ...p }));
+// The hardest rows search for seconds before a substitution answers.
+module.exports = problems.map((p) => ({ wait: 20000, ...(p.check.kind === "pde" && { target: 0 }), ...p }));

@@ -39,9 +39,13 @@ import {
   integrate,
   integrateWithMethod,
   IntegrationError,
+  withIntegrationBudget,
 } from "../../calculus/integrate";
 import { seriesFallback } from "../../calculus/seriesSum";
-import { toNode as exactNode } from "../../calculus/exact";
+import {
+  negate as exactNegate,
+  toNode as exactNode,
+} from "../../calculus/exact";
 import {
   definiteIntegral,
   exactConstant,
@@ -62,15 +66,18 @@ import {
   type Integrator,
 } from "../../calculus/feynman";
 import { specialAntiderivative } from "../../calculus/specialIntegrals";
+import { innerSubstitutions } from "../../calculus/innerSubstitution";
 import {
   call,
   compareOnSamples,
+  divide,
   DESMOS_AUTO_COMMANDS,
   DESMOS_OPERATOR_NAMES,
   evaluate,
   fold,
   id,
   identifiersIn,
+  multiply,
   normsToAbs,
   number,
   replaceIdentifier,
@@ -1098,6 +1105,56 @@ const SERIES_TERMS = 20;
  * then a Taylor series about 0. Undefined when there is none of the three.
  */
 function antiderivative(f: Node, v: string): Found | undefined {
+  // A definite row asks twice, once for the antiderivative and once from
+  // beyondAntiderivatives, and a refusal can take seconds to reach.
+  const key = `${v}|${JSON.stringify(f)}`;
+  if (FOUND.has(key)) return FOUND.get(key);
+  const found = searchAntiderivative(f, v);
+  if (FOUND.size > 64) FOUND.clear();
+  FOUND.set(key, found);
+  return found;
+}
+
+/** Antiderivatives already searched for, refusals included. */
+const FOUND = new Map<string, Found | undefined>();
+
+function searchAntiderivative(f: Node, v: string): Found | undefined {
+  const closed = closedAntiderivative(f, v, 0);
+  if (closed) return closed;
+  try {
+    const series = seriesFallback(f, v, SERIES_TERMS);
+    if (series) return { value: series.sum, kind: "series", uses: [] };
+  } catch {
+    // Nothing: numerical.
+  }
+  return undefined;
+}
+
+/**
+ * How many inner substitutions deep a closed form is looked for: one
+ * undoes a disguise, two a disguise inside a disguise; more is a search
+ * that refuses slowly.
+ */
+const MAX_INNER_DEPTH = 2;
+
+/**
+ * How much work (nodes folded) the special-function search may do; the
+ * inner-substitution search gets twice this. Shorter than the elementary
+ * budget: these run after the rules have refused, and a row should still
+ * answer within seconds.
+ */
+const SIDE_SEARCH_WORK = 12_000_000;
+
+/**
+ * A closed antiderivative: elementary, then in special functions, then by
+ * an inner substitution (innerSubstitution.ts) whose integral in u is one
+ * of those. Undefined when none of them finishes.
+ */
+function closedAntiderivative(
+  f: Node,
+  v: string,
+  depth: number
+): Found | undefined {
   try {
     const found = integrateWithMethod(f, v);
     if (differentiatesBack(found.value, f, v) !== "disagree")
@@ -1106,25 +1163,37 @@ function antiderivative(f: Node, v: string): Found | undefined {
     if (!(error instanceof IntegrationError)) return undefined;
   }
   try {
-    const special = specialAntiderivative(f, v, (term) => {
-      try {
-        return integrate(term, v);
-      } catch {
-        return undefined;
-      }
-    });
+    const special = withIntegrationBudget(SIDE_SEARCH_WORK, () =>
+      specialAntiderivative(f, v, (term) => {
+        try {
+          return integrate(term, v);
+        } catch {
+          return undefined;
+        }
+      })
+    );
     if (special && differentiatesBack(special.value, f, v) !== "disagree")
       return { value: special.value, kind: "closed", uses: special.uses };
   } catch {
-    // On to the series.
+    // On to a substitution.
   }
-  try {
-    const series = seriesFallback(f, v, SERIES_TERMS);
-    if (series) return { value: series.sum, kind: "series", uses: [] };
-  } catch {
-    // Nothing: numerical.
-  }
-  return undefined;
+  if (depth >= MAX_INNER_DEPTH) return undefined;
+  return withIntegrationBudget<Found | undefined>(2 * SIDE_SEARCH_WORK, () => {
+    let substitutions;
+    try {
+      substitutions = innerSubstitutions(f, v);
+    } catch {
+      return undefined;
+    }
+    for (const s of substitutions) {
+      const inner = closedAntiderivative(s.integrand, s.name, depth + 1);
+      if (!inner) continue;
+      const value = fold(replaceIdentifier(inner.value, s.name, s.u));
+      if (differentiatesBack(value, f, v) === "agree")
+        return { value, kind: "closed", uses: inner.uses };
+    }
+    return undefined;
+  });
 }
 
 /** The same with the first few terms written out, for reading. */
@@ -1155,6 +1224,120 @@ const feynmanIntegrator: Integrator = (f, v) =>
     const found = antiderivative(f, v);
     return found?.kind === "closed" ? found.value : undefined;
   });
+
+/**
+ * Where u(x) goes at a bound, approached from inside the interval: its
+ * value there, exactly as u(b), or its limit, finite or infinite.
+ * Undefined when the numbers do not settle.
+ */
+function boundThrough(
+  u: Node,
+  x: string,
+  b: Bound,
+  inward: 1 | -1
+): Bound | undefined {
+  const at = (v: number) => evaluate(u, { [x]: v });
+  if (b.kind === "finite") {
+    const v = at(b.value);
+    if (Number.isFinite(v) && Math.abs(v) < 1e9)
+      return {
+        kind: "finite",
+        node: fold(replaceIdentifier(u, x, b.node)),
+        value: v,
+      };
+  }
+  const near =
+    b.kind === "finite"
+      ? [1e-6, 1e-9, 1e-12].map((e) => b.value + inward * e)
+      : [1e4, 1e8, 1e12].map((e) => b.sign * e);
+  const vs = near.map(at);
+  // Overflow is itself the answer: e^x at x = 10⁴ is +∞ in floating point.
+  if (
+    vs.every((v) => !Number.isNaN(v)) &&
+    vs.slice(1).every((v) => Math.abs(v) === Infinity) &&
+    Math.sign(vs[1]) === Math.sign(vs[2])
+  )
+    return { kind: "infinite", sign: vs[2] > 0 ? 1 : -1 };
+  if (!vs.every(Number.isFinite)) return undefined;
+  const [, v2, v3] = vs;
+  // Growing without bound: past 10 and still climbing at each step.
+  if (
+    Math.abs(v3) > 10 &&
+    Math.abs(v3) > Math.abs(v2) + 1 &&
+    Math.sign(v2) === Math.sign(v3)
+  )
+    return { kind: "infinite", sign: v3 > 0 ? 1 : -1 };
+  // A finite limit at an infinite bound: recognised as a fraction of π.
+  if (b.kind === "infinite" && Math.abs(v3 - v2) < 1e-9) {
+    const node = piFraction(v3);
+    if (node) return { kind: "finite", node, value: v3 };
+  }
+  return undefined;
+}
+
+/** v as p/q or (p/q)π with q ≤ 12, else undefined. */
+function piFraction(v: number): Node | undefined {
+  for (const [unit, tail] of [
+    [1, undefined],
+    [Math.PI, "pi"],
+  ] as const) {
+    for (let q = 1; q <= 12; q++) {
+      const p = Math.round((v / unit) * q);
+      if (Math.abs((v / unit) * q - p) < 1e-9) {
+        const frac = divide(number(p), number(q));
+        return fold(tail ? multiply(frac, id(tail)) : frac);
+      }
+    }
+  }
+  return undefined;
+}
+
+const boundValue = (b: Bound) =>
+  b.kind === "finite" ? b.value : b.sign * Infinity;
+
+/**
+ * ∫_a^b f dx by an inner substitution (innerSubstitution.ts) whose integral
+ * in u, between u(a) and u(b), a theorem settles: ∫₀^∞ arsinh⁴x/(1 + x²)
+ * is ∫₀^∞ u⁴/cosh u by u = arsinh x.
+ */
+function substitutedTheorem(
+  cfg: Config,
+  f: Node,
+  x: string,
+  lower: Bound,
+  upper: Bound
+) {
+  let found;
+  try {
+    found = innerSubstitutions(f, x);
+  } catch {
+    return undefined;
+  }
+  for (const s of found) {
+    const a = boundThrough(s.u, x, lower, 1);
+    const b = boundThrough(s.u, x, upper, -1);
+    if (!a || !b) continue;
+    const flipped = boundValue(a) > boundValue(b);
+    let theorem;
+    try {
+      theorem = flipped
+        ? theoremDefinite(s.integrand, s.name, b, a)
+        : theoremDefinite(s.integrand, s.name, a, b);
+    } catch {
+      // One candidate's theorem failing says nothing about the next.
+      continue;
+    }
+    if (!theorem) continue;
+    const exact = flipped ? exactNegate(theorem.exact) : theorem.exact;
+    return {
+      ...theorem,
+      exact,
+      value: flipped ? -theorem.value : theorem.value,
+      method: `Substituting u = ${toLatex(cfg, s.u)}. ${theorem.method}`,
+    };
+  }
+  return undefined;
+}
 
 /**
  * ∫_a^b f dx that no antiderivative finishes: a theorem about the interval
@@ -1212,7 +1395,9 @@ function beyondAntiderivatives(
     }
     let theorem;
     try {
-      theorem = theoremDefinite(f, variable, lower, upper);
+      theorem =
+        theoremDefinite(f, variable, lower, upper) ??
+        substitutedTheorem(cfg, f, variable, lower, upper);
     } catch {
       return undefined;
     }

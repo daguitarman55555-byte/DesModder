@@ -434,7 +434,7 @@ async function runOne(page, p) {
   // not rows, and go with it: an answer naming one (ζ, Li₂, Γ, ψ, γ) keeps
   // its row.
   const special =
-    /\\zeta|\\Gamma|\\psi|\\gamma|G_\{c\}|\\operatorname\{(?:Li|Ei|Si|Ci|li|erf|erfi|erfc|Beta|BesselJ)\}/.test(
+    /\\zeta|\\Gamma|\\psi|\\gamma|G_\{c\}|W_\{0\}|E_\{ML\}|\\operatorname\{(?:Li|Ti|Ei|Si|Ci|Shi|Chi|li|erf|erfi|erfc|Beta|BesselJ|BesselI|FresnelS|FresnelC|EllipticK)\}/.test(
       answer.latex ?? ""
     );
   if (!special)

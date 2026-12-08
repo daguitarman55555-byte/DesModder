@@ -33,6 +33,7 @@ import {
   differentiate,
   expand,
   fold,
+  foldCount,
   identifiersIn,
   implicitProducts as sharedImplicitProducts,
   rationalNode,
@@ -434,6 +435,47 @@ export function integrate(node: Node, variable: string): Node {
   return integrateWithMethod(node, variable).value;
 }
 
+/**
+ * How much work one search for an antiderivative may do, in nodes folded.
+ *
+ * The rules are a search, and an integrand built to be hard (arsinh and
+ * arctan together under a logarithm) can keep it busy for minutes before
+ * the refusal: every substitution it finds offers more. Past the budget
+ * the search refuses, which is the answer it was going to give, and the
+ * methods after it (special functions, an inner substitution, a series)
+ * get their turn. Counted in work, not milliseconds, so the answer is the
+ * same on a slow machine or a busy test run: sin²x(csc²x + cot²x), which
+ * the rules do solve, takes 11 million; the arsinh-and-arctan search that
+ * refuses after minutes takes 200 million.
+ */
+export const SEARCH_WORK = 40_000_000;
+
+/** The fold count at which the current search must stop. */
+let workLimit: number | undefined;
+
+/**
+ * `run` with at most `work` more nodes to fold, and never more than an
+ * enclosing budget allows.
+ */
+export function withIntegrationBudget<T>(work: number, run: () => T): T {
+  const before = workLimit;
+  const mine = foldCount() + work;
+  workLimit = before === undefined ? mine : Math.min(before, mine);
+  try {
+    return run();
+  } finally {
+    workLimit = before;
+  }
+}
+
+/** Throws the refusal once the budget is spent. */
+function checkBudget() {
+  if (workLimit !== undefined && foldCount() > workLimit)
+    throw new IntegrationError(
+      "The search for an antiderivative ran past its budget."
+    );
+}
+
 /** Set inside {@link assumingGenericExponents}. */
 let genericExponents = false;
 
@@ -471,7 +513,9 @@ export function integrateWithMethod(
   node: Node,
   variable: string
 ): IntegrationResult {
-  const result = integrateUntidied(node, variable);
+  const result = withIntegrationBudget(SEARCH_WORK, () =>
+    integrateUntidied(node, variable)
+  );
   // Roots cancelled against powers of the same base, when that is shorter:
   // a trigonometric substitution with a coefficient on x² comes back with
   // √3·3^{-1/2} in it, which is 1.
@@ -924,6 +968,7 @@ export function joinSums(list: readonly Node[]): Node {
 const MAX_SUBSTITUTION_DEPTH = 4;
 
 function antiderivative(node: Node, variable: string, depth = 0): Node {
+  checkBudget();
   // Whatever a failed route recorded is forgotten with it, so the method
   // reported is the route that finished rather than every route tried.
   const mark = trace.length;

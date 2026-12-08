@@ -183,6 +183,75 @@ export function dilog(z: number): number {
   return total;
 }
 
+/** Bernoulli numbers B₀ … B₄₀, by the usual recurrence. */
+const BERNOULLI = (() => {
+  const b = [1];
+  for (let m = 1; m <= 40; m++) {
+    let s = 0;
+    let c = 1; // C(m+1, k)
+    for (let k = 0; k < m; k++) {
+      s += c * b[k];
+      c = (c * (m + 1 - k)) / (k + 1);
+    }
+    b.push(-s / (m + 1));
+  }
+  return b;
+})();
+
+/**
+ * Liₙ(z) for whole n ≥ 2 and −1 ≤ z ≤ 1: the series near 0, the expansion
+ * in μ = −ln z near 1 (Liₙ(e^{−μ}) = Σ ζ(n−k)(−μ)^k/k! with the k = n−1
+ * term (−μ)^{n−1}(Hₙ₋₁ − ln μ)/(n−1)!), and the duplication formula
+ * Liₙ(z) + Liₙ(−z) = 2^{1−n}Liₙ(z²) below −1/2.
+ */
+export function polylog(n: number, z: number): number {
+  if (!Number.isInteger(n) || n < 1) return NaN;
+  if (n === 1) return z < 1 ? -Math.log(1 - z) : NaN;
+  if (n === 2) return dilog(z);
+  if (z > 1 || z < -1) return NaN;
+  if (z === 1) return zetaWhole(n);
+  if (z < -0.5) return 2 ** (1 - n) * polylog(n, z * z) - polylog(n, -z);
+  if (z <= 0.5) {
+    let total = 0;
+    let power = z;
+    for (let k = 1; k < 200; k += 1) {
+      total += power / k ** n;
+      power *= z;
+      if (Math.abs(power) < 1e-18) break;
+    }
+    return total;
+  }
+  const mu = -Math.log(z);
+  let harmonic = 0;
+  for (let k = 1; k < n; k++) harmonic += 1 / k;
+  let total = 0;
+  let term = 1; // (−μ)^k/k!
+  for (let k = 0; k < 40; k++) {
+    if (k === n - 1) total += term * (harmonic - Math.log(mu));
+    else total += zetaWhole(n - k) * term;
+    term *= -mu / (k + 1);
+  }
+  return total;
+}
+
+/** ζ at a whole number: Bernoulli at 0 and below, the series above 1. */
+function zetaWhole(s: number): number {
+  if (s === 1) return NaN;
+  if (s === 0) return -0.5;
+  if (s < 0) return (-1) ** -s * (BERNOULLI[1 - s] / (1 - s));
+  return zeta(s);
+}
+
+/**
+ * The inverse tangent integral Ti₂(z) = ∫₀^z arctan t/t dt: odd, and
+ * Ti₂(z) = Ti₂(1/z) + (π/2)ln z above 1.
+ */
+export function ti2(z: number): number {
+  if (z < 0) return -ti2(-z);
+  if (z > 1) return ti2(1 / z) + (Math.PI / 2) * Math.log(z);
+  return integrate((t) => (t === 0 ? 1 : Math.atan(t) / t), 0, z, 0.25);
+}
+
 /**
  * Fresnel C and S together: the series below 1.5 and the continued fraction
  * for erfc above it (Numerical Recipes' frenel), the same method as the
@@ -625,6 +694,42 @@ export const SPECIAL_FUNCTIONS: readonly SpecialFunction[] = [
     domain: "z ≤ 1 (beyond 1 it is complex)",
   },
   {
+    symbol: "Li_3",
+    name: "the trilogarithm",
+    notation: `\\operatorname{Li}_{3}${L("#1")}`,
+    arity: 1,
+    evaluate: (z) => polylog(3, z),
+    // The Bose–Einstein integral, one integral where ∫Li₂/t would nest two.
+    definitions: [
+      `\\operatorname{Li}_{3}${L("z")}=\\frac{z}{2}\\int_{0}^{\\infty}\\frac{${T}^{2}}{e^{${T}}-z}d${T}`,
+    ],
+    needs: [],
+    domain: "−1 ≤ z ≤ 1",
+  },
+  {
+    symbol: "Li_4",
+    name: "the polylogarithm of order 4",
+    notation: `\\operatorname{Li}_{4}${L("#1")}`,
+    arity: 1,
+    evaluate: (z) => polylog(4, z),
+    definitions: [
+      `\\operatorname{Li}_{4}${L("z")}=\\frac{z}{6}\\int_{0}^{\\infty}\\frac{${T}^{3}}{e^{${T}}-z}d${T}`,
+    ],
+    needs: [],
+    domain: "−1 ≤ z ≤ 1",
+  },
+  {
+    symbol: "Ti_2",
+    name: "the inverse tangent integral",
+    notation: `\\operatorname{Ti}_{2}${L("#1")}`,
+    arity: 1,
+    evaluate: ti2,
+    definitions: [
+      `\\operatorname{Ti}_{2}${L("z")}=\\int_{0}^{z}\\frac{\\arctan${L(T)}}{${T}}d${T}`,
+    ],
+    needs: [],
+  },
+  {
     symbol: "FresnelS",
     name: "the Fresnel sine integral S",
     notation: `\\operatorname{FresnelS}${L("#1")}`,
@@ -771,6 +876,7 @@ export const DESMOS_OPERATOR_NAMES = [
   "Chi",
   "li",
   "Li",
+  "Ti",
   "erfc",
   "erfi",
 ];

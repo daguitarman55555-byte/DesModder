@@ -218,7 +218,7 @@ function replacePowers(node: Node, u: Node, name: string): Node {
  * logarithm rule already has. Anything free of the variable is excluded for the
  * same reason a constant cannot be substituted for.
  */
-function candidates(node: Node, variable: string): Node[] {
+export function candidates(node: Node, variable: string): Node[] {
   const found: Node[] = [];
   visit(node, (child) => {
     if (sameTree(child, node)) return;

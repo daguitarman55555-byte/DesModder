@@ -47,6 +47,18 @@ import {
 
 type BinaryOperator = Aug.Latex.BinaryOperator;
 
+/** Nodes folded so far: a measure of symbolic work done, for budgets. */
+let folds = 0;
+
+/**
+ * How many nodes {@link fold} has visited since the page loaded. Most of
+ * the work of a symbolic search is folding, so a search's budget is set
+ * in folds: the same answer on a slow machine as on a fast one.
+ */
+export function foldCount(): number {
+  return folds;
+}
+
 /**
  * Folds the arithmetic that the rules above produce in bulk.
  *
@@ -55,6 +67,7 @@ type BinaryOperator = Aug.Latex.BinaryOperator;
  * differentiator uses, for the same reason.
  */
 export function fold(node: Node): Node {
+  folds++;
   switch (node.type) {
     case "Negative": {
       const arg = fold(node.arg);

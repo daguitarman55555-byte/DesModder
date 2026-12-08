@@ -51,6 +51,8 @@ import {
 } from "./definite";
 import { integrate, IntegrationError } from "./integrate";
 import { asQPoly } from "./expRational";
+import { mellinSeries } from "./mellinSeries";
+import { logMoment } from "./logMoments";
 
 export interface TheoremResult {
   exact: X.ExactValue;
@@ -627,6 +629,8 @@ const NAMED: Named[] = [
   logAffineCosine,
   logOneExp,
   logSine,
+  mellinSeries,
+  logMoment,
 ];
 
 // ---- symmetry ----------------------------------------------------------------

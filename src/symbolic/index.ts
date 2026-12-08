@@ -35,7 +35,7 @@
  * system. {@link agreesOnSamples} answers it numerically instead, which is both
  * honest and enough.
  */
-export { fold } from "./fold";
+export { fold, foldCount } from "./fold";
 export { cancelPowers } from "./radicals";
 export {
   differentiate,

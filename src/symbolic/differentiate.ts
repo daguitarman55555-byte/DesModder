@@ -68,6 +68,13 @@ const FUNCTION_DERIVATIVES: Record<string, (arg: Node) => Node> = {
   sinh: (u) => call("cosh", u),
   cosh: (u) => call("sinh", u),
   tanh: (u) => divide(number(1), power(call("cosh", u), number(2))),
+  sech: (u) => negative(multiply(call("sech", u), call("tanh", u))),
+  csch: (u) => negative(multiply(call("csch", u), call("coth", u))),
+  coth: (u) => negative(power(call("csch", u), number(2))),
+  arcsinh: (u) => divide(number(1), call("sqrt", add(number(1), square(u)))),
+  arccosh: (u) =>
+    divide(number(1), call("sqrt", subtract(square(u), number(1)))),
+  arctanh: (u) => divide(number(1), subtract(number(1), square(u))),
   abs: (u) => call("sign", u),
   // The special functions' derivatives are elementary: each is defined as
   // the integral of the expression here (special.ts).
@@ -82,6 +89,9 @@ const FUNCTION_DERIVATIVES: Record<string, (arg: Node) => Node> = {
   Ei: (u) => divide(call("exp", u), u),
   li: (u) => divide(number(1), call("ln", u)),
   Li_2: (u) => negative(divide(call("ln", subtract(number(1), u)), u)),
+  // From z = We^{W}: dz = (1 + W)e^{W} dW, and e^{W} = z/W.
+  W_0: (u) =>
+    divide(call("W_0", u), multiply(u, add(number(1), call("W_0", u)))),
   FresnelS: (u) => call("sin", halfPiSquare(u)),
   FresnelC: (u) => call("cos", halfPiSquare(u)),
 };

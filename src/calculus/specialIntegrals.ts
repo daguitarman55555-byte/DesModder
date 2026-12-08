@@ -29,6 +29,7 @@ import {
   divide,
   evaluate,
   fold,
+  functionCall,
   id,
   multiply,
   negative,
@@ -85,6 +86,16 @@ function pureSquare(node: Node, variable: string): number | undefined {
 }
 
 const num = (v: number): Node => (v < 0 ? negative(number(-v)) : number(v));
+
+/** v as p/q when it is a fraction with a small denominator, else a decimal. */
+function exact(v: number): Node {
+  for (let q = 1; q <= 1000; q++) {
+    const p = Math.round(v * q);
+    if (Math.abs(v * q - p) < 1e-9 * Math.max(1, Math.abs(v * q)))
+      return q === 1 ? num(p) : divide(num(p), number(q));
+  }
+  return num(v);
+}
 
 function exponent(node: Node): Node | undefined {
   if (
@@ -389,7 +400,202 @@ function moreShapes(
       };
     }
   }
+  return familyShapes(top, bottom, variable);
+}
+
+/**
+ * The families a substitution lands on in the hard integrals (the 40-case
+ * benchmark, docs/coverage/benchmark), each by the theorem that closes it:
+ *
+ * - e^{ax+b}/((p₁x+q₁)(p₂x+q₂)…), distinct roots: partial fractions, then
+ *   each piece is Ei.
+ * - xⁿ ln(1 − c·e^{ax+b}): ln(1 − Z) = −Li₁(Z) and dLiₛ(Z)/dx = a·Liₛ₋₁(Z),
+ *   so ∫xⁿLiₛ(Z) = xⁿLiₛ₊₁(Z)/a − (n/a)∫xⁿ⁻¹Liₛ₊₁(Z): the polylogarithm
+ *   ladder, up to Li₄.
+ * - x·Jₙ(ax)² = (x²/2)(Jₙ(ax)² − Jₙ₋₁(ax)Jₙ₊₁(ax)): Lommel's integral.
+ * - arctan(ax)/x = Ti₂(ax), the inverse tangent integral.
+ * - x²ᵐ cos(kx²) and x²ᵐ sin(kx²), by parts down to Fresnel C and S.
+ */
+function familyShapes(
+  top: Node[],
+  bottom: Node[],
+  variable: string
+): SpecialAntiderivative | undefined {
+  const x = id(variable);
+  // e^{ax+b} over several distinct linear factors.
+  if (top.length === 1 && bottom.length >= 2) {
+    const ex = exponent(top[0]);
+    const lines = bottom.map((b) => linear(b, variable));
+    if (
+      ex !== undefined &&
+      linear(ex, variable) !== undefined &&
+      lines.every((l) => l !== undefined)
+    ) {
+      const roots = lines.map((l) => -l.b / l.a);
+      const distinct = roots.every((r, i) =>
+        roots.every((s, j) => i === j || Math.abs(r - s) > 1e-12)
+      );
+      if (distinct) {
+        let total: Node = number(0);
+        const uses = new Set<string>();
+        for (let i = 0; i < bottom.length; i++) {
+          // 1/Π(pⱼx + qⱼ) = Σ cᵢ/(pᵢx + qᵢ), cᵢ = 1/Π_{j≠i}(pⱼrᵢ + qⱼ).
+          let c = 1;
+          lines.forEach((l, j) => {
+            if (j !== i) c /= l.a * roots[i] + l.b;
+          });
+          const piece = shape([top[0]], [bottom[i]], variable);
+          if (piece === undefined) return undefined;
+          piece.uses.forEach((u) => uses.add(u));
+          total = add(total, multiply(exact(c), piece.value));
+        }
+        return { value: fold(total), uses: [...uses] };
+      }
+    }
+  }
+  // xⁿ ln(1 − c·e^{ax+b}).
+  if (bottom.length === 0 && (top.length === 1 || top.length === 2)) {
+    const logAt = top.findIndex((t) => isCallOf(t, ["ln"]));
+    const n =
+      top.length === 1 ? 0 : powerOfX(top[1 - logAt] ?? number(0), variable);
+    if (logAt >= 0 && n !== undefined && n >= 0 && n <= 2) {
+      const log = top[logAt];
+      const Z = log.type === "FunctionCall" ? oneMinus(log.args[0]) : undefined;
+      const rate = Z && exponentialRate(Z, variable);
+      if (Z !== undefined && rate !== undefined) {
+        const li = (s: number) => call(`Li_${s}`, Z);
+        // ∫ xᵏ Liₛ(Z) dx
+        const ladder = (k: number, s: number): Node =>
+          k === 0
+            ? divide(li(s + 1), exact(rate))
+            : add(
+                divide(multiply(power(x, number(k)), li(s + 1)), exact(rate)),
+                negative(multiply(exact(k / rate), ladder(k - 1, s + 1)))
+              );
+        const uses = Array.from({ length: n + 1 }, (_, k) => `Li_${k + 2}`);
+        // ln(1 − Z) = −Li₁(Z)
+        return { value: fold(negative(ladder(n, 1))), uses };
+      }
+    }
+  }
+  // x·Jₙ(ax)²
+  if (bottom.length === 0 && top.length === 2) {
+    for (const [i, j] of [
+      [0, 1],
+      [1, 0],
+    ]) {
+      const sq = top[i];
+      if (
+        powerOfX(top[j], variable) !== 1 ||
+        sq.type !== "BinaryOperator" ||
+        sq.name !== "Exponent" ||
+        evaluate(fold(sq.right), {}) !== 2 ||
+        sq.left.type !== "FunctionCall" ||
+        sq.left.callee.symbol !== "BesselJ" ||
+        sq.left.args.length !== 2
+      )
+        continue;
+      const [order, arg] = sq.left.args;
+      const n = evaluate(fold(order), {});
+      const scaled = linear(arg, variable);
+      if (!Number.isInteger(n) || scaled === undefined || scaled.b !== 0)
+        continue;
+      const J = (k: number) => functionCall("BesselJ", number(k), arg);
+      // J₋ₙ = (−1)ⁿJₙ, so J₋₁J₁ is −J₁².
+      const below = n === 0 ? negative(J(1)) : J(n - 1);
+      return {
+        value: fold(
+          multiply(
+            divide(power(x, number(2)), number(2)),
+            add(power(J(n), number(2)), negative(multiply(below, J(n + 1))))
+          )
+        ),
+        uses: ["BesselJ"],
+      };
+    }
+  }
+  // arctan(ax)/x
+  if (top.length === 1 && bottom.length === 1 && isCallOf(top[0], ["arctan"])) {
+    const [t] = top;
+    const inner = t.type === "FunctionCall" && linear(t.args[0], variable);
+    if (inner && inner.b === 0 && powerOfX(bottom[0], variable) === 1)
+      return {
+        value: call("Ti_2", t.type === "FunctionCall" ? t.args[0] : x),
+        uses: ["Ti_2"],
+      };
+  }
+  // x²ᵐ cos(kx²), x²ᵐ sin(kx²)
+  if (bottom.length === 0 && top.length === 2) {
+    for (const [i, j] of [
+      [0, 1],
+      [1, 0],
+    ]) {
+      const t = top[i];
+      const n = powerOfX(top[j], variable);
+      if (
+        n === undefined ||
+        n < 2 ||
+        n % 2 !== 0 ||
+        n > MAX_POWER ||
+        t.type !== "FunctionCall" ||
+        !isCallOf(t, ["sin", "cos"])
+      )
+        continue;
+      const k = pureSquare(t.args[0], variable);
+      if (k === undefined || k <= 0) continue;
+      return fresnelMoment(t.callee.symbol as "sin" | "cos", k, n, variable);
+    }
+  }
   return undefined;
+}
+
+/** Z for the argument 1 − Z of a logarithm. */
+function oneMinus(node: Node): Node {
+  return fold(add(number(1), negative(node)));
+}
+
+/** a when Z is a constant times e^{ax+b}, else undefined. */
+function exponentialRate(Z: Node, variable: string): number | undefined {
+  const factors: { node: Node; inNumerator: boolean }[] = [];
+  quotientFactors(fold(Z), true, factors);
+  let rate: number | undefined;
+  for (const f of factors) {
+    if (!dependsOn(f.node, variable)) continue;
+    const ex = exponent(f.node);
+    const l = ex && linear(ex, variable);
+    if (!l || rate !== undefined) return undefined;
+    rate = f.inNumerator ? l.a : -l.a;
+  }
+  return rate;
+}
+
+/** ∫ x²ᵐ sin(kx²) or cos(kx²), by parts down to Fresnel. */
+function fresnelMoment(
+  f: "sin" | "cos",
+  k: number,
+  n: number,
+  variable: string
+): SpecialAntiderivative | undefined {
+  const x = id(variable);
+  const phase = multiply(exact(k), power(x, number(2)));
+  const g = call(f, phase);
+  if (n === 0) return shape([g], [], variable);
+  const other = f === "sin" ? "cos" : "sin";
+  const below = fresnelMoment(other, k, n - 2, variable);
+  if (below === undefined) return undefined;
+  // ∫x^{n}cos = x^{n−1}sin/(2k) − (n−1)/(2k)∫x^{n−2}sin;
+  // ∫x^{n}sin = −x^{n−1}cos/(2k) + (n−1)/(2k)∫x^{n−2}cos.
+  const sign = f === "cos" ? 1 : -1;
+  return {
+    value: add(
+      multiply(
+        exact(sign / (2 * k)),
+        multiply(power(x, number(n - 1)), call(other, phase))
+      ),
+      multiply(exact((-sign * (n - 1)) / (2 * k)), below.value)
+    ),
+    uses: below.uses,
+  };
 }
 
 /** ∫ E/xⁿ, E = e^{ax+b}, by reduction down to Ei. */
@@ -449,8 +655,8 @@ function gaussMoment(
   if (below === undefined) return undefined;
   return {
     value: add(
-      divide(multiply(power(x, number(n - 1)), E), num(2 * k)),
-      multiply(num(-(n - 1) / (2 * k)), below.value)
+      divide(multiply(power(x, number(n - 1)), E), exact(2 * k)),
+      multiply(exact(-(n - 1) / (2 * k)), below.value)
     ),
     uses: below.uses,
   };

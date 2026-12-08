@@ -1185,10 +1185,9 @@
   "ser-20": {
     "cat": "series",
     "case": "Bessel value 1/(n!)² = I₀(2)",
-    "status": "wrong",
+    "status": "covered",
     "label": "Exact",
-    "latex": "\\operatorname{BesselI}\\left(0,2\\right)",
-    "why": "value null, expected 2.2795853023360673"
+    "latex": "\\operatorname{BesselI}\\left(0,2\\right)"
   },
   "ser-21": {
     "cat": "series",
