@@ -49,6 +49,8 @@ import {
   type Limit,
 } from "../../calculus/definite";
 import { findLimit } from "../../calculus/limit";
+import { prepareForLimit } from "../../calculus/limitPrepare";
+import { limitByExpansionOn } from "../../calculus/multiseries";
 import { sumInClosedForm } from "../../calculus/summation";
 import { theoremDefinite } from "../../calculus/definiteTheorems";
 import {
@@ -374,6 +376,9 @@ const CHECK_POINTS = [
   509.3, -12.7, -55.1, -230.9, -745.3,
 ];
 const CONSTANTS = new Set(["pi", "e", "tau", "infty"]);
+
+const EXPANSION_NOTE =
+  "Asymptotic expansion: written in powers of the distance to the limit point (and its logarithm), the leading term decides.";
 
 /** Letters that are not called as functions and are not π or e. */
 function freeLetters(node: Node): string[] {
@@ -913,11 +918,19 @@ function limitRow(
     plot: STAND_IN,
   });
   let body: Node;
+  let original: Node;
   let at: Bound;
   try {
-    body = normsToAbs(
-      implicitProducts(parseLatex(cfg, row.body), row.variable)
+    // ⌊u⌋ and ⌈u⌉ as Desmos's floor and ceil, which the parser reads.
+    const typed = row.body
+      .replace(/\\left\\lfloor/g, String.raw`\operatorname{floor}\left(`)
+      .replace(/\\right\\rfloor/g, String.raw`\right)`)
+      .replace(/\\left\\lceil/g, String.raw`\operatorname{ceil}\left(`)
+      .replace(/\\right\\rceil/g, String.raw`\right)`);
+    original = normsToAbs(
+      implicitProducts(parseLatex(cfg, typed), row.variable)
     );
+    body = original;
     const infinity = /^([+-])?\\infty$/.exec(row.to);
     if (infinity) at = { kind: "infinite", sign: infinity[1] === "-" ? -1 : 1 };
     else {
@@ -927,14 +940,54 @@ function limitRow(
         return undecided(`Where ${row.variable} goes needs to be a number.`);
       at = { kind: "finite", node, value };
     }
+    body = prepareForLimit(body, row.variable, at);
   } catch (error) {
     return undecided(messageOf(error));
   }
+  // When the engine cannot decide: the asymptotic expansion, then letters.
+  const fallback = (): CalculusResult => {
+    // The general method: expand in powers of the distance to the limit
+    // point and its logarithm, read the leading term. Exact by construction,
+    // letters kept as letters.
+    const found = limitByExpansionOn(body, row.variable, at, row.side);
+    if (!found)
+      return undecided("Not decided: none of the limit methods settles it.");
+    if (found.kind === "infinite")
+      return {
+        label: "Exact",
+        latex: found.sign > 0 ? String.raw`\infty` : String.raw`-\infty`,
+        note: EXPANSION_NOTE,
+        plot: STAND_IN,
+      };
+    const latex = toLatex(cfg, found.node);
+    const letters = identifiersIn(found.node).filter(
+      (l) => !CONSTANTS.has(l) && l !== "gamma"
+    );
+    // A sum or product replaced by its closed form: checked against the
+    // original at a large n, so a wrong closed form cannot pass silently.
+    if (body !== original && at.kind === "infinite") {
+      const want = safeEvaluate(found.node, {});
+      const got = safeEvaluate(original, { [row.variable]: 4000 * at.sign });
+      if (
+        Number.isFinite(got) &&
+        Math.abs(got - want) > 1e-2 * Math.max(1, Math.abs(want))
+      )
+        return undecided(
+          "Not decided: the expansion and the numbers disagree."
+        );
+    }
+    return {
+      label: letters.length ? "Symbolic" : "Exact",
+      latex,
+      note: EXPANSION_NOTE,
+      plot: letters.length ? STAND_IN : forDesmos(latex),
+    };
+  };
   let answer;
   try {
     ({ answer } = findLimit(body, row.variable, at, row.side));
-  } catch (error) {
-    return undecided(messageOf(error));
+  } catch {
+    return fallback();
   }
   const shown = (limit: Limit) =>
     limit.kind === "infinite"
@@ -979,7 +1032,7 @@ function limitRow(
     case "no-approach":
       return { label: "No limit", note: answer.reason, plot: STAND_IN };
     case "unknown":
-      return undecided("Not decided: none of the limit methods settles it.");
+      return fallback();
   }
 }
 

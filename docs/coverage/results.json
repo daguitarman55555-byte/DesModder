@@ -793,16 +793,16 @@
   "lim-10": {
     "cat": "limits",
     "case": "∞ − ∞ under a cube root",
-    "status": "missing",
-    "label": "Undecided",
-    "why": "Not decided: none of the limit methods settles it."
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{1}{3}"
   },
   "lim-11": {
     "cat": "limits",
     "case": "∞·0 with arctan's tail",
-    "status": "missing",
-    "label": "Undecided",
-    "why": "Not decided: none of the limit methods settles it."
+    "status": "covered",
+    "label": "Exact",
+    "latex": "1"
   },
   "lim-18": {
     "cat": "limits",
@@ -835,16 +835,16 @@
   "lim-16": {
     "cat": "limits",
     "case": "Riemann sum as n → ∞",
-    "status": "missing",
-    "label": "Undecided",
-    "why": "Not decided: none of the limit methods settles it."
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{1}{3}"
   },
   "lim-17": {
     "cat": "limits",
     "case": "Stirling: ⁿ√(n!)/n",
-    "status": "missing",
-    "label": "Undecided",
-    "why": "Not decided: none of the limit methods settles it."
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{1}{e}"
   },
   "lim-22": {
     "cat": "limits",
@@ -905,9 +905,9 @@
   "lim-23": {
     "cat": "limits",
     "case": "symbolic exponent: (xᵃ − 1)/(x − 1)",
-    "status": "missing",
-    "label": "Undecided",
-    "why": "Not decided: none of the limit methods settles it."
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "a"
   },
   "lim-32": {
     "cat": "limits",
@@ -933,9 +933,9 @@
   "lim-28": {
     "cat": "limits",
     "case": "squeeze with an oscillating factor",
-    "status": "missing",
-    "label": "Undecided",
-    "why": "Not decided: none of the limit methods settles it."
+    "status": "covered",
+    "label": "Exact",
+    "latex": "0"
   },
   "lim-37": {
     "cat": "limits",
@@ -954,16 +954,16 @@
   "lim-34": {
     "cat": "limits",
     "case": "floor over x at infinity",
-    "status": "missing",
-    "label": "Undecided",
-    "why": "Parsing threw an error"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "1"
   },
   "lim-35": {
     "cat": "limits",
     "case": "floor of a reciprocal near 0",
-    "status": "missing",
-    "label": "Undecided",
-    "why": "Parsing threw an error"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "1"
   },
   "lim-41": {
     "cat": "limits",
@@ -975,9 +975,9 @@
   "lim-38": {
     "cat": "limits",
     "case": "0^{0} with a log exponent: (π/2 − arctan x)^{1/ln x}",
-    "status": "missing",
-    "label": "Undecided",
-    "why": "Not decided: none of the limit methods settles it."
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{1}{e}"
   },
   "lim-44": {
     "cat": "limits",
@@ -989,9 +989,9 @@
   "lim-40": {
     "cat": "limits",
     "case": "ratio of different roots at 1",
-    "status": "missing",
-    "label": "Undecided",
-    "why": "Not decided: none of the limit methods settles it."
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{2}{3}"
   },
   "lim-45": {
     "cat": "limits",
@@ -1010,9 +1010,9 @@
   "lim-42": {
     "cat": "limits",
     "case": "two symbolic bases (aˣ − bˣ)/x",
-    "status": "missing",
-    "label": "Undecided",
-    "why": "Not decided: none of the limit methods settles it."
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\ln\\left(a\\right)-\\ln\\left(b\\right)"
   },
   "lim-47": {
     "cat": "limits",
@@ -1024,9 +1024,9 @@
   "lim-43": {
     "cat": "limits",
     "case": "symbolic frequencies sin(ax)/sin(bx)",
-    "status": "missing",
-    "label": "Undecided",
-    "why": "Not decided: none of the limit methods settles it."
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{a}{b}"
   },
   "lim-48": {
     "cat": "limits",
@@ -1038,16 +1038,16 @@
   "lim-49": {
     "cat": "limits",
     "case": "Euler–Mascheroni: H_n − ln n",
-    "status": "missing",
-    "label": "Undecided",
-    "why": "Not decided: none of the limit methods settles it."
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\gamma"
   },
   "lim-50": {
     "cat": "limits",
     "case": "a limit of an integral: n∫₀¹ xⁿ dx",
-    "status": "missing",
-    "label": "Undecided",
-    "why": "Not decided: none of the limit methods settles it."
+    "status": "covered",
+    "label": "Exact",
+    "latex": "1"
   },
   "ser-01": {
     "cat": "series",
