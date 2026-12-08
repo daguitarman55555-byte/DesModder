@@ -103,6 +103,13 @@ import {
 } from "./characteristics";
 import { css, heatColor } from "./colors";
 import {
+  goursatProfile,
+  readGoursat,
+  readGoursatData,
+  type Goursat,
+  type GoursatData,
+} from "./goursat";
+import {
   characteristics3D,
   evolution3D,
   secondOrder3D,
@@ -166,6 +173,18 @@ type PDEField =
       row: Row;
       pde: PDE & { inline?: string };
       data?: Data;
+      dataRows: Row[];
+    }
+  | {
+      /** u_xt = F(x, t) with u on two lines (goursat.ts). */
+      kind: "goursat";
+      base?: string;
+      row: Row;
+      pde: Goursat;
+      /** u on t = t₀. */
+      g?: GoursatData;
+      /** u on x = x₀. */
+      h?: GoursatData;
       dataRows: Row[];
     };
 type EvolutionField = Extract<PDEField, { kind: "evolution" }>;
@@ -783,6 +802,16 @@ export default class ODEFields extends PluginController<Settings> {
         this.owned.add(row.id);
         this.statuses.set(row.id, { text, error: true });
       };
+      // u_xt = F(x, t): not an evolution equation, and easier than one.
+      const goursat = readGoursat(latex, cfg, definitions);
+      if (goursat) {
+        this.owned.add(row.id);
+        if ("error" in goursat)
+          this.statuses.set(row.id, { text: goursat.error, error: true });
+        else
+          this.pdes.push({ kind: "goursat", row, pde: goursat, dataRows: [] });
+        continue;
+      }
       const ev = readEvolution(
         latex,
         cfg,
@@ -840,6 +869,24 @@ export default class ODEFields extends PluginController<Settings> {
           rows.indexOf(p.row) < rows.indexOf(row)
       );
       for (const field of above.reverse()) {
+        if (field.kind === "goursat") {
+          const { unknown } = field.pde;
+          const d = readGoursatData(row.latex, unknown, cfg, definitions);
+          if (!d) continue;
+          this.owned.add(row.id);
+          field.dataRows.push(row);
+          if ("error" in d)
+            this.statuses.set(row.id, { text: d.error, error: true });
+          else {
+            if (d.line === "t") field.g = d;
+            else field.h = d;
+            this.statuses.set(row.id, {
+              text: `Data on ${d.line} = ${d.at} · linked to the PDE in ${unknown}`,
+              error: false,
+            });
+          }
+          break;
+        }
         if (field.kind === "evolution") {
           const d = readEvolutionData(row.latex, field.ev, cfg, definitions);
           if (!d) continue;
@@ -936,6 +983,26 @@ export default class ODEFields extends PluginController<Settings> {
           ? `system in ${names.join(", ")}${ev.dims === 2 ? " in x and y" : ""}, solved together numerically by the method of lines`
           : kind;
         field.base = `PDE · ${what}${missing ? ` · ${missing}` : ""}`;
+      } else if (field.kind === "goursat") {
+        const { g, h } = field;
+        const missing = !g
+          ? `add ${unknown}(x, 0) = … below it`
+          : !h
+            ? `add ${unknown}(0, t) = … below it`
+            : "";
+        // The two lines meet at (x₀, t₀), and there the data must agree.
+        if (g && h) {
+          const a = g.f(h.at);
+          const b = h.f(g.at);
+          if (Math.abs(a - b) > 1e-9 * (1 + Math.abs(a))) {
+            this.statuses.set(field.row.id, {
+              text: `The data disagree where the lines meet: ${unknown}(${h.at}, ${g.at}) is ${short(a)} on one and ${short(b)} on the other.`,
+              error: true,
+            });
+            continue;
+          }
+        }
+        field.base = `PDE · mixed derivative, a Goursat problem: ${unknown}_xt integrated in t and in x from the data on two lines${missing ? ` · ${missing}` : ""}`;
       } else
         field.base = `PDE · first order, ${field.pde.kind}, solved numerically along its characteristics${field.data ? "" : ` · add ${unknown}(${field.pde.names[0]}, 0) = … below it`}`;
       this.statuses.set(field.row.id, { text: field.base, error: false });
@@ -1018,7 +1085,8 @@ export default class ODEFields extends PluginController<Settings> {
     definitions: Definitions
   ) {
     if (field.kind === "evolution" && field.system) return;
-    const equation = field.kind === "first" ? field.pde.latex : field.ev.latex;
+    const equation =
+      field.kind === "evolution" ? field.ev.latex : field.pde.latex;
     const data = field.dataRows.map((r) => r.latex);
     if (field.kind === "evolution" && field.ev.inline)
       data.push(`${field.ev.unknown}\\left(x,0\\right)=${field.ev.inline}`);
@@ -1203,6 +1271,8 @@ export default class ODEFields extends PluginController<Settings> {
     const pde = this.pdes.find((p) => p.row.id === id);
     if (!pde || (pde.kind === "evolution" && pde.ev.timeOrder === 0))
       return false;
+    // A Goursat row has one view: the curve at t.
+    if (pde.kind === "goursat") return !this.context?.definitions.has("t");
     return (
       this.viewOf(id, pde.kind) === "Curve at t" &&
       !this.context?.definitions.has("t")
@@ -1598,7 +1668,7 @@ export default class ODEFields extends PluginController<Settings> {
           text: `${field.base ?? "PDE"} · ${note}`,
           error: false,
         });
-      } else if (field.data) {
+      } else if (field.kind === "first" && field.data) {
         out.push(
           ...prefix(characteristics3D(`p${i}`, field.pde, field.data, box))
         );
@@ -2367,6 +2437,10 @@ export default class ODEFields extends PluginController<Settings> {
       this.drawCharacteristics(ctx, field, b, width, height);
       return;
     }
+    if (field.kind === "goursat") {
+      this.drawGoursat(ctx, field, b, width, height);
+      return;
+    }
     const { row, ev, data } = field;
     const members = field.system?.members ?? [field];
     const c = members.indexOf(field);
@@ -2541,6 +2615,54 @@ export default class ODEFields extends PluginController<Settings> {
           (domain.sponge ? ", where waves leave instead of reflecting" : "")
       );
     this.statuses.set(row.id, { text: parts.join(" · "), error: false });
+  }
+
+  /**
+   * A Goursat row: u(x, t) at the slider's t, from the data by quadrature
+   * (goursat.ts), so it draws whether or not a formula is found.
+   */
+  private drawGoursat(
+    ctx: CanvasRenderingContext2D,
+    field: Extract<PDEField, { kind: "goursat" }>,
+    b: Bounds,
+    width: number,
+    height: number
+  ) {
+    const { row, pde, g, h } = field;
+    if (!g || !h) return;
+    const s = this.settingsFor(row.id);
+    const tSlider = this.sliderT();
+    const t = tSlider ?? g.at;
+    const count = Math.max(2, Math.ceil(width / 2));
+    const step = (b.right - b.left) / (count - 1);
+    const xs = Array.from({ length: count }, (_, i) => b.left + i * step);
+    const values = goursatProfile(pde.F, g, h, xs, t);
+    const X = (x: number) => ((x - b.left) / (b.right - b.left)) * width;
+    const Y = (y: number) => ((b.top - y) / (b.top - b.bottom)) * height;
+    ctx.strokeStyle = row.color;
+    ctx.lineWidth = s.curveWidth;
+    ctx.beginPath();
+    let pen = false;
+    values.forEach((v, i) => {
+      const py = Y(v);
+      if (!Number.isFinite(py) || Math.abs(py) > 1e5) pen = false;
+      else if (pen) ctx.lineTo(X(xs[i]), py);
+      else {
+        ctx.moveTo(X(xs[i]), py);
+        pen = true;
+      }
+    });
+    ctx.stroke();
+    this.diagnostics.curves++;
+    const u = pde.unknown;
+    const where =
+      tSlider === undefined
+        ? `${u} at t = ${short(t)}; add a t slider to move in time`
+        : `${u}(x, ${short(t)})`;
+    this.statuses.set(row.id, {
+      text: `${field.base ?? "PDE"} · ${where}`,
+      error: false,
+    });
   }
 
   /** u over the plane at one time: colour per screen cell, with a scale. */

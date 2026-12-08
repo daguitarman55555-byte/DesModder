@@ -59,7 +59,7 @@ import {
   type CalculusResult,
   type CalculusRow,
 } from "./calculus";
-import { desmosDefinitions } from "../../symbolic";
+import { desmosDefinitions, specialFunctionsIn } from "../../symbolic";
 import { SPECIAL_CONSTANTS } from "../../calculus/specialConstants";
 import { releaseNotation, useNotation } from "../../symbolic/notationInstall";
 import { toDesmosNotation } from "../../symbolic/desmosNotation";
@@ -484,6 +484,10 @@ export default class VectorRows extends PluginController {
     for (const [id, result] of this.workOutCalculusRows()) {
       if (result.plot) statements.set(id, result.plot);
       if (result.plot) result.uses?.forEach((u) => uses.add(u));
+      // Whatever the drawing names, however the answer was found: an inner
+      // substitution returns W₀ or Ti₂ without listing it in uses.
+      if (result.plot)
+        for (const symbol of specialFunctionsIn(result.plot)) uses.add(symbol);
       // An answer such as −γ: its constant defined, so the row evaluates.
       for (const c of SPECIAL_CONSTANTS) {
         const name = c.definition.slice(0, c.definition.indexOf("="));

@@ -234,12 +234,31 @@ export function polylog(n: number, z: number): number {
   return total;
 }
 
-/** ζ at a whole number: Bernoulli at 0 and below, the series above 1. */
+/** ζ(3), ζ(5), ζ(7) to double precision: no closed form to compute them from. */
+const ZETA_ODD: Record<number, number> = {
+  3: 1.2020569031595942,
+  5: 1.03692775514337,
+  7: 1.0083492773819227,
+};
+
+/**
+ * ζ at a whole number: Bernoulli at 0 and below and at even s, known
+ * constants at small odd s, the series above. Exact to the last digit,
+ * since polylog's expansion near 1 adds these up.
+ */
 function zetaWhole(s: number): number {
   if (s === 1) return NaN;
   if (s === 0) return -0.5;
   if (s < 0) return (-1) ** -s * (BERNOULLI[1 - s] / (1 - s));
-  return zeta(s);
+  if (s % 2 === 0 && s <= 40) {
+    let factorial = 1;
+    for (let k = 2; k <= s; k++) factorial *= k;
+    return (
+      ((-1) ** (s / 2 + 1) * BERNOULLI[s] * (2 * Math.PI) ** s) /
+      (2 * factorial)
+    );
+  }
+  return ZETA_ODD[s] ?? zeta(s);
 }
 
 /**
@@ -524,6 +543,77 @@ const L = (s: string) => `\\left(${s}\\right)`;
  */
 const T = "t_{sf}";
 const U = "u_{sf}";
+const K = "k_{sf}";
+
+/** A number as Desmos LaTeX, to full precision, without e-notation. */
+function desmosNumber(v: number): string {
+  if (v === 0) return "0";
+  const [mantissa, exponent] = v.toExponential(16).split("e");
+  const e = Number(exponent);
+  return e >= -4 && e <= 4
+    ? String(Number(v.toPrecision(17)))
+    : `${Number(mantissa)}\\cdot10^{${e}}`;
+}
+
+/**
+ * Liₛ(w) for 0 ≤ w ≤ 1 as Desmos LaTeX, the way {@link polylog} computes
+ * it: the power series to w = ½, then the expansion in ln w,
+ *
+ *   Liₛ(w) = Σ_{k≠s−1} ζ(s−k)(ln w)^k/k! + (ln w)^{s−1}(Hₛ₋₁ − ln(−ln w))/(s−1)!,
+ *
+ * whose coefficients ζ(s−k)/k! fall like (2π)^{−k}. Sums, not integrals:
+ * a curve through Li₃ samples it hundreds of times, and Desmos's numerical
+ * integrals made such a curve take minutes to draw.
+ */
+function polylogPositiveLatex(s: number, w: string): string {
+  const lnw = `\\ln${L(w)}`;
+  const coefficients: string[] = [];
+  let factorial = 1;
+  for (let k = 0; k <= 20; k++) {
+    if (k > 0) factorial *= k;
+    coefficients.push(
+      k === s - 1 ? "0" : desmosNumber(zetaWhole(s - k) / factorial)
+    );
+  }
+  let harmonic = 0;
+  for (let k = 1; k < s; k++) harmonic += 1 / k;
+  let sFactorial = 1;
+  for (let k = 2; k < s; k++) sFactorial *= k;
+  const series = `\\sum_{${K}=1}^{40}\\frac{${L(w)}^{${K}}}{${K}^{${s}}}`;
+  const expansion =
+    `\\sum_{${K}=0}^{20}\\left[${coefficients.join(",")}\\right]\\left[${K}+1\\right]${L(lnw)}^{${K}}` +
+    `+\\frac{${L(lnw)}^{${s - 1}}}{${sFactorial}}\\left(${desmosNumber(harmonic)}-\\ln${L(`-${lnw}`)}\\right)`;
+  return `\\left\\{${w}\\le0.5:${series},${w}=1:${desmosNumber(zetaWhole(s))},${expansion}\\right\\}`;
+}
+
+/**
+ * The Desmos definition of Liₛ on [−1, 1]: below −½ by the duplication
+ * formula Liₛ(z) = 2^{1−s}Liₛ(z²) − Liₛ(−z), whose arguments are in (0, 1].
+ */
+function polylogUnitLatex(s: number, z: string): string {
+  return (
+    `\\left\\{${z}<-0.5:` +
+    `2^{${1 - s}}${polylogPositiveLatex(s, `${z}^{2}`)}-${polylogPositiveLatex(s, `-${L(z)}`)},` +
+    `${polylogPositiveLatex(s, z)}\\right\\}`
+  );
+}
+
+function polylogDefinition(s: number): string {
+  return `\\operatorname{Li}_{${s}}${L("z")}=${polylogUnitLatex(s, "z")}`;
+}
+
+/**
+ * Li₂ everywhere below 1: on [−1, 1] as Liₛ is, and below −1 by the
+ * inversion Li₂(z) = −π²/6 − ln²(−z)/2 − Li₂(1/z).
+ */
+function dilogDefinition(): string {
+  const inverse = "\\frac{1}{z}";
+  return (
+    `\\operatorname{Li}_{2}${L("z")}=\\left\\{z<-1:` +
+    `-\\frac{\\pi^{2}}{6}-\\frac{\\left(\\ln${L("-z")}\\right)^{2}}{2}-${polylogUnitLatex(2, inverse)},` +
+    `${polylogUnitLatex(2, "z")}\\right\\}`
+  );
+}
 
 export const SPECIAL_FUNCTIONS: readonly SpecialFunction[] = [
   {
@@ -687,9 +777,7 @@ export const SPECIAL_FUNCTIONS: readonly SpecialFunction[] = [
     notation: `\\operatorname{Li}_{2}${L("#1")}`,
     arity: 1,
     evaluate: dilog,
-    definitions: [
-      `\\operatorname{Li}_{2}${L("z")}=-\\int_{0}^{z}\\frac{\\ln${L(`1-${T}`)}}{${T}}d${T}`,
-    ],
+    definitions: [dilogDefinition()],
     needs: [],
     domain: "z ≤ 1 (beyond 1 it is complex)",
   },
@@ -699,10 +787,7 @@ export const SPECIAL_FUNCTIONS: readonly SpecialFunction[] = [
     notation: `\\operatorname{Li}_{3}${L("#1")}`,
     arity: 1,
     evaluate: (z) => polylog(3, z),
-    // The Bose–Einstein integral, one integral where ∫Li₂/t would nest two.
-    definitions: [
-      `\\operatorname{Li}_{3}${L("z")}=\\frac{z}{2}\\int_{0}^{\\infty}\\frac{${T}^{2}}{e^{${T}}-z}d${T}`,
-    ],
+    definitions: [polylogDefinition(3)],
     needs: [],
     domain: "−1 ≤ z ≤ 1",
   },
@@ -712,9 +797,7 @@ export const SPECIAL_FUNCTIONS: readonly SpecialFunction[] = [
     notation: `\\operatorname{Li}_{4}${L("#1")}`,
     arity: 1,
     evaluate: (z) => polylog(4, z),
-    definitions: [
-      `\\operatorname{Li}_{4}${L("z")}=\\frac{z}{6}\\int_{0}^{\\infty}\\frac{${T}^{3}}{e^{${T}}-z}d${T}`,
-    ],
+    definitions: [polylogDefinition(4)],
     needs: [],
     domain: "−1 ≤ z ≤ 1",
   },

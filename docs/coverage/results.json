@@ -1460,7 +1460,7 @@
     "case": "separable with arctan on both sides",
     "status": "covered",
     "label": "Exact",
-    "latex": "\\operatorname{arctan}\\left(y\\right)=\\operatorname{arctan}\\left(x\\right)+\\operatorname{arctan}\\left(1\\right)-\\operatorname{arctan}\\left(0\\right)"
+    "latex": "y=\\operatorname{tan}\\left(\\operatorname{arctan}\\left(x\\right)+\\operatorname{arctan}\\left(1\\right)-\\operatorname{arctan}\\left(0\\right)\\right)\\left\\{x<1\\right\\}"
   },
   "ode-11": {
     "cat": "odes",
@@ -1733,7 +1733,7 @@
     "case": "Gompertz-type y′ = y ln y",
     "status": "covered",
     "label": "Exact",
-    "latex": "\\operatorname{ln}\\left(\\left|\\operatorname{ln}\\left(y\\right)\\right|\\right)=x"
+    "latex": "y=e^{e^{x}}\\left\\{x<6.56496\\right\\}"
   },
   "ode-49": {
     "cat": "odes",
@@ -1983,8 +1983,9 @@
   "pde-32": {
     "cat": "pdes",
     "case": "mixed derivative u_xt = 1 with data on both axes",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=\\operatorname{sin}\\left(x\\right)+t+tx"
   },
   "pde-35": {
     "cat": "pdes",
@@ -2801,9 +2802,9 @@
   "bm-A04": {
     "cat": "benchmark",
     "case": "A04 Hermite reduction inside z = (x − 1/x)/2",
-    "status": "missing",
-    "label": "Series",
-    "why": ""
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{\\frac{x}{2}-\\frac{1}{2x}}{6\\left(\\left(\\frac{x}{2}-\\frac{1}{2x}\\right)^{2}+1\\right)}+\\frac{\\arctan\\left(\\frac{x}{4}-\\frac{1}{4x}\\right)}{18}+\\frac{\\arctan\\left(\\frac{x}{2}-\\frac{1}{2x}\\right)}{18}+C"
   },
   "bm-A02": {
     "cat": "benchmark",
@@ -2815,23 +2816,23 @@
   "bm-A03": {
     "cat": "benchmark",
     "case": "A03 Lambert W, Gaussian reduction: erf(W₀(x)) and W₀e^{−W₀²}",
-    "status": "missing",
-    "label": "Numerical",
-    "why": ""
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{\\sqrt{\\pi}\\operatorname{erf}\\left(W_{0}\\left(x\\right)\\right)}{4}-\\frac{W_{0}\\left(x\\right)e^{-\\left(W_{0}\\left(x\\right)\\right)^{2}}}{2}+C"
   },
   "bm-A01": {
     "cat": "benchmark",
     "case": "A01 polylogarithm ladder under h = arsinh x + arctan x (Li₂, Li₃, Li₄)",
-    "status": "missing",
-    "label": "Numerical",
-    "why": ""
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "-\\left(2\\left(-\\left(\\left(\\operatorname{arcsinh}\\left(x\\right)+\\arctan\\left(x\\right)\\right)\\operatorname{Li}_{3}\\left(e^{-\\left(\\operatorname{arcsinh}\\left(x\\right)+\\arctan\\left(x\\right)\\right)}\\right)\\right)-\\operatorname{Li}_{4}\\left(e^{-\\left(\\operatorname{arcsinh}\\left(x\\right)+\\arctan\\left(x\\right)\\right)}\\right)\\right)-\\left(\\operatorname{arcsinh}\\left(x\\right)+\\arctan\\left(x\\right)\\right)^{2}\\operatorname{Li}_{2}\\left(e^{-\\left(\\operatorname{arcsinh}\\left(x\\right)+\\arctan\\left(x\\right)\\right)}\\right)\\right)+C"
   },
   "bm-A08": {
     "cat": "benchmark",
     "case": "A08 inverse tangent integral, Im Li₂(it) with t = √ln(1+x)",
-    "status": "missing",
-    "label": "Numerical",
-    "why": ""
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\ln\\left(\\sqrt{\\ln\\left(1+x\\right)}\\right)\\arctan\\left(\\sqrt{\\ln\\left(1+x\\right)}\\right)-\\operatorname{Ti}_{2}\\left(\\sqrt{\\ln\\left(1+x\\right)}\\right)+C"
   },
   "bm-A05": {
     "cat": "benchmark",
@@ -2843,23 +2844,23 @@
   "bm-A06": {
     "cat": "benchmark",
     "case": "A06 shifted exponential integrals Ei(2t) − e^{−2}Ei(2t + 2), t = ln(1+x²)",
-    "status": "missing",
-    "label": "Series",
-    "why": ""
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\operatorname{Ei}\\left(2\\ln\\left(1+x^{2}\\right)\\right)-\\frac{\\operatorname{Ei}\\left(2\\left(\\ln\\left(1+x^{2}\\right)+1\\right)\\right)}{e^{2}}+C"
   },
   "bm-A07": {
     "cat": "benchmark",
     "case": "A07 Bessel product t²(J₀² + J₁²)/2, t = arctan eˣ (₀F₁ typed as J₀)",
-    "status": "missing",
-    "label": "Numerical",
-    "why": ""
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{\\left(\\arctan\\left(e^{x}\\right)\\right)^{2}\\left(\\left(\\operatorname{BesselJ}\\left(0,\\arctan\\left(e^{x}\\right)\\right)\\right)^{2}+\\left(\\operatorname{BesselJ}\\left(1,\\arctan\\left(e^{x}\\right)\\right)\\right)^{2}\\right)}{2}+C"
   },
   "bm-A10": {
     "cat": "benchmark",
     "case": "A10 Fresnel S through arctan(sinh x) = arcsin(tanh x)",
-    "status": "missing",
-    "label": "Series",
-    "why": ""
+    "status": "covered",
+    "label": "Symbolic",
+    "latex": "\\frac{\\arcsin\\left(\\tanh\\left(x\\right)\\right)\\sin\\left(\\left(\\arcsin\\left(\\tanh\\left(x\\right)\\right)\\right)^{2}\\right)}{2}-\\frac{\\sqrt{\\frac{\\pi}{2}}\\operatorname{FresnelS}\\left(\\sqrt{\\frac{2}{\\pi}}\\arcsin\\left(\\tanh\\left(x\\right)\\right)\\right)}{2}+C"
   },
   "bm-A09": {
     "cat": "benchmark",
@@ -2892,23 +2893,23 @@
   "bm-D06": {
     "cat": "benchmark",
     "case": "D06 logarithmic Frullani: (ln²2 − ln²3)/2 − γ ln(3/2)",
-    "status": "missing",
-    "label": "Numerical",
-    "why": ""
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\gamma\\ln\\left(2\\right)+\\frac{\\left(\\ln\\left(2\\right)\\right)^{2}}{2}-\\gamma\\ln\\left(3\\right)-\\frac{\\left(\\ln\\left(3\\right)\\right)^{2}}{2}"
   },
   "bm-D07": {
     "cat": "benchmark",
     "case": "D07 Dirichlet beta: ∫ arsinh⁴x/(2(1+x²)) = 5π⁵/64",
-    "status": "missing",
-    "label": "Numerical",
-    "why": ""
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{5\\pi^{5}}{64}"
   },
   "bm-D08": {
     "cat": "benchmark",
     "case": "D08 Gaussian log moments: (√π/8)((γ + 2ln 2)² + π²/2)",
-    "status": "missing",
-    "label": "Numerical",
-    "why": ""
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{\\gamma^{2}\\sqrt{\\pi}}{8}+\\frac{\\ln\\left(2\\right)\\gamma\\sqrt{\\pi}}{2}+\\frac{\\left(\\ln\\left(2\\right)\\right)^{2}\\sqrt{\\pi}}{2}+\\frac{\\pi^{2}\\sqrt{\\pi}}{16}"
   },
   "bm-D09": {
     "cat": "benchmark",
@@ -2927,9 +2928,9 @@
   "bm-D10": {
     "cat": "benchmark",
     "case": "D10 quadratic Mellin kernel: 16π³/(81√3)",
-    "status": "missing",
-    "label": "Numerical",
-    "why": ""
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{16\\left(\\pi^{3}\\sqrt{3}\\right)}{243}"
   },
   "bm-D03": {
     "cat": "benchmark",
@@ -2950,7 +2951,7 @@
     "case": "O02 linear with Fresnel forcing: e^{−h²}√(π/2)C(√(2/π)h), h = arsinh x",
     "status": "missing",
     "label": "Numerical",
-    "why": "The derivative of arcsinh is not known."
+    "why": "A product of two expressions that both contain the variable needs integration by parts, and neither factor is a polynomial this can reduce."
   },
   "bm-O04": {
     "cat": "benchmark",
@@ -2997,9 +2998,9 @@
   "bm-P01": {
     "cat": "benchmark",
     "case": "P01 transport at speed √(1+x²)/(1+t)",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "PDE · first order, linear, solved numerically along its characteristics · 181 characteristics, x across, t up"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=e^{-\\left(\\operatorname{arcsinh}\\left(\\operatorname{sinh}\\left(\\operatorname{arcsinh}\\left(x\\right)-\\operatorname{ln}\\left(\\left|t+1\\right|\\right)\\right)\\right)\\right)^{2}}"
   },
   "bm-O06": {
     "cat": "benchmark",
