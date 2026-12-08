@@ -50,6 +50,7 @@ export {
   toLatex,
 } from "./latex";
 export { implicitProducts } from "./products";
+export { pythagorean } from "./pythagorean";
 export { condense, type Condensed } from "./condense";
 export {
   expand,

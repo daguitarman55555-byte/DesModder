@@ -33,8 +33,8 @@ import {
   type Form,
   type VectorRow,
 } from "./syntax";
-import { definitionsOf, workOut, type Worked } from "./symbolic";
-import { buildConfigFromGlobals } from "../../../text-mode-core";
+import { definitionsOf, workOut, type Context, type Worked } from "./symbolic";
+import { buildConfigFromGlobals, type Config } from "../../../text-mode-core";
 import {
   attachedVector,
   curveOfRow,
@@ -227,6 +227,8 @@ export default class VectorRows extends PluginController {
   >();
   private calculusResults = new Map<string, CalculusResult>();
   private calculusCache = new Map<string, CalculusResult>();
+  /** Worked vector rows by what they depend on: integrals are slow. */
+  private workedCache = new Map<string, Worked | null>();
   /** ∂ and ∇ rows, read this pass, and what they work out to. */
   private readonly nablaRows = new Map<string, { row: Row; nabla: NablaRow }>();
   private nablaResults = new Map<string, NablaResult>();
@@ -751,6 +753,48 @@ export default class VectorRows extends PluginController {
     }
   }
 
+  /** What vector and ∇ rows can name: vectors, curves, fields, rows, ∫. */
+  private vectorContext(cfg: Config) {
+    const reads = [...this.reads.values()];
+    const vectors = definitionsOf(reads.map(({ read }) => read));
+    const curves = [];
+    const fields = [];
+    for (const { read } of reads) {
+      if (read.kind === "curve")
+        curves.push({
+          native: read.native,
+          parameter: read.parameter,
+          parts: [read.x, read.y, ...(read.z === undefined ? [] : [read.z])],
+        });
+      if (read.kind === "field")
+        fields.push({
+          native: read.native,
+          variables: read.z === undefined ? ["x", "y"] : ["x", "y", "z"],
+          parts: [read.x, read.y, ...(read.z === undefined ? [] : [read.z])],
+        });
+    }
+    const latexes = this.rows.map((r) => r.latex);
+    const functions = functionDefinitions(latexes);
+    const { dims } = this;
+    const integrate = (latex: string) => {
+      const row = readCalculusRow(latex);
+      if (!row) return undefined;
+      const result = workOutCalculus(row, functions, cfg, dims, latexes);
+      return result.label === "Exact" || result.label === "Symbolic"
+        ? result.latex
+        : undefined;
+    };
+    const context: Context = { vectors, curves, fields, latexes, integrate };
+    const contextKey = JSON.stringify([
+      [...vectors],
+      curves,
+      fields,
+      latexes,
+      dims,
+    ]);
+    return { context, contextKey };
+  }
+
   /**
    * Each vector and expression row worked out symbolically. Only shown where
    * it says more than the row: not for a vector typed as ⟨…⟩ itself.
@@ -765,7 +809,9 @@ export default class VectorRows extends PluginController {
     } catch {
       return;
     }
-    const definitions = definitionsOf(reads.map(({ read }) => read));
+    const { context, contextKey } = this.vectorContext(cfg);
+    const { dims } = this;
+    const kept = new Map<string, Worked | null>();
     for (const { row, read } of reads) {
       const value =
         read.kind === "vector"
@@ -776,9 +822,14 @@ export default class VectorRows extends PluginController {
       if (value === undefined) continue;
       // ⟨k, 1⟩ worked out is ⟨k, 1⟩ again: nothing to add.
       if (read.kind === "vector" && components(value)) continue;
-      const worked = workOut(value, definitions, this.dims, cfg);
+      const key = `${value}|${contextKey}`;
+      const worked = this.workedCache.has(key)
+        ? this.workedCache.get(key)
+        : (workOut(value, context, dims, cfg) ?? null);
+      kept.set(key, worked ?? null);
       if (worked) this.worked.set(row.id, worked);
     }
+    this.workedCache = kept;
   }
 
   /**
@@ -875,16 +926,38 @@ export default class VectorRows extends PluginController {
       if (read.kind === "field")
         fields.set(read.name, [read.x, read.y, ...(read.z ? [read.z] : [])]);
     const kept = new Map<string, NablaResult>();
-    for (const [id, { nabla }] of this.nablaRows) {
-      const key = JSON.stringify([nabla, this.dims, [...scalars], [...fields]]);
+    for (const [id, { row, nabla }] of this.nablaRows) {
+      const key = JSON.stringify([
+        nabla,
+        nabla.kind === "unknown" ? row.latex : null,
+        this.dims,
+        [...scalars],
+        [...fields],
+      ]);
       const result =
         this.nablaCache.get(key) ??
-        workOutNabla(nabla, scalars, fields, cfg, this.dims);
+        (nabla.kind === "unknown"
+          ? this.nablaByOperators(row.latex, cfg)
+          : workOutNabla(nabla, scalars, fields, cfg, this.dims));
       kept.set(key, result);
       out.set(id, result);
     }
     this.nablaCache = kept;
     return out;
+  }
+
+  /**
+   * A ∇ row in no fixed form — ∇×∇f, ∇·(∇×F), ∇f(1, 2, 3)·û — worked out
+   * with ∇ as an operator on whatever follows it.
+   */
+  private nablaByOperators(latex: string, cfg: Config): NablaResult {
+    const { context } = this.vectorContext(cfg);
+    const worked = workOut(latex, context, this.dims, cfg);
+    if (!worked) return { label: "Not yet" };
+    const parts = components(worked.latex);
+    return parts
+      ? { label: "Exact", parts }
+      : { label: "Exact", latex: worked.latex };
   }
 
   /** The curves vectors can be attached to: every other row that draws one. */
@@ -1368,7 +1441,10 @@ export default class VectorRows extends PluginController {
         { isError?: boolean; errorMessage?: string } | undefined
       >
     )[id];
-    if (analysis?.isError && analysis.errorMessage)
+    // A row Desmos cannot evaluate (r⃗(t) with t free, ∫ of a vector) may
+    // still be worked out symbolically; then that is the answer.
+    const workedFirst = this.worked.get(id)?.latex;
+    if (analysis?.isError && analysis.errorMessage && workedFirst === undefined)
       return {
         label: "Vector",
         error: friendlyMessage(analysis.errorMessage),
@@ -1429,7 +1505,11 @@ export default class VectorRows extends PluginController {
     // A ∂ still being typed, or one in an equation another plugin reads,
     // such as ∂T/∂t = ∇²T: no line. A hint there read as a parse error
     // (Rafael, 2026-12-07).
-    if (!result || this.nablaRows.get(id)?.nabla.kind === "unknown")
+    if (
+      !result ||
+      (this.nablaRows.get(id)?.nabla.kind === "unknown" &&
+        result.label === "Not yet")
+    )
       return undefined;
     if (result.error) return { label: result.label, error: result.error };
     const exact = result.parts

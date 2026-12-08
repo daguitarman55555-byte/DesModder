@@ -2149,9 +2149,9 @@
   "vec-08": {
     "cat": "vectors",
     "case": "triangle area from three points",
-    "status": "missing",
-    "label": "Vector",
-    "why": "Try adding 'z=' to the beginning of this equation."
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "\\frac{7}{2}"
   },
   "vec-09": {
     "cat": "vectors",
@@ -2177,9 +2177,9 @@
   "vec-10": {
     "cat": "vectors",
     "case": "distance from a point to a line in space",
-    "status": "missing",
-    "label": "Vector",
-    "why": "Cannot take the cross product of a number and a 3d vector."
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "\\frac{\\sqrt{2}}{3}"
   },
   "vec-15": {
     "cat": "vectors",
@@ -2212,98 +2212,100 @@
   "vec-19": {
     "cat": "vectors",
     "case": "circulation of a rotation field around a circle",
-    "status": "missing",
-    "label": "Vector",
-    "why": "Function 'F⃗' requires 2 arguments. For example, try typing: F⃗(1, 2)."
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "2\\pi"
   },
   "vec-20": {
     "cat": "vectors",
     "case": "work of a conservative field (path independence)",
-    "status": "missing",
-    "label": "Vector",
-    "why": "Function 'F⃗' requires 3 arguments. For example, try typing: F⃗(1, 2, 3)."
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "6"
   },
   "vec-17": {
     "cat": "vectors",
     "case": "directional derivative at a point",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{34}{3}"
   },
   "vec-18": {
     "cat": "vectors",
     "case": "gradient evaluated at a point",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\left\\langle 4,3\\right\\rangle"
   },
   "vec-21": {
     "cat": "vectors",
     "case": "arc length of a helix",
-    "status": "missing",
+    "status": "covered",
     "label": "Vector expression",
-    "why": ""
+    "latex": "2\\left(\\pi\\sqrt{2}\\right)"
   },
   "vec-22": {
     "cat": "vectors",
     "case": "curvature of a twisted cubic",
-    "status": "missing",
-    "label": "Vector",
-    "why": "Try adding 'z=' to the beginning of this equation."
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "\\frac{\\sqrt{36t^{4}+36t^{2}+4}}{\\left(9t^{4}+4t^{2}+1\\right)^{\\frac{3}{2}}}"
   },
   "vec-23": {
     "cat": "vectors",
     "case": "unit tangent of a helix",
-    "status": "missing",
-    "label": "Vector",
-    "why": "Too many variables. Try defining 't'."
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "\\left\\langle -\\frac{\\operatorname{sin}\\left(t\\right)}{\\sqrt{2}},\\frac{\\operatorname{cos}\\left(t\\right)}{\\sqrt{2}},\\frac{1}{\\sqrt{2}}\\right\\rangle"
   },
   "vec-24": {
     "cat": "vectors",
     "case": "velocity of a conical spiral",
-    "status": "missing",
-    "label": "Vector",
-    "why": "Too many variables. Try defining 't'."
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "\\left\\langle e^{t}\\operatorname{cos}\\left(t\\right)-e^{t}\\operatorname{sin}\\left(t\\right),e^{t}\\operatorname{sin}\\left(t\\right)+e^{t}\\operatorname{cos}\\left(t\\right),e^{t}\\right\\rangle"
   },
   "vec-25": {
     "cat": "vectors",
     "case": "definite integral of a vector function",
-    "status": "missing",
-    "label": "Vector",
-    "why": "Cannot take the integral of a 3d vector."
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "\\left\\langle \\frac{1}{3},e-1,\\frac{2}{\\pi}\\right\\rangle"
   },
   "vec-26": {
     "cat": "vectors",
     "case": "derivative of a dot product of vector functions",
-    "status": "missing",
-    "label": "Vector",
-    "why": "Too many variables. Try defining 'a⃗', 't' or 'b⃗'."
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "t\\operatorname{cos}\\left(t\\right)+2t+\\operatorname{sin}\\left(t\\right)+1"
   },
   "vec-27": {
     "cat": "vectors",
     "case": "tangential acceleration",
-    "status": "missing",
-    "label": "Vector",
-    "why": "Try adding 'y=' to the beginning of this equation."
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "\\frac{4t}{\\sqrt{4t^{2}+1}}"
   },
   "vec-28": {
     "cat": "vectors",
     "case": "symbolic components in a cross product",
-    "status": "missing",
-    "label": "Vector",
-    "why": "Too many variables. Try defining 'a', 'b' or 'c'."
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "\\left\\langle 0,c,-b\\right\\rangle"
   },
   "vec-29": {
     "cat": "vectors",
     "case": "speed simplified symbolically",
-    "status": "missing",
-    "label": "Vector",
-    "why": "Try adding 'z=' to the beginning of this equation."
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "\\sqrt{t^{2}+1}"
   },
   "vec-30": {
     "cat": "vectors",
     "case": "derivative of a magnitude",
-    "status": "missing",
-    "label": "Vector",
-    "why": "Try adding 'y=' to the beginning of this equation."
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "\\frac{4t^{3}+2t}{2\\sqrt{t^{4}+t^{2}}}"
   },
   "vec-34": {
     "cat": "vectors",
@@ -2315,8 +2317,9 @@
   "vec-31": {
     "cat": "vectors",
     "case": "identity: curl of a gradient is zero",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\left\\langle 0,0,0\\right\\rangle"
   },
   "vec-35": {
     "cat": "vectors",
@@ -2328,8 +2331,9 @@
   "vec-32": {
     "cat": "vectors",
     "case": "identity: divergence of a curl is zero",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "0"
   },
   "vec-38": {
     "cat": "vectors",
@@ -2341,8 +2345,9 @@
   "vec-33": {
     "cat": "vectors",
     "case": "vector Laplacian, component by component",
-    "status": "unread",
-    "why": "no plugin claimed the row"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\left\\langle 2y,2z,2x\\right\\rangle"
   },
   "vec-36": {
     "cat": "vectors",
@@ -2361,16 +2366,16 @@
   "vec-40": {
     "cat": "vectors",
     "case": "line integral of a non-conservative field along a helix",
-    "status": "missing",
-    "label": "Vector",
-    "why": "Function 'F⃗' requires 3 arguments. For example, try typing: F⃗(1, 2, 3)."
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "-\\pi"
   },
   "vec-41": {
     "cat": "vectors",
     "case": "scalar line integral ∫ f ds",
-    "status": "missing",
-    "label": "Vector",
-    "why": "Function 'f' requires 2 arguments. For example, try typing: f(1, 2)."
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "\\frac{2\\sqrt{5}}{3}"
   },
   "vec-44": {
     "cat": "vectors",
@@ -2382,16 +2387,16 @@
   "vec-42": {
     "cat": "vectors",
     "case": "area by Green's theorem (ellipse)",
-    "status": "missing",
-    "label": "Vector",
-    "why": "Function 'F⃗' requires 2 arguments. For example, try typing: F⃗(1, 2)."
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "6\\pi"
   },
   "vec-43": {
     "cat": "vectors",
     "case": "planar cross product (a scalar)",
-    "status": "missing",
-    "label": "Vector",
-    "why": "Cannot multiply a vector by a vector."
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "-2"
   },
   "vec-37": {
     "cat": "vectors",
@@ -2403,30 +2408,30 @@
   "vec-45": {
     "cat": "vectors",
     "case": "distance from a point to a plane",
-    "status": "missing",
-    "label": "Vector",
-    "why": "Try adding 'z=' to the beginning of this equation."
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "\\frac{\\left|2\\left(3-1\\right)+-1\\left(1-0\\right)+2\\left(4-0\\right)\\right|}{3}"
   },
   "vec-46": {
     "cat": "vectors",
     "case": "vector between named points",
-    "status": "missing",
-    "label": "Vector",
-    "why": "Try adding 'z=' to the beginning of this equation."
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "\\left\\langle 3,-2,-4\\right\\rangle"
   },
   "vec-47": {
     "cat": "vectors",
     "case": "unit normal of a circle",
-    "status": "missing",
-    "label": "Vector",
-    "why": "Too many variables. Try defining 't'."
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "\\left\\langle -\\operatorname{cos}\\left(t\\right),-\\operatorname{sin}\\left(t\\right)\\right\\rangle"
   },
   "vec-48": {
     "cat": "vectors",
     "case": "speed of a cusp curve",
-    "status": "missing",
-    "label": "Vector",
-    "why": "Try adding 'y=' to the beginning of this equation."
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "\\sqrt{9t^{4}+4t^{2}}"
   },
   "vec-50": {
     "cat": "vectors",
@@ -2438,9 +2443,9 @@
   "vec-49": {
     "cat": "vectors",
     "case": "derivative of r × r′ is r × r″",
-    "status": "missing",
-    "label": "Vector",
-    "why": "Too many variables. Try defining 't'."
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "\\left\\langle t^{2}\\operatorname{sin}\\left(t\\right)+2\\operatorname{sin}\\left(t\\right),-\\left(t^{2}\\operatorname{cos}\\left(t\\right)\\right)-2\\operatorname{cos}\\left(t\\right),0\\right\\rangle"
   },
   "mat-01": {
     "cat": "matrices",

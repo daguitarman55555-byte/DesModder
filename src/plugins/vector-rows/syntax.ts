@@ -504,7 +504,12 @@ export function readRow(
   dims: Dimensions = 2
 ): VectorRow | undefined {
   if (!isVectorRow(raw)) return undefined;
-  const latex = normalizeForms(raw.trim(), dims);
+  // The arrow over the call too, a⃗(t) typed as \overrightarrow{a(t)}: the
+  // same vector function.
+  const latex = normalizeForms(raw.trim(), dims).replace(
+    /^\\overrightarrow\{([A-Za-z])\\left\(([^()]*)\\right\)\}=/,
+    String.raw`\overrightarrow{$1}\left($2\right)=`
+  );
   const fn = FUNCTION.exec(latex);
   if (fn) {
     const [, name, argText, rhs] = fn;

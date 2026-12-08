@@ -1,3 +1,4 @@
+import { rewriteNabla } from "./symbolic";
 import {
   formatText,
   formatVector,
@@ -327,5 +328,34 @@ describe("other ways to write a vector", () => {
           3
         )
       ).toBe(String.raw`\overrightarrow{v}=` + A("4", "-1", "x"));
+  });
+});
+
+describe("∇ as an operator", () => {
+  const op = (name: string, inner: string) =>
+    String.raw`\operatorname{${name}}\left(${inner}\right)`;
+  test("∇×∇f is curl of grad, innermost first", () => {
+    expect(rewriteNabla(String.raw`∇\times∇f`)).toBe(
+      op("vcurl", op("vgrad", "f"))
+    );
+  });
+  test("∇·(∇×F⃗) keeps the bracket", () => {
+    const F = String.raw`\overrightarrow{F}`;
+    expect(rewriteNabla(String.raw`∇\cdot\left(∇\times${F}\right)`)).toBe(
+      op("vdiv", String.raw`\left(${op("vcurl", F)}\right)`)
+    );
+  });
+  test("∇²F⃗ is the Laplacian", () => {
+    expect(rewriteNabla(String.raw`∇^{2}\overrightarrow{F}`)).toBe(
+      op("vlap", String.raw`\overrightarrow{F}`)
+    );
+  });
+  test("∇f(1,2,3) is the gradient at that point", () => {
+    expect(rewriteNabla(String.raw`∇f\left(1,2,3\right)`)).toBe(
+      op("vat", `${op("vgrad", "f")},1,2,3`)
+    );
+  });
+  test("no ∇, nothing to do", () => {
+    expect(rewriteNabla("x+1")).toBeUndefined();
   });
 });
