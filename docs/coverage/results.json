@@ -1411,7 +1411,7 @@
     "case": "Riccati with constant coefficients y′ = y² − 1",
     "status": "covered",
     "label": "Exact",
-    "latex": "y=-1+\\frac{1}{\\frac{e^{2x}}{2}+\\frac{1}{2}}"
+    "latex": "y=-\\frac{-1+e^{-2x}}{-e^{-2x}-1}"
   },
   "ode-03": {
     "cat": "odes",
@@ -1425,14 +1425,14 @@
     "case": "homogeneous (x² + y²)/(xy)",
     "status": "covered",
     "label": "Exact",
-    "latex": "y=\\sqrt{\\left(4+2\\operatorname{ln}\\left(\\left|x\\right|\\right)\\right)x^{2}}\\left\\{x>e^{-2}\\right\\}"
+    "latex": "y=\\sqrt{2\\left(\\operatorname{ln}\\left(x\\right)+2\\right)}x\\left\\{x>e^{-2}\\right\\}"
   },
   "ode-07": {
     "cat": "odes",
     "case": "logistic with harvesting",
     "status": "covered",
     "label": "Exact",
-    "latex": "y=\\frac{1}{3}+\\frac{1}{3e^{-\\frac{x}{3}}+3}"
+    "latex": "y=-\\frac{\\frac{1}{3}+\\frac{2e^{\\frac{x}{3}}}{3}}{-e^{\\frac{x}{3}}-1}"
   },
   "ode-05": {
     "cat": "odes",
@@ -1450,9 +1450,9 @@
   "ode-09": {
     "cat": "odes",
     "case": "homogeneous with tan(y/x)",
-    "status": "missing",
-    "label": "Integral curve, ending at an equilibrium",
-    "why": "That point gives no finite value for the constant — it may be an equilibrium the family never leaves."
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\operatorname{arcsin}\\left(2x\\operatorname{sin}\\left(\\frac{\\pi}{6}\\right)\\right)x\\left\\{x>-1\\right\\}\\left\\{x<1\\right\\}"
   },
   "ode-06": {
     "cat": "odes",
@@ -1548,9 +1548,9 @@
   "ode-22": {
     "cat": "odes",
     "case": "Bessel equation of order ½",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to y"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\frac{\\left(0.8414709848078965\\left(-0.5\\operatorname{sin}\\left(1\\right)+\\operatorname{cos}\\left(1\\right)\\right)-0.11956681346419151\\operatorname{sin}\\left(1\\right)\\right)\\left(x^{-0.5}\\operatorname{cos}\\left(x\\right)\\right)}{\\operatorname{cos}\\left(1\\right)\\left(-0.5\\operatorname{sin}\\left(1\\right)+\\operatorname{cos}\\left(1\\right)\\right)-\\operatorname{sin}\\left(1\\right)\\left(-0.5\\operatorname{cos}\\left(1\\right)-\\operatorname{sin}\\left(1\\right)\\right)}+\\frac{\\left(0.11956681346419151\\operatorname{cos}\\left(1\\right)-0.8414709848078965\\left(-0.5\\operatorname{cos}\\left(1\\right)-\\operatorname{sin}\\left(1\\right)\\right)\\right)\\left(x^{-0.5}\\operatorname{sin}\\left(x\\right)\\right)}{\\operatorname{cos}\\left(1\\right)\\left(-0.5\\operatorname{sin}\\left(1\\right)+\\operatorname{cos}\\left(1\\right)\\right)-\\operatorname{sin}\\left(1\\right)\\left(-0.5\\operatorname{cos}\\left(1\\right)-\\operatorname{sin}\\left(1\\right)\\right)}"
   },
   "ode-23": {
     "cat": "odes",
@@ -1569,23 +1569,23 @@
   "ode-25": {
     "cat": "odes",
     "case": "nonlinear autonomous y″ = 2y³",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to y"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=-\\frac{1}{-1+x}"
   },
   "ode-26": {
     "cat": "odes",
     "case": "linear in x as a function of y",
-    "status": "missing",
-    "label": "Integral curve, ending at an equilibrium",
-    "why": "This is not separable into a function of x times a function of y, and no other method is available here."
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\frac{x}{y}-y=-1"
   },
   "ode-27": {
     "cat": "odes",
     "case": "Riccati with a known rational particular solution",
     "status": "covered",
     "label": "Exact",
-    "latex": "y=\\frac{x^{2}}{\\frac{x^{3}}{3}+\\frac{1}{6}}-\\frac{1}{x}\\left\\{x>-2.52146e-27\\right\\}"
+    "latex": "y=\\frac{1-4x^{3}}{x\\left(-2x^{3}-1\\right)}\\left\\{x>-2.52146e-27\\right\\}"
   },
   "ode-28": {
     "cat": "odes",
@@ -1604,16 +1604,16 @@
   "ode-30": {
     "cat": "odes",
     "case": "integrating factor μ(x) for a non-exact equation",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "That point gives no finite value for the constant — it may be an equilibrium the family never leaves."
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\operatorname{ln}\\left(x\\right)+\\frac{\\operatorname{ln}\\left(\\left|\\frac{y}{x}+2\\right|\\right)}{4}+\\frac{\\operatorname{ln}\\left(\\left|\\frac{y}{x}\\right|\\right)}{4}=\\frac{\\operatorname{ln}\\left(3\\right)}{4}"
   },
   "ode-31": {
     "cat": "odes",
     "case": "shifted homogeneous (x+y+1)/(x−y+3)",
-    "status": "missing",
-    "label": "Integral curve, ending at an equilibrium",
-    "why": "This is not separable into a function of x times a function of y, and no other method is available here."
+    "status": "covered",
+    "label": "Exact",
+    "latex": "2\\operatorname{ln}\\left(x+2\\right)-2\\operatorname{arctan}\\left(\\frac{y-1}{x+2}\\right)+\\operatorname{ln}\\left(\\left|\\left(\\frac{y-1}{x+2}\\right)^{2}+1\\right|\\right)=2\\operatorname{ln}\\left(2\\right)+2\\operatorname{arctan}\\left(\\frac{1}{2}\\right)+\\operatorname{ln}\\left(\\frac{5}{4}\\right)"
   },
   "ode-32": {
     "cat": "odes",
@@ -1639,9 +1639,9 @@
   "ode-36": {
     "cat": "odes",
     "case": "curvature equation (a circle)",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to y"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=1-\\sqrt{1-x^{2}}"
   },
   "ode-34": {
     "cat": "odes",
@@ -1662,7 +1662,7 @@
     "case": "Bernoulli with variable coefficients xy′ + y = x³y²",
     "status": "covered",
     "label": "Exact",
-    "latex": "y=\\frac{1}{\\left(\\frac{3}{2}-\\frac{x^{2}}{2}\\right)x}\\left\\{x>6.23781e-29\\right\\}\\left\\{x<\\sqrt{3}\\right\\}"
+    "latex": "y=-\\frac{2}{x^{3}-3x}\\left\\{x>6.23781e-29\\right\\}\\left\\{x<\\sqrt{3}\\right\\}"
   },
   "ode-39": {
     "cat": "odes",
@@ -1674,9 +1674,9 @@
   "ode-41": {
     "cat": "odes",
     "case": "homogeneous Riccati (y² + 2xy)/x²",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "That point gives no finite value for the constant — it may be an equilibrium the family never leaves."
+    "status": "covered",
+    "label": "Exact",
+    "latex": "\\operatorname{ln}\\left(x\\right)-\\operatorname{ln}\\left(\\left|\\frac{y}{y+x}\\right|\\right)=-\\operatorname{ln}\\left(\\frac{1}{2}\\right)"
   },
   "ode-40": {
     "cat": "odes",
@@ -1718,7 +1718,7 @@
     "case": "homogeneous x/y + y/x",
     "status": "covered",
     "label": "Exact",
-    "latex": "y=\\sqrt{\\left(1+2\\operatorname{ln}\\left(\\left|x\\right|\\right)\\right)x^{2}}\\left\\{x>e^{-\\frac{1}{2}}\\right\\}"
+    "latex": "y=\\sqrt{2\\operatorname{ln}\\left(x\\right)+1}x\\left\\{x>e^{-\\frac{1}{2}}\\right\\}"
   },
   "ode-48": {
     "cat": "odes",
@@ -1737,9 +1737,9 @@
   "ode-49": {
     "cat": "odes",
     "case": "homogeneous with a log: (y/x)ln(y/x)",
-    "status": "missing",
-    "label": "Integral curve, ending at an equilibrium",
-    "why": "This is not separable into a function of x times a function of y, and no other method is available here."
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=e^{1-x}x"
   },
   "ode-50": {
     "cat": "odes",
