@@ -151,7 +151,7 @@ export function evaluate(node: Node, bindings: Bindings): number {
         );
       // Γ, ψ, Li₂, Si, Ei and the rest (special.ts), looked up at call time
       // because that module imports gamma from this one.
-      const special = specialFunction(node.callee.symbol);
+      const special = specialFunction(incompleteName(node));
       if (special === undefined || special.arity !== node.args.length)
         return NaN;
       return special.evaluate(
@@ -345,4 +345,20 @@ export function compareOnSamples(
       return { verdict: "disagree", checked };
   }
   return { verdict: checked >= needed ? "agree" : "insufficient", checked };
+}
+
+/**
+ * A call's special-function symbol, with Γ(a, x) and γ(a, x), as the
+ * textbook writes the incomplete gamma functions, read as Gamma_inc and
+ * gamma_inc: Γ with one argument is the gamma function and γ alone is
+ * Euler's constant.
+ */
+export function incompleteName(node: {
+  callee: { symbol: string };
+  args: readonly unknown[];
+}): string {
+  const { symbol } = node.callee;
+  if (node.args.length === 2 && (symbol === "Gamma" || symbol === "gamma"))
+    return `${symbol}_inc`;
+  return symbol;
 }

@@ -135,9 +135,81 @@ function oneTerm(
         : divide(constant, f.node);
     else (f.inNumerator ? top : bottom).push(f.node);
   }
-  const shaped = shape(top, bottom, variable);
+  const shaped =
+    shape(top, bottom, variable) ?? gammaShape(top, bottom, variable);
   if (shaped === undefined) return undefined;
   return { value: fold(multiply(constant, shaped.value)), uses: shaped.uses };
+}
+
+/**
+ * xˢ e^{kx+b} with k < 0 and s not a whole number (Special-01): with
+ * c = −k, t = cx turns it into the tail of Γ's integral,
+ *
+ *   ∫ xˢ e^{−cx+b} dx = −e^{b} c^{−(s+1)} Γ(s+1, cx),
+ *
+ * the upper incomplete gamma function. Whole s is elementary and half-whole
+ * s is erf plus elementary, both found by the shapes before this one.
+ */
+function gammaShape(
+  top: Node[],
+  bottom: Node[],
+  variable: string
+): SpecialAntiderivative | undefined {
+  let s = 0;
+  let rate: { a: number; b: number } | undefined;
+  const powerOf = (n: Node): number | undefined => {
+    if (n.type === "Identifier" && n.symbol === variable) return 1;
+    if (
+      n.type === "FunctionCall" &&
+      n.callee.symbol === "sqrt" &&
+      n.args.length === 1 &&
+      n.args[0].type === "Identifier" &&
+      n.args[0].symbol === variable
+    )
+      return 0.5;
+    if (
+      n.type === "BinaryOperator" &&
+      n.name === "Exponent" &&
+      n.left.type === "Identifier" &&
+      n.left.symbol === variable &&
+      !dependsOn(n.right, variable)
+    ) {
+      const p = evaluate(fold(n.right), {});
+      return Number.isFinite(p) ? p : undefined;
+    }
+    return undefined;
+  };
+  for (const f of top) {
+    const e = exponent(f);
+    if (e !== undefined) {
+      if (rate) return undefined;
+      rate = linear(e, variable);
+      if (!rate) return undefined;
+      continue;
+    }
+    const p = powerOf(f);
+    if (p === undefined) return undefined;
+    s += p;
+  }
+  for (const f of bottom) {
+    const p = powerOf(f);
+    if (p === undefined) return undefined;
+    s -= p;
+  }
+  if (!rate || !(rate.a < 0) || Number.isInteger(2 * s)) return undefined;
+  const c = -rate.a;
+  const x = id(variable);
+  const order = exact(s + 1);
+  const value = negative(
+    multiply(
+      multiply(
+        rate.b === 0 ? number(1) : call("exp", exact(rate.b)),
+        c === 1 ? number(1) : power(exact(c), negative(order))
+      ),
+      functionCall("Gamma", order, c === 1 ? x : multiply(exact(c), x))
+    )
+  );
+  return { value, uses: ["Gamma_inc"] };
 }
 
 function shape(

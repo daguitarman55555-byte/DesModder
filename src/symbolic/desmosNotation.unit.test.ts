@@ -42,3 +42,19 @@ test("a defined T makes ^T a power again", () => {
   ]);
   expect(toDesmosNotation("A^{T}", matrices)).toBe("A^{T}");
 });
+
+describe("incomplete gamma, typed as the textbook writes it", () => {
+  test("two arguments are the incomplete functions", () => {
+    expect(toDesmosNotation(String.raw`\Gamma\left(a,x\right)`)).toBe(
+      String.raw`\Gamma_{inc}\left(a,x\right)`
+    );
+    expect(
+      toDesmosNotation(String.raw`\gamma\left(\frac{1}{2},x^{2}\right)+1`)
+    ).toBe(String.raw`\gamma_{inc}\left(\frac{1}{2},x^{2}\right)+1`);
+  });
+
+  test("one argument is the gamma function; a comma inside stays inside", () => {
+    const one = String.raw`\Gamma\left(z\right)+\Gamma\left(\max\left(1,2\right)\right)`;
+    expect(toDesmosNotation(one)).toBe(one);
+  });
+});

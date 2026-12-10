@@ -160,6 +160,8 @@ export function specialValue(
   const isZero = (i: number) => args[i]?.length === 0;
   switch (name) {
     case "Gamma":
+      // Γ(a, 0) is Γ(a); other incomplete values are kept as they are.
+      if (args.length === 2 && !isZero(1)) return undefined;
       return q === undefined ? undefined : gammaAt(q);
     case "Gamma_r": {
       if (q === undefined) return undefined;

@@ -998,12 +998,36 @@ function powerLimit(
   return value === undefined ? undefined : { kind: "finite", value };
 }
 
+/**
+ * Γ(a, u) and γ(a, u) for a constant order as u runs off to +∞: the tail of
+ * Γ's integral is gone, Γ(a, u) → 0, and γ(a, u) has all of it, Γ(a).
+ */
+function incompleteGammaLimit(
+  node: Node & { type: "FunctionCall" },
+  variable: string,
+  approach: Approach,
+  record: LimitRecorder
+): Limit | undefined {
+  const name = node.callee.symbol.replace(/_inc$/, "");
+  if (name !== "Gamma" && name !== "gamma") return undefined;
+  const [a, u] = node.args;
+  if (dependsOn(a, variable)) return undefined;
+  const inner = limitOf(u, variable, approach, record);
+  if (inner?.kind !== "infinite" || inner.sign < 0) return undefined;
+  const value = name === "Gamma" ? X.ZERO : exactConstant(call("Gamma", a));
+  if (value === undefined) return undefined;
+  record("end-behaviour");
+  return { kind: "finite", value };
+}
+
 function functionLimit(
   node: Node & { type: "FunctionCall" },
   variable: string,
   approach: Approach,
   record: LimitRecorder
 ): Limit | undefined {
+  if (node.args.length === 2)
+    return incompleteGammaLimit(node, variable, approach, record);
   if (node.args.length !== 1) return undefined;
   const name = node.callee.symbol;
   const inner = limitOf(node.args[0], variable, approach, record);

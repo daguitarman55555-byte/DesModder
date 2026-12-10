@@ -136,3 +136,24 @@ describe("half-integer powers of a logarithm, by v = √(α ln x + β)", () => {
   test("√(2 ln x + 1)", () =>
     check(fn("sqrt", add(mul(number(2), ln), number(1))), "erfi", [1, 1.8, 3]));
 });
+
+describe("the incomplete gamma function (Special-01)", () => {
+  test("x^{1/3}e^{-2x} through Γ(4/3, 2x)", () =>
+    check(
+      mul(
+        pow(x, div(number(1), number(3))),
+        pow(id("e"), neg(mul(number(2), x)))
+      ),
+      "Gamma_inc"
+    ));
+  test("e^{-x}/x^{0.7} through Γ(0.3, x)", () =>
+    check(div(pow(id("e"), neg(x)), pow(x, number(0.7))), "Gamma_inc"));
+  test("√x e^{-x} is left to the substitution that gives erf", () => {
+    const found = specialAntiderivative(
+      mul(fn("sqrt", x), pow(id("e"), neg(x))),
+      "x",
+      elementary
+    );
+    expect(found?.uses ?? []).not.toContain("Gamma_inc");
+  });
+});

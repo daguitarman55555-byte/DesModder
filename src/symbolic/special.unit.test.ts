@@ -5,6 +5,8 @@
  */
 import {
   SPECIAL_FUNCTIONS,
+  upperGamma,
+  lowerGamma,
   besselJ,
   beta,
   Ci,
@@ -129,5 +131,32 @@ describe("the catalogue", () => {
     expect(
       specialFunctionsIn(String.raw`\operatorname{Li}_{2}\left(-x\right)`)
     ).toEqual(["Li_2"]);
+  });
+});
+
+describe("incomplete gamma values", () => {
+  // Γ(1, x) = e^{-x}; Γ(1/2, x) = √π erfc(√x); Γ(0, 1) = E₁(1); γ + Γ = Γ.
+  const gamma = (z: number) => Math.exp(Math.log(Math.abs(upperGamma(z, 0))));
+  test("known closed forms", () => {
+    for (const v of [0.1, 0.5, 1, 2.5, 7]) {
+      expect(upperGamma(1, v)).toBeCloseTo(Math.exp(-v), 12);
+      expect(upperGamma(0.5, v)).toBeCloseTo(
+        Math.sqrt(Math.PI) * erfc(Math.sqrt(v)),
+        12
+      );
+      expect(upperGamma(2.3, v) + lowerGamma(2.3, v)).toBeCloseTo(
+        gamma(2.3),
+        12
+      );
+      expect(upperGamma(-1, v)).toBeCloseTo(
+        Math.exp(-v) / v - upperGamma(0, v),
+        12
+      );
+    }
+    expect(upperGamma(0, 1)).toBeCloseTo(0.21938393439552, 12);
+    expect(upperGamma(-0.5, 2)).toBeCloseTo(
+      -2 * (upperGamma(0.5, 2) - Math.exp(-2) / Math.sqrt(2)),
+      12
+    );
   });
 });

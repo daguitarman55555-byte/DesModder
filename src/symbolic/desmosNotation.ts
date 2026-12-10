@@ -30,7 +30,7 @@ export function hasNotation(
   latex: string,
   matrices: ReadonlySet<string> = new Set()
 ): boolean {
-  if (/[⌊⌋⌈⌉]|\\binom/.test(latex)) return true;
+  if (/[⌊⌋⌈⌉]|\\binom|\\[Gg]amma\\left\(/.test(latex)) return true;
   return [...latex.matchAll(TRANSPOSE)].some((m) => matrices.has(m[1]));
 }
 
@@ -87,16 +87,46 @@ function balanced(latex: string, open: string, close: string): boolean {
   return depth === 0;
 }
 
+const INCOMPLETE = /\\(Gamma|gamma)\\left\(/g;
+
+/**
+ * Γ(a, x) and γ(a, x), the incomplete gamma functions as the textbook
+ * writes them, as the hidden Γ_inc and γ_inc (special.ts): only a call with
+ * two arguments at its top level, so Γ(z) stays the gamma function and γ
+ * alone Euler's constant.
+ */
+function incompleteGammas(latex: string): string {
+  return latex.replace(INCOMPLETE, (match, name: string, at: number) => {
+    let depth = 0;
+    let commas = 0;
+    for (let i = at + match.length; i < latex.length; i++) {
+      if (latex.startsWith("\\left", i)) {
+        depth++;
+        i += 4;
+      } else if (latex.startsWith("\\right", i)) {
+        if (depth === 0) break;
+        depth--;
+        i += 5;
+      } else if (latex[i] === "{") depth++;
+      else if (latex[i] === "}") depth--;
+      else if (latex[i] === "," && depth === 0) commas++;
+    }
+    return commas === 1 ? `\\${name}_{inc}\\left(` : match;
+  });
+}
+
 /** `latex` with ⌊…⌋, ⌈…⌉ and \binom{n}{k} as Desmos's own functions. */
 export function toDesmosNotation(
   latex: string,
   matrices: ReadonlySet<string> = new Set()
 ): string {
   if (!hasNotation(latex, matrices)) return latex;
-  let s = binomials(latex).replace(TRANSPOSE, (m, name: string) =>
-    matrices.has(name)
-      ? String.raw`\operatorname{transpose}\left(${name}\right)`
-      : m
+  let s = incompleteGammas(binomials(latex)).replace(
+    TRANSPOSE,
+    (m, name: string) =>
+      matrices.has(name)
+        ? String.raw`\operatorname{transpose}\left(${name}\right)`
+        : m
   );
   for (const [open, close, name] of PAIRS)
     if (s.includes(open) && balanced(s, open, close))

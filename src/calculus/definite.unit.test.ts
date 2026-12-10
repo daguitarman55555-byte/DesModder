@@ -145,6 +145,28 @@ describe("improper integrals, as limits", () => {
     expect(X.toLatex(result.exact!)).not.toMatch(/erf|ln/);
   });
 
+  test("to infinity through the incomplete gamma function's tail", () => {
+    // ∫₁^∞ x^{1/3}e^{−x}dx = Γ(4/3, 1), and ∫₀^∞ x^{1/3}e^{−2x}dx = Γ(4/3)/2^{4/3}.
+    const integrand = (k: number) =>
+      mul(
+        pow(x, div(number(1), number(3))),
+        pow(id("e"), neg(mul(number(k), x)))
+      );
+    const one = integrand(1);
+    const F1 = specialAntiderivative(one, "x", () => undefined)!.value;
+    const tail = definiteIntegral(one, F1, "x", n(1), infinity);
+    expect(tail.exact).toBeDefined();
+    expect(X.toNumber(tail.exact!)).toBeCloseTo(0.4533477706, 9);
+    const two = integrand(2);
+    const F2 = specialAntiderivative(two, "x", () => undefined)!.value;
+    const whole = definiteIntegral(two, F2, "x", n(0), infinity);
+    expect(whole.exact).toBeDefined();
+    expect(X.toNumber(whole.exact!)).toBeCloseTo(
+      0.89297951156924 / 2 ** (4 / 3),
+      9
+    );
+  });
+
   test("a divergent one says so", () => {
     expect(definite(div(number(1), x), n(1), infinity).diverges).toBe(1);
   });

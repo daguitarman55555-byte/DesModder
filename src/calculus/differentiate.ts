@@ -1090,22 +1090,56 @@ function exponentRule(
   };
 }
 
+/**
+ * Γ(a, u) and γ(a, u) in u, for an order a that does not vary: the tail and
+ * the head of Γ's integral, so the fundamental theorem gives ∓u^{a−1}e^{−u}.
+ * (In the order a the derivative is not elementary.)
+ */
+function incompleteGammaRule(
+  node: Aug.Latex.FunctionCall,
+  variable: string
+): FunctionRule | undefined {
+  const name = node.callee.symbol.replace(/_inc$/, "");
+  if (node.args.length !== 2 || (name !== "Gamma" && name !== "gamma"))
+    return undefined;
+  const [a] = node.args;
+  if (dependsOn(a, variable)) return undefined;
+  const upper = name === "Gamma";
+  return rule(
+    "special-function",
+    upper
+      ? "Derivative of the upper incomplete gamma function"
+      : "Derivative of the lower incomplete gamma function",
+    (u) => {
+      const integrand = multiply(
+        power(u, subtract(a, number(1))),
+        power(id("e"), negative(u))
+      );
+      return upper ? negative(integrand) : integrand;
+    },
+    upper
+      ? "Γ(a, u) = ∫ᵤ^∞ t^{a−1}e^{−t} dt differentiates to −u^{a−1}e^{−u}"
+      : "γ(a, u) = ∫₀ᵘ t^{a−1}e^{−t} dt differentiates to u^{a−1}e^{−u}"
+  );
+}
+
 function functionCallRule(
   cfg: Config,
   node: Aug.Latex.FunctionCall,
   variable: string
 ): Working {
   const name = node.callee.symbol;
-  if (node.args.length !== 1) {
+  const gammaRule = incompleteGammaRule(node, variable);
+  if (gammaRule === undefined && node.args.length !== 1) {
     throw new DifferentiationError(
       `${name} takes more than one argument, so it cannot be differentiated here.`
     );
   }
-  const known = FUNCTION_RULES[name];
+  const known = gammaRule ?? FUNCTION_RULES[name];
   if (known === undefined) {
     throw new DifferentiationError(`The derivative of ${name} is not known.`);
   }
-  const [argument] = node.args;
+  const argument = node.args[node.args.length - 1];
   const outer = known.derivative(argument);
 
   // A bare variable inside means the chain rule contributes a factor of 1.

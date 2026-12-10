@@ -403,6 +403,94 @@ export function lambertW(x: number): number {
   return w;
 }
 
+/**
+ * e^{−x}x^a·Σ xⁿ/(a(a+1)…(a+n)), which is γ(a, x) for a > 0: converges
+ * quickly for x < a + 1.
+ */
+function lowerGammaSeries(a: number, x: number): number {
+  let term = 1 / a;
+  let sum = term;
+  for (let n = 1; n < 500; n++) {
+    term *= x / (a + n);
+    sum += term;
+    if (Math.abs(term) < Math.abs(sum) * 1e-16) break;
+  }
+  return sum * Math.exp(-x + a * Math.log(x));
+}
+
+/**
+ * Γ(a, x) for x > 0 by its continued fraction (Lentz's method), which
+ * converges quickly for x > a + 1 and for any a.
+ */
+function upperGammaFraction(a: number, x: number): number {
+  const tiny = 1e-300;
+  let b = x + 1 - a;
+  let c = 1 / tiny;
+  let d = 1 / b;
+  let h = d;
+  for (let i = 1; i < 500; i++) {
+    const an = -i * (i - a);
+    b += 2;
+    d = an * d + b;
+    if (Math.abs(d) < tiny) d = tiny;
+    c = b + an / c;
+    if (Math.abs(c) < tiny) c = tiny;
+    d = 1 / d;
+    const step = d * c;
+    h *= step;
+    if (Math.abs(step - 1) < 1e-16) break;
+  }
+  return Math.exp(-x + a * Math.log(x)) * h;
+}
+
+/** E₁(x) = Γ(0, x) for x > 0. */
+function expIntegralE1(x: number): number {
+  if (x > 1) return upperGammaFraction(0, x);
+  let sum = 0;
+  let term = 1;
+  for (let k = 1; k < 200; k++) {
+    term *= -x / k;
+    sum += term / k;
+    if (Math.abs(term / k) < 1e-17) break;
+  }
+  return -0.5772156649015329 - Math.log(x) - sum;
+}
+
+/**
+ * The upper incomplete gamma function Γ(a, x) = ∫ₓ^∞ t^{a−1}e^{−t} dt, for
+ * x > 0 and any real a (Special-01). For a ≤ 0 a whole number it comes down
+ * from Γ(0, x) = E₁(x) by Γ(a, x) = (Γ(a+1, x) − x^a e^{−x})/a.
+ */
+export function upperGamma(a: number, x: number): number {
+  if (!(x >= 0) || !Number.isFinite(a)) return NaN;
+  if (x === 0) return a > 0 ? gamma(a) : NaN;
+  if (a <= 0 && Number.isInteger(a)) {
+    let value = expIntegralE1(x);
+    for (let k = -1; k >= a; k--) value = (value - x ** k * Math.exp(-x)) / k;
+    return value;
+  }
+  if (a <= 0) {
+    // Up to a positive order, then back down the recurrence.
+    const n = Math.ceil(-a) + 1;
+    let value = upperGamma(a + n, x);
+    for (let k = n - 1; k >= 0; k--)
+      value = (value - x ** (a + k) * Math.exp(-x)) / (a + k);
+    return value;
+  }
+  return x < a + 1
+    ? gamma(a) - lowerGammaSeries(a, x)
+    : upperGammaFraction(a, x);
+}
+
+/** The lower incomplete gamma function γ(a, x) = ∫₀ˣ t^{a−1}e^{−t} dt, a > 0. */
+export function lowerGamma(a: number, x: number): number {
+  if (!(a > 0) || !(x >= 0)) return NaN;
+  if (x === 0) return 0;
+  return x < a + 1
+    ? lowerGammaSeries(a, x)
+    : gamma(a) - upperGammaFraction(a, x);
+}
+
 /** K(k), the complete elliptic integral of the first kind, by the AGM. */
 export function ellipticK(k: number): number {
   if (Math.abs(k) >= 1) return NaN;
@@ -646,6 +734,33 @@ export const SPECIAL_FUNCTIONS: readonly SpecialFunction[] = [
       `\\operatorname{Beta}${L("a,b")}=\\frac{\\Gamma${L("a")}\\Gamma${L("b")}}{\\Gamma${L("a+b")}}`,
     ],
     needs: ["Gamma"],
+  },
+  // Typed as the textbook writes them, Γ(a, x) and γ(a, x): the row keeps
+  // that, and the evaluator is handed these names (desmosNotation.ts), since
+  // Γ(z) here takes one argument and γ alone is Euler's constant.
+  {
+    symbol: "Gamma_inc",
+    name: "the upper incomplete gamma function Γ(a, x)",
+    notation: `\\Gamma${L("#1,#2")}`,
+    arity: 2,
+    evaluate: upperGamma,
+    definitions: [
+      `\\Gamma_{inc}${L("a,x")}=\\int_{x}^{\\infty}${T}^{a-1}e^{-${T}}d${T}`,
+    ],
+    needs: [],
+    domain: "x > 0",
+  },
+  {
+    symbol: "gamma_inc",
+    name: "the lower incomplete gamma function γ(a, x)",
+    notation: `\\gamma${L("#1,#2")}`,
+    arity: 2,
+    evaluate: lowerGamma,
+    definitions: [
+      `\\gamma_{inc}${L("a,x")}=\\int_{0}^{x}${T}^{a-1}e^{-${T}}d${T}`,
+    ],
+    needs: [],
+    domain: "a > 0, x ≥ 0",
   },
   {
     symbol: "psi",

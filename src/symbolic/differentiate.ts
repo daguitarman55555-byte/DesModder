@@ -238,7 +238,28 @@ function functionCallDerivative(
   node: Aug.Latex.FunctionCall,
   variable: string
 ) {
-  const name = node.callee.symbol;
+  // Γ(a, x) typed reaches here as Gamma_inc when the row was rewritten for
+  // Desmos first (desmosNotation.ts).
+  const name = node.callee.symbol.replace(/_inc$/, "");
+  // The incomplete gamma functions in their second argument: Γ(a, u) and
+  // γ(a, u) are integrals of t^{a−1}e^{−t} from u up and to u, so their
+  // derivatives are ∓u^{a−1}e^{−u}. Not in the order a, which is not
+  // elementary (it brings in Meijer G).
+  if (
+    node.args.length === 2 &&
+    (name === "Gamma" || name === "gamma") &&
+    !dependsOn(node.args[0], variable)
+  ) {
+    const [a, u] = node.args;
+    const integrand = multiply(
+      power(u, subtract(a, number(1))),
+      call("exp", negative(u))
+    );
+    return multiply(
+      name === "Gamma" ? negative(integrand) : integrand,
+      derivative(u, variable)
+    );
+  }
   if (node.args.length !== 1) {
     throw new SymbolicError(
       `${name} takes more than one argument, so it cannot be differentiated here.`

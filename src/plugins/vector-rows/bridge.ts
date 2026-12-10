@@ -16,6 +16,7 @@
  *   implicit, polar, parametric, lists, regressions' errors, matrices,
  *   calculus). It is switched on only while the graph has a vector row.
  */
+import { toDesmosNotation } from "../../symbolic/desmosNotation";
 import {
   statementOf,
   type Evaluator,
@@ -71,8 +72,14 @@ export class VectorBridge {
       for (const [id, s] of Object.entries(change.statements ?? {})) {
         if (typeof s?.latex !== "string") continue;
         const latex = this.statementFor(id);
+        // The translation may itself be written in textbook notation, an
+        // antiderivative in Γ(a, x) say: Desmos is handed its own names.
         if (latex !== undefined)
-          statements[id] = { ...s, ...this.styleFor(id), latex };
+          statements[id] = {
+            ...s,
+            ...this.styleFor(id),
+            latex: toDesmosNotation(latex),
+          };
       }
       // The definitions a row uses go in with it, so it is never evaluated
       // against a name not yet defined. A whole new state (setState, undo
