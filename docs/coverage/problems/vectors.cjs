@@ -72,6 +72,9 @@ const problems = [
   { id: "vec-47", case: "unit normal of a circle", rows: [R(L`\cos t,\sin t`), L`\operatorname{unit}\left(\overrightarrow{r}''\left(t\right)\right)`], check: vec((t) => [-cos(t), -sin(t)], ["t"]) },
   { id: "vec-48", case: "speed of a cusp curve", rows: [R(L`t^{2},t^{3}`), L`\left|\overrightarrow{r}'\left(t\right)\right|`], check: fn((t) => t * sqrt(4 + 9 * t * t), ["t"]) },
   { id: "vec-49", case: "derivative of r × r′ is r × r″", rows: [R(L`\cos t,\sin t,t^{2}`), L`\frac{d}{dt}\left(\overrightarrow{r}\left(t\right)\times\overrightarrow{r}'\left(t\right)\right)`], check: vec((t) => cross([cos(t), sin(t), t * t], [-cos(t), -sin(t), 2]), ["t"]) },
+  { id: "vec-51", case: "work written ∫_C F⃗·dr⃗ over a curve row (Green's area)", rows: [F2(L`-\frac{y}{2},\frac{x}{2}`), R(L`2\cos t,3\sin t`), L`\int_{\overrightarrow{r}}^{}\overrightarrow{F}\cdot d\overrightarrow{r}`], check: value(6 * PI) },
+  { id: "vec-52", case: "outward flux ∫_C F⃗·n̂ ds across an ellipse", rows: [F2(L`x,y`), R(L`2\cos t,3\sin t`), L`\int_{\overrightarrow{r}}^{}\overrightarrow{F}\cdot\hat{n}ds`], check: value(12 * PI) },
+  { id: "vec-53", case: "scalar line integral written ∫_C f ds", rows: [R(L`\cos t,\sin t`), L`\int_{\overrightarrow{r}}^{}x^{2}ds`], check: value(PI) },
   { id: "vec-50", case: "gradient of a radial power rⁿ (n a slider)", rows: [L`n=3`, L`f\left(x,y,z\right)=\left(x^{2}+y^{2}+z^{2}\right)^{\frac{n}{2}}`, L`∇f`], check: vec((x, y, z) => { const r = hypot(x, y, z); return [3 * r * x, 3 * r * y, 3 * r * z]; }, XYZ) },
 ];
 

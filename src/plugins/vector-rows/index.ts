@@ -68,6 +68,7 @@ import {
   useSpecialFunctions,
 } from "../../symbolic/graphInstall";
 import { toDesmosNotation } from "../../symbolic/desmosNotation";
+import { rewriteCurveIntegral, type CurveRange } from "./curveIntegral";
 import {
   Scene3DLayer,
   type SceneProbe3D,
@@ -442,6 +443,19 @@ export default class VectorRows extends PluginController {
       }
     /** Rows with det(A) written out: what Desmos is handed for them. */
     const written = new Map<string, string>();
+    // ∫ over a curve row, ∫_{r⃗} f ds and the rest, is the integral in t it
+    // stands for, over the range the curve's row draws (curveIntegral.ts).
+    const curveRanges = new Map<string, CurveRange>();
+    for (const row of rows) {
+      const read = readRow(toDesmosNotation(row.latex), this.dims);
+      if (read?.kind !== "curve") continue;
+      curveRanges.set(read.name, {
+        parameter: read.parameter,
+        parts: [read.x, read.y, ...(read.z === undefined ? [] : [read.z])],
+        lo: orDefault(row.domain?.min, "0"),
+        hi: orDefault(row.domain?.max, String.raw`2\pi`),
+      });
+    }
     for (const row of rows) {
       const nabla = readNablaRow(row.latex);
       if (nabla) {
@@ -461,6 +475,8 @@ export default class VectorRows extends PluginController {
         continue;
       }
       if (inlined !== latex) written.set(row.id, (latex = inlined));
+      const alongCurve = rewriteCurveIntegral(latex, curveRanges);
+      if (alongCurve !== undefined) written.set(row.id, (latex = alongCurve));
       const read = readRow(latex, this.dims);
       if (read) this.reads.set(row.id, { row, read });
       else {
