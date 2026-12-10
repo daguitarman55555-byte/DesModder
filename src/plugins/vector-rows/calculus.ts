@@ -1399,7 +1399,6 @@ function byAbsolutePieces(
           ? r - 1
           : 0;
   let total = EXACT_ZERO;
-  let improper = false;
   for (let i = 0; i + 1 < edges.length; i++) {
     const x0 = inside(at(edges[i]), at(edges[i + 1]));
     let piece = f;
@@ -1430,16 +1429,11 @@ function byAbsolutePieces(
     }
     if (result.exact === undefined) return undefined;
     total = exactAdd(total, result.exact);
-    improper ||= result.improper;
   }
-  const where = cuts.map((c) => latexToPlain(toLatex(cfg, c.node)));
+  // No note: the answer speaks for itself (Rafael, 2026-12-10).
   return {
     label: "Exact",
     latex: toLatex(cfg, exactNode(total)),
-    note:
-      cuts.length === 0
-        ? "Inside the bars keeps one sign over the whole interval, so the bars only fix that sign."
-        : `Split where the inside of the bars changes sign (${variable} = ${where.join(", ")}), each part integrated with its sign made positive, and the parts added.${improper ? " The ends are the antiderivative's limits." : ""}`,
   };
 }
 
