@@ -272,6 +272,10 @@ function linear(p: Problem): Node | undefined {
           }
         }
       }
+      if (polys.length === 0 && constantValue(F) === 0 && !p.boundary) {
+        const changed = liouvilleForm(p, P, Qc);
+        if (changed) return changed;
+      }
       if (polys.length >= 2) basis = polys.slice(0, 2);
       else if (polys.length === 1) {
         const [y1] = polys;
@@ -416,6 +420,110 @@ function normalForm(p: Problem, P: Node, Qc: Node): Node[] | undefined {
   return basis.map((s) =>
     fold(multiply(m, replaceIdentifier(template(p.cfg, s), "X", id(X))))
   );
+}
+
+/**
+ * A change of the independent variable, s = φ(x) with φ′ = e^{−∫P}, turns
+ * y″ + Py′ + Qy = 0 into y_ss + J y = 0 with J = Q/φ′² (the y_s term is
+ * gone, since φ″ + Pφ′ = 0). When J, read at the curve's points, is
+ * α + βs:
+ *
+ * - β = 0: constant coefficients in s, y = A cos(√α s) + B sin(√α s) or the
+ *   exponentials;
+ * - β ≠ 0: y_ss = (as + b)y with a = −β, b = −α, Airy's equation in
+ *   z = a^{1/3}(s + b/a), y = A·Ai(z) + B·Bi(z).
+ *
+ * Benchmark O08 is the second: y″ + x/(1+x²)y′ − arsinh x/(1+x²)y = 0 has
+ * φ = arsinh x and J = −s. The constants come from the Wronskian
+ * Ai·Bi′ − Ai′·Bi = 1/π, and at z = 0 from Ai(0), Ai′(0), Bi(0), Bi′(0) in Γ.
+ */
+function liouvilleForm(p: Problem, P: Node, Qc: Node): Node | undefined {
+  const c = at(p.x0, {});
+  const near = [c - 0.3, c - 0.1, c, c + 0.1, c + 0.3, c + 0.5];
+  let mu: Node;
+  let phi: Node;
+  try {
+    mu = tidy(power(id("e"), negative(dropAbs(integrate(P, X), X, near))));
+    phi = fold(integrate(mu, X));
+  } catch {
+    return undefined;
+  }
+  // s is measured from x₀, so the constants are values at s = 0.
+  phi = fold(subtract(phi, eAt(phi, p.x0)));
+  const xs = [c + 0.13, c + 0.41, c + 0.77, c + 1.1];
+  const J = xs.map((x) => at(Qc, { x }) / at(mu, { x }) ** 2);
+  const S = xs.map((x) => at(phi, { x }));
+  if (![...J, ...S].every(Number.isFinite)) return undefined;
+  const beta = (J[1] - J[0]) / (S[1] - S[0]);
+  const alpha = J[0] - beta * S[0];
+  const fits = xs.every(
+    (_, i) =>
+      Math.abs(alpha + beta * S[i] - J[i]) <= 1e-8 * (1 + Math.abs(J[i]))
+  );
+  if (!fits) return undefined;
+  const a = rationalOf(Math.abs(beta) < 1e-10 ? 0 : -beta);
+  const b = rationalOf(-alpha);
+  if (!a || !b) return undefined;
+  const t = (n: string) => template(p.cfg, n);
+  if (Q.isZero(a)) {
+    // Constant coefficients in s: the ordinary basis, then the data.
+    const basis = rootBasis(Q.ZERO, Q.negate(b), false).map((s2) =>
+      fold(replaceIdentifier(t(s2), "X", phi))
+    );
+    const [y1, y2] = basis;
+    const d = (n: Node) => fold(differentiate(n, X));
+    const [u, v, w, z] = [
+      eAt(y1, p.x0),
+      eAt(y2, p.x0),
+      eAt(d(y1), p.x0),
+      eAt(d(y2), p.x0),
+    ];
+    const det = subtract(multiply(u, z), multiply(v, w));
+    const C1 = tidy(
+      divide(subtract(multiply(p.y0, z), multiply(v, p.y1)), det)
+    );
+    const C2 = tidy(
+      divide(subtract(multiply(u, p.y1), multiply(w, p.y0)), det)
+    );
+    return add(multiply(C1, y1), multiply(C2, y2));
+  }
+  const cube = Math.cbrt(Q.toNumber(a));
+  const cubeR = rationalOf(cube);
+  const cubeNode = cubeR
+    ? numberQ(cubeR)
+    : power(numberQ(a), divide(number(1), number(3)));
+  const shift = Q.divide(b, a);
+  const zNode = fold(
+    multiply(cubeNode, Q.isZero(shift) ? phi : add(phi, numberQ(shift)))
+  );
+  const z0 = at(zNode, { x: c });
+  // dy/dz at x₀ = y′(x₀)/z′(x₀), z′ = a^{1/3}φ′.
+  const v = fold(divide(p.y1, multiply(cubeNode, eAt(mu, p.x0))));
+  const atZero = Math.abs(z0) < 1e-12;
+  const value = (name: string) =>
+    atZero
+      ? t(
+          {
+            Ai: L`\frac{1}{3^{\frac{2}{3}}\Gamma\left(\frac{2}{3}\right)}`,
+            Aip: L`-\frac{1}{3^{\frac{1}{3}}\Gamma\left(\frac{1}{3}\right)}`,
+            Bi: L`\frac{1}{3^{\frac{1}{6}}\Gamma\left(\frac{2}{3}\right)}`,
+            Bip: L`\frac{3^{\frac{1}{6}}}{\Gamma\left(\frac{1}{3}\right)}`,
+          }[name]!
+        )
+      : call(name, eAt(zNode, p.x0));
+  const A = tidy(
+    multiply(
+      id("pi"),
+      subtract(multiply(p.y0, value("Bip")), multiply(v, value("Bi")))
+    )
+  );
+  const B = tidy(
+    multiply(
+      id("pi"),
+      subtract(multiply(v, value("Ai")), multiply(p.y0, value("Aip")))
+    )
+  );
+  return add(multiply(A, call("Ai", zNode)), multiply(B, call("Bi", zNode)));
 }
 
 /**

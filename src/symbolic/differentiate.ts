@@ -92,6 +92,12 @@ const FUNCTION_DERIVATIVES: Record<string, (arg: Node) => Node> = {
   // From z = We^{W}: dz = (1 + W)e^{W} dW, and e^{W} = z/W.
   W_0: (u) =>
     divide(call("W_0", u), multiply(u, add(number(1), call("W_0", u)))),
+  // Airy: Ai″ = z·Ai, so Ai′ is a function of its own and its derivative
+  // is z·Ai again.
+  Ai: (u) => call("Aip", u),
+  Bi: (u) => call("Bip", u),
+  Aip: (u) => multiply(u, call("Ai", u)),
+  Bip: (u) => multiply(u, call("Bi", u)),
   FresnelS: (u) => call("sin", halfPiSquare(u)),
   FresnelC: (u) => call("cos", halfPiSquare(u)),
 };

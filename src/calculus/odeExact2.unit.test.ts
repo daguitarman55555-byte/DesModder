@@ -11,6 +11,8 @@ import {
 } from "../symbolic";
 import { solveSecondOrder } from "./odeExact2";
 
+import { airy } from "../symbolic/special";
+
 // The coverage catalogue's second-order initial value problems.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const problems = require("../../docs/coverage/problems/odes.cjs") as {
@@ -168,5 +170,53 @@ describe("dailyintegral's second-order DEs", () => {
         5
       );
     }
+  });
+});
+
+describe("a change of the independent variable to Airy's equation", () => {
+  const names = { x: "x", y: "y", y1: "q_dsmode1", y2: "q_dsmode2" };
+  const L = String.raw;
+  // Benchmark O08: s = arsinh x makes it y_ss = s·y.
+  const O08 = L`q_{dsmode2}+\frac{x}{1+x^{2}}q_{dsmode1}-\frac{\operatorname{arcsinh}\left(x\right)}{1+x^{2}}y`;
+
+  test("O08 is Ai and Bi of arsinh x, constants in Γ", () => {
+    const { value } = solveSecondOrder(cfg, {
+      residual: parse(O08),
+      names,
+      x0: 0,
+      y0: 1,
+      y1: 0,
+    });
+    const latex = toLatex(cfg, value);
+    expect(latex).toContain("Ai");
+    expect(latex).toContain("Bi");
+    // Against the Airy functions themselves: π(Bi′(0)Ai(s) − Ai′(0)Bi(s)).
+    for (const x of [0.3, 1, 2]) {
+      const s = Math.asinh(x);
+      const [ai, , bi] = airy(s);
+      const want = Math.PI * (0.448288357353826 * ai + 0.258819403792807 * bi);
+      expect(evaluate(value, { x })).toBeCloseTo(want, 9);
+    }
+  });
+
+  test("y″ − x y = 0 from x₀ = 1 is Airy's own equation", () => {
+    const { value } = solveSecondOrder(cfg, {
+      residual: parse(L`q_{dsmode2}-xy`),
+      names,
+      x0: 1,
+      y0: 2,
+      y1: -1,
+    });
+    const h = 1e-4;
+    for (const x of [1.3, 2]) {
+      const y = evaluate(value, { x });
+      const ypp =
+        (evaluate(value, { x: x + h }) -
+          2 * y +
+          evaluate(value, { x: x - h })) /
+        (h * h);
+      expect(ypp).toBeCloseTo(x * y, 4);
+    }
+    expect(evaluate(value, { x: 1 })).toBeCloseTo(2, 9);
   });
 });

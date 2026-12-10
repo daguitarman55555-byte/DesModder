@@ -491,6 +491,122 @@ export function lowerGamma(a: number, x: number): number {
     : gamma(a) - upperGammaFraction(a, x);
 }
 
+/** Ai(0), −Ai′(0): the Airy functions' starting values. */
+const AIRY_C1 = 0.3550280538878172;
+const AIRY_C2 = 0.2588194037928068;
+
+/**
+ * Ai, Ai′, Bi, Bi′ at x (Special-04): the Maclaurin series f, g of
+ * y″ = xy for −8 ≤ x ≤ 5, where it keeps nine digits or more (past 5 Ai is
+ * too small for the series, whose terms grow like Bi), and the
+ * asymptotic expansions in ζ = ⅔|x|^{3/2} beyond (DLMF 9.7.5–9.7.12).
+ */
+export function airy(x: number): [number, number, number, number] {
+  if (!Number.isFinite(x)) return [NaN, NaN, NaN, NaN];
+  if (x >= -8 && x <= 5) {
+    let f = 0;
+    let g = 0;
+    let fp = 0;
+    let gp = 0;
+    // f = Σ 3ᵏ(⅓)ₖ x^{3k}/(3k)!, g = Σ 3ᵏ(⅔)ₖ x^{3k+1}/(3k+1)!, termwise.
+    let tf = 1;
+    let tg = x;
+    const x3 = x * x * x;
+    for (let k = 0; k < 200; k++) {
+      f += tf;
+      g += tg;
+      if (k > 0) fp += (3 * k * tf) / x;
+      gp += x === 0 ? (k === 0 ? 1 : 0) : ((3 * k + 1) * tg) / x;
+      const nf = (tf * x3) / ((3 * k + 2) * (3 * k + 3));
+      const ng = (tg * x3) / ((3 * k + 3) * (3 * k + 4));
+      if (Math.abs(nf) + Math.abs(ng) < 1e-18 * (Math.abs(f) + Math.abs(g) + 1))
+        break;
+      tf = nf;
+      tg = ng;
+    }
+    if (x === 0) fp = 0;
+    return [
+      AIRY_C1 * f - AIRY_C2 * g,
+      AIRY_C1 * fp - AIRY_C2 * gp,
+      Math.sqrt(3) * (AIRY_C1 * f + AIRY_C2 * g),
+      Math.sqrt(3) * (AIRY_C1 * fp + AIRY_C2 * gp),
+    ];
+  }
+  const z = Math.abs(x);
+  const zeta = (2 / 3) * z ** 1.5;
+  const u = [1];
+  const v = [1];
+  for (let k = 1; k <= 12; k++) {
+    u.push(
+      (u[k - 1] * (6 * k - 5) * (6 * k - 3) * (6 * k - 1)) /
+        ((2 * k - 1) * 216 * k)
+    );
+    v.push((-(6 * k + 1) / (6 * k - 1)) * u[k]);
+  }
+  const root = Math.sqrt(Math.PI);
+  const q = z ** 0.25;
+  if (x > 0) {
+    let su = 0;
+    let sv = 0;
+    let suAlt = 0;
+    let svAlt = 0;
+    for (let k = 0; k <= 12; k++) {
+      const p = zeta ** -k;
+      su += u[k] * p;
+      sv += v[k] * p;
+      suAlt += (-1) ** k * u[k] * p;
+      svAlt += (-1) ** k * v[k] * p;
+    }
+    const decay = Math.exp(-zeta);
+    const grow = Math.exp(zeta);
+    return [
+      (decay * suAlt) / (2 * root * q),
+      (-q * decay * svAlt) / (2 * root),
+      (grow * su) / (root * q),
+      (q * grow * sv) / root,
+    ];
+  }
+  let ue = 0;
+  let uo = 0;
+  let ve = 0;
+  let vo = 0;
+  for (let k = 0; 2 * k + 1 <= 12; k++) {
+    const s = (-1) ** k;
+    ue += s * u[2 * k] * zeta ** (-2 * k);
+    uo += s * u[2 * k + 1] * zeta ** (-2 * k - 1);
+    ve += s * v[2 * k] * zeta ** (-2 * k);
+    vo += s * v[2 * k + 1] * zeta ** (-2 * k - 1);
+  }
+  const c = Math.cos(zeta - Math.PI / 4);
+  const s = Math.sin(zeta - Math.PI / 4);
+  return [
+    (c * ue + s * uo) / (root * q),
+    (q * (s * ve - c * vo)) / root,
+    (-s * ue + c * uo) / (root * q),
+    (q * (c * ve + s * vo)) / root,
+  ];
+}
+
+/**
+ * The Airy series as Desmos LaTeX: ∑ Γ-normalised terms, so no term
+ * overflows, `prime` for the derivative.
+ */
+function airyLatex(kind: "Ai" | "Bi", prime: boolean): string {
+  const k = K;
+  // f = Γ(⅔)Σ x^{3k}/(9ᵏk!Γ(k+⅔)), g = Γ(4/3)Σ x^{3k+1}/(9ᵏk!Γ(k+4/3)).
+  const f = prime
+    ? `\\sum_{${k}=1}^{60}\\frac{3${k}z^{3${k}-1}\\cdot${desmosNumber(1.3541179394264005)}}{9^{${k}}${k}!\\left(${k}-\\frac{1}{3}\\right)!}`
+    : `\\sum_{${k}=0}^{60}\\frac{z^{3${k}}\\cdot${desmosNumber(1.3541179394264005)}}{9^{${k}}${k}!\\left(${k}-\\frac{1}{3}\\right)!}`;
+  const g = prime
+    ? `\\sum_{${k}=0}^{60}\\frac{\\left(3${k}+1\\right)z^{3${k}}\\cdot${desmosNumber(0.8929795115692493)}}{9^{${k}}${k}!\\left(${k}+\\frac{1}{3}\\right)!}`
+    : `\\sum_{${k}=0}^{60}\\frac{z^{3${k}+1}\\cdot${desmosNumber(0.8929795115692493)}}{9^{${k}}${k}!\\left(${k}+\\frac{1}{3}\\right)!}`;
+  const c1 = desmosNumber(AIRY_C1);
+  const c2 = desmosNumber(AIRY_C2);
+  return kind === "Ai"
+    ? `${c1}${L(f)}-${c2}${L(g)}`
+    : `\\sqrt{3}\\left(${c1}${L(f)}+${c2}${L(g)}\\right)`;
+}
+
 /** K(k), the complete elliptic integral of the first kind, by the AGM. */
 export function ellipticK(k: number): number {
   if (Math.abs(k) >= 1) return NaN;
@@ -762,6 +878,20 @@ export const SPECIAL_FUNCTIONS: readonly SpecialFunction[] = [
     needs: [],
     domain: "a > 0, x ≥ 0",
   },
+  ...(["Ai", "Bi"] as const).flatMap((kind, i) =>
+    [false, true].map((prime) => ({
+      symbol: prime ? `${kind}p` : kind,
+      name: `the Airy function ${kind}${prime ? "′" : ""}, a solution of y″ = xy`,
+      notation: `\\operatorname{${prime ? `${kind}p` : kind}}${L("#1")}`,
+      arity: 1,
+      evaluate: (z: number) => airy(z)[2 * i + (prime ? 1 : 0)],
+      definitions: [
+        `\\operatorname{${prime ? `${kind}p` : kind}}${L("z")}=${airyLatex(kind, prime)}`,
+      ],
+      needs: [],
+      domain: "|z| ≤ 8 to nine digits",
+    }))
+  ),
   {
     symbol: "psi",
     name: "the digamma function ψ = Γ′/Γ",
@@ -1077,6 +1207,10 @@ export const DESMOS_OPERATOR_NAMES = [
   "Ti",
   "erfc",
   "erfi",
+  "Ai",
+  "Bi",
+  "Aip",
+  "Bip",
 ];
 
 /** Greek names typed as words: Gamma becomes Γ, psi ψ, zeta ζ, gamma γ (Euler's constant). */

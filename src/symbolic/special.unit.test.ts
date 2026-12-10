@@ -5,6 +5,7 @@
  */
 import {
   SPECIAL_FUNCTIONS,
+  airy,
   upperGamma,
   lowerGamma,
   besselJ,
@@ -158,5 +159,24 @@ describe("incomplete gamma values", () => {
       -2 * (upperGamma(0.5, 2) - Math.exp(-2) / Math.sqrt(2)),
       12
     );
+  });
+});
+
+describe("Airy functions", () => {
+  test("known values, the Wronskian 1/π, and the series meeting the tails", () => {
+    const [a0, ap0, b0, bp0] = airy(0);
+    expect(a0).toBeCloseTo(0.355028053887817, 14);
+    expect(ap0).toBeCloseTo(-0.258819403792807, 14);
+    expect(b0).toBeCloseTo(0.614926627446001, 14);
+    expect(bp0).toBeCloseTo(0.448288357353826, 14);
+    expect(airy(2)[0]).toBeCloseTo(0.0349241304232744, 13);
+    expect(airy(-3)[0]).toBeCloseTo(-0.378814293677658, 12);
+    for (const x of [-12, -8.0001, -7.9999, -1, 0.5, 4.9999, 5.0001, 12]) {
+      const [a, ap, b, bp] = airy(x);
+      expect((a * bp - ap * b) * Math.PI).toBeCloseTo(1, 7);
+    }
+    // Either side of the switch from the series to the expansion.
+    expect(airy(5)[0] / 1.083444281360744e-4).toBeCloseTo(1, 8);
+    expect(airy(6)[0] / 9.947694360252907e-6).toBeCloseTo(1, 8);
   });
 });
