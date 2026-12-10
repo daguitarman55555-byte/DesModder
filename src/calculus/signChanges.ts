@@ -287,3 +287,102 @@ export function rootsOfSquares(node: Node, variable: string): Node {
   const out = visit(node);
   return changed ? out : node;
 }
+
+/** Functions that are positive wherever they are defined. */
+const POSITIVE = new Set(["exp", "cosh", "erfc", "sqrt", "abs", "sech"]);
+/** Odd, increasing through zero once: they change sign where their argument does. */
+const SAME_SIGN = new Set([
+  "erf",
+  "arctan",
+  "tanh",
+  "sinh",
+  "arsinh",
+  "cbrt",
+  "sign",
+  "erfi",
+]);
+
+/**
+ * Where `g` changes sign, exactly, read factor by factor: the sign of a
+ * product is the product of its factors' signs. A positive factor (e to
+ * anything, cosh, erfc, a root, an even power) never changes it; erf,
+ * arctan, tanh, sinh change where their argument does; ln p where p
+ * crosses 1; a polynomial or a polynomial in e^{cx} as exactSignChanges
+ * finds. A point where an even number of factors change is no change.
+ * Undefined when a factor is none of these.
+ */
+export function factorSignChanges(
+  g: Node,
+  variable: string
+): SignChange[] | undefined {
+  const all = signChangesOf(g, variable);
+  if (all === undefined) return undefined;
+  const merged: { change: SignChange; count: number }[] = [];
+  for (const change of all) {
+    const same = merged.find(
+      (m) =>
+        Math.abs(m.change.value - change.value) <=
+        1e-12 * Math.max(1, Math.abs(change.value))
+    );
+    if (same) same.count++;
+    else merged.push({ change, count: 1 });
+  }
+  return merged
+    .filter((m) => m.count % 2 === 1)
+    .map((m) => m.change)
+    .sort((a, b) => a.value - b.value);
+}
+
+function signChangesOf(g: Node, variable: string): SignChange[] | undefined {
+  if (!dependsOn(g, variable)) return [];
+  const polynomial = () => {
+    try {
+      return exactSignChanges(g, variable);
+    } catch {
+      return undefined;
+    }
+  };
+  switch (g.type) {
+    case "Negative":
+      return signChangesOf(g.arg, variable);
+    case "BinaryOperator": {
+      if (g.name === "Multiply" || g.name === "Divide") {
+        const direct = polynomial();
+        if (direct !== undefined) return direct;
+        const l = signChangesOf(g.left, variable);
+        const r = l && signChangesOf(g.right, variable);
+        return l && r && [...l, ...r];
+      }
+      if (g.name === "Exponent") {
+        if (!dependsOn(g.left, variable)) {
+          const base = evaluate(g.left, {});
+          return base > 0 ? [] : undefined;
+        }
+        if (dependsOn(g.right, variable)) return undefined;
+        const p = evaluate(g.right, {});
+        if (Number.isInteger(p))
+          return p % 2 === 0 ? [] : signChangesOf(g.left, variable);
+        return polynomial();
+      }
+      return polynomial();
+    }
+    case "FunctionCall": {
+      if (g.args.length !== 1) return undefined;
+      const name = g.callee.symbol;
+      const [arg] = g.args;
+      if (POSITIVE.has(name)) return [];
+      if (SAME_SIGN.has(name)) return signChangesOf(arg, variable);
+      if (name === "ln" || name === "log") {
+        const shifted = fold(add(arg, number(-1)));
+        try {
+          return exactSignChanges(shifted, variable);
+        } catch {
+          return undefined;
+        }
+      }
+      return polynomial();
+    }
+    default:
+      return polynomial();
+  }
+}

@@ -43,8 +43,10 @@ import {
 } from "../../calculus/integrate";
 import { seriesFallback } from "../../calculus/seriesSum";
 import {
+  add as exactAdd,
   negate as exactNegate,
   toNode as exactNode,
+  ZERO as EXACT_ZERO,
 } from "../../calculus/exact";
 import {
   definiteIntegral,
@@ -67,6 +69,7 @@ import {
 } from "../../calculus/feynman";
 import { specialAntiderivative } from "../../calculus/specialIntegrals";
 import { innerSubstitutions } from "../../calculus/innerSubstitution";
+import { factorSignChanges } from "../../calculus/signChanges";
 import {
   call,
   compareOnSamples,
@@ -1341,6 +1344,106 @@ function substitutedTheorem(
 }
 
 /**
+ * ∫_a^b of an integrand with bars, |h|: the interval cut where h changes
+ * sign, found exactly (factorSignChanges), |h| read as h or −h on each
+ * piece, and the pieces' exact values added (Rafael, 2026-12-10:
+ * ∫_{−∞}^{∞} |erf(x)e^{−x²}| dx, which is √π/2). Each piece is the
+ * fundamental theorem with its limits, so an infinite end or a singular
+ * one is as for any integral. Undefined when a sign change cannot be
+ * located exactly or a piece has no closed antiderivative.
+ */
+function byAbsolutePieces(
+  cfg: Config,
+  f: Node,
+  variable: string,
+  lower: Bound,
+  upper: Bound
+): CalculusResult | undefined {
+  const bars: Node[] = [];
+  visit(f, (n) => {
+    if (n.type === "FunctionCall" && n.callee.symbol === "abs") bars.push(n);
+  });
+  if (bars.length === 0) return undefined;
+  const at = (b: Bound) => (b.kind === "finite" ? b.value : b.sign * Infinity);
+  const a = at(lower);
+  const b = at(upper);
+  if (!(a < b)) return undefined;
+  const cuts: { node: Node; value: number }[] = [];
+  for (const bar of bars) {
+    if (bar.type !== "FunctionCall") return undefined;
+    const changes = factorSignChanges(bar.args[0], variable);
+    if (changes === undefined) return undefined;
+    for (const c of changes)
+      if (
+        c.value > a &&
+        c.value < b &&
+        !cuts.some((k) => Math.abs(k.value - c.value) < 1e-12)
+      )
+        cuts.push(c);
+  }
+  cuts.sort((p, q) => p.value - q.value);
+  const edges: Bound[] = [
+    lower,
+    ...cuts.map(
+      (c): Bound => ({ kind: "finite", node: c.node, value: c.value })
+    ),
+    upper,
+  ];
+  // A point inside each piece, where the signs are read.
+  const inside = (l: number, r: number) =>
+    Number.isFinite(l) && Number.isFinite(r)
+      ? (l + r) / 2
+      : Number.isFinite(l)
+        ? l + 1
+        : Number.isFinite(r)
+          ? r - 1
+          : 0;
+  let total = EXACT_ZERO;
+  let improper = false;
+  for (let i = 0; i + 1 < edges.length; i++) {
+    const x0 = inside(at(edges[i]), at(edges[i + 1]));
+    let piece = f;
+    for (const bar of bars) {
+      if (bar.type !== "FunctionCall") return undefined;
+      const sign = Math.sign(evaluate(bar.args[0], { [variable]: x0 }));
+      if (!(sign === 1 || sign === -1)) return undefined;
+      piece = replaceSubtree(
+        piece,
+        bar,
+        sign > 0 ? bar.args[0] : multiply(number(-1), bar.args[0])
+      );
+    }
+    piece = fold(piece);
+    const F = antiderivative(piece, variable);
+    if (F?.kind !== "closed") return undefined;
+    let result;
+    try {
+      result = definiteIntegral(
+        piece,
+        F.value,
+        variable,
+        edges[i],
+        edges[i + 1]
+      );
+    } catch {
+      return undefined;
+    }
+    if (result.exact === undefined) return undefined;
+    total = exactAdd(total, result.exact);
+    improper ||= result.improper;
+  }
+  const where = cuts.map((c) => latexToPlain(toLatex(cfg, c.node)));
+  return {
+    label: "Exact",
+    latex: toLatex(cfg, exactNode(total)),
+    note:
+      cuts.length === 0
+        ? "Inside the bars keeps one sign over the whole interval, so the bars only fix that sign."
+        : `Split where the inside of the bars changes sign (${variable} = ${where.join(", ")}), each part integrated with its sign made positive, and the parts added.${improper ? " The ends are the antiderivative's limits." : ""}`,
+  };
+}
+
+/**
  * ∫_a^b f dx that no antiderivative finishes: a theorem about the interval
  * when f has no parameter (src/calculus/definiteTheorems.ts, which also has
  * the named results Feynman's technique proves), and Feynman's technique
@@ -1364,6 +1467,8 @@ function beyondAntiderivatives(
   }
   if (!lower || !upper) return undefined;
   if (parametersOf(f, variable).length === 0) {
+    const split = byAbsolutePieces(cfg, f, variable, lower, upper);
+    if (split) return split;
     // The fundamental theorem with limits: F at an infinite bound, or at a
     // bound where F has no value (ln 0 in ∫₀¹ √x ln x), is its one-sided
     // limit there. Γ(4) = ∫₀^∞ x³e^{−x} = 6 this way.
@@ -1449,6 +1554,12 @@ function integral(
       ? beyondAntiderivatives(body, layers[0], cfg)
       : undefined;
   if (infinite) return beyond() ?? numerical();
+  // Bars between bounds: the pieces between sign changes, each exact, read
+  // better than F(b) − F(a) with sgn(ln(1/e)) left in it.
+  if (definite && layers.length === 1 && body.includes("\\left|")) {
+    const pieces = beyond();
+    if (pieces?.label === "Exact") return pieces;
+  }
 
   let tree: Node;
   try {

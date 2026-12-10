@@ -2,7 +2,11 @@
  * √(g²) = |g|, and |g| integrated across every point where g changes sign,
  * from the book of integrals' traps (#31, #52, #380).
  */
-import { exactSignChanges, exactSquareRootOf } from "./signChanges";
+import {
+  exactSignChanges,
+  exactSquareRootOf,
+  factorSignChanges,
+} from "./signChanges";
 import { integrate } from "./integrate";
 import { evaluate, numericDerivative, type Node } from "../symbolic";
 import { AugBuilders } from "../../text-mode-core";
@@ -120,5 +124,30 @@ describe("integrating across the sign changes", () => {
   test("|x² − 3x + 2|, two rational corners", () => {
     const g = add(sub(pow(x, number(2)), mul(number(3), x)), number(2));
     isContinuousAntiderivative(fn("abs", g), [1, 2], [0, 1.5, 3]);
+  });
+});
+
+describe("sign changes read factor by factor", () => {
+  const at = (g: Node) => factorSignChanges(g, "x")?.map((c) => c.value);
+  const neg = (a: Node): Node => ({ type: "Negative", arg: a });
+  const gauss = pow(e, neg(pow(x, number(2))));
+
+  test("a positive factor changes nothing; erf changes where its argument does", () => {
+    expect(at(mul(fn("erf", x), gauss))).toEqual([0]);
+    expect(at(mul(fn("arctan", sub(x, number(1))), ex(1)))).toEqual([1]);
+    expect(at(fn("cosh", x))).toEqual([]);
+  });
+
+  test("ln p changes where p crosses 1", () => {
+    expect(at(fn("ln", x))).toEqual([1]);
+  });
+
+  test("two factors changing at one point cancel; an even power never changes", () => {
+    expect(at(mul(x, fn("tanh", x)))).toEqual([]);
+    expect(at(mul(pow(sub(x, number(2)), number(2)), x))).toEqual([0]);
+  });
+
+  test("a factor it cannot place refuses the whole", () => {
+    expect(at(mul(fn("sin", x), gauss))).toBeUndefined();
   });
 });
