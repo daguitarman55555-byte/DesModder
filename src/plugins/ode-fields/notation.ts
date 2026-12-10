@@ -29,6 +29,9 @@ export function normalizeODE(
   function derivative(dep: string, ind: string, n: number, raw?: string) {
     if (raw !== undefined && definedFunctions.has(dep.replace(/[{}]/g, "")))
       return raw;
+    // d/dx x|x| is the derivative of an expression that starts with x, not
+    // an unknown function x of x: left as written, as d/dx(sin x) is.
+    if (raw !== undefined && dep === ind) return raw;
     if (n < 1 || n > 4)
       throw Error("Supported derivative orders are 1 through 4.");
     if (dependent && dependent !== dep)

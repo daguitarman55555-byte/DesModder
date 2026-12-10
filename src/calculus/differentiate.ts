@@ -60,6 +60,7 @@
  * being guessed at. A derivative that is nearly right is worse than none,
  * doubly so when it is presented as a worked example.
  */
+import { simplifyAbsolutes } from "../symbolic/absolute";
 import { Aug, AugBuilders, type Config } from "../../text-mode-core";
 import {
   cancelPowers,
@@ -476,8 +477,10 @@ const FUNCTION_RULES: Record<string, FunctionRule> = {
   abs: rule(
     "absolute",
     "Derivative of absolute value",
-    (u) => call("sign", u),
-    "|u| differentiates to sign(u), undefined where u is 0"
+    // u/|u|, as a course writes it, rather than sgn(u): the same where |u|
+    // has a derivative, and undefined where u is 0, as that derivative is.
+    (u) => divide(u, call("abs", u)),
+    "|u| differentiates to u/|u|, undefined where u is 0"
   ),
   // Flat between their jumps. The derivative is 0 wherever it exists and
   // does not exist at a jump, which the prose says as abs's does: a 0 shown
@@ -615,7 +618,7 @@ export function differentiate(
   return {
     // cancelPowers after the fold: the quotient rule leaves √u above the bar
     // and u^{3/2} below it, which only it reads as the same base.
-    result: cancelPowers(simplify(derivative)),
+    result: cancelPowers(simplifyAbsolutes(simplify(derivative))),
     raw: derivative,
     root: step,
     domain: gatherDomain(step),

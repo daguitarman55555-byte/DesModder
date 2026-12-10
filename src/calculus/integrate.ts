@@ -75,6 +75,7 @@ import {
   add,
   binop,
   call,
+  mapChildNodes,
   dependsOn,
   divide,
   evaluate,
@@ -1000,6 +1001,21 @@ function antiderivative(node: Node, variable: string, depth = 0): Node {
         trace.length = mark;
       }
     }
+    // |u|ⁿ as u^{n−1}|u| or uⁿ (u^{2k} = |u|^{2k}): |x|³ is x²|x|, the
+    // shape the corner split below takes.
+    const unpowered = absolutePowers(node, variable);
+    if (unpowered !== node) {
+      try {
+        return recorded(TECHNIQUES.absolute, () =>
+          antiderivative(unpowered, variable, depth + 1)
+        );
+      } catch (error) {
+        if (!(error instanceof IntegrationError)) throw error;
+        trace.length = mark;
+      }
+    }
+    const logs = logsOfAbsolutes(node, variable, depth);
+    if (logs !== undefined) return logs;
     const signed = bySign(node, variable, depth);
     if (signed !== undefined) return signed;
     // A trigonometric quotient that divides exactly is divided first:
@@ -1364,6 +1380,111 @@ function byRewrite(
     }
   }
   return undefined;
+}
+
+const isAbsCall = (n: Node): n is Aug.Latex.FunctionCall =>
+  n.type === "FunctionCall" && n.callee.symbol === "abs" && n.args.length === 1;
+
+/** Every |u|ⁿ (n ≥ 2 whole) in `node` as uⁿ (n even) or u^{n−1}|u| (odd). */
+function absolutePowers(node: Node, variable: string): Node {
+  let found = false;
+  visit(node, (child) => {
+    if (
+      !found &&
+      child.type === "BinaryOperator" &&
+      child.name === "Exponent" &&
+      isAbsCall(child.left) &&
+      dependsOn(child.left, variable) &&
+      child.right.type === "Constant" &&
+      Number.isInteger(Number(child.right.value)) &&
+      Number(child.right.value) >= 2
+    )
+      found = true;
+  });
+  return found ? rewriteAbsolutePowers(node, variable) : node;
+}
+
+function rewriteAbsolutePowers(node: Node, variable: string): Node {
+  const inner = mapChildNodes(node, (c) => rewriteAbsolutePowers(c, variable));
+  if (
+    inner.type === "BinaryOperator" &&
+    inner.name === "Exponent" &&
+    isAbsCall(inner.left) &&
+    dependsOn(inner.left, variable) &&
+    inner.right.type === "Constant"
+  ) {
+    const n = Number(inner.right.value);
+    if (!Number.isInteger(n) || n < 2) return inner;
+    const [u] = inner.left.args;
+    return n % 2 === 0
+      ? power(u, number(n))
+      : multiply(power(u, number(n - 1)), inner.left);
+  }
+  return inner;
+}
+
+/**
+ * `∫ … ln|u| …` with no other bars: ln|u| and ln u have the same derivative
+ * u′/u wherever either is defined, so an antiderivative found with ln u, its
+ * ln u given back their bars, is one on each side of u = 0. Checked by
+ * differentiating it on both sides, so a route that changed ln u into
+ * something else is not trusted.
+ */
+function logsOfAbsolutes(
+  node: Node,
+  variable: string,
+  depth: number
+): Node | undefined {
+  const inside: Node[] = [];
+  let other = false;
+  visit(node, (child) => {
+    if (
+      child.type === "FunctionCall" &&
+      child.callee.symbol === "ln" &&
+      child.args.length === 1 &&
+      isAbsCall(child.args[0])
+    ) {
+      const [u] = child.args[0].args;
+      if (!inside.some((v) => sameTree(v, u))) inside.push(u);
+    }
+  });
+  if (inside.length === 0) return undefined;
+  let plain = node;
+  for (const u of inside)
+    plain = replaceSubtree(plain, call("ln", call("abs", u)), call("ln", u));
+  visit(plain, (child) => {
+    if (isAbsCall(child) && dependsOn(child, variable)) other = true;
+  });
+  if (other) return undefined;
+  const mark = trace.length;
+  try {
+    return recorded(TECHNIQUES.absolute, () => {
+      let G = fold(antiderivative(fold(plain), variable, depth + 1));
+      for (const u of inside)
+        G = replaceSubtree(G, call("ln", u), call("ln", call("abs", u)));
+      // Both sides of every u = 0, where ln u alone has no value.
+      let checked = 0;
+      for (const x of [-3.3, -1.7, -0.6, 0.45, 1.3, 2.6]) {
+        const want = evaluate(node, { [variable]: x });
+        if (!Number.isFinite(want)) continue;
+        const h = 1e-5;
+        const got =
+          (evaluate(G, { [variable]: x + h }) -
+            evaluate(G, { [variable]: x - h })) /
+          (2 * h);
+        if (!(Math.abs(got - want) <= 1e-5 * (1 + Math.abs(want))))
+          throw new IntegrationError("ln u did not come back as ln|u|.");
+        checked++;
+      }
+      if (checked === 0)
+        throw new IntegrationError("Nowhere to check the antiderivative.");
+      return G;
+    });
+  } catch (error) {
+    if (!(error instanceof IntegrationError)) throw error;
+    trace.length = mark;
+    return undefined;
+  }
 }
 
 /**

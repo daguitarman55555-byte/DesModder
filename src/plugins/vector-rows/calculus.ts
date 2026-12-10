@@ -23,7 +23,10 @@
  *                      otherwise Desmos's own ∫ₐˣ f(t) dt, numerically;
  *   ∫ₐᵇ f dx           Desmos's own.
  */
-import { parseLatex, type Config } from "../../../text-mode-core";
+import {
+  parseLatex as parseDesmos,
+  type Config,
+} from "../../../text-mode-core";
 import {
   differentiate,
   implicitDerivative,
@@ -764,6 +767,15 @@ export function withFunctionNames(cfg: Config): Config {
 }
 
 /**
+ * A row's LaTeX as a tree. Desmos's parser refuses ln|x| as it refuses the
+ * row ("use parentheses around the argument"), while a course writes it
+ * that way, so the bars get their brackets first.
+ */
+function parseLatex(cfg: Config, latex: string) {
+  return parseDesmos(cfg, logBarsForDesmos(latex));
+}
+
+/**
  * An answer as a Desmos row accepts it: Desmos refuses ln|x| ("use
  * parentheses around the argument"), so the plotted copy reads ln(|x|).
  */
@@ -800,9 +812,15 @@ export function workOutCalculus(
           label: "Numerical",
           note: `This function has no formula in ${row.order}. Give ${row.order} a whole-number value in a row, such as ${row.order}=4.`,
         };
+      const latex = derivativeOf(cfg, row.body, "x", order, definitions);
+      // Desmos draws d/dx rows itself, except with bars in them: it refuses
+      // d/dx ln|x| and misreads d/dx x|x|, so it draws the answer instead.
       return {
         label: "Symbolic",
-        latex: derivativeOf(cfg, row.body, "x", order, definitions),
+        latex,
+        ...(row.body.includes("\\left|")
+          ? { plot: `y=${forDesmos(latex)}` }
+          : {}),
       };
     } catch (error) {
       return { label: "Numerical", note: messageOf(error) };

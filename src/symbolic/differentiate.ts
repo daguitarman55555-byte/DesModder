@@ -75,7 +75,7 @@ const FUNCTION_DERIVATIVES: Record<string, (arg: Node) => Node> = {
   arccosh: (u) =>
     divide(number(1), call("sqrt", subtract(square(u), number(1)))),
   arctanh: (u) => divide(number(1), subtract(number(1), square(u))),
-  abs: (u) => call("sign", u),
+  abs: (u) => divide(u, call("abs", u)),
   // The special functions' derivatives are elementary: each is defined as
   // the integral of the expression here (special.ts).
   erf: (u) => multiply(twoOverRootPi(), call("exp", negative(square(u)))),
