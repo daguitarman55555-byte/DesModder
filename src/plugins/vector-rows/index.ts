@@ -62,7 +62,16 @@ import {
   type CalculusRow,
 } from "./calculus";
 import { SPECIAL_CONSTANTS } from "../../calculus/specialConstants";
-import { releaseNotation, useNotation } from "../../symbolic/notationInstall";
+import {
+  refreshSubscripts,
+  releaseNotation,
+  useNotation,
+} from "../../symbolic/notationInstall";
+import {
+  setDeltaNames,
+  setVariableSubscripts,
+} from "../../symbolic/variableSubscripts";
+import { type Config as RowsConfig, configList } from "./config";
 import {
   releaseSpecialFunctions,
   useSpecialFunctions,
@@ -184,9 +193,17 @@ interface Box {
   z: [number, number];
 }
 
-export default class VectorRows extends PluginController {
+export default class VectorRows extends PluginController<RowsConfig> {
   static id = "vector-rows" as const;
   static enabledByDefault = true;
+  static config = configList;
+
+  afterConfigChange() {
+    setVariableSubscripts(this.settings.variableSubscripts);
+    setDeltaNames(this.settings.deltaNames);
+    refreshSubscripts();
+    this.schedule();
+  }
 
   private active = false;
   private bridge?: VectorBridge;
@@ -314,6 +331,8 @@ export default class VectorRows extends PluginController {
     document.documentElement.classList.add("dsm-vr-on");
     this.stopArrows = watchArrows();
     // ∂ and ∇ typed by name, ⌊x⌋ drawn for floor(x) …: the shared notation.
+    setVariableSubscripts(this.settings.variableSubscripts);
+    setDeltaNames(this.settings.deltaNames);
     useNotation("vector-rows", this.calc);
     // Γ, Li₃, W₀ and the rest: typeable, and defined (hidden) for every row
     // and every answer.

@@ -97,7 +97,11 @@ describe("values known to many digits", () => {
 describe("the catalogue", () => {
   test("evaluate knows every special function", () => {
     for (const f of SPECIAL_FUNCTIONS) {
-      const args = Array.from({ length: f.arity }, (_, i) => number(0.4 + i));
+      // The subscripted families' shared tables: rows, not a function.
+      if (f.arity === 0) continue;
+      const args = (
+        f.sample ?? Array.from({ length: f.arity }, (_, i) => 0.4 + i)
+      ).map((v) => number(v));
       const tree = functionCall(id(f.symbol), ...args);
       const value = evaluate(tree, {});
       expect([f.symbol, Number.isFinite(value)]).toEqual([f.symbol, true]);

@@ -18,6 +18,8 @@
  * so, and the panel shows it beside the definition.
  */
 import { gamma } from "./evaluate";
+import { SUBSCRIPT_FAMILIES } from "./subscriptFamilies";
+import { variableSubscriptsOn } from "./variableSubscripts";
 
 const EULER = 0.5772156649015329;
 
@@ -587,26 +589,6 @@ export function airy(x: number): [number, number, number, number] {
   ];
 }
 
-/**
- * The Airy series as Desmos LaTeX: ∑ Γ-normalised terms, so no term
- * overflows, `prime` for the derivative.
- */
-function airyLatex(kind: "Ai" | "Bi", prime: boolean): string {
-  const k = K;
-  // f = Γ(⅔)Σ x^{3k}/(9ᵏk!Γ(k+⅔)), g = Γ(4/3)Σ x^{3k+1}/(9ᵏk!Γ(k+4/3)).
-  const f = prime
-    ? `\\sum_{${k}=1}^{60}\\frac{3${k}z^{3${k}-1}\\cdot${desmosNumber(1.3541179394264005)}}{9^{${k}}${k}!\\left(${k}-\\frac{1}{3}\\right)!}`
-    : `\\sum_{${k}=0}^{60}\\frac{z^{3${k}}\\cdot${desmosNumber(1.3541179394264005)}}{9^{${k}}${k}!\\left(${k}-\\frac{1}{3}\\right)!}`;
-  const g = prime
-    ? `\\sum_{${k}=0}^{60}\\frac{\\left(3${k}+1\\right)z^{3${k}}\\cdot${desmosNumber(0.8929795115692493)}}{9^{${k}}${k}!\\left(${k}+\\frac{1}{3}\\right)!}`
-    : `\\sum_{${k}=0}^{60}\\frac{z^{3${k}+1}\\cdot${desmosNumber(0.8929795115692493)}}{9^{${k}}${k}!\\left(${k}+\\frac{1}{3}\\right)!}`;
-  const c1 = desmosNumber(AIRY_C1);
-  const c2 = desmosNumber(AIRY_C2);
-  return kind === "Ai"
-    ? `${c1}${L(f)}-${c2}${L(g)}`
-    : `\\sqrt{3}\\left(${c1}${L(f)}+${c2}${L(g)}\\right)`;
-}
-
 /** K(k), the complete elliptic integral of the first kind, by the AGM. */
 export function ellipticK(k: number): number {
   if (Math.abs(k) >= 1) return NaN;
@@ -737,6 +719,8 @@ export interface SpecialFunction {
   needs: string[];
   /** Where the definition gives the right value, when not everywhere. */
   domain?: string;
+  /** A point inside the domain, for tests: 0.4, 1.4, … when not given. */
+  sample?: number[];
 }
 
 const L = (s: string) => `\\left(${s}\\right)`;
@@ -878,20 +862,6 @@ export const SPECIAL_FUNCTIONS: readonly SpecialFunction[] = [
     needs: [],
     domain: "a > 0, x ≥ 0",
   },
-  ...(["Ai", "Bi"] as const).flatMap((kind, i) =>
-    [false, true].map((prime) => ({
-      symbol: prime ? `${kind}p` : kind,
-      name: `the Airy function ${kind}${prime ? "′" : ""}, a solution of y″ = xy`,
-      notation: `\\operatorname{${prime ? `${kind}p` : kind}}${L("#1")}`,
-      arity: 1,
-      evaluate: (z: number) => airy(z)[2 * i + (prime ? 1 : 0)],
-      definitions: [
-        `\\operatorname{${prime ? `${kind}p` : kind}}${L("z")}=${airyLatex(kind, prime)}`,
-      ],
-      needs: [],
-      domain: "|z| ≤ 8 to nine digits",
-    }))
-  ),
   {
     symbol: "psi",
     name: "the digamma function ψ = Γ′/Γ",
@@ -1142,6 +1112,8 @@ export const SPECIAL_FUNCTIONS: readonly SpecialFunction[] = [
     needs: ["Gamma_r"],
     domain: "E_ML(a, b, z) is E_{a,b}(z); |z| up to about 30",
   },
+  // J_n, P_n^m, Li_s and the rest typed with a variable subscript.
+  ...SUBSCRIPT_FAMILIES,
 ];
 
 const BY_SYMBOL = new Map(SPECIAL_FUNCTIONS.map((f) => [f.symbol, f]));
@@ -1213,6 +1185,12 @@ export const DESMOS_OPERATOR_NAMES = [
   "Bip",
 ];
 
+/**
+ * Two-letter names typed only with variable subscripts on (the Vector Rows
+ * setting): with them, c then n typed together makes cn, never c·n.
+ */
+export const SHORT_OPERATOR_NAMES = ["sn", "cn", "dn"];
+
 /** Greek names typed as words: Gamma becomes Γ, psi ψ, zeta ζ, gamma γ (Euler's constant). */
 export const DESMOS_AUTO_COMMANDS = ["Gamma", "psi", "zeta", "gamma"];
 
@@ -1227,10 +1205,10 @@ export function withSpecialFunctionNames<
       ? list
       : `${list ?? ""} ${missing.join(" ")}`.trim();
   };
-  config.autoOperatorNames = extend(
-    config.autoOperatorNames,
-    DESMOS_OPERATOR_NAMES
-  );
+  config.autoOperatorNames = extend(config.autoOperatorNames, [
+    ...DESMOS_OPERATOR_NAMES,
+    ...(variableSubscriptsOn() ? SHORT_OPERATOR_NAMES : []),
+  ]);
   config.autoCommands = extend(config.autoCommands, DESMOS_AUTO_COMMANDS);
   return config;
 }

@@ -11,6 +11,7 @@ import { If } from "../../components/desmosComponents";
 import StaticMathquillView from "../../components/StaticMathQuillView";
 import type VectorRows from ".";
 import { plainMath } from "../../symbolic/plainMath";
+import { toTextbook } from "../../symbolic/variableSubscripts";
 import type { ArrowStyle, Direction, Length } from "./placement";
 import type { Form } from "./syntax";
 import type { ChipAction } from "./matrix";
@@ -124,7 +125,9 @@ export function RowLine(plugin: VectorRows, id: () => string) {
                 <StaticMathquillView
                   // Desmos's MathQuill has no \ldots and shows nothing for
                   // a series that ends in one; its own lists write "...".
-                  latex={() => (info()?.exact ?? "").replace(/\\ldots/g, "...")}
+                  latex={() =>
+                    toTextbook(info()?.exact ?? "").replace(/\\ldots/g, "...")
+                  }
                   config={() => plugin.answerConfig()}
                 />
               </span>

@@ -72,6 +72,7 @@ import {
   toLatex,
 } from "../symbolic";
 import { latexToPlain } from "../symbolic/plainMath";
+import { familyDerivative } from "../symbolic/familyDerivatives";
 
 const { number, binop, functionCall, id, negative } = AugBuilders;
 
@@ -1145,39 +1146,18 @@ function incompleteGammaRule(
 }
 
 /**
- * J_n and I_n in their argument, for any order n free of the variable:
- * J_n′ = (J_{n−1} − J_{n+1})/2 and I_n′ = (I_{n−1} + I_{n+1})/2, from the
- * recurrences of the series. At n = 0 these are −J_1 and I_1.
+ * A family with an order (J_n, P_n, Li_s …) in its last argument, the order
+ * fixed: the family's own recurrence (symbolic/familyDerivatives.ts).
  */
-function besselRule(
+function familyRule(
   node: Aug.Latex.FunctionCall,
   variable: string
 ): FunctionRule | undefined {
-  const name = node.callee.symbol;
-  if (node.args.length !== 2 || (name !== "BesselJ" && name !== "BesselI"))
-    return undefined;
-  const [n] = node.args;
-  if (dependsOn(n, variable)) return undefined;
-  const isJ = name === "BesselJ";
-  const of = (k: Node, u: Node) => functionCall(id(name), k, u);
-  const zero = n.type === "Constant" && n.value === 0;
-  return rule(
-    "special-function",
-    isJ
-      ? "Derivative of a Bessel function"
-      : "Derivative of a modified Bessel function",
-    (u) => {
-      if (zero) return isJ ? negative(of(number(1), u)) : of(number(1), u);
-      const below = of(subtract(n, number(1)), u);
-      const above = of(add(n, number(1)), u);
-      return divide(
-        isJ ? subtract(below, above) : add(below, above),
-        number(2)
-      );
-    },
-    isJ
-      ? "J_n differentiates to (J_{n−1} − J_{n+1})/2"
-      : "I_n differentiates to (I_{n−1} + I_{n+1})/2"
+  const known = familyDerivative(node.callee.symbol, node.args, (n) =>
+    dependsOn(n, variable)
+  );
+  return (
+    known && rule("special-function", known.title, known.derivative, known.says)
   );
 }
 
@@ -1188,7 +1168,7 @@ function functionCallRule(
 ): Working {
   const name = node.callee.symbol;
   const gammaRule =
-    incompleteGammaRule(node, variable) ?? besselRule(node, variable);
+    incompleteGammaRule(node, variable) ?? familyRule(node, variable);
   if (gammaRule === undefined && node.args.length !== 1) {
     throw new DifferentiationError(
       `${name} takes more than one argument, so it cannot be differentiated here.`

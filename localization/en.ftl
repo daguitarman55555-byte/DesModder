@@ -413,6 +413,10 @@ color-input-desc = Edit expressions' colors directly.
 ## Vector Rows
 vector-rows-name = Vector Rows
 vector-rows-desc = Type vectors into the expression list: vec(v)=<3,2> draws v with an arrow over its name. Add, scale and dot them, drag their tips and tails, and attach them to curves as tangents or normals.
+vector-rows-opt-variableSubscripts-name = Variable subscripts
+vector-rows-opt-variableSubscripts-desc = Read a subscript as an index: a_n = 1/n! or a_n = a_{n-1} + a_{n-2} (with rows a_0 = 1, a_1 = 1) is a sequence, c_3 is entry 3 of a list c, and J_n(x), P_n(x), Li_s(x) and the other families take any order. A name your graph defines itself always wins. Also makes sn, cn, dn, Ai and Bi typeable.
+vector-rows-opt-deltaNames-name = ΔT as one name
+vector-rows-opt-deltaNames-desc = Δ followed by a letter or Greek letter (ΔT, Δσ) is one name. When nothing defines it and T_f and T_i (or T_2 and T_1) are defined, ΔT means T_f − T_i.
 
 ## ODE Fields
 ode-fields-name = ODE Fields

@@ -20,6 +20,14 @@ import { hasNotation, matrixNames, toDesmosNotation } from "./desmosNotation";
 import { watchNotationDisplay } from "./notationDisplay";
 import { watchOperatorTyping } from "./operatorTyping";
 import { watchLimitTyping } from "./limitTyping";
+import {
+  contextKey,
+  contextOf,
+  isSequenceDefinition,
+  mayTranslate,
+  setContext,
+  translateRow,
+} from "./variableSubscripts";
 
 interface Statement {
   latex?: string;
@@ -36,6 +44,9 @@ interface Evaluator {
 }
 
 const owners = new Set<string>();
+/** Reads every row again: after variable subscripts are switched. */
+let refresh: () => void = () => {};
+export const refreshSubscripts = () => refresh();
 let installed: { stop: () => void } | undefined;
 
 /** Every statement the evaluator holds whose row shows notation. */
@@ -43,7 +54,9 @@ function withNotation(evaluator: Evaluator): Statement[] {
   const all = evaluator.changeSets?.cumulativeChangeSet?.statements ?? {};
   const matrices = matrixNames(latexOf(all));
   return Object.values(all).filter(
-    (s) => typeof s.latex === "string" && hasNotation(s.latex, matrices)
+    (s) =>
+      typeof s.latex === "string" &&
+      (hasNotation(s.latex, matrices) || mayTranslate(s.latex))
   );
 }
 
@@ -57,21 +70,64 @@ function translate(calc: Calc): () => void {
   if (typeof evaluator?.popChangeSet !== "function") return () => {};
   let active = true;
   const original = evaluator.popChangeSet;
+  let lastKey = "";
   const wrapped = () => {
     const change = original.call(evaluator);
     if (!active || !change?.statements) return change;
     let statements: Record<string, Statement> | undefined;
+    const held = evaluator.changeSets?.cumulativeChangeSet?.statements ?? {};
     // Aᵀ is a transpose only for a matrix A: the graph's, and this change's.
     const matrices = matrixNames([
-      ...latexOf(evaluator.changeSets?.cumulativeChangeSet?.statements ?? {}),
+      ...latexOf(held),
       ...latexOf(change.statements),
     ]);
-    for (const [id, s] of Object.entries(change.statements))
-      if (typeof s.latex === "string" && hasNotation(s.latex, matrices)) {
-        statements ??= { ...change.statements };
-        statements[id] = { ...s, latex: toDesmosNotation(s.latex, matrices) };
+    // a_n, c_3, J_n(x) and ΔT read with every row's definitions in view.
+    const context = contextOf(latexOf({ ...held, ...change.statements }));
+    setContext(context);
+    const key = contextKey(context);
+    if (key !== lastKey) {
+      // A sequence, list or name came or went: the rows that may use it
+      // are read again, through every wrapper, at the next change.
+      const first = lastKey === "";
+      lastKey = key;
+      if (!first) {
+        const again = Object.entries(held).filter(
+          ([id, s]) =>
+            !(id in change.statements!) &&
+            typeof s.latex === "string" &&
+            mayTranslate(s.latex)
+        );
+        if (again.length)
+          queueMicrotask(() => {
+            for (const [, s] of again) evaluator.addStatement(s);
+          });
       }
+    }
+    for (const [id, s] of Object.entries(change.statements)) {
+      if (typeof s.latex !== "string") continue;
+      let latex = mayTranslate(s.latex)
+        ? translateRow(s.latex, context)
+        : s.latex;
+      if (hasNotation(latex, matrices))
+        latex = toDesmosNotation(latex, matrices);
+      const sequence = isSequenceDefinition(s.latex, context);
+      if (latex !== s.latex || sequence) {
+        statements ??= { ...change.statements };
+        statements[id] = sequence
+          ? { ...s, latex, shouldGraph: false }
+          : { ...s, latex };
+      }
+    }
     return statements ? { ...change, statements } : change;
+  };
+  refresh = () => {
+    const held = evaluator.changeSets?.cumulativeChangeSet?.statements ?? {};
+    for (const s of Object.values(held))
+      if (
+        typeof s.latex === "string" &&
+        /_|\\Delta|\\psi|\\zeta|\\left\(/.test(s.latex)
+      )
+        evaluator.addStatement(s);
   };
   evaluator.popChangeSet = wrapped;
   // Rows that already hold a symbol are read again, now translated.
@@ -82,6 +138,7 @@ function translate(calc: Calc): () => void {
   return () => {
     // Another wrapper may sit above ours: then ours only stops translating.
     active = false;
+    refresh = () => {};
     if (evaluator.popChangeSet === wrapped) evaluator.popChangeSet = original;
     resend();
   };

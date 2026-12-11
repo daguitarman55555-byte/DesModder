@@ -48,6 +48,12 @@ import { seriesFallback } from "../../calculus/seriesSum";
 import { collectTerms } from "../../calculus/collectTerms";
 import { elementaryFromSeries } from "../../calculus/hypergeometricSeries";
 import {
+  expandFixedOrders,
+  FAMILY_FUNCTION_NAMES,
+  mayTranslate,
+  translateRow,
+} from "../../symbolic/variableSubscripts";
+import {
   add as exactAdd,
   negate as exactNegate,
   toNode as exactNode,
@@ -81,6 +87,7 @@ import {
   divide,
   DESMOS_AUTO_COMMANDS,
   DESMOS_OPERATOR_NAMES,
+  SHORT_OPERATOR_NAMES,
   evaluate,
   fold,
   id,
@@ -187,11 +194,24 @@ const REPEATED =
 /** What a row asks for, if it is a derivative or an integral. */
 export function readCalculusRow(raw: string): CalculusRow | undefined {
   const latex = raw.trim();
+  // J_2(x), P_n(x): a family of functions, not a name the graph defines, so
+  // its derivative is worked out rather than left to Desmos.
+  const family = (fn: string) => {
+    const call = String.raw`${fn}\left(x\right)`;
+    return mayTranslate(call) && translateRow(call) !== call;
+  };
   let m = PRIMES.exec(latex);
+  if (m && family(m[1]))
+    return {
+      kind: "derivativeOf",
+      body: String.raw`${m[1]}\left(x\right)`,
+      order: String(m[2].length),
+    };
   if (m)
     return { kind: "derivative", fn: m[1], order: m[2].length, native: true };
-  if ((m = D_DX_CALL.exec(latex)))
-    return { kind: "derivative", fn: m[1], order: 1, native: true };
+  if ((m = D_DX_CALL.exec(latex)) && family(m[1]))
+    return { kind: "derivativeOf", body: String.raw`${m[1]}\left(x\right)` };
+  if (m) return { kind: "derivative", fn: m[1], order: 1, native: true };
   if ((m = DF_DX.exec(latex)))
     return { kind: "derivative", fn: m[1], order: 1, native: false };
   if ((m = D2F_DX2.exec(latex)))
@@ -847,7 +867,12 @@ const FUNCTION_NAMES = [
 export function withFunctionNames(cfg: Config): Config {
   return {
     ...cfg,
-    operatorNames: new Set([...cfg.operatorNames, ...DESMOS_OPERATOR_NAMES]),
+    operatorNames: new Set([
+      ...cfg.operatorNames,
+      ...DESMOS_OPERATOR_NAMES,
+      ...FAMILY_FUNCTION_NAMES,
+      ...SHORT_OPERATOR_NAMES,
+    ]),
     commandNames: new Set([
       ...cfg.commandNames,
       ...FUNCTION_NAMES,
@@ -862,7 +887,11 @@ export function withFunctionNames(cfg: Config): Config {
  * that way, so the bars get their brackets first.
  */
 function parseLatex(cfg: Config, latex: string) {
-  return parseDesmos(cfg, logBarsForDesmos(latex));
+  // J_n(x), a_n, ΔT … read as the evaluator reads them (variableSubscripts.ts).
+  const read = mayTranslate(latex)
+    ? expandFixedOrders(translateRow(latex))
+    : latex;
+  return parseDesmos(cfg, logBarsForDesmos(read));
 }
 
 /**

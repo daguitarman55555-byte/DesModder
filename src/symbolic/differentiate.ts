@@ -21,6 +21,7 @@
  */
 import { Aug } from "../../text-mode-core";
 import { fold as simplify } from "./fold";
+import { familyDerivative } from "./familyDerivatives";
 import {
   add,
   binop,
@@ -269,28 +270,13 @@ function functionCallDerivative(
       derivative(u, variable)
     );
   }
-  // J_n′ = (J_{n−1} − J_{n+1})/2 and I_n′ = (I_{n−1} + I_{n+1})/2, for any
-  // order n free of the variable.
-  if (
-    node.args.length === 2 &&
-    (name === "BesselJ" || name === "BesselI") &&
-    !dependsOn(node.args[0], variable)
-  ) {
-    const [n, u] = node.args;
-    const of = (k: Node) => ({
-      type: "FunctionCall" as const,
-      callee: node.callee,
-      args: [k, u],
-    });
-    const below = of(subtract(n, number(1)));
-    const above = of(add(n, number(1)));
-    return multiply(
-      divide(
-        name === "BesselJ" ? subtract(below, above) : add(below, above),
-        number(2)
-      ),
-      derivative(u, variable)
-    );
+  // J_n, P_n, Li_s and the rest in their last argument, the order fixed.
+  const family = familyDerivative(name, node.args, (n) =>
+    dependsOn(n, variable)
+  );
+  if (family) {
+    const u = node.args[node.args.length - 1];
+    return multiply(family.derivative(u), derivative(u, variable));
   }
   if (node.args.length !== 1) {
     throw new SymbolicError(
