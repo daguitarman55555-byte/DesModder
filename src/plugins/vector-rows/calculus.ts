@@ -46,6 +46,7 @@ import {
 } from "../../calculus/integrate";
 import { seriesFallback } from "../../calculus/seriesSum";
 import { collectTerms } from "../../calculus/collectTerms";
+import { elementaryFromSeries } from "../../calculus/hypergeometricSeries";
 import {
   add as exactAdd,
   negate as exactNegate,
@@ -1229,6 +1230,16 @@ const FOUND = new Map<string, Found | undefined>();
 function searchAntiderivative(f: Node, v: string): Found | undefined {
   const closed = closedAntiderivative(f, v, 0);
   if (closed) return closed;
+  // The series may be an elementary function the rules missed: its term
+  // ratio read as a hypergeometric function, then checked by
+  // differentiating it back.
+  try {
+    const recognised = elementaryFromSeries(f, v);
+    if (recognised && differentiatesBack(recognised, f, v) === "agree")
+      return { value: recognised, kind: "closed", uses: [] };
+  } catch {
+    // On to the series itself.
+  }
   try {
     const series = seriesFallback(f, v, SERIES_TERMS);
     if (series) return { value: series.sum, kind: "series", uses: [] };
