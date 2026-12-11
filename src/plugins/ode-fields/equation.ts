@@ -853,6 +853,9 @@ export function compileEquation(
   if (definitions.has(dependent)) return undefined;
   // The equation's own =, not one inside braces: Σ_{n=1} has one.
   const sides = splitEquals(notation.latex);
+  // No equals sign: an expression such as d/dx J_2(x), worked out by the
+  // calculus rows, not an equation to solve.
+  if (sides.length === 1) return undefined;
   if (sides.length !== 2)
     throw Error(
       "Use one equality for the ODE; piecewise equalities are not supported yet."
