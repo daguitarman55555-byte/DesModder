@@ -100,10 +100,39 @@ describe("series read as elementary functions", () => {
       ),
       (x) => Math.exp(x * x) / 2 - 1 / 2
     ));
-  test("Li_2 is not elementary", () =>
-    expect(
+  test("Li_2's own series is read as Li_2", () =>
+    agree(
       recognise(
         coefficients((n) => (n ? Q.rational(1n, BigInt(n * n)) : Q.ZERO)),
+        "x"
+      ),
+      (x) => {
+        let total = 0;
+        for (let k = 1; k < 400; k++) total += x ** k / (k * k);
+        return total;
+      }
+    ));
+  test("x^2 J_1(x) from its series", () =>
+    expect(
+      JSON.stringify(
+        recognise(
+          coefficients((n) => {
+            // x²J₁(x) = Σ (−1)ᵐ x^{2m+3} / (2^{2m+1} m!(m+1)!)
+            if (n < 3 || n % 2 === 0) return Q.ZERO;
+            const m = (n - 3) / 2;
+            return Q.rational(
+              m % 2 ? -1n : 1n,
+              2n ** BigInt(2 * m + 1) * fact(m) * fact(m + 1)
+            );
+          }),
+          "x"
+        )
+      )
+    ).toContain("BesselJ"));
+  test("1/(k^2 + 1) is no function of the table's", () =>
+    expect(
+      recognise(
+        coefficients((n) => Q.rational(1n, BigInt(n * n + 1))),
         "x"
       )
     ).toBeUndefined());

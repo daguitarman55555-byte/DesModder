@@ -82,6 +82,43 @@ describe("series with logarithms in them", () => {
   });
 });
 
+describe("Bessel functions of any order, and series read back", () => {
+  test.each([
+    [
+      L`\int x\operatorname{BesselJ}\left(0,x\right)dx`,
+      L`x\operatorname{BesselJ}\left(1,x\right)+C`,
+    ],
+    [
+      L`\int\operatorname{BesselJ}\left(1,x\right)dx`,
+      L`1-\operatorname{BesselJ}\left(0,x\right)+C`,
+    ],
+    [
+      L`\int x^{3}\operatorname{BesselJ}\left(2,x\right)dx`,
+      L`x^{3}\operatorname{BesselJ}\left(3,x\right)+C`,
+    ],
+    [
+      L`\int\operatorname{BesselI}\left(1,x\right)dx`,
+      L`\operatorname{BesselI}\left(0,x\right)-1+C`,
+    ],
+    [
+      L`\frac{d}{dx}\operatorname{BesselJ}\left(3,x^{2}\right)`,
+      L`\left(\operatorname{BesselJ}\left(2,x^{2}\right)-\operatorname{BesselJ}\left(4,x^{2}\right)\right)x`,
+    ],
+    [
+      L`\int\frac{\operatorname{Li}_{2}\left(x\right)}{x}dx`,
+      L`\operatorname{Li}_{3}\left(x\right)+C`,
+    ],
+    [
+      L`\int\frac{\operatorname{Li}_{3}\left(x\right)}{x}dx`,
+      L`\operatorname{Li}_{4}\left(x\right)+C`,
+    ],
+  ])("%s", (row, want) => {
+    const r = result(row);
+    expect(r.label).toBe("Symbolic");
+    expect(r.latex).toBe(want);
+  });
+});
+
 describe("a vector needs no name", () => {
   test.each([
     ["<1,2>", L`\left\langle 1,2\right\rangle`],

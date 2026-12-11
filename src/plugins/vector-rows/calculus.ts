@@ -447,7 +447,12 @@ function parameters(node: Node, variable: string): Bindings {
  * right antiderivative read as wrong and the row fell back to Numerical
  * (dailyintegral, medium, 2026-12-07). The tolerance is unchanged.
  */
-export function differentiatesBack(F: Node, f: Node, variable: string) {
+export function differentiatesBack(
+  F: Node,
+  f: Node,
+  variable: string,
+  points: readonly number[] = CHECK_POINTS
+) {
   const fixed = parameters(f, variable);
   return compareOnSamples(
     (b) => {
@@ -460,9 +465,9 @@ export function differentiatesBack(F: Node, f: Node, variable: string) {
       return (4 * central(h / 2) - central(h)) / 3;
     },
     (b) => evaluate(f, b),
-    CHECK_POINTS.map((x) => ({ ...fixed, [variable]: x })).filter(
-      (b) => !jumpsAt(f, b, variable)
-    ),
+    points
+      .map((x) => ({ ...fixed, [variable]: x }))
+      .filter((b) => !jumpsAt(f, b, variable)),
     1e-3,
     4
   ).verdict;
@@ -1235,7 +1240,18 @@ function searchAntiderivative(f: Node, v: string): Found | undefined {
   // differentiating it back.
   try {
     const recognised = elementaryFromSeries(f, v);
-    if (recognised && differentiatesBack(recognised, f, v) === "agree")
+    // More points inside [−1, 1], where a polylogarithm is real.
+    if (
+      recognised &&
+      differentiatesBack(recognised, f, v, [
+        ...CHECK_POINTS,
+        0.13,
+        0.52,
+        -0.21,
+        -0.88,
+        0.93,
+      ]) === "agree"
+    )
       return { value: recognised, kind: "closed", uses: [] };
   } catch {
     // On to the series itself.

@@ -27,7 +27,9 @@
 import {
   add,
   call,
+  functionCall,
   divide,
+  expand,
   id,
   multiply,
   negative,
@@ -113,26 +115,53 @@ function oneClass(
   const alphas = rootsShifted(fit.p);
   const betas = rootsShifted(fit.q);
   if (alphas === undefined || betas === undefined) return undefined;
-  // c = leading coefficient of P over Q's (Q monic). The pFq's own k!
-  // is (1)ₖ/k!, so 1 joins the numerator parameters.
+  // c = leading coefficient of P over Q's (Q monic).
   const c = fit.p[fit.p.length - 1];
-  const A = [...alphas, Q.ONE];
-  const B = [...betas];
-  for (let i = A.length - 1; i >= 0; i--) {
-    const j = B.findIndex((beta) => Q.equals(beta, A[i]));
-    if (j >= 0) {
-      A.splice(i, 1);
-      B.splice(j, 1);
-    }
-  }
   const x = id(variable);
   const z = multiply(rationalNode(c), power(x, number(step)));
-  const closed = elementaryPFQ(A, B, c, step, x, z);
-  if (closed === undefined) return undefined;
-  return multiply(
-    multiply(rationalNode(b[0]), power(x, number(offset))),
-    closed
-  );
+  const valueAt = (poly: Q.Rational[], k: number) =>
+    poly.reduceRight(
+      (total, coefficient) =>
+        Q.add(Q.multiply(total, Q.rational(BigInt(k))), coefficient),
+      Q.ZERO
+    );
+  // A series that is a known one less its first terms, 1 − J₀(x) say,
+  // is found by running the ratio backwards: b₋ⱼ = b₋ⱼ₊₁/ρ(−j), the
+  // parameters each one lower, and the terms added taken off again.
+  let [first] = b;
+  const added: Node[] = [];
+  for (let back = 0; back <= 2 && offset - back * step >= 0; back++) {
+    if (back > 0) {
+      const q = valueAt(fit.q, -back);
+      const p = valueAt(fit.p, -back);
+      if (Q.isZero(q) || Q.isZero(p)) return undefined;
+      first = Q.divide(first, Q.divide(p, q));
+      added.push(
+        multiply(rationalNode(first), power(x, number(offset - back * step)))
+      );
+    }
+    const shift = Q.rational(BigInt(back));
+    // The pFq's own k! is (1)ₖ/k!, so 1 joins the numerator parameters.
+    const A = [...alphas.map((a) => Q.subtract(a, shift)), Q.ONE];
+    const B = betas.map((beta) => Q.subtract(beta, shift));
+    for (let i = A.length - 1; i >= 0; i--) {
+      const j = B.findIndex((beta) => Q.equals(beta, A[i]));
+      if (j >= 0) {
+        A.splice(i, 1);
+        B.splice(j, 1);
+      }
+    }
+    const closed = elementaryPFQ(A, B, c, step, x, z);
+    if (closed === undefined) continue;
+    const whole = multiply(
+      multiply(rationalNode(first), power(x, number(offset - back * step))),
+      closed
+    );
+    return tidy(
+      added.reduce<Node>((total, term) => subtract(total, term), whole)
+    );
+  }
+  return undefined;
 }
 
 const half = Q.rational(1n, 2n);
@@ -176,8 +205,44 @@ function elementaryPFQ(
     if (Q.equals(B[0], half)) return call(four.negative ? "cos" : "cosh", W);
     if (Q.equals(B[0], threeHalves))
       return divide(call(four.negative ? "sin" : "sinh", W), W);
+    // 0F1(;n+1;∓w²/4) = n!(2/w)ⁿ J_n(w) or I_n(w), for any whole n.
+    if (Q.isInteger(B[0]) && !Q.isNegative(Q.subtract(B[0], Q.ONE))) {
+      const n = Number(B[0].n) - 1;
+      let nFactorial = 1n;
+      for (let i = 2n; i <= BigInt(n); i++) nFactorial *= i;
+      // W = q·x^{step/2}, so n!(2/W)ⁿ = n!2ⁿ/qⁿ · x^{−n·step/2}.
+      const q = exactSquareRoot(
+        Q.isNegative(c)
+          ? Q.multiply(c, Q.rational(-4n))
+          : Q.multiply(c, Q.rational(4n))
+      )!;
+      const scale = Q.divide(
+        Q.rational(nFactorial * 2n ** BigInt(n)),
+        Q.pow(q, BigInt(n))
+      );
+      return multiply(
+        multiply(rationalNode(scale), power(x, number((-n * step) / 2))),
+        functionCall(id(four.negative ? "BesselJ" : "BesselI"), number(n), W)
+      );
+    }
     return undefined;
   }
+  // 1F2(½;3/2,3/2;∓w²/4) = Si(w)/w or Shi(w)/w.
+  if (same(A, [half]) && same(B, [threeHalves, threeHalves])) {
+    const four = w(Q.multiply(c, Q.rational(4n)));
+    if (four === undefined) return undefined;
+    return divide(call(four.negative ? "Si" : "Shi", four.node), four.node);
+  }
+  // (s+1)F(s)(1,…,1;2,…,2;z) = Li_s(z)/z, the polylogarithms defined here.
+  const s = B.length;
+  if (
+    s >= 2 &&
+    s <= 4 &&
+    A.length === s + 1 &&
+    A.every((a) => Q.equals(a, Q.ONE)) &&
+    B.every((b) => Q.equals(b, Q.rational(2n)))
+  )
+    return divide(call(`Li_${s}`, z), z);
   if (same(B, [threeHalves])) {
     const sq = w(c);
     if (sq === undefined) return undefined;
@@ -186,28 +251,35 @@ function elementaryPFQ(
       return divide(call(sq.negative ? "arctan" : "arctanh", W), W);
     if (same(A, [half, half]))
       return divide(call(sq.negative ? "arcsinh" : "arcsin", W), W);
+    // 1F1(½;3/2;∓w²) = √π erf(w)/(2w) or √π erfi(w)/(2w).
+    if (same(A, [half]))
+      return divide(
+        multiply(call("sqrt", id("pi")), call(sq.negative ? "erf" : "erfi", W)),
+        multiply(number(2), W)
+      );
+  }
+  // 3F2(½,½,1;3/2,3/2;−w²) = Ti₂(w)/w.
+  if (same(A, [half, half, Q.ONE]) && same(B, [threeHalves, threeHalves])) {
+    const sq = w(c);
+    if (sq?.negative) return divide(call("Ti_2", sq.node), sq.node);
   }
   return undefined;
 }
 
 /**
- * P(k)/Q(k) with Q monic and both of degree at most 2, fitted to the
+ * P(k)/Q(k) with Q monic and both of degree at most 4, fitted to the
  * ratios exactly and confirmed on all of them; coefficients low first.
  */
 function fitRatio(
   ratios: Q.Rational[]
 ): { p: Q.Rational[]; q: Q.Rational[] } | undefined {
-  for (const [dp, dq] of [
-    [0, 0],
-    [1, 1],
-    [0, 1],
-    [1, 0],
-    [2, 2],
-    [0, 2],
-    [1, 2],
-    [2, 1],
-    [2, 0],
-  ]) {
+  const shapes: [number, number][] = [];
+  for (let total = 0; total <= 2 * MAX_DEGREE; total++)
+    for (let dp = 0; dp <= MAX_DEGREE; dp++)
+      if (total - dp >= 0 && total - dp <= MAX_DEGREE)
+        shapes.push([dp, total - dp]);
+  for (const [dp, dq] of shapes) {
+    if (dp + 1 + dq + 3 > ratios.length) continue;
     const unknowns = dp + 1 + dq;
     // ρₖ·(q₀ + … + kᵈ) − (p₀ + … ) = 0, Q monic: one row per k.
     const rows: Q.Rational[][] = [];
@@ -263,22 +335,47 @@ function solve(rows: Q.Rational[][]): Q.Rational[] | undefined {
   return m.map((r, i) => Q.divide(r[n], r[i]));
 }
 
-/** −roots of a polynomial of degree ≤ 2 (the α in k + α), if rational. */
+/** Powers of x gathered: x⁶·(2/x)³ is 8x³. */
+function tidy(node: Node): Node {
+  try {
+    return fold(expand(node).node);
+  } catch {
+    return fold(node);
+  }
+}
+
+/** The most degree a term ratio's top or bottom is fitted with. */
+const MAX_DEGREE = 4;
+
+/**
+ * −roots of a polynomial (the α in k + α), all of them rational, found
+ * among the small fractions a/d and divided out one by one; undefined when
+ * some root is not such a fraction.
+ */
 function rootsShifted(coefficients: Q.Rational[]): Q.Rational[] | undefined {
-  const degree = coefficients.length - 1;
-  if (degree === 0) return [];
-  if (degree === 1) return [Q.divide(coefficients[0], coefficients[1])];
-  const [c0, c1, c2] = coefficients;
-  const disc = Q.subtract(
-    Q.multiply(c1, c1),
-    Q.multiply(Q.rational(4n), Q.multiply(c2, c0))
-  );
-  const root = exactSquareRoot(disc);
-  if (root === undefined) return undefined;
-  const twoA = Q.multiply(Q.rational(2n), c2);
-  // α = −r = (c1 ∓ √D)/(2c2).
-  return [
-    Q.divide(Q.add(c1, root), twoA),
-    Q.divide(Q.subtract(c1, root), twoA),
-  ];
+  let poly = [...coefficients];
+  const alphas: Q.Rational[] = [];
+  const valueAt = (p: Q.Rational[], r: Q.Rational) =>
+    p.reduceRight((total, c) => Q.add(Q.multiply(total, r), c), Q.ZERO);
+  while (poly.length > 1) {
+    let root: Q.Rational | undefined;
+    for (let d = 1n; d <= 6n && root === undefined; d++)
+      for (let a = 0n; a <= 24n * d && root === undefined; a++)
+        for (const candidate of [Q.rational(-a, d), Q.rational(a, d)])
+          if (Q.isZero(valueAt(poly, candidate))) {
+            root = candidate;
+            break;
+          }
+    if (root === undefined) return undefined;
+    // Synthetic division by (k − root).
+    const quotient: Q.Rational[] = new Array(poly.length - 1);
+    let carry = Q.ZERO;
+    for (let i = poly.length - 1; i >= 1; i--) {
+      carry = Q.add(poly[i], Q.multiply(carry, root));
+      quotient[i - 1] = carry;
+    }
+    poly = quotient;
+    alphas.push(Q.negate(root));
+  }
+  return alphas;
 }

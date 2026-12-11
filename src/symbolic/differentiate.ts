@@ -269,6 +269,29 @@ function functionCallDerivative(
       derivative(u, variable)
     );
   }
+  // J_n′ = (J_{n−1} − J_{n+1})/2 and I_n′ = (I_{n−1} + I_{n+1})/2, for any
+  // order n free of the variable.
+  if (
+    node.args.length === 2 &&
+    (name === "BesselJ" || name === "BesselI") &&
+    !dependsOn(node.args[0], variable)
+  ) {
+    const [n, u] = node.args;
+    const of = (k: Node) => ({
+      type: "FunctionCall" as const,
+      callee: node.callee,
+      args: [k, u],
+    });
+    const below = of(subtract(n, number(1)));
+    const above = of(add(n, number(1)));
+    return multiply(
+      divide(
+        name === "BesselJ" ? subtract(below, above) : add(below, above),
+        number(2)
+      ),
+      derivative(u, variable)
+    );
+  }
   if (node.args.length !== 1) {
     throw new SymbolicError(
       `${name} takes more than one argument, so it cannot be differentiated here.`

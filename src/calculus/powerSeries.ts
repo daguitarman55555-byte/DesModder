@@ -379,6 +379,22 @@ class Expander<T> {
   }
 
   function(name: string, args: readonly Node[], cap: number): Series<T> {
+    // J_n and I_n of a whole order: Σ (∓1)ᵐ (u/2)^{n+2m} / (m!(m+n)!).
+    if ((name === "BesselJ" || name === "BesselI") && args.length === 2) {
+      const order = rationalOfNode(fold(args[0]));
+      if (order === undefined || !Q.isInteger(order) || Q.isNegative(order))
+        throw new PowerSeriesError(`${name} of this order has no series here.`);
+      const inner = this.series(args[1], cap + 8);
+      if (inner.v < 0 || !this.F.isZero(this.coefficient(inner, 0)))
+        throw new PowerSeriesError(
+          `${name} is only expanded where its argument is zero.`
+        );
+      return this.compose(
+        besselCoefficients(name, Number(order.n)),
+        inner,
+        cap
+      );
+    }
     if (args.length !== 1)
       throw new PowerSeriesError(`${name} takes more than one argument.`);
     const wide = cap + 8;
@@ -516,6 +532,16 @@ function factorial(k: number): bigint {
 }
 
 const alternate = (m: number) => (m % 2 === 0 ? 1n : -1n);
+
+/** The Maclaurin coefficients of J_n or I_n. */
+function besselCoefficients(name: string, n: number) {
+  return (k: number) => {
+    if (k < n || (k - n) % 2 !== 0) return Q.ZERO;
+    const m = (k - n) / 2;
+    const sign = name === "BesselJ" ? alternate(m) : 1n;
+    return Q.rational(sign, 2n ** BigInt(k) * factorial(m) * factorial(m + n));
+  };
+}
 
 /** `(r choose k)` for a rational `r`. */
 function binomial(r: Q.Rational, k: number): Q.Rational {
