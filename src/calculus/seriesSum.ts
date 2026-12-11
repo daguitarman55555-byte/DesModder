@@ -27,6 +27,7 @@ import {
   type SeriesAntiderivative,
 } from "./series";
 import { PowerSeriesError, truncatedAntiderivative } from "./powerSeries";
+import { logSeriesAntiderivative } from "./logSeries";
 
 export type PartKind = "closed" | "series" | "truncated";
 
@@ -139,7 +140,11 @@ function tryTruncated(term: Node, variable: string, terms: number) {
   try {
     return truncatedAntiderivative(term, variable, terms);
   } catch (error) {
-    if (error instanceof PowerSeriesError) return undefined;
-    throw error;
+    if (!(error instanceof PowerSeriesError)) throw error;
   }
+  // ln x, Ci, Chi or Ei inside: a series in powers of x and ln x.
+  const logs = logSeriesAntiderivative(term, variable, terms);
+  return (
+    logs && { polynomial: logs.sum, partial: logs.partial, order: logs.order }
+  );
 }

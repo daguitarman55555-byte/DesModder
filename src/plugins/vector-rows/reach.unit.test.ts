@@ -65,6 +65,23 @@ describe("rows that reach further", () => {
   ])("%s is symbolic", (row) => expect(result(row).label).toBe("Symbolic"));
 });
 
+describe("series with logarithms in them", () => {
+  test.each([
+    [
+      L`\int\operatorname{Li}_{2}\left(x\right)\operatorname{Ci}\left(x\right)dx`,
+      L`\frac{\gamma x^{2}}{2}+x^{2}\left(\frac{\ln\left(x\right)}{2}-\frac{1}{4}\right)+\frac{\gamma x^{3}}{12}+\frac{x^{3}\left(\frac{\ln\left(x\right)}{3}-\frac{1}{9}\right)}{4}+\ldots+C`,
+    ],
+    [
+      L`\int\operatorname{Li}_{2}\left(x\right)\sin\left(x\right)dx`,
+      L`\frac{x^{3}}{3}+\frac{x^{4}}{16}-\frac{x^{5}}{90}+\frac{x^{6}}{288}+\ldots+C`,
+    ],
+  ])("%s", (row, want) => {
+    const r = result(row);
+    expect(r.label).toBe("Series");
+    expect(r.latex).toBe(want);
+  });
+});
+
 describe("a vector needs no name", () => {
   test.each([
     ["<1,2>", L`\left\langle 1,2\right\rangle`],

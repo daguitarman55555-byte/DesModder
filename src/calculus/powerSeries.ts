@@ -50,6 +50,13 @@ import {
 import * as Q from "./rational";
 import { rationalNode } from "./field";
 
+/** Internal names for the entire parts of Ci, Chi, Ei, erf and erfi. */
+export const CIN = "Cin_{ps}";
+export const CHIN = "Chin_{ps}";
+export const EIN = "Ein_{ps}";
+export const ERF0 = "erf_{ps}";
+export const ERFI0 = "erfi_{ps}";
+
 /** Thrown for an expression this cannot expand. */
 export class PowerSeriesError extends Error {}
 
@@ -548,6 +555,39 @@ const MACLAURIN: Record<string, (k: number) => Q.Rational> = {
   },
   /** ln(1 + u). */
   ln1p: (k) => (k === 0 ? Q.ZERO : Q.rational(alternate(k + 1), BigInt(k))),
+  // Special functions whose Maclaurin coefficients are rational.
+  Li_2: (k) => (k === 0 ? Q.ZERO : Q.rational(1n, BigInt(k) ** 2n)),
+  Li_3: (k) => (k === 0 ? Q.ZERO : Q.rational(1n, BigInt(k) ** 3n)),
+  Li_4: (k) => (k === 0 ? Q.ZERO : Q.rational(1n, BigInt(k) ** 4n)),
+  Ti_2: (k) =>
+    k % 2 === 1 ? Q.rational(alternate((k - 1) / 2), BigInt(k) ** 2n) : Q.ZERO,
+  Si: (k) =>
+    k % 2 === 1
+      ? Q.rational(alternate((k - 1) / 2), BigInt(k) * factorial(k))
+      : Q.ZERO,
+  Shi: (k) => (k % 2 === 1 ? Q.rational(1n, BigInt(k) * factorial(k)) : Q.ZERO),
+  /**
+   * The entire parts of Ci, Chi and Ei, and erf without its 2/√π
+   * (logSeries.ts splits these off): Ci = γ + ln x − Cin, Chi = γ + ln x +
+   * Chin, Ei = γ + ln x + Ein, erf = (2/√π)·erf₀.
+   */
+  [CIN]: (k) =>
+    k > 0 && k % 2 === 0
+      ? Q.rational(alternate(k / 2 + 1), BigInt(k) * factorial(k))
+      : Q.ZERO,
+  [CHIN]: (k) =>
+    k > 0 && k % 2 === 0 ? Q.rational(1n, BigInt(k) * factorial(k)) : Q.ZERO,
+  [EIN]: (k) => (k > 0 ? Q.rational(1n, BigInt(k) * factorial(k)) : Q.ZERO),
+  [ERF0]: (k) => {
+    if (k % 2 === 0) return Q.ZERO;
+    const m = (k - 1) / 2;
+    return Q.rational(alternate(m), factorial(m) * BigInt(k));
+  },
+  [ERFI0]: (k) => {
+    if (k % 2 === 0) return Q.ZERO;
+    const m = (k - 1) / 2;
+    return Q.rational(1n, factorial(m) * BigInt(k));
+  },
 };
 
 /** The exact rational `q`-th root of a rational, where there is one. */
@@ -675,6 +715,19 @@ export function leadingTermOver<T>(
   const series = new Expander(field, variable).series(fold(node), cap);
   if (series.c.length === 0) return undefined;
   return { valuation: series.v, coefficient: series.c[0] };
+}
+
+/**
+ * The Maclaurin coefficients of `node` over the rationals: `c[i]` is the
+ * coefficient of `x^{v+i}`, every one below `x^{v + c.length}` computed.
+ */
+export function rationalCoefficients(
+  node: Node,
+  variable: string,
+  cap: number
+): { v: number; c: Q.Rational[] } {
+  const series = new Expander(RATIONALS, variable).series(fold(node), cap);
+  return { v: series.v, c: series.c };
 }
 
 /** Kept for the tests. */
