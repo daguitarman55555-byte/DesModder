@@ -122,7 +122,9 @@ export function RowLine(plugin: VectorRows, id: () => string) {
               >
                 <span>=</span>
                 <StaticMathquillView
-                  latex={() => info()?.exact ?? ""}
+                  // Desmos's MathQuill has no \ldots and shows nothing for
+                  // a series that ends in one; its own lists write "...".
+                  latex={() => (info()?.exact ?? "").replace(/\\ldots/g, "...")}
                   config={() => plugin.answerConfig()}
                 />
               </span>
