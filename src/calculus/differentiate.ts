@@ -580,6 +580,24 @@ const FUNCTION_RULES: Record<string, FunctionRule> = {
     (u) => negative(divide(call("ln", subtract(number(1), u)), u)),
     "Li₂(u) = −∫₀ᵘ ln(1 − t)/t dt differentiates to −ln(1 − u)/u"
   ),
+  Li_3: rule(
+    "special-function",
+    "Derivative of the trilogarithm",
+    (u) => divide(call("Li_2", u), u),
+    "Li₃(u) = ∫₀ᵘ Li₂(t)/t dt differentiates to Li₂(u)/u"
+  ),
+  Li_4: rule(
+    "special-function",
+    "Derivative of the polylogarithm Li₄",
+    (u) => divide(call("Li_3", u), u),
+    "Li₄(u) = ∫₀ᵘ Li₃(t)/t dt differentiates to Li₃(u)/u"
+  ),
+  Ti_2: rule(
+    "special-function",
+    "Derivative of the inverse tangent integral",
+    (u) => divide(call("arctan", u), u),
+    "Ti₂(u) = ∫₀ᵘ arctan(t)/t dt differentiates to arctan(u)/u"
+  ),
   FresnelS: rule(
     "special-function",
     "Derivative of the Fresnel sine integral",

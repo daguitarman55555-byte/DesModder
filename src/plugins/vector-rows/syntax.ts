@@ -407,7 +407,13 @@ export function rewriteTyped(latex: string, typing = false): string {
     /(?:\\operatorname\{hat\}|(?<![A-Za-z\\])hat)\\left\(([ijk])\\right\)/g,
     String.raw`\hat{$1}`
   );
-  if (!/\\overrightarrow|\\langle/.test(out)) return out;
+  // ⟨…⟩ is read in a row that already has vectors in it, or as a whole
+  // row, <1,2>, or a whole right side, u=<1,2>: a vector needs no name.
+  if (
+    !/\\overrightarrow|\\langle/.test(out) &&
+    !/^(?:[^<>=]*=)?<[^<>]*,[^<>]*>$/.test(out.trim())
+  )
+    return out;
   for (let guard = 0; guard < 20; guard++) {
     const m =
       /(^|=|\+|-|\\cdot|\\left\(|\\left\\langle ?|,)<([^<>]*,[^<>]*)>/.exec(

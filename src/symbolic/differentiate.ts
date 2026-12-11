@@ -89,6 +89,9 @@ const FUNCTION_DERIVATIVES: Record<string, (arg: Node) => Node> = {
   Ei: (u) => divide(call("exp", u), u),
   li: (u) => divide(number(1), call("ln", u)),
   Li_2: (u) => negative(divide(call("ln", subtract(number(1), u)), u)),
+  Li_3: (u) => divide(call("Li_2", u), u),
+  Li_4: (u) => divide(call("Li_3", u), u),
+  Ti_2: (u) => divide(call("arctan", u), u),
   // From z = We^{W}: dz = (1 + W)e^{W} dW, and e^{W} = z/W.
   W_0: (u) =>
     divide(call("W_0", u), multiply(u, add(number(1), call("W_0", u)))),

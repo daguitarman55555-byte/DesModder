@@ -45,6 +45,7 @@ import {
   withIntegrationBudget,
 } from "../../calculus/integrate";
 import { seriesFallback } from "../../calculus/seriesSum";
+import { collectTerms } from "../../calculus/collectTerms";
 import {
   add as exactAdd,
   negate as exactNegate,
@@ -94,6 +95,8 @@ import {
   type Bindings,
   type Node,
   logBarsForDesmos,
+  mapChildNodes,
+  negative,
 } from "../../symbolic";
 import { latexToPlain } from "../../symbolic/plainMath";
 import { renameVariable, STAND_IN } from "./syntax";
@@ -176,6 +179,9 @@ const INVERSE_AT = new RegExp(
 );
 /** The last differential of an integrand: d and a letter, spaces before. */
 const DIFFERENTIAL = /(?:\\[,;: ]|\s)*d([a-z])(?:\\[,;: ]|\s)*$/;
+/** dxⁿ at the end of an integrand: integrated n times. */
+const REPEATED =
+  /(?:\\[,;: ]|\s)*d([a-z])\^(?:\{(\d+)\}|(\d))(?:\\[,;: ]|\s)*$/;
 
 /** What a row asks for, if it is a derivative or an integral. */
 export function readCalculusRow(raw: string): CalculusRow | undefined {
@@ -308,6 +314,22 @@ function readIntegral(latex: string): CalculusRow | undefined {
   }
   if (!outerFirst.length) return undefined;
   let body = latex.slice(at);
+  // ∫ f dxⁿ: f integrated n times, as one ∫ with n differentials.
+  const repeated = REPEATED.exec(body);
+  if (
+    repeated &&
+    outerFirst.length === 1 &&
+    outerFirst[0].lower === undefined
+  ) {
+    const times = Number(repeated[2] ?? repeated[3]);
+    const inner = body.slice(0, repeated.index).trim();
+    if (times < 1 || times > 8 || inner === "") return undefined;
+    return {
+      kind: "integral",
+      body: inner,
+      layers: Array.from({ length: times }, () => ({ variable: repeated[1] })),
+    };
+  }
   const innerFirst: string[] = [];
   while (innerFirst.length < outerFirst.length) {
     const m = DIFFERENTIAL.exec(body);
@@ -437,10 +459,33 @@ export function differentiatesBack(F: Node, f: Node, variable: string) {
       return (4 * central(h / 2) - central(h)) / 3;
     },
     (b) => evaluate(f, b),
-    CHECK_POINTS.map((x) => ({ ...fixed, [variable]: x })),
+    CHECK_POINTS.map((x) => ({ ...fixed, [variable]: x })).filter(
+      (b) => !jumpsAt(f, b, variable)
+    ),
     1e-3,
     4
   ).verdict;
+}
+
+/**
+ * Whether f steps at the point: x⌈2x⌉ at x = 55.5, where no derivative of
+ * the antiderivative is the integrand's value, from either side.
+ */
+function jumpsAt(f: Node, b: Bindings, variable: string): boolean {
+  const x = b[variable];
+  // A jump does not shrink with the step; a slope does, tenfold.
+  const across = (d: number) =>
+    evaluate(f, { ...b, [variable]: x + d }) -
+    evaluate(f, { ...b, [variable]: x - d });
+  try {
+    const d = 1e-6 * Math.max(1, Math.abs(x));
+    const wide = Math.abs(across(d));
+    const narrow = Math.abs(across(d / 10));
+    const size = Math.max(1, Math.abs(evaluate(f, b)));
+    return wide > 1e-9 * size && narrow > 0.5 * wide;
+  } catch {
+    return false;
+  }
 }
 
 /** The plugin's integration letters: Desmos refuses ∫ over a defined name. */
@@ -716,6 +761,45 @@ function derivativeOf(
   return toLatex(cfg, tree);
 }
 
+/**
+ * dⁿ/dxⁿ of an integral, by the fundamental theorem: d/dx ∫ f dx is f, and
+ * d/dx ∫_{a(x)}^{b(x)} f(t) dt is f(b)·b′ − f(a)·a′ (an integrand with x
+ * in it as well is left to differentiation under the sign elsewhere).
+ * Undefined when the body is not one ∫ of either kind.
+ */
+function fundamentalTheorem(
+  cfg: Config,
+  body: string,
+  order: number,
+  definitions: Definitions
+): string | undefined {
+  let inside = body.trim();
+  const wrapped = /^\\left\((.*)\\right\)$/s.exec(inside);
+  if (wrapped?.[1].trim().startsWith("\\int")) inside = wrapped[1].trim();
+  if (!inside.startsWith("\\int")) return undefined;
+  const read = readIntegral(inside);
+  if (read?.kind !== "integral" || read.layers.length !== 1) return undefined;
+  const [{ variable, lower, upper }] = read.layers;
+  if (lower === undefined || upper === undefined) {
+    if (variable !== "x") return undefined;
+    return derivativeOf(cfg, read.body, "x", order - 1, definitions);
+  }
+  if (variable === "x") return undefined;
+  let f = implicitProducts(parseLatex(cfg, read.body), variable);
+  f = inlineDefinitions(cfg, f, definitions);
+  if (identifiersIn(f).includes("x")) return undefined;
+  const at = (bound: string) => {
+    const b = implicitProducts(parseLatex(cfg, bound), "x");
+    return multiply(
+      replaceIdentifier(f, variable, b),
+      differentiate(cfg, b, "x").result
+    );
+  };
+  let tree: Node = fold(subtract(at(upper), at(lower)));
+  for (let k = 1; k < order; k++) tree = differentiate(cfg, tree, "x").result;
+  return toLatex(cfg, tree);
+}
+
 /** dⁿ/dxⁿ as a formula in the letter n, where the function has one. */
 function derivativeFormula(
   cfg: Config,
@@ -812,13 +896,15 @@ export function workOutCalculus(
           label: "Numerical",
           note: `This function has no formula in ${row.order}. Give ${row.order} a whole-number value in a row, such as ${row.order}=4.`,
         };
-      const latex = derivativeOf(cfg, row.body, "x", order, definitions);
+      const theorem = fundamentalTheorem(cfg, row.body, order, definitions);
+      const latex =
+        theorem ?? derivativeOf(cfg, row.body, "x", order, definitions);
       // Desmos draws d/dx rows itself, except with bars in them: it refuses
       // d/dx ln|x| and misreads d/dx x|x|, so it draws the answer instead.
       return {
         label: "Symbolic",
         latex,
-        ...(row.body.includes("\\left|")
+        ...(theorem !== undefined || row.body.includes("\\left|")
           ? { plot: `y=${forDesmos(latex)}` }
           : {}),
       };
@@ -1621,6 +1707,7 @@ function integral(
   // F(b) − F(a) in its simplest exact form: sin 2π is 0, and
   // 3π/2 + sin(2π)/4 − 3π/4 − sin(π)/4 is 3π/4.
   if (definite && constant && !series) {
+    tree = constantSteps(tree);
     const exact = exactConstant(tree);
     if (exact) tree = exactNode(exact);
     else {
@@ -1629,7 +1716,7 @@ function integral(
       // which is no answer to show. Its one-sided limit is (Rafael,
       // 2026-12-08); the limits are taken where one ∫ allows it.
       const limited = beyond();
-      if (limited) return limited;
+      if (limited && limited.label !== "Numerical") return limited;
     }
   }
   if (definite) {
@@ -1647,6 +1734,13 @@ function integral(
       return beyond() ?? numerical();
   }
 
+  // Like terms gathered where that is shorter: (2x² + 1)erf(x)/4, not
+  // erf(x)x²/2 − erf(x)/4 + erf(x)/2.
+  if (!definite && !shown && unbounded.length) {
+    const gathered = collectTerms(tree, unbounded[0].variable);
+    if (gathered && toLatex(cfg, gathered).length < toLatex(cfg, tree).length)
+      tree = gathered;
+  }
   // A series between bounds is a long finite sum: its value reads better.
   const latex =
     series && definite && constant
@@ -1662,8 +1756,8 @@ function integral(
     latex: definite
       ? latex
       : shown
-        ? String.raw`${latex}+\ldots+C`
-        : `${latex}+C`,
+        ? String.raw`${latex}+\ldots+${constantsOf(unbounded)}`
+        : `${latex}+${constantsOf(unbounded)}`,
   };
   if (uses.size) result.uses = [...uses];
   if (!definite) {
@@ -1675,6 +1769,59 @@ function integral(
     if (plot) result.plot = plot;
   }
   return result;
+}
+
+/**
+ * The constants n integrations in one letter leave: C₁xⁿ⁻¹ + … + Cₙ, one
+ * per integration, each integrated along with the rest. In different
+ * letters, one C stands for whatever function of the others it is.
+ */
+function constantsOf(unbounded: readonly Layer[]): string {
+  const n = unbounded.length;
+  const v = unbounded[0]?.variable;
+  if (n < 2 || unbounded.some((l) => l.variable !== v)) return "C";
+  return Array.from({ length: n }, (_, i) => {
+    const p = n - 1 - i;
+    const x = p === 0 ? "" : p === 1 ? v : `${v}^{${p}}`;
+    return `C_{${i + 1}}${x}`;
+  }).join("+");
+}
+
+/**
+ * ⌊c⌋, ⌈c⌉ and mod(a, b) at numbers, worked out: F(b) − F(a) for a
+ * staircase or a periodic |g| has ⌊4⌋ and mod(2π, π/2) in it, which the
+ * exact reader does not know. A whole number is taken only when the
+ * argument folds to one; otherwise only when it is far from a step.
+ */
+function constantSteps(node: Node): Node {
+  const walk = (n: Node): Node => {
+    const inner = mapChildNodes(n, walk);
+    if (inner.type !== "FunctionCall" || freeLetters(inner).length)
+      return inner;
+    const name = inner.callee.symbol;
+    const floorOf = (arg: Node): Node | undefined => {
+      const folded = fold(arg);
+      if (folded.type === "Constant" && Number.isInteger(folded.value))
+        return folded;
+      const v = safeEvaluate(folded, {});
+      if (!Number.isFinite(v) || Math.abs(v - Math.round(v)) < 1e-6)
+        return undefined;
+      return number(Math.floor(v));
+    };
+    if (name === "floor" && inner.args.length === 1)
+      return floorOf(inner.args[0]) ?? inner;
+    if (name === "ceil" && inner.args.length === 1) {
+      const f = floorOf(negative(inner.args[0]));
+      return f ? fold(negative(f)) : inner;
+    }
+    if (name === "mod" && inner.args.length === 2) {
+      const [a, b] = inner.args;
+      const f = floorOf(divide(a, b));
+      return f ? fold(subtract(a, multiply(b, f))) : inner;
+    }
+    return inner;
+  };
+  return fold(walk(node));
 }
 
 /** Functions that vanish at 0, which the folder does not know. */

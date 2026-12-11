@@ -64,6 +64,8 @@ import {
 import { integrateExpRational } from "./expRational";
 import { expTrigPolynomial } from "./expTrig";
 import { exactSignChanges, rootsOfSquares } from "./signChanges";
+import { staircaseIntegral } from "./staircase";
+import { periodicBarsIntegral } from "./periodicBars";
 import {
   byConjugate,
   reciprocalQuartic,
@@ -136,7 +138,9 @@ export const TECHNIQUES = {
   expSubstitution: "Substitution u = e^{kx}",
   hyperbolic: "Hyperbolic functions as exponentials",
   absolute: "Splitting at the corner of |u|",
-  periodicAbs: "Counting whole humps of |sin u|, each of area 2",
+  periodicAbs: "Counting whole periods of |g|, each of the same area",
+  staircase:
+    "Summing the steps of ⌊u⌋ by parts (Abel), continuous at each step",
   rootOfSquare: "√(g²) = |g|",
   conjugate: "Multiplying by the conjugate",
   reciprocalQuartic: "Substitution u = √(x⁴ + bx² + c²)/x",
@@ -1018,6 +1022,8 @@ function antiderivative(node: Node, variable: string, depth = 0): Node {
     if (logs !== undefined) return logs;
     const signed = bySign(node, variable, depth);
     if (signed !== undefined) return signed;
+    const stairs = byStaircase(node, variable, depth);
+    if (stairs !== undefined) return stairs;
     // A trigonometric quotient that divides exactly is divided first:
     // cos 2x/(sin x + cos x) is cos x − sin x, which every other route
     // reaches only through a half-angle substitution a page long.
@@ -1488,6 +1494,47 @@ function logsOfAbsolutes(
 }
 
 /**
+ * A step ⌊u⌋, ⌈u⌉ or mod(u, m) beside something that integrates
+ * (staircase.ts). Plain ⌊u⌋ alone is the table's, which reads shorter.
+ */
+function byStaircase(
+  node: Node,
+  variable: string,
+  depth: number
+): Node | undefined {
+  const isStep = (n: Node) =>
+    n.type === "FunctionCall" &&
+    ["floor", "ceil", "mod"].includes(n.callee.symbol) &&
+    dependsOn(n, variable);
+  if (
+    isStep(node) &&
+    node.type === "FunctionCall" &&
+    node.callee.symbol !== "mod"
+  )
+    return undefined;
+  let found = false;
+  visit(node, (child) => {
+    if (isStep(child)) found = true;
+  });
+  if (!found) return undefined;
+  const mark = trace.length;
+  try {
+    return recorded(TECHNIQUES.staircase, () => {
+      const F = staircaseIntegral(node, variable, (f, v) =>
+        antiderivative(f, v, depth + 1)
+      );
+      if (F === undefined)
+        throw new IntegrationError("The steps do not sum in closed form.");
+      return F;
+    });
+  } catch (error) {
+    if (!(error instanceof IntegrationError)) throw error;
+    trace.length = mark;
+    return undefined;
+  }
+}
+
+/**
  * `∫ f · |u|` and `∫ f · sign(u)` for one linear `u = ax + b` appearing as a
  * factor. With `|u| = u·sign(u)`, the integrand is `sign(u)·g` for a `g`
  * with no bars in it; `sign(u)·(G(x) − G(r))`, `r` the root of `u`,
@@ -1522,7 +1569,8 @@ function bySign(node: Node, variable: string, depth: number): Node | undefined {
   if (otherBars) return undefined;
   if (linear === undefined)
     return call0.callee.symbol === "abs"
-      ? byExactSignChanges(node, call0, variable, depth)
+      ? (byExactSignChanges(node, call0, variable, depth) ??
+          byPeriodicBars(node, call0, variable, depth))
       : undefined;
   const smooth = replaceSubtree(
     node,
@@ -1611,6 +1659,41 @@ function byExactSignChanges(
     });
   } catch (error) {
     if (!(error instanceof IntegrationError)) throw error;
+    return undefined;
+  }
+}
+
+/** `∫ … |g| …` for a periodic trigonometric g (periodicBars.ts). */
+function byPeriodicBars(
+  node: Node,
+  bars: Aug.Latex.FunctionCall,
+  variable: string,
+  depth: number
+): Node | undefined {
+  // |sin u| and |cos u| alone: the table's hump count reads shorter.
+  if (
+    node === bars &&
+    periodicAbsIntegral(bars.args[0]) !== undefined &&
+    linearIn((bars.args[0] as Aug.Latex.FunctionCall).args[0], variable)
+  )
+    return undefined;
+  const mark = trace.length;
+  try {
+    return recorded(TECHNIQUES.periodicAbs, () => {
+      const F = periodicBarsIntegral(
+        node,
+        bars,
+        bars.args[0],
+        variable,
+        (f, v) => antiderivative(f, v, depth + 1)
+      );
+      if (F === undefined)
+        throw new IntegrationError("The sign changes are not known exactly.");
+      return F;
+    });
+  } catch (error) {
+    if (!(error instanceof IntegrationError)) throw error;
+    trace.length = mark;
     return undefined;
   }
 }

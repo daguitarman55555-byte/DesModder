@@ -889,6 +889,10 @@ const SPECIAL_U = new Set([
   "li",
   "FresnelS",
   "FresnelC",
+  "Li_2",
+  "Li_3",
+  "Li_4",
+  "Ti_2",
 ]);
 
 /**
@@ -903,10 +907,14 @@ const SPECIAL_U = new Set([
  * term by term with at least one special). The caller checks the answer by
  * differentiating it back.
  */
+/** How many integrations by parts deep one term may go. */
+const MAX_PARTS_DEPTH = 2;
+
 function byPartsOnce(
   node: Node,
   variable: string,
-  elementary: (term: Node) => Node | undefined
+  elementary: (term: Node) => Node | undefined,
+  partsDepth = 0
 ): SpecialAntiderivative | undefined {
   const factors: { node: Node; inNumerator: boolean }[] = [];
   quotientFactors(fold(node), true, factors);
@@ -935,7 +943,7 @@ function byPartsOnce(
   if (v === undefined) return undefined;
   const du = differentiate(u, variable);
   const left = fold(multiply(v, du));
-  const rest = termByTerm(left, variable, elementary);
+  const rest = termByTerm(left, variable, elementary, partsDepth + 1);
   if (rest !== undefined)
     return {
       value: fold(add(multiply(u, v), negative(rest.value))),
@@ -953,17 +961,28 @@ function byPartsOnce(
   };
 }
 
+/**
+ * Each term by a special shape, by parts with a special factor, or
+ * elementarily; special when at least one term was. A term by parts is how
+ * a second integration of erf goes: ∫(x erf x + e^{−x²}/√π) dx needs
+ * x erf x by parts beside a Gaussian.
+ */
 function termByTerm(
   node: Node,
   variable: string,
-  elementary: (term: Node) => Node | undefined
+  elementary: (term: Node) => Node | undefined,
+  partsDepth = 0
 ): SpecialAntiderivative | undefined {
   const terms = topLevelTerms(fold(node));
   let total: Node = number(0);
   const uses = new Set<string>();
   let special = false;
   for (const { term, negated } of terms) {
-    const found = oneTerm(term, variable);
+    const found =
+      oneTerm(term, variable) ??
+      ((terms.length > 1 || partsDepth > 0) && partsDepth < MAX_PARTS_DEPTH
+        ? byPartsOnce(term, variable, elementary, partsDepth)
+        : undefined);
     let value: Node;
     if (found !== undefined) {
       special = true;
