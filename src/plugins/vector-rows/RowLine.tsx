@@ -121,7 +121,10 @@ export function RowLine(plugin: VectorRows, id: () => string) {
                 title="Worked out from the components typed"
               >
                 <span>=</span>
-                <StaticMathquillView latex={() => info()?.exact ?? ""} />
+                <StaticMathquillView
+                  latex={() => info()?.exact ?? ""}
+                  config={() => plugin.answerConfig()}
+                />
               </span>
             )}
           </If>

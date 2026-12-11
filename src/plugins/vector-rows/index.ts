@@ -73,6 +73,7 @@ import {
   Scene3DLayer,
   type SceneProbe3D,
 } from "../../field-rendering/Scene3DLayer";
+import type { MathQuillConfig } from "../../components/desmosComponents";
 import { RowLine, type LineInfo } from "./RowLine";
 import {
   arrowAfterNabla,
@@ -1508,6 +1509,14 @@ export default class VectorRows extends PluginController {
   rowStatus(model: ItemModel): Inserter {
     if (!this.active) return undefined;
     return () => RowLine(this, () => model.id);
+  }
+
+  /**
+   * The calculator's own MathQuill settings, for the answers under rows:
+   * without them a static view refuses \begin{bmatrix} and shows nothing.
+   */
+  answerConfig(): MathQuillConfig {
+    return this.cc.getMathquillConfig({});
   }
 
   lineFor(id: string): LineInfo | undefined {
