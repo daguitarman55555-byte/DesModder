@@ -253,11 +253,26 @@ arrows on a surface. Left:
 
 ## The CAS engine (added 2026-11-17)
 
-**decision — which engine**: the TypeScript engines, CalcForge on Pyodide,
-or a hybrid. CalcForge runs inside a Chrome extension
-(`CAS_ENGINE_CHROME_PROBE.md`), and the Unified CAS has been tested through
-v0.5 (`UNIFIED_CAS_V05_TEST.md`). **Firefox is untested**, and it should be
-probed before the choice is final.
+**Decided 2026-12-14: hybrid, and built** (`858b7021`). Rafael: "can you do
+a hybrid so that sympy covers what we dont? just make it work perfectly".
+
+- Our engine answers first. A calculus row it leaves as Numerical, Series
+  or Undecided is asked of SymPy once, in the background (`src/cas`,
+  `public/cas`).
+- SymPy runs on Pyodide in an offscreen document's worker in Chrome, and
+  from the background page in Firefox. A cold start answered in 4.3 s.
+- Every answer is checked numerically before it is shown. Trees cross as
+  JSON in our own function names, never as text that is evaluated.
+- The Vector Rows setting "Ask SymPy when stuck" turns it off.
+
+Left:
+
+- **Rafael's call:** whether to commit the 38 MB of Pyodide and SymPy
+  files. Today `scripts/vendor-sympy.py` puts them in the gitignored
+  `vendor/sympy`, from the CalcForge zip.
+- **Firefox is untested.**
+- `cas.py` has a `dsolve` operation that ODE Fields does not ask yet.
+- Transforms do not use SymPy yet.
 
 ---
 
@@ -304,8 +319,9 @@ The four wrong-answer bugs it found are fixed (`07300b1a`).
    too. Pinned and centred colour ranges are separate choices. Checked live
    by `docs/mockups/edit-menu/menu-live.cjs`: drawing, save and restore,
    undo, Reset, Escape. Left:
-   - "Use for all rows of this kind": GPT points out it can mean defaults
-     for new rows or applying to existing ones. Rafael's choice; not built.
+   - "Use for all rows of this kind": built. Rafael chose that it becomes
+     the plugin's settings, the default for every row that has not set its
+     own (`useAsDefaults` in `row-menu.ts`).
    - PDE domain, grid size and boundary type per row (the mock-up's
      Domain tab); first-order PDEs (characteristics) and /3d have no menu.
    - Colour the field by y with a gradient (the mock-up's Colour tab).
@@ -424,7 +440,12 @@ The four wrong-answer bugs it found are fixed (`07300b1a`).
    those". Go through every Desmos built-in and every name the plugins add
    (Γ, ℒ, ℱ, nCr and so on). Each must be typeable, display in textbook
    notation, and evaluate correctly; fix what doesn't. Mock up the
-   notations first. Done 2026-12-06: the shared notation (β, ⌊x⌋, stacked
+   notations first. Checked 2026-12-14 by `specialFunctions.int.test.ts`:
+   every function in the catalogue, typed into a row, agrees with our
+   evaluator. That check found upright Heₙ refused and the lower γ(a, x)
+   off for a < 1, and both are fixed (`cd799606`). The function menu Rafael
+   asked for is mocked up in `docs/mockups/function-menu`, with four
+   choices left for him. Done 2026-12-06: the shared notation (β, ⌊x⌋, stacked
    binomial, S(x)/C(x), A^T, ∂ and ∇ rows), and from it matrix rows that
    move the graph with J(A) and H(f) (`ae00612b`,
    `docs/mockups/matrix-rows`). Left from matrices: products of matrices
