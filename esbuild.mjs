@@ -8,6 +8,7 @@ import { copy } from "esbuild-plugin-copy";
 import { lessLoader } from "esbuild-plugin-less";
 import { promises as fs } from "fs";
 import parseArgs from "minimist-lite";
+import { vendorSympy, wheelsReady } from "./scripts/vendor-sympy.mjs";
 
 const argv = parseArgs(process.argv.slice(2));
 
@@ -46,6 +47,17 @@ const browser = argv.browser ?? "chrome";
 const watch = !!argv.watch;
 const outdir = argv.outdir ?? "dist";
 
+// SymPy's wheels come from PyPI, checked against pinned hashes. Without
+// them (offline, first build) the extension still builds, and every row
+// keeps the answer our own engine gives.
+if (!(await wheelsReady())) {
+  try {
+    await vendorSympy();
+  } catch (e) {
+    console.warn(`SymPy left out of this build: ${e?.message ?? e}`);
+  }
+}
+
 const opts = {
   entryPoints: [
     "src/background.ts",
@@ -80,8 +92,8 @@ const opts = {
         to: outdir,
       },
     }),
-    // SymPy (src/cas): the worker and its Python, and Pyodide with SymPy
-    // when vendor/sympy has them (scripts/vendor-sympy.py).
+    // SymPy (src/cas): the worker and its Python, Pyodide exactly as npm
+    // ships it, and the wheels scripts/vendor-sympy.mjs checked.
     copy({
       resolveFrom: "cwd",
       assets: {
@@ -89,11 +101,26 @@ const opts = {
         to: `${outdir}/cas`,
       },
     }),
+    ...[
+      "pyodide.js",
+      "pyodide.asm.js",
+      "pyodide.asm.wasm",
+      "pyodide-lock.json",
+      "python_stdlib.zip",
+    ].map((file) =>
+      copy({
+        resolveFrom: "cwd",
+        assets: {
+          from: [`./node_modules/pyodide/${file}`],
+          to: `${outdir}/cas/py`,
+        },
+      })
+    ),
     copy({
       resolveFrom: "cwd",
       assets: {
-        from: [`./vendor/sympy/**/*`],
-        to: `${outdir}/cas`,
+        from: [`./vendor/sympy/wheels/*.whl`],
+        to: `${outdir}/cas/wheels`,
       },
     }),
   ],

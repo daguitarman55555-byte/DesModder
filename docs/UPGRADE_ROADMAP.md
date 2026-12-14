@@ -264,12 +264,16 @@ a hybrid so that sympy covers what we dont? just make it work perfectly".
 - Every answer is checked numerically before it is shown. Trees cross as
   JSON in our own function names, never as text that is evaluated.
 - The Vector Rows setting "Ask SymPy when stuck" turns it off.
+- **Where the files come from (decided 2026-12-14):** not git, and not
+  CalcForge. Pyodide 0.27.7 is an exact npm devDependency, checked by
+  package-lock's integrity hash. The build fetches the SymPy 1.14.0 and
+  mpmath 1.3.0 wheels from PyPI (`scripts/vendor-sympy.mjs`) and refuses
+  any file whose SHA-256 is not the one PyPI publishes. Before the switch,
+  the CalcForge copies were compared with these releases: identical byte
+  for byte, with only the test files left out.
 
 Left:
 
-- **Rafael's call:** whether to commit the 38 MB of Pyodide and SymPy
-  files. Today `scripts/vendor-sympy.py` puts them in the gitignored
-  `vendor/sympy`, from the CalcForge zip.
 - **Firefox is untested.**
 - `cas.py` has a `dsolve` operation that ODE Fields does not ask yet.
 - Transforms do not use SymPy yet.
