@@ -297,6 +297,59 @@ const show = (page, rows, bounds) =>
     path: path.join(ROOT, "docs/assets/pde-system-coupled-waves.png"),
   });
 
+  // A steady system: the biharmonic equation split in two, Δu = v and
+  // Δv = 4 sin x sin y, so u = sin x sin y. The v row is hidden.
+  const S = L`\sin\left(x\right)\sin\left(y\right)`;
+  const wall = (u) => [
+    `${u}\\left(0,y\\right)=0`,
+    `${u}\\left(\\pi,y\\right)=0`,
+    `${u}\\left(x,0\\right)=0`,
+    `${u}\\left(x,\\pi\\right)=0`,
+  ];
+  await show(
+    page,
+    [
+      L`u_{xx}+u_{yy}=v`,
+      { latex: L`v_{xx}+v_{yy}=4${S}`, hidden: true },
+      ...wall("u"),
+      ...wall("v"),
+    ],
+    { left: -0.4, right: 3.6, bottom: -0.4, top: 3.6 }
+  );
+  let steadyText = "";
+  for (let k = 0; k < 240; k++) {
+    steadyText = await status(page, "r0");
+    if (/settled|stopped/.test(steadyText)) break;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  check(
+    /system in u, v.*by relaxation/.test(steadyText) &&
+      /settled after \d+ sweeps/.test(steadyText),
+    "the steady pair is one system and settles",
+    steadyText
+  );
+  const bi = await page.evaluate(() => {
+    const { run } = DSM.enabledPlugins["ode-fields"].runs.get("r0");
+    const [pic] = run.snapshots;
+    const n = run.nx * run.ny;
+    let w = 0;
+    for (let j = 0; j < run.ny; j++)
+      for (let i = 0; i < run.nx; i++) {
+        const s = Math.sin(run.xs[i]) * Math.sin(run.ys[j]);
+        const k = j * run.nx + i;
+        w = Math.max(w, Math.abs(pic[k] - s), Math.abs(pic[n + k] + 2 * s));
+      }
+    return { w, sweeps: run.steps };
+  });
+  check(
+    bi.w < 2e-3,
+    "the steady pair matches u = sin x sin y, v = −2u",
+    JSON.stringify(bi)
+  );
+  await page.screenshot({
+    path: path.join(ROOT, "docs/assets/pde-steady-system.png"),
+  });
+
   check(errors.length === 0, "no page errors", errors.join(" | "));
   await browser.close();
   console.log(failures ? `\n${failures} failed` : "\nall passed");

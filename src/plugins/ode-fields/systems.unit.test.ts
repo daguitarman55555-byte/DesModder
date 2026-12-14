@@ -6,6 +6,7 @@ import {
   profileAt,
   readEvolution,
   readEvolutionData,
+  rowUnknown,
   sampleProfile,
   startRun,
   subscriptForm,
@@ -34,14 +35,14 @@ function solveSystem(
   method: Method = "auto"
 ) {
   const latex = equations.map((e) => subscriptForm(e) ?? e);
-  const unknowns = latex.map((l) => timedUnknown(l)!);
+  const unknowns = latex.map((l) => rowUnknown(l)!);
   const plane = latex.some((l) => /_\{?[xt]*y/.test(l));
   const evs = latex.map((l) => {
     const ev = readEvolution(
       l,
       cfg,
       new Map(),
-      unknowns.filter((u) => u !== timedUnknown(l)),
+      unknowns.filter((u) => u !== rowUnknown(l)),
       plane
     );
     if (!ev || "error" in ev) throw Error(ev?.error ?? `not read: ${l}`);
@@ -61,8 +62,14 @@ function solveSystem(
     x: [-1, 1],
     y: [-1, 1],
   });
-  const run = startRun(evs, datas, domains, T / 50, method);
-  for (let k = 0; k < 4000 && !run.stopped && run.t < T; k++)
+  // A steady system (T = 0) relaxes until it settles.
+  const steady = evs[0].timeOrder === 0;
+  const run = startRun(evs, datas, domains, steady ? 0 : T / 50, method);
+  for (
+    let k = 0;
+    k < 4000 && !run.stopped && (steady ? !run.settled : run.t < T);
+    k++
+  )
     extendRun(evs, run, domains, T, 1000);
   const at = profileAt(run, T)!;
   return {
@@ -296,5 +303,74 @@ describe("systems second order in t", () => {
       1
     );
     expect(run.stopped?.reason).toMatch(/all second order/);
+  });
+});
+
+describe("steady systems", () => {
+  const S = L`\sin\left(x\right)\sin\left(y\right)`;
+  const walls = (u: string) => [
+    `${u}\\left(0,y\\right)=0`,
+    `${u}\\left(\\pi,y\\right)=0`,
+    `${u}\\left(x,0\\right)=0`,
+    `${u}\\left(x,\\pi\\right)=0`,
+  ];
+  const at = [
+    [Math.PI / 2, Math.PI / 2],
+    [1, 2],
+    [2.2, 0.7],
+  ];
+  const s = (x: number, y: number) => Math.sin(x) * Math.sin(y);
+  test("a coupled pair: u = sin x sin y, v = 2u", () => {
+    const { run, value } = solveSystem(
+      [L`u_{xx}+u_{yy}=u+v-5${S}`, L`v_{xx}+v_{yy}=u+v-7${S}`],
+      [...walls("u"), ...walls("v")],
+      0
+    );
+    expect(run.stopped).toBeUndefined();
+    expect(run.settled).toBe(true);
+    for (const [x, y] of at) {
+      expect(value(0, x, y)).toBeCloseTo(s(x, y), 3);
+      expect(value(1, x, y)).toBeCloseTo(2 * s(x, y), 3);
+    }
+  });
+  test("the biharmonic equation, split: Δu = v, Δv = 4 sin x sin y", () => {
+    const { run, value } = solveSystem(
+      [L`u_{xx}+u_{yy}=v`, L`v_{xx}+v_{yy}=4${S}`],
+      [...walls("u"), ...walls("v")],
+      0
+    );
+    expect(run.settled).toBe(true);
+    for (const [x, y] of at) {
+      expect(value(0, x, y)).toBeCloseTo(s(x, y), 3);
+      expect(value(1, x, y)).toBeCloseTo(-2 * s(x, y), 3);
+    }
+  });
+  test("nonlinear coupling: Δu = uv − …, Δv = −v − …", () => {
+    const { run, value } = solveSystem(
+      [
+        L`u_{xx}+u_{yy}=uv-\left(${S}\right)^{2}-2${S}`,
+        L`v_{xx}+v_{yy}=-v-${S}`,
+      ],
+      [...walls("u"), ...walls("v")],
+      0
+    );
+    expect(run.settled).toBe(true);
+    for (const [x, y] of at) {
+      expect(value(0, x, y)).toBeCloseTo(s(x, y), 3);
+      expect(value(1, x, y)).toBeCloseTo(s(x, y), 3);
+    }
+  });
+  test("an unknown with no row of its own says to add a steady one", () => {
+    const row = L`u_{xx}+u_{yy}=v_{xx}`;
+    const ev = readEvolution(subscriptForm(row, true) ?? row, cfg, new Map());
+    expect(ev && "error" in ev && ev.error).toMatch(/v_xx \+ v_yy/);
+  });
+  test("rows that read one another are one steady system", () => {
+    const rows = [L`u_{xx}+u_{yy}=v`, L`v_{xx}+v_{yy}=1`].map((l) => ({
+      latex: subscriptForm(l) ?? l,
+      unknown: rowUnknown(subscriptForm(l) ?? l)!,
+    }));
+    expect(rows.map((r) => r.unknown)).toEqual(["u", "v"]);
+    expect(systemsOf(rows, cfg)).toEqual([[0, 1]]);
   });
 });

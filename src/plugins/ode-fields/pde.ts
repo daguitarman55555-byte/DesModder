@@ -216,16 +216,19 @@ export function readEvolution(
     return {
       error: `One time derivative per row: give ${timed.slice(1).join(", ")} its own row, ${timed[1]}_t = ….`,
     };
-  const unknown = timed[0] ?? all[0].unknown;
+  const unknown =
+    timed[0] ?? all.find((p) => p.vars.length)?.unknown ?? all[0].unknown;
   const stranger = all.find(
     (p) => p.unknown !== unknown && !others.includes(p.unknown)
   );
   if (stranger)
     return {
-      error: `${stranger.unknown} has no row of its own: add ${stranger.unknown}_t = … in this folder to solve them together.`,
+      error: `${stranger.unknown} has no row of its own: add ${
+        timed.length
+          ? `${stranger.unknown}_t = …`
+          : `its own equation, ${stranger.unknown}_xx + ${stranger.unknown}_yy = …,`
+      } in this folder to solve them together.`,
     };
-  if (others.length && !timed.length)
-    return { error: "Steady systems, with no t, are not solved yet." };
   const partials = all.filter((p) => p.unknown === unknown);
   // Other unknowns' space derivatives set how many the slots hold.
   const otherOrder = Math.max(
@@ -707,6 +710,16 @@ export function timedUnknown(latex: string): string | undefined {
 }
 
 /**
+ * A row's own unknown: the one it differentiates in time, or with no t (a
+ * steady row, u_xx + u_yy = v) the first it differentiates, as
+ * readEvolution takes it.
+ */
+export function rowUnknown(latex: string): string | undefined {
+  const all = partialsIn(latex).filter((p) => p.vars.length);
+  return all.find((p) => p.vars.includes("t"))?.unknown ?? all[0]?.unknown;
+}
+
+/**
  * Which of `candidates` a row reads, besides its own unknown: in a
  * derivative (v_xx) or by name (u v²), as Desmos's parser reads the row.
  */
@@ -715,7 +728,7 @@ export function unknownsRead(
   cfg: Config,
   candidates: readonly string[]
 ): string[] {
-  const own = timedUnknown(latex);
+  const own = rowUnknown(latex);
   const names = new Set(partialsIn(latex).map((p) => p.unknown));
   try {
     for (const side of splitEquals(splitStarts(latex).latex))
@@ -964,12 +977,12 @@ export function startRun(
       }
   });
   if (undefinedAt) run.stopped = { t: 0, reason: undefinedAt };
-  // One state for the whole system: every row first order in t, or every
-  // row second.
+  // One state for the whole system: every row first order in t, every
+  // row second, or every row steady.
   else if (evs.some((e) => e.timeOrder !== ev.timeOrder))
     run.stopped = {
       t: 0,
-      reason: `the rows of a system must all be first order in t or all second order; write ${evs.find((e) => e.timeOrder !== ev.timeOrder)!.unknown}'s row in the same order, with a new unknown for a velocity if needed`,
+      reason: `the rows of a system must all be first order in t, all second order, or all steady (no t); ${evs.find((e) => e.timeOrder !== ev.timeOrder)!.unknown}'s row is not as ${ev.unknown}'s${evs.every((e) => e.timeOrder) ? ": a new unknown for a velocity, v = u_t, makes both first order" : ""}`,
     };
   run.snapshots.push(stored(run));
   return run;
@@ -2524,7 +2537,7 @@ export function extendRun(
   const domains = listOf(domainOrSystem);
   if (run.stopped !== undefined) return;
   if (evs[0].timeOrder === 0) {
-    relax(evs[0], run, domains[0], budget);
+    relax(evs, run, domains, budget);
     return;
   }
   if (run.t >= until) return;
@@ -2647,48 +2660,95 @@ export function extendRun(
  * A steady equation F(x, y, u, derivatives) = 0, by nonlinear successive
  * over-relaxation: each point in turn takes the Newton step that zeroes F
  * there, overshot by ω, the optimal ω for Laplace's equation on this grid.
+ * A steady system, rows F_c(…, u_1 … u_k, …) = 0, relaxes by points in
+ * blocks: at each point one Newton step on all k equations at once, in
+ * all k unknowns there (the k × k Jacobian by differences), overshot by
+ * the same ω. Block SOR converges where each row's own second derivatives
+ * make it elliptic in its own unknown and the coupling does not undo
+ * that, as for Laplace's equation; one unknown is the scalar step above.
  * Settled when no point moves by more than 10⁻⁹ of the solution's size.
  */
-function relax(ev: Evolution, run: Run, domain: Domain, budget: number) {
+function relax(evs: Evolution[], run: Run, domains: Domain[], budget: number) {
   if (run.settled) return;
   const started = performance.now();
   const { nx, ny } = run;
+  const k = evs.length;
   const W = nx + 2 * G;
-  const P = new Float64Array(W * (ny + 2 * G));
-  const slots = new Float64Array(
-    slotCount(ev.derivs.length, ev.others?.length ?? 0)
+  const P = evs.map(() => new Float64Array(W * (ny + 2 * G)));
+  const slots = evs.map(
+    (ev) => new Float64Array(slotCount(ev.derivs.length, ev.others.length))
   );
-  const [u] = run.state;
+  const others = evs.map((e) =>
+    e.others.map((o) => P[evs.findIndex((f) => f.unknown === o)])
+  );
+  const us = run.state.slice(0, k);
   const omega = 2 / (1 + Math.sin(Math.PI / Math.max(nx, ny)));
+  /** The residuals at a point, into r. */
+  const residuals = (
+    at: (i: number, j: number) => number,
+    i: number,
+    j: number,
+    r: Float64Array
+  ) => {
+    evs.forEach((ev, c) => {
+      fill(ev, run, P[c], at, i, j, 0, undefined, slots[c], others[c]);
+      r[c] = ev.F(slots[c]);
+    });
+  };
+  const r0 = new Float64Array(k);
+  const r1 = new Float64Array(k);
+  /** The Jacobian, row-major, and the step. */
+  const J = new Float64Array(k * k);
+  const step = new Float64Array(k);
+  const free = new Uint8Array(k);
   while (performance.now() - started < budget) {
-    const at = pad(run, domain, u, 0, P);
+    let at = pad(run, domains[0], us[0], 0, P[0]);
+    for (let c = 1; c < k; c++) at = pad(run, domains[c], us[c], 0, P[c]);
     let moved = 0;
     let size = 0;
-    // A point whose equation does not change with u there cannot be solved
-    // by moving u: unless it already holds, the relaxation is stuck, however
-    // still it stands.
-    let stuck: { x: number; y: number } | undefined;
+    // A point whose equations do not change with the unknowns there cannot
+    // be solved by moving them: unless they already hold, the relaxation is
+    // stuck, however still it stands.
+    let stuck: { x: number; y: number; u: string } | undefined;
     for (let j = 0; j < ny; j++)
       for (let i = 0; i < nx; i++) {
-        if (held(run, domain, i, j)) continue;
-        const c = at(i, j);
-        const u0 = P[c];
-        fill(ev, run, P, at, i, j, 0, undefined, slots);
-        const r0 = ev.F(slots);
-        const h = 1e-6 * (1 + Math.abs(u0));
-        P[c] = u0 + h;
-        fill(ev, run, P, at, i, j, 0, undefined, slots);
-        const r1 = ev.F(slots);
-        const slope = (r1 - r0) / h;
-        const step = (-omega * r0) / slope;
-        let next = u0;
-        if (Number.isFinite(step)) next = u0 + step;
-        else if (!(Math.abs(r0) <= 1e-9))
-          stuck ??= { x: run.xs[i], y: run.ys[j] };
-        P[c] = next;
-        u[j * nx + i] = next;
-        moved = Math.max(moved, Math.abs(next - u0));
-        size = Math.max(size, Math.abs(next));
+        let any = false;
+        for (let c = 0; c < k; c++) {
+          free[c] = held(run, domains[c], i, j) ? 0 : 1;
+          any ||= !!free[c];
+        }
+        if (!any) continue;
+        const p = at(i, j);
+        residuals(at, i, j, r0);
+        // Column d: every equation's change with u_d here; a held u_d's
+        // column is the identity, and its equation's row too, so it stays.
+        for (let d = 0; d < k; d++) {
+          if (!free[d]) {
+            for (let c = 0; c < k; c++) J[c * k + d] = c === d ? 1 : 0;
+            continue;
+          }
+          const u0 = P[d][p];
+          const h = 1e-6 * (1 + Math.abs(u0));
+          P[d][p] = u0 + h;
+          residuals(at, i, j, r1);
+          P[d][p] = u0;
+          for (let c = 0; c < k; c++)
+            J[c * k + d] = free[c] ? (r1[c] - r0[c]) / h : c === d ? 1 : 0;
+        }
+        for (let c = 0; c < k; c++) step[c] = free[c] ? -omega * r0[c] : 0;
+        const solved = solveSmall(J, step, k);
+        for (let c = 0; c < k; c++) {
+          if (!free[c]) continue;
+          const u0 = P[c][p];
+          let next = u0;
+          if (solved && Number.isFinite(step[c])) next = u0 + step[c];
+          else if (!(Math.abs(r0[c]) <= 1e-9))
+            stuck ??= { x: run.xs[i], y: run.ys[j], u: evs[c].unknown };
+          P[c][p] = next;
+          us[c][j * nx + i] = next;
+          moved = Math.max(moved, Math.abs(next - u0));
+          size = Math.max(size, Math.abs(next));
+        }
       }
     run.steps++;
     run.t = run.steps;
@@ -2700,7 +2760,10 @@ function relax(ev: Evolution, run: Run, domain: Domain, budget: number) {
       const where = `(${short(stuck.x)}, ${short(stuck.y)})`;
       run.stopped = {
         t: run.steps,
-        reason: `the equation cannot be met at ${where}: it does not change with ${ev.unknown} there`,
+        reason:
+          k > 1
+            ? `the equations cannot be met at ${where}: together they do not change with ${evs.map((e) => e.unknown).join(", ")} there`
+            : `the equation cannot be met at ${where}: it does not change with ${stuck.u} there`,
       };
       break;
     }
@@ -2716,16 +2779,64 @@ function relax(ev: Evolution, run: Run, domain: Domain, budget: number) {
       break;
     }
   }
-  const picture = Float64Array.from(u);
+  const picture = stored(run);
+  const n = nx * ny;
   // Outside a disk or an annulus the held values are scaffolding, not u.
-  if (domain.circles)
-    for (let j = 0; j < ny; j++)
-      for (let i = 0; i < nx; i++) {
-        const c = circleHolding(domain, run.xs[i], run.ys[j]);
-        if (c && Math.abs(Math.hypot(run.xs[i], run.ys[j]) - c.R) > 1e-9)
-          picture[j * nx + i] = NaN;
-      }
+  domains.forEach((domain, c) => {
+    if (domain.circles)
+      for (let j = 0; j < ny; j++)
+        for (let i = 0; i < nx; i++) {
+          const circle = circleHolding(domain, run.xs[i], run.ys[j]);
+          if (
+            circle &&
+            Math.abs(Math.hypot(run.xs[i], run.ys[j]) - circle.R) > 1e-9
+          )
+            picture[c * n + j * nx + i] = NaN;
+        }
+  });
   run.snapshots = [picture];
+}
+
+/**
+ * Solves the k × k system A x = b in place (b becomes x), by elimination
+ * with partial pivoting; false when A is singular to working precision.
+ */
+function solveSmall(A: Float64Array, b: Float64Array, k: number): boolean {
+  if (k === 1) {
+    b[0] /= A[0];
+    return Number.isFinite(b[0]);
+  }
+  const a = Float64Array.from(A);
+  let scale = 0;
+  for (const v of a) scale = Math.max(scale, Math.abs(v));
+  for (let col = 0; col < k; col++) {
+    let best = col;
+    for (let r = col + 1; r < k; r++)
+      if (Math.abs(a[r * k + col]) > Math.abs(a[best * k + col])) best = r;
+    if (!(Math.abs(a[best * k + col]) > 1e-14 * scale)) return false;
+    if (best !== col) {
+      for (let q = 0; q < k; q++) {
+        const tmp = a[col * k + q];
+        a[col * k + q] = a[best * k + q];
+        a[best * k + q] = tmp;
+      }
+      const tb = b[col];
+      b[col] = b[best];
+      b[best] = tb;
+    }
+    for (let r = col + 1; r < k; r++) {
+      const l = a[r * k + col] / a[col * k + col];
+      if (l === 0) continue;
+      for (let q = col; q < k; q++) a[r * k + q] -= l * a[col * k + q];
+      b[r] -= l * b[col];
+    }
+  }
+  for (let r = k - 1; r >= 0; r--) {
+    let s = b[r];
+    for (let q = r + 1; q < k; q++) s -= a[r * k + q] * b[q];
+    b[r] = s / a[r * k + r];
+  }
+  return true;
 }
 
 /**

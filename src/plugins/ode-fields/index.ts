@@ -84,7 +84,7 @@ import {
   systemDomains,
   systemCarriesWaves,
   systemsOf,
-  timedUnknown,
+  rowUnknown,
   componentOf,
   startRun,
   METHOD_NAMES,
@@ -759,8 +759,9 @@ export default class ODEFields extends PluginController<Settings> {
       rows
         .slice(rows.indexOf(row) + 1)
         .some((r) => r.folderId === row.folderId && PLANE_DATA.test(r.latex));
-    // Rows that differentiate in t, by folder: those reading one another's
-    // unknowns are one system, u_t = … and v_t = … solved together.
+    // PDE rows by folder: those reading one another's unknowns are one
+    // system, u_t = … and v_t = … solved together, or steady rows such as
+    // u_xx + u_yy = v and v_xx + v_yy = f.
     const timed = new Map<
       string,
       { row: Row; latex: string; unknown: string }[]
@@ -768,7 +769,7 @@ export default class ODEFields extends PluginController<Settings> {
     for (const row of rows) {
       if (!row.latex.includes("=")) continue;
       const latex = subscriptForm(row.latex, planeBelow(row)) ?? row.latex;
-      const unknown = timedUnknown(latex);
+      const unknown = rowUnknown(latex);
       if (!unknown) continue;
       const folder = row.folderId ?? "";
       timed.set(folder, [
@@ -988,7 +989,7 @@ export default class ODEFields extends PluginController<Settings> {
             : `${ev.timeOrder === 1 ? "evolution" : "wave-type"} equation${ev.dims === 2 ? " in x and y" : ""}, solved numerically by the method of lines`;
         const names = field.system?.members.map((f) => f.ev.unknown);
         const what = names
-          ? `system in ${names.join(", ")}${ev.dims === 2 ? " in x and y" : ""}, solved together numerically by the method of lines`
+          ? `system in ${names.join(", ")}${ev.dims === 2 ? " in x and y" : ""}, solved together numerically ${ev.timeOrder === 0 ? "by relaxation" : "by the method of lines"}`
           : kind;
         field.base = `PDE · ${what}${missing ? ` · ${missing}` : ""}`;
       } else if (field.kind === "goursat") {

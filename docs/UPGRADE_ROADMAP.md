@@ -385,6 +385,22 @@ The four wrong-answer bugs it found are fixed (`07300b1a`).
      down to a gap of 1/8 (it loses only about 1/gap), and the contour
      takes as many points as 10⁻¹⁷ needs (20 to 64), six times faster for
      the same 1.6·10⁻¹¹.
+   - Steady systems (built 2026-12-14): rows with no t that read one
+     another, u_xx + u_yy = v and v_xx + v_yy = f, in a folder, each with
+     its own edge rows. A steady row's unknown is the first it
+     differentiates. They relax by points in blocks: at each point one
+     Newton step on all the rows at once, in all the unknowns there (a
+     k × k Jacobian by differences), overshot by Laplace's ω; one row is
+     the old scalar step exactly. Checked against exact solutions
+     (u = sin x sin y): a coupled linear pair, the biharmonic equation
+     split in two, and a pair coupled through uv. Each settles in 200 to
+     540 sweeps at about 20 ms a sweep for two unknowns on 61×61, so 4 to
+     11 s. Left: ω is Laplace's, not the system's; the nonlinear pair is
+     slowest for it. Multigrid would make every steady run fast. Not
+     tried: a system whose coupling makes it indefinite
+     (Helmholtz-like); relaxation need not converge there, and the run
+     would stop as diverged or unsettled after 4000 sweeps. Mixing steady
+     and timed rows stops and says so.
    - Open edges that let waves out. A u_tt row's open edge is an outgoing
      condition u_t ± c u_n = 0, with c read from the row. On a line it is
      exact, and a pulse leaves with under 1% coming back. A row first
