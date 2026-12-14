@@ -1,0 +1,486 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Mock-up · Function menu</title>
+    <!--
+      Rafael, 2026-12-07: turn Physics Lab into a function menu that shows
+      how to type each function and variable, lists every special function,
+      and shows a graph when hovering. A real Desmos graph with the menu
+      beside it. Everything in the list comes from the extension's own
+      catalogue (engine.js, built by build.mjs from src/symbolic): the
+      names, the notation, the domains, the hover graphs (the extension's
+      own evaluators) and the definitions that make a clicked row work.
+      See README.md.
+    -->
+    <script src="https://www.desmos.com/api/v1.13/calculator.js?apiKey=dcb31709b452b1cf9dc26972add0fda6"></script>
+    <script src="engine.js"></script>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        font-family: Arial, sans-serif;
+        color: #222;
+      }
+      #calc {
+        position: absolute;
+        inset: 0 380px 0 0;
+      }
+      #menu {
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: 380px;
+        display: flex;
+        flex-direction: column;
+        border-left: 1px solid #ccc;
+        background: #fafafa;
+      }
+      #menu header {
+        padding: 12px 14px 8px;
+        border-bottom: 1px solid #ddd;
+        background: #fff;
+      }
+      #menu h1 {
+        font-size: 15px;
+        margin: 0 0 8px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      #menu h1 .icon {
+        font-size: 20px;
+        font-family: "Times New Roman", serif;
+      }
+      #search {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 7px 9px;
+        font-size: 14px;
+        border: 1px solid #bbb;
+        border-radius: 5px;
+      }
+      #chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin-top: 8px;
+      }
+      .chip {
+        font-size: 11px;
+        padding: 3px 7px;
+        border-radius: 10px;
+        border: 1px solid #ccc;
+        background: #fff;
+        cursor: pointer;
+      }
+      .chip.on {
+        background: #2f72dc;
+        border-color: #2f72dc;
+        color: #fff;
+      }
+      #list {
+        overflow-y: auto;
+        flex: 1;
+        padding: 4px 0 20px;
+      }
+      #list h2 {
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: #777;
+        margin: 14px 14px 4px;
+      }
+      .entry {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 2px 8px;
+        padding: 7px 14px;
+        cursor: pointer;
+        border-top: 1px solid transparent;
+        border-bottom: 1px solid transparent;
+      }
+      .entry:hover {
+        background: #eef4ff;
+        border-color: #d5e3fb;
+      }
+      .entry .form {
+        font-size: 15px;
+      }
+      .entry .what {
+        grid-column: 1 / 3;
+        font-size: 12px;
+        color: #555;
+      }
+      .entry kbd {
+        font-family: Consolas, monospace;
+        font-size: 12px;
+        background: #fff;
+        border: 1px solid #ccc;
+        border-bottom-width: 2px;
+        border-radius: 4px;
+        padding: 1px 5px;
+        align-self: center;
+        white-space: nowrap;
+      }
+      .entry .domain {
+        grid-column: 1 / 3;
+        font-size: 11px;
+        color: #8a6d1f;
+      }
+      .entry.typing {
+        cursor: default;
+      }
+      #preview {
+        position: fixed;
+        width: 280px;
+        padding: 8px 10px 10px;
+        background: #fff;
+        border: 1px solid #bbb;
+        border-radius: 6px;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+        pointer-events: none;
+        display: none;
+        z-index: 10;
+      }
+      #preview .title {
+        font-size: 13px;
+        margin-bottom: 4px;
+      }
+      #preview .hint {
+        font-size: 11px;
+        color: #777;
+        margin-top: 4px;
+      }
+      #toast {
+        position: absolute;
+        left: 50%;
+        bottom: 20px;
+        transform: translateX(-50%);
+        background: #333;
+        color: #fff;
+        font-size: 13px;
+        padding: 7px 12px;
+        border-radius: 5px;
+        opacity: 0;
+        transition: opacity 0.2s;
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="calc"></div>
+    <div
+      id="menu"
+      class="dcg-calculator-api-container dcg-calculator-api-container-v1_13"
+    >
+      <header>
+        <h1><span class="icon">∫</span> Functions</h1>
+        <input
+          id="search"
+          placeholder="Search: bessel, gamma, Li, erf, sequence…"
+          autocomplete="off"
+        />
+        <div id="chips"></div>
+      </header>
+      <div id="list"></div>
+    </div>
+    <div
+      id="preview"
+      class="dcg-calculator-api-container dcg-calculator-api-container-v1_13"
+    >
+      <div class="title"></div>
+      <canvas
+        width="560"
+        height="320"
+        style="width: 280px; height: 160px"
+      ></canvas>
+      <div class="hint">Click to add it to the graph</div>
+    </div>
+    <div id="toast"></div>
+    <script>
+      const L = String.raw;
+      const calc = Desmos.GraphingCalculator(document.getElementById("calc"), {
+        expressionsCollapsed: false,
+        border: false,
+      });
+      window.calc = calc;
+      MenuEngine.install(calc);
+      const MQ = Desmos.MathQuill.getInterface
+        ? Desmos.MathQuill.getInterface(2)
+        : Desmos.MathQuill;
+      const staticMath = (el, latex) => {
+        const span = document.createElement("span");
+        el.append(span);
+        try {
+          MQ.StaticMath(span).latex(latex);
+        } catch {
+          span.textContent = latex;
+        }
+        return span;
+      };
+
+      // ---- the typing guide: what the extension reads in a row -------------
+      // Not insertable here: these need the extension's rows to read them.
+      const TYPING = [
+        [
+          L`a_{n}=\frac{1}{n!}`,
+          "a_n=1/n!",
+          "A sequence by formula; a_n=a_{n-1}+a_{n-2} with a_0, a_1 rows recurses",
+        ],
+        [L`c_{3}`, "c_3", "Entry 3 of a list c"],
+        [
+          L`\Delta T`,
+          "DeltaT",
+          "One name; means T_f − T_i when those are defined",
+        ],
+        [
+          L`\overrightarrow{v}=\left\langle 1,2\right\rangle`,
+          "vec(v)=<1,2>",
+          "A vector, drawn as an arrow",
+        ],
+        [
+          L`\overrightarrow{F}\left(x,y\right)=\left\langle y,-x\right\rangle`,
+          "vec(F)(x,y)=<y,-x>",
+          "A vector field",
+        ],
+        [
+          L`f'\left(x\right)`,
+          "f'(x)",
+          "Derivative of a defined f, worked out exactly",
+        ],
+        [
+          L`\int x^{2}dx`,
+          "int x^2 dx",
+          "Antiderivative; bounds when you type them",
+        ],
+        [
+          L`\lim_{x\to0}\frac{\sin x}{x}`,
+          "lim_(x->0) sin(x)/x",
+          "A limit; 0^+ or 0^- for one side",
+        ],
+        [
+          L`\sum_{n=1}^{\infty}\frac{1}{n^{2}}`,
+          "sum_(n=1)^infty 1/n^2",
+          "A series, in closed form when there is one",
+        ],
+        [L`∂_{x}f`, "partial_x f", "Partial derivative"],
+        [L`∇f`, "nabla f", "Gradient; ∇·F and ∇×F for fields"],
+      ];
+
+      const entries = MenuEngine.MENU;
+      const categories = [...new Set(entries.map((e) => e.category))];
+      let category = null;
+      let query = "";
+
+      const chips = document.getElementById("chips");
+      for (const name of ["All", "Typing", ...categories]) {
+        const chip = document.createElement("span");
+        chip.className = "chip" + (name === "All" ? " on" : "");
+        chip.textContent = name;
+        chip.onclick = () => {
+          category = name === "All" ? null : name;
+          for (const c of chips.children) c.classList.toggle("on", c === chip);
+          render();
+        };
+        chips.append(chip);
+      }
+      document.getElementById("search").oninput = (e) => {
+        query = e.target.value.trim().toLowerCase();
+        render();
+      };
+
+      const matches = (...texts) =>
+        !query || texts.some((t) => t && t.toLowerCase().includes(query));
+
+      function render() {
+        const list = document.getElementById("list");
+        list.textContent = "";
+        if (category === null || category === "Typing") {
+          const shown = TYPING.filter(([, keys, what]) => matches(keys, what));
+          if (shown.length) {
+            const h = document.createElement("h2");
+            h.textContent = "Typing in a row";
+            list.append(h);
+          }
+          for (const [latex, keys, what] of shown) {
+            const row = document.createElement("div");
+            row.className = "entry typing";
+            const form = document.createElement("div");
+            form.className = "form";
+            staticMath(form, latex);
+            const kbd = document.createElement("kbd");
+            kbd.textContent = keys;
+            const w = document.createElement("div");
+            w.className = "what";
+            w.textContent = what;
+            row.append(form, kbd, w);
+            list.append(row);
+          }
+        }
+        for (const cat of categories) {
+          if (category !== null && category !== cat) continue;
+          const shown = entries.filter(
+            (e) =>
+              e.category === cat &&
+              matches(e.name, e.keys, e.symbol, e.category)
+          );
+          if (!shown.length) continue;
+          const h = document.createElement("h2");
+          h.textContent = cat;
+          list.append(h);
+          for (const e of shown) list.append(entryRow(e));
+        }
+      }
+
+      function entryRow(e) {
+        const row = document.createElement("div");
+        row.className = "entry";
+        const form = document.createElement("div");
+        form.className = "form";
+        staticMath(form, e.textbook);
+        const kbd = document.createElement("kbd");
+        kbd.textContent = e.keys;
+        kbd.title = "What to type";
+        const what = document.createElement("div");
+        what.className = "what";
+        what.textContent = e.name[0].toUpperCase() + e.name.slice(1);
+        row.append(form, kbd, what);
+        if (e.domain) {
+          const d = document.createElement("div");
+          d.className = "domain";
+          d.textContent = "Defined for " + e.domain;
+          row.append(d);
+        }
+        row.onmouseenter = () => showPreview(e, row);
+        row.onmouseleave = hidePreview;
+        row.onclick = () => insert(e);
+        return row;
+      }
+
+      // ---- hover: the graph, from the extension's own evaluator ------------
+      const preview = document.getElementById("preview");
+      const canvas = preview.querySelector("canvas");
+      const ctx = canvas.getContext("2d");
+
+      function showPreview(e, row) {
+        const title = preview.querySelector(".title");
+        title.textContent = "";
+        staticMath(title, e.exampleTextbook);
+        const box = row.getBoundingClientRect();
+        preview.style.display = "block";
+        const top = Math.min(box.top, window.innerHeight - 230);
+        preview.style.top = `${Math.max(8, top)}px`;
+        preview.style.left = `${box.left - 296}px`;
+        draw(e);
+      }
+      function hidePreview() {
+        preview.style.display = "none";
+      }
+
+      function draw(e) {
+        const W = canvas.width;
+        const H = canvas.height;
+        ctx.clearRect(0, 0, W, H);
+        const [a, b] = MenuEngine.previewRange(e);
+        const count = e.discrete ? b - a : 400;
+        const pts = MenuEngine.samples(e, a, b, count);
+        const ys = pts.map(([, y]) => y).filter(Number.isFinite);
+        if (!ys.length) return;
+        // The middle 90% of the values sets the scale, so a pole does not.
+        const sorted = [...ys].sort((p, q) => p - q);
+        let lo = sorted[Math.floor(0.05 * (sorted.length - 1))];
+        let hi = sorted[Math.ceil(0.95 * (sorted.length - 1))];
+        lo = Math.min(lo, 0);
+        hi = Math.max(hi, 0);
+        if (hi - lo < 1e-9) {
+          hi += 1;
+          lo -= 1;
+        }
+        const pad = 0.12 * (hi - lo);
+        lo -= pad;
+        hi += pad;
+        const X = (x) => ((x - a) / (b - a)) * (W - 40) + 30;
+        const Y = (y) => H - 20 - ((y - lo) / (hi - lo)) * (H - 30);
+        // Axes.
+        ctx.strokeStyle = "#999";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        if (a <= 0 && b >= 0) {
+          ctx.moveTo(X(0), 6);
+          ctx.lineTo(X(0), H - 20);
+        }
+        ctx.moveTo(30, Y(0));
+        ctx.lineTo(W - 10, Y(0));
+        ctx.stroke();
+        ctx.fillStyle = "#777";
+        ctx.font = "20px Arial";
+        ctx.fillText(String(+a.toFixed(2)), 30, H - 2);
+        const right = String(+b.toFixed(2));
+        ctx.fillText(right, W - 10 - ctx.measureText(right).width, H - 2);
+        // The function.
+        ctx.strokeStyle = ctx.fillStyle = "#2d70b3";
+        ctx.lineWidth = 4;
+        if (e.discrete) {
+          for (const [x, y] of pts)
+            if (Number.isFinite(y) && y >= lo && y <= hi) {
+              ctx.beginPath();
+              ctx.arc(X(x), Y(y), 6, 0, 2 * Math.PI);
+              ctx.fill();
+            }
+          return;
+        }
+        ctx.beginPath();
+        let pen = false;
+        let last = null;
+        for (const [x, y] of pts) {
+          const inside =
+            Number.isFinite(y) &&
+            y > lo - 10 * (hi - lo) &&
+            y < hi + 10 * (hi - lo);
+          // A pole: a jump across most of the window breaks the line.
+          const jump = last !== null && Math.abs(y - last) > 2 * (hi - lo);
+          if (!inside || jump) pen = false;
+          if (inside) {
+            const py = Math.max(-50, Math.min(H + 50, Y(y)));
+            if (pen) ctx.lineTo(X(x), py);
+            else ctx.moveTo(X(x), py);
+            pen = true;
+          }
+          last = Number.isFinite(y) ? y : null;
+        }
+        ctx.save();
+        ctx.beginPath;
+        ctx.restore();
+        ctx.stroke();
+      }
+
+      // ---- click: a row that works ----------------------------------------
+      let defined = false;
+      let added = 0;
+      function insert(e) {
+        if (!defined) {
+          MenuEngine.defineAll(calc);
+          defined = true;
+        }
+        const id = `menu-${added++}`;
+        calc.setExpression({ id, latex: e.example });
+        toast(
+          `Added ${e.keys}. With the extension the row reads as the textbook writes it.`
+        );
+      }
+      let toastTimer;
+      function toast(text) {
+        const t = document.getElementById("toast");
+        t.textContent = text;
+        t.style.opacity = 1;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => (t.style.opacity = 0), 2600);
+      }
+
+      render();
+    </script>
+  </body>
+</html>
