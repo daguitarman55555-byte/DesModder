@@ -12,12 +12,16 @@
  *   Dₙ′ = xDₙ/2 − Dₙ₊₁
  *   Liₛ′ = Liₛ₋₁/x    ψ⁽ⁿ⁾′ = ψ⁽ⁿ⁺¹⁾    ∂ₐζ(s, a) = −sζ(s+1, a)
  *   Wₖ′ = Wₖ/(x(1 + Wₖ))
+ *   Hₙ′ = 2nHₙ₋₁   (L_n^α)′ = −L_{n−1}^{α+1}   (C_n^(α))′ = 2αC_{n−1}^(α+1)
+ *   Bₙ(x)′ = nBₙ₋₁(x)   Eₙ(x)′ = −Eₙ₋₁(x)   𝐇_ν′ = ν𝐇_ν/x − 𝐇_{ν+1} + (x/2)^ν/(√πΓ(ν+3/2))
  *
  * Used by both differentiators (calculus/differentiate.ts with its steps and
  * symbolic/differentiate.ts). The chain rule is theirs.
  */
 import {
   add,
+  call,
+  power,
   divide,
   functionCall,
   id,
@@ -166,6 +170,75 @@ export function familyDerivative(
         derivative: (u) =>
           divide(same(n, u), multiply(u, add(one, same(n, u)))),
       };
+    case "HermiteH":
+      return {
+        title: "Derivative of a Hermite polynomial",
+        says: "H_n differentiates to 2nH_{n−1}",
+        derivative: (u) => multiply(multiply(two, n), same(minus(n), u)),
+      };
+    case "LaguerreL": {
+      const [, a] = fixed;
+      return {
+        title: "Derivative of a Laguerre polynomial",
+        says: "L_n^α differentiates to −L_{n−1}^{α+1}",
+        derivative: (u) => negative(of(name, minus(n), plus(a), u)),
+      };
+    }
+    case "GegenbauerC": {
+      const [, a] = fixed;
+      return {
+        title: "Derivative of a Gegenbauer polynomial",
+        says: "C_n^(α) differentiates to 2αC_{n−1}^(α+1)",
+        derivative: (u) =>
+          multiply(multiply(two, a), of(name, minus(n), plus(a), u)),
+      };
+    }
+    case "BernoulliB":
+      return {
+        title: "Derivative of a Bernoulli polynomial",
+        says: "B_n(x) differentiates to nB_{n−1}(x)",
+        derivative: (u) => multiply(n, same(minus(n), u)),
+      };
+    case "ExpIntE":
+      return {
+        title: "Derivative of the exponential integral",
+        says: "E_n(x) differentiates to −E_{n−1}(x)",
+        derivative: (u) => negative(same(minus(n), u)),
+      };
+    // DLMF 11.4.27: (x^{−ν}𝐇_ν)′ = 2^{−ν}/(√π Γ(ν+3/2)) − x^{−ν}𝐇_{ν+1},
+    // stepping up so ν stays where the function is defined.
+    case "StruveH":
+    case "StruveL": {
+      const sign = name === "StruveH" ? subtract : add;
+      // At a whole order m, Γ(m+3/2) = (2m+1)!!√π/2^{m+1}: the constant is
+      // written out, 2^{m+1}/((2m+1)!! π), so the answer has no Γ left in it.
+      const m = n.type === "Constant" ? n.value : NaN;
+      const whole = Number.isInteger(m) && m >= 0 && m <= 20;
+      let doubleFactorial = 1;
+      for (let k = 3; k <= 2 * m + 1; k += 2) doubleFactorial *= k;
+      const lead = (u: Node) =>
+        whole
+          ? divide(
+              multiply(number(2 ** (m + 1)), power(divide(u, two), n)),
+              multiply(number(doubleFactorial), id("pi"))
+            )
+          : divide(
+              power(divide(u, two), n),
+              multiply(
+                call("sqrt", id("pi")),
+                call("Gamma", add(n, divide(number(3), two)))
+              )
+            );
+      return {
+        title: "Derivative of a Struve function",
+        says: "𝐇_ν differentiates to (ν/x)𝐇_ν − 𝐇_{ν+1} + (x/2)^ν/(√π Γ(ν+3/2)); 𝐋_ν with +𝐋_{ν+1}",
+        derivative: (u) =>
+          add(
+            sign(divide(multiply(n, same(n, u)), u), same(plus(n), u)),
+            lead(u)
+          ),
+      };
+    }
     default:
       return undefined;
   }

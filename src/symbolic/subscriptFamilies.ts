@@ -148,6 +148,8 @@ const AIRY_U: number[] = (() => {
   return u;
 })();
 const U_LIST = "U_{sfa}";
+const BERN_LIST = "N_{sfb}";
+const E_LIST = "N_{sfeu}";
 const AIRY_C1 = 0.3550280538878172;
 const AIRY_C2 = 0.2588194037928068;
 
@@ -159,6 +161,7 @@ const TABLES = [
   `${EM_LIST}=${listOf(EM)}`,
   `${W_LIST}=${listOf(CRVZ)}`,
   `${U_LIST}=${listOf(AIRY_U)}`,
+  `${BERN_LIST}=${listOf(BERNOULLI)}`,
 ];
 
 // ---- numbers -------------------------------------------------------------------
@@ -621,6 +624,174 @@ export function pochhammer(x: number, n: number): number {
   return gamma(x + n) / gamma(x);
 }
 
+// ---- the families whose letter is shared: H, L, E, C, B -------------------------
+
+/** The physicists' Hermite polynomial: H₀ = 1, H₁ = 2x, Hₖ₊₁ = 2xHₖ − 2kHₖ₋₁. */
+export function hermiteH(n: number, x: number): number {
+  if (!isWhole(n) || n < 0) return NaN;
+  return recur(n, 1, 2 * x, (k, a, b) => 2 * x * a - 2 * (k - 1) * b);
+}
+
+/** The generalised Laguerre polynomial L_n^α. */
+export function laguerreL(n: number, a: number, x: number): number {
+  if (!isWhole(n) || n < 0) return NaN;
+  return recur(
+    n,
+    1,
+    1 + a - x,
+    (k, p, q) => ((2 * k - 1 + a - x) * p - (k - 1 + a) * q) / k
+  );
+}
+
+/** The Gegenbauer polynomial C_n^(α). */
+export function gegenbauerC(n: number, a: number, x: number): number {
+  if (!isWhole(n) || n < 0) return NaN;
+  return recur(
+    n,
+    1,
+    2 * a * x,
+    (k, p, q) => (2 * x * (k - 1 + a) * p - (k + 2 * a - 2) * q) / k
+  );
+}
+
+/** The Bernoulli polynomial Bₙ(x) = Σ C(n,k) Bₖ x^{n−k}, B₁ = −½. */
+export function bernoulliB(n: number, x: number): number {
+  if (!isWhole(n) || n < 0 || n > 60) return NaN;
+  let total = 0;
+  let binom = 1;
+  for (let k = 0; k <= n; k++) {
+    total += binom * BERNOULLI[k] * x ** (n - k);
+    binom = (binom * (n - k)) / (k + 1);
+  }
+  return total;
+}
+export const bernoulliNumber = (n: number) =>
+  isWhole(n) && n >= 0 && n <= 60 ? BERNOULLI[n] : NaN;
+
+/** Euler numbers E₀ … E₆₀ (the secant numbers): E₂ₙ = −Σ C(2n,2k)E₂ₖ. */
+const EULER_NUMBERS: number[] = (() => {
+  const e = [1];
+  for (let m = 1; m <= 60; m++) {
+    if (m % 2) {
+      e.push(0);
+      continue;
+    }
+    let total = 0;
+    let binom = 1; // C(m, k)
+    for (let k = 0; k < m; k++) {
+      if (k % 2 === 0) total += binom * e[k];
+      binom = (binom * (m - k)) / (k + 1);
+    }
+    e.push(-total);
+  }
+  return e;
+})();
+export const eulerNumber = (n: number) =>
+  isWhole(n) && n >= 0 && n <= 60 ? EULER_NUMBERS[n] : NaN;
+
+/** Catalan numbers Cₙ = (2n)!/(n!(n+1)!), any real n by Γ. */
+export function catalan(n: number): number {
+  if (isWhole(n) && n >= 0) {
+    let c = 1;
+    for (let k = 0; k < n; k++) c = (c * 2 * (2 * k + 1)) / (k + 2);
+    return Math.round(c);
+  }
+  return gamma(2 * n + 1) / (gamma(n + 1) * gamma(n + 2));
+}
+
+/** Harmonic numbers Hₙ = ψ(n+1) + γ: Σ 1/k at whole n. */
+export function harmonic(n: number): number {
+  if (isWhole(n) && n >= 0) {
+    let h = 0;
+    for (let k = 1; k <= n; k++) h += 1 / k;
+    return h;
+  }
+  return digamma(n + 1) + 0.5772156649015329;
+}
+
+/** Lucas numbers Lₙ = φⁿ + cos(πn)φ⁻ⁿ. */
+export const lucas = (n: number) => {
+  const v = PHI ** n + Math.cos(Math.PI * n) * PHI ** -n;
+  return isWhole(n) ? Math.round(v) : v;
+};
+
+/**
+ * The generalised exponential integral Eₙ(x) = ∫₁^∞ e^{−xt}t^{−n} dt, x > 0,
+ * by the series near 0 and the continued fraction beyond 1 (Numerical
+ * Recipes' expint).
+ */
+export function expIntE(n: number, x: number): number {
+  if (!isWhole(n) || n < 0 || x < 0) return NaN;
+  if (n === 0) return x > 0 ? Math.exp(-x) / x : NaN;
+  if (x === 0) return n > 1 ? 1 / (n - 1) : NaN;
+  const EPS = 1e-16;
+  if (x > 1) {
+    let b = x + n;
+    let c = 1 / 1e-300;
+    let d = 1 / b;
+    let h = d;
+    for (let i = 1; i <= 500; i++) {
+      const a = -i * (n - 1 + i);
+      b += 2;
+      d = 1 / (a * d + b);
+      c = b + a / c;
+      const del = c * d;
+      h *= del;
+      if (Math.abs(del - 1) < EPS) break;
+    }
+    return h * Math.exp(-x);
+  }
+  let ans = n - 1 !== 0 ? 1 / (n - 1) : -Math.log(x) - 0.5772156649015329;
+  let fact = 1;
+  for (let i = 1; i <= 500; i++) {
+    fact *= -x / i;
+    let del: number;
+    if (i !== n - 1) del = -fact / (i - n + 1);
+    else {
+      let psi = -0.5772156649015329;
+      for (let ii = 1; ii <= n - 1; ii++) psi += 1 / ii;
+      del = fact * (-Math.log(x) + psi);
+    }
+    ans += del;
+    if (Math.abs(del) < Math.abs(ans) * EPS) break;
+  }
+  return ans;
+}
+
+/**
+ * Struve 𝐇_ν and modified Struve 𝐋_ν for ν > −½, x ≥ 0, from
+ * 𝐇_ν(x) = 2(x/2)^ν/(√π Γ(ν+½)) ∫₀^{π/2} sin(x sin θ) cos^{2ν}θ dθ
+ * (sinh for 𝐋), by tanh–sinh quadrature.
+ */
+function struve(nu: number, x: number, modified: boolean): number {
+  if (nu <= -0.5 || x < 0) return NaN;
+  if (x === 0) return 0;
+  // Tanh–sinh: exact to double precision even with cos^{2ν} kinked at π/2;
+  // the step shrinks as sin(x sin θ) oscillates faster.
+  const half = Math.PI / 4;
+  const h = 1 / (16 * (1 + x / 8));
+  let total = 0;
+  for (let t = -4.5; t <= 4.5; t += h) {
+    const u = (Math.PI / 2) * Math.sinh(t);
+    const cosh = Math.cosh(u);
+    const y = Math.tanh(u); // in (−1, 1)
+    const w = ((Math.PI / 2) * Math.cosh(t)) / (cosh * cosh);
+    const theta = half * (1 + y);
+    // cos θ near π/2, taken from the distance to the end: no cancellation.
+    const c = Math.sin(half * (1 - y));
+    const f =
+      (modified ? Math.sinh : Math.sin)(x * Math.sin(theta)) *
+      (c > 0 ? c ** (2 * nu) : 0);
+    total += w * f;
+  }
+  return (
+    ((2 * (x / 2) ** nu) / (Math.sqrt(Math.PI) * gamma(nu + 0.5))) *
+    (half * h * total)
+  );
+}
+export const struveH = (nu: number, x: number) => struve(nu, x, false);
+export const struveL = (nu: number, x: number) => struve(nu, x, true);
+
 // ---- Desmos definitions ----------------------------------------------------------
 
 // Bracketed whole: Desmos reads Σ(…)x and ∏(…)x with x inside (measured
@@ -997,6 +1168,102 @@ const airyDefinitions = {
   ],
 };
 
+const sharedLetterDefinitions = {
+  HermiteH: [
+    ...pairRecursion(
+      "HermiteH",
+      ["x"],
+      "0",
+      B("0,1"),
+      `2x${V2}-2\\left(n-1\\right)${V1}`
+    ),
+    `${op("HermiteH")}${L("n,x")}=${pw(
+      `${whole("n")}:${pw(`n\\ge0:${fn("HermiteHr", "n", "x")}${prev}`)}`
+    )}`,
+  ],
+  LaguerreL: [
+    ...pairRecursion(
+      "LaguerreL",
+      ["a", "x"],
+      "0",
+      B("0,1"),
+      `\\frac{\\left(2n-1+a-x\\right)${V2}-\\left(n-1+a\\right)${V1}}{n}`
+    ),
+    `${op("LaguerreL")}${L("n,a,x")}=${pw(
+      `${whole("n")}:${pw(`n\\ge0:${fn("LaguerreLr", "n", "a", "x")}${prev}`)}`
+    )}`,
+  ],
+  GegenbauerC: [
+    ...pairRecursion(
+      "GegenbauerC",
+      ["a", "x"],
+      "0",
+      B("0,1"),
+      `\\frac{2x\\left(n-1+a\\right)${V2}-\\left(n+2a-2\\right)${V1}}{n}`
+    ),
+    `${op("GegenbauerC")}${L("n,a,x")}=${pw(
+      `${whole("n")}:${pw(`n\\ge0:${fn("GegenbauerCr", "n", "a", "x")}${prev}`)}`
+    )}`,
+  ],
+  BernoulliB: [
+    `${op("BernoulliB")}${L("n,x")}=${pw(
+      `${whole("n")}:${pw(
+        `0\\le n\\le60:${sum("0", "n", `\\operatorname{nCr}${L(`n,${K}`)}${at(BERN_LIST, `${K}+1`)}x^{n-${K}}`)}`
+      )}`
+    )}`,
+  ],
+  BernoulliNum: [
+    `${op("BernoulliNum")}${L("n")}=${pw(
+      `${whole("n")}:${pw(`0\\le n\\le60:${at(BERN_LIST, "n+1")}`)}`
+    )}`,
+  ],
+  EulerNum: [
+    `${E_LIST}=${listOf(EULER_NUMBERS)}`,
+    `${op("EulerNum")}${L("n")}=${pw(
+      `${whole("n")}:${pw(`0\\le n\\le60:${at(E_LIST, "n+1")}`)}`
+    )}`,
+  ],
+  Catalan: [
+    `${op("Catalan")}${L("n")}=${pw(
+      `${whole("n")}:\\operatorname{round}${L(frac(fact("2n"), `${fact("n")}${fact("n+1")}`))}`,
+      frac(fact("2n"), `${fact("n")}${fact("n+1")}`)
+    )}`,
+  ],
+  Harmonic: [
+    `${op("Harmonic")}${L("n")}=${pw(
+      `${whole("n")}:${pw(`n\\ge0:${sum("1", "n", `\\frac{1}{${K}}`)}`)}`,
+      `\\psi${L("n+1")}+${GAMMA_LATEX}`
+    )}`,
+  ],
+  Lucas: [
+    `${op("Lucas")}${L("n")}=${pw(`${whole("n")}:\\operatorname{round}${L(fn("Lucasb", "n"))}`, fn("Lucasb", "n"))}`,
+    `${op("Lucasb")}${L("n")}=${L("\\frac{1+\\sqrt{5}}{2}")}^{n}+\\cos${L("\\pi n")}${L("\\frac{1+\\sqrt{5}}{2}")}^{-n}`,
+  ],
+  // Eₙ(x) = ∫₁^∞ e^{−xt}t^{−n}dt, with t = 1/u so the bounds are finite.
+  ExpIntE: [
+    `${op("ExpIntE")}${L("n,x")}=${pw(
+      `${whole("n")}:${pw(
+        `x>0:${pw(`n=0:\\frac{e^{-x}}{x}`, `\\int_{0}^{1}e^{-\\frac{x}{${T}}}${T}^{n-2}d${T}`)}`,
+        `x=0:${pw(`n>1:\\frac{1}{n-1}`)}`
+      )}`
+    )}`,
+  ],
+  StruveH: [
+    `${op("StruveH")}${L("v,x")}=${pw(
+      `v>-\\frac{1}{2}:${pw(
+        `x\\ge0:\\frac{2${L("\\frac{x}{2}")}^{v}}{\\sqrt{\\pi}${fact("v-\\frac{1}{2}")}}\\int_{0}^{\\frac{\\pi}{2}}\\sin${L(`x\\sin${L(T)}`)}${L(`\\cos${L(T)}`)}^{2v}d${T}`
+      )}`
+    )}`,
+  ],
+  StruveL: [
+    `${op("StruveL")}${L("v,x")}=${pw(
+      `v>-\\frac{1}{2}:${pw(
+        `x\\ge0:\\frac{2${L("\\frac{x}{2}")}^{v}}{\\sqrt{\\pi}${fact("v-\\frac{1}{2}")}}\\int_{0}^{\\frac{\\pi}{2}}\\sinh${L(`x\\sin${L(T)}`)}${L(`\\cos${L(T)}`)}^{2v}d${T}`
+      )}`
+    )}`,
+  ],
+};
+
 // ---- the entries -------------------------------------------------------------------
 
 const entry = (
@@ -1045,6 +1312,13 @@ const SAMPLES: Record<string, number[]> = {
   sn: [0.4, 0.6],
   cn: [0.4, 0.6],
   dn: [0.4, 0.6],
+  HermiteH: [3, 0.4],
+  LaguerreL: [3, 0.5, 0.4],
+  GegenbauerC: [3, 0.5, 0.4],
+  BernoulliB: [3, 0.4],
+  BernoulliNum: [4],
+  EulerNum: [4],
+  ExpIntE: [2, 1.4],
 };
 
 /** The tables every definition below may read, as one entry. */
@@ -1356,6 +1630,115 @@ export const SUBSCRIPT_FAMILIES: SpecialFunction[] = [
     [
       `${op("Poch")}${L("x,n")}=${pw(`n=0:1`, `${whole("n")}:${pw(`n>0:${prod("0", "n-1", `x+${J}`)}`, `\\frac{${fact("x+n-1")}}{${fact("x-1")}}`)}`, `\\frac{${fact("x+n-1")}}{${fact("x-1")}}`)}`,
     ]
+  ),
+  entry(
+    "HermiteH",
+    "the physicists' Hermite polynomial H",
+    "H_{#1}\\left(#2\\right)",
+    2,
+    hermiteH,
+    sharedLetterDefinitions.HermiteH
+  ),
+  entry(
+    "LaguerreL",
+    "the generalised Laguerre polynomial L^α",
+    "L_{#1}^{#2}\\left(#3\\right)",
+    3,
+    laguerreL,
+    sharedLetterDefinitions.LaguerreL
+  ),
+  entry(
+    "GegenbauerC",
+    "the Gegenbauer polynomial C^(α)",
+    "C_{#1}^{\\left(#2\\right)}\\left(#3\\right)",
+    3,
+    gegenbauerC,
+    sharedLetterDefinitions.GegenbauerC
+  ),
+  entry(
+    "BernoulliB",
+    "the Bernoulli polynomial B",
+    "B_{#1}\\left(#2\\right)",
+    2,
+    bernoulliB,
+    sharedLetterDefinitions.BernoulliB,
+    [TABLE_SYMBOL],
+    "whole n from 0 to 60"
+  ),
+  entry(
+    "BernoulliNum",
+    "the Bernoulli numbers B (B₁ = −½)",
+    "B_{#1}",
+    1,
+    bernoulliNumber,
+    sharedLetterDefinitions.BernoulliNum,
+    [TABLE_SYMBOL],
+    "whole n from 0 to 60"
+  ),
+  entry(
+    "EulerNum",
+    "the Euler numbers E",
+    "E_{#1}",
+    1,
+    eulerNumber,
+    sharedLetterDefinitions.EulerNum,
+    [],
+    "whole n from 0 to 60"
+  ),
+  entry(
+    "Catalan",
+    "the Catalan numbers C",
+    "C_{#1}",
+    1,
+    catalan,
+    sharedLetterDefinitions.Catalan
+  ),
+  entry(
+    "Harmonic",
+    "the harmonic numbers H",
+    "H_{#1}",
+    1,
+    harmonic,
+    sharedLetterDefinitions.Harmonic,
+    ["psi"]
+  ),
+  entry(
+    "Lucas",
+    "the Lucas numbers L",
+    "L_{#1}",
+    1,
+    lucas,
+    sharedLetterDefinitions.Lucas
+  ),
+  entry(
+    "ExpIntE",
+    "the generalised exponential integral E",
+    "E_{#1}\\left(#2\\right)",
+    2,
+    expIntE,
+    sharedLetterDefinitions.ExpIntE,
+    [],
+    "whole n, x > 0"
+  ),
+  entry(
+    "StruveH",
+    "the Struve function 𝐇",
+    "\\operatorname{Struve}_{#1}\\left(#2\\right)",
+    2,
+    struveH,
+    sharedLetterDefinitions.StruveH,
+    [],
+    "ν > −½, x ≥ 0"
+  ),
+  entry(
+    "StruveL",
+    "the modified Struve function 𝐋",
+    "\\operatorname{StruveL}_{#1}\\left(#2\\right)",
+    2,
+    struveL,
+    sharedLetterDefinitions.StruveL,
+    [],
+    "ν > −½, x ≥ 0"
   ),
 ];
 

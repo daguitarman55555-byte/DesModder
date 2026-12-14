@@ -20,6 +20,7 @@ import {
 
 /** The id of a hidden definition: its symbol, and which of its lines. */
 const ID_PREFIX = "dsm-sf-hidden-";
+export const HIDDEN_ID_PREFIX = ID_PREFIX;
 
 interface Entry {
   symbol: string;

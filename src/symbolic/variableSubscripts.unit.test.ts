@@ -138,7 +138,7 @@ describe("a whole-number order written out", () => {
   test.each([
     [
       "\\operatorname{LegendreP}\\left(3,x\\right)",
-      "\\frac{20\\left(x\\right)^{3}-12\\left(x\\right)}{8}",
+      "\\frac{5\\left(x\\right)^{3}-3\\left(x\\right)}{2}",
     ],
     [
       "\\operatorname{ChebyshevU}\\left(2,x\\right)",
@@ -156,6 +156,122 @@ describe("a whole-number order written out", () => {
     [
       "\\operatorname{LegendreP}\\left(n,x\\right)",
       "\\operatorname{LegendreP}\\left(n,x\\right)",
+    ],
+  ])("%s", (row, want) => expect(expandFixedOrders(row)).toBe(want));
+});
+
+describe("shared letters, by shape", () => {
+  test.each([
+    ["H_{3}\\left(x\\right)", "\\operatorname{HermiteH}\\left(3,x\\right)"],
+    ["H_{n}", "\\operatorname{Harmonic}\\left(n\\right)"],
+    ["L_{n}\\left(x\\right)", "\\operatorname{LaguerreL}\\left(n,0,x\\right)"],
+    [
+      "L_{n}^{\\alpha}\\left(x\\right)",
+      "\\operatorname{LaguerreL}\\left(n,\\alpha,x\\right)",
+    ],
+    ["L_{10}", "\\operatorname{Lucas}\\left(10\\right)"],
+    ["E_{2}\\left(x\\right)", "\\operatorname{ExpIntE}\\left(2,x\\right)"],
+    ["E_{6}", "\\operatorname{EulerNum}\\left(6\\right)"],
+    [
+      "C_{3}^{\\left(\\frac{1}{2}\\right)}\\left(x\\right)",
+      "\\operatorname{GegenbauerC}\\left(3,\\frac{1}{2},x\\right)",
+    ],
+    ["C_{5}", "\\operatorname{Catalan}\\left(5\\right)"],
+    ["B_{4}\\left(x\\right)", "\\operatorname{BernoulliB}\\left(4,x\\right)"],
+    ["B_{4}", "\\operatorname{BernoulliNum}\\left(4\\right)"],
+    ["F_{n}^{2}", "\\operatorname{Fib}\\left(n\\right)^{2}"],
+  ])("%s", (row, want) => expect(t(row)).toBe(want));
+  test.each([
+    "F_{net}",
+    "C_{max}",
+    "H_{sfh}\\left[2\\right]",
+    "E_{ML}\\left(x\\right)",
+  ])("a word is a name: %s", (row) => expect(t(row)).toBe(row));
+  test("the graph's own E_k wins", () => {
+    const own = contextOf(["E_{k}=5"]);
+    expect(translateRow("2E_{k}", own)).toBe("2E_{k}");
+  });
+});
+
+describe("full names, typed", () => {
+  test.each([
+    [
+      "\\operatorname{Hermite}_{3}\\left(x\\right)",
+      "\\operatorname{HermiteH}\\left(3,x\\right)",
+    ],
+    ["\\operatorname{Catalan}_{n}", "\\operatorname{Catalan}\\left(n\\right)"],
+    [
+      "\\operatorname{BesselJ}_{2}\\left(x\\right)",
+      "\\operatorname{BesselJ}\\left(2,x\\right)",
+    ],
+    [
+      "\\operatorname{Struve}_{0}\\left(x\\right)",
+      "\\operatorname{StruveH}\\left(0,x\\right)",
+    ],
+    [
+      "\\operatorname{Laguerre}_{2}^{3}\\left(x\\right)",
+      "\\operatorname{LaguerreL}\\left(2,3,x\\right)",
+    ],
+    [
+      "\\operatorname{PolyLog}_{3}\\left(x\\right)",
+      "\\operatorname{PolyLog}\\left(3,x\\right)",
+    ],
+  ])("%s", (row, want) => expect(t(row)).toBe(want));
+  test("a full name beats the graph's own letter", () => {
+    const own = contextOf(["H_{3}=2"]);
+    expect(
+      translateRow("\\operatorname{Hermite}_{3}\\left(x\\right)", own)
+    ).toBe("\\operatorname{HermiteH}\\left(3,x\\right)");
+  });
+  test("Harmonic with a call is left alone", () =>
+    expect(t("\\operatorname{Harmonic}_{3}\\left(x\\right)")).toBe(
+      "\\operatorname{Harmonic}_{3}\\left(x\\right)"
+    ));
+});
+
+describe("answers back in shared-letter notation", () => {
+  test("Laguerre with α = 0 is plain L_n", () =>
+    expect(toTextbook("\\operatorname{LaguerreL}\\left(n,0,x\\right)")).toBe(
+      "L_{n}\\left(x\\right)"
+    ));
+  test("Gegenbauer keeps its parameter", () =>
+    expect(toTextbook("\\operatorname{GegenbauerC}\\left(3,a,x\\right)")).toBe(
+      "C_{3}^{\\left(a\\right)}\\left(x\\right)"
+    ));
+});
+
+describe("fixed orders of the shared-letter families", () => {
+  test.each([
+    [
+      "\\operatorname{HermiteH}\\left(3,x\\right)",
+      "\\left(8\\left(x\\right)^{3}-12\\left(x\\right)\\right)",
+    ],
+    [
+      "\\operatorname{LaguerreL}\\left(2,0,x\\right)",
+      "\\frac{\\left(x\\right)^{2}-4\\left(x\\right)+2}{2}",
+    ],
+    [
+      "\\operatorname{GegenbauerC}\\left(2,\\frac{1}{2},x\\right)",
+      "\\frac{3\\left(x\\right)^{2}-1}{2}",
+    ],
+    [
+      "\\operatorname{BernoulliB}\\left(2,x\\right)",
+      "\\frac{6\\left(x\\right)^{2}-6\\left(x\\right)+1}{6}",
+    ],
+    ["\\operatorname{Catalan}\\left(10\\right)", "16796"],
+    [
+      "\\operatorname{Harmonic}\\left(3\\right)",
+      "\\left(\\frac{11}{6}\\right)",
+    ],
+    [
+      "\\operatorname{BernoulliNum}\\left(6\\right)",
+      "\\left(\\frac{1}{42}\\right)",
+    ],
+    ["\\operatorname{EulerNum}\\left(6\\right)", "\\left(-61\\right)"],
+    ["\\operatorname{Lucas}\\left(10\\right)", "123"],
+    [
+      "\\operatorname{LaguerreL}\\left(2,a,x\\right)",
+      "\\operatorname{LaguerreL}\\left(2,a,x\\right)",
     ],
   ])("%s", (row, want) => expect(expandFixedOrders(row)).toBe(want));
 });

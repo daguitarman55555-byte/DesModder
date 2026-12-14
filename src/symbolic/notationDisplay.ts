@@ -15,6 +15,7 @@
  * letters and gives the SVGs the floor or ceiling shape, in the same
  * viewBox, so they stretch with what is inside as the round ones do.
  */
+import { NAMED, variableSubscriptsOn } from "./variableSubscripts";
 
 const HIDDEN = "dsm-notation-hidden";
 const SHAPED = "data-dsm-notation";
@@ -114,6 +115,19 @@ export function decorate(root: ParentNode) {
     el.classList.remove(GLYPH);
     el.removeAttribute(GLYPH_TEXT);
   }
+  // A family typed by its full name, Hermite_n(x) or Catalan_n: drawn as
+  // its letter, H_n(x), C_n. Only before a subscript, so BesselJ(2, x)
+  // typed without one keeps its name.
+  if (variableSubscriptsOn())
+    for (const supsub of root.querySelectorAll(".dcg-mq-supsub")) {
+      const letters = nameBefore(supsub);
+      const name = letters.map((l) => l.textContent).join("");
+      const family = Object.prototype.hasOwnProperty.call(NAMED, name)
+        ? NAMED[name]
+        : undefined;
+      if (family && supsub.querySelector(":scope > .dcg-mq-sub"))
+        drawShort(letters, name, family.short);
+    }
   for (const container of root.querySelectorAll(".dcg-mq-bracket-container")) {
     const letters = nameBefore(container);
     const name = letters.map((l) => l.textContent).join("");

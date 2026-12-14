@@ -20,6 +20,7 @@ import { hasNotation, matrixNames, toDesmosNotation } from "./desmosNotation";
 import { watchNotationDisplay } from "./notationDisplay";
 import { watchOperatorTyping } from "./operatorTyping";
 import { watchLimitTyping } from "./limitTyping";
+import { HIDDEN_ID_PREFIX } from "./hiddenDefinitions";
 import {
   contextKey,
   contextOf,
@@ -105,6 +106,9 @@ function translate(calc: Calc): () => void {
     }
     for (const [id, s] of Object.entries(change.statements)) {
       if (typeof s.latex !== "string") continue;
+      // The extension's own hidden definitions are Desmos already; their
+      // internal names (k_{sf}, C_{sfe}) are never read as families.
+      if (id.startsWith(HIDDEN_ID_PREFIX)) continue;
       let latex = mayTranslate(s.latex)
         ? translateRow(s.latex, context)
         : s.latex;

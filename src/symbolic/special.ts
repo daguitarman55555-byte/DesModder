@@ -19,7 +19,7 @@
  */
 import { gamma } from "./evaluate";
 import { SUBSCRIPT_FAMILIES } from "./subscriptFamilies";
-import { variableSubscriptsOn } from "./variableSubscripts";
+import { TYPED_FAMILY_NAMES, variableSubscriptsOn } from "./variableSubscripts";
 
 const EULER = 0.5772156649015329;
 
@@ -1186,10 +1186,11 @@ export const DESMOS_OPERATOR_NAMES = [
 ];
 
 /**
- * Two-letter names typed only with variable subscripts on (the Vector Rows
- * setting): with them, c then n typed together makes cn, never c·n.
+ * Names typed only with variable subscripts on (the Vector Rows setting):
+ * sn, cn, dn (so c then n typed together makes cn, never c·n), and each
+ * family's full name, Hermite, Catalan, Struve and the rest.
  */
-export const SHORT_OPERATOR_NAMES = ["sn", "cn", "dn"];
+export const SHORT_OPERATOR_NAMES = ["sn", "cn", "dn", ...TYPED_FAMILY_NAMES];
 
 /** Greek names typed as words: Gamma becomes Γ, psi ψ, zeta ζ, gamma γ (Euler's constant). */
 export const DESMOS_AUTO_COMMANDS = ["Gamma", "psi", "zeta", "gamma"];

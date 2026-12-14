@@ -20,6 +20,13 @@
  * A name the graph defines itself always wins: with a row T_1 = 300, T_1 is
  * that, never the Chebyshev T of order 1.
  */
+import {
+  familyNumber,
+  familyPolynomial,
+  polynomialLatex,
+  rationalLatex,
+  rationalOf,
+} from "./familyPolynomials";
 
 /** Switched in the Vector Rows settings. */
 let subscriptsOn = true;
@@ -91,6 +98,66 @@ const FAMILIES: Record<string, string> = {
   "\\operatorname{Ti}": "InvTanInt",
   "\\chi": "LegendreChi",
   "\\theta": "JacobiTheta",
+  Struve: "StruveH",
+  StruveL: "StruveL",
+};
+
+/**
+ * Number sequences written bare, by the letter's shape (Rafael, 2026-12-14):
+ * with a call the letter is the function, bare it is the sequence, as F_n
+ * already was.
+ */
+const BARE: Record<string, string> = {
+  F: "Fib",
+  H: "Harmonic",
+  L: "Lucas",
+  E: "EulerNum",
+  C: "Catalan",
+  B: "BernoulliNum",
+};
+
+/**
+ * Full names that can be typed for every family (Rafael, 2026-12-14): each
+ * reads as its letter, and the row draws it short, in its own notation.
+ * `kind` says which shape the name stands for.
+ */
+export const NAMED: Record<
+  string,
+  { letter: string; kind: "call" | "bare" | "both"; short: string }
+> = {
+  BesselJ: { letter: "J", kind: "call", short: "J" },
+  BesselY: { letter: "Y", kind: "call", short: "Y" },
+  BesselI: { letter: "I", kind: "call", short: "I" },
+  BesselK: { letter: "K", kind: "call", short: "K" },
+  Legendre: { letter: "P", kind: "call", short: "P" },
+  LegendreQ: { letter: "Q", kind: "call", short: "Q" },
+  Jacobi: { letter: "P", kind: "call", short: "P" },
+  ChebyshevT: { letter: "T", kind: "call", short: "T" },
+  ChebyshevU: { letter: "U", kind: "call", short: "U" },
+  Hermite: { letter: "H", kind: "call", short: "H" },
+  HermiteHe: { letter: "He", kind: "call", short: "He" },
+  Laguerre: { letter: "L", kind: "call", short: "L" },
+  Gegenbauer: { letter: "C", kind: "call", short: "C" },
+  ExpIntE: { letter: "E", kind: "call", short: "E" },
+  Bernoulli: { letter: "B", kind: "both", short: "B" },
+  Harmonic: { letter: "H", kind: "bare", short: "H" },
+  Lucas: { letter: "L", kind: "bare", short: "L" },
+  Euler: { letter: "E", kind: "bare", short: "E" },
+  Catalan: { letter: "C", kind: "bare", short: "C" },
+  Fibonacci: { letter: "F", kind: "bare", short: "F" },
+  PolyLog: { letter: "\\operatorname{Li}", kind: "call", short: "Li" },
+  LambertW: { letter: "W", kind: "call", short: "W" },
+  Struve: { letter: "Struve", kind: "call", short: "𝐇" },
+  StruveL: { letter: "StruveL", kind: "call", short: "𝐋" },
+};
+/** The names above, typeable as sin is while variable subscripts are on. */
+export const TYPED_FAMILY_NAMES = Object.keys(NAMED);
+
+/** The shared letters with a call: H_n(x) Hermite, E_n(x), B_n(x). */
+const SHARED_CALLS: Record<string, string> = {
+  H: "HermiteH",
+  E: "ExpIntE",
+  B: "BernoulliB",
 };
 
 /** Every function the translation hands Desmos, for the parser's names. */
@@ -104,6 +171,14 @@ export const FAMILY_FUNCTION_NAMES = [
     "Poch",
     "Polygamma",
     "HurwitzZeta",
+    "HermiteH",
+    "LaguerreL",
+    "GegenbauerC",
+    "BernoulliB",
+    "ExpIntE",
+    "StruveH",
+    "StruveL",
+    ...Object.values(BARE),
   ]),
 ];
 
@@ -348,10 +423,11 @@ function rewrite(s: string, context: SubscriptContext): string {
 /** What follows a name: its subscript, superscript and call, translated. */
 function afterName(
   s: string,
-  name: string,
+  typedName: string,
   at: number,
   context: SubscriptContext
 ): { text: string; end: number } | undefined {
+  let name = typedName;
   let i = at;
   let sub: string | undefined;
   if (s[i] === "_") {
@@ -404,17 +480,51 @@ function afterName(
       return { text: call("HurwitzZeta", args[0], args[1]), end: afterCall };
     return undefined;
   }
-  const full = `${name}_{${sub}}`;
-  if (/^[a-zA-Z0-9]+$/.test(sub) && context.names.has(full)) return undefined;
-  if (SPECIAL_SUBSCRIPTED.has(full)) return undefined;
-  // The graph's own sequences and lists come before any family.
-  if (context.sequences.has(name))
-    return { text: `${name}\\left(${r(sub)}\\right)`, end: i };
-  if (context.lists.has(name))
-    return { text: `${name}\\left[${r(sub)}\\right]`, end: i };
-  if (name === "F" && args === undefined && sup === undefined)
-    return { text: call("Fib", sub), end: i };
-  if (args === undefined) return undefined;
+  // A typed full name (Hermite_n(x), Catalan_n) reads as its letter; the
+  // graph's own names do not shadow it, since it was spelt out.
+  const typed = /^\\operatorname\{([a-zA-Z]+)\}$/.exec(name)?.[1];
+  const named = typed !== undefined ? NAMED[typed] : undefined;
+  const bare = args === undefined;
+  if (named) {
+    if (named.kind === "call" && bare) return undefined;
+    if (named.kind === "bare" && !bare) return undefined;
+    name = named.letter;
+  } else {
+    const full = `${name}_{${sub}}`;
+    if (/^[a-zA-Z0-9]+$/.test(sub) && context.names.has(full)) return undefined;
+    if (SPECIAL_SUBSCRIPTED.has(full)) return undefined;
+    // The graph's own sequences and lists come before any family.
+    if (context.sequences.has(name))
+      return { text: `${name}\\left(${r(sub)}\\right)`, end: i };
+    if (context.lists.has(name))
+      return { text: `${name}\\left[${r(sub)}\\right]`, end: i };
+  }
+  if (args === undefined) {
+    // F_{net}, C_{max}, H_{sfh}: a word is a name, never an index.
+    if (!named && /^[a-zA-Z]{2,}$/.test(sub)) return undefined;
+    const sequence = BARE[name];
+    // Anything after (F_n², a power) stays where it is.
+    return sequence ? { text: call(sequence, sub), end: i } : undefined;
+  }
+  // L_n^α(x) and C_n^{(α)}(x): the superscript is a parameter, not a power.
+  const parameter = (x: string) => /^\\left\((.*)\\right\)$/.exec(x)?.[1] ?? x;
+  if (name === "L")
+    return {
+      text: call(
+        "LaguerreL",
+        sub,
+        sup === undefined ? "0" : parameter(sup),
+        ...args
+      ),
+      end: afterCall,
+    };
+  if (name === "C")
+    return sup === undefined
+      ? undefined
+      : {
+          text: call("GegenbauerC", sub, parameter(sup), ...args),
+          end: afterCall,
+        };
   if (name === "P") {
     if (sup === undefined)
       return { text: call("LegendreP", sub, ...args), end: afterCall };
@@ -427,7 +537,7 @@ function afterName(
       };
     return { text: call("AssocLegendre", sub, sup, ...args), end: afterCall };
   }
-  const family = FAMILIES[name];
+  const family = FAMILIES[name] ?? SHARED_CALLS[name];
   if (!family) return undefined;
   // W_0 is special.ts's own; W_{-1} and W_k go to the branches.
   const value = call(family, sub, ...args);
@@ -496,6 +606,18 @@ const TEXTBOOK: Record<string, string> = {
   JacobiTheta: "\\theta_{#1}\\left(#2,#3\\right)",
   Fib: "F_{#1}",
   Poch: "\\left(#1\\right)_{#2}",
+  HermiteH: "H_{#1}\\left(#2\\right)",
+  LaguerreL: "L_{#1}^{#2}\\left(#3\\right)",
+  GegenbauerC: "C_{#1}^{\\left(#2\\right)}\\left(#3\\right)",
+  BernoulliB: "B_{#1}\\left(#2\\right)",
+  ExpIntE: "E_{#1}\\left(#2\\right)",
+  StruveH: "\\operatorname{Struve}_{#1}\\left(#2\\right)",
+  StruveL: "\\operatorname{StruveL}_{#1}\\left(#2\\right)",
+  Harmonic: "H_{#1}",
+  Lucas: "L_{#1}",
+  EulerNum: "E_{#1}",
+  Catalan: "C_{#1}",
+  BernoulliNum: "B_{#1}",
 };
 
 /** An answer's internal names written back as the textbook does. */
@@ -535,144 +657,61 @@ export function toTextbook(latex: string): string {
     }
     if (!found) break;
   }
-  return out;
+  // L_n^0 is the ordinary Laguerre polynomial, written L_n.
+  return out.replace(/(L_\{[^{}]*\})\^\{0\}/g, "$1");
 }
 
 // ---- a whole-number order written out ---------------------------------------------------
 
-/** Integer coefficients, lowest power first, of each polynomial family at order n. */
-function polynomialOf(family: string, n: number): number[] | undefined {
-  // Three-term recurrences: p_{k+1} = (a·x·p_k − b·p_{k−1}) / c, kept exact
-  // in rationals by scaling (Legendre has denominators: handled apart).
-  const times = (p: number[], k: number) => p.map((c) => c * k);
-  const shift = (p: number[]) => [0, ...p];
-  const minus = (p: number[], q: number[]) =>
-    Array.from(
-      { length: Math.max(p.length, q.length) },
-      (_, i) => (p[i] ?? 0) - (q[i] ?? 0)
-    );
-  let previous: number[];
-  let now: number[];
-  switch (family) {
-    case "ChebyshevT":
-      [previous, now] = [[1], [0, 1]];
-      break;
-    case "ChebyshevU":
-      [previous, now] = [[1], [0, 2]];
-      break;
-    case "HermiteHe":
-      [previous, now] = [[1], [0, 1]];
-      break;
-    default:
-      return undefined;
-  }
-  if (n === 0) return previous;
-  for (let k = 1; k < n; k++) {
-    const next =
-      family === "HermiteHe"
-        ? minus(shift(now), times(previous, k))
-        : minus(times(shift(now), 2), previous);
-    [previous, now] = [now, next];
-  }
-  return now;
-}
-
-/** Legendre P_n as (integer coefficients) / 2ⁿ, Rodrigues' formula expanded. */
-function legendreOf(n: number): {
-  coefficients: number[];
-  denominator: number;
-} {
-  // P_n = 2⁻ⁿ Σ_k (−1)^k C(n,k) C(2n−2k, n) x^{n−2k}
-  const choose = (a: number, b: number) => {
-    let r = 1;
-    for (let i = 1; i <= b; i++) r = (r * (a - b + i)) / i;
-    return Math.round(r);
-  };
-  const coefficients = new Array<number>(n + 1).fill(0);
-  for (let k = 0; 2 * k <= n; k++)
-    coefficients[n - 2 * k] =
-      (k % 2 ? -1 : 1) * choose(n, k) * choose(2 * n - 2 * k, n);
-  return { coefficients, denominator: 2 ** n };
-}
-
-function polynomialLatex(
-  coefficients: number[],
-  x: string,
-  denominator = 1
-): string {
-  const terms: string[] = [];
-  for (let k = coefficients.length - 1; k >= 0; k--) {
-    const c = coefficients[k];
-    if (c === 0) continue;
-    const power =
-      k === 0
-        ? ""
-        : k === 1
-          ? `\\left(${x}\\right)`
-          : `\\left(${x}\\right)^{${k}}`;
-    const size = Math.abs(c);
-    const shown = size === 1 && k > 0 ? "" : String(size);
-    terms.push(`${c < 0 ? "-" : terms.length ? "+" : ""}${shown}${power}`);
-  }
-  const body = terms.join("") || "0";
-  return denominator === 1
-    ? `\\left(${body}\\right)`
-    : `\\frac{${body}}{${denominator}}`;
-}
+const EXPANDABLE =
+  /\\operatorname\{(LegendreP|ChebyshevT|ChebyshevU|HermiteHe|HermiteH|LaguerreL|GegenbauerC|BernoulliB|Poch|Fib|Lucas|Catalan|Harmonic|EulerNum|BernoulliNum)\}\\left\(/;
 
 /**
- * P_3(x), T_4(x), He_2(x), F_{10} and (x)_3 with a whole-number order written
- * out, so a calculus row integrates and simplifies them exactly. Orders past
- * 40 stay as they are.
+ * P_3(x), L_2^{1/2}(x), H_5, C_{10} and (x)_3 with a whole-number order
+ * written out exactly (familyPolynomials.ts), so a calculus row integrates
+ * and simplifies them. Orders past 60 stay as they are.
  */
 export function expandFixedOrders(latex: string): string {
-  return expandCalls(latex);
-}
-
-function expandCalls(latex: string): string {
   let out = latex;
   for (let guard = 0; guard < 50; guard++) {
-    const m =
-      /\\operatorname\{(LegendreP|ChebyshevT|ChebyshevU|HermiteHe|Poch|Fib)\}\\left\(/.exec(
-        out
-      );
+    const m = EXPANDABLE.exec(out);
     if (!m) break;
     const open = m.index + m[0].length - 6;
     const close = leftEnd(out, open);
     if (close < 0) break;
     const args = splitArgs(out.slice(open + 6, close - 7));
     const [, family] = m;
-    const orderAt = family === "Poch" ? 1 : 0;
-    const order = Number(args[orderAt]);
+    const order = Number(args[family === "Poch" ? 1 : 0]);
     let text: string | undefined;
-    if (Number.isInteger(order) && order >= 0 && order <= 40) {
-      if (family === "Fib" && args.length === 1) {
-        let [a, b] = [0, 1];
-        for (let k = 0; k < order; k++) [a, b] = [b, a + b];
-        text = String(a);
+    if (Number.isInteger(order) && order >= 0 && order <= 60) {
+      if (args.length === 1) {
+        const value = familyNumber(family, order);
+        if (value) text = rationalLatex(value);
       } else if (family === "Poch" && args.length === 2) {
-        const x = expandCalls(args[0]);
+        const x = expandFixedOrders(args[0]);
         text =
           order === 0
             ? "1"
             : Array.from({ length: order }, (_, k) =>
                 k === 0 ? `\\left(${x}\\right)` : `\\left(${x}+${k}\\right)`
               ).join("");
-      } else if (family === "LegendreP" && args.length === 2) {
-        const { coefficients, denominator } = legendreOf(order);
-        text = polynomialLatex(coefficients, expandCalls(args[1]), denominator);
-      } else if (args.length === 2) {
-        const p = polynomialOf(family, order);
-        if (p) text = polynomialLatex(p, expandCalls(args[1]));
+      } else {
+        const params = args.slice(1, -1).map(rationalOf);
+        if (params.every((p) => p !== undefined)) {
+          const poly = familyPolynomial(family, order, params);
+          if (poly)
+            text = polynomialLatex(
+              poly,
+              expandFixedOrders(args[args.length - 1])
+            );
+        }
       }
     }
     // Not written out: hidden from this search by a marker, put back after.
     out =
       out.slice(0, m.index) +
-      (text ??
-        `\\operatorname{${family}\uE000}` +
-          out.slice(m.index + m[0].length - 6, close)) +
+      (text ?? `\\operatorname{${family}}` + out.slice(open, close)) +
       out.slice(close);
   }
-  return out.replace(/\uE000/g, "");
+  return out.replace(//g, "");
 }
