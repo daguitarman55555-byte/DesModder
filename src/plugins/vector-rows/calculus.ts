@@ -71,7 +71,14 @@ import {
 import { findLimit } from "../../calculus/limit";
 import { prepareForLimit } from "../../calculus/limitPrepare";
 import { limitByExpansionOn } from "../../calculus/multiseries";
-import { sumInClosedForm } from "../../calculus/summation";
+import { sumInClosedForm, type SumAnswer } from "../../calculus/summation";
+import {
+  mergeSums,
+  mergedTree,
+  splitAndSum,
+  sumPieces,
+  sumPiecesClosed,
+} from "../../calculus/sumMerge";
 import { theoremDefinite } from "../../calculus/definiteTheorems";
 import {
   agreesUnderTheSign,
@@ -85,6 +92,7 @@ import { specialAntiderivative } from "../../calculus/specialIntegrals";
 import { innerSubstitutions } from "../../calculus/innerSubstitution";
 import { factorSignChanges } from "../../calculus/signChanges";
 import {
+  add,
   call,
   compareOnSamples,
   divide,
@@ -1207,7 +1215,7 @@ function sumRow(latex: string, cfg: Config): CalculusResult {
   try {
     const tree = parseLatex(cfg, latex);
     if (tree.type !== "RepeatedOperator" || tree.name !== "Sum")
-      return refuse("This is not a sum.");
+      return severalSums(tree, cfg) ?? refuse("This is not a sum.");
     const n = tree.index.symbol;
     const a = safeEvaluate(tree.start, {});
     if (!Number.isInteger(a))
@@ -1216,12 +1224,24 @@ function sumRow(latex: string, cfg: Config): CalculusResult {
       tree.end.type === "Identifier" && tree.end.symbol === "infty"
         ? "infinity"
         : tree.end;
-    const answer = sumInClosedForm(
-      normsToAbs(implicitProducts(tree.expression, n)),
-      n,
-      a,
-      upper
-    );
+    const term = normsToAbs(implicitProducts(tree.expression, n));
+    let answer;
+    try {
+      answer = sumInClosedForm(term, n, a, upper);
+    } catch (error) {
+      // No method for the whole term: summed part by part, each a
+      // function of its own.
+      const split = splitAndSum({ index: n, start: a, end: upper, term });
+      if (!split) throw error;
+      const parts = split.parts.map((part) =>
+        mergedTree({ ...part, front: number(0) }, [])
+      );
+      return closedSums(
+        cfg,
+        parts.reduce((t, p) => add(t, p)),
+        split
+      );
+    }
     const shown = toLatex(cfg, answer.value);
     const constant = !freeLetters(answer.value).length;
     return {
@@ -1392,6 +1412,51 @@ function seriesPartial(f: Node, v: string): Node | undefined {
 }
 
 /** Stands for ∞ as a sum's end until the LaTeX is written. */
+/**
+ * A row of several Σ (and anything added to them): written as one Σ, the
+ * indices shifted to a common power of x and the first terms peeled off
+ * (sumMerge.ts), then summed, each Σ by its own method. Undefined when the
+ * row holds no Σ.
+ */
+function severalSums(tree: Node, cfg: Config): CalculusResult | undefined {
+  const read = sumPieces(tree, (t, n) => normsToAbs(implicitProducts(t, n)));
+  if (!read) return undefined;
+  const merged = mergeSums(read.pieces);
+  const one = merged && mergedTree(merged, read.rest);
+  const closed = sumPiecesClosed(read.pieces);
+  if (!closed) {
+    if (!one) return undefined;
+    return {
+      label: "Symbolic",
+      latex: toLatex(cfg, one),
+      note: "Written as one sum; no closed form for every part.",
+      plot: STAND_IN,
+    };
+  }
+  const value = fold(
+    read.rest.reduce<Node>((total, r) => add(total, r), closed.value)
+  );
+  return closedSums(cfg, one ?? tree, { value, answers: closed.answers });
+}
+
+/** `sums = value`, labelled and drawn as a single sum's answer is. */
+function closedSums(
+  cfg: Config,
+  sums: Node,
+  closed: { value: Node; answers: SumAnswer[] }
+): CalculusResult {
+  const shown = toLatex(cfg, closed.value);
+  const proved = closed.answers.every((a) => a.proved);
+  const constant = !freeLetters(closed.value).length;
+  return {
+    label: constant && proved ? "Exact" : "Symbolic",
+    latex: `${toLatex(cfg, sums)}=${shown}`,
+    note: `Each sum by its own method (${[...new Set(closed.answers.map((a) => a.method))].join("; ")}), checked against the partial sums.`,
+    plot: forDesmos(shown),
+    uses: [...new Set(closed.answers.flatMap((a) => a.uses))],
+  };
+}
+
 const ENDLESS = 987654321;
 
 /**
