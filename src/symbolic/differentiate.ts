@@ -28,6 +28,7 @@ import {
   call,
   dependsOn,
   divide,
+  functionCall,
   id,
   multiply,
   negative,
@@ -277,6 +278,32 @@ function functionCallDerivative(
   if (family) {
     const u = node.args[node.args.length - 1];
     return multiply(family.derivative(u), derivative(u, variable));
+  }
+  // ₚF_q in z, the parameters fixed: (Πa/Πb)·ₚF_q(a + 1; b + 1; z),
+  // DLMF 16.3.1.
+  const shape = /^hyp_(\d)(\d)$/.exec(name);
+  if (shape) {
+    const p = Number(shape[1]);
+    const params = node.args.slice(0, -1);
+    const z = node.args[node.args.length - 1];
+    if (params.some((n) => dependsOn(n, variable)))
+      throw new SymbolicError(
+        `${name} is differentiated here in its last argument only.`
+      );
+    const product = (nodes: Node[]) =>
+      nodes.reduce<Node>((acc, n) => multiply(acc, n), number(1));
+    const shifted = functionCall(
+      id(name),
+      ...params.map((n) => add(n, number(1))),
+      z
+    );
+    return multiply(
+      multiply(
+        divide(product(params.slice(0, p)), product(params.slice(p))),
+        shifted
+      ),
+      derivative(z, variable)
+    );
   }
   if (node.args.length !== 1) {
     throw new SymbolicError(

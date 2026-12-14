@@ -1,4 +1,8 @@
-import { recognise, elementaryFromSeries } from "./hypergeometricSeries";
+import {
+  recognise,
+  elementaryFromSeries,
+  hypergeometricFromSeries,
+} from "./hypergeometricSeries";
 import * as Q from "./rational";
 import {
   call,
@@ -136,4 +140,44 @@ describe("series read as elementary functions", () => {
         "x"
       )
     ).toBeUndefined());
+});
+
+// Simpson on [0, x], for the integrals with no elementary answer.
+const integral = (g: (t: number) => number, x: number) => {
+  const n = 4000;
+  const h = x / n;
+  let total = g(0) + g(x);
+  for (let i = 1; i < n; i++) total += (i % 2 ? 4 : 2) * g(i * h);
+  return (total * h) / 3;
+};
+
+describe("series with no elementary form, written as pFq", () => {
+  test("∫ sin(x^3) is x^4/4 1F2(2/3; 3/2, 5/3; -x^6/4)", () => {
+    const node = hypergeometricFromSeries(
+      call("sin", power(id("x"), number(3))),
+      "x"
+    );
+    expect(JSON.stringify(node)).toContain("hyp_12");
+    for (const x of [0.4, 1.3, 2.2])
+      expect(evaluate(node!, { x })).toBeCloseTo(
+        integral((t) => Math.sin(t ** 3), x),
+        9
+      );
+  });
+  test("∫ e^{-x^4} is x 1F1(1/4; 5/4; -x^4)", () => {
+    const node = hypergeometricFromSeries(
+      call("exp", multiply(number(-1), power(id("x"), number(4)))),
+      "x"
+    );
+    expect(JSON.stringify(node)).toContain("hyp_11");
+    for (const x of [0.4, 1.3, 2.2])
+      expect(evaluate(node!, { x })).toBeCloseTo(
+        integral((t) => Math.exp(-(t ** 4)), x),
+        9
+      );
+  });
+  test("an elementary one is still elementary first", () =>
+    expect(
+      JSON.stringify(elementaryFromSeries(call("cos", id("x")), "x"))
+    ).not.toContain("hyp_"));
 });

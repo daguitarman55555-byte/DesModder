@@ -7,8 +7,8 @@ function names, and the answer comes back the same way, or not at all.
 Trees: ["n", "3/4"] a number, ["s", "x"] a symbol, ["f", name, args...] a
 call, ["+", ...], ["*", ...], ["^", a, b], ["-", a], ["!", a]. Nothing is
 parsed with eval: every node is built from a table, and an answer holding
-anything outside the table (an unevaluated Integral, a Piecewise, hyper,
-I) is refused rather than sent back half understood.
+anything outside the table (an unevaluated Integral, a Piecewise, a
+hyper beyond the named shapes, I) is refused rather than sent back half understood.
 """
 
 import json
@@ -69,6 +69,18 @@ IN = {
     "Fib": sp.fibonacci, "Poch": sp.rf, "nCr": sp.binomial,
     "max": sp.Max, "min": sp.Min,
 }
+
+def hyper_of(p, q):
+    return lambda *args: sp.hyper(args[:p], args[p:p + q], args[p + q])
+
+
+# hyp_{pq}(a..., b..., z), the shapes the extension names (special.ts):
+# p, q up to 3 and p <= q + 1.
+HYPER_SHAPES = [(p, q) for q in range(4) for p in range(min(3, q + 1) + 1)
+                if (p, q) != (0, 0)]
+for _p, _q in HYPER_SHAPES:
+    IN["hyp_%d%d" % (_p, _q)] = hyper_of(_p, _q)
+
 
 CONSTANTS = {"pi": sp.pi, "e": sp.E, "gamma": sp.EulerGamma, "infty": sp.oo}
 
@@ -196,6 +208,12 @@ def emit(e):
         return ["f", "LaguerreL"] + [emit(a) for a in e.args]
     if isinstance(e, sp.laguerre):
         return ["f", "LaguerreL", emit(e.args[0]), ["n", "0"], emit(e.args[1])]
+    if isinstance(e, sp.hyper):
+        ap, bq, z = list(e.ap), list(e.bq), e.argument
+        if (len(ap), len(bq)) not in HYPER_SHAPES:
+            raise Refused("hyper %dF%d" % (len(ap), len(bq)))
+        name = "hyp_%d%d" % (len(ap), len(bq))
+        return ["f", name] + [emit(a) for a in ap + bq + [z]]
     for cls, name in OUT.items():
         if isinstance(e, cls):
             return ["f", name] + [emit(a) for a in e.args]

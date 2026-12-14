@@ -46,7 +46,10 @@ import {
 } from "../../calculus/integrate";
 import { seriesFallback } from "../../calculus/seriesSum";
 import { collectTerms } from "../../calculus/collectTerms";
-import { elementaryFromSeries } from "../../calculus/hypergeometricSeries";
+import {
+  elementaryFromSeries,
+  hypergeometricFromSeries,
+} from "../../calculus/hypergeometricSeries";
 import {
   expandFixedOrders,
   FAMILY_FUNCTION_NAMES,
@@ -1284,6 +1287,23 @@ function searchAntiderivative(f: Node, v: string): Found | undefined {
       ]) === "agree"
     )
       return { value: recognised, kind: "closed", uses: [] };
+  } catch {
+    // On to the general form.
+  }
+  // No elementary function: the same series is still exact as a
+  // generalized hypergeometric function, checked the same way.
+  try {
+    const general = hypergeometricFromSeries(f, v);
+    if (general && differentiatesBack(general, f, v) === "agree") {
+      const uses = [
+        ...new Set(
+          [...JSON.stringify(general).matchAll(/"symbol":"(hyp_\d\d)"/g)].map(
+            (m) => m[1]
+          )
+        ),
+      ];
+      return { value: general, kind: "closed", uses };
+    }
   } catch {
     // On to the series itself.
   }

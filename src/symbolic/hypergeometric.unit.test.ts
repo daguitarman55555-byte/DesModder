@@ -1,5 +1,8 @@
 import { hypergeometric } from "./hypergeometric";
 import { hypergeometricHelpers } from "./hypergeometricDesmos";
+import { differentiate } from "./differentiate";
+import { evaluate } from "./evaluate";
+import { binop, functionCall, id, number } from "./tree";
 import { readFileSync } from "fs";
 import { join } from "path";
 
@@ -36,4 +39,21 @@ test("the Desmos definitions are balanced and complete", () => {
     for (const [name] of d.matchAll(/[A-Za-z]_\{hyp\}/g))
       expect(defined).toContain(name);
   }
+});
+
+// DLMF 16.3.1, against a central difference.
+test("hyp_12 differentiates in z with shifted parameters", () => {
+  const x = id("x");
+  const f = functionCall(
+    id("hyp_12"),
+    number(1 / 3),
+    number(1.5),
+    number(5 / 3),
+    binop("Multiply", number(-1), binop("Exponent", x, number(2)))
+  );
+  const d = differentiate(f, "x");
+  const h = 1e-5;
+  const at = (v: number) => evaluate(f, { x: v });
+  const want = (at(1.3 + h) - at(1.3 - h)) / (2 * h);
+  expect(Math.abs(evaluate(d, { x: 1.3 }) - want)).toBeLessThan(1e-7);
 });

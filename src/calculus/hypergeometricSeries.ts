@@ -45,6 +45,12 @@ import { PowerSeriesError, rationalCoefficients } from "./powerSeries";
 
 /** How many coefficients are computed: enough to fit and then to confirm. */
 const COEFFICIENTS = 36;
+/**
+ * For the general form, enough that a class one power in six apart (the
+ * x⁶ of ∫sin(x³)) still has the ten coefficients a fit needs.
+ */
+const GENERAL_COEFFICIENTS = 80;
+const GENERAL_STEPS = [1, 2, 3, 4, 5, 6, 7, 8];
 
 /**
  * A closed form of ∫ f, from its series, or undefined. The caller checks it.
@@ -53,9 +59,33 @@ export function elementaryFromSeries(
   f: Node,
   variable: string
 ): Node | undefined {
+  return fromSeries(f, variable, false);
+}
+
+/**
+ * As {@link elementaryFromSeries}, but a series that is no elementary
+ * function is still written exactly, as b₀·x^m·ₚF_q(α; β; c·xˢ) through
+ * the catalogue's hyp_{pq}: ∫sin(x³) is x⁴/4·₁F₂(⅔; 3/2, 5/3; −x⁶/4).
+ */
+export function hypergeometricFromSeries(
+  f: Node,
+  variable: string
+): Node | undefined {
+  return fromSeries(f, variable, true);
+}
+
+function fromSeries(
+  f: Node,
+  variable: string,
+  general: boolean
+): Node | undefined {
   let series: { v: number; c: Q.Rational[] };
   try {
-    series = rationalCoefficients(f, variable, COEFFICIENTS);
+    series = rationalCoefficients(
+      f,
+      variable,
+      general ? GENERAL_COEFFICIENTS : COEFFICIENTS
+    );
   } catch (error) {
     if (error instanceof PowerSeriesError) return undefined;
     throw error;
@@ -67,12 +97,16 @@ export function elementaryFromSeries(
     const c = series.c[n - 1 - series.v] ?? Q.ZERO;
     a.push(n - 1 < series.v ? Q.ZERO : Q.divide(c, Q.rational(BigInt(n))));
   }
-  return recognise(a, variable);
+  return recognise(a, variable, general);
 }
 
 /** Σ a[n] xⁿ in closed form, or undefined. */
-export function recognise(a: Q.Rational[], variable: string): Node | undefined {
-  for (const step of [1, 2, 3, 4]) {
+export function recognise(
+  a: Q.Rational[],
+  variable: string,
+  general = false
+): Node | undefined {
+  for (const step of general ? GENERAL_STEPS : [1, 2, 3, 4]) {
     const parts: Node[] = [];
     let ok = true;
     for (let r = 0; r < step && ok; r++) {
@@ -84,7 +118,8 @@ export function recognise(a: Q.Rational[], variable: string): Node | undefined {
         cls.slice(first),
         r + first * step,
         step,
-        variable
+        variable,
+        general
       );
       if (closed === undefined) ok = false;
       else parts.push(closed);
@@ -100,7 +135,8 @@ function oneClass(
   b: Q.Rational[],
   offset: number,
   step: number,
-  variable: string
+  variable: string,
+  general: boolean
 ): Node | undefined {
   if (b.length < 10) return undefined;
   if (b.some((c, k) => k > 0 && Q.isZero(c) && !b.slice(k).every(Q.isZero)))
@@ -161,7 +197,43 @@ function oneClass(
       added.reduce<Node>((total, term) => subtract(total, term), whole)
     );
   }
-  return undefined;
+  return general ? generalPFQ(b[0], offset, alphas, betas, x, z) : undefined;
+}
+
+/**
+ * b₀·x^offset·ₚF_q(α, 1; β; z) as a call to hyp_{pq}, the parameters
+ * common to both lists cancelled; undefined beyond the catalogue's shapes
+ * (p, q ≤ 3, p ≤ q + 1) or where a lower parameter is a pole.
+ */
+function generalPFQ(
+  first: Q.Rational,
+  offset: number,
+  alphas: Q.Rational[],
+  betas: Q.Rational[],
+  x: Node,
+  z: Node
+): Node | undefined {
+  const A = [...alphas, Q.ONE];
+  const B = [...betas];
+  for (let i = A.length - 1; i >= 0; i--) {
+    const j = B.findIndex((beta) => Q.equals(beta, A[i]));
+    if (j >= 0) {
+      A.splice(i, 1);
+      B.splice(j, 1);
+    }
+  }
+  const [p, q] = [A.length, B.length];
+  if (p > 3 || q > 3 || p > q + 1 || (p === 0 && q === 0)) return undefined;
+  if (B.some((beta) => Q.isInteger(beta) && !(beta.n > 0n))) return undefined;
+  const call = functionCall(
+    id(`hyp_${p}${q}`),
+    ...A.map(rationalNode),
+    ...B.map(rationalNode),
+    z
+  );
+  return tidy(
+    multiply(multiply(rationalNode(first), power(x, number(offset))), call)
+  );
 }
 
 const half = Q.rational(1n, 2n);

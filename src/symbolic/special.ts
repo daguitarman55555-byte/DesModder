@@ -18,6 +18,11 @@
  * so, and the panel shows it beside the definition.
  */
 import { gamma } from "./evaluate";
+import { hyp } from "./hypergeometric";
+import {
+  hypergeometricHelpers,
+  hypergeometricWrapper,
+} from "./hypergeometricDesmos";
 import { SUBSCRIPT_FAMILIES } from "./subscriptFamilies";
 import { TYPED_FAMILY_NAMES, variableSubscriptsOn } from "./variableSubscripts";
 
@@ -803,6 +808,52 @@ function dilogDefinition(): string {
   );
 }
 
+/** The helpers every ₚF_q shares, as one entry. */
+const HYP_HELPERS = "hyp_helpers";
+const subscriptDigits = (p: number, q: number) => `${p}${q}`;
+
+/**
+ * ₚF_q for each p ≤ q + 1 up to 3, typed hyp_{pq}(a₁…, b₁…, z): one
+ * set of helpers serves all of them (hypergeometricDesmos.ts), so the
+ * shapes listed are only the ones a name is made for.
+ */
+const HYPERGEOMETRIC: SpecialFunction[] = [
+  {
+    symbol: HYP_HELPERS,
+    name: "the helpers of the generalized hypergeometric functions",
+    notation: "",
+    arity: 0,
+    evaluate: () => NaN,
+    definitions: hypergeometricHelpers(),
+    needs: [],
+  },
+];
+for (let q = 0; q <= 3; q++)
+  for (let p = 0; p <= Math.min(3, q + 1); p++) {
+    if (p === 0 && q === 0) continue;
+    const pq = subscriptDigits(p, q);
+    HYPERGEOMETRIC.push({
+      symbol: `hyp_${pq}`,
+      name: `the generalized hypergeometric function ${p}F${q}`,
+      notation: `\\operatorname{hyp}_{${pq}}${L(
+        Array.from({ length: p + q + 1 }, (_, i) => `#${i + 1}`).join(",")
+      )}`,
+      arity: p + q + 1,
+      evaluate: (...args: number[]) =>
+        hyp(args.slice(0, p), args.slice(p, p + q), args[p + q]),
+      definitions: [hypergeometricWrapper(p, q)],
+      needs: [HYP_HELPERS],
+      domain:
+        p === q + 1
+          ? "|z| < 1, and z < −1 where the parameters allow"
+          : undefined,
+      sample: [
+        ...Array.from({ length: p + q }, (_, i) => 0.4 + i),
+        p === q + 1 ? -0.6 : -3.4,
+      ],
+    });
+  }
+
 export const SPECIAL_FUNCTIONS: readonly SpecialFunction[] = [
   {
     symbol: "Gamma",
@@ -1117,6 +1168,7 @@ export const SPECIAL_FUNCTIONS: readonly SpecialFunction[] = [
     needs: ["Gamma_r"],
     domain: "E_ML(a, b, z) is E_{a,b}(z); |z| up to about 30",
   },
+  ...HYPERGEOMETRIC,
   // J_n, P_n^m, Li_s and the rest typed with a variable subscript.
   ...SUBSCRIPT_FAMILIES,
 ];
@@ -1174,6 +1226,8 @@ export const DESMOS_OPERATOR_NAMES = [
   "BesselJ",
   "BesselI",
   "EllipticK",
+  // hyp_{pq}, the generalized hypergeometric functions.
+  "hyp",
   "Ei",
   "Si",
   "Ci",
