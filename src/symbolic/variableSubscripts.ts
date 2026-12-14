@@ -92,6 +92,8 @@ const FAMILIES: Record<string, string> = {
   T: "ChebyshevT",
   U: "ChebyshevU",
   He: "HermiteHe",
+  // As the catalogue and the printer write it, upright (2026-12-14 audit).
+  "\\operatorname{He}": "HermiteHe",
   D: "ParabolicD",
   W: "LambertW",
   "\\operatorname{Li}": "PolyLog",

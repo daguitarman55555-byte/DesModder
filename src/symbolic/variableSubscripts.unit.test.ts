@@ -70,6 +70,10 @@ describe("families", () => {
     ],
     ["He_{4}\\left(x\\right)", "\\operatorname{HermiteHe}\\left(4,x\\right)"],
     [
+      "\\operatorname{He}_{4}\\left(x\\right)",
+      "\\operatorname{HermiteHe}\\left(4,x\\right)",
+    ],
+    [
       "J_{n}^{2}\\left(x\\right)",
       "\\left(\\operatorname{BesselJ}\\left(n,x\\right)\\right)^{2}",
     ],

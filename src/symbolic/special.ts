@@ -857,7 +857,10 @@ export const SPECIAL_FUNCTIONS: readonly SpecialFunction[] = [
     arity: 2,
     evaluate: lowerGamma,
     definitions: [
-      `\\gamma_{inc}${L("a,x")}=\\int_{0}^{x}${T}^{a-1}e^{-${T}}d${T}`,
+      // Below a = 1, t^(a−1) is infinite at 0 and Desmos's quadrature
+      // missed by 2 % at a = 0.1 (measured 2026-12-14); with u = tᵃ the
+      // integrand e^(−u^(1/a))/a is bounded.
+      `\\gamma_{inc}${L("a,x")}=\\left\\{a<1:\\frac{1}{a}\\int_{0}^{x^{a}}e^{-${U}^{\\frac{1}{a}}}d${U},\\int_{0}^{x}${T}^{a-1}e^{-${T}}d${T}\\right\\}`,
     ],
     needs: [],
     domain: "a > 0, x ≥ 0",
