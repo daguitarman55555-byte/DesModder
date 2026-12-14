@@ -41,6 +41,31 @@ const SCENES = [
     expect: "RK4",
   },
   {
+    // A beam second order in t is stiff, its stiff part linear: ETDRK4's
+    // 2×2 blocks, u = cos(t) sin x.
+    name: "beam-tt",
+    // At t = 8 the snapshots are 1/32 apart, longer than RK4's steps on
+    // its 41 points; at t = 2 they are 1/128 apart and RK4 keeps it.
+    rows: [L`u_{tt}=-u_{xxxx}`, ...WALLS, L`u_{t}\left(x,0\right)=0`, "t=8"],
+    bounds: { left: -0.4, right: 3.6, bottom: -1.2, top: 1.2 },
+    expect: "ETDRK4",
+    exact: "cos t sin x",
+    // The 41-point grid's own frequency is 1 − 5·10⁻⁴: 4·10⁻³ by t = 8.
+    tol: 1e-2,
+    shot: "pde-solver-beam-tt.png",
+  },
+  {
+    // The wave asked to step by ETDRK4 in the pencil: exact in time.
+    name: "wave-etdrk4",
+    rows: [L`u_{tt}=u_{xx}`, ...WALLS, L`u_{t}\left(x,0\right)=0`, "t=2"],
+    bounds: { left: -0.4, right: 3.6, bottom: -1.2, top: 1.2 },
+    expect: "RK4",
+    pencil: "ETDRK4",
+    exact: "cos t sin x",
+    tol: 1e-4,
+    shot: "pde-solver-wave-etdrk4.png",
+  },
+  {
     name: "dispersion",
     rows: [
       L`u_{t}=-u_{xxx}`,
@@ -67,11 +92,14 @@ const SCENES = [
   },
 ];
 
-/** The row's status once its run has finished, naming `method` if given. */
+/**
+ * The row's own status once its run has finished, naming `method` if given:
+ * the numerical line, which an exact solution's line replaces in statusText.
+ */
 const settle = async (page, method = "") => {
   for (let k = 0; k < 120; k++) {
-    const text = await page.evaluate(() =>
-      DSM.enabledPlugins["ode-fields"].statusText("r0")
+    const text = await page.evaluate(
+      () => DSM.enabledPlugins["ode-fields"].statuses.get("r0")?.text ?? ""
     );
     if (
       text &&
@@ -82,7 +110,9 @@ const settle = async (page, method = "") => {
       return text;
     await new Promise((r) => setTimeout(r, 250));
   }
-  return page.evaluate(() => DSM.enabledPlugins["ode-fields"].statusText("r0"));
+  return page.evaluate(
+    () => DSM.enabledPlugins["ode-fields"].statuses.get("r0")?.text ?? ""
+  );
 };
 
 (async () => {
@@ -114,6 +144,56 @@ const settle = async (page, method = "") => {
       `${scene.name}: Auto picks ${scene.expect}`,
       status
     );
+    /** The last snapshot's worst gap from the exact solution. */
+    // Both exact solutions here are cos t sin x.
+    const gap = () =>
+      page.evaluate(() => {
+        const { run } = DSM.enabledPlugins["ode-fields"].runs.get("r0");
+        const last = run.snapshots[run.snapshots.length - 1];
+        let w = 0;
+        run.xs.forEach((x, i) => {
+          w = Math.max(w, Math.abs(last[i] - Math.cos(run.t) * Math.sin(x)));
+        });
+        return { w, t: run.t, steps: run.steps };
+      });
+    const pickSolver = async (name) => {
+      await page.click('[data-ode-pencil="r0"]');
+      await page.waitForSelector(".dsm-ode-menu");
+      await page.evaluate(() => {
+        const tab = [
+          ...document.querySelectorAll(".dsm-ode-menu-tabs button"),
+        ].find((b) => b.textContent === "Solving");
+        tab.click();
+      });
+      await page.evaluate((name) => {
+        const b = [
+          ...document.querySelectorAll(".dsm-ode-menu-seg button"),
+        ].find((x) => x.textContent === name);
+        b.click();
+      }, name);
+    };
+    if (scene.pencil) {
+      await pickSolver(scene.pencil);
+      const now = await settle(page, `${scene.pencil},`);
+      check(
+        now.includes(`${scene.pencil},`) && !now.includes("Crank"),
+        `${scene.name}: the pencil switches it to ${scene.pencil}`,
+        now
+      );
+      await page.keyboard.press("Escape");
+    }
+    if (scene.exact) {
+      const worst = await gap();
+      check(
+        worst.w < scene.tol,
+        `${scene.name} matches ${scene.exact}`,
+        JSON.stringify(worst)
+      );
+    }
+    if (scene.shot)
+      await page.screenshot({
+        path: path.join(ROOT, "docs/assets", scene.shot),
+      });
     if (scene.name === "heat") {
       // u(x, 1) = e^{−1} sin x, to the grid's accuracy.
       const worst = await page.evaluate(() => {

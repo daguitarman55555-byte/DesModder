@@ -27,8 +27,11 @@
  *   transform; between walls the even derivatives (u_xx, u_xxxx, u_yy), by
  *   sine and cosine series that meet each edge's rule. N is whatever is
  *   left, computed as the rate minus L u, so the split is exact whatever L
- *   is. The error compares the step with a second-order exponential step
- *   from the same stages.
+ *   is. A u_tt row is first order in [u, u_t], and its L is a 2×2 block on
+ *   each mode, [[0, 1], [λ, −γ]] for u_tt = c²u_xx + bu − γu_t + …, whose
+ *   φ-functions come from its two eigenvalues (Modes.blocks). The error
+ *   compares the step with a second-order exponential step from the same
+ *   stages.
  */
 
 /** The semi-discrete system: the grid, the rates, the held points. */
@@ -461,6 +464,8 @@ export interface Linear {
   u: number;
   /** Each derivative's coefficient (by subscript): only those L takes. */
   d: Partial<Record<string, number>>;
+  /** u_t's coefficient in a u_tt row: −γ for a damping γ. */
+  ut?: number;
   dx: number;
   dy: number;
   /** Walls: per axis, the low and high edges' reflection. */
@@ -513,21 +518,115 @@ function phis(zr: number, zi: number, out: Float64Array) {
   }
 }
 
+/** e^z, φ1, φ2, φ3 at z, as re/im pairs. */
+function basis(zr: number, zi: number, out: Float64Array) {
+  const e = Math.exp(zr);
+  out[0] = e * Math.cos(zi);
+  out[1] = e * Math.sin(zi);
+  phis(zr, zi, out.subarray(2));
+}
+
+/** Points on the contour, and the 2×2 block's eigenvalues closer than 1. */
+const CONTOUR = 64;
+
+/**
+ * The divided differences f[z1, z2] of e^z, φ1, φ2, φ3, which with f(z1)
+ * give f of a 2×2 matrix whose eigenvalues are z1 and z2:
+ * f(Z) = f(z1) I + f[z1, z2] (Z − z1 I), the Newton form of Sylvester's
+ * formula, valid when Z cannot be diagonalised too (z1 = z2, f[z, z] =
+ * f′(z)). Far apart, (f(z1) − f(z2))/(z1 − z2) loses nothing. Close, that
+ * quotient cancels, so it is Kassam–Trefethen's contour integral instead:
+ * f[z1, z2] = (1/2πi)∮ f(w) / ((w − z1)(w − z2)) dw on the circle of radius
+ * 1 round their midpoint, by the trapezoidal rule, which converges
+ * geometrically, as (|z1 − z2|/2)^M here, under 2⁻⁶⁴. A circle round
+ * eigenvalues far apart would need a radius where e^w is huge, so the
+ * contour is kept to the close pairs, where Kassam and Trefethen use it.
+ */
+function dividedBasis(
+  z1r: number,
+  z1i: number,
+  z2r: number,
+  z2i: number,
+  f1: Float64Array,
+  out: Float64Array,
+  scratch: Float64Array
+) {
+  const dr = z1r - z2r;
+  const di = z1i - z2i;
+  const gap = Math.hypot(dr, di);
+  if (gap >= 1) {
+    basis(z2r, z2i, scratch);
+    const d2 = dr * dr + di * di;
+    for (let q = 0; q < 8; q += 2) {
+      const nr = f1[q] - scratch[q];
+      const ni = f1[q + 1] - scratch[q + 1];
+      out[q] = (nr * dr + ni * di) / d2;
+      out[q + 1] = (ni * dr - nr * di) / d2;
+    }
+    return;
+  }
+  const cr = (z1r + z2r) / 2;
+  const ci = (z1i + z2i) / 2;
+  // (Δ/2)², Δ = z1 − z2.
+  const hr = (dr * dr - di * di) / 4;
+  const hi = (2 * dr * di) / 4;
+  out.fill(0);
+  for (let j = 0; j < CONTOUR; j++) {
+    const th = (2 * Math.PI * (j + 0.5)) / CONTOUR;
+    const er = Math.cos(th);
+    const ei = Math.sin(th);
+    basis(cr + er, ci + ei, scratch);
+    // weight = e^{iθ} / (e^{2iθ} − (Δ/2)²), the radius being 1.
+    const br = Math.cos(2 * th) - hr;
+    const bi = Math.sin(2 * th) - hi;
+    const b2 = br * br + bi * bi;
+    const wr = (er * br + ei * bi) / b2;
+    const wi = (ei * br - er * bi) / b2;
+    for (let q = 0; q < 8; q += 2) {
+      out[q] += (scratch[q] * wr - scratch[q + 1] * wi) / CONTOUR;
+      out[q + 1] += (scratch[q] * wi + scratch[q + 1] * wr) / CONTOUR;
+    }
+  }
+}
+
 type Pair = [Float64Array, Float64Array];
+/** One modal array per component: [û], or [û, v̂] for u_tt. */
+type Vec = Pair[];
+/** A block's matrix of modal arrays, row by row: 1×1, or 2×2 for u_tt. */
+type Mat = Pair[][];
 type Coefficients = Record<
   "E" | "E2" | "Q" | "f1" | "f2" | "f3" | "g1" | "g2",
-  Pair
+  Mat
 >;
+/** Each coefficient as a combination of e^z, φ1, φ2, φ3 (times h). */
+const RECIPES: [keyof Coefficients, boolean, number[]][] = [
+  // [name, at hL/2, weights of e^z, φ1, φ2, φ3 (φ's times h)]
+  ["E", false, [1, 0, 0, 0]],
+  ["E2", true, [1, 0, 0, 0]],
+  ["Q", true, [0, 0.5, 0, 0]],
+  ["f1", false, [0, 1, -3, 4]],
+  ["f2", false, [0, 0, 1, -2]],
+  ["f3", false, [0, 0, -1, 4]],
+  ["g1", false, [0, 1, 0, 0]],
+  ["g2", false, [0, 0, 1, 0]],
+];
 
 /**
  * One unknown's modes: the transform that diagonalises its linear part,
- * the eigenvalues λ, and ETDRK4's coefficients for a step.
+ * the eigenvalues λ, and ETDRK4's coefficients for a step. A row first
+ * order in t has one number per mode. A u_tt row is first order in
+ * [u, u_t], and each mode is a 2×2 block [[0, 1], [λ, −γ]]: the transform
+ * that diagonalises u's space part leaves u_t's damping on the same mode.
  */
 class Modes {
   /** Modes. */
   readonly K: number;
   readonly lr: Float64Array;
   readonly li: Float64Array;
+  /** Components a mode carries: 1, or 2 for [u, u_t]. */
+  readonly s: 1 | 2;
+  /** u_t's coefficient in a block. */
+  private readonly ut: number;
   /** The coefficients for the last step asked for. */
   co!: Coefficients;
   /** Coefficients by step: a few step lengths recur. */
@@ -538,12 +637,14 @@ class Modes {
     im: Float64Array
   ) => void;
   readonly back: (re: Float64Array, im: Float64Array, x: Float64Array) => void;
-  readonly buf: Record<string, Pair> = {};
-  /** Ones, for a term with no coefficient. */
-  readonly one: Pair;
+  readonly buf: Record<string, Vec> = {};
+  /** The identity, for a term with no coefficient. */
+  readonly one: Mat;
 
-  constructor(sys: System, lin: Linear) {
+  constructor(sys: System, lin: Linear, s: 1 | 2 = 1) {
     const { nx, ny, n } = sys;
+    this.s = s;
+    this.ut = lin.ut ?? 0;
     const pair = (): Pair => [new Float64Array(n), new Float64Array(n)];
     const c = (k: string) => lin.d[k] ?? 0;
     if (sys.periodic) {
@@ -642,8 +743,14 @@ class Modes {
     }
     this.n = n;
     for (const k of ["u", "a", "b", "c", "Nu", "Na", "Nb", "Nc", "u1", "e"])
-      this.buf[k] = pair();
-    this.one = [new Float64Array(n).fill(1), new Float64Array(n)];
+      this.buf[k] = Array.from({ length: s }, pair);
+    this.one = Array.from({ length: s }, (_, i) =>
+      Array.from({ length: s }, (_, j): Pair => {
+        const p = pair();
+        if (i === j) p[0].fill(1);
+        return p;
+      })
+    );
   }
 
   private readonly n: number;
@@ -654,26 +761,31 @@ class Modes {
       this.co = known;
       return;
     }
-    const pair = (): Pair => [
-      new Float64Array(this.n),
-      new Float64Array(this.n),
-    ];
-    const co: Coefficients = {
-      E: pair(),
-      E2: pair(),
-      Q: pair(),
-      f1: pair(),
-      f2: pair(),
-      f3: pair(),
-      g1: pair(),
-      g2: pair(),
+    const { s } = this;
+    const mat = (): Mat =>
+      Array.from({ length: s }, () =>
+        Array.from(
+          { length: s },
+          (): Pair => [new Float64Array(this.n), new Float64Array(this.n)]
+        )
+      );
+    const co = Object.fromEntries(
+      RECIPES.map(([name]) => [name, mat()])
+    ) as Coefficients;
+    if (s === 1) this.scalars(h, co);
+    else this.blocks(h, co);
+    if (this.made.size >= 8) this.made.delete(this.made.keys().next().value!);
+    this.made.set(h, co);
+    this.co = co;
+  }
+
+  private scalars(h: number, co: Coefficients) {
+    const ph = new Float64Array(6);
+    const set = (to: Mat, k: number, r: number, i: number) => {
+      to[0][0][0][k] = r;
+      to[0][0][1][k] = i;
     };
     const { E, E2, Q, f1, f2, f3, g1, g2 } = co;
-    const ph = new Float64Array(6);
-    const set = (to: Pair, k: number, r: number, i: number) => {
-      to[0][k] = r;
-      to[1][k] = i;
-    };
     for (let k = 0; k < this.K; k++) {
       const zr = h * this.lr[k];
       const zi = h * this.li[k];
@@ -691,70 +803,169 @@ class Modes {
       set(g1, k, h * p1r, h * p1i);
       set(g2, k, h * p2r, h * p2i);
     }
-    if (this.made.size >= 8) this.made.delete(this.made.keys().next().value!);
-    this.made.set(h, co);
-    this.co = co;
   }
 
-  /** N̂ = T(rate) − λ x̂, for a state whose transform is xh. */
-  nonlinear(rate: Float64Array, xh: Pair, out: Pair) {
-    this.forward(rate, out[0], out[1]);
+  /**
+   * Each mode's block hL = h[[0, 1], [λ, γ']] (γ' = u_t's coefficient):
+   * its eigenvalues z = h(γ'/2 ± √(γ'²/4 + λ)), and each coefficient
+   * f(hL) = f(z1) I + f[z1, z2](hL − z1 I) (dividedBasis), at hL and hL/2.
+   */
+  private blocks(h: number, co: Coefficients) {
+    const at = new Float64Array(8);
+    const dd = new Float64Array(8);
+    const scratch = new Float64Array(8);
+    const g = this.ut;
     for (let k = 0; k < this.K; k++) {
-      out[0][k] -= this.lr[k] * xh[0][k] - this.li[k] * xh[1][k];
-      out[1][k] -= this.lr[k] * xh[1][k] + this.li[k] * xh[0][k];
+      // √(g²/4 + λ), principal.
+      const ar = (g * g) / 4 + this.lr[k];
+      const ai = this.li[k];
+      const mod = Math.hypot(ar, ai);
+      let sr = Math.sqrt((mod + ar) / 2);
+      let si = Math.sqrt(Math.max(0, (mod - ar) / 2));
+      if (ai < 0) si = -si;
+      if (!Number.isFinite(sr)) sr = 0;
+      for (const half of [false, true]) {
+        const t = half ? h / 2 : h;
+        const z1r = t * (g / 2 + sr);
+        const z1i = t * si;
+        const z2r = t * (g / 2 - sr);
+        const z2i = -t * si;
+        basis(z1r, z1i, at);
+        dividedBasis(z1r, z1i, z2r, z2i, at, dd, scratch);
+        for (const [name, onHalf, w] of RECIPES) {
+          if (onHalf !== half) continue;
+          // The function's value at z1 and its divided difference; the φ's
+          // come times h, e^z alone.
+          let fr = w[0] * at[0];
+          let fi = w[0] * at[1];
+          let Dr = w[0] * dd[0];
+          let Di = w[0] * dd[1];
+          for (let q = 1; q < 4; q++) {
+            fr += h * w[q] * at[2 * q];
+            fi += h * w[q] * at[2 * q + 1];
+            Dr += h * w[q] * dd[2 * q];
+            Di += h * w[q] * dd[2 * q + 1];
+          }
+          // tL − z1 I = [[−z1, t], [tλ, tγ' − z1]].
+          const M = co[name];
+          const put = (i: number, j: number, r: number, im: number) => {
+            M[i][j][0][k] = r;
+            M[i][j][1][k] = im;
+          };
+          put(0, 0, fr - (Dr * z1r - Di * z1i), fi - (Dr * z1i + Di * z1r));
+          put(0, 1, t * Dr, t * Di);
+          const lr = t * this.lr[k];
+          const li = t * this.li[k];
+          put(1, 0, Dr * lr - Di * li, Dr * li + Di * lr);
+          const br = t * g - z1r;
+          const bi = -z1i;
+          put(1, 1, fr + (Dr * br - Di * bi), fi + (Dr * bi + Di * br));
+        }
+      }
     }
   }
 
-  /** to = Σ coefficient·vector over the terms, as complex numbers. */
-  combine(to: Pair, terms: [Pair, Pair, number][]) {
-    for (let k = 0; k < this.K; k++) {
-      let r = 0;
-      let i = 0;
-      for (const [c, v, s] of terms) {
-        r += s * (c[0][k] * v[0][k] - c[1][k] * v[1][k]);
-        i += s * (c[0][k] * v[1][k] + c[1][k] * v[0][k]);
+  /** Each component's transform into x̂. */
+  load(xs: Float64Array[], xh: Vec) {
+    xs.forEach((x, q) => this.forward(x, xh[q][0], xh[q][1]));
+  }
+
+  /** N̂ = T(rate) − L x̂, for a state whose transform is xh. */
+  nonlinear(rates: Float64Array[], xh: Vec, out: Vec) {
+    rates.forEach((r, q) => this.forward(r, out[q][0], out[q][1]));
+    const { lr, li } = this;
+    const [o0] = out;
+    const [x0] = xh;
+    if (this.s === 1) {
+      for (let k = 0; k < this.K; k++) {
+        o0[0][k] -= lr[k] * x0[0][k] - li[k] * x0[1][k];
+        o0[1][k] -= lr[k] * x0[1][k] + li[k] * x0[0][k];
       }
-      to[0][k] = r;
-      to[1][k] = i;
+      return;
+    }
+    // [u, v]' = [[0, 1], [λ, γ']] [u, v] + N.
+    const [, o1] = out;
+    const [, x1] = xh;
+    const g = this.ut;
+    for (let k = 0; k < this.K; k++) {
+      o0[0][k] -= x1[0][k];
+      o0[1][k] -= x1[1][k];
+      o1[0][k] -= lr[k] * x0[0][k] - li[k] * x0[1][k] + g * x1[0][k];
+      o1[1][k] -= lr[k] * x0[1][k] + li[k] * x0[0][k] + g * x1[1][k];
+    }
+  }
+
+  /** to = Σ scale·M v over the terms, M a block per mode. */
+  combine(to: Vec, terms: [Mat, Vec, number][]) {
+    const { s, K } = this;
+    for (let i = 0; i < s; i++) {
+      const [tr, ti] = to[i];
+      for (let k = 0; k < K; k++) {
+        let r = 0;
+        let im = 0;
+        for (const [M, v, sc] of terms)
+          for (let j = 0; j < s; j++) {
+            const [cr, ci] = M[i][j];
+            const [vr, vi] = v[j];
+            r += sc * (cr[k] * vr[k] - ci[k] * vi[k]);
+            im += sc * (cr[k] * vi[k] + ci[k] * vr[k]);
+          }
+        tr[k] = r;
+        ti[k] = im;
+      }
     }
   }
 }
 
 export class Etdrk4 implements Stepper {
-  /** Per unknown. */
+  /** Per unknown: its modes, and which state arrays they carry. */
   private readonly modes: Modes[];
+  private readonly parts: number[][];
   private readonly f: Float64Array[];
   private readonly g: Float64Array[];
 
+  /**
+   * One Linear per unknown. Second order in t, the state is
+   * [u₁ … u_k, (u₁)_t … (u_k)_t], and unknown c's block is arrays c and
+   * c + k; first order, unknown c is array c.
+   */
   constructor(
     private readonly sys: System,
     lins: Linear[],
     public h: number
   ) {
-    this.modes = lins.map((lin) => new Modes(sys, lin));
+    const k = lins.length;
+    this.parts = lins.map((_, c) => (sys.second ? [c, c + k] : [c]));
+    this.modes = lins.map((lin) => new Modes(sys, lin, sys.second ? 2 : 1));
     this.f = zeros(sys.m, sys.n);
     this.g = zeros(sys.m, sys.n);
   }
 
   step(state: Float64Array[], t: number, hMax: number): number | string {
-    const { sys, modes, f } = this;
-    const m = modes.length;
+    const { sys, modes, f, parts } = this;
+    const pick = (xs: Float64Array[], c: number) => parts[c].map((p) => xs[p]);
     const stage = () => state.map((u) => Float64Array.from(u));
     const [xa, xb, xc, x1] = [stage(), stage(), stage(), stage()];
     sys.rate(state, t, f);
     modes.forEach((md, c) => {
-      md.forward(state[c], md.buf.u[0], md.buf.u[1]);
-      md.nonlinear(f[c], md.buf.u, md.buf.Nu);
+      md.load(pick(state, c), md.buf.u);
+      md.nonlinear(pick(f, c), md.buf.u, md.buf.Nu);
     });
     /** Each unknown's x̂ back on the grid at time s, edges held. */
     const at = (key: string, x: Float64Array[], s: number) => {
-      modes.forEach((md, c) => md.back(md.buf[key][0], md.buf[key][1], x[c]));
+      modes.forEach((md, c) =>
+        parts[c].forEach((p, q) =>
+          md.back(md.buf[key][q][0], md.buf[key][q][1], x[p])
+        )
+      );
       sys.hold(x, s);
     };
     /** The rates at x, and each unknown's N̂ from them. */
     const N = (x: Float64Array[], s: number, key: string, into: string) => {
       sys.rate(x, s, f);
-      modes.forEach((md, c) => md.nonlinear(f[c], md.buf[key], md.buf[into]));
+      modes.forEach((md, c) =>
+        md.nonlinear(pick(f, c), md.buf[key], md.buf[into])
+      );
     };
     for (let tries = 0; tries < 60; tries++) {
       // Steps on a ladder of quarter powers of 2, so the coefficients of
@@ -815,19 +1026,21 @@ export class Etdrk4 implements Stepper {
       }
       at("u1", x1, t + h);
       let err = 0;
-      for (let c = 0; c < m; c++) {
-        const g = this.g[c];
-        g.fill(0);
-        modes[c].back(modes[c].buf.e[0], modes[c].buf.e[1], g);
-        let finite = true;
-        for (const v of x1[c]) if (!Number.isFinite(v)) finite = false;
-        // Each unknown against its own size: v may be far smaller than u.
-        const scale = Math.max(size([state[c]]), size([x1[c]]));
-        err = Math.max(
-          err,
-          finite ? size([g]) / (RTOL * scale + 1e-300) : Infinity
-        );
-      }
+      modes.forEach((md, c) =>
+        parts[c].forEach((p, q) => {
+          const g = this.g[p];
+          g.fill(0);
+          md.back(md.buf.e[q][0], md.buf.e[q][1], g);
+          let finite = true;
+          for (const v of x1[p]) if (!Number.isFinite(v)) finite = false;
+          // Each array against its own size: v may be far smaller than u.
+          const scale = Math.max(size([state[p]]), size([x1[p]]));
+          err = Math.max(
+            err,
+            finite ? size([g]) / (RTOL * scale + 1e-300) : Infinity
+          );
+        })
+      );
       if (!(err <= 1)) {
         this.h =
           h *

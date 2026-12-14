@@ -341,8 +341,22 @@ The four wrong-answer bugs it found are fixed (`07300b1a`).
    - The transforms are O(n²) matrix products, not FFTs. They're fine at 241
      points on a line and 61×61 in the plane, but the plane is no faster
      than RK4 there.
-   - ETDRK4 for u_tt (2×2 blocks per mode) is not built; it falls back to
-     Crank–Nicolson and says so.
+   - ETDRK4 for u_tt: built 2026-12-14. Each mode of [u, u_t] is a 2×2
+     block [[0, 1], [λ, −γ]] (λ from c²u_xx, u_xxxx, bu; γ the damping
+     u_t's coefficient gives), so ETDRK4 asked for on a wave no longer
+     falls back to Crank–Nicolson, and Auto takes it for a stiff wave such
+     as a beam u_tt = −u_xxxx. A block's φ-functions come from its two
+     eigenvalues: f(Z) = f(z₁)I + f[z₁, z₂](Z − z₁I). Far apart, the
+     divided difference is the plain quotient; closer than 1, it is
+     Kassam–Trefethen's contour integral on the unit circle round their
+     midpoint, 64 points (a circle round eigenvalues far apart would meet
+     e^w too large to cancel). A linear wave is exact in time: a standing
+     wave matches the grid's own frequency to 10⁻⁹, where Crank–Nicolson
+     is 6·10⁻⁵ off; a forced, critically damped mode, all contour, to
+     1.6·10⁻¹¹ (2·10⁻² with 3 contour points instead). Checked live by
+     `solvers-live.cjs` (`docs/assets/pde-solver-beam-tt.png`,
+     `pde-solver-wave-etdrk4.png`); that script now reads the numerical
+     status, which an exact solution's line hides.
 
    **Systems, open edges, shocks** (done 2026-12-07). Rafael: "Gray–Scott
    systems edges and then shocks". Checked live by

@@ -1373,7 +1373,7 @@ interface Semi {
   stiffness: (
     state: Float64Array[],
     t: number,
-    taken?: { u: number; d: number[] }[]
+    taken?: { u: number; d: number[]; ut?: number }[]
   ) => number;
   /** Fills unknown c's slots at point k, for the state at t. */
   filler: (
@@ -1536,7 +1536,8 @@ function semiDiscrete(evs: Evolution[], run: Run, domains: Domain[]): Semi {
         const mag =
           ev.timeOrder === 1
             ? space
-            : Math.sqrt(space) + (second ? rate1(UT) : 0);
+            : Math.sqrt(space) +
+              (ev.timeOrder === 2 ? rate1(UT, taken?.[c]?.ut) : 0);
         if (Number.isFinite(mag)) lambda = Math.max(lambda, mag);
       }
     });
@@ -1596,9 +1597,11 @@ function linearPart(
   ev: Evolution,
   n: number,
   at: (k: number, s: Float64Array) => void
-): { u: number; d: number[] } {
+): { u: number; d: number[]; ut: number } {
   const slots = new Float64Array(slotCount(ev.derivs.length, ev.others.length));
-  const which = [U, ...ev.derivs.map((_, q) => D + q)];
+  // A u_tt row's damping, u_t's coefficient, is the last.
+  const second = ev.timeOrder === 2;
+  const which = [U, ...ev.derivs.map((_, q) => D + q), ...(second ? [UT] : [])];
   const seen = which.map(() => [] as number[]);
   let seed = 12345;
   const random = () => {
@@ -1613,7 +1616,8 @@ function linearPart(
       // depends on v is not constant.
       if (moved)
         for (let s = U; s < slots.length; s++)
-          if (s !== UT) slots[s] += random() * (1 + Math.abs(slots[s]));
+          if (s !== UT || second)
+            slots[s] += random() * (1 + Math.abs(slots[s]));
       which.forEach((s, q) => {
         const h = 1e-3 * (1 + Math.abs(slots[s]));
         const keep = slots[s];
@@ -1633,7 +1637,11 @@ function linearPart(
     const hi = Math.max(...values);
     return hi - lo <= 1e-6 * (1 + Math.abs(hi)) ? (lo + hi) / 2 : 0;
   });
-  return { u: constant[0], d: constant.slice(1) };
+  return {
+    u: constant[0],
+    d: constant.slice(1, 1 + ev.derivs.length),
+    ut: second ? constant[which.length - 1] : 0,
+  };
 }
 
 /** A row alone, first order in t and in space: one where shocks form. */
@@ -2286,10 +2294,10 @@ function choose(
   // A matched layer's memories decay at rates that vary along x, stiffly:
   // no constant-coefficient part takes them, and ETDRK4's explicit rest
   // cannot, so a line with one steps by Crank–Nicolson instead.
-  const own = evs.length === 1 && evs[0].timeOrder === 2 ? 2 : evs.length;
+  const own = evs.length * (evs[0].timeOrder === 2 ? 2 : 1);
   const layered = run.state.length > own;
   const linear = (): Linear[] | undefined => {
-    if (evs.some((e) => e.timeOrder !== 1) || layered) return undefined;
+    if (layered) return undefined;
     return evs.map((ev, c) => {
       const domain = domains[c];
       const found = linearPart(ev, n, semi.filler(c, run.state, run.t));
@@ -2303,6 +2311,7 @@ function choose(
       return {
         u: found.u,
         d,
+        ut: found.ut,
         dx: run.dx,
         dy: run.dy,
         edges: domain.periodic
@@ -2321,6 +2330,7 @@ function choose(
       lins.map((lin, c) => ({
         u: lin.u,
         d: evs[c].derivs.map((d) => lin.d[d] ?? 0),
+        ut: lin.ut,
       }))
     );
   // A small step as 2.31·10⁻⁴, not 0.000231.
@@ -2349,9 +2359,7 @@ function choose(
       if (!lins)
         return {
           used: "cn",
-          why: layered
-            ? "ETDRK4 cannot step the matched layer at the open ends; Crank–Nicolson instead"
-            : "ETDRK4 takes equations first order in t; Crank–Nicolson instead",
+          why: "ETDRK4 cannot step the matched layer at the open ends; Crank–Nicolson instead",
         };
       return { used: "etdrk4", lins };
     }
@@ -2414,7 +2422,7 @@ export function extendRun(
         [
           ...lins,
           ...run.state
-            .slice(evs.length)
+            .slice(evs.length * evs[0].timeOrder)
             .map(() => ({ ...lins[0], u: 0, d: {} })),
         ],
         first
