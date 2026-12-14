@@ -7,6 +7,7 @@ Post message conventions:
 */
 import { WindowHeartbeatOptions } from "#plugins/wakatime/heartbeat.ts";
 import { GenericSettings, PluginID } from "#plugins/index.ts";
+import type { SympyAnswer, SympyRequest } from "../cas/protocol";
 
 type MessageWindowToContent =
   | {
@@ -43,6 +44,12 @@ type MessageWindowToContent =
         | "playback-state"
         | "open";
       uri?: string;
+    }
+  | {
+      /** Asks SymPy, when the extension's own engine gave up (src/cas). */
+      type: "cas-sympy";
+      requestId: string;
+      request: SympyRequest;
     };
 
 type MessageContentToWindow =
@@ -54,7 +61,14 @@ type MessageContentToWindow =
       scriptURL: string;
     }
   | HeartbeatError
-  | SpotifyResponse;
+  | SpotifyResponse
+  | SympyResponse;
+
+export interface SympyResponse {
+  type: "cas-sympy-response";
+  requestId: string;
+  answer: SympyAnswer;
+}
 
 export interface SpotifyResponse {
   type: "audio-lab-spotify-response";

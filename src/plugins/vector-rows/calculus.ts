@@ -107,6 +107,8 @@ import {
   negative,
 } from "../../symbolic";
 import { latexToPlain } from "../../symbolic/plainMath";
+import { askSympy, toSympyTree } from "../../cas/sympy";
+import type { SympyRequest } from "../../cas/protocol";
 import { renameVariable, STAND_IN } from "./syntax";
 
 /** One ∫ of a row, innermost first: its letter and its bounds, if any. */
@@ -2041,4 +2043,282 @@ function quadrature(
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+// ---- SymPy, where the engine gives up -------------------------------------
+
+const SYMPY_NOTE = "Found by SymPy, checked numerically.";
+
+/**
+ * The row's answer from SymPy, where the engine above gave up (Rafael,
+ * 2026-12-14: "a hybrid so that sympy covers what we don't"): asked once
+ * in the background, and `onAnswer` redraws when it comes. Only an answer
+ * that checks numerically is shown, as with the engine's own.
+ * Undefined: nothing to add, the engine's result stands.
+ */
+export function withSympy(
+  row: CalculusRow,
+  result: CalculusResult,
+  desmosConfig: Config,
+  dims: 2 | 3,
+  onAnswer: () => void
+): CalculusResult | undefined {
+  const gaveUp =
+    result.label === "Numerical" ||
+    result.label === "Undecided" ||
+    result.label === "Series";
+  if (!gaveUp) return undefined;
+  const cfg = withFunctionNames(desmosConfig);
+  let question: SympyQuestion | undefined;
+  try {
+    question = sympyQuestion(row, cfg);
+  } catch {
+    return undefined;
+  }
+  if (!question) return undefined;
+  const asked = askSympy(question.request, onAnswer);
+  if (!asked || asked.state !== "answered") return undefined;
+  const answer = fold(asked.answer);
+  if (!question.check(answer)) return undefined;
+  const constant = !freeLetters(answer).length;
+  const latex = toLatex(cfg, answer);
+  if (question.request.op === "integrate" && !question.request.lower) {
+    const plot = plotFor(latex, [question.request.var], dims);
+    return {
+      label: "Symbolic",
+      latex: `${latex}+C`,
+      note: SYMPY_NOTE,
+      ...(plot ? { plot } : {}),
+    };
+  }
+  return {
+    label: constant ? "Exact" : "Symbolic",
+    latex,
+    note: SYMPY_NOTE,
+    plot: result.plot ?? STAND_IN,
+  };
+}
+
+interface SympyQuestion {
+  request: SympyRequest;
+  /** Whether SymPy's answer agrees with the row numerically. */
+  check: (answer: Node) => boolean;
+}
+
+function sympyQuestion(
+  row: CalculusRow,
+  cfg: Config
+): SympyQuestion | undefined {
+  if (row.kind === "integral" && row.layers.length === 1) {
+    const [layer] = row.layers;
+    const v = layer.variable;
+    const f = normsToAbs(implicitProducts(parseLatex(cfg, row.body), v));
+    const expr = toSympyTree(f);
+    if (!expr) return undefined;
+    if (layer.lower === undefined || layer.upper === undefined)
+      return {
+        request: { op: "integrate", expr, var: v },
+        check: (F) => differentiatesBack(F, f, v) === "agree",
+      };
+    const lower = parseLatex(cfg, layer.lower);
+    const upper = parseLatex(cfg, layer.upper);
+    const lo = toSympyTree(lower);
+    const hi = toSympyTree(upper);
+    if (!lo || !hi) return undefined;
+    return {
+      request: { op: "integrate", expr, var: v, lower: lo, upper: hi },
+      check: (value) => {
+        const exact = safeEvaluate(value, {});
+        const numeric = numericIntegral(
+          f,
+          v,
+          safeEvaluate(lower, {}),
+          safeEvaluate(upper, {})
+        );
+        return (
+          Number.isFinite(exact) &&
+          numeric !== undefined &&
+          Math.abs(exact - numeric) <= 1e-6 * Math.max(1, Math.abs(exact))
+        );
+      },
+    };
+  }
+  if (row.kind === "limit") {
+    const typed = row.body
+      .replace(/\\left\\lfloor/g, String.raw`\operatorname{floor}\left(`)
+      .replace(/\\right\\rfloor/g, String.raw`\right)`)
+      .replace(/\\left\\lceil/g, String.raw`\operatorname{ceil}\left(`)
+      .replace(/\\right\\rceil/g, String.raw`\right)`);
+    const v = row.variable;
+    const f = normsToAbs(implicitProducts(parseLatex(cfg, typed), v));
+    const expr = toSympyTree(f);
+    const infinity = /^([+-])?\\infty$/.exec(row.to);
+    const toNode = infinity
+      ? infinity[1] === "-"
+        ? negative(id("infty"))
+        : id("infty")
+      : parseLatex(cfg, row.to);
+    const to = toSympyTree(toNode);
+    if (!expr || !to) return undefined;
+    const side = row.side === "left" ? "-" : row.side === "right" ? "+" : "+-";
+    const a = infinity
+      ? infinity[1] === "-"
+        ? -Infinity
+        : Infinity
+      : safeEvaluate(toNode, {});
+    return {
+      request: { op: "limit", expr, var: v, to, side },
+      check: (value) => limitChecks(f, v, a, row.side, value),
+    };
+  }
+  if (row.kind === "sum") {
+    const tree = parseLatex(cfg, row.latex);
+    if (tree.type !== "RepeatedOperator" || tree.name !== "Sum")
+      return undefined;
+    const n = tree.index.symbol;
+    const term = normsToAbs(implicitProducts(tree.expression, n));
+    const expr = toSympyTree(term);
+    const lower = toSympyTree(tree.start);
+    const upper = toSympyTree(tree.end);
+    if (!expr || !lower || !upper) return undefined;
+    const start = safeEvaluate(tree.start, {});
+    const end =
+      tree.end.type === "Identifier" && tree.end.symbol === "infty"
+        ? Infinity
+        : safeEvaluate(tree.end, {});
+    return {
+      request: { op: "sum", expr, var: n, lower, upper },
+      check: (value) => sumChecks(term, n, start, end, value),
+    };
+  }
+  return undefined;
+}
+
+/**
+ * ∫ₐᵇ f by Gauss–Legendre panels, the infinite ends mapped in by
+ * x = a + t/(1 − t): a check, not an answer.
+ */
+function numericIntegral(
+  f: Node,
+  v: string,
+  a: number,
+  b: number
+): number | undefined {
+  if (Number.isNaN(a) || Number.isNaN(b)) return undefined;
+  if (a > b) {
+    const flipped = numericIntegral(f, v, b, a);
+    return flipped === undefined ? undefined : -flipped;
+  }
+  const X = [
+    0.1834346424956498, 0.525532409916329, 0.7966664774136267,
+    0.9602898564975363,
+  ];
+  const W = [
+    0.362683783378362, 0.3137066458778873, 0.2223810344533745,
+    0.1012285362903763,
+  ];
+  // x(t) on t ∈ [0, 1] and dx/dt.
+  let map: (t: number) => [number, number];
+  if (Number.isFinite(a) && Number.isFinite(b))
+    map = (t) => [a + (b - a) * t, b - a];
+  else if (Number.isFinite(a)) map = (t) => [a + t / (1 - t), 1 / (1 - t) ** 2];
+  else if (Number.isFinite(b)) map = (t) => [b - (1 - t) / t, 1 / t ** 2];
+  else
+    map = (t) => {
+      const s = 2 * t - 1;
+      return [s / (1 - s * s), (2 * (1 + s * s)) / (1 - s * s) ** 2];
+    };
+  const value = (panels: number) => {
+    let total = 0;
+    for (let p = 0; p < panels; p++) {
+      const mid = (p + 0.5) / panels;
+      for (let i = 0; i < 4; i++)
+        for (const s of [-1, 1]) {
+          const t = mid + (s * X[i]) / (2 * panels);
+          const [x, dx] = map(t);
+          const y = safeEvaluate(f, { [v]: x }) * dx;
+          if (!Number.isFinite(y)) return NaN;
+          total += (W[i] * y) / (2 * panels);
+        }
+    }
+    return total;
+  };
+  const coarse = value(256);
+  const fine = value(512);
+  if (!Number.isFinite(fine)) return undefined;
+  // Agreement between the two is what makes it a check.
+  return Math.abs(coarse - fine) <= 1e-7 * Math.max(1, Math.abs(fine))
+    ? fine
+    : undefined;
+}
+
+function limitChecks(
+  f: Node,
+  v: string,
+  a: number,
+  side: "both" | "left" | "right",
+  value: Node
+): boolean {
+  const target =
+    value.type === "Identifier" && value.symbol === "infty"
+      ? Infinity
+      : value.type === "Negative" &&
+          value.arg.type === "Identifier" &&
+          value.arg.symbol === "infty"
+        ? -Infinity
+        : safeEvaluate(value, {});
+  if (Number.isNaN(target)) return false;
+  const sides = side === "both" ? [-1, 1] : side === "left" ? [-1] : [1];
+  for (const s of Number.isFinite(a) ? sides : [Math.sign(a)]) {
+    const points = [1e-3, 1e-4, 1e-5, 1e-6].map((h) =>
+      Number.isFinite(a) ? a + s * h * Math.max(1, Math.abs(a)) : s / h ** 2
+    );
+    const values = points.map((x) => safeEvaluate(f, { [v]: x }));
+    if (values.some((y) => Number.isNaN(y))) return false;
+    if (!Number.isFinite(target)) {
+      // Growing past every bound, the right way.
+      if (
+        !values.every(
+          (y, i) =>
+            i === 0 ||
+            (Math.sign(y) === Math.sign(target) &&
+              Math.abs(y) >= Math.abs(values[i - 1]))
+        )
+      )
+        return false;
+      continue;
+    }
+    const errors = values.map((y) => Math.abs(y - target));
+    const last = errors[errors.length - 1];
+    if (last > 1e-3 * Math.max(1, Math.abs(target)) || last > errors[0] + 1e-12)
+      return false;
+  }
+  return true;
+}
+
+function sumChecks(
+  term: Node,
+  n: string,
+  start: number,
+  end: number,
+  value: Node
+): boolean {
+  const target = safeEvaluate(value, {});
+  if (!Number.isFinite(target) || !Number.isInteger(start)) return false;
+  const partial = (N: number) => {
+    let total = 0;
+    for (let k = start; k <= N; k++) total += safeEvaluate(term, { [n]: k });
+    return total;
+  };
+  if (Number.isFinite(end))
+    return (
+      Math.abs(partial(end) - target) <= 1e-9 * Math.max(1, Math.abs(target))
+    );
+  const near = Math.abs(partial(start + 20000) - target);
+  const nearer = Math.abs(partial(start + 40000) - target);
+  return (
+    Number.isFinite(near) &&
+    nearer <= 1e-3 * Math.max(1, Math.abs(target)) &&
+    nearer <= near + 1e-12
+  );
 }

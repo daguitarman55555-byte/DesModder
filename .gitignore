@@ -13,3 +13,6 @@ coverage
 
 # graphify knowledge graph (rebuild: python -m graphify extract . --code-only; python -m graphify cluster-only .)
 graphify-out/
+
+# Pyodide with SymPy, from scripts/vendor-sympy.py (about 38 MB)
+/vendor/sympy/

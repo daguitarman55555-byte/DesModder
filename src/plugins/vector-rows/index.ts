@@ -12,6 +12,7 @@
  * typed, and placement.ts says where each vector is drawn from. 2D only:
  * three components wait for the 3D calculator, and the row says so.
  */
+import { setSympyEnabled } from "../../cas/sympy";
 import { PluginController, type Inserter } from "../PluginController";
 import type { ItemModel } from "#globals";
 import { VectorBridge, type Evaluator, type Extra } from "./bridge";
@@ -58,6 +59,7 @@ import {
   definitionsOf as functionDefinitions,
   readCalculusRow,
   workOutCalculus,
+  withSympy,
   type CalculusResult,
   type CalculusRow,
 } from "./calculus";
@@ -201,6 +203,7 @@ export default class VectorRows extends PluginController<RowsConfig> {
   afterConfigChange() {
     setVariableSubscripts(this.settings.variableSubscripts);
     setDeltaNames(this.settings.deltaNames);
+    setSympyEnabled(this.settings.sympyFallback);
     refreshSubscripts();
     this.schedule();
   }
@@ -912,7 +915,14 @@ export default class VectorRows extends PluginController<RowsConfig> {
         this.calculusCache.get(key) ??
         workOutCalculus(calculus, definitions, cfg, this.dims, latexes);
       kept.set(key, result);
-      out.set(id, result);
+      // Where the engine gave up, SymPy's checked answer, once it comes.
+      const sympy = withSympy(calculus, result, cfg, this.dims, () => {
+        // Nothing in the graph changed: read the rows again regardless.
+        this.signature = "";
+        this.resendNext.add(id);
+        this.schedule();
+      });
+      out.set(id, sympy ?? result);
     }
     this.calculusCache = kept;
     this.calculusResults = out;

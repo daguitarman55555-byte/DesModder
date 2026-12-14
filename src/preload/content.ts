@@ -4,6 +4,7 @@ import {
   WindowHeartbeatOptions,
 } from "../plugins/wakatime/heartbeat";
 import injectScript from "#utils/injectScript.ts";
+import type { SympyAnswer } from "../cas/protocol";
 import { listenToMessageUp, postMessageDown } from "#utils/messages.ts";
 
 enum StorageKeys {
@@ -224,6 +225,22 @@ function init() {
               type: "audio-lab-spotify-response",
               requestId: message.requestId,
               ...response,
+            });
+          }
+        );
+        break;
+      case "cas-sympy":
+        chrome.runtime.sendMessage(
+          chrome.runtime.id,
+          { type: "cas-sympy", request: message.request },
+          (answer: SympyAnswer | undefined) => {
+            postMessageDown({
+              type: "cas-sympy-response",
+              requestId: message.requestId,
+              answer: answer ?? {
+                ok: false,
+                error: String(chrome.runtime.lastError?.message ?? "no answer"),
+              },
             });
           }
         );

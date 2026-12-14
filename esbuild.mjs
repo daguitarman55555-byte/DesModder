@@ -52,6 +52,7 @@ const opts = {
     "src/script.ts",
     "src/preload/content.ts",
     "src/preload/script.ts",
+    "src/cas/offscreen.ts",
   ],
   // don't include source map on release builds
   sourcemap: watch ? "inline" : false,
@@ -77,6 +78,22 @@ const opts = {
       assets: {
         from: [`./public/common/*`],
         to: outdir,
+      },
+    }),
+    // SymPy (src/cas): the worker and its Python, and Pyodide with SymPy
+    // when vendor/sympy has them (scripts/vendor-sympy.py).
+    copy({
+      resolveFrom: "cwd",
+      assets: {
+        from: [`./public/cas/*`],
+        to: `${outdir}/cas`,
+      },
+    }),
+    copy({
+      resolveFrom: "cwd",
+      assets: {
+        from: [`./vendor/sympy/**/*`],
+        to: `${outdir}/cas`,
       },
     }),
   ],

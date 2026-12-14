@@ -11,6 +11,11 @@ export const configList = [
     key: "deltaNames",
     default: true,
   },
+  {
+    type: "boolean",
+    key: "sympyFallback",
+    default: true,
+  },
 ] satisfies readonly ConfigItem[];
 
 export interface Config {
@@ -18,4 +23,6 @@ export interface Config {
   variableSubscripts: boolean;
   /** ΔT and Δσ as one name. */
   deltaNames: boolean;
+  /** Ask SymPy (src/cas) when the engine gives up. */
+  sympyFallback: boolean;
 }

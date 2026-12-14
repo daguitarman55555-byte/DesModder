@@ -23,6 +23,9 @@ export default tseslint.config(
       "docs/mockups",
       "docs/research",
       ".claude",
+      // SymPy's worker: plain JS copied as it is, outside every tsconfig.
+      "public/cas/*.js",
+      "vendor",
       // Opt-out instead of opt-in to avoid forgetting to include some js file.
       "**/*.md",
       "**/*.json",

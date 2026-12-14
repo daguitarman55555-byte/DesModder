@@ -417,6 +417,8 @@ vector-rows-opt-variableSubscripts-name = Variable subscripts
 vector-rows-opt-variableSubscripts-desc = Read a subscript as an index: a_n = 1/n! or a_n = a_{n-1} + a_{n-2} (with rows a_0 = 1, a_1 = 1) is a sequence, c_3 is entry 3 of a list c, and J_n(x), P_n(x), Li_s(x) and the other families take any order. A name your graph defines itself always wins. Also makes sn, cn, dn, Ai and Bi typeable.
 vector-rows-opt-deltaNames-name = ΔT as one name
 vector-rows-opt-deltaNames-desc = Δ followed by a letter or Greek letter (ΔT, Δσ) is one name. When nothing defines it and T_f and T_i (or T_2 and T_1) are defined, ΔT means T_f − T_i.
+vector-rows-opt-sympyFallback-name = Ask SymPy when stuck
+vector-rows-opt-sympyFallback-desc = When the built-in engine finds no exact integral, limit or sum, ask SymPy in the background. The first question takes a few seconds while SymPy starts; every answer is checked numerically before it is shown.
 
 ## ODE Fields
 ode-fields-name = ODE Fields
