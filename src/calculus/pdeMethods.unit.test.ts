@@ -54,7 +54,7 @@ const method = (word: string) =>
 const { asinh, exp, log, sin, cos, sqrt } = Math;
 
 describe("benchmark PDEs", () => {
-  for (const p of benchmark.filter((b) => /^bm-P0[56]$/.test(b.id)))
+  for (const p of benchmark.filter((b) => /^bm-P0[3-6]$/.test(b.id)))
     test(p.id, () => {
       const answer = solvePDE(cfg, rowsOf(p.rows));
       const [xn, tn] = p.check.vars ?? ["x", "t"];
@@ -122,5 +122,85 @@ describe("Liouville's change of variable", () => {
       ])
     );
     expect(liouville(p)).toBeUndefined();
+  });
+});
+
+/** ξ with ξ + tΦ(ξ) = x, by Newton's method. */
+function foot(Phi: (v: number) => number, dPhi: (v: number) => number) {
+  return (x: number, t: number) => {
+    let v = x;
+    for (let i = 0; i < 80; i++) v -= (v + t * Phi(v) - x) / (1 + t * dPhi(v));
+    return v;
+  };
+}
+
+describe("characteristics inverted through W or a cubic", () => {
+  test("Burgers on exponential data: Lambert's W", () => {
+    const m = solved(
+      [L`u_{t}+uu_{x}=0`, L`u\left(x,0\right)=e^{x}`],
+      (x, t) => {
+        // ξ + te^ξ = x, u = e^ξ.
+        const xi = foot(exp, exp)(x, t);
+        return exp(xi);
+      }
+    );
+    expect(m).toMatch(/Lambert/);
+  });
+  test("Burgers on cubic data: Cardano, monotone", () => {
+    const xi = foot(
+      (v) => v ** 3,
+      (v) => 3 * v * v
+    );
+    const m = solved(
+      [L`u_{t}+uu_{x}=0`, L`u\left(x,0\right)=x^{3}`],
+      (x, t) => xi(x, t) ** 3
+    );
+    expect(m).toMatch(/Cardano/);
+  });
+  test("a cubic with a square term is shifted first", () => {
+    const Phi = (v: number) => v ** 3 + v * v + v;
+    const xi = foot(Phi, (v) => 3 * v * v + 2 * v + 1);
+    solved([L`u_{t}+uu_{x}=0`, L`u\left(x,0\right)=x^{3}+x^{2}+x`], (x, t) =>
+      Phi(xi(x, t))
+    );
+  });
+  test("Hamilton–Jacobi with exponential data", () => {
+    // U_t + U_X² = 0: X = ξ + 2te^ξ, u = e^ξ + te^{2ξ}.
+    const xi = foot(
+      (v) => 2 * exp(v),
+      (v) => 2 * exp(v)
+    );
+    solved(
+      [L`u_{t}+\left(u_{x}\right)^{2}=0`, L`u\left(x,0\right)=e^{x}`],
+      (x, t) => {
+        const v = xi(x, t);
+        return exp(v) + t * exp(2 * v);
+      }
+    );
+  });
+  test("Hamilton–Jacobi in arsinh x with a constant term", () => {
+    // U_t + U_X²/2 + 1 = 0 in X = arsinh x, data X⁴/4.
+    const xi = foot(
+      (v) => v ** 3,
+      (v) => 3 * v * v
+    );
+    solved(
+      [
+        L`u_{t}+\frac{1+x^{2}}{2}\left(u_{x}\right)^{2}+1=0`,
+        L`u\left(x,0\right)=\frac{\operatorname{arcsinh}\left(x\right)^{4}}{4}`,
+      ],
+      (x, t) => {
+        const v = xi(asinh(x), t);
+        return v ** 4 / 4 + (t * v ** 6) / 2 - t;
+      }
+    );
+  });
+  test("a fold ahead (a shock) is left to the numerical solver", () => {
+    const [, inverted] = method("Lambert");
+    const p = forTesting.readProblem(
+      cfg,
+      rowsOf([L`u_{t}+uu_{x}=0`, L`u\left(x,0\right)=e^{-x}`])
+    );
+    expect(inverted(p)).toBeUndefined();
   });
 });

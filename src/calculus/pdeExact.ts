@@ -20,9 +20,14 @@
  *   it, linear in u or Bernoulli.
  * - **d'Alembert** for u_tt = c²u_xx with any data that can be integrated.
  * - **The heat kernel** on e^{quadratic} data, with drift and reaction.
+ * - **Liouville's change of variable** X = ∫dx/√a for u_t or u_tt =
+ *   a(x)u_xx + b(x)u_x + …, when it leaves constant coefficients in X.
  * - **Nonlinear:** u_t + c(u)u_x = 0 with linear data (c quadratic in u),
  *   Hamilton–Jacobi u_t + H(u_x) = 0 with quadratic data, viscous Burgers by
  *   the Cole–Hopf transform, and Goursat's u_xt = F with data on two lines.
+ * - **Characteristics inverted** for u_t + F(u)k(x)u_x = 0 and
+ *   u_t + A(x)u_x² = 0: in the coordinate that makes the speed depend on u
+ *   alone, the foot of X = ξ + tΦ(ξ) through Lambert's W or Cardano.
  */
 import type { Config } from "../../text-mode-core";
 import { parseLatex } from "../../text-mode-core";
@@ -1539,6 +1544,347 @@ function coleHopf(p: Problem): Node | undefined {
   );
 }
 
+// ---- characteristics inverted through W or a cubic ---------------------------
+
+/**
+ * g as G(φ(x)): a part of g that is αφ + β (α, β rational) becomes αX + β;
+ * failing that, x = φ⁻¹(X) is put in and f(f⁻¹(·)) cancelled. Undefined when
+ * x is left over. The answer is in X.
+ */
+function inCoordinate(g: Node, phi: Node, x: string): Node | undefined {
+  const X = "X";
+  const phis = DATA_XS.map((v) => at(phi, { [x]: v }));
+  const swap = (node: Node): Node => {
+    if (!dependsOn(node, x)) return node;
+    const vs = DATA_XS.map((v) => at(node, { [x]: v }));
+    if (vs.every(Number.isFinite)) {
+      const alpha = (vs[1] - vs[0]) / (phis[1] - phis[0]);
+      const beta = vs[0] - alpha * phis[0];
+      const fits = vs.every(
+        (v, i) =>
+          Math.abs(alpha * phis[i] + beta - v) <= 1e-9 * (1 + Math.abs(v))
+      );
+      const a = fits ? rationalOf(alpha) : undefined;
+      const b = fits
+        ? rationalOf(Math.abs(beta) < 1e-12 ? 0 : beta)
+        : undefined;
+      if (a && b && !Q.isZero(a)) {
+        const aX = Q.isOne(a) ? id(X) : multiply(numberOf(a), id(X));
+        return Q.isZero(b) ? aX : add(aX, numberOf(b));
+      }
+    }
+    return mapChildNodes(node, swap);
+  };
+  let G: Node | undefined = fold(swap(g));
+  if (dependsOn(G, x)) {
+    const back = solveFor(phi, x, id(X));
+    G = back && cancelInverses(fold(replaceIdentifier(g, x, back)));
+  }
+  if (!G || dependsOn(G, x)) return undefined;
+  const same = DATA_XS.every((v, i) => {
+    const want = at(g, { [x]: v });
+    return (
+      Math.abs(at(G, { [X]: phis[i] }) - want) <= 1e-9 * (1 + Math.abs(want))
+    );
+  });
+  return same ? G : undefined;
+}
+
+const numberOf = (r: Q.Rational): Node =>
+  rationalNode({ n: Number(r.n), d: Number(r.d) });
+
+/** c₀ + c₁v + c₂v² + c₃v³ through f, each rational, or undefined. */
+function cubicIn(f: (v: number) => number): Q.Rational[] | undefined {
+  const c0 = f(0);
+  const m = (f(1) - f(-1)) / 2;
+  const c2 = (f(1) + f(-1)) / 2 - c0;
+  const c3 = (f(2) - c0 - 4 * c2 - 2 * m) / 6;
+  const c1 = m - c3;
+  const fits = [0.5, -1.7, 3.1, 1.3].every((v) => {
+    const want = f(v);
+    return (
+      Number.isFinite(want) &&
+      Math.abs(c0 + c1 * v + c2 * v * v + c3 * v ** 3 - want) <=
+        1e-9 * (1 + Math.abs(want))
+    );
+  });
+  if (!fits) return undefined;
+  const qs = [c0, c1, c2, c3].map((c) =>
+    rationalOf(Math.abs(c) < 1e-12 ? 0 : c)
+  );
+  const out: Q.Rational[] = [];
+  for (const r of qs) {
+    if (!r) return undefined;
+    out.push(r);
+  }
+  return out;
+}
+
+/** A e^{kv} + B through f, each rational, or undefined. */
+function exponentialIn(
+  f: (v: number) => number
+): { A: Q.Rational; k: Q.Rational; B: Q.Rational } | undefined {
+  const d = (v: number) => f(v + 1) - f(v);
+  const ratio = d(1) / d(0);
+  if (!(ratio > 0) || Math.abs(ratio - 1) < 1e-9) return undefined;
+  const k = Math.log(ratio);
+  const A = d(0) / (ratio - 1);
+  const B = f(0) - A;
+  const fits = [0.5, -1.7, 2.3, -0.4].every((v) => {
+    const want = f(v);
+    return (
+      Number.isFinite(want) &&
+      Math.abs(A * Math.exp(k * v) + B - want) <= 1e-9 * (1 + Math.abs(want))
+    );
+  });
+  if (!fits) return undefined;
+  const [kq, Aq, Bq] = [k, A, B].map((c) =>
+    rationalOf(Math.abs(c) < 1e-12 ? 0 : c)
+  );
+  return kq && Aq && Bq ? { A: Aq, k: kq, B: Bq } : undefined;
+}
+
+/**
+ * The foot ξ of the characteristic through (X, s), from X = ξ + sΦ(ξ), as a
+ * formula in X and s. Φ is read from samples:
+ *
+ * - Φ = Ae^{kξ} + B, kA > 0: with Y = X − Bs, kξ + kAs·e^{kξ} = kY, so
+ *   ξ = Y − W₀(kAs·e^{kY})/k, Lambert's W on its principal branch, which is
+ *   the only one since the argument is positive;
+ * - Φ a polynomial of degree ≤ 3: linear, the quadratic root that is X at
+ *   s = 0, or for a cubic, Cardano's formula in the monotone case. Shifted to
+ *   η³ + pη + q = 0 with p > 0 for every s > 0 (c₃ > 0 and 3c₃c₁ ≥ c₂²),
+ *   the one real root is η = −2√(p/3)·sinh(⅓ arsinh((3q/2p)√(3/p))).
+ *
+ * Anything else, or a fold where the map ξ ↦ X stops being one to one, is
+ * left to the numerical solver.
+ */
+function footOf(cfg: Config, Phi: (v: number) => number): Node | undefined {
+  const r = (q: Q.Rational) => `\\left(${Q.toLatex(q)}\\right)`;
+  const cs = cubicIn(Phi);
+  if (cs) {
+    const [c0, c1, c2, c3] = cs;
+    if (Q.isZero(c3) && Q.isZero(c2))
+      return template(cfg, L`\frac{X-${r(c0)}s}{1+${r(c1)}s}`);
+    if (Q.isZero(c3)) {
+      const A = L`${r(c2)}s`;
+      const B = L`\left(1+${r(c1)}s\right)`;
+      const C = L`\left(${r(c0)}s-X\right)`;
+      return template(cfg, L`\frac{-2${C}}{${B}+\sqrt{${B}^{2}-4${A}${C}}}`);
+    }
+    const three = Q.rational(3n);
+    if (
+      Q.isNegative(c3) ||
+      Q.compare(Q.multiply(three, Q.multiply(c3, c1)), Q.multiply(c2, c2)) < 0
+    )
+      return undefined;
+    // a₃ξ³ + a₂ξ² + a₁ξ + a₀ = 0 with ξ = η − a₂/(3a₃).
+    const a3 = L`${r(c3)}s`;
+    const a2 = L`${r(c2)}s`;
+    const a1 = L`\left(1+${r(c1)}s\right)`;
+    const a0 = L`\left(${r(c0)}s-X\right)`;
+    const p = L`\frac{3${a3}${a1}-\left(${a2}\right)^{2}}{3\left(${a3}\right)^{2}}`;
+    const q = L`\frac{2\left(${a2}\right)^{3}-9${a3}${a2}${a1}+27\left(${a3}\right)^{2}${a0}}{27\left(${a3}\right)^{3}}`;
+    const shift = Q.isZero(c2) ? "" : L`-\frac{${r(c2)}}{3${r(c3)}}`;
+    const P = L`\left(${p}\right)`;
+    return template(
+      cfg,
+      L`-2\sqrt{\frac{${P}}{3}}\sinh\left(\frac{1}{3}\operatorname{arcsinh}\left(\frac{3\left(${q}\right)}{2${P}}\sqrt{\frac{3}{${P}}}\right)\right)${shift}`
+    );
+  }
+  const ex = exponentialIn(Phi);
+  if (!ex) return undefined;
+  const { A, k, B } = ex;
+  if (Q.compare(Q.multiply(A, k), Q.ZERO) <= 0) return undefined;
+  const Y = Q.isZero(B) ? "X" : L`\left(X-${r(B)}s\right)`;
+  const kA = Q.multiply(k, A);
+  const z = L`${r(kA)}se^{${r(k)}${Y}}`;
+  return template(
+    cfg,
+    Q.isOne(k)
+      ? L`${Y}-W_{0}\left(${z}\right)`
+      : L`${Y}-\frac{W_{0}\left(${z}\right)}{${r(k)}}`
+  );
+}
+
+/** e^{a − W(z)} as e^a·W(z)/z, and e^{a + W(z)} as e^a·z/W(z). */
+function expOfLambert(node: Node): Node {
+  const inner = mapChildNodes(node, expOfLambert);
+  if (
+    inner.type !== "BinaryOperator" ||
+    inner.name !== "Exponent" ||
+    inner.left.type !== "Identifier" ||
+    inner.left.symbol !== "e"
+  )
+    return inner;
+  const kept: { value: Node; negated: boolean }[] = [];
+  const lambert: { w: Node; z: Node; minus: boolean }[] = [];
+  let factor: Node | undefined;
+  for (const { term, negated } of topLevelTerms(inner.right)) {
+    const plain = term.type === "Negative" ? term.arg : term;
+    const minus = negated !== (term.type === "Negative");
+    if (
+      plain.type === "FunctionCall" &&
+      plain.callee.symbol === "W_0" &&
+      plain.args.length === 1
+    ) {
+      const [z] = plain.args;
+      lambert.push({ w: plain, z, minus });
+      const piece = minus ? divide(plain, z) : divide(z, plain);
+      factor = factor ? multiply(factor, piece) : piece;
+    } else kept.push({ value: term, negated });
+  }
+  if (!factor) return inner;
+  if (!kept.length) return factor;
+  const rest = rebuildSum(kept);
+  // e^a·W(z)/z with z = c·e^a: the e^a cancels, as in W₀(te^X)/t.
+  const [only] = lambert;
+  if (lambert.length === 1 && only.minus) {
+    const { w, z } = only;
+    const plain = tidy(fold(multiply(z, power(id("e"), negative(rest)))));
+    if (!calleesOf(plain).has("exp") && nodeCount(plain) < nodeCount(z))
+      return divide(w, plain);
+  }
+  return multiply(power(id("e"), rest), factor);
+}
+
+/**
+ * Characteristics whose foot needs inverting, in a coordinate that makes the
+ * speed a function of u alone. Two equations reach the same inversion:
+ *
+ * - u_t + F(u)k(x)u_x = 0. With X = ∫dx/k, U_t + F(U)U_X = 0; U is constant
+ *   on X = ξ + sF(G(ξ)), so u = G(ξ).
+ * - u_t + A(x)u_x² + n = 0, A = κâ > 0. With X = ∫dx/√â, U_t + κU_X² + n = 0;
+ *   on the characteristic p = G′(ξ), X = ξ + 2κsG′(ξ), and
+ *   u = G(ξ) + s(κG′(ξ)² − n).
+ *
+ * G is the data written in X, s = t − t₀, and ξ is footOf's. Benchmark P03,
+ * u_t + u/(1 + 3x²)·u_x = 0 with u(x, 0) = e^{x+x³}, is the first with
+ * X = x + x³ and Φ = e^ξ, inverted through W; P04, u_t + (1 + x²)u_x²/2 = 0
+ * with u(x, 0) = arsinh⁴x/4, the second with X = arsinh x and Φ = ξ³, a
+ * monotone cubic.
+ */
+function invertedCharacteristics(p: Problem): Node | undefined {
+  const { E, x, t, g } = p;
+  if (!g || p.keys.length !== 2 || !p.keys.includes("UT")) return undefined;
+  if (!p.keys.includes("Ux")) return undefined;
+  const aT = coefficient(E, "UT");
+  if (!freeOf(aT, [...U_NAMES(p), x, t])) return undefined;
+  const rest = fold(divide(zeroed(E, ["UT"]), aT));
+  if (dependsOn(rest, t)) return undefined;
+  const s = fold(subtract(id(t), number(p.t0)));
+  const finish = (
+    phi: Node,
+    Phi: (G: Node) => (v: number) => number,
+    value: (G: Node, xi: Node) => Node
+  ): Node | undefined => {
+    const G = inCoordinate(g, phi, x);
+    if (!G) return undefined;
+    const xi = footOf(p.cfg, Phi(G));
+    if (!xi) return undefined;
+    const u = replaceIdentifier(expOfLambert(fold(value(G, xi))), "X", phi);
+    // W₀(sz)/s and Cardano's root are 0/0 at s = 0, where u is the data:
+    // the continuous extension, written as the row's first case.
+    const atStart = DATA_XS.every((v) =>
+      Number.isFinite(at(u, { [x]: v, s: 0 }))
+    );
+    const after = replaceIdentifier(u, "s", s);
+    if (atStart) return after;
+    const shape = template(p.cfg, L`\left\{t=0:1,0\right\}`);
+    if (shape.type !== "Piecewise" || shape.condition === true)
+      return undefined;
+    const { condition } = shape;
+    if (condition.type !== "Comparator") return undefined;
+    const piecewise: Node = {
+      ...shape,
+      condition: { ...condition, left: id(t), right: number(p.t0) },
+      consequent: g,
+      alternate: after,
+    };
+    return piecewise;
+  };
+  const atX = (G: Node, v: number) => at(G, { X: v });
+  if (!dependsOn(rest, "U")) {
+    // Hamilton–Jacobi: rest = A(x)·Ux² + n.
+    const A = fold(
+      divide(differentiate(differentiate(rest, "Ux"), "Ux"), number(2))
+    );
+    if (!freeOf(A, U_NAMES(p)) || !dependsOn(rest, "Ux")) return undefined;
+    const n = zeroed(rest, ["Ux"]);
+    if (dependsOn(n, x)) return undefined;
+    const linear = fold(differentiate(rest, "Ux"));
+    if (DATA_XS.some((v) => Math.abs(at(linear, { [x]: v, Ux: 0 })) > 1e-12))
+      return undefined;
+    if (
+      !DATA_XS.every(
+        (v) =>
+          Math.abs(
+            at(rest, { [x]: v, Ux: 1.7 }) -
+              at(A, { [x]: v }) * 1.7 ** 2 -
+              at(n, { [x]: v })
+          ) <
+          1e-9 * (1 + Math.abs(at(rest, { [x]: v, Ux: 1.7 })))
+      )
+    )
+      return undefined;
+    const split = rootSplit(A, x);
+    if (!split) return undefined;
+    const kappa = numberOf(split.kappa);
+    let phi: Node;
+    try {
+      phi = tidy(dropAbs(integrate(tidy(split.overRoot), x), x, DATA_XS));
+    } catch {
+      return undefined;
+    }
+    const k2 = 2 * Q.toNumber(split.kappa);
+    return finish(
+      phi,
+      (G) => {
+        const dG = fold(differentiate(G, "X"));
+        return (v) => k2 * atX(dG, v);
+      },
+      (G, xi) => {
+        const dG = replaceIdentifier(fold(differentiate(G, "X")), "X", xi);
+        const at0 = replaceIdentifier(G, "X", xi);
+        const gain = subtract(multiply(kappa, power(dG, number(2))), n);
+        return add(at0, multiply(id("s"), gain));
+      }
+    );
+  }
+  // Quasilinear: rest = c(x, U)·Ux with c = k(x)F(U).
+  const c = fold(divide(rest, id("Ux")));
+  if (
+    !freeOf(c, ["Ux", "UT"]) ||
+    dependsOn(fold(differentiate(rest, "Ux")), "Ux")
+  )
+    return undefined;
+  if (constantValue(zeroed(rest, ["Ux"])) !== 0) return undefined;
+  const parts = separate(c, x, "U");
+  if (!parts) return undefined;
+  const k = parts.P;
+  const ks = DATA_XS.map((v) => at(k, { [x]: v }));
+  if (
+    !ks.every(
+      (v) => Number.isFinite(v) && v !== 0 && Math.sign(v) === Math.sign(ks[0])
+    )
+  )
+    return undefined;
+  let phi: Node;
+  try {
+    phi = dependsOn(k, x)
+      ? tidy(dropAbs(integrate(fold(divide(number(1), k)), x), x, DATA_XS))
+      : fold(divide(id(x), k));
+  } catch {
+    return undefined;
+  }
+  const F = parts.Qt;
+  return finish(
+    phi,
+    (G) => (v) => at(F, { U: atX(G, v) }),
+    (G, xi) => replaceIdentifier(G, "X", xi)
+  );
+}
+
 /** u_xt = F with u on t = t₀ and on x = x₀. */
 function goursat(p: Problem): Node | undefined {
   const { E, x, t, g, edge } = p;
@@ -1570,12 +1916,23 @@ function goursat(p: Problem): Node | undefined {
 
 // ---- checking ------------------------------------------------------------------
 
+/**
+ * The formula after the start: u itself, or for {t = t₀: g, f} (a formula
+ * whose value at t₀ is its continuous extension) the f.
+ */
+function afterStart(value: Node): Node {
+  return value.type === "Piecewise" && value.alternate.type !== "Piecewise"
+    ? value.alternate
+    : value;
+}
+
 function verifies(p: Problem, value: Node): boolean {
   const { x, t } = p;
-  const derivatives = new Map<string, Node>([["U", value]]);
+  const body = afterStart(value);
+  const derivatives = new Map<string, Node>([["U", body]]);
   try {
     for (const key of p.keys) {
-      let d = value;
+      let d = body;
       for (let i = 0; i < orderIn(key, "x"); i++) d = fold(differentiate(d, x));
       for (let i = 0; i < orderIn(key, "T"); i++) d = fold(differentiate(d, t));
       derivatives.set(key, d);
@@ -1605,7 +1962,7 @@ function verifies(p: Problem, value: Node): boolean {
       if (!close(at(value, bind), want, Math.abs(want))) return false;
     }
     if (p.h) {
-      const ut = fold(differentiate(value, t));
+      const ut = fold(differentiate(body, t));
       const want = at(p.h, bind);
       if (!close(at(ut, bind), want, Math.abs(want))) return false;
     }
@@ -1633,6 +1990,10 @@ const METHODS: [string, (p: Problem) => Node | undefined][] = [
   ],
   ["along the characteristics, solving u = g(x − c(u)t) for u", quasilinear],
   ["by a quadratic ansatz for the Hamilton–Jacobi equation", hamiltonJacobi],
+  [
+    "along the characteristics, their foot found by inverting X = ξ + tΦ(ξ) through Lambert's W or Cardano's formula",
+    invertedCharacteristics,
+  ],
   ["by the Cole–Hopf transform to the heat equation", coleHopf],
   ["by integrating u_xt twice from the two data lines", goursat],
 ];
