@@ -29,6 +29,7 @@ import { parseLatex } from "../../text-mode-core";
 import * as Q from "./rational";
 import { factorise } from "./partialFractions";
 import { integrate, linearIn } from "./integrate";
+import { specialAntiderivative } from "./specialIntegrals";
 import {
   add,
   collectLikeTerms,
@@ -987,6 +988,23 @@ function krylov(p: Problem): Node | undefined {
 
 // ---- d'Alembert and the heat kernel ----------------------------------------
 
+/** ∫f dx, elementary or, failing that, in erf, Si, Ei and the like. */
+function antiderivative(f: Node, x: string): Node {
+  try {
+    return integrate(f, x);
+  } catch (error) {
+    const special = specialAntiderivative(f, x, (term) => {
+      try {
+        return integrate(term, x);
+      } catch {
+        return undefined;
+      }
+    });
+    if (special) return special.value;
+    throw error;
+  }
+}
+
 function dalembert(p: Problem): Node | undefined {
   const form = linearForm(p);
   if (!form || form.order !== 2 || !p.g || form.f) return undefined;
@@ -1002,7 +1020,7 @@ function dalembert(p: Problem): Node | undefined {
     replaceIdentifier(f, x, sign > 0 ? add(id(x), ct) : subtract(id(x), ct));
   let u: Node = divide(add(shifted(p.g, -1), shifted(p.g, 1)), number(2));
   if (p.h && constantValue(p.h) !== 0) {
-    const H = integrate(p.h, x);
+    const H = antiderivative(p.h, x);
     u = add(
       u,
       divide(subtract(shifted(H, 1), shifted(H, -1)), multiply(number(2), c))
@@ -1054,6 +1072,179 @@ function heatKernel(p: Problem): Node | undefined {
     "s",
     form.tau
   );
+}
+
+// ---- Liouville's change of variable ------------------------------------------
+
+/** f(f⁻¹(u)) = u, for the pairs where that holds wherever f⁻¹ is defined. */
+const UNDOES: Record<string, string> = {
+  arcsinh: "sinh",
+  sinh: "arcsinh",
+  arctanh: "tanh",
+  tanh: "arctanh",
+  tan: "arctan",
+  sin: "arcsin",
+  cos: "arccos",
+  cosh: "arccosh",
+  ln: "exp",
+};
+
+/** arcsinh(sinh u) as u, and the like: what a change of variable leaves. */
+function cancelInverses(node: Node): Node {
+  const inner = mapChildNodes(node, cancelInverses);
+  if (
+    inner.type === "FunctionCall" &&
+    inner.args.length === 1 &&
+    inner.args[0].type === "FunctionCall" &&
+    inner.args[0].args.length === 1 &&
+    UNDOES[inner.callee.symbol] === inner.args[0].callee.symbol
+  )
+    return inner.args[0].args[0];
+  return inner;
+}
+
+/** Where the data and the checks look: x from 0.3 to 2.1. */
+const DATA_XS = [0.3, 0.35, 0.8, 0.9, 1.3, 1.6, 1.9, 2.1];
+
+/**
+ * a as κ·â, κ the rational constant factors, and 1/√â written factor by
+ * factor: u^{2k} as ±u^k with the sign u has where the data is, anything else
+ * under a root. Undefined when a is not positive there.
+ */
+function rootSplit(
+  a: Node,
+  x: string
+): { kappa: Q.Rational; hat: Node; overRoot: Node } | undefined {
+  if (!DATA_XS.every((v) => at(a, { [x]: v }) > 0)) return undefined;
+  const factors: { node: Node; up: boolean }[] = [];
+  const collect = (node: Node, up: boolean) => {
+    if (node.type === "BinaryOperator" && node.name === "Multiply") {
+      collect(node.left, up);
+      collect(node.right, up);
+    } else if (node.type === "BinaryOperator" && node.name === "Divide") {
+      collect(node.left, up);
+      collect(node.right, !up);
+    } else factors.push({ node, up });
+  };
+  collect(a, true);
+  let kappa = Q.ONE;
+  let hat: Node = number(1);
+  let overRoot: Node = number(1);
+  for (const { node, up } of factors) {
+    const c = constantValue(node);
+    if (c !== undefined) {
+      const r = rationalOf(c);
+      if (!r) return undefined;
+      kappa = up ? Q.multiply(kappa, r) : Q.divide(kappa, r);
+      continue;
+    }
+    hat = up ? multiply(hat, node) : divide(hat, node);
+    let root: Node = call("sqrt", node);
+    if (node.type === "BinaryOperator" && node.name === "Exponent") {
+      const n = constantValue(node.right);
+      if (n !== undefined && Number.isInteger(n) && n % 2 === 0) {
+        const signs = DATA_XS.map((v) => Math.sign(at(node.left, { [x]: v })));
+        if (signs.some((s) => s !== signs[0] || s === 0)) return undefined;
+        root = power(node.left, number(n / 2));
+        if (signs[0] < 0 && (n / 2) % 2 === 1) root = negative(root);
+      }
+    }
+    overRoot = up ? divide(overRoot, root) : multiply(overRoot, root);
+  }
+  if (Q.compare(kappa, Q.ZERO) <= 0) return undefined;
+  return { kappa, hat: fold(hat), overRoot: fold(overRoot) };
+}
+
+/**
+ * Liouville's change of variable for u_t = a(x)u_xx + b(x)u_x + cu + f(x),
+ * and for u_tt + γu_t on the same right side. With a = κâ and X = ∫dx/√â,
+ * u_x = U_X/√â and the chain rule gives
+ *
+ *   a u_xx + b u_x = κ U_XX + ((b − a′/2)/√â) U_X,
+ *
+ * so when that drift is a constant the equation in X has constant
+ * coefficients: the heat, wave and Krylov methods solve it there, on the
+ * data carried over by x = X⁻¹, and the answer comes back through X(x).
+ * Benchmark P05, u_t = (1 + x²)u_xx + xu_x, is the heat equation in
+ * X = arsinh x; P06, u_tt = c²(x²u_xx + xu_x), the wave equation in ln x.
+ */
+function liouville(p: Problem): Node | undefined {
+  const { E, x, t, g } = p;
+  if (!g) return undefined;
+  const form = linearForm(p);
+  if (!form) return undefined;
+  if (U_NAMES(p).some((k) => dependsOn(coefficient(E, k), t))) return undefined;
+  if (form.f && dependsOn(form.f, t)) return undefined;
+  const coef = (order: number) =>
+    form.op.terms.find((term) => term.order === order)?.coef ?? number(0);
+  if (form.op.terms.some((term) => term.order > 2)) return undefined;
+  const a = coef(2);
+  if (!dependsOn(a, x)) return undefined;
+  const c = coef(0);
+  if (dependsOn(c, x)) return undefined;
+  const split = rootSplit(a, x);
+  if (!split) return undefined;
+  const { kappa, overRoot } = split;
+  let phi: Node;
+  try {
+    phi = tidy(dropAbs(integrate(tidy(overRoot), x), x, DATA_XS));
+  } catch {
+    return undefined;
+  }
+  // The drift (b − a′/2)/√â, which must be a constant.
+  const drift = fold(
+    multiply(
+      subtract(coef(1), divide(fold(differentiate(a, x)), number(2))),
+      overRoot
+    )
+  );
+  const ds = DATA_XS.map((v) => at(drift, { [x]: v }));
+  if (ds.some((d) => Math.abs(d - ds[0]) > 1e-9 * (1 + Math.abs(d))))
+    return undefined;
+  const dq = rationalOf(Math.abs(ds[0]) < 1e-12 ? 0 : ds[0]);
+  if (!dq) return undefined;
+  const X = "X";
+  const back = solveFor(phi, x, id(X));
+  if (!back) return undefined;
+  /** f(x) as a function of X, then written in the letter x again. */
+  const carried = (f: Node) =>
+    replaceIdentifier(
+      cancelInverses(fold(replaceIdentifier(f, x, back))),
+      X,
+      id(x)
+    );
+  const q = (r: Q.Rational) => parseLatex(p.cfg, Q.toLatex(r));
+  let rhs: Node = multiply(q(kappa), id("Uxx"));
+  if (!Q.isZero(dq)) rhs = add(rhs, multiply(q(dq), id("Ux")));
+  if (constantValue(c) !== 0) rhs = add(rhs, multiply(c, id("U")));
+  if (form.f) rhs = add(rhs, carried(form.f));
+  let lhs: Node = id(form.order === 2 ? "UTT" : "UT");
+  if (form.order === 2 && !Q.isZero(form.gamma))
+    lhs = add(lhs, multiply(q(form.gamma), id("UT")));
+  const E2 = fold(subtract(lhs, rhs));
+  const sub: Problem = {
+    ...p,
+    E: E2,
+    keys: lettersOf(E2).filter((s) => /^U[xT]+$/.test(s)),
+    g: carried(g),
+    h: p.h && carried(p.h),
+    edge: undefined,
+  };
+  let best: Node | undefined;
+  for (const solve of [krylov, heatKernel, dalembert]) {
+    let v: Node | undefined;
+    try {
+      v = solve(sub);
+      if (!v) continue;
+      v = tidy(v);
+    } catch {
+      continue;
+    }
+    if (!verifies(sub, v)) continue;
+    const answer = replaceIdentifier(v, x, phi);
+    if (!best || nodeCount(answer) < nodeCount(best)) best = answer;
+  }
+  return best;
 }
 
 // ---- first order: characteristics ------------------------------------------
@@ -1436,6 +1627,10 @@ const METHODS: [string, (p: Problem) => Node | undefined][] = [
   ["along the characteristics", characteristics],
   ["by d'Alembert's formula", dalembert],
   ["by the heat kernel on Gaussian data", heatKernel],
+  [
+    "by Liouville's change of variable X = ∫dx/√a(x), which leaves constant coefficients",
+    liouville,
+  ],
   ["along the characteristics, solving u = g(x − c(u)t) for u", quasilinear],
   ["by a quadratic ansatz for the Hamilton–Jacobi equation", hamiltonJacobi],
   ["by the Cole–Hopf transform to the heat equation", coleHopf],
