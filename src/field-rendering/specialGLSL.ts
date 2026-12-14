@@ -13,6 +13,7 @@
  *
  * Needs `vtGamma`, `vtErf` and `vtUndefined` from GLSL_PRELUDE.
  */
+import { FAMILY_GLSL, FAMILY_GLSL_FUNCTIONS } from "./familyGLSL";
 
 export const SPECIAL_GLSL = `
 const float VT_EULER = 0.57721566490153286;
@@ -463,6 +464,7 @@ float vtMittagLeffler(float a, float b, float z) {
   }
   return sum;
 }
+${FAMILY_GLSL}
 `;
 
 interface SpecialSpec {
@@ -498,6 +500,9 @@ export const SPECIAL_GLSL_FUNCTIONS: Record<string, SpecialSpec> = {
     arity: [3],
     emit: ([a, b, z]) => `vtMittagLeffler(${a}, ${b}, ${z})`,
   },
+  // The subscripted families, after the variable-subscript translation;
+  // BesselJ among them, now of any order.
+  ...FAMILY_GLSL_FUNCTIONS,
 };
 
 /** Subscripted names that are special functions, not variables, when called. */

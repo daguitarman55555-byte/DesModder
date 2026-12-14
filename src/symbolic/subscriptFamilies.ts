@@ -815,19 +815,28 @@ function pairRecursion(
 ): string[] {
   const p = params.join(",");
   const v = "v_{sf}";
+  // The pair (f_{n-1}, f_n) is a point, not a two-element list: a field
+  // calls the family at a list of grid points, and a list of lists is
+  // refused ("Cannot store a list of numbers in a list", measured
+  // 2026-12-14), where a list of points is not.
+  // The base must depend on every parameter too: with x a list, a base of
+  // (0, 1) alone never reached the recursion's end (measured 2026-12-14).
+  const zero = params.join("+");
+  const point = (pair: string) =>
+    `\\left(${pair.slice(6, -7)}\\right)+0\\left(${zero},${zero}\\right)`;
   return [
-    `${op(`${name}s`)}${L(`${v},n,${p}`)}=${B(`${at(v, "2")},${stepNext}`)}`,
+    `${op(`${name}s`)}${L(`${v},n,${p}`)}=${L(`${v}.y,${stepNext}`)}`,
     `${op(`${name}r`)}${L(`n,${p}`)}=${pw(
       // ≤, not =: Desmos evaluates every branch of a piecewise, so a branch
       // not taken (order 0, or ½) must still end.
-      `n\\le ${start}:${first}`,
+      `n\\le ${start}:${point(first)}`,
       fn(`${name}s`, fn(`${name}r`, `n-1`, ...params), "n", ...params)
     )}`,
   ];
 }
-const prev = `\\left[2\\right]`;
-const V2 = "v_{sf}\\left[2\\right]";
-const V1 = "v_{sf}\\left[1\\right]";
+const prev = `.y`;
+const V2 = "v_{sf}.y";
+const V1 = "v_{sf}.x";
 
 const J0S = sum(
   "0",

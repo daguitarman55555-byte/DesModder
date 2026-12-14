@@ -10,6 +10,10 @@
  * field that is not the one in the expression list.
  */
 
+import {
+  expandFixedOrders,
+  translateRow,
+} from "../symbolic/variableSubscripts";
 import { canonicalIdentifier, IDENTIFIER_SOURCE } from "./identifiers";
 import {
   SPECIAL_GLSL,
@@ -780,9 +784,12 @@ export function bareArgumentEnd(
  *   does too.
  */
 export function rewriteLatexSugar(latex: string): string {
+  // J_2(x), P_n(x), H_5 and the other subscripted families read as the
+  // graph reads them (variable subscripts), whole orders written out.
+  const families = expandFixedOrders(translateRow(latex));
   // The space after the last \cdot keeps it from running into a letter
   // after it, which would read as one command, `\cdotx`.
-  let out = latex.replace(
+  let out = families.replace(
     /\\%\s*\\operatorname\{of\}/g,
     String.raw`\cdot0.01\cdot `
   );

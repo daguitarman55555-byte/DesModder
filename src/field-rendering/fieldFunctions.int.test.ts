@@ -417,6 +417,107 @@ const SPECIAL_CASES: [
     1e-4,
   ],
   [R`E_{ML}\left(1,2,y\right)`, "E_ML", (_, y) => [1, 2, y], 1e-4],
+  // The subscripted families (familyGLSL.ts), typed as a course writes them.
+  [R`J_{2}\left(3x+4\right)`, "BesselJ", (x) => [2, 3 * x + 4], 1e-4],
+  [R`J_{1.5}\left(x+2\right)`, "BesselJ", (x) => [1.5, x + 2], 1e-4],
+  [R`J_{-0.3}\left(5x+7\right)`, "BesselJ", (x) => [-0.3, 5 * x + 7], 1e-4],
+  [R`Y_{0}\left(x+2\right)`, "BesselY", (x) => [0, x + 2], 1e-4],
+  [R`Y_{2.5}\left(4x+6\right)`, "BesselY", (x) => [2.5, 4 * x + 6], 1e-4],
+  [R`I_{1}\left(2x\right)`, "BesselI", (x) => [1, 2 * x], 1e-4],
+  [R`I_{0.5}\left(x+2\right)`, "BesselI", (x) => [0.5, x + 2], 1e-4],
+  [R`K_{0}\left(x+2\right)`, "BesselK", (x) => [0, x + 2], 1e-4],
+  [R`K_{1.3}\left(x+1.5\right)`, "BesselK", (x) => [1.3, x + 1.5], 1e-4],
+  [R`j_{2}\left(4x\right)`, "SphJ", (x) => [2, 4 * x], 1e-4],
+  [R`j_{6}\left(3x+4\right)`, "SphJ", (x) => [6, 3 * x + 4], 1e-4],
+  [R`y_{1}\left(x+2\right)`, "SphY", (x) => [1, x + 2], 1e-4],
+  [R`i_{2}\left(x\right)`, "SphI", (x) => [2, x], 1e-4],
+  [R`k_{2}\left(x+2\right)`, "SphK", (x) => [2, x + 2], 1e-4],
+  [R`Q_{3}\left(\frac{x}{3}\right)`, "LegendreQ", (x) => [3, x / 3], 1e-4],
+  [
+    R`P_{4}^{2}\left(\frac{x}{3}\right)`,
+    "AssocLegendre",
+    (x) => [4, 2, x / 3],
+    1e-4,
+  ],
+  [
+    R`P_{3}^{\left(0.5,1.5\right)}\left(\frac{x}{3}\right)`,
+    "JacobiP",
+    (x) => [3, 0.5, 1.5, x / 3],
+    1e-4,
+  ],
+  [R`T_{2.5}\left(\frac{x}{3}\right)`, "ChebyshevT", (x) => [2.5, x / 3], 1e-4],
+  [R`U_{3}\left(x\right)`, "ChebyshevU", (x) => [3, x], 1e-4],
+  [R`D_{3}\left(x\right)`, "ParabolicD", (x) => [3, x], 1e-4],
+  [
+    R`\operatorname{Li}_{2}\left(\frac{x}{3}\right)`,
+    "PolyLog",
+    (x) => [2, x / 3],
+    1e-4,
+  ],
+  [
+    R`\operatorname{Li}_{3}\left(\frac{y}{1.3}\right)`,
+    "Li_3",
+    (_, y) => [y / 1.3],
+    1e-4,
+  ],
+  [
+    R`\operatorname{Ti}_{2}\left(\frac{x}{3}\right)`,
+    "Ti_2",
+    (x) => [x / 3],
+    1e-4,
+  ],
+  [R`\chi_{2}\left(\frac{x}{3}\right)`, "LegendreChi", (x) => [2, x / 3], 1e-4],
+  [R`\zeta\left(3,x+2\right)`, "HurwitzZeta", (x) => [3, x + 2], 1e-4],
+  [
+    R`\psi^{\left(1\right)}\left(x+2\right)`,
+    "Polygamma",
+    (x) => [1, x + 2],
+    1e-4,
+  ],
+  [
+    R`W_{-1}\left(-\frac{0.2}{\left(x+2\right)^{2}}\right)`,
+    "LambertW",
+    (x) => [-1, -0.2 / (x + 2) ** 2],
+    1e-4,
+  ],
+  [R`\theta_{3}\left(x,0.4\right)`, "JacobiTheta", (x) => [3, x, 0.4], 1e-4],
+  [R`\operatorname{sn}\left(x,0.7\right)`, "sn", (x) => [x, 0.7], 1e-4],
+  [R`\operatorname{dn}\left(x,0.3\right)`, "dn", (x) => [x, 0.3], 1e-4],
+  [R`\operatorname{Ai}\left(2x\right)`, "Ai", (x) => [2 * x], 1e-4],
+  [R`\operatorname{Ai}\left(4x\right)`, "Ai", (x) => [4 * x], 1e-4],
+  [R`\operatorname{Bi}\left(3x\right)`, "Bi", (x) => [3 * x], 1e-4],
+  [R`H_{4}\left(x\right)`, "HermiteH", (x) => [4, x], 1e-4],
+  [R`L_{3}^{0.5}\left(x\right)`, "LaguerreL", (x) => [3, 0.5, x], 1e-4],
+  [
+    R`C_{3}^{\left(1.5\right)}\left(\frac{x}{3}\right)`,
+    "GegenbauerC",
+    (x) => [3, 1.5, x / 3],
+    1e-4,
+  ],
+  [R`B_{5}\left(x\right)`, "BernoulliB", (x) => [5, x], 1e-4],
+  [R`C_{x+5.3}`, "Catalan", (x) => [x + 5.3], 1e-4],
+  [R`H_{x+3}`, "Harmonic", (x) => [x + 3], 1e-4],
+  [R`L_{x+3}`, "Lucas", (x) => [x + 3], 1e-4],
+  [R`F_{x+3}`, "Fib", (x) => [x + 3], 1e-4],
+  [R`E_{2}\left(x+1.5\right)`, "ExpIntE", (x) => [2, x + 1.5], 1e-4],
+  [
+    R`\operatorname{Struve}_{0}\left(3x+4\right)`,
+    "StruveH",
+    (x) => [0, 3 * x + 4],
+    1e-4,
+  ],
+  [
+    R`\operatorname{Struve}_{0.5}\left(x+1.5\right)`,
+    "StruveH",
+    (x) => [0.5, x + 1.5],
+    1e-4,
+  ],
+  [
+    R`\operatorname{StruveL}_{1}\left(x+1.5\right)`,
+    "StruveL",
+    (x) => [1, x + 1.5],
+    1e-4,
+  ],
 ];
 
 /**
@@ -468,19 +569,30 @@ testWithPageAndOpts(
       if (!(error <= tolerance))
         mismatches.push(`${latex}: reference ${reference}, GPU ${value}`);
     }
-    // A fractional order is refused rather than drawn wrong.
+    // A fractional order is no longer refused (2026-12-14): Schläfli's
+    // integral draws it, here against J_{1/2}(x) = sqrt(2/(pi x)) sin x,
+    // and undefined for x < 0.
     const half = compileFieldComponentToGLSL(
       R`\operatorname{BesselJ}\left(0.5,x\right)`,
       env
     );
-    if (half.ok) {
+    if (!half.ok) mismatches.push(`BesselJ(0.5, x): refused`);
+    else {
       const gpu = await gpuValues(
         driver,
         half.glsl,
         half.helpers.map((h) => h.glsl).join("\n")
       );
-      if (Array.isArray(gpu) && gpu.some((v) => Number.isFinite(v)))
-        mismatches.push(`BesselJ(0.5, x): finite ${gpu.join(", ")}`);
+      POINTS.forEach(([x], k) => {
+        const exact =
+          x > 0 ? Math.sqrt(2 / (Math.PI * x)) * Math.sin(x) : undefined;
+        const value = Array.isArray(gpu) ? gpu[k] : NaN;
+        const ok =
+          exact === undefined
+            ? !Number.isFinite(value)
+            : Math.abs(value - exact) < 1e-5;
+        if (!ok) mismatches.push(`BesselJ(0.5, ${x}): ${value}, not ${exact}`);
+      });
     }
     expect(mismatches).toEqual([]);
   }
