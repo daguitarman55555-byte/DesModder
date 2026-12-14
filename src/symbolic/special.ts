@@ -1056,12 +1056,13 @@ export const SPECIAL_FUNCTIONS: readonly SpecialFunction[] = [
     arity: 2,
     evaluate: besselJ,
     definitions: [
-      // Bessel's integral is J_n for whole n only, so any other order is
-      // undefined rather than a finite wrong value (2026-11-24 review).
-      `\\operatorname{BesselJ}${L("n,z")}=\\left\\{\\operatorname{mod}${L("n,1")}=0:\\frac{1}{\\pi}\\int_{0}^{\\pi}\\cos${L(`n${U}-z\\sin${L(U)}`)}d${U}\\right\\}`,
+      // Whole n: Bessel's integral. Any other order (z > 0): the power
+      // series near 0, Schläfli's integral beyond, where the series would
+      // cancel; the infinite bound is Desmos's own (measured 2026-12-14).
+      `\\operatorname{BesselJ}${L("n,z")}=\\left\\{\\operatorname{mod}${L("n,1")}=0:\\frac{1}{\\pi}\\int_{0}^{\\pi}\\cos${L(`n${U}-z\\sin${L(U)}`)}d${U},z=0:\\left\\{n>0:0\\right\\},0<z\\le4:${L(`\\sum_{${U}=0}^{40}\\frac{\\left(-1\\right)^{${U}}${L("\\frac{z}{2}")}^{2${U}+n}}{${U}!${L(`${U}+n`)}!}`)},z>4:\\frac{1}{\\pi}\\int_{0}^{\\pi}\\cos${L(`n${U}-z\\sin${L(U)}`)}d${U}-\\frac{\\sin${L("n\\pi")}}{\\pi}\\int_{0}^{\\infty}e^{-z\\sinh${L(U)}-n${U}}d${U}\\right\\}`,
     ],
     needs: [],
-    domain: "whole orders n (Bessel's integral); BesselJ(n, z) is J_n(z)",
+    domain: "any order; z > 0 for an order that is not whole",
   },
   {
     symbol: "BesselI",
@@ -1070,11 +1071,12 @@ export const SPECIAL_FUNCTIONS: readonly SpecialFunction[] = [
     arity: 2,
     evaluate: besselI,
     definitions: [
-      // Whole orders only, as for BesselJ: the integral is I_n for whole n.
-      `\\operatorname{BesselI}${L("n,z")}=\\left\\{\\operatorname{mod}${L("n,1")}=0:\\frac{1}{\\pi}\\int_{0}^{\\pi}e^{z\\cos${L(U)}}\\cos${L(`n${U}`)}d${U}\\right\\}`,
+      // As for BesselJ: the integral at whole n; the series near 0 and
+      // Schläfli's integral beyond for any other order, z > 0.
+      `\\operatorname{BesselI}${L("n,z")}=\\left\\{\\operatorname{mod}${L("n,1")}=0:\\frac{1}{\\pi}\\int_{0}^{\\pi}e^{z\\cos${L(U)}}\\cos${L(`n${U}`)}d${U},z=0:\\left\\{n>0:0\\right\\},0<z\\le4:${L(`\\sum_{${U}=0}^{40}\\frac{${L("\\frac{z}{2}")}^{2${U}+n}}{${U}!${L(`${U}+n`)}!}`)},z>4:\\frac{1}{\\pi}\\int_{0}^{\\pi}e^{z\\cos${L(U)}}\\cos${L(`n${U}`)}d${U}-\\frac{\\sin${L("n\\pi")}}{\\pi}\\int_{0}^{\\infty}e^{-z\\cosh${L(U)}-n${U}}d${U}\\right\\}`,
     ],
     needs: [],
-    domain: "whole orders n; BesselI(n, z) is I_n(z)",
+    domain: "any order; z > 0 for an order that is not whole",
   },
   {
     symbol: "W_0",
