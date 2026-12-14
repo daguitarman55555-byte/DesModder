@@ -15,7 +15,7 @@
 //   O10: a coupled system; the harness has no check for systems yet.
 //   P06: the wave speed c is a slider, c = 2.
 //   P07–P09: polar problems written in x and y, their boundary circles as
-//        u(cos θ, sin θ) = … rows, which the plugin does not read yet.
+//        u(cos θ, sin θ) = … rows.
 //
 // Indefinite integrals are checked by F′ = f, ODEs by their residual and
 // data, PDEs by their residual and by the known solution along one line;

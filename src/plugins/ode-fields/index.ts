@@ -903,9 +903,11 @@ export default class ODEFields extends PluginController<Settings> {
           } else {
             if (d.what === "initial") field.data.initial = d;
             else if (d.what === "velocity") field.data.velocity = d.f;
+            else if (d.what === "circle")
+              (field.data.circles ??= []).push(d.circle);
             else field.data.boundaries.push(d.boundary);
             this.statuses.set(row.id, {
-              text: `${d.what === "boundary" ? "Boundary value" : "Initial value"} · linked to the PDE in ${field.ev.unknown}`,
+              text: `${d.what === "circle" ? `Boundary value on the circle r = ${short(d.circle.R)}` : d.what === "boundary" ? "Boundary value" : "Initial value"} · linked to the PDE in ${field.ev.unknown}`,
               error: false,
             });
           }
@@ -972,7 +974,7 @@ export default class ODEFields extends PluginController<Settings> {
           }
         const missing =
           ev.timeOrder === 0
-            ? data.boundaries.length
+            ? data.boundaries.length || data.circles?.length
               ? ""
               : `give its edges below it, as ${unknown}(0, y) = … and ${unknown}(x, 1) = …`
             : !data.initial
@@ -2533,10 +2535,12 @@ export default class ODEFields extends PluginController<Settings> {
     if (pending) this.requestDraw();
     const u = ev.unknown;
     const parts = [field.base ?? "PDE"];
-    const open = domain.edges
-      .slice(0, ev.dims)
-      .flat()
-      .filter((e) => !e).length;
+    const open = domain.circles
+      ? 0
+      : domain.edges
+          .slice(0, ev.dims)
+          .flat()
+          .filter((e) => !e).length;
     if (ev.dims === 2) {
       const t = steady ? 0 : Math.min(tSlider ?? 0, run.t);
       const profile = part(profileAt(run, t));

@@ -28,6 +28,8 @@
  * - **Characteristics inverted** for u_t + F(u)k(x)u_x = 0 and
  *   u_t + A(x)u_x² = 0: in the coordinate that makes the speed depend on u
  *   alone, the foot of X = ξ + tΦ(ξ) through Lambert's W or Cardano.
+ * - **Polar separation** for Laplace, Poisson and Helmholtz on a disk or an
+ *   annulus with data on its circles, u(R cos θ, R sin θ) = h(θ).
  */
 import type { Config } from "../../text-mode-core";
 import { parseLatex } from "../../text-mode-core";
@@ -35,6 +37,7 @@ import * as Q from "./rational";
 import { factorise } from "./partialFractions";
 import { integrate, linearIn } from "./integrate";
 import { specialAntiderivative } from "./specialIntegrals";
+import { besselJ } from "../symbolic/special";
 import {
   add,
   collectLikeTerms,
@@ -101,6 +104,31 @@ interface Problem {
   h?: Node;
   t0: number;
   edge?: { x0: number; k: Node };
+  /** Steady data on circles: u(R cos θ, R sin θ) = h(θ). */
+  circles?: Circle[];
+}
+
+interface Circle {
+  R: number;
+  /** The row's angle letter, and h in it. */
+  theta: string;
+  h: Node;
+}
+
+/** A row's (A, B) as (R cos θ, R sin θ): R and θ's letter, or undefined. */
+function circleOf(A: Node, B: Node): { R: number; theta: string } | undefined {
+  const letters = lettersOf(A);
+  if (letters.length !== 1 || lettersOf(B).join() !== letters[0])
+    return undefined;
+  const [theta] = letters;
+  const R = at(A, { [theta]: 0 });
+  if (!(R > 0)) return undefined;
+  const fits = [0.3, 1.1, 2.5, 4.2].every(
+    (v) =>
+      Math.abs(at(A, { [theta]: v }) - R * Math.cos(v)) < 1e-12 * (1 + R) &&
+      Math.abs(at(B, { [theta]: v }) - R * Math.sin(v)) < 1e-12 * (1 + R)
+  );
+  return fits ? { R, theta } : undefined;
 }
 
 const orderIn = (key: string, letter: "x" | "T") =>
@@ -196,6 +224,15 @@ function readProblem(cfg: Config, rows: PDERows): Problem {
       else if (d === t) p.h = value;
     } else if (NUMBER.test(a) && b === t && !d)
       p.edge = { x0: Number(a), k: value };
+    else if (!d) {
+      let circle: { R: number; theta: string } | undefined;
+      try {
+        circle = circleOf(fold(named(parse(a))), fold(named(parse(b))));
+      } catch {
+        circle = undefined;
+      }
+      if (circle) (p.circles ??= []).push({ ...circle, h: value });
+    }
   }
   return p;
 }
@@ -1885,6 +1922,381 @@ function invertedCharacteristics(p: Problem): Node | undefined {
   );
 }
 
+// ---- polar separation on disks and annuli --------------------------------------
+
+interface Mode {
+  n: number;
+  c: Q.Rational;
+  d: Q.Rational;
+}
+
+/**
+ * f(θ) as Σ cₙ cos nθ + dₙ sin nθ, each coefficient rational, from 64
+ * samples; undefined unless those modes give f back between the samples
+ * (data that is not a trigonometric polynomial).
+ */
+function fourierModes(f: (th: number) => number): Mode[] | undefined {
+  const N = 64;
+  const vals = Array.from({ length: N }, (_, k) => f((2 * Math.PI * k) / N));
+  if (!vals.every(Number.isFinite)) return undefined;
+  const out: Mode[] = [];
+  for (let n = 0; n < N / 2; n++) {
+    let c = 0;
+    let d = 0;
+    vals.forEach((v, k) => {
+      const a = (2 * Math.PI * n * k) / N;
+      c += v * Math.cos(a);
+      d += v * Math.sin(a);
+    });
+    c *= (n === 0 ? 1 : 2) / N;
+    d *= 2 / N;
+    const cq = rationalOf(Math.abs(c) < 1e-10 ? 0 : c);
+    const dq = rationalOf(Math.abs(d) < 1e-10 ? 0 : d);
+    if (!cq || !dq) return undefined;
+    if (!Q.isZero(cq) || !Q.isZero(dq)) out.push({ n, c: cq, d: dq });
+  }
+  const back = (th: number) =>
+    out.reduce(
+      (s, m) =>
+        s +
+        Q.toNumber(m.c) * Math.cos(m.n * th) +
+        Q.toNumber(m.d) * Math.sin(m.n * th),
+      0
+    );
+  const ok = [0.37, 1.9, 3.3, 5.1].every((th) => {
+    const want = f(th);
+    return Math.abs(back(th) - want) <= 1e-9 * (1 + Math.abs(want));
+  });
+  return ok ? out : undefined;
+}
+
+/** Re (x + iy)ⁿ and Im (x + iy)ⁿ, r^n cos nθ and r^n sin nθ, as LaTeX. */
+function harmonicLatex(n: number, x: string, y: string): [string, string] {
+  const re: string[] = [];
+  const im: string[] = [];
+  let binom = 1;
+  for (let k = 0; k <= n; k++) {
+    if (k > 0) binom = (binom * (n - k + 1)) / k;
+    const sign = k % 4 === 2 || k % 4 === 3 ? -1 : 1;
+    const pow = (v: string, e: number) =>
+      e === 0 ? "" : e === 1 ? v : `${v}^{${e}}`;
+    const mono = `${pow(x, n - k)}${pow(y, k)}` || "1";
+    const c = sign * binom;
+    const term = `${c < 0 ? "-" : "+"}${Math.abs(c) === 1 && mono !== "1" ? "" : Math.abs(c)}${mono === "1" ? "" : mono}`;
+    (k % 2 === 0 ? re : im).push(term);
+  }
+  const join = (ts: string[]) =>
+    ts.length ? ts.join("").replace(/^\+/, "") : "0";
+  return [join(re), join(im)];
+}
+
+/** (√u)^{2k} as u^k, which a radial formula in r = √(x² + y²) leaves. */
+function rootPowers(node: Node): Node {
+  const inner = mapChildNodes(node, rootPowers);
+  if (
+    inner.type === "BinaryOperator" &&
+    inner.name === "Exponent" &&
+    inner.left.type === "FunctionCall" &&
+    inner.left.callee.symbol === "sqrt"
+  ) {
+    const n = constantValue(inner.right);
+    if (n !== undefined && Number.isInteger(n) && n % 2 === 0)
+      return n === 2
+        ? inner.left.args[0]
+        : power(inner.left.args[0], number(n / 2));
+  }
+  return inner;
+}
+
+/**
+ * A solution V of ΔV = F, and V's value on a circle of radius R as a node
+ * (radial part) plus a function of θ (the rest). F's terms must each be
+ * radial, f(r), or a polynomial in x and y:
+ *
+ * - radial: (rV′)′ = r f, so V′ = (1/r)∫₀ʳ ρf(ρ)dρ, smooth at 0, and V = ∫V′;
+ * - a polynomial P homogeneous of degree m: Q = Σₖ αₖ r^{2k+2} ΔᵏP with
+ *   α₀ = 1/(4(m+1)), αₖ = −αₖ₋₁/(4(k+1)(m−k+1)), since in the plane
+ *   Δ(r^{2a}h) = 4a(a+m′)r^{2a−2}h + r^{2a}Δh for h of degree m′.
+ */
+function poissonParticular(
+  cfg: Config,
+  F: Node,
+  x: string,
+  y: string
+): { V: Node; radialAt: (R: number) => Node; rest: Node } | undefined {
+  const r2 = add(power(id(x), number(2)), power(id(y), number(2)));
+  const radial: Node[] = [];
+  const poly: Node[] = [];
+  const isRadial = (term: Node) =>
+    [
+      [0.3, 0.4],
+      [-0.7, 0.2],
+      [0.5, -0.9],
+    ].every(([a, b]) => {
+      const v = at(term, { [x]: a, [y]: b });
+      const w = at(term, { [x]: Math.hypot(a, b), [y]: 0 });
+      return Number.isFinite(v) && Math.abs(v - w) <= 1e-10 * (1 + Math.abs(v));
+    });
+  const degreeOf = (term: Node): number | undefined => {
+    const ms = [
+      [0.7, 0.4],
+      [-0.3, 1.1],
+    ].map(([a, b]) => {
+      const v = at(term, { [x]: a, [y]: b });
+      return Math.log2(at(term, { [x]: 2 * a, [y]: 2 * b }) / v);
+    });
+    const m = Math.round(ms[0]);
+    return ms.every((v) => Math.abs(v - m) < 1e-9) && m >= 0 ? m : undefined;
+  };
+  const isPolynomial = (term: Node): boolean => {
+    let ok = true;
+    visit(term, (n) => {
+      if (n.type === "Identifier") ok &&= n.symbol === x || n.symbol === y;
+      else if (n.type === "BinaryOperator" && n.name === "Exponent") {
+        const k = constantValue(n.right);
+        ok &&= k !== undefined && Number.isInteger(k) && k >= 0;
+      } else if (n.type === "BinaryOperator" && n.name === "Divide")
+        ok &&= !dependsOn(n.right, x) && !dependsOn(n.right, y);
+      else if (n.type === "FunctionCall") ok = false;
+    });
+    return ok;
+  };
+  /** F's terms, a sign in front of a sum handed to each. */
+  const spread = (node: Node, minus: boolean): void => {
+    if (node.type === "Negative") {
+      spread(node.arg, !minus);
+      return;
+    }
+    if (
+      node.type === "BinaryOperator" &&
+      (node.name === "Add" || node.name === "Subtract")
+    ) {
+      spread(node.left, minus);
+      spread(node.right, node.name === "Subtract" ? !minus : minus);
+      return;
+    }
+    const signed = minus ? negative(node) : node;
+    (isPolynomial(node) ? poly : radial).push(signed);
+  };
+  spread(F, false);
+  if (radial.length && !isRadial(radial.reduce((a, b) => add(a, b))))
+    return undefined;
+  const r = "r";
+  let Vr: Node = number(0);
+  if (radial.length) {
+    const T = fold(
+      replaceIdentifier(
+        replaceIdentifier(
+          radial.reduce((a, b) => add(a, b)),
+          y,
+          number(0)
+        ),
+        x,
+        id(r)
+      )
+    );
+    try {
+      const I1 = antiderivative(fold(multiply(id(r), T)), r);
+      const I = fold(subtract(I1, replaceIdentifier(I1, r, number(0))));
+      Vr = antiderivative(tidy(divide(I, id(r))), r);
+    } catch {
+      return undefined;
+    }
+  }
+  // Monomials grouped by degree, each group solved by the series above.
+  const byDegree = new Map<number, Node>();
+  if (poly.length) {
+    const P = fold(expand(poly.reduce((a, b) => add(a, b))).node);
+    for (const { term, negated } of topLevelTerms(P)) {
+      const m = degreeOf(term);
+      if (m === undefined) return undefined;
+      const signed = negated ? negative(term) : term;
+      const old = byDegree.get(m);
+      byDegree.set(m, old ? add(old, signed) : signed);
+    }
+  }
+  const laplacian = (f: Node) =>
+    fold(
+      add(
+        differentiate(differentiate(f, x), x),
+        differentiate(differentiate(f, y), y)
+      )
+    );
+  let Qp: Node = number(0);
+  for (const [m, Pm] of byDegree) {
+    let alpha = Q.rational(1n, BigInt(4 * (m + 1)));
+    let D = fold(Pm);
+    for (let k = 0; constantValue(D) !== 0 && k <= m; k++) {
+      if (k > 0)
+        alpha = Q.divide(
+          Q.negate(alpha),
+          Q.rational(BigInt(4 * (k + 1) * (m - k + 1)))
+        );
+      Qp = add(
+        Qp,
+        multiply(multiply(numberOf(alpha), power(r2, number(k + 1))), D)
+      );
+      D = laplacian(D);
+    }
+  }
+  const rho = call("sqrt", r2);
+  const Vxy = rootPowers(fold(replaceIdentifier(Vr, r, rho)));
+  void cfg;
+  return {
+    V: fold(add(Vxy, Qp)),
+    radialAt: (R) => fold(replaceIdentifier(Vr, r, number(R))),
+    rest: fold(Qp),
+  };
+}
+
+/**
+ * Steady problems on a disk or an annulus with data on the circles,
+ * a(u_xx + u_yy) + bu + f = 0, by separation of variables in polar
+ * coordinates. The data on each circle is a sum of Fourier modes cₙ cos nθ +
+ * dₙ sin nθ; each mode separates, and the radial factor is
+ *
+ * - Laplace (b = 0): rⁿ on the disk (regular at 0), A rⁿ + B r⁻ⁿ on the
+ *   annulus, A + B ln r for n = 0, each fixed by a 2×2 system per mode;
+ * - Helmholtz (Δu + k²u = 0) on the disk: Jₙ(kr)/Jₙ(kR), or Iₙ for
+ *   Δu − k²u = 0, refused when some Jₙ(kR) = 0 (k² an eigenvalue: no
+ *   solution, or many);
+ * - Poisson (a source): a particular solution first, poissonParticular's,
+ *   and the harmonic correction to the data that remains.
+ *
+ * rⁿ cos nθ and rⁿ sin nθ are written as Re and Im of (x + iy)ⁿ, so the
+ * answer is in the row's own x and y. Benchmark P07 is Laplace on 1 < r < 2,
+ * P08 Poisson on the unit disk, P09 Helmholtz with J₂ and J₃.
+ */
+function polarSeparation(p: Problem): Node | undefined {
+  const { E, x, t: y, circles } = p;
+  if (!circles?.length || circles.length > 2 || p.g) return undefined;
+  const names = U_NAMES(p);
+  if (p.keys.length !== 2 || !p.keys.includes("Uxx") || !p.keys.includes("UTT"))
+    return undefined;
+  const coef = (k: string) => coefficient(E, k);
+  const a = coef("Uxx");
+  if (!freeOf(a, [...names, x, y]) || !freeOf(coef("U"), [...names, x, y]))
+    return undefined;
+  const av = at(a, {});
+  if (!av || Math.abs(at(coef("UTT"), {}) - av) > 1e-12 * Math.abs(av))
+    return undefined;
+  const lambda = at(coef("U"), {}) / av;
+  const F = fold(divide(negative(zeroed(E, names)), a));
+  const forced = constantValue(F) !== 0;
+  const [inner, outer] = [...circles].sort((c1, c2) => c1.R - c2.R);
+  const annulus = circles.length === 2;
+  if (annulus && Math.abs(inner.R - outer.R) < 1e-12) return undefined;
+  if (lambda !== 0 && (forced || annulus)) return undefined;
+  const { cfg } = p;
+  const part = forced ? poissonParticular(cfg, F, x, y) : undefined;
+  if (forced && !part) return undefined;
+  const r2L = L`\left(${x}^{2}+${y}^{2}\right)`;
+  const t = (latex: string) => template(cfg, latex);
+  /** The data less the particular solution, in modes, and its constant. */
+  const dataOf = (c: Circle) => {
+    const rest = part?.rest;
+    const modes = fourierModes((th) => {
+      const xy = { [x]: c.R * Math.cos(th), [y]: c.R * Math.sin(th) };
+      return at(c.h, { [c.theta]: th }) - (rest ? at(rest, xy) : 0);
+    });
+    const extra = part ? negative(part.radialAt(c.R)) : undefined;
+    return modes && { modes, extra };
+  };
+  const one = dataOf(annulus ? inner : circles[0]);
+  const two = annulus ? dataOf(outer) : undefined;
+  if (!one || (annulus && !two)) return undefined;
+  const Rq = (c: Circle) => rationalOf(c.R);
+  const terms: Node[] = part ? [part.V] : [];
+  const modeOf = (ms: Mode[], n: number): [Q.Rational, Q.Rational] => {
+    const m = ms.find((k) => k.n === n);
+    return m ? [m.c, m.d] : [Q.ZERO, Q.ZERO];
+  };
+  const ns = new Set([...one.modes, ...(two?.modes ?? [])].map((m) => m.n));
+  if (part) ns.add(0);
+  const constant = (q: Q.Rational, extra?: Node) =>
+    extra ? fold(add(numberOf(q), extra)) : numberOf(q);
+  if (!annulus) {
+    const [c] = circles;
+    const R = Rq(c);
+    if (!R) return undefined;
+    const k = Math.sqrt(Math.abs(lambda));
+    const kq = lambda === 0 ? undefined : rationalOf(lambda);
+    if (lambda !== 0) {
+      if (!kq) return undefined;
+      // Unique only if k² is no Dirichlet eigenvalue: Jₙ(kR) ≠ 0 for every
+      // n, and Jₙ has no zero below n, so n < kR are all to look at.
+      if (lambda > 0)
+        for (let n = 0; n <= Math.ceil(k * c.R); n++)
+          if (Math.abs(besselJ(n, k * c.R)) < 1e-9) return undefined;
+    }
+    const kL =
+      kq &&
+      L`\left(${surdLatex(Q.compare(kq, Q.ZERO) < 0 ? Q.negate(kq) : kq)}\right)`;
+    const Z = lambda > 0 ? "BesselJ" : "BesselI";
+    for (const n of [...ns].sort((p1, p2) => p1 - p2)) {
+      const [cn, dn] = modeOf(one.modes, n);
+      const [H, K] = harmonicLatex(n, x, y);
+      if (n === 0 && lambda === 0) {
+        terms.push(constant(cn, one.extra));
+        continue;
+      }
+      const combo = L`\left(${Q.toLatex(cn)}\left(${H}\right)+${Q.toLatex(dn)}\left(${K}\right)\right)`;
+      if (lambda === 0) {
+        terms.push(t(L`\frac{${combo}}{${Q.toLatex(Q.pow(R, BigInt(n)))}}`));
+        continue;
+      }
+      const radial = L`\frac{\operatorname{${Z}}\left(${n},${kL}\sqrt{${r2L}}\right)}{\operatorname{${Z}}\left(${n},${kL}\cdot${Q.toLatex(R)}\right)${n ? L`${r2L}^{\frac{${n}}{2}}` : ""}}`;
+      terms.push(t(L`${combo}${radial}`));
+    }
+  } else {
+    const R1 = Rq(inner);
+    const R2 = Rq(outer);
+    if (!R1 || !R2) return undefined;
+    for (const n of [...ns].sort((p1, p2) => p1 - p2)) {
+      const [c1, d1] = modeOf(one.modes, n);
+      const [c2, d2] = modeOf(two!.modes, n);
+      if (n === 0) {
+        // A + B ln r: B = (c₂ − c₁)/ln(R₂/R₁), A = c₁ − B ln R₁.
+        const v1 = constant(c1, one.extra);
+        const v2 = constant(c2, two!.extra);
+        const B = divide(
+          subtract(v2, v1),
+          call("ln", numberOf(Q.divide(R2, R1)))
+        );
+        const A = subtract(v1, multiply(B, call("ln", numberOf(R1))));
+        terms.push(
+          fold(add(A, multiply(divide(B, number(2)), call("ln", t(r2L)))))
+        );
+        continue;
+      }
+      // A Rⁿ + B R⁻ⁿ = c on each circle; rⁿ⁻ⁿ cos nθ = Re(x+iy)ⁿ/r²ⁿ.
+      const N = BigInt(n);
+      const [p1, m1] = [Q.pow(R1, N), Q.pow(Q.divide(Q.ONE, R1), N)];
+      const [p2, m2] = [Q.pow(R2, N), Q.pow(Q.divide(Q.ONE, R2), N)];
+      const det = Q.subtract(Q.multiply(p1, m2), Q.multiply(m1, p2));
+      const solve = (v1: Q.Rational, v2: Q.Rational) => ({
+        A: Q.divide(Q.subtract(Q.multiply(v1, m2), Q.multiply(v2, m1)), det),
+        B: Q.divide(Q.subtract(Q.multiply(p1, v2), Q.multiply(p2, v1)), det),
+      });
+      const [H, K] = harmonicLatex(n, x, y);
+      for (const [v1, v2, poly] of [
+        [c1, c2, H],
+        [d1, d2, K],
+      ] as const) {
+        if (Q.isZero(v1) && Q.isZero(v2)) continue;
+        const { A, B } = solve(v1, v2);
+        terms.push(
+          t(
+            L`\left(${poly}\right)\left(${Q.toLatex(A)}+\frac{${Q.toLatex(B)}}{${r2L}^{${n}}}\right)`
+          )
+        );
+      }
+    }
+  }
+  if (!terms.length) return number(0);
+  return terms.reduce((s, term) => add(s, term));
+}
+
 /** u_xt = F with u on t = t₀ and on x = x₀. */
 function goursat(p: Problem): Node | undefined {
   const { E, x, t, g, edge } = p;
@@ -1973,6 +2385,12 @@ function verifies(p: Problem, value: Node): boolean {
       const want = at(p.edge.k, bind);
       if (!close(at(value, bind), want, Math.abs(want))) return false;
     }
+  for (const { R, theta, h } of p.circles ?? [])
+    for (const th of [0.3, 1.4, 2.6, 4, 5.5]) {
+      const want = at(h, { [theta]: th });
+      const bind = { [x]: R * Math.cos(th), [t]: R * Math.sin(th) };
+      if (!close(at(value, bind), want, Math.abs(want))) return false;
+    }
   return true;
 }
 
@@ -1996,6 +2414,10 @@ const METHODS: [string, (p: Problem) => Node | undefined][] = [
   ],
   ["by the Cole–Hopf transform to the heat equation", coleHopf],
   ["by integrating u_xt twice from the two data lines", goursat],
+  [
+    "by separation of variables in polar coordinates: Fourier modes on the circles, rⁿ, ln r or Bessel functions across",
+    polarSeparation,
+  ],
 ];
 
 /**
@@ -2004,7 +2426,8 @@ const METHODS: [string, (p: Problem) => Node | undefined][] = [
  */
 export function solvePDE(cfg: Config, rows: PDERows): PDEAnswer {
   const p = readProblem(cfg, rows);
-  if (!p.g && !p.edge) throw new PDEError("add the data below the row");
+  if (!p.g && !p.edge && !p.circles)
+    throw new PDEError("add the data below the row");
   const found: { value: Node; method: string }[] = [];
   let reason: string | undefined;
   for (const [method, solve] of METHODS) {

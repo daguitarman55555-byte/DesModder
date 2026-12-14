@@ -395,6 +395,57 @@ export interface EvolutionData {
   initial?: { f: (x: number, y: number) => number; latex: string };
   velocity?: (x: number, y: number) => number;
   boundaries: Boundary[];
+  /** A steady equation's circles, u(R cos θ, R sin θ) = g(θ). */
+  circles?: Circle[];
+}
+
+/** u = g(θ) on the circle of radius R about the origin. */
+export interface Circle {
+  R: number;
+  g: (theta: number) => number;
+}
+
+/**
+ * u(R cos θ, R sin θ) = h(θ): the circle's radius and the data as a function
+ * of the angle, whatever letter the row names it with; undefined for a row
+ * that is not on a circle about the origin.
+ */
+function circleRow(
+  a: string,
+  b: string,
+  body: string,
+  cfg: Config,
+  definitions: Definitions
+): Circle | undefined {
+  const names = new Set([...identifiersOf(a, cfg), ...identifiersOf(b, cfg)]);
+  for (const name of names) {
+    let A: (v: Record<string, number>) => number;
+    let B: (v: Record<string, number>) => number;
+    try {
+      A = compileExpression(a, cfg, [name], definitions);
+      B = compileExpression(b, cfg, [name], definitions);
+    } catch {
+      continue;
+    }
+    const R = A({ [name]: 0 });
+    if (!(R > 0)) continue;
+    const fits = [0.3, 1.1, 2.5, 4.2].every(
+      (v) =>
+        Math.abs(A({ [name]: v }) - R * Math.cos(v)) < 1e-9 * (1 + R) &&
+        Math.abs(B({ [name]: v }) - R * Math.sin(v)) < 1e-9 * (1 + R)
+    );
+    if (!fits) continue;
+    const h = compileExpression(body, cfg, [name], definitions);
+    const e: Record<string, number> = {};
+    return {
+      R,
+      g: (theta) => {
+        e[name] = theta;
+        return h(e);
+      },
+    };
+  }
+  return undefined;
 }
 
 const DATA = /^(\\?[a-zA-Z]+)(?:_\{?([xyt])\}?)?\\left\((.+)\\right\)=(.+)$/;
@@ -418,6 +469,7 @@ export function readEvolutionData(
     }
   | { what: "velocity"; f: (x: number, y: number) => number }
   | { what: "boundary"; boundary: Boundary }
+  | { what: "circle"; circle: Circle }
   | { error: string }
   | undefined {
   const latex = (subscriptForm(source) ?? source).trim();
@@ -482,6 +534,10 @@ export function readEvolutionData(
     }
     if (ev.timeOrder === 0 && args.length === 2) {
       const [a, b] = args;
+      if (!sub && ev.dims === 2) {
+        const circle = circleRow(a, b, body, cfg, definitions);
+        if (circle) return { what: "circle", circle };
+      }
       if (b === "y" && a !== "x") return edge(0, a, ["y"]);
       if (a === "x" && b !== "y") return edge(1, b, ["x"]);
     }
@@ -507,6 +563,12 @@ export interface Domain {
    * rather than reflects; absent, open edges reflect as insulated ones.
    */
   sponge?: number;
+  /**
+   * A disk or an annulus about the origin, smallest circle first: the square
+   * around it is the grid, and every point outside the region is held at
+   * the nearest circle's value along its own angle.
+   */
+  circles?: Circle[];
 }
 
 /**
@@ -601,6 +663,11 @@ export function domainOf(
     [undefined, undefined],
   ];
   const ranges: [number, number][] = [fallback.x, fallback.y];
+  if (dims === 2 && data.circles?.length) {
+    const circles = [...data.circles].sort((p, q) => p.R - q.R);
+    const { R } = circles[circles.length - 1];
+    return { x: [-R, R], y: [-R, R], edges, circles };
+  }
   const joined = data.boundaries.find((b) => b.kind === "periodic");
   if (joined && joined.kind === "periodic") {
     const lo = Math.min(joined.at, joined.other);
@@ -1174,9 +1241,30 @@ function letOut(
   }
 }
 
+/**
+ * The circle that holds a point outside a disk or an annulus: the outer one
+ * past it, the inner one inside the hole; undefined inside the region. The
+ * last grid ring is always held, the square's corners with it.
+ */
+function circleHolding(d: Domain, x: number, y: number): Circle | undefined {
+  const { circles } = d;
+  if (!circles?.length) return undefined;
+  const r = Math.hypot(x, y);
+  const outer = circles[circles.length - 1];
+  if (r >= outer.R * (1 - 1e-12)) return outer;
+  if (circles.length > 1 && r <= circles[0].R * (1 + 1e-12)) return circles[0];
+  return undefined;
+}
+
 /** Points on a value edge take the edge's value. */
 function holdEdges(run: Run, d: Domain, u: Float64Array, t: number) {
   const { nx, ny, xs, ys } = run;
+  if (d.circles)
+    for (let j = 0; j < ny; j++)
+      for (let i = 0; i < nx; i++) {
+        const c = circleHolding(d, xs[i], ys[j]);
+        if (c) u[j * nx + i] = c.g(Math.atan2(ys[j], xs[i]));
+      }
   const [[l, r], [b, top]] = d.edges;
   for (let j = 0; j < ny; j++) {
     if (l?.kind === "value") u[j * nx] = l.g(ys[j], t);
@@ -1190,6 +1278,14 @@ function holdEdges(run: Run, d: Domain, u: Float64Array, t: number) {
 }
 const held = (run: Run, d: Domain, i: number, j: number) => {
   const [[l, r], [b, top]] = d.edges;
+  if (d.circles)
+    return (
+      i === 0 ||
+      j === 0 ||
+      i === run.nx - 1 ||
+      j === run.ny - 1 ||
+      !!circleHolding(d, run.xs[i], run.ys[j])
+    );
   return (
     (i === 0 && l?.kind === "value") ||
     (i === run.nx - 1 && r?.kind === "value") ||
@@ -2591,7 +2687,16 @@ function relax(ev: Evolution, run: Run, domain: Domain, budget: number) {
       break;
     }
   }
-  run.snapshots = [Float64Array.from(u)];
+  const picture = Float64Array.from(u);
+  // Outside a disk or an annulus the held values are scaffolding, not u.
+  if (domain.circles)
+    for (let j = 0; j < ny; j++)
+      for (let i = 0; i < nx; i++) {
+        const c = circleHolding(domain, run.xs[i], run.ys[j]);
+        if (c && Math.abs(Math.hypot(run.xs[i], run.ys[j]) - c.R) > 1e-9)
+          picture[j * nx + i] = NaN;
+      }
+  run.snapshots = [picture];
 }
 
 /**

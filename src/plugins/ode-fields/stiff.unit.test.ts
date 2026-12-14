@@ -28,6 +28,7 @@ function solve(latex: string, rows: string[], T: number, method: Method) {
     if (!d || "error" in d) throw Error(d ? d.error : `not data: ${r}`);
     if (d.what === "initial") data.initial = d;
     else if (d.what === "velocity") data.velocity = d.f;
+    else if (d.what === "circle") (data.circles ??= []).push(d.circle);
     else data.boundaries.push(d.boundary);
   }
   const domain = domainOf(data, ev.dims, { x: [-1, 1], y: [-1, 1] });

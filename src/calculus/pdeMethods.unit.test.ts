@@ -54,7 +54,7 @@ const method = (word: string) =>
 const { asinh, exp, log, sin, cos, sqrt } = Math;
 
 describe("benchmark PDEs", () => {
-  for (const p of benchmark.filter((b) => /^bm-P0[3-6]$/.test(b.id)))
+  for (const p of benchmark.filter((b) => /^bm-P0[3-9]$/.test(b.id)))
     test(p.id, () => {
       const answer = solvePDE(cfg, rowsOf(p.rows));
       const [xn, tn] = p.check.vars ?? ["x", "t"];
@@ -202,5 +202,87 @@ describe("characteristics inverted through W or a cubic", () => {
       rowsOf([L`u_{t}+uu_{x}=0`, L`u\left(x,0\right)=e^{-x}`])
     );
     expect(inverted(p)).toBeUndefined();
+  });
+});
+
+describe("polar separation on disks and annuli", () => {
+  /** Checked at points of the region, in x and y. */
+  function region(
+    rows: string[],
+    exact: (x: number, y: number) => number,
+    points: [number, number][]
+  ) {
+    const answer = solvePDE(cfg, rowsOf(rows));
+    for (const [x, y] of points)
+      expect(evaluate(answer.value, { x, y })).toBeCloseTo(exact(x, y), 8);
+    expect(answer.method).toMatch(/polar/);
+    return answer;
+  }
+  const inDisk: [number, number][] = [
+    [0.1, 0.2],
+    [-0.5, 0.3],
+    [0.4, -0.6],
+  ];
+  test("Laplace on a disk of radius 2", () => {
+    region(
+      [
+        L`u_{xx}+u_{yy}=0`,
+        L`u\left(2\cos t,2\sin t\right)=\sin\left(2t\right)`,
+      ],
+      (x, y) => (x * y) / 2,
+      inDisk
+    );
+  });
+  test("Poisson with a constant source", () => {
+    region(
+      [L`u_{xx}+u_{yy}=4`, L`u\left(\cos\theta,\sin\theta\right)=0`],
+      (x, y) => x * x + y * y - 1,
+      inDisk
+    );
+  });
+  test("modified Helmholtz: I₁", () => {
+    // I₁ by its series, for the reference.
+    const I1 = (z: number) => {
+      let term = z / 2;
+      let total = term;
+      for (let k = 1; k < 40; k++) {
+        term *= (z * z) / 4 / (k * (k + 1));
+        total += term;
+      }
+      return total;
+    };
+    region(
+      [L`u_{xx}+u_{yy}-u=0`, L`u\left(\cos\theta,\sin\theta\right)=\cos\theta`],
+      (x, y) => {
+        const r = Math.hypot(x, y);
+        return (I1(r) / I1(1)) * (x / r);
+      },
+      inDisk
+    );
+  });
+  test("an annulus needs ln r", () => {
+    region(
+      [
+        L`u_{xx}+u_{yy}=0`,
+        L`u\left(\cos\theta,\sin\theta\right)=0`,
+        L`u\left(3\cos\theta,3\sin\theta\right)=1`,
+      ],
+      (x, y) => log(Math.hypot(x, y)) / log(3),
+      [
+        [1.5, 0.2],
+        [-1, 1.4],
+      ]
+    );
+  });
+  test("data that is not a sum of modes is left to the numerical solver", () => {
+    const [, polar] = method("polar");
+    const p = forTesting.readProblem(
+      cfg,
+      rowsOf([
+        L`u_{xx}+u_{yy}=0`,
+        L`u\left(\cos\theta,\sin\theta\right)=\left|\sin\theta\right|`,
+      ])
+    );
+    expect(polar(p)).toBeUndefined();
   });
 });

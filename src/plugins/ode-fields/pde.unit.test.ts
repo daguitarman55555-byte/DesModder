@@ -48,6 +48,7 @@ function solveTo(ev: Evolution, rows: string[], T: number) {
     if (!d || "error" in d) throw Error(d ? d.error : `not data: ${r}`);
     if (d.what === "initial") data.initial = d;
     else if (d.what === "velocity") data.velocity = d.f;
+    else if (d.what === "circle") (data.circles ??= []).push(d.circle);
     else data.boundaries.push(d.boundary);
   }
   const domain = domainOf(data, ev.dims, { x: [-1, 1], y: [-1, 1] });
@@ -189,6 +190,32 @@ test("Laplace: the harmonic x² − y² from its edges", () => {
   expect(run.settled).toBe(true);
   expect(u(0.5, 0.5)).toBeCloseTo(0, 4);
   expect(u(0.8, 0.3)).toBeCloseTo(0.64 - 0.09, 4);
+});
+
+test("Laplace on a disk and an annulus, from rows on circles", () => {
+  const ev = evolution(String.raw`u_{xx}+u_{yy}=0`);
+  const disk = solveTo(
+    ev,
+    [String.raw`u\left(\cos\theta,\sin\theta\right)=\cos\left(2\theta\right)`],
+    0
+  );
+  expect(disk.run.settled).toBe(true);
+  // x² − y² inside; the staircase edge costs a little accuracy.
+  expect(disk.u(0.3, 0.2)).toBeCloseTo(0.05, 1);
+  expect(disk.u(-0.1, 0.5)).toBeCloseTo(-0.24, 1);
+  // Outside the circle is not part of the answer.
+  expect(disk.u(0.95, 0.9)).toBeNaN();
+  const ring = solveTo(
+    ev,
+    [
+      String.raw`u\left(\cos t,\sin t\right)=0`,
+      String.raw`u\left(3\cos t,3\sin t\right)=1`,
+    ],
+    0
+  );
+  expect(ring.run.settled).toBe(true);
+  expect(ring.u(2, 0)).toBeCloseTo(Math.log(2) / Math.log(3), 1);
+  expect(ring.u(0.2, 0.1)).toBeNaN();
 });
 
 test("special functions inside a PDE: Γ and a sum", () => {
