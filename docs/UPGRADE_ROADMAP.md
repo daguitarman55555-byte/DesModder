@@ -337,7 +337,11 @@ The four wrong-answer bugs it found are fixed (`07300b1a`).
 
    - Snapshots still cap every step at the snapshot spacing (T/256 in the
      app). Steps past a snapshot, with the snapshot interpolated, would let
-     the stiff methods take far longer steps.
+     the stiff methods take far longer steps. Not built: cubic Hermite
+     interpolation overshoots on stiff modes (−14 times the start for
+     hλ = 100), and the exact alternatives cost something.
+     `docs/PDE_SNAPSHOT_STEPPING_OPTIONS.md` lays out five options for
+     Rafael to choose from.
    - The transforms are O(n²) matrix products, not FFTs. They're fine at 241
      points on a line and 61×61 in the plane, but the plane is no faster
      than RK4 there.
