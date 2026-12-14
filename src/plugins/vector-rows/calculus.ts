@@ -1371,6 +1371,35 @@ function seriesPartial(f: Node, v: string): Node | undefined {
   }
 }
 
+/** Stands for ∞ as a sum's end until the LaTeX is written. */
+const ENDLESS = 987654321;
+
+/**
+ * The series as a formula, every Σ running to ∞ (Rafael, 2026-12-14: "show
+ * the infinite series formula = first couple of terms"). Undefined when a
+ * part is only a truncated series, which has no general term to show.
+ */
+function seriesFormula(cfg: Config, f: Node, v: string): string | undefined {
+  try {
+    const found = seriesFallback(f, v, SERIES_TERMS);
+    if (!found || found.order !== undefined) return undefined;
+    const end: Node = { type: "Constant", value: ENDLESS };
+    const endless = (node: Node): Node =>
+      node.type === "RepeatedOperator" && node.name === "Sum"
+        ? { ...node, end }
+        : node.type === "BinaryOperator"
+          ? { ...node, left: endless(node.left), right: endless(node.right) }
+          : node.type === "Negative"
+            ? { ...node, arg: endless(node.arg) }
+            : node;
+    const latex = toLatex(cfg, endless(found.sum));
+    if (!latex.includes(String(ENDLESS))) return undefined;
+    return latex.split(`{${ENDLESS}}`).join(String.raw`{\infty}`);
+  } catch {
+    return undefined;
+  }
+}
+
 /** A bound as the definite-integral theorems take it; undefined if not a number. */
 function boundOf(cfg: Config, latex: string): Bound | undefined {
   const infinity = /^([+-])?\\infty$/.exec(latex.trim());
@@ -1730,14 +1759,17 @@ function integral(
   let series = false;
   const uses = new Set<string>();
   let shown: Node | undefined;
+  let formula: string | undefined;
   for (const layer of layers) {
     const found = antiderivative(tree, layer.variable);
     if (!found) return beyond() ?? numerical();
     if (found.kind === "series") {
       series = true;
       // One unbounded ∫ in series reads best as its first few terms.
-      if (layers.length === 1 && !definite)
+      if (layers.length === 1 && !definite) {
         shown = seriesPartial(tree, layer.variable);
+        formula = seriesFormula(cfg, tree, layer.variable);
+      }
     }
     found.uses.forEach((u) => uses.add(u));
     if (layer.lower === undefined || layer.upper === undefined) {
@@ -1814,16 +1846,23 @@ function integral(
     latex: definite
       ? latex
       : shown
-        ? String.raw`${latex}+\ldots+${constantsOf(unbounded)}`
+        ? String.raw`${formula ? `${formula}+${constantsOf(unbounded)}=` : ""}${latex}+\ldots+${constantsOf(unbounded)}`
         : `${latex}+${constantsOf(unbounded)}`,
   };
   if (uses.size) result.uses = [...uses];
   if (!definite) {
-    const plot = plotFor(
-      toLatex(cfg, tree),
-      unbounded.map((l) => l.variable),
-      dims
-    );
+    // A series is drawn as the integral itself: any finite number of its
+    // terms runs off to ±∞ a little way out (∫sin(x³)dx past |x| ≈ 2.6,
+    // measured 2026-12-14), while the antiderivative stays bounded.
+    const plot = series
+      ? layers.length === 1
+        ? quadraturePlot(body, layers[0], cfg, dims)
+        : numericPlot(body, layers, cfg, dims)
+      : plotFor(
+          toLatex(cfg, tree),
+          unbounded.map((l) => l.variable),
+          dims
+        );
     if (plot) result.plot = plot;
   }
   return result;
@@ -1948,6 +1987,47 @@ function numericPlot(
   );
 }
 
+/** Five-point Gauss–Legendre on [0, 1]: nodes, then weights. */
+const GL5_ON_01: readonly (readonly [number, number])[] = [
+  [0.04691007703066802, 0.11846344252809454],
+  [0.23076534494715845, 0.23931433524968324],
+  [0.5, 0.28444444444444444],
+  [0.7692346550528415, 0.23931433524968324],
+  [0.953089922969332, 0.11846344252809454],
+];
+const QUADRATURE_PANELS = 300;
+
+/**
+ * One unbounded ∫ drawn as a fixed quadrature Desmos sums over lists:
+ * 300 panels of five-point Gauss–Legendre from the start point to the
+ * letter. Desmos's own ∫ with a variable bound hangs the page on an
+ * oscillating integrand such as sin(t³) (measured 2026-12-14); this costs
+ * 1500 evaluations a point and stays accurate while a panel holds less than
+ * about one oscillation.
+ */
+function quadraturePlot(
+  body: string,
+  layer: Layer,
+  cfg: Config,
+  dims: 2 | 3
+): string | undefined {
+  const [dummy] = DUMMIES;
+  const v = layer.variable;
+  const from = String(startPoint(body, v, cfg));
+  const inner = renameVariable(body, v, dummy);
+  const n = QUADRATURE_PANELS;
+  const span = String.raw`\left(${v}-${from}\right)`;
+  const terms = GL5_ON_01.map(([node, weight]) => {
+    const at = String.raw`\left(${from}+\frac{${span}\left(\left[0...${n - 1}\right]+${node}\right)}{${n}}\right)`;
+    return String.raw`${weight}\operatorname{total}\left(${inner.split(dummy).join(at)}\right)`;
+  });
+  return plotFor(
+    String.raw`\frac{${span}}{${n}}\left(${terms.join("+")}\right)`,
+    [v],
+    dims
+  );
+}
+
 /** 0 unless the integrand is undefined there (1/x, ln x), then 1. */
 function startPoint(body: string, variable: string, cfg: Config): number {
   try {
@@ -2047,13 +2127,12 @@ function messageOf(error: unknown): string {
 
 // ---- SymPy, where the engine gives up -------------------------------------
 
-const SYMPY_NOTE = "Found by SymPy, checked numerically.";
-
 /**
  * The row's answer from SymPy, where the engine above gave up (Rafael,
  * 2026-12-14: "a hybrid so that sympy covers what we don't"): asked once
  * in the background, and `onAnswer` redraws when it comes. Only an answer
- * that checks numerically is shown, as with the engine's own.
+ * that checks numerically is shown, as with the engine's own, and with no
+ * note saying where it came from (Rafael, 2026-12-14).
  * Undefined: nothing to add, the engine's result stands.
  */
 export function withSympy(
@@ -2087,14 +2166,12 @@ export function withSympy(
     return {
       label: "Symbolic",
       latex: `${latex}+C`,
-      note: SYMPY_NOTE,
       ...(plot ? { plot } : {}),
     };
   }
   return {
     label: constant ? "Exact" : "Symbolic",
     latex,
-    note: SYMPY_NOTE,
     plot: result.plot ?? STAND_IN,
   };
 }
