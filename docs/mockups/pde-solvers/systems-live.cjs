@@ -17,8 +17,12 @@ const check = (ok, what, detail = "") => {
   console.log(ok ? "PASS" : "FAIL", what, detail);
 };
 
+/** The row's own numerical status, which an exact solution's line hides. */
 const status = (page, id) =>
-  page.evaluate((id) => DSM.enabledPlugins["ode-fields"].statusText(id), id);
+  page.evaluate(
+    (id) => DSM.enabledPlugins["ode-fields"].statuses.get(id)?.text ?? "",
+    id
+  );
 
 /** The row's status once its run has finished. */
 const settle = async (page, id, seconds = 60) => {
@@ -243,6 +247,54 @@ const show = (page, rows, bounds) =>
   );
   await page.screenshot({
     path: path.join(ROOT, "docs/assets/pde-shallow-water.png"),
+  });
+
+  // Two waves second order in t, one system: u + v and u − v are each one
+  // mode, of frequency 1 and √3.
+  await show(
+    page,
+    [
+      L`u_{tt}=u_{xx}-\left(u-v\right)`,
+      L`v_{tt}=v_{xx}-\left(v-u\right)`,
+      L`u\left(x,0\right)=\sin\left(x\right)`,
+      L`u_{t}\left(x,0\right)=0`,
+      L`u\left(0,t\right)=0`,
+      L`u\left(\pi,t\right)=0`,
+      L`v\left(x,0\right)=0`,
+      L`v_{t}\left(x,0\right)=\sin\left(x\right)`,
+      L`v\left(0,t\right)=0`,
+      L`v\left(\pi,t\right)=0`,
+      "t=2",
+    ],
+    { left: -0.4, right: 3.6, bottom: -1.2, top: 1.2 }
+  );
+  const waves = await settle(page, "r0", 60);
+  check(/system in u, v/.test(waves), "coupled waves: one system", waves);
+  const gap = await page.evaluate(() => {
+    const { run } = DSM.enabledPlugins["ode-fields"].runs.get("r0");
+    const last = run.snapshots[run.snapshots.length - 1];
+    const n = run.nx;
+    const r3 = Math.sqrt(3);
+    const t = run.t;
+    const s = Math.cos(t) + Math.sin(t);
+    const d = Math.cos(r3 * t) - Math.sin(r3 * t) / r3;
+    let w = 0;
+    run.xs.forEach((x, i) => {
+      w = Math.max(
+        w,
+        Math.abs(last[i] - ((s + d) / 2) * Math.sin(x)),
+        Math.abs(last[n + i] - ((s - d) / 2) * Math.sin(x))
+      );
+    });
+    return { w, t, used: run.used };
+  });
+  check(
+    gap.t === 2 && gap.w < 1e-3,
+    "coupled waves match the exact solution",
+    JSON.stringify(gap)
+  );
+  await page.screenshot({
+    path: path.join(ROOT, "docs/assets/pde-system-coupled-waves.png"),
   });
 
   check(errors.length === 0, "no page errors", errors.join(" | "));

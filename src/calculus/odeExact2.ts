@@ -29,6 +29,7 @@ import {
   divide,
   evaluate,
   fold,
+  functionCall,
   id,
   multiply,
   negative,
@@ -36,6 +37,7 @@ import {
   power,
   replaceIdentifier,
   subtract,
+  visit,
   type Node,
 } from "../symbolic";
 
@@ -248,12 +250,17 @@ function linear(p: Problem): Node | undefined {
       xp &&
       xq;
     const normal = eulerOk ? undefined : normalForm(p, P, Qc);
+    let bessel: BesselFit | undefined;
     if (eulerOk)
       basis = rootBasis(Q.subtract(xp, Q.ONE), xq, true).map((s2) =>
         replaceIdentifier(template(p.cfg, s2), "X", id(X))
       );
     else if (normal) basis = normal;
-    else {
+    else if ((bessel = besselFit(p, P, Qc))) {
+      if (constantValue(F) === 0 && !p.boundary)
+        return besselSolution(p, bessel);
+      basis = besselBasis(bessel);
+    } else {
       const polys = polynomialSolutions(a2, a1, a0);
       // Homogeneous data on one polynomial solution: a multiple of it.
       if (constantValue(F) === 0 && !p.boundary) {
@@ -420,6 +427,223 @@ function normalForm(p: Problem, P: Node, Qc: Node): Node[] | undefined {
   return basis.map((s) =>
     fold(multiply(m, replaceIdentifier(template(p.cfg, s), "X", id(X))))
   );
+}
+
+/**
+ * Bessel's equation behind a gauge and a change of variable. In normal form,
+ * y = m·u with m = e^{−½∫P}, the equation is u″ + I u = 0. The functions
+ * √(ψ/ψ′)·Z_ν(λψ), Z_ν solving Bessel's equation of order ν, satisfy exactly
+ * that equation when
+ *
+ *   I = ψ′²·(λ² − (ν² − ¼)/ψ²) + ½{ψ, x},
+ *
+ * {ψ, x} = ψ‴/ψ′ − (3/2)(ψ″/ψ′)² the Schwarzian derivative (Liouville's
+ * transformation of a normal form). So for a candidate ψ, K = (I − ½{ψ, x})/ψ′²
+ * must be α + β/ψ², and then λ² = α, ν² = ¼ − β. The candidates come from
+ * the equation: x, the argument of each logarithm in it, x^a with 2a the
+ * constant x(xh′)′/h for h = x(x²I)′, and e^{bx} with 2b = I″/I′.
+ *
+ * For ν not a whole number the basis is m√(ψ/ψ′)·J_{±ν}(λψ) (I_{±ν} when
+ * α < 0), which avoids Y_ν: J_ν and J_{−ν} are independent then, their
+ * Wronskian −2 sin(νπ)/(πz). A whole ν needs Y_ν and is left to the other
+ * methods. Benchmark O09 is ψ = ln x, ν = ⅓, λ = 1, m√(ψ/ψ′) = eˣ.
+ */
+interface BesselFit {
+  /** m√(ψ/ψ′), the factor in front. */
+  gauge: Node;
+  /** λψ, the Bessel functions' argument. */
+  z: Node;
+  nu: Q.Rational;
+  family: "BesselJ" | "BesselI";
+}
+
+function besselFit(p: Problem, P: Node, Qc: Node): BesselFit | undefined {
+  if (hasParameters(P) || hasParameters(Qc)) return undefined;
+  const c = at(p.x0, {});
+  const xs = [c, c + 0.13, c + 0.41, c + 0.77, c + 1.1];
+  const I = fold(
+    subtract(
+      subtract(Qc, divide(differentiate(P, X), number(2))),
+      divide(power(P, number(2)), number(4))
+    )
+  );
+  const d = (n: Node) => fold(differentiate(n, X));
+  const steady = (n: Node) => {
+    const vs = xs.map((x) => at(n, { x }));
+    return vs.every(
+      (v) =>
+        Number.isFinite(v) && Math.abs(v - vs[0]) <= 1e-9 * (1 + Math.abs(v))
+    )
+      ? rationalOf(vs[0])
+      : undefined;
+  };
+  const candidates = new Map<string, Node>([["x", id(X)]]);
+  const lnArgs = (n: Node) =>
+    visit(n, (child) => {
+      if (
+        child.type === "FunctionCall" &&
+        child.callee.symbol === "ln" &&
+        child.args.length === 1 &&
+        dependsOn(child.args[0], X)
+      )
+        candidates.set(JSON.stringify(child), child);
+    });
+  lnArgs(P);
+  lnArgs(Qc);
+  try {
+    const h = fold(
+      multiply(id(X), d(fold(multiply(power(id(X), number(2)), I))))
+    );
+    const twoA = steady(fold(divide(multiply(id(X), d(h)), h)));
+    if (twoA && !Q.isZero(twoA)) {
+      const a = Q.divide(twoA, Q.rational(2n));
+      if (!Q.isOne(a)) candidates.set("power", power(id(X), numberQ(a)));
+    }
+  } catch {
+    // No power of x.
+  }
+  try {
+    const dI = d(I);
+    const twoB = steady(fold(divide(d(dI), dI)));
+    if (twoB && !Q.isZero(twoB))
+      candidates.set(
+        "exp",
+        power(id("e"), multiply(numberQ(Q.divide(twoB, Q.rational(2n))), id(X)))
+      );
+  } catch {
+    // No exponential.
+  }
+  for (const psi of candidates.values()) {
+    let d1: Node;
+    let d2: Node;
+    let d3: Node;
+    try {
+      d1 = d(psi);
+      d2 = d(d1);
+      d3 = d(d2);
+    } catch {
+      continue;
+    }
+    const ps = xs.map((x) => at(psi, { x }));
+    if (!ps.every((v) => v > 0)) continue;
+    const K = xs.map((x) => {
+      const [a1, a2, a3] = [d1, d2, d3].map((n) => at(n, { x }));
+      const schwarz = a3 / a1 - 1.5 * (a2 / a1) ** 2;
+      return (at(I, { x }) - schwarz / 2) / a1 ** 2;
+    });
+    const s = ps.map((v) => 1 / (v * v));
+    const beta = (K[1] - K[0]) / (s[1] - s[0]);
+    const alpha = K[0] - beta * s[0];
+    const fits = K.every(
+      (k, i) =>
+        Number.isFinite(k) &&
+        Math.abs(alpha + beta * s[i] - k) <= 1e-8 * (1 + Math.abs(k))
+    );
+    if (!fits || Math.abs(alpha) < 1e-10) continue;
+    const alphaQ = rationalOf(alpha);
+    const nu2 = rationalOf(0.25 - beta);
+    if (!alphaQ || !nu2 || Q.isNegative(nu2)) continue;
+    const nuQ = rationalOf(Math.sqrt(Q.toNumber(nu2)));
+    // A whole order needs Y_ν; half a whole one is the trigonometric case
+    // the normal form already writes.
+    if (
+      !nuQ ||
+      Q.isInteger(nuQ) ||
+      Q.isInteger(Q.multiply(nuQ, Q.rational(2n)))
+    )
+      continue;
+    const lam = Q.isNegative(alphaQ) ? Q.negate(alphaQ) : alphaQ;
+    const Z = Q.isNegative(alphaQ) ? "BesselI" : "BesselJ";
+    const near = [c - 0.1, ...xs];
+    // m√(ψ/ψ′) = e^{∫(−P/2 + ψ′/(2ψ) − ψ″/(2ψ′))}, integrated so that the
+    // logarithms cancel where they can.
+    const logDerivative = tidy(
+      add(
+        negative(divide(P, number(2))),
+        subtract(
+          divide(d1, multiply(number(2), psi)),
+          divide(d2, multiply(number(2), d1))
+        )
+      )
+    );
+    let gauge: Node;
+    try {
+      gauge = tidy(
+        power(id("e"), dropAbs(integrate(logDerivative, X), X, near))
+      );
+    } catch {
+      const m = power(
+        id("e"),
+        negative(divide(dropAbs(integrate(P, X), X, near), number(2)))
+      );
+      gauge = tidy(multiply(m, call("sqrt", divide(psi, d1))));
+    }
+    const lamPsi = Q.isOne(lam)
+      ? psi
+      : multiply(template(p.cfg, surdLatex(lam)), psi);
+    return { gauge, z: lamPsi, nu: nuQ, family: Z };
+  }
+  return undefined;
+}
+
+const besselOf = (f: BesselFit, order: Q.Rational, z: Node) =>
+  functionCall(id(f.family), numberOrNegative(order), z);
+
+function besselBasis(f: BesselFit): Node[] {
+  return [f.nu, Q.negate(f.nu)].map((r) =>
+    fold(multiply(f.gauge, besselOf(f, r, f.z)))
+  );
+}
+
+/**
+ * The initial value problem on a Bessel basis, its constants by the
+ * Wronskian rather than by a determinant of four Bessel values:
+ * W(Z_ν, Z_{−ν})(z) = −2 sin(νπ)/(πz) for J and for I alike, and
+ * Z′_μ(z) = Z_{μ−1}(z) − (μ/z)Z_μ(z). With Z(z₀) = a and Z′(z₀) = b read
+ * off y(x₀), y′(x₀) through the gauge, Z = C₁Z_ν + C₂Z_{−ν} with
+ * C₁ = (aZ′_{−ν} − bZ_{−ν})/W and C₂ = (bZ_ν − aZ′_ν)/W at z₀.
+ */
+function besselSolution(p: Problem, f: BesselFit): Node {
+  const d = (n: Node) => fold(differentiate(n, X));
+  const g0 = eAt(f.gauge, p.x0);
+  const z0 = eAt(f.z, p.x0);
+  const a = tidy(divide(p.y0, g0));
+  const b = tidy(
+    divide(
+      subtract(p.y1, multiply(eAt(d(f.gauge), p.x0), a)),
+      multiply(g0, eAt(d(f.z), p.x0))
+    )
+  );
+  const Z = (mu: Q.Rational) => besselOf(f, mu, z0);
+  const dZ = (mu: Q.Rational) =>
+    subtract(
+      Z(Q.subtract(mu, Q.ONE)),
+      multiply(divide(numberOrNegative(mu), z0), Z(mu))
+    );
+  const { nu } = f;
+  const minus = Q.negate(nu);
+  const sine = Math.sin(Q.toNumber(nu) * Math.PI);
+  // 1/W = −πz₀/(2 sin νπ).
+  const overW = negative(
+    divide(multiply(id("pi"), z0), numNode(p.cfg, 2 * sine))
+  );
+  const C1 = tidy(
+    multiply(overW, subtract(multiply(a, dZ(minus)), multiply(b, Z(minus))))
+  );
+  const C2 = tidy(
+    multiply(overW, subtract(multiply(b, Z(nu)), multiply(a, dZ(nu))))
+  );
+  return multiply(
+    f.gauge,
+    add(
+      multiply(C1, besselOf(f, nu, f.z)),
+      multiply(C2, besselOf(f, minus, f.z))
+    )
+  );
+}
+
+function numberOrNegative(r: Q.Rational): Node {
+  return Q.isNegative(r) ? negative(numberQ(Q.negate(r))) : numberQ(r);
 }
 
 /**

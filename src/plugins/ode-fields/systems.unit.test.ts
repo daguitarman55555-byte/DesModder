@@ -54,6 +54,7 @@ function solveSystem(
     const d = readEvolutionData(row, evs[c], cfg, new Map())!;
     if ("error" in d) throw Error(d.error);
     if (d.what === "initial") datas[c].initial = d;
+    else if (d.what === "velocity") datas[c].velocity = d.f;
     else if (d.what === "boundary") datas[c].boundaries.push(d.boundary);
   }
   const domains = systemDomains(datas, evs[0].dims, {
@@ -239,5 +240,61 @@ describe("systems in 3D", () => {
     expect(drawn[0].note).toMatch(/surface u\(x, t\)/);
     expect(drawn[1].note).toMatch(/surface v\(x, t\)/);
     for (const d of drawn) expect(d.rows.length).toBeGreaterThan(0);
+  });
+});
+
+describe("systems second order in t", () => {
+  // u_tt = u_xx − (u − v), v_tt = v_xx − (v − u) between held walls, from
+  // u = sin x, v_t = sin x: s = u + v and d = u − v are each one mode, of
+  // frequency 1 and √3.
+  const rows = [
+    L`u_{tt}=u_{xx}-\left(u-v\right)`,
+    L`v_{tt}=v_{xx}-\left(v-u\right)`,
+  ];
+  const data = [
+    L`u\left(x,0\right)=\sin\left(x\right)`,
+    L`u_{t}\left(x,0\right)=0`,
+    L`u\left(0,t\right)=0`,
+    L`u\left(\pi,t\right)=0`,
+    L`v\left(x,0\right)=0`,
+    L`v_{t}\left(x,0\right)=\sin\left(x\right)`,
+    L`v\left(0,t\right)=0`,
+    L`v\left(\pi,t\right)=0`,
+  ];
+  const r3 = Math.sqrt(3);
+  const s = (t: number) => Math.cos(t) + Math.sin(t);
+  const d = (t: number) => Math.cos(r3 * t) - Math.sin(r3 * t) / r3;
+  test.each(methods)(
+    "coupled waves against the exact solution, %s",
+    (method) => {
+      const T = 2;
+      const { run, value } = solveSystem(rows, data, T, method);
+      expect(run.stopped).toBeUndefined();
+      expect(run.used).toBe(method);
+      for (const x of [0.7, Math.PI / 2, 2.4]) {
+        expect(value(0, x)).toBeCloseTo(((s(T) + d(T)) / 2) * Math.sin(x), 3);
+        expect(value(1, x)).toBeCloseTo(((s(T) - d(T)) / 2) * Math.sin(x), 3);
+      }
+    }
+  );
+  test("ETDRK4 is exact in time on the coupled waves: the coupling is N", () => {
+    const T = 2;
+    const a = solveSystem(rows, data, T, "etdrk4");
+    const b = solveSystem(rows, data, T, "rk4");
+    for (const x of [0.7, 2.4])
+      for (const c of [0, 1])
+        expect(a.value(c, x)).toBeCloseTo(b.value(c, x), 5);
+  });
+  test("rows of different orders in t are refused, and say why", () => {
+    const { run } = solveSystem(
+      [L`u_{t}=u_{xx}+v`, L`v_{tt}=v_{xx}+u`],
+      [
+        L`u\left(x,0\right)=\sin\left(x\right)`,
+        L`v\left(x,0\right)=0`,
+        L`v_{t}\left(x,0\right)=0`,
+      ],
+      1
+    );
+    expect(run.stopped?.reason).toMatch(/all second order/);
   });
 });

@@ -368,6 +368,23 @@ The four wrong-answer bugs it found are fixed (`07300b1a`).
      own unknown; hide one to see the other. Left: systems in 3D, systems
      second order in t, steady systems, and Godunov for systems (it needs
      a Riemann solver per system).
+   - Systems second order in t (built 2026-12-14): rows u_tt = …v…,
+     v_tt = …u… in a folder, by any of RK4, Crank–Nicolson and ETDRK4,
+     each unknown with its own u_t(x, 0) row and its own outgoing open
+     edges. The state is [u₁ … u_k, (u₁)_t … (u_k)_t]; ETDRK4 gives each
+     unknown its own 2×2 blocks and leaves the coupling to N, and
+     Crank–Nicolson's reduced Newton solve interleaves the unknowns as for
+     first-order systems. Two coupled waves u_tt = u_xx − (u − v),
+     v_tt = v_xx − (v − u) match their exact solution (u ± v at frequencies
+     1 and √3) by all three methods, and live
+     (`docs/assets/pde-system-coupled-waves.png`). A system mixing first and
+     second order in t stops and says so. Left: such mixed systems, and
+     rows reading another unknown's u_t (the slots hold only values and
+     space derivatives). Building this showed the 2×2 blocks' contour
+     costing 24 ms per new step length: the plain quotient now serves
+     down to a gap of 1/8 (it loses only about 1/gap), and the contour
+     takes as many points as 10⁻¹⁷ needs (20 to 64), six times faster for
+     the same 1.6·10⁻¹¹.
    - Open edges that let waves out. A u_tt row's open edge is an outgoing
      condition u_t ± c u_n = 0, with c read from the row. On a line it is
      exact, and a pulse leaves with under 1% coming back. A row first

@@ -20,6 +20,11 @@ const problems = require("../../docs/coverage/problems/odes.cjs") as {
   rows: string[];
   check: { exact?: (x: number) => number };
 }[];
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const benchmark = require("../../docs/coverage/problems/benchmark.cjs") as {
+  id: string;
+  rows: string[];
+}[];
 
 const calc = window.Desmos.GraphingCalculator(
   document.getElementById("graph-container")!
@@ -218,5 +223,104 @@ describe("a change of the independent variable to Airy's equation", () => {
       expect(ypp).toBeCloseTo(x * y, 4);
     }
     expect(evaluate(value, { x: 1 })).toBeCloseTo(2, 9);
+  });
+});
+
+describe("a gauge and a change of variable to Bessel's equation", () => {
+  const names = { x: "x", y: "y", y1: "q_dsmode1", y2: "q_dsmode2" };
+  /** y″ = G(x, y, y′) by RK4 from x₀ to x, the reference. */
+  function rk4(
+    G: (x: number, y: number, p: number) => number,
+    [x0, y0, p0]: [number, number, number],
+    x: number
+  ) {
+    const n = 2000;
+    const h = (x - x0) / n;
+    let [t, y, p] = [x0, y0, p0];
+    for (let i = 0; i < n; i++) {
+      const k1 = [p, G(t, y, p)];
+      const k2 = [
+        p + (h / 2) * k1[1],
+        G(t + h / 2, y + (h / 2) * k1[0], p + (h / 2) * k1[1]),
+      ];
+      const k3 = [
+        p + (h / 2) * k2[1],
+        G(t + h / 2, y + (h / 2) * k2[0], p + (h / 2) * k2[1]),
+      ];
+      const k4 = [p + h * k3[1], G(t + h, y + h * k3[0], p + h * k3[1])];
+      y += (h / 6) * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]);
+      p += (h / 6) * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1]);
+      t += h;
+    }
+    return y;
+  }
+  function check(
+    latex: string,
+    G: (x: number, y: number, p: number) => number,
+    start: [number, number, number],
+    at: number[],
+    family = "BesselJ"
+  ) {
+    const { value } = solveSecondOrder(cfg, {
+      residual: parse(
+        latex.replace(/y''/g, "q_{dsmode2}").replace(/y'/g, "q_{dsmode1}")
+      ),
+      names,
+      x0: start[0],
+      y0: start[1],
+      y1: start[2],
+    });
+    expect(toLatex(cfg, value)).toContain(family);
+    for (const x of at)
+      expect(evaluate(value, { x })).toBeCloseTo(rk4(G, start, x), 7);
+    return value;
+  }
+
+  test("benchmark O09: eˣ times J±⅓ of ln x", () => {
+    const [O09, a, b] = problems.length
+      ? benchmark.find((p) => p.id === "bm-O09")!.rows
+      : [];
+    expect(a).toContain("y\\left(2\\right)=1");
+    expect(b).toContain("y'\\left(2\\right)=0");
+    const value = check(
+      O09.split("=")[0],
+      (x, y, p) => {
+        const t = Math.log(x);
+        const A = (1 + 1 / t) / x;
+        const B = (1 - 1 / (9 * t * t)) / (x * x);
+        return -((A - 2) * p + (1 - A + B) * y);
+      },
+      [2, 1, 0],
+      [2.4, 3, 4]
+    );
+    expect(toLatex(cfg, value)).toMatch(/e\^\{x\}/);
+  });
+  test("Bessel's own equation of order ⅓", () => {
+    check(
+      String.raw`x^{2}y''+xy'+\left(x^{2}-\frac{1}{9}\right)y`,
+      (x, y, p) => -(x * p + (x * x - 1 / 9) * y) / (x * x),
+      [1, 1, 0],
+      [1.5, 2.5]
+    );
+  });
+  test("y″ + x²y = 0: order ¼ in x²/2", () => {
+    check(String.raw`y''+x^{2}y`, (x, y) => -x * x * y, [1, 0, 1], [1.4, 2]);
+  });
+  test("y″ − x²y = 0: the modified functions", () => {
+    check(
+      String.raw`y''-x^{2}y`,
+      (x, y) => x * x * y,
+      [1, 1, 0],
+      [1.4, 2],
+      "BesselI"
+    );
+  });
+  test("y″ + (e^{2x} − 1/9)y = 0: order ⅓ in eˣ", () => {
+    check(
+      String.raw`y''+\left(e^{2x}-\frac{1}{9}\right)y`,
+      (x, y) => -(Math.exp(2 * x) - 1 / 9) * y,
+      [0, 1, 0],
+      [0.4, 1]
+    );
   });
 });

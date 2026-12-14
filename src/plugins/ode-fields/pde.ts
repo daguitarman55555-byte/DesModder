@@ -854,8 +854,8 @@ const PLANE_POINTS = 61;
 const listOf = <V>(v: V | V[]): V[] => (Array.isArray(v) ? v : [v]);
 
 /**
- * A system of rows' grid: the finest any of its rows needs. Every row of a
- * system is first order in t.
+ * A system of rows' grid: the finest any of its rows needs. The rows of a
+ * system are all first order in t, or all second.
  */
 function gridOf(evs: Evolution[]) {
   const order = Math.max(...evs.map((e) => e.spaceOrder));
@@ -903,7 +903,9 @@ export function startRun(
   const dy = ny > 1 ? (y1 - y0) / (ny - 1) : 1;
   const xs = Float64Array.from({ length: nx }, (_, i) => x0 + i * dx);
   const ys = Float64Array.from({ length: ny }, (_, j) => y0 + j * dy);
-  const v = new Float64Array(nx * ny);
+  // Second order in t, each unknown's u_t at t = 0 too.
+  const second = ev.timeOrder === 2;
+  const vs = evs.map(() => new Float64Array(nx * ny));
   // Data undefined somewhere on the domain is a different problem, not a
   // zero there: the run stops before it starts and says where.
   let undefinedAt: string | undefined;
@@ -916,13 +918,13 @@ export function startRun(
       for (let i = 0; i < nx; i++) {
         const k = j * nx + i;
         const f = e.timeOrder ? (data.initial?.f(xs[i], ys[j]) ?? 0) : 0;
-        const g = evs.length === 1 ? (data.velocity?.(xs[i], ys[j]) ?? 0) : 0;
+        const g = second ? (data.velocity?.(xs[i], ys[j]) ?? 0) : 0;
         if (!Number.isFinite(f))
           undefinedAt ??= `${e.unknown} at t = 0 is undefined at ${where(xs[i], ys[j])}`;
         else if (!Number.isFinite(g))
           undefinedAt ??= `${e.unknown}_t at t = 0 is undefined at ${where(xs[i], ys[j])}`;
         u[k] = Number.isFinite(f) ? f : 0;
-        if (evs.length === 1) v[k] = Number.isFinite(g) ? g : 0;
+        vs[c][k] = Number.isFinite(g) ? g : 0;
       }
     return u;
   });
@@ -935,7 +937,7 @@ export function startRun(
     dy,
     every,
     snapshots: [],
-    state: evs.length > 1 ? us : ev.timeOrder === 2 ? [us[0], v] : [us[0]],
+    state: second ? [...us, ...vs] : us,
     k: evs.length,
     t: 0,
     steps: 0,
@@ -962,6 +964,13 @@ export function startRun(
       }
   });
   if (undefinedAt) run.stopped = { t: 0, reason: undefinedAt };
+  // One state for the whole system: every row first order in t, or every
+  // row second.
+  else if (evs.some((e) => e.timeOrder !== ev.timeOrder))
+    run.stopped = {
+      t: 0,
+      reason: `the rows of a system must all be first order in t or all second order; write ${evs.find((e) => e.timeOrder !== ev.timeOrder)!.unknown}'s row in the same order, with a new unknown for a velocity if needed`,
+    };
   run.snapshots.push(stored(run));
   return run;
 }
@@ -1212,7 +1221,9 @@ function letOut(
   at: (i: number, j: number) => number,
   t: number,
   v: Float64Array,
-  s: Float64Array
+  s: Float64Array,
+  /** In a system, the other unknowns padded, in the order of ev.others. */
+  others?: Float64Array[]
 ) {
   const { nx, ny } = run;
   const along = axis ? nx : ny;
@@ -1222,7 +1233,7 @@ function letOut(
   for (let p = 0; p < along; p++) {
     const i = axis ? p : end ? last : 0;
     const j = axis ? (end ? last : 0) : p;
-    fill(ev, run, P, at, i, j, t, v, s);
+    fill(ev, run, P, at, i, j, t, v, s, others);
     const keep = s[slot];
     const dh = 1e-4 * (1 + Math.abs(keep));
     const f0 = ev.F(s);
@@ -1483,7 +1494,10 @@ function semiDiscrete(evs: Evolution[], run: Run, domains: Domain[]): Semi {
   const n = nx * ny;
   const W = nx + 2 * G;
   const size = W * (ny > 1 ? ny + 2 * G : 1);
-  const second = evs.length === 1 && evs[0].timeOrder === 2;
+  // Second order in t (one row or a system), the state is
+  // [u₁ … u_k, (u₁)_t … (u_k)_t]: unknown c's u_t is array k + c.
+  const second = evs[0].timeOrder === 2;
+  const k0 = evs.length;
   const P = evs.map(() => new Float64Array(size));
   const slots = evs.map(
     (e) => new Float64Array(slotCount(e.derivs.length, e.others.length))
@@ -1528,7 +1542,9 @@ function semiDiscrete(evs: Evolution[], run: Run, domains: Domain[]): Semi {
   );
   const start = run.state.map((u) => Float64Array.from(u));
   let sigma = 0;
-  const sides = outgoingSides(run, domains[0], second && leave, evs[0]);
+  const sides = evs.map((ev, c) =>
+    outgoingSides(run, domains[c], second && leave, ev)
+  );
   /** The slots at point i of a line from the layer's stretched derivatives. */
   const stretched = (
     c: number,
@@ -1556,35 +1572,49 @@ function semiDiscrete(evs: Evolution[], run: Run, domains: Domain[]): Semi {
   };
   const rate = (state: Float64Array[], t: number, out: Float64Array[]) => {
     const at = padAll(state, t);
-    const v = second ? state[1] : undefined;
-    for (const side of sides)
-      letOut(side, evs[0], run, P[0], at, t, v!, slots[0]);
+    if (second)
+      sides.forEach((own, c) => {
+        for (const side of own)
+          letOut(
+            side,
+            evs[c],
+            run,
+            P[c],
+            at,
+            t,
+            state[k0 + c],
+            slots[c],
+            others[c]
+          );
+      });
     if (pml) pml.stretch(state, P, out);
     for (let c = 0; c < evs.length; c++) {
       const ev = evs[c];
       const mask = masks[c];
       const s = slots[c];
-      const dv = second ? out[1] : out[c];
+      const v = second ? state[k0 + c] : undefined;
+      const du = out[c];
+      const dv = second ? out[k0 + c] : out[c];
       const shape = sigma ? shapes[c] : undefined;
       for (let j = 0; j < ny; j++)
         for (let i = 0; i < nx; i++) {
           const k = j * nx + i;
           if (mask[k]) {
             dv[k] = 0;
-            if (second) out[0][k] = 0;
+            if (second) du[k] = 0;
             continue;
           }
           if (pml) stretched(c, i, t, state);
           else fill(ev, run, P[c], at, i, j, t, v, s, others[c]);
           dv[k] = ev.F(s);
-          if (second) out[0][k] = v![k];
+          if (second) du[k] = v![k];
           if (shape) dv[k] -= sigma * shape[k] * (state[c][k] - start[c][k]);
         }
     }
   };
   const filler = (c: number, state: Float64Array[], t: number) => {
     const at = padAll(state, t);
-    const v = second ? state[1] : undefined;
+    const v = second ? state[k0 + c] : undefined;
     return (k: number, s: Float64Array) =>
       fill(
         evs[c],
@@ -1668,12 +1698,11 @@ function semiDiscrete(evs: Evolution[], run: Run, domains: Domain[]): Semi {
     rate,
     // The layer's memories are never held.
     held: second
-      ? [masks[0], masks[0]]
+      ? [...masks, ...masks]
       : [...masks, ...run.state.slice(evs.length).map(() => new Uint8Array(n))],
-    hold: (state, t) => {
-      if (second) holdEdges(run, domains[0], state[0], t);
-      else evs.forEach((_, c) => holdEdges(run, domains[c], state[c], t));
-    },
+    // Arrays 0 … k − 1 are the unknowns, first or second order alike.
+    hold: (state, t) =>
+      evs.forEach((_, c) => holdEdges(run, domains[c], state[c], t)),
     reach:
       ny > 1
         ? [1, 1]

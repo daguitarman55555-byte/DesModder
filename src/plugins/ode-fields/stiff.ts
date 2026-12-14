@@ -44,7 +44,10 @@ export interface System {
   n: number;
   /** Arrays in the state: [u]; [u, u_t] when second; [u, v, …] a system. */
   m: number;
-  /** One unknown, second order in t: the state is [u, u_t]. */
+  /**
+   * Second order in t: the state is [u₁ … u_k, (u₁)_t … (u_k)_t], one row
+   * or a system, and m = 2k.
+   */
   second: boolean;
   /** The state's time derivative; held points get 0. */
   rate: (state: Float64Array[], t: number, out: Float64Array[]) => void;
@@ -177,13 +180,16 @@ function multiply(M: Band, x: Float64Array, out: Float64Array) {
 class Jacobian {
   /**
    * ∂(u_t or u_tt)/∂u, held rows and columns left out. A system's unknowns
-   * are interleaved point by point, (point, unknown) at point·m + unknown,
+   * are interleaved point by point, (point, unknown) at point·mj + unknown,
    * so the matrix stays banded.
    */
   readonly J: Band;
-  /** Unknowns interleaved in J: 1 for one row (u_tt included), m a system. */
+  /** Unknowns interleaved in J: m, or m/2 second order in t. */
   readonly mj: number;
-  /** ∂u_tt/∂u_t at each point: u_t enters a point's rate only there. */
+  /**
+   * ∂u_tt/∂u_t at each (point, unknown), interleaved as J: a row's own u_t
+   * enters its rate only at the point itself, and no row reads another's.
+   */
   readonly Jv: Float64Array;
   private readonly groups: number[][] = [];
   private readonly bumped: Float64Array[];
@@ -192,14 +198,14 @@ class Jacobian {
   constructor(private readonly sys: System) {
     const { nx, ny, n, periodic, reach } = sys;
     const [rx, ry] = reach;
-    const mj = sys.second ? 1 : sys.m;
+    const mj = sys.second ? sys.m / 2 : sys.m;
     this.mj = mj;
     const N = mj * n;
     this.J = band(
       N,
       periodic ? N - 1 : Math.min(N - 1, mj * (rx + ry * nx) + mj - 1)
     );
-    this.Jv = new Float64Array(n);
+    this.Jv = new Float64Array(mj * n);
     this.bumped = zeros(sys.m, n);
     this.out = zeros(sys.m, n);
     const colour = new Int32Array(n).fill(-1);
@@ -249,21 +255,25 @@ class Jacobian {
           const q = c * mj + from;
           for (const r of this.rows(c))
             for (let to = 0; to < mj; to++) {
-              // u_tt's rates are the second array's.
-              const rates = sys.second ? 1 : to;
-              if (held[sys.second ? 0 : to][r]) continue;
+              // u_tt's rates are in the second half.
+              const rates = sys.second ? mj + to : to;
+              if (held[to][r]) continue;
               const p = r * mj + to;
               J.a[p * J.w + q - p + J.b] = (out[rates][r] - base[rates][r]) / e;
             }
         }
       }
     if (sys.second) {
-      for (let i = 0; i < sys.n; i++) bumped[1][i] += eps(state[1][i]);
+      // Every u_t at once: each reaches only its own row at its own point.
+      for (let c = 0; c < mj; c++)
+        for (let i = 0; i < sys.n; i++)
+          bumped[mj + c][i] += eps(state[mj + c][i]);
       sys.rate(bumped, t, out);
-      for (let i = 0; i < sys.n; i++)
-        this.Jv[i] = held[0][i]
-          ? 0
-          : (out[1][i] - base[1][i]) / eps(state[1][i]);
+      for (let c = 0; c < mj; c++)
+        for (let i = 0; i < sys.n; i++)
+          this.Jv[i * mj + c] = held[c][i]
+            ? 0
+            : (out[mj + c][i] - base[mj + c][i]) / eps(state[mj + c][i]);
     }
   }
 }
@@ -292,6 +302,8 @@ export class CrankNicolson implements Stepper {
   /** The state f0 holds the rates of. */
   private known?: { u: Float64Array; t: number };
   private readonly scratch: Float64Array;
+  private readonly scratchU: Float64Array;
+  private readonly scratchJ: Float64Array;
 
   constructor(
     private readonly sys: System,
@@ -303,6 +315,8 @@ export class CrankNicolson implements Stepper {
     this.jac = new Jacobian(sys);
     this.M = band(this.jac.J.n, this.jac.J.b);
     this.scratch = new Float64Array(this.jac.J.n);
+    this.scratchU = new Float64Array(this.jac.J.n);
+    this.scratchJ = new Float64Array(this.jac.J.n);
   }
 
   /** M = I − hθJ, or for u_tt the reduced I − (hθ)²J − hθ·Jv. */
@@ -334,12 +348,26 @@ export class CrankNicolson implements Stepper {
         for (let i = 0; i < n; i++) x[c][i] = scratch[i * m + c];
       return;
     }
-    // δu − hθ δv = ru, δv − hθ(J δu + Jv δv) = rv: eliminate δu.
-    const [ru, rv] = x;
-    multiply(this.jac.J, ru, scratch);
-    for (let i = 0; i < sys.n; i++) rv[i] += ht * scratch[i];
+    // δu − hθ δv = ru, δv − hθ(J δu + Jv δv) = rv: eliminate δu. Each
+    // unknown's u and u_t interleaved point by point, as in J.
+    const { mj } = this.jac;
+    const { n } = sys;
+    const { scratchU: ru, scratchJ: Jru } = this;
+    const rv = scratch;
+    for (let c = 0; c < mj; c++)
+      for (let i = 0; i < n; i++) {
+        ru[i * mj + c] = x[c][i];
+        rv[i * mj + c] = x[mj + c][i];
+      }
+    multiply(this.jac.J, ru, Jru);
+    for (let q = 0; q < M.n; q++) rv[q] += ht * Jru[q];
     solve(M, rv);
-    for (let i = 0; i < sys.n; i++) if (!sys.held[0][i]) ru[i] += ht * rv[i];
+    for (let c = 0; c < mj; c++)
+      for (let i = 0; i < n; i++) {
+        const q = i * mj + c;
+        x[mj + c][i] = rv[q];
+        x[c][i] = sys.held[c][i] ? ru[q] : ru[q] + ht * rv[q];
+      }
   }
 
   step(state: Float64Array[], t: number, hMax: number): number | string {
@@ -390,7 +418,7 @@ export class CrankNicolson implements Stepper {
         for (let c = 0; c < m; c++)
           for (let i = 0; i < n; i++)
             r[c][i] =
-              sys.held[c][i] && (c === 0 || !sys.second)
+              sys.held[c][i] && (!sys.second || c < this.jac.mj)
                 ? 0
                 : -(
                     w[c][i] -
@@ -526,7 +554,12 @@ function basis(zr: number, zi: number, out: Float64Array) {
   phis(zr, zi, out.subarray(2));
 }
 
-/** Points on the contour, and the 2×2 block's eigenvalues closer than 1. */
+/**
+ * Eigenvalues closer than this take the contour: the plain quotient loses
+ * a factor of about 1/gap to cancellation, 16 units in the last place here.
+ */
+const CLOSE = 1 / 8;
+/** The contour's most points; most pairs need fewer (dividedBasis). */
 const CONTOUR = 64;
 
 /**
@@ -534,13 +567,15 @@ const CONTOUR = 64;
  * give f of a 2×2 matrix whose eigenvalues are z1 and z2:
  * f(Z) = f(z1) I + f[z1, z2] (Z − z1 I), the Newton form of Sylvester's
  * formula, valid when Z cannot be diagonalised too (z1 = z2, f[z, z] =
- * f′(z)). Far apart, (f(z1) − f(z2))/(z1 − z2) loses nothing. Close, that
- * quotient cancels, so it is Kassam–Trefethen's contour integral instead:
+ * f′(z)). Apart, (f(z1) − f(z2))/(z1 − z2) loses only a factor of about
+ * 1/|z1 − z2| to cancellation. Close (CLOSE), that grows without bound, so
+ * it is Kassam–Trefethen's contour integral instead:
  * f[z1, z2] = (1/2πi)∮ f(w) / ((w − z1)(w − z2)) dw on the circle of radius
  * 1 round their midpoint, by the trapezoidal rule, which converges
- * geometrically, as (|z1 − z2|/2)^M here, under 2⁻⁶⁴. A circle round
- * eigenvalues far apart would need a radius where e^w is huge, so the
- * contour is kept to the close pairs, where Kassam and Trefethen use it.
+ * geometrically, with M points enough for 10⁻¹⁷. A
+ * circle round eigenvalues far apart would need a radius where e^w is
+ * huge, so the contour is kept to the close pairs, where Kassam and
+ * Trefethen use it.
  */
 function dividedBasis(
   z1r: number,
@@ -554,7 +589,7 @@ function dividedBasis(
   const dr = z1r - z2r;
   const di = z1i - z2i;
   const gap = Math.hypot(dr, di);
-  if (gap >= 1) {
+  if (gap >= CLOSE) {
     basis(z2r, z2i, scratch);
     const d2 = dr * dr + di * di;
     for (let q = 0; q < 8; q += 2) {
@@ -571,8 +606,15 @@ function dividedBasis(
   const hr = (dr * dr - di * di) / 4;
   const hi = (2 * dr * di) / 4;
   out.fill(0);
-  for (let j = 0; j < CONTOUR; j++) {
-    const th = (2 * Math.PI * (j + 0.5)) / CONTOUR;
+  // The trapezoid's error on the unit circle is f's own Taylor terms past
+  // the M-th, about 1/M! (20 points), and the poles', (gap/2)^M: each
+  // under 10⁻¹⁷.
+  const M = Math.min(
+    CONTOUR,
+    Math.max(20, Math.ceil(39.2 / Math.log(2 / Math.max(gap, 1e-300))))
+  );
+  for (let j = 0; j < M; j++) {
+    const th = (2 * Math.PI * (j + 0.5)) / M;
     const er = Math.cos(th);
     const ei = Math.sin(th);
     basis(cr + er, ci + ei, scratch);
@@ -583,8 +625,8 @@ function dividedBasis(
     const wr = (er * br + ei * bi) / b2;
     const wi = (ei * br - er * bi) / b2;
     for (let q = 0; q < 8; q += 2) {
-      out[q] += (scratch[q] * wr - scratch[q + 1] * wi) / CONTOUR;
-      out[q + 1] += (scratch[q] * wi + scratch[q + 1] * wr) / CONTOUR;
+      out[q] += (scratch[q] * wr - scratch[q + 1] * wi) / M;
+      out[q + 1] += (scratch[q] * wi + scratch[q + 1] * wr) / M;
     }
   }
 }
