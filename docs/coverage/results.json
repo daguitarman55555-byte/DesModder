@@ -2977,16 +2977,16 @@
   "bm-O08": {
     "cat": "benchmark",
     "case": "O08 hidden Airy equation in arsinh x (initial values added)",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to y"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\frac{\\pi\\cdot 3^{\\frac{1}{6}}\\operatorname{Ai}\\left(\\operatorname{ln}\\left(\\left|x+\\sqrt{x^{2}+1}\\right|\\right)\\right)}{\\Gamma\\left(\\frac{1}{3}\\right)}+\\frac{\\pi\\operatorname{Bi}\\left(\\operatorname{ln}\\left(\\left|x+\\sqrt{x^{2}+1}\\right|\\right)\\right)}{3^{\\frac{1}{3}}\\Gamma\\left(\\frac{1}{3}\\right)}"
   },
   "bm-O09": {
     "cat": "benchmark",
     "case": "O09 gauge-transformed Bessel J₁/₃, Y₁/₃ of ln x (initial values added)",
-    "status": "missing",
-    "label": "Initial value",
-    "why": "Initial value · linked to y"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=e^{x}\\left(-\\frac{\\pi\\operatorname{ln}\\left(2\\right)\\left(\\frac{\\operatorname{BesselJ}\\left(-\\frac{4}{3},\\operatorname{ln}\\left(2\\right)\\right)+\\frac{\\operatorname{BesselJ}\\left(-\\frac{1}{3},\\operatorname{ln}\\left(2\\right)\\right)}{3\\operatorname{ln}\\left(2\\right)}}{e^{2}}+\\frac{2\\operatorname{BesselJ}\\left(-\\frac{1}{3},\\operatorname{ln}\\left(2\\right)\\right)}{e^{2}}\\right)\\operatorname{BesselJ}\\left(\\frac{1}{3},\\operatorname{ln}\\left(x\\right)\\right)}{\\sqrt{3}}-\\frac{\\pi\\operatorname{ln}\\left(2\\right)\\left(-\\frac{2\\operatorname{BesselJ}\\left(\\frac{1}{3},\\operatorname{ln}\\left(2\\right)\\right)}{e^{2}}-\\frac{\\operatorname{BesselJ}\\left(-\\frac{2}{3},\\operatorname{ln}\\left(2\\right)\\right)-\\frac{\\operatorname{BesselJ}\\left(\\frac{1}{3},\\operatorname{ln}\\left(2\\right)\\right)}{3\\operatorname{ln}\\left(2\\right)}}{e^{2}}\\right)\\operatorname{BesselJ}\\left(-\\frac{1}{3},\\operatorname{ln}\\left(x\\right)\\right)}{\\sqrt{3}}\\right)"
   },
   "bm-O10": {
     "cat": "benchmark",
@@ -3019,51 +3019,51 @@
   "bm-P03": {
     "cat": "benchmark",
     "case": "P03 nonlinear transport to Lambert W: W₀(te^{x+x³})/t",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "PDE · first order, quasilinear, solved numerically along its characteristics · 99 characteristics, x across, t up"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=\\left\\{t=0:e^{x+x^{3}},\\frac{W_{0}\\left(te^{x^{3}+x}\\right)}{t}\\right\\}"
   },
   "bm-P04": {
     "cat": "benchmark",
     "case": "P04 Hamilton–Jacobi u_t + (1+x²)u_x²/2 = 0, cubic inversion",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "PDE · evolution equation, solved numerically by the method of lines · u at t = 0, dashed; add a t slider to move in time · no ends given: the line is open, its ends a screen away, where waves leave instead of reflecting"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=\\left\\{t=0:\\frac{\\operatorname{arcsinh}\\left(x\\right)^{4}}{4},\\frac{\\left(-2\\sqrt{\\frac{1}{3t}}\\operatorname{sinh}\\left(\\frac{\\operatorname{arcsinh}\\left(\\frac{-3\\operatorname{arcsinh}\\left(x\\right)\\sqrt{3t}}{2}\\right)}{3}\\right)\\right)^{4}}{4}+\\frac{t\\left(-2\\sqrt{\\frac{1}{3t}}\\operatorname{sinh}\\left(\\frac{\\operatorname{arcsinh}\\left(\\frac{-3\\operatorname{arcsinh}\\left(x\\right)\\sqrt{3t}}{2}\\right)}{3}\\right)\\right)^{6}}{2}\\right\\}"
   },
   "bm-P05": {
     "cat": "benchmark",
     "case": "P05 variable-coefficient heat equation u_t = (1+x²)u_xx + xu_x",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "PDE · evolution equation, solved numerically by the method of lines · u at t = 0, dashed; add a t slider to move in time · no ends given: the line is open, its ends a screen away, where waves leave instead of reflecting"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=\\left(1+4t\\right)^{-\\frac{1}{2}}e^{-\\frac{\\left(\\operatorname{arcsinh}\\left(x\\right)\\right)^{2}}{1+4t}}"
   },
   "bm-P06": {
     "cat": "benchmark",
     "case": "P06 wave equation in ln x with an erf profile (c = 2)",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "PDE · wave-type equation, solved numerically by the method of lines · u at t = 0, dashed; add a t slider to move in time · stopped at t = 0: u at t = 0 is undefined at x = -32 · no ends given: the line is open, its ends a screen away, where waves leave instead of reflecting"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=\\frac{\\operatorname{sin}\\left(\\operatorname{ln}\\left(x\\right)-2t\\right)+\\operatorname{sin}\\left(\\operatorname{ln}\\left(x\\right)+2t\\right)}{2}+\\frac{\\sqrt{\\pi}\\operatorname{erf}\\left(\\operatorname{ln}\\left(x\\right)+2t\\right)}{8}-\\frac{\\sqrt{\\pi}\\operatorname{erf}\\left(\\operatorname{ln}\\left(x\\right)-2t\\right)}{8}"
   },
   "bm-P07": {
     "cat": "benchmark",
     "case": "P07 Laplace on the annulus 1 < r < 2, three modes (polar boundary rows)",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "PDE · steady equation in x and y, solved numerically by relaxation · give its edges below it, as u(0, y) = … and u(x, 1) = … · settled after 1 sweeps; colour is u · 4 edges open (no row given): the slope across them is taken as 0"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,y\\right)=\\frac{\\operatorname{ln}\\left(x^{2}+y^{2}\\right)}{2\\operatorname{ln}\\left(2\\right)}+\\left(x^{2}-y^{2}\\right)\\left(\\frac{16}{15\\left(x^{2}+y^{2}\\right)^{2}}-\\frac{1}{15}\\right)+\\left(3x^{2}y-y^{3}\\right)\\left(\\frac{8}{63}-\\frac{8}{63\\left(x^{2}+y^{2}\\right)^{3}}\\right)"
   },
   "bm-P08": {
     "cat": "benchmark",
     "case": "P08 Poisson on the unit disk, exponential and polynomial modes",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "PDE · steady equation in x and y, solved numerically by relaxation · give its edges below it, as u(0, y) = … and u(x, 1) = … · settled after 1 sweeps; colour is u · stopped: the equation cannot be met at (-16, -16): it does not change with u there · 4 edges open (no row given): the slope across them is taken as 0"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,y\\right)=x^{4}-y^{4}+x^{3}-3xy^{2}-x^{2}+y^{2}+e^{x^{2}+y^{2}}-e"
   },
   "bm-P09": {
     "cat": "benchmark",
     "case": "P09 Helmholtz Δu + u = 0 on the unit disk, J₂ and J₃ modes",
-    "status": "missing",
-    "label": "Numerical",
-    "why": "PDE · steady equation in x and y, solved numerically by relaxation · give its edges below it, as u(0, y) = … and u(x, 1) = … · settled after 1 sweeps; colour is u · 4 edges open (no row given): the slope across them is taken as 0"
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,y\\right)=\\frac{\\left(x^{2}-y^{2}\\right)\\operatorname{BesselJ}\\left(2,\\sqrt{x^{2}+y^{2}}\\right)}{\\operatorname{BesselJ}\\left(2,1\\right)\\left(x^{2}+y^{2}\\right)}+\\frac{\\left(3x^{2}y-y^{3}\\right)\\operatorname{BesselJ}\\left(3,\\sqrt{x^{2}+y^{2}}\\right)}{\\operatorname{BesselJ}\\left(3,1\\right)\\left(x^{2}+y^{2}\\right)^{\\frac{3}{2}}}"
   },
   "bm-P10": {
     "cat": "benchmark",
@@ -3078,5 +3078,68 @@
     "status": "missing",
     "label": "Numerical",
     "why": ""
+  },
+  "vec-51": {
+    "cat": "vectors",
+    "case": "work written ∫_C F⃗·dr⃗ over a curve row (Green's area)",
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "6\\pi"
+  },
+  "vec-52": {
+    "cat": "vectors",
+    "case": "outward flux ∫_C F⃗·n̂ ds across an ellipse",
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "12\\pi"
+  },
+  "vec-53": {
+    "cat": "vectors",
+    "case": "scalar line integral written ∫_C f ds",
+    "status": "covered",
+    "label": "Vector expression",
+    "latex": "\\pi"
+  },
+  "pde-51": {
+    "cat": "pdes",
+    "case": "Euler-type heat u_t = x²u_xx + xu_x (Liouville: X = ln x)",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=e^{-t}\\operatorname{sin}\\left(\\operatorname{ln}\\left(x\\right)\\right)"
+  },
+  "pde-52": {
+    "cat": "pdes",
+    "case": "wave u_tt = (1+x²)u_xx + xu_x (Liouville: X = arsinh x)",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=\\operatorname{cos}\\left(t\\right)\\operatorname{sin}\\left(\\operatorname{arcsinh}\\left(x\\right)\\right)"
+  },
+  "pde-53": {
+    "cat": "pdes",
+    "case": "inviscid Burgers from eˣ, foot by Lambert's W",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,t\\right)=\\left\\{t=0:e^{x},\\frac{W_{0}\\left(te^{x}\\right)}{t}\\right\\}"
+  },
+  "pde-54": {
+    "cat": "pdes",
+    "case": "Laplace on the unit disk, boundary row on the circle",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "u_{exact}\\left(x,y\\right)=x^{2}-y^{2}"
+  },
+  "ode-51": {
+    "cat": "odes",
+    "case": "y″ + x²y = 0, Bessel J±¼ of x²/2 by a change of variable",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=x^{0.5}\\left(-\\frac{\\pi\\left(\\operatorname{BesselJ}\\left(-\\frac{5}{4},\\frac{1}{2}\\right)+\\frac{\\operatorname{BesselJ}\\left(-\\frac{1}{4},\\frac{1}{2}\\right)}{2}+0.5\\operatorname{BesselJ}\\left(-\\frac{1}{4},\\frac{1}{2}\\right)\\right)\\operatorname{BesselJ}\\left(\\frac{1}{4},\\frac{x^{2}}{2}\\right)}{2\\sqrt{2}}-\\frac{\\pi\\left(-0.5\\operatorname{BesselJ}\\left(\\frac{1}{4},\\frac{1}{2}\\right)-\\operatorname{BesselJ}\\left(-\\frac{3}{4},\\frac{1}{2}\\right)+\\frac{\\operatorname{BesselJ}\\left(\\frac{1}{4},\\frac{1}{2}\\right)}{2}\\right)\\operatorname{BesselJ}\\left(-\\frac{1}{4},\\frac{x^{2}}{2}\\right)}{2\\sqrt{2}}\\right)"
+  },
+  "ode-52": {
+    "cat": "odes",
+    "case": "y″ + (e^{2x} − 1/9)y = 0, Bessel J±⅓ of eˣ",
+    "status": "covered",
+    "label": "Exact",
+    "latex": "y=\\frac{\\pi\\left(\\operatorname{BesselJ}\\left(-\\frac{2}{3},1\\right)-\\frac{\\operatorname{BesselJ}\\left(\\frac{1}{3},1\\right)}{3}\\right)\\operatorname{BesselJ}\\left(-\\frac{1}{3},e^{x}\\right)}{\\sqrt{3}}-\\frac{\\pi\\left(\\operatorname{BesselJ}\\left(-\\frac{4}{3},1\\right)+\\frac{\\operatorname{BesselJ}\\left(-\\frac{1}{3},1\\right)}{3}\\right)\\operatorname{BesselJ}\\left(\\frac{1}{3},e^{x}\\right)}{\\sqrt{3}}"
   }
 }

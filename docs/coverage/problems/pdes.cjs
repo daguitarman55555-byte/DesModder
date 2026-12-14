@@ -68,7 +68,18 @@ const problems = [
   { id: "pde-48", case: "transport with speed 1 + x² (tangent characteristics)", rows: [L`u_{t}+\left(1+x^{2}\right)u_{x}=0`, at0("x")], check: pde((x, t, d) => d.ut + (1 + x * x) * d.ux, (x) => x, (x, t) => tan(atan(x) - t), { domain: [[0.2, 1.2], [0.05, 0.5]] }) },
   { id: "pde-49", case: "Euler-type diffusion u_t = x²u_xx", rows: [L`u_{t}=x^{2}u_{xx}`, at0(L`x^{3}`)], check: pde((x, t, d) => d.ut - x * x * d.uxx, (x) => x ** 3, (x, t) => x ** 3 * exp(6 * t)) },
   { id: "pde-50", case: "first order with both coefficients variable xu_x + tu_t = u", rows: [L`xu_{x}+tu_{t}=u`, L`u\left(x,1\right)=\sin x`], check: pde((x, t, d) => x * d.ux + t * d.ut - d.u, sin, (x, t) => t * sin(x / t), { t0: 1, domain: [[0.2, 2.2], [0.5, 1.5]] }) },
+  { id: "pde-51", case: "Euler-type heat u_t = x²u_xx + xu_x (Liouville: X = ln x)", rows: [L`u_{t}=x^{2}u_{xx}+xu_{x}`, at0(L`\sin\left(\ln x\right)`)], check: pde((x, t, d) => d.ut - x * x * d.uxx - x * d.ux, (x) => sin(Math.log(x)), (x, t) => exp(-t) * sin(Math.log(x)), { domain: [[0.5, 3], [0, 1]] }) },
+  { id: "pde-52", case: "wave u_tt = (1+x²)u_xx + xu_x (Liouville: X = arsinh x)", rows: [L`u_{tt}=\left(1+x^{2}\right)u_{xx}+xu_{x}`, at0(L`\sin\left(\operatorname{arcsinh}\left(x\right)\right)`), ut0("0")], check: pde((x, t, d) => d.utt - (1 + x * x) * d.uxx - x * d.ux, (x) => sin(Math.asinh(x)), (x, t) => sin(Math.asinh(x)) * cos(t)) },
+  { id: "pde-53", case: "inviscid Burgers from eˣ, foot by Lambert's W", rows: [L`u_{t}+uu_{x}=0`, at0(L`e^{x}`)], check: pde((x, t, d) => d.ut + d.u * d.ux, exp, (x, t) => (t === 0 ? exp(x) : lambertW(t * exp(x)) / t), { domain: [[-1, 1], [0, 0.5]] }) },
+  { id: "pde-54", case: "Laplace on the unit disk, boundary row on the circle", rows: [L`u_{xx}+u_{yy}=0`, L`u\left(\cos\theta,\sin\theta\right)=\cos\left(2\theta\right)`], check: pde((x, y, d) => d.uxx + d.utt, (x) => x * x - 0.09, (x, y) => x * x - y * y, { ...XY, t0: 0.3, domain: [[0.1, 0.6], [0.1, 0.6]] }) },
 ];
+
+// Lambert's W₀ for x ≥ 0, by Newton from ln(1 + x).
+function lambertW(x) {
+  let w = Math.log(1 + x);
+  for (let i = 0; i < 40; i++) w -= (w * Math.exp(w) - x) / (Math.exp(w) * (1 + w));
+  return w;
+}
 
 // The answer belongs to the PDE row, the first, unless a definition comes first.
 module.exports = problems.map((p) => ({ target: 0, ...p }));

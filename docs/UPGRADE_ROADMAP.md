@@ -481,3 +481,40 @@ The four wrong-answer bugs it found are fixed (`07300b1a`).
    move the graph with J(A) and H(f) (`ae00612b`,
    `docs/mockups/matrix-rows`). Left from matrices: products of matrices
    with x or y inside, 3×3 and the 3D calculator.
+
+## Exact methods for the benchmark's missing rows (added 2026-12-14)
+
+Four general methods, one per category, each checked numerically before
+its answer is shown and falling back to the numerical solution when it
+doesn't apply. The coverage harness marks eight of the nine missing rows
+covered live (benchmark 27/40), plus six new catalogue rows (ode-51, ode-52,
+pde-51 … pde-54).
+
+- **Liouville's change of variable** (`48378195`, P05, P06, pde-51, pde-52):
+  a 1D heat or wave equation with a(x)u_xx + b(x)u_x becomes constant-
+  coefficient in X = ∫dx/√a when the drift (b − a′/2)/√a is constant.
+- **Characteristics inverted through W or Cardano** (`836ce39e`, P03, P04,
+  pde-53): X = ξ + tΦ(ξ) is solved for the foot ξ when Φ is Ae^{kξ} + B or a
+  monotone cubic, for quasilinear and Hamilton–Jacobi rows. The answer is
+  written {t = 0: data, formula}, the formula being 0/0 at t = 0.
+- **Polar separation** (`da061609`, P07–P09, pde-54): boundary rows on circles,
+  u(R cos θ, R sin θ) = h(θ), for Laplace, Poisson and Helmholtz on a disk or
+  annulus. Fourier modes with rational coefficients; rⁿ, r⁻ⁿ, ln r, Jₙ or Iₙ
+  across. The plugin now reads such rows and relaxes inside the circles
+  when there is no exact answer.
+- **A gauge and change of variable to Bessel's equation** (O09, ode-51,
+  ode-52). Its code went in with `3113754c` (the systems-of-waves commit
+  picked it up from the index by accident). For non-integer ν, the
+  constants come from the Wronskian of J±ν.
+
+Left:
+
+- **O10**, the coupled system with a logistic radius. The plugin has no
+  exact path for systems, and the harness has no check for them. The general
+  method would be rotational symmetry: z′ = [f(t, |z|²) + i g(t, |z|²)]z
+  separates into s′ = 2sf(t, s) for s = |z|² and θ′ = g. It needs a way to
+  show an exact (x(t), y(t)) on a system row first.
+- Bessel with integer or half-integer ν (needs Yₙ, or is elementary), and
+  Y-type answers for boundary-value problems.
+- Polar separation with non-rational Fourier coefficients, or with data
+  given on a θ-sector.

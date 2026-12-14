@@ -64,5 +64,7 @@ module.exports = [
   { id: "ode-48", case: "nonhomogeneous Euler–Cauchy", rows: [L`y''-\frac{2}{x}y'+\frac{2}{x^{2}}y=x`, L`y\left(1\right)=0`, L`y'\left(1\right)=0`], check: ode((x, y, p, q) => q - (2 / x) * p + (2 / (x * x)) * y - x, [[1, 0], [1, 0, 1]], [1.1, 3]) },
   { id: "ode-49", case: "homogeneous with a log: (y/x)ln(y/x)", rows: [L`y'=\frac{y}{x}\ln\left(\frac{y}{x}\right)`, L`y\left(1\right)=1`], check: ode((x, y, p) => p - (y / x) * log(y / x), [[1, 1]], [1.1, 3]) },
   { id: "ode-50", case: "Clairaut-free implicit: (y′)² = 4y, nonnegative branch", rows: [L`\left(y'\right)^{2}=4y`, L`y\left(1\right)=1`], check: ode((x, y, p) => p * p - 4 * y, [[1, 1]], [1.1, 3]) },
+  { id: "ode-51", case: "y″ + x²y = 0, Bessel J±¼ of x²/2 by a change of variable", rows: [L`y''+x^{2}y=0`, L`y\left(1\right)=1`, L`y'\left(1\right)=0`], check: ode((x, y, p, q) => q + x * x * y, [[1, 1], [1, 0, 1]], [1.1, 3]) },
+  { id: "ode-52", case: "y″ + (e^{2x} − 1/9)y = 0, Bessel J±⅓ of eˣ", rows: [L`y''+\left(e^{2x}-\frac{1}{9}\right)y=0`, L`y\left(0\right)=1`, L`y'\left(0\right)=0`], check: ode((x, y, p, q) => q + (exp(2 * x) - 1 / 9) * y, [[0, 1], [0, 0, 1]], [0.1, 1.5]) },
 ];
 
