@@ -77,6 +77,47 @@ function hiddenFor(name: string, short: string): number[] {
   return hide;
 }
 
+/** A glyph drawn small and low, as a left subscript: the p of ₚF_q. */
+const PRESCRIPT = "dsm-notation-prescript";
+
+/**
+ * hyp_{pq}(a₁, …, b₁, …, z) drawn as the textbook ₚF_q(a₁, …; b₁, …; z)
+ * (Rafael, 2026-12-14). The row keeps hyp_{pq}, which is what can be typed
+ * and evaluated: h draws p as a left subscript, y draws F, p is hidden, the
+ * subscript's first digit is hidden, and the commas that end the a's and
+ * the b's draw as semicolons once the call has its full p + q + 1 arguments.
+ */
+function drawHypergeometric(letters: Element[], supsub: Element) {
+  const sub = supsub.querySelector(":scope > .dcg-mq-sub");
+  const digits = sub ? [...sub.children] : [];
+  if (
+    digits.length !== 2 ||
+    !digits.every((d) => d.classList.contains("dcg-mq-digit")) ||
+    supsub.querySelector(":scope > .dcg-mq-sup")
+  )
+    return;
+  const p = Number(digits[0].textContent);
+  const q = Number(digits[1].textContent);
+  letters[0].classList.add(GLYPH, PRESCRIPT);
+  letters[0].setAttribute(GLYPH_TEXT, String(p));
+  letters[1].classList.add(GLYPH);
+  letters[1].setAttribute(GLYPH_TEXT, "F");
+  letters[2].classList.add(HIDDEN);
+  digits[0].classList.add(HIDDEN);
+  const middle = supsub.nextElementSibling?.querySelector(
+    ":scope > .dcg-mq-bracket-middle"
+  );
+  const commas = middle
+    ? [...middle.children].filter((c) => c.classList.contains("dcg-mq-comma"))
+    : [];
+  if (commas.length !== p + q) return;
+  for (const i of new Set([p - 1, p + q - 1]))
+    if (i >= 0) {
+      commas[i].classList.add(GLYPH);
+      commas[i].setAttribute(GLYPH_TEXT, ";");
+    }
+}
+
 const isName = (el: Element | null): el is Element =>
   el?.tagName === "VAR" && el.classList.contains("dcg-mq-operator-name");
 
@@ -112,8 +153,13 @@ export function decorate(root: ParentNode) {
   for (const el of root.querySelectorAll(`.${HIDDEN}`))
     el.classList.remove(HIDDEN);
   for (const el of root.querySelectorAll(`.${GLYPH}`)) {
-    el.classList.remove(GLYPH);
+    el.classList.remove(GLYPH, PRESCRIPT);
     el.removeAttribute(GLYPH_TEXT);
+  }
+  for (const supsub of root.querySelectorAll(".dcg-mq-supsub")) {
+    const letters = nameBefore(supsub);
+    if (letters.map((l) => l.textContent).join("") === "hyp")
+      drawHypergeometric(letters, supsub);
   }
   // A family typed by its full name, Hermite_n(x) or Catalan_n: drawn as
   // its letter, H_n(x), C_n. Only before a subscript, so BesselJ(2, x)
@@ -169,7 +215,8 @@ export function watchNotationDisplay(root: Document = document): () => void {
   style.textContent =
     `.${HIDDEN}{display:none!important}` +
     `.${GLYPH}{position:relative;-webkit-text-fill-color:transparent}` +
-    `.${GLYPH}::before{content:attr(${GLYPH_TEXT});position:absolute;left:0;right:0;text-align:center;-webkit-text-fill-color:currentcolor}`;
+    `.${GLYPH}::before{content:attr(${GLYPH_TEXT});position:absolute;top:0;left:0;right:0;text-align:center;-webkit-text-fill-color:currentcolor}` +
+    `.${PRESCRIPT}::before{font-size:70%;top:.55em;text-align:right}`;
   root.head.append(style);
   let frame: number | undefined;
   const pending = new Set<Element>();
@@ -205,7 +252,7 @@ export function watchNotationDisplay(root: Document = document): () => void {
     for (const el of root.querySelectorAll(`.${HIDDEN}`))
       el.classList.remove(HIDDEN);
     for (const el of root.querySelectorAll(`.${GLYPH}`)) {
-      el.classList.remove(GLYPH);
+      el.classList.remove(GLYPH, PRESCRIPT);
       el.removeAttribute(GLYPH_TEXT);
     }
     for (const c of root.querySelectorAll(`[${SHAPED}]`)) {
