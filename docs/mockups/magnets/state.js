@@ -248,7 +248,7 @@
     const count = options.count ?? 1;
 
     text(
-      "MAGNETS. Drag a magnet by its middle, turn it by the ring at its north end, and click its body to change its shape. Everything here is plain Desmos."
+      "MAGNETS. Drag a magnet by its middle, turn it by the grey dot at its north end, and click its body to change its shape. Everything here is plain Desmos."
     );
 
     // ---- Controls ----------------------------------------------------------
