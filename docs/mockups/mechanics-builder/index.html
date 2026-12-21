@@ -19,6 +19,10 @@
     />
     <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
     <script src="engine.js"></script>
+    <script src="../flip-bench/flip.js"></script>
+    <script src="extras.js"></script>
+    <script src="extras2.js"></script>
+    <script src="extras3.js"></script>
     <style>
       * {
         box-sizing: border-box;
@@ -131,6 +135,60 @@
       section {
         border-bottom: 1px solid #edf2f7;
         padding: 8px 0 10px;
+      }
+      .layers {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        margin-top: 2px;
+      }
+      #panel h4 {
+        margin: 12px 0 4px;
+        font-size: 12.5px;
+      }
+      canvas.flow {
+        width: 100%;
+        height: 110px;
+        border: 1px solid #eee;
+        border-radius: 4px;
+      }
+      .precise-row {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        flex-wrap: wrap;
+        margin: 6px 0;
+      }
+      .precise-row input {
+        width: 56px;
+      }
+      table.precise {
+        border-collapse: collapse;
+        font-size: 12px;
+        margin: 6px 0;
+        width: 100%;
+      }
+      table.precise td,
+      table.precise th {
+        padding: 2px 6px;
+        border-bottom: 1px solid #eee;
+        text-align: left;
+      }
+      table.precise td.num {
+        font-family: ui-monospace, Consolas, monospace;
+        font-size: 11.5px;
+      }
+      .bar {
+        height: 6px;
+        background: #eee;
+        border-radius: 3px;
+        overflow: hidden;
+        margin: 8px 0 2px;
+      }
+      .bar i {
+        display: block;
+        height: 100%;
+        background: #1a1a1a;
       }
       section > h3 {
         margin: 0 0 6px;
@@ -292,12 +350,13 @@
       let parts = [];
       let state = {}; // `${part}:${slot}` → { q, w }
       let snapshot = null; // the reset point: parts' state when last set by hand
-      let sys, N, q, w;
+      let sys, N, P, q, w;
       let g = 9.81;
       let playing = true,
         t = 0,
         speed = 1;
       let selected = null;
+      let hitSlot = null;
       let nextId = 1;
       let E0 = 0,
         Win = 0,
@@ -360,7 +419,22 @@
       // ------------------------------------------------------------ derive
       function rebuild({ equations = true } = {}) {
         sys = E.derive(parts, g);
+        // the fast evaluator steps the motion; N stays for positions and
+        // the mass matrix, with its energy and rest forces taken from P so
+        // both agree on the magnets
+        P = E.program(sys);
         N = E.numeric(sys);
+        {
+          const n = sys.coords.length;
+          const auxT = new Float64Array(3),
+            Mt = new Float64Array(n * n || 1),
+            rt = new Float64Array(n || 1);
+          N.E = (qq, ww) => (P.aux(qq, ww, auxT), auxT[0]);
+          N.rest = sys.coords.map(
+            (_, i) => (qq, ww) => (P.dyn(qq, ww, Mt, rt), rt[i])
+          );
+        }
+        precise = null;
         q = Float64Array.from(
           sys.coords.map((c) => state[`${c.part}:${c.slot}`]?.q ?? 0)
         );
@@ -680,6 +754,22 @@
               );
             wheels.push([...wl, rw], [...wr, rw]);
             pins.push([...wl, rw * 0.18], [...wr, rw * 0.18]);
+            // three spokes, turning as the wheel rolls (inside a bowl of
+            // radius R a wheel turns −(R − r_w)/r_w per radian of φ)
+            {
+              const ci = sys.coords.findIndex((c) => c.part === p.id);
+              const roll =
+                ci < 0 ? 0 : Rb ? (-(Rb - rw) / rw) * q[ci] : -q[ci] / rw;
+              for (const wc of [wl, wr])
+                for (let k = 0; k < 3; k++) {
+                  const a = roll + (k * Math.PI) / 3;
+                  const u = [Math.cos(a) * rw * 0.92, Math.sin(a) * rw * 0.92];
+                  thin.push([
+                    [wc[0] - u[0], wc[1] - u[1]],
+                    [wc[0] + u[0], wc[1] + u[1]],
+                  ]);
+                }
+            }
             ex.push(
               label(
                 `mb-cartlbl-${p.id}`,
@@ -701,7 +791,11 @@
                     local(p.id, wx1, wy1),
                     local(p.id, wx0, wy1),
                   ],
-                  { color: WATER, fillOpacity: 0.3, lineWidth: 0 }
+                  {
+                    color: WATER,
+                    fillOpacity: liveWaterOn() ? 0.06 : 0.3,
+                    lineWidth: 0,
+                  }
                 )
               );
               ex.push(
@@ -797,6 +891,21 @@
               home[1] + (along ? 0 : 0.25)
             );
             thick.push([wallA, wallB]);
+            {
+              const mid = [
+                (anchorW[0] + edge[0]) / 2,
+                (anchorW[1] + edge[1]) / 2,
+              ];
+              ex.push(
+                label(
+                  `mb-klbl-${p.id}`,
+                  add2(mid, nn, 0.36),
+                  `k${sub(n)}${p.props.c ? `, c${sub(n)}` : ""}`,
+                  "center",
+                  "0.75"
+                )
+              );
+            }
           }
           if (isBob(p)) {
             const a = mountOf(p),
@@ -821,6 +930,18 @@
                 [add2(b, nn, -0.11), add2(b, nn, 0.11)]
               );
             } else ex.push(poly(`mb-coil-${p.id}`, coil(a, b, 9, 0.1), tint));
+            if (p.type === "elastic") {
+              const { n: nn } = unit(a, b);
+              ex.push(
+                label(
+                  `mb-klbl-${p.id}`,
+                  add2([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], nn, 0.34),
+                  `k${sub(n)}${p.props.c ? `, c${sub(n)}` : ""}`,
+                  "center",
+                  "0.75"
+                )
+              );
+            }
             const size = 14 + 8 * Math.sqrt(Math.max(p.props.m, 0.05));
             ex.push({
               id: `mb-bob-${p.id}`,
@@ -906,6 +1027,15 @@
               );
             } else
               ex.push(poly(`mb-link-${p.id}`, coil(from, to, 7, 0.1), tint));
+            ex.push(
+              label(
+                `mb-klbl-${p.id}`,
+                [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2 + 0.42],
+                `k${sub(n)}${p.props.c ? `, c${sub(n)}` : ""}`,
+                "center",
+                "0.75"
+              )
+            );
           }
           if (p.type === "magnet") {
             // each magnet drawn as an N|S bar on its bob, poles along the cart's x
@@ -971,13 +1101,88 @@
             ex.push(
               label(
                 `mb-motorlbl-${p.id}`,
-                local(host.id, p.props.ox, p.props.oy + 0.62),
-                `motor  ε${sub(n)} R L${p.props.Cm ? " C" : ""}`,
+                local(host.id, p.props.ox, p.props.oy - 0.75),
+                `M${sub(n)}`,
                 "center",
                 "0.8"
               )
             );
+            // its series circuit, drawn as the sheets draw one: a loop over
+            // the motor with the source ε, the resistor, the inductor and
+            // (when it has one) the capacitor
+            const L = (x, y) => local(host.id, p.props.ox + x, p.props.oy + y);
+            const chain = (list) => {
+              for (let i = 1; i < list.length; i++)
+                thin.push([L(...list[i - 1]), L(...list[i])]);
+            };
+            const top = 1.0,
+              lx = -0.55,
+              rx = 0.55;
+            // ε: long and short plates on the left side
+            chain([
+              [lx, 0.5],
+              [lx, 0.68],
+            ]);
+            thin.push([L(lx - 0.13, 0.68), L(lx + 0.13, 0.68)]);
+            thick.push([L(lx - 0.06, 0.76), L(lx + 0.06, 0.76)]);
+            chain([
+              [lx, 0.76],
+              [lx, top],
+              [-0.42, top],
+            ]);
+            // R: a zigzag
+            const zz = [[-0.42, top]];
+            for (let i = 1; i <= 6; i++)
+              zz.push([
+                -0.42 + i * 0.055,
+                top + (i === 6 ? 0 : i % 2 ? 0.07 : -0.07),
+              ]);
+            chain(zz);
+            chain([
+              [-0.09, top],
+              [0.0, top],
+            ]);
+            // L: three bumps
+            const bumps = [];
+            for (let k = 0; k < 3; k++)
+              for (let i = 0; i <= 8; i++) {
+                const a = Math.PI - (Math.PI * i) / 8;
+                bumps.push([
+                  0.0 + k * 0.1 + 0.05 + 0.05 * Math.cos(a),
+                  top + 0.06 * Math.sin(a),
+                ]);
+              }
+            chain(bumps);
+            chain([
+              [0.3, top],
+              [rx, top],
+            ]);
+            if (p.props.Cm) {
+              chain([
+                [rx, top],
+                [rx, 0.8],
+              ]);
+              thin.push([L(rx - 0.12, 0.8), L(rx + 0.12, 0.8)]);
+              thin.push([L(rx - 0.12, 0.72), L(rx + 0.12, 0.72)]);
+              chain([
+                [rx, 0.72],
+                [rx, 0.5],
+              ]);
+            } else
+              chain([
+                [rx, top],
+                [rx, 0.5],
+              ]);
+            const tag = (id, x, y, text) =>
+              ex.push(
+                label(`mb-ckt${id}-${p.id}`, L(x, y), text, "center", "0.7")
+              );
+            tag("e", lx - 0.28, 0.72, `ε${sub(n)}`);
+            tag("r", -0.25, top + 0.2, `R${sub(n)}`);
+            tag("l", 0.15, top + 0.2, `L${sub(n)}`);
+            if (p.props.Cm) tag("c", rx + 0.3, 0.76, `C${sub(n)}`);
           }
+          drawNewPart(p, n, sel, { ex, thick, thin, dashed, wheels, pins });
         }
         // angle marks: dashed vertical reference and an arc to the line
         const arcPts = [];
@@ -1188,7 +1393,7 @@
         if (sys.opaque.length)
           sl.append(
             para(
-              "∂U_B/∂q is taken numerically: the 1/d³ dipole energy is outside the exact trig-polynomial algebra (the spec routes such terms to src/symbolic)."
+              "U_B (magnets, 1/d³) and U_E (charges, 1/d) are outside the trig-polynomial algebra, so they stay as named potentials; their gradients are taken in closed form, ∇U·∂d/∂q, with the position derivatives exact. Both use a 5 cm core (d² → d² + ε²) so touching magnets push apart with a finite force."
             )
           );
 
@@ -1257,6 +1462,8 @@
             )
           );
         } else so.append(para(modesInfo?.why ?? "—"));
+        renderPrecise(section("Precise mode", "about 32 digits"), para, tex);
+        renderAnalysis(panel, section, para, tex);
       }
 
       function renderProps(section) {
@@ -1389,13 +1596,14 @@
           for (const p of parts)
             if (
               !doomed.has(p.id) &&
-              (doomed.has(p.parent) || doomed.has(p.other))
+              (doomed.has(String(p.parent).split(":")[0]) ||
+                doomed.has(p.other))
             ) {
               if (
                 p.type === "spring" &&
                 p.other &&
                 doomed.has(p.other) &&
-                !doomed.has(p.parent)
+                !doomed.has(String(p.parent).split(":")[0])
               ) {
                 // the spring loses one end: it now meets a wall where that cart was
                 const other = posOf(p.other);
@@ -1428,6 +1636,11 @@
         spring: `<svg width="28" height="22"><path d="M1 11 h4 c0 -4 3 -4 3 0 c0 4 3 4 3 0 c0 -4 3 -4 3 0 c0 4 3 4 3 0 c0 -4 3 -4 3 0 h5" fill="none" stroke="#1a1a1a" stroke-width="1.5"/></svg>`,
         magnet: `<svg width="28" height="22"><rect x="2" y="6" width="24" height="10" fill="#fff" stroke="#1a1a1a"/><rect x="2" y="6" width="12" height="10" fill="#bbb" stroke="#1a1a1a"/><text x="5" y="14.5" font-size="8">N</text><text x="17" y="14.5" font-size="8">S</text></svg>`,
         motor: `<svg width="28" height="22"><circle cx="14" cy="11" r="8" fill="none" stroke="#1a1a1a" stroke-width="2"/><text x="10" y="15" font-size="10" fill="#1a1a1a" font-weight="700">M</text></svg>`,
+        pulley: `<svg width="28" height="22"><line x1="14" y1="0" x2="14" y2="4" stroke="#1a1a1a" stroke-width="2"/><circle cx="14" cy="8" r="4.5" fill="#fff" stroke="#1a1a1a" stroke-width="1.6"/><line x1="9.5" y1="8" x2="9.5" y2="15" stroke="#1a1a1a"/><line x1="18.5" y1="8" x2="18.5" y2="18" stroke="#1a1a1a"/><rect x="6.5" y="15" width="6" height="5" fill="#8a8a8a" stroke="#1a1a1a"/><rect x="16" y="17" width="5" height="4" fill="#8a8a8a" stroke="#1a1a1a"/></svg>`,
+        gears: `<svg width="28" height="22"><circle cx="9" cy="11" r="5.5" fill="#fff" stroke="#1a1a1a" stroke-width="1.6" stroke-dasharray="2 1.2"/><circle cx="19.5" cy="11" r="7" fill="#fff" stroke="#1a1a1a" stroke-width="1.6" stroke-dasharray="2 1.2"/><circle cx="9" cy="11" r="1.2"/><circle cx="19.5" cy="11" r="1.2"/></svg>`,
+        charge: `<svg width="28" height="22"><circle cx="14" cy="11" r="7" fill="#fff" stroke="#1a1a1a" stroke-width="1.6"/><text x="10" y="15.5" font-size="13" fill="#1a1a1a">+</text></svg>`,
+        efield: `<svg width="28" height="22"><line x1="3" y1="3" x2="25" y2="3" stroke="#1a1a1a" stroke-width="2.4"/><line x1="3" y1="19" x2="25" y2="19" stroke="#1a1a1a" stroke-width="2.4"/><line x1="9" y1="17" x2="9" y2="6" stroke="#c0392b"/><line x1="19" y1="17" x2="19" y2="6" stroke="#c0392b"/></svg>`,
+        bfield: `<svg width="28" height="22"><rect x="2" y="2" width="24" height="18" fill="none" stroke="#1a1a1a" stroke-dasharray="3 2"/><circle cx="9" cy="11" r="3" fill="none" stroke="#2c5aa0"/><circle cx="9" cy="11" r="0.9" fill="#2c5aa0"/><circle cx="19" cy="11" r="3" fill="none" stroke="#2c5aa0"/><circle cx="19" cy="11" r="0.9" fill="#2c5aa0"/></svg>`,
       };
       const HELP = {
         anchor: "a fixed pivot",
@@ -1438,6 +1651,11 @@
         spring: "between two carts, or beside one for a wall",
         magnet: "drop between two bobs",
         motor: "drop on a cart: drives its wheels",
+        pulley: "an Atwood machine; hang more from its masses",
+        gears: "meshed disks; hang a pendulum on the big one",
+        charge: "drop on a bob, mass or cart; alone it is fixed",
+        efield: "a uniform E field: charges feel qE",
+        bfield: "a uniform B field: moving charges curve",
       };
       const partsEl = document.getElementById("parts");
       for (const type of Object.keys(E.PARTS)) {
@@ -1518,6 +1736,8 @@
           state[`${p.id}:u`] = { q: 0, w: 0 };
         } else if (type === "rod" || type === "elastic") {
           const host =
+            pulleyMassNear(at, 40) ??
+            nearest(at, (p) => p.type === "gears", 70) ??
             nearest(
               at,
               (p) => ["anchor", "rod", "elastic", "slider"].includes(p.type),
@@ -1532,7 +1752,16 @@
           let ox = 0,
             oy = 0,
             base;
-          if (host.type === "cart") {
+          if (host.type === "gears") {
+            // on the driven gear's face, turning with it
+            let [lx, ly] = toLocal(host.id, ...at);
+            const r = Math.hypot(lx, ly),
+              R = host.props.r2 * 0.9;
+            if (r > R) [lx, ly] = [(lx * R) / r, (ly * R) / r];
+            ox = +lx.toFixed(2);
+            oy = +ly.toFixed(2);
+            base = local(host.id, ox, oy);
+          } else if (host.type === "cart") {
             const [lx, ly] = toLocal(host.id, ...at);
             ox = +Math.max(
               -host.props.w / 2,
@@ -1610,6 +1839,39 @@
           if (bobs.length < 2 || bobs[1].d > 260)
             return toast("Drop the magnet pair between two bobs.");
           addPart("magnet", { parent: bobs[0].p.id, other: bobs[1].p.id });
+        } else if (type === "pulley") {
+          const p = addPart("pulley", {
+            props: { x: +m.x.toFixed(2), y: +m.y.toFixed(2) },
+          });
+          state[`${p.id}:s`] = { q: 0, w: 0 };
+        } else if (type === "gears") {
+          const p = addPart("gears", {
+            props: { x: +(m.x - 0.65).toFixed(2), y: +m.y.toFixed(2) },
+          });
+          state[`${p.id}:psi`] = { q: 0, w: 0 };
+        } else if (type === "charge") {
+          let host =
+            pulleyMassNear(at, 40) ??
+            nearest(
+              at,
+              (p) => isBob(p) || p.type === "slider" || p.type === "anchor",
+              40
+            ) ??
+            cartAt(at);
+          if (!host)
+            host = addPart("anchor", {
+              props: { x: +m.x.toFixed(2), y: +m.y.toFixed(2) },
+            });
+          addPart("charge", { parent: host.id });
+        } else if (type === "efield" || type === "bfield") {
+          addPart(type, {
+            props: {
+              x0: +(m.x - 2).toFixed(2),
+              x1: +(m.x + 2).toFixed(2),
+              y0: +(m.y - 2).toFixed(2),
+              y1: +(m.y + 2).toFixed(2),
+            },
+          });
         } else if (type === "motor") {
           const c = cartAt(at) ?? nearest(at, (p) => p.type === "cart", 160);
           if (!c || parts.some((o) => o.type === "motor" && o.parent === c.id))
@@ -1655,6 +1917,27 @@
           nearest(at, (p) => p.type === "slider", 18) ??
           nearest(at, (p) => p.type === "anchor", 14);
         if (grab) return grab;
+        hitSlot = null;
+        for (const p of parts) {
+          if (p.type === "pulley") {
+            for (const slot of ["a", "b"])
+              if (pxDist(posOf(`${p.id}:${slot}`), at) < 22) {
+                hitSlot = slot;
+                return p;
+              }
+            if (pxDist([p.props.x, p.props.y], at) < 18) return p;
+          }
+          if (p.type === "gears") {
+            const c2 = posOf(p.id);
+            if (Math.hypot(at[0] - c2[0], at[1] - c2[1]) < p.props.r2) return p;
+            if (Math.hypot(at[0] - p.props.x, at[1] - p.props.y) < p.props.r1)
+              return p;
+          }
+          if (p.type === "charge") {
+            const c = posOf(p.parent);
+            if (c && pxDist([c[0] + 0.22, c[1] + 0.22], at) < 10) return p;
+          }
+        }
         for (const p of [...parts].reverse())
           if (p.type === "motor") {
             const host = byId(p.parent);
@@ -1691,6 +1974,28 @@
             segDist(posOf(p.parent), posOf(p.other)) < 6
           )
             return p;
+          if (p.type === "efield" || p.type === "bfield") {
+            const { x0, x1, y0, y1 } = p.props;
+            const edges = [
+              [
+                [x0, y0],
+                [x1, y0],
+              ],
+              [
+                [x1, y0],
+                [x1, y1],
+              ],
+              [
+                [x1, y1],
+                [x0, y1],
+              ],
+              [
+                [x0, y1],
+                [x0, y0],
+              ],
+            ];
+            if (edges.some(([a, b]) => segDist(a, b) < 7)) return p;
+          }
         }
         return null;
       }
@@ -1708,8 +2013,15 @@
           }
           e.stopPropagation();
           e.preventDefault();
+          const m0 = toMath(e);
           drag = {
             part: p,
+            slot: hitSlot,
+            psi0: p.type === "gears" ? q[coordIndex(p.id, "psi")] : 0,
+            a0:
+              p.type === "gears"
+                ? Math.atan2(m0.y - posOf(p.id)[1], m0.x - posOf(p.id)[0])
+                : 0,
             x: e.clientX,
             y: e.clientY,
             moved: false,
@@ -1737,7 +2049,17 @@
           )
             return;
           const p = drag.part;
-          if (!["rod", "elastic", "cart", "anchor", "slider"].includes(p.type))
+          if (
+            ![
+              "rod",
+              "elastic",
+              "cart",
+              "anchor",
+              "slider",
+              "pulley",
+              "gears",
+            ].includes(p.type)
+          )
             return;
           if (!drag.moved) {
             drag.moved = true;
@@ -1756,6 +2078,21 @@
                 p.props.cy - m.y
               );
             else q[coordIndex(p.id, "x")] = m.x;
+          } else if (p.type === "pulley") {
+            if (drag.slot === "a")
+              q[coordIndex(p.id, "s")] = p.props.y - p.props.l1 - m.y;
+            else if (drag.slot === "b")
+              q[coordIndex(p.id, "s")] = m.y - p.props.y + p.props.l2;
+            else {
+              saveState();
+              p.props.x = +m.x.toFixed(3);
+              p.props.y = +m.y.toFixed(3);
+              rebuild({ equations: false });
+            }
+          } else if (p.type === "gears") {
+            const c2 = posOf(p.id);
+            q[coordIndex(p.id, "psi")] =
+              drag.psi0 + Math.atan2(m.y - c2[1], m.x - c2[0]) - drag.a0;
           } else if (p.type === "slider") {
             const [lx, ly] = toLocal(p.parent, m.x, m.y);
             q[coordIndex(p.id, "u")] =
@@ -1781,6 +2118,13 @@
           e.stopPropagation();
           const d = drag;
           drag = null;
+          if (!d.moved && e.shiftKey) {
+            if (group.has(d.part.id)) group.delete(d.part.id);
+            else group.add(d.part.id);
+            renderPanel();
+            drawFrame();
+            return;
+          }
           selected = d.part.id;
           if (!d.moved) {
             renderPanel();
@@ -1968,6 +2312,67 @@
           state[`${rb.id}:th`] = { q: 0, w: 0 };
           return [-5, 5, 0, 3.5];
         },
+        "Atwood machine with a pendulum (sheet 1)": () => {
+          const pu = addPart("pulley", {
+            props: {
+              x: 0,
+              y: 3.4,
+              R: 0.45,
+              Mp: 1.2,
+              m1: 2.2,
+              m2: 1.4,
+              l1: 1.4,
+              l2: 2.0,
+            },
+          });
+          state[`${pu.id}:s`] = { q: 0, w: 0 };
+          const r = addPart("rod", {
+            parent: `${pu.id}:b`,
+            props: { l: 0.9, m: 0.6 },
+          });
+          state[`${r.id}:th`] = { q: 0.9, w: 0 };
+          return [-3, 3, -0.6, 4.6];
+        },
+        "Gear train driving a pendulum": () => {
+          const ge = addPart("gears", {
+            props: {
+              x: -1.3,
+              y: 2.6,
+              r1: 0.45,
+              r2: 0.9,
+              m1: 0.8,
+              m2: 2,
+              k: 4,
+              b: 0.05,
+            },
+          });
+          state[`${ge.id}:psi`] = { q: 0.4, w: 0 };
+          const r = addPart("rod", {
+            parent: ge.id,
+            props: { l: 1.3, m: 0.8, ox: 0.6, oy: 0 },
+          });
+          state[`${r.id}:th`] = { q: -0.3, w: 0 };
+          return [-3.2, 3.2, -0.4, 4.4];
+        },
+        "Charges between plates, in a magnetic field": () => {
+          const a = addPart("anchor", { props: { x: 0, y: 3.4 } });
+          const e = addPart("elastic", {
+            parent: a.id,
+            props: { l0: 1.4, k: 25, m: 0.5 },
+          });
+          state[`${e.id}:th`] = { q: 0.6, w: 0 };
+          state[`${e.id}:r`] = { q: 1.6, w: 0 };
+          addPart("charge", { parent: e.id, props: { q: 2e-5 } });
+          const f = addPart("anchor", { props: { x: 1.4, y: 1.2 } });
+          addPart("charge", { parent: f.id, props: { q: -1.5e-5 } });
+          addPart("efield", {
+            props: { Ex: 0, Ey: 6e4, x0: -2.4, x1: 2.4, y0: 0.2, y1: 3.0 },
+          });
+          addPart("bfield", {
+            props: { Bz: 6e3, x0: -2.6, x1: 2.6, y0: 0, y1: 3.2 },
+          });
+          return [-3.6, 3.6, -0.6, 4.2];
+        },
         "Triple pendulum": () => {
           const a = addPart("anchor", { props: { x: 0, y: 3.5 } });
           let parent = a;
@@ -2095,12 +2500,12 @@
         lastFrame = now;
         if (playing && N.n) {
           const span = real * speed;
-          const steps = Math.max(1, Math.ceil(span * 1440));
+          const steps = Math.max(1, Math.ceil(span * 2880));
           const h = span / steps;
           for (let i = 0; i < steps; i++) {
-            const r = E.rk4(N, q, w, h);
-            Win += r.win;
-            Wloss += r.wloss;
+            const r = P.rk4(q, w, h);
+            Win += r[0];
+            Wloss += r[1];
           }
           t += span;
           if (![...q, ...w].every(Number.isFinite)) {
@@ -2112,6 +2517,7 @@
           }
         }
         drawFrame();
+        drawOverlay(playing ? real * speed : 0);
         if (now - lastLive > 120 && N) {
           lastLive = now;
           const En = N.E(q, w, w, N.p);

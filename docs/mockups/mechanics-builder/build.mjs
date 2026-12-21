@@ -7,7 +7,7 @@ import path from "path";
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 await esbuild.build({
-  entryPoints: [path.join(here, "engine.ts")],
+  entryPoints: [path.join(here, "index.ts")],
   bundle: true,
   format: "iife",
   globalName: "MechEngine",

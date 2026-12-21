@@ -1,0 +1,5 @@
+// The bundle's entry: the engine, its fast/precise evaluator and the
+// double-double arithmetic, all under the MechEngine global.
+export * from "./engine";
+export * from "./program";
+export * as DD from "./dd";

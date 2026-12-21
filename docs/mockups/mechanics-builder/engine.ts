@@ -19,6 +19,9 @@
  * normal form exists.
  */
 
+import * as DDm from "./dd";
+import type { DD } from "./dd";
+
 // ---------------------------------------------------------------- rationals
 
 export type Frac = readonly [number, number];
@@ -489,7 +492,12 @@ export type PartType =
   | "elastic"
   | "spring"
   | "magnet"
-  | "motor";
+  | "motor"
+  | "pulley"
+  | "gears"
+  | "charge"
+  | "efield"
+  | "bfield";
 export interface Part {
   id: string;
   type: PartType;
@@ -507,6 +515,8 @@ export interface Param {
   label: string;
   /** a value the engine works out from others (geometry → inertia) */
   derived?: string;
+  /** the same value in double-double, from the typed decimals */
+  exact?: () => DD;
 }
 export interface Piece {
   part: string;
@@ -515,6 +525,8 @@ export interface Piece {
 /** A potential outside the trig-polynomial normal form, done numerically. */
 export interface Opaque {
   part: string;
+  /** dipole: two magnets; coulomb: two point charges */
+  kind: "dipole" | "coulomb";
   a: string;
   b: string;
   angle: number;
@@ -855,6 +867,135 @@ export const PARTS: Record<
       ...mount,
     },
   },
+  pulley: {
+    name: "Pulley + rope",
+    props: {
+      R: { ...geo("pulley radius", 0.4, 0.05), sym: (n) => `R_{${n}}` },
+      Mp: {
+        label: "pulley mass (a disk: I = ½MR²)",
+        unit: "kg",
+        sym: (n) => `M_{${n}}`,
+        def: 1,
+        min: 0,
+      },
+      m1: {
+        label: "left mass",
+        unit: "kg",
+        sym: (n) => `m_{${n}a}`,
+        def: 2,
+        min: 0.01,
+      },
+      m2: {
+        label: "right mass",
+        unit: "kg",
+        sym: (n) => `m_{${n}b}`,
+        def: 1.5,
+        min: 0.01,
+      },
+      l1: {
+        ...geo("left rope, hanging", 1.6, 0.1),
+        sym: (n) => `\\ell_{${n}a}`,
+      },
+      l2: {
+        ...geo("right rope, hanging", 1.6, 0.1),
+        sym: (n) => `\\ell_{${n}b}`,
+      },
+      b: {
+        label: "bearing friction",
+        unit: "N·s/m",
+        sym: (n) => `b_{${n}}`,
+        def: 0,
+        min: 0,
+        structural: true,
+      },
+      x: { ...geo("x", 0), hidden: true },
+      y: { ...geo("y", 3), hidden: true },
+    },
+  },
+  gears: {
+    name: "Gear pair",
+    props: {
+      r1: { ...geo("driving gear radius", 0.5, 0.1), sym: (n) => `r_{${n}a}` },
+      r2: { ...geo("driven gear radius", 0.8, 0.1), sym: (n) => `r_{${n}b}` },
+      m1: {
+        label: "driving gear mass (a disk)",
+        unit: "kg",
+        sym: (n) => `m_{${n}a}`,
+        def: 1,
+        min: 0,
+      },
+      m2: {
+        label: "driven gear mass (a disk)",
+        unit: "kg",
+        sym: (n) => `m_{${n}b}`,
+        def: 2,
+        min: 0.01,
+      },
+      k: {
+        label: "torsion spring on the driven gear",
+        unit: "N·m/rad",
+        sym: (n) => `\\kappa_{${n}}`,
+        def: 6,
+        min: 0,
+        structural: true,
+      },
+      b: {
+        label: "bearing friction",
+        unit: "N·m·s",
+        sym: (n) => `b_{${n}}`,
+        def: 0,
+        min: 0,
+        structural: true,
+      },
+      x: { ...geo("x", 0), hidden: true },
+      y: { ...geo("y", 2), hidden: true },
+    },
+  },
+  charge: {
+    name: "Point charge",
+    props: {
+      q: { label: "charge", unit: "C", sym: (n) => `q_{${n}}`, def: 2e-5 },
+    },
+  },
+  efield: {
+    name: "Capacitor plates (uniform E)",
+    props: {
+      Ex: {
+        label: "field, x",
+        unit: "N/C",
+        sym: (n) => `E_{x${n}}`,
+        def: 0,
+        structural: true,
+      },
+      Ey: {
+        label: "field, y",
+        unit: "N/C",
+        sym: (n) => `E_{y${n}}`,
+        def: 2e5,
+        structural: true,
+      },
+      x0: { ...geo("left", -2), hidden: true },
+      x1: { ...geo("right", 2), hidden: true },
+      y0: { ...geo("bottom", -1), hidden: true },
+      y1: { ...geo("top", 3), hidden: true },
+    },
+  },
+  bfield: {
+    name: "Coil (uniform B)",
+    props: {
+      Bz: {
+        label: "field out of the page",
+        unit: "T",
+        sym: (n) => `B_{${n}}`,
+        def: 2e4,
+        structural: true,
+      },
+      x0: { ...geo("left", -2), hidden: true },
+      x1: { ...geo("right", 2), hidden: true },
+      y0: { ...geo("bottom", -1), hidden: true },
+      y1: { ...geo("top", 3), hidden: true },
+    },
+  },
 };
 
 const half = fr(1, 2);
@@ -909,7 +1050,8 @@ export function derive(parts: readonly Part[], g: number): System {
     key: string,
     value: number,
     label: string,
-    how: string
+    how: string,
+    exact?: () => DD
   ): Expr => {
     if (!params.some((p) => p.key === key))
       params.push({
@@ -919,6 +1061,7 @@ export function derive(parts: readonly Part[], g: number): System {
         prop: key,
         label,
         derived: how,
+        exact,
       });
     return sym(key);
   };
@@ -982,7 +1125,7 @@ export function derive(parts: readonly Part[], g: number): System {
   const mountOf = (part: Part) => {
     const host = parts.find((p) => p.id === part.parent);
     const onBody = host && (host.type === "cart" || host.type === "slider");
-    return onBody
+    return onBody || host?.type === "gears"
       ? attach(part.parent!, offset(part, "ox"), offset(part, "oy"))
       : attach(part.parent!, num(0), num(0));
   };
@@ -1001,6 +1144,13 @@ export function derive(parts: readonly Part[], g: number): System {
         pos.set(part.id, [num(part.props.x), num(part.props.y)]);
         break;
       case "cart": {
+        if (part.props.fixed) {
+          // held still (a subsystem run on its own): a fixed frame, no coordinate
+          const at: [Expr, Expr] = [num(part.props.fx), num(part.props.fy)];
+          pos.set(part.id, at);
+          frames.set(part.id, { r: at, angle: null, carrier: part.id });
+          break;
+        }
         const M = P(part, "M");
         const { w: W, h: Hh, rw, Rb } = part.props;
         if (Rb > 0) {
@@ -1020,7 +1170,16 @@ export function derive(parts: readonly Part[], g: number): System {
             `a_{${k}}`,
             Rb - rw - Hh / 2 - clear,
             "bowl centre to cart centre",
-            "R − r_w − h/2 − (w²/8R + 0.1)"
+            "R − r_w − h/2 − (w²/8R + 0.1)",
+            () => {
+              const x = (v: number) => DDm.fromDecimal(v);
+              const w2 = DDm.mul(x(W), x(W));
+              const clr = DDm.add(DDm.div(w2, DDm.mulN(x(Rb), 8)), x(0.1));
+              return DDm.sub(
+                DDm.sub(DDm.sub(x(Rb), x(rw)), DDm.mulN(x(Hh), 0.5)),
+                clr
+              );
+            }
           );
           const at: [Expr, Expr] = [
             add(num(part.props.cx), mul(a, sin(ph.q))),
@@ -1034,7 +1193,12 @@ export function derive(parts: readonly Part[], g: number): System {
             `I_{${k}}`,
             (part.props.M * (W * W + Hh * Hh)) / 12,
             "chassis moment of inertia",
-            "M(w² + h²)/12, from its outline"
+            "M(w² + h²)/12, from its outline",
+            () => {
+              const x = (v: number) => DDm.fromDecimal(v);
+              const s = DDm.add(DDm.mul(x(W), x(W)), DDm.mul(x(Hh), x(Hh)));
+              return DDm.div(DDm.mul(x(part.props.M), s), [12, 0]);
+            }
           );
           T.push(mul(num(half), I, sq(sym(ph.w))));
           Tnotes.push(
@@ -1227,6 +1391,79 @@ export function derive(parts: readonly Part[], g: number): System {
         }
         break;
       }
+      case "pulley": {
+        // an ideal rope over a disk: one coordinate s, the rope run; the
+        // disk turns s/R, so its ½·(½M R²)(ṡ/R)² is ¼M ṡ² — no R left
+        const sc = coord(part, "s", "s", false, "rope run (left side down)");
+        const { x, y } = part.props;
+        const R = part.props.R;
+        const left: [Expr, Expr] = [
+          num(x - R),
+          sub(sub(num(y), P(part, "l1")), sym(sc.q)),
+        ];
+        const right: [Expr, Expr] = [
+          num(x + R),
+          add(sub(num(y), P(part, "l2")), sym(sc.q)),
+        ];
+        pos.set(part.id, [num(x), num(y)]);
+        pos.set(`${part.id}:a`, left);
+        pos.set(`${part.id}:b`, right);
+        const ma = P(part, "m1");
+        const mb = P(part, "m2");
+        T.push(ke(ma, left), ke(mb, right));
+        if (part.props.Mp) {
+          T.push(mul(num(fr(1, 4)), P(part, "Mp"), sq(sym(sc.w))));
+          Tnotes.push(
+            `\\tfrac{1}{2}\\left(\\tfrac{1}{2}M_{${k}}R_{${k}}^{2}\\right)\\left(\\tfrac{${sc.w}}{R_{${k}}}\\right)^{2}=\\tfrac{1}{4}M_{${k}}${sc.w}^{2}\\text{: the pulley, a disk}`
+          );
+        }
+        V.push(mul(ma, gsym, left[1]), mul(mb, gsym, right[1]));
+        Vg.push(mul(ma, gsym, left[1]), mul(mb, gsym, right[1]));
+        if (part.props.b) {
+          Dp.push(mul(num(half), P(part, "b"), sq(sym(sc.w))));
+          Dpieces.push({
+            part: part.id,
+            latex: `\\frac{1}{2}b_{${k}}{${sc.w}}^{2}`,
+          });
+        }
+        break;
+      }
+      case "gears": {
+        // two meshed disks; the coordinate is the driven gear's angle ψ, the
+        // driving gear turns −(r_b/r_a)ψ. Inertia from geometry: ½ m r² each,
+        // and ½(½ m_a r_a²)(r_b ψ̇/r_a)² + ½(½ m_b r_b²)ψ̇² = ¼(m_a + m_b) r_b² ψ̇²
+        const ps = coord(part, "psi", "\\psi", true, "driven gear's angle");
+        const { x, y, r1, r2 } = part.props;
+        const rb = P(part, "r2");
+        const ma = P(part, "m1");
+        const mb = P(part, "m2");
+        T.push(mul(num(fr(1, 4)), add(ma, mb), sq(rb), sq(sym(ps.w))));
+        Tnotes.push(
+          `\\tfrac{1}{2}\\left(\\tfrac{1}{2}m_{${k}a}r_{${k}a}^{2}\\right)\\left(\\tfrac{r_{${k}b}}{r_{${k}a}}${ps.w}\\right)^{2}+\\tfrac{1}{2}\\left(\\tfrac{1}{2}m_{${k}b}r_{${k}b}^{2}\\right)${ps.w}^{2}\\text{: the gears, disks}`
+        );
+        const centre: [Expr, Expr] = [num(x + r1 + r2), num(y)];
+        pos.set(part.id, centre);
+        frames.set(part.id, { r: centre, angle: ps, carrier: null });
+        if (part.props.k) {
+          V.push(mul(num(half), P(part, "k"), sq(sym(ps.q))));
+          Vpieces.push({
+            part: part.id,
+            latex: `\\frac{1}{2}\\kappa_{${k}}${ps.q}^{2}`,
+          });
+        }
+        if (part.props.b) {
+          Dp.push(mul(num(half), P(part, "b"), sq(sym(ps.w))));
+          Dpieces.push({
+            part: part.id,
+            latex: `\\frac{1}{2}b_{${k}}{${ps.w}}^{2}`,
+          });
+        }
+        break;
+      }
+      case "charge":
+      case "efield":
+      case "bfield":
+        break; // after every body has its position: see below the loop
       case "magnet": {
         // the dipole–dipole energy has 1/d³ in it: outside the normal form,
         // so it is kept as U_B and its gradient is taken numerically
@@ -1247,6 +1484,7 @@ export function derive(parts: readonly Part[], g: number): System {
         const nb = number.get(part.other);
         opaque.push({
           part: part.id,
+          kind: "dipole",
           a: part.parent!,
           b: part.other,
           angle: ang ? coords.indexOf(ang) : -1,
@@ -1291,7 +1529,12 @@ export function derive(parts: readonly Part[], g: number): System {
             `\\nu_{${k}}`,
             host.props.Rb / host.props.rw,
             "wheel turns per radian of bowl",
-            "R/r_w"
+            "R/r_w",
+            () =>
+              DDm.div(
+                DDm.fromDecimal(host.props.Rb),
+                DDm.fromDecimal(host.props.rw)
+              )
           );
           extra.push(mul(P(part, "K"), nu, sym(cart.q), sym(Q.w)));
           Lextra.push({
@@ -1329,6 +1572,78 @@ export function derive(parts: readonly Part[], g: number): System {
     order: (s) => order.get(s) ?? 99,
   };
 
+  // ---- charges: Coulomb pairs (kept as U_E, outside the normal form),
+  // uniform E (a potential −q E·r) and uniform B (L gains ½ q B (x ẏ − y ẋ),
+  // the vector potential A = ½ B × r: velocity-linear, so H is still T + V)
+  const charges = parts.filter(
+    (p) => p.type === "charge" && p.parent && pos.get(p.parent)
+  );
+  const depsOf = (exprs: Expr[]) => {
+    const names = new Set<string>();
+    for (const e of exprs)
+      for (const t of e.terms)
+        for (const s2 of [...Object.keys(t.m), ...Object.keys(t.f)])
+          names.add(s2);
+    return coords
+      .map((c, i) => (names.has(c.q) ? i : -1))
+      .filter((i) => i >= 0);
+  };
+  for (const c of charges) P(c, "q");
+  for (let i = 0; i < charges.length; i++)
+    for (let j = i + 1; j < charges.length; j++) {
+      const a = charges[i],
+        b = charges[j];
+      const deps = depsOf([...pos.get(a.parent!)!, ...pos.get(b.parent!)!]);
+      if (!deps.length) continue;
+      const na = number.get(a.id),
+        nb = number.get(b.id);
+      opaque.push({
+        part: a.id,
+        kind: "coulomb",
+        a: a.parent!,
+        b: b.parent!,
+        angle: -1,
+        mu: [a.props.q, b.props.q],
+        deps,
+        latex: `U_{E${na}${nb}}=\\frac{1}{4\\pi\\varepsilon_{0}}\\frac{q_{${na}}q_{${nb}}}{\\left|\\mathbf r_{${nb}}-\\mathbf r_{${na}}\\right|}`,
+      });
+      Vpieces.push({ part: a.id, latex: `U_{E${na}${nb}}` });
+    }
+  for (const f of parts.filter((p) => p.type === "efield"))
+    for (const c of charges) {
+      const r = pos.get(c.parent!)!;
+      const nc = number.get(c.id),
+        nf = number.get(f.id);
+      const terms: Expr[] = [];
+      if (f.props.Ex) terms.push(mul(P(f, "Ex"), r[0]));
+      if (f.props.Ey) terms.push(mul(P(f, "Ey"), r[1]));
+      if (!terms.length) continue;
+      V.push(neg(mul(sym(`q_{${nc}}`), add(...terms))));
+      Vpieces.push({
+        part: f.id,
+        latex: `-q_{${nc}}\\,\\mathbf E_{${nf}}\\cdot\\mathbf r_{${nc}}`,
+      });
+    }
+  for (const f of parts.filter((p) => p.type === "bfield"))
+    for (const c of charges) {
+      if (!f.props.Bz) continue;
+      const r = pos.get(c.parent!)!;
+      const nc = number.get(c.id),
+        nf = number.get(f.id);
+      extra.push(
+        mul(
+          num(half),
+          sym(`q_{${nc}}`),
+          P(f, "Bz"),
+          sub(mul(r[0], vel(r[1])), mul(r[1], vel(r[0])))
+        )
+      );
+      Lextra.push({
+        part: f.id,
+        latex: `\\tfrac{1}{2}q_{${nc}}B_{${nf}}\\left(x_{${nc}}\\dot y_{${nc}}-y_{${nc}}\\dot x_{${nc}}\\right)`,
+      });
+    }
+
   const Te = dropConstants(add(...T), coords);
   const Ve = dropConstants(add(...V), coords);
   const De = add(...Dp);
@@ -1343,8 +1658,10 @@ export function derive(parts: readonly Part[], g: number): System {
   const opaqueLatex = coords.map((c, i) =>
     opaque
       .filter((o) => o.deps.includes(i))
-      .map(
-        (o) => `\\frac{\\partial U_{B${number.get(o.part)}}}{\\partial ${c.q}}`
+      .map((o) =>
+        o.kind === "coulomb"
+          ? `\\frac{\\partial U_{E}}{\\partial ${c.q}}`
+          : `\\frac{\\partial U_{B${number.get(o.part)}}}{\\partial ${c.q}}`
       )
   );
   const zs = new Set(coords.map((c) => c.z));
@@ -1421,6 +1738,7 @@ export function numeric(sys: System): Numeric {
   const U = (q: Float64Array) => {
     let total = 0;
     for (const o of sys.opaque) {
+      if (o.kind !== "dipole") continue;
       const [ax, ay] = pos.get(o.a)!;
       const [bx, by] = pos.get(o.b)!;
       const dx = bx(q, W0, W0, p) - ax(q, W0, W0, p);

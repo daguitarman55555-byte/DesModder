@@ -63,9 +63,62 @@ The magnets' 1/d³ energy is outside the normal form. It is kept as U_B, and ∂
 - **Double pendulum, triple pendulum:** the modes match √(g/l·(2∓√2)).
 - **Pendulum on a sprung cart; elastic pendulum; motor-driven crane** (sheet 2, with the cable as an elastic link); **coupled carts with pendulums.**
 
+## Second round (2026-12-21)
+
+Rafael asked for: art closer to the sheets; every component drawn; electric and magnetic fields; fluid motion; analysing part of a system on its own; more parts; and 18+ decimal places. His picks are in the memory note: precise mode; field lines plus live water; all four analysis views; all four groups of new parts.
+
+### Speed and precision
+
+- **Faster live motion.** `program.ts` compiles every output of a system into one function, so each cos/sin is computed once per evaluation. It solves M q̈ = −rest by Cholesky and allocates nothing per step. RK4 runs 2.7× faster on the exam cart, so the live run now takes 2880 steps per second.
+- **Precise mode** (in the panel). The same term lists are evaluated in double-double arithmetic (`dd.ts`, about 32 digits) and integrated by Gragg–Bulirsch–Stoer in a Web Worker (`precise-worker.js`).
+  - Each run is done twice, with unrelated step sequences. The "places" column is how many decimal places the two runs agree on.
+  - Measured:
+    - Exam cart, 0.5 s: 26–28 places, energy balance 1×10⁻²⁴ J. The live run gets 11–14 places.
+    - Chaotic double pendulum, 1 s: the two runs agree to 21 places.
+  - Typed values are read as the decimals typed, not their float64 neighbours. The clock is kept in double-double too.
+- **Rest states and modes, precisely.** Newton's method finds the rest state in double-double; the stiffness comes from exact symbolic derivatives, and the modes from Jacobi rotations. For the double pendulum, ω² matches (g/l)(2 ∓ √2) to 31 digits.
+- **Exact magnet and charge forces.** Magnets (U_B) and charges (U_E) now have closed-form gradients, ∇U·∂d/∂q, where the magnets used a central difference before. Both use a 5 cm core.
+
+### Drawing and layers
+
+- **Desmos draws** the new parts, wheel spokes that turn, k/c labels, and each motor's series circuit (ε, a zigzag R, coil L, plates C).
+- **An overlay canvas** on the same graph paper draws the things that would be too slow as Desmos rows:
+
+  - E field lines; B lines around the magnets; ⊙/⊗ for a uniform B.
+  - Current dots and the current in each circuit.
+  - Free-body arrows.
+  - The isolated "ghost" run.
+  - Water: FLIP particles (`../flip-bench/flip.js`) in each tank's own turning, accelerating frame, with the bobs as moving obstacles.
+
+  The water is one-way: the bobs still feel the lumped buoyancy, added-mass and drag terms, which keep the energy accounting exact.
+
+  The overlay draws one frame behind, because Desmos paints a frame after its rows are set. Toggles for each layer sit under the view checkboxes.
+
+### New parts
+
+- Pulley + rope (Atwood); a disk pulley has inertia ¼M.
+- Gear pair: disks with inertia ¼(m_a + m_b)r_b², an optional torsion spring, and pendulums on the driven gear.
+- Point charges: Coulomb pairs, on a body or fixed.
+- Capacitor plates: a uniform E, as the potential −qE·r.
+- Coil: a uniform B, through L += ½qB(xẏ − yẋ).
+
+New presets: an Atwood machine with a pendulum, a gear train driving a pendulum, and charges between plates in a magnetic field. Energy balances to 10⁻¹⁰ J or better on all of them.
+
+### Analysing part of a system
+
+Shift-click parts to make a group. The panel then gives four views:
+
+- **Its own equations:** the group's rows of the full system, with every outside coordinate listed as driving it.
+- **A free-body diagram:** joint forces = m·a − the known forces. On a free spring pendulum the joint force comes out 0, as it should.
+- **Energy flow by connection:** the integral matches the group's energy change to 10⁻⁴ J at frame-rate sampling.
+- **Run it alone:** the group cut loose with its mounts held, drawn as a dashed ghost.
+
 ## Not yet
 
-- Pulleys, ropes, gears, inclines and closed loops; these are gates 2–4 of the spec.
+- Strings, a gas piston with heat flow, and optics (Rafael picked them; next round).
+- Inclines, curved tracks, Coulomb friction and impacts.
+- Closed loops; ropes going slack; two-way water forces on the bobs.
+- The precise mode's speed: an interpreted double-double evaluator, about 100 s of computing per simulated second on the exam cart.
 - 3D.
 - Imported geometry.
 - Sending equations to graph rows.
