@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Magnets: mock-up in plain Desmos</title>
+    <style>
+      html,
+      body,
+      #calc {
+        margin: 0;
+        height: 100%;
+      }
+    </style>
+    <script src="https://www.desmos.com/api/v1.13/calculator.js?apiKey=dcb31709b452b1cf9dc26972add0fda6"></script>
+    <script src="state.js"></script>
+  </head>
+  <body>
+    <div id="calc"></div>
+    <script>
+      // Desmos as it comes, with no extension in the page.
+      window.Calc = Desmos.GraphingCalculator(document.getElementById("calc"), {
+        actions: true,
+        folders: true,
+      });
+      Calc.setState(magnetState());
+    </script>
+  </body>
+</html>
