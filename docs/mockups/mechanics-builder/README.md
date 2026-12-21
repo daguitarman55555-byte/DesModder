@@ -113,6 +113,22 @@ Shift-click parts to make a group. The panel then gives four views:
 - **Energy flow by connection:** the integral matches the group's energy change to 10⁻⁴ J at frame-rate sampling.
 - **Run it alone:** the group cut loose with its mounts held, drawn as a dashed ghost.
 
+## Third round: ropes and the TM sheet style (2026-12-21)
+
+Rafael sent a German _Technische Mechanik_ exam sketch: m₁ in a channel carrying two guide pulleys, m₂ sprung to it, a disk m₄ on a spring from the ceiling, m₃ in a vertical guide, and two ropes tying them together. He asked for everything styled after it, accurate, and all of it moving. Similar sheets are in the KIT TM3/Dynamik exams and the Stuttgart _Analytische Mechanik_ exercises.
+
+- **Rope** (a general part). It runs from a start, over any number of guide pulleys or disks, to an end. The end can be a body, a point on a block, or a point on a disk's rim, with the rope wound onto the disk.
+  - **Length:** the true belt length, made of the tangent lines between circles plus the wrapped arcs. A belt over a unit pulley comes out at exactly 4 + π.
+  - **Potential:** ½(EA/L₀)⟨L − L₀⟩₊² while taut, plus damping c·L̇.
+  - **Rope forces:** from the envelope theorem (a pulley feels T(u_out − u_in)). They match the slope of the energy to 9 digits.
+  - **Slack:** the rope can go slack. It is then drawn dashed.
+  - **Precise mode:** works, with a double-double `atan2`. Two step sizes agree to 25–27 places on the sheet's preset.
+- **Guide pulley:** massless, the textbook _Umlenkrolle_. It sits on a pivot or rides on a block.
+- **Disk bobs:** a pendulum or spring bob with radius R > 0 becomes a disk that turns. It gets its own angle φ, and T gains ¼mR²φ̇².
+- **Sheet style.** Fixed channels are drawn as hatched guides. A pin support has a wall, and the e₁/e₂ frame is drawn at that point. Blocks have sizes. Dimension lines show x₁ (it follows the block) and D. Numbering skips fixed things, so the bodies read m₁…m₄ as on the sheet.
+- **Preset:** "Rope, pulleys and a disk on a spring (exam sheet)". Energy balances to 3×10⁻⁴ J over 6 s. The worst moments, about 6×10⁻³ J, come where a rope snaps between slack and taut, since that change is not smooth.
+- **Rope tool:** drop "Rope" on its start, click each pulley or disk it runs over, then its end, and press Enter. The way it turns at each stop is worked out from the clicks, and it is tied unstretched as drawn.
+
 ## Not yet
 
 - Strings, a gas piston with heat flow, and optics (Rafael picked them; next round).

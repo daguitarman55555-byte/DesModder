@@ -43,6 +43,169 @@ const MAG_CORE = 0.05;
 /** Coulomb's constant 1/4πε0, CODATA 2018 (N·m²/C²) */
 const KE = 8.9875517923e9;
 
+// ---------------------------------------------------------------- ropes
+/** The arithmetic a rope needs, so one routine serves float64 and double-double. */
+interface Ar<T> {
+  add(a: T, b: T): T;
+  sub(a: T, b: T): T;
+  mul(a: T, b: T): T;
+  div(a: T, b: T): T;
+  sqrt(a: T): T;
+  atan2(y: T, x: T): T;
+  sincos(a: T): [T, T];
+  c(x: number): T;
+  n(a: T): number;
+}
+const FA: Ar<number> = {
+  add: (a, b) => a + b,
+  sub: (a, b) => a - b,
+  mul: (a, b) => a * b,
+  div: (a, b) => a / b,
+  sqrt: Math.sqrt,
+  atan2: Math.atan2,
+  sincos: (a) => [Math.sin(a), Math.cos(a)],
+  c: (x) => x,
+  n: (a) => a,
+};
+const DA: Ar<DD> = {
+  add: D.add,
+  sub: D.sub,
+  mul: D.mul,
+  div: D.div,
+  sqrt: D.sqrt,
+  atan2: D.atan2,
+  sincos: D.sincos,
+  c: (x) => D.fromDecimal(x),
+  n: D.toNumber,
+};
+export interface RopeDrawing {
+  segs: [[number, number], [number, number]][];
+  arcs: { cx: number; cy: number; r: number; a0: number; a1: number }[];
+  length: number;
+  tension: number;
+}
+interface RopeNode<T> {
+  x: T;
+  y: T;
+  rho: number;
+  /** wound end: the rim angle γ of the attachment */
+  gamma?: T;
+}
+/**
+ * The belt length through the stops: tangent segments plus wrapped arcs.
+ * Returns L, ∂L/∂(each stop's centre) and ∂L/∂γ of a wound end. A stop the
+ * rope turns round at radius ρ meets tangent lines whose left normal ν
+ * satisfies ν·(b − a) = ρa − ρb; the derivatives follow from the envelope
+ * theorem (the force on a pulley is T(u_out − u_in)).
+ */
+function ropeShape<T>(
+  A: Ar<T>,
+  nodes: RopeNode<T>[],
+  draw: RopeDrawing | null
+) {
+  const m = nodes.length;
+  const TWO_PI = A.add(A.c(Math.PI), A.c(Math.PI));
+  const twoPi =
+    A === (DA as unknown) ? (D.mulN(D.PI, 2) as unknown as T) : TWO_PI;
+  const ux: T[] = [],
+    uy: T[] = [],
+    nx: T[] = [],
+    ny: T[] = [];
+  let L = A.c(0);
+  for (let i = 0; i < m - 1; i++) {
+    const a = nodes[i],
+      b = nodes[i + 1];
+    const dx = A.sub(b.x, a.x),
+      dy = A.sub(b.y, a.y);
+    const Dl = A.sqrt(A.add(A.mul(dx, dx), A.mul(dy, dy)));
+    const ex = A.div(dx, Dl),
+      ey = A.div(dy, Dl);
+    const cc = A.div(A.c(a.rho - b.rho), Dl);
+    const h2 = A.sub(A.c(1), A.mul(cc, cc));
+    const h = A.n(h2) > 0 ? A.sqrt(h2) : A.c(0);
+    const vx = A.sub(A.mul(cc, ex), A.mul(h, ey));
+    const vy = A.add(A.mul(cc, ey), A.mul(h, ex));
+    nx.push(vx);
+    ny.push(vy);
+    ux.push(vy);
+    uy.push(A.sub(A.c(0), vx));
+    L = A.add(L, A.mul(Dl, h));
+    if (draw) {
+      const VX = A.n(vx),
+        VY = A.n(vy);
+      draw.segs.push([
+        [A.n(a.x) + a.rho * VX, A.n(a.y) + a.rho * VY],
+        [A.n(b.x) + b.rho * VX, A.n(b.y) + b.rho * VY],
+      ]);
+    }
+  }
+  /**
+   * s·(β_in − β_out), brought into [−π/4, 7π/4): a rope wraps up to most of
+   * a turn; a slightly negative wrap is a rope about to lift off
+   */
+  const wrapOf = (s: number, bin: T, bout: T) => {
+    let w = s > 0 ? A.sub(bin, bout) : A.sub(bout, bin);
+    const k = Math.floor((A.n(w) + Math.PI / 4) / (2 * Math.PI));
+    if (k) w = A.sub(w, A.mul(A.c(k), twoPi));
+    return w;
+  };
+  for (let i = 1; i < m - 1; i++) {
+    const nd = nodes[i];
+    if (!nd.rho) continue;
+    const s = Math.sign(nd.rho);
+    const bin = A.atan2(ny[i - 1], nx[i - 1]),
+      bout = A.atan2(ny[i], nx[i]);
+    const w = wrapOf(s, bin, bout);
+    L = A.add(L, A.mul(A.c(Math.abs(nd.rho)), w));
+    if (draw) {
+      const off = nd.rho > 0 ? 0 : Math.PI;
+      draw.arcs.push({
+        cx: A.n(nd.x),
+        cy: A.n(nd.y),
+        r: Math.abs(nd.rho),
+        a0: A.n(bin) + off,
+        a1: A.n(bin) + off - s * A.n(w),
+      });
+    }
+  }
+  // gradient on each stop's centre
+  const gx: T[] = [],
+    gy: T[] = [];
+  for (let i = 0; i < m; i++) {
+    let x = A.c(0),
+      y = A.c(0);
+    if (i > 0) {
+      x = A.add(x, ux[i - 1]);
+      y = A.add(y, uy[i - 1]);
+    }
+    if (i < m - 1) {
+      x = A.sub(x, ux[i]);
+      y = A.sub(y, uy[i]);
+    }
+    gx.push(x);
+    gy.push(y);
+  }
+  let dGamma = A.c(0);
+  const last = nodes[m - 1];
+  if (last.gamma !== undefined && last.rho) {
+    const s = Math.sign(last.rho);
+    // direction of the tangent point from the centre
+    const bin = A.atan2(A.mul(A.c(s), ny[m - 2]), A.mul(A.c(s), nx[m - 2]));
+    const w = wrapOf(s, bin, last.gamma);
+    L = A.add(L, A.mul(A.c(Math.abs(last.rho)), w));
+    dGamma = A.c(-last.rho);
+    if (draw)
+      draw.arcs.push({
+        cx: A.n(last.x),
+        cy: A.n(last.y),
+        r: Math.abs(last.rho),
+        a0: A.n(bin),
+        a1: A.n(bin) - s * A.n(w),
+      });
+  }
+  return { L, gx, gy, dGamma };
+}
+
 export interface Program {
   n: number;
   np: number;
@@ -57,6 +220,8 @@ export interface Program {
   aux(q: Float64Array, w: Float64Array, out: Float64Array): void;
   /** generalized forces at (q, w) */
   forces(q: Float64Array, w: Float64Array, out: Float64Array): void;
+  /** each rope's path, length and tension, for drawing */
+  ropes(q: Float64Array, w: Float64Array): RopeDrawing[];
   /** magnet energy alone, for display */
   magnetU(q: Float64Array): number;
   /** q̈ into z; returns false when M is singular */
@@ -198,24 +363,26 @@ export function program(sys: System): Program {
   const pdd = sys.params.map((pp) => pp.exact?.() ?? D.fromDecimal(pp.value));
 
   // ---- magnets: positions and their exact q-derivatives
-  const mags = sys.opaque.map((o) => {
-    const [ax, ay] = sys.pos.get(o.a)!;
-    const [bx, by] = sys.pos.get(o.b)!;
-    const dx = subExpr(bx, ax);
-    const dy = subExpr(by, ay);
-    return {
-      o,
-      exprs: [
-        dx,
-        dy,
-        ...o.deps.flatMap((i) => [
-          dExpr(dx, sys.coords[i].q),
-          dExpr(dy, sys.coords[i].q),
-        ]),
-      ],
-      k: (o.kind === "coulomb" ? KE : 1e-7) * o.mu[0] * o.mu[1],
-    };
-  });
+  const mags = sys.opaque
+    .filter((o) => o.kind !== "rope")
+    .map((o) => {
+      const [ax, ay] = sys.pos.get(o.a)!;
+      const [bx, by] = sys.pos.get(o.b)!;
+      const dx = subExpr(bx, ax);
+      const dy = subExpr(by, ay);
+      return {
+        o,
+        exprs: [
+          dx,
+          dy,
+          ...o.deps.flatMap((i) => [
+            dExpr(dx, sys.coords[i].q),
+            dExpr(dy, sys.coords[i].q),
+          ]),
+        ],
+        k: (o.kind === "coulomb" ? KE : 1e-7) * o.mu[0] * o.mu[1],
+      };
+    });
   const magExprs = mags.flatMap((m) => m.exprs);
   const magFn = compileMany(sys, magExprs, "q,w,p,out", (i) => `out[${i}]`);
   const magOut = new Float64Array(magExprs.length || 1);
@@ -268,6 +435,118 @@ export function program(sys: System): Program {
     return U;
   };
 
+  // ---- ropes: stop positions and their exact q-derivatives, compiled
+  const ropeList = sys.opaque
+    .filter((o) => o.kind === "rope")
+    .map((o) => {
+      const R = o.rope!;
+      const exprs: Expr[] = R.nodes.flatMap((nd) => [nd.x, nd.y]);
+      for (const i of o.deps)
+        for (const nd of R.nodes)
+          exprs.push(
+            dExpr(nd.x, sys.coords[i].q),
+            dExpr(nd.y, sys.coords[i].q)
+          );
+      return { o, R, exprs };
+    });
+  const ropeExprs = ropeList.flatMap((r) => r.exprs);
+  const ropeFn = compileMany(sys, ropeExprs, "q,w,p,out", (i) => `out[${i}]`);
+  const ropeOut = new Float64Array(ropeExprs.length || 1);
+  /**
+   * Adds the ropes' generalized forces into g (if given): stiffness
+   * EA/L₀·⟨L − L₀⟩₊ and damping c·L̇ while taut. Returns [U, D].
+   */
+  function ropeTerms<T>(
+    A: Ar<T>,
+    vals: T[],
+    q: T[] | Float64Array,
+    w: T[] | Float64Array | null,
+    g: T[] | Float64Array | null,
+    draw: RopeDrawing[] | null
+  ): [T, T] {
+    let U = A.c(0),
+      Dr = A.c(0);
+    let off = 0;
+    for (const r of ropeList) {
+      const m = r.R.nodes.length;
+      const nodes: RopeNode<T>[] = r.R.nodes.map((nd, i) => ({
+        x: vals[off + 2 * i],
+        y: vals[off + 2 * i + 1],
+        rho: nd.rho,
+        gamma: nd.end
+          ? nd.angle >= 0
+            ? A.add(q[nd.angle] as T, A.c(nd.gamma0))
+            : A.c(nd.gamma0)
+          : undefined,
+      }));
+      const pic: RopeDrawing | null = draw
+        ? { segs: [], arcs: [], length: 0, tension: 0 }
+        : null;
+      const { L, gx, gy, dGamma } = ropeShape(A, nodes, pic);
+      // ∂L/∂q_j through every stop, and through a wound end's disk angle
+      const dL: T[] = r.o.deps.map((j, jj) => {
+        let s = A.c(0);
+        const base = off + 2 * m + jj * 2 * m;
+        for (let i = 0; i < m; i++)
+          s = A.add(
+            s,
+            A.add(
+              A.mul(gx[i], vals[base + 2 * i]),
+              A.mul(gy[i], vals[base + 2 * i + 1])
+            )
+          );
+        if (nodes[m - 1].gamma !== undefined && r.R.nodes[m - 1].angle === j)
+          s = A.add(s, dGamma);
+        return s;
+      });
+      const L0 = A.c(r.R.L0);
+      const k = A.div(A.c(r.R.EA), L0);
+      const e = A.sub(L, L0);
+      let T = A.c(0);
+      if (A.n(e) > 0) {
+        U = A.add(U, A.mul(A.c(0.5), A.mul(k, A.mul(e, e))));
+        T = A.mul(k, e);
+        if (w && r.R.c) {
+          let Ld = A.c(0);
+          r.o.deps.forEach(
+            (j, jj) => (Ld = A.add(Ld, A.mul(dL[jj], w[j] as T)))
+          );
+          const cc = A.c(r.R.c);
+          Dr = A.add(Dr, A.mul(A.c(0.5), A.mul(cc, A.mul(Ld, Ld))));
+          T = A.add(T, A.mul(cc, Ld));
+        }
+        if (g)
+          r.o.deps.forEach((j, jj) => {
+            (g as T[])[j] = A.add(g[j] as T, A.mul(T, dL[jj]));
+          });
+      }
+      if (pic && draw) {
+        pic.length = A.n(L);
+        pic.tension = A.n(T);
+        draw.push(pic);
+      }
+      off += r.exprs.length;
+    }
+    return [U, Dr];
+  }
+  const ropesF = (
+    q: Float64Array,
+    w: Float64Array | null,
+    g: Float64Array | null,
+    draw: RopeDrawing[] | null = null
+  ): [number, number] => {
+    if (!ropeList.length) return [0, 0];
+    ropeFn(q, q, p, ropeOut);
+    return ropeTerms(
+      FA,
+      ropeOut as unknown as number[],
+      q,
+      w,
+      g as unknown as number[],
+      draw
+    );
+  };
+
   // ---- mechanics
   const upper: Expr[] = [];
   const upIdx: [number, number][] = [];
@@ -306,6 +585,7 @@ export function program(sys: System): Program {
   ) => {
     dynFn(q, w, p, MM, r);
     if (mags.length) magnets(q, r);
+    if (ropeList.length) ropesF(q, w, r);
   };
   const accel = (q: Float64Array, w: Float64Array, z: Float64Array) => {
     dyn(q, w, M, rest);
@@ -335,6 +615,11 @@ export function program(sys: System): Program {
   const aux = (q: Float64Array, w: Float64Array, out: Float64Array) => {
     auxFn(q, w, p, out);
     if (mags.length) out[0] += magnets(q, null);
+    if (ropeList.length) {
+      const [U, Dr] = ropesF(q, w, null);
+      out[0] += U;
+      out[1] += Dr;
+    }
   };
 
   // RK4 scratch
@@ -386,6 +671,11 @@ export function program(sys: System): Program {
   const ddDynFn = ddMany(sys, [...upper, ...sys.rest, ...sys.force], pdd);
   const ddAuxFn = ddMany(sys, [E, sys.D, pin], pdd);
   const ddMagFn = ddMany(sys, magExprs, pdd);
+  const ddRopeFn = ddMany(sys, ropeExprs, pdd);
+  const ropesD = (q: DD[], w: DD[] | null, g: DD[] | null): [DD, DD] => {
+    if (!ropeList.length) return [D.ZERO, D.ZERO];
+    return ropeTerms(DA, ddRopeFn(q, q), q, w, g, null);
+  };
   const CORE2 = D.mul(D.fromDecimal(MAG_CORE), D.fromDecimal(MAG_CORE));
   const ddMagnets = (q: DD[], g: DD[] | null): DD => {
     if (!mags.length) return D.ZERO;
@@ -471,13 +761,15 @@ export function program(sys: System): Program {
     const r = out.slice(upper.length, upper.length + n);
     const force = out.slice(upper.length + n);
     if (mags.length) ddMagnets(q, r);
+    if (ropeList.length) ropesD(q, w, r);
     return { M: MM, rest: r, force };
   };
   const ddAux = (q: DD[], w: DD[]) => {
     const [EE, DDv, P] = ddAuxFn(q, w);
+    const [Ur, Dr] = ropesD(q, w, null);
     return {
-      E: mags.length ? D.add(EE, ddMagnets(q, null)) : EE,
-      D: DDv,
+      E: D.add(mags.length ? D.add(EE, ddMagnets(q, null)) : EE, Ur),
+      D: D.add(DDv, Dr),
       pin: P,
     };
   };
@@ -493,14 +785,18 @@ export function program(sys: System): Program {
     const W = q.map(() => D.ZERO);
     const flat = jacFn(q, W);
     const J = Array.from({ length: n }, (_, i) => flat.slice(i * n, i * n + n));
-    if (mags.length) {
+    if (mags.length || ropeList.length) {
       const grad = (qq: DD[]) => {
         const g = qq.map(() => D.ZERO);
-        ddMagnets(qq, g);
+        if (mags.length) ddMagnets(qq, g);
+        if (ropeList.length) ropesD(qq, null, g);
         return g;
       };
       const deps = new Set(
-        mags.flatMap((m) => [...m.o.deps, m.o.angle]).filter((i) => i >= 0)
+        [
+          ...mags.flatMap((m) => [...m.o.deps, m.o.angle]),
+          ...ropeList.flatMap((r) => r.o.deps),
+        ].filter((i) => i >= 0)
       );
       for (const j of deps) {
         // Richardson on central differences: h, h/2, h/4 → error h⁶
@@ -535,6 +831,11 @@ export function program(sys: System): Program {
     aux,
     forces: (q, w, out) => forceFn(q, w, p, out),
     magnetU: (q) => magnets(q, null),
+    ropes: (q, w) => {
+      const out: RopeDrawing[] = [];
+      ropesF(q, w, null, out);
+      return out;
+    },
     accel,
     rk4,
     p,

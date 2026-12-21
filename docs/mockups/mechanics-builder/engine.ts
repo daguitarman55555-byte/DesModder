@@ -497,7 +497,20 @@ export type PartType =
   | "gears"
   | "charge"
   | "efield"
-  | "bfield";
+  | "bfield"
+  | "idler"
+  | "rope";
+/** One stop of a rope: an attachment, a pulley it passes, or a disk it ends on. */
+export interface RopeStop {
+  id: string;
+  /** +1: the rope turns clockwise round this stop, −1 counter-clockwise */
+  s?: number;
+  /** on a disk's rim, at this angle (rad) in the disk's own frame */
+  rim?: number;
+  /** a point on a cart or slider, in its frame */
+  ox?: number;
+  oy?: number;
+}
 export interface Part {
   id: string;
   type: PartType;
@@ -506,6 +519,8 @@ export interface Part {
   /** spring: second cart, or null for a wall at props.d. magnet: second bob. */
   other?: string | null;
   props: Record<string, number>;
+  /** rope: its stops, first to last */
+  path?: RopeStop[];
 }
 export interface Param {
   key: string;
@@ -526,13 +541,29 @@ export interface Piece {
 export interface Opaque {
   part: string;
   /** dipole: two magnets; coulomb: two point charges */
-  kind: "dipole" | "coulomb";
+  kind: "dipole" | "coulomb" | "rope";
   a: string;
   b: string;
   angle: number;
   mu: [number, number];
   deps: number[];
   latex: string;
+  /** rope: its stops as expressions, its stiffness EA, damping and length */
+  rope?: {
+    nodes: {
+      x: Expr;
+      y: Expr;
+      /** signed radius: + clockwise wrap, 0 a point */
+      rho: number;
+      /** last stop wound on a disk: the disk's angle coordinate (−1: none) */
+      angle: number;
+      gamma0: number;
+      end: boolean;
+    }[];
+    EA: number;
+    c: number;
+    L0: number;
+  };
 }
 
 export interface System {
@@ -734,6 +765,14 @@ export const PARTS: Record<
         def: 0,
         structural: true,
       },
+      R: {
+        label: "disk radius (0: a point bob; a disk turns, I = ½mR²)",
+        unit: "m",
+        sym: (n) => `R_{${n}}`,
+        def: 0,
+        min: 0,
+        structural: true,
+      },
       ...fluid,
       ...mount,
     },
@@ -767,6 +806,14 @@ export const PARTS: Record<
         unit: "N·s/m",
         sym: (n) => `c_{${n}}`,
         def: 0,
+        structural: true,
+      },
+      R: {
+        label: "disk radius (0: a point bob; a disk turns, I = ½mR²)",
+        unit: "m",
+        sym: (n) => `R_{${n}}`,
+        def: 0,
+        min: 0,
         structural: true,
       },
       ...fluid,
@@ -996,6 +1043,39 @@ export const PARTS: Record<
       y1: { ...geo("top", 3), hidden: true },
     },
   },
+  idler: {
+    name: "Guide pulley",
+    props: {
+      r: { ...geo("radius", 0.15, 0.02), sym: (n) => `r_{${n}}` },
+      ...mount,
+    },
+  },
+  rope: {
+    name: "Rope",
+    props: {
+      EA: {
+        label: "rope stiffness EA (a steel cable ~10⁶ N)",
+        unit: "N",
+        sym: (n) => `EA_{${n}}`,
+        def: 2e4,
+        min: 1,
+      },
+      c: {
+        label: "rope damping",
+        unit: "N·s",
+        sym: (n) => `c_{S${n}}`,
+        def: 20,
+        min: 0,
+      },
+      L0: {
+        label: "unstretched length",
+        unit: "m",
+        sym: (n) => `L_{${n}}`,
+        def: 1,
+        min: 0.01,
+      },
+    },
+  },
 };
 
 const half = fr(1, 2);
@@ -1028,8 +1108,10 @@ export function derive(parts: readonly Part[], g: number): System {
   const forces = new Map<string, { e: Expr; latex: string }>();
 
   let n = 0;
+  // fixed things (pivots, guide channels) get no number: the sheets count bodies
   for (const part of parts)
-    if (part.type !== "anchor") number.set(part.id, ++n);
+    if (part.type !== "anchor" && !(part.type === "cart" && part.props.fixed))
+      number.set(part.id, ++n);
 
   params.push({ key: "g", value: g, part: "", prop: "g", label: "gravity" });
   const P = (part: Part, prop: string): Expr => {
@@ -1314,6 +1396,14 @@ export function derive(parts: readonly Part[], g: number): System {
             });
           }
         }
+        if (part.props.R) {
+          // a disk, not a point: it turns on its own, T gains ½·(½mR²)·φ̇²
+          const ph = coord(part, "phi", "\\varphi", true, "disk turned");
+          T.push(mul(num(fr(1, 4)), m, sq(P(part, "R")), sq(sym(ph.w))));
+          Tnotes.push(
+            `\\tfrac{1}{2}\\cdot\\tfrac{1}{2}m_{${k}}R_{${k}}^{2}\\dot{\\varphi}_{${k}}^{2}\\text{: disk ${k} turning}`
+          );
+        }
         if (part.type === "rod" && part.props.mr) {
           const mu = P(part, "mr");
           const centre: [Expr, Expr] = [
@@ -1460,6 +1550,10 @@ export function derive(parts: readonly Part[], g: number): System {
         }
         break;
       }
+      case "idler":
+        pos.set(part.id, mountOf(part));
+        break;
+      case "rope":
       case "charge":
       case "efield":
       case "bfield":
@@ -1644,6 +1738,77 @@ export function derive(parts: readonly Part[], g: number): System {
       });
     }
 
+  // ---- ropes: an elastic cable (EA) through guide pulleys and onto disks.
+  // Its length is the true belt length (tangents + wrapped arcs), outside the
+  // normal form, so it is kept as U_S = ½(EA/L₀)(L − L₀)² while taut.
+  for (const r of parts.filter((p) => p.type === "rope" && p.path?.length)) {
+    const kR = number.get(r.id)!;
+    const stops = r.path!;
+    const nodes: NonNullable<Opaque["rope"]>["nodes"] = [];
+    let ok = true;
+    stops.forEach((st, i) => {
+      const host = parts.find((p) => p.id === st.id);
+      const at = pos.get(st.id);
+      if (!host || !at) return void (ok = false);
+      const R = host.props.R ?? 0;
+      const phi = coords.findIndex((c) => c.part === st.id && c.slot === "phi");
+      const last = i === stops.length - 1;
+      if (st.rim !== undefined && R && (i === 0 || !last || !st.s)) {
+        // a point on the rim: centre + R(cos(φ+γ₀), sin(φ+γ₀))
+        const cg = Math.cos(st.rim),
+          sg = Math.sin(st.rim);
+        const c = phi >= 0 ? cos(coords[phi].q) : num(1);
+        const s2 = phi >= 0 ? sin(coords[phi].q) : num(0);
+        nodes.push({
+          x: add(at[0], mul(num(R), sub(mul(num(cg), c), mul(num(sg), s2)))),
+          y: add(at[1], mul(num(R), add(mul(num(sg), c), mul(num(cg), s2)))),
+          rho: 0,
+          angle: -1,
+          gamma0: 0,
+          end: false,
+        });
+        return;
+      }
+      const radius = host.type === "idler" ? host.props.r : R;
+      const turn = i === 0 || (last && st.rim === undefined) ? 0 : (st.s ?? 1);
+      const point =
+        st.ox || st.oy ? attach(st.id, num(st.ox ?? 0), num(st.oy ?? 0)) : at;
+      nodes.push({
+        x: point[0],
+        y: point[1],
+        rho: turn * radius,
+        angle: last && st.rim !== undefined ? phi : -1,
+        gamma0: st.rim ?? 0,
+        end: last && st.rim !== undefined,
+      });
+    });
+    if (!ok || nodes.length < 2) continue;
+    const deps = [
+      ...new Set([
+        ...depsOf(nodes.flatMap((nd) => [nd.x, nd.y])),
+        ...nodes.map((nd) => nd.angle).filter((a) => a >= 0),
+      ]),
+    ].sort((a, b) => a - b);
+    if (!deps.length) continue;
+    opaque.push({
+      part: r.id,
+      kind: "rope",
+      a: stops[0].id,
+      b: stops[stops.length - 1].id,
+      angle: -1,
+      mu: [0, 0],
+      deps,
+      latex: `U_{S${kR}}=\\frac{1}{2}\\frac{EA_{${kR}}}{L_{${kR}}}\\left\\langle \\ell_{${kR}}(\\mathbf q)-L_{${kR}}\\right\\rangle_{+}^{2}`,
+      rope: { nodes, EA: r.props.EA, c: r.props.c, L0: r.props.L0 },
+    });
+    Vpieces.push({ part: r.id, latex: `U_{S${kR}}` });
+    if (r.props.c)
+      Dpieces.push({
+        part: r.id,
+        latex: `\\frac{1}{2}c_{S${kR}}\\dot{\\ell}_{${kR}}^{2}`,
+      });
+  }
+
   const Te = dropConstants(add(...T), coords);
   const Ve = dropConstants(add(...V), coords);
   const De = add(...Dp);
@@ -1659,9 +1824,11 @@ export function derive(parts: readonly Part[], g: number): System {
     opaque
       .filter((o) => o.deps.includes(i))
       .map((o) =>
-        o.kind === "coulomb"
-          ? `\\frac{\\partial U_{E}}{\\partial ${c.q}}`
-          : `\\frac{\\partial U_{B${number.get(o.part)}}}{\\partial ${c.q}}`
+        o.kind === "rope"
+          ? `\\frac{\\partial U_{S${number.get(o.part)}}}{\\partial ${c.q}}`
+          : o.kind === "coulomb"
+            ? `\\frac{\\partial U_{E}}{\\partial ${c.q}}`
+            : `\\frac{\\partial U_{B${number.get(o.part)}}}{\\partial ${c.q}}`
       )
   );
   const zs = new Set(coords.map((c) => c.z));

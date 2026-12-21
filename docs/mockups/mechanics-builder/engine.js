@@ -66,6 +66,7 @@ var MechEngine = (() => {
     ZERO: () => ZERO,
     abs: () => abs,
     add: () => add,
+    atan2: () => atan2,
     dd: () => dd,
     div: () => div,
     frac: () => frac,
@@ -214,6 +215,13 @@ var MechEngine = (() => {
     const mant = `${out[0]}.${out.slice(1)}`;
     const body = e === 0 ? mant : `${mant}e${e}`;
     return negative ? `-${body}` : body;
+  }
+  function atan2(y, x) {
+    const t0 = [Math.atan2(toNumber(y), toNumber(x)), 0];
+    const [s, c] = sincos(t0);
+    const num2 = sub(mul(y, c), mul(x, s));
+    const den = add(mul(x, c), mul(y, s));
+    return add(t0, div(num2, den));
   }
 
   // engine.ts
@@ -716,6 +724,14 @@ var MechEngine = (() => {
           def: 0,
           structural: true,
         },
+        R: {
+          label: "disk radius (0: a point bob; a disk turns, I = \xBDmR\xB2)",
+          unit: "m",
+          sym: (n) => `R_{${n}}`,
+          def: 0,
+          min: 0,
+          structural: true,
+        },
         ...fluid,
         ...mount,
       },
@@ -749,6 +765,14 @@ var MechEngine = (() => {
           unit: "N\xB7s/m",
           sym: (n) => `c_{${n}}`,
           def: 0,
+          structural: true,
+        },
+        R: {
+          label: "disk radius (0: a point bob; a disk turns, I = \xBDmR\xB2)",
+          unit: "m",
+          sym: (n) => `R_{${n}}`,
+          def: 0,
+          min: 0,
           structural: true,
         },
         ...fluid,
@@ -986,6 +1010,39 @@ var MechEngine = (() => {
         y1: { ...geo("top", 3), hidden: true },
       },
     },
+    idler: {
+      name: "Guide pulley",
+      props: {
+        r: { ...geo("radius", 0.15, 0.02), sym: (n) => `r_{${n}}` },
+        ...mount,
+      },
+    },
+    rope: {
+      name: "Rope",
+      props: {
+        EA: {
+          label: "rope stiffness EA (a steel cable ~10\u2076 N)",
+          unit: "N",
+          sym: (n) => `EA_{${n}}`,
+          def: 2e4,
+          min: 1,
+        },
+        c: {
+          label: "rope damping",
+          unit: "N\xB7s",
+          sym: (n) => `c_{S${n}}`,
+          def: 20,
+          min: 0,
+        },
+        L0: {
+          label: "unstretched length",
+          unit: "m",
+          sym: (n) => `L_{${n}}`,
+          def: 1,
+          min: 0.01,
+        },
+      },
+    },
   };
   var half = fr(1, 2);
   function derive(parts, g) {
@@ -1007,7 +1064,8 @@ var MechEngine = (() => {
     const forces = /* @__PURE__ */ new Map();
     let n = 0;
     for (const part of parts)
-      if (part.type !== "anchor") number.set(part.id, ++n);
+      if (part.type !== "anchor" && !(part.type === "cart" && part.props.fixed))
+        number.set(part.id, ++n);
     params.push({ key: "g", value: g, part: "", prop: "g", label: "gravity" });
     const P = (part, prop) => {
       const spec = PARTS[part.type].props[prop];
@@ -1262,6 +1320,13 @@ var MechEngine = (() => {
               });
             }
           }
+          if (part.props.R) {
+            const ph = coord(part, "phi", "\\varphi", true, "disk turned");
+            T.push(mul2(num(fr(1, 4)), m, sq(P(part, "R")), sq(sym(ph.w))));
+            Tnotes.push(
+              `\\tfrac{1}{2}\\cdot\\tfrac{1}{2}m_{${k}}R_{${k}}^{2}\\dot{\\varphi}_{${k}}^{2}\\text{: disk ${k} turning}`
+            );
+          }
           if (part.type === "rod" && part.props.mr) {
             const mu = P(part, "mr");
             const centre = [
@@ -1404,6 +1469,10 @@ var MechEngine = (() => {
           }
           break;
         }
+        case "idler":
+          pos.set(part.id, mountOf(part));
+          break;
+        case "rope":
         case "charge":
         case "efield":
         case "bfield":
@@ -1574,6 +1643,82 @@ var MechEngine = (() => {
           latex: `\\tfrac{1}{2}q_{${nc}}B_{${nf}}\\left(x_{${nc}}\\dot y_{${nc}}-y_{${nc}}\\dot x_{${nc}}\\right)`,
         });
       }
+    for (const r of parts.filter(
+      (p2) => p2.type === "rope" && p2.path?.length
+    )) {
+      const kR = number.get(r.id);
+      const stops = r.path;
+      const nodes = [];
+      let ok = true;
+      stops.forEach((st, i) => {
+        const host = parts.find((p2) => p2.id === st.id);
+        const at = pos.get(st.id);
+        if (!host || !at) return void (ok = false);
+        const R = host.props.R ?? 0;
+        const phi = coords.findIndex(
+          (c) => c.part === st.id && c.slot === "phi"
+        );
+        const last = i === stops.length - 1;
+        if (st.rim !== void 0 && R && (i === 0 || !last || !st.s)) {
+          const cg = Math.cos(st.rim),
+            sg = Math.sin(st.rim);
+          const c = phi >= 0 ? cos(coords[phi].q) : num(1);
+          const s2 = phi >= 0 ? sin(coords[phi].q) : num(0);
+          nodes.push({
+            x: add2(
+              at[0],
+              mul2(num(R), sub2(mul2(num(cg), c), mul2(num(sg), s2)))
+            ),
+            y: add2(
+              at[1],
+              mul2(num(R), add2(mul2(num(sg), c), mul2(num(cg), s2)))
+            ),
+            rho: 0,
+            angle: -1,
+            gamma0: 0,
+            end: false,
+          });
+          return;
+        }
+        const radius = host.type === "idler" ? host.props.r : R;
+        const turn = i === 0 || (last && st.rim === void 0) ? 0 : (st.s ?? 1);
+        const point =
+          st.ox || st.oy ? attach(st.id, num(st.ox ?? 0), num(st.oy ?? 0)) : at;
+        nodes.push({
+          x: point[0],
+          y: point[1],
+          rho: turn * radius,
+          angle: last && st.rim !== void 0 ? phi : -1,
+          gamma0: st.rim ?? 0,
+          end: last && st.rim !== void 0,
+        });
+      });
+      if (!ok || nodes.length < 2) continue;
+      const deps = [
+        .../* @__PURE__ */ new Set([
+          ...depsOf(nodes.flatMap((nd) => [nd.x, nd.y])),
+          ...nodes.map((nd) => nd.angle).filter((a) => a >= 0),
+        ]),
+      ].sort((a, b) => a - b);
+      if (!deps.length) continue;
+      opaque.push({
+        part: r.id,
+        kind: "rope",
+        a: stops[0].id,
+        b: stops[stops.length - 1].id,
+        angle: -1,
+        mu: [0, 0],
+        deps,
+        latex: `U_{S${kR}}=\\frac{1}{2}\\frac{EA_{${kR}}}{L_{${kR}}}\\left\\langle \\ell_{${kR}}(\\mathbf q)-L_{${kR}}\\right\\rangle_{+}^{2}`,
+        rope: { nodes, EA: r.props.EA, c: r.props.c, L0: r.props.L0 },
+      });
+      Vpieces.push({ part: r.id, latex: `U_{S${kR}}` });
+      if (r.props.c)
+        Dpieces.push({
+          part: r.id,
+          latex: `\\frac{1}{2}c_{S${kR}}\\dot{\\ell}_{${kR}}^{2}`,
+        });
+    }
     const Te = dropConstants(add2(...T), coords);
     const Ve = dropConstants(add2(...V), coords);
     const De = add2(...Dp);
@@ -1588,9 +1733,11 @@ var MechEngine = (() => {
       opaque
         .filter((o) => o.deps.includes(i))
         .map((o) =>
-          o.kind === "coulomb"
-            ? `\\frac{\\partial U_{E}}{\\partial ${c.q}}`
-            : `\\frac{\\partial U_{B${number.get(o.part)}}}{\\partial ${c.q}}`
+          o.kind === "rope"
+            ? `\\frac{\\partial U_{S${number.get(o.part)}}}{\\partial ${c.q}}`
+            : o.kind === "coulomb"
+              ? `\\frac{\\partial U_{E}}{\\partial ${c.q}}`
+              : `\\frac{\\partial U_{B${number.get(o.part)}}}{\\partial ${c.q}}`
         )
     );
     const zs = new Set(coords.map((c) => c.z));
@@ -1854,6 +2001,124 @@ var MechEngine = (() => {
   var termsOf = (e) => e.terms;
   var MAG_CORE = 0.05;
   var KE = 89875517923e-1;
+  var FA = {
+    add: (a, b) => a + b,
+    sub: (a, b) => a - b,
+    mul: (a, b) => a * b,
+    div: (a, b) => a / b,
+    sqrt: Math.sqrt,
+    atan2: Math.atan2,
+    sincos: (a) => [Math.sin(a), Math.cos(a)],
+    c: (x) => x,
+    n: (a) => a,
+  };
+  var DA = {
+    add,
+    sub,
+    mul,
+    div,
+    sqrt,
+    atan2,
+    sincos,
+    c: (x) => fromDecimal(x),
+    n: toNumber,
+  };
+  function ropeShape(A, nodes, draw) {
+    const m = nodes.length;
+    const TWO_PI = A.add(A.c(Math.PI), A.c(Math.PI));
+    const twoPi = A === DA ? mulN(PI, 2) : TWO_PI;
+    const ux = [],
+      uy = [],
+      nx = [],
+      ny = [];
+    let L = A.c(0);
+    for (let i = 0; i < m - 1; i++) {
+      const a = nodes[i],
+        b = nodes[i + 1];
+      const dx = A.sub(b.x, a.x),
+        dy = A.sub(b.y, a.y);
+      const Dl = A.sqrt(A.add(A.mul(dx, dx), A.mul(dy, dy)));
+      const ex = A.div(dx, Dl),
+        ey = A.div(dy, Dl);
+      const cc = A.div(A.c(a.rho - b.rho), Dl);
+      const h2 = A.sub(A.c(1), A.mul(cc, cc));
+      const h = A.n(h2) > 0 ? A.sqrt(h2) : A.c(0);
+      const vx = A.sub(A.mul(cc, ex), A.mul(h, ey));
+      const vy = A.add(A.mul(cc, ey), A.mul(h, ex));
+      nx.push(vx);
+      ny.push(vy);
+      ux.push(vy);
+      uy.push(A.sub(A.c(0), vx));
+      L = A.add(L, A.mul(Dl, h));
+      if (draw) {
+        const VX = A.n(vx),
+          VY = A.n(vy);
+        draw.segs.push([
+          [A.n(a.x) + a.rho * VX, A.n(a.y) + a.rho * VY],
+          [A.n(b.x) + b.rho * VX, A.n(b.y) + b.rho * VY],
+        ]);
+      }
+    }
+    const wrapOf = (s, bin, bout) => {
+      let w = s > 0 ? A.sub(bin, bout) : A.sub(bout, bin);
+      const k = Math.floor((A.n(w) + Math.PI / 4) / (2 * Math.PI));
+      if (k) w = A.sub(w, A.mul(A.c(k), twoPi));
+      return w;
+    };
+    for (let i = 1; i < m - 1; i++) {
+      const nd = nodes[i];
+      if (!nd.rho) continue;
+      const s = Math.sign(nd.rho);
+      const bin = A.atan2(ny[i - 1], nx[i - 1]),
+        bout = A.atan2(ny[i], nx[i]);
+      const w = wrapOf(s, bin, bout);
+      L = A.add(L, A.mul(A.c(Math.abs(nd.rho)), w));
+      if (draw) {
+        const off = nd.rho > 0 ? 0 : Math.PI;
+        draw.arcs.push({
+          cx: A.n(nd.x),
+          cy: A.n(nd.y),
+          r: Math.abs(nd.rho),
+          a0: A.n(bin) + off,
+          a1: A.n(bin) + off - s * A.n(w),
+        });
+      }
+    }
+    const gx = [],
+      gy = [];
+    for (let i = 0; i < m; i++) {
+      let x = A.c(0),
+        y = A.c(0);
+      if (i > 0) {
+        x = A.add(x, ux[i - 1]);
+        y = A.add(y, uy[i - 1]);
+      }
+      if (i < m - 1) {
+        x = A.sub(x, ux[i]);
+        y = A.sub(y, uy[i]);
+      }
+      gx.push(x);
+      gy.push(y);
+    }
+    let dGamma = A.c(0);
+    const last = nodes[m - 1];
+    if (last.gamma !== void 0 && last.rho) {
+      const s = Math.sign(last.rho);
+      const bin = A.atan2(A.mul(A.c(s), ny[m - 2]), A.mul(A.c(s), nx[m - 2]));
+      const w = wrapOf(s, bin, last.gamma);
+      L = A.add(L, A.mul(A.c(Math.abs(last.rho)), w));
+      dGamma = A.c(-last.rho);
+      if (draw)
+        draw.arcs.push({
+          cx: A.n(last.x),
+          cy: A.n(last.y),
+          r: Math.abs(last.rho),
+          a0: A.n(bin),
+          a1: A.n(bin) - s * A.n(w),
+        });
+    }
+    return { L, gx, gy, dGamma };
+  }
   function layout(sys, exprs) {
     const where = /* @__PURE__ */ new Map();
     const n = sys.coords.length;
@@ -1958,24 +2223,26 @@ var MechEngine = (() => {
     const n = sys.coords.length;
     const p = Float64Array.from(sys.params.map((pp) => pp.value));
     const pdd = sys.params.map((pp) => pp.exact?.() ?? fromDecimal(pp.value));
-    const mags = sys.opaque.map((o) => {
-      const [ax, ay] = sys.pos.get(o.a);
-      const [bx, by] = sys.pos.get(o.b);
-      const dx = sub2(bx, ax);
-      const dy = sub2(by, ay);
-      return {
-        o,
-        exprs: [
-          dx,
-          dy,
-          ...o.deps.flatMap((i) => [
-            d(dx, sys.coords[i].q),
-            d(dy, sys.coords[i].q),
-          ]),
-        ],
-        k: (o.kind === "coulomb" ? KE : 1e-7) * o.mu[0] * o.mu[1],
-      };
-    });
+    const mags = sys.opaque
+      .filter((o) => o.kind !== "rope")
+      .map((o) => {
+        const [ax, ay] = sys.pos.get(o.a);
+        const [bx, by] = sys.pos.get(o.b);
+        const dx = sub2(bx, ax);
+        const dy = sub2(by, ay);
+        return {
+          o,
+          exprs: [
+            dx,
+            dy,
+            ...o.deps.flatMap((i) => [
+              d(dx, sys.coords[i].q),
+              d(dy, sys.coords[i].q),
+            ]),
+          ],
+          k: (o.kind === "coulomb" ? KE : 1e-7) * o.mu[0] * o.mu[1],
+        };
+      });
     const magExprs = mags.flatMap((m) => m.exprs);
     const magFn = compileMany(sys, magExprs, "q,w,p,out", (i) => `out[${i}]`);
     const magOut = new Float64Array(magExprs.length || 1);
@@ -2026,6 +2293,85 @@ var MechEngine = (() => {
       }
       return U;
     };
+    const ropeList = sys.opaque
+      .filter((o) => o.kind === "rope")
+      .map((o) => {
+        const R = o.rope;
+        const exprs = R.nodes.flatMap((nd) => [nd.x, nd.y]);
+        for (const i of o.deps)
+          for (const nd of R.nodes)
+            exprs.push(d(nd.x, sys.coords[i].q), d(nd.y, sys.coords[i].q));
+        return { o, R, exprs };
+      });
+    const ropeExprs = ropeList.flatMap((r) => r.exprs);
+    const ropeFn = compileMany(sys, ropeExprs, "q,w,p,out", (i) => `out[${i}]`);
+    const ropeOut = new Float64Array(ropeExprs.length || 1);
+    function ropeTerms(A, vals, q, w, g, draw) {
+      let U = A.c(0),
+        Dr = A.c(0);
+      let off = 0;
+      for (const r of ropeList) {
+        const m = r.R.nodes.length;
+        const nodes = r.R.nodes.map((nd, i) => ({
+          x: vals[off + 2 * i],
+          y: vals[off + 2 * i + 1],
+          rho: nd.rho,
+          gamma: nd.end
+            ? nd.angle >= 0
+              ? A.add(q[nd.angle], A.c(nd.gamma0))
+              : A.c(nd.gamma0)
+            : void 0,
+        }));
+        const pic = draw ? { segs: [], arcs: [], length: 0, tension: 0 } : null;
+        const { L: L2, gx, gy, dGamma } = ropeShape(A, nodes, pic);
+        const dL = r.o.deps.map((j, jj) => {
+          let s = A.c(0);
+          const base = off + 2 * m + jj * 2 * m;
+          for (let i = 0; i < m; i++)
+            s = A.add(
+              s,
+              A.add(
+                A.mul(gx[i], vals[base + 2 * i]),
+                A.mul(gy[i], vals[base + 2 * i + 1])
+              )
+            );
+          if (nodes[m - 1].gamma !== void 0 && r.R.nodes[m - 1].angle === j)
+            s = A.add(s, dGamma);
+          return s;
+        });
+        const L0 = A.c(r.R.L0);
+        const k = A.div(A.c(r.R.EA), L0);
+        const e = A.sub(L2, L0);
+        let T = A.c(0);
+        if (A.n(e) > 0) {
+          U = A.add(U, A.mul(A.c(0.5), A.mul(k, A.mul(e, e))));
+          T = A.mul(k, e);
+          if (w && r.R.c) {
+            let Ld = A.c(0);
+            r.o.deps.forEach((j, jj) => (Ld = A.add(Ld, A.mul(dL[jj], w[j]))));
+            const cc = A.c(r.R.c);
+            Dr = A.add(Dr, A.mul(A.c(0.5), A.mul(cc, A.mul(Ld, Ld))));
+            T = A.add(T, A.mul(cc, Ld));
+          }
+          if (g)
+            r.o.deps.forEach((j, jj) => {
+              g[j] = A.add(g[j], A.mul(T, dL[jj]));
+            });
+        }
+        if (pic && draw) {
+          pic.length = A.n(L2);
+          pic.tension = A.n(T);
+          draw.push(pic);
+        }
+        off += r.exprs.length;
+      }
+      return [U, Dr];
+    }
+    const ropesF = (q, w, g, draw = null) => {
+      if (!ropeList.length) return [0, 0];
+      ropeFn(q, q, p, ropeOut);
+      return ropeTerms(FA, ropeOut, q, w, g, draw);
+    };
     const upper = [];
     const upIdx = [];
     for (let i = 0; i < n; i++)
@@ -2058,6 +2404,7 @@ var MechEngine = (() => {
     const dyn = (q, w, MM, r) => {
       dynFn(q, w, p, MM, r);
       if (mags.length) magnets(q, r);
+      if (ropeList.length) ropesF(q, w, r);
     };
     const accel2 = (q, w, z) => {
       dyn(q, w, M, rest);
@@ -2086,6 +2433,11 @@ var MechEngine = (() => {
     const aux = (q, w, out) => {
       auxFn(q, w, p, out);
       if (mags.length) out[0] += magnets(q, null);
+      if (ropeList.length) {
+        const [U, Dr] = ropesF(q, w, null);
+        out[0] += U;
+        out[1] += Dr;
+      }
     };
     const k1q = new Float64Array(n),
       k1w = new Float64Array(n);
@@ -2129,6 +2481,11 @@ var MechEngine = (() => {
     const ddDynFn = ddMany(sys, [...upper, ...sys.rest, ...sys.force], pdd);
     const ddAuxFn = ddMany(sys, [E, sys.D, pin], pdd);
     const ddMagFn = ddMany(sys, magExprs, pdd);
+    const ddRopeFn = ddMany(sys, ropeExprs, pdd);
+    const ropesD = (q, w, g) => {
+      if (!ropeList.length) return [ZERO, ZERO];
+      return ropeTerms(DA, ddRopeFn(q, q), q, w, g, null);
+    };
     const CORE2 = mul(fromDecimal(MAG_CORE), fromDecimal(MAG_CORE));
     const ddMagnets = (q, g) => {
       if (!mags.length) return ZERO;
@@ -2207,13 +2564,15 @@ var MechEngine = (() => {
       const r = out.slice(upper.length, upper.length + n);
       const force = out.slice(upper.length + n);
       if (mags.length) ddMagnets(q, r);
+      if (ropeList.length) ropesD(q, w, r);
       return { M: MM, rest: r, force };
     };
     const ddAux = (q, w) => {
       const [EE, DDv, P] = ddAuxFn(q, w);
+      const [Ur, Dr] = ropesD(q, w, null);
       return {
-        E: mags.length ? add(EE, ddMagnets(q, null)) : EE,
-        D: DDv,
+        E: add(mags.length ? add(EE, ddMagnets(q, null)) : EE, Ur),
+        D: add(DDv, Dr),
         pin: P,
       };
     };
@@ -2230,14 +2589,18 @@ var MechEngine = (() => {
       const J = Array.from({ length: n }, (_, i) =>
         flat.slice(i * n, i * n + n)
       );
-      if (mags.length) {
+      if (mags.length || ropeList.length) {
         const grad = (qq) => {
           const g = qq.map(() => ZERO);
-          ddMagnets(qq, g);
+          if (mags.length) ddMagnets(qq, g);
+          if (ropeList.length) ropesD(qq, null, g);
           return g;
         };
         const deps = new Set(
-          mags.flatMap((m) => [...m.o.deps, m.o.angle]).filter((i) => i >= 0)
+          [
+            ...mags.flatMap((m) => [...m.o.deps, m.o.angle]),
+            ...ropeList.flatMap((r) => r.o.deps),
+          ].filter((i) => i >= 0)
         );
         for (const j of deps) {
           const cd = (h2) => {
@@ -2270,6 +2633,11 @@ var MechEngine = (() => {
       aux,
       forces: (q, w, out) => forceFn(q, w, p, out),
       magnetU: (q) => magnets(q, null),
+      ropes: (q, w) => {
+        const out = [];
+        ropesF(q, w, null, out);
+        return out;
+      },
       accel: accel2,
       rk4: rk42,
       p,

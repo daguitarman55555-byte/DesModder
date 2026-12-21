@@ -655,13 +655,85 @@
         const ex = [];
         const hatches = [];
         for (const p of parts) {
-          if (p.type === "anchor") {
+          if (p.type === "anchor" && p.props.side === 1) {
+            // a pin support on a wall to its left, as the sheet's Festlager
+            const { x, y } = p.props;
+            hatches.push(
+              ...hatch(
+                [x - 0.34, y - 0.3],
+                [x - 0.34, y + 0.3],
+                [-1, 0],
+                0.15,
+                0.14
+              )
+            );
+          } else if (p.type === "anchor") {
             const { x, y } = p.props;
             hatches.push(
               ...hatch([x - 0.45, y + 0.3], [x + 0.45, y + 0.3], [0, 1])
             );
           }
-          if (p.type === "cart" && !p.props.Rb) {
+          if (p.type === "cart" && p.props.channel) {
+            // a guide channel: hatched walls, open where the sheet leaves it open
+            const { fx, fy, w: W, h: H } = p.props;
+            const x0 = fx - W / 2,
+              x1 = fx + W / 2,
+              y0 = fy - H / 2,
+              y1 = fy + H / 2;
+            const walls =
+              p.props.channel === 1
+                ? [
+                    [
+                      [x0, y0],
+                      [x1, y0],
+                      [0, -1],
+                    ],
+                    [
+                      [x0, y1],
+                      [x1, y1],
+                      [0, 1],
+                    ],
+                    [
+                      [x0, y0],
+                      [x0, y1],
+                      [-1, 0],
+                    ],
+                    [
+                      [x1, y0],
+                      [x1, y1],
+                      [1, 0],
+                    ],
+                  ]
+                : [
+                    [
+                      [x0, y0],
+                      [x0, y1],
+                      [-1, 0],
+                    ],
+                    [
+                      [x1, y0],
+                      [x1, y1],
+                      [1, 0],
+                    ],
+                    [
+                      [x0, y0],
+                      [x1, y0],
+                      [0, -1],
+                    ],
+                  ];
+            for (const [a, b, out] of walls) {
+              const hs = hatch(a, b, out, 0.16, 0.13);
+              ex.push(
+                segs(
+                  `mb-chan-${p.id}-${walls.indexOf(walls.find((v) => v[0] === a))}`,
+                  [hs[0]],
+                  { lineWidth: 2.5 }
+                )
+              );
+              hatches.push(...hs.slice(1));
+            }
+          }
+          if (p.type === "cart" && !p.props.Rb && !p.props.fixed) {
             const yy = p.props.y - p.props.h / 2 - 2 * p.props.rw;
             hatches.push(...hatch([-60, yy], [60, yy], [0, -1], 0.25, 0.2));
           }
@@ -704,6 +776,7 @@
 
       // ------------------------------------------------------------ the frame
       function drawFrame() {
+        drawStamp++;
         const ex = [];
         const thick = [],
           thin = [],
@@ -716,13 +789,143 @@
           const n = sys.number.get(p.id);
           const sel = selected === p.id;
           const tint = sel ? { color: SEL } : {};
-          if (p.type === "anchor") {
+          if (p.type === "anchor" && p.props.side === 1) {
+            const { x, y } = p.props;
+            thin.push(
+              [
+                [x, y],
+                [x - 0.34, y - 0.2],
+              ],
+              [
+                [x, y],
+                [x - 0.34, y + 0.2],
+              ]
+            );
+            pins.push([x, y, 0.07]);
+            if (p.props.axes) {
+              // the sheet's frame e₁, e₂ at the fixed point
+              thick.push(
+                [
+                  [x, y],
+                  [x + 0.55, y],
+                ],
+                [
+                  [x, y],
+                  [x, y + 0.55],
+                ]
+              );
+              thin.push(
+                [
+                  [x + 0.55, y],
+                  [x + 0.46, y + 0.05],
+                ],
+                [
+                  [x + 0.55, y],
+                  [x + 0.46, y - 0.05],
+                ],
+                [
+                  [x, y + 0.55],
+                  [x - 0.05, y + 0.46],
+                ],
+                [
+                  [x, y + 0.55],
+                  [x + 0.05, y + 0.46],
+                ]
+              );
+              ex.push(
+                label(
+                  `mb-e1-${p.id}`,
+                  [x + 0.62, y + 0.02],
+                  "e₁",
+                  "right",
+                  "0.8"
+                )
+              );
+              ex.push(
+                label(
+                  `mb-e2-${p.id}`,
+                  [x - 0.02, y + 0.64],
+                  "e₂",
+                  "left",
+                  "0.8"
+                )
+              );
+            }
+          } else if (p.type === "anchor") {
             const { x, y } = p.props;
             thick.push([
               [x, y + 0.3],
               [x, y + 0.08],
             ]);
             pins.push([x, y, 0.08]);
+          }
+          if (p.type === "cart" && p.props.channel) {
+            // dimension lines, as on the sheet: x of each block from the left
+            // wall, and the channel's length D
+            const { fx, fy, w: W, h: H } = p.props;
+            const x0 = fx - W / 2;
+            if (p.props.channel === 1) {
+              const dim = (y, xa, xb, text, id) => {
+                thin.push(
+                  [
+                    [xa, y],
+                    [xb, y],
+                  ],
+                  [
+                    [xa, y],
+                    [xa + 0.1, y + 0.05],
+                  ],
+                  [
+                    [xa, y],
+                    [xa + 0.1, y - 0.05],
+                  ],
+                  [
+                    [xb, y],
+                    [xb - 0.1, y + 0.05],
+                  ],
+                  [
+                    [xb, y],
+                    [xb - 0.1, y - 0.05],
+                  ],
+                  [
+                    [xa, y - 0.08],
+                    [xa, fy - H / 2],
+                  ],
+                  [
+                    [xb, y - 0.08],
+                    [xb, fy - H / 2],
+                  ]
+                );
+                ex.push(
+                  label(id, [(xa + xb) / 2, y + 0.02], text, "above", "0.85")
+                );
+              };
+              let row = 0;
+              for (const c of parts)
+                if (
+                  c.type === "slider" &&
+                  c.parent === p.id &&
+                  c.props.dir !== 1
+                ) {
+                  const right = local(c.id, c.props.bw ?? 0.3, 0)[0];
+                  dim(
+                    fy - H / 2 - 0.35 - 0.3 * row,
+                    x0,
+                    right,
+                    `x${sub(sys.number.get(c.id))}`,
+                    `mb-dimx-${c.id}`
+                  );
+                  row++;
+                }
+              dim(
+                fy - H / 2 - 0.35 - 0.3 * row,
+                x0,
+                x0 + W,
+                "D",
+                `mb-dimD-${p.id}`
+              );
+            }
+            continue;
           }
           if (p.type === "cart") {
             const { w: W, h: H, rw, Rb } = p.props;
@@ -843,11 +1046,13 @@
           if (p.type === "slider") {
             const host = byId(p.parent);
             const s = 0.22 + 0.08 * Math.sqrt(p.props.m);
+            const bw = p.props.bw ?? s,
+              bh = p.props.bh ?? s * 0.75;
             const corners = [
-              [-s, -s * 0.75],
-              [s, -s * 0.75],
-              [s, s * 0.75],
-              [-s, s * 0.75],
+              [-bw, -bh],
+              [bw, -bh],
+              [bw, bh],
+              [-bw, bh],
             ].map(([a, b]) => local(p.id, a, b));
             ex.push(
               fill(`mb-slide-${p.id}`, corners, { color: sel ? SEL : MASS })
@@ -855,56 +1060,68 @@
             ex.push(label(`mb-slidelbl-${p.id}`, posOf(p.id), `m${sub(n)}`));
             // its mount: spring (and damper) back to a fixed point on the cart
             const along = p.props.dir === 1;
+            const hx = p.props.hx ?? (along ? 0.9 : 0.95);
             const home = along
-              ? [p.props.ox, p.props.oy - 0.9]
-              : [p.props.ox - 0.95, p.props.oy];
+              ? [p.props.ox, p.props.oy - hx]
+              : [p.props.ox - hx, p.props.oy];
             const anchorW = local(host.id, ...home);
-            const edge = local(p.id, along ? 0 : -s, along ? -s * 0.75 : 0);
-            const { n: nn } = unit(anchorW, edge);
-            if (p.props.c) {
-              ex.push(
-                poly(
-                  `mb-slidespr-${p.id}`,
-                  coil(add2(anchorW, nn, 0.12), add2(edge, nn, 0.12), 6, 0.08),
-                  tint
-                )
+            const edge = local(p.id, along ? 0 : -bw, along ? -bh : 0);
+            if (p.props.k) {
+              const { n: nn } = unit(anchorW, edge);
+              if (p.props.c) {
+                ex.push(
+                  poly(
+                    `mb-slidespr-${p.id}`,
+                    coil(
+                      add2(anchorW, nn, 0.12),
+                      add2(edge, nn, 0.12),
+                      6,
+                      0.08
+                    ),
+                    tint
+                  )
+                );
+                thin.push(
+                  ...dashpot(
+                    add2(anchorW, nn, -0.12),
+                    add2(edge, nn, -0.12),
+                    0.08
+                  )
+                );
+              } else
+                ex.push(
+                  poly(
+                    `mb-slidespr-${p.id}`,
+                    coil(anchorW, edge, 6, 0.09),
+                    tint
+                  )
+                );
+              const wallA = local(
+                host.id,
+                home[0] + (along ? -0.25 : 0),
+                home[1] + (along ? 0 : -0.25)
               );
-              thin.push(
-                ...dashpot(
-                  add2(anchorW, nn, -0.12),
-                  add2(edge, nn, -0.12),
-                  0.08
-                )
+              const wallB = local(
+                host.id,
+                home[0] + (along ? 0.25 : 0),
+                home[1] + (along ? 0 : 0.25)
               );
-            } else
-              ex.push(
-                poly(`mb-slidespr-${p.id}`, coil(anchorW, edge, 6, 0.09), tint)
-              );
-            const wallA = local(
-              host.id,
-              home[0] + (along ? -0.25 : 0),
-              home[1] + (along ? 0 : -0.25)
-            );
-            const wallB = local(
-              host.id,
-              home[0] + (along ? 0.25 : 0),
-              home[1] + (along ? 0 : 0.25)
-            );
-            thick.push([wallA, wallB]);
-            {
-              const mid = [
-                (anchorW[0] + edge[0]) / 2,
-                (anchorW[1] + edge[1]) / 2,
-              ];
-              ex.push(
-                label(
-                  `mb-klbl-${p.id}`,
-                  add2(mid, nn, 0.36),
-                  `k${sub(n)}${p.props.c ? `, c${sub(n)}` : ""}`,
-                  "center",
-                  "0.75"
-                )
-              );
+              thick.push([wallA, wallB]);
+              {
+                const mid = [
+                  (anchorW[0] + edge[0]) / 2,
+                  (anchorW[1] + edge[1]) / 2,
+                ];
+                ex.push(
+                  label(
+                    `mb-klbl-${p.id}`,
+                    add2(mid, nn, 0.36),
+                    `k${sub(n)}${p.props.c ? `, c${sub(n)}` : ""}`,
+                    "center",
+                    "0.75"
+                  )
+                );
+              }
             }
           }
           if (isBob(p)) {
@@ -942,16 +1159,64 @@
                 )
               );
             }
-            const size = 14 + 8 * Math.sqrt(Math.max(p.props.m, 0.05));
-            ex.push({
-              id: `mb-bob-${p.id}`,
-              latex: pts([b]),
-              color: sel ? SEL : "#3a3a3a",
-              pointSize: size,
-              label: `m${sub(n)}`,
-              showLabel: true,
-              labelOrientation: "right",
-            });
+            if (p.props.R) {
+              // a disk as the sheets draw one: grey, outlined, centre pin,
+              // and a radius r that turns with it
+              const R = p.props.R;
+              const ph = q[coordIndex(p.id, "phi")] ?? 0;
+              ex.push(
+                circles(`mb-disk-${p.id}`, [[b[0], b[1], R]], {
+                  color: sel ? SEL : INK,
+                  lineWidth: 2.5,
+                })
+              );
+              const ring = [];
+              for (let i = 0; i <= 48; i++) {
+                const t = (2 * Math.PI * i) / 48;
+                ring.push([b[0] + R * Math.cos(t), b[1] + R * Math.sin(t)]);
+              }
+              ex.push(
+                fill(`mb-diskF-${p.id}`, ring, {
+                  lineWidth: 0,
+                  fillOpacity: 0.32,
+                })
+              );
+              pins.push([b[0], b[1], 0.05]);
+              const rim = [
+                b[0] + R * Math.cos(ph + 0.6),
+                b[1] + R * Math.sin(ph + 0.6),
+              ];
+              thin.push([b, rim]);
+              ex.push(
+                label(
+                  `mb-diskR-${p.id}`,
+                  [(b[0] + rim[0]) / 2, (b[1] + rim[1]) / 2],
+                  "r",
+                  "above",
+                  "0.8"
+                )
+              );
+              ex.push(
+                label(
+                  `mb-bob-${p.id}`,
+                  [b[0] + R * 0.75, b[1] + R * 1.05],
+                  `m${sub(n)}`,
+                  "right",
+                  "0.9"
+                )
+              );
+            } else {
+              const size = 14 + 8 * Math.sqrt(Math.max(p.props.m, 0.05));
+              ex.push({
+                id: `mb-bob-${p.id}`,
+                latex: pts([b]),
+                color: sel ? SEL : "#3a3a3a",
+                pointSize: size,
+                label: `m${sub(n)}`,
+                showLabel: true,
+                labelOrientation: "right",
+              });
+            }
             if (showAngles) {
               const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
               dashed.push([a, [a[0], a[1] - Math.max(0.5, len * 0.6)]]);
@@ -1597,7 +1862,9 @@
             if (
               !doomed.has(p.id) &&
               (doomed.has(String(p.parent).split(":")[0]) ||
-                doomed.has(p.other))
+                doomed.has(p.other) ||
+                // a rope goes when anything it is tied to or runs over goes
+                (p.path ?? []).some((st) => doomed.has(st.id)))
             ) {
               if (
                 p.type === "spring" &&
@@ -1640,6 +1907,8 @@
         gears: `<svg width="28" height="22"><circle cx="9" cy="11" r="5.5" fill="#fff" stroke="#1a1a1a" stroke-width="1.6" stroke-dasharray="2 1.2"/><circle cx="19.5" cy="11" r="7" fill="#fff" stroke="#1a1a1a" stroke-width="1.6" stroke-dasharray="2 1.2"/><circle cx="9" cy="11" r="1.2"/><circle cx="19.5" cy="11" r="1.2"/></svg>`,
         charge: `<svg width="28" height="22"><circle cx="14" cy="11" r="7" fill="#fff" stroke="#1a1a1a" stroke-width="1.6"/><text x="10" y="15.5" font-size="13" fill="#1a1a1a">+</text></svg>`,
         efield: `<svg width="28" height="22"><line x1="3" y1="3" x2="25" y2="3" stroke="#1a1a1a" stroke-width="2.4"/><line x1="3" y1="19" x2="25" y2="19" stroke="#1a1a1a" stroke-width="2.4"/><line x1="9" y1="17" x2="9" y2="6" stroke="#c0392b"/><line x1="19" y1="17" x2="19" y2="6" stroke="#c0392b"/></svg>`,
+        idler: `<svg width="28" height="22"><line x1="10" y1="2" x2="14" y2="9" stroke="#1a1a1a"/><line x1="18" y1="2" x2="14" y2="9" stroke="#1a1a1a"/><circle cx="14" cy="13" r="7" fill="#fff" stroke="#1a1a1a" stroke-width="1.6"/><circle cx="14" cy="13" r="3.6" fill="none" stroke="#1a1a1a"/><circle cx="14" cy="13" r="1.3"/></svg>`,
+        rope: `<svg width="28" height="22"><circle cx="20" cy="7" r="4.5" fill="#fff" stroke="#1a1a1a" stroke-width="1.5"/><path d="M3 19 L15.5 7 A4.5 4.5 0 0 1 24.5 7 L24.5 19" fill="none" stroke="#1a1a1a" stroke-width="2.2"/></svg>`,
         bfield: `<svg width="28" height="22"><rect x="2" y="2" width="24" height="18" fill="none" stroke="#1a1a1a" stroke-dasharray="3 2"/><circle cx="9" cy="11" r="3" fill="none" stroke="#2c5aa0"/><circle cx="9" cy="11" r="0.9" fill="#2c5aa0"/><circle cx="19" cy="11" r="3" fill="none" stroke="#2c5aa0"/><circle cx="19" cy="11" r="0.9" fill="#2c5aa0"/></svg>`,
       };
       const HELP = {
@@ -1656,6 +1925,8 @@
         charge: "drop on a bob, mass or cart; alone it is fixed",
         efield: "a uniform E field: charges feel qE",
         bfield: "a uniform B field: moving charges curve",
+        idler: "a guide pulley: on a pivot, or on a block it rides",
+        rope: "drop on its start, click each pulley it runs over, then its end; Enter",
       };
       const partsEl = document.getElementById("parts");
       for (const type of Object.keys(E.PARTS)) {
@@ -1872,6 +2143,35 @@
               y1: +(m.y + 2).toFixed(2),
             },
           });
+        } else if (type === "idler") {
+          const host =
+            nearest(
+              at,
+              (p) => p.type === "slider" || p.type === "anchor",
+              45
+            ) ?? cartAt(at);
+          if (host && host.type !== "anchor") {
+            const [lx, ly] = toLocal(host.id, ...at);
+            addPart("idler", {
+              parent: host.id,
+              props: { ox: +lx.toFixed(2), oy: +ly.toFixed(2) },
+            });
+          } else {
+            const a =
+              host ??
+              addPart("anchor", {
+                props: { x: +m.x.toFixed(2), y: +m.y.toFixed(2) },
+              });
+            addPart("idler", { parent: a.id });
+          }
+        } else if (type === "rope") {
+          const st = ropeStopAt(at, true);
+          if (!st) return toast("Start the rope on a pivot, a body or a disk.");
+          ropeDraft = { stops: [st] };
+          toast(
+            "Rope: click each guide pulley or disk it runs over, then where it ends. Enter finishes, Esc cancels."
+          );
+          return;
         } else if (type === "motor") {
           const c = cartAt(at) ?? nearest(at, (p) => p.type === "cart", 160);
           if (!c || parts.some((o) => o.type === "motor" && o.parent === c.id))
@@ -1999,10 +2299,124 @@
         }
         return null;
       }
+      // ---- the rope tool: stops are clicked in order
+      let ropeDraft = null;
+      /** what a click at `at` would tie the rope to */
+      function ropeStopAt(at, isEnd) {
+        const idl = nearest(at, (p) => p.type === "idler", 30);
+        if (idl) return { id: idl.id, at: posOf(idl.id) };
+        for (const p of parts)
+          if (isBob(p) && p.props.R) {
+            const c = posOf(p.id);
+            const d = Math.hypot(at[0] - c[0], at[1] - c[1]);
+            if (d < p.props.R * 1.25) {
+              const ph = q[coordIndex(p.id, "phi")] ?? 0;
+              // inside the disk near its rim: tie to the rim there
+              return d > p.props.R * 0.45
+                ? {
+                    id: p.id,
+                    rim: +(Math.atan2(at[1] - c[1], at[0] - c[0]) - ph).toFixed(
+                      4
+                    ),
+                    at: c,
+                  }
+                : { id: p.id, at: c };
+            }
+          }
+        const body =
+          pulleyMassNear(at, 30) ??
+          nearest(
+            at,
+            (p) => isBob(p) || p.type === "slider" || p.type === "anchor",
+            35
+          );
+        if (body) {
+          const id = body.id ?? body;
+          return { id, at: posOf(id) };
+        }
+        if (!isEnd) return null;
+        const c = cartAt(at);
+        if (c) {
+          const [lx, ly] = toLocal(c.id, ...at);
+          return { id: c.id, ox: +lx.toFixed(2), oy: +ly.toFixed(2), at };
+        }
+        const a = addPart("anchor", {
+          props: { x: +at[0].toFixed(2), y: +at[1].toFixed(2) },
+        });
+        rebuild({ equations: false });
+        return { id: a.id, at: posOf(a.id) };
+      }
+      function finishRope() {
+        const d = ropeDraft;
+        ropeDraft = null;
+        if (!d || d.stops.length < 2)
+          return toast("A rope needs a start and an end.");
+        // which way it turns at each stop: left turns are counter-clockwise
+        const path = d.stops.map((st, i) => {
+          const out = { id: st.id };
+          if (st.rim !== undefined) out.rim = st.rim;
+          if (st.ox !== undefined) {
+            out.ox = st.ox;
+            out.oy = st.oy;
+          }
+          if (i > 0 && i < d.stops.length - 1 && st.rim === undefined) {
+            const a = d.stops[i - 1].at,
+              b = st.at,
+              c = d.stops[i + 1].at;
+            const cr =
+              (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+            out.s = cr > 0 ? -1 : 1;
+          }
+          return out;
+        });
+        const r = addPart("rope", { path, props: { L0: 100 } });
+        rebuild({ equations: false });
+        const k = sys.opaque
+          .filter((o) => o.kind === "rope")
+          .findIndex((o) => o.part === r.id);
+        const R = k >= 0 ? P.ropes(q, w)[k] : null;
+        if (!R) {
+          parts.splice(parts.indexOf(r), 1);
+          rebuild();
+          return toast(
+            "That rope would not move anything: tie it to something that moves."
+          );
+        }
+        r.props.L0 = +R.length.toFixed(4);
+        selected = r.id;
+        rebuild();
+        takeSnapshot();
+        toast(`Rope tied: ${R.length.toFixed(3)} m, unstretched as drawn.`);
+      }
+      window.addEventListener("keydown", (e) => {
+        if (!ropeDraft) return;
+        if (e.key === "Enter") finishRope();
+        if (e.key === "Escape") {
+          ropeDraft = null;
+          toast("Rope cancelled.");
+        }
+      });
       let drag = null;
       calcHost.addEventListener(
         "pointerdown",
         (e) => {
+          if (ropeDraft) {
+            e.stopPropagation();
+            e.preventDefault();
+            const m = toMath(e);
+            const st = ropeStopAt([m.x, m.y], true);
+            if (st) {
+              const prev = ropeDraft.stops[ropeDraft.stops.length - 1];
+              if (prev.id === st.id && prev.rim === st.rim) finishRope();
+              else {
+                ropeDraft.stops.push(st);
+                toast(
+                  `Rope: ${ropeDraft.stops.length} stops. Click the next, or Enter to finish.`
+                );
+              }
+            }
+            return;
+          }
           const p = hit(e);
           if (!p) {
             if (selected) {
@@ -2373,6 +2787,110 @@
           });
           return [-3.6, 3.6, -0.6, 4.2];
         },
+        "Rope, pulleys and a disk on a spring (exam sheet)": () => {
+          // the TM exam sketch: m₁ in a channel carrying two guide pulleys,
+          // m₂ sprung to it, the disk m₄ hung from the ceiling by a spring,
+          // m₃ in a vertical guide on a spring; two ropes tie them together
+          const ch = addPart("cart", {
+            props: {
+              fixed: 1,
+              fx: 0.02,
+              fy: 0.31,
+              channel: 1,
+              w: 4.1,
+              h: 0.62,
+              M: 1,
+              b: 0,
+              rw: 0.1,
+              y: 0.31,
+            },
+          });
+          const gd = addPart("cart", {
+            props: {
+              fixed: 1,
+              fx: 3.16,
+              fy: 1.6,
+              channel: 2,
+              w: 0.5,
+              h: 3.2,
+              M: 1,
+              b: 0,
+              rw: 0.1,
+              y: 1.6,
+            },
+          });
+          const m1 = addPart("slider", {
+            parent: ch.id,
+            props: { m: 2, k: 0, ox: -0.55, oy: 0, bw: 0.875, bh: 0.25 },
+          });
+          const m2 = addPart("slider", {
+            parent: m1.id,
+            props: {
+              m: 0.8,
+              k: 60,
+              ox: 1.42,
+              oy: 0,
+              bw: 0.22,
+              bh: 0.22,
+              hx: 0.545,
+            },
+          });
+          const m3 = addPart("slider", {
+            parent: gd.id,
+            props: {
+              m: 1.5,
+              k: 60,
+              dir: 1,
+              ox: 0,
+              oy: -0.3,
+              bw: 0.17,
+              bh: 0.5,
+              hx: 1.3,
+            },
+          });
+          const ceil = addPart("anchor", { props: { x: 0, y: 3.55 } });
+          const m4 = addPart("elastic", {
+            parent: ceil.id,
+            props: { l0: 0.9, k: 120, m: 3, R: 0.5 },
+          });
+          state[`${m4.id}:th`] = { q: 0, w: 0 };
+          state[`${m4.id}:r`] = { q: 1.2, w: 0 };
+          const pin = addPart("anchor", {
+            props: { x: -1.85, y: 2.0, axes: 1, side: 1 },
+          });
+          const P1 = addPart("idler", {
+            parent: m1.id,
+            props: { r: 0.15, ox: -0.57, oy: 0.75 },
+          });
+          const P2 = addPart("idler", {
+            parent: m1.id,
+            props: { r: 0.15, ox: 0.58, oy: 0.75 },
+          });
+          const top = addPart("anchor", {
+            props: { x: 3.0, y: 3.05, side: 1 },
+          });
+          const P3 = addPart("idler", { parent: top.id, props: { r: 0.17 } });
+          addPart("rope", {
+            path: [
+              { id: pin.id },
+              { id: P1.id, s: -1 },
+              { id: m4.id, s: 1, rim: -2.2 },
+            ],
+            props: { EA: 2e4, c: 20, L0: 0 },
+          });
+          addPart("rope", {
+            path: [
+              { id: m4.id, rim: -2.2 },
+              { id: P2.id, s: -1 },
+              { id: P3.id, s: 1 },
+              { id: m3.id, ox: 0, oy: 0.5 },
+            ],
+            props: { EA: 2e4, c: 20, L0: 0 },
+          });
+          state[`${m1.id}:u`] = { q: 0, w: 0 };
+          state[`${m2.id}:u`] = { q: 0.15, w: 0 };
+          return [-2.6, 4, -0.9, 4.1];
+        },
         "Triple pendulum": () => {
           const a = addPart("anchor", { props: { x: 0, y: 3.5 } });
           let parent = a;
@@ -2428,6 +2946,22 @@
         clearAll();
         const bounds = PRESETS[name]();
         rebuild();
+        // ropes the preset left at L₀ = 0 are tied unstretched as drawn
+        const loose = parts.filter(
+          (p) => p.type === "rope" && !(p.props.L0 > 0.011)
+        );
+        if (loose.length) {
+          const R = P.ropes(q, w);
+          const ids = sys.opaque
+            .filter((o) => o.kind === "rope")
+            .map((o) => o.part);
+          for (const r of loose) {
+            const k = ids.indexOf(r.id);
+            r.props.L0 =
+              k >= 0 ? +(R[k].length * (1 - (r.props.pre ?? 0))).toFixed(6) : 1;
+          }
+          rebuild();
+        }
         takeSnapshot();
         fitBounds(bounds);
         setTimeout(() => fitBounds(bounds), 50);

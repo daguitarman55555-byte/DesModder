@@ -162,3 +162,12 @@ export function toString(a: DD, digits = 22): string {
   const body = e === 0 ? mant : `${mant}e${e}`;
   return negative ? `-${body}` : body;
 }
+
+/** atan2 to ~32 digits: the float angle, then one Newton step on sincos. */
+export function atan2(y: DD, x: DD): DD {
+  const t0: DD = [Math.atan2(toNumber(y), toNumber(x)), 0];
+  const [s, c] = sincos(t0);
+  const num = sub(mul(y, c), mul(x, s));
+  const den = add(mul(x, c), mul(y, s));
+  return add(t0, div(num, den));
+}

@@ -8,7 +8,22 @@
  */
 
 // ================================================================ new parts, drawn in Desmos
-let group = new Set(); // shift-clicked parts, analysed together
+let group = new Set();
+/** this frame's rope shapes, computed once for every rope */
+let ropeCache = { q: null, list: [] };
+function ropeShapes() {
+  if (ropeCache.q !== q || ropeCache.stamp !== drawStamp) {
+    ropeCache = {
+      q,
+      stamp: drawStamp,
+      list: P && P.ropes ? P.ropes(q, w) : [],
+    };
+  }
+  return ropeCache.list;
+}
+let drawStamp = 0;
+const ropeIndex = (id) =>
+  sys.opaque.filter((o) => o.kind === "rope").findIndex((o) => o.part === id); // shift-clicked parts, analysed together
 
 function pulleyMassNear(at, maxPx) {
   for (const p of parts)
@@ -43,6 +58,90 @@ function gearOutline(c, r, teeth, angle) {
 
 function drawNewPart(p, n, sel, b) {
   const tint = sel || group.has(p.id) ? { color: SEL } : {};
+  if (p.type === "idler") {
+    // the sheets' guide pulley: two rings and a hub on a pin
+    const c = posOf(p.id);
+    const r = p.props.r;
+    b.ex.push(
+      circles(
+        `mb-idl-${p.id}`,
+        [
+          [c[0], c[1], r],
+          [c[0], c[1], r * 0.55],
+        ],
+        {
+          lineWidth: 2,
+          ...tint,
+        }
+      )
+    );
+    b.pins.push([c[0], c[1], Math.max(0.03, r * 0.18)]);
+    const host = byId(p.parent);
+    if (host && host.type === "anchor") {
+      // a fork up to its support
+      b.thin.push(
+        [c, [c[0] - r * 0.6, c[1] + r * 1.9]],
+        [c, [c[0] + r * 0.6, c[1] + r * 1.9]]
+      );
+    } else if (host) {
+      const base = posOf(host.id);
+      const top = [c[0], c[1] - r * 2.2];
+      b.thin.push(
+        [c, [top[0] - r * 0.8, top[1]]],
+        [c, [top[0] + r * 0.8, top[1]]]
+      );
+      b.thin.push([
+        [top[0] - r * 1.1, top[1]],
+        [top[0] + r * 1.1, top[1]],
+      ]);
+      void base;
+    }
+    return;
+  }
+  if (p.type === "rope") {
+    const k = ropeIndex(p.id);
+    const R = k >= 0 ? ropeShapes()[k] : null;
+    if (!R) return;
+    // drawn as the sheets draw it until it really hangs loose (1 mm)
+    const slack = R.length < p.props.L0 - 1e-3;
+    const style = {
+      lineWidth: 3,
+      color: sel ? SEL : slack ? "#8a8a8a" : INK,
+      ...(slack ? { lineStyle: "DASHED" } : {}),
+    };
+    b.ex.push(segs(`mb-ropeS-${p.id}`, R.segs, style));
+    if (R.arcs.length) {
+      const L = (f) => `\\left[${R.arcs.map(f).map(fmt).join(",")}\\right]`;
+      // the rope lies on the rim, so it is drawn just outside it
+      const X = L((a) => a.cx),
+        Y = L((a) => a.cy),
+        RR = L((a) => a.r + 0.025);
+      const A0 = L((a) => a.a0),
+        A1 = L((a) => a.a1);
+      b.ex.push({
+        id: `mb-ropeA-${p.id}`,
+        latex: `\\left(${X}+${RR}\\cos\\left(${A0}+t\\left(${A1}-${A0}\\right)\\right),${Y}+${RR}\\sin\\left(${A0}+t\\left(${A1}-${A0}\\right)\\right)\\right)`,
+        parametricDomain: { min: "0", max: "1" },
+        ...style,
+      });
+    } else b.ex.push({ id: `mb-ropeA-${p.id}`, latex: "", hidden: true });
+    // the knot at each end
+    const ends = [R.segs[0][0], R.segs[R.segs.length - 1][1]];
+    for (const e of ends) b.pins.push([e[0], e[1], 0.045]);
+    const mid = R.segs[Math.floor(R.segs.length / 2)];
+    const at = [(mid[0][0] + mid[1][0]) / 2, (mid[0][1] + mid[1][1]) / 2];
+    if (sel || group.has(p.id))
+      b.ex.push(
+        label(
+          `mb-ropeL-${p.id}`,
+          at,
+          slack ? `S${sub(n)} slack` : `S${sub(n)} = ${R.tension.toFixed(1)} N`,
+          "right",
+          "0.7"
+        )
+      );
+    return;
+  }
   if (p.type === "pulley") {
     const { x, y, R, l1, l2 } = p.props;
     const s = q[coordIndex(p.id, "s")];
