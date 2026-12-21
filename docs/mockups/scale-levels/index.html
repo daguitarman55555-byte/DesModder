@@ -2,36 +2,53 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Mock-up: scale levels</title>
     <!--
-      Rafael, 2026-12-21: "zoom out completely with an animation so you have
-      space level systems, or zoom in completely so you have micro level
-      systems, and then even further so you have quantum systems, and these
-      systems shouldn't interfere with each other unless it's mathematically
-      valid." His picks: animated jumps through powers of ten; one working
-      system per level; effective coupling only (a level hands the next one
-      only what averaging proves).
+      Rafael, 2026-12-21: zoom from space systems down to quantum ones; levels
+      do not interfere unless that is mathematically valid. Second round: zoom
+      the way successful games do, atoms with a visible nucleus, electrons and
+      reactions, every environment variable adjustable, charged particles
+      flowing in E and B fields, as accurate as possible.
+
+      How the zoom follows the games (see README):
+        - one continuous log-scale zoom on a rail, as in The Scale of the
+          Universe and Universe in a Nutshell; wheel, pinch or drag the rail;
+        - it settles on the nearest level when you let go;
+        - floating origin (Kerbal Space Program): each level draws in its own
+          coordinates centred on its focus, so 10⁹ m and 10⁻¹⁴ m never share
+          one float;
+        - level of detail by apparent size: a level fades in when its picture
+          is a sensible size on screen and out when it is not;
+        - time follows scale (Universe Sandbox): each level has its own clock;
+        - "on rails" off screen (KSP): a level out of view does not step.
     -->
     <style>
       * {
         box-sizing: border-box;
       }
+      html,
       body {
         margin: 0;
-        background: #fff;
-        color-scheme: light;
+        height: 100%;
+      }
+      body {
         font:
           14px/1.45 system-ui,
           sans-serif;
         color: #1a202c;
+        background: #fff;
+        color-scheme: light;
         display: grid;
-        grid-template-columns: 1fr 380px;
+        grid-template-columns: minmax(0, 1fr) 400px;
         height: 100vh;
+        overflow: hidden;
       }
       #stage {
         position: relative;
         background: #fff;
         overflow: hidden;
+        touch-action: none;
       }
       canvas#view {
         position: absolute;
@@ -41,50 +58,106 @@
       }
       #levels {
         position: absolute;
-        top: 10px;
-        left: 10px;
+        top: 8px;
+        left: 8px;
+        right: 80px;
         display: flex;
-        gap: 6px;
+        gap: 5px;
         flex-wrap: wrap;
         z-index: 2;
       }
       #levels button {
         border: 1px solid #cbd5e0;
-        background: #fff;
+        background: rgba(255, 255, 255, 0.92);
         border-radius: 6px;
-        padding: 5px 10px;
+        padding: 4px 9px;
         cursor: pointer;
-        font: inherit;
+        font: 13px system-ui;
       }
       #levels button.on {
         background: #1a202c;
         color: #fff;
         border-color: #1a202c;
       }
+      #rail {
+        position: absolute;
+        right: 8px;
+        top: 56px;
+        bottom: 56px;
+        width: 64px;
+        z-index: 2;
+        cursor: ns-resize;
+      }
+      #rail .track {
+        position: absolute;
+        right: 10px;
+        top: 0;
+        bottom: 0;
+        width: 4px;
+        background: #e2e8f0;
+        border-radius: 2px;
+      }
+      #rail .knob {
+        position: absolute;
+        right: 0;
+        width: 24px;
+        height: 24px;
+        margin-top: -12px;
+        border-radius: 50%;
+        background: #1a202c;
+        border: 3px solid #fff;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+      }
+      #rail .tick {
+        position: absolute;
+        right: 22px;
+        font: 10.5px system-ui;
+        color: #4a5568;
+        transform: translateY(-50%);
+        white-space: nowrap;
+        background: rgba(255, 255, 255, 0.8);
+        padding: 0 2px;
+      }
       #scale {
         position: absolute;
-        bottom: 14px;
-        left: 14px;
+        bottom: 10px;
+        left: 12px;
         font:
           13px ui-monospace,
           monospace;
-        background: rgba(255, 255, 255, 0.9);
+        background: rgba(255, 255, 255, 0.92);
         padding: 4px 8px;
         border-radius: 4px;
         z-index: 2;
       }
-      #hint {
+      #clock {
         position: absolute;
-        top: 46px;
-        left: 12px;
-        color: #718096;
-        font-size: 12.5px;
+        bottom: 10px;
+        right: 80px;
+        font: 12px system-ui;
+        color: #4a5568;
+        background: rgba(255, 255, 255, 0.92);
+        padding: 4px 8px;
+        border-radius: 4px;
         z-index: 2;
       }
       #panel {
         border-left: 1px solid #e2e8f0;
-        padding: 14px 16px;
+        padding: 12px 16px;
         overflow-y: auto;
+        overflow-x: hidden;
+        background: #fff;
+        min-width: 0;
+      }
+      @media (max-width: 820px) {
+        body {
+          grid-template-columns: minmax(0, 1fr);
+          grid-template-rows: 58vh minmax(0, 1fr);
+        }
+        #panel {
+          border-left: 0;
+          border-top: 1px solid #e2e8f0;
+        }
       }
       h2 {
         margin: 0 0 2px;
@@ -92,19 +165,19 @@
       }
       .sub {
         color: #718096;
-        margin-bottom: 10px;
+        margin-bottom: 8px;
       }
       h3 {
-        font-size: 13px;
+        font-size: 12.5px;
         text-transform: uppercase;
         letter-spacing: 0.04em;
         color: #4a5568;
-        margin: 16px 0 6px;
+        margin: 14px 0 6px;
       }
       .eq {
         font-family: "Cambria Math", "STIX Two Math", Georgia, serif;
         font-size: 15px;
-        margin: 4px 0;
+        margin: 3px 0;
       }
       table {
         border-collapse: collapse;
@@ -120,15 +193,16 @@
         text-align: right;
         font-family: ui-monospace, monospace;
         white-space: nowrap;
+        font-size: 12.5px;
       }
-      .ok {
-        color: #2f855a;
+      #stage {
+        min-width: 0;
       }
       .pass {
         background: #f7fafc;
         border: 1px solid #e2e8f0;
         border-left: 4px solid #3182ce;
-        padding: 8px 10px;
+        padding: 7px 10px;
         border-radius: 4px;
         margin: 6px 0;
         font-size: 13px;
@@ -137,13 +211,31 @@
         color: #718096;
         font-size: 12.5px;
       }
+      .ctl {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 2px 8px;
+        align-items: center;
+        margin: 4px 0;
+        font-size: 13px;
+      }
+      .ctl input[type="range"] {
+        grid-column: 1 / 3;
+        width: 100%;
+      }
+      .ctl .v {
+        text-align: right;
+        font-family: ui-monospace, monospace;
+        font-size: 12px;
+      }
       button.act {
         border: 1px solid #cbd5e0;
         background: #fff;
         border-radius: 5px;
         padding: 4px 9px;
         cursor: pointer;
-        margin: 2px 4px 2px 0;
+        margin: 4px 4px 2px 0;
+        font: 13px system-ui;
       }
     </style>
   </head>
@@ -151,31 +243,54 @@
     <div id="stage">
       <canvas id="view"></canvas>
       <div id="levels"></div>
-      <div id="hint">
-        Scroll to zoom through the levels, or pick one. Each level runs its own
-        physics.
+      <div id="rail">
+        <div class="track"></div>
+        <div class="knob"></div>
       </div>
       <div id="scale"></div>
+      <div id="clock"></div>
     </div>
-    <div id="panel"></div>
+    <div id="panel">
+      <div id="readout"></div>
+      <div id="controls"></div>
+      <div id="foot"></div>
+    </div>
     <script>
-      // ------------------------------------------------------------ constants (CODATA 2018)
-      const G = 6.6743e-11,
+      // ------------------------------------------------------------ constants: CODATA 2018 (exact where SI defines them)
+      const C = 299792458,
+        QE = 1.602176634e-19,
         KB = 1.380649e-23,
         HBAR = 1.054571817e-34;
-      const M_EARTH = 5.9722e24,
+      const ME = 9.1093837015e-31,
+        U = 1.6605390666e-27,
+        ALPHA = 7.2973525693e-3,
+        A0 = 5.29177210903e-11;
+      const EPS0 = 8.8541878128e-12,
+        KC = 1 / (4 * Math.PI * EPS0),
+        MEV = 1e6 * QE,
+        U_MEV = 931.49410242;
+      const G = 6.6743e-11,
+        M_EARTH = 5.9722e24,
         R_EARTH = 6.371e6,
-        M_MOON = 7.342e22;
-      const ETA_WATER = 8.9e-4; // Pa·s at 25 °C
+        M_MOON = 7.342e22,
+        YEAR = 3.15576e7;
+      const SUP = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+      const sup = (n) =>
+        String(n)
+          .split("")
+          .map((c) => (c === "-" ? "⁻" : (SUP[+c] ?? c)))
+          .join("");
       const fmtE = (x, d = 3) => {
         if (!isFinite(x)) return "—";
         if (x === 0) return "0";
         const e = Math.floor(Math.log10(Math.abs(x)));
-        if (e >= -2 && e <= 4)
-          return x
-            .toPrecision(d + 1)
-            .replace(/\.?0+$/, (m) => (m.includes(".") ? "" : m));
+        if (e >= -2 && e <= 4) return (+x.toPrecision(d + 1)).toString();
         return `${(x / 10 ** e).toFixed(d)}×10<sup>${e}</sup>`;
+      };
+      const plain = (s) => s.replace(/<sup>(.*?)<\/sup>/g, (_, e) => sup(e));
+      const places = (a, b) => {
+        const d = Math.abs(a - b) / Math.max(Math.abs(b), 1e-300);
+        return d === 0 ? "all (16)" : Math.max(0, -Math.log10(d)).toFixed(1);
       };
       const gauss = () => {
         let u = 0,
@@ -185,42 +300,89 @@
         return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
       };
       const agm = (a, b) => {
-        for (let i = 0; i < 40 && Math.abs(a - b) > 1e-16 * a; i++)
+        for (let i = 0; i < 60 && Math.abs(a - b) > 1e-16 * a; i++)
           [a, b] = [(a + b) / 2, Math.sqrt(a * b)];
         return a;
       };
-
-      // ------------------------------------------------------------ the levels
-      // width: the span of the view in metres when settled on the level
+      const fact = (n) => {
+        let f = 1;
+        for (let i = 2; i <= n; i++) f *= i;
+        return f;
+      };
+      const ball = (c, x, y, r, light, dark) => {
+        const g = c.createRadialGradient(x - r / 3, y - r / 3, r / 6, x, y, r);
+        g.addColorStop(0, light);
+        g.addColorStop(1, dark);
+        c.fillStyle = g;
+        c.beginPath();
+        c.arc(x, y, r, 0, 7);
+        c.fill();
+      };
+      // what crosses between levels: only quantities a valid limit passes
+      const env = { gLinked: true, g: 9.82 };
       const LEVELS = [];
 
-      // ---- space: Earth and Moon, Newtonian two-body, exact Kepler check
+      // ================================================================ space: Earth and Moon
       LEVELS.push({
         key: "space",
         name: "Space",
         width: 1.1e9,
         pow: 9,
+        o: { mass: 1, speed: 1.04, warp: 2 },
+        clock() {
+          return `1 s on screen = ${this.o.warp.toFixed(1)} days`;
+        },
+        controls() {
+          return [
+            {
+              label: "Earth's mass (× real)",
+              min: 0.1,
+              max: 10,
+              log: true,
+              k: "mass",
+              reset: true,
+              f: (v) => v.toFixed(2) + "×",
+            },
+            {
+              label: "Moon's launch speed (× circular)",
+              min: 0.7,
+              max: 1.45,
+              k: "speed",
+              reset: true,
+              f: (v) => v.toFixed(3),
+            },
+            {
+              label: "time warp (days per second)",
+              min: 0.1,
+              max: 30,
+              log: true,
+              k: "warp",
+              f: (v) => v.toFixed(1),
+            },
+          ];
+        },
         reset() {
+          this.M = M_EARTH * this.o.mass;
           const r = 3.844e8,
-            mu = G * (M_EARTH + M_MOON);
-          const v = Math.sqrt(mu / r) * 1.04; // a little elliptic
-          const fM = M_EARTH / (M_EARTH + M_MOON);
+            mu = G * (this.M + M_MOON),
+            v = Math.sqrt(mu / r) * this.o.speed,
+            f = this.M / (this.M + M_MOON);
           this.b = [
-            { m: M_EARTH, x: -(1 - fM) * r, y: 0, vx: 0, vy: -(1 - fM) * v },
-            { m: M_MOON, x: fM * r, y: 0, vx: 0, vy: fM * v },
+            { m: this.M, x: -(1 - f) * r, y: 0, vx: 0, vy: -(1 - f) * v },
+            { m: M_MOON, x: f * r, y: 0, vx: 0, vy: f * v },
           ];
           this.t = 0;
-          this.turns = 0;
           this.lastAng = 0;
           this.unwrap = 0;
           this.periods = [];
           this.trail = [];
           this.E0 = this.energy();
           this.L0 = this.angmom();
+          if (env.gLinked) env.g = (G * this.M) / R_EARTH ** 2;
         },
         acc() {
-          const [a, b] = this.b;
-          const dx = b.x - a.x,
+          const [a, b] = this.b,
+            dx = b.x - a.x,
             dy = b.y - a.y,
             r2 = dx * dx + dy * dy,
             r3 = r2 * Math.sqrt(r2);
@@ -245,26 +407,22 @@
             0
           );
         },
-        step(dtReal) {
-          const warp = 2 * 86400; // two days per second
-          const n = 60,
-            h = (dtReal * warp) / n;
+        kick(A, h) {
+          this.b[0].vx += h * A[0];
+          this.b[0].vy += h * A[1];
+          this.b[1].vx += h * A[2];
+          this.b[1].vy += h * A[3];
+        },
+        step(dt) {
+          const n = 80,
+            h = (dt * this.o.warp * 86400) / n;
           for (let i = 0; i < n; i++) {
-            // velocity Verlet: symplectic, so the orbit does not drift
-            let A = this.acc();
-            this.b[0].vx += 0.5 * h * A[0];
-            this.b[0].vy += 0.5 * h * A[1];
-            this.b[1].vx += 0.5 * h * A[2];
-            this.b[1].vy += 0.5 * h * A[3];
+            this.kick(this.acc(), h / 2); // velocity Verlet: symplectic, no secular energy drift
             for (const p of this.b) {
               p.x += h * p.vx;
               p.y += h * p.vy;
             }
-            A = this.acc();
-            this.b[0].vx += 0.5 * h * A[0];
-            this.b[0].vy += 0.5 * h * A[1];
-            this.b[1].vx += 0.5 * h * A[2];
-            this.b[1].vy += 0.5 * h * A[3];
+            this.kick(this.acc(), h / 2);
             this.t += h;
             const ang = Math.atan2(
               this.b[1].y - this.b[0].y,
@@ -275,194 +433,830 @@
             if (d > Math.PI) d -= 2 * Math.PI;
             this.unwrap += d;
             this.lastAng = ang;
-            if (this.unwrap >= 2 * Math.PI * (this.periods.length + 1)) {
-              // interpolate the crossing inside this step
-              const over =
-                (this.unwrap - 2 * Math.PI * (this.periods.length + 1)) / d;
-              this.periods.push(this.t - over * h);
-            }
+            const k = this.periods.length + 1;
+            if (this.unwrap >= 2 * Math.PI * k)
+              this.periods.push(
+                this.t - ((this.unwrap - 2 * Math.PI * k) / d) * h
+              );
           }
-          this.trail.push([this.b[1].x, this.b[1].y]);
-          if (this.trail.length > 600) this.trail.shift();
+          this.trail.push([
+            this.b[1].x - this.b[0].x,
+            this.b[1].y - this.b[0].y,
+          ]);
+          if (this.trail.length > 900) this.trail.shift();
         },
-        draw(c, W, H, scale) {
-          const px = (x, y) => [W / 2 + x * scale, H / 2 - y * scale];
+        draw(c, W, H, s) {
+          const [e, m] = this.b,
+            P = (x, y) => [W / 2 + x * s, H / 2 - y * s]; // floating origin: the Earth
           c.strokeStyle = "#a0aec0";
-          c.lineWidth = 1;
           c.setLineDash([4, 4]);
+          c.lineWidth = 1;
           c.beginPath();
           this.trail.forEach(([x, y], i) => {
-            const [a, b] = px(x, y);
+            const [a, b] = P(x, y);
             i ? c.lineTo(a, b) : c.moveTo(a, b);
           });
           c.stroke();
           c.setLineDash([]);
-          const [e, m] = this.b;
-          const [ex, ey] = px(e.x, e.y),
-            [mx, my] = px(m.x, m.y);
-          c.fillStyle = "#2b6cb0";
-          c.beginPath();
-          c.arc(ex, ey, Math.max(9, R_EARTH * scale * 10), 0, 7);
-          c.fill();
-          c.fillStyle = "#718096";
-          c.beginPath();
-          c.arc(mx, my, Math.max(5, 1.737e6 * scale * 10), 0, 7);
-          c.fill();
+          const [ex, ey] = P(0, 0),
+            [mx, my] = P(m.x - e.x, m.y - e.y);
+          const re = Math.max(8, R_EARTH * s * 8),
+            rm = Math.max(5, 1.7374e6 * s * 8);
+          ball(c, ex, ey, re, "#63b3ed", "#2a4365");
+          ball(c, mx, my, rm, "#e2e8f0", "#4a5568");
           c.fillStyle = "#1a202c";
           c.font = "13px system-ui";
-          c.fillText("Earth", ex + 12, ey - 10);
-          c.fillText("Moon", mx + 9, my - 8);
+          c.fillText("Earth", ex + re + 4, ey - 6);
+          c.fillText("Moon", mx + rm + 4, my - 6);
           c.fillStyle = "#718096";
           c.font = "12px system-ui";
           c.fillText(
-            "bodies drawn ×10 their size; 1 s on screen = 2 days",
+            "bodies drawn ×8 their size; path relative to the Earth",
             14,
-            H - 44
+            H - 40
           );
         },
-        panel() {
-          const [e, m] = this.b;
-          const mu = G * (M_EARTH + M_MOON);
-          const dx = m.x - e.x,
+        readout() {
+          const [e, m] = this.b,
+            mu = G * (this.M + M_MOON),
+            dx = m.x - e.x,
             dy = m.y - e.y,
             dvx = m.vx - e.vx,
             dvy = m.vy - e.vy;
-          const eps = 0.5 * (dvx * dvx + dvy * dvy) - mu / Math.hypot(dx, dy);
-          const a = -mu / (2 * eps);
-          const Tk = 2 * Math.PI * Math.sqrt(a ** 3 / mu);
-          const Tm = this.periods.length ? this.periods[0] : NaN;
-          const dE = Math.abs((this.energy() - this.E0) / this.E0);
-          const dL = Math.abs((this.angmom() - this.L0) / this.L0);
-          const g = (G * M_EARTH) / R_EARTH ** 2;
-          return `
-            <h2>Space · 10<sup>9</sup> m</h2><div class="sub">Earth and Moon: Newtonian gravity, both bodies moving</div>
-            <h3>Equations</h3>
-            <div class="eq">m<sub>i</sub> r̈<sub>i</sub> = −G m<sub>i</sub> m<sub>j</sub> (r<sub>i</sub> − r<sub>j</sub>) / |r<sub>i</sub> − r<sub>j</sub>|³</div>
-            <div class="eq">T = 2π √(a³ / G(M + m)),&nbsp; a = −G(M+m) / 2ε</div>
-            <h3>Measured against exact</h3>
-            <table>
-              <tr><td>orbital period, measured</td><td class="num">${isNaN(Tm) ? "one orbit…" : (Tm / 86400).toFixed(6) + " d"}</td></tr>
-              <tr><td>Kepler's third law</td><td class="num">${(Tk / 86400).toFixed(6)} d</td></tr>
-              <tr><td>energy drift |ΔE/E|</td><td class="num">${fmtE(dE, 1)}</td></tr>
-              <tr><td>angular momentum drift</td><td class="num">${fmtE(dL, 1)}</td></tr>
-            </table>
-            <h3>Passed to the human level</h3>
-            <div class="pass">Surface gravity <b>g = GM/R² = ${g.toFixed(4)} m/s²</b>. Valid because a lab is tiny next to the Earth: the field varies by 2h/R ≈ 3×10<sup>−7</sup> per metre of height. The Moon's tide (~10<sup>−7</sup> g) is below that and is not passed.</div>`;
+          const eps = 0.5 * (dvx * dvx + dvy * dvy) - mu / Math.hypot(dx, dy),
+            a = -mu / (2 * eps);
+          const Tk = eps < 0 ? 2 * Math.PI * Math.sqrt(a ** 3 / mu) : NaN,
+            Tm = this.periods[0];
+          const ecc = Math.sqrt(
+            Math.max(0, 1 + (2 * eps * (dx * dvy - dy * dvx) ** 2) / mu ** 2)
+          );
+          return `<h2>Space · 10<sup>9</sup> m</h2><div class="sub">Earth and Moon: Newtonian gravity, both bodies move</div>
+            <div class="eq">m<sub>i</sub> r̈<sub>i</sub> = −G m<sub>i</sub> m<sub>j</sub> (r<sub>i</sub> − r<sub>j</sub>)/|r<sub>i</sub> − r<sub>j</sub>|³</div>
+            <div class="eq">T = 2π√(a³/G(M+m)),&nbsp; a = −G(M+m)/2ε</div>
+            <h3>Measured against exact</h3><table>
+            <tr><td>period, measured</td><td class="num">${Tm ? (Tm / 86400).toFixed(9) + " d" : eps < 0 ? "one orbit…" : "unbound"}</td></tr>
+            <tr><td>Kepler's third law</td><td class="num">${isNaN(Tk) ? "unbound orbit" : (Tk / 86400).toFixed(9) + " d"}</td></tr>
+            <tr><td>agreeing digits</td><td class="num">${Tm && Tk ? places(Tm, Tk) : "—"}</td></tr>
+            <tr><td>eccentricity</td><td class="num">${ecc.toFixed(5)}</td></tr>
+            <tr><td>|ΔE/E|, |ΔL/L|</td><td class="num">${fmtE(Math.abs((this.energy() - this.E0) / this.E0), 1)}, ${fmtE(Math.abs((this.angmom() - this.L0) / this.L0), 1)}</td></tr></table>
+            <h3>Passed down</h3><div class="pass">g = GM/R² = <b>${((G * this.M) / R_EARTH ** 2).toFixed(4)} m/s²</b> to the human level (${env.gLinked ? "linked" : "unlinked: the human level set its own g"}). Valid because a lab is small: g changes by 2h/R ≈ 3×10<sup>−7</sup> per metre of height. The Moon's tide on a lab (~10<sup>−7</sup> g) is below that and is not passed.</div>`;
         },
       });
 
-      // ---- human: the builder's world; a pendulum with the space level's g
+      // ================================================================ human: a pendulum in real air
       LEVELS.push({
         key: "human",
         name: "Human",
-        width: 4,
+        width: 5,
         pow: 0,
+        o: { l: 1, th0: 1, m: 1, a: 0.05, rho: 0, mu: 0 },
+        clock() {
+          return "real time";
+        },
+        controls() {
+          return [
+            {
+              label: "use g from the space level",
+              check: true,
+              get: () => env.gLinked,
+              set: (v) => {
+                env.gLinked = v;
+                if (v) env.g = (G * LEVELS[0].M) / R_EARTH ** 2;
+              },
+              reset: true,
+            },
+            {
+              label: "gravity g (m/s²)",
+              min: 0,
+              max: 30,
+              get: () => env.g,
+              set: (v) => {
+                env.g = v;
+                env.gLinked = false;
+              },
+              reset: true,
+              f: (v) => v.toFixed(3),
+            },
+            {
+              label: "air density ρ (kg/m³): 0 vacuum, 1.204 air, 998 water",
+              min: 0,
+              max: 1000,
+              step: 0.001,
+              k: "rho",
+              reset: true,
+              f: (v) => v.toFixed(3),
+            },
+            {
+              label: "air viscosity μ (Pa·s): air 1.81×10⁻⁵",
+              min: 0,
+              max: 1e-2,
+              k: "mu",
+              reset: true,
+              f: (v) => fmtE(v, 2),
+            },
+            {
+              label: "length l (m)",
+              min: 0.1,
+              max: 2,
+              k: "l",
+              reset: true,
+              f: (v) => v.toFixed(2),
+            },
+            {
+              label: "release angle θ₀ (rad)",
+              min: 0.02,
+              max: 3.1,
+              k: "th0",
+              reset: true,
+              f: (v) => v.toFixed(2),
+            },
+            {
+              label: "bob mass (kg)",
+              min: 0.01,
+              max: 20,
+              log: true,
+              k: "m",
+              reset: true,
+              f: (v) => v.toFixed(2),
+            },
+            {
+              label: "bob radius (m)",
+              min: 0.005,
+              max: 0.2,
+              k: "a",
+              reset: true,
+              f: (v) => v.toFixed(3),
+            },
+            {
+              label: "Real air (20 °C)",
+              button: () => {
+                this.o.rho = 1.204;
+                this.o.mu = 1.81e-5;
+                this.reset();
+                buildControls();
+              },
+            },
+            {
+              label: "Vacuum",
+              button: () => {
+                this.o.rho = 0;
+                this.o.mu = 0;
+                this.reset();
+                buildControls();
+              },
+            },
+          ];
+        },
         reset() {
-          this.g = (G * M_EARTH) / R_EARTH ** 2;
-          this.l = 1;
-          this.th = 1.0;
+          this.th = this.o.th0;
           this.w = 0;
-          this.th0 = 1.0;
           this.t = 0;
           this.cross = [];
-          this.prev = 0;
+          this.work = 0;
+          this.E0 = this.energy();
+        },
+        geo() {
+          const { m, a, rho } = this.o,
+            V = (4 / 3) * Math.PI * a ** 3;
+          return { V, mEff: m + 0.5 * rho * V, wEff: (m - rho * V) * env.g };
+        },
+        energy() {
+          const { mEff, wEff } = this.geo(),
+            l = this.o.l;
+          return (
+            0.5 * mEff * (l * this.w) ** 2 + wEff * l * (1 - Math.cos(this.th))
+          );
+        },
+        drag(v) {
+          // sphere drag, Schiller–Naumann: C_d = 24/Re (1 + 0.15 Re^0.687) for Re < 1000, 0.44 above
+          const { rho, mu, a } = this.o,
+            av = Math.abs(v);
+          if (!av || (!rho && !mu)) return 0;
+          if (!rho) return 6 * Math.PI * mu * a * v;
+          const Re = mu ? (rho * av * 2 * a) / mu : Infinity,
+            Cd = Re < 1000 ? (24 / Re) * (1 + 0.15 * Re ** 0.687) : 0.44;
+          return 0.5 * rho * Math.PI * a * a * Cd * av * v;
         },
         step(dt) {
-          const n = 200,
+          const n = 400,
             h = dt / n,
-            g = this.g,
-            l = this.l;
-          const f = (th, w) => [w, -(g / l) * Math.sin(th)];
+            l = this.o.l;
+          const f = (th, w) => {
+            const { mEff, wEff } = this.geo();
+            return [w, (-wEff * Math.sin(th) - this.drag(l * w)) / (mEff * l)];
+          };
           for (let i = 0; i < n; i++) {
-            const [a1, b1] = f(this.th, this.w),
-              [a2, b2] = f(this.th + (h / 2) * a1, this.w + (h / 2) * b1);
-            const [a3, b3] = f(this.th + (h / 2) * a2, this.w + (h / 2) * b2),
+            const prev = this.w,
+              [a1, b1] = f(this.th, this.w),
+              [a2, b2] = f(this.th + (h / 2) * a1, this.w + (h / 2) * b1),
+              [a3, b3] = f(this.th + (h / 2) * a2, this.w + (h / 2) * b2),
               [a4, b4] = f(this.th + h * a3, this.w + h * b3);
-            const before = this.w;
             this.th += (h / 6) * (a1 + 2 * a2 + 2 * a3 + a4);
             this.w += (h / 6) * (b1 + 2 * b2 + 2 * b3 + b4);
             this.t += h;
-            if (before > 0 && this.w <= 0)
-              this.cross.push(this.t - (h * this.w) / (this.w - before));
+            this.work +=
+              0.5 *
+              h *
+              (this.drag(l * prev) * l * prev +
+                this.drag(l * this.w) * l * this.w); // work done against the air
+            if (prev > 0 && this.w <= 0)
+              this.cross.push(this.t - (h * this.w) / (this.w - prev));
           }
         },
-        draw(c, W, H, scale) {
-          const px = (x, y) => [W / 2 + x * scale, H / 2 - y * scale];
-          const [ax, ay] = px(0, 1.2),
-            [bx, by] = px(
-              this.l * Math.sin(this.th),
-              1.2 - this.l * Math.cos(this.th)
+        draw(c, W, H, s) {
+          const l = this.o.l,
+            P = (x, y) => [W / 2 + x * s, H / 2 - y * s];
+          if (this.o.rho) {
+            c.fillStyle =
+              this.o.rho > 100
+                ? "rgba(99,179,237,.18)"
+                : "rgba(99,179,237,.06)";
+            c.fillRect(0, 0, W, H);
+          }
+          const [ax, ay] = P(0, l * 0.6),
+            [bx, by] = P(
+              l * Math.sin(this.th),
+              l * 0.6 - l * Math.cos(this.th)
             );
           c.strokeStyle = "#1a1a1a";
           c.lineWidth = 2;
           c.beginPath();
-          c.moveTo(ax - 50, ay);
-          c.lineTo(ax + 50, ay);
+          c.moveTo(ax - 0.4 * s, ay);
+          c.lineTo(ax + 0.4 * s, ay);
           c.stroke();
-          for (let i = -45; i <= 45; i += 12) {
+          for (let x = -0.38; x <= 0.36; x += 0.06) {
             c.beginPath();
-            c.moveTo(ax + i, ay);
-            c.lineTo(ax + i + 9, ay - 9);
+            c.moveTo(ax + x * s, ay);
+            c.lineTo(ax + (x + 0.045) * s, ay - 0.045 * s);
             c.stroke();
           }
-          c.lineWidth = 3;
+          c.lineWidth = Math.max(1.5, 0.012 * s);
           c.beginPath();
           c.moveTo(ax, ay);
           c.lineTo(bx, by);
           c.stroke();
-          c.fillStyle = "#3a3a3a";
-          c.beginPath();
-          c.arc(bx, by, 14, 0, 7);
-          c.fill();
+          ball(c, bx, by, Math.max(4, this.o.a * s), "#a0aec0", "#2d3748");
           c.fillStyle = "#fff";
           c.strokeStyle = "#1a1a1a";
           c.lineWidth = 1.5;
           c.beginPath();
-          c.arc(ax, ay, 5, 0, 7);
+          c.arc(ax, ay, Math.max(3, 0.012 * s), 0, 7);
           c.fill();
           c.stroke();
           c.fillStyle = "#718096";
           c.font = "12px system-ui";
           c.fillText(
-            "the mechanics builder lives at this level: every part, rope and Euler–Lagrange row",
+            this.o.rho || this.o.mu
+              ? `in a fluid: ρ = ${this.o.rho} kg/m³, μ = ${plain(fmtE(this.o.mu, 2))} Pa·s; g = ${env.g.toFixed(3)}`
+              : `in vacuum; g = ${env.g.toFixed(3)} m/s²`,
             14,
-            H - 44
+            H - 40
           );
         },
-        panel() {
-          const Tex =
-            (2 * Math.PI * Math.sqrt(this.l / this.g)) /
-            agm(1, Math.cos(this.th0 / 2));
-          const Tm =
-            this.cross.length > 1 ? this.cross[1] - this.cross[0] : NaN;
-          const a = 0.05,
-            b = 6 * Math.PI * ETA_WATER * a;
-          return `
-            <h2>Human · 1 m</h2><div class="sub">A pendulum, θ₀ = 1 rad: Lagrangian mechanics (the builder)</div>
-            <h3>Equation</h3><div class="eq">l θ̈ + g sin θ = 0</div>
-            <div class="eq">T = 2π √(l/g) / AGM(1, cos ½θ₀)&nbsp; (exact, any amplitude)</div>
-            <h3>Measured against exact</h3>
-            <table>
-              <tr><td>g, from the space level</td><td class="num">${this.g.toFixed(4)} m/s²</td></tr>
-              <tr><td>period, measured</td><td class="num">${isNaN(Tm) ? "…" : Tm.toFixed(10) + " s"}</td></tr>
-              <tr><td>period, exact (elliptic K)</td><td class="num">${Tex.toFixed(10)} s</td></tr>
-              <tr><td>small-angle 2π√(l/g)</td><td class="num">${(2 * Math.PI * Math.sqrt(this.l / this.g)).toFixed(10)} s</td></tr>
-            </table>
-            <h3>Received from other levels</h3>
-            <div class="pass">From space: <b>g</b>. From cells: a 10 cm ball moving slowly in water feels Stokes drag <b>b = 6πηa = ${b.toFixed(4)} N·s/m</b>; valid only while the Reynolds number ρva/η ≪ 1, so for anything human-sized and fast the builder must use quadratic drag instead. The panel would say which one applies.</div>`;
+        readout() {
+          const { l, th0 } = this.o,
+            { V, mEff, wEff } = this.geo();
+          const geff = wEff / mEff,
+            Tex =
+              geff > 0
+                ? (2 * Math.PI * Math.sqrt(l / geff)) /
+                  agm(1, Math.cos(th0 / 2))
+                : NaN;
+          const Tm = this.cross.length ? this.cross[0] : NaN,
+            bal = this.energy() - this.E0 + this.work,
+            dragOn = this.o.rho || this.o.mu;
+          const v = Math.abs(l * this.w),
+            Re = this.o.mu ? (this.o.rho * v * 2 * this.o.a) / this.o.mu : 0;
+          return `<h2>Human · 1 m</h2><div class="sub">A pendulum: the mechanics builder's world, in vacuum or a real fluid</div>
+            <div class="eq">(m + ½ρV) l θ̈ = −(m − ρV) g sin θ − F<sub>d</sub>(lθ̇)</div>
+            <div class="eq">F<sub>d</sub> = ½ρπa² C<sub>d</sub>(Re) v|v|,&nbsp; C<sub>d</sub> = 24/Re (1 + 0.15 Re<sup>0.687</sup>)</div>
+            <h3>Measured against exact</h3><table>
+            <tr><td>g ${env.gLinked ? "(from the space level)" : "(set here)"}</td><td class="num">${env.g.toFixed(4)} m/s²</td></tr>
+            <tr><td>first period, measured</td><td class="num">${isNaN(Tm) ? "…" : Tm.toFixed(10) + " s"}</td></tr>
+            <tr><td>exact period without drag (AGM)</td><td class="num">${isNaN(Tex) ? "—" : Tex.toFixed(10) + " s"}</td></tr>
+            <tr><td>${dragOn ? "drag on: no exact period exists" : "agreeing digits"}</td><td class="num">${!dragOn && !isNaN(Tm) && !isNaN(Tex) ? places(Tm, Tex) : "—"}</td></tr>
+            <tr><td>energy lost to the fluid (J)</td><td class="num">${fmtE(this.work, 4)}</td></tr>
+            <tr><td>balance ΔE + W<sub>drag</sub> (J)</td><td class="num">${fmtE(bal, 1)}</td></tr>
+            <tr><td>Reynolds number now</td><td class="num">${dragOn ? fmtE(Re, 2) : "—"}</td></tr></table>
+            <p class="note">Buoyancy ρVg and the sphere's added mass ½ρV are included: a bob lighter than ${fmtE(this.o.rho * V, 2)} kg would float up. The drag law is an empirical fit (within ~5% of measurement), so with drag the run is as exact as the law allows.</p>
+            <h3>Received and passed</h3><div class="pass">From space: <b>g</b>. To cells: the same g for sinking beads, valid unchanged at any lab scale.</div>`;
         },
       });
 
-      // ---- cells: beads in water, Brownian motion, Einstein's D = kT / 6πηa
+      // ================================================================ beam: ions flowing through E and B
+      const SPECIES = {
+        neon: [
+          ["²⁰Ne⁺", 19.9924401762, +1, "#c53030"],
+          ["²²Ne⁺", 21.991385114, +1, "#2b6cb0"],
+        ],
+        chlorine: [
+          ["³⁵Cl⁻", 34.968852682, -1, "#2f855a"],
+          ["³⁷Cl⁻", 36.965902602, -1, "#805ad5"],
+        ],
+        light: [
+          ["¹H⁺", 1.00782503223, +1, "#c53030"],
+          ["²H⁺", 2.01410177812, +1, "#dd6b20"],
+          ["⁴He⁺", 4.00260325413, +1, "#2b6cb0"],
+        ],
+      };
+      const CH = { x0: -0.16, x1: 0.16, y1: 0.12 }; // the chamber: field region above the slit at the origin
+      LEVELS.push({
+        key: "beam",
+        name: "Beam",
+        width: 0.4,
+        pow: -1,
+        o: {
+          set: "neon",
+          V: 1000,
+          B: 0.5,
+          Ex: 0,
+          Ey: 0,
+          spread: 1.5,
+          warp: 6e-7,
+        },
+        clock() {
+          return `1 s on screen = ${plain(fmtE(this.o.warp, 1))} s`;
+        },
+        controls() {
+          return [
+            {
+              label: "ions",
+              select: [
+                ["neon", "neon isotopes ²⁰Ne⁺, ²²Ne⁺"],
+                ["chlorine", "chlorine isotopes ³⁵Cl⁻, ³⁷Cl⁻"],
+                ["light", "¹H⁺, ²H⁺, ⁴He⁺"],
+              ],
+              k: "set",
+              reset: true,
+            },
+            {
+              label: "accelerating voltage (V)",
+              min: 10,
+              max: 1e6,
+              log: true,
+              k: "V",
+              reset: true,
+              f: (v) => (v < 1e4 ? v.toFixed(0) : plain(fmtE(v, 2))),
+            },
+            {
+              label: "magnetic field B (T), + out of the page",
+              min: -2,
+              max: 2,
+              step: 0.001,
+              k: "B",
+              reset: true,
+              f: (v) => v.toFixed(3),
+            },
+            {
+              label: "electric field Eₓ (V/m)",
+              min: -1e5,
+              max: 1e5,
+              k: "Ex",
+              reset: true,
+              f: (v) => v.toFixed(0),
+            },
+            {
+              label: "electric field E_y (V/m)",
+              min: -1e5,
+              max: 1e5,
+              k: "Ey",
+              reset: true,
+              f: (v) => v.toFixed(0),
+            },
+            {
+              label: "beam spread (degrees)",
+              min: 0,
+              max: 10,
+              k: "spread",
+              f: (v) => v.toFixed(1),
+            },
+            {
+              label: "time warp (s per screen second)",
+              min: 1e-9,
+              max: 1e-4,
+              log: true,
+              k: "warp",
+              f: (v) => plain(fmtE(v, 1)),
+            },
+            {
+              label: "No fields: zero E and B",
+              button: () => {
+                this.o.B = 0;
+                this.o.Ex = 0;
+                this.o.Ey = 0;
+                this.reset();
+                buildControls();
+              },
+            },
+            {
+              label: "Wien filter: E = vB passes ²⁰Ne",
+              button: () => {
+                const s0 = this.sp(0),
+                  K = Math.abs(s0.q) * this.o.V,
+                  p = Math.sqrt(K * K + 2 * K * s0.m * C * C) / C,
+                  v = p / Math.sqrt(s0.m * s0.m + (p / C) ** 2);
+                this.o.Ex = -v * this.o.B;
+                /* E = −v × B cancels the magnetic force at this speed, whatever the charge */ this.o.Ey = 0;
+                this.reset();
+                buildControls();
+              },
+            },
+          ];
+        },
+        reset() {
+          this.ions = [];
+          this.hits = SPECIES[this.o.set].map(() => []);
+          this.ref = SPECIES[this.o.set].map(() => null);
+          this.top = SPECIES[this.o.set].map(() => null);
+          this.emitT = 1;
+        },
+        sp(i) {
+          const [n, A, z, col] = SPECIES[this.o.set][i];
+          return { n, m: A * U - z * ME, q: z * QE, col };
+        },
+        inside(x, y) {
+          return y > 0 && y < CH.y1 && x > CH.x0 && x < CH.x1;
+        },
+        launch(i, ang, ref) {
+          // relativistic momentum after falling through V: p = √(K² + 2Kmc²)/c
+          const { m, q } = this.sp(i),
+            K = Math.abs(q) * this.o.V,
+            p = Math.sqrt(K * K + 2 * K * m * C * C) / C,
+            g = Math.sqrt(1 + (p / (m * C)) ** 2);
+          this.ions.push({
+            i,
+            x: 0,
+            y: -0.03,
+            ux: (p / m) * Math.sin(ang),
+            uy: (p / m) * Math.cos(ang),
+            g,
+            m,
+            q,
+            ref,
+            tr: [[0, -0.03]],
+          });
+        },
+        land(o) {
+          o.y = 0;
+          o.done = true;
+          this.hits[o.i].push(o.x);
+          if (this.hits[o.i].length > 150) this.hits[o.i].shift();
+          if (o.ref) this.ref[o.i] = o.x;
+        },
+        step(dt) {
+          const T = dt * this.o.warp,
+            sp = SPECIES[this.o.set],
+            { B, Ex, Ey } = this.o;
+          this.emitT += dt;
+          if (this.emitT > 0.15) {
+            this.emitT = 0;
+            sp.forEach((_, i) => {
+              const ref =
+                this.ref[i] === null &&
+                this.top[i] === null &&
+                !this.ions.some((o) => o.i === i && o.ref);
+              this.launch(
+                i,
+                ref ? 0 : (gauss() * this.o.spread * Math.PI) / 180,
+                ref
+              );
+            });
+          }
+          for (const o of this.ions) {
+            let left = T,
+              guard = 0;
+            while (left > 0 && !o.done && guard++ < 20000) {
+              const Om = (o.q * B) / (o.g * o.m); // signed cyclotron frequency
+              if (o.y <= 0 || !this.inside(o.x, o.y)) {
+                // no field outside the chamber: a straight line, stopped exactly at the slit plane
+                const vx = o.ux / o.g,
+                  vy = o.uy / o.g;
+                let h = left;
+                if (o.y < 0 && vy > 0)
+                  h = Math.min(h, (-o.y / vy) * (1 + 1e-12) + 1e-18);
+                o.x += vx * h;
+                o.y += vy * h;
+                left -= h;
+                if (o.y > 0 && !this.inside(o.x, o.y)) o.done = true;
+                if (o.y < -0.1) o.done = true;
+              } else if (!Ex && !Ey) {
+                // B alone: the exact solution, z(t) = z₀ + (i w₀/Ω)(e^{−iΩt} − 1), w = vx + i vy
+                const h = Math.min(
+                    left,
+                    Om ? (2 * Math.PI) / Math.abs(Om) / 64 : left
+                  ),
+                  wx = o.ux / o.g,
+                  wy = o.uy / o.g,
+                  x0 = o.x,
+                  y0 = o.y;
+                const adv = (t) => {
+                  if (!Om) return [x0 + wx * t, y0 + wy * t, wx, wy];
+                  const c = Math.cos(Om * t),
+                    s = Math.sin(Om * t),
+                    nx = wx * c + wy * s,
+                    ny = -wx * s + wy * c;
+                  return [x0 - (ny - wy) / Om, y0 + (nx - wx) / Om, nx, ny];
+                };
+                let [x, y, vx, vy] = adv(h);
+                if (y <= 0) {
+                  // it reached the floor inside this step: find the crossing on the exact path by bisection
+                  let lo = 0,
+                    hi = h;
+                  for (let k = 0; k < 120; k++) {
+                    const mid = (lo + hi) / 2;
+                    if (mid === lo || mid === hi) break;
+                    if (adv(mid)[1] > 0) lo = mid;
+                    else hi = mid;
+                  }
+                  [x, y, vx, vy] = adv(hi);
+                  o.x = x;
+                  o.ux = vx * o.g;
+                  o.uy = vy * o.g;
+                  this.land(o);
+                  left = 0;
+                } else {
+                  o.x = x;
+                  o.y = y;
+                  o.ux = vx * o.g;
+                  o.uy = vy * o.g;
+                  left -= h;
+                  if (!this.inside(x, y)) o.done = true;
+                }
+              } else {
+                // E and B: the relativistic Boris push (volume-preserving, exact gyration phase per step)
+                const per = Om ? (2 * Math.PI) / Math.abs(Om) : 1e-6,
+                  h = Math.min(left, per / 2000, 5e-10),
+                  k = (o.q * h) / (2 * o.m);
+                let ux = o.ux + k * Ex,
+                  uy = o.uy + k * Ey;
+                const g1 = Math.sqrt(1 + (ux * ux + uy * uy) / (C * C)),
+                  t = (k * B) / g1,
+                  s2 = (2 * t) / (1 + t * t);
+                const px = ux + uy * t,
+                  py = uy - ux * t;
+                ux += py * s2;
+                uy -= px * s2;
+                ux += k * Ex;
+                uy += k * Ey;
+                o.g = Math.sqrt(1 + (ux * ux + uy * uy) / (C * C));
+                o.ux = ux;
+                o.uy = uy;
+                const nx = o.x + (ux / o.g) * h,
+                  ny = o.y + (uy / o.g) * h;
+                if (ny <= 0) {
+                  o.x += ((nx - o.x) * o.y) / (o.y - ny);
+                  this.land(o);
+                } else {
+                  o.x = nx;
+                  o.y = ny;
+                  if (!this.inside(nx, ny)) {
+                    o.done = true;
+                    if (o.ref)
+                      this.top[o.i] =
+                        nx - ((ny - CH.y1) * (ux / o.g)) / (uy / o.g);
+                  }
+                }
+                left -= h;
+              }
+              const lt = o.tr[o.tr.length - 1];
+              if (Math.hypot(o.x - lt[0], o.y - lt[1]) > 0.0008)
+                o.tr.push([o.x, o.y]);
+            }
+            if (o.done && o.tr[o.tr.length - 1][0] !== o.x)
+              o.tr.push([o.x, o.y]);
+          }
+          this.ions = this.ions.filter(
+            (o) => !o.done || (o.fade = (o.fade ?? 1) - dt * 0.7) > 0
+          );
+          if (this.ions.length > 240)
+            this.ions.splice(0, this.ions.length - 240);
+        },
+        draw(c, W, H, s) {
+          const P = (x, y) => [W / 2 + x * s, H / 2 - (y - 0.045) * s];
+          const [x0, y1] = P(CH.x0, CH.y1),
+            [x1, y0] = P(CH.x1, 0);
+          c.fillStyle = "rgba(43,108,176,.05)";
+          c.fillRect(x0, y1, x1 - x0, y0 - y1);
+          c.strokeStyle = "#1a1a1a";
+          c.lineWidth = 2;
+          c.strokeRect(x0, y1, x1 - x0, y0 - y1);
+          const gs = 0.02;
+          if (this.o.B)
+            for (let x = CH.x0 + gs / 2; x < CH.x1; x += gs)
+              for (let y = gs / 2; y < CH.y1; y += gs) {
+                const [a, b] = P(x, y);
+                c.strokeStyle = "rgba(44,90,160,.4)";
+                c.lineWidth = 1;
+                c.beginPath();
+                c.arc(a, b, 4, 0, 7);
+                c.stroke();
+                if (this.o.B > 0) {
+                  c.fillStyle = "rgba(44,90,160,.6)";
+                  c.beginPath();
+                  c.arc(a, b, 1.3, 0, 7);
+                  c.fill();
+                } else {
+                  c.beginPath();
+                  c.moveTo(a - 2.8, b - 2.8);
+                  c.lineTo(a + 2.8, b + 2.8);
+                  c.moveTo(a + 2.8, b - 2.8);
+                  c.lineTo(a - 2.8, b + 2.8);
+                  c.stroke();
+                }
+              }
+          if (this.o.Ex || this.o.Ey) {
+            const L = Math.hypot(this.o.Ex, this.o.Ey),
+              ux = this.o.Ex / L,
+              uy = this.o.Ey / L;
+            c.strokeStyle = "rgba(192,57,43,.55)";
+            c.lineWidth = 1.3;
+            for (let x = CH.x0 + gs; x < CH.x1; x += 2 * gs)
+              for (let y = gs; y < CH.y1; y += 2 * gs) {
+                const [a, b] = P(x, y);
+                c.beginPath();
+                c.moveTo(a - ux * 10, b + uy * 10);
+                c.lineTo(a + ux * 10, b - uy * 10);
+                c.lineTo(a + ux * 4 - uy * 4, b - uy * 4 - ux * 4);
+                c.stroke();
+              }
+            c.fillStyle = "#c0392b";
+            c.font = "12px system-ui";
+            c.fillText("E", x1 - 16, y1 + 16);
+          }
+          if (this.o.B) {
+            c.fillStyle = "#2c5aa0";
+            c.font = "12px system-ui";
+            c.fillText(
+              `B ${this.o.B > 0 ? "out of" : "into"} the page`,
+              x0 + 6,
+              y1 + 16
+            );
+          }
+          // detector plates either side of the slit, and the ion source below
+          const [sx, sy] = P(0, 0);
+          c.fillStyle = "#4a5568";
+          c.fillRect(x0, sy - 3, sx - 3 - x0, 6);
+          c.fillRect(sx + 3, sy - 3, x1 - sx - 3, 6);
+          const [gx, gy] = P(0, -0.03);
+          c.fillStyle = "#2d3748";
+          c.fillRect(gx - 12, gy, 24, 14);
+          c.fillStyle = "#718096";
+          c.font = "11px system-ui";
+          c.fillText(
+            `ion source, ${this.o.V >= 1e4 ? plain(fmtE(this.o.V, 1)) : this.o.V.toFixed(0)} V`,
+            gx + 16,
+            gy + 11
+          );
+          for (const o of this.ions) {
+            const col = this.sp(o.i).col;
+            c.globalAlpha *= 1;
+            const a0 = c.globalAlpha;
+            c.globalAlpha =
+              a0 * (o.done ? Math.max(0, o.fade ?? 1) * 0.7 : 0.9);
+            c.strokeStyle = col;
+            c.lineWidth = 1.3;
+            c.beginPath();
+            o.tr.forEach(([x, y], k) => {
+              const [a, b] = P(x, y);
+              k ? c.lineTo(a, b) : c.moveTo(a, b);
+            });
+            if (!o.done) {
+              const [a, b] = P(o.x, o.y);
+              c.lineTo(a, b);
+            }
+            c.stroke();
+            if (!o.done) {
+              const [a, b] = P(o.x, o.y);
+              c.fillStyle = col;
+              c.beginPath();
+              c.arc(a, b, 3, 0, 7);
+              c.fill();
+            }
+            c.globalAlpha = a0;
+          }
+          SPECIES[this.o.set].forEach((sp, i) => {
+            const a0 = c.globalAlpha;
+            c.fillStyle = sp[3];
+            c.globalAlpha = a0 * 0.35;
+            for (const x of this.hits[i]) {
+              const [a, b] = P(x, 0);
+              c.fillRect(a - 1, b + 4, 2, 10);
+            }
+            c.globalAlpha = a0;
+            const r = this.exactLand(i);
+            if (isFinite(r) && r > CH.x0 && r < CH.x1) {
+              const [a, b] = P(r, 0);
+              c.font = "12px system-ui";
+              c.fillText(sp[0], a - 12, b + 30 + 14 * (i % 2));
+            }
+          });
+        },
+        exactLand(i) {
+          const { m, q } = this.sp(i),
+            K = Math.abs(q) * this.o.V,
+            p = Math.sqrt(K * K + 2 * K * m * C * C) / C;
+          return this.o.B ? (2 * p) / (q * this.o.B) : NaN;
+        },
+        readout() {
+          const fieldsE = this.o.Ex || this.o.Ey;
+          const rows = SPECIES[this.o.set]
+            .map((sp, i) => {
+              const ex = this.exactLand(i),
+                me = this.ref[i];
+              return `<tr><td><span style="color:${sp[3]}">■</span> ${sp[0]} lands at, measured</td><td class="num">${me == null ? "…" : (me * 1000).toFixed(9) + " mm"}</td></tr><tr><td>&nbsp; exact 2p/(qB)</td><td class="num">${isFinite(ex) && !fieldsE ? (ex * 1000).toFixed(9) + " mm" : "—"}</td></tr><tr><td>&nbsp; agreeing digits</td><td class="num">${me != null && isFinite(ex) && !fieldsE ? places(me, ex) : "—"}</td></tr>${this.top[i] != null ? `<tr><td>&nbsp; flew through: sideways at the top</td><td class="num">${fmtE(this.top[i] * 1000, 3)} mm</td></tr>` : ""}`;
+            })
+            .join("");
+          const s0 = this.sp(0),
+            K = Math.abs(s0.q) * this.o.V,
+            v0 =
+              Math.sqrt(K * K + 2 * K * s0.m * C * C) /
+              C /
+              Math.sqrt(s0.m ** 2 + (K * K + 2 * K * s0.m * C * C) / C ** 4);
+          return `<h2>Beam · 10<sup>−1</sup> m</h2><div class="sub">Ions flowing through E and B: a mass spectrometer</div>
+            <div class="eq">d(γmv)/dt = q(E + v × B),&nbsp; r = p/(|q|B)</div>
+            <div class="eq">p = √(K² + 2Kmc²)/c,&nbsp; K = |q|V&nbsp; (relativistic)</div>
+            <h3>Measured against exact (the ray launched at 0°)</h3><table>${rows}
+            <tr><td>speed of ${s0.n} at entry</td><td class="num">${fmtE(v0, 4)} m/s = ${fmtE(v0 / C, 3)} c</td></tr></table>
+            <p class="note">${!fieldsE ? "With B alone each step is the exact solution of the motion, and the landing point is found by bisection on it, so the agreement is limited only by double precision." : "With E on, the ions drift sideways at E×B/B² and the landing formula no longer holds; the relativistic Boris method pushes them in small steps. The Wien filter button sets E = vB so the ²⁰Ne beam flies straight."} A spread beam refocuses at 180°: a ray at angle α lands at 2r cos α. Gravity is left out: mg/(qvB) ≈ ${fmtE((s0.m * 9.81) / Math.abs(s0.q * v0 * (this.o.B || 1)), 1)}.</p>
+            <h3>Received</h3><div class="pass">From the atom and nucleus levels: each ion's <b>mass</b> (atomic mass, minus or plus electrons) and <b>charge</b>. Nothing of its inside matters here: the ion (10<sup>−10</sup> m) is 10<sup>8</sup> times smaller than its orbit.</div>`;
+        },
+      });
+
+      // ================================================================ cells: Brownian beads, sinking and electrophoresis
       LEVELS.push({
         key: "cells",
         name: "Cells",
         width: 4e-5,
         pow: -5,
+        o: { T: 298.15, eta: 8.9e-4, a: 0.5e-6, rhoB: 1050, zq: 0, E: 0 },
+        clock() {
+          return "real time";
+        },
+        controls() {
+          return [
+            {
+              label: "temperature T (K)",
+              min: 200,
+              max: 400,
+              k: "T",
+              reset: true,
+              f: (v) => v.toFixed(1),
+            },
+            {
+              label: "viscosity η (Pa·s): water 8.9×10⁻⁴, glycerol 1.4",
+              min: 1e-4,
+              max: 2,
+              log: true,
+              k: "eta",
+              reset: true,
+              f: (v) => fmtE(v, 2),
+            },
+            {
+              label: "bead radius a (m)",
+              min: 5e-8,
+              max: 3e-6,
+              log: true,
+              k: "a",
+              reset: true,
+              f: (v) => fmtE(v, 2),
+            },
+            {
+              label: "bead density (kg/m³), water 997",
+              min: 500,
+              max: 3000,
+              k: "rhoB",
+              reset: true,
+              f: (v) => v.toFixed(0),
+            },
+            {
+              label: "bead charge (in e)",
+              min: -5000,
+              max: 5000,
+              step: 10,
+              k: "zq",
+              reset: true,
+              f: (v) => v.toFixed(0),
+            },
+            {
+              label: "electric field Eₓ (V/m)",
+              min: -2000,
+              max: 2000,
+              k: "E",
+              reset: true,
+              f: (v) => v.toFixed(0),
+            },
+          ];
+        },
         reset() {
-          this.a = 0.5e-6;
-          this.T = 298.15;
-          this.D = (KB * this.T) / (6 * Math.PI * ETA_WATER * this.a);
+          const { T, eta, a, rhoB, zq, E } = this.o,
+            V = (4 / 3) * Math.PI * a ** 3;
+          this.gam = 6 * Math.PI * eta * a;
+          this.D = (KB * T) / this.gam;
+          this.gUsed = env.g;
+          this.v = [
+            (zq * QE * E) / this.gam,
+            (-(rhoB - 997) * V * env.g) / this.gam,
+          ];
           this.n = 400;
           this.t = 0;
           this.p = Array.from({ length: this.n }, () => {
@@ -473,14 +1267,15 @@
           this.tracks = this.p.slice(0, 6).map(() => []);
         },
         step(dt) {
-          // overdamped Langevin: inertia is dropped because Re ~ 10⁻⁶ (see panel)
-          const n = 10,
+          if (this.gUsed !== env.g) this.reset();
+          // overdamped Langevin with a constant force: x += v h + √(2Dh) ξ is exact in distribution for any h
+          const n = 4,
             h = dt / n,
             s = Math.sqrt(2 * this.D * h);
           for (let k = 0; k < n; k++)
             for (const b of this.p) {
-              b.x += s * gauss();
-              b.y += s * gauss();
+              b.x += this.v[0] * h + s * gauss();
+              b.y += this.v[1] * h + s * gauss();
             }
           this.t += dt;
           this.tracks.forEach((tr, i) => {
@@ -488,84 +1283,145 @@
             if (tr.length > 400) tr.shift();
           });
         },
-        draw(c, W, H, scale) {
-          const px = (x, y) => [W / 2 + x * scale, H / 2 - y * scale];
+        draw(c, W, H, s) {
+          // floating origin rides with the mean drift, so the beads stay in view
+          const ox = this.v[0] * this.t,
+            oy = this.v[1] * this.t,
+            P = (x, y) => [W / 2 + (x - ox) * s, H / 2 - (y - oy) * s];
           c.fillStyle = "#ebf4fb";
           c.fillRect(0, 0, W, H);
-          const r = Math.max(3, this.a * scale);
-          for (const b of this.p.slice(0, 60)) {
-            const [x, y] = px(b.x, b.y);
-            c.fillStyle = "rgba(160,174,192,.85)";
-            c.strokeStyle = "#4a5568";
-            c.lineWidth = 1;
-            c.beginPath();
-            c.arc(x, y, r, 0, 7);
-            c.fill();
-            c.stroke();
-          }
+          const r = Math.max(2.5, this.o.a * s);
           c.strokeStyle = "rgba(197,48,48,.7)";
           c.lineWidth = 1.2;
           for (const tr of this.tracks) {
             c.beginPath();
             tr.forEach(([x, y], i) => {
-              const [a, b] = px(x, y);
+              const [a, b] = P(x, y);
               i ? c.lineTo(a, b) : c.moveTo(a, b);
             });
             c.stroke();
           }
+          for (const b of this.p.slice(0, 90)) {
+            const [x, y] = P(b.x, b.y);
+            ball(c, x, y, r, "#edf2f7", "#718096");
+          }
           c.fillStyle = "#718096";
           c.font = "12px system-ui";
           c.fillText(
-            "1 µm beads in water at 25 °C, real time; red: six bead paths",
+            `beads of radius ${plain(fmtE(this.o.a, 1))} m in a fluid of η = ${plain(fmtE(this.o.eta, 2))} Pa·s; the view follows their mean drift`,
             14,
-            H - 44
+            H - 40
           );
+          if (this.v[0] || this.v[1]) {
+            const L = Math.hypot(...this.v);
+            c.strokeStyle = "#c53030";
+            c.lineWidth = 2;
+            c.beginPath();
+            c.moveTo(60, 110);
+            c.lineTo(60 + (this.v[0] / L) * 40, 110 - (this.v[1] / L) * 40);
+            c.stroke();
+            c.fillStyle = "#c53030";
+            c.fillText("drift", 66, 128);
+          }
         },
-        panel() {
-          let msd = 0;
-          for (const b of this.p) msd += (b.x - b.x0) ** 2 + (b.y - b.y0) ** 2;
+        readout() {
+          let mx = 0,
+            my = 0,
+            msd = 0;
+          for (const b of this.p) {
+            mx += b.x - b.x0;
+            my += b.y - b.y0;
+          }
+          mx /= this.n;
+          my /= this.n;
+          for (const b of this.p)
+            msd += (b.x - b.x0 - mx) ** 2 + (b.y - b.y0 - my) ** 2;
           msd /= this.n;
-          const Dm = this.t > 0 ? msd / (4 * this.t) : NaN;
-          const err = 1 / Math.sqrt(this.n / 2); // the statistical spread of the estimate
-          const Re = (1000 * 30e-6 * 1e-6) / ETA_WATER;
-          return `
-            <h2>Cells · 10<sup>−5</sup> m</h2><div class="sub">Beads in water: Brownian motion, where inertia no longer matters</div>
-            <h3>Equations</h3>
-            <div class="eq">6πηa ẋ = ξ(t),&nbsp; ⟨ξ(t)ξ(s)⟩ = 2kT·6πηa δ(t−s)</div>
-            <div class="eq">D = kT / 6πηa&nbsp; (Stokes–Einstein),&nbsp; ⟨|Δr|²⟩ = 4Dt</div>
-            <h3>Measured against exact</h3>
-            <table>
-              <tr><td>D from ⟨|Δr|²⟩/4t, ${this.n} beads</td><td class="num">${fmtE(Dm)} m²/s</td></tr>
-              <tr><td>Stokes–Einstein</td><td class="num">${fmtE(this.D)} m²/s</td></tr>
-              <tr><td>expected spread of the estimate</td><td class="num">±${(err * 100).toFixed(0)}%</td></tr>
-              <tr><td>Reynolds number, a swimming bacterium</td><td class="num">${fmtE(Re, 1)}</td></tr>
-            </table>
-            <p class="note">Why inertia is dropped: m/(6πηa) = ${fmtE(((4 / 3) * Math.PI * this.a ** 3 * 1050) / (6 * Math.PI * ETA_WATER * this.a), 1)} s, far below a frame. That is the proof the overdamped equation is the right one here.</p>
-            <h3>Passed up, and received</h3>
-            <div class="pass">Up to human: <b>η</b>, through the Stokes drag b = 6πηa, valid at Re ≪ 1.<br>From molecules: <b>temperature T</b> (the strength of the kicks). η itself would come from the molecules too, by Green–Kubo; the mock-up takes water's measured value.</div>`;
+          const t = this.t || 1e-9,
+            Dm = msd / (4 * t),
+            tauM = ((4 / 3) * Math.PI * this.o.a ** 3 * this.o.rhoB) / this.gam;
+          const vb = Math.max(Math.hypot(...this.v), 1e-30),
+            Re = (997 * vb * 2 * this.o.a) / this.o.eta;
+          return `<h2>Cells · 10<sup>−5</sup> m</h2><div class="sub">Beads in a fluid: kicked by molecules, pulled by gravity and E</div>
+            <div class="eq">γ ẋ = F + ξ(t),&nbsp; γ = 6πηa,&nbsp; ⟨ξ(t)ξ(t′)⟩ = 2γkT δ(t − t′)</div>
+            <div class="eq">D = kT/γ,&nbsp; v<sub>drift</sub> = F/γ,&nbsp; F = qE − (ρ<sub>b</sub> − ρ<sub>w</sub>)Vg</div>
+            <h3>Measured against exact (${this.n} beads)</h3><table>
+            <tr><td>D, measured</td><td class="num">${fmtE(Dm)} m²/s</td></tr><tr><td>D = kT/6πηa</td><td class="num">${fmtE(this.D)} m²/s</td></tr>
+            <tr><td>expected spread of the estimate</td><td class="num">±${(Math.sqrt(2 / this.n) * 100).toFixed(0)}%</td></tr>
+            <tr><td>drift x, measured / exact (m/s)</td><td class="num">${fmtE(mx / t, 2)} / ${fmtE(this.v[0], 2)}</td></tr>
+            <tr><td>drift y (sinking), measured / exact</td><td class="num">${fmtE(my / t, 2)} / ${fmtE(this.v[1], 2)}</td></tr>
+            <tr><td>expected noise of a measured drift, √(2D/Nt)</td><td class="num">±${fmtE(Math.sqrt((2 * this.D) / (this.n * t)), 1)}</td></tr></table>
+            <p class="note">Inertia is left out because m/γ = ${fmtE(tauM, 1)} s, far below one frame; Stokes's law holds because Re = ${fmtE(Re, 1)} ≪ 1. Those two are the conditions the equation needs. The charge is bare (no salt, so no Debye screening).</p>
+            <h3>Received and passed</h3><div class="pass">From human: <b>g = ${env.g.toFixed(3)} m/s²</b>. Up to human: <b>η</b> through Stokes drag, valid while Re ≪ 1. From molecules, in a full build: η and T themselves (Green–Kubo).</div>`;
         },
       });
 
-      // ---- molecules: Lennard-Jones argon, 2D, velocity Verlet, virial pressure
+      // ================================================================ molecules: a Lennard-Jones noble gas
+      const GASES = {
+        Ne: [2.78e-10, 34.9, 20.1797, "neon"],
+        Ar: [3.405e-10, 119.8, 39.948, "argon"],
+        Kr: [3.6e-10, 171, 83.798, "krypton"],
+        Xe: [4.1e-10, 221, 131.293, "xenon"],
+      };
       LEVELS.push({
         key: "molecules",
         name: "Molecules",
         width: 1.2e-8,
         pow: -8,
-        sigma: 3.405e-10,
-        epsilon: 1.654e-21,
-        mass: 6.63e-26,
+        o: { gas: "Ar", T: 120, dens: 0.33, thermo: 0 },
+        clock() {
+          const [s, e, A] = GASES[this.o.gas];
+          return `1 s on screen = ${plain(fmtE(0.002 * 12 * 60 * s * Math.sqrt((A * U) / (e * KB)), 1))} s`;
+        },
+        controls() {
+          return [
+            {
+              label: "gas",
+              select: Object.entries(GASES).map(([k, v]) => [k, v[3]]),
+              k: "gas",
+              reset: true,
+            },
+            {
+              label: "temperature (K)",
+              min: 5,
+              max: 1000,
+              log: true,
+              k: "T",
+              reset: true,
+              f: (v) => v.toFixed(0),
+            },
+            {
+              label: "number density (atoms per σ²)",
+              min: 0.05,
+              max: 0.8,
+              k: "dens",
+              reset: true,
+              f: (v) => v.toFixed(2),
+            },
+            {
+              label: "hold the temperature (thermostat)",
+              check: true,
+              get: () => !!this.o.thermo,
+              set: (v) => (this.o.thermo = v ? 1 : 0),
+            },
+          ];
+        },
         reset() {
+          const [s, e, A] = GASES[this.o.gas];
+          this.sigma = s;
+          this.eps = e * KB;
+          this.mass = A * U;
           this.N = 64;
-          this.L = 14; // reduced units: σ, ε, m
+          this.L = Math.sqrt(this.N / this.o.dens);
+          this.Tstar = this.o.T / e;
           this.r = [];
           this.v = [];
           const k = 8,
-            s = this.L / k;
+            sp = this.L / k;
           let sx = 0,
             sy = 0;
           for (let i = 0; i < this.N; i++) {
-            this.r.push([((i % k) + 0.5) * s, (Math.floor(i / k) + 0.5) * s]);
+            this.r.push([((i % k) + 0.5) * sp, (Math.floor(i / k) + 0.5) * sp]);
             const v = [gauss(), gauss()];
             this.v.push(v);
             sx += v[0];
@@ -575,12 +1431,11 @@
             v[0] -= sx / this.N;
             v[1] -= sy / this.N;
           }
-          // scale to T* = 1.0 (≈ 120 K for argon); 2D: KE = N T
           const ke = this.v.reduce(
-            (s, v) => s + 0.5 * (v[0] ** 2 + v[1] ** 2),
-            0
-          );
-          const f = Math.sqrt((this.N * 1.0) / ke);
+              (q, v) => q + 0.5 * (v[0] ** 2 + v[1] ** 2),
+              0
+            ),
+            f = Math.sqrt((this.N * this.Tstar) / ke);
           for (const v of this.v) {
             v[0] *= f;
             v[1] *= f;
@@ -594,11 +1449,11 @@
         forces() {
           const N = this.N,
             L = this.L,
-            rc2 = 6.25;
-          const f = Array.from({ length: N }, () => [0, 0]);
-          let U = 0,
+            rc2 = 6.25,
+            f = Array.from({ length: N }, () => [0, 0]),
+            shift = 4 * (1 / rc2 ** 6 - 1 / rc2 ** 3);
+          let Uu = 0,
             vir = 0;
-          const shift = 4 * (1 / rc2 ** 6 - 1 / rc2 ** 3);
           for (let i = 0; i < N; i++)
             for (let j = i + 1; j < N; j++) {
               let dx = this.r[i][0] - this.r[j][0],
@@ -607,26 +1462,26 @@
               dy -= L * Math.round(dy / L);
               const r2 = dx * dx + dy * dy;
               if (r2 > rc2) continue;
-              const ir6 = 1 / r2 ** 3;
-              const ff = (24 * ir6 * (2 * ir6 - 1)) / r2; // F·r / r²
+              const ir6 = 1 / r2 ** 3,
+                ff = (24 * ir6 * (2 * ir6 - 1)) / r2;
               f[i][0] += ff * dx;
               f[i][1] += ff * dy;
               f[j][0] -= ff * dx;
               f[j][1] -= ff * dy;
-              U += 4 * ir6 * (ir6 - 1) - shift;
+              Uu += 4 * ir6 * (ir6 - 1) - shift;
               vir += ff * r2;
             }
-          this.U = U;
+          this.U = Uu;
           this.vir = vir;
           return f;
         },
         total() {
           return (
             this.U +
-            this.v.reduce((s, v) => s + 0.5 * (v[0] ** 2 + v[1] ** 2), 0)
+            this.v.reduce((q, v) => q + 0.5 * (v[0] ** 2 + v[1] ** 2), 0)
           );
         },
-        step(dt) {
+        step() {
           const h = 0.002,
             n = 12,
             L = this.L;
@@ -637,92 +1492,499 @@
                 r = this.r[i];
               v[0] += 0.5 * h * f[0];
               v[1] += 0.5 * h * f[1];
-              r[0] = (r[0] + h * v[0] + L) % L;
-              r[1] = (r[1] + h * v[1] + L) % L;
+              r[0] = (((r[0] + h * v[0]) % L) + L) % L;
+              r[1] = (((r[1] + h * v[1]) % L) + L) % L;
             }
             this.f = this.forces();
             for (let i = 0; i < this.N; i++) {
               this.v[i][0] += 0.5 * h * this.f[i][0];
               this.v[i][1] += 0.5 * h * this.f[i][1];
             }
-            const ke = this.v.reduce(
-              (s, v) => s + 0.5 * (v[0] ** 2 + v[1] ** 2),
-              0
-            );
-            const T = ke / this.N;
+            const T =
+              this.v.reduce((q, v) => q + 0.5 * (v[0] ** 2 + v[1] ** 2), 0) /
+              this.N;
+            if (this.o.thermo) {
+              const lam = Math.sqrt(1 + (h / 0.1) * (this.Tstar / T - 1));
+              for (const v of this.v) {
+                v[0] *= lam;
+                v[1] *= lam;
+              }
+            }
             this.Tacc += T;
             this.Pacc += (this.N * T + 0.5 * this.vir) / (L * L);
             this.samples++;
           }
         },
-        draw(c, W, H, scale) {
-          const s = this.sigma * scale,
-            L = this.L;
-          const ox = W / 2 - (L * s) / 2,
-            oy = H / 2 - (L * s) / 2;
+        draw(c, W, H, s) {
+          const sg = this.sigma * s,
+            L = this.L,
+            ox = W / 2 - (L * sg) / 2,
+            oy = H / 2 - (L * sg) / 2;
           c.strokeStyle = "#a0aec0";
+          c.lineWidth = 1;
           c.setLineDash([5, 4]);
-          c.strokeRect(ox, oy, L * s, L * s);
+          c.strokeRect(ox, oy, L * sg, L * sg);
           c.setLineDash([]);
-          for (const r of this.r) {
-            c.fillStyle = "rgba(237,137,54,.85)";
-            c.strokeStyle = "#9c4221";
-            c.lineWidth = 1;
-            c.beginPath();
-            c.arc(ox + r[0] * s, oy + (L - r[1]) * s, s * 0.5, 0, 7);
-            c.fill();
-            c.stroke();
-          }
+          for (const r of this.r)
+            ball(
+              c,
+              ox + r[0] * sg,
+              oy + (L - r[1]) * sg,
+              sg * 0.5,
+              "#fbd38d",
+              "#c05621"
+            );
           c.fillStyle = "#718096";
           c.font = "12px system-ui";
           c.fillText(
-            `argon atoms, Lennard-Jones, periodic box ${(L * this.sigma * 1e9).toFixed(2)} nm; 1 s on screen ≈ ${fmtE(0.002 * 12 * 60 * this.sigma * Math.sqrt(this.mass / this.epsilon), 1).replace(/<\/?sup>/g, "")} s`.replace(
-              "×10",
-              "e"
-            ),
+            `${GASES[this.o.gas][3]} atoms, periodic box ${(L * this.sigma * 1e9).toFixed(2)} nm, drawn at diameter σ`,
             14,
-            H - 44
+            H - 40
           );
         },
-        panel() {
+        readout() {
           const T = this.Tacc / Math.max(this.samples, 1),
-            P = this.Pacc / Math.max(this.samples, 1);
-          const TK = (T * this.epsilon) / KB,
-            PSI = (P * this.epsilon) / this.sigma ** 2;
-          const rho = this.N / this.L ** 2,
-            Pid = rho * T;
-          const drift = Math.abs((this.total() - this.E0) / this.E0);
-          return `
-            <h2>Molecules · 10<sup>−8</sup> m</h2><div class="sub">64 argon atoms: Newton's laws again, with the Lennard-Jones force</div>
-            <h3>Equations</h3>
-            <div class="eq">U(r) = 4ε[(σ/r)¹² − (σ/r)⁶],&nbsp; m r̈<sub>i</sub> = −∇<sub>i</sub> Σ U</div>
-            <div class="eq">P A = N k T + ½ Σ<sub>i&lt;j</sub> r<sub>ij</sub>·F<sub>ij</sub>&nbsp; (virial, 2D)</div>
-            <h3>Measured</h3>
-            <table>
-              <tr><td>temperature (time average)</td><td class="num">${TK.toFixed(2)} K</td></tr>
-              <tr><td>pressure, 2D (force per length)</td><td class="num">${fmtE(PSI)} N/m</td></tr>
-              <tr><td>ideal-gas pressure N k T / A</td><td class="num">${fmtE((Pid * this.epsilon) / this.sigma ** 2)} N/m</td></tr>
-              <tr><td>compressibility Z = PA/NkT</td><td class="num">${(P / Pid).toFixed(4)}</td></tr>
-              <tr><td>energy drift |ΔE/E| (Verlet)</td><td class="num">${fmtE(drift, 1)}</td></tr>
-            </table>
-            <h3>Passed up</h3>
-            <div class="pass">Only averages cross: <b>T</b>, <b>P(ρ, T)</b> (the equation of state) and, in a full build, <b>η</b> and heat capacity. Valid when a level-up volume holds many atoms (fluctuations ~1/√N). A gas piston in the builder would take its pressure from here.</div>`;
+            P = this.Pacc / Math.max(this.samples, 1),
+            TK = (T * this.eps) / KB,
+            rho = this.N / this.L ** 2,
+            drift = Math.abs((this.total() - this.E0) / this.E0);
+          return `<h2>Molecules · 10<sup>−8</sup> m</h2><div class="sub">64 noble-gas atoms: Newton's laws with the Lennard-Jones force</div>
+            <div class="eq">U(r) = 4ε[(σ/r)¹² − (σ/r)⁶],&nbsp; P A = NkT + ½Σ r<sub>ij</sub>·F<sub>ij</sub></div>
+            <h3>Measured</h3><table>
+            <tr><td>temperature (time average)</td><td class="num">${TK.toFixed(2)} K</td></tr>
+            <tr><td>pressure, 2D (N/m)</td><td class="num">${fmtE((P * this.eps) / this.sigma ** 2)}</td></tr>
+            <tr><td>ideal gas NkT/A</td><td class="num">${fmtE((rho * T * this.eps) / this.sigma ** 2)}</td></tr>
+            <tr><td>compressibility Z = PA/NkT</td><td class="num">${(P / (rho * T)).toFixed(4)}</td></tr>
+            <tr><td>${this.o.thermo ? "thermostat on: energy is exchanged" : "energy drift |ΔE/E| (Verlet)"}</td><td class="num">${this.o.thermo ? "—" : fmtE(drift, 1)}</td></tr></table>
+            <p class="note">σ and ε are common literature values for each gas (sources differ by a few percent). Gravity is left out: mgσ/kT ≈ ${fmtE((this.mass * 9.8 * this.sigma) / (KB * Math.max(TK, 1)), 1)}.</p>
+            <h3>Passed up</h3><div class="pass">Only averages cross: <b>T</b>, <b>P(ρ, T)</b>, and in a full build <b>η</b>. Valid when a volume one level up holds many atoms (fluctuations ~1/√N).</div>`;
         },
       });
 
-      // ---- quantum: the H₂ bond as a quantum oscillator, split-step Fourier
+      // ================================================================ atom: nucleus + electron, exact hydrogen-like orbitals, photons
+      const ELEMENTS =
+        "H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr".split(
+          " "
+        );
+      const MASSNUM = [
+        1, 4, 7, 9, 11, 12, 14, 16, 19, 20, 23, 24, 27, 28, 31, 32, 35, 40, 39,
+        40, 45, 48, 51, 52, 55, 56, 59, 58, 63, 64, 69, 74, 75, 80, 79, 84,
+      ];
+      const ATOM_U = { 1: 1.00782503223, 2: 4.00260325413 };
+      function laguerre(k, a, x) {
+        let L0 = 1,
+          L1 = 1 + a - x;
+        if (k === 0) return L0;
+        for (let i = 1; i < k; i++)
+          [L0, L1] = [L1, ((2 * i + 1 + a - x) * L1 - (i + a) * L0) / (i + 1)];
+        return L1;
+      }
+      function legendreP(l, m, x) {
+        let pmm = 1;
+        const s = Math.sqrt(Math.max(0, 1 - x * x));
+        for (let i = 1; i <= m; i++) pmm *= -(2 * i - 1) * s;
+        if (l === m) return pmm;
+        let pm1 = x * (2 * m + 1) * pmm;
+        if (l === m + 1) return pm1;
+        let pl = 0;
+        for (let ll = m + 2; ll <= l; ll++) {
+          pl = ((2 * ll - 1) * x * pm1 - (ll + m - 1) * pmm) / (ll - m);
+          pmm = pm1;
+          pm1 = pl;
+        }
+        return pl;
+      }
+      function radial(n, l, r, a) {
+        const rho = (2 * r) / (n * a),
+          N = Math.sqrt(
+            (2 / (n * a)) ** 3 * (fact(n - l - 1) / (2 * n * fact(n + l)))
+          );
+        return (
+          N *
+          Math.exp(-rho / 2) *
+          rho ** l *
+          laguerre(n - l - 1, 2 * l + 1, rho)
+        );
+      }
+      // a real orbital in the x–z plane (y = 0): φ = 0 for x > 0, φ = π for x < 0, so cos mφ = (−1)^m there
+      function orbital(n, l, m, x, z, a) {
+        const r = Math.hypot(x, z) || 1e-30;
+        let Y =
+          Math.sqrt(
+            ((2 * l + 1) / (4 * Math.PI)) * (fact(l - m) / fact(l + m))
+          ) * legendreP(l, m, z / r);
+        if (m) Y *= Math.SQRT2 * (x < 0 && m % 2 ? -1 : 1);
+        return radial(n, l, r, a) * Y;
+      }
+      const STATES = [];
+      for (let n = 1; n <= 4; n++)
+        for (let l = 0; l < n; l++)
+          for (const m of l ? [0, 1] : [0]) STATES.push([n, l, m]);
+      const stName = ([n, l, m]) =>
+        `${n}${"spdf"[l]}${l === 0 ? "" : l === 1 ? (m ? "ₓ" : " (along z)") : ` (m=${m})`}`;
+      function wavelengthColor(l) {
+        const n = l * 1e9;
+        if (n < 380) return "#6b46c1";
+        if (n > 750) return "#9b2c2c";
+        const h =
+          n < 440
+            ? 270 - ((n - 380) / 60) * 30
+            : n < 490
+              ? 240 - ((n - 440) / 50) * 60
+              : n < 580
+                ? 180 - ((n - 490) / 90) * 120
+                : 60 - ((n - 580) / 170) * 60;
+        return `hsl(${h},85%,45%)`;
+      }
       LEVELS.push({
-        key: "quantum",
-        name: "Quantum",
+        key: "atom",
+        name: "Atom",
+        width: 1.6e-9,
+        pow: -9,
+        o: { Z: 1, A: 2, B: -1 },
+        clock() {
+          return this.omega
+            ? `1 s on screen = one beat, ${plain(fmtE((2 * Math.PI) / this.omega, 2))} s`
+            : "a stationary state: |ψ|² does not change";
+        },
+        controls() {
+          return [
+            {
+              label: "nucleus charge Z (one electron left, solved exactly)",
+              min: 1,
+              max: 36,
+              step: 1,
+              k: "Z",
+              reset: true,
+              f: (v) =>
+                `${v} (${ELEMENTS[v - 1]}${v > 1 ? sup(v - 1) + "⁺" : ""})`,
+            },
+            {
+              label: "electron state",
+              select: STATES.map((s, i) => [i, stName(s)]),
+              k: "A",
+              reset: true,
+              num: true,
+            },
+            {
+              label: "superposed with",
+              select: [
+                [-1, "nothing (a stationary state)"],
+                ...STATES.map((s, i) => [i, stName(s)]),
+              ],
+              k: "B",
+              reset: true,
+              num: true,
+            },
+            {
+              label: "Emit a photon (spontaneous decay)",
+              button: () => this.decay(),
+            },
+            {
+              label: "Absorb a photon (up one shell)",
+              button: () => this.absorb(),
+            },
+            { label: "Ionise: free the electron", button: () => this.ionise() },
+          ];
+        },
+        reset() {
+          const Z = this.o.Z,
+            A = MASSNUM[Z - 1];
+          this.Mnuc = (ATOM_U[Z] ?? A) * U - Z * ME; // nuclear mass; mass number × u above helium
+          this.mu = (ME * this.Mnuc) / (ME + this.Mnuc);
+          this.a = (A0 * (ME / this.mu)) / Z;
+          this.sA = STATES[this.o.A];
+          this.sB =
+            this.o.B >= 0 && this.o.B !== this.o.A ? STATES[this.o.B] : null;
+          this.omega = this.sB
+            ? Math.abs(this.E(this.sA[0]) - this.E(this.sB[0])) / HBAR
+            : 0;
+          this.phase = 0;
+          this.cache = null;
+          this.photons = this.photons ?? [];
+          this.free = null;
+        },
+        E(n) {
+          return (
+            -(this.o.Z ** 2 * this.mu * C * C * ALPHA * ALPHA) / (2 * n * n)
+          );
+        },
+        lines() {
+          // allowed E1 decays from state A (Δl = ±1, lower n), rates from the exact radial integral
+          const [n, l] = this.sA,
+            out = [],
+            a = this.a;
+          for (let n2 = 1; n2 < n; n2++)
+            for (const l2 of [l - 1, l + 1]) {
+              if (l2 < 0 || l2 >= n2) continue;
+              let I = 0;
+              const R = 80 * n * a,
+                N = 6000,
+                h = R / N;
+              for (let i = 1; i <= N; i++) {
+                const r = (i - 0.5) * h;
+                I += radial(n, l, r, a) * radial(n2, l2, r, a) * r ** 3 * h;
+              }
+              const w = (this.E(n) - this.E(n2)) / HBAR,
+                Aco =
+                  ((4 * ALPHA * w ** 3) / (3 * C * C)) *
+                  (Math.max(l, l2) / (2 * l + 1)) *
+                  I *
+                  I;
+              out.push({ n2, l2, lam: (2 * Math.PI * C) / w, A: Aco, I });
+            }
+          return out;
+        },
+        go(n2, l2, photon) {
+          this.o.A = STATES.findIndex(
+            (s) => s[0] === n2 && s[1] === l2 && s[2] === 0
+          );
+          this.o.B = -1;
+          this.reset();
+          this.photons.push(photon);
+          buildControls();
+        },
+        decay() {
+          const L = this.lines();
+          if (!L.length) return;
+          let r = Math.random() * L.reduce((s, x) => s + x.A, 0),
+            pick = L[L.length - 1];
+          for (const x of L) {
+            if ((r -= x.A) <= 0) {
+              pick = x;
+              break;
+            }
+          }
+          this.go(pick.n2, pick.l2, {
+            t: 0,
+            lam: pick.lam,
+            dir: Math.random() * 2 * Math.PI,
+          });
+        },
+        absorb() {
+          const [n, l] = this.sA;
+          if (n >= 4) return;
+          const n2 = n + 1,
+            l2 = l + 1 < n2 ? l + 1 : l - 1,
+            w = (this.E(n2) - this.E(n)) / HBAR;
+          this.go(n2, l2, {
+            t: 0,
+            lam: (2 * Math.PI * C) / w,
+            dir: Math.PI * 0.85,
+            inc: true,
+          });
+        },
+        ionise() {
+          const w = -this.E(this.sA[0]) / HBAR;
+          this.photons.push({
+            t: 0,
+            lam: (2 * Math.PI * C) / w,
+            dir: Math.PI * 0.85,
+            inc: true,
+          });
+          this.free = { t: 0, dir: Math.random() * 2 * Math.PI };
+        },
+        step(dt) {
+          this.phase += dt * 2 * Math.PI;
+          for (const p of this.photons) p.t += dt;
+          this.photons = this.photons.filter((p) => p.t < 3);
+          if (this.free) {
+            this.free.t += dt;
+            if (this.free.t > 3.5) {
+              this.free = null;
+            }
+          }
+        },
+        draw(c, W, H, s) {
+          // the electron: |ψ|² on a slice through the nucleus, exact for one electron
+          const res = 3,
+            w = Math.ceil(W / res),
+            h = Math.ceil(H / res),
+            key = `${w}x${h}:${s.toPrecision(5)}:${this.o.A}:${this.o.B}:${this.o.Z}`;
+          if (!this.free) {
+            if (!this.cache || this.cache.key !== key) {
+              const fa = new Float32Array(w * h),
+                fb = new Float32Array(w * h);
+              for (let j = 0; j < h; j++)
+                for (let i = 0; i < w; i++) {
+                  const x = (i * res - W / 2) / s,
+                    z = (H / 2 - j * res) / s;
+                  fa[j * w + i] = orbital(...this.sA, x, z, this.a);
+                  if (this.sB)
+                    fb[j * w + i] = orbital(...this.sB, x, z, this.a);
+                }
+              let mx = 1e-300;
+              for (let k = 0; k < w * h; k++)
+                mx = Math.max(
+                  mx,
+                  this.sB ? fa[k] ** 2 + fb[k] ** 2 : fa[k] ** 2
+                );
+              const cv = document.createElement("canvas");
+              cv.width = w;
+              cv.height = h;
+              this.cache = {
+                key,
+                fa,
+                fb,
+                mx,
+                img: c.createImageData(w, h),
+                cv,
+              };
+            }
+            const { fa, fb, mx, img, cv } = this.cache,
+              d = img.data,
+              cph = Math.cos(this.phase);
+            for (let k = 0; k < w * h; k++) {
+              const rho = this.sB
+                  ? (fa[k] ** 2 + fb[k] ** 2 + 2 * fa[k] * fb[k] * cph) / 2
+                  : fa[k] ** 2,
+                v = Math.min(1, Math.sqrt(rho / mx));
+              d[4 * k] = 255 - 175 * v;
+              d[4 * k + 1] = 255 - 205 * v;
+              d[4 * k + 2] = 255 - 70 * v;
+              d[4 * k + 3] = 255 * Math.min(1, v * 4);
+            }
+            cv.getContext("2d").putImageData(img, 0, 0);
+            c.imageSmoothingEnabled = true;
+            c.drawImage(cv, 0, 0, w * res, h * res);
+          } else {
+            const u = this.free.t * Math.min(W, H) * 0.18,
+              x = W / 2 + Math.cos(this.free.dir) * u,
+              y = H / 2 - Math.sin(this.free.dir) * u;
+            c.fillStyle = "rgba(85,60,154,.25)";
+            c.beginPath();
+            c.arc(x, y, 18 + this.free.t * 10, 0, 7);
+            c.fill();
+            c.fillStyle = "#553c9a";
+            c.font = "13px system-ui";
+            c.fillText("free electron (a spreading wave packet)", x + 22, y);
+          }
+          // the nucleus, a dot: at its true size it would be ${Rn*s} px here
+          const Z = this.o.Z,
+            A = MASSNUM[Z - 1],
+            Rn = 1.2e-15 * A ** (1 / 3);
+          c.fillStyle = "#c53030";
+          c.beginPath();
+          c.arc(W / 2, H / 2, 4, 0, 7);
+          c.fill();
+          c.fillStyle = "#1a202c";
+          c.font = "12px system-ui";
+          c.fillText(
+            `nucleus: ${Z} p + ${A - Z} n, true radius ${plain(fmtE(Rn, 1))} m (${plain(fmtE(Rn * s, 1))} px here)`,
+            W / 2 + 8,
+            H / 2 - 8
+          );
+          for (const p of this.photons) {
+            if (p.inc && p.t > 1.5) continue;
+            const col = wavelengthColor(p.lam),
+              dist = (p.inc ? 1.5 - p.t : p.t) * Math.min(W, H) * 0.3,
+              ux = Math.cos(p.dir),
+              uy = Math.sin(p.dir);
+            c.strokeStyle = col;
+            c.lineWidth = 2.2;
+            c.beginPath();
+            for (let q = -40; q <= 40; q += 2) {
+              const amp = 9 * Math.exp(-(q * q) / 500) * Math.sin(q / 3.5),
+                x = W / 2 + ux * (dist + q) - uy * amp,
+                y = H / 2 - uy * (dist + q) - ux * amp;
+              q === -40 ? c.moveTo(x, y) : c.lineTo(x, y);
+            }
+            c.stroke();
+            c.fillStyle = "#1a202c";
+            c.font = "12px system-ui";
+            c.fillText(
+              `photon ${(p.lam * 1e9).toFixed(3)} nm`,
+              W / 2 + ux * dist + 14,
+              H / 2 - uy * dist - 14
+            );
+          }
+          c.fillStyle = "#718096";
+          c.fillText(
+            this.free
+              ? "ionised"
+              : `electron in ${stName(this.sA)}${this.sB ? " + " + stName(this.sB) : ""}: |ψ|² on a slice through the nucleus`,
+            14,
+            H - 40
+          );
+        },
+        readout() {
+          const Z = this.o.Z,
+            n = this.sA[0],
+            L = this.lines(),
+            tot = L.reduce((s, x) => s + x.A, 0);
+          const rows = L.map(
+            (x) =>
+              `<tr><td>→ ${x.n2}${"spdf"[x.l2]}: wavelength (vacuum)</td><td class="num">${(x.lam * 1e9).toFixed(4)} nm</td></tr><tr><td>&nbsp; rate A</td><td class="num">${fmtE(x.A, 4)} s⁻¹</td></tr>`
+          ).join("");
+          return `<h2>Atom · 10<sup>−9</sup> m</h2><div class="sub">${ELEMENTS[Z - 1]}${Z > 1 ? ` with one electron left (${ELEMENTS[Z - 1]}${sup(Z - 1)}⁺)` : ""}: a nucleus and an electron, solved exactly</div>
+            <div class="eq">iħ ∂ψ/∂t = [−ħ²∇²/2μ − Zke²/r] ψ</div>
+            <div class="eq">E<sub>n</sub> = −Z²μc²α²/2n²,&nbsp; a = a₀(m<sub>e</sub>/μ)/Z</div>
+            <h3>Exact values</h3><table>
+            <tr><td>E<sub>${n}</sub></td><td class="num">${(this.E(n) / QE).toFixed(9)} eV</td></tr>
+            <tr><td>ionisation energy from here</td><td class="num">${(-this.E(n) / QE).toFixed(9)} eV</td></tr>
+            ${this.sB ? `<tr><td>beat period between the two states</td><td class="num">${fmtE((2 * Math.PI) / this.omega, 4)} s</td></tr>` : ""}
+            <tr><td>reduced mass μ / mₑ</td><td class="num">${(this.mu / ME).toFixed(10)}</td></tr>
+            ${rows || `<tr><td>the ground state cannot emit</td><td></td></tr>`}
+            ${tot ? `<tr><td>lifetime of ${stName(this.sA)}</td><td class="num">${fmtE(1 / tot, 4)} s</td></tr>` : ""}</table>
+            <p class="note">Check: hydrogen 2p → 1s gives 121.5673 nm and A = 6.2649×10<sup>8</sup> s<sup>−1</sup> (1.596 ns), the textbook values. Left out: fine structure (relative size α²/4 ≈ 10<sup>−5</sup>), the Lamb shift and the nucleus's size. Atoms with several electrons have no exact solution; the full build would solve them numerically (Hartree–Fock) and say so.</p>
+            <h3>Received and passed</h3><div class="pass">From the nucleus: only its <b>charge Z</b> and <b>mass</b> (through μ). Up to molecules: ionisation energy and size, which set Lennard-Jones σ and ε; up to the beam: the ion's charge and mass.</div>`;
+        },
+      });
+
+      // ================================================================ bond: the vibrating molecule as a quantum oscillator
+      const BONDS = {
+        H2: [575, 0.50391, "H₂"],
+        HCl: [516, 0.9796, "HCl"],
+        CO: [1902, 6.8562, "CO"],
+      };
+      LEVELS.push({
+        key: "bond",
+        name: "Bond",
         width: 1.6e-10,
         pow: -10,
-        mu: 8.369e-28,
-        k: 575, // H₂ reduced mass, bond stiffness
+        o: { mol: "H2", d: 3, nstate: -1 },
+        clock() {
+          return `1 s on screen = half a vibration (${plain(fmtE(Math.PI / this.w0, 2))} s)`;
+        },
+        controls() {
+          return [
+            {
+              label: "molecule",
+              select: Object.entries(BONDS).map(([k, v]) => [k, v[2]]),
+              k: "mol",
+              reset: true,
+            },
+            {
+              label: "state",
+              select: [
+                [-1, "coherent (a displaced ground state)"],
+                [0, "eigenstate n = 0"],
+                [1, "n = 1"],
+                [2, "n = 2"],
+                [3, "n = 3"],
+              ],
+              k: "nstate",
+              reset: true,
+              num: true,
+            },
+            {
+              label: "displacement d (in x₀)",
+              min: 0,
+              max: 5,
+              k: "d",
+              reset: true,
+              f: (v) => v.toFixed(2),
+            },
+          ];
+        },
         reset() {
-          this.w0 = Math.sqrt(this.k / this.mu);
+          const [k, muU] = BONDS[this.o.mol];
+          this.k = k;
+          this.mu = muU * U;
+          this.w0 = Math.sqrt(k / this.mu);
           this.x0 = Math.sqrt(HBAR / (this.mu * this.w0));
           const N = (this.N = 256),
-            Lx = 20; // grid in oscillator lengths
+            Lx = 20;
           this.dx = Lx / N;
           this.xs = Float64Array.from(
             { length: N },
@@ -730,10 +1992,22 @@
           );
           this.re = new Float64Array(N);
           this.im = new Float64Array(N);
-          this.d = 3; // displaced ground state: a coherent state
-          for (let i = 0; i < N; i++)
-            this.re[i] =
-              Math.exp(-((this.xs[i] - this.d) ** 2) / 2) / Math.PI ** 0.25;
+          const n = this.o.nstate;
+          for (let i = 0; i < N; i++) {
+            const x = this.xs[i];
+            if (n < 0)
+              this.re[i] =
+                Math.exp(-((x - this.o.d) ** 2) / 2) / Math.PI ** 0.25;
+            else {
+              let h0 = 1,
+                h1 = 2 * x;
+              for (let j = 1; j < n; j++)
+                [h0, h1] = [h1, 2 * x * h1 - 2 * j * h0];
+              this.re[i] =
+                ((n === 0 ? 1 : h1) * Math.exp(-(x * x) / 2)) /
+                Math.sqrt(2 ** n * fact(n) * Math.sqrt(Math.PI));
+            }
+          }
           this.t = 0;
           this.ks = Float64Array.from(
             { length: N },
@@ -751,23 +2025,31 @@
               [im[i], im[j]] = [im[j], im[i]];
             }
           }
+          if (!this.tw || this.tw.n !== n) {
+            this.tw = {
+              n,
+              c: Float64Array.from({ length: n / 2 }, (_, j) =>
+                Math.cos((2 * Math.PI * j) / n)
+              ),
+              s: Float64Array.from({ length: n / 2 }, (_, j) =>
+                Math.sin((2 * Math.PI * j) / n)
+              ),
+            };
+          } // exact twiddles, no running product
           for (let len = 2; len <= n; len <<= 1) {
-            const ang = ((inv ? 2 : -2) * Math.PI) / len,
-              wr = Math.cos(ang),
-              wi = Math.sin(ang);
-            for (let i = 0; i < n; i += len) {
-              let cr = 1,
-                ci = 0;
+            const st = n / len;
+            for (let i = 0; i < n; i += len)
               for (let j = 0; j < len / 2; j++) {
-                const ar = re[i + j + len / 2] * cr - im[i + j + len / 2] * ci,
-                  ai = re[i + j + len / 2] * ci + im[i + j + len / 2] * cr;
-                re[i + j + len / 2] = re[i + j] - ar;
-                im[i + j + len / 2] = im[i + j] - ai;
+                const cr = this.tw.c[j * st],
+                  ci = (inv ? 1 : -1) * this.tw.s[j * st],
+                  p = i + j + len / 2,
+                  ar = re[p] * cr - im[p] * ci,
+                  ai = re[p] * ci + im[p] * cr;
+                re[p] = re[i + j] - ar;
+                im[p] = im[i + j] - ai;
                 re[i + j] += ar;
                 im[i + j] += ai;
-                [cr, ci] = [cr * wr - ci * wi, cr * wi + ci * wr];
               }
-            }
           }
           if (inv)
             for (let i = 0; i < n; i++) {
@@ -775,27 +2057,36 @@
               im[i] /= n;
             }
         },
-        rot(re, im, i, ph) {
+        rot(i, ph) {
           const c = Math.cos(ph),
             s = Math.sin(ph),
-            a = re[i],
-            b = im[i];
-          re[i] = a * c - b * s;
-          im[i] = a * s + b * c;
+            a = this.re[i],
+            b = this.im[i];
+          this.re[i] = a * c - b * s;
+          this.im[i] = a * s + b * c;
+        },
+        strang(h) {
+          // one Strang step: half the potential, the whole kinetic (in Fourier space), half the potential
+          for (let i = 0; i < this.N; i++)
+            this.rot(i, -0.25 * h * this.xs[i] ** 2);
+          this.fft(this.re, this.im, false);
+          for (let j = 0; j < this.N; j++)
+            this.rot(j, -0.5 * h * this.ks[j] ** 2);
+          this.fft(this.re, this.im, true);
+          for (let i = 0; i < this.N; i++)
+            this.rot(i, -0.25 * h * this.xs[i] ** 2);
         },
         step(dt) {
-          // ħ = μ = ω = 1; one screen second = 1/2 of an oscillation
-          const h = 0.002,
-            n = Math.round((Math.PI * dt) / h);
+          // Yoshida's fourth-order composition of three Strang steps: error O(h⁴) instead of O(h²)
+          const h = 0.005,
+            n = Math.round((Math.PI * dt) / h),
+            c = 2 ** (1 / 3),
+            w1 = 1 / (2 - c),
+            w0 = -c / (2 - c);
           for (let s = 0; s < n; s++) {
-            for (let i = 0; i < this.N; i++)
-              this.rot(this.re, this.im, i, -0.5 * h * 0.5 * this.xs[i] ** 2);
-            this.fft(this.re, this.im, false);
-            for (let j = 0; j < this.N; j++)
-              this.rot(this.re, this.im, j, -h * 0.5 * this.ks[j] ** 2);
-            this.fft(this.re, this.im, true);
-            for (let i = 0; i < this.N; i++)
-              this.rot(this.re, this.im, i, -0.5 * h * 0.5 * this.xs[i] ** 2);
+            this.strang(w1 * h);
+            this.strang(w0 * h);
+            this.strang(w1 * h);
             this.t += h;
           }
         },
@@ -821,11 +2112,11 @@
           }
           return { nrm, x: x / nrm, E: V / nrm + K / s };
         },
-        draw(c, W, H, scale) {
-          const sx = this.x0 * scale; // pixels per oscillator length
-          const base = H * 0.72,
-            amp = H * 0.45;
-          const X = (x) => W / 2 + x * sx;
+        draw(c, W, H, s) {
+          const sx = this.x0 * s,
+            base = H * 0.72,
+            amp = H * 0.45,
+            X = (x) => W / 2 + x * sx;
           c.strokeStyle = "#a0aec0";
           c.lineWidth = 1.5;
           c.beginPath();
@@ -859,203 +2150,717 @@
           c.lineTo(X(this.xs[this.N - 1]), base);
           c.fill();
           c.stroke();
-          c.strokeStyle = "rgba(197,48,48,.7)";
-          c.lineWidth = 1.2;
-          c.beginPath();
-          for (let i = 0; i < this.N; i++) {
-            const y = base - this.re[i] * amp * 0.6;
-            i ? c.lineTo(X(this.xs[i]), y) : c.moveTo(X(this.xs[i]), y);
-          }
-          c.stroke();
           c.fillStyle = "#718096";
           c.font = "12px system-ui";
           c.fillText(
-            "H₂ bond stretch: |ψ|² purple, Re ψ red, levels dashed; one screen second = half a vibration (3.8 fs)",
+            `${BONDS[this.o.mol][2]} bond stretch: |ψ|² purple, the potential grey, energy levels dashed`,
             14,
-            H - 44
+            H - 40
           );
         },
-        panel() {
-          const { nrm, x, E } = this.expect();
-          const xEx = this.d * Math.cos(this.t),
-            EEx = 0.5 + this.d ** 2 / 2;
-          const eV = 1.602176634e-19;
-          return `
-            <h2>Quantum · 10<sup>−10</sup> m</h2><div class="sub">The H₂ bond as a quantum oscillator: Schrödinger's equation on a grid</div>
-            <h3>Equations</h3>
-            <div class="eq">iħ ∂ψ/∂t = −(ħ²/2μ) ∂²ψ/∂x² + ½ k x² ψ</div>
-            <div class="eq">E<sub>n</sub> = ħω(n + ½),&nbsp; ⟨x⟩(t) = d cos ωt&nbsp; (coherent state)</div>
-            <h3>Measured against exact</h3>
-            <table>
-              <tr><td>⟨x⟩ / x₀, measured</td><td class="num">${x.toFixed(10)}</td></tr>
-              <tr><td>d cos ωt, exact</td><td class="num">${xEx.toFixed(10)}</td></tr>
-              <tr><td>⟨H⟩ / ħω, measured</td><td class="num">${E.toFixed(10)}</td></tr>
-              <tr><td>½ + d²/2, exact</td><td class="num">${EEx.toFixed(10)}</td></tr>
-              <tr><td>norm ∫|ψ|²</td><td class="num">${nrm.toFixed(12)}</td></tr>
-            </table>
-            <p class="note">Split-step Fourier is exact for this potential up to the step's commutator error; the grid is ${this.N} points over 20 x₀ (x₀ = √(ħ/μω) = ${fmtE(this.x0)} m).</p>
-            <h3>Passed up</h3>
-            <div class="pass">To molecules: the bond <b>stiffness k = μω² = ${this.k} N/m</b> (ω = ${fmtE(this.w0)} rad/s) and the <b>zero-point energy ½ħω = ${((0.5 * HBAR * this.w0) / eV).toFixed(4)} eV</b>. Valid because the electrons move ~40× faster than the nuclei (Born–Oppenheimer), so a bond acts as a spring with these constants. Nothing else crosses: no wavefunction reaches the molecule level.</div>`;
+        readout() {
+          const { nrm, x, E } = this.expect(),
+            n = this.o.nstate,
+            xEx = n < 0 ? this.o.d * Math.cos(this.t) : 0,
+            EEx = n < 0 ? 0.5 + this.o.d ** 2 / 2 : n + 0.5;
+          return `<h2>Bond · 10<sup>−10</sup> m</h2><div class="sub">${BONDS[this.o.mol][2]}: the bond as a quantum oscillator, Schrödinger on a grid</div>
+            <div class="eq">iħ ∂ψ/∂t = −(ħ²/2μ) ∂²ψ/∂x² + ½kx²ψ,&nbsp; E<sub>n</sub> = ħω(n + ½)</div>
+            <h3>Measured against exact</h3><table>
+            <tr><td>⟨x⟩/x₀, measured</td><td class="num">${x.toFixed(10)}</td></tr><tr><td>exact</td><td class="num">${xEx.toFixed(10)}</td></tr>
+            <tr><td>⟨H⟩/ħω, measured</td><td class="num">${E.toFixed(10)}</td></tr><tr><td>exact</td><td class="num">${EEx.toFixed(10)}</td></tr>
+            <tr><td>norm ∫|ψ|²</td><td class="num">${nrm.toFixed(12)}</td></tr></table>
+            <h3>Passed up</h3><div class="pass">To molecules: the bond's <b>k = ${this.k} N/m</b> and zero-point energy <b>½ħω = ${((0.5 * HBAR * this.w0) / QE).toFixed(4)} eV</b>. Valid by Born–Oppenheimer: the electrons move far faster than the nuclei.</div>`;
         },
       });
 
-      // ------------------------------------------------------------ the stage
+      // ================================================================ nucleus: protons and neutrons, decays and fusion
+      // atomic masses (u) from AME2020; half-lives from NUBASE2020
+      const MASS = {
+        n: 1.00866491595,
+        H2: 2.01410177812,
+        H3: 3.01604928132,
+        He3: 3.01602932197,
+        He4: 4.00260325413,
+        C14: 14.0032419884,
+        N14: 14.0030740052,
+        Co60: 59.9338163,
+        Ni60: 59.9307859,
+        Po210: 209.9828736,
+        Pb206: 205.9744653,
+        U238: 238.0507884,
+        Th234: 234.0436014,
+      };
+      const NUCLIDES = {
+        H3: {
+          name: "³H (tritium)",
+          Z: 1,
+          A: 3,
+          mode: "β⁻",
+          d: "He3",
+          half: 12.32 * YEAR,
+          dname: "³He",
+        },
+        C14: {
+          name: "¹⁴C",
+          Z: 6,
+          A: 14,
+          mode: "β⁻",
+          d: "N14",
+          half: 5700 * YEAR,
+          dname: "¹⁴N",
+        },
+        Co60: {
+          name: "⁶⁰Co",
+          Z: 27,
+          A: 60,
+          mode: "β⁻",
+          d: "Ni60",
+          half: 5.2714 * YEAR,
+          dname: "⁶⁰Ni",
+        },
+        Po210: {
+          name: "²¹⁰Po",
+          Z: 84,
+          A: 210,
+          mode: "α",
+          d: "Pb206",
+          half: 138.376 * 86400,
+          dname: "²⁰⁶Pb",
+        },
+        U238: {
+          name: "²³⁸U",
+          Z: 92,
+          A: 238,
+          mode: "α",
+          d: "Th234",
+          half: 4.468e9 * YEAR,
+          dname: "²³⁴Th",
+        },
+        DT: { name: "D + T fusion", Z: 2, A: 5, mode: "fusion" },
+      };
+      function pack(A, Z, seed) {
+        // nucleons placed inside R = 1.2 A^⅓ fm, each of radius 0.85 fm; protons picked by a seeded shuffle
+        let s = seed;
+        const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+        const R = Math.max(0, 1.2 * A ** (1 / 3) - 0.85),
+          pts = [];
+        for (let i = 0; i < A; i++) {
+          const r = R * Math.cbrt((i + 0.5) / A),
+            th = Math.acos(1 - 2 * rnd()),
+            ph = 2 * Math.PI * rnd();
+          pts.push({
+            p: [
+              r * Math.sin(th) * Math.cos(ph),
+              r * Math.sin(th) * Math.sin(ph),
+              r * Math.cos(th),
+            ],
+            proton: false,
+          });
+        }
+        const idx = pts.map((_, i) => i);
+        for (let i = A - 1; i > 0; i--) {
+          const j = Math.floor(rnd() * (i + 1));
+          [idx[i], idx[j]] = [idx[j], idx[i]];
+        }
+        for (let k = 0; k < Z; k++) pts[idx[k]].proton = true;
+        return pts;
+      }
+      LEVELS.push({
+        key: "nucleus",
+        name: "Nucleus",
+        width: 4e-14,
+        pow: -14,
+        o: { iso: "Po210" },
+        clock() {
+          const N = NUCLIDES[this.o.iso];
+          return N.half
+            ? `1 s on screen = ${plain(fmtE(N.half / 4, 2))} s (a half-life is 4 s)`
+            : "fusion: one collision, slowed down";
+        },
+        controls() {
+          return [
+            {
+              label: "nucleus",
+              select: Object.entries(NUCLIDES).map(([k, v]) => [k, v.name]),
+              k: "iso",
+              reset: true,
+            },
+            { label: "Watch one decay now", button: () => this.fire() },
+            { label: "Start the sample again", button: () => this.reset() },
+          ];
+        },
+        reset() {
+          const N = (this.N = NUCLIDES[this.o.iso]);
+          this.t = 0;
+          this.sample = 100000;
+          this.left = this.sample;
+          this.hist = [];
+          this.ev = null;
+          this.spin = 0;
+          this.ft = 0;
+          if (N.mode === "fusion") {
+            this.dN = pack(2, 1, 7);
+            this.tN = pack(3, 1, 11);
+            this.he = pack(4, 2, 3);
+          } else this.parts = pack(N.A, N.Z, 12345);
+        },
+        fire() {
+          const N = this.N;
+          if (N.mode === "fusion") {
+            this.ft = 0;
+            return;
+          }
+          const daughter =
+            N.mode === "α"
+              ? pack(N.A - 4, N.Z - 2, 999)
+              : this.parts.map((o) => ({ ...o }));
+          if (N.mode === "β⁻") {
+            const nn = daughter.find((o) => !o.proton);
+            if (nn) nn.proton = true;
+          } // n → p + e⁻ + ν̄
+          this.ev = {
+            t: 0,
+            daughter,
+            alpha: pack(4, 2, 5),
+            ang: Math.random() * 2 * Math.PI,
+          };
+        },
+        Q() {
+          const N = this.N;
+          if (N.mode === "fusion")
+            return (MASS.H2 + MASS.H3 - MASS.He4 - MASS.n) * U_MEV;
+          if (N.mode === "α")
+            return (MASS[this.o.iso] - MASS[N.d] - MASS.He4) * U_MEV;
+          return (MASS[this.o.iso] - MASS[N.d]) * U_MEV; // β⁻ with atomic masses: the electron is counted
+        },
+        kin() {
+          // two bodies from rest, relativistic: E₁ = (M² + m₁² − m₂²)/(2M), T₁ = E₁ − m₁
+          const N = this.N,
+            two = (M, m1, m2) => (M * M + m1 * m1 - m2 * m2) / (2 * M) - m1;
+          if (N.mode === "α") {
+            const ma = MASS.He4 * U_MEV,
+              md = MASS[N.d] * U_MEV,
+              M = ma + md + this.Q();
+            return { a: two(M, ma, md), d: two(M, md, ma) };
+          }
+          if (N.mode === "fusion") {
+            const mn = MASS.n * U_MEV,
+              mh = MASS.He4 * U_MEV,
+              M = mn + mh + this.Q();
+            return { n: two(M, mn, mh), he: two(M, mh, mn) };
+          }
+          return {};
+        },
+        step(dt) {
+          const N = this.N;
+          this.spin += dt * 0.4;
+          if (N.mode === "fusion") {
+            this.ft += dt;
+            if (this.ft > 6) this.ft = 0;
+            return;
+          }
+          // the sample: each nucleus decays at random with rate λ = ln 2 / T½ (binomial, normal approximation)
+          const T = dt * (N.half / 4),
+            p = -Math.expm1((-Math.LN2 / N.half) * T),
+            mean = this.left * p;
+          const k = Math.max(
+            0,
+            Math.min(
+              this.left,
+              Math.round(
+                mean + Math.sqrt(Math.max(0, mean * (1 - p))) * gauss()
+              )
+            )
+          );
+          this.left -= k;
+          this.t += T;
+          this.hist.push([this.t, this.left]);
+          if (this.hist.length > 800) this.hist.shift();
+          if (!this.ev && Math.random() < p) this.fire();
+          if (this.ev) {
+            this.ev.t += dt;
+            if (this.ev.t > 3) {
+              this.ev = null;
+              this.parts = pack(N.A, N.Z, (Math.random() * 1e9) | 0);
+            }
+          }
+        },
+        drawBall(c, list, cx, cy, s, rot) {
+          const r = 0.85e-15 * s,
+            pts = list
+              .map((o) => {
+                const [x, y, z] = o.p;
+                return {
+                  X: x * Math.cos(rot) + z * Math.sin(rot),
+                  Y: y,
+                  Zz: -x * Math.sin(rot) + z * Math.cos(rot),
+                  proton: o.proton,
+                };
+              })
+              .sort((a, b) => a.Zz - b.Zz);
+          for (const q of pts)
+            ball(
+              c,
+              cx + q.X * 1e-15 * s,
+              cy - q.Y * 1e-15 * s,
+              r,
+              q.proton ? "#feb2b2" : "#e2e8f0",
+              q.proton ? "#c53030" : "#4a5568"
+            );
+        },
+        draw(c, W, H, s) {
+          const N = this.N,
+            cx = W / 2,
+            cy = H / 2;
+          c.fillStyle = "#1a202c";
+          c.font = "13px system-ui";
+          if (N.mode === "fusion") {
+            const f = this.ft,
+              k = this.kin();
+            if (f < 2) {
+              const gap = (1 - f / 2) * 14e-15 + 2.2e-15;
+              this.drawBall(c, this.dN, cx - gap * s, cy, s, this.spin);
+              this.drawBall(c, this.tN, cx + gap * s, cy, s, -this.spin);
+              c.fillText("D", cx - gap * s - 5, cy - 36);
+              c.fillText("T", cx + gap * s - 4, cy - 36);
+            } else {
+              // momentum is conserved: the neutron moves 4/1 as fast as the helium nucleus (non-relativistic picture)
+              const u = (f - 2) * 7e-15,
+                vh = Math.sqrt(k.he / 4),
+                vn = Math.sqrt(k.n / 1),
+                sc = u / vn;
+              this.drawBall(c, this.he, cx - vh * sc * s, cy, s, this.spin);
+              this.drawBall(
+                c,
+                [{ p: [0, 0, 0], proton: false }],
+                cx + u * s,
+                cy,
+                s,
+                0
+              );
+              c.fillText(
+                `⁴He ${k.he.toFixed(4)} MeV`,
+                cx - vh * sc * s - 50,
+                cy - 42
+              );
+              c.fillText(`n ${k.n.toFixed(4)} MeV`, cx + u * s - 20, cy - 26);
+            }
+          } else {
+            const ev = this.ev;
+            if (!ev) this.drawBall(c, this.parts, cx, cy, s, this.spin);
+            else {
+              const u = ev.t * 9e-15,
+                ux = Math.cos(ev.ang),
+                uy = Math.sin(ev.ang);
+              this.drawBall(c, ev.daughter, cx, cy, s, this.spin);
+              if (N.mode === "α") {
+                const ax = cx + ux * u * s,
+                  ay = cy - uy * u * s;
+                this.drawBall(c, ev.alpha, ax, ay, s, 0);
+                c.fillText(
+                  `α ${this.kin().a.toFixed(4)} MeV`,
+                  ax + 22,
+                  ay - 16
+                );
+              } else {
+                const ex = cx + ux * 2 * u * s,
+                  ey = cy - uy * 2 * u * s;
+                c.fillStyle = "#2b6cb0";
+                c.beginPath();
+                c.arc(ex, ey, 4, 0, 7);
+                c.fill();
+                c.fillStyle = "#1a202c";
+                c.fillText("e⁻", ex + 8, ey - 6);
+                c.strokeStyle = "#a0aec0";
+                c.setLineDash([4, 4]);
+                c.beginPath();
+                c.moveTo(cx, cy);
+                const nx = cx - uy * 2 * u * s - ux * u * s,
+                  ny = cy - ux * 2 * u * s + uy * u * s;
+                c.lineTo(nx, ny);
+                c.stroke();
+                c.setLineDash([]);
+                c.fillText("ν̄ₑ", nx + 6, ny + 14);
+              }
+              c.font = "600 14px system-ui";
+              c.fillText(`${N.name} → ${N.dname}`, 14, 96);
+            }
+            // the sample's N(t) against the exact law
+            const gx = Math.max(10, W - 360),
+              gy = H - 160,
+              gw = 200,
+              gh = 90,
+              tmax = Math.max(this.t, N.half * 3);
+            c.fillStyle = "rgba(255,255,255,.9)";
+            c.fillRect(gx - 6, gy - 20, gw + 12, gh + 26);
+            c.strokeStyle = "#cbd5e0";
+            c.lineWidth = 1;
+            c.strokeRect(gx, gy, gw, gh);
+            c.strokeStyle = "#1a202c";
+            c.beginPath();
+            for (let i = 0; i <= 60; i++) {
+              const t = (tmax * i) / 60,
+                y = gy + gh - gh * 2 ** (-t / N.half);
+              i ? c.lineTo(gx + (gw * i) / 60, y) : c.moveTo(gx, y);
+            }
+            c.stroke();
+            c.fillStyle = "#c53030";
+            for (const [t, n] of this.hist)
+              c.fillRect(
+                gx + (gw * t) / tmax - 1,
+                gy + gh - (gh * n) / this.sample - 1,
+                2,
+                2
+              );
+            c.fillStyle = "#4a5568";
+            c.font = "11px system-ui";
+            c.fillText(
+              "10⁵ nuclei: N(t) red, exact 2^(−t/T½) black",
+              gx,
+              gy - 6
+            );
+          }
+          c.fillStyle = "#718096";
+          c.font = "12px system-ui";
+          c.fillText(
+            "protons red, neutrons grey, at their true size (r ≈ 0.85 fm)",
+            14,
+            H - 40
+          );
+        },
+        readout() {
+          const N = this.N,
+            Q = this.Q(),
+            k = this.kin();
+          if (N.mode === "fusion")
+            return `<h2>Nucleus · 10<sup>−14</sup> m</h2><div class="sub">Deuterium + tritium → helium-4 + neutron</div>
+            <div class="eq">Q = (m<sub>D</sub> + m<sub>T</sub> − m<sub>α</sub> − m<sub>n</sub>)c²</div>
+            <h3>Exact from measured masses (AME2020)</h3><table>
+            <tr><td>Q</td><td class="num">${Q.toFixed(6)} MeV</td></tr><tr><td>neutron gets (two-body, relativistic)</td><td class="num">${k.n.toFixed(6)} MeV</td></tr><tr><td>helium gets</td><td class="num">${k.he.toFixed(6)} MeV</td></tr>
+            <tr><td>Coulomb barrier at touching, ke²/(R<sub>D</sub> + R<sub>T</sub>)</td><td class="num">${((KC * QE * QE) / (1.2e-15 * (2 ** (1 / 3) + 3 ** (1 / 3))) / MEV).toFixed(3)} MeV</td></tr></table>
+            <p class="note">In a star or a reactor the nuclei meet at ~0.01–0.1 MeV, far below that barrier: they tunnel through it. The shares assume they meet slowly. Q uses atomic masses; the electrons cancel.</p>
+            <h3>Passed up</h3><div class="pass">To the atom: the new nucleus's <b>Z and mass</b>. To the beam: the products as particles, with their energies.</div>`;
+          const exact = 2 ** (-this.t / N.half),
+            meas = this.left / this.sample;
+          return `<h2>Nucleus · 10<sup>−14</sup> m</h2><div class="sub">${N.name}: ${N.Z} protons, ${N.A - N.Z} neutrons; decays by ${N.mode} to ${N.dname}</div>
+            <div class="eq">N(t) = N₀ 2<sup>−t/T½</sup>,&nbsp; Q = Δm c²</div>
+            <h3>Exact from measured masses</h3><table>
+            <tr><td>half-life (NUBASE2020)</td><td class="num">${plain(fmtE(N.half / YEAR, 4))} y</td></tr>
+            <tr><td>Q value (AME2020 masses)</td><td class="num">${Q.toFixed(6)} MeV</td></tr>
+            ${N.mode === "α" ? `<tr><td>α energy (two-body, relativistic)</td><td class="num">${k.a.toFixed(5)} MeV</td></tr><tr><td>recoil of ${N.dname}</td><td class="num">${(k.d * 1000).toFixed(3)} keV</td></tr>` : `<tr><td>β energy: shared with the antineutrino, up to</td><td class="num">${Q.toFixed(6)} MeV</td></tr>`}
+            <tr><td>radius ≈ 1.2 A<sup>⅓</sup> fm</td><td class="num">${(1.2 * N.A ** (1 / 3)).toFixed(3)} fm</td></tr></table>
+            <h3>A sample of 10⁵ nuclei</h3><table>
+            <tr><td>fraction left, measured / exact</td><td class="num">${meas.toFixed(5)} / ${exact.toFixed(5)}</td></tr>
+            <tr><td>expected spread</td><td class="num">±${Math.sqrt((exact * (1 - exact)) / this.sample).toFixed(5)}</td></tr></table>
+            <p class="note">Each nucleus decays at random; only the average law is exact. The α energy uses atomic masses, good to about 0.1 keV.</p>
+            <h3>Passed up</h3><div class="pass">To the atom: only <b>Z</b> and the <b>mass</b>. When a decay changes Z, the atom level gets a new element; the nucleus's inside never crosses.</div>`;
+        },
+      });
+
+      // ------------------------------------------------------------ the stage: one continuous log zoom
       const view = document.getElementById("view"),
-        ctx = view.getContext("2d");
-      const panel = document.getElementById("panel"),
-        scaleEl = document.getElementById("scale");
-      const levelsEl = document.getElementById("levels");
-      const off = new Map(
-        LEVELS.map((L) => [L.key, document.createElement("canvas")])
-      );
+        ctx = view.getContext("2d"),
+        stage = document.getElementById("stage");
+      const levelsEl = document.getElementById("levels"),
+        rail = document.getElementById("rail"),
+        knob = rail.querySelector(".knob");
       LEVELS.forEach((L) => L.reset());
-      let cur = 1; // start at the human level
-      let anim = null; // { from, to, t0, dur }
-      // landmarks the zoom passes, as on the "powers of ten" film
-      const MARKS = [
-        [1.2e7, "the Earth"],
-        [1e5, "a city"],
-        [1e3, "a town"],
-        [1e-1, "a hand"],
-        [1e-3, "an ant"],
-        [1e-4, "a hair's width"],
-        [1e-6, "a bacterium"],
-        [1e-7, "a virus"],
-        [1e-9, "a protein"],
-      ];
+      const ZMAX = 9.6,
+        ZMIN = -14.6; // log10 of the view's width in metres
+      let z = Math.log10(LEVELS[1].width),
+        target = null,
+        idleT = 0,
+        cur = 1;
+      const near = (zz) =>
+        LEVELS.reduce(
+          (b, L, i) =>
+            Math.abs(Math.log10(L.width) - zz) <
+            Math.abs(Math.log10(LEVELS[b].width) - zz)
+              ? i
+              : b,
+          0
+        );
+      // a landmark for every power of ten, drawn on that power's square frame, as in the Eames film Powers of Ten
+      const MARKS = {
+        9: "the Moon's orbit",
+        8: "a third of the way to the Moon",
+        7: "the Earth",
+        6: "a country",
+        5: "a big city",
+        4: "a town",
+        3: "a neighbourhood",
+        2: "a football pitch",
+        1: "a house",
+        0: "a person",
+        "-1": "a hand",
+        "-2": "a coin",
+        "-3": "an ant",
+        "-4": "a hair's width",
+        "-5": "a cell",
+        "-6": "a bacterium",
+        "-7": "a virus",
+        "-8": "a protein",
+        "-9": "a sugar molecule",
+        "-10": "an atom",
+        "-11": "an atom's inner shell",
+        "-12": "inside an atom: empty space",
+        "-13": "still empty: the nucleus is tiny",
+        "-14": "a heavy nucleus",
+        "-15": "a proton",
+      };
+      function drawFrames(c, W, H, s, quiet) {
+        // square frames at every power of ten, faint when a level is on screen, clear between levels
+        for (let p = -16; p <= 10; p++) {
+          const side = 10 ** p * s;
+          if (side < 10 || side > 2.2 * Math.max(W, H)) continue;
+          const fade = Math.min(
+              1,
+              Math.log10(side / 10) / 0.8,
+              Math.log10((2.2 * Math.max(W, H)) / side) / 0.5
+            ),
+            a = fade * (quiet ? 0.75 : 0.12);
+          const x = W / 2 - side / 2,
+            y = H * 0.45 - side / 2;
+          c.strokeStyle = `rgba(74,85,104,${a})`;
+          c.lineWidth = 1;
+          c.strokeRect(x, y, side, side);
+          if (side > 60) {
+            c.fillStyle = `rgba(26,32,44,${a})`;
+            c.font = `${side > 300 ? 15 : 12}px system-ui`;
+            c.fillText(
+              `10${sup(p)} m${MARKS[p] ? " · " + MARKS[p] : ""}`,
+              x + 6,
+              y + (side > 300 ? 20 : 15)
+            );
+          }
+        }
+      }
       LEVELS.forEach((L, i) => {
         const b = document.createElement("button");
-        b.textContent = `${L.name} · 10${sup(L.pow)} m`;
-        b.onclick = () => go(i);
+        b.textContent = L.name;
+        b.onclick = () => (target = Math.log10(LEVELS[i].width));
         levelsEl.append(b);
       });
-      function sup(n) {
-        return String(n)
-          .split("")
-          .map((c) => "⁰¹²³⁴⁵⁶⁷⁸⁹⁻"[c === "-" ? 10 : +c])
-          .join("");
-      }
-      function go(i) {
-        if (i === cur || i < 0 || i >= LEVELS.length || anim) return;
-        anim = {
-          from: cur,
-          to: i,
-          t0: performance.now(),
-          dur:
-            900 +
-            (260 * Math.abs(Math.log10(LEVELS[i].width / LEVELS[cur].width))) /
-              3,
-        };
-      }
-      let wheelAcc = 0;
-      view.parentElement.addEventListener(
+      LEVELS.forEach((L) => {
+        const t = document.createElement("div");
+        t.className = "tick";
+        t.textContent = `${L.name} 10${sup(L.pow)}`;
+        t.style.top = `${(100 * (ZMAX - Math.log10(L.width))) / (ZMAX - ZMIN)}%`;
+        rail.append(t);
+      });
+      stage.addEventListener(
         "wheel",
         (e) => {
           e.preventDefault();
-          wheelAcc += e.deltaY;
-          if (Math.abs(wheelAcc) > 220) {
-            go(cur + (wheelAcc > 0 ? -1 : 1));
-            wheelAcc = 0;
-          }
+          z = Math.min(ZMAX, Math.max(ZMIN, z + e.deltaY * 0.0022));
+          target = null;
+          idleT = 0;
         },
         { passive: false }
       );
-
-      function render(L, W, H, widthM) {
-        const cv = off.get(L.key);
-        if (cv.width !== W || cv.height !== H) {
-          cv.width = W;
-          cv.height = H;
-        }
-        const c = cv.getContext("2d");
-        c.clearRect(0, 0, W, H);
-        c.fillStyle = "#fff";
-        c.fillRect(0, 0, W, H);
-        L.draw(c, W, H, W / widthM);
-        return cv;
+      const pts = new Map();
+      let pinch0 = null,
+        railDrag = false;
+      function railMove(e) {
+        const r = rail.getBoundingClientRect(),
+          f = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
+        z = ZMAX - f * (ZMAX - ZMIN);
+        target = null;
+        idleT = 0;
       }
+      stage.addEventListener("pointerdown", (e) => {
+        if (e.target.closest("#levels")) return;
+        railDrag = !!e.target.closest("#rail");
+        pts.set(e.pointerId, [e.clientX, e.clientY]);
+        stage.setPointerCapture(e.pointerId);
+        if (railDrag) railMove(e);
+      });
+      stage.addEventListener("pointermove", (e) => {
+        if (!pts.has(e.pointerId)) return;
+        pts.set(e.pointerId, [e.clientX, e.clientY]);
+        if (railDrag) return railMove(e);
+        if (pts.size === 2) {
+          const [a, b] = [...pts.values()],
+            d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+          if (pinch0)
+            z = Math.min(
+              ZMAX,
+              Math.max(ZMIN, pinch0.z - Math.log10(d / pinch0.d))
+            );
+          else pinch0 = { d, z };
+          target = null;
+          idleT = 0;
+        }
+      });
+      const up = (e) => {
+        pts.delete(e.pointerId);
+        if (pts.size < 2) pinch0 = null;
+        railDrag = false;
+      };
+      stage.addEventListener("pointerup", up);
+      stage.addEventListener("pointercancel", up);
+      window.zoomTo = (i) => {
+        z = Math.log10(LEVELS[i].width);
+        target = null;
+        idleT = -1e9;
+      };
+      window.setView = (zz) => {
+        z = zz;
+        target = null;
+        idleT = -1e9;
+      }; // for the tour recorder
+      window.LEVELS = LEVELS;
+
+      // ------------------------------------------------------------ the panel
+      const readout = document.getElementById("readout"),
+        controlsEl = document.getElementById("controls"),
+        foot = document.getElementById("foot");
+      function buildControls() {
+        const L = LEVELS[cur];
+        controlsEl.innerHTML = "<h3>Environment and settings</h3>";
+        for (const s of L.controls()) {
+          if (s.button) {
+            const b = document.createElement("button");
+            b.className = "act";
+            b.textContent = s.label;
+            b.onclick = s.button;
+            controlsEl.append(b);
+            continue;
+          }
+          const row = document.createElement("div");
+          row.className = "ctl";
+          const get = s.get ?? (() => L.o[s.k]),
+            set = s.set ?? ((v) => (L.o[s.k] = v)),
+            after = () => {
+              if (s.reset) L.reset();
+              readout.innerHTML = L.readout();
+            };
+          const lab = document.createElement("label");
+          lab.textContent = s.label;
+          row.append(lab);
+          if (s.check) {
+            const c = document.createElement("input");
+            c.type = "checkbox";
+            c.checked = get();
+            c.onchange = () => {
+              set(c.checked);
+              after();
+              buildControls();
+            };
+            row.append(c);
+          } else if (s.select) {
+            const sel = document.createElement("select");
+            for (const [v, t] of s.select) {
+              const o = document.createElement("option");
+              o.value = v;
+              o.textContent = t;
+              sel.append(o);
+            }
+            sel.value = get();
+            sel.onchange = () => {
+              set(s.num ? +sel.value : sel.value);
+              after();
+              buildControls();
+            };
+            row.append(sel);
+          } else {
+            const val = document.createElement("span");
+            val.className = "v";
+            row.append(val);
+            const r = document.createElement("input");
+            r.type = "range";
+            r.min = 0;
+            r.max = 1000;
+            r.step = s.step && !s.log ? (1000 * s.step) / (s.max - s.min) : 1;
+            const toV = (u) => {
+              let v = s.log
+                ? s.min * (s.max / s.min) ** (u / 1000)
+                : s.min + ((s.max - s.min) * u) / 1000;
+              if (s.step && !s.log) v = Math.round(v / s.step) * s.step;
+              return v;
+            };
+            const toU = (v) =>
+              s.log
+                ? (1000 * Math.log(v / s.min)) / Math.log(s.max / s.min)
+                : (1000 * (v - s.min)) / (s.max - s.min);
+            r.value = toU(get());
+            val.innerHTML = s.f ? s.f(get()) : get();
+            r.oninput = () => {
+              const v = toV(+r.value);
+              set(v);
+              val.innerHTML = s.f ? s.f(v) : v;
+              after();
+            };
+            row.append(r);
+          }
+          controlsEl.append(row);
+        }
+        foot.innerHTML = `<h3>The rule between levels</h3><p class="note">Each level runs its own equations, in its own coordinates and on its own clock. A level hands another only a quantity that an average or a limit proves valid there (g, η, T, P, a bond's k, a nucleus's Z and mass), and says the condition. Nothing else crosses.</p>`;
+      }
+
+      // ------------------------------------------------------------ the frame
       let last = performance.now(),
-        panelT = 0;
+        panelT = 0,
+        shownCur = -1;
+      const alphaOf = (L) => {
+        const d = Math.abs(Math.log10(L.width) - z);
+        return d < 0.3 ? 1 : d > 0.8 ? 0 : 1 - (d - 0.3) / 0.5;
+      };
       function frame(now) {
         const dt = Math.min(0.05, (now - last) / 1000);
         last = now;
         const W = (view.width = view.clientWidth),
           H = (view.height = view.clientHeight);
-        ctx.clearRect(0, 0, W, H);
-        let widthM;
-        if (anim) {
-          const A = LEVELS[anim.from],
-            B = LEVELS[anim.to];
-          let s = Math.min(1, (now - anim.t0) / anim.dur);
-          const e = s < 0.5 ? 4 * s ** 3 : 1 - (-2 * s + 2) ** 3 / 2; // ease in-out
-          widthM =
-            10 **
-            (Math.log10(A.width) +
-              e * (Math.log10(B.width) - Math.log10(A.width)));
-          B.step(dt * 0.25);
-          const ca = render(A, W, H, A.width),
-            cb = render(B, W, H, B.width);
-          // each level's picture scaled to where the zoom now is
-          const draw = (cv, wLevel, alpha) => {
-            const k = wLevel / widthM;
-            ctx.globalAlpha = alpha;
-            ctx.drawImage(
-              cv,
-              W / 2 - (W * k) / 2,
-              H / 2 - (H * k) / 2,
-              W * k,
-              H * k
-            );
-          };
-          draw(ca, A.width, 1 - e);
-          draw(cb, B.width, e);
-          ctx.globalAlpha = 1;
-          // landmarks passing by
-          const lw = Math.log10(widthM);
-          for (const [m, name] of MARKS) {
-            const d = Math.log10(m) - lw;
-            if (Math.abs(d) < 0.6) {
-              ctx.fillStyle = `rgba(26,32,44,${1 - Math.abs(d) / 0.6})`;
-              ctx.font = "600 22px system-ui";
-              ctx.fillText(name, W / 2 - 60, 90);
-            }
+        idleT += dt;
+        if (target === null && idleT > 0.45 && !pts.size)
+          target = Math.log10(LEVELS[near(z)].width);
+        if (target !== null) {
+          const d = target - z;
+          z += d * Math.min(1, dt * 4.5);
+          if (Math.abs(d) < 1e-3) {
+            z = target;
+            target = null;
+            idleT = -1e9;
           }
-          if (s >= 1) {
-            cur = anim.to;
-            anim = null;
-            panelT = 1e9;
-          }
-        } else {
-          const L = LEVELS[cur];
-          widthM = L.width;
-          L.step(dt);
-          ctx.drawImage(render(L, W, H, L.width), 0, 0);
         }
-        // scale bar: a round power of ten near a fifth of the view
+        cur = near(z);
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(0, 0, W, H);
+        const widthM = 10 ** z,
+          s = W / widthM;
+        // level of detail by apparent size: every level whose picture fits is drawn, faded by its distance in scale
+        const shown = LEVELS.map((L) => [L, alphaOf(L)])
+          .filter((x) => x[1] > 0)
+          .sort((a, b) => a[1] - b[1]);
+        const best = shown.reduce((m, x) => Math.max(m, x[1]), 0);
+        drawFrames(ctx, W, H, s, best < 0.6);
+        for (const [L, a] of shown) {
+          L.step(dt);
+          ctx.save();
+          ctx.globalAlpha = a;
+          L.draw(ctx, W, H, s);
+          ctx.restore();
+        }
         const p = Math.floor(Math.log10(widthM / 5)),
           len = (10 ** p / widthM) * W;
-        scaleEl.innerHTML = `<span style="display:inline-block;width:${len.toFixed(0)}px;border-bottom:2px solid #1a202c;margin-right:6px"></span>10<sup>${p}</sup> m · view ${fmtE(widthM, 2)} m`;
+        document.getElementById("scale").innerHTML =
+          `<span style="display:inline-block;width:${len.toFixed(0)}px;border-bottom:2px solid #1a202c;margin-right:6px;vertical-align:middle"></span>10<sup>${p}</sup> m · view 10<sup>${z.toFixed(2)}</sup> m`;
+        document.getElementById("clock").textContent = LEVELS[cur].clock();
+        knob.style.top = `${(100 * (ZMAX - z)) / (ZMAX - ZMIN)}%`;
         [...levelsEl.children].forEach((b, i) =>
-          b.classList.toggle("on", i === (anim ? anim.to : cur))
+          b.classList.toggle("on", i === cur)
         );
+        if (shownCur !== cur) {
+          shownCur = cur;
+          buildControls();
+          panelT = 1e9;
+        }
         panelT += dt;
-        if (panelT > 0.25 && !anim) {
+        if (panelT > 0.3) {
           panelT = 0;
-          panel.innerHTML = LEVELS[cur].panel() + footer();
-          bindFooter();
+          readout.innerHTML = LEVELS[cur].readout();
         }
         requestAnimationFrame(frame);
-      }
-      function footer() {
-        return `<h3>This level</h3><button class="act" id="reset">Start again</button>
-          <h3>The rule between levels</h3><p class="note">Each level is its own world with its own equations. A level hands another only a quantity that averaging or a limit proves valid there (g, η, T, P, a bond's k), and the panel shows the condition. Nothing else crosses: no Earth pulls on an atom, no wavefunction reaches a pendulum.</p>
-          <p class="note">Recommended next levels: <b>galaxy</b> (rotation curves, dark matter), <b>relativistic</b> (fast or near-mass bodies, where Newton fails by a measurable amount), <b>nuclear</b> (decay chains, binding energies).</p>`;
-      }
-      function bindFooter() {
-        document.getElementById("reset").onclick = () => {
-          LEVELS[cur].reset();
-          panelT = 1e9;
-        };
       }
       requestAnimationFrame(frame);
     </script>
