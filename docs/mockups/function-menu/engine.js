@@ -1006,10 +1006,13 @@ var MenuEngine = (() => {
   __export(engine_exports, {
     MENU: () => MENU,
     defineAll: () => defineAll,
+    extension: () => extension,
     install: () => install,
     keysOf: () => keysOf,
     previewRange: () => previewRange,
     samples: () => samples,
+    textbookAt: () => textbookAt,
+    toTextbook: () => toTextbook,
     upright: () => upright,
   });
 
@@ -2885,8 +2888,11 @@ var MenuEngine = (() => {
   }
   function doublePole(a) {
     for (let i = 0; i < a.length; i += 1)
-      for (let j = i + 1; j < a.length; j += 1)
-        if (Number.isInteger(a[i] - a[j])) return true;
+      for (let j = i + 1; j < a.length; j += 1) {
+        const d = a[i] - a[j];
+        if (Math.abs(d - Math.round(d)) <= 1e-9 * Math.max(1, Math.abs(d)))
+          return true;
+      }
     return false;
   }
   function negativeAsymptotic(a, b, x) {
@@ -3278,10 +3284,10 @@ var MenuEngine = (() => {
     for (let k = 0; k <= n; k++) total2 += sphericalA(n, k) / x ** (k + 1);
     return (Math.PI / 2) * Math.exp(-x) * total2;
   }
-  function recur(n, f0, f1, step) {
+  function recur(n, f0, f1, step2) {
     if (n === 0) return f0;
     let [a, b] = [f0, f1];
-    for (let k = 2; k <= n; k++) [a, b] = [b, step(k, b, a)];
+    for (let k = 2; k <= n; k++) [a, b] = [b, step2(k, b, a)];
     return b;
   }
   function legendreP(n, x) {
@@ -4619,12 +4625,30 @@ var MenuEngine = (() => {
 
   // src/symbolic/variableSubscripts.ts
   var subscriptsOn = true;
+  var deltaOn = true;
   var variableSubscriptsOn = () => subscriptsOn;
+  var EMPTY = {
+    names: /* @__PURE__ */ new Set(),
+    sequences: /* @__PURE__ */ new Map(),
+    lists: /* @__PURE__ */ new Set(),
+  };
+  var current = EMPTY;
+  function setContext(context) {
+    current = context;
+  }
   var GREEK = new Set(
     "alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa lambda mu nu xi pi varpi rho varrho sigma varsigma tau upsilon phi varphi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega".split(
       " "
     )
   );
+  var SPECIAL_SUBSCRIPTED = /* @__PURE__ */ new Set([
+    "\\operatorname{Li}_{2}",
+    "\\operatorname{Li}_{3}",
+    "\\operatorname{Li}_{4}",
+    "\\operatorname{Ti}_{2}",
+    "W_{0}",
+    "E_{ML}",
+  ]);
   var FAMILIES = {
     J: "BesselJ",
     Y: "BesselY",
@@ -4684,6 +4708,11 @@ var MenuEngine = (() => {
     StruveL: { letter: "StruveL", kind: "call", short: "\u{1D40B}" },
   };
   var TYPED_FAMILY_NAMES = Object.keys(NAMED);
+  var SHARED_CALLS = {
+    H: "HermiteH",
+    E: "ExpIntE",
+    B: "BernoulliB",
+  };
   var FAMILY_FUNCTION_NAMES = [
     .../* @__PURE__ */ new Set([
       ...Object.values(FAMILIES),
@@ -4704,6 +4733,411 @@ var MenuEngine = (() => {
       ...Object.values(BARE),
     ]),
   ];
+  function braceEnd(s, i) {
+    let depth = 0;
+    for (let j = i; j < s.length; j++) {
+      if (s[j] === "\\") {
+        j++;
+        continue;
+      }
+      if (s[j] === "{") depth++;
+      else if (s[j] === "}" && --depth === 0) return j + 1;
+    }
+    return -1;
+  }
+  function leftEnd(s, i) {
+    let depth = 0;
+    for (let j = i; j < s.length; j++) {
+      if (s.startsWith("\\left", j) && !/[a-zA-Z]/.test(s[j + 5] ?? "")) {
+        depth++;
+        j += 5;
+      } else if (
+        s.startsWith("\\right", j) &&
+        !/[a-zA-Z]/.test(s[j + 6] ?? "")
+      ) {
+        depth--;
+        j += 6;
+        if (s[j] === "\\") while (/[a-zA-Z}]/.test(s[j + 1] ?? "")) j++;
+        if (depth === 0) return j + 1;
+      }
+    }
+    return -1;
+  }
+  function splitArgs(s) {
+    const out = [];
+    let depth = 0;
+    let start = 0;
+    for (let j = 0; j < s.length; j++) {
+      if (s.startsWith("\\left", j)) depth++;
+      else if (s.startsWith("\\right", j)) depth--;
+      else if (s[j] === "{") depth++;
+      else if (s[j] === "}") depth--;
+      else if (s[j] === "," && depth === 0) {
+        out.push(s.slice(start, j));
+        start = j + 1;
+      }
+    }
+    out.push(s.slice(start));
+    return out;
+  }
+  function definedName(latex) {
+    const m =
+      /^\s*((?:\\operatorname\{[a-zA-Z]+\}|\\[a-zA-Z]+|[a-zA-Z])(?:_\{[a-zA-Z0-9]+\}|_[a-zA-Z0-9])?)(?:\\left\(|=)/.exec(
+        latex
+      );
+    if (!m) return void 0;
+    const name = m[1].replace(/_([a-zA-Z0-9])$/, "_{$1}");
+    if (!latex.includes("=")) return void 0;
+    return name;
+  }
+  function freeLetters(latex) {
+    const stripped = latex
+      .replace(/\\operatorname\{[a-zA-Z]+\}/g, " ")
+      .replace(/_\{[^{}]*\}/g, " ")
+      .replace(/\\[a-zA-Z]+/g, " ");
+    return new Set(stripped.match(/[a-zA-Z]/g) ?? []);
+  }
+  function contextOf(rows) {
+    const names = /* @__PURE__ */ new Set();
+    const lists = /* @__PURE__ */ new Set();
+    const definitions = [];
+    for (const latex of rows) {
+      const name = definedName(deltaToName(latex, EMPTY));
+      if (!name) continue;
+      names.add(name);
+      definitions.push({ name, latex });
+      const rhs = latex.slice(latex.indexOf("=") + 1).trim();
+      if (!name.includes("_") && rhs.startsWith("\\left[")) lists.add(name);
+    }
+    const sequences = /* @__PURE__ */ new Map();
+    for (const { name, latex } of definitions) {
+      const m = /^(.*)_\{([a-zA-Z])\}$/.exec(name);
+      if (!m) continue;
+      const [, base2, index] = m;
+      if ("xyz".includes(index) || names.has(base2)) continue;
+      const rhs = latex.slice(latex.indexOf("=") + 1);
+      if (!freeLetters(rhs).has(index) && !rhs.includes(`${base2}_{`)) continue;
+      sequences.set(base2, { index, given: [] });
+    }
+    for (const [base2, sequence] of sequences) {
+      names.delete(`${base2}_{${sequence.index}}`);
+      for (const name of names) {
+        const given = new RegExp(`^${escape(base2)}_\\{(\\d+)\\}$`).exec(name);
+        if (given) sequence.given.push(Number(given[1]));
+      }
+      sequence.given.sort((a, b) => a - b);
+    }
+    return { names, sequences, lists };
+  }
+  var escape = (s) => s.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
+  function contextKey(context) {
+    return JSON.stringify([
+      [...context.names].sort((a, b) => a.localeCompare(b)),
+      [...context.sequences].sort(([a], [b]) => a.localeCompare(b)),
+      [...context.lists].sort((a, b) => a.localeCompare(b)),
+    ]);
+  }
+  function mayTranslate(latex) {
+    return (
+      (subscriptsOn && /_\{|_[a-zA-Z0-9]|\\psi\^|\\zeta\\left\(/.test(latex)) ||
+      (deltaOn && latex.includes("\\Delta"))
+    );
+  }
+  function isSequenceDefinition(latex, context = current) {
+    if (!subscriptsOn) return false;
+    const m = /^(.*)_\{([a-zA-Z])\}$/.exec(definedName(latex) ?? "");
+    return !!m && context.sequences.get(m[1])?.index === m[2];
+  }
+  function translateRow(latex, context = current) {
+    let out = deltaOn ? deltaToName(latex, context) : latex;
+    if (!subscriptsOn) return out;
+    const name = definedName(out);
+    const m = name && /^(.*)_\{([a-zA-Z])\}$/.exec(name);
+    const sequence = m ? context.sequences.get(m[1]) : void 0;
+    if (m && sequence && sequence.index === m[2]) {
+      const [, base2, n] = m;
+      const rhs = rewrite(out.slice(out.indexOf("=") + 1), context);
+      const recursive = rhs.includes(`${base2}\\left(`);
+      const cases = sequence.given.map((k) => `${n}=${k}:${base2}_{${k}}`);
+      const last = sequence.given[sequence.given.length - 1];
+      const formula =
+        recursive && last !== void 0
+          ? `${n}>${last}:\\left\\{\\operatorname{mod}\\left(${n},1\\right)=0:${rhs}\\right\\}`
+          : rhs;
+      out = `${base2}\\left(${n}\\right)=${cases.length ? `\\left\\{${[...cases, formula].join(",")}\\right\\}` : rhs}`;
+      return out;
+    }
+    const eq = out.indexOf("=");
+    if (name && eq > 0 && !name.includes("\\Delta"))
+      return out.slice(0, eq + 1) + rewrite(out.slice(eq + 1), context);
+    return rewrite(out, context);
+  }
+  function rewrite(s, context) {
+    let out = "";
+    let i = 0;
+    while (i < s.length) {
+      let name;
+      let end = i;
+      if (s.startsWith("\\operatorname{", i)) {
+        end = s.indexOf("}", i) + 1;
+        name = s.slice(i, end);
+      } else if (s[i] === "\\") {
+        const word = /^\\([a-zA-Z]+)/.exec(s.slice(i))?.[1] ?? "";
+        end = i + 1 + word.length;
+        if (word === "left" && s[end] === "(") {
+          const close = leftEnd(s, i);
+          if (close > 0 && s[close] === "_" && s[close + 1] === "{") {
+            const subEnd = braceEnd(s, close + 1);
+            const inner = s.slice(end + 1, close - 7);
+            const sub2 = s.slice(close + 2, subEnd - 1);
+            out += `\\operatorname{Poch}\\left(${rewrite(inner, context)},${rewrite(sub2, context)}\\right)`;
+            i = subEnd;
+            continue;
+          }
+        }
+        if (GREEK.has(word)) name = s.slice(i, end);
+        else {
+          out += s.slice(i, end);
+          i = end;
+          continue;
+        }
+      } else if (/[a-zA-Z]/.test(s[i])) {
+        const previous = out[out.length - 1] ?? "";
+        if (s.startsWith("He_{", i) && !/[a-zA-Z]/.test(previous)) {
+          name = "He";
+          end = i + 2;
+        } else {
+          name = s[i];
+          end = i + 1;
+        }
+      }
+      if (name === void 0) {
+        out += s[i];
+        i++;
+        continue;
+      }
+      const replaced = afterName(s, name, end, context);
+      if (replaced) {
+        out += replaced.text;
+        i = replaced.end;
+      } else {
+        out += s.slice(i, end);
+        i = end;
+      }
+    }
+    return out;
+  }
+  function afterName(s, typedName, at2, context) {
+    let name = typedName;
+    let i = at2;
+    let sub2;
+    if (s[i] === "_") {
+      if (s[i + 1] === "{") {
+        const close = braceEnd(s, i + 1);
+        if (close < 0) return void 0;
+        sub2 = s.slice(i + 2, close - 1);
+        i = close;
+      } else if (/[a-zA-Z0-9]/.test(s[i + 1] ?? "")) {
+        sub2 = s[i + 1];
+        i += 2;
+      }
+    }
+    let sup;
+    let afterSup = i;
+    if (s[i] === "^" && s[i + 1] === "{") {
+      const close = braceEnd(s, i + 1);
+      if (close > 0) {
+        sup = s.slice(i + 2, close - 1);
+        afterSup = close;
+      }
+    }
+    const callAt = sup === void 0 ? i : afterSup;
+    let args;
+    let afterCall = callAt;
+    if (s.startsWith("\\left(", callAt)) {
+      const close = leftEnd(s, callAt);
+      if (close > 0) {
+        args = splitArgs(s.slice(callAt + 6, close - 7));
+        afterCall = close;
+      }
+    }
+    const r = (x) => rewrite(x, context);
+    const call2 = (f, ...xs) =>
+      `\\operatorname{${f}}\\left(${xs.map(r).join(",")}\\right)`;
+    if (sub2 === void 0) {
+      if (
+        name === "\\psi" &&
+        sup !== void 0 &&
+        /^\\left\(.*\\right\)$/.test(sup) &&
+        args?.length === 1
+      )
+        return {
+          text: call2("Polygamma", sup.slice(6, -7), args[0]),
+          end: afterCall,
+        };
+      if (name === "\\zeta" && sup === void 0 && args?.length === 2)
+        return { text: call2("HurwitzZeta", args[0], args[1]), end: afterCall };
+      return void 0;
+    }
+    const typed = /^\\operatorname\{([a-zA-Z]+)\}$/.exec(name)?.[1];
+    const named = typed !== void 0 ? NAMED[typed] : void 0;
+    const bare = args === void 0;
+    if (named) {
+      if (named.kind === "call" && bare) return void 0;
+      if (named.kind === "bare" && !bare) return void 0;
+      name = named.letter;
+    } else {
+      const full = `${name}_{${sub2}}`;
+      if (/^[a-zA-Z0-9]+$/.test(sub2) && context.names.has(full)) return void 0;
+      if (SPECIAL_SUBSCRIPTED.has(full)) return void 0;
+      if (context.sequences.has(name))
+        return { text: `${name}\\left(${r(sub2)}\\right)`, end: i };
+      if (context.lists.has(name))
+        return { text: `${name}\\left[${r(sub2)}\\right]`, end: i };
+    }
+    if (args === void 0) {
+      if (!named && /^[a-zA-Z]{2,}$/.test(sub2)) return void 0;
+      const sequence = BARE[name];
+      return sequence ? { text: call2(sequence, sub2), end: i } : void 0;
+    }
+    const parameter = (x) => /^\\left\((.*)\\right\)$/.exec(x)?.[1] ?? x;
+    if (name === "L")
+      return {
+        text: call2(
+          "LaguerreL",
+          sub2,
+          sup === void 0 ? "0" : parameter(sup),
+          ...args
+        ),
+        end: afterCall,
+      };
+    if (name === "C")
+      return sup === void 0
+        ? void 0
+        : {
+            text: call2("GegenbauerC", sub2, parameter(sup), ...args),
+            end: afterCall,
+          };
+    if (name === "P") {
+      if (sup === void 0)
+        return { text: call2("LegendreP", sub2, ...args), end: afterCall };
+      const pair = /^\\left\((.*)\\right\)$/.exec(sup);
+      const ab = pair && splitArgs(pair[1]);
+      if (ab?.length === 2)
+        return {
+          text: call2("JacobiP", sub2, ab[0], ab[1], ...args),
+          end: afterCall,
+        };
+      return {
+        text: call2("AssocLegendre", sub2, sup, ...args),
+        end: afterCall,
+      };
+    }
+    const family = FAMILIES[name] ?? SHARED_CALLS[name];
+    if (!family) return void 0;
+    const value = call2(family, sub2, ...args);
+    if (sup === void 0) return { text: value, end: afterCall };
+    return { text: `\\left(${value}\\right)^{${r(sup)}}`, end: afterCall };
+  }
+  function deltaToName(latex, context) {
+    if (!latex.includes("\\Delta")) return latex;
+    if (context.names.has("\\Delta")) return latex;
+    return latex.replace(
+      /\\Delta(?![a-zA-Z_])\s*(?:\\([a-zA-Z]+)|([a-zA-Z]))(?:_\{([a-zA-Z0-9]+)\})?/g,
+      (whole2, greek, letter, sub2 = "") => {
+        if (greek !== void 0 && !GREEK.has(greek)) return whole2;
+        const letterName = greek ?? letter;
+        const name = `\\Delta_{${letterName}${sub2}}`;
+        if (context === EMPTY || context.names.has(name)) return name;
+        const base2 = greek !== void 0 ? `\\${greek}` : letter;
+        const of = (k) => `${base2}_{${sub2}${k}}`;
+        for (const [last, first] of [
+          ["f", "i"],
+          ["2", "1"],
+        ])
+          if (context.names.has(of(last)) && context.names.has(of(first)))
+            return `\\left(${of(last)}-${of(first)}\\right)`;
+        return name;
+      }
+    );
+  }
+  var TEXTBOOK = {
+    BesselJ: "J_{#1}\\left(#2\\right)",
+    BesselY: "Y_{#1}\\left(#2\\right)",
+    BesselI: "I_{#1}\\left(#2\\right)",
+    BesselK: "K_{#1}\\left(#2\\right)",
+    SphJ: "j_{#1}\\left(#2\\right)",
+    SphY: "y_{#1}\\left(#2\\right)",
+    SphI: "i_{#1}\\left(#2\\right)",
+    SphK: "k_{#1}\\left(#2\\right)",
+    LegendreP: "P_{#1}\\left(#2\\right)",
+    LegendreQ: "Q_{#1}\\left(#2\\right)",
+    AssocLegendre: "P_{#1}^{#2}\\left(#3\\right)",
+    JacobiP: "P_{#1}^{\\left(#2,#3\\right)}\\left(#4\\right)",
+    ChebyshevT: "T_{#1}\\left(#2\\right)",
+    ChebyshevU: "U_{#1}\\left(#2\\right)",
+    HermiteHe: "He_{#1}\\left(#2\\right)",
+    ParabolicD: "D_{#1}\\left(#2\\right)",
+    PolyLog: "\\operatorname{Li}_{#1}\\left(#2\\right)",
+    InvTanInt: "\\operatorname{Ti}_{#1}\\left(#2\\right)",
+    LegendreChi: "\\chi_{#1}\\left(#2\\right)",
+    Polygamma: "\\psi^{\\left(#1\\right)}\\left(#2\\right)",
+    HurwitzZeta: "\\zeta\\left(#1,#2\\right)",
+    LambertW: "W_{#1}\\left(#2\\right)",
+    JacobiTheta: "\\theta_{#1}\\left(#2,#3\\right)",
+    Fib: "F_{#1}",
+    Poch: "\\left(#1\\right)_{#2}",
+    HermiteH: "H_{#1}\\left(#2\\right)",
+    LaguerreL: "L_{#1}^{#2}\\left(#3\\right)",
+    GegenbauerC: "C_{#1}^{\\left(#2\\right)}\\left(#3\\right)",
+    BernoulliB: "B_{#1}\\left(#2\\right)",
+    ExpIntE: "E_{#1}\\left(#2\\right)",
+    StruveH: "\\operatorname{Struve}_{#1}\\left(#2\\right)",
+    StruveL: "\\operatorname{StruveL}_{#1}\\left(#2\\right)",
+    Harmonic: "H_{#1}",
+    Lucas: "L_{#1}",
+    EulerNum: "E_{#1}",
+    Catalan: "C_{#1}",
+    BernoulliNum: "B_{#1}",
+  };
+  function toTextbook(latex) {
+    let out = latex;
+    if (deltaOn)
+      out = out.replace(
+        /\\Delta_\{([a-zA-Z]+)([0-9]*)\}/g,
+        (_, n, d) =>
+          `\\Delta ${n.length > 1 && GREEK.has(n) ? `\\${n}` : n}${d ? `_{${d}}` : ""}`
+      );
+    if (!subscriptsOn) return out;
+    for (let guard = 0; guard < 50; guard++) {
+      const m = /\\operatorname\{([a-zA-Z]+)\}\\left\(/.exec(out);
+      let found = false;
+      let from = 0;
+      let match = m;
+      while (match) {
+        const at2 = from + match.index;
+        const template = TEXTBOOK[match[1]];
+        if (template) {
+          const open = at2 + match[0].length - 6;
+          const close = leftEnd(out, open);
+          const args = splitArgs(out.slice(open + 6, close - 7));
+          if (close > 0 && template.split(/#\d/).length - 1 === args.length) {
+            const text3 = template.replace(
+              /#(\d)/g,
+              (_, k) => args[Number(k) - 1]
+            );
+            out = out.slice(0, at2) + text3 + out.slice(close);
+            found = true;
+            break;
+          }
+        }
+        from = at2 + match[0].length;
+        match = /\\operatorname\{([a-zA-Z]+)\}\\left\(/.exec(out.slice(from));
+      }
+      if (!found) break;
+    }
+    return out.replace(/(L_\{[^{}]*\})\^\{0\}/g, "$1");
+  }
 
   // src/symbolic/special.ts
   var EULER2 = 0.5772156649015329;
@@ -5032,9 +5466,9 @@ var MenuEngine = (() => {
       c = b + an / c;
       if (Math.abs(c) < tiny) c = tiny;
       d = 1 / d;
-      const step = d * c;
-      h *= step;
-      if (Math.abs(step - 1) < 1e-16) break;
+      const step2 = d * c;
+      h *= step2;
+      if (Math.abs(step2 - 1) < 1e-16) break;
     }
     return Math.exp(-x + a * Math.log(x)) * h;
   }
@@ -8315,7 +8749,940 @@ var MenuEngine = (() => {
   LN10 = new Decimal(LN10);
   PI = new Decimal(PI);
 
+  // src/symbolic/desmosNotation.ts
+  var PAIRS = [
+    ["\u230A", "\u230B", "floor"],
+    ["\u2308", "\u2309", "ceil"],
+  ];
+  var TRANSPOSE = /([A-Z](?:_\{[A-Za-z0-9]+\})?)\^\{T\}/g;
+  function hasNotation(latex, matrices = /* @__PURE__ */ new Set()) {
+    if (/[⌊⌋⌈⌉]|\\binom|\\[Gg]amma\\left\(/.test(latex)) return true;
+    return [...latex.matchAll(TRANSPOSE)].some((m) => matrices.has(m[1]));
+  }
+  function matrixNames(latexList) {
+    const out = /* @__PURE__ */ new Set();
+    for (const raw of latexList) {
+      const latex = raw.trim();
+      if (/^T(?:\\left\(.*\\right\))?=/.test(latex))
+        return /* @__PURE__ */ new Set();
+      const m = /^([A-Z](?:_\{[A-Za-z0-9]+\})?)=\\begin\{bmatrix\}/.exec(latex);
+      if (m) out.add(m[1]);
+    }
+    return out;
+  }
+  function groupEnd(latex, start) {
+    if (latex[start] !== "{") return -1;
+    let depth = 0;
+    for (let i = start; i < latex.length; i++) {
+      if (latex[i] === "\\") {
+        i++;
+        continue;
+      }
+      if (latex[i] === "{") depth++;
+      else if (latex[i] === "}" && --depth === 0) return i + 1;
+    }
+    return -1;
+  }
+  function binomials(latex) {
+    let out = "";
+    let i = 0;
+    for (;;) {
+      const at2 = latex.indexOf("\\binom", i);
+      if (at2 < 0) return out + latex.slice(i);
+      const topEnd = groupEnd(latex, at2 + 6);
+      const bottomEnd = topEnd < 0 ? -1 : groupEnd(latex, topEnd);
+      if (bottomEnd < 0) return out + latex.slice(i);
+      const top = binomials(latex.slice(at2 + 7, topEnd - 1));
+      const bottom = binomials(latex.slice(topEnd + 1, bottomEnd - 1));
+      out += `${latex.slice(i, at2)}\\operatorname{nCr}\\left(${top},${bottom}\\right)`;
+      i = bottomEnd;
+    }
+  }
+  function balanced(latex, open, close) {
+    let depth = 0;
+    for (const c of latex) {
+      if (c === open) depth++;
+      else if (c === close && --depth < 0) return false;
+    }
+    return depth === 0;
+  }
+  var INCOMPLETE = /\\(Gamma|gamma)\\left\(/g;
+  function incompleteGammas(latex) {
+    return latex.replace(INCOMPLETE, (match, name, at2) => {
+      let depth = 0;
+      let commas = 0;
+      for (let i = at2 + match.length; i < latex.length; i++) {
+        if (latex.startsWith("\\left", i)) {
+          depth++;
+          i += 4;
+        } else if (latex.startsWith("\\right", i)) {
+          if (depth === 0) break;
+          depth--;
+          i += 5;
+        } else if (latex[i] === "{") depth++;
+        else if (latex[i] === "}") depth--;
+        else if (latex[i] === "," && depth === 0) commas++;
+      }
+      return commas === 1 ? `\\${name}_{inc}\\left(` : match;
+    });
+  }
+  function toDesmosNotation(latex, matrices = /* @__PURE__ */ new Set()) {
+    if (!hasNotation(latex, matrices)) return latex;
+    let s = incompleteGammas(binomials(latex)).replace(TRANSPOSE, (m, name) =>
+      matrices.has(name)
+        ? String.raw`\operatorname{transpose}\left(${name}\right)`
+        : m
+    );
+    for (const [open, close, name] of PAIRS)
+      if (s.includes(open) && balanced(s, open, close))
+        s = s
+          .split(open)
+          .join(`\\operatorname{${name}}\\left(`)
+          .split(close)
+          .join("\\right)");
+    return s;
+  }
+
+  // src/symbolic/notationDisplay.ts
+  var HIDDEN = "dsm-notation-hidden";
+  var SHAPED = "data-dsm-notation";
+  var SHAPES = {
+    floor: [
+      "M46 0 L56 0 L56 178 L96 178 L96 186 L46 186 Z",
+      "M53 0 L63 0 L63 186 L13 186 L13 178 L53 178 Z",
+    ],
+    ceil: [
+      "M46 0 L96 0 L96 8 L56 8 L56 186 L46 186 Z",
+      "M13 0 L63 0 L63 186 L53 186 L53 8 L13 8 Z",
+    ],
+  };
+  var SHORT_NAMES = {
+    sign: "sgn",
+    trace: "tr",
+    FresnelS: "S",
+    FresnelC: "C",
+    // Rafael, 2026-12-06: the Greek letter, not a Latin B. The row keeps
+    // Beta, so β stays free as a variable (β = v/c) and Beta(a, b) still
+    // evaluates in a graph opened without the extension.
+    Beta: "\u03B2",
+    EllipticK: "K",
+  };
+  var GLYPH = "dsm-notation-glyph";
+  var GLYPH_TEXT = "data-dsm-glyph";
+  function drawShort(letters, name, short) {
+    const hide = hiddenFor(name, short);
+    if (name.length - hide.length === short.length) {
+      for (const i of hide) letters[i].classList.add(HIDDEN);
+      return;
+    }
+    letters[0].classList.add(GLYPH);
+    letters[0].setAttribute(GLYPH_TEXT, short);
+    for (const l of letters.slice(1)) l.classList.add(HIDDEN);
+  }
+  function hiddenFor(name, short) {
+    const hide = [];
+    let j = 0;
+    for (let i = 0; i < name.length; i++)
+      if (j < short.length && name[i] === short[j]) j++;
+      else hide.push(i);
+    return hide;
+  }
+  var PRESCRIPT = "dsm-notation-prescript";
+  function drawHypergeometric(letters, supsub) {
+    const sub2 = supsub.querySelector(":scope > .dcg-mq-sub");
+    const digits = sub2 ? [...sub2.children] : [];
+    if (
+      digits.length !== 2 ||
+      !digits.every((d) => d.classList.contains("dcg-mq-digit")) ||
+      supsub.querySelector(":scope > .dcg-mq-sup")
+    )
+      return;
+    const p = Number(digits[0].textContent);
+    const q2 = Number(digits[1].textContent);
+    letters[0].classList.add(GLYPH, PRESCRIPT);
+    letters[0].setAttribute(GLYPH_TEXT, String(p));
+    letters[1].classList.add(GLYPH);
+    letters[1].setAttribute(GLYPH_TEXT, "F");
+    letters[2].classList.add(HIDDEN);
+    digits[0].classList.add(HIDDEN);
+    const middle = supsub.nextElementSibling?.querySelector(
+      ":scope > .dcg-mq-bracket-middle"
+    );
+    const commas = middle
+      ? [...middle.children].filter((c) => c.classList.contains("dcg-mq-comma"))
+      : [];
+    if (commas.length !== p + q2) return;
+    for (const i of /* @__PURE__ */ new Set([p - 1, p + q2 - 1]))
+      if (i >= 0) {
+        commas[i].classList.add(GLYPH);
+        commas[i].setAttribute(GLYPH_TEXT, ";");
+      }
+  }
+  var PRIMED = /* @__PURE__ */ new Set(["Aip", "Bip"]);
+  var INCOMPLETE_GAMMA = /* @__PURE__ */ new Set(["\u0393", "\u03B3"]);
+  function drawIncompleteGamma(supsub) {
+    const head = supsub.previousElementSibling;
+    const sub2 = supsub.querySelector(":scope > .dcg-mq-sub");
+    if (
+      head &&
+      INCOMPLETE_GAMMA.has(head.textContent ?? "") &&
+      sub2?.textContent === "inc" &&
+      !supsub.querySelector(":scope > .dcg-mq-sup") &&
+      supsub.nextElementSibling?.classList.contains("dcg-mq-bracket-container")
+    )
+      supsub.classList.add(HIDDEN);
+  }
+  var isName = (el) =>
+    el?.tagName === "VAR" && el.classList.contains("dcg-mq-operator-name");
+  function nameBefore(container) {
+    const letters = [];
+    let el = container.previousElementSibling;
+    while (isName(el)) {
+      letters.unshift(el);
+      el = el.previousElementSibling;
+    }
+    return letters;
+  }
+  function setPath(side, d) {
+    const path = side?.querySelector("svg path");
+    if (!path) return;
+    if (d === void 0) {
+      const original = path.getAttribute(`${SHAPED}-was`);
+      if (original !== null) path.setAttribute("d", original);
+      path.removeAttribute(`${SHAPED}-was`);
+      return;
+    }
+    if (!path.hasAttribute(`${SHAPED}-was`))
+      path.setAttribute(`${SHAPED}-was`, path.getAttribute("d") ?? "");
+    path.setAttribute("d", d);
+  }
+  function decorate(root) {
+    for (const el of root.querySelectorAll(`.${HIDDEN}`))
+      el.classList.remove(HIDDEN);
+    for (const el of root.querySelectorAll(`.${GLYPH}`)) {
+      el.classList.remove(GLYPH, PRESCRIPT);
+      el.removeAttribute(GLYPH_TEXT);
+    }
+    for (const supsub of root.querySelectorAll(".dcg-mq-supsub")) {
+      const letters = nameBefore(supsub);
+      if (letters.map((l) => l.textContent).join("") === "hyp")
+        drawHypergeometric(letters, supsub);
+      drawIncompleteGamma(supsub);
+    }
+    if (variableSubscriptsOn())
+      for (const supsub of root.querySelectorAll(".dcg-mq-supsub")) {
+        const letters = nameBefore(supsub);
+        const name = letters.map((l) => l.textContent).join("");
+        const family = Object.prototype.hasOwnProperty.call(NAMED, name)
+          ? NAMED[name]
+          : void 0;
+        if (family && supsub.querySelector(":scope > .dcg-mq-sub"))
+          drawShort(letters, name, family.short);
+      }
+    for (const container of root.querySelectorAll(
+      ".dcg-mq-bracket-container"
+    )) {
+      const letters = nameBefore(container);
+      const name = letters.map((l) => l.textContent).join("");
+      const shape = Object.keys(SHAPES).find((n) => name === n);
+      const left = container.querySelector(":scope > .dcg-mq-bracket-l");
+      const right = container.querySelector(":scope > .dcg-mq-bracket-r");
+      const isParen = left?.classList.contains("dcg-mq-paren");
+      const short = Object.prototype.hasOwnProperty.call(SHORT_NAMES, name)
+        ? SHORT_NAMES[name]
+        : void 0;
+      if (short !== void 0 && isParen) drawShort(letters, name, short);
+      if (PRIMED.has(name) && isParen) {
+        const p = letters[letters.length - 1];
+        p.classList.add(GLYPH);
+        p.setAttribute(GLYPH_TEXT, "\u2032");
+      }
+      if (shape === void 0 || !isParen) {
+        if (container.hasAttribute(SHAPED)) {
+          setPath(left, void 0);
+          setPath(right, void 0);
+          container.removeAttribute(SHAPED);
+        }
+        continue;
+      }
+      for (const l of letters) l.classList.add(HIDDEN);
+      if (container.getAttribute(SHAPED) !== shape) {
+        setPath(left, SHAPES[shape][0]);
+        setPath(right, SHAPES[shape][1]);
+        container.setAttribute(SHAPED, shape);
+      }
+    }
+  }
+  function watchNotationDisplay(root = document) {
+    const style = root.createElement("style");
+    style.textContent = `.${HIDDEN}{display:none!important}.${GLYPH}{position:relative;-webkit-text-fill-color:transparent}.${GLYPH}::before{content:attr(${GLYPH_TEXT});position:absolute;top:0;left:0;right:0;text-align:center;-webkit-text-fill-color:currentcolor}.${PRESCRIPT}::before{font-size:70%;top:.55em;text-align:right}`;
+    root.head.append(style);
+    let frame;
+    const pending = /* @__PURE__ */ new Set();
+    const flush = () => {
+      frame = void 0;
+      for (const block of pending) if (block.isConnected) decorate(block);
+      pending.clear();
+    };
+    const observer = new MutationObserver((records) => {
+      for (const r of records) {
+        const target =
+          r.target instanceof Element ? r.target : r.target.parentElement;
+        const block =
+          target?.closest(".dcg-mq-root-block") ??
+          target?.closest(".dcg-expressionlist") ??
+          null;
+        if (block) pending.add(block);
+        else if (target) pending.add(target);
+      }
+      frame ??= requestAnimationFrame(flush);
+    });
+    observer.observe(root.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+    decorate(root.body);
+    return () => {
+      observer.disconnect();
+      if (frame !== void 0) cancelAnimationFrame(frame);
+      style.remove();
+      for (const el of root.querySelectorAll(`.${HIDDEN}`))
+        el.classList.remove(HIDDEN);
+      for (const el of root.querySelectorAll(`.${GLYPH}`)) {
+        el.classList.remove(GLYPH, PRESCRIPT);
+        el.removeAttribute(GLYPH_TEXT);
+      }
+      for (const c of root.querySelectorAll(`[${SHAPED}]`)) {
+        setPath(c.querySelector(":scope > .dcg-mq-bracket-l"), void 0);
+        setPath(c.querySelector(":scope > .dcg-mq-bracket-r"), void 0);
+        c.removeAttribute(SHAPED);
+      }
+    };
+  }
+
+  // src/symbolic/operatorTyping.ts
+  var OPERATOR_TRIGGERS = {
+    nabla: "\u2207",
+    grad: "\u2207",
+    partial: "\u2202",
+    del: "\u2202",
+    par: "\u2202",
+    // ∇· and ∇×, divergence and curl (Rafael, 2026-12-06).
+    div: String.raw`∇\cdot`,
+    curl: String.raw`∇\times`,
+    // The transforms as their script letters; ^-1 after one is the inverse.
+    laplace: "\u2112",
+    fourier: "\u2131",
+    // del waits for ta: delta is δ, which Desmos's own typing never makes
+    // (Rafael, 2026-12-07).
+    delta: String.raw`\delta`,
+  };
+  var KEEP_AS_LETTERS = [];
+  var BRACKET_TRIGGERS = {
+    nCr: "binom",
+  };
+  var words = () => [
+    ...Object.keys(OPERATOR_TRIGGERS),
+    ...Object.keys(BRACKET_TRIGGERS),
+    ...KEEP_AS_LETTERS,
+  ];
+  var longer = (run) =>
+    words().some((w) => w.length > run.length && w.startsWith(run));
+  function swapFor(typed) {
+    const [t] = Object.keys(OPERATOR_TRIGGERS)
+      .filter((w) => typed.startsWith(w))
+      .sort((a, b) => b.length - a.length);
+    if (t === void 0) return void 0;
+    return { typed, symbol: OPERATOR_TRIGGERS[t], rest: typed.slice(t.length) };
+  }
+  function step(run, key) {
+    if (key === "(" && run && BRACKET_TRIGGERS[run] !== void 0)
+      return { run: "", bracket: { typed: run, name: run } };
+    if (!/^[a-zA-Z]$/.test(key)) {
+      return { run: "", before: run ? swapFor(run) : void 0 };
+    }
+    if (run === null) return { run: null };
+    const next = run + key;
+    if (KEEP_AS_LETTERS.includes(next)) return { run: null };
+    if (OPERATOR_TRIGGERS[next] !== void 0 && !longer(next))
+      return { run: "", after: swapFor(next) };
+    if (BRACKET_TRIGGERS[next] !== void 0 || longer(next)) return { run: next };
+    return { run: null, before: run ? swapFor(run) : void 0 };
+  }
+  function focusedField(where) {
+    const el = where ?? document.activeElement?.closest(".dcg-math-field");
+    return el ? window.Desmos.MathQuill.getApiInstanceForElement(el) : null;
+  }
+  function applyBracket(b) {
+    const field = focusedField();
+    if (!field) return;
+    for (const _ of b.typed) field.keystroke("Backspace");
+    const symbol = BRACKET_TRIGGERS[b.name];
+    if (symbol === "binom") {
+      field.write(String.raw`\binom{}{}`);
+      field.keystroke("Left");
+      field.keystroke("Up");
+    }
+  }
+  function apply(s, where) {
+    const field = focusedField(where);
+    if (!field) return;
+    for (const _ of s.typed) field.keystroke("Backspace");
+    field.write(s.symbol);
+    if (s.rest) field.typedText(s.rest);
+  }
+  function watchOperatorTyping(root = document, commit) {
+    let run = "";
+    let where = null;
+    let pending;
+    let timer;
+    let swapped = false;
+    const settle = () => {
+      clearTimeout(timer);
+      const s = pending;
+      pending = void 0;
+      if (s) {
+        apply(s);
+        swapped = true;
+      }
+    };
+    const commitField = (el) => {
+      const id4 = el?.closest(".dcg-expressionitem")?.getAttribute("expr-id");
+      const latex = focusedField(el)?.latex?.();
+      if (commit && id4 && latex !== void 0)
+        setTimeout(() => commit(id4, latex), 0);
+    };
+    const reset = () => {
+      settle();
+      const waiting = run ? swapFor(run) : void 0;
+      if (waiting && where?.isConnected) {
+        apply(waiting, where);
+        commitField(where);
+      }
+      run = "";
+      where = null;
+    };
+    const onKey = (e) => {
+      settle();
+      const afterSwap = swapped;
+      swapped = false;
+      const inField = e.target?.closest?.(".dcg-math-field");
+      if (!inField || e.ctrlKey || e.metaKey || e.altKey) {
+        run = "";
+        return;
+      }
+      where = inField;
+      if (e.key === "Shift") return;
+      const s = step(run, e.key);
+      ({ run } = s);
+      if (s.bracket) {
+        e.preventDefault();
+        e.stopPropagation();
+        applyBracket(s.bracket);
+        return;
+      }
+      if (s.before) apply(s.before);
+      if (e.key === " " && (afterSwap || s.before)) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (s.after) {
+        pending = s.after;
+        const at2 = where;
+        timer = setTimeout(() => {
+          settle();
+          commitField(at2);
+        }, 30);
+      }
+    };
+    root.addEventListener("keydown", onKey, true);
+    root.addEventListener("pointerdown", reset, true);
+    root.addEventListener("mousedown", reset, true);
+    root.addEventListener("focusin", reset, true);
+    root.addEventListener("focusout", reset, true);
+    return () => {
+      clearTimeout(timer);
+      root.removeEventListener("keydown", onKey, true);
+      root.removeEventListener("pointerdown", reset, true);
+      root.removeEventListener("mousedown", reset, true);
+      root.removeEventListener("focusin", reset, true);
+      root.removeEventListener("focusout", reset, true);
+    };
+  }
+
+  // src/symbolic/limitTyping.ts
+  function fieldOf(el) {
+    const at2 = el.closest(".dcg-math-field");
+    return at2 ? window.Desmos.MathQuill.getApiInstanceForElement(at2) : null;
+  }
+  function limSubscript(root = document) {
+    const cursor2 = root.querySelector(".dcg-mq-focused .dcg-mq-cursor");
+    const sub2 = cursor2?.parentElement;
+    if (!sub2?.classList.contains("dcg-mq-sub")) return void 0;
+    const supsub = sub2.parentElement;
+    if (!supsub?.classList.contains("dcg-mq-supsub")) return void 0;
+    let name = "";
+    for (
+      let n = supsub.previousElementSibling;
+      n?.classList.contains("dcg-mq-operator-name");
+      n = n.previousElementSibling
+    )
+      name = (n.textContent ?? "") + name;
+    return name.endsWith("lim") ? sub2 : void 0;
+  }
+  function partsAfterLim(root = document) {
+    const cursor2 = root.querySelector(".dcg-mq-focused .dcg-mq-cursor");
+    if (!cursor2) return void 0;
+    let count = 0;
+    for (
+      let n = cursor2.previousElementSibling;
+      n;
+      n = n.previousElementSibling, count++
+    ) {
+      if (n.classList.contains("dcg-mq-binary-operator")) return void 0;
+      if (
+        n.classList.contains("dcg-mq-supsub") &&
+        n.classList.contains("dcg-mq-after-operator-name")
+      ) {
+        let name = "";
+        for (
+          let m = n.previousElementSibling;
+          m?.classList.contains("dcg-mq-operator-name");
+          m = m.previousElementSibling
+        )
+          name = (m.textContent ?? "") + name;
+        return name.endsWith("lim") && count > 0 ? count : void 0;
+      }
+    }
+    return void 0;
+  }
+  function before(sub2) {
+    let text3 = "";
+    for (const n of sub2.children) {
+      if (n.classList.contains("dcg-mq-cursor")) break;
+      text3 += n.textContent ?? "";
+    }
+    return text3.replace(/\s/g, "");
+  }
+  function watchLimitTyping(root = document, commit) {
+    const committed = (el, field) => {
+      const id4 = el.closest(".dcg-expressionitem")?.getAttribute("expr-id");
+      if (commit && id4) setTimeout(() => commit(id4, field.latex()), 0);
+    };
+    const onKey = (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "/") {
+        const after = partsAfterLim(root);
+        if (after === void 0) return;
+        const cursor2 = root.querySelector(".dcg-mq-focused .dcg-mq-cursor");
+        const f = cursor2 && fieldOf(cursor2);
+        if (!f) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        for (let k = 0; k < after; k++) f.keystroke("Shift-Left");
+        f.typedText("/");
+        committed(cursor2, f);
+        return;
+      }
+      const sub2 = limSubscript(root);
+      if (!sub2) return;
+      const field = fieldOf(sub2);
+      if (!field) return;
+      const left = before(sub2);
+      let latex;
+      let erase = 0;
+      if (e.key === ">" && /[-−]$/.test(left)) {
+        erase = 1;
+        latex = String.raw`\to `;
+      } else if (e.key === "-" || e.key === "+") {
+        const value = /→(.+)$/.exec(left)?.[1];
+        latex = value === void 0 ? e.key : `^{${e.key}}`;
+      }
+      if (latex !== void 0) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        for (let k = 0; k < erase; k++) field.keystroke("Backspace");
+        field.write(latex);
+        committed(sub2, field);
+        return;
+      }
+      if (!/^[a-zA-Z]$/.test(e.key)) return;
+      setTimeout(() => {
+        const now = limSubscript(root);
+        if (!now) return;
+        const text3 = before(now);
+        const word = /(inf|pi)$/.exec(text3)?.[1];
+        if (!word) return;
+        const f = fieldOf(now);
+        if (!f) return;
+        for (const _ of word) f.keystroke("Backspace");
+        f.write(word === "inf" ? String.raw`\infty ` : String.raw`\pi `);
+        committed(now, f);
+      }, 0);
+    };
+    root.addEventListener("keydown", onKey, true);
+    return () => root.removeEventListener("keydown", onKey, true);
+  }
+
+  // src/symbolic/evaluatorStatements.ts
+  var BLANK = {
+    type: "statement",
+    latex: "",
+    label: "",
+    color: "#000000",
+    extendTo3D: false,
+    pointStyle: "POINT",
+    lineStyle: "SOLID",
+    arrowMode: "DEFAULT",
+    dragMode: "NONE",
+    labelSize: "",
+    labelOrientation: "default",
+    suppressTextOutline: false,
+    pointOutline: false,
+    interactiveLabel: false,
+    editableLabelMode: "NONE",
+    residualVariable: "",
+    regressionParameters: {},
+    isLogModeRegression: false,
+    showLabel: false,
+    showAngleLabel: false,
+    shouldGraph: false,
+    slider: {
+      min: "",
+      max: "",
+      softMin: "-10",
+      softMax: "10",
+      step: "",
+      isPlayingOnce: false,
+    },
+    strictIntersection: false,
+    isInConstructionsFolder: false,
+    inference: {
+      significance: { show: false },
+      confidence: { show: false },
+      chiSquare: { showTable: false, showExpected: true },
+    },
+    connectToNotebook: false,
+    notebookTokenLatex: "",
+    polarDomain: { min: "", max: "" },
+    parametricDomain: { min: "", max: "" },
+    parametricDomain3Du: { min: "", max: "" },
+    parametricDomain3Dv: { min: "", max: "" },
+    parametricDomain3Dr: { min: "", max: "" },
+    parametricDomain3Dphi: { min: "", max: "" },
+    cdf: {
+      show: false,
+      bound1: "",
+      bound2: "",
+      p: "",
+      tails: "inner",
+      compute: "p",
+    },
+    plotType: "pdf",
+    showSummary: false,
+    colorLatex: "",
+    description: "",
+    fillOpacity: "",
+    surfaceOpacity: "",
+    lineOpacity: "",
+    pointOpacity: "",
+    pointSize: "",
+    movablePointSize: "",
+    lineWidth: "",
+    resolution: "",
+    labelAngle: "",
+    vizProps: {
+      breadth: "",
+      axisOffset: "",
+      alignedAxis: "x",
+      showBoxplotOutliers: true,
+      binAlignment: "center",
+      dotplotXMode: "exact",
+      histogramMode: "",
+    },
+    clickableInfo: { enabled: false, latex: "" },
+    index: 1e5,
+  };
+  function statementOf(id4, extra) {
+    const { graph } = extra;
+    return {
+      ...BLANK,
+      id: id4,
+      latex: extra.latex,
+      ...(graph
+        ? {
+            ...graph,
+            shouldGraph: !graph.hidden,
+            hidden: void 0,
+          }
+        : {}),
+    };
+  }
+
+  // src/symbolic/hiddenDefinitions.ts
+  var ID_PREFIX = "dsm-sf-hidden-";
+  var HIDDEN_ID_PREFIX = ID_PREFIX;
+  function library() {
+    const out = /* @__PURE__ */ new Map();
+    const counts = /* @__PURE__ */ new Map();
+    for (const { symbol, latex } of definitionEntries(
+      SPECIAL_FUNCTIONS.map((f) => f.symbol)
+    )) {
+      const i = counts.get(symbol) ?? 0;
+      counts.set(symbol, i + 1);
+      const id4 = `${ID_PREFIX}${symbol.replace(/[^a-zA-Z0-9]/g, "")}-${i}`;
+      const compact = latex.replace(/\s/g, "");
+      const head = compact.slice(0, compact.indexOf("\\left(") + 6);
+      out.set(id4, { symbol, latex, head });
+    }
+    return out;
+  }
+  var HiddenDefinitions = class {
+    constructor(evaluator, rowLatex) {
+      this.evaluator = evaluator;
+      this.rowLatex = rowLatex;
+      this.all = library();
+      /** What the evaluator holds of ours, by id. */
+      this.held = /* @__PURE__ */ new Map();
+      this.active = true;
+      this.original = evaluator.popChangeSet;
+      this.wrapped = () => {
+        const change = this.original.call(evaluator);
+        if (!this.active || !change) return change;
+        if (!change.statements && !change.isCompleteState) return change;
+        return this.withOurs(change);
+      };
+      evaluator.popChangeSet = this.wrapped;
+      const { changed } = this.diff();
+      for (const id4 of changed) evaluator.addStatement(this.held.get(id4));
+    }
+    /** The ids that should be held: all but those a row defines itself. */
+    wanted() {
+      const rows = this.rowLatex().map((l) => l.replace(/\s/g, ""));
+      const theirs = /* @__PURE__ */ new Set();
+      for (const entry2 of this.all.values())
+        if (rows.some((r) => r.startsWith(entry2.head) && r.includes("=")))
+          theirs.add(entry2.symbol);
+      return new Set(
+        [...this.all]
+          .filter(([, e]) => !theirs.has(e.symbol))
+          .map(([id4]) => id4)
+      );
+    }
+    diff() {
+      const want = this.wanted();
+      const removed = [...this.held.keys()].filter((id4) => !want.has(id4));
+      for (const id4 of removed) this.held.delete(id4);
+      const changed = [];
+      for (const id4 of want)
+        if (!this.held.has(id4)) {
+          this.held.set(
+            id4,
+            statementOf(id4, { latex: this.all.get(id4).latex })
+          );
+          changed.push(id4);
+        }
+      return { changed, removed };
+    }
+    withOurs(change) {
+      const statements = { ...change.statements };
+      const { changed, removed } = this.diff();
+      for (const id4 of change.isCompleteState ? this.held.keys() : changed)
+        statements[id4] = this.held.get(id4);
+      if (removed.length)
+        queueMicrotask(() => {
+          for (const id4 of removed)
+            if (!this.held.has(id4)) this.evaluator.removeStatement(id4);
+        });
+      return { ...change, statements };
+    }
+    stop() {
+      this.active = false;
+      for (const id4 of this.held.keys()) this.evaluator.removeStatement(id4);
+      this.held.clear();
+      if (this.evaluator.popChangeSet === this.wrapped)
+        this.evaluator.popChangeSet = this.original;
+    }
+  };
+
+  // src/symbolic/notationInstall.ts
+  var owners = /* @__PURE__ */ new Set();
+  var refresh = () => {};
+  var installed;
+  function withNotation(evaluator) {
+    const all = evaluator.changeSets?.cumulativeChangeSet?.statements ?? {};
+    const matrices = matrixNames(latexOf(all));
+    return Object.values(all).filter(
+      (s) =>
+        typeof s.latex === "string" &&
+        (hasNotation(s.latex, matrices) || mayTranslate(s.latex))
+    );
+  }
+  var latexOf = (statements) =>
+    Object.values(statements).flatMap((s) =>
+      typeof s.latex === "string" ? [s.latex] : []
+    );
+  function translate(calc) {
+    const evaluator = calc.controller.evaluator;
+    if (typeof evaluator?.popChangeSet !== "function") return () => {};
+    let active = true;
+    const original = evaluator.popChangeSet;
+    let lastKey = "";
+    const wrapped = () => {
+      const change = original.call(evaluator);
+      if (!active || !change?.statements) return change;
+      let statements;
+      const held = evaluator.changeSets?.cumulativeChangeSet?.statements ?? {};
+      const matrices = matrixNames([
+        ...latexOf(held),
+        ...latexOf(change.statements),
+      ]);
+      const context = contextOf(latexOf({ ...held, ...change.statements }));
+      setContext(context);
+      const key = contextKey(context);
+      if (key !== lastKey) {
+        const first = lastKey === "";
+        lastKey = key;
+        if (!first) {
+          const again = Object.entries(held).filter(
+            ([id4, s]) =>
+              !(id4 in change.statements) &&
+              typeof s.latex === "string" &&
+              mayTranslate(s.latex)
+          );
+          if (again.length)
+            queueMicrotask(() => {
+              for (const [, s] of again) evaluator.addStatement(s);
+            });
+        }
+      }
+      for (const [id4, s] of Object.entries(change.statements)) {
+        if (typeof s.latex !== "string") continue;
+        if (id4.startsWith(HIDDEN_ID_PREFIX)) continue;
+        let latex = mayTranslate(s.latex)
+          ? translateRow(s.latex, context)
+          : s.latex;
+        if (hasNotation(latex, matrices))
+          latex = toDesmosNotation(latex, matrices);
+        const sequence = isSequenceDefinition(s.latex, context);
+        if (latex !== s.latex || sequence) {
+          statements ??= { ...change.statements };
+          statements[id4] = sequence
+            ? { ...s, latex, shouldGraph: false }
+            : { ...s, latex };
+        }
+      }
+      return statements ? { ...change, statements } : change;
+    };
+    refresh = () => {
+      const held = evaluator.changeSets?.cumulativeChangeSet?.statements ?? {};
+      for (const s of Object.values(held))
+        if (
+          typeof s.latex === "string" &&
+          /_|\\Delta|\\psi|\\zeta|\\left\(/.test(s.latex)
+        )
+          evaluator.addStatement(s);
+    };
+    evaluator.popChangeSet = wrapped;
+    const resend = () => {
+      for (const s of withNotation(evaluator)) evaluator.addStatement(s);
+    };
+    resend();
+    return () => {
+      active = false;
+      refresh = () => {};
+      if (evaluator.popChangeSet === wrapped) evaluator.popChangeSet = original;
+      resend();
+    };
+  }
+  function useNotation(owner, calc) {
+    owners.add(owner);
+    if (installed !== void 0) return;
+    const commit = (id4, latex) => {
+      const row = calc.getExpressions().find((e) => e.id === id4);
+      if (row && "latex" in row && row.latex !== latex)
+        calc.setExpression({ id: id4, latex });
+    };
+    const stopTyping = watchOperatorTyping(document, commit);
+    const stopLimits = watchLimitTyping(document, commit);
+    const stopDrawing = watchNotationDisplay();
+    const stopTranslating = translate(calc);
+    installed = {
+      stop: () => {
+        stopTyping();
+        stopLimits();
+        stopDrawing();
+        stopTranslating();
+      },
+    };
+  }
+
+  // src/symbolic/graphInstall.ts
+  var owners2 = /* @__PURE__ */ new Set();
+  var installed2;
+  function useSpecialFunctions(owner, calc) {
+    owners2.add(owner);
+    if (installed2 !== void 0) return;
+    const cc = calc.controller;
+    const original = cc.getMathquillConfig;
+    const wrapped = function (e) {
+      return withSpecialFunctionNames(original.call(this, e));
+    };
+    cc.getMathquillConfig = wrapped;
+    installed2 = { calc, original, wrapped, stop: watch(calc) };
+  }
+  function watch(calc) {
+    const { evaluator } = calc.controller;
+    const usable =
+      typeof evaluator?.popChangeSet === "function" &&
+      typeof evaluator.addStatement === "function" &&
+      typeof evaluator.removeStatement === "function";
+    const hidden = usable
+      ? new HiddenDefinitions(evaluator, () =>
+          calc
+            .getExpressions()
+            .flatMap((e) =>
+              "latex" in e && typeof e.latex === "string" ? [e.latex] : []
+            )
+        )
+      : void 0;
+    let timer;
+    const check = () => {
+      timer = void 0;
+      if (document.activeElement?.closest(".dcg-expressionitem")) return;
+      if (typeof calc.getState !== "function") return;
+      const state = calc.getState();
+      const list3 = state.expressions.list;
+      const old = (e) =>
+        e.id === SPECIAL_FUNCTIONS_FOLDER_ID ||
+        e.folderId === SPECIAL_FUNCTIONS_FOLDER_ID;
+      if (!list3.some(old)) return;
+      state.expressions.list = list3.filter((e) => !old(e));
+      calc.setState(state, { allowUndo: true });
+    };
+    const schedule = () => {
+      if (timer !== void 0) return;
+      timer = setTimeout(check, 400);
+    };
+    const unsubscribe = calc.controller.subscribeToChanges(schedule);
+    document.addEventListener("focusout", schedule);
+    schedule();
+    return () => {
+      unsubscribe();
+      document.removeEventListener("focusout", schedule);
+      if (timer !== void 0) clearTimeout(timer);
+      timer = void 0;
+      hidden?.stop();
+    };
+  }
+
   // docs/mockups/function-menu/engine.ts
+  function extension(calc) {
+    useSpecialFunctions("function-menu", calc);
+    useNotation("function-menu", calc);
+  }
   var CATEGORIES = [
     [
       /^(Gamma|Gamma_r|Beta|Gamma_inc|gamma_inc|psi|Polygamma|Poch)$/,
@@ -8356,7 +9723,7 @@ var MenuEngine = (() => {
     const inside = /\\left\(([^()]*)\\right\)$/.exec(lhs)?.[1];
     return inside?.split(",");
   }
-  function definedName(f, arity) {
+  function definedName2(f, arity) {
     for (const d of f.definitions) {
       const lhs = d.split("=")[0];
       const m = /^(.*)\\left\(([^()]*)\\right\)$/.exec(lhs);
@@ -8382,7 +9749,7 @@ var MenuEngine = (() => {
       .replace(/\s+/g, "");
   }
   var ORDER_LETTERS = ["n", "m", "a", "b"];
-  var TEXTBOOK = {
+  var TEXTBOOK2 = {
     BesselJ: "J_{#1}\\left(#2\\right)",
     BesselI: "I_{#1}\\left(#2\\right)",
     StruveH: "\\mathbf{H}_{#1}\\left(#2\\right)",
@@ -8404,14 +9771,23 @@ var MenuEngine = (() => {
     const parameters = parametersOf(f);
     const discrete = f.notation.includes(`_{#${f.arity}}`);
     const vary = VARY[f.symbol] ?? f.arity - 1;
+    const pq = /^hyp_(\d)(\d)$/.exec(f.symbol);
+    const hypLetters = pq
+      ? [
+          ...Array.from({ length: Number(pq[1]) }, (_, i) => `a_{${i + 1}}`),
+          ...Array.from({ length: Number(pq[2]) }, (_, i) => `b_{${i + 1}}`),
+        ]
+      : void 0;
     const letters = Array.from({ length: f.arity }, (_, i) =>
-      i === vary
-        ? discrete
-          ? "n"
-          : "x"
-        : (parameters?.[i]?.replace(/_\{.*\}/, "") ?? ORDER_LETTERS[i])
+      hypLetters && i !== vary
+        ? hypLetters[i]
+        : i === vary
+          ? discrete
+            ? "n"
+            : "x"
+          : (parameters?.[i]?.replace(/_\{.*\}/, "") ?? ORDER_LETTERS[i])
     );
-    const notation = upright(TEXTBOOK[f.symbol] ?? f.notation);
+    const notation = upright(TEXTBOOK2[f.symbol] ?? f.notation);
     const fillIn = (template, args) =>
       args.reduce((s, a, i) => s.split(`#${i + 1}`).join(a), template);
     const fill2 = (args) => fillIn(notation, args);
@@ -8428,7 +9804,7 @@ var MenuEngine = (() => {
       args.splice(vary, 0, v);
       return args;
     };
-    const callee = definedName(f, f.arity) ?? `\\operatorname{${f.symbol}}`;
+    const callee = definedName2(f, f.arity) ?? `\\operatorname{${f.symbol}}`;
     return {
       symbol: f.symbol,
       name: f.name,
@@ -8441,6 +9817,7 @@ var MenuEngine = (() => {
         ? `\\left(n,${callee}\\left(${at2("n").join(",")}\\right)\\right)\\operatorname{for}n=\\left[0...12\\right]`
         : `y=${callee}\\left(${at2("x").join(",")}\\right)`,
       call: `${callee}\\left(${letters.join(",")}\\right)`,
+      template: notation,
       callee,
       exampleTextbook: discrete
         ? `\\left(n,${fill2(at2("n"))}\\right)`
@@ -8505,6 +9882,12 @@ var MenuEngine = (() => {
     return ensureSpecialFunctions(
       calc,
       SPECIAL_FUNCTIONS.map((f) => f.symbol)
+    );
+  }
+  function textbookAt(entry2, values) {
+    return values.reduce(
+      (s, v, i) => s.split(`#${i + 1}`).join(v),
+      entry2.template ?? ""
     );
   }
   return __toCommonJS(engine_exports);

@@ -12,6 +12,23 @@ import {
   withSpecialFunctionNames,
   type SpecialFunction,
 } from "../../../src/symbolic";
+import { useNotation } from "../../../src/symbolic/notationInstall";
+import { useSpecialFunctions } from "../../../src/symbolic/graphInstall";
+import { toTextbook } from "../../../src/symbolic/variableSubscripts";
+
+/**
+ * The calculator set up as the extension sets up Desmos (Rafael,
+ * 2026-12-21: inserted rows showed BesselJ(2, x), not J₂(x)): the library
+ * defined out of sight, the names typeable, and the notation layer, so rows
+ * draw J_n(x), β(a, b) and ₚF_q and typed textbook forms evaluate. Once per
+ * page, as in the extension.
+ */
+export function extension(calc: unknown) {
+  type C = Parameters<typeof useNotation>[1];
+  useSpecialFunctions("function-menu", calc as C);
+  useNotation("function-menu", calc as C);
+}
+export { toTextbook };
 
 export interface MenuEntry {
   symbol: string;
@@ -23,6 +40,8 @@ export interface MenuEntry {
   keys: string;
   /** A row Desmos evaluates: the evaluator's name, with sample orders. */
   example?: string;
+  /** The textbook form with #1, #2 … for the arguments. */
+  template?: string;
   /** The call alone, over the textbook's letters, to type into a row. */
   call?: string;
   /** The name a row calls: \operatorname{BesselJ}. */
@@ -145,12 +164,22 @@ function entryOf(f: SpecialFunction): MenuEntry | undefined {
   // F_n, B_n, (a)_n: the last argument is a subscript, so a whole number.
   const discrete = f.notation.includes(`_{#${f.arity}}`);
   const vary = VARY[f.symbol] ?? f.arity - 1;
+  // ₚF_q's are a₁ … a_p and b₁ … b_q, as the textbook writes them.
+  const pq = /^hyp_(\d)(\d)$/.exec(f.symbol);
+  const hypLetters = pq
+    ? [
+        ...Array.from({ length: Number(pq[1]) }, (_, i) => `a_{${i + 1}}`),
+        ...Array.from({ length: Number(pq[2]) }, (_, i) => `b_{${i + 1}}`),
+      ]
+    : undefined;
   const letters = Array.from({ length: f.arity }, (_, i) =>
-    i === vary
-      ? discrete
-        ? "n"
-        : "x"
-      : (parameters?.[i]?.replace(/_\{.*\}/, "") ?? ORDER_LETTERS[i])
+    hypLetters && i !== vary
+      ? hypLetters[i]
+      : i === vary
+        ? discrete
+          ? "n"
+          : "x"
+        : (parameters?.[i]?.replace(/_\{.*\}/, "") ?? ORDER_LETTERS[i])
   );
   const notation = upright(TEXTBOOK[f.symbol] ?? f.notation);
   const fillIn = (template: string, args: string[]) =>
@@ -181,6 +210,7 @@ function entryOf(f: SpecialFunction): MenuEntry | undefined {
       ? `\\left(n,${callee}\\left(${at("n").join(",")}\\right)\\right)\\operatorname{for}n=\\left[0...12\\right]`
       : `y=${callee}\\left(${at("x").join(",")}\\right)`,
     call: `${callee}\\left(${letters.join(",")}\\right)`,
+    template: notation,
     callee,
     exampleTextbook: discrete
       ? `\\left(n,${fill(at("n"))}\\right)`
@@ -273,5 +303,13 @@ export function defineAll(calc: unknown) {
   return ensureSpecialFunctions(
     calc as Parameters<typeof ensureSpecialFunctions>[0],
     SPECIAL_FUNCTIONS.map((f) => f.symbol)
+  );
+}
+
+/** The textbook form at given arguments: J_{2}\left(1.5\right). */
+export function textbookAt(entry: MenuEntry, values: string[]): string {
+  return values.reduce(
+    (s, v, i) => s.split(`#${i + 1}`).join(v),
+    entry.template ?? ""
   );
 }

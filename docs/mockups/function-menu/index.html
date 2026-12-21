@@ -271,15 +271,21 @@
         border: false,
       });
       window.calc = calc;
-      MenuEngine.install(calc);
+      // Set up as the extension sets up Desmos: the library defined out of
+      // sight, and its notation, so rows draw and read as with it on.
+      MenuEngine.extension(calc);
       const MQ = Desmos.MathQuill.getInterface
         ? Desmos.MathQuill.getInterface(2)
         : Desmos.MathQuill;
-      const staticMath = (el, latex) => {
+      // A function's form is drawn with the calculator's own names, so Beta
+      // is one name and the notation layer draws it as the rows do: beta.
+      // The typing guide keeps plain letters: lim would read li·m.
+      const staticMath = (el, latex, named = false) => {
         const span = document.createElement("span");
         el.append(span);
         try {
-          MQ.StaticMath(span).latex(latex);
+          const config = named ? calc.controller.getMathquillConfig({}) : {};
+          MQ.StaticMath(span, config).latex(latex);
         } catch {
           span.textContent = latex;
         }
@@ -446,7 +452,7 @@
         row.className = "entry";
         const form = document.createElement("div");
         form.className = "form";
-        staticMath(form, e.textbook);
+        staticMath(form, e.textbook, true);
         const kbd = document.createElement("kbd");
         kbd.textContent = e.keys;
         kbd.title = "What to type";
@@ -463,7 +469,12 @@
         row.onmouseenter = () => showPreview(e, row);
         row.onmouseleave = scheduleHide;
         row.onclick = (ev) =>
-          openPopup(ev, { graph: e.example, row: e.call, keys: e.keys });
+          openPopup(ev, {
+            // Written as the textbook writes it; the notation layer reads it.
+            graph: MenuEngine.toTextbook(e.example),
+            row: MenuEngine.toTextbook(e.call),
+            keys: e.keys,
+          });
         return row;
       }
 
@@ -516,7 +527,7 @@
         shown = e;
         const title = preview.querySelector(".title");
         title.textContent = "";
-        staticMath(title, e.textbook);
+        staticMath(title, e.textbook, true);
         // Each held argument is a slider s_{i}, starting at the sample.
         const sliders = document.getElementById("sliders");
         sliders.textContent = "";
@@ -628,14 +639,8 @@
         if (!popup.contains(ev.target)) popup.classList.remove("open");
       });
 
-      let defined = false;
       let added = 0;
-      function defineOnce() {
-        if (!defined) MenuEngine.defineAll(calc);
-        defined = true;
-      }
       toGraph.onclick = () => {
-        defineOnce();
         calc.setExpression({ id: `menu-${added++}`, latex: pending.graph });
         popup.classList.remove("open");
         toast(`Added ${pending.keys} as a new row.`);
@@ -647,8 +652,6 @@
         // write() changes MathQuill only; this tells Desmos, as the
         // extension's wolfram2desmos paste does.
         mq.el()?._mqViewInstance?.notifyUserChangedLatex();
-        // After the write: adding the definitions redraws the list.
-        defineOnce();
         popup.classList.remove("open");
         toast(`Typed ${pending.keys} at the cursor.`);
       };

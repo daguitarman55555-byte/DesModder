@@ -57,3 +57,14 @@ test("hyp_12 differentiates in z with shifted parameters", () => {
   const want = (at(1.3 + h) - at(1.3 - h)) / (2 * h);
   expect(Math.abs(evaluate(d, { x: 1.3 }) - want)).toBeLessThan(1e-7);
 });
+
+// The menu's own sample: 0.4 and 1.4 differ by 1 only within rounding. The
+// expansion has a double pole there, so no value rather than 10^15.
+test("upper parameters a whole number apart within rounding decline", () => {
+  const { value } = hypergeometric([0.4, 1.4], [2.4], -1.52);
+  expect(value).toBeNaN();
+  expect(hypergeometric([0.4, 1.4], [2.4], -0.5).value).toBeCloseTo(
+    0.905506,
+    4
+  );
+});

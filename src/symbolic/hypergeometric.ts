@@ -194,11 +194,18 @@ function gammaRatio(a: readonly number[], b: readonly number[]): number {
   return r;
 }
 
-/** Whether two upper parameters differ by a whole number (a double pole). */
-function doublePole(a: readonly number[]): boolean {
+/**
+ * Whether two upper parameters differ by a whole number (a double pole).
+ * Within rounding: 0.4 − 1.4 is −0.9999999999999999 in a double, and taken
+ * as not whole it gave ₂F₁(0.4, 1.4; 2.4; −1.52) = 10¹⁵ for 0.787.
+ */
+export function doublePole(a: readonly number[]): boolean {
   for (let i = 0; i < a.length; i += 1)
-    for (let j = i + 1; j < a.length; j += 1)
-      if (Number.isInteger(a[i] - a[j])) return true;
+    for (let j = i + 1; j < a.length; j += 1) {
+      const d = a[i] - a[j];
+      if (Math.abs(d - Math.round(d)) <= 1e-9 * Math.max(1, Math.abs(d)))
+        return true;
+    }
   return false;
 }
 

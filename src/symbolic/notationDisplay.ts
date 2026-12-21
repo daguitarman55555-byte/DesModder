@@ -118,6 +118,33 @@ function drawHypergeometric(letters: Element[], supsub: Element) {
     }
 }
 
+/**
+ * Airy's derivatives, Aip(x) and Bip(x) in a row, drawn Ai′(x) and Bi′(x):
+ * the p draws a prime, in its own width, so nothing moves.
+ */
+const PRIMED = new Set(["Aip", "Bip"]);
+
+/**
+ * The incomplete gammas, Gamma_inc(a, x) and gamma_inc(a, x) in a row, drawn
+ * as textbooks write them, Γ(a, x) and γ(a, x) (Rafael, 2026-12-21): the
+ * two arguments already tell them from Γ(x), so the subscript is hidden.
+ * Only right before the bracket, so a variable named Γ_inc keeps its name.
+ */
+const INCOMPLETE_GAMMA = new Set(["Γ", "γ"]);
+
+function drawIncompleteGamma(supsub: Element) {
+  const head = supsub.previousElementSibling;
+  const sub = supsub.querySelector(":scope > .dcg-mq-sub");
+  if (
+    head &&
+    INCOMPLETE_GAMMA.has(head.textContent ?? "") &&
+    sub?.textContent === "inc" &&
+    !supsub.querySelector(":scope > .dcg-mq-sup") &&
+    supsub.nextElementSibling?.classList.contains("dcg-mq-bracket-container")
+  )
+    supsub.classList.add(HIDDEN);
+}
+
 const isName = (el: Element | null): el is Element =>
   el?.tagName === "VAR" && el.classList.contains("dcg-mq-operator-name");
 
@@ -160,6 +187,7 @@ export function decorate(root: ParentNode) {
     const letters = nameBefore(supsub);
     if (letters.map((l) => l.textContent).join("") === "hyp")
       drawHypergeometric(letters, supsub);
+    drawIncompleteGamma(supsub);
   }
   // A family typed by its full name, Hermite_n(x) or Catalan_n: drawn as
   // its letter, H_n(x), C_n. Only before a subscript, so BesselJ(2, x)
@@ -186,6 +214,11 @@ export function decorate(root: ParentNode) {
       ? SHORT_NAMES[name]
       : undefined;
     if (short !== undefined && isParen) drawShort(letters, name, short);
+    if (PRIMED.has(name) && isParen) {
+      const p = letters[letters.length - 1];
+      p.classList.add(GLYPH);
+      p.setAttribute(GLYPH_TEXT, "′");
+    }
     if (shape === undefined || !isParen) {
       if (container.hasAttribute(SHAPED)) {
         setPath(left, undefined);
