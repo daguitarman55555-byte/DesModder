@@ -1,0 +1,2144 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Mock-up: mechanics builder</title>
+    <!--
+      Rafael, 2026-12-21: "use desmos to build and simulate physical systems
+      interactively … drag and drop models into the 2d and 3d planes as well
+      as edit dimensions and properties … get useful equations from these
+      systems, like an euler lagrange equation". His picks: general
+      engineering, 2D first, its own panel, everything derivable. Then: "make
+      the things look like the images" and "make a preset be the super
+      complex cart problem". Spec: docs/MECHANICS_BUILDER_SPEC.md.
+    -->
+    <script src="https://www.desmos.com/api/v1.13/calculator.js?apiKey=dcb31709b452b1cf9dc26972add0fda6"></script>
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css"
+    />
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+    <script src="engine.js"></script>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        font:
+          13px/1.4 system-ui,
+          -apple-system,
+          "Segoe UI",
+          sans-serif;
+        color: #1a202c;
+      }
+      #app {
+        display: grid;
+        grid-template-columns: 190px 1fr 400px;
+        height: 100vh;
+      }
+      aside {
+        overflow-y: auto;
+        border-right: 1px solid #e2e8f0;
+        background: #f7fafc;
+        padding: 10px;
+      }
+      #panel {
+        border-right: 0;
+        border-left: 1px solid #e2e8f0;
+        background: #fff;
+      }
+      #graph {
+        position: relative;
+        min-width: 0;
+      }
+      h2 {
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: #718096;
+        margin: 14px 0 6px;
+      }
+      h2:first-child {
+        margin-top: 0;
+      }
+      .part {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 8px;
+        margin-bottom: 5px;
+        background: #fff;
+        border: 1px solid #cbd5e0;
+        border-radius: 6px;
+        cursor: grab;
+        user-select: none;
+      }
+      .part:hover {
+        border-color: #3182ce;
+      }
+      .part svg {
+        flex: none;
+      }
+      .part small {
+        display: block;
+        color: #718096;
+        font-size: 11px;
+      }
+      button,
+      select {
+        font: inherit;
+        padding: 5px 8px;
+        border: 1px solid #cbd5e0;
+        border-radius: 5px;
+        background: #fff;
+        cursor: pointer;
+      }
+      button:hover {
+        border-color: #3182ce;
+      }
+      button.primary {
+        background: #3182ce;
+        color: #fff;
+        border-color: #3182ce;
+      }
+      .row {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        align-items: center;
+        margin-bottom: 6px;
+      }
+      .presets button {
+        width: 100%;
+        text-align: left;
+        margin-bottom: 4px;
+      }
+      label.inline {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      input[type="number"] {
+        width: 78px;
+        font: inherit;
+        padding: 3px 5px;
+        border: 1px solid #cbd5e0;
+        border-radius: 4px;
+      }
+      section {
+        border-bottom: 1px solid #edf2f7;
+        padding: 8px 0 10px;
+      }
+      section > h3 {
+        margin: 0 0 6px;
+        font-size: 13px;
+      }
+      section > h3 small {
+        font-weight: 400;
+        color: #718096;
+      }
+      .eq {
+        overflow-x: auto;
+        overflow-y: hidden;
+        padding: 2px 0;
+      }
+      .eq .katex-display {
+        margin: 4px 0;
+        text-align: left;
+      }
+      .eq .katex-display > .katex {
+        text-align: left;
+      }
+      .note {
+        color: #718096;
+        font-size: 12px;
+        margin: 4px 0;
+      }
+      .note ul {
+        margin: 4px 0;
+        padding-left: 18px;
+      }
+      table.props {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      table.props td {
+        padding: 3px 4px;
+        vertical-align: middle;
+      }
+      table.props td.unit {
+        color: #718096;
+        font-size: 12px;
+      }
+      .live {
+        font-variant-numeric: tabular-nums;
+        font-family: ui-monospace, Consolas, monospace;
+        font-size: 12px;
+        white-space: pre;
+      }
+      #toast {
+        position: absolute;
+        left: 50%;
+        bottom: 18px;
+        transform: translateX(-50%);
+        background: #2d3748;
+        color: #fff;
+        padding: 7px 12px;
+        border-radius: 6px;
+        opacity: 0;
+        transition: opacity 0.2s;
+        pointer-events: none;
+        z-index: 10;
+      }
+      #toast.show {
+        opacity: 0.95;
+      }
+      #hint {
+        position: absolute;
+        left: 10px;
+        top: 10px;
+        background: rgba(255, 255, 255, 0.9);
+        border: 1px solid #e2e8f0;
+        border-radius: 6px;
+        padding: 6px 9px;
+        font-size: 12px;
+        color: #4a5568;
+        z-index: 5;
+        pointer-events: none;
+      }
+      .ok {
+        color: #2f855a;
+      }
+      .bad {
+        color: #c53030;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <aside id="palette">
+        <h2>Parts — drag onto the graph</h2>
+        <div id="parts"></div>
+        <h2>Examples</h2>
+        <div class="presets" id="presets"></div>
+        <h2>Run</h2>
+        <div class="row">
+          <button id="play" class="primary">Pause</button>
+          <button id="reset">Reset</button>
+        </div>
+        <div class="row">
+          <label class="inline"
+            >speed
+            <select id="speed">
+              <option value="0.25">¼×</option>
+              <option value="0.5">½×</option>
+              <option value="1" selected>1×</option>
+              <option value="2">2×</option>
+            </select>
+          </label>
+        </div>
+        <div class="row">
+          <label class="inline"
+            ><input type="checkbox" id="trail" checked /> trails</label
+          >
+        </div>
+        <div class="row">
+          <label class="inline"
+            ><input type="checkbox" id="angles" checked /> angle marks</label
+          >
+        </div>
+        <div class="row">
+          <label class="inline"><input type="checkbox" id="grid" /> grid</label>
+        </div>
+        <div class="row">
+          <label class="inline"
+            >g
+            <input type="number" id="g" step="0.01" value="9.81" /> m/s²</label
+          >
+        </div>
+        <h2>Live</h2>
+        <div class="live" id="live"></div>
+      </aside>
+      <div id="graph">
+        <div id="hint">
+          Drag a bob, mass or cart to move it · click a part to edit it
+        </div>
+        <div id="toast"></div>
+      </div>
+      <aside id="panel"></aside>
+    </div>
+    <script>
+      const E = MechEngine;
+      const graphEl = document.getElementById("graph");
+      const calcHost = document.createElement("div");
+      calcHost.style.cssText = "position:absolute;inset:0";
+      graphEl.prepend(calcHost);
+      const calc = Desmos.GraphingCalculator(calcHost, {
+        expressions: false,
+        settingsMenu: false,
+        keypad: false,
+        border: false,
+        zoomButtons: true,
+        showGrid: false,
+        showXAxis: false,
+        showYAxis: false,
+      });
+      window.calc = calc;
+
+      // ------------------------------------------------------------ model
+      let parts = [];
+      let state = {}; // `${part}:${slot}` → { q, w }
+      let snapshot = null; // the reset point: parts' state when last set by hand
+      let sys, N, q, w;
+      let g = 9.81;
+      let playing = true,
+        t = 0,
+        speed = 1;
+      let selected = null;
+      let nextId = 1;
+      let E0 = 0,
+        Win = 0,
+        Wloss = 0;
+      let presetNote = null;
+      let view = [-5, 5, -2, 4];
+      const trails = new Map();
+      let modesInfo = null;
+
+      // The reference sheets are black line art: ink lines, grey masses,
+      // hatched supports, looped coil springs, dashpots.
+      const INK = "#1a1a1a",
+        MASS = "#8a8a8a",
+        WATER = "#6f9fcc",
+        SEL = "#d53f8c",
+        TRAIL = "#6b6b6b";
+      const SUB = "₀₁₂₃₄₅₆₇₈₉";
+      const sub = (n) =>
+        String(n)
+          .split("")
+          .map((d) => SUB[+d])
+          .join("");
+      const fmt = (x) => (Math.abs(x) < 1e-9 ? "0" : x.toFixed(4));
+      const tex = (latex, display = true) => {
+        const el = document.createElement("div");
+        el.className = "eq";
+        katex.render(latex, el, { displayMode: display, throwOnError: false });
+        return el;
+      };
+      const texInline = (latex) => {
+        const s = document.createElement("span");
+        katex.render(latex, s, { throwOnError: false });
+        return s;
+      };
+      const toast = (msg) => {
+        const el = document.getElementById("toast");
+        el.textContent = msg;
+        el.classList.add("show");
+        clearTimeout(toast.t);
+        toast.t = setTimeout(() => el.classList.remove("show"), 3200);
+      };
+      const byId = (id) => parts.find((p) => p.id === id);
+      const defaults = (type) =>
+        Object.fromEntries(
+          Object.entries(E.PARTS[type].props).map(([k, s]) => [k, s.def])
+        );
+      const addPart = (type, extra = {}) => {
+        const p = {
+          ...extra,
+          id: `p${nextId++}`,
+          type,
+          props: { ...defaults(type), ...(extra.props || {}) },
+        };
+        parts.push(p);
+        return p;
+      };
+      const isBody = (p) => p && (p.type === "cart" || p.type === "slider");
+      const isBob = (p) => p && (p.type === "rod" || p.type === "elastic");
+
+      // ------------------------------------------------------------ derive
+      function rebuild({ equations = true } = {}) {
+        sys = E.derive(parts, g);
+        N = E.numeric(sys);
+        q = Float64Array.from(
+          sys.coords.map((c) => state[`${c.part}:${c.slot}`]?.q ?? 0)
+        );
+        w = Float64Array.from(
+          sys.coords.map((c) => state[`${c.part}:${c.slot}`]?.w ?? 0)
+        );
+        resetEnergy();
+        drawStatic();
+        if (equations) {
+          modesInfo = findModes();
+          renderPanel();
+        }
+      }
+      // Small oscillations about a stable rest state when there is one (the
+      // hanging chain), else the nearest: a swinging pendulum's nearest rest
+      // state is the upright one, which only says "unstable".
+      function findModes() {
+        const starts = [
+          Float64Array.from(
+            q.map((v, i) =>
+              sys.coords[i].angle && sys.coords[i].slot === "th" ? 0 : v
+            )
+          ),
+          q,
+        ];
+        let first = null;
+        for (const s0 of starts) {
+          const m = E.modes(N, s0);
+          if (m.ok && m.omega2.every((x) => x > -1e-9)) return m;
+          first ??= m;
+        }
+        return first;
+      }
+      function saveState() {
+        if (!sys) return;
+        sys.coords.forEach(
+          (c, i) => (state[`${c.part}:${c.slot}`] = { q: q[i], w: w[i] })
+        );
+      }
+      function resetEnergy() {
+        E0 = N.E(q, w, w, N.p);
+        Win = 0;
+        Wloss = 0;
+        t = 0;
+      }
+      function takeSnapshot() {
+        saveState();
+        snapshot = JSON.parse(JSON.stringify(state));
+        trails.clear();
+      }
+
+      // ------------------------------------------------------------ positions
+      const Z = new Float64Array(64);
+      const posOf = (id) => {
+        const f = N.pos.get(id);
+        return f ? [f[0](q, w, Z, N.p), f[1](q, w, Z, N.p)] : null;
+      };
+      const coordIndex = (part, slot) =>
+        sys.coords.findIndex((c) => c.part === part && c.slot === slot);
+      /** The chassis angle of a cart or sliding mass (0 on a flat track). */
+      const chiOf = (id) => {
+        const i = sys.frameAngle.get(id);
+        return i !== undefined && i >= 0 ? q[i] : 0;
+      };
+      /** A point given in a body's own frame, in world coordinates. */
+      const local = (id, lx, ly) => {
+        const [x, y] = posOf(id);
+        const c = Math.cos(chiOf(id)),
+          s = Math.sin(chiOf(id));
+        return [x + c * lx - s * ly, y + s * lx + c * ly];
+      };
+      const toLocal = (id, wx, wy) => {
+        const [x, y] = posOf(id);
+        const c = Math.cos(chiOf(id)),
+          s = Math.sin(chiOf(id));
+        const dx = wx - x,
+          dy = wy - y;
+        return [c * dx + s * dy, -s * dx + c * dy];
+      };
+      /** Where a part hangs from: a point on its cart or mass, or a pivot or bob. */
+      const mountOf = (p) => {
+        const host = byId(p.parent);
+        return isBody(host)
+          ? local(host.id, p.props.ox ?? 0, p.props.oy ?? 0)
+          : posOf(p.parent);
+      };
+
+      // ------------------------------------------------------------ drawing kit
+      const pts = (list) =>
+        `\\left[${list.map(([x, y]) => `\\left(${fmt(x)},${fmt(y)}\\right)`).join(",")}\\right]`;
+      const L1 = (xs) => `\\left[${xs.map(fmt).join(",")}\\right]`;
+      /** Many straight segments as one parametric row: lists broadcast over t. */
+      const segs = (id, list, style) => {
+        if (!list.length) return null;
+        const X0 = L1(list.map((s) => s[0][0])),
+          Y0 = L1(list.map((s) => s[0][1]));
+        const X1 = L1(list.map((s) => s[1][0])),
+          Y1 = L1(list.map((s) => s[1][1]));
+        return {
+          id,
+          latex: `\\left(${X0}+t\\left(${X1}-${X0}\\right),${Y0}+t\\left(${Y1}-${Y0}\\right)\\right)`,
+          parametricDomain: { min: "0", max: "1" },
+          color: INK,
+          lineWidth: 2,
+          ...style,
+        };
+      };
+      const circles = (id, list, style) => {
+        if (!list.length) return null;
+        const X = L1(list.map((c) => c[0])),
+          Y = L1(list.map((c) => c[1])),
+          R = L1(list.map((c) => c[2]));
+        return {
+          id,
+          latex: `\\left(${X}+${R}\\cos\\left(2\\pi t\\right),${Y}+${R}\\sin\\left(2\\pi t\\right)\\right)`,
+          parametricDomain: { min: "0", max: "1" },
+          color: INK,
+          lineWidth: 2,
+          ...style,
+        };
+      };
+      const poly = (id, list, style) => ({
+        id,
+        latex: pts(list),
+        lines: true,
+        points: false,
+        color: INK,
+        lineWidth: 2,
+        ...style,
+      });
+      const fill = (id, list, style) => ({
+        id,
+        latex: `\\operatorname{polygon}\\left(${pts(list)}\\right)`,
+        color: MASS,
+        fillOpacity: 0.55,
+        lineWidth: 2,
+        ...style,
+      });
+      const label = (id, at, text, orientation = "center", size = "1") => ({
+        id,
+        latex: pts([at]),
+        pointSize: 1,
+        label: text,
+        showLabel: true,
+        labelOrientation: orientation,
+        labelSize: size,
+        color: INK,
+      });
+      const add2 = (a, b, s = 1) => [a[0] + s * b[0], a[1] + s * b[1]];
+      const unit = (a, b) => {
+        const dx = b[0] - a[0],
+          dy = b[1] - a[1];
+        const L = Math.hypot(dx, dy) || 1e-9;
+        return { L, u: [dx / L, dy / L], n: [-dy / L, dx / L] };
+      };
+      /** A coil spring drawn as the sheets draw it: overlapping loops. */
+      function coil(a, b, loops = 8, r = 0.11) {
+        const { L, u, n } = unit(a, b);
+        loops = Math.max(3, Math.min(loops, Math.round(L / (r * 1.1))));
+        const lead = Math.min(0.14, L * 0.15);
+        const body = Math.max(L - 2 * lead, 1e-3);
+        const k = body / (2 * Math.PI * loops);
+        const out = [a, add2(a, u, lead)];
+        const steps = loops * 18;
+        for (let i = 0; i <= steps; i++) {
+          const ph = (2 * Math.PI * loops * i) / steps;
+          const ax = lead + k * ph - r * 0.85 * Math.sin(ph) + 0;
+          const lat = -r * Math.cos(ph) + r;
+          out.push(
+            add2(add2(a, u, Math.min(Math.max(ax, lead), L - lead)), n, lat - r)
+          );
+        }
+        out.push(add2(b, u, -lead), b);
+        return out;
+      }
+      /** A dashpot from a to b, as segments. */
+      function dashpot(a, b, wid = 0.13) {
+        const { L, u, n } = unit(a, b);
+        const P = (s, l) => add2(add2(a, u, s), n, l);
+        const c0 = L * 0.35,
+          c1 = L * 0.72,
+          pist = L * 0.55;
+        return [
+          [a, P(c0, 0)],
+          [P(c0, -wid), P(c0, wid)],
+          [P(c0, -wid), P(c1, -wid)],
+          [P(c0, wid), P(c1, wid)],
+          [P(pist, -wid * 0.75), P(pist, wid * 0.75)],
+          [P(pist, 0), b],
+        ];
+      }
+      /** A hatched support line: ticks on the side n points to. */
+      function hatch(a, b, side, gap = 0.17, len = 0.16) {
+        const { L, u } = unit(a, b);
+        const out = [[a, b]];
+        for (let s = gap / 2; s < L; s += gap) {
+          const p = add2(a, u, s);
+          out.push([p, add2(add2(p, side, len), u, -len)]);
+        }
+        return out;
+      }
+      const shift = (seg, n, d) => seg.map((p) => add2(p, n, d));
+
+      // ------------------------------------------------------------ static drawing
+      let staticIds = new Set();
+      let dynamicIds = new Set();
+      function commit(ex, ids, previous) {
+        const list = ex.filter(Boolean);
+        const now = new Set(list.map((e) => e.id));
+        const gone = [...previous]
+          .filter((id) => !now.has(id))
+          .map((id) => ({ id }));
+        if (gone.length) calc.removeExpressions(gone);
+        calc.setExpressions(list);
+        return now;
+      }
+      function drawStatic() {
+        const ex = [];
+        const hatches = [];
+        for (const p of parts) {
+          if (p.type === "anchor") {
+            const { x, y } = p.props;
+            hatches.push(
+              ...hatch([x - 0.45, y + 0.3], [x + 0.45, y + 0.3], [0, 1])
+            );
+          }
+          if (p.type === "cart" && !p.props.Rb) {
+            const yy = p.props.y - p.props.h / 2 - 2 * p.props.rw;
+            hatches.push(...hatch([-60, yy], [60, yy], [0, -1], 0.25, 0.2));
+          }
+          if (p.type === "cart" && p.props.Rb) {
+            const { cx, cy, Rb } = p.props;
+            const arc = [];
+            for (let i = 0; i <= 120; i++) {
+              const s = -1.45 + (2.9 * i) / 120;
+              arc.push([cx + Rb * Math.sin(s), cy - Rb * Math.cos(s)]);
+            }
+            ex.push(poly(`mb-bowl-${p.id}`, arc, { lineWidth: 3 }));
+            for (let i = 0; i < arc.length - 1; i += 2) {
+              const [ax, ay] = arc[i];
+              const out = unit([cx, cy], [ax, ay]).u;
+              const tang = [-out[1], out[0]];
+              hatches.push([
+                [ax, ay],
+                add2(add2([ax, ay], out, 0.22), tang, 0.22),
+              ]);
+            }
+          }
+          if (p.type === "spring" && !p.other) {
+            const host = byId(p.parent);
+            const y0 = host.props.y - host.props.h / 2 - 2 * host.props.rw;
+            const out = p.props.side === 1 ? [1, 0] : [-1, 0];
+            hatches.push(
+              ...hatch(
+                [p.props.d, y0],
+                [p.props.d, host.props.y + host.props.h],
+                out,
+                0.17,
+                0.15
+              )
+            );
+          }
+        }
+        ex.push(segs("mb-hatch", hatches, { lineWidth: 1.5 }));
+        staticIds = commit(ex, null, staticIds);
+      }
+
+      // ------------------------------------------------------------ the frame
+      function drawFrame() {
+        const ex = [];
+        const thick = [],
+          thin = [],
+          dashed = [],
+          wheels = [],
+          pins = [],
+          arcs = [];
+        const showAngles = document.getElementById("angles").checked;
+        for (const p of parts) {
+          const n = sys.number.get(p.id);
+          const sel = selected === p.id;
+          const tint = sel ? { color: SEL } : {};
+          if (p.type === "anchor") {
+            const { x, y } = p.props;
+            thick.push([
+              [x, y + 0.3],
+              [x, y + 0.08],
+            ]);
+            pins.push([x, y, 0.08]);
+          }
+          if (p.type === "cart") {
+            const { w: W, h: H, rw, Rb } = p.props;
+            ex.push(
+              fill(
+                `mb-cart-${p.id}`,
+                [
+                  local(p.id, -W / 2, -H / 2),
+                  local(p.id, W / 2, -H / 2),
+                  local(p.id, W / 2, H / 2),
+                  local(p.id, -W / 2, H / 2),
+                ],
+                {
+                  color: sel ? SEL : MASS,
+                  fillOpacity: Rb ? 0.12 : 0.45,
+                  lineWidth: Rb ? 3 : 2,
+                }
+              )
+            );
+            // in a bowl the wheel centres sit at R − r_w, the bottom edge of the chassis
+            const clear = Rb ? (W * W) / (8 * Rb) + 0.1 : 0;
+            const wy = Rb ? -H / 2 - clear : -H / 2 - rw;
+            const wl = local(p.id, -0.32 * W, wy),
+              wr = local(p.id, 0.32 * W, wy);
+            if (Rb)
+              thick.push(
+                [local(p.id, -0.32 * W, -H / 2), wl],
+                [local(p.id, 0.32 * W, -H / 2), wr]
+              );
+            wheels.push([...wl, rw], [...wr, rw]);
+            pins.push([...wl, rw * 0.18], [...wr, rw * 0.18]);
+            ex.push(
+              label(
+                `mb-cartlbl-${p.id}`,
+                local(p.id, Rb ? -W / 2 + 0.35 : 0, Rb ? H / 2 - 0.3 : 0),
+                `M${sub(n)}`,
+                "center",
+                Rb ? "1.3" : "1"
+              )
+            );
+            const { wx0, wx1, wy0, wy1 } = p.props;
+            if (wx1 > wx0) {
+              // the water tank rides on the cart: water level stays level only in the cart's frame
+              ex.push(
+                fill(
+                  `mb-water-${p.id}`,
+                  [
+                    local(p.id, wx0, wy0),
+                    local(p.id, wx1, wy0),
+                    local(p.id, wx1, wy1),
+                    local(p.id, wx0, wy1),
+                  ],
+                  { color: WATER, fillOpacity: 0.3, lineWidth: 0 }
+                )
+              );
+              ex.push(
+                poly(
+                  `mb-tank-${p.id}`,
+                  [
+                    local(p.id, wx0, wy1 + 0.25),
+                    local(p.id, wx0, wy0),
+                    local(p.id, wx1, wy0),
+                    local(p.id, wx1, wy1 + 0.25),
+                  ],
+                  { lineWidth: 2.5 }
+                )
+              );
+              ex.push(
+                poly(
+                  `mb-surface-${p.id}`,
+                  [local(p.id, wx0, wy1), local(p.id, wx1, wy1)],
+                  { color: WATER, lineWidth: 1.5, lineStyle: "DASHED" }
+                )
+              );
+            }
+            if (Rb && showAngles) {
+              const { cx, cy } = p.props;
+              const c = posOf(p.id);
+              dashed.push(
+                [
+                  [cx, cy],
+                  [cx, cy - 1.6],
+                ],
+                [[cx, cy], c]
+              );
+              const ph = q[coordIndex(p.id, "phi")];
+              arcs.push({
+                c: [cx, cy],
+                r: 1.2,
+                a0: 0,
+                a1: ph,
+                label: `φ${sub(n)}`,
+                id: p.id,
+              });
+              pins.push([cx, cy, 0.06]);
+            }
+          }
+          if (p.type === "slider") {
+            const host = byId(p.parent);
+            const s = 0.22 + 0.08 * Math.sqrt(p.props.m);
+            const corners = [
+              [-s, -s * 0.75],
+              [s, -s * 0.75],
+              [s, s * 0.75],
+              [-s, s * 0.75],
+            ].map(([a, b]) => local(p.id, a, b));
+            ex.push(
+              fill(`mb-slide-${p.id}`, corners, { color: sel ? SEL : MASS })
+            );
+            ex.push(label(`mb-slidelbl-${p.id}`, posOf(p.id), `m${sub(n)}`));
+            // its mount: spring (and damper) back to a fixed point on the cart
+            const along = p.props.dir === 1;
+            const home = along
+              ? [p.props.ox, p.props.oy - 0.9]
+              : [p.props.ox - 0.95, p.props.oy];
+            const anchorW = local(host.id, ...home);
+            const edge = local(p.id, along ? 0 : -s, along ? -s * 0.75 : 0);
+            const { n: nn } = unit(anchorW, edge);
+            if (p.props.c) {
+              ex.push(
+                poly(
+                  `mb-slidespr-${p.id}`,
+                  coil(add2(anchorW, nn, 0.12), add2(edge, nn, 0.12), 6, 0.08),
+                  tint
+                )
+              );
+              thin.push(
+                ...dashpot(
+                  add2(anchorW, nn, -0.12),
+                  add2(edge, nn, -0.12),
+                  0.08
+                )
+              );
+            } else
+              ex.push(
+                poly(`mb-slidespr-${p.id}`, coil(anchorW, edge, 6, 0.09), tint)
+              );
+            const wallA = local(
+              host.id,
+              home[0] + (along ? -0.25 : 0),
+              home[1] + (along ? 0 : -0.25)
+            );
+            const wallB = local(
+              host.id,
+              home[0] + (along ? 0.25 : 0),
+              home[1] + (along ? 0 : 0.25)
+            );
+            thick.push([wallA, wallB]);
+          }
+          if (isBob(p)) {
+            const a = mountOf(p),
+              b = posOf(p.id);
+            pins.push([...a, 0.05]);
+            if (p.type === "rod")
+              ex.push(
+                poly(`mb-rod-${p.id}`, [a, b], { lineWidth: 3.5, ...tint })
+              );
+            else if (p.props.c) {
+              const { n: nn } = unit(a, b);
+              ex.push(
+                poly(
+                  `mb-coil-${p.id}`,
+                  coil(add2(a, nn, 0.11), add2(b, nn, 0.11), 9, 0.08),
+                  tint
+                )
+              );
+              thin.push(
+                ...dashpot(add2(a, nn, -0.11), add2(b, nn, -0.11), 0.075),
+                [add2(a, nn, -0.11), add2(a, nn, 0.11)],
+                [add2(b, nn, -0.11), add2(b, nn, 0.11)]
+              );
+            } else ex.push(poly(`mb-coil-${p.id}`, coil(a, b, 9, 0.1), tint));
+            const size = 14 + 8 * Math.sqrt(Math.max(p.props.m, 0.05));
+            ex.push({
+              id: `mb-bob-${p.id}`,
+              latex: pts([b]),
+              color: sel ? SEL : "#3a3a3a",
+              pointSize: size,
+              label: `m${sub(n)}`,
+              showLabel: true,
+              labelOrientation: "right",
+            });
+            if (showAngles) {
+              const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+              dashed.push([a, [a[0], a[1] - Math.max(0.5, len * 0.6)]]);
+              const th = q[coordIndex(p.id, "th")];
+              arcs.push({
+                c: a,
+                r: Math.min(0.45, len * 0.4),
+                a0: 0,
+                a1: th,
+                label: `θ${sub(n)}`,
+                id: p.id,
+              });
+            }
+            if (
+              document.getElementById("trail").checked &&
+              !parts.some((c) => c.parent === p.id && isBob(c))
+            ) {
+              const tr = trails.get(p.id) ?? [];
+              if (playing) {
+                tr.push(b);
+                if (tr.length > 400) tr.shift();
+              }
+              trails.set(p.id, tr);
+              if (tr.length > 1)
+                ex.push(
+                  poly(`mb-trail-${p.id}`, tr, {
+                    color: TRAIL,
+                    lineWidth: 1,
+                    lineOpacity: 0.45,
+                    lineStyle: "DASHED",
+                  })
+                );
+            }
+          }
+          if (p.type === "spring") {
+            const A = byId(p.parent);
+            const a = posOf(A.id);
+            const hw = A.props.w / 2;
+            let from, to;
+            if (p.other) {
+              const B = byId(p.other);
+              const b = posOf(B.id);
+              from = [a[0] + hw, a[1]];
+              to = [b[0] - B.props.w / 2, b[1]];
+            } else if (p.props.side === 1) {
+              from = [a[0] + hw, a[1]];
+              to = [p.props.d, a[1]];
+            } else {
+              from = [p.props.d, a[1]];
+              to = [a[0] - hw, a[1]];
+            }
+            if (p.props.c) {
+              ex.push(
+                poly(
+                  `mb-link-${p.id}`,
+                  coil(
+                    add2(from, [0, 1], 0.12),
+                    add2(to, [0, 1], 0.12),
+                    7,
+                    0.08
+                  ),
+                  tint
+                )
+              );
+              thin.push(
+                ...dashpot(
+                  add2(from, [0, 1], -0.12),
+                  add2(to, [0, 1], -0.12),
+                  0.08
+                ),
+                [add2(from, [0, 1], -0.12), add2(from, [0, 1], 0.12)],
+                [add2(to, [0, 1], -0.12), add2(to, [0, 1], 0.12)]
+              );
+            } else
+              ex.push(poly(`mb-link-${p.id}`, coil(from, to, 7, 0.1), tint));
+          }
+          if (p.type === "magnet") {
+            // each magnet drawn as an N|S bar on its bob, poles along the cart's x
+            for (const [id, tag] of [
+              [p.parent, "a"],
+              [p.other, "b"],
+            ]) {
+              const c = posOf(id);
+              const host = (function carrier(x) {
+                const pp = byId(x);
+                if (!pp) return null;
+                return pp.type === "cart" ? pp.id : carrier(pp.parent);
+              })(id);
+              const ang = host ? chiOf(host) : 0;
+              const ux = Math.cos(ang),
+                uy = Math.sin(ang);
+              const R = (lx, ly) => [
+                c[0] + ux * lx - uy * ly,
+                c[1] + uy * lx + ux * ly,
+              ];
+              ex.push(
+                fill(
+                  `mb-mag-${tag}-${p.id}`,
+                  [
+                    R(-0.32, -0.12),
+                    R(0.32, -0.12),
+                    R(0.32, 0.12),
+                    R(-0.32, 0.12),
+                  ],
+                  { color: sel ? SEL : "#555", fillOpacity: 0.35 }
+                )
+              );
+              ex.push(
+                label(`mb-maglbl-${tag}-${p.id}`, c, "N   S", "center", "0.8")
+              );
+            }
+          }
+          if (p.type === "motor") {
+            const host = byId(p.parent);
+            const c = local(host.id, p.props.ox, p.props.oy);
+            const coord = sys.coords.find((cc) => cc.part === host.id);
+            const turn = host.props.Rb
+              ? q[sys.coords.indexOf(coord)] * (host.props.Rb / host.props.rw)
+              : q[sys.coords.indexOf(coord)] / p.props.rho;
+            const ang = -turn;
+            wheels.push([...c, 0.32]);
+            const box = [
+              [-0.55, -0.5],
+              [0.55, -0.5],
+              [0.55, 0.5],
+              [-0.55, 0.5],
+            ].map(([a, b]) => local(host.id, p.props.ox + a, p.props.oy + b));
+            ex.push(
+              fill(`mb-motorbox-${p.id}`, box, {
+                color: sel ? SEL : MASS,
+                fillOpacity: 0.12,
+              })
+            );
+            thick.push([
+              [c[0] - 0.22 * Math.cos(ang), c[1] - 0.22 * Math.sin(ang)],
+              [c[0] + 0.22 * Math.cos(ang), c[1] + 0.22 * Math.sin(ang)],
+            ]);
+            ex.push(
+              label(
+                `mb-motorlbl-${p.id}`,
+                local(host.id, p.props.ox, p.props.oy + 0.62),
+                `motor  ε${sub(n)} R L${p.props.Cm ? " C" : ""}`,
+                "center",
+                "0.8"
+              )
+            );
+          }
+        }
+        // angle marks: dashed vertical reference and an arc to the line
+        const arcPts = [];
+        for (const a of arcs) {
+          const list = [];
+          for (let i = 0; i <= 24; i++) {
+            const s = a.a0 + ((a.a1 - a.a0) * i) / 24;
+            list.push([a.c[0] + a.r * Math.sin(s), a.c[1] - a.r * Math.cos(s)]);
+          }
+          ex.push(poly(`mb-arc-${a.id}`, list, { lineWidth: 1.2 }));
+          const mid = (a.a0 + a.a1) / 2;
+          ex.push(
+            label(
+              `mb-arclbl-${a.id}`,
+              [
+                a.c[0] + (a.r + 0.2) * Math.sin(mid),
+                a.c[1] - (a.r + 0.2) * Math.cos(mid),
+              ],
+              a.label,
+              "center",
+              "0.85"
+            )
+          );
+        }
+        ex.push(segs("mb-thick", thick, { lineWidth: 3.5 }));
+        ex.push(segs("mb-thin", thin, { lineWidth: 1.6 }));
+        ex.push(
+          segs("mb-dashed", dashed, {
+            lineWidth: 1.2,
+            lineStyle: "DASHED",
+            color: "#555",
+          })
+        );
+        ex.push(circles("mb-wheels", wheels, { lineWidth: 2.5 }));
+        ex.push(circles("mb-pins", pins, { lineWidth: 2 }));
+        // gravity, as the sheets mark it
+        const [l, r, , top] = view;
+        const gx = l + (r - l) * 0.06,
+          gy = top - (top - view[2]) * 0.1;
+        ex.push(
+          segs(
+            "mb-g",
+            [
+              [
+                [gx, gy],
+                [gx, gy - 0.8],
+              ],
+              [
+                [gx, gy - 0.8],
+                [gx - 0.12, gy - 0.6],
+              ],
+              [
+                [gx, gy - 0.8],
+                [gx + 0.12, gy - 0.6],
+              ],
+            ],
+            { lineWidth: 2 }
+          )
+        );
+        ex.push(
+          label(
+            "mb-glbl",
+            [gx + (r - l) * 0.025, gy - 0.4],
+            "g",
+            "center",
+            "1.2"
+          )
+        );
+        dynamicIds = commit(ex, null, dynamicIds);
+      }
+
+      // ------------------------------------------------------------ panel
+      function renderPanel() {
+        const panel = document.getElementById("panel");
+        panel.innerHTML = "";
+        const section = (title, note) => {
+          const s = document.createElement("section");
+          const h = document.createElement("h3");
+          h.innerHTML = title + (note ? ` <small>${note}</small>` : "");
+          s.append(h);
+          panel.append(s);
+          return s;
+        };
+        const para = (text, cls = "note") =>
+          Object.assign(document.createElement("p"), {
+            className: cls,
+            textContent: text,
+          });
+        if (presetNote) {
+          const s = section(presetNote.title);
+          const div = document.createElement("div");
+          div.className = "note";
+          div.innerHTML = presetNote.html;
+          s.append(div);
+        }
+        renderProps(section);
+        if (!sys.coords.length) {
+          section("Equations").append(
+            para(
+              "Add a cart, or a rod or spring hanging from a pivot, and the equations appear here."
+            )
+          );
+          return;
+        }
+        const P = sys.printer;
+        const L = (e, o) => E.latex(e, P, o);
+        const acc = sys.coords.map((c) => c.z);
+
+        const sc = section(
+          "Generalized coordinates",
+          "one per joint; a circuit loop adds its charge"
+        );
+        sc.append(
+          tex(
+            `\\mathbf q=\\left(${sys.coords.map((c) => c.q).join(",\\;")}\\right)`
+          )
+        );
+        const ul = document.createElement("div");
+        ul.className = "note";
+        ul.append(
+          ...sys.coords.flatMap((c, i) => [
+            texInline(c.q),
+            document.createTextNode(
+              ` ${c.label}${i < sys.coords.length - 1 ? " · " : ""}`
+            ),
+          ])
+        );
+        sc.append(
+          ul,
+          para(
+            `${sys.coords.length} coordinates: ${2 * sys.coords.length} first-order states.`
+          )
+        );
+
+        const se = section("Energies", "built part by part");
+        se.append(tex(`T=${L(sys.T)}`));
+        for (const note of sys.Tnotes) se.append(tex(note));
+        const vParts = [
+          sys.Vgrav.isZero() ? "" : L(sys.Vgrav),
+          ...sys.Vpieces.map((p) => p.latex),
+        ].filter(Boolean);
+        se.append(
+          tex(
+            `V=${vParts.length ? vParts.join("+").replace(/\+-/g, "-") : "0"}`
+          )
+        );
+        for (const o of sys.opaque) se.append(tex(o.latex));
+        if (sys.Dpieces.length)
+          se.append(tex(`D=${sys.Dpieces.map((p) => p.latex).join("+")}`));
+        if (
+          sys.Dpieces.some((p) => p.latex.includes("v_{f}")) ||
+          sys.Tnotes.some((n) => n.includes("v_{f}"))
+        )
+          se.append(
+            tex(
+              `\\mathbf v_{f}=\\dot{\\mathbf r}_{C}+\\dot\\chi\\,\\hat{\\mathbf k}\\times\\left(\\mathbf r-\\mathbf r_{C}\\right)\\quad\\text{(the water moves with the cart)}`
+            )
+          );
+        se.append(
+          tex(`\\mathcal L=T-V${sys.Lextra.map((p) => "+" + p.latex).join("")}`)
+        );
+        if (sys.Lextra.length)
+          se.append(
+            para(
+              "The motor term is linear in a velocity: it moves energy between the circuit and the wheels and stores none."
+            )
+          );
+        const derivedParams = sys.params.filter((p) => p.derived);
+        if (derivedParams.length)
+          se.append(
+            tex(
+              `\\begin{aligned}${derivedParams.map((p) => `${p.key}&=${p.value.toFixed(4)}\\quad\\text{${p.label}: ${p.derived}}`).join("\\\\")}\\end{aligned}`
+            )
+          );
+        se.append(
+          para(
+            "Constant terms (heights of pivots and tracks) are dropped: they change no equation."
+          )
+        );
+
+        const sp = section("Generalized momenta", "p = ∂𝓛/∂q̇");
+        sys.coords.forEach((c, i) =>
+          sp.append(tex(`p_{${c.q}}=${L(sys.p[i])}`))
+        );
+
+        const sl = section("Euler–Lagrange equations");
+        sl.append(
+          tex(
+            `\\frac{d}{dt}\\frac{\\partial\\mathcal L}{\\partial\\dot q_i}-\\frac{\\partial\\mathcal L}{\\partial q_i}+\\frac{\\partial D}{\\partial\\dot q_i}=Q_i`
+          )
+        );
+        sys.coords.forEach((c, i) => {
+          const h = document.createElement("div");
+          h.className = "note";
+          h.append(
+            document.createTextNode("for "),
+            texInline(c.q),
+            document.createTextNode(` (${c.label}):`)
+          );
+          const extra = sys.opaqueLatex[i].map((s) => "+" + s).join("");
+          sl.append(
+            h,
+            tex(
+              `${L(sys.EL[i], { orderByAcc: acc })}${extra}=${sys.forceLatex[i]}`
+            )
+          );
+        });
+        if (sys.opaque.length)
+          sl.append(
+            para(
+              "∂U_B/∂q is taken numerically: the 1/d³ dipole energy is outside the exact trig-polynomial algebra (the spec routes such terms to src/symbolic)."
+            )
+          );
+
+        const sm = section(
+          "Mass matrix",
+          "M(q) q̈ + … = Q; M is the metric of configuration space"
+        );
+        sm.append(
+          tex(
+            `M(\\mathbf q)=\\begin{bmatrix}${sys.M.map((row) => row.map((e) => L(e)).join("&")).join("\\\\")}\\end{bmatrix}`
+          )
+        );
+
+        const sh = section("Energy and what is conserved");
+        sh.append(
+          tex(
+            `H=\\sum_i\\dot q_i\\,p_i-\\mathcal L${sys.Hmatches ? "=T+V" : ""}`
+          )
+        );
+        const forced = sys.forceLatex
+          .map((f, i) => (f !== "0" ? `${f}${sys.coords[i].w}` : ""))
+          .filter(Boolean);
+        const dEdt =
+          [...forced, sys.Dpieces.length ? "-2D" : ""]
+            .filter(Boolean)
+            .join("+")
+            .replace(/\+-/g, "-") || "0";
+        sh.append(tex(`\\frac{dH}{dt}=${dEdt}`));
+        if (dEdt === "0")
+          sh.append(
+            para("No source and no loss: the energy H is conserved.", "note ok")
+          );
+        for (const i of sys.cyclic) {
+          const c = sys.coords[i];
+          sh.append(
+            para(
+              `${c.label}: 𝓛 does not depend on it, so its momentum is conserved:`,
+              "note ok"
+            ),
+            tex(`p_{${c.q}}=${L(sys.p[i])}=\\text{const}`)
+          );
+        }
+
+        const so = section(
+          "Small oscillations",
+          "about a rest state, with today's values; damping left out"
+        );
+        if (modesInfo?.ok) {
+          so.append(
+            tex(
+              `\\mathbf q_*=\\left(${[...modesInfo.q].map((v, i) => (sys.coords[i].angle ? ((((v + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI : v).toFixed(4)).join(",\\;")}\\right)`
+            )
+          );
+          const rows = modesInfo.omega2.map((o2, i) => {
+            if (Math.abs(o2) < 1e-6)
+              return `\\text{mode ${i + 1}: free motion }(\\omega=0)`;
+            if (o2 < 0)
+              return `\\text{mode ${i + 1}: unstable, grows like }e^{${Math.sqrt(-o2).toFixed(3)}t}`;
+            const om = Math.sqrt(o2);
+            return `\\omega_{${i + 1}}=${om.toFixed(4)}\\ \\mathrm{rad/s},\\quad T_{${i + 1}}=${((2 * Math.PI) / om).toFixed(3)}\\ \\mathrm{s}`;
+          });
+          so.append(tex(`\\begin{aligned}${rows.join("\\\\")}\\end{aligned}`));
+          so.append(
+            para(
+              "From det(K − ω²M) = 0, where K is the Hessian of V at the rest state."
+            )
+          );
+        } else so.append(para(modesInfo?.why ?? "—"));
+      }
+
+      function renderProps(section) {
+        if (!selected || !byId(selected)) {
+          section("Selected part").append(
+            Object.assign(document.createElement("p"), {
+              className: "note",
+              textContent:
+                "Click a part on the graph to edit its size and properties.",
+            })
+          );
+          return;
+        }
+        const p = byId(selected);
+        const n = sys.number.get(p.id);
+        const s = section(`${E.PARTS[p.type].name}${n ? " " + n : ""}`);
+        const table = document.createElement("table");
+        table.className = "props";
+        const row = (
+          labelText,
+          symLatex,
+          value,
+          unit,
+          onChange,
+          readonly = false
+        ) => {
+          const tr = document.createElement("tr");
+          const a = document.createElement("td");
+          a.textContent = labelText;
+          const b = document.createElement("td");
+          if (symLatex) b.append(texInline(symLatex));
+          const c = document.createElement("td");
+          const input = document.createElement("input");
+          input.type = "number";
+          input.step = "0.1";
+          input.value = String(+(+value).toFixed(4));
+          input.disabled = readonly;
+          input.addEventListener("change", () => {
+            const v = parseFloat(input.value);
+            if (Number.isFinite(v)) onChange(v);
+          });
+          c.append(input);
+          const d = document.createElement("td");
+          d.className = "unit";
+          d.textContent = unit;
+          tr.append(a, b, c, d);
+          table.append(tr);
+        };
+        if (p.type === "anchor") {
+          row("x", "", p.props.x, "m", (v) => {
+            p.props.x = v;
+            edited();
+          });
+          row("y", "", p.props.y, "m", (v) => {
+            p.props.y = v;
+            edited();
+          });
+        }
+        const host = byId(p.parent);
+        for (const [key, spec] of Object.entries(E.PARTS[p.type].props)) {
+          if (spec.hidden) continue;
+          if (p.type === "spring" && key === "d" && p.other) continue;
+          if ((key === "ox" || key === "oy") && !isBody(host)) continue;
+          if (p.type === "motor" && key === "rho" && host?.props.Rb) continue;
+          row(spec.label, spec.sym(n), p.props[key], spec.unit, (v) => {
+            const old = p.props[key];
+            v = spec.min !== undefined ? Math.max(spec.min, v) : v;
+            if (p.type === "cart" && key === "Rb" && old > 0 !== v > 0) {
+              // switching track shape: keep the cart where it is
+              saveState();
+              const [x, y] = posOf(p.id);
+              if (v > 0) {
+                const a = v - p.props.rw - p.props.h / 2;
+                Object.assign(p.props, { cx: x, cy: y + a });
+                state[`${p.id}:phi`] = { q: 0, w: 0 };
+              } else {
+                p.props.y = y;
+                state[`${p.id}:x`] = { q: x, w: 0 };
+              }
+            }
+            p.props[key] = v;
+            edited();
+          });
+        }
+        for (const d of sys.params.filter(
+          (pp) => pp.derived && pp.part === p.id
+        ))
+          row(
+            `${d.label} (from ${d.derived})`,
+            d.key,
+            d.value,
+            "",
+            () => {},
+            true
+          );
+        s.append(table);
+        const buttons = document.createElement("div");
+        buttons.className = "row";
+        buttons.style.marginTop = "6px";
+        if (p.type === "slider") {
+          const fire = document.createElement("button");
+          fire.textContent = "Fire recoil impulse";
+          fire.title =
+            "An internal impulse pair: the mass is kicked, the cart takes the reaction. q̇⁺ = q̇⁻ + M⁻¹J";
+          fire.onclick = () => {
+            E.impulse(N, q, w, coordIndex(p.id, "u"), p.props.p);
+            toast(
+              `Recoil: ${p.props.p} N·s on m${sub(n)}, the reaction on its cart. Total momentum is unchanged.`
+            );
+          };
+          buttons.append(fire);
+        }
+        const del = document.createElement("button");
+        del.textContent = "Delete part";
+        del.onclick = () => removePart(p.id);
+        buttons.append(del);
+        s.append(buttons);
+      }
+
+      function edited() {
+        saveState();
+        rebuild();
+        takeSnapshot();
+      }
+      function removePart(id) {
+        const doomed = new Set([id]);
+        let grew = true;
+        while (grew) {
+          grew = false;
+          for (const p of parts)
+            if (
+              !doomed.has(p.id) &&
+              (doomed.has(p.parent) || doomed.has(p.other))
+            ) {
+              if (
+                p.type === "spring" &&
+                p.other &&
+                doomed.has(p.other) &&
+                !doomed.has(p.parent)
+              ) {
+                // the spring loses one end: it now meets a wall where that cart was
+                const other = posOf(p.other);
+                const own = posOf(p.parent);
+                p.props.d = other[0] - 0.55;
+                p.props.side = other[0] > own[0] ? 1 : 0;
+                p.other = null;
+                continue;
+              }
+              doomed.add(p.id);
+              grew = true;
+            }
+        }
+        saveState();
+        parts = parts.filter((p) => !doomed.has(p.id));
+        for (const k of Object.keys(state))
+          if (doomed.has(k.split(":")[0])) delete state[k];
+        selected = null;
+        rebuild();
+        takeSnapshot();
+      }
+
+      // ------------------------------------------------------------ palette
+      const ICONS = {
+        anchor: `<svg width="28" height="22"><line x1="4" y1="4" x2="24" y2="4" stroke="#1a1a1a" stroke-width="2"/><line x1="7" y1="4" x2="4" y2="1" stroke="#1a1a1a"/><line x1="13" y1="4" x2="10" y2="1" stroke="#1a1a1a"/><line x1="19" y1="4" x2="16" y2="1" stroke="#1a1a1a"/><line x1="14" y1="4" x2="14" y2="10" stroke="#1a1a1a" stroke-width="2"/><circle cx="14" cy="13" r="3.5" fill="#fff" stroke="#1a1a1a" stroke-width="1.6"/></svg>`,
+        cart: `<svg width="28" height="22"><rect x="3" y="4" width="22" height="10" fill="#bbb" stroke="#1a1a1a"/><circle cx="8" cy="17" r="3" fill="#fff" stroke="#1a1a1a" stroke-width="1.5"/><circle cx="20" cy="17" r="3" fill="#fff" stroke="#1a1a1a" stroke-width="1.5"/></svg>`,
+        slider: `<svg width="28" height="22"><line x1="3" y1="5" x2="3" y2="17" stroke="#1a1a1a" stroke-width="2"/><polyline points="3,11 6,11 8,8 10,14 12,8 14,14 15,11" fill="none" stroke="#1a1a1a" stroke-width="1.4"/><rect x="15" y="6" width="11" height="10" fill="#bbb" stroke="#1a1a1a"/></svg>`,
+        rod: `<svg width="28" height="22"><line x1="6" y1="3" x2="18" y2="16" stroke="#1a1a1a" stroke-width="2.5"/><circle cx="19" cy="17" r="4" fill="#3a3a3a"/></svg>`,
+        elastic: `<svg width="28" height="22"><path d="M9 1 l0 3 c4 0 4 3 0 3 c-4 0 -4 3 0 3 c4 0 4 3 0 3 l0 2" fill="none" stroke="#1a1a1a" stroke-width="1.5"/><circle cx="9" cy="18" r="3.5" fill="#3a3a3a"/></svg>`,
+        spring: `<svg width="28" height="22"><path d="M1 11 h4 c0 -4 3 -4 3 0 c0 4 3 4 3 0 c0 -4 3 -4 3 0 c0 4 3 4 3 0 c0 -4 3 -4 3 0 h5" fill="none" stroke="#1a1a1a" stroke-width="1.5"/></svg>`,
+        magnet: `<svg width="28" height="22"><rect x="2" y="6" width="24" height="10" fill="#fff" stroke="#1a1a1a"/><rect x="2" y="6" width="12" height="10" fill="#bbb" stroke="#1a1a1a"/><text x="5" y="14.5" font-size="8">N</text><text x="17" y="14.5" font-size="8">S</text></svg>`,
+        motor: `<svg width="28" height="22"><circle cx="14" cy="11" r="8" fill="none" stroke="#1a1a1a" stroke-width="2"/><text x="10" y="15" font-size="10" fill="#1a1a1a" font-weight="700">M</text></svg>`,
+      };
+      const HELP = {
+        anchor: "a fixed pivot",
+        cart: "rolls on a track; set a bowl radius for a bowl",
+        slider: "drop on a cart: a sprung mass that slides on it",
+        rod: "drop near a pivot, cart, mass or bob",
+        elastic: "drop near a pivot, cart, mass or bob",
+        spring: "between two carts, or beside one for a wall",
+        magnet: "drop between two bobs",
+        motor: "drop on a cart: drives its wheels",
+      };
+      const partsEl = document.getElementById("parts");
+      for (const type of Object.keys(E.PARTS)) {
+        const el = document.createElement("div");
+        el.className = "part";
+        el.draggable = true;
+        el.innerHTML = `${ICONS[type]}<div>${E.PARTS[type].name}<small>${HELP[type]}</small></div>`;
+        el.addEventListener("dragstart", (e) => {
+          e.dataTransfer.setData("text/plain", type);
+          e.dataTransfer.effectAllowed = "copy";
+        });
+        partsEl.append(el);
+      }
+
+      // ------------------------------------------------------------ placing parts
+      const toMath = (e) => {
+        const r = calcHost.getBoundingClientRect();
+        return calc.pixelsToMath({
+          x: e.clientX - r.left,
+          y: e.clientY - r.top,
+        });
+      };
+      const pxDist = (a, b) => {
+        const A = calc.mathToPixels({ x: a[0], y: a[1] });
+        const B = calc.mathToPixels({ x: b[0], y: b[1] });
+        return Math.hypot(A.x - B.x, A.y - B.y);
+      };
+      function nearest(at, filter, maxPx) {
+        let best = null,
+          bd = maxPx;
+        for (const p of parts) {
+          if (!filter(p)) continue;
+          const pp = posOf(p.id);
+          if (!pp) continue;
+          const dd = pxDist(pp, at);
+          if (dd < bd) {
+            bd = dd;
+            best = p;
+          }
+        }
+        return best;
+      }
+      /** The cart whose body contains a point, if any. */
+      function cartAt(at) {
+        for (const p of [...parts].reverse()) {
+          if (p.type !== "cart") continue;
+          const [lx, ly] = toLocal(p.id, at[0], at[1]);
+          if (
+            Math.abs(lx) <= p.props.w / 2 + 0.1 &&
+            Math.abs(ly) <= p.props.h / 2 + 0.1
+          )
+            return p;
+        }
+        return null;
+      }
+      function place(type, m) {
+        saveState();
+        presetNote = null;
+        const at = [m.x, m.y];
+        if (type === "anchor")
+          addPart("anchor", {
+            props: { x: +m.x.toFixed(2), y: +m.y.toFixed(2) },
+          });
+        else if (type === "cart") {
+          const c = addPart("cart", { props: { y: +m.y.toFixed(2) } });
+          state[`${c.id}:x`] = { q: m.x, w: 0 };
+        } else if (type === "slider") {
+          const c = cartAt(at);
+          if (!c)
+            return toast(
+              "Drop the sliding mass inside a cart's body: it rides on that cart."
+            );
+          const [lx, ly] = toLocal(c.id, ...at);
+          const p = addPart("slider", {
+            parent: c.id,
+            props: { ox: +lx.toFixed(2), oy: +ly.toFixed(2) },
+          });
+          state[`${p.id}:u`] = { q: 0, w: 0 };
+        } else if (type === "rod" || type === "elastic") {
+          const host =
+            nearest(
+              at,
+              (p) => ["anchor", "rod", "elastic", "slider"].includes(p.type),
+              60
+            ) ??
+            cartAt(at) ??
+            nearest(at, (p) => p.type === "cart", 140);
+          if (!host)
+            return toast(
+              "Drop it near a pivot, a cart, a sliding mass or a bob: that is what it hangs from."
+            );
+          let ox = 0,
+            oy = 0,
+            base;
+          if (host.type === "cart") {
+            const [lx, ly] = toLocal(host.id, ...at);
+            ox = +Math.max(
+              -host.props.w / 2,
+              Math.min(host.props.w / 2, lx)
+            ).toFixed(2);
+            oy = +Math.max(
+              -host.props.h / 2,
+              Math.min(host.props.h / 2, ly)
+            ).toFixed(2);
+            base = local(host.id, ox, oy);
+          } else base = posOf(host.id);
+          let dx = m.x - base[0],
+            dy = m.y - base[1];
+          if (Math.hypot(dx, dy) < 0.3) {
+            dx = 0.3;
+            dy = -1.1;
+          }
+          const len = Math.hypot(dx, dy);
+          const th = Math.atan2(dx, -dy);
+          const extra =
+            type === "rod" ? { l: +len.toFixed(2) } : { l0: +len.toFixed(2) };
+          const p = addPart(type, {
+            parent: host.id,
+            props: { ...extra, ox, oy },
+          });
+          state[`${p.id}:th`] = { q: th, w: 0 };
+          if (type === "elastic") state[`${p.id}:r`] = { q: len, w: 0 };
+        } else if (type === "spring") {
+          const carts = parts.filter((p) => p.type === "cart" && !p.props.Rb);
+          const a = nearest(at, (p) => p.type === "cart" && !p.props.Rb, 240);
+          if (!a)
+            return toast(
+              "Drop the spring beside a cart on a flat track (or between two)."
+            );
+          const ax = posOf(a.id)[0];
+          const right = m.x > ax;
+          const others = carts.filter(
+            (c) =>
+              c !== a &&
+              Math.abs(c.props.y - a.props.y) < 0.05 &&
+              posOf(c.id)[0] > ax === right
+          );
+          others.sort(
+            (u, v) =>
+              Math.abs(posOf(u.id)[0] - ax) - Math.abs(posOf(v.id)[0] - ax)
+          );
+          const b = others[0];
+          if (b && Math.abs(posOf(b.id)[0] - ax) > Math.abs(m.x - ax) - 0.01) {
+            const [Lc, Rc] = right ? [a, b] : [b, a];
+            addPart("spring", {
+              parent: Lc.id,
+              other: Rc.id,
+              props: {
+                s: +(posOf(Rc.id)[0] - posOf(Lc.id)[0]).toFixed(3),
+                d: 0,
+              },
+            });
+          } else {
+            const d = +m.x.toFixed(2);
+            addPart("spring", {
+              parent: a.id,
+              other: null,
+              props: {
+                d,
+                side: right ? 1 : 0,
+                s: +Math.abs(ax - d).toFixed(3),
+              },
+            });
+          }
+        } else if (type === "magnet") {
+          const bobs = parts
+            .filter(isBob)
+            .map((p) => ({ p, d: pxDist(posOf(p.id), at) }))
+            .sort((u, v) => u.d - v.d);
+          if (bobs.length < 2 || bobs[1].d > 260)
+            return toast("Drop the magnet pair between two bobs.");
+          addPart("magnet", { parent: bobs[0].p.id, other: bobs[1].p.id });
+        } else if (type === "motor") {
+          const c = cartAt(at) ?? nearest(at, (p) => p.type === "cart", 160);
+          if (!c || parts.some((o) => o.type === "motor" && o.parent === c.id))
+            return toast("Drop the motor on a cart that has no motor yet.");
+          const [lx, ly] = toLocal(c.id, ...at);
+          const p = addPart("motor", {
+            parent: c.id,
+            props: { ox: +lx.toFixed(2), oy: +ly.toFixed(2), rho: c.props.rw },
+          });
+          state[`${p.id}:Q`] = { q: 0, w: 0 };
+        }
+        selected = parts[parts.length - 1].id;
+        rebuild();
+        takeSnapshot();
+      }
+      graphEl.addEventListener(
+        "dragover",
+        (e) => {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+        },
+        true
+      );
+      graphEl.addEventListener(
+        "drop",
+        (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const type = e.dataTransfer.getData("text/plain");
+          if (E.PARTS[type]) place(type, toMath(e));
+        },
+        true
+      );
+
+      // ------------------------------------------------------------ dragging on the graph
+      // A press on a part is ours: Desmos would otherwise pan. Measured on the
+      // function menu: stopping the press in the capture phase keeps it from Desmos.
+      function hit(e) {
+        const m = toMath(e);
+        const at = [m.x, m.y];
+        const grab =
+          nearest(at, isBob, 16) ??
+          nearest(at, (p) => p.type === "slider", 18) ??
+          nearest(at, (p) => p.type === "anchor", 14);
+        if (grab) return grab;
+        for (const p of [...parts].reverse())
+          if (p.type === "motor") {
+            const host = byId(p.parent);
+            if (pxDist(local(host.id, p.props.ox, p.props.oy), at) < 22)
+              return p;
+          }
+        const c = cartAt(at);
+        if (c) return c;
+        const r = calcHost.getBoundingClientRect();
+        const P = { x: e.clientX - r.left, y: e.clientY - r.top };
+        const segDist = (a, b) => {
+          const A = calc.mathToPixels({ x: a[0], y: a[1] }),
+            B = calc.mathToPixels({ x: b[0], y: b[1] });
+          const vx = B.x - A.x,
+            vy = B.y - A.y;
+          const s = Math.max(
+            0,
+            Math.min(
+              1,
+              ((P.x - A.x) * vx + (P.y - A.y) * vy) / (vx * vx + vy * vy || 1)
+            )
+          );
+          return Math.hypot(A.x + s * vx - P.x, A.y + s * vy - P.y);
+        };
+        for (const p of parts) {
+          if (isBob(p) && segDist(mountOf(p), posOf(p.id)) < 7) return p;
+          if (p.type === "spring") {
+            const a = posOf(p.parent);
+            const b = p.other ? posOf(p.other) : [p.props.d, a[1]];
+            if (segDist(a, b) < 9) return p;
+          }
+          if (
+            p.type === "magnet" &&
+            segDist(posOf(p.parent), posOf(p.other)) < 6
+          )
+            return p;
+        }
+        return null;
+      }
+      let drag = null;
+      calcHost.addEventListener(
+        "pointerdown",
+        (e) => {
+          const p = hit(e);
+          if (!p) {
+            if (selected) {
+              selected = null;
+              renderPanel();
+            }
+            return;
+          }
+          e.stopPropagation();
+          e.preventDefault();
+          drag = {
+            part: p,
+            x: e.clientX,
+            y: e.clientY,
+            moved: false,
+            was: playing,
+          };
+          calcHost.setPointerCapture(e.pointerId);
+        },
+        true
+      );
+      calcHost.addEventListener(
+        "mousedown",
+        (e) => {
+          if (drag) e.stopPropagation();
+        },
+        true
+      );
+      calcHost.addEventListener(
+        "pointermove",
+        (e) => {
+          if (!drag) return;
+          e.stopPropagation();
+          if (
+            !drag.moved &&
+            Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4
+          )
+            return;
+          const p = drag.part;
+          if (!["rod", "elastic", "cart", "anchor", "slider"].includes(p.type))
+            return;
+          if (!drag.moved) {
+            drag.moved = true;
+            playing = false;
+          }
+          const m = toMath(e);
+          if (p.type === "anchor") {
+            saveState();
+            p.props.x = +m.x.toFixed(3);
+            p.props.y = +m.y.toFixed(3);
+            rebuild({ equations: false });
+          } else if (p.type === "cart") {
+            if (p.props.Rb)
+              q[coordIndex(p.id, "phi")] = Math.atan2(
+                m.x - p.props.cx,
+                p.props.cy - m.y
+              );
+            else q[coordIndex(p.id, "x")] = m.x;
+          } else if (p.type === "slider") {
+            const [lx, ly] = toLocal(p.parent, m.x, m.y);
+            q[coordIndex(p.id, "u")] =
+              p.props.dir === 1 ? ly - p.props.oy : lx - p.props.ox;
+          } else {
+            const base = mountOf(p);
+            const dx = m.x - base[0],
+              dy = m.y - base[1];
+            q[coordIndex(p.id, "th")] = Math.atan2(dx, -dy);
+            if (p.type === "elastic")
+              q[coordIndex(p.id, "r")] = Math.max(0.05, Math.hypot(dx, dy));
+          }
+          w.fill(0);
+          trails.clear();
+          drawFrame();
+        },
+        true
+      );
+      calcHost.addEventListener(
+        "pointerup",
+        (e) => {
+          if (!drag) return;
+          e.stopPropagation();
+          const d = drag;
+          drag = null;
+          selected = d.part.id;
+          if (!d.moved) {
+            renderPanel();
+            drawFrame();
+            return;
+          }
+          playing = d.was;
+          syncPlay();
+          saveState();
+          rebuild();
+          takeSnapshot();
+        },
+        true
+      );
+
+      // ------------------------------------------------------------ presets
+      // Each mirrors a piece of Rafael's reference sheets.
+      const PRESETS = {
+        "Cart in a bowl (final exam)": () => {
+          // Sheet 4, the reduced model of Rafael's own solution
+          const Rb = 9,
+            rw = 0.35,
+            W = 6.4,
+            H = 3.2;
+          const a = Rb - rw - H / 2;
+          const cart = addPart("cart", {
+            props: {
+              Rb,
+              rw,
+              w: W,
+              h: H,
+              M: 40,
+              b: 3,
+              cx: 0,
+              cy: 8.2,
+              wx0: 0.55,
+              wx1: 2.95,
+              wy0: -1.45,
+              wy1: 0.55,
+            },
+          });
+          state[`${cart.id}:phi`] = { q: -0.42, w: 0 };
+          const motor = addPart("motor", {
+            parent: cart.id,
+            props: {
+              eps: 36,
+              Lm: 0.3,
+              Rm: 2.5,
+              Cm: 0.06,
+              K: 4,
+              rho: rw,
+              ox: -2.2,
+              oy: 0.55,
+            },
+          });
+          state[`${motor.id}:Q`] = { q: 0, w: 0 };
+          const mc = addPart("slider", {
+            parent: cart.id,
+            props: { m: 4, k: 220, c: 4, ox: -0.45, oy: -0.95, dir: 0, p: 10 },
+          });
+          state[`${mc.id}:u`] = { q: 0.12, w: 0 };
+          const gear = addPart("slider", {
+            parent: cart.id,
+            props: { m: 2.5, k: 420, c: 3, ox: -1.75, oy: -0.6, dir: 1, p: 3 },
+          });
+          state[`${gear.id}:u`] = { q: 0, w: 0 };
+          const support = addPart("slider", {
+            parent: cart.id,
+            props: { m: 1, k: 320, c: 1.5, ox: 1.8, oy: 1.25, dir: 0, p: 2 },
+          });
+          state[`${support.id}:u`] = { q: 0, w: 0 };
+          const fluid = { beta: 0.45, mA: 0.25, bf: 1.6 };
+          const e1 = addPart("elastic", {
+            parent: support.id,
+            props: { l0: 0.8, k: 260, m: 1.4, c: 0.4, ...fluid },
+          });
+          state[`${e1.id}:th`] = { q: -0.1, w: 0 };
+          state[`${e1.id}:r`] = { q: 0.88, w: 0 };
+          const e2 = addPart("elastic", {
+            parent: e1.id,
+            props: { l0: 0.8, k: 260, m: 1.4, c: 0.4, ...fluid },
+          });
+          state[`${e2.id}:th`] = { q: -0.55, w: 0 };
+          state[`${e2.id}:r`] = { q: 0.84, w: 0 };
+          addPart("magnet", {
+            parent: e1.id,
+            other: e2.id,
+            props: { mu1: 1800, mu2: 1800 },
+          });
+          presetNote = {
+            title: "Cart in a bowl — the final-exam board (reduced model)",
+            html: `Built from the same parts as everything else, following the reduced model in Rafael's solution:
+              <ul>
+                <li><b>Kept:</b> the bowl angle φ with a turning chassis (inertia from its outline); the DC motor in a series R–L–C loop driving the wheels (K·ν·φ·Q̇); the sprung control mass m<sub>c</sub>, gear carrier and pendulum support; the elastic double pendulum in water (buoyancy β, added mass and drag relative to the moving water); the magnet pair (dipole U<sub>B</sub>); the nuclear recoil as an impulse pair — select the control mass and press <i>Fire recoil impulse</i>.</li>
+                <li><b>Left out for now:</b> suspension height and chassis pitch (h, ψ), motor-housing mounts, the gear train and torsion spring, the magnets turning (ζ), sloshing water and every Part II non-ideal effect. Each is a later gate in the spec.</li>
+              </ul>`,
+          };
+          return [-9.2, 9.2, -1.2, 8.6];
+        },
+        "Double pendulum (chaotic)": () => {
+          const a = addPart("anchor", { props: { x: 0, y: 3 } });
+          const r1 = addPart("rod", { parent: a.id, props: { l: 1.4, m: 1 } });
+          const r2 = addPart("rod", { parent: r1.id, props: { l: 1.4, m: 1 } });
+          state[`${r1.id}:th`] = { q: 2.1, w: 0 };
+          state[`${r2.id}:th`] = { q: 2.6, w: 0 };
+          return [-4, 4, -0.5, 4];
+        },
+        "Pendulum on a sprung cart": () => {
+          const c = addPart("cart", { props: { y: 2.5, M: 2 } });
+          state[`${c.id}:x`] = { q: 0.8, w: 0 };
+          const r = addPart("rod", {
+            parent: c.id,
+            props: { l: 1.8, m: 0.8, mr: 0.3 },
+          });
+          state[`${r.id}:th`] = { q: 0.9, w: 0 };
+          addPart("spring", {
+            parent: c.id,
+            other: null,
+            props: { k: 12, d: -3.5, s: 3.5, side: 0, c: 0.5 },
+          });
+          return [-4.5, 4.5, -0.5, 3.5];
+        },
+        "Elastic pendulum": () => {
+          const a = addPart("anchor", { props: { x: 0, y: 3.5 } });
+          const e = addPart("elastic", {
+            parent: a.id,
+            props: { l0: 1.6, k: 30, m: 1 },
+          });
+          state[`${e.id}:th`] = { q: 0.7, w: 0 };
+          state[`${e.id}:r`] = { q: 2.0, w: 0 };
+          return [-3.5, 3.5, -0.5, 4.2];
+        },
+        "Motor-driven crane (sheet 2)": () => {
+          const c = addPart("cart", {
+            props: { y: 3.2, M: 4, b: 2, w: 1.6, h: 0.7, rw: 0.18 },
+          });
+          state[`${c.id}:x`] = { q: -3, w: 0 };
+          const mo = addPart("motor", {
+            parent: c.id,
+            props: { eps: 6, K: 0.4, rho: 0.18, Rm: 1.5 },
+          });
+          state[`${mo.id}:Q`] = { q: 0, w: 0 };
+          const e = addPart("elastic", {
+            parent: c.id,
+            props: { l0: 1.8, k: 80, m: 1.2, c: 0.6 },
+          });
+          state[`${e.id}:th`] = { q: 0, w: 0 };
+          state[`${e.id}:r`] = { q: 1.95, w: 0 };
+          addPart("spring", {
+            parent: c.id,
+            other: null,
+            props: { k: 6, c: 0, d: -5.5, s: 2.5, side: 0 },
+          });
+          return [-6, 6, 0, 4.5];
+        },
+        "Coupled carts with pendulums": () => {
+          const a = addPart("cart", { props: { y: 2.5, M: 1.5 } });
+          const b = addPart("cart", { props: { y: 2.5, M: 1.5 } });
+          state[`${a.id}:x`] = { q: -1.8, w: 0 };
+          state[`${b.id}:x`] = { q: 1.4, w: 0 };
+          addPart("spring", {
+            parent: a.id,
+            other: b.id,
+            props: { k: 15, s: 3.0 },
+          });
+          addPart("spring", {
+            parent: a.id,
+            other: null,
+            props: { k: 15, d: -4.5, s: 2.7, side: 0 },
+          });
+          addPart("spring", {
+            parent: b.id,
+            other: null,
+            props: { k: 15, d: 4.5, s: 3.1, side: 1 },
+          });
+          const ra = addPart("rod", {
+            parent: a.id,
+            props: { l: 1.5, m: 0.6 },
+          });
+          const rb = addPart("rod", {
+            parent: b.id,
+            props: { l: 1.5, m: 0.6 },
+          });
+          state[`${ra.id}:th`] = { q: 0.6, w: 0 };
+          state[`${rb.id}:th`] = { q: 0, w: 0 };
+          return [-5, 5, 0, 3.5];
+        },
+        "Triple pendulum": () => {
+          const a = addPart("anchor", { props: { x: 0, y: 3.5 } });
+          let parent = a;
+          [1.9, 2.3, 2.7].forEach((th) => {
+            parent = addPart("rod", {
+              parent: parent.id,
+              props: { l: 1.1, m: 1 },
+            });
+            state[`${parent.id}:th`] = { q: th, w: 0 };
+          });
+          return [-4, 4, -0.5, 4.5];
+        },
+      };
+      function fitBounds([l, r, b, top]) {
+        const rect = calcHost.getBoundingClientRect();
+        const aspect = rect.width / rect.height;
+        const cx = (l + r) / 2,
+          cy = (b + top) / 2;
+        let w2 = (r - l) / 2,
+          h2 = (top - b) / 2;
+        if (w2 / h2 < aspect) w2 = h2 * aspect;
+        else h2 = w2 / aspect;
+        view = [cx - w2, cx + w2, cy - h2, cy + h2];
+        calc.setMathBounds({
+          left: view[0],
+          right: view[1],
+          bottom: view[2],
+          top: view[3],
+        });
+      }
+      calc.observe("graphpaperBounds", () => {
+        const m = calc.graphpaperBounds.mathCoordinates;
+        view = [m.left, m.right, m.bottom, m.top];
+      });
+      function clearAll() {
+        parts = [];
+        state = {};
+        selected = null;
+        presetNote = null;
+        trails.clear();
+        calc.setBlank();
+        // setBlank brings the grid back; the sheets have none
+        const grid = document.getElementById("grid").checked;
+        calc.updateSettings({
+          showGrid: grid,
+          showXAxis: grid,
+          showYAxis: grid,
+        });
+        staticIds = new Set();
+        dynamicIds = new Set();
+      }
+      function loadPreset(name) {
+        clearAll();
+        const bounds = PRESETS[name]();
+        rebuild();
+        takeSnapshot();
+        fitBounds(bounds);
+        setTimeout(() => fitBounds(bounds), 50);
+        playing = true;
+        syncPlay();
+      }
+      const presetsEl = document.getElementById("presets");
+      for (const name of Object.keys(PRESETS)) {
+        const b = document.createElement("button");
+        b.textContent = name;
+        b.onclick = () => loadPreset(name);
+        presetsEl.append(b);
+      }
+      const clear = document.createElement("button");
+      clear.textContent = "Empty plane";
+      clear.onclick = () => {
+        clearAll();
+        rebuild();
+        takeSnapshot();
+        fitBounds([-5, 5, -2, 4]);
+      };
+      presetsEl.append(clear);
+
+      // ------------------------------------------------------------ controls
+      const playBtn = document.getElementById("play");
+      const syncPlay = () => (playBtn.textContent = playing ? "Pause" : "Play");
+      playBtn.onclick = () => {
+        playing = !playing;
+        syncPlay();
+      };
+      document.getElementById("reset").onclick = () => {
+        if (!snapshot) return;
+        state = JSON.parse(JSON.stringify(snapshot));
+        q = Float64Array.from(
+          sys.coords.map((c) => state[`${c.part}:${c.slot}`]?.q ?? 0)
+        );
+        w = Float64Array.from(
+          sys.coords.map((c) => state[`${c.part}:${c.slot}`]?.w ?? 0)
+        );
+        trails.clear();
+        resetEnergy();
+      };
+      document.getElementById("speed").onchange = (e) =>
+        (speed = +e.target.value);
+      document.getElementById("g").onchange = (e) => {
+        const v = parseFloat(e.target.value);
+        if (Number.isFinite(v)) {
+          g = v;
+          edited();
+        }
+      };
+      document.getElementById("trail").onchange = () => trails.clear();
+      document.getElementById("grid").onchange = (e) =>
+        calc.updateSettings({
+          showGrid: e.target.checked,
+          showXAxis: e.target.checked,
+          showYAxis: e.target.checked,
+        });
+
+      // ------------------------------------------------------------ the loop
+      const liveEl = document.getElementById("live");
+      let lastLive = 0,
+        lastFrame = 0;
+      function frame(now) {
+        // step by real elapsed time (capped), so a slow or throttled frame
+        // rate never slows the physics down
+        const real = lastFrame
+          ? Math.min(0.05, (now - lastFrame) / 1000)
+          : 1 / 60;
+        lastFrame = now;
+        if (playing && N.n) {
+          const span = real * speed;
+          const steps = Math.max(1, Math.ceil(span * 1440));
+          const h = span / steps;
+          for (let i = 0; i < steps; i++) {
+            const r = E.rk4(N, q, w, h);
+            Win += r.win;
+            Wloss += r.wloss;
+          }
+          t += span;
+          if (![...q, ...w].every(Number.isFinite)) {
+            playing = false;
+            syncPlay();
+            toast(
+              "The motion blew up: a part may have no mass. Reset, or give it some."
+            );
+          }
+        }
+        drawFrame();
+        if (now - lastLive > 120 && N) {
+          lastLive = now;
+          const En = N.E(q, w, w, N.p);
+          const residual = En - E0 - Win + Wloss;
+          const lines = [
+            `t        ${t.toFixed(2)} s`,
+            `H = T+V  ${En.toFixed(4)} J`,
+            `in       ${Win.toFixed(4)} J`,
+            `lost     ${Wloss.toFixed(4)} J`,
+            `balance  ${residual.toExponential(1)} J`,
+            "",
+            ...sys.coords.map(
+              (c, i) =>
+                `${c.q
+                  .replace(/\\theta/, "θ")
+                  .replace(/\\varphi/, "φ")
+                  .replace(/\\/g, "")
+                  .replace(/[{}]/g, "")
+                  .padEnd(9)}${q[i].toFixed(3)}`
+            ),
+          ];
+          liveEl.textContent = lines.join("\n");
+        }
+        requestAnimationFrame(frame);
+      }
+      loadPreset("Cart in a bowl (final exam)");
+      requestAnimationFrame(frame);
+    </script>
+  </body>
+</html>
