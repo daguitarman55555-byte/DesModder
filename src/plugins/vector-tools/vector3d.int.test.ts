@@ -191,7 +191,8 @@ testWithPageAndOpts(
       vt.applyGalleryPreset("dipole", false);
       return vt.getConfig().components.zLatex as string;
     });
-    expect(loaded).toContain("x^{2}+y^{2}+z^{2}");
+    // z may be written bare or as \left(z\right), as the 3D presets write it.
+    expect(loaded).toMatch(/x\^\{2\}\+y\^\{2\}\+(z|\\left\(z\\right\))\^\{2\}/);
     // R is offered on 3D, beside P and Q.
     const fieldIndex = PANEL_TABS.findIndex((tab) => tab.id === "field");
     await driver.click(
@@ -211,6 +212,14 @@ testWithPageAndOpts(
     mkdirSync(ASSETS, { recursive: true });
     await driver.page.screenshot({ path: join(ASSETS, "plugin-panel-3d.png") });
     await driver.click('#dsm-vector-tools-3d-look [data-value="arrows"]');
+    // Settings outlive the page: drop the dipole loaded above, or the next
+    // tests start from it. Wait for the delayed write before closing.
+    await driver.evaluate(() => {
+      const plugin = DSM.enabledPlugins["vector-tools"] as any;
+      plugin.resetConfig();
+      plugin.setPanelTab("field");
+    });
+    await driver.page.waitForFunction(() => !DSM.delaySetPluginSettings);
     await driver.disablePlugin("vector-tools");
     await driver.setBlank();
   }

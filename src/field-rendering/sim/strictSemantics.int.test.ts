@@ -111,20 +111,42 @@ function sameDouble(cpu: number, desmos: number | string) {
  * and the Intel driver's acos(0.5) is 4·10⁻⁵ out. That is a wall misplaced by a
  * ten-thousandth of its distance from the origin, far inside one cell; what
  * this test exists to catch is a wrong special value, which is exact.
+ *
+ * SwiftShader, the software GPU of headless Chrome and of CI, is looser
+ * still: its sin is about 2·10⁻⁵ out near 1 and 2·10⁻⁴ near 4.5, which a
+ * relative bound cannot absorb once sin(1) − 1 cancels. There the bound gains
+ * an absolute 5·10⁻⁴, still far from any wrong special value.
  */
-function sameFloat(gpu: number, ok: boolean, desmos: number | string) {
+function sameFloat(
+  gpu: number,
+  ok: boolean,
+  desmos: number | string,
+  absolute = 1e-6
+) {
   if (desmos === "NaN") return !ok;
   if (!ok) return false;
   if (desmos === "Infinity") return gpu === Infinity;
   if (desmos === "-Infinity") return gpu === -Infinity;
   const expected = desmos as number;
-  return Math.abs(gpu - expected) <= 1e-4 * Math.abs(expected) + 1e-6;
+  return Math.abs(gpu - expected) <= 1e-4 * Math.abs(expected) + absolute;
 }
 
 /**
  * Renders one RGBA32F pixel per sample and reads them back: the fragment's
  * `main` decides what each pixel holds.
  */
+/** Whether the page's WebGL is SwiftShader, Chrome's software renderer. */
+async function isSoftwareGPU(driver: Driver) {
+  return await driver.page.evaluate(() => {
+    const gl = document.createElement("canvas").getContext("webgl2");
+    const info = gl?.getExtension("WEBGL_debug_renderer_info");
+    const renderer = info
+      ? String(gl!.getParameter(info.UNMASKED_RENDERER_WEBGL))
+      : "";
+    return /swiftshader/i.test(renderer);
+  });
+}
+
 async function runFragment(
   driver: Driver,
   source: string,
@@ -337,6 +359,7 @@ testWithPageAndOpts(
   "strict geometry: the GLSL computes what Desmos computes, in float32",
   { timeout: 120000 },
   async (driver) => {
+    const absolute = (await isSoftwareGPU(driver)) ? 5e-4 : 1e-6;
     for (const degreeMode of [false, true]) {
       const desmosRows = DESMOS_PROBES.filter(([latex]) =>
         probeCases.includes(latex)
@@ -381,7 +404,7 @@ ${dispatch}
       desmosRows.forEach(([latex, expected], i) => {
         const [value, ok, inf] = pixels.slice(i * 4, i * 4 + 3);
         const gpu = inf !== 0 ? inf * Infinity : value;
-        if (!sameFloat(gpu, ok === 1, expected)) {
+        if (!sameFloat(gpu, ok === 1, expected, absolute)) {
           mismatches.push(
             `${degreeMode ? "deg" : "rad"} ${latex}: Desmos ${expected}, GPU ${ok === 1 ? gpu : "undefined"}`
           );

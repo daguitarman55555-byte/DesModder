@@ -2115,7 +2115,8 @@ testWithPage(
       "Space",
       "Fluids",
       "Chaos",
-      "Physics",
+      "AP Physics 1",
+      "AP Physics 2",
     ]);
     expect(shelves.reduce((sum, shelf) => sum + shelf.count, 0)).toBe(
       await driver.evaluate(() => DSM.vectorTools!.gallery.length)
