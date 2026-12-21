@@ -542,3 +542,11 @@ Left:
   Y-type answers for boundary-value problems.
 - Polar separation with non-rational Fourier coefficients, or with data
   given on a θ-sector.
+
+## Later: a multigraph view (added 2026-12-21)
+
+Rafael, "for future reference", and not before the function menu is
+finished: split the graph into 2, 4, and up to as many panes as can still
+be read. Each pane can run its own mode: regular 2D, 3D, geometry, complex,
+and a new multivariable analysis mode (a function of two variables in 3D
+beside its gradient and more). A mock-up comes first.
