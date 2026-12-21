@@ -955,11 +955,11 @@ var MenuEngine = (() => {
       }
       eaw.length = function (string) {
         var characters = stringToArray(string);
-        var len = 0;
+        var len2 = 0;
         for (var i = 0; i < characters.length; i++) {
-          len = len + this.characterLength(characters[i]);
+          len2 = len2 + this.characterLength(characters[i]);
         }
-        return len;
+        return len2;
       };
       eaw.slice = function (text3, start, end) {
         textLen = eaw.length(text3);
@@ -1395,8 +1395,8 @@ var MenuEngine = (() => {
     hidden: "boolean",
     collapsed: "boolean",
   };
-  function enumL(L3) {
-    return { type: "enum", enum: L3 };
+  function enumL(L4) {
+    return { type: "enum", enum: L4 };
   }
   function schemaL(s, t = {}) {
     return {
@@ -2701,10 +2701,10 @@ var MenuEngine = (() => {
       arg,
     };
   }
-  function listAccess(list2, index) {
+  function listAccess(list3, index) {
     return {
       type: "ListAccess",
-      list: list2,
+      list: list3,
       index,
     };
   }
@@ -2756,17 +2756,293 @@ var MenuEngine = (() => {
   var LEFT = "\\left";
   var ABS_OPEN = `\\operatorname{abs}${LEFT}(`;
 
+  // src/symbolic/hypergeometric.ts
+  var EPS = 1e-16;
+  function rgamma(x) {
+    if (x <= 0 && Number.isInteger(x)) return 0;
+    return 1 / gamma(x);
+  }
+  function stopsAt(a) {
+    let n;
+    for (const v of a)
+      if (v <= 0 && Number.isInteger(v))
+        n = n === void 0 ? -v : Math.min(n, -v);
+    return n;
+  }
+  function hypSeries(a, b, z, limit = 2e4) {
+    const last = stopsAt(a);
+    let term = 1;
+    let sum3 = 1;
+    let biggest = 1;
+    let quiet = 0;
+    for (let k = 0; k < (last ?? limit); k += 1) {
+      let ratio = z / (k + 1);
+      for (const v of a) ratio *= v + k;
+      for (const v of b) {
+        if (v + k === 0) return void 0;
+        ratio /= v + k;
+      }
+      term *= ratio;
+      sum3 += term;
+      biggest = Math.max(biggest, Math.abs(term));
+      if (!Number.isFinite(sum3)) return void 0;
+      if (Math.abs(term) <= EPS * Math.abs(sum3)) {
+        quiet += 1;
+        if (quiet >= 3 && Math.abs(ratio) < 1) break;
+      } else quiet = 0;
+      if (k === limit - 1 && last === void 0) return void 0;
+    }
+    return { value: sum3, loss: biggest / Math.max(Math.abs(sum3), 1e-300) };
+  }
+  function kappaNu(a, b) {
+    const p = a.length;
+    const q2 = b.length;
+    const kappa2 = q2 - p + 1;
+    const nu2 =
+      a.reduce((s, v) => s + v, 0) -
+      b.reduce((s, v) => s + v, 0) +
+      (q2 - p) / 2;
+    return { kappa: kappa2, nu: nu2 };
+  }
+  function pochhammer(x, n) {
+    let out = 1;
+    for (let i = 0; i < n; i += 1) out *= x + i;
+    return out;
+  }
+  function expansionCoefficients(a, b, count) {
+    const { kappa: kappa2, nu: nu2 } = kappaNu(a, b);
+    const bb = [...b, 1];
+    const weights = bb.map((bj, j) => {
+      let w = 1;
+      for (const al of a) w *= al - bj;
+      for (const [l, bl] of bb.entries()) if (l !== j) w /= bl - bj;
+      return w;
+    });
+    const e = (k, m) =>
+      bb.reduce(
+        (s, bj, j) =>
+          s +
+          pochhammer(1 - nu2 - kappa2 * bj + m, kappa2 + k - m) * weights[j],
+        0
+      );
+    const c = [1];
+    for (let k = 1; k < count; k += 1) {
+      let s = 0;
+      for (let m = 0; m < k; m += 1) s += c[m] * e(k, m);
+      c.push(-s / (k * kappa2 ** kappa2));
+    }
+    return c;
+  }
+  function algebraicPart(a, b, x, converges = false) {
+    let total2 = 0;
+    for (const [m, am] of a.entries()) {
+      let t = gamma(am) * x ** -am;
+      for (const [l, al] of a.entries()) if (l !== m) t *= gamma(al - am);
+      for (const bl of b) t *= rgamma(bl - am);
+      let sum3 = t;
+      let previous = Math.abs(t);
+      for (let k = 1; k < (converges ? 1e5 : 60); k += 1) {
+        let ratio = -(am + k - 1) / (k * x);
+        for (const [l, al] of a.entries()) if (l !== m) ratio /= al - am - k;
+        for (const bl of b) ratio *= bl - am - k;
+        t *= ratio;
+        if (!converges && Math.abs(t) > previous) break;
+        sum3 += t;
+        if (Math.abs(t) <= EPS * Math.abs(sum3) && k > 2) break;
+        previous = Math.abs(t);
+      }
+      total2 += sum3;
+    }
+    return total2;
+  }
+  function oscillatingPart(a, b, x, terms = 30) {
+    const p = a.length;
+    const q2 = b.length;
+    const { kappa: kappa2, nu: nu2 } = kappaNu(a, b);
+    const c = expansionCoefficients(a, b, terms);
+    const R2 = kappa2 * x ** (1 / kappa2);
+    const theta = -Math.PI / kappa2;
+    const scale =
+      2 *
+      (2 * Math.PI) ** ((p - q2) / 2) *
+      kappa2 ** (-nu2 - 0.5) *
+      Math.exp(R2 * Math.cos(theta));
+    let sum3 = 0;
+    let previous = Infinity;
+    for (let k = 0; k < terms; k += 1) {
+      const t = c[k] * R2 ** (nu2 - k);
+      if (Math.abs(t) > previous) break;
+      previous = Math.abs(t);
+      sum3 += t * Math.cos(R2 * Math.sin(theta) + (nu2 - k) * theta);
+    }
+    return scale * sum3;
+  }
+  function gammaRatio(a, b) {
+    let r = 1;
+    for (const v of a) r *= gamma(v);
+    for (const v of b) r *= rgamma(v);
+    return r;
+  }
+  function doublePole(a) {
+    for (let i = 0; i < a.length; i += 1)
+      for (let j = i + 1; j < a.length; j += 1)
+        if (Number.isInteger(a[i] - a[j])) return true;
+    return false;
+  }
+  function negativeAsymptotic(a, b, x) {
+    const p = a.length;
+    const q2 = b.length;
+    let sum3 = p > 0 ? algebraicPart(a, b, x) : 0;
+    if (p < q2) sum3 += oscillatingPart(a, b, x);
+    return sum3 / gammaRatio(a, b);
+  }
+  var LOSS_LIMIT = 1e6;
+  function hypergeometric(a, b, z) {
+    const p = a.length;
+    const q2 = b.length;
+    if (b.some((v) => v <= 0 && Number.isInteger(v)))
+      return { value: NaN, method: "series" };
+    if (stopsAt(a) !== void 0) {
+      const s2 = hypSeries(a, b, z);
+      return { value: s2 ? s2.value : NaN, method: "polynomial" };
+    }
+    if (p > q2 + 1) return { value: z === 0 ? 1 : NaN, method: "series" };
+    if (p === q2 + 1) {
+      if (Math.abs(z) < 1) {
+        const s2 = hypSeries(a, b, z, 2e5);
+        return { value: s2 ? s2.value : NaN, method: "series" };
+      }
+      if (z <= -1 && !doublePole(a))
+        return {
+          value: algebraicPart(a, b, -z, true) / gammaRatio(a, b),
+          method: "asymptotic",
+        };
+      return { value: NaN, method: "series" };
+    }
+    const s = hypSeries(a, b, z);
+    if (s && (s.loss < LOSS_LIMIT || z > 0))
+      return { value: s.value, method: "series" };
+    if (z < 0 && !(p >= q2 - 1 && p > 1 && doublePole(a)))
+      return { value: negativeAsymptotic(a, b, -z), method: "asymptotic" };
+    return { value: s ? s.value : NaN, method: "series" };
+  }
+  function hyp(a, b, z) {
+    return hypergeometric(a, b, z).value;
+  }
+
+  // src/symbolic/hypergeometricDesmos.ts
+  var L = (s) => `\\left(${s}\\right)`;
+  var total = (s) => `\\operatorname{total}${L(s)}`;
+  var len = (s) => `\\operatorname{length}${L(s)}`;
+  var abs = (s) => `\\left|${s}\\right|`;
+  var list2 = (s) => `\\left[${s}\\right]`;
+  var DESMOS_SERIES_TERMS = 1e3;
+  var H_TERMS = 40;
+  var H_CONVERGENT_TERMS = 2e3;
+  var E_TERMS = 12;
+  var A = "a_{hy}";
+  var B = "b_{hy}";
+  var Z = "z_{hy}";
+  var X = "x_{hy}";
+  var K = "k_{hy}";
+  var M = "m_{hy}";
+  var J = "j_{hy}";
+  var I = "i_{hy}";
+  var V = "v_{hy}";
+  var R = "r_{hy}";
+  var N = "n_{hy}";
+  var kappa = L(`${len(B)}-${len(A)}+1`);
+  var nu = L(`${total(A)}-${total(B)}+\\frac{${len(B)}-${len(A)}}{2}`);
+  function hypergeometricHelpers() {
+    const s = `s_{hyp}${L(X)}=\\left\\{${X}<100:\\ln${L(abs(`${L(`${X}-1`)}!`))},${L(`${X}-\\frac{1}{2}`)}\\ln${L(X)}-${X}+0.9189385332046728+\\frac{1}{12${X}}-\\frac{1}{360${X}^{3}}+\\frac{1}{1260${X}^{5}}\\right\\}`;
+    const l = `l_{hyp}${L(X)}=\\left\\{${X}<\\frac{1}{2}:\\ln${L(`\\frac{\\pi}{${abs(`\\sin${L(`\\pi ${X}`)}`)}}`)}-s_{hyp}${L(`1-${X}`)},s_{hyp}${L(X)}\\right\\}`;
+    const n = `n_{hyp}${L(X)}=\\left\\{${X}>0:0,\\operatorname{mod}${L(`\\operatorname{ceil}${L(`-${X}`)},2`)}\\right\\}`;
+    const P2 = `P_{hyp}${L(V)}=\\left\\{${total(`\\left\\{${V}=0:1,0\\right\\}`)}>0:0,${L("-1")}^{${total(`\\left\\{${V}<0:1,0\\right\\}`)}}e^{${total(`\\ln${L(abs(V))}`)}}\\right\\}`;
+    const G = `G_{hyp}${L(`${A},${B}`)}=${L("-1")}^{${total(`n_{hyp}${L(A)}`)}+${total(`n_{hyp}${L(B)}`)}}e^{${total(`l_{hyp}${L(A)}`)}-${total(`l_{hyp}${L(B)}`)}}`;
+    const sumOver = (f) =>
+      `${total(f(`${A}+${K}`))}-${total(f(A))}-${total(f(`${B}+${K}`))}+${total(f(B))}`;
+    const Y = `Y_{hyp}${L(`${A},${B}`)}=${list2(`${sumOver((v) => `l_{hyp}${L(v)}`)}-s_{hyp}${L(`${K}+1`)}\\operatorname{for}${K}=${list2(`0...${DESMOS_SERIES_TERMS}`)}`)}`;
+    const y = `y_{hyp}${L(`${A},${B}`)}=${list2(`${L("-1")}^{${sumOver((v) => `n_{hyp}${L(v)}`)}}\\operatorname{for}${K}=${list2(`0...${DESMOS_SERIES_TERMS}`)}`)}`;
+    const n1 = list2(`1...${N}+1`);
+    const ks = list2(`0...${N}`);
+    const series = `T_{hyp}${L(`${A},${B},${Z},${N}`)}=y_{hyp}${L(`${A},${B}`)}${n1}${L("-1")}^{${ks}\\left\\{${Z}<0:1,0\\right\\}}e^{Y_{hyp}${L(`${A},${B}`)}${n1}+${ks}\\ln${L(abs(Z))}}`;
+    const others = `${A}${list2(`\\left\\{${list2(`1...${len(A)}`)}=${M}:0,1\\right\\}=1`)}`;
+    const am = `${A}${list2(M)}`;
+    const u = `u_{hyp}${L(`${A},${B},${M},${K}`)}=l_{hyp}${L(`${am}+${K}`)}-s_{hyp}${L(`${K}+1`)}+${total(`l_{hyp}${L(`${others}-${am}-${K}`)}`)}-${total(`l_{hyp}${L(`${B}-${am}-${K}`)}`)}`;
+    const o = `o_{hyp}${L(`${A},${B},${M},${K}`)}=${K}+n_{hyp}${L(`${am}+${K}`)}+${total(`n_{hyp}${L(`${others}-${am}-${K}`)}`)}+${total(`n_{hyp}${L(`${B}-${am}-${K}`)}`)}`;
+    const KH = `\\left\\{${len(A)}=${len(B)}+1:${H_CONVERGENT_TERMS},${H_TERMS}\\right\\}`;
+    const mk = `\\operatorname{floor}${L(`\\frac{${I}}{${KH}}`)}+1,\\operatorname{mod}${L(`${I},${KH}`)}`;
+    const every = `\\operatorname{for}${I}=${list2(`0...${len(A)}${KH}-1`)}`;
+    const h = `h_{hyp}${L(`${A},${B}`)}=${list2(`u_{hyp}${L(`${A},${B},${mk}`)}${every}`)}`;
+    const g = `g_{hyp}${L(`${A},${B}`)}=${list2(`${L("-1")}^{o_{hyp}${L(`${A},${B},${mk}`)}}${every}`)}`;
+    const slice = list2(`${L(`${M}-1`)}${KH}+1...${M}${KH}`);
+    const r = `r_{hyp}${L(`${A},${B},${X},${M}`)}=g_{hyp}${L(`${A},${B}`)}${slice}e^{h_{hyp}${L(`${A},${B}`)}${slice}-${L(`${am}+${list2(`0...${KH}-1`)}`)}\\ln${L(X)}}`;
+    const idx = list2(`0...${len(V)}-1`);
+    const q2 = `q_{hyp}${L(V)}=${total(`${V}${list2(`${idx}\\le ${idx}${list2(`${abs(V)}=\\min${L(abs(V))}`)}${list2("1")}`)}`)}`;
+    const H = `H_{hyp}${L(`${A},${B},${X}`)}=\\left\\{${len(A)}=0:0,${total(list2(`q_{hyp}${L(`r_{hyp}${L(`${A},${B},${X},${M}`)}`)}\\operatorname{for}${M}=${list2(`1...${len(A)}`)}`))}\\right\\}`;
+    const Hc = `C_{hyp}${L(`${A},${B},${X}`)}=\\left\\{${len(A)}=0:0,${total(list2(`${total(`r_{hyp}${L(`${A},${B},${X},${M}`)}`)}\\operatorname{for}${M}=${list2(`1...${len(A)}`)}`))}\\right\\}`;
+    const bb = `\\operatorname{join}${L(`${B},1`)}`;
+    const bj = `${bb}${list2(J)}`;
+    const poch = (x, count) =>
+      // Bracketed: Desmos's ∏ runs on over whatever follows it.
+      L(`\\prod_{${I}=0}^{${count}-1}${L(`${x}+${I}`)}`);
+    const e = `e_{hyp}${L(`${A},${B},${K},${M}`)}=${total(list2(`${poch(`1-${nu}-${kappa}${bj}+${M}`, `${kappa}+${K}-${M}`)}\\frac{P_{hyp}${L(`${A}-${bj}`)}}{P_{hyp}${L(`${bb}${list2(`\\left\\{${list2(`1...${len(bb)}`)}=${J}:0,1\\right\\}=1`)}-${bj}`)}}\\operatorname{for}${J}=${list2(`1...${len(bb)}`)}`))}`;
+    const c = `D_{hyp}${L(`${A},${B},${V},${K}`)}=\\operatorname{join}${L(`${V},-\\frac{${total(`${V}\\cdot${list2(`e_{hyp}${L(`${A},${B},${K},${M}`)}\\operatorname{for}${M}=${list2(`0...${K}-1`)}`)}`)}}{${K}${kappa}^{${kappa}}}`)}`;
+    let chain = list2("1");
+    for (let k = 1; k < E_TERMS; k += 1)
+      chain = `D_{hyp}${L(`${A},${B},${chain},${k}`)}`;
+    const theta = `\\frac{-\\pi}{${kappa}}`;
+    const Rx = `${kappa}${X}^{\\frac{1}{${kappa}}}`;
+    const w = `w_{hyp}${L(`${A},${B},${R},${V}`)}=${total(`${V}${list2(`${idx}\\le ${idx}${list2(`${abs(`${V}${R}^{-${idx}}`)}=\\min${L(abs(`${V}${R}^{-${idx}}`))}`)}${list2("1")}`)}${R}^{${nu}-${idx}}\\cos${L(`${R}\\sin${L(theta)}+${L(`${nu}-${idx}`)}${theta}`)}`)}`;
+    const E = `E_{hyp}${L(`${A},${B},${X}`)}=2${L("2\\pi")}^{\\frac{${len(A)}-${len(B)}}{2}}${kappa}^{-${nu}-\\frac{1}{2}}e^{${Rx}\\cos${L(theta)}}w_{hyp}${L(`${A},${B},${Rx},${chain}`)}`;
+    const hopeless = `${kappa}\\max${L(`0,-${Z}`)}^{\\frac{1}{${kappa}}}\\left\\{${kappa}=1:1,1-\\cos${L(`\\frac{\\pi}{${kappa}}`)}\\right\\}>30`;
+    const far = `\\left\\{${hopeless}:1,${Z}<0:\\left\\{\\max${L(abs(V))}<10^{6}${abs(total(V))}:0,1\\right\\},0\\right\\}`;
+    const S = `S_{hyp}${L(`${A},${B},${Z},${V}`)}=\\left\\{${len(A)}=${len(B)}+1:\\left\\{${abs(Z)}<1:${total(V)},${Z}<-1:\\frac{C_{hyp}${L(`${A},${B},-${Z}`)}}{G_{hyp}${L(`${A},${B}`)}}\\right\\},${far}=0:${total(V)},\\frac{H_{hyp}${L(`${A},${B},-${Z}`)}+\\left\\{${len(A)}<${len(B)}:E_{hyp}${L(`${A},${B},-${Z}`)},0\\right\\}}{G_{hyp}${L(`${A},${B}`)}}\\right\\}`;
+    const terms = `\\left\\{${len(A)}=${len(B)}+1:\\left\\{${abs(Z)}<1:${DESMOS_SERIES_TERMS},0\\right\\},${hopeless}:0,\\min${L(`${DESMOS_SERIES_TERMS},\\operatorname{ceil}${L(`4${abs(Z)}^{\\frac{1}{${kappa}}}`)}+40`)}\\right\\}`;
+    const F = `F_{hyp}${L(`${A},${B},${Z}`)}=\\left\\{${Z}=0:1,${len(A)}>${len(B)}+1:0/0,S_{hyp}${L(`${A},${B},${Z},T_{hyp}${L(`${A},${B},${Z},${terms}`)}`)}\\right\\}`;
+    return [
+      s,
+      l,
+      n,
+      P2,
+      G,
+      Y,
+      y,
+      series,
+      u,
+      o,
+      h,
+      g,
+      r,
+      q2,
+      H,
+      Hc,
+      e,
+      c,
+      w,
+      E,
+      S,
+      F,
+    ];
+  }
+  function hypergeometricWrapper(p, q2) {
+    const as = Array.from({ length: p }, (_, i) => `a_{${i + 1}}`);
+    const bs = Array.from({ length: q2 }, (_, i) => `b_{${i + 1}}`);
+    const params = [...as, ...bs, "z"].join(",");
+    return `\\operatorname{hyp}_{${p}${q2}}${L(params)}=F_{hyp}${L(`${list2(as.join(","))},${list2(bs.join(","))},z`)}`;
+  }
+
   // src/symbolic/subscriptFamilies.ts
   var EULER = 0.5772156649015329;
   var GAMMA_LATEX = "0.5772156649015329";
-  var L = (s) => `\\left(${s}\\right)`;
-  var B = (s) => `\\left[${s}\\right]`;
+  var L2 = (s) => `\\left(${s}\\right)`;
+  var B2 = (s) => `\\left[${s}\\right]`;
   var op = (name) => `\\operatorname{${name}}`;
-  var fn = (name, ...args) => `${op(name)}${L(args.join(","))}`;
-  var K = "k_{sf}";
-  var J = "j_{sf}";
+  var fn = (name, ...args) => `${op(name)}${L2(args.join(","))}`;
+  var K2 = "k_{sf}";
+  var J2 = "j_{sf}";
   var T = "t_{sf}";
-  var at = (list2, i) => `${list2}${B(i)}`;
+  var at = (list3, i) => `${list3}${B2(i)}`;
   function num(v) {
     if (v === 0) return "0";
     const [mantissa, exponent] = v.toExponential(16).split("e");
@@ -2774,7 +3050,7 @@ var MenuEngine = (() => {
     if (e >= -6 && e <= 15) return String(Number(v.toPrecision(17)));
     return `${Number(mantissa)}\\cdot10^{${e}}`;
   }
-  var listOf2 = (values) => B(values.map(num).join(","));
+  var listOf2 = (values) => B2(values.map(num).join(","));
   function factorial2(n) {
     let p = 1;
     for (let i = 2; i <= n; i++) p *= i;
@@ -2783,10 +3059,10 @@ var MenuEngine = (() => {
   var HARMONIC = [0];
   for (let k = 1; k <= 200; k++) HARMONIC.push(HARMONIC[k - 1] + 1 / k);
   var H_LIST = "H_{sfh}";
-  function hankel(nu, count) {
+  function hankel(nu2, count) {
     const out = [1];
     for (let k = 1; k < count; k++)
-      out.push((out[k - 1] * (4 * nu * nu - (2 * k - 1) ** 2)) / (8 * k));
+      out.push((out[k - 1] * (4 * nu2 * nu2 - (2 * k - 1) ** 2)) / (8 * k));
     return out;
   }
   var HANKEL0 = hankel(0, 16);
@@ -2796,13 +3072,13 @@ var MenuEngine = (() => {
   var BERNOULLI = (() => {
     const b = [1];
     for (let m = 1; m <= 60; m++) {
-      let total = 0;
+      let total2 = 0;
       let binom = 1;
       for (let k = 0; k < m; k++) {
-        total += binom * b[k];
+        total2 += binom * b[k];
         binom = (binom * (m + 1 - k)) / (k + 1);
       }
-      b.push(-total / (m + 1));
+      b.push(-total2 / (m + 1));
     }
     return b;
   })();
@@ -2862,33 +3138,33 @@ var MenuEngine = (() => {
     if (x > 20) {
       const a = n === 0 ? HANKEL0 : HANKEL1;
       const chi = x - (n * Math.PI) / 2 - Math.PI / 4;
-      let total2 = 0;
+      let total3 = 0;
       for (let k = 0; k < a.length; k++)
-        total2 += (a[k] / x ** k) * Math.sin(chi + (k * Math.PI) / 2);
-      return Math.sqrt(2 / (Math.PI * x)) * total2;
+        total3 += (a[k] / x ** k) * Math.sin(chi + (k * Math.PI) / 2);
+      return Math.sqrt(2 / (Math.PI * x)) * total3;
     }
     const q2 = (x * x) / 4;
     if (n === 0) {
-      let total2 = 0;
+      let total3 = 0;
       let term2 = 1;
       for (let k = 1; k <= 60; k++) {
         term2 *= -q2 / (k * k);
-        total2 -= HARMONIC[k] * term2;
+        total3 -= HARMONIC[k] * term2;
       }
       return (
-        (2 / Math.PI) * ((Math.log(x / 2) + EULER) * besselJ(0, x) + total2)
+        (2 / Math.PI) * ((Math.log(x / 2) + EULER) * besselJ(0, x) + total3)
       );
     }
-    let total = 0;
+    let total2 = 0;
     let term = x / 2;
     for (let k = 0; k <= 60; k++) {
       if (k > 0) term *= -q2 / (k * (k + 1));
-      total += (2 * HARMONIC[k] + 1 / (k + 1) - 2 * EULER) * term;
+      total2 += (2 * HARMONIC[k] + 1 / (k + 1) - 2 * EULER) * term;
     }
     return (
       (2 / Math.PI) * Math.log(x / 2) * besselJ(1, x) -
       2 / (Math.PI * x) -
-      total / Math.PI
+      total2 / Math.PI
     );
   }
   function besselY(n, x) {
@@ -2910,39 +3186,39 @@ var MenuEngine = (() => {
     if (x <= 0) return NaN;
     if (x > 20) {
       const a = n === 0 ? HANKEL0 : HANKEL1;
-      let total2 = 0;
-      for (let k = 0; k < a.length; k++) total2 += a[k] / x ** k;
-      return Math.sqrt(Math.PI / (2 * x)) * Math.exp(-x) * total2;
+      let total3 = 0;
+      for (let k = 0; k < a.length; k++) total3 += a[k] / x ** k;
+      return Math.sqrt(Math.PI / (2 * x)) * Math.exp(-x) * total3;
     }
     if (x > 2) {
       const top = Math.acosh(1 + 40 / x);
       const steps = 400;
       const h = top / steps;
-      let total2 = 0;
+      let total3 = 0;
       for (let i = 0; i <= steps; i++) {
         const t = i * h;
         const f = Math.exp(-x * Math.cosh(t)) * Math.cosh(n * t);
-        total2 += i === 0 || i === steps ? f / 2 : f;
+        total3 += i === 0 || i === steps ? f / 2 : f;
       }
-      return total2 * h;
+      return total3 * h;
     }
     const q2 = (x * x) / 4;
     if (n === 0) {
-      let total2 = 0;
+      let total3 = 0;
       let term2 = 1;
       for (let k = 1; k <= 40; k++) {
         term2 *= q2 / (k * k);
-        total2 += HARMONIC[k] * term2;
+        total3 += HARMONIC[k] * term2;
       }
-      return -(Math.log(x / 2) + EULER) * besselI(0, x) + total2;
+      return -(Math.log(x / 2) + EULER) * besselI(0, x) + total3;
     }
-    let total = 0;
+    let total2 = 0;
     let term = 1;
     for (let k = 0; k <= 40; k++) {
       if (k > 0) term *= q2 / (k * (k + 1));
-      total += (2 * HARMONIC[k] + 1 / (k + 1) - 2 * EULER) * term;
+      total2 += (2 * HARMONIC[k] + 1 / (k + 1) - 2 * EULER) * term;
     }
-    return 1 / x + Math.log(x / 2) * besselI(1, x) - (x / 4) * total;
+    return 1 / x + Math.log(x / 2) * besselI(1, x) - (x / 4) * total2;
   }
   function besselK(n, x) {
     if (x <= 0) return NaN;
@@ -2961,29 +3237,29 @@ var MenuEngine = (() => {
   var sphericalA = (n, k) =>
     factorial2(n + k) / (factorial2(k) * factorial2(n - k) * 2 ** k);
   function sphericalSeries(n, x, sign2) {
-    let total = 0;
+    let total2 = 0;
     for (let k = 0; k <= 40; k++)
-      total +=
+      total2 +=
         (sign2 ** k * x ** (n + 2 * k) * 2 ** n * factorial2(n + k)) /
         (factorial2(k) * factorial2(2 * n + 2 * k + 1));
-    return total;
+    return total2;
   }
   function sphericalJ(n, x) {
     if (!isWhole(n) || n < 0) return NaN;
     if (Math.abs(x) <= n) return sphericalSeries(n, x, -1);
     const phi = x - ((n + 1) * Math.PI) / 2;
-    let total = 0;
+    let total2 = 0;
     for (let k = 0; k <= n; k++)
-      total += (sphericalA(n, k) / x ** k) * Math.cos(phi + (k * Math.PI) / 2);
-    return total / x;
+      total2 += (sphericalA(n, k) / x ** k) * Math.cos(phi + (k * Math.PI) / 2);
+    return total2 / x;
   }
   function sphericalY(n, x) {
     if (!isWhole(n) || n < 0 || x === 0) return NaN;
     const phi = x - ((n + 1) * Math.PI) / 2;
-    let total = 0;
+    let total2 = 0;
     for (let k = 0; k <= n; k++)
-      total += (sphericalA(n, k) / x ** k) * Math.sin(phi + (k * Math.PI) / 2);
-    return total / x;
+      total2 += (sphericalA(n, k) / x ** k) * Math.sin(phi + (k * Math.PI) / 2);
+    return total2 / x;
   }
   function sphericalI(n, x) {
     if (!isWhole(n) || n < 0) return NaN;
@@ -2998,9 +3274,9 @@ var MenuEngine = (() => {
   }
   function sphericalK(n, x) {
     if (!isWhole(n) || n < 0 || x <= 0) return NaN;
-    let total = 0;
-    for (let k = 0; k <= n; k++) total += sphericalA(n, k) / x ** (k + 1);
-    return (Math.PI / 2) * Math.exp(-x) * total;
+    let total2 = 0;
+    for (let k = 0; k <= n; k++) total2 += sphericalA(n, k) / x ** (k + 1);
+    return (Math.PI / 2) * Math.exp(-x) * total2;
   }
   function recur(n, f0, f1, step) {
     if (n === 0) return f0;
@@ -3092,26 +3368,26 @@ var MenuEngine = (() => {
   function inverseTangentIntegral(s, x) {
     if (Math.abs(x) > 1) return NaN;
     const y = Math.abs(x);
-    let total = 0;
+    let total2 = 0;
     for (let k = 0; k < CRVZ.length; k++)
-      total += (CRVZ[k] * y ** (2 * k + 1)) / (2 * k + 1) ** s;
-    return Math.sign(x) * total;
+      total2 += (CRVZ[k] * y ** (2 * k + 1)) / (2 * k + 1) ** s;
+    return Math.sign(x) * total2;
   }
   var legendreChi = (s, x) =>
     Math.abs(x) > 1 ? NaN : (polyLog(s, x) - polyLog(s, -x)) / 2;
   function hurwitzZeta(s, a) {
     if (s === 1) return NaN;
-    const N = Math.max(0, Math.ceil(15 - a));
-    let total = 0;
-    for (let k = 0; k < N; k++) total += (a + k) ** -s;
-    const b = a + N;
-    total += b ** (1 - s) / (s - 1) + b ** -s / 2;
+    const N2 = Math.max(0, Math.ceil(15 - a));
+    let total2 = 0;
+    for (let k = 0; k < N2; k++) total2 += (a + k) ** -s;
+    const b = a + N2;
+    total2 += b ** (1 - s) / (s - 1) + b ** -s / 2;
     for (let j = 1; j <= 6; j++) {
       let rising = 1;
       for (let i = 0; i <= 2 * j - 2; i++) rising *= s + i;
-      total += EM[j - 1] * rising * b ** (1 - s - 2 * j);
+      total2 += EM[j - 1] * rising * b ** (1 - s - 2 * j);
     }
-    return total;
+    return total2;
   }
   function polygamma(n, x) {
     if (!isWhole(n) || n < 0) return NaN;
@@ -3141,27 +3417,27 @@ var MenuEngine = (() => {
   }
   function jacobiTheta(n, z, q2) {
     if (Math.abs(q2) >= 1) return NaN;
-    let total = 0;
+    let total2 = 0;
     switch (n) {
       case 1:
         if (q2 < 0) return NaN;
         for (let k = 0; k <= 40; k++)
-          total +=
+          total2 +=
             (-1) ** k * q2 ** ((k + 0.5) ** 2) * Math.sin((2 * k + 1) * z);
-        return 2 * total;
+        return 2 * total2;
       case 2:
         if (q2 < 0) return NaN;
         for (let k = 0; k <= 40; k++)
-          total += q2 ** ((k + 0.5) ** 2) * Math.cos((2 * k + 1) * z);
-        return 2 * total;
+          total2 += q2 ** ((k + 0.5) ** 2) * Math.cos((2 * k + 1) * z);
+        return 2 * total2;
       case 3:
         for (let k = 1; k <= 40; k++)
-          total += q2 ** (k * k) * Math.cos(2 * k * z);
-        return 1 + 2 * total;
+          total2 += q2 ** (k * k) * Math.cos(2 * k * z);
+        return 1 + 2 * total2;
       case 4:
         for (let k = 1; k <= 40; k++)
-          total += (-1) ** k * q2 ** (k * k) * Math.cos(2 * k * z);
-        return 1 + 2 * total;
+          total2 += (-1) ** k * q2 ** (k * k) * Math.cos(2 * k * z);
+        return 1 + 2 * total2;
       default:
         return NaN;
     }
@@ -3207,24 +3483,24 @@ var MenuEngine = (() => {
   function airyAsymptotic(x, which) {
     if (x > 0) {
       const zeta33 = (2 / 3) * x ** 1.5;
-      let total2 = 0;
+      let total3 = 0;
       for (let k = 0; k <= 12; k++)
-        total2 += ((which === "Ai" ? (-1) ** k : 1) * AIRY_U[k]) / zeta33 ** k;
+        total3 += ((which === "Ai" ? (-1) ** k : 1) * AIRY_U[k]) / zeta33 ** k;
       return which === "Ai"
-        ? (Math.exp(-zeta33) / (2 * Math.sqrt(Math.PI) * x ** 0.25)) * total2
-        : (Math.exp(zeta33) / (Math.sqrt(Math.PI) * x ** 0.25)) * total2;
+        ? (Math.exp(-zeta33) / (2 * Math.sqrt(Math.PI) * x ** 0.25)) * total3
+        : (Math.exp(zeta33) / (Math.sqrt(Math.PI) * x ** 0.25)) * total3;
     }
     const y = -x;
     const zeta32 = (2 / 3) * y ** 1.5;
     const phi = zeta32 + Math.PI / 4;
-    let total = 0;
+    let total2 = 0;
     for (let k = 0; k <= 12; k++) {
       const angle = phi - (k * Math.PI) / 2;
-      total +=
+      total2 +=
         (AIRY_U[k] / zeta32 ** k) *
         (which === "Ai" ? Math.sin(angle) : Math.cos(angle));
     }
-    return total / (Math.sqrt(Math.PI) * y ** 0.25);
+    return total2 / (Math.sqrt(Math.PI) * y ** 0.25);
   }
   function airyAi(x) {
     if (x < -8 || x > 9) return airyAsymptotic(x, "Ai");
@@ -3236,13 +3512,13 @@ var MenuEngine = (() => {
     const steps = 2e3;
     const top = 8;
     const h = top / steps;
-    let total = 0;
+    let total2 = 0;
     for (let i = 0; i <= steps; i++) {
       const t = i * h;
       const f = Math.exp(-Math.sqrt(x) * t * t) * Math.cos(t ** 3 / 3);
-      total += (i === 0 || i === steps ? 1 : i % 2 ? 4 : 2) * f;
+      total2 += (i === 0 || i === steps ? 1 : i % 2 ? 4 : 2) * f;
     }
-    return ((Math.exp(-zeta32) / Math.PI) * (total * h)) / 3;
+    return ((Math.exp(-zeta32) / Math.PI) * (total2 * h)) / 3;
   }
   function airyBi(x) {
     if (x < -8 || x > 12) return airyAsymptotic(x, "Bi");
@@ -3257,7 +3533,7 @@ var MenuEngine = (() => {
   var PHI = (1 + Math.sqrt(5)) / 2;
   var fibonacci = (n) =>
     (PHI ** n - Math.cos(Math.PI * n) * PHI ** -n) / Math.sqrt(5);
-  function pochhammer(x, n) {
+  function pochhammer2(x, n) {
     if (n === 0) return 1;
     if (isWhole(n) && n > 0) {
       let p = 1;
@@ -3290,13 +3566,13 @@ var MenuEngine = (() => {
   }
   function bernoulliB(n, x) {
     if (!isWhole(n) || n < 0 || n > 60) return NaN;
-    let total = 0;
+    let total2 = 0;
     let binom = 1;
     for (let k = 0; k <= n; k++) {
-      total += binom * BERNOULLI[k] * x ** (n - k);
+      total2 += binom * BERNOULLI[k] * x ** (n - k);
       binom = (binom * (n - k)) / (k + 1);
     }
-    return total;
+    return total2;
   }
   var bernoulliNumber = (n) =>
     isWhole(n) && n >= 0 && n <= 60 ? BERNOULLI[n] : NaN;
@@ -3307,13 +3583,13 @@ var MenuEngine = (() => {
         e.push(0);
         continue;
       }
-      let total = 0;
+      let total2 = 0;
       let binom = 1;
       for (let k = 0; k < m; k++) {
-        if (k % 2 === 0) total += binom * e[k];
+        if (k % 2 === 0) total2 += binom * e[k];
         binom = (binom * (m - k)) / (k + 1);
       }
-      e.push(-total);
+      e.push(-total2);
     }
     return e;
   })();
@@ -3343,7 +3619,7 @@ var MenuEngine = (() => {
     if (!isWhole(n) || n < 0 || x < 0) return NaN;
     if (n === 0) return x > 0 ? Math.exp(-x) / x : NaN;
     if (x === 0) return n > 1 ? 1 / (n - 1) : NaN;
-    const EPS = 1e-16;
+    const EPS2 = 1e-16;
     if (x > 1) {
       let b = x + n;
       let c = 1 / 1e-300;
@@ -3356,7 +3632,7 @@ var MenuEngine = (() => {
         c = b + a / c;
         const del = c * d;
         h *= del;
-        if (Math.abs(del - 1) < EPS) break;
+        if (Math.abs(del - 1) < EPS2) break;
       }
       return h * Math.exp(-x);
     }
@@ -3372,16 +3648,16 @@ var MenuEngine = (() => {
         del = fact2 * (-Math.log(x) + psi);
       }
       ans += del;
-      if (Math.abs(del) < Math.abs(ans) * EPS) break;
+      if (Math.abs(del) < Math.abs(ans) * EPS2) break;
     }
     return ans;
   }
-  function struve(nu, x, modified) {
-    if (nu <= -0.5 || x < 0) return NaN;
+  function struve(nu2, x, modified) {
+    if (nu2 <= -0.5 || x < 0) return NaN;
     if (x === 0) return 0;
     const half = Math.PI / 4;
     const h = 1 / (16 * (1 + x / 8));
-    let total = 0;
+    let total2 = 0;
     for (let t = -4.5; t <= 4.5; t += h) {
       const u = (Math.PI / 2) * Math.sinh(t);
       const cosh2 = Math.cosh(u);
@@ -3391,23 +3667,23 @@ var MenuEngine = (() => {
       const c = Math.sin(half * (1 - y));
       const f =
         (modified ? Math.sinh : Math.sin)(x * Math.sin(theta)) *
-        (c > 0 ? c ** (2 * nu) : 0);
-      total += w * f;
+        (c > 0 ? c ** (2 * nu2) : 0);
+      total2 += w * f;
     }
     return (
-      ((2 * (x / 2) ** nu) / (Math.sqrt(Math.PI) * gamma(nu + 0.5))) *
-      (half * h * total)
+      ((2 * (x / 2) ** nu2) / (Math.sqrt(Math.PI) * gamma(nu2 + 0.5))) *
+      (half * h * total2)
     );
   }
-  var struveH = (nu, x) => struve(nu, x, false);
-  var struveL = (nu, x) => struve(nu, x, true);
-  var sum = (from, to, body, k = K) =>
-    L(`\\sum_{${k}=${from}}^{${to}}${L(body)}`);
-  var prod = (from, to, body, k = J) =>
-    L(`\\prod_{${k}=${from}}^{${to}}${L(body)}`);
+  var struveH = (nu2, x) => struve(nu2, x, false);
+  var struveL = (nu2, x) => struve(nu2, x, true);
+  var sum = (from, to, body, k = K2) =>
+    L2(`\\sum_{${k}=${from}}^{${to}}${L2(body)}`);
+  var prod = (from, to, body, k = J2) =>
+    L2(`\\prod_{${k}=${from}}^{${to}}${L2(body)}`);
   var pw = (...cases) => `\\left\\{${cases.join(",")}\\right\\}`;
-  var whole = (n) => `\\operatorname{mod}${L(`${n},1`)}=0`;
-  var fact = (s) => `${L(s)}!`;
+  var whole = (n) => `\\operatorname{mod}${L2(`${n},1`)}=0`;
+  var fact = (s) => `${L2(s)}!`;
   var frac = (a, b) => `\\frac{${a}}{${b}}`;
   function pairRecursion(name, params, start, first, stepNext) {
     const p = params.join(",");
@@ -3416,8 +3692,8 @@ var MenuEngine = (() => {
     const point = (pair) =>
       `\\left(${pair.slice(6, -7)}\\right)+0\\left(${zero},${zero}\\right)`;
     return [
-      `${op(`${name}s`)}${L(`${v},n,${p}`)}=${L(`${v}.y,${stepNext}`)}`,
-      `${op(`${name}r`)}${L(`n,${p}`)}=${pw(
+      `${op(`${name}s`)}${L2(`${v},n,${p}`)}=${L2(`${v}.y,${stepNext}`)}`,
+      `${op(`${name}r`)}${L2(`n,${p}`)}=${pw(
         // ≤, not =: Desmos evaluates every branch of a piecewise, so a branch
         // not taken (order 0, or ½) must still end.
         `n\\le ${start}:${point(first)}`,
@@ -3432,81 +3708,81 @@ var MenuEngine = (() => {
     "0",
     "60",
     frac(
-      `\\left(-1\\right)^{${K}}${L("\\frac{x^{2}}{4}")}^{${K}}`,
-      `${fact(K)}^{2}`
+      `\\left(-1\\right)^{${K2}}${L2("\\frac{x^{2}}{4}")}^{${K2}}`,
+      `${fact(K2)}^{2}`
     )
   );
   var J1S = sum(
     "0",
     "60",
     frac(
-      `\\left(-1\\right)^{${K}}${L("\\frac{x}{2}")}^{2${K}+1}`,
-      `${fact(K)}${fact(`${K}+1`)}`
+      `\\left(-1\\right)^{${K2}}${L2("\\frac{x}{2}")}^{2${K2}+1}`,
+      `${fact(K2)}${fact(`${K2}+1`)}`
     )
   );
   var I0S = sum(
     "0",
     "40",
-    frac(`${L("\\frac{x^{2}}{4}")}^{${K}}`, `${fact(K)}^{2}`)
+    frac(`${L2("\\frac{x^{2}}{4}")}^{${K2}}`, `${fact(K2)}^{2}`)
   );
   var I1S = sum(
     "0",
     "40",
-    frac(`${L("\\frac{x}{2}")}^{2${K}+1}`, `${fact(K)}${fact(`${K}+1`)}`)
+    frac(`${L2("\\frac{x}{2}")}^{2${K2}+1}`, `${fact(K2)}${fact(`${K2}+1`)}`)
   );
-  var hankelSum = (list2, trig, phase) =>
+  var hankelSum = (list3, trig, phase) =>
     sum(
       "0",
       "15",
-      `${at(list2, `${K}+1`)}x^{-${K}}${trig}${L(`${phase}+\\frac{${K}\\pi}{2}`)}`
+      `${at(list3, `${K2}+1`)}x^{-${K2}}${trig}${L2(`${phase}+\\frac{${K2}\\pi}{2}`)}`
     );
-  var psiPair = `2${at(H_LIST, `${K}+1`)}+\\frac{1}{${K}+1}-2\\cdot${GAMMA_LATEX}`;
+  var psiPair = `2${at(H_LIST, `${K2}+1`)}+\\frac{1}{${K2}+1}-2\\cdot${GAMMA_LATEX}`;
   var besselYDefinitions = [
-    `${op("BesselYz")}${L("x")}=${pw(
-      `x\\le20:\\frac{2}{\\pi}${L(`\\ln${L("\\frac{x}{2}")}+${GAMMA_LATEX}`)}${L(J0S)}+\\frac{2}{\\pi}${sum("1", "60", `\\left(-1\\right)^{${K}+1}${at(H_LIST, `${K}+1`)}${frac(`${L("\\frac{x^{2}}{4}")}^{${K}}`, `${fact(K)}^{2}`)}`)}`,
+    `${op("BesselYz")}${L2("x")}=${pw(
+      `x\\le20:\\frac{2}{\\pi}${L2(`\\ln${L2("\\frac{x}{2}")}+${GAMMA_LATEX}`)}${L2(J0S)}+\\frac{2}{\\pi}${sum("1", "60", `\\left(-1\\right)^{${K2}+1}${at(H_LIST, `${K2}+1`)}${frac(`${L2("\\frac{x^{2}}{4}")}^{${K2}}`, `${fact(K2)}^{2}`)}`)}`,
       `\\sqrt{\\frac{2}{\\pi x}}${hankelSum(A0_LIST, "\\sin", "x-\\frac{\\pi}{4}")}`
     )}`,
-    `${op("BesselYo")}${L("x")}=${pw(
-      `x\\le20:\\frac{2}{\\pi}\\ln${L("\\frac{x}{2}")}${L(J1S)}-\\frac{2}{\\pi x}-\\frac{1}{\\pi}${sum("0", "60", `${L(psiPair)}${frac(`\\left(-1\\right)^{${K}}${L("\\frac{x}{2}")}^{2${K}+1}`, `${fact(K)}${fact(`${K}+1`)}`)}`)}`,
+    `${op("BesselYo")}${L2("x")}=${pw(
+      `x\\le20:\\frac{2}{\\pi}\\ln${L2("\\frac{x}{2}")}${L2(J1S)}-\\frac{2}{\\pi x}-\\frac{1}{\\pi}${sum("0", "60", `${L2(psiPair)}${frac(`\\left(-1\\right)^{${K2}}${L2("\\frac{x}{2}")}^{2${K2}+1}`, `${fact(K2)}${fact(`${K2}+1`)}`)}`)}`,
       `\\sqrt{\\frac{2}{\\pi x}}${hankelSum(A1_LIST, "\\sin", "x-\\frac{3\\pi}{4}")}`
     )}`,
     ...pairRecursion(
       "BesselY",
       ["x"],
       "1",
-      B(`${fn("BesselYz", "x")},${fn("BesselYo", "x")}`),
+      B2(`${fn("BesselYz", "x")},${fn("BesselYo", "x")}`),
       `\\frac{2\\left(n-1\\right)}{x}${V2}-${V1}`
     ),
-    `${op("BesselY")}${L("n,x")}=${pw(
+    `${op("BesselY")}${L2("n,x")}=${pw(
       `${whole("n")}:${pw(
-        `x>0:\\cos${L("\\pi\\min\\left(n,0\\right)")}${pw(
+        `x>0:\\cos${L2("\\pi\\min\\left(n,0\\right)")}${pw(
           `n=0:${fn("BesselYz", "x")}`,
           `${fn("BesselYr", "\\left|n\\right|", "x")}${prev}`
         )}`
       )}`,
       // Any other order: Y_ν = (J_ν cos νπ − J_{−ν})/sin νπ.
-      `x>0:${frac(`${fn("BesselJ", "n", "x")}\\cos${L("n\\pi")}-${fn("BesselJ", "-n", "x")}`, `\\sin${L("n\\pi")}`)}`
+      `x>0:${frac(`${fn("BesselJ", "n", "x")}\\cos${L2("n\\pi")}-${fn("BesselJ", "-n", "x")}`, `\\sin${L2("n\\pi")}`)}`
     )}`,
   ];
   var besselKDefinitions = [
-    `${op("BesselKz")}${L("x")}=${pw(
-      `x\\le2:-${L(`\\ln${L("\\frac{x}{2}")}+${GAMMA_LATEX}`)}${L(I0S)}+${sum("1", "40", `${at(H_LIST, `${K}+1`)}${frac(`${L("\\frac{x^{2}}{4}")}^{${K}}`, `${fact(K)}^{2}`)}`)}`,
-      `x\\le20:\\int_{0}^{\\operatorname{arccosh}${L("1+\\frac{40}{x}")}}e^{-x\\cosh${L(T)}}d${T}`,
-      `\\sqrt{\\frac{\\pi}{2x}}e^{-x}${sum("0", "15", `${at(A0_LIST, `${K}+1`)}x^{-${K}}`)}`
+    `${op("BesselKz")}${L2("x")}=${pw(
+      `x\\le2:-${L2(`\\ln${L2("\\frac{x}{2}")}+${GAMMA_LATEX}`)}${L2(I0S)}+${sum("1", "40", `${at(H_LIST, `${K2}+1`)}${frac(`${L2("\\frac{x^{2}}{4}")}^{${K2}}`, `${fact(K2)}^{2}`)}`)}`,
+      `x\\le20:\\int_{0}^{\\operatorname{arccosh}${L2("1+\\frac{40}{x}")}}e^{-x\\cosh${L2(T)}}d${T}`,
+      `\\sqrt{\\frac{\\pi}{2x}}e^{-x}${sum("0", "15", `${at(A0_LIST, `${K2}+1`)}x^{-${K2}}`)}`
     )}`,
-    `${op("BesselKo")}${L("x")}=${pw(
-      `x\\le2:\\frac{1}{x}+\\ln${L("\\frac{x}{2}")}${L(I1S)}-\\frac{x}{4}${sum("0", "40", `${L(psiPair)}${frac(`${L("\\frac{x^{2}}{4}")}^{${K}}`, `${fact(K)}${fact(`${K}+1`)}`)}`)}`,
-      `x\\le20:\\int_{0}^{\\operatorname{arccosh}${L("1+\\frac{40}{x}")}}e^{-x\\cosh${L(T)}}\\cosh${L(T)}d${T}`,
-      `\\sqrt{\\frac{\\pi}{2x}}e^{-x}${sum("0", "15", `${at(A1_LIST, `${K}+1`)}x^{-${K}}`)}`
+    `${op("BesselKo")}${L2("x")}=${pw(
+      `x\\le2:\\frac{1}{x}+\\ln${L2("\\frac{x}{2}")}${L2(I1S)}-\\frac{x}{4}${sum("0", "40", `${L2(psiPair)}${frac(`${L2("\\frac{x^{2}}{4}")}^{${K2}}`, `${fact(K2)}${fact(`${K2}+1`)}`)}`)}`,
+      `x\\le20:\\int_{0}^{\\operatorname{arccosh}${L2("1+\\frac{40}{x}")}}e^{-x\\cosh${L2(T)}}\\cosh${L2(T)}d${T}`,
+      `\\sqrt{\\frac{\\pi}{2x}}e^{-x}${sum("0", "15", `${at(A1_LIST, `${K2}+1`)}x^{-${K2}}`)}`
     )}`,
     ...pairRecursion(
       "BesselK",
       ["x"],
       "1",
-      B(`${fn("BesselKz", "x")},${fn("BesselKo", "x")}`),
+      B2(`${fn("BesselKz", "x")},${fn("BesselKo", "x")}`),
       `${V1}+\\frac{2\\left(n-1\\right)}{x}${V2}`
     ),
-    `${op("BesselK")}${L("n,x")}=${pw(
+    `${op("BesselK")}${L2("n,x")}=${pw(
       `${whole("n")}:${pw(
         `x>0:${pw(
           `n=0:${fn("BesselKz", "x")}`,
@@ -3514,60 +3790,60 @@ var MenuEngine = (() => {
         )}`
       )}`,
       // Any other order: K_ν = π(I_{−ν} − I_ν)/(2 sin νπ).
-      `x>0:${frac(`\\pi${L(`${fn("BesselI", "-n", "x")}-${fn("BesselI", "n", "x")}`)}`, `2\\sin${L("n\\pi")}`)}`
+      `x>0:${frac(`\\pi${L2(`${fn("BesselI", "-n", "x")}-${fn("BesselI", "n", "x")}`)}`, `2\\sin${L2("n\\pi")}`)}`
     )}`,
   ];
-  var sphA = frac(fact(`n+${K}`), `${fact(K)}${fact(`n-${K}`)}2^{${K}}`);
+  var sphA = frac(fact(`n+${K2}`), `${fact(K2)}${fact(`n-${K2}`)}2^{${K2}}`);
   var sphSeries = (sign2) =>
     sum(
       "0",
       "40",
       frac(
-        `${sign2}x^{n+2${K}}2^{n}${fact(`n+${K}`)}`,
-        `${fact(K)}${fact(`2n+2${K}+1`)}`
+        `${sign2}x^{n+2${K2}}2^{n}${fact(`n+${K2}`)}`,
+        `${fact(K2)}${fact(`2n+2${K2}+1`)}`
       )
     );
-  var sphPhase = `x-\\frac{\\left(n+1\\right)\\pi}{2}+\\frac{${K}\\pi}{2}`;
+  var sphPhase = `x-\\frac{\\left(n+1\\right)\\pi}{2}+\\frac{${K2}\\pi}{2}`;
   var sphericalDefinitions = {
     SphJ: [
-      `${op("SphJ")}${L("n,x")}=${pw(
+      `${op("SphJ")}${L2("n,x")}=${pw(
         `${whole("n")}:${pw(
           `n\\ge0:${pw(
-            `\\left|x\\right|\\le n:${sphSeries(`\\left(-1\\right)^{${K}}`)}`,
-            `\\frac{1}{x}${sum("0", "n", `${sphA}x^{-${K}}\\cos${L(sphPhase)}`)}`
+            `\\left|x\\right|\\le n:${sphSeries(`\\left(-1\\right)^{${K2}}`)}`,
+            `\\frac{1}{x}${sum("0", "n", `${sphA}x^{-${K2}}\\cos${L2(sphPhase)}`)}`
           )}`
         )}`
       )}`,
     ],
     SphY: [
-      `${op("SphY")}${L("n,x")}=${pw(
+      `${op("SphY")}${L2("n,x")}=${pw(
         `${whole("n")}:${pw(
-          `n\\ge0:\\frac{1}{x}${sum("0", "n", `${sphA}x^{-${K}}\\sin${L(sphPhase)}`)}`
+          `n\\ge0:\\frac{1}{x}${sum("0", "n", `${sphA}x^{-${K2}}\\sin${L2(sphPhase)}`)}`
         )}`
       )}`,
     ],
     SphI: [
-      `${op("SphI")}${L("n,x")}=${pw(
+      `${op("SphI")}${L2("n,x")}=${pw(
         `${whole("n")}:${pw(
           `n\\ge0:${pw(
             `\\left|x\\right|\\le n+20:${sphSeries("")}`,
-            `\\frac{1}{2x}${L(`e^{x}${sum("0", "n", `\\left(-1\\right)^{${K}}${sphA}x^{-${K}}`)}-\\left(-1\\right)^{n}e^{-x}${sum("0", "n", `${sphA}x^{-${K}}`)}`)}`
+            `\\frac{1}{2x}${L2(`e^{x}${sum("0", "n", `\\left(-1\\right)^{${K2}}${sphA}x^{-${K2}}`)}-\\left(-1\\right)^{n}e^{-x}${sum("0", "n", `${sphA}x^{-${K2}}`)}`)}`
           )}`
         )}`
       )}`,
     ],
     SphK: [
-      `${op("SphK")}${L("n,x")}=${pw(
+      `${op("SphK")}${L2("n,x")}=${pw(
         `${whole("n")}:${pw(
-          `n\\ge0:${pw(`x>0:\\frac{\\pi}{2}e^{-x}${sum("0", "n", `${sphA}x^{-${K}-1}`)}`)}`
+          `n\\ge0:${pw(`x>0:\\frac{\\pi}{2}e^{-x}${sum("0", "n", `${sphA}x^{-${K2}-1}`)}`)}`
         )}`
       )}`,
     ],
   };
   var legendreStep = `\\frac{\\left(2n-1\\right)x${V2}-\\left(n-1\\right)${V1}}{n}`;
   var legendreDefinitions = [
-    ...pairRecursion("LegendreP", ["x"], "0", B("0,1"), legendreStep),
-    `${op("LegendreP")}${L("n,x")}=${pw(
+    ...pairRecursion("LegendreP", ["x"], "0", B2("0,1"), legendreStep),
+    `${op("LegendreP")}${L2("n,x")}=${pw(
       `${whole("n")}:${fn("LegendrePr", "\\max\\left(n,-n-1\\right)", "x")}${prev}`
     )}`,
   ];
@@ -3576,13 +3852,15 @@ var MenuEngine = (() => {
       "LegendreQ",
       ["x"],
       "1",
-      B(`\\operatorname{arctanh}${L("x")},x\\operatorname{arctanh}${L("x")}-1`),
+      B2(
+        `\\operatorname{arctanh}${L2("x")},x\\operatorname{arctanh}${L2("x")}-1`
+      ),
       legendreStep
     ),
-    `${op("LegendreQ")}${L("n,x")}=${pw(
+    `${op("LegendreQ")}${L2("n,x")}=${pw(
       `${whole("n")}:${pw(
         `\\left|x\\right|<1:${pw(
-          `n=0:\\operatorname{arctanh}${L("x")}`,
+          `n=0:\\operatorname{arctanh}${L2("x")}`,
           `n>0:${fn("LegendreQr", "n", "x")}${prev}`
         )}`
       )}`
@@ -3594,13 +3872,13 @@ var MenuEngine = (() => {
       "AssocP",
       ["m", "x"],
       "m",
-      B(
-        `0,\\left(-1\\right)^{m}\\frac{${fact("2m")}}{2^{m}${fact("m")}}${L("1-x^{2}")}^{\\frac{m}{2}}`
+      B2(
+        `0,\\left(-1\\right)^{m}\\frac{${fact("2m")}}{2^{m}${fact("m")}}${L2("1-x^{2}")}^{\\frac{m}{2}}`
       ),
       assocStep
     ),
-    `${op("AssocPp")}${L("n,m,x")}=${pw(`m>n:0`, `${fn("AssocPr", "n", "m", "x")}${prev}`)}`,
-    `${op("AssocLegendre")}${L("n,m,x")}=${pw(
+    `${op("AssocPp")}${L2("n,m,x")}=${pw(`m>n:0`, `${fn("AssocPr", "n", "m", "x")}${prev}`)}`,
+    `${op("AssocLegendre")}${L2("n,m,x")}=${pw(
       `${whole("n")}:${pw(
         `${whole("m")}:${pw(
           `n<0:${fn("AssocLegendre", "-n-1", "m", "x")}`,
@@ -3619,10 +3897,10 @@ var MenuEngine = (() => {
       "JacobiP",
       ["a", "b", "x"],
       "1",
-      B(`1,a+1+\\frac{\\left(a+b+2\\right)\\left(x-1\\right)}{2}`),
+      B2(`1,a+1+\\frac{\\left(a+b+2\\right)\\left(x-1\\right)}{2}`),
       jacobiStep
     ),
-    `${op("JacobiP")}${L("n,a,b,x")}=${pw(
+    `${op("JacobiP")}${L2("n,a,b,x")}=${pw(
       `${whole("n")}:${pw(`n=0:1`, `n>0:${fn("JacobiPr", "n", "a", "b", "x")}${prev}`)}`
     )}`,
   ];
@@ -3631,22 +3909,22 @@ var MenuEngine = (() => {
       "HermiteHe",
       ["x"],
       "0",
-      B("0,1"),
+      B2("0,1"),
       `x${V2}-\\left(n-1\\right)${V1}`
     ),
-    `${op("HermiteHe")}${L("n,x")}=${pw(
+    `${op("HermiteHe")}${L2("n,x")}=${pw(
       `${whole("n")}:${pw(`n\\ge0:${fn("HermiteHer", "n", "x")}${prev}`)}`
     )}`,
   ];
   var polyLogDefinitions = [
-    `${op("PolyLogp")}${L("s,w")}=${pw(
-      `\\left|w\\right|\\le0.5:${sum("1", "60", `\\frac{w^{${K}}}{${K}^{s}}`)}`,
+    `${op("PolyLogp")}${L2("s,w")}=${pw(
+      `\\left|w\\right|\\le0.5:${sum("1", "60", `\\frac{w^{${K2}}}{${K2}^{s}}`)}`,
       `w=1:${at(Z_LIST, `s+${1 - ZETA_FROM}`)}`,
-      `${sum("0", "30", `${pw(`${K}=s-1:0`, at(Z_LIST, `s-${K}+${1 - ZETA_FROM}`))}\\frac{${L(`\\ln${L("w")}`)}^{${K}}}{${fact(K)}}`)}+\\frac{${L(`\\ln${L("w")}`)}^{s-1}}{${fact("s-1")}}${L(`${at(H_LIST, "s")}-\\ln${L(`-\\ln${L("w")}`)}`)}`
+      `${sum("0", "30", `${pw(`${K2}=s-1:0`, at(Z_LIST, `s-${K2}+${1 - ZETA_FROM}`))}\\frac{${L2(`\\ln${L2("w")}`)}^{${K2}}}{${fact(K2)}}`)}+\\frac{${L2(`\\ln${L2("w")}`)}^{s-1}}{${fact("s-1")}}${L2(`${at(H_LIST, "s")}-\\ln${L2(`-\\ln${L2("w")}`)}`)}`
     )}`,
-    `${op("PolyLog")}${L("s,x")}=${pw(
+    `${op("PolyLog")}${L2("s,x")}=${pw(
       `${whole("s")}:${pw(
-        `s=1:-\\ln${L("1-x")}`,
+        `s=1:-\\ln${L2("1-x")}`,
         `s\\ge2:${pw(
           `x<-0.5:2^{1-s}${fn("PolyLogp", "s", "x^{2}")}-${fn("PolyLogp", "s", "-x")}`,
           `x\\le1:${fn("PolyLogp", "s", "x")}`
@@ -3655,76 +3933,76 @@ var MenuEngine = (() => {
     )}`,
   ];
   var tiDefinitions = [
-    `${op("InvTanInt")}${L("s,x")}=${pw(
-      `\\left|x\\right|\\le1:\\operatorname{sign}${L("x")}${sum("0", "39", `${at(W_LIST, `${K}+1`)}\\frac{\\left|x\\right|^{2${K}+1}}{${L(`2${K}+1`)}^{s}}`)}`
+    `${op("InvTanInt")}${L2("s,x")}=${pw(
+      `\\left|x\\right|\\le1:\\operatorname{sign}${L2("x")}${sum("0", "39", `${at(W_LIST, `${K2}+1`)}\\frac{\\left|x\\right|^{2${K2}+1}}{${L2(`2${K2}+1`)}^{s}}`)}`
     )}`,
   ];
   var chiDefinitions = [
-    `${op("LegendreChi")}${L("s,x")}=${pw(
+    `${op("LegendreChi")}${L2("s,x")}=${pw(
       `\\left|x\\right|\\le1:\\frac{${fn("PolyLog", "s", "x")}-${fn("PolyLog", "s", "-x")}}{2}`
     )}`,
   ];
   var hurwitzDefinitions = [
-    `${op("HurwitzZs")}${L("s,a,N")}=${sum("0", "N-1", `${L(`a+${K}`)}^{-s}`)}+\\frac{${L("a+N")}^{1-s}}{s-1}+\\frac{${L("a+N")}^{-s}}{2}+${sum("1", "6", `${at(EM_LIST, K)}${prod("0", `2${K}-2`, `s+${J}`)}${L("a+N")}^{1-s-2${K}}`)}`,
-    `${op("HurwitzZeta")}${L("s,a")}=${fn("HurwitzZs", "s", "a", `\\max${L(`0,\\operatorname{ceil}${L("15-a")}`)}`)}`,
+    `${op("HurwitzZs")}${L2("s,a,N")}=${sum("0", "N-1", `${L2(`a+${K2}`)}^{-s}`)}+\\frac{${L2("a+N")}^{1-s}}{s-1}+\\frac{${L2("a+N")}^{-s}}{2}+${sum("1", "6", `${at(EM_LIST, K2)}${prod("0", `2${K2}-2`, `s+${J2}`)}${L2("a+N")}^{1-s-2${K2}}`)}`,
+    `${op("HurwitzZeta")}${L2("s,a")}=${fn("HurwitzZs", "s", "a", `\\max${L2(`0,\\operatorname{ceil}${L2("15-a")}`)}`)}`,
   ];
   var polygammaDefinitions = [
-    `${op("Polygamma")}${L("n,x")}=${pw(
-      `n=0:\\psi${L("x")}`,
+    `${op("Polygamma")}${L2("n,x")}=${pw(
+      `n=0:\\psi${L2("x")}`,
       `${whole("n")}:${pw(`n>0:\\left(-1\\right)^{n+1}${fact("n")}${fn("HurwitzZeta", "n+1", "x")}`)}`
     )}`,
   ];
   var halleyLatex = `w-\\frac{we^{w}-x}{e^{w}\\left(w+1\\right)-\\frac{\\left(w+2\\right)\\left(we^{w}-x\\right)}{2w+2}}`;
   var lambertDefinitions = [
-    `${op("LambertWh")}${L("w,x")}=${halleyLatex}`,
+    `${op("LambertWh")}${L2("w,x")}=${halleyLatex}`,
     (() => {
       const p = "\\sqrt{2\\left(ex+1\\right)}";
       let w = pw(
-        `x<-0.25:-1-${p}-\\frac{2\\left(ex+1\\right)}{3}-\\frac{11}{72}${L(p)}^{3}`,
-        `\\ln${L("-x")}-\\ln${L(`-\\ln${L("-x")}`)}`
+        `x<-0.25:-1-${p}-\\frac{2\\left(ex+1\\right)}{3}-\\frac{11}{72}${L2(p)}^{3}`,
+        `\\ln${L2("-x")}-\\ln${L2(`-\\ln${L2("-x")}`)}`
       );
       for (let i = 0; i < 6; i++) w = fn("LambertWh", w, "x");
-      return `${op("LambertWm")}${L("x")}=${pw(
+      return `${op("LambertWm")}${L2("x")}=${pw(
         `x=-\\frac{1}{e}:-1`,
         `-\\frac{1}{e}<x<0:${w}`
       )}`;
     })(),
-    `${op("LambertW")}${L("k,x")}=${pw(`k=0:W_{0}${L("x")}`, `k=-1:${fn("LambertWm", "x")}`)}`,
+    `${op("LambertW")}${L2("k,x")}=${pw(`k=0:W_{0}${L2("x")}`, `k=-1:${fn("LambertWm", "x")}`)}`,
   ];
   var thetaDefinitions = [
-    `${op("JacobiTheta")}${L("n,z,q")}=${pw(
-      `n=1:2${sum("0", "40", `\\left(-1\\right)^{${K}}q^{${L(`${K}+0.5`)}^{2}}\\sin${L(`${L(`2${K}+1`)}z`)}`)}`,
-      `n=2:2${sum("0", "40", `q^{${L(`${K}+0.5`)}^{2}}\\cos${L(`${L(`2${K}+1`)}z`)}`)}`,
-      `n=3:1+2${sum("1", "40", `q^{${K}^{2}}\\cos${L(`2${K}z`)}`)}`,
-      `n=4:1+2${sum("1", "40", `\\left(-1\\right)^{${K}}q^{${K}^{2}}\\cos${L(`2${K}z`)}`)}`
+    `${op("JacobiTheta")}${L2("n,z,q")}=${pw(
+      `n=1:2${sum("0", "40", `\\left(-1\\right)^{${K2}}q^{${L2(`${K2}+0.5`)}^{2}}\\sin${L2(`${L2(`2${K2}+1`)}z`)}`)}`,
+      `n=2:2${sum("0", "40", `q^{${L2(`${K2}+0.5`)}^{2}}\\cos${L2(`${L2(`2${K2}+1`)}z`)}`)}`,
+      `n=3:1+2${sum("1", "40", `q^{${K2}^{2}}\\cos${L2(`2${K2}z`)}`)}`,
+      `n=4:1+2${sum("1", "40", `\\left(-1\\right)^{${K2}}q^{${K2}^{2}}\\cos${L2(`2${K2}z`)}`)}`
     )}`,
   ];
   var ellipticHelpers = [
-    `${op("AGMr")}${L("a,b,j")}=${pw(`j=0:\\frac{a+b}{2}`, fn("AGMr", "\\frac{a+b}{2}", "\\sqrt{ab}", "j-1"))}`,
-    `${op("EllK")}${L("m")}=\\frac{\\pi}{2${fn("AGMr", "1", "\\sqrt{1-m}", "12")}}`,
-    `${op("EllQ")}${L("m")}=e^{-\\frac{\\pi${fn("EllK", "1-m")}}{${fn("EllK", "m")}}}`,
+    `${op("AGMr")}${L2("a,b,j")}=${pw(`j=0:\\frac{a+b}{2}`, fn("AGMr", "\\frac{a+b}{2}", "\\sqrt{ab}", "j-1"))}`,
+    `${op("EllK")}${L2("m")}=\\frac{\\pi}{2${fn("AGMr", "1", "\\sqrt{1-m}", "12")}}`,
+    `${op("EllQ")}${L2("m")}=e^{-\\frac{\\pi${fn("EllK", "1-m")}}{${fn("EllK", "m")}}}`,
   ];
   var th = (n, z) => fn("JacobiTheta", String(n), z, fn("EllQ", "m"));
   var zArg = `\\frac{\\pi u}{2${fn("EllK", "m")}}`;
   var jacobiEllipticDefinitions = {
     sn: [
-      `${op("sn")}${L("u,m")}=${pw(
-        `m=0:\\sin${L("u")}`,
-        `m=1:\\tanh${L("u")}`,
+      `${op("sn")}${L2("u,m")}=${pw(
+        `m=0:\\sin${L2("u")}`,
+        `m=1:\\tanh${L2("u")}`,
         `0<m<1:\\frac{${th(3, "0")}${th(1, zArg)}}{${th(2, "0")}${th(4, zArg)}}`
       )}`,
     ],
     cn: [
-      `${op("cn")}${L("u,m")}=${pw(
-        `m=0:\\cos${L("u")}`,
-        `m=1:\\frac{1}{\\cosh${L("u")}}`,
+      `${op("cn")}${L2("u,m")}=${pw(
+        `m=0:\\cos${L2("u")}`,
+        `m=1:\\frac{1}{\\cosh${L2("u")}}`,
         `0<m<1:\\frac{${th(4, "0")}${th(2, zArg)}}{${th(2, "0")}${th(4, zArg)}}`
       )}`,
     ],
     dn: [
-      `${op("dn")}${L("u,m")}=${pw(
+      `${op("dn")}${L2("u,m")}=${pw(
         `m=0:1`,
-        `m=1:\\frac{1}{\\cosh${L("u")}}`,
+        `m=1:\\frac{1}{\\cosh${L2("u")}}`,
         `0<m<1:\\frac{${th(4, "0")}${th(3, zArg)}}{${th(3, "0")}${th(4, zArg)}}`
       )}`,
     ],
@@ -3732,30 +4010,30 @@ var MenuEngine = (() => {
   var airyF = sum(
     "0",
     "56",
-    frac(`${prod("0", `${K}-1`, `3${J}+1`)}x^{3${K}}`, fact(`3${K}`))
+    frac(`${prod("0", `${K2}-1`, `3${J2}+1`)}x^{3${K2}}`, fact(`3${K2}`))
   );
   var airyG = sum(
     "0",
     "56",
-    frac(`${prod("0", `${K}-1`, `3${J}+2`)}x^{3${K}+1}`, fact(`3${K}+1`))
+    frac(`${prod("0", `${K2}-1`, `3${J2}+2`)}x^{3${K2}+1}`, fact(`3${K2}+1`))
   );
   var zeta3 = (x) => `\\frac{2}{3}${x}^{\\frac{3}{2}}`;
   var airyNegative = (trig) =>
-    `\\frac{1}{\\sqrt{\\pi}${L("-x")}^{\\frac{1}{4}}}${sum("0", "12", `\\frac{${at(U_LIST, `${K}+1`)}}{${L(zeta3(L("-x")))}^{${K}}}${trig}${L(`${zeta3(L("-x"))}+\\frac{\\pi}{4}-\\frac{${K}\\pi}{2}`)}`)}`;
+    `\\frac{1}{\\sqrt{\\pi}${L2("-x")}^{\\frac{1}{4}}}${sum("0", "12", `\\frac{${at(U_LIST, `${K2}+1`)}}{${L2(zeta3(L2("-x")))}^{${K2}}}${trig}${L2(`${zeta3(L2("-x"))}+\\frac{\\pi}{4}-\\frac{${K2}\\pi}{2}`)}`)}`;
   var airyDefinitions = {
     Ai: [
-      `${op("Ai")}${L("x")}=${pw(
+      `${op("Ai")}${L2("x")}=${pw(
         `x<-8:${airyNegative("\\sin")}`,
-        `x\\le4:${num(AIRY_C1)}${L(airyF)}-${num(AIRY_C2)}${L(airyG)}`,
-        `x\\le9:\\frac{e^{-${zeta3("x")}}}{\\pi}\\int_{0}^{8}e^{-\\sqrt{x}${T}^{2}}\\cos${L(`\\frac{${T}^{3}}{3}`)}d${T}`,
-        `\\frac{e^{-${zeta3("x")}}}{2\\sqrt{\\pi}x^{\\frac{1}{4}}}${sum("0", "12", `\\frac{\\left(-1\\right)^{${K}}${at(U_LIST, `${K}+1`)}}{${L(zeta3("x"))}^{${K}}}`)}`
+        `x\\le4:${num(AIRY_C1)}${L2(airyF)}-${num(AIRY_C2)}${L2(airyG)}`,
+        `x\\le9:\\frac{e^{-${zeta3("x")}}}{\\pi}\\int_{0}^{8}e^{-\\sqrt{x}${T}^{2}}\\cos${L2(`\\frac{${T}^{3}}{3}`)}d${T}`,
+        `\\frac{e^{-${zeta3("x")}}}{2\\sqrt{\\pi}x^{\\frac{1}{4}}}${sum("0", "12", `\\frac{\\left(-1\\right)^{${K2}}${at(U_LIST, `${K2}+1`)}}{${L2(zeta3("x"))}^{${K2}}}`)}`
       )}`,
     ],
     Bi: [
-      `${op("Bi")}${L("x")}=${pw(
+      `${op("Bi")}${L2("x")}=${pw(
         `x<-8:${airyNegative("\\cos")}`,
-        `x\\le12:\\sqrt{3}${L(`${num(AIRY_C1)}${L(airyF)}+${num(AIRY_C2)}${L(airyG)}`)}`,
-        `\\frac{e^{${zeta3("x")}}}{\\sqrt{\\pi}x^{\\frac{1}{4}}}${sum("0", "12", `\\frac{${at(U_LIST, `${K}+1`)}}{${L(zeta3("x"))}^{${K}}}`)}`
+        `x\\le12:\\sqrt{3}${L2(`${num(AIRY_C1)}${L2(airyF)}+${num(AIRY_C2)}${L2(airyG)}`)}`,
+        `\\frac{e^{${zeta3("x")}}}{\\sqrt{\\pi}x^{\\frac{1}{4}}}${sum("0", "12", `\\frac{${at(U_LIST, `${K2}+1`)}}{${L2(zeta3("x"))}^{${K2}}}`)}`
       )}`,
     ],
   };
@@ -3765,10 +4043,10 @@ var MenuEngine = (() => {
         "HermiteH",
         ["x"],
         "0",
-        B("0,1"),
+        B2("0,1"),
         `2x${V2}-2\\left(n-1\\right)${V1}`
       ),
-      `${op("HermiteH")}${L("n,x")}=${pw(
+      `${op("HermiteH")}${L2("n,x")}=${pw(
         `${whole("n")}:${pw(`n\\ge0:${fn("HermiteHr", "n", "x")}${prev}`)}`
       )}`,
     ],
@@ -3777,10 +4055,10 @@ var MenuEngine = (() => {
         "LaguerreL",
         ["a", "x"],
         "0",
-        B("0,1"),
+        B2("0,1"),
         `\\frac{\\left(2n-1+a-x\\right)${V2}-\\left(n-1+a\\right)${V1}}{n}`
       ),
-      `${op("LaguerreL")}${L("n,a,x")}=${pw(
+      `${op("LaguerreL")}${L2("n,a,x")}=${pw(
         `${whole("n")}:${pw(`n\\ge0:${fn("LaguerreLr", "n", "a", "x")}${prev}`)}`
       )}`,
     ],
@@ -3789,50 +4067,50 @@ var MenuEngine = (() => {
         "GegenbauerC",
         ["a", "x"],
         "0",
-        B("0,1"),
+        B2("0,1"),
         `\\frac{2x\\left(n-1+a\\right)${V2}-\\left(n+2a-2\\right)${V1}}{n}`
       ),
-      `${op("GegenbauerC")}${L("n,a,x")}=${pw(
+      `${op("GegenbauerC")}${L2("n,a,x")}=${pw(
         `${whole("n")}:${pw(`n\\ge0:${fn("GegenbauerCr", "n", "a", "x")}${prev}`)}`
       )}`,
     ],
     BernoulliB: [
-      `${op("BernoulliB")}${L("n,x")}=${pw(
+      `${op("BernoulliB")}${L2("n,x")}=${pw(
         `${whole("n")}:${pw(
-          `0\\le n\\le60:${sum("0", "n", `\\operatorname{nCr}${L(`n,${K}`)}${at(BERN_LIST, `${K}+1`)}x^{n-${K}}`)}`
+          `0\\le n\\le60:${sum("0", "n", `\\operatorname{nCr}${L2(`n,${K2}`)}${at(BERN_LIST, `${K2}+1`)}x^{n-${K2}}`)}`
         )}`
       )}`,
     ],
     BernoulliNum: [
-      `${op("BernoulliNum")}${L("n")}=${pw(
+      `${op("BernoulliNum")}${L2("n")}=${pw(
         `${whole("n")}:${pw(`0\\le n\\le60:${at(BERN_LIST, "n+1")}`)}`
       )}`,
     ],
     EulerNum: [
       `${E_LIST}=${listOf2(EULER_NUMBERS)}`,
-      `${op("EulerNum")}${L("n")}=${pw(
+      `${op("EulerNum")}${L2("n")}=${pw(
         `${whole("n")}:${pw(`0\\le n\\le60:${at(E_LIST, "n+1")}`)}`
       )}`,
     ],
     Catalan: [
-      `${op("Catalan")}${L("n")}=${pw(
-        `${whole("n")}:\\operatorname{round}${L(frac(fact("2n"), `${fact("n")}${fact("n+1")}`))}`,
+      `${op("Catalan")}${L2("n")}=${pw(
+        `${whole("n")}:\\operatorname{round}${L2(frac(fact("2n"), `${fact("n")}${fact("n+1")}`))}`,
         frac(fact("2n"), `${fact("n")}${fact("n+1")}`)
       )}`,
     ],
     Harmonic: [
-      `${op("Harmonic")}${L("n")}=${pw(
-        `${whole("n")}:${pw(`n\\ge0:${sum("1", "n", `\\frac{1}{${K}}`)}`)}`,
-        `\\psi${L("n+1")}+${GAMMA_LATEX}`
+      `${op("Harmonic")}${L2("n")}=${pw(
+        `${whole("n")}:${pw(`n\\ge0:${sum("1", "n", `\\frac{1}{${K2}}`)}`)}`,
+        `\\psi${L2("n+1")}+${GAMMA_LATEX}`
       )}`,
     ],
     Lucas: [
-      `${op("Lucas")}${L("n")}=${pw(`${whole("n")}:\\operatorname{round}${L(fn("Lucasb", "n"))}`, fn("Lucasb", "n"))}`,
-      `${op("Lucasb")}${L("n")}=${L("\\frac{1+\\sqrt{5}}{2}")}^{n}+\\cos${L("\\pi n")}${L("\\frac{1+\\sqrt{5}}{2}")}^{-n}`,
+      `${op("Lucas")}${L2("n")}=${pw(`${whole("n")}:\\operatorname{round}${L2(fn("Lucasb", "n"))}`, fn("Lucasb", "n"))}`,
+      `${op("Lucasb")}${L2("n")}=${L2("\\frac{1+\\sqrt{5}}{2}")}^{n}+\\cos${L2("\\pi n")}${L2("\\frac{1+\\sqrt{5}}{2}")}^{-n}`,
     ],
     // Eₙ(x) = ∫₁^∞ e^{−xt}t^{−n}dt, with t = 1/u so the bounds are finite.
     ExpIntE: [
-      `${op("ExpIntE")}${L("n,x")}=${pw(
+      `${op("ExpIntE")}${L2("n,x")}=${pw(
         `${whole("n")}:${pw(
           `x>0:${pw(`n=0:\\frac{e^{-x}}{x}`, `\\int_{0}^{1}e^{-\\frac{x}{${T}}}${T}^{n-2}d${T}`)}`,
           `x=0:${pw(`n>1:\\frac{1}{n-1}`)}`
@@ -3840,16 +4118,16 @@ var MenuEngine = (() => {
       )}`,
     ],
     StruveH: [
-      `${op("StruveH")}${L("v,x")}=${pw(
+      `${op("StruveH")}${L2("v,x")}=${pw(
         `v>-\\frac{1}{2}:${pw(
-          `x\\ge0:\\frac{2${L("\\frac{x}{2}")}^{v}}{\\sqrt{\\pi}${fact("v-\\frac{1}{2}")}}\\int_{0}^{\\frac{\\pi}{2}}\\sin${L(`x\\sin${L(T)}`)}${L(`\\cos${L(T)}`)}^{2v}d${T}`
+          `x\\ge0:\\frac{2${L2("\\frac{x}{2}")}^{v}}{\\sqrt{\\pi}${fact("v-\\frac{1}{2}")}}\\int_{0}^{\\frac{\\pi}{2}}\\sin${L2(`x\\sin${L2(T)}`)}${L2(`\\cos${L2(T)}`)}^{2v}d${T}`
         )}`
       )}`,
     ],
     StruveL: [
-      `${op("StruveL")}${L("v,x")}=${pw(
+      `${op("StruveL")}${L2("v,x")}=${pw(
         `v>-\\frac{1}{2}:${pw(
-          `x\\ge0:\\frac{2${L("\\frac{x}{2}")}^{v}}{\\sqrt{\\pi}${fact("v-\\frac{1}{2}")}}\\int_{0}^{\\frac{\\pi}{2}}\\sinh${L(`x\\sin${L(T)}`)}${L(`\\cos${L(T)}`)}^{2v}d${T}`
+          `x\\ge0:\\frac{2${L2("\\frac{x}{2}")}^{v}}{\\sqrt{\\pi}${fact("v-\\frac{1}{2}")}}\\int_{0}^{\\frac{\\pi}{2}}\\sinh${L2(`x\\sin${L2(T)}`)}${L2(`\\cos${L2(T)}`)}^{2v}d${T}`
         )}`
       )}`,
     ],
@@ -4023,7 +4301,7 @@ var MenuEngine = (() => {
       2,
       chebyshevT,
       [
-        `${op("ChebyshevT")}${L("n,x")}=${pw(`\\left|x\\right|\\le1:\\cos${L(`n\\arccos${L("x")}`)}`, `x>1:\\cosh${L(`n\\operatorname{arccosh}${L("x")}`)}`, `${whole("n")}:\\left(-1\\right)^{n}\\cosh${L(`n\\operatorname{arccosh}${L("-x")}`)}`)}`,
+        `${op("ChebyshevT")}${L2("n,x")}=${pw(`\\left|x\\right|\\le1:\\cos${L2(`n\\arccos${L2("x")}`)}`, `x>1:\\cosh${L2(`n\\operatorname{arccosh}${L2("x")}`)}`, `${whole("n")}:\\left(-1\\right)^{n}\\cosh${L2(`n\\operatorname{arccosh}${L2("-x")}`)}`)}`,
       ]
     ),
     entry(
@@ -4033,11 +4311,11 @@ var MenuEngine = (() => {
       2,
       chebyshevU,
       [
-        `${op("ChebyshevU")}${L("n,x")}=${pw(
+        `${op("ChebyshevU")}${L2("n,x")}=${pw(
           `x=1:n+1`,
-          `\\left|x\\right|<1:\\frac{\\sin${L(`${L("n+1")}\\arccos${L("x")}`)}}{\\sin${L(`\\arccos${L("x")}`)}}`,
-          `x>1:\\frac{\\sinh${L(`${L("n+1")}\\operatorname{arccosh}${L("x")}`)}}{\\sinh${L(`\\operatorname{arccosh}${L("x")}`)}}`,
-          `${whole("n")}:\\left(-1\\right)^{n}${pw(`x=-1:n+1`, `\\frac{\\sinh${L(`${L("n+1")}\\operatorname{arccosh}${L("-x")}`)}}{\\sinh${L(`\\operatorname{arccosh}${L("-x")}`)}}`)}`
+          `\\left|x\\right|<1:\\frac{\\sin${L2(`${L2("n+1")}\\arccos${L2("x")}`)}}{\\sin${L2(`\\arccos${L2("x")}`)}}`,
+          `x>1:\\frac{\\sinh${L2(`${L2("n+1")}\\operatorname{arccosh}${L2("x")}`)}}{\\sinh${L2(`\\operatorname{arccosh}${L2("x")}`)}}`,
+          `${whole("n")}:\\left(-1\\right)^{n}${pw(`x=-1:n+1`, `\\frac{\\sinh${L2(`${L2("n+1")}\\operatorname{arccosh}${L2("-x")}`)}}{\\sinh${L2(`\\operatorname{arccosh}${L2("-x")}`)}}`)}`
         )}`,
       ]
     ),
@@ -4058,7 +4336,7 @@ var MenuEngine = (() => {
       2,
       parabolicD,
       [
-        `${op("ParabolicD")}${L("n,x")}=e^{-\\frac{x^{2}}{4}}${fn("HermiteHe", "n", "x")}`,
+        `${op("ParabolicD")}${L2("n,x")}=e^{-\\frac{x^{2}}{4}}${fn("HermiteHe", "n", "x")}`,
       ],
       ["HermiteHe"],
       "whole n \u2265 0"
@@ -4187,7 +4465,7 @@ var MenuEngine = (() => {
       "\\operatorname{Ai}'\\left(#1\\right)",
       1,
       (x) => derivative(airyAi, x),
-      [`${op("Aip")}${L("x")}=\\frac{d}{dx}${fn("Ai", "x")}`],
+      [`${op("Aip")}${L2("x")}=\\frac{d}{dx}${fn("Ai", "x")}`],
       ["Ai"]
     ),
     entry(
@@ -4196,22 +4474,22 @@ var MenuEngine = (() => {
       "\\operatorname{Bi}'\\left(#1\\right)",
       1,
       (x) => derivative(airyBi, x),
-      [`${op("Bip")}${L("x")}=\\frac{d}{dx}${fn("Bi", "x")}`],
+      [`${op("Bip")}${L2("x")}=\\frac{d}{dx}${fn("Bi", "x")}`],
       ["Bi"]
     ),
     entry("Fib", "the Fibonacci numbers F", "F_{#1}", 1, fibonacci, [
       // Binet's formula, rounded at whole n, where F is a whole number.
-      `${op("Fib")}${L("n")}=${pw(`${whole("n")}:\\operatorname{round}${L(fn("Fibb", "n"))}`, fn("Fibb", "n"))}`,
-      `${op("Fibb")}${L("n")}=\\frac{${L("\\frac{1+\\sqrt{5}}{2}")}^{n}-\\cos${L("\\pi n")}${L("\\frac{1+\\sqrt{5}}{2}")}^{-n}}{\\sqrt{5}}`,
+      `${op("Fib")}${L2("n")}=${pw(`${whole("n")}:\\operatorname{round}${L2(fn("Fibb", "n"))}`, fn("Fibb", "n"))}`,
+      `${op("Fibb")}${L2("n")}=\\frac{${L2("\\frac{1+\\sqrt{5}}{2}")}^{n}-\\cos${L2("\\pi n")}${L2("\\frac{1+\\sqrt{5}}{2}")}^{-n}}{\\sqrt{5}}`,
     ]),
     entry(
       "Poch",
       "the rising factorial (x)\u2099",
       "\\left(#1\\right)_{#2}",
       2,
-      pochhammer,
+      pochhammer2,
       [
-        `${op("Poch")}${L("x,n")}=${pw(`n=0:1`, `${whole("n")}:${pw(`n>0:${prod("0", "n-1", `x+${J}`)}`, `\\frac{${fact("x+n-1")}}{${fact("x-1")}}`)}`, `\\frac{${fact("x+n-1")}}{${fact("x-1")}}`)}`,
+        `${op("Poch")}${L2("x,n")}=${pw(`n=0:1`, `${whole("n")}:${pw(`n>0:${prod("0", "n-1", `x+${J2}`)}`, `\\frac{${fact("x+n-1")}}{${fact("x-1")}}`)}`, `\\frac{${fact("x+n-1")}}{${fact("x-1")}}`)}`,
       ]
     ),
     entry(
@@ -4360,6 +4638,8 @@ var MenuEngine = (() => {
     T: "ChebyshevT",
     U: "ChebyshevU",
     He: "HermiteHe",
+    // As the catalogue and the printer write it, upright (2026-12-14 audit).
+    "\\operatorname{He}": "HermiteHe",
     D: "ParabolicD",
     W: "LambertW",
     "\\operatorname{Li}": "PolyLog",
@@ -4439,15 +4719,15 @@ var MenuEngine = (() => {
     if (a === b) return 0;
     const panels = Math.max(1, Math.ceil(Math.abs(b - a) / width));
     const h = (b - a) / panels;
-    let total = 0;
+    let total2 = 0;
     for (let p = 0; p < panels; p += 1) {
       const mid = a + (p + 0.5) * h;
       for (let i = 0; i < 5; i += 1) {
         const dx = (h / 2) * GL_X[i];
-        total += GL_W[i] * (g(mid - dx) + g(mid + dx));
+        total2 += GL_W[i] * (g(mid - dx) + g(mid + dx));
       }
     }
-    return (total * h) / 2;
+    return (total2 * h) / 2;
   }
   var removable = (f, at0) => (t) => (t === 0 ? at0 : (f(t) - f(0)) / t);
   function reciprocalGamma(z) {
@@ -4484,17 +4764,17 @@ var MenuEngine = (() => {
         zeta(1 - s)
       );
     }
-    const N = 10;
-    let total = 0;
-    for (let n = 1; n < N; n += 1) total += n ** -s;
-    total += N ** (1 - s) / (s - 1) + N ** -s / 2;
-    const B2 = [1 / 12, -1 / 720, 1 / 30240, -1 / 1209600];
+    const N2 = 10;
+    let total2 = 0;
+    for (let n = 1; n < N2; n += 1) total2 += n ** -s;
+    total2 += N2 ** (1 - s) / (s - 1) + N2 ** -s / 2;
+    const B3 = [1 / 12, -1 / 720, 1 / 30240, -1 / 1209600];
     let rising = s;
-    for (let j = 0; j < B2.length; j += 1) {
-      total += B2[j] * rising * N ** (-s - 2 * j - 1);
+    for (let j = 0; j < B3.length; j += 1) {
+      total2 += B3[j] * rising * N2 ** (-s - 2 * j - 1);
       rising *= (s + 2 * j + 1) * (s + 2 * j + 2);
     }
-    return total;
+    return total2;
   }
   function erf(x) {
     if (Math.abs(x) > 6) return Math.sign(x);
@@ -4540,14 +4820,14 @@ var MenuEngine = (() => {
         (Math.PI * Math.PI) / 6 - Math.log(z) * Math.log(1 - z) - dilog(1 - z)
       );
     if (z < -0.5) return -dilog(z / (z - 1)) - 0.5 * Math.log(1 - z) ** 2;
-    let total = 0;
+    let total2 = 0;
     let power2 = z;
     for (let k = 1; k < 200; k += 1) {
-      total += power2 / (k * k);
+      total2 += power2 / (k * k);
       power2 *= z;
       if (Math.abs(power2) < 1e-18) break;
     }
-    return total;
+    return total2;
   }
   var BERNOULLI2 = (() => {
     const b = [1];
@@ -4570,26 +4850,26 @@ var MenuEngine = (() => {
     if (z === 1) return zetaWhole(n);
     if (z < -0.5) return 2 ** (1 - n) * polylog(n, z * z) - polylog(n, -z);
     if (z <= 0.5) {
-      let total2 = 0;
+      let total3 = 0;
       let power2 = z;
       for (let k = 1; k < 200; k += 1) {
-        total2 += power2 / k ** n;
+        total3 += power2 / k ** n;
         power2 *= z;
         if (Math.abs(power2) < 1e-18) break;
       }
-      return total2;
+      return total3;
     }
     const mu = -Math.log(z);
     let harmonic2 = 0;
     for (let k = 1; k < n; k++) harmonic2 += 1 / k;
-    let total = 0;
+    let total2 = 0;
     let term = 1;
     for (let k = 0; k < 40; k++) {
-      if (k === n - 1) total += term * (harmonic2 - Math.log(mu));
-      else total += zetaWhole(n - k) * term;
+      if (k === n - 1) total2 += term * (harmonic2 - Math.log(mu));
+      else total2 += zetaWhole(n - k) * term;
       term *= -mu / (k + 1);
     }
-    return total;
+    return total2;
   }
   var ZETA_ODD = {
     3: 1.2020569031595942,
@@ -4667,43 +4947,48 @@ var MenuEngine = (() => {
   }
   var fresnelS = (x) => fresnel(x)[1];
   var fresnelC = (x) => fresnel(x)[0];
-  function besselJ(nu, x) {
-    if (x === 0) return nu === 0 ? 1 : Number.isInteger(nu) || nu > 0 ? 0 : NaN;
-    if (Number.isInteger(nu)) {
-      const N = Math.ceil((Math.abs(nu) + Math.abs(x)) / 2) + 40;
-      const h = Math.PI / N;
-      let total2 = 0.5 * (1 + Math.cos(nu * Math.PI));
-      for (let i = 1; i < N; i += 1)
-        total2 += Math.cos(nu * i * h - x * Math.sin(i * h));
-      return (total2 * h) / Math.PI;
+  function besselJ(nu2, x) {
+    if (x === 0)
+      return nu2 === 0 ? 1 : Number.isInteger(nu2) || nu2 > 0 ? 0 : NaN;
+    if (Number.isInteger(nu2)) {
+      const N2 = Math.ceil((Math.abs(nu2) + Math.abs(x)) / 2) + 40;
+      const h = Math.PI / N2;
+      let total3 = 0.5 * (1 + Math.cos(nu2 * Math.PI));
+      for (let i = 1; i < N2; i += 1)
+        total3 += Math.cos(nu2 * i * h - x * Math.sin(i * h));
+      return (total3 * h) / Math.PI;
     }
-    let total = 0;
+    let total2 = 0;
     for (let k = 0; k < 120; k += 1) {
       const term =
-        ((-1) ** k * (x / 2) ** (2 * k + nu)) /
-        (gamma(k + 1) * gamma(k + nu + 1));
-      total += term;
-      if (Math.abs(term) < 1e-18 * Math.max(1, Math.abs(total)) && k > x) break;
+        ((-1) ** k * (x / 2) ** (2 * k + nu2)) /
+        (gamma(k + 1) * gamma(k + nu2 + 1));
+      total2 += term;
+      if (Math.abs(term) < 1e-18 * Math.max(1, Math.abs(total2)) && k > x)
+        break;
     }
-    return total;
+    return total2;
   }
-  function besselI(nu, x) {
-    if (x === 0) return nu === 0 ? 1 : Number.isInteger(nu) || nu > 0 ? 0 : NaN;
-    if (Number.isInteger(nu)) {
-      const N = Math.ceil(Math.abs(nu) + 2 * Math.abs(x)) + 40;
-      const h = Math.PI / N;
-      let total2 = 0.5 * (Math.exp(x) + Math.exp(-x) * Math.cos(nu * Math.PI));
-      for (let i = 1; i < N; i += 1)
-        total2 += Math.exp(x * Math.cos(i * h)) * Math.cos(nu * i * h);
-      return (total2 * h) / Math.PI;
+  function besselI(nu2, x) {
+    if (x === 0)
+      return nu2 === 0 ? 1 : Number.isInteger(nu2) || nu2 > 0 ? 0 : NaN;
+    if (Number.isInteger(nu2)) {
+      const N2 = Math.ceil(Math.abs(nu2) + 2 * Math.abs(x)) + 40;
+      const h = Math.PI / N2;
+      let total3 = 0.5 * (Math.exp(x) + Math.exp(-x) * Math.cos(nu2 * Math.PI));
+      for (let i = 1; i < N2; i += 1)
+        total3 += Math.exp(x * Math.cos(i * h)) * Math.cos(nu2 * i * h);
+      return (total3 * h) / Math.PI;
     }
-    let total = 0;
+    let total2 = 0;
     for (let k = 0; k < 200; k += 1) {
-      const term = (x / 2) ** (2 * k + nu) / (gamma(k + 1) * gamma(k + nu + 1));
-      total += term;
-      if (Math.abs(term) < 1e-18 * Math.max(1, Math.abs(total)) && k > x) break;
+      const term =
+        (x / 2) ** (2 * k + nu2) / (gamma(k + 1) * gamma(k + nu2 + 1));
+      total2 += term;
+      if (Math.abs(term) < 1e-18 * Math.max(1, Math.abs(total2)) && k > x)
+        break;
     }
-    return total;
+    return total2;
   }
   function lambertW(x) {
     const branch = -1 / Math.E;
@@ -4874,10 +5159,10 @@ var MenuEngine = (() => {
     }
     return sum3;
   }
-  var L2 = (s) => `\\left(${s}\\right)`;
+  var L3 = (s) => `\\left(${s}\\right)`;
   var T2 = "t_{sf}";
   var U = "u_{sf}";
-  var K2 = "k_{sf}";
+  var K3 = "k_{sf}";
   function desmosNumber(v) {
     if (v === 0) return "0";
     const [mantissa, exponent] = v.toExponential(16).split("e");
@@ -4887,7 +5172,7 @@ var MenuEngine = (() => {
       : `${Number(mantissa)}\\cdot10^{${e}}`;
   }
   function polylogPositiveLatex(s, w) {
-    const lnw = `\\ln${L2(w)}`;
+    const lnw = `\\ln${L3(w)}`;
     const coefficients = [];
     let factorial3 = 1;
     for (let k = 0; k <= 20; k++) {
@@ -4900,49 +5185,87 @@ var MenuEngine = (() => {
     for (let k = 1; k < s; k++) harmonic2 += 1 / k;
     let sFactorial = 1;
     for (let k = 2; k < s; k++) sFactorial *= k;
-    const series = `\\sum_{${K2}=1}^{40}\\frac{${L2(w)}^{${K2}}}{${K2}^{${s}}}`;
-    const expansion = `\\sum_{${K2}=0}^{20}\\left[${coefficients.join(",")}\\right]\\left[${K2}+1\\right]${L2(lnw)}^{${K2}}+\\frac{${L2(lnw)}^{${s - 1}}}{${sFactorial}}\\left(${desmosNumber(harmonic2)}-\\ln${L2(`-${lnw}`)}\\right)`;
+    const series = `\\sum_{${K3}=1}^{40}\\frac{${L3(w)}^{${K3}}}{${K3}^{${s}}}`;
+    const expansion = `\\sum_{${K3}=0}^{20}\\left[${coefficients.join(",")}\\right]\\left[${K3}+1\\right]${L3(lnw)}^{${K3}}+\\frac{${L3(lnw)}^{${s - 1}}}{${sFactorial}}\\left(${desmosNumber(harmonic2)}-\\ln${L3(`-${lnw}`)}\\right)`;
     return `\\left\\{${w}\\le0.5:${series},${w}=1:${desmosNumber(zetaWhole(s))},${expansion}\\right\\}`;
   }
   function polylogUnitLatex(s, z) {
-    return `\\left\\{${z}<-0.5:2^{${1 - s}}${polylogPositiveLatex(s, `${z}^{2}`)}-${polylogPositiveLatex(s, `-${L2(z)}`)},${polylogPositiveLatex(s, z)}\\right\\}`;
+    return `\\left\\{${z}<-0.5:2^{${1 - s}}${polylogPositiveLatex(s, `${z}^{2}`)}-${polylogPositiveLatex(s, `-${L3(z)}`)},${polylogPositiveLatex(s, z)}\\right\\}`;
   }
   function polylogDefinition(s) {
-    return `\\operatorname{Li}_{${s}}${L2("z")}=${polylogUnitLatex(s, "z")}`;
+    return `\\operatorname{Li}_{${s}}${L3("z")}=${polylogUnitLatex(s, "z")}`;
   }
   function dilogDefinition() {
     const inverse = "\\frac{1}{z}";
-    return `\\operatorname{Li}_{2}${L2("z")}=\\left\\{z<-1:-\\frac{\\pi^{2}}{6}-\\frac{\\left(\\ln${L2("-z")}\\right)^{2}}{2}-${polylogUnitLatex(2, inverse)},${polylogUnitLatex(2, "z")}\\right\\}`;
+    return `\\operatorname{Li}_{2}${L3("z")}=\\left\\{z<-1:-\\frac{\\pi^{2}}{6}-\\frac{\\left(\\ln${L3("-z")}\\right)^{2}}{2}-${polylogUnitLatex(2, inverse)},${polylogUnitLatex(2, "z")}\\right\\}`;
   }
+  var HYP_HELPERS = "hyp_helpers";
+  var subscriptDigits = (p, q2) => `${p}${q2}`;
+  var HYPERGEOMETRIC = [
+    {
+      symbol: HYP_HELPERS,
+      name: "the helpers of the generalized hypergeometric functions",
+      notation: "",
+      arity: 0,
+      evaluate: () => NaN,
+      definitions: hypergeometricHelpers(),
+      needs: [],
+    },
+  ];
+  for (let q2 = 0; q2 <= 3; q2++)
+    for (let p = 0; p <= Math.min(3, q2 + 1); p++) {
+      if (p === 0 && q2 === 0) continue;
+      const pq = subscriptDigits(p, q2);
+      HYPERGEOMETRIC.push({
+        symbol: `hyp_${pq}`,
+        name: `the generalized hypergeometric function ${p}F${q2}`,
+        notation: `\\operatorname{hyp}_{${pq}}${L3(
+          Array.from({ length: p + q2 + 1 }, (_, i) => `#${i + 1}`).join(",")
+        )}`,
+        arity: p + q2 + 1,
+        evaluate: (...args) =>
+          hyp(args.slice(0, p), args.slice(p, p + q2), args[p + q2]),
+        definitions: [hypergeometricWrapper(p, q2)],
+        needs: [HYP_HELPERS],
+        domain:
+          p === q2 + 1
+            ? "|z| < 1, and z < \u22121 where the parameters allow"
+            : void 0,
+        sample: [
+          ...Array.from({ length: p + q2 }, (_, i) => 0.4 + i),
+          p === q2 + 1 ? -0.6 : -3.4,
+        ],
+      });
+    }
   var SPECIAL_FUNCTIONS = [
     {
       symbol: "Gamma",
       name: "the gamma function",
-      notation: `\\Gamma${L2("#1")}`,
+      notation: `\\Gamma${L3("#1")}`,
       arity: 1,
       evaluate: gamma,
-      definitions: [`\\Gamma${L2("z")}=${L2("z-1")}!`],
+      definitions: [`\\Gamma${L3("z")}=${L3("z-1")}!`],
       needs: [],
     },
     {
       symbol: "Gamma_r",
       name: "1/\u0393, which is 0 at \u0393's poles",
-      notation: `\\frac{1}{\\Gamma${L2("#1")}}`,
+      notation: `\\frac{1}{\\Gamma${L3("#1")}}`,
       arity: 1,
       evaluate: reciprocalGamma,
       definitions: [
-        `\\Gamma_{r}${L2("z")}=\\left\\{z>0:\\frac{1}{${L2("z-1")}!},\\frac{${L2("-z")}!\\sin${L2("\\pi z")}}{\\pi}\\right\\}`,
+        `\\Gamma_{r}${L3("z")}=\\left\\{z>0:\\frac{1}{${L3("z-1")}!},\\frac{${L3("-z")}!\\sin${L3("\\pi z")}}{\\pi}\\right\\}`,
       ],
       needs: [],
     },
     {
       symbol: "Beta",
       name: "the beta function \u03B2",
-      notation: `\\operatorname{Beta}${L2("#1,#2")}`,
+      notation: `\\operatorname{Beta}${L3("#1,#2")}`,
       arity: 2,
       evaluate: beta,
       definitions: [
-        `\\operatorname{Beta}${L2("a,b")}=\\frac{\\Gamma${L2("a")}\\Gamma${L2("b")}}{\\Gamma${L2("a+b")}}`,
+        `\\operatorname{Beta}${L3("a,b")}=\\frac{\\Gamma${L3("a")}\\Gamma${L3("b")}}{\\Gamma${L3("a+b")}}`,
       ],
       needs: ["Gamma"],
     },
@@ -4952,11 +5275,11 @@ var MenuEngine = (() => {
     {
       symbol: "Gamma_inc",
       name: "the upper incomplete gamma function \u0393(a, x)",
-      notation: `\\Gamma${L2("#1,#2")}`,
+      notation: `\\Gamma${L3("#1,#2")}`,
       arity: 2,
       evaluate: upperGamma,
       definitions: [
-        `\\Gamma_{inc}${L2("a,x")}=\\int_{x}^{\\infty}${T2}^{a-1}e^{-${T2}}d${T2}`,
+        `\\Gamma_{inc}${L3("a,x")}=\\int_{x}^{\\infty}${T2}^{a-1}e^{-${T2}}d${T2}`,
       ],
       needs: [],
       domain: "x > 0",
@@ -4964,11 +5287,14 @@ var MenuEngine = (() => {
     {
       symbol: "gamma_inc",
       name: "the lower incomplete gamma function \u03B3(a, x)",
-      notation: `\\gamma${L2("#1,#2")}`,
+      notation: `\\gamma${L3("#1,#2")}`,
       arity: 2,
       evaluate: lowerGamma,
       definitions: [
-        `\\gamma_{inc}${L2("a,x")}=\\int_{0}^{x}${T2}^{a-1}e^{-${T2}}d${T2}`,
+        // Below a = 1, t^(a−1) is infinite at 0 and Desmos's quadrature
+        // missed by 2 % at a = 0.1 (measured 2026-12-14); with u = tᵃ the
+        // integrand e^(−u^(1/a))/a is bounded.
+        `\\gamma_{inc}${L3("a,x")}=\\left\\{a<1:\\frac{1}{a}\\int_{0}^{x^{a}}e^{-${U}^{\\frac{1}{a}}}d${U},\\int_{0}^{x}${T2}^{a-1}e^{-${T2}}d${T2}\\right\\}`,
       ],
       needs: [],
       domain: "a > 0, x \u2265 0",
@@ -4976,22 +5302,22 @@ var MenuEngine = (() => {
     {
       symbol: "psi",
       name: "the digamma function \u03C8 = \u0393\u2032/\u0393",
-      notation: `\\psi${L2("#1")}`,
+      notation: `\\psi${L3("#1")}`,
       arity: 1,
       evaluate: digamma,
       definitions: [
-        `\\psi${L2("z")}=\\frac{d}{dz}\\ln${L2("\\left|\\Gamma\\left(z\\right)\\right|")}`,
+        `\\psi${L3("z")}=\\frac{d}{dz}\\ln${L3("\\left|\\Gamma\\left(z\\right)\\right|")}`,
       ],
       needs: ["Gamma"],
     },
     {
       symbol: "zeta",
       name: "the Riemann zeta function",
-      notation: `\\zeta${L2("#1")}`,
+      notation: `\\zeta${L3("#1")}`,
       arity: 1,
       evaluate: zeta,
       definitions: [
-        `\\zeta${L2("s")}=\\sum_{n=1}^{9}n^{-s}+\\frac{10^{1-s}}{s-1}+\\frac{10^{-s}}{2}+\\frac{s\\cdot10^{-s-1}}{12}-\\frac{s${L2("s+1")}${L2("s+2")}10^{-s-3}}{720}+\\frac{s${L2("s+1")}${L2("s+2")}${L2("s+3")}${L2("s+4")}10^{-s-5}}{30240}-\\frac{s${L2("s+1")}${L2("s+2")}${L2("s+3")}${L2("s+4")}${L2("s+5")}${L2("s+6")}10^{-s-7}}{1209600}`,
+        `\\zeta${L3("s")}=\\sum_{n=1}^{9}n^{-s}+\\frac{10^{1-s}}{s-1}+\\frac{10^{-s}}{2}+\\frac{s\\cdot10^{-s-1}}{12}-\\frac{s${L3("s+1")}${L3("s+2")}10^{-s-3}}{720}+\\frac{s${L3("s+1")}${L3("s+2")}${L3("s+3")}${L3("s+4")}10^{-s-5}}{30240}-\\frac{s${L3("s+1")}${L3("s+2")}${L3("s+3")}${L3("s+4")}${L3("s+5")}${L3("s+6")}10^{-s-7}}{1209600}`,
       ],
       needs: [],
       domain: "s > \u22123, s \u2260 1",
@@ -4999,7 +5325,7 @@ var MenuEngine = (() => {
     {
       symbol: "erf",
       name: "the error function",
-      notation: `\\operatorname{erf}${L2("#1")}`,
+      notation: `\\operatorname{erf}${L3("#1")}`,
       arity: 1,
       evaluate: erf,
       definitions: [],
@@ -5008,44 +5334,44 @@ var MenuEngine = (() => {
     {
       symbol: "erfc",
       name: "the complementary error function",
-      notation: `\\operatorname{erfc}${L2("#1")}`,
+      notation: `\\operatorname{erfc}${L3("#1")}`,
       arity: 1,
       evaluate: erfc,
       definitions: [
-        `\\operatorname{erfc}${L2("z")}=1-\\operatorname{erf}${L2("z")}`,
+        `\\operatorname{erfc}${L3("z")}=1-\\operatorname{erf}${L3("z")}`,
       ],
       needs: [],
     },
     {
       symbol: "erfi",
       name: "the imaginary error function",
-      notation: `\\operatorname{erfi}${L2("#1")}`,
+      notation: `\\operatorname{erfi}${L3("#1")}`,
       arity: 1,
       evaluate: erfi,
       definitions: [
-        `\\operatorname{erfi}${L2("z")}=\\frac{2}{\\sqrt{\\pi}}\\int_{0}^{z}e^{${T2}^{2}}d${T2}`,
+        `\\operatorname{erfi}${L3("z")}=\\frac{2}{\\sqrt{\\pi}}\\int_{0}^{z}e^{${T2}^{2}}d${T2}`,
       ],
       needs: [],
     },
     {
       symbol: "Si",
       name: "the sine integral",
-      notation: `\\operatorname{Si}${L2("#1")}`,
+      notation: `\\operatorname{Si}${L3("#1")}`,
       arity: 1,
       evaluate: Si,
       definitions: [
-        `\\operatorname{Si}${L2("z")}=\\int_{0}^{z}\\frac{\\sin${L2(T2)}}{${T2}}d${T2}`,
+        `\\operatorname{Si}${L3("z")}=\\int_{0}^{z}\\frac{\\sin${L3(T2)}}{${T2}}d${T2}`,
       ],
       needs: [],
     },
     {
       symbol: "Ci",
       name: "the cosine integral",
-      notation: `\\operatorname{Ci}${L2("#1")}`,
+      notation: `\\operatorname{Ci}${L3("#1")}`,
       arity: 1,
       evaluate: Ci,
       definitions: [
-        `\\operatorname{Ci}${L2("z")}=${EULER2}+\\ln${L2("z")}+\\int_{0}^{z}\\frac{\\cos${L2(T2)}-1}{${T2}}d${T2}`,
+        `\\operatorname{Ci}${L3("z")}=${EULER2}+\\ln${L3("z")}+\\int_{0}^{z}\\frac{\\cos${L3(T2)}-1}{${T2}}d${T2}`,
       ],
       needs: [],
       domain: "z > 0",
@@ -5053,22 +5379,22 @@ var MenuEngine = (() => {
     {
       symbol: "Shi",
       name: "the hyperbolic sine integral",
-      notation: `\\operatorname{Shi}${L2("#1")}`,
+      notation: `\\operatorname{Shi}${L3("#1")}`,
       arity: 1,
       evaluate: Shi,
       definitions: [
-        `\\operatorname{Shi}${L2("z")}=\\int_{0}^{z}\\frac{\\sinh${L2(T2)}}{${T2}}d${T2}`,
+        `\\operatorname{Shi}${L3("z")}=\\int_{0}^{z}\\frac{\\sinh${L3(T2)}}{${T2}}d${T2}`,
       ],
       needs: [],
     },
     {
       symbol: "Chi",
       name: "the hyperbolic cosine integral",
-      notation: `\\operatorname{Chi}${L2("#1")}`,
+      notation: `\\operatorname{Chi}${L3("#1")}`,
       arity: 1,
       evaluate: Chi,
       definitions: [
-        `\\operatorname{Chi}${L2("z")}=${EULER2}+\\ln${L2("z")}+\\int_{0}^{z}\\frac{\\cosh${L2(T2)}-1}{${T2}}d${T2}`,
+        `\\operatorname{Chi}${L3("z")}=${EULER2}+\\ln${L3("z")}+\\int_{0}^{z}\\frac{\\cosh${L3(T2)}-1}{${T2}}d${T2}`,
       ],
       needs: [],
       domain: "z > 0",
@@ -5076,11 +5402,11 @@ var MenuEngine = (() => {
     {
       symbol: "Ei",
       name: "the exponential integral",
-      notation: `\\operatorname{Ei}${L2("#1")}`,
+      notation: `\\operatorname{Ei}${L3("#1")}`,
       arity: 1,
       evaluate: Ei,
       definitions: [
-        `\\operatorname{Ei}${L2("z")}=${EULER2}+\\ln${L2("\\left|z\\right|")}+\\int_{0}^{z}\\frac{e^{${T2}}-1}{${T2}}d${T2}`,
+        `\\operatorname{Ei}${L3("z")}=${EULER2}+\\ln${L3("\\left|z\\right|")}+\\int_{0}^{z}\\frac{e^{${T2}}-1}{${T2}}d${T2}`,
       ],
       needs: [],
       domain: "z \u2260 0",
@@ -5088,11 +5414,11 @@ var MenuEngine = (() => {
     {
       symbol: "li",
       name: "the logarithmic integral",
-      notation: `\\operatorname{li}${L2("#1")}`,
+      notation: `\\operatorname{li}${L3("#1")}`,
       arity: 1,
       evaluate: li,
       definitions: [
-        `\\operatorname{li}${L2("z")}=\\operatorname{Ei}${L2("\\ln" + L2("z"))}`,
+        `\\operatorname{li}${L3("z")}=\\operatorname{Ei}${L3("\\ln" + L3("z"))}`,
       ],
       needs: ["Ei"],
       domain: "z > 0, z \u2260 1",
@@ -5100,7 +5426,7 @@ var MenuEngine = (() => {
     {
       symbol: "Li_2",
       name: "the dilogarithm",
-      notation: `\\operatorname{Li}_{2}${L2("#1")}`,
+      notation: `\\operatorname{Li}_{2}${L3("#1")}`,
       arity: 1,
       evaluate: dilog,
       definitions: [dilogDefinition()],
@@ -5110,7 +5436,7 @@ var MenuEngine = (() => {
     {
       symbol: "Li_3",
       name: "the trilogarithm",
-      notation: `\\operatorname{Li}_{3}${L2("#1")}`,
+      notation: `\\operatorname{Li}_{3}${L3("#1")}`,
       arity: 1,
       evaluate: (z) => polylog(3, z),
       definitions: [polylogDefinition(3)],
@@ -5120,7 +5446,7 @@ var MenuEngine = (() => {
     {
       symbol: "Li_4",
       name: "the polylogarithm of order 4",
-      notation: `\\operatorname{Li}_{4}${L2("#1")}`,
+      notation: `\\operatorname{Li}_{4}${L3("#1")}`,
       arity: 1,
       evaluate: (z) => polylog(4, z),
       definitions: [polylogDefinition(4)],
@@ -5130,47 +5456,47 @@ var MenuEngine = (() => {
     {
       symbol: "Ti_2",
       name: "the inverse tangent integral",
-      notation: `\\operatorname{Ti}_{2}${L2("#1")}`,
+      notation: `\\operatorname{Ti}_{2}${L3("#1")}`,
       arity: 1,
       evaluate: ti2,
       definitions: [
-        `\\operatorname{Ti}_{2}${L2("z")}=\\int_{0}^{z}\\frac{\\arctan${L2(T2)}}{${T2}}d${T2}`,
+        `\\operatorname{Ti}_{2}${L3("z")}=\\int_{0}^{z}\\frac{\\arctan${L3(T2)}}{${T2}}d${T2}`,
       ],
       needs: [],
     },
     {
       symbol: "FresnelS",
       name: "the Fresnel sine integral S",
-      notation: `\\operatorname{FresnelS}${L2("#1")}`,
+      notation: `\\operatorname{FresnelS}${L3("#1")}`,
       arity: 1,
       evaluate: fresnelS,
       definitions: [
-        `\\operatorname{FresnelS}${L2("z")}=\\int_{0}^{z}\\sin${L2(`\\frac{\\pi ${T2}^{2}}{2}`)}d${T2}`,
+        `\\operatorname{FresnelS}${L3("z")}=\\int_{0}^{z}\\sin${L3(`\\frac{\\pi ${T2}^{2}}{2}`)}d${T2}`,
       ],
       needs: [],
     },
     {
       symbol: "FresnelC",
       name: "the Fresnel cosine integral C",
-      notation: `\\operatorname{FresnelC}${L2("#1")}`,
+      notation: `\\operatorname{FresnelC}${L3("#1")}`,
       arity: 1,
       evaluate: fresnelC,
       definitions: [
-        `\\operatorname{FresnelC}${L2("z")}=\\int_{0}^{z}\\cos${L2(`\\frac{\\pi ${T2}^{2}}{2}`)}d${T2}`,
+        `\\operatorname{FresnelC}${L3("z")}=\\int_{0}^{z}\\cos${L3(`\\frac{\\pi ${T2}^{2}}{2}`)}d${T2}`,
       ],
       needs: [],
     },
     {
       symbol: "BesselJ",
       name: "the Bessel function of the first kind J",
-      notation: `\\operatorname{BesselJ}${L2("#1,#2")}`,
+      notation: `\\operatorname{BesselJ}${L3("#1,#2")}`,
       arity: 2,
       evaluate: besselJ,
       definitions: [
         // Whole n: Bessel's integral. Any other order (z > 0): the power
         // series near 0, Schläfli's integral beyond, where the series would
         // cancel; the infinite bound is Desmos's own (measured 2026-12-14).
-        `\\operatorname{BesselJ}${L2("n,z")}=\\left\\{\\operatorname{mod}${L2("n,1")}=0:\\frac{1}{\\pi}\\int_{0}^{\\pi}\\cos${L2(`n${U}-z\\sin${L2(U)}`)}d${U},z=0:\\left\\{n>0:0\\right\\},0<z\\le4:${L2(`\\sum_{${U}=0}^{40}\\frac{\\left(-1\\right)^{${U}}${L2("\\frac{z}{2}")}^{2${U}+n}}{${U}!${L2(`${U}+n`)}!}`)},z>4:\\frac{1}{\\pi}\\int_{0}^{\\pi}\\cos${L2(`n${U}-z\\sin${L2(U)}`)}d${U}-\\frac{\\sin${L2("n\\pi")}}{\\pi}\\int_{0}^{\\infty}e^{-z\\sinh${L2(U)}-n${U}}d${U}\\right\\}`,
+        `\\operatorname{BesselJ}${L3("n,z")}=\\left\\{\\operatorname{mod}${L3("n,1")}=0:\\frac{1}{\\pi}\\int_{0}^{\\pi}\\cos${L3(`n${U}-z\\sin${L3(U)}`)}d${U},z=0:\\left\\{n>0:0\\right\\},0<z\\le4:${L3(`\\sum_{${U}=0}^{40}\\frac{\\left(-1\\right)^{${U}}${L3("\\frac{z}{2}")}^{2${U}+n}}{${U}!${L3(`${U}+n`)}!}`)},z>4:\\frac{1}{\\pi}\\int_{0}^{\\pi}\\cos${L3(`n${U}-z\\sin${L3(U)}`)}d${U}-\\frac{\\sin${L3("n\\pi")}}{\\pi}\\int_{0}^{\\infty}e^{-z\\sinh${L3(U)}-n${U}}d${U}\\right\\}`,
       ],
       needs: [],
       domain: "any order; z > 0 for an order that is not whole",
@@ -5178,13 +5504,13 @@ var MenuEngine = (() => {
     {
       symbol: "BesselI",
       name: "the modified Bessel function of the first kind I",
-      notation: `\\operatorname{BesselI}${L2("#1,#2")}`,
+      notation: `\\operatorname{BesselI}${L3("#1,#2")}`,
       arity: 2,
       evaluate: besselI,
       definitions: [
         // As for BesselJ: the integral at whole n; the series near 0 and
         // Schläfli's integral beyond for any other order, z > 0.
-        `\\operatorname{BesselI}${L2("n,z")}=\\left\\{\\operatorname{mod}${L2("n,1")}=0:\\frac{1}{\\pi}\\int_{0}^{\\pi}e^{z\\cos${L2(U)}}\\cos${L2(`n${U}`)}d${U},z=0:\\left\\{n>0:0\\right\\},0<z\\le4:${L2(`\\sum_{${U}=0}^{40}\\frac{${L2("\\frac{z}{2}")}^{2${U}+n}}{${U}!${L2(`${U}+n`)}!}`)},z>4:\\frac{1}{\\pi}\\int_{0}^{\\pi}e^{z\\cos${L2(U)}}\\cos${L2(`n${U}`)}d${U}-\\frac{\\sin${L2("n\\pi")}}{\\pi}\\int_{0}^{\\infty}e^{-z\\cosh${L2(U)}-n${U}}d${U}\\right\\}`,
+        `\\operatorname{BesselI}${L3("n,z")}=\\left\\{\\operatorname{mod}${L3("n,1")}=0:\\frac{1}{\\pi}\\int_{0}^{\\pi}e^{z\\cos${L3(U)}}\\cos${L3(`n${U}`)}d${U},z=0:\\left\\{n>0:0\\right\\},0<z\\le4:${L3(`\\sum_{${U}=0}^{40}\\frac{${L3("\\frac{z}{2}")}^{2${U}+n}}{${U}!${L3(`${U}+n`)}!}`)},z>4:\\frac{1}{\\pi}\\int_{0}^{\\pi}e^{z\\cos${L3(U)}}\\cos${L3(`n${U}`)}d${U}-\\frac{\\sin${L3("n\\pi")}}{\\pi}\\int_{0}^{\\infty}e^{-z\\cosh${L3(U)}-n${U}}d${U}\\right\\}`,
       ],
       needs: [],
       domain: "any order; z > 0 for an order that is not whole",
@@ -5192,11 +5518,11 @@ var MenuEngine = (() => {
     {
       symbol: "W_0",
       name: "the Lambert W function, principal branch W\u2080",
-      notation: `W_{0}${L2("#1")}`,
+      notation: `W_{0}${L3("#1")}`,
       arity: 1,
       evaluate: lambertW,
       definitions: [
-        `W_{0}${L2("z")}=\\frac{1}{\\pi}\\int_{0}^{\\pi}\\ln${L2(`1+\\frac{z\\sin${L2(U)}}{${U}}e^{${U}\\cot${L2(U)}}`)}d${U}`,
+        `W_{0}${L3("z")}=\\frac{1}{\\pi}\\int_{0}^{\\pi}\\ln${L3(`1+\\frac{z\\sin${L3(U)}}{${U}}e^{${U}\\cot${L3(U)}}`)}d${U}`,
       ],
       needs: [],
       domain: "z \u2265 \u22121/e",
@@ -5204,11 +5530,11 @@ var MenuEngine = (() => {
     {
       symbol: "EllipticK",
       name: "the complete elliptic integral of the first kind K",
-      notation: `\\operatorname{EllipticK}${L2("#1")}`,
+      notation: `\\operatorname{EllipticK}${L3("#1")}`,
       arity: 1,
       evaluate: ellipticK,
       definitions: [
-        `\\operatorname{EllipticK}${L2("k")}=\\int_{0}^{\\frac{\\pi}{2}}\\frac{1}{\\sqrt{1-k^{2}\\sin^{2}${L2(U)}}}d${U}`,
+        `\\operatorname{EllipticK}${L3("k")}=\\int_{0}^{\\frac{\\pi}{2}}\\frac{1}{\\sqrt{1-k^{2}\\sin^{2}${L3(U)}}}d${U}`,
       ],
       needs: [],
       domain: "\u22121 < k < 1",
@@ -5216,15 +5542,16 @@ var MenuEngine = (() => {
     {
       symbol: "E_ML",
       name: "the Mittag-Leffler function E_{a,b}",
-      notation: `E_{ML}${L2("#1,#2,#3")}`,
+      notation: `E_{ML}${L3("#1,#2,#3")}`,
       arity: 3,
       evaluate: mittagLeffler,
       definitions: [
-        `E_{ML}${L2("a,b,z")}=\\sum_{k=0}^{100}z^{k}\\Gamma_{r}${L2("ak+b")}`,
+        `E_{ML}${L3("a,b,z")}=\\sum_{k=0}^{100}z^{k}\\Gamma_{r}${L3("ak+b")}`,
       ],
       needs: ["Gamma_r"],
       domain: "E_ML(a, b, z) is E_{a,b}(z); |z| up to about 30",
     },
+    ...HYPERGEOMETRIC,
     // J_n, P_n^m, Li_s and the rest typed with a variable subscript.
     ...SUBSCRIPT_FAMILIES,
   ];
@@ -5252,6 +5579,8 @@ var MenuEngine = (() => {
     "BesselJ",
     "BesselI",
     "EllipticK",
+    // hyp_{pq}, the generalized hypergeometric functions.
+    "hyp",
     "Ei",
     "Si",
     "Ci",
@@ -5270,12 +5599,12 @@ var MenuEngine = (() => {
   var SHORT_OPERATOR_NAMES = ["sn", "cn", "dn", ...TYPED_FAMILY_NAMES];
   var DESMOS_AUTO_COMMANDS = ["Gamma", "psi", "zeta", "gamma"];
   function withSpecialFunctionNames(config2) {
-    const extend = (list2, names) => {
-      const have = new Set((list2 ?? "").split(/\s+/).filter(Boolean));
+    const extend = (list3, names) => {
+      const have = new Set((list3 ?? "").split(/\s+/).filter(Boolean));
       const missing = names.filter((n) => !have.has(n));
       return missing.length === 0
-        ? list2
-        : `${list2 ?? ""} ${missing.join(" ")}`.trim();
+        ? list3
+        : `${list3 ?? ""} ${missing.join(" ")}`.trim();
     };
     config2.autoOperatorNames = extend(config2.autoOperatorNames, [
       ...DESMOS_OPERATOR_NAMES,
@@ -5317,8 +5646,8 @@ var MenuEngine = (() => {
     const { folder: folder3, expressions } = definitionFolderItems(symbols);
     if (expressions.length === 0) return 0;
     const state = calc.getState();
-    const list2 = state.expressions.list;
-    const byId = new Map(list2.map((e) => [e.id, e]));
+    const list3 = state.expressions.list;
+    const byId = new Map(list3.map((e) => [e.id, e]));
     const missing = expressions.filter((e) => !byId.has(e.id));
     if (options.editing) {
       if (missing.length === 0 || calc.setExpressions === void 0) return 0;
@@ -5339,7 +5668,7 @@ var MenuEngine = (() => {
     state.expressions.list = [
       folder3,
       ...expressions,
-      ...list2.filter((e) => !ours.has(e.id)),
+      ...list3.filter((e) => !ours.has(e.id)),
     ];
     calc.setState(state, { allowUndo: true });
     return missing.length + loose.length;
@@ -5632,7 +5961,7 @@ var MenuEngine = (() => {
       n,
       pr,
       rm,
-      len,
+      len2,
       x = this,
       Ctor = x.constructor,
       one2 = new Ctor(1);
@@ -5642,9 +5971,9 @@ var MenuEngine = (() => {
     rm = Ctor.rounding;
     Ctor.precision = pr + Math.max(x.e, x.sd()) + 4;
     Ctor.rounding = 1;
-    len = x.d.length;
-    if (len < 32) {
-      k = Math.ceil(len / 3);
+    len2 = x.d.length;
+    if (len2 < 32) {
+      k = Math.ceil(len2 / 3);
       n = (1 / tinyPow(4, k)).toString();
     } else {
       k = 16;
@@ -5664,7 +5993,7 @@ var MenuEngine = (() => {
     var k,
       pr,
       rm,
-      len,
+      len2,
       x = this,
       Ctor = x.constructor;
     if (!x.isFinite() || x.isZero()) return new Ctor(x);
@@ -5672,11 +6001,11 @@ var MenuEngine = (() => {
     rm = Ctor.rounding;
     Ctor.precision = pr + Math.max(x.e, x.sd()) + 4;
     Ctor.rounding = 1;
-    len = x.d.length;
-    if (len < 3) {
+    len2 = x.d.length;
+    if (len2 < 3) {
       x = taylorSeries(Ctor, 2, x, x, true);
     } else {
-      k = 1.4 * Math.sqrt(len);
+      k = 1.4 * Math.sqrt(len2);
       k = k > 16 ? 16 : k | 0;
       x = x.times(1 / tinyPow(5, k));
       x = taylorSeries(Ctor, 2, x, x, true);
@@ -5959,7 +6288,7 @@ var MenuEngine = (() => {
       i,
       j,
       k,
-      len,
+      len2,
       pr,
       rm,
       xd,
@@ -5998,13 +6327,13 @@ var MenuEngine = (() => {
       if (xLTy) {
         d = xd;
         k = -k;
-        len = yd.length;
+        len2 = yd.length;
       } else {
         d = yd;
         e = xe;
-        len = xd.length;
+        len2 = xd.length;
       }
-      i = Math.max(Math.ceil(pr / LOG_BASE), len) + 2;
+      i = Math.max(Math.ceil(pr / LOG_BASE), len2) + 2;
       if (k > i) {
         k = i;
         d.length = 1;
@@ -6014,10 +6343,10 @@ var MenuEngine = (() => {
       d.reverse();
     } else {
       i = xd.length;
-      len = yd.length;
-      xLTy = i < len;
-      if (xLTy) len = i;
-      for (i = 0; i < len; i++) {
+      len2 = yd.length;
+      xLTy = i < len2;
+      if (xLTy) len2 = i;
+      for (i = 0; i < len2; i++) {
         if (xd[i] != yd[i]) {
           xLTy = xd[i] < yd[i];
           break;
@@ -6031,8 +6360,8 @@ var MenuEngine = (() => {
       yd = d;
       y.s = -y.s;
     }
-    len = xd.length;
-    for (i = yd.length - len; i > 0; --i) xd[len++] = 0;
+    len2 = xd.length;
+    for (i = yd.length - len2; i > 0; --i) xd[len2++] = 0;
     for (i = yd.length; i > k; ) {
       if (xd[--i] < yd[i]) {
         for (j = i; j && xd[--j] === 0; ) xd[j] = BASE - 1;
@@ -6041,7 +6370,7 @@ var MenuEngine = (() => {
       }
       xd[i] -= yd[i];
     }
-    for (; xd[--len] === 0; ) xd.pop();
+    for (; xd[--len2] === 0; ) xd.pop();
     for (; xd[0] === 0; xd.shift()) --e;
     if (!xd[0]) return new Ctor(rm === 3 ? -0 : 0);
     y.d = xd;
@@ -6085,7 +6414,7 @@ var MenuEngine = (() => {
       e,
       i,
       k,
-      len,
+      len2,
       pr,
       rm,
       xd,
@@ -6118,26 +6447,26 @@ var MenuEngine = (() => {
       if (i < 0) {
         d = xd;
         i = -i;
-        len = yd.length;
+        len2 = yd.length;
       } else {
         d = yd;
         e = k;
-        len = xd.length;
+        len2 = xd.length;
       }
       k = Math.ceil(pr / LOG_BASE);
-      len = k > len ? k + 1 : len + 1;
-      if (i > len) {
-        i = len;
+      len2 = k > len2 ? k + 1 : len2 + 1;
+      if (i > len2) {
+        i = len2;
         d.length = 1;
       }
       d.reverse();
       for (; i--; ) d.push(0);
       d.reverse();
     }
-    len = xd.length;
+    len2 = xd.length;
     i = yd.length;
-    if (len - i < 0) {
-      i = len;
+    if (len2 - i < 0) {
+      i = len2;
       d = yd;
       yd = xd;
       xd = d;
@@ -6150,7 +6479,7 @@ var MenuEngine = (() => {
       xd.unshift(carry);
       ++e;
     }
-    for (len = xd.length; xd[--len] == 0; ) xd.pop();
+    for (len2 = xd.length; xd[--len2] == 0; ) xd.pop();
     y.d = xd;
     y.e = getBase10Exponent(xd, e);
     return external ? finalise(y, pr, rm) : y;
@@ -6670,11 +6999,11 @@ var MenuEngine = (() => {
     return arr.reverse();
   }
   function cosine(Ctor, x) {
-    var k, len, y;
+    var k, len2, y;
     if (x.isZero()) return x;
-    len = x.d.length;
-    if (len < 32) {
-      k = Math.ceil(len / 3);
+    len2 = x.d.length;
+    if (len2 < 32) {
+      k = Math.ceil(len2 / 3);
       y = (1 / tinyPow(4, k)).toString();
     } else {
       k = 16;
@@ -6996,24 +7325,24 @@ var MenuEngine = (() => {
     var k,
       e = x.e,
       str = digitsToString(x.d),
-      len = str.length;
+      len2 = str.length;
     if (isExp) {
-      if (sd && (k = sd - len) > 0) {
+      if (sd && (k = sd - len2) > 0) {
         str = str.charAt(0) + "." + str.slice(1) + getZeroString(k);
-      } else if (len > 1) {
+      } else if (len2 > 1) {
         str = str.charAt(0) + "." + str.slice(1);
       }
       str = str + (x.e < 0 ? "e" : "e+") + x.e;
     } else if (e < 0) {
       str = "0." + getZeroString(-e - 1) + str;
-      if (sd && (k = sd - len) > 0) str += getZeroString(k);
-    } else if (e >= len) {
-      str += getZeroString(e + 1 - len);
+      if (sd && (k = sd - len2) > 0) str += getZeroString(k);
+    } else if (e >= len2) {
+      str += getZeroString(e + 1 - len2);
       if (sd && (k = sd - e - 1) > 0) str = str + "." + getZeroString(k);
     } else {
-      if ((k = e + 1) < len) str = str.slice(0, k) + "." + str.slice(k);
-      if (sd && (k = sd - len) > 0) {
-        if (e + 1 === len) str += ".";
+      if ((k = e + 1) < len2) str = str.slice(0, k) + "." + str.slice(k);
+      if (sd && (k = sd - len2) > 0) {
+        if (e + 1 === len2) str += ".";
         str += getZeroString(k);
       }
     }
@@ -7038,13 +7367,13 @@ var MenuEngine = (() => {
   }
   function getPrecision(digits) {
     var w = digits.length - 1,
-      len = w * LOG_BASE + 1;
+      len2 = w * LOG_BASE + 1;
     w = digits[w];
     if (w) {
-      for (; w % 10 == 0; w /= 10) len--;
-      for (w = digits[0]; w >= 10; w /= 10) len++;
+      for (; w % 10 == 0; w /= 10) len2--;
+      for (w = digits[0]; w >= 10; w /= 10) len2++;
     }
-    return len;
+    return len2;
   }
   function getZeroString(k) {
     var zs = "";
@@ -7251,7 +7580,7 @@ var MenuEngine = (() => {
     return String((x.s * x.s) / 0);
   }
   function parseDecimal(x, str) {
-    var e, i, len;
+    var e, i, len2;
     if ((e = str.indexOf(".")) > -1) str = str.replace(".", "");
     if ((i = str.search(/e/i)) > 0) {
       if (e < 0) e = i;
@@ -7261,22 +7590,22 @@ var MenuEngine = (() => {
       e = str.length;
     }
     for (i = 0; str.charCodeAt(i) === 48; i++);
-    for (len = str.length; str.charCodeAt(len - 1) === 48; --len);
-    str = str.slice(i, len);
+    for (len2 = str.length; str.charCodeAt(len2 - 1) === 48; --len2);
+    str = str.slice(i, len2);
     if (str) {
-      len -= i;
+      len2 -= i;
       x.e = e = e - i - 1;
       x.d = [];
       i = (e + 1) % LOG_BASE;
       if (e < 0) i += LOG_BASE;
-      if (i < len) {
+      if (i < len2) {
         if (i) x.d.push(+str.slice(0, i));
-        for (len -= LOG_BASE; i < len; )
+        for (len2 -= LOG_BASE; i < len2; )
           x.d.push(+str.slice(i, (i += LOG_BASE)));
         str = str.slice(i);
         i = LOG_BASE - str.length;
       } else {
-        i -= len;
+        i -= len2;
       }
       for (; i--; ) str += "0";
       x.d.push(+str);
@@ -7296,7 +7625,7 @@ var MenuEngine = (() => {
     return x;
   }
   function parseOther(x, str) {
-    var base2, Ctor, divisor, i, isFloat, len, p, xd, xe;
+    var base2, Ctor, divisor, i, isFloat, len2, p, xd, xe;
     if (str.indexOf("_") > -1) {
       str = str.replace(/(\d)_(?=\d)/g, "$1");
       if (isDecimal.test(str)) return parseDecimal(x, str);
@@ -7328,8 +7657,8 @@ var MenuEngine = (() => {
     Ctor = x.constructor;
     if (isFloat) {
       str = str.replace(".", "");
-      len = str.length;
-      i = len - i;
+      len2 = str.length;
+      i = len2 - i;
       divisor = intPow(Ctor, new Ctor(base2), i, i * 2);
     }
     xd = convertBase(str, base2, BASE);
@@ -7339,18 +7668,18 @@ var MenuEngine = (() => {
     x.e = getBase10Exponent(xd, xe);
     x.d = xd;
     external = false;
-    if (isFloat) x = divide2(x, divisor, len * 4);
+    if (isFloat) x = divide2(x, divisor, len2 * 4);
     if (p) x = x.times(Math.abs(p) < 54 ? mathpow(2, p) : Decimal.pow(2, p));
     external = true;
     return x;
   }
   function sine(Ctor, x) {
     var k,
-      len = x.d.length;
-    if (len < 3) {
+      len2 = x.d.length;
+    if (len2 < 3) {
       return x.isZero() ? x : taylorSeries(Ctor, 2, x, x);
     }
-    k = 1.4 * Math.sqrt(len);
+    k = 1.4 * Math.sqrt(len2);
     k = k > 16 ? 16 : k | 0;
     x = x.times(1 / tinyPow(5, k));
     x = taylorSeries(Ctor, 2, x, x);
@@ -7427,7 +7756,7 @@ var MenuEngine = (() => {
       e,
       i,
       k,
-      len,
+      len2,
       roundUp,
       str,
       xd,
@@ -7465,8 +7794,8 @@ var MenuEngine = (() => {
         y.e = y.d.length;
       }
       xd = convertBase(str, 10, base2);
-      e = len = xd.length;
-      for (; xd[--len] == 0; ) xd.pop();
+      e = len2 = xd.length;
+      for (; xd[--len2] == 0; ) xd.pop();
       if (!xd[0]) {
         str = isExp ? "0p+0" : "0";
       } else {
@@ -7504,16 +7833,16 @@ var MenuEngine = (() => {
             }
           }
         }
-        for (len = xd.length; !xd[len - 1]; --len);
-        for (i = 0, str = ""; i < len; i++) str += NUMERALS.charAt(xd[i]);
+        for (len2 = xd.length; !xd[len2 - 1]; --len2);
+        for (i = 0, str = ""; i < len2; i++) str += NUMERALS.charAt(xd[i]);
         if (isExp) {
-          if (len > 1) {
+          if (len2 > 1) {
             if (baseOut == 16 || baseOut == 8) {
               i = baseOut == 16 ? 4 : 3;
-              for (--len; len % i; len++) str += "0";
+              for (--len2; len2 % i; len2++) str += "0";
               xd = convertBase(str, base2, baseOut);
-              for (len = xd.length; !xd[len - 1]; --len);
-              for (i = 1, str = "1."; i < len; i++)
+              for (len2 = xd.length; !xd[len2 - 1]; --len2);
+              for (i = 1, str = "1."; i < len2; i++)
                 str += NUMERALS.charAt(xd[i]);
             } else {
               str = str.charAt(0) + "." + str.slice(1);
@@ -7524,8 +7853,8 @@ var MenuEngine = (() => {
           for (; ++e; ) str = "0" + str;
           str = "0." + str;
         } else {
-          if (++e > len) for (e -= len; e--; ) str += "0";
-          else if (e < len) str = str.slice(0, e) + "." + str.slice(e);
+          if (++e > len2) for (e -= len2; e--; ) str += "0";
+          else if (e < len2) str = str.slice(0, e) + "." + str.slice(e);
         }
       }
       str =
@@ -7539,13 +7868,13 @@ var MenuEngine = (() => {
     }
     return x.s < 0 ? "-" + str : str;
   }
-  function truncate(arr, len) {
-    if (arr.length > len) {
-      arr.length = len;
+  function truncate(arr, len2) {
+    if (arr.length > len2) {
+      arr.length = len2;
       return true;
     }
   }
-  function abs(x) {
+  function abs2(x) {
     return new this(x).abs();
   }
   function acos(x) {
@@ -7767,7 +8096,7 @@ var MenuEngine = (() => {
     Decimal2.config = Decimal2.set = config;
     Decimal2.clone = clone;
     Decimal2.isDecimal = isDecimalInstance;
-    Decimal2.abs = abs;
+    Decimal2.abs = abs2;
     Decimal2.acos = acos;
     Decimal2.acosh = acosh;
     Decimal2.add = add2;
@@ -8111,6 +8440,8 @@ var MenuEngine = (() => {
       example: discrete
         ? `\\left(n,${callee}\\left(${at2("n").join(",")}\\right)\\right)\\operatorname{for}n=\\left[0...12\\right]`
         : `y=${callee}\\left(${at2("x").join(",")}\\right)`,
+      call: `${callee}\\left(${letters.join(",")}\\right)`,
+      callee,
       exampleTextbook: discrete
         ? `\\left(n,${fill2(at2("n"))}\\right)`
         : `y=${fill2(at2("x"))}`,

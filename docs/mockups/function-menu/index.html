@@ -135,24 +135,83 @@
       }
       #preview {
         position: fixed;
-        width: 280px;
+        width: 340px;
         padding: 8px 10px 10px;
         background: #fff;
         border: 1px solid #bbb;
         border-radius: 6px;
         box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
-        pointer-events: none;
-        display: none;
+        visibility: hidden;
         z-index: 10;
+      }
+      #preview.open {
+        visibility: visible;
       }
       #preview .title {
         font-size: 13px;
         margin-bottom: 4px;
       }
+      #mini {
+        width: 340px;
+        height: 230px;
+        border: 1px solid #e2e2e2;
+      }
+      #sliders label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12px;
+        margin-top: 6px;
+      }
+      #sliders input {
+        flex: 1;
+      }
+      #sliders .value {
+        width: 34px;
+        text-align: right;
+        font-family: Consolas, monospace;
+      }
       #preview .hint {
         font-size: 11px;
         color: #777;
-        margin-top: 4px;
+        margin-top: 6px;
+      }
+      #popup {
+        position: fixed;
+        display: none;
+        flex-direction: column;
+        min-width: 170px;
+        background: #fff;
+        border: 1px solid #bbb;
+        border-radius: 6px;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+        padding: 4px;
+        z-index: 20;
+      }
+      #popup.open {
+        display: flex;
+      }
+      #popup button {
+        font: inherit;
+        font-size: 13px;
+        text-align: left;
+        padding: 7px 10px;
+        border: 0;
+        border-radius: 4px;
+        background: none;
+        cursor: pointer;
+      }
+      #popup button:hover:not(:disabled) {
+        background: #eef4ff;
+      }
+      #popup button:disabled {
+        color: #aaa;
+        cursor: default;
+      }
+      #popup .note {
+        font-size: 11px;
+        color: #888;
+        padding: 0 10px 5px;
       }
       #toast {
         position: absolute;
@@ -192,12 +251,17 @@
       class="dcg-calculator-api-container dcg-calculator-api-container-v1_13"
     >
       <div class="title"></div>
-      <canvas
-        width="560"
-        height="320"
-        style="width: 280px; height: 160px"
-      ></canvas>
-      <div class="hint">Click to add it to the graph</div>
+      <div id="mini"></div>
+      <div id="sliders"></div>
+      <div class="hint">
+        Drag to pan, scroll to zoom, slide the order. Click the entry to insert
+        it.
+      </div>
+    </div>
+    <div id="popup">
+      <button data-to="graph">Insert into graph</button>
+      <button data-to="row">Insert into row</button>
+      <div class="note"></div>
     </div>
     <div id="toast"></div>
     <script>
@@ -270,13 +334,45 @@
         [L`∇f`, "nabla f", "Gradient; ∇·F and ∇×F for fields"],
       ];
 
+      // ---- Desmos's own syntax (Rafael, 2026-12-21: the guide covers it) ----
+      // These work without the extension, so they insert like a function.
+      const DESMOS = [
+        [L`\left[1,2,3\right]`, "[1,2,3]", "A list"],
+        [
+          L`\left[1...10\right]`,
+          "[1...10]",
+          "A list of whole numbers, 1 to 10",
+        ],
+        [
+          L`\left[n^{2}\operatorname{for}n=\left[1...5\right]\right]`,
+          "[n^2 for n=[1...5]]",
+          "A list built by a rule",
+        ],
+        [
+          L`y=x^{2}\left\{0<x<2\right\}`,
+          "y=x^2{0<x<2}",
+          "A restriction: drawn only where the condition holds",
+        ],
+        [
+          L`y=\left\{x<0:-x,x\right\}`,
+          "y={x<0:-x,x}",
+          "Piecewise: if x<0 then −x, else x",
+        ],
+        [L`a=1`, "a=1", "A number you can slide"],
+        [
+          L`\left(\cos t,\sin t\right)`,
+          "(cos t, sin t)",
+          "A parametric curve in t; its range of t is set under the row",
+        ],
+      ];
+
       const entries = MenuEngine.MENU;
       const categories = [...new Set(entries.map((e) => e.category))];
       let category = null;
       let query = "";
 
       const chips = document.getElementById("chips");
-      for (const name of ["All", "Typing", ...categories]) {
+      for (const name of ["All", "Typing", "Desmos", ...categories]) {
         const chip = document.createElement("span");
         chip.className = "chip" + (name === "All" ? " on" : "");
         chip.textContent = name;
@@ -295,31 +391,41 @@
       const matches = (...texts) =>
         !query || texts.some((t) => t && t.toLowerCase().includes(query));
 
+      function guideSection(list, title, rows, insertable) {
+        const shown = rows.filter(([, keys, what]) => matches(keys, what));
+        if (!shown.length) return;
+        const h = document.createElement("h2");
+        h.textContent = title;
+        list.append(h);
+        for (const [latex, keys, what] of shown) {
+          const row = document.createElement("div");
+          row.className = "entry" + (insertable ? "" : " typing");
+          const form = document.createElement("div");
+          form.className = "form";
+          staticMath(form, latex);
+          const kbd = document.createElement("kbd");
+          kbd.textContent = keys;
+          const w = document.createElement("div");
+          w.className = "what";
+          w.textContent = what;
+          row.append(form, kbd, w);
+          if (insertable)
+            row.onclick = (ev) =>
+              openPopup(ev, { graph: latex, row: latex, keys });
+          list.append(row);
+        }
+      }
+
       function render() {
+        // The entry under the pointer may be gone: so is its preview.
+        preview.classList.remove("open");
+        shown = null;
         const list = document.getElementById("list");
         list.textContent = "";
-        if (category === null || category === "Typing") {
-          const shown = TYPING.filter(([, keys, what]) => matches(keys, what));
-          if (shown.length) {
-            const h = document.createElement("h2");
-            h.textContent = "Typing in a row";
-            list.append(h);
-          }
-          for (const [latex, keys, what] of shown) {
-            const row = document.createElement("div");
-            row.className = "entry typing";
-            const form = document.createElement("div");
-            form.className = "form";
-            staticMath(form, latex);
-            const kbd = document.createElement("kbd");
-            kbd.textContent = keys;
-            const w = document.createElement("div");
-            w.className = "what";
-            w.textContent = what;
-            row.append(form, kbd, w);
-            list.append(row);
-          }
-        }
+        if (category === null || category === "Typing")
+          guideSection(list, "Typing in a row", TYPING, false);
+        if (category === null || category === "Desmos")
+          guideSection(list, "Desmos's own syntax", DESMOS, true);
         for (const cat of categories) {
           if (category !== null && category !== cat) continue;
           const shown = entries.filter(
@@ -355,122 +461,197 @@
           row.append(d);
         }
         row.onmouseenter = () => showPreview(e, row);
-        row.onmouseleave = hidePreview;
-        row.onclick = () => insert(e);
+        row.onmouseleave = scheduleHide;
+        row.onclick = (ev) =>
+          openPopup(ev, { graph: e.example, row: e.call, keys: e.keys });
         return row;
       }
 
-      // ---- hover: the graph, from the extension's own evaluator ------------
+      // ---- the preview: a live graph you can pan, zoom and slide -----------
+      // Rafael, 2026-12-21: one sample order, on a graph that moves. It is a
+      // second Desmos calculator, so panning, zooming and tracing are
+      // Desmos's own; the order is a slider under it.
       const preview = document.getElementById("preview");
-      const canvas = preview.querySelector("canvas");
-      const ctx = canvas.getContext("2d");
+      const mini = Desmos.GraphingCalculator(document.getElementById("mini"), {
+        expressions: false,
+        settingsMenu: false,
+        zoomButtons: true,
+        border: false,
+        lockViewport: false,
+        keypad: false,
+      });
+      MenuEngine.install(mini);
+      MenuEngine.defineAll(mini);
+      window.mini = mini;
+      let hideTimer;
+      let shown = null;
+      preview.onmouseenter = () => clearTimeout(hideTimer);
+      preview.onmouseleave = scheduleHide;
+      function scheduleHide() {
+        clearTimeout(hideTimer);
+        // Time to move the pointer from the entry onto the graph.
+        hideTimer = setTimeout(() => {
+          preview.classList.remove("open");
+          shown = null;
+        }, 350);
+      }
+
+      /** The textbook letters of the held arguments: n of J_n(x). */
+      function heldLetters(e) {
+        const inside = e.call
+          .slice(e.callee.length)
+          .replace(/^\\left\(|\\right\)$/g, "");
+        const letters = inside.split(",");
+        return letters.filter((_, i) => i !== e.vary);
+      }
 
       function showPreview(e, row) {
+        clearTimeout(hideTimer);
+        const box = row.getBoundingClientRect();
+        preview.classList.add("open");
+        const top = Math.min(box.top, window.innerHeight - 340);
+        preview.style.top = `${Math.max(8, top)}px`;
+        preview.style.left = `${box.left - 364}px`;
+        if (shown === e) return;
+        shown = e;
         const title = preview.querySelector(".title");
         title.textContent = "";
-        staticMath(title, e.exampleTextbook);
-        const box = row.getBoundingClientRect();
-        preview.style.display = "block";
-        const top = Math.min(box.top, window.innerHeight - 230);
-        preview.style.top = `${Math.max(8, top)}px`;
-        preview.style.left = `${box.left - 296}px`;
-        draw(e);
-      }
-      function hidePreview() {
-        preview.style.display = "none";
+        staticMath(title, e.textbook);
+        // Each held argument is a slider s_{i}, starting at the sample.
+        const sliders = document.getElementById("sliders");
+        sliders.textContent = "";
+        const letters = heldLetters(e);
+        const names = e.fixed.map((_, i) => `s_{${i + 1}}`);
+        const args = [...names];
+        args.splice(e.vary, 0, e.discrete ? "n" : "x");
+        const call = `${e.callee}\\left(${args.join(",")}\\right)`;
+        const expressions = e.fixed.map((v, i) => ({
+          id: `s${i}`,
+          latex: `${names[i]}=${+v.toPrecision(4)}`,
+        }));
+        expressions.push({
+          id: "f",
+          color: "#2d70b3",
+          latex: e.discrete
+            ? `\\left(n,${call}\\right)\\operatorname{for}n=\\left[0...40\\right]`
+            : `y=${call}`,
+        });
+        mini.setExpressions(expressions);
+        e.fixed.forEach((v, i) => {
+          const label = document.createElement("label");
+          const name = document.createElement("span");
+          staticMath(name, letters[i] ?? names[i]);
+          const input = document.createElement("input");
+          input.type = "range";
+          const whole = Number.isInteger(v);
+          const span = Math.max(4, Math.abs(v) * 2);
+          input.min = String(whole ? Math.min(0, v) : v - span);
+          input.max = String(whole ? Math.max(6, v + 4) : v + span);
+          input.step = whole ? "1" : "0.01";
+          input.value = String(v);
+          const value = document.createElement("span");
+          value.className = "value";
+          value.textContent = String(+v.toPrecision(4));
+          input.oninput = () => {
+            value.textContent = input.value;
+            mini.setExpression({
+              id: `s${i}`,
+              latex: `${names[i]}=${input.value}`,
+            });
+          };
+          label.append(name, input, value);
+          sliders.append(label);
+        });
+        frame(e);
       }
 
-      function draw(e) {
-        const W = canvas.width;
-        const H = canvas.height;
-        ctx.clearRect(0, 0, W, H);
+      /** Where the curve is: the middle 90 % of the values, so a pole does not set the scale. */
+      function frame(e) {
         const [a, b] = MenuEngine.previewRange(e);
-        const count = e.discrete ? b - a : 400;
-        const pts = MenuEngine.samples(e, a, b, count);
-        const ys = pts.map(([, y]) => y).filter(Number.isFinite);
-        if (!ys.length) return;
-        // The middle 90% of the values sets the scale, so a pole does not.
-        const sorted = [...ys].sort((p, q) => p - q);
-        let lo = sorted[Math.floor(0.05 * (sorted.length - 1))];
-        let hi = sorted[Math.ceil(0.95 * (sorted.length - 1))];
+        const pts = MenuEngine.samples(e, a, b, e.discrete ? b - a : 300);
+        const ys = pts
+          .map(([, y]) => y)
+          .filter(Number.isFinite)
+          .sort((p, q) => p - q);
+        let lo = ys.length ? ys[Math.floor(0.05 * (ys.length - 1))] : -1;
+        let hi = ys.length ? ys[Math.ceil(0.95 * (ys.length - 1))] : 1;
         lo = Math.min(lo, 0);
         hi = Math.max(hi, 0);
         if (hi - lo < 1e-9) {
           hi += 1;
           lo -= 1;
         }
-        const pad = 0.12 * (hi - lo);
-        lo -= pad;
-        hi += pad;
-        const X = (x) => ((x - a) / (b - a)) * (W - 40) + 30;
-        const Y = (y) => H - 20 - ((y - lo) / (hi - lo)) * (H - 30);
-        // Axes.
-        ctx.strokeStyle = "#999";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        if (a <= 0 && b >= 0) {
-          ctx.moveTo(X(0), 6);
-          ctx.lineTo(X(0), H - 20);
-        }
-        ctx.moveTo(30, Y(0));
-        ctx.lineTo(W - 10, Y(0));
-        ctx.stroke();
-        ctx.fillStyle = "#777";
-        ctx.font = "20px Arial";
-        ctx.fillText(String(+a.toFixed(2)), 30, H - 2);
-        const right = String(+b.toFixed(2));
-        ctx.fillText(right, W - 10 - ctx.measureText(right).width, H - 2);
-        // The function.
-        ctx.strokeStyle = ctx.fillStyle = "#2d70b3";
-        ctx.lineWidth = 4;
-        if (e.discrete) {
-          for (const [x, y] of pts)
-            if (Number.isFinite(y) && y >= lo && y <= hi) {
-              ctx.beginPath();
-              ctx.arc(X(x), Y(y), 6, 0, 2 * Math.PI);
-              ctx.fill();
-            }
-          return;
-        }
-        ctx.beginPath();
-        let pen = false;
-        let last = null;
-        for (const [x, y] of pts) {
-          const inside =
-            Number.isFinite(y) &&
-            y > lo - 10 * (hi - lo) &&
-            y < hi + 10 * (hi - lo);
-          // A pole: a jump across most of the window breaks the line.
-          const jump = last !== null && Math.abs(y - last) > 2 * (hi - lo);
-          if (!inside || jump) pen = false;
-          if (inside) {
-            const py = Math.max(-50, Math.min(H + 50, Y(y)));
-            if (pen) ctx.lineTo(X(x), py);
-            else ctx.moveTo(X(x), py);
-            pen = true;
-          }
-          last = Number.isFinite(y) ? y : null;
-        }
-        ctx.save();
-        ctx.beginPath;
-        ctx.restore();
-        ctx.stroke();
+        const pad = 0.15 * (hi - lo);
+        const xpad = 0.05 * (b - a);
+        mini.setMathBounds({
+          left: a - xpad,
+          right: b + xpad,
+          bottom: lo - pad,
+          top: hi + pad,
+        });
       }
 
-      // ---- click: a row that works ----------------------------------------
+      // ---- click: insert into the graph, or into the row being edited ------
+      // Rafael, 2026-12-21: a click asks where. "Into row" types at the
+      // cursor of the row that was being edited, as Desmos's keypad does.
+      const popup = document.getElementById("popup");
+      const [toGraph, toRow] = popup.querySelectorAll("button");
+      const note = popup.querySelector(".note");
+      // The row being edited is Desmos's own focusedMathQuill (the handle
+      // the extension uses): the menu keeps focus in it, see below. The
+      // MathQuill reached from the page's Desmos.MathQuill is a second
+      // instance, and writing through it changes nothing (measured).
+      // Clicking the menu must not take the cursor out of the row: no
+      // default (focus), and Desmos must not hear it, as it deselects its
+      // row on any press outside the calculator (measured).
+      for (const el of [document.getElementById("list"), popup])
+        for (const type of ["mousedown", "pointerdown"])
+          el.addEventListener(type, (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+          });
+
+      let pending = null;
+      function openPopup(ev, what) {
+        pending = what;
+        const live = calc.focusedMathQuill?.mq !== undefined;
+        toRow.disabled = !live;
+        note.textContent = live
+          ? ""
+          : "Click into a row first to insert at its cursor.";
+        popup.classList.add("open");
+        popup.style.left = `${Math.min(ev.clientX, window.innerWidth - 190)}px`;
+        popup.style.top = `${Math.min(ev.clientY, window.innerHeight - 110)}px`;
+        ev.stopPropagation();
+      }
+      document.addEventListener("click", (ev) => {
+        if (!popup.contains(ev.target)) popup.classList.remove("open");
+      });
+
       let defined = false;
       let added = 0;
-      function insert(e) {
-        if (!defined) {
-          MenuEngine.defineAll(calc);
-          defined = true;
-        }
-        const id = `menu-${added++}`;
-        calc.setExpression({ id, latex: e.example });
-        toast(
-          `Added ${e.keys}. With the extension the row reads as the textbook writes it.`
-        );
+      function defineOnce() {
+        if (!defined) MenuEngine.defineAll(calc);
+        defined = true;
       }
+      toGraph.onclick = () => {
+        defineOnce();
+        calc.setExpression({ id: `menu-${added++}`, latex: pending.graph });
+        popup.classList.remove("open");
+        toast(`Added ${pending.keys} as a new row.`);
+      };
+      toRow.onclick = () => {
+        const mq = calc.focusedMathQuill?.mq;
+        if (!mq) return;
+        mq.write(pending.row);
+        // write() changes MathQuill only; this tells Desmos, as the
+        // extension's wolfram2desmos paste does.
+        mq.el()?._mqViewInstance?.notifyUserChangedLatex();
+        // After the write: adding the definitions redraws the list.
+        defineOnce();
+        popup.classList.remove("open");
+        toast(`Typed ${pending.keys} at the cursor.`);
+      };
       let toastTimer;
       function toast(text) {
         const t = document.getElementById("toast");

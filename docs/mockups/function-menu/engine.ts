@@ -23,6 +23,10 @@ export interface MenuEntry {
   keys: string;
   /** A row Desmos evaluates: the evaluator's name, with sample orders. */
   example?: string;
+  /** The call alone, over the textbook's letters, to type into a row. */
+  call?: string;
+  /** The name a row calls: \operatorname{BesselJ}. */
+  callee?: string;
   /** The same, in the textbook form a row shows with the extension. */
   exampleTextbook?: string;
   domain?: string;
@@ -176,6 +180,8 @@ function entryOf(f: SpecialFunction): MenuEntry | undefined {
     example: discrete
       ? `\\left(n,${callee}\\left(${at("n").join(",")}\\right)\\right)\\operatorname{for}n=\\left[0...12\\right]`
       : `y=${callee}\\left(${at("x").join(",")}\\right)`,
+    call: `${callee}\\left(${letters.join(",")}\\right)`,
+    callee,
     exampleTextbook: discrete
       ? `\\left(n,${fill(at("n"))}\\right)`
       : `y=${fill(at("x"))}`,

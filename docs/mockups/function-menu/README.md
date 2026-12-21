@@ -26,17 +26,16 @@ The page is a real Desmos graph with the menu on its right.
 
 Screenshots: `docs/assets/function-menu-mockup.png` (searching "bessel", hovering J) and `docs/assets/function-menu-mockup-sequence.png` (hovering Fₙ).
 
-## Rafael's decisions
+## Rafael's decisions (made 2026-12-21, now in the mock-up)
 
-1. **Where the menu lives.** It could:
-   - replace the Physics Lab panel, as shown here;
-   - be its own button in the pillbox;
-   - open from Desmos's keypad "functions" key.
-2. **What a click does:**
-   - add a new row (this mock-up);
-   - type the function into the row being edited, at the cursor;
-   - copy what to type.
-3. **What the hover graph uses:**
-   - one fixed example order (J₂, P₃), as here;
-   - a small slider for the order inside the preview.
-4. **What goes in the typing guide.** Is the list above right, and should it also cover Desmos's own syntax, such as lists, `for`, and restrictions?
+1. **Where the menu lives:** it replaces the Physics Lab panel.
+2. **What a click does:** a small popup asks where.
+   - **Insert into graph** adds a new row.
+   - **Insert into row** types the call at the cursor of the row being edited, as Desmos's keypad does. It is greyed out, with a hint, when no row is being edited.
+   - Measured while building it: a press anywhere outside the calculator makes Desmos deselect its row, so the menu stops its presses from reaching Desmos. The page's own `Desmos.MathQuill` is a second instance and writing through it changes nothing; the row is written through Desmos's `focusedMathQuill`, then `notifyUserChangedLatex()`, as the extension's wolfram2desmos paste does.
+3. **What the preview uses:** one sample order on a live graph. The preview is a second Desmos calculator, so dragging, scrolling to zoom and the zoom buttons are Desmos's own. Each held argument (the order n of Jₙ) is a slider under it. The preview stays open while the pointer is on it.
+4. **The typing guide** also covers Desmos's own syntax: lists, ranges, `for`, restrictions, piecewise, sliders and parametric curves. These work without the extension, so they insert like a function.
+
+Screenshots: `docs/assets/function-menu-live-preview.png` (J₃ after sliding the order; a row typed through "Insert into row") and `docs/assets/function-menu-insert-popup.png` (the popup with a row being edited).
+
+Next: build it in the extension, in place of the Physics Lab panel.
