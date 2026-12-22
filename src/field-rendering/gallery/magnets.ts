@@ -7,8 +7,8 @@
  *
  * All of it is ordinary Desmos rows, so a saved graph works the same on a
  * calculator without this extension: the lines are traced, the forces summed
- * and the magnets moved by the calculator itself, and the buttons are labels
- * on the graph. That makes what Desmos charges for the thing to design round.
+ * and the magnets moved by the calculator itself, and its sliders turn each
+ * part off, on or frozen. That makes what Desmos charges for the thing to design round.
  * Measured (docs/mockups/magnets, where the rows were worked out):
  *
  * - Moving a slider compiles again every row that depends on it, once or
@@ -210,16 +210,16 @@ const ALL_CORNERS = Array.from(
 );
 
 /**
- * Where each magnet starts, and its shape: one bar in the middle of the
- * paper, and one of each other kind as they are added.
+ * Where each magnet starts, and its shape: one bar at the origin, and one of
+ * each other kind round it as they are added.
  */
 const START = [
-  { s: 1, x: -3.5, y: 0, t: 0, a: 1.6, b: 0.5 },
-  { s: 1, x: 3.5, y: 0, t: 0, a: 1.6, b: 0.5 },
-  { s: 2, x: 0, y: 5, t: 0, a: 1.6, b: 0.5 },
-  { s: 3, x: 0, y: -5, t: 1.571, a: 1.1, b: 0.5 },
-  { s: 5, x: -6.5, y: 5, t: 0, a: 1.6, b: 0.6 },
-  { s: 7, x: 6.5, y: -5, t: 0, a: 1, b: 0.4 },
+  { s: 1, x: 0, y: 0, t: 0, a: 1.6, b: 0.5 },
+  { s: 1, x: 6, y: 0, t: 0, a: 1.6, b: 0.5 },
+  { s: 2, x: -6, y: 0, t: 0, a: 1.6, b: 0.5 },
+  { s: 3, x: 0, y: 5, t: 1.571, a: 1.1, b: 0.5 },
+  { s: 5, x: 0, y: -5, t: 0, a: 1.6, b: 0.6 },
+  { s: 7, x: 6, y: 5, t: 0, a: 1, b: 0.4 },
 ];
 
 /** How an item is drawn, over a hidden helper's defaults. */
@@ -274,7 +274,7 @@ function build() {
     latex: "",
     group: folder,
     hidden: true,
-    note: "Drag a magnet by its middle, turn it by the grey dot at its north end, and click its body to change its shape. The buttons at the top of the graph turn each part off, dynamic (it follows) or frozen (it stays as it is). Everything here is plain Desmos: it works without any extension.",
+    note: "Drag a magnet by its middle, turn it by the grey dot at its north end, and click its body to change its shape. The sliders under Controls add magnets, set how dense each part is, and turn each part off (0), dynamic (1: it follows) or frozen (2: it stays as it is). Everything here is plain Desmos: it works without any extension.",
   });
   open("controls", "Controls: 0 off, 1 dynamic, 2 frozen", false);
   slider("N_{m}", 1, 1, MAX_MAGNETS, 1);
@@ -415,6 +415,18 @@ function build() {
     ["G_{e}", "G_{ef}"],
     ["L_{2}", "L_{2f}"],
   ];
+  // Whether each part has its snapshot, 1, and whether it is still live: on,
+  // but not yet frozen. The ticker takes the snapshot once the slider says 2,
+  // and until it has, the part goes on following, so it never flickers.
+  for (const [k, m] of [
+    ["l", "M_{lines}"],
+    ["c", "M_{compass}"],
+    ["f", "M_{force}"],
+  ]) {
+    push(`z${k}`, R`z_{f${k}}=0`);
+    if (k !== "l")
+      push(`v${k}`, R`l_{v${k}}=\left\{${m}>0:1-z_{f${k}},0\right\}`);
+  }
   push("P1f", R`P_{1f}=\left[\left(0,0\right)\right]`);
   push("P2f", R`P_{2f}=\left[\left(0,0\right)\right]`);
   push("Gf", R`G_{ef}=\left[0\right]`);
@@ -475,17 +487,15 @@ function build() {
   );
   // Its places are lists of numbers, not of points: three times a frame the
   // calculator walks every point of every named list, hidden or not, for its
-  // geometry tools. Numbers it leaves alone. Frozen, the spacing is the one
-  // it was frozen at.
-  push("vfDf", R`D_{af}=1`);
-  push("vfDs", R`D_{a}=\left\{M_{field}=2:D_{af},D_{field}\right\}`);
+  // geometry tools. Numbers it leaves alone. Frozen, the copy is not brought
+  // up to date and nothing here has anything to do.
   // Off, a list has to be short: behind a condition that is false, Desmos
   // works out every one of its values all the same. on says when it is not;
   // otherwise [1...0], which Desmos counts down, leaves two values a side.
   const along = (from: string, to: string, on: string) =>
-    R`D_{a}\left(\left[1...\left\{${on}:1+\operatorname{floor}\left(\frac{${from}}{D_{a}}\right)+\operatorname{floor}\left(\frac{${to}}{D_{a}}\right),0\right\}\right]-1-\operatorname{floor}\left(\frac{${from}}{D_{a}}\right)\right)`;
+    R`D_{field}\left(\left[1...\left\{${on}:1+\operatorname{floor}\left(\frac{${from}}{D_{field}}\right)+\operatorname{floor}\left(\frac{${to}}{D_{field}}\right),0\right\}\right]-1-\operatorname{floor}\left(\frac{${from}}{D_{field}}\right)\right)`;
   const grid = (each: string, on: string) =>
-    R`\left[${each}\operatorname{for}x=${along("W_{field}", "W_{field}", on)},y=${along("9.5", "9.2", on)}\right]`;
+    R`\left[${each}\operatorname{for}x=${along("W_{field}", "W_{field}", on)},y=${along("11", "11", on)}\right]`;
   push("vfGx", R`A_{x}=${grid("x", "M_{field}>0")}`);
   push("vfGy", R`A_{y}=${grid("y", "M_{field}>0")}`);
   // How many magnets cover a point. The formula is for the field outside, so
@@ -500,7 +510,7 @@ function build() {
     "vfO",
     R`i_{o}\left(x,y\right)=i_{n}\left(x\cos\left(T_{v}\right)+y\sin\left(T_{v}\right),y\cos\left(T_{v}\right)-x\sin\left(T_{v}\right)\right)`
   );
-  // An arrow is one number, so that a frozen field is one list: a thousand
+  // An arrow is one number, so that the field is one list: a thousand
   // steps of strength in the tens, the direction (0 to 2 pi) in the rest.
   push(
     "vfU",
@@ -514,11 +524,9 @@ function build() {
   // length, a quarter of a second here.
   push(
     "vfL",
-    R`A_{l}=${grid(R`\left\{i_{o}\left(x-X_{v},y-Y_{v}\right)=0:a_{n}\left(B_{j}\left(\left(x,y\right),P_{1v},P_{2v},G_{v},L_{2v},B_{ev}\right)\right),-1\right\}`, "M_{field}=1")}`
+    R`A_{l}=${grid(R`\left\{i_{o}\left(x-X_{v},y-Y_{v}\right)=0:a_{n}\left(B_{j}\left(\left(x,y\right),P_{1v},P_{2v},G_{v},L_{2v},B_{ev}\right)\right),-1\right\}`, "M_{field}>0")}`
   );
-  push("vfF", R`A_{f}=\left[0\right]`);
-  push("vfS", R`A_{s}=\left\{M_{field}=2:A_{f},A_{l}\right\}`);
-  push("vfT", R`A_{u}=\operatorname{floor}\left(\frac{A_{s}}{10}\right)`);
+  push("vfT", R`A_{u}=\operatorname{floor}\left(\frac{A_{l}}{10}\right)`);
   push(
     "vfC",
     R`A_{c}=\operatorname{rgb}\left(205-0.12A_{u},214-0.17A_{u},226-0.07A_{u}\right)`
@@ -538,11 +546,11 @@ function build() {
   );
   push(
     "vfP",
-    R`a_{p}\left(p,c,s,h\right)=a_{q}\left(p,D_{a}\left(-c,-s\right),D_{a}\left(s,-c\right),h\right)`
+    R`a_{p}\left(p,c,s,h\right)=a_{q}\left(p,D_{field}\left(-c,-s\right),D_{field}\left(s,-c\right),h\right)`
   );
   push(
     "vfA",
-    R`a_{p}\left(\left(A_{x},A_{y}\right),\cos\left(A_{s}-10A_{u}\right),\sin\left(A_{s}-10A_{u}\right),\left\{A_{u}\ge0:0.18+0.00028A_{u}\right\}\right)`,
+    R`a_{p}\left(\left(A_{x},A_{y}\right),\cos\left(A_{l}-10A_{u}\right),\sin\left(A_{l}-10A_{u}\right),\left\{A_{u}\ge0:0.18+0.00028A_{u}\right\}\right)`,
     {
       hidden: false,
       fill: true,
@@ -555,7 +563,7 @@ function build() {
   // ---- Field lines -------------------------------------------------------
   open("lines", "Engine: field lines");
   const src = (live: string, frozen: string) =>
-    R`\left\{M_{lines}=2:${frozen},${live}\right\}`;
+    R`\left\{z_{fl}=1:${frozen},${live}\right\}`;
   push("lP1", R`Q_{1}=${src(...SNAP[0])}`);
   push("lP2", R`Q_{2}=${src(...SNAP[1])}`);
   push("lG", R`Q_{g}=${src(...SNAP[2])}`);
@@ -700,20 +708,20 @@ function build() {
   // ---- Compasses ---------------------------------------------------------
   open("compass", "Engine: compasses");
   push("cDf", R`D_{cf}=2`);
-  push("cDs", R`D_{c}=\left\{M_{compass}=2:D_{cf},D_{grid}\right\}`);
+  push("cDs", R`D_{c}=\left\{z_{fc}=1:D_{cf},D_{grid}\right\}`);
   const every = (reach: number, on: string) =>
     R`-${reach}+D_{c}\left(\left[1...\left\{${on}:1+\operatorname{floor}\left(\frac{${2 * reach}}{D_{c}}\right),0\right\}\right]-1\right)`;
   const dots = (each: string, on: string) =>
-    R`\left[${each}\operatorname{for}x=${every(10, on)},y=${every(8, on)}\right]`;
+    R`\left[${each}\operatorname{for}x=${every(12, on)},y=${every(10, on)}\right]`;
   push("cgx", R`C_{x}=${dots("x", "M_{compass}>0")}`);
   push("cgy", R`C_{y}=${dots("y", "M_{compass}>0")}`);
   push("ct", R`c_{t}\left(b\right)=\arctan\left(b.y,b.x\right)`);
   push(
     "cl",
-    R`C_{l}=${dots(R`c_{t}\left(B_{j}\left(\left(x,y\right),P_{1g},P_{2g},G_{g},L_{2g},B_{eg}\right)\right)`, "M_{compass}=1")}`
+    R`C_{l}=${dots(R`c_{t}\left(B_{j}\left(\left(x,y\right),P_{1g},P_{2g},G_{g},L_{2g},B_{eg}\right)\right)`, "l_{vc}=1")}`
   );
   push("cf", R`C_{f}=\left[0\right]`);
-  push("ca", R`C_{a}=\left\{M_{compass}=2:C_{f},C_{l}\right\}`);
+  push("ca", R`C_{a}=\left\{z_{fc}=1:C_{f},C_{l}\right\}`);
   push(
     "cn",
     R`c_{n}\left(p,d,w\right)=\operatorname{polygon}\left(p+d,p+0.22w,p-0.22w\right)`
@@ -814,7 +822,7 @@ function build() {
   // Softened, so two poles that touch pull hard but not infinitely.
   push(
     "Fi",
-    R`F_{i}=${upTo(R`\left\{M_{force}=1:\operatorname{length}\left(O_{g}\right),M_{motion}=1:\operatorname{length}\left(O_{g}\right),0\right\}`)}`
+    R`F_{i}=${upTo(R`\left\{l_{vf}=1:\operatorname{length}\left(O_{g}\right),M_{motion}=1:\operatorname{length}\left(O_{g}\right),0\right\}`)}`
   );
   push(
     "Bx",
@@ -851,7 +859,7 @@ function build() {
   push("Fst", R`F_{sh}=\left[0\right]`);
   push("Fc", R`F_{sc}=\left[\left(0,0\right)\right]`);
   const shown = (live: string, frozen: string) =>
-    R`\left\{M_{force}=2:${frozen},${live}\right\}`;
+    R`\left\{z_{ff}=1:${frozen},${live}\right\}`;
   push("Sx", R`H_{x}=${shown("F_{x}", "F_{sf}")}`);
   push("Sy", R`H_{y}=${shown("F_{y}", "F_{sg}")}`);
   push("St", R`H_{t}=${shown("T_{q}", "F_{sh}")}`);
@@ -1021,157 +1029,18 @@ function build() {
 
   // ---- Freezing ----------------------------------------------------------
   // Frozen reads a snapshot, so what is frozen costs nothing to drag past.
-  open("freeze", "Engine: the buttons");
-  const snapLines = [
-    ...SNAP.map(([live, f]) => R`${f}\to ${live}`),
-    R`B_{ef}\to B_{e}`,
-  ].join(",");
-  const cycle = (m: string, snap = "") =>
-    R`${m}\to\operatorname{mod}\left(${m}+1,3\right)${snap ? `,${snap}` : ""}`;
+  open("freeze", "Engine: freezing");
   push(
-    "btV",
-    R`b_{t0}=${cycle("M_{field}", R`A_{f}\to A_{s},D_{af}\to D_{a}`)}`
+    "snl",
+    R`u_{sl}=${[...SNAP, ["B_{e}", "B_{ef}"]]
+      .map(([live, f]) => R`${f}\to ${live}`)
+      .join(",")},z_{fl}\to1`
   );
-  push("btL", R`b_{t1}=${cycle("M_{lines}", snapLines)}`);
-  // Its angles are only worked out while it is dynamic, so frozen keeps
-  // the last ones.
+  push("snc", R`u_{sc}=C_{f}\to C_{a},D_{cf}\to D_{c},z_{fc}\to1`);
   push(
-    "btC",
-    R`b_{t2}=${cycle("M_{compass}", R`C_{f}\to C_{a},D_{cf}\to D_{c}`)}`
+    "snf",
+    R`u_{sf}=F_{sf}\to H_{x},F_{sg}\to H_{y},F_{sh}\to H_{t},F_{sc}\to H_{c},z_{ff}\to1`
   );
-  push(
-    "btF",
-    R`b_{t3}=${cycle(
-      "M_{force}",
-      R`F_{sf}\to H_{x},F_{sg}\to H_{y},F_{sh}\to H_{t},F_{sc}\to H_{c}`
-    )}`
-  );
-  push("btE", R`b_{t4}=${cycle("M_{earth}")}`);
-  push("btM", R`b_{t5}=M_{motion}\to3-M_{motion}`);
-  push("btP", R`b_{t6}=N_{m}\to\min\left(${MAX_MAGNETS},N_{m}+1\right)`);
-  push("btQ", R`b_{t7}=N_{m}\to\max\left(1,N_{m}-1\right)`);
-
-  // ---- On the graph ------------------------------------------------------
-  open("buttons", "Buttons on the graph");
-  push(
-    "strip",
-    R`\operatorname{polygon}\left(\left(-60,9.75\right),\left(60,9.75\right),\left(60,60\right),\left(-60,60\right)\right)`,
-    {
-      hidden: false,
-      color: "#f4f6f9",
-      fill: true,
-      fillOpacity: 1,
-      lines: false,
-    }
-  );
-  push("rule", R`y=9.75`, {
-    hidden: false,
-    color: "#c9d1dc",
-    lineWidth: 1,
-    lineOpacity: "1",
-  });
-  const button = (
-    id: string,
-    x: string,
-    label: string,
-    action: string,
-    when: string,
-    color: string,
-    size = 0.9
-  ) =>
-    push(id, R`\left(${x}\right)${when}`, {
-      hidden: false,
-      points: true,
-      lines: false,
-      pointSize: 0,
-      label,
-      labelSize: size,
-      labelOrientation: "above",
-      color,
-      click: action,
-    });
-  const OFF = "#9a9a9a";
-  const ON = "#1d7a46";
-  const ICE = "#2c66ac";
-  const three = (
-    id: string,
-    x: string,
-    name: string,
-    m: string,
-    action: string
-  ) => {
-    const states = [
-      ["off", OFF],
-      ["dynamic", ON],
-      ["frozen", ICE],
-    ];
-    states.forEach(([word, color], k) =>
-      button(
-        `${id}${k}`,
-        x,
-        `${name}: ${word}`,
-        action,
-        R`\left\{${m}=${k}\right\}`,
-        color
-      )
-    );
-  };
-  button(
-    "g_m1",
-    "-7.8,10.65",
-    "Magnets: dynamic",
-    "b_{t5}",
-    R`\left\{M_{motion}=1\right\}`,
-    ON
-  );
-  button(
-    "g_m2",
-    "-7.8,10.65",
-    "Magnets: frozen",
-    "b_{t5}",
-    R`\left\{M_{motion}=2\right\}`,
-    ICE
-  );
-  three("g_v", "-3,10.65", "Field", "M_{field}", "b_{t0}");
-  three("g_l", "1.7,10.65", "Lines", "M_{lines}", "b_{t1}");
-  three("g_c", "7.2,10.65", "Compasses", "M_{compass}", "b_{t2}");
-  three("g_f", "-7.8,9.85", "Forces", "M_{force}", "b_{t3}");
-  three("g_e", "-3,9.85", "Earth", "M_{earth}", "b_{t4}");
-  button("g_p", "1.7,9.85", "＋ magnet", "b_{t6}", "", "#222222");
-  button("g_q", "7.2,9.85", "－ magnet", "b_{t7}", "", "#222222");
-
-  // Density: a knob on a short track each. Grey while its layer is off.
-  ["field", "lines", "compass"].forEach((name, k) => {
-    const x = -10 + 6.8 * k;
-    const title = ["Field", "Line", "Compass"][k];
-    const on = R`\left\{M_{${name}}>0:1,0.35\right\}`;
-    push(`d_t${k}`, R`\left(${num(x)},11.9\right)`, {
-      hidden: false,
-      points: true,
-      lines: false,
-      pointSize: 0,
-
-      label: `${title} density`,
-      labelSize: 0.9,
-      labelOrientation: "right",
-      color: "#4a5568",
-    });
-    push(`d_r${k}`, R`\left(${num(x + 3.75)}+2.4t,11.9\right)`, {
-      hidden: false,
-      color: "#b4bfcc",
-      lineWidth: 4,
-      lineOpacity: "1",
-      domain: ["0", "1"],
-    });
-    push(`d_k${k}`, R`\left(${num(x + 3.45)}+0.3q_{${name}},11.9\right)`, {
-      hidden: false,
-      points: true,
-      dragMode: "X",
-      color: "#2c66ac",
-      pointSize: 12,
-      pointOpacity: on,
-    });
-  });
 
   // ---- Handles, last so they are on top ----------------------------------
   open("handles", "Handles");
@@ -1249,7 +1118,7 @@ function build() {
     ],
     [R`M_{lines}>0`, NO_POINT, ["Ls", "z0"]],
     [R`M_{lines}>0`, NONE, ["cs", "qs", "is", "fs", "gs", "ai", "ks"]],
-    [R`M_{field}>0`, NONE, ["vfS", "vfT"]],
+    [R`M_{field}>0`, NONE, ["vfT"]],
     [R`M_{compass}>0`, NONE, ["ca"]],
   ];
   for (const [when, none, keys] of gates)
@@ -1282,8 +1151,6 @@ const PARTS: Readonly<Record<string, string>> = {
   Fh: "forces2",
   Tr: "forces3",
   Th: "forces4",
-  strip: "buttons1",
-  rule: "buttons2",
 };
 const HANDLE = /^[hrk]\d$/;
 
@@ -1321,15 +1188,9 @@ function named(
     scene: scene.map((item): SceneItem => {
       const drawn = item.hidden !== true;
       const key = PARTS[item.key] ?? item.key;
-      const button =
-        drawn && PARTS[item.key] === undefined && !HANDLE.test(key);
       return {
         ...item,
-        key: button
-          ? `buttons3${key}`
-          : drawn && HANDLE.test(key)
-            ? `handle${key}`
-            : key,
+        key: drawn && HANDLE.test(key) ? `handle${key}` : key,
         latex: own(item.latex),
         ...(item.colorLatex && { colorLatex: own(item.colorLatex) }),
         ...(item.click && { click: own(item.click) }),
@@ -1344,10 +1205,21 @@ function named(
           : {}),
       };
     }),
-    /** Moving: a fresh copy, then a step from it, by turns. */
+    /**
+     * Moving: a fresh copy, then a step from it, by turns. Then each part's
+     * snapshot, taken when its slider reaches 2 (compasses and forces wait
+     * for a fresh copy) and let go when it leaves.
+     */
     ticker: {
       handlerLatex: own(
-        R`\left\{M_{motion}=1:\left\{w_{s}=w_{0}:u_{im},w_{p}=1:u_{im},u_{cp}\right\},M_{force}=1:\left\{\left|w_{s}-w_{0}\right|>0:u_{cp}\right\},M_{compass}=1:\left\{\left|w_{s}-w_{0}\right|>0:u_{cp}\right\}\right\},\left\{M_{field}=1:\left\{\left|w_{s}-w_{1}\right|>0:u_{cv}\right\}\right\},\left\{M_{earth}=1:u_{pin}\right\}`
+        [
+          R`\left\{M_{motion}=1:\left\{w_{s}=w_{0}:u_{im},w_{p}=1:u_{im},u_{cp}\right\},l_{vf}=1:\left\{\left|w_{s}-w_{0}\right|>0:u_{cp}\right\},l_{vc}=1:\left\{\left|w_{s}-w_{0}\right|>0:u_{cp}\right\}\right\}`,
+          R`\left\{M_{field}=1:\left\{\left|w_{s}-w_{1}\right|>0:u_{cv}\right\},M_{field}=2:\left\{w_{1}=-1:u_{cv}\right\},\left|w_{1}+1\right|>0:w_{1}\to-1\right\}`,
+          R`\left\{M_{lines}=2:\left\{z_{fl}=0:u_{sl}\right\},z_{fl}=1:z_{fl}\to0\right\}`,
+          R`\left\{M_{compass}=2:\left\{z_{fc}=0:\left\{w_{s}=w_{0}:u_{sc}\right\}\right\},z_{fc}=1:z_{fc}\to0\right\}`,
+          R`\left\{M_{force}=2:\left\{z_{ff}=0:\left\{w_{s}=w_{0}:u_{sf}\right\}\right\},z_{ff}=1:z_{ff}\to0\right\}`,
+          R`\left\{M_{earth}=1:u_{pin}\right\}`,
+        ].join(",")
       ),
       minStepLatex: "30",
       owner: own("u_{cp}"),
@@ -1373,7 +1245,7 @@ export function magnets(space: GalleryPreset["space"]): GalleryPreset {
     groups,
     ticker,
     drawsField: true,
-    view: { x: 0, y: 1.5, halfWidth: 11, halfHeight: 11 },
+    view: { x: 0, y: 0, halfWidth: 11, halfHeight: 11 },
     onPaper: true,
     palette: "plasma",
     // Fixed, and well below the poles' own: by those, all else is the one dark

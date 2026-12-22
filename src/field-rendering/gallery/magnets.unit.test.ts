@@ -66,7 +66,7 @@ const POINTS = [
 test.each([1, 2, 5, 6, 7])(
   "the shader's field of shape %i is its edges' own",
   (shape) => {
-    const set = { "S_{m1}": shape, "T_{m1}": 0.7 };
+    const set = { "S_{m1}": shape, "T_{m1}": 0.7, "X_{m1}": -3.5 };
     const field = shaderField(set);
     for (const [x, y] of POINTS) {
       const want = summed(magnetEdges(reader(set)), x, y);
