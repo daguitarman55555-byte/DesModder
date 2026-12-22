@@ -134,7 +134,9 @@ window.Assemble = (() => {
     run.t = 0;
     const on = steps.slice(0, k + 1),
       s = steps[k];
-    parts = on.filter((x) => x.part).map((x) => x.part);
+    // a part is in the hand until it is on: only then does the system have it
+    run.held = s.part && k > 0 ? s.part : null;
+    parts = on.filter((x) => x.part && x.part !== run.held).map((x) => x.part);
     state = JSON.parse(run.state);
     const ids = new Set(on.flatMap((x) => [x.comp?.id, ...(x.more ?? [])]));
     ckt.comps = run.comps.filter((c) => ids.has(c.id));
@@ -142,7 +144,9 @@ window.Assemble = (() => {
     ckt.grow = new Map((s.wires ?? []).map((W) => [W, 0.001]));
     playing = false;
     syncPlay();
-    selected = s.part?.id ?? null;
+    selected = run.held ? null : (s.part?.id ?? null);
+    run.joints = null;
+    Joints.clear();
     ckt.sel.clear();
     if (s.comp) ckt.sel.add(s.comp.id);
     rebuild();
@@ -158,7 +162,48 @@ window.Assemble = (() => {
       fitBounds(v);
       run.seen = v;
     }
+    // where it will be, and what will hold it there
+    if (run.held) {
+      const less = parts;
+      parts = [...less, s.part];
+      rebuild();
+      run.to = placeOf(s);
+      run.joints = Joints.of(s.part);
+      parts = less;
+      rebuild();
+    }
     fly(s);
+  }
+  /** it is let go: from here on the system has it */
+  function join() {
+    const p = run.held;
+    run.held = null;
+    parts = [...parts, p];
+    state = { ...JSON.parse(run.state), ...state };
+    selected = p.id;
+    rebuild();
+    resetEnergy();
+    renderPanel();
+    Joints.made(p);
+  }
+  /** the places it goes to, and the part held between them */
+  function draw(m) {
+    if (!run?.held || !run.joints?.length) return;
+    const e = Math.min(1, run.t / FLY),
+      pts = run.joints.map((r) => m.px(...r));
+    for (const p of pts) Joints.socket(octx, p, e >= 1);
+    if (e < 1) return;
+    // hooked at one end, and drawn out from there to where it ends
+    const u = Math.min(1, (run.t - FLY) / PULL),
+      f = u * u * (3 - 2 * u),
+      out = (a, b) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f],
+      [a, b] = pts;
+    Joints.preview(
+      octx,
+      run.held.type,
+      b ? [a, out(a, b)] : pts,
+      out(a, run.to ? m.px(...run.to) : a)
+    );
   }
   // ---------------------------------------------------------------- the part on its way
   const placeOf = (s) => {
@@ -188,7 +233,7 @@ window.Assemble = (() => {
           ? "chip:" + s.comp.props.def.name
           : s.comp.type,
       item = document.querySelector(`.part[data-part="${CSS.escape(key)}"]`),
-      to = placeOf(s);
+      to = run.joints?.[0] ?? run.to ?? placeOf(s);
     if (!item || !to) return;
     const box = item.closest("details");
     if (box) box.open = true;
@@ -217,17 +262,19 @@ window.Assemble = (() => {
       h.top + z.y - (a.top + a.height / 2),
     ];
   }
-  const FLY = 0.9;
+  const FLY = 0.9,
+    PULL = 0.5; // s, drawn out from its first joint
   function step(real) {
     CartBuild.step(real);
     if (!run) return;
-    if (!run.hold || run.t < FLY + 0.8) run.t += real;
+    if (!run.hold || run.t < FLY + PULL + 0.3) run.t += real;
     const u = Math.min(1, run.t / FLY),
       e = u * u * (3 - 2 * u);
     if (run.ghost) {
       run.ghost.style.transform = `translate(${run.way[0] * e}px,${run.way[1] * e}px) scale(${1 - 0.35 * e})`;
       run.ghost.style.opacity = u < 1 ? 0.95 : 0;
     }
+    if (run.held && run.t > FLY + (run.joints?.length ? PULL : 0)) join();
     const n = ckt.grow.size,
       p = Math.min(1, Math.max(0, (run.t - FLY) / 0.7)) * n;
     let i = 0;
@@ -252,6 +299,7 @@ window.Assemble = (() => {
     ckt.comps = r.comps;
     ckt.wires = r.wires;
     ckt.grow = null;
+    Joints.clear();
     ckt.sel.clear();
     selected = null;
     presetNote = r.note;
@@ -330,6 +378,7 @@ window.Assemble = (() => {
     };
   }
   return {
+    draw,
     start,
     stop,
     step,

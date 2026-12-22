@@ -2478,7 +2478,8 @@
       function place(type, m) {
         saveState();
         presetNote = null;
-        const at = [m.x, m.y];
+        const at = [m.x, m.y],
+          to = Joints.find(type, at); // what it takes hold of, as it was shown
         if (type === "anchor")
           addPart("anchor", {
             props: { x: +m.x.toFixed(2), y: +m.y.toFixed(2) },
@@ -2492,56 +2493,23 @@
           state[`${p.id}:x`] = { q: m.x, w: 0 };
           state[`${p.id}:y`] = { q: m.y, w: 0 };
         } else if (type === "slider") {
-          const c = cartAt(at);
-          if (!c)
+          if (!to)
             return toast(
               "Drop the sliding mass inside a cart's body: it rides on that cart."
             );
-          const [lx, ly] = toLocal(c.id, ...at);
           const p = addPart("slider", {
-            parent: c.id,
-            props: { ox: +lx.toFixed(2), oy: +ly.toFixed(2) },
+            parent: to.on[0].id,
+            props: { ox: to.ox, oy: to.oy },
           });
           state[`${p.id}:u`] = { q: 0, w: 0 };
         } else if (type === "rod" || type === "elastic") {
-          const host =
-            pulleyMassNear(at, 40) ??
-            nearest(at, (p) => p.type === "gears", 70) ??
-            nearest(
-              at,
-              (p) => ["anchor", "rod", "elastic", "slider"].includes(p.type),
-              60
-            ) ??
-            cartAt(at) ??
-            nearest(at, (p) => p.type === "cart", 140);
-          if (!host)
+          if (!to)
             return toast(
               "Drop it near a pivot, a cart, a sliding mass or a bob: that is what it hangs from."
             );
-          let ox = 0,
-            oy = 0,
-            base;
-          if (host.type === "gears") {
-            // on the driven gear's face, turning with it
-            let [lx, ly] = toLocal(host.id, ...at);
-            const r = Math.hypot(lx, ly),
-              R = host.props.r2 * 0.9;
-            if (r > R) [lx, ly] = [(lx * R) / r, (ly * R) / r];
-            ox = +lx.toFixed(2);
-            oy = +ly.toFixed(2);
-            base = local(host.id, ox, oy);
-          } else if (host.type === "cart") {
-            const [lx, ly] = toLocal(host.id, ...at);
-            ox = +Math.max(
-              -host.props.w / 2,
-              Math.min(host.props.w / 2, lx)
-            ).toFixed(2);
-            oy = +Math.max(
-              -host.props.h / 2,
-              Math.min(host.props.h / 2, ly)
-            ).toFixed(2);
-            base = local(host.id, ox, oy);
-          } else base = posOf(host.id);
+          const { ox, oy } = to,
+            host = to.on[0],
+            base = to.pts[0];
           let dx = m.x - base[0],
             dy = m.y - base[1];
           if (Math.hypot(dx, dy) < 0.3) {
@@ -2559,26 +2527,14 @@
           state[`${p.id}:th`] = { q: th, w: 0 };
           if (type === "elastic") state[`${p.id}:r`] = { q: len, w: 0 };
         } else if (type === "spring") {
-          const carts = parts.filter((p) => p.type === "cart" && !p.props.Rb);
-          const a = nearest(at, (p) => p.type === "cart" && !p.props.Rb, 240);
-          if (!a)
+          if (!to)
             return toast(
               "Drop the spring beside a cart on a flat track (or between two)."
             );
-          const ax = posOf(a.id)[0];
-          const right = m.x > ax;
-          const others = carts.filter(
-            (c) =>
-              c !== a &&
-              Math.abs(c.props.y - a.props.y) < 0.05 &&
-              posOf(c.id)[0] > ax === right
-          );
-          others.sort(
-            (u, v) =>
-              Math.abs(posOf(u.id)[0] - ax) - Math.abs(posOf(v.id)[0] - ax)
-          );
-          const b = others[0];
-          if (b && Math.abs(posOf(b.id)[0] - ax) > Math.abs(m.x - ax) - 0.01) {
+          const { right } = to,
+            [a, b] = to.on,
+            ax = posOf(a.id)[0];
+          if (b) {
             const [Lc, Rc] = right ? [a, b] : [b, a];
             addPart("spring", {
               parent: Lc.id,
@@ -2601,13 +2557,8 @@
             });
           }
         } else if (type === "magnet") {
-          const bobs = parts
-            .filter(isBob)
-            .map((p) => ({ p, d: pxDist(posOf(p.id), at) }))
-            .sort((u, v) => u.d - v.d);
-          if (bobs.length < 2 || bobs[1].d > 260)
-            return toast("Drop the magnet pair between two bobs.");
-          addPart("magnet", { parent: bobs[0].p.id, other: bobs[1].p.id });
+          if (!to) return toast("Drop the magnet pair between two bobs.");
+          addPart("magnet", { parent: to.on[0].id, other: to.on[1].id });
         } else if (type === "pulley") {
           const p = addPart("pulley", {
             props: { x: +m.x.toFixed(2), y: +m.y.toFixed(2) },
@@ -2628,16 +2579,9 @@
           });
           state[`${p.id}:psi`] = { q: 0, w: 0 };
         } else if (type === "charge") {
-          let host =
-            pulleyMassNear(at, 40) ??
-            nearest(
-              at,
-              (p) => isBob(p) || p.type === "slider" || p.type === "anchor",
-              40
-            ) ??
-            cartAt(at);
-          if (!host)
-            host = addPart("anchor", {
+          const host =
+            to?.on[0] ??
+            addPart("anchor", {
               props: { x: +m.x.toFixed(2), y: +m.y.toFixed(2) },
             });
           addPart("charge", { parent: host.id });
@@ -2651,17 +2595,11 @@
             },
           });
         } else if (type === "idler") {
-          const host =
-            nearest(
-              at,
-              (p) => p.type === "slider" || p.type === "anchor",
-              45
-            ) ?? cartAt(at);
+          const host = to?.on[0];
           if (host && host.type !== "anchor") {
-            const [lx, ly] = toLocal(host.id, ...at);
             addPart("idler", {
               parent: host.id,
-              props: { ox: +lx.toFixed(2), oy: +ly.toFixed(2) },
+              props: { ox: to.ox, oy: to.oy },
             });
           } else {
             const a =
@@ -2680,48 +2618,35 @@
           );
           return;
         } else if (type === "link") {
-          const two = parts
-            .filter((p) => p.type === "slider" && p.props.dir !== 1)
-            .map((p) => ({ p, d: pxDist(posOf(p.id), at) }))
-            .sort((u, v) => u.d - v.d);
-          const b = two.slice(1).find((x) => x.p.parent === two[0].p.parent);
-          if (!b || two[0].d > 260)
+          if (!to)
             return toast(
               "Drop the spring between two sliding masses that ride on the same cart."
             );
-          addPart("link", { parent: two[0].p.id, other: b.p.id });
+          addPart("link", { parent: to.on[0].id, other: to.on[1].id });
         } else if (type === "gearbox") {
-          const s = nearest(at, (p) => p.type === "slider", 80);
-          const mo = parts.find((p) => p.type === "motor" && p.props.Im > 0);
-          if (!s || !mo || !(byId(s.parent)?.props.Rb > 0))
+          if (!to)
             return toast(
               "The gear train needs a sliding mass on a cart in a bowl to sit on, and a motor with its own rotor."
             );
-          addPart("gearbox", { parent: s.id, other: mo.id });
-        } else if (
-          type === "motor" &&
-          nearest(at, (p) => p.type === "slider", 30)
-        ) {
-          // on a sliding mass it is a bench motor: a rotor of its own
-          const s = nearest(at, (p) => p.type === "slider", 30);
-          addPart("motor", {
-            parent: s.id,
-            props: { ox: 0, oy: 0, Im: 0.5, bm: 0.1 },
-          });
+          addPart("gearbox", { parent: to.on[0].id, other: to.on[1].id });
         } else if (type === "motor") {
-          const c = cartAt(at) ?? nearest(at, (p) => p.type === "cart", 160);
-          if (!c || parts.some((o) => o.type === "motor" && o.parent === c.id))
+          if (!to)
             return toast("Drop the motor on a cart that has no motor yet.");
-          const [lx, ly] = toLocal(c.id, ...at);
+          const c = to.on[0];
+          // on a sliding mass it is a bench motor: a rotor of its own
           const p = addPart("motor", {
             parent: c.id,
-            props: { ox: +lx.toFixed(2), oy: +ly.toFixed(2), rho: c.props.rw },
+            props:
+              c.type === "slider"
+                ? { ox: 0, oy: 0, Im: 0.5, bm: 0.1 }
+                : { ox: to.ox, oy: to.oy, rho: c.props.rw },
           });
-          state[`${p.id}:Q`] = { q: 0, w: 0 };
+          if (c.type === "cart") state[`${p.id}:Q`] = { q: 0, w: 0 };
         }
         selected = parts[parts.length - 1].id;
         rebuild();
         takeSnapshot();
+        Joints.made(parts[parts.length - 1]);
       }
       graphEl.addEventListener(
         "dragover",
@@ -3909,6 +3834,7 @@
     <script src="blast.js"></script>
     <script src="rays.js"></script>
     <script src="room.js"></script>
+    <script src="joints.js"></script>
     <script src="assemble.js"></script>
     <script src="ease.js"></script>
   </body>

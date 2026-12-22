@@ -1,20 +1,22 @@
 /*
  * The exam's cart put together by hand: forty-odd pieces, each carried from the palette to its place
  * in the one drawing the cart has from the first piece to the last (Rafael, 2026-12-22: "a
- * continuous video of you placing things"). Springs and wires are pulled from one end to the
- * other. exam-draw.js asks `piece` for each bit it draws. The whole system stands still behind
+ * continuous video of you placing things"). A piece is held over the places it fixes to, clicks
+ * in, and is bolted, pinned or plugged there; springs and wires are hooked at one end, pulled
+ * out and hooked at the other, one at a time. exam-draw.js says where the joints are, and asks `piece` for each bit it draws. The whole system stands still behind
  * it, with every number it will have, and runs when the last piece is on.
  */
 window.CartBuild = (() => {
-  // name, where it is in the palette, what is said, and "pull" for what is drawn out between ends
+  // name, where it is in the palette, what is said, and how many springs or wires are
+  // drawn out between their two ends
   const PIECES = [
     ["bowl", "ground", "The bowl it will roll in"],
     ["axle", "rod", "The axle"],
     ["wheel1", "cart", "The front wheel, a solid disk"],
     ["wheel2", "cart", "The rear wheel"],
     ["hull", "cart", "The chassis, of mass M"],
-    ["strut1", "spring", "A spring and a damper carry it at the front", "pull"],
-    ["strut2", "spring", "And at the back", "pull"],
+    ["strut1", "spring", "A spring and a damper carry it at the front", 2],
+    ["strut2", "spring", "And at the back", 2],
     ["mounts", "spring", "A shelf with springs, for the motor"],
     ["housing", "slider", "The motor's housing rides on them"],
     ["pole1", "magnet", "A north pole of the stator"],
@@ -26,37 +28,32 @@ window.CartBuild = (() => {
     ["res", "resistor", "A resistor"],
     ["ind", "inductor", "An inductor"],
     ["cap", "capacitor", "A capacitor"],
-    ["wires", "label", "Wires, round the loop and down to the brushes", "pull"],
+    ["wires", "label", "Wires, round the loop and down to the brushes", 4],
     ["carrier", "slider", "A sprung carrier for the gears"],
     ["gear1", "gears", "The small gear"],
     ["gear2", "gears", "The large gear meshes with it"],
-    ["ktau", "elastic", "A springy shaft from the motor to the gears", "pull"],
+    ["ktau", "elastic", "A springy shaft from the motor to the gears", 1],
     ["diff", "gearbox", "The differential on the axle"],
-    [
-      "shaft",
-      "gearbox",
-      "The drive shaft, from the gears to the wheels",
-      "pull",
-    ],
+    ["shaft", "gearbox", "The drive shaft, from the gears to the wheels", 4],
     ["shelf", "ground", "A shelf inside the chassis"],
     ["mc", "slider", "The mass m on its rollers"],
-    ["kmc", "link", "A spring from the motor's housing to it", "pull"],
+    ["kmc", "link", "A spring from the motor's housing to it", 1],
     [
       "foil",
       "slider",
       "A thin foil of a decaying nucleus: each decay kicks the mass",
     ],
     ["tank", "tub", "The water tank"],
-    ["kt", "elastic", "Four springs hold it", "pull"],
-    ["kc", "link", "A spring joins it to the mass", "pull"],
+    ["kt", "elastic", "Four springs hold it", 4],
+    ["kc", "link", "A spring joins it to the mass", 1],
     ["water", "tap", "Water"],
     ["arm", "rod", "An arm up from the motor's housing"],
     ["support", "anchor", "The pendulum's support"],
-    ["ks", "link", "A spring between them", "pull"],
-    ["k0", "link", "And one to the chassis", "pull"],
-    ["b1", "elastic", "The first spring of the pendulum", "pull"],
+    ["ks", "link", "A spring between them", 1],
+    ["k0", "link", "And one to the chassis", 1],
+    ["b1", "elastic", "The first spring of the pendulum", 1],
     ["mag1", "magnet", "A magnet hangs on it, in the water"],
-    ["b2", "elastic", "The second spring", "pull"],
+    ["b2", "elastic", "The second spring", 1],
     ["mag2", "magnet", "And a second magnet, pulled by the first"],
     ["lid", "resistor", "A cover for the circuit: zoom in to look behind it"],
     ["notes", null, "Angles, axes and forces: it is complete"],
@@ -77,10 +74,18 @@ window.CartBuild = (() => {
     lid: [520, 480, 760],
     notes: null,
   };
-  const GO = 0.45, // to the palette, s
-    CARRY = 0.85,
-    PULL = 0.55,
-    REST = 0.4;
+  const GO = 0.4, // to the palette, s
+    CARRY = 0.75, // to just off its place
+    LOOKS = 0.22, // held there, over what it goes to
+    SNAP = 0.14,
+    FIX = 0.26, // each bolt, at most
+    HOOK = 0.16,
+    PULL = 0.42,
+    MOVE = 0.16, // to the next spring
+    POUR = 1.3,
+    REST = 0.28;
+  const STRAND = HOOK + PULL + HOOK + MOVE;
+  const clamp = (u) => Math.max(0, Math.min(1, u));
   const ease = (u) => ((u = Math.max(0, Math.min(1, u))), u * u * (3 - 2 * u));
   let run = null;
 
@@ -101,7 +106,7 @@ window.CartBuild = (() => {
       view: [...view],
       time: t,
       from: null,
-      now: { fly: 0, pull: 0 },
+      now: { fly: 0, snap: 0, after: -9 },
     };
     playing = false;
     syncPlay();
@@ -118,7 +123,8 @@ window.CartBuild = (() => {
     run.at = k;
     run.t = 0;
     run.last = run.tip ?? run.last;
-    run.target = null;
+    run.target = run.first = run.end = null;
+    run.now = { fly: 0, snap: 0, after: -9 };
     const [name, type, words] = PIECES[k];
     run.text.textContent = words;
     run.count.textContent = `${k + 1} / ${PIECES.length}`;
@@ -156,26 +162,39 @@ window.CartBuild = (() => {
       H = (W * calcHost.clientHeight) / calcHost.clientWidth;
     return [x - W, x + W, y - H * 1.08, y + H * 0.92];
   }
+  /** the joints of a piece, as exam-draw.js gives them this frame: [kind, place] */
+  const jointsOf = (name) => run.plan?.[name] ?? [];
+  const fixFor = (n) => Math.min(FIX, 1.2 / Math.max(1, n));
   const secsOf = (k) => {
-    const [name, , , pull] = PIECES[k];
+    const [name, , , pulls] = PIECES[k];
     if (name === "notes") return 2.2;
-    return GO + CARRY + (pull ? (name === "wires" ? 1.3 : PULL) : 0) + REST;
+    const n = jointsOf(name).length,
+      on = GO + CARRY;
+    if (pulls) return on + pulls * STRAND + REST;
+    if (name === "water") return on + POUR + REST;
+    return on + LOOKS + SNAP + n * fixFor(n) + REST;
   };
   function step(real) {
     if (!run) return;
-    if (!run.hold || run.t < secsOf(run.at) - 0.05) run.t += real;
-    const [name, , , pull] = PIECES[run.at],
-      far = name === "wires" ? 1.3 : PULL;
+    const whole = secsOf(run.at);
+    if (!run.hold || run.t < whole - 0.05) run.t += real;
+    const [name, , , pulls] = PIECES[run.at],
+      t = run.t - GO - CARRY,
+      snap = pulls ? 1 : clamp((t - LOOKS) / SNAP);
     run.now = {
-      fly: ease((run.t - GO) / CARRY),
-      pull: pull ? ease((run.t - GO - CARRY) / far) : 1,
       seen: run.t > GO,
+      fly: ease((run.t - GO) / CARRY),
+      // drawn in faster and faster, a little too far, and back
+      snap: snap < 1 ? snap * snap : 1,
+      after: t - (pulls ? 0 : LOOKS + SNAP), // s since it was on, or the first end hooked
+      done: run.t >= whole - REST,
     };
     hand();
-    if (!run.hold && run.t >= secsOf(run.at))
+    if (!run.hold && run.t >= whole)
       run.at === PIECES.length - 1 ? stop(true) : put(run.at + 1);
   }
-  /** the hand: to the palette, back with the piece, and along what it pulls */
+  const mix = (a, b, e) => [a[0] + (b[0] - a[0]) * e, a[1] + (b[1] - a[1]) * e];
+  /** the hand: to the palette, back with the piece, and to each joint */
   function hand() {
     const h = calcHost.getBoundingClientRect(),
       it = run.item?.getBoundingClientRect(),
@@ -183,26 +202,60 @@ window.CartBuild = (() => {
         ? [it.left + it.width / 2 - h.left, it.top + it.height / 2 - h.top]
         : [h.width / 2, h.height + 60];
     run.home = home;
-    const mix = (a, b, e) => [
-        a[0] + (b[0] - a[0]) * e,
-        a[1] + (b[1] - a[1]) * e,
-      ],
-      go = ease(run.t / GO),
-      to = run.target ?? home;
+    const { seen, fly, after } = run.now,
+      name = PIECES[run.at][0],
+      go = ease(run.t / GO);
     let p = mix(run.last ?? [h.width / 2, h.height / 2], home, go);
-    if (run.now.seen) p = mix(home, to, run.now.fly);
-    if (run.now.fly === 1 && run.now.pull < 1 && run.end) p = run.end;
+    if (seen)
+      p = PIECES[run.at][3] ? mix(home, run.first ?? home, fly) : held();
+    if (fly === 1 && run.end) p = run.end;
+    else if (after > 0 && name !== "water") {
+      // from joint to joint
+      const J = jointsOf(name),
+        k = after / fixFor(J.length),
+        i = Math.min(J.length - 1, Math.floor(k));
+      if (J.length)
+        p = mix(
+          i ? J[i - 1][1] : (run.target ?? home),
+          J[i][1],
+          ease((k - i) * 3)
+        );
+    }
     run.tip = p;
     run.hand.style.transform = `translate(${h.left + p[0]}px,${h.top + p[1]}px)`;
-    run.hand.style.opacity = PIECES[run.at][0] === "notes" ? 0 : 1;
-    run.item?.classList.toggle("picked", go > 0.9 && run.now.fly < 1);
+    run.hand.style.opacity = name === "notes" ? 0 : 1;
+    run.item?.classList.toggle("picked", go > 0.9 && fly < 1);
   }
+  /** where a carried piece is: from the palette to just off its place, and in */
+  function held() {
+    const to = run.target ?? run.home,
+      { fly, snap } = run.now,
+      off = mix([0, 0], FROM[PIECES[run.at][0]] ?? [0, -46], 1 - snap);
+    return mix(run.home, [to[0] + off[0], to[1] + off[1]], fly);
+  }
+  // the side a piece comes in from, on the screen; from above unless it says so
+  const FROM = {
+    wheel1: [-56, 0],
+    wheel2: [56, 0],
+    pole1: [46, 0],
+    pole2: [-46, 0],
+    foil: [-46, 0],
+    carrier: [0, -56],
+    ind: [30, -34],
+    res: [30, -34],
+  };
   const has = (name) => {
     const i = AT.get(name);
-    return (
-      i < run.at || (i === run.at && run.now.fly === 1 && run.now.pull === 1)
-    );
+    return i < run.at || (i === run.at && run.now.done);
   };
+  /** the start of a frame: where everything will be joined, and the size of a pixel */
+  function frame(plan, u) {
+    run.plan = plan;
+    run.s = Math.max(0.6, Math.min(1.5, u(1.1)));
+    run.strand = 0;
+    run.marks = [];
+    run.end = null;
+  }
   /** draws a piece where it is now: on the cart, in the hand, or not yet */
   function piece(c, name, at, draw) {
     const i = AT.get(name);
@@ -213,26 +266,31 @@ window.CartBuild = (() => {
       c.globalAlpha = ease((run.t - 0.2) / 0.9);
       draw();
     } else if (PIECES[i][3]) {
-      run.target ??= at;
+      // its ends are where the drawing puts them, so it is asked even before it is there
+      run.half = true;
+      draw();
+      run.half = false;
+    } else if (name === "water") {
+      run.target = [at[0], at[1] - run.s * 175];
       if (run.now.fly === 1) {
-        run.half = run.now.pull;
+        const e = run.now.done ? 1 : ease(pourOf()),
+          top = at[1] + run.s * (100 - 220 * e);
+        c.beginPath();
+        c.rect(0, top, calcHost.clientWidth, calcHost.clientHeight);
+        c.clip();
         draw();
-        run.half = null;
       }
     } else {
       run.target = at;
       if (run.now.seen) {
         // small in the palette, its own size by the time it is over the drawing
         const e = run.now.fly,
-          z = Math.min(1, 0.35 + 1.1 * e) + 0.05 * Math.sin(Math.PI * e),
-          [x, y] = [
-            run.home[0] + (at[0] - run.home[0]) * e,
-            run.home[1] + (at[1] - run.home[1]) * e,
-          ];
+          z = Math.min(1, 0.35 + 1.1 * e),
+          [x, y] = held();
         c.translate(x, y);
         c.scale(z, z);
         c.translate(-at[0], -at[1]);
-        if (e < 1) {
+        if (run.now.snap < 1) {
           c.shadowColor = "rgba(26,32,44,.28)";
           c.shadowBlur = 14;
           c.shadowOffsetY = 6;
@@ -242,18 +300,106 @@ window.CartBuild = (() => {
     }
     c.restore();
   }
+  const pourOf = () => clamp((run.t - GO - CARRY) / POUR);
+  /** over the pieces: the places this one goes to, and its joints being made */
+  function over(c) {
+    const [name, , , pulls] = PIECES[run.at],
+      { seen, fly, snap, after } = run.now;
+    if (name === "notes") return;
+    if (name === "water") return seen && pouring(c);
+    if (pulls) {
+      if (seen && fly < 1 && run.first)
+        Joints.coil(
+          c,
+          [run.tip[0] - 16, run.tip[1]],
+          [run.tip[0] + 16, run.tip[1]]
+        );
+      for (const [p, u, kind] of run.marks)
+        u > 0
+          ? Joints.fasten(c, p, kind, u, run.s)
+          : seen && Joints.socket(c, p, fly === 1);
+      return;
+    }
+    const J = jointsOf(name),
+      off = run.target && mix(run.target, held(), 1);
+    J.forEach(([kind, p], i) => {
+      const u = after / fixFor(J.length) - i;
+      if (after > 0 && u > 0)
+        return Joints.fasten(c, p, kind, Math.min(1, u), run.s);
+      if (!seen) return;
+      if (fly > 0.75 && snap < 1)
+        Joints.guide(
+          c,
+          [p[0] + off[0] - run.target[0], p[1] + off[1] - run.target[1]],
+          p
+        );
+      Joints.socket(c, p, fly > 0.75);
+    });
+    // it clicks in
+    if (after > 0 && after < 0.3 && run.target)
+      for (const [, p] of J.length ? J : [[0, run.target]])
+        Joints.ring(c, p, 8 + 70 * after, "#2f855a", 2.5, 1 - after / 0.3);
+  }
+  function pouring(c) {
+    const [x, y] = held(),
+      s = run.s,
+      e = pourOf(),
+      on = e > 0 && e < 1;
+    if (e === 1) return;
+    c.save();
+    if (on) {
+      c.fillStyle = "rgba(111,159,204,.75)";
+      c.fillRect(x - 24 * s, y + 6 * s, 7 * s, (258 - 190 * ease(e)) * s);
+    }
+    c.translate(x, y);
+    c.rotate(on ? -0.9 : 0);
+    c.beginPath();
+    c.moveTo(-20 * s, -18 * s);
+    c.lineTo(20 * s, -18 * s);
+    c.lineTo(15 * s, 18 * s);
+    c.lineTo(-15 * s, 18 * s);
+    c.closePath();
+    c.fillStyle = "#cbd5e0";
+    c.fill();
+    c.lineWidth = 2;
+    c.strokeStyle = "#1a1a1a";
+    c.stroke();
+    c.restore();
+  }
+  /** how far the next spring or wire is out, and its ends for the hand and the hooks */
+  function strand(a, b) {
+    const k = run.strand++,
+      t = run.now.after - k * STRAND,
+      f = run.now.fly < 1 ? 0 : ease((t - HOOK) / PULL),
+      kind = PIECES[run.at][0] === "wires" ? "plug" : "hook";
+    if (k === 0) run.first = a;
+    const live = run.now.fly === 1 && t > 0;
+    if (live) run.marks.push([a, clamp(t / HOOK), kind]);
+    if (live || (k === 0 && run.now.seen))
+      run.marks.push([b, clamp((t - HOOK - PULL) / HOOK), kind]);
+    if (k === 0 && !live && run.now.seen) run.marks.push([a, 0, kind]);
+    // on the way to the next one
+    if (live) run.end = b;
+    else if (run.now.fly === 1 && t > -MOVE)
+      run.end = mix(run.end ?? a, a, ease((t + MOVE) / MOVE));
+    octx.globalAlpha = live && f > 0 ? 1 : 0;
+    return f;
+  }
   /** a line or a spring that is being pulled out, as far as the hand is */
   function reach(P) {
-    if (!run || run.half == null || run.half === 1) return P;
-    const Q = partOf(P, Math.max(0.001, run.half));
+    if (!run?.half) return P;
+    const f = strand(P[0], P.at(-1));
+    if (f <= 0 || f === 1) return P;
+    const Q = partOf(P, Math.max(0.001, f));
     run.end = Q.at(-1);
     return Q;
   }
   function stretch(a, b) {
-    if (!run || run.half == null || run.half === 1) return [a, b];
-    const f = Math.max(0.02, run.half);
-    b = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
-    run.end = b;
+    if (!run?.half) return [a, b];
+    const f = strand(a, b);
+    if (f === 1) return [a, b];
+    b = mix(a, b, Math.max(0.02, f));
+    if (f > 0) run.end = b;
     return [a, b];
   }
   function stop(play = false) {
@@ -335,6 +481,8 @@ window.CartBuild = (() => {
     has,
     reach,
     stretch,
+    frame,
+    over,
     /** 1 while the circuit and the nuclei lie open, 0 once they are covered */
     get uncovered() {
       return run.at === PIECES.length - 1 ? 1 - ease(run.t / 0.8) : 1;

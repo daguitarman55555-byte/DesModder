@@ -367,6 +367,10 @@ air density for the whole board. The air is not heated by blasts, only by flames
 - The exam cart is put together by hand (`cart-build.js`): forty-odd pieces, each carried from
   the palette to its place in the cart's one drawing, springs and wires pulled from end to end.
   The numbers are the finished cart's from the start; it stands still until the last piece is on.
+- **Joining** (`joints.js`): while a part is held, the places it can go to light up, the one it
+  will take turns green and shows the part there, and when it is let go a bolt turns in, a pin goes
+  through or a hook closes. `Joints.find` is the one rule for what takes hold of what: it draws the
+  preview and it places the part. In the cart, `exam-draw.js` lists each piece's joints.
 
 ## Not yet
 

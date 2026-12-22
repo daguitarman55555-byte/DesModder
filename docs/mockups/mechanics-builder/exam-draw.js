@@ -105,8 +105,8 @@ function drawExam(m, cart, dtSim) {
     P.forEach((a, i) => (i ? c.lineTo(a[0], a[1]) : c.moveTo(a[0], a[1])));
     if (close) c.closePath();
   };
-  const line = (P, wd = 1.5, col = EX_INK, dash) => {
-    path(CartBuild.on ? CartBuild.reach(P) : P);
+  const line = (P, wd = 1.5, col = EX_INK, dash, whole) => {
+    path(CartBuild.on && !whole ? CartBuild.reach(P) : P);
     c.lineWidth = u(wd);
     c.strokeStyle = col;
     if (dash) c.setLineDash(dash.map(u));
@@ -128,7 +128,7 @@ function drawExam(m, cart, dtSim) {
   // a hollow bar: ink, then a paler and thinner stroke down its middle
   const beam = (P, wd = 12, col = EX_INK, close = false, inner = EX_BEAM) => {
     c.lineJoin = "miter";
-    path(P, close);
+    path(CartBuild.on && !close ? CartBuild.reach(P) : P, close);
     c.lineWidth = u(wd);
     c.strokeStyle = col;
     c.stroke();
@@ -204,16 +204,23 @@ function drawExam(m, cart, dtSim) {
     c.stroke();
   };
   const damper = (a, b, col = EX_INK) => {
+    if (CartBuild.on) [a, b] = CartBuild.stretch(a, b);
     const at = (s, l) => {
       const dx = b[0] - a[0],
         dy = b[1] - a[1],
         L = Math.hypot(dx, dy) || 1e-6;
       return [a[0] + dx * s - (dy / L) * u(l), a[1] + dy * s + (dx / L) * u(l)];
     };
-    line([a, at(0.5, 0)], 2, col);
-    line([at(0.5, -8), at(0.5, 8)], 2.4, col);
-    line([at(0.32, -12), at(0.68, -12), at(0.68, 12), at(0.32, 12)], 2, col);
-    line([at(0.68, 0), b], 2, col);
+    line([a, at(0.5, 0)], 2, col, null, true);
+    line([at(0.5, -8), at(0.5, 8)], 2.4, col, null, true);
+    line(
+      [at(0.32, -12), at(0.68, -12), at(0.68, 12), at(0.32, 12)],
+      2,
+      col,
+      null,
+      true
+    );
+    line([at(0.68, 0), b], 2, col, null, true);
   };
   const shelf = (f, x0, x1, y, h = 12) => {
     shape([f(x0, y), f(x1, y), f(x1, y + h), f(x0, y + h)], "#fff");
@@ -376,7 +383,50 @@ function drawExam(m, cart, dtSim) {
   // ---- wheels, axle and suspension (the wheels' own frame, at φ)
   const roll = (-(Rb - rw) / rw) * phi; // rolling without slipping
   const W = (x, y) => Wf(x, y);
-  const hd = wb / 2;
+  const hd = wb / 2,
+    Sx = (X) => (X - 883) / PX;
+  /*
+   * How each piece is fixed to what is there already. Springs, shafts and wires are not listed:
+   * they are held at their two ends. The bolts stay, and show from near by.
+   */
+  const bolts = (f, ...at) => at.map((p) => ["bolt", f(...p)]);
+  const joints = {
+    wheel1: [["pin", W(-hd, 0)]],
+    wheel2: [["pin", W(hd, 0)]],
+    mounts: bolts(C, [414, 706], [715, 718]),
+    housing: [455, 566, 677].map((x) => ["hook", H(x, 645)]),
+    pole1: bolts(H, [413, 458], [413, 552]),
+    pole2: bolts(H, [687, 458], [687, 552]),
+    armature: [["pin", H(565, 521)]],
+    brushes: [["pin", H(565, 594)]],
+    res: [["plug", C(387, 347)]],
+    ind: [["plug", C(492, 347)]],
+    carrier: bolts(C, [762, 731], [896, 731]),
+    gear1: bolts(G, [774, 680]),
+    gear2: [...bolts(G, [848, 680]), ["set", G(801, 634)]],
+    diff: [989, 1093].map((X) => ["pin", W(Sx(X), 0)]),
+    shelf: bolts(C, [819, 577], [1005, 577]),
+    mc: [888, 938].map((x) => ["set", MC(x, 572)]),
+    foil: [["set", MC(869, 540)]],
+    arm: bolts(H, [640, 417]),
+    mag1: [["hook", m.px(...posOf(R.b1.id))]],
+    mag2: [["hook", m.px(...posOf(R.b2.id))]],
+    lid: bolts(C, [308, 324], [610, 324], [610, 382], [308, 382]),
+  };
+  if (CartBuild.on) CartBuild.frame(joints, u);
+  /** bolts of the pieces that are on */
+  const fixings = () => {
+    const s = Math.max(0.5, Math.min(1.5, u(1.1)));
+    for (const [name, J] of Object.entries(joints)) {
+      if (!has(name)) continue;
+      const a = name !== "lid" ? close : CartBuild.on ? 1 : 1 - inMotor;
+      if (a > 0.02)
+        faded(a, () => {
+          for (const [kind, p] of J)
+            if (kind === "bolt") Joints.fasten(c, p, kind, 1, s);
+        });
+    }
+  };
   piece("axle", W(0, -0.5), () => {
     beam(
       [W(-hd + 0.62, -0.5), W(hd - 0.62, -0.5)],
@@ -431,19 +481,20 @@ function drawExam(m, cart, dtSim) {
     ga = val(gb, "ga"),
     n12 = gb.props.r1 / gb.props.r2;
   const inkG = tint(gb);
-  const Sx = (X) => (X - 883) / PX;
   piece("shaft", W(Sx(955), 0), () => {
     beam([W(-hd + 0.7, 0), W(Sx(925), 0)], 9, inkG);
     spring(W(Sx(925), 0), W(Sx(985), 0), 5, 13, inkG, n12 * ga);
     beam([W(Sx(1095), 0), W(hd - 0.7, 0)], 9, inkG);
     // a stripe on the shaft shows it turning
-    for (const [xa, xb, ang] of [
-      [760, 920, n12 * ga],
-      [1100, 1180, -roll],
-    ]) {
-      const y = 0.035 * Math.sin(ang);
-      if (Math.cos(ang) > 0) line([W(Sx(xa), y), W(Sx(xb), y)], 1.6, "#555");
-    }
+    if (has("shaft"))
+      for (const [xa, xb, ang] of [
+        [760, 920, n12 * ga],
+        [1100, 1180, -roll],
+      ]) {
+        const y = 0.035 * Math.sin(ang);
+        if (Math.cos(ang) > 0)
+          line([W(Sx(xa), y), W(Sx(xb), y)], 1.6, "#555", null, true);
+      }
   });
   piece("diff", W(Sx(1041), 0), () => {
     shape(
@@ -785,7 +836,7 @@ function drawExam(m, cart, dtSim) {
     const w0 = 2,
       joins = C(455, 392);
     piece("wires", joins, () =>
-      line([C(317, 374), C(317, 347), C(354, 347)], w0, inkE)
+      line([C(317, 368), C(317, 347), C(354, 347)], w0, inkE)
     );
     piece("eps", C(317, 381), () => {
       if (mo.props.f) {
@@ -1271,6 +1322,8 @@ function drawExam(m, cart, dtSim) {
     );
   }
   halo = null;
+  fixings();
+  if (CartBuild.on) CartBuild.over(c);
   return true;
 }
 
