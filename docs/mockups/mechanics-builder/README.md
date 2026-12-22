@@ -200,3 +200,35 @@ break; a bob feels the water as lumped buoyancy, added mass and drag.
 - Imported geometry.
 - Sending equations to graph rows.
 - Screenshots: the browser pane was hidden for most of this session, so none are committed yet.
+
+## Circuits
+
+Drag electrical parts onto the graph and drag from pin to pin. `circuit-core.js`
+solves them (nodal analysis, TR-BDF2 in time, Newton for diodes and
+transistors); `circuit.js` is the editor and the tie to the machines.
+
+- **Wires.** Let go on a pin, on another wire (joins them) or on empty space (a
+  dot to go on from). Shift takes a whole group D0, D1, D2… at once. _Named
+  wires_ with the same name are one wire.
+- **Chips.** Shift-drag a box around parts, name it, _Make a chip_. Its named
+  wires are its pins. Double-click looks inside that copy while it runs; Escape
+  comes back. Changing one changes every copy. Chips stay in the browser.
+- **Keys.** R turns, Ctrl+D copies, Delete deletes, Ctrl+Z undoes.
+- **Machines.** A motor turns its own flywheel or anything in the mechanics that
+  turns or rolls. It adds K·i, its rotor's inertia and its friction to that
+  coordinate, and gets back its speed: pushed from outside it is a generator.
+- **Power.** Batteries, AC, generators, a water wheel (under a tap or a leaking
+  tank), solar cells (the _sun_ box, and lamps nearby as 1/r²), and plutonium
+  heat through a thermocouple with its Peltier cooling.
+- **Sparks.** A coil's current cannot stop at once: an opened switch reaches
+  3 kV across its 1 mm gap, the air breaks down, and the arc burns off the
+  coil's energy.
+
+Logic runs on events: a gate is looked at only when an input changed, so a
+processor costs what changes in it.
+
+Idealised: gates run from a hidden 5 V supply (outputs behind 100 Ω); wires have
+no resistance; the dots in a wire move with the logarithm of its current; a
+water wheel meets each drop once, without a splash; motor and mechanics swap
+torque and speed once a step (2880 a second). The precise mode leaves circuits
+out.

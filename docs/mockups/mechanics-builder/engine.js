@@ -3116,7 +3116,13 @@ var MechEngine = (() => {
           add1(
             i,
             // a dry bearing needs about a quarter more to start than to turn
-            { torque: p2.props.Tc, mus: 1.25, muk: 1, reach, m },
+            {
+              torque: p2.props.Tc,
+              mus: 1.25,
+              muk: 1,
+              reach,
+              m,
+            },
             `T_{c${kp}}\\left|\\dot{${letter}}_{${kp}}\\right|`
           );
         }
@@ -3955,8 +3961,19 @@ var MechEngine = (() => {
         r[i] = 0;
       }
     };
+    const ext = {
+      on: false,
+      f: new Float64Array(n),
+      m: new Float64Array(n),
+      b: new Float64Array(n),
+    };
     const dyn = (q, w, MM, r) => {
       dynFn(q, w, p, MM, r);
+      if (ext.on)
+        for (let i = 0; i < n; i++) {
+          MM[i * n + i] += ext.m[i];
+          r[i] += ext.b[i] * w[i] - ext.f[i];
+        }
       if (mags.length) magnets(q, r);
       if (ropeList.length) ropesF(q, w, r);
       if (anyTouch) touchF(q, w, r);
@@ -3989,6 +4006,12 @@ var MechEngine = (() => {
     const auxOut = new Float64Array(3);
     const aux = (q, w, out) => {
       auxFn(q, w, p, out);
+      if (ext.on)
+        for (let i = 0; i < n; i++) {
+          out[0] += (ext.m[i] * w[i] * w[i]) / 2;
+          out[1] += (ext.b[i] * w[i] * w[i]) / 2;
+          out[2] += ext.f[i] * w[i];
+        }
       if (mags.length) out[0] += magnets(q, null);
       if (ropeList.length) {
         const [U, Dr] = ropesF(q, w, null);
@@ -4207,6 +4230,7 @@ var MechEngine = (() => {
       pdd,
       sys,
       clock,
+      ext,
       setTime,
       ddSetTime,
       ddDyn,

@@ -540,6 +540,7 @@ function drawOverlay(dtSim) {
     if (layers.current) drawCurrent(m, dtSim);
     if (layers.forces) drawForces(m);
     drawGhost(m, dtSim);
+    drawCircuit(m, dtSim);
   } catch (e) {
     console.warn("overlay:", e.stack ?? e);
   }

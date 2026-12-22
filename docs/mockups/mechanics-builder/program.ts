@@ -229,6 +229,8 @@ export interface Program {
   p: Float64Array;
   /** the time alternating supplies read; rk4 moves it on */
   clock: { t: number };
+  /** torque, inertia and friction a circuit adds to each coordinate */
+  ext: { on: boolean; f: Float64Array; m: Float64Array; b: Float64Array };
   setTime(t: number): void;
   ddSetTime(t: DD): void;
   pdd: DD[];
@@ -702,6 +704,16 @@ export function program(sys: System): Program {
     }
   };
 
+  /**
+   * What a circuit's motor or generator adds to one coordinate: a torque held
+   * for a step (its mean current times K), its rotor's inertia, its friction.
+   */
+  const ext = {
+    on: false,
+    f: new Float64Array(n),
+    m: new Float64Array(n),
+    b: new Float64Array(n),
+  };
   const dyn = (
     q: Float64Array,
     w: Float64Array,
@@ -709,6 +721,11 @@ export function program(sys: System): Program {
     r: Float64Array
   ) => {
     dynFn(q, w, p, MM, r);
+    if (ext.on)
+      for (let i = 0; i < n; i++) {
+        MM[i * n + i] += ext.m[i];
+        r[i] += ext.b[i] * w[i] - ext.f[i];
+      }
     if (mags.length) magnets(q, r);
     if (ropeList.length) ropesF(q, w, r);
     if (anyTouch) touchF(q, w, r);
@@ -742,6 +759,12 @@ export function program(sys: System): Program {
   const auxOut = new Float64Array(3);
   const aux = (q: Float64Array, w: Float64Array, out: Float64Array) => {
     auxFn(q, w, p, out);
+    if (ext.on)
+      for (let i = 0; i < n; i++) {
+        out[0] += (ext.m[i] * w[i] * w[i]) / 2;
+        out[1] += (ext.b[i] * w[i] * w[i]) / 2;
+        out[2] += ext.f[i] * w[i];
+      }
     if (mags.length) out[0] += magnets(q, null);
     if (ropeList.length) {
       const [U, Dr] = ropesF(q, w, null);
@@ -978,6 +1001,7 @@ export function program(sys: System): Program {
     pdd,
     sys,
     clock,
+    ext,
     setTime,
     ddSetTime,
     ddDyn,

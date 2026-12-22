@@ -1,0 +1,1313 @@
+/*
+ * Circuits with real wires, solved by Kirchhoff's laws (Rafael, 2026-12-21).
+ *
+ * Ideal wires join pins into nets; the unknowns are the nets' voltages and the
+ * equations say that no current is lost at any net. Every branch is written as
+ * i = g·v + s, so sources and coils need no unknowns of their own. Time goes by
+ * TR-BDF2: second order, and stable however fast a part is. Diodes and
+ * transistors are solved by Newton's method.
+ *
+ * Nets that only meet through ground or through a gate's input cannot disturb
+ * each other, so each such island has its own small matrix, factored again only
+ * when a conductance changes. That is what lets hundreds of gates run live.
+ *
+ * Runs in the page and in node.
+ */
+const Circuit = (() => {
+  const GAMMA = 2 - Math.SQRT2,
+    D = GAMMA / 2,
+    B0 = Math.SQRT2 / 4, // the method's weights for an integral over a step
+    VT = 0.025852; // kT/e at 300 K
+  const VDD = 5,
+    ROUT = 100;
+  const SIGMA = 5.670374e-8;
+
+  const num = (label, unit, def, min = 0) => ({ label, unit, def, min });
+  /** pins: [x, y] in grid units; a two-pin part lies along x */
+  const two = [
+    [-2, 0],
+    [2, 0],
+  ];
+  const gate = (n) =>
+    n === 1
+      ? [
+          [-2, 0],
+          [2, 0],
+        ]
+      : [
+          [-2, 1],
+          [-2, -1],
+          [2, 0],
+        ];
+  const PARTS = {
+    battery: {
+      name: "Battery",
+      pins: two,
+      group: "Sources",
+      props: {
+        eps: num("voltage", "V", 9, -1e6),
+        r: num("internal resistance", "Ω", 0.2, 1e-3),
+      },
+    },
+    ac: {
+      name: "AC source",
+      pins: two,
+      group: "Sources",
+      props: {
+        eps: num("peak voltage", "V", 9),
+        f: num("frequency", "Hz", 1),
+        r: num("internal resistance", "Ω", 0.2, 1e-3),
+      },
+    },
+    solar: {
+      name: "Solar cell",
+      pins: two,
+      group: "Sources",
+      props: {
+        area: num("area", "cm²", 100, 0.01),
+        eta: num("light turned into charge", "", 0.9),
+        cells: num("cells in series", "", 10, 1),
+        r: num("series resistance", "Ω", 0.2, 1e-3),
+      },
+    },
+    teg: {
+      name: "Nuclear heat generator",
+      pins: two,
+      group: "Sources",
+      props: {
+        heat: num("decay heat now", "W", 60),
+        life: num("half-life", "years", 87.7, 1e-9),
+        S: num("Seebeck coefficient", "V/K", 0.05),
+        r: num("resistance", "Ω", 2, 1e-3),
+        k: num("heat leak", "W/K", 0.12, 1e-6),
+        Ch: num("heat capacity", "J/K", 0.4, 1e-3),
+      },
+    },
+    resistor: {
+      name: "Resistor",
+      pins: two,
+      group: "Basic",
+      props: { R: num("resistance", "Ω", 10, 1e-3) },
+    },
+    capacitor: {
+      name: "Capacitor",
+      pins: two,
+      group: "Basic",
+      props: {
+        C: num("capacitance", "F", 0.05, 1e-12),
+        v0: num("starting voltage", "V", 0, -1e6),
+      },
+    },
+    inductor: {
+      name: "Coil",
+      pins: two,
+      group: "Basic",
+      props: {
+        L: num("inductance", "H", 1, 1e-9),
+        r: num("wire resistance", "Ω", 0.1, 0),
+      },
+    },
+    lamp: {
+      name: "Lamp",
+      pins: two,
+      group: "Basic",
+      props: {
+        P: num("rated power", "W", 5, 1e-3),
+        V: num("rated voltage", "V", 9, 0.01),
+      },
+    },
+    fuse: {
+      name: "Fuse",
+      pins: two,
+      group: "Basic",
+      props: { I: num("rated current", "A", 2, 1e-6) },
+    },
+    ammeter: { name: "Ammeter", pins: two, group: "Basic", props: {} },
+    voltmeter: { name: "Voltmeter", pins: two, group: "Basic", props: {} },
+    ground: { name: "Ground", pins: [[0, 1]], group: "Basic", props: {} },
+    switch: { name: "Switch", pins: two, group: "Control", props: {} },
+    button: { name: "Push button", pins: two, group: "Control", props: {} },
+    relay: {
+      name: "Relay",
+      pins: [
+        [-2, 1],
+        [-2, -1],
+        [2, 0],
+        [2, 1],
+        [2, -1],
+      ],
+      group: "Control",
+      props: {
+        R: num("coil resistance", "Ω", 50, 1e-3),
+        L: num("coil inductance", "H", 0.5, 1e-9),
+        on: num("pulls in at", "A", 0.05, 1e-9),
+        off: num("lets go at", "A", 0.02, 0),
+      },
+    },
+    touch: {
+      name: "Touch switch",
+      pins: two,
+      group: "Control",
+      props: { reach: num("closes when a body is within", "m", 0.25, 0) },
+    },
+    ldr: {
+      name: "Light sensor",
+      pins: two,
+      group: "Control",
+      props: {
+        R10: num("resistance at 1 W/m²", "Ω", 2000, 1e-3),
+        a: num("steepness", "", 0.8),
+      },
+    },
+    diode: {
+      name: "Diode",
+      pins: two,
+      group: "Electronics",
+      props: {
+        Is: num("saturation current", "A", 1e-12, 1e-30),
+        n: num("ideality", "", 1, 0.5),
+      },
+    },
+    led: {
+      name: "LED",
+      pins: two,
+      group: "Electronics",
+      props: {
+        nm: num("wavelength", "nm", 625, 200),
+        I: num("rated current", "A", 0.02, 1e-6),
+      },
+    },
+    npn: {
+      name: "Transistor NPN",
+      pins: [
+        [-2, 0],
+        [0, 2],
+        [0, -2],
+      ],
+      group: "Electronics",
+      props: {
+        beta: num("current gain", "", 150, 1),
+        Is: num("saturation current", "A", 1e-14, 1e-30),
+      },
+    },
+    nmos: {
+      name: "Transistor MOSFET",
+      pins: [
+        [-2, 0],
+        [0, 2],
+        [0, -2],
+      ],
+      group: "Electronics",
+      props: {
+        Vt: num("threshold", "V", 2, -100),
+        k: num("strength", "A/V²", 0.5, 1e-9),
+      },
+    },
+    clock: {
+      name: "Clock",
+      pins: [[2, 0]],
+      group: "Logic (5 V)",
+      props: { f: num("frequency", "Hz", 2, 1e-6) },
+    },
+    not: { name: "NOT", pins: gate(1), group: "Logic (5 V)", props: {} },
+    and: { name: "AND", pins: gate(2), group: "Logic (5 V)", props: {} },
+    or: { name: "OR", pins: gate(2), group: "Logic (5 V)", props: {} },
+    nand: { name: "NAND", pins: gate(2), group: "Logic (5 V)", props: {} },
+    nor: { name: "NOR", pins: gate(2), group: "Logic (5 V)", props: {} },
+    xor: { name: "XOR", pins: gate(2), group: "Logic (5 V)", props: {} },
+    dff: {
+      name: "Memory bit (D flip-flop)",
+      pins: [
+        [-2, 1],
+        [-2, -1],
+        [2, 1],
+        [2, -1],
+      ],
+      group: "Logic (5 V)",
+      props: {},
+    },
+    motor: {
+      name: "Motor / generator",
+      pins: two,
+      group: "Machines",
+      props: {
+        K: num("motor constant K", "N·m/A", 0.3, 0),
+        R: num("winding resistance", "Ω", 1, 1e-3),
+        L: num("winding inductance", "H", 0.01, 1e-9),
+        J: num("own flywheel", "kg·m²", 0.01, 1e-9),
+        b: num("bearing friction", "N·m·s", 0.0005, 0),
+        ratio: num("turns per turn of what it drives", "", 1, -1e4),
+      },
+    },
+    turbine: {
+      name: "Water turbine",
+      pins: two,
+      group: "Machines",
+      props: {
+        K: num("generator constant K", "N·m/A", 0.6, 0),
+        R: num("winding resistance", "Ω", 1, 1e-3),
+        L: num("winding inductance", "H", 0.01, 1e-9),
+        J: num("wheel's inertia", "kg·m²", 0.02, 1e-9),
+        b: num("bearing friction", "N·m·s", 0.002, 0),
+        Rt: num("wheel radius", "m", 0.35, 0.02),
+      },
+    },
+  };
+  const LOGIC = {
+    not: (a) => a ^ 1,
+    and: (a, b) => a & b,
+    or: (a, b) => a | b,
+    nand: (a, b) => (a & b) ^ 1,
+    nor: (a, b) => (a | b) ^ 1,
+    xor: (a, b) => a ^ b,
+  };
+  const word = (v, from, n) => {
+    let x = 0;
+    for (let k = 0; k < n; k++) x |= v[from + k] << k;
+    return x;
+  };
+  const bits = (x, n) => Array.from({ length: n }, (_, k) => (x >> k) & 1);
+  const LETGO = 2; // an output that drives nothing, so others can use the wire
+  /**
+   * Digital parts: how many pins are inputs, and what the outputs become. They
+   * run on events: a part is looked at again only when one of its inputs has
+   * changed, so a processor costs what changes in it, not what it is made of.
+   */
+  const DEV = {
+    clock: { ins: () => 0, run: (S) => [S.tick ? 1 : 0] },
+    dff: {
+      ins: () => 2,
+      run(S, v) {
+        if (v[1] && !S.was) S.q = v[0];
+        S.was = v[1];
+        return [S.q, S.q ^ 1];
+      },
+    },
+    tri: { ins: () => 2, run: (S, v) => [v[1] ? v[0] : LETGO] },
+    rom: {
+      ins: (p) => p.A + 1,
+      run: (S, v, p) =>
+        v[p.A]
+          ? bits(p.data?.[word(v, 0, p.A)] ?? 0, p.D)
+          : Array(p.D).fill(LETGO),
+    },
+    // pins: address, data in, write on the clock's edge, clock, enable; data out
+    ram: {
+      ins: (p) => p.A + p.D + 3,
+      run(S, v, p) {
+        const at = word(v, 0, p.A),
+          k = p.A + p.D;
+        S.mem ??= Array.from({ length: 2 ** p.A }, (_, i) => p.data?.[i] ?? 0);
+        if (v[k + 1] && !S.was && v[k]) S.mem[at] = word(v, p.A, p.D);
+        S.was = v[k + 1];
+        return v[k + 2] ? bits(S.mem[at], p.D) : Array(p.D).fill(LETGO);
+      },
+    },
+    probe: { ins: () => 1, run: () => [] },
+    hex: { ins: () => 4, run: (S, v) => ((S.show = word(v, 0, 4)), []) },
+    // a screen of 2^X by 2^Y dots: address, colour bit, write, clock
+    screen: {
+      ins: (p) => p.X + p.Y + 3,
+      run(S, v, p) {
+        const k = p.X + p.Y;
+        S.mem ??= new Array(2 ** k).fill(0);
+        if (v[k + 2] && !S.was && v[k + 1]) S.mem[word(v, 0, k)] = v[k];
+        S.was = v[k + 2];
+        return [];
+      },
+    },
+  };
+  for (const [k, f] of Object.entries(LOGIC))
+    DEV[k] = {
+      ins: () => (k === "not" ? 1 : 2),
+      run: (S, v) => [f(v[0], v[1])],
+    };
+  /** a column of pins on one side of a box, top to bottom, one apart */
+  const column = (x, n, top) =>
+    Array.from({ length: n }, (_, k) => [x, top - k]);
+  const box = (left, right) => {
+    const h = Math.max(left, right);
+    return [...column(-3, left, (h - 1) / 2), ...column(3, right, (h - 1) / 2)];
+  };
+  Object.assign(PARTS, {
+    tri: {
+      name: "Bus driver (3-state)",
+      pins: [
+        [-2, 0],
+        [0, 1],
+        [2, 0],
+      ],
+      names: ["in", "on", "out"],
+      group: "Logic (5 V)",
+      props: {},
+    },
+    rom: {
+      name: "Program memory (ROM)",
+      pins: (p) => box(p.A + 1, p.D),
+      names: (p) => [...tags("A", p.A), "on", ...tags("D", p.D)],
+      group: "Logic (5 V)",
+      props: {
+        A: num("address bits", "", 4, 1),
+        D: num("data bits", "", 8, 1),
+      },
+    },
+    ram: {
+      name: "Memory (RAM)",
+      pins: (p) => box(p.A + p.D + 3, p.D),
+      names: (p) => [
+        ...tags("A", p.A),
+        ...tags("I", p.D),
+        "write",
+        "clk",
+        "on",
+        ...tags("D", p.D),
+      ],
+      group: "Logic (5 V)",
+      props: {
+        A: num("address bits", "", 4, 1),
+        D: num("data bits", "", 8, 1),
+      },
+    },
+    hex: {
+      name: "Digit display",
+      pins: column(-2, 4, 1.5),
+      names: ["1", "2", "4", "8"],
+      group: "Logic (5 V)",
+      props: {},
+    },
+    screen: {
+      name: "Dot screen",
+      pins: (p) => column(-5, p.X + p.Y + 3, (p.X + p.Y + 2) / 2),
+      names: (p) => [
+        ...tags("X", p.X),
+        ...tags("Y", p.Y),
+        "dot",
+        "write",
+        "clk",
+      ],
+      group: "Logic (5 V)",
+      props: {
+        X: num("columns, 2 to the", "", 3, 1),
+        Y: num("rows, 2 to the", "", 3, 1),
+      },
+    },
+    probe: {
+      name: "Signal light",
+      pins: [[-1, 0]],
+      group: "Logic (5 V)",
+      props: {},
+    },
+    label: { name: "Named wire", pins: [[0, 0]], group: "Basic", props: {} },
+    // not electrical: a stream of water for a turbine
+    tap: {
+      name: "Water tap",
+      pins: [],
+      group: "Machines",
+      props: { flow: num("flow", "kg/s", 5, 0) },
+    },
+    chip: {
+      name: "Chip",
+      pins: (p) =>
+        box(
+          p.def.ports.filter((x) => x.side < 0).length,
+          p.def.ports.filter((x) => x.side > 0).length
+        ),
+      names: (p) => chipPorts(p.def).map((x) => x.name),
+      group: "Chips",
+      props: {},
+    },
+  });
+  function tags(s, n) {
+    return Array.from({ length: n }, (_, k) => s + k);
+  }
+  /** a chip's ports in pin order: those on the left, then those on the right */
+  function chipPorts(def) {
+    return [
+      ...def.ports.filter((x) => x.side < 0),
+      ...def.ports.filter((x) => x.side > 0),
+    ];
+  }
+  const pinsOf = (c) => {
+    const p = PARTS[c.type].pins;
+    return typeof p === "function" ? p(c.props) : p;
+  };
+  const namesOf = (c) => {
+    const p = PARTS[c.type].names;
+    return typeof p === "function" ? p(c.props) : (p ?? []);
+  };
+  /**
+   * Chips opened up: a chip is only a drawing around the parts inside it, so
+   * the solver sees those parts and nothing about it is approximated.
+   */
+  function flatten(comps, wires, path = "") {
+    const out = { comps: [], wires: [] };
+    const inner = new Map(); // "chip.pin" → the pin inside
+    const go = (list, ws, pre, names) => {
+      for (const c of list) {
+        const id = pre + c.id;
+        if (c.type === "chip") {
+          const { def } = c.props;
+          c.S ??= {};
+          c.S.in ??= new Map();
+          const kids = def.comps.map((k) => {
+            let S = c.S.in.get(k.id);
+            if (!S) c.S.in.set(k.id, (S = k.type === "chip" ? {} : fresh(k)));
+            return { ...k, S };
+          });
+          chipPorts(def).forEach((x, i) =>
+            inner.set(`${id}.${i}`, [`${id}/${x.at[0]}`, x.at[1]])
+          );
+          go(kids, def.wires, id + "/", id + "/");
+        } else {
+          c.S ??= fresh(c);
+          out.comps.push(pre ? Object.assign(c, { id, scope: names }) : c);
+        }
+      }
+      for (const [a, b] of ws)
+        out.wires.push([
+          [pre + a[0], a[1]],
+          [pre + b[0], b[1]],
+        ]);
+    };
+    go(comps, wires, path, "");
+    const deep = ([id, k]) => {
+      let at = [id, k];
+      while (inner.has(`${at[0]}.${at[1]}`))
+        at = inner.get(`${at[0]}.${at[1]}`);
+      return at;
+    };
+    out.wires = out.wires.map(([a, b]) => [deep(a), deep(b)]);
+    out.deep = deep;
+    return out;
+  }
+
+  /** a part's memory at the start */
+  function fresh(c) {
+    const p = c.props,
+      S = { i: 0, v: 0, f: 0, W: 0, heat: 0 };
+    if (c.type === "capacitor") S.y = p.v0;
+    if (c.type === "inductor" || c.type === "relay") S.y = 0;
+    if (c.type === "motor" || c.type === "turbine")
+      Object.assign(S, { y: 0, om: 0, th: 0, bar: 0 });
+    if (c.type === "lamp") S.T = 300;
+    if (c.type === "fuse") Object.assign(S, { hot: 0, blown: false });
+    if (c.type === "teg") Object.assign(S, { T: 300 + p.heat / p.k, age: 0 });
+    if (DEV[c.type]) Object.assign(S, { q: 0, was: 1, out: [] });
+    if (c.type === "relay") S.on = false;
+    return S;
+  }
+
+  /** dense LU with partial pivoting, in place; null if singular */
+  function factor(A, n) {
+    const P = new Int32Array(n);
+    for (let k = 0; k < n; k++) {
+      let r = k;
+      for (let i = k + 1; i < n; i++)
+        if (Math.abs(A[i * n + k]) > Math.abs(A[r * n + k])) r = i;
+      P[k] = r;
+      if (r !== k)
+        for (let j = 0; j < n; j++) {
+          const t = A[k * n + j];
+          A[k * n + j] = A[r * n + j];
+          A[r * n + j] = t;
+        }
+      const d = A[k * n + k];
+      if (!(Math.abs(d) > 1e-300)) return null;
+      for (let i = k + 1; i < n; i++) {
+        const f = (A[i * n + k] /= d);
+        if (f) for (let j = k + 1; j < n; j++) A[i * n + j] -= f * A[k * n + j];
+      }
+    }
+    return P;
+  }
+  function solve(A, P, n, x) {
+    for (let k = 0; k < n; k++) {
+      const r = P[k];
+      if (r !== k) {
+        const t = x[k];
+        x[k] = x[r];
+        x[r] = t;
+      }
+    }
+    for (let i = 1; i < n; i++)
+      for (let j = 0; j < i; j++) x[i] -= A[i * n + j] * x[j];
+    for (let i = n - 1; i >= 0; i--) {
+      for (let j = i + 1; j < n; j++) x[i] -= A[i * n + j] * x[j];
+      x[i] /= A[i * n + i];
+    }
+  }
+  /** keeps Newton from overshooting an exponential (as SPICE does) */
+  const soft = (v, old, nvt, Is) => {
+    const vc = nvt * Math.log(nvt / (Math.SQRT2 * Is));
+    if (v > vc && Math.abs(v - old) > 2 * nvt)
+      return old > 0
+        ? old + nvt * Math.log(Math.max(1e-3, 1 + (v - old) / nvt))
+        : nvt * Math.log(Math.max(v / nvt, 1.0001));
+    return v;
+  };
+  const expo = (x) => (x > 80 ? Math.exp(80) * (1 + x - 80) : Math.exp(x));
+
+  class Board {
+    /**
+     * comps: { id, type, props, S?, closed? }; wires: [[id, pin], [id, pin]].
+     * env: { sun } in W/m², and per part: light(c) W/m², touched(c).
+     */
+    constructor(comps, wires, env = {}) {
+      const flat = flatten(comps, wires);
+      this.comps = flat.comps;
+      this.wires = flat.wires;
+      this.deep = flat.deep;
+      this.env = env;
+      this.t = 0;
+      this.wire();
+    }
+    /** nets from wires, islands from what conducts between nets */
+    wire() {
+      const up = new Map();
+      const find = (k) => {
+        while (up.get(k) !== k) {
+          up.set(k, up.get(up.get(k)));
+          k = up.get(k);
+        }
+        return k;
+      };
+      for (const c of this.comps)
+        pinsOf(c).forEach((_, i) => up.set(`${c.id}.${i}`, `${c.id}.${i}`));
+      for (const [[a, i], [b, j]] of this.wires) {
+        const x = `${a}.${i}`,
+          y = `${b}.${j}`;
+        if (up.has(x) && up.has(y)) up.set(find(x), find(y));
+      }
+      // the same name is the same wire, inside its own chip
+      const named = new Map();
+      // a dot without a name is only a joint
+      for (const c of this.comps)
+        if (c.type === "label" && c.props.name) {
+          const k = (c.scope ?? "") + (c.props.name ?? ""),
+            pin = `${c.id}.0`;
+          if (named.has(k)) up.set(find(pin), find(named.get(k)));
+          else named.set(k, pin);
+        }
+      // all ground symbols are one net, number 0
+      const names = new Map();
+      for (const c of this.comps)
+        if (c.type === "ground") names.set(find(`${c.id}.0`), 0);
+      let next = 1;
+      for (const c of this.comps)
+        c.n = pinsOf(c).map((_, i) => {
+          const r = find(`${c.id}.${i}`);
+          if (!names.has(r)) names.set(r, next++);
+          return names.get(r);
+        });
+      this.nets = next;
+      this.V = new Float64Array(next);
+      // islands: nets joined by parts that carry current between them
+      const g = Array.from({ length: next }, (_, i) => i);
+      const root = (i) => {
+        while (g[i] !== i) i = g[i] = g[g[i]];
+        return i;
+      };
+      const joins = [];
+      for (const c of this.comps) {
+        const n = c.n;
+        if (c.type === "relay")
+          joins.push([c, n[0], n[1]], [c, n[2], n[3]], [c, n[2], n[4]]);
+        else if (c.type === "npn" || c.type === "nmos")
+          // all three pins go together even when one is grounded: the base steers
+          joins.push([c, n[0], n[2]], [c, n[1], n[2]], [c, n[0], n[1]]);
+        else if (n.length === 2 && !DEV[c.type]) joins.push([c, n[0], n[1]]);
+      }
+      for (const [, a, b] of joins) if (a && b) g[root(a)] = root(b);
+      const isl = new Map();
+      this.where = new Int32Array(next).fill(-1);
+      const grounded = new Set();
+      for (const [, a, b] of joins) {
+        if (!a && b) grounded.add(root(b));
+        if (!b && a) grounded.add(root(a));
+      }
+      const of = (net) => {
+        const r = root(net);
+        if (!isl.has(r))
+          isl.set(r, {
+            nets: [],
+            comps: new Set(),
+            key: "",
+            grounded: grounded.has(r),
+          });
+        return isl.get(r);
+      };
+      for (const c of this.comps) {
+        for (const net of c.n) if (net) of(net).comps.add(c);
+      }
+      for (let i = 1; i < next; i++) {
+        const I = of(i);
+        // a gate's input leaks a little to ground, which also fixes the zero
+        if ([...I.comps].some((c) => DEV[c.type])) I.grounded = true;
+        // a floating island: its first net is called zero volts
+        if (!I.grounded && !I.zero) {
+          I.zero = i;
+          continue;
+        }
+        this.where[i] = I.nets.length;
+        I.nets.push(i);
+      }
+      this.islands = [...isl.values()];
+      for (const I of this.islands) {
+        const n = I.nets.length;
+        I.comps = [...I.comps];
+        I.n = n;
+        I.A = new Float64Array(n * n);
+        I.F = new Float64Array(n * n);
+        I.x = new Float64Array(n);
+        I.live = I.comps.some((c) =>
+          ["diode", "led", "solar", "npn", "nmos"].includes(c.type)
+        );
+        I.dirty = true;
+        I.logic =
+          n === 1 && I.comps.every((c) => DEV[c.type] || c.type === "label");
+      }
+      this.solved = this.islands.filter((I) => !I.logic && I.n);
+      this.gates = this.comps.filter((c) => DEV[c.type]);
+      this.rest = this.comps.filter(
+        (c) => !DEV[c.type] && !["ground", "label", "tap"].includes(c.type)
+      );
+      this.active = this.rest.filter((c) =>
+        ["lamp", "fuse", "switch", "button", "touch", "relay", "teg"].includes(
+          c.type
+        )
+      );
+      this.clocks = this.gates.filter((c) => c.type === "clock");
+      // who listens to a net, who drives it, and what it reads as
+      this.fan = Array.from({ length: next }, () => []);
+      this.drive = Array.from({ length: next }, () => []);
+      this.lv = new Uint8Array(next);
+      this.plain = new Uint8Array(next);
+      for (const I of this.islands) if (I.logic) this.plain[I.nets[0]] = 1;
+      this.load = new Float64Array(next); // what the inputs leak, in siemens
+      for (const c of this.gates) {
+        c.ins = DEV[c.type].ins(c.props);
+        c.vin = new Uint8Array(c.ins);
+        c.n.forEach((net, k) => {
+          if (!net) return;
+          if (k < c.ins) {
+            if (!this.fan[net].includes(c)) this.fan[net].push(c);
+            this.load[net] += 1e-6;
+          } else this.drive[net].push([c.S, k - c.ins]);
+        });
+      }
+      // nets where gates meet wires, coils and lamps are read after each solve
+      this.mixed = [];
+      for (let i = 1; i < next; i++)
+        if (!this.plain[i] && this.fan[i].length) this.mixed.push(i);
+      for (const I of this.solved)
+        I.tri = I.comps.some((c) => ["tri", "rom", "ram"].includes(c.type));
+      this.dyn = this.slow = undefined;
+      this.jump = true;
+      this.queue = new Set(this.gates);
+      for (const c of this.gates)
+        c.S.out.forEach((v, k) => this.settleNet(c.n[c.ins + k]));
+      if (!this.t) {
+        // power on: everything agrees with its inputs before the first edge
+        for (const c of this.gates) c.S.was = 1;
+        this.booting = true;
+        this.logic(4000);
+        this.booting = false;
+        for (const c of this.gates) c.S.was = 0;
+        for (const c of this.gates)
+          if (c.type === "dff") c.S.was = this.lv[c.n[1]];
+          else if (c.type === "ram" || c.type === "screen")
+            c.S.was = this.lv[c.n[c.ins - (c.type === "ram" ? 2 : 1)]];
+      }
+    }
+    /** a net that only gates touch: its drivers against each other */
+    settleNet(net) {
+      if (!net) return;
+      let on = 0,
+        off = 0;
+      for (const [S, k] of this.drive[net])
+        if (S.out[k] === 1) on++;
+        else if (S.out[k] === 0) off++;
+      if (!this.plain[net]) return;
+      // each drives through 100 Ω: two that disagree leave 2.5 V, a bus fight
+      this.V[net] =
+        (on * VDD) / ROUT / ((on + off) / ROUT + this.load[net] + 1e-12);
+      this.read(net);
+    }
+    read(net) {
+      const v = this.V[net],
+        now = this.lv[net] ? (v > 1.5 ? 1 : 0) : v > 3.5 ? 1 : 0; // a Schmitt trigger
+      if (now === this.lv[net]) return;
+      this.lv[net] = now;
+      for (const c of this.fan[net]) this.queue.add(c);
+    }
+    /** runs events, one gate delay a round, until quiet or out of time */
+    logic(rounds) {
+      let k = 0;
+      for (; k < rounds && this.queue.size; k++) {
+        const list = this.queue;
+        this.queue = new Set();
+        const news = [];
+        // all look first, then all change: no part sees half of an instant
+        for (const c of list) {
+          for (let i = 0; i < c.ins; i++) c.vin[i] = this.lv[c.n[i]];
+          const out = DEV[c.type].run(c.S, c.vin, c.props);
+          if (this.booting) c.S.was = 1; // no edges while powering on
+          for (let i = 0; i < out.length; i++)
+            if (out[i] !== c.S.out[i]) news.push(c, i, out[i]);
+        }
+        for (let i = 0; i < news.length; i += 3) {
+          const c = news[i];
+          c.S.out[news[i + 1]] = news[i + 2];
+          this.settleNet(c.n[c.ins + news[i + 1]]);
+        }
+        this.events = (this.events ?? 0) + list.size;
+      }
+      return k;
+    }
+    /** something switched: the slopes from before no longer hold */
+    changed() {
+      this.jump = true;
+    }
+    v(c, a = 0, b = 1) {
+      return this.V[c.n[a]] - this.V[c.n[b]];
+    }
+    /** one implicit stage at time t: y = a + dh·f(y) for every C and L */
+    stage(dh, t, base) {
+      for (const I of this.solved) {
+        const n = I.n,
+          A = I.A,
+          x = I.x;
+        for (let it = 0; it < 60; it++) {
+          x.fill(0);
+          const mats = I.dirty || I.live || I.tri || I.dh !== dh;
+          if (mats) A.fill(0);
+          const V = this.V,
+            at = this.where;
+          const G = (a, b, g, s) => {
+            // a branch from net a to net b carrying g(Va − Vb) + s
+            const i = a ? at[a] : -1,
+              j = b ? at[b] : -1;
+            if (mats) {
+              if (i >= 0) A[i * n + i] += g;
+              if (j >= 0) A[j * n + j] += g;
+              if (i >= 0 && j >= 0) {
+                A[i * n + j] -= g;
+                A[j * n + i] -= g;
+              }
+            }
+            if (i >= 0) x[i] -= s;
+            if (j >= 0) x[j] += s;
+          };
+          // a current gm(Vc − Vd) from a to b
+          const GM = (a, b, c, d, gm) => {
+            for (const [r, sr] of [
+              [a, 1],
+              [b, -1],
+            ])
+              for (const [k, sk] of [
+                [c, 1],
+                [d, -1],
+              ])
+                if (r && k && at[r] >= 0 && at[k] >= 0)
+                  A[at[r] * n + at[k]] += sr * sk * gm;
+          };
+          let still = true;
+          for (const c of I.comps) {
+            const S = c.S,
+              [a, b, e] = c.n;
+            if (c.type === "label") continue;
+            if (DEV[c.type]) {
+              // inputs: 1 MΩ to ground; outputs: 0 or 5 V behind 100 Ω
+              c.n.forEach((net, k) => {
+                if (!net || at[net] < 0 || I.nets[at[net]] !== net) return;
+                if (k < c.ins) G(net, 0, 1e-6, 0);
+                else {
+                  const o = c.S.out[k - c.ins];
+                  if (o !== LETGO) G(net, 0, 1 / ROUT, o ? -VDD / ROUT : 0);
+                }
+              });
+              continue;
+            }
+            const y = base.get(c);
+            switch (c.type) {
+              case "battery":
+              case "ac": {
+                const E = this.emf(c, t);
+                G(a, b, 1 / c.props.r, -E / c.props.r);
+                break;
+              }
+              case "teg": {
+                const E = c.props.S * (S.T - 300);
+                G(a, b, 1 / c.props.r, -E / c.props.r);
+                break;
+              }
+              case "capacitor": {
+                const g = c.props.C / dh;
+                G(a, b, g, -g * y);
+                break;
+              }
+              case "relay": {
+                const { L, R } = c.props,
+                  k = 1 + (dh * R) / L;
+                G(a, b, dh / L / k, y / k);
+                G(e, c.n[S.on ? 3 : 4], 1e3, 0);
+                G(e, c.n[S.on ? 4 : 3], 1e-9, 0);
+                break;
+              }
+              case "inductor": {
+                const { L, r } = c.props,
+                  k = 1 + (dh * r) / L;
+                G(a, b, dh / L / k, y / k);
+                break;
+              }
+              case "motor":
+              case "turbine": {
+                const { L, R, K } = c.props,
+                  k = 1 + (dh * R) / L;
+                G(a, b, dh / L / k, (y - (dh * K * S.om) / L) / k);
+                break;
+              }
+              case "solar":
+              case "led":
+              case "diode": {
+                // the solar cell: light's current backwards through a diode
+                const nv = this.nvt(c),
+                  Is = this.sat(c);
+                const rs =
+                  c.type === "diode" ? 0.02 : c.type === "led" ? 5 : c.props.r;
+                // the junction's own voltage u, with rs·i + u = v
+                const v = V[a] - V[b],
+                  Il = c.type === "solar" ? this.photo(c) : 0;
+                let u = S.u ?? 0;
+                for (let k = 0; k < 40; k++) {
+                  const ex = expo(u / nv),
+                    f = u + rs * (Is * (ex - 1) - Il) - v,
+                    fp = 1 + (rs * Is * ex) / nv;
+                  const nu = soft(u - f / fp, u, nv, Is);
+                  const dd = Math.abs(nu - u);
+                  u = nu;
+                  if (dd < 1e-13) break;
+                }
+                const ex = expo(u / nv),
+                  gd = (Is * ex) / nv + 1e-12,
+                  g = gd / (1 + rs * gd),
+                  i = Is * (ex - 1) - Il + 1e-12 * u;
+                if (Math.abs(u - (S.u ?? 0)) > 1e-9) still = false;
+                S.u = u;
+                S.ij = i;
+                G(a, b, g, i - g * v);
+                break;
+              }
+              case "npn": {
+                const { beta, Is } = c.props,
+                  bR = 1;
+                const vbe = soft(V[a] - V[e], S.be ?? 0, VT, Is),
+                  vbc = soft(V[a] - V[b], S.bc ?? 0, VT, Is);
+                if (
+                  Math.abs(vbe - (S.be ?? 0)) > 1e-9 ||
+                  Math.abs(vbc - (S.bc ?? 0)) > 1e-9
+                )
+                  still = false;
+                S.be = vbe;
+                S.bc = vbc;
+                const f = expo(vbe / VT),
+                  r = expo(vbc / VT),
+                  gf = (Is * f) / VT,
+                  gr = (Is * r) / VT;
+                // Ebers and Moll, transport form
+                const ib1 = (Is * (f - 1)) / beta,
+                  ib2 = (Is * (r - 1)) / bR,
+                  ic = Is * (f - r);
+                G(a, e, gf / beta + 1e-12, ib1 - (gf / beta) * vbe);
+                G(a, b, gr / bR + 1e-12, ib2 - (gr / bR) * vbc);
+                GM(b, e, a, e, gf);
+                GM(b, e, a, b, -gr);
+                G(b, e, 0, ic - gf * vbe + gr * vbc);
+                S.ic = ic - ib2;
+                S.ib = ib1 + ib2;
+                break;
+              }
+              case "nmos": {
+                const { Vt, k } = c.props;
+                let [dr, so] = [b, e];
+                if (V[dr] < V[so]) [dr, so] = [so, dr];
+                const vg = V[a] - V[so] - Vt,
+                  vd = V[dr] - V[so];
+                let i = 0,
+                  gm = 0,
+                  gd = 1e-12;
+                if (vg > 0 && vd < vg) {
+                  i = k * (vg * vd - (vd * vd) / 2);
+                  gm = k * vd;
+                  gd += k * (vg - vd);
+                } else if (vg > 0) {
+                  i = (k * vg * vg) / 2;
+                  gm = k * vg;
+                }
+                if (Math.abs(i - (S.im ?? 0)) > 1e-10 + 1e-9 * Math.abs(i))
+                  still = false;
+                S.im = i;
+                S.ic = dr === b ? i : -i;
+                G(a, e, 1e-9, 0);
+                GM(dr, so, a, so, gm);
+                G(dr, so, gd, i - gm * (vg + Vt) - gd * vd);
+                break;
+              }
+              default:
+                G(a, b, this.conduct(c), 0);
+            }
+          }
+          let P = I.P;
+          if (mats) {
+            // a net tied to nothing conducting: held at zero, softly
+            for (let i = 0; i < n; i++) A[i * n + i] += 1e-12;
+            I.F.set(A);
+            P = I.P = factor(I.F, n);
+            I.dirty = false;
+            I.dh = dh;
+          }
+          if (!P) break;
+          solve(I.F, P, n, x);
+          let move = 0;
+          for (let i = 0; i < n; i++) {
+            const net = I.nets[i];
+            move = Math.max(move, Math.abs(x[i] - V[net]));
+            V[net] = x[i];
+          }
+          if (!I.live || (still && move < 1e-9)) break;
+        }
+      }
+    }
+    nvt(c) {
+      if (c.type === "solar") return 1.3 * VT * c.props.cells;
+      if (c.type === "led") return 2 * VT;
+      return c.props.n * VT;
+    }
+    sat(c) {
+      if (c.type === "solar") return 1e-12 * c.props.area;
+      // an LED lights near the voltage of its photon, hc/eλ
+      if (c.type === "led")
+        return c.props.I * Math.exp(-(1239.84 / c.props.nm - 0.15) / (2 * VT));
+      return c.props.Is;
+    }
+    light(c) {
+      return (this.env.sun ?? 0) + (this.env.light?.(c) ?? 0);
+    }
+    /** the current light frees: silicon gives about 0.45 A per watt, and cells in
+     * series share the area */
+    photo(c) {
+      return (
+        (this.light(c) * c.props.area * 1e-4 * c.props.eta * 0.45) /
+        c.props.cells
+      );
+    }
+    emf(c, t) {
+      return c.type === "ac"
+        ? c.props.eps * Math.sin(2 * Math.PI * c.props.f * t)
+        : c.props.eps;
+    }
+    conduct(c) {
+      const { S, props: p } = c;
+      switch (c.type) {
+        case "resistor":
+          return 1 / p.R;
+        case "lamp":
+          return 1 / this.lampR(c);
+        case "fuse":
+          return S.blown ? (S.arc ? S.ai / 25 : 1e-9) : 100;
+        case "ammeter":
+          return 1e3;
+        case "voltmeter":
+          return 1e-7;
+        case "switch":
+        case "button":
+        case "touch":
+          return S.closed ? 1e3 : S.arc ? S.ai / 25 : 1e-9;
+        case "ldr":
+          return 1 / (p.R10 * Math.max(1e-4, this.light(c)) ** -p.a);
+      }
+      return 0;
+    }
+    /** tungsten: R ∝ T^1.2, and the rated point is at 2700 K */
+    lampR(c) {
+      return (c.props.V ** 2 / c.props.P) * (c.S.T / 2700) ** 1.2;
+    }
+    /** the current through a two-pin part, from its first pin to its second */
+    current(c) {
+      const { S, props: p } = c,
+        v = this.v(c);
+      switch (c.type) {
+        case "battery":
+        case "ac":
+          return (v - this.emf(c, this.t)) / p.r;
+        case "teg":
+          return (v - p.S * (S.T - 300)) / p.r;
+        case "capacitor":
+          return p.C * S.f;
+        case "inductor":
+        case "relay":
+        case "motor":
+        case "turbine":
+          return S.y;
+        case "diode":
+        case "led":
+        case "solar":
+          return S.ij ?? 0;
+        default:
+          return this.conduct(c) * v;
+      }
+    }
+
+    /** moves everything on by h; motors read S.om and leave S.bar, mean current */
+    step(h) {
+      // logic is far quicker than the rest: up to 200 gate delays in a step
+      for (const c of this.clocks) {
+        const tick = (this.t * c.props.f) % 1 >= 0.5;
+        if (tick !== !!c.S.tick) {
+          c.S.tick = tick;
+          this.queue.add(c);
+        }
+      }
+      for (const net of this.mixed) this.read(net);
+      if (this.queue.size) this.logic(200);
+      for (const c of this.active)
+        if (c.type === "touch") {
+          const on = !!this.env.touched?.(c);
+          if (on !== !!c.S.closed) {
+            c.S.closed = on;
+            this.changed();
+          }
+        }
+      const dyn = (this.dyn ??= this.comps.filter((c) => c.S.y !== undefined)),
+        base = (this.base ??= new Map());
+      const slow = (this.slow ??= this.comps.filter(
+        (c) => c.type === "lamp" || c.type === "ldr"
+      ));
+      if (slow.length || this.jump) for (const I of this.solved) I.dirty = true;
+      const y1 = (c) => (c.type === "capacitor" ? this.v(c) : null);
+      const read = (dh) => {
+        for (const c of dyn) {
+          const a = base.get(c),
+            p = c.props,
+            S = c.S;
+          if (c.type === "capacitor") S.yn = y1(c);
+          else {
+            const R = p.R ?? p.r ?? 0,
+              e = p.K ? p.K * S.om : 0;
+            S.yn = (a + (dh * (this.v(c) - e)) / p.L) / (1 + (dh * R) / p.L);
+          }
+          S.fn = (S.yn - a) / dh;
+        }
+      };
+      const meters = this.meters;
+      const P0 = meters ? this.power() : null;
+      if (this.jump) {
+        for (const c of dyn) base.set(c, c.S.y);
+        this.t += h;
+        this.stage(h, this.t, base);
+        // a coil's current cannot stop at once: the gap that opened breaks down
+        let spark = false;
+        for (const c of this.active)
+          if (c.S.closed === false || c.S.blown)
+            if (!c.S.arc && Math.abs(this.v(c)) > 3000) {
+              c.S.arc = c.S.flash = spark = true;
+              c.S.ai = Math.abs(c.S.last ?? 1);
+            }
+        if (spark) {
+          for (const I of this.solved) I.dirty = true;
+          this.stage(h, this.t, base);
+        }
+        read(h);
+        for (const c of dyn) c.S.bar = c.S.yn;
+        this.jump = false;
+        for (const I of this.solved) I.dirty = true;
+      } else {
+        const d = D * h;
+        for (const c of dyn) base.set(c, c.S.y + d * c.S.f);
+        this.stage(d, this.t + GAMMA * h, base);
+        read(d);
+        const k1 = 1 / (GAMMA * (2 - GAMMA)),
+          k0 = ((1 - GAMMA) * (1 - GAMMA)) / (GAMMA * (2 - GAMMA));
+        for (const c of dyn) {
+          c.S.bar = B0 * (c.S.y + c.S.yn);
+          base.set(c, k1 * c.S.yn - k0 * c.S.y);
+        }
+        this.t += h;
+        this.stage(d, this.t, base);
+        read(d);
+        for (const c of dyn) c.S.bar += D * c.S.yn;
+      }
+      for (const c of dyn) {
+        c.S.y = c.S.yn;
+        c.S.f = c.S.fn;
+      }
+      this.after(h);
+      if (meters) this.book(P0, h);
+    }
+    /** what heat, switches and nuclei do after a step */
+    after(h) {
+      for (const c of this.active) {
+        const S = c.S,
+          p = c.props;
+        switch (c.type) {
+          case "lamp": {
+            // radiates as a hot body: P = A σ (T⁴ − T₀⁴), A from the rating
+            const A = p.P / (SIGMA * (2700 ** 4 - 300 ** 4)),
+              v = this.v(c),
+              heat = (v * v) / this.lampR(c),
+              Cw = p.P * 5e-5; // a filament takes about a tenth of a second
+            // implicit in T, so any step is stable
+            let T = S.T;
+            for (let k = 0; k < 6; k++) {
+              const f =
+                T - S.T - (h / Cw) * (heat - A * SIGMA * (T ** 4 - 300 ** 4));
+              T -= f / (1 + (h / Cw) * 4 * A * SIGMA * T ** 3);
+            }
+            S.T = Math.max(300, Math.min(6000, T));
+            S.glow = A * SIGMA * (S.T ** 4 - 300 ** 4);
+            break;
+          }
+          case "fuse": {
+            const i = this.current(c);
+            if (!S.blown) {
+              S.last = i;
+              // the wire heats as i² and cools; it melts at twice its rating
+              S.hot += h * ((i / p.I) ** 2 / 4 - S.hot) * 4;
+              if (S.hot > 1) {
+                S.blown = true;
+                this.changed();
+              }
+            } else this.arc(c, i);
+            break;
+          }
+          case "switch":
+          case "button":
+          case "touch":
+            if (!S.closed) this.arc(c, this.current(c));
+            else {
+              S.arc = false;
+              S.last = this.current(c);
+            }
+            break;
+          case "relay": {
+            const i = Math.abs(S.y),
+              on = S.on ? i > p.off : i > p.on;
+            if (on !== S.on) {
+              S.on = on;
+              this.changed();
+            }
+            break;
+          }
+          case "teg": {
+            S.age += h;
+            const heat = p.heat * 0.5 ** (S.age / (p.life * 3.15576e7)),
+              i = -this.current(c);
+            // Peltier heat S T i leaves the hot side, half the Joule heat returns
+            S.T +=
+              (h / p.Ch) *
+              (heat - p.k * (S.T - 300) - p.S * S.T * i + 0.5 * i * i * p.r);
+            break;
+          }
+        }
+      }
+    }
+    /**
+     * An open contact: past 3 kV across its 1 mm the air breaks down (3 MV/m),
+     * and an arc holds about 25 V until it carries less than 50 mA.
+     */
+    arc(c, i) {
+      const S = c.S;
+      if (S.arc) {
+        S.ai = Math.max(0.05, Math.abs(i));
+        for (const I of this.solved) if (I.comps.includes(c)) I.dirty = true;
+      }
+      if (!S.arc && Math.abs(this.v(c)) > 3000) {
+        S.arc = S.flash = true;
+        S.ai = 0.05;
+        this.changed();
+      } else if (S.arc && Math.abs(i) <= 0.05) {
+        S.arc = false;
+        this.changed();
+      }
+    }
+    /** [taken from sources, lost as heat and light, given to shafts] in watts */
+    power() {
+      let src = 0,
+        heat = 0,
+        shaft = 0;
+      for (const c of this.rest) {
+        const p = c.props,
+          S = c.S;
+        if (c.type === "npn" || c.type === "nmos") {
+          const [a, b, e] = c.n,
+            V = this.V;
+          heat += (S.ic ?? 0) * (V[b] - V[e]) + (S.ib ?? 0) * (V[a] - V[e]);
+          continue;
+        }
+        const i = this.current(c),
+          v = this.v(c);
+        if (c.type === "battery" || c.type === "ac") {
+          src -= this.emf(c, this.t) * i;
+          heat += p.r * i * i;
+        } else if (c.type === "teg") {
+          src -= p.S * (S.T - 300) * i;
+          heat += p.r * i * i;
+        } else if (c.type === "solar") src -= v * i;
+        else if (c.type === "capacitor") continue;
+        else if (
+          c.type === "inductor" ||
+          c.type === "relay" ||
+          c.type === "motor" ||
+          c.type === "turbine"
+        ) {
+          heat += (p.R ?? p.r) * i * i;
+          if (p.K) shaft += p.K * S.om * i;
+          if (c.type === "relay")
+            for (const [k, g] of [
+              [3, S.on ? 1e3 : 1e-9],
+              [4, S.on ? 1e-9 : 1e3],
+            ])
+              heat += g * this.v(c, 2, k) ** 2;
+        } else heat += v * i;
+      }
+      return [src, heat, shaft];
+    }
+    book(P0, h) {
+      const P1 = this.power(),
+        W = (this.W ??= [0, 0, 0]);
+      for (let k = 0; k < 3; k++) W[k] += (h * (P0[k] + P1[k])) / 2;
+    }
+    /** energy held in capacitors and coils */
+    stored() {
+      let E = 0;
+      for (const c of this.comps)
+        if (c.type === "capacitor") E += 0.5 * c.props.C * c.S.y ** 2;
+        else if (c.S.y !== undefined) E += 0.5 * c.props.L * c.S.y ** 2;
+      return E;
+    }
+    /** current into every pin, for drawing charge along the wires */
+    pinCurrents(c) {
+      const S = c.S,
+        n = c.n;
+      if (c.type === "ground" || c.type === "label") return [0];
+      if (DEV[c.type])
+        return n.map((net, k) => {
+          if (k < c.ins) return this.V[net] * 1e-6;
+          const o = S.out[k - c.ins];
+          return o === LETGO ? 0 : (this.V[net] - (o ? VDD : 0)) / ROUT;
+        });
+      if (c.type === "npn")
+        return [S.ib ?? 0, S.ic ?? 0, -(S.ib ?? 0) - (S.ic ?? 0)];
+      if (c.type === "nmos") return [0, S.ic ?? 0, -(S.ic ?? 0)];
+      if (c.type === "relay") {
+        const a = (S.on ? 1e3 : 1e-9) * this.v(c, 2, 3),
+          b = (S.on ? 1e-9 : 1e3) * this.v(c, 2, 4);
+        return [S.y, -S.y, a + b, -a, -b];
+      }
+      const i = this.current(c);
+      return [i, -i];
+    }
+  }
+  return { PARTS, LOGIC, DEV, Board, fresh, pinsOf, namesOf, chipPorts, VDD };
+})();
+if (typeof module !== "undefined") module.exports = Circuit;

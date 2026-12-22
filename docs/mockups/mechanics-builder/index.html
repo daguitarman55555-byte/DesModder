@@ -28,6 +28,9 @@
     <script src="pulley.js"></script>
     <script src="motor-field.js"></script>
     <script src="exam-draw.js"></script>
+    <script src="circuit-core.js"></script>
+    <script src="circuit.js"></script>
+    <script src="circuit-chips.js"></script>
     <style>
       * {
         box-sizing: border-box;
@@ -167,6 +170,17 @@
         flex-wrap: wrap;
         align-items: center;
         margin-bottom: 6px;
+      }
+      #cparts summary {
+        cursor: pointer;
+        padding: 4px 0;
+        font-weight: 600;
+        color: #4a5568;
+      }
+      .cpart canvas {
+        width: 34px;
+        height: 22px;
+        flex: none;
       }
       .presets button {
         width: 100%;
@@ -335,6 +349,8 @@
       <aside id="palette">
         <h2>Parts — drag onto the graph</h2>
         <div id="parts"></div>
+        <h2>Circuits</h2>
+        <div id="cparts"></div>
         <h2>Examples</h2>
         <div class="presets" id="presets"></div>
         <h2>Run</h2>
@@ -386,6 +402,13 @@
           <label class="inline"
             >wind
             <input type="number" id="wind" step="1" value="0" /> m/s</label
+          >
+        </div>
+        <div class="row">
+          <label class="inline"
+            >sun
+            <input type="number" id="sun" step="100" min="0" value="1000" />
+            W/m²</label
           >
         </div>
         <h2>Live</h2>
@@ -1692,6 +1715,13 @@
             className: cls,
             textContent: text,
           });
+        if (circuitPanel(section, para)) return;
+        if (ckt.machines?.some((c) => c.at))
+          section("Turned by a circuit").append(
+            para(
+              "A motor or generator is linked to these machines. It adds the torque K·i, its rotor's inertia and its bearing's friction to that coordinate, on top of the equations below."
+            )
+          );
         if (parts.some((p) => p.loose))
           section("The rope is free").append(
             para(
@@ -1778,12 +1808,22 @@
             )
           );
         const derivedParams = sys.params.filter((p) => p.derived);
-        if (derivedParams.length)
-          se.append(
-            tex(
-              `\\begin{aligned}${derivedParams.map((p) => `${p.key}&=${p.value.toFixed(4)}\\quad\\text{${p.label}: ${p.derived}}`).join("\\\\")}\\end{aligned}`
-            )
-          );
+        for (const p of derivedParams) {
+          const d = document.createElement("div");
+          d.style.margin = "4px 0";
+          d.append(texInline(`${p.key}=${p.value.toFixed(4)}`));
+          const how = para("");
+          how.style.margin = "0 0 0 12px";
+          // r_w in the note is written with a real subscript
+          for (const bit of `${p.label}: ${p.derived}`.split(/(_[A-Za-z0-9]+)/))
+            if (bit[0] === "_") {
+              const u = document.createElement("sub");
+              u.textContent = bit.slice(1);
+              how.append(u);
+            } else how.append(bit);
+          d.append(how);
+          se.append(d);
+        }
         se.append(
           para(
             "Constant terms (heights of pivots and tracks) are dropped: they change no equation."
@@ -2419,6 +2459,8 @@
           e.stopPropagation();
           const type = e.dataTransfer.getData("text/plain");
           if (E.PARTS[type]) place(type, toMath(e));
+          else if (type.startsWith("c:"))
+            placeCircuit(type.slice(2), toMath(e));
         },
         true
       );
@@ -2644,6 +2686,8 @@
             }
             return;
           }
+          if (circuitDown(e)) return;
+          if (ckt.path.length) return;
           const p = hit(e);
           if (!p) {
             if (selected) {
@@ -2675,14 +2719,14 @@
       calcHost.addEventListener(
         "mousedown",
         (e) => {
-          if (drag) e.stopPropagation();
+          if (drag || cdrag) e.stopPropagation();
         },
         true
       );
       calcHost.addEventListener(
         "pointermove",
         (e) => {
-          if (!drag) return;
+          if (circuitMove(e) || !drag) return;
           e.stopPropagation();
           if (
             !drag.moved &&
@@ -2780,7 +2824,7 @@
       calcHost.addEventListener(
         "pointerup",
         (e) => {
-          if (!drag) return;
+          if (circuitUp(e) || !drag) return;
           e.stopPropagation();
           const d = drag;
           drag = null;
@@ -2792,6 +2836,8 @@
             return;
           }
           selected = d.part.id;
+          ckt.sel.clear();
+          ckt.selWire = null;
           if (!d.moved) {
             renderPanel();
             drawFrame();
@@ -3120,6 +3166,7 @@
         selected = null;
         presetNote = null;
         trails.clear();
+        clearCircuit();
         calc.setBlank();
         // setBlank brings the grid back; the sheets have none
         const grid = document.getElementById("grid").checked;
@@ -3136,6 +3183,11 @@
         tanks.clear();
         const bounds = PRESETS[name]();
         rebuild();
+        if (ckt.comps.length) {
+          rewire();
+          syncSun();
+          chipPalette();
+        }
         // ropes the preset left at L₀ = 0 are tied unstretched as drawn
         const loose = parts.filter(
           (p) => p.type === "rope" && !(p.props.L0 > 0.011)
@@ -3158,6 +3210,7 @@
         playing = true;
         syncPlay();
       }
+      Object.assign(PRESETS, CIRCUIT_PRESETS);
       const presetsEl = document.getElementById("presets");
       for (const name of Object.keys(PRESETS)) {
         const b = document.createElement("button");
@@ -3195,6 +3248,7 @@
         trails.clear();
         refillWater();
         resetEnergy();
+        resetCircuit();
       };
       document.getElementById("speed").onchange = (e) =>
         (speed = +e.target.value);
@@ -3205,6 +3259,9 @@
           edited();
         }
       };
+      document.getElementById("sun").onchange = (e) =>
+        (ckt.sun = Math.max(0, parseFloat(e.target.value) || 0));
+      circuitPalette();
       document.getElementById("collide").onclick = () =>
         setCollide(!env.collide);
       for (const k of ["air", "wind"])
@@ -3235,11 +3292,13 @@
           ? Math.min(0.05, (now - lastFrame) / 1000)
           : 1 / 60;
         lastFrame = now;
-        if (playing && N.n) {
+        if (playing && (N.n || ckt.comps.length)) {
           const span = real * speed;
           const steps = Math.max(1, Math.ceil(span * stepRate));
           const h = span / steps;
           for (let i = 0; i < steps; i++) {
+            if (ckt.board) stepCircuit(h);
+            if (!N.n) continue;
             const r = P.rk4(q, w, h);
             Win += r[0];
             Wloss += r[1];
@@ -3256,6 +3315,7 @@
               fireRecoil(p);
           t += span;
           stepWater(span);
+          stepTaps(span);
           if (![...q, ...w].every(Number.isFinite)) {
             playing = false;
             syncPlay();
@@ -3289,6 +3349,7 @@
           ];
           liveEl.textContent = lines.join("\n");
           waterReadout();
+          circuitLive();
         }
         requestAnimationFrame(frame);
       }

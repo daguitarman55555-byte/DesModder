@@ -342,15 +342,6 @@ function drawExam(m, cart, dtSim) {
   axes(Page, 109, 153, "x", "y");
   if (layers.labels) arrowTo(Page(1649, 70), Page(1649, 145), EX_INK, 2);
   text("g", Page(1676, 105), 30);
-  text("PHYSICS FINAL EXAM", Page(877, 26), 42, "center", EX_INK, "bold");
-  text(
-    "1.  Determine the motion of the cart.  (3 points)",
-    World(cx, cy - Rb - 0.72),
-    25,
-    "center",
-    EX_INK,
-    true
-  );
 
   // ---- wheels, axle and suspension (the wheels' own frame, at φ)
   const roll = (-(Rb - rw) / rw) * phi; // rolling without slipping
