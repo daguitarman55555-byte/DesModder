@@ -55,7 +55,26 @@ The human level is the mechanics builder itself (15 parts). In the builder, the 
 
 When a system is too heavy for real time, the clock slows and says so; the page does not stutter. Targets in a solid can be held in place on the nucleus level, because bare nuclei would otherwise fly off their neighbours. Two things can be dropped on one spot, and a wall can be drawn through matter (it removes what it cuts); neither breaks the numbers.
 
+### Fields are drawn wherever they act
+
+A field that pushes something must be visible (Rafael, 2026-12-21). Each level lists its fields in `fieldsOf()`, from the same expressions its physics uses, and `SB.drawFields` in `sandbox/core.js` draws them behind the parts. A checkbox turns them off.
+
+- **Space**: gravity of every body, also in the demo.
+- **Beam**: E of quadrupoles, fixed charges, the Penning trap, the cyclotron's alternating gap, and the beam's own charge when space charge is on; B out of or into the page.
+- **Cells**: E between electrodes, B of magnets and the Earth.
+- **Molecules**: the outside field plus every ion's and polar molecule's own, averaged over recent frames because it flickers.
+- **Atom**: E of the plates and B of the magnet.
+- **Bond**: the force −dV/dx under the potential.
+- **Nucleus**: E of every nucleus.
+
+Arrow directions are exact. Lengths are logarithmic over three decades, because 1/r² spans more than a straight scale can show. Forces between touching neighbours (Lennard-Jones, DLVO, the strong force) act but are not drawn as fields.
+
 `shoot-sandboxes.cjs` takes a still of each level's examples (see its header).
+
+## Planned (Rafael, 2026-12-21)
+
+- **Working circuits that control machinery**: switches, sensors and logic that drive motors and valves in the builder.
+- **Lower levels that drive higher ones**: something you do on a small level changes an item on a bigger one, through a quantity the rule above allows.
 
 ## Not decided yet
 

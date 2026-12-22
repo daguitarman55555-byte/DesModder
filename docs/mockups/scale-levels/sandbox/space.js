@@ -659,6 +659,30 @@
         roche: p.m ? 2.44 * p.R * Math.cbrt(A.m / p.m) : 0,
       };
     },
+    fieldsOf() {
+      const M = this.massive();
+      if (!M.length) return [];
+      return [
+        {
+          name: "gravity g",
+          col: FIELD_G,
+          f: (x, y) => {
+            let gx = 0,
+              gy = 0;
+            for (const b of M) {
+              const dx = b.x - x,
+                dy = b.y - y,
+                r2 = dx * dx + dy * dy;
+              if (r2 < b.R * b.R) continue; // inside the body
+              const k = (G * b.m) / (r2 * Math.sqrt(r2));
+              gx += k * dx;
+              gy += k * dy;
+            }
+            return [gx, gy];
+          },
+        },
+      ];
+    },
     draw(c, W, H, s) {
       const P = SB.P(W, H, s);
       for (const p of this.b)

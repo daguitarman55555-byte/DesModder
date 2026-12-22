@@ -586,6 +586,40 @@
       c.moveTo(0, base);
       c.lineTo(W, base);
       c.stroke();
+      // the force on the electron, −dV/dx: what the slope of the curve does to it
+      if (SB.show.fields) {
+        const step = Math.max(4, Math.round((26 / (this.dx * A0 * s)) | 0));
+        const F = [];
+        let mxF = 0;
+        for (let i = step; i < N - step; i += step) {
+          const f = -(Vs[(i + step / 2) | 0] - Vs[(i - step / 2) | 0]);
+          F.push([sx(this.x[i]), f]);
+          mxF = Math.max(mxF, Math.abs(f));
+        }
+        for (const [x, f] of F) {
+          const r = 1 + Math.log10(Math.abs(f) / mxF) / 2;
+          if (!(r > 0)) continue;
+          const l = ((4 + 7 * r) * Math.sign(f)) / 1;
+          SB.arrow(
+            c,
+            x - l,
+            base + 10,
+            x + l,
+            base + 10,
+            `rgba(${FIELD_E},.65)`,
+            1.4
+          );
+        }
+        if (mxF > 0)
+          SB.text(
+            c,
+            "force −dV/dx on the particle",
+            10,
+            H - 60,
+            `rgb(${FIELD_E})`,
+            11
+          );
+      }
       // absorbing layers
       c.fillStyle = "rgba(197,48,48,.06)";
       for (let i = 0; i < N; i++)

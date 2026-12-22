@@ -512,6 +512,7 @@ function drawOverlay(dtSim) {
     if (layers.water) drawWater(m, dtSim);
     // the exam draws its own field lines, under its magnets
     if (layers.fields && !board.length) drawFields(m);
+    drawMotorFields(m);
     if (layers.current) drawCurrent(m, dtSim);
     if (layers.forces) drawForces(m);
     drawGhost(m, dtSim);
@@ -979,6 +980,77 @@ function drawWater(m, dtSim, only) {
 
 // ---------------------------------------------------------------- current
 const currentPhase = new Map();
+/** the fields of every drawn motor and its circuit (the exam draws its own) */
+function drawMotorFields(m) {
+  for (const p of parts) {
+    if (p.type !== "motor" || p.look === "exam") continue;
+    const host = byId(p.parent);
+    if (!host) continue;
+    const i = w[coordIndex(p.id, "Q")],
+      Q = q[coordIndex(p.id, "Q")];
+    const { ox, oy, Lm, K, Cm } = p.props;
+    const at = (x, y) => m.px(...local(host.id, ox + x, oy + y));
+    const k = 0.0046, // metres to one of the exam drawing's pixels
+      u = (n) => n * k * m.scale;
+    const al = motorTurn(p, host),
+      P = (x, y) => at(k * x, -k * y);
+    // pole pieces, then the field, then the coil it comes from
+    for (const s of [-1, 1]) {
+      octx.beginPath();
+      [
+        [119, -61],
+        [79, -61],
+        [97, -34],
+        [105, 0],
+        [97, 36],
+        [79, 62],
+        [119, 62],
+      ].forEach(([x, y], j) => octx[j ? "lineTo" : "moveTo"](...P(s * x, y)));
+      octx.closePath();
+      octx.fillStyle = "#c9c9c9";
+      octx.strokeStyle = "#1a1a1a";
+      octx.lineWidth = 1;
+      octx.fill();
+      octx.stroke();
+    }
+    if (layers.fields) {
+      drawMotorField(octx, P, u, { al, i, Lm, K, lift: 0 });
+      drawInductorField(octx, at(0, 1), at(0.3, 1), i, 0.5 * (K / Lm) || 1);
+      if (Cm)
+        drawCapacitorField(
+          octx,
+          (x, y) => at(0.55 + y * 0.0092, 0.76 - x * 0.008),
+          0.008 * m.scale,
+          Q,
+          Cm * 5
+        );
+    }
+    const ca = Math.cos(al),
+      sa = Math.sin(al),
+      A = (x, y) => P(x * ca + y * sa, -x * sa + y * ca);
+    octx.strokeStyle = "#b7600f";
+    octx.lineWidth = 1.4;
+    octx.beginPath();
+    for (const x0 of [-38, 38])
+      for (let j = 0; j <= 60; j++)
+        octx[j ? "lineTo" : "moveTo"](
+          ...A(x0 + 7 * Math.sin((j / 60) * 12 * Math.PI), -30 + j)
+        );
+    for (const y of [-30, 30]) {
+      octx.moveTo(...A(-38, y));
+      octx.lineTo(...A(38, y));
+    }
+    octx.stroke();
+  }
+}
+/** how far a motor's rotor has turned from its housing, counterclockwise */
+function motorTurn(p, host) {
+  if (p.props.Im) return q[coordIndex(p.id, "al")];
+  const x = q[sys.coords.findIndex((cc) => cc.part === host.id)];
+  return host.props.Rb
+    ? -x * (host.props.Rb / host.props.rw)
+    : -x / p.props.rho;
+}
 function drawCurrent(m, dtSim) {
   for (const p of parts) {
     if (p.type !== "motor" || p.look === "exam") continue;

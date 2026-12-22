@@ -124,3 +124,109 @@ SB.disc = (c, x, y, r, col, ring) => {
     c.stroke();
   }
 };
+
+// ---- the fields that act on a level, drawn behind its things (Rafael, 2026-12-21: no field that
+// pushes something may be left undrawn). A level lists them in fieldsOf(), from the same expressions its
+// step uses: { f(x, y) → [Fx, Fy], or z(x, y) → a field out of the page, col, name, avg }.
+// Arrow directions are exact; lengths are logarithmic over three decades, since 1/r² spans far more than a
+// linear arrow can show. avg smooths a field that flickers faster than the eye over recent frames.
+SB.show = { fields: true };
+SB.drawFields = (B, c, W, H, s) => {
+  if (!SB.show.fields || !B.fieldsOf) return;
+  const D = Math.max(26, Math.min(44, W / 24)),
+    nx = Math.ceil(W / D),
+    ny = Math.ceil(H / D),
+    x0 = (W - (nx - 1) * D) / 2,
+    y0 = (H - (ny - 1) * D) / 2;
+  let line = 0;
+  B.fieldsOf().forEach((F, n) => {
+    const val = new Float64Array(2 * nx * ny),
+      mags = [];
+    for (let j = 0; j < ny; j++)
+      for (let i = 0; i < nx; i++) {
+        const x = (x0 + i * D - W / 2) / s,
+          y = (H / 2 - y0 - j * D) / s,
+          k = 2 * (j * nx + i);
+        if (F.z) val[k] = F.z(x, y);
+        else {
+          const v = F.f(x, y);
+          val[k] = v[0];
+          val[k + 1] = v[1];
+        }
+      }
+    if (F.avg) {
+      const key = `${n}:${nx}:${ny}:${s.toPrecision(4)}`,
+        old = B.fieldAvg;
+      if (old?.key === key)
+        for (let k = 0; k < val.length; k++)
+          val[k] = old.val[k] + 0.06 * (val[k] - old.val[k]);
+      B.fieldAvg = { key, val: val.slice() };
+    }
+    for (let k = 0; k < val.length; k += 2) {
+      const m = Math.hypot(val[k], val[k + 1]);
+      if (m > 0) mags.push(m);
+    }
+    if (!mags.length) return;
+    mags.sort((a, b) => a - b);
+    const ref = mags[Math.floor(mags.length * 0.97)];
+    c.lineCap = "round";
+    // three strengths share a path each, so a full page costs three strokes
+    for (let band = 0; band < 3; band++) {
+      const path = new Path2D(),
+        tips = new Path2D();
+      for (let j = 0; j < ny; j++)
+        for (let i = 0; i < nx; i++) {
+          const k = 2 * (j * nx + i),
+            m = Math.hypot(val[k], val[k + 1]);
+          if (!(m > ref * 1e-3)) continue;
+          const r = Math.min(1, 1 + Math.log10(m / ref) / 3);
+          if (Math.min(2, Math.floor(r * 3)) !== band) continue;
+          const px = x0 + i * D,
+            py = y0 + j * D;
+          if (F.z) {
+            const R = 2 + 3 * r;
+            path.moveTo(px + R, py);
+            path.arc(px, py, R, 0, 2 * Math.PI);
+            if (val[k] > 0) tips.rect(px - 1, py - 1, 2, 2);
+            else {
+              const e = R * 0.7;
+              path.moveTo(px - e, py - e);
+              path.lineTo(px + e, py + e);
+              path.moveTo(px + e, py - e);
+              path.lineTo(px - e, py + e);
+            }
+          } else {
+            const L = (0.2 + 0.62 * r) * D,
+              ux = val[k] / m,
+              uy = -val[k + 1] / m,
+              bx = px + (ux * L) / 2,
+              by = py + (uy * L) / 2,
+              h = 2.5 + 2.5 * r;
+            path.moveTo(px - (ux * L) / 2, py - (uy * L) / 2);
+            path.lineTo(bx, by);
+            tips.moveTo(bx, by);
+            tips.lineTo(bx - h * (ux + 0.5 * uy), by - h * (uy - 0.5 * ux));
+            tips.lineTo(bx - h * (ux - 0.5 * uy), by - h * (uy + 0.5 * ux));
+            tips.closePath();
+          }
+        }
+      const a = [0.16, 0.3, 0.5][band];
+      c.strokeStyle = c.fillStyle = `rgba(${F.col},${a})`;
+      c.lineWidth = 1 + band * 0.25;
+      c.stroke(path);
+      c.fill(tips);
+    }
+    SB.text(
+      c,
+      F.name,
+      W - 90,
+      H - 46 - 15 * line++,
+      `rgb(${F.col})`,
+      11,
+      "right"
+    );
+  });
+};
+const FIELD_E = "192,57,43",
+  FIELD_B = "44,90,160",
+  FIELD_G = "91,75,138";

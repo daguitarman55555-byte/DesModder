@@ -847,6 +847,32 @@
         ];
       return [];
     },
+    fieldsOf() {
+      const L = [],
+        el = this.f.filter((f) => f.k === "elec");
+      if (el.length)
+        L.push({
+          name: "electric field E",
+          col: FIELD_E,
+          f: (x, y) => [
+            el.reduce(
+              (t, f) =>
+                Math.abs(x - f.x) < f.w / 2 && Math.abs(y - f.y) < f.h / 2
+                  ? t + f.E
+                  : t,
+              0
+            ),
+            0,
+          ],
+        });
+      if (this.o.earthB || this.f.some((f) => f.k === "magnet"))
+        L.push({
+          name: "magnetic field B",
+          col: FIELD_B,
+          f: (x, y) => this.Bat(x, y),
+        });
+      return L;
+    },
     draw(c, W, H, s) {
       const P = SB.P(W, H, s),
         [bx, by] = this.box();

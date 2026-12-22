@@ -856,6 +856,49 @@
         return [{ label: "Clear the counts", button: () => (f.hits = []) }];
       return [];
     },
+    fieldsOf() {
+      // the plates and B regions carry their own arrows and dots; these are the rest
+      const has = (...k) => this.things.some((f) => k.includes(f.k)),
+        own = (x, y, ks) =>
+          this.things.some(
+            (f) =>
+              ks.includes(f.k) &&
+              Math.abs(x - f.x) < f.w / 2 &&
+              Math.abs(y - f.y) < f.h / 2
+          ),
+        L = [];
+      // with space charge on, the beam's own field pushes it too
+      const soft = (this.view * 1e-4) ** 2,
+        Q = this.o.space ? this.parts : [];
+      if (Q.length || has("quad", "cyc", "penning", "charge"))
+        L.push({
+          name: `electric field E${Q.length ? ", the beam's own included" : ""}`,
+          col: FIELD_E,
+          f: (x, y) => {
+            let Ex = 0,
+              Ey = 0;
+            if (!own(x, y, ["E", "wien"]))
+              [, Ex, Ey] = this.field(x, y, this.t);
+            for (const q of Q) {
+              const dx = x - q.x,
+                dy = y - q.y,
+                r2 = dx * dx + dy * dy + soft,
+                e = (KC * q.q * q.w) / (r2 * Math.sqrt(r2));
+              Ex += e * dx;
+              Ey += e * dy;
+            }
+            return [Ex, Ey];
+          },
+        });
+      if (has("cyc", "penning", "dipole"))
+        L.push({
+          name: "magnetic field B (⊙ out, ⊗ in)",
+          col: FIELD_B,
+          z: (x, y) =>
+            own(x, y, ["B", "wien"]) ? 0 : this.field(x, y, this.t)[0],
+        });
+      return L;
+    },
     draw(c, W, H, s) {
       const P = SB.P(W, H, s);
       for (const f of this.things) {
@@ -954,6 +997,24 @@
             c.arc(x + g, y, R * 0.97, -Math.PI / 2, Math.PI / 2);
             c.closePath();
             c.stroke();
+            if (SB.show.fields) {
+              // the gap's alternating field, too narrow for the grid of arrows
+              const S = SPEC[f.sp],
+                w = (Math.abs(S.q) * f.B) / S.m,
+                now = Math.cos(w * this.t + f.ph) * Math.sign(S.q * f.V),
+                l = (g + 10) * now;
+              if (Math.abs(now) > 0.05)
+                for (let q = -0.85; q < 0.9; q += 0.17)
+                  SB.arrow(
+                    c,
+                    x - l,
+                    y + q * R,
+                    x + l,
+                    y + q * R,
+                    `rgb(${FIELD_E})`,
+                    1.6
+                  );
+            }
             SB.text(
               c,
               `cyclotron, RF tuned to ${SPEC[f.sp].name}`,

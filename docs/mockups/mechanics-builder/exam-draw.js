@@ -13,6 +13,8 @@ const EX_INK = "#1a1a1a",
   EX_PALE = "#c9c9c9",
   EX_PINK = "#d53f8c";
 let groundCache = null;
+const labelSprites = new Map();
+document.fonts?.addEventListener("loadingdone", () => labelSprites.clear());
 
 /** the parts of an exam cart by role */
 function examParts(cart) {
@@ -202,12 +204,55 @@ function drawExam(m, cart, dtSim) {
     c.stroke();
   };
   /** "k_mc" → k with a subscript; sizes in the drawing's pixels */
+  let tilt = 0, // labels on the cart lean with it, so none collide
+    halo = null;
   const text = (s, p, size = 23, align = "center", col = EX_INK, roman) => {
+    if (tilt || halo) {
+      if (u(size) < 4.5) return;
+      const S = labelSprite(s, size, align, col, roman, halo);
+      c.save();
+      c.translate(p[0], p[1]);
+      c.rotate(-tilt);
+      c.drawImage(S.cv, -S.x, -S.y, S.w, S.h);
+      c.restore();
+    } else write(s, p, size, align, col, roman);
+  };
+  /** a label drawn once and kept: letters at a new angle each frame are slow */
+  const labelSprite = (s, size, align, col, roman, glow) => {
+    const res = 2 * (devicePixelRatio || 1),
+      key = [s, u(size).toFixed(2), align, col, roman, glow, res].join("|");
+    let S = labelSprites.get(key);
+    if (S) return S;
+    if (labelSprites.size > 600) labelSprites.clear(); // numbers that change
+    const cv = document.createElement("canvas"),
+      g = cv.getContext("2d"),
+      px = u(size),
+      pad = px * 0.7 + u(5);
+    const half = s.length * px * 0.75 + pad; // never narrower than the text
+    const x = align === "center" ? half : align === "right" ? 2 * half : pad;
+    S = { cv, x, y: px + pad, w: 2 * half + pad, h: 2 * (px + pad) };
+    cv.width = Math.ceil(S.w * res);
+    cv.height = Math.ceil(S.h * res);
+    S.w = cv.width / res;
+    S.h = cv.height / res;
+    g.scale(res, res);
+    g.textBaseline = c.textBaseline;
+    if (glow) {
+      g.lineJoin = "round";
+      g.strokeStyle = glow;
+      g.lineWidth = u(5);
+      write(s, [x, S.y], size, align, col, roman, true, g);
+    }
+    write(s, [x, S.y], size, align, col, roman, false, g);
+    labelSprites.set(key, S);
+    return S;
+  };
+  const write = (s, p, size, align, col, roman, outline, c = octx) => {
     const [main, sb] = String(s).split("_");
     const px = u(size);
     if (px < 4.5) return;
     const F = (z) =>
-      `${roman ? "" : "italic "}${z}px "STIX Two Text","Cambria Math",Cambria,"Times New Roman",serif`;
+      `${roman === "bold" ? "bold " : roman ? "" : "italic "}${z}px "STIX Two Text","Cambria Math",Cambria,"Times New Roman",serif`;
     c.font = F(px);
     const w1 = c.measureText(main).width;
     let w2 = 0;
@@ -222,9 +267,11 @@ function drawExam(m, cart, dtSim) {
           ? p[0] - w1 - w2
           : p[0];
     c.fillStyle = col;
-    if (sb) c.fillText(sb, x0 + w1, p[1] + px * 0.52);
+    const put = (t, x, y) =>
+      outline ? c.strokeText(t, x, y) : c.fillText(t, x, y);
+    if (sb) put(sb, x0 + w1, p[1] + px * 0.52);
     c.font = F(px);
-    c.fillText(main, x0, p[1] + px * 0.32);
+    put(main, x0, p[1] + px * 0.32);
   };
 
   c.lineCap = "butt";
@@ -247,10 +294,19 @@ function drawExam(m, cart, dtSim) {
   // O, φ and R
   const O = World(cx, cy),
     hub = posOf(`${cart.id}:axle`);
-  const down = World(cx, cy - 2.6);
-  line([O, down], 1.6, EX_INK, [7, 5]);
-  const ray = [cx + 4.6 * Math.sin(phi), cy - 4.6 * Math.cos(phi)];
+  line([O, World(cx, cy - 1.95)], 1.6, EX_INK, [7, 5]);
+  const ray = [cx + 1.95 * Math.sin(phi), cy - 1.95 * Math.cos(phi)];
   arrowTo(O, World(...ray), EX_INK, 1.6, [7, 5]);
+  // the bowl's radius, to the wall beside the cart
+  const rim = 1.34;
+  arrowTo(
+    O,
+    World(cx + Rb * Math.sin(rim), cy - Rb * Math.cos(rim)),
+    EX_INK,
+    1.6,
+    [7, 5]
+  );
+  text("R_bowl", World(cx + 4.4, cy - 0.68), 27);
   disk(O, 6, EX_INK);
   text("O", World(cx + 0.3, cy + 0.2), 26);
   {
@@ -270,14 +326,6 @@ function drawExam(m, cart, dtSim) {
       24,
       phi < 0 ? "left" : "right"
     );
-    text(
-      "R_bowl",
-      World(
-        cx + 3.7 * Math.sin(phi) + (phi < 0 ? -0.75 : 0.75),
-        cy - 3.7 * Math.cos(phi)
-      ),
-      26
-    );
   }
   // axes and gravity
   const axes = (f, x, y, a, b) => {
@@ -289,10 +337,17 @@ function drawExam(m, cart, dtSim) {
   };
   const Page = on((x, y) => World(cx + x, cy + y), 857, 88);
   axes(Page, 109, 153, "x", "y");
-  axes(C, 1528, 455, "x′", "y′");
   arrowTo(Page(1649, 70), Page(1649, 145), EX_INK, 2);
   text("g", Page(1676, 105), 30);
-  text("PHYSICS FINAL EXAM", Page(877, 26), 42, "center", EX_INK, true);
+  text("PHYSICS FINAL EXAM", Page(877, 26), 42, "center", EX_INK, "bold");
+  text(
+    "1.  Determine the motion of the cart.  (3 points)",
+    World(cx, cy - Rb - 0.72),
+    25,
+    "center",
+    EX_INK,
+    true
+  );
 
   // ---- wheels, axle and suspension (the wheels' own frame, at φ)
   const roll = (-(Rb - rw) / rw) * phi; // rolling without slipping
@@ -305,6 +360,9 @@ function drawExam(m, cart, dtSim) {
     false,
     EX_PALE
   );
+
+  tilt = chi; // from here on everything rides on the cart
+  axes(C, 1528, 455, "x′", "y′");
 
   // ---- the chassis
   const inkM = tint(cart);
@@ -384,21 +442,24 @@ function drawExam(m, cart, dtSim) {
       const s = a + (k * 2 * Math.PI) / 3 + 0.9;
       line(
         [p, [p[0] + u(54) * Math.cos(s), p[1] + u(54) * Math.sin(s)]],
-        k ? 1.4 : 0.01,
+        1.6,
         "#8a8a8a"
       );
+      disk(
+        [p[0] + u(38) * Math.cos(s + 1.05), p[1] + u(38) * Math.sin(s + 1.05)],
+        6,
+        "#c3c3c3",
+        "#8a8a8a",
+        1.2
+      );
     }
-    const e = [
-      p[0] + u(62) * Math.cos(a + 0.9),
-      p[1] + u(62) * Math.sin(a + 0.9),
-    ];
+    // the radius is a dimension, so it stays put while the spokes turn
+    const e = [p[0] + u(46), p[1] + u(45)];
     arrowTo(p, e, EX_INK, 2);
     disk(p, 6, EX_INK);
-    text(
-      "r_w",
-      [p[0] + u(34) * Math.cos(a + 0.5), p[1] + u(34) * Math.sin(a + 0.5)],
-      21
-    );
+    halo = "rgba(217,217,217,.9)";
+    text("r_w", [p[0] + u(36), p[1] + u(14)], 21);
+    halo = null;
     // the turning arrow points the way it turns now, and grows with the speed
     const sp = Math.min(1.5, Math.abs(vphi) * 3.4);
     if (sp > 0.08) {
@@ -415,16 +476,28 @@ function drawExam(m, cart, dtSim) {
   // the slope under the rear wheel, as the sheet marks its 16°
   {
     const slope = phi + Math.asin(hd / (Rb - rw));
-    const at = [
-      cx + Rb * Math.sin(slope + 0.17),
-      cy - Rb * Math.cos(slope + 0.17),
-    ];
-    line([World(...at), World(at[0] + 1.5, at[1])], 1.4, EX_INK, [6, 4]);
+    const at = [cx + Rb * Math.sin(slope), cy - Rb * Math.cos(slope)];
+    line([World(...at), World(at[0] + 2.1, at[1])], 1.4, EX_INK, [6, 4]);
+    // from the level up to the bowl, which rises as a chord of that angle
+    const r = 1.65,
+      end = slope + Math.asin(r / 2 / Rb),
+      P = [];
+    for (let i = 0; i <= 14; i++) {
+      const a = (end * i) / 14;
+      P.push(World(at[0] + r * Math.cos(a), at[1] + r * Math.sin(a)));
+    }
+    line(P, 1.6);
+    head(P[12], P[14], EX_INK, 8);
+    halo = "#fff";
     text(
       `${((slope * 180) / Math.PI).toFixed(0)}°`,
-      World(at[0] + 1.45, at[1] + 0.3),
+      World(
+        at[0] + (r + 0.42) * Math.cos(end / 2),
+        at[1] + (r + 0.42) * Math.sin(end / 2)
+      ),
       24
     );
+    halo = null;
   }
 
   // ---- the motor on its springs
@@ -478,14 +551,24 @@ function drawExam(m, cart, dtSim) {
     inkE,
     1.6
   );
-  if (layers.fields)
-    for (const y of [452, 470, 557])
-      arrowTo(H(490, y), H(641, y), "rgba(44,90,160,.55)", 1.2, null, 7);
   text("N", H(438, 506), 25);
-  text("S", H(674, 506), 22);
+  text("S", H(666, 506), 22);
   const ro = H(565, 521);
   disk(ro, 60, "#fff", inkE, 2.4);
   disk(ro, 54, "#fff", inkE, 1.4);
+  if (layers.fields) {
+    c.save();
+    path([H(414, 424), H(686, 424), H(686, 638), H(414, 638)], true);
+    c.clip();
+    drawMotorField(c, (x, y) => H(565 + x, 521 + y), u, {
+      al,
+      i: ia,
+      Lm: mo.props.Lm,
+      K: mo.props.K,
+      lift: 17,
+    });
+    c.restore();
+  }
   {
     // the armature: a loop with a winding on each long side, turned by α
     const a = al + chi;
@@ -502,6 +585,18 @@ function drawExam(m, cart, dtSim) {
     arrowTo(ro, A(40, -8), EX_INK, 1.6, null, 8);
     disk(ro, 4.5, EX_INK);
     text("r_m", A(12, -15), 18);
+    // the ends of the coil are magnet poles, and swap as its current does
+    const pole = motorPoles(al, ia),
+      show = Math.min(1, Math.abs(ia) / 4);
+    if (layers.fields && show > 0.08) {
+      halo = "rgba(255,255,255,.85)";
+      const ink = `rgba(${B_COIL},${show})`;
+      for (const x of [-22, 22]) {
+        text(pole > 0 ? "N" : "S", A(x, 43), 14, "center", ink, "bold");
+        text(pole > 0 ? "S" : "N", A(x, -43), 14, "center", ink, "bold");
+      }
+      halo = null;
+    }
   }
   // commutator (two halves turning with the rotor) and brushes
   {
@@ -541,6 +636,8 @@ function drawExam(m, cart, dtSim) {
     text("Brush", H(500, 586), 15, "right", EX_INK, true);
     text("Brush", H(612, 586), 15, "left", EX_INK, true);
     text("Commutator", H(565, 624), 15, "center", EX_INK, true);
+    arrowTo(H(503, 587), H(532, 591), EX_INK, 1.1, null, 6);
+    arrowTo(H(610, 587), H(599, 591), EX_INK, 1.1, null, 6);
   }
   beam([H(412, 422), H(688, 422), H(688, 640), H(412, 640)], 11, inkH, true);
   {
@@ -566,13 +663,30 @@ function drawExam(m, cart, dtSim) {
       );
     text("τ_m", H(480, 492), 19);
   }
-  for (const [s, a, b] of [
-    ["Stator", [376, 446], [406, 452]],
-    ["Armature", [372, 490], [512, 524]],
-    ["coil (loop)", [372, 510], null],
-  ]) {
-    text(s, C(...a), 16, "right", EX_INK, true);
-    if (b) arrowTo(C(a[0] + 4, a[1]), H(...b), EX_INK, 1, null, 7);
+  for (const [s, x, y] of [
+    ["Stator", 374, 440],
+    ["Armature", 374, 486],
+    ["coil", 374, 505],
+    ["(loop)", 374, 524],
+  ])
+    text(s, C(x, y), 16, "right", EX_INK, true);
+  arrowTo(C(378, 440), H(405, 450), EX_INK, 1.1, null, 7);
+  {
+    // the leader dips under the N of the pole
+    const a = C(378, 490),
+      k = H(428, 545),
+      b = H(504, 541),
+      P = [];
+    for (let i = 0; i <= 14; i++) {
+      const t = i / 14,
+        r = 1 - t;
+      P.push([
+        r * r * a[0] + 2 * r * t * k[0] + t * t * b[0],
+        r * r * a[1] + 2 * r * t * k[1] + t * t * b[1],
+      ]);
+    }
+    line(P, 1.1);
+    head(P[12], P[14], EX_INK, 7);
   }
 
   // ---- the series circuit
@@ -594,7 +708,7 @@ function drawExam(m, cart, dtSim) {
       line([C(302, 377), C(332, 377)], 2, inkE);
       line([C(310, 385), C(324, 385)], 4, inkE);
     }
-    line([C(317, 394), C(317, 407), C(625, 407), H(625, 418)], w0, inkE);
+    line([C(317, 394), C(317, 407), H(434, 407), H(434, 418)], w0, inkE);
     disk(C(354, 347), 3, "#fff", inkE, 1.6);
     disk(C(384, 347), 3, "#fff", inkE, 1.6);
     line([C(356, 346), open ? C(380, 330) : C(384, 346)], 2.4, inkE);
@@ -611,26 +725,31 @@ function drawExam(m, cart, dtSim) {
     line([C(582, 334), C(582, 360)], 3.4, Qe >= 0 ? plus : minus);
     line([C(592, 334), C(592, 360)], 3.4, Qe >= 0 ? minus : plus);
     line(
-      [C(592, 347), C(614, 347), C(614, 392), C(378, 392), H(378 + 40, 418)],
+      [C(592, 347), C(614, 347), C(614, 392), H(466, 392), H(466, 418)],
       w0,
       inkE
     );
+    if (layers.fields) {
+      drawInductorField(c, C(492, 347), C(545, 347), ia, 8);
+      drawCapacitorField(c, (x, y) => C(587 + x, 347 + y), u(1), Qe, 2);
+    }
     text("ε", C(288, 380), 28);
     for (const [s, x, y] of [
       ["S", 370, 319],
       ["R", 441, 324],
-      ["L", 517, 324],
+      ["L", 517, 303],
       ["C", 587, 319],
     ])
       text(s, C(x, y), 23);
     if (layers.current) {
       const route = [
-        [317, 394],
+        [317, 407],
         [317, 347],
         [614, 347],
         [614, 392],
-        [378, 392],
       ].map((p) => C(...p));
+      route.unshift(H(434, 418), H(434, 407));
+      route.push(H(466, 392), H(466, 418));
       const lens = route
         .slice(1)
         .map((p, i) => Math.hypot(p[0] - route[i][0], p[1] - route[i][1]));
@@ -656,16 +775,16 @@ function drawExam(m, cart, dtSim) {
     }
     if (Math.abs(ia) > 0.05)
       arrowTo(
-        C(ia > 0 ? 500 : 455, 392),
-        C(ia > 0 ? 455 : 500, 392),
+        C(ia > 0 ? 565 : 515, 392),
+        C(ia > 0 ? 515 : 565, 392),
         "#8a5a00",
         2
       );
-    text(`i_a`, C(420, 374), 21, "left", "#8a5a00");
+    text(`i_a`, C(484, 404), 19, "left", "#8a5a00");
     text(
       `= ${ia.toFixed(1).replace("-", "−")} A`,
-      C(440, 374),
-      17,
+      C(502, 404),
+      16,
       "left",
       "#8a5a00",
       true
@@ -790,9 +909,20 @@ function drawExam(m, cart, dtSim) {
     c.lineWidth = u(2);
     c.strokeStyle = inkG;
     c.stroke();
+    // holes in the web show it turning; the radius stays put, as a dimension
+    for (let k = 0; k < 3; k++) {
+      const s = -a - chi + 0.6 + (k * 2 * Math.PI) / 3;
+      disk(
+        [p[0] + rr * 0.62 * Math.cos(s), p[1] + rr * 0.62 * Math.sin(s)],
+        r * 6,
+        "#dcdcdc",
+        "#8a8a8a",
+        1.1
+      );
+    }
     const e = [
-      p[0] + rr * 0.8 * Math.cos(-a - chi),
-      p[1] + rr * 0.8 * Math.sin(-a - chi),
+      p[0] + rr * 0.86 * Math.cos(-0.35 - chi),
+      p[1] + rr * 0.86 * Math.sin(-0.35 - chi),
     ];
     arrowTo(p, e, EX_INK, 1.7, null, 8);
     disk(p, 4, EX_INK);
@@ -808,8 +938,10 @@ function drawExam(m, cart, dtSim) {
     22,
     -ga * (13 / 22) + line12 * (1 + 13 / 22) + Math.PI + Math.PI / 22
   );
-  text("r_1", [g1[0], g1[1] - u(13)], 19);
+  halo = "rgba(243,243,243,.9)";
+  text("r_1", [g1[0] - u(4), g1[1] + u(14)], 18);
   text("r_2", [g2[0], g2[1] - u(18)], 21);
+  halo = null;
   spring(H(693, 622), G(746, 634), 5, 12, inkG, al);
   text("k_τ", C(722, 594), 23);
   line([G(848, 688), W(Sx(848), 0.06)], 1.4, "#777", [5, 4]);
@@ -834,6 +966,34 @@ function drawExam(m, cart, dtSim) {
     );
   beam([T(1075, 397), T(1075, 592), T(1415, 592), T(1415, 397)], 11, inkT);
   text("ρ_w", T(1385, 562), 25);
+  {
+    // the drawing's level mark, riding on the live surface under it
+    const X = 1112,
+      rest = 497 - R.tank.props.level * PX,
+      w = tanks.get(R.tank.id),
+      box = tankBox(R.tank);
+    let top = 0;
+    if (layers.water && w?.pos) {
+      const lx = ((X - 1080) / 330) * box.w;
+      for (let i = 0; i < w.pos.length; i += 2)
+        if (Math.abs(w.pos[i] - lx) < 0.12) top = Math.max(top, w.pos[i + 1]);
+    }
+    const now = top ? 588 - top * PX - 2 : rest;
+    // eased, so one splashing drop does not make it jump
+    R.tank.mark =
+      top && R.tank.mark ? R.tank.mark + 0.15 * (now - R.tank.mark) : now;
+    const Y = R.tank.mark;
+    shape(
+      [T(X - 9, Y - 16), T(X + 9, Y - 16), T(X, Y - 1)],
+      "#fff",
+      EX_INK,
+      1.5
+    );
+    line([T(X - 14, Y), T(X + 14, Y)], 1.4);
+    line([T(X - 8, Y + 5), T(X + 8, Y + 5)], 1.2);
+  }
+  tilt = 0; // the magnets hang by the world's vertical
+  halo = "rgba(255,255,255,.7)";
 
   // ---- the pendulum of magnets
   const { b1, b2, magnet: mg } = R;
@@ -848,9 +1008,9 @@ function drawExam(m, cart, dtSim) {
     [b2, r1, p1, 2],
   ]) {
     const th = val(b, "th");
-    line([z, m.px(a[0], a[1] - (i === 1 ? 1.15 : 0.95))], 1.4, EX_INK, [6, 4]);
+    line([z, m.px(a[0], a[1] - (i === 1 ? 1.15 : 0.8))], 1.4, EX_INK, [6, 4]);
     const P = [];
-    const r = i === 1 ? 0.85 : 0.75;
+    const r = i === 1 ? 0.85 : 0.55;
     for (let k = 0; k <= 10; k++)
       P.push(
         m.px(
@@ -862,8 +1022,8 @@ function drawExam(m, cart, dtSim) {
     text(
       `θ_${i}`,
       m.px(
-        a[0] + (i === 1 ? -0.3 : 0.32) + r * Math.sin(th / 2),
-        a[1] - (r + 0.2) * Math.cos(th / 2)
+        a[0] + (i === 1 ? -0.3 : 0.27) + r * Math.sin(th / 2),
+        a[1] - (r + (i === 1 ? 0.2 : 0.06)) * Math.cos(th / 2)
       ),
       21
     );
@@ -905,7 +1065,9 @@ function drawExam(m, cart, dtSim) {
     const nx = 0.2 * Math.sign(i === 1 ? mg.props.mu1 : mg.props.mu2);
     text("S", f(-nx, 0), 20);
     text("N", f(nx, 0), 20);
-    const lab = m.px(r[0] - 1.12, r[1] + 0.1);
+    // beside the magnet, but never through the tank's wall
+    const [tx, ty] = toLocal(R.tank.id, ...r);
+    const lab = T(1245 + PX * Math.max(-1.7, tx - 1.1), 497 - PX * (ty + 0.1));
     text(`m_${i}`, lab, 25);
     const up = [
       m.px(r[0] + 0.5, r[1] + 0.05),
@@ -915,7 +1077,11 @@ function drawExam(m, cart, dtSim) {
     text(`F_b${i}`, m.px(r[0] + 0.85, r[1] + 0.4), 20, "center", "#1f5f8b");
   }
   {
-    const mid = [r1[0] - 0.75, (r1[1] + r2[1]) / 2],
+    const [tx] = toLocal(R.tank.id, (r1[0] + r2[0]) / 2, 0);
+    const mid = [
+        (r1[0] + r2[0]) / 2 - Math.min(0.75, Math.max(0.42, tx + 1.75)),
+        (r1[1] + r2[1]) / 2,
+      ],
       half = Math.min(0.55, 0.12 + FB / 60);
     arrowTo(
       m.px(mid[0], mid[1] - 0.02),
@@ -931,6 +1097,7 @@ function drawExam(m, cart, dtSim) {
     );
     text("F_B", m.px(mid[0] - 0.33, mid[1]), 22, "center", "#2c5aa0");
   }
+  halo = null;
   return true;
 }
 

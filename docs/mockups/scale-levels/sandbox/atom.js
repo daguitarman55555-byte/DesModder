@@ -876,6 +876,23 @@
       g.putImageData(im, 0, 0);
       return (this.cache[key] = { cv, R });
     },
+    fieldsOf() {
+      const has = (k) => this.things.some((f) => f.k === k),
+        L = [];
+      if (has("plates"))
+        L.push({
+          name: "electric field E",
+          col: FIELD_E,
+          f: (x, y) => [0, this.fieldAt(x, y)[0]], // along m's axis, up
+        });
+      if (has("magnet"))
+        L.push({
+          name: "magnetic field B",
+          col: FIELD_B,
+          f: (x, y) => [0, this.fieldAt(x, y)[1]],
+        });
+      return L;
+    },
     draw(c, W, H2, s) {
       const P = SB.P(W, H2, s);
       for (const f of this.things) {

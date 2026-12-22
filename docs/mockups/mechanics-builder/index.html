@@ -23,6 +23,7 @@
     <script src="extras.js"></script>
     <script src="extras2.js"></script>
     <script src="extras3.js"></script>
+    <script src="motor-field.js"></script>
     <script src="exam-draw.js"></script>
     <style>
       * {
@@ -1093,10 +1094,18 @@
                   ]);
                 }
             }
+            const mid = parts.some(
+              (q) => q.type === "motor" && q.parent === p.id
+            );
             ex.push(
               label(
                 `mb-cartlbl-${p.id}`,
-                local(p.id, Rb ? -W / 2 + 0.35 : 0, Rb ? H / 2 - 0.3 : 0),
+                local(
+                  p.id,
+                  // over the corner when a motor fills the middle
+                  Rb || mid ? -W / 2 + (Rb ? 0.35 : 0.1) : 0,
+                  Rb ? H / 2 - 0.3 : mid ? H / 2 + 0.17 : 0
+                ),
                 `M${sub(n)}`,
                 "center",
                 Rb ? "1.3" : "1"
@@ -1462,13 +1471,6 @@
           if (p.type === "motor") {
             const host = byId(p.parent);
             const c = local(host.id, p.props.ox, p.props.oy);
-            const coord = sys.coords.find((cc) => cc.part === host.id);
-            const turn = p.props.Im
-              ? -q[coordIndex(p.id, "al")]
-              : host.props.Rb
-                ? q[sys.coords.indexOf(coord)] * (host.props.Rb / host.props.rw)
-                : q[sys.coords.indexOf(coord)] / p.props.rho;
-            const ang = -turn;
             wheels.push([...c, 0.32]);
             const box = [
               [-0.55, -0.5],
@@ -1482,14 +1484,10 @@
                 fillOpacity: 0.12,
               })
             );
-            thick.push([
-              [c[0] - 0.22 * Math.cos(ang), c[1] - 0.22 * Math.sin(ang)],
-              [c[0] + 0.22 * Math.cos(ang), c[1] + 0.22 * Math.sin(ang)],
-            ]);
             ex.push(
               label(
                 `mb-motorlbl-${p.id}`,
-                local(host.id, p.props.ox, p.props.oy - 0.75),
+                local(host.id, p.props.ox, p.props.oy + 0.66),
                 `M${sub(n)}`,
                 "center",
                 "0.8"
@@ -2759,7 +2757,7 @@
               The exam gives no numbers: sizes are read off its drawing, and masses and springs are chosen so everything visibly moves. The supply alternates, because a battery in series with a capacitor only pushes once; select the motor and set its frequency to 0 for the battery.
               <br><b>Not in it:</b> Part II (wheels lifting off or slipping, gear play, dry friction, heat, hysteresis), which the exam leaves without the inputs it needs. The water you see is moved by the tank and magnets; its push back on them is the buoyancy, added mass and drag of the solution.`,
           };
-          return [-11.1, 11.1, -0.7, 11.3];
+          return [-11.1, 11.1, -1.2, 11.3];
         },
         "Double pendulum (chaotic)": () => {
           const a = addPart("anchor", { props: { x: 0, y: 3 } });

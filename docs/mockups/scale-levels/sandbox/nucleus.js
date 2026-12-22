@@ -1058,6 +1058,32 @@
           : []),
       ];
     },
+    fieldsOf() {
+      const Q = this.b.filter((p) => p.Z);
+      if (!Q.length) return [];
+      return [
+        {
+          name: "electric field of the nuclei",
+          col: FIELD_E,
+          f: (X, Y) => {
+            const x = X * 1e15,
+              y = Y * 1e15;
+            let fx = 0,
+              fy = 0;
+            for (const p of Q) {
+              const dx = x - p.x,
+                dy = y - p.y,
+                r = Math.max(Math.hypot(dx, dy), 1e-3),
+                R = Math.max(p.R, 0.85), // a uniform ball of charge inside
+                e = (KE2 * p.Z) / Math.max(r, R) ** 3;
+              fx += e * dx;
+              fy += e * dy;
+            }
+            return [fx, fy];
+          },
+        },
+      ];
+    },
     draw(c, W, H, s) {
       const P = (x, y) => [W / 2 + x * 1e-15 * s, H / 2 - y * 1e-15 * s],
         fm = s * 1e-15;

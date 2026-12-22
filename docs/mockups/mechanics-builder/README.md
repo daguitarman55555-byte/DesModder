@@ -135,10 +135,25 @@ Where things are: `cart.js` builds the parts, `exam-draw.js` draws them, `tank-f
 
 Measured on Rafael's computer, in a visible Chrome window of 1487 by 788:
 
-- 60 fps (7 before), the same as an empty page: 960 frames in 16 s, one of them late. Heavy work elsewhere on the computer still shows as uneven frames.
+- 59–60 fps (7 before) with every field drawn: 3 to 5 frames late out of about 415; an empty page has 0 or 1. Heavy work elsewhere on the computer still shows as uneven frames.
+- Labels that lean with the cart are drawn once and kept as small pictures. Drawing letters at a new angle each frame took it down to about 40 fps.
 - The energy balance closes to about 10⁻⁸ J.
 - Precise mode over 0.1 s: two unrelated runs agree to 24–28 decimal places, and the energy balance is 1.4×10⁻²⁴ J. It took a minute.
 - At 960 and 2880 steps a second, φ after 20 s agrees to 4×10⁻¹².
+
+### Every field in the motor and its circuit
+
+Rafael noticed that the motor showed no field from its coils. `motor-field.js` now draws these in every motor, not only the cart's:
+
+- **Stator field** (blue): exact 2D lines from the N face to the S face, bent by the coil's own field as it turns.
+- **Coil field** (green): the loops of the two windings. They turn with the rotor, brighten with the current, and reverse when the supply reverses or the commutator swaps the loop, so the coil's N and S swap too.
+- **Inductor** (green) and **capacitor** (red): B around L, E between the plates of C, each following i and Q.
+
+How strong the coil's field is against the stator's is not chosen by eye. The model's 𝓛 gives the coil L·i of its own flux and K of the stator's, and the drawing uses that ratio.
+
+The motor's torque is K·i, the average over a turn, as in Rafael's solution. The drawing is a cross-section with the housing taken as iron, so the motor's field stays inside it.
+
+Every force in Part I of the solution was checked off against the model: springs, dampers, buoyancy, added mass, water drag, the magnets' energy, the motor's coupling and the recoil.
 
 Choices to know about:
 

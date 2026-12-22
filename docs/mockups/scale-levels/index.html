@@ -506,6 +506,30 @@
           ]);
           if (this.trail.length > 900) this.trail.shift();
         },
+        fieldsOf() {
+          const [e, m] = this.b; // drawn about the Earth
+          return [
+            {
+              name: "gravity g",
+              col: "91,75,138",
+              f: (x, y) => {
+                let gx = 0,
+                  gy = 0;
+                for (const [bx, by, M] of [
+                  [0, 0, this.M],
+                  [m.x - e.x, m.y - e.y, M_MOON],
+                ]) {
+                  const dx = bx - x,
+                    dy = by - y,
+                    r = Math.max(Math.hypot(dx, dy), 1.7e6);
+                  gx += (G * M * dx) / r ** 3;
+                  gy += (G * M * dy) / r ** 3;
+                }
+                return [gx, gy];
+              },
+            },
+          ];
+        },
         draw(c, W, H, s) {
           const [e, m] = this.b,
             P = (x, y) => [W / 2 + x * s, H / 2 - y * s]; // floating origin: the Earth
@@ -3028,6 +3052,13 @@
           const h5 = document.createElement("h3");
           h5.textContent = "Environment and settings";
           controlsEl.append(h5);
+          if (B.fieldsOf || B === SB.bond)
+            ctlRow(
+              { label: "show the fields and forces", check: true, k: "fields" },
+              SB.show,
+              () => {},
+              controlsEl
+            );
           for (const c of B.env())
             ctlRow(c, B.o, (rebuild) => rebuild && buildControls(), controlsEl);
           foot.innerHTML = `<h3>The rule between levels</h3><p class="note">What you build here runs on this level's own equations and clock. Only quantities a limit makes valid cross between levels (g, η, T, P, a bond's k, a nucleus's Z and mass).</p>`;
@@ -3177,6 +3208,7 @@
           ctx.save();
           ctx.globalAlpha = a;
           if (B) {
+            SB.drawFields(B, ctx, W, H, s * (L.width / B.view));
             B.draw(ctx, W, H, s * (L.width / B.view));
             if (drag && L === LEVELS[cur] && tool && drag.moved) {
               const sb = s * (L.width / B.view),
@@ -3192,7 +3224,10 @@
                 12
               );
             }
-          } else L.draw(ctx, W, H, s);
+          } else {
+            if (L.fieldsOf) SB.drawFields(L, ctx, W, H, s);
+            L.draw(ctx, W, H, s);
+          }
           ctx.restore();
         }
         const Bc = SBof(LEVELS[cur]),

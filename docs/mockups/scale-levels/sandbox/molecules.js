@@ -854,6 +854,34 @@
         ];
       return [];
     },
+    fieldsOf() {
+      const Q = this.a.filter((p) => AT[p.t].q),
+        { Ex, Ey } = this.o;
+      if (!Q.length && !Ex && !Ey) return [];
+      const k = KCOUL / VNM / (this.o.implicit ? 78.4 : 1); // V nm per charge e
+      return [
+        {
+          name: `electric field E${Q.length ? ", averaged over recent frames" : ""}`,
+          col: FIELD_E,
+          avg: true,
+          f: (X, Y) => {
+            const x = X * 1e9,
+              y = Y * 1e9;
+            let fx = Ex,
+              fy = Ey;
+            for (const p of Q) {
+              const dx = x - p.x,
+                dy = y - p.y,
+                r2 = dx * dx + dy * dy + 0.01, // blunt inside an atom, 0.1 nm
+                e = (k * AT[p.t].q) / (r2 * Math.sqrt(r2));
+              fx += e * dx;
+              fy += e * dy;
+            }
+            return [fx, fy];
+          },
+        },
+      ];
+    },
     draw(c, W, H, sm) {
       const s = sm * 1e-9,
         P = (x, y) => [W / 2 + x * s, H / 2 - y * s];
