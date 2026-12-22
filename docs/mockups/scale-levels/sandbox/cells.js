@@ -585,6 +585,7 @@
           q.x += dx;
           q.y += dy;
         }
+        m.by = [dx, dy];
         if (m.length === 1 && !m[0].swim) {
           const d = (this.dsum[m[0].k] ??= [0, 0]);
           d[0] += dx * dx + dy * dy - ((vx / G) * h) ** 2 - ((vy / G) * h) ** 2;
@@ -592,6 +593,53 @@
         }
       }
       this.contacts(groups);
+    },
+    /** how far B must back away along (nx, ny) before nothing of it is inside A */
+    retreat(A, B, nx, ny) {
+      let t = 0;
+      for (let again = true, i = 0; again && i < 50; i++) {
+        again = false;
+        for (const p of A)
+          for (const q of B) {
+            const x = q.x - p.x + nx * t,
+              y = q.y - p.y + ny * t,
+              s = p.a + q.a,
+              c = x * x + y * y - s * s;
+            if (c >= -1e-9 * s * s) continue;
+            const b = x * nx + y * ny;
+            t += Math.sqrt(b * b - c) - b;
+            again = true;
+          }
+      }
+      return t;
+    },
+    /** two clusters become one where they first touched, not where the step ended */
+    join(groups, ra, rb, nx, ny) {
+      const A = groups.get(ra),
+        B = groups.get(rb),
+        real = (m) => m.filter((q) => q.a >= 20e-9),
+        [PA, PB] = [real(A), real(B)],
+        G = (m) => m.reduce((s, q) => s + q.gam, 0),
+        ux = A.by[0] - B.by[0],
+        uy = A.by[1] - B.by[1],
+        u = Math.hypot(ux, uy);
+      let t = this.retreat(PA, PB, nx, ny);
+      if (u > 0) {
+        const back = this.retreat(PA, PB, ux / u, uy / u);
+        if (back < t) [t, nx, ny] = [back, ux / u, uy / u];
+      }
+      const fa = G(B) / (G(A) + G(B));
+      for (const q of A) {
+        q.x -= nx * t * fa;
+        q.y -= ny * t * fa;
+      }
+      for (const q of B) {
+        q.x += nx * t * (1 - fa);
+        q.y += ny * t * (1 - fa);
+      }
+      rb.root = ra;
+      A.push(...B);
+      groups.delete(rb);
     },
     contacts(groups) {
       const [bx, by] = this.box();
@@ -616,21 +664,22 @@
             !this.touch?.has(key) &&
             Math.random() < 1 / this.stability(a, b).W
           ) {
-            rb.root = ra; // stuck: one cluster from now on
+            this.join(groups, ra, rb, d ? dx / d : 1, dy / (d || 1));
             continue;
           }
           const ov = s - d,
             nx = dx / (d || 1),
             ny = dy / (d || 1),
-            ga = a.gam,
-            gb = b.gam,
+            whole = (m) => m.reduce((s, q) => s + q.gam, 0),
+            ga = whole(groups.get(ra)),
+            gb = whole(groups.get(rb)),
             fa = gb / (ga + gb),
             fb = ga / (ga + gb);
-          for (const q of groups.get(ra) ?? [a]) {
+          for (const q of groups.get(ra)) {
             q.x -= nx * ov * fa;
             q.y -= ny * ov * fa;
           }
-          for (const q of groups.get(rb) ?? [b]) {
+          for (const q of groups.get(rb)) {
             q.x += nx * ov * fb;
             q.y += ny * ov * fb;
           }
