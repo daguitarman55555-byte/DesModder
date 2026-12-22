@@ -1596,7 +1596,7 @@ for (const [k, v] of Object.entries(Frames.TYPES)) {
     crank: [
       [
         "The motor's work",
-        R`P=\tau\omega,\qquad\left|\tau\right|\le\tau_{\max}`,
+        R`P=\tau\omega,\qquad\left|\tau\right|\le\tau_{\text{max}}`,
       ],
       ...bar,
     ],

@@ -626,11 +626,11 @@ function stuffMenu(now, keep, none) {
 const HIT_EQS = [
   [
     "Hertz: how hard two round bodies press when they meet at speed v",
-    "F_{\\max}=k\\left(\\frac{5mv^{2}}{4k}\\right)^{3/5},\\qquad k=\\frac{4}{3}E^{*}\\sqrt{R},\\qquad \\frac{1}{E^{*}}=\\frac{1-\\nu_{1}^{2}}{E_{1}}+\\frac{1-\\nu_{2}^{2}}{E_{2}}",
+    "F_{\\text{max}}=k\\left(\\frac{5mv^{2}}{4k}\\right)^{3/5},\\qquad k=\\frac{4}{3}E^{*}\\sqrt{R},\\qquad \\frac{1}{E^{*}}=\\frac{1-\\nu_{1}^{2}}{E_{1}}+\\frac{1-\\nu_{2}^{2}}{E_{2}}",
   ],
   [
     "It breaks when the pull inside it passes its strength; a big body holds a worse flaw",
-    "\\frac{2.8\\,F_{\\max}}{\\pi d^{2}}>\\sigma_{1}\\left(\\frac{V_{1}}{V}\\right)^{1/10}",
+    "\\frac{2.8\\,F_{\\text{max}}}{\\pi d^{2}}>\\sigma_{1}\\left(\\frac{V_{1}}{V}\\right)^{1/10}",
   ],
   [
     "Size of the pieces, and the energy that opens the cracks",

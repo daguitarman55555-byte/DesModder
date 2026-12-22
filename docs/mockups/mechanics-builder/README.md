@@ -359,8 +359,11 @@ air density for the whole board. The air is not heated by blasts, only by flames
 - Double-click (or `/`) adds a part where you point. Right-click: what can be done.
 - One undo and redo for machines and circuits together. Copy, cut, paste, arrows.
 - Drag a number's name sideways to change it. Hover shows live values.
-- _File_ keeps systems in the browser or in a file. The state of the other levels is
-  not in them yet. `?` lists the keys.
+- _File_ keeps systems in the browser or in a file, with everything on the other levels that
+  were opened or are used (`../scale-levels/sandbox/save.js`). `?` lists the keys.
+- _Watch it being built_ (`assemble.js`), on every example: its parts go on one at a time from
+  their place in the palette, with their numbers in the panel; chips first, from the gates up.
+  Each step is a real system that _Play_ runs. `record-assembly.cjs` films it.
 
 ## Not yet
 
@@ -368,7 +371,7 @@ air density for the whole board. The air is not heated by blasts, only by flames
 - 3D machines (only free spinning bodies are 3D).
 - Imported geometry.
 - Sending equations to graph rows.
-- Tried only in Chromium.
+- Tried in Chromium and Firefox, not in Safari.
 
 ## Circuits
 
@@ -404,16 +407,20 @@ out.
 
 ### CPU, computer and GPU
 
-Three presets in `circuit-chips.js`, each with _Watch it being built_, which
-draws every sheet from the first gate up and then switches it on.
+Four presets in `circuit-chips.js`. _Watch it being built_ draws every chip from
+the first gate up, then puts them together.
 
+- **A gate made of transistors.** Two MOSFETs and a resistor, powered by a water
+  wheel and a battery: NAND, beside the ready-made one. The solver limits a
+  MOSFET's steps as SPICE does; without that, a pair with a free middle never settled.
 - **CPU made of gates.** 8 bits, one bus, after the SAP-1 of Malvino and Ben
   Eater: 1160 parts. Fetch takes two steps; the control chip looks up the rest
   by instruction, step and flags. Instructions: NOP, LDA, ADD, SUB, STA, LDI,
   JMP, JC, JZ, JI (jump if the input is on), OTM (to the machine port), OUT,
   HLT. The low four bits are the address.
 - **Computer that runs a hoist.** That CPU as one chip, with memory, a dot
-  screen, two sensors, and a transistor, relay and motor that lift a load.
+  screen, two sensors, and a transistor, relay and motor that lift a load. A
+  water wheel charges the motor's batteries.
 - **GPU made of gates.** After tiny-gpu: 6939 parts. A dispatcher hands out the
   8 × 8 dots four at a time, one scheduler steps through a 12-instruction
   kernel, four lanes run it in lockstep, and the memory controller writes one

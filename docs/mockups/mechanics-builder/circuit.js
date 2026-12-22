@@ -1198,6 +1198,7 @@ function drawCircuit(m, dt) {
     if (!path || (show && !show.wires.has(W))) return;
     let pts = path.map((p) => m.px(...p));
     if (show) pts = partOf(pts, show.wires.get(W));
+    else if (ckt.grow?.has(W)) pts = partOf(pts, ckt.grow.get(W));
     const net = B && !show ? netOf(W[0]) : 0;
     const plain = B && net && B.plain[net];
     if (W === ckt.selWire) looks.sel.push(pts);
@@ -1404,12 +1405,14 @@ function startShow(sheets) {
 }
 function stopShow() {
   if (!show) return;
-  const v = show.view;
+  const v = show.view,
+    { then } = show;
   show = null;
   ckt.path = [];
   document.getElementById("hint").style.display = "";
   fitBounds(v);
   resetCircuit();
+  if (then) return then();
   playing = true;
   syncPlay();
 }
@@ -2353,6 +2356,7 @@ function chipPalette() {
 function paletteItem(type, label) {
   const el = document.createElement("div");
   el.className = "part cpart";
+  el.dataset.part = type;
   el.draggable = true;
   const cv = document.createElement("canvas");
   cv.width = 68;

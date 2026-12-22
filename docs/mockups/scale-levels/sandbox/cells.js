@@ -1482,7 +1482,7 @@
       if (this.p.length > 1)
         L.push([
           "Do two that meet stick? (DLVO)",
-          String.raw`\begin{aligned}U\left(h\right)&=\pi\varepsilon R\left[2\zeta_{1}\zeta_{2}\ln\frac{1+e^{-\kappa h}}{1-e^{-\kappa h}}+\left(\zeta_{1}^{2}+\zeta_{2}^{2}\right)\ln\left(1-e^{-2\kappa h}\right)\right]-\frac{AR}{6D\left(1+14D/\lambda\right)}\\R&=\frac{a_{1}a_{2}}{a_{1}+a_{2}},\quad D=h+\delta_{\mathrm{coats}},\quad\lambda=100\ \mathrm{nm}\\W&=\frac{e^{U_{\max}/k_{B}T}}{\kappa\left(a_{1}+a_{2}\right)},\quad P_{\mathrm{stick}}=\frac{1}{W}\end{aligned}`,
+          String.raw`\begin{aligned}U\left(h\right)&=\pi\varepsilon R\left[2\zeta_{1}\zeta_{2}\ln\frac{1+e^{-\kappa h}}{1-e^{-\kappa h}}+\left(\zeta_{1}^{2}+\zeta_{2}^{2}\right)\ln\left(1-e^{-2\kappa h}\right)\right]-\frac{AR}{6D\left(1+14D/\lambda\right)}\\R&=\frac{a_{1}a_{2}}{a_{1}+a_{2}},\quad D=h+\delta_{\mathrm{coats}},\quad\lambda=100\ \mathrm{nm}\\W&=\frac{e^{U_{\text{max}}/k_{B}T}}{\kappa\left(a_{1}+a_{2}\right)},\quad P_{\mathrm{stick}}=\frac{1}{W}\end{aligned}`,
         ]);
       if (has("elec"))
         L.push([
@@ -1492,7 +1492,7 @@
       if (has("flow"))
         L.push([
           "Flow in a channel (Poiseuille)",
-          String.raw`u\left(y\right)=u_{\max}\left[1-\left(\frac{2y}{h}\right)^{2}\right]`,
+          String.raw`u\left(y\right)=u_{\text{max}}\left[1-\left(\frac{2y}{h}\right)^{2}\right]`,
         ]);
       const said = new Set();
       for (const f of this.f)

@@ -72,6 +72,7 @@ const Ease = (() => {
     next = [];
   /** called after anything a person did: a step back is kept if the design is another one */
   function mark() {
+    if (Assemble.on) return;
     const d = design();
     if (now && same(now, d)) return;
     if (now) {
@@ -229,6 +230,7 @@ const Ease = (() => {
     lastWait = setTimeout(keepNow, 1500);
   }
   function keepNow() {
+    if (Assemble.on) return; // half a system, on its way to a whole one
     const d = whole();
     if (!parts.length && !ckt.comps.length && !d.levels) return;
     // a browser keeps about 5 MB: without the other levels if they do not fit

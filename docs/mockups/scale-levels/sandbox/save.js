@@ -29,6 +29,14 @@
     for (let i = 0; i < b.length; i++) b[i] = t.charCodeAt(i);
     return new K(b.buffer);
   };
+  const ofPage = (x) =>
+    typeof x === "function" ||
+    (typeof x === "object" &&
+      x !== null &&
+      (x instanceof Node ||
+        x instanceof ImageData ||
+        x instanceof Path2D ||
+        x instanceof CanvasRenderingContext2D));
   /** v as [kind, …] or a plain value; seen: what is written already, in order */
   function write(v, seen, all) {
     if (v === undefined) return { u: 1 };
@@ -42,8 +50,8 @@
     const kind = v.constructor?.name;
     const id = all.length;
     const keep = (x) => ((all[id] = x), { r: id });
-    // what works by itself is part of the page, not of what was built
-    if (Object.values(v).some((x) => typeof x === "function")) return undefined;
+    // what works by itself or holds a picture is part of the page, not of what was built
+    if (!LISTS[kind] && Object.values(v).some(ofPage)) return undefined;
     if (LISTS[kind]) {
       seen.set(v, id);
       return keep({ t: kind, d: to64(v) });
@@ -60,7 +68,9 @@
       });
     if (v instanceof Map)
       return keep({
-        m: [...v].map((q) => q.map((x) => write(x, seen, all) ?? null)),
+        m: [...v]
+          .map((q) => q.map((x) => write(x, seen, all)))
+          .filter((q) => q[1] !== undefined),
       });
     if (v instanceof Set)
       return keep({ s: [...v].map((x) => write(x, seen, all) ?? null) });

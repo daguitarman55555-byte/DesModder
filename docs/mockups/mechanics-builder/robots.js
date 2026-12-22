@@ -1431,7 +1431,7 @@ const Robots = (() => {
   ];
   const servo = [
     "A joint's motor pulls toward the angle it was told",
-    R`\tau=k_{p}\left(\theta_{\text{goal}}-\theta\right)-k_{d}\dot{\theta},\qquad\left|\tau\right|\le\tau_{\max}\left(1-\frac{\left|\dot{\theta}\right|}{\omega_{0}}\right)`,
+    R`\tau=k_{p}\left(\theta_{\text{goal}}-\theta\right)-k_{d}\dot{\theta},\qquad\left|\tau\right|\le\tau_{\text{max}}\left(1-\frac{\left|\dot{\theta}\right|}{\omega_{0}}\right)`,
   ];
   const reach = [
     "The angles that bring the wrist to (x, y)",
@@ -1443,7 +1443,7 @@ const Robots = (() => {
   ];
   const slides = [
     "It pushes toward the place it was told",
-    R`F=k_{p}\left(x_{\text{goal}}-x\right)-k_{d}\dot{x},\qquad\left|F\right|\le F_{\max}`,
+    R`F=k_{p}\left(x_{\text{goal}}-x\right)-k_{d}\dot{x},\qquad\left|F\right|\le F_{\text{max}}`,
   ];
   Object.assign(MATTER_EQS, {
     rbar: [inertia, motion, touch],
@@ -1763,6 +1763,27 @@ while True:
         `Its range finder sees the wall, its colour sensor the red patch. Both wheels have real motors: speed, current and battery come from their equations.
         <ul><li>Drag a block of the program, or change a number: it runs at once.</li><li>Pull the rover, or put a box in its way.</li></ul>`
       );
+      presetNote.steps = [
+        "A floor to drive on",
+        "A wall on the left",
+        "A wall on the right",
+        "A red patch on the floor",
+        "A loose plastic box, in the way",
+        "The robot: one bar is its body",
+        "A wheel, on a bolt through the bar",
+        "A motor that turns this wheel",
+        "The other wheel",
+        "Its motor",
+        "A battery on the bar feeds both motors",
+        "The small computer that runs the program",
+        "A sensor for tilt and turning",
+        "A range finder looking ahead",
+        "Another looking back",
+        "A colour sensor looking at the floor",
+        "A bumper that feels a touch",
+        "A lamp the program can switch",
+      ];
+      presetNote.near = [5, [-1.5, -0.1, -0.3, 0.6]];
       show(r);
       return [-2.7, 2.7, -0.7, 2];
     },

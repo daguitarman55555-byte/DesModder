@@ -1981,13 +1981,12 @@
           const div = document.createElement("div");
           div.className = "note";
           div.innerHTML = mathIn(presetNote.html);
-          if (presetNote.build) {
+          if (window.Assemble?.can()) {
             const b = document.createElement("button");
             b.className = "primary";
             b.textContent = "Watch it being built";
             b.style.margin = "4px 0 8px";
-            const { build } = presetNote;
-            b.onclick = () => startShow(build);
+            b.onclick = () => Assemble.start();
             s.append(b);
           }
           s.append(div);
@@ -2422,6 +2421,7 @@
       for (const type of Object.keys(E.PARTS)) {
         const el = document.createElement("div");
         el.className = "part";
+        el.dataset.part = type;
         el.draggable = true;
         el.title = HELP[type];
         el.innerHTML = `${ICONS[type]}<div>${E.PARTS[type].name}<small>${HELP[type]}</small></div>`;
@@ -3149,6 +3149,22 @@
           examCart(addPart, state);
           presetNote = {
             title: "Cart in a bowl — the final exam, complete",
+            steps: [
+              "A cart in a bowl of radius 10.05 m: a 60 kg chassis on sprung axles",
+              "The motor's housing: a 30 kg mass sprung both ways",
+              "The middle mass, 5 kg, free to slide; its foil of polonium kicks it",
+              "The gears' carrier, 6.5 kg, sprung up and down",
+              "The tank: 22 kg with its water, on four springs",
+              "A light block under the roof that the magnets will hang from",
+              "A spring from the housing to that block",
+              "A spring from the housing to the middle mass",
+              "A spring from the middle mass to the tank",
+              "The motor and its series circuit, on the housing",
+              "The gears: rotor, soft shaft, two gears, soft shaft, wheels",
+              "The first magnet hangs on a spring, in the water",
+              "The second hangs from the first",
+              "Now they are magnets: they pull and turn each other",
+            ],
             html: `Every coordinate of Part I of Rafael's own solution: 18 mechanical ones and the charge, <b>38 states</b>.
               <ul>
                 <li><b>Chassis:</b> bowl angle $\\varphi$, suspension height $h$, pitch $\\psi$; two rolling wheels.</li>
@@ -3726,6 +3742,7 @@
           }
         }
         if (show) showAt(show.t + real);
+        window.Assemble?.step(real);
         drawFrame();
         drawOverlay(playing ? real * speed * Blasts.pace() : 0);
         if (now - lastLive > 120 && N) {
@@ -3889,6 +3906,7 @@
     <script src="blast.js"></script>
     <script src="rays.js"></script>
     <script src="room.js"></script>
+    <script src="assemble.js"></script>
     <script src="ease.js"></script>
   </body>
 </html>

@@ -290,6 +290,29 @@ const Circuit = (() => {
       },
     },
   };
+  /** SPICE's DEVfetlim: a gate's step is small near the threshold, larger away from it */
+  function fetGate(v, old, Vt) {
+    const hi = Math.abs(2 * (old - Vt)) + 2,
+      lo = hi / 2 + 2,
+      far = Vt + 3.5,
+      d = v - old;
+    if (old >= Vt) {
+      if (old >= far) {
+        if (d <= 0)
+          return v >= far ? Math.max(v, old - lo) : Math.max(v, Vt + 2);
+        return Math.min(v, old + hi);
+      }
+      return d <= 0 ? Math.max(v, Vt - 0.5) : Math.min(v, Vt + 4);
+    }
+    if (d <= 0) return Math.max(v, old - hi);
+    return v <= Vt + 0.5 ? Math.min(v, old + lo) : Vt + 0.5;
+  }
+  /** SPICE's DEVlimvds, for the drain */
+  function fetDrain(v, old) {
+    if (old >= 3.5)
+      return v > old ? Math.min(v, 3 * old + 2) : v < 3.5 ? Math.max(v, 2) : v;
+    return v > old ? Math.min(v, 4) : Math.max(v, -0.5);
+  }
   const isCell = (c) => c.type === "solar" || c.type === "photodiode";
   const LOGIC = {
     not: (a) => a ^ 1,
@@ -1343,10 +1366,30 @@ const Circuit = (() => {
               }
               case "nmos": {
                 const { Vt, k } = c.props;
-                let [dr, so] = [b, e];
-                if (V[dr] < V[so]) [dr, so] = [so, dr];
-                const vg = V[a] - V[so] - Vt,
-                  vd = V[dr] - V[so];
+                // from one guess to the next these may only move so far, as in SPICE, or a
+                // transistor whose source hangs free is thrown to and fro and never settles
+                const g1 = V[a] - V[e],
+                  d1 = V[b] - V[e],
+                  d0 = S.vds ?? 0,
+                  g0 = S.vgs ?? 0;
+                let vgs, vds;
+                if (d0 >= 0) {
+                  vgs = fetGate(g1, g0, Vt);
+                  vds = fetDrain(vgs - (g1 - d1), d0);
+                } else {
+                  const vgd = fetGate(g1 - d1, g0 - d0, Vt);
+                  vds = -fetDrain(vgd - g1, -d0);
+                  vgs = vgd + vds;
+                }
+                if (Math.abs(vgs - g1) + Math.abs(vds - d1) > 1e-9)
+                  still = false;
+                S.vgs = vgs;
+                S.vds = vds;
+                // the lower end is the source
+                const [dr, so] = vds >= 0 ? [b, e] : [e, b],
+                  vG = vds >= 0 ? vgs : vgs - vds,
+                  vg = vG - Vt,
+                  vd = Math.abs(vds);
                 let i = 0,
                   gm = 0,
                   gd = 1e-12;
@@ -1364,7 +1407,7 @@ const Circuit = (() => {
                 S.ic = dr === b ? i : -i;
                 G(a, e, 1e-9, 0);
                 GM(dr, so, a, so, gm);
-                G(dr, so, gd, i - gm * (vg + Vt) - gd * vd);
+                G(dr, so, gd, i - gm * vG - gd * vd);
                 break;
               }
               case "gascyl":

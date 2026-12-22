@@ -1006,7 +1006,7 @@ Object.assign(MATTER_EQS, {
     ],
     [
       "The least it can turn light",
-      String.raw`\delta_{\min}=2\arcsin\left(n\sin\frac{A}{2}\right)-A`,
+      String.raw`\delta_{\text{min}}=2\arcsin\left(n\sin\frac{A}{2}\right)-A`,
     ],
   ],
   lens: [

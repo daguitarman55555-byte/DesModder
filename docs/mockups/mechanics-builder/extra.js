@@ -1680,7 +1680,7 @@ const Extra = (() => {
         "What decides whether metal gives way (von Mises)",
         R`\sigma_{v}=\sqrt{\sigma_{x}^{2}-\sigma_{x}\sigma_{y}+\sigma_{y}^{2}+3\tau^{2}}`,
       ],
-      ["Beside a small round hole (Kirsch)", R`\sigma_{\max}=3\sigma`],
+      ["Beside a small round hole (Kirsch)", R`\sigma_{\text{max}}=3\sigma`],
     ],
   });
   Object.assign(CKT_HELP, {

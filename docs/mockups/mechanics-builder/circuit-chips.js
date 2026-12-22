@@ -1069,6 +1069,64 @@ const CIRCUIT_PRESETS = {
     );
     return [-6.5, 6.5, -1.4, 6.2];
   },
+  "A gate made of transistors": () => {
+    ckt.sun = 0;
+    drawing(
+      [
+        // falling water makes the power, a battery keeps it even
+        ["tap", "tap", -19.2, 14, { flow: 6 }],
+        ["g", "turbine", -18, 0, { K: 0.6, Rt: 0.45, J: 0.05 }, { r: 3 }],
+        ["d", "diode", -14, 10],
+        ["b", "battery", -9, 0, { eps: 5, r: 0.2 }, { r: 3 }],
+        ["gn", "ground", -9, -12],
+        // two transistors in a row pull the output down only together
+        ["s1", "switch", -3, 2],
+        ["s2", "switch", -3, -4],
+        ["p1", "resistor", 1, -7, { R: 10000 }, { r: 1 }],
+        ["p2", "resistor", 5.5, -7, { R: 10000 }, { r: 1 }],
+        ["r", "resistor", 9, 7, { R: 220 }, { r: 1 }],
+        ["q1", "nmos", 9, 2],
+        ["q2", "nmos", 9, -4],
+        ["led", "led", 14, 0, {}, { r: 3 }],
+        // the same thing, ready made
+        ["n", "nand", 20, 1],
+        ["l", "probe", 24, 1],
+      ],
+      [
+        ["g.0", "d.0"],
+        ["d.1", "b.0"],
+        ["g.1", "b.1"],
+        ["b.1", "gn.0"],
+        ["b.0", "s1.0"],
+        ["b.0", "s2.0"],
+        ["s1.1", "p1.1"],
+        ["s2.1", "p2.1"],
+        ["p1.0", "gn.0"],
+        ["p2.0", "gn.0"],
+        ["b.0", "r.1"],
+        ["s1.1", "q1.0"],
+        ["s2.1", "q2.0"],
+        ["r.0", "q1.1"],
+        ["q1.2", "q2.1"],
+        ["q2.2", "gn.0"],
+        ["q1.1", "led.0"],
+        ["led.1", "gn.0"],
+        ["s1.1", "#A"],
+        ["s2.1", "#B"],
+        ["#A", "n.0"],
+        ["#B", "n.1"],
+        ["n.2", "l.0"],
+      ]
+    );
+    presetNote = {
+      title: "A gate made of transistors",
+      html: `Every chip here is made of gates, and this is what a gate is made of. The two transistors stand in a row, so they pull the output down only when both are on: that is NAND.
+        <ul><li><b>Click the switches.</b> The LED goes out only when both are closed. The ready-made NAND beside it always agrees.</li>
+        <li>Water turns the wheel, the wheel charges the battery through a diode, and the battery feeds the gate.</li></ul>
+        In the CPU the gates are ready made, because it takes hundreds of them.`,
+    };
+    return [-8, 8.6, -5.4, 6];
+  },
   "CPU made of gates (Fibonacci)": () => {
     gateChips();
     outputChip();
@@ -1084,16 +1142,6 @@ const CIRCUIT_PRESETS = {
     );
     presetNote = {
       title: "A CPU made of gates",
-      build: [
-        ["Full adder", "Five gates add two bits and a carry", 7],
-        ["Adder", "Eight of those make the adder; flipping B subtracts", 7],
-        ["Memory cell", "A flip-flop that keeps its bit until told to load", 6],
-        ["Register A", "Eight cells: a register, with drivers onto the bus", 6],
-        ["Counter bit", "A cell that can also flip: a counter's bit", 6],
-        ["Program counter", "Four of them count through the program", 5],
-        ["Control", "Control: every instruction becomes a few steps", 7],
-        [null, "All of it on one eight-wire bus", 14],
-      ],
       html: `An 8-bit computer on one bus, after the SAP-1 that Ben Eater builds on breadboards. It works out Fibonacci numbers from a 13-instruction program in its RAM.
         <ul><li><b>Double-click any chip</b> to look inside while it runs: registers hold memory cells, those hold gates and a flip-flop.</li>
         <li>Every instruction starts with two steps: the program counter's address goes to the memory, then the byte there goes to the instruction register. The control chip does the rest.</li>
@@ -1137,6 +1185,10 @@ const CIRCUIT_PRESETS = {
           { link: `${p.id}:s` },
         ],
         ["g2", "ground", 50, -12],
+        // falling water keeps both batteries charged
+        ["tap", "tap", 66.8, 10, { flow: 6 }],
+        ["gen", "turbine", 68, -4, { K: 3, Rt: 0.45, J: 0.05 }, { r: 3 }],
+        ["dg", "diode", 56, -16, {}, { r: 2 }],
         // sensors at both ends of the load's way, side by side in the circuit
         ["five", "battery", 34, 17, { eps: 5 }, { r: 2 }],
         ["g3", "ground", 38, 14],
@@ -1174,6 +1226,9 @@ const CIRCUIT_PRESETS = {
         ["rel.2", "m.0"],
         ["m.1", "g2.0"],
         ["b2.0", "g2.0"],
+        ["gen.0", "dg.0"],
+        ["dg.1", "b1.0"],
+        ["gen.1", "b2.1"],
         ["five.1", "g3.0"],
         ["five.0", "t1.0"],
         ["t1.0", "t2.0", [-1]],
@@ -1196,24 +1251,12 @@ const CIRCUIT_PRESETS = {
     drawing(list, wires);
     presetNote = {
       title: "A computer that runs a hoist",
-      build: [
-        ["Full adder", "Five gates add two bits and a carry", 6],
-        ["Memory cell", "A flip-flop that keeps its bit until told to load", 5],
-        ["Register A", "Eight cells: a register, with drivers onto the bus", 5],
-        ["Control", "Control: every instruction becomes a few steps", 6],
-        [
-          "CPU",
-          "Registers, adder and control on one bus: the CPU, now a chip",
-          10,
-        ],
-        [null, "The CPU with memory, a screen, sensors and a motor to run", 12],
-      ],
       html: `The CPU made of gates, now one chip, with memory, a dot screen, two sensors and a machine to control. Its 16-byte program draws dots, watches the sensors, and turns the motor round whenever the load reaches one end.
-        <ul><li>The port's first bit switches a transistor, that a relay, and that the motor's 12 V.</li>
+        <ul><li>The port's first bit switches a transistor, that a relay, and that the motor's 12 V. A water wheel charges the batteries.</li>
         <li><b>Double-click the CPU</b> to look inside, and any chip in there again.</li>
         <li>Grab the load, or change its mass: the program copes, because it only looks at the sensors.</li></ul>`,
     };
-    return [-7.4, 16.6, -4.6, 5.8];
+    return [-8, 20, -5.4, 6.2];
   },
   "GPU made of gates (rings)": () => {
     gateChips();
@@ -1221,19 +1264,6 @@ const CIRCUIT_PRESETS = {
     drawing(...gpuSheet());
     presetNote = {
       title: "A GPU made of gates",
-      build: [
-        ["Full adder", "Five gates add two bits and a carry", 6],
-        ["Multiplier", "Thirty-six ANDs and twenty-eight adders multiply", 9],
-        ["Operand select", "Gates that pick what an instruction works with", 7],
-        ["Lane", "One lane: selector, adder, multiplier and registers", 7],
-        [
-          "Memory controller",
-          "The memory controller writes one dot at a time",
-          6,
-        ],
-        ["Scheduler", "The scheduler steps through the kernel", 5],
-        [null, "Four lanes on one bus of instructions, and a screen", 13],
-      ],
       html: `After <i>tiny-gpu</i>. Four lanes run one short program, the kernel, in lockstep, each for its own dot of the screen; here it draws rings that run outward.
         <ul><li><b>Dispatcher:</b> hands out the 64 dots four at a time, and counts pictures.</li>
         <li><b>Scheduler and kernel:</b> one instruction a tick, the same for all four lanes.</li>
