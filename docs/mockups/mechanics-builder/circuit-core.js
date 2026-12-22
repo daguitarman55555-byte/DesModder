@@ -478,6 +478,71 @@ const Circuit = (() => {
       group: "Lightning",
       props: {},
     },
+    // not electrical: benches a few centimetres wide (levitate.js runs them)
+    levsuper: {
+      name: "Superconductor",
+      pins: [],
+      group: "Levitation",
+      props: {
+        Br: num("magnet's remanence", "T", 1.3, 0.05),
+        R: num("magnet's radius", "mm", 5, 1),
+        h: num("magnet's height", "mm", 4, 1),
+        z0: num("cooled at a height of", "mm", 12, 3),
+        c: num("damping", "mN·s/m", 8, 0),
+      },
+    },
+    levdia: {
+      name: "Between graphite",
+      pins: [],
+      group: "Levitation",
+      props: {
+        Br: num("magnet's remanence", "T", 1.3, 0.05),
+        R: num("magnet's radius", "mm", 2, 0.5),
+        h: num("magnet's height", "mm", 2, 0.5),
+        chi: num("susceptibility χ", "10⁻⁶", -450, -1e6),
+        gap: num("gap between the sheets", "mm", 5, 1),
+        lift: num("lifting magnet's height, from its best", "mm", 0, -50),
+      },
+    },
+    levsheet: {
+      name: "Moving copper",
+      pins: [],
+      group: "Levitation",
+      props: {
+        Br: num("magnet's remanence", "T", 1.3, 0.05),
+        R: num("magnet's radius", "mm", 5, 1),
+        h: num("magnet's height", "mm", 6, 1),
+        v: num("speed of the copper", "m/s", 12, -1e4),
+        d: num("its thickness", "mm", 5, 0.1),
+        sigma: num("its conductivity", "MS/m", 59.6, 0),
+      },
+    },
+    levservo: {
+      name: "Servo magnet",
+      pins: [],
+      group: "Levitation",
+      props: {
+        aim: num("height to hold", "mm", 30, 5),
+        Br: num("magnet's remanence", "T", 1.3, 0.05),
+        N: num("turns of the coil", "", 600, 1),
+        ohm: num("its resistance", "Ω", 8, 0.1),
+        henry: num("its inductance", "mH", 12, 0.1),
+        kp: num("answer to height", "A/m", 160),
+        kd: num("answer to speed", "A·s/m", 4),
+        vmax: num("supply", "V", 24, 0),
+      },
+    },
+    levtop: {
+      name: "Spinning top",
+      pins: [],
+      group: "Levitation",
+      props: {
+        f: num("spin", "turns/s", 27),
+        mass: num("mass", "g", 32.1, 1),
+        Br: num("remanence of the base", "T", 0.4, 0.05),
+        fade: num("spin lost to the air", "%/s", 1, 0),
+      },
+    },
     // not electrical: a stream of water for a turbine
     tap: {
       name: "Water tap",
@@ -760,7 +825,10 @@ const Circuit = (() => {
       this.rest = this.comps.filter(
         (c) =>
           !DEV[c.type] &&
-          !["ground", "label", "tap", "dome", "cloud", "spike"].includes(c.type)
+          !["ground", "label", "tap", "dome", "cloud", "spike"].includes(
+            c.type
+          ) &&
+          !c.type.startsWith("lev")
       );
       this.active = this.rest.filter((c) =>
         ["lamp", "fuse", "switch", "button", "touch", "relay", "teg"].includes(

@@ -307,3 +307,26 @@ vacuum, and a bond or a nucleus has no air to break down, so they have none.
 Left out: a bolt sees carts, bobs, blocks and rods, all as if earthed, but not
 bare wires; it does not heat or push what it hits; and its current is spread
 over half a millisecond.
+
+### Magnetic levitation
+
+`levitate-core.js` is the physics, `levitate.js` the benches (palette group
+"Levitation"). Each bench is a few centimetres wide, drawn larger, with its scale.
+Pull the magnet and let go; the hand is a spring, so what holds the magnet pulls
+back. Click a bench for its values and equations.
+
+| Bench          | What holds the magnet                                                 | Checked against                                                                |
+| -------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Superconductor | the mirror image of the dipole; with pinning also a frozen image      | 3μ₀m²(1 + cos²θ)/64πz⁴ to 9 digits; stiffness 3μ₀m²/16πz₀⁵, half that sideways |
+| Graphite       | −χ/(2 + χ) of a mirror image, from two sheets, under a lifting magnet | with χ = 0 it sticks to a sheet                                                |
+| Moving copper  | images that sink at w = 2/μ₀σd (Maxwell)                              | Reitz's lift and drag within 0.3 %, 3 to 60 m/s                                |
+| Servo          | a coil with resistance and inductance, steered by the height          | falls when switched off                                                        |
+| Spinning top   | a disk with a hole, and the spin                                      | floats between about 18 and 40 turns/s, not at 15 or 60                        |
+
+One integrator runs them all: a dipole on a symmetric top in three dimensions.
+Energy drifts by about 10⁻⁹ in a second where nothing takes it.
+
+Limits: the floating magnet is a point dipole, which is rough when it is closer
+to a surface than its own size. Pinning is perfect (no flux creep, no critical
+current). The copper counts as thin. The servo has its own supply: it is not yet
+wired to the circuits.

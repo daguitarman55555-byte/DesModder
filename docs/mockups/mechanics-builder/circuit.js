@@ -102,6 +102,7 @@ const wirePath = (W, s = sheet()) => {
 /** half width and height of what is drawn, in grid steps, before turning */
 function sizeOf(c) {
   if (c.type === "label") return [0.35, 0.35];
+  if (c.type.startsWith("lev")) return LEV_BOX;
   if (c.type === "turbine") return [2, 1.2];
   if (c.type === "tap") return [0.8, 0.8];
   if (c.type === "cloud") return [2.7, 1.6];
@@ -518,6 +519,7 @@ function stepTaps(dt) {
   if (ckt.board) stepRods(dt);
   driveAtoms();
   stepLightning(dt);
+  stepLevitation(dt);
   for (const c of ckt.comps)
     if (c.type === "tap" && c.props.flow > 0) {
       c.owe = (c.owe ?? 0) + dt * 90;
@@ -578,6 +580,7 @@ function resetCircuit() {
     if (closed) c.S = { ...Circuit.fresh(c), closed };
   }
   ckt.drops = [];
+  resetLevitation();
   if (ckt.board) ckt.board.t = 0;
   if (ckt.board) ckt.board.W = undefined;
   rewire();
@@ -740,6 +743,7 @@ function circuitDown(e) {
   const c = [...s.comps].reverse().find((c) => inside(c, [m.x, m.y]));
   if (c) {
     if (c.type === "button" && stateOf(c)) press(c, true);
+    if (grabLev(c, m)) return take({ kind: "lev", c });
     return take({ kind: "part", c, shift: e.shiftKey });
   }
   const W = wireNear(e);
@@ -781,6 +785,7 @@ function circuitMove(e) {
     }
   }
   d.m = m;
+  if (d.kind === "lev") return moveLev(d.c, m);
   if (d.at)
     for (const [c, x, y] of d.at) {
       c.x = snap(x + m.x - d.m0.x);
@@ -795,6 +800,7 @@ function circuitUp(e) {
   const d = cdrag,
     s = sheet();
   cdrag = null;
+  if (d.kind === "lev") dropLev(d.c);
   if (d.kind === "part" && d.c.type === "button") press(d.c, false);
   if (!d.moved) {
     const c = d.kind === "wire" ? compBy(d.from[0]) : d.c;
@@ -1625,6 +1631,7 @@ function drawComp(m, c, k) {
     Y > calcHost.clientHeight + far
   )
     return;
+  if (c.type.startsWith("lev")) return drawLev(c, X, Y, k);
   const S = stateOf(c),
     [a, b] = TURN[(c.r ?? 0) % 4],
     on = ckt.sel.has(c.id);
@@ -1917,6 +1924,7 @@ function circuitPanel(section, para) {
     row("turns", el);
   }
   levelPanel(c, box, button, row);
+  if (c.type.startsWith("lev")) levPanel(c, box, button);
   box.append(table);
   if (c.type === "rom" || c.type === "ram") {
     const el = document.createElement("textarea"),
@@ -1947,6 +1955,7 @@ function circuitPanel(section, para) {
   box.append(live);
   const help = CKT_HELP[c.type];
   if (help) box.append(para(help));
+  if (c.type.startsWith("lev")) levEquations(c, box);
   circuitLive();
   return true;
 }
@@ -1956,6 +1965,10 @@ function circuitLive() {
   const c = compBy([...ckt.sel][0]),
     b = ckt.at.get(prefix() + c?.id),
     S = c && stateOf(c);
+  if (c?.type.startsWith("lev")) {
+    el.textContent = levLive(c).join("\n");
+    return;
+  }
   if (!b?.n) return;
   const B = ckt.board,
     lines = [];
