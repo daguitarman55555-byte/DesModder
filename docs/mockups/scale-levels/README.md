@@ -180,22 +180,29 @@ bond orders, charges, dipole, magnetism, what it costs to take an electron, vibr
 - `dft-worker.js`: up to five background threads, so the page keeps its frame rate.
 
 Shapes and vibrations use the local density approximation; the energy holding a molecule together has the
-gradient correction (PBE) added at the end.
+gradient correction (RPBE) added at the end. Over 22 molecules, from H₂ to C₂H₄, the energy to pull one into
+atoms is off by 6.7 kcal/mol on average and 19 at worst (SiH₄); the correction used before, PBE, gave 9.5 and 36.
 
 | Checked against        | Here                    | Measured               |
 | ---------------------- | ----------------------- | ---------------------- |
-| BF₃, length and energy | 1.310 Å, 20.66 eV, flat | 1.307 Å, 20.6 eV, flat |
+| BF₃, length and energy | 1.310 Å, 20.49 eV, flat | 1.307 Å, 20.6 eV, flat |
 | H₂O, angle, dipole     | 104.8°, 1.86 D          | 104.5°, 1.85 D         |
-| H₂O, energy            | 10.10 eV                | 10.06 eV               |
+| H₂O, energy            | 9.98 eV                 | 10.06 eV               |
 | H₂O, vibrations (cm⁻¹) | 1560, 3751, 3870        | 1649, 3832, 3943       |
-| N₂, length, energy     | 1.10 Å, 10.4 eV         | 1.098 Å, 9.9 eV        |
-| O₂, length, energy     | 1.21 Å, 6.1 eV          | 1.208 Å, 5.2 eV        |
+| N₂, length, energy     | 1.10 Å, 9.93 eV         | 1.098 Å, 9.9 eV        |
+| O₂, length, energy     | 1.21 Å, 6.14 eV         | 1.208 Å, 5.2 eV        |
 | O₂, unpaired electrons | 2                       | 2                      |
-| NaCl, energy, dipole   | 4.10 eV, 8.4 D          | 4.23 eV, 9.0 D         |
-| Au₂, length, energy    | 2.468 Å, 2.35 eV        | 2.472 Å, 2.30 eV       |
+| NaCl, energy, dipole   | 4.06 eV, 8.4 D          | 4.23 eV, 9.0 D         |
+| Au₂, length, energy    | 2.468 Å, 2.07 eV        | 2.472 Å, 2.30 eV       |
 | He, taking an electron | 24.31 eV                | 24.59 eV               |
 
-Limits. Double and triple bonds come out 5 to 20 % too strong, and FeO about 40 %: that is this theory, not the
+**At first sight.** `elements.js` holds measured facts for all 103 elements: electronegativity, the energy to
+take or add an electron, bond radius, melting and boiling points, usual charges. From those alone, for any pair
+and at once, come the kind of bond, its share of ionic character, its length and strength, and the compounds
+whose charges balance. `node check-elements.mjs`: 33 measured single bonds, 2.3 % off in length and 6.4 % in
+strength on average (worst O–F length 11 %, C–O strength 16 %). The solved numbers stand above it in the panel.
+
+Limits. O₂ comes out 18 % too strong, F₂ 37 % and FeO about 33 %: that is this theory, not the
 grid. Attraction between closed shells by dispersion is not in it. Nine atoms at most in one molecule, and time grows fast: about
 40 s in all for BF₃, some 30 s a step for SF₆. Spins may only line up along one axis, and
 spin–orbit coupling is left out, which matters for the heaviest elements. Sliding to rest finds the nearest resting shape, which need not

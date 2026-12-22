@@ -1373,7 +1373,8 @@ const DFTMol = (() => {
 
   /**
    * Exchange and correlation a volume, with how fast the density changes taken into
-   * account (Perdew, Burke and Ernzerhof 1996). a, b: the spin densities; ga, gb, g:
+   * account: Perdew, Burke and Ernzerhof (1996), with the exchange of Hammer, Hansen
+   * and Nørskov (RPBE, 1999), which overbinds molecules less. a, b: the spin densities; ga, gb, g:
    * the squared slopes of each and of their sum.
    */
   function pbe(a, b, ga, gb, g) {
@@ -1392,7 +1393,7 @@ const DFTMol = (() => {
       e +=
         ((-0.75 * kf) / Math.PI) *
         (d / 2) *
-        (1 + kappa - kappa / (1 + (mu * s2) / kappa));
+        (1 + kappa * (1 - Math.exp((-mu * s2) / kappa)));
     }
     // the uniform gas (Perdew and Wang 1992)
     const rs = (3 / (PI4 * n)) ** third,

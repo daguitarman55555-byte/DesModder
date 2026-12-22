@@ -940,7 +940,7 @@
             return `${h}<p class="note">More than ${LIMIT} atoms: too many to solve here.</p>`;
           if (m.state === "failed")
             return `${h}<p class="note">No answer: ${m.why}</p>`;
-          if (!R) return `${h}<p class="note">Solving…</p>`;
+          if (!R) return `${h}<p class="note">Solving…</p>${this.atSight(m)}`;
           h += "<table>";
           if (n > 1) {
             // the rough grid of the way there is not good enough to quote
@@ -1022,9 +1022,79 @@
             h += `<p class="note">It had not quite come to rest.</p>`;
           if (R.basis)
             h += `<p class="note">${R.basis} orbitals, ${R.points.toLocaleString("en")} grid points.</p>`;
-          return h;
+          return h + this.atSight(m);
         })
         .join("");
+    },
+    /** measured facts of the elements, and what they alone foretell (elements.js) */
+    atSight(m) {
+      const row = (a, b) => `<tr><td>${a}</td><td class="num">${b}</td></tr>`,
+        sign = (n) => (n > 0 ? "+" : "−") + Math.abs(n),
+        kinds = [...new Set(m.atoms.map((a) => a.Z))].sort(
+          (a, b) => (Elements.of(a).en ?? 9) - (Elements.of(b).en ?? 9)
+        );
+      if (kinds.length === 1 && m.atoms.length === 1) {
+        const e = Elements.of(kinds[0]);
+        return `<p class="note">Measured</p><table>${[
+          e.en && row("electronegativity", e.en.toFixed(2)),
+          row("takes to lose an electron", `${e.ie.toFixed(2)} eV`),
+          e.ea && row("gains by adding one", `${e.ea.toFixed(2)} eV`),
+          row("radius in a single bond", `${(e.r / 100).toFixed(2)} Å`),
+          e.ox.length && row("usual charges", e.ox.map(sign).join(", ")),
+          e.melt && row("melts at", `${e.melt} K`),
+          e.boil && row("boils at", `${e.boil} K`),
+        ]
+          .filter(Boolean)
+          .join("")}</table>`;
+      }
+      let h = "";
+      for (let i = 0; i < kinds.length; i++)
+        for (
+          let j = i;
+          j < kinds.length && h.split("<table>").length < 5;
+          j++
+        ) {
+          const [a, b] = [kinds[i], kinds[j]];
+          if (a === b && m.atoms.filter((x) => x.Z === a).length < 2) continue;
+          // only those that really touch, once the electrons have been solved for
+          if (
+            m.fine &&
+            !m.atoms.some((x, p) =>
+              m.atoms.some(
+                (y, q) =>
+                  p !== q && x.Z === a && y.Z === b && m.R.order[p][q] > 0.25
+              )
+            )
+          )
+            continue;
+          const p = Elements.pair(a, b),
+            made = (p.compounds ?? [])
+              .slice(0, 4)
+              .map((c) =>
+                formula([...Array(c.of[0]).fill(a), ...Array(c.of[1]).fill(b)])
+              );
+          h += `<table>${row(`<b>${SYM[a - 1]} with ${SYM[b - 1]}</b>`, p.kind === "none" ? "nothing" : p.kind)}`;
+          if (p.kind !== "none") {
+            if (p.d > 0.05)
+              h += row(
+                "share of ionic character",
+                `${(100 * p.ionic).toFixed(0)} %, ${p.minus} negative`
+              );
+            h += row("single bond, length", `${p.length.toFixed(2)} Å`);
+            if (p.energy)
+              h += row(
+                "single bond, strength",
+                `${(p.energy / 96.485).toFixed(1)} eV, ${p.energy.toFixed(0)} kJ/mol`
+              );
+            if (made.length)
+              h += row("compounds whose charges balance", made.join(", "));
+          }
+          h += "</table>";
+        }
+      return (
+        h &&
+        `<p class="note"><b>At first sight</b>, from the elements alone: lengths within about 2 %, strengths 6 %, for single bonds. Double and triple bonds are shorter and stronger.</p>${h}`
+      );
     },
     angles(m) {
       const O = m.R.order,
@@ -1076,6 +1146,14 @@
         [
           "What holds it together, with the slope of the density added (PBE)",
           "D=\\sum_{A}E_{A}-E,\\qquad E_{\\mathrm{xc}}=\\int f\\left(n_{\\uparrow},n_{\\downarrow},\\nabla n_{\\uparrow},\\nabla n_{\\downarrow}\\right)d^{3}r",
+        ],
+        [
+          "At first sight: the strength of a shared bond, from the like ones (Pauling)",
+          "D_{AB}\\approx\\sqrt{D_{AA}D_{BB}}+\\left(\\chi_{A}-\\chi_{B}\\right)^{2}\\cdot96.5\\,\\mathrm{kJ/mol}",
+        ],
+        [
+          "At first sight: the share of ionic character",
+          "1-e^{-\\left(\\chi_{A}-\\chi_{B}\\right)^{2}/4}",
         ],
         [
           "What pulls on nucleus A",
