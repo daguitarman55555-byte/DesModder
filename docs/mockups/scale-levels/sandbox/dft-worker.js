@@ -1,10 +1,16 @@
 /* One background thread of the chemistry level; chem.js hands out the jobs. */
-/* global importScripts, DFTMol */
+/* global importScripts, DFTMol, DFTFree */
 importScripts("dft-atom.js", "dft-mol.js");
+try {
+  importScripts("dft-free.js");
+} catch {
+  // the table has not been built (build-free.mjs): each free atom is solved when needed
+}
 const FINE = { nr: 65, na: 16, L: 8 };
-// a free atom, as rough or as fine as the molecule it is compared with
+// a free atom, as rough or as fine as the molecule it is compared with (build-free.mjs)
 const free = new Map();
 const freeAtom = (Z, fine) => {
+  if (typeof DFTFree !== "undefined") return DFTFree[Z][+fine];
   const key = `${Z}${fine}`;
   if (!free.has(key)) free.set(key, DFTMol.free(Z, fine ? FINE : {}, fine));
   return free.get(key);

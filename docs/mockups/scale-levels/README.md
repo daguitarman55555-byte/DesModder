@@ -214,3 +214,11 @@ Circuits that control machinery, and lower levels that drive higher ones, are in
 
 - Whether passed values update live. For example, heating the molecule level would change the gas piston in the builder.
 - Further levels recommended: a star's core.
+
+## Links between levels
+
+A value passes live between levels only where it does in real life: one gas seen at two
+sizes has one temperature, and one room has one gravity. Where a person would have to
+choose, it takes a button: "Stand on it" on a planet sets g for every other level.
+`sandbox/build-free.mjs` works out the free atoms' energies for the chemistry level; until
+its table `dft-free.js` exists, each thread solves them itself, which is slower.

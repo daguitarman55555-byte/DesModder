@@ -1607,6 +1607,14 @@
             this.E0 = this.energy() + this.heat;
           },
         },
+        ...(["planet", "moon", "small"].includes(T[p.k]?.kind)
+          ? [
+              {
+                label: `Stand on it: g = ${((G * p.m) / p.R ** 2).toPrecision(3)} m/s²`,
+                button: () => window.standOn?.((G * p.m) / p.R ** 2, p.name),
+              },
+            ]
+          : []),
         {
           label: "Stop it (zero velocity)",
           button: () => {

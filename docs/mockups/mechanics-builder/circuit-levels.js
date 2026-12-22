@@ -16,7 +16,8 @@ const QE_C = 1.602176634e-19,
 const levelsNow = () => window.levelSB?.() ?? null;
 const usesLevels = (c) =>
   ["geiger", "gastube", "photodiode"].includes(c.type) ||
-  (c.type === "teg" && c.props.fuel);
+  (c.type === "teg" && c.props.fuel) ||
+  (c.type === "gascyl" && c.props.level);
 const near = (c, type, reach = 10) => {
   let best = null,
     bd = reach * ckt.u;
@@ -103,12 +104,12 @@ function stepLevels(h) {
       S.left = (S.left ?? 0) - h;
       if (S.tick && S.left <= 0) {
         S.tick = false;
-        B.queue.add(c);
+        B.wake(c);
       } else if (!S.tick && Math.random() < 1 - Math.exp(-S.mean * h)) {
         S.tick = true;
         S.left = 1e-3;
         S.count = (S.count ?? 0) + 1;
-        B.queue.add(c);
+        B.wake(c);
       }
       if (sample) S.t = (S.t ?? 0) + h;
     } else if (c.type === "gastube") S.v2 = B.v(c);
@@ -274,7 +275,9 @@ function levelPanel(c, box, button, row) {
     button(box, "Go to its atoms", () => window.goLevel("atom"));
 }
 function levelLive(c, S, lines) {
-  if (usesLevels(c) && !levelsNow()) lines.push("the lower level is loading");
+  gasLive(c, S, lines);
+  if (usesLevels(c) && c.type !== "gascyl" && !levelsNow())
+    lines.push("the lower level is loading");
   if (c.type === "dome")
     lines.push(
       `voltage  ${short(S.V ?? 0, "V")}`,

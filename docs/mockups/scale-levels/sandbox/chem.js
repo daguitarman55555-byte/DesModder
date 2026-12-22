@@ -131,15 +131,20 @@
     queue: [],
     wait: new Map(),
     id: 0,
-    run(job, data, soon) {
+    /** live(): is the answer still wanted? asked when its turn comes */
+    run(job, data, live) {
       return new Promise((ok, no) => {
-        const J = { id: ++this.id, job, data, ok, no };
-        soon ? this.queue.unshift(J) : this.queue.push(J);
+        this.queue.push({ id: ++this.id, job, data, ok, no, live });
         this.next();
       });
     },
     next() {
       while (this.queue.length) {
+        // its molecule was changed while it waited: nobody will read the answer
+        if (this.queue[0].live && !this.queue[0].live()) {
+          this.queue.shift().ok(null);
+          continue;
+        }
         let w = this.free.pop();
         if (!w) {
           if (this.made >= this.size) return;
@@ -298,12 +303,13 @@
     },
     /** solve, find the forces, move; until it rests */
     async cycle(m, run, epoch) {
+      const live = () => this.alive(m, run, epoch);
       for (;;) {
         // paused, or another level on the screen: wait
         while (performance.now() - this.seen > 400 && this.alive(m, run, epoch))
           await new Promise((r) => setTimeout(r, 100));
         const atoms = this.places(m),
-          R = await pool.run("solve", { atoms, start: m.pack });
+          R = await pool.run("solve", { atoms, start: m.pack }, live);
         if (!this.alive(m, run, epoch)) return;
         m.pack = R.pack;
         m.R = R;
@@ -321,7 +327,7 @@
           ),
           got = await Promise.all(
             split.map((jobs) =>
-              pool.run("pull", { atoms, pack: R.pack, jobs, h: 0.02 })
+              pool.run("pull", { atoms, pack: R.pack, jobs, h: 0.02 }, live)
             )
           );
         if (!this.alive(m, run, epoch)) return;
@@ -454,7 +460,8 @@
     /** at rest: once more on a finer grid, with a picture of the electrons */
     async finish(m, run, epoch) {
       m.state = "settled";
-      const c = this.centre(m),
+      const live = () => this.alive(m, run, epoch),
+        c = this.centre(m),
         atoms = this.places(m).map(([Z, x, y, z]) => [
           Z,
           x - c[0],
@@ -473,12 +480,16 @@
           ny: n,
           turn,
         };
-      const R = await pool.run("solve", {
-        atoms,
-        start: m.pack,
-        fine: true,
-        map,
-      });
+      const R = await pool.run(
+        "solve",
+        {
+          atoms,
+          start: m.pack,
+          fine: true,
+          map,
+        },
+        live
+      );
       if (!this.alive(m, run, epoch)) return;
       m.fine = R;
       m.R = R;
@@ -488,12 +499,9 @@
       m.mapTurn = JSON.stringify([this.o.yaw, this.o.tip]);
       m.pic = null;
       // take one electron away, and add one
-      const [plus, minus] = await Promise.all([
-        pool.run("ion", { atoms, charge: 1 }),
-        pool.run("ion", { atoms, charge: -1 }),
-      ]);
-      if (!this.alive(m, run, epoch)) return;
-      const E0 = await pool.run("ion", { atoms, charge: 0 });
+      const [plus, E0, minus] = await Promise.all(
+        [1, 0, -1].map((charge) => pool.run("ion", { atoms, charge }, live))
+      );
       if (!this.alive(m, run, epoch)) return;
       m.ion = { take: (plus - E0) * EV, give: (E0 - minus) * EV };
     },

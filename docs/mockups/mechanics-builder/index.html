@@ -12,31 +12,11 @@
       the things look like the images" and "make a preset be the super
       complex cart problem". Spec: docs/MECHANICS_BUILDER_SPEC.md.
     -->
-    <script src="https://www.desmos.com/api/v1.13/calculator.js?apiKey=dcb31709b452b1cf9dc26972add0fda6"></script>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
     <link
       rel="stylesheet"
       href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css"
     />
-    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
-    <script src="engine.js"></script>
-    <script src="cart.js"></script>
-    <script src="extras.js"></script>
-    <script src="extras2.js"></script>
-    <script src="extras3.js"></script>
-    <script src="field-flow.js"></script>
-    <script src="leak.js"></script>
-    <script src="pulley.js"></script>
-    <script src="motor-field.js"></script>
-    <script src="exam-draw.js"></script>
-    <script src="circuit-core.js"></script>
-    <script src="circuit.js"></script>
-    <script src="circuit-chips.js"></script>
-    <script src="circuit-levels.js"></script>
-    <script src="circuit-lightning.js"></script>
-    <script src="levitate-core.js"></script>
-    <script src="levitate.js"></script>
-    <script src="matter.js"></script>
-    <script src="laws.js"></script>
     <style>
       * {
         box-sizing: border-box;
@@ -428,6 +408,29 @@
       </div>
       <aside id="panel"></aside>
     </div>
+    <!-- down here, so that the page shows before they have loaded -->
+    <script src="https://www.desmos.com/api/v1.13/calculator.js?apiKey=dcb31709b452b1cf9dc26972add0fda6"></script>
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+    <script src="engine.js"></script>
+    <script src="cart.js"></script>
+    <script src="extras.js"></script>
+    <script src="extras2.js"></script>
+    <script src="extras3.js"></script>
+    <script src="field-flow.js"></script>
+    <script src="leak.js"></script>
+    <script src="pulley.js"></script>
+    <script src="motor-field.js"></script>
+    <script src="exam-draw.js"></script>
+    <script src="circuit-core.js"></script>
+    <script src="circuit.js"></script>
+    <script src="circuit-chips.js"></script>
+    <script src="circuit-levels.js"></script>
+    <script src="circuit-lightning.js"></script>
+    <script src="levitate-core.js"></script>
+    <script src="levitate.js"></script>
+    <script src="matter.js"></script>
+    <script src="laws.js"></script>
+    <script src="gas.js"></script>
     <script>
       const E = MechEngine;
       const graphEl = document.getElementById("graph");
@@ -562,6 +565,9 @@
             Mt = new Float64Array(n * n || 1),
             rt = new Float64Array(n || 1);
           N.E = (qq, ww) => (P.aux(qq, ww, auxT), auxT[0]);
+          // all of them at once: one by one, each would work out the lot
+          N.restAll = (qq, ww) => (P.dyn(qq, ww, Mt, rt), rt);
+          N.massAll = (qq, ww) => (P.dyn(qq, ww, Mt, rt), Mt);
           N.rest = sys.coords.map(
             (_, i) => (qq, ww) => (P.dyn(qq, ww, Mt, rt), rt[i])
           );
@@ -3243,6 +3249,8 @@
         liveRows = [];
       }
       function loadPreset(name) {
+        // what the last system had to say is not about this one
+        document.getElementById("toast").classList.remove("show");
         clearAll();
         tanks.clear();
         const bounds = PRESETS[name]();
@@ -3323,6 +3331,7 @@
         if (Number.isFinite(v)) {
           g = v;
           edited();
+          window.roomG?.();
         }
       };
       document.getElementById("sun").onchange = (e) =>
@@ -3490,9 +3499,21 @@
           return L && L.nucleus?.o0 ? L : null;
         };
         window.goLevel = go;
+        // a sample under the microscope is in this room, so it has this room's g
+        window.roomG = () =>
+          loaded && fr.contentWindow.postMessage({ roomG: g }, "*");
+        fr.addEventListener("load", window.roomG);
         window.addEventListener("message", (e) => {
           if (e.source !== fr.contentWindow) return;
           const d = e.data || {};
+          if (Number.isFinite(d.standOn)) {
+            const el = document.getElementById("g");
+            el.value = +d.standOn.toPrecision(4);
+            el.onchange({ target: el });
+            toast(
+              `Standing on ${d.name}: g = ${el.value} m/s² on every level.`
+            );
+          }
           if (!d.atLevel) return;
           mark(d.atLevel);
           // settled on the human level: the builder is that level, so it comes back

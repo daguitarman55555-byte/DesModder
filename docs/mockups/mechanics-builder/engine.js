@@ -23,7 +23,7 @@ var MechEngine = (() => {
   var __toCommonJS = (mod) =>
     __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-  // docs/mockups/mechanics-builder/index.ts
+  // index.ts
   var mechanics_builder_exports = {};
   __export(mechanics_builder_exports, {
     DD: () => dd_exports,
@@ -69,7 +69,7 @@ var MechEngine = (() => {
     winchTerms: () => winchTerms,
   });
 
-  // docs/mockups/mechanics-builder/contact.ts
+  // contact.ts
   var OMEGA = 600;
   var STICK = 2e3;
   var P0 = 2e-5;
@@ -450,7 +450,7 @@ var MechEngine = (() => {
     return lost;
   }
 
-  // docs/mockups/mechanics-builder/matter.ts
+  // matter.ts
   var matter_exports = {};
   __export(matter_exports, {
     MATERIALS: () => MATERIALS,
@@ -1272,7 +1272,7 @@ var MechEngine = (() => {
     return { g, maps };
   }
 
-  // docs/mockups/mechanics-builder/dd.ts
+  // dd.ts
   var dd_exports = {};
   __export(dd_exports, {
     ONE: () => ONE,
@@ -1438,7 +1438,7 @@ var MechEngine = (() => {
     return add(t0, div(num2, den));
   }
 
-  // docs/mockups/mechanics-builder/engine.ts
+  // engine.ts
   var gcd = (a, b) => {
     a = Math.abs(a);
     b = Math.abs(b);
@@ -4230,6 +4230,12 @@ var MechEngine = (() => {
       printer,
     };
   }
+  var massOf = (N, q, w) => {
+    const A2 = N.massAll?.(q, w);
+    return N.M.map((row, i) =>
+      row.map((f, j) => (A2 ? A2[i * N.n + j] : f(q, w, Z0, N.p)))
+    );
+  };
   function numeric(sys) {
     const c = (e) => {
       let f = null;
@@ -4286,7 +4292,7 @@ var MechEngine = (() => {
     };
   }
   function impulse(N, q, w, i, size) {
-    const A2 = N.M.map((row) => row.map((f) => f(q, w, Z0, N.p)));
+    const A2 = massOf(N, q, w);
     const J = A2.map((_, j) => (j === i ? size : 0));
     const dv = solve(A2, J);
     if (dv) for (let j = 0; j < N.n; j++) w[j] += dv[j];
@@ -4316,8 +4322,10 @@ var MechEngine = (() => {
     return x;
   }
   function accel(N, q, w) {
-    const A2 = N.M.map((row) => row.map((f) => f(q, w, Z0, N.p)));
-    const b = N.rest.map((f) => -f(q, w, Z0, N.p));
+    const A2 = massOf(N, q, w);
+    const b = N.restAll
+      ? Array.from(N.restAll(q, w), (x2) => -x2)
+      : N.rest.map((f) => -f(q, w, Z0, N.p));
     const x = solve(A2, b);
     return Float64Array.from(x ?? b.map(() => 0));
   }
@@ -4353,7 +4361,10 @@ var MechEngine = (() => {
     if (!n) return { ok: false, why: "nothing moves" };
     const q = Float64Array.from(q0);
     const W = new Float64Array(n);
-    const r = (qq) => N.rest.map((f) => f(qq, W, Z0, N.p));
+    const r = (qq) =>
+      N.restAll
+        ? Array.from(N.restAll(qq, W))
+        : N.rest.map((f) => f(qq, W, Z0, N.p));
     const jac = (qq) => {
       const base = r(qq);
       const J = base.map(() => new Array(n).fill(0));
@@ -4387,7 +4398,7 @@ var MechEngine = (() => {
     if (res > 1e-7)
       return { ok: false, why: "no rest state: a source keeps it moving" };
     const { J: K } = jac(q);
-    const M2 = N.M.map((row) => row.map((f) => f(q, W, Z0, N.p)));
+    const M2 = massOf(N, q, W);
     const L = M2.map(() => new Array(n).fill(0));
     for (let i = 0; i < n; i++)
       for (let j = 0; j <= i; j++) {
@@ -4444,7 +4455,7 @@ var MechEngine = (() => {
     return { ok: true, q, omega2 };
   }
 
-  // docs/mockups/mechanics-builder/program.ts
+  // program.ts
   var termsOf = (e) => e.terms;
   var MAG_CORE = 0.05;
   var KE = 89875517923e-1;
@@ -4916,6 +4927,12 @@ var MechEngine = (() => {
     );
     const E = add2(sys.T, sys.V);
     const pin = add2(...sys.force.map((f, i) => mul2(f, sym(sys.coords[i].w))));
+    const lossFn = compileMany(
+      sys,
+      [sys.D, pin],
+      "q,w,p,out",
+      (i) => `out[${i + 1}]`
+    );
     const auxFn = compileMany(
       sys,
       [E, sys.D, pin],
@@ -4997,15 +5014,16 @@ var MechEngine = (() => {
       return true;
     };
     const auxOut = new Float64Array(3);
-    const aux = (q, w, out) => {
-      auxFn(q, w, p, out);
+    const aux = (q, w, out, energy = true) => {
+      if (energy) auxFn(q, w, p, out);
+      else lossFn(q, w, p, out);
       if (ext.on)
         for (let i = 0; i < n; i++) {
           out[0] += (ext.m[i] * w[i] * w[i]) / 2;
           out[1] += (ext.b[i] * w[i] * w[i]) / 2;
           out[2] += ext.f[i] * w[i];
         }
-      if (mags.length) out[0] += magnets(q, null);
+      if (energy && mags.length) out[0] += magnets(q, null);
       if (ropeList.length) {
         const [U, Dr] = ropesF(q, w, null);
         out[0] += U;
@@ -5042,15 +5060,38 @@ var MechEngine = (() => {
       }
       return [gain, loss];
     };
+    const smooth = !anyTouch && !anyResist && !ropeList.length;
+    const end = {
+      t: NaN,
+      pin: 0,
+      loss: 0,
+      q: new Float64Array(n),
+      w: new Float64Array(n),
+      k: new Float64Array(n),
+      p: new Float64Array(p.length),
+    };
+    const known = (q, w, t) => {
+      if (end.t !== t || ext.on || sys.locked.length) return false;
+      for (let i = 0; i < n; i++)
+        if (end.q[i] !== q[i] || end.w[i] !== w[i]) return false;
+      for (let i = 0; i < p.length; i++) if (end.p[i] !== p[i]) return false;
+      return true;
+    };
     const step = (q, w, h) => {
       const t0 = clock.t;
       setTime(t0);
-      aux(q, w, auxOut);
-      const pin1 = auxOut[2],
-        loss1 = 2 * auxOut[1];
+      const again = smooth && known(q, w, t0);
+      if (!again) {
+        aux(q, w, auxOut, false);
+        end.pin = auxOut[2];
+        end.loss = 2 * auxOut[1];
+      }
+      const pin1 = end.pin,
+        loss1 = end.loss;
       q0.set(q);
       k1q.set(w);
-      accel2(q, w, k1w);
+      if (again) k1w.set(end.k);
+      else accel2(q, w, k1w);
       for (let i = 0; i < n; i++) {
         tq[i] = q[i] + (h / 2) * w[i];
         tw[i] = w[i] + (h / 2) * k1w[i];
@@ -5075,16 +5116,26 @@ var MechEngine = (() => {
         q[i] += (h / 6) * (k1q[i] + 2 * k2q[i] + 2 * k3q[i] + tw[i]);
         w[i] += (h / 6) * (k1w[i] + 2 * k2w[i] + 2 * k3w[i] + k4w[i]);
       }
-      aux(q, w, auxOut);
+      aux(q, w, auxOut, false);
       const pin2 = auxOut[2],
         loss2 = 2 * auxOut[1];
       accel2(q, w, k4w);
+      end.t = NaN;
+      if (smooth && !ext.on && !sys.locked.length) {
+        end.t = clock.t;
+        end.q.set(q);
+        end.w.set(w);
+        end.p.set(p);
+        end.k.set(k4w);
+      }
+      end.pin = pin2;
+      end.loss = loss2;
       for (let i = 0; i < n; i++) {
         tq[i] = (q0[i] + q[i]) / 2 + (h / 8) * (k1q[i] - w[i]);
         tw[i] = (k1q[i] + w[i]) / 2 + (h / 8) * (k1w[i] - k4w[i]);
       }
       setTime(t0 + h / 2);
-      aux(tq, tw, auxOut);
+      aux(tq, tw, auxOut, false);
       setTime(clock.t);
       return [
         (h / 6) * (pin1 + 4 * auxOut[2] + pin2),

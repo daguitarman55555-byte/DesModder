@@ -103,6 +103,7 @@ const wirePath = (W, s = sheet()) => {
 function sizeOf(c) {
   if (c.type === "label") return [0.35, 0.35];
   if (c.type.startsWith("lev")) return LEV_BOX;
+  if (c.type === "gascyl") return [5, 5.2];
   if (c.type === "turbine") return [2, 1.2];
   if (c.type === "tub") return [c.props.w / 2, c.props.h / 2];
   if (c.type === "tap") return [0.8, 0.8];
@@ -526,6 +527,7 @@ function stepTaps(dt) {
   driveAtoms();
   stepLightning(dt);
   stepLevitation(dt);
+  stepGas(dt);
   for (const c of ckt.comps)
     if (c.type === "tap" && c.props.flow > 0) {
       c.owe = (c.owe ?? 0) + dt * 90;
@@ -753,6 +755,7 @@ function circuitDown(e) {
   if (c) {
     if (c.type === "button" && stateOf(c)) press(c, true);
     if (grabLev(c, m)) return take({ kind: "lev", c });
+    if (grabGas(c, m)) return take({ kind: "gas", c });
     return take({ kind: "part", c, shift: e.shiftKey });
   }
   const W = wireNear(e);
@@ -795,6 +798,7 @@ function circuitMove(e) {
   }
   d.m = m;
   if (d.kind === "lev") return moveLev(d.c, m);
+  if (d.kind === "gas") return moveGas(d.c, m);
   if (d.at)
     for (const [c, x, y] of d.at) {
       c.x = snap(x + m.x - d.m0.x);
@@ -810,6 +814,7 @@ function circuitUp(e) {
     s = sheet();
   cdrag = null;
   if (d.kind === "lev") dropLev(d.c);
+  if (d.kind === "gas") gasState(d.c).hand = undefined;
   if (d.kind === "part" && d.c.type === "button") press(d.c, false);
   if (!d.moved) {
     const c = d.kind === "wire" ? compBy(d.from[0]) : d.c;
@@ -1644,6 +1649,7 @@ function drawComp(m, c, k) {
     return;
   if (c.type === "tub") return; // drawn behind everything that stands in it
   if (c.type.startsWith("lev")) return drawLev(c, X, Y, k);
+  if (c.type === "gascyl") return drawGas(c, X, Y, k);
   const S = stateOf(c),
     [a, b] = TURN[(c.r ?? 0) % 4],
     on = ckt.sel.has(c.id);
@@ -1936,6 +1942,7 @@ function circuitPanel(section, para) {
     row("turns", el);
   }
   levelPanel(c, box, button, row);
+  gasPanel(c, box, button, row);
   matterPanel(c, box, button, row);
   if (c.type.startsWith("lev")) levPanel(c, box, button);
   box.append(table);

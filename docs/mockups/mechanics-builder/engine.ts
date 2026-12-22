@@ -3187,7 +3187,16 @@ export interface Numeric {
   force: Fn[];
   pos: Map<string, [Fn, Fn]>;
   p: Float64Array;
+  /** every rest force, or the whole mass matrix, worked out in one go */
+  restAll?: (q: Float64Array, w: Float64Array) => ArrayLike<number>;
+  massAll?: (q: Float64Array, w: Float64Array) => ArrayLike<number>;
 }
+const massOf = (N: Numeric, q: Float64Array, w: Float64Array) => {
+  const A = N.massAll?.(q, w);
+  return N.M.map((row, i) =>
+    row.map((f, j) => (A ? A[i * N.n + j] : f(q, w, Z0, N.p)))
+  );
+};
 
 export function numeric(sys: System): Numeric {
   // a big system has hundreds of entries and most are never asked for one by one
@@ -3255,7 +3264,7 @@ export function impulse(
   i: number,
   size: number
 ) {
-  const A = N.M.map((row) => row.map((f) => f(q, w, Z0, N.p)));
+  const A = massOf(N, q, w);
   const J = A.map((_, j) => (j === i ? size : 0));
   const dv = solve(A, J);
   if (dv) for (let j = 0; j < N.n; j++) w[j] += dv[j];
@@ -3294,8 +3303,10 @@ export function accel(
   q: Float64Array,
   w: Float64Array
 ): Float64Array {
-  const A = N.M.map((row) => row.map((f) => f(q, w, Z0, N.p)));
-  const b = N.rest.map((f) => -f(q, w, Z0, N.p));
+  const A = massOf(N, q, w);
+  const b = N.restAll
+    ? Array.from(N.restAll(q, w), (x) => -x)
+    : N.rest.map((f) => -f(q, w, Z0, N.p));
   const x = solve(A, b);
   return Float64Array.from(x ?? b.map(() => 0));
 }
@@ -3343,7 +3354,10 @@ export function modes(
   if (!n) return { ok: false, why: "nothing moves" };
   const q = Float64Array.from(q0);
   const W = new Float64Array(n);
-  const r = (qq: Float64Array) => N.rest.map((f) => f(qq, W, Z0, N.p));
+  const r = (qq: Float64Array) =>
+    N.restAll
+      ? Array.from(N.restAll(qq, W))
+      : N.rest.map((f) => f(qq, W, Z0, N.p));
   const jac = (qq: Float64Array) => {
     const base = r(qq);
     const J = base.map(() => new Array(n).fill(0));
@@ -3377,7 +3391,7 @@ export function modes(
   if (res > 1e-7)
     return { ok: false, why: "no rest state: a source keeps it moving" };
   const { J: K } = jac(q);
-  const M = N.M.map((row) => row.map((f) => f(q, W, Z0, N.p)));
+  const M = massOf(N, q, W);
   // Cholesky M = LLᵀ, then S = L⁻¹ K L⁻ᵀ (symmetrized)
   const L = M.map(() => new Array(n).fill(0));
   for (let i = 0; i < n; i++)

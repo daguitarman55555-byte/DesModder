@@ -855,6 +855,8 @@ const Circuit = (() => {
         const n = c.n;
         if (c.type === "relay")
           joins.push([c, n[0], n[1]], [c, n[2], n[3]], [c, n[2], n[4]]);
+        else if (c.type === "gascyl")
+          joins.push([c, n[0], n[1]], [c, n[2], n[3]]);
         else if (c.type === "npn" || c.type === "nmos")
           // all three pins go together even when one is grounded: the base steers
           joins.push([c, n[0], n[2]], [c, n[1], n[2]], [c, n[0], n[1]]);
@@ -964,7 +966,12 @@ const Circuit = (() => {
         I.tri = I.comps.some((c) => ["tri", "rom", "ram"].includes(c.type));
       this.dyn = this.slow = undefined;
       this.jump = true;
-      this.queue = new Set(this.gates);
+      // gates waiting for a look, each marked so that it waits only once
+      this.queue = [];
+      for (const c of this.gates) {
+        c.waits = false;
+        this.wake(c);
+      }
       for (const c of this.gates)
         c.S.out.forEach((v, k) => this.settleNet(c.n[c.ins + k]));
       if (!this.t) {
@@ -999,18 +1006,36 @@ const Circuit = (() => {
         now = this.lv[net] ? (v > 1.5 ? 1 : 0) : v > 3.5 ? 1 : 0; // a Schmitt trigger
       if (now === this.lv[net]) return;
       this.lv[net] = now;
-      for (const c of this.fan[net]) this.queue.add(c);
+      const f = this.fan[net];
+      for (let i = 0; i < f.length; i++) this.wake(f[i]);
     }
     /** runs events, one gate delay a round, until quiet or out of time */
+    wake(c) {
+      if (c.waits) return;
+      c.waits = true;
+      this.queue.push(c);
+    }
     logic(rounds) {
       let k = 0;
-      for (; k < rounds && this.queue.size; k++) {
+      const lv = this.lv,
+        news = (this.news ??= []);
+      for (; k < rounds && this.queue.length; k++) {
         const list = this.queue;
-        this.queue = new Set();
-        const news = [];
+        this.queue = this.spare ?? [];
+        this.spare = list;
+        news.length = 0;
+        for (let i = 0; i < list.length; i++) list[i].waits = false;
         // all look first, then all change: no part sees half of an instant
-        for (const c of list) {
-          for (let i = 0; i < c.ins; i++) c.vin[i] = this.lv[c.n[i]];
+        for (let g = 0; g < list.length; g++) {
+          const c = list[g],
+            two = LOGIC[c.type];
+          if (two) {
+            const x = two(lv[c.n[0]], lv[c.n[1]]);
+            if (this.booting) c.S.was = 1;
+            if (x !== c.S.out[0]) news.push(c, 0, x);
+            continue;
+          }
+          for (let i = 0; i < c.ins; i++) c.vin[i] = lv[c.n[i]];
           const out = DEV[c.type].run(c.S, c.vin, c.props);
           if (this.booting) c.S.was = 1; // no edges while powering on
           for (let i = 0; i < out.length; i++)
@@ -1021,7 +1046,8 @@ const Circuit = (() => {
           c.S.out[news[i + 1]] = news[i + 2];
           this.settleNet(c.n[c.ins + news[i + 1]]);
         }
-        this.events = (this.events ?? 0) + list.size;
+        this.events = (this.events ?? 0) + list.length;
+        list.length = 0;
       }
       return k;
     }
@@ -1255,6 +1281,10 @@ const Circuit = (() => {
                 G(dr, so, gd, i - gm * (vg + Vt) - gd * vd);
                 break;
               }
+              case "gascyl":
+                G(a, b, 1 / c.props.R, 0);
+                G(e, c.n[3], S.shut === false ? 1e-9 : 1e3, 0);
+                break;
               default:
                 G(a, b, this.conduct(c), 0);
             }
@@ -1315,6 +1345,7 @@ const Circuit = (() => {
       switch (c.type) {
         case "resistor":
         case "rod":
+        case "gascyl":
           return 1 / p.R;
         case "bar":
           return S.broken ? 1e-9 : 1 / (S.ohm || this.barOhm(c));
@@ -1484,12 +1515,12 @@ const Circuit = (() => {
         S.ph = Math.min(20, (S.ph ?? 0) + 2 * h * c.props.f);
         for (; S.ph >= 1; S.ph--) {
           S.tick = !S.tick;
-          this.queue.add(c);
+          this.wake(c);
           if (S.ph >= 2) this.logic(200);
         }
       }
       for (const net of this.mixed) this.read(net);
-      if (this.queue.size) this.logic(200);
+      if (this.queue.length) this.logic(200);
       for (const c of this.active)
         if (c.type === "touch") {
           const on = !!this.env.touched?.(c);
@@ -1696,7 +1727,11 @@ const Circuit = (() => {
               [4, S.on ? 1e-9 : 1e3],
             ])
               heat += g * this.v(c, 2, k) ** 2;
-        } else heat += v * i;
+        } else {
+          heat += v * i;
+          if (c.type === "gascyl")
+            heat += (S.shut === false ? 1e-9 : 1e3) * this.v(c, 2, 3) ** 2;
+        }
       }
       return [src, heat, shaft];
     }
@@ -1736,6 +1771,10 @@ const Circuit = (() => {
         return [S.y, -S.y, a + b, -a, -b];
       }
       const i = this.current(c);
+      if (c.type === "gascyl") {
+        const j = (S.shut === false ? 1e-9 : 1e3) * this.v(c, 2, 3);
+        return [i, -i, j, -j];
+      }
       return [i, -i];
     }
   }

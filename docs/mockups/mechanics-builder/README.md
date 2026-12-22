@@ -380,3 +380,9 @@ its own; a page with a circuit and no machine shows Kirchhoff's two laws and one
 entry for each kind of part on it. They are the laws `circuit-core.js` solves, so
 a change there needs the same change here. Formulas inside notes and labels are
 written `$…$` and set by `mathIn()`.
+
+## The gas cylinder
+
+`gas.js`: a piston on a real gas (second virial coefficient from the Lennard-Jones force),
+a heater, and a switch the piston works. Filled from the Molecules level, it shares one
+temperature with it, both ways.

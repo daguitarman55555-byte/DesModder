@@ -2970,8 +2970,24 @@
           else target = Math.log10(LEVELS[i].width);
         }
       }
+      /** the choice of where the room stands is a person's, so it takes a button */
+      window.standOn = (gs, name) => {
+        env.g = gs;
+        env.gLinked = false;
+        if (window.parent !== window)
+          window.parent.postMessage({ standOn: gs, name }, "*");
+        target = Math.log10(LEVELS.find((L) => L.key === "human").width);
+        idleT = 0;
+        shownCur = -1;
+      };
       window.addEventListener("message", (e) => {
         const d = e.data || {};
+        // opened over the builder, every level is in the builder's room: one g for all
+        if (Number.isFinite(d.roomG)) {
+          env.g = d.roomG;
+          env.gLinked = false;
+          shownCur = -1;
+        }
         if (!d.goLevel) return;
         const i = LEVELS.findIndex((L) => L.key === d.goLevel);
         if (i < 0) return;

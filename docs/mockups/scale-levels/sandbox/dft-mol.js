@@ -22,29 +22,45 @@ const DFTMol = (() => {
       NORM[l].push(Math.sqrt((((2 * l + 1) / PI4) * (m ? 2 : 1)) / f));
     }
   }
+  // the same functions climb in l by Ȳ(l+1) = z·UP·Ȳ(l) − DOWN·Ȳ(l−1), already normalised;
+  // laid out in the order ylm walks them, for the largest L
+  const TOP = 8,
+    UP = new Float64Array((TOP + 1) ** 2),
+    DOWN = new Float64Array((TOP + 1) ** 2),
+    FIRST = new Float64Array(TOP + 1);
+  for (let m = 0, pmm = 1; m <= TOP; pmm *= 2 * m + 1, m++) {
+    FIRST[m] = NORM[m][m] * pmm;
+    for (let l = m; l < TOP; l++) {
+      const k = m * (TOP + 1) + l,
+        q = NORM[l + 1][m] / (l - m + 1);
+      UP[k] = ((2 * l + 1) * q) / NORM[l][m];
+      if (l > m) DOWN[k] = ((l + m) * q) / NORM[l - 1][m];
+    }
+  }
   /** Y_lm for l ≤ L at the unit vector (x, y, z), at l² + l + m */
   function ylm(L, x, y, z, out) {
     let c = 1,
-      s = 0,
-      pmm = 1;
+      s = 0;
     for (let m = 0; m <= L; m++) {
       let p0 = 0,
-        p1 = pmm;
-      for (let l = m; l <= L; l++) {
-        const k = NORM[l][m] * p1,
-          i = l * l + l;
-        out[i + m] = k * c;
-        if (m) out[i - m] = k * s;
-        const p2 = ((2 * l + 1) * z * p1 - (l + m) * p0) / (l - m + 1);
+        p1 = FIRST[m];
+      for (let l = m, k = m * (TOP + 1) + m; l <= L; l++, k++) {
+        const i = l * l + l;
+        if (m) out[i - m] = p1 * s;
+        out[i + m] = p1 * c;
+        const p2 = UP[k] * z * p1 - DOWN[k] * p0;
         p0 = p1;
         p1 = p2;
       }
-      // P_mm without its (sin θ)^m, which goes with x and y
-      pmm *= 2 * m + 1;
-      [c, s] = [c * x - s * y, s * x + c * y];
+      const t = c * x - s * y;
+      s = s * x + c * y;
+      c = t;
     }
     return out;
   }
+  /** all of them for one direction of the grid, worked out once */
+  const harmonics = (q) =>
+    (q.Y ??= ylm(TOP, q[0], q[1], q[2], new Float64Array((TOP + 1) ** 2)));
   function gaussLegendre(n) {
     const x = [],
       w = [];
@@ -355,6 +371,9 @@ const DFTMol = (() => {
       pz = [],
       wt = [],
       part = [],
+      // the direction each point has from its own atom, and which atom that is
+      way = [],
+      home = [],
       shells = [];
     const Rij = atoms.map((_, i) => atoms.map((_, j) => far(i, j)));
     // where the wall between two cells stands: by the atoms' own sizes
@@ -427,6 +446,8 @@ const DFTMol = (() => {
           pz.push(Zz);
           wt.push(p * wr * q[3]);
           part.push(p);
+          way.push(q);
+          home.push(A0);
         }
         list.push({ k, r, first, pts: mine });
       }
@@ -472,6 +493,8 @@ const DFTMol = (() => {
       py,
       pz,
       part: Float64Array.from(part),
+      way,
+      home,
       shells,
       rs,
       rhoA,
@@ -664,7 +687,7 @@ const DFTMol = (() => {
   };
   /** all functions on all points, with their overlaps and kinetic energies */
   function basis(M) {
-    const { atoms, els, nb, np, w, px, py, pz, rs } = M,
+    const { atoms, els, nb, np, w, px, py, pz, rs, way, home } = M,
       size = wide(nb),
       blocks = Math.ceil(np / BLOCK),
       need = 8 * (G + 2 * size + blocks * size) - FAST.mem.buffer.byteLength;
@@ -673,7 +696,7 @@ const DFTMol = (() => {
       S = new Float64Array(nb * nb),
       T = new Float64Array(nb * nb),
       t = new Float64Array(size),
-      Y = new Float64Array(81);
+      y = new Float64Array(81);
     held = M;
     for (let b = 0; b < blocks; b++) {
       const p0 = b * BLOCK,
@@ -689,13 +712,16 @@ const DFTMol = (() => {
         for (let p = 0; p < n; p++) {
           const d = rs[a][p0 + p];
           if (d >= WALL) continue;
-          ylm(
-            lm,
-            (px[p0 + p] - X0) / d,
-            (py[p0 + p] - Y0) / d,
-            (pz[p0 + p] - Z0) / d,
-            Y
-          );
+          const Y =
+            home[p0 + p] === a
+              ? harmonics(way[p0 + p])
+              : ylm(
+                  lm,
+                  (px[p0 + p] - X0) / d,
+                  (py[p0 + p] - Y0) / d,
+                  (pz[p0 + p] - Z0) / d,
+                  y
+                );
           const u = Math.max(0, Math.log(d / r[0]) / h),
             i = Math.max(1, Math.min(N - 3, Math.floor(u))),
             q = u - i,
@@ -781,22 +807,30 @@ const DFTMol = (() => {
   }
   /** Coulomb potential of δ, whose total charge is spread over cells' multipoles */
   function coulomb(M, delta) {
-    const { np, L, shells, part, rs, px, py, pz, atoms } = M,
+    const { np, L, shells, part, rs, px, py, pz, atoms, way, home } = M,
       out = new Float64Array(np),
       nl = (L + 1) ** 2,
-      Y = new Float64Array(81);
+      sum = new Float64Array(nl),
+      y = new Float64Array(81);
+    // asked again for the same places: keep the harmonics, if they fit in 48 MB
+    const far =
+        (M.asked = (M.asked ?? 0) + 1) > 1 && np * atoms.length * nl < 6e6,
+      fresh = far && !M.far;
+    if (fresh) M.far = atoms.map(() => new Float64Array(np * nl));
     M.mom = [];
     M.pots = [];
     shells.forEach(({ list, n, size }, a) => {
       // the density's harmonics on each shell, against the shell's number
       const rl = Array.from({ length: nl }, () => new Float64Array(n + 2));
-      for (const { k, first, pts } of list)
-        pts.forEach(([x, y, z, w], i) => {
-          const p = first + i,
-            q = delta[p] * part[p] * w;
-          ylm(L, x, y, z, Y);
-          for (let j = 0; j < nl; j++) rl[j][k] += q * Y[j];
-        });
+      for (const { k, first, pts } of list) {
+        sum.fill(0);
+        for (let i = 0; i < pts.length; i++) {
+          const Y = harmonics(pts[i]),
+            q = delta[first + i] * part[first + i] * pts[i][3];
+          for (let j = 0; j < nl; j++) sum[j] += q * Y[j];
+        }
+        for (let j = 0; j < nl; j++) rl[j][k] = sum[j];
+      }
       // onto a grid even in ln r, where both integrals are easy
       const G = MESH,
         shellOf = (r) => {
@@ -858,13 +892,23 @@ const DFTMol = (() => {
         l0 = Math.log(G.r[0]);
       for (let p = 0; p < np; p++) {
         const d = r[p];
-        ylm(L, (px[p] - X) / d, (py[p] - Yy) / d, (pz[p] - Z) / d, Y);
+        let Y = y,
+          b = 0;
+        if (home[p] === a) Y = harmonics(way[p]);
+        else if (far && !fresh) {
+          Y = M.far[a];
+          b = p * nl;
+        } else {
+          ylm(L, (px[p] - X) / d, (py[p] - Yy) / d, (pz[p] - Z) / d, y);
+          if (fresh) for (let j = 0; j < nl; j++) M.far[a][p * nl + j] = y[j];
+        }
         let s = 0;
         const x = (Math.log(d) - l0) * inv;
         if (x >= G.n - 1) {
           let q = 1 / d;
           for (let l = 0; l <= L; l++, q /= d)
-            for (let j = l * l; j < (l + 1) ** 2; j++) s += mom[j] * q * Y[j];
+            for (let j = l * l; j < (l + 1) ** 2; j++)
+              s += mom[j] * q * Y[b + j];
         } else {
           const i = Math.max(1, Math.min(G.n - 3, Math.floor(x))),
             t = x - i,
@@ -875,7 +919,7 @@ const DFTMol = (() => {
           const o = (i - 1) * nl;
           for (let j = 0; j < nl; j++)
             s +=
-              Y[j] *
+              Y[b + j] *
               (a0 * pot[o + j] +
                 a1 * pot[o + nl + j] +
                 a2 * pot[o + 2 * nl + j] +

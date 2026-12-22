@@ -46,30 +46,36 @@ const Lev = (() => {
     F[2] += c * (a * mz + b * nz + d * z);
   }
   /** complete elliptic integrals K(m), E(m) by the arithmetic–geometric mean */
+  const KE = new Float64Array(2);
   function ellip(m) {
     let a = 1,
       b = Math.sqrt(1 - m),
       c = Math.sqrt(m),
       p = 0.5,
-      s = p * c * c;
-    while (Math.abs(c) > 1e-15) {
+      s = p * m;
+    // the error is squared at each turn: past 1e-8 it is below the last digit
+    while (c > 1e-8) {
       c = (a - b) / 2;
-      [a, b] = [(a + b) / 2, Math.sqrt(a * b)];
+      const g = Math.sqrt(a * b);
+      a = (a + b) / 2;
+      b = g;
       p *= 2;
       s += p * c * c;
     }
-    const k = Math.PI / (2 * a);
-    return [k, k * (1 - s)];
+    KE[0] = Math.PI / (2 * a);
+    KE[1] = KE[0] * (1 - s);
   }
   /** field of a level current loop, radius a, centred on (cx, 0, cz) */
   function loop(out, r, cx, cz, a, I) {
     const x = r[0] - cx,
       y = r[1],
       z = r[2] - cz,
-      rho = Math.hypot(x, y),
+      rho = Math.sqrt(x * x + y * y),
       q = (a + rho) ** 2 + z * z,
       d = (a - rho) ** 2 + z * z;
-    const [Kk, Ek] = ellip((4 * a * rho) / q),
+    ellip((4 * a * rho) / q);
+    const Kk = KE[0],
+      Ek = KE[1],
       c = (MU0 * I) / (2 * Math.PI * Math.sqrt(q));
     out[2] += c * (Kk + ((a * a - rho * rho - z * z) / d) * Ek);
     if (rho > 1e-9 * a) {

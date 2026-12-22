@@ -668,6 +668,13 @@ export function program(sys: System): Program {
   const pin = addExpr(
     ...sys.force.map((f, i) => mulExpr(f, sym(sys.coords[i].w)))
   );
+  // the same without the energy, which a step has no use for
+  const lossFn = compileMany(
+    sys,
+    [sys.D, pin],
+    "q,w,p,out",
+    (i) => `out[${i + 1}]`
+  );
   const auxFn = compileMany(
     sys,
     [E, sys.D, pin],
@@ -757,15 +764,21 @@ export function program(sys: System): Program {
     return true;
   };
   const auxOut = new Float64Array(3);
-  const aux = (q: Float64Array, w: Float64Array, out: Float64Array) => {
-    auxFn(q, w, p, out);
+  const aux = (
+    q: Float64Array,
+    w: Float64Array,
+    out: Float64Array,
+    energy = true
+  ) => {
+    if (energy) auxFn(q, w, p, out);
+    else lossFn(q, w, p, out);
     if (ext.on)
       for (let i = 0; i < n; i++) {
         out[0] += (ext.m[i] * w[i] * w[i]) / 2;
         out[1] += (ext.b[i] * w[i] * w[i]) / 2;
         out[2] += ext.f[i] * w[i];
       }
-    if (mags.length) out[0] += magnets(q, null);
+    if (energy && mags.length) out[0] += magnets(q, null);
     if (ropeList.length) {
       const [U, Dr] = ropesF(q, w, null);
       out[0] += U;
@@ -809,6 +822,25 @@ export function program(sys: System): Program {
     }
     return [gain, loss];
   };
+  // what the last step ended on. Contact, rope and friction forces can hold a
+  // state of their own, so systems with those work it out anew
+  const smooth = !anyTouch && !anyResist && !ropeList.length;
+  const end = {
+    t: NaN,
+    pin: 0,
+    loss: 0,
+    q: new Float64Array(n),
+    w: new Float64Array(n),
+    k: new Float64Array(n),
+    p: new Float64Array(p.length),
+  };
+  const known = (q: Float64Array, w: Float64Array, t: number) => {
+    if (end.t !== t || ext.on || sys.locked.length) return false;
+    for (let i = 0; i < n; i++)
+      if (end.q[i] !== q[i] || end.w[i] !== w[i]) return false;
+    for (let i = 0; i < p.length; i++) if (end.p[i] !== p[i]) return false;
+    return true;
+  };
   const step = (
     q: Float64Array,
     w: Float64Array,
@@ -816,12 +848,20 @@ export function program(sys: System): Program {
   ): [number, number] => {
     const t0 = clock.t;
     setTime(t0);
-    aux(q, w, auxOut);
-    const pin1 = auxOut[2],
-      loss1 = 2 * auxOut[1];
+    // a step ends by working out what the next one starts with. Where nothing
+    // has been moved or changed since, it is taken over as it is
+    const again = smooth && known(q, w, t0);
+    if (!again) {
+      aux(q, w, auxOut, false);
+      end.pin = auxOut[2];
+      end.loss = 2 * auxOut[1];
+    }
+    const pin1 = end.pin,
+      loss1 = end.loss;
     q0.set(q);
     k1q.set(w);
-    accel(q, w, k1w);
+    if (again) k1w.set(end.k);
+    else accel(q, w, k1w);
     for (let i = 0; i < n; i++) {
       tq[i] = q[i] + (h / 2) * w[i];
       tw[i] = w[i] + (h / 2) * k1w[i];
@@ -848,16 +888,26 @@ export function program(sys: System): Program {
     }
     // work in and work lost by Simpson's rule: the state halfway comes from the
     // cubic through both ends, so the energy balance is as sharp as the motion
-    aux(q, w, auxOut);
+    aux(q, w, auxOut, false);
     const pin2 = auxOut[2],
       loss2 = 2 * auxOut[1];
     accel(q, w, k4w);
+    end.t = NaN;
+    if (smooth && !ext.on && !sys.locked.length) {
+      end.t = clock.t;
+      end.q.set(q);
+      end.w.set(w);
+      end.p.set(p);
+      end.k.set(k4w);
+    }
+    end.pin = pin2;
+    end.loss = loss2;
     for (let i = 0; i < n; i++) {
       tq[i] = (q0[i] + q[i]) / 2 + (h / 8) * (k1q[i] - w[i]);
       tw[i] = (k1q[i] + w[i]) / 2 + (h / 8) * (k1w[i] - k4w[i]);
     }
     setTime(t0 + h / 2);
-    aux(tq, tw, auxOut);
+    aux(tq, tw, auxOut, false);
     setTime(clock.t);
     return [
       (h / 6) * (pin1 + 4 * auxOut[2] + pin2),
