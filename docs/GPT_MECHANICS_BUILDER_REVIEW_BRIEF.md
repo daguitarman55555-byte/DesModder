@@ -6,7 +6,7 @@ You are reviewing two connected HTML mock-ups. They will become a panel of a Des
 
 A person drags parts onto a plane and they move by real equations.
 
-- **`mechanics-builder/`** is the human scale (1 m): machines with exact Euler–Lagrange equations, circuits up to a CPU and GPU made of gates, water, wind, room air and heat, optics, bars and ropes, 163 materials, magnetic levitation, explosions, and programmable robots made of ordinary parts.
+- **`mechanics-builder/`** is the human scale (1 m): machines with exact Euler–Lagrange equations, circuits up to a CPU and GPU made of gates and a 16-bit computer that plays solitaire, water, wind, room air and heat, optics, bars and ropes, 163 materials, magnetic levitation, explosions, and programmable robots made of ordinary parts.
 - **`scale-levels/`** is everything else: space, ion beams, cells, ultracold gas, molecules, chemistry, atoms, bonds (a quantum wave), nuclei and quarks. The builder opens it in a frame. Levels affect each other only where that happens in reality.
 
 Start with the two `README.md` files. They state every method, every check already made and every known limit. `CONTENTS.md` says what each file does. `pictures/` shows each level and stills from the build videos.
@@ -15,7 +15,7 @@ Start with the two `README.md` files. They state every method, every check alrea
 
 Please build on these, not against them:
 
-1. Geometry and material set mass, inertia and strength. Nobody types a moment of inertia.
+1. Geometry and material set mass, inertia and strength. Nobody types a moment of inertia. A mass or a radius can be typed by itself; the density then follows.
 2. Temperature, pressure, light and gravity come from what is in the scene, but the user can still change them.
 3. One general, theorem-based method for each kind of problem. No special cases, and no lists standing in for a calculation.
 4. Every field that acts is drawn. Particles in fields are markers.
@@ -30,17 +30,19 @@ Please build on these, not against them:
 
 **A. Physics and mathematics (most important).** Read the code, not just the README. For each engine, derive the governing equation yourself and compare it with what is computed: signs, factors of 2, units, reference frames, energy and momentum balance, and the range where the approximation holds. Start with these, because they are new or intricate:
 
-| Where                                               | What to look at                                                                                                                                                                           |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `robot-core.js`, `robot-touch.js`, `frames-core.js` | contact between three solvers: robots by M(q), machines by their own M⁻¹, bars and ropes by the matrix of their implicit step; order of prediction, contact and correction; friction cone |
-| `rays.js`, `room.js`                                | far-field exchange of radiation, shadows, the nine ground layers, Boussinesq flow with Smagorinsky mixing (Cₛ = 0.35, chosen to match measured plumes)                                    |
-| `circuit-core.js`                                   | nodal analysis, TR-BDF2, the MOSFET step limits, arcs, thermocouples                                                                                                                      |
-| `engine.js`, `cart.js`                              | the exam cart: 19 coordinates, 38 first-order states                                                                                                                                      |
-| `burn.js`, `blast.js`, `matter.js`                  | detonation energy, blast pressure with distance, fracture                                                                                                                                 |
-| `levitate-core.js`                                  | superconductors, diamagnets, eddy currents, spin-stabilised magnets                                                                                                                       |
-| `sandbox/chem.js`, `dft-atom.js`, `dft-mol.js`      | bonds predicted from density functional theory rather than a list                                                                                                                         |
-| `sandbox/cold.js`, `bond.js`                        | Gross–Pitaevskii and Schrödinger steps: norm, energy, absorbing edges                                                                                                                     |
-| `sandbox/nucleus.js`, `quark.js`, `space.js`        | decay rates, cross-sections, relativistic corrections                                                                                                                                     |
+| Where                                                               | What to look at                                                                                                                                                                                   |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `robot-core.js`, `robot-touch.js`, `frames-core.js`                 | contact between three solvers: robots by M(q), machines by their own M⁻¹, bars and ropes by the matrix of their implicit step; order of prediction, contact and correction; friction cone         |
+| `rays.js`, `room.js`                                                | far-field exchange of radiation, shadows, the nine ground layers, Boussinesq flow with Smagorinsky mixing (Cₛ = 0.35, chosen to match measured plumes)                                            |
+| `circuit-core.js`                                                   | nodal analysis, TR-BDF2, the MOSFET step limits, arcs, thermocouples                                                                                                                              |
+| `maker.js`, `pc16-core.js`, `pc16.js`, `forge` in `circuit-core.js` | words, formulas and tables turned into gates; the compiler and the Hack-like processor; closed chips run as code made from their own gates, so a clock passed on must still arrive one gate later |
+| `hole.js`                                                           | collapse below 9/8 of the Schwarzschild radius, Hawking radiation with MacGibbon's particle count, the last blast                                                                                 |
+| `engine.js`, `cart.js`                                              | the exam cart: 19 coordinates, 38 first-order states                                                                                                                                              |
+| `burn.js`, `blast.js`, `matter.js`                                  | detonation energy, blast pressure with distance, fracture                                                                                                                                         |
+| `levitate-core.js`                                                  | superconductors, diamagnets, eddy currents, spin-stabilised magnets                                                                                                                               |
+| `sandbox/chem.js`, `dft-atom.js`, `dft-mol.js`                      | bonds predicted from density functional theory rather than a list                                                                                                                                 |
+| `sandbox/cold.js`, `bond.js`                                        | Gross–Pitaevskii and Schrödinger steps: norm, energy, absorbing edges                                                                                                                             |
+| `sandbox/nucleus.js`, `quark.js`, `space.js`                        | decay rates, cross-sections, relativistic corrections                                                                                                                                             |
 
 **B. Data.** Check material, element and particle values against published ones (CRC, NIST, PDG, NNDC). Give the source and the value.
 
@@ -52,7 +54,7 @@ Please build on these, not against them:
 
 ## What you can run
 
-- `node check-robots.mjs`, `check-robots-body.mjs`, `check-stuff.mjs` and `check-burn.mjs` in `mechanics-builder/`, and `node check-elements.mjs` in `scale-levels/sandbox/`. They need no network.
+- `node check-robots.mjs`, `check-robots-body.mjs`, `check-stuff.mjs`, `check-burn.mjs`, `check-maker.mjs`, `check-pc16.mjs` and `check-parts.mjs` in `mechanics-builder/`, and `node check-elements.mjs` in `scale-levels/sandbox/`. They need no network.
 - The pages need a local web server and the internet (Desmos and KaTeX load from their own sites). If your environment blocks that, say so and review by reading.
 
 ## How to answer
