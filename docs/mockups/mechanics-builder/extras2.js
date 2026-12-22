@@ -540,6 +540,7 @@ function drawOverlay(dtSim) {
     drawLeaks(m);
     drawBalls(m);
     drawDebris(m);
+    Blasts.draw(m);
     // the exam draws its own field lines, under its magnets
     drawFields(m, board.length > 0);
     drawMotorFields(m);

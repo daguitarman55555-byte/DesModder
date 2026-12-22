@@ -761,6 +761,9 @@ Object.assign(PRESETS, {
     "Magnets, iron and what they ignore",
     "What breaks when it falls",
     "Balloons of six gases",
+    "Three balloons of hydrogen",
+    "Filled until it bursts",
+    "One sets off the next",
   ]) {
     const b = document.createElement("button");
     b.textContent = name;

@@ -227,6 +227,30 @@ and drag.
 - **What fills the world.** Any gas or liquid: drag, viscosity, lift and the mass
   dragged along. A ball of gas is a balloon in 13 µm of rubber.
 
+## Explosions (2026-12-22)
+
+`burn.js` works out what a gas does when it burns or bursts, `blast.js` puts it on the
+page. Nothing in it is a list of explosions: the numbers come from the molecules.
+
+- **Burning.** Heat and entropy of each molecule from its rotation, vibration and
+  electronic levels; the products are the mixture with the least Gibbs energy at that
+  temperature and pressure; the Chapman and Jouguet condition gives the detonation.
+  `node check-burn.mjs` compares with published values: detonation speeds within 0.5 %,
+  pressures and shut-in temperatures within about 2 %.
+- **The wave.** The Euler equations in a sphere, 240 cells. They keep the energy to
+  6 digits. The push on a body is the pressure round it plus the drag of the wind.
+- **What goes off.** Hydrogen, methane or propane mixed with air or oxygen; a shell
+  (glass, steel, aluminium, acrylic) filled until its wall gives way.
+- **What lights it.** A fuse, a burner, an arc, a lightning bolt, or another ball's fire.
+- The clock slows while a wave crosses (World settings).
+
+Limits: each blast is a sphere, so bodies cast no shadow and walls other than the ground
+do not reflect; the echo is added to the wave, which is too weak close to a strong blast;
+no blasts inside liquids; the flame is smooth, so real, wrinkled ones are faster; far weak
+peaks come out 6–20 % low; the pieces' share of the energy assumes the gas pushes until
+the shell is twice its size. With the air turned off for motion, the wave still crosses
+ordinary air.
+
 ## Quick to use (`ease.js`)
 
 - Double-click (or `/`) adds a part where you point. Right-click: what can be done.

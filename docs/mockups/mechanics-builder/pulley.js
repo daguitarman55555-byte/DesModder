@@ -116,7 +116,15 @@ function swapSystem() {
     off: energyNow() - E0,
     fired: parts.map((p) => p.firedAt),
   };
+  // touches and hits that are going on carry on: forgotten, what stands on the
+  // ground would sink through it
+  const name = (c) => `${c.part}|${c.other}|${c.n}`,
+    going = new Map(sys.contacts.map((c) => [name(c), c]));
   rebuild({ equations: false });
+  for (const c of sys.contacts) {
+    const o = going.get(name(c));
+    if (o) Object.assign(c, { hit: o.hit, armed: o.armed, v0: o.v0 });
+  }
   ({ t, Win, Wloss } = keep);
   E0 = energyNow() - keep.off;
   P.clock.t = t;

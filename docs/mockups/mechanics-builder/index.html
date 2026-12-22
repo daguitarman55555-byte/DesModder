@@ -3653,8 +3653,11 @@
           ? Math.min(0.05, (now - lastFrame) / 1000)
           : 1 / 60;
         lastFrame = now;
-        if (playing && (N.n || ckt.comps.length)) {
-          const span = real * speed;
+        if (
+          playing &&
+          (N.n || ckt.comps.length || debris.list.length || Blasts.busy())
+        ) {
+          const span = real * speed * Blasts.pace();
           const steps = Math.max(1, Math.ceil(span * stepRate));
           const h = span / steps;
           for (let i = 0; i < steps; i++) {
@@ -3678,6 +3681,7 @@
           t += span;
           stepWater(span);
           stepDebris(span);
+          Blasts.step(span, real);
           stepTaps(span);
           if (![...q, ...w].every(Number.isFinite)) {
             playing = false;
@@ -3689,7 +3693,7 @@
         }
         if (show) showAt(show.t + real);
         drawFrame();
-        drawOverlay(playing ? real * speed : 0);
+        drawOverlay(playing ? real * speed * Blasts.pace() : 0);
         if (now - lastLive > 120 && N) {
           lastLive = now;
           const En = N.n ? N.E(q, w, w, N.p) : 0;
@@ -3710,6 +3714,7 @@
                   `cracks   ${debris.crack.toFixed(2)} J, heat ${debris.heat.toFixed(1)} J`,
                 ]
               : []),
+            ...Blasts.lines(),
           ];
           // a long list would hide the machine: it starts folded
           coordsEl.hidden = !N.n;
@@ -3814,6 +3819,8 @@
       })();
     </script>
     <script src="library.js"></script>
+    <script src="burn.js"></script>
+    <script src="blast.js"></script>
     <script src="ease.js"></script>
   </body>
 </html>

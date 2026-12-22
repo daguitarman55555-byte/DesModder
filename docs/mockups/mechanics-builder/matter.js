@@ -12,8 +12,10 @@ const MT = MechEngine.Matter,
 /** the pieces, and where the energy of the broken body went (J) */
 const debris = { list: [], heat: 0, crack: 0, gone: [], born: 0, note: null };
 const MOST = 160; // pieces in the air at once
-const clearDebris = () =>
-  Object.assign(debris, { list: [], heat: 0, crack: 0, born: 0, note: null });
+const clearDebris = () => (
+  typeof Blasts !== "undefined" && Blasts.stop(),
+  Object.assign(debris, { list: [], heat: 0, crack: 0, born: 0, note: null })
+);
 /** a mass set by what it is made of and how big it is */
 function weigh(p) {
   if (p.mat && p.props.R && p.props.m !== undefined)
@@ -233,16 +235,9 @@ function shatter(p, s, other, v, vc) {
   makeRoom(born.length);
   debris.list.push(...born);
   debris.born += born.length;
-  const zero = E0,
-    name = (c) => `${c.part}|${c.other}|${c.n}`,
-    going = new Map(sys.contacts.map((c) => [name(c), c]));
+  const zero = E0;
   swapSystem();
   E0 = zero;
-  // hits that others are in the middle of go on as they were
-  for (const c of sys.contacts) {
-    const o = going.get(name(c));
-    if (o) Object.assign(c, { hit: o.hit, armed: o.armed, v0: o.v0 });
-  }
   Win += energyNow() - before; // it left with the pieces
   modesInfo = findModes();
   renderPanel();
