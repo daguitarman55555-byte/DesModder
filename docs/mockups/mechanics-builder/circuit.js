@@ -2362,6 +2362,14 @@ function circuitLive() {
   el.textContent = lines.join("\n");
 }
 const CKT_HELP = {
+  keys: "four arrows and two buttons: 5 V on a pin while it is pressed",
+  finger: "says in which cell a finger is, for a computer to read",
+  rover: "two driven wheels, a battery and a computer to program",
+  armrover: "a rover that carries an arm with a gripper",
+  balancer: "stands on two wheels, and falls unless its program holds it up",
+  robarm: "two motors in two joints, and a gripper",
+  walker: "four legs, each with its own motors",
+  strider: "legs of bars that one motor drives",
   battery: "The long line is +.",
   ac: "Its voltage swings from + to − and back, as many times a second as its frequency.",
   resistor:
@@ -2460,9 +2468,33 @@ function paletteItem(type, label) {
   const cv = document.createElement("canvas");
   cv.width = 68;
   cv.height = 44;
-  const c = cv.getContext("2d");
-  c.setTransform(13, 0, 0, -13, 34, 22);
-  c.lineWidth = 0.13;
+  const c = cv.getContext("2d", { willReadFrequently: true });
+  // drawn smaller until nothing of it touches the edge
+  for (let k = 1; k > 0.3; k *= 0.85) {
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, 68, 44);
+    c.setTransform(13 * k, 0, 0, -13 * k, 34, 22);
+    paletteDrawing(c, type, 0.13 / k);
+    const d = c.getImageData(0, 0, 68, 44).data;
+    let out = false;
+    for (let x = 0; x < 68; x++)
+      out ||= d[4 * x + 3] || d[4 * (43 * 68 + x) + 3];
+    if (!out) break;
+  }
+  const name = document.createElement("div");
+  name.textContent = label;
+  el.append(cv, name);
+  el.addEventListener("dragstart", (e) => {
+    e.dataTransfer.setData("text/plain", "c:" + type);
+    e.dataTransfer.effectAllowed = "copy";
+  });
+  // a click puts it in the middle, for those who cannot drag
+  el.addEventListener("click", () => placeCircuit(type, Ribbon.middle()));
+  return el;
+}
+function paletteDrawing(c, type, wide) {
+  c.save();
+  c.lineWidth = wide;
   c.strokeStyle = c.fillStyle = INK;
   c.lineJoin = c.lineCap = "round";
   c.beginPath();
@@ -2484,19 +2516,5 @@ function paletteItem(type, label) {
       line(c, -1.8, y, -1.2, y) ?? line(c, 1.2, y, 1.8, y);
   }
   c.stroke();
-  const name = document.createElement("div");
-  name.textContent = label;
-  el.append(cv, name);
-  el.addEventListener("dragstart", (e) => {
-    e.dataTransfer.setData("text/plain", "c:" + type);
-    e.dataTransfer.effectAllowed = "copy";
-  });
-  // a click puts it in the middle, for those who cannot drag
-  el.addEventListener("click", () =>
-    placeCircuit(type, {
-      x: (view[0] + view[1]) / 2,
-      y: (view[2] + view[3]) / 2,
-    })
-  );
-  return el;
+  c.restore();
 }

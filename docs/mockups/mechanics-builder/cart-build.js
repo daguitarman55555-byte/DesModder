@@ -132,13 +132,7 @@ window.CartBuild = (() => {
     run.ghost?.remove();
     run.ghost = null;
     run.item?.classList.remove("picked");
-    run.item =
-      type && document.querySelector(`.part[data-part="${CSS.escape(type)}"]`);
-    if (run.item) {
-      const box = run.item.closest("details");
-      if (box) box.open = true;
-      run.item.scrollIntoView({ block: "center" });
-    }
+    run.item = type && Ribbon.reveal(type);
     // where the work is
     let look;
     for (let i = k; i >= 0 && look === undefined; i--)

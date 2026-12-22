@@ -68,10 +68,7 @@ const FILMS = {
       clearAll();
       fitBounds([-4, 4, -2.3, 2.3]);
       rebuild();
-      for (const b of document.querySelectorAll("#parts details"))
-        b.open = ["Your chips", "Sources", "Basic", "Electronics"].includes(
-          b.querySelector("summary").textContent
-        );
+      Ribbon.pick("Chips");
     });
     await d.say("A computer from nothing. First, one gate: a new, empty chip");
     await d.wait(2.5);
@@ -212,10 +209,7 @@ const FILMS = {
       clearAll();
       fitBounds([-7, 7, -4, 4]);
       rebuild();
-      for (const b of document.querySelectorAll("#parts details"))
-        b.open = ["Your chips", "Sources", "Logic (5 V)"].includes(
-          b.querySelector("summary").textContent
-        );
+      Ribbon.pick("Chips");
     });
     await d.say("A part that is not in the list? Say what it does");
     await d.wait(2);
@@ -501,7 +495,10 @@ async function film(browser, name) {
     press: async (css, words = "") => {
       const p = await page.evaluate(
         (q, w) => {
-          const b = [...document.querySelectorAll(q)].find(
+          const all = [...document.querySelectorAll(q)];
+          // what is on the shelf may be behind another tab
+          if (all[0]?.closest("#shelf")) Ribbon.reveal(all[0]);
+          const b = all.find(
             (x) => x.offsetParent && x.textContent.startsWith(w)
           );
           if (!b) return null;
@@ -518,10 +515,7 @@ async function film(browser, name) {
     /** from the palette onto the open sheet, x and y in its grid steps */
     place: async (type, x, y) => {
       const from = await page.evaluate((q) => {
-        const el = document.querySelector(
-          `.part[data-part="${CSS.escape(q)}"]`
-        );
-        el.scrollIntoView({ block: "center" });
+        const el = Ribbon.reveal(q);
         const r = el.getBoundingClientRect();
         return [r.left + r.width / 2, r.top + r.height / 2];
       }, type);
@@ -543,6 +537,7 @@ async function film(browser, name) {
       await d.move(...to, 20);
       await page.evaluate(
         (q, X, Y) => {
+          Ribbon.shut();
           document.getElementById("__held").remove();
           const dataTransfer = new DataTransfer();
           dataTransfer.setData("text/plain", "c:" + q);
@@ -626,14 +621,15 @@ async function film(browser, name) {
     /** steps back a little, so the captions cover nothing */
     wide: async () => {
       await d.run(() => {
+        // the page is wide and low beside the shelf, so it steps back by its width
         const w = view[1] - view[0],
           h = view[3] - view[2];
         Chips.glide(
           [
-            view[0] - w / 9,
-            view[1] + w / 9,
-            view[2] - h / 5.5,
-            view[3] + h / 25,
+            view[0] - w / 4,
+            view[1] + w / 4,
+            view[2] - h / 3.4,
+            view[3] + h / 5,
           ],
           0.6
         );

@@ -181,6 +181,14 @@ function circuitLaws(box) {
   for (const type of new Set(ckt.comps.map((c) => c.type)))
     for (const e of MATTER_EQS[type] ?? [])
       if (!list.some((x) => x[1] === e[1])) list.push(e);
+  if (!list.length)
+    box.append(
+      Object.assign(document.createElement("p"), {
+        className: "note",
+        textContent:
+          "Choose a part to read its own laws. Those of the whole system come with its wires and its machines.",
+      })
+    );
   // a formula is measured once it is on the page
   requestAnimationFrame(() => {
     for (const [name, latex] of list)

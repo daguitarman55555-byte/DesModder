@@ -16,7 +16,7 @@ const RobotEdit = (() => {
       #rbEd{position:fixed;right:0;top:40px;bottom:0;width:min(660px,100%);z-index:45;background:#fff;border-left:1px solid #a0aec0;
         display:none;flex-direction:column;font:14px system-ui;color:#1a202c}
       #rbEd.on{display:flex}
-      @media (min-width:1101px){body.rbOn #app{grid-template-columns:200px 1fr 660px}}
+      @media (min-width:1101px){body.rbOn #app{grid-template-columns:1fr 660px}}
       #rbEd header{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 12px;border-bottom:1px solid #e2e8f0}
       #rbEd header b{margin-right:auto;font-size:15px}
       #rbEd button{font:inherit;font-size:13px;border:1px solid #cbd5e0;background:#fff;border-radius:6px;padding:5px 10px;cursor:pointer;color:inherit}

@@ -1,0 +1,565 @@
+/*
+ * All parts on a shelf along the top: a tab for each kind, its parts in named groups side by
+ * side, each a picture with its name (words beat pictures alone, and both together beat words).
+ * One kind shows at a time, always in the same place, so hands learn where things are. A group
+ * that finds no room folds into one tile that opens downwards; nothing scrolls away unseen.
+ * Examples are pictures in a gallery, and the search looks through everything.
+ */
+const Ribbon = (() => {
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  };
+  const HOLD = "mech-ribbon";
+  const PAGES = [
+    [
+      "Machines",
+      ["Things that move", "anchor cart slider ball ground"],
+      ["Hung and sprung", "rod elastic spring link rope"],
+      ["Wheels and drives", "pulley idler gears gearbox motor"],
+      ["Charges and fields", "magnet charge efield bfield"],
+    ],
+    [
+      "Structures",
+      ["Bars, ropes and soft things", null],
+      ["Tracks, spin, waves, strain", null],
+    ],
+    [
+      "Circuits",
+      ["Sources", null],
+      ["Basic", null],
+      ["Control", null],
+      ["Electronics", null],
+      ["Machines", null, "Motors and wheels"],
+    ],
+    ["Chips", ["Your chips", null], ["Logic (5 V)", null]],
+    ["Water", ["Water and pipes", null]],
+    [
+      "Light",
+      ["Light sources", null, "Sources"],
+      ["Lenses and glass", null],
+      ["Mirrors", null],
+      ["Waves and polarisation", null],
+    ],
+    [
+      "Matter",
+      ["Materials", null, "Materials and heat"],
+      ["Levitation", null],
+      ["Lightning", null],
+      ["Between levels", null, "Beams and detectors"],
+    ],
+    [
+      "Robots",
+      ["Robots, ready made", null, "Ready made"],
+      ["Robots: body, joints, motors", null, "Body and motors"],
+      ["Robots: power, computer, sensors", null, "Power and senses"],
+      ["Things for robots", null, "Things to handle"],
+      ["Robots", null, "For circuits"],
+    ],
+  ];
+  /** a name that fits under a picture; the whole one is in the tip */
+  const SHORT = {
+    "Spring between two masses on a cart": "Spring, two masses",
+    "Gear train to the wheels": "Gear train",
+    "Capacitor plates (uniform E)": "Plates, E field",
+    "Coil (uniform B)": "Coil, B field",
+    "DC motor + circuit": "DC motor",
+    "Memory bit (D flip-flop)": "Memory bit",
+    "Bus driver (3-state)": "Bus driver",
+    "Program memory (ROM)": "ROM",
+    "Memory (RAM)": "RAM",
+    "Arrow keys and buttons": "Arrow keys",
+    "Intake (put it in a tub)": "Intake",
+    "Gear pump and motor": "Gear pump",
+    "Glass tube, open on top": "Open tube",
+    "Nuclear heat generator": "Nuclear heat",
+    "Ram that pushes and pulls": "Ram",
+    "Crank with a motor": "Crank",
+    "Beam that bends": "Bending beam",
+    "Walking machine, one motor": "Walking machine",
+    "Colour and metal eye": "Colour eye",
+    "Sunlight through a slit": "Sunlight",
+    "Mirror on a crystal": "Crystal mirror",
+    "Track with runners": "Track, runners",
+    "Floor, wall or ramp": "Floor or ramp",
+    "Knob (0 to 5 V)": "Knob",
+    "Range finder (0 to 5 V)": "Range finder",
+    "Motor / generator": "Motor",
+    "Colour on the floor": "Floor colour",
+    "Bolt to the ground": "Ground bolt",
+    "Transistor MOSFET": "MOSFET",
+    "Transistor NPN": "NPN transistor",
+    "Rover with an arm": "Rover, arm",
+    "Range finder": "Range finder",
+  };
+  const bar = $("ribbon"),
+    tabs = $("rtabs"),
+    shelf = $("shelf"),
+    gallery = $("gallery"),
+    find = $("find");
+  let kept = {};
+  try {
+    kept = JSON.parse(localStorage.getItem(HOLD)) ?? {};
+  } catch {
+    // nothing kept
+  }
+  const keep = (more) => {
+    Object.assign(kept, more);
+    try {
+      localStorage.setItem(HOLD, JSON.stringify(kept));
+    } catch {
+      // it works without
+    }
+  };
+
+  // ---------------------------------------------------------------- tiles
+  const sayName = (t) => {
+    const d = t.lastElementChild,
+      small = d.querySelector("small"),
+      name = [...d.childNodes].find((n) => n.nodeType === 3)?.data ?? "";
+    t.dataset.name ||= name;
+    t.title =
+      t.dataset.name +
+      (small
+        ? `: ${small.textContent}`
+        : CKT_HELP[t.dataset.part]
+          ? `: ${CKT_HELP[t.dataset.part]}`
+          : "");
+    small?.remove();
+    d.className = "tn";
+    d.textContent = SHORT[t.dataset.name] ?? t.dataset.name;
+  };
+  /** the middle of the page, or the nearest place to it where nothing stands yet */
+  function middle() {
+    const X = (view[0] + view[1]) / 2,
+      Y = (view[2] + view[3]) / 2,
+      w = (view[1] - view[0]) / 9,
+      there = [
+        ...parts.map((p) => posOf(p.id)).filter(Boolean),
+        ...sheet().comps.map((c) => [c.x, c.y]),
+      ];
+    for (let ring = 0; ring < 4; ring++)
+      for (let i = 0; i < (6 * ring || 1); i++) {
+        const a = (i / (6 * ring || 1)) * 2 * Math.PI,
+          x = X + ring * w * Math.cos(a),
+          y = Y + ring * w * 0.8 * Math.sin(a);
+        if (there.every((p) => Math.hypot(p[0] - x, p[1] - y) > 0.8 * w))
+          return { x, y };
+      }
+    return { x: X, y: Y };
+  }
+  /** the same tile once more, for a search or a build: it can be dragged and pressed too */
+  function twin(t) {
+    const g = t.cloneNode(true),
+      cv = t.querySelector("canvas");
+    if (cv) g.querySelector("canvas").getContext("2d").drawImage(cv, 0, 0);
+    wire(g);
+    g.addEventListener("dragstart", (e) =>
+      e.dataTransfer.setData(
+        "text/plain",
+        (g.classList.contains("cpart") ? "c:" : "") + g.dataset.part
+      )
+    );
+    if (g.classList.contains("cpart"))
+      g.addEventListener("click", () => placeCircuit(g.dataset.part, middle()));
+    return g;
+  }
+  function wire(t) {
+    if (t.classList.contains("cpart")) return;
+    // a rope wants a start: it is dragged there
+    t.addEventListener("click", () =>
+      t.dataset.part === "rope"
+        ? toast("Drag the rope to where it starts.")
+        : place(t.dataset.part, middle())
+    );
+  }
+
+  // ---------------------------------------------------------------- the shelf
+  const pages = new Map(); // tab name → { b, page, groups }
+  function groupBox(name) {
+    const g = el("div", "rg"),
+      tiles = el("div", "tiles"),
+      more = el("button", "fold");
+    g.append(tiles, more, el("b", "", name));
+    more.setAttribute("aria-label", `${name}: show its parts`);
+    more.onclick = () => (g.classList.contains("open") ? shut() : drop(g));
+    g.tiles = tiles;
+    g.more = more;
+    return g;
+  }
+  /** a folded group opens downwards, under its tile */
+  function drop(g) {
+    shut();
+    const r = g.getBoundingClientRect();
+    g.classList.add("open");
+    const w = g.tiles.offsetWidth;
+    g.tiles.style.left =
+      Math.max(8, Math.min(r.left, innerWidth - w - 8)) + "px";
+    g.tiles.style.top = r.bottom - 2 + "px";
+  }
+  function shut() {
+    for (const g of shelf.querySelectorAll(".rg.open"))
+      g.classList.remove("open");
+  }
+  let at = null;
+  function fit() {
+    const P = pages.get(at);
+    if (!P?.groups || shelf.hidden) return;
+    shut();
+    for (const g of P.groups) g.classList.remove("folded");
+    for (
+      let i = P.groups.length - 1;
+      i >= 0 && P.page.scrollWidth > P.page.clientWidth;
+      i--
+    ) {
+      const g = P.groups[i],
+        first = g.tiles.querySelector(".part");
+      if (!first || g.tiles.children.length < 3) continue;
+      const pic = first.firstElementChild,
+        copy = pic.cloneNode(true);
+      if (copy.tagName === "CANVAS") copy.getContext("2d").drawImage(pic, 0, 0);
+      g.more.replaceChildren(
+        copy,
+        el("span", "tn", `${g.tiles.querySelectorAll(".part").length} parts ▾`)
+      );
+      g.classList.add("folded");
+    }
+  }
+  function pick(name, { open = true } = {}) {
+    shut();
+    const P = pages.get(name);
+    at = name;
+    for (const [k, p] of pages) {
+      p.b.setAttribute("aria-selected", k === name);
+      if (p.page) p.page.hidden = k !== name;
+    }
+    if (open) show(true);
+    if (P.page) {
+      showGallery(false);
+      keep({ at });
+    }
+    fit();
+  }
+  /** folded away, a tab lets the shelf down over the page, until something is taken from it */
+  const folded = () => bar.classList.contains("small");
+  function show(on) {
+    const was = shelf.hidden;
+    shelf.hidden = !on;
+    if (was !== shelf.hidden) fit();
+  }
+  const chevron = $("rfold");
+  function setFold(small) {
+    // the page keeps its middle and its scale when its height changes
+    const v = [...view],
+      h = calcHost.clientHeight;
+    bar.classList.toggle("small", small);
+    chevron.textContent = small ? "▾" : "▴";
+    chevron.title = small ? "Keep the parts in sight" : "Fold the parts away";
+    chevron.setAttribute("aria-expanded", !small);
+    show(!small);
+    keep({ small });
+    requestAnimationFrame(() => {
+      const k = calcHost.clientHeight / h,
+        c = (v[2] + v[3]) / 2,
+        r = ((v[3] - v[2]) / 2) * k;
+      calc.resize();
+      if (h) fitBounds([v[0], v[1], c - r, c + r]);
+    });
+  }
+  chevron.onclick = () => setFold(!folded());
+
+  function fill() {
+    const byName = new Map();
+    for (const d of $("cparts").querySelectorAll("details"))
+      byName.set(d.querySelector("summary").textContent, d);
+    const machine = (type) => $("parts").querySelector(`[data-part="${type}"]`);
+    for (const [name, ...list] of PAGES) {
+      const page = el("div", "rpage"),
+        groups = [];
+      page.setAttribute("role", "tabpanel");
+      for (const [from, types, said] of list) {
+        const g = groupBox(said ?? from);
+        if (types)
+          for (const t of types.split(" ")) {
+            const e = machine(t);
+            wire(e);
+            g.tiles.append(e);
+          }
+        else {
+          const d = byName.get(from);
+          if (!d) continue;
+          byName.delete(from);
+          g.tiles.append(...d.querySelectorAll(".part, #newchip"));
+          if (d.id) {
+            d.removeAttribute("id");
+            g.tiles.id = "chipGroup";
+          }
+        }
+        groups.push(g);
+        page.append(g);
+      }
+      add(name, page, groups);
+    }
+    // a kind that a new file brings and that is not in the list above
+    const rest = pages.get("Matter");
+    for (const [name, d] of byName) {
+      const g = groupBox(name);
+      g.tiles.append(...d.querySelectorAll(".part"));
+      rest.groups.push(g);
+      rest.page.append(g);
+    }
+    // what makes new parts stands first among the chips
+    const chips = pages.get("Chips"),
+      g = groupBox("New");
+    g.tiles.append($("makepart"), $("newchip"));
+    g.classList.add("makers");
+    chips.groups.unshift(g);
+    chips.page.prepend(g);
+    for (const t of shelf.querySelectorAll(".part")) sayName(t);
+    add("Examples");
+  }
+  function add(name, page, groups) {
+    const b = el("button", "", name);
+    b.setAttribute("role", "tab");
+    tabs.append(b);
+    pages.set(name, { b, page, groups });
+    if (page) shelf.append(page);
+    b.onclick = () => {
+      if (!page) return showGallery(gallery.hidden);
+      // the open tab folds the shelf away again, if it only came down for a moment
+      if (folded() && at === name && !shelf.hidden && gallery.hidden)
+        return show(false);
+      pick(name);
+    };
+  }
+  {
+    // the list of chips is written anew when one is made
+    const old = chipPalette;
+    chipPalette = () => {
+      const new0 = $("newchip"),
+        home = new0?.parentNode;
+      old();
+      const d = $("chipGroup");
+      if (!d) return;
+      // its button stays where the makers are
+      if (home && home !== d) {
+        d.querySelector("#newchip")?.remove();
+        if (!new0.isConnected) home.append(new0);
+      }
+      for (const t of d.querySelectorAll(".part")) sayName(t);
+      if (at === "Chips") fit();
+    };
+  }
+
+  // ---------------------------------------------------------------- examples, as pictures
+  const slug = (n) =>
+    n
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
+  const SETS = [...$("presets").querySelectorAll("details")].map((d) => [
+    d.querySelector("summary").textContent,
+    [...d.querySelectorAll("button")].map((b) => b.textContent),
+  ]);
+  {
+    // an example that a later file brings, and no set has
+    const all = new Set(SETS.flatMap((s) => s[1]));
+    SETS.find((s) => s[0] === "Matter, water and wind")[1].push(
+      ...Object.keys(PRESETS).filter((n) => !all.has(n))
+    );
+  }
+  let current = null;
+  function card(name) {
+    const b = el("button", "card"),
+      img = el("img");
+    b.dataset.example = name;
+    img.loading = "lazy";
+    img.alt = "";
+    img.width = 192;
+    img.height = 108;
+    img.onerror = () => img.remove();
+    img.src = `thumbs/${slug(name)}.webp`;
+    b.append(img, el("span", "", name));
+    b.classList.toggle("on", name === current);
+    b.onclick = () => loadPreset(name);
+    return b;
+  }
+  let set = kept.set ?? SETS[0][0];
+  function showGallery(on, words = "") {
+    const P = pages.get("Examples");
+    gallery.hidden = !on;
+    P.b.setAttribute("aria-selected", on && !words);
+    if (at && !on) pages.get(at).b.setAttribute("aria-selected", true);
+    else if (at) pages.get(at).b.setAttribute("aria-selected", false);
+    if (!on) return;
+    shut();
+    gallery.replaceChildren();
+    if (words) return found(words);
+    const chips = el("div", "sets"),
+      cards = el("div", "cards");
+    if (!SETS.some((s) => s[0] === set)) set = SETS[0][0];
+    for (const [name, list] of SETS) {
+      const b = el("button", name === set ? "on" : "");
+      b.append(name, el("i", "", ` ${list.length}`));
+      b.onclick = () => {
+        set = name;
+        keep({ set });
+        showGallery(true);
+      };
+      chips.append(b);
+      if (name === set) cards.append(...list.map(card));
+    }
+    const empty = el("button", "empty", "Empty plane");
+    empty.onclick = () => {
+      emptyPlane();
+      current = null;
+      showGallery(false);
+    };
+    chips.append(empty);
+    gallery.append(chips, cards);
+  }
+  {
+    const load = loadPreset;
+    loadPreset = (name) => {
+      Side.fresh();
+      load(name);
+      current = name;
+      showGallery(false);
+      if (folded()) show(false);
+    };
+  }
+
+  // ---------------------------------------------------------------- the search
+  function found(text) {
+    const words = text.toLowerCase().split(/\s+/).filter(Boolean),
+      best = (list, name, group) =>
+        list
+          .map((x) => [Ease.score(name(x), group(x), words), x])
+          .filter((x) => x[0] > 0)
+          .sort((a, b) => b[0] - a[0])
+          .map((x) => x[1]);
+    const tiles = best(
+        [...shelf.querySelectorAll(".part")],
+        (t) => t.dataset.name,
+        (t) => `${t.title} ${t.closest(".rg").lastElementChild.textContent}`
+      ).slice(0, 24),
+      ex = best(
+        SETS.flatMap(([s, l]) => l.map((n) => [n, s])),
+        (x) => x[0],
+        (x) => x[1]
+      ).slice(0, 12);
+    if (tiles.length) {
+      const row = el("div", "tiles");
+      row.append(...tiles.map(twin));
+      gallery.append(el("b", "", "Parts"), row);
+    }
+    if (ex.length) {
+      const row = el("div", "cards");
+      row.append(...ex.map((x) => card(x[0])));
+      gallery.append(el("b", "", "Examples"), row);
+    }
+    if (!tiles.length && !ex.length) {
+      const b = el("button", "primary", "Make a part…");
+      b.onclick = () => {
+        endFind();
+        MakerUI.open();
+      };
+      gallery.append(
+        el("p", "note", `Nothing is called “${text}”. You can make it:`),
+        b
+      );
+    }
+  }
+  function endFind() {
+    find.value = "";
+    find.blur();
+    showGallery(false);
+  }
+  find.oninput = () => showGallery(!!find.value.trim(), find.value.trim());
+  find.onkeydown = (e) => {
+    if (e.key === "Escape") endFind();
+    else if (e.key === "Enter") {
+      gallery.querySelector(".part, .card, .primary")?.click();
+      endFind();
+    } else if (e.key === "ArrowDown") {
+      gallery.querySelector(".card, .primary")?.focus();
+      e.preventDefault();
+    }
+  };
+  addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      shut();
+      if (!gallery.hidden) endFind();
+      if (folded()) show(false);
+    } else if (e.key.toLowerCase() === "k" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      find.focus();
+      find.select();
+    }
+  });
+  // pressed elsewhere: what came down goes up again
+  addEventListener("pointerdown", (e) => {
+    if (e.target.closest?.("#ribbon")) {
+      if (!e.target.closest(".rg.open")) shut();
+      return;
+    }
+    shut();
+    if (!gallery.hidden) endFind();
+    if (folded()) show(false);
+  });
+  // a part on its way: the page must be seen under it
+  document.addEventListener("dragstart", (e) => {
+    if (!e.target.closest?.("#ribbon")) return;
+    setTimeout(() => bar.classList.add("carry"));
+  });
+  document.addEventListener("dragend", () => {
+    if (!bar.classList.contains("carry")) return;
+    bar.classList.remove("carry");
+    shut();
+    if (!gallery.hidden) endFind();
+    if (folded()) show(false);
+  });
+  tabs.addEventListener("keydown", (e) => {
+    const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key],
+      all = [...tabs.children],
+      i = all.indexOf(document.activeElement);
+    if (!d || i < 0) return;
+    e.preventDefault();
+    all[(i + d + all.length) % all.length].focus();
+  });
+
+  /** brings a part's tile into sight and gives the element that is seen */
+  function reveal(what) {
+    const t =
+      typeof what === "string"
+        ? shelf.querySelector(`.part[data-part="${CSS.escape(what)}"]`)
+        : what;
+    const page = t?.closest(".rpage");
+    if (!page) return t;
+    for (const [k, p] of pages)
+      if (p.page === page && (at !== k || shelf.hidden || !gallery.hidden))
+        pick(k);
+    const g = t.closest(".rg");
+    if (g.classList.contains("folded") && !g.classList.contains("open"))
+      drop(g);
+    return t;
+  }
+
+  fill();
+  pick(pages.get(kept.at)?.page ? kept.at : "Machines");
+  if (kept.small) setFold(true);
+  new ResizeObserver(fit).observe(shelf);
+  document.fonts?.ready.then(fit);
+  // the clock and its settings stand beside the levels when there is room
+  const wide = matchMedia("(min-width: 1290px)"),
+    settle = () =>
+      wide.matches
+        ? $("levelbar").append($("bar"))
+        : $("graph").prepend($("bar"));
+  wide.onchange = settle;
+  settle();
+  return { reveal, middle, pick, shut, slug, fold: setFold, SETS };
+})();

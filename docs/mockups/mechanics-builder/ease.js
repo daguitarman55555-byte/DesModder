@@ -607,6 +607,7 @@ const Ease = (() => {
   // ---------------------------------------------------------------- keys
   const KEYS = [
     ["Double-click, or /", "add a part where you point"],
+    ["Ctrl+K", "search all parts and examples"],
     ["Right-click", "what you can do with it"],
     ["Space", "play or pause"],
     ["Ctrl+Z, Ctrl+Y", "undo, redo: machines and circuits"],
@@ -813,6 +814,7 @@ const Ease = (() => {
     copy,
     paste,
     KEYS,
+    score,
     past,
     next,
   };

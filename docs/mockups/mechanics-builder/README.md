@@ -6,7 +6,15 @@ Open it with the `mockups` server in `.claude/launch.json`, at `http://localhost
 
 ## What it does
 
-- **Parts**, dragged from the left onto the graph:
+- **The shelf** (`ribbon.js`). All parts stand along the top: a tab for each kind, its parts in named
+  groups side by side, each a picture with its name. One kind shows at a time, always in the same place.
+  A group with no room folds into one tile that opens downwards. ▴ folds the whole shelf away; a tab then
+  lets it down until a part is taken. Drag a part, or click it to put it in the nearest free place.
+  **Ctrl+K** searches parts and examples. **Examples** is a gallery; its pictures are in `thumbs/`, made by
+  `make-thumbs.cjs` (run it again after adding an example).
+- **The side panel** (`side.js`) has four tabs: About, Part, Equations, Analysis. Choosing a part shows it,
+  and letting go brings back what was there. Equations are written only while they are looked at.
+- **Parts**, dragged from the shelf onto the graph:
 
   - pivot;
   - cart: on a flat track, or in a circular bowl when you give it a bowl radius;
@@ -363,10 +371,10 @@ air density for the whole board. The air is not heated by blasts, only by flames
 - _File_ keeps systems in the browser or in a file, with everything on the other levels that
   were opened or are used (`../scale-levels/sandbox/save.js`). `?` lists the keys.
 - _Watch it being built_ (`assemble.js`), on every example: its parts go on one at a time from
-  their place in the palette, with their numbers in the panel; chips first, from the gates up.
+  their place on the shelf, with their numbers in the panel; chips first, from the gates up.
   Each step is a real system that _Play_ runs. `record-assembly.cjs` films it.
 - The exam cart is put together by hand (`cart-build.js`): forty-odd pieces, each carried from
-  the palette to its place in the cart's one drawing, springs and wires pulled from end to end.
+  the shelf to its place in the cart's one drawing, springs and wires pulled from end to end.
   The numbers are the finished cart's from the start; it stands still until the last piece is on.
 - **Joining** (`joints.js`): while a part is held, the places it can go to light up, the one it
   will take turns green and shows the part there, and when it is let go a bolt turns in, a pin goes
@@ -556,7 +564,7 @@ over half a millisecond.
 
 ### Magnetic levitation
 
-`levitate-core.js` is the physics, `levitate.js` the benches (palette group
+`levitate-core.js` is the physics, `levitate.js` the benches (shelf group
 "Levitation"). Each bench is a few centimetres wide, drawn larger, with its scale.
 Pull the magnet and let go; the hand is a spring, so what holds the magnet pulls
 back. Click a bench for its values and equations.

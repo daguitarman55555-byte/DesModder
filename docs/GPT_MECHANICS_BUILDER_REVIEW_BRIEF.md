@@ -50,6 +50,13 @@ Please build on these, not against them:
 
 **D. Use.** What would stop a first-time user? What takes too many clicks? What is hard to find or badly worded?
 
+The menus are new, so please judge them closely (`ribbon.js`, `side.js`, `index.html`, and the `menu-` pictures). About 170 parts were one long list on the left. They are now a shelf along the top: nine tabs, named groups side by side, a picture and a name on every tile, folding groups, one search (Ctrl+K), and a gallery of 72 examples. The side panel is split into About, Part, Equations and Analysis. Check:
+
+- Is every part under the tab where you would look first? Name each one you would move, and where.
+- Are the short names on the tiles clear without the tooltip?
+- Is what matters seen first on a small laptop (1280 × 720), and does it work by touch and by keyboard alone?
+- Compare it with the best tools you know for this many parts, and say what they do better.
+
 **E. Additions.** What physics, parts, sensors, examples or links between levels are missing? Rank them by value against effort. For each one, name the governing equation, a method fast enough for 60 fps, and a test with a known answer.
 
 ## What you can run

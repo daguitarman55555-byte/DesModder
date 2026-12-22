@@ -248,12 +248,9 @@ window.Assemble = (() => {
         : s.comp.type === "chip"
           ? "chip:" + s.comp.props.def.name
           : s.comp.type,
-      item = document.querySelector(`.part[data-part="${CSS.escape(key)}"]`),
+      item = Ribbon.reveal(key),
       to = run.joints?.[0] ?? run.to ?? placeOf(s);
     if (!item || !to) return;
-    const box = item.closest("details");
-    if (box) box.open = true;
-    item.scrollIntoView({ block: "center" });
     const a = item.getBoundingClientRect(),
       h = calcHost.getBoundingClientRect(),
       z = calc.mathToPixels({ x: to[0], y: to[1] }),
