@@ -625,6 +625,7 @@
     <script src="pulley.js"></script>
     <script src="motor-field.js"></script>
     <script src="exam-draw.js"></script>
+    <script src="closer.js"></script>
     <script src="circuit-core.js"></script>
     <script src="circuit.js"></script>
     <script src="circuit-chips.js"></script>
@@ -2308,6 +2309,7 @@
           };
           buttons.append(fire);
         }
+        Closer.button(p, buttons);
         const del = document.createElement("button");
         del.textContent = "Delete part";
         del.onclick = () => removePart(p.id);
@@ -2324,6 +2326,7 @@
         E.impulse(N, q, w, coordIndex(p.id, "u"), p.props.p);
         Win += N.E(q, w, w, N.p) - before;
         p.firedAt = t;
+        Closer.kicked(p);
       }
       function edited() {
         saveState();
@@ -3150,7 +3153,8 @@
                 <li><b>Chassis:</b> bowl angle $\\varphi$, suspension height $h$, pitch $\\psi$; two rolling wheels.</li>
                 <li><b>Motor:</b> its housing on $k_{m}$, $b_{m}$ (two ways), the rotor $\\alpha$, and the series circuit with charge $Q$.</li>
                 <li><b>Drive:</b> rotor → $k_{\\tau}$ → gears $r_{1}$, $r_{2}$ on a sprung carrier → $k_{d}$ → differential and wheels.</li>
-                <li><b>Middle:</b> $m_{c}$ between $k_{mc}$ and $k_{c}$, struck by the recoil $J_{n}$ every 8 s (or press <i>Fire recoil impulse</i>).</li>
+                <li><b>Middle:</b> $m_{c}$ between $k_{mc}$ and $k_{c}$, struck by the recoil $J_{n}$ every 8 s: $10^{20}$ nuclei of the foil on it decay (or press <i>Fire recoil impulse</i>).</li>
+                <li><b>Look inside:</b> click a part or zoom in, and its box opens: the motor's circuit, the foil's nuclei. <i>Go to its…</i> takes you down to the nuclei, atoms and molecules themselves.</li>
                 <li><b>Tank:</b> on four $k_{t}$ springs, with live water; two magnets on springs $k_{1}$, $k_{2}$ that swing, stretch and turn.</li>
               </ul>
               The exam gives no numbers: sizes are read off its drawing, and masses and springs are chosen so everything visibly moves. The supply alternates, because a battery in series with a capacitor only pushes once; select the motor and set its frequency to 0 for the battery.
@@ -3794,9 +3798,12 @@
         const bar = document.getElementById("levelbar"),
           fr = document.getElementById("levelFrame");
         let at = "human",
-          loaded = false;
+          loaded = false,
+          onWay = false; // asked for a level that has not come yet
+        const visited = new Set();
         const mark = (k) => {
           at = k;
+          visited.add(k);
           for (const S of LV) {
             const on = k in S.of;
             S.b.classList.toggle("on", on);
@@ -3829,6 +3836,7 @@
             return;
           }
           fr.style.display = "block";
+          onWay = true;
           if (!loaded) {
             // first visit: load the page and let it zoom from where it opens to the chosen level
             fr.src = `../scale-levels/index.html?level=${k}&build=1&embed=1&from=human`;
@@ -3846,6 +3854,7 @@
           return L && L.nucleus?.o0 ? L : null;
         };
         window.goLevel = go;
+        window.levelSeen = (k) => visited.has(k);
         window.levelHidden = () => fr.style.display !== "block";
         // a sample under the microscope is in this room, so it has this room's g
         window.roomG = () =>
@@ -3863,6 +3872,9 @@
             );
           }
           if (!d.atLevel) return;
+          // a page that just loaded reports where it was, not where it is going
+          if (d.atLevel !== "human") onWay = false;
+          else if (onWay) return;
           mark(d.atLevel);
           // settled on the human level: the builder is that level, so it comes back
           if (d.atLevel === "human") fr.style.display = "none";

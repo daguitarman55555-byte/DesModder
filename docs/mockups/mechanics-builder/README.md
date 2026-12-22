@@ -141,6 +141,14 @@ Measured on Rafael's computer, in a visible Chrome window of 1487 by 788:
 - Precise mode over 0.1 s: two unrelated runs agree to 24–28 decimal places, and the energy balance is 1.4×10⁻²⁴ J. It took a minute.
 - At 960 and 2880 steps a second, φ after 20 s agrees to 4×10⁻¹².
 
+### Each part on its own level (`closer.js`)
+
+From further off the cart shows only what its small parts do: the rotor turns, `m_c` is kicked. Click a
+part or zoom in and it opens: the series circuit in its box, one nucleus of the foil on `m_c`, the motor's
+and the magnets' labels. A button then goes down to the thing itself: polonium nuclei on the Nucleus
+level, copper and iron atoms on the Atoms level, water molecules at the room's temperature. Each kick
+is 10²⁰ decays, and one of the nuclei down there decays with it. What you built on a level stays.
+
 ### Every field in the motor and its circuit
 
 Rafael noticed that the motor showed no field from its coils. `motor-field.js` now draws these in every motor, not only the cart's:

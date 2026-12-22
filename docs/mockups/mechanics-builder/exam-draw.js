@@ -74,6 +74,23 @@ function drawExam(m, cart, dtSim) {
   const u = (n) => (n * S) / PX; // a length of the drawing, on the screen
   const tint = (p, col = EX_INK) =>
     selected === p.id || group.has(p.id) ? EX_PINK : col;
+  /*
+   * What happens inside a part shows when it is chosen, or from near by. From further off only
+   * its effect does: the rotor turns, the mass is kicked.
+   */
+  const chosen = (...ps) =>
+      ps.some((p) => p && (selected === p.id || group.has(p.id))),
+    close = Math.max(0, Math.min(1, (S - 62) / 25)),
+    inMotor = chosen(R.motor, R.housing) ? 1 : close,
+    inMass = chosen(R.mc) ? 1 : close,
+    inTank = chosen(R.tank, R.b1, R.b2, R.magnet, R.support) ? 1 : close,
+    faded = (a, draw) => {
+      if (a <= 0.01) return;
+      c.save();
+      c.globalAlpha = a;
+      draw();
+      c.restore();
+    };
 
   // ---- pens
   const path = (P, close) => {
@@ -356,23 +373,20 @@ function drawExam(m, cart, dtSim) {
   );
 
   tilt = chi; // from here on everything rides on the cart
-  axes(C, 1528, 455, "x′", "y′");
+  faded(chosen(cart) ? 1 : close, () => axes(C, 1528, 455, "x′", "y′"));
 
   // ---- the chassis
   const inkM = tint(cart);
-  beam(
-    [
-      C(252, 297),
-      C(1474, 242),
-      C(1502, 635),
-      C(1385, 728),
-      C(395, 728),
-      C(280, 645),
-    ],
-    15,
-    inkM,
-    true
-  );
+  const hull = [
+    C(252, 297),
+    C(1474, 242),
+    C(1502, 635),
+    C(1385, 728),
+    C(395, 728),
+    C(280, 645),
+  ];
+  shape(hull, "#fdfdfc", inkM, 0); // lines of the bowl pass behind it
+  beam(hull, 15, inkM, true);
   text("M", C(222, 443), 32, "center", inkM);
   beam([C(1022, 678), C(1440, 678)], 12, inkM);
   beam([C(1032, 684), C(1032, 721)], 14, inkM);
@@ -578,11 +592,11 @@ function drawExam(m, cart, dtSim) {
     spring(A(38, -30), A(38, 30), 6, 7, wire);
     arrowTo(ro, A(40, -8), EX_INK, 1.6, null, 8);
     disk(ro, 4.5, EX_INK);
-    text("r_m", A(12, -15), 18);
+    faded(inMotor, () => text("r_m", A(12, -15), 18));
     // the ends of the coil are magnet poles, and swap as its current does
     const pole = motorPoles(al, ia),
       show = Math.min(1, Math.abs(ia) / 4);
-    if (layers.B && show > 0.08) {
+    if (layers.B && show > 0.08 && inMotor > 0.5) {
       halo = "rgba(255,255,255,.85)";
       const ink = `rgba(${B_COIL},${show})`;
       for (const x of [-22, 22]) {
@@ -627,13 +641,15 @@ function drawExam(m, cart, dtSim) {
         1.2
       );
     }
-    text("Brush", H(500, 586), 15, "right", EX_INK, true);
-    text("Brush", H(612, 586), 15, "left", EX_INK, true);
-    text("Commutator", H(565, 624), 15, "center", EX_INK, true);
-    if (layers.labels) {
-      arrowTo(H(503, 587), H(532, 591), EX_INK, 1.1, null, 6);
-      arrowTo(H(610, 587), H(599, 591), EX_INK, 1.1, null, 6);
-    }
+    faded(inMotor, () => {
+      text("Brush", H(500, 586), 15, "right", EX_INK, true);
+      text("Brush", H(612, 586), 15, "left", EX_INK, true);
+      text("Commutator", H(565, 624), 15, "center", EX_INK, true);
+      if (layers.labels) {
+        arrowTo(H(503, 587), H(532, 591), EX_INK, 1.1, null, 6);
+        arrowTo(H(610, 587), H(599, 591), EX_INK, 1.1, null, 6);
+      }
+    });
   }
   beam([H(412, 422), H(688, 422), H(688, 640), H(412, 640)], 11, inkH, true);
   {
@@ -657,36 +673,69 @@ function drawExam(m, cart, dtSim) {
         Math.PI + e * st * 0.6,
         "#b7791f"
       );
-    text("τ_m", H(480, 492), 19);
+    faded(inMotor, () => text("τ_m", H(480, 492), 19));
   }
-  for (const [s, x, y] of [
-    ["Stator", 374, 440],
-    ["Armature", 374, 486],
-    ["coil", 374, 505],
-    ["(loop)", 374, 524],
-  ])
-    text(s, C(x, y), 16, "right", EX_INK, true);
-  if (layers.labels) arrowTo(C(378, 440), H(405, 450), EX_INK, 1.1, null, 7);
-  if (layers.labels) {
-    // the leader dips under the N of the pole
-    const a = C(378, 490),
-      k = H(428, 545),
-      b = H(504, 541),
-      P = [];
-    for (let i = 0; i <= 14; i++) {
-      const t = i / 14,
-        r = 1 - t;
-      P.push([
-        r * r * a[0] + 2 * r * t * k[0] + t * t * b[0],
-        r * r * a[1] + 2 * r * t * k[1] + t * t * b[1],
-      ]);
+  faded(inMotor, () => {
+    for (const [s, x, y] of [
+      ["Stator", 374, 440],
+      ["Armature", 374, 486],
+      ["coil", 374, 505],
+      ["(loop)", 374, 524],
+    ])
+      text(s, C(x, y), 16, "right", EX_INK, true);
+    if (layers.labels) arrowTo(C(378, 440), H(405, 450), EX_INK, 1.1, null, 7);
+    if (layers.labels) {
+      // the leader dips under the N of the pole
+      const a = C(378, 490),
+        k = H(428, 545),
+        b = H(504, 541),
+        P = [];
+      for (let i = 0; i <= 14; i++) {
+        const t = i / 14,
+          r = 1 - t;
+        P.push([
+          r * r * a[0] + 2 * r * t * k[0] + t * t * b[0],
+          r * r * a[1] + 2 * r * t * k[1] + t * t * b[1],
+        ]);
+      }
+      line(P, 1.1);
+      head(P[12], P[14], EX_INK, 7);
     }
-    line(P, 1.1);
-    head(P[12], P[14], EX_INK, 7);
-  }
+  });
 
-  // ---- the series circuit
+  // ---- the series circuit, in its box
   {
+    const box = [C(290, 306), C(628, 306), C(628, 400), C(290, 400)];
+    shape(box, inMotor < 1 ? "#f1f1f1" : null, inkE, 0);
+    faded(1 - inMotor, () => {
+      shape(
+        [C(296, 312), C(622, 312), C(622, 394), C(296, 394)],
+        "#e6e6e6",
+        inkE,
+        2.4
+      );
+      for (const [X, Y] of [
+        [308, 324],
+        [610, 324],
+        [308, 382],
+        [610, 382],
+      ])
+        disk(C(X, Y), 4, "#fff", "#8a8a8a", 1.2);
+      for (let k = 0; k < 5; k++)
+        line([C(548, 336 + 8 * k), C(592, 336 + 8 * k)], 2, "#8a8a8a");
+      text("Supply", C(440, 353), 20, "center", EX_INK, true);
+      // two wires to the motor, and a lamp as bright as the current
+      for (const x of [434, 466]) line([C(x, 394), H(x, 418)], 2.4, inkE);
+      disk(
+        C(338, 353),
+        9,
+        `rgba(214,137,16,${0.12 + 0.88 * Math.min(1, Math.abs(ia) / 6)})`,
+        inkE,
+        1.6
+      );
+    });
+  }
+  faded(inMotor, () => {
     const open = !!mo.props.open;
     const w0 = 2;
     line([C(317, 374), C(317, 347), C(354, 347)], w0, inkE);
@@ -785,7 +834,7 @@ function drawExam(m, cart, dtSim) {
       "#8a5a00",
       true
     );
-  }
+  });
 
   // ---- k_s, k_0 and the pendulum's support
   const inkS = tint(R.support);
@@ -797,66 +846,61 @@ function drawExam(m, cart, dtSim) {
   spring(P0(1262, 303), C(1372, 303), 7, 11, inkS);
   text("k_0", C(1318, 277), 25);
 
-  // ---- the nuclear recoil
-  {
+  // ---- the source on m_c: a thin foil whose nuclei decay, and what the kick does
+  function drawSource() {
     const mc = R.mc,
-      since = t - (mc.firedAt ?? -1e9);
-    const go = since >= 0 && since < 1.6 ? since / 1.6 : -1;
+      since = t - (mc.firedAt ?? -1e9),
+      go = since >= 0 && since < 1.6 ? since / 1.6 : -1,
+      hot = go >= 0 && go < 0.6;
     shape(
-      [C(705, 356), C(1017, 356), C(1017, 462), C(705, 462)],
-      "#fff",
-      EX_INK,
-      1.8
+      [MC(866, 521), MC(873, 521), MC(873, 559), MC(866, 559)],
+      hot ? "#f6ad55" : "#e6c34a",
+      inkC,
+      1.4
     );
-    text("Idealized nuclear recoil", C(861, 347), 18, "center");
-    text("X (at rest)  →  Y + α", C(861, 377), 17, "center");
-    text(
-      mc.recoil
-        ? `Q = Δmc² = ${decayOf(mc.recoil.name).Q.toFixed(3)} MeV`
-        : "Q = Δmc²",
-      C(861, 449),
-      mc.recoil ? 15 : 17
-    );
-    if (go < 0) {
-      disk(C(767, 416), 16, EX_PALE, EX_INK, 1.8);
-      text("X", C(767, 416), 18);
-      disk(C(887, 416), 16, EX_PALE, EX_INK, 1.8);
-      text("Y", C(887, 416), 18);
-      text("+", C(917, 416), 20);
-      disk(C(945, 416), 12, EX_PALE, EX_INK, 1.8);
-      text("α", C(945, 416), 18);
-      arrowTo(C(868, 416), C(812, 416), EX_INK, 1.8);
-      arrowTo(C(960, 416), C(1003, 416), EX_INK, 1.8);
-      text("p_Y", C(838, 400), 17);
-      text("p_α", C(982, 400), 17);
-    } else {
-      // momenta equal and opposite: the light α covers more ground
-      const e = Math.min(1, go * 1.5);
-      if (go < 0.2)
-        disk(
-          C(845, 416),
-          16 + 70 * go,
-          `rgba(246,173,85,${1 - 5 * go})`,
-          EX_INK,
-          0
-        );
-      const y = C(845 - 45 * e, 416),
-        a = C(845 + 140 * e, 416);
-      disk(y, 16, "#f6ad55", EX_INK, 1.8);
-      text("Y", y, 18);
-      disk(a, 12, "#f6ad55", EX_INK, 1.8);
-      text("α", a, 18);
+    if (hot) {
+      const s = Math.sign(mc.props.p) || 1,
+        a = s > 0 ? 962 : 860;
+      faded(1 - go / 0.6, () => {
+        arrowTo(MC(a, 508), MC(a + 62 * s, 508), "#dd6b20", 4, null, 13);
+        text("J_n", MC(a + 30 * s, 490), 23, "center", "#dd6b20");
+      });
     }
-    const hot = go >= 0 && go < 0.6;
-    arrowTo(
-      C(880, 464),
-      MC(912, 514),
-      hot ? "#dd6b20" : EX_INK,
-      hot ? 4 : 1.8,
-      hot ? null : [6, 4],
-      hot ? 14 : 9
-    );
-    text("J_n", C(926, 488), 23, "center", hot ? "#dd6b20" : EX_INK);
+    if (!mc.recoil) return;
+    faded(inMass, () => {
+      const d = decayOf(mc.recoil.name),
+        [X, Y] = [861, 416];
+      line([MC(869, 520), C(800, 462)], 1.2, "#8a8a8a", [4, 4]);
+      line([MC(869, 520), C(922, 462)], 1.2, "#8a8a8a", [4, 4]);
+      shape(
+        [C(712, 366), C(1010, 366), C(1010, 462), C(712, 462)],
+        "#fffdf5",
+        "#8a8a8a",
+        1.4
+      );
+      text(
+        `one nucleus of ${sci(mc.recoil.count, 0)}`,
+        C(X, 379),
+        14,
+        "center",
+        "#555",
+        true
+      );
+      // momenta equal and opposite: the light α covers more ground
+      const e = go < 0 ? 0 : Math.min(1, go * 1.5);
+      if (go < 0) {
+        disk(C(X, Y), 17, "#f6d9ae", EX_INK, 1.6);
+        text(mc.recoil.name, C(X, Y + 28), 14, "center", EX_INK, true);
+      } else {
+        const y = C(X - 40 * e, Y),
+          al = C(X + 118 * e, Y);
+        disk(y, 16, "#f6ad55", EX_INK, 1.6);
+        disk(al, 6, "#f6ad55", EX_INK, 1.6);
+        text(d.daughter, [y[0], y[1] + u(28)], 14, "center", EX_INK, true);
+        text("α", [al[0], al[1] + u(18)], 16);
+      }
+      text(`Q = ${d.Q.toFixed(3)} MeV`, C(X - 90, Y - 16), 13);
+    });
   }
 
   // ---- m_c between its two springs
@@ -878,6 +922,7 @@ function drawExam(m, cart, dtSim) {
     2.4
   );
   text("m_c", MC(912, 538), 25);
+  drawSource();
 
   // ---- gears on their sprung carrier
   const inkK = tint(R.carrier);
@@ -1009,7 +1054,10 @@ function drawExam(m, cart, dtSim) {
     [b1, r0, p0, 1],
     [b2, r1, p1, 2],
   ]) {
+    if (inTank < 0.05) continue;
     const th = val(b, "th");
+    c.save();
+    c.globalAlpha = inTank;
     line([z, m.px(a[0], a[1] - (i === 1 ? 1.15 : 0.8))], 1.4, EX_INK, [6, 4]);
     const P = [];
     const r = i === 1 ? 0.85 : 0.55;
@@ -1029,6 +1077,7 @@ function drawExam(m, cart, dtSim) {
       ),
       21
     );
+    c.restore();
   }
   spring(p0, p1, 11, 9, tint(b1));
   spring(p1, p2, 7, 9, tint(b2));
@@ -1076,7 +1125,9 @@ function drawExam(m, cart, dtSim) {
       m.px(r[0] + 0.5, r[1] + 0.05 + 0.05 * b.props.beta * g),
     ];
     arrowTo(up[0], up[1], "#2c7fb8", 2);
-    text(`F_b${i}`, m.px(r[0] + 0.85, r[1] + 0.4), 20, "center", "#1f5f8b");
+    faded(inTank, () =>
+      text(`F_b${i}`, m.px(r[0] + 0.85, r[1] + 0.4), 20, "center", "#1f5f8b")
+    );
   }
   {
     const [tx] = toLocal(R.tank.id, (r1[0] + r2[0]) / 2, 0);
@@ -1097,7 +1148,9 @@ function drawExam(m, cart, dtSim) {
       "#2c5aa0",
       2
     );
-    text("F_B", m.px(mid[0] - 0.33, mid[1]), 22, "center", "#2c5aa0");
+    faded(inTank, () =>
+      text("F_B", m.px(mid[0] - 0.33, mid[1]), 22, "center", "#2c5aa0")
+    );
   }
   halo = null;
   return true;
@@ -1210,7 +1263,6 @@ function hitExam(cart, at) {
   if (inBox(R.cart, 2, 0.6, -5, 1.55)) return R.motor; // its circuit
   if (inBox(R.carrier, 1, 0.55, 0, 0.62)) return R.gearbox;
   if (inBox(R.carrier, 1.05, 0.12)) return R.carrier;
-  if (inBox(R.cart, 1.85, 0.65, -0.26, 1.08)) return R.mc; // the recoil box
   if (inBox(R.tank, 2.1, 1.25)) return R.tank;
   return null;
 }
