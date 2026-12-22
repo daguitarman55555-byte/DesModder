@@ -773,7 +773,12 @@ const Ease = (() => {
   setInterval(() => {
     const c =
       over && !box && !ropeDraft && ckt.comps.length ? under(over) : null;
-    if (!c || c.type === "label") {
+    // nothing over a screen: it is there to be looked at
+    if (
+      !c ||
+      c.type === "label" ||
+      (c.type === "chip" && c.props.def.view === "glass")
+    ) {
       if (tip.style.display !== "none") tip.style.display = "none";
       return;
     }

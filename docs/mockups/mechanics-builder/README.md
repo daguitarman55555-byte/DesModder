@@ -397,6 +397,13 @@ transistors); `circuit.js` is the editor and the tie to the machines.
   any chip, or double-click it, and its sheet opens, running. Changing one changes every copy.
   Chips stay in the browser. Shift-drag a box round parts and _Make a chip_ does it the other
   way round: what nothing in the group drives becomes an input.
+- **Make a part…** (`maker.js`, `maker-ui.js`). Say what a new part does and its circuit is
+  found, drawn and placed. For on and off: words (_8-bit adder_, _counter to 9_), formulas
+  (`{carry, S} = A + B`, `N <= N + 1` for what changes with the clock), or a table with x for
+  either. Tables are made as small as they can be (Quine–McCluskey, exact while that is
+  quick), equal gates are shared, and mistakes are named by line. For how a part conducts: a
+  formula `i = …` in v and t, or measured points; Newton's method uses its measured slope.
+  _Change what it does…_ edits the words again; editing the gates by hand drops the words.
 - **From its table.** A chip without memory can be worked out from its truth table, so that
   thousands run. The copy that is open always runs its real parts. Off unless ticked: a table
   knows on and off, not how much current an output can give.
@@ -445,7 +452,22 @@ the first gate up, then puts them together.
   kernel, four lanes run it in lockstep, and the memory controller writes one
   dot a tick.
 
-Checked: 1333 random instructions against a plain emulator, 17 GPU pictures
+- **A computer that plays solitaire** (`pc16.js`, `pc16-core.js`). 16 bits, after the Hack
+  machine of _nand2tetris_: a processor made of gates that does one instruction a tick, 8192
+  words of program, 8192 of memory, a keypad, and a colour screen of 192 × 144 dots that can
+  be touched. The screen is built from a dot up: three flip-flops and three LEDs; 64 dots a
+  tile; 24 × 18 tiles; and a control that writes a letter's eight lines. The game (Klondike,
+  one card at a time) is written in the robots' language and compiled to 3358 instructions.
+  Click the ROM to read it, change it, or load another program. No recursion, whole numbers
+  only.
+
+**Fast chips.** A closed chip made only of gates and flip-flops is turned into code made from
+those same gates (as Verilator does), and turned back, with its bits, when it is opened. It
+gives the same signals tick for tick. The closed glass is one memory until it is opened: 82 944
+flip-flops are otherwise too many. About 70 000 ticks a second in the page.
+
+Checked: `check-maker.mjs` (every made circuit against its formula), `check-pc16.mjs` (the
+compiler, and whole games played by the rules), 1333 random instructions against a plain emulator, 17 GPU pictures
 against the formula, dot for dot.
 
 The program memory and the control store are ready-made memories, as on Eater's

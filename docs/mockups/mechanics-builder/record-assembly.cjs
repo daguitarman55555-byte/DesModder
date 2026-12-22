@@ -171,6 +171,119 @@ const FILMS = {
     await d.say("It runs: Fibonacci numbers on its display");
     await d.wait(14);
   },
+  // the computer that plays solitaire, a few moves of the game, and down to one dot
+  async solitaire(d) {
+    await d.build(
+      "A computer that plays solitaire",
+      "A computer and its screen from gates, to play solitaire"
+    );
+    await d.say("Power on: the program starts");
+    await d.wait(3);
+    await d.cell(12, 9);
+    await d.say("It shuffles and deals. Tap a card, then where it goes");
+    await d.wait(2.5);
+    for (let i = 0; i < 16; i++) {
+      for (const [x, y] of await d.run(() => __move())) await d.cell(x, y);
+      await d.wait(0.35);
+    }
+    await d.say("Look closer: the screen, and its glass");
+    await d.into("Screen");
+    await d.wait(2);
+    await d.into("Glass");
+    await d.say("Every tile shows one letter");
+    await d.wait(2.5);
+    await d.into("Tile of 64 dots");
+    await d.say("64 dots, each with its own memory");
+    await d.wait(2.5);
+    await d.into("Dot");
+    await d.say("One dot: three flip-flops, three LEDs");
+    await d.wait(3);
+    await d.say("And all the way out: the game goes on");
+    await d.out();
+    for (let i = 0; i < 4; i++) {
+      for (const [x, y] of await d.run(() => __move())) await d.cell(x, y);
+      await d.wait(0.35);
+    }
+    await d.wait(1.5);
+  },
+  // a new part from what it should do
+  async part(d) {
+    await d.run(() => {
+      clearAll();
+      fitBounds([-7, 7, -4, 4]);
+      rebuild();
+      for (const b of document.querySelectorAll("#parts details"))
+        b.open = ["Your chips", "Sources", "Logic (5 V)"].includes(
+          b.querySelector("summary").textContent
+        );
+    });
+    await d.say("A part that is not in the list? Say what it does");
+    await d.wait(2);
+    await d.press("#makepart");
+    await d.say("Its gates are found while you write");
+    await d.type("#mkText", "8-bit adder");
+    await d.wait(2.5);
+    await d.press("#mkGo");
+    await d.wait(1);
+    await d.say("Inside are real gates, already wired");
+    await d.press("#panel button", "Look inside");
+    await d.wait(4);
+    await d.press("#sheetbar button.main");
+    await d.wait(1.2);
+    await d.run(() => {
+      clearAll();
+      rebuild();
+    });
+    await d.press("#makepart");
+    await d.say("Or in formulas: a traffic light that counts");
+    await d.type(
+      "#mkText",
+      "keep N[3]\nN <= N + 1\nred = N < 4\ngreen = N > 4\nyellow = N == 4 | N == 3",
+      0.05
+    );
+    await d.press("#mkName");
+    await d.run(() => (document.querySelector("#mkName").value = ""));
+    await d.type("#mkName", "Traffic light");
+    await d.wait(2);
+    await d.press("#mkGo");
+    await d.wait(0.6);
+    await d.say("A clock and three LEDs, and it runs");
+    await d.run(() => {
+      const u = ckt.u,
+        T = ckt.comps[0];
+      fitBounds([T.x - 14 * u, T.x + 16 * u, T.y - 9 * u, T.y + 8.5 * u]);
+    });
+    await d.wait(0.5);
+    await d.place("clock", -8, 0);
+    await d.value("2");
+    for (const [i, nm] of [630, 525, 590].entries()) {
+      await d.place("led", 8, 5 - 5 * i);
+      await d.value(String(nm));
+      await d.place("ground", 11, 3.5 - 5 * i);
+    }
+    await d.wire(["clock", 0], ["chip", 0]);
+    for (const i of [0, 1, 2]) {
+      await d.wire(["chip", 1 + i], ["led:" + i, 0]);
+      await d.wire(["led:" + i, 1], ["ground:" + i, 0]);
+    }
+    await d.wait(8);
+    await d.run(() => {
+      clearAll();
+      rebuild();
+      fitBounds([-7, 7, -4, 4]);
+    });
+    await d.say("Or how it conducts: a formula, or points you measured");
+    await d.press("#makepart");
+    await d.press("[data-kind=law]");
+    await d.press("#mkEx button", "Tunnel");
+    await d.wait(2.5);
+    await d.press("#mkEx button", "From");
+    await d.wait(3);
+    await d.press("#mkGo");
+    await d.wait(2);
+    await d.say("It is under “Your chips” from now on");
+    await d.wait(3);
+  },
   async gpu(d) {
     await d.build("GPU made of gates (rings)", "A GPU, from the gates up");
     await d.say("Four lanes draw rings, 64 dots a picture");
@@ -222,12 +335,61 @@ async function film(browser, name) {
       #__cap{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;z-index:99998;pointer-events:none;
       background:#1a202c;color:#fff;border-radius:8px;padding:9px 14px;font:600 17px/1.3 system-ui,sans-serif}
       body:has(#sheetbar) #__cap{bottom:78px}
-      #__cap:empty{display:none}`;
+      #__cap:empty{display:none}
+      #toast{bottom:auto!important;top:76px!important}
+      dialog #__dot,dialog #__cap{z-index:99999}`;
     document.head.append(s);
+    // held by name too: a window that closes takes them off the page with it
     for (const id of ["__dot", "__cap"])
       document.body.append(
-        Object.assign(document.createElement("div"), { id })
+        (window[id] = Object.assign(document.createElement("div"), { id }))
       );
+    /** the next move of a plain way to play: what to tap, from what the screen's memory says */
+    window.__move = () => {
+      const S = ckt.comps.find((c) => c.type === "ram").S.mem,
+        P = PC16.placesOf(),
+        at = (n, i = 0) => S[P[n] + i],
+        heaps = Array.from({ length: 7 }, (_, x) => {
+          const n = at("size", x),
+            u = at("under", x);
+          return {
+            x: 2 + 3 * x,
+            hidden: u,
+            open: Array.from({ length: n - u }, (_, i) => ({
+              c: at("card", 20 * x + u + i),
+              y: 3 + (u ? 1 : 0) + i,
+            })),
+          };
+        }),
+        r = (c) => c % 13,
+        s = (c) => Math.floor(c / 13),
+        home = [0, 1, 2, 3].map((i) => at("home", i)),
+        waste = at("up") ? at("deck", at("up") - 1) : -1,
+        fits = (c, h) => {
+          const u = h.open.at(-1)?.c;
+          return u === undefined
+            ? r(c) === 12
+            : r(u) === r(c) + 1 && s(u) < 2 !== s(c) < 2;
+        },
+        to = (h) => [h.x, h.open.at(-1)?.y ?? 3];
+      for (const h of heaps) {
+        const l = h.open.at(-1);
+        if (l && home[s(l.c)] === r(l.c)) return [to(h), to(h)];
+      }
+      if (waste >= 0 && home[s(waste)] === r(waste))
+        return [
+          [5, 0],
+          [5, 0],
+        ];
+      for (const h of heaps) {
+        const f = h.open[0];
+        if (!f || !h.hidden) continue;
+        const t = heaps.find((q) => q !== h && fits(f.c, q));
+        if (t) return [[h.x, f.y], to(t)];
+      }
+      const t = waste >= 0 && heaps.find((q) => fits(waste, q));
+      return t ? [[5, 0], to(t)] : [[2, 0]];
+    };
     // Desmos's own notice about its trial key, closed with its own cross
     document.querySelector(".dcg-api-trial-notice-close")?.click();
     __hold();
@@ -248,6 +410,10 @@ async function film(browser, name) {
   const shoot = async () => {
     if (broken) throw Error(`${name}: ${broken}`);
     await page.evaluate((ms) => {
+      // an open window is above everything outside it, the hand and the words too
+      const host = document.querySelector("dialog[open]") ?? document.body;
+      if (!host.contains(__dot) || __dot.parentNode !== host)
+        host.append(__dot, __cap);
       __tick(ms / 2);
       __tick(ms / 2);
     }, 1000 / FPS);
@@ -263,6 +429,36 @@ async function film(browser, name) {
       await new Promise((r) => ff.stdin.once("drain", r));
   };
   const d = {
+    /** a tap on one letter of the solitaire computer's screen */
+    cell: async (x, y) => {
+      const p = await page.evaluate(
+        (X, Y) => {
+          const c = ckt.comps.find((q) => q.props.def?.name === "Screen"),
+            [l, t, w, h] = PC16.frame(c),
+            z = calc.mathToPixels({
+              x: c.x + (l + ((X + 0.6) / PC16.COLS) * w) * ckt.u,
+              y: c.y + (t - ((Y + 0.5) / PC16.ROWS) * h) * ckt.u,
+            }),
+            r = calcHost.getBoundingClientRect();
+          return [r.left + z.x, r.top + z.y];
+        },
+        x,
+        y
+      );
+      await d.move(...p, 9);
+      await page.mouse.down();
+      await d.wait(0.1);
+      await page.mouse.up();
+      await d.wait(0.25);
+    },
+    type: async (css, words, pause = 0.09) => {
+      await d.press(css);
+      for (const ch of words) {
+        if (ch === "\n") await page.keyboard.press("Enter");
+        else await page.keyboard.type(ch);
+        await d.wait(pause);
+      }
+    },
     say: async (t) => {
       if (CHECK)
         await page.screenshot({
@@ -370,10 +566,15 @@ async function film(browser, name) {
         (X, Y) => {
           // from the middle between the sheet's pins
           const L = (n) => sheet().comps.find((c) => c.props.name === n),
-            z = calc.mathToPixels({
-              x: (L("A").x + L("Q").x) / 2 + X * ckt.u,
-              y: L("A").y + (Y - 2) * ckt.u,
-            }),
+            C = sheet().comps[0], // on the main sheet: from its first part
+            z = calc.mathToPixels(
+              ckt.path.length
+                ? {
+                    x: (L("A").x + L("Q").x) / 2 + X * ckt.u,
+                    y: L("A").y + (Y - 2) * ckt.u,
+                  }
+                : { x: C.x + X * ckt.u, y: C.y + Y * ckt.u }
+            ),
             h = calcHost.getBoundingClientRect();
           return [h.left + z.x, h.top + z.y];
         },

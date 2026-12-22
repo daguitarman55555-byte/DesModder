@@ -34,7 +34,17 @@ const HIGH = "#d9452b",
 const sheet = () =>
   ckt.path.length ? ckt.path[ckt.path.length - 1].chip.props.def : ckt;
 const prefix = () => ckt.path.map((p) => p.chip.id + "/").join("");
-const compBy = (id, s = sheet()) => s.comps.find((c) => c.id === id);
+const places = new WeakMap(); // for large sheets: where in its list each part is
+const compBy = (id, s = sheet()) => {
+  const L = s.comps;
+  if (L.length < 40) return L.find((c) => c.id === id);
+  let at = places.get(L);
+  if (!at || at.size !== L.length || L[at.get(id)]?.id !== id) {
+    at = new Map(L.map((c, i) => [c.id, i]));
+    places.set(L, at);
+  }
+  return L[at.get(id)];
+};
 /** a part's memory: inside a chip it belongs to that one copy */
 const stateOf = (c) => {
   if (!ckt.path.length) return c.S;
@@ -125,8 +135,12 @@ function sizeOf(c) {
   if (c.type === "screen")
     return [4.6, Math.max(4, Circuit.pinsOf(c).length / 2)];
   const ys = Circuit.pinsOf(c).map((p) => Math.abs(p[1]));
+  if (PC16.size[c.type]) return PC16.size[c.type];
   if (["chip", "rom", "ram"].includes(c.type))
-    return [2.5, Math.max(...ys, 0.5) + 0.7];
+    return [
+      c.props.def?.half ?? 2.5,
+      Math.max(...ys, 0.5, c.props.def?.tall ?? 0) + 0.7,
+    ];
   if (c.type === "hex") return [1.6, 2];
   if (c.type === "relay") return [1.7, 1.5];
   if (c.type === "dff") return [1.4, 1.6];
@@ -326,31 +340,45 @@ function fitCircuit() {
 /** the whole circuit as text; each chip's drawing once */
 function pack(s = ckt) {
   const lean = (d) => ({
-    comps: d.comps.map(({ S, n, ins, vin, scope, wet, ...c }) => ({
-      ...c,
-      closed: S?.closed || undefined,
-      props: c.type === "chip" ? { def: c.props.def.name } : { ...c.props },
-    })),
+    comps: d.comps.map(
+      ({ S, n, ins, vin, nin, nout, dev, scope, wet, ...c }) => ({
+        ...c,
+        closed: S?.closed || undefined,
+        props: c.type === "chip" ? { def: c.props.def.name } : { ...c.props },
+      })
+    ),
     wires: d.wires,
   });
   return JSON.stringify({
     ...lean(s),
-    defs: [...ckt.defs.values()].map((d) => ({
-      name: d.name,
-      ports: d.ports,
-      order: d.order,
-      look: d.look,
-      fast: d.fast,
-      ...lean(d),
-    })),
+    defs: [...ckt.defs.values()].map((d) =>
+      // a chip from a kit that nobody has changed is made again when it is needed
+      d.kit
+        ? { name: d.name, kit: d.kit }
+        : {
+            name: d.name,
+            ports: d.ports,
+            order: d.order,
+            look: d.look,
+            fast: d.fast,
+            view: d.view,
+            at: d.at,
+            half: d.half,
+            tall: d.tall,
+            says: d.says,
+            ...lean(d),
+          }
+    ),
   });
 }
 function unpack(text, onlyChips = false) {
   const o = JSON.parse(text);
   // each drawing keeps its identity, so opened chips stay open after an undo
+  if (o.defs.some((d) => d.kit && !ckt.defs.get(d.name)?.kit)) PC16.kit();
+  o.defs = o.defs.filter((d) => !d.kit);
   for (const d of o.defs) {
     const def = ckt.defs.get(d.name) ?? {};
-    Object.assign(def, { look: undefined, fast: undefined }, d);
+    Object.assign(def, { look: undefined, fast: undefined, kit: undefined }, d);
     ckt.defs.set(d.name, def);
   }
   const link = (s) => {
@@ -373,6 +401,11 @@ function unpack(text, onlyChips = false) {
   ckt.wires = o.wires;
 }
 function remember() {
+  // a chip from a kit that is changed is one's own from then on
+  const def = ckt.path.at(-1)?.chip.props.def;
+  if (def?.kit) def.kit = def.ways = undefined;
+  // one changed by hand is no longer what its description says
+  if (def?.says) def.says = undefined;
   ckt.undo.push(pack());
   if (ckt.undo.length > 40) ckt.undo.shift();
 }
@@ -838,6 +871,8 @@ function circuitDown(e) {
     under[0];
   if (c) {
     if (c.type === "button" && stateOf(c)) press(c, true);
+    if (!e.altKey && !e.shiftKey && PC16.touch(c, m))
+      return take({ kind: "tap", c });
     if (grabLev(c, m)) return take({ kind: "lev", c });
     if (grabGas(c, m)) return take({ kind: "gas", c });
     if (grabOptic(c, m)) return take({ kind: "aim", c });
@@ -908,6 +943,7 @@ function circuitMove(e) {
     }
   }
   d.m = m;
+  if (d.kind === "tap") return true;
   if (d.kind === "lev") return moveLev(d.c, m);
   if (d.kind === "gas") return moveGas(d.c, m);
   if (d.kind === "pull") return Frames.pull(m), true;
@@ -941,6 +977,7 @@ function circuitUp(e) {
   if (d.kind === "pull") return Frames.letGo(), true;
   if (d.kind === "bot") return Robots.letGo(), true;
   if (d.kind === "part" && d.c.type === "button") press(d.c, false);
+  if (d.kind === "tap") return true;
   if (!d.moved) {
     const c = d.kind === "wire" ? compBy(d.from[0]) : d.c;
     selected = null;
@@ -1170,6 +1207,7 @@ function wireCurrents() {
   }
   return T;
 }
+const netsOf = new WeakMap(); // wires → the net of each
 /** the net a pin on this sheet belongs to */
 function netOf([id, k]) {
   const c = ckt.at?.get(prefix() + id);
@@ -1186,6 +1224,8 @@ function drawCircuit(m, dt) {
     Chips.drawAround(m);
   }
   m.dt = dt;
+  if (ckt.board) ckt.board.until = undefined;
+  PC16.frameOver(); // a new picture, new time for quick clocks
   if (show?.out > 0) return Chips.drawTray(show.done);
   if (!ckt.path.length) drawTapWater(m);
   if (!ckt.path.length) {
@@ -1205,13 +1245,34 @@ function drawCircuit(m, dt) {
   const hoses = [];
   const looks = { hi: [], lo: [], ink: [], sel: [] },
     live = [];
+  // which net each wire is, looked up once for as long as nothing is changed
+  let nets = netsOf.get(s.wires);
+  if (
+    nets?.B !== B ||
+    nets.pre !== prefix() ||
+    nets.of.length !== s.wires.length
+  )
+    netsOf.set(
+      s.wires,
+      (nets = {
+        B,
+        pre: prefix(),
+        of: s.wires.map((W) => (B ? netOf(W[0]) : 0)),
+      })
+    );
+  // a chip from a kit has thousands of wires that never move; from afar one in three is
+  // enough to see that they are there
+  const kept =
+      s.kit && !cdrag ? (s.ways ??= s.wires.map((W) => wirePath(W, s))) : null,
+    few = kept && k < 2.4 && s.wires.length > 3000;
   s.wires.forEach((W, i) => {
-    const path = wirePath(W, s);
+    if (few && W[0][1] % 3 && W !== ckt.selWire) return;
+    const path = kept ? kept[i] : wirePath(W, s);
     if (!path || (show && !show.wires.has(W))) return;
     let pts = path.map((p) => m.px(...p));
     if (show) pts = partOf(pts, show.wires.get(W));
     else if (ckt.grow?.has(W)) pts = partOf(pts, ckt.grow.get(W));
-    const net = B && !show ? netOf(W[0]) : 0;
+    const net = B && !show ? nets.of[i] : 0;
     const plain = B && net && B.plain[net];
     if (W === ckt.selWire) looks.sel.push(pts);
     if (Hydro.net.hoses.has(W)) return hoses.push([pts, i]);
@@ -1890,6 +1951,7 @@ function drawComp(m, c, k) {
   octx.stroke();
   octx.restore();
   if (c.type === "screen") return drawScreen(c, S, X, Y, k, hx, hy);
+  PC16.words(c, X, Y, k);
   if (c.type === "chip") {
     if (!look) drawFace(c, S, X, Y, k, hy);
     Chips.drawInside(m, c);
@@ -1972,6 +2034,7 @@ function drawFace(c, S, X, Y, k, hy) {
   octx.font = `600 ${Math.max(7, Math.min(16, 0.85 * k))}px system-ui`;
   if (k > 1.6) octx.fillText(c.props.def.name, X, Y - (hy + 0.7) * k);
   const def = c.props.def;
+  if (PC16.face(c, S, X, Y, k)) return;
   const show = (def.shows ??= def.comps
     .filter((o) => o.type === "probe" || o.type === "hex")
     .sort((a, b) => b.y - a.y || a.x - b.x));
@@ -2178,6 +2241,7 @@ function circuitPanel(section, para) {
         "text"
       )
     );
+  if (c.type === "law") button(box, "Change its rule…", () => MakerUI.open(s));
   if (c.type === "motor" && !ckt.path.length) {
     const el = document.createElement("select");
     for (const o of [{ key: "", name: "its own flywheel" }, ...shafts()])
@@ -2199,7 +2263,8 @@ function circuitPanel(section, para) {
   matterPanel(c, box, button, row);
   if (c.type.startsWith("lev")) levPanel(c, box, button);
   box.append(table);
-  if (c.type === "rom" || c.type === "ram") {
+  if (PC16.panel(c, box, button, para));
+  else if (c.type === "rom" || c.type === "ram") {
     const el = document.createElement("textarea"),
       w0 = Math.ceil(c.props.D / 4);
     el.rows = 8;
@@ -2364,6 +2429,7 @@ function circuitPalette() {
     for (const [type, label] of list) d.append(paletteItem(type, label));
     host.append(d);
   }
+  host.prepend(MakerUI.button());
   const d = document.createElement("details");
   d.id = "chipGroup";
   d.innerHTML = "<summary>Your chips</summary>";

@@ -76,7 +76,9 @@ window.Chips = (() => {
       wide = 2 * Math.max(hx, hy) * ckt.u * m.scale;
     if (wide < 90 || !c.props.def.comps.length) return;
     const f = fitOf(c),
-      a = clamp((cover(f, m.scale * f.s) - 0.14) / 0.12);
+      // a chip with a picture on it keeps it until one is close
+      late = c.props.def.view ? 0.4 : 0.14,
+      a = clamp((cover(f, m.scale * f.s) - late) / 0.12);
     if (!a) return;
     const [x, y] = m.px(c.x - hx * ckt.u, c.y + hy * ckt.u);
     octx.save();
@@ -179,7 +181,10 @@ window.Chips = (() => {
   };
   /** does opening this change what has to be worked out? */
   const matters = (chip) =>
-    chip.props.def.fast || (ckt.path.length === 1 && loose(chip).length);
+    chip.props.def.fast ||
+    chip.S?.live ||
+    ckt.at?.has(prefix().replace(/\/$/, "") + "/=") ||
+    (ckt.path.length === 1 && loose(chip).length);
   function enter(chip) {
     const f = fitOf(chip);
     ckt.path.push({ chip, view: [...view] });
@@ -397,6 +402,7 @@ window.Chips = (() => {
   function direct(def) {
     const comps = def.comps.map((c) => ({ ...c, S: undefined })),
       B = new Circuit.Board(comps, def.wires, {
+        raw: true,
         sun: 0,
         light: () => 0,
         touched: () => false,
@@ -569,7 +575,18 @@ window.Chips = (() => {
   const called = (g) =>
     (/^(and|or|xor)$/.test(g) ? "an " : "a ") + g.toUpperCase();
   function panel(c, def, para, button) {
-    const T = table(def);
+    if (def.says && !def.kit) {
+      const pre = document.createElement("pre");
+      pre.className = "says";
+      pre.textContent = def.says;
+      c.append(pre);
+      button(c, "Change what it does…", () => MakerUI.open(def));
+    }
+    // a rule for currents has no rows of 0 and 1, and a clocked part has more than one row can say
+    if (def.comps.some((k) => k.type === "law")) return;
+    const T = def.comps.some((k) => k.type === "dff")
+      ? { memory: true }
+      : table(def);
     if (!T) return;
     if (T.memory) {
       c.append(
@@ -735,6 +752,29 @@ window.Chips = (() => {
     #sheetbar i{color:#a0aec0;font-style:normal}
     #newchip{grid-column:1/-1;width:100%;padding:8px;border:1px dashed #90a4c0;border-radius:8px;background:#f7faff;color:#2b6cb0;font:600 13px system-ui;cursor:pointer}
     #newchip:hover{background:#ebf4ff}
+    #makepart{grid-column:1/-1;width:100%;margin:4px 0 8px;padding:9px;border:0;border-radius:8px;background:#2563eb;color:#fff;font:600 13px system-ui;cursor:pointer}
+    #makepart:hover{background:#1d4ed8}
+    pre.says{margin:6px 0;padding:8px;background:#f5f7fa;border-radius:6px;font:12px/1.45 ui-monospace,Consolas,monospace;white-space:pre-wrap;max-height:220px;overflow:auto}
+    #maker{width:min(640px,94vw);max-height:92vh;padding:20px;border:0;border-radius:14px;box-shadow:0 20px 60px rgba(20,30,50,.3);font:14px/1.45 system-ui;color:#1a202c}
+    #maker::backdrop{background:rgba(20,30,50,.35)}
+    #maker h2{margin:0 0 12px;font-size:18px}
+    #maker button{padding:7px 12px;border:1px solid #cbd5e0;border-radius:8px;background:#fff;color:#1a202c;font:inherit;cursor:pointer}
+    #maker button:hover{background:#f1f5f9}
+    #maker button.primary{background:#2563eb;border-color:#2563eb;color:#fff;font-weight:600}
+    #maker button:disabled{opacity:.45;cursor:default}
+    #maker .mkKinds{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+    #maker .mkKinds[hidden]{display:none}
+    #maker [aria-pressed=true]{border-color:#2563eb;background:#eff6ff;font-weight:600}
+    #maker textarea,#maker pre{display:block;box-sizing:border-box;width:100%;margin:4px 0 8px;padding:10px;border:1px solid #cbd5e0;border-radius:8px;font:13px/1.5 ui-monospace,Consolas,monospace;resize:vertical}
+    #maker pre{background:#f5f7fa;border:0;white-space:pre-wrap;max-height:150px;overflow:auto}
+    #maker pre[hidden],#maker canvas[hidden]{display:none}
+    #mkEx{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+    #maker #mkEx button{padding:4px 10px;font-size:12.5px;border-radius:999px}
+    #maker canvas{display:block;width:min(100%,460px);margin:8px auto}
+    #mkSay{margin:6px 0;color:#4a5568}
+    #mkSay.bad{color:#b42318}
+    .mkEnd{display:flex;gap:8px;margin-top:14px}
+    .mkEnd input{flex:1;min-width:0;padding:8px 10px;border:1px solid #cbd5e0;border-radius:8px;font:inherit}
     table.truth{border-collapse:collapse;margin:6px 0 8px;font:600 14px ui-monospace,Consolas,monospace}
     table.truth th,table.truth td{min-width:26px;padding:3px 9px;text-align:center;border-bottom:1px solid #edf2f7}
     table.truth th{color:#4a5568} table.truth td{color:#718096;cursor:pointer} table.truth td.on{color:#d9452b}

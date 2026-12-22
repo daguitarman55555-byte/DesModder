@@ -328,12 +328,25 @@ const Circuit = (() => {
     return x;
   };
   const bits = (x, n) => Array.from({ length: n }, (_, k) => (x >> k) & 1);
+  const KINDS = ["not", "and", "or", "nand", "nor", "xor", "dff"],
+    DFF = 7,
+    BUDGET = 7; // ms of a picture that a quick clock may take
   const LETGO = 2; // an output that drives nothing, so others can use the wire
   /**
    * Digital parts: how many pins are inputs, and what the outputs become. They
    * run on events: a part is looked at again only when one of its inputs has
    * changed, so a processor costs what changes in it, not what it is made of.
    */
+  /** a memory's word on its pins, made anew only when it is another word */
+  const put = (S, key, x, n) => {
+    if (S.key !== key || S.word !== x) {
+      S.key = key;
+      S.word = x;
+      const o = S.o?.length === n ? S.o : (S.o = new Uint8Array(n));
+      for (let k = 0; k < n; k++) o[k] = key < 0 ? LETGO : (x >> k) & 1;
+    }
+    return S.o;
+  };
   const DEV = {
     clock: { ins: () => 0, run: (S) => [S.tick ? 1 : 0] },
     geiger: { ins: () => 0, run: (S) => [S.tick ? 1 : 0] },
@@ -347,8 +360,30 @@ const Circuit = (() => {
       ins: (p) => p.n,
       run: (S, v, p) => p.rows[v.reduce((a, x) => 2 * a + x, 0)],
     },
+    // a closed chip as one piece of code, made from its own gates (see forge)
+    code: {
+      ins: (p) => p.J.ins,
+      run(S, v, { J }) {
+        const { reg, d, c } = S;
+        J.run(v, reg, S.o, S.d1, S.c1);
+        // the flip-flops take what waited before the clock went up, and what that changes comes
+        // out one gate delay later: a clock that is passed on arrives before new data
+        S.again = false;
+        for (let i = 0; i < J.on.length; i++)
+          if (S.c1[i] && !c[i] && !S.was) {
+            for (const r of J.on[i]) reg[r] = d[r];
+            S.again = true;
+          }
+        S.d = S.d1;
+        S.d1 = d;
+        S.c = S.c1;
+        S.c1 = c;
+        return S.o;
+      },
+    },
     dff: {
       ins: () => 2,
+      hears: () => [1], // what waits at D changes nothing until the clock goes up
       run(S, v) {
         if (v[1] && !S.was) S.q = v[0];
         S.was = v[1];
@@ -358,21 +393,27 @@ const Circuit = (() => {
     tri: { ins: () => 2, run: (S, v) => [v[1] ? v[0] : LETGO] },
     rom: {
       ins: (p) => p.A + 1,
-      run: (S, v, p) =>
-        v[p.A]
-          ? bits(p.data?.[word(v, 0, p.A)] ?? 0, p.D)
-          : Array(p.D).fill(LETGO),
+      run(S, v, p) {
+        if (!v[p.A]) return put(S, -1, 0, p.D);
+        const at = word(v, 0, p.A);
+        return put(S, at, p.data?.[at] ?? 0, p.D);
+      },
     },
     // pins: address, data in, write on the clock's edge, clock, enable; data out
     ram: {
       ins: (p) => p.A + p.D + 3,
+      hears: (p) => [
+        ...Array(p.A).keys(),
+        p.A + p.D + 1, // clock
+        p.A + p.D + 2,
+      ],
       run(S, v, p) {
         const at = word(v, 0, p.A),
           k = p.A + p.D;
         S.mem ??= Array.from({ length: 2 ** p.A }, (_, i) => p.data?.[i] ?? 0);
         if (v[k + 1] && !S.was && v[k]) S.mem[at] = word(v, p.A, p.D);
         S.was = v[k + 1];
-        return v[k + 2] ? bits(S.mem[at], p.D) : Array(p.D).fill(LETGO);
+        return v[k + 2] ? put(S, at, S.mem[at], p.D) : put(S, -1, 0, p.D);
       },
     },
     probe: { ins: () => 1, run: () => [] },
@@ -380,6 +421,7 @@ const Circuit = (() => {
     // a screen of 2^X by 2^Y dots: address, colour bit, write, clock
     screen: {
       ins: (p) => p.X + p.Y + 3,
+      hears: (p) => [p.X + p.Y + 2],
       run(S, v, p) {
         const k = p.X + p.Y;
         S.mem ??= new Array(2 ** k).fill(0);
@@ -397,9 +439,10 @@ const Circuit = (() => {
   /** a column of pins on one side of a box, top to bottom, one apart */
   const column = (x, n, top) =>
     Array.from({ length: n }, (_, k) => [x, top - k]);
-  const box = (left, right) => {
-    const h = Math.max(left, right);
-    return [...column(-3, left, (h - 1) / 2), ...column(3, right, (h - 1) / 2)];
+  const box = (left, right, half = 2.5) => {
+    const h = Math.max(left, right),
+      x = half + 0.5;
+    return [...column(-x, left, (h - 1) / 2), ...column(x, right, (h - 1) / 2)];
   };
   Object.assign(PARTS, {
     tri: {
@@ -644,7 +687,8 @@ const Circuit = (() => {
           ? PARTS[p.def.look].pins
           : box(
               p.def.ports.filter((x) => x.side < 0).length,
-              p.def.ports.filter((x) => x.side > 0).length
+              p.def.ports.filter((x) => x.side > 0).length,
+              p.def.half
             ),
       names: (p) => chipPorts(p.def).map((x) => x.name),
       group: "Chips",
@@ -711,10 +755,16 @@ const Circuit = (() => {
   /** wires in a liquid: made while running, never placed by hand */
   Object.assign(PARTS, {
     // a finger on a chip's input pin, and a chip worked out from its truth table
+    law: { name: "Part with a rule", pins: two, props: {}, hidden: true },
     hand: { pins: [[1, 0]], props: {}, hidden: true },
     table: {
       pins: (p) =>
         Array.from({ length: p.n + p.rows[0].length }, (_, i) => [i, 0]),
+      props: {},
+      hidden: true,
+    },
+    code: {
+      pins: (p) => p.J.pins.map((_, i) => [i, 0]),
       props: {},
       hidden: true,
     },
@@ -758,8 +808,9 @@ const Circuit = (() => {
    * Chips opened up: a chip is only a drawing around the parts inside it, so
    * the solver sees those parts and nothing about it is approximated.
    */
-  function flatten(comps, wires, open) {
-    const out = { comps: [], wires: [] };
+  function flatten(comps, wires, open, raw) {
+    const out = { comps: [], wires: [] },
+      codes = new Map();
     const inner = new Map(); // "chip.pin" → the pin inside
     const go = (list, ws, pre, names) => {
       for (const c of list) {
@@ -772,6 +823,7 @@ const Circuit = (() => {
               k = { id: id + "/=", type, props: p };
             k.S = c.S?.fast ?? fresh(k);
             (c.S ??= {}).fast = k.S;
+            DEV[type]?.close?.(c.S);
             out.comps.push(k);
             chipPorts(def).forEach((x, i) =>
               inner.set(`${id}.${i}`, [k.id, i])
@@ -779,12 +831,28 @@ const Circuit = (() => {
             continue;
           }
           c.S ??= {};
+          if (!raw && !open?.has(id)) {
+            if (!codes.has(def)) codes.set(def, forge(def));
+            const J = codes.get(def);
+            if (J) {
+              const k = forged(c, id, J);
+              out.comps.push(k);
+              J.pins.forEach((x, i) => inner.set(`${id}.${x}`, [k.id, i]));
+              continue;
+            }
+          }
+          settleBits(c.S);
           c.S.in ??= new Map();
           const kids = def.comps.map((k) => {
             let S = c.S.in.get(k.id);
             if (!S) c.S.in.set(k.id, (S = k.type === "chip" ? {} : fresh(k)));
             return { ...k, S };
           });
+          // what it remembered while it was closed goes to the parts inside
+          if (def.fast && DEV[def.fast.type]?.open) {
+            c.S.fast ??= fresh({ type: def.fast.type, props: {} });
+            DEV[def.fast.type].open(c.S, kids);
+          }
           chipPorts(def).forEach((x, i) =>
             inner.set(`${id}.${i}`, [`${id}/${x.at[0]}`, x.at[1]])
           );
@@ -810,6 +878,198 @@ const Circuit = (() => {
     out.wires = out.wires.map(([a, b]) => [deep(a), deep(b)]);
     out.deep = deep;
     return out;
+  }
+
+  /** the nets a drawing makes: each part gets c.n, its pins' net numbers; returns how many */
+  function netsOf(comps, wires) {
+    const up = new Map();
+    const find = (k) => {
+      while (up.get(k) !== k) {
+        up.set(k, up.get(up.get(k)));
+        k = up.get(k);
+      }
+      return k;
+    };
+    for (const c of comps)
+      pinsOf(c).forEach((_, i) => up.set(`${c.id}.${i}`, `${c.id}.${i}`));
+    for (const [[a, i], [b, j]] of wires) {
+      const x = `${a}.${i}`,
+        y = `${b}.${j}`;
+      if (up.has(x) && up.has(y)) up.set(find(x), find(y));
+    }
+    // the same name is the same wire, inside its own chip
+    const named = new Map();
+    // a dot without a name is only a joint
+    for (const c of comps)
+      if (c.type === "label" && c.props.name) {
+        const k = (c.scope ?? "") + (c.props.name ?? ""),
+          pin = `${c.id}.0`;
+        if (named.has(k)) up.set(find(pin), find(named.get(k)));
+        else named.set(k, pin);
+      }
+    // all ground symbols are one net, number 0
+    const names = new Map();
+    for (const c of comps)
+      if (c.type === "ground") names.set(find(`${c.id}.0`), 0);
+    let next = 1;
+    for (const c of comps)
+      c.n = pinsOf(c).map((_, i) => {
+        const r = find(`${c.id}.${i}`);
+        if (!names.has(r)) names.set(r, next++);
+        return names.get(r);
+      });
+    return next;
+  }
+
+  /**
+   * A chip of gates that nobody looks into, as one piece of code. Its own gates are put in the
+   * order in which signals pass them and written out as one line of code each, as hardware
+   * simulators such as Verilator do. Nothing is assumed about what the chip is for, and its
+   * flip-flops keep their bits when it is opened and its gates run one by one again.
+   * Null for chips that are too small, or that hold anything but gates, or latches.
+   */
+  const GATES = {
+    not: (a) => `1^${a}`,
+    and: (a, b) => `${a}&${b}`,
+    or: (a, b) => `${a}|${b}`,
+    xor: (a, b) => `${a}^${b}`,
+    nand: (a, b) => `1^(${a}&${b})`,
+    nor: (a, b) => `1^(${a}|${b})`,
+  };
+  const SMALL = 12;
+  const onlyGates = (def, seen = new Map()) => {
+    if (!seen.has(def)) {
+      let n = 0;
+      seen.set(def, 0);
+      for (const c of def.comps) {
+        if (c.type === "chip") {
+          const m = c.props.def.fast ? NaN : onlyGates(c.props.def, seen);
+          n += m;
+        } else if (GATES[c.type] || c.type === "dff") n++;
+        else if (c.type !== "label" && c.type !== "high") n = NaN;
+      }
+      seen.set(def, n);
+    }
+    return seen.get(def);
+  };
+  function forge(def) {
+    if (!(onlyGates(def) >= SMALL)) return null;
+    const box = { id: "", type: "chip", props: { def }, S: {} },
+      flat = flatten([box], [], new Set([""]), true),
+      n = netsOf(flat.comps, flat.wires),
+      from = new Array(n).fill(null), // what drives a net
+      regs = [],
+      gates = [];
+    for (const c of flat.comps) {
+      const drives = (net, x) => {
+        if (from[net]) return false;
+        from[net] = x;
+        return true;
+      };
+      if (c.type === "high" && !drives(c.n[0], "1")) return null;
+      if (c.type === "dff") {
+        const i = regs.push(c) - 1;
+        if (!drives(c.n[2], `q[${i}]`) || !drives(c.n[3], `(1^q[${i}])`))
+          return null;
+      }
+      if (GATES[c.type]) {
+        gates.push(c);
+        if (!drives(c.n.at(-1), c)) return null;
+      }
+    }
+    // pins: a net that something inside drives comes out, any other goes in
+    const ins = [],
+      outs = [],
+      seen = new Set(),
+      net = new Map(flat.comps.map((c) => [c.id, c.n]));
+    chipPorts(def).forEach((p, i) => {
+      const [id, k] = flat.deep(["", i]),
+        x = net.get(id)[k];
+      if (seen.has(x)) outs.push(NaN);
+      seen.add(x);
+      (from[x] ? outs : ins).push([i, x]);
+    });
+    if (outs.some((o) => !o.length)) return null;
+    const lines = [],
+      done = new Array(n).fill(0),
+      name = new Array(n).fill("0");
+    ins.forEach(([, x], i) => (name[x] = `v[${i}]`));
+    const reach = (x) => {
+      if (done[x] === 2) return true;
+      if (done[x] === 1) return false; // a loop: a latch made of gates
+      done[x] = 1;
+      const c = from[x];
+      if (typeof c === "string") name[x] = c;
+      else if (c) {
+        for (const y of c.n.slice(0, -1)) if (!reach(y)) return false;
+        lines.push(
+          `const n${x}=${GATES[c.type](...c.n.slice(0, -1).map((y) => name[y]))};`
+        );
+        name[x] = `n${x}`;
+      }
+      done[x] = 2;
+      return true;
+    };
+    for (const c of gates) if (!reach(c.n.at(-1))) return null;
+    for (const [, x] of outs) reach(x);
+    for (const c of regs) if (!reach(c.n[0]) || !reach(c.n[1])) return null;
+    const beats = [...new Set(regs.map((c) => c.n[1]))];
+    outs.forEach(([, x], i) => lines.push(`o[${i}]=${name[x]};`));
+    regs.forEach((c, i) => lines.push(`d[${i}]=${name[c.n[0]]};`));
+    beats.forEach((x, i) => lines.push(`c[${i}]=${name[x]};`));
+    return {
+      run: new Function("v", "q", "o", "d", "c", lines.join("\n")),
+      // which pin of the chip each of its own pins is
+      pins: [...ins, ...outs].map(([i]) => i),
+      ins: ins.length,
+      outs: outs.length,
+      regs: regs.map((c) => c.id.slice(1)),
+      on: beats.map((x) => regs.flatMap((c, i) => (c.n[1] === x ? [i] : []))),
+      size: gates.length + regs.length,
+    };
+  }
+  /** the part that stands for such a chip, with what its flip-flops hold */
+  function forged(c, id, J) {
+    settleBits(c.S);
+    const bits = J.regs.map((path) => {
+      let S = c.S;
+      const ids = path.split("/");
+      ids.forEach((k, i) => {
+        S.in ??= new Map();
+        if (!S.in.get(k))
+          S.in.set(
+            k,
+            i < ids.length - 1 ? {} : fresh({ type: "dff", props: {} })
+          );
+        S = S.in.get(k);
+      });
+      return S;
+    });
+    const S = {
+      q: 0,
+      was: 1,
+      i: 0,
+      v: 0,
+      f: 0,
+      W: 0,
+      heat: 0,
+      bits,
+      reg: Uint8Array.from(bits, (b) => b.q),
+      out: new Uint8Array(J.outs).fill(LETGO),
+      o: new Uint8Array(J.outs),
+      d: new Uint8Array(J.regs.length),
+      d1: new Uint8Array(J.regs.length),
+      c: new Uint8Array(J.on.length),
+      c1: new Uint8Array(J.on.length),
+    };
+    c.S.live = S;
+    return { id: id + "/=", type: "code", props: { J }, S };
+  }
+  /** what a chip's code holds, back into its flip-flops */
+  function settleBits(S) {
+    if (!S?.live) return;
+    S.live.bits.forEach((b, i) => (b.q = S.live.reg[i]));
+    S.live = null;
   }
 
   /** parts with a coil on a shaft */
@@ -899,7 +1159,7 @@ const Circuit = (() => {
      * env: { sun } in W/m², and per part: light(c) W/m², touched(c).
      */
     constructor(comps, wires, env = {}) {
-      const flat = flatten(comps, wires, env.open);
+      const flat = flatten(comps, wires, env.open, env.raw);
       this.comps = flat.comps;
       this.wires = flat.wires;
       this.deep = flat.deep;
@@ -909,42 +1169,7 @@ const Circuit = (() => {
     }
     /** nets from wires, islands from what conducts between nets */
     wire() {
-      const up = new Map();
-      const find = (k) => {
-        while (up.get(k) !== k) {
-          up.set(k, up.get(up.get(k)));
-          k = up.get(k);
-        }
-        return k;
-      };
-      for (const c of this.comps)
-        pinsOf(c).forEach((_, i) => up.set(`${c.id}.${i}`, `${c.id}.${i}`));
-      for (const [[a, i], [b, j]] of this.wires) {
-        const x = `${a}.${i}`,
-          y = `${b}.${j}`;
-        if (up.has(x) && up.has(y)) up.set(find(x), find(y));
-      }
-      // the same name is the same wire, inside its own chip
-      const named = new Map();
-      // a dot without a name is only a joint
-      for (const c of this.comps)
-        if (c.type === "label" && c.props.name) {
-          const k = (c.scope ?? "") + (c.props.name ?? ""),
-            pin = `${c.id}.0`;
-          if (named.has(k)) up.set(find(pin), find(named.get(k)));
-          else named.set(k, pin);
-        }
-      // all ground symbols are one net, number 0
-      const names = new Map();
-      for (const c of this.comps)
-        if (c.type === "ground") names.set(find(`${c.id}.0`), 0);
-      let next = 1;
-      for (const c of this.comps)
-        c.n = pinsOf(c).map((_, i) => {
-          const r = find(`${c.id}.${i}`);
-          if (!names.has(r)) names.set(r, next++);
-          return names.get(r);
-        });
+      const next = netsOf(this.comps, this.wires);
       this.nets = next;
       this.V = new Float64Array(next);
       // islands: nets joined by parts that carry current between them
@@ -1018,6 +1243,7 @@ const Circuit = (() => {
         I.x = new Float64Array(n);
         I.live = I.comps.some((c) =>
           [
+            "law",
             "diode",
             "led",
             "laserd",
@@ -1069,8 +1295,11 @@ const Circuit = (() => {
       for (const I of this.islands) if (I.logic) this.plain[I.nets[0]] = 1;
       this.load = new Float64Array(next); // what the inputs leak, in siemens
       for (const c of this.gates) {
-        c.ins = DEV[c.type].ins(c.props);
+        c.dev = DEV[c.type];
+        c.ins = c.dev.ins(c.props);
         c.vin = new Uint8Array(c.ins);
+        c.nin = Int32Array.from(c.n.slice(0, c.ins));
+        c.nout = Int32Array.from(c.n.slice(c.ins));
         c.n.forEach((net, k) => {
           if (!net) return;
           if (k < c.ins) {
@@ -1087,12 +1316,8 @@ const Circuit = (() => {
         I.tri = I.comps.some((c) => ["tri", "rom", "ram"].includes(c.type));
       this.dyn = this.slow = undefined;
       this.jump = true;
-      // gates waiting for a look, each marked so that it waits only once
-      this.queue = [];
-      for (const c of this.gates) {
-        c.waits = false;
-        this.wake(c);
-      }
+      this.flat();
+      for (const c of this.gates) this.wake(c);
       for (const c of this.gates)
         c.S.out.forEach((v, k) => this.settleNet(c.n[c.ins + k]));
       if (!this.t) {
@@ -1125,52 +1350,165 @@ const Circuit = (() => {
         (on * VDD) / ROUT / ((on + off) / ROUT + this.load[net] + 1e-12);
       this.read(net);
     }
+    /**
+     * The gates as rows of numbers, so that a processor's many thousand can be worked through
+     * without touching an object for each: kind, the nets of the inputs and outputs, and for
+     * every net the gates that have to look again when it changes.
+     */
+    flat() {
+      const G = this.gates,
+        n = G.length;
+      this.kind = new Uint8Array(n);
+      this.ga = new Int32Array(n);
+      this.gb = new Int32Array(n);
+      this.go = new Int32Array(n);
+      this.val = new Uint8Array(n).fill(255);
+      this.waits = new Uint8Array(n);
+      this.queue = new Int32Array(n);
+      this.spare = new Int32Array(n);
+      this.due = 0; // how many wait
+      this.newG = new Int32Array(n);
+      this.newX = new Uint8Array(n);
+      // what larger parts put out: part, which of its outputs, and as what
+      const pins = G.reduce((s, c) => s + c.nout.length, 0);
+      this.newC = new Array(pins).fill(null);
+      this.newJ = new Int32Array(pins);
+      this.newV = new Float64Array(pins);
+      // a net with one gate on it needs no weighing up of who pulls harder
+      this.solo = new Uint8Array(this.nets);
+      this.hi = new Float64Array(this.nets);
+      for (let i = 1; i < this.nets; i++) {
+        this.hi[i] = VDD / ROUT / (1 / ROUT + this.load[i] + 1e-12);
+        this.solo[i] =
+          this.plain[i] && this.drive[i].length === 1 && this.hi[i] > 3.5;
+      }
+      const ears = Array.from({ length: this.nets }, () => []);
+      G.forEach((c, g) => {
+        c.gi = g;
+        this.kind[g] = KINDS.indexOf(c.type) + 1;
+        this.ga[g] = c.n[0];
+        this.gb[g] = c.n[1];
+        this.go[g] = c.n[c.ins] ?? 0;
+        this.val[g] = c.S.out[0] ?? 255;
+        const hears = DEV[c.type].hears?.(c.props);
+        c.n.slice(0, c.ins).forEach((net, k) => {
+          if (net && (!hears || hears.includes(k)) && ears[net].at(-1) !== g)
+            ears[net].push(g);
+        });
+      });
+      this.from = new Int32Array(this.nets + 1);
+      ears.forEach((l, i) => (this.from[i + 1] = this.from[i] + l.length));
+      this.ears = Int32Array.from(ears.flat());
+    }
     read(net) {
       const v = this.V[net],
         now = this.lv[net] ? (v > 1.5 ? 1 : 0) : v > 3.5 ? 1 : 0; // a Schmitt trigger
-      if (now === this.lv[net]) return;
+      if (now !== this.lv[net]) this.heard(net, now);
+    }
+    heard(net, now) {
       this.lv[net] = now;
-      const f = this.fan[net];
-      for (let i = 0; i < f.length; i++) this.wake(f[i]);
+      const { ears, waits, queue } = this;
+      for (let i = this.from[net], z = this.from[net + 1]; i < z; i++) {
+        const g = ears[i];
+        if (waits[g]) continue;
+        waits[g] = 1;
+        queue[this.due++] = g;
+      }
+    }
+    wake(c) {
+      const g = c.gi;
+      if (this.gates[g] !== c || this.waits[g]) return;
+      this.waits[g] = 1;
+      this.queue[this.due++] = g;
+    }
+    /** a gate's output (a flip-flop has two) as it now is */
+    becomes(g, x) {
+      const c = this.gates[g],
+        net = this.go[g];
+      this.val[g] = c.S.out[0] = x;
+      if (this.solo[net]) {
+        this.V[net] = x ? this.hi[net] : 0;
+        if (this.lv[net] !== x) this.heard(net, x);
+      } else this.settleNet(net);
+      if (this.kind[g] === DFF) {
+        c.S.out[1] = x ^ 1;
+        this.settleNet(c.n[3]);
+      }
     }
     /** runs events, one gate delay a round, until quiet or out of time */
-    wake(c) {
-      if (c.waits) return;
-      c.waits = true;
-      this.queue.push(c);
-    }
     logic(rounds) {
       let k = 0;
-      const lv = this.lv,
-        news = (this.news ??= []);
-      for (; k < rounds && this.queue.length; k++) {
-        const list = this.queue;
-        this.queue = this.spare ?? [];
+      const { lv, kind, ga, gb, val, waits, newG, newX, gates } = this,
+        boot = this.booting,
+        { newC, newJ, newV } = this;
+      for (; k < rounds && this.due; k++) {
+        const list = this.queue,
+          n = this.due;
+        this.queue = this.spare;
         this.spare = list;
-        news.length = 0;
-        for (let i = 0; i < list.length; i++) list[i].waits = false;
+        this.due = 0;
+        let m = 0,
+          r = 0;
+        for (let i = 0; i < n; i++) waits[list[i]] = 0;
         // all look first, then all change: no part sees half of an instant
-        for (let g = 0; g < list.length; g++) {
-          const c = list[g],
-            two = LOGIC[c.type];
-          if (two) {
-            const x = two(lv[c.n[0]], lv[c.n[1]]);
-            if (this.booting) c.S.was = 1;
-            if (x !== c.S.out[0]) {
-              news.push(c, 0, x);
-              if (this.booting) this.tell(news);
+        for (let i = 0; i < n; i++) {
+          const g = list[i];
+          let x;
+          switch (kind[g]) {
+            case 1:
+              x = lv[ga[g]] ^ 1;
+              break;
+            case 2:
+              x = lv[ga[g]] & lv[gb[g]];
+              break;
+            case 3:
+              x = lv[ga[g]] | lv[gb[g]];
+              break;
+            case 4:
+              x = (lv[ga[g]] & lv[gb[g]]) ^ 1;
+              break;
+            case 5:
+              x = (lv[ga[g]] | lv[gb[g]]) ^ 1;
+              break;
+            case 6:
+              x = lv[ga[g]] ^ lv[gb[g]];
+              break;
+            case DFF: {
+              const S = gates[g].S,
+                clk = lv[gb[g]];
+              if (clk && !S.was) S.q = lv[ga[g]];
+              S.was = boot ? 1 : clk;
+              x = S.q;
+              break;
             }
-            continue;
+            default: {
+              const c = gates[g];
+              const { vin, nin } = c;
+              for (let j = 0; j < vin.length; j++) vin[j] = lv[nin[j]];
+              const out = c.dev.run(c.S, c.vin, c.props);
+              if (boot) c.S.was = 1; // no edges while powering on
+              if (c.S.again) this.wake(c);
+              const was = c.S.out;
+              for (let j = 0; j < out.length; j++)
+                if (out[j] !== was[j]) {
+                  newC[r] = c;
+                  newJ[r] = j;
+                  newV[r++] = out[j];
+                }
+              continue;
+            }
           }
-          for (let i = 0; i < c.ins; i++) c.vin[i] = lv[c.n[i]];
-          const out = DEV[c.type].run(c.S, c.vin, c.props);
-          if (this.booting) c.S.was = 1; // no edges while powering on
-          for (let i = 0; i < out.length; i++)
-            if (out[i] !== c.S.out[i]) news.push(c, i, out[i]);
+          if (x === val[g]) continue;
+          // powering on, one by one: see tell
+          if (boot) this.becomes(g, x);
+          else {
+            newG[m] = g;
+            newX[m++] = x;
+          }
         }
-        this.tell(news);
-        this.events = (this.events ?? 0) + list.length;
-        list.length = 0;
+        for (let i = 0; i < m; i++) this.becomes(newG[i], newX[i]);
+        this.tell(r);
+        this.events = (this.events ?? 0) + n;
       }
       return k;
     }
@@ -1178,13 +1516,17 @@ const Circuit = (() => {
      * What gates put out changes. Powering on, it changes one by one: two gates that hold each
      * other, as in a latch, would otherwise swing together for ever.
      */
-    tell(news) {
-      for (let i = 0; i < news.length; i += 3) {
-        const c = news[i];
-        c.S.out[news[i + 1]] = news[i + 2];
-        this.settleNet(c.n[c.ins + news[i + 1]]);
+    tell(count) {
+      for (let i = 0; i < count; i++) {
+        const c = this.newC[i],
+          x = this.newV[i],
+          net = c.nout[this.newJ[i]];
+        c.S.out[this.newJ[i]] = x;
+        if (this.solo[net] && (x === 0 || x === 1)) {
+          this.V[net] = x ? this.hi[net] : 0;
+          if (this.lv[net] !== x) this.heard(net, x);
+        } else this.settleNet(net);
       }
-      news.length = 0;
     }
     /** something switched: the slopes from before no longer hold */
     changed() {
@@ -1354,6 +1696,29 @@ const Circuit = (() => {
               case "solar":
               case "led":
               case "laserd":
+              case "law": {
+                // any rule at all: its slope is measured, and it moves on by steps that
+                // do not multiply its current too much at once
+                const f = Maker.lawOf(c.props.says),
+                  v = V[a] - V[b],
+                  u0 = S.u ?? 0,
+                  i0 = Math.abs(f(u0, t));
+                let u = v;
+                for (let k = 0; k < 40; k++) {
+                  if (Math.abs(f(u, t)) <= 8 * i0 + 1e-3) break;
+                  u = (u + u0) / 2;
+                }
+                const d = 1e-6 * (1 + Math.abs(u)),
+                  i = f(u, t) || 0;
+                let g = (f(u + d, t) - f(u - d, t)) / (2 * d);
+                g = Number.isFinite(g) ? g + 1e-12 : 1e-12;
+                if (Math.abs(u - v) > 1e-9 || Math.abs(u - u0) > 1e-9)
+                  still = false;
+                S.u = u;
+                S.ij = i + g * (v - u);
+                G(a, b, g, i - g * u);
+                break;
+              }
               case "diode": {
                 // the solar cell: light's current backwards through a diode
                 const nv = this.nvt(c),
@@ -1696,6 +2061,7 @@ const Circuit = (() => {
         case "windmill":
         case "turbine":
           return S.y;
+        case "law":
         case "diode":
         case "led":
         case "laserd":
@@ -1716,16 +2082,39 @@ const Circuit = (() => {
       // logic is far quicker than the rest: up to 200 gate delays in a step
       // a clock quicker than the step ticks several times in it
       for (const c of this.clocks) {
-        const S = c.S;
-        S.ph = Math.min(20, (S.ph ?? 0) + 2 * h * c.props.f);
-        for (; S.ph >= 1; S.ph--) {
-          S.tick = !S.tick;
-          this.wake(c);
-          if (S.ph >= 2) this.logic(200);
+        const S = c.S,
+          due = 2 * h * c.props.f;
+        S.ph = (S.ph ?? 0) + due;
+        if (due <= 20) S.ph = Math.min(20, S.ph);
+        // a computer's clock: as many ticks as it asks for, or as there is time for
+        else {
+          const now = performance.now();
+          // no picture for a while: there is no one to keep waiting
+          if (now > (this.until ?? 0) + 200) this.until = now + BUDGET;
+          else if (now > this.until) S.ph = Math.min(S.ph, 0.99);
         }
+        let ph = S.ph,
+          half = 0;
+        const many = due > 20,
+          g = c.gi;
+        for (; ph >= 1; ph--) {
+          S.tick = !S.tick;
+          half++;
+          if (!this.waits[g]) {
+            this.waits[g] = 1;
+            this.queue[this.due++] = g;
+          }
+          if (ph >= 2) this.logic(many ? 1000 : 200);
+          if (many && half % 64 === 0 && performance.now() > this.until) {
+            ph = 0;
+            break;
+          }
+        }
+        S.ph = ph;
+        S.ticks = (S.ticks ?? 0) + half / 2;
       }
       for (const net of this.mixed) this.read(net);
-      if (this.queue.length) this.logic(200);
+      if (this.due) this.logic(200);
       for (const c of this.active)
         if (c.type === "touch") {
           const on = !!this.env.touched?.(c);
