@@ -104,6 +104,9 @@ function sizeOf(c) {
   if (c.type === "label") return [0.35, 0.35];
   if (c.type === "turbine") return [2, 1.2];
   if (c.type === "tap") return [0.8, 0.8];
+  if (c.type === "cloud") return [2.7, 1.6];
+  if (c.type === "spike") return [0.5, 1.8];
+  if (c.type === "dome") return Array(2).fill(c.props.Rs / ckt.u);
   if (c.type === "probe") return [0.6, 0.5];
   if (c.type === "screen")
     return [4.6, Math.max(4, Circuit.pinsOf(c).length / 2)];
@@ -398,7 +401,8 @@ function rewire() {
       (c) => c.type === "motor" || c.type === "turbine"
     );
     ckt.levels = ckt.comps.filter(usesLevels);
-  } else ckt.machines = ckt.levels = [];
+    ckt.spikes = ckt.board.comps.filter((c) => c.type === "spike");
+  } else ckt.machines = ckt.levels = ckt.spikes = [];
   if (ckt.levels.length) window.levelSB?.(true);
   ckt.trees = null;
   linkMachines();
@@ -493,6 +497,7 @@ function stepCircuit(h) {
   }
   for (const c of ckt.machines) if (c.at) c.S.om = c.at.n * w[c.at.i];
   stepLevels(h);
+  if (ckt.spikes.length) feedRods(h);
   B.step(h);
   if (P.ext.on) P.ext.f.fill(0);
   for (const c of ckt.machines) {
@@ -512,6 +517,7 @@ function stepCircuit(h) {
 function stepTaps(dt) {
   if (ckt.board) stepRods(dt);
   driveAtoms();
+  stepLightning(dt);
   for (const c of ckt.comps)
     if (c.type === "tap" && c.props.flow > 0) {
       c.owe = (c.owe ?? 0) + dt * 90;
@@ -588,6 +594,7 @@ function clearCircuit() {
     sun: 1000,
   });
   show = null;
+  ckt.bolt = null;
   ckt.sel.clear();
   document.getElementById("hint").style.display = "";
   rewire();

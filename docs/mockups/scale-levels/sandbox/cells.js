@@ -50,6 +50,7 @@
       col: ["#e2e8f0", "#2d3748"],
     },
     ecoli: {
+      skin: true,
       name: "E. coli",
       a: 0.8e-6,
       rho: 1100,
@@ -60,6 +61,7 @@
       col: ["#c6f6d5", "#2f855a"],
     },
     mtb: {
+      skin: true,
       name: "Magnetotactic bacterium",
       a: 0.6e-6,
       rho: 1100,
@@ -70,6 +72,7 @@
       col: ["#bee3f8", "#2c5282"],
     },
     rbc: {
+      skin: true,
       name: "Red blood cell",
       a: 2.8e-6,
       rho: 1100,
@@ -79,6 +82,7 @@
       col: ["#feb2b2", "#c53030"],
     },
     yeast: {
+      skin: true,
       name: "Yeast cell",
       a: 2.5e-6,
       rho: 1110,
@@ -87,6 +91,7 @@
       col: ["#fefcbf", "#975a16"],
     },
     vesicle: {
+      skin: true,
       name: "Lipid vesicle 400 nm",
       a: 0.2e-6,
       rho: 1010,
@@ -297,7 +302,7 @@
           );
       } else if (k === "trap") this.f.push({ k, x, y, U0: 40, w: 0.5e-6 });
       else if (k === "elec")
-        this.f.push({ k, x, y, w: L * 0.5, h: L * 0.35, E: 1000 });
+        this.f.push({ k, x, y, w: L * 0.5, h: L * 0.35, E: 1000, shock: 3e5 });
       else if (k === "flow")
         this.f.push({ k, x, y, w: L * 0.94, h: L * 0.25, u: 20e-6 });
       else if (k === "post") this.f.push({ k, x, y, r: 2e-6 });
@@ -407,6 +412,34 @@
         h = T0 / n;
       for (let it = 0; it < n; it++) this.sub(h);
       this.t += T0;
+      for (const f of this.f) if (f.flash > 0) f.flash -= dt;
+      for (const q of this.p)
+        if (q.open && this.t > q.open) {
+          q.open = 0;
+          if (q.swim0) q.swim = q.swim0;
+        }
+    },
+    /**
+     * A 100 µs pulse. A cell is a ball of salt water in a skin that does not
+     * conduct, so the skin at its two poles takes 1.5 a E (Schwan), charged within
+     * a microsecond. Past about 1 V it opens. Small cells need a stronger field.
+     */
+    shock(f) {
+      const E = f.shock ?? 3e5;
+      f.flash = 0.5;
+      for (const q of this.p) {
+        if (Math.abs(q.x - f.x) > f.w / 2 || Math.abs(q.y - f.y) > f.h / 2)
+          continue;
+        q.x += this.henry(q.a) * q.z * 1e-3 * E * 1e-4;
+        if (!q.skin) continue;
+        const V = 1.5 * q.a * E;
+        q.V = V;
+        if (V < 1) continue;
+        // twice that and it stays open; less, and it closes over some seconds
+        q.open = V > 2 ? Infinity : this.t + 10;
+        q.swim0 ??= q.swim;
+        q.swim = 0;
+      }
     },
     sub(h) {
       const g = this.o.grav ? env.g : 0,
@@ -775,6 +808,16 @@
             set: (v) => (q.E = v),
             f: (v) => SB.si(v, "V/m"),
           },
+          {
+            label: "strength of a shock",
+            min: 1e4,
+            max: 1e7,
+            log: true,
+            get: () => q.shock ?? 3e5,
+            set: (v) => (q.shock = v),
+            f: (v) => SB.si(v, "V/m"),
+          },
+          { label: "Shock: 100 µs", button: () => this.shock(q) },
           ...sz,
         ];
       if (q.k === "flow")
@@ -900,6 +943,10 @@
           c.fillRect(x - w / 2, y - h / 2, w, h);
           c.strokeStyle = sel ? "#3182ce" : "#cbd5e0";
           c.strokeRect(x - w / 2, y - h / 2, w, h);
+          if (f.flash > 0) {
+            c.fillStyle = `rgba(124,92,255,${0.6 * f.flash})`;
+            c.fillRect(x - w / 2, y - h / 2, w, h);
+          }
           if (f.k === "elec") {
             c.fillStyle = "#c53030";
             c.fillRect(x - w / 2 - 4, y - h / 2, 4, h);
@@ -979,7 +1026,7 @@
           r = Math.max(1.5, (q.draw ?? q.a) * s),
           stuck =
             this.find(q) !== q || this.p.some((o) => o !== q && o.root === q);
-        if (q.swim) {
+        if (q.swim0 ?? q.swim) {
           c.save();
           c.translate(x, y);
           c.rotate(-q.th);
@@ -1006,6 +1053,23 @@
             q.col,
             q === this.sel ? "#3182ce" : stuck ? "rgba(197,48,48,.5)" : null
           );
+        if (q.open) {
+          // the pores: at the two poles that face the plates
+          for (const side of [0, Math.PI]) {
+            c.strokeStyle = "#fff";
+            c.lineWidth = Math.max(3, Math.min(8, r * 0.3));
+            c.beginPath();
+            c.arc(x, y, r, side - 0.55, side + 0.55);
+            c.stroke();
+            c.strokeStyle = "#7c5cff";
+            c.lineWidth = 2;
+            c.setLineDash([3, 3]);
+            c.beginPath();
+            c.arc(x, y, r, side - 0.55, side + 0.55);
+            c.stroke();
+            c.setLineDash([]);
+          }
+        }
       }
     },
     readout() {
@@ -1199,6 +1263,37 @@
             6e-6 + Math.random() * 3e-6
           );
         }
+      },
+    ],
+    [
+      "An electric shock opens cells (press Shock)",
+      () => {
+        CE.clear();
+        CE.o.grav = false;
+        for (const [k, n] of [
+          ["rbc", 5],
+          ["yeast", 4],
+          ["ecoli", 8],
+          ["vesicle", 6],
+          ["silica", 4],
+        ])
+          for (let i = 0; i < n; i++)
+            CE.add(
+              k,
+              (Math.random() - 0.5) * 2.8e-5,
+              (Math.random() - 0.5) * 1.5e-5
+            );
+        const f = {
+          k: "elec",
+          x: 0,
+          y: 0,
+          w: 3.6e-5,
+          h: 2e-5,
+          E: 0,
+          shock: 6e5,
+        };
+        CE.f.push(f);
+        CE.sel = f;
       },
     ],
   ];

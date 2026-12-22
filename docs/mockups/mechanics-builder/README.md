@@ -282,3 +282,28 @@ balances to 0.2 %; boron-10 stops the reactor.
 Left out: a second collision of the same electron, wavelengths silicon handles
 unevenly, the γ rays a counter would also see now and then, and slowing neutrons
 down (the core counts them as slow already).
+
+### Lightning and shocks
+
+`circuit-lightning.js`. A charged dome or a storm cloud lets go when the air
+breaks down, and the bolt grows by the dielectric breakdown model: Laplace's
+equation is solved again as the channel grows, and each step goes at random,
+weighted by the square of the field. What it hits is never chosen.
+
+- **Dome.** C = 4πε₀R. The field at its surface sets when it goes; a gap needs
+  0.5 MV/m on average to be crossed, or it only glows and leaks.
+- **Cloud.** The charge is yours to set; peak current 10.6 Q^0.7 kA.
+- **Lightning rod.** Puts the charge into the circuit on its pin.
+
+Checked: a rod took 60 of 60 bolts; without it 19 of 60 hit the cart and the
+rest the ground. A 5 C bolt put 5.000 C through the rod's resistor. Each spark
+from the 30 cm dome carries 24.6 µC and 9.04 J.
+
+On the other levels: electrodes on the Cells level can give a 100 µs shock that
+opens membranes past 1.5 a E = 1 V. Atoms already lose electrons to strong
+fields and to fast electrons, which is how a spark starts. The Beam level is a
+vacuum, and a bond or a nucleus has no air to break down, so they have none.
+
+Left out: a bolt sees carts, bobs, blocks and rods, all as if earthed, but not
+bare wires; it does not heat or push what it hits; and its current is spread
+over half a millisecond.

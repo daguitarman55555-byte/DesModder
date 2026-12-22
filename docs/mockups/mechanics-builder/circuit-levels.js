@@ -275,6 +275,16 @@ function levelPanel(c, box, button, row) {
 }
 function levelLive(c, S, lines) {
   if (usesLevels(c) && !levelsNow()) lines.push("the lower level is loading");
+  if (c.type === "dome")
+    lines.push(
+      `voltage  ${short(S.V ?? 0, "V")}`,
+      `charge   ${short(S.Q ?? 0, "C")}`,
+      `field    ${short(S.field ?? 0, "V/m")} at the surface`,
+      `sparks   ${S.hits ?? 0}, ${short(S.E ?? 0, "J")} in all`,
+      S.leak ? "leaking: a glow, nothing near enough" : ""
+    );
+  if (c.type === "cloud") lines.push(`flashes  ${S.hits ?? 0}`);
+  if (S.what) lines.push(`last     hit ${S.what}: ${S.last}`);
   if (c.type === "geiger")
     lines.push(
       `counts   ${S.count ?? 0}`,

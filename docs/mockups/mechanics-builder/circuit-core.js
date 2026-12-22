@@ -454,6 +454,30 @@ const Circuit = (() => {
         r: num("window radius", "cm", 1, 0.01),
       },
     },
+    dome: {
+      name: "Charged dome",
+      pins: [],
+      group: "Lightning",
+      props: {
+        Rs: num("radius", "m", 0.3, 0.02),
+        I: num("charging current", "µA", 20, 0),
+      },
+    },
+    cloud: {
+      name: "Storm cloud",
+      pins: [],
+      group: "Lightning",
+      props: {
+        Q: num("charge in a flash", "C", 5, 0),
+        every: num("time between flashes", "s", 5, 1),
+      },
+    },
+    spike: {
+      name: "Lightning rod",
+      pins: [[0, -2]],
+      group: "Lightning",
+      props: {},
+    },
     // not electrical: a stream of water for a turbine
     tap: {
       name: "Water tap",
@@ -734,7 +758,9 @@ const Circuit = (() => {
       this.solved = this.islands.filter((I) => !I.logic && I.n);
       this.gates = this.comps.filter((c) => DEV[c.type]);
       this.rest = this.comps.filter(
-        (c) => !DEV[c.type] && !["ground", "label", "tap"].includes(c.type)
+        (c) =>
+          !DEV[c.type] &&
+          !["ground", "label", "tap", "dome", "cloud", "spike"].includes(c.type)
       );
       this.active = this.rest.filter((c) =>
         ["lamp", "fuse", "switch", "button", "touch", "relay", "teg"].includes(
@@ -881,6 +907,10 @@ const Circuit = (() => {
             const S = c.S,
               [a, b, e] = c.n;
             if (c.type === "label") continue;
+            if (c.type === "spike") {
+              G(a, 0, 1e-9, -(S.I ?? 0));
+              continue;
+            }
             if (DEV[c.type]) {
               // inputs: 1 MΩ to ground; outputs: 0 or 5 V behind 100 Ω
               c.n.forEach((net, k) => {
@@ -1376,6 +1406,8 @@ const Circuit = (() => {
       const S = c.S,
         n = c.n;
       if (c.type === "ground" || c.type === "label") return [0];
+      if (!n.length) return [];
+      if (c.type === "spike") return [-(c.S.I ?? 0)];
       if (DEV[c.type])
         return n.map((net, k) => {
           if (k < c.ins) return this.V[net] * 1e-6;
