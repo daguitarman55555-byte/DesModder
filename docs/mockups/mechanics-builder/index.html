@@ -640,6 +640,10 @@
     <script src="frames.js"></script>
     <script src="extra.js"></script>
     <script src="links.js"></script>
+    <script src="robot-lang.js"></script>
+    <script src="robot-core.js"></script>
+    <script src="robots.js"></script>
+    <script src="robot-edit.js"></script>
     <script src="demos.js"></script>
     <script src="optics.js"></script>
     <script src="optics-parts.js"></script>
@@ -3754,7 +3758,8 @@
         }
       }
       loadPreset("Cart in a bowl (final exam)");
-      requestAnimationFrame(frame);
+      // the parts that load after this script are needed from the first frame on
+      addEventListener("DOMContentLoaded", () => requestAnimationFrame(frame));
     </script>
     <script>
       // The level switch. Human is this builder; the others are sandboxes in the scale-levels page, opened over

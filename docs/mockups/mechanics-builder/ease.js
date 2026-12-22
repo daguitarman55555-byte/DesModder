@@ -689,9 +689,9 @@ const Ease = (() => {
         i = ckt.board.current(b);
       if (Number.isFinite(v)) out.push(short(v, "V"));
       if (Number.isFinite(i)) out.push(short(i, "A"));
-    } else if (Frames.has(c) || Extra.has(c)) {
+    } else if (Frames.has(c) || Extra.has(c) || Robots.has(c)) {
       const l = [];
-      Frames.has(c) ? Frames.live(c, l) : Extra.live(c, l);
+      (Frames.has(c) ? Frames : Extra.has(c) ? Extra : Robots).live(c, l);
       out.push(...l.filter(Boolean).slice(0, 3));
     }
     return out.join("\n");

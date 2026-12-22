@@ -1237,7 +1237,7 @@
           "E_{\\mathrm{xc}}=\\int n\\,\\varepsilon_{\\mathrm{xc}}\\left(n_{\\uparrow},n_{\\downarrow}\\right)d^{3}r",
         ],
         [
-          "What holds it together, with the slope of the density added (PBE)",
+          "What holds it together, with the slope of the density added (RPBE)",
           "D=\\sum_{A}E_{A}-E,\\qquad E_{\\mathrm{xc}}=\\int f\\left(n_{\\uparrow},n_{\\downarrow},\\nabla n_{\\uparrow},\\nabla n_{\\downarrow}\\right)d^{3}r",
         ],
         [

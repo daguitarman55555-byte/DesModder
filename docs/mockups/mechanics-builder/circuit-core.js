@@ -314,6 +314,10 @@ const Circuit = (() => {
   const DEV = {
     clock: { ins: () => 0, run: (S) => [S.tick ? 1 : 0] },
     geiger: { ins: () => 0, run: (S) => [S.tick ? 1 : 0] },
+    // a small computer (robots.js runs it), a knob and a range finder
+    mcu: { ins: () => 4, run: (S) => S.pins ?? [0, 0, 0, 0, 0, 0, 0, 0] },
+    knob: { ins: () => 0, run: (S, v, p) => [Math.min(1, p.set / 100)] },
+    sonar: { ins: () => 0, run: (S) => [S.share ?? 1] },
     high: { ins: () => 0, run: () => [1] },
     dff: {
       ins: () => 2,
@@ -626,6 +630,44 @@ const Circuit = (() => {
       ...def.ports.filter((x) => x.side > 0),
     ];
   }
+  Object.assign(PARTS, {
+    mcu: {
+      name: "Small computer",
+      pins: [
+        ...[3, 1, -1, -3].map((y) => [-4, y]),
+        ...[0, 1, 2, 3, 4, 5, 6, 7].map((k) => [4, 3.5 - k]),
+      ],
+      names: [...tags("A", 4), ...tags("D", 8)],
+      group: "Robots",
+      props: { MHz: num("speed", "million steps/s", 16, 0.001) },
+    },
+    driver: {
+      name: "Motor driver",
+      pins: [
+        [-3, 1],
+        [-3, -1],
+        [0, 3],
+        [0, -3],
+        [3, 1],
+        [3, -1],
+      ],
+      names: ["+", "−", "V", "0", "a", "b"],
+      group: "Robots",
+      props: { R: num("resistance", "Ω", 0.1, 1e-3) },
+    },
+    knob: {
+      name: "Knob (0 to 5 V)",
+      pins: [[2, 0]],
+      group: "Robots",
+      props: { set: num("turned to", "%", 50, 0) },
+    },
+    sonar: {
+      name: "Range finder (0 to 5 V)",
+      pins: [[-2, 0]],
+      group: "Robots",
+      props: { far: num("5 V means", "m", 2, 0.05) },
+    },
+  });
   /** wires in a liquid: made while running, never placed by hand */
   Object.assign(PARTS, {
     cell: { pins: two, props: {}, hidden: true },
@@ -854,7 +896,16 @@ const Circuit = (() => {
       const joins = [];
       for (const c of this.comps) {
         const n = c.n;
-        if (c.type === "relay")
+        if (c.type === "driver")
+          joins.push(
+            [c, n[0], 0],
+            [c, n[1], 0],
+            [c, n[2], n[3]],
+            [c, n[4], n[5]],
+            [c, n[4], n[3]],
+            [c, n[2], n[4]] // what it sends out it draws from its supply
+          );
+        else if (c.type === "relay")
           joins.push([c, n[0], n[1]], [c, n[2], n[3]], [c, n[2], n[4]]);
         else if (c.type === "gascyl")
           joins.push([c, n[0], n[1]], [c, n[2], n[3]]);
@@ -935,9 +986,16 @@ const Circuit = (() => {
           (c.type === "levservo" || !c.type.startsWith("lev"))
       );
       this.active = this.rest.filter((c) =>
-        ["lamp", "fuse", "switch", "button", "touch", "relay", "teg"].includes(
-          c.type
-        )
+        [
+          "lamp",
+          "fuse",
+          "switch",
+          "button",
+          "touch",
+          "relay",
+          "teg",
+          "driver",
+        ].includes(c.type)
       );
       for (const c of this.comps) if (c.type === "coil") wind(c);
       this.bars = this.comps.filter((c) => c.type === "bar");
@@ -996,8 +1054,11 @@ const Circuit = (() => {
       let on = 0,
         off = 0;
       for (const [S, k] of this.drive[net])
-        if (S.out[k] === 1) on++;
-        else if (S.out[k] === 0) off++;
+        if (S.out[k] !== LETGO) {
+          // between 0 and 1: switched on and off quickly, seen as its average
+          on += S.out[k] ?? 0;
+          off += 1 - (S.out[k] ?? 0);
+        }
       if (!this.plain[net]) return;
       // each drives through 100 Ω: two that disagree leave 2.5 V, a bus fight
       this.V[net] =
@@ -1075,8 +1136,9 @@ const Circuit = (() => {
             at = this.where;
           const G = (a, b, g, s) => {
             // a branch from net a to net b carrying g(Va − Vb) + s
-            const i = a ? at[a] : -1,
-              j = b ? at[b] : -1;
+            // a part can stand in two islands: only the pins in this one count here
+            const i = a && I.nets[at[a]] === a ? at[a] : -1,
+              j = b && I.nets[at[b]] === b ? at[b] : -1;
             if (mats) {
               if (i >= 0) A[i * n + i] += g;
               if (j >= 0) A[j * n + j] += g;
@@ -1098,7 +1160,7 @@ const Circuit = (() => {
                 [c, 1],
                 [d, -1],
               ])
-                if (r && k && at[r] >= 0 && at[k] >= 0)
+                if (r && k && I.nets[at[r]] === r && I.nets[at[k]] === k)
                   A[at[r] * n + at[k]] += sr * sk * gm;
           };
           let still = true;
@@ -1117,9 +1179,27 @@ const Circuit = (() => {
                 if (k < c.ins) G(net, 0, 1e-6, 0);
                 else {
                   const o = c.S.out[k - c.ins];
-                  if (o !== LETGO) G(net, 0, 1 / ROUT, o ? -VDD / ROUT : 0);
+                  if (o !== LETGO)
+                    G(net, 0, 1 / ROUT, (-VDD * (o ?? 0)) / ROUT);
                 }
               });
+              continue;
+            }
+            if (c.type === "driver") {
+              // four switches, seen as their average: the output is the share d of the
+              // supply, and draws the share d of its own current from it
+              const [i1, i2, p, m, o1, o2] = c.n,
+                k = 1 / c.props.R,
+                d = S.duty ?? 0;
+              G(i1, 0, 1e-6, 0);
+              G(i2, 0, 1e-6, 0);
+              G(o1, o2, k, 0);
+              G(p, m, k * d * d + 1e-6, 0);
+              G(o1, m, 1e-6, 0);
+              if (mats && d) {
+                GM(o1, o2, p, m, -k * d);
+                GM(p, m, o1, o2, -k * d);
+              }
               continue;
             }
             const y = base.get(c);
@@ -1638,6 +1718,18 @@ const Circuit = (() => {
         const S = c.S,
           p = c.props;
         switch (c.type) {
+          case "driver": {
+            const d = Math.max(
+              -1,
+              Math.min(1, (this.V[c.n[0]] - this.V[c.n[1]]) / VDD)
+            );
+            if (Math.abs(d - (S.duty ?? 0)) > 1e-4) {
+              S.duty = d;
+              for (const I of this.solved)
+                if (I.comps.includes(c)) I.dirty = true;
+            }
+            break;
+          }
           case "lamp": {
             // radiates as a hot body: P = A σ (T⁴ − T₀⁴), A from the rating
             const A = p.P / (SIGMA * (2700 ** 4 - 300 ** 4)),
@@ -1734,6 +1826,10 @@ const Circuit = (() => {
           heat += (S.ic ?? 0) * (V[b] - V[e]) + (S.ib ?? 0) * (V[a] - V[e]);
           continue;
         }
+        if (c.type === "driver") {
+          heat += p.R * this.driven(c) ** 2;
+          continue;
+        }
         const i = this.current(c),
           v = this.v(c);
         if (c.type === "battery" || c.type === "ac") {
@@ -1779,6 +1875,12 @@ const Circuit = (() => {
         else if (c.S.y !== undefined) E += 0.5 * c.props.L * c.S.y ** 2;
       return E;
     }
+    /** what a motor driver sends out of its first output */
+    driven(c) {
+      const V = this.V,
+        [, , p, m, o1, o2] = c.n;
+      return ((c.S.duty ?? 0) * (V[p] - V[m]) - V[o1] + V[o2]) / c.props.R;
+    }
     /** current into every pin, for drawing charge along the wires */
     pinCurrents(c) {
       const S = c.S,
@@ -1791,8 +1893,13 @@ const Circuit = (() => {
         return n.map((net, k) => {
           if (k < c.ins) return this.V[net] * 1e-6;
           const o = S.out[k - c.ins];
-          return o === LETGO ? 0 : (this.V[net] - (o ? VDD : 0)) / ROUT;
+          return o === LETGO ? 0 : (this.V[net] - VDD * (o ?? 0)) / ROUT;
         });
+      if (c.type === "driver") {
+        const i = this.driven(c),
+          j = i * (S.duty ?? 0);
+        return [0, 0, j, -j, -i, i];
+      }
       if (c.type === "npn")
         return [S.ib ?? 0, S.ic ?? 0, -(S.ib ?? 0) - (S.ic ?? 0)];
       if (c.type === "nmos") return [0, S.ic ?? 0, -(S.ic ?? 0)];

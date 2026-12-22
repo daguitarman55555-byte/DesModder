@@ -251,6 +251,50 @@ peaks come out 6–20 % low; the pieces' share of the energy assumes the gas pus
 the shell is twice its size. With the air turned off for motion, the wave still crosses
 ordinary air.
 
+## Robots (2026-12-22)
+
+Four robots with a small computer on board, the things around them, and the parts to wire such a
+computer into a circuit. Files: `robot-lang.js` (language, compiler, processor), `robot-core.js`
+(how they move), `robots.js` (parts, drawing, examples), `robot-edit.js` (the editor).
+
+**The program.** One text, three views: blocks to drag together, the text (a small part of Python:
+`if`, `while`, `for … in range`, functions, lists), and the machine code. The text is compiled to
+real RISC-V instructions (RV32I, multiplication and 64-bit fractions) and an emulated chip with
+256 KB of memory runs them, 16 million a second in the robot's own time. Sensors, motors and maths
+functions are system calls. A change in any view starts the program again; undo takes it back.
+Mistakes name their line in plain words, and the running line is lit in all three views.
+
+| Robot                          | What it does                           | What it senses                                                                    |
+| ------------------------------ | -------------------------------------- | --------------------------------------------------------------------------------- |
+| Rover (with or without an arm) | `drive`                                | distance ahead and behind, speed, way travelled, tilt, bumps, colour below, light |
+| Balancing robot                | `drive`                                | the same                                                                          |
+| Robot arm (fingers or magnet)  | `move_hand`, `joint`, `grip`, `magnet` | where its hand is, what it holds and its weight, colour, iron                     |
+| Walking robot                  | `foot`, `joint`                        | joint angles, feet on the ground, distance, tilt                                  |
+
+Things to stand on and to move: floors, walls and ramps, boxes and balls of any solid from the
+materials list (its density, friction, and whether a magnet lifts it), and colours on the floor.
+
+**The small computer** is a circuit part: four pins that measure volts (10 bits), eight that give
+0 to 5 V, any share of the time. With it come a motor driver, a knob and a range finder that sees
+the robots.
+
+**How they move.** Each robot is a tree of rigid parts in its own joint angles, so joints cannot
+drift apart: `M(q) q̈ + c + G = τ + Σ JᵀF`, solved every 1/2000 s with the exact mass matrix.
+Contacts push but never pull, with friction up to μN (projected Gauss–Seidel). Wheel motors follow
+`V = Knω + Ri`, joint motors have a greatest torque that falls with speed, and the battery's
+voltage drops under load. Nothing is animated: an arm that is asked for too much sags.
+
+**Checked** (`node check-robots.mjs`): instruction encodings against the RISC-V tables; 400 random
+sums equal to the last bit; a falling rod's top speed, a sliding box, a rolling ball, a stack of ten
+and the rover's top speed against their formulas; momentum in free flight with an error that halves
+with the step.
+
+**Limits.** Motion is in the plane, so left and right wheels act together and the walker cannot fall
+sideways. Contacts are first order in the step. The motor winding's delay is left out in the robots
+(it is kept in circuits). The driver is seen as the average of its switching. Robots touch floors,
+slopes, boxes, balls and each other, not the carts, ropes and soft blocks of the other engines. The
+clock of the program stops with the simulation when a page is too busy to keep up.
+
 ## Quick to use (`ease.js`)
 
 - Double-click (or `/`) adds a part where you point. Right-click: what can be done.

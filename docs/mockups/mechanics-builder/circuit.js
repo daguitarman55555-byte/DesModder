@@ -105,6 +105,9 @@ function sizeOf(c) {
   if (Optics.has(c)) return opticBox(c);
   if (Frames.has(c)) return Frames.box(c);
   if (Extra.has(c)) return Extra.box(c);
+  if (Robots.has(c)) return Robots.box(c);
+  if (c.type === "mcu") return [3, 4.2];
+  if (c.type === "driver") return [2, 2];
   if (c.type.startsWith("lev")) return LEV_BOX;
   if (c.type === "gascyl") return [5, 5.2];
   if (Hydro.has(c)) return hydroBox(c) ?? [1.4, 1];
@@ -130,6 +133,7 @@ function sizeOf(c) {
 const inside = (c, at) => {
   if (Optics.has(c)) return insideOptic(c, at);
   if (Frames.has(c)) return Frames.inside(c, at);
+  if (Robots.has(c)) return Robots.inside(c, at);
   const [hx, hy] = sizeOf(c),
     [a, b] = TURN[(c.r ?? 0) % 4],
     dx = (at[0] - c.x) / ckt.u,
@@ -463,7 +467,7 @@ const circuitEnv = {
           if (at && Math.hypot(at[0] - c.x, at[1] - c.y) < c.props.reach + 0.2)
             return true;
         }
-    return false;
+    return Robots.near(c.x, c.y, c.props.reach);
   },
 };
 /** watts of light that silicon can use */
@@ -526,6 +530,7 @@ function stepCircuit(h) {
   }
   for (const c of ckt.machines) if (c.at) c.S.om = c.at.n * w[c.at.i];
   stepLevels(h);
+  Robots.chips(h);
   if (ckt.spikes.length) feedRods(h);
   B.step(h);
   Frames.withMotors(h);
@@ -555,6 +560,7 @@ function stepTaps(dt) {
   stepGas(dt);
   if (!Frames.net.motors) Frames.step(dt);
   Extra.step(dt);
+  Robots.step(dt);
   Links.step(dt);
   if (Hydro.net.comps?.length) {
     const n = Math.max(1, Math.ceil(dt / 0.004));
@@ -695,7 +701,15 @@ function placeCircuit(type, m) {
     }
     c = addComp("chip", m.x, m.y, { def });
   } else {
-    c = Frames.has({ type }) ? Frames.put(type, m) : addComp(type, m.x, m.y);
+    if (type in Robots.PARTS && ckt.path.length) {
+      toast("Robots do not fit in a chip: go back to the main sheet first.");
+      return;
+    }
+    c = Frames.has({ type })
+      ? Frames.put(type, m)
+      : type in Robots.PARTS
+        ? Robots.put(type, m)
+        : addComp(type, m.x, m.y);
     if (type === "label") c.props.name = "";
   }
   ckt.sel = new Set([c.id]);
@@ -843,9 +857,18 @@ function circuitMove(e) {
       Frames.grab(d.c, m)
     )
       d.kind = "pull";
+    if (
+      d.kind === "part" &&
+      playing &&
+      !e.altKey &&
+      ckt.sel.size < 2 &&
+      Robots.grab(d.c, m)
+    )
+      d.kind = "bot";
     if (d.kind === "part" && d.c.type !== "button") {
       remember();
       if (!ckt.sel.has(d.c.id)) ckt.sel = new Set([d.c.id]);
+      for (const c of sheet().comps) if (ckt.sel.has(c.id)) Robots.lift(c);
       d.at = Frames.withEnds(
         sheet().comps.filter((c) => ckt.sel.has(c.id))
       ).map((c) => [c, c.x, c.y]);
@@ -861,6 +884,7 @@ function circuitMove(e) {
   if (d.kind === "lev") return moveLev(d.c, m);
   if (d.kind === "gas") return moveGas(d.c, m);
   if (d.kind === "pull") return Frames.pull(m), true;
+  if (d.kind === "bot") return Robots.pull(m), true;
   if (d.kind === "aim") return moveOptic(d.c, m, e.shiftKey);
   if (d.at)
     for (const [c, x, y] of d.at) {
@@ -881,6 +905,7 @@ function circuitUp(e) {
   if (d.kind === "lev") dropLev(d.c);
   if (d.kind === "gas") gasState(d.c).hand = undefined;
   if (d.kind === "pull") return Frames.letGo(), true;
+  if (d.kind === "bot") return Robots.letGo(), true;
   if (d.kind === "part" && d.c.type === "button") press(d.c, false);
   if (!d.moved) {
     const c = d.kind === "wire" ? compBy(d.from[0]) : d.c;
@@ -1127,6 +1152,7 @@ function drawCircuit(m, dt) {
     B = ckt.board;
   octx.lineJoin = octx.lineCap = "round";
   Extra.drawAll(m, dt);
+  Robots.drawAll(m);
   Frames.drawAll(m);
   // wires, in one path a colour
   const T =
@@ -1780,7 +1806,7 @@ function drawComp(m, c, k) {
   if (c.type.startsWith("lev")) return drawLev(c, X, Y, k);
   if (c.type === "gascyl") return drawGas(c, X, Y, k);
   if (Optics.has(c)) return drawOptic(c, X, Y, m);
-  if (Frames.has(c) || Extra.has(c)) return; // drawn before the wires
+  if (Frames.has(c) || Extra.has(c) || Robots.has(c)) return; // drawn before the wires
   if (c.type === "tunnel") return Tunnel.draw(c, X, Y, k, m.dt ?? 0);
   const S = stateOf(c),
     [a, b] = TURN[(c.r ?? 0) % 4],
@@ -1831,7 +1857,11 @@ function words(m, c, S, X, Y, k, hx, hy) {
     say(c.props.name, X + 0.45 * dx * k, Y - 0.8 * dy * k, 0.7);
     octx.textAlign = "center";
   }
-  if (["chip", "rom", "ram"].includes(c.type) && k > 7 && !(c.r % 2)) {
+  if (
+    ["chip", "rom", "ram", "mcu", "driver"].includes(c.type) &&
+    k > 7 &&
+    !(c.r % 2)
+  ) {
     const names = Circuit.namesOf(c);
     Circuit.pinsOf(c).forEach(([x, y], i) => {
       const left = c.r ? x > 0 : x < 0;
@@ -2101,6 +2131,7 @@ function circuitPanel(section, para) {
   windPanel(c, row);
   if (Frames.has(c)) Frames.panel(c, box, button, row);
   if (Extra.has(c)) Extra.panel(c, box, button, row);
+  Robots.panel(c, box, button, row);
   matterPanel(c, box, button, row);
   if (c.type.startsWith("lev")) levPanel(c, box, button);
   box.append(table);
@@ -2155,6 +2186,7 @@ function circuitLive() {
     if (c) windLive(c, lines);
     if (c) Frames.live(c, lines);
     if (c) Extra.live(c, lines);
+    if (c) Robots.live(c, lines);
     el.textContent = lines.join("\n");
     return;
   }
@@ -2189,6 +2221,7 @@ function circuitLive() {
     B.pinCurrents(b).forEach((i, k) =>
       lines.push(`pin ${k + 1}    ${short(B.V[b.n[k]], "V")}  ${short(i, "A")}`)
     );
+  Robots.live(c, lines);
   opticLive(c, lines);
   hydroLive(c, lines);
   windLive(c, lines);

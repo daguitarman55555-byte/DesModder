@@ -285,7 +285,8 @@ const Blasts = (() => {
   function waves(dt) {
     const B0 = sys.coords.length ? solids() : [],
       J = B0.map(() => [0, 0]),
-      sub = Math.max(2, Math.min(24, Math.ceil(dt / 4e-5)));
+      sub = Math.max(2, Math.min(24, Math.ceil(dt / 4e-5))),
+      bots = Robots.bodies();
     for (let k = 0; k < sub; k++) {
       const h = dt / sub;
       for (const B of live) {
@@ -300,6 +301,11 @@ const Blasts = (() => {
         J[i][0] += F[0] * h;
         J[i][1] += F[1] * h;
       });
+      for (const b of bots) {
+        const F = push(b.X, b.Y, b.reach * 0.8, b.vx, b.vy);
+        b.blow[0] += F[0] * h;
+        b.blow[1] += F[1] * h;
+      }
       for (const d of debris.list) {
         const F = push(d.x, d.y, d.r, d.vx, d.vy),
           top = 0.5 * d.m * 340; // a crumb goes with the wind, no faster
@@ -308,6 +314,7 @@ const Blasts = (() => {
         d.vy += (s * F[1] * h) / d.m;
       }
     }
+    Robots.blown();
     if (B0.length && J.some((j) => j[0] || j[1])) {
       const e = energyNow(),
         f = new Float64Array(sys.coords.length);
