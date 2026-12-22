@@ -139,7 +139,9 @@
   }
 
   .dsm-preset-window-variable-name {
-    width: 26px;
+    // A letter fits; a name such as M_compass takes what it needs.
+    flex: none;
+    min-width: 26px;
     font-style: italic;
     font-family: "Times New Roman", serif;
     font-size: 15px;

@@ -76,12 +76,12 @@ describe("every gallery field arrives usable", () => {
   });
 
   test("ripples and the cursor are scaled to the field's own size", () => {
-    const small = configFromGalleryPreset(
-      fieldGallery().find((preset) => preset.extent === 6)!
-    );
-    const large = configFromGalleryPreset(
-      fieldGallery().find((preset) => preset.extent === 10)!
-    );
+    const bySize = fieldGallery()
+      .filter((preset) => preset.extent !== undefined)
+      .sort((a, b) => a.extent! - b.extent!);
+    expect(bySize.at(-1)!.extent).toBeGreaterThan(bySize[0].extent!);
+    const small = configFromGalleryPreset(bySize[0]);
+    const large = configFromGalleryPreset(bySize.at(-1)!);
     // A ring 1.6 units across is most of a dipole and a detail in a galaxy.
     expect(large.ripples.wavelength).toBeGreaterThan(small.ripples.wavelength);
     expect(large.pointer.radius).toBeGreaterThan(small.pointer.radius);

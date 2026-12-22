@@ -2300,18 +2300,24 @@ testWithPage(
 
     // A name the graph already defines is the user's, and is left alone.
     await driver.evaluate(() => {
-      Calc.setExpression({ id: "mine", latex: "a=3" });
+      Calc.setExpression({ id: "mine", latex: "N_{m}=3" });
     });
     await driver.waitForSync();
     await driver.evaluate(() =>
       (window as any).DSM.enabledPlugins["vector-tools"].applyGalleryPreset(
-        "bar-magnet",
+        "magnets",
         true
       )
     );
     const magnet = await variables();
-    expect(magnet.slice(0, 3)).toEqual(["folder", "b=0.4", "c=0.4"]);
-    expect(magnet.some((latex) => latex?.startsWith("a="))).toBe(false);
+    expect(magnet).toContain("S_{m1}=1");
+    expect(magnet.some((latex) => latex?.startsWith("N_{m}="))).toBe(false);
+    // Its rows act by themselves on a ticker, which leaves with it.
+    const ticker = async () =>
+      await driver.evaluate(
+        () => Calc.getState().expressions.ticker?.handlerLatex ?? ""
+      );
+    expect(await ticker()).toContain("M_{motion}");
 
     // A preset with none takes the folder away. Not Lorenz any more: its
     // butterfly has had an orbit drawn in the graph since c25c9cce.
@@ -2322,6 +2328,7 @@ testWithPage(
       )
     );
     expect(await variables()).toEqual([]);
+    expect(await ticker()).not.toContain("M_{motion}");
 
     await driver.disablePlugin("vector-tools");
     await driver.setBlank();

@@ -1,3 +1,6 @@
+import { NATIVE_ON } from "../../field-rendering/gallery/native-charge-lines";
+import type { Evaluator } from "../../symbolic/evaluatorStatements";
+import { NativeSwitch } from "./desmos/nativeSwitch";
 import type { ItemModel } from "#globals";
 import {
   releaseSpecialFunctions,
@@ -153,6 +156,7 @@ import type {
   ClockParameters,
   DemoMode,
   GalleryVariable,
+  PresetTicker,
   SceneGroup,
   SceneItem,
 } from "../../field-rendering/gallery/types";
@@ -302,6 +306,14 @@ function sceneItemID(item: SceneItem) {
 }
 
 /** A preset's object as the expression the graph gets. */
+/** Hidden or not, with its label: Desmos shows a hidden point's all the same. */
+function sceneItemShown(item: SceneItem, hidden: boolean) {
+  return {
+    hidden,
+    ...(item.label === undefined ? {} : { showLabel: !hidden }),
+  };
+}
+
 function sceneItemSpec(
   item: SceneItem,
   folderId: string,
@@ -317,8 +329,14 @@ function sceneItemSpec(
     pointOpacity: n(item.pointOpacity),
     fill: item.fill,
     fillOpacity: n(item.fillOpacity),
-    showLabel: item.label !== undefined ? true : undefined,
+    showLabel:
+      item.label === undefined ? undefined : !sceneItemHidden(item, mode),
     label: item.label,
+    dragMode: item.dragMode,
+    clickableInfo:
+      item.click === undefined
+        ? undefined
+        : { enabled: true, latex: item.click },
     labelSize: n(item.labelSize),
     labelOrientation: item.labelOrientation,
     parametricDomain: range(item.domain),
@@ -328,6 +346,7 @@ function sceneItemSpec(
   return {
     id: sceneItemID(item),
     latex: item.latex,
+    note: item.note,
     folderId,
     color: sceneItemColor(item, mode),
     colorLatex: item.colorLatex,
@@ -905,6 +924,8 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
    * bounded by the names used in a session instead of growing per scan.
    */
   private readonly parameterHelpers = new Map<string, ValueHelper>();
+  /** The names whose values the field, or the presets window, is given. */
+  private parameterNames: readonly string[] = [];
 
   /** The Fluid tab's state: obstacles, capabilities and the step clock. */
   readonly fluid = new FluidSession({
@@ -989,6 +1010,12 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
     // them (src/symbolic/graphInstall.ts, field-rendering/specialGLSL.ts).
     useSpecialFunctions("vector-tools", this.calc);
     useNotation("vector-tools", this.calc);
+    // The charges' lines are traced here, finer than the graph's own.
+    this.nativeLines = new NativeSwitch(
+      this.cc.evaluator as unknown as Evaluator | undefined,
+      sceneItemID({ key: NATIVE_ON.key, latex: "" }),
+      NATIVE_ON.off
+    );
     this.ensureStoredConfigIsCurrent();
     this.syncPresetWindow();
     this.refreshArrows();
@@ -1020,7 +1047,7 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
         this.matrix.schedule();
       // Anything else may have moved a slider: its number is in the list
       // already, so the field can have it on the next frame.
-      else if (this.parameterHelpers.size > 0) this.schedulePush();
+      else if (this.parameterNames.length > 0) this.schedulePush();
       // A closed preset's charges still move their lines; see
       // writeChargeLines. The trace is keyed, so an event that moved none
       // costs a timer and a comparison.
@@ -1062,7 +1089,10 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
         this.util.tick();
       }
     });
-    this.refreshEnvironment();
+    // It makes helpers for the sliders of a preset already on the graph, which
+    // dispatches; switched on from the plugin menu, that has to wait its turn.
+    if (this.dispatching()) this.scheduleEnvironmentRefresh();
+    else this.refreshEnvironment();
     this.syncClock();
     this.syncContrast();
     // A graph opened with a preset already loaded: its 3D names and probe
@@ -1086,7 +1116,11 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
       return true;
     // Bodies whose motion the clock drives move the field without it
     // mentioning t.
-    if (this.clockParameters !== undefined) return true;
+    if (
+      this.clockParameters !== undefined &&
+      this.clockParameters.still !== true
+    )
+      return true;
     if (this.cc.is3dProduct()) {
       const compiled = this.field3dCompilation;
       return compiled.ok && compiled.field.usesTime;
@@ -1200,7 +1234,10 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
     this.volume3d?.setTime(seconds);
     this.flow3d?.setTime(seconds);
     this.traced3d?.setTime(seconds);
-    if (this.clockParameters !== undefined)
+    if (
+      this.clockParameters !== undefined &&
+      this.clockParameters.still !== true
+    )
       this.setParameterValues(this.graphParameterValues);
     this.overlay3d.requestFrame();
   }
@@ -1264,7 +1301,13 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
   private clockParameterValues(): ReadonlyMap<string, number> {
     const clock = this.clockParameters;
     if (clock === undefined) return new Map();
-    const at = clock.at(this.clockSeconds);
+    const at = clock.at(this.clockSeconds, (name) => {
+      const value = this.graphParameterValues.get(canonicalIdentifier(name));
+      if (value !== undefined && Number.isFinite(value)) return value;
+      // Not read from the graph yet: as the preset loads it.
+      const preset = galleryPreset(this.activePresetId ?? "");
+      return preset?.variables?.find((v) => v.name === name)?.value ?? 0;
+    });
     // Keyed as the compiler names them: `V_{x1}` is `V_x1`.
     return new Map(
       clock.names.map((name, i) => [canonicalIdentifier(name), at[i]])
@@ -1399,20 +1442,27 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
     // old preset's value, and every graph change put it back, so the
     // conductor was drawn and cut out at circular motion's radius.
     const sliders = sliderValues(this.cc.getAllItemModels());
-    for (const name of names) {
-      // Worked out each frame instead (see clockParameterValues).
-      if (clock.has(name)) continue;
+    // Worked out each frame instead (see clockParameterValues).
+    this.parameterNames = names.filter((name) => !clock.has(name));
+    for (const name of this.parameterNames) {
+      const slider = sliders.get(name);
+      if (slider !== undefined) {
+        // Every event reads the list again (schedulePush), so a slider needs
+        // no watcher. Making the 62 of the magnets preset held the page for
+        // over a second.
+        values.set(name, slider);
+        continue;
+      }
       let helper = this.parameterHelpers.get(name);
       if (helper === undefined) {
         helper = this.calc.HelperExpression({
           latex: identifierLatex(name),
         }) as unknown as ValueHelper;
-        // A slider being dragged reports through here rather than through the
-        // expression list, so this is what keeps the picture moving with it.
+        // A value Desmos works out changes without the list changing.
         helper.observe("numericValue", () => this.schedulePush());
         this.parameterHelpers.set(name, helper);
       }
-      values.set(name, sliders.get(name) ?? helper.numericValue);
+      values.set(name, helper.numericValue);
     }
     this.setParameterValues(values);
   }
@@ -1624,10 +1674,15 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
     const values = new Map<string, number>();
     const sliders = sliderValues(this.cc.getAllItemModels());
     let changed = false;
-    for (const [name, helper] of this.parameterHelpers) {
+    for (const name of this.parameterNames) {
       // A slider's number from the list, which is never behind; anything
-      // else, a value Desmos works out, from its watcher.
-      const value = sliders.get(name) ?? helper.numericValue;
+      // else, a value Desmos works out, from its watcher. One that has just
+      // stopped being a slider has none yet, and keeps its number until then.
+      const value =
+        sliders.get(name) ??
+        this.parameterHelpers.get(name)?.numericValue ??
+        this.graphParameterValues.get(name);
+      if (value === undefined) continue;
       values.set(name, value);
       if (!Object.is(this.graphParameterValues.get(name), value))
         changed = true;
@@ -2183,13 +2238,19 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
     };
   }
 
+  private nativeLines?: NativeSwitch;
+
   afterDisable() {
+    this.nativeLines?.stop();
+    this.nativeLines = undefined;
     releaseSpecialFunctions("vector-tools");
     releaseNotation("vector-tools");
     this.calc.unobserve(LINES_VIEW_KEY);
     if (this.chargeLinesTimer !== undefined)
       clearTimeout(this.chargeLinesTimer);
-    this.restoreDemoAxes();
+    // Switching a plugin off is itself a dispatch, and a dispatch inside one
+    // throws: everything after this line was left running. After it, then.
+    setTimeout(() => this.restoreDemoAxes());
     if (this.flowRefreshTimer !== undefined)
       clearTimeout(this.flowRefreshTimer);
     if (this.environmentTimer !== undefined)
@@ -2815,7 +2876,8 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
     title: string,
     variables: readonly GalleryVariable[],
     scene: readonly SceneItem[] = [],
-    groups: readonly SceneGroup[] = []
+    groups: readonly SceneGroup[] = [],
+    ticker?: PresetTicker
   ) {
     const namespace = PRESET_VARIABLES_NAMESPACE;
     const existing = this.expressions
@@ -2830,7 +2892,11 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
     try {
       if (wanted.length === 0 && scene.length === 0) {
         if (existing.length > 0)
-          this.expressions.removeGeneratedSet(namespace, existing);
+          this.expressions.removeGeneratedSet(
+            namespace,
+            existing,
+            this.presetOwnsTicker()
+          );
       } else {
         const single = `${namespace}_folder`;
         const layout = groupedLayout(title, groups, wanted, scene);
@@ -2863,7 +2929,7 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
               sceneItemSpec(item, folderOf(item.group), this.presetWindow.mode)
             ),
           ],
-          { knownIDs: existing }
+          { knownIDs: existing, ticker: this.presetTicker(ticker) }
         );
       }
     } catch (error) {
@@ -2875,6 +2941,36 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
     // loaded is compiled against these.
     this.refreshEnvironment();
   }
+
+  /** Whether the graph's ticker is one a preset put there. */
+  private presetOwnsTicker() {
+    const handler = this.expressions.getTicker()?.handlerLatex ?? "";
+    return FIELD_GALLERY.some(
+      ({ ticker }) => ticker !== undefined && handler.includes(ticker.owner)
+    );
+  }
+
+  /**
+   * What loading a preset does to the graph's ticker, as `applyGeneratedSet`
+   * takes it. One the user made is theirs, running whatever they made it for,
+   * and stays: the preset's rows load without theirs, and say so.
+   */
+  private presetTicker(ticker: PresetTicker | undefined) {
+    if (ticker === undefined) return this.presetOwnsTicker() ? null : undefined;
+    const existing = this.expressions.getTicker()?.handlerLatex ?? "";
+    if (existing !== "" && !this.presetOwnsTicker()) {
+      this.presetNotice =
+        " The graph already has a ticker doing something else, so the arrows, compasses and forces will not follow a drag. Remove that ticker and load the preset again.";
+      return undefined;
+    }
+    return {
+      handlerLatex: ticker.handlerLatex,
+      minStepLatex: ticker.minStepLatex,
+    };
+  }
+
+  /** What to add to the message a preset's load ends with. */
+  private presetNotice = "";
 
   /**
    * The loaded preset's variables that are still its sliders in the graph,
@@ -3080,13 +3176,17 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
   setPresetPartShown(id: string, shown: boolean) {
     const part = this.presetParts.find((p) => p.id === id);
     if (part === undefined) return;
-    if (part.keys.length > 0)
+    if (part.keys.length > 0) {
+      const preset = galleryPreset(this.activePresetId ?? "");
+      const scene = (this.is3d ? preset?.space.scene : preset?.scene) ?? [];
+      const items = new Map(scene.map((item) => [item.key, item]));
       this.calc.setExpressions(
-        part.keys.map((key) => ({
-          id: sceneItemID({ key, latex: "" }),
-          hidden: !shown,
-        }))
+        part.keys.map((key) => {
+          const item = items.get(key) ?? { key, latex: "" };
+          return { id: sceneItemID(item), ...sceneItemShown(item, !shown) };
+        })
       );
+    }
     if (part.names3d.length > 0) {
       for (const key of part.names3d)
         if (shown) this.hiddenNames3d.delete(key);
@@ -3142,12 +3242,13 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
       .filter((item) => this.cc.getItemModel(sceneItemID(item)) !== undefined)
       .map((item) => ({
         id: sceneItemID(item),
-        hidden: sceneItemHidden(item, mode),
+        ...sceneItemShown(item, sceneItemHidden(item, mode)),
         ...(item.majesticColor !== undefined
           ? { color: sceneItemColor(item, mode) }
           : {}),
       }));
     if (changes.length > 0) this.calc.setExpressions(changes);
+    this.syncPresetFlow(preset, preset.drawsField === true);
     this.syncScene3D();
   }
 
@@ -3171,7 +3272,11 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
    * already was never on paper, and its axes are as the teacher left them.
    */
   private syncDemoAxes(preset: GalleryPreset) {
-    if (this.demoMode !== "majestic" || preset.onPaper !== true) {
+    const bare =
+      preset.view !== undefined && !this.is3d
+        ? true
+        : this.demoMode === "majestic" && preset.onPaper === true;
+    if (!bare) {
       this.restoreDemoAxes();
       return;
     }
@@ -3225,6 +3330,8 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
         symbolToken,
         name: preset.name,
       });
+      // The plugin's own arrows would lie over the ones its rows draw.
+      if (preset.drawsField === true && !this.is3d) field.arrowMode = "off";
       library.activeId = PRESET_FIELD_ID;
     });
   }
@@ -3250,6 +3357,7 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
     const library = this.getLibrary();
     const field = library.fields.find((f) => f.id === PRESET_FIELD_ID);
     if (field === undefined) return;
+    this.restoreDemoAxes();
     this.removeGeneratedFor(field);
     this.updateLibrary((next) => {
       next.fields = next.fields.filter((f) => f.id !== PRESET_FIELD_ID);
@@ -3262,6 +3370,7 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
     });
     this.refreshArrows();
     this.refreshFlow();
+    this.syncPresetFlow(undefined, false);
     this.util.tick();
   }
 
@@ -3312,6 +3421,11 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
   private writePresetDesmosField() {
     const config = this.getConfig();
     if (config.id !== PRESET_FIELD_ID || this.is3d) return;
+    if (galleryPreset(this.activePresetId ?? "")?.drawsField === true) {
+      // Its rows are the field already; the last preset's arrows go.
+      this.removeGeneratedFor(config);
+      return;
+    }
     try {
       const plan = createVectorFieldPlan(config, this.generationOptions);
       const title = galleryPreset(this.activePresetId ?? "")?.arrowsTitle;
@@ -3338,6 +3452,7 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
     // The scene is written afresh with empty line lists, so trace again
     // even if the charges are where they were.
     this.chargeLinesKey = "";
+    this.presetNotice = "";
     // Before the field: it is written in these names, and compiling it
     // before the graph defines them would fail.
     this.loadPresetVariables(
@@ -3346,8 +3461,11 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
         preset.variables ??
         [],
       (this.is3d ? preset.space.scene : preset.scene) ?? [],
-      (this.is3d ? (preset.space.groups ?? preset.groups) : preset.groups) ?? []
+      (this.is3d ? (preset.space.groups ?? preset.groups) : preset.groups) ??
+        [],
+      this.is3d ? undefined : preset.ticker
     );
+    this.showPresetView(preset);
     this.applyPresetLook(preset, withLook);
     this.writePresetDesmosField();
     if (this.hiddenNames3d.size > 0) {
@@ -3355,11 +3473,51 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
       this.scene3dKey = "";
       this.syncScene3D();
     }
-    this.lastActionMessage = `Loaded ${preset.name}.`;
+    this.lastActionMessage = `Loaded ${preset.name}.${this.presetNotice}`;
     if (this.presetWindow.still) this.setTimePlaying(false);
     // These are flow pictures, so the flow is what has to be running for one
     // to be anything at all.
-    if (withLook && !this.isFlowRunning) this.toggleFlow();
+    this.syncPresetFlow(preset, withLook);
+  }
+
+  /** Whether the flow was stopped for a preset whose rows draw the field. */
+  private flowStoppedForPreset = false;
+
+  /**
+   * The flow running or not, as the preset wants it: stopped under one whose
+   * own rows draw the field, in Explanatory mode, where the two would be the
+   * same field drawn twice, and going again when that is over.
+   */
+  private syncPresetFlow(preset: GalleryPreset | undefined, start: boolean) {
+    const drawn =
+      preset?.drawsField === true &&
+      !this.is3d &&
+      this.demoMode === "explanatory";
+    if (drawn) {
+      if (!this.isFlowRunning) return;
+      this.toggleFlow();
+      this.flowStoppedForPreset = true;
+    } else if ((start || this.flowStoppedForPreset) && !this.isFlowRunning) {
+      this.flowStoppedForPreset = false;
+      this.toggleFlow();
+    }
+  }
+
+  /** Shows the part of the paper a preset is laid out on, squares square. */
+  private showPresetView({ view }: GalleryPreset) {
+    if (view === undefined || this.is3d) return;
+    const { width, height } = this.calc.graphpaperBounds.pixelCoordinates;
+    if (!(width > 0 && height > 0)) return;
+    const scale = Math.max(
+      (2 * view.halfWidth) / width,
+      (2 * view.halfHeight) / height
+    );
+    this.calc.setMathBounds({
+      left: view.x - (scale * width) / 2,
+      right: view.x + (scale * width) / 2,
+      bottom: view.y - (scale * height) / 2,
+      top: view.y + (scale * height) / 2,
+    });
   }
 
   renameField(name: string) {

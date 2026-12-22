@@ -8,7 +8,9 @@
  * a field does not depend on its units, and its strength is one slider.
  */
 import { toggle } from "./kit";
-import { TEACHING_PHYSICS } from "./physics-teaching";
+import { BAR_MAGNET_3D } from "./bar-magnet-3d";
+import { NATIVE_ON, nativeChargeLines } from "./native-charge-lines";
+import { magnets } from "./magnets";
 import {
   chargeScene,
   chargeVariables,
@@ -204,7 +206,7 @@ function chargeGroup(item: SceneItem): SceneItem {
       ? "helpers"
       : k === "probe"
         ? "probe"
-        : k === "lines"
+        : k === "lines" || k === "lines1"
           ? "lines"
           : k === "equipotentials"
             ? "equi"
@@ -217,6 +219,16 @@ function chargeGroup(item: SceneItem): SceneItem {
                   : undefined;
   return group === undefined ? item : { ...item, group };
 }
+
+/** The charges' field lines, whoever traces them. */
+const LINE_STYLE = {
+  explains: true,
+  color: "#2c3646",
+  points: false,
+  lines: true,
+  lineWidth: 2,
+  lineOpacity: 0.85,
+};
 
 /**
  * The charges in the plane, as a textbook draws them: discs, red with a
@@ -244,15 +256,12 @@ const CHARGES_SCENE_2D: SceneItem[] = (() => {
     { key: "linesx", latex: R`L_{xvt}=\left[\right]`, hidden: true },
     { key: "linesy", latex: R`L_{yvt}=\left[\right]`, hidden: true },
     {
+      ...LINE_STYLE,
       key: "lines",
-      explains: true,
-      latex: R`\left(L_{xvt},L_{yvt}\right)\left\{s_{lines}=1\right\}`,
-      color: "#2c3646",
-      points: false,
-      lines: true,
-      lineWidth: 2,
-      lineOpacity: 0.85,
+      latex: R`\left(L_{xvt},L_{yvt}\right)\left\{s_{lines}=1\right\}\left\{${NATIVE_ON.off}\right\}`,
     },
+    // And Desmos's own, for wherever the plugin is not there to trace.
+    ...nativeChargeLines(radius, LINE_STYLE),
     {
       key: "equipotentials",
       explains: true,
@@ -408,5 +417,5 @@ const CHARGES_PRESET: GalleryPreset = {
 
 export const PHYSICS: readonly GalleryPreset[] = [
   CHARGES_PRESET,
-  ...TEACHING_PHYSICS,
+  magnets(BAR_MAGNET_3D.space),
 ];

@@ -40,16 +40,9 @@ export const COLOR_MEANINGS: Readonly<Record<string, ColorMeaning>> = {
     zero: "V = 0",
     high: "positive, near +",
   },
-  "bar-magnet": {
+  magnets: {
     quantity: "Magnetic field strength |B|",
     low: "weak",
     high: "strong, at the poles",
-    half: "upper",
-  },
-  dipole: {
-    quantity: "Magnetic scalar potential",
-    low: "negative, south of the dipole",
-    zero: "zero, across its middle",
-    high: "positive, north of it",
   },
 };

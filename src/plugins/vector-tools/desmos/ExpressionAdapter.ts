@@ -13,6 +13,8 @@ const VALID_COLOR = /^#(?:[\dA-Fa-f]{3}|[\dA-Fa-f]{6})$/;
 export interface GeneratedExpressionSpec {
   id: string;
   latex: string;
+  /** A note rather than an expression: these words, and no LaTeX. */
+  note?: string;
   color?: string;
   colorLatex?: string;
   hidden?: boolean;
@@ -45,6 +47,8 @@ export interface GeneratedExpressionSpec {
     | "label"
     | "labelSize"
     | "labelOrientation"
+    | "dragMode"
+    | "clickableInfo"
     | "parametricDomain"
     | "parametricDomain3Du"
     | "parametricDomain3Dv"
@@ -214,8 +218,15 @@ export class CalculatorExpressionAdapter implements DesmosExpressionAdapter {
             }
       );
     };
-    const write = (spec: GeneratedExpressionSpec) =>
-      expressionState(keptValue(spec, owned));
+    const write = (spec: GeneratedExpressionSpec): ItemState =>
+      spec.note === undefined
+        ? expressionState(keptValue(spec, owned))
+        : {
+            type: "text",
+            id: spec.id,
+            text: spec.note,
+            ...(spec.folderId === undefined ? {} : { folderId: spec.folderId }),
+          };
     const generated: ItemState[] = folders.flatMap((folder, i) => [
       folderItem(folder),
       ...expressions
@@ -376,9 +387,11 @@ function assertOwnedItemsAreReplaceable(
   expressions: readonly GeneratedExpressionSpec[],
   known: ReadonlySet<string>
 ) {
-  const expected = new Map<string, "folder" | "expression">([
+  const expected = new Map<string, "folder" | "expression" | "text">([
     ...folders.map((f) => [f.id, "folder"] as const),
-    ...expressions.map((e) => [e.id, "expression"] as const),
+    ...expressions.map(
+      (e) => [e.id, e.note === undefined ? "expression" : "text"] as const
+    ),
   ]);
   for (const item of owned) {
     const expectedType = expected.get(item.id);
@@ -430,7 +443,7 @@ function assertFolderSpec(spec: GeneratedFolderSpec) {
 function assertExpressionSpec(spec: GeneratedExpressionSpec) {
   assertValidID(spec.id, "expression ID");
   assertValidIDMaybe(spec.folderId, "folder ID");
-  if (spec.latex.trim().length === 0) {
+  if (spec.note === undefined && spec.latex.trim().length === 0) {
     throw new Error("Generated expression LaTeX must not be empty.");
   }
   if (spec.color !== undefined && !VALID_COLOR.test(spec.color)) {

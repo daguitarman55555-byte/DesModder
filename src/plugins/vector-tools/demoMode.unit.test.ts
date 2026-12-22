@@ -43,12 +43,12 @@ describe("demo mode", () => {
     expect(shown.map((item) => item.key)).toEqual(
       expect.arrayContaining(["ball1", "ball2"])
     );
-    // The dipole is a point: nothing solid to keep.
-    const dipole = FIELD_GALLERY.find((p) => p.id === "dipole")!;
-    expect(
-      (dipole.scene ?? []).filter(
-        (item) => item.hidden !== true && item.explains !== true
-      )
-    ).toEqual([]);
+    // The magnets with their letters and handles, and none of the buttons.
+    const magnets = FIELD_GALLERY.find((p) => p.id === "magnets")!;
+    const kept = (magnets.scene ?? [])
+      .filter((item) => item.hidden !== true && item.explains !== true)
+      .map((item) => item.key);
+    expect(kept).toContain("magnet1");
+    expect(kept.filter((key) => !/^(magnet|handle)/.test(key))).toEqual([]);
   });
 });

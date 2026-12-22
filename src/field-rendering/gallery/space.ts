@@ -108,12 +108,12 @@ function crashing(
   const [c, s] = [Math.cos(tilt), Math.sin(tilt)];
   const clock: ClockParameters = {
     names: [...moving.clock.names, "F_{c}", ...axes.map((a) => `C_{${a}}`)],
-    at: (t) => {
+    at: (t, read) => {
       const f = flashAt(run, o.rate * t);
       const at = three
         ? [f.x * k, c * f.y * k, s * f.y * k]
         : [f.x * k, f.y * k];
-      return [...moving.clock.at(t), f.brightness, ...at];
+      return [...moving.clock.at(t, read), f.brightness, ...at];
     },
   };
   const width = num((k * (three ? 0.1 : 0.07)) ** 2);

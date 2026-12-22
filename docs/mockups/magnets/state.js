@@ -321,7 +321,7 @@
     // depend on where the magnets are is worked out in their own frames first,
     // and a moving magnet touches only the few rows that place it.
     push("lC", R`C_{m}=\cos\left(T_{m}\right)`);
-    push("lS", R`D_{m}=\sin\left(T_{m}\right)`);
+    push("lD", R`D_{m}=\sin\left(T_{m}\right)`);
     const args = (i) => R`\left(a_{${i}},b_{${i}},g_{s${i}}\right)`;
     const all = (f) => join(ALL.map(f));
     for (const i of ALL)
@@ -444,8 +444,8 @@
       ["vfL2", "L_{2v}", "L_{2}", R`\left[1\right]`],
       ["vfX", "X_{v}", "X_{m}", R`\left[0\right]`],
       ["vfY", "Y_{v}", "Y_{m}", R`\left[0\right]`],
-      ["vfT", "T_{v}", "T_{m}", R`\left[0\right]`],
-      ["vfE", "B_{ev}", "B_{e}", R`\left(0,0\right)`],
+      ["vfTv", "T_{v}", "T_{m}", R`\left[0\right]`],
+      ["vfEv", "B_{ev}", "B_{e}", R`\left(0,0\right)`],
       ["vfw", "w_{1}", "w_{s}", "-1"],
     ];
     for (const [id, name, , first] of FIELD_COPY) push(id, R`${name}=${first}`);
@@ -459,8 +459,9 @@
     // it was frozen at.
     push("vfDf", R`D_{af}=1`);
     push("vfDs", R`D_{a}=\left\{M_{field}=2:D_{af},D_{field}\right\}`);
-    // Off, a list has to be empty: behind a condition that is false, Desmos
-    // works out every one of its values all the same. on says when it is not.
+    // Off, a list has to be short: behind a condition that is false, Desmos
+    // works out every one of its values all the same. on says when it is not;
+    // otherwise [1...0], which Desmos counts down, leaves two values a side.
     const along = (from, to, on) =>
       R`D_{a}\left(\left[1...\left\{${on}:1+\operatorname{floor}\left(\frac{${from}}{D_{a}}\right)+\operatorname{floor}\left(\frac{${to}}{D_{a}}\right),0\right\}\right]-1-\operatorname{floor}\left(\frac{${from}}{D_{a}}\right)\right)`;
     const grid = (each, on) =>
@@ -487,7 +488,7 @@
     );
     push(
       "vfE",
-      R`a_{n}\left(b\right)=10a_{u}\left(\left|b\right|\right)+\arctan\left(b.y,b.x\right)+\pi`
+      R`a_{n}\left(b\right)=\left\{\left|b\right|>0:10a_{u}\left(\left|b\right|\right)+\arctan\left(b.y,b.x\right)+\pi,-1\right\}`
     );
     // Over the grid itself: reading A_x[i] in a for costs the square of its
     // length, a quarter of a second here.
@@ -580,13 +581,15 @@
       R`Z_{0}=Q_{1}\left[i_{s}\right]+f_{s}\left(Q_{2}\left[i_{s}\right]-Q_{1}\left[i_{s}\right]\right)+\frac{0.06}{\sqrt{Q_{l}\left[i_{s}\right]}}\left(Q_{2}\left[i_{s}\right].y-Q_{1}\left[i_{s}\right].y,Q_{1}\left[i_{s}\right].x-Q_{2}\left[i_{s}\right].x\right)`
     );
     push("un", R`u_{n}\left(v\right)=\frac{v}{\sqrt{v.x^{2}+v.y^{2}}}`);
+    // Past 12, off the picture, they grow a third with the distance: at an
+    // eighth the longest loops ran out of steps and stopped short of home.
     // Midpoint steps: short by the poles, short enough to look round in view,
     // long far out. None, and nothing worked out, once it has arrived. Points
     // of the finished list are never read back to smooth it: measured, that
     // cost two frames in three, and more steps cost next to nothing.
     push(
       "sz",
-      R`u_{sz}\left(d\right)=\min\left(0.12d+0.02,0.35+0.35\max\left(0,d-9\right)\right)`
+      R`u_{sz}\left(d\right)=\min\left(0.12d+0.02+0.23\max\left(0,d-12\right),0.35+0.35\max\left(0,d-9\right)\right)`
     );
     // The field again, but naming its edges, and as numbers. Handing the edges
     // down the recursion compiles in half the time for one magnet and runs

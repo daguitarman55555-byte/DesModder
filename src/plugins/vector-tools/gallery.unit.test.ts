@@ -79,7 +79,7 @@ describe("loading one", () => {
     const base = cloneDefaultConfig();
     base.curve.enabled = true;
     base.zeroVectorMode = "point";
-    const config = configFromGallery(galleryPreset("dipole")!, base);
+    const config = configFromGallery(galleryPreset("magnets")!, base);
     expect(config.curve.enabled).toBe(true);
     expect(config.zeroVectorMode).toBe("point");
   });

@@ -27,10 +27,8 @@ export const TAKEAWAYS: Readonly<Record<string, string>> = {
     "A smooth flow in a plane cannot be chaotic, so in 2D this one settles into regular spirals. Chaos needs a third dimension, as its 3D form shows.",
   charges:
     "Field lines start on positive charge and end on negative, and the field at any point is the vector sum of each charge's own field (superposition).",
-  "bar-magnet":
-    "Outside the magnet, field lines leave the north pole and enter the south, and they close into loops through it: there is no magnetic charge for them to start or end on.",
-  dipole:
-    "A dipole's field fades as 1/r³, faster than a single pole's 1/r², because far away the fields of its two opposite ends almost cancel.",
+  magnets:
+    "Field lines leave a magnet's north pole and enter its south, and close into loops through it: there is no magnetic charge for them to start on. From far off every shape is a dipole, whose field fades as 1/r³.",
   "ap-conductor":
     "In a conductor at equilibrium E = 0 inside: charge moves to the surface until it is, and the field outside meets the surface at right angles.",
   "ap-gauss-flux":

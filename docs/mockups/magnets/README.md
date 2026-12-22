@@ -1,5 +1,9 @@
 # Magnets, a mock-up
 
+**Built (2026-12-21):** the preset is `src/field-rendering/gallery/magnets.ts`, its
+rows copied from `state.js` here. Change it there; this stays as the bench its
+checks and timings run on.
+
 One preset to replace **Bar magnet** and **Magnetic dipole**. It is an ordinary
 Desmos graph: everything is worked out by its own rows, so a saved copy behaves
 the same with the extension absent.

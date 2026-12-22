@@ -5,15 +5,29 @@
 //
 //   node docs/mockups/vector-3d-arrows/preset-thumbnails.cjs
 //
+// Name presets (…/preset-thumbnails.cjs magnets) to photograph only those, and
+// keep the rest as they are; a preset that is gone loses its own.
+//
 // Writes src/plugins/vector-tools/components/presetThumbnails.ts.
 const puppeteer = require("puppeteer");
-const { writeFileSync } = require("node:fs");
+const { readFileSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 
 const root = join(__dirname, "..", "..", "..");
 // Twice the size the window shows them at, for high-density screens.
 const WIDTH = 92;
 const HEIGHT = 68;
+const ONLY = process.argv.slice(2);
+const target = join(
+  root,
+  "src/plugins/vector-tools/components/presetThumbnails.ts"
+);
+/** What a preset not photographed has already. */
+const kept = (id, product) =>
+  new RegExp(
+    `^  "?${id}"?: \\{\\s*plane:\\s*"([^"]*)",\\s*space:\\s*"([^"]*)"`,
+    "m"
+  ).exec(readFileSync(target, "utf8"))[product === "plane" ? 1 : 2];
 
 async function shoot(page, product) {
   await page.goto(`https://www.desmos.com/${product}`);
@@ -25,13 +39,15 @@ async function shoot(page, product) {
   const ids = await page.evaluate(() =>
     DSM.enabledPlugins["vector-tools"].gallery.map((p) => p.id)
   );
-  const out = {};
-  for (const id of ids) {
+  const out = Object.fromEntries(ids.map((id) => [id, undefined]));
+  for (const id of ids.filter((id) => !ONLY.length || ONLY.includes(id))) {
     await page.evaluate((id) => {
       const vt = DSM.enabledPlugins["vector-tools"];
       if (vt.isFlowRunning) vt.toggleFlow();
       vt.applyGalleryPreset(id, true);
-      if (!vt.isFlowRunning) vt.toggleFlow();
+      // One whose own rows draw the field has no flow over them.
+      const preset = vt.gallery.find((p) => p.id === id);
+      if (!vt.isFlowRunning && (!preset.drawsField || vt.is3d)) vt.toggleFlow();
     }, id);
     await new Promise((r) => setTimeout(r, 4000));
     const rect = await page.evaluate((product) => {
@@ -96,7 +112,7 @@ async function shoot(page, product) {
   const entries = Object.keys(plane)
     .map(
       (id) =>
-        `  ${JSON.stringify(id)}: {\n    plane:\n      ${JSON.stringify(plane[id])},\n    space:\n      ${JSON.stringify(space[id])},\n  },`
+        `  ${JSON.stringify(id)}: {\n    plane:\n      ${JSON.stringify(plane[id] ?? kept(id, "plane"))},\n    space:\n      ${JSON.stringify(space[id] ?? kept(id, "space"))},\n  },`
     )
     .join("\n");
   const ts = `/**

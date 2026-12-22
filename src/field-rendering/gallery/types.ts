@@ -100,6 +100,8 @@ export interface SceneItem {
   /** The `SceneGroup` whose folder it goes in; a hidden helper's default. */
   group?: string;
   latex: string;
+  /** A row of words instead of an object: what the preset does, on the graph. */
+  note?: string;
   color?: string;
   /** A named colour the graph defines, e.g. one that follows a sign. */
   colorLatex?: string;
@@ -109,7 +111,12 @@ export interface SceneItem {
   lineWidth?: number;
   lineOpacity?: number | string;
   lineStyle?: "SOLID" | "DASHED" | "DOTTED";
-  pointSize?: number;
+  /** A number, or Desmos LaTeX for one. */
+  pointSize?: number | string;
+  /** Which ways a point drags, where Desmos's own guess is not the one. */
+  dragMode?: "X" | "Y" | "XY";
+  /** The action a click on it runs, in Desmos LaTeX. */
+  click?: string;
   /** A number, or Desmos LaTeX for one, e.g. a handle that hides itself. */
   pointOpacity?: number | string;
   fill?: boolean;
@@ -118,7 +125,7 @@ export interface SceneItem {
   label?: string;
   labelSize?: number;
   /** Where the label sits from its point; Desmos's own placement if absent. */
-  labelOrientation?: "above" | "above_right" | "right" | "below";
+  labelOrientation?: "above" | "above_right" | "right" | "below" | "center";
   /** The range of t, for a curve in t. */
   domain?: readonly [string, string];
   /** The ranges of u and v, for a surface in u and v on Desmos 3D. */
@@ -155,8 +162,24 @@ export interface SceneItem {
 export interface ClockParameters {
   /** Desmos names: a letter with a subscript, e.g. `S_{x1}`. */
   names: readonly string[];
-  /** Their values at time t, in the order of `names`. */
-  at: (t: number) => readonly number[];
+  /**
+   * Their values at time t, in the order of `names`. `read` gives a slider of
+   * the preset's own its value now.
+   */
+  at: (t: number, read: (name: string) => number) => readonly number[];
+  /**
+   * Worked out from the sliders alone, so the clock need not run for them:
+   * what is too much for the shader to work out at every particle.
+   */
+  still?: boolean;
+}
+
+/** The graph's ticker, for a preset whose rows act by themselves. */
+export interface PresetTicker {
+  handlerLatex: string;
+  minStepLatex: string;
+  /** A name only this preset defines, which tells its ticker from another's. */
+  owner: string;
 }
 
 export interface GalleryPreset {
@@ -220,6 +243,18 @@ export interface GalleryPreset {
   chargeLines?: { radius: number; extent: number };
   /** Numbers that move with the clock, worked out each frame. */
   clockParameters?: ClockParameters;
+  /** What its rows do by themselves, on the 2D calculator. */
+  ticker?: PresetTicker;
+  /**
+   * Its rows draw the field, so in Explanatory mode the plugin draws none
+   * over them, and writes no arrows of its own to the graph. 2D only.
+   */
+  drawsField?: boolean;
+  /**
+   * The part of the paper it is laid out on, shown when it is loaded, without
+   * axes or grid: a preset with buttons on the graph needs them in sight.
+   */
+  view?: { x: number; y: number; halfWidth: number; halfHeight: number };
   /**
    * Other versions of this preset, one of which is shown at a time: the
    * three-body crash plays a different crash each time it is chosen

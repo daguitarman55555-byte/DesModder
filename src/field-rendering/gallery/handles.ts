@@ -22,7 +22,6 @@ const D = "0.7071";
 const HANDLES: Readonly<
   Record<string, readonly (readonly [string, string])[]>
 > = {
-  "bar-magnet": [["a", "b"]],
   "ap-conductor": [[`${D}R`, `${D}R`]],
 };
 

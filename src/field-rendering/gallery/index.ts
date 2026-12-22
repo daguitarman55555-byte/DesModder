@@ -119,6 +119,8 @@ function isLatexKey(key: string) {
     "latex3d",
     "colorLatex",
     "lineOpacity",
+    "pointSize",
+    "click",
     "domain",
     "domainU",
     "domainV",
@@ -154,7 +156,8 @@ export function withVariablesInlined(preset: GalleryPreset): GalleryPreset {
     variables: readonly GalleryVariable[] | undefined,
     clock: ClockParameters | undefined
   ): [string, number][] => {
-    const at = clock?.at(0) ?? [];
+    const defaults = new Map(variables?.map((v) => [v.name, v.value]));
+    const at = clock?.at(0, (name) => defaults.get(name) ?? 0) ?? [];
     return [
       ...(variables ?? []).map((v): [string, number] => [v.name, v.value]),
       ...(clock?.names ?? []).map((name, i): [string, number] => [name, at[i]]),
