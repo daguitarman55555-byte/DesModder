@@ -93,6 +93,35 @@ rosette's turn matches the exact integral (41.33901°); Mercury turns 104 millia
 says. Two 10 M☉ holes merge in 0.56 s, where Peters' leading-order formula says 0.74 s; at that closeness the two
 should differ. Energy is kept to 10⁻³ in rubble and 10⁻² in a merger. Spin and frame dragging are left out.
 
+## Quark level, 10⁻¹⁵ m
+
+- **Colour tubes.** Quarks are joined by a tube with a constant pull of 0.9 GeV/fm (the Lund string), plus the
+  Cornell 1/r part inside a hadron. Drag a quark out and the tube stores the work until it snaps into a new pair, so
+  no quark ever comes out alone. Each tube is stepped in its own rest frame.
+- **Decays come from the Standard Model's vertices**, not from a list: every final state that charge, baryon number,
+  lepton number and energy allow is tried, with its rate.
+- **Masses** of hadrons are measured ones where known, and predicted from quark masses and spins elsewhere.
+
+| From the vertices     | Computed      | Measured         |
+| --------------------- | ------------- | ---------------- |
+| Muon's mean life      | 2.188 µs      | 2.197 µs         |
+| Tau's mean life       | 2.918×10⁻¹³ s | 2.903×10⁻¹³ s    |
+| Neutron's mean life   | 877.7 s       | 878.4 s          |
+| Charged pion's        | 2.660×10⁻⁸ s  | 2.603×10⁻⁸ s     |
+| Neutral pion's        | 8.46×10⁻¹⁷ s  | 8.43×10⁻¹⁷ s     |
+| Width of the W        | 2.097 GeV     | 2.085 GeV        |
+| Width of the Z        | 2.487 GeV     | 2.4955 GeV       |
+| Width of the Higgs    | 3.95 MeV      | 4.1 MeV (theory) |
+| Hadrons at the Z peak | 40.1 nb       | 41.5 nb          |
+
+Predicted masses of 61 hadrons are within 11%, the worst being heavy pairs. In 60 high-energy events and 320 chains of
+decays, charge, baryon and lepton number never changed, and energy held to 6×10⁻⁵.
+
+Limits, also in the panel: quarks are drawn as particles though they are a quantum cloud; lifetimes of strange, charm
+and bottom hadrons are measured ones, because a simple estimate misses by up to five times, and strange decays carry a
+measured boost (the ΔI = ½ rule); quarks do not shed gluons, so a collision at the Z gives about 12 charged particles
+instead of 21.
+
 ## Planned (Rafael, 2026-12-21)
 
 - **Working circuits that control machinery**: switches, sensors and logic that drive motors and valves in the builder.

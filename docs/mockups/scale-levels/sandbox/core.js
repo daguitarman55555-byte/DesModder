@@ -65,18 +65,63 @@ SB.plain = (t) =>
       .map((ch) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[ch] ?? (ch === "-" || ch === "−" ? "⁻" : ch))
       .join("")
   );
+// text with real subscripts, superscripts and bars. In a name, _x or _{xy} is a subscript and a
+// letter followed by U+0304 has a bar; <sub> and <sup> work too
+SB.runs = (t) => {
+  const out = [],
+    re = /<su([bp])>(.*?)<\/su[bp]>|_\{(.*?)\}|_(\p{L}|\d)|([\s\S])\u0304/gu;
+  let at = 0,
+    m;
+  t = String(t).normalize("NFD");
+  while ((m = re.exec(t))) {
+    if (m.index > at) out.push([t.slice(at, m.index), ""]);
+    if (m[1]) out.push([m[2], m[1] === "b" ? "sub" : "sup"]);
+    else if (m[5]) out.push([m[5], "bar"]);
+    else out.push([m[3] ?? m[4], "sub"]);
+    at = m.index + m[0].length;
+  }
+  if (at < t.length) out.push([t.slice(at), ""]);
+  return out.map(([q, k]) => [q.normalize("NFC"), k]);
+};
+SB.html = (t) =>
+  SB.runs(t)
+    .map(([q, k]) =>
+      k === "bar"
+        ? `<span class="bar">${q}</span>`
+        : k
+          ? `<${k}>${q}</${k}>`
+          : q
+    )
+    .join("");
 SB.text = (c, t, x, y, col = "#1a202c", size = 12, align = "left") => {
   if (!SB.show.labels) return;
-  t = SB.plain(t);
-  c.font = `${size}px system-ui`;
-  c.textAlign = align;
-  c.fillStyle = "rgba(255,255,255,.75)";
-  const w = c.measureText(t).width,
-    x0 = align === "center" ? x - w / 2 : align === "right" ? x - w : x;
-  c.fillRect(x0 - 2, y - size + 1, w + 4, size + 3);
-  c.fillStyle = col;
-  c.fillText(t, x, y);
+  const small = Math.round(size * 0.75),
+    runs = SB.runs(t).map(([q, k]) => {
+      c.font = `${k === "sub" || k === "sup" ? small : size}px system-ui`;
+      return [q, k, c.measureText(q).width];
+    }),
+    w = runs.reduce((a, q) => a + q[2], 0);
+  let X = align === "center" ? x - w / 2 : align === "right" ? x - w : x;
   c.textAlign = "left";
+  c.fillStyle = "rgba(255,255,255,.75)";
+  c.fillRect(X - 2, y - size + 1, w + 4, size + 3);
+  c.fillStyle = col;
+  for (const [q, k, l] of runs) {
+    c.font = `${k === "sub" || k === "sup" ? small : size}px system-ui`;
+    c.fillText(
+      q,
+      X,
+      y + (k === "sub" ? size * 0.22 : k === "sup" ? -size * 0.35 : 0)
+    );
+    if (k === "bar")
+      c.fillRect(
+        X + l * 0.12,
+        y - size * (/[a-zνπρω]/.test(q) && !/[bdhklt]/.test(q) ? 0.68 : 0.88),
+        l * 0.8,
+        Math.max(1, size / 13)
+      );
+    X += l;
+  }
 };
 SB.segDist = (px, py, x1, y1, x2, y2) => {
   // distance from a point to a segment, and the nearest point on it

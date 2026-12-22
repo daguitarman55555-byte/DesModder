@@ -298,6 +298,13 @@
         margin: 4px 4px 2px 0;
         font: 13px system-ui;
       }
+      .nm {
+        text-transform: none;
+        font-size: 14px;
+      }
+      .bar {
+        text-decoration: overline;
+      }
       .eqname {
         font-size: 12px;
         color: #4a5568;
@@ -2670,9 +2677,26 @@
       const levelsEl = document.getElementById("levels"),
         rail = document.getElementById("rail"),
         knob = rail.querySelector(".knob");
+      // levels with no separate demo: their parts and examples are the level
+      const only = (key, name, width, pow) => ({
+        key,
+        name,
+        width,
+        pow,
+        build: true,
+        only: true,
+        o: {},
+        clock: () => "",
+        controls: () => [],
+        reset() {},
+        step() {},
+        draw() {},
+        readout: () => "",
+      });
+      LEVELS.push(only("quark", "Quark", 4e-15, -15));
       LEVELS.forEach((L) => L.reset());
       const ZMAX = 9.6,
-        ZMIN = -14.6; // log10 of the view's width in metres
+        ZMIN = -15.4; // log10 of the view's width in metres
       let z = Math.log10(LEVELS[1].width),
         target = null,
         idleT = 0,
@@ -2961,7 +2985,7 @@
         const L = LEVELS[cur],
           S = window.SB?.[L.key];
         controlsEl.innerHTML = "";
-        if (S) {
+        if (S && !L.only) {
           const m = document.createElement("div");
           m.className = "mode";
           for (const [b, t] of [
@@ -3334,6 +3358,7 @@
     <script src="sandbox/atom.js"></script>
     <script src="sandbox/bond.js"></script>
     <script src="sandbox/nucleus.js"></script>
+    <script src="sandbox/quark.js"></script>
     <script>
       // build mode starts with an example on every level, so there is always something to see
       // every example starts from the default settings, so a field or thermostat left on by the last one cannot leak in
