@@ -2,13 +2,18 @@
  * energy is counted from its free atoms, solved the same way on the same grid; those are
  * constants of the method, and solving them in every thread kept the reader waiting.
  *
- *   node build-free.mjs            all 103 elements (a few minutes, 4 processes)
+ *   node build-free.mjs            all 103 elements (some minutes; PARTS=4 for four processes)
  *   node build-free.mjs --check 8  solves some again and compares; run it after any change
  *                                  to dft-atom.js or dft-mol.js
  */
 import { createRequire } from "node:module";
 import { fork } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { fileURLToPath } from "node:url";
 const here = fileURLToPath(import.meta.url),
   need = createRequire(import.meta.url),
@@ -26,15 +31,27 @@ if (job === "--part") {
     list = Array.from({ length: 103 }, (_, i) => i + 1).filter(
       (Z) => !check || Z % Math.ceil(103 / (arg ?? 8)) === 1
     ),
-    out = [];
+    out = [],
+    // KEEP=file: finished atoms are noted there, and a run that was stopped goes on
+    kept = process.env.KEEP;
+  if (kept && existsSync(kept))
+    for (const l of readFileSync(kept, "utf8").split("\n"))
+      if (l) {
+        const m = JSON.parse(l);
+        out[m[0]] = m.slice(1);
+        list.splice(list.indexOf(m[0]), 1);
+      }
   await Promise.all(
     Array.from(
-      { length: 4 },
+      { length: +(process.env.PARTS ?? 2) },
       () =>
         new Promise((done) => {
           const p = fork(here, ["--part"]);
           p.on("message", (m) => {
-            if (m) out[m[0]] = m.slice(1);
+            if (m) {
+              out[m[0]] = m.slice(1);
+              if (kept) appendFileSync(kept, JSON.stringify(m) + "\n");
+            }
             const Z = list.pop();
             if (Z) return p.send(Z);
             p.kill();

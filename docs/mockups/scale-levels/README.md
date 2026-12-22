@@ -58,6 +58,35 @@ The human level is the mechanics builder itself (15 parts). In the builder, the 
 
 When a system is too heavy for real time, the clock slows and says so; the page does not stutter. Targets in a solid can be held in place on the nucleus level, because bare nuclei would otherwise fly off their neighbours. Two things can be dropped on one spot, and a wall can be drawn through matter (it removes what it cuts); neither breaks the numbers.
 
+### More of everything
+
+`sandbox/catalog.js` holds tables that each level merges into its own before it builds its
+list: real bodies, ions, foils, beads, cells, gases, metals, nuclides, one-electron ions,
+potentials. A new row runs on the equations the level already had. It also holds new kinds
+of field, flow and light, each a small object with its formula, its knobs and its equation.
+`sandbox/more.js` adds what is made of several parts (a whole Solar System, a block of
+graphite, a molecule at its measured shape) and more examples.
+
+| Level     | Parts | Examples |
+| --------- | ----- | -------- |
+| Space     | 86    | 25       |
+| Beam      | 67    | 13       |
+| Cells     | 66    | 14       |
+| Ultracold | 37    | 9        |
+| Molecules | 82    | 16       |
+| Chemistry | 163   | 12       |
+| Atom      | 57    | 8        |
+| Bond      | 64    | 13       |
+| Nucleus   | 130   | 14       |
+| Quark     | 76    | 9        |
+
+Checked against published values: Io 1.769 days, Charon 6.388 days, the figure eight closes
+on itself after one period, all 40 new decays' energies, ranges in matter within 4 % (α
+particles in air 9 % short, where Bethe's formula stops being good), an undulator's swing
+K/γ within 0.4 %, and the levels of a bouncing quantum ball, x⁴ and V-shaped wells.
+
+The list of parts has a search box and groups that fold.
+
 ### Fields are drawn wherever they act
 
 A field that pushes something must be visible (Rafael, 2026-12-21). Each level lists its fields in `fieldsOf()`, from the same expressions its physics uses, and `SB.drawFields` in `sandbox/core.js` draws them behind the parts. A checkbox turns them off.
@@ -220,5 +249,6 @@ Circuits that control machinery, and lower levels that drive higher ones, are in
 A value passes live between levels only where it does in real life: one gas seen at two
 sizes has one temperature, and one room has one gravity. Where a person would have to
 choose, it takes a button: "Stand on it" on a planet sets g for every other level.
-`sandbox/build-free.mjs` works out the free atoms' energies for the chemistry level; until
-its table `dft-free.js` exists, each thread solves them itself, which is slower.
+`sandbox/build-free.mjs` works out the free atoms' energies for the chemistry level and keeps
+them in `dft-free.js` (about an hour, two processes; `--check` compares a few afresh). Without
+that table each thread solves them itself, which is slower.

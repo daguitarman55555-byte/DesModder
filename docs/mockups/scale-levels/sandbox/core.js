@@ -180,7 +180,7 @@ SB.disc = (c, x, y, r, col, ring) => {
 SB.show = { fields: true, labels: true, flow: true };
 SB.drawFields = (B, c, W, H, s) => {
   if (!SB.show.fields || !B.fieldsOf) return;
-  const D = Math.max(26, Math.min(44, W / 24)),
+  const D = Math.max(30, Math.min(52, W / 20)),
     nx = Math.ceil(W / D),
     ny = Math.ceil(H / D),
     x0 = (W - (nx - 1) * D) / 2,

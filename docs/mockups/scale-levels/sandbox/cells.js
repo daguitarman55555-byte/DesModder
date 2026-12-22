@@ -125,6 +125,8 @@
       col: ["#c4f1f9", "#0987a0"],
     },
   };
+  Object.assign(TY, SB.more?.cells.things);
+  const KIND = SB.more?.cells.tools ?? {}; // made in catalog.js: { flow, force, make, knobs, paint }
   const CE = {
     name: "Cells",
     view: 4e-5,
@@ -147,11 +149,13 @@
       ...Object.entries(TY).map(([k, v]) => ({
         k,
         name: v.name,
-        g: v.swim
-          ? "Swimmers"
-          : k === "rbc" || k === "yeast"
-            ? "Cells"
-            : "Particles",
+        g: v.g
+          ? v.g
+          : v.swim
+            ? "Swimmers"
+            : k === "rbc" || k === "yeast"
+              ? "Cells"
+              : "Particles",
         help: `radius ${SB.si(v.a, "m")}, ζ ${v.z} mV in ${v.zI ?? 1} mM salt`,
       })),
       {
@@ -314,6 +318,7 @@
         this.f.push({ k, x, y, w: L * 0.5, h: L * 0.35, E: 1000, shock: 3e5 });
       else if (k === "flow")
         this.f.push({ k, x, y, w: L * 0.94, h: L * 0.25, u: 20e-6 });
+      else if (KIND[k]) this.f.push({ k, x, y, ...KIND[k].make(L) });
       else if (k === "post") this.f.push({ k, x, y, r: 2e-6 });
       else if (k === "sugar") this.f.push({ k, x, y, c0: 1 });
       else if (k === "heat") this.f.push({ k, x, y, dT: 15 });
@@ -484,7 +489,37 @@
         for (const f of this.f) {
           const dx = q.x - f.x,
             dy = q.y - f.y;
-          if (f.k === "trap") {
+          const K = KIND[f.k];
+          if (K) {
+            if (f.w && (Math.abs(dx) > f.w / 2 || Math.abs(dy) > f.h / 2))
+              continue;
+            if (K.flow) {
+              const v = K.flow(f, dx, dy, this.t);
+              ux += v[0];
+              uy += v[1];
+            }
+            if (K.force) {
+              const v = K.force(f, q, dx, dy, kT0, this),
+                m = Math.hypot(v[0], v[1]);
+              let s = 1;
+              if (m > 0) {
+                // a stiff hold settles within the step: relax toward it exactly, never past it
+                const d = Math.min((m * h) / gam, q.a * 0.05),
+                  w = K.force(
+                    f,
+                    q,
+                    dx + (d * v[0]) / m,
+                    dy + (d * v[1]) / m,
+                    kT0,
+                    this
+                  ),
+                  r = (((m - (w[0] * v[0] + w[1] * v[1]) / m) / d) * h) / gam;
+                if (r > 1e-3) s = -Math.expm1(-r) / r;
+              }
+              Fx += s * v[0];
+              Fy += s * v[1];
+            }
+          } else if (f.k === "trap") {
             const sc = Math.min(1, (q.a / 0.5e-6) ** 3),
               e = Math.exp((-2 * (dx * dx + dy * dy)) / (f.w * f.w)),
               k = (4 * f.U0 * kT0 * sc * e) / (f.w * f.w);
@@ -850,6 +885,7 @@
           f: (v) => SB.si(v, "m"),
         },
       ];
+      if (KIND[q.k]) return [...KIND[q.k].knobs(q, L), ...(q.w ? sz : [])];
       if (q.k === "trap")
         return [
           {
@@ -1009,7 +1045,45 @@
           continue;
         }
         const [x, y] = P(f.x, f.y);
-        if (f.k === "elec" || f.k === "flow") {
+        if (KIND[f.k]) {
+          const w = f.w * s,
+            h = f.h * s;
+          if (f.w) {
+            c.fillStyle = KIND[f.k].tint ?? "rgba(49,130,206,.06)";
+            c.fillRect(x - w / 2, y - h / 2, w, h);
+            c.strokeStyle = sel ? "#3182ce" : "#cbd5e0";
+            c.lineWidth = 1;
+            c.strokeRect(x - w / 2, y - h / 2, w, h);
+          }
+          if (KIND[f.k].flow && SB.show.fields)
+            for (let i = -3; i <= 3; i++)
+              for (let j = -2; j <= 2; j++) {
+                const X = (i * f.w) / 7.5,
+                  Y = (j * f.h) / 5.5,
+                  v = KIND[f.k].flow(f, X, Y, this.t),
+                  m = Math.hypot(...v) || 1,
+                  l = Math.min(1, m / (f.u || 1)) * w * 0.055;
+                if (l > 1)
+                  SB.arrow(
+                    c,
+                    x + X * s - (v[0] / m) * l,
+                    y - Y * s + (v[1] / m) * l,
+                    x + X * s + (v[0] / m) * l,
+                    y - Y * s - (v[1] / m) * l,
+                    "#3182ce",
+                    1
+                  );
+              }
+          KIND[f.k].paint?.(c, f, x, y, s, this);
+          SB.text(
+            c,
+            KIND[f.k].name.toLowerCase(),
+            x - w / 2 + 4 || x,
+            y - h / 2 - 5 || y - 12,
+            "#4a5568",
+            11
+          );
+        } else if (f.k === "elec" || f.k === "flow") {
           const w = f.w * s,
             h = f.h * s;
           c.fillStyle =
@@ -1179,6 +1253,13 @@
           "Flow in a channel (Poiseuille)",
           String.raw`u\left(y\right)=u_{\max}\left[1-\left(\frac{2y}{h}\right)^{2}\right]`,
         ]);
+      const said = new Set();
+      for (const f of this.f)
+        for (const e of KIND[f.k]?.eqs ?? [])
+          if (!said.has(e[0])) {
+            said.add(e[0]);
+            L.push(e);
+          }
       if (has("trap"))
         L.push([
           "Optical tweezers",
@@ -1441,5 +1522,7 @@
       },
     ],
   ];
+  /** a part's colour, for the list of parts */
+  CE.look = (k) => TY[k]?.col;
   SB.cells = CE;
 })();

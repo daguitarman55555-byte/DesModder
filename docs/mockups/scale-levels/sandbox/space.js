@@ -144,8 +144,9 @@
       g: "Small bodies",
     },
   };
+  Object.assign(T, SB.more?.space); // catalog.js: real bodies by name
   const BH_RS = (m) => (2 * G * m) / (C * C);
-  const isBH = (p) => p.k === "bh" || p.k === "sgr";
+  const isBH = (p) => T[p.k]?.kind === "bh";
   const C2 = C * C,
     LY = 9.4607304725808e15,
     KPC = 3.0856775814914e19;
@@ -2313,5 +2314,7 @@
         ]
       : []),
   ];
+  /** a part's colour, for the list of parts */
+  SP.look = (k) => T[k]?.col;
   SB.space = SP;
 })();

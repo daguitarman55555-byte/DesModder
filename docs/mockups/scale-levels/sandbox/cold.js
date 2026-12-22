@@ -19,6 +19,8 @@
     He: { name: "Helium-4 (excited)", m: 4.00260325413, a: 142, add: 0 },
     Dy: { name: "Dysprosium-164", m: 163.929181874, a: 90, add: 130.8 },
   };
+  Object.assign(SP, SB.more?.cold.species);
+  const LIGHT = SB.more?.cold.lights ?? {}; // shapes of light made in catalog.js
   const D_of = (k) => (HBAR / (SP[k].m * U)) * 1e9; // m²/s → µm²/ms
 
   // ------------------------------------------------------------ Fourier transforms, 128 × 128
@@ -302,7 +304,19 @@
           o.tilt,
           o.sp,
           this.closed,
-          this.things.map((q) => [q.x, q.y, q.x2, q.y2, q.A, q.w, q.gap, q.d]),
+          this.things.map((q) => [
+            q.x,
+            q.y,
+            q.x2,
+            q.y2,
+            q.A,
+            q.w,
+            q.gap,
+            q.d,
+            q.ang,
+            q.n,
+            LIGHT[q.k]?.moves ? this.t : 0,
+          ]),
         ]);
       if (key === this.vkey) return;
       this.vkey = key;
@@ -334,6 +348,7 @@
     },
     /** what one laser adds at a point */
     light(q, x, y) {
+      if (LIGHT[q.k]) return LIGHT[q.k].at(q, x - q.x, y - q.y, this.t);
       if (q.k === "beam" || q.k === "well") {
         const r2 = ((x - q.x) ** 2 + (y - q.y) ** 2) / (q.w * q.w);
         return r2 > 12 ? 0 : q.A * Math.exp(-2 * r2);
@@ -879,7 +894,17 @@
           this.I[p] *= f;
         });
         this.renorm(this.Nc);
-      } else if (k === "beam" || k === "well")
+      } else if (LIGHT[k])
+        this.things.push({
+          k,
+          x,
+          y,
+          v: 0,
+          range: 2,
+          x0: x,
+          ...LIGHT[k].make(mu),
+        });
+      else if (k === "beam" || k === "well")
         this.things.push({
           k,
           x,
@@ -957,7 +982,8 @@
           f: (v) => v.toFixed(2) + " µm",
         },
       ];
-      if (q.k === "beam" || q.k === "well")
+      if (LIGHT[q.k]) L.push(...(LIGHT[q.k].knobs?.(q) ?? []));
+      if (q.k === "beam" || q.k === "well" || LIGHT[q.k])
         L.push(
           {
             label: "sweeps from side to side at",

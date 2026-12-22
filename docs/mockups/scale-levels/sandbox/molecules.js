@@ -47,6 +47,7 @@
     CH3: { s: 0.375, e: 0.81482, m: 15.035, col: ["#f7fafc", "#2d3748"] },
     CH2: { s: 0.395, e: 0.38246, m: 14.027, col: ["#f7fafc", "#4a5568"] },
   };
+  Object.assign(AT, SB.more?.molecules.atoms);
   const deg = Math.PI / 180;
   const HB = { e: 13.5, r: 0.276, w: 0.085 }; // the arms' bond: depth, length, and how exact it must be
   // energy to take one electron off (eV), and the weights of ion and atom (for Saha's law)
@@ -147,6 +148,8 @@
       ],
     },
   };
+  for (const [k, v] of Object.entries(SB.more?.molecules.mols ?? {}))
+    MOL[k] = v.n ? { ...v, ...chain(v.n) } : v;
   const sign = (c, t, x, y) => {
     c.font = "bold 11px system-ui";
     c.textAlign = "center";
@@ -180,11 +183,13 @@
       ...Object.entries(MOL).map(([k, v]) => ({
         k,
         name: v.name,
-        g: ["He", "Ne", "Ar", "Kr", "Xe"].includes(k)
-          ? "Noble gases"
-          : ["Na", "Cl", "NaCl", "KA", "KB"].includes(k)
-            ? "Ions and metals"
-            : "Molecules",
+        g:
+          v.g ??
+          (["He", "Ne", "Ar", "Kr", "Xe"].includes(k)
+            ? "Noble gases"
+            : ["Na", "Cl", "NaCl", "KA", "KB"].includes(k)
+              ? "Ions and metals"
+              : "Molecules"),
         help: `tap: one, at the set temperature; drag: thrown`,
       })),
       {
@@ -403,7 +408,7 @@
       if (M.cons && k !== "NaCl")
         for (let i = 0; i < idx.length; i++)
           for (let j = 0; j < idx.length; j++)
-            if (i !== j && k !== "C10") excl.add(idx[i] * 65536 + idx[j]);
+            if (i !== j && !M.ang) excl.add(idx[i] * 65536 + idx[j]);
       this.mols.push({
         k,
         idx,
@@ -956,6 +961,7 @@
       const meas = { Na: 1.334e-3, Cl: 2.032e-3 };
       return (
         meas[t] ??
+        (AT[t].D && AT[t].D * 1e-3) ??
         ((KB * this.o.T) / (6 * Math.PI * 8.9e-4 * (AT[t].s / 2) * 1e-9)) * 1e6
       );
     },
@@ -1717,5 +1723,7 @@
       },
     ],
   ];
+  /** a part's colour, for the list of parts */
+  MO.look = (k) => AT[MOL[k]?.at[0][0]]?.col;
   SB.molecules = MO;
 })();

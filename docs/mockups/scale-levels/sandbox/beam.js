@@ -22,9 +22,24 @@
     U235: { name: "²³⁵U⁺", ...ion(235.0439301), col: "#2f855a" },
     U238: { name: "²³⁸U⁺", ...ion(238.0507884), col: "#9b2c2c" },
   };
+  Object.assign(SPEC, SB.more?.beam.species);
+  const KIND = SB.more?.beam.fields ?? {}, // fields made in catalog.js: { field, make, knobs, paint }
+    FOIL = SB.more?.beam.foils ?? {};
   const specSel = Object.entries(SPEC).map(([k, v]) => [k, v.name]);
   const KEsel = (k) =>
-    ({ e: 1e3, pos: 1e3, p: 1e6, d: 1e6, a: 5e6, mu: 1e8 })[k] ?? 5e3; // eV
+    ({
+      e: 1e3,
+      pos: 1e3,
+      p: 1e6,
+      d: 1e6,
+      a: 5e6,
+      mu: 1e8,
+      mup: 1e8,
+      t: 1e6,
+      h3: 2e6,
+      pbar: 1e6,
+      C6: 1e8,
+    })[k] ?? 5e3; // eV
   const BM = {
     name: "Beam",
     view: 0.4,
@@ -195,6 +210,7 @@
         L = this.view;
       if (k.startsWith("gun")) {
         const sp = {
+          [k]: k.slice(4),
           "gun-e": "e",
           "gun-pos": "pos",
           "gun-p": "p",
@@ -214,7 +230,9 @@
           I: 1e-6,
           acc: 0,
         });
-      } else if (k === "one") {
+      } else if (KIND[k])
+        this.things.push({ k, x, y, ...KIND[k].make(L, this) });
+      else if (k === "one") {
         const sp = "e",
           v = dragged ? Math.hypot(dx, dy) / (this.view / 2) : 0;
         this.spawn(sp, x, y, ang, v > 0 ? 10 ** (1 + 5 * v) : 0, 1);
@@ -253,7 +271,7 @@
         this.things.push({ k, x, y, Q: 1e-9, r: L * 0.015 });
       else if (k === "dipole")
         this.things.push({ k, x, y, mz: 5, r: L * 0.02 });
-      else if (["screen", "slit", "wall", "foil"].includes(k)) {
+      else if (["screen", "slit", "wall", "foil"].includes(k) || FOIL[k]) {
         const [x2, y2] =
           dragged && Math.hypot(dx, dy) > L * 0.02
             ? [x + dx, y + dy]
@@ -362,6 +380,12 @@
             e = (KC * f.Q) / (Math.max(r, f.r) ** 2 * r);
           Ex += e * dx;
           Ey += e * dy;
+        } else if (KIND[f.k]) {
+          if (!KIND[f.k].inside(f, dx, dy)) continue;
+          const v = KIND[f.k].field(f, dx, dy, t);
+          B += v[0];
+          Ex += v[1];
+          Ey += v[2];
         } else if (f.k === "dipole") {
           const r = Math.max(Math.hypot(dx, dy), f.r);
           B += (-MU0 * f.mz) / (4 * Math.PI * r ** 3); // in the plane through a dipole's middle, B = −μ0 m/(4π r³)
@@ -424,7 +448,20 @@
                 Math.abs(Math.abs(p.x - f.x) - f.w / 2),
                 Math.abs(Math.abs(p.y - f.y) - f.h / 2)
               );
-            else if (f.k === "cyc" || f.k === "penning")
+            else if (KIND[f.k]) {
+              const K = KIND[f.k];
+              if (f.w !== undefined)
+                d = Math.min(
+                  Math.abs(Math.abs(p.x - f.x) - f.w / 2),
+                  Math.abs(Math.abs(p.y - f.y) - f.h / 2)
+                );
+              else if (f.R)
+                d = Math.abs(Math.hypot(p.x - f.x, p.y - f.y) - f.R);
+              // a field that swings or ripples: fifty steps a cycle
+              if (K.period) h = Math.min(h, K.period(f, v) / 50);
+              if (K.limit && K.inside(f, p.x - f.x, p.y - f.y))
+                h = Math.min(h, K.limit(f, p));
+            } else if (f.k === "cyc" || f.k === "penning")
               d = Math.abs(Math.hypot(p.x - f.x, p.y - f.y) - f.R);
             if (d < L / 400)
               h = Math.min(h, Math.max(d / 2, L / 50000) / (v + 1e-30));
@@ -525,6 +562,13 @@
       p.x += (p.px / (p.m * g2)) * h;
       p.y += (p.py / (p.m * g2)) * h;
       kick(p.x, p.y, t + h, h / 2);
+      for (const f of this.things)
+        if (
+          !p.dead &&
+          KIND[f.k]?.slow &&
+          KIND[f.k].inside(f, p.x - f.x, p.y - f.y)
+        )
+          KIND[f.k].slow(f, p, h);
       if (isFinite(p.tau)) {
         p.age += h / g2; // proper time runs slow by γ
         if (p.age >= p.tau) this.muDecay(p, g2);
@@ -551,7 +595,7 @@
         ptx = pp * Math.cos(a) - pl * nx,
         pty = pp * Math.sin(a) - pl * ny,
         pl2 = gam * (pl + (v * E) / (C * C));
-      const e = this.spawn("e", p.x, p.y, 0, 0, 1);
+      const e = this.spawn(p.q > 0 ? "pos" : "e", p.x, p.y, 0, 0, 1);
       e.px = ptx + pl2 * nx;
       e.py = pty + pl2 * ny;
       e.col = "#38a169";
@@ -570,7 +614,7 @@
         const len = Math.hypot(f.x2 - f.x1, f.y2 - f.y1),
           along = c[1] * len;
         if (f.k === "slit" && Math.abs(along - len / 2) < f.gap / 2) continue;
-        if (f.k === "foil") {
+        if (f.k === "foil" || FOIL[f.k]) {
           if (p.foil === f) continue;
           p.foil = f;
           this.rutherford(p, f);
@@ -584,12 +628,13 @@
     },
     rutherford(p, f) {
       // single scattering off the nearest gold nucleus: b from the areal density, θ = 2 atan(d/2b)
-      const nAu = (19.32e3 / (196.96656879 * U)) * f.t_um * 1e-6, // nuclei per m²
+      const M = FOIL[f.k] ?? { rho: 19.32e3, A: 196.96656879, Z: 79 },
+        nAu = (M.rho / (M.A * U)) * f.t_um * 1e-6, // nuclei per m²
         b = Math.sqrt(SB.expo() / (nAu * Math.PI)),
         pm = Math.hypot(p.px, p.py),
         gam = Math.sqrt(1 + (pm * pm) / (p.m * p.m * C * C)),
         K = (gam - 1) * p.m * C * C,
-        d = (KC * Math.abs(p.q) * 79 * QE) / K,
+        d = (KC * Math.abs(p.q) * M.Z * QE) / K,
         th = 2 * Math.atan(d / (2 * b)) * (Math.random() < 0.5 ? 1 : -1),
         c = Math.cos(th),
         s = Math.sin(th);
@@ -840,7 +885,9 @@
             f: (v) => SB.si(v, "m"),
           },
         ];
-      if (f.k === "foil")
+      if (KIND[f.k])
+        return [...KIND[f.k].knobs(f, L), ...(f.w === undefined ? [] : sz)];
+      if (f.k === "foil" || FOIL[f.k])
         return [
           {
             label: "thickness",
@@ -870,7 +917,16 @@
       // with space charge on, the beam's own field pushes it too
       const soft = (this.view * 1e-4) ** 2,
         Q = this.o.space ? this.parts : [];
-      if (Q.length || has("quad", "cyc", "penning", "charge"))
+      if (
+        Q.length ||
+        has(
+          "quad",
+          "cyc",
+          "penning",
+          "charge",
+          ...Object.keys(KIND).filter((k) => KIND[k].E)
+        )
+      )
         L.push({
           name: `electric field E${Q.length ? ", the beam's own included" : ""}`,
           col: FIELD_E,
@@ -890,7 +946,14 @@
             return [Ex, Ey];
           },
         });
-      if (has("cyc", "penning", "dipole"))
+      if (
+        has(
+          "cyc",
+          "penning",
+          "dipole",
+          ...Object.keys(KIND).filter((k) => KIND[k].B)
+        )
+      )
         L.push({
           name: "magnetic field B (⊙ out, ⊗ in)",
           col: FIELD_B,
@@ -1059,12 +1122,30 @@
             "#4a5568",
             11
           );
+        } else if (KIND[f.k]) {
+          c.strokeStyle = sel ? "#3182ce" : "#a0aec0";
+          c.fillStyle = KIND[f.k].tint ?? "rgba(128,90,213,.07)";
+          c.beginPath();
+          if (f.w !== undefined)
+            c.rect(x - (f.w * s) / 2, y - (f.h * s) / 2, f.w * s, f.h * s);
+          else c.arc(x, y, f.R * s, 0, 7);
+          c.fill();
+          c.stroke();
+          KIND[f.k].paint?.(c, f, x, y, s, this.t);
+          SB.text(
+            c,
+            KIND[f.k].name.toLowerCase(),
+            x - ((f.w ?? 2 * f.R) * s) / 2 + 4,
+            y - ((f.h ?? 2 * f.R) * s) / 2 - 5,
+            "#4a5568",
+            11
+          );
         } else if (f.x1 !== undefined) {
           const [a, b] = P(f.x1, f.y1),
             [d, e] = P(f.x2, f.y2);
           c.strokeStyle =
-            f.k === "foil"
-              ? "#d69e2e"
+            f.k === "foil" || FOIL[f.k]
+              ? (FOIL[f.k]?.col ?? "#d69e2e")
               : f.k === "screen"
                 ? "#2f855a"
                 : "#2d3748";
@@ -1126,7 +1207,7 @@
               slit: "slit",
               wall: "wall",
               foil: `gold foil ${f.t_um} µm`,
-            }[f.k],
+            }[f.k] ?? `${FOIL[f.k].name.toLowerCase()} ${f.t_um} µm`,
             d + 4,
             e - 4,
             "#4a5568",
@@ -1210,11 +1291,18 @@
           "Small magnet, seen in the plane through its middle",
           String.raw`\vec{B}=-\frac{\mu_{0}}{4\pi}\frac{\vec{m}}{r^{3}}`,
         ]);
-      if (has("foil"))
+      if (has("foil", ...Object.keys(FOIL)))
         L.push([
-          "Rutherford scattering off gold",
+          "Rutherford scattering off nuclei",
           String.raw`\tan\frac{\theta}{2}=\frac{d}{2b},\qquad d=\frac{1}{4\pi\varepsilon_{0}}\frac{\left|q\right|Ze}{K}`,
         ]);
+      const said = new Set();
+      for (const f of this.things)
+        for (const e of KIND[f.k]?.eqs ?? [])
+          if (!said.has(e[0])) {
+            said.add(e[0]);
+            L.push(e);
+          }
       if (kind("mu"))
         L.push([
           "Muon decay: its clock runs slow",
@@ -1238,11 +1326,11 @@
             })
             .join("")}</table>`;
         }
-        if (f.k === "foil" && f.n) {
+        if ((f.k === "foil" || FOIL[f.k]) && f.n) {
           // single-scattering prediction for θ > 10°: n t π (d/2)² cot²(5°)
           const pred =
             (f.nAu * Math.PI * (f.d / 2) ** 2) / Math.tan(Math.PI / 36) ** 2;
-          h += `<h3>Gold foil</h3><table><tr><td>particles through</td><td class="num">${f.n}</td></tr>
+          h += `<h3>${FOIL[f.k]?.name ?? "Gold foil"}</h3><table><tr><td>particles through</td><td class="num">${f.n}</td></tr>
             <tr><td>turned more than 10°: measured</td><td class="num">${((100 * f.big) / f.n).toFixed(2)} %</td></tr>
             <tr><td>Rutherford's law predicts</td><td class="num">${(100 * pred).toFixed(2)} %</td></tr></table>`;
         }
@@ -1476,5 +1564,7 @@
       },
     ],
   ];
+  /** a part's colour, for the list of parts */
+  BM.look = (k) => (SPEC[k.slice(4)] ?? SPEC[{ "gun-pos": "pos" }[k]])?.col;
   SB.beam = BM;
 })();

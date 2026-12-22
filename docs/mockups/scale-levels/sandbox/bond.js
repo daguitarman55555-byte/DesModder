@@ -81,6 +81,8 @@
     absorb: { name: "Absorber (a counter)", d: { w: 0.4 } },
     detect: { name: "Detector window", d: { w: 0.3 } },
   };
+  Object.assign(PIECE, SB.more?.bond.pieces);
+  Object.assign(MASS, SB.more?.bond.masses);
   const BO = {
     name: "Bond",
     view: 4e-9,
@@ -91,8 +93,10 @@
       ...Object.entries(PIECE).map(([k, v]) => ({
         k,
         name: v.name,
-        g: ["absorb", "detect"].includes(k) ? "Measuring" : "Potential pieces",
-        help: "tap where it goes along the line",
+        g:
+          v.g ??
+          (["absorb", "detect"].includes(k) ? "Measuring" : "Potential pieces"),
+        help: v.help ?? "tap where it goes along the line",
       })),
       {
         k: "packet",
@@ -182,6 +186,7 @@
       // one piece's potential in hartree at x (a0); its parameters are in eV and nm
       const X = x / NM - p.x,
         e = (v) => v / EH;
+      if (PIECE[p.k].V) return e(PIECE[p.k].V(p, X, this.m()));
       switch (p.k) {
         case "barrier":
         case "well":
@@ -543,7 +548,7 @@
       if ("D" in p)
         out.push(
           R("depth D", "D", 0.1, 20, "eV", true),
-          R("stiffness a", "a", 2, 60, "/nm", true)
+          ...("a" in p ? [R("stiffness a", "a", 2, 60, "/nm", true)] : [])
         );
       if ("sep" in p) out.push(R("separation", "sep", 0.05, 3, "nm", true));
       if ("Z" in p) out.push(R("charge Z", "Z", 0.2, 5, "", false));
@@ -553,6 +558,8 @@
           R("period", "per", 0.05, 1, "nm", true),
           R("number of cells", "n", 2, 30, "", false)
         );
+      for (const [k, ...r] of PIECE[p.k].knobs ?? [])
+        out.push(R(r[0], k, ...r.slice(1)));
       if (p.k === "detect")
         out.push({ label: "Measure now", button: () => this.measure(p) });
       return out;

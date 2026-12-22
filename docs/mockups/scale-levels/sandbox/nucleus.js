@@ -143,7 +143,8 @@
       A: 231,
       u: 231.0363043,
       half: 25.52 * 3600,
-      mode: "stop",
+      mode: "b-",
+      d: "Pa231",
     },
     Th234: {
       name: "thorium-234",
@@ -151,7 +152,8 @@
       A: 234,
       u: 234.0436014,
       half: 24.1 * 86400,
-      mode: "stop",
+      mode: "b-",
+      d: "Pa234",
     },
     U235: {
       name: "uranium-235",
@@ -168,7 +170,8 @@
       A: 236,
       u: 236.0455682,
       half: 2.342e7 * Y,
-      mode: "stop",
+      mode: "a",
+      d: "Th232",
     },
     U238: {
       name: "uranium-238",
@@ -194,9 +197,12 @@
       A: 239,
       u: 239.052939,
       half: 2.356 * 86400,
-      mode: "stop",
+      mode: "b-",
+      d: "Pu239",
     },
   };
+  const OWN = new Set(Object.keys(NU));
+  Object.assign(NU, SB.more?.nucleus.nuclides);
   for (const v of Object.values(NU)) {
     v.M = v.u * UM - v.Z * MEM; // the bare nucleus
     v.R = v.A === 1 ? 0.85 : 1.2 * Math.cbrt(v.A);
@@ -244,6 +250,8 @@
     [a, b]
       .sort((x, y) => (x === "n" ? -1 : y === "n" ? 1 : x < y ? -1 : 1))
       .join("+");
+  for (const [k, v] of Object.entries(SB.more?.nucleus.reactions ?? {}))
+    RX[key(...k.split("+"))] = v;
   // the electron's mean share of Q, from the allowed shape
   const meanShare = (Q) => {
     let a = 0,
@@ -311,11 +319,19 @@
         "Po210",
         "U235",
         "U238",
+        ...Object.keys(NU).filter((k) => !OWN.has(k)),
       ].map((k) => ({
         k,
         name: NU[k].name,
-        g: NU[k].A <= 4 ? "Light" : NU[k].A <= 30 ? "Medium" : "Heavy",
-        help: `${NU[k].half ? "unstable, " : ""}tap: at rest; drag: thrown (energy from the length)`,
+        g:
+          NU[k].A <= 4
+            ? "Light"
+            : NU[k].A <= 30
+              ? "Medium"
+              : NU[k].A <= 150
+                ? "Heavy"
+                : "Heaviest",
+        help: `${NU[k].half ? `half-life ${SB.si(NU[k].half / (NU[k].half > YEAR ? YEAR : 1), NU[k].half > YEAR ? "years" : "s")}; ` : "stable; "}tap: at rest; drag: thrown (energy from the length)`,
       })),
       {
         k: "emit",
@@ -853,7 +869,9 @@
                   if (
                     !this.react([n, t], x.c.out, {
                       fission: x.c.fission,
-                      sep: x.c.fission ? (KE2 * 56 * 36) / 165 : undefined,
+                      sep: x.c.fission
+                        ? (KE2 * NU[x.c.out[0]].Z * NU[x.c.out[1]].Z) / 165
+                        : undefined,
                     })
                   )
                     this.pairs.set(pairK, Math.sqrt(sr / Math.PI));
@@ -1305,7 +1323,7 @@
         cnt = {};
       for (const p of this.b) cnt[p.k] = (cnt[p.k] ?? 0) + 1;
       let h = `<h3>Nuclei, built by you</h3><table>
-        <tr><td>here now</td><td class="num">${
+        <tr><td>here now</td><td class="num" style="white-space:normal">${
           Object.entries(cnt)
             .map(([k, n]) => `${n} ${NU[k].name}`)
             .join(", ") || "nothing"

@@ -104,6 +104,17 @@
     "sss|3": ["Ω", 1.67245, 8.21e-11],
     "cdu|1": ["Λ_c", 2.28646, 2.026e-13],
     "bdu|1": ["Λ_b", 5.61957, 1.468e-12],
+    "cuu|1": ["Σ_c", 2.45397, -0.00189],
+    "cdd|1": ["Σ_c", 2.45375, -0.00183],
+    "csu|1": ["Ξ_c", 2.46771, 4.53e-13],
+    "cds|1": ["Ξ_c", 2.47044, 1.504e-13],
+    "css|1": ["Ω_c", 2.6952, 2.73e-13],
+    "ccu|1": ["Ξ_cc", 3.6216, 2.56e-13],
+    "buu|1": ["Σ_b", 5.81056, -0.005],
+    "bdd|1": ["Σ_b", 5.81564, -0.0053],
+    "bsu|1": ["Ξ_b", 5.7919, 1.48e-12],
+    "bds|1": ["Ξ_b", 5.797, 1.572e-12],
+    "bss|1": ["Ω_b", 6.0458, 1.64e-12],
   };
   // some barred letters exist ready-made: one spelling for all
   for (const k of Object.keys(PDG)) PDG[k.normalize("NFD")] = PDG[k];
@@ -758,6 +769,8 @@
       },
     ],
     presets: [],
+    hadron,
+    free: mkFree,
     clock() {
       return `1 s on screen = ${this.o.rate.toFixed(2)} fm/c = ${SB.plain(fmtE(this.o.rate * FMC, 2))} s`;
     },

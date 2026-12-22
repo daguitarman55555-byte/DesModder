@@ -48,6 +48,7 @@
     },
     Ps: { name: "Positronium (e⁺ e⁻)", Z: 1, M: ME, l: ME, col: "#c53030" },
   };
+  Object.assign(SPC, SB.more?.atom);
   // radial integrals ∫R_nl R_n'l' r³ dr in units of a (universal for every hydrogen-like atom)
   const NMAX = 6,
     RI = {};
@@ -77,9 +78,10 @@
       ...Object.entries(SPC).map(([k, v]) => ({
         k,
         name: v.name,
-        g: "Atoms",
-        help:
-          k === "Ps"
+        g: v.g ?? "Atoms",
+        help: v.help
+          ? v.help
+          : k === "Ps"
             ? "an electron and a positron: it annihilates"
             : k === "muH"
               ? "a muon 207× heavier than an electron, 186× closer in"
@@ -437,7 +439,13 @@
         this.ev.ann = (this.ev.ann ?? 0) + 1;
       } else if (e.kind === "mudecay") {
         this.flashes.push({ x: at.x, y: at.y, ang: 0, t: 0.8, kind: "ion" });
-        Object.assign(at, { sp: "H", n: 0 });
+        // muonium loses its middle; the others keep the nucleus, bare
+        if (at.sp === "Mu") this.atoms = this.atoms.filter((a) => a !== at);
+        else
+          Object.assign(at, {
+            sp: { muD: "D", muHe: "He" }[at.sp] ?? "H",
+            n: 0,
+          });
         this.ev.mudecay = (this.ev.mudecay ?? 0) + 1;
       }
     },
@@ -499,7 +507,7 @@
         Ry = RY * (this.mu(at.sp) / ME);
       if (!at.n) {
         // Kramers: σ_n = 2.105×10⁻²⁶ m² · n·I_n² / (E(I_n + E))
-        if (at.sp === "Ps" || at.sp === "muH") return out;
+        if (at.sp === "Ps" || S.decay) return out;
         for (let n = 1; n <= NMAX; n++) {
           const In = (S.Z * S.Z * Ry) / (n * n);
           out.push({
@@ -580,7 +588,7 @@
         m: 0,
         ortho: sp === "Ps" && Math.random() < 0.75,
       };
-      if (sp === "muH") {
+      if (SPC[sp].caught ?? sp === "muH") {
         // a muon is caught high up (near n ≈ 14 in reality; n = 6 here) and cascades down, giving X-rays
         let r = Math.random() * 36;
         for (let l = 0; l < 6; l++)
@@ -1361,5 +1369,7 @@
       },
     ],
   ];
+  /** a part's colour, for the list of parts */
+  AT.look = (k) => SPC[k]?.col;
   SB.atom = AT;
 })();

@@ -195,12 +195,14 @@
       this.epoch++;
       pool.queue.length = 0;
     },
-    place(k, x, y) {
+    /** z: metres out of the page, for whole molecules placed at a known shape */
+    place(k, x, y, _dx, _dy, _dragged, z) {
       const Z = SYM.indexOf(k) + 1,
         X = x / BOHR,
-        Y = y / BOHR;
+        Y = y / BOHR,
+        Zz = z / BOHR;
       for (const a of this.atoms)
-        if (Math.hypot(a.x - X, a.y - Y) < 0.5)
+        if (Math.hypot(a.x - X, a.y - Y, z === undefined ? 0 : a.z - Zz) < 0.5)
           return "Two nuclei cannot be put in one place.";
       const a = {
         k,
@@ -210,7 +212,7 @@
         x: X,
         y: Y,
         // a hair off the plane, so that a shape in three dimensions can open up
-        z: (Math.random() - 0.5) * 0.16,
+        z: z === undefined ? (Math.random() - 0.5) * 0.16 : Zz,
         v: [0, 0, 0],
       };
       a.sx = a.x;
@@ -1149,5 +1151,9 @@
       },
     ],
   ];
+  B.look = (k) => {
+    const Z = SYM.indexOf(k) + 1;
+    return Z ? [lighter(colour(Z)), colour(Z)] : null;
+  };
   SB.chem = B;
 })();

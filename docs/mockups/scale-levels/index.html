@@ -281,12 +281,76 @@
         border-color: #2b6cb0;
         color: #fff;
       }
+      .pal button i {
+        display: inline-block;
+        width: 11px;
+        height: 11px;
+        border-radius: 50%;
+        margin-right: 5px;
+        vertical-align: -1px;
+        box-shadow: 0 0 0 1px rgba(45, 55, 72, 0.25);
+      }
+      .find {
+        display: flex;
+        gap: 6px;
+        margin: 8px 0 4px;
+      }
+      .find input {
+        flex: 1;
+        min-width: 0;
+        border: 1px solid #cbd5e0;
+        border-radius: 7px;
+        padding: 6px 10px;
+        font: 13.5px system-ui;
+      }
+      .find input:focus-visible,
+      .grp:focus-visible {
+        outline: 2px solid #3182ce;
+        outline-offset: 1px;
+      }
+      .find button {
+        border: 1px solid #cbd5e0;
+        background: #fff;
+        border-radius: 7px;
+        padding: 6px 10px;
+        font: 13px system-ui;
+        cursor: pointer;
+      }
+      .find button.on {
+        background: #1a202c;
+        border-color: #1a202c;
+        color: #fff;
+      }
+      .placing {
+        margin: 2px 0 6px;
+        font-size: 12.5px;
+        color: #4a5568;
+      }
       .grp {
-        font: 600 11px system-ui;
-        color: #718096;
-        text-transform: uppercase;
-        letter-spacing: 0.04em;
-        margin-top: 6px;
+        display: flex;
+        width: 100%;
+        border: 0;
+        border-top: 1px solid #edf2f7;
+        background: none;
+        padding: 7px 2px;
+        text-align: left;
+        font: 600 13px system-ui;
+        color: #2d3748;
+        cursor: pointer;
+      }
+      .grp:hover {
+        background: #f7fafc;
+      }
+      .grp span {
+        width: 16px;
+        color: #a0aec0;
+      }
+      .grp em {
+        margin-left: auto;
+        font:
+          12px ui-monospace,
+          monospace;
+        color: #a0aec0;
       }
       button.act {
         border: 1px solid #cbd5e0;
@@ -329,7 +393,8 @@
         font-size: 1.2em;
       }
       .eq {
-        overflow: hidden;
+        overflow: auto hidden;
+        scrollbar-width: thin;
       }
     </style>
     <link
@@ -2885,11 +2950,30 @@
         b.onclick = () => (target = Math.log10(LEVELS[i].width));
         levelsEl.append(b);
       });
+      // names on the rail keep a line's height between them, however close their sizes are
+      const ticks = [];
+      function spaceTicks() {
+        const h = rail.clientHeight || 1,
+          at = LEVELS.map(
+            (L) => (h * (ZMAX - Math.log10(L.width))) / (ZMAX - ZMIN)
+          ),
+          gap = 16;
+        for (let it = 0; it < 60; it++)
+          for (let i = 1; i < at.length; i++) {
+            const d = gap - (at[i] - at[i - 1]);
+            if (d > 0) {
+              at[i] += d / 2;
+              at[i - 1] -= d / 2;
+            }
+          }
+        ticks.forEach((t, i) => (t.style.top = `${at[i]}px`));
+      }
+      new ResizeObserver(spaceTicks).observe(rail);
       LEVELS.forEach((L) => {
         const t = document.createElement("div");
+        ticks.push(t);
         t.className = "tick";
         t.textContent = `${L.name} 10${sup(L.pow)}`;
-        t.style.top = `${(100 * (ZMAX - Math.log10(L.width))) / (ZMAX - ZMIN)}%`;
         rail.append(t);
       });
       stage.addEventListener(
@@ -3124,8 +3208,119 @@
           const k = d.querySelector(".katex"),
             w = k?.scrollWidth ?? 0;
           if (w > d.clientWidth && d.clientWidth)
-            d.style.fontSize = `${Math.max(0.55, d.clientWidth / w) * 100}%`;
+            d.style.fontSize = `${Math.max(0.7, d.clientWidth / w) * 100}%`;
         }
+      }
+      /** what is typed in the search box and which groups are open, kept for each level */
+      const shelf = {};
+      /** the parts: a search box over groups that fold, each part with its own colour */
+      function buildPalette(B, key) {
+        const st = (shelf[key] ??= { q: "", open: null }),
+          groups = new Map();
+        for (const it of B.items) {
+          if (!groups.has(it.g)) groups.set(it.g, []);
+          groups.get(it.g).push(it);
+        }
+        st.open ??= new Set([groups.keys().next().value]);
+        const now = B.items.find((i) => i.k === tool),
+          top = document.createElement("div");
+        top.className = "find";
+        const sel = document.createElement("button");
+        sel.textContent = "↖ Move";
+        sel.title = "Select and move what is there";
+        sel.className = tool ? "" : "on";
+        sel.onclick = () => {
+          tool = null;
+          buildControls();
+        };
+        const box = document.createElement("input");
+        box.type = "search";
+        box.placeholder = `Search ${B.items.length} parts`;
+        box.setAttribute("aria-label", "Search the parts");
+        box.value = st.q;
+        top.append(sel, box);
+        const say = document.createElement("p");
+        say.className = "placing";
+        say.textContent = now
+          ? `Placing ${now.name}: tap the view. Drag to aim or throw.`
+          : "Pick a part, then tap the view.";
+        const list = document.createElement("div");
+        const chip = (it) => {
+          const b = document.createElement("button"),
+            col = it.col ?? B.look?.(it.k);
+          if (col) {
+            const dot = document.createElement("i");
+            dot.style.background = Array.isArray(col)
+              ? `radial-gradient(circle at 35% 30%, ${col[0]}, ${col[1]} 75%)`
+              : col;
+            b.append(dot);
+          }
+          b.append(it.name);
+          b.title = SB.plain(it.help ?? "");
+          b.className = tool === it.k ? "on" : "";
+          b.onclick = () => {
+            tool = tool === it.k ? null : it.k;
+            B.sel = null;
+            buildControls();
+          };
+          return b;
+        };
+        const fill = () => {
+          list.replaceChildren();
+          const q = st.q.trim().toLowerCase(),
+            hit = (it) =>
+              q
+                .split(/\s+/)
+                .every((w) =>
+                  `${it.name} ${it.g} ${it.help ?? ""} ${it.k}`
+                    .toLowerCase()
+                    .includes(w)
+                );
+          let any = 0;
+          for (const [g, all] of groups) {
+            const its = q ? all.filter(hit) : all;
+            if (!its.length) continue;
+            any += its.length;
+            const open = q || st.open.has(g),
+              head = document.createElement("button");
+            head.className = "grp";
+            head.setAttribute("aria-expanded", String(!!open));
+            head.innerHTML = `<span>${open ? "▾" : "▸"} </span>`;
+            head.append(g);
+            const n = document.createElement("em");
+            n.textContent = its.length;
+            head.append(n);
+            head.onclick = () => {
+              if (st.open.has(g)) st.open.delete(g);
+              else st.open.add(g);
+              fill();
+            };
+            list.append(head);
+            if (!open) {
+              // a folded group still shows the part in hand
+              const held = its.find((it) => it.k === tool);
+              if (!held) continue;
+              list.append(
+                Object.assign(document.createElement("div"), {
+                  className: "pal",
+                })
+              );
+              list.lastChild.append(chip(held));
+              continue;
+            }
+            const row = document.createElement("div");
+            row.className = "pal";
+            row.append(...its.map(chip));
+            list.append(row);
+          }
+          if (!any) list.textContent = "Nothing here has that name.";
+        };
+        box.oninput = () => {
+          st.q = box.value;
+          fill();
+        };
+        fill();
+        controlsEl.append(top, say, list);
       }
       function buildControls() {
         const L = LEVELS[cur],
@@ -3156,46 +3351,7 @@
         }
         const B = SBof(L);
         if (B) {
-          // the palette, grouped
-          const h = document.createElement("h3");
-          h.textContent = tool
-            ? `Placing: ${B.items.find((i) => i.k === tool)?.name} — tap the view (drag to aim or throw)`
-            : "Parts — pick one, then tap the view";
-          controlsEl.append(h);
-          const groups = {};
-          for (const it of B.items) (groups[it.g] ??= []).push(it);
-          const pal = document.createElement("div");
-          pal.className = "pal";
-          const sel = document.createElement("button");
-          sel.textContent = "↖ Select / move";
-          sel.className = tool ? "" : "on";
-          sel.onclick = () => {
-            tool = null;
-            buildControls();
-          };
-          pal.append(sel);
-          controlsEl.append(pal);
-          for (const [g, list] of Object.entries(groups)) {
-            const gl = document.createElement("div");
-            gl.className = "grp";
-            gl.textContent = g;
-            controlsEl.append(gl);
-            const row = document.createElement("div");
-            row.className = "pal";
-            for (const it of list) {
-              const b = document.createElement("button");
-              b.textContent = it.name;
-              b.title = SB.plain(it.help ?? "");
-              b.className = tool === it.k ? "on" : "";
-              b.onclick = () => {
-                tool = tool === it.k ? null : it.k;
-                B.sel = null;
-                buildControls();
-              };
-              row.append(b);
-            }
-            controlsEl.append(row);
-          }
+          buildPalette(B, L.key);
           if (tool) {
             const help = document.createElement("p");
             help.className = "note";
@@ -3506,6 +3662,7 @@
       });
     </script>
     <script src="sandbox/core.js"></script>
+    <script src="sandbox/catalog.js"></script>
     <script src="sandbox/space.js"></script>
     <script src="sandbox/beam.js"></script>
     <script src="sandbox/cells.js"></script>
@@ -3518,6 +3675,7 @@
     <script src="sandbox/bond.js"></script>
     <script src="sandbox/nucleus.js"></script>
     <script src="sandbox/quark.js"></script>
+    <script src="sandbox/more.js"></script>
     <script>
       // build mode starts with an example on every level, so there is always something to see
       // every example starts from the default settings, so a field or thermostat left on by the last one cannot leak in
