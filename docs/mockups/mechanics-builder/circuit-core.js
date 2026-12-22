@@ -275,6 +275,7 @@ const Circuit = (() => {
    */
   const DEV = {
     clock: { ins: () => 0, run: (S) => [S.tick ? 1 : 0] },
+    high: { ins: () => 0, run: () => [1] },
     dff: {
       ins: () => 2,
       run(S, v) {
@@ -390,6 +391,12 @@ const Circuit = (() => {
         X: num("columns, 2 to the", "", 3, 1),
         Y: num("rows, 2 to the", "", 3, 1),
       },
+    },
+    high: {
+      name: "Always on",
+      pins: [[1, 0]],
+      group: "Logic (5 V)",
+      props: {},
     },
     probe: {
       name: "Signal light",
@@ -1061,11 +1068,14 @@ const Circuit = (() => {
     /** moves everything on by h; motors read S.om and leave S.bar, mean current */
     step(h) {
       // logic is far quicker than the rest: up to 200 gate delays in a step
+      // a clock quicker than the step ticks several times in it
       for (const c of this.clocks) {
-        const tick = (this.t * c.props.f) % 1 >= 0.5;
-        if (tick !== !!c.S.tick) {
-          c.S.tick = tick;
+        const S = c.S;
+        S.ph = Math.min(20, (S.ph ?? 0) + 2 * h * c.props.f);
+        for (; S.ph >= 1; S.ph--) {
+          S.tick = !S.tick;
           this.queue.add(c);
+          if (S.ph >= 2) this.logic(200);
         }
       }
       for (const net of this.mixed) this.read(net);

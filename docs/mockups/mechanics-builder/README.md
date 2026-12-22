@@ -232,3 +232,27 @@ no resistance; the dots in a wire move with the logarithm of its current; a
 water wheel meets each drop once, without a splash; motor and mechanics swap
 torque and speed once a step (2880 a second). The precise mode leaves circuits
 out.
+
+### CPU, computer and GPU
+
+Three presets in `circuit-chips.js`, each with _Watch it being built_, which
+draws every sheet from the first gate up and then switches it on.
+
+- **CPU made of gates.** 8 bits, one bus, after the SAP-1 of Malvino and Ben
+  Eater: 1160 parts. Fetch takes two steps; the control chip looks up the rest
+  by instruction, step and flags. Instructions: NOP, LDA, ADD, SUB, STA, LDI,
+  JMP, JC, JZ, JI (jump if the input is on), OTM (to the machine port), OUT,
+  HLT. The low four bits are the address.
+- **Computer that runs a hoist.** That CPU as one chip, with memory, a dot
+  screen, two sensors, and a transistor, relay and motor that lift a load.
+- **GPU made of gates.** After tiny-gpu: 6939 parts. A dispatcher hands out the
+  8 × 8 dots four at a time, one scheduler steps through a 12-instruction
+  kernel, four lanes run it in lockstep, and the memory controller writes one
+  dot a tick.
+
+Checked: 1333 random instructions against a plain emulator, 17 GPU pictures
+against the formula, dot for dot.
+
+The program memory and the control store are ready-made memories, as on Eater's
+boards; everything else is gates and flip-flops. Loading a preset sets its own
+chips back to how they came.

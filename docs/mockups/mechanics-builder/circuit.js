@@ -11,7 +11,8 @@
  */
 const ckt = {
   comps: [],
-  wires: [], // [[id, pin], [id, pin], where the bend is from 0 to 1]
+  // [[id, pin], [id, pin], where it bends: from 0 to 1, or [steps from the start]]
+  wires: [],
   defs: new Map(), // chips by name; every copy of a chip shares one drawing
   path: [], // chips opened, outermost first
   u: 0.25, // metres per grid step
@@ -66,6 +67,12 @@ const pinWay = (c, k) => {
 function route(a, b, wa, wb, f = 0.5) {
   const [x0, y0] = a,
     [x1, y1] = b;
+  if (Array.isArray(f)) {
+    // out by so many steps, along, and back
+    if (wa === 2)
+      return [a, [x0, y0 + f[0] * ckt.u], [x1, y0 + f[0] * ckt.u], b];
+    return [a, [x0 + f[0] * ckt.u, y0], [x0 + f[0] * ckt.u, y1], b];
+  }
   if (Math.abs(x0 - x1) < 1e-6 || Math.abs(y0 - y1) < 1e-6) return [a, b];
   wa ||= wb ? 3 - wb : 1;
   wb ||= 3 - wa;
@@ -136,7 +143,19 @@ function portsOf(def) {
           y: c.y,
         });
     }
-  return [...seen.values()].sort((a, b) => b.y - a.y);
+  // a chip can say its order; pins added later come after
+  const [left, right] = def.order ?? [[], []],
+    rank = (p) => {
+      const i = left.indexOf(p.name),
+        j = right.indexOf(p.name);
+      if (i >= 0) p.side = -1;
+      if (j >= 0) p.side = 1;
+      return i >= 0 ? i : j >= 0 ? j : 1e3 - p.y;
+    };
+  return [...seen.values()]
+    .map((p) => ({ k: rank(p), ...p }))
+    .sort((a, b) => a.k - b.k)
+    .map(({ name, at, side }) => ({ name, at, side }));
 }
 /** after a chip's drawing changed: its pins may have moved on every copy */
 function refreshChip(def) {
@@ -306,6 +325,7 @@ function pack(s = ckt) {
     defs: [...ckt.defs.values()].map((d) => ({
       name: d.name,
       ports: d.ports,
+      order: d.order,
       ...lean(d),
     })),
   });
@@ -403,7 +423,12 @@ const circuitEnv = {
         const at = posOf(p.id);
         if (at && Math.hypot(at[0] - c.x, at[1] - c.y) < c.props.reach + 0.2)
           return true;
-      }
+      } else if (p.type === "pulley")
+        for (const slot of ["a", "b"]) {
+          const at = posOf(`${p.id}:${slot}`);
+          if (at && Math.hypot(at[0] - c.x, at[1] - c.y) < c.props.reach + 0.2)
+            return true;
+        }
     return false;
   },
 };
@@ -557,6 +582,7 @@ function clearCircuit() {
     board: null,
     sun: 1000,
   });
+  show = null;
   ckt.sel.clear();
   document.getElementById("hint").style.display = "";
   rewire();
@@ -568,14 +594,14 @@ const syncSun = () => {
 };
 
 // ---------------------------------------------------------------- editing
-const snap = (x) => Math.round(x / ckt.u) * ckt.u;
+const snap = (x) => (Math.round((2 * x) / ckt.u) * ckt.u) / 2;
 function addComp(type, x, y, props = {}, extra = {}) {
   const def = Circuit.PARTS[type].props;
   const c = {
     id: "c" + ckt.next++,
     type,
-    x: snap(x),
-    y: snap(y),
+    x,
+    y,
     r: 0,
     props: {
       ...Object.fromEntries(Object.entries(def).map(([k, v]) => [k, v.def])),
@@ -598,6 +624,7 @@ function addWire(a, b, f) {
 function placeCircuit(type, m) {
   remember();
   let c;
+  m = { x: snap(m.x), y: snap(m.y) };
   if (type.startsWith("chip:")) {
     const def = ckt.defs.get(type.slice(5));
     if (!def) return;
@@ -658,7 +685,7 @@ function wireNear(e, max = 6) {
 /** a dot in the middle of a wire, so another can join it there */
 function splitWire(W, m) {
   const s = sheet(),
-    J = addComp("label", m.x, m.y, { name: "" });
+    J = addComp("label", snap(m.x), snap(m.y), { name: "" });
   s.wires.splice(s.wires.indexOf(W), 1);
   s.wires.push([W[0], [J.id, 0]], [[J.id, 0], W[1]]);
   return [J.id, 0];
@@ -683,6 +710,7 @@ function groupOf([id, k]) {
 let cdrag = null;
 function circuitDown(e) {
   if (e.button || ropeDraft) return false;
+  if (show) stopShow();
   const s = sheet();
   if (!s.comps.length && !e.shiftKey) return false;
   const m = toMath(e);
@@ -786,7 +814,7 @@ function circuitUp(e) {
       const W = wireNear(e, 10);
       to = W
         ? splitWire(W, m)
-        : [addComp("label", m.x, m.y, { name: "" }).id, 0];
+        : [addComp("label", snap(m.x), snap(m.y), { name: "" }).id, 0];
     }
     const A = d.shift ? groupOf(d.from) : [d.from],
       B = d.shift ? groupOf(to) : [to];
@@ -871,7 +899,8 @@ function turnChosen() {
 window.addEventListener("keydown", (e) => {
   if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || ropeDraft) return;
   const ctrl = e.ctrlKey || e.metaKey;
-  if (e.key === "Escape" && ckt.path.length) closeChip();
+  if (show && e.key === "Escape") stopShow();
+  else if (e.key === "Escape" && ckt.path.length) closeChip();
   else if ((e.key === "Delete" || e.key === "Backspace") && deleteChosen());
   else if (ctrl && e.key === "z" && ckt.undo.length) undoCircuit();
   else if (ctrl && e.key === "d" && ckt.sel.size) copyChosen();
@@ -967,14 +996,15 @@ function drawCircuit(m, dt) {
     B = ckt.board;
   octx.lineJoin = octx.lineCap = "round";
   // wires, in one path a colour
-  const T = B && k > 3 ? wireCurrents() : null;
+  const T = B && k > 3 && !show ? wireCurrents() : null;
   const looks = { hi: [], lo: [], ink: [], sel: [] },
     live = [];
   s.wires.forEach((W, i) => {
     const path = wirePath(W, s);
-    if (!path) return;
-    const pts = path.map((p) => m.px(...p));
-    const net = B ? netOf(W[0]) : 0;
+    if (!path || (show && !show.wires.has(W))) return;
+    let pts = path.map((p) => m.px(...p));
+    if (show) pts = partOf(pts, show.wires.get(W));
+    const net = B && !show ? netOf(W[0]) : 0;
     const plain = B && net && B.plain[net];
     if (W === ckt.selWire) looks.sel.push(pts);
     looks[plain ? (B.lv[net] ? "hi" : "lo") : "ink"].push(pts);
@@ -993,7 +1023,7 @@ function drawCircuit(m, dt) {
   const lw = Math.max(0.6, Math.min(2, k * 0.1));
   stroke(looks.sel, "rgba(213,63,140,0.35)", lw + 6);
   stroke(looks.lo, LOW, lw);
-  stroke(looks.ink, INK, lw);
+  stroke(looks.ink, show ? LOW : INK, lw);
   stroke(looks.hi, HIGH, lw * 1.25);
   // charge: dots go the way current is counted, faster for more of it
   octx.fillStyle = CHARGE;
@@ -1016,10 +1046,11 @@ function drawCircuit(m, dt) {
       at -= L;
     }
   }
-  for (const c of s.comps) drawComp(m, c, k);
+  for (const c of s.comps) if (!show || show.parts.has(c.id)) drawComp(m, c, k);
   drawLinks(m, k);
   if (cdrag?.moved) drawDraft(m, k);
-  if (ckt.path.length) {
+  if (show) drawCaption();
+  else if (ckt.path.length) {
     octx.fillStyle = INK;
     octx.font = "600 14px system-ui";
     octx.textAlign = "left";
@@ -1097,6 +1128,134 @@ function drawLinks(m) {
     octx.stroke();
   }
   octx.setLineDash([]);
+}
+
+// ---------------------------------------------------------------- being built
+/*
+ * A circuit drawn from nothing: each chip's own sheet first, gate by gate and
+ * wire by wire, then the sheet they all go on. Nothing is faked: it is the real
+ * drawing, uncovered in the order it would be made, and switched on at the end.
+ */
+let show = null;
+/** parts and wires in the order a person would add them */
+function buildOrder(s) {
+  const out = [],
+    here = new Set(),
+    words = new Set(s.comps.filter((c) => c.type === "label").map((c) => c.id)),
+    left = new Set(s.wires);
+  for (const c of s.comps) {
+    if (words.has(c.id)) continue;
+    here.add(c.id);
+    out.push([c]);
+    for (let more = true; more; ) {
+      more = false;
+      for (const W of left) {
+        const [a, b] = [here.has(W[0][0]), here.has(W[1][0])];
+        // dots and names come with the wire that leads to them
+        if (
+          !(a && b) &&
+          !(a && words.has(W[1][0])) &&
+          !(b && words.has(W[0][0]))
+        )
+          continue;
+        left.delete(W);
+        const ends = [];
+        for (const e of [W[0], W[1]])
+          if (!here.has(e[0])) {
+            here.add(e[0]);
+            ends.push(e[0]);
+          }
+        out.push([null, W, ends, b && !a]);
+        more = true;
+      }
+    }
+  }
+  return out;
+}
+/** sheets: [chip name or null for the whole, words to show, seconds] */
+function startShow(sheets) {
+  const kept = [...view];
+  playing = false;
+  show = { sheets, t: 0, at: -1, view: kept };
+  document.getElementById("hint").style.display = "none";
+  showAt(0);
+}
+function stopShow() {
+  if (!show) return;
+  const v = show.view;
+  show = null;
+  ckt.path = [];
+  document.getElementById("hint").style.display = "";
+  fitBounds(v);
+  resetCircuit();
+  playing = true;
+  syncPlay();
+}
+function showAt(t) {
+  show.t = t;
+  let i = 0,
+    from = 0;
+  while (i < show.sheets.length && t >= from + show.sheets[i][2])
+    from += show.sheets[i++][2];
+  if (i >= show.sheets.length) return stopShow();
+  const [name, , secs] = show.sheets[i];
+  if (i !== show.at) {
+    show.at = i;
+    const def = name && ckt.defs.get(name);
+    ckt.path = def ? [{ chip: { id: "", props: { def } } }] : [];
+    ckt.sel.clear();
+    if (def) fitCircuit();
+    else fitBounds(show.view);
+    show.order = buildOrder(sheet());
+  }
+  // the last bit of each sheet's time is for looking at it
+  const n = show.order.length,
+    p = Math.min(1, (t - from) / (secs - 1.2)) * n;
+  show.parts = new Set();
+  show.wires = new Map();
+  for (let k = 0; k < Math.min(n, Math.ceil(p)); k++) {
+    const [c, W, ends, back] = show.order[k],
+      f = Math.min(1, p - k);
+    if (c) show.parts.add(c.id);
+    else {
+      show.wires.set(W, back ? -f : f);
+      if (f === 1) for (const e of ends) show.parts.add(e);
+    }
+  }
+}
+/** the first part of a path, by length; a negative share starts at its end */
+function partOf(pts, f) {
+  if (f < 0) return partOf([...pts].reverse(), -f);
+  if (f >= 1) return pts;
+  const lens = pts
+    .slice(1)
+    .map((p, i) => Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]));
+  let go = f * lens.reduce((a, b) => a + b, 0);
+  const out = [pts[0]];
+  for (let i = 0; i < lens.length; i++) {
+    if (go >= lens[i]) out.push(pts[i + 1]);
+    else {
+      const k = go / (lens[i] || 1);
+      out.push([
+        pts[i][0] + k * (pts[i + 1][0] - pts[i][0]),
+        pts[i][1] + k * (pts[i + 1][1] - pts[i][1]),
+      ]);
+      break;
+    }
+    go -= lens[i];
+  }
+  return out;
+}
+function drawCaption() {
+  const [, words] = show.sheets[show.at];
+  octx.font = "600 17px system-ui";
+  octx.textAlign = "left";
+  octx.textBaseline = "middle";
+  const wide = octx.measureText(words).width;
+  octx.fillStyle = "rgba(26,32,44,0.9)";
+  octx.fillRect(12, 12, wide + 28, 36);
+  octx.fillStyle = "#fff";
+  octx.fillText(words, 26, 31);
 }
 
 // ---------------------------------------------------------------- symbols
@@ -1321,6 +1480,10 @@ const SYM = {
     line(c, 0.8, 0, 2, 0);
     line(c, 0, 1, 0, 0.38);
   },
+  high(c) {
+    line(c, 1, 0, 0, 0, 0, 0.5);
+    line(c, -0.5, 0.5, 0.5, 0.5);
+  },
   probe(c, o, S, lit) {
     line(c, -1, 0, -0.45, 0);
     if (lit) glow(c, 1.1, "rgba(217,69,43,0.6)");
@@ -1491,8 +1654,13 @@ function words(m, c, S, X, Y, k, hx, hy) {
   else if (c.type === "dff") say("D", X - 0.95 * k, Y - k, 0.6);
   else if (c.type === "hex")
     say((S?.show ?? 0).toString(16).toUpperCase(), X, Y, 3);
-  else if (c.type === "label" && c.props.name)
-    say(c.props.name, X, Y - 0.75 * k, 0.7);
+  else if (c.type === "label" && c.props.name) {
+    // turning it moves the word round the dot
+    const [dx, dy] = TURN[(c.r ?? 0) % 4];
+    octx.textAlign = dx > 0 ? "left" : dx < 0 ? "right" : "center";
+    say(c.props.name, X + 0.45 * dx * k, Y - 0.8 * dy * k, 0.7);
+    octx.textAlign = "center";
+  }
   if (["chip", "rom", "ram"].includes(c.type) && k > 7 && !(c.r % 2)) {
     const names = Circuit.namesOf(c);
     Circuit.pinsOf(c).forEach(([x, y], i) => {

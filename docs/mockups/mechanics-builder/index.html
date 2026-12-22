@@ -1660,6 +1660,11 @@
         ex.push(circles("mb-pins", pins, { lineWidth: 2 }));
         // gravity, as the sheets mark it
         const [l, r, , top] = view;
+        // a sheet of circuits alone needs no g
+        if (!parts.length && ckt.comps.length) {
+          liveRows = ex.filter(Boolean);
+          return;
+        }
         if (parts.some((p) => p.look === "exam" && examHost(p))) {
           liveRows = ex.filter(Boolean); // its sheet has its own g
           return;
@@ -1733,6 +1738,15 @@
           const div = document.createElement("div");
           div.className = "note";
           div.innerHTML = presetNote.html;
+          if (presetNote.build) {
+            const b = document.createElement("button");
+            b.className = "primary";
+            b.textContent = "Watch it being built";
+            b.style.margin = "4px 0 8px";
+            const { build } = presetNote;
+            b.onclick = () => startShow(build);
+            s.append(b);
+          }
           s.append(div);
         }
         renderProps(section);
@@ -3324,6 +3338,7 @@
             );
           }
         }
+        if (show) showAt(show.t + real);
         drawFrame();
         drawOverlay(playing ? real * speed : 0);
         if (now - lastLive > 120 && N) {
