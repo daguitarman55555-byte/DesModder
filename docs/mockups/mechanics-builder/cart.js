@@ -85,6 +85,8 @@ function examCart(add, state) {
       u: 0.1,
     }
   );
+  // the kick comes from real decays (leak.js); 10¹⁹ or so would not be felt
+  if (typeof setRecoil === "function") setRecoil(mc, "Po-210", 1e20);
   const carrier = put(
     mass("carrier", 6.5, 1000, 7, 0, 0, J(828, 682), 1, 1.02, 0.06),
     { u: sag(6.5, 1000) - 0.03 }

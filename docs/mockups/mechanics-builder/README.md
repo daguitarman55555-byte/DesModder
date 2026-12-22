@@ -164,6 +164,32 @@ Choices to know about:
 - Pendulum angles are measured from the world's vertical.
 - Part II is left out (wheels slipping or lifting, gear play, dry friction, heat, hysteresis): the exam does not give the inputs it needs.
 
+## Contact, friction, leaks (2026-12-21)
+
+- **Pulley.** While the rope is taut and nothing touches, one coordinate `s` and
+  its exact equation run. When a block is about to land or meet the rim, or the
+  rope would have to push, `pulley.js` hands the same positions and velocities to
+  two free blocks, a disk and a rope that only pulls. A light block jams at the
+  rim; a much heavier partner drags it over the top.
+- **Collisions button**, on by default (`contact.ts`): ground, pulley rims, bobs,
+  carts, sliding masses, channel ends, coil springs' closed length, and the tank's
+  walls. A contact is a stiff one-sided spring with Hunt-Crossley damping, whose
+  constant is solved so the bounce is the one asked for at any speed; the
+  integrator takes 12 substeps while a hit is near. Two carts with e = 0.6 leave at
+  0.4000 and 2.2000 m/s, as momentum says.
+- **Resistances.** Viscous (as before), rolling `C_rr`, static and sliding dry
+  friction, dry bearing torque, rope grip on a pulley, quadratic air drag plus
+  Stokes' term, wind, and drag in water. Each checked against its textbook result.
+  Dry friction at rest creeps by up to 2 mm/s near its limit instead of locking.
+- **Water** leaves through a hole or over the rim, pools in the bowl and slows the
+  wheels; the cart gets lighter, buoyancy falls and the jet pushes back.
+- **Recoil** comes from real nuclear masses and a count of decays.
+- **Switches** for labels, E, B, flow markers, water, current and forces.
+
+Still idealised: pendulum rods and a bob on its own cart pass in front of each
+other (they hang in different planes); blocks do not tip or spin; bodies do not
+break; a bob feels the water as lumped buoyancy, added mass and drag.
+
 ## Not yet
 
 - Strings, a gas piston with heat flow, and optics (Rafael picked them; next round).

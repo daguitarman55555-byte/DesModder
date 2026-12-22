@@ -71,6 +71,10 @@ Arrow directions are exact. Lengths are logarithmic over three decades, because 
 
 `shoot-sandboxes.cjs` takes a still of each level's examples (see its header).
 
+Every level has switches for its labels, its fields and forces, and for markers
+that glide along each field, faster where it is stronger. Markers are drawings of
+the field, not matter: nothing feels them.
+
 ## Planned (Rafael, 2026-12-21)
 
 - **Working circuits that control machinery**: switches, sensors and logic that drive motors and valves in the builder.

@@ -207,6 +207,7 @@ function drawExam(m, cart, dtSim) {
   let tilt = 0, // labels on the cart lean with it, so none collide
     halo = null;
   const text = (s, p, size = 23, align = "center", col = EX_INK, roman) => {
+    if (!layers.labels) return;
     if (tilt || halo) {
       if (u(size) < 4.5) return;
       const S = labelSprite(s, size, align, col, roman, halo);
@@ -281,6 +282,7 @@ function drawExam(m, cart, dtSim) {
 
   // ---- the ground and the bowl
   drawGround(m, cart, u);
+  drawPool(m, cart);
   {
     const arc = [];
     for (let i = 0; i <= 80; i++) {
@@ -329,6 +331,7 @@ function drawExam(m, cart, dtSim) {
   }
   // axes and gravity
   const axes = (f, x, y, a, b) => {
+    if (!layers.labels) return;
     const o = f(x, y);
     arrowTo(o, f(x + 78, y), EX_INK, 2);
     arrowTo(o, f(x, y - 78), EX_INK, 2);
@@ -337,7 +340,7 @@ function drawExam(m, cart, dtSim) {
   };
   const Page = on((x, y) => World(cx + x, cy + y), 857, 88);
   axes(Page, 109, 153, "x", "y");
-  arrowTo(Page(1649, 70), Page(1649, 145), EX_INK, 2);
+  if (layers.labels) arrowTo(Page(1649, 70), Page(1649, 145), EX_INK, 2);
   text("g", Page(1676, 105), 30);
   text("PHYSICS FINAL EXAM", Page(877, 26), 42, "center", EX_INK, "bold");
   text(
@@ -556,7 +559,7 @@ function drawExam(m, cart, dtSim) {
   const ro = H(565, 521);
   disk(ro, 60, "#fff", inkE, 2.4);
   disk(ro, 54, "#fff", inkE, 1.4);
-  if (layers.fields) {
+  if (layers.B) {
     c.save();
     path([H(414, 424), H(686, 424), H(686, 638), H(414, 638)], true);
     c.clip();
@@ -588,7 +591,7 @@ function drawExam(m, cart, dtSim) {
     // the ends of the coil are magnet poles, and swap as its current does
     const pole = motorPoles(al, ia),
       show = Math.min(1, Math.abs(ia) / 4);
-    if (layers.fields && show > 0.08) {
+    if (layers.B && show > 0.08) {
       halo = "rgba(255,255,255,.85)";
       const ink = `rgba(${B_COIL},${show})`;
       for (const x of [-22, 22]) {
@@ -636,8 +639,10 @@ function drawExam(m, cart, dtSim) {
     text("Brush", H(500, 586), 15, "right", EX_INK, true);
     text("Brush", H(612, 586), 15, "left", EX_INK, true);
     text("Commutator", H(565, 624), 15, "center", EX_INK, true);
-    arrowTo(H(503, 587), H(532, 591), EX_INK, 1.1, null, 6);
-    arrowTo(H(610, 587), H(599, 591), EX_INK, 1.1, null, 6);
+    if (layers.labels) {
+      arrowTo(H(503, 587), H(532, 591), EX_INK, 1.1, null, 6);
+      arrowTo(H(610, 587), H(599, 591), EX_INK, 1.1, null, 6);
+    }
   }
   beam([H(412, 422), H(688, 422), H(688, 640), H(412, 640)], 11, inkH, true);
   {
@@ -670,8 +675,8 @@ function drawExam(m, cart, dtSim) {
     ["(loop)", 374, 524],
   ])
     text(s, C(x, y), 16, "right", EX_INK, true);
-  arrowTo(C(378, 440), H(405, 450), EX_INK, 1.1, null, 7);
-  {
+  if (layers.labels) arrowTo(C(378, 440), H(405, 450), EX_INK, 1.1, null, 7);
+  if (layers.labels) {
     // the leader dips under the N of the pole
     const a = C(378, 490),
       k = H(428, 545),
@@ -729,7 +734,7 @@ function drawExam(m, cart, dtSim) {
       w0,
       inkE
     );
-    if (layers.fields) {
+    {
       drawInductorField(c, C(492, 347), C(545, 347), ia, 8);
       drawCapacitorField(c, (x, y) => C(587 + x, 347 + y), u(1), Qe, 2);
     }
@@ -814,7 +819,13 @@ function drawExam(m, cart, dtSim) {
     );
     text("Idealized nuclear recoil", C(861, 347), 18, "center");
     text("X (at rest)  →  Y + α", C(861, 377), 17, "center");
-    text("Q = Δmc²", C(861, 449), 17);
+    text(
+      mc.recoil
+        ? `Q = Δmc² = ${decayOf(mc.recoil.name).Q.toFixed(3)} MeV`
+        : "Q = Δmc²",
+      C(861, 449),
+      mc.recoil ? 15 : 17
+    );
     if (go < 0) {
       disk(C(767, 416), 16, EX_PALE, EX_INK, 1.8);
       text("X", C(767, 416), 18);
@@ -1040,7 +1051,7 @@ function drawExam(m, cart, dtSim) {
   };
   text("k_1", side(p0, p1, 0.45, -30), 24);
   text("k_2", side(p1, p2, 0.5, 30), 24);
-  if (layers.fields) drawNearField(m);
+  if (layers.B) drawNearField(m);
   // the pull between the magnets, from the energy itself
   const FB = magnetPull(mg, r1, r2);
   for (const [b, r, z, i] of [

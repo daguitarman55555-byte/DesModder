@@ -65,6 +65,7 @@ SB.plain = (t) =>
       .join("")
   );
 SB.text = (c, t, x, y, col = "#1a202c", size = 12, align = "left") => {
+  if (!SB.show.labels) return;
   t = SB.plain(t);
   c.font = `${size}px system-ui`;
   c.textAlign = align;
@@ -130,7 +131,7 @@ SB.disc = (c, x, y, r, col, ring) => {
 // step uses: { f(x, y) → [Fx, Fy], or z(x, y) → a field out of the page, col, name, avg }.
 // Arrow directions are exact; lengths are logarithmic over three decades, since 1/r² spans far more than a
 // linear arrow can show. avg smooths a field that flickers faster than the eye over recent frames.
-SB.show = { fields: true };
+SB.show = { fields: true, labels: true, flow: true };
 SB.drawFields = (B, c, W, H, s) => {
   if (!SB.show.fields || !B.fieldsOf) return;
   const D = Math.max(26, Math.min(44, W / 24)),
@@ -169,6 +170,7 @@ SB.drawFields = (B, c, W, H, s) => {
     if (!mags.length) return;
     mags.sort((a, b) => a - b);
     const ref = mags[Math.floor(mags.length * 0.97)];
+    if (!F.z) SB.flowMarks(B, n, F.col, c, val, { nx, ny, x0, y0, D, ref });
     c.lineCap = "round";
     // three strengths share a path each, so a full page costs three strokes
     for (let band = 0; band < 3; band++) {
@@ -230,3 +232,72 @@ SB.drawFields = (B, c, W, H, s) => {
 const FIELD_E = "192,57,43",
   FIELD_B = "44,90,160",
   FIELD_G = "91,75,138";
+
+// Markers that glide the way a field points, faster where it is stronger (Rafael, 2026-12-21). They
+// are not matter: nothing feels them. They ride on the same grid of values the arrows show, which
+// already is the total of every source of that field.
+SB.flowMarks = (B, n, col, c, val, { nx, ny, x0, y0, D, ref }) => {
+  if (!SB.show.flow) return;
+  const all = (B.flowPool ??= []),
+    count = Math.min(110, Math.round((nx * ny) / 4)),
+    pool = (all[n] ??= []),
+    now = performance.now(),
+    dt = Math.min(0.05, (now - (pool.t ?? now)) / 1000);
+  pool.t = now;
+  const w = (nx - 1) * D,
+    h = (ny - 1) * D;
+  pool.length = Math.min(pool.length, count);
+  while (pool.length < count)
+    pool.push([Math.random() * w, Math.random() * h, 3 * Math.random()]);
+  const dot = SB.markDot(col);
+  for (const p of pool) {
+    p[2] -= dt;
+    if (p[2] <= 0 || p[0] < 0 || p[1] < 0 || p[0] >= w || p[1] >= h) {
+      p[0] = Math.random() * w;
+      p[1] = Math.random() * h;
+      p[2] = 1.5 + 1.5 * Math.random();
+    }
+    // the field between the four nearest grid points
+    const i = Math.min(nx - 2, Math.floor(p[0] / D)),
+      j = Math.min(ny - 2, Math.floor(p[1] / D)),
+      u = p[0] / D - i,
+      v = p[1] / D - j,
+      k = 2 * (j * nx + i),
+      at = (o) =>
+        (1 - v) * ((1 - u) * val[k + o] + u * val[k + 2 + o]) +
+        v * ((1 - u) * val[k + 2 * nx + o] + u * val[k + 2 * nx + 2 + o]),
+      fx = at(0),
+      fy = at(1),
+      m = Math.hypot(fx, fy);
+    if (!(m > ref * 1e-3)) {
+      p[2] = 0;
+      continue;
+    }
+    const r = Math.min(1, 1 + Math.log10(m / ref) / 3),
+      sp = 14 + 70 * r;
+    p[0] += (sp * dt * fx) / m;
+    p[1] -= (sp * dt * fy) / m;
+    const R = 2.6 + 1.2 * r;
+    c.drawImage(dot, x0 + p[0] - R, y0 + p[1] - R, 2 * R, 2 * R);
+  }
+};
+SB.dots = new Map();
+SB.markDot = (col) => {
+  let S = SB.dots.get(col);
+  if (!S) {
+    S = document.createElement("canvas");
+    S.width = S.height = 32;
+    const g = S.getContext("2d");
+    for (const [R, a] of [
+      [16, 0.2],
+      [8, 0.85],
+    ]) {
+      g.fillStyle = `rgba(${col},${a})`;
+      g.beginPath();
+      g.arc(16, 16, R, 0, 7);
+      g.fill();
+    }
+    SB.dots.set(col, S);
+  }
+  return S;
+};

@@ -10,7 +10,7 @@ const str = (x, n = 22) => DD.toString(x, n);
 
 onmessage = ({ data }) => {
   try {
-    const sys = E.derive(data.parts, data.g);
+    const sys = E.derive(data.parts, data.g, data.env);
     const P = E.program(sys);
     const n = P.n;
     if (data.kind === "run") {

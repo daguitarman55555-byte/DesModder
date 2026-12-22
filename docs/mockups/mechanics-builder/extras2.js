@@ -139,7 +139,6 @@ function drawNewPart(p, n, sel, b) {
   }
   if (p.type === "pulley") {
     const { x, y, R, l1, l2 } = p.props;
-    const s = q[coordIndex(p.id, "s")];
     // support and ceiling
     b.thick.push([
       [x, y],
@@ -156,7 +155,10 @@ function drawNewPart(p, n, sel, b) {
       ]);
     b.wheels.push([x, y, R]);
     b.pins.push([x, y, 0.05]);
-    const a = -s / R;
+    // the left side going down turns it counterclockwise
+    const a = p.loose
+      ? q[coordIndex(p.id, "turn")] || 0
+      : q[coordIndex(p.id, "s")] / R;
     b.thin.push([
       [x - R * 0.9 * Math.cos(a), y - R * 0.9 * Math.sin(a)],
       [x + R * 0.9 * Math.cos(a), y + R * 0.9 * Math.sin(a)],
@@ -167,17 +169,19 @@ function drawNewPart(p, n, sel, b) {
       const t = Math.PI - (Math.PI * i) / 20;
       arc.push([x + R * Math.cos(t), y + R * Math.sin(t)]);
     }
-    b.ex.push(poly(`mb-rope-${p.id}`, arc, { lineWidth: 1.6 }));
+    if (p.loose) drawLoose(p, b);
+    else b.ex.push(poly(`mb-rope-${p.id}`, arc, { lineWidth: 1.6 }));
     for (const [slot, m, sx] of [
       ["a", p.props.m1, -1],
       ["b", p.props.m2, 1],
     ]) {
       const c = posOf(`${p.id}:${slot}`);
-      const h = 0.22 + 0.12 * Math.sqrt(m);
-      b.thin.push([
-        [x + sx * R, y],
-        [c[0], c[1] + h / 2],
-      ]);
+      const h = E.blockSize(m);
+      if (!p.loose)
+        b.thin.push([
+          [x + sx * R, y],
+          [c[0], c[1] + h / 2],
+        ]);
       b.ex.push(
         fill(
           `mb-pmass-${p.id}${slot}`,
@@ -437,7 +441,24 @@ function drawNewPart(p, n, sel, b) {
 // ================================================================ overlay
 let overlay = null,
   octx = null;
-const layers = { fields: true, water: true, current: true, forces: true };
+const layers = {
+  labels: true,
+  B: true,
+  E: true,
+  flow: true,
+  water: true,
+  current: true,
+  forces: true,
+};
+const LAYER_NAMES = {
+  labels: "labels",
+  B: "magnetic fields",
+  E: "electric fields",
+  flow: "field markers",
+  water: "water",
+  current: "current",
+  forces: "free-body arrows",
+};
 const liveWaterOn = () => layers.water;
 
 function ensureOverlay() {
@@ -460,7 +481,7 @@ function ensureOverlay() {
     box.innerHTML = Object.keys(layers)
       .map(
         (k) =>
-          `<label class="inline"><input type="checkbox" data-layer="${k}" ${layers[k] ? "checked" : ""}/> ${k === "forces" ? "free-body arrows" : k === "current" ? "current" : k}</label>`
+          `<label class="inline"><input type="checkbox" data-layer="${k}" ${layers[k] ? "checked" : ""}/> ${LAYER_NAMES[k]}</label>`
       )
       .join("");
     grid.after(box);
@@ -504,14 +525,17 @@ function drawOverlay(dtSim) {
   octx.clearRect(0, 0, W, H);
   if (!sys) return;
   const m = mapper();
+  flowClock.t += dtSim;
   try {
     paintRows(m, liveRows);
     sampleFlow(dtSim);
     const board = parts.filter((p) => p.type === "cart" && p.look === "exam");
+    if (!board.length) for (const p of parts) if (p.pool > 0) drawPool(m, p);
     for (const p of board) drawExam(m, p, dtSim);
     if (layers.water) drawWater(m, dtSim);
+    drawLeaks(m);
     // the exam draws its own field lines, under its magnets
-    if (layers.fields && !board.length) drawFields(m);
+    drawFields(m, board.length > 0);
     drawMotorFields(m);
     if (layers.current) drawCurrent(m, dtSim);
     if (layers.forces) drawForces(m);
@@ -563,7 +587,7 @@ function paintRows(m, rows) {
         c.arc(a, b, e.pointSize / 2, 0, 2 * Math.PI);
         c.fill();
       }
-      if (e.label) {
+      if (e.label && layers.labels) {
         const size = 15.5 * +(e.labelSize ?? 1),
           off = Math.max(6, (e.pointSize ?? 1) / 2 + 5);
         c.font = `${size}px "STIX Two Text",Cambria,"Times New Roman",serif`;
@@ -598,12 +622,15 @@ function fieldSources() {
     chg = [],
     unifE = [],
     unifB = [];
+  const seen = new Set(); // a body is one magnet, whatever pairs name it
   for (const o of sys.opaque)
-    if (o.kind === "dipole") {
+    if (o.kind === "dipole" && !o.cross) {
       for (const [id, mu, ang] of [
         [o.a, o.mu[0], o.angA],
         [o.b, o.mu[1], o.angB],
       ]) {
+        if (seen.has(id)) continue;
+        seen.add(id);
         const chi = ang.reduce((s, i) => s + q[i], 0);
         const r = posOf(id);
         if (r) dip.push({ r, m: [mu * Math.cos(chi), mu * Math.sin(chi)] });
@@ -654,7 +681,7 @@ function Bfield(src, x, y) {
   return [bx, by];
 }
 function traceLine(field, src, x, y, dir, view, stopNear, maxLen) {
-  const pts = [[x, y]];
+  const pts = [[x, y, Math.hypot(...field(src, x, y))]];
   const step = (view.right - view.left) / 260;
   let len = 0;
   for (let i = 0; i < 700 && len < maxLen; i++) {
@@ -670,12 +697,13 @@ function traceLine(field, src, x, y, dir, view, stopNear, maxLen) {
     x += (dir * step * fx) / f;
     y += (dir * step * fy) / f;
     len += step;
-    pts.push([x, y]);
+    pts.push([x, y, f]);
     if (x < view.left || x > view.right || y < view.bottom || y > view.top)
       break;
     if (stopNear(x, y)) break;
   }
-  return pts;
+  // always listed the way the field points
+  return dir < 0 ? pts.reverse() : pts;
 }
 function strokeLine(m, pts, color, width, arrow) {
   if (pts.length < 2) return;
@@ -713,7 +741,8 @@ function drawNearField(m, reach = 0.8, perSide = 9) {
   octx.fillStyle = "rgba(44,90,160,0.8)";
   octx.lineWidth = 1;
   octx.beginPath();
-  const heads = [];
+  const heads = [],
+    glide = [];
   for (const d of src.dip) {
     const M = Math.hypot(...d.m) || 1,
       n = [-d.m[1] / M, d.m[0] / M];
@@ -723,7 +752,7 @@ function drawNearField(m, reach = 0.8, perSide = 9) {
         for (const dir of [-1, 1]) {
           let x = d.r[0] + s * n[0],
             y = d.r[1] + s * n[1];
-          const line = [[x, y]];
+          const line = [[x, y, Math.hypot(...Bfield(src, x, y))]];
           let head = null,
             near = true;
           for (let i = 0; i < 160; i++) {
@@ -737,18 +766,25 @@ function drawNearField(m, reach = 0.8, perSide = 9) {
             f = Math.hypot(fx, fy) || 1;
             x += (dir * step * fx) / f;
             y += (dir * step * fy) / f;
-            line.push([x, y]);
+            line.push([x, y, f]);
             if (i === 0 && dir === 1 && k % 2)
               head = [x, y, Math.atan2(-fy, fx)];
-            const far = Math.min(
-              ...src.dip.map((o) => Math.hypot(x - o.r[0], y - o.r[1]))
-            );
+            let far = Infinity;
+            for (const o of src.dip)
+              far = Math.min(far, Math.hypot(x - o.r[0], y - o.r[1]));
             // the two magnets together can send a line far off: leave it out
             if (far > reach * 1.15) near = false;
             if (far < 0.1 || !near) break;
           }
           if (!near) continue;
-          line.forEach((p, i) => octx[i ? "lineTo" : "moveTo"](...m.px(...p)));
+          const px = [];
+          for (let i = 0; i < line.length; i++)
+            if (i % 3 === 0 || i === line.length - 1) {
+              const [a, b] = m.px(line[i][0], line[i][1]);
+              px.push([a, b, line[i][2]]);
+            }
+          px.forEach(([a, b], i) => octx[i ? "lineTo" : "moveTo"](a, b));
+          if (k % 4 === 2) glide.push(dir < 0 ? px.reverse() : px);
           if (head) heads.push(head);
         }
       }
@@ -762,66 +798,80 @@ function drawNearField(m, reach = 0.8, perSide = 9) {
     octx.lineTo(X - 4 * Math.cos(a + 0.5), Y - 4 * Math.sin(a + 0.5));
     octx.fill();
   }
+  flowDots(octx, glide, B_BLUE, 1.3, 26);
 }
-function drawFields(m) {
+/** every field on the board that is a total over all its sources */
+function drawFields(m, board) {
   const src = fieldSources();
   const view = m.M;
-  // E: from each charge (both ways, so a lone negative charge has lines too)
-  if (src.chg.length || src.unifE.length) {
+  const px = (L) => L.map(([x, y, f]) => [...m.px(x, y), f]);
+  // E of the charges and the plates together
+  if (layers.E && (src.chg.length || src.unifE.length)) {
     const near = (x, y) =>
       src.chg.some((c) => Math.hypot(x - c.r[0], y - c.r[1]) < 0.1);
-    for (const c of src.chg)
-      for (let k = 0; k < 14; k++) {
-        const a = (2 * Math.PI * k) / 14;
-        const sx = c.r[0] + 0.14 * Math.cos(a),
-          sy = c.r[1] + 0.14 * Math.sin(a);
-        strokeLine(
-          m,
-          traceLine(Efield, src, sx, sy, Math.sign(c.q) || 1, view, near, 30),
-          "rgba(192,57,43,0.55)",
-          1,
-          true
+    const lines = [];
+    const most = Math.max(1e-30, ...src.chg.map((c) => Math.abs(c.q)));
+    for (const c of src.chg) {
+      // lines in proportion to the charge, as Gauss's law has them
+      const n = Math.max(4, Math.round((14 * Math.abs(c.q)) / most));
+      for (let k = 0; k < n; k++) {
+        const a = (2 * Math.PI * (k + 0.5)) / n;
+        lines.push(
+          traceLine(
+            Efield,
+            src,
+            c.r[0] + 0.14 * Math.cos(a),
+            c.r[1] + 0.14 * Math.sin(a),
+            Math.sign(c.q) || 1,
+            view,
+            near,
+            30
+          )
         );
       }
+    }
+    // from the + plate to the other one, bent by any charge on the way
     for (const u of src.unifE) {
-      // straight lines between the plates, from the + plate
       const vertical = Math.abs(u.Ey) >= Math.abs(u.Ex);
-      for (let k = 0; k < 7; k++) {
-        const t = (k + 0.5) / 7;
-        const start = vertical
-          ? [u.x0 + t * (u.x1 - u.x0), u.Ey >= 0 ? u.y0 : u.y1]
-          : [u.Ex >= 0 ? u.x0 : u.x1, u.y0 + t * (u.y1 - u.y0)];
-        const end = vertical
-          ? [start[0], u.Ey >= 0 ? u.y1 : u.y0]
-          : [u.Ex >= 0 ? u.x1 : u.x0, start[1]];
-        const pts = [];
-        for (let i = 0; i <= 20; i++)
-          pts.push([
-            start[0] + ((end[0] - start[0]) * i) / 20,
-            start[1] + ((end[1] - start[1]) * i) / 20,
-          ]);
-        strokeLine(m, pts, "rgba(192,57,43,0.45)", 1, true);
+      const out = (x, y) =>
+        near(x, y) || x < u.x0 || x > u.x1 || y < u.y0 || y > u.y1;
+      for (let k = 0; k < 9; k++) {
+        const s = (k + 0.5) / 9,
+          e = 1e-3;
+        const [x, y] = vertical
+          ? [u.x0 + s * (u.x1 - u.x0), u.Ey >= 0 ? u.y0 + e : u.y1 - e]
+          : [u.Ex >= 0 ? u.x0 + e : u.x1 - e, u.y0 + s * (u.y1 - u.y0)];
+        lines.push(traceLine(Efield, src, x, y, 1, view, out, 30));
       }
     }
+    for (const L of lines) strokeLine(m, L, `rgba(${E_RED},0.5)`, 1, true);
+    flowDots(octx, lines.map(px), E_RED);
   }
-  // B: dipole lines, seeded round each magnet and traced both ways
-  if (src.dip.length) {
+  // B of every magnet together (the exam draws its own, under its magnets)
+  if (layers.B && src.dip.length && !board) {
     const near = (x, y) =>
       src.dip.some((d) => Math.hypot(x - d.r[0], y - d.r[1]) < 0.06);
+    const lines = [];
     for (const d of src.dip)
       for (let k = 0; k < 12; k++) {
         const a = (2 * Math.PI * k) / 12;
-        const sx = d.r[0] + 0.1 * Math.cos(a),
-          sy = d.r[1] + 0.1 * Math.sin(a);
-        strokeLine(
-          m,
-          traceLine(Bfield, src, sx, sy, 1, view, near, 6),
-          "rgba(44,90,160,0.5)",
-          1,
-          true
+        lines.push(
+          traceLine(
+            Bfield,
+            src,
+            d.r[0] + 0.1 * Math.cos(a),
+            d.r[1] + 0.1 * Math.sin(a),
+            1,
+            view,
+            near,
+            6
+          )
         );
       }
+    for (const L of lines) strokeLine(m, L, `rgba(${B_BLUE},0.5)`, 1, true);
+    flowDots(octx, lines.map(px), B_BLUE);
   }
+  if (!layers.B) return;
   // uniform B: dots (out of the page) or crosses (into it)
   for (const u of src.unifB) {
     const out = u.Bz >= 0;
@@ -887,7 +937,8 @@ function drawWater(m, dtSim, only) {
     if (!box) continue;
     const key = [p.id, box.x0, box.y0, box.w, box.h].join(":");
     let T = tanks.get(p.id);
-    if (!T || T.key !== key) tanks.set(p.id, (T = { key, dt: 0, busy: false }));
+    if (!T || T.key !== key)
+      tanks.set(p.id, (T = { key, dt: 0, busy: false, gen: Math.random() }));
     const chi = chiOf(p.id),
       c = Math.cos(chi),
       s = Math.sin(chi);
@@ -897,8 +948,12 @@ function drawWater(m, dtSim, only) {
         tankWorker = new Worker(`tank-worker.js?${Date.now()}`);
         tankWorker.onmessage = ({ data }) => {
           const t2 = tanks.get(data.id);
-          if (!t2 || t2.key !== data.key) return;
+          if (!t2 || t2.gen !== data.gen) return;
+          t2.n0 ??= data.pos.length / 2;
           Object.assign(t2, { pos: data.pos, r: data.r, busy: false });
+          const own = byId(data.id);
+          if (own?.water && data.spill.length)
+            (own.water.spill ??= []).push(...data.spill);
         };
         tankWorker.onerror = (e) => console.warn("water:", e.message);
       }
@@ -915,6 +970,9 @@ function drawWater(m, dtSim, only) {
       const lim = (x, L) => Math.max(-L, Math.min(L, x));
       const gx = lim(-a[0], 60),
         gy = lim(-g - a[1], 60);
+      // how hard the water presses down in the tank: what drives a leak
+      T.pull = s * gx - c * gy;
+      const W = waterOf(p);
       const C = posOf(p.id);
       const obstacles = [];
       for (const b of parts) {
@@ -939,6 +997,9 @@ function drawWater(m, dtSim, only) {
       tankWorker.postMessage({
         id: p.id,
         key,
+        gen: T.gen,
+        want: T.n0 && Math.round((T.n0 * W.left) / W.full),
+        rim: box.h + box.open - 0.35,
         w: box.w,
         h: box.h,
         open: box.open,
@@ -957,25 +1018,67 @@ function drawWater(m, dtSim, only) {
       T.busy = true;
     }
     if (!T.pos) continue;
-    // draw the particles where the tank is now, in one path
-    const C = posOf(p.id);
-    octx.fillStyle = "rgba(120,170,215,0.5)";
-    const rpx = Math.max(1, T.r * m.scale * 1.15);
+    // painted once per water step in the tank's own frame, then laid where the
+    // tank is now: a path of 3000 squares a frame cost the GPU dropped frames
+    const C = posOf(p.id),
+      pic = waterPicture(T, m.scale, box);
     const [X0, Y0] = m.px(C[0], C[1]),
       S = m.scale;
-    octx.beginPath();
-    for (let i = 0; i < T.pos.length; i += 2) {
-      const lx = T.pos[i] + box.x0,
-        ly = T.pos[i + 1] + box.y0;
-      octx.rect(
-        X0 + S * (c * lx - s * ly) - rpx,
-        Y0 - S * (s * lx + c * ly) - rpx,
-        2 * rpx,
-        2 * rpx
-      );
-    }
-    octx.fill();
+    octx.save();
+    octx.translate(X0, Y0);
+    octx.rotate(-chi);
+    octx.drawImage(
+      pic.canvas,
+      S * (box.x0 - pic.side),
+      -S * (box.y0 + pic.h),
+      S * pic.w,
+      S * (pic.h + pic.pad)
+    );
+    octx.restore();
   }
+}
+/** the water's particles as one flat tint, `k` picture points per metre */
+function waterPicture(T, scale, box) {
+  const k = scale * Math.min(2, window.devicePixelRatio || 1);
+  if (T.pic?.of === T.pos && T.pic.k === k) return T.pic;
+  const pad = 0.1;
+  let top = box.h;
+  for (let i = 1; i < T.pos.length; i += 2) if (T.pos[i] > top) top = T.pos[i];
+  const h = top + pad,
+    w = box.w + 2 * pad,
+    nx = Math.max(1, Math.ceil(w * k)),
+    ny = Math.max(1, Math.ceil((h + pad) * k));
+  let canvas = T.pic?.canvas;
+  if (!canvas) canvas = document.createElement("canvas");
+  if (canvas.width !== nx || canvas.height !== ny) {
+    canvas.width = nx;
+    canvas.height = ny;
+  }
+  const g = canvas.getContext("2d"),
+    img = g.createImageData(nx, ny),
+    px = new Uint32Array(img.data.buffer),
+    // rgba(120, 170, 215, 0.5), little-endian
+    tint = (128 << 24) | (215 << 16) | (170 << 8) | 120,
+    r = Math.max(1, T.r * scale * 1.15) * (k / scale);
+  for (let i = 0; i < T.pos.length; i += 2) {
+    const cx = (T.pos[i] + pad) * k,
+      cy = (h - T.pos[i + 1]) * k,
+      a = Math.max(0, Math.round(cx - r)),
+      b = Math.min(nx, Math.round(cx + r)),
+      d = Math.min(ny, Math.round(cy + r));
+    for (let y = Math.max(0, Math.round(cy - r)); y < d; y++)
+      px.fill(tint, y * nx + a, y * nx + b);
+  }
+  g.putImageData(img, 0, 0);
+  return (T.pic = {
+    canvas,
+    k,
+    of: T.pos,
+    w: nx / k,
+    h,
+    side: pad,
+    pad: ny / k - h,
+  });
 }
 
 // ---------------------------------------------------------------- current
@@ -1013,7 +1116,7 @@ function drawMotorFields(m) {
       octx.fill();
       octx.stroke();
     }
-    if (layers.fields) {
+    {
       drawMotorField(octx, P, u, { al, i, Lm, K, lift: 0 });
       drawInductorField(octx, at(0, 1), at(0.3, 1), i, 0.5 * (K / Lm) || 1);
       if (Cm)
@@ -1089,6 +1192,7 @@ function drawCurrent(m, dtSim) {
       octx.arc(x, y, 2.4, 0, 2 * Math.PI);
       octx.fill();
     }
+    if (!layers.labels) continue;
     const [x, y] = m.px(...local(host.id, p.props.ox + 0.9, p.props.oy + 1.05));
     octx.fillStyle = "#8a5a00";
     octx.font = "11px system-ui";

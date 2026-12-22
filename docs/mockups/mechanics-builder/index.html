@@ -23,6 +23,9 @@
     <script src="extras.js"></script>
     <script src="extras2.js"></script>
     <script src="extras3.js"></script>
+    <script src="field-flow.js"></script>
+    <script src="leak.js"></script>
+    <script src="pulley.js"></script>
     <script src="motor-field.js"></script>
     <script src="exam-draw.js"></script>
     <style>
@@ -340,6 +343,9 @@
           <button id="reset">Reset</button>
         </div>
         <div class="row">
+          <button id="collide" class="primary">Collisions: on</button>
+        </div>
+        <div class="row">
           <label class="inline"
             >speed
             <select id="speed">
@@ -367,6 +373,19 @@
           <label class="inline"
             >g
             <input type="number" id="g" step="0.01" value="9.81" /> m/s²</label
+          >
+        </div>
+        <div class="row">
+          <label class="inline" title="0 = no air; sea level is 1.2"
+            >air
+            <input type="number" id="air" step="0.1" min="0" value="0" />
+            kg/m³</label
+          >
+        </div>
+        <div class="row">
+          <label class="inline"
+            >wind
+            <input type="number" id="wind" step="1" value="0" /> m/s</label
           >
         </div>
         <h2>Live</h2>
@@ -404,6 +423,8 @@
       let snapshot = null; // the reset point: parts' state when last set by hand
       let sys, N, P, q, w;
       let g = 9.81;
+      // what acts on the whole board: contacts, air density (kg/m³), wind (m/s)
+      const env = { collide: true, air: 0, wind: 0 };
       let playing = true,
         t = 0,
         speed = 1;
@@ -493,7 +514,7 @@
       // ------------------------------------------------------------ derive
       let stepRate = 2880; // integration steps per second of motion
       function rebuild({ equations = true } = {}) {
-        sys = E.derive(parts, g);
+        sys = E.derive(parts, g, env);
         // the fast evaluator steps the motion; N stays for positions and
         // the mass matrix, with its energy and rest forces taken from P so
         // both agree on the magnets
@@ -527,6 +548,7 @@
           sys.coords.map((c) => state[`${c.part}:${c.slot}`]?.w ?? 0)
         );
         resetEnergy();
+        findIdeal();
         drawStatic();
         if (equations) {
           modesInfo = findModes();
@@ -534,7 +556,10 @@
           // step, so it takes what its fastest swing needs: at 960 the exam
           // cart still balances its energy to one part in 10¹⁰
           stepRate =
-            sys.coords.length > 8 && modesInfo?.ok
+            !sys.dry.length &&
+            !sys.winches.length &&
+            sys.coords.length > 8 &&
+            modesInfo?.ok
               ? Math.min(
                   2880,
                   Math.max(
@@ -545,6 +570,7 @@
               : 2880;
           renderPanel();
         }
+        if (sys.winches.length) stepRate = 2880;
       }
       // Small oscillations about a stable rest state when there is one (the
       // hanging chain), else the nearest: a swinging pendulum's nearest rest
@@ -573,6 +599,7 @@
         );
       }
       function resetEnergy() {
+        applyWater();
         E0 = N.E(q, w, w, N.p);
         Win = 0;
         Wloss = 0;
@@ -844,6 +871,10 @@
             const yy = p.props.y - p.props.h / 2 - 2 * p.props.rw;
             hatches.push(...hatch([-60, yy], [60, yy], [0, -1], 0.25, 0.2));
           }
+          if (p.type === "ground")
+            hatches.push(
+              ...hatch([-60, p.props.y], [60, p.props.y], [0, -1], 0.25, 0.2)
+            );
           if (p.type === "cart" && p.props.Rb) {
             const { cx, cy, Rb } = p.props;
             const arc = [];
@@ -1661,6 +1692,12 @@
             className: cls,
             textContent: text,
           });
+        if (parts.some((p) => p.loose))
+          section("The rope is free").append(
+            para(
+              "A block has landed or met the pulley, or the rope went slack, so the ideal one-coordinate equation no longer holds. Each block now moves in x and y, tied by a rope that only pulls. Contact and rope forces join the equations below as numbers. Reset threads the rope again."
+            )
+          );
         if (presetNote) {
           const s = section(presetNote.title);
           const div = document.createElement("div");
@@ -1935,6 +1972,7 @@
               }
             }
             p.props[key] = v;
+            if (key === "p") delete p.recoil; // a kick typed by hand
             edited();
           });
         }
@@ -1961,7 +1999,7 @@
           fire.onclick = () => {
             fireRecoil(p);
             toast(
-              `Recoil: ${p.props.p} N·s on m${sub(n)}, the reaction on its cart. Total momentum is unchanged.`
+              `Recoil: ${+p.props.p.toFixed(3)} N·s on m${sub(n)}, the reaction on its cart. Total momentum is unchanged.`
             );
           };
           buttons.append(fire);
@@ -1971,6 +2009,8 @@
         del.onclick = () => removePart(p.id);
         buttons.append(del);
         s.append(buttons);
+        if (isWet(p)) waterControls(p, s);
+        else if (p.type === "slider") recoilControls(p, s);
       }
 
       /** the recoil: an impulse pair, its work booked as work put in */
@@ -2041,6 +2081,7 @@
         efield: `<svg width="28" height="22"><line x1="3" y1="3" x2="25" y2="3" stroke="#1a1a1a" stroke-width="2.4"/><line x1="3" y1="19" x2="25" y2="19" stroke="#1a1a1a" stroke-width="2.4"/><line x1="9" y1="17" x2="9" y2="6" stroke="#c0392b"/><line x1="19" y1="17" x2="19" y2="6" stroke="#c0392b"/></svg>`,
         link: `<svg width="28" height="22"><rect x="1" y="7" width="7" height="8" fill="#bbb" stroke="#1a1a1a"/><rect x="20" y="7" width="7" height="8" fill="#bbb" stroke="#1a1a1a"/><polyline points="8,11 10,7 12,15 14,7 16,15 18,7 20,11" fill="none" stroke="#1a1a1a" stroke-width="1.4"/></svg>`,
         gearbox: `<svg width="28" height="22"><circle cx="8" cy="9" r="4.5" fill="#fff" stroke="#1a1a1a" stroke-width="1.6" stroke-dasharray="2 1.2"/><circle cx="18" cy="9" r="6" fill="#fff" stroke="#1a1a1a" stroke-width="1.6" stroke-dasharray="2 1.2"/><line x1="3" y1="18" x2="25" y2="18" stroke="#1a1a1a" stroke-width="2"/></svg>`,
+        ground: `<svg width="28" height="22"><rect x="10" y="4" width="8" height="8" fill="#8a8a8a" stroke="#1a1a1a"/><line x1="2" y1="12" x2="26" y2="12" stroke="#1a1a1a" stroke-width="2"/><line x1="7" y1="12" x2="3" y2="17" stroke="#1a1a1a"/><line x1="13" y1="12" x2="9" y2="17" stroke="#1a1a1a"/><line x1="19" y1="12" x2="15" y2="17" stroke="#1a1a1a"/><line x1="25" y1="12" x2="21" y2="17" stroke="#1a1a1a"/></svg>`,
         idler: `<svg width="28" height="22"><line x1="10" y1="2" x2="14" y2="9" stroke="#1a1a1a"/><line x1="18" y1="2" x2="14" y2="9" stroke="#1a1a1a"/><circle cx="14" cy="13" r="7" fill="#fff" stroke="#1a1a1a" stroke-width="1.6"/><circle cx="14" cy="13" r="3.6" fill="none" stroke="#1a1a1a"/><circle cx="14" cy="13" r="1.3"/></svg>`,
         rope: `<svg width="28" height="22"><circle cx="20" cy="7" r="4.5" fill="#fff" stroke="#1a1a1a" stroke-width="1.5"/><path d="M3 19 L15.5 7 A4.5 4.5 0 0 1 24.5 7 L24.5 19" fill="none" stroke="#1a1a1a" stroke-width="2.2"/></svg>`,
         bfield: `<svg width="28" height="22"><rect x="2" y="2" width="24" height="18" fill="none" stroke="#1a1a1a" stroke-dasharray="3 2"/><circle cx="9" cy="11" r="3" fill="none" stroke="#2c5aa0"/><circle cx="9" cy="11" r="0.9" fill="#2c5aa0"/><circle cx="19" cy="11" r="3" fill="none" stroke="#2c5aa0"/><circle cx="19" cy="11" r="0.9" fill="#2c5aa0"/></svg>`,
@@ -2063,6 +2104,7 @@
         gearbox:
           "drop on a sliding mass of a bowl cart: gears a motor's rotor to the wheels",
         idler: "a guide pulley: on a pivot, or on a block it rides",
+        ground: "bobs and a pulley's blocks land on it",
         rope: "drop on its start, click each pulley it runs over, then its end; Enter",
       };
       const partsEl = document.getElementById("parts");
@@ -2251,7 +2293,16 @@
           const p = addPart("pulley", {
             props: { x: +m.x.toFixed(2), y: +m.y.toFixed(2) },
           });
+          // its blocks need something to land on
+          if (groundY() === undefined)
+            addPart("ground", {
+              props: { y: m.y > 2.4 ? 0 : +(m.y - 2.6).toFixed(2) },
+            });
           state[`${p.id}:s`] = { q: 0, w: 0 };
+        } else if (type === "ground") {
+          const had = parts.find((x) => x.type === "ground");
+          if (had) had.props.y = +m.y.toFixed(2);
+          else addPart("ground", { props: { y: +m.y.toFixed(2) } });
         } else if (type === "gears") {
           const p = addPart("gears", {
             props: { x: +(m.x - 0.65).toFixed(2), y: +m.y.toFixed(2) },
@@ -2443,6 +2494,11 @@
           if (
             p.type === "magnet" &&
             segDist(posOf(p.parent), posOf(p.other)) < 6
+          )
+            return p;
+          if (
+            p.type === "ground" &&
+            segDist([view[0], p.props.y], [view[1], p.props.y]) < 7
           )
             return p;
           if (p.type === "efield" || p.type === "bfield") {
@@ -2643,6 +2699,7 @@
               "slider",
               "pulley",
               "gears",
+              "ground",
             ].includes(p.type)
           )
             return;
@@ -2651,7 +2708,12 @@
             playing = false;
           }
           const m = toMath(e);
-          if (p.type === "anchor") {
+          const before = q.slice();
+          if (p.type === "ground") {
+            saveState();
+            p.props.y = +m.y.toFixed(3);
+            rebuild({ equations: false });
+          } else if (p.type === "anchor") {
             saveState();
             p.props.x = +m.x.toFixed(3);
             p.props.y = +m.y.toFixed(3);
@@ -2677,11 +2739,15 @@
               }
             } else q[coordIndex(p.id, "x")] = m.x;
           } else if (p.type === "pulley") {
-            if (drag.slot === "a")
-              q[coordIndex(p.id, "s")] = p.props.y - p.props.l1 - m.y;
-            else if (drag.slot === "b")
-              q[coordIndex(p.id, "s")] = m.y - p.props.y + p.props.l2;
-            else {
+            if (threadPulleys(p)) rebuild({ equations: false });
+            if (drag.slot) {
+              const s =
+                drag.slot === "a"
+                  ? p.props.y - p.props.l1 - m.y
+                  : m.y - p.props.y + p.props.l2;
+              const [lo, hi] = pulleyRange(p);
+              q[coordIndex(p.id, "s")] = Math.max(lo, Math.min(hi, s));
+            } else {
               saveState();
               p.props.x = +m.x.toFixed(3);
               p.props.y = +m.y.toFixed(3);
@@ -2705,6 +2771,7 @@
               q[coordIndex(p.id, "r")] = Math.max(0.05, Math.hypot(dx, dy));
           }
           w.fill(0);
+          if (underGround()) q.set(before); // nothing is dragged into the ground
           trails.clear();
           drawFrame();
         },
@@ -2861,6 +2928,7 @@
             },
           });
           state[`${pu.id}:s`] = { q: 0, w: 0 };
+          addPart("ground", { props: { y: -0.2 } });
           const r = addPart("rod", {
             parent: `${pu.id}:b`,
             props: { l: 0.9, m: 0.6 },
@@ -3065,6 +3133,7 @@
       }
       function loadPreset(name) {
         clearAll();
+        tanks.clear();
         const bounds = PRESETS[name]();
         rebuild();
         // ropes the preset left at L₀ = 0 are tied unstretched as drawn
@@ -3116,6 +3185,7 @@
       document.getElementById("reset").onclick = () => {
         if (!snapshot) return;
         state = JSON.parse(JSON.stringify(snapshot));
+        if (threadPulleys()) rebuild();
         q = Float64Array.from(
           sys.coords.map((c) => state[`${c.part}:${c.slot}`]?.q ?? 0)
         );
@@ -3123,6 +3193,7 @@
           sys.coords.map((c) => state[`${c.part}:${c.slot}`]?.w ?? 0)
         );
         trails.clear();
+        refillWater();
         resetEnergy();
       };
       document.getElementById("speed").onchange = (e) =>
@@ -3134,6 +3205,17 @@
           edited();
         }
       };
+      document.getElementById("collide").onclick = () =>
+        setCollide(!env.collide);
+      for (const k of ["air", "wind"])
+        document.getElementById(k).onchange = (e) => {
+          const v = parseFloat(e.target.value);
+          if (!Number.isFinite(v) || (k === "air" && v < 0)) return;
+          saveState();
+          env[k] = v;
+          swapSystem();
+          renderPanel();
+        };
       document.getElementById("trail").onchange = () => trails.clear();
       document.getElementById("grid").onchange = (e) =>
         calc.updateSettings({
@@ -3161,6 +3243,8 @@
             const r = P.rk4(q, w, h);
             Win += r[0];
             Wloss += r[1];
+            // a pulley that lands or goes slack swaps q, w and P under us
+            if (sys.ideal.length) pulleyTrip(h);
           }
           // recoils that repeat on their own
           for (const p of parts)
@@ -3171,6 +3255,7 @@
             )
               fireRecoil(p);
           t += span;
+          stepWater(span);
           if (![...q, ...w].every(Number.isFinite)) {
             playing = false;
             syncPlay();
@@ -3203,6 +3288,7 @@
             ),
           ];
           liveEl.textContent = lines.join("\n");
+          waterReadout();
         }
         requestAnimationFrame(frame);
       }

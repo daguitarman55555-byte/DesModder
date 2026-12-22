@@ -150,8 +150,11 @@ function forcesOn(b, z) {
     });
   }
   // magnets this body carries: F = ∇(m·B) from the other magnets
-  for (const o of sys.opaque)
-    if (o.kind === "dipole" && (o.a === b.id || o.b === b.id)) {
+  // (one arrow: it is already the total of every other magnet)
+  for (const o of sys.opaque
+    .filter((x) => x.kind === "dipole" && (x.a === b.id || x.b === b.id))
+    .slice(0, 1)) {
+    {
       const chi = (o.a === b.id ? o.angA : o.angB).reduce(
         (s, i) => s + q[i],
         0
@@ -178,6 +181,7 @@ function forcesOn(b, z) {
         color: "#2c5aa0",
       });
     }
+  }
   const known = list.reduce((s, f) => [s[0] + f.F[0], s[1] + f.F[1]], [0, 0]);
   const ma = [b.m * a[0], b.m * a[1]];
   const joint = [ma[0] - known[0], ma[1] - known[1]];
@@ -219,7 +223,7 @@ function arrow(m, from, F, scale, color, text, dashed) {
   octx.lineTo(x1 - 9 * Math.cos(ang - 0.4), y1 - 9 * Math.sin(ang - 0.4));
   octx.lineTo(x1 - 9 * Math.cos(ang + 0.4), y1 - 9 * Math.sin(ang + 0.4));
   octx.fill();
-  if (text) {
+  if (text && layers.labels) {
     octx.font = "11px system-ui";
     octx.fillText(text, x1 + 4, y1 - 4);
   }
@@ -355,7 +359,7 @@ function isolate(ids) {
     (a, b) =>
       (a.id.startsWith("iso-") ? 0 : 1) - (b.id.startsWith("iso-") ? 0 : 1)
   );
-  const s2 = E.derive(clone, g);
+  const s2 = E.derive(clone, g, env);
   if (!s2.coords.length) return null;
   const P2 = E.program(s2);
   const N2 = E.numeric(s2);

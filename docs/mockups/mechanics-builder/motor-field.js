@@ -46,7 +46,7 @@ const MotorField = (() => {
   };
   /** a line of F from (x, y), by midpoint steps of h, while go(x, y) holds */
   const trace = (F, x, y, h, n, go) => {
-    const L = [[x, y]];
+    const L = [[x, y, Math.hypot(...F(x, y))]];
     for (let i = 0; i < n; i++) {
       let [a, b] = F(x, y),
         f = Math.hypot(a, b) || 1;
@@ -54,7 +54,7 @@ const MotorField = (() => {
       f = Math.hypot(a, b) || 1;
       x += (h * a) / f;
       y += (h * b) / f;
-      L.push([x, y]);
+      L.push([x, y, f]);
       if (!go(x, y)) break;
     }
     return L;
@@ -168,10 +168,14 @@ const MotorField = (() => {
     }
     return cache.get(lift);
   };
+  // traced finely, drawn from every third point: no eye tells them apart, and
+  // thousands of short segments a frame cost the GPU dropped frames
+  const thin = (lines) =>
+    lines.map((L) => L.filter((_, i) => i % 3 === 0 || i === L.length - 1));
   return {
-    armLoops,
-    oneLoops,
-    capLines,
+    armLoops: thin(armLoops),
+    oneLoops: thin(oneLoops),
+    capLines: thin(capLines),
     /** the winding's drive: sign of the loop's current after the commutator */
     comm: (al) => (Math.cos(al) >= 0 ? 1 : -1),
     /** lines of the whole field, stator and coil together, N face to S face */
@@ -237,8 +241,8 @@ function fieldStrokes(c, lines, at, color, width, size, flip = 1, every = 1) {
   c.strokeStyle = c.fillStyle = color;
   c.lineWidth = width;
   c.beginPath();
-  const P = lines.map((L) => L.map(([x, y]) => at(x, y)));
-  for (const L of P) L.forEach((p, i) => c[i ? "lineTo" : "moveTo"](...p));
+  const P = lines.map((L) => L.map(([x, y, f]) => [...at(x, y), f]));
+  for (const L of P) L.forEach(([x, y], i) => c[i ? "lineTo" : "moveTo"](x, y));
   c.stroke();
   c.beginPath();
   P.forEach((L, j) => {
@@ -254,6 +258,13 @@ function fieldStrokes(c, lines, at, color, width, size, flip = 1, every = 1) {
     c.closePath();
   });
   c.fill();
+  flowDots(
+    c,
+    flip < 0 ? P.map((L) => L.reverse()) : P,
+    color.match(/\d+,\d+,\d+/)[0],
+    Math.max(0.9, size * 0.36),
+    size * 7
+  );
 }
 
 /**
@@ -261,6 +272,7 @@ function fieldStrokes(c, lines, at, color, width, size, flip = 1, every = 1) {
  * scales a length. The coil's own loops brighten and reverse with its current.
  */
 function drawMotorField(c, at, u, { al, i, Lm, K, lift }) {
+  if (!layers.B) return;
   fieldStrokes(
     c,
     MotorField.lines(al, i, Lm, K, lift),
@@ -291,6 +303,7 @@ function motorPoles(al, i) {
 }
 /** the field of an inductor lying from a to b, for a current i of scale i0 */
 function drawInductorField(c, a, b, i, i0) {
+  if (!layers.B) return;
   const f = Math.min(1, Math.abs(i / i0));
   if (f < 0.02) return;
   const L = Math.hypot(b[0] - a[0], b[1] - a[1]),
@@ -312,6 +325,7 @@ function drawInductorField(c, a, b, i, i0) {
 }
 /** E between a capacitor's plates: `at` takes the gap's own pixels (10 apart) */
 function drawCapacitorField(c, at, k, Q, Q0) {
+  if (!layers.E) return;
   const f = Math.min(1, Math.abs(Q / Q0));
   if (f < 0.02) return;
   fieldStrokes(

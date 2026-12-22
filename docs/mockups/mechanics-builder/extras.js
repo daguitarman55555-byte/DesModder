@@ -113,7 +113,7 @@ function renderPrecise(sec, para, tex) {
     P.setTime(t0);
     bar(0);
     preciseCall(
-      { kind: "run", parts, g, q: q0, w: w0, T, t0 },
+      { kind: "run", parts: leakedParts(), env, g, q: q0, w: w0, T, t0 },
       (data) => {
         precise = { ...data, live: Array.from(lq) };
         show();
@@ -124,9 +124,12 @@ function renderPrecise(sec, para, tex) {
   row.querySelector("#pr-modes").onclick = () => {
     const start = modesInfo?.ok ? Array.from(modesInfo.q) : Array.from(q);
     bar(0.5);
-    preciseCall({ kind: "modes", parts, g, q: start }, (data) => {
-      precise = data;
-      show();
-    });
+    preciseCall(
+      { kind: "modes", parts: leakedParts(), env, g, q: start },
+      (data) => {
+        precise = data;
+        show();
+      }
+    );
   };
 }

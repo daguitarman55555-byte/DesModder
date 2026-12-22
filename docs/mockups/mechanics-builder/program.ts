@@ -28,6 +28,14 @@ import {
   mul as mulExpr,
   sym,
 } from "./engine";
+import {
+  type Ar,
+  type WinchView,
+  contactTerms,
+  impact,
+  resistTerms,
+  winchTerms,
+} from "./contact";
 import * as D from "./dd";
 import type { DD } from "./dd";
 
@@ -44,18 +52,6 @@ const MAG_CORE = 0.05;
 const KE = 8.9875517923e9;
 
 // ---------------------------------------------------------------- ropes
-/** The arithmetic a rope needs, so one routine serves float64 and double-double. */
-interface Ar<T> {
-  add(a: T, b: T): T;
-  sub(a: T, b: T): T;
-  mul(a: T, b: T): T;
-  div(a: T, b: T): T;
-  sqrt(a: T): T;
-  atan2(y: T, x: T): T;
-  sincos(a: T): [T, T];
-  c(x: number): T;
-  n(a: T): number;
-}
 const FA: Ar<number> = {
   add: (a, b) => a + b,
   sub: (a, b) => a - b,
@@ -222,6 +218,8 @@ export interface Program {
   forces(q: Float64Array, w: Float64Array, out: Float64Array): void;
   /** each rope's path, length and tension, for drawing */
   ropes(q: Float64Array, w: Float64Array): RopeDrawing[];
+  /** each freed pulley: its rope's tension, slack and where it leaves the disk */
+  winches(q: Float64Array, w: Float64Array): WinchView[];
   /** magnet energy alone, for display */
   magnetU(q: Float64Array): number;
   /** q̈ into z; returns false when M is singular */
@@ -593,6 +591,63 @@ export function program(sys: System): Program {
     );
   };
 
+  // ---- contacts and freed pulleys
+  const touch = sys.contacts,
+    winches = sys.winches,
+    anyTouch = touch.length + winches.length > 0;
+  const touchExprs = touch.flatMap((s) => [
+    s.dx,
+    s.dy,
+    ...s.deps.flatMap((i) => [
+      dExpr(s.dx, sys.coords[i].q),
+      dExpr(s.dy, sys.coords[i].q),
+    ]),
+  ]);
+  const touchFn = compileMany(sys, touchExprs, "q,w,p,out", (i) => `out[${i}]`);
+  const touchOut = new Float64Array(touchExprs.length || 1);
+  function touchTerms<T>(
+    A: Ar<T>,
+    vals: ArrayLike<T>,
+    q: ArrayLike<T>,
+    w: ArrayLike<T> | null,
+    g: T[] | null
+  ): [T, T] {
+    let [U, lost] = contactTerms(A, touch, vals, w, g);
+    for (const s of winches) {
+      const [u, l] = winchTerms(A, s, q, w, g, null);
+      U = A.add(U, u);
+      lost = A.add(lost, l);
+    }
+    return [U, lost];
+  }
+  // ---- dry friction and air
+  const anyResist = sys.dry.length + sys.air.length > 0;
+  const airExprs = sys.air.flatMap((s) =>
+    s.deps.flatMap((i) => [
+      dExpr(s.dx, sys.coords[i].q),
+      dExpr(s.dy, sys.coords[i].q),
+    ])
+  );
+  const airFn = compileMany(sys, airExprs, "q,w,p,out", (i) => `out[${i}]`);
+  const airOut = new Float64Array(airExprs.length || 1);
+  const resistF = (
+    q: Float64Array,
+    w: Float64Array,
+    g: Float64Array | null
+  ) => {
+    airFn(q, q, p, airOut);
+    const r = g as unknown as number[] | null;
+    return resistTerms(FA, sys.dry, sys.air, airOut, q, w, r);
+  };
+  const touchF = (
+    q: Float64Array,
+    w: Float64Array | null,
+    g: Float64Array | null
+  ) => {
+    touchFn(q, q, p, touchOut);
+    return touchTerms(FA, touchOut, q, w, g as unknown as number[] | null);
+  };
+
   // ---- mechanics
   const upper: Expr[] = [];
   const upIdx: [number, number][] = [];
@@ -656,6 +711,8 @@ export function program(sys: System): Program {
     dynFn(q, w, p, MM, r);
     if (mags.length) magnets(q, r);
     if (ropeList.length) ropesF(q, w, r);
+    if (anyTouch) touchF(q, w, r);
+    if (anyResist) resistF(q, w, r);
   };
   const accel = (q: Float64Array, w: Float64Array, z: Float64Array) => {
     dyn(q, w, M, rest);
@@ -691,6 +748,12 @@ export function program(sys: System): Program {
       out[0] += U;
       out[1] += Dr;
     }
+    if (anyTouch) {
+      const [U, lost] = touchF(q, w, null);
+      out[0] += U;
+      out[1] += lost / 2;
+    }
+    if (anyResist) out[1] += resistF(q, w, null) / 2;
   };
 
   // RK4 scratch
@@ -704,7 +767,26 @@ export function program(sys: System): Program {
   const k4w = new Float64Array(n);
   const tq = new Float64Array(n),
     tw = new Float64Array(n);
+  /** a hit lasts some milliseconds: 12 substeps while one is near */
   const rk4 = (
+    q: Float64Array,
+    w: Float64Array,
+    h: number
+  ): [number, number] => {
+    if (!anyTouch) return step(q, w, h);
+    const k = impact.near ? 12 : 1;
+    impact.near = false;
+    impact.h = h;
+    let gain = 0,
+      loss = 0;
+    for (let i = 0; i < k; i++) {
+      const [a, b] = step(q, w, h / k);
+      gain += a;
+      loss += b;
+    }
+    return [gain, loss];
+  };
+  const step = (
     q: Float64Array,
     w: Float64Array,
     h: number
@@ -769,6 +851,12 @@ export function program(sys: System): Program {
     if (!ropeList.length) return [D.ZERO, D.ZERO];
     return ropeTerms(DA, ddRopeFn(q, q), q, w, g, null);
   };
+  const ddTouchFn = ddMany(sys, touchExprs, pdd);
+  const ddAirFn = ddMany(sys, airExprs, pdd);
+  const resistD = (q: DD[], w: DD[], g: DD[] | null) =>
+    resistTerms(DA, sys.dry, sys.air, ddAirFn(q, q), q, w, g);
+  const touchD = (q: DD[], w: DD[] | null, g: DD[] | null) =>
+    touchTerms(DA, ddTouchFn(q, q), q, w, g);
   const magKD = mags.map((m) =>
     D.mul(
       D.mul(
@@ -788,6 +876,8 @@ export function program(sys: System): Program {
     const force = out.slice(upper.length + n);
     if (mags.length) ddMagnets(q, r);
     if (ropeList.length) ropesD(q, w, r);
+    if (anyTouch) touchD(q, w, r);
+    if (anyResist) resistD(q, w, r);
     for (const i of sys.locked) {
       for (let j = 0; j < n; j++)
         MM[i][j] = MM[j][i] = i === j ? D.ONE : D.ZERO;
@@ -797,7 +887,13 @@ export function program(sys: System): Program {
   };
   const ddAux = (q: DD[], w: DD[]) => {
     const [EE, DDv, P] = ddAuxFn(q, w);
-    const [Ur, Dr] = ropesD(q, w, null);
+    let [Ur, Dr] = ropesD(q, w, null);
+    if (anyTouch) {
+      const [U, lost] = touchD(q, w, null);
+      Ur = D.add(Ur, U);
+      Dr = D.add(Dr, D.mulN(lost, 0.5));
+    }
+    if (anyResist) Dr = D.add(Dr, D.mulN(resistD(q, w, null), 0.5));
     return {
       E: D.add(mags.length ? D.add(EE, ddMagnets(q, null)) : EE, Ur),
       D: D.add(DDv, Dr),
@@ -816,17 +912,20 @@ export function program(sys: System): Program {
     const W = q.map(() => D.ZERO);
     const flat = jacFn(q, W);
     const J = Array.from({ length: n }, (_, i) => flat.slice(i * n, i * n + n));
-    if (mags.length || ropeList.length) {
+    if (mags.length || ropeList.length || anyTouch) {
       const grad = (qq: DD[]) => {
         const g = qq.map(() => D.ZERO);
         if (mags.length) ddMagnets(qq, g);
         if (ropeList.length) ropesD(qq, null, g);
+        if (anyTouch) touchD(qq, null, g);
         return g;
       };
       const deps = new Set(
         [
           ...mags.flatMap((m) => [...m.o.deps, ...m.o.angA, ...m.o.angB]),
           ...ropeList.flatMap((r) => r.o.deps),
+          ...touch.flatMap((s) => s.deps),
+          ...winches.flatMap((s) => [s.xa, s.ya, s.xb, s.yb, s.th]),
         ].filter((i) => i >= 0)
       );
       for (const j of deps) {
@@ -867,6 +966,12 @@ export function program(sys: System): Program {
       ropesF(q, w, null, out);
       return out;
     },
+    winches: (q, w) =>
+      winches.map((s) => {
+        const v = {} as WinchView;
+        winchTerms(FA, s, q, w, null, v);
+        return v;
+      }),
     accel,
     rk4,
     p,

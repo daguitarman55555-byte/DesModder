@@ -1,0 +1,538 @@
+/**
+ * Contact: bodies that meet the ground, a wall, each other or a pulley's rim,
+ * and a pulley whose rope can go slack (Rafael, 2026-12-21: a block fell
+ * through the ground, and its partner went up for ever).
+ *
+ * A contact is a very stiff one-sided spring, k = m ω² with ω = 600 rad/s, so a
+ * resting body sinks by g/ω² = 27 µm. Its damping gives the bounce asked for at any speed, and friction
+ * is Coulomb's, μN against the slip. The spring's energy is
+ * part of V and everything lost is booked, so the energy balance still closes.
+ *
+ * Written once over an arithmetic `Ar`, for float64 and double-double alike.
+ */
+import type { Expr } from "./engine";
+
+export interface Ar<T> {
+  add(a: T, b: T): T;
+  sub(a: T, b: T): T;
+  mul(a: T, b: T): T;
+  div(a: T, b: T): T;
+  sqrt(a: T): T;
+  atan2(y: T, x: T): T;
+  sincos(a: T): [T, T];
+  c(x: number): T;
+  n(a: T): number;
+}
+
+/** Keeps d = (dx, dy) at least R away along n, or outside the circle |d| = R. */
+export interface ContactSpec {
+  part: string;
+  dx: Expr;
+  dy: Expr;
+  R: number;
+  /** the wall's normal; null: a circle */
+  n: [number, number] | null;
+  m: number;
+  mu: number;
+  /** share of the speed kept in a bounce */
+  e: number;
+  deps: number[];
+  /** set while running: off until the bodies have been apart once */
+  armed?: boolean;
+  /** the speed it was closing at when last apart */
+  v0?: number;
+}
+
+/** A pulley whose rope may slacken: two free blocks, the disk and the rope. */
+export interface WinchSpec {
+  part: string;
+  X: number;
+  Y: number;
+  R: number;
+  /** coordinate indices */
+  xa: number;
+  ya: number;
+  xb: number;
+  yb: number;
+  th: number;
+  ma: number;
+  mb: number;
+  /** the blocks' own radii */
+  ra: number;
+  rb: number;
+  Mp: number;
+  mu: number;
+  e: number;
+  /** kept with the part: the rope's length and how far each block is round */
+  loose: { L0: number; fa: number; fb: number };
+  /** closing speeds before a touch: each block on the rim, and the two */
+  v0?: [number, number, number];
+  /** false while two of them overlap from the start, or collisions are off */
+  off?: [boolean, boolean, boolean];
+  collide: boolean;
+}
+export interface WinchView {
+  part: string;
+  slack: number;
+  tension: number;
+  /** the rope is on the disk between these angles, or off it */
+  on: boolean;
+  ta: number;
+  tb: number;
+}
+
+const OMEGA = 600;
+const STICK = 2000;
+const P0 = 2e-5;
+export const ROPE_K = 6e4;
+
+/**
+ * The damping that keeps a share e of the speed. The force is Hunt and
+ * Crossley's, N = k p (1 + D ṗ), which starts from zero, so nothing jumps at
+ * touch. Its motion integrates in closed form: with a = D v₀,
+ *   a − ln(1 + a) = −e a − ln(1 − e a),
+ * solved once for a; then D = a/v₀ gives exactly e at any speed v₀.
+ */
+const solved = new Map<number, number>();
+export function hitDamping(e: number): number {
+  e = Math.min(0.9999, Math.max(0.01, e));
+  let a = solved.get(e);
+  if (a !== undefined) return a;
+  let lo = 1e-9,
+    hi = 1 / e - 1e-12;
+  for (let i = 0; i < 100; i++) {
+    a = (lo + hi) / 2;
+    const f = a - Math.log1p(a) + e * a + Math.log1p(-e * a);
+    if (f > 0) lo = a;
+    else hi = a;
+  }
+  solved.set(e, a!);
+  return a!;
+}
+/** below this speed a touch is resting, not a hit */
+const V_REST = 0.05;
+
+/**
+ * One contact's normal force from its gap and the gap's rate, for a hit that
+ * began at speed v0. Returns [N, energy stored, power lost].
+ */
+function normal<T>(
+  A: Ar<T>,
+  gap: T,
+  rate: T,
+  m: number,
+  e: number,
+  v0: number
+): [T, T, T] {
+  const pen = A.sub(A.c(0), gap),
+    spring = A.mul(A.c(m * OMEGA * OMEGA), pen);
+  let N = A.mul(
+    spring,
+    A.sub(A.c(1), A.mul(A.c(hitDamping(e) / Math.max(V_REST, v0)), rate))
+  );
+  if (A.n(N) < 0) N = A.c(0); // it never pulls
+  return [
+    N,
+    A.mul(A.c(0.5), A.mul(spring, pen)),
+    A.mul(A.sub(spring, N), rate),
+  ];
+}
+/**
+ * Friction against slip v under normal force N on a mass m: μN once it slides.
+ * Near rest it is viscous at the rate STICK, so a hard hit stays integrable; a
+ * body at rest on a slope then creeps by about μg/STICK = 2 mm/s.
+ */
+const rub = <T>(A: Ar<T>, mu: number, N: T, v: T, m: number) => {
+  const F = A.mul(A.c(mu), N),
+    vs = A.add(A.div(F, A.c(m * STICK)), A.c(1e-6));
+  return A.mul(F, A.div(v, A.sqrt(A.add(A.mul(v, v), A.mul(vs, vs)))));
+};
+
+/** set when something is hitting now, or will within a step or two */
+export const impact = { h: 1 / 2880, near: false };
+const soon = (gap: number, closing: number) => {
+  if (Math.abs(closing) > V_REST && gap < 3 * Math.abs(closing) * impact.h)
+    impact.near = true;
+};
+
+/**
+ * Adds the contacts' generalized forces to `rest` (which is −force). `vals`
+ * holds dx, dy and then ∂dx/∂q, ∂dy/∂q for each of a contact's coordinates.
+ * Returns [energy stored, power lost].
+ */
+export function contactTerms<T>(
+  A: Ar<T>,
+  list: ContactSpec[],
+  vals: ArrayLike<T>,
+  w: ArrayLike<T> | null,
+  rest: T[] | null
+): [T, T] {
+  let U = A.c(0),
+    lost = A.c(0),
+    off = 0;
+  for (const s of list) {
+    const at = off;
+    off += 2 + 2 * s.deps.length;
+    const dx = vals[at],
+      dy = vals[at + 1];
+    let nx: T, ny: T, gap: T;
+    if (s.n) {
+      nx = A.c(s.n[0]);
+      ny = A.c(s.n[1]);
+      gap = A.sub(A.add(A.mul(nx, dx), A.mul(ny, dy)), A.c(s.R));
+    } else {
+      const d = A.sqrt(A.add(A.mul(dx, dx), A.mul(dy, dy)));
+      nx = A.div(dx, d);
+      ny = A.div(dy, d);
+      gap = A.sub(d, A.c(s.R));
+    }
+    const g = A.n(gap);
+    if (g > 0.25) {
+      s.armed = true;
+      continue;
+    }
+    let vx = A.c(0),
+      vy = A.c(0);
+    if (w)
+      s.deps.forEach((j, i) => {
+        vx = A.add(vx, A.mul(vals[at + 2 + 2 * i], w[j]));
+        vy = A.add(vy, A.mul(vals[at + 3 + 2 * i], w[j]));
+      });
+    const vn = A.add(A.mul(nx, vx), A.mul(ny, vy));
+    soon(g, A.n(vn));
+    if (g >= 0) {
+      s.armed = true;
+      if (w) s.v0 = Math.max(0, -A.n(vn));
+      continue;
+    }
+    // placed inside one another by hand: they part before they can touch
+    if (!s.armed || g < -0.12) {
+      s.armed = false;
+      continue;
+    }
+    const vt = A.sub(A.mul(nx, vy), A.mul(ny, vx));
+    const [N, u, l] = normal(A, gap, vn, s.m, s.e, s.v0 ?? 0);
+    const F = rub(A, s.mu, N, vt, s.m);
+    U = A.add(U, u);
+    lost = A.add(lost, A.add(l, A.mul(F, vt)));
+    if (!rest) continue;
+    const fx = A.add(A.mul(N, nx), A.mul(F, ny)),
+      fy = A.sub(A.mul(N, ny), A.mul(F, nx));
+    s.deps.forEach((j, i) => {
+      rest[j] = A.sub(
+        rest[j],
+        A.add(A.mul(fx, vals[at + 2 + 2 * i]), A.mul(fy, vals[at + 3 + 2 * i]))
+      );
+    });
+  }
+  return [U, lost];
+}
+
+/** tanh by the exponential's series, halved ten times first */
+function tanh<T>(A: Ar<T>, x: T): T {
+  if (A.n(x) > 30) return A.c(1);
+  const y = A.div(x, A.c(512)); // e^{2x} = (e^{x/512})^{1024}
+  let term = A.c(1),
+    e = A.c(1);
+  for (let i = 1; i < 16; i++) {
+    term = A.div(A.mul(term, y), A.c(i));
+    e = A.add(e, term);
+  }
+  for (let i = 0; i < 10; i++) e = A.mul(e, e);
+  return A.div(A.sub(e, A.c(1)), A.add(e, A.c(1)));
+}
+
+/**
+ * The rope over a disk between two free blocks. While it wraps the disk its
+ * length is two tangents and an arc; once a block has been pulled round far
+ * enough the arc is gone and the rope runs straight from block to block.
+ * The disk grips the rope by the capstan law, T₁/T₂ ≤ e^{μβ}, so a slack rope
+ * slips. The blocks also meet the rim: that is where a light one jams, or is
+ * dragged over the top when the pull beats its weight and the friction.
+ */
+export function winchTerms<T>(
+  A: Ar<T>,
+  s: WinchSpec,
+  q: ArrayLike<T>,
+  w: ArrayLike<T> | null,
+  rest: T[] | null,
+  view: WinchView | null
+): [T, T] {
+  const zero = A.c(0),
+    neg = (x: T) => A.sub(zero, x),
+    V = (i: number) => (w && i >= 0 ? w[i] : zero);
+  const push = (i: number, f: T) => {
+    if (rest) rest[i] = A.sub(rest[i], f);
+  };
+  const R = A.c(s.R),
+    om = V(s.th);
+  let U = zero,
+    lost = zero;
+  // each block as seen from the axle; its angle is followed round, not cut
+  const side = (ix: number, iy: number, key: "fa" | "fb") => {
+    const x = A.sub(q[ix], A.c(s.X)),
+      y = A.sub(q[iy], A.c(s.Y)),
+      d2 = A.add(A.mul(x, x), A.mul(y, y)),
+      d = A.sqrt(d2);
+    let f = A.atan2(y, x);
+    const turns = Math.round((s.loose[key] - A.n(f)) / (2 * Math.PI));
+    if (turns) {
+      // 2π as four right angles, exact in either arithmetic
+      const right = A.atan2(A.c(1), zero);
+      f = A.add(f, A.mul(A.c(4 * turns), right));
+    }
+    if (rest) s.loose[key] = A.n(f);
+    const t2 = A.sub(d2, A.mul(R, R)),
+      l = A.n(t2) > 0 ? A.sqrt(t2) : zero;
+    return { x, y, d, f, l, a: A.atan2(l, R) };
+  };
+  const a = side(s.xa, s.ya, "fa"),
+    b = side(s.xb, s.yb, "fb");
+  const wrap = A.sub(A.sub(A.sub(a.f, b.f), a.a), b.a);
+  const on = A.n(wrap) > 0;
+  // unit vectors along the rope, away from the disk (or from the other block)
+  let ax: T, ay: T, bx: T, by: T, L: T;
+  const ta = A.sub(a.f, a.a),
+    tb = A.add(b.f, b.a);
+  if (on) {
+    const [sa, ca] = A.sincos(ta),
+      [sb, cb] = A.sincos(tb);
+    ax = neg(sa);
+    ay = ca;
+    bx = sb;
+    by = neg(cb);
+    L = A.add(A.add(a.l, b.l), A.mul(R, wrap));
+  } else {
+    const dx = A.sub(a.x, b.x),
+      dy = A.sub(a.y, b.y);
+    L = A.sqrt(A.add(A.mul(dx, dx), A.mul(dy, dy)));
+    ax = A.div(dx, L);
+    ay = A.div(dy, L);
+    bx = neg(ax);
+    by = neg(ay);
+  }
+  const va = A.add(A.mul(ax, V(s.xa)), A.mul(ay, V(s.ya))),
+    vb = A.add(A.mul(bx, V(s.xb)), A.mul(by, V(s.yb))),
+    Ld = A.add(va, vb),
+    st = A.sub(L, A.c(s.loose.L0));
+  soon(Math.abs(A.n(st)), A.n(Ld));
+  let Te = zero;
+  if (A.n(st) > 0) {
+    // the rope's own damping: a jerk dies out within a few cycles
+    const me = (s.ma * s.mb) / (s.ma + s.mb),
+      c = A.div(
+        A.mul(A.c(2 * 0.3 * Math.sqrt(ROPE_K * me)), st),
+        A.add(st, A.c(P0))
+      ),
+      el = A.mul(A.c(ROPE_K), st);
+    Te = A.add(el, A.mul(c, Ld));
+    if (A.n(Te) < 0) Te = zero;
+    U = A.mul(A.c(0.5), A.mul(el, st));
+    lost = A.mul(A.sub(Te, el), Ld);
+    // the disk's grip
+    let half = zero;
+    if (on && s.Mp > 0) {
+      const slip = A.sub(A.mul(A.c(0.5), A.sub(va, vb)), A.mul(R, om)),
+        most = A.mul(A.mul(A.c(2), Te), tanh(A, A.mul(A.c(s.mu / 2), wrap)));
+      if (A.n(most) > 0) {
+        const x = A.div(
+            A.mul(A.c(450 * Math.min(s.Mp, 2 * s.ma, 2 * s.mb)), slip),
+            most
+          ),
+          f = A.div(A.mul(most, x), A.sqrt(A.add(A.c(1), A.mul(x, x))));
+        half = A.mul(A.c(0.5), f);
+        push(s.th, A.mul(f, R));
+        lost = A.add(lost, A.mul(f, slip));
+      }
+    }
+    const Ta = A.add(Te, half),
+      Tb = A.sub(Te, half);
+    push(s.xa, neg(A.mul(Ta, ax)));
+    push(s.ya, neg(A.mul(Ta, ay)));
+    push(s.xb, neg(A.mul(Tb, bx)));
+    push(s.yb, neg(A.mul(Tb, by)));
+  }
+  // the blocks against the turning rim, then against each other
+  const v0 = (s.v0 ??= [0, 0, 0]),
+    off = (s.off ??= [true, true, true]);
+  for (const [o, r, m, ix, iy, hit] of [
+    [a, s.ra, s.ma, s.xa, s.ya, 0],
+    [b, s.rb, s.mb, s.xb, s.yb, 1],
+  ] as const) {
+    const gap = A.sub(o.d, A.c(s.R + r));
+    if (!s.collide) break;
+    if (A.n(gap) >= -1e-3) off[hit] = false;
+    if (off[hit] || A.n(gap) > 0.25) continue;
+    const nx = A.div(o.x, o.d),
+      ny = A.div(o.y, o.d),
+      vn = A.add(A.mul(nx, V(ix)), A.mul(ny, V(iy))),
+      vt = A.sub(A.sub(A.mul(nx, V(iy)), A.mul(ny, V(ix))), A.mul(R, om));
+    soon(A.n(gap), A.n(vn));
+    if (A.n(gap) >= 0) {
+      if (w) v0[hit] = Math.max(0, -A.n(vn));
+      continue;
+    }
+    const [N, u, l] = normal(A, gap, vn, m, s.e, v0[hit]),
+      F = rub(A, s.mu, N, vt, m);
+    U = A.add(U, u);
+    lost = A.add(lost, A.add(l, A.mul(F, vt)));
+    push(ix, A.add(A.mul(N, nx), A.mul(F, ny)));
+    push(iy, A.sub(A.mul(N, ny), A.mul(F, nx)));
+    if (s.Mp > 0) push(s.th, A.mul(F, R));
+  }
+  {
+    const dx = A.sub(a.x, b.x),
+      dy = A.sub(a.y, b.y),
+      d = A.sqrt(A.add(A.mul(dx, dx), A.mul(dy, dy))),
+      gap = A.sub(d, A.c(s.ra + s.rb));
+    if (A.n(gap) >= -1e-3) off[2] = false;
+    if (s.collide && !off[2] && A.n(gap) < 0.25) {
+      const nx = A.div(dx, d),
+        ny = A.div(dy, d),
+        ux = A.sub(V(s.xa), V(s.xb)),
+        uy = A.sub(V(s.ya), V(s.yb)),
+        vn = A.add(A.mul(nx, ux), A.mul(ny, uy)),
+        vt = A.sub(A.mul(nx, uy), A.mul(ny, ux));
+      soon(A.n(gap), A.n(vn));
+      if (A.n(gap) >= 0) {
+        if (w) v0[2] = Math.max(0, -A.n(vn));
+      } else {
+        const m = (s.ma * s.mb) / (s.ma + s.mb),
+          [N, u, l] = normal(A, gap, vn, m, s.e, v0[2]),
+          F = rub(A, s.mu, N, vt, m);
+        U = A.add(U, u);
+        lost = A.add(lost, A.add(l, A.mul(F, vt)));
+        const fx = A.add(A.mul(N, nx), A.mul(F, ny)),
+          fy = A.sub(A.mul(N, ny), A.mul(F, nx));
+        push(s.xa, fx);
+        push(s.ya, fy);
+        push(s.xb, neg(fx));
+        push(s.yb, neg(fy));
+      }
+    }
+  }
+  if (view)
+    Object.assign(view, {
+      part: s.part,
+      slack: Math.max(0, -A.n(st)),
+      tension: A.n(Te),
+      on,
+      ta: A.n(ta),
+      tb: A.n(tb),
+    });
+  return [U, lost];
+}
+
+// ---------------------------------------------------------------- resistances
+
+/** dry friction holds at this rate, 1/s: near its limit it creeps ~1 mm/s */
+const HOLD = 5000;
+
+/** What acts on the whole board rather than on one part. */
+export interface Env {
+  /** bodies meet each other, walls and the ground */
+  collide: boolean;
+  /** the air's density, kg/m³ (0: none; 1.2 at sea level) */
+  air: number;
+  /** wind along x, m/s */
+  wind: number;
+}
+export const STILL: Env = { collide: true, air: 0, wind: 0 };
+
+/**
+ * Dry friction on one coordinate, whose surface slides at reach·q̇ᵢ under a
+ * normal load N. Static friction μs falls to the sliding μk within some
+ * centimetres a second (Stribeck). N follows the tilt and, in a bowl, the
+ * speed; it leaves out the shaking of what rides on top.
+ */
+export interface DrySpec {
+  i: number;
+  reach: number;
+  mus: number;
+  muk: number;
+  m: number;
+  g: number;
+  /** the angles that tilt the surface; steep: the load is m g |sin| */
+  tilt: number[];
+  steep: boolean;
+  /** radius of the path, for a cart pressed into a bowl */
+  curve: number;
+  /** a plain friction torque instead of μN */
+  torque?: number;
+}
+/** Air on a body: ½ρC_dA|v|v and Stokes' 6πηr v, v relative to the wind. */
+export interface AirSpec {
+  dx: Expr;
+  dy: Expr;
+  deps: number[];
+  quad: number;
+  lin: number;
+  wind: number;
+}
+
+/** Adds the resistances to `rest`; returns the power they take. */
+export function resistTerms<T>(
+  A: Ar<T>,
+  dry: DrySpec[],
+  air: AirSpec[],
+  vals: ArrayLike<T>,
+  q: ArrayLike<T>,
+  w: ArrayLike<T>,
+  rest: T[] | null
+): T {
+  const zero = A.c(0),
+    one = A.c(1);
+  let lost = zero;
+  for (const s of dry) {
+    const v = A.mul(A.c(s.reach), w[s.i]);
+    const x = A.mul(v, A.c(1 / 0.05)),
+      mu = A.add(
+        A.c(s.muk),
+        A.div(A.c(s.mus - s.muk), A.add(one, A.mul(x, x)))
+      );
+    let F: T;
+    if (s.torque) F = A.mul(mu, A.c(s.torque));
+    else {
+      let a = zero;
+      for (const j of s.tilt) a = A.add(a, q[j]);
+      const [si, co] = A.sincos(a);
+      let N = A.mul(A.c(s.m * s.g), s.steep ? si : co);
+      if (s.curve) {
+        const u = A.mul(A.c(s.curve), w[s.i]);
+        N = A.add(N, A.div(A.mul(A.c(s.m), A.mul(u, u)), A.c(s.curve)));
+      }
+      if (A.n(N) < 0) N = s.steep ? A.sub(zero, N) : zero;
+      F = A.mul(mu, N);
+    }
+    if (!(A.n(F) > 0)) continue;
+    const vs = A.add(A.div(F, A.c(s.m * HOLD)), A.c(1e-6)),
+      f = A.mul(F, A.div(v, A.sqrt(A.add(A.mul(v, v), A.mul(vs, vs)))));
+    lost = A.add(lost, A.mul(f, v));
+    if (rest) rest[s.i] = A.add(rest[s.i], A.mul(A.c(s.reach), f));
+  }
+  let at = 0;
+  for (const s of air) {
+    let vx = zero,
+      vy = zero;
+    s.deps.forEach((j, k) => {
+      vx = A.add(vx, A.mul(vals[at + 2 * k], w[j]));
+      vy = A.add(vy, A.mul(vals[at + 2 * k + 1], w[j]));
+    });
+    const rx = A.sub(vx, A.c(s.wind)),
+      sp = A.sqrt(A.add(A.add(A.mul(rx, rx), A.mul(vy, vy)), A.c(1e-30))),
+      k = A.add(A.c(s.lin), A.mul(A.c(s.quad), sp)),
+      fx = A.mul(k, rx),
+      fy = A.mul(k, vy);
+    // against a wind this can be negative: the wind does work on the body
+    lost = A.add(lost, A.add(A.mul(fx, vx), A.mul(fy, vy)));
+    if (rest)
+      s.deps.forEach((j, i) => {
+        rest[j] = A.add(
+          rest[j],
+          A.add(A.mul(fx, vals[at + 2 * i]), A.mul(fy, vals[at + 2 * i + 1]))
+        );
+      });
+    at += 2 * s.deps.length;
+  }
+  return lost;
+}

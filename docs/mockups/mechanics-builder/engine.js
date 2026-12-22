@@ -23,15 +23,20 @@ var MechEngine = (() => {
   var __toCommonJS = (mod) =>
     __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-  // docs/mockups/mechanics-builder/index.ts
+  // index.ts
   var mechanics_builder_exports = {};
   __export(mechanics_builder_exports, {
     DD: () => dd_exports,
     Expr: () => Expr,
     PARTS: () => PARTS,
+    ROPE_K: () => ROPE_K,
+    STILL: () => STILL,
     accel: () => accel,
     add: () => add2,
+    blockSize: () => blockSize,
+    bobSize: () => bobSize,
     compile: () => compile,
+    contactTerms: () => contactTerms,
     cos: () => cos,
     d: () => d,
     ddCholeskySolve: () => ddCholeskySolve,
@@ -41,6 +46,8 @@ var MechEngine = (() => {
     derive: () => derive,
     dt: () => dt,
     fr: () => fr,
+    hitDamping: () => hitDamping,
+    impact: () => impact,
     impulse: () => impulse,
     latex: () => latex,
     modes: () => modes,
@@ -49,6 +56,7 @@ var MechEngine = (() => {
     num: () => num,
     numeric: () => numeric,
     program: () => program,
+    resistTerms: () => resistTerms,
     rk4: () => rk4,
     scale: () => scale,
     sin: () => sin,
@@ -56,9 +64,349 @@ var MechEngine = (() => {
     sq: () => sq,
     sub: () => sub2,
     sym: () => sym,
+    winchTerms: () => winchTerms,
   });
 
-  // docs/mockups/mechanics-builder/dd.ts
+  // contact.ts
+  var OMEGA = 600;
+  var STICK = 2e3;
+  var P0 = 2e-5;
+  var ROPE_K = 6e4;
+  var solved = /* @__PURE__ */ new Map();
+  function hitDamping(e) {
+    e = Math.min(0.9999, Math.max(0.01, e));
+    let a = solved.get(e);
+    if (a !== void 0) return a;
+    let lo = 1e-9,
+      hi = 1 / e - 1e-12;
+    for (let i = 0; i < 100; i++) {
+      a = (lo + hi) / 2;
+      const f = a - Math.log1p(a) + e * a + Math.log1p(-e * a);
+      if (f > 0) lo = a;
+      else hi = a;
+    }
+    solved.set(e, a);
+    return a;
+  }
+  var V_REST = 0.05;
+  function normal(A, gap, rate, m, e, v0) {
+    const pen = A.sub(A.c(0), gap),
+      spring = A.mul(A.c(m * OMEGA * OMEGA), pen);
+    let N = A.mul(
+      spring,
+      A.sub(A.c(1), A.mul(A.c(hitDamping(e) / Math.max(V_REST, v0)), rate))
+    );
+    if (A.n(N) < 0) N = A.c(0);
+    return [
+      N,
+      A.mul(A.c(0.5), A.mul(spring, pen)),
+      A.mul(A.sub(spring, N), rate),
+    ];
+  }
+  var rub = (A, mu, N, v, m) => {
+    const F = A.mul(A.c(mu), N),
+      vs = A.add(A.div(F, A.c(m * STICK)), A.c(1e-6));
+    return A.mul(F, A.div(v, A.sqrt(A.add(A.mul(v, v), A.mul(vs, vs)))));
+  };
+  var impact = { h: 1 / 2880, near: false };
+  var soon = (gap, closing) => {
+    if (Math.abs(closing) > V_REST && gap < 3 * Math.abs(closing) * impact.h)
+      impact.near = true;
+  };
+  function contactTerms(A, list, vals, w, rest) {
+    let U = A.c(0),
+      lost = A.c(0),
+      off = 0;
+    for (const s of list) {
+      const at = off;
+      off += 2 + 2 * s.deps.length;
+      const dx = vals[at],
+        dy = vals[at + 1];
+      let nx, ny, gap;
+      if (s.n) {
+        nx = A.c(s.n[0]);
+        ny = A.c(s.n[1]);
+        gap = A.sub(A.add(A.mul(nx, dx), A.mul(ny, dy)), A.c(s.R));
+      } else {
+        const d2 = A.sqrt(A.add(A.mul(dx, dx), A.mul(dy, dy)));
+        nx = A.div(dx, d2);
+        ny = A.div(dy, d2);
+        gap = A.sub(d2, A.c(s.R));
+      }
+      const g = A.n(gap);
+      if (g > 0.25) {
+        s.armed = true;
+        continue;
+      }
+      let vx = A.c(0),
+        vy = A.c(0);
+      if (w)
+        s.deps.forEach((j, i) => {
+          vx = A.add(vx, A.mul(vals[at + 2 + 2 * i], w[j]));
+          vy = A.add(vy, A.mul(vals[at + 3 + 2 * i], w[j]));
+        });
+      const vn = A.add(A.mul(nx, vx), A.mul(ny, vy));
+      soon(g, A.n(vn));
+      if (g >= 0) {
+        s.armed = true;
+        if (w) s.v0 = Math.max(0, -A.n(vn));
+        continue;
+      }
+      if (!s.armed || g < -0.12) {
+        s.armed = false;
+        continue;
+      }
+      const vt = A.sub(A.mul(nx, vy), A.mul(ny, vx));
+      const [N, u, l] = normal(A, gap, vn, s.m, s.e, s.v0 ?? 0);
+      const F = rub(A, s.mu, N, vt, s.m);
+      U = A.add(U, u);
+      lost = A.add(lost, A.add(l, A.mul(F, vt)));
+      if (!rest) continue;
+      const fx = A.add(A.mul(N, nx), A.mul(F, ny)),
+        fy = A.sub(A.mul(N, ny), A.mul(F, nx));
+      s.deps.forEach((j, i) => {
+        rest[j] = A.sub(
+          rest[j],
+          A.add(
+            A.mul(fx, vals[at + 2 + 2 * i]),
+            A.mul(fy, vals[at + 3 + 2 * i])
+          )
+        );
+      });
+    }
+    return [U, lost];
+  }
+  function tanh(A, x) {
+    if (A.n(x) > 30) return A.c(1);
+    const y = A.div(x, A.c(512));
+    let term = A.c(1),
+      e = A.c(1);
+    for (let i = 1; i < 16; i++) {
+      term = A.div(A.mul(term, y), A.c(i));
+      e = A.add(e, term);
+    }
+    for (let i = 0; i < 10; i++) e = A.mul(e, e);
+    return A.div(A.sub(e, A.c(1)), A.add(e, A.c(1)));
+  }
+  function winchTerms(A, s, q, w, rest, view) {
+    const zero = A.c(0),
+      neg3 = (x) => A.sub(zero, x),
+      V = (i) => (w && i >= 0 ? w[i] : zero);
+    const push = (i, f) => {
+      if (rest) rest[i] = A.sub(rest[i], f);
+    };
+    const R = A.c(s.R),
+      om = V(s.th);
+    let U = zero,
+      lost = zero;
+    const side = (ix, iy, key) => {
+      const x = A.sub(q[ix], A.c(s.X)),
+        y = A.sub(q[iy], A.c(s.Y)),
+        d2 = A.add(A.mul(x, x), A.mul(y, y)),
+        d3 = A.sqrt(d2);
+      let f = A.atan2(y, x);
+      const turns = Math.round((s.loose[key] - A.n(f)) / (2 * Math.PI));
+      if (turns) {
+        const right = A.atan2(A.c(1), zero);
+        f = A.add(f, A.mul(A.c(4 * turns), right));
+      }
+      if (rest) s.loose[key] = A.n(f);
+      const t2 = A.sub(d2, A.mul(R, R)),
+        l = A.n(t2) > 0 ? A.sqrt(t2) : zero;
+      return { x, y, d: d3, f, l, a: A.atan2(l, R) };
+    };
+    const a = side(s.xa, s.ya, "fa"),
+      b = side(s.xb, s.yb, "fb");
+    const wrap = A.sub(A.sub(A.sub(a.f, b.f), a.a), b.a);
+    const on = A.n(wrap) > 0;
+    let ax, ay, bx, by, L;
+    const ta = A.sub(a.f, a.a),
+      tb = A.add(b.f, b.a);
+    if (on) {
+      const [sa, ca] = A.sincos(ta),
+        [sb, cb] = A.sincos(tb);
+      ax = neg3(sa);
+      ay = ca;
+      bx = sb;
+      by = neg3(cb);
+      L = A.add(A.add(a.l, b.l), A.mul(R, wrap));
+    } else {
+      const dx = A.sub(a.x, b.x),
+        dy = A.sub(a.y, b.y);
+      L = A.sqrt(A.add(A.mul(dx, dx), A.mul(dy, dy)));
+      ax = A.div(dx, L);
+      ay = A.div(dy, L);
+      bx = neg3(ax);
+      by = neg3(ay);
+    }
+    const va = A.add(A.mul(ax, V(s.xa)), A.mul(ay, V(s.ya))),
+      vb = A.add(A.mul(bx, V(s.xb)), A.mul(by, V(s.yb))),
+      Ld = A.add(va, vb),
+      st = A.sub(L, A.c(s.loose.L0));
+    soon(Math.abs(A.n(st)), A.n(Ld));
+    let Te = zero;
+    if (A.n(st) > 0) {
+      const me = (s.ma * s.mb) / (s.ma + s.mb),
+        c = A.div(
+          A.mul(A.c(2 * 0.3 * Math.sqrt(ROPE_K * me)), st),
+          A.add(st, A.c(P0))
+        ),
+        el = A.mul(A.c(ROPE_K), st);
+      Te = A.add(el, A.mul(c, Ld));
+      if (A.n(Te) < 0) Te = zero;
+      U = A.mul(A.c(0.5), A.mul(el, st));
+      lost = A.mul(A.sub(Te, el), Ld);
+      let half2 = zero;
+      if (on && s.Mp > 0) {
+        const slip = A.sub(A.mul(A.c(0.5), A.sub(va, vb)), A.mul(R, om)),
+          most = A.mul(A.mul(A.c(2), Te), tanh(A, A.mul(A.c(s.mu / 2), wrap)));
+        if (A.n(most) > 0) {
+          const x = A.div(
+              A.mul(A.c(450 * Math.min(s.Mp, 2 * s.ma, 2 * s.mb)), slip),
+              most
+            ),
+            f = A.div(A.mul(most, x), A.sqrt(A.add(A.c(1), A.mul(x, x))));
+          half2 = A.mul(A.c(0.5), f);
+          push(s.th, A.mul(f, R));
+          lost = A.add(lost, A.mul(f, slip));
+        }
+      }
+      const Ta = A.add(Te, half2),
+        Tb = A.sub(Te, half2);
+      push(s.xa, neg3(A.mul(Ta, ax)));
+      push(s.ya, neg3(A.mul(Ta, ay)));
+      push(s.xb, neg3(A.mul(Tb, bx)));
+      push(s.yb, neg3(A.mul(Tb, by)));
+    }
+    const v0 = (s.v0 ??= [0, 0, 0]),
+      off = (s.off ??= [true, true, true]);
+    for (const [o, r, m, ix, iy, hit] of [
+      [a, s.ra, s.ma, s.xa, s.ya, 0],
+      [b, s.rb, s.mb, s.xb, s.yb, 1],
+    ]) {
+      const gap = A.sub(o.d, A.c(s.R + r));
+      if (!s.collide) break;
+      if (A.n(gap) >= -1e-3) off[hit] = false;
+      if (off[hit] || A.n(gap) > 0.25) continue;
+      const nx = A.div(o.x, o.d),
+        ny = A.div(o.y, o.d),
+        vn = A.add(A.mul(nx, V(ix)), A.mul(ny, V(iy))),
+        vt = A.sub(A.sub(A.mul(nx, V(iy)), A.mul(ny, V(ix))), A.mul(R, om));
+      soon(A.n(gap), A.n(vn));
+      if (A.n(gap) >= 0) {
+        if (w) v0[hit] = Math.max(0, -A.n(vn));
+        continue;
+      }
+      const [N, u, l] = normal(A, gap, vn, m, s.e, v0[hit]),
+        F = rub(A, s.mu, N, vt, m);
+      U = A.add(U, u);
+      lost = A.add(lost, A.add(l, A.mul(F, vt)));
+      push(ix, A.add(A.mul(N, nx), A.mul(F, ny)));
+      push(iy, A.sub(A.mul(N, ny), A.mul(F, nx)));
+      if (s.Mp > 0) push(s.th, A.mul(F, R));
+    }
+    {
+      const dx = A.sub(a.x, b.x),
+        dy = A.sub(a.y, b.y),
+        d2 = A.sqrt(A.add(A.mul(dx, dx), A.mul(dy, dy))),
+        gap = A.sub(d2, A.c(s.ra + s.rb));
+      if (A.n(gap) >= -1e-3) off[2] = false;
+      if (s.collide && !off[2] && A.n(gap) < 0.25) {
+        const nx = A.div(dx, d2),
+          ny = A.div(dy, d2),
+          ux = A.sub(V(s.xa), V(s.xb)),
+          uy = A.sub(V(s.ya), V(s.yb)),
+          vn = A.add(A.mul(nx, ux), A.mul(ny, uy)),
+          vt = A.sub(A.mul(nx, uy), A.mul(ny, ux));
+        soon(A.n(gap), A.n(vn));
+        if (A.n(gap) >= 0) {
+          if (w) v0[2] = Math.max(0, -A.n(vn));
+        } else {
+          const m = (s.ma * s.mb) / (s.ma + s.mb),
+            [N, u, l] = normal(A, gap, vn, m, s.e, v0[2]),
+            F = rub(A, s.mu, N, vt, m);
+          U = A.add(U, u);
+          lost = A.add(lost, A.add(l, A.mul(F, vt)));
+          const fx = A.add(A.mul(N, nx), A.mul(F, ny)),
+            fy = A.sub(A.mul(N, ny), A.mul(F, nx));
+          push(s.xa, fx);
+          push(s.ya, fy);
+          push(s.xb, neg3(fx));
+          push(s.yb, neg3(fy));
+        }
+      }
+    }
+    if (view)
+      Object.assign(view, {
+        part: s.part,
+        slack: Math.max(0, -A.n(st)),
+        tension: A.n(Te),
+        on,
+        ta: A.n(ta),
+        tb: A.n(tb),
+      });
+    return [U, lost];
+  }
+  var HOLD = 5e3;
+  var STILL = { collide: true, air: 0, wind: 0 };
+  function resistTerms(A, dry, air, vals, q, w, rest) {
+    const zero = A.c(0),
+      one = A.c(1);
+    let lost = zero;
+    for (const s of dry) {
+      const v = A.mul(A.c(s.reach), w[s.i]);
+      const x = A.mul(v, A.c(1 / 0.05)),
+        mu = A.add(
+          A.c(s.muk),
+          A.div(A.c(s.mus - s.muk), A.add(one, A.mul(x, x)))
+        );
+      let F;
+      if (s.torque) F = A.mul(mu, A.c(s.torque));
+      else {
+        let a = zero;
+        for (const j of s.tilt) a = A.add(a, q[j]);
+        const [si, co] = A.sincos(a);
+        let N = A.mul(A.c(s.m * s.g), s.steep ? si : co);
+        if (s.curve) {
+          const u = A.mul(A.c(s.curve), w[s.i]);
+          N = A.add(N, A.div(A.mul(A.c(s.m), A.mul(u, u)), A.c(s.curve)));
+        }
+        if (A.n(N) < 0) N = s.steep ? A.sub(zero, N) : zero;
+        F = A.mul(mu, N);
+      }
+      if (!(A.n(F) > 0)) continue;
+      const vs = A.add(A.div(F, A.c(s.m * HOLD)), A.c(1e-6)),
+        f = A.mul(F, A.div(v, A.sqrt(A.add(A.mul(v, v), A.mul(vs, vs)))));
+      lost = A.add(lost, A.mul(f, v));
+      if (rest) rest[s.i] = A.add(rest[s.i], A.mul(A.c(s.reach), f));
+    }
+    let at = 0;
+    for (const s of air) {
+      let vx = zero,
+        vy = zero;
+      s.deps.forEach((j, k2) => {
+        vx = A.add(vx, A.mul(vals[at + 2 * k2], w[j]));
+        vy = A.add(vy, A.mul(vals[at + 2 * k2 + 1], w[j]));
+      });
+      const rx = A.sub(vx, A.c(s.wind)),
+        sp = A.sqrt(A.add(A.add(A.mul(rx, rx), A.mul(vy, vy)), A.c(1e-30))),
+        k = A.add(A.c(s.lin), A.mul(A.c(s.quad), sp)),
+        fx = A.mul(k, rx),
+        fy = A.mul(k, vy);
+      lost = A.add(lost, A.add(A.mul(fx, vx), A.mul(fy, vy)));
+      if (rest)
+        s.deps.forEach((j, i) => {
+          rest[j] = A.add(
+            rest[j],
+            A.add(A.mul(fx, vals[at + 2 * i]), A.mul(fy, vals[at + 2 * i + 1]))
+          );
+        });
+      at += 2 * s.deps.length;
+    }
+    return lost;
+  }
+
+  // dd.ts
   var dd_exports = {};
   __export(dd_exports, {
     ONE: () => ONE,
@@ -224,7 +572,7 @@ var MechEngine = (() => {
     return add(t0, div(num2, den));
   }
 
-  // docs/mockups/mechanics-builder/engine.ts
+  // engine.ts
   var gcd = (a, b) => {
     a = Math.abs(a);
     b = Math.abs(b);
@@ -623,11 +971,19 @@ var MechEngine = (() => {
           min: 0.01,
         },
         b: {
-          label: "rolling friction",
+          label: "rolling friction, viscous",
           unit: "N\xB7s/m",
           sym: (n) => `b_{${n}}`,
           def: 0,
           structural: true,
+        },
+        crr: {
+          label: "rolling resistance C_rr (steel 0.002, tyre 0.01)",
+          unit: "",
+          sym: () => "",
+          def: 0,
+          min: 0,
+          draw: true,
         },
         w: geo("width", 1.1, 0.2),
         h: geo("height", 0.5, 0.1),
@@ -735,6 +1091,22 @@ var MechEngine = (() => {
           structural: true,
           min: 0,
         },
+        mus: {
+          label: "static friction \u03BCs on its guide",
+          unit: "",
+          sym: () => "",
+          def: 0,
+          min: 0,
+          draw: true,
+        },
+        muk: {
+          label: "sliding friction \u03BCk on its guide",
+          unit: "",
+          sym: () => "",
+          def: 0,
+          min: 0,
+          draw: true,
+        },
         p: {
           label: "recoil impulse",
           unit: "N\xB7s",
@@ -784,6 +1156,14 @@ var MechEngine = (() => {
           min: 0,
           structural: true,
         },
+        Tc: {
+          label: "dry bearing torque",
+          unit: "N\xB7m",
+          sym: () => "",
+          def: 0,
+          min: 0,
+          draw: true,
+        },
         ...fluid,
         ...mount,
       },
@@ -826,6 +1206,14 @@ var MechEngine = (() => {
           def: 0,
           min: 0,
           structural: true,
+        },
+        Tc: {
+          label: "dry bearing torque",
+          unit: "N\xB7m",
+          sym: () => "",
+          def: 0,
+          min: 0,
+          draw: true,
         },
         ...fluid,
         ...mount,
@@ -1027,6 +1415,22 @@ var MechEngine = (() => {
           min: 0,
           structural: true,
         },
+        Tc: {
+          label: "dry bearing torque",
+          unit: "N\xB7m",
+          sym: () => "",
+          def: 0,
+          min: 0,
+          draw: true,
+        },
+        mu: {
+          label: "grip of rope and blocks on the pulley, \u03BC",
+          unit: "",
+          sym: () => "",
+          def: 0.4,
+          min: 0,
+          draw: true,
+        },
         x: { ...geo("x", 0), hidden: true },
         y: { ...geo("y", 3), hidden: true },
       },
@@ -1191,6 +1595,28 @@ var MechEngine = (() => {
         y1: { ...geo("top", 3), hidden: true },
       },
     },
+    ground: {
+      name: "Ground",
+      props: {
+        y: geo("height", 0),
+        mu: {
+          label: "friction \u03BC",
+          unit: "",
+          sym: () => "",
+          def: 0.5,
+          min: 0,
+          draw: true,
+        },
+        e: {
+          label: "bounce (0 = dead, 1 = perfect)",
+          unit: "",
+          sym: () => "",
+          def: 0.2,
+          min: 0,
+          draw: true,
+        },
+      },
+    },
     idler: {
       name: "Guide pulley",
       props: {
@@ -1226,6 +1652,9 @@ var MechEngine = (() => {
     },
   };
   var half = fr(1, 2);
+  var blockSize = (m) => 0.22 + 0.12 * Math.sqrt(m);
+  var bobSize = (p) =>
+    p.props.R || 0.06 + 0.035 * Math.sqrt(Math.max(p.props.m, 0.05));
   var trigSum = (k, angles) => {
     const e = new Expr();
     if (!angles.length) return k === "c" ? num(1) : num(0);
@@ -1233,7 +1662,7 @@ var MechEngine = (() => {
     return e;
   };
   var rateSum = (angles) => add2(...angles.map((a) => sym(a.w)));
-  function derive(parts, g) {
+  function derive(parts, g, env = STILL) {
     const coords = [];
     const params = [];
     const number = /* @__PURE__ */ new Map();
@@ -1251,10 +1680,18 @@ var MechEngine = (() => {
     const opaque = [];
     const drives = [];
     const locked = [];
+    const contacts = [];
+    const winches = [];
+    const dry = [];
+    const air = [];
     const forces = /* @__PURE__ */ new Map();
     let n = 0;
     for (const part of parts)
-      if (part.type !== "anchor" && !(part.type === "cart" && part.props.fixed))
+      if (
+        part.type !== "anchor" &&
+        part.type !== "ground" &&
+        !(part.type === "cart" && part.props.fixed)
+      )
         number.set(part.id, ++n);
     params.push({ key: "g", value: g, part: "", prop: "g", label: "gravity" });
     const P = (part, prop) => {
@@ -1719,6 +2156,67 @@ var MechEngine = (() => {
           break;
         }
         case "pulley": {
+          if (part.loose) {
+            const { x: x2, y: y2, R: R2, Mp, m1, m2 } = part.props;
+            const c5 = [
+              coord(part, "xa", "x", false, "left block, across"),
+              coord(part, "ya", "y", false, "left block, up"),
+              coord(part, "xb", "x", false, "right block, across"),
+              coord(part, "yb", "y", false, "right block, up"),
+            ];
+            c5.forEach((c, i) => {
+              for (const key of ["q", "w", "z"])
+                c[key] = c[key].replace(`{${k}}`, `{${k}${i < 2 ? "a" : "b"}}`);
+            });
+            const A = [sym(c5[0].q), sym(c5[1].q)],
+              B = [sym(c5[2].q), sym(c5[3].q)];
+            pos.set(part.id, [num(x2), num(y2)]);
+            pos.set(`${part.id}:a`, A);
+            pos.set(`${part.id}:b`, B);
+            const ma2 = P(part, "m1"),
+              mb2 = P(part, "m2");
+            T.push(ke(ma2, A), ke(mb2, B));
+            V.push(mul2(ma2, gsym, A[1]), mul2(mb2, gsym, B[1]));
+            Vg.push(mul2(ma2, gsym, A[1]), mul2(mb2, gsym, B[1]));
+            let th = -1;
+            if (Mp > 0) {
+              const tc = coord(part, "turn", "\\theta", true, "pulley turned");
+              th = coords.indexOf(tc);
+              T.push(
+                mul2(
+                  num(fr(1, 4)),
+                  P(part, "Mp"),
+                  sq(P(part, "R")),
+                  sq(sym(tc.w))
+                )
+              );
+              if (part.props.b)
+                Dp.push(
+                  mul2(num(half), P(part, "b"), sq(P(part, "R")), sq(sym(tc.w)))
+                );
+            }
+            winches.push({
+              part: part.id,
+              X: x2,
+              Y: y2,
+              R: R2,
+              xa: coords.indexOf(c5[0]),
+              ya: coords.indexOf(c5[1]),
+              xb: coords.indexOf(c5[2]),
+              yb: coords.indexOf(c5[3]),
+              th,
+              ma: m1,
+              mb: m2,
+              ra: blockSize(m1) / 2,
+              rb: blockSize(m2) / 2,
+              Mp,
+              mu: part.props.mu ?? 0.4,
+              e: 0.2,
+              loose: part.loose,
+              collide: env.collide,
+            });
+            break;
+          }
           const sc = coord(part, "s", "s", false, "rope run (left side down)");
           const { x, y } = part.props;
           const R = part.props.R;
@@ -2051,6 +2549,50 @@ var MechEngine = (() => {
       rank: (s) => rank.get(s) ?? 0,
       order: (s) => order.get(s) ?? 99,
     };
+    {
+      const mags = /* @__PURE__ */ new Map();
+      const met = /* @__PURE__ */ new Set();
+      for (const o of opaque) {
+        if (o.kind !== "dipole") continue;
+        if (!mags.has(o.a)) mags.set(o.a, { ang: o.angA, mu: o.mu[0] });
+        if (!mags.has(o.b)) mags.set(o.b, { ang: o.angB, mu: o.mu[1] });
+        met.add([o.a, o.b].sort().join("|"));
+      }
+      const ids = [...mags.keys()];
+      const first = opaque.find((o) => o.kind === "dipole");
+      for (let i = 0; i < ids.length; i++)
+        for (let j = i + 1; j < ids.length; j++) {
+          const [a, b] = [ids[i], ids[j]];
+          if (met.has([a, b].sort().join("|"))) continue;
+          const A = mags.get(a),
+            B = mags.get(b);
+          const names = /* @__PURE__ */ new Set();
+          for (const e of [...pos.get(a), ...pos.get(b)])
+            for (const t of e.terms)
+              for (const s of [...Object.keys(t.m), ...Object.keys(t.f)])
+                names.add(s);
+          for (const k of [...A.ang, ...B.ang]) names.add(coords[k].q);
+          const deps = coords
+            .map((c, k) => (names.has(c.q) ? k : -1))
+            .filter((k) => k >= 0);
+          if (!deps.length) continue;
+          const na = number.get(a) ?? 0,
+            nb = number.get(b) ?? 0;
+          opaque.push({
+            part: first.part,
+            kind: "dipole",
+            cross: true,
+            a,
+            b,
+            angA: A.ang,
+            angB: B.ang,
+            mu: [A.mu, B.mu],
+            deps,
+            latex: `U_{B${na},${nb}}=\\frac{\\mu_{0}}{4\\pi d^{3}}\\left[\\boldsymbol\\mu_{${na}}\\cdot\\boldsymbol\\mu_{${nb}}-3\\left(\\boldsymbol\\mu_{${na}}\\cdot\\hat{\\mathbf d}\\right)\\left(\\boldsymbol\\mu_{${nb}}\\cdot\\hat{\\mathbf d}\\right)\\right]`,
+          });
+          Vpieces.push({ part: first.part, latex: `U_{B${na},${nb}}` });
+        }
+    }
     const charges = parts.filter(
       (p2) => p2.type === "charge" && p2.parent && pos.get(p2.parent)
     );
@@ -2197,6 +2739,429 @@ var MechEngine = (() => {
           latex: `\\frac{1}{2}c_{S${kR}}\\dot{\\ell}_{${kR}}^{2}`,
         });
     }
+    {
+      const touch = (part, d2, R, n2, m, mu, e) => {
+        const deps = depsOf(d2);
+        if (env.collide && deps.length && m > 0)
+          contacts.push({
+            part,
+            dx: d2[0],
+            dy: d2[1],
+            R,
+            n: n2,
+            m,
+            mu,
+            e,
+            deps,
+          });
+      };
+      const less = (a, b) => [sub2(a[0], b[0]), sub2(a[1], b[1])];
+      const at = (x, y) => [num(x), num(y)];
+      const loose = [];
+      for (const b of parts) {
+        if ((b.type === "rod" || b.type === "elastic") && b.props.m > 0)
+          loose.push({ id: b.id, r: bobSize(b), m: b.props.m });
+        if (b.type === "pulley")
+          for (const [s, m] of [
+            ["a", b.props.m1],
+            ["b", b.props.m2],
+          ])
+            loose.push({ id: `${b.id}:${s}`, r: blockSize(m) / 2, m });
+      }
+      for (const f of parts.filter((p2) => p2.type === "ground"))
+        for (const b of loose) {
+          const r = pos.get(b.id);
+          const ideal = parts.some(
+            (p2) =>
+              p2.type === "pulley" && !p2.loose && b.id.startsWith(`${p2.id}:`)
+          );
+          if (r && !ideal)
+            touch(
+              b.id,
+              less(r, at(0, f.props.y)),
+              b.r,
+              [0, 1],
+              b.m,
+              f.props.mu ?? 0.5,
+              f.props.e ?? 0.2
+            );
+        }
+      for (const pu of parts.filter((p2) => p2.type === "pulley"))
+        for (const b of loose) {
+          let up = parts.find((p2) => p2.id === b.id);
+          while (up && (up.type === "rod" || up.type === "elastic")) {
+            if (up.parent?.startsWith(`${pu.id}:`)) {
+              touch(
+                b.id,
+                less(pos.get(b.id), pos.get(pu.id)),
+                pu.props.R + b.r,
+                null,
+                b.m,
+                0.3,
+                0.3
+              );
+              break;
+            }
+            const next = up.parent;
+            up = parts.find((p2) => p2.id === next);
+          }
+        }
+      const under = (id, top) => {
+        let p2 = parts.find((x) => x.id === id);
+        while (p2) {
+          const up = p2.parent;
+          if (up === top) return true;
+          p2 = parts.find((x) => x.id === up);
+        }
+        return false;
+      };
+      const bobs = loose.filter((b) => pos.has(b.id) && !b.id.includes(":"));
+      bobs.forEach((a, i) => {
+        for (const b of bobs.slice(i + 1))
+          if (!under(a.id, b.id) && !under(b.id, a.id))
+            touch(
+              a.id,
+              less(pos.get(b.id), pos.get(a.id)),
+              a.r + b.r,
+              null,
+              (a.m * b.m) / (a.m + b.m),
+              0.1,
+              0.95
+              // steel on steel
+            );
+      });
+      for (const b of bobs) {
+        const wet = parts.find((p2) => p2.id === b.id)?.tank;
+        const tank = parts.find((t) => t.id === wet && t.type === "slider");
+        const f = tank && frames.get(tank.id);
+        if (!tank || !f) continue;
+        const [dx, dy] = less(pos.get(b.id), f.r),
+          c = f.angle.length ? trigSum("c", f.angle) : num(1),
+          s = f.angle.length ? trigSum("s", f.angle) : num(0),
+          own = [
+            add2(mul2(dx, c), mul2(dy, s)),
+            sub2(mul2(dy, c), mul2(dx, s)),
+          ],
+          { bw, bh } = tank.props;
+        for (const [n2, R] of [
+          [[1, 0], -bw + 0.1 + b.r],
+          [[-1, 0], -bw + 0.1 + b.r],
+          [[0, 1], -bh + 0.1 + b.r],
+        ])
+          touch(b.id, own, R, n2, b.m, 0.2, 0.3);
+      }
+      const riders = parts.filter(
+        (p2) =>
+          p2.type === "slider" &&
+          !p2.props.dir &&
+          p2.look !== "exam" &&
+          coords.some((c) => c.part === p2.id)
+      );
+      const wide = (p2) => p2.props.bw ?? 0.22 + 0.08 * Math.sqrt(p2.props.m);
+      const run = (p2) =>
+        add2(
+          sym(coords.find((c) => c.part === p2.id && c.slot === "u").q),
+          num(p2.props.ox ?? 0)
+        );
+      for (const a of riders)
+        for (const b of riders)
+          if (a !== b && a.parent === b.parent)
+            touch(
+              a.id,
+              [sub2(run(b), run(a)), num(0)],
+              wide(a) + wide(b),
+              [1, 0],
+              (a.props.m * b.props.m) / (a.props.m + b.props.m),
+              0,
+              0.5
+            );
+      const flat = parts.filter(
+        (p2) =>
+          p2.type === "cart" &&
+          !p2.props.Rb &&
+          !p2.props.fixed &&
+          pos.has(p2.id)
+      );
+      for (const a of flat)
+        for (const b of flat)
+          if (
+            a !== b &&
+            Math.abs(a.props.y - b.props.y) < (a.props.h + b.props.h) / 2
+          ) {
+            touch(
+              a.id,
+              less(pos.get(b.id), pos.get(a.id)),
+              (a.props.w + b.props.w) / 2,
+              [1, 0],
+              (a.props.M * b.props.M) / (a.props.M + b.props.M),
+              0,
+              0.6
+            );
+          }
+      for (const s of parts)
+        if (s.type === "spring" && !s.other) {
+          const c = flat.find((p2) => p2.id === s.parent);
+          if (!c) continue;
+          const right = s.props.side === 1;
+          touch(
+            c.id,
+            less(pos.get(c.id), at(s.props.d, 0)),
+            c.props.w / 2,
+            [right ? -1 : 1, 0],
+            c.props.M,
+            0,
+            0.6
+          );
+        }
+      for (const s of parts) {
+        if (s.type !== "slider" || s.props.dir === 2 || !pos.has(s.id))
+          continue;
+        if (s.look === "exam") continue;
+        const size = 0.22 + 0.08 * Math.sqrt(s.props.m),
+          bw = s.props.bw ?? size,
+          bh = s.props.bh ?? size * 0.75;
+        const host = parts.find((p2) => p2.id === s.parent);
+        const uc = coords.find((c) => c.part === s.id && c.slot === "u");
+        if (!host || !uc) continue;
+        const own = add2(
+          sym(uc.q),
+          num(s.props.dir === 1 ? (s.props.oy ?? 0) : (s.props.ox ?? 0))
+        );
+        const stop = (n2, limit) =>
+          touch(
+            s.id,
+            [mul2(num(n2), own), num(0)],
+            n2 * limit,
+            [1, 0],
+            s.props.m,
+            0,
+            0.4
+          );
+        if (host.type === "slider") {
+          if (s.props.dir) continue;
+          const ch = parts.find((p2) => p2.id === host.parent);
+          const uh = coords.find((c) => c.part === host.id && c.slot === "u");
+          if (ch?.props.fixed && ch.props.channel && uh && !host.props.dir) {
+            const both = add2(own, sym(uh.q), num(host.props.ox ?? 0)),
+              room2 = ch.props.w / 2 - bw;
+            for (const n2 of [1, -1])
+              touch(
+                s.id,
+                [mul2(num(n2), both), num(0)],
+                -room2,
+                [1, 0],
+                s.props.m,
+                0,
+                0.4
+              );
+          }
+          const hw = host.props.bw ?? 0.22 + 0.08 * Math.sqrt(host.props.m);
+          const side = (s.props.ox ?? 0) > 0 ? 1 : -1;
+          if (Math.abs(s.props.ox ?? 0) > hw) stop(side, side * (hw + bw));
+          continue;
+        }
+        if (host.type !== "cart") continue;
+        const along = s.props.dir === 1,
+          room = (along ? host.props.h : host.props.w) / 2 - (along ? bh : bw);
+        if (room > 0.01 && (host.props.fixed ? host.props.channel : true)) {
+          stop(1, -room);
+          stop(-1, room);
+        }
+      }
+      for (const e of parts)
+        if (e.type === "elastic" && e.props.l0 > 0) {
+          const rc = coords.find((c) => c.part === e.id && c.slot === "r");
+          if (rc)
+            touch(
+              e.id,
+              [sym(rc.q), num(0)],
+              // a bob on a spring under another bob meets that bob first
+              Math.max(
+                0.15 * e.props.l0,
+                ...bobs
+                  .filter((b) => b.id === e.parent)
+                  .map((b) => b.r + bobSize(e))
+              ),
+              [1, 0],
+              e.props.m,
+              0,
+              0.4
+            );
+        }
+      for (const rp of parts.filter(
+        (p2) => p2.type === "rope" && p2.path?.length
+      )) {
+        const st = rp.path;
+        for (const [end, next] of [
+          [st[0], st[1]],
+          [st[st.length - 1], st[st.length - 2]],
+        ]) {
+          const host = parts.find((p2) => p2.id === end?.id),
+            wheel = parts.find((p2) => p2.id === next?.id);
+          if (!host || wheel?.type !== "idler" || end.rim !== void 0) continue;
+          const r =
+            end.ox || end.oy
+              ? attach(end.id, num(end.ox ?? 0), num(end.oy ?? 0))
+              : pos.get(end.id);
+          if (r && pos.get(wheel.id))
+            touch(
+              rp.id,
+              less(r, pos.get(wheel.id)),
+              wheel.props.r + 0.02,
+              null,
+              host.props.m ?? host.props.M ?? 1,
+              0.3,
+              0.2
+            );
+        }
+      }
+    }
+    {
+      const load = (id) => {
+        const p2 = parts.find((x) => x.id === id);
+        if (!p2) return 0;
+        const own =
+          p2.type === "cart"
+            ? p2.props.M + 2 * (p2.props.mw || 0)
+            : p2.type === "gearbox"
+              ? p2.props.m1 + p2.props.m2
+              : p2.type === "slider" ||
+                  p2.type === "rod" ||
+                  p2.type === "elastic"
+                ? p2.props.m + (p2.props.mr || 0)
+                : 0;
+        return parts
+          .filter((x) => x.parent === id && x.type !== "spring")
+          .reduce((a, x) => a + load(x.id), own);
+      };
+      const at = (id, slot) =>
+        coords.findIndex((c) => c.part === id && c.slot === slot);
+      for (const p2 of parts) {
+        const kp = number.get(p2.id);
+        const add1 = (i, spec, latex2) => {
+          if (i < 0) return;
+          dry.push({
+            i,
+            reach: 1,
+            m: 1,
+            g,
+            tilt: [],
+            steep: false,
+            curve: 0,
+            ...spec,
+          });
+          Dpieces.push({ part: p2.id, latex: latex2 });
+        };
+        if (p2.type === "cart" && p2.props.crr > 0 && !p2.props.fixed) {
+          const c = { mus: p2.props.crr, muk: p2.props.crr, m: load(p2.id) };
+          if (p2.props.Rb > 0) {
+            const i = at(p2.id, "phi"),
+              r = p2.props.Rb - p2.props.rw;
+            if (i >= 0)
+              add1(
+                i,
+                { ...c, reach: r, curve: r, tilt: [i] },
+                `C_{r${kp}}N_{${kp}}\\left|v_{${kp}}\\right|`
+              );
+          } else
+            add1(
+              at(p2.id, "x"),
+              c,
+              `C_{r${kp}}N_{${kp}}\\left|\\dot x_{${kp}}\\right|`
+            );
+        }
+        if (
+          p2.type === "slider" &&
+          p2.props.dir !== 2 &&
+          (p2.props.mus > 0 || p2.props.muk > 0)
+        )
+          add1(
+            at(p2.id, "u"),
+            {
+              muk: p2.props.muk ?? 0,
+              mus: Math.max(p2.props.mus ?? 0, p2.props.muk ?? 0),
+              m: load(p2.id),
+              tilt: (frames.get(p2.id)?.angle ?? []).map((c) =>
+                coords.indexOf(c)
+              ),
+              steep: p2.props.dir === 1,
+            },
+            `\\mu_{k${kp}}N_{${kp}}\\left|\\dot u_{${kp}}\\right|`
+          );
+        if (p2.props.Tc > 0) {
+          const [i, reach, m, letter] =
+            p2.type === "pulley"
+              ? p2.loose
+                ? [
+                    at(p2.id, "turn"),
+                    1,
+                    p2.props.Mp * p2.props.R ** 2 * 0.5,
+                    "\\theta",
+                  ]
+                : [
+                    at(p2.id, "s"),
+                    1 / p2.props.R,
+                    (p2.props.m1 + p2.props.m2) * p2.props.R ** 2,
+                    "s",
+                  ]
+              : [
+                  at(p2.id, "th"),
+                  1,
+                  Math.max(
+                    1e-3,
+                    p2.props.m * (p2.props.l ?? p2.props.l0 ?? 1) ** 2
+                  ),
+                  "\\theta",
+                ];
+          add1(
+            i,
+            // a dry bearing needs about a quarter more to start than to turn
+            { torque: p2.props.Tc, mus: 1.25, muk: 1, reach, m },
+            `T_{c${kp}}\\left|\\dot{${letter}}_{${kp}}\\right|`
+          );
+        }
+      }
+      if (env.air > 0) {
+        const blow = (id, cd, area, r) => {
+          const e = pos.get(id);
+          if (!e) return;
+          const deps = depsOf(e);
+          if (deps.length)
+            air.push({
+              dx: e[0],
+              dy: e[1],
+              deps,
+              quad: 0.5 * env.air * cd * area,
+              // air's viscosity, 1.81×10⁻⁵ Pa·s, scaled with its density
+              lin: 6 * Math.PI * 181e-7 * (env.air / 1.204) * r,
+              wind: env.wind,
+            });
+        };
+        for (const p2 of parts) {
+          if (
+            (p2.type === "rod" || p2.type === "elastic") &&
+            p2.props.m > 0 &&
+            !p2.tank
+          ) {
+            const r = bobSize(p2);
+            blow(p2.id, 0.47, Math.PI * r * r, r);
+          }
+          if (p2.type === "pulley")
+            for (const [s, m] of [
+              ["a", p2.props.m1],
+              ["b", p2.props.m2],
+            ])
+              blow(`${p2.id}:${s}`, 1.05, blockSize(m) ** 2, 0);
+          if (p2.type === "cart" && !p2.props.fixed)
+            blow(p2.id, 1.05, p2.props.h ** 2, 0);
+        }
+        if (air.length)
+          Dpieces.push({
+            part: "",
+            latex: `\\tfrac{1}{6}\\rho_{a}\\sum_{i}C_{d,i}A_{i}\\left|\\mathbf v_{i}-\\mathbf v_{w}\\right|^{3}`,
+          });
+      }
+    }
     const Te = dropConstants(add2(...T), coords);
     const Ve = dropConstants(add2(...V), coords);
     const De = add2(...Dp);
@@ -2267,6 +3232,10 @@ var MechEngine = (() => {
       frameAngle,
       drives,
       locked,
+      contacts,
+      winches,
+      dry,
+      air,
       printer,
     };
   }
@@ -2484,7 +3453,7 @@ var MechEngine = (() => {
     return { ok: true, q, omega2 };
   }
 
-  // docs/mockups/mechanics-builder/program.ts
+  // program.ts
   var termsOf = (e) => e.terms;
   var MAG_CORE = 0.05;
   var KE = 89875517923e-1;
@@ -2889,6 +3858,51 @@ var MechEngine = (() => {
       ropeFn(q, q, p, ropeOut);
       return ropeTerms(FA, ropeOut, q, w, g, draw);
     };
+    const touch = sys.contacts,
+      winches = sys.winches,
+      anyTouch = touch.length + winches.length > 0;
+    const touchExprs = touch.flatMap((s) => [
+      s.dx,
+      s.dy,
+      ...s.deps.flatMap((i) => [
+        d(s.dx, sys.coords[i].q),
+        d(s.dy, sys.coords[i].q),
+      ]),
+    ]);
+    const touchFn = compileMany(
+      sys,
+      touchExprs,
+      "q,w,p,out",
+      (i) => `out[${i}]`
+    );
+    const touchOut = new Float64Array(touchExprs.length || 1);
+    function touchTerms(A, vals, q, w, g) {
+      let [U, lost] = contactTerms(A, touch, vals, w, g);
+      for (const s of winches) {
+        const [u, l] = winchTerms(A, s, q, w, g, null);
+        U = A.add(U, u);
+        lost = A.add(lost, l);
+      }
+      return [U, lost];
+    }
+    const anyResist = sys.dry.length + sys.air.length > 0;
+    const airExprs = sys.air.flatMap((s) =>
+      s.deps.flatMap((i) => [
+        d(s.dx, sys.coords[i].q),
+        d(s.dy, sys.coords[i].q),
+      ])
+    );
+    const airFn = compileMany(sys, airExprs, "q,w,p,out", (i) => `out[${i}]`);
+    const airOut = new Float64Array(airExprs.length || 1);
+    const resistF = (q, w, g) => {
+      airFn(q, q, p, airOut);
+      const r = g;
+      return resistTerms(FA, sys.dry, sys.air, airOut, q, w, r);
+    };
+    const touchF = (q, w, g) => {
+      touchFn(q, q, p, touchOut);
+      return touchTerms(FA, touchOut, q, w, g);
+    };
     const upper = [];
     const upIdx = [];
     for (let i = 0; i < n; i++)
@@ -2945,6 +3959,8 @@ var MechEngine = (() => {
       dynFn(q, w, p, MM, r);
       if (mags.length) magnets(q, r);
       if (ropeList.length) ropesF(q, w, r);
+      if (anyTouch) touchF(q, w, r);
+      if (anyResist) resistF(q, w, r);
     };
     const accel2 = (q, w, z) => {
       dyn(q, w, M, rest);
@@ -2979,6 +3995,12 @@ var MechEngine = (() => {
         out[0] += U;
         out[1] += Dr;
       }
+      if (anyTouch) {
+        const [U, lost] = touchF(q, w, null);
+        out[0] += U;
+        out[1] += lost / 2;
+      }
+      if (anyResist) out[1] += resistF(q, w, null) / 2;
     };
     const q0 = new Float64Array(n),
       k1q = new Float64Array(n),
@@ -2991,6 +4013,20 @@ var MechEngine = (() => {
     const tq = new Float64Array(n),
       tw = new Float64Array(n);
     const rk42 = (q, w, h) => {
+      if (!anyTouch) return step(q, w, h);
+      const k = impact.near ? 12 : 1;
+      impact.near = false;
+      impact.h = h;
+      let gain = 0,
+        loss = 0;
+      for (let i = 0; i < k; i++) {
+        const [a, b] = step(q, w, h / k);
+        gain += a;
+        loss += b;
+      }
+      return [gain, loss];
+    };
+    const step = (q, w, h) => {
       const t0 = clock.t;
       setTime(t0);
       aux(q, w, auxOut);
@@ -3047,6 +4083,11 @@ var MechEngine = (() => {
       if (!ropeList.length) return [ZERO, ZERO];
       return ropeTerms(DA, ddRopeFn(q, q), q, w, g, null);
     };
+    const ddTouchFn = ddMany(sys, touchExprs, pdd);
+    const ddAirFn = ddMany(sys, airExprs, pdd);
+    const resistD = (q, w, g) =>
+      resistTerms(DA, sys.dry, sys.air, ddAirFn(q, q), q, w, g);
+    const touchD = (q, w, g) => touchTerms(DA, ddTouchFn(q, q), q, w, g);
     const magKD = mags.map((m) =>
       mul(
         mul(
@@ -3066,6 +4107,8 @@ var MechEngine = (() => {
       const force = out.slice(upper.length + n);
       if (mags.length) ddMagnets(q, r);
       if (ropeList.length) ropesD(q, w, r);
+      if (anyTouch) touchD(q, w, r);
+      if (anyResist) resistD(q, w, r);
       for (const i of sys.locked) {
         for (let j = 0; j < n; j++) MM[i][j] = MM[j][i] = i === j ? ONE : ZERO;
         r[i] = ZERO;
@@ -3074,7 +4117,13 @@ var MechEngine = (() => {
     };
     const ddAux = (q, w) => {
       const [EE, DDv, P] = ddAuxFn(q, w);
-      const [Ur, Dr] = ropesD(q, w, null);
+      let [Ur, Dr] = ropesD(q, w, null);
+      if (anyTouch) {
+        const [U, lost] = touchD(q, w, null);
+        Ur = add(Ur, U);
+        Dr = add(Dr, mulN(lost, 0.5));
+      }
+      if (anyResist) Dr = add(Dr, mulN(resistD(q, w, null), 0.5));
       return {
         E: add(mags.length ? add(EE, ddMagnets(q, null)) : EE, Ur),
         D: add(DDv, Dr),
@@ -3094,17 +4143,20 @@ var MechEngine = (() => {
       const J = Array.from({ length: n }, (_, i) =>
         flat.slice(i * n, i * n + n)
       );
-      if (mags.length || ropeList.length) {
+      if (mags.length || ropeList.length || anyTouch) {
         const grad = (qq) => {
           const g = qq.map(() => ZERO);
           if (mags.length) ddMagnets(qq, g);
           if (ropeList.length) ropesD(qq, null, g);
+          if (anyTouch) touchD(qq, null, g);
           return g;
         };
         const deps = new Set(
           [
             ...mags.flatMap((m) => [...m.o.deps, ...m.o.angA, ...m.o.angB]),
             ...ropeList.flatMap((r) => r.o.deps),
+            ...touch.flatMap((s) => s.deps),
+            ...winches.flatMap((s) => [s.xa, s.ya, s.xb, s.yb, s.th]),
           ].filter((i) => i >= 0)
         );
         for (const j of deps) {
@@ -3143,6 +4195,12 @@ var MechEngine = (() => {
         ropesF(q, w, null, out);
         return out;
       },
+      winches: (q, w) =>
+        winches.map((s) => {
+          const v = {};
+          winchTerms(FA, s, q, w, null, v);
+          return v;
+        }),
       accel: accel2,
       rk4: rk42,
       p,

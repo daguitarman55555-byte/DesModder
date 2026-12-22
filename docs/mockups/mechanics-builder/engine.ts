@@ -19,6 +19,14 @@
  * normal form exists.
  */
 
+import {
+  type AirSpec,
+  type ContactSpec,
+  type DrySpec,
+  type Env,
+  type WinchSpec,
+  STILL,
+} from "./contact";
 import * as DDm from "./dd";
 import type { DD } from "./dd";
 
@@ -501,7 +509,8 @@ export type PartType =
   | "idler"
   | "rope"
   | "link"
-  | "gearbox";
+  | "gearbox"
+  | "ground";
 /** One stop of a rope: an attachment, a pulley it passes, or a disk it ends on. */
 export interface RopeStop {
   id: string;
@@ -525,6 +534,8 @@ export interface Part {
   path?: RopeStop[];
   /** bob: the tank (a slider holding water) it hangs in, when that is not its cart */
   tank?: string;
+  /** pulley: its rope went slack or a block touched something: see contact.ts */
+  loose?: { L0: number; fa: number; fb: number };
 }
 export interface Param {
   key: string;
@@ -546,6 +557,8 @@ export interface Opaque {
   part: string;
   /** dipole: two magnets; coulomb: two point charges */
   kind: "dipole" | "coulomb" | "rope";
+  /** two magnets of different pairs */
+  cross?: boolean;
   a: string;
   b: string;
   /** dipole: the angle coordinates whose sum is each moment's direction */
@@ -604,6 +617,10 @@ export interface System {
   frameAngle: Map<string, number[]>;
   /** supplies that alternate: ε(t) = ε cos(2πft); and circuits whose switch is open */
   drives: { key: string; amp: number; f: number }[];
+  contacts: ContactSpec[];
+  winches: WinchSpec[];
+  dry: DrySpec[];
+  air: AirSpec[];
   locked: number[];
   printer: Printer;
 }
@@ -673,11 +690,19 @@ export const PARTS: Record<
         min: 0.01,
       },
       b: {
-        label: "rolling friction",
+        label: "rolling friction, viscous",
         unit: "N·s/m",
         sym: (n) => `b_{${n}}`,
         def: 0,
         structural: true,
+      },
+      crr: {
+        label: "rolling resistance C_rr (steel 0.002, tyre 0.01)",
+        unit: "",
+        sym: () => "",
+        def: 0,
+        min: 0,
+        draw: true,
       },
       w: geo("width", 1.1, 0.2),
       h: geo("height", 0.5, 0.1),
@@ -785,6 +810,22 @@ export const PARTS: Record<
         structural: true,
         min: 0,
       },
+      mus: {
+        label: "static friction μs on its guide",
+        unit: "",
+        sym: () => "",
+        def: 0,
+        min: 0,
+        draw: true,
+      },
+      muk: {
+        label: "sliding friction μk on its guide",
+        unit: "",
+        sym: () => "",
+        def: 0,
+        min: 0,
+        draw: true,
+      },
       p: {
         label: "recoil impulse",
         unit: "N·s",
@@ -834,6 +875,14 @@ export const PARTS: Record<
         min: 0,
         structural: true,
       },
+      Tc: {
+        label: "dry bearing torque",
+        unit: "N·m",
+        sym: () => "",
+        def: 0,
+        min: 0,
+        draw: true,
+      },
       ...fluid,
       ...mount,
     },
@@ -876,6 +925,14 @@ export const PARTS: Record<
         def: 0,
         min: 0,
         structural: true,
+      },
+      Tc: {
+        label: "dry bearing torque",
+        unit: "N·m",
+        sym: () => "",
+        def: 0,
+        min: 0,
+        draw: true,
       },
       ...fluid,
       ...mount,
@@ -1072,6 +1129,22 @@ export const PARTS: Record<
         min: 0,
         structural: true,
       },
+      Tc: {
+        label: "dry bearing torque",
+        unit: "N·m",
+        sym: () => "",
+        def: 0,
+        min: 0,
+        draw: true,
+      },
+      mu: {
+        label: "grip of rope and blocks on the pulley, μ",
+        unit: "",
+        sym: () => "",
+        def: 0.4,
+        min: 0,
+        draw: true,
+      },
       x: { ...geo("x", 0), hidden: true },
       y: { ...geo("y", 3), hidden: true },
     },
@@ -1233,6 +1306,28 @@ export const PARTS: Record<
       y1: { ...geo("top", 3), hidden: true },
     },
   },
+  ground: {
+    name: "Ground",
+    props: {
+      y: geo("height", 0),
+      mu: {
+        label: "friction μ",
+        unit: "",
+        sym: () => "",
+        def: 0.5,
+        min: 0,
+        draw: true,
+      },
+      e: {
+        label: "bounce (0 = dead, 1 = perfect)",
+        unit: "",
+        sym: () => "",
+        def: 0.2,
+        min: 0,
+        draw: true,
+      },
+    },
+  },
   idler: {
     name: "Guide pulley",
     props: {
@@ -1269,6 +1364,10 @@ export const PARTS: Record<
 };
 
 const half = fr(1, 2);
+/** the side of a pulley's block, and a bob's radius, as they are drawn */
+export const blockSize = (m: number) => 0.22 + 0.12 * Math.sqrt(m);
+export const bobSize = (p: Part) =>
+  p.props.R || 0.06 + 0.035 * Math.sqrt(Math.max(p.props.m, 0.05));
 
 interface Frame {
   r: [Expr, Expr];
@@ -1290,7 +1389,11 @@ const rateSum = (angles: readonly Coord[]): Expr =>
   add(...angles.map((a) => sym(a.w)));
 
 /** Everything derivable from the parts, in one pass. */
-export function derive(parts: readonly Part[], g: number): System {
+export function derive(
+  parts: readonly Part[],
+  g: number,
+  env: Env = STILL
+): System {
   const coords: Coord[] = [];
   const params: Param[] = [];
   const number = new Map<string, number>();
@@ -1308,12 +1411,20 @@ export function derive(parts: readonly Part[], g: number): System {
   const opaque: Opaque[] = [];
   const drives: System["drives"] = [];
   const locked: number[] = [];
+  const contacts: ContactSpec[] = [];
+  const winches: WinchSpec[] = [];
+  const dry: DrySpec[] = [];
+  const air: AirSpec[] = [];
   const forces = new Map<string, { e: Expr; latex: string }>();
 
   let n = 0;
   // fixed things (pivots, guide channels) get no number: the sheets count bodies
   for (const part of parts)
-    if (part.type !== "anchor" && !(part.type === "cart" && part.props.fixed))
+    if (
+      part.type !== "anchor" &&
+      part.type !== "ground" &&
+      !(part.type === "cart" && part.props.fixed)
+    )
       number.set(part.id, ++n);
 
   params.push({ key: "g", value: g, part: "", prop: "g", label: "gravity" });
@@ -1818,6 +1929,63 @@ export function derive(parts: readonly Part[], g: number): System {
       case "pulley": {
         // an ideal rope over a disk: one coordinate s, the rope run; the
         // disk turns s/R, so its ½·(½M R²)(ṡ/R)² is ¼M ṡ² — no R left
+        if (part.loose) {
+          // two free blocks, the disk, and a rope that can go slack
+          const { x, y, R, Mp, m1, m2 } = part.props;
+          const c5 = [
+            coord(part, "xa", "x", false, "left block, across"),
+            coord(part, "ya", "y", false, "left block, up"),
+            coord(part, "xb", "x", false, "right block, across"),
+            coord(part, "yb", "y", false, "right block, up"),
+          ];
+          c5.forEach((c, i) => {
+            for (const key of ["q", "w", "z"] as const)
+              c[key] = c[key].replace(`{${k}}`, `{${k}${i < 2 ? "a" : "b"}}`);
+          });
+          const A: [Expr, Expr] = [sym(c5[0].q), sym(c5[1].q)],
+            B: [Expr, Expr] = [sym(c5[2].q), sym(c5[3].q)];
+          pos.set(part.id, [num(x), num(y)]);
+          pos.set(`${part.id}:a`, A);
+          pos.set(`${part.id}:b`, B);
+          const ma = P(part, "m1"),
+            mb = P(part, "m2");
+          T.push(ke(ma, A), ke(mb, B));
+          V.push(mul(ma, gsym, A[1]), mul(mb, gsym, B[1]));
+          Vg.push(mul(ma, gsym, A[1]), mul(mb, gsym, B[1]));
+          let th = -1;
+          if (Mp > 0) {
+            const tc = coord(part, "turn", "\\theta", true, "pulley turned");
+            th = coords.indexOf(tc);
+            T.push(
+              mul(num(fr(1, 4)), P(part, "Mp"), sq(P(part, "R")), sq(sym(tc.w)))
+            );
+            if (part.props.b)
+              Dp.push(
+                mul(num(half), P(part, "b"), sq(P(part, "R")), sq(sym(tc.w)))
+              );
+          }
+          winches.push({
+            part: part.id,
+            X: x,
+            Y: y,
+            R,
+            xa: coords.indexOf(c5[0]),
+            ya: coords.indexOf(c5[1]),
+            xb: coords.indexOf(c5[2]),
+            yb: coords.indexOf(c5[3]),
+            th,
+            ma: m1,
+            mb: m2,
+            ra: blockSize(m1) / 2,
+            rb: blockSize(m2) / 2,
+            Mp,
+            mu: part.props.mu ?? 0.4,
+            e: 0.2,
+            loose: part.loose,
+            collide: env.collide,
+          });
+          break;
+        }
         const sc = coord(part, "s", "s", false, "rope run (left side down)");
         const { x, y } = part.props;
         const R = part.props.R;
@@ -2160,6 +2328,53 @@ export function derive(parts: readonly Part[], g: number): System {
     order: (s) => order.get(s) ?? 99,
   };
 
+  // ---- magnets of different pairs act on each other too. A body is one
+  // magnet however many pairs name it, so only bodies not yet paired are added
+  {
+    const mags = new Map<string, { ang: number[]; mu: number }>();
+    const met = new Set<string>();
+    for (const o of opaque) {
+      if (o.kind !== "dipole") continue;
+      if (!mags.has(o.a)) mags.set(o.a, { ang: o.angA, mu: o.mu[0] });
+      if (!mags.has(o.b)) mags.set(o.b, { ang: o.angB, mu: o.mu[1] });
+      met.add([o.a, o.b].sort().join("|"));
+    }
+    const ids = [...mags.keys()];
+    const first = opaque.find((o) => o.kind === "dipole");
+    for (let i = 0; i < ids.length; i++)
+      for (let j = i + 1; j < ids.length; j++) {
+        const [a, b] = [ids[i], ids[j]];
+        if (met.has([a, b].sort().join("|"))) continue;
+        const A = mags.get(a)!,
+          B = mags.get(b)!;
+        const names = new Set<string>();
+        for (const e of [...pos.get(a)!, ...pos.get(b)!])
+          for (const t of e.terms)
+            for (const s of [...Object.keys(t.m), ...Object.keys(t.f)])
+              names.add(s);
+        for (const k of [...A.ang, ...B.ang]) names.add(coords[k].q);
+        const deps = coords
+          .map((c, k) => (names.has(c.q) ? k : -1))
+          .filter((k) => k >= 0);
+        if (!deps.length) continue;
+        const na = number.get(a) ?? 0,
+          nb = number.get(b) ?? 0;
+        opaque.push({
+          part: first!.part,
+          kind: "dipole",
+          cross: true,
+          a,
+          b,
+          angA: A.ang,
+          angB: B.ang,
+          mu: [A.mu, B.mu],
+          deps,
+          latex: `U_{B${na},${nb}}=\\frac{\\mu_{0}}{4\\pi d^{3}}\\left[\\boldsymbol\\mu_{${na}}\\cdot\\boldsymbol\\mu_{${nb}}-3\\left(\\boldsymbol\\mu_{${na}}\\cdot\\hat{\\mathbf d}\\right)\\left(\\boldsymbol\\mu_{${nb}}\\cdot\\hat{\\mathbf d}\\right)\\right]`,
+        });
+        Vpieces.push({ part: first!.part, latex: `U_{B${na},${nb}}` });
+      }
+  }
+
   // ---- charges: Coulomb pairs (kept as U_E, outside the normal form),
   // uniform E (a potential −q E·r) and uniform B (L gains ½ q B (x ẏ − y ẋ),
   // the vector potential A = ½ B × r: velocity-linear, so H is still T + V)
@@ -2305,6 +2520,442 @@ export function derive(parts: readonly Part[], g: number): System {
       });
   }
 
+  // ---- contacts: what a body can run into (contact.ts does the forces)
+  {
+    const touch = (
+      part: string,
+      d: [Expr, Expr],
+      R: number,
+      n: [number, number] | null,
+      m: number,
+      mu: number,
+      e: number
+    ) => {
+      const deps = depsOf(d);
+      if (env.collide && deps.length && m > 0)
+        contacts.push({ part, dx: d[0], dy: d[1], R, n, m, mu, e, deps });
+    };
+    const less = (a: [Expr, Expr], b: [Expr, Expr]): [Expr, Expr] => [
+      sub(a[0], b[0]),
+      sub(a[1], b[1]),
+    ];
+    const at = (x: number, y: number): [Expr, Expr] => [num(x), num(y)];
+    /** the balls and blocks that move freely: where, how big, how heavy */
+    const loose: { id: string; r: number; m: number }[] = [];
+    for (const b of parts) {
+      if ((b.type === "rod" || b.type === "elastic") && b.props.m > 0)
+        loose.push({ id: b.id, r: bobSize(b), m: b.props.m });
+      if (b.type === "pulley")
+        for (const [s, m] of [
+          ["a", b.props.m1],
+          ["b", b.props.m2],
+        ] as const)
+          loose.push({ id: `${b.id}:${s}`, r: blockSize(m) / 2, m });
+    }
+    for (const f of parts.filter((p) => p.type === "ground"))
+      for (const b of loose) {
+        const r = pos.get(b.id);
+        // on an ideal pulley the builder frees the blocks before they land
+        const ideal = parts.some(
+          (p) => p.type === "pulley" && !p.loose && b.id.startsWith(`${p.id}:`)
+        );
+        if (r && !ideal)
+          touch(
+            b.id,
+            less(r, at(0, f.props.y)),
+            b.r,
+            [0, 1],
+            b.m,
+            f.props.mu ?? 0.5,
+            f.props.e ?? 0.2
+          );
+      }
+    // what hangs from a pulley's block can swing into the disk
+    for (const pu of parts.filter((p) => p.type === "pulley"))
+      for (const b of loose) {
+        let up = parts.find((p) => p.id === b.id);
+        while (up && (up.type === "rod" || up.type === "elastic")) {
+          if (up.parent?.startsWith(`${pu.id}:`)) {
+            touch(
+              b.id,
+              less(pos.get(b.id)!, pos.get(pu.id)!),
+              pu.props.R + b.r,
+              null,
+              b.m,
+              0.3,
+              0.3
+            );
+            break;
+          }
+          const next: string | undefined = up.parent;
+          up = parts.find((p) => p.id === next);
+        }
+      }
+    // bobs strike each other, unless one hangs from the other
+    const under = (id: string, top: string) => {
+      let p = parts.find((x) => x.id === id);
+      while (p) {
+        const up: string | undefined = p.parent;
+        if (up === top) return true;
+        p = parts.find((x) => x.id === up);
+      }
+      return false;
+    };
+    const bobs = loose.filter((b) => pos.has(b.id) && !b.id.includes(":"));
+    bobs.forEach((a, i) => {
+      for (const b of bobs.slice(i + 1))
+        if (!under(a.id, b.id) && !under(b.id, a.id))
+          touch(
+            a.id,
+            less(pos.get(b.id)!, pos.get(a.id)!),
+            a.r + b.r,
+            null,
+            (a.m * b.m) / (a.m + b.m),
+            0.1,
+            0.95 // steel on steel
+          );
+    });
+    // what hangs in a tank stays between its walls, in the tank's own frame
+    for (const b of bobs) {
+      const wet = parts.find((p) => p.id === b.id)?.tank;
+      const tank = parts.find((t) => t.id === wet && t.type === "slider");
+      const f = tank && frames.get(tank.id);
+      if (!tank || !f) continue;
+      const [dx, dy] = less(pos.get(b.id)!, f.r),
+        c = f.angle.length ? trigSum("c", f.angle) : num(1),
+        s = f.angle.length ? trigSum("s", f.angle) : num(0),
+        own: [Expr, Expr] = [
+          add(mul(dx, c), mul(dy, s)),
+          sub(mul(dy, c), mul(dx, s)),
+        ],
+        { bw, bh } = tank.props;
+      for (const [n, R] of [
+        [[1, 0], -bw + 0.1 + b.r],
+        [[-1, 0], -bw + 0.1 + b.r],
+        [[0, 1], -bh + 0.1 + b.r],
+      ] as [[number, number], number][])
+        touch(b.id, own, R, n, b.m, 0.2, 0.3);
+    }
+    // two masses sliding on one mount cannot pass through each other
+    const riders = parts.filter(
+      (p) =>
+        p.type === "slider" &&
+        !p.props.dir &&
+        (p as { look?: string }).look !== "exam" &&
+        coords.some((c) => c.part === p.id)
+    );
+    const wide = (p: Part) => p.props.bw ?? 0.22 + 0.08 * Math.sqrt(p.props.m);
+    const run = (p: Part) =>
+      add(
+        sym(coords.find((c) => c.part === p.id && c.slot === "u")!.q),
+        num(p.props.ox ?? 0)
+      );
+    for (const a of riders)
+      for (const b of riders)
+        if (a !== b && a.parent === b.parent)
+          touch(
+            a.id,
+            [sub(run(b), run(a)), num(0)],
+            wide(a) + wide(b),
+            [1, 0],
+            (a.props.m * b.props.m) / (a.props.m + b.props.m),
+            0,
+            0.5
+          );
+    // flat carts: into each other, and into the wall a spring ties them to
+    const flat = parts.filter(
+      (p) => p.type === "cart" && !p.props.Rb && !p.props.fixed && pos.has(p.id)
+    );
+    for (const a of flat)
+      for (const b of flat)
+        if (
+          a !== b &&
+          Math.abs(a.props.y - b.props.y) < (a.props.h + b.props.h) / 2
+        ) {
+          // written once for each order: only the one they start in arms
+          touch(
+            a.id,
+            less(pos.get(b.id)!, pos.get(a.id)!),
+            (a.props.w + b.props.w) / 2,
+            [1, 0],
+            (a.props.M * b.props.M) / (a.props.M + b.props.M),
+            0,
+            0.6
+          );
+        }
+    for (const s of parts)
+      if (s.type === "spring" && !s.other) {
+        const c = flat.find((p) => p.id === s.parent);
+        if (!c) continue;
+        const right = s.props.side === 1;
+        touch(
+          c.id,
+          less(pos.get(c.id)!, at(s.props.d, 0)),
+          c.props.w / 2,
+          [right ? -1 : 1, 0],
+          c.props.M,
+          0,
+          0.6
+        );
+      }
+    // sliding masses: a channel's ends, the mass they ride on, a cart's ends
+    for (const s of parts) {
+      if (s.type !== "slider" || s.props.dir === 2 || !pos.has(s.id)) continue;
+      if ((s as { look?: string }).look === "exam") continue;
+      const size = 0.22 + 0.08 * Math.sqrt(s.props.m),
+        bw = s.props.bw ?? size,
+        bh = s.props.bh ?? size * 0.75;
+      const host = parts.find((p) => p.id === s.parent);
+      const uc = coords.find((c) => c.part === s.id && c.slot === "u");
+      if (!host || !uc) continue;
+      const own = add(
+        sym(uc.q),
+        num(s.props.dir === 1 ? (s.props.oy ?? 0) : (s.props.ox ?? 0))
+      );
+      const stop = (n: 1 | -1, limit: number) =>
+        touch(
+          s.id,
+          [mul(num(n), own), num(0)],
+          n * limit,
+          [1, 0],
+          s.props.m,
+          0,
+          0.4
+        );
+      if (host.type === "slider") {
+        if (s.props.dir) continue;
+        // riding a mass in a channel, it still meets the channel's ends
+        const ch = parts.find((p) => p.id === host.parent);
+        const uh = coords.find((c) => c.part === host.id && c.slot === "u");
+        if (ch?.props.fixed && ch.props.channel && uh && !host.props.dir) {
+          const both = add(own, sym(uh.q), num(host.props.ox ?? 0)),
+            room = ch.props.w / 2 - bw;
+          for (const n of [1, -1])
+            touch(
+              s.id,
+              [mul(num(n), both), num(0)],
+              -room,
+              [1, 0],
+              s.props.m,
+              0,
+              0.4
+            );
+        }
+        const hw = host.props.bw ?? 0.22 + 0.08 * Math.sqrt(host.props.m);
+        const side = (s.props.ox ?? 0) > 0 ? 1 : -1;
+        if (Math.abs(s.props.ox ?? 0) > hw) stop(side, side * (hw + bw));
+        continue;
+      }
+      if (host.type !== "cart") continue;
+      const along = s.props.dir === 1,
+        room = (along ? host.props.h : host.props.w) / 2 - (along ? bh : bw);
+      if (room > 0.01 && (host.props.fixed ? host.props.channel : true)) {
+        stop(1, -room);
+        stop(-1, room);
+      }
+    }
+    // a coil spring closes up: it cannot be shorter than its own wire
+    for (const e of parts)
+      if (e.type === "elastic" && e.props.l0 > 0) {
+        const rc = coords.find((c) => c.part === e.id && c.slot === "r");
+        if (rc)
+          touch(
+            e.id,
+            [sym(rc.q), num(0)],
+            // a bob on a spring under another bob meets that bob first
+            Math.max(
+              0.15 * e.props.l0,
+              ...bobs
+                .filter((b) => b.id === e.parent)
+                .map((b) => b.r + bobSize(e))
+            ),
+            [1, 0],
+            e.props.m,
+            0,
+            0.4
+          );
+      }
+    // a rope's end is drawn up to a guide pulley and no further
+    for (const rp of parts.filter((p) => p.type === "rope" && p.path?.length)) {
+      const st = rp.path!;
+      for (const [end, next] of [
+        [st[0], st[1]],
+        [st[st.length - 1], st[st.length - 2]],
+      ]) {
+        const host = parts.find((p) => p.id === end?.id),
+          wheel = parts.find((p) => p.id === next?.id);
+        if (!host || wheel?.type !== "idler" || end.rim !== undefined) continue;
+        const r =
+          end.ox || end.oy
+            ? attach(end.id, num(end.ox ?? 0), num(end.oy ?? 0))
+            : pos.get(end.id);
+        if (r && pos.get(wheel.id))
+          touch(
+            rp.id,
+            less(r, pos.get(wheel.id)!),
+            wheel.props.r + 0.02,
+            null,
+            host.props.m ?? host.props.M ?? 1,
+            0.3,
+            0.2
+          );
+      }
+    }
+  }
+
+  // ---- resistances: dry friction where parts slide, roll or turn, and air
+  {
+    /** a part and everything that rides on it or hangs from it */
+    const load = (id: string): number => {
+      const p = parts.find((x) => x.id === id);
+      if (!p) return 0;
+      const own =
+        p.type === "cart"
+          ? p.props.M + 2 * (p.props.mw || 0)
+          : p.type === "gearbox"
+            ? p.props.m1 + p.props.m2
+            : p.type === "slider" || p.type === "rod" || p.type === "elastic"
+              ? p.props.m + (p.props.mr || 0)
+              : 0;
+      return parts
+        .filter((x) => x.parent === id && x.type !== "spring")
+        .reduce((a, x) => a + load(x.id), own);
+    };
+    const at = (id: string, slot: string) =>
+      coords.findIndex((c) => c.part === id && c.slot === slot);
+    for (const p of parts) {
+      const kp = number.get(p.id);
+      const add1 = (
+        i: number,
+        spec: Partial<DrySpec> & { mus: number; muk: number },
+        latex: string
+      ) => {
+        if (i < 0) return;
+        dry.push({
+          i,
+          reach: 1,
+          m: 1,
+          g,
+          tilt: [],
+          steep: false,
+          curve: 0,
+          ...spec,
+        });
+        Dpieces.push({ part: p.id, latex });
+      };
+      if (p.type === "cart" && p.props.crr > 0 && !p.props.fixed) {
+        const c = { mus: p.props.crr, muk: p.props.crr, m: load(p.id) };
+        if (p.props.Rb > 0) {
+          const i = at(p.id, "phi"),
+            r = p.props.Rb - p.props.rw;
+          if (i >= 0)
+            add1(
+              i,
+              { ...c, reach: r, curve: r, tilt: [i] },
+              `C_{r${kp}}N_{${kp}}\\left|v_{${kp}}\\right|`
+            );
+        } else
+          add1(
+            at(p.id, "x"),
+            c,
+            `C_{r${kp}}N_{${kp}}\\left|\\dot x_{${kp}}\\right|`
+          );
+      }
+      if (
+        p.type === "slider" &&
+        p.props.dir !== 2 &&
+        (p.props.mus > 0 || p.props.muk > 0)
+      )
+        add1(
+          at(p.id, "u"),
+          {
+            muk: p.props.muk ?? 0,
+            mus: Math.max(p.props.mus ?? 0, p.props.muk ?? 0),
+            m: load(p.id),
+            tilt: (frames.get(p.id)?.angle ?? []).map((c) => coords.indexOf(c)),
+            steep: p.props.dir === 1,
+          },
+          `\\mu_{k${kp}}N_{${kp}}\\left|\\dot u_{${kp}}\\right|`
+        );
+      if (p.props.Tc > 0) {
+        const [i, reach, m, letter] =
+          p.type === "pulley"
+            ? p.loose
+              ? [
+                  at(p.id, "turn"),
+                  1,
+                  p.props.Mp * p.props.R ** 2 * 0.5,
+                  "\\theta",
+                ]
+              : [
+                  at(p.id, "s"),
+                  1 / p.props.R,
+                  (p.props.m1 + p.props.m2) * p.props.R ** 2,
+                  "s",
+                ]
+            : [
+                at(p.id, "th"),
+                1,
+                Math.max(1e-3, p.props.m * (p.props.l ?? p.props.l0 ?? 1) ** 2),
+                "\\theta",
+              ];
+        add1(
+          i as number,
+          // a dry bearing needs about a quarter more to start than to turn
+          {
+            torque: p.props.Tc,
+            mus: 1.25,
+            muk: 1,
+            reach: reach as number,
+            m: m as number,
+          },
+          `T_{c${kp}}\\left|\\dot{${letter}}_{${kp}}\\right|`
+        );
+      }
+    }
+    if (env.air > 0) {
+      const blow = (id: string, cd: number, area: number, r: number) => {
+        const e = pos.get(id);
+        if (!e) return;
+        const deps = depsOf(e);
+        if (deps.length)
+          air.push({
+            dx: e[0],
+            dy: e[1],
+            deps,
+            quad: 0.5 * env.air * cd * area,
+            // air's viscosity, 1.81×10⁻⁵ Pa·s, scaled with its density
+            lin: 6 * Math.PI * 1.81e-5 * (env.air / 1.204) * r,
+            wind: env.wind,
+          });
+      };
+      for (const p of parts) {
+        if (
+          (p.type === "rod" || p.type === "elastic") &&
+          p.props.m > 0 &&
+          !p.tank
+        ) {
+          const r = bobSize(p);
+          blow(p.id, 0.47, Math.PI * r * r, r);
+        }
+        if (p.type === "pulley")
+          for (const [s, m] of [
+            ["a", p.props.m1],
+            ["b", p.props.m2],
+          ] as const)
+            blow(`${p.id}:${s}`, 1.05, blockSize(m) ** 2, 0);
+        // a cart as deep into the page as it is high
+        if (p.type === "cart" && !p.props.fixed)
+          blow(p.id, 1.05, p.props.h ** 2, 0);
+      }
+      if (air.length)
+        Dpieces.push({
+          part: "",
+          latex: `\\tfrac{1}{6}\\rho_{a}\\sum_{i}C_{d,i}A_{i}\\left|\\mathbf v_{i}-\\mathbf v_{w}\\right|^{3}`,
+        });
+    }
+  }
+
   const Te = dropConstants(add(...T), coords);
   const Ve = dropConstants(add(...V), coords);
   const De = add(...Dp);
@@ -2379,6 +3030,10 @@ export function derive(parts: readonly Part[], g: number): System {
     frameAngle,
     drives,
     locked,
+    contacts,
+    winches,
+    dry,
+    air,
     printer,
   };
 }

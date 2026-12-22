@@ -3052,13 +3052,7 @@
           const h5 = document.createElement("h3");
           h5.textContent = "Environment and settings";
           controlsEl.append(h5);
-          if (B.fieldsOf || B === SB.bond)
-            ctlRow(
-              { label: "show the fields and forces", check: true, k: "fields" },
-              SB.show,
-              () => {},
-              controlsEl
-            );
+          showRows(B, controlsEl);
           for (const c of B.env())
             ctlRow(c, B.o, (rebuild) => rebuild && buildControls(), controlsEl);
           foot.innerHTML = `<h3>The rule between levels</h3><p class="note">What you build here runs on this level's own equations and clock. Only quantities a limit makes valid cross between levels (g, η, T, P, a bond's k, a nucleus's Z and mass).</p>`;
@@ -3067,6 +3061,7 @@
         const h = document.createElement("h3");
         h.textContent = "Environment and settings";
         controlsEl.append(h);
+        showRows(L, controlsEl);
         for (const c of L.controls())
           ctlRow(
             c,
@@ -3153,6 +3148,23 @@
         }
       });
       // ------------------------------------------------------------ the frame
+      // what is drawn, on every level alike; none of it changes the physics
+      function showRows(B, box) {
+        const has = B.fieldsOf || B === SB.bond;
+        for (const [k, label] of [
+          ["labels", "labels"],
+          ...(has ? [["fields", "fields and forces"]] : []),
+          ...(B.fieldsOf ? [["flow", "markers flowing along the fields"]] : []),
+        ])
+          ctlRow(
+            { label: `show ${label}`, check: true, k },
+            SB.show,
+            () => {},
+            box
+          );
+      }
+      // a level writes its labels straight on the canvas: with labels off, text is left out
+      const noText = () => {};
       let last = performance.now(),
         panelT = 0,
         shownCur = -1,
@@ -3207,6 +3219,7 @@
           if (!(B && paused)) (B ?? L).step(dt);
           ctx.save();
           ctx.globalAlpha = a;
+          if (!SB.show.labels) ctx.fillText = noText;
           if (B) {
             SB.drawFields(B, ctx, W, H, s * (L.width / B.view));
             B.draw(ctx, W, H, s * (L.width / B.view));
@@ -3228,6 +3241,7 @@
             if (L.fieldsOf) SB.drawFields(L, ctx, W, H, s);
             L.draw(ctx, W, H, s);
           }
+          delete ctx.fillText;
           ctx.restore();
         }
         const Bc = SBof(LEVELS[cur]),
@@ -3255,7 +3269,11 @@
         }
         requestAnimationFrame(frame);
       }
-      requestAnimationFrame(frame);
+      // the build-mode files below load after this script: start once they are here
+      window.addEventListener("load", () => {
+        buildControls();
+        requestAnimationFrame(frame);
+      });
     </script>
     <script src="sandbox/core.js"></script>
     <script src="sandbox/space.js"></script>
