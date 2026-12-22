@@ -81,6 +81,28 @@
         border-color: #1a202c;
         color: #fff;
       }
+      #levelbar .sub {
+        display: inline-flex;
+        gap: 12px;
+        padding: 0 10px 0 6px;
+        align-self: stretch;
+      }
+      #levelbar .sub[hidden] {
+        display: none;
+      }
+      #levelbar .sub button {
+        border: 0;
+        border-radius: 0;
+        background: none;
+        color: #4a5568;
+        padding: 2px 0;
+        border-bottom: 2px solid transparent;
+      }
+      #levelbar .sub button.on {
+        color: #1a202c;
+        font-weight: 600;
+        border-bottom-color: #1a202c;
+      }
       #levelbar .size {
         color: #a0aec0;
         font-size: 11px;
@@ -3739,34 +3761,57 @@
       // it in build mode. Switching between them zooms there with the powers-of-ten animation, and zooming back
       // to the human level inside it (its rail, pinch or wheel) brings this builder back.
       (() => {
+        // one button a scale; what can be looked at there comes after it when you are at that scale
         const LV = [
-          ["space", "Space", "10⁹ m"],
-          ["human", "Human", "1 m"],
-          ["beam", "Beam", "10 cm"],
-          ["cells", "Cells", "10 µm"],
-          ["cold", "Ultracold", "1 µm"],
-          ["molecules", "Molecules", "10 nm"],
-          ["chem", "Chemistry", "1 nm"],
-          ["atom", "Atom", "1 nm"],
-          ["bond", "Bond", "1 Å"],
-          ["nucleus", "Nucleus", "10 fm"],
-          ["quark", "Quark", "1 fm"],
-        ];
+          ["Space", "10⁹ m", { space: "Space" }],
+          ["Human", "1 m", { human: "Machines", beam: "Ion beam" }],
+          ["Micro", "10 µm", { cells: "Cells", cold: "Ultracold gas" }],
+          [
+            "Atoms",
+            "1 nm",
+            {
+              molecules: "Many molecules",
+              chem: "Chemistry",
+              atom: "One atom",
+              bond: "One bond",
+            },
+          ],
+          ["Nucleus", "10 fm", { nucleus: "Nuclei", quark: "Quarks" }],
+        ].map(([name, size, of]) => ({
+          name,
+          size,
+          of,
+          last: Object.keys(of)[0],
+        }));
         const bar = document.getElementById("levelbar"),
           fr = document.getElementById("levelFrame");
         let at = "human",
           loaded = false;
         const mark = (k) => {
           at = k;
-          for (const b of bar.querySelectorAll("button"))
-            b.classList.toggle("on", b.dataset.k === k);
+          for (const S of LV) {
+            const on = k in S.of;
+            S.b.classList.toggle("on", on);
+            S.sub.hidden = !on || Object.keys(S.of).length < 2;
+            if (on) S.last = k;
+            for (const b of S.sub.children)
+              b.classList.toggle("on", b.dataset.k === k);
+          }
         };
-        for (const [k, name, size] of LV) {
-          const b = document.createElement("button");
-          b.dataset.k = k;
-          b.innerHTML = `${name}<span class="size">${size}</span>`;
-          b.onclick = () => go(k);
-          bar.append(b);
+        for (const S of LV) {
+          S.b = document.createElement("button");
+          S.b.innerHTML = `${S.name}<span class="size">${S.size}</span>`;
+          S.b.onclick = () => go(S.last);
+          S.sub = document.createElement("span");
+          S.sub.className = "sub";
+          for (const [k, label] of Object.entries(S.of)) {
+            const b = document.createElement("button");
+            b.dataset.k = k;
+            b.textContent = label;
+            b.onclick = () => go(k);
+            S.sub.append(b);
+          }
+          bar.append(S.b, S.sub);
         }
         function go(k) {
           if (k === "human") {

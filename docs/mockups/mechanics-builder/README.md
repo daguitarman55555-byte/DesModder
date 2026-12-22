@@ -119,7 +119,7 @@ Rafael sent a German _Technische Mechanik_ exam sketch: m₁ in a channel carryi
 
 ## Level switch
 
-Rafael picked a level switch in the builder (2026-12-21). The bar along the top reads Space · Human · Beam · Cells · Molecules · Atom · Bond · Nucleus. Human is this builder. Any other level opens the scale-levels mock-up over it in build mode, zoomed there with the powers-of-ten animation. Each of those levels has 16–22 parts to place and interact (see `../scale-levels/README.md`). Zooming back to the human level, from the bar or inside that page, hides it again and leaves the builder as it was.
+Rafael picked a level switch in the builder (2026-12-21). The bar along the top has one button a scale, Space · Human · Micro · Atoms · Nucleus, and next to the one you are at, its views (Human: Machines, Ion beam). Machines is this builder. Any other view opens the scale-levels mock-up over it in build mode, zoomed there with the powers-of-ten animation. Each of those levels has 16–22 parts to place and interact (see `../scale-levels/README.md`). Zooming back to the human level, from the bar or inside that page, hides it again and leaves the builder as it was.
 
 ## The complete exam cart (2026-12-21)
 

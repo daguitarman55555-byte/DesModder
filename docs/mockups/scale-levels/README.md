@@ -14,6 +14,25 @@ Open `index.html` from the mock-up server (`/scale-levels/`). Scroll, pinch or d
 - **Time follows scale**, as in Universe Sandbox: each level has its own clock, shown bottom right.
 - **"On rails" off screen** (KSP): a level out of view does not step.
 
+## Five scales (2026-12-22)
+
+Rafael: most levels happen on the same scale but have different tabs. So there is one tab a
+scale, and what happens there is chosen inside it:
+
+| Tab     | Views in it                                   |
+| ------- | --------------------------------------------- |
+| Space   | Space                                         |
+| Human   | Machines (the builder), Ion beam              |
+| Micro   | Cells, Ultracold gas                          |
+| Atoms   | Many molecules, Chemistry, One atom, One bond |
+| Nucleus | Nuclei, Quarks                                |
+
+One search box finds the parts of every view at that scale, and picking one goes to its view with the
+part in hand; the examples are listed together too. The views keep their own equations and
+clocks: a molecule that flies as a hard ball and one whose electrons are solved for
+are the same thing at the same size, but no single calculation does both. Zooming still passes
+through every view. Below, "level" means a view.
+
 ## Levels
 
 | Level             | System                                                                   | Checked against                                                                                          | Environment you can change                                                    |

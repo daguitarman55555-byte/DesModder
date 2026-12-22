@@ -236,8 +236,31 @@
         font-family: ui-monospace, monospace;
         font-size: 12px;
       }
-      .embed #levels {
+      .embed #levels,
+      .embed .views {
         display: none;
+      }
+      .views {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 2px 14px;
+        margin: 2px 0 10px;
+        border-bottom: 1px solid #cbd5e0;
+      }
+      .views button {
+        border: 0;
+        background: none;
+        padding: 6px 0;
+        margin-bottom: -1px;
+        font: 14px system-ui;
+        color: #4a5568;
+        cursor: pointer;
+        border-bottom: 2px solid transparent;
+      }
+      .views button.on {
+        color: #1a202c;
+        font-weight: 600;
+        border-bottom-color: #1a202c;
       }
       .mode {
         display: flex;
@@ -2874,6 +2897,40 @@
         only("chem", "Chemistry", 4.4e-9, -9)
       );
       LEVELS.forEach((L) => L.reset());
+      // one tab for each scale. What happens there may need different equations: those are its views,
+      // chosen inside it, and its parts and examples are listed together
+      const SCALES = [
+        ["Space", 9, { space: "Space" }],
+        ["Human", 0, { human: "Machines", beam: "Ion beam" }],
+        ["Micro", -5, { cells: "Cells", cold: "Ultracold gas" }],
+        [
+          "Atoms",
+          -9,
+          {
+            molecules: "Many molecules",
+            chem: "Chemistry",
+            atom: "One atom",
+            bond: "One bond",
+          },
+        ],
+        ["Nucleus", -14, { nucleus: "Nuclei", quark: "Quarks" }],
+      ].map(([name, pow, of]) => {
+        const views = Object.entries(of).map(([key, label]) => {
+          const L = LEVELS.find((x) => x.key === key);
+          L.label = label;
+          return L;
+        });
+        const S = { name, pow, views, last: views[0] };
+        for (const L of views) L.scale = S;
+        return S;
+      });
+      let arrive = null;
+      /** go to a view, with a part in hand if one was chosen for it */
+      function goTo(L, part = null) {
+        if (!L.only) L.build = LEVELS[cur].build || !!part || L.build;
+        arrive = { L, part };
+        target = Math.log10(L.width);
+      }
       const ZMAX = 9.6,
         ZMIN = -15.4; // log10 of the view's width in metres
       let z = Math.log10(LEVELS[1].width),
@@ -2944,18 +3001,24 @@
           }
         }
       }
-      LEVELS.forEach((L, i) => {
+      SCALES.forEach((S) => {
         const b = document.createElement("button");
-        b.textContent = L.name;
-        b.onclick = () => (target = Math.log10(LEVELS[i].width));
+        b.textContent = S.name;
+        b.title = S.views.map((L) => L.label).join(", ");
+        b.onclick = () => (target = Math.log10(S.last.width));
         levelsEl.append(b);
       });
       // names on the rail keep a line's height between them, however close their sizes are
       const ticks = [];
       function spaceTicks() {
         const h = rail.clientHeight || 1,
-          at = LEVELS.map(
-            (L) => (h * (ZMAX - Math.log10(L.width))) / (ZMAX - ZMIN)
+          at = SCALES.map(
+            (S) =>
+              (h *
+                (ZMAX -
+                  S.views.reduce((t, L) => t + Math.log10(L.width), 0) /
+                    S.views.length)) /
+              (ZMAX - ZMIN)
           ),
           gap = 16;
         for (let it = 0; it < 60; it++)
@@ -2969,7 +3032,7 @@
         ticks.forEach((t, i) => (t.style.top = `${at[i]}px`));
       }
       new ResizeObserver(spaceTicks).observe(rail);
-      LEVELS.forEach((L) => {
+      SCALES.forEach((L) => {
         const t = document.createElement("div");
         ticks.push(t);
         t.className = "tick";
@@ -3233,9 +3296,17 @@
           tool = null;
           buildControls();
         };
+        // the other views at this scale: their parts are found here too
+        const kin = LEVELS[cur].scale.views.filter(
+            (V) => V !== LEVELS[cur] && window.SB?.[V.key]?.items
+          ),
+          total = kin.reduce(
+            (t, V) => t + SB[V.key].items.length,
+            B.items.length
+          );
         const box = document.createElement("input");
         box.type = "search";
-        box.placeholder = `Search ${B.items.length} parts`;
+        box.placeholder = `Search ${total} parts`;
         box.setAttribute("aria-label", "Search the parts");
         box.value = st.q;
         top.append(sel, box);
@@ -3245,9 +3316,9 @@
           ? `Placing ${now.name}: tap the view. Drag to aim or throw.`
           : "Pick a part, then tap the view.";
         const list = document.createElement("div");
-        const chip = (it) => {
+        const chip = (it, V) => {
           const b = document.createElement("button"),
-            col = it.col ?? B.look?.(it.k);
+            col = it.col ?? (V ? SB[V.key] : B).look?.(it.k);
           if (col) {
             const dot = document.createElement("i");
             dot.style.background = Array.isArray(col)
@@ -3257,8 +3328,9 @@
           }
           b.append(it.name);
           b.title = SB.plain(it.help ?? "");
-          b.className = tool === it.k ? "on" : "";
+          b.className = !V && tool === it.k ? "on" : "";
           b.onclick = () => {
+            if (V) return goTo(V, it.k);
             tool = tool === it.k ? null : it.k;
             B.sel = null;
             buildControls();
@@ -3310,7 +3382,38 @@
             }
             const row = document.createElement("div");
             row.className = "pal";
-            row.append(...its.map(chip));
+            row.append(...its.map((it) => chip(it)));
+            list.append(row);
+          }
+          for (const V of kin) {
+            const its = SB[V.key].items.filter((it) => !q || hit(it));
+            if (!its.length) continue;
+            any += its.length;
+            const id = `view ${V.key}`,
+              open = q || st.open.has(id),
+              head = document.createElement("button");
+            head.className = "grp kin";
+            head.setAttribute("aria-expanded", String(!!open));
+            head.append(`${open ? "▾" : "▸"} ${V.label}`);
+            const n = document.createElement("em");
+            n.textContent = its.length;
+            head.append(n);
+            head.onclick = () => {
+              if (st.open.has(id)) st.open.delete(id);
+              else st.open.add(id);
+              fill();
+            };
+            list.append(head);
+            if (!open) continue;
+            const row = document.createElement("div");
+            row.className = "pal";
+            row.append(...its.slice(0, 60).map((it) => chip(it, V)));
+            if (its.length > 60) {
+              const more = document.createElement("button");
+              more.textContent = `all ${its.length} →`;
+              more.onclick = () => goTo(V);
+              row.append(more);
+            }
             list.append(row);
           }
           if (!any) list.textContent = "Nothing here has that name.";
@@ -3326,6 +3429,18 @@
         const L = LEVELS[cur],
           S = window.SB?.[L.key];
         controlsEl.innerHTML = "";
+        if (L.scale.views.length > 1) {
+          const m = document.createElement("div");
+          m.className = "views";
+          for (const V of L.scale.views) {
+            const x = document.createElement("button");
+            x.textContent = V.label;
+            x.className = V === L ? "on" : "";
+            x.onclick = () => V !== L && goTo(V);
+            m.append(x);
+          }
+          controlsEl.append(m);
+        }
         if (S && !L.only) {
           const m = document.createElement("div");
           m.className = "mode";
@@ -3424,7 +3539,29 @@
             };
             pr.append(b);
           }
-          controlsEl.append(pr);
+          for (const V of L.scale.views) {
+            const list = V !== L && window.SB?.[V.key]?.presets;
+            if (!list?.length) continue;
+            const more = document.createElement("details");
+            more.innerHTML = `<summary>${V.label}: ${list.length} more</summary>`;
+            const box = document.createElement("div");
+            box.className = "pal";
+            for (const [name, f] of list) {
+              const b = document.createElement("button");
+              b.textContent = name;
+              b.onclick = () => {
+                const K = SB[V.key];
+                K.sel = null;
+                V.build = true;
+                K.runPreset(f);
+                goTo(V);
+              };
+              box.append(b);
+            }
+            more.append(box);
+            controlsEl.append(more);
+          }
+          controlsEl.insertBefore(pr, h4.nextSibling);
           const h5 = document.createElement("h3");
           h5.textContent = "Environment and settings";
           controlsEl.append(h5);
@@ -3595,6 +3732,8 @@
           }
         }
         cur = near(z);
+        // remembered once it has settled, not while passing by
+        if (target === null) LEVELS[cur].scale.last = LEVELS[cur];
         // tell the builder which level has settled (not the ones passed on the way)
         if (
           window.parent !== window &&
@@ -3659,10 +3798,14 @@
         ).clock();
         knob.style.top = `${(100 * (ZMAX - z)) / (ZMAX - ZMIN)}%`;
         [...levelsEl.children].forEach((b, i) =>
-          b.classList.toggle("on", i === cur)
+          b.classList.toggle("on", SCALES[i] === LEVELS[cur].scale)
         );
         if (shownCur !== cur) {
           shownCur = cur;
+          const L = LEVELS[cur];
+          // a part belongs to the view it was picked in
+          tool = arrive?.L === L ? arrive.part : null;
+          if (arrive?.L === L) arrive = null;
           buildControls();
           panelT = 1e9;
         }
