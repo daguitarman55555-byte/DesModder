@@ -1,7 +1,8 @@
 /*
- * Robots on the page: rovers, one that balances, arms and a walker, each with motors, a
- * battery, sensors and the small computer of robot-lang.js on board; and the things around
- * them: floors, boxes, balls and colours on the ground. robot-core.js moves them all.
+ * Robots on the page. A robot is whatever pieces are joined together: bars, plates and wheels,
+ * the joints and motors where they overlap, and a battery, a computer and sensors screwed on.
+ * The ready made ones are lists of the same pieces. Around them: floors, boxes, balls and
+ * colours on the ground. robot-core.js puts them together and moves them all.
  */
 const Robots = (() => {
   const { sin, cos, abs, max, min, hypot, PI } = Math;
@@ -9,9 +10,6 @@ const Robots = (() => {
   const Core = RobotCore,
     Lang = RobotLang,
     H = 1 / 2000;
-  const BOTS = ["rover", "balancer", "robarm", "walker"],
-    KIND = { robarm: "arm" };
-  const kindOf = (c) => KIND[c.type] ?? c.type;
   const PAINT = {
     none: [0, "none", null],
     red: [1, "red", "#e0564a"],
@@ -19,52 +17,97 @@ const Robots = (() => {
     blue: [3, "blue", "#4b83d6"],
     yellow: [4, "yellow", "#e8c33c"],
     black: [5, "black", "#2d3340"],
+    // these two mean nothing to a colour eye
+    white: [0, "white", "#f4f1e8"],
+    orange: [0, "orange", "#e9a63a"],
   };
-  const noise = num("sensor noise", "times", 1);
-  const PARTS = {
-    rover: [
-      "Rover",
+  const turn = { deg: num("turned by", "°", 0, -360) },
+    limits = {
+      lo: num("turns no further than", "° back", -180, -180),
+      hi: num("and", "° on", 180, 0),
+    };
+  /** what a robot is made of */
+  const PIECES = {
+    rbar: [
+      "Bar or plate",
       {
-        m: num("mass of the body", "kg", 4, 0.1),
-        L: num("length", "m", 0.5, 0.2),
-        R: num("wheel radius", "m", 0.09, 0.03),
+        w: num("length", "m", 0.4, 0.01),
+        h: num("height", "m", 0.05, 0.005),
+        deep: num("depth into the page", "m", 0.05, 0.001),
+        wall: num("wall, if hollow (0: solid)", "m", 0.004, 0),
+        ...turn,
+      },
+    ],
+    rwheel: [
+      "Wheel",
+      {
+        R: num("radius", "m", 0.09, 0.01),
+        wide: num("width", "m", 0.04, 0.005),
+        wall: num("tyre thickness (0: solid)", "m", 0.018, 0),
+      },
+    ],
+    hinge: [
+      "Hinge",
+      {
+        k: num("spring", "N·m/rad", 0),
+        c: num("rubbing", "N·m·s/rad", 0),
+        ...limits,
+      },
+    ],
+    hingemotor: [
+      "Hinge motor",
+      {
+        top: num("greatest twist", "N·m", 30, 0.1),
+        rate: num("turns at", "rad/s", 5, 0.1),
+        ...limits,
+      },
+    ],
+    wheelmotor: [
+      "Wheel motor",
+      {
         gear: num("gears: motor turns a wheel turn", "", 30, 1),
-        volts: num("battery", "V", 12, 1),
-        noise,
+        K: num("motor constant", "V·s", 0.02, 0.001),
+        ohm: num("winding", "Ω", 1.2, 0.05),
       },
     ],
-    balancer: [
-      "Balancing robot",
+    slidemotor: [
+      "Slide motor",
       {
-        m: num("mass of the body", "kg", 5, 0.1),
-        L: num("height", "m", 0.55, 0.2),
-        R: num("wheel radius", "m", 0.1, 0.03),
-        gear: num("gears: motor turns a wheel turn", "", 20, 1),
-        volts: num("battery", "V", 12, 1),
-        noise,
+        way: num("slides as far as", "m", 0.1, 0.005),
+        F: num("greatest push", "N", 100, 1),
+        ...turn,
       },
     ],
-    robarm: [
-      "Robot arm",
-      {
-        l1: num("upper arm", "m", 0.55, 0.1),
-        l2: num("forearm", "m", 0.45, 0.1),
-        torque: num("shoulder motor", "N·m", 120, 1),
-        volts: num("supply", "V", 24, 1),
-        noise,
-      },
+    weld: ["Weld", {}],
+    bolt: ["Bolt to the ground", {}],
+  };
+  const SCREWED = {
+    rbattery: [
+      "Robot battery",
+      { volts: num("volts", "V", 12, 1), Wh: num("holds", "W·h", 100, 1) },
     ],
-    walker: [
-      "Walking robot",
-      {
-        m: num("mass of the body", "kg", 6, 0.1),
-        L: num("length", "m", 0.6, 0.3),
-        leg: num("thigh and shin, each", "m", 0.2, 0.08),
-        torque: num("each motor", "N·m", 30, 1),
-        volts: num("battery", "V", 24, 1),
-        noise,
-      },
+    brain: ["Robot computer", { noise: num("sensor noise", "times", 1) }],
+    rlamp: ["Robot lamp", {}],
+    rmagnet: [
+      "Lifting magnet",
+      { F: num("holds steel with", "N", 180, 1), ...turn },
     ],
+    eye: ["Range finder", { ...turn }],
+    coloureye: ["Colour and metal eye", { ...turn }],
+    gyro: ["Tilt sensor", {}],
+    bumper: ["Bumper", { ...turn }],
+  };
+  const KITS = {
+    rover: "Rover",
+    armrover: "Rover with an arm",
+    balancer: "Balancing robot",
+    robarm: "Robot arm",
+    walker: "Walking robot",
+    strider: "Walking machine, one motor",
+  };
+  const PARTS = {
+    ...PIECES,
+    ...SCREWED,
     crate: [
       "Loose box",
       {
@@ -85,8 +128,9 @@ const Robots = (() => {
     tile: ["Colour on the floor", { w: num("length", "m", 0.4, 0.02) }],
   };
   const has = (c) => c.type in PARTS;
-  const isBot = (c) => BOTS.includes(c.type);
-  const programmable = (c) => isBot(c) || c.type === "mcu";
+  const isPiece = (c) => c.type in PIECES || c.type in SCREWED;
+  const isJoint = (c) => Core.JOINTS.has(c.type);
+  const programmable = (c) => c.type === "brain" || c.type === "mcu";
 
   // ---------------------------------------------------------------- the world they share
   const world = new Core.World();
@@ -153,21 +197,71 @@ const Robots = (() => {
     const { code, ...p } = c.props;
     return JSON.stringify([c.x, c.y, c.r ?? 0, p]);
   };
+  // ---------------------------------------------------------------- putting them together
+  let robots = [], // {bot, comps, main, key}
+    pieceKey = "";
+  const madeOf = (c) => stuffOf(c, c.type === "rwheel" ? "rubber" : "Al");
+  /** a ready made robot as pieces, standing on what is below it; gives its computer */
+  function kit(type, x, y, { code, arm, hand } = {}) {
+    const list = Core.KITS[type === "armrover" ? "rover" : type]({
+        code,
+        hand,
+        arm: arm || type === "armrover",
+      }),
+      made = list.map(([t, X, Y, p]) => addComp(t, x + X, y + Y, { ...p }));
+    return made.find((c) => c.type === "brain");
+  }
+  /** all of one robot, from any piece of it */
+  const robotOf = (c) => c.S?.asm ?? null;
+  const matesOf = (c) => (sync(), robotOf(c)?.comps ?? [c]);
+  function assemble(mine) {
+    const list = mine.filter(isPiece);
+    const key = list.map((c) => c.id + keyOf(c)).join("|");
+    const whole = (R) => R.comps.every((c) => c.S?.asm === R);
+    if (key !== pieceKey || !robots.every(whole)) {
+      pieceKey = key;
+      const was = robots;
+      robots = [];
+      const sets = Core.gather(list.map((c) => Core.piece(c, madeOf))),
+        fresh = [];
+      const held = new Set();
+      for (const set of sets) {
+        const k = set.map((q) => q.id + keyOf(q.c)).join("|"),
+          old = was.find((R) => R.key === k && whole(R));
+        for (const q of set) held.add(q.c);
+        if (old) {
+          robots.push(old);
+          continue;
+        }
+        const bot = new Core.Robot(set, world),
+          comps = set.map((q) => q.c),
+          main = bot.brain?.c ?? comps[0],
+          R = { key: k, bot, comps, main };
+        for (const q of set) q.c.S = { asm: R, q, tree: bot.tree };
+        main.S.bot = bot;
+        bot.tree.comp = main;
+        robots.push(R);
+        fresh.push(R);
+      }
+      // a joint that lies on nothing
+      for (const c of list) if (!held.has(c)) c.S = undefined;
+      const now = new Set(robots.map((R) => R.bot.tree));
+      world.trees = world.trees.filter((T) => !T.robot || now.has(T));
+      for (const R of fresh) if (R.bot.brain) load(R.main);
+    }
+    for (const R of robots)
+      if (!world.trees.includes(R.bot.tree)) world.trees.push(R.bot.tree);
+  }
+  /** what older files and lists call one part becomes its pieces */
+  function unpackKits() {
+    for (const c of [...ckt.comps])
+      if (c.type in KITS) {
+        ckt.comps.splice(ckt.comps.indexOf(c), 1);
+        kit(c.type, c.x, floorUnder(c.x, c.y) ?? c.y, c.props);
+      }
+  }
   function build(c) {
     const p = c.props;
-    if (isBot(c)) {
-      const y = floorUnder(c.x, c.y) ?? c.y,
-        bot = new Core.Robot(
-          kindOf(c),
-          { ...p, arm: p.arm ? 1 : 0 },
-          c.x,
-          y,
-          world,
-          p.hand
-        );
-      bot.comp = c;
-      return { bot, tree: bot.tree };
-    }
     const s = stuffOf(c, c.type === "crate" ? "oak" : "rubber"),
       ball = c.type === "rball",
       m = ball ? (4 / 3) * PI * p.r ** 3 * s.rho : p.w * p.h * p.deep * s.rho;
@@ -190,9 +284,12 @@ const Robots = (() => {
   let seen = "";
   /** brings the world up to date with the drawing; what has not changed keeps moving */
   function sync() {
+    if (ckt.comps.some((c) => c.type in KITS)) unpackKits();
     const mine = ckt.comps.filter(has);
     if (!mine.length) {
       world.trees = [];
+      robots = [];
+      pieceKey = "";
       world.still = [];
       seen = "";
       return mine;
@@ -222,7 +319,7 @@ const Robots = (() => {
       (T) => T.comp && T.comp.S?.tree === T && ckt.comps.includes(T.comp)
     );
     for (const c of mine) {
-      if (["rfloor", "tile"].includes(c.type)) continue;
+      if (["rfloor", "tile"].includes(c.type) || isPiece(c)) continue;
       const key = keyOf(c);
       if (c.S?.tree && c.S.key === key) {
         if (!world.trees.includes(c.S.tree)) world.trees.push(c.S.tree);
@@ -233,8 +330,8 @@ const Robots = (() => {
       c.S = Object.assign(build(c), { key, own: true });
       c.S.tree.comp = c;
       world.trees.push(c.S.tree);
-      if (isBot(c)) load(c);
     }
+    assemble(mine);
     return mine;
   }
 
@@ -246,19 +343,60 @@ const Robots = (() => {
     ["write", 2],
   ];
   const apiOf = (c) =>
-    c.type === "mcu" ? MCU_API : Core.API(kindOf(c), c.props, c.props.hand);
+    c.type === "mcu" ? MCU_API : (robotOf(c)?.bot.api() ?? MCU_API.slice(0, 2));
   const START = {
     rover:
       "# drives until something is near, then backs away\nwhile True:\n    if distance() < 0.4:\n        drive(-50)\n        wait(1)\n    else:\n        drive(50)\n    wait(0.05)",
     balancer:
-      "# leaning forwards? then drive forwards, under the fall\nplace = 0\nwhile True:\n    x = max(-0.3, min(0.3, travelled() - place))\n    push = 9 * tilt() + 1.1 * tilt_rate()\n    drive(push + 45 * speed() + 40 * x)\n    wait(0.005)",
+      "# leaning forwards? then drive forwards, under the fall\nplace = 0\nwhile True:\n    x = max(-0.3, min(0.3, travelled() - place))\n    push = 6 * tilt() + 0.8 * tilt_rate()\n    drive(push + 100 * speed() + 180 * x)\n    wait(0.005)",
     robarm:
       "# up and down\nwhile True:\n    move_hand(0.6, 0.5)\n    move_hand(0.6, 0.2)",
     walker:
       "# each foot pushes back for 3/4 of the beat, then swings forwards\nstride = 0.12\nbeat = 0.8\nlate = [0, 0.5, 0.75, 0.25]\n\ndef step(leg, p):\n    if p < 0.75:\n        foot(leg, stride * (0.5 - p / 0.75), -0.32)\n    else:\n        u = (p - 0.75) / 0.25\n        foot(leg, stride * (u - 0.5), -0.32 + 0.06 * sin(180 * u))\n\nwhile True:\n    for i in range(4):\n        step(i + 1, (time() / beat + late[i]) % 1)\n    wait(0.01)",
     mcu: "# blinks what is on D0\nwhile True:\n    write(0, 1)\n    wait(0.5)\n    write(0, 0)\n    wait(0.5)",
   };
-  const codeOf = (c) => c.props.code ?? START[c.type];
+  /** what a new computer does, by what the robot has */
+  function firstCode(c) {
+    if (c.type === "mcu") return START.mcu;
+    const R = robotOf(c)?.bot;
+    if (R?.legs.length === 4) return START.walker;
+    if (R?.arm?.links.length) return START.robarm;
+    if (R?.motors.length === 1 && R.gyro) return START.balancer;
+    if (R?.motors.length && R.ahead) return START.rover;
+    if (R?.motors.length)
+      return "# there and back\nwhile True:\n    drive(40)\n    wait(2)\n    drive(-40)\n    wait(2)";
+    if (R?.servos.length)
+      return "# there and back: 0 is how it was drawn\nwhile True:\n    joint(1, 40)\n    wait(1)\n    joint(1, 0)\n    wait(1)";
+    return 'print("ready")';
+  }
+  const codeOf = (c) => c.props.code ?? firstCode(c);
+  /** the part each word needs */
+  const NEEDS = {
+    drive: "a wheel motor",
+    motor: "a second wheel motor",
+    speed: "a wheel on a wheel motor",
+    travelled: "a wheel on a wheel motor",
+    distance: "a range finder",
+    distance_back: "a range finder that looks backwards",
+    look: "a second range finder",
+    tilt: "a tilt sensor",
+    tilt_rate: "a tilt sensor",
+    bumped: "a bumper",
+    colour: "a colour eye",
+    colour_at: "a second colour eye",
+    iron: "a colour and metal eye",
+    lamp: "a robot lamp",
+    move_hand:
+      "a hand (a magnet, or two slide motors that face each other) on hinge motors",
+    grip: "two slide motors that face each other",
+    magnet: "a lifting magnet",
+    joint: "a hinge motor",
+    angle: "a hinge motor",
+    foot: "a leg: two hinge motors, one after the other",
+    foot_down: "a leg: two hinge motors, one after the other",
+    slide: "a slide motor",
+    slid: "a slide motor",
+  };
   /** a fresh chip with this part's program; an error is kept for the editor */
   function load(c, run = true) {
     const S = (c.S ??= c.type === "mcu" ? Circuit.fresh(c) : {});
@@ -277,11 +415,16 @@ const Robots = (() => {
       if (!run) S.chip.state = "off";
     } catch (e) {
       if (!(e instanceof Lang.Oops)) throw e;
-      S.wrong = { line: e.line, text: e.message };
+      const word = /cannot do “(\w+)”/.exec(e.message)?.[1];
+      S.wrong = {
+        line: e.line,
+        text: NEEDS[word]
+          ? `Nothing on this robot can do “${word}”: it needs ${NEEDS[word]}.`
+          : e.message,
+      };
     }
     if (S.bot) {
       S.bot.motors.forEach((M) => (M.duty = 0));
-      if (S.bot.arm) S.bot.arm.own = undefined;
     }
     if (c.type === "mcu") setPins(c, [0, 0, 0, 0, 0, 0, 0, 0]);
     return S;
@@ -360,17 +503,16 @@ const Robots = (() => {
   function step(dt) {
     const mine = sync();
     if (!world.trees.length) return;
-    const t0 = performance.now(),
-      bots = mine.filter(isBot);
+    const t0 = performance.now();
     world.g = g;
     owe = min(owe + dt, 0.06);
     let k = 0;
     slow = false;
     while (owe >= H) {
       owe -= H;
-      for (const c of bots) {
-        const { bot, chip } = c.S;
-        if (chip) chip.run(world.t, H);
+      for (const { bot, main } of robots) {
+        // no battery, no computer
+        if (main.S.chip && bot.alive) main.S.chip.run(world.t, H);
         bot.plan(H);
         bot.act(H);
       }
@@ -417,16 +559,39 @@ const Robots = (() => {
   }
   const under = (c, [x, y], grow = 0.02) =>
     c.S?.tree?.bodies.findLast((b) =>
-      b.world.some((w) =>
-        w.r !== undefined
-          ? hypot(x - w.x, y - w.y) < w.r + grow
-          : w.pts.every(
-              (p, i) => (x - p[0]) * w.n[i][0] + (y - p[1]) * w.n[i][1] < grow
-            )
-      )
+      b.world.some((w) => Core.covers(w, x, y, grow))
     );
+  /** where a piece has got to: x, y, angle */
+  function poseOf(c) {
+    const q = c.S?.q,
+      a = (((c.props.deg ?? 0) + 90 * (c.r ?? 0)) * PI) / 180,
+      b = q && (q.b ?? q.on?.find((s) => s.b)?.b);
+    return b ? [...c.S.asm.bot.spot(b, c.x, c.y), a + b.a] : [c.x, c.y, a];
+  }
+  /** half its length and height */
+  function halfOf(c) {
+    if (c.type === "rwheel") return [c.props.R, c.props.R];
+    if (c.type === "rbar") return [c.props.w / 2, c.props.h / 2];
+    if (isJoint(c)) return [0.02, 0.02];
+    const [, w, h] = Core.DEVICES[c.type](c.props);
+    return [w / 2, h / 2];
+  }
   function inside(c, at) {
     const k = 0.15 * ckt.u;
+    if (isPiece(c)) {
+      const [x, y, a] = poseOf(c),
+        dx = at[0] - x,
+        dy = at[1] - y,
+        [w, h] = halfOf(c),
+        // a finger's width on the page, whatever the zoom
+        px = (view[1] - view[0]) / Math.max(400, calcHost.clientWidth);
+      if (c.type === "rwheel") return hypot(dx, dy) < w + 2 * px;
+      if (isJoint(c)) return hypot(dx, dy) < max(w, 9 * px);
+      return (
+        abs(cos(a) * dx + sin(a) * dy) < max(w, 6 * px) &&
+        abs(cos(a) * dy - sin(a) * dx) < max(h, 6 * px)
+      );
+    }
     if (c.S?.tree) return !!under(c, at, k);
     const a = ((c.props.deg ?? 0) * PI) / 180,
       dx = at[0] - c.x,
@@ -437,19 +602,88 @@ const Robots = (() => {
       abs(cos(a) * dy - sin(a) * dx) < (c.props.h ?? 0.1) / 2
     );
   }
+  const depth = (c) => ({ near: 1, far: -1 })[c.props.layer] ?? 0;
+  /** of the pieces under the finger: joints first, then what is screwed on, then what is in front */
+  function topmost(list) {
+    const rank = (c) =>
+      (isJoint(c) ? 20 : c.type in SCREWED ? 10 : 0) + depth(c);
+    const mine = list.filter(isPiece);
+    return mine.length
+      ? mine.reduce((a, b) => (rank(b) > rank(a) ? b : a))
+      : null;
+  }
+  // ---------------------------------------------------------------- building by hand
+  const fine = (x) => Math.round(x * 200) / 200;
+  /** spots a joint likes: ends and middles of bars, middles of wheels, and other joints */
+  function spots(c) {
+    if (isJoint(c)) return [[c.x, c.y]];
+    if (c.type === "rwheel") return [[c.x, c.y]];
+    if (c.type !== "rbar") return [];
+    const a = (((c.props.deg ?? 0) + 90 * (c.r ?? 0)) * PI) / 180,
+      l = max(0, c.props.w / 2 - c.props.h / 2);
+    return [-l, 0, l].map((s) => [c.x + s * cos(a), c.y + s * sin(a)]);
+  }
+  /** moves what was just set down so that its joints and ends meet what is near */
+  function settle(moved, reach = 12) {
+    const list = moved.filter(isPiece);
+    if (!list.length) return;
+    const px = (view[1] - view[0]) / Math.max(400, calcHost.clientWidth),
+      rest = ckt.comps.filter((c) => isPiece(c) && !moved.includes(c));
+    let best = null;
+    for (const c of list)
+      for (const [x, y] of spots(c))
+        for (const o of rest) {
+          if (isJoint(c) && isJoint(o)) continue;
+          for (const [X, Y] of spots(o)) {
+            const d = hypot(X - x, Y - y);
+            if (d < reach * px && (!best || d < best[0]))
+              best = [d, X - x, Y - y];
+          }
+        }
+    if (best)
+      for (const c of moved) {
+        c.x += best[1];
+        c.y += best[2];
+      }
+  }
+  /** building is done with the clock stopped, on robots as they were drawn */
+  function halt() {
+    if (playing) {
+      playing = false;
+      syncPlay();
+      toast("Paused while you build. Press Play to let it go.");
+    }
+    for (const c of ckt.comps) if (isPiece(c)) c.S = undefined;
+  }
+  const isBolted = (c) => isJoint(c) && !c.S?.q?.on.length;
   return {
     PARTS,
+    PIECES,
+    SCREWED,
+    KITS,
     PAINT,
-    BOTS,
     START,
+    NEEDS,
+    kit,
+    isPiece,
+    isJoint,
+    robotOf,
+    matesOf,
+    poseOf,
+    halfOf,
+    topmost,
+    settle,
+    fine,
+    depth,
+    get robots() {
+      return robots;
+    },
     world,
-    has,
-    isBot,
+    has: (c) => has(c) || c.type in KITS,
     programmable,
     load,
     codeOf,
     apiOf,
-    kindOf,
     sync,
     step,
     chips,
@@ -463,7 +697,8 @@ const Robots = (() => {
       return ms;
     },
     grab(c, m) {
-      const b = has(c) && under(c, [m.x, m.y], 0.15 * ckt.u);
+      if (!has(c) || isBolted(c)) return false;
+      const b = c.S?.q?.b ?? under(c, [m.x, m.y], 0.15 * ckt.u);
       if (!b || b.joint === "fixed" || !c.S.tree.n) return false;
       const k = cos(b.a),
         s = sin(b.a),
@@ -478,7 +713,11 @@ const Robots = (() => {
       return hand;
     },
     /** a new one stands on what is below it, or brings a floor along */
-    put(type, m) {
+    put(type, raw) {
+      const m = { x: snap(raw.x), y: snap(raw.y) },
+        first = !ckt.comps.length && !parts.length,
+        part = type in PIECES || type in SCREWED;
+      if (part) halt();
       sync();
       world.still = stillThings();
       if (
@@ -487,7 +726,21 @@ const Robots = (() => {
         floorUnder(m.x, m.y) === null
       ) {
         const w = max(3, 60 * ckt.u);
-        addComp("rfloor", m.x, m.y - 0.1, { w, h: 0.2 });
+        // pieces are put together a little above it
+        addComp("rfloor", m.x, m.y - (part ? 0.6 : 0.1), { w, h: 0.2 });
+        world.still = stillThings();
+      }
+      if (type in KITS) {
+        const c = kit(type, m.x, floorUnder(m.x, m.y) ?? m.y);
+        sync();
+        if (first) fitBounds([m.x - 1.4, m.x + 1.4, m.y - 0.6, m.y + 1.5]);
+        return c;
+      }
+      if (part) {
+        const c = addComp(type, fine(raw.x), fine(raw.y));
+        settle([c], 18);
+        if (first) fitBounds([m.x - 1, m.x + 1, m.y - 0.7, m.y + 0.8]);
+        return c;
       }
       const c = addComp(type, m.x, m.y);
       if (type === "crate") c.y += c.props.h / 2 + 0.001;
@@ -496,12 +749,70 @@ const Robots = (() => {
     },
     /** taken in the hand: where it has got to becomes where it starts */
     lift(c) {
-      if (!has(c) || !c.S?.tree?.n) return;
+      if (!has(c) || !c.S?.tree) return;
+      const R = c.S.asm;
+      if (R) {
+        const at = R.comps.map(poseOf),
+          a0 = R.comps.map(
+            (o) => (((o.props.deg ?? 0) + 90 * (o.r ?? 0)) * PI) / 180
+          );
+        if (
+          R.comps.every(
+            (o, i) =>
+              hypot(at[i][0] - o.x, at[i][1] - o.y) < 1e-9 &&
+              abs(at[i][2] - a0[i]) < 1e-9
+          )
+        )
+          return;
+        R.comps.forEach((o, i) => {
+          [o.x, o.y] = at[i];
+          const by = ((at[i][2] - a0[i]) * 180) / PI;
+          if ("deg" in o.props) o.props.deg = +(o.props.deg + by).toFixed(6);
+          else if (o.type !== "rwheel" && !isJoint(o)) o.props.deg = by;
+        });
+        sync();
+        return;
+      }
+      if (!c.S.tree.n) return;
       const T = c.S.tree;
-      [c.x, c.y] = isBot(c)
-        ? [T.q[0], T.q[1] - c.S.bot.high]
-        : [T.q[0], T.q[1]];
+      [c.x, c.y] = [T.q[0], T.q[1]];
     },
+    /** which end of a chosen bar is under the finger */
+    endAt(c, m) {
+      if (c.type !== "rbar" || playing) return 0;
+      const [x, y, a] = poseOf(c),
+        px = (view[1] - view[0]) / Math.max(400, calcHost.clientWidth),
+        l = c.props.w / 2;
+      for (const s of [1, -1])
+        if (hypot(m.x - x - s * l * cos(a), m.y - y - s * l * sin(a)) < 11 * px)
+          return s;
+      return 0;
+    },
+    /** that end follows the finger, the other stays */
+    stretch(d, m) {
+      const c = d.c,
+        a0 = (((c.props.deg ?? 0) + 90 * (c.r ?? 0)) * PI) / 180;
+      d.far ??= [
+        c.x - (d.end * cos(a0) * c.props.w) / 2,
+        c.y - (d.end * sin(a0) * c.props.w) / 2,
+      ];
+      const [X, Y] = d.far,
+        x = fine(m.x),
+        y = fine(m.y),
+        l = hypot(x - X, y - Y);
+      if (l < 0.02) return;
+      let a = Math.atan2(y - Y, x - X);
+      // near level or upright: exactly so
+      const q = Math.round(a / (PI / 2)) * (PI / 2);
+      if (abs(a - q) < 0.035) a = q;
+      c.x = X + (cos(a) * l) / 2;
+      c.y = Y + (sin(a) * l) / 2;
+      c.props.w = +l.toFixed(4);
+      c.r = 0;
+      c.props.deg = +((a * 180) / PI + (d.end < 0 ? 180 : 0)).toFixed(4);
+      if (c.props.deg > 180) c.props.deg -= 360;
+    },
+    halt,
     near(x, y, reach) {
       return world.trees.some((T) =>
         T.bodies.some(
@@ -545,12 +856,14 @@ const Robots = (() => {
     box(c) {
       const p = c.props,
         u = ckt.u;
-      if (c.type === "rover")
-        return [p.L / 2 / u + 0.5, (0.36 * p.L + p.R) / u + 0.5];
-      if (c.type === "balancer") return [p.R / u + 0.5, (p.L + p.R) / u];
-      if (c.type === "robarm") return [(p.l1 + p.l2) / u, (p.l1 + 0.4) / u];
-      if (c.type === "walker")
-        return [p.L / 2 / u + 0.5, (2 * p.leg + 0.1) / u];
+      if (isPiece(c)) {
+        const [x, y] = halfOf(c),
+          a = ((p.deg ?? 0) * PI) / 180;
+        return [
+          (abs(cos(a)) * x + abs(sin(a)) * y) / u,
+          (abs(sin(a)) * x + abs(cos(a)) * y) / u,
+        ];
+      }
       if (c.type === "rball") return [p.r / u, p.r / u];
       const a = ((p.deg ?? 0) * PI) / 180,
         h = p.h ?? 0.06;
@@ -637,8 +950,8 @@ const Robots = (() => {
       }
     for (const c of mine) {
       const T = c.S?.tree;
-      if (!T) continue;
-      if (!Robots.isBot(c)) {
+      if (!T || Robots.isPiece(c)) continue;
+      {
         const b = T.bodies[0],
           s = STUFF[c.props.mat ?? (c.type === "crate" ? "oak" : "rubber")],
           paint = Robots.PAINT[c.props.paint ?? "none"][2];
@@ -657,192 +970,210 @@ const Robots = (() => {
             }
           }
         });
-        continue;
       }
-      drawBot(c, c.S.bot);
     }
-    function drawBot(c, R) {
-      const p = R.p,
-        b = R.body;
+    for (const L of [-1, 0, 1])
+      for (const R of Robots.robots)
+        for (const kind of [0, 1])
+          for (const c of R.comps)
+            if (
+              Robots.depth(c) === L &&
+              !Robots.isJoint(c) &&
+              (c.type in Robots.SCREWED ? 1 : 0) === kind
+            )
+              drawPiece(c, R);
+    for (const c of mine) if (Robots.isJoint(c)) drawJoint(c);
+    for (const R of Robots.robots) drawBeam(R.bot);
+    function drawBeam(R) {
       // the range finder's beam
-      if (R.beam && R.world.t - R.beam.t < 0.25 && layers.fields !== false) {
-        const [x, y, dx, dy] = R.eye(R.beam.back),
-          d = R.beam.d;
-        o.strokeStyle = "rgba(43,108,176,0.35)";
-        o.lineWidth = 1.2;
-        for (let i = 1; i <= 5; i++) {
-          const r = ((i - 1 + ((R.world.t * 3) % 1)) / 5) * d,
-            a = Math.atan2(dy, dx),
-            [X, Y] = m.px(x, y);
-          o.beginPath();
-          o.arc(X, Y, r * k, -a - 0.12, -a + 0.12);
-          o.stroke();
-        }
-        const [X, Y] = m.px(x, y),
-          [U, V] = m.px(x + dx * d, y + dy * d);
-        o.setLineDash([3, 5]);
+      if (!R.beam || R.world.t - R.beam.t >= 0.25 || layers.fields === false)
+        return;
+      const [x, y, dx, dy] = R.look(R.beam.e),
+        d = R.beam.d;
+      o.strokeStyle = "rgba(43,108,176,0.35)";
+      o.lineWidth = 1.2;
+      for (let i = 1; i <= 5; i++) {
+        const r = ((i - 1 + ((R.world.t * 3) % 1)) / 5) * d,
+          a = Math.atan2(dy, dx),
+          [X, Y] = m.px(x, y);
         o.beginPath();
-        o.moveTo(X, Y);
-        o.lineTo(U, V);
+        o.arc(X, Y, r * k, -a - 0.12, -a + 0.12);
         o.stroke();
-        o.setLineDash([]);
       }
-      const leg = (L, near) => {
-        for (const [q, w] of [
-          [L.hip, 0.05],
-          [L.knee, 0.036],
-        ])
-          frame(q.px, q.py, q.a, () => {
-            edge(c);
-            o.beginPath();
-            o.roundRect(-0.02, -w / 2, p.leg + 0.035, w, w / 2);
-            o.fillStyle = near ? LIMB : "#c3985a";
-            o.fill();
-            o.stroke();
-            dot(0, 0, 0.014, BODY);
-            if (q === L.knee) dot(p.leg, 0, 0.022, TYRE);
-          });
-      };
-      R.legs.forEach((L, i) => i > 1 && leg(L, false));
-      if (R.arm && R.kind === "rover") limbs();
-      frame(b.X, b.Y, b.a, () => {
+      const [X, Y] = m.px(x, y),
+        [U, V] = m.px(x + dx * d, y + dy * d);
+      o.setLineDash([3, 5]);
+      o.beginPath();
+      o.moveTo(X, Y);
+      o.lineTo(U, V);
+      o.stroke();
+      o.setLineDash([]);
+    }
+    function drawPiece(c, { bot, main }) {
+      const [x, y, a] = Robots.poseOf(c),
+        p = c.props,
+        [w, h] = Robots.halfOf(c).map((v) => 2 * v),
+        paint = Robots.PAINT[p.paint ?? "none"]?.[2],
+        far = p.layer === "far";
+      frame(x, y, a, () => {
         edge(c);
-        if (R.kind === "arm") {
-          o.beginPath();
-          o.moveTo(-0.13, -0.2);
-          o.lineTo(0.13, -0.2);
-          o.lineTo(0.06, 0.2);
-          o.lineTo(-0.06, 0.2);
-          o.closePath();
-          o.fillStyle = BODY;
-          o.fill();
-          o.stroke();
-        } else {
-          const h =
-              R.kind === "rover"
-                ? 0.36 * p.L
-                : R.kind === "balancer"
-                  ? p.L
-                  : 0.13,
-            w = R.kind === "balancer" ? 0.3 * p.L : p.L;
-          plate(w, h, 0.03, BODY);
-          // eyes of the range finder
-          const y = R.kind === "rover" ? -0.1 * p.L : 0;
-          dot(w / 2 - 0.012, y, 0.013, "#2b6cb0");
-          dot(-w / 2 + 0.012, y, 0.009, "#2b6cb0");
-        }
-        // the computer on board, and its lamp
-        const run = c.S.chip?.state === "run",
-          off = c.S.wrong || c.S.chip?.error;
-        o.beginPath();
-        o.roundRect(-0.045, -0.028, 0.09, 0.056, 0.008);
-        o.fillStyle = DARK;
-        o.fill();
-        dot(
-          0.028,
-          0.014,
-          0.007,
-          off ? "#e53e3e" : run ? "#48bb78" : "#a0aec0",
-          false
-        );
-        if (R.lamp) {
-          const y =
-            R.kind === "arm"
-              ? 0.1
-              : (R.kind === "rover"
-                  ? 0.18 * p.L
-                  : R.kind === "balancer"
-                    ? p.L / 2
-                    : 0.065) + 0.015;
-          o.globalAlpha = 0.3;
-          dot(0, y, 0.06, "#ffd24a", false);
-          o.globalAlpha = 1;
-          dot(0, y, 0.018, "#ffd24a");
-        }
-      });
-      for (const M of R.motors) {
-        const w = M.of;
-        frame(w.X, w.Y, w.a, () => {
-          edge(c);
-          dot(0, 0, p.R, TYRE);
-          dot(0, 0, 0.68 * p.R, "#d8dde3");
-          for (let i = 0; i < 5; i++) {
-            const a = (2 * PI * i) / 5;
-            line(o, 0, 0, 0.68 * p.R * cos(a), 0.68 * p.R * sin(a));
-          }
-          o.stroke();
-          dot(0, 0, 0.16 * p.R, BODY);
-        });
-      }
-      R.legs.forEach((L, i) => i < 2 && leg(L, true));
-      if (R.arm && R.kind === "arm") limbs();
-      function limbs() {
-        const A = R.arm;
-        A.links.slice(0, 2).forEach((q, i) => {
-          const l = i ? A.l2 : A.l1,
-            w = (i ? 0.05 : 0.065) * Math.sqrt(A.l1 / 0.55);
-          frame(q.px, q.py, q.a, () => {
-            edge(c);
-            o.beginPath();
-            o.roundRect(-w / 2, -w / 2, l + w, w, w / 2);
-            o.fillStyle = LIMB;
+        const s = STUFF[p.mat ?? (c.type === "rwheel" ? "rubber" : "Al")];
+        if (c.type === "rbar") {
+          // thin bars get thin outlines
+          if (!ckt.sel.has(c.id))
+            o.lineWidth = max(0.6, min(1.4, 0.15 * min(w, h) * k)) / k;
+          plate(w, h, min(0.45 * min(w, h), 0.03), paint ?? s.tint);
+          if (far) {
+            o.fillStyle = "rgba(70,60,50,0.28)";
             o.fill();
-            o.stroke();
-            dot(0, 0, 0.3 * w, BODY);
-            dot(l, 0, 0.3 * w, BODY);
-          });
-        });
-        const q = A.links[2];
-        if (A.on && layers.fields !== false) magnetLines(A, q);
-        frame(q.X, q.Y, q.a, () => {
-          edge(c);
-          if (A.slide) plate(A.lp, 0.13, 0.01, "#d8dde3");
-          else {
-            plate(A.lp, 0.1, 0.01, A.on ? "#e0564a" : "#d8dde3");
-            line(o, -0.01, -0.05, -0.01, 0.05);
-            line(o, 0.012, -0.05, 0.012, 0.05);
-            o.stroke();
           }
-        });
-        if (A.slide)
-          for (const f of [A.slide, A.other])
-            frame(f.X, f.Y, f.a, () => {
-              edge(c);
-              plate(A.lf, 0.012, 0.004, DARK);
-            });
-      }
-      function magnetLines(A, q) {
-        // a coil's field: loops from its face round to its back
-        frame(q.X, q.Y, q.a, () => {
-          o.strokeStyle = "rgba(43,108,176,0.55)";
-          o.lineWidth = 1.2 / k;
-          const h = A.lp / 2;
-          for (const s of [-1, 1])
-            for (let i = 1; i <= 4; i++) {
-              const r = 0.016 + 0.02 * i,
-                y = s * (0.05 - 0.009 * i);
+          // a chosen bar has ends to pull
+          if (ckt.sel.size === 1 && ckt.sel.has(c.id) && !playing)
+            for (const e of [-1, 1]) {
               o.beginPath();
-              o.moveTo(h, y);
-              o.bezierCurveTo(
-                h + 1.6 * r,
-                y,
-                h + r,
-                s * (0.05 + 1.7 * r),
-                0,
-                s * (0.05 + 1.5 * r)
-              );
-              o.bezierCurveTo(
-                -h - r,
-                s * (0.05 + 1.7 * r),
-                -h - 1.6 * r,
-                y,
-                -h,
-                y
-              );
+              o.arc((e * w) / 2, 0, 6 / k, 0, 7);
+              o.fillStyle = "#fff";
+              o.fill();
               o.stroke();
             }
-        });
+        } else if (c.type === "rwheel") {
+          const t = p.wall > 0 && p.wall < p.R ? p.wall : p.R;
+          dot(0, 0, p.R, p.mat && p.mat !== "rubber" ? s.tint : TYRE);
+          if (p.R - t > 0.01) {
+            const r = p.R - t;
+            dot(0, 0, r, "#e4e8ec");
+            for (let i = 0; i < 5; i++)
+              line(
+                o,
+                0,
+                0,
+                r * cos((2 * PI * i) / 5),
+                r * sin((2 * PI * i) / 5)
+              );
+            o.stroke();
+          }
+        } else if (c.type === "rbattery") {
+          plate(w, h, 0.006, "#5c6b7a");
+          o.fillStyle = "#e8c33c";
+          o.fillRect(0.32 * w, -h / 2, 0.1 * w, h);
+        } else if (c.type === "brain") {
+          const S = main.S,
+            run = S?.chip?.state === "run" && bot.alive,
+            off = S?.wrong || S?.chip?.error;
+          plate(w, h, 0.008, DARK);
+          dot(
+            0.028,
+            0.014,
+            0.007,
+            off ? "#e53e3e" : run ? "#48bb78" : "#a0aec0",
+            false
+          );
+        } else if (c.type === "eye") {
+          plate(w, h, 0.004, "#dfe7ef");
+          dot(w / 2 - 0.004, 0, 0.009, "#2b6cb0");
+        } else if (c.type === "coloureye") {
+          plate(w, h, 0.004, "#dfe7ef");
+          for (const [i, q] of ["#e0564a", "#4fae62", "#4b83d6"].entries())
+            dot(w / 2 - 0.004, (i - 1) * 0.0075, 0.0034, q, false);
+        } else if (c.type === "gyro") {
+          plate(w, h, 0.003, "#4fae62");
+          line(o, -0.3 * w, 0, 0.3 * w, 0);
+          o.stroke();
+        } else if (c.type === "bumper") plate(w, h, 0.005, "#e0564a");
+        else if (c.type === "rmagnet") {
+          const on = bot.arm?.on && bot.alive;
+          if (on && layers.fields !== false) magnetLines(w);
+          edge(c);
+          plate(w, h, 0.01, on ? "#e0564a" : "#d8dde3");
+          line(o, -0.01, -h / 2, -0.01, h / 2);
+          line(o, 0.012, -h / 2, 0.012, h / 2);
+          o.stroke();
+        } else if (c.type === "rlamp") {
+          if (bot.lamp && bot.alive) {
+            o.globalAlpha = 0.3;
+            dot(0, 0, 0.06, "#ffd24a", false);
+            o.globalAlpha = 1;
+          }
+          dot(0, 0, w / 2, bot.lamp && bot.alive ? "#ffd24a" : "#f7f3e4");
+        }
+      });
+    }
+    function drawJoint(c) {
+      const [x, y, a] = Robots.poseOf(c),
+        [X, Y] = m.px(x, y),
+        q = c.S?.q,
+        // sits in the thinnest piece it holds
+        thin = min(
+          0.05,
+          ...(q?.on ?? []).map((s) => (s.r ? 0.6 * s.r : min(s.w, s.h)))
+        ),
+        r = max(1.5, 0.3 * thin * k),
+        fineLine = max(0.6, min(1.4, 0.35 * r)),
+        loose = !q || q.on.length < (c.type === "bolt" ? 1 : 2);
+      o.save();
+      o.translate(X, Y);
+      o.strokeStyle = ckt.sel.has(c.id) ? SEL : loose ? "#c53030" : INK;
+      o.lineWidth = ckt.sel.has(c.id) ? 2.4 : fineLine;
+      if (loose) o.setLineDash([3, 3]);
+      const disc = (R, fill) => {
+        o.beginPath();
+        o.arc(0, 0, R, 0, 7);
+        o.fillStyle = fill;
+        o.fill();
+        o.stroke();
+      };
+      if (c.type === "weld") {
+        o.beginPath();
+        line(o, -r, -r, r, r);
+        line(o, -r, r, r, -r);
+        o.stroke();
+      } else if (c.type === "bolt") {
+        o.beginPath();
+        line(o, 0, -r, 0, 2 * r);
+        line(o, -2 * r, 2 * r, 2 * r, 2 * r);
+        for (const i of [-1.6, -0.6, 0.4, 1.4])
+          line(o, i * r, 2 * r, (i - 0.6) * r, 3 * r);
+        o.stroke();
+        disc(0.6 * r, BODY);
+      } else if (c.type === "slidemotor") {
+        o.rotate(-a);
+        const l = max(8, 0.045 * k);
+        o.beginPath();
+        line(o, -0.4 * l, 0, 0.6 * l, 0);
+        line(o, 0.3 * l, -0.2 * l, 0.6 * l, 0);
+        line(o, 0.3 * l, 0.2 * l, 0.6 * l, 0);
+        o.stroke();
+      } else {
+        disc(
+          r,
+          c.type === "hinge" ? BODY : c.type === "hingemotor" ? DARK : "#b7bfc8"
+        );
+        if (c.type !== "hinge") disc(0.42 * r, BODY);
       }
+      o.restore();
+    }
+    /** a coil's field: loops from its face round to its back */
+    function magnetLines(w) {
+      o.strokeStyle = "rgba(43,108,176,0.55)";
+      o.lineWidth = 1.2 / k;
+      const h = w / 2;
+      for (const s of [-1, 1])
+        for (let i = 1; i <= 4; i++) {
+          const r = 0.016 + 0.02 * i,
+            y = s * (0.05 - 0.009 * i);
+          o.beginPath();
+          o.moveTo(h, y);
+          o.bezierCurveTo(
+            h + 1.6 * r,
+            y,
+            h + r,
+            s * (0.05 + 1.7 * r),
+            0,
+            s * (0.05 + 1.5 * r)
+          );
+          o.bezierCurveTo(-h - r, s * (0.05 + 1.7 * r), -h - 1.6 * r, y, -h, y);
+          o.stroke();
+        }
     }
     // a finger on it
     const f = Robots.hand;
@@ -878,46 +1209,52 @@ const Robots = (() => {
       };
       row(label, el);
     };
-    if (Robots.programmable(c)) {
+    if (c.type === "mcu") {
       button(box, "Program", () => RobotEdit.open(c), true);
-      button(
-        box,
-        c.type === "mcu" ? "Start it again" : "Back to its start",
-        () => {
-          if (c.type === "mcu") Robots.load(c);
-          else c.S = undefined;
-        }
-      );
+      button(box, "Start it again", () => Robots.load(c));
     }
-    if (c.type === "rover") {
-      const el = document.createElement("input");
-      el.type = "checkbox";
-      el.checked = !!c.props.arm;
-      el.onchange = () => {
-        remember();
-        c.props.arm = el.checked || undefined;
-        renderPanel();
-      };
-      row("has an arm", el);
+    if (Robots.isPiece(c)) {
+      Robots.sync();
+      const R = Robots.robotOf(c),
+        brain = R?.bot.brain?.c;
+      if (brain) button(box, "Program", () => RobotEdit.open(brain), true);
+      else if (R && !Robots.isJoint(c))
+        button(box, "Give it a computer", () => {
+          remember();
+          Robots.halt();
+          const [x, y] = [c.x, c.y],
+            b = addComp("brain", x, y);
+          ckt.sel = new Set([b.id]);
+          renderPanel();
+        });
+      if (R && R.comps.length > 1)
+        button(box, "Choose the whole robot", () => {
+          ckt.sel = new Set(R.comps.map((o) => o.id));
+          renderPanel();
+        });
+      button(box, "Back to its start", () => (c.S = undefined));
+      if (!["bolt"].includes(c.type) && !(c.type in Robots.SCREWED))
+        pick(
+          "side",
+          "layer",
+          [
+            ["near", "near side"],
+            ["middle", "middle"],
+            ["far", "far side"],
+          ],
+          "middle"
+        );
     }
-    if (c.type === "robarm" || (c.type === "rover" && c.props.arm))
-      pick(
-        "hand",
-        "hand",
-        [
-          ["claw", "two fingers"],
-          ["magnet", "electromagnet"],
-        ],
-        "claw"
-      );
-    if (["crate", "rball", "rfloor"].includes(c.type)) {
+    if (["crate", "rball", "rfloor", "rbar", "rwheel"].includes(c.type)) {
       const el = stuffMenu(
         c.props.mat ??
           (c.type === "crate"
             ? "oak"
-            : c.type === "rball"
+            : c.type === "rball" || c.type === "rwheel"
               ? "rubber"
-              : "concrete"),
+              : c.type === "rbar"
+                ? "Al"
+                : "concrete"),
         (s) => !["liquid", "gas"].includes(s.kind)
       );
       el.onchange = () => {
@@ -927,7 +1264,7 @@ const Robots = (() => {
       };
       row("made of", el);
     }
-    if (["crate", "rball", "tile"].includes(c.type))
+    if (["crate", "rball", "tile", "rbar"].includes(c.type))
       pick(
         c.type === "tile" ? "colour" : "painted",
         "paint",
@@ -948,37 +1285,79 @@ const Robots = (() => {
     }
     if (!Robots.has(c) && c.type !== "mcu") return;
     const S = c.S,
-      chip = S?.chip;
-    if (Robots.programmable(c)) {
+      A = Robots.robotOf(c),
+      main = A ? A.main.S : S,
+      chip = main?.chip;
+    if (c.type === "mcu" || A?.bot.brain) {
       out.push(
-        S?.wrong
-          ? `line ${S.wrong.line}: ${S.wrong.text}`
+        main?.wrong
+          ? `line ${main.wrong.line}: ${main.wrong.text}`
           : chip?.error
             ? `stopped at line ${chip.error.line}: ${chip.error.text}`
             : `program  ${chip?.state === "run" ? `at line ${chip.line}` : chip?.state === "done" ? "has ended" : "is off"}`
       );
       if (chip) out.push(`has run  ${Robots.steps(chip)}`);
     }
-    if (S?.bot) {
-      const R = S.bot;
+    if (Robots.isPiece(c)) {
+      const q = S?.q;
+      if (Robots.isJoint(c)) {
+        if (!q || q.on.length < (c.type === "bolt" ? 1 : 2))
+          return void out.push(
+            c.type === "bolt"
+              ? "holds nothing yet: put it on a piece"
+              : "joins nothing yet: put it where two pieces overlap"
+          );
+      } else if (q) out.push(`mass     ${short(1000 * q.m, "g")}`);
+      if (!A) return;
+      const R = A.bot,
+        M = R.motors.find((z) => z.j === q),
+        V = R.servos.find((z) => z.j === q),
+        L = R.rails.find((z) => z.j === q);
+      if (M)
+        out.push(
+          `turns    ${tidy(-R.tree.rel(M) * M.sg)} rad/s`,
+          `takes    ${tidy(-(M.i ?? 0))} A`
+        );
+      if (V)
+        out.push(
+          `at       ${tidy((V.sg * (V.of.a - V.of.parent.a) * 180) / PI)}°`,
+          `twists   ${tidy(abs(V.t ?? 0))} N·m${V.full ? ", the most it can" : ""}`
+        );
+      if (L) out.push(`slid     ${short(R.tree.q[L.b.d], "m")}`);
+      if (R.tight)
+        out.push("a motor that closes a loop here only holds: use a hinge");
+      if (!R.battery && (R.motors.length || R.servos.length || R.brain))
+        out.push("no battery: nothing runs");
+      else if (R.battery && !R.alive) out.push("the battery is empty");
+      if (!R.brain && (R.motors.length || R.servos.length))
+        out.push("no computer: nothing tells it what to do");
+      out.push(
+        `robot    ${short(
+          R.tree.bodies.reduce((s, b) => s + b.m, 0),
+          "kg"
+        )}, ${R.tree.n - 2 * (R.tree.ties?.length ?? 0)} ways to move`
+      );
       if (R.body.joint !== "fixed")
         out.push(
           `speed    ${tidy(R.body.vx)} m/s`,
           `leans    ${tidy(-R.body.a * (180 / PI))}°`
         );
-      out.push(
-        `battery  ${R.V?.toFixed(2)} V, ${R.amps.toFixed(1)} A`,
-        `used     ${short(R.used * R.p.volts, "J")}`
-      );
+      if (R.battery)
+        out.push(
+          `battery  ${R.V?.toFixed(2)} V, ${R.amps.toFixed(1)} A`,
+          `used     ${short(R.used * R.volts, "J")}`
+        );
       if (R.arm) {
         const [who, F] = R.held(),
           [x, y] = R.handLocal();
         out.push(
           `hand at  ${x.toFixed(3)}, ${y.toFixed(3)} m`,
-          who ? `holds    ${short(who.m, "kg")} with ${short(F, "N")}` : ""
+          who
+            ? `holds    ${short(1000 * who.m, "g")} with ${short(F, "N")}`
+            : ""
         );
       }
-      const hard = R.servos.filter((q) => q.full).length;
+      const hard = R.servos.filter((z) => z.full).length;
       if (hard)
         out.push(`${hard} motor${hard > 1 ? "s" : ""} at the most it can give`);
       if (Robots.slow) out.push("runs slower than real time");
@@ -992,10 +1371,29 @@ const Robots = (() => {
   };
 
   // ---------------------------------------------------------------- the parts list
-  for (const [k, [name, props]] of Object.entries(Robots.PARTS)) {
+  for (const [k, name] of Object.entries(Robots.KITS)) {
     Hydro.PARTS[k] = {};
+    Circuit.PARTS[k] = {
+      name,
+      props: {},
+      pins: [],
+      group: "Robots, ready made",
+    };
+  }
+  for (const [k, [name, props]] of Object.entries(Robots.PARTS)) {
     if (Circuit.PARTS[k]) throw Error(`two parts are called ${k}`);
-    Circuit.PARTS[k] = { name, props, pins: [], group: "Robots" };
+    Hydro.PARTS[k] = {};
+    Circuit.PARTS[k] = {
+      name,
+      props,
+      pins: [],
+      group:
+        k in Robots.PIECES
+          ? "Robots: body, joints, motors"
+          : k in Robots.SCREWED
+            ? "Robots: power, computer, sensors"
+            : "Things for robots",
+    };
   }
   const R = String.raw;
   const motion = [
@@ -1018,18 +1416,45 @@ const Robots = (() => {
     "The angles that bring the wrist to (x, y)",
     R`\cos\theta_{2}=\frac{x^{2}+y^{2}-\ell_{1}^{2}-\ell_{2}^{2}}{2\ell_{1}\ell_{2}}`,
   ];
+  const inertia = [
+    "Its mass and how hard it is to turn, from its shape",
+    R`m=\rho V,\qquad I=\int r^{2}\,dm`,
+  ];
+  const slides = [
+    "It pushes toward the place it was told",
+    R`F=k_{p}\left(x_{\text{goal}}-x\right)-k_{d}\dot{x},\qquad\left|F\right|\le F_{\max}`,
+  ];
   Object.assign(MATTER_EQS, {
-    rover: [motion, wheel, touch],
-    balancer: [
-      motion,
+    rbar: [inertia, motion, touch],
+    rwheel: [inertia, touch],
+    hinge: [
       [
-        "Left alone it falls; the higher its weight, the slower",
+        "Its spring, slack as drawn, and its rubbing",
+        R`\tau=-k\theta-c\dot{\theta}`,
+      ],
+      motion,
+    ],
+    hingemotor: [servo, reach, motion],
+    wheelmotor: [wheel, motion],
+    slidemotor: [slides],
+    rmagnet: [
+      [
+        "Its pull across a gap",
+        R`F=\frac{B^{2}A}{2\mu_{0}}\left(\frac{d_{0}}{d_{0}+d}\right)^{2}`,
+      ],
+    ],
+    gyro: [
+      [
+        "Left alone a tall robot falls; the higher its weight, the slower",
         R`\ddot{\varphi}\approx\frac{mgh}{I+mh^{2}}\,\varphi`,
       ],
-      wheel,
     ],
-    robarm: [motion, servo, reach, touch],
-    walker: [motion, servo, reach, touch],
+    rbattery: [
+      [
+        "What it holds, and what its own resistance takes",
+        R`E=\int VI\,dt,\qquad V=\mathcal{E}-Ir`,
+      ],
+    ],
     driver: [
       [
         "The average of quick switching: the share d of the supply",
@@ -1038,20 +1463,36 @@ const Robots = (() => {
     ],
   });
   Object.assign(CKT_HELP, {
-    rover:
-      "Both wheels have a motor. It sees ahead and behind, feels its tilt and bumps, and reads the colour under it.",
-    balancer:
-      "It has two wheels side by side, so only its program keeps it up. Pull it with the mouse and watch it catch itself.",
-    robarm:
-      "move_hand(x, y) takes the hand there: x in front of the arm's middle, y above its floor, in metres. It lifts what its motors can.",
-    walker:
-      "Legs 1 and 3 are at the front, 2 and 4 at the back; 3 and 4 are on the far side. foot(leg, x, y) sets a foot from its hip.",
+    rbar: "Drag it over another piece, then put a joint where they overlap. Click it, then drag an end to stretch and turn it.",
+    rwheel:
+      "Put a wheel motor or a hinge in its middle, where it lies over the body.",
+    hinge:
+      "Joins what lies under it, free to turn. Give it a spring if you like. Bars may form closed loops.",
+    hingemotor:
+      "Turns the upper piece against the lower. joint(1, 40) turns the first one 40° from how it was drawn.",
+    wheelmotor:
+      "A real motor behind gears. drive(50) gives all of them half the battery's volts; forwards is to the right.",
+    slidemotor:
+      "Slides the upper piece along the lower, the way its arrow points. Two on one part that face each other make a gripper.",
+    weld: "Makes the pieces under it one.",
+    bolt: "Holds the piece under it still, for arms and machines that stand.",
+    rbattery:
+      "Without one nothing runs. It weighs a kilogram for every 200 W·h.",
+    brain:
+      "Runs the program. What it can be told depends on the parts the robot has.",
+    eye: "Measures how far the next thing is, up to 4 m, the way it looks.",
+    coloureye:
+      "Sees the colour of what is in front of it, and feels iron within 12 cm.",
+    gyro: "Knows how far the piece it is on leans, and how fast.",
+    bumper: "bumped() is true while something presses on that side.",
+    rmagnet: "Lifts iron, steel and other magnetic materials.",
+    rlamp: "lamp(True) lights it.",
     crate:
       "Its weight, grip, and whether a magnet lifts it come from what it is made of.",
     rball:
       "Rolls and bounces. What it is made of sets its weight, its grip, and whether a magnet lifts it.",
     rfloor: "Robots, boxes and balls stand on it. Turn it on end for a wall.",
-    tile: "A rover's colour sensor sees it.",
+    tile: "A colour eye sees it.",
     mcu: "Measures volts on A0 to A3 and gives 0 to 5 V on D0 to D7. write(0, 0.3) gives 30 %. A pin can light an LED; a motor needs a driver.",
     driver:
       "Turns two weak signals into the current a motor needs, either way round. Both the same: the motor brakes.",
@@ -1064,10 +1505,27 @@ const Robots = (() => {
       c.arc(x, y, 0.35, 0, 7);
     }
   };
+  const ring = (c, x, y, r) => {
+    c.moveTo(x + r, y);
+    c.arc(x, y, r, 0, 7);
+  };
+  const bars = (c) => {
+    c.rect(-1.6, -0.3, 1.9, 0.6);
+    line(c, 0, 0.3, 0.9, 1);
+    line(c, 0.3, -0.1, 1.3, 0.6);
+    line(c, 0.9, 1, 1.3, 0.6);
+  };
   Object.assign(SYM, {
     rover(c) {
       c.rect(-1.2, -0.35, 2.4, 0.85);
       wheels(c, -0.6);
+    },
+    armrover(c) {
+      c.rect(-1.2, -0.5, 2.4, 0.6);
+      wheels(c, -0.75);
+      line(c, -0.3, 0.1, 0.1, 0.95);
+      line(c, 0.1, 0.95, 1.1, 0.7);
+      line(c, 1.1, 0.7, 1.1, 0.35);
     },
     balancer(c) {
       c.rect(-0.35, -0.3, 0.7, 1.4);
@@ -1088,6 +1546,108 @@ const Robots = (() => {
       for (const x of [-0.9, 0.9]) {
         line(c, x, 0.2, x - 0.35, -0.4);
         line(c, x - 0.35, -0.4, x + 0.05, -1);
+      }
+    },
+    strider(c) {
+      c.rect(-0.7, 0.3, 1.4, 0.4);
+      ring(c, 0, 0.5, 0.15);
+      for (const x of [-1, 1]) {
+        line(c, 0.2 * x, 0.5, 0.9 * x, 1);
+        line(c, 0.9 * x, 1, 1.4 * x, 0.2);
+        line(c, 1.4 * x, 0.2, 0.7 * x, 0.3);
+        line(c, 1.4 * x, 0.2, 1.1 * x, -0.3);
+        line(c, 0.2 * x, 0.5, 0.6 * x, -0.3);
+        line(c, 1.1 * x, -0.3, 0.6 * x, -0.3);
+        line(c, 1.1 * x, -0.3, 0.9 * x, -1.1);
+        line(c, 0.6 * x, -0.3, 0.9 * x, -1.1);
+      }
+    },
+    rbar: (c) => c.rect(-1.6, -0.3, 3.2, 0.6),
+    rwheel(c) {
+      ring(c, 0, 0, 1.2);
+      ring(c, 0, 0, 0.8);
+      ring(c, 0, 0, 0.2);
+    },
+    hinge(c) {
+      bars(c);
+      ring(c, 0, 0, 0.18);
+    },
+    hingemotor(c) {
+      bars(c);
+      ring(c, 0, 0, 0.45);
+    },
+    wheelmotor(c) {
+      ring(c, 0, 0, 0.7);
+      for (let i = 0; i < 8; i++) {
+        const a = (PI * i) / 4;
+        line(c, 0.7 * cos(a), 0.7 * sin(a), cos(a), sin(a));
+      }
+      ring(c, 0, 0, 0.2);
+    },
+    slidemotor(c) {
+      c.rect(-1.5, -0.6, 3, 0.45);
+      c.rect(-1, -0.1, 1, 0.5);
+      line(c, 0.2, 0.15, 1.3, 0.15);
+      line(c, 0.95, 0.4, 1.3, 0.15);
+      line(c, 0.95, -0.1, 1.3, 0.15);
+    },
+    weld(c) {
+      line(c, -0.6, -0.6, 0.6, 0.6);
+      line(c, -0.6, 0.6, 0.6, -0.6);
+    },
+    bolt(c) {
+      line(c, 0, 0.7, 0, -0.2);
+      line(c, -0.9, -0.2, 0.9, -0.2);
+      for (const x of [-0.7, -0.2, 0.3]) line(c, x, -0.7, x + 0.4, -0.2);
+    },
+    rbattery(c) {
+      c.rect(-1.1, -0.6, 2.2, 1.2);
+      c.rect(1.1, -0.25, 0.2, 0.5);
+      line(c, 0.35, 0, 0.85, 0);
+      line(c, 0.6, -0.25, 0.6, 0.25);
+      line(c, -0.85, 0, -0.35, 0);
+    },
+    brain(c) {
+      c.rect(-0.9, -0.7, 1.8, 1.4);
+      for (const x of [-0.5, 0, 0.5]) {
+        line(c, x, 0.7, x, 1.1);
+        line(c, x, -0.7, x, -1.1);
+      }
+      ring(c, 0.4, 0.3, 0.12);
+    },
+    eye(c) {
+      c.rect(-1.1, -0.6, 0.7, 1.2);
+      for (const r of [0.5, 0.9, 1.3]) {
+        c.moveTo(-0.3 + r * cos(0.6), -r * sin(0.6));
+        c.arc(-0.3, 0, r, -0.6, 0.6);
+      }
+    },
+    coloureye(c) {
+      c.rect(-1.1, -0.5, 0.8, 1);
+      line(c, -0.3, 0.1, 1.1, 0.7);
+      line(c, -0.3, -0.1, 1.1, -0.7);
+      line(c, 1.1, 0.7, 1.1, -0.7);
+    },
+    gyro(c) {
+      ring(c, 0, 0, 0.9);
+      line(c, -0.9, -0.3, 0.9, 0.3);
+      ring(c, 0, 0, 0.15);
+    },
+    bumper(c) {
+      c.rect(0.5, -0.9, 0.3, 1.8);
+      line(c, -0.8, 0.4, 0.5, 0.4);
+      line(c, -0.8, -0.4, 0.5, -0.4);
+    },
+    rmagnet(c) {
+      c.rect(-0.9, -0.2, 1.8, 0.8);
+      for (const x of [-0.5, 0, 0.5]) line(c, x, -0.2, x, 0.6);
+      for (const x of [-0.6, 0, 0.6]) line(c, x, -0.4, x, -0.9);
+    },
+    rlamp(c) {
+      ring(c, 0, 0, 0.6);
+      for (let i = 0; i < 5; i++) {
+        const a = (PI * i) / 4;
+        line(c, 0.8 * cos(a), 0.8 * sin(a), 1.15 * cos(a), 1.15 * sin(a));
       }
     },
     crate(c) {
@@ -1160,7 +1720,7 @@ const Robots = (() => {
         addComp("rfloor", x, 0.25, { w: 0.2, h: 0.5 });
       addComp("tile", 1.2, 0, { w: 0.4, paint: "red" });
       addComp("crate", -1.6, 0.075, { w: 0.15, h: 0.15, mat: "poly" });
-      const r = addComp("rover", -0.8, 0, {
+      const r = Robots.kit("rover", -0.8, 0, {
         code: `# to the wall and back, slower on red
 way = 1
 while True:
@@ -1188,7 +1748,7 @@ while True:
     "A robot that balances"() {
       ckt.sun = 0;
       floor(6);
-      const r = addComp("balancer", 0, 0, {
+      const r = Robots.kit("balancer", 0, 0, {
         code: `# leaning forwards? then drive forwards, under the fall
 place = 0
 while True:
@@ -1197,14 +1757,14 @@ while True:
     else:
         place = -1
     x = max(-0.3, min(0.3, travelled() - place))
-    push = 9 * tilt() + 1.1 * tilt_rate()
-    drive(push + 45 * speed() + 40 * x)
+    push = 6 * tilt() + 0.8 * tilt_rate()
+    drive(push + 100 * speed() + 180 * x)
     wait(0.005)`,
       });
       note(
         "A robot that balances",
         `One pair of wheels, so it falls without its program. 200 times a second it reads its tilt and drives under itself. To move, it first leans.
-        <ul><li>Pull it over: it catches itself, up to a point.</li><li>Take away <code>1.1 * tilt_rate()</code> and it begins to swing.</li></ul>`
+        <ul><li>Pull it over: it catches itself, up to a point.</li><li>Take away <code>0.8 * tilt_rate()</code> and it begins to swing.</li></ul>`
       );
       show(r);
       return [-2, 2, -0.5, 1.6];
@@ -1221,7 +1781,7 @@ while True:
           paint: p,
         })
       );
-      const a = addComp("robarm", 0, 0, {
+      const a = Robots.kit("robarm", 0, 0, {
         code: `# red ones go in one tower, blue ones in the other
 red = 0
 blue = 0
@@ -1239,6 +1799,7 @@ for i in range(4):
     move_hand(x, 0.045)
     c = colour()
     grip(60)
+    move_hand(x, 0.3)
     print("box", i + 1, "weighs", weight())
     if c == RED:
         put(-0.45, red)
@@ -1267,7 +1828,7 @@ print("done")`,
           mat,
         })
       );
-      const a = addComp("robarm", 0, 0, {
+      const a = Robots.kit("robarm", 0, 0, {
         hand: "magnet",
         code: `# tries every box: only iron and steel stay on the magnet
 found = 0
@@ -1296,7 +1857,7 @@ print("found", found)`,
     "A robot that walks"() {
       ckt.sun = 0;
       floor(8);
-      const r = addComp("walker", -2, 0, {});
+      const r = Robots.kit("walker", -2, 0, {});
       note(
         "A robot that walks",
         `Eight motors, four feet. One foot at a time swings forwards while the other three push back, so its weight always lies between feet on the ground.
@@ -1304,6 +1865,87 @@ print("found", found)`,
       );
       show(r);
       return [-3, 2, -0.8, 1.7];
+    },
+    "A walking machine with one motor"() {
+      ckt.sun = 0;
+      floor(8);
+      for (const x of [-2.3, 2.3])
+        addComp("rfloor", x, 0.4, { w: 0.2, h: 0.8 });
+      const r = Robots.kit("strider", -1.2, 0, {
+        code: `# one motor turns the crank: the bars make steps of it
+way = 1
+while True:
+    if distance() < 0.4:
+        way = -1
+    elif distance_back() < 0.4:
+        way = 1
+    drive(60 * way)
+    wait(0.05)`,
+      });
+      note(
+        "A walking machine with one motor",
+        `Theo Jansen's legs: 34 bars and plates, held together by hinges and welds. The hinges close twelve loops, so all of it has one way to turn: the crank's.
+        <ul><li>Press Pause, click a bar, and drag its end: other lengths make other steps, or none.</li><li>Click the motor in the middle to see its current.</li></ul>`
+      );
+      show(r);
+      return [-2.45, 2.45, -0.6, 1.3];
+    },
+    "A truck that collects iron"() {
+      ckt.sun = 0;
+      floor(7);
+      [
+        [0.5, "steel", 0.045],
+        [1.3, "oak", 0.015],
+        [1.9, "Fe", 0.045],
+      ].forEach(([x, mat, h]) =>
+        addComp("crate", x, h / 2, {
+          w: h < 0.02 ? 0.12 : h,
+          h,
+          deep: 0.045,
+          mat,
+        })
+      );
+      const r = Robots.kit("rover", -1.4, 0, {
+        arm: true,
+        hand: "magnet",
+        code: `# the magnet feels iron through its coil, wood it does not
+def look_for_iron():
+    move_hand(0.45, 0.09)
+    while not iron():
+        # steady, also over a plank
+        drive(15 + 90 * (0.25 - speed()))
+        wait(0.01)
+    wait(0.12)
+    drive(0)
+    wait(0.5)
+
+for n in range(2):
+    look_for_iron()
+    magnet(True)
+    move_hand(0.45, 0.05)
+    wait(0.2)
+    move_hand(0.45, 0.3)
+    wait(0.5)
+    print("found", weight(), "kg")
+    while travelled() > 0.4 * n:
+        drive(-25)
+        wait(0.01)
+    drive(0)
+    wait(0.5)
+    move_hand(-0.45, 0.3)
+    move_hand(-0.45, 0.06)
+    magnet(False)
+    wait(0.3)
+    move_hand(-0.45, 0.3)
+print("done")`,
+      });
+      note(
+        "A truck that collects iron",
+        `A rover with an arm: its magnet hangs over the ground until the eye in the hand feels iron. The wooden plank it rolls over.
+        <ul><li>Click a box and change what it is made of.</li><li>Take the arm off, piece by piece, or give it a longer one.</li></ul>`
+      );
+      show(r);
+      return [-2.4, 2.6, -0.6, 1.5];
     },
     "A small computer runs a circuit"() {
       ckt.sun = 0;
@@ -1355,7 +1997,7 @@ while True:
       addComp("rfloor", 4.2, y + 0.25, { w: 0.2, h: 0.5 });
       eye.y = y + 0.18;
       eye.x = -2.4;
-      addComp("rover", 1, y, {
+      Robots.kit("rover", 1, y, {
         code: "while True:\n    while distance() > 0.4:\n        drive(60)\n        wait(0.02)\n    while distance_back() > 0.4:\n        drive(-60)\n        wait(0.02)",
       });
       note(

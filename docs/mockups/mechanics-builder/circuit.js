@@ -691,6 +691,7 @@ function addWire(a, b, f) {
 function placeCircuit(type, m) {
   remember();
   let c;
+  const raw = m;
   m = { x: snap(m.x), y: snap(m.y) };
   if (type.startsWith("chip:")) {
     const def = ckt.defs.get(type.slice(5));
@@ -701,18 +702,20 @@ function placeCircuit(type, m) {
     }
     c = addComp("chip", m.x, m.y, { def });
   } else {
-    if (type in Robots.PARTS && ckt.path.length) {
+    if (Robots.has({ type }) && ckt.path.length) {
       toast("Robots do not fit in a chip: go back to the main sheet first.");
       return;
     }
     c = Frames.has({ type })
       ? Frames.put(type, m)
-      : type in Robots.PARTS
-        ? Robots.put(type, m)
+      : Robots.has({ type })
+        ? Robots.put(type, raw)
         : addComp(type, m.x, m.y);
     if (type === "label") c.props.name = "";
   }
-  ckt.sel = new Set([c.id]);
+  ckt.sel = new Set(
+    type in Robots.KITS ? Robots.matesOf(c).map((o) => o.id) : [c.id]
+  );
   ckt.selWire = null;
   selected = null;
   rewire();
@@ -805,6 +808,12 @@ function circuitDown(e) {
     calcHost.setPointerCapture(e.pointerId);
     return true;
   };
+  // a chosen bar of a robot is pulled by its ends
+  if (ckt.sel.size === 1) {
+    const c = compBy([...ckt.sel][0]),
+      end = c && Robots.endAt(c, m);
+    if (end) return take({ kind: "end", c, end });
+  }
   const root = Frames.grabPlus(e);
   if (root) return take({ kind: "bar", root });
   const pin = pinNear(e);
@@ -814,6 +823,7 @@ function circuitDown(e) {
   const under = [...s.comps].reverse().filter((c) => inside(c, [m.x, m.y]));
   // joints lie on their bars, and bars over what is wide
   const c =
+    Robots.topmost(under) ??
     under.find((c) => c.type === "joint") ??
     under.find((c) => !["jelly", "slope"].includes(c.type)) ??
     under[0];
@@ -861,17 +871,25 @@ function circuitMove(e) {
       d.kind === "part" &&
       playing &&
       !e.altKey &&
-      ckt.sel.size < 2 &&
+      (ckt.sel.size < 2 || Robots.isPiece(d.c)) &&
       Robots.grab(d.c, m)
     )
       d.kind = "bot";
     if (d.kind === "part" && d.c.type !== "button") {
       remember();
-      if (!ckt.sel.has(d.c.id)) ckt.sel = new Set([d.c.id]);
+      // a robot moves as a whole; a piece that was chosen first moves alone
+      if (!ckt.sel.has(d.c.id))
+        ckt.sel = new Set(
+          Robots.isPiece(d.c) ? Robots.matesOf(d.c).map((c) => c.id) : [d.c.id]
+        );
       for (const c of sheet().comps) if (ckt.sel.has(c.id)) Robots.lift(c);
       d.at = Frames.withEnds(
         sheet().comps.filter((c) => ckt.sel.has(c.id))
       ).map((c) => [c, c.x, c.y]);
+    }
+    if (d.kind === "end") {
+      remember();
+      Robots.lift(d.c);
     }
     if (d.kind === "branch") {
       remember();
@@ -886,8 +904,15 @@ function circuitMove(e) {
   if (d.kind === "pull") return Frames.pull(m), true;
   if (d.kind === "bot") return Robots.pull(m), true;
   if (d.kind === "aim") return moveOptic(d.c, m, e.shiftKey);
+  if (d.kind === "end") return Robots.stretch(d, m), true;
   if (d.at)
     for (const [c, x, y] of d.at) {
+      if (Robots.isPiece(c)) {
+        // the pieces keep their places to each other, off the grid
+        c.x = x + Robots.fine(m.x - d.m0.x);
+        c.y = y + Robots.fine(m.y - d.m0.y);
+        continue;
+      }
       c.x = snap(x + m.x - d.m0.x);
       c.y = snap(y + m.y - d.m0.y);
     }
@@ -934,6 +959,9 @@ function circuitUp(e) {
     renderPanel();
     return true;
   }
+  if (d.kind === "end") return renderPanel(), true;
+  if (d.at?.some(([c]) => Robots.isPiece(c)))
+    Robots.settle(d.at.map(([c]) => c));
   if (d.kind === "wire") {
     remember();
     let to = pinNear(e, 14);
@@ -1040,8 +1068,13 @@ function copyChosen() {
 }
 function turnChosen() {
   remember();
-  for (const c of sheet().comps)
-    if (ckt.sel.has(c.id)) c.r = ((c.r ?? 0) + 3) % 4;
+  const mine = sheet().comps.filter((c) => ckt.sel.has(c.id)),
+    bits = mine.filter(Robots.isPiece);
+  // pieces of a robot turn together, about their middle
+  const X = bits.reduce((s, c) => s + c.x, 0) / bits.length,
+    Y = bits.reduce((s, c) => s + c.y, 0) / bits.length;
+  for (const c of bits) [c.x, c.y] = [X + (c.y - Y), Y - (c.x - X)];
+  for (const c of mine) c.r = ((c.r ?? 0) + 3) % 4;
 }
 window.addEventListener("keydown", (e) => {
   if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || ropeDraft) return;

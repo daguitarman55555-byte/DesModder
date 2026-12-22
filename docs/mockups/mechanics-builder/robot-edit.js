@@ -80,6 +80,8 @@ const RobotEdit = (() => {
   const WORDS = {
     wait: ["flow", "wait % seconds", ["1"]],
     drive: ["move", "drive at % %%", ["50"]],
+    motor: ["move", "wheel motor % at % %%", ["1", "50"]],
+    slide: ["move", "slide % to % metres", ["1", "0.05"]],
     foot: ["move", "put foot % at %, %", ["1", "0", "-0.32"]],
     joint: ["move", "turn joint % to % degrees", ["1", "90"]],
     move_hand: ["move", "move hand to %, %", ["0.6", "0.3"]],
@@ -91,6 +93,9 @@ const RobotEdit = (() => {
     time: ["sense", "time", []],
     distance: ["sense", "distance ahead", []],
     distance_back: ["sense", "distance behind", []],
+    look: ["sense", "distance by eye %", ["1"]],
+    colour_at: ["sense", "colour by eye %", ["1"]],
+    slid: ["sense", "slide % is at", ["1"]],
     speed: ["sense", "speed", []],
     travelled: ["sense", "distance travelled", []],
     tilt: ["sense", "tilt", []],
@@ -123,7 +128,9 @@ const RobotEdit = (() => {
     atan2: ["sum", "angle of up %, along %", ["1", "1"]],
   };
   const DOES = new Set(
-    "wait drive foot joint move_hand grip magnet lamp write append".split(" ")
+    "wait drive motor slide foot joint move_hand grip magnet lamp write append".split(
+      " "
+    )
   );
 
   // ---------------------------------------------------------------- the panel itself
@@ -185,7 +192,8 @@ const RobotEdit = (() => {
   const text = () => Robots.codeOf(of);
   function open(c) {
     of = c;
-    title.textContent = `${Circuit.PARTS[c.type].name}: program`;
+    title.textContent =
+      c.type === "mcu" ? "Small computer: program" : "Robot: program";
     home.style.display = c.type === "mcu" ? "none" : "";
     ed.classList.add("on");
     document.body.classList.add("rbOn");
@@ -925,6 +933,11 @@ const RobotEdit = (() => {
   const UNITS = {
     wait: "seconds",
     time: "seconds since the start",
+    motor: "which one, then −100 to 100 % of the battery",
+    slide: "which one, then metres from where it was drawn",
+    look: "metres, by one of the range finders",
+    colour_at: "RED, GREEN…, by one of the colour eyes",
+    slid: "metres",
     lamp: "True or False",
     temperature: "°C of the air around it",
     light: "W/m² from lamps and LEDs near it",

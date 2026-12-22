@@ -253,8 +253,9 @@ ordinary air.
 
 ## Robots (2026-12-22)
 
-Four robots with a small computer on board, the things around them, and the parts to wire such a
-computer into a circuit. Files: `robot-lang.js` (language, compiler, processor), `robot-core.js`
+A robot is whatever pieces are joined together. Bars, plates and wheels are cut from any material;
+welds, hinges and motors join what lies under them; a battery, a computer and sensors are screwed on.
+The ready made robots are lists of the same pieces: take one apart, or start from one bar. Files: `robot-lang.js` (language, compiler, processor), `robot-core.js`
 (how they move), `robots.js` (parts, drawing, examples), `robot-edit.js` (the editor).
 
 **The program.** One text, three views: blocks to drag together, the text (a small part of Python:
@@ -264,12 +265,22 @@ real RISC-V instructions (RV32I, multiplication and 64-bit fractions) and an emu
 functions are system calls. A change in any view starts the program again; undo takes it back.
 Mistakes name their line in plain words, and the running line is lit in all three views.
 
-| Robot                          | What it does                           | What it senses                                                                    |
-| ------------------------------ | -------------------------------------- | --------------------------------------------------------------------------------- |
-| Rover (with or without an arm) | `drive`                                | distance ahead and behind, speed, way travelled, tilt, bumps, colour below, light |
-| Balancing robot                | `drive`                                | the same                                                                          |
-| Robot arm (fingers or magnet)  | `move_hand`, `joint`, `grip`, `magnet` | where its hand is, what it holds and its weight, colour, iron                     |
-| Walking robot                  | `foot`, `joint`                        | joint angles, feet on the ground, distance, tilt                                  |
+| Piece                                                       | What it adds to the program                         |
+| ----------------------------------------------------------- | --------------------------------------------------- |
+| Wheel motor                                                 | `drive`, `motor`, `speed`, `travelled`              |
+| Hinge motor                                                 | `joint`, `angle`; two in a row to the floor: `foot` |
+| Slide motor; two that face each other make a gripper        | `slide`, `slid`, `grip`, `holding`, `weight`        |
+| Lifting magnet                                              | `magnet`, `holding`, `weight`                       |
+| Range finder, colour eye, tilt sensor, bumper, lamp         | `distance`, `look`, `colour`, `iron`, `tilt`, …     |
+| Hinge (with a spring or not), weld, bolt, battery, computer | none: they hold it together or let it run           |
+
+Ready made: rover, rover with an arm, balancing robot, robot arm, walking robot, and Theo Jansen's
+walking machine: 34 bars, twelve closed loops, one motor. A program that asks for something the robot
+has no part for says which part is missing.
+
+**Building.** Drop a piece, click it, drag its ends to stretch and turn it. Joints jump to the ends of
+bars and the middles of wheels. Dragging moves the whole robot; a piece chosen first moves alone.
+Pieces lie on the near side, in the middle or on the far side, and sides pass each other.
 
 Things to stand on and to move: floors, walls and ramps, boxes and balls of any solid from the
 materials list (its density, friction, and whether a magnet lifts it), and colours on the floor.
@@ -280,13 +291,16 @@ the robots.
 
 **How they move.** Each robot is a tree of rigid parts in its own joint angles, so joints cannot
 drift apart: `M(q) q̈ + c + G = τ + Σ JᵀF`, solved every 1/2000 s with the exact mass matrix.
-Contacts push but never pull, with friction up to μN (projected Gauss–Seidel). Wheel motors follow
+Bars may form closed loops: the pushes that keep them shut are solved exactly with the rest,
+`(G M⁻¹ Gᵀ) λ = −gap/h − G v`, and every later push goes through what is left of `M⁻¹`. Contacts push but
+never pull, with friction up to μN (projected Gauss–Seidel). Wheel motors follow
 `V = Knω + Ri`, joint motors have a greatest torque that falls with speed, and the battery's
 voltage drops under load. Nothing is animated: an arm that is asked for too much sags.
 
 **Checked** (`node check-robots.mjs`): instruction encodings against the RISC-V tables; 400 random
 sums equal to the last bit; a falling rod's top speed, a sliding box, a rolling ball, a stack of ten
-and the rover's top speed against their formulas; momentum in free flight with an error that halves
+and the rover's top speed against their formulas; a four-bar loop keeps its energy to 0.2 % in 3 s and stays
+shut to 0.01 mm; the scale in the hand weighs 2 kg as 2.02; momentum in free flight with an error that halves
 with the step.
 
 **Limits.** Motion is in the plane, so left and right wheels act together and the walker cannot fall
