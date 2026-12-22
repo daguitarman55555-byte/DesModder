@@ -9,7 +9,12 @@ Serve `docs/mockups` and open `/magnets/`.
 - Up to six magnets. Drag the white dot to move one, the grey dot to turn it,
   click its body to change its shape: bar, horseshoe, disc, ring, coil, polygon,
   dipole.
-- Field lines, compasses, forces and torque, and Earth's field are each off,
+- The vector field itself: an arrow of B at every point of a grid, longer and
+  darker where the field is stronger (by its logarithm, since it falls off as
+  1/r³). None is drawn under a magnet, where the formula does not hold.
+- Three sliders on the graph set how dense the field, the lines and the
+  compasses are.
+- The field, field lines, compasses, forces and torque, and Earth's field are each off,
   dynamic or frozen, from the buttons on the graph. The magnets themselves are
   dynamic (they pull, turn and snap together) or frozen.
 
@@ -28,6 +33,11 @@ costs.
 
 - Forces, motion and compasses read a stored copy of the magnets, which the
   ticker refreshes only while one of them is on and something has moved.
+- The arrows have a copy of their own, refreshed only while the field is on.
+  Sharing the other one woke them at every step of moving magnets, field off or
+  not, and halved the speed. Reading the magnets directly, they would follow a
+  drag half as often again, but every drag with the field off or frozen would
+  be up to three times slower.
 - Field lines come from one recursive row. Reading points back out of the
   finished list to smooth it cost two frames in three; taking more steps cost
   almost nothing.
@@ -45,15 +55,19 @@ faster and left touching magnets trembling.
 
 Run them one at a time: the mouse and motion checks fail when Chrome is starved.
 
-Mouse drags on an Iris Xe laptop, 2026-12-21, in frames a second. A bare point
-gets about 28.
+Mouse drags on an Iris Xe laptop, 2026-12-21, in frames a second. The computer
+was busy: a bare point got 20, not its usual 28. Compare runs only back to back.
 
 | Scene                   | Rate |
 | ----------------------- | ---- |
-| 1 bar, lines            | 17   |
-| 1 bar, lines, compasses | 12   |
-| 2 bars, lines, forces   | 10   |
-| 6 magnets, lines        | 9    |
-| 6 magnets, frozen lines | 20   |
+| a bare point            | 20   |
+| 1 bar, lines            | 8    |
+| 1 bar, field            | 8    |
+| 1 bar, field and lines  | 6    |
+| 1 bar, lines, compasses | 8    |
+| 2 bars, lines, forces   | 7    |
+| 6 magnets, lines        | 6    |
+| 6 magnets, field        | 5    |
+| 6 magnets, frozen lines | 10   |
 
-Six magnets moving by themselves with lines take about 5 steps a second.
+A sparser field is quicker: its cost goes with the number of arrows.

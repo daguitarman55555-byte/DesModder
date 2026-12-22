@@ -68,6 +68,23 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const set = async (v) => {
     await page.evaluate((o) => set(o), v);
     await wait(250);
+    // Forces, compasses and arrows read a copy the ticker refreshes: wait for
+    // it, up to a point, since with all of them off it is left alone.
+    await page.evaluate(async () => {
+      const on = (names) =>
+        Calc.getState().expressions.list.some(
+          (e) => names.test(e.id) && e.latex.endsWith("=1")
+        );
+      const end = performance.now() + 3000;
+      for (const [names, stamp] of [
+        [/^v_M(compass|force)$/, "w_{0}"],
+        [/^v_Mfield$/, "w_{1}"],
+      ])
+        while (on(names) && performance.now() < end) {
+          if ((await value(`\\left|w_{s}-${stamp}\\right|`)) === 0) break;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+    });
   };
   const value = (latex) => page.evaluate((l) => value(l), latex);
   const shot = (name) =>
@@ -78,6 +95,12 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const e = Calc.getState().expressions.list.find((x) => x.id === id);
       return Number(e.latex.split("=")[1]);
     }, name);
+  // A click counts a few tenths of a second late when much is drawn.
+  const becomes = async (name, want) => {
+    const end = Date.now() + 3000;
+    while ((await slider(name)) !== want && Date.now() < end) await wait(30);
+    return (await slider(name)) === want;
+  };
   const at = (x, y) =>
     page.evaluate(
       (p) => {
@@ -108,6 +131,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     }
   }
   const QUIET = {
+    "M_{field}": 0,
     "M_{lines}": 0,
     "M_{compass}": 0,
     "M_{earth}": 0,
@@ -152,6 +176,35 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         `off by ${err.toExponential(1)}`
       );
     }
+    // The arrows drawn are that field, at their own places.
+    await set({ "M_{field}": 1 });
+    await wait(400);
+    {
+      const [gx, gy, ax, ay, n] = [
+        await value("A_{m}.x"),
+        await value("A_{m}.y"),
+        await value("A_{s}.x"),
+        await value("A_{s}.y"),
+        await value("A_{h}"),
+      ];
+      let worst = 0,
+        seen = 0;
+      for (let k = 0; k < gx.length; k += 7) {
+        if (Math.abs(gx[k]) < 1.8 && Math.abs(gy[k]) < 0.6) continue;
+        const want = bar(gx[k], gy[k]);
+        seen++;
+        worst = Math.max(
+          worst,
+          Math.hypot(ax[k] - want[0], ay[k] - want[1]) / Math.hypot(...want)
+        );
+      }
+      check(
+        "arrows are the bar's field",
+        seen > 40 && n.length === gx.length && worst < 1e-3,
+        `${gx.length} arrows, ${seen} compared, worst off by ${worst.toExponential(1)}`
+      );
+    }
+    await set({ "M_{field}": 0 });
     const far = [
       await value(R`B\left(40,0\right).x`),
       await value(R`B\left(80,0\right).x`),
@@ -294,35 +347,72 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await click(-1.2, -0.9);
     check(
       "clicking the body changes its shape",
-      (await slider("S_{1}")) === 2,
+      await becomes("S_{1}", 2),
       `shape ${await slider("S_{1}")}`
     );
-    await click(-1.6, 10.95);
-    check("Lines: frozen", (await slider("M_{lines}")) === 2);
+    await click(1.7, 10.95);
+    check("Lines: frozen", await becomes("M_{lines}", 2));
+    const field = async () => [await value("A_{s}.x"), await value("A_{s}.y")];
+    await click(-3, 10.95);
+    check("Field: frozen", await becomes("M_{field}", 2));
+    const held = await field();
     await shot("mouse-frozen-before");
     await drag([-1, -2], [4, 3]);
     check("moved past frozen lines", close(await slider("X_{1}"), 4, 0.05));
+    check(
+      "a frozen field stays as it was",
+      held[0].length > 100 &&
+        JSON.stringify(held) === JSON.stringify(await field())
+    );
     await shot("mouse-frozen");
-    await click(4.4, 10.95);
-    check("Compasses: dynamic", (await slider("M_{compass}")) === 1);
-    await click(-7.4, 10.15);
-    check("Forces: dynamic", (await slider("M_{force}")) === 1);
-    await click(-1.6, 10.15);
-    check("Earth: dynamic", (await slider("M_{earth}")) === 1);
+    await click(-3, 10.95);
+    check("Field: off", await becomes("M_{field}", 0));
+    await click(-3, 10.95);
+    check("Field: dynamic", await becomes("M_{field}", 1));
+    check(
+      "a dynamic field has followed the magnet",
+      JSON.stringify(held) !== JSON.stringify(await field())
+    );
+    await click(7.2, 10.95);
+    check("Compasses: dynamic", await becomes("M_{compass}", 1));
+    await click(-7.8, 10.15);
+    check("Forces: dynamic", await becomes("M_{force}", 1));
+    await click(-3, 10.15);
+    check("Earth: dynamic", await becomes("M_{earth}", 1));
     const a0 = await slider("A_{arth}");
     await wait(700);
     check("Earth's field turns by itself", (await slider("A_{arth}")) > a0);
-    await click(3.4, 10.15);
-    check("＋ adds a magnet", (await slider("N_{m}")) === 2);
-    await click(6.9, 10.15);
-    check("－ takes one away", (await slider("N_{m}")) === 1);
-    await click(-7.4, 10.95);
-    check("Magnets: dynamic", (await slider("M_{motion}")) === 1);
+    // The density knobs: each changes how many are drawn, and only that.
+    for (const [name, k, count] of [
+      ["field", 0, R`\operatorname{length}\left(A_{m}\right)`],
+      ["lines", 1, R`\operatorname{length}\left(k_{s}\right)`],
+      ["compass", 2, R`\operatorname{length}\left(C_{c}\right)`],
+    ]) {
+      const knob = (q) => [-10 + 6.8 * k + 3.45 + 0.3 * q, 11.9];
+      await set({ "M_{lines}": 1 });
+      const before = await value(count);
+      await drag(knob(5), knob(8));
+      const more = await value(count);
+      await drag(knob(8), knob(2));
+      const fewer = await value(count);
+      check(
+        `${name} density knob`,
+        more > before && fewer < before,
+        `${before} drawn, ${more} at 8, ${fewer} at 2`
+      );
+      await drag(knob(2), knob(5));
+    }
+    await click(1.7, 10.15);
+    check("＋ adds a magnet", await becomes("N_{m}", 2));
+    await click(7.2, 10.15);
+    check("－ takes one away", await becomes("N_{m}", 1));
+    await click(-7.8, 10.95);
+    check("Magnets: dynamic", await becomes("M_{motion}", 1));
     // While the ticker runs, does Desmos still let a slider be dragged?
     await page.evaluate(() =>
       Calc.updateSettings({ expressionsCollapsed: false })
     );
-    await wait(500);
+    await wait(1000);
     const thumb = await page.$(".dcg-slider-graphic, .dcg-thumb");
     const box = thumb && (await thumb.boundingBox());
     if (box) {
@@ -335,7 +425,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         { steps: 5 }
       );
       await page.mouse.up();
-      await wait(300);
+      const end = Date.now() + 3000;
+      while ((await slider("N_{m}")) === before && Date.now() < end)
+        await wait(30);
       check(
         "sliders drag while it runs",
         (await slider("N_{m}")) !== before,

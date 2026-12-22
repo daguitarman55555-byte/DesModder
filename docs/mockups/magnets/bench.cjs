@@ -98,6 +98,7 @@ const serve = () =>
   });
   console.log(`blank graph: ${blank} ms`);
   const OFF = {
+    "M_{field}": 0,
     "M_{lines}": 0,
     "M_{compass}": 0,
     "M_{force}": 0,
@@ -108,11 +109,14 @@ const serve = () =>
   if (process.argv.includes("--drag")) {
     const scenes = {
       "a bare point": null,
-      "1 bar, lines": {},
-      "1 bar, lines, compasses": { compass: 1 },
-      "2 bars, lines, forces": { count: 2, force: 1 },
-      "6 magnets, lines": { count: 6 },
-      "6 magnets, frozen lines": { count: 6, lines: 2 },
+      "1 bar, lines": { field: 0 },
+      "1 bar, field": { lines: 0 },
+      "1 bar, field and lines": {},
+      "1 bar, lines, compasses": { field: 0, compass: 1 },
+      "2 bars, lines, forces": { field: 0, count: 2, force: 1 },
+      "6 magnets, lines": { field: 0, count: 6 },
+      "6 magnets, field": { lines: 0, count: 6 },
+      "6 magnets, frozen lines": { field: 0, count: 6, lines: 2 },
       "a bare point again": null,
     };
     for (const [name, options] of Object.entries(scenes)) {

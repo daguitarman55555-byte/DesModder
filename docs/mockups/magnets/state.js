@@ -258,10 +258,15 @@
       "Shapes: 1 bar, 2 horseshoe, 3 disc, 4 ring, 5 coil, 6 polygon, 7 dipole."
     );
     text("Show: 0 off, 1 dynamic, 2 frozen.");
+    slider("M_{field}", options.field ?? 1, 0, 2, 1);
     slider("M_{lines}", options.lines ?? 1, 0, 2, 1);
     slider("M_{compass}", options.compass ?? 0, 0, 2, 1);
     slider("M_{force}", options.force ?? 0, 0, 2, 1);
     slider("M_{earth}", options.earth ?? 0, 0, 2, 1);
+    text("Density of each, 1 to 9: also the three sliders on the graph.");
+    slider("q_{field}", options.fieldDensity ?? 5, 1, 9, 1);
+    slider("q_{lines}", options.lineDensity ?? 5, 1, 9, 1);
+    slider("q_{compass}", options.compassDensity ?? 5, 1, 9, 1);
     text(
       "The magnets themselves: 1 dynamic (they move), 2 frozen (they stay)."
     );
@@ -285,10 +290,9 @@
     }
 
     open("f_extra", "Settings: lines, coil turns, polygon corners, Earth");
-    slider("K_{lines}", 14, 4, 20, 1);
     slider("K_{steps}", 135, 40, 150, 1);
     slider("n_{turns}", 10, 1, 30, 1);
-    slider("D_{grid}", 2, 0.75, 4, 0.05);
+    slider("W_{field}", options.width ?? 14, 5, 25, 1);
     slider("E_{arth}", 0.15, 0, 1, 0.01);
     slider("A_{arth}", 1.571, -3.1416, 3.1416);
     slider("v_{speed}", 1, 0.1, 3, 0.1);
@@ -298,6 +302,10 @@
 
     // ---- Engine ------------------------------------------------------------
     open("f_engine", "Engine: the shapes and the field");
+    // Four steps of density halve the spacing, or double the lines.
+    push("dF", R`D_{field}=2^{\frac{5-q_{field}}{4}}`);
+    push("dC", R`D_{grid}=2\cdot2^{\frac{5-q_{compass}}{4}}`);
+    push("dL", R`K_{lines}=14\cdot2^{\frac{q_{lines}-5}{4}}`);
     for (const [id, latex] of shapeRows()) push(id, latex);
     for (const n of ["S", "p", "X", "Y", "T", "a", "b", "h"])
       push(`l${n}`, R`${n}_{m}=${each(n)}`);
@@ -403,6 +411,105 @@
     push(
       "near",
       R`d_{n}\left(x,y\right)=0.5\sqrt{\min\left(\left(\sqrt{\left(x-P_{1}.x\right)^{2}+\left(y-P_{1}.y\right)^{2}}+\sqrt{\left(x-P_{2}.x\right)^{2}+\left(y-P_{2}.y\right)^{2}}\right)^{2}-L_{2}\right)}`
+    );
+
+    // From the stored copy, for the compasses.
+    push(
+      "Bc",
+      R`B_{c}\left(x,y\right)=${field("P_{1g}", "P_{2g}", "G_{g}", "L_{2g}", "B_{eg}")}`
+    );
+
+    // ---- The vector field --------------------------------------------------
+    // B itself at every point of a grid: which way by the arrow, how strong by
+    // its length and its colour. The field falls off as 1/r^3, so both go by
+    // its logarithm: to scale, all but the arrows at the poles would be dots.
+    // It reads a copy. Reading the magnets themselves, the arrows follow a
+    // drag half as often again, but every other drag, with the field off or
+    // frozen, is up to three times slower.
+    open("f_field", "Engine: the vector field, B at every grid point");
+    //
+    // Its copy is its own: the other one changes with every step the magnets
+    // take, and would wake these rows each time with the field off.
+    const FIELD_COPY = [
+      ["vfP1", "P_{1v}", "P_{1}", R`\left[\left(0,0\right)\right]`],
+      ["vfP2", "P_{2v}", "P_{2}", R`\left[\left(0,0\right)\right]`],
+      ["vfGe", "G_{v}", "G_{e}", R`\left[0\right]`],
+      ["vfL2", "L_{2v}", "L_{2}", R`\left[1\right]`],
+      ["vfX", "X_{v}", "X_{m}", R`\left[0\right]`],
+      ["vfY", "Y_{v}", "Y_{m}", R`\left[0\right]`],
+      ["vfT", "T_{v}", "T_{m}", R`\left[0\right]`],
+      ["vfE", "B_{ev}", "B_{e}", R`\left(0,0\right)`],
+      ["vfw", "w_{1}", "w_{s}", "-1"],
+    ];
+    for (const [id, name, , first] of FIELD_COPY) push(id, R`${name}=${first}`);
+    push(
+      "vfcp",
+      R`s_{cv}=${FIELD_COPY.map(([, name, live]) => R`${name}\to ${live}`).join(",")}`
+    );
+    push(
+      "vfB",
+      R`B_{v}\left(x,y\right)=${field("P_{1v}", "P_{2v}", "G_{v}", "L_{2v}", "B_{ev}")}`
+    );
+    push(
+      "vfG",
+      R`A_{g}=\left[\left(x,y\right)\operatorname{for}x=D_{field}\cdot\left[-\operatorname{floor}\left(\frac{W_{field}}{D_{field}}\right)...\operatorname{floor}\left(\frac{W_{field}}{D_{field}}\right)\right],y=D_{field}\cdot\left[-\operatorname{floor}\left(\frac{9.5}{D_{field}}\right)...\operatorname{floor}\left(\frac{9.2}{D_{field}}\right)\right]\right]`
+    );
+    // How many magnets cover a point. The formula is for the field outside, so
+    // an arrow that starts under a body would stick out of it the wrong way.
+    // The gaps of a ring and a horseshoe are outside. The polygon counts as
+    // the circle of its nearest corner.
+    push(
+      "vfI",
+      R`i_{n}\left(u,v\right)=\operatorname{total}\left(\left\{S_{m}=2:\left\{0.8a_{m}-w_{h}\left(a_{m},b_{m}\right)\le\left\{u<-0.2a_{m}:\sqrt{\left(u+0.2a_{m}\right)^{2}+v^{2}},\left|v\right|\right\}\le0.8a_{m}:\left\{u\le a_{m}:1,0\right\},0\right\},S_{m}=3:\left\{u^{2}+v^{2}\le a_{m}^{2}:1,0\right\},S_{m}=4:\left\{o_{r}\left(a_{m},b_{m}\right)^{2}\le u^{2}+v^{2}\le a_{m}^{2}:1,0\right\},S_{m}=6:\left\{u^{2}+v^{2}\le\min\left(r_{l}\right)^{2}:1,0\right\},S_{m}=7:\left\{\max\left(\left|u\right|,2\left|v\right|\right)\le0.32:1,0\right\},\left\{\left|u\right|\le a_{m}:\left\{\left|v\right|\le b_{m}:1,0\right\},0\right\}\right\}\right)`
+    );
+    push(
+      "vfO",
+      R`i_{o}\left(x,y\right)=i_{n}\left(x\cos\left(T_{v}\right)+y\sin\left(T_{v}\right),y\cos\left(T_{v}\right)-x\sin\left(T_{v}\right)\right)`
+    );
+    push(
+      "vfL",
+      R`A_{l}=\left[B_{v}\left(q.x,q.y\right)\left\{i_{o}\left(q.x-X_{v},q.y-Y_{v}\right)>0:0,1\right\}\operatorname{for}q=A_{g}\right]`
+    );
+    push("vfF", R`A_{f}=\left[\left(0,0\right)\right]`);
+    push("vfS", R`A_{s}=\left\{M_{field}=2:A_{f},A_{l}\right\}`);
+    push("vfN", R`A_{n}=\sqrt{A_{s}.x^{2}+A_{s}.y^{2}}+10^{-9}`);
+    push(
+      "vfU",
+      R`A_{u}=\min\left(1,\max\left(0,\frac{\log\left(A_{n}\right)+2.7}{3}\right)\right)`
+    );
+    push("vfD", R`A_{d}=\frac{D_{field}}{A_{n}}A_{s}`);
+    push("vfP", R`A_{p}=\left(-A_{d}.y,A_{d}.x\right)`);
+    push("vfH", R`A_{h}=0.18+0.28A_{u}`);
+    push(
+      "vfC",
+      R`A_{c}=\operatorname{rgb}\left(205-120A_{u},214-170A_{u},226-70A_{u}\right)`
+    );
+    push(
+      "vfM",
+      R`A_{m}=A_{g}\left[1...\operatorname{length}\left(A_{s}\right)\right]`
+    );
+    push(
+      "vfA",
+      (() => {
+        const at = (along, across) => R`A_{m}+${along}A_{d}${across}A_{h}A_{p}`;
+        const neck = R`0.25A_{h}`;
+        return R`\operatorname{polygon}\left(${[
+          at("-A_{h}", "-0.09"),
+          at(neck, "-0.09"),
+          at(neck, "-0.34"),
+          "A_{m}+A_{h}A_{d}",
+          at(neck, "+0.34"),
+          at(neck, "+0.09"),
+          at("-A_{h}", "+0.09"),
+        ].join(",")}\right)`.replaceAll("+-", "-");
+      })(),
+      {
+        hidden: false,
+        fill: true,
+        fillOpacity: "1",
+        lines: false,
+        colorLatex: "A_{c}",
+      }
     );
 
     // ---- Field lines -------------------------------------------------------
@@ -523,10 +630,6 @@
     push(
       "cg",
       R`C_{g}=\left[\left(x,y\right)\operatorname{for}x=\left[-10,-10+D_{grid}...10\right],y=\left[-8,-8+D_{grid}...8\right]\right]`
-    );
-    push(
-      "Bc",
-      R`B_{c}\left(x,y\right)=${field("P_{1g}", "P_{2g}", "G_{g}", "L_{2g}", "B_{eg}")}`
     );
     push(
       "cl",
@@ -851,6 +954,7 @@
     ].join(",");
     const cycle = (m, snap) =>
       R`${m}\to\operatorname{mod}\left(${m}+1,3\right)${snap ? `,${snap}` : ""}`;
+    push("btV", R`b_{t0}=${cycle("M_{field}", R`A_{f}\to A_{s}`)}`);
     push("btL", R`b_{t1}=${cycle("M_{lines}", snapLines)}`);
     // Its angles are only worked out while it is dynamic, so frozen keeps
     // the last ones.
@@ -921,7 +1025,7 @@
     };
     button(
       "g_m1",
-      "-7.4,10.65",
+      "-7.8,10.65",
       "Magnets: dynamic",
       "b_{t5}",
       R`\left\{M_{motion}=1\right\}`,
@@ -929,18 +1033,52 @@
     );
     button(
       "g_m2",
-      "-7.4,10.65",
+      "-7.8,10.65",
       "Magnets: frozen",
       "b_{t5}",
       R`\left\{M_{motion}=2\right\}`,
       ICE
     );
-    three("g_l", "-1.6,10.65", "Lines", "M_{lines}", "b_{t1}");
-    three("g_c", "4.4,10.65", "Compasses", "M_{compass}", "b_{t2}");
-    three("g_f", "-7.4,9.85", "Forces", "M_{force}", "b_{t3}");
-    three("g_e", "-1.6,9.85", "Earth", "M_{earth}", "b_{t4}");
-    button("g_p", "3.4,9.85", "＋ magnet", "b_{t6}", "", "#222222");
-    button("g_q", "6.9,9.85", "－ magnet", "b_{t7}", "", "#222222");
+    three("g_v", "-3,10.65", "Field", "M_{field}", "b_{t0}");
+    three("g_l", "1.7,10.65", "Lines", "M_{lines}", "b_{t1}");
+    three("g_c", "7.2,10.65", "Compasses", "M_{compass}", "b_{t2}");
+    three("g_f", "-7.8,9.85", "Forces", "M_{force}", "b_{t3}");
+    three("g_e", "-3,9.85", "Earth", "M_{earth}", "b_{t4}");
+    button("g_p", "1.7,9.85", "＋ magnet", "b_{t6}", "", "#222222");
+    button("g_q", "7.2,9.85", "－ magnet", "b_{t7}", "", "#222222");
+
+    // Density: a knob on a short track each. Grey while its layer is off.
+    ["field", "lines", "compass"].forEach((name, k) => {
+      const x = -10 + 6.8 * k;
+      const title = ["Field", "Line", "Compass"][k];
+      const on = R`\left\{M_{${name}}>0:1,0.35\right\}`;
+      push(`d_t${k}`, R`\left(${x},11.9\right)`, {
+        hidden: false,
+        points: true,
+        lines: false,
+        pointSize: "0",
+        showLabel: true,
+        label: `${title} density`,
+        labelSize: "0.9",
+        labelOrientation: "right",
+        color: "#4a5568",
+      });
+      push(`d_r${k}`, R`\left(${num(x + 3.75)}+2.4t,11.9\right)`, {
+        hidden: false,
+        color: "#b4bfcc",
+        lineWidth: "4",
+        lineOpacity: "1",
+        parametricDomain: { min: "0", max: "1" },
+      });
+      push(`d_k${k}`, R`\left(${num(x + 3.45)}+0.3q_{${name}},11.9\right)`, {
+        hidden: false,
+        points: true,
+        dragMode: "X",
+        color: "#2c66ac",
+        pointSize: "12",
+        pointOpacity: on,
+      });
+    });
 
     // ---- Handles, last so they are on top ----------------------------------
     open("f_handles", "Handles");
@@ -1018,6 +1156,9 @@
       ],
       [R`M_{lines}>0`, NO_POINT, ["Ls", "z0", "ah", "ad"]],
       [R`M_{lines}>0`, NONE, ["cs", "qs", "is", "fs", "gs", "ai", "ks"]],
+      [R`M_{field}=1`, NO_POINT, ["vfL"]],
+      [R`M_{field}>0`, NO_POINT, ["vfS", "vfM", "vfD", "vfP"]],
+      [R`M_{field}>0`, NONE, ["vfN", "vfU", "vfH"]],
       [R`M_{compass}=1`, NONE, ["cl"]],
       [R`M_{compass}>0`, NO_POINT, ["cd", "cc"]],
     ];
@@ -1031,7 +1172,7 @@
     return {
       version: 11,
       graph: {
-        viewport: { xmin: -10.5, xmax: 10.5, ymin: -9.5, ymax: 11.5 },
+        viewport: { xmin: -11, xmax: 11, ymin: -9.5, ymax: 12.5 },
         showGrid: false,
         showXAxis: false,
         showYAxis: false,
@@ -1041,7 +1182,7 @@
         list: rows,
         ticker: {
           // Moving: a fresh copy, then a step from it, by turns.
-          handlerLatex: R`\left\{M_{motion}=1:\left\{w_{s}=w_{0}:s_{im},w_{p}=1:s_{im},s_{cp}\right\},M_{force}=1:\left\{\left|w_{s}-w_{0}\right|>0:s_{cp}\right\},M_{compass}=1:\left\{\left|w_{s}-w_{0}\right|>0:s_{cp}\right\}\right\},\left\{M_{earth}=1:s_{pin}\right\}`,
+          handlerLatex: R`\left\{M_{motion}=1:\left\{w_{s}=w_{0}:s_{im},w_{p}=1:s_{im},s_{cp}\right\},M_{force}=1:\left\{\left|w_{s}-w_{0}\right|>0:s_{cp}\right\},M_{compass}=1:\left\{\left|w_{s}-w_{0}\right|>0:s_{cp}\right\}\right\},\left\{M_{field}=1:\left\{\left|w_{s}-w_{1}\right|>0:s_{cv}\right\}\right\},\left\{M_{earth}=1:s_{pin}\right\}`,
           minStepLatex: "30",
           open: true,
           playing: true,
