@@ -1,5 +1,6 @@
 import {
   getAxisSampleCount,
+  PRESET_FIELD_ID,
   type VectorColorMode,
   type VectorFieldConfig,
   type VectorLengthMode,
@@ -11,6 +12,7 @@ import {
   paletteLatex,
   type ColorAdjust,
 } from "../../field-rendering/palettes";
+import { DESMOS_FORMS, SHADER_FORMS } from "../../field-rendering/gallery";
 import { renameIdentifier } from "../../field-rendering/identifiers";
 import { TIME_NAME } from "../../field-rendering/latexToGLSL";
 import type {
@@ -273,6 +275,29 @@ function withTimeRenamed(
   return animateTime ? renameIdentifier(latex, TIME_NAME, symbols.time) : latex;
 }
 
+/** An open preset's formula as Desmos works it out quickest, if it has one. */
+function forDesmos(config: VectorFieldConfig, latex: string) {
+  return config.id === PRESET_FIELD_ID
+    ? (DESMOS_FORMS.get(latex) ?? latex)
+    : latex;
+}
+
+/**
+ * A function's value at every arrow. One that sums over a list itself has to
+ * be asked for each arrow apart: given the arrows as a list, Desmos pairs them
+ * off with the charges instead, and every arrow came out the same.
+ */
+function atEachArrow(
+  config: VectorFieldConfig,
+  symbols: ReturnType<typeof createSymbols>,
+  name: string
+) {
+  const { xLatex } = config.components;
+  return forDesmos(config, xLatex) === xLatex
+    ? String.raw`${name}\left(${symbols.gridX},${symbols.gridY}\right)`
+    : String.raw`\left[${name}\left(x,y\right)\operatorname{for}x=${symbols.xSamples},y=${symbols.ySamples}\right]`;
+}
+
 /**
  * The right-hand side of a slot's definition. In gradient mode P and Q are
  * Desmos's own partial derivatives of the scalar function.
@@ -298,7 +323,10 @@ function componentBodyLatex(
     return `\\frac{d}{${variable}}${symbols.scalarFunction}\\left(x,y\\right)`;
   }
   return rename(
-    slot === "p" ? config.components.xLatex : config.components.yLatex
+    forDesmos(
+      config,
+      slot === "p" ? config.components.xLatex : config.components.yLatex
+    )
   );
 }
 
@@ -333,7 +361,9 @@ export function parseComponentFromLatex(
   // would replace `t` with the generated symbol in the stored configuration,
   // and the field would stop being time-varying from the plugin's point of
   // view while still animating.
-  return animateTime ? renameIdentifier(body, symbols.time, TIME_NAME) : body;
+  if (animateTime) return renameIdentifier(body, symbols.time, TIME_NAME);
+  // A preset's own Desmos form is the field it stands for, not an edit.
+  return SHADER_FORMS.get(body) ?? body;
 }
 
 /** Remove one layer of `\left(...\right)` or `(...)` wrapping the whole value. */
@@ -604,12 +634,12 @@ export function createVectorFieldPlan(
       expression(
         "u",
         "actual x components",
-        `${symbols.u}=${symbols.xFunction}\\left(${symbols.gridX},${symbols.gridY}\\right)`
+        `${symbols.u}=${atEachArrow(config, symbols, symbols.xFunction)}`
       ),
       expression(
         "v",
         "actual y components",
-        `${symbols.v}=${symbols.yFunction}\\left(${symbols.gridX},${symbols.gridY}\\right)`
+        `${symbols.v}=${atEachArrow(config, symbols, symbols.yFunction)}`
       ),
       expression(
         "magnitude",
@@ -928,7 +958,7 @@ function colorListLatex(
       // The flow's tint formula at each arrow, through the live arrows'
       // saturating ramp: 0.5 + 0.5 tanh(w / scale), so the colour runs
       // smoothly from one end through the middle to the other.
-      const tint = config.flow.tintLatex.trim() || "0";
+      const tint = forDesmos(config, config.flow.tintLatex.trim() || "0");
       helpers.push({
         suffix: "tint_function",
         purpose: "color formula",
@@ -937,7 +967,7 @@ function colorListLatex(
       colorExpression = paletteColorLatex(
         config.color.palette,
         position(
-          String.raw`0.5+0.5\tanh\left(${symbols.tint}\left(${symbols.gridX},${symbols.gridY}\right)/${numberLatex(Math.max(1e-9, config.flow.tintScale))}\right)`
+          String.raw`0.5+0.5\tanh\left(${atEachArrow(config, symbols, symbols.tint)}/${numberLatex(Math.max(1e-9, config.flow.tintScale))}\right)`
         ),
         adjust
       );

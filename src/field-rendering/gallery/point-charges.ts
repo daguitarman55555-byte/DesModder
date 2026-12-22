@@ -196,15 +196,18 @@ export function listOffsets(coords: readonly string[]) {
   return { d, r2: squared(d) };
 }
 
-/** Coulomb's field at `coords`, Desmos-side: a point, k·Σ q·d/r³. */
-export function listField(k: string, coords: readonly string[]) {
+/** Coulomb's field at `coords`, Desmos-side, each axis: k·Σ q·d/r³. */
+export function listComponents(k: string, coords: readonly string[]) {
   const { d, r2 } = listOffsets(coords);
-  return R`\left(${d
-    .map(
-      (s) =>
-        R`${k}\operatorname{total}\left(\frac{${LISTS.q}${s}}{\left(${r2}\right)^{1.5}}\right)`
-    )
-    .join(",")}\right)`;
+  return d.map(
+    (s) =>
+      R`${k}\operatorname{total}\left(\frac{${LISTS.q}${s}}{\left(${r2}\right)^{1.5}}\right)`
+  );
+}
+
+/** The same as a point. */
+export function listField(k: string, coords: readonly string[]) {
+  return R`\left(${listComponents(k, coords).join(",")}\right)`;
 }
 
 /** The potential at `coords`, Desmos-side: k·Σ q/r. */

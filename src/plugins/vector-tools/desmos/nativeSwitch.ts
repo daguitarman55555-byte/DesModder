@@ -1,16 +1,19 @@
 /**
- * What a preset's graph draws for itself where the extension is not, kept off
- * while it is.
+ * Rows of a preset the calculator is handed as something cheaper than they
+ * say, while the extension runs: what the plugin draws in their place, and
+ * what is switched off.
  *
- * A row in the graph says 1, "draw them yourself"; a saved graph carries it to
- * whoever opens it. Here the calculator is handed 0 for that row in place of
- * what it says, so the two are never drawn over each other, and nothing in
- * the graph has to be changed back before it is saved.
+ * A saved graph carries the rows as they are to whoever opens it. Here the
+ * calculator reads a stand-in for some of them, so nothing in the graph has
+ * to be changed back before it is saved.
  */
 import type {
   Evaluator,
   Statement,
 } from "../../../symbolic/evaluatorStatements";
+
+/** What a row is handed as, by the row's id; undefined for as it is. */
+export type StandIns = ReadonlyMap<string, string>;
 
 export class NativeSwitch {
   private readonly original: Evaluator["popChangeSet"] | undefined;
@@ -19,8 +22,7 @@ export class NativeSwitch {
 
   constructor(
     private readonly evaluator: Evaluator | undefined,
-    private readonly id: string,
-    private readonly off: string
+    private standIns: StandIns
   ) {
     if (
       typeof evaluator?.popChangeSet !== "function" ||
@@ -31,27 +33,45 @@ export class NativeSwitch {
     this.original = evaluator.popChangeSet;
     this.wrapped = () => {
       const change = this.original!.call(evaluator);
-      const row = change?.statements?.[this.id];
-      if (!this.active || !change || typeof row?.latex !== "string")
-        return change;
-      return {
-        ...change,
-        statements: {
-          ...change.statements,
-          [this.id]: { ...row, latex: this.off },
-        },
-      };
+      if (!this.active || !change?.statements) return change;
+      let statements: Record<string, Statement> | undefined;
+      for (const [id, latex] of this.standIns) {
+        const row = change.statements[id];
+        if (typeof row?.latex !== "string") continue;
+        statements ??= { ...change.statements };
+        statements[id] = { ...row, latex };
+      }
+      return statements === undefined ? change : { ...change, statements };
     };
     evaluator.popChangeSet = this.wrapped;
-    this.resend();
+    this.resend(standIns.keys());
   }
 
-  /** Has the calculator read the row again, if the graph has it. */
-  private resend() {
+  /** Whether this evaluator could be reached, and still is. */
+  get running() {
+    return this.active;
+  }
+
+  /** Changes what stands in; only rows it changes for are read again. */
+  set(next: StandIns) {
+    if (!this.active) return;
+    const last = this.standIns;
+    this.standIns = next;
+    this.resend(
+      [...new Set([...last.keys(), ...next.keys()])].filter(
+        (id) => last.get(id) !== next.get(id)
+      )
+    );
+  }
+
+  /** Has the calculator read these rows again, those the graph has. */
+  private resend(ids: Iterable<string>) {
     const held: Record<string, Statement> | undefined =
       this.evaluator?.changeSets?.cumulativeChangeSet?.statements;
-    const row = held?.[this.id];
-    if (row !== undefined) this.evaluator!.addStatement(row);
+    for (const id of ids) {
+      const row = held?.[id];
+      if (row !== undefined) this.evaluator!.addStatement(row);
+    }
   }
 
   stop() {
@@ -60,6 +80,6 @@ export class NativeSwitch {
     // Another wrapper may sit above ours: then ours only passes things on.
     if (this.evaluator!.popChangeSet === this.wrapped)
       this.evaluator!.popChangeSet = this.original!;
-    this.resend();
+    this.resend(this.standIns.keys());
   }
 }

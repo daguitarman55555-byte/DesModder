@@ -1,6 +1,6 @@
-import { NATIVE_ON } from "../../field-rendering/gallery/native-charge-lines";
 import type { Evaluator } from "../../symbolic/evaluatorStatements";
-import { NativeSwitch } from "./desmos/nativeSwitch";
+import { NativeSwitch, type StandIns } from "./desmos/nativeSwitch";
+import { standInsFor } from "./desmos/standIns";
 import type { ItemModel } from "#globals";
 import {
   releaseSpecialFunctions,
@@ -486,6 +486,8 @@ const SLIDER_DEFINITION = /^(.+?)=(-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)$/;
 function sliderValues(models: readonly ItemModel[]) {
   const values = new Map<string, number>();
   for (const model of models) {
+    // A name and a number, never a traced line's thousands of points.
+    if (itemLatex(model).length > 200) continue;
     const match = SLIDER_DEFINITION.exec(itemLatex(model).replace(/\s+/g, ""));
     if (match === null) continue;
     const value = Number(match[2]);
@@ -1010,11 +1012,10 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
     // them (src/symbolic/graphInstall.ts, field-rendering/specialGLSL.ts).
     useSpecialFunctions("vector-tools", this.calc);
     useNotation("vector-tools", this.calc);
-    // The charges' lines are traced here, finer than the graph's own.
-    this.nativeLines = new NativeSwitch(
+    this.standIns = this.standInsNow();
+    this.nativeSwitch = new NativeSwitch(
       this.cc.evaluator as unknown as Evaluator | undefined,
-      sceneItemID({ key: NATIVE_ON.key, latex: "" }),
-      NATIVE_ON.off
+      this.standIns
     );
     this.ensureStoredConfigIsCurrent();
     this.syncPresetWindow();
@@ -1486,6 +1487,8 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
         return;
       }
       this.syncGroupFolders();
+      this.standIns = this.standInsNow();
+      this.nativeSwitch?.set(new Map([...this.standIns, ...this.tracedLines]));
     }, 0);
   }
 
@@ -1634,11 +1637,43 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
     const [xLatex, yLatex] = on
       ? fieldLinesLatex(traceFieldLines(charges, { ...spec, view }))
       : [String.raw`\left[\right]`, String.raw`\left[\right]`];
-    this.calc.setExpressions([
-      { id: xs, latex: `L_{xvt}=${xLatex}` },
-      { id: ys, latex: `L_{yvt}=${yLatex}` },
+    this.tracedLines = new Map([
+      [xs, `L_{xvt}=${xLatex}`],
+      [ys, `L_{yvt}=${yLatex}`],
     ]);
+    if (this.nativeSwitch?.running !== true) {
+      this.keepTracedLines();
+      return true;
+    }
+    // Straight to the calculator while they move, and into the graph's rows
+    // once they rest: writing thousands of points into two rows had the
+    // whole list looked over again, twenty times a second.
+    this.nativeSwitch.set(new Map([...this.standIns, ...this.tracedLines]));
+    clearTimeout(this.tracedLinesTimer);
+    this.tracedLinesTimer = setTimeout(() => this.keepTracedLines(), 250);
     return true;
+  }
+
+  /** The lines as last traced, by the row each list belongs to. */
+  private tracedLines: StandIns = new Map();
+  /** Set while the rows are behind them. */
+  private tracedLinesTimer?: ReturnType<typeof setTimeout>;
+
+  /** Writes the lines into their rows, for the graph to be saved with. */
+  private keepTracedLines() {
+    clearTimeout(this.tracedLinesTimer);
+    this.tracedLinesTimer = undefined;
+    if (this.dispatching()) {
+      this.tracedLinesTimer = setTimeout(() => this.keepTracedLines(), 50);
+      return;
+    }
+    const rows = [...this.tracedLines].flatMap(([id, latex]) => {
+      const model = this.cc.getItemModel(id);
+      return model === undefined || itemLatex(model) === latex
+        ? []
+        : [{ id, latex }];
+    });
+    if (rows.length > 0) this.calc.setExpressions(rows);
   }
 
   /**
@@ -2238,11 +2273,44 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
     };
   }
 
-  private nativeLines?: NativeSwitch;
+  private nativeSwitch?: NativeSwitch;
+  private standIns: StandIns = new Map();
+
+  /** What the calculator need not work out as the graph is now. */
+  private standInsNow() {
+    const models = this.cc.getAllItemModels();
+    const sliders = sliderValues(models);
+    const config = this.getConfig();
+    const namespace = namespaceForField(config);
+    const folder = this.cc.getItemModel(`${namespace}_folder`) as
+      | { type: string; hidden?: boolean }
+      | undefined;
+    return standInsFor(
+      models.flatMap((model) =>
+        model.type === "expression"
+          ? [{ id: model.id, latex: itemLatex(model) }]
+          : []
+      ),
+      {
+        scene: sceneItemID({ key: "", latex: "" }),
+        slider: (name) => sliders.get(canonicalIdentifier(name)),
+        hiddenArrows:
+          config.id === PRESET_FIELD_ID &&
+          folder?.type === "folder" &&
+          folder.hidden === true
+            ? { namespace, symbols: `v_{tf${config.symbolToken}` }
+            : undefined,
+        is3d: this.cc.is3dProduct(),
+      }
+    );
+  }
 
   afterDisable() {
-    this.nativeLines?.stop();
-    this.nativeLines = undefined;
+    this.nativeSwitch?.stop();
+    this.nativeSwitch = undefined;
+    // After this dispatch, as below: a write inside one throws.
+    if (this.tracedLinesTimer !== undefined)
+      setTimeout(() => this.keepTracedLines());
     releaseSpecialFunctions("vector-tools");
     releaseNotation("vector-tools");
     this.calc.unobserve(LINES_VIEW_KEY);

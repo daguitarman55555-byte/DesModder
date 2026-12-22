@@ -27,7 +27,7 @@ function evaluatorWith(statements: Record<string, Statement>) {
 test("hands the calculator the row as off, and the rest as they are", () => {
   const other = { id: "a", latex: "a=1" };
   const evaluator = evaluatorWith({ switch: row, a: other });
-  const native = new NativeSwitch(evaluator, "switch", "n=0");
+  const native = new NativeSwitch(evaluator, new Map([["switch", "n=0"]]));
   expect(evaluator.popChangeSet()?.statements).toEqual({
     switch: { ...row, latex: "n=0" },
     a: other,
@@ -39,12 +39,24 @@ test("hands the calculator the row as off, and the rest as they are", () => {
 
 test("leaves a graph without the row, and an unknown evaluator, alone", () => {
   const evaluator = evaluatorWith({ a: { id: "a", latex: "a=1" } });
-  const native = new NativeSwitch(evaluator, "switch", "n=0");
+  const native = new NativeSwitch(evaluator, new Map([["switch", "n=0"]]));
   expect(evaluator.popChangeSet()?.statements).toEqual({
     a: { id: "a", latex: "a=1" },
   });
   native.stop();
-  expect(() =>
-    new NativeSwitch(undefined, "switch", "n=0").stop()
-  ).not.toThrow();
+  expect(() => new NativeSwitch(undefined, new Map()).stop()).not.toThrow();
+});
+
+test("a row is read again only when what stands in for it changes", () => {
+  const other = { id: "a", latex: "a=1" };
+  const evaluator = evaluatorWith({ switch: row, a: other });
+  const native = new NativeSwitch(evaluator, new Map([["switch", "n=0"]]));
+  evaluator.popChangeSet();
+  native.set(new Map([["switch", "n=0"]]));
+  expect(evaluator.popChangeSet()).toBeNull();
+  native.set(new Map([["a", "a=2"]]));
+  expect(evaluator.popChangeSet()?.statements).toEqual({
+    switch: row,
+    a: { ...other, latex: "a=2" },
+  });
 });

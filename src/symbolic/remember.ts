@@ -15,6 +15,17 @@ export function everyRowIs(
   });
 }
 
+/**
+ * A named list of numbers and nothing else: a traced curve's points, new and
+ * thousands long at each frame. No plugin has anything to read in one, so it
+ * is known without parsing, and not kept either.
+ */
+export function isNumberList(latex: string) {
+  return /^[a-zA-Z](?:_\{[a-zA-Z0-9]+\})?=\\left\[(?:[-\d.,]|\\frac\{0\}\{0\})*\\right\]$/.test(
+    latex
+  );
+}
+
 /** The signature of a list `everyRowIs` nothing in: all such lists are one. */
 export const NOTHING_TO_READ = "nothing";
 

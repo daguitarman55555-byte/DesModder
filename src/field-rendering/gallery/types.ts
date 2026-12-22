@@ -231,6 +231,12 @@ export interface GalleryPreset {
   /** The title of the folder of its Desmos arrows, if not the usual. */
   arrowsTitle?: string;
   /**
+   * The same field and tint as Desmos works them out quickest, for the arrows
+   * it draws itself. The shader's form writes out every charge there could be;
+   * Desmos sums a list of the ones there are. 2D only.
+   */
+  desmosForm?: { xLatex: string; yLatex: string; latex: string };
+  /**
    * Drawn on the graph paper, as a textbook figure is: no dark backdrop, and
    * the flow faint and under Desmos's objects, which carry the picture.
    */

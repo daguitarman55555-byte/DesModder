@@ -108,6 +108,25 @@ export const FIELD_GALLERY: readonly GalleryPreset[] = [
   return out;
 });
 
+/**
+ * Each formula a preset gives the shader that Desmos has a quicker form of,
+ * to that form (`GalleryPreset.desmosForm`); and back.
+ */
+export const DESMOS_FORMS: ReadonlyMap<string, string> = new Map(
+  FIELD_GALLERY.flatMap(({ desmosForm, xLatex, yLatex, tint }) =>
+    desmosForm === undefined
+      ? []
+      : ([
+          [xLatex, desmosForm.xLatex],
+          [yLatex, desmosForm.yLatex],
+          ...(tint === undefined ? [] : [[tint.latex, desmosForm.latex]]),
+        ] as [string, string][])
+  )
+);
+export const SHADER_FORMS: ReadonlyMap<string, string> = new Map(
+  [...DESMOS_FORMS].map(([shader, desmos]) => [desmos, shader])
+);
+
 /** Where a preset keeps LaTeX: every one of these goes through `tidy`. */
 function isLatexKey(key: string) {
   return [

@@ -16,6 +16,7 @@ import {
   chargeVariables,
   colorName,
   fieldComponent,
+  listComponents,
   listField,
   listOutside,
   listPotential,
@@ -82,6 +83,14 @@ function gpuField(coords: readonly string[], radius: string, dim: 2 | 3) {
   };
 }
 const GPU_2D = gpuField(["x", "y"], CHARGE_RADIUS_2D, 2);
+/** GPU_2D over the lists of the charges in use, for the arrows Desmos draws. */
+const DESMOS_2D = (() => {
+  const at = ["x", "y"];
+  const [xLatex, yLatex] = listComponents("", at).map(
+    (s) => R`\left\{${listOutside(at, CHARGE_RADIUS_2D)}:${s},0\right\}`
+  );
+  return { xLatex, yLatex, latex: listPotential("", at) };
+})();
 const GPU_3D = gpuField(["x", "y", "z"], CHARGE_RADIUS_3D, 3);
 
 /**
@@ -369,6 +378,7 @@ const CHARGES_PRESET: GalleryPreset = {
   scene: CHARGES_SCENE_2D.map(chargeGroup),
   groups: CHARGE_GROUPS,
   arrowsTitle: "Electric Field Drawing",
+  desmosForm: DESMOS_2D,
   chargeLines: { radius: Number(CHARGE_RADIUS_2D), extent: 10 },
   onPaper: true,
   palette: "charge",

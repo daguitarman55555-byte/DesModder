@@ -25,6 +25,8 @@ export const NATIVE_ON = {
   latex: "n_{linesvt}=1",
   /** What the plugin has the calculator read instead. */
   off: "n_{linesvt}=0",
+  /** The key of the row that draws the lines, which then draws nothing. */
+  drawn: "lines1",
 } as const;
 
 /** The points all lines share: under Desmos's 10,000 a list. */

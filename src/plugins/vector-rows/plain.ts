@@ -4,7 +4,7 @@
  * rewrite as typed. Each reader is asked itself, so what counts stays theirs.
  */
 import { toDesmosNotation } from "../../symbolic/desmosNotation";
-import { rememberByText } from "../../symbolic/remember";
+import { isNumberList, rememberByText } from "../../symbolic/remember";
 import { readCalculusRow } from "./calculus";
 import { isLinearAlgebraRow, linearDefinitions } from "./linear-algebra";
 import { readMatrixRow } from "./matrix";
@@ -13,7 +13,7 @@ import { readRow, rewriteTyped } from "./syntax";
 
 const NOTHING = linearDefinitions([]);
 
-export const isPlainRow = rememberByText(
+const readsPlain = rememberByText(
   (latex) =>
     // What another row's meaning can hang on, or a row's own on another's.
     !/bmatrix|\\overrightarrow|\\vec|\\langle|\\det|\{det\}|∇|∂/.test(latex) &&
@@ -27,3 +27,6 @@ export const isPlainRow = rememberByText(
     readRow(latex, 3) === undefined &&
     readCalculusRow(latex) === undefined
 );
+
+export const isPlainRow = (latex: string) =>
+  isNumberList(latex) || readsPlain(latex);

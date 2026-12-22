@@ -15,7 +15,9 @@ import {
   chargeScene,
   chargeVariables,
   fieldComponent,
+  listComponents,
   listField,
+  listPotential,
   LISTS,
   potential,
   ringLayout,
@@ -147,6 +149,7 @@ function gauss(): GalleryPreset {
     )
   );
   const fields2 = [0, 1].map((a) => fieldComponent(layout, a, ["x", "y", "0"]));
+  const components2 = listComponents(k, ["x", "y", "0"]);
   const fields3 = [0, 1, 2].map((a) =>
     fieldComponent(layout, a, ["x", "y", "z"])
   );
@@ -301,6 +304,11 @@ function gauss(): GalleryPreset {
       latex: potential(layout, ["x", "y", "0"]),
       latex3d: potential(layout, ["x", "y", "z"]),
       scale: 0.3,
+    },
+    desmosForm: {
+      xLatex: components2[0],
+      yLatex: components2[1],
+      latex: listPotential(k, ["x", "y", "0"]),
     },
     variables: values,
     scene: scene(2),

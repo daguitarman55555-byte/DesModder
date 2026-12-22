@@ -2738,19 +2738,22 @@ testWithPage(
       })
     );
     await driver.waitForSync();
-    const arrows = await driver.evaluate(
-      async () =>
-        await new Promise<number>((resolve) => {
-          const helper = Calc.HelperExpression({
-            latex: String.raw`\operatorname{length}\left(v_{tfegx}\right)`,
-          });
-          helper.observe("numericValue", () => {
-            if (Number.isFinite(helper.numericValue))
-              resolve(helper.numericValue);
-          });
-        })
-    );
-    expect(arrows).toBe(100);
+    const arrowCount = async () =>
+      await driver.evaluate(
+        async () =>
+          await new Promise<number>((resolve) => {
+            const helper = Calc.HelperExpression({
+              latex: String.raw`\operatorname{length}\left(v_{tfegx}\right)`,
+            });
+            helper.observe("numericValue", () => {
+              if (Number.isFinite(helper.numericValue))
+                resolve(helper.numericValue);
+            });
+          })
+      );
+    // Hidden, a token few are worked out, whatever the row says: the full
+    // set cost most of each frame of a charge's drag (2026-12-22).
+    expect(await arrowCount()).toBe(4);
 
     // The folder's icon shows them.
     await driver.evaluate(() =>
@@ -2761,6 +2764,8 @@ testWithPage(
     );
     await driver.waitForSync();
     expect((await item(folderID))?.hidden ?? false).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(await arrowCount()).toBe(100);
 
     // Re-opening the preset rewrites the arrows and keeps both choices.
     await driver.evaluate(() =>
