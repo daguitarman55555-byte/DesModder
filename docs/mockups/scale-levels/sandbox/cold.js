@@ -293,8 +293,10 @@
       this.again = null;
     },
     // ---------------------------------------------------------- the forces from outside
+    shows: new WeakMap(),
     potential() {
       const o = this.o,
+        moving = this.things.filter((q) => LIGHT[q.k]?.moves),
         key = JSON.stringify([
           this.S,
           o.trap,
@@ -315,13 +317,46 @@
             q.d,
             q.ang,
             q.n,
-            LIGHT[q.k]?.moves ? this.t : 0,
           ]),
         ]);
-      if (key === this.vkey) return;
-      this.vkey = key;
-      const V = this.V,
-        dx = this.S / N,
+      if (key === this.vkey && !moving.length) return;
+      const dx = this.S / N;
+      if (key !== this.vkey) {
+        this.vkey = key;
+        this.standing(dx);
+      }
+      // light that stands still is worked out once; only what moves is added anew
+      this.V.set(this.V0);
+      for (const q of moving) this.shine(this.V, q, dx);
+    },
+    shine(V, q, dx) {
+      const K = LIGHT[q.k];
+      if (K?.parts) {
+        const key = [q.x, q.y, q.A, q.d, dx].join();
+        let S = this.shows.get(q);
+        if (S?.key !== key) {
+          S = { key, F: [0, 1, 2].map(() => new Float64Array(M)) };
+          for (let j = 0; j < N; j++)
+            for (let i = 0; i < N; i++)
+              K.parts(
+                q,
+                (i - N / 2) * dx - q.x,
+                (j - N / 2) * dx - q.y
+              ).forEach((v, c) => (S.F[c][j * N + i] = v));
+          this.shows.set(q, S);
+        }
+        const [A, B, D] = S.F,
+          [a, b, d] = K.shares(q, this.t);
+        for (let i = 0; i < M; i++) V[i] += a * A[i] + b * B[i] + d * D[i];
+        return;
+      }
+      for (let j = 0; j < N; j++)
+        for (let i = 0; i < N; i++)
+          V[j * N + i] += this.light(q, (i - N / 2) * dx, (j - N / 2) * dx);
+    },
+    standing(dx) {
+      const o = this.o,
+        V = (this.V0 ??= new Float64Array(M)),
         D = this.D,
         w2 = (this.w * this.w) / (2 * D),
         gy = (9.80665 * Math.sin((o.tilt * PI) / 180)) / D,
@@ -341,10 +376,7 @@
                 1 / (1 + Math.exp(-(Math.abs(y) - o.R) / 0.08)));
           V[j * N + i] = v;
         }
-      for (const q of this.things)
-        for (let j = 0; j < N; j++)
-          for (let i = 0; i < N; i++)
-            V[j * N + i] += this.light(q, (i - N / 2) * dx, (j - N / 2) * dx);
+      for (const q of this.things) if (!LIGHT[q.k]?.moves) this.shine(V, q, dx);
     },
     /** what one laser adds at a point */
     light(q, x, y) {

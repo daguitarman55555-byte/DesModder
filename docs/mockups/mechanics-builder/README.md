@@ -430,7 +430,10 @@ temperature with it, both ways.
   half-mirrors and circular light need no special case.
 - White light is 36 colours in Planck's shares. Colours are the eye's (Wyman, Sloan and
   Shirley 2013), taking the lamp itself for white.
-- Traced again only when something changed: 0.1 to 20 ms for most scenes.
+- Each source keeps its own picture. It is traced again only when something that stands
+  still has changed, or when a moving thing is in one of its beams or comes into one. In a
+  crowded scene light gets about 4 ms a frame, the oldest picture first, so a beam may be a
+  few frames late.
 
 It works with the rest: photodiodes, solar cells and light-dependent resistors feel beams;
 bobs, carts and balls stop them; water in a tub bends them; laser diodes, crystals and
@@ -443,3 +446,12 @@ rainbow's 42.295° for red, the focus of a thick lens, eight refractive indices.
 
 Left out: the pattern of slits is the far one; beams have no width of their own; glass
 does not absorb gradually.
+
+## Many things at once (2026-12-22)
+
+The buttons sit in a bar over the graph, the numbers in a box that folds, and one drawing
+error no longer stops the page. Measured with drawing in software, so slower than a real
+screen: five examples on one page run at 55 frames a second. Ten run at 27, up from 7. What
+made the difference: light as above, only the circuits that hold a lamp or a hot bar are
+factored again, and a levitating magnet feels its images by the exact dipole force instead
+of six fields.

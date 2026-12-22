@@ -246,10 +246,20 @@
     B10: 2.2,
     Li6: 0.7,
   }; // barns
-  const key = (a, b) =>
-    [a, b]
-      .sort((x, y) => (x === "n" ? -1 : y === "n" ? 1 : x < y ? -1 : 1))
-      .join("+");
+  const names = new Map();
+  const key = (a, b) => {
+    let of = names.get(a);
+    if (!of) names.set(a, (of = new Map()));
+    let k = of.get(b);
+    if (!k)
+      of.set(
+        b,
+        (k = [a, b]
+          .sort((x, y) => (x === "n" ? -1 : y === "n" ? 1 : x < y ? -1 : 1))
+          .join("+"))
+      );
+    return k;
+  };
   for (const [k, v] of Object.entries(SB.more?.nucleus.reactions ?? {}))
     RX[key(...k.split("+"))] = v;
   // the electron's mean share of Q, from the allowed shape
@@ -751,7 +761,7 @@
       const t0 = performance.now();
       this.slowed = false;
       while (left > 0 && it++ < 3000 && this.b.length) {
-        if ((it & 15) === 0 && performance.now() - t0 > 14) {
+        if (performance.now() - t0 > 14) {
           this.slowed = true; // the clock runs slower instead of the page stuttering
           break;
         }
@@ -848,7 +858,9 @@
         for (let j = i + 1; j < B.length; j++) {
           const a = B[i],
             b = B[j];
-          if (!this.b.includes(a) || !this.b.includes(b)) continue;
+          // a reaction gives a new list: only then may one of the two be gone
+          if (this.b !== B && (!this.b.includes(a) || !this.b.includes(b)))
+            continue;
           const neutron = !a.Z || !b.Z;
           if (neutron) {
             // a neutron: did its path this step pass inside the cross-section disc?
@@ -857,11 +869,18 @@
             const pairK = n.id + t.id;
             const [d] = SB.segDist(t.x, t.y, n.ox, n.oy, n.x, n.y),
               E = this.En(n) - n.M;
+            // the wide cross-sections of slow neutrons are the same all along a free path
+            if (n.E0 !== E) {
+              n.E0 = E;
+              n.S0 = new Map();
+            }
             if (this.pairs.get(pairK) && d > 1.2 * this.pairs.get(pairK))
               this.pairs.delete(pairK);
             if (this.pairs.has(pairK)) continue;
-            const S = this.sigma(t.k, n, E),
-              sr = S.reduce((s, x) => s + x.s, 0);
+            let S = n.S0.get(t.k);
+            if (!S) n.S0.set(t.k, (S = this.sigma(t.k, n, E)));
+            let sr = 0;
+            for (const x of S) sr += x.s;
             if (sr > 0 && d < Math.sqrt(sr / Math.PI)) {
               let r = Math.random() * sr;
               for (const x of S)

@@ -67,16 +67,17 @@ const Optics = (() => {
   };
   const memo = new Map();
   function index(mat, lam) {
-    const key = mat + lam;
-    let n = memo.get(key);
+    let of = memo.get(mat);
+    if (!of) memo.set(mat, (of = new Map()));
+    let n = of.get(lam);
     if (n === undefined) {
       const g = GLASS[mat],
         l2 = (lam * 1e6) ** 2;
       let s = 1;
       g.B.forEach((b, i) => (s += (b * l2) / (l2 - g.C[i])));
       n = lam * 1e6 < g.cut[0] || lam * 1e6 > g.cut[1] ? 0 : Math.sqrt(s);
-      if (memo.size > 9000) memo.clear();
-      memo.set(key, n);
+      if (of.size > 2000) of.clear();
+      of.set(lam, n);
     }
     return n;
   }
@@ -730,6 +731,45 @@ const Optics = (() => {
         if (t > EPS && Math.abs(Y + t * uy) <= s.h) out.push(t);
     }
   }
+  /** how far along a ray it first meets a surface; Infinity if it does not */
+  function first(s, x, y, dx, dy) {
+    if (s.seg) {
+      const ex = s.x1 - s.x0,
+        ey = s.y1 - s.y0,
+        d = dx * ey - dy * ex;
+      if (d < 1e-14 && d > -1e-14) return Infinity;
+      const ax = s.x0 - x,
+        ay = s.y0 - y,
+        u = (ax * dy - ay * dx) / d;
+      if (u < 0 || u > 1) return Infinity;
+      const t = (ax * ey - ay * ex) / d;
+      return t > EPS ? t : Infinity;
+    }
+    if (s.arc) {
+      const ax = x - s.cx,
+        ay = y - s.cy,
+        b = ax * dx + ay * dy,
+        q = b * b - (ax * ax + ay * ay - s.R * s.R);
+      if (q < 0) return Infinity;
+      const w = Math.sqrt(q);
+      for (let k = -1; k < 2; k += 2) {
+        const t = -b + k * w;
+        if (t <= EPS) continue;
+        if (s.side) {
+          const hx = ax + t * dx,
+            hy = ay + t * dy;
+          if ((hx * s.co + hy * s.si) * s.side < 0) continue;
+          if (Math.abs(-hx * s.si + hy * s.co) > s.h) continue;
+        }
+        return t;
+      }
+      return Infinity;
+    }
+    found.length = 0;
+    crossings(s, x, y, dx, dy, found);
+    return found.length ? Math.min(...found) : Infinity;
+  }
+  const found = [];
   /** unit normal at a point, and the direction along the surface */
   function normal(s, x, y) {
     if (s.seg) {
@@ -765,6 +805,7 @@ const Optics = (() => {
         );
         s.xyz = s.xyz.map((e) => e.map((v, q) => (v * D65[q] * w[1]) / w[q]));
       }
+      s.inks = s.xyz.map(ink);
       const inside = s.rays.length ? within(S, s.rays[0][0], s.rays[0][1]) : [];
       for (let li = 0; li < s.light.length; li++) {
         const [lam, frac] = s.light[li];
@@ -808,21 +849,18 @@ const Optics = (() => {
     }
     return { lines, hits };
   }
-  const found = [];
-  function follow(first, S, lines, hits, P0) {
-    const stack = [first];
+  function follow(start, S, lines, hits, P0) {
+    const stack = [start];
     while (stack.length) {
       const r = stack.pop();
       let best = Infinity,
         s = null;
-      for (const c of S) {
-        found.length = 0;
-        crossings(c, r.x, r.y, r.dx, r.dy, found);
-        for (const t of found)
-          if (t < best) {
-            best = t;
-            s = c;
-          }
+      for (let i = 0; i < S.length; i++) {
+        const t = first(S[i], r.x, r.y, r.dx, r.dy);
+        if (t < best) {
+          best = t;
+          s = S[i];
+        }
       }
       const n1 = r.med.length ? index(r.med[r.med.length - 1], r.lam) : 1;
       if (!n1) continue; // the glass swallows this colour
@@ -1092,6 +1130,7 @@ const Optics = (() => {
   }
   const near = (v) => Math.round(v * 1e6);
   function merge(list, src, key, L) {
+    if (!src.some((s) => s.Lc > 0)) return list;
     const groups = new Map(),
       out = [];
     for (const h of list) {
@@ -1176,15 +1215,15 @@ const Optics = (() => {
   }
   // ---------------------------------------------------------------- one picture
   const now = {
-    key: "",
-    lines: [],
+    version: 0, // goes up whenever the picture changes
     looks: [],
     src: [],
     screens: new Map(),
     seen: new Map(),
     ms: 0,
   };
-  function keyOf(src, dark) {
+  /** everything that stands still and bends, stops or measures light */
+  function stillKey() {
     let k = "";
     for (const c of ckt.comps)
       if (
@@ -1199,31 +1238,44 @@ const Optics = (() => {
           k += volts(c).toFixed(4);
       } else if (c.type === "tub")
         k += `t${c.x},${c.y},${tubOf(c).top.toFixed(3)}`;
-    for (const s of src)
-      k += `|${s.P.toPrecision(3)}${s.light.length < 36 ? s.light.map((l) => l[0] * 1e9 + ":" + l[1].toFixed(3)) : s.light[0][1].toFixed(3)}`;
-    for (const d of dark) k += "/" + d.map((v) => v.toFixed(4));
     return k;
   }
-  /** traces again, but only if something changed */
-  function update() {
-    if (!ckt.comps.some((c) => has(c))) {
-      if (now.src.length) Object.assign(now, { key: "", looks: [], src: [] });
-      now.screens.clear();
-      now.seen.clear();
-      return;
+  /** a source but for its power: that only makes its picture brighter */
+  const lightKey = (s) =>
+    s.light.length < 36
+      ? s.light.map((l) => l[0] * 1e9 + ":" + l[1].toFixed(3)).join()
+      : s.light[0][1].toFixed(3);
+  /** does a disk at (x, y) touch any of these pieces of ray? */
+  function touches(seg, x, y, R) {
+    const R2 = R * R;
+    for (let i = 0; i < seg.length; i += 4) {
+      const ex = seg[i + 2] - seg[i],
+        ey = seg[i + 3] - seg[i + 1],
+        ax = x - seg[i],
+        ay = y - seg[i + 1];
+      let t = (ax * ex + ay * ey) / (ex * ex + ey * ey);
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const dx = ax - t * ex,
+        dy = ay - t * ey;
+      if (dx * dx + dy * dy <= R2) return true;
     }
-    const src = sources(),
-      dark = shadows(),
-      key = keyOf(src, dark);
-    if (key === now.key) return;
-    const t0 = performance.now(),
-      S = scene(dark),
-      { lines, hits } = trace(src, S);
-    now.key = key;
-    now.src = src;
-    now.count = lines.length;
-    now.screens.clear();
-    now.seen.clear();
+    return false;
+  }
+  const reach = (d) =>
+    (d[3] === undefined ? d[2] : Math.hypot(d[2], d[3])) + 1e-3;
+  /*
+   * Each source keeps its own picture, for light from two sources never adds as waves.
+   * It is followed anew only when what stands still has changed, or when a moving thing
+   * was in one of its beams or has come into one. Everything else leaves it as it is.
+   */
+  const kept = new Map();
+  let free = 0; // when the next slow one may be worked out
+  function picture(s, S, dark) {
+    const one = [{ ...s, P: 1 }],
+      { lines, hits } = trace(one, S),
+      seg = new Float64Array(4 * lines.length),
+      on = new Map();
+    lines.forEach((l, i) => seg.set([l.r.x, l.r.y, l.x1, l.y1], 4 * i));
     const by = new Map();
     for (const h of hits) {
       if (!by.has(h.s.c)) by.set(h.s.c, []);
@@ -1232,12 +1284,12 @@ const Optics = (() => {
     for (const [c, list] of by) {
       const all = merge(
         list,
-        src,
+        one,
         (h) =>
-          `${h.r.k} ${h.r.li} ${h.r.idx} ${near(h.x)} ${near(h.y)} ${near(h.r.dx)} ${near(h.r.dy)}`,
+          `${h.r.li} ${h.r.idx} ${near(h.x)} ${near(h.y)} ${near(h.r.dx)} ${near(h.r.dy)}`,
         (h) => h.L
       );
-      if (c.type === "catcher") now.screens.set(c, expose(all, src, c));
+      if (c.type === "catcher") on.set(c, expose(all, one, c));
       else {
         let n = 0,
           W = 0;
@@ -1245,20 +1297,132 @@ const Optics = (() => {
           W += h.P;
           if (h.r.lam < 1100e-9) n += (h.P * h.r.lam) / (H * C);
         }
-        now.seen.set(c.id, { n, W });
+        on.set(c, { n, W });
       }
     }
-    now.looks = paint(
+    const looks = paint(
       merge(
         lines,
-        src,
+        one,
         (l) =>
-          `${l.r.k} ${l.r.li} ${l.r.idx} ${near(l.r.x)} ${near(l.r.y)} ${near(l.x1)} ${near(l.y1)}`,
+          `${l.r.li} ${l.r.idx} ${near(l.r.x)} ${near(l.r.y)} ${near(l.x1)} ${near(l.y1)}`,
         (l) => l.r.L
       ),
-      src
+      one
     );
-    now.ms = performance.now() - t0;
+    return { seg, on, looks, dark, count: lines.length };
+  }
+  function isStale(K, key, dark) {
+    if (K?.key !== key || K.dark.length !== dark.length) return true;
+    for (let i = 0; i < dark.length; i++) {
+      const a = K.dark[i],
+        b = dark[i];
+      if (a[0] === b[0] && a[1] === b[1] && a[2] === b[2]) continue;
+      if (
+        touches(K.seg, b[0], b[1], reach(b)) ||
+        touches(K.seg, a[0], a[1], reach(a))
+      )
+        return true;
+    }
+    return false;
+  }
+  /** follows the light again, but only where something changed */
+  function update() {
+    if (!ckt.comps.some((c) => has(c))) {
+      if (now.src.length) {
+        Object.assign(now, { looks: [], src: [], count: 0 });
+        now.version++;
+      }
+      kept.clear();
+      now.screens.clear();
+      now.seen.clear();
+      return;
+    }
+    const t0 = performance.now(),
+      src = sources(),
+      dark = shadows(),
+      still = stillKey(),
+      seen = new Map();
+    let S = null,
+      drawn = src.length !== now.src.length,
+      power = drawn;
+    now.src = src;
+    const stale = [];
+    for (const s of src) {
+      const nth = seen.get(s.c.id) ?? 0;
+      seen.set(s.c.id, nth + 1);
+      s.id = `${s.c.id}/${nth}`;
+      s.key = still + "|" + lightKey(s);
+      if (isStale(kept.get(s.id), s.key, dark)) stale.push(s);
+    }
+    // Light gets 4 ms a frame, the oldest picture first, and one that takes longer than
+    // that alone gets a sixth of the time: a beam may be a few frames late in a crowded
+    // scene, but it always catches up
+    const age = (s) => kept.get(s.id)?.at ?? 0;
+    stale.sort((a, b) => age(a) - age(b));
+    for (const s of stale) {
+      const old = kept.get(s.id),
+        T = performance.now();
+      if (old && (T - t0 > 4 || (old.ms > 4 && T < free))) continue;
+      const t1 = performance.now();
+      S ??= scene(dark);
+      const K = picture(s, S, dark);
+      K.key = s.key;
+      K.at = performance.now();
+      K.ms = K.at - t1;
+      if (K.ms > 4) free = K.at + 5 * K.ms;
+      kept.set(s.id, K);
+      drawn = true;
+    }
+    if (drawn) power = true;
+    for (const s of src) {
+      const K = kept.get(s.id);
+      if (K.P !== s.P) {
+        K.P = s.P;
+        power = true;
+      }
+    }
+    if (drawn) {
+      for (const id of kept.keys())
+        if (!src.some((s) => s.id === id)) kept.delete(id);
+      now.looks = [];
+      now.count = 0;
+      for (const K of kept.values()) {
+        now.looks.push(...K.looks);
+        now.count += K.count;
+      }
+      now.looks.sort((a, b) => a.a - b.a);
+      now.version++;
+    }
+    if (power) {
+      // what falls on screens and sensors, summed over the sources
+      now.screens.clear();
+      now.seen.clear();
+      for (const K of kept.values())
+        for (const [c, o] of K.on) {
+          if (!o.xyz) {
+            const T = now.seen.get(c.id) ?? { n: 0, W: 0 };
+            T.n += o.n * K.P;
+            T.W += o.W * K.P;
+            now.seen.set(c.id, T);
+            continue;
+          }
+          let T = now.screens.get(c);
+          if (!T)
+            now.screens.set(
+              c,
+              (T = {
+                P: new Float64Array(BINS),
+                xyz: new Float64Array(3 * BINS),
+                W: 0,
+              })
+            );
+          T.W += o.W * K.P;
+          for (let i = 0; i < BINS; i++) T.P[i] += o.P[i] * K.P;
+          for (let i = 0; i < 3 * BINS; i++) T.xyz[i] += o.xyz[i] * K.P;
+        }
+    }
+    if (drawn) now.ms = performance.now() - t0;
   }
   /** gathers the pieces into a few paths, one for each colour and strength */
   function paint(lines, src) {
@@ -1287,8 +1451,8 @@ const Optics = (() => {
         full = (s.P * s.light[l.r.li][1]) / s.rays.length;
       if (s.light.length < 20) {
         const a = strong(l.P * l.r.gain, full * (l.r.q === 2 ? 1 : 0.5));
-        if (l.r.of) add(l, ink(s.xyz[l.r.li]), 0.3 * Math.min(1.6, a), 0);
-        else add(l, ink(s.xyz[l.r.li]), s.fan ? 0.7 * a : a, s.fan ? 0 : 1);
+        if (l.r.of) add(l, s.inks[l.r.li], 0.3 * Math.min(1.6, a), 0);
+        else add(l, s.inks[l.r.li], s.fan ? 0.7 * a : a, s.fan ? 0 : 1);
         continue;
       }
       // the colours of one ray that have met the same surfaces
@@ -1325,7 +1489,7 @@ const Optics = (() => {
         const l = g[i],
           p = g[i - 1] ?? l,
           n = g[i + 1] ?? l,
-          path = look(ink(s.xyz[l.r.li]) ?? "#999", strength, 2),
+          path = look(s.inks[l.r.li] ?? "#999", strength, 2),
           mid = (u, v) => (u + v) / 2;
         path.moveTo(mid(p.r.x, l.r.x), mid(p.r.y, l.r.y));
         path.lineTo(mid(p.x1, l.x1), mid(p.y1, l.y1));
@@ -1336,10 +1500,45 @@ const Optics = (() => {
     }
     return [...looks.values()].sort((a, b) => a.a - b.a);
   }
+  /*
+   * The beams can be thousands of lines. They are drawn on a sheet of their own, and that
+   * sheet is laid on the page as it is until the light or the view changes.
+   */
+  let sheetOf = null,
+    sheetKey = "";
   function drawLight(m) {
     if (!now.looks.length) return;
-    const o = octx,
-      [X, Y] = m.px(0, 0),
+    const [X, Y] = m.px(0, 0),
+      { width, height } = octx.canvas,
+      T = octx.getTransform(),
+      key = [
+        now.version,
+        X,
+        Y,
+        m.scale,
+        width,
+        height,
+        T.a,
+        layers.ghosts,
+      ].join();
+    if (sheetKey !== key) {
+      sheetOf ??= document.createElement("canvas").getContext("2d");
+      const v = sheetOf.canvas;
+      if (v.width !== width || v.height !== height)
+        Object.assign(v, { width, height });
+      sheetOf.setTransform(1, 0, 0, 1, 0, 0);
+      sheetOf.clearRect(0, 0, width, height);
+      sheetOf.setTransform(T);
+      beams(m, sheetOf);
+      sheetKey = key;
+    }
+    octx.save();
+    octx.setTransform(1, 0, 0, 1, 0, 0);
+    octx.drawImage(sheetOf.canvas, 0, 0);
+    octx.restore();
+  }
+  function beams(m, o) {
+    const [X, Y] = m.px(0, 0),
       z = m.scale;
     o.save();
     o.transform(z, 0, 0, -z, X, Y);

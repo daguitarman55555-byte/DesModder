@@ -3558,7 +3558,26 @@
           full = 0.375 * end;
         return d < full ? 1 : d > end ? 0 : 1 - (d - full) / (end - full);
       };
+      // one bad picture must not stop the page: say so and go on
+      let faults = 0;
       function frame(now) {
+        try {
+          oneFrame(now);
+          faults = Math.max(0, faults - 0.2);
+        } catch (e) {
+          delete ctx.fillText;
+          if (faults < 3)
+            setTimeout(() => {
+              throw e;
+            });
+          if (++faults === 30) {
+            paused = true;
+            document.getElementById("pause")?.classList.add("on");
+          }
+        }
+        requestAnimationFrame(frame);
+      }
+      function oneFrame(now) {
         const dt = Math.min(0.05, (now - last) / 1000);
         last = now;
         const W = (view.width = view.clientWidth),
@@ -3653,7 +3672,6 @@
           readout.innerHTML = mathIn((Bc ?? LEVELS[cur]).readout());
           showEquations();
         }
-        requestAnimationFrame(frame);
       }
       // the build-mode files below load after this script: start once they are here
       window.addEventListener("load", () => {

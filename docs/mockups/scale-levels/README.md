@@ -235,6 +235,21 @@ instead of 21.
 - **Do two particles stick (DLVO)?** The repulsion between two spheres was half as strong as Hogg, Healy and Fuerstenau give. It now has R = a₁a₂/(a₁+a₂), the attraction is retarded (Gregory, λ = 100 nm) and starts behind the soft coat of a cell, and the zeta potential falls as salt is added (Kirby and Hasselbrink). Plastic beads begin to clump near 60 mM; blood cells stay apart in saline. Two clusters that meet now join where they first touch. Before, they kept whatever overlap they had when the step ended, up to a whole bead.
 - **A lone hydrogen atom** said 0.89 eV to take its electron. Energies were counted from the free atom, but the bare proton from zero. It now says 13.02 eV (measured 13.60) and 0.88 eV gained by adding one (measured 0.75), which is this theory's own error.
 
+## Crowded levels (2026-12-22)
+
+Forty random parts on a level, drawn in software, frames a second before and after: Space 0
+(it crashed) and 56, Beam 7 and 41, Cells 11 and 51, Ultracold 13 and 40, Nucleus 9 and 38.
+When a frame's time is up, the clock runs slower and says so; no particle lags behind.
+
+Two mistakes of physics came out of it:
+
+- Something placed on a circle close to a giant black hole was given Newton's speed, more than
+  a hundred times that of light. Inside 1.5 $r_s$ nothing can circle, so it now starts at rest
+  and falls. A black hole also swallows everything within its reach at once.
+- Energy lost in matter was taken at the start of each step, which made ranges 0.7 % long. It
+  is now taken half way: 0.005 % from the integral of Bethe's formula. 100 MeV protons go
+  7.711 cm in water; NIST gives 7.718.
+
 ## Built since the first plan
 
 Circuits that control machinery, and lower levels that drive higher ones, are in the mechanics builder: a Geiger counter, a gas tube, a photodiode and a reactor's control rod carry a small level's result up through a real device.

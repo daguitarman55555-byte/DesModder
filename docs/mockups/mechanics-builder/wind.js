@@ -459,6 +459,7 @@ Object.assign(CIRCUIT_PRESETS, {
   },
   "Wind that charges a battery"() {
     ckt.sun = 0;
+    env.lent = [env.air, env.wind];
     setAir(1.204, 8);
     drawing(
       [

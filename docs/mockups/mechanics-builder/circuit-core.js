@@ -1545,7 +1545,17 @@ const Circuit = (() => {
       const slow = (this.slow ??= this.comps.filter(
         (c) => c.type === "lamp" || c.type === "ldr" || c.type === "bar"
       ));
-      if (slow.length || this.jump) for (const I of this.solved) I.dirty = true;
+      // a resistance that drifts with heat or light: only the circuits that hold one
+      if (this.jump) for (const I of this.solved) I.dirty = true;
+      else if (slow.length) {
+        if (this.warmOf !== this.solved) {
+          this.warmOf = this.solved;
+          this.drift = this.solved.filter((I) =>
+            I.comps.some((c) => slow.includes(c))
+          );
+        }
+        for (const I of this.drift) I.dirty = true;
+      }
       const y1 = (c) => (c.type === "capacitor" ? this.v(c) : null);
       const read = (dh) => {
         for (const c of dyn) {

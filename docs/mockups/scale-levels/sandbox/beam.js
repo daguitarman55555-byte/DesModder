@@ -332,12 +332,12 @@
       this.parts.push(p);
       return p;
     },
-    field(x, y, t) {
+    field(x, y, t, list = this.things) {
       // B along z (T) and E in the plane (V/m) at a point, summed over every field you placed
       let B = 0,
         Ex = 0,
         Ey = 0;
-      for (const f of this.things) {
+      for (const f of list) {
         const dx = x - f.x,
           dy = y - f.y;
         if (f.k === "B" && Math.abs(dx) < f.w / 2 && Math.abs(dy) < f.h / 2)
@@ -393,12 +393,45 @@
       }
       return [B, Ex, Ey];
     },
+    /** the things a particle can meet before it has gone a way m: all others have no say */
+    about(p, m) {
+      const near = [];
+      for (const f of this.things) {
+        if (f.x1 !== undefined) {
+          if (
+            p.x < Math.min(f.x1, f.x2) - m ||
+            p.x > Math.max(f.x1, f.x2) + m ||
+            p.y < Math.min(f.y1, f.y2) - m ||
+            p.y > Math.max(f.y1, f.y2) + m
+          )
+            continue;
+        } else if (f.k === "gun") continue;
+        else if (f.k !== "charge" && f.k !== "dipole") {
+          const w = f.w !== undefined ? f.w / 2 : f.R,
+            h = f.w !== undefined ? f.h / 2 : f.R;
+          if (Math.abs(p.x - f.x) > w + m || Math.abs(p.y - f.y) > h + m)
+            continue;
+        }
+        near.push(f);
+      }
+      return near;
+    },
+    /** the field where a particle is: kept, for one step ends where the next begins */
+    fieldAt(p, x, y, t) {
+      const k = p.f0;
+      if (k && k.x === x && k.y === y && k.t === t && k.n === this.nstep)
+        return k.v;
+      const v = this.field(x, y, t, p.near);
+      p.f0 = { x, y, t, v, n: this.nstep };
+      return v;
+    },
     step(dt) {
+      this.nstep = (this.nstep ?? 0) + 1;
       // adaptive: if the last frame's physics took over 14 ms, this one covers proportionally less time (shown on the clock)
       this.fac = Math.min(
         1,
         Math.max(
-          0.01,
+          1e-4,
           (this.fac ?? 1) * (this.cost > 14 ? 14 / this.cost : 1.25)
         )
       );
@@ -425,15 +458,15 @@
         return;
       }
       const g = this.o.grav ? env.g : 0,
-        hMin = (p) => {
-          const [B] = this.field(p.x, p.y, this.t),
+        hMin = (p, t = this.t) => {
+          const [B] = this.fieldAt(p, p.x, p.y, t),
             gam = Math.sqrt(
               1 + (p.px * p.px + p.py * p.py) / (p.m * p.m * C * C)
             ),
             v = Math.hypot(p.px, p.py) / (gam * p.m),
             wc = Math.abs(p.q * B) / (gam * p.m) || 1e-30;
           let h = Math.min(0.05 / wc, L / 400 / (v + 1e-30));
-          for (const f of this.things) {
+          for (const f of p.near ?? this.things) {
             if (f.k === "charge")
               h = Math.min(
                 h,
@@ -470,6 +503,7 @@
         };
       if (this.o.space) {
         // shared steps so every pair sees the same instant
+        for (const p of this.parts) p.near = undefined;
         let left = T,
           it = 0;
         while (left > 0 && it++ < 150) {
@@ -496,24 +530,28 @@
         }
         if (left > 0) this.t += left;
       } else {
-        // each particle gets an equal share of a 14 ms budget; one that runs out (a stiff orbit near a charge) lags a
-        // little this frame rather than freezing the page
-        const share = 14 / Math.max(1, this.parts.length);
-        for (const p of this.parts) {
-          let left = T,
-            it = 0,
-            tt = this.t;
-          const tp = performance.now();
-          while (left > 0 && it++ < 3000 && !p.dead) {
-            if ((it & 15) === 0 && performance.now() - tp > share) break;
-            const h = Math.min(left, hMin(p));
-            this.push(p, h, g, null, tt);
-            tt += h;
-            left -= h;
-            this.hitThings(p);
+        // the frame is cut into slices, and every particle is taken to the end of one before
+        // the next begins. When 12 ms are gone the clock runs slower: none lags behind
+        const slices = 16;
+        for (let k = 0; k < slices; k++) {
+          const end = this.t + T / slices;
+          for (const p of this.parts) {
+            // light's way in a slice, and the strip in which steps shrink toward an edge
+            p.near = this.about(p, (C * T) / slices + L / 300);
+            let left = T / slices,
+              it = 0,
+              tt = this.t;
+            while (left > 0 && it++ < 400 && !p.dead) {
+              const h = Math.min(left, hMin(p, tt));
+              this.push(p, h, g, null, tt);
+              tt += h;
+              left -= h;
+              this.hitThings(p);
+            }
           }
+          this.t = end;
+          if (performance.now() - t0 > 12) break;
         }
-        this.t += T;
       }
       this.parts = this.parts.filter(
         (p) => !p.dead && Math.abs(p.x) < L * 1.5 && Math.abs(p.y) < L * 1.5
@@ -536,7 +574,7 @@
       // which it does near every sharp field edge; the leapfrog form turned ions 20 mrad off course there.
       const qm = p.q / p.m,
         kick = (x, y, tt, tau) => {
-          const [B, Ex0, Ey0] = this.field(x, y, tt),
+          const [B, Ex0, Ey0] = this.fieldAt(p, x, y, tt),
             Ex = Ex0 + (Fsc ? Fsc[0] : 0),
             Ey = Ey0 + (Fsc ? Fsc[1] : 0);
           let ux = p.px / p.m + (qm * Ex * tau) / 2,
@@ -562,7 +600,7 @@
       p.x += (p.px / (p.m * g2)) * h;
       p.y += (p.py / (p.m * g2)) * h;
       kick(p.x, p.y, t + h, h / 2);
-      for (const f of this.things)
+      for (const f of p.near ?? this.things)
         if (
           !p.dead &&
           KIND[f.k]?.slow &&
@@ -603,7 +641,7 @@
       this.flash = { x: p.x, y: p.y, t: 0.6 };
     },
     hitThings(p) {
-      for (const f of this.things) {
+      for (const f of p.near ?? this.things) {
         if (f.k === "charge" && Math.hypot(p.x - f.x, p.y - f.y) < f.r)
           p.dead = true;
         if (f.k === "dipole" && Math.hypot(p.x - f.x, p.y - f.y) < f.r)

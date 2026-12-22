@@ -440,8 +440,13 @@
           Math.max(1, Math.ceil((2 * Dmax * T0) / (0.25 * amin) ** 2))
         ),
         h = T0 / n;
-      for (let it = 0; it < n; it++) this.sub(h);
-      this.t += T0;
+      // when 14 ms are gone the clock runs slower rather than the page stuttering
+      const t0 = performance.now();
+      for (let it = 0; it < n; it++) {
+        this.sub(h);
+        this.t += h;
+        if (performance.now() - t0 > 14) break;
+      }
       for (const f of this.f) if (f.flash > 0) f.flash -= dt;
       for (const q of this.p)
         if (q.open && this.t > q.open) {
@@ -679,13 +684,20 @@
     contacts(groups) {
       const [bx, by] = this.box();
       // touching particles: stick with probability 1/W, or are pushed apart
-      const P = this.p.filter((q) => q.a >= 20e-9);
-      const now = new Set();
+      // sorted from left to right, only near neighbours need a look
+      const P = this.p.filter((q) => q.a >= 20e-9).sort((a, b) => a.x - b.x);
+      let amax = 0;
+      for (const q of P) amax = Math.max(amax, q.a);
+      const now = new Set(),
+        // pushed apart as we go, they may shift a little from that order
+        spare = 0.2 * amax;
       for (let i = 0; i < P.length; i++)
         for (let j = i + 1; j < P.length; j++) {
-          const a = P[i],
-            b = P[j],
-            dx = b.x - a.x,
+          let a = P[i],
+            b = P[j];
+          if (b.x - a.x > a.a + amax + spare) break;
+          if (a.id > b.id) [a, b] = [b, a];
+          const dx = b.x - a.x,
             dy = b.y - a.y,
             d = Math.hypot(dx, dy),
             s = a.a + b.a;

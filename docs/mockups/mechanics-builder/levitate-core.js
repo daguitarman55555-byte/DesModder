@@ -202,22 +202,45 @@ const Lev = (() => {
     }
     /** m times the gradient of the field along n, the sources standing still */
     force(s = this.s) {
-      const h = 1e-6,
-        r = [s[0], s[1], s[2]],
-        F = [0, 0, 0];
-      if (this.slab?.kind !== "sheet" || this.loops.length)
+      const F = [0, 0, 0],
+        { m, slab, mirror: k } = this,
+        servo = this.servo && this.i;
+      // rings of current: by a small step to each side
+      if (this.loops.length || servo) {
+        const h = 1e-6,
+          r = [s[0], s[1], s[2]],
+          p = [0, 0, 0],
+          rings = (sign) => {
+            for (const [x, z, a, I] of this.loops)
+              loop(p, r, x, z, a, sign * I);
+            if (servo) {
+              const c = this.servo;
+              loop(p, r, c.x ?? 0, c.z, c.R, sign * c.N * this.i);
+            }
+          };
         for (let i = 0; i < 3; i++) {
+          p[0] = p[1] = p[2] = 0;
           r[i] = s[i] + h;
-          const p = this.field(r, s, [0, 0, 0], true, false);
+          rings(1);
           r[i] = s[i] - h;
-          const q = this.field(r, s, [0, 0, 0], true, false);
+          rings(-1);
           r[i] = s[i];
-          for (let j = 0; j < 3; j++)
-            F[i] += (this.m * s[6 + j] * (p[j] - q[j])) / (2 * h);
+          for (let j = 0; j < 3; j++) F[i] += (m * s[6 + j] * p[j]) / (2 * h);
         }
-      if (this.slab?.kind === "sheet")
+      }
+      // images are dipoles: exactly
+      const on = (x, y, z, a, b, c) =>
+        pull(F, s[0], s[1], s[2], m, s[6], s[7], s[8], [x, y, z, a, b, c]);
+      if (k) {
+        const [a, b, c] = [k * m * s[6], k * m * s[7], -k * m * s[8]];
+        on(s[0], s[1], -s[2], a, b, c);
+        if (slab.top) on(s[0], s[1], 2 * slab.top - s[2], a, b, c);
+      }
+      const f = slab?.kind === "pinned" && !slab.warm && this.frozen;
+      if (f) on(f[0], f[1], -f[2], -m * f[6], -m * f[7], m * f[8]);
+      if (slab?.kind === "sheet")
         for (const T of this.images(s))
-          pull(F, s[0], s[1], s[2], this.m, s[6], s[7], s[8], T);
+          pull(F, s[0], s[1], s[2], m, s[6], s[7], s[8], T);
       return F;
     }
     deriv(s, d) {

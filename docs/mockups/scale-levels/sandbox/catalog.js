@@ -480,13 +480,21 @@ SB.more = (() => {
         return (0.02 * K) / (S * v);
       },
       slow: (f, p, h) => {
-        const { S, K: K0, v, pp } = bethe(p, MATTER[f.mat]),
+        const at = bethe(p, MATTER[f.mat]),
+          { K: K0, v, pp } = at,
           mc = p.m * C,
+          mom = (K) => Math.sqrt(K * K + 2 * K * mc * C) / C,
+          // the loss a metre half way through the step: the error falls as its square
+          half = mom(Math.max(0.1 * K0, K0 - (at.S * v * h) / 2)) / pp,
+          { S } = bethe(
+            { m: p.m, q: p.q, px: p.px * half, py: p.py * half },
+            MATTER[f.mat]
+          ),
           K = K0 - S * v * h;
-        f.heat = (f.heat ?? 0) + S * v * h;
+        f.heat = (f.heat ?? 0) + Math.min(K0, S * v * h);
         // under half a kilovolt it is one more atom of the stuff
         if (!(K > 500 * QE)) return (p.dead = true);
-        const q = Math.sqrt(K * K + 2 * K * mc * C) / C / pp;
+        const q = mom(K) / pp;
         p.px *= q;
         p.py *= q;
       },
@@ -1064,6 +1072,17 @@ SB.more = (() => {
         q.A *
         Math.sin((PI * (x - q.n * t)) / q.d) ** 2 *
         Math.exp(-(((x * x + y * y) / 18) ** 4)),
+      // the same as three pictures that stand still, added in shares that change:
+      // sin²(θ − φ) = ½ − ½ cos 2θ cos 2φ − ½ sin 2θ sin 2φ
+      parts: (q, x, y) => {
+        const e = 0.5 * q.A * Math.exp(-(((x * x + y * y) / 18) ** 4)),
+          a = (2 * PI * x) / q.d;
+        return [e, -e * Math.cos(a), -e * Math.sin(a)];
+      },
+      shares: (q, t) => {
+        const a = (2 * PI * q.n * t) / q.d;
+        return [1, Math.cos(a), Math.sin(a)];
+      },
       make: (mu) => ({ A: 1.5 * mu, w: 1, d: 1.2, n: 0.8 }),
       knobs: (q) => [
         kn(q, "distance between rows", "d", 0.4, 4, "µm"),

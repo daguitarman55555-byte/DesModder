@@ -451,6 +451,13 @@
         ux = (-dy / r) * sign,
         uy = (dx / r) * sign,
         f = p.test ? 1 : A.m / M;
+      // inside the light ring, 1.5 r_s, nothing can circle: it starts at rest and falls
+      if (!A.soft && r <= 1.5 * BH_RS(M)) {
+        p.vx = A.vx;
+        p.vy = A.vy;
+        this.note = `nothing can circle this close to ${A.name}: there even light only just does`;
+        return;
+      }
       p.vx = A.vx + ux * v * f;
       p.vy = A.vy + uy * v * f;
       if (!p.test) {
@@ -830,6 +837,7 @@
     step(dt) {
       if (!this.b.length && !this.g) return;
       if (this.g) return this.stepRubble(dt);
+      for (const p of this.b) this.belowLight(p); // thrown by hand, it may ask for more
       this.contacts(); // something just placed on top of a body merges with it before any force is taken
       if (this.g) return;
       let left = dt * this.o.warp * 86400,
@@ -869,6 +877,7 @@
         for (const d of this.disks) this.stepDisk(d, h);
         left -= h;
         this.t += h;
+        for (const p of this.b) this.belowLight(p);
         this.contacts();
         if (this.g) break;
         // past 14 ms of work the clock slows for this frame rather than the page stuttering
@@ -883,6 +892,17 @@
           p.trail.push([p.x, p.y]);
           if (p.trail.length > 600) p.trail.shift();
         }
+    },
+    /** no body outruns light, whatever a throw or a coarse step says */
+    belowLight(p) {
+      const v2 = p.vx * p.vx + p.vy * p.vy;
+      if (v2 < C2) return;
+      if (!isFinite(v2 + p.x + p.y) && p.X !== undefined)
+        // the step made no sense, inside a horizon say: take it back
+        return Object.assign(p, { x: p.X, y: p.Y, vx: 0, vy: 0 });
+      const k = (0.999 * C) / Math.sqrt(v2);
+      p.vx *= k;
+      p.vy *= k;
     },
     /** Runge and Kutta's fourth-order step: the forces depend on speed here */
     rk4(M, h) {
@@ -1193,27 +1213,33 @@
         ay[i] += sy;
       }
       // the bodies that are still whole
+      const M = this.massive();
       for (const b of this.b) {
-        b.ax = b.ay = 0;
+        const { x: bx, y: by, m: bm, soft } = b;
+        let qx = 0,
+          qy = 0;
         for (let i = 0; i < n; i++) {
-          const dx = b.x - x[i],
-            dy = b.y - y[i],
-            r = Math.max(1, Math.hypot(dx, dy)),
-            k = (G * this.within(b, r)) / r ** 3;
-          ax[i] += k * b.m * dx;
-          ay[i] += k * b.m * dy;
-          b.ax -= k * m[i] * dx;
-          b.ay -= k * m[i] * dy;
-          U -= b.test ? 0 : (G * b.m * m[i]) / r;
+          const dx = bx - x[i],
+            dy = by - y[i],
+            r = Math.max(1, Math.sqrt(dx * dx + dy * dy)),
+            k = (soft ? G * this.within(b, r) : G) / (r * r * r);
+          ax[i] += k * bm * dx;
+          ay[i] += k * bm * dy;
+          qx -= k * m[i] * dx;
+          qy -= k * m[i] * dy;
+          if (!b.test) U -= (G * bm * m[i]) / r;
         }
-        for (const a of this.b) {
-          if (a === b || a.test) continue;
-          const dx = a.x - b.x,
-            dy = a.y - b.y,
-            r = Math.max(1, Math.hypot(dx, dy));
-          b.ax += (G * a.m * this.within(a, r) * dx) / r ** 3;
-          b.ay += (G * a.m * this.within(a, r) * dy) / r ** 3;
+        for (const a of M) {
+          if (a === b) continue;
+          const dx = a.x - bx,
+            dy = a.y - by,
+            r = Math.max(1, Math.sqrt(dx * dx + dy * dy)),
+            k = (G * a.m * (a.soft ? this.within(a, r) : 1)) / (r * r * r);
+          qx += k * dx;
+          qy += k * dy;
         }
+        b.ax = qx;
+        b.ay = qy;
       }
       this.g.P = P;
       this.g.U = U;
@@ -1233,7 +1259,14 @@
         h = Infinity;
       for (let i = 0; i < g.n; i++) h = Math.min(h, 0.12 / Math.sqrt(g.w2[i]));
       this.slowed = false;
-      this.rubbleForces(1);
+      // the last step ended with the forces this one begins with, unless something was moved
+      const mark = () => {
+        let q = this.b.length;
+        for (const b of this.b) q += b.x * 1.7 + b.y * 0.3 + b.m;
+        for (let i = 0; i < g.n; i++) q += g.x[i] * 1.7 + g.y[i] * 0.3;
+        return q;
+      };
+      if (g.mark !== mark()) this.rubbleForces(1);
       while (left > 0) {
         const s = Math.min(h, left),
           P0 = g.P;
@@ -1266,6 +1299,7 @@
           break;
         }
       }
+      g.mark = mark();
       this.sweep();
       if (this.o.trails)
         for (const b of this.b)
@@ -1355,6 +1389,12 @@
       return out;
     },
     contacts() {
+      // one meal can bring the next within reach
+      while (this.meet() && !this.g);
+    },
+    /** what touches now; true when two bodies became one */
+    meet() {
+      let ate = false;
       const M = this.massive();
       // test particles that hit a body are absorbed
       if (M.length)
@@ -1394,8 +1434,10 @@
             this.hitAt = this.t;
             return;
           }
-          if (this.o.merge && r < a.R + b.R) this.merge(a, b);
-          else if (this.o.roche) {
+          if (this.o.merge && r < a.R + b.R) {
+            this.merge(a, b);
+            ate = true;
+          } else if (this.o.roche) {
             const [s, B] = a.m < b.m ? [a, b] : [b, a];
             if (
               s.split &&
@@ -1408,6 +1450,7 @@
               this.tear(s);
           }
         }
+      return ate;
     },
     merge(a, b) {
       const E1 = this.energy(),

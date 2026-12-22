@@ -18,8 +18,22 @@
       href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css"
     />
     <style>
+      :root {
+        --ink: #1a202c;
+        --quiet: #64748b;
+        --line: #e2e8f0;
+        --edge: #cbd5e1;
+        --soft: #f8fafc;
+        --blue: #2563eb;
+        --tint: #eff5ff;
+        --lift: 0 1px 2px rgb(15 23 42 / 6%), 0 4px 14px rgb(15 23 42 / 8%);
+      }
       * {
         box-sizing: border-box;
+      }
+      :focus-visible {
+        outline: 2px solid var(--blue);
+        outline-offset: 1px;
       }
       html,
       body {
@@ -34,7 +48,7 @@
       }
       #app {
         display: grid;
-        grid-template-columns: 190px 1fr 400px;
+        grid-template-columns: 236px 1fr 400px;
         height: calc(100vh - 40px);
       }
       /* the level switch: Human is this builder; every other level opens the scale-levels page over it */
@@ -87,8 +101,9 @@
       }
       aside {
         overflow-y: auto;
-        border-right: 1px solid #e2e8f0;
-        background: #f7fafc;
+        scrollbar-width: thin;
+        border-right: 1px solid var(--line);
+        background: var(--soft);
         padding: 10px;
       }
       #panel {
@@ -110,48 +125,156 @@
       h2:first-child {
         margin-top: 0;
       }
+      #parts,
+      #cparts details {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 5px;
+      }
+      #cparts details {
+        margin-bottom: 4px;
+      }
+      #cparts summary {
+        grid-column: 1 / -1;
+      }
       .part {
         display: flex;
+        flex-direction: column;
         align-items: center;
-        gap: 8px;
-        padding: 6px 8px;
-        margin-bottom: 5px;
+        justify-content: center;
+        gap: 3px;
+        min-height: 62px;
+        padding: 6px 4px;
+        text-align: center;
+        font-size: 11.5px;
+        line-height: 1.2;
         background: #fff;
-        border: 1px solid #cbd5e0;
-        border-radius: 6px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
         cursor: grab;
         user-select: none;
+        transition:
+          border-color 0.12s,
+          box-shadow 0.12s,
+          background 0.12s;
       }
       #palette [hidden] {
         display: none !important;
       }
       .part:hover {
-        border-color: #3182ce;
+        border-color: var(--blue);
+        background: var(--tint);
+        box-shadow: var(--lift);
       }
       .part svg {
         flex: none;
       }
       .part small {
-        display: block;
-        color: #718096;
+        display: none; /* in the tip, and found by the search */
+      }
+      /* ---- over the graph */
+      #bar {
+        position: absolute;
+        left: 10px;
+        top: 10px;
+        z-index: 6;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        max-width: calc(100% - 70px);
+        padding: 6px;
+        background: rgb(255 255 255 / 94%);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        box-shadow: var(--lift);
+      }
+      #play {
+        min-width: 58px;
+      }
+      .pop {
+        position: relative;
+      }
+      .pop > summary {
+        padding: 5px 9px;
+        border: 1px solid var(--edge);
+        border-radius: 6px;
+        background: #fff;
+        cursor: pointer;
+        user-select: none;
+      }
+      .pop[open] > summary {
+        background: var(--tint);
+        border-color: var(--blue);
+      }
+      .pop > div {
+        position: absolute;
+        top: calc(100% + 8px);
+        left: 0;
+        display: grid;
+        gap: 5px;
+        width: max-content;
+        padding: 10px 12px;
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        box-shadow: var(--lift);
+      }
+      .pop > div > label:not(.inline) {
+        display: grid;
+        grid-template-columns: 62px 78px 44px;
+        gap: 8px;
+        align-items: center;
+      }
+      .pop i {
+        font-style: normal;
+        color: var(--quiet);
+        font-size: 12px;
+      }
+      #liveBox {
+        position: absolute;
+        left: 10px;
+        bottom: 10px;
+        z-index: 5;
+        max-height: 45%;
+        overflow: auto;
+        scrollbar-width: thin;
+        padding: 5px 10px 7px;
+        background: rgb(255 255 255 / 90%);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+      }
+      #liveCoords[hidden] {
+        display: none;
+      }
+      #liveBox summary {
+        cursor: pointer;
         font-size: 11px;
+        font-weight: 600;
+        color: var(--quiet);
       }
       button,
       select {
         font: inherit;
         padding: 5px 8px;
-        border: 1px solid #cbd5e0;
-        border-radius: 5px;
+        border: 1px solid var(--edge);
+        border-radius: 6px;
         background: #fff;
         cursor: pointer;
+        transition:
+          border-color 0.12s,
+          background 0.12s;
       }
       button:hover {
-        border-color: #3182ce;
+        border-color: var(--blue);
+        background: var(--tint);
       }
       button.primary {
-        background: #3182ce;
+        background: var(--blue);
         color: #fff;
-        border-color: #3182ce;
+        border-color: var(--blue);
+      }
+      button.primary:hover {
+        background: #1d4ed8;
       }
       .row {
         display: flex;
@@ -179,14 +302,29 @@
         color: #4a5568;
       }
       .cpart canvas {
-        width: 34px;
-        height: 22px;
+        width: 44px;
+        height: 28px;
         flex: none;
+      }
+      .presets summary {
+        cursor: pointer;
+        padding: 4px 0;
+        font-weight: 600;
+        color: #4a5568;
       }
       .presets button {
         width: 100%;
         text-align: left;
-        margin-bottom: 4px;
+        margin-bottom: 3px;
+        padding: 5px 9px;
+        border-color: transparent;
+        background: transparent;
+        border-radius: 6px;
+        line-height: 1.3;
+      }
+      .presets button.on {
+        background: var(--ink);
+        color: #fff;
       }
       label.inline {
         display: flex;
@@ -295,6 +433,22 @@
         padding: 3px 4px;
         vertical-align: middle;
       }
+      table.props input,
+      table.props select {
+        width: 100%;
+        max-width: 170px;
+      }
+      table.props tr:hover {
+        background: var(--soft);
+      }
+      #cktLive:not(:empty) {
+        margin: 8px 0;
+        padding: 7px 10px;
+        background: var(--soft);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        white-space: pre-wrap;
+      }
       table.props td.unit {
         color: #718096;
         font-size: 12px;
@@ -324,8 +478,8 @@
       }
       #hint {
         position: absolute;
-        left: 10px;
-        top: 10px;
+        left: 12px;
+        top: 62px;
         background: rgba(255, 255, 255, 0.9);
         border: 1px solid #e2e8f0;
         border-radius: 6px;
@@ -353,74 +507,81 @@
           type="search"
           placeholder="Search parts and examples"
         />
-        <h2>Parts — drag onto the graph</h2>
+        <h2>Machines</h2>
         <div id="parts"></div>
-        <h2>Circuits</h2>
+        <h2>Circuits, water and light</h2>
         <div id="cparts"></div>
         <h2>Examples</h2>
         <div class="presets" id="presets"></div>
-        <h2>Run</h2>
-        <div class="row">
-          <button id="play" class="primary">Pause</button>
-          <button id="reset">Reset</button>
-        </div>
-        <div class="row">
-          <button id="collide" class="primary">Collisions: on</button>
-        </div>
-        <div class="row">
-          <label class="inline"
-            >speed
-            <select id="speed">
-              <option value="0.25">¼×</option>
-              <option value="0.5">½×</option>
-              <option value="1" selected>1×</option>
-              <option value="2">2×</option>
-            </select>
-          </label>
-        </div>
-        <div class="row">
-          <label class="inline"
-            ><input type="checkbox" id="trail" checked /> trails</label
-          >
-        </div>
-        <div class="row">
-          <label class="inline"
-            ><input type="checkbox" id="angles" checked /> angle marks</label
-          >
-        </div>
-        <div class="row">
-          <label class="inline"><input type="checkbox" id="grid" /> grid</label>
-        </div>
-        <div class="row">
-          <label class="inline"
-            >g
-            <input type="number" id="g" step="0.01" value="9.81" /> m/s²</label
-          >
-        </div>
-        <div class="row">
-          <label class="inline" title="0 = no air; sea level is 1.2"
-            >air
-            <input type="number" id="air" step="0.1" min="0" value="0" />
-            kg/m³</label
-          >
-        </div>
-        <div class="row">
-          <label class="inline"
-            >wind
-            <input type="number" id="wind" step="1" value="0" /> m/s</label
-          >
-        </div>
-        <div class="row">
-          <label class="inline"
-            >sun
-            <input type="number" id="sun" step="100" min="0" value="1000" />
-            W/m²</label
-          >
-        </div>
-        <h2>Live</h2>
-        <div class="live" id="live"></div>
       </aside>
       <div id="graph">
+        <div id="bar">
+          <button id="play" class="primary">Pause</button>
+          <button id="reset">Reset</button>
+          <select id="speed" title="how fast time runs">
+            <option value="0.25">¼×</option>
+            <option value="0.5">½×</option>
+            <option value="1" selected>1×</option>
+            <option value="2">2×</option>
+          </select>
+          <button id="collide">Collisions: on</button>
+          <details class="pop">
+            <summary>World</summary>
+            <div>
+              <label
+                ><span>gravity</span
+                ><input type="number" id="g" step="0.01" value="9.81" /><i
+                  >m/s²</i
+                ></label
+              >
+              <label title="0 = no air; sea level is 1.2"
+                ><span>air</span
+                ><input type="number" id="air" step="0.1" min="0" value="0" /><i
+                  >kg/m³</i
+                ></label
+              >
+              <label
+                ><span>wind</span
+                ><input type="number" id="wind" step="1" value="0" /><i
+                  >m/s</i
+                ></label
+              >
+              <label
+                ><span>sunlight</span
+                ><input
+                  type="number"
+                  id="sun"
+                  step="100"
+                  min="0"
+                  value="1000"
+                /><i>W/m²</i></label
+              >
+            </div>
+          </details>
+          <details class="pop">
+            <summary>Show</summary>
+            <div>
+              <label class="inline"
+                ><input type="checkbox" id="trail" checked /> trails</label
+              >
+              <label class="inline"
+                ><input type="checkbox" id="angles" checked /> angle
+                marks</label
+              >
+              <label class="inline"
+                ><input type="checkbox" id="grid" /> grid</label
+              >
+            </div>
+          </details>
+        </div>
+        <details id="liveBox" open>
+          <summary>Live</summary>
+          <div class="live" id="live"></div>
+          <details id="liveCoords" open>
+            <summary>Coordinates</summary>
+            <div class="live"></div>
+          </details>
+        </details>
         <div id="hint">
           Drag a bob, mass or cart to move it · click a part to edit it
         </div>
@@ -2226,6 +2387,7 @@
         const el = document.createElement("div");
         el.className = "part";
         el.draggable = true;
+        el.title = HELP[type];
         el.innerHTML = `${ICONS[type]}<div>${E.PARTS[type].name}<small>${HELP[type]}</small></div>`;
         el.addEventListener("dragstart", (e) => {
           e.dataTransfer.setData("text/plain", type);
@@ -3275,6 +3437,11 @@
       function loadPreset(name) {
         // what the last system had to say is not about this one
         document.getElementById("toast").classList.remove("show");
+        for (const b of document.querySelectorAll("#presets button"))
+          b.classList.toggle("on", b.textContent === name);
+        // wind that an example brought leaves with it
+        if (env.lent) setAir(...env.lent);
+        env.lent = null;
         clearAll();
         tanks.clear();
         const bounds = PRESETS[name]();
@@ -3308,11 +3475,29 @@
       }
       Object.assign(PRESETS, CIRCUIT_PRESETS);
       const presetsEl = document.getElementById("presets");
-      for (const name of Object.keys(PRESETS)) {
-        const b = document.createElement("button");
-        b.textContent = name;
-        b.onclick = () => loadPreset(name);
-        presetsEl.append(b);
+      const GROUPS = [
+        ["Machines", "Cart in a bowl (final exam)"],
+        ["Circuits and computers", "Four ways to make power"],
+        ["Levels, lightning, magnets", "Levels that work together"],
+        ["Matter, water and wind", "Things that break"],
+        ["Light", "A prism splits sunlight"],
+      ];
+      {
+        // each group starts at the example named, and runs to the next one
+        let into = presetsEl;
+        for (const name of Object.keys(PRESETS)) {
+          const G = GROUPS.find((x) => x[1] === name);
+          if (G) {
+            into = document.createElement("details");
+            into.innerHTML = `<summary>${G[0]}</summary>`;
+            into.open = G === GROUPS[0];
+            presetsEl.append(into);
+          }
+          const b = document.createElement("button");
+          b.textContent = name;
+          b.onclick = () => loadPreset(name);
+          into.append(b);
+        }
       }
       // the search box: what does not match is hidden, and groups open for what does
       document.getElementById("find").oninput = (e) => {
@@ -3322,7 +3507,9 @@
           el.hidden = !!t && !el.textContent.toLowerCase().includes(t);
         for (const d of palette.querySelectorAll("details")) {
           d.was ??= d.open;
-          const any = [...d.querySelectorAll(".part")].some((x) => !x.hidden);
+          const any = [...d.querySelectorAll(".part, button")].some(
+            (x) => !x.hidden
+          );
           d.hidden = !!t && !any;
           d.open = t ? any : d.was;
           if (!t) d.was = undefined;
@@ -3395,10 +3582,55 @@
         });
 
       // ------------------------------------------------------------ the loop
-      const liveEl = document.getElementById("live");
+      addEventListener("pointerdown", (e) => {
+        for (const d of document.querySelectorAll(".pop[open]"))
+          if (!d.contains(e.target)) d.open = false;
+      });
+      const liveEl = document.getElementById("live"),
+        coordsEl = document.getElementById("liveCoords");
+      const GREEK = {
+        alpha: "α",
+        beta: "β",
+        gamma: "γ",
+        zeta: "ζ",
+        eta: "η",
+        theta: "θ",
+        xi: "ξ",
+        varphi: "φ",
+        phi: "φ",
+        psi: "ψ",
+        chi: "χ",
+        sigma: "σ",
+        omega: "ω",
+        delta: "δ",
+      };
+      /** a coordinate's name without LaTeX: \theta_{12} is θ₁₂ */
+      const plainName = (tex) =>
+        tex
+          .replace(/\\([a-z]+)/g, (_, w) => GREEK[w] ?? w)
+          .replace(/_\{?([0-9a-z]+)\}?/g, (_, d) =>
+            d.replace(/\d/g, (x) => "₀₁₂₃₄₅₆₇₈₉"[x])
+          )
+          .replace(/[{}]/g, "");
       let lastLive = 0,
         lastFrame = 0;
+      let faults = 0;
+      /** one frame; an error in it is told once, and does not stop the next one */
       function frame(now) {
+        requestAnimationFrame(frame);
+        try {
+          oneFrame(now);
+          faults = 0;
+        } catch (e) {
+          if (!faults++) console.error(e);
+          if (faults === 30) {
+            playing = false;
+            syncPlay();
+            toast("Something in this system cannot be drawn. Undo, or reset.");
+          }
+        }
+      }
+      function oneFrame(now) {
         // step by real elapsed time (capped), so a slow or throttled frame
         // rate never slows the physics down
         const real = lastFrame
@@ -3444,36 +3676,39 @@
         drawOverlay(playing ? real * speed : 0);
         if (now - lastLive > 120 && N) {
           lastLive = now;
-          const En = N.E(q, w, w, N.p);
+          const En = N.n ? N.E(q, w, w, N.p) : 0;
           const residual = En - E0 - Win + Wloss;
           const lines = [
             `t        ${t.toFixed(2)} s`,
-            `H = T+V  ${En.toFixed(4)} J`,
-            `in       ${Win.toFixed(4)} J`,
-            `lost     ${Wloss.toFixed(4)} J`,
-            `balance  ${residual.toExponential(1)} J`,
+            ...(N.n
+              ? [
+                  `H = T+V  ${En.toFixed(4)} J`,
+                  `in       ${Win.toFixed(4)} J`,
+                  `lost     ${Wloss.toFixed(4)} J`,
+                  `balance  ${residual.toExponential(1)} J`,
+                ]
+              : []),
             ...(debris.born
               ? [
                   `pieces   ${debris.list.length}, ${debrisEnergy().toFixed(1)} J`,
                   `cracks   ${debris.crack.toFixed(2)} J, heat ${debris.heat.toFixed(1)} J`,
                 ]
               : []),
-            "",
-            ...sys.coords.map(
-              (c, i) =>
-                `${c.q
-                  .replace(/\\theta/, "θ")
-                  .replace(/\\varphi/, "φ")
-                  .replace(/\\/g, "")
-                  .replace(/[{}]/g, "")
-                  .padEnd(9)}${q[i].toFixed(3)}`
-            ),
           ];
+          // a long list would hide the machine: it starts folded
+          coordsEl.hidden = !N.n;
+          if (coordsEl.many !== N.n > 6) {
+            coordsEl.many = N.n > 6;
+            coordsEl.open = !coordsEl.many;
+          }
+          if (N.n && coordsEl.open && liveEl.parentNode.open)
+            coordsEl.lastElementChild.textContent = sys.coords
+              .map((c, i) => `${plainName(c.q).padEnd(9)}${q[i].toFixed(3)}`)
+              .join("\n");
           liveEl.textContent = lines.join("\n");
           waterReadout();
           circuitLive();
         }
-        requestAnimationFrame(frame);
       }
       loadPreset("Cart in a bowl (final exam)");
       requestAnimationFrame(frame);
