@@ -102,9 +102,11 @@ const wirePath = (W, s = sheet()) => {
 /** half width and height of what is drawn, in grid steps, before turning */
 function sizeOf(c) {
   if (c.type === "label") return [0.35, 0.35];
+  if (Optics.has(c)) return opticBox(c);
   if (c.type.startsWith("lev")) return LEV_BOX;
   if (c.type === "gascyl") return [5, 5.2];
   if (c.type === "turbine") return [2, 1.2];
+  if (c.type === "gastube") return [1.4, 1.35];
   if (c.type === "tub") return [c.props.w / 2, c.props.h / 2];
   if (c.type === "tap") return [0.8, 0.8];
   if (c.type === "cloud") return [2.7, 1.6];
@@ -122,6 +124,7 @@ function sizeOf(c) {
   return [1.4, 1];
 }
 const inside = (c, at) => {
+  if (Optics.has(c)) return insideOptic(c, at);
   const [hx, hy] = sizeOf(c),
     [a, b] = TURN[(c.r ?? 0) % 4],
     dx = (at[0] - c.x) / ckt.u,
@@ -389,7 +392,9 @@ function keepChips() {
 // ---------------------------------------------------------------- running
 function rewire() {
   const old = ckt.board;
-  const live = ckt.comps.filter((c) => c.type !== "tap" && c.type !== "tub");
+  const live = ckt.comps.filter(
+    (c) => c.type !== "tap" && c.type !== "tub" && !Optics.loose(c)
+  );
   const ids = new Set(live.map((c) => c.id));
   ckt.wires = ckt.wires.filter((W) => ids.has(W[0][0]) && ids.has(W[1][0]));
   const wet = soak(); // what a liquid joins
@@ -756,6 +761,7 @@ function circuitDown(e) {
     if (c.type === "button" && stateOf(c)) press(c, true);
     if (grabLev(c, m)) return take({ kind: "lev", c });
     if (grabGas(c, m)) return take({ kind: "gas", c });
+    if (grabOptic(c, m)) return take({ kind: "aim", c });
     return take({ kind: "part", c, shift: e.shiftKey });
   }
   const W = wireNear(e);
@@ -799,6 +805,7 @@ function circuitMove(e) {
   d.m = m;
   if (d.kind === "lev") return moveLev(d.c, m);
   if (d.kind === "gas") return moveGas(d.c, m);
+  if (d.kind === "aim") return moveOptic(d.c, m, e.shiftKey);
   if (d.at)
     for (const [c, x, y] of d.at) {
       c.x = snap(x + m.x - d.m0.x);
@@ -1080,6 +1087,10 @@ function drawCircuit(m, dt) {
     }
   }
   for (const c of s.comps) if (!show || show.parts.has(c.id)) drawComp(m, c, k);
+  if (!ckt.path.length && !show) {
+    Optics.update();
+    if (layers.light) Optics.drawLight(m);
+  }
   drawPartFields(m, k);
   drawLinks(m, k);
   if (cdrag?.moved) drawDraft(m, k);
@@ -1650,6 +1661,7 @@ function drawComp(m, c, k) {
   if (c.type === "tub") return; // drawn behind everything that stands in it
   if (c.type.startsWith("lev")) return drawLev(c, X, Y, k);
   if (c.type === "gascyl") return drawGas(c, X, Y, k);
+  if (Optics.has(c)) return drawOptic(c, X, Y, m);
   const S = stateOf(c),
     [a, b] = TURN[(c.r ?? 0) % 4],
     on = ckt.sel.has(c.id);
@@ -1717,7 +1729,13 @@ function words(m, c, S, X, Y, k, hx, hy) {
   if (!layers.labels) return;
   octx.fillStyle = "#4a5568";
   const t = shortValue(c, S);
-  if (t) say(t, X, Y + (((c.r ?? 0) % 2 ? hx : hy) + 0.55) * k, 0.65);
+  if (!t) return;
+  if ((c.r ?? 0) % 2 && Circuit.pinsOf(c).length === 2) {
+    // a part standing up has its wire below it: the words go beside it
+    octx.textAlign = "left";
+    say(t, X + (hy + 0.3) * k, Y, 0.65);
+    octx.textAlign = "center";
+  } else say(t, X, Y + (((c.r ?? 0) % 2 ? hx : hy) + 0.55) * k, 0.65);
 }
 /** the name of a chip, and the lights and digits that are inside it */
 function drawFace(c, S, X, Y, k, hy) {
@@ -1914,14 +1932,13 @@ function circuitPanel(section, para) {
   };
   for (const [k, f] of Object.entries(
     c.props.fuel ? { ...spec.props, ...spec.more } : spec.props
-  ))
-    row(
-      f.label,
-      input(c.props[k], (v) => {
-        if (Number.isFinite(v)) c.props[k] = Math.max(f.min ?? -Infinity, v);
-      }),
-      f.unit
-    );
+  )) {
+    const el = input(c.props[k], (v) => {
+      if (Number.isFinite(v)) c.props[k] = Math.max(f.min ?? -Infinity, v);
+    });
+    el.dataset.k = k;
+    row(f.label, el, f.unit);
+  }
   if (c.type === "label")
     row(
       "name",
@@ -1943,6 +1960,7 @@ function circuitPanel(section, para) {
   }
   levelPanel(c, box, button, row);
   gasPanel(c, box, button, row);
+  opticPanel(c, box, button, row);
   matterPanel(c, box, button, row);
   if (c.type.startsWith("lev")) levPanel(c, box, button);
   box.append(table);
@@ -1992,6 +2010,7 @@ function circuitLive() {
   if (!b?.n) {
     const lines = [];
     if (c) matterLive(c, S, lines);
+    if (c) opticLive(c, lines);
     el.textContent = lines.join("\n");
     return;
   }
@@ -2026,6 +2045,7 @@ function circuitLive() {
     B.pinCurrents(b).forEach((i, k) =>
       lines.push(`pin ${k + 1}    ${short(B.V[b.n[k]], "V")}  ${short(i, "A")}`)
     );
+  opticLive(c, lines);
   levelLive(c, S, lines);
   matterLive(c, S, lines);
   el.textContent = lines.join("\n");

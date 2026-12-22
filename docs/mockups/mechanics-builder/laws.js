@@ -166,13 +166,18 @@ for (const [k, v] of Object.entries(LAWS)) MATTER_EQS[k] ??= v;
 
 /** a page with a circuit and no machine: the laws the whole of it obeys */
 function circuitLaws(box) {
-  const list = [
-    ["No charge is lost at a joint (Kirchhoff)", String.raw`\sum_{k}I_{k}=0`],
-    [
-      "The voltages round any loop add up to nothing (Kirchhoff)",
-      String.raw`\sum_{k}V_{k}=0`,
-    ],
-  ];
+  const list = !ckt.wires.length
+    ? []
+    : [
+        [
+          "No charge is lost at a joint (Kirchhoff)",
+          String.raw`\sum_{k}I_{k}=0`,
+        ],
+        [
+          "The voltages round any loop add up to nothing (Kirchhoff)",
+          String.raw`\sum_{k}V_{k}=0`,
+        ],
+      ];
   for (const type of new Set(ckt.comps.map((c) => c.type)))
     for (const e of MATTER_EQS[type] ?? [])
       if (!list.some((x) => x[1] === e[1])) list.push(e);

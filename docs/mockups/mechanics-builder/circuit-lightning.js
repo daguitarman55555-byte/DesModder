@@ -26,10 +26,17 @@ Object.assign(SYM, {
       c.moveTo(x + r, y);
       c.arc(x, y, r, 0, 7);
     }
+    // the line first and the grey over it: one outline, however many puffs
     c.save();
-    c.fillStyle = "#cbd5e0";
+    c.lineWidth *= 2;
+    c.stroke();
+    const g = c.createLinearGradient(0, 1.7, 0, -0.8);
+    g.addColorStop(0, "#e2e8f0");
+    g.addColorStop(1, "#8a97a8");
+    c.fillStyle = g;
     c.fill();
     c.restore();
+    c.beginPath();
   },
   spike(c) {
     line(c, 0, -2, 0, 1.4);

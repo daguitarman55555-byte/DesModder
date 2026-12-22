@@ -447,6 +447,8 @@ const layers = {
   E: true,
   flow: true,
   water: true,
+  light: true,
+  ghosts: true,
   current: true,
   forces: true,
 };
@@ -456,6 +458,8 @@ const LAYER_NAMES = {
   E: "electric fields",
   flow: "field markers",
   water: "water",
+  light: "rays of light",
+  ghosts: "faint reflections",
   current: "current",
   forces: "free-body arrows",
 };

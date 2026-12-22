@@ -386,3 +386,31 @@ written `$…$` and set by `mathIn()`.
 `gas.js`: a piston on a real gas (second virial coefficient from the Lennard-Jones force),
 a heater, and a switch the piston works. Filled from the Molecules level, it shares one
 temperature with it, both ways.
+
+## Light
+
+`optics.js` traces rays, `optics-parts.js` has the 29 parts, their looks and ten examples.
+
+- Real shapes: a lens is two arcs of glass, a prism a triangle. So spherical and colour
+  errors are there without anyone adding them.
+- Real glass: eight materials with their makers' Sellmeier coefficients.
+- Every surface splits a ray by Fresnel's formulas, for both directions of the electric
+  field, total reflection and its delay included.
+- A ray carries a complex amplitude and its path length. Waves of one laser that run on
+  the same line are added as waves, with the laser's coherence length. Interferometers,
+  half-mirrors and circular light need no special case.
+- White light is 36 colours in Planck's shares. Colours are the eye's (Wyman, Sloan and
+  Shirley 2013), taking the lamp itself for white.
+- Traced again only when something changed: 0.1 to 20 ms for most scenes.
+
+It works with the rest: photodiodes, solar cells and light-dependent resistors feel beams;
+bobs, carts and balls stop them; water in a tub bends them; laser diodes, crystals and
+moving mirrors take their voltage from the circuit; and the lamp collimator sends out
+exactly the lines of the atoms on the Atom level.
+
+Checked: energy at a surface to 1e-15, Malus to 6 digits, Michelson against cos² to 6
+digits, an isolator that passes one way and stops the other, slit and grating angles, the
+rainbow's 42.295° for red, the focus of a thick lens, eight refractive indices.
+
+Left out: the pattern of slits is the far one; beams have no width of their own; glass
+does not absorb gradually.

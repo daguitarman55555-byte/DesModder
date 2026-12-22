@@ -908,6 +908,7 @@ const Circuit = (() => {
           [
             "diode",
             "led",
+            "laserd",
             "solar",
             "photodiode",
             "gastube",
@@ -1197,6 +1198,7 @@ const Circuit = (() => {
               case "photodiode":
               case "solar":
               case "led":
+              case "laserd":
               case "diode": {
                 // the solar cell: light's current backwards through a diode
                 const nv = this.nvt(c),
@@ -1312,13 +1314,13 @@ const Circuit = (() => {
     }
     nvt(c) {
       if (isCell(c)) return 1.3 * VT * c.props.cells;
-      if (c.type === "led") return 2 * VT;
+      if (c.type === "led" || c.type === "laserd") return 2 * VT;
       return c.props.n * VT;
     }
     sat(c) {
       if (isCell(c)) return 1e-12 * c.props.area;
       // an LED lights near the voltage of its photon, hc/eλ
-      if (c.type === "led")
+      if (c.type === "led" || c.type === "laserd")
         return c.props.I * Math.exp(-(1239.84 / c.props.nm - 0.15) / (2 * VT));
       return c.props.Is;
     }
@@ -1365,6 +1367,9 @@ const Circuit = (() => {
           return S.closed ? 1e3 : S.arc ? S.ai / 25 : 1e-9;
         case "levservo":
           return S.load || 1e-7; // what its controller draws (levitate.js)
+        case "piezo":
+        case "pockels":
+          return 1e-9; // crystals: they take a voltage and hardly any current
         case "ldr":
           return 1 / (p.R10 * Math.max(1e-4, this.light(c)) ** -p.a);
       }
@@ -1496,6 +1501,7 @@ const Circuit = (() => {
           return S.y;
         case "diode":
         case "led":
+        case "laserd":
         case "solar":
         case "photodiode":
         case "gastube":

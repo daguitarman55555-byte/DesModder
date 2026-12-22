@@ -122,6 +122,9 @@
         cursor: grab;
         user-select: none;
       }
+      #palette [hidden] {
+        display: none !important;
+      }
       .part:hover {
         border-color: #3182ce;
       }
@@ -156,6 +159,18 @@
         flex-wrap: wrap;
         align-items: center;
         margin-bottom: 6px;
+      }
+      #find {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 7px 10px;
+        border: 1px solid #cbd5e0;
+        border-radius: 8px;
+        font: inherit;
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        background: #fff;
       }
       #cparts summary {
         cursor: pointer;
@@ -333,6 +348,11 @@
     <iframe id="levelFrame" title="Other scale levels"></iframe>
     <div id="app">
       <aside id="palette">
+        <input
+          id="find"
+          type="search"
+          placeholder="Search parts and examples"
+        />
         <h2>Parts — drag onto the graph</h2>
         <div id="parts"></div>
         <h2>Circuits</h2>
@@ -431,6 +451,8 @@
     <script src="matter.js"></script>
     <script src="laws.js"></script>
     <script src="gas.js"></script>
+    <script src="optics.js"></script>
+    <script src="optics-parts.js"></script>
     <script>
       const E = MechEngine;
       const graphEl = document.getElementById("graph");
@@ -3290,6 +3312,20 @@
         b.onclick = () => loadPreset(name);
         presetsEl.append(b);
       }
+      // the search box: what does not match is hidden, and groups open for what does
+      document.getElementById("find").oninput = (e) => {
+        const t = e.target.value.trim().toLowerCase(),
+          palette = document.getElementById("palette");
+        for (const el of palette.querySelectorAll(".part, #presets button"))
+          el.hidden = !!t && !el.textContent.toLowerCase().includes(t);
+        for (const d of palette.querySelectorAll("details")) {
+          d.was ??= d.open;
+          const any = [...d.querySelectorAll(".part")].some((x) => !x.hidden);
+          d.hidden = !!t && !any;
+          d.open = t ? any : d.was;
+          if (!t) d.was = undefined;
+        }
+      };
       const clear = document.createElement("button");
       clear.textContent = "Empty plane";
       clear.onclick = () => {
