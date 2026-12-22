@@ -324,7 +324,9 @@ function fitCircuit() {
   const b = circuitBox();
   if (!Number.isFinite(b[0])) return;
   const pad = Math.max(0.5, (b[1] - b[0]) * 0.06);
-  fitBounds([b[0] - pad, b[1] + pad, b[2] - pad, b[3] + pad]);
+  // clear of the buttons above and the words below
+  const tall = Math.max(pad, (b[3] - b[2]) * 0.13);
+  fitBounds([b[0] - pad, b[1] + pad, b[2] - tall, b[3] + tall]);
 }
 
 // ---------------------------------------------------------------- saving
@@ -1472,15 +1474,18 @@ function partOf(pts, f) {
   return out;
 }
 function drawCaption() {
-  const [, words] = show.sheets[show.at];
+  const words = `${show.at + 1} / ${show.sheets.length}   ${show.sheets[show.at][1]}`,
+    r = calcHost.getBoundingClientRect();
   octx.font = "600 17px system-ui";
-  octx.textAlign = "left";
+  octx.textAlign = "center";
   octx.textBaseline = "middle";
-  const wide = octx.measureText(words).width;
-  octx.fillStyle = "rgba(26,32,44,0.9)";
-  octx.fillRect(12, 12, wide + 28, 36);
+  const wide = octx.measureText(words).width + 32;
+  octx.fillStyle = "#1a202c";
+  octx.beginPath();
+  octx.roundRect((r.width - wide) / 2, r.height - 58, wide, 40, 9);
+  octx.fill();
   octx.fillStyle = "#fff";
-  octx.fillText(words, 26, 31);
+  octx.fillText(words, r.width / 2, r.height - 37);
 }
 
 // ---------------------------------------------------------------- symbols

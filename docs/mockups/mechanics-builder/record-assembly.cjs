@@ -250,4 +250,5 @@ async function film(browser, name) {
     // Windows may still hold a file of the browser's own profile
     await browser.close().catch(() => {});
   }
+  process.exit(0);
 })();

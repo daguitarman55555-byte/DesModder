@@ -1,0 +1,69 @@
+# Review the mechanics builder and its scale levels
+
+You are reviewing two connected HTML mock-ups. They will become a panel of a Desmos browser extension, so faults found now are cheap to fix. Please find what is **wrong**, what is **missing**, and what should be **better**, in that order.
+
+## What it is
+
+A person drags parts onto a plane and they move by real equations.
+
+- **`mechanics-builder/`** is the human scale (1 m): machines with exact Euler–Lagrange equations, circuits up to a CPU and GPU made of gates, water, wind, room air and heat, optics, bars and ropes, 163 materials, magnetic levitation, explosions, and programmable robots made of ordinary parts.
+- **`scale-levels/`** is everything else: space, ion beams, cells, ultracold gas, molecules, chemistry, atoms, bonds (a quantum wave), nuclei and quarks. The builder opens it in a frame. Levels affect each other only where that happens in reality.
+
+Start with the two `README.md` files. They state every method, every check already made and every known limit. `CONTENTS.md` says what each file does. `pictures/` shows each level and stills from the build videos.
+
+## Decided already
+
+Please build on these, not against them:
+
+1. Geometry and material set mass, inertia and strength. Nobody types a moment of inertia.
+2. Temperature, pressure, light and gravity come from what is in the scene, but the user can still change them.
+3. One general, theorem-based method for each kind of problem. No special cases, and no lists standing in for a calculation.
+4. Every field that acts is drawn. Particles in fields are markers.
+5. A lower level acts on a higher one only through something real. Otherwise it is a button.
+6. Robots are collections of parts, with presets.
+7. On the exam cart, the nuclear decay and the motor's circuit act on the cart but are seen only when zoomed in or selected.
+8. Equations are in textbook LaTeX. Explanations use words a high-school student knows, with the depth behind a control.
+9. It must stay at 60 frames a second on an ordinary computer.
+10. How the levels below human scale look is a separate, open discussion. Ideas are welcome, but keep them in their own section.
+
+## What to check
+
+**A. Physics and mathematics (most important).** Read the code, not just the README. For each engine, derive the governing equation yourself and compare it with what is computed: signs, factors of 2, units, reference frames, energy and momentum balance, and the range where the approximation holds. Start with these, because they are new or intricate:
+
+| Where                                               | What to look at                                                                                                                                                                           |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `robot-core.js`, `robot-touch.js`, `frames-core.js` | contact between three solvers: robots by M(q), machines by their own M⁻¹, bars and ropes by the matrix of their implicit step; order of prediction, contact and correction; friction cone |
+| `rays.js`, `room.js`                                | far-field exchange of radiation, shadows, the nine ground layers, Boussinesq flow with Smagorinsky mixing (Cₛ = 0.35, chosen to match measured plumes)                                    |
+| `circuit-core.js`                                   | nodal analysis, TR-BDF2, the MOSFET step limits, arcs, thermocouples                                                                                                                      |
+| `engine.js`, `cart.js`                              | the exam cart: 19 coordinates, 38 first-order states                                                                                                                                      |
+| `burn.js`, `blast.js`, `matter.js`                  | detonation energy, blast pressure with distance, fracture                                                                                                                                 |
+| `levitate-core.js`                                  | superconductors, diamagnets, eddy currents, spin-stabilised magnets                                                                                                                       |
+| `sandbox/chem.js`, `dft-atom.js`, `dft-mol.js`      | bonds predicted from density functional theory rather than a list                                                                                                                         |
+| `sandbox/cold.js`, `bond.js`                        | Gross–Pitaevskii and Schrödinger steps: norm, energy, absorbing edges                                                                                                                     |
+| `sandbox/nucleus.js`, `quark.js`, `space.js`        | decay rates, cross-sections, relativistic corrections                                                                                                                                     |
+
+**B. Data.** Check material, element and particle values against published ones (CRC, NIST, PDG, NNDC). Give the source and the value.
+
+**C. Software.** Bugs, races between the workers and the page, growth of memory, slow paths, saved files that would not open again, bad input from an opened file.
+
+**D. Use.** What would stop a first-time user? What takes too many clicks? What is hard to find or badly worded?
+
+**E. Additions.** What physics, parts, sensors, examples or links between levels are missing? Rank them by value against effort. For each one, name the governing equation, a method fast enough for 60 fps, and a test with a known answer.
+
+## What you can run
+
+- `node check-robots.mjs`, `check-robots-body.mjs`, `check-stuff.mjs` and `check-burn.mjs` in `mechanics-builder/`, and `node check-elements.mjs` in `scale-levels/sandbox/`. They need no network.
+- The pages need a local web server and the internet (Desmos and KaTeX load from their own sites). If your environment blocks that, say so and review by reading.
+
+## How to answer
+
+1. **Verdict**: ten lines at most.
+2. **Corrections**: a table, most serious first. Columns: file and line, what is wrong, why (the derivation or source), a concrete case that shows it with numbers, the fix, how sure you are. Keep three kinds apart: _I ran it_, _I derived it_, _I suspect it_.
+3. **Data errors**: value now, correct value, source.
+4. **Improvements** to what exists, ranked.
+5. **Additions**, ranked, in the form asked for in E.
+6. **How the lower levels look**: ideas only.
+7. **Questions for the owner**: only real choices, each with your recommendation.
+8. **Not reviewed**: list what you did not read or could not check. Please do not skip this.
+
+If you send code, send small patches against these files with a test each. Do not rewrite whole files. If something looks wrong but a README lists it as a known limit, say whether the limit is acceptable instead of reporting it as a bug.

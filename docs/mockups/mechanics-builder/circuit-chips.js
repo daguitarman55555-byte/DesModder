@@ -1149,7 +1149,7 @@ const CIRCUIT_PRESETS = {
         <li>Its program is in the RAM chip: look inside, click the memory, and edit the bytes.</li></ul>
         The two memories are ready-made parts, as they are on his boards; everything else is gates.`,
     };
-    return [-8.5, 11.5, -9.2, 8.2];
+    return [-9.5, 12.5, -11.4, 10.4];
   },
   "Computer that runs a hoist": () => {
     gateChips();
@@ -1271,6 +1271,6 @@ const CIRCUIT_PRESETS = {
         <li><b>Memory controller:</b> writes one dot a tick, so the lanes wait for it: the memory bottleneck real GPUs have.</li></ul>
         <b>Double-click</b> any chip to look inside.`,
     };
-    return [-9.8, 10.2, -11.6, 12.4];
+    return [-11.5, 12, -14.6, 15.4];
   },
 };
