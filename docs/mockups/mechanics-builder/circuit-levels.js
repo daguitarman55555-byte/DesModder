@@ -16,6 +16,9 @@ const QE_C = 1.602176634e-19,
 const levelsNow = () => window.levelSB?.() ?? null;
 const usesLevels = (c) =>
   ["geiger", "gastube", "photodiode"].includes(c.type) ||
+  Links.TYPES.has(c.type) ||
+  (c.type === "wavetank" && c.props.gas) ||
+  c.props.mat === "bond" ||
   (c.type === "teg" && c.props.fuel) ||
   (c.type === "gascyl" && c.props.level);
 const near = (c, type, reach = 10) => {
@@ -273,9 +276,11 @@ function levelPanel(c, box, button, row) {
     button(box, "Go to its nuclei", () => window.goLevel("nucleus"));
   if (c.type === "gastube")
     button(box, "Go to its atoms", () => window.goLevel("atom"));
+  Links.panel(c, box, button);
 }
 function levelLive(c, S, lines) {
   gasLive(c, S, lines);
+  Links.live(c, S, lines);
   if (usesLevels(c) && c.type !== "gascyl" && !levelsNow())
     lines.push("the lower level is loading");
   if (c.type === "dome")

@@ -1,0 +1,737 @@
+/*
+ * Making it quick to use: add a part where you point, a menu on the right button, keys,
+ * undo and redo for everything, numbers you drag, values when you hover, and systems
+ * that are kept in the browser or in a file.
+ */
+const Ease = (() => {
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  };
+  document.head.append(
+    Object.assign(el("style"), {
+      textContent: `
+      .ezbox{position:fixed;z-index:60;background:#fff;border:1px solid #cbd5e0;border-radius:8px;
+        box-shadow:0 8px 28px rgba(0,0,0,.18);font-size:13px;padding:5px;min-width:190px;max-height:340px;overflow:auto}
+      .ezbox input{width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #cbd5e0;border-radius:6px;font:inherit;margin-bottom:4px}
+      .ezbox button{display:flex;justify-content:space-between;gap:18px;width:100%;border:0;background:none;padding:6px 9px;
+        border-radius:5px;font:inherit;text-align:left;cursor:pointer;color:#1a202c}
+      .ezbox button:hover,.ezbox button.on{background:#ebf4ff}
+      .ezbox button:disabled{color:#a0aec0;background:none;cursor:default}
+      .ezbox i{font-style:normal;color:#718096;font-size:12px}
+      .ezbox hr{border:0;border-top:1px solid #edf2f7;margin:4px 0}
+      #ezTip{position:absolute;pointer-events:none;z-index:8;background:rgba(26,32,44,.92);color:#fff;border-radius:6px;
+        padding:4px 8px;font-size:12px;line-height:1.45;white-space:pre;display:none}
+      table.props td.drag{cursor:ew-resize;user-select:none;touch-action:none}
+      table.props td.drag:hover{color:#2b6cb0}
+      #ezFile .saved{display:flex;gap:4px}
+      #ezFile .saved button:first-child{flex:1;text-align:left}`,
+    })
+  );
+
+  // ---------------------------------------------------------------- what a system is
+  // these change by themselves while time runs: they are not the design
+  const FLOW = new Set(["sigma", "water", "mark", "firedAt"]);
+  const partsText = () =>
+    JSON.stringify(parts, (k, v) => (FLOW.has(k) ? undefined : v));
+  const design = () => ({ parts: partsText(), ckt: pack() });
+  const same = (a, b) => a.parts === b.parts && a.ckt === b.ckt;
+  const start = () => JSON.stringify(snapshot ?? {});
+
+  function putBack(d) {
+    const machine = d.parts !== partsText();
+    if (machine) {
+      saveState();
+      parts = JSON.parse(d.parts);
+      state = { ...JSON.parse(d.state), ...(playing ? state : {}) };
+      const ids = new Set(parts.map((p) => p.id));
+      for (const k of Object.keys(state))
+        if (!ids.has(k.split(":")[0])) delete state[k];
+      selected = null;
+      rebuild();
+      takeSnapshot();
+    }
+    if (d.ckt !== pack()) {
+      ckt.path = [];
+      ckt.sel.clear();
+      ckt.selWire = null;
+      unpack(d.ckt);
+      rewire();
+      if (!playing) Frames.reset();
+      chipPalette();
+    }
+    renderPanel();
+  }
+
+  // ---------------------------------------------------------------- undo and redo
+  let now = null;
+  const past = [],
+    next = [];
+  /** called after anything a person did: a step back is kept if the design is another one */
+  function mark() {
+    const d = design();
+    if (now && same(now, d)) return;
+    if (now) {
+      past.push(now);
+      let size = past.reduce((s, x) => s + x.parts.length + x.ckt.length, 0);
+      while (past.length > 200 || (size > 3e7 && past.length > 2)) {
+        const x = past.shift();
+        size -= x.parts.length + x.ckt.length;
+      }
+      next.length = 0;
+    }
+    now = { ...d, state: start() };
+    keepLast();
+  }
+  function step(from, to, word) {
+    mark();
+    const d = from.pop();
+    if (!d) return toast(`Nothing to ${word}.`);
+    to.push(now);
+    now = d;
+    putBack(d);
+    // what is there now, as it reads after being put back
+    now = { ...design(), state: d.state };
+    keepLast();
+  }
+  const undo = () => step(past, next, "undo"),
+    redo = () => step(next, past, "redo");
+  // the circuits' own list is not needed beside this one
+  remember = () => {};
+  undoCircuit = undo;
+  {
+    const load = loadPreset;
+    loadPreset = (name) => {
+      load(name);
+      now = null;
+      past.length = next.length = 0;
+      later();
+    };
+  }
+  let wait = 0,
+    pullNum = null;
+  const later = () => {
+    clearTimeout(wait);
+    // a number being dragged is one change, however many it passes through
+    wait = setTimeout(() => (pullNum ? later() : mark()), 60);
+  };
+  for (const kind of ["pointerup", "change", "drop", "keyup"])
+    window.addEventListener(kind, later, true);
+
+  // ---------------------------------------------------------------- keeping systems
+  const KEY = "mech-systems";
+  const kept = () => {
+    try {
+      return JSON.parse(localStorage.getItem(KEY)) ?? {};
+    } catch {
+      return {};
+    }
+  };
+  const store = (k, v) => {
+    try {
+      localStorage.setItem(k, v);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const whole = () => ({
+    is: "mechanics-builder",
+    version: 1,
+    ...design(),
+    state: start(),
+    nextId,
+    env: { g, air: env.air, wind: env.wind, collide: env.collide },
+    sun: ckt.sun,
+    view: [...view],
+    note: presetNote,
+  });
+  function open(d) {
+    if (d?.is !== "mechanics-builder" || !d.parts || !d.ckt)
+      throw Error("not a system of this builder");
+    if (env.lent) setAir(...env.lent);
+    env.lent = null;
+    clearAll();
+    tanks.clear();
+    parts = JSON.parse(d.parts);
+    state = JSON.parse(d.state);
+    nextId = d.nextId;
+    presetNote = d.note ?? null;
+    const G = $("g");
+    G.value = d.env.g;
+    G.onchange({ target: G });
+    setAir(d.env.air, d.env.wind);
+    if (env.collide !== d.env.collide) $("collide").click();
+    unpack(d.ckt);
+    ckt.sun = d.sun;
+    rebuild();
+    rewire();
+    syncSun();
+    chipPalette();
+    takeSnapshot();
+    fitBounds(d.view);
+    renderPanel();
+    now = null;
+    past.length = next.length = 0;
+    mark();
+    playing = false;
+    syncPlay();
+  }
+  const tryOpen = (text) => {
+    try {
+      open(JSON.parse(text));
+    } catch {
+      toast("This file could not be opened as a system.");
+    }
+  };
+  let lastWait = 0;
+  function keepLast() {
+    clearTimeout(lastWait);
+    lastWait = setTimeout(() => {
+      if (parts.length || ckt.comps.length)
+        store("mech-last", JSON.stringify(whole()));
+    }, 1500);
+  }
+  const before = (() => {
+    try {
+      return localStorage.getItem("mech-last");
+    } catch {
+      return null;
+    }
+  })();
+  const fileBox = el("details", "pop");
+  fileBox.innerHTML = `<summary>File</summary><div id="ezFile"></div>`;
+  $("bar").append(fileBox);
+  function drawFile() {
+    const box = $("ezFile"),
+      list = kept();
+    box.replaceChildren();
+    const btn = (into, text, f, title = "") => {
+      const b = el("button", "", text);
+      b.title = title;
+      b.onclick = f;
+      into.append(b);
+      return b;
+    };
+    const name = el("input");
+    name.placeholder = "name of this system";
+    const save = () => {
+      const n = name.value.trim();
+      if (!n) return name.focus();
+      const all = { ...kept(), [n]: whole() };
+      toast(
+        store(KEY, JSON.stringify(all))
+          ? `Saved “${n}” in this browser.`
+          : "This browser has no room left for it. Download it as a file instead."
+      );
+      drawFile();
+    };
+    name.onkeydown = (e) => e.key === "Enter" && save();
+    box.append(name);
+    btn(box, "Save in this browser", save);
+    for (const n of Object.keys(list)) {
+      const r = el("div", "saved");
+      btn(r, n, () => {
+        fileBox.open = false;
+        open(list[n]);
+      });
+      btn(
+        r,
+        "×",
+        () => {
+          const all = kept();
+          delete all[n];
+          store(KEY, JSON.stringify(all));
+          drawFile();
+        },
+        `forget “${n}”`
+      );
+      box.append(r);
+    }
+    box.append(el("hr"));
+    if (before)
+      btn(box, "Go on with last time's", () => {
+        fileBox.open = false;
+        tryOpen(before);
+      });
+    btn(box, "Download as a file", () => {
+      const a = el("a");
+      a.href = URL.createObjectURL(
+        new Blob([JSON.stringify(whole())], { type: "application/json" })
+      );
+      a.download = `${name.value.trim() || "system"}.mech.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    });
+    btn(box, "Open a file…", () => {
+      const f = Object.assign(el("input"), { type: "file", accept: ".json" });
+      f.onchange = async () => {
+        if (!f.files[0]) return;
+        fileBox.open = false;
+        tryOpen(await f.files[0].text());
+      };
+      f.click();
+    });
+  }
+  fileBox.addEventListener("toggle", () => fileBox.open && drawFile());
+
+  // ---------------------------------------------------------------- small boxes on the page
+  let box = null;
+  const shut = () => {
+    box?.remove();
+    box = null;
+  };
+  function openBox(x, y) {
+    shut();
+    box = el("div", "ezbox");
+    document.body.append(box);
+    box.at = [x, y];
+    return box;
+  }
+  const settle = () => {
+    const r = box.getBoundingClientRect(),
+      [x, y] = box.at;
+    box.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 6)) + "px";
+    box.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 6)) + "px";
+  };
+  window.addEventListener(
+    "pointerdown",
+    (e) => box && !box.contains(e.target) && shut(),
+    true
+  );
+
+  // ---------------------------------------------------------------- add where you point
+  const recent = [];
+  function things() {
+    const out = [];
+    for (const [k, v] of Object.entries(E.PARTS))
+      out.push([v.name, "machine", (m) => place(k, m)]);
+    for (const [k, v] of Object.entries(Circuit.PARTS))
+      if (v.group && v.name && k !== "chip" && k !== "label")
+        out.push([v.name, v.group, (m) => placeCircuit(k, m)]);
+    for (const n of ckt.defs.keys())
+      out.push([n, "your chips", (m) => placeCircuit("chip:" + n, m)]);
+    for (const n of Object.keys(PRESETS))
+      out.push([n, "example", () => loadPreset(n)]);
+    return out;
+  }
+  /** how well a name answers what was typed: all words, best at the start of a word */
+  function score(name, group, words) {
+    const n = name.toLowerCase();
+    let s = 0;
+    for (const w of words) {
+      const i = n.indexOf(w);
+      if (i === 0) s += 4;
+      else if (i > 0) s += /\W/.test(n[i - 1]) ? 3 : 1;
+      else if (group.toLowerCase().includes(w)) s += 0.5;
+      else return 0;
+    }
+    return s - n.length / 1000 - (group === "example" ? 0.9 : 0);
+  }
+  function add(x, y) {
+    const r = calcHost.getBoundingClientRect(),
+      m = calc.pixelsToMath({ x: x - r.left, y: y - r.top }),
+      b = openBox(x, y),
+      inp = el("input"),
+      list = el("div"),
+      all = things();
+    inp.placeholder = "Add a part… (type a few letters)";
+    b.append(inp, list);
+    let at = 0,
+      shown = [];
+    const draw = () => {
+      const words = inp.value.toLowerCase().split(/\s+/).filter(Boolean);
+      shown = words.length
+        ? all
+            .map((t) => [score(t[0], t[1], words), t])
+            .filter((t) => t[0] > 0)
+            .sort((p, q) => q[0] - p[0])
+            .slice(0, 9)
+            .map((t) => t[1])
+        : [
+            ...recent.map((n) => all.find((t) => t[0] === n)).filter(Boolean),
+            ...["Joint", "Bar", "Battery", "Cart", "Track with runners"]
+              .filter((n) => !recent.includes(n))
+              .map((n) => all.find((t) => t[0] === n))
+              .filter(Boolean),
+          ].slice(0, 9);
+      at = Math.min(at, Math.max(0, shown.length - 1));
+      list.replaceChildren(
+        ...shown.map(([n, g], i) => {
+          const q = el("button", i === at ? "on" : "");
+          q.append(el("span", "", n), el("i", "", g));
+          q.onclick = () => put(i);
+          return q;
+        })
+      );
+      if (!shown.length) list.append(el("i", "", " nothing by that name"));
+      settle();
+    };
+    const put = (i) => {
+      const t = shown[i];
+      if (!t) return;
+      shut();
+      if (t[1] !== "example") {
+        const k = recent.indexOf(t[0]);
+        if (k >= 0) recent.splice(k, 1);
+        recent.unshift(t[0]);
+        recent.length = Math.min(recent.length, 5);
+      }
+      t[2](m);
+      later();
+    };
+    inp.oninput = () => ((at = 0), draw());
+    inp.onkeydown = (e) => {
+      if (e.key === "ArrowDown") at = Math.min(shown.length - 1, at + 1);
+      else if (e.key === "ArrowUp") at = Math.max(0, at - 1);
+      else if (e.key === "Enter") put(at);
+      else if (e.key === "Escape") shut();
+      else return;
+      e.preventDefault();
+      if (box) draw();
+    };
+    draw();
+    inp.focus();
+  }
+  const mouse = { x: innerWidth / 2, y: innerHeight / 2 };
+  window.addEventListener("pointermove", (e) => {
+    mouse.x = e.clientX;
+    mouse.y = e.clientY;
+  });
+  /** the circuit's part under the pointer, the one that a press would take */
+  function under(e) {
+    const m = toMath(e),
+      l = [...sheet().comps].reverse().filter((c) => inside(c, [m.x, m.y]));
+    return (
+      l.find((c) => c.type === "joint") ??
+      l.find((c) => !["jelly", "slope"].includes(c.type)) ??
+      l[0]
+    );
+  }
+  calcHost.addEventListener(
+    "dblclick",
+    (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      if (ropeDraft || under(e) || pinNear(e) || wireNear(e)) return;
+      if (!ckt.path.length && hit(e)) return;
+      add(e.clientX, e.clientY);
+    },
+    true
+  );
+
+  // ---------------------------------------------------------------- copy and paste
+  let clip = null;
+  function copy() {
+    const s = sheet(),
+      mine = s.comps.filter((c) => ckt.sel.has(c.id));
+    if (!mine.length) return false;
+    for (const c of Frames.withEnds(mine)) if (!mine.includes(c)) mine.push(c);
+    const ids = new Set(mine.map((c) => c.id));
+    clip = {
+      comps: mine.map(({ S, n, ins, vin, at, scope, wet, ...c }) => ({
+        ...c,
+        props: { ...c.props },
+      })),
+      wires: s.wires.filter((W) => ids.has(W[0][0]) && ids.has(W[1][0])),
+    };
+    return true;
+  }
+  function paste(m) {
+    if (!clip) return toast("Nothing was copied yet.");
+    const s = sheet(),
+      as = new Map(),
+      free = clip.comps.filter((c) => !c.a),
+      X = free.reduce((q, c) => q + c.x, 0) / (free.length || 1),
+      Y = free.reduce((q, c) => q + c.y, 0) / (free.length || 1),
+      dx = snap(m.x - X),
+      dy = snap(m.y - Y),
+      made = [];
+    for (const c of clip.comps) {
+      const id = "c" + ckt.next++;
+      as.set(c.id, id);
+      made.push({ ...c, id, x: c.x + dx, y: c.y + dy, props: { ...c.props } });
+    }
+    s.comps.push(...made);
+    for (const [a, b, ...f] of clip.wires)
+      s.wires.push([[as.get(a[0]), a[1]], [as.get(b[0]), b[1]], ...f]);
+    Frames.relink(made, as);
+    ckt.sel = new Set(as.values());
+    selected = null;
+    editedCircuit();
+    renderPanel();
+  }
+  const remove = () => {
+    if (deleteChosen()) return true;
+    if (!selected) return false;
+    removePart(selected);
+    renderPanel();
+    return true;
+  };
+  function fit() {
+    const b = ckt.comps.length ? circuitBox() : [1e9, -1e9, 1e9, -1e9];
+    for (const p of parts) {
+      const at = posOf(p.id);
+      if (!at) continue;
+      const r = Math.max(0.4, p.props.Rb ?? 0, p.props.R ?? 0);
+      b[0] = Math.min(b[0], at[0] - r);
+      b[1] = Math.max(b[1], at[0] + r);
+      b[2] = Math.min(b[2], at[1] - r);
+      b[3] = Math.max(b[3], at[1] + r);
+    }
+    if (!(b[1] > b[0])) return;
+    const pad = 0.08 * Math.max(b[1] - b[0], b[3] - b[2]) + 0.2;
+    fitBounds([b[0] - pad, b[1] + pad, b[2] - pad, b[3] + pad]);
+  }
+  const everything = () => {
+    ckt.sel = new Set(sheet().comps.map((c) => c.id));
+    selected = null;
+    renderPanel();
+  };
+
+  // ---------------------------------------------------------------- the menu
+  calcHost.addEventListener(
+    "contextmenu",
+    (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const c = under(e),
+        p = !c && !ckt.path.length ? hit(e) : null,
+        W = !c && !p ? wireNear(e) : null,
+        m = toMath(e),
+        b = openBox(e.clientX, e.clientY);
+      if (c && !ckt.sel.has(c.id)) ckt.sel = new Set([c.id]);
+      if (c || W) selected = null;
+      if (W) {
+        ckt.sel.clear();
+        ckt.selWire = W;
+      }
+      if (p) {
+        ckt.sel.clear();
+        selected = p.id;
+      }
+      renderPanel();
+      const line = (text, key, f, off = false) => {
+        const q = el("button");
+        q.append(el("span", "", text), el("i", "", key));
+        q.disabled = off;
+        q.onclick = () => {
+          shut();
+          f();
+          later();
+        };
+        b.append(q);
+      };
+      if (c) {
+        line("Copy", "Ctrl+C", copy);
+        line("Copy beside it", "Ctrl+D", copyChosen);
+        line("Turn", "R", turnChosen);
+        if (c.type === "chip") line("Look inside", "", () => openChip(c));
+      }
+      if (c || p || W) {
+        line("Delete", "Del", remove);
+        b.append(el("hr"));
+      }
+      line("Add a part here…", "/", () => add(e.clientX, e.clientY));
+      line("Paste here", "Ctrl+V", () => paste(m), !clip);
+      b.append(el("hr"));
+      line("Undo", "Ctrl+Z", undo, !past.length);
+      line("Redo", "Ctrl+Y", redo, !next.length);
+      line(playing ? "Pause" : "Play", "Space", () => $("play").click());
+      line("Fit to the page", "F", fit);
+      settle();
+    },
+    true
+  );
+
+  // ---------------------------------------------------------------- keys
+  const KEYS = [
+    ["Double-click, or /", "add a part where you point"],
+    ["Right-click", "what you can do with it"],
+    ["Space", "play or pause"],
+    ["Ctrl+Z, Ctrl+Y", "undo, redo: machines and circuits"],
+    ["Ctrl+C, X, V", "copy, cut, paste"],
+    ["Ctrl+D", "a copy beside it"],
+    ["Ctrl+A", "choose everything in the circuit"],
+    ["Shift+drag", "choose with a box"],
+    ["Arrows", "move what is chosen; with Shift, five steps"],
+    ["R", "turn it"],
+    ["F", "fit to the page"],
+    ["Drag a number's name", "change it; with Shift, finely"],
+    ["Alt+drag", "move a joint's design while time runs"],
+  ];
+  function help() {
+    const b = openBox(innerWidth / 2 - 190, 90);
+    for (const [k, t] of KEYS) {
+      const q = el("button");
+      q.append(el("b", "", k), el("i", "", t));
+      b.append(q);
+    }
+    settle();
+  }
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || ropeDraft) return;
+      if (window.levelHidden && !window.levelHidden()) return;
+      const ctrl = e.ctrlKey || e.metaKey,
+        k = e.key.toLowerCase(),
+        arrow = {
+          arrowleft: [-1, 0],
+          arrowright: [1, 0],
+          arrowup: [0, 1],
+          arrowdown: [0, -1],
+        }[k];
+      if (box && k === "escape") shut();
+      else if (ctrl && k === "z") (e.shiftKey ? redo : undo)();
+      else if (ctrl && k === "y") redo();
+      else if (ctrl && k === "c" && ckt.sel.size) copy();
+      else if (ctrl && k === "x" && ckt.sel.size) copy() && deleteChosen();
+      else if (ctrl && k === "v" && clip)
+        paste(toMath({ clientX: mouse.x, clientY: mouse.y }));
+      else if (ctrl && k === "a" && sheet().comps.length) everything();
+      else if (ctrl || e.altKey) return;
+      else if (k === " ") $("play").click();
+      else if (k === "/") add(mouse.x, mouse.y);
+      else if (k === "?") help();
+      else if (k === "f") fit();
+      else if (k === "delete" || k === "backspace") {
+        if (!remove()) return;
+      } else if (arrow && ckt.sel.size) {
+        const s = ckt.u * (e.shiftKey ? 5 : 1),
+          l = Frames.withEnds(sheet().comps.filter((c) => ckt.sel.has(c.id)));
+        for (const c of l) {
+          c.x = snap(c.x + arrow[0] * s);
+          c.y = snap(c.y + arrow[1] * s);
+        }
+        if (l.some(Frames.has)) Frames.wire(l.some((c) => c.type !== "slope"));
+        ckt.trees = null;
+      } else return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    },
+    true
+  );
+
+  // ---------------------------------------------------------------- numbers you drag
+
+  const numberOf = (td) =>
+    td?.parentNode.querySelector("input[type=number]:not(:disabled)");
+  $("panel").addEventListener("pointerover", (e) => {
+    const td = e.target.closest?.("table.props td:first-child");
+    if (td && numberOf(td)) {
+      td.classList.add("drag");
+      td.title = "drag sideways to change it";
+    }
+  });
+  $("panel").addEventListener("pointerdown", (e) => {
+    const td = e.target.closest?.("table.props td:first-child"),
+      inp = numberOf(td);
+    if (!inp || e.button) return;
+    const rows = [...$("panel").querySelectorAll("table.props tr")];
+    pullNum = {
+      row: rows.indexOf(td.parentNode),
+      x: e.clientX,
+      v: parseFloat(inp.value) || 0,
+    };
+    $("panel").setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  const setNum = () => {
+    const p = pullNum;
+    if (!p || p.to === undefined) return;
+    p.due = 0;
+    // the panel may have been drawn anew: the row is found by its place
+    const tr = $("panel").querySelectorAll("table.props tr")[p.row],
+      inp = tr && numberOf(tr.firstChild);
+    if (!inp || +inp.value === p.to) return;
+    inp.value = p.to;
+    inp.dispatchEvent(new Event("change"));
+  };
+  $("panel").addEventListener("pointermove", (e) => {
+    const p = pullNum;
+    if (!p) return;
+    const d = (e.clientX - p.x) * (e.shiftKey ? 0.1 : 1);
+    if (Math.abs(d) < 2 && p.to === undefined) return;
+    // a hundred points to the right: about twice as much. From nought: tenths
+    const size = Math.abs(p.v) || 1,
+      to = p.v ? p.v + size * (d > 0 ? 2 ** (d / 100) - 1 : d / 100) : d / 20;
+    p.to = +to.toPrecision(3);
+    p.due ||= setTimeout(setNum, 40);
+  });
+  $("panel").addEventListener("pointerup", () => {
+    clearTimeout(pullNum?.due);
+    setNum();
+    pullNum = null;
+  });
+
+  // ---------------------------------------------------------------- values as you hover
+  const tip = el("div");
+  tip.id = "ezTip";
+  $("graph").append(tip);
+  let over = null;
+  function describe(c) {
+    const out = [Circuit.PARTS[c.type].name],
+      b = ckt.board && ckt.at?.get(prefix() + c.id);
+    if (c.type === "chip") out[0] = c.props.def.name;
+    if (b?.n && Circuit.pinsOf(c).length === 2) {
+      const v = ckt.board.v(b),
+        i = ckt.board.current(b);
+      if (Number.isFinite(v)) out.push(short(v, "V"));
+      if (Number.isFinite(i)) out.push(short(i, "A"));
+    } else if (Frames.has(c) || Extra.has(c)) {
+      const l = [];
+      Frames.has(c) ? Frames.live(c, l) : Extra.live(c, l);
+      out.push(...l.filter(Boolean).slice(0, 3));
+    }
+    return out.join("\n");
+  }
+  calcHost.addEventListener("pointermove", (e) => {
+    over = e.buttons || e.pointerType === "touch" ? null : e;
+  });
+  calcHost.addEventListener("pointerleave", () => (over = null));
+  setInterval(() => {
+    const c =
+      over && !box && !ropeDraft && ckt.comps.length ? under(over) : null;
+    if (!c || c.type === "label") {
+      if (tip.style.display !== "none") tip.style.display = "none";
+      return;
+    }
+    let text;
+    try {
+      text = describe(c);
+    } catch {
+      text = Circuit.PARTS[c.type].name;
+    }
+    if (tip.textContent !== text) tip.textContent = text;
+    const r = $("graph").getBoundingClientRect();
+    tip.style.display = "block";
+    tip.style.left =
+      Math.min(over.clientX - r.left + 16, r.width - tip.offsetWidth - 6) +
+      "px";
+    tip.style.top =
+      Math.min(over.clientY - r.top + 18, r.height - tip.offsetHeight - 6) +
+      "px";
+  }, 120);
+
+  $("hint").innerHTML =
+    "Double-click to add a part · drag to move it · right-click for more · <b>?</b> for keys";
+  later();
+  return {
+    undo,
+    redo,
+    mark,
+    add,
+    open,
+    whole,
+    fit,
+    copy,
+    paste,
+    KEYS,
+    past,
+    next,
+  };
+})();

@@ -201,6 +201,36 @@
       u: (r, a) => 1 / Math.sqrt(r * r + a * a),
     },
   };
+  // surface temperatures, K
+  const HOT = {
+    sun: 5772,
+    red: 2992,
+    blue: 28000,
+    wd: 25000,
+    siriusA: 9845,
+    vega: 9600,
+    acenA: 5804,
+    acenB: 5207,
+    proxima: 2992,
+    barnard: 3195,
+    trappist: 2566,
+    arcturus: 4286,
+    aldebaran: 3900,
+    betel: 3500,
+    rigel: 12100,
+    siriusB: 25000,
+  };
+  /** the share of a disc of radius a that one of radius b hides, their middles d apart */
+  const covered = (a, b, d) => {
+    if (d >= a + b) return 0;
+    if (d <= Math.abs(a - b)) return Math.min(1, (b / a) ** 2);
+    const u = Math.acos((d * d + a * a - b * b) / (2 * d * a)),
+      v = Math.acos((d * d + b * b - a * a) / (2 * d * b));
+    return (
+      (a * a * (u - Math.sin(2 * u) / 2) + b * b * (v - Math.sin(2 * v) / 2)) /
+      (Math.PI * a * a)
+    );
+  };
   const SP = {
     name: "Space",
     view: 1.1e9,
@@ -772,6 +802,35 @@
         }
     },
     /** how fast a body's own clock runs, next to one far away */
+    /** W/m² on a body from every star whose surface is known, less what stands before it */
+    lightAt(name) {
+      const p = this.b.find((q) => q.name === name);
+      if (!p || !this.b.some((q) => HOT[q.k] && q !== p)) return null;
+      let sum = 0;
+      for (const s of this.b) {
+        const Ts = HOT[s.k];
+        if (!Ts || s === p) continue;
+        const dx = s.x - p.x,
+          dy = s.y - p.y,
+          d = Math.hypot(dx, dy),
+          rs = s.R / d;
+        let open = 1;
+        for (const o of this.b) {
+          if (o === s || o === p) continue;
+          const u = o.x - p.x,
+            v = o.y - p.y,
+            l = Math.hypot(u, v);
+          if (l >= d || u * dx + v * dy <= 0) continue;
+          open -= covered(
+            rs,
+            o.R / l,
+            Math.asin(Math.min(1, Math.abs(u * dy - v * dx) / (l * d)))
+          );
+        }
+        sum += 5.670374419e-8 * Ts ** 4 * rs * rs * Math.max(0, open);
+      }
+      return sum;
+    },
     clockRate(p) {
       let phi = 0,
         A = null,

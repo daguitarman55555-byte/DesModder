@@ -191,15 +191,40 @@ other (they hang in different planes); blocks do not tip or spin; only balls
 break (see Materials below); a bob feels the water as lumped buoyancy, added mass
 and drag.
 
+## Bars, tracks, spin and waves (2026-12-22)
+
+- **Joints and bars** (`frames-core.js`, `frames.js`). Bars, beams, ropes, coil springs,
+  actuators and cranks between joints; closed loops allowed. The step is an exact
+  energy-momentum midpoint rule: a four-bar linkage keeps its energy to 2e-12 over 20 s.
+  A bar breaks by buckling (Euler) or by its strength. _Its own tones_ gives the
+  frequencies. Rigid frames start settled under their load.
+- **Soft blocks and slopes.** Triangles of neo-Hookean rubber; contact with friction.
+  They touch slopes, the ground and each other. Bars and joints still pass through them.
+- **Tracks** (`extra.js`). Things that slide or roll on a slope, an arc, a cycloid or a
+  loop, slip when the grip is not enough, and leave the track when it stops pushing.
+- **Spinning bodies in 3D.** The block that flips, and a top under gravity.
+- **Wave tanks.** Slits, a moving source, a mirror, a slower layer.
+- **Strained solids.** Plane stress around holes, slots, notches and arches.
+- **Links between levels** (`links.js`). A coil whose field bends the ions of the Beam
+  level and a cup that turns the ions it catches into a current; a flow cell for Cells;
+  a coil that sets the trap of Ultracold; sunlight from the star of the Space level; the
+  speed of sound from the gas of Molecules.
+
+## Quick to use (`ease.js`)
+
+- Double-click (or `/`) adds a part where you point. Right-click: what can be done.
+- One undo and redo for machines and circuits together. Copy, cut, paste, arrows.
+- Drag a number's name sideways to change it. Hover shows live values.
+- _File_ keeps systems in the browser or in a file. The state of the other levels is
+  not in them yet. `?` lists the keys.
+
 ## Not yet
 
-- Strings, a gas piston with heat flow, and optics (Rafael picked them; next round).
-- Inclines and curved tracks.
-- Closed loops; two-way water forces on the bobs.
 - The precise mode's speed: an interpreted double-double evaluator, about 10 minutes of computing per simulated second on the complete exam cart.
-- 3D.
+- 3D machines (only free spinning bodies are 3D).
 - Imported geometry.
 - Sending equations to graph rows.
+- Tried only in Chromium.
 
 ## Circuits
 

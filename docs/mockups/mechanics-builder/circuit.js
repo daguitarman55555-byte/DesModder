@@ -103,6 +103,8 @@ const wirePath = (W, s = sheet()) => {
 function sizeOf(c) {
   if (c.type === "label") return [0.35, 0.35];
   if (Optics.has(c)) return opticBox(c);
+  if (Frames.has(c)) return Frames.box(c);
+  if (Extra.has(c)) return Extra.box(c);
   if (c.type.startsWith("lev")) return LEV_BOX;
   if (c.type === "gascyl") return [5, 5.2];
   if (Hydro.has(c)) return hydroBox(c) ?? [1.4, 1];
@@ -127,6 +129,7 @@ function sizeOf(c) {
 }
 const inside = (c, at) => {
   if (Optics.has(c)) return insideOptic(c, at);
+  if (Frames.has(c)) return Frames.inside(c, at);
   const [hx, hy] = sizeOf(c),
     [a, b] = TURN[(c.r ?? 0) % 4],
     dx = (at[0] - c.x) / ckt.u,
@@ -379,6 +382,7 @@ function undoCircuit() {
   ckt.path = [];
   ckt.sel.clear();
   rewire();
+  if (!playing) Frames.reset();
   chipPalette();
   renderPanel();
 }
@@ -423,12 +427,13 @@ function rewire() {
     ckt.board.W = old?.W;
     ckt.at = new Map(ckt.board.comps.map((c) => [c.id, c]));
     ckt.machines = ckt.comps.filter((c) => Circuit.SPINS.has(c.type));
-    ckt.levels = ckt.comps.filter(usesLevels);
     ckt.spikes = ckt.board.comps.filter((c) => c.type === "spike");
-  } else ckt.machines = ckt.levels = ckt.spikes = [];
+  } else ckt.machines = ckt.spikes = [];
+  ckt.levels = ckt.comps.filter(usesLevels);
   if (ckt.levels.length) window.levelSB?.(true);
   ckt.trees = null;
   linkMachines();
+  Frames.wire();
 }
 const circuitEnv = {
   get sun() {
@@ -471,7 +476,7 @@ function lightOf(c) {
 }
 /** what a motor can turn: anything in the machines that rotates or rolls */
 function shafts() {
-  if (!sys) return [];
+  if (!sys) return Frames.cranks();
   const out = [];
   sys.coords.forEach((k, i) => {
     const p = byId(k.part);
@@ -490,7 +495,7 @@ function shafts() {
       add(`${name}: big gear`, 1);
     else if (k.slot === "al") add(`${name}: rotor`, 1);
   });
-  return out.filter((s) => Number.isFinite(s.per));
+  return [...out.filter((s) => Number.isFinite(s.per)), ...Frames.cranks()];
 }
 /** each linked motor's rotor and bearing join the equations of what it turns */
 function linkMachines() {
@@ -503,8 +508,9 @@ function linkMachines() {
   const all = shafts();
   for (const c of ckt.machines ?? []) {
     const s = c.type === "motor" && all.find((k) => k.key === c.link);
-    c.at = s ? { i: s.i, n: (c.props.ratio || 1) * s.per } : null;
-    if (!s) continue;
+    c.turns = !!s && s.i === undefined; // a crank, which is stepped with the bars
+    c.at = s && !c.turns ? { i: s.i, n: (c.props.ratio || 1) * s.per } : null;
+    if (!c.at) continue;
     x.on = true;
     x.m[s.i] += c.props.J * c.at.n ** 2;
     x.b[s.i] += c.props.b * c.at.n ** 2;
@@ -522,12 +528,14 @@ function stepCircuit(h) {
   stepLevels(h);
   if (ckt.spikes.length) feedRods(h);
   B.step(h);
+  Frames.withMotors(h);
   if (P.ext.on) P.ext.f.fill(0);
   for (const c of ckt.machines) {
     const S = c.S,
       p = c.props,
       M = p.K * (S.bar ?? 0);
     if (c.at) P.ext.f[c.at.i] += c.at.n * M;
+    else if (c.turns);
     else {
       // its own flywheel: J ω̇ = K i − b ω, exactly over the step
       const k = Math.exp((-p.b * h) / p.J);
@@ -545,6 +553,9 @@ function stepTaps(dt) {
   stepLightning(dt);
   stepLevitation(dt);
   stepGas(dt);
+  if (!Frames.net.motors) Frames.step(dt);
+  Extra.step(dt);
+  Links.step(dt);
   if (Hydro.net.comps?.length) {
     const n = Math.max(1, Math.ceil(dt / 0.004));
     for (let i = 0; i < n; i++) Hydro.step(dt / n);
@@ -614,6 +625,7 @@ function resetCircuit() {
     delete c.wet;
   }
   ckt.drops = [];
+  Frames.reset();
   resetLevitation();
   if (ckt.board) ckt.board.t = 0;
   if (ckt.board) ckt.board.W = undefined;
@@ -683,7 +695,7 @@ function placeCircuit(type, m) {
     }
     c = addComp("chip", m.x, m.y, { def });
   } else {
-    c = addComp(type, m.x, m.y);
+    c = Frames.has({ type }) ? Frames.put(type, m) : addComp(type, m.x, m.y);
     if (type === "label") c.props.name = "";
   }
   ckt.sel = new Set([c.id]);
@@ -779,11 +791,18 @@ function circuitDown(e) {
     calcHost.setPointerCapture(e.pointerId);
     return true;
   };
+  const root = Frames.grabPlus(e);
+  if (root) return take({ kind: "bar", root });
   const pin = pinNear(e);
   const joint = pin && compBy(pin[0]).type === "label";
   if (pin && !(joint && e.altKey))
     return take({ kind: "wire", from: pin, shift: e.shiftKey });
-  const c = [...s.comps].reverse().find((c) => inside(c, [m.x, m.y]));
+  const under = [...s.comps].reverse().filter((c) => inside(c, [m.x, m.y]));
+  // joints lie on their bars, and bars over what is wide
+  const c =
+    under.find((c) => c.type === "joint") ??
+    under.find((c) => !["jelly", "slope"].includes(c.type)) ??
+    under[0];
   if (c) {
     if (c.type === "button" && stateOf(c)) press(c, true);
     if (grabLev(c, m)) return take({ kind: "lev", c });
@@ -815,12 +834,21 @@ function circuitMove(e) {
   if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4) return true;
   if (!d.moved) {
     d.moved = true;
+    if (
+      d.kind === "part" &&
+      Frames.has(d.c) &&
+      playing &&
+      !e.altKey &&
+      ckt.sel.size < 2 &&
+      Frames.grab(d.c, m)
+    )
+      d.kind = "pull";
     if (d.kind === "part" && d.c.type !== "button") {
       remember();
       if (!ckt.sel.has(d.c.id)) ckt.sel = new Set([d.c.id]);
-      d.at = sheet()
-        .comps.filter((c) => ckt.sel.has(c.id))
-        .map((c) => [c, c.x, c.y]);
+      d.at = Frames.withEnds(
+        sheet().comps.filter((c) => ckt.sel.has(c.id))
+      ).map((c) => [c, c.x, c.y]);
     }
     if (d.kind === "branch") {
       remember();
@@ -832,12 +860,15 @@ function circuitMove(e) {
   d.m = m;
   if (d.kind === "lev") return moveLev(d.c, m);
   if (d.kind === "gas") return moveGas(d.c, m);
+  if (d.kind === "pull") return Frames.pull(m), true;
   if (d.kind === "aim") return moveOptic(d.c, m, e.shiftKey);
   if (d.at)
     for (const [c, x, y] of d.at) {
       c.x = snap(x + m.x - d.m0.x);
       c.y = snap(y + m.y - d.m0.y);
     }
+  if (d.at?.some(([c]) => Frames.has(c)))
+    Frames.wire(d.at.some(([c]) => c.type !== "slope"));
   if (d.kind === "wire") d.over = pinNear(e, 14);
   return true;
 }
@@ -849,6 +880,7 @@ function circuitUp(e) {
   cdrag = null;
   if (d.kind === "lev") dropLev(d.c);
   if (d.kind === "gas") gasState(d.c).hand = undefined;
+  if (d.kind === "pull") return Frames.letGo(), true;
   if (d.kind === "part" && d.c.type === "button") press(d.c, false);
   if (!d.moved) {
     const c = d.kind === "wire" ? compBy(d.from[0]) : d.c;
@@ -914,7 +946,14 @@ function circuitUp(e) {
     );
     selected = null;
     renderPanel();
-  } else if (d.at) renderPanel();
+  } else if (d.kind === "bar") {
+    Frames.draw1(d.root, toMath(e));
+    editedCircuit();
+    renderPanel();
+  } else if (d.at) {
+    Frames.dropped(d.at.map((x) => x[0]));
+    renderPanel();
+  }
   return true;
 }
 /** the drawing changed: every copy of an open chip runs the new one */
@@ -927,7 +966,9 @@ function deleteChosen() {
   remember();
   const s = sheet();
   if (ckt.selWire) s.wires = s.wires.filter((W) => W !== ckt.selWire);
-  s.comps = s.comps.filter((c) => !ckt.sel.has(c.id));
+  s.comps = s.comps.filter(
+    (c) => ![c.id, c.a, c.b].some((id) => id && ckt.sel.has(id))
+  );
   s.wires = s.wires.filter(
     (W) => !ckt.sel.has(W[0][0]) && !ckt.sel.has(W[1][0])
   );
@@ -948,6 +989,8 @@ function copyChosen() {
   if (!mine.length) return;
   remember();
   const as = new Map();
+  // a bar needs its joints
+  for (const c of Frames.withEnds(mine)) if (!mine.includes(c)) mine.push(c);
   for (const { S, n, ins, vin, at, ...c } of mine) {
     const id = "c" + ckt.next++;
     as.set(c.id, id);
@@ -962,6 +1005,10 @@ function copyChosen() {
   for (const [a, b, ...f] of [...s.wires])
     if (as.has(a[0]) && as.has(b[0]))
       s.wires.push([[as.get(a[0]), a[1]], [as.get(b[0]), b[1]], ...f]);
+  Frames.relink(
+    s.comps.filter((c) => [...as.values()].includes(c.id)),
+    as
+  );
   ckt.sel = new Set(as.values());
   editedCircuit();
   renderPanel();
@@ -1079,6 +1126,8 @@ function drawCircuit(m, dt) {
   const k = ckt.u * m.scale, // pixels a grid step
     B = ckt.board;
   octx.lineJoin = octx.lineCap = "round";
+  Extra.drawAll(m, dt);
+  Frames.drawAll(m);
   // wires, in one path a colour
   const T =
     (B || Hydro.net.hoses.size) && k > 3 && !show ? wireCurrents() : null;
@@ -1166,6 +1215,15 @@ function drawDraft(m, k) {
     octx.setLineDash([4, 3]);
     octx.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]);
     octx.setLineDash([]);
+  }
+  if (d.kind === "bar" && d.m) {
+    const to = Frames.jointNear([d.m.x, d.m.y], d.root);
+    octx.strokeStyle = SEL;
+    octx.lineWidth = 3;
+    octx.beginPath();
+    octx.moveTo(...m.px(...Frames.now(d.root)));
+    octx.lineTo(...m.px(...(to ? Frames.now(to) : [d.m.x, d.m.y])));
+    octx.stroke();
   }
   if (d.kind !== "wire" || !d.m) return;
   const A = d.shift ? groupOf(d.from) : [d.from],
@@ -1722,6 +1780,7 @@ function drawComp(m, c, k) {
   if (c.type.startsWith("lev")) return drawLev(c, X, Y, k);
   if (c.type === "gascyl") return drawGas(c, X, Y, k);
   if (Optics.has(c)) return drawOptic(c, X, Y, m);
+  if (Frames.has(c) || Extra.has(c)) return; // drawn before the wires
   if (c.type === "tunnel") return Tunnel.draw(c, X, Y, k, m.dt ?? 0);
   const S = stateOf(c),
     [a, b] = TURN[(c.r ?? 0) % 4],
@@ -2032,6 +2091,7 @@ function circuitPanel(section, para) {
     el.onchange = () => {
       c.link = el.value || null;
       linkMachines();
+      Frames.wire();
     };
     row("turns", el);
   }
@@ -2039,6 +2099,8 @@ function circuitPanel(section, para) {
   gasPanel(c, box, button, row);
   opticPanel(c, box, button, row);
   windPanel(c, row);
+  if (Frames.has(c)) Frames.panel(c, box, button, row);
+  if (Extra.has(c)) Extra.panel(c, box, button, row);
   matterPanel(c, box, button, row);
   if (c.type.startsWith("lev")) levPanel(c, box, button);
   box.append(table);
@@ -2091,6 +2153,8 @@ function circuitLive() {
     if (c) opticLive(c, lines);
     if (c) hydroLive(c, lines);
     if (c) windLive(c, lines);
+    if (c) Frames.live(c, lines);
+    if (c) Extra.live(c, lines);
     el.textContent = lines.join("\n");
     return;
   }

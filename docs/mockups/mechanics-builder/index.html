@@ -614,6 +614,11 @@
     <script src="gas.js"></script>
     <script src="pipes.js"></script>
     <script src="wind.js"></script>
+    <script src="frames-core.js"></script>
+    <script src="frames.js"></script>
+    <script src="extra.js"></script>
+    <script src="links.js"></script>
+    <script src="demos.js"></script>
     <script src="optics.js"></script>
     <script src="optics-parts.js"></script>
     <script>
@@ -3403,6 +3408,14 @@
         if (w2 / h2 < aspect) w2 = h2 * aspect;
         else h2 = w2 / aspect;
         view = [cx - w2, cx + w2, cy - h2, cy + h2];
+        // Desmos lays the page out anew each time, so not when it is there already
+        const now = calc.graphpaperBounds.mathCoordinates;
+        if (
+          [now.left, now.right, now.bottom, now.top].every(
+            (x, i) => Math.abs(x - view[i]) < 1e-9 * w2
+          )
+        )
+          return;
         calc.setMathBounds({
           left: view[0],
           right: view[1],
@@ -3481,6 +3494,7 @@
         ["Levels, lightning, magnets", "Levels that work together"],
         ["Matter, water and wind", "Things that break"],
         ["Light", "A prism splits sunlight"],
+        ["Bars, tracks, spin and waves", "An engine: crank, rod and piston"],
       ];
       {
         // each group starts at the example named, and runs to the next one
@@ -3559,8 +3573,10 @@
           window.roomG?.();
         }
       };
-      document.getElementById("sun").onchange = (e) =>
-        (ckt.sun = Math.max(0, parseFloat(e.target.value) || 0));
+      document.getElementById("sun").onchange = (e) => {
+        Links.leave(); // a number typed here is the person's own
+        ckt.sun = Math.max(0, parseFloat(e.target.value) || 0);
+      };
       circuitPalette();
       document.getElementById("collide").onclick = () =>
         setCollide(!env.collide);
@@ -3772,6 +3788,7 @@
           return L && L.nucleus?.o0 ? L : null;
         };
         window.goLevel = go;
+        window.levelHidden = () => fr.style.display !== "block";
         // a sample under the microscope is in this room, so it has this room's g
         window.roomG = () =>
           loaded && fr.contentWindow.postMessage({ roomG: g }, "*");
@@ -3783,8 +3800,9 @@
             const el = document.getElementById("g");
             el.value = +d.standOn.toPrecision(4);
             el.onchange({ target: el });
+            const sun = Links.standUnder(d.name);
             toast(
-              `Standing on ${d.name}: g = ${el.value} m/s² on every level.`
+              `Standing on ${d.name}: g = ${el.value} m/s² on every level${sun ? `, sunlight ${sun} W/m²` : ""}.`
             );
           }
           if (!d.atLevel) return;
@@ -3795,5 +3813,6 @@
         mark("human");
       })();
     </script>
+    <script src="ease.js"></script>
   </body>
 </html>

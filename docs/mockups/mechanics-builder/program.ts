@@ -331,7 +331,25 @@ function compileMany(
         .join("+")});`
   );
   lists.forEach((l, i) => lines.push(`${assign(i)}=${source(l, name)};`));
-  return new Function(args, lines.join("\n")) as any;
+  const size = lines.reduce((sum, l) => sum + l.length, 0);
+  if (size < 6000) return new Function(args, lines.join("\n")) as any;
+  // A browser takes seconds to make one very long function fast, but only an
+  // instant for the same work in short ones that share their sines and cosines.
+  const pieces: string[] = [];
+  let piece = "";
+  for (const l of lines) {
+    piece += l.replace(/^const /, "").replace(/\bh(\d+)\b/g, "H[$1]") + "\n";
+    if (piece.length > 2500) {
+      pieces.push(piece);
+      piece = "";
+    }
+  }
+  if (piece) pieces.push(piece);
+  return new Function(
+    `const H=new Float64Array(${harmonics.length});
+${pieces.map((c, i) => `function f${i}(${args}){${c}}`).join("\n")}
+return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
+  )() as any;
 }
 
 /** A double-double evaluator over the same layout. */

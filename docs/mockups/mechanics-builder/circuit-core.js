@@ -916,6 +916,7 @@ const Circuit = (() => {
             "npn",
             "nmos",
             "cell",
+            "cup",
           ].includes(c.type)
         );
         I.dirty = true;
@@ -1290,6 +1291,9 @@ const Circuit = (() => {
                 G(a, b, 1 / c.props.R, 0);
                 G(e, c.n[3], S.shut === false ? 1e-9 : 1e3, 0);
                 break;
+              case "cup":
+                G(a, b, 1e-10, S.Ic ?? 0); // links.js: what the beam brings
+                break;
               default:
                 G(a, b, this.conduct(c), 0);
             }
@@ -1351,7 +1355,12 @@ const Circuit = (() => {
         case "resistor":
         case "rod":
         case "gascyl":
+        case "bcoil":
+        case "flowcell":
+        case "trapcoil":
           return 1 / p.R;
+        case "cup":
+          return 1e-10;
         case "bar":
           return S.broken ? 1e-9 : 1 / (S.ohm || this.barOhm(c));
         case "film":
@@ -1512,6 +1521,8 @@ const Circuit = (() => {
         case "gastube":
         case "cell":
           return S.ij ?? 0;
+        case "cup":
+          return 1e-10 * v + (S.Ic ?? 0);
         default:
           return this.conduct(c) * v;
       }

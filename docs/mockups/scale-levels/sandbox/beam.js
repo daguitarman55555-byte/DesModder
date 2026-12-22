@@ -332,6 +332,7 @@
       this.parts.push(p);
       return p;
     },
+    chargeOf: (sp) => SPEC[sp]?.q ?? 0,
     field(x, y, t, list = this.things) {
       // B along z (T) and E in the plane (V/m) at a point, summed over every field you placed
       let B = 0,

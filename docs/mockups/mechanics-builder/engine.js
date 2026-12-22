@@ -4653,7 +4653,23 @@ var MechEngine = (() => {
         `const h${i}=Math.${h.kind === "c" ? "cos" : "sin"}(${h.combo.map(([s, k]) => (k === 1 ? name(s) : `${k}*${name(s)}`)).join("+")});`
     );
     lists.forEach((l, i) => lines.push(`${assign(i)}=${source(l, name)};`));
-    return new Function(args, lines.join("\n"));
+    const size = lines.reduce((sum, l) => sum + l.length, 0);
+    if (size < 6e3) return new Function(args, lines.join("\n"));
+    const pieces = [];
+    let piece = "";
+    for (const l of lines) {
+      piece += l.replace(/^const /, "").replace(/\bh(\d+)\b/g, "H[$1]") + "\n";
+      if (piece.length > 2500) {
+        pieces.push(piece);
+        piece = "";
+      }
+    }
+    if (piece) pieces.push(piece);
+    return new Function(
+      `const H=new Float64Array(${harmonics.length});
+${pieces.map((c, i) => `function f${i}(${args}){${c}}`).join("\n")}
+return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
+    )();
   }
   function ddMany(sys, exprs, pdd) {
     const n = sys.coords.length;

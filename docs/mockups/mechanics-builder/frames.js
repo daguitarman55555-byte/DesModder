@@ -1,0 +1,1663 @@
+/*
+ * Bars, beams, ropes, springs and rams between joints, on the page. frames-core.js moves
+ * them; this file turns the drawing into bodies, draws them, and says what they feel.
+ *
+ * Building: a bar comes with a joint at each end. Drop a joint on another and they are one.
+ * A chosen joint shows a +: pull a new bar out of it. While time runs, a drag pulls a joint
+ * as a hand would; while it stands still, a drag changes the design.
+ */
+const Frames = (() => {
+  const num = (label, unit, def, min) => ({ label, unit, def, min: min ?? 0 });
+  // Young's modulus (Pa), density, stress it bears pulled and pushed (Pa), damping ratio
+  const STOCK = {
+    steel: ["steel", 2.0e11, 7850, 4.0e8, 4.0e8],
+    alu: ["aluminium", 6.9e10, 2700, 2.7e8, 2.7e8],
+    ti: ["titanium", 1.14e11, 4430, 8.8e8, 8.8e8],
+    oak: ["oak, along the grain", 1.2e10, 720, 9.0e7, 5.0e7],
+    concrete: ["concrete", 3.0e10, 2400, 3.0e6, 3.0e7],
+    cfrp: ["carbon fibre", 1.35e11, 1600, 1.5e9, 1.2e9],
+    nylon: ["nylon", 3.0e9, 1140, 7.5e7, 7.5e7],
+    rubber: ["rubber", 5.0e6, 1100, 1.5e7, 1.5e7],
+  };
+  const TYPES = {
+    joint: {
+      name: "Joint",
+      props: { m: num("extra mass on it", "kg", 0) },
+    },
+    link: { name: "Bar", props: { d: num("thickness", "mm", 20, 0.01) } },
+    beam: {
+      name: "Beam that bends",
+      props: { d: num("thickness", "mm", 20, 0.01) },
+    },
+    cord: {
+      name: "Rope or string",
+      props: {
+        d: num("thickness", "mm", 6, 0.001),
+        slack: num("longer than the gap by", "%", 5, -50),
+      },
+    },
+    fspring: {
+      name: "Coil spring",
+      props: {
+        k: num("stiffness", "N/m", 400, 0),
+        c: num("damping", "N·s/m", 0.5, 0),
+        L: num("length at rest", "% of the gap", 100, 1),
+      },
+    },
+    actuator: {
+      name: "Ram that pushes and pulls",
+      props: {
+        d: num("thickness", "mm", 20, 0.01),
+        A: num("stroke, each way", "% of its length", 15, 0),
+        f: num("strokes a second", "Hz", 0.5, 0),
+        ph: num("starts at", "°", 0, -360),
+      },
+    },
+    crank: {
+      name: "Crank with a motor",
+      props: {
+        d: num("thickness", "mm", 20, 0.01),
+        rps: num("turns a second (− is clockwise)", "", 0.5, -1e3),
+        T: num("most torque", "N·m", 200, 0),
+      },
+    },
+    slope: {
+      name: "Floor or slope",
+      props: {
+        w: num("length", "m", 4, 0.01),
+        deg: num("tilt", "°", 0, -180),
+        mu: num("friction", "", 0.4, 0),
+      },
+    },
+    jelly: {
+      name: "Soft block",
+      props: {
+        w: num("width", "m", 1, 0.05),
+        h: num("height", "m", 0.75, 0.05),
+        E: num("Young's modulus", "kPa", 150, 0.01),
+        rho: num("density", "kg/m³", 1000, 1),
+        t: num("depth into the page", "m", 0.2, 1e-4),
+        tau: num("loss (delay of its push)", "ms", 4, 0),
+        nu: num("how little it shrinks (Poisson, up to 0.5)", "", 0.45, 0),
+      },
+    },
+  };
+  const STICK = new Set([
+      "link",
+      "beam",
+      "cord",
+      "fspring",
+      "actuator",
+      "crank",
+    ]),
+    STUFFED = new Set(["link", "beam", "cord", "actuator", "crank"]);
+  const has = (c) => c.type in TYPES;
+  const solid = (c) => {
+    const p = c.props,
+      own = p.mat === "bond" && bondStuff();
+    const [name, E, rho, pull, push] =
+        own || STOCK[p.mat ?? "steel"] || STOCK.steel,
+      r = (p.d * 1e-3) / 2,
+      A = Math.PI * r * r;
+    return { name, E, rho, pull, push, r, A, I: (Math.PI * r ** 4) / 4 };
+  };
+  /**
+   * What a crystal of the bond on the Bond level would be: one bond of stiffness 2Da² for
+   * every r₀² of cross-section. It breaks where the bond's pull is greatest, Da/2.
+   */
+  function bondStuff() {
+    const b = levelsNow()?.bond?.pieces?.find((q) => q.k === "morse");
+    if (!b) return null;
+    const eV = 1.602176634e-19,
+      a = b.a * 1e9, // the level counts in 1/nm
+      r0 = BOND_LENGTH,
+      k = 2 * b.D * eV * a * a,
+      top = (0.5 * b.D * eV * a) / (r0 * r0);
+    return [`the bond on the Bond level`, k / r0, 3510, top, top];
+  }
+  const BOND_LENGTH = 1.54e-10;
+
+  // ---------------------------------------------------------------- from drawing to bodies
+  const net = { bodies: [], at: new Map(), of: new Map(), floors: [], ms: 0 };
+  let hand = null;
+  const joints = () => ckt.comps.filter((c) => c.type === "joint");
+  const ends = (c) => [byIdC(c.a), byIdC(c.b)];
+  const byIdC = (id) => ckt.comps.find((c) => c.id === id);
+  const gap = (c) => {
+    const [a, b] = ends(c);
+    return Math.max(1e-6, Math.hypot(b.x - a.x, b.y - a.y));
+  };
+  /** in how many pieces a stick is worked out */
+  const pieces = (c) =>
+    c.type === "beam"
+      ? 12
+      : c.type === "cord"
+        ? Math.max(2, Math.min(60, c.n ?? 16))
+        : 1;
+  /** `fresh`: from the design, not from where things are now */
+  function wire(fresh = false) {
+    const was = net.at,
+      old = new Map(net.bodies.map((B) => [B, B]));
+    net.at = new Map();
+    net.of = new Map();
+    const comps = ckt.comps.filter(has),
+      ids = new Set(comps.map((c) => c.id));
+    // a stick whose joint is gone goes too
+    const lost = comps.filter(
+      (c) => STICK.has(c.type) && !(ids.has(c.a) && ids.has(c.b))
+    );
+    if (lost.length) {
+      const gone = new Set(lost);
+      ckt.comps = ckt.comps.filter((c) => !gone.has(c));
+    }
+    net.floors = [];
+    const nodes = [],
+      sticks = [],
+      bends = [],
+      tris = [],
+      name = [];
+    const index = new Map();
+    const node = (key, p) => {
+      const o = !fresh && was.get(key);
+      if (o && old.has(o.body)) {
+        const { x1, v } = o.body;
+        Object.assign(p, {
+          x: x1[2 * o.i],
+          y: x1[2 * o.i + 1],
+          vx: v[2 * o.i],
+          vy: v[2 * o.i + 1],
+        });
+      }
+      index.set(key, nodes.length);
+      name.push(key);
+      nodes.push(p);
+      return nodes.length - 1;
+    };
+    const live = comps.filter((c) => !lost.includes(c));
+    for (const c of live)
+      if (c.type === "joint")
+        node(c.id, {
+          x: c.x,
+          y: c.y,
+          m: c.props.m,
+          mi: 0,
+          hold: { pin: 2, slide: 1 }[c.props.hold] ?? 0,
+          ang: ((c.props.ang ?? 0) * Math.PI) / 180,
+          R: c.props.m > 0 ? ballR(c) : 0,
+          c,
+        });
+    const meets = new Map(); // at a stiff joint: the sticks that come in, as [node, dx, dy, c]
+    for (const c of live) {
+      if (!STICK.has(c.type)) continue;
+      const [A, B] = ends(c),
+        p = c.props,
+        n = pieces(c),
+        D = gap(c),
+        L =
+          c.type === "cord"
+            ? D * (1 + p.slack / 100)
+            : c.type === "fspring"
+              ? (D * p.L) / 100
+              : D,
+        l = L / n,
+        q = STUFFED.has(c.type) ? solid(c) : null;
+      c.S ??= {};
+      if (c.S.broken && n === 1) continue;
+      const list = [index.get(c.a)];
+      const at = n > 1 && L > D ? hang(A, B, n, l) : null; // a slack rope
+      for (let i = 1; i < n; i++) {
+        const u = i / n;
+        list.push(
+          node(`${c.id}#${i}`, {
+            x: at ? at[i][0] : A.x + u * (B.x - A.x),
+            y: at ? at[i][1] : A.y + u * (B.y - A.y),
+            m: 0,
+            hold: 0,
+            R: 0,
+          })
+        );
+      }
+      list.push(index.get(c.b));
+      for (let i = 0; i < n; i++) {
+        if (c.S.broken === i + 1 && n > 1) continue;
+        const m = q ? q.rho * q.A * l : 0,
+          k = q ? (q.E * q.A) / l : p.k,
+          s = {
+            a: list[i],
+            b: list[i + 1],
+            L: l,
+            m,
+            k,
+            c: q ? 0.03 * Math.sqrt(k * Math.max(m, 1e-9)) * 2 : p.c,
+            slack: c.type === "cord",
+            soft: c.type === "fspring",
+            wide: q ? 2 * q.r : 0,
+            of: c,
+            i,
+          };
+        if (c.type === "actuator")
+          s.beat = { A: p.A / 100, f: p.f, ph: (p.ph * Math.PI) / 180 };
+        if (c.type === "crank") {
+          s.spin = { om: 2 * Math.PI * p.rps, max: p.T };
+          c.S.stick = undefined;
+        }
+        sticks.push(s);
+      }
+      if (c.type === "beam" && q) {
+        const w = 1 / l,
+          EI = q.E * q.I,
+          tau = 2e-4;
+        for (let i = 1; i < n; i++)
+          if (c.S.broken !== i && c.S.broken !== i + 1)
+            bends.push({
+              c: EI / l,
+              tau,
+              tx: 0,
+              ty: 0,
+              w: [
+                [list[i - 1], w, 0],
+                [list[i], -2 * w, 0],
+                [list[i + 1], w, 0],
+              ],
+              of: c,
+              i,
+            });
+      }
+      if (q && c.type !== "cord") {
+        const stiff =
+          c.type === "beam" ? (2 * q.E * q.I) / l : (3 * q.E * q.I) / l;
+        for (const [J, i, j, far] of [
+          [A, list[0], list[1], B],
+          [B, list[n], list[n - 1], A],
+        ])
+          if (J.props.stiff) {
+            if (!meets.has(J)) meets.set(J, []);
+            meets
+              .get(J)
+              .push([i, j, (far.x - J.x) / D, (far.y - J.y) / D, l, stiff]);
+          }
+      }
+    }
+    for (const [J, list] of meets) {
+      if (J.props.hold === "pin")
+        for (const [i, j, x, y, l, k] of list)
+          bends.push({
+            c: k,
+            tau: 2e-4,
+            tx: x,
+            ty: y,
+            weld: true,
+            w: [
+              [i, -1 / l, 0],
+              [j, 1 / l, 0],
+            ],
+          });
+      else
+        for (let n = 1; n < list.length; n++) {
+          // the second's direction is the first's, turned by the angle they were drawn at
+          const [i, j, x, y, l, k] = list[0],
+            [, j2, x2, y2, l2, k2] = list[n],
+            co = x * x2 + y * y2,
+            si = x * y2 - y * x2;
+          bends.push({
+            c: 1 / (1 / k + 1 / k2),
+            tau: 2e-4,
+            tx: 0,
+            ty: 0,
+            weld: true,
+            w: [
+              [i, co / l - 1 / l2, si / l],
+              [j, -co / l, -si / l],
+              [j2, 1 / l2, 0],
+            ],
+          });
+        }
+    }
+    for (const c of live) if (c.type === "jelly") lattice(c, node, tris);
+    for (const c of ckt.machines ?? [])
+      if (c.type === "motor" && c.link?.startsWith("crank:")) {
+        const s = sticks.find((q) => q.of.id === c.link.slice(6));
+        if (!s) continue;
+        s.spin = { T: 0, om: 0, is: s.spin?.is ?? 0, motor: c };
+        nodes[s.b].mi = (c.props.J * (c.props.ratio || 1) ** 2) / s.L ** 2;
+      }
+    // what hangs together is one body; bodies apart are worked out apart
+    const up = nodes.map((_, i) => i);
+    const root = (i) => {
+      while (up[i] !== i) i = up[i] = up[up[i]];
+      return i;
+    };
+    for (const s of sticks) up[root(s.a)] = root(s.b);
+    for (const q of tris) for (const i of q.n) up[root(i)] = root(q.n[0]);
+    for (const b of bends) for (const [i] of b.w) up[root(i)] = root(b.w[0][0]);
+    const sets = new Map();
+    nodes.forEach((p, i) => {
+      const r = root(i);
+      if (!sets.has(r)) sets.set(r, { n: [], s: [], b: [], t: [] });
+      p.k = sets.get(r).n.push(i) - 1;
+    });
+    for (const s of sticks) sets.get(root(s.a)).s.push(s);
+    for (const b of bends) sets.get(root(b.w[0][0])).b.push(b);
+    for (const q of tris) sets.get(root(q.n[0])).t.push(q);
+    net.bodies = [];
+    for (const { n, s, b, t } of sets.values()) {
+      for (const q of s) [q.a, q.b] = [nodes[q.a].k, nodes[q.b].k];
+      for (const q of b) q.w = q.w.map(([i, x, y]) => [nodes[i].k, x, y]);
+      for (const q of t) q.n = q.n.map((i) => nodes[i].k);
+      const B = new FrameCore.Body(
+        n.map((i) => nodes[i]),
+        s,
+        b,
+        t
+      );
+      const same = !fresh && was.get(name[n[0]])?.body;
+      if (same) B.t = same.t;
+      n.forEach((i, k) => {
+        if (nodes[i].mi) B.addK(B.M, k, k, nodes[i].mi, 0, 0, nodes[i].mi);
+        net.at.set(name[i], { body: B, i: k });
+      });
+      for (const q of s) {
+        if (!net.of.has(q.of.id)) net.of.set(q.of.id, []);
+        net.of.get(q.of.id).push([B, q]);
+      }
+      // a frame that cannot move starts at rest under its load, not with a jolt
+      if (
+        !same &&
+        B.n &&
+        B.n < 120 &&
+        !B.sticks.some((s) => s.slack || s.beat || s.spin) &&
+        B.freedom().ways === 0
+      ) {
+        const x = B.x1.slice();
+        if (!B.settle({ g })) B.x1.set(x);
+        for (const s of B.sticks) s.L1 = undefined;
+      }
+      B.E0 = null;
+      net.bodies.push(B);
+    }
+    net.motors = net.bodies.some((B) => B.sticks.some((s) => s.spin?.motor));
+    for (const c of live)
+      if (c.type === "slope") {
+        const a = (c.props.deg * Math.PI) / 180,
+          [nx, ny] = [-Math.sin(a), Math.cos(a)],
+          s = Math.cos(a) * c.x + Math.sin(a) * c.y;
+        net.floors.push({
+          nx,
+          ny,
+          d: nx * c.x + ny * c.y,
+          mu: c.props.mu,
+          lo: s - c.props.w / 2,
+          hi: s + c.props.w / 2,
+          thick: 0.25,
+        });
+      }
+    if (hand) hand = null;
+  }
+  /**
+   * Where n links of length l hang at rest between A and B. Every link leans along the
+   * pull on it: sideways the same H all along, upwards one link's weight more each time.
+   */
+  function hang(A, B, n, l) {
+    const X = B.x - A.x,
+      Y = B.y - A.y,
+      f = X < 0 ? -1 : 1;
+    let H = 0.3 * n,
+      V = -n / 2;
+    const off = (h, v) => {
+      let x = -X * f,
+        y = -Y,
+        a = 0,
+        b = 0,
+        c = 0;
+      for (let i = 0; i < n; i++) {
+        const w = v + i + 0.5,
+          r = Math.hypot(h, w);
+        x += (l * h) / r;
+        y += (l * w) / r;
+        a += (l * w * w) / r ** 3;
+        b -= (l * h * w) / r ** 3;
+        c += (l * h * h) / r ** 3;
+      }
+      return [x, y, a, b, c];
+    };
+    for (let k = 0; k < 80; k++) {
+      const [x, y, a, b, c] = off(H, V),
+        d = a * c - b * b;
+      if (Math.hypot(x, y) < 1e-13) break;
+      const p = (c * x - b * y) / d,
+        q = (a * y - b * x) / d;
+      // half steps until it comes nearer
+      let s = 1;
+      while (
+        s > 1e-6 &&
+        (H - s * p <= 0 ||
+          Math.hypot(...off(H - s * p, V - s * q).slice(0, 2)) >
+            Math.hypot(x, y))
+      )
+        s /= 2;
+      H -= s * p;
+      V -= s * q;
+    }
+    const out = [[A.x, A.y]];
+    for (let i = 0; i < n; i++) {
+      const w = V + i + 0.5,
+        r = Math.hypot(H, w),
+        [x, y] = out[i];
+      out.push([x + (f * l * H) / r, y + (l * w) / r]);
+    }
+    return out;
+  }
+  const ballR = (c) =>
+    Math.min(0.25, Math.max(0.06, 0.075 * Math.cbrt(c.props.m)));
+  /** a soft block: a net of triangles, each of the material */
+  function lattice(c, node, tris) {
+    const p = c.props,
+      nx = Math.max(2, Math.round(p.w / Math.max(p.w / 9, p.h / 6))),
+      s = p.w / nx,
+      ny = Math.max(2, Math.round(p.h / (s * 0.8660254))),
+      dy = p.h / ny,
+      id = [];
+    c.S ??= {};
+    // every other row is half a step across, with one more at each edge
+    const xs = (j) =>
+      j % 2
+        ? [0, ...Array.from({ length: nx }, (_, i) => i + 0.5), nx]
+        : Array.from({ length: nx + 1 }, (_, i) => i);
+    const all = p.rho * p.w * p.h * p.t;
+    let shares = 0;
+    const share = (j, i, row) =>
+      (j % ny ? 1 : 0.5) *
+      ((i ? row[i] - row[i - 1] : 0) +
+        (i < row.length - 1 ? row[i + 1] - row[i] : 0));
+    for (let j = 0; j <= ny; j++)
+      xs(j).forEach((_, i, row) => (shares += share(j, i, row)));
+    for (let j = 0; j <= ny; j++)
+      id.push(
+        xs(j).map((x, i, row) =>
+          node(`${c.id}#${j}.${i}`, {
+            x: c.x - p.w / 2 + x * s,
+            y: c.y - p.h / 2 + j * dy,
+            m: (all * share(j, i, row)) / shares,
+            hold: c.props.held && j === ny ? 2 : 0,
+            R: 0,
+          })
+        )
+      );
+    // its outline, once round
+    const last = (j) => id[j].length - 1;
+    c.S.keys = [
+      ...id[0].map((_, i) => `0.${i}`),
+      ...id.slice(1, -1).map((_, j) => `${j + 1}.${last(j + 1)}`),
+      ...id[ny].map((_, i) => `${ny}.${last(ny) - i}`),
+      ...id.slice(1, -1).map((_, j) => `${ny - 1 - j}.0`),
+    ].map((k) => `${c.id}#${k}`);
+    // a flat sheet, free to grow thicker or thinner
+    const E = p.E * 1e3,
+      nu = Math.min(p.nu ?? 0.45, 0.5),
+      mu = E / (2 * (1 + nu)),
+      lam = (E * nu) / (1 - nu * nu),
+      at = (j, i) => [xs(j)[i] * s, j * dy];
+    const three = (A, B, C) => {
+      const [a, b, q] = [A, B, C].map((k) => at(...k)),
+        D = (b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0]);
+      tris.push({
+        n: [A, B, C].map(([j, i]) => id[j][i]),
+        G: [
+          b[1] - q[1],
+          q[0] - b[0],
+          q[1] - a[1],
+          a[0] - q[0],
+          a[1] - b[1],
+          b[0] - a[0],
+        ].map((x) => x / D),
+        V: (D / 2) * p.t,
+        mu,
+        lam,
+        eta: E * p.tau * 1e-3,
+        J: 1,
+        of: c,
+      });
+    };
+    for (let j = 0; j < ny; j++) {
+      const [a, b] = [xs(j), xs(j + 1)];
+      for (let i = 0, k = 0; i + 1 < a.length || k + 1 < b.length; )
+        if (k + 1 === b.length || (i + 1 < a.length && a[i + 1] <= b[k + 1]))
+          three([j, i], [j, ++i], [j + 1, k]);
+        else three([j, i], [j + 1, k + 1], [j + 1, k++]);
+    }
+  }
+
+  // ---------------------------------------------------------------- running
+  function world() {
+    const floors = env.collide
+      ? [
+          ...net.floors,
+          ...parts
+            .filter((p) => p.type === "ground")
+            .map((p) => ({
+              nx: 0,
+              ny: 1,
+              d: p.props.y,
+              mu: p.props.mu ?? 0.5,
+              lo: -1e9,
+              hi: 1e9,
+            })),
+        ]
+      : [];
+    return {
+      g,
+      air: env.air,
+      wind: env.wind,
+      floors,
+      pull: hand?.carry ? null : hand,
+    };
+  }
+  function step(dt) {
+    if (!net.bodies.length) return;
+    const t0 = performance.now(),
+      W = world();
+    let cut = false;
+    // what has come to rest is left alone until something about it changes
+    const key = [
+      W.g,
+      W.air,
+      W.wind,
+      env.collide,
+      W.floors.map(Object.values),
+    ].join();
+    if (key !== net.key) {
+      net.key = key;
+      for (const B of net.bodies) B.calm = 0;
+    }
+    const rests = (B) => {
+      if ((B.driven ??= B.sticks.some((s) => s.beat || s.spin))) return false;
+      if (hand?.body === B || B.nodes.some((q) => q.to))
+        return (B.calm = 0) > 0;
+      if (B.calm > 0.3) return true;
+      let top = 0;
+      for (const x of B.v) top = Math.max(top, Math.abs(x));
+      B.calm = top < 2e-5 ? (B.calm ?? 0) + dt : 0;
+      return false;
+    };
+    const soft = env.collide ? touching() : [];
+    if (soft.length && !soft.every(([B]) => rests(B))) {
+      for (const [B] of soft) B.E0 ??= B.energy(g).reduce((a, b) => a + b);
+      const n = Math.max(1, Math.ceil(dt * 240 - 1e-9));
+      for (let i = 0; i < n && !cut; i++) {
+        push(soft, dt / n);
+        for (const [B] of soft) if (!B.bad && !B.step(dt / n, W)) B.bad = true;
+        cut = performance.now() - t0 > 14;
+      }
+      for (const [B] of soft) B.ext = null;
+    }
+    for (const B of net.bodies) {
+      if (!B.n || soft.some(([q]) => q === B) || rests(B)) continue;
+      B.E0 ??= B.energy(g).reduce((a, b) => a + b);
+      const n = Math.max(
+        1,
+        Math.ceil(dt * (B.n > 150 || B.tris.length ? 240 : 480) - 1e-9)
+      );
+      for (let i = 0; i < n; i++) {
+        if (!B.step(dt / n, W)) {
+          B.bad = true;
+          break;
+        }
+        if (performance.now() - t0 > 14) {
+          cut = true;
+          break;
+        }
+      }
+      if (B.bad && !B.told) {
+        B.told = true;
+        toast(
+          "A bar was pulled harder than this can follow. Reset, or change it."
+        );
+      }
+    }
+    net.slow = cut;
+    net.ms = performance.now() - t0;
+    strain();
+    for (const c of ckt.comps)
+      if (c.type === "joint" && c.props.trace) {
+        const at = now(c),
+          T = (c.S ??= {}).path ?? (c.S.path = []);
+        const e = T.at(-1);
+        if (!e || Math.hypot(e[0] - at[0], e[1] - at[1]) > 0.012) T.push(at);
+        if (T.length > 900) T.splice(0, T.length - 900);
+      }
+  }
+  /** soft blocks whose boxes meet, each with its outline as places in its body */
+  function touching() {
+    const all = [];
+    for (const c of ckt.comps) {
+      const o = c.type === "jelly" && c.S?.keys && net.at.get(c.S.keys[0]);
+      if (!o) continue;
+      const X = o.body.x1,
+        ring = c.S.keys.map((k) => net.at.get(k).i),
+        box = [1e9, -1e9, 1e9, -1e9];
+      for (const i of ring) {
+        box[0] = Math.min(box[0], X[2 * i]);
+        box[1] = Math.max(box[1], X[2 * i]);
+        box[2] = Math.min(box[2], X[2 * i + 1]);
+        box[3] = Math.max(box[3], X[2 * i + 1]);
+      }
+      all.push([o.body, ring, box, c]);
+    }
+    const near = (a, b) =>
+      a[0] < b[1] + 0.1 &&
+      b[0] < a[1] + 0.1 &&
+      a[2] < b[3] + 0.1 &&
+      b[2] < a[3] + 0.1;
+    return all.filter((p) => all.some((q) => q !== p && near(p[2], q[2])));
+  }
+  /** a corner that is inside another block is pushed out of its nearest side, and rubs */
+  function push(soft, h) {
+    for (const [B] of soft) (B.ext ??= new Float64Array(B.x1.length)).fill(0);
+    for (const [A, ra] of soft)
+      for (const [B, rb] of soft) {
+        if (A === B) continue;
+        const X = B.x1;
+        for (const i of ra) {
+          const x = A.x1[2 * i],
+            y = A.x1[2 * i + 1];
+          let inside = false,
+            best = null;
+          for (let k = 0; k < rb.length; k++) {
+            const a = rb[k],
+              b = rb[(k + 1) % rb.length],
+              ax = X[2 * a],
+              ay = X[2 * a + 1],
+              dx = X[2 * b] - ax,
+              dy = X[2 * b + 1] - ay;
+            if (ay > y !== ay + dy > y && x < ax + ((y - ay) / dy) * dx)
+              inside = !inside;
+            const l2 = dx * dx + dy * dy || 1e-12,
+              u = Math.max(
+                0,
+                Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2)
+              ),
+              px = ax + u * dx - x,
+              py = ay + u * dy - y,
+              d = Math.hypot(px, py);
+            if (!best || d < best[0]) best = [d, px, py, a, b, u];
+          }
+          if (!inside || best[0] < 1e-9) continue;
+          const [d, px, py, a, b, u] = best,
+            nx = px / d,
+            ny = py / d,
+            m = Math.min(A.mass[i], B.mass[a], B.mass[b]),
+            k = (0.12 * m) / (h * h),
+            vx = A.v[2 * i] - (1 - u) * B.v[2 * a] - u * B.v[2 * b],
+            vy = A.v[2 * i + 1] - (1 - u) * B.v[2 * a + 1] - u * B.v[2 * b + 1],
+            N = Math.max(0, k * d - ((0.15 * m) / h) * (vx * nx + vy * ny)),
+            vt = -vx * ny + vy * nx,
+            T =
+              -Math.sign(vt) *
+              Math.min(0.5 * N, ((0.15 * m) / h) * Math.abs(vt)),
+            fx = N * nx - T * ny,
+            fy = N * ny + T * nx;
+          A.ext[2 * i] += fx;
+          A.ext[2 * i + 1] += fy;
+          B.ext[2 * a] -= (1 - u) * fx;
+          B.ext[2 * a + 1] -= (1 - u) * fy;
+          B.ext[2 * b] -= u * fx;
+          B.ext[2 * b + 1] -= u * fy;
+        }
+      }
+  }
+  /** motors of the circuit turn their crank in step with the current */
+  let owe = 0;
+  function withMotors(h) {
+    if (!net.motors) return;
+    for (const B of net.bodies)
+      for (const s of B.sticks) {
+        const M = s.spin?.motor;
+        if (!M) continue;
+        const n = M.props.ratio || 1;
+        M.S.om = n * s.spin.is;
+        s.spin.T = n * (M.props.K * (M.S.bar ?? 0) - M.props.b * M.S.om);
+      }
+    owe += h;
+    if (owe >= 1 / 700) {
+      step(owe);
+      owe = 0;
+    }
+  }
+  /** what is pulled past its strength gives way */
+  function strain() {
+    let broke = false;
+    for (const list of net.of.values()) {
+      const c = list[0][1].of;
+      if (!STUFFED.has(c.type) || c.props.safe || c.S.broken) continue;
+      const q = solid(c),
+        euler =
+          c.type === "link" || c.type === "actuator"
+            ? (Math.PI ** 2 * q.E * q.I) / gap(c) ** 2
+            : Infinity;
+      let top = 0;
+      for (const [B, s] of list) {
+        let sig = s.N / q.A;
+        if (c.type === "beam") {
+          const r = B.bends.find((b) => b.of === c && b.i === s.i + 1);
+          if (r)
+            sig +=
+              (Math.sign(sig) || 1) * q.E * q.r * (Math.hypot(r.X, r.Y) / s.L);
+        }
+        const u = Math.max(sig / q.pull, -sig / q.push, -s.N / euler);
+        if (u > top) {
+          top = u;
+          c.S.worst = s.i + 1;
+        }
+        if (u > 1 && B.t > 0.05) {
+          c.S.broken = s.i + 1;
+          c.S.how =
+            -s.N / euler > 1 ? "buckled" : sig > 0 ? "pulled apart" : "crushed";
+          broke = true;
+        }
+      }
+      c.S.load = top;
+      if (c.S.broken) toast(`${TYPES[c.type].name}: ${c.S.how}.`);
+    }
+    if (broke) wire();
+  }
+  function reset() {
+    hand = null;
+    wire(true);
+  }
+  /** where a part is now */
+  const now = (c) => {
+    const o = net.at.get(c.id);
+    return o ? [o.body.x1[2 * o.i], o.body.x1[2 * o.i + 1]] : [c.x, c.y];
+  };
+  const place = (key) => {
+    const o = net.at.get(key);
+    return [o.body.x1[2 * o.i], o.body.x1[2 * o.i + 1]];
+  };
+  /** the line a stick runs along now */
+  const path = (c) => {
+    const [a, b] = ends(c);
+    if (!a || !b) return [];
+    const out = [now(a)];
+    for (let i = 1; i < pieces(c); i++)
+      if (net.at.has(`${c.id}#${i}`)) out.push(place(`${c.id}#${i}`));
+    out.push(now(b));
+    return out;
+  };
+
+  // ---------------------------------------------------------------- by hand
+  function box(c) {
+    if (c.type === "slope") return [c.props.w / 2 / ckt.u, 0.6];
+    if (c.type === "jelly")
+      return [c.props.w / 2 / ckt.u, c.props.h / 2 / ckt.u];
+    if (c.type === "joint") return [0.6, 0.6];
+    const [a, b] = ends(c);
+    return a && b
+      ? [
+          Math.abs(a.x - b.x) / 2 / ckt.u + 0.3,
+          Math.abs(a.y - b.y) / 2 / ckt.u + 0.3,
+        ]
+      : [0.5, 0.5];
+  }
+  const toSeg = ([x, y], [ax, ay], [bx, by]) => {
+    const u = bx - ax,
+      v = by - ay,
+      s = Math.max(
+        0,
+        Math.min(1, ((x - ax) * u + (y - ay) * v) / (u * u + v * v || 1))
+      );
+    return Math.hypot(ax + s * u - x, ay + s * v - y);
+  };
+  function inside(c, at) {
+    const tol = (view[1] - view[0]) / calcHost.clientWidth; // metres a pixel
+    if (c.type === "joint") {
+      const [x, y] = now(c);
+      return (
+        Math.hypot(at[0] - x, at[1] - y) <
+        Math.max(11 * tol, c.props.m > 0 ? ballR(c) : 0)
+      );
+    }
+    if (c.type === "slope") {
+      const a = (c.props.deg * Math.PI) / 180,
+        u = [(Math.cos(a) * c.props.w) / 2, (Math.sin(a) * c.props.w) / 2];
+      return (
+        toSeg(at, [c.x - u[0], c.y - u[1]], [c.x + u[0], c.y + u[1]]) < 9 * tol
+      );
+    }
+    if (c.type === "jelly") {
+      const P = c.S?.keys?.map(place) ?? [];
+      let odd = false;
+      for (let i = 0, j = P.length - 1; i < P.length; j = i++)
+        if (
+          P[i][1] > at[1] !== P[j][1] > at[1] &&
+          at[0] <
+            ((P[j][0] - P[i][0]) * (at[1] - P[i][1])) / (P[j][1] - P[i][1]) +
+              P[i][0]
+        )
+          odd = !odd;
+      return odd;
+    }
+    const L = path(c);
+    for (let i = 1; i < L.length; i++)
+      if (toSeg(at, L[i - 1], L[i]) < 8 * tol) return true;
+    return false;
+  }
+  /** the + beside a chosen joint, in pixels */
+  const plusAt = () => {
+    if (ckt.path.length || ckt.sel.size !== 1) return null;
+    const c = compBy([...ckt.sel][0]);
+    if (c?.type !== "joint") return null;
+    const [X, Y] = toPx(...now(c));
+    return [X + 22, Y - 22, c];
+  };
+  const jointNear = (at, not, px = 14) => {
+    const tol = ((view[1] - view[0]) / calcHost.clientWidth) * px;
+    let best = null,
+      bd = tol;
+    for (const c of joints()) {
+      if (c === not) continue;
+      const [x, y] = now(c),
+        d = Math.hypot(at[0] - x, at[1] - y);
+      if (d < bd) [bd, best] = [d, c];
+    }
+    return best;
+  };
+  function grabPlus(e) {
+    const p = plusAt();
+    if (!p) return null;
+    const [X, Y] = evPx(e);
+    return Math.hypot(X - p[0], Y - p[1]) < 13 ? p[2] : null;
+  }
+  /** a pull while time runs: a spring from the pointer to the joint, or to the nearest speck */
+  function grab(c, m) {
+    if (c.type === "slope") return false;
+    let o = net.at.get(c.id);
+    if (c.type !== "joint") {
+      let bd = Infinity;
+      for (const [key, q] of net.at) {
+        const mine =
+          key.startsWith(c.id + "#") ||
+          (STICK.has(c.type) && (key === c.a || key === c.b));
+        if (!mine || q.body.nodes[q.i].hold === 2) continue;
+        const [x, y] = place(key),
+          d = Math.hypot(x - m.x, y - m.y);
+        if (d < bd) [bd, o] = [d, q];
+      }
+    }
+    if (!o) return false;
+    const node = o.body.nodes[o.i];
+    hand = { body: o.body, i: o.i };
+    if (node.hold === 2) hand.carry = node;
+    pull(m);
+    return true;
+  }
+  function pull(m) {
+    if (hand?.carry) hand.carry.to = [m.x, m.y];
+    else if (hand) Object.assign(hand, { x: m.x, y: m.y });
+  }
+  function letGo() {
+    if (hand?.carry) hand.carry.to = null;
+    hand = null;
+  }
+  /** two joints become one */
+  function merge(gone, keep) {
+    for (const c of ckt.comps)
+      if (STICK.has(c.type)) {
+        if (c.a === gone.id) c.a = keep.id;
+        if (c.b === gone.id) c.b = keep.id;
+      }
+    ckt.comps = ckt.comps.filter(
+      (c) => c !== gone && !(STICK.has(c.type) && c.a === c.b)
+    );
+    if (gone.props.hold === "pin") keep.props.hold = "pin";
+    keep.props.m += gone.props.m;
+  }
+  function dropped(list) {
+    for (const c of list) {
+      if (c.type !== "joint" || !ckt.comps.includes(c)) continue;
+      const o = joints().find(
+        (j) =>
+          j !== c &&
+          !list.includes(j) &&
+          Math.hypot(j.x - c.x, j.y - c.y) < 0.3 * ckt.u
+      );
+      if (o) {
+        merge(c, o);
+        ckt.sel = new Set([o.id]);
+      }
+    }
+    wire(!playing);
+  }
+  let kind = "link";
+  /** a new stick between two joints, or from a joint to an empty place */
+  function draw1(from, m) {
+    const at = [m.x, m.y],
+      to = jointNear(at, from) ?? addComp("joint", snap(m.x), snap(m.y));
+    if (to === from) return;
+    remember();
+    addComp(kind, 0, 0, {}, { a: from.id, b: to.id });
+    ckt.sel = new Set([to.id]);
+  }
+  /** a part from the list: sticks bring joints of their own, or take those they land on */
+  function put(type, m) {
+    if (!STICK.has(type)) return addComp(type, m.x, m.y);
+    kind = type;
+    const half = 3 * ckt.u,
+      J = (x, y) => jointNear([x, y], null, 18) ?? addComp("joint", x, y);
+    const a = J(m.x - half, m.y);
+    let b = J(m.x + half, m.y);
+    if (a === b) b = addComp("joint", m.x + half, m.y);
+    if (type === "crank") a.props.hold = "pin";
+    return addComp(type, 0, 0, {}, { a: a.id, b: b.id });
+  }
+
+  // ---------------------------------------------------------------- the picture
+  const SHADE = {
+    steel: "#aab4c0",
+    alu: "#cfd8e1",
+    ti: "#b7b4bd",
+    oak: "#d8b487",
+    concrete: "#c9c5bd",
+    cfrp: "#59626e",
+    nylon: "#e9e4d2",
+    rubber: "#6d5a5a",
+    bond: "#9fd3c7",
+  };
+  const heat = (u, N) => {
+    // red pulls, blue pushes; the stronger, the nearer to giving way
+    const a = Math.min(1, Math.max(0, u) ** 0.5);
+    return N > 0 ? `rgba(214,48,49,${a})` : `rgba(37,99,235,${a})`;
+  };
+  function lines(o, pts, colour, w) {
+    o.strokeStyle = colour;
+    o.lineWidth = w;
+    o.beginPath();
+    pts.forEach((p, i) => o[i ? "lineTo" : "moveTo"](p[0], p[1]));
+    o.stroke();
+  }
+  function drawStick(m, c) {
+    const o = octx,
+      P = path(c).map((p) => m.px(...p));
+    if (
+      P.length < 2 ||
+      !P.every((p) => Math.abs(p[0]) < 1e5 && Math.abs(p[1]) < 1e5)
+    )
+      return;
+    const on = ckt.sel.has(c.id),
+      S = c.S ?? {},
+      seg = net.of.get(c.id) ?? [],
+      N = seg.length ? seg[Math.floor(seg.length / 2)][1].N : 0;
+    o.lineCap = o.lineJoin = "round";
+    if (S.broken) {
+      o.setLineDash([5, 5]);
+      const cut = pieces(c) > 1 ? S.broken : 0;
+      if (cut) {
+        o.setLineDash([]);
+        lines(o, P.slice(0, cut), on ? SEL : INK, 3);
+        lines(o, P.slice(cut), on ? SEL : INK, 3);
+      } else lines(o, P, "#a0aec0", 2);
+      o.setLineDash([]);
+      return;
+    }
+    const w = STUFFED.has(c.type)
+      ? Math.max(
+          c.type === "cord" ? 1.6 : 6,
+          Math.min(26, (c.props.d / 1000) * m.scale)
+        )
+      : 2;
+    if (c.type === "fspring") return coilSpring(o, P[0], P[1], on ? SEL : INK);
+    if (c.type === "cord") {
+      lines(
+        o,
+        P,
+        on ? SEL : c.props.mat === "rubber" ? "#6d4c41" : "#4a5568",
+        w
+      );
+      if (layers.forces && S.load > 0.002)
+        lines(o, P, heat(S.load, 1), w + 0.6);
+      return;
+    }
+    lines(o, P, on ? SEL : INK, w + 2.4);
+    lines(o, P, SHADE[c.props.mat ?? "steel"], w);
+    if (layers.forces && S.load > 1e-4) lines(o, P, heat(S.load, N), w);
+    const [a, b] = [P[0], P.at(-1)];
+    if (c.type === "actuator") {
+      const mid = [a[0] + 0.55 * (b[0] - a[0]), a[1] + 0.55 * (b[1] - a[1])];
+      lines(o, [a, mid], on ? SEL : INK, w + 8);
+      lines(o, [a, mid], "#7b8794", w + 5.6);
+    }
+    if (c.type === "crank") {
+      const r = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      o.strokeStyle = on ? SEL : INK;
+      o.fillStyle = "rgba(170,180,192,0.22)";
+      o.lineWidth = 1.6;
+      o.beginPath();
+      o.arc(a[0], a[1], r, 0, 7);
+      o.fill();
+      o.stroke();
+      const s = seg[0]?.[1].spin,
+        om = s?.is ?? 0;
+      if (Math.abs(om) > 0.05) {
+        const t = -Math.atan2(b[1] - a[1], b[0] - a[0]),
+          q = Math.sign(om);
+        o.beginPath();
+        o.arc(a[0], a[1], 0.62 * r, -(t + q * 0.5), -(t + q * 1.5), q > 0);
+        o.stroke();
+        const z = t + q * 1.5,
+          [x, y] = [
+            a[0] + 0.62 * r * Math.cos(z),
+            a[1] - 0.62 * r * Math.sin(z),
+          ],
+          d = z + (q * Math.PI) / 2;
+        for (const e of [2.5, -2.5]) {
+          o.beginPath();
+          o.moveTo(x, y);
+          o.lineTo(x + 7 * Math.cos(d + e), y - 7 * Math.sin(d + e));
+          o.stroke();
+        }
+      }
+    }
+    if (
+      layers.labels &&
+      layers.forces &&
+      seg.length &&
+      (on || net.of.size < 24) &&
+      Math.abs(N) > 1
+    ) {
+      const i = P.length >> 1,
+        q = P[i - 1],
+        r = P[i],
+        l = Math.hypot(r[0] - q[0], r[1] - q[1]) || 1;
+      if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 46) return;
+      o.font = "11px system-ui";
+      o.textAlign = "center";
+      o.textBaseline = "middle";
+      const side = q[0] > r[0] ? -1 : 1,
+        x = (q[0] + r[0]) / 2 + ((r[1] - q[1]) / l) * side * (w / 2 + 11),
+        y = (q[1] + r[1]) / 2 - ((r[0] - q[0]) / l) * side * (w / 2 + 11);
+      o.strokeStyle = "rgba(255,255,255,0.9)";
+      o.lineWidth = 3;
+      const T = short(Math.abs(N), "N");
+      o.strokeText(T, x, y);
+      o.fillStyle = N > 0 ? "#b91c1c" : "#1d4ed8";
+      o.fillText(T, x, y);
+    }
+  }
+  function coilSpring(o, a, b, colour) {
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1,
+      [i, j] = [(b[0] - a[0]) / L, (b[1] - a[1]) / L],
+      n = 10,
+      pts = [a, [a[0] + 0.12 * L * i, a[1] + 0.12 * L * j]];
+    for (let k = 0; k < n; k++) {
+      const u = 0.12 + (0.76 * (k + 0.5)) / n,
+        s = (k % 2 ? 1 : -1) * 7;
+      pts.push([a[0] + u * L * i - s * j, a[1] + u * L * j + s * i]);
+    }
+    pts.push([a[0] + 0.88 * L * i, a[1] + 0.88 * L * j], b);
+    lines(o, pts, colour, 1.8);
+  }
+  function drawJoint(m, c) {
+    const o = octx,
+      [X, Y] = m.px(...now(c)),
+      on = ckt.sel.has(c.id),
+      p = c.props;
+    o.strokeStyle = on ? SEL : INK;
+    o.lineWidth = 1.8;
+    if (c.S?.path?.length > 1) {
+      o.save();
+      o.setLineDash([]);
+      lines(
+        o,
+        c.S.path.map((q) => m.px(...q)),
+        "rgba(213,63,140,0.65)",
+        1.8
+      );
+      o.restore();
+      o.strokeStyle = on ? SEL : INK;
+      o.lineWidth = 1.8;
+    }
+    if (p.hold) {
+      const slide = p.hold === "slide";
+      o.save();
+      o.translate(X, Y);
+      o.rotate(slide ? -((p.ang ?? 0) * Math.PI) / 180 : 0);
+      o.fillStyle = "#fff";
+      o.beginPath();
+      o.moveTo(0, 0);
+      o.lineTo(-10, 16);
+      o.lineTo(10, 16);
+      o.closePath();
+      o.fill();
+      o.stroke();
+      if (slide) {
+        for (const x of [-5.5, 5.5]) {
+          o.beginPath();
+          o.arc(x, 19.5, 3.2, 0, 7);
+          o.stroke();
+        }
+      }
+      const y = slide ? 23.5 : 16;
+      o.beginPath();
+      o.moveTo(-15, y);
+      o.lineTo(15, y);
+      for (let x = -12; x <= 15; x += 6) {
+        o.moveTo(x, y);
+        o.lineTo(x - 5, y + 6);
+      }
+      o.stroke();
+      o.restore();
+    }
+    const r = p.m > 0 ? Math.max(7, ballR(c) * m.scale) : 5;
+    o.fillStyle = p.m > 0 ? MASS : "#fff";
+    o.beginPath();
+    p.stiff ? o.rect(X - 6, Y - 6, 12, 12) : o.arc(X, Y, r, 0, 7);
+    o.fill();
+    o.stroke();
+    if (p.m > 0 && layers.labels && r > 6) {
+      o.fillStyle = INK;
+      o.font = "11px system-ui";
+      o.textAlign = "left";
+      o.textBaseline = "middle";
+      o.fillText(mass(p.m), X + r + 4, Y);
+    }
+  }
+  function drawJelly(m, c) {
+    if (!c.S?.keys) return;
+    const o = octx,
+      P = c.S.keys.map((k) => m.px(...place(k)));
+    o.beginPath();
+    P.forEach((p, i) => o[i ? "lineTo" : "moveTo"](...p));
+    o.closePath();
+    o.fillStyle = "rgba(72,187,120,0.28)";
+    o.fill();
+    // each triangle by the push or pull in it, in a few strokes
+    const bins = new Map(),
+      { body: B } = net.at.get(c.S.keys[0]),
+      X = B.x1;
+    for (const { n, J } of B.tris) {
+      const q = Math.max(-5, Math.min(5, Math.round((J - 1) * 40)));
+      if (!bins.has(q)) bins.set(q, []);
+      bins.get(q).push(n.map((i) => m.px(X[2 * i], X[2 * i + 1])));
+    }
+    for (const [q, list] of bins) {
+      o.beginPath();
+      for (const [a, b, e] of list) {
+        o.moveTo(...a);
+        o.lineTo(...b);
+        o.lineTo(...e);
+        o.closePath();
+      }
+      if (layers.forces && q) {
+        o.fillStyle =
+          q > 0
+            ? `rgba(214,48,49,${0.11 * q})`
+            : `rgba(37,99,235,${-0.11 * q})`;
+        o.fill();
+      }
+      o.strokeStyle = "rgba(39,103,73,0.28)";
+      o.lineWidth = 1;
+      o.stroke();
+    }
+    o.beginPath();
+    P.forEach((p, i) => o[i ? "lineTo" : "moveTo"](...p));
+    o.closePath();
+    o.strokeStyle = ckt.sel.has(c.id) ? SEL : "#276749";
+    o.lineWidth = 2;
+    o.stroke();
+  }
+  function drawSlope(m, c) {
+    const o = octx,
+      a = (c.props.deg * Math.PI) / 180,
+      h = c.props.w / 2,
+      A = m.px(c.x - h * Math.cos(a), c.y - h * Math.sin(a)),
+      B = m.px(c.x + h * Math.cos(a), c.y + h * Math.sin(a)),
+      L = Math.hypot(B[0] - A[0], B[1] - A[1]),
+      [i, j] = [(B[0] - A[0]) / L, (B[1] - A[1]) / L];
+    o.strokeStyle = ckt.sel.has(c.id) ? SEL : INK;
+    o.lineWidth = 2;
+    o.beginPath();
+    o.moveTo(...A);
+    o.lineTo(...B);
+    o.stroke();
+    o.lineWidth = 1;
+    o.beginPath();
+    for (let s = 6; s < L; s += 9) {
+      o.moveTo(A[0] + s * i, A[1] + s * j);
+      o.lineTo(A[0] + (s - 6) * i - 7 * j, A[1] + (s - 6) * j + 7 * i);
+    }
+    o.stroke();
+  }
+  function drawAll(m) {
+    if (ckt.path.length) return;
+    for (const c of ckt.comps) if (c.type === "slope") drawSlope(m, c);
+    for (const c of ckt.comps) if (c.type === "jelly") drawJelly(m, c);
+    for (const c of ckt.comps) if (STICK.has(c.type)) drawStick(m, c);
+    for (const c of ckt.comps) if (c.type === "joint") drawJoint(m, c);
+    if (hand && !hand.carry) {
+      const { body: B, i } = hand;
+      octx.setLineDash([4, 4]);
+      lines(
+        octx,
+        [m.px(B.x1[2 * i], B.x1[2 * i + 1]), m.px(hand.x, hand.y)],
+        SEL,
+        1.6
+      );
+      octx.setLineDash([]);
+    }
+    const p = plusAt();
+    if (p && !cdrag) {
+      octx.fillStyle = "#2563eb";
+      octx.beginPath();
+      octx.arc(p[0], p[1], 9, 0, 7);
+      octx.fill();
+      lines(
+        octx,
+        [
+          [p[0] - 4, p[1]],
+          [p[0] + 4, p[1]],
+        ],
+        "#fff",
+        2
+      );
+      lines(
+        octx,
+        [
+          [p[0], p[1] - 4],
+          [p[0], p[1] + 4],
+        ],
+        "#fff",
+        2
+      );
+    }
+  }
+
+  // ---------------------------------------------------------------- what is said about them
+  function panel(c, box, button, row) {
+    const pick = (words, key, list, first, then) => {
+      const el = document.createElement("select");
+      for (const [v, n] of list)
+        el.append(new Option(n, v, false, v === (c.props[key] ?? first)));
+      el.onchange = () => {
+        remember();
+        c.props[key] = el.value;
+        then?.();
+        editedCircuit();
+        renderPanel();
+      };
+      row(words, el);
+    };
+    const tick = (words, key, flip) => {
+      const el = document.createElement("input");
+      el.type = "checkbox";
+      el.checked = flip ? !c.props[key] : !!c.props[key];
+      el.onchange = () => {
+        remember();
+        c.props[key] = flip ? !el.checked : el.checked;
+        if (key === "trace" && c.S) c.S.path = [];
+        editedCircuit();
+      };
+      row(words, el);
+    };
+    if (c.type === "joint") {
+      pick(
+        "is",
+        "hold",
+        [
+          ["", "free to move"],
+          ["pin", "held in place"],
+          ["slide", "on a rail"],
+        ],
+        ""
+      );
+      if (c.props.hold === "slide") {
+        const el = document.createElement("input");
+        el.type = "number";
+        el.value = c.props.ang ?? 0;
+        el.onchange = () => {
+          remember();
+          c.props.ang = +el.value || 0;
+          editedCircuit();
+        };
+        row("the rail's tilt", el, "°");
+      }
+      tick("welded: bars keep their angles", "stiff");
+      tick("draws its path", "trace");
+    }
+    if (STUFFED.has(c.type)) {
+      pick(
+        "made of",
+        "mat",
+        [
+          ...Object.entries(STOCK).map(([k, v]) => [k, v[0]]),
+          ["bond", "the bond on the Bond level"],
+        ],
+        "steel",
+        () => c.props.mat === "bond" && window.levelSB?.(true)
+      );
+      if (c.props.mat === "bond")
+        button(box, "Go to its bond", () => window.goLevel("bond"));
+      tick("can break", "safe", true);
+    }
+    if (c.type === "jelly") tick("top edge held", "held");
+    if (c.type === "slope") return;
+    button(box, "Its own tones", () => {
+      const B = bodyOf(c);
+      if (!B) return;
+      if (B.n > 170)
+        return toast("Too many pieces to work out its tones here.");
+      const T = new FrameCore.Body(
+        B.nodes.map((p, i) => ({ ...p, x: B.x1[2 * i], y: B.x1[2 * i + 1] })),
+        B.sticks.map((s) => ({ ...s, L1: undefined })),
+        B.bends.map((b) => ({ ...b }))
+      );
+      T.settle({ g });
+      const all = T.tones(),
+        top = all.at(-1);
+      c.S ??= {};
+      c.S.tones = all
+        .filter((x) => x > 1e-9 * top && x > 1e-6)
+        .slice(0, 5)
+        .map((x) => Math.sqrt(x) / 2 / Math.PI);
+      c.S.loose = all.filter((x) => x < -1e-9 * top).length;
+      circuitLive();
+    });
+  }
+  const bodyOf = (c) =>
+    net.at.get(c.id)?.body ??
+    net.of.get(c.id)?.[0]?.[0] ??
+    net.at.get(`${c.id}#0.0`)?.body;
+  function live(c, out) {
+    if (!has(c)) return;
+    const S = c.S ?? {},
+      B = bodyOf(c);
+    if (c.type === "slope") return;
+    if (c.type === "joint" && B) {
+      const { i } = net.at.get(c.id),
+        v = Math.hypot(B.v[2 * i], B.v[2 * i + 1]);
+      if (c.props.hold === "pin") {
+        let x = 0,
+          y = 0;
+        for (const s of B.sticks)
+          if (s.a === i || s.b === i) {
+            const q = s.a === i ? 1 : -1,
+              l = Math.hypot(
+                B.x1[2 * s.b] - B.x1[2 * s.a],
+                B.x1[2 * s.b + 1] - B.x1[2 * s.a + 1]
+              );
+            x += (q * s.N * (B.x1[2 * s.b] - B.x1[2 * s.a])) / l;
+            y += (q * s.N * (B.x1[2 * s.b + 1] - B.x1[2 * s.a + 1])) / l;
+          }
+        out.push(
+          `held by  ${short(-x, "N")} across, ${short(-y + B.mass[i] * g, "N")} up`
+        );
+      } else out.push(`speed    ${short(v, "m/s")}`);
+    }
+    if (STICK.has(c.type)) {
+      const seg = net.of.get(c.id);
+      if (S.broken) out.push(`${S.how}. Reset puts it back`);
+      else if (seg?.length) {
+        const N = seg[seg.length >> 1][1].N;
+        out.push(
+          `force    ${short(Math.abs(N), "N")} ${N > 0 ? "pulls" : "pushes"}`,
+          `length   ${short(gap(c), "m")} as drawn`
+        );
+        if (STUFFED.has(c.type)) {
+          const q = solid(c);
+          out.push(
+            `load     ${(100 * (S.load ?? 0)).toPrecision(3)} % of what it bears`,
+            `mass     ${mass(q.rho * q.A * gap(c))}`
+          );
+          if (c.type === "link" || c.type === "actuator")
+            out.push(
+              `buckles  at ${short((Math.PI ** 2 * q.E * q.I) / gap(c) ** 2, "N")} (Euler)`
+            );
+          if (c.props.mat === "bond")
+            out.push(
+              bondStuff()
+                ? `E        ${short(q.E, "Pa")} from the bond`
+                : "no Morse well on the Bond level: steel stands in"
+            );
+        }
+        const s = seg[0][1].spin;
+        if (s)
+          out.push(
+            `turning  ${(s.is / 2 / Math.PI).toFixed(3)} a second`,
+            `torque   ${short(s.now ?? 0, "N·m")}`,
+            `power    ${short((s.now ?? 0) * s.is, "W")}`
+          );
+      }
+    }
+    if (!B) return;
+    const F = (B.free ??= B.n <= 130 ? B.freedom() : null);
+    if (F && c.type !== "jelly")
+      out.push(
+        F.ways
+          ? `the whole can move in ${F.ways} way${F.ways > 1 ? "s" : ""}`
+          : "the whole is rigid",
+        ...(F.spare > 0
+          ? [`and could spare ${F.spare} bar${F.spare > 1 ? "s" : ""}`]
+          : [])
+      );
+    const [T, V] = B.energy(g);
+    out.push(`T        ${short(T, "J")}`, `V        ${short(V, "J")}`);
+    if (!B.touched && B.E0 !== null)
+      out.push(
+        `balance  ${(T + V - B.E0 - B.Win + B.Wloss).toExponential(1)} J`
+      );
+    if (S.tones)
+      out.push(
+        S.loose
+          ? "it does not rest steadily here"
+          : `tones    ${S.tones.map((x) => short(x, "Hz")).join(", ") || "none: it moves freely"}`
+      );
+    if (net.slow) out.push("slowed to keep up");
+  }
+  /** a chosen group's bars and joints, for a copy: old ids to new ones */
+  function relink(copies, as) {
+    for (const c of copies)
+      if (STICK.has(c.type)) {
+        c.a = as.get(c.a) ?? c.a;
+        c.b = as.get(c.b) ?? c.b;
+      }
+  }
+  /** a joint that is chosen by its bar moves with it */
+  /** grams for the light, kilograms for the rest, however heavy */
+  const mass = (m) =>
+    m >= 1 ? `${+m.toPrecision(3)} kg` : short(m * 1000, "g");
+  const withEnds = (list) => {
+    const all = new Set(list);
+    for (const c of list)
+      if (STICK.has(c.type)) for (const e of ends(c)) if (e) all.add(e);
+    return [...all].filter((c) => !STICK.has(c.type));
+  };
+  const cranks = () =>
+    ckt.comps
+      .filter((c) => c.type === "crank")
+      .map((c, i) => ({ key: "crank:" + c.id, name: `Crank ${i + 1}` }));
+  return {
+    TYPES,
+    STICK,
+    STOCK,
+    net,
+    has,
+    wire,
+    step,
+    withMotors,
+    reset,
+    box,
+    inside,
+    grabPlus,
+    grab,
+    pull,
+    letGo,
+    dropped,
+    draw1,
+    put,
+    drawAll,
+    panel,
+    live,
+    relink,
+    withEnds,
+    cranks,
+    now,
+    jointNear,
+    path,
+    solid,
+    get kind() {
+      return kind;
+    },
+  };
+})();
+
+for (const [k, v] of Object.entries(Frames.TYPES)) {
+  Hydro.PARTS[k] = {};
+  if (Circuit.PARTS[k]) throw Error(`two parts are called ${k}`);
+  Circuit.PARTS[k] = { ...v, pins: [], group: "Bars, ropes and soft things" };
+}
+{
+  const R = String.raw,
+    bar = [
+      [
+        "Motion energy of a straight bar, from its two ends",
+        R`T=\frac{m}{6}\left(\left|\vec{v}_{a}\right|^{2}+\vec{v}_{a}\cdot\vec{v}_{b}+\left|\vec{v}_{b}\right|^{2}\right)`,
+      ],
+      [
+        "Its pull, and when it bends out (Euler)",
+        R`N=\frac{EA}{L}\left(\ell-L\right),\qquad N_{c}=-\frac{\pi^{2}EI}{L^{2}}`,
+      ],
+    ],
+    whole = [
+      "Every joint, with the force of each bar as an unknown",
+      R`\frac{d}{dt}\frac{\partial T}{\partial\dot{\vec{r}}_{i}}+\frac{\partial V}{\partial\vec{r}_{i}}+\sum_{k}N_{k}\frac{\partial\ell_{k}}{\partial\vec{r}_{i}}=\vec{Q}_{i}`,
+    ],
+    ways = [
+      "Ways left to move",
+      R`f=n-\operatorname{rank}\frac{\partial\ell_{k}}{\partial q_{j}}`,
+    ];
+  Object.assign(MATTER_EQS, {
+    joint: [
+      whole,
+      ways,
+      ["Its own tones", R`\det\left(\mathbf{K}-\omega^{2}\mathbf{M}\right)=0`],
+    ],
+    link: [...bar, whole],
+    actuator: [
+      [
+        "Its length is driven",
+        R`L\left(t\right)=L_{0}\left(1+a\sin\left(2\pi ft+\varphi\right)\right)`,
+      ],
+      ...bar,
+    ],
+    crank: [
+      [
+        "The motor's work",
+        R`P=\tau\omega,\qquad\left|\tau\right|\le\tau_{\max}`,
+      ],
+      ...bar,
+    ],
+    beam: [
+      [
+        "How a beam bends and rings (Euler and Bernoulli)",
+        R`\rho A\frac{\partial^{2}y}{\partial t^{2}}+EI\frac{\partial^{4}y}{\partial x^{4}}=q\left(x\right)`,
+      ],
+      ["The energy in its bend", R`V=\frac{1}{2}\int_{0}^{L}EI\kappa^{2}\,ds`],
+      ["The most stress in it", R`\sigma=\frac{N}{A}+\frac{Mr}{I}`],
+    ],
+    cord: [
+      [
+        "Waves along it",
+        R`\frac{\partial^{2}y}{\partial t^{2}}=\frac{N}{\rho A}\frac{\partial^{2}y}{\partial x^{2}},\qquad f_{n}=\frac{n}{2L}\sqrt{\frac{N}{\rho A}}`,
+      ],
+      [
+        "It pulls, and never pushes",
+        R`N=\frac{EA}{L}\max\left(0,\ell-L\right)`,
+      ],
+    ],
+    fspring: [
+      ["Hooke's law, with damping", R`N=k\left(\ell-L\right)+c\dot{\ell}`],
+    ],
+    slope: [
+      ["Contact and friction (Coulomb)", R`N\ge0,\qquad\left|F\right|\le\mu N`],
+    ],
+    jelly: [
+      [
+        "The energy of a piece stretched by F (neo-Hookean)",
+        R`W=\frac{\mu}{2}\left(\left|\mathbf{F}\right|^{2}-2-2\ln J\right)+\frac{\lambda}{2}\ln^{2}J,\qquad J=\det\mathbf{F}`,
+      ],
+      [
+        "Its two moduli, for a sheet",
+        R`\mu=\frac{E}{2\left(1+\nu\right)},\qquad\lambda=\frac{E\nu}{1-\nu^{2}}`,
+      ],
+    ],
+  });
+}
+Object.assign(CKT_HELP, {
+  joint:
+    "Bars turn freely round it. Choose it and pull a new bar out of the +. Drop it on another joint and they are one. While time runs you pull it; pause, and you change the design.",
+  link: "Straight, and only pulled or pushed. Red pulls, blue pushes, stronger near its limit.",
+  beam: "Bends under load and rings when struck. Weld its joint to clamp it.",
+  cord: "Pulls but never pushes. Make it shorter than the gap (a minus number) and it is a tight string.",
+  fspring: "Pulls when stretched, pushes when pressed.",
+  actuator: "Its length goes to and fro by itself, as strongly as it must.",
+  crank:
+    "The motor at its held joint turns it. A motor of a circuit can turn it instead: choose this crank there.",
+  slope: "Joints and soft blocks rest on it, slide and rub.",
+  jelly: "Rubber-like: squeeze it, drop it, hang it by its top edge.",
+});
+Object.assign(SYM, {
+  joint(c) {
+    ring(c, 0.45);
+  },
+  link(c) {
+    line(c, -1.2, -0.5, 1.2, 0.5);
+    c.moveTo(-1.05, -0.5);
+    c.arc(-1.3, -0.55, 0.25, 0, 7);
+    c.moveTo(1.55, 0.55);
+    c.arc(1.3, 0.55, 0.25, 0, 7);
+  },
+  beam(c) {
+    line(c, -1.5, 0.9, -1.5, -0.5);
+    c.moveTo(-1.5, 0.35);
+    c.quadraticCurveTo(0.2, 0.35, 1.5, -0.6);
+    c.moveTo(-1.5, 0.05);
+    c.quadraticCurveTo(0.2, 0.05, 1.4, -0.85);
+  },
+  cord(c) {
+    c.moveTo(-1.5, 0.6);
+    c.quadraticCurveTo(0, -1.6, 1.5, 0.6);
+  },
+  fspring(c) {
+    c.moveTo(-1.6, 0);
+    [-0.4, 0.4, -0.4, 0.4, -0.4, 0.4].forEach((y, i) =>
+      c.lineTo(-1 + 0.4 * i, y)
+    );
+    c.lineTo(1.6, 0);
+  },
+  actuator(c) {
+    c.rect(-1.5, -0.35, 1.7, 0.7);
+    line(c, 0.2, 0, 1.6, 0);
+  },
+  crank(c) {
+    ring(c, 0.95);
+    line(c, 0, 0, 0.65, 0.65);
+    c.moveTo(0.2, 0);
+    c.arc(0, 0, 0.2, 0, 7);
+  },
+  slope(c) {
+    line(c, -1.5, -0.7, 1.5, 0.6);
+    for (let i = 0; i < 6; i++)
+      line(
+        c,
+        -1.3 + 0.5 * i,
+        -0.61 + 0.217 * i,
+        -1.35 + 0.5 * i,
+        -0.95 + 0.217 * i
+      );
+  },
+  jelly(c) {
+    c.moveTo(-1, -0.7);
+    c.quadraticCurveTo(-1.35, 0, -0.9, 0.7);
+    c.quadraticCurveTo(0, 0.95, 0.9, 0.7);
+    c.quadraticCurveTo(1.35, 0, 1, -0.7);
+    c.closePath();
+  },
+});
