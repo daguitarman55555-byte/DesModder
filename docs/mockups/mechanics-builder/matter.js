@@ -1512,7 +1512,7 @@ const MATTER_EQS = {
   tub: [
     [
       "Current through the liquid; none crosses the walls or the surface",
-      "\\nabla\\cdot\\left(\\sigma\\nabla\\varphi\\right)=0,\\qquad \\mathbf{J}=-\\sigma\\nabla\\varphi",
+      "\\nabla\\cdot\\left(\\sigma\\nabla\\varphi\\right)=0,\\qquad \\vec{J}=-\\sigma\\nabla\\varphi",
     ],
     [
       "At a bare wire in water the ions turn into gas (Tafel)",

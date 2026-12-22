@@ -2015,7 +2015,8 @@ var MechEngine = (() => {
           structural: true,
         },
         R: {
-          label: "disk radius (0: a point bob; a disk turns, I = \xBDmR\xB2)",
+          label:
+            "disk radius (0: a point bob; a disk turns, $I=\\frac{1}{2}mR^{2}$)",
           unit: "m",
           sym: (n) => `R_{${n}}`,
           def: 0,
@@ -2066,7 +2067,8 @@ var MechEngine = (() => {
           structural: true,
         },
         R: {
-          label: "disk radius (0: a point bob; a disk turns, I = \xBDmR\xB2)",
+          label:
+            "disk radius (0: a point bob; a disk turns, $I=\\frac{1}{2}mR^{2}$)",
           unit: "m",
           sym: (n) => `R_{${n}}`,
           def: 0,
@@ -2245,7 +2247,7 @@ var MechEngine = (() => {
       props: {
         R: { ...geo("pulley radius", 0.4, 0.05), sym: (n) => `R_{${n}}` },
         Mp: {
-          label: "pulley mass (a disk: I = \xBDMR\xB2)",
+          label: "pulley mass (a disk: $I=\\frac{1}{2}MR^{2}$)",
           unit: "kg",
           sym: (n) => `M_{${n}}`,
           def: 1,
@@ -2507,7 +2509,7 @@ var MechEngine = (() => {
       name: "Rope",
       props: {
         EA: {
-          label: "rope stiffness EA (a steel cable ~10\u2076 N)",
+          label: "rope stiffness $EA$ (a steel cable: about $10^{6}$ N)",
           unit: "N",
           sym: (n) => `EA_{${n}}`,
           def: 2e4,
@@ -2691,7 +2693,7 @@ var MechEngine = (() => {
               `a_{${k}}`,
               Math.sqrt((Rb - rw) ** 2 - (wb * wb) / 4),
               "bowl centre to axle midpoint",
-              "\u221A((R \u2212 r_w)\xB2 \u2212 d\xB2/4)",
+              "$\\sqrt{\\left(R-r_{w}\\right)^{2}-\\frac{d^{2}}{4}}$",
               () => {
                 const x = (v) => fromDecimal(v);
                 const r = sub(x(Rb), x(rw));
@@ -2715,7 +2717,7 @@ var MechEngine = (() => {
               `I_{${k}}`,
               (part.props.M * (W * W + Hh * Hh)) / 12,
               "chassis moment of inertia",
-              "M(w\xB2 + h\xB2)/12, from its outline",
+              "$\\frac{1}{12}M\\left(w^{2}+h^{2}\\right)$, from its outline",
               () => {
                 const x = (v) => fromDecimal(v);
                 const s = add(mul(x(W), x(W)), mul(x(Hh), x(Hh)));
@@ -2731,7 +2733,7 @@ var MechEngine = (() => {
                 `J_{w${k}}`,
                 3 * part.props.mw * (Rb - rw) ** 2,
                 "both wheels, rolling in the bowl",
-                "2\xB7(3/2)\xB7m_w(R \u2212 r_w)\xB2",
+                "$2\\cdot\\frac{3}{2}m_{w}\\left(R-r_{w}\\right)^{2}$",
                 () => {
                   const x = (v) => fromDecimal(v);
                   const r = sub(x(Rb), x(rw));
@@ -2752,7 +2754,7 @@ var MechEngine = (() => {
               if (part.props.ba)
                 Dp.push(mul2(num(half), P(part, "ba"), sq(vel(e))));
             }
-            const strut = `h_{${k}}-h_{0${k}}\\pm\\tfrac{d_{${k}}}{2}\\sin\\psi_{${k}}`;
+            const strut = `h_{${k}}-h_{0${k}}\\pm\\frac{d_{${k}}}{2}\\sin\\psi_{${k}}`;
             Vpieces.push({
               part: part.id,
               latex: `\\frac{1}{2}k_{a${k}}\\sum_{\\pm}\\left(${strut}\\right)^{2}`,
@@ -2760,7 +2762,7 @@ var MechEngine = (() => {
             if (part.props.ba)
               Dpieces.push({
                 part: part.id,
-                latex: `\\frac{1}{2}b_{a${k}}\\sum_{\\pm}\\left(\\tfrac{d}{dt}\\left[${strut}\\right]\\right)^{2}`,
+                latex: `\\frac{1}{2}b_{a${k}}\\sum_{\\pm}\\left(\\frac{d}{dt}\\left[${strut}\\right]\\right)^{2}`,
               });
             if (part.props.b) {
               Dp.push(mul2(num(half), P(part, "b"), sq(sym(ph.w))));
@@ -2783,7 +2785,7 @@ var MechEngine = (() => {
               `a_{${k}}`,
               Rb - rw - Hh / 2 - clear,
               "bowl centre to cart centre",
-              "R \u2212 r_w \u2212 h/2 \u2212 (w\xB2/8R + 0.1)",
+              "$R-r_{w}-\\frac{h}{2}-\\left(\\frac{w^{2}}{8R}+0.1\\right)$",
               () => {
                 const x = (v) => fromDecimal(v);
                 const w2 = mul(x(W), x(W));
@@ -2803,7 +2805,7 @@ var MechEngine = (() => {
               `I_{${k}}`,
               (part.props.M * (W * W + Hh * Hh)) / 12,
               "chassis moment of inertia",
-              "M(w\xB2 + h\xB2)/12, from its outline",
+              "$\\frac{1}{12}M\\left(w^{2}+h^{2}\\right)$, from its outline",
               () => {
                 const x = (v) => fromDecimal(v);
                 const s = add(mul(x(W), x(W)), mul(x(Hh), x(Hh)));
@@ -2812,7 +2814,7 @@ var MechEngine = (() => {
             );
             T.push(mul2(num(half), I, sq(sym(ph.w))));
             Tnotes.push(
-              `I_{${k}}=\\tfrac{1}{12}M_{${k}}\\left(w^{2}+h^{2}\\right)\\text{ from the chassis outline}`
+              `I_{${k}}=\\frac{1}{12}M_{${k}}\\left(w^{2}+h^{2}\\right)\\text{ from the chassis outline}`
             );
             V.push(mul2(M3, gsym, at[1]));
             Vg.push(mul2(M3, gsym, at[1]));
@@ -2950,14 +2952,14 @@ var MechEngine = (() => {
             if (part.props.mA) {
               T.push(mul2(num(half), P(part, "mA"), rel2));
               Tnotes.push(
-                `\\tfrac{1}{2}m_{A${k}}\\left|\\dot{\\mathbf r}_{${k}}-\\mathbf v_{f}\\right|^{2}\\text{: water dragged along by bob ${k}}`
+                `\\frac{1}{2}m_{A${k}}\\left|\\dot{\\vec{r}}_{${k}}-\\vec{v}_{f}\\right|^{2}\\text{: water dragged along by bob ${k}}`
               );
             }
             if (part.props.bf) {
               Dp.push(mul2(num(half), P(part, "bf"), rel2));
               Dpieces.push({
                 part: part.id,
-                latex: `\\frac{1}{2}b_{f${k}}\\left|\\dot{\\mathbf r}_{${k}}-\\mathbf v_{f}\\right|^{2}`,
+                latex: `\\frac{1}{2}b_{f${k}}\\left|\\dot{\\vec{r}}_{${k}}-\\vec{v}_{f}\\right|^{2}`,
               });
             }
           }
@@ -2965,7 +2967,7 @@ var MechEngine = (() => {
             const ph = coord(part, "phi", "\\varphi", true, "disk turned");
             T.push(mul2(num(fr(1, 4)), m, sq(P(part, "R")), sq(sym(ph.w))));
             Tnotes.push(
-              `\\tfrac{1}{2}\\cdot\\tfrac{1}{2}m_{${k}}R_{${k}}^{2}\\dot{\\varphi}_{${k}}^{2}\\text{: disk ${k} turning}`
+              `\\frac{1}{2}\\cdot\\frac{1}{2}m_{${k}}R_{${k}}^{2}\\dot{\\varphi}_{${k}}^{2}\\text{: disk ${k} turning}`
             );
           }
           if (part.type === "rod" && part.props.mr) {
@@ -3128,7 +3130,7 @@ var MechEngine = (() => {
           if (part.props.Mp) {
             T.push(mul2(num(fr(1, 4)), P(part, "Mp"), sq(sym(sc.w))));
             Tnotes.push(
-              `\\tfrac{1}{2}\\left(\\tfrac{1}{2}M_{${k}}R_{${k}}^{2}\\right)\\left(\\tfrac{${sc.w}}{R_{${k}}}\\right)^{2}=\\tfrac{1}{4}M_{${k}}${sc.w}^{2}\\text{: the pulley, a disk}`
+              `\\frac{1}{2}\\left(\\frac{1}{2}M_{${k}}R_{${k}}^{2}\\right)\\left(\\frac{${sc.w}}{R_{${k}}}\\right)^{2}=\\frac{1}{4}M_{${k}}${sc.w}^{2}\\text{: the pulley, a disk}`
             );
           }
           V.push(mul2(ma, gsym, left[1]), mul2(mb, gsym, right[1]));
@@ -3150,7 +3152,7 @@ var MechEngine = (() => {
           const mb = P(part, "m2");
           T.push(mul2(num(fr(1, 4)), add2(ma, mb), sq(rb), sq(sym(ps.w))));
           Tnotes.push(
-            `\\tfrac{1}{2}\\left(\\tfrac{1}{2}m_{${k}a}r_{${k}a}^{2}\\right)\\left(\\tfrac{r_{${k}b}}{r_{${k}a}}${ps.w}\\right)^{2}+\\tfrac{1}{2}\\left(\\tfrac{1}{2}m_{${k}b}r_{${k}b}^{2}\\right)${ps.w}^{2}\\text{: the gears, disks}`
+            `\\frac{1}{2}\\left(\\frac{1}{2}m_{${k}a}r_{${k}a}^{2}\\right)\\left(\\frac{r_{${k}b}}{r_{${k}a}}${ps.w}\\right)^{2}+\\frac{1}{2}\\left(\\frac{1}{2}m_{${k}b}r_{${k}b}^{2}\\right)${ps.w}^{2}\\text{: the gears, disks}`
           );
           const centre = [num(x + r1 + r2), num(y)];
           pos.set(part.id, centre);
@@ -3208,7 +3210,7 @@ var MechEngine = (() => {
             `n_{${k}}`,
             r1 / r2,
             "gear ratio",
-            "r\u2081/r\u2082",
+            "$\\frac{r_{1}}{r_{2}}$",
             () => div(x(r1), x(r2))
           );
           const Ia = derived(
@@ -3216,7 +3218,7 @@ var MechEngine = (() => {
             `I_{${k}a}`,
             (m1 * r1 * r1) / 2,
             "input gear inertia",
-            "\xBDm\u2081r\u2081\xB2",
+            "$\\frac{1}{2}m_{1}r_{1}^{2}$",
             () => mulN(mul(x(m1), mul(x(r1), x(r1))), 0.5)
           );
           const Ib = derived(
@@ -3224,7 +3226,7 @@ var MechEngine = (() => {
             `I_{${k}b}`,
             (m2 * r2 * r2) / 2,
             "output gear inertia",
-            "\xBDm\u2082r\u2082\xB2",
+            "$\\frac{1}{2}m_{2}r_{2}^{2}$",
             () => mulN(mul(x(m2), mul(x(r2), x(r2))), 0.5)
           );
           const cw = derived(
@@ -3232,7 +3234,7 @@ var MechEngine = (() => {
             `c_{w${k}}`,
             (cart.props.Rb - cart.props.rw) / cart.props.rw,
             "wheel turns per radian of bowl",
-            "(R \u2212 r_w)/r_w",
+            "$\\frac{R-r_{w}}{r_{w}}$",
             () => div(sub(x(cart.props.Rb), x(cart.props.rw)), x(cart.props.rw))
           );
           const chi = rateSum(f.angle);
@@ -3241,7 +3243,7 @@ var MechEngine = (() => {
             mul2(num(half), Ib, sq(sub2(chi, mul2(nn, sym(ga.w)))))
           );
           Tnotes.push(
-            `\\tfrac{1}{2}I_{${k}a}\\left(\\dot\\chi+${ga.w}\\right)^{2}+\\tfrac{1}{2}I_{${k}b}\\left(\\dot\\chi-n_{${k}}${ga.w}\\right)^{2}\\text{: the gears, disks}`
+            `\\frac{1}{2}I_{${k}a}\\left(\\dot{\\chi}+${ga.w}\\right)^{2}+\\frac{1}{2}I_{${k}b}\\left(\\dot{\\chi}-n_{${k}}${ga.w}\\right)^{2}\\text{: the gears, disks}`
           );
           const twist = (label, e, kk, bb) => {
             V.push(mul2(num(half), P(part, kk), sq(e)));
@@ -3253,7 +3255,7 @@ var MechEngine = (() => {
               Dp.push(mul2(num(half), P(part, bb), sq(vel(e))));
               Dpieces.push({
                 part: part.id,
-                latex: `\\frac{1}{2}${PARTS.gearbox.props[bb].sym(k)}\\left(\\tfrac{d}{dt}\\left[${label}\\right]\\right)^{2}`,
+                latex: `\\frac{1}{2}${PARTS.gearbox.props[bb].sym(k)}\\left(\\frac{d}{dt}\\left[${label}\\right]\\right)^{2}`,
               });
             }
           };
@@ -3303,12 +3305,12 @@ var MechEngine = (() => {
             angB = [...ang, ...own("z2", "b", "I2")];
           if (part.props.I1 || part.props.I2) {
             Tnotes.push(
-              `\\tfrac{1}{2}I_{${k}a}\\left(\\dot\\chi+\\dot\\zeta_{${k}a}\\right)^{2}+\\tfrac{1}{2}I_{${k}b}\\left(\\dot\\chi+\\dot\\zeta_{${k}b}\\right)^{2}\\text{: the magnets turning}`
+              `\\frac{1}{2}I_{${k}a}\\left(\\dot{\\chi}+\\dot{\\zeta}_{${k}a}\\right)^{2}+\\frac{1}{2}I_{${k}b}\\left(\\dot{\\chi}+\\dot{\\zeta}_{${k}b}\\right)^{2}\\text{: the magnets turning}`
             );
             if (part.props.bz)
               Dpieces.push({
                 part: part.id,
-                latex: `\\frac{1}{2}b_{\\zeta ${k}}\\left(\\dot\\zeta_{${k}a}^{2}+\\dot\\zeta_{${k}b}^{2}\\right)`,
+                latex: `\\frac{1}{2}b_{\\zeta ${k}}\\left(\\dot{\\zeta}_{${k}a}^{2}+\\dot{\\zeta}_{${k}b}^{2}\\right)`,
               });
           }
           const names = /* @__PURE__ */ new Set();
@@ -3331,7 +3333,7 @@ var MechEngine = (() => {
             angB: angB.map((c) => coords.indexOf(c)),
             mu: [part.props.mu1, part.props.mu2],
             deps,
-            latex: `U_{B${k}}=\\frac{\\mu_{0}}{4\\pi d^{3}}\\left[\\boldsymbol\\mu_{${na}}\\cdot\\boldsymbol\\mu_{${nb}}-3\\left(\\boldsymbol\\mu_{${na}}\\cdot\\hat{\\mathbf d}\\right)\\left(\\boldsymbol\\mu_{${nb}}\\cdot\\hat{\\mathbf d}\\right)\\right],\\quad \\mathbf d=\\mathbf r_{${nb}}-\\mathbf r_{${na}}`,
+            latex: `U_{B${k}}=\\frac{\\mu_{0}}{4\\pi d^{3}}\\left[\\vec{\\mu}_{${na}}\\cdot\\vec{\\mu}_{${nb}}-3\\left(\\vec{\\mu}_{${na}}\\cdot\\hat{d}\\right)\\left(\\vec{\\mu}_{${nb}}\\cdot\\hat{d}\\right)\\right],\\quad \\vec{d}=\\vec{r}_{${nb}}-\\vec{r}_{${na}}`,
           });
           Vpieces.push({ part: part.id, latex: `U_{B${k}}` });
           break;
@@ -3364,7 +3366,7 @@ var MechEngine = (() => {
               )
             );
             Tnotes.push(
-              `\\tfrac{1}{2}I_{${k}}\\left(\\dot\\chi+${al.w}\\right)^{2}\\text{: the rotor}`
+              `\\frac{1}{2}I_{${k}}\\left(\\dot{\\chi}+${al.w}\\right)^{2}\\text{: the rotor}`
             );
             if (part.props.bm) {
               Dp.push(mul2(num(half), P(part, "bm"), sq(sym(al.w))));
@@ -3479,7 +3481,7 @@ var MechEngine = (() => {
             angB: B.ang,
             mu: [A2.mu, B.mu],
             deps,
-            latex: `U_{B${na},${nb}}=\\frac{\\mu_{0}}{4\\pi d^{3}}\\left[\\boldsymbol\\mu_{${na}}\\cdot\\boldsymbol\\mu_{${nb}}-3\\left(\\boldsymbol\\mu_{${na}}\\cdot\\hat{\\mathbf d}\\right)\\left(\\boldsymbol\\mu_{${nb}}\\cdot\\hat{\\mathbf d}\\right)\\right]`,
+            latex: `U_{B${na},${nb}}=\\frac{\\mu_{0}}{4\\pi d^{3}}\\left[\\vec{\\mu}_{${na}}\\cdot\\vec{\\mu}_{${nb}}-3\\left(\\vec{\\mu}_{${na}}\\cdot\\hat{d}\\right)\\left(\\vec{\\mu}_{${nb}}\\cdot\\hat{d}\\right)\\right]`,
           });
           Vpieces.push({ part: first.part, latex: `U_{B${na},${nb}}` });
         }
@@ -3515,7 +3517,7 @@ var MechEngine = (() => {
           angB: [],
           mu: [a.props.q, b.props.q],
           deps,
-          latex: `U_{E${na}${nb}}=\\frac{1}{4\\pi\\varepsilon_{0}}\\frac{q_{${na}}q_{${nb}}}{\\left|\\mathbf r_{${nb}}-\\mathbf r_{${na}}\\right|}`,
+          latex: `U_{E${na}${nb}}=\\frac{1}{4\\pi\\varepsilon_{0}}\\frac{q_{${na}}q_{${nb}}}{\\left|\\vec{r}_{${nb}}-\\vec{r}_{${na}}\\right|}`,
         });
         Vpieces.push({ part: a.id, latex: `U_{E${na}${nb}}` });
       }
@@ -3531,7 +3533,7 @@ var MechEngine = (() => {
         V.push(neg2(mul2(sym(`q_{${nc}}`), add2(...terms))));
         Vpieces.push({
           part: f.id,
-          latex: `-q_{${nc}}\\,\\mathbf E_{${nf}}\\cdot\\mathbf r_{${nc}}`,
+          latex: `-q_{${nc}}\\,\\vec{E}_{${nf}}\\cdot\\vec{r}_{${nc}}`,
         });
       }
     for (const f of parts.filter((p2) => p2.type === "bfield"))
@@ -3550,7 +3552,7 @@ var MechEngine = (() => {
         );
         Lextra.push({
           part: f.id,
-          latex: `\\tfrac{1}{2}q_{${nc}}B_{${nf}}\\left(x_{${nc}}\\dot y_{${nc}}-y_{${nc}}\\dot x_{${nc}}\\right)`,
+          latex: `\\frac{1}{2}q_{${nc}}B_{${nf}}\\left(x_{${nc}}\\dot{y}_{${nc}}-y_{${nc}}\\dot{x}_{${nc}}\\right)`,
         });
       }
     for (const r of parts.filter(
@@ -3620,7 +3622,7 @@ var MechEngine = (() => {
         angB: [],
         mu: [0, 0],
         deps,
-        latex: `U_{S${kR}}=\\frac{1}{2}\\frac{EA_{${kR}}}{L_{${kR}}}\\left\\langle \\ell_{${kR}}(\\mathbf q)-L_{${kR}}\\right\\rangle_{+}^{2}`,
+        latex: `U_{S${kR}}=\\frac{1}{2}\\frac{EA_{${kR}}}{L_{${kR}}}\\left\\langle \\ell_{${kR}}\\left(\\vec{q}\\right)-L_{${kR}}\\right\\rangle_{+}^{2}`,
         rope: { nodes, EA: r.props.EA, c: r.props.c, L0: r.props.L0 },
       });
       Vpieces.push({ part: r.id, latex: `U_{S${kR}}` });
@@ -4048,7 +4050,7 @@ var MechEngine = (() => {
             add1(
               at(p2.id, "x"),
               c,
-              `C_{r${kp}}N_{${kp}}\\left|\\dot x_{${kp}}\\right|`
+              `C_{r${kp}}N_{${kp}}\\left|\\dot{x}_{${kp}}\\right|`
             );
         }
         if (
@@ -4067,7 +4069,7 @@ var MechEngine = (() => {
               ),
               steep: p2.props.dir === 1,
             },
-            `\\mu_{k${kp}}N_{${kp}}\\left|\\dot u_{${kp}}\\right|`
+            `\\mu_{k${kp}}N_{${kp}}\\left|\\dot{u}_{${kp}}\\right|`
           );
         if (p2.props.Tc > 0) {
           const [i, reach, m, letter] =
@@ -4147,7 +4149,7 @@ var MechEngine = (() => {
         if (air.length)
           Dpieces.push({
             part: "",
-            latex: `\\tfrac{1}{6}\\rho_{a}\\sum_{i}C_{d,i}A_{i}\\left|\\mathbf v_{i}-\\mathbf v_{w}\\right|^{3}`,
+            latex: `\\frac{1}{6}\\rho_{a}\\sum_{i}C_{d,i}A_{i}\\left|\\vec{v}_{i}-\\vec{v}_{w}\\right|^{3}`,
           });
       }
     }

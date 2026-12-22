@@ -177,9 +177,8 @@
         margin-bottom: 8px;
       }
       h3 {
-        font-size: 12.5px;
-        text-transform: uppercase;
-        letter-spacing: 0.04em;
+        font-size: 13.5px;
+        font-weight: 650;
         color: #4a5568;
         margin: 14px 0 6px;
       }
@@ -317,6 +316,17 @@
       .eq .katex-display > .katex {
         text-align: left;
         white-space: nowrap;
+      }
+      .katex {
+        text-transform: none;
+        letter-spacing: 0;
+      }
+      :not(.eq) > .katex,
+      .note .katex {
+        font-size: 1.1em;
+      }
+      td .katex {
+        font-size: 1.2em;
       }
       .eq {
         overflow: hidden;
@@ -589,6 +599,18 @@
             H - 40
           );
         },
+        eqs() {
+          return [
+            [
+              "Newton's gravity",
+              String.raw`m_{i}\ddot{\vec{r}}_{i}=-Gm_{i}m_{j}\frac{\vec{r}_{i}-\vec{r}_{j}}{\left|\vec{r}_{i}-\vec{r}_{j}\right|^{3}}`,
+            ],
+            [
+              "Kepler's third law, ε the energy per kilogram",
+              String.raw`T=2\pi\sqrt{\frac{a^{3}}{G\left(M+m\right)}},\qquad a=-\frac{G\left(M+m\right)}{2\varepsilon}`,
+            ],
+          ];
+        },
         readout() {
           const [e, m] = this.b,
             mu = G * (this.M + M_MOON),
@@ -604,15 +626,13 @@
             Math.max(0, 1 + (2 * eps * (dx * dvy - dy * dvx) ** 2) / mu ** 2)
           );
           return `<h2>Space · 10<sup>9</sup> m</h2><div class="sub">Earth and Moon: Newtonian gravity, both bodies move</div>
-            <div class="eq">m<sub>i</sub> r̈<sub>i</sub> = −G m<sub>i</sub> m<sub>j</sub> (r<sub>i</sub> − r<sub>j</sub>)/|r<sub>i</sub> − r<sub>j</sub>|³</div>
-            <div class="eq">T = 2π√(a³/G(M+m)),&nbsp; a = −G(M+m)/2ε</div>
             <h3>Measured against exact</h3><table>
             <tr><td>period, measured</td><td class="num">${Tm ? (Tm / 86400).toFixed(9) + " d" : eps < 0 ? "one orbit…" : "unbound"}</td></tr>
             <tr><td>Kepler's third law</td><td class="num">${isNaN(Tk) ? "unbound orbit" : (Tk / 86400).toFixed(9) + " d"}</td></tr>
             <tr><td>agreeing digits</td><td class="num">${Tm && Tk ? places(Tm, Tk) : "—"}</td></tr>
             <tr><td>eccentricity</td><td class="num">${ecc.toFixed(5)}</td></tr>
-            <tr><td>|ΔE/E|, |ΔL/L|</td><td class="num">${fmtE(Math.abs((this.energy() - this.E0) / this.E0), 1)}, ${fmtE(Math.abs((this.angmom() - this.L0) / this.L0), 1)}</td></tr></table>
-            <h3>Passed down</h3><div class="pass">g = GM/R² = <b>${((G * this.M) / R_EARTH ** 2).toFixed(4)} m/s²</b> to the human level (${env.gLinked ? "linked" : "unlinked: the human level set its own g"}). Valid because a lab is small: g changes by 2h/R ≈ 3×10<sup>−7</sup> per metre of height. The Moon's tide on a lab (~10<sup>−7</sup> g) is below that and is not passed.</div>`;
+            <tr><td>$\\left|\\Delta E/E\\right|$, $\\left|\\Delta L/L\\right|$</td><td class="num">${fmtE(Math.abs((this.energy() - this.E0) / this.E0), 1)}, ${fmtE(Math.abs((this.angmom() - this.L0) / this.L0), 1)}</td></tr></table>
+            <h3>Passed down</h3><div class="pass">$g=\\frac{GM}{R^{2}}$ = <b>${((G * this.M) / R_EARTH ** 2).toFixed(4)} m/s²</b> to the human level (${env.gLinked ? "linked" : "unlinked: the human level set its own g"}). Valid because a lab is small: g changes by $\\frac{2h}{R}\\approx3\\times10^{-7}$ for each metre of height. The Moon's tide on a lab (~10<sup>−7</sup> g) is below that and is not passed.</div>`;
         },
       });
 
@@ -639,7 +659,7 @@
               reset: true,
             },
             {
-              label: "gravity g (m/s²)",
+              label: "gravity $g$ (m/s²)",
               min: 0,
               max: 30,
               get: () => env.g,
@@ -651,7 +671,8 @@
               f: (v) => v.toFixed(3),
             },
             {
-              label: "air density ρ (kg/m³): 0 vacuum, 1.204 air, 998 water",
+              label:
+                "air density $\\rho$ (kg/m³): 0 vacuum, 1.204 air, 998 water",
               min: 0,
               max: 1000,
               step: 0.001,
@@ -660,7 +681,7 @@
               f: (v) => v.toFixed(3),
             },
             {
-              label: "air viscosity μ (Pa·s): air 1.81×10⁻⁵",
+              label: "air viscosity $\\eta$ (Pa·s): air 1.81×10⁻⁵",
               min: 0,
               max: 1e-2,
               k: "mu",
@@ -676,7 +697,7 @@
               f: (v) => v.toFixed(2),
             },
             {
-              label: "release angle θ₀ (rad)",
+              label: "release angle $\\theta_{0}$ (rad)",
               min: 0.02,
               max: 3.1,
               k: "th0",
@@ -826,6 +847,18 @@
             H - 40
           );
         },
+        eqs() {
+          return [
+            [
+              "Pendulum in a fluid, with buoyancy and added mass",
+              String.raw`\left(m+\frac{1}{2}\rho V\right)l\,\ddot{\theta}=-\left(m-\rho V\right)g\sin\theta-F_{d}`,
+            ],
+            [
+              "Drag on the ball (Schiller–Naumann)",
+              String.raw`F_{d}=\frac{1}{2}\rho\pi a^{2}C_{d}\,v\left|v\right|,\qquad C_{d}=\frac{24}{\mathrm{Re}}\left(1+0.15\,\mathrm{Re}^{0.687}\right)`,
+            ],
+          ];
+        },
         readout() {
           const { l, th0 } = this.o,
             { V, mEff, wEff } = this.geo();
@@ -841,17 +874,15 @@
           const v = Math.abs(l * this.w),
             Re = this.o.mu ? (this.o.rho * v * 2 * this.o.a) / this.o.mu : 0;
           return `<h2>Human · 1 m</h2><div class="sub">A pendulum: the mechanics builder's world, in vacuum or a real fluid</div>
-            <div class="eq">(m + ½ρV) l θ̈ = −(m − ρV) g sin θ − F<sub>d</sub>(lθ̇)</div>
-            <div class="eq">F<sub>d</sub> = ½ρπa² C<sub>d</sub>(Re) v|v|,&nbsp; C<sub>d</sub> = 24/Re (1 + 0.15 Re<sup>0.687</sup>)</div>
             <h3>Measured against exact</h3><table>
             <tr><td>g ${env.gLinked ? "(from the space level)" : "(set here)"}</td><td class="num">${env.g.toFixed(4)} m/s²</td></tr>
             <tr><td>first period, measured</td><td class="num">${isNaN(Tm) ? "…" : Tm.toFixed(10) + " s"}</td></tr>
             <tr><td>exact period without drag (AGM)</td><td class="num">${isNaN(Tex) ? "—" : Tex.toFixed(10) + " s"}</td></tr>
             <tr><td>${dragOn ? "drag on: no exact period exists" : "agreeing digits"}</td><td class="num">${!dragOn && !isNaN(Tm) && !isNaN(Tex) ? places(Tm, Tex) : "—"}</td></tr>
             <tr><td>energy lost to the fluid (J)</td><td class="num">${fmtE(this.work, 4)}</td></tr>
-            <tr><td>balance ΔE + W<sub>drag</sub> (J)</td><td class="num">${fmtE(bal, 1)}</td></tr>
+            <tr><td>balance $\\Delta E+W_{\\mathrm{drag}}$ (J)</td><td class="num">${fmtE(bal, 1)}</td></tr>
             <tr><td>Reynolds number now</td><td class="num">${dragOn ? fmtE(Re, 2) : "—"}</td></tr></table>
-            <p class="note">Buoyancy ρVg and the sphere's added mass ½ρV are included: a bob lighter than ${fmtE(this.o.rho * V, 2)} kg would float up. The drag law is an empirical fit (within ~5% of measurement), so with drag the run is as exact as the law allows.</p>
+            <p class="note">Buoyancy $\\rho Vg$ and the sphere's added mass $\\frac{1}{2}\\rho V$ are included: a bob lighter than ${fmtE(this.o.rho * V, 2)} kg would float up. The drag law is an empirical fit (within ~5% of measurement), so with drag the run is as exact as the law allows.</p>
             <h3>Received and passed</h3><div class="pass">From space: <b>g</b>. To cells: the same g for sinking beads, valid unchanged at any lab scale.</div>`;
         },
       });
@@ -921,7 +952,7 @@
               f: (v) => v.toFixed(3),
             },
             {
-              label: "electric field Eₓ (V/m)",
+              label: "electric field $E_{x}$ (V/m)",
               min: -1e5,
               max: 1e5,
               k: "Ex",
@@ -929,7 +960,7 @@
               f: (v) => v.toFixed(0),
             },
             {
-              label: "electric field E_y (V/m)",
+              label: "electric field $E_{y}$ (V/m)",
               min: -1e5,
               max: 1e5,
               k: "Ey",
@@ -962,7 +993,7 @@
               },
             },
             {
-              label: "Wien filter: E = vB passes ²⁰Ne",
+              label: "Wien filter: $E=vB$ passes ²⁰Ne",
               button: () => {
                 const s0 = this.sp(0),
                   K = Math.abs(s0.q) * this.o.V,
@@ -1270,13 +1301,25 @@
             p = Math.sqrt(K * K + 2 * K * m * C * C) / C;
           return this.o.B ? (2 * p) / (q * this.o.B) : NaN;
         },
+        eqs() {
+          return [
+            [
+              "Motion of a charge",
+              String.raw`\frac{d\left(\gamma m\vec{v}\right)}{dt}=q\left(\vec{E}+\vec{v}\times\vec{B}\right),\qquad r=\frac{p}{\left|q\right|B}`,
+            ],
+            [
+              "Momentum after falling through V volts",
+              String.raw`p=\frac{\sqrt{K^{2}+2Kmc^{2}}}{c},\qquad K=\left|q\right|V`,
+            ],
+          ];
+        },
         readout() {
           const fieldsE = this.o.Ex || this.o.Ey;
           const rows = SPECIES[this.o.set]
             .map((sp, i) => {
               const ex = this.exactLand(i),
                 me = this.ref[i];
-              return `<tr><td><span style="color:${sp[3]}">■</span> ${sp[0]} lands at, measured</td><td class="num">${me == null ? "…" : (me * 1000).toFixed(9) + " mm"}</td></tr><tr><td>&nbsp; exact 2p/(qB)</td><td class="num">${isFinite(ex) && !fieldsE ? (ex * 1000).toFixed(9) + " mm" : "—"}</td></tr><tr><td>&nbsp; agreeing digits</td><td class="num">${me != null && isFinite(ex) && !fieldsE ? places(me, ex) : "—"}</td></tr>${this.top[i] != null ? `<tr><td>&nbsp; flew through: sideways at the top</td><td class="num">${fmtE(this.top[i] * 1000, 3)} mm</td></tr>` : ""}`;
+              return `<tr><td><span style="color:${sp[3]}">■</span> ${sp[0]} lands at, measured</td><td class="num">${me == null ? "…" : (me * 1000).toFixed(9) + " mm"}</td></tr><tr><td>&nbsp; exact $\\frac{2p}{qB}$</td><td class="num">${isFinite(ex) && !fieldsE ? (ex * 1000).toFixed(9) + " mm" : "—"}</td></tr><tr><td>&nbsp; agreeing digits</td><td class="num">${me != null && isFinite(ex) && !fieldsE ? places(me, ex) : "—"}</td></tr>${this.top[i] != null ? `<tr><td>&nbsp; flew through: sideways at the top</td><td class="num">${fmtE(this.top[i] * 1000, 3)} mm</td></tr>` : ""}`;
             })
             .join("");
           const s0 = this.sp(0),
@@ -1286,11 +1329,9 @@
               C /
               Math.sqrt(s0.m ** 2 + (K * K + 2 * K * s0.m * C * C) / C ** 4);
           return `<h2>Beam · 10<sup>−1</sup> m</h2><div class="sub">Ions flowing through E and B: a mass spectrometer</div>
-            <div class="eq">d(γmv)/dt = q(E + v × B),&nbsp; r = p/(|q|B)</div>
-            <div class="eq">p = √(K² + 2Kmc²)/c,&nbsp; K = |q|V&nbsp; (relativistic)</div>
             <h3>Measured against exact (the ray launched at 0°)</h3><table>${rows}
             <tr><td>speed of ${s0.n} at entry</td><td class="num">${fmtE(v0, 4)} m/s = ${fmtE(v0 / C, 3)} c</td></tr></table>
-            <p class="note">${!fieldsE ? "With B alone each step is the exact solution of the motion, and the landing point is found by bisection on it, so the agreement is limited only by double precision." : "With E on, the ions drift sideways at E×B/B² and the landing formula no longer holds; the relativistic Boris method pushes them in small steps. The Wien filter button sets E = vB so the ²⁰Ne beam flies straight."} A spread beam refocuses at 180°: a ray at angle α lands at 2r cos α. Gravity is left out: mg/(qvB) ≈ ${fmtE((s0.m * 9.81) / Math.abs(s0.q * v0 * (this.o.B || 1)), 1)}.</p>
+            <p class="note">${!fieldsE ? "With B alone each step is the exact solution of the motion, and the landing point is found by bisection on it, so the agreement is limited only by double precision." : "With E on, the ions drift sideways at $\\frac{\\vec{E}\\times\\vec{B}}{B^{2}}$ and the landing formula no longer holds; the relativistic Boris method pushes them in small steps. The Wien filter button sets $E=vB$ so the ²⁰Ne beam flies straight."} A spread beam refocuses at 180°: a ray at angle $\\alpha$ lands at $2r\\cos\\alpha$. Gravity is left out: $\\frac{mg}{qvB}$ ≈ ${fmtE((s0.m * 9.81) / Math.abs(s0.q * v0 * (this.o.B || 1)), 1)}.</p>
             <h3>Received</h3><div class="pass">From the atom and nucleus levels: each ion's <b>mass</b> (atomic mass, minus or plus electrons) and <b>charge</b>. Nothing of its inside matters here: the ion (10<sup>−10</sup> m) is 10<sup>8</sup> times smaller than its orbit.</div>`;
         },
       });
@@ -1316,7 +1357,7 @@
               f: (v) => v.toFixed(1),
             },
             {
-              label: "viscosity η (Pa·s): water 8.9×10⁻⁴, glycerol 1.4",
+              label: "viscosity $\\eta$ (Pa·s): water 8.9×10⁻⁴, glycerol 1.4",
               min: 1e-4,
               max: 2,
               log: true,
@@ -1351,7 +1392,7 @@
               f: (v) => v.toFixed(0),
             },
             {
-              label: "electric field Eₓ (V/m)",
+              label: "electric field $E_{x}$ (V/m)",
               min: -2000,
               max: 2000,
               k: "E",
@@ -1437,6 +1478,22 @@
             c.fillText("drift", 66, 128);
           }
         },
+        eqs() {
+          return [
+            [
+              "Motion where drag beats inertia (Langevin)",
+              String.raw`\gamma\,\dot{\vec{r}}=\vec{F}+\vec{\xi}\left(t\right),\qquad\gamma=6\pi\eta a`,
+            ],
+            [
+              "Kicks of the water molecules (Einstein)",
+              String.raw`\left\langle\xi_{i}\left(t\right)\xi_{j}\left(t'\right)\right\rangle=2\gamma k_{B}T\,\delta_{ij}\,\delta\left(t-t'\right),\qquad D=\frac{k_{B}T}{\gamma}`,
+            ],
+            [
+              "Drift",
+              String.raw`\vec{v}=\frac{\vec{F}}{\gamma},\qquad\vec{F}=q\vec{E}+\left(\rho_{b}-\rho_{w}\right)V\vec{g}`,
+            ],
+          ];
+        },
         readout() {
           let mx = 0,
             my = 0,
@@ -1456,15 +1513,13 @@
           const vb = Math.max(Math.hypot(...this.v), 1e-30),
             Re = (997 * vb * 2 * this.o.a) / this.o.eta;
           return `<h2>Cells · 10<sup>−5</sup> m</h2><div class="sub">Beads in a fluid: kicked by molecules, pulled by gravity and E</div>
-            <div class="eq">γ ẋ = F + ξ(t),&nbsp; γ = 6πηa,&nbsp; ⟨ξ(t)ξ(t′)⟩ = 2γkT δ(t − t′)</div>
-            <div class="eq">D = kT/γ,&nbsp; v<sub>drift</sub> = F/γ,&nbsp; F = qE − (ρ<sub>b</sub> − ρ<sub>w</sub>)Vg</div>
             <h3>Measured against exact (${this.n} beads)</h3><table>
-            <tr><td>D, measured</td><td class="num">${fmtE(Dm)} m²/s</td></tr><tr><td>D = kT/6πηa</td><td class="num">${fmtE(this.D)} m²/s</td></tr>
+            <tr><td>$D$, measured</td><td class="num">${fmtE(Dm)} m²/s</td></tr><tr><td>$D=\\frac{k_{B}T}{6\\pi\\eta a}$</td><td class="num">${fmtE(this.D)} m²/s</td></tr>
             <tr><td>expected spread of the estimate</td><td class="num">±${(Math.sqrt(2 / this.n) * 100).toFixed(0)}%</td></tr>
             <tr><td>drift x, measured / exact (m/s)</td><td class="num">${fmtE(mx / t, 2)} / ${fmtE(this.v[0], 2)}</td></tr>
             <tr><td>drift y (sinking), measured / exact</td><td class="num">${fmtE(my / t, 2)} / ${fmtE(this.v[1], 2)}</td></tr>
-            <tr><td>expected noise of a measured drift, √(2D/Nt)</td><td class="num">±${fmtE(Math.sqrt((2 * this.D) / (this.n * t)), 1)}</td></tr></table>
-            <p class="note">Inertia is left out because m/γ = ${fmtE(tauM, 1)} s, far below one frame; Stokes's law holds because Re = ${fmtE(Re, 1)} ≪ 1. Those two are the conditions the equation needs. The charge is bare (no salt, so no Debye screening).</p>
+            <tr><td>expected noise of a measured drift, $\\sqrt{\\frac{2D}{Nt}}$</td><td class="num">±${fmtE(Math.sqrt((2 * this.D) / (this.n * t)), 1)}</td></tr></table>
+            <p class="note">Inertia is left out because $m/\\gamma$ = ${fmtE(tauM, 1)} s, far below one frame; Stokes's law holds because $\\mathrm{Re}$ = ${fmtE(Re, 1)} ≪ 1. Those two are the conditions the equation needs. The charge is bare (no salt, so no Debye screening).</p>
             <h3>Received and passed</h3><div class="pass">From human: <b>g = ${env.g.toFixed(3)} m/s²</b>. Up to human: <b>η</b> through Stokes drag, valid while Re ≪ 1. From molecules, in a full build: η and T themselves (Green–Kubo).</div>`;
         },
       });
@@ -1655,6 +1710,18 @@
             H - 40
           );
         },
+        eqs() {
+          return [
+            [
+              "Energy of two atoms (Lennard-Jones)",
+              String.raw`U\left(r\right)=4\varepsilon\left[\left(\frac{\sigma}{r}\right)^{12}-\left(\frac{\sigma}{r}\right)^{6}\right]`,
+            ],
+            [
+              "Pressure on a flat area A (virial)",
+              String.raw`PA=Nk_{B}T+\frac{1}{2}\left\langle\sum_{i<j}\vec{r}_{ij}\cdot\vec{F}_{ij}\right\rangle`,
+            ],
+          ];
+        },
         readout() {
           const T = this.Tacc / Math.max(this.samples, 1),
             P = this.Pacc / Math.max(this.samples, 1),
@@ -1662,15 +1729,14 @@
             rho = this.N / this.L ** 2,
             drift = Math.abs((this.total() - this.E0) / this.E0);
           return `<h2>Molecules · 10<sup>−8</sup> m</h2><div class="sub">64 noble-gas atoms: Newton's laws with the Lennard-Jones force</div>
-            <div class="eq">U(r) = 4ε[(σ/r)¹² − (σ/r)⁶],&nbsp; P A = NkT + ½Σ r<sub>ij</sub>·F<sub>ij</sub></div>
             <h3>Measured</h3><table>
             <tr><td>temperature (time average)</td><td class="num">${TK.toFixed(2)} K</td></tr>
             <tr><td>pressure, 2D (N/m)</td><td class="num">${fmtE((P * this.eps) / this.sigma ** 2)}</td></tr>
-            <tr><td>ideal gas NkT/A</td><td class="num">${fmtE((rho * T * this.eps) / this.sigma ** 2)}</td></tr>
-            <tr><td>compressibility Z = PA/NkT</td><td class="num">${(P / (rho * T)).toFixed(4)}</td></tr>
-            <tr><td>${this.o.thermo ? "thermostat on: energy is exchanged" : "energy drift |ΔE/E| (Verlet)"}</td><td class="num">${this.o.thermo ? "—" : fmtE(drift, 1)}</td></tr></table>
-            <p class="note">σ and ε are common literature values for each gas (sources differ by a few percent). Gravity is left out: mgσ/kT ≈ ${fmtE((this.mass * 9.8 * this.sigma) / (KB * Math.max(TK, 1)), 1)}.</p>
-            <h3>Passed up</h3><div class="pass">Only averages cross: <b>T</b>, <b>P(ρ, T)</b>, and in a full build <b>η</b>. Valid when a volume one level up holds many atoms (fluctuations ~1/√N).</div>`;
+            <tr><td>ideal gas $\\frac{Nk_{B}T}{A}$</td><td class="num">${fmtE((rho * T * this.eps) / this.sigma ** 2)}</td></tr>
+            <tr><td>compressibility $Z=\\frac{PA}{Nk_{B}T}$</td><td class="num">${(P / (rho * T)).toFixed(4)}</td></tr>
+            <tr><td>${this.o.thermo ? "thermostat on: energy is exchanged" : "energy drift $\\left|\\Delta E/E\\right|$ (Verlet)"}</td><td class="num">${this.o.thermo ? "—" : fmtE(drift, 1)}</td></tr></table>
+            <p class="note">σ and ε are common literature values for each gas (sources differ by a few percent). Gravity is left out: $\\frac{mg\\sigma}{k_{B}T}$ ≈ ${fmtE((this.mass * 9.8 * this.sigma) / (KB * Math.max(TK, 1)), 1)}.</p>
+            <h3>Passed up</h3><div class="pass">Only averages cross: <b>T</b>, <b>P(ρ, T)</b>, and in a full build <b>η</b>. Valid when a volume one level up holds many atoms (fluctuations fall as $1/\\sqrt{N}$).</div>`;
         },
       });
 
@@ -2020,6 +2086,18 @@
             H - 40
           );
         },
+        eqs() {
+          return [
+            [
+              "Electron and nucleus (Schrödinger)",
+              String.raw`i\hbar\frac{\partial\psi}{\partial t}=\left(-\frac{\hbar^{2}}{2\mu}\nabla^{2}-\frac{Ze^{2}}{4\pi\varepsilon_{0}r}\right)\psi`,
+            ],
+            [
+              "Energies and size",
+              String.raw`E_{n}=-\frac{Z^{2}\alpha^{2}\mu c^{2}}{2n^{2}},\qquad a=\frac{a_{0}}{Z}\frac{m_{e}}{\mu}`,
+            ],
+          ];
+        },
         readout() {
           const Z = this.o.Z,
             n = this.sA[0],
@@ -2027,19 +2105,17 @@
             tot = L.reduce((s, x) => s + x.A, 0);
           const rows = L.map(
             (x) =>
-              `<tr><td>→ ${x.n2}${"spdf"[x.l2]}: wavelength (vacuum)</td><td class="num">${(x.lam * 1e9).toFixed(4)} nm</td></tr><tr><td>&nbsp; rate A</td><td class="num">${fmtE(x.A, 4)} s⁻¹</td></tr>`
+              `<tr><td>→ ${x.n2}${"spdf"[x.l2]}: wavelength (vacuum)</td><td class="num">${(x.lam * 1e9).toFixed(4)} nm</td></tr><tr><td>&nbsp; rate $A$</td><td class="num">${fmtE(x.A, 4)} s⁻¹</td></tr>`
           ).join("");
           return `<h2>Atom · 10<sup>−9</sup> m</h2><div class="sub">${ELEMENTS[Z - 1]}${Z > 1 ? ` with one electron left (${ELEMENTS[Z - 1]}${sup(Z - 1)}⁺)` : ""}: a nucleus and an electron, solved exactly</div>
-            <div class="eq">iħ ∂ψ/∂t = [−ħ²∇²/2μ − Zke²/r] ψ</div>
-            <div class="eq">E<sub>n</sub> = −Z²μc²α²/2n²,&nbsp; a = a₀(m<sub>e</sub>/μ)/Z</div>
             <h3>Exact values</h3><table>
-            <tr><td>E<sub>${n}</sub></td><td class="num">${(this.E(n) / QE).toFixed(9)} eV</td></tr>
+            <tr><td>$E_{${n}}$</td><td class="num">${(this.E(n) / QE).toFixed(9)} eV</td></tr>
             <tr><td>ionisation energy from here</td><td class="num">${(-this.E(n) / QE).toFixed(9)} eV</td></tr>
             ${this.sB ? `<tr><td>beat period between the two states</td><td class="num">${fmtE((2 * Math.PI) / this.omega, 4)} s</td></tr>` : ""}
-            <tr><td>reduced mass μ / mₑ</td><td class="num">${(this.mu / ME).toFixed(10)}</td></tr>
+            <tr><td>reduced mass $\\mu/m_{e}$</td><td class="num">${(this.mu / ME).toFixed(10)}</td></tr>
             ${rows || `<tr><td>the ground state cannot emit</td><td></td></tr>`}
             ${tot ? `<tr><td>lifetime of ${stName(this.sA)}</td><td class="num">${fmtE(1 / tot, 4)} s</td></tr>` : ""}</table>
-            <p class="note">Check: hydrogen 2p → 1s gives 121.5673 nm and A = 6.2649×10<sup>8</sup> s<sup>−1</sup> (1.596 ns), the textbook values. Left out: fine structure (relative size α²/4 ≈ 10<sup>−5</sup>), the Lamb shift and the nucleus's size. Atoms with several electrons have no exact solution; the full build would solve them numerically (Hartree–Fock) and say so.</p>
+            <p class="note">Check: hydrogen 2p → 1s gives 121.5684 nm, against 121.5674 nm measured, and $A=6.2649\\times10^{8}\\ \\mathrm{s^{-1}}$ (1.596 ns), as tabulated. The gap is what is left out: fine structure (relative size $\\frac{\\alpha^{2}}{4}\\approx10^{-5}$), the Lamb shift and the nucleus's size. Atoms with several electrons have no exact solution; the full build would solve them numerically (Hartree–Fock) and say so.</p>
             <h3>Received and passed</h3><div class="pass">From the nucleus: only its <b>charge Z</b> and <b>mass</b> (through μ). Up to molecules: ionisation energy and size, which set Lennard-Jones σ and ε; up to the beam: the ion's charge and mass.</div>`;
         },
       });
@@ -2081,7 +2157,7 @@
               num: true,
             },
             {
-              label: "displacement d (in x₀)",
+              label: "displacement $d$ (in $x_{0}$)",
               min: 0,
               max: 5,
               k: "d",
@@ -2271,18 +2347,29 @@
             H - 40
           );
         },
+        eqs() {
+          return [
+            [
+              "The bond as a quantum spring",
+              String.raw`i\hbar\frac{\partial\psi}{\partial t}=-\frac{\hbar^{2}}{2\mu}\frac{\partial^{2}\psi}{\partial x^{2}}+\frac{1}{2}kx^{2}\psi`,
+            ],
+            [
+              "Its energies",
+              String.raw`E_{n}=\hbar\omega\left(n+\frac{1}{2}\right),\qquad\omega=\sqrt{\frac{k}{\mu}}`,
+            ],
+          ];
+        },
         readout() {
           const { nrm, x, E } = this.expect(),
             n = this.o.nstate,
             xEx = n < 0 ? this.o.d * Math.cos(this.t) : 0,
             EEx = n < 0 ? 0.5 + this.o.d ** 2 / 2 : n + 0.5;
           return `<h2>Bond · 10<sup>−10</sup> m</h2><div class="sub">${BONDS[this.o.mol][2]}: the bond as a quantum oscillator, Schrödinger on a grid</div>
-            <div class="eq">iħ ∂ψ/∂t = −(ħ²/2μ) ∂²ψ/∂x² + ½kx²ψ,&nbsp; E<sub>n</sub> = ħω(n + ½)</div>
             <h3>Measured against exact</h3><table>
-            <tr><td>⟨x⟩/x₀, measured</td><td class="num">${x.toFixed(10)}</td></tr><tr><td>exact</td><td class="num">${xEx.toFixed(10)}</td></tr>
-            <tr><td>⟨H⟩/ħω, measured</td><td class="num">${E.toFixed(10)}</td></tr><tr><td>exact</td><td class="num">${EEx.toFixed(10)}</td></tr>
-            <tr><td>norm ∫|ψ|²</td><td class="num">${nrm.toFixed(12)}</td></tr></table>
-            <h3>Passed up</h3><div class="pass">To molecules: the bond's <b>k = ${this.k} N/m</b> and zero-point energy <b>½ħω = ${((0.5 * HBAR * this.w0) / QE).toFixed(4)} eV</b>. Valid by Born–Oppenheimer: the electrons move far faster than the nuclei.</div>`;
+            <tr><td>$\\left\\langle x\\right\\rangle/x_{0}$, measured</td><td class="num">${x.toFixed(10)}</td></tr><tr><td>exact</td><td class="num">${xEx.toFixed(10)}</td></tr>
+            <tr><td>$\\left\\langle H\\right\\rangle/\\hbar\\omega$, measured</td><td class="num">${E.toFixed(10)}</td></tr><tr><td>exact</td><td class="num">${EEx.toFixed(10)}</td></tr>
+            <tr><td>norm $\\int\\left|\\psi\\right|^{2}dx$</td><td class="num">${nrm.toFixed(12)}</td></tr></table>
+            <h3>Passed up</h3><div class="pass">To molecules: the bond's <b>k = ${this.k} N/m</b> and zero-point energy $\\frac{1}{2}\\hbar\\omega$ = <b>${((0.5 * HBAR * this.w0) / QE).toFixed(4)} eV</b>. Valid by Born–Oppenheimer: the electrons move far faster than the nuclei.</div>`;
         },
       });
 
@@ -2641,27 +2728,44 @@
             H - 40
           );
         },
+        eqs() {
+          return this.N.mode === "fusion"
+            ? [
+                [
+                  "Energy of the reaction, from the masses",
+                  String.raw`Q=\left(m_{\mathrm{D}}+m_{\mathrm{T}}-m_{\alpha}-m_{\mathrm{n}}\right)c^{2}`,
+                ],
+              ]
+            : [
+                [
+                  "Radioactive decay",
+                  String.raw`N\left(t\right)=N_{0}\,2^{-t/T_{1/2}}`,
+                ],
+                [
+                  "Energy released, from the masses",
+                  String.raw`Q=\Delta m\,c^{2}`,
+                ],
+              ];
+        },
         readout() {
           const N = this.N,
             Q = this.Q(),
             k = this.kin();
           if (N.mode === "fusion")
             return `<h2>Nucleus · 10<sup>−14</sup> m</h2><div class="sub">Deuterium + tritium → helium-4 + neutron</div>
-            <div class="eq">Q = (m<sub>D</sub> + m<sub>T</sub> − m<sub>α</sub> − m<sub>n</sub>)c²</div>
             <h3>Exact from measured masses (AME2020)</h3><table>
             <tr><td>Q</td><td class="num">${Q.toFixed(6)} MeV</td></tr><tr><td>neutron gets (two-body, relativistic)</td><td class="num">${k.n.toFixed(6)} MeV</td></tr><tr><td>helium gets</td><td class="num">${k.he.toFixed(6)} MeV</td></tr>
-            <tr><td>Coulomb barrier at touching, ke²/(R<sub>D</sub> + R<sub>T</sub>)</td><td class="num">${((KC * QE * QE) / (1.2e-15 * (2 ** (1 / 3) + 3 ** (1 / 3))) / MEV).toFixed(3)} MeV</td></tr></table>
+            <tr><td>Coulomb barrier at touching, $\\frac{e^{2}}{4\\pi\\varepsilon_{0}\\left(R_{\\mathrm{D}}+R_{\\mathrm{T}}\\right)}$</td><td class="num">${((KC * QE * QE) / (1.2e-15 * (2 ** (1 / 3) + 3 ** (1 / 3))) / MEV).toFixed(3)} MeV</td></tr></table>
             <p class="note">In a star or a reactor the nuclei meet at ~0.01–0.1 MeV, far below that barrier: they tunnel through it. The shares assume they meet slowly. Q uses atomic masses; the electrons cancel.</p>
             <h3>Passed up</h3><div class="pass">To the atom: the new nucleus's <b>Z and mass</b>. To the beam: the products as particles, with their energies.</div>`;
           const exact = 2 ** (-this.t / N.half),
             meas = this.left / this.sample;
           return `<h2>Nucleus · 10<sup>−14</sup> m</h2><div class="sub">${N.name}: ${N.Z} protons, ${N.A - N.Z} neutrons; decays by ${N.mode} to ${N.dname}</div>
-            <div class="eq">N(t) = N₀ 2<sup>−t/T½</sup>,&nbsp; Q = Δm c²</div>
             <h3>Exact from measured masses</h3><table>
             <tr><td>half-life (NUBASE2020)</td><td class="num">${plain(fmtE(N.half / YEAR, 4))} y</td></tr>
             <tr><td>Q value (AME2020 masses)</td><td class="num">${Q.toFixed(6)} MeV</td></tr>
             ${N.mode === "α" ? `<tr><td>α energy (two-body, relativistic)</td><td class="num">${k.a.toFixed(5)} MeV</td></tr><tr><td>recoil of ${N.dname}</td><td class="num">${(k.d * 1000).toFixed(3)} keV</td></tr>` : `<tr><td>β energy: shared with the antineutrino, up to</td><td class="num">${Q.toFixed(6)} MeV</td></tr>`}
-            <tr><td>radius ≈ 1.2 A<sup>⅓</sup> fm</td><td class="num">${(1.2 * N.A ** (1 / 3)).toFixed(3)} fm</td></tr></table>
+            <tr><td>radius $1.2\\,A^{1/3}\\ \\mathrm{fm}$</td><td class="num">${(1.2 * N.A ** (1 / 3)).toFixed(3)} fm</td></tr></table>
             <h3>A sample of 10⁵ nuclei</h3><table>
             <tr><td>fraction left, measured / exact</td><td class="num">${meas.toFixed(5)} / ${exact.toFixed(5)}</td></tr>
             <tr><td>expected spread</td><td class="num">±${Math.sqrt((exact * (1 - exact)) / this.sample).toFixed(5)}</td></tr></table>
@@ -2892,7 +2996,7 @@
         if (s.button) {
           const b = document.createElement("button");
           b.className = "act";
-          b.textContent = s.label;
+          b.innerHTML = mathIn(plainText(s.label));
           b.onclick = () => {
             s.button();
             after(true);
@@ -2905,7 +3009,7 @@
         const get = s.get ?? (() => o[s.k]),
           set = s.set ?? ((v) => (o[s.k] = v));
         const lab = document.createElement("label");
-        lab.textContent = s.label;
+        lab.innerHTML = mathIn(plainText(s.label));
         row.append(lab);
         if (s.check) {
           const c = document.createElement("input");
@@ -2962,6 +3066,22 @@
         }
         el.append(row);
       }
+      /** text with $…$ in it, set as math; each formula is set once and kept */
+      const setMath = new Map(),
+        plainText = (t) =>
+          String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      function mathIn(html) {
+        return html.replace(/\$([^$]+)\$/g, (_, t) => {
+          if (!setMath.has(t))
+            setMath.set(
+              t,
+              window.katex
+                ? katex.renderToString(t, { throwOnError: false })
+                : t
+            );
+          return setMath.get(t);
+        });
+      }
       /** the equations a level is running, in textbook form */
       let eqShown = "";
       function showEquations(force) {
@@ -3009,7 +3129,7 @@
               L.build = b;
               tool = null;
               buildControls();
-              readout.innerHTML = (SBof(L) ?? L).readout();
+              readout.innerHTML = mathIn((SBof(L) ?? L).readout());
               parent?.postMessage?.({ sbMode: b, level: L.key }, "*");
             };
             m.append(x);
@@ -3152,7 +3272,7 @@
             L.o,
             (rebuild) => {
               if (c.reset) L.reset();
-              readout.innerHTML = L.readout();
+              readout.innerHTML = mathIn(L.readout());
               if (rebuild) buildControls();
             },
             controlsEl
@@ -3358,7 +3478,7 @@
         panelT += dt;
         if (panelT > 0.3) {
           panelT = 0;
-          readout.innerHTML = (Bc ?? LEVELS[cur]).readout();
+          readout.innerHTML = mathIn((Bc ?? LEVELS[cur]).readout());
           showEquations();
         }
         requestAnimationFrame(frame);

@@ -872,7 +872,8 @@ export const PARTS: Record<
         structural: true,
       },
       R: {
-        label: "disk radius (0: a point bob; a disk turns, I = ½mR²)",
+        label:
+          "disk radius (0: a point bob; a disk turns, $I=\\frac{1}{2}mR^{2}$)",
         unit: "m",
         sym: (n) => `R_{${n}}`,
         def: 0,
@@ -923,7 +924,8 @@ export const PARTS: Record<
         structural: true,
       },
       R: {
-        label: "disk radius (0: a point bob; a disk turns, I = ½mR²)",
+        label:
+          "disk radius (0: a point bob; a disk turns, $I=\\frac{1}{2}mR^{2}$)",
         unit: "m",
         sym: (n) => `R_{${n}}`,
         def: 0,
@@ -1097,7 +1099,7 @@ export const PARTS: Record<
     props: {
       R: { ...geo("pulley radius", 0.4, 0.05), sym: (n) => `R_{${n}}` },
       Mp: {
-        label: "pulley mass (a disk: I = ½MR²)",
+        label: "pulley mass (a disk: $I=\\frac{1}{2}MR^{2}$)",
         unit: "kg",
         sym: (n) => `M_{${n}}`,
         def: 1,
@@ -1356,7 +1358,7 @@ export const PARTS: Record<
     name: "Rope",
     props: {
       EA: {
-        label: "rope stiffness EA (a steel cable ~10⁶ N)",
+        label: "rope stiffness $EA$ (a steel cable: about $10^{6}$ N)",
         unit: "N",
         sym: (n) => `EA_{${n}}`,
         def: 2e4,
@@ -1586,7 +1588,7 @@ export function derive(
             `a_{${k}}`,
             Math.sqrt((Rb - rw) ** 2 - (wb * wb) / 4),
             "bowl centre to axle midpoint",
-            "√((R − r_w)² − d²/4)",
+            "$\\sqrt{\\left(R-r_{w}\\right)^{2}-\\frac{d^{2}}{4}}$",
             () => {
               const x = (v: number) => DDm.fromDecimal(v);
               const r = DDm.sub(x(Rb), x(rw));
@@ -1612,7 +1614,7 @@ export function derive(
             `I_{${k}}`,
             (part.props.M * (W * W + Hh * Hh)) / 12,
             "chassis moment of inertia",
-            "M(w² + h²)/12, from its outline",
+            "$\\frac{1}{12}M\\left(w^{2}+h^{2}\\right)$, from its outline",
             () => {
               const x = (v: number) => DDm.fromDecimal(v);
               const s = DDm.add(DDm.mul(x(W), x(W)), DDm.mul(x(Hh), x(Hh)));
@@ -1629,7 +1631,7 @@ export function derive(
               `J_{w${k}}`,
               3 * part.props.mw * (Rb - rw) ** 2,
               "both wheels, rolling in the bowl",
-              "2·(3/2)·m_w(R − r_w)²",
+              "$2\\cdot\\frac{3}{2}m_{w}\\left(R-r_{w}\\right)^{2}$",
               () => {
                 const x = (v: number) => DDm.fromDecimal(v);
                 const r = DDm.sub(x(Rb), x(rw));
@@ -1651,7 +1653,7 @@ export function derive(
             if (part.props.ba)
               Dp.push(mul(num(half), P(part, "ba"), sq(vel(e))));
           }
-          const strut = `h_{${k}}-h_{0${k}}\\pm\\tfrac{d_{${k}}}{2}\\sin\\psi_{${k}}`;
+          const strut = `h_{${k}}-h_{0${k}}\\pm\\frac{d_{${k}}}{2}\\sin\\psi_{${k}}`;
           Vpieces.push({
             part: part.id,
             latex: `\\frac{1}{2}k_{a${k}}\\sum_{\\pm}\\left(${strut}\\right)^{2}`,
@@ -1659,7 +1661,7 @@ export function derive(
           if (part.props.ba)
             Dpieces.push({
               part: part.id,
-              latex: `\\frac{1}{2}b_{a${k}}\\sum_{\\pm}\\left(\\tfrac{d}{dt}\\left[${strut}\\right]\\right)^{2}`,
+              latex: `\\frac{1}{2}b_{a${k}}\\sum_{\\pm}\\left(\\frac{d}{dt}\\left[${strut}\\right]\\right)^{2}`,
             });
           if (part.props.b) {
             Dp.push(mul(num(half), P(part, "b"), sq(sym(ph.w))));
@@ -1685,7 +1687,7 @@ export function derive(
             `a_{${k}}`,
             Rb - rw - Hh / 2 - clear,
             "bowl centre to cart centre",
-            "R − r_w − h/2 − (w²/8R + 0.1)",
+            "$R-r_{w}-\\frac{h}{2}-\\left(\\frac{w^{2}}{8R}+0.1\\right)$",
             () => {
               const x = (v: number) => DDm.fromDecimal(v);
               const w2 = DDm.mul(x(W), x(W));
@@ -1708,7 +1710,7 @@ export function derive(
             `I_{${k}}`,
             (part.props.M * (W * W + Hh * Hh)) / 12,
             "chassis moment of inertia",
-            "M(w² + h²)/12, from its outline",
+            "$\\frac{1}{12}M\\left(w^{2}+h^{2}\\right)$, from its outline",
             () => {
               const x = (v: number) => DDm.fromDecimal(v);
               const s = DDm.add(DDm.mul(x(W), x(W)), DDm.mul(x(Hh), x(Hh)));
@@ -1717,7 +1719,7 @@ export function derive(
           );
           T.push(mul(num(half), I, sq(sym(ph.w))));
           Tnotes.push(
-            `I_{${k}}=\\tfrac{1}{12}M_{${k}}\\left(w^{2}+h^{2}\\right)\\text{ from the chassis outline}`
+            `I_{${k}}=\\frac{1}{12}M_{${k}}\\left(w^{2}+h^{2}\\right)\\text{ from the chassis outline}`
           );
           V.push(mul(M, gsym, at[1]));
           Vg.push(mul(M, gsym, at[1]));
@@ -1860,14 +1862,14 @@ export function derive(
           if (part.props.mA) {
             T.push(mul(num(half), P(part, "mA"), rel2));
             Tnotes.push(
-              `\\tfrac{1}{2}m_{A${k}}\\left|\\dot{\\mathbf r}_{${k}}-\\mathbf v_{f}\\right|^{2}\\text{: water dragged along by bob ${k}}`
+              `\\frac{1}{2}m_{A${k}}\\left|\\dot{\\vec{r}}_{${k}}-\\vec{v}_{f}\\right|^{2}\\text{: water dragged along by bob ${k}}`
             );
           }
           if (part.props.bf) {
             Dp.push(mul(num(half), P(part, "bf"), rel2));
             Dpieces.push({
               part: part.id,
-              latex: `\\frac{1}{2}b_{f${k}}\\left|\\dot{\\mathbf r}_{${k}}-\\mathbf v_{f}\\right|^{2}`,
+              latex: `\\frac{1}{2}b_{f${k}}\\left|\\dot{\\vec{r}}_{${k}}-\\vec{v}_{f}\\right|^{2}`,
             });
           }
         }
@@ -1876,7 +1878,7 @@ export function derive(
           const ph = coord(part, "phi", "\\varphi", true, "disk turned");
           T.push(mul(num(fr(1, 4)), m, sq(P(part, "R")), sq(sym(ph.w))));
           Tnotes.push(
-            `\\tfrac{1}{2}\\cdot\\tfrac{1}{2}m_{${k}}R_{${k}}^{2}\\dot{\\varphi}_{${k}}^{2}\\text{: disk ${k} turning}`
+            `\\frac{1}{2}\\cdot\\frac{1}{2}m_{${k}}R_{${k}}^{2}\\dot{\\varphi}_{${k}}^{2}\\text{: disk ${k} turning}`
           );
         }
         if (part.type === "rod" && part.props.mr) {
@@ -2036,7 +2038,7 @@ export function derive(
         if (part.props.Mp) {
           T.push(mul(num(fr(1, 4)), P(part, "Mp"), sq(sym(sc.w))));
           Tnotes.push(
-            `\\tfrac{1}{2}\\left(\\tfrac{1}{2}M_{${k}}R_{${k}}^{2}\\right)\\left(\\tfrac{${sc.w}}{R_{${k}}}\\right)^{2}=\\tfrac{1}{4}M_{${k}}${sc.w}^{2}\\text{: the pulley, a disk}`
+            `\\frac{1}{2}\\left(\\frac{1}{2}M_{${k}}R_{${k}}^{2}\\right)\\left(\\frac{${sc.w}}{R_{${k}}}\\right)^{2}=\\frac{1}{4}M_{${k}}${sc.w}^{2}\\text{: the pulley, a disk}`
           );
         }
         V.push(mul(ma, gsym, left[1]), mul(mb, gsym, right[1]));
@@ -2061,7 +2063,7 @@ export function derive(
         const mb = P(part, "m2");
         T.push(mul(num(fr(1, 4)), add(ma, mb), sq(rb), sq(sym(ps.w))));
         Tnotes.push(
-          `\\tfrac{1}{2}\\left(\\tfrac{1}{2}m_{${k}a}r_{${k}a}^{2}\\right)\\left(\\tfrac{r_{${k}b}}{r_{${k}a}}${ps.w}\\right)^{2}+\\tfrac{1}{2}\\left(\\tfrac{1}{2}m_{${k}b}r_{${k}b}^{2}\\right)${ps.w}^{2}\\text{: the gears, disks}`
+          `\\frac{1}{2}\\left(\\frac{1}{2}m_{${k}a}r_{${k}a}^{2}\\right)\\left(\\frac{r_{${k}b}}{r_{${k}a}}${ps.w}\\right)^{2}+\\frac{1}{2}\\left(\\frac{1}{2}m_{${k}b}r_{${k}b}^{2}\\right)${ps.w}^{2}\\text{: the gears, disks}`
         );
         const centre: [Expr, Expr] = [num(x + r1 + r2), num(y)];
         pos.set(part.id, centre);
@@ -2119,7 +2121,7 @@ export function derive(
           `n_{${k}}`,
           r1 / r2,
           "gear ratio",
-          "r₁/r₂",
+          "$\\frac{r_{1}}{r_{2}}$",
           () => DDm.div(x(r1), x(r2))
         );
         const Ia = derived(
@@ -2127,7 +2129,7 @@ export function derive(
           `I_{${k}a}`,
           (m1 * r1 * r1) / 2,
           "input gear inertia",
-          "½m₁r₁²",
+          "$\\frac{1}{2}m_{1}r_{1}^{2}$",
           () => DDm.mulN(DDm.mul(x(m1), DDm.mul(x(r1), x(r1))), 0.5)
         );
         const Ib = derived(
@@ -2135,7 +2137,7 @@ export function derive(
           `I_{${k}b}`,
           (m2 * r2 * r2) / 2,
           "output gear inertia",
-          "½m₂r₂²",
+          "$\\frac{1}{2}m_{2}r_{2}^{2}$",
           () => DDm.mulN(DDm.mul(x(m2), DDm.mul(x(r2), x(r2))), 0.5)
         );
         const cw = derived(
@@ -2143,7 +2145,7 @@ export function derive(
           `c_{w${k}}`,
           (cart.props.Rb - cart.props.rw) / cart.props.rw,
           "wheel turns per radian of bowl",
-          "(R − r_w)/r_w",
+          "$\\frac{R-r_{w}}{r_{w}}$",
           () =>
             DDm.div(
               DDm.sub(x(cart.props.Rb), x(cart.props.rw)),
@@ -2156,7 +2158,7 @@ export function derive(
           mul(num(half), Ib, sq(sub(chi, mul(nn, sym(ga.w)))))
         );
         Tnotes.push(
-          `\\tfrac{1}{2}I_{${k}a}\\left(\\dot\\chi+${ga.w}\\right)^{2}+\\tfrac{1}{2}I_{${k}b}\\left(\\dot\\chi-n_{${k}}${ga.w}\\right)^{2}\\text{: the gears, disks}`
+          `\\frac{1}{2}I_{${k}a}\\left(\\dot{\\chi}+${ga.w}\\right)^{2}+\\frac{1}{2}I_{${k}b}\\left(\\dot{\\chi}-n_{${k}}${ga.w}\\right)^{2}\\text{: the gears, disks}`
         );
         const twist = (label: string, e: Expr, kk: string, bb: string) => {
           V.push(mul(num(half), P(part, kk), sq(e)));
@@ -2168,7 +2170,7 @@ export function derive(
             Dp.push(mul(num(half), P(part, bb), sq(vel(e))));
             Dpieces.push({
               part: part.id,
-              latex: `\\frac{1}{2}${PARTS.gearbox.props[bb].sym(k!)}\\left(\\tfrac{d}{dt}\\left[${label}\\right]\\right)^{2}`,
+              latex: `\\frac{1}{2}${PARTS.gearbox.props[bb].sym(k!)}\\left(\\frac{d}{dt}\\left[${label}\\right]\\right)^{2}`,
             });
           }
         };
@@ -2212,12 +2214,12 @@ export function derive(
           angB = [...ang, ...own("z2", "b", "I2")];
         if (part.props.I1 || part.props.I2) {
           Tnotes.push(
-            `\\tfrac{1}{2}I_{${k}a}\\left(\\dot\\chi+\\dot\\zeta_{${k}a}\\right)^{2}+\\tfrac{1}{2}I_{${k}b}\\left(\\dot\\chi+\\dot\\zeta_{${k}b}\\right)^{2}\\text{: the magnets turning}`
+            `\\frac{1}{2}I_{${k}a}\\left(\\dot{\\chi}+\\dot{\\zeta}_{${k}a}\\right)^{2}+\\frac{1}{2}I_{${k}b}\\left(\\dot{\\chi}+\\dot{\\zeta}_{${k}b}\\right)^{2}\\text{: the magnets turning}`
           );
           if (part.props.bz)
             Dpieces.push({
               part: part.id,
-              latex: `\\frac{1}{2}b_{\\zeta ${k}}\\left(\\dot\\zeta_{${k}a}^{2}+\\dot\\zeta_{${k}b}^{2}\\right)`,
+              latex: `\\frac{1}{2}b_{\\zeta ${k}}\\left(\\dot{\\zeta}_{${k}a}^{2}+\\dot{\\zeta}_{${k}b}^{2}\\right)`,
             });
         }
         const names = new Set<string>();
@@ -2240,7 +2242,7 @@ export function derive(
           angB: angB.map((c) => coords.indexOf(c)),
           mu: [part.props.mu1, part.props.mu2],
           deps,
-          latex: `U_{B${k}}=\\frac{\\mu_{0}}{4\\pi d^{3}}\\left[\\boldsymbol\\mu_{${na}}\\cdot\\boldsymbol\\mu_{${nb}}-3\\left(\\boldsymbol\\mu_{${na}}\\cdot\\hat{\\mathbf d}\\right)\\left(\\boldsymbol\\mu_{${nb}}\\cdot\\hat{\\mathbf d}\\right)\\right],\\quad \\mathbf d=\\mathbf r_{${nb}}-\\mathbf r_{${na}}`,
+          latex: `U_{B${k}}=\\frac{\\mu_{0}}{4\\pi d^{3}}\\left[\\vec{\\mu}_{${na}}\\cdot\\vec{\\mu}_{${nb}}-3\\left(\\vec{\\mu}_{${na}}\\cdot\\hat{d}\\right)\\left(\\vec{\\mu}_{${nb}}\\cdot\\hat{d}\\right)\\right],\\quad \\vec{d}=\\vec{r}_{${nb}}-\\vec{r}_{${na}}`,
         });
         Vpieces.push({ part: part.id, latex: `U_{B${k}}` });
         break;
@@ -2275,7 +2277,7 @@ export function derive(
             )
           );
           Tnotes.push(
-            `\\tfrac{1}{2}I_{${k}}\\left(\\dot\\chi+${al.w}\\right)^{2}\\text{: the rotor}`
+            `\\frac{1}{2}I_{${k}}\\left(\\dot{\\chi}+${al.w}\\right)^{2}\\text{: the rotor}`
           );
           if (part.props.bm) {
             Dp.push(mul(num(half), P(part, "bm"), sq(sym(al.w))));
@@ -2399,7 +2401,7 @@ export function derive(
           angB: B.ang,
           mu: [A.mu, B.mu],
           deps,
-          latex: `U_{B${na},${nb}}=\\frac{\\mu_{0}}{4\\pi d^{3}}\\left[\\boldsymbol\\mu_{${na}}\\cdot\\boldsymbol\\mu_{${nb}}-3\\left(\\boldsymbol\\mu_{${na}}\\cdot\\hat{\\mathbf d}\\right)\\left(\\boldsymbol\\mu_{${nb}}\\cdot\\hat{\\mathbf d}\\right)\\right]`,
+          latex: `U_{B${na},${nb}}=\\frac{\\mu_{0}}{4\\pi d^{3}}\\left[\\vec{\\mu}_{${na}}\\cdot\\vec{\\mu}_{${nb}}-3\\left(\\vec{\\mu}_{${na}}\\cdot\\hat{d}\\right)\\left(\\vec{\\mu}_{${nb}}\\cdot\\hat{d}\\right)\\right]`,
         });
         Vpieces.push({ part: first!.part, latex: `U_{B${na},${nb}}` });
       }
@@ -2439,7 +2441,7 @@ export function derive(
         angB: [],
         mu: [a.props.q, b.props.q],
         deps,
-        latex: `U_{E${na}${nb}}=\\frac{1}{4\\pi\\varepsilon_{0}}\\frac{q_{${na}}q_{${nb}}}{\\left|\\mathbf r_{${nb}}-\\mathbf r_{${na}}\\right|}`,
+        latex: `U_{E${na}${nb}}=\\frac{1}{4\\pi\\varepsilon_{0}}\\frac{q_{${na}}q_{${nb}}}{\\left|\\vec{r}_{${nb}}-\\vec{r}_{${na}}\\right|}`,
       });
       Vpieces.push({ part: a.id, latex: `U_{E${na}${nb}}` });
     }
@@ -2455,7 +2457,7 @@ export function derive(
       V.push(neg(mul(sym(`q_{${nc}}`), add(...terms))));
       Vpieces.push({
         part: f.id,
-        latex: `-q_{${nc}}\\,\\mathbf E_{${nf}}\\cdot\\mathbf r_{${nc}}`,
+        latex: `-q_{${nc}}\\,\\vec{E}_{${nf}}\\cdot\\vec{r}_{${nc}}`,
       });
     }
   for (const f of parts.filter((p) => p.type === "bfield"))
@@ -2474,7 +2476,7 @@ export function derive(
       );
       Lextra.push({
         part: f.id,
-        latex: `\\tfrac{1}{2}q_{${nc}}B_{${nf}}\\left(x_{${nc}}\\dot y_{${nc}}-y_{${nc}}\\dot x_{${nc}}\\right)`,
+        latex: `\\frac{1}{2}q_{${nc}}B_{${nf}}\\left(x_{${nc}}\\dot{y}_{${nc}}-y_{${nc}}\\dot{x}_{${nc}}\\right)`,
       });
     }
 
@@ -2539,7 +2541,7 @@ export function derive(
       angB: [],
       mu: [0, 0],
       deps,
-      latex: `U_{S${kR}}=\\frac{1}{2}\\frac{EA_{${kR}}}{L_{${kR}}}\\left\\langle \\ell_{${kR}}(\\mathbf q)-L_{${kR}}\\right\\rangle_{+}^{2}`,
+      latex: `U_{S${kR}}=\\frac{1}{2}\\frac{EA_{${kR}}}{L_{${kR}}}\\left\\langle \\ell_{${kR}}\\left(\\vec{q}\\right)-L_{${kR}}\\right\\rangle_{+}^{2}`,
       rope: { nodes, EA: r.props.EA, c: r.props.c, L0: r.props.L0 },
     });
     Vpieces.push({ part: r.id, latex: `U_{S${kR}}` });
@@ -2992,7 +2994,7 @@ export function derive(
           add1(
             at(p.id, "x"),
             c,
-            `C_{r${kp}}N_{${kp}}\\left|\\dot x_{${kp}}\\right|`
+            `C_{r${kp}}N_{${kp}}\\left|\\dot{x}_{${kp}}\\right|`
           );
       }
       if (
@@ -3009,7 +3011,7 @@ export function derive(
             tilt: (frames.get(p.id)?.angle ?? []).map((c) => coords.indexOf(c)),
             steep: p.props.dir === 1,
           },
-          `\\mu_{k${kp}}N_{${kp}}\\left|\\dot u_{${kp}}\\right|`
+          `\\mu_{k${kp}}N_{${kp}}\\left|\\dot{u}_{${kp}}\\right|`
         );
       if (p.props.Tc > 0) {
         const [i, reach, m, letter] =
@@ -3085,7 +3087,7 @@ export function derive(
       if (air.length)
         Dpieces.push({
           part: "",
-          latex: `\\tfrac{1}{6}\\rho_{a}\\sum_{i}C_{d,i}A_{i}\\left|\\mathbf v_{i}-\\mathbf v_{w}\\right|^{3}`,
+          latex: `\\frac{1}{6}\\rho_{a}\\sum_{i}C_{d,i}A_{i}\\left|\\vec{v}_{i}-\\vec{v}_{w}\\right|^{3}`,
         });
     }
   }

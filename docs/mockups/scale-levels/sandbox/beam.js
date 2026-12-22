@@ -732,7 +732,7 @@
         return [
           Bs,
           {
-            label: "speed it passes (E = vB)",
+            label: "speed it passes, $E=vB$",
             min: 1e3,
             max: 2.9e8,
             log: true,
@@ -745,7 +745,7 @@
       if (f.k === "quad")
         return [
           {
-            label: "gradient (E = G(x, −y))",
+            label: "gradient $G$",
             min: -1e8,
             max: 1e8,
             step: 1e4,
@@ -787,7 +787,7 @@
         return [
           Bs,
           {
-            label: "trap voltage V₀",
+            label: "trap voltage $V_{0}$",
             min: 0,
             max: 1000,
             get: () => f.V0,
@@ -1160,6 +1160,68 @@
         this.flash.t -= 0.03;
       }
     },
+    eqs() {
+      const has = (...ks) => this.things.some((f) => ks.includes(f.k)),
+        kind = (sp) =>
+          this.parts.some((p) => p.sp === sp) ||
+          this.things.some((f) => f.sp === sp);
+      const L = [
+        [
+          "Motion of a charge",
+          String.raw`\frac{d\vec{p}}{dt}=q\left(\vec{E}+\vec{v}\times\vec{B}\right)+m\vec{g},\qquad\vec{p}=\gamma m\vec{v}`,
+        ],
+        [
+          "Relativity",
+          String.raw`\gamma=\sqrt{1+\frac{p^{2}}{m^{2}c^{2}}},\qquad K=\left(\gamma-1\right)mc^{2}`,
+        ],
+      ];
+      if (has("B", "cyc", "penning", "wien"))
+        L.push([
+          "Circle in a magnetic field",
+          String.raw`r=\frac{p}{\left|q\right|B},\qquad\omega=\frac{\left|q\right|B}{\gamma m}`,
+        ]);
+      if (has("wien"))
+        L.push([
+          "Velocity filter: only this speed goes straight",
+          String.raw`qE=qvB\quad\Rightarrow\quad v=\frac{E}{B}`,
+        ]);
+      if (has("quad"))
+        L.push([
+          "Quadrupole: focuses one way, spreads the other",
+          String.raw`\vec{E}=G\left(x\,\hat{x}-y\,\hat{y}\right)`,
+        ]);
+      if (has("cyc"))
+        L.push([
+          "Cyclotron: the gap's voltage keeps time with the turns",
+          String.raw`E_{x}=\frac{V}{d}\cos\left(\omega_{0}t+\varphi\right),\qquad\omega_{0}=\frac{\left|q\right|B}{m}`,
+        ]);
+      if (has("penning"))
+        L.push([
+          "Penning trap: its field pushes outward, B turns it back",
+          String.raw`\Phi=\frac{V_{0}}{2d^{2}}\left(z^{2}-\frac{r^{2}}{2}\right),\qquad\vec{E}=\frac{V_{0}}{2d^{2}}\,\vec{r}`,
+        ]);
+      if (has("charge") || this.o.space)
+        L.push([
+          "Field of a charge (Coulomb)",
+          String.raw`\vec{E}=\frac{1}{4\pi\varepsilon_{0}}\frac{Q}{r^{2}}\,\hat{r}`,
+        ]);
+      if (has("dipole"))
+        L.push([
+          "Small magnet, seen in the plane through its middle",
+          String.raw`\vec{B}=-\frac{\mu_{0}}{4\pi}\frac{\vec{m}}{r^{3}}`,
+        ]);
+      if (has("foil"))
+        L.push([
+          "Rutherford scattering off gold",
+          String.raw`\tan\frac{\theta}{2}=\frac{d}{2b},\qquad d=\frac{1}{4\pi\varepsilon_{0}}\frac{\left|q\right|Ze}{K}`,
+        ]);
+      if (kind("mu"))
+        L.push([
+          "Muon decay: its clock runs slow",
+          String.raw`N\left(t\right)=N_{0}\,e^{-t/\gamma\tau},\qquad\mu^{-}\to e^{-}+\bar{\nu}_{e}+\nu_{\mu}`,
+        ]);
+      return L;
+    },
     readout() {
       let h = `<h3>Beam, built by you</h3><table>
         <tr><td>particles in flight</td><td class="num">${this.parts.length}</td></tr>
@@ -1187,16 +1249,16 @@
         if (f.k === "cyc") {
           const S = SPEC[f.sp],
             Kmax = (S.q * f.B * f.R) ** 2 / (2 * S.m);
-          h += `<h3>Cyclotron</h3><table><tr><td>RF frequency qB/2πm</td><td class="num">${SB.si((Math.abs(S.q) * f.B) / (2 * Math.PI * S.m), "Hz")}</td></tr>
-            <tr><td>top energy (qBR)²/2m, non-relativistic</td><td class="num">${SB.si(Kmax / QE, "eV")}</td></tr></table>
-            <p class="note">At high energy the particle's mass grows by γ, its turns slow, and it falls out of step with the RF: why cyclotrons top out and synchrotrons exist.</p>`;
+          h += `<h3>Cyclotron</h3><table><tr><td>RF frequency $\\frac{qB}{2\\pi m}$</td><td class="num">${SB.si((Math.abs(S.q) * f.B) / (2 * Math.PI * S.m), "Hz")}</td></tr>
+            <tr><td>top energy $\\frac{\\left(qBR\\right)^{2}}{2m}$, non-relativistic</td><td class="num">${SB.si(Kmax / QE, "eV")}</td></tr></table>
+            <p class="note">At high energy the particle's mass grows by $\\gamma$, its turns slow, and it falls out of step with the RF: why cyclotrons top out and synchrotrons exist.</p>`;
         }
         if (f.k === "penning") {
           const S = SPEC.e,
             wc = (Math.abs(S.q) * f.B) / S.m,
             wz2 = (Math.abs(S.q) * f.V0) / (S.m * f.d * f.d),
             wm = wc / 2 - Math.sqrt((wc * wc) / 4 - wz2 / 2);
-          h += `<h3>Penning trap (for an electron)</h3><table><tr><td>cyclotron f₊</td><td class="num">${SB.si((wc - wm) / (2 * Math.PI), "Hz")}</td></tr><tr><td>magnetron f₋</td><td class="num">${SB.si(wm / (2 * Math.PI), "Hz")}</td></tr></table>`;
+          h += `<h3>Penning trap (for an electron)</h3><table><tr><td>cyclotron $f_{+}$</td><td class="num">${SB.si((wc - wm) / (2 * Math.PI), "Hz")}</td></tr><tr><td>magnetron $f_{-}$</td><td class="num">${SB.si(wm / (2 * Math.PI), "Hz")}</td></tr></table>`;
         }
       }
       const p = this.sel;
@@ -1208,9 +1270,9 @@
           gam = 1 + K / mc2;
         h += `<h3>${S.name} at ${SB.si(p.KE, "eV")}</h3><table>
           <tr><td>speed</td><td class="num">${(pm / (gam * S.m * C)).toPrecision(6)} c</td></tr>
-          <tr><td>γ</td><td class="num">${gam.toPrecision(8)}</td></tr>
-          <tr><td>radius in 0.1 T, p/qB</td><td class="num">${SB.si(pm / (Math.abs(S.q) * 0.1), "m")}</td></tr>
-          ${S.tau ? `<tr><td>mean flight before decay, γvτ</td><td class="num">${SB.si((pm / S.m) * S.tau, "m")}</td></tr>` : ""}</table>`;
+          <tr><td>$\\gamma$</td><td class="num">${gam.toPrecision(8)}</td></tr>
+          <tr><td>radius in 0.1 T, $\\frac{p}{qB}$</td><td class="num">${SB.si(pm / (Math.abs(S.q) * 0.1), "m")}</td></tr>
+          ${S.tau ? `<tr><td>mean flight before decay, $\\gamma v\\tau$</td><td class="num">${SB.si((pm / S.m) * S.tau, "m")}</td></tr>` : ""}</table>`;
       }
       return (
         h +

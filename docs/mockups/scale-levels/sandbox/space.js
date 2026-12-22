@@ -1522,7 +1522,7 @@
             f: (v) => v.toFixed(2),
           },
           {
-            label: "thickness H/r",
+            label: "thickness $H/r$",
             min: 0.01,
             max: 0.3,
             k: "thick",
@@ -1961,10 +1961,10 @@
       let h = `<h3>Space, built by you</h3><table>
         <tr><td>massive bodies · test particles</td><td class="num">${M.length} · ${this.b.length - M.length}</td></tr>
         <tr><td>time</td><td class="num">${span(this.t)}</td></tr>
-        <tr><td>energy E (kinetic + gravity)</td><td class="num">${SB.si(E, "J")}</td></tr>
+        <tr><td>energy $E$ (kinetic + gravity)</td><td class="num">${SB.si(E, "J")}</td></tr>
         <tr><td>impact and tidal heat</td><td class="num">${SB.si(this.heat, "J")}</td></tr>
         ${this.gw ? `<tr><td>sent off as gravitational waves</td><td class="num">${SB.si(this.gw, "J")}</td></tr>` : ""}
-        <tr><td>balance (all of these − E₀)/|E₀|</td><td class="num">${this.E0 ? fmtE(bal / Math.abs(this.E0), 1) : "—"}</td></tr>
+        <tr><td>balance, (all of these $-\\,E_{0}$) $/\\left|E_{0}\\right|$</td><td class="num">${this.E0 ? fmtE(bal / Math.abs(this.E0), 1) : "—"}</td></tr>
         <tr><td>total momentum</td><td class="num">${SB.si(Math.hypot(px, py), "kg m/s")}</td></tr></table>`;
       if (this.g) {
         const L = this.clumps(),
@@ -1995,7 +1995,7 @@
         h += `<h3>Accretion disc</h3><table>
           <tr><td>inner edge</td><td class="num">${SB.si(d.in, "m")}</td></tr>
           <tr><td>power it shines with</td><td class="num">${SB.si(N.L, "W")}</td></tr>
-          <tr><td>share of the gas's mc² it turns to light</td><td class="num">${(100 * N.eff).toPrecision(3)} %</td></tr>
+          <tr><td>share of the gas's $mc^{2}$ it turns to light</td><td class="num">${(100 * N.eff).toPrecision(3)} %</td></tr>
           <tr><td>gas it takes in</td><td class="num">${SB.si(N.flow, "kg/s")}</td></tr>
           <tr><td>hottest ring</td><td class="num">${SB.si(N.T((49 / 36) * d.in), "K")}</td></tr></table>`;
       }
@@ -2007,7 +2007,7 @@
           lag = 1 - this.clockRate(p),
           eta = p.test ? 0 : (p.m * o.A.m) / (p.m + o.A.m) ** 2;
         h += `<h3>${p.name}: relativity</h3><table>
-          ${o.a > 0 && !o.A.soft ? `<tr><td>closest point turns each orbit, by 6πGM/(c²a(1 − e²))</td><td class="num">${angle((6 * Math.PI * mu) / (C2 * o.a * e2))}</td></tr>` : ""}
+          ${o.a > 0 && !o.A.soft ? `<tr><td>closest point turns each orbit, by $\\frac{6\\pi GM}{c^{2}a\\left(1-e^{2}\\right)}$</td><td class="num">${angle((6 * Math.PI * mu) / (C2 * o.a * e2))}</td></tr>` : ""}
           ${p.turns ? `<tr><td>measured over ${p.turns} orbit${p.turns > 1 ? "s" : ""}</td><td class="num">${angle(p.turnSum / p.turns)}</td></tr>` : ""}
           <tr><td>its clock runs slow by</td><td class="num">${lag < 0.01 ? `${SB.si(lag * 86400, "s")} a day` : `${(100 * lag).toPrecision(3)} %`}</td></tr>
           ${p.age ? `<tr><td>time passed for it · far away</td><td class="num">${span(p.tau)} · ${span(p.age)}</td></tr>` : ""}
@@ -2019,14 +2019,14 @@
           <tr><td>distance · speed</td><td class="num">${SB.si(o.r, "m")} · ${SB.si(o.v, "m/s")}</td></tr>
           <tr><td>escape speed here</td><td class="num">${SB.si(o.vesc, "m/s")}</td></tr>
           <tr><td>semi-major axis · eccentricity</td><td class="num">${o.a > 0 ? SB.si(o.a, "m") : "unbound"} · ${o.e.toFixed(4)}</td></tr>
-          <tr><td>Kepler period 2π√(a³/μ)</td><td class="num">${isFinite(o.P) ? SB.si(o.P / 86400, "days") : "—"}</td></tr>
-          ${p.k === "craft" ? `<tr><td>Δv spent</td><td class="num">${SB.si(p.dv, "m/s")}</td></tr>` : ""}</table>`;
+          <tr><td>Kepler period $2\\pi\\sqrt{\\frac{a^{3}}{GM}}$</td><td class="num">${isFinite(o.P) ? SB.si(o.P / 86400, "days") : "—"}</td></tr>
+          ${p.k === "craft" ? `<tr><td>$\\Delta v$ spent</td><td class="num">${SB.si(p.dv, "m/s")}</td></tr>` : ""}</table>`;
       return (
         h +
         `<p class="note">${
           this.o.gr
             ? "Light bodies and light follow exact paths in Schwarzschild's curved space around each mass. Pairs of heavy bodies get the first correction to Newton and lose energy to gravitational waves; that is good until they are a few of their own radii apart, so the last instant of a merger is not. Spin is left out."
-            : "Newton's gravity between every pair, exact 1/r²."
+            : "Newton's gravity between every pair, exact $1/r^{2}$."
         } Merges keep mass and momentum, and the energy they lose is counted as heat, so the balance should stay near zero. Rubble is a flat slice of grains that pull, push and rub on each other.</p>`
       );
     },

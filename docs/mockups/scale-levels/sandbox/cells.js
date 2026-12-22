@@ -1072,6 +1072,71 @@
         }
       }
     },
+    eqs() {
+      const has = (k) => this.f.some((f) => f.k === k),
+        any = (t) => this.p.some(t),
+        L = [
+          [
+            "Motion where drag beats inertia (Langevin)",
+            String.raw`\gamma\,\dot{\vec{r}}=\vec{F}+\vec{\xi}\left(t\right),\qquad\gamma=6\pi\eta a`,
+          ],
+          [
+            "Kicks of the water molecules (Einstein)",
+            String.raw`\left\langle\xi_{i}\left(t\right)\xi_{j}\left(t'\right)\right\rangle=2\gamma k_{B}T\,\delta_{ij}\,\delta\left(t-t'\right),\qquad D=\frac{k_{B}T}{\gamma}`,
+          ],
+        ];
+      if (this.o.grav)
+        L.push([
+          "Weight less buoyancy",
+          String.raw`\vec{F}=\frac{4}{3}\pi a^{3}\left(\rho-\rho_{f}\right)\vec{g}`,
+        ]);
+      if (this.p.length > 1)
+        L.push([
+          "Do two that meet stick? (DLVO)",
+          String.raw`\begin{aligned}U\left(h\right)&=2\pi\varepsilon R\,\zeta_{1}\zeta_{2}\ln\left(1+e^{-\kappa h}\right)-\frac{AR}{6h}\\W&=\frac{e^{U_{\max}/k_{B}T}}{2\kappa R},\qquad P_{\mathrm{stick}}=\frac{1}{W}\end{aligned}`,
+        ]);
+      if (has("elec"))
+        L.push([
+          "Drift in an electric field (Henry)",
+          String.raw`\vec{v}=\frac{2\varepsilon\zeta}{3\eta}f\left(\kappa a\right)\vec{E},\qquad\kappa^{2}=\frac{2N_{A}e^{2}I}{\varepsilon k_{B}T}`,
+        ]);
+      if (has("flow"))
+        L.push([
+          "Flow in a channel (Poiseuille)",
+          String.raw`u\left(y\right)=u_{\max}\left[1-\left(\frac{2y}{h}\right)^{2}\right]`,
+        ]);
+      if (has("trap"))
+        L.push([
+          "Optical tweezers",
+          String.raw`U\left(r\right)=-U_{0}\,e^{-2r^{2}/w^{2}},\qquad\vec{F}=-\nabla U`,
+        ]);
+      if (has("heat"))
+        L.push([
+          "Warm spot, and drift away from the heat",
+          String.raw`\Delta T=\Delta T_{0}\frac{r_{0}}{r},\qquad\vec{v}=-D_{T}\nabla T`,
+        ]);
+      if (has("magnet") && any((q) => q.chi))
+        L.push([
+          "Pull of a magnet on a magnetic bead",
+          String.raw`\vec{F}=\frac{V\chi}{2\mu_{0}}\nabla\left(B^{2}\right)`,
+        ]);
+      if (any((q) => q.swim))
+        L.push([
+          "Swimmers: their heading wanders",
+          String.raw`\left\langle\Delta\theta^{2}\right\rangle=2D_{r}t,\qquad D_{r}=\frac{k_{B}T}{8\pi\eta a^{3}}`,
+        ]);
+      if (any((q) => q.mu))
+        L.push([
+          "A magnetic swimmer turns like a compass",
+          String.raw`8\pi\eta a^{3}\,\dot{\theta}=\mu B\sin\left(\theta_{B}-\theta\right)`,
+        ]);
+      if (has("sugar"))
+        L.push([
+          "Sugar spreading from a point",
+          String.raw`c\left(r\right)=c_{0}\frac{r_{0}}{r}`,
+        ]);
+      return L;
+    },
     readout() {
       const kT = KB * this.o.T,
         eta = this.eta(this.o.T),
@@ -1079,8 +1144,8 @@
       const clusters = new Set(this.p.map((q) => this.find(q))).size;
       let h = `<h3>Cells, built by you</h3><table>
         <tr><td>particles · clusters</td><td class="num">${this.p.length} · ${clusters}</td></tr>
-        <tr><td>water: η at ${(this.o.T - 273.15).toFixed(1)} °C</td><td class="num">${SB.si(eta, "Pa s")}</td></tr>
-        <tr><td>Debye length 1/κ</td><td class="num">${SB.si(1 / kap, "m")}</td></tr></table>`;
+        <tr><td>water: $\\eta$ at ${(this.o.T - 273.15).toFixed(1)} °C</td><td class="num">${SB.si(eta, "Pa s")}</td></tr>
+        <tr><td>Debye length $\\frac{1}{\\kappa}$</td><td class="num">${SB.si(1 / kap, "m")}</td></tr></table>`;
       const q = TY[this.sel?.k] ? this.sel : null;
       if (q) {
         const gam = 6 * Math.PI * eta * q.a,
@@ -1090,18 +1155,18 @@
           st = this.stability(q, q),
           dd = this.dsum?.[q.k];
         h += `<h3>${q.name}</h3><table>
-          <tr><td>D = kT/6πηa (Stokes–Einstein)</td><td class="num">${SB.si(D * 1e12, "µm²/s")}</td></tr>
-          ${dd && dd[1] > 0 ? `<tr><td>D measured from the steps taken</td><td class="num">${SB.si((dd[0] / dd[1]) * 1e12, "µm²/s")}</td></tr>` : ""}
-          <tr><td>settling speed Δm g/γ</td><td class="num">${SB.si((dm * env.g) / gam, "m/s")}</td></tr>
-          <tr><td>sedimentation height kT/(Δm g)</td><td class="num">${dm > 0 ? SB.si(kT / (dm * env.g), "m") : "it floats"}</td></tr>
-          <tr><td>electrophoretic mobility (Henry)</td><td class="num">${SB.si(mu * 1e8, "")}×10⁻⁸ m²/Vs</td></tr>
-          <tr><td>DLVO barrier between two of them</td><td class="num">${st.Um.toFixed(1)} kT</td></tr>
-          <tr><td>stability ratio W (1 = every touch sticks)</td><td class="num">${fmtE(st.W, 2)}</td></tr>
+          <tr><td>$D=\\frac{k_{B}T}{6\\pi\\eta a}$ (Stokes–Einstein)</td><td class="num">${SB.si(D * 1e12, "µm²/s")}</td></tr>
+          ${dd && dd[1] > 0 ? `<tr><td>$D$ measured from the steps taken</td><td class="num">${SB.si((dd[0] / dd[1]) * 1e12, "µm²/s")}</td></tr>` : ""}
+          <tr><td>settling speed $\\frac{\\Delta m\\,g}{\\gamma}$</td><td class="num">${SB.si((dm * env.g) / gam, "m/s")}</td></tr>
+          <tr><td>sedimentation height $\\frac{k_{B}T}{\\Delta m\\,g}$</td><td class="num">${dm > 0 ? SB.si(kT / (dm * env.g), "m") : "it floats"}</td></tr>
+          <tr><td>electrophoretic mobility (Henry)</td><td class="num">${SB.si(mu * 1e8, "")} × 10⁻⁸ m²/(V s)</td></tr>
+          <tr><td>DLVO barrier between two of them</td><td class="num">${st.Um.toFixed(1)} $k_{B}T$</td></tr>
+          <tr><td>stability ratio $W$ (1 = every touch sticks)</td><td class="num">${fmtE(st.W, 2)}</td></tr>
           <tr><td>Reynolds number at 10 µm/s</td><td class="num">${fmtE((this.o.rhoF * 10e-6 * 2 * q.a) / eta, 2)}</td></tr></table>`;
       }
       return (
         h +
-        `<p class="note">Overdamped Langevin dynamics: velocity = force/γ, plus Gaussian kicks of variance 2D·dt, exact for each step. Left out, honestly: hydrodynamic interactions between particles, the flow disturbed by posts and walls, and rotation of clusters. Electrophoresis uses Henry's law (thin or thick double layers), sticking uses the DLVO barrier.</p>`
+        `<p class="note">Overdamped Langevin dynamics: velocity $\\vec{F}/\\gamma$, plus Gaussian kicks of variance $2D\\,\\Delta t$, exact for each step. Left out, honestly: hydrodynamic interactions between particles, the flow disturbed by posts and walls, and rotation of clusters. Electrophoresis uses Henry's law (thin or thick double layers), sticking uses the DLVO barrier.</p>`
       );
     },
   };

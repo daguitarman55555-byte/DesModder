@@ -360,3 +360,11 @@ dents are booked as heat but not drawn; the ground does not chip; circuits are d
 large, 25 cm a grid step, and the water between pins counts at that size; a wetted logic gate that is
 shorted from output to input flips at every step, as a ring oscillator would, only
 far slower than a real one.
+
+## Equations of every circuit part (2026-12-22)
+
+`laws.js` holds the law each circuit part obeys, as LaTeX. A selected part shows
+its own; a page with a circuit and no machine shows Kirchhoff's two laws and one
+entry for each kind of part on it. They are the laws `circuit-core.js` solves, so
+a change there needs the same change here. Formulas inside notes and labels are
+written `$…$` and set by `mathIn()`.

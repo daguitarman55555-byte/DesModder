@@ -36,6 +36,7 @@
     <script src="levitate-core.js"></script>
     <script src="levitate.js"></script>
     <script src="matter.js"></script>
+    <script src="laws.js"></script>
     <style>
       * {
         box-sizing: border-box;
@@ -509,6 +510,13 @@
         },
         { rootMargin: "300px" }
       );
+      /** a formula as HTML, and text with $…$ in it, set as math */
+      const setTex = (latex) =>
+          window.katex
+            ? katex.renderToString(latex, { throwOnError: false })
+            : latex,
+        mathIn = (html) =>
+          html.replace(/\$([^$]+)\$/g, (_, latex) => setTex(latex));
       const texInline = (latex) => {
         const s = document.createElement("span");
         katex.render(latex, s, { throwOnError: false });
@@ -1726,13 +1734,15 @@
         const para = (text, cls = "note") =>
           Object.assign(document.createElement("p"), {
             className: cls,
-            textContent: text,
+            innerHTML: mathIn(
+              text.replace(/&/g, "&amp;").replace(/</g, "&lt;")
+            ),
           });
         if (circuitPanel(section, para)) return;
         if (ckt.machines?.some((c) => c.at))
           section("Turned by a circuit").append(
             para(
-              "A motor or generator is linked to these machines. It adds the torque K·i, its rotor's inertia and its bearing's friction to that coordinate, on top of the equations below."
+              "A motor or generator is linked to these machines. It adds the torque $Ki$, its rotor's inertia and its bearing's friction to that coordinate, on top of the equations below."
             )
           );
         if (parts.some((p) => p.loose))
@@ -1745,7 +1755,7 @@
           const s = section(presetNote.title);
           const div = document.createElement("div");
           div.className = "note";
-          div.innerHTML = presetNote.html;
+          div.innerHTML = mathIn(presetNote.html);
           if (presetNote.build) {
             const b = document.createElement("button");
             b.className = "primary";
@@ -1758,6 +1768,10 @@
           s.append(div);
         }
         renderProps(section);
+        if (!sys.coords.length && ckt.comps.length) {
+          circuitLaws(section("Equations"));
+          return;
+        }
         if (!sys.coords.length) {
           section("Equations").append(
             para(
@@ -1776,7 +1790,7 @@
         );
         sc.append(
           tex(
-            `\\mathbf q=\\left(${sys.coords.map((c) => c.q).join(",\\;")}\\right)`
+            `\\vec{q}=\\left(${sys.coords.map((c) => c.q).join(",\\;")}\\right)`
           )
         );
         const ul = document.createElement("div");
@@ -1792,7 +1806,7 @@
         sc.append(
           ul,
           para(
-            `${sys.coords.length} coordinates: ${2 * sys.coords.length} first-order states.`
+            `${sys.coords.length} coordinate${sys.coords.length === 1 ? "" : "s"}: ${2 * sys.coords.length} first-order states.`
           )
         );
 
@@ -1812,16 +1826,18 @@
         if (sys.Dpieces.length)
           se.append(tex(`D=${sys.Dpieces.map((p) => p.latex).join("+")}`));
         if (
-          sys.Dpieces.some((p) => p.latex.includes("v_{f}")) ||
+          sys.Dpieces.some((p) => p.latex.includes("\\vec{v}_{f}")) ||
           sys.Tnotes.some((n) => n.includes("v_{f}"))
         )
           se.append(
             tex(
-              `\\mathbf v_{f}=\\dot{\\mathbf r}_{C}+\\dot\\chi\\,\\hat{\\mathbf k}\\times\\left(\\mathbf r-\\mathbf r_{C}\\right)\\quad\\text{(the water moves with the cart)}`
+              `\\vec{v}_{f}=\\dot{\\vec{r}}_{C}+\\dot{\\chi}\\,\\hat{k}\\times\\left(\\vec{r}-\\vec{r}_{C}\\right)\\quad\\text{(the water moves with the cart)}`
             )
           );
         se.append(
-          tex(`\\mathcal L=T-V${sys.Lextra.map((p) => "+" + p.latex).join("")}`)
+          tex(
+            `\\mathcal{L}=T-V${sys.Lextra.map((p) => "+" + p.latex).join("")}`
+          )
         );
         if (sys.Lextra.length)
           se.append(
@@ -1834,15 +1850,8 @@
           const d = document.createElement("div");
           d.style.margin = "4px 0";
           d.append(texInline(`${p.key}=${p.value.toFixed(4)}`));
-          const how = para("");
+          const how = para(`${p.label}: ${p.derived}`);
           how.style.margin = "0 0 0 12px";
-          // r_w in the note is written with a real subscript
-          for (const bit of `${p.label}: ${p.derived}`.split(/(_[A-Za-z0-9]+)/))
-            if (bit[0] === "_") {
-              const u = document.createElement("sub");
-              u.textContent = bit.slice(1);
-              how.append(u);
-            } else how.append(bit);
           d.append(how);
           se.append(d);
         }
@@ -1852,7 +1861,10 @@
           )
         );
 
-        const sp = section("Generalized momenta", "p = ∂𝓛/∂q̇");
+        const sp = section(
+          "Generalized momenta",
+          setTex("p_{i}=\\frac{\\partial\\mathcal{L}}{\\partial\\dot{q}_{i}}")
+        );
         sys.coords.forEach((c, i) =>
           sp.append(tex(`p_{${c.q}}=${L(sys.p[i])}`))
         );
@@ -1860,7 +1872,7 @@
         const sl = section("Euler–Lagrange equations");
         sl.append(
           tex(
-            `\\frac{d}{dt}\\frac{\\partial\\mathcal L}{\\partial\\dot q_i}-\\frac{\\partial\\mathcal L}{\\partial q_i}+\\frac{\\partial D}{\\partial\\dot q_i}=Q_i`
+            `\\frac{d}{dt}\\frac{\\partial\\mathcal{L}}{\\partial\\dot{q}_{i}}-\\frac{\\partial\\mathcal{L}}{\\partial q_{i}}+\\frac{\\partial D}{\\partial\\dot{q}_{i}}=Q_{i}`
           )
         );
         sys.coords.forEach((c, i) => {
@@ -1882,24 +1894,24 @@
         if (sys.opaque.length)
           sl.append(
             para(
-              "U_B (magnets, 1/d³) and U_E (charges, 1/d) are outside the trig-polynomial algebra, so they stay as named potentials; their gradients are taken in closed form, ∇U·∂d/∂q, with the position derivatives exact. Both use a 5 cm core (d² → d² + ε²) so touching magnets push apart with a finite force."
+              "$U_{B}$ (magnets, $1/d^{3}$) and $U_{E}$ (charges, $1/d$) are outside the trig-polynomial algebra, so they stay as named potentials; their gradients are taken in closed form, $\\nabla U\\cdot\\frac{\\partial\\vec{d}}{\\partial q}$, with the position derivatives exact. Both use a 5 cm core ($d^{2}\\to d^{2}+\\varepsilon^{2}$) so touching magnets push apart with a finite force."
             )
           );
 
         const sm = section(
           "Mass matrix",
-          "M(q) q̈ + … = Q; M is the metric of configuration space"
+          `${setTex("M\\left(\\vec{q}\\right)\\ddot{\\vec{q}}+\\ldots=\\vec{Q}")}; M is the metric of configuration space`
         );
         sm.append(
           tex(
-            `M(\\mathbf q)=\\begin{bmatrix}${sys.M.map((row) => row.map((e) => L(e)).join("&")).join("\\\\")}\\end{bmatrix}`
+            `M\\left(\\vec{q}\\right)=\\begin{bmatrix}${sys.M.map((row) => row.map((e) => L(e)).join("&")).join("\\\\")}\\end{bmatrix}`
           )
         );
 
         const sh = section("Energy and what is conserved");
         sh.append(
           tex(
-            `H=\\sum_i\\dot q_i\\,p_i-\\mathcal L${sys.Hmatches ? "=T+V" : ""}`
+            `H=\\sum_{i}\\dot{q}_{i}\\,p_{i}-\\mathcal{L}${sys.Hmatches ? "=T+V" : ""}`
           )
         );
         const forced = sys.forceLatex
@@ -1913,13 +1925,16 @@
         sh.append(tex(`\\frac{dH}{dt}=${dEdt}`));
         if (dEdt === "0")
           sh.append(
-            para("No source and no loss: the energy H is conserved.", "note ok")
+            para(
+              "No source and no loss: the energy $H$ is conserved.",
+              "note ok"
+            )
           );
         for (const i of sys.cyclic) {
           const c = sys.coords[i];
           sh.append(
             para(
-              `${c.label}: 𝓛 does not depend on it, so its momentum is conserved:`,
+              `${c.label}: $\\mathcal{L}$ does not depend on it, so its momentum is conserved:`,
               "note ok"
             ),
             tex(`p_{${c.q}}=${L(sys.p[i])}=\\text{const}`)
@@ -1933,7 +1948,7 @@
         if (modesInfo?.ok) {
           so.append(
             tex(
-              `\\mathbf q_*=\\left(${[...modesInfo.q].map((v, i) => (sys.coords[i].angle ? ((((v + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI : v).toFixed(4)).join(",\\;")}\\right)`
+              `\\vec{q}_{*}=\\left(${[...modesInfo.q].map((v, i) => (sys.coords[i].angle ? ((((v + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI : v).toFixed(4)).join(",\\;")}\\right)`
             )
           );
           const rows = modesInfo.omega2.map((o2, i) => {
@@ -1981,7 +1996,7 @@
         ) => {
           const tr = document.createElement("tr");
           const a = document.createElement("td");
-          a.textContent = labelText;
+          a.innerHTML = mathIn(labelText);
           const b = document.createElement("td");
           if (symLatex) b.append(texInline(symLatex));
           const c = document.createElement("td");
@@ -2908,11 +2923,11 @@
             title: "Cart in a bowl — the final exam, complete",
             html: `Every coordinate of Part I of Rafael's own solution: 18 mechanical ones and the charge, <b>38 states</b>.
               <ul>
-                <li><b>Chassis:</b> bowl angle φ, suspension height h, pitch ψ; two rolling wheels.</li>
-                <li><b>Motor:</b> its housing on k<sub>m</sub>, b<sub>m</sub> (two ways), the rotor α, and the series circuit with charge Q.</li>
-                <li><b>Drive:</b> rotor → k<sub>τ</sub> → gears r₁, r₂ on a sprung carrier → k<sub>d</sub> → differential and wheels.</li>
-                <li><b>Middle:</b> m<sub>c</sub> between k<sub>mc</sub> and k<sub>c</sub>, struck by the recoil J<sub>n</sub> every 8 s (or press <i>Fire recoil impulse</i>).</li>
-                <li><b>Tank:</b> on four k<sub>t</sub> springs, with live water; two magnets on springs k₁, k₂ that swing, stretch and turn.</li>
+                <li><b>Chassis:</b> bowl angle $\\varphi$, suspension height $h$, pitch $\\psi$; two rolling wheels.</li>
+                <li><b>Motor:</b> its housing on $k_{m}$, $b_{m}$ (two ways), the rotor $\\alpha$, and the series circuit with charge $Q$.</li>
+                <li><b>Drive:</b> rotor → $k_{\\tau}$ → gears $r_{1}$, $r_{2}$ on a sprung carrier → $k_{d}$ → differential and wheels.</li>
+                <li><b>Middle:</b> $m_{c}$ between $k_{mc}$ and $k_{c}$, struck by the recoil $J_{n}$ every 8 s (or press <i>Fire recoil impulse</i>).</li>
+                <li><b>Tank:</b> on four $k_{t}$ springs, with live water; two magnets on springs $k_{1}$, $k_{2}$ that swing, stretch and turn.</li>
               </ul>
               The exam gives no numbers: sizes are read off its drawing, and masses and springs are chosen so everything visibly moves. The supply alternates, because a battery in series with a capacitor only pushes once; select the motor and set its frequency to 0 for the battery.
               <br><b>Not in it:</b> Part II (wheels lifting off or slipping, gear play, dry friction, heat, hysteresis), which the exam leaves without the inputs it needs. The water you see is moved by the tank and magnets; its push back on them is the buoyancy, added mass and drag of the solution.`,

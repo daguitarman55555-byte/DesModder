@@ -1125,6 +1125,63 @@
         );
       }
     },
+    eqs() {
+      const has = (k) => this.things.some((f) => f.k === k),
+        L = [
+          [
+            "Electron and nucleus (Schrödinger)",
+            String.raw`\left(-\frac{\hbar^{2}}{2\mu}\nabla^{2}-\frac{Ze^{2}}{4\pi\varepsilon_{0}r}\right)\psi=E\,\psi,\qquad\mu=\frac{mM}{m+M}`,
+          ],
+          [
+            "Its states and energies",
+            String.raw`\psi_{n\ell m}=R_{n\ell}\left(r\right)Y_{\ell}^{m}\left(\theta,\varphi\right),\qquad E_{n}=-\frac{Z^{2}\alpha^{2}\mu c^{2}}{2n^{2}}`,
+          ],
+          [
+            "Light given off in a fall",
+            String.raw`\begin{aligned}\hbar\omega&=E_{n}-E_{n'}\\A&=\frac{4\alpha\omega^{3}}{3c^{2}}\frac{\max\left(\ell,\ell'\right)}{2\ell+1}\left|\int_{0}^{\infty}R_{n\ell}R_{n'\ell'}r^{3}\,dr\right|^{2}\end{aligned}`,
+          ],
+          [
+            "When the next event comes",
+            String.raw`P\left(t\right)=e^{-\Gamma t},\qquad\Gamma=\sum_{i}\Gamma_{i}`,
+          ],
+        ];
+      if (has("laser"))
+        L.push([
+          "Absorbing laser light",
+          String.raw`W=\frac{\sigma I}{h\nu},\qquad\sigma=\frac{\lambda^{2}}{8\pi}\frac{g_{u}}{g_{l}}A\,\frac{\Delta\nu/2\pi}{\left(\nu-\nu_{0}\right)^{2}+\left(\Delta\nu/2\right)^{2}}`,
+        ]);
+      if (has("lamp"))
+        L.push([
+          "Light of a hot lamp (Planck, Einstein)",
+          String.raw`\bar{n}=\frac{w}{e^{h\nu/k_{B}T}-1},\qquad\Gamma_{\mathrm{up}}=\frac{g_{u}}{g_{l}}A\bar{n},\qquad\Gamma_{\mathrm{down}}=A\left(1+\bar{n}\right)`,
+        ]);
+      if (has("gun"))
+        L.push(
+          [
+            "Struck by an electron: lifted (van Regemorter)",
+            String.raw`\sigma=\frac{8\pi}{\sqrt{3}}\,\pi a_{0}^{2}\,\frac{R_{y}^{2}}{E\,\Delta E}\,f\,\bar{g}`,
+          ],
+          [
+            "Struck by an electron: ionised (Lotz)",
+            String.raw`\sigma=4.5\times10^{-18}\,\mathrm{m^{2}\,eV^{2}}\,\frac{\ln\left(E/I_{n}\right)}{E\,I_{n}}`,
+          ],
+          [
+            "A bare nucleus catches an electron (Kramers)",
+            String.raw`\sigma_{n}=2.105\times10^{-26}\,\mathrm{m^{2}}\,\frac{n\,I_{n}^{2}}{E\left(I_{n}+E\right)}`,
+          ]
+        );
+      if (has("plates"))
+        L.push([
+          "Field that pulls the electron off",
+          String.raw`F_{\mathrm{ion}}=\frac{Z^{3}}{16n^{4}}\left(\frac{\mu}{m_{e}}\right)^{2}F_{0},\qquad F_{0}=5.14\times10^{11}\,\mathrm{V/m}`,
+        ]);
+      if (has("magnet"))
+        L.push([
+          "Magnet splits the lines (Zeeman, spin left out)",
+          String.raw`\Delta E=\mu_{B}B\,\Delta m,\qquad\mu_{B}=\frac{e\hbar}{2m}`,
+        ]);
+      return L;
+    },
     readout() {
       let h = `<h3>Atoms and light, built by you</h3><table>
         <tr><td>atoms</td><td class="num">${this.atoms.length}</td></tr>
@@ -1142,16 +1199,16 @@
           [F, B] = this.fieldAt(at.x, at.y),
           a = this.a(at.sp);
         h += `<h3>${SPC[at.sp].name}, ${at.n}${"spdfgh"[at.l]}</h3><table>
-          <tr><td>energy −Z²μc²α²/2n²</td><td class="num">${(this.E(at.sp, at.n) / QE).toPrecision(10)} eV</td></tr>
-          <tr><td>mean radius a(3n² − l(l+1))/2</td><td class="num">${SB.si((a * (3 * at.n * at.n - at.l * (at.l + 1))) / 2, "m")}</td></tr>
-          <tr><td>lifetime 1/ΣA</td><td class="num">${G ? SB.si(1 / G, "s") : "stable"}</td></tr>
+          <tr><td>energy $-\\frac{Z^{2}\\alpha^{2}\\mu c^{2}}{2n^{2}}$</td><td class="num">${(this.E(at.sp, at.n) / QE).toPrecision(10)} eV</td></tr>
+          <tr><td>mean radius $\\frac{a}{2}\\left[3n^{2}-\\ell\\left(\\ell+1\\right)\\right]$</td><td class="num">${SB.si((a * (3 * at.n * at.n - at.l * (at.l + 1))) / 2, "m")}</td></tr>
+          <tr><td>lifetime $\\frac{1}{\\sum A}$</td><td class="num">${G ? SB.si(1 / G, "s") : "stable"}</td></tr>
           ${d.map((x) => `<tr><td>→ ${x.n2}${"spdfgh"[x.l2]}${x.two ? " (two photons)" : `: ${(((H * C) / (this.E(at.sp, at.n) - this.E(at.sp, x.n2))) * 1e9).toFixed(4)} nm`}</td><td class="num">${fmtE(x.A, 4)} s⁻¹</td></tr>`).join("")}
-          ${B ? `<tr><td>Zeeman: μB·B per Δm</td><td class="num">${SB.si((((QE * HBAR) / (2 * SPC[at.sp].l)) * B) / QE, "eV")}</td></tr>` : ""}
-          ${F ? `<tr><td>field needed to tear it off, Z³/16n⁴ a.u.</td><td class="num">${SB.si((SPC[at.sp].Z ** 3 / (16 * at.n ** 4)) * FAU * (this.mu(at.sp) / ME) ** 2, "V/m")}</td></tr>` : ""}</table>`;
+          ${B ? `<tr><td>Zeeman: $\\mu_{B}B$ for each step in $m$</td><td class="num">${SB.si((((QE * HBAR) / (2 * SPC[at.sp].l)) * B) / QE, "eV")}</td></tr>` : ""}
+          ${F ? `<tr><td>field needed to tear it off, $\\frac{Z^{3}}{16n^{4}}F_{0}$</td><td class="num">${SB.si((SPC[at.sp].Z ** 3 / (16 * at.n ** 4)) * FAU * (this.mu(at.sp) / ME) ** 2, "V/m")}</td></tr>` : ""}</table>`;
       }
       return (
         h +
-        `<p class="note">Exact for one electron without spin: the fine structure and Lamb shift (about 10⁻⁵ of each line) are left out, so a magnet gives the normal Zeeman triplet. Electron collisions use standard approximate cross-sections (van Regemorter, Lotz, Kramers), good to tens of percent; everything else is exact rates drawn exactly. Atoms here are held still and apart; when clouds overlap they would bond, which is the next level down.</p>`
+        `<p class="note">Exact for one electron without spin: the fine structure and Lamb shift (about $10^{-5}$ of each line) are left out, so a magnet gives the normal Zeeman triplet. Electron collisions use standard approximate cross-sections (van Regemorter, Lotz, Kramers), good to tens of percent; everything else is exact rates drawn exactly. Atoms here are held still and apart; when clouds overlap they would bond, which is the next level down.</p>`
       );
     },
   };

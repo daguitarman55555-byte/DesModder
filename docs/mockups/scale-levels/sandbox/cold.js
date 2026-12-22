@@ -1133,7 +1133,7 @@
           f: (v) => v.toFixed(3),
         },
         {
-          label: "friction with the warm gas, γ",
+          label: "friction with the warm gas, $\\gamma$",
           min: 0,
           max: 0.1,
           step: 0.001,
@@ -1452,7 +1452,7 @@
           "temperature · condenses below",
           `${o.T.toFixed(0)} · ${this.Tc().toFixed(0)} nK`
         );
-      h += row("energy per atom, E/Nh", kHz(E.E / E.N));
+      h += row("energy per atom, $\\frac{E}{Nh}$", kHz(E.E / E.N));
       h += row(
         "energy drift since start",
         open
@@ -1461,13 +1461,19 @@
       );
       if (g && !this.gun) {
         h += row("speed of sound at the centre", `${cs.toFixed(2)} mm/s`);
-        h += row("healing length ξ", `${this.xi().toFixed(3)} µm`);
+        h += row("healing length $\\xi$", `${this.xi().toFixed(3)} µm`);
       }
-      h += row("thickness across the plane, l", `${this.l.toFixed(3)} µm`);
+      h += row(
+        "thickness across the plane, $\\ell$",
+        `${this.l.toFixed(3)} µm`
+      );
       if (this.vort.length || this.Om) {
         const up = this.vort.filter((v) => v.q > 0).length;
         h += row("vortices ↺ · ↻", `${up} · ${this.vort.length - up}`);
-        h += row("angular momentum per atom", `${(E.Lz / E.N).toFixed(3)} ħ`);
+        h += row(
+          "angular momentum per atom",
+          `${(E.Lz / E.N).toFixed(3)} $\\hbar$`
+        );
       }
       if (this.Om) {
         h += row(
@@ -1499,16 +1505,19 @@
       if (this.gun) {
         const lam = (2 * PI * this.D) / this.gun.v,
           sl = this.things.find((q) => q.k === "slits");
-        h += row("wavelength of one atom, h/mv", `${lam.toFixed(3)} µm`);
+        h += row(
+          "wavelength of one atom, $\\lambda=\\frac{h}{mv}$",
+          `${lam.toFixed(3)} µm`
+        );
         if (sl)
           h += row(
-            "fringe spacing expected, λL/d",
+            "fringe spacing expected, $\\frac{\\lambda L}{d}$",
             `${((lam * (CAM - sl.y)) / sl.d).toFixed(2)} µm`
           );
       }
       h += row("time", `${this.t.toFixed(2)} ms`);
       return `<h3>${SP[o.sp].name}, one wave</h3><table>${h}</table>
-        <p class="note">One wave for every atom (Gross–Pitaevskii), flat because the trap is tight across the plane. Seen from above, so gravity acts only if the plane is tilted. The warm gas is an ideal one: it is drawn and counted, but does not push the wave, and γ stands for its friction.${o.add ? " Quantum fluctuations are included: without them these droplets would collapse." : ""}</p>`;
+        <p class="note">One wave for every atom (Gross–Pitaevskii), flat because the trap is tight across the plane. Seen from above, so gravity acts only if the plane is tilted. The warm gas is an ideal one: it is drawn and counted, but does not push the wave, and $\\gamma$ stands for its friction.${o.add ? " Quantum fluctuations are included: without them these droplets would collapse." : ""}</p>`;
     },
     winding() {
       // the phase added up once round the ring

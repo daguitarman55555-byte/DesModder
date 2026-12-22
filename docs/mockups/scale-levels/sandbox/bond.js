@@ -143,7 +143,7 @@
           },
         },
         {
-          label: "box width (resets ψ)",
+          label: "box width (resets $\\psi$)",
           min: 0.5e-9,
           max: 40e-9,
           log: true,
@@ -154,7 +154,7 @@
           },
           f: (v) => SB.si(v, "m"),
         },
-        { label: "draw Re ψ too", check: true, k: "re" },
+        { label: "draw $\\mathrm{Re}\\,\\psi$ too", check: true, k: "re" },
       ];
     },
     m() {
@@ -710,6 +710,61 @@
         11
       );
     },
+    eqs() {
+      const has = (...ks) => this.pieces.some((p) => ks.includes(p.k)),
+        L = [
+          [
+            "Schrödinger's equation",
+            String.raw`i\hbar\frac{\partial\psi}{\partial t}=-\frac{\hbar^{2}}{2m}\frac{\partial^{2}\psi}{\partial x^{2}}+V\left(x\right)\psi`,
+          ],
+          [
+            "Where it can be found",
+            String.raw`P\left(a<x<b\right)=\int_{a}^{b}\left|\psi\left(x,t\right)\right|^{2}dx`,
+          ],
+          [
+            "Uncertainty (Heisenberg)",
+            String.raw`\Delta x\,\Delta p\ge\frac{\hbar}{2}`,
+          ],
+        ];
+      if (this.launched)
+        L.push([
+          "The packet it was launched as",
+          String.raw`\psi\left(x,0\right)=\frac{1}{\left(2\pi s^{2}\right)^{1/4}}\,e^{-\left(x-x_{0}\right)^{2}/4s^{2}}\,e^{ik_{0}x},\qquad E=\frac{\hbar^{2}k_{0}^{2}}{2m}`,
+        ]);
+      if (has("barrier", "well", "spike"))
+        L.push([
+          "Chance of passing a wall of height V and width a",
+          String.raw`T=\left[1+\frac{V^{2}\sinh^{2}\left(\kappa a\right)}{4E\left(V-E\right)}\right]^{-1},\qquad\kappa=\frac{\sqrt{2m\left(V-E\right)}}{\hbar}`,
+        ]);
+      if (has("step"))
+        L.push([
+          "Chance of passing a step",
+          String.raw`T=\frac{4k_{1}k_{2}}{\left(k_{1}+k_{2}\right)^{2}},\qquad k_{2}=\frac{\sqrt{2m\left(E-V\right)}}{\hbar}`,
+        ]);
+      if (has("harm"))
+        L.push([
+          "Spring (harmonic oscillator)",
+          String.raw`V=\frac{1}{2}m\omega^{2}x^{2},\qquad E_{n}=\hbar\omega\left(n+\frac{1}{2}\right)`,
+        ]);
+      if (has("morse"))
+        L.push([
+          "Chemical bond (Morse)",
+          String.raw`\begin{aligned}V&=D\left(1-e^{-ax}\right)^{2}-D\\E_{n}&=-D+\hbar\omega\left(n+\frac{1}{2}\right)-\frac{\left[\hbar\omega\left(n+\frac{1}{2}\right)\right]^{2}}{4D},\qquad\omega=a\sqrt{\frac{2D}{m}}\end{aligned}`,
+        ]);
+      if (has("atom"))
+        L.push([
+          "Atom on a line (softened Coulomb)",
+          String.raw`V=-\frac{1}{4\pi\varepsilon_{0}}\frac{Ze^{2}}{\sqrt{x^{2}+2a_{0}^{2}}}`,
+        ]);
+      if (has("ramp"))
+        L.push(["Electric field on an electron", String.raw`V=eFx`]);
+      if (has("lattice"))
+        L.push([
+          "Crystal: bands of allowed energy (Bloch)",
+          String.raw`\psi_{k}\left(x\right)=e^{ikx}u_{k}\left(x\right),\qquad u_{k}\left(x+d\right)=u_{k}\left(x\right)`,
+        ]);
+      return L;
+    },
     readout() {
       if (!this.re) this.grid();
       const e = this.expect(),
@@ -719,9 +774,9 @@
         <tr><td>still in the box</td><td class="num">${e.norm.toFixed(6)}</td></tr>
         <tr><td>absorbed at the left · right edge</td><td class="num">${this.absL.toFixed(6)} · ${this.absR.toFixed(6)}</td></tr>
         <tr><td>total probability (should be 1)</td><td class="num">${tot.toFixed(10)}</td></tr>
-        <tr><td>⟨E⟩</td><td class="num">${(e.E * EH).toFixed(6)} eV</td></tr>
-        <tr><td>⟨x⟩ · Δx</td><td class="num">${(e.x / NM).toFixed(4)} · ${(e.dx / NM).toFixed(4)} nm</td></tr>
-        <tr><td>Δx·Δp / (ħ/2), never below 1</td><td class="num">${(2 * e.dx * e.dp).toFixed(4)}</td></tr>
+        <tr><td>$\\left\\langle E\\right\\rangle$</td><td class="num">${(e.E * EH).toFixed(6)} eV</td></tr>
+        <tr><td>$\\left\\langle x\\right\\rangle$ · $\\Delta x$</td><td class="num">${(e.x / NM).toFixed(4)} · ${(e.dx / NM).toFixed(4)} nm</td></tr>
+        <tr><td>$\\frac{\\Delta x\\,\\Delta p}{\\hbar/2}$, never below 1</td><td class="num">${(2 * e.dx * e.dp).toFixed(4)}</td></tr>
         <tr><td>time</td><td class="num">${SB.si(this.t * TAU, "s")}</td></tr></table>`;
       if (Tx !== null) {
         const done = this.absL + this.absR > 0.98;
@@ -732,10 +787,10 @@
       if (hp.length === 1 && hp[0].k === "harm") {
         const a = this.eigen(0),
           b = this.eigen(1);
-        h += `<h3>Spring levels (n + ½)ħω</h3><table><tr><td>ground: exact · computed</td><td class="num">${(hp[0].hw / 2).toFixed(6)} · ${(a.E * EH).toFixed(6)} eV</td></tr><tr><td>first: exact · computed</td><td class="num">${(1.5 * hp[0].hw).toFixed(6)} · ${(b.E * EH).toFixed(6)} eV</td></tr></table>`;
+        h += `<h3>Spring levels $\\left(n+\\frac{1}{2}\\right)\\hbar\\omega$</h3><table><tr><td>ground: exact · computed</td><td class="num">${(hp[0].hw / 2).toFixed(6)} · ${(a.E * EH).toFixed(6)} eV</td></tr><tr><td>first: exact · computed</td><td class="num">${(1.5 * hp[0].hw).toFixed(6)} · ${(b.E * EH).toFixed(6)} eV</td></tr></table>`;
       }
       if (this.eig)
-        h += `<p class="note">Lowest two levels here: ${(this.eig[0] * EH).toFixed(5)} and ${(this.eig[1] * EH).toFixed(5)} eV; a mix of them beats with period h/ΔE = ${SB.si(((2 * Math.PI) / (this.eig[1] - this.eig[0])) * TAU, "s")}.</p>`;
+        h += `<p class="note">Lowest two levels here: ${(this.eig[0] * EH).toFixed(5)} and ${(this.eig[1] * EH).toFixed(5)} eV; a mix of them beats with period $\\frac{h}{\\Delta E}$ = ${SB.si(((2 * Math.PI) / (this.eig[1] - this.eig[0])) * TAU, "s")}.</p>`;
       return (
         h +
         `<p class="note">The split-step method keeps total probability exactly (to rounding); the absorbers at the edges count what leaves. One particle in one dimension: two packets placed together are one particle in a superposition, not two particles.</p>`

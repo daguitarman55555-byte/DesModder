@@ -1255,6 +1255,50 @@
         c.globalAlpha = 1;
       }
     },
+    eqs() {
+      const kinds = this.b.map((p) => NU[p.k]),
+        mode = (...ms) =>
+          kinds.some((n) => n.half && n.mode !== "stop" && ms.includes(n.mode)),
+        charged = this.b.filter((p) => p.Z).length > 1,
+        L = [];
+      if (charged)
+        L.push([
+          "Push between nuclei (Coulomb)",
+          String.raw`\frac{d\vec{p}_{i}}{dt}=\sum_{j\ne i}\frac{Z_{i}Z_{j}e^{2}}{4\pi\varepsilon_{0}}\frac{\vec{r}_{ij}}{r_{ij}^{3}},\qquad\vec{v}=\frac{\vec{p}c^{2}}{E}`,
+        ]);
+      L.push(
+        [
+          "Energy of a reaction, from the masses",
+          String.raw`Q=\left(\sum m_{\mathrm{before}}-\sum m_{\mathrm{after}}\right)c^{2},\qquad E^{2}=\left(pc\right)^{2}+\left(mc^{2}\right)^{2}`,
+        ],
+        [
+          "How two products share it (total energy W)",
+          String.raw`p\,c=\frac{\sqrt{\left[W^{2}-\left(m_{1}+m_{2}\right)^{2}c^{4}\right]\left[W^{2}-\left(m_{1}-m_{2}\right)^{2}c^{4}\right]}}{2W}`,
+        ],
+        ["Size of a nucleus", String.raw`R=1.2\,A^{1/3}\ \mathrm{fm}`]
+      );
+      if (charged && this.o.tunnel)
+        L.push([
+          "Tunnelling through the push (WKB)",
+          String.raw`P=\exp\left(-\frac{2}{\hbar}\int_{R}^{r_{\mathrm{turn}}}\sqrt{2\mu\left(V\left(r\right)-E\right)}\,dr\right)`,
+        ]);
+      if (kinds.some((n) => n.Z === 0))
+        L.push([
+          "Target a slow neutron sees (the 1/v law)",
+          String.raw`\sigma\left(E\right)=\sigma_{\mathrm{th}}\sqrt{\frac{0.0253\ \mathrm{eV}}{E}}`,
+        ]);
+      if (mode("a", "2a", "b-", "b+"))
+        L.push([
+          "Radioactive decay",
+          String.raw`N\left(t\right)=N_{0}\,2^{-t/T_{1/2}}`,
+        ]);
+      if (mode("b-", "b+"))
+        L.push([
+          "Beta decay: the electron's share of Q",
+          String.raw`\frac{dN}{dT}\propto p\,E\left(Q-T\right)^{2},\qquad E=T+m_{e}c^{2}`,
+        ]);
+      return L;
+    },
     readout() {
       const E = this.energy(),
         bal = this.E0 == null ? 0 : E + this.esc - this.E0,
@@ -1277,7 +1321,7 @@
           Bnd = N.A > 1 ? (N.Z * NU.H1.u + (N.A - N.Z) * NU.n.u - N.u) * UM : 0,
           K = this.En(p) - p.M;
         h += `<h3>${N.name}</h3><table>
-          <tr><td>Z, A · radius 1.2A^⅓</td><td class="num">${N.Z}, ${N.A} · ${N.R.toFixed(2)} fm</td></tr>
+          <tr><td>$Z$, $A$ · radius $1.2\\,A^{1/3}$</td><td class="num">${N.Z}, ${N.A} · ${N.R.toFixed(2)} fm</td></tr>
           <tr><td>nuclear mass</td><td class="num">${N.M.toFixed(4)} MeV/c²</td></tr>
           <tr><td>binding energy per nucleon</td><td class="num">${N.A > 1 ? (Bnd / N.A).toFixed(4) + " MeV" : "—"}</td></tr>
           <tr><td>held in a solid</td><td class="num">${p.held ? "yes" : "no, free"}</td></tr>

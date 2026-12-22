@@ -1404,7 +1404,7 @@
         if (st <= 0) continue;
         const v =
           (AT[t].q * this.o.Ex * VNM * this.Dwater(t)) / (kB * this.o.T);
-        h += `<tr><td>${t === "Na" ? "Na⁺" : t === "Cl" ? "Cl⁻" : t} drift: measured · v = qE·D/kT</td><td class="num">${(sx / st).toFixed(4)} · ${v.toFixed(4)} nm/ps</td></tr>`;
+        h += `<tr><td>${t === "Na" ? "Na⁺" : t === "Cl" ? "Cl⁻" : t} drift: measured · $v=\\frac{qED}{k_{B}T}$</td><td class="num">${(sx / st).toFixed(4)} · ${v.toFixed(4)} nm/ps</td></tr>`;
       }
       if (h)
         h += `<tr><td colspan="2" class="note">The law is for a lone ion; here they run a little slower because opposite charges pull back on each other (the relaxation effect of Debye–Hückel–Onsager).</td></tr>`;
@@ -1423,11 +1423,11 @@
         nmol = this.mols.length;
       return `<h3>Molecules, built by you</h3><table>
         <tr><td>molecules · atoms</td><td class="num">${nmol} · ${this.a.length}</td></tr>
-        <tr><td>temperature (from ½mv², per degree of freedom)</td><td class="num">${T.toFixed(1)} K</td></tr>
-        <tr><td>energy E (kinetic + LJ + Coulomb + walls + fields)</td><td class="num">${(E / nmol).toFixed(4)} kJ/mol per molecule</td></tr>
+        <tr><td>temperature (from $\\frac{1}{2}mv^{2}$, per degree of freedom)</td><td class="num">${T.toFixed(1)} K</td></tr>
+        <tr><td>energy $E$ (kinetic + LJ + Coulomb + walls + fields)</td><td class="num">${(E / nmol).toFixed(4)} kJ/mol per molecule</td></tr>
         <tr><td>energy drift since start</td><td class="num">${this.open ? "heat bath on" : fmtE(Math.abs((E - this.E0) / (this.K || 1)), 1) + " of KE"}</td></tr>
         <tr><td>wall pressure (2D: force per length)</td><td class="num">${(Pw * 1.66054).toFixed(3)} mN/m</td></tr>
-        <tr><td>ideal gas N k T / A</td><td class="num">${(((nmol * kB * T) / area) * 1.66054).toFixed(3)} mN/m</td></tr>
+        <tr><td>ideal gas $\\frac{Nk_{B}T}{A}$</td><td class="num">${(((nmol * kB * T) / area) * 1.66054).toFixed(3)} mN/m</td></tr>
         ${this.cnt && nmol > 8 ? `<tr><td>solid · glass · liquid · gas${this.cnt.ion ? " · ions" : ""}</td><td class="num">${["solid", "glass", "liquid", "gas", ...(this.cnt.ion ? ["ion"] : [])].map((k) => `${((100 * this.cnt[k]) / nmol).toFixed(0)} %`).join(" · ")}</td></tr>` : ""}
         ${this.o.thermo ? `<tr><td>thermostat set to</td><td class="num">${this.o.T.toFixed(0)} K</td></tr>` : ""}
         ${
