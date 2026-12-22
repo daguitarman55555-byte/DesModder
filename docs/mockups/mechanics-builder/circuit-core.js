@@ -519,7 +519,10 @@ const Circuit = (() => {
     },
     levservo: {
       name: "Servo magnet",
-      pins: [],
+      pins: [
+        [-8, 1],
+        [-8, -1],
+      ],
       group: "Levitation",
       props: {
         aim: num("height to hold", "mm", 30, 5),
@@ -529,7 +532,7 @@ const Circuit = (() => {
         henry: num("its inductance", "mH", 12, 0.1),
         kp: num("answer to height", "A/m", 160),
         kd: num("answer to speed", "A·s/m", 4),
-        vmax: num("supply", "V", 24, 0),
+        vmax: num("its own supply, while no wire is joined", "V", 24, 0),
       },
     },
     levtop: {
@@ -924,7 +927,7 @@ const Circuit = (() => {
             c.type
           ) &&
           !HEAT.has(c.type) &&
-          !c.type.startsWith("lev")
+          (c.type === "levservo" || !c.type.startsWith("lev"))
       );
       this.active = this.rest.filter((c) =>
         ["lamp", "fuse", "switch", "button", "touch", "relay", "teg"].includes(
@@ -1329,6 +1332,8 @@ const Circuit = (() => {
         case "button":
         case "touch":
           return S.closed ? 1e3 : S.arc ? S.ai / 25 : 1e-9;
+        case "levservo":
+          return S.load || 1e-7; // what its controller draws (levitate.js)
         case "ldr":
           return 1 / (p.R10 * Math.max(1e-4, this.light(c)) ** -p.a);
       }
@@ -1515,7 +1520,9 @@ const Circuit = (() => {
         }
       };
       const meters = this.meters;
-      const P0 = meters ? this.power() : null;
+      // the power as it was when the last step was solved; after a switch, or
+      // on the first step, the power that holds from now on
+      const P0 = this.jump ? null : this.P1;
       if (this.jump) {
         for (const c of dyn) base.set(c, c.S.y);
         this.t += h;
@@ -1556,9 +1563,11 @@ const Circuit = (() => {
         c.S.y = c.S.yn;
         c.S.f = c.S.fn;
       }
+      // before heat and arcs change the resistances these currents belong to
+      this.P1 = meters ? this.power() : null;
       this.after(h);
       if (this.warm.length) this.heatBars(h);
-      if (meters) this.book(P0, h);
+      if (meters) this.book(P0 ?? this.P1, h);
     }
     /** what heat, switches and nuclei do after a step */
     after(h) {
@@ -1692,7 +1701,7 @@ const Circuit = (() => {
       return [src, heat, shaft];
     }
     book(P0, h) {
-      const P1 = this.power(),
+      const P1 = this.P1,
         W = (this.W ??= [0, 0, 0]);
       for (let k = 0; k < 3; k++) W[k] += (h * (P0[k] + P1[k])) / 2;
     }

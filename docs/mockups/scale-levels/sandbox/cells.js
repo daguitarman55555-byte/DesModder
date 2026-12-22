@@ -7,6 +7,8 @@
     MU0 = 4e-7 * Math.PI,
     EPSW = 78.4 * EPS0;
   const etaWater = (T) => 2.414e-5 * 10 ** (247.8 / (T - 140)); // Vogel fit for water, good to ~1% from 0 to 100 °C
+  // z is ζ in mV at zI mM of salt (1 where none is given); coat is the soft layer
+  // around a living thing, which keeps two bodies apart
   const TY = {
     silica: {
       name: "Silica bead 1 µm",
@@ -55,6 +57,7 @@
       a: 0.8e-6,
       rho: 1100,
       z: -30,
+      coat: 10e-9,
       A: 0.5e-20,
       swim: 20e-6,
       tumble: 1,
@@ -66,6 +69,7 @@
       a: 0.6e-6,
       rho: 1100,
       z: -30,
+      coat: 10e-9,
       A: 0.5e-20,
       swim: 40e-6,
       mu: 1e-16,
@@ -77,6 +81,8 @@
       a: 2.8e-6,
       rho: 1100,
       z: -15,
+      zI: 154,
+      coat: 6e-9,
       A: 0.5e-20,
       draw: 4e-6,
       col: ["#feb2b2", "#c53030"],
@@ -87,6 +93,7 @@
       a: 2.5e-6,
       rho: 1110,
       z: -20,
+      coat: 50e-9,
       A: 0.5e-20,
       col: ["#fefcbf", "#975a16"],
     },
@@ -96,6 +103,7 @@
       a: 0.2e-6,
       rho: 1010,
       z: -30,
+      coat: 1e-9,
       A: 0.5e-20,
       col: ["#faf5ff", "#805ad5"],
     },
@@ -112,6 +120,7 @@
       a: 3e-9,
       rho: 1350,
       z: -10,
+      zI: 154,
       A: 0.5e-20,
       col: ["#c4f1f9", "#0987a0"],
     },
@@ -143,7 +152,7 @@
           : k === "rbc" || k === "yeast"
             ? "Cells"
             : "Particles",
-        help: `radius ${SB.si(v.a, "m")}, ζ ${v.z} mV`,
+        help: `radius ${SB.si(v.a, "m")}, ζ ${v.z} mV in ${v.zI ?? 1} mM salt`,
       })),
       {
         k: "trap",
@@ -364,31 +373,47 @@
         f = 1 + 1 / (2 * (1 + 2.5 / (ka * (1 + 2 * Math.exp(-ka)))) ** 3);
       return (2 * EPSW * f) / (3 * this.eta(this.o.T));
     },
+    /** ζ in mV at this salt: it falls in step with −log₁₀ of the concentration,
+     * as measured on silica and plastics (Kirby and Hasselbrink, 2004) */
+    zeta(q) {
+      const p = (mM) => Math.min(4, Math.max(0, 3 - Math.log10(mM)));
+      return (q.z * p(this.o.I)) / p(q.zI ?? 1);
+    },
     stability(i, j) {
-      // DLVO between two types: U(h) = 2πεR ζ₁ζ₂ ln(1 + e^{−κh}) − A R/6h; W = e^{Umax/kT}/(2κR)
-      const key = `${i.k}|${j.k}|${this.o.I}|${this.o.T}`;
+      // DLVO between two types, with R = a₁a₂/(a₁ + a₂): the repulsion of Hogg, Healy
+      // and Fuerstenau (each surface holds its potential) less van der Waals with
+      // light's delay (Gregory, λ = 100 nm), which starts behind the coats, D = h +
+      // coats; W = e^{Umax/kT}/κ(a₁ + a₂) (Reerink and Overbeek)
+      const zi = this.zeta(i),
+        zj = this.zeta(j),
+        key = [i.k, zi, j.k, zj, this.o.I, this.o.T].join("|");
       this.Wc ??= {};
       if (this.Wc[key]) return this.Wc[key];
       const R = (i.a * j.a) / (i.a + j.a),
         k = this.kappa(),
         A = Math.sqrt(i.A * j.A),
+        coat = (i.coat ?? 0) + (j.coat ?? 0),
         kT = KB * this.o.T;
+      const U = (h) => {
+        const x = Math.exp(-k * h),
+          D = h + coat;
+        return (
+          Math.PI *
+            EPSW *
+            R *
+            1e-6 *
+            (2 * zi * zj * Math.log((1 + x) / (1 - x)) +
+              (zi ** 2 + zj ** 2) * Math.log(1 - x * x)) -
+          (A * R) / (6 * D * (1 + 14 * D * 1e7))
+        );
+      };
       let Um = 0;
-      for (let e = -9.5; e < -7; e += 0.01) {
-        const h = 10 ** e,
-          U =
-            2 *
-              Math.PI *
-              EPSW *
-              R *
-              i.z *
-              j.z *
-              1e-6 *
-              Math.log(1 + Math.exp(-k * h)) -
-            (A * R) / (6 * h);
-        Um = Math.max(Um, U);
-      }
-      const W = Math.max(1, Math.exp(Math.min(700, Um / kT)) / (2 * k * R));
+      for (let e = -9.5; e < -7; e += 0.01) Um = Math.max(Um, U(10 ** e));
+      // a hold weaker than 10 kT is shaken loose again at once
+      const W =
+        U(10 ** -9.5) > -10 * kT
+          ? Infinity
+          : Math.max(1, Math.exp(Math.min(700, Um / kT)) / (k * (i.a + j.a)));
       return (this.Wc[key] = { W, Um: Um / kT });
     },
     find(q) {
@@ -430,7 +455,7 @@
       for (const q of this.p) {
         if (Math.abs(q.x - f.x) > f.w / 2 || Math.abs(q.y - f.y) > f.h / 2)
           continue;
-        q.x += this.henry(q.a) * q.z * 1e-3 * E * 1e-4;
+        q.x += this.henry(q.a) * this.zeta(q) * 1e-3 * E * 1e-4;
         if (!q.skin) continue;
         const V = 1.5 * q.a * E;
         q.V = V;
@@ -470,7 +495,7 @@
             Math.abs(dx) < f.w / 2 &&
             Math.abs(dy) < f.h / 2
           )
-            ux += this.henry(q.a) * q.z * 1e-3 * f.E;
+            ux += this.henry(q.a) * this.zeta(q) * 1e-3 * f.E;
           else if (
             f.k === "flow" &&
             Math.abs(dx) < f.w / 2 &&
@@ -724,7 +749,7 @@
             f: (v) => v.toFixed(0) + " kg/m³",
           },
           {
-            label: "zeta potential ζ",
+            label: `zeta potential $\\zeta$ in ${q.zI ?? 1} mM salt`,
             min: -80,
             max: 80,
             step: 1,
@@ -1093,7 +1118,7 @@
       if (this.p.length > 1)
         L.push([
           "Do two that meet stick? (DLVO)",
-          String.raw`\begin{aligned}U\left(h\right)&=2\pi\varepsilon R\,\zeta_{1}\zeta_{2}\ln\left(1+e^{-\kappa h}\right)-\frac{AR}{6h}\\W&=\frac{e^{U_{\max}/k_{B}T}}{2\kappa R},\qquad P_{\mathrm{stick}}=\frac{1}{W}\end{aligned}`,
+          String.raw`\begin{aligned}U\left(h\right)&=\pi\varepsilon R\left[2\zeta_{1}\zeta_{2}\ln\frac{1+e^{-\kappa h}}{1-e^{-\kappa h}}+\left(\zeta_{1}^{2}+\zeta_{2}^{2}\right)\ln\left(1-e^{-2\kappa h}\right)\right]-\frac{AR}{6D\left(1+14D/\lambda\right)}\\R&=\frac{a_{1}a_{2}}{a_{1}+a_{2}},\quad D=h+\delta_{\mathrm{coats}},\quad\lambda=100\ \mathrm{nm}\\W&=\frac{e^{U_{\max}/k_{B}T}}{\kappa\left(a_{1}+a_{2}\right)},\quad P_{\mathrm{stick}}=\frac{1}{W}\end{aligned}`,
         ]);
       if (has("elec"))
         L.push([
@@ -1151,7 +1176,7 @@
         const gam = 6 * Math.PI * eta * q.a,
           D = kT / gam,
           dm = (q.rho - this.o.rhoF) * (4 / 3) * Math.PI * q.a ** 3,
-          mu = this.henry(q.a) * q.z * 1e-3,
+          mu = this.henry(q.a) * this.zeta(q) * 1e-3,
           st = this.stability(q, q),
           dd = this.dsum?.[q.k];
         h += `<h3>${q.name}</h3><table>
@@ -1160,8 +1185,13 @@
           <tr><td>settling speed $\\frac{\\Delta m\\,g}{\\gamma}$</td><td class="num">${SB.si((dm * env.g) / gam, "m/s")}</td></tr>
           <tr><td>sedimentation height $\\frac{k_{B}T}{\\Delta m\\,g}$</td><td class="num">${dm > 0 ? SB.si(kT / (dm * env.g), "m") : "it floats"}</td></tr>
           <tr><td>electrophoretic mobility (Henry)</td><td class="num">${SB.si(mu * 1e8, "")} × 10⁻⁸ m²/(V s)</td></tr>
-          <tr><td>DLVO barrier between two of them</td><td class="num">${st.Um.toFixed(1)} $k_{B}T$</td></tr>
-          <tr><td>stability ratio $W$ (1 = every touch sticks)</td><td class="num">${fmtE(st.W, 2)}</td></tr>
+          <tr><td>$\\zeta$ in this salt</td><td class="num">${this.zeta(q).toFixed(1)} mV</td></tr>
+          ${
+            q.a < 20e-9
+              ? ""
+              : `<tr><td>DLVO barrier between two of them</td><td class="num">${st.Um.toFixed(1)} $k_{B}T$</td></tr>
+          <tr><td>stability ratio $W$ (1 = every touch sticks)</td><td class="num">${st.W === Infinity ? "never holds" : fmtE(st.W, 2)}</td></tr>`
+          }
           <tr><td>Reynolds number at 10 µm/s</td><td class="num">${fmtE((this.o.rhoF * 10e-6 * 2 * q.a) / eta, 2)}</td></tr></table>`;
       }
       return (

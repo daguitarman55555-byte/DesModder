@@ -121,8 +121,11 @@ const DFTMol = (() => {
     );
   };
   const elements = new Map();
-  function element(Z) {
-    if (elements.has(Z)) return elements.get(Z);
+  function element(Z, alone = false) {
+    // H⁻ is twice as wide as H: a lone hydrogen gets one soft function for it
+    const soft = alone && Z === 1,
+      key = soft ? "H alone" : Z;
+    if (elements.has(key)) return elements.get(key);
     const rel = Z > 18,
       a = A.atom(Z, { rel, wall: WALL }),
       { G, V, orb, rho } = a,
@@ -173,6 +176,7 @@ const DFTMol = (() => {
       );
     };
     if (Z === 1) hydrogenic(0, 1.4);
+    if (soft) hydrogenic(0, 0.5);
     const outer = val.filter((o) => o.l < 2).at(-1),
       rp = peak(G, outer.R),
       lp = Math.min(3, Math.max(...val.map((o) => o.l), Z > 2 ? 1 : 0) + 1);
@@ -200,7 +204,7 @@ const DFTMol = (() => {
     };
     X.nb = fns.reduce((s, f) => s + 2 * f.l + 1, 0);
     X.lm = Math.max(...fns.map((f) => f.l));
-    elements.set(Z, X);
+    elements.set(key, X);
     return X;
   }
 
@@ -338,7 +342,7 @@ const DFTMol = (() => {
   // ------------------------------------------------------ the molecule on its grid
   /** atoms: [[Z, x, y, z]] in bohr */
   function setup(atoms, { nr = 45, na = 13, L = 5 } = {}) {
-    const els = atoms.map((a) => element(a[0])),
+    const els = atoms.map((a) => element(a[0], atoms.length === 1)),
       NA = atoms.length,
       far = (i, j) =>
         Math.hypot(

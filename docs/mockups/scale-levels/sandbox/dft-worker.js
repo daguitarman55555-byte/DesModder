@@ -80,6 +80,9 @@ const JOBS = {
     return DFTMol.forces(R, { flat: false });
   },
   ion({ atoms, charge }) {
+    // a bare proton: energies count from the plain atom's, so it stands that much up
+    if (atoms.length === 1 && atoms[0][0] === charge)
+      return -DFTMol.element(charge).E;
     return DFTMol.solve(atoms, { charge, tol: 1e-6 }).E;
   },
 };

@@ -272,9 +272,8 @@ function solids() {
       if (!at || !K) return;
       const v = K.v.map((f) => f(q, w, Z, P.p)),
         chi = more.box ? chiOf(p.id) : 0,
-        rate = more.box
-          ? (sys.frameAngle.get(p.id) ?? []).reduce((a, i) => a + w[i], 0)
-          : 0;
+        turns = more.box ? (sys.frameAngle.get(p.id) ?? []) : [],
+        rate = turns.reduce((a, i) => a + w[i], 0);
       out.push({
         id,
         mat: p.mat ?? "steel",
@@ -283,13 +282,14 @@ function solids() {
         v,
         chi,
         rate,
-        J: [0, 0],
+        turns,
+        J: [0, 0, 0],
         ...more,
       });
     };
     if ((isBob(p) || p.type === "ball") && p.props.m > 0)
       own(p.id, { r: E.bobSize(p) });
-    else if (p.type === "cart" && p.look !== "exam")
+    else if (p.type === "cart")
       own(p.id, { box: [p.props.w / 2, p.props.h / 2] });
     else if (p.type === "slider" && byId(p.parent)?.look !== "exam") {
       const hw = p.props.bw ?? 0.22 + 0.08 * Math.sqrt(p.props.m);
@@ -303,13 +303,20 @@ function solids() {
   }
   return out;
 }
-/** how a body gives way to a push: the change of its velocity per N·s, 2 × 2 */
-function giveOf(id) {
+/** the generalized impulse of a push (jx, jy) on a body and a twist about its point */
+function pushAll(b, jx, jy, twist) {
+  const f = pushOn(b.id, jx, jy, 1);
+  if (b.box) for (const i of b.turns) f[i] += twist;
+  return f;
+}
+/** how a body gives way: the change of its velocity and turning, 3 × 3, per unit
+ * of push in x, push in y and twist */
+function giveOf(b) {
   const n = sys.coords.length,
     M = new Float64Array(n * n),
     r = new Float64Array(n);
   P.dyn(q, w, M, r);
-  const J = [pushOn(id, 1, 0, 1), pushOn(id, 0, 1, 1)];
+  const J = [pushAll(b, 1, 0, 0), pushAll(b, 0, 1, 0), pushAll(b, 0, 0, 1)];
   const x = J.map((j) => {
     const A = Array.from({ length: n }, (_, i) =>
         Array.from({ length: n }, (_, k) => M[i * n + k])
@@ -322,13 +329,11 @@ function giveOf(id) {
     return E.solve(A, f) ?? f.fill(0);
   });
   const dot = (a, b) => a.reduce((t, v, i) => t + v * b[i], 0);
-  return [
-    [dot(J[0], x[0]), dot(J[0], x[1])],
-    [dot(J[1], x[0]), dot(J[1], x[1])],
-  ];
+  return J.map((j) => x.map((y) => dot(j, y)));
 }
-/** one blow between a piece and the ground (body: null) or a body */
-function bounceOff(d, nx, ny, gap, vx, vy, other, body, h) {
+/** one blow between a piece and the ground (body: null) or a body, at (lx, ly)
+ * from the body's own point */
+function bounceOff(d, nx, ny, gap, vx, vy, other, body, h, lx = 0, ly = 0) {
   const rx = d.vx - vx,
     ry = d.vy - vy,
     vn = rx * nx + ry * ny;
@@ -338,9 +343,15 @@ function bounceOff(d, nx, ny, gap, vx, vy, other, body, h) {
     debris.heat += d.m * g * gap * ny; // the lift out is paid from the heat
   }
   if (vn >= 0) return;
-  const B = body ? (body.give ??= giveOf(body.id)) : null,
-    soft = (a, b) =>
-      B ? a * (B[0][0] * a + B[0][1] * b) + b * (B[1][0] * a + B[1][1] * b) : 0,
+  const B = body ? (body.give ??= giveOf(body)) : null,
+    // what a push (a, b) there does: [velocity x, y, turning]
+    moved = (a, b) =>
+      B.map((r) => r[0] * a + r[1] * b + r[2] * (lx * b - ly * a)),
+    soft = (a, b) => {
+      if (!B) return 0;
+      const u = moved(a, b);
+      return a * (u[0] - u[2] * ly) + b * (u[1] + u[2] * lx);
+    },
     mn = 1 / (1 / d.m + soft(nx, ny)),
     mt = 1 / (3 / d.m + soft(-ny, nx));
   const rest = -vn < 0.15 + 2 * g * h,
@@ -362,14 +373,15 @@ function bounceOff(d, nx, ny, gap, vx, vy, other, body, h) {
   if (rest) d.om *= 0.96; // corners: a real piece does not roll for ever
   debris.heat += E0 - energy();
   if (B) {
-    const ux = B[0][0] * jx + B[0][1] * jy,
-      uy = B[1][0] * jx + B[1][1] * jy;
+    const u = moved(jx, jy);
     // what the body gains is not heat
-    debris.heat += jx * vx + jy * vy - 0.5 * (jx * ux + jy * uy);
+    debris.heat += jx * vx + jy * vy - 0.5 * soft(jx, jy);
     body.J[0] -= jx;
     body.J[1] -= jy;
-    body.v[0] -= ux;
-    body.v[1] -= uy;
+    body.J[2] -= lx * jy - ly * jx;
+    body.v[0] -= u[0];
+    body.v[1] -= u[1];
+    body.rate -= u[2];
   }
   return -vn;
 }
@@ -379,6 +391,7 @@ function stepDebris(dt) {
   const G = parts.find((p) => p.type === "ground"),
     floor = G?.props.y,
     under = G ? (G.mat ?? "concrete") : null,
+    bowls = parts.filter((p) => p.type === "cart" && p.props.Rb > 0),
     set = env.collide ? solids() : [],
     n = Math.min(24, Math.max(1, Math.ceil(dt * 480))),
     h = dt / n,
@@ -413,6 +426,16 @@ function stepDebris(dt) {
           h
         );
         if (v) again(d, v, under, more);
+      }
+      for (const b of bowls) {
+        const dx = b.props.cx - d.x,
+          dy = b.props.cy - d.y,
+          L = Math.hypot(dx, dy) || 1e-9,
+          gap = b.props.Rb - L - 0.8 * d.r;
+        // the lower half only; what lies outside its wall stays there
+        if (gap >= 0 || gap < -0.5 || dy < 0) continue;
+        const v = bounceOff(d, dx / L, dy / L, gap, 0, 0, "steel", null, h);
+        if (v) again(d, v, "steel", more);
       }
       for (const b of set) {
         if (more.length && more.at(-1)[0] === d) break; // it is in pieces
@@ -461,7 +484,9 @@ function stepDebris(dt) {
           b.v[1] + b.rate * dx,
           b.mat,
           b,
-          h
+          h,
+          dx,
+          dy
         );
         if (v) again(d, v, b.mat, more);
       }
@@ -479,8 +504,8 @@ function stepDebris(dt) {
   const before = energyNow();
   let any = false;
   for (const b of set)
-    if (b.J[0] || b.J[1]) {
-      blow(pushOn(b.id, b.J[0], b.J[1], 1));
+    if (b.J.some((x) => x)) {
+      blow(pushAll(b, ...b.J));
       any = true;
     }
   if (any) Win += energyNow() - before;
@@ -1568,7 +1593,7 @@ CIRCUIT_PRESETS["Things that break"] = () => {
     title: "Things that break",
     html: `Five balls fall on granite, and a glass ball is thrown at a hanging steel one. Each hit is judged by its own speed: the harder it presses, the more the ball is torn from inside.
       <ul><li>Glass, ice and concrete shatter. The faster the hit, the smaller the pieces.</li>
-      <li>Hard steel dents a little and bounces low; rubber bounces best.</li>
+      <li>Hard steel barely dents and rubber hardly at all, so both bounce high.</li>
       <li>Each piece keeps its share of mass and momentum. The energy goes into motion, cracks and heat, and all three are counted at the bottom left.</li></ul>
       Click a ball to change its material, size or speed. Reset makes everything whole. The strengths are measured values; real ones differ from piece to piece.`,
   };

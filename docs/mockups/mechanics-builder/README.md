@@ -328,8 +328,12 @@ Energy drifts by about 10⁻⁹ in a second where nothing takes it.
 
 Limits: the floating magnet is a point dipole, which is rough when it is closer
 to a surface than its own size. Pinning is perfect (no flux creep, no critical
-current). The copper counts as thin. The servo has its own supply: it is not yet
-wired to the circuits.
+current). The copper counts as thin.
+
+The servo has two pins. With nothing joined it runs on its own supply; with wires it
+can give its coil no more volts than they bring, and it draws the watts the coil
+takes (3.2 W to hold still). At 24 V it catches the magnet from 18 mm, at 12 V from
+22 mm, at 7 V only from 29 mm, one below where it holds.
 
 ## Materials, breaking and short circuits (2026-12-22)
 
@@ -354,6 +358,14 @@ depend on its flaws, so no first-principles value would be honest here.
 - **Bars** carry current and heat along 20 slices, glow, melt, and make a voltage
   where two metals meet: a type E pair gives 6.04 mV from 0 to 100 °C (measured
   6.32). **Coils** take a core; its demagnetising factor limits the gain.
+
+- **The exam cart** takes part too: balls and pieces land on its chassis and in its
+  bowl, push it along and turn it, and stay in the bowl. Three rubber balls dropped in
+  leave 0.17 J of 45,000 J unaccounted for.
+- **Rock** yields at a third of its indentation hardness (granite 2 GPa, concrete
+  200 MPa), so a hard ball bounces off it instead of sinking in.
+- **Precise mode** cannot step across a hit, where the force has a corner. It says when
+  the hit comes and is exact up to there.
 
 Limits: at most about 160 pieces are drawn, each standing for several real ones;
 dents are booked as heat but not drawn; the ground does not chip; circuits are drawn

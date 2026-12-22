@@ -156,12 +156,39 @@ function axisSlope(loops, z) {
 function resetLevitation() {
   levs.clear();
 }
+/** the servo's controller feeds its coil from the wires, if any are joined: it can
+ * give no more volts than they do, and draws from them the watts the coil takes */
+function feedServo(c, B, joules, dt) {
+  const board = ckt.board,
+    b = ckt.at?.get(c.id),
+    servo = B.W.servo;
+  B.fed = !!board && b?.n && servoWired(c);
+  if (!B.fed) {
+    servo.vmax = c.props.vmax;
+    return;
+  }
+  const v = Math.abs(board.v(b));
+  servo.vmax = v;
+  // watts over a few hundredths of a second, as its own capacitor evens them out
+  B.watts = (B.watts ?? 0) + (Math.max(0, joules / dt) - (B.watts ?? 0)) * 0.3;
+  b.S.load = v > 0.5 ? Math.min(B.watts / v ** 2, 1 / c.props.ohm) : 1e-7;
+  for (const I of board.solved) if (I.comps.includes(b)) I.dirty = true;
+}
+const servoWired = (c) =>
+  [0, 1].every((k) =>
+    ckt.wires.some((W) => [W[0], W[1]].some((e) => e[0] === c.id && e[1] === k))
+  );
 function stepLevitation(dt) {
   for (const c of ckt.comps) {
     if (!c.type.startsWith("lev")) continue;
     const B = levOf(c),
       n = Math.max(1, Math.ceil(dt / B.W.pace(B.h)));
-    for (let i = 0; i < n; i++) B.W.step(dt / n);
+    let joules = 0;
+    for (let i = 0; i < n; i++) {
+      B.W.step(dt / n);
+      if (B.W.servo) joules += ((B.W.volts ?? 0) * B.W.i * dt) / n;
+    }
+    if (B.W.servo && dt > 0) feedServo(c, B, joules, dt);
     B.phase += 2 * Math.PI * (c.props.f ?? 0) * dt;
     if (c.type === "levsheet") B.phase += c.props.v * dt;
     if (!B.W.s.every(Number.isFinite)) B.restart();
@@ -293,6 +320,15 @@ function drawLev(c, X, Y, k) {
       o.fillRect(X - hx, Math.min(a, b), 2 * hx, Math.abs(a - b));
     };
   o.save();
+  // the leads of the one that takes its power from a circuit
+  o.strokeStyle = INK;
+  o.lineWidth = Math.max(1, k * 0.09);
+  for (const [x, y] of Circuit.pinsOf(c)) {
+    o.beginPath();
+    o.moveTo(X + x * k, Y - y * k);
+    o.lineTo(X - hx, Y - y * k);
+    o.stroke();
+  }
   o.beginPath();
   o.rect(X - hx, Y - hy, 2 * hx, 2 * hy);
   o.fillStyle = "#fff";
@@ -584,7 +620,10 @@ function levLive(c) {
   if (c.type === "levservo")
     out.push(
       `current  ${short(W.i, "A")}`,
-      `voltage  ${short(W.volts ?? 0, "V")}`
+      `voltage  ${short(W.volts ?? 0, "V")}`,
+      levOf(c).fed
+        ? `supply   ${short(W.servo.vmax, "V")} from the wires, ${short(levOf(c).watts ?? 0, "W")}`
+        : `supply   ${short(W.servo.vmax, "V")}, its own`
     );
   if (c.type === "levdia")
     out.push(
@@ -656,7 +695,14 @@ const LEV_EQS = {
     ["Drag", "F_{D}=\\frac{w}{v}F_{L}"],
   ],
   levservo: () => [
-    ["The coil's current", "L\\frac{di}{dt}+Ri=V\\left(t\\right)"],
+    [
+      "The coil's current; the supply sets how many volts it can get",
+      "L\\frac{di}{dt}+Ri=V\\left(t\\right),\\qquad\\left|V\\right|\\le V_{\\text{supply}}",
+    ],
+    [
+      "What it draws from the wires",
+      "I_{\\text{supply}}=\\frac{\\left\\langle Vi\\right\\rangle}{V_{\\text{supply}}}",
+    ],
     [
       "What the controller asks for",
       "i^{*}=i_{0}+k_{p}\\left(z^{*}-z\\right)-k_{d}\\dot{z}",
@@ -710,7 +756,7 @@ Object.assign(CKT_HELP, {
   levsheet:
     "The copper runs under the magnet and currents in it push back. A carriage keeps the magnet upright and a spring holds it against the drag. Set the speed to 0 and it sinks gently, braked by the same currents. The marks on the copper are drawn a hundred times slower. The sheet counts as thin.",
   levservo:
-    "No fixed magnet can hold another still (Earnshaw). This coil measures the height thousands of times a second and corrects its current. Switch it off, or set the answer to speed to 0, and it falls or shakes itself loose.",
+    "No fixed magnet can hold another still (Earnshaw). This coil measures the height thousands of times a second and corrects its current. Switch it off, or set the answer to speed to 0, and it falls or shakes itself loose. Join wires to its two pins and it lives on that circuit: cut the power and the magnet drops.",
   levtop:
     "A magnet pushed up by another tips over, unless it spins. Too slow and it tips; too fast and it cannot follow the field and slides off. The air slows it until it falls.",
 });
@@ -771,6 +817,35 @@ CIRCUIT_PRESETS["Every kind of magnetic levitation"] = () => {
       Each bench is a few centimetres wide, drawn larger. Click one for its equations.`,
   };
   return [-5.8, 5.8, -3.3, 3.3];
+};
+CIRCUIT_PRESETS["A circuit that holds a magnet up"] = () => {
+  drawing(
+    [
+      ["b", "battery", -16, 4, { eps: 24, r: 0.5 }, { r: 3 }],
+      ["s", "switch", -12, 8, {}],
+      ["m", "ammeter", -6, 8, {}],
+      ["v", "levservo", 8, 1, {}],
+      ["l", "lamp", -3, 4, { P: 6, V: 24 }, { r: 3 }],
+    ],
+    [
+      ["b.0", "s.0"],
+      ["s.1", "m.0"],
+      ["m.1", "v.0"],
+      ["m.1", "l.0"],
+      ["l.1", "v.1"],
+      ["v.1", "b.1"],
+    ]
+  );
+  const s = ckt.comps.find((c) => c.type === "switch");
+  s.S = { ...Circuit.fresh(s), closed: true };
+  presetNote = {
+    title: "A circuit that holds a magnet up",
+    html: `The coil's controller has no battery of its own: all it needs comes through the wires.
+      <ul><li>Click the switch. The lamp goes out, the coil loses its current, and the magnet falls.</li>
+      <li>Close it again. The magnet is now too far below for the coil to catch: drag it back up with the mouse.</li>
+      <li>Click the battery and lower its voltage. Holding still takes little; catching a magnet that is pulled away takes more, so a weak supply lets go sooner.</li></ul>`,
+  };
+  return [-5.2, 4.4, -2.2, 3.4];
 };
 CIRCUIT_PRESETS["Quantum locking"] = () => {
   drawing(

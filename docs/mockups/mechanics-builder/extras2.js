@@ -917,7 +917,8 @@ function drawFields(m, board) {
 // buoyancy, added-mass and drag terms in 𝓛 and D, which keep the energy
 // bookkeeping exact; the particles show the flow those bobs stir up.
 const tanks = new Map();
-let tankWorker = null;
+let tankWorker = null,
+  tankTries = 0;
 /** every tank there is: a cart with water in it, or a sliding tank */
 function tankBox(p) {
   const { wx0, wx1, wy0, wy1, bw, bh, level } = p.props;
@@ -959,7 +960,14 @@ function drawWater(m, dtSim, only) {
           if (own?.water && data.spill.length)
             (own.water.spill ??= []).push(...data.spill);
         };
-        tankWorker.onerror = (e) => console.warn("water:", e.message);
+        tankWorker.onerror = (e) => {
+          console.warn("water:", e.message);
+          // a file that failed to load once: start over, a few times at most
+          if (tankTries++ > 3) return;
+          tankWorker.terminate();
+          tankWorker = null;
+          tanks.clear();
+        };
       }
       // the mean acceleration since the water last moved: exactly the
       // velocity the tank gained, over the time it took

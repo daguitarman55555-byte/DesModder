@@ -1178,7 +1178,10 @@ export function ddGBS(
     }
     H = D.toNumber(Hdd) * grow;
     if (onProgress) onProgress(D.toNumber(t));
-    if (H < 1e-9) throw new Error("the precise integrator could not converge");
+    if (H < 1e-9)
+      throw new Error(
+        `at ${D.toNumber(t).toFixed(4)} s something is hit or lets go. The force has a corner there, and no method this precise can step across one. Run a shorter time to end just before it.`
+      );
   }
   return { y, steps, evals };
 }

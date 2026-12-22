@@ -23,7 +23,7 @@ var MechEngine = (() => {
   var __toCommonJS = (mod) =>
     __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-  // index.ts
+  // docs/mockups/mechanics-builder/index.ts
   var mechanics_builder_exports = {};
   __export(mechanics_builder_exports, {
     DD: () => dd_exports,
@@ -69,7 +69,7 @@ var MechEngine = (() => {
     winchTerms: () => winchTerms,
   });
 
-  // contact.ts
+  // docs/mockups/mechanics-builder/contact.ts
   var OMEGA = 600;
   var STICK = 2e3;
   var P0 = 2e-5;
@@ -450,7 +450,7 @@ var MechEngine = (() => {
     return lost;
   }
 
-  // matter.ts
+  // docs/mockups/mechanics-builder/matter.ts
   var matter_exports = {};
   __export(matter_exports, {
     MATERIALS: () => MATERIALS,
@@ -936,7 +936,7 @@ var MechEngine = (() => {
       nu: 0.25,
       st: 12,
       K: 1.5,
-      Y: 180,
+      Y: 2e3,
       e0: 0.85,
       mu: 0.6,
       re: 1e6,
@@ -954,7 +954,7 @@ var MechEngine = (() => {
       nu: 0.2,
       st: 4,
       K: 1,
-      Y: 35,
+      Y: 200,
       e0: 0.8,
       mu: 0.6,
       re: 100,
@@ -1272,7 +1272,7 @@ var MechEngine = (() => {
     return { g, maps };
   }
 
-  // dd.ts
+  // docs/mockups/mechanics-builder/dd.ts
   var dd_exports = {};
   __export(dd_exports, {
     ONE: () => ONE,
@@ -1438,7 +1438,7 @@ var MechEngine = (() => {
     return add(t0, div(num2, den));
   }
 
-  // engine.ts
+  // docs/mockups/mechanics-builder/engine.ts
   var gcd = (a, b) => {
     a = Math.abs(a);
     b = Math.abs(b);
@@ -3776,7 +3776,7 @@ var MechEngine = (() => {
               );
             }
           }
-          if (!f || exam || (o.type !== "cart" && o.type !== "slider"))
+          if (!f || (o.type !== "cart" && (exam || o.type !== "slider")))
             continue;
           const M3 = o.type === "cart" ? o.props.M : o.props.m,
             m = o.props.fixed ? b.m : (b.m * M3) / (b.m + M3);
@@ -4444,7 +4444,7 @@ var MechEngine = (() => {
     return { ok: true, q, omega2 };
   }
 
-  // program.ts
+  // docs/mockups/mechanics-builder/program.ts
   var termsOf = (e) => e.terms;
   var MAG_CORE = 0.05;
   var KE = 89875517923e-1;
@@ -5365,7 +5365,9 @@ var MechEngine = (() => {
       H = toNumber(Hdd) * grow;
       if (onProgress) onProgress(toNumber(t));
       if (H < 1e-9)
-        throw new Error("the precise integrator could not converge");
+        throw new Error(
+          `at ${toNumber(t).toFixed(4)} s something is hit or lets go. The force has a corner there, and no method this precise can step across one. Run a shorter time to end just before it.`
+        );
     }
     return { y, steps, evals };
   }

@@ -81,6 +81,9 @@ const metal = (
 });
 const M = (r: Row) => metal("metal", r),
   A = (r: Row) => metal("alloy", r);
+// Y is what a dent needs: the yield strength of a metal, and a third of the
+// indentation hardness of a rock (its crushing strength is far lower, but under
+// a ball the rock around holds it together)
 /* prettier-ignore */
 export const MATERIALS: Record<string, Material> = {
   Al: M(["Aluminium", 2700, 70, 0.33, 95, 2.65, 4.3, 237, 897, 933, 397, -1.7, "#c9ced6"]),
@@ -110,8 +113,8 @@ export const MATERIALS: Record<string, Material> = {
   alumina: { name: "Ceramic (alumina)", kind: "solid", rho: 3900, E: 370, nu: 0.22, st: 300, K: 4, e0: 0.95, mu: 0.5, re: 1e12, al: 0, k: 30, c: 880, Tm: 2345, Lf: 1.07e6, tint: "#f0ede4" },
   ferrite: { name: "Ferrite", kind: "solid", rho: 4800, E: 124, nu: 0.28, st: 40, K: 1, e0: 0.9, mu: 0.4, re: 5, al: 0, k: 4, c: 750, Tm: 1600, mur: 2000, Bs: 0.45, tint: "#4a4c52" },
   graphite: { name: "Graphite", kind: "solid", rho: 1800, E: 11, nu: 0.2, st: 28, K: 1, Y: 70, e0: 0.7, mu: 0.15, re: 1e-5, al: -5e-4, k: 120, c: 710, Tm: 3900, tint: "#3c3f45" },
-  granite: { name: "Granite", kind: "solid", rho: 2650, E: 55, nu: 0.25, st: 12, K: 1.5, Y: 180, e0: 0.85, mu: 0.6, re: 1e6, al: 0, k: 2.8, c: 790, Tm: 1500, tint: "#a79c98" },
-  concrete: { name: "Concrete", kind: "solid", rho: 2400, E: 30, nu: 0.2, st: 4, K: 1, Y: 35, e0: 0.8, mu: 0.6, re: 100, al: 0, k: 1.5, c: 880, Tm: 1450, tint: "#b8b6b0" },
+  granite: { name: "Granite", kind: "solid", rho: 2650, E: 55, nu: 0.25, st: 12, K: 1.5, Y: 2000, e0: 0.85, mu: 0.6, re: 1e6, al: 0, k: 2.8, c: 790, Tm: 1500, tint: "#a79c98" },
+  concrete: { name: "Concrete", kind: "solid", rho: 2400, E: 30, nu: 0.2, st: 4, K: 1, Y: 200, e0: 0.8, mu: 0.6, re: 100, al: 0, k: 1.5, c: 880, Tm: 1450, tint: "#b8b6b0" },
   ice: { name: "Ice", kind: "solid", rho: 917, E: 9.3, nu: 0.33, st: 1.5, K: 0.11, Y: 10, e0: 0.8, mu: 0.05, re: 1e7, al: 0, k: 2.2, c: 2050, Tm: 273.15, Lf: 3.34e5, tint: "#cfe6f5" },
   oak: { name: "Oak", kind: "solid", rho: 700, E: 11, nu: 0.35, Y: 50, e0: 0.6, mu: 0.5, re: 1e14, al: 0, k: 0.17, c: 2000, Tm: 570, tint: "#b98d5a" },
   rubber: { name: "Rubber", kind: "solid", rho: 930, E: 0.003, nu: 0.499, e0: 0.83, mu: 1, re: 1e13, al: 0, k: 0.14, c: 1900, Tm: 470, tint: "#50484a" },

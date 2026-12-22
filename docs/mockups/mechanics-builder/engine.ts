@@ -2713,7 +2713,9 @@ export function derive(
             );
           }
         }
-        if (!f || exam || (o.type !== "cart" && o.type !== "slider")) continue;
+        // what rides inside the exam's cart is behind its walls
+        if (!f || (o.type !== "cart" && (exam || o.type !== "slider")))
+          continue;
         const M = o.type === "cart" ? o.props.M : o.props.m,
           m = o.props.fixed ? b.m : (b.m * M) / (b.m + M);
         const [dx, dy] = less(here, f.r),

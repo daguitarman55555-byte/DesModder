@@ -19,6 +19,10 @@ function preciseCall(message, onDone, onProgress) {
     preciseBusy = false;
     onDone(data);
   };
+  preciseWorker.onerror = (e) => {
+    preciseBusy = false;
+    onDone({ kind: "error", message: e.message || "a file did not load" });
+  };
   preciseWorker.postMessage(message);
 }
 

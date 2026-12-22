@@ -487,10 +487,9 @@
       m.map = R.map;
       m.mapTurn = JSON.stringify([this.o.yaw, this.o.tip]);
       m.pic = null;
-      const N = atoms.reduce((s, a) => s + a[0], 0);
       // take one electron away, and add one
       const [plus, minus] = await Promise.all([
-        N > 1 ? pool.run("ion", { atoms, charge: 1 }) : 0,
+        pool.run("ion", { atoms, charge: 1 }),
         pool.run("ion", { atoms, charge: -1 }),
       ]);
       if (!this.alive(m, run, epoch)) return;
