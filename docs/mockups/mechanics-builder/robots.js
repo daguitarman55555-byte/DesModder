@@ -1048,6 +1048,8 @@ const Robots = (() => {
       "Legs 1 and 3 are at the front, 2 and 4 at the back; 3 and 4 are on the far side. foot(leg, x, y) sets a foot from its hip.",
     crate:
       "Its weight, grip, and whether a magnet lifts it come from what it is made of.",
+    rball:
+      "Rolls and bounces. What it is made of sets its weight, its grip, and whether a magnet lifts it.",
     rfloor: "Robots, boxes and balls stand on it. Turn it on end for a wall.",
     tile: "A rover's colour sensor sees it.",
     mcu: "Measures volts on A0 to A3 and gives 0 to 5 V on D0 to D7. write(0, 0.3) gives 30 %. A pin can light an LED; a motor needs a driver.",
