@@ -75,6 +75,24 @@ Every level has switches for its labels, its fields and forces, and for markers
 that glide along each field, faster where it is stronger. Markers are drawings of
 the field, not matter: nothing feels them.
 
+## Space: relativity, dark matter and debris
+
+- **Light and light bodies** move on exact Schwarzschild geodesics, in coordinate time.
+- **Two heavy bodies** use the Kidder–Will–Wiseman form: exact for a light body, plus the first-order terms of
+  two comparable masses, plus the 2.5PN push back from gravitational waves. The bare first-order form was tried and
+  dropped: it turns repulsive near contact and more than doubled the time to merge.
+- **Dark matter** is a Navarro–Frenk–White halo that pulls and is drawn. The rotation curve compares it with the
+  stars alone.
+- **Accretion discs** are Shakura–Sunyaev thin discs: gas drifts in by viscosity, and its colour is its temperature.
+- **Rubble.** Planets that hit each other become grains that attract, push and rub, in a flat slice. Nothing scripts
+  a moon: a 55° hit at 1.1 times escape speed leaves 1.5 Moons in orbit after 24 h.
+
+Checked: rays bent at b = 2.7, 4 and 10 r_s match the exact integral to 6 digits; a ray grazing the Sun turns
+1.751″; rays are captured inside 2.598 r_s; a clock on a circular orbit matches √(1 − 3r_s/2r) to 13 digits; a
+rosette's turn matches the exact integral (41.33901°); Mercury turns 104 milliarcseconds an orbit, as the formula
+says. Two 10 M☉ holes merge in 0.56 s, where Peters' leading-order formula says 0.74 s; at that closeness the two
+should differ. Energy is kept to 10⁻³ in rubble and 10⁻² in a merger. Spin and frame dragging are left out.
+
 ## Planned (Rafael, 2026-12-21)
 
 - **Working circuits that control machinery**: switches, sensors and logic that drive motors and valves in the builder.

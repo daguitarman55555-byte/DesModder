@@ -298,7 +298,28 @@
         margin: 4px 4px 2px 0;
         font: 13px system-ui;
       }
+      .eqname {
+        font-size: 12px;
+        color: #4a5568;
+        margin-top: 8px;
+      }
+      .eq .katex-display {
+        margin: 4px 0 6px;
+        text-align: left;
+      }
+      .eq .katex-display > .katex {
+        text-align: left;
+        white-space: nowrap;
+      }
+      .eq {
+        overflow: hidden;
+      }
     </style>
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css"
+    />
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
   </head>
   <body>
     <div id="stage">
@@ -2907,6 +2928,35 @@
         }
         el.append(row);
       }
+      /** the equations a level is running, in textbook form */
+      let eqShown = "";
+      function showEquations(force) {
+        const el = document.getElementById("eqs"),
+          L = LEVELS[cur],
+          list = (SBof(L) ?? L).eqs?.() ?? [],
+          key = JSON.stringify(list);
+        if (!el || (!force && key === eqShown && el.firstChild)) return;
+        eqShown = key;
+        el.innerHTML = list.length ? "<h3>Equations at work</h3>" : "";
+        for (const [name, latex] of list) {
+          const p = document.createElement("div");
+          p.className = "eqname";
+          p.textContent = name;
+          const d = document.createElement("div");
+          d.className = "eq";
+          if (window.katex)
+            katex.render(latex, d, { displayMode: true, throwOnError: false });
+          else d.textContent = latex;
+          el.append(p, d);
+        }
+        // a long one shrinks to the panel rather than running off it
+        for (const d of el.querySelectorAll(".eq")) {
+          const k = d.querySelector(".katex"),
+            w = k?.scrollWidth ?? 0;
+          if (w > d.clientWidth && d.clientWidth)
+            d.style.fontSize = `${Math.max(0.55, d.clientWidth / w) * 100}%`;
+        }
+      }
       function buildControls() {
         const L = LEVELS[cur],
           S = window.SB?.[L.key];
@@ -3041,8 +3091,8 @@
             const b = document.createElement("button");
             b.textContent = name;
             b.onclick = () => {
-              B.runPreset(f);
               B.sel = null;
+              B.runPreset(f);
               tool = null;
               buildControls();
             };
@@ -3055,7 +3105,7 @@
           showRows(B, controlsEl);
           for (const c of B.env())
             ctlRow(c, B.o, (rebuild) => rebuild && buildControls(), controlsEl);
-          foot.innerHTML = `<h3>The rule between levels</h3><p class="note">What you build here runs on this level's own equations and clock. Only quantities a limit makes valid cross between levels (g, η, T, P, a bond's k, a nucleus's Z and mass).</p>`;
+          foot.innerHTML = `<div id="eqs"></div><h3>The rule between levels</h3><p class="note">What you build here runs on this level's own equations and clock. Only quantities a limit makes valid cross between levels (g, η, T, P, a bond's k, a nucleus's Z and mass).</p>`;
           return;
         }
         const h = document.createElement("h3");
@@ -3073,7 +3123,7 @@
             },
             controlsEl
           );
-        foot.innerHTML = `<h3>The rule between levels</h3><p class="note">Each level runs its own equations, in its own coordinates and on its own clock. A level hands another only a quantity that an average or a limit proves valid there (g, η, T, P, a bond's k, a nucleus's Z and mass), and says the condition. Nothing else crosses.</p>`;
+        foot.innerHTML = `<div id="eqs"></div><h3>The rule between levels</h3><p class="note">Each level runs its own equations, in its own coordinates and on its own clock. A level hands another only a quantity that an average or a limit proves valid there (g, η, T, P, a bond's k, a nucleus's Z and mass), and says the condition. Nothing else crosses.</p>`;
       }
       // placing and moving parts on the stage
       const toWorld = (e, B, L) => {
@@ -3266,6 +3316,7 @@
         if (panelT > 0.3) {
           panelT = 0;
           readout.innerHTML = (Bc ?? LEVELS[cur]).readout();
+          showEquations();
         }
         requestAnimationFrame(frame);
       }

@@ -36,6 +36,7 @@ SB.si = (x, unit, d = 3) => {
   if (plainUnit && (a >= 1e4 || a < 1e-2))
     return `${fmtE(x, d - 1)} ${unit}`.trim();
   if (plainUnit) return `${+x.toPrecision(d)} ${unit}`.trim();
+  if (a >= 1e27) return `${fmtE(x, d - 1)} ${unit}`;
   for (const [f, p] of P)
     if (a >= f * 0.9995) return `${+(x / f).toPrecision(d)} ${p}${unit}`;
   return `${fmtE(x, d)} ${unit}`;
