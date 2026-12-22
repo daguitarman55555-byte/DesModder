@@ -534,6 +534,8 @@ function drawOverlay(dtSim) {
     for (const p of board) drawExam(m, p, dtSim);
     if (layers.water) drawWater(m, dtSim);
     drawLeaks(m);
+    drawBalls(m);
+    drawDebris(m);
     // the exam draws its own field lines, under its magnets
     drawFields(m, board.length > 0);
     drawMotorFields(m);

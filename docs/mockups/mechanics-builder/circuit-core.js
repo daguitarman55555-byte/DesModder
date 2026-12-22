@@ -543,12 +543,63 @@ const Circuit = (() => {
         fade: num("spin lost to the air", "%/s", 1, 0),
       },
     },
-    // not electrical: a stream of water for a turbine
+    // not electrical: a stream of water for a turbine, or into a tub
     tap: {
       name: "Water tap",
       pins: [],
       group: "Machines",
       props: { flow: num("flow", "kg/s", 5, 0) },
+    },
+    // ---- made of something: matter.ts has the materials
+    bar: {
+      name: "Bar of a material",
+      pins: two,
+      group: "Materials",
+      props: {
+        L: num("length", "cm", 10, 0.1),
+        A: num("cross-section", "mm²", 20, 1e-4),
+      },
+    },
+    coil: {
+      name: "Wound coil",
+      pins: two,
+      group: "Materials",
+      props: {
+        N: num("turns", "", 200, 1),
+        l: num("length", "cm", 5, 0.1),
+        d: num("width", "cm", 2, 0.1),
+        w: num("wire thickness", "mm", 0.5, 0.01),
+      },
+    },
+    burner: {
+      name: "Burner",
+      pins: [[0, 1]],
+      group: "Materials",
+      props: { P: num("heat it can give", "W", 50) },
+    },
+    icebath: {
+      name: "Ice bath",
+      pins: [[0, 1]],
+      group: "Materials",
+      props: { T: num("kept at", "°C", 0, -273) },
+    },
+    thermo: {
+      name: "Thermometer",
+      pins: [[0, -1]],
+      group: "Materials",
+      props: {},
+    },
+    tub: {
+      name: "Tub of liquid",
+      pins: [],
+      group: "Materials",
+      props: {
+        w: num("width", "grid steps", 12, 2),
+        h: num("height", "grid steps", 6, 2),
+        full: num("filled at the start", "%", 60),
+        deep: num("depth into the page", "cm", 10, 0.1),
+        a: num("radius of the bare wires", "mm", 2, 0.05),
+      },
     },
     chip: {
       name: "Chip",
@@ -571,6 +622,36 @@ const Circuit = (() => {
       ...def.ports.filter((x) => x.side < 0),
       ...def.ports.filter((x) => x.side > 0),
     ];
+  }
+  /** wires in a liquid: made while running, never placed by hand */
+  Object.assign(PARTS, {
+    cell: { pins: two, props: {}, hidden: true },
+    film: { pins: two, props: {}, hidden: true },
+  });
+  /** pins that carry heat, not current */
+  const TAFEL = 0.0521;
+  const HEAT = new Set(["burner", "icebath", "thermo"]);
+  const AIR = 293.15,
+    FLAME = 2200, // a gas flame, K
+    CELLS = 20;
+  const matter = () =>
+    (Circuit.matter ??= globalThis.MechEngine?.Matter) ?? null;
+  const stuff = (id) => matter().MATERIALS[id];
+  /** a wound coil's inductance and resistance, from its shape */
+  function wind(c) {
+    const p = c.props,
+      M = matter(),
+      core = p.core ? stuff(p.core) : null,
+      W = M.windCoil(
+        p.N,
+        p.l / 100,
+        p.d / 100,
+        p.w / 1000,
+        stuff(p.wire ?? "Cu"),
+        core
+      );
+    Object.assign(p, { L: W.L, r: W.r });
+    return Object.assign(W, { Bs: core?.Bs });
   }
   const pinsOf = (c) => {
     const p = PARTS[c.type].pins;
@@ -634,6 +715,19 @@ const Circuit = (() => {
     if (c.type === "inductor" || c.type === "relay") S.y = 0;
     if (c.type === "motor" || c.type === "turbine")
       Object.assign(S, { y: 0, om: 0, th: 0, bar: 0 });
+    if (c.type === "coil") {
+      wind(c);
+      S.y = 0;
+    }
+    if (c.type === "bar")
+      Object.assign(S, {
+        T: new Float64Array(CELLS).fill(AIR),
+        melt: new Float64Array(CELLS),
+        Ta: AIR,
+        Tb: AIR,
+        ohm: 0,
+      });
+    if (HEAT.has(c.type)) S.T = c.type === "icebath" ? 273.15 + p.T : AIR;
     if (c.type === "lamp") S.T = 300;
     if (c.type === "fuse") Object.assign(S, { hot: 0, blown: false });
     if (c.type === "teg")
@@ -814,6 +908,7 @@ const Circuit = (() => {
             "gastube",
             "npn",
             "nmos",
+            "cell",
           ].includes(c.type)
         );
         I.dirty = true;
@@ -825,9 +920,10 @@ const Circuit = (() => {
       this.rest = this.comps.filter(
         (c) =>
           !DEV[c.type] &&
-          !["ground", "label", "tap", "dome", "cloud", "spike"].includes(
+          !["ground", "label", "tap", "tub", "dome", "cloud", "spike"].includes(
             c.type
           ) &&
+          !HEAT.has(c.type) &&
           !c.type.startsWith("lev")
       );
       this.active = this.rest.filter((c) =>
@@ -835,6 +931,9 @@ const Circuit = (() => {
           c.type
         )
       );
+      for (const c of this.comps) if (c.type === "coil") wind(c);
+      this.bars = this.comps.filter((c) => c.type === "bar");
+      this.heatNets();
       this.clocks = this.gates.filter((c) => c.type === "clock");
       // who listens to a net, who drives it, and what it reads as
       this.fan = Array.from({ length: next }, () => []);
@@ -974,7 +1073,7 @@ const Circuit = (() => {
           for (const c of I.comps) {
             const S = c.S,
               [a, b, e] = c.n;
-            if (c.type === "label") continue;
+            if (c.type === "label" || HEAT.has(c.type)) continue;
             if (c.type === "spike") {
               G(a, 0, 1e-9, -(S.I ?? 0));
               continue;
@@ -1017,6 +1116,7 @@ const Circuit = (() => {
                 G(e, c.n[S.on ? 4 : 3], 1e-9, 0);
                 break;
               }
+              case "coil":
               case "inductor": {
                 const { L, r } = c.props,
                   k = 1 + (dh * r) / L;
@@ -1028,6 +1128,31 @@ const Circuit = (() => {
                 const { L, R, K } = c.props,
                   k = 1 + (dh * R) / L;
                 G(a, b, dh / L / k, (y - (dh * K * S.om) / L) / k);
+                break;
+              }
+              case "bar": {
+                // V = iR − S(Tₐ − T_b): a hot end drives a current of its own
+                const g = this.conduct(c);
+                G(a, b, g, S.broken ? 0 : g * this.seebeck(c));
+                break;
+              }
+              case "cell": {
+                // a bare wire in water: ions must be made into gas, and the
+                // current grows tenfold for each 120 mV (Tafel)
+                const v = V[a] - V[b];
+                let u = S.u ?? 0;
+                const d = v - u,
+                  step = 0.1;
+                if (Math.abs(d) > step && Math.abs(v) > Math.abs(u))
+                  u += Math.sign(d) * step * (1 + Math.log(Math.abs(d) / step));
+                else u = v;
+                if (Math.abs(v - (S.u ?? 0)) > 1e-9) still = false;
+                S.u = u;
+                const e = expo(Math.abs(u) / TAFEL),
+                  i = Math.sign(u) * c.props.i0 * (e - 1 / e),
+                  g = (c.props.i0 * (e + 1 / e)) / TAFEL + 1e-12;
+                S.ij = i;
+                G(a, b, g, i - g * u);
                 break;
               }
               case "gastube": {
@@ -1188,6 +1313,10 @@ const Circuit = (() => {
         case "resistor":
         case "rod":
           return 1 / p.R;
+        case "bar":
+          return S.broken ? 1e-9 : 1 / (S.ohm || this.barOhm(c));
+        case "film":
+          return p.G;
         case "lamp":
           return 1 / this.lampR(c);
         case "fuse":
@@ -1205,6 +1334,106 @@ const Circuit = (() => {
       }
       return 0;
     }
+    // ---- bars: current, heat and the two together
+    /** a bar's resistance, each slice at its own temperature */
+    barOhm(c) {
+      const { L, A, mat } = c.props,
+        m = stuff(mat ?? "Cu");
+      let r = 0;
+      for (const T of c.S.T) r += matter().resistivity(m, T);
+      return (c.S.ohm = (r * (L / 100)) / CELLS / (A * 1e-6));
+    }
+    seebeck(c) {
+      const S = stuff(c.props.mat ?? "Cu").S ?? 0;
+      return S * 1e-6 * (c.S.Ta - c.S.Tb);
+    }
+    /** where bars meet they share a temperature, and burners and ice act there */
+    heatNets() {
+      const at = new Map();
+      const of = (net) => {
+        if (!at.has(net)) at.set(net, { bars: [], heat: [], show: [], T: AIR });
+        return at.get(net);
+      };
+      for (const c of this.bars)
+        c.n.forEach((net, k) => of(net).bars.push([c, k]));
+      for (const c of this.comps)
+        if (HEAT.has(c.type)) {
+          const N = of(c.n[0]);
+          N.show.push(c);
+          if (c.type !== "thermo") N.heat.push(c);
+        }
+      this.warm = [...at.values()].filter((N) => N.bars.length);
+    }
+    heatBars(h) {
+      // the joints first: they hold no heat, so what comes in goes out
+      for (const N of this.warm) {
+        let g = 0,
+          q = 0,
+          held = null;
+        for (const [c, k] of N.bars) {
+          const S = c.S;
+          const { L, A, mat } = c.props,
+            m = stuff(mat ?? "Cu"),
+            gk = (2 * CELLS * m.k * A * 1e-6) / (L / 100),
+            i = (k ? -1 : 1) * this.current(c);
+          g += gk + (m.S ?? 0) * 1e-6 * i; // Peltier: a current takes S·T·i along
+          q += gk * S.T[k ? CELLS - 1 : 0];
+        }
+        for (const c of N.heat)
+          if (c.type === "icebath") held = 273.15 + c.props.T;
+          else {
+            const f = c.props.P / (FLAME - AIR);
+            g += f;
+            q += f * FLAME;
+          }
+        N.T = held ?? q / g;
+        for (const [c, k] of N.bars) c.S[k ? "Tb" : "Ta"] = N.T;
+        for (const c of N.show) c.S.T = N.T;
+      }
+      for (const c of this.bars) {
+        const S = c.S,
+          { L, A, mat } = c.props,
+          m = stuff(mat ?? "Cu"),
+          dx = L / 100 / CELLS,
+          a = A * 1e-6,
+          i = this.current(c),
+          joule = S.broken ? 0 : (i * i * m.re * dx) / a,
+          g = (m.k * a) / dx,
+          C = m.rho * m.c * a * dx,
+          skin = 2 * Math.sqrt(Math.PI * a) * dx,
+          T = S.T,
+          n = Math.max(1, Math.ceil((h * 6 * g) / C)),
+          d = h / n;
+        for (let r = 0; r < n; r++) {
+          let flow = 2 * g * (S.Ta - T[0]);
+          for (let j = 0; j < CELLS; j++) {
+            const on =
+                j === CELLS - 1
+                  ? 2 * g * (T[j] - S.Tb)
+                  : S.broken && j === CELLS / 2 - 1
+                    ? 0
+                    : g * (T[j] - T[j + 1]),
+              q =
+                flow -
+                on +
+                joule * Math.max(0.05, 1 + m.al * (T[j] - AIR)) -
+                skin *
+                  (10 * (T[j] - AIR) + 0.3 * SIGMA * (T[j] ** 4 - AIR ** 4));
+            flow = on;
+            // at its melting point heat goes into melting first
+            if (T[j] >= m.Tm && q > 0) {
+              S.melt[j] += (q * d) / (m.rho * a * dx);
+              if (S.melt[j] > (m.Lf ?? 0) && !S.broken) {
+                S.broken = true;
+                S.at = j;
+                this.changed();
+              }
+            } else T[j] = Math.min(m.Tm, T[j] + (q * d) / C);
+          }
+        }
+        this.barOhm(c);
+      }
+    }
     /** tungsten: R ∝ T^1.2, and the rated point is at 2700 K */
     lampR(c) {
       return (c.props.V ** 2 / c.props.P) * (c.S.T / 2700) ** 1.2;
@@ -1221,7 +1450,10 @@ const Circuit = (() => {
           return (v - p.S * (S.T - 300)) / p.r;
         case "capacitor":
           return p.C * S.f;
+        case "bar":
+          return S.broken ? 1e-9 * v : this.conduct(c) * (v + this.seebeck(c));
         case "inductor":
+        case "coil":
         case "relay":
         case "motor":
         case "turbine":
@@ -1231,6 +1463,7 @@ const Circuit = (() => {
         case "solar":
         case "photodiode":
         case "gastube":
+        case "cell":
           return S.ij ?? 0;
         default:
           return this.conduct(c) * v;
@@ -1263,7 +1496,7 @@ const Circuit = (() => {
       const dyn = (this.dyn ??= this.comps.filter((c) => c.S.y !== undefined)),
         base = (this.base ??= new Map());
       const slow = (this.slow ??= this.comps.filter(
-        (c) => c.type === "lamp" || c.type === "ldr"
+        (c) => c.type === "lamp" || c.type === "ldr" || c.type === "bar"
       ));
       if (slow.length || this.jump) for (const I of this.solved) I.dirty = true;
       const y1 = (c) => (c.type === "capacitor" ? this.v(c) : null);
@@ -1324,6 +1557,7 @@ const Circuit = (() => {
         c.S.f = c.S.fn;
       }
       this.after(h);
+      if (this.warm.length) this.heatBars(h);
       if (meters) this.book(P0, h);
     }
     /** what heat, switches and nuclei do after a step */
@@ -1440,6 +1674,7 @@ const Circuit = (() => {
         else if (c.type === "capacitor") continue;
         else if (
           c.type === "inductor" ||
+          c.type === "coil" ||
           c.type === "relay" ||
           c.type === "motor" ||
           c.type === "turbine"
@@ -1473,7 +1708,8 @@ const Circuit = (() => {
     pinCurrents(c) {
       const S = c.S,
         n = c.n;
-      if (c.type === "ground" || c.type === "label") return [0];
+      if (c.type === "ground" || c.type === "label" || HEAT.has(c.type))
+        return [0];
       if (!n.length) return [];
       if (c.type === "spike") return [-(c.S.I ?? 0)];
       if (DEV[c.type])
@@ -1494,6 +1730,18 @@ const Circuit = (() => {
       return [i, -i];
     }
   }
-  return { PARTS, LOGIC, DEV, Board, fresh, pinsOf, namesOf, chipPorts, VDD };
+  return {
+    PARTS,
+    LOGIC,
+    DEV,
+    HEAT,
+    Board,
+    fresh,
+    wind,
+    pinsOf,
+    namesOf,
+    chipPorts,
+    VDD,
+  };
 })();
 if (typeof module !== "undefined") module.exports = Circuit;

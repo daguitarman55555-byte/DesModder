@@ -37,6 +37,16 @@ export interface ContactSpec {
   /** share of the speed kept in a bounce */
   e: number;
   deps: number[];
+  /** what it meets; n points from there to `part`, or the other way for a pair */
+  other?: string;
+  /** half the size of a box, in its own frame: R is then kept from its faces */
+  box?: [number, number];
+  /** it stays within the lower half of the circle |d| = R */
+  inside?: boolean;
+  /** the share kept, by the speed of the hit, when both materials are known */
+  law?: (v: number) => number;
+  /** the hit now going on: closing speed, bounce, normal, and depth so far */
+  hit?: { v: number; e: number; n: [number, number]; p: number } | null;
   /** set while running: off until the bodies have been apart once */
   armed?: boolean;
   /** the speed it was closing at when last apart */
@@ -81,7 +91,7 @@ export interface WinchView {
   tb: number;
 }
 
-const OMEGA = 600;
+export const OMEGA = 600;
 const STICK = 2000;
 const P0 = 2e-5;
 export const ROPE_K = 6e4;
@@ -173,9 +183,27 @@ export function contactTerms<T>(
   for (const s of list) {
     const at = off;
     off += 2 + 2 * s.deps.length;
-    const dx = vals[at],
+    let dx = vals[at],
       dy = vals[at + 1];
     let nx: T, ny: T, gap: T;
+    if (s.box) {
+      // from the nearest point of the box; its centre is no way out
+      const near = (x: T, h: number) => {
+        const v = A.n(x);
+        return v > h
+          ? A.sub(x, A.c(h))
+          : v < -h
+            ? A.add(x, A.c(h))
+            : A.mul(x, A.c(0));
+      };
+      dx = near(dx, s.box[0]);
+      dy = near(dy, s.box[1]);
+      if (A.n(dx) === 0 && A.n(dy) === 0) {
+        s.armed = false;
+        continue;
+      }
+    }
+    if (s.inside && A.n(dy) > 0) continue;
     if (s.n) {
       nx = A.c(s.n[0]);
       ny = A.c(s.n[1]);
@@ -185,6 +213,11 @@ export function contactTerms<T>(
       nx = A.div(dx, d);
       ny = A.div(dy, d);
       gap = A.sub(d, A.c(s.R));
+      if (s.inside) {
+        nx = A.sub(A.c(0), nx);
+        ny = A.sub(A.c(0), ny);
+        gap = A.sub(A.c(0), gap);
+      }
     }
     const g = A.n(gap);
     if (g > 0.25) {
@@ -203,6 +236,7 @@ export function contactTerms<T>(
     if (g >= 0) {
       s.armed = true;
       if (w) s.v0 = Math.max(0, -A.n(vn));
+      if (rest) s.hit = null;
       continue;
     }
     // placed inside one another by hand: they part before they can touch
@@ -211,7 +245,16 @@ export function contactTerms<T>(
       continue;
     }
     const vt = A.sub(A.mul(nx, vy), A.mul(ny, vx));
-    const [N, u, l] = normal(A, gap, vn, s.m, s.e, s.v0 ?? 0);
+    if (rest && !s.hit) {
+      const v = s.v0 ?? 0;
+      // a thousandth is close enough, and keeps the table of dampings short
+      const e = s.law
+        ? Math.round(1e3 * s.law(Math.max(v, V_REST))) / 1e3
+        : s.e;
+      s.hit = { v, e, n: [A.n(nx), A.n(ny)], p: 0 };
+    }
+    if (rest) s.hit!.p = -g;
+    const [N, u, l] = normal(A, gap, vn, s.m, s.hit?.e ?? s.e, s.v0 ?? 0);
     const F = rub(A, s.mu, N, vt, s.m);
     U = A.add(U, u);
     lost = A.add(lost, A.add(l, A.mul(F, vt)));

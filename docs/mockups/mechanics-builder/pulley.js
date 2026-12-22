@@ -140,7 +140,10 @@ function underGround() {
   const G = groundY();
   if (G === undefined || !env.collide) return false;
   return parts.some(
-    (p) => isBob(p) && p.props.m > 0 && posOf(p.id)[1] < G + E.bobSize(p)
+    (p) =>
+      (isBob(p) || p.type === "ball") &&
+      p.props.m > 0 &&
+      posOf(p.id)[1] < G + E.bobSize(p)
   );
 }
 

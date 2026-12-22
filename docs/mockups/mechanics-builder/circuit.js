@@ -104,6 +104,7 @@ function sizeOf(c) {
   if (c.type === "label") return [0.35, 0.35];
   if (c.type.startsWith("lev")) return LEV_BOX;
   if (c.type === "turbine") return [2, 1.2];
+  if (c.type === "tub") return [c.props.w / 2, c.props.h / 2];
   if (c.type === "tap") return [0.8, 0.8];
   if (c.type === "cloud") return [2.7, 1.6];
   if (c.type === "spike") return [0.5, 1.8];
@@ -317,7 +318,7 @@ function fitCircuit() {
 /** the whole circuit as text; each chip's drawing once */
 function pack(s = ckt) {
   const lean = (d) => ({
-    comps: d.comps.map(({ S, n, ins, vin, scope, ...c }) => ({
+    comps: d.comps.map(({ S, n, ins, vin, scope, wet, ...c }) => ({
       ...c,
       closed: S?.closed || undefined,
       props: c.type === "chip" ? { def: c.props.def.name } : { ...c.props },
@@ -387,11 +388,16 @@ function keepChips() {
 // ---------------------------------------------------------------- running
 function rewire() {
   const old = ckt.board;
-  const live = ckt.comps.filter((c) => c.type !== "tap");
+  const live = ckt.comps.filter((c) => c.type !== "tap" && c.type !== "tub");
   const ids = new Set(live.map((c) => c.id));
   ckt.wires = ckt.wires.filter((W) => ids.has(W[0][0]) && ids.has(W[1][0]));
+  const wet = soak(); // what a liquid joins
   ckt.board = live.length
-    ? new Circuit.Board(live, ckt.wires, circuitEnv)
+    ? new Circuit.Board(
+        [...live, ...wet.comps],
+        [...ckt.wires, ...wet.wires],
+        circuitEnv
+      )
     : null;
   if (ckt.board) {
     ckt.board.t = old?.t ?? 0;
@@ -426,7 +432,7 @@ const circuitEnv = {
   },
   touched(c) {
     for (const p of parts)
-      if (isBody(p) || isBob(p)) {
+      if (isBody(p) || isBob(p) || p.type === "ball") {
         const at = posOf(p.id);
         if (at && Math.hypot(at[0] - c.x, at[1] - c.y) < c.props.reach + 0.2)
           return true;
@@ -531,10 +537,12 @@ function stepTaps(dt) {
           vx: 0,
           vy: -0.5,
           kg: c.props.flow / 90,
+          of: c.props.liquid ?? "tap",
           age: 0,
         });
       }
     }
+  stepLiquids(dt);
   const floor = view[2] - 1;
   for (const d of ckt.drops) {
     d.vy -= g * dt;
@@ -578,6 +586,7 @@ function resetCircuit() {
     const closed = c.S?.closed;
     delete c.S;
     if (closed) c.S = { ...Circuit.fresh(c), closed };
+    delete c.wet;
   }
   ckt.drops = [];
   resetLevitation();
@@ -982,7 +991,7 @@ function wireCurrents() {
     const c = ckt.at?.get(T.pre + id);
     if (!c?.n) return 0;
     if (!memo.has(id)) memo.set(id, ckt.board.pinCurrents(c));
-    return memo.get(id)[k] ?? 0;
+    return (memo.get(id)[k] ?? 0) + (T.pre ? 0 : leakAt(id, k));
   };
   for (const list of T.order) {
     const sum = list.map((e) => into(e.id, e.pin));
@@ -1009,6 +1018,7 @@ function drawCircuit(m, dt) {
     octx.fillRect(0, 0, calcHost.clientWidth, calcHost.clientHeight);
   }
   drawTapWater(m);
+  if (!ckt.path.length) drawTubs(m, dt);
   if (!s.comps.length && !cdrag) return;
   const k = ckt.u * m.scale, // pixels a grid step
     B = ckt.board;
@@ -1065,6 +1075,7 @@ function drawCircuit(m, dt) {
     }
   }
   for (const c of s.comps) if (!show || show.parts.has(c.id)) drawComp(m, c, k);
+  drawPartFields(m, k);
   drawLinks(m, k);
   if (cdrag?.moved) drawDraft(m, k);
   if (show) drawCaption();
@@ -1631,6 +1642,7 @@ function drawComp(m, c, k) {
     Y > calcHost.clientHeight + far
   )
     return;
+  if (c.type === "tub") return; // drawn behind everything that stands in it
   if (c.type.startsWith("lev")) return drawLev(c, X, Y, k);
   const S = stateOf(c),
     [a, b] = TURN[(c.r ?? 0) % 4],
@@ -1805,7 +1817,7 @@ function shortValue(c, S) {
     case "clock":
       return short(p.f, "Hz");
   }
-  return "";
+  return matterValue(c, S);
 }
 
 // ---------------------------------------------------------------- the panel
@@ -1924,6 +1936,7 @@ function circuitPanel(section, para) {
     row("turns", el);
   }
   levelPanel(c, box, button, row);
+  matterPanel(c, box, button, row);
   if (c.type.startsWith("lev")) levPanel(c, box, button);
   box.append(table);
   if (c.type === "rom" || c.type === "ram") {
@@ -1961,15 +1974,20 @@ function circuitPanel(section, para) {
 }
 function circuitLive() {
   const el = document.getElementById("cktLive");
-  if (!el || ckt.sel.size !== 1 || !ckt.board) return;
+  if (!el || ckt.sel.size !== 1) return;
   const c = compBy([...ckt.sel][0]),
-    b = ckt.at.get(prefix() + c?.id),
+    b = ckt.board && ckt.at.get(prefix() + c?.id),
     S = c && stateOf(c);
   if (c?.type.startsWith("lev")) {
     el.textContent = levLive(c).join("\n");
     return;
   }
-  if (!b?.n) return;
+  if (!b?.n) {
+    const lines = [];
+    if (c) matterLive(c, S, lines);
+    el.textContent = lines.join("\n");
+    return;
+  }
   const B = ckt.board,
     lines = [];
   if (Circuit.DEV[c.type]) {
@@ -1987,7 +2005,7 @@ function circuitLive() {
       `current  ${short(i, "A")}`,
       `power    ${short(v * i, "W")}`
     );
-    if (S.T) lines.push(`heat     ${S.T.toFixed(0)} K`);
+    if (S.T > 0) lines.push(`heat     ${S.T.toFixed(0)} K`);
     if (S.om !== undefined)
       lines.push(
         `turning  ${S.om.toFixed(2)} rad/s`,
@@ -2002,6 +2020,7 @@ function circuitLive() {
       lines.push(`pin ${k + 1}    ${short(B.V[b.n[k]], "V")}  ${short(i, "A")}`)
     );
   levelLive(c, S, lines);
+  matterLive(c, S, lines);
   el.textContent = lines.join("\n");
 }
 const CKT_HELP = {
@@ -2032,7 +2051,7 @@ function circuitPalette() {
   const host = document.getElementById("cparts");
   const groups = new Map();
   for (const [type, p] of Object.entries(Circuit.PARTS)) {
-    if (type === "chip") continue;
+    if (type === "chip" || p.hidden) continue;
     if (!groups.has(p.group)) groups.set(p.group, []);
     groups.get(p.group).push([type, p.name]);
   }

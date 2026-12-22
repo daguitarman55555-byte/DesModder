@@ -35,6 +35,7 @@
     <script src="circuit-lightning.js"></script>
     <script src="levitate-core.js"></script>
     <script src="levitate.js"></script>
+    <script src="matter.js"></script>
     <style>
       * {
         box-sizing: border-box;
@@ -576,6 +577,7 @@
         );
         resetEnergy();
         findIdeal();
+        findFragile();
         drawStatic();
         if (equations) {
           modesInfo = findModes();
@@ -1392,7 +1394,7 @@
                   "0.9"
                 )
               );
-            } else {
+            } else if (!p.mat) {
               const size = 14 + 8 * Math.sqrt(Math.max(p.props.m, 0.05));
               ex.push({
                 id: `mb-bob-${p.id}`,
@@ -1407,7 +1409,9 @@
             if (showAngles) {
               const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
               dashed.push([a, [a[0], a[1] - Math.max(0.5, len * 0.6)]]);
-              const th = q[coordIndex(p.id, "th")];
+              // after whole turns the arc shows only what is left over
+              const turned = q[coordIndex(p.id, "th")],
+                th = turned - 2 * Math.PI * Math.round(turned / 2 / Math.PI);
               arcs.push({
                 c: a,
                 r: Math.min(0.45, len * 0.4),
@@ -2030,6 +2034,10 @@
               }
             }
             p.props[key] = v;
+            // a known material: its mass and its size go together
+            if (p.type === "ball" && p.mat && key === "m")
+              p.props.R = +MT.ballRadius(STUFF[p.mat], v).toPrecision(4);
+            else if (key === "R") weigh(p);
             if (key === "p") delete p.recoil; // a kick typed by hand
             edited();
           });
@@ -2069,6 +2077,7 @@
         s.append(buttons);
         if (isWet(p)) waterControls(p, s);
         else if (p.type === "slider") recoilControls(p, s);
+        matterControls(p, s);
       }
 
       /** the recoil: an impulse pair, its work booked as work put in */
@@ -2139,6 +2148,7 @@
         efield: `<svg width="28" height="22"><line x1="3" y1="3" x2="25" y2="3" stroke="#1a1a1a" stroke-width="2.4"/><line x1="3" y1="19" x2="25" y2="19" stroke="#1a1a1a" stroke-width="2.4"/><line x1="9" y1="17" x2="9" y2="6" stroke="#c0392b"/><line x1="19" y1="17" x2="19" y2="6" stroke="#c0392b"/></svg>`,
         link: `<svg width="28" height="22"><rect x="1" y="7" width="7" height="8" fill="#bbb" stroke="#1a1a1a"/><rect x="20" y="7" width="7" height="8" fill="#bbb" stroke="#1a1a1a"/><polyline points="8,11 10,7 12,15 14,7 16,15 18,7 20,11" fill="none" stroke="#1a1a1a" stroke-width="1.4"/></svg>`,
         gearbox: `<svg width="28" height="22"><circle cx="8" cy="9" r="4.5" fill="#fff" stroke="#1a1a1a" stroke-width="1.6" stroke-dasharray="2 1.2"/><circle cx="18" cy="9" r="6" fill="#fff" stroke="#1a1a1a" stroke-width="1.6" stroke-dasharray="2 1.2"/><line x1="3" y1="18" x2="25" y2="18" stroke="#1a1a1a" stroke-width="2"/></svg>`,
+        ball: `<svg width="28" height="22"><circle cx="14" cy="11" r="7" fill="#a9d3dc" stroke="#1a1a1a" stroke-width="1.6"/><path d="M10 9 a5 5 0 0 1 4 -3" fill="none" stroke="#fff" stroke-width="1.6"/></svg>`,
         ground: `<svg width="28" height="22"><rect x="10" y="4" width="8" height="8" fill="#8a8a8a" stroke="#1a1a1a"/><line x1="2" y1="12" x2="26" y2="12" stroke="#1a1a1a" stroke-width="2"/><line x1="7" y1="12" x2="3" y2="17" stroke="#1a1a1a"/><line x1="13" y1="12" x2="9" y2="17" stroke="#1a1a1a"/><line x1="19" y1="12" x2="15" y2="17" stroke="#1a1a1a"/><line x1="25" y1="12" x2="21" y2="17" stroke="#1a1a1a"/></svg>`,
         idler: `<svg width="28" height="22"><line x1="10" y1="2" x2="14" y2="9" stroke="#1a1a1a"/><line x1="18" y1="2" x2="14" y2="9" stroke="#1a1a1a"/><circle cx="14" cy="13" r="7" fill="#fff" stroke="#1a1a1a" stroke-width="1.6"/><circle cx="14" cy="13" r="3.6" fill="none" stroke="#1a1a1a"/><circle cx="14" cy="13" r="1.3"/></svg>`,
         rope: `<svg width="28" height="22"><circle cx="20" cy="7" r="4.5" fill="#fff" stroke="#1a1a1a" stroke-width="1.5"/><path d="M3 19 L15.5 7 A4.5 4.5 0 0 1 24.5 7 L24.5 19" fill="none" stroke="#1a1a1a" stroke-width="2.2"/></svg>`,
@@ -2162,6 +2172,7 @@
         gearbox:
           "drop on a sliding mass of a bowl cart: gears a motor's rotor to the wheels",
         idler: "a guide pulley: on a pivot, or on a block it rides",
+        ball: "falls, bounces, and breaks if it is brittle",
         ground: "bobs and a pulley's blocks land on it",
         rope: "drop on its start, click each pulley it runs over, then its end; Enter",
       };
@@ -2230,6 +2241,11 @@
         else if (type === "cart") {
           const c = addPart("cart", { props: { y: +m.y.toFixed(2) } });
           state[`${c.id}:x`] = { q: m.x, w: 0 };
+        } else if (type === "ball") {
+          const p = addPart("ball", { mat: "glass" });
+          weigh(p);
+          state[`${p.id}:x`] = { q: m.x, w: 0 };
+          state[`${p.id}:y`] = { q: m.y, w: 0 };
         } else if (type === "slider") {
           const c = cartAt(at);
           if (!c)
@@ -2494,6 +2510,15 @@
             const e = hitExam(c, at);
             if (e) return e;
           }
+        const inBall = parts.find((p) => {
+          if (p.type !== "ball") return false;
+          const c = posOf(p.id);
+          return (
+            pxDist(c, at) < 12 ||
+            Math.hypot(at[0] - c[0], at[1] - c[1]) < p.props.R
+          );
+        });
+        if (inBall) return inBall;
         const grab =
           nearest(at, isBob, 16) ??
           nearest(at, (p) => p.type === "slider", 18) ??
@@ -2756,6 +2781,7 @@
             ![
               "rod",
               "elastic",
+              "ball",
               "cart",
               "anchor",
               "slider",
@@ -2815,6 +2841,9 @@
               p.props.y = +m.y.toFixed(3);
               rebuild({ equations: false });
             }
+          } else if (p.type === "ball") {
+            q[coordIndex(p.id, "x")] = m.x;
+            q[coordIndex(p.id, "y")] = m.y;
           } else if (p.type === "gears") {
             const c2 = posOf(p.id);
             q[coordIndex(p.id, "psi")] =
@@ -3185,6 +3214,8 @@
         presetNote = null;
         trails.clear();
         clearCircuit();
+        clearDebris();
+        debris.gone = [];
         calc.setBlank();
         // setBlank brings the grid back; the sheets have none
         const grid = document.getElementById("grid").checked;
@@ -3256,7 +3287,9 @@
       document.getElementById("reset").onclick = () => {
         if (!snapshot) return;
         state = JSON.parse(JSON.stringify(snapshot));
-        if (threadPulleys()) rebuild();
+        const mended = mendAll(),
+          threaded = threadPulleys();
+        if (mended || threaded) rebuild();
         q = Float64Array.from(
           sys.coords.map((c) => state[`${c.part}:${c.slot}`]?.q ?? 0)
         );
@@ -3322,6 +3355,7 @@
             Wloss += r[1];
             // a pulley that lands or goes slack swaps q, w and P under us
             if (sys.ideal.length) pulleyTrip(h);
+            if (sys.fragile.length) breakCheck();
           }
           // recoils that repeat on their own
           for (const p of parts)
@@ -3333,6 +3367,7 @@
               fireRecoil(p);
           t += span;
           stepWater(span);
+          stepDebris(span);
           stepTaps(span);
           if (![...q, ...w].every(Number.isFinite)) {
             playing = false;
@@ -3355,6 +3390,12 @@
             `in       ${Win.toFixed(4)} J`,
             `lost     ${Wloss.toFixed(4)} J`,
             `balance  ${residual.toExponential(1)} J`,
+            ...(debris.born
+              ? [
+                  `pieces   ${debris.list.length}, ${debrisEnergy().toFixed(1)} J`,
+                  `cracks   ${debris.crack.toFixed(2)} J, heat ${debris.heat.toFixed(1)} J`,
+                ]
+              : []),
             "",
             ...sys.coords.map(
               (c, i) =>

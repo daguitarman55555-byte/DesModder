@@ -40,7 +40,7 @@ function bodiesOf(ids) {
   for (const id of ids) {
     const p = byId(id);
     if (!p) continue;
-    if (isBob(p))
+    if (isBob(p) || p.type === "ball")
       out.push({
         id,
         part: p,

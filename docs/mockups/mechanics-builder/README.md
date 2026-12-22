@@ -187,19 +187,19 @@ Choices to know about:
 - **Switches** for labels, E, B, flow markers, water, current and forces.
 
 Still idealised: pendulum rods and a bob on its own cart pass in front of each
-other (they hang in different planes); blocks do not tip or spin; bodies do not
-break; a bob feels the water as lumped buoyancy, added mass and drag.
+other (they hang in different planes); blocks do not tip or spin; only balls
+break (see Materials below); a bob feels the water as lumped buoyancy, added mass
+and drag.
 
 ## Not yet
 
 - Strings, a gas piston with heat flow, and optics (Rafael picked them; next round).
-- Inclines, curved tracks, Coulomb friction and impacts.
-- Closed loops; ropes going slack; two-way water forces on the bobs.
+- Inclines and curved tracks.
+- Closed loops; two-way water forces on the bobs.
 - The precise mode's speed: an interpreted double-double evaluator, about 10 minutes of computing per simulated second on the complete exam cart.
 - 3D.
 - Imported geometry.
 - Sending equations to graph rows.
-- Screenshots: the browser pane was hidden for most of this session, so none are committed yet.
 
 ## Circuits
 
@@ -330,3 +330,33 @@ Limits: the floating magnet is a point dipole, which is rough when it is closer
 to a surface than its own size. Pinning is perfect (no flux creep, no critical
 current). The copper counts as thin. The servo has its own supply: it is not yet
 wired to the circuits.
+
+## Materials, breaking and short circuits (2026-12-22)
+
+`matter.ts` holds a table of measured properties (metals, alloys, brittle solids,
+liquids) and the formulas that use them; `matter.js` is the page side. The table
+is measured, not predicted: strength, toughness and conductivity of a real sample
+depend on its flaws, so no first-principles value would be honest here.
+
+- **Balls** of any material fall, roll and hit. The bounce follows from Thornton's
+  formula and the yield speed (steel 0.138 m/s; Johnson gives 0.14).
+- **Breaking.** Hertz gives the force of the hit, 2.8 F/(πd²) the pull inside, and
+  Weibull's law the strength for that size. Above it, Grady's formula sets the size
+  of the pieces and K²(1 − ν²)/E the energy of the cracks. A 20 cm glass ball
+  breaks on concrete above 12.9 m/s, ice above 1.6 m/s; metals and rubber do not.
+- **Books.** Over the whole breaking preset 0.5 J of 69,207 J go missing, and two
+  glass balls that shatter in free space keep their momentum to 14 digits. Pieces
+  push back on carts, bobs and other balls, can break again, and mend on Reset.
+- **Liquids.** A tub, filled by hand or by a tap, joins every bare pin below its
+  surface. The conductances come from Laplace's equation on a grid, and each metal
+  pin needs about 1.5 V before water splits (Tafel's law). Sea water blows a 0.35 A
+  fuse where tap water leaks 6 mA. Liquids poured together mix.
+- **Bars** carry current and heat along 20 slices, glow, melt, and make a voltage
+  where two metals meet: a type E pair gives 6.04 mV from 0 to 100 °C (measured
+  6.32). **Coils** take a core; its demagnetising factor limits the gain.
+
+Limits: at most about 160 pieces are drawn, each standing for several real ones;
+dents are booked as heat but not drawn; the ground does not chip; circuits are drawn
+large, 25 cm a grid step, and the water between pins counts at that size; a wetted logic gate that is
+shorted from output to input flips at every step, as a ring oscillator would, only
+far slower than a real one.

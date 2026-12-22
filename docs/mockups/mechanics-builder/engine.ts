@@ -27,6 +27,7 @@ import {
   type WinchSpec,
   STILL,
 } from "./contact";
+import { meeting } from "./matter";
 import * as DDm from "./dd";
 import type { DD } from "./dd";
 
@@ -498,6 +499,7 @@ export type PartType =
   | "slider"
   | "rod"
   | "elastic"
+  | "ball"
   | "spring"
   | "magnet"
   | "motor"
@@ -534,6 +536,8 @@ export interface Part {
   path?: RopeStop[];
   /** bob: the tank (a slider holding water) it hangs in, when that is not its cart */
   tank?: string;
+  /** what it is made of: a key of MATERIALS; none: ideal, and unbreakable */
+  mat?: string;
   /** pulley: its rope went slack or a block touched something: see contact.ts */
   loose?: { L0: number; fa: number; fb: number };
 }
@@ -1306,6 +1310,19 @@ export const PARTS: Record<
       y1: { ...geo("top", 3), hidden: true },
     },
   },
+  ball: {
+    name: "Ball",
+    props: {
+      m: {
+        label: "mass",
+        unit: "kg",
+        sym: (n) => `m_{${n}}`,
+        def: 1,
+        min: 1e-3,
+      },
+      R: { ...geo("radius", 0.1, 0.005), sym: (n) => `R_{${n}}` },
+    },
+  },
   ground: {
     name: "Ground",
     props: {
@@ -1780,6 +1797,19 @@ export function derive(
             latex: `\\frac{1}{2}c_{${k}}\\dot{u}_{${k}}^{2}`,
           });
         }
+        break;
+      }
+      case "ball": {
+        // a free body: only its weight, the air and what it hits
+        const at: [Expr, Expr] = [
+          sym(coord(part, "x", "x", false, "ball, across").q),
+          sym(coord(part, "y", "y", false, "ball, up").q),
+        ];
+        pos.set(part.id, at);
+        const m = P(part, "m");
+        T.push(ke(m, at));
+        V.push(mul(m, gsym, at[1]));
+        Vg.push(mul(m, gsym, at[1]));
         break;
       }
       case "rod":
@@ -2529,12 +2559,36 @@ export function derive(
       n: [number, number] | null,
       m: number,
       mu: number,
-      e: number
+      e: number,
+      more: Partial<ContactSpec> = {}
     ) => {
       const deps = depsOf(d);
-      if (env.collide && deps.length && m > 0)
-        contacts.push({ part, dx: d[0], dy: d[1], R, n, m, mu, e, deps });
+      if (!env.collide || !deps.length || !(m > 0)) return;
+      const spec: ContactSpec = {
+        part,
+        dx: d[0],
+        dy: d[1],
+        R,
+        n,
+        m,
+        mu,
+        e,
+        deps,
+        ...more,
+      };
+      // known materials set the bounce, at the speed of each hit, and the grip
+      const one = parts.find((p) => p.id === part)?.mat,
+        two = parts.find((p) => p.id === spec.other)?.mat;
+      if (one && two) {
+        const r = size.get(part) ?? 0,
+          r2 = size.get(spec.other!) ?? 0,
+          law = meeting(one, two, m, r && r2 ? (r * r2) / (r + r2) : r || r2);
+        spec.mu = law.mu;
+        spec.law = law.e;
+      }
+      contacts.push(spec);
     };
+    const size = new Map<string, number>(); // how round each body is
     const less = (a: [Expr, Expr], b: [Expr, Expr]): [Expr, Expr] => [
       sub(a[0], b[0]),
       sub(a[1], b[1]),
@@ -2543,8 +2597,13 @@ export function derive(
     /** the balls and blocks that move freely: where, how big, how heavy */
     const loose: { id: string; r: number; m: number }[] = [];
     for (const b of parts) {
-      if ((b.type === "rod" || b.type === "elastic") && b.props.m > 0)
+      if (
+        (b.type === "rod" || b.type === "elastic" || b.type === "ball") &&
+        b.props.m > 0
+      ) {
         loose.push({ id: b.id, r: bobSize(b), m: b.props.m });
+        size.set(b.id, bobSize(b));
+      }
       if (b.type === "pulley")
         for (const [s, m] of [
           ["a", b.props.m1],
@@ -2567,7 +2626,8 @@ export function derive(
             [0, 1],
             b.m,
             f.props.mu ?? 0.5,
-            f.props.e ?? 0.2
+            f.props.e ?? 0.2,
+            { other: f.id }
           );
       }
     // what hangs from a pulley's block can swing into the disk
@@ -2612,9 +2672,83 @@ export function derive(
             null,
             (a.m * b.m) / (a.m + b.m),
             0.1,
-            0.95 // steel on steel
+            0.95, // steel on steel
+            { other: b.id }
           );
     });
+    // a free ball meets everything solid: carts, what rides on them, pulleys
+    for (const b of bobs) {
+      if (parts.find((p) => p.id === b.id)?.type !== "ball") continue;
+      const here = pos.get(b.id)!;
+      for (const o of parts) {
+        const f = frames.get(o.id),
+          exam = (o as { look?: string }).look === "exam";
+        if (o.type === "pulley") {
+          touch(
+            b.id,
+            less(here, pos.get(o.id)!),
+            o.props.R + b.r,
+            null,
+            b.m,
+            0.3,
+            0.3,
+            { other: o.id }
+          );
+          for (const [s, m] of [
+            ["a", o.props.m1],
+            ["b", o.props.m2],
+          ] as const) {
+            const h = blockSize(m) / 2;
+            touch(
+              b.id,
+              less(here, pos.get(`${o.id}:${s}`)!),
+              b.r,
+              null,
+              (b.m * m) / (b.m + m),
+              0.3,
+              0.4,
+              { other: `${o.id}:${s}`, box: [h, h] }
+            );
+          }
+        }
+        if (!f || exam || (o.type !== "cart" && o.type !== "slider")) continue;
+        const M = o.type === "cart" ? o.props.M : o.props.m,
+          m = o.props.fixed ? b.m : (b.m * M) / (b.m + M);
+        const [dx, dy] = less(here, f.r),
+          c = f.angle.length ? trigSum("c", f.angle) : num(1),
+          s = f.angle.length ? trigSum("s", f.angle) : num(0),
+          own: [Expr, Expr] = [
+            add(mul(dx, c), mul(dy, s)),
+            sub(mul(dy, c), mul(dx, s)),
+          ];
+        let hw: number, hh: number;
+        if (o.type === "cart") {
+          hw = o.props.w / 2;
+          // down to the axles, so nothing slips in under the floor
+          hh = o.props.h / 2 + o.props.rw / 2;
+          own[1] = add(own[1], num(o.props.rw / 2));
+        } else {
+          hw = o.props.bw ?? 0.22 + 0.08 * Math.sqrt(o.props.m);
+          hh = o.props.bh ?? hw * 0.75;
+        }
+        touch(b.id, own, b.r, null, m, 0.4, 0.4, {
+          other: o.id,
+          box: [hw, hh],
+        });
+        // the bowl it runs in, from the inside
+        if (o.type === "cart" && o.props.Rb > 0)
+          touch(
+            b.id,
+            less(here, at(o.props.cx, o.props.cy)),
+            o.props.Rb - b.r,
+            null,
+            b.m,
+            0.3,
+            0.4,
+            { inside: true }
+          );
+      }
+    }
     // what hangs in a tank stays between its walls, in the tank's own frame
     for (const b of bobs) {
       const wet = parts.find((p) => p.id === b.id)?.tank;
@@ -2931,7 +3065,7 @@ export function derive(
       };
       for (const p of parts) {
         if (
-          (p.type === "rod" || p.type === "elastic") &&
+          (p.type === "rod" || p.type === "elastic" || p.type === "ball") &&
           p.props.m > 0 &&
           !p.tank
         ) {

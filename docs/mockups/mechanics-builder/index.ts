@@ -4,3 +4,4 @@ export * from "./engine";
 export * from "./program";
 export * as DD from "./dd";
 export * from "./contact";
+export * as Matter from "./matter";
