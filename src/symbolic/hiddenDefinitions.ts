@@ -11,6 +11,7 @@
  * definition is withdrawn while the row is there.
  */
 import { definitionEntries, SPECIAL_FUNCTIONS } from "./special";
+import { rememberByText } from "./remember";
 import {
   statementOf,
   type ChangeSet,
@@ -50,6 +51,14 @@ export class HiddenDefinitions {
   private readonly original: Evaluator["popChangeSet"];
   private readonly wrapped: Evaluator["popChangeSet"];
   private readonly all = library();
+  /** The functions of ours a row defines for itself. */
+  private readonly definedBy = rememberByText((latex): readonly string[] => {
+    const row = latex.replace(/\s/g, "");
+    if (!row.includes("=")) return [];
+    return [...this.all.values()]
+      .filter((entry) => row.startsWith(entry.head))
+      .map((entry) => entry.symbol);
+  });
   /** What the evaluator holds of ours, by id. */
   private readonly held = new Map<string, Statement>();
   private active = true;
@@ -74,11 +83,7 @@ export class HiddenDefinitions {
 
   /** The ids that should be held: all but those a row defines itself. */
   private wanted(): Set<string> {
-    const rows = this.rowLatex().map((l) => l.replace(/\s/g, ""));
-    const theirs = new Set<string>();
-    for (const entry of this.all.values())
-      if (rows.some((r) => r.startsWith(entry.head) && r.includes("=")))
-        theirs.add(entry.symbol);
+    const theirs = new Set(this.rowLatex().flatMap(this.definedBy));
     return new Set(
       [...this.all].filter(([, e]) => !theirs.has(e.symbol)).map(([id]) => id)
     );

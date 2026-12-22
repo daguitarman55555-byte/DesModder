@@ -55,6 +55,12 @@ import {
   type Placement,
 } from "./placement";
 import { watchArrows } from "./arrow";
+import { isPlainRow } from "./plain";
+import {
+  everyRowIs,
+  NOTHING_TO_READ,
+  rememberByText,
+} from "../../symbolic/remember";
 import {
   definitionsOf as functionDefinitions,
   readCalculusRow,
@@ -364,13 +370,15 @@ export default class VectorRows extends PluginController<RowsConfig> {
       getMathquillConfig: (e: unknown) => { autoOperatorNames?: string };
     };
     const original = cc.getMathquillConfig;
+    // Asked for every row's math at every redraw.
+    const withNames = rememberByText((names) => {
+      const have = new Set(names.split(/\s+/));
+      const missing = OPERATOR_NAMES.filter((n) => !have.has(n));
+      return `${names} ${missing.join(" ")}`.trim();
+    });
     const wrapped = function (this: unknown, e: unknown) {
       const config = original.call(this, e);
-      const have = new Set((config.autoOperatorNames ?? "").split(/\s+/));
-      const missing = OPERATOR_NAMES.filter((n) => !have.has(n));
-      if (missing.length)
-        config.autoOperatorNames =
-          `${config.autoOperatorNames ?? ""} ${missing.join(" ")}`.trim();
+      config.autoOperatorNames = withNames(config.autoOperatorNames ?? "");
       return config;
     };
     cc.getMathquillConfig = wrapped;
@@ -435,17 +443,21 @@ export default class VectorRows extends PluginController<RowsConfig> {
   /** The rows read, and what the evaluator should be handed for them. */
   private read() {
     if (!this.active) return;
-    const rows = this.expressionRows();
+    const nothing = everyRowIs(isPlainRow, this.cc);
+    if (nothing && this.signature === NOTHING_TO_READ) return;
+    const rows = nothing ? [] : this.expressionRows();
     const bounds = this.calc.graphpaperBounds?.mathCoordinates;
-    const signature = JSON.stringify([
-      rows,
-      rows.map((r) => this.dsm.metadata?.getDsmItemModel(r.id)?.vectorRows),
-      [...this.overrides],
-      [...this.pointOverrides],
-      this.dims === 3
-        ? this.box()
-        : bounds && [bounds.left, bounds.right, bounds.bottom, bounds.top],
-    ]);
+    const signature = nothing
+      ? NOTHING_TO_READ
+      : JSON.stringify([
+          rows,
+          rows.map((r) => this.dsm.metadata?.getDsmItemModel(r.id)?.vectorRows),
+          [...this.overrides],
+          [...this.pointOverrides],
+          this.dims === 3
+            ? this.box()
+            : bounds && [bounds.left, bounds.right, bounds.bottom, bounds.top],
+        ]);
     if (signature === this.signature) return;
     this.signature = signature;
     this.rows = rows;
@@ -1281,7 +1293,9 @@ export default class VectorRows extends PluginController<RowsConfig> {
     const typing = this.calc.focusedMathQuill
       ? this.cc.getSelectedItem()?.id
       : undefined;
-    for (const row of this.expressionRows()) {
+    const rows = everyRowIs(isPlainRow, this.cc) ? [] : this.expressionRows();
+    for (const row of rows) {
+      if (isPlainRow(row.latex)) continue;
       const typed = rewriteTyped(row.latex, row.id === typing);
       const next = row.id === typing ? typed : arrowAfterNabla(typed);
       if (next !== row.latex)

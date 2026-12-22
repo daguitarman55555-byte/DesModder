@@ -23,6 +23,7 @@ import {
   hypergeometricHelpers,
   hypergeometricWrapper,
 } from "./hypergeometricDesmos";
+import { rememberByText } from "./remember";
 import { SUBSCRIPT_FAMILIES } from "./subscriptFamilies";
 import { TYPED_FAMILY_NAMES, variableSubscriptsOn } from "./variableSubscripts";
 
@@ -1255,21 +1256,27 @@ export const SHORT_OPERATOR_NAMES = ["sn", "cn", "dn", ...TYPED_FAMILY_NAMES];
 export const DESMOS_AUTO_COMMANDS = ["Gamma", "psi", "zeta", "gamma"];
 
 /** A MathQuill config with the special functions' names added, once. */
+/** A space-separated list with `names` added where it lacks them. */
+const listWith = (names: readonly string[]) =>
+  rememberByText((list) => {
+    const have = new Set(list.split(/\s+/).filter(Boolean));
+    const missing = names.filter((n) => !have.has(n));
+    return missing.length === 0 ? list : `${list} ${missing.join(" ")}`.trim();
+  });
+const withOperators = listWith(DESMOS_OPERATOR_NAMES);
+const withShortOperators = listWith([
+  ...DESMOS_OPERATOR_NAMES,
+  ...SHORT_OPERATOR_NAMES,
+]);
+const withCommands = listWith(DESMOS_AUTO_COMMANDS);
+
+/** Asked for every row's math at every redraw, so the lists are kept. */
 export function withSpecialFunctionNames<
   T extends { autoOperatorNames?: string; autoCommands?: string },
 >(config: T): T {
-  const extend = (list: string | undefined, names: string[]) => {
-    const have = new Set((list ?? "").split(/\s+/).filter(Boolean));
-    const missing = names.filter((n) => !have.has(n));
-    return missing.length === 0
-      ? list
-      : `${list ?? ""} ${missing.join(" ")}`.trim();
-  };
-  config.autoOperatorNames = extend(config.autoOperatorNames, [
-    ...DESMOS_OPERATOR_NAMES,
-    ...(variableSubscriptsOn() ? SHORT_OPERATOR_NAMES : []),
-  ]);
-  config.autoCommands = extend(config.autoCommands, DESMOS_AUTO_COMMANDS);
+  const operators = variableSubscriptsOn() ? withShortOperators : withOperators;
+  config.autoOperatorNames = operators(config.autoOperatorNames ?? "");
+  config.autoCommands = withCommands(config.autoCommands ?? "");
   return config;
 }
 

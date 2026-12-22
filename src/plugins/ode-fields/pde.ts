@@ -111,9 +111,10 @@ export function partialsIn(
 ): { unknown: string; vars: string[] }[] {
   const found: { unknown: string; vars: string[] }[] = [];
   // One letter or a Greek name: uu_{x} is u times u_x.
-  const re = /(\\[a-zA-Z]+|[a-zA-Z])_\{?([a-z]{1,6})\}?/g;
+  // The whole subscript: Q_{x1} is a name of the user's, not Q by x.
+  const re = /(\\[a-zA-Z]+|[a-zA-Z])_(?:\{([a-z]{1,6})\}|([a-z]{1,6}))/g;
   for (let m = re.exec(latex); m; m = re.exec(latex)) {
-    const vars = [...m[2]];
+    const vars = [...(m[2] ?? m[3])];
     if (vars.every((v) => "xyt".includes(v)))
       found.push({ unknown: m[1].replace(/^\\/, ""), vars });
   }

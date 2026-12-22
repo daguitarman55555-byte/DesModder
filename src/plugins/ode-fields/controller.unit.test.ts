@@ -44,6 +44,7 @@ test("native expression edits draw without opening settings; lifecycle restores 
     is3dProduct: () => false,
     getViewState: () => ({ xAxisScale: "linear", yAxisScale: "linear" }),
     evaluator,
+    getAllItemModels: () => rows,
     subscribeToChanges: () => unsubscribe,
     showToast: jest.fn(),
     updateViews: jest.fn(),

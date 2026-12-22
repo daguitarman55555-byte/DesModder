@@ -20,6 +20,8 @@ import { normalizeODE, derivativeSymbol } from "./notation";
 import { splitStarts } from "./starts";
 import { EvaluatorBridge, type Evaluator } from "./evaluator-bridge";
 import { traceLineField, type Trace } from "./integrator";
+import { DERIVATIVE, isPlainRow } from "./plain";
+import { everyRowIs, NOTHING_TO_READ } from "../../symbolic/remember";
 import { traceBranch } from "./implicit-trace";
 import {
   cyclesOf,
@@ -295,13 +297,6 @@ interface Mark {
   speed: number;
 }
 
-// A derivative row's left side, as Desmos stores it: x', \dot{x}, dx/dt.
-const DERIVATIVE = [
-  /^([a-zA-Z])'\s*=(.+)$/,
-  /^\\dot\{([a-zA-Z])\}\s*=(.+)$/,
-  /^\\frac\{d([a-zA-Z])\}\{dt\}\s*=(.+)$/,
-];
-
 /** A number for a label: four figures, no trailing zeros, no −0. */
 const short = (v: number) =>
   Math.abs(v) < 1e-9 ? "0" : String(Number(v.toPrecision(4)));
@@ -501,15 +496,19 @@ export default class ODEFields extends PluginController<Settings> {
   }
   private scan() {
     if (!this.active) return;
-    const rows = this.rows();
+    const nothing = everyRowIs(isPlainRow, this.cc);
+    if (nothing && this.signature === NOTHING_TO_READ) return;
+    const rows = nothing ? [] : this.rows();
     const degreeMode = this.calc.settings.degreeMode === true;
-    const signature = JSON.stringify([
-      rows,
-      degreeMode,
-      this.settings.slopeLimit,
-      // A row's own settings, the pencil's, change what it draws.
-      rows.map((r) => this.dsm.metadata?.getDsmItemModel(r.id)?.odeFields),
-    ]);
+    const signature = nothing
+      ? NOTHING_TO_READ
+      : JSON.stringify([
+          rows,
+          degreeMode,
+          this.settings.slopeLimit,
+          // A row's own settings, the pencil's, change what it draws.
+          rows.map((r) => this.dsm.metadata?.getDsmItemModel(r.id)?.odeFields),
+        ]);
     if (signature === this.signature) return;
     this.signature = signature;
     // What a PDE's solution depends on: every row but the t slider, which
@@ -535,6 +534,13 @@ export default class ODEFields extends PluginController<Settings> {
     this.systems = [];
     this.pdes = [];
     this.phase = new Set();
+    // Nothing in the list to draw: it need not be parsed to say so.
+    if (nothing) {
+      this.queries = new Map();
+      this.solves = new Map();
+      this.finishScan(oldOwned);
+      return;
+    }
     // Starting points typed after an equation are not part of it.
     const split = new Map(rows.map((r) => [r.id, splitStarts(r.latex)]));
     const latexOf = (row: Row) => split.get(row.id)!.latex;
@@ -699,6 +705,11 @@ export default class ODEFields extends PluginController<Settings> {
         error: false,
       });
     }
+    this.finishScan(oldOwned);
+  }
+
+  /** Hands Desmos the rows whose owner changed, and draws. */
+  private finishScan(oldOwned: ReadonlySet<string>) {
     this.scheduleAnswers();
     const changed = new Set(
       [...oldOwned, ...this.owned].filter(

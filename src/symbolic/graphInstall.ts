@@ -81,8 +81,10 @@ function watch(calc: Calc): () => void {
     typeof evaluator.removeStatement === "function";
   const hidden = usable
     ? new HiddenDefinitions(evaluator, () =>
-        calc
-          .getExpressions()
+        // The models, not getExpressions: that copies every row out, and this
+        // is asked at each change to the list.
+        calc.controller
+          .getAllItemModels()
           .flatMap((e) =>
             "latex" in e && typeof e.latex === "string" ? [e.latex] : []
           )
