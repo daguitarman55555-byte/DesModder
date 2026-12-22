@@ -156,11 +156,13 @@ const Room = (() => {
       u2: new Float64Array((nx + 1) * ny),
       v2: new Float64Array(nx * (ny + 1)),
       p: new Float64Array(nx * ny),
+      nu: new Float64Array(nx * ny),
       busy: false,
     };
   }
   const reset = () => {
     G = null;
+    Rays.reset();
     given = taken = 0;
   };
   let given = 0, // J put into the air by the parts
@@ -216,8 +218,63 @@ const Room = (() => {
     at(x, y, (k, w) => (G.th[k] += (w * J) / C));
   }
   const slope = (a, b) => (a * b <= 0 ? 0 : abs(a) < abs(b) ? a : b);
+  /*
+   * Whirls smaller than a cell mix the air too. Smagorinsky: νₜ = (Cₛ Δ)² |S|, with |S| the rate at
+   * which the flow is sheared; heat is mixed 1/0.85 as fast as motion is.
+   */
+  const CS = 0.35;
+  function mix(dt) {
+    const { nx, ny, dx, u, v, u2, v2, nu } = G,
+      N = nx + 1,
+      U = (i, j) => u[max(0, min(nx, i)) + N * max(0, min(ny - 1, j))],
+      V = (i, j) => v[max(0, min(nx - 1, i)) + nx * max(0, min(ny, j))];
+    for (let j = 0; j < ny; j++)
+      for (let i = 0; i < nx; i++) {
+        const a = u[i + 1 + N * j] - u[i + N * j],
+          b = v[i + nx * (j + 1)] - v[i + nx * j],
+          c =
+            (U(i, j + 1) + U(i + 1, j + 1) - U(i, j - 1) - U(i + 1, j - 1)) /
+              4 +
+            (V(i + 1, j) + V(i + 1, j + 1) - V(i - 1, j) - V(i - 1, j + 1)) / 4;
+        // νₜ dt/Δ², and no more than an explicit step can take
+        nu[i + nx * j] = min(
+          0.2,
+          CS * CS * dt * (sqrt(2 * (a * a + b * b) + c * c) / dx)
+        );
+      }
+    const q = (i, j) =>
+      nu[max(0, min(nx - 1, i)) + nx * max(0, min(ny - 1, j))];
+    u2.set(u);
+    v2.set(v);
+    for (let j = 0; j < ny; j++)
+      for (let i = 1; i < nx; i++) {
+        const k = i + N * j,
+          c = u2[k],
+          n = (q(i - 1, j) + q(i, j)) / 2;
+        u[k] +=
+          n *
+          (u2[k - 1] +
+            u2[k + 1] +
+            (j > 0 ? u2[k - N] : c) +
+            (j < ny - 1 ? u2[k + N] : c) -
+            4 * c);
+      }
+    for (let j = 1; j < ny; j++)
+      for (let i = 0; i < nx; i++) {
+        const k = i + nx * j,
+          c = v2[k],
+          n = (q(i, j - 1) + q(i, j)) / 2;
+        v[k] +=
+          n *
+          (v2[k - nx] +
+            v2[k + nx] +
+            (i > 0 ? v2[k - 1] : c) +
+            (i < nx - 1 ? v2[k + 1] : c) -
+            4 * c);
+      }
+  }
   function move(dt) {
-    const { nx, ny, dx, th, th2, u, v, u2, v2, p } = G,
+    const { nx, ny, dx, th, th2, u, v, u2, v2, p, nu } = G,
       wind = closed ? 0 : env.wind,
       N = nx + 1;
     // warm air is lighter: g(ρ₀ − ρ)/ρ₀, with ρ ∝ 1/T
@@ -256,6 +313,7 @@ const Room = (() => {
       }
     u.set(u2);
     v.set(v2);
+    mix(dt);
     for (let i = 0; i < nx; i++) {
       v[i] = 0; // the floor
       if (closed) v[i + nx * ny] = 0;
@@ -318,7 +376,8 @@ const Room = (() => {
               Q -
               (i < nx - 1 ? 0.5 * (1 + f) * slope(Q - L, th[k + 1] - Q) : 0);
           F *= f;
-          if (i > 0 && i < nx) F += still * (L - Q);
+          if (i > 0 && i < nx)
+            F += (still + (nu[k - 1] + nu[k]) / (1.7 * n)) * (L - Q);
           if (i > 0) th2[k - 1] -= F;
           if (i < nx) th2[k] += F;
           if (i === 0) taken -= F * C;
@@ -340,7 +399,7 @@ const Room = (() => {
               Q -
               (j < ny - 1 ? 0.5 * (1 + f) * slope(Q - L, th[k + nx] - Q) : 0);
           F *= f;
-          if (j < ny) F += still * (L - Q);
+          if (j < ny) F += (still + (nu[k - nx] + nu[k]) / (1.7 * n)) * (L - Q);
           th2[k - nx] -= F;
           if (j < ny) th2[k] += F;
           else taken += F * C;
@@ -409,7 +468,10 @@ const Room = (() => {
       }
       if (c.type === "lamp")
         give(x, y, (S.glow ?? 0) * kept(max(300, S.T ?? 300)) * dt);
-      if (c.type === "burner" && !S.fed) give(x, y, c.props.P * dt);
+      if (c.type === "burner" && !S.fed) {
+        S.past = 1;
+        give(x, y, 0.8 * c.props.P * dt);
+      }
       S.fed = false;
       if (S.bot) {
         const b = S.bot.body,
@@ -457,6 +519,10 @@ const Room = (() => {
     T0 = air.T;
     G ??= grid();
     parcels(dt);
+    // heat that comes down from the sky: on a planet, what keeps its mean temperature
+    const c = place && climate(place, flux ?? undefined),
+      sky = SIGMA * T0 ** 4 - (c ? (c.S * (1 - place.A)) / 4 : 0);
+    Rays.step(dt, air, T0, max(0, sky));
     if (!G.busy || !(air.rho > 0)) return;
     let hot = 0;
     for (let k = 0; k < G.th.length; k++) {
@@ -485,6 +551,7 @@ const Room = (() => {
   let pic = null;
   const motes = [];
   function draw(m, dt) {
+    Rays.draw(m, T0);
     if (!G?.busy || layers.heat === false) return;
     const { nx, ny, th, x0, y0, dx } = G,
       o = octx;
@@ -541,7 +608,14 @@ const Room = (() => {
   }
   const degC = (T) => `${(T - 273.15).toFixed(1)} °C`;
   function lines() {
-    if (place && !(air?.rho > 0)) return ["no air: heat leaves only as light"];
+    const E = Rays.ground,
+      mid = E && E.T.reduce((s, x) => s + x[0], 0) / E.n,
+      earth = E?.hot > 0.3 ? [`ground   ${degC(mid)}`] : [];
+    if (place && !(air?.rho > 0))
+      return ["no air: heat leaves only as light", ...earth];
+    return [...earth, ...airLines()];
+  }
+  function airLines() {
     if (!G?.busy) return place ? [`outside  ${degC(T0)}`] : [];
     let lo = 0,
       hi = 0;
@@ -718,6 +792,14 @@ const Room = (() => {
   };
   return {
     PLACES,
+    get box() {
+      return (
+        G && { x0: G.x0, y0: G.y0, y1: G.y0 + G.ny * G.dx, dx: G.dx, nx: G.nx }
+      );
+    },
+    get depth() {
+      return depth;
+    },
     climate,
     step,
     draw,

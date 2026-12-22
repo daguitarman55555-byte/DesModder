@@ -592,7 +592,10 @@ const Frames = (() => {
       B.calm = top < 2e-5 ? (B.calm ?? 0) + dt : 0;
       return false;
     };
-    const soft = env.collide ? touching() : [];
+    // what a robot is close to takes its steps with it (robot-touch.js)
+    net.shared = Robots.leansOn(touching);
+    const mine = new Set(net.shared),
+      soft = env.collide ? touching().filter(([B]) => !mine.has(B)) : [];
     if (soft.length && !soft.every(([B]) => rests(B))) {
       for (const [B] of soft) B.E0 ??= B.energy(g).reduce((a, b) => a + b);
       const n = Math.max(1, Math.ceil(dt * 240 - 1e-9));
@@ -604,6 +607,10 @@ const Frames = (() => {
       for (const [B] of soft) B.ext = null;
     }
     for (const B of net.bodies) {
+      if (mine.has(B)) {
+        B.calm = 0;
+        continue;
+      }
       if (!B.n || soft.some(([q]) => q === B) || rests(B)) continue;
       B.E0 ??= B.energy(g).reduce((a, b) => a + b);
       const n = Math.max(
@@ -638,6 +645,30 @@ const Frames = (() => {
         if (!e || Math.hypot(e[0] - at[0], e[1] - at[1]) > 0.012) T.push(at);
         if (T.length > 900) T.splice(0, T.length - 900);
       }
+  }
+  /** one step of a body by itself, to see where it would go */
+  function alone(B, h, f) {
+    B.E0 ??= B.energy(g).reduce((a, b) => a + b);
+    B.ext = f;
+    const ok = B.step(h, world());
+    B.ext = null;
+    return ok;
+  }
+  /** a step of the bodies that robots are close to, with what the robots push on each */
+  function together(list, h, pushed) {
+    if (!list.length) return;
+    const W = world(),
+      soft = env.collide ? touching().filter(([B]) => list.includes(B)) : [];
+    if (soft.length) push(soft, h);
+    for (const B of list) {
+      const f = pushed.get(B);
+      if (f) {
+        B.ext ??= new Float64Array(B.x1.length);
+        for (let i = 0; i < f.length; i++) B.ext[i] += f[i];
+      }
+      if (!B.bad && !B.step(h, W)) B.bad = true;
+      B.ext = null;
+    }
   }
   /** soft blocks whose boxes meet, each with its outline as places in its body */
   function touching() {
@@ -1494,6 +1525,8 @@ const Frames = (() => {
     has,
     wire,
     step,
+    alone,
+    together,
     withMotors,
     reset,
     box,

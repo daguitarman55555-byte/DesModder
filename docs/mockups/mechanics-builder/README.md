@@ -311,11 +311,16 @@ and the rover's top speed against their formulas; a four-bar loop keeps its ener
 shut to 0.01 mm; the scale in the hand weighs 2 kg as 2.02; momentum in free flight with an error that halves
 with the step.
 
+**Robots among machines (`robot-touch.js`).** Robots, boxes and balls push carts, blocks, bobs, bars, ropes
+and soft blocks, and are pushed back. Each of those keeps its own equations: a push `J` changes its motion by
+its own `M⁻¹Jᵀ`, with `M(q)` from a machine's equations, or the matrix of a bar's own implicit step. Eyes see
+them too. Checked: momentum of a box and a cart, angular momentum of a ball and a bob, to four digits; a box on
+a pinned steel bar bends it 9 mm, as beam theory with the pull in the bar gives. Not solid: the joints, springs
+and gears of the machines, and a cart's wheels.
+
 **Limits.** Motion is in the plane, so left and right wheels act together and the walker cannot fall
 sideways. Contacts are first order in the step. The motor winding's delay is left out in the robots
-(it is kept in circuits). The driver is seen as the average of its switching. Robots touch floors,
-slopes, boxes, balls and each other, not the carts, ropes and soft blocks of the other engines. The
-clock of the program stops with the simulation when a page is too busy to keep up.
+(it is kept in circuits). The driver is seen as the average of its switching. The clock of the program stops with the simulation when a page is too busy to keep up.
 
 ## Surroundings made by what is in them (2026-12-22, `room.js`)
 
@@ -335,12 +340,18 @@ On the other levels: planets show the warmth their stars give them; a dish of ce
 room, unless a heated bath holds it; molecules already measure theirs from their motion; an ultracold
 gas cools because its hottest atoms leave, and so has fewer of them.
 
+**Heat as light (`rays.js`).** Warm bodies shine on each other, `ε₁ε₂σ(T₁⁴ − T₂⁴)(A₁/4)(A₂/4)/πd²`, lamps and
+flames shine on what is near, and a box in between casts a shadow. Sunlight warms the ground, whose heat goes
+down in nine layers and up into the air. Checked: two tubs exchange what the formula says to 3·10⁻⁵, and the
+skin of sunlit concrete follows the half-space `2q√(t/π)/√(kρc)`.
+
 **Method.** Boussinesq flow in a slice of air (1 m deep unless changed) on a grid of about 64 by 45,
 pressure by successive over-relaxation, heat by limited fluxes. **Checked:** heat given = heat held +
 heat gone, to 10⁻¹³; the speed of a plume goes as the cube root of its power from 50 to 3200 W.
 
-**Limits.** The flow is flat, and its peak speed is 2.0 to 2.9 `B^⅓` where turbulent plumes measure about
-2, so it is somewhat fast. A room starts at 20 °C. Bodies do not radiate on each other, and drag uses one
+**Limits.** The flow is flat. Whirls smaller than a cell are Smagorinsky's `νₜ = (CₛΔ)²|S|`, with `Cₛ = 0.35`
+chosen so that a plume's mean speed is about 2 `B^⅓`, as measured in turbulent plumes: it comes out 1.9 to 2.4.
+A room starts at 20 °C. Only bars, tubs, thermometers, ice baths and the ground take in light, and drag uses one
 air density for the whole board. The air is not heated by blasts, only by flames.
 
 ## Quick to use (`ease.js`)

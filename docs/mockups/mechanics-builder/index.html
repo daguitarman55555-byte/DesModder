@@ -644,6 +644,7 @@
     <script src="links.js"></script>
     <script src="robot-lang.js"></script>
     <script src="robot-core.js"></script>
+    <script src="robot-touch.js"></script>
     <script src="robots.js"></script>
     <script src="robot-edit.js"></script>
     <script src="demos.js"></script>
@@ -3691,6 +3692,7 @@
           const span = real * speed * Blasts.pace();
           const steps = Math.max(1, Math.ceil(span * stepRate));
           const h = span / steps;
+          Robots.mark();
           for (let i = 0; i < steps; i++) {
             if (ckt.board) stepCircuit(h);
             if (!N.n) continue;
@@ -3885,6 +3887,7 @@
     <script src="library.js"></script>
     <script src="burn.js"></script>
     <script src="blast.js"></script>
+    <script src="rays.js"></script>
     <script src="room.js"></script>
     <script src="ease.js"></script>
   </body>

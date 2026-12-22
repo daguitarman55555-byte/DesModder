@@ -496,6 +496,8 @@ const RobotCore = (() => {
       this.still = [];
       this.was = new Map();
       this.touch = [];
+      this.guests = []; // machines, bars and soft blocks that are close: see robot-touch.js
+      this.sight = []; // and all that an eye can see of them
       this.t = 0;
       this.rounds = 40;
     }
@@ -504,6 +506,7 @@ const RobotCore = (() => {
       const R = { A: null, B: null, k: 0, l: 0 };
       const side = (b, s) => {
         if (b.still || !b.tree.n) return null;
+        if (b.push) return b.push(x, y, nx, ny, s, twist);
         const T = b.tree,
           J = new Float64Array(T.n),
           rx = x - b.X,
@@ -526,7 +529,7 @@ const RobotCore = (() => {
         const W = J.slice();
         T.solve(W);
         for (let i = 0; i < T.n; i++) R.k += J[i] * W[i];
-        return { v: T.v, J, W, n: T.n };
+        return { v: T.v, J, W, n: T.n, sum: T.J };
       });
       return R;
     }
@@ -541,6 +544,19 @@ const RobotCore = (() => {
         b.still || b.joint === "fixed"
           ? 0
           : (b.vx - b.w * (y - b.Y)) * nx + (b.vy + b.w * (x - b.X)) * ny;
+      // a guest's own way through the step, which the pushes come on top of
+      const drift = (A, B, x, y, nx, ny, twist) => {
+        let s = 0;
+        for (const [b, k] of [
+          [A, -1],
+          [B, 1],
+        ])
+          if (b.guest) {
+            const u = b.drift(x, y);
+            s += k * (twist ? u[2] : u[0] * nx + u[1] * ny);
+          }
+        return s;
+      };
       const found = [];
       const pair = (A, B) => {
         const d = hypot(A.X - B.X, A.Y - B.Y);
@@ -575,7 +591,10 @@ const RobotCore = (() => {
       for (let i = 0; i < all.length; i++) {
         const A = all[i];
         if (A.ghost) continue;
-        for (const S of this.still) if (A.joint !== "fixed") pair(A, S);
+        if (A.joint !== "fixed") {
+          for (const S of this.still) pair(A, S);
+          for (const T of this.guests) for (const b of T.bodies) pair(A, b);
+        }
         for (let j = i + 1; j < all.length; j++) {
           const B = all[j];
           if (B.ghost) continue;
@@ -603,6 +622,10 @@ const RobotCore = (() => {
         if (v0 < -0.2 && v0 * h < -gap) N.want = max(N.want, -e * v0);
         F.mu = mu;
         F.N = N;
+        if (A.guest || B.guest) {
+          N.want -= drift(A, B, x, y, nx, ny);
+          F.want = -drift(A, B, x, y, -ny, nx);
+        }
         const old = this.was.get(key);
         N.l = old?.[0] ?? 0;
         F.l = old?.[1] ?? 0;
@@ -615,6 +638,7 @@ const RobotCore = (() => {
           R.mu = roll;
           R.N = N;
           R.l = old?.[2] ?? 0;
+          if (A.guest || B.guest) R.want = -drift(A, B, x, y, 0, 0, true);
           c.R = R;
           rows.push(R);
         }
@@ -679,6 +703,10 @@ const RobotCore = (() => {
         c.ft = c.F.l / h;
       }
       this.was = next;
+      for (const T of this.guests) T.move(h);
+      for (const R of rows)
+        for (const s of R.p)
+          if (s.sum) for (let i = 0; i < s.n; i++) s.sum[i] += s.J[i] * R.l;
       for (const T of this.trees)
         for (let i = 0; i < T.n; i++) T.q[i] += h * T.v[i];
       this.t += h;
@@ -715,6 +743,7 @@ const RobotCore = (() => {
             });
       };
       for (const s of this.still) test(s);
+      for (const s of this.sight) test(s);
       for (const T of this.trees)
         if (T !== not) for (const b of T.bodies) test(b);
       return [best, who, what];

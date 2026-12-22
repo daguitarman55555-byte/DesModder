@@ -183,6 +183,7 @@ const FrameCore = (() => {
           let f = A[at];
           if (f === 0) continue;
           f *= p;
+          A[at] = f; // kept, to answer other questions with the same matrix
           for (let c = 1; c < wide; c++) A[at + c] -= f * A[row + c];
           r[j] -= f * r[i];
         }
@@ -193,6 +194,69 @@ const FrameCore = (() => {
           s -= A[i * w + b + c] * r[i + c];
         r[i] = s / A[i * w + b];
       }
+    }
+    /**
+     * How the nodes in the list give way to a blow on one of them, once a step is solved. That step
+     * solves A δx = F, A = 2M/h² + K, and turns δx into δv = 2 δx/h; a blow p is F = p/h.
+     */
+    yields(list) {
+      const { A, n, w, b, d, e } = this,
+        k = 2 * list.length,
+        C = new Float64Array(k * k),
+        r = new Float64Array(n),
+        q = 2 / (this.hA * this.hA);
+      for (let c = 0; c < k; c++) {
+        const i = list[c >> 1],
+          x = c & 1;
+        r.fill(0);
+        let any = false;
+        for (let p = 0; p < 2; p++)
+          if (d[2 * i + p] >= 0) {
+            r[d[2 * i + p]] = e[4 * i + 2 * p + x];
+            any = true;
+          }
+        if (!any) continue;
+        for (let j = 0; j < n; j++)
+          if (r[j])
+            for (let m = j + 1, t = min(n, j + b + 1); m < t; m++)
+              r[m] -= A[m * w + j - m + b] * r[j];
+        for (let j = n - 1; j >= 0; j--) {
+          let s = r[j];
+          for (let m = j + 1, t = min(n, j + b + 1); m < t; m++)
+            s -= A[j * w + m - j + b] * r[m];
+          r[j] = s / A[j * w + b];
+        }
+        list.forEach((o, m) => {
+          for (let p = 0; p < 2; p++) {
+            const I = d[2 * o + p];
+            if (I < 0) continue;
+            C[2 * m * k + c] += q * e[4 * o + 2 * p] * r[I];
+            C[(2 * m + 1) * k + c] += q * e[4 * o + 2 * p + 1] * r[I];
+          }
+        });
+      }
+      return C;
+    }
+    /** all that a step changes, to try one and take it back */
+    remember() {
+      return {
+        x: this.x1.slice(),
+        v: this.v.slice(),
+        s: this.sticks.map((s) => ({ ...s })),
+        o: { t: this.t, Win: this.Win, Wloss: this.Wloss },
+        down: this.nodes.map((p) => ({ ...p })),
+        b: this.bends.map((q) => ({ ...q })),
+        q: this.tris.map((q) => ({ ...q })),
+      };
+    }
+    recall(K) {
+      this.x1.set(K.x);
+      this.v.set(K.v);
+      this.sticks.forEach((s, i) => Object.assign(s, K.s[i]));
+      this.nodes.forEach((s, i) => Object.assign(s, K.down[i]));
+      this.bends.forEach((s, i) => Object.assign(s, K.b[i]));
+      this.tris.forEach((s, i) => Object.assign(s, K.q[i]));
+      Object.assign(this, K.o);
     }
     /** its own weight, and air that moves past its bars */
     loads({ g = 9.81, air = 0, wind = 0 }) {
@@ -253,6 +317,7 @@ const FrameCore = (() => {
       const { x0, x1, v, f, g: G, d, e, r, A, M, n, w, b, nodes, mass } = this,
         N2 = 2 * nodes.length;
       this.loads(world);
+      this.hA = h;
       if (!n) return true;
       x0.set(x1);
       const floors = world.floors ?? [];

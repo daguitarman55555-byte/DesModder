@@ -1524,9 +1524,9 @@ const Circuit = (() => {
         for (const c of N.heat)
           if (c.type !== "icebath") {
             c.S.fed = true;
-            c.S.shed =
-              (c.S.shed ?? 0) +
-              h * c.props.P * Math.max(0, 1 - (FLAME - N.T) / (FLAME - AIR));
+            c.S.past = Math.max(0, 1 - (FLAME - N.T) / (FLAME - AIR));
+            // a fifth of a flame's heat is light (rays.js)
+            c.S.shed = (c.S.shed ?? 0) + 0.8 * h * c.props.P * c.S.past;
           }
         for (const [c, k] of N.bars) c.S[k ? "Tb" : "Ta"] = N.T;
         for (const c of N.show) c.S.T = N.T;

@@ -138,6 +138,31 @@ const Ease = (() => {
       return false;
     }
   };
+  /** the other levels, those that were ever looked at or that something here uses */
+  function levelsNowSaved() {
+    const L = levelsNow();
+    if (!L?.pack) return levelsWait ?? undefined;
+    const out = {};
+    for (const k of L.levels)
+      if (levelSeen(k) || ckt.levels.length || L[k]?.opened1)
+        out[k] = L.pack(k);
+    return Object.keys(out).length ? out : undefined;
+  }
+  let levelsWait = null; // from a file, until the levels' page has loaded
+  function openLevels(d) {
+    levelsWait = d ?? null;
+    if (!d) return;
+    window.levelSB(true);
+    whenLevels((L) => {
+      if (levelsWait !== d) return;
+      levelsWait = null;
+      for (const k of L.levels)
+        if (d[k]) {
+          L.unpack(k, d[k]);
+          L[k].opened1 = true;
+        }
+    });
+  }
   const whole = () => ({
     is: "mechanics-builder",
     version: 1,
@@ -152,6 +177,7 @@ const Ease = (() => {
       fill: env.fill,
     },
     room: Room.save(),
+    levels: levelsNowSaved(),
     sun: ckt.sun,
     view: [...view],
     note: presetNote,
@@ -183,6 +209,7 @@ const Ease = (() => {
     takeSnapshot();
     fitBounds(d.view);
     renderPanel();
+    openLevels(d.levels);
     now = null;
     past.length = next.length = 0;
     mark();
@@ -199,11 +226,16 @@ const Ease = (() => {
   let lastWait = 0;
   function keepLast() {
     clearTimeout(lastWait);
-    lastWait = setTimeout(() => {
-      if (parts.length || ckt.comps.length)
-        store("mech-last", JSON.stringify(whole()));
-    }, 1500);
+    lastWait = setTimeout(keepNow, 1500);
   }
+  function keepNow() {
+    const d = whole();
+    if (!parts.length && !ckt.comps.length && !d.levels) return;
+    // a browser keeps about 5 MB: without the other levels if they do not fit
+    if (!store("mech-last", JSON.stringify(d)))
+      store("mech-last", JSON.stringify({ ...d, levels: undefined }));
+  }
+  window.addEventListener("pagehide", keepNow);
   const before = (() => {
     try {
       return localStorage.getItem("mech-last");

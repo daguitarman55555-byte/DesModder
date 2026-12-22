@@ -2004,5 +2004,27 @@
   };
   C.solid = solid;
   C.D_of = D_of;
+  // in a file: the wave itself; its density and the traps' potential follow from it
+  C.saving = {
+    not: [
+      "V",
+      "V0",
+      "n",
+      "P",
+      "xr",
+      "xi",
+      "yr",
+      "yi",
+      "cv",
+      "cx",
+      "img",
+    ].concat(["key", "vkey", "again", "shows"]),
+    short: ["R", "I"],
+  };
+  C.opened = function () {
+    this.potential();
+    for (let i = 0; i < this.n.length; i++)
+      this.n[i] = this.R[i] ** 2 + this.I[i] ** 2;
+  };
   SB.cold = C;
 })();

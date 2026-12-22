@@ -502,14 +502,22 @@ const Robots = (() => {
   // ---------------------------------------------------------------- moving
   function step(dt) {
     const mine = sync();
+    // eyes see carts, bars and blocks too
+    world.sight =
+      robots.some(({ bot }) => bot.eyes?.length) ||
+      ckt.comps.some((c) => c.type === "sonar")
+        ? RobotTouch.sight()
+        : [];
     if (!world.trees.length) return;
     const t0 = performance.now();
     world.g = g;
     owe = min(owe + dt, 0.06);
     let k = 0;
     slow = false;
-    while (owe >= H) {
-      owe -= H;
+    const K = Math.floor(owe / H + 1e-9);
+    owe -= K * H;
+    if (K) RobotTouch.run(world, K, H, one);
+    function one() {
       for (const { bot, main } of robots) {
         // no battery, no computer
         if (main.S.chip && bot.alive) main.S.chip.run(world.t, H);
@@ -523,6 +531,7 @@ const Robots = (() => {
       if (!(++k % 8) && performance.now() - t0 > 14) {
         slow = true;
         owe = 0;
+        return false;
       }
     }
     for (const T of world.trees) {
@@ -536,6 +545,16 @@ const Robots = (() => {
     }
     ms = performance.now() - t0;
   }
+  /** the bars and blocks a robot is close to, and the blocks those lean on */
+  function leansOn(touching) {
+    if (!world.trees.length) return [];
+    const list = RobotTouch.shared(world.trees),
+      soft = list.length && env.collide ? touching() : [];
+    if (soft.some(([B]) => list.includes(B)))
+      for (const [B] of soft) if (!list.includes(B)) list.push(B);
+    return list;
+  }
+  const mark = () => world.trees.length && RobotTouch.mark();
   // a hand on a robot or a box while it runs: a spring to the finger
   let hand = null;
   function pull() {
@@ -657,6 +676,8 @@ const Robots = (() => {
   }
   const isBolted = (c) => isJoint(c) && !c.S?.q?.on.length;
   return {
+    leansOn,
+    mark,
     PARTS,
     PIECES,
     SCREWED,
@@ -1889,6 +1910,51 @@ while True:
       );
       show(r);
       return [-2.45, 2.45, -0.6, 1.3];
+    },
+    "A rover on an obstacle course"() {
+      ckt.sun = 0;
+      addComp("slope", 0.6, 0, { w: 9, deg: 0, mu: 0.8 });
+      // a bob to knock aside
+      const a = addPart("anchor", { props: { x: -1.7, y: 1.35 } }),
+        b = addPart("rod", { parent: a.id, props: { l: 1.1, m: 0.4 } });
+      state[`${b.id}:th`] = { q: 0, w: 0 };
+      // a rope that hangs in the way
+      const top = addComp("joint", -0.7, 1.2, { hold: "pin" }),
+        end = addComp("joint", -0.7, 0.16, { m: 0.05 });
+      addComp(
+        "cord",
+        0,
+        0,
+        { d: 12, slack: 0, mat: "nylon" },
+        { a: top.id, b: end.id }
+      );
+      // soft ground
+      addComp("jelly", 0.6, 0.03, { w: 1, h: 0.06, E: 60, tau: 10 });
+      // and a cart to push
+      const c = addPart("cart", {
+        props: { y: 0.38, w: 0.7, h: 0.3, M: 1.5, b: 1.5 },
+      });
+      state[`${c.id}:x`] = { q: 2.5, w: 0 };
+      const r = Robots.kit("rover", -2.9, 0, {
+        code: `# straight through, whatever is in the way, then back
+while travelled() < 5.6 and time() < 20:
+    drive(100 * (0.45 - speed()) + 30)
+    wait(0.01)
+drive(0)
+print("here")
+wait(1)
+while travelled() > 0.1 and time() < 40:
+    drive(100 * (-0.45 - speed()) - 30)
+    wait(0.01)
+drive(0)`,
+      });
+      note(
+        "A rover on an obstacle course",
+        `Everything here pushes back: the bob swings away, the rope drapes over the robot, the soft block gives way under its wheels, the cart is pushed along.
+        <ul><li>Make the bob or the cart heavier, and see who wins.</li><li>Make the block softer: its Young's modulus is in the panel.</li></ul>`
+      );
+      show(r);
+      return [-3.6, 5.3, -0.8, 2];
     },
     "A truck that collects iron"() {
       ckt.sun = 0;
