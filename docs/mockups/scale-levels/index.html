@@ -2694,6 +2694,11 @@
         readout: () => "",
       });
       LEVELS.push(only("quark", "Quark", 4e-15, -15));
+      LEVELS.splice(
+        LEVELS.findIndex((L) => L.key === "molecules"),
+        0,
+        only("cold", "Ultracold", 6e-6, -6)
+      );
       LEVELS.forEach((L) => L.reset());
       const ZMAX = 9.6,
         ZMIN = -15.4; // log10 of the view's width in metres
@@ -3354,6 +3359,7 @@
     <script src="sandbox/space.js"></script>
     <script src="sandbox/beam.js"></script>
     <script src="sandbox/cells.js"></script>
+    <script src="sandbox/cold.js"></script>
     <script src="sandbox/molecules.js"></script>
     <script src="sandbox/atom.js"></script>
     <script src="sandbox/bond.js"></script>
@@ -3366,8 +3372,10 @@
         if (SB[k].presets?.length) {
           const B = SB[k];
           B.o0 = JSON.stringify(B.o);
+          const view = B.view;
           B.runPreset = (f) => {
             Object.assign(B.o, JSON.parse(B.o0));
+            B.view = view;
             f();
           };
           B.runPreset(B.presets[0][1]);

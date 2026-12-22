@@ -110,6 +110,30 @@ the rings and shares only read off how many neighbours it has, how regular they 
 Checks: forces and torques equal the slope of the energy to 4 decimals; with no heat bath, energy holds to 4×10⁻⁵
 (argon) and 6×10⁻⁴ (water) of the kinetic energy over 2 ps.
 
+## Ultracold level, 10⁻⁶ m
+
+A few thousand atoms so cold that they share one wave. The Gross–Pitaevskii equation is solved on a 128 × 128 grid
+(split step with Fourier transforms); vortices, sound, stripes, tunnelling and the supersolid come out of it.
+
+| Checked against                          | Here             | Exact or expected              |
+| ---------------------------------------- | ---------------- | ------------------------------ |
+| Sloshing in the bowl (Kohn's theorem)    | 1.000002 ω       | ω                              |
+| Breathing of a flat gas                  | 2.00002 ω        | 2ω, exact in a plane           |
+| Virial theorem at rest                   | 6×10⁻⁵ to 2×10⁻⁴ | 0                              |
+| Energy while sloshing for 11 ms          | drifts 1×10⁻⁷    | 0                              |
+| Stripes when two clouds meet             | 2.774 µm         | 2.780 µm                       |
+| Three-turn current in a ring, ħ per atom | 3.0000           | 3                              |
+| Laser at 0.20, 0.35 of sound's speed     | no vortices      | no drag below a critical speed |
+| Laser at 0.55, 0.80 of it                | vortices         | drag above it                  |
+
+**Supersolid**: 60 000 dysprosium atoms. When the scattering length drops from 94 to 92 Bohr radii the smooth cloud turns into seven
+droplets that still share one wave. Settled in a slowly turning trap it carries 28% of a solid's angular momentum at
+92, 77% at 90, and nothing at 94, where it is a plain superfluid.
+
+Limits, also in the panel: the gas is flat and its thickness is the one with least energy at each moment; the warm gas
+is an ideal one that does not push the wave; the friction γ is a setting, larger in some examples than in experiments
+so things settle within seconds; vortices are marked only in the denser part of the gas.
+
 ## Quark level, 10⁻¹⁵ m
 
 - **Colour tubes.** Quarks are joined by a tube with a constant pull of 0.9 GeV/fm (the Lund string), plus the
