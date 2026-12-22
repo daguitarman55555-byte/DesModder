@@ -528,7 +528,7 @@ function drawOverlay(dtSim) {
   octx.setTransform(dpr, 0, 0, dpr, 0, 0);
   octx.clearRect(0, 0, W, H);
   if (!sys) return;
-  const m = mapper();
+  const m = Chips.world(mapper());
   flowClock.t += dtSim;
   try {
     Room.draw(m, dtSim);
@@ -537,6 +537,7 @@ function drawOverlay(dtSim) {
     const board = parts.filter((p) => p.type === "cart" && p.look === "exam");
     if (!board.length) for (const p of parts) if (p.pool > 0) drawPool(m, p);
     for (const p of board) drawExam(m, p, dtSim);
+    if (CartBuild.on) return;
     if (layers.water) drawWater(m, dtSim);
     drawLeaks(m);
     drawBalls(m);

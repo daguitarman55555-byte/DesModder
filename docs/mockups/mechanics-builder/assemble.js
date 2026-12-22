@@ -27,6 +27,14 @@ window.Assemble = (() => {
     return [...seen.values()];
   }
   const DOES = {
+    NAND: "Two transistors in a row: NAND, off only when both are on",
+    NOT: "A NAND with its inputs joined turns a signal round",
+    AND: "A NAND, turned round, is an AND",
+    OR: "Turn both inputs round first, and it is an OR",
+    NOR: "An OR, turned round",
+    XOR: "Four NANDs: on when just one input is on",
+    Latch: "Two NANDs hold each other: this remembers one bit",
+    "Flip-flop": "Two latches take the bit exactly when the clock goes up",
     "Full adder": "Five gates add two bits and a carry",
     Adder: "Eight full adders in a row; flipping B's bits subtracts",
     "Memory cell": "A flip-flop that keeps its bit until told to load",
@@ -61,7 +69,7 @@ window.Assemble = (() => {
       def.name,
       DOES[def.name] ?? def.name,
       // about ten things a second, and time to look
-      Math.min(9, 3.2 + 0.06 * (def.comps.length + def.wires.length)),
+      Math.min(9, 3.8 + 0.06 * (def.comps.length + def.wires.length)),
     ]);
 
   /** what goes on in each step: {part} or {comp, wires, more} */
@@ -88,6 +96,7 @@ window.Assemble = (() => {
 
   function start() {
     if (!can() || run) return;
+    if (CartBuild.can()) return CartBuild.start();
     const sheets = chipSheets();
     if (!sheets.length) return begin();
     startShow(sheets);
@@ -210,6 +219,7 @@ window.Assemble = (() => {
   }
   const FLY = 0.9;
   function step(real) {
+    CartBuild.step(real);
     if (!run) return;
     if (!run.hold || run.t < FLY + 0.8) run.t += real;
     const u = Math.min(1, run.t / FLY),
@@ -230,6 +240,7 @@ window.Assemble = (() => {
   }
   /** everything is back, exactly as it was before */
   function stop(play = false) {
+    CartBuild.stop(play);
     if (!run) return;
     const r = run;
     run = null;
@@ -306,7 +317,7 @@ window.Assemble = (() => {
   window.addEventListener(
     "keydown",
     (e) => {
-      if (run && e.key === "Escape") stop(true);
+      if ((run || CartBuild.on) && e.key === "Escape") stop(true);
     },
     true
   );
@@ -325,7 +336,7 @@ window.Assemble = (() => {
     can,
     chipSheets,
     get on() {
-      return !!run;
+      return !!run || CartBuild.on;
     },
     get run() {
       return run;

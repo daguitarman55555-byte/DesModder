@@ -14,6 +14,7 @@ const BASE = process.argv[2] || "http://localhost:8765/";
 const OUT = path.resolve(process.argv[3] || path.join(__dirname, "videos"));
 const ONLY = process.argv.slice(4);
 const FPS = 30;
+const CHECK = process.env.CHECK; // a quick rehearsal: a picture where the words change, no film
 const SIZE = { width: 1504, height: 846 };
 const ffmpeg = execFileSync("python", [
   "-c",
@@ -26,9 +27,9 @@ const FILMS = {
   async cart(d) {
     await d.build(
       "Cart in a bowl (final exam)",
-      "The final exam's cart, part by part"
+      "The final exam's cart, piece by piece"
     );
-    await d.say("All 14 parts are on: it runs, and gets its finished drawing");
+    await d.say("Every piece is on, and it runs");
     await d.wait(14);
   },
   async robot(d) {
@@ -60,6 +61,110 @@ const FILMS = {
     );
     await d.say("The program draws dots and runs the hoist up and down");
     await d.wait(16);
+  },
+  // a gate wired by hand, closed into a chip, and that chip used to make the next ones
+  async gate(d) {
+    await d.run(() => {
+      clearAll();
+      fitBounds([-4, 4, -2.3, 2.3]);
+      rebuild();
+      for (const b of document.querySelectorAll("#parts details"))
+        b.open = ["Your chips", "Sources", "Basic", "Electronics"].includes(
+          b.querySelector("summary").textContent
+        );
+    });
+    await d.say("A computer from nothing. First, one gate: a new, empty chip");
+    await d.wait(2.5);
+    await d.press("#newchip");
+    await d.wait(1.2);
+    await d.wide();
+    await d.say("A and B are its wires in, Q is its wire out");
+    await d.wait(2.5);
+    await d.say("Two transistors, a resistor, 5 volts and ground");
+    await d.place("nmos", 0, 0.5);
+    await d.place("nmos", 0, -4.5);
+    await d.place("resistor", 0, 5);
+    await d.turn();
+    await d.value("1000");
+    await d.place("high", 0, 8.5);
+    await d.turn(3);
+    await d.place("ground", 0, -8.5);
+    await d.drag("Q", 0, 2.5);
+    await d.say("Wire it: drag from pin to pin");
+    await d.wire(["high", 0], ["resistor", 1]);
+    await d.wire(["resistor", 0], ["nmos", 1]);
+    await d.wire(["nmos", 2], ["nmos:1", 1]);
+    await d.wire(["nmos:1", 2], ["ground", 0]);
+    await d.wire(["A", 0], ["nmos", 0]);
+    await d.wire(["B", 0], ["nmos:1", 0]);
+    await d.wire(["nmos", 1], ["Q", 0]);
+    await d.say("Try it: click a pin to switch it on");
+    await d.wait(1.5);
+    await d.tap("A");
+    await d.wait(1.5);
+    await d.tap("B");
+    await d.say("Both on, and the output goes off. That is a NAND gate");
+    await d.wait(3);
+    await d.press("button", "Draw it as");
+    await d.wait(1);
+    await d.name("NAND");
+    await d.say("Zoom out: it closes into a chip, with those pins");
+    await d.press("#sheetbar button.main");
+    await d.wait(3);
+
+    await d.say("Now a chip made of that chip: both inputs joined make NOT");
+    await d.press("#newchip");
+    await d.wait(1.2);
+    await d.erase("B");
+    await d.place("chip:NAND", 0, 0);
+    await d.wire(["A", 0], ["chip", 0]);
+    await d.wire(["A", 0], ["chip", 1]);
+    await d.wire(["chip", 2], ["Q", 0]);
+    await d.tap("A");
+    await d.wait(1.5);
+    await d.press("button", "Draw it as");
+    await d.name("NOT");
+    await d.press("#sheetbar button.main");
+    await d.wait(2);
+
+    await d.say("NAND and then NOT make AND");
+    await d.press("#newchip");
+    await d.wait(1.2);
+    await d.place("chip:NAND", -2.5, 0);
+    await d.place("chip:NOT", 3.5, 0);
+    await d.wire(["A", 0], ["chip", 0]);
+    await d.wire(["B", 0], ["chip", 1]);
+    await d.wire(["chip", 2], ["chip:1", 0]);
+    await d.wire(["chip:1", 1], ["Q", 0]);
+    await d.tap("A");
+    await d.tap("B");
+    await d.wait(2);
+    await d.press("button", "Draw it as");
+    await d.name("AND");
+    await d.press("#sheetbar button.main");
+    await d.wait(2.5);
+  },
+  // the same again and again, up to a computer, and then down through all of it
+  async ladder(d) {
+    const top = "A computer from one gate (NAND)";
+    await d.build(top, "The same again and again, up to a whole computer");
+    await d.say("982 NAND gates, working out Fibonacci numbers");
+    await d.wait(8);
+    await d.say("Zoom in on a register, and go on zooming");
+    for (const [name, words] of [
+      ["Register A", "A register: eight memory cells"],
+      ["Memory cell", "A memory cell: gates and a flip-flop"],
+      ["Flip-flop", "A flip-flop: two latches"],
+      ["Latch", "A latch: four NANDs that hold a bit"],
+      ["NAND", "A NAND: two transistors, still running"],
+    ]) {
+      await d.into(name);
+      await d.say(words);
+      await d.wait(2.5);
+    }
+    await d.say("And all the way out again");
+    await d.out();
+    await d.wait(4);
   },
   async cpu(d) {
     await d.build("CPU made of gates (Fibonacci)", "A CPU, from the gates up");
@@ -111,6 +216,7 @@ async function film(browser, name) {
       border:2px solid #dd6b20;background:rgba(221,107,32,.35);z-index:99999;pointer-events:none;box-sizing:border-box}
       #__cap{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;z-index:99998;pointer-events:none;
       background:#1a202c;color:#fff;border-radius:8px;padding:9px 14px;font:600 17px/1.3 system-ui,sans-serif}
+      body:has(#sheetbar) #__cap{bottom:78px}
       #__cap:empty{display:none}`;
     document.head.append(s);
     for (const id of ["__dot", "__cap"])
@@ -139,6 +245,8 @@ async function film(browser, name) {
       __tick(ms / 2);
       __tick(ms / 2);
     }, 1000 / FPS);
+    frames++;
+    if (CHECK) return;
     const jpg = await page.screenshot({
       type: "jpeg",
       quality: 88,
@@ -147,18 +255,26 @@ async function film(browser, name) {
     });
     if (!ff.stdin.write(jpg))
       await new Promise((r) => ff.stdin.once("drain", r));
-    frames++;
   };
   const d = {
-    say: (t) => page.evaluate((x) => (__cap.textContent = x), t),
+    say: async (t) => {
+      if (CHECK)
+        await page.screenshot({
+          path: path.join(
+            OUT,
+            `${name}-${String(frames).padStart(5, "0")}.png`
+          ),
+        });
+      await page.evaluate((x) => (__cap.textContent = x), t);
+    },
     run: (f) => page.evaluate(f),
     wait: async (s) => {
       for (let i = 0; i < s * FPS; i++) await shoot();
     },
-    click: async (x, y) => {
+    move: async (x, y, n = 16) => {
       const [a, b] = at;
-      for (let i = 1; i <= 16; i++) {
-        const u = i / 16,
+      for (let i = 1; i <= n; i++) {
+        const u = i / n,
           e = u * u * (3 - 2 * u);
         at = [a + (x - a) * e, b + (y - b) * e];
         await page.mouse.move(...at);
@@ -171,10 +287,249 @@ async function film(browser, name) {
         );
         await shoot();
       }
+    },
+    click: async (x, y) => {
+      await d.move(x, y);
       await page.mouse.down();
       await shoot();
       await page.mouse.up();
       await shoot();
+    },
+    /** a button, by selector and by how its words begin */
+    press: async (css, words = "") => {
+      const p = await page.evaluate(
+        (q, w) => {
+          const b = [...document.querySelectorAll(q)].find(
+            (x) => x.offsetParent && x.textContent.startsWith(w)
+          );
+          if (!b) return null;
+          b.scrollIntoView({ block: "center" });
+          const r = b.getBoundingClientRect();
+          return [r.left + r.width / 2, r.top + r.height / 2];
+        },
+        css,
+        words
+      );
+      if (!p) throw Error(`${name}: no ${css} ${words}`);
+      await d.click(...p);
+    },
+    /** from the palette onto the open sheet, x and y in its grid steps */
+    place: async (type, x, y) => {
+      const from = await page.evaluate((q) => {
+        const el = document.querySelector(
+          `.part[data-part="${CSS.escape(q)}"]`
+        );
+        el.scrollIntoView({ block: "center" });
+        const r = el.getBoundingClientRect();
+        return [r.left + r.width / 2, r.top + r.height / 2];
+      }, type);
+      await d.move(...from, 12);
+      // the browser's own picture of a dragged part is not in its screenshots
+      await page.evaluate((q) => {
+        const cv = document.querySelector(
+            `.part[data-part="${CSS.escape(q)}"] canvas`
+          ),
+          c = document.createElement("canvas");
+        c.id = "__held";
+        [c.width, c.height] = [cv.width, cv.height];
+        c.getContext("2d").drawImage(cv, 0, 0);
+        c.style.cssText =
+          "position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) scale(1.5)";
+        __dot.append(c);
+      }, type);
+      const to = await d.at(x, y);
+      await d.move(...to, 20);
+      await page.evaluate(
+        (q, X, Y) => {
+          document.getElementById("__held").remove();
+          const dataTransfer = new DataTransfer();
+          dataTransfer.setData("text/plain", "c:" + q);
+          calcHost.dispatchEvent(
+            new DragEvent("drop", {
+              bubbles: true,
+              cancelable: true,
+              clientX: X,
+              clientY: Y,
+              dataTransfer,
+            })
+          );
+        },
+        type,
+        ...to
+      );
+      await d.wait(0.2);
+    },
+    at: (x, y) =>
+      page.evaluate(
+        (X, Y) => {
+          // from the middle between the sheet's pins
+          const L = (n) => sheet().comps.find((c) => c.props.name === n),
+            z = calc.mathToPixels({
+              x: (L("A").x + L("Q").x) / 2 + X * ckt.u,
+              y: L("A").y + (Y - 2) * ckt.u,
+            }),
+            h = calcHost.getBoundingClientRect();
+          return [h.left + z.x, h.top + z.y];
+        },
+        x,
+        y
+      ),
+    /** where a pin is: a part's type (":1" for the second of them) or a pin's name */
+    pin: async ([who, k]) => {
+      const p = await page.evaluate(
+        (w, i) => {
+          const [type, n = 0] = w.split(":"),
+            all = sheet().comps,
+            c =
+              all.find((q) => q.type === "label" && q.props.name === w) ??
+              all.filter((q) => q.type === type)[n];
+          if (!c) return null;
+          const [x, y] =
+              i < 0
+                ? [c.x + (c.props.side ?? 0) * 1.2 * ckt.u, c.y]
+                : pinAt(c, i),
+            z = calc.mathToPixels({ x, y }),
+            h = calcHost.getBoundingClientRect();
+          return [h.left + z.x, h.top + z.y];
+        },
+        who,
+        k
+      );
+      if (!p) throw Error(`${name}: no pin ${who}`);
+      return p;
+    },
+    wire: async (from, to) => {
+      const n = () => page.evaluate(() => sheet().wires.length),
+        was = await n();
+      await d.move(...(await d.pin(from)), 10);
+      await page.mouse.down();
+      await d.move(...(await d.pin(to)), 16);
+      await page.mouse.up();
+      await d.wait(0.15);
+      if ((await n()) !== was + 1) {
+        if (CHECK)
+          await page.screenshot({ path: path.join(OUT, "failed.png") });
+        throw Error(`${name}: ${from} to ${to} failed`);
+      }
+    },
+    turn: async (n = 1) => {
+      for (let i = 0; i < n; i++) await page.keyboard.press("r");
+      await d.wait(0.3);
+    },
+    /** steps back a little, so the captions cover nothing */
+    wide: async () => {
+      await d.run(() => {
+        const w = view[1] - view[0],
+          h = view[3] - view[2];
+        Chips.glide(
+          [
+            view[0] - w / 9,
+            view[1] + w / 9,
+            view[2] - h / 5.5,
+            view[3] + h / 25,
+          ],
+          0.6
+        );
+      });
+      await d.wait(0.7);
+    },
+    /** moves a pin by some grid steps */
+    drag: async (who, x, y) => {
+      const p = await d.pin([who, -1]),
+        [a, b] = await d.at(0, 0),
+        [e, f] = await d.at(x, y);
+      await d.move(...p, 12);
+      await page.mouse.down();
+      await d.move(p[0] + e - a, p[1] + f - b, 12);
+      await page.mouse.up();
+      await d.wait(0.2);
+    },
+    /** types into the first box of the chosen part's panel */
+    value: async (words) => {
+      await d.press("#panel table.props input");
+      await page.evaluate(() => document.activeElement.select?.());
+      for (const ch of words) {
+        await page.keyboard.type(ch);
+        await d.wait(0.1);
+      }
+      await page.keyboard.press("Enter");
+      await page.evaluate(() => document.activeElement.blur());
+      await d.wait(0.5);
+    },
+    tap: async (who) => {
+      await d.click(...(await d.pin([who, -1])));
+      await d.wait(0.4);
+    },
+    erase: async (who) => {
+      const n = await page.evaluate(() => sheet().comps.length);
+      await page.evaluate((w) => {
+        ckt.sel = new Set([sheet().comps.find((c) => c.props.name === w).id]);
+      }, who);
+      await d.wait(0.5);
+      await page.keyboard.press("Delete");
+      await d.wait(0.3);
+      if ((await page.evaluate(() => sheet().comps.length)) !== n - 1)
+        throw Error(`${name}: ${who} is still there`);
+    },
+    name: async (words) => {
+      await d.press("#sheetbar input");
+      await page.evaluate(() =>
+        document.querySelector("#sheetbar input").select()
+      );
+      for (const ch of words) {
+        await page.keyboard.type(ch);
+        await d.wait(0.1);
+      }
+      await page.keyboard.press("Enter");
+      await d.wait(0.4);
+      const is = await page.evaluate(() => sheet().name);
+      if (is !== words) throw Error(`${name}: it is called ${is}`);
+    },
+    /** turn the wheel over a chip until the sheet inside it is the open one */
+    into: async (who) => {
+      const depth = () => page.evaluate(() => ckt.path.length),
+        was = await depth(),
+        p = await page.evaluate((w) => {
+          const X = (view[0] + view[1]) / 2,
+            Y = (view[2] + view[3]) / 2,
+            far = (c) => Math.hypot(c.x - X, c.y - Y),
+            c = sheet()
+              .comps.filter((q) => q.type === "chip" && q.props.def.name === w)
+              .sort((a, b) => far(a) - far(b))[0],
+            z = calc.mathToPixels({ x: c.x, y: c.y }),
+            h = calcHost.getBoundingClientRect();
+          return [h.left + z.x, h.top + z.y];
+        }, who);
+      await d.move(...p, 14);
+      for (let i = 0; i < 400 && (await depth()) === was; i++) {
+        await page.mouse.wheel({ deltaY: -60 });
+        await shoot();
+      }
+      if ((await depth()) === was) throw Error(`${name}: never entered ${who}`);
+      // and on until it fills the window
+      await d.run(() => {
+        const s = sheet().comps,
+          x = s.map((c) => c.x),
+          y = s.map((c) => c.y),
+          cx = (Math.min(...x) + Math.max(...x)) / 2,
+          cy = (Math.min(...y) + Math.max(...y)) / 2,
+          r = calcHost.clientHeight / calcHost.clientWidth,
+          w = Math.max(
+            (Math.max(...x) - Math.min(...x)) / 2 + 5 * ckt.u,
+            ((Math.max(...y) - Math.min(...y)) / 2 + 4 * ckt.u) / r
+          );
+        Chips.glide([cx - w, cx + w, cy - w * r, cy + w * r], 0.8);
+      });
+      await d.wait(0.9);
+    },
+    out: async () => {
+      const home = () =>
+        page.evaluate(() => !ckt.path.length && view[1] - view[0] > 20);
+      for (let i = 0; i < 700 && !(await home()); i++) {
+        await page.mouse.wheel({ deltaY: 90 });
+        await shoot();
+      }
+      if (!(await home())) throw Error(`${name}: never came out`);
     },
     /** open an example, press its button, and film until the last part is on */
     build: async (preset, title) => {
@@ -230,6 +585,7 @@ async function film(browser, name) {
     },
   };
   await FILMS[name](d);
+  if (CHECK) await d.say("");
   ff.stdin.end();
   await new Promise((r) => ff.on("close", r));
   await page.close();

@@ -364,6 +364,9 @@ air density for the whole board. The air is not heated by blasts, only by flames
 - _Watch it being built_ (`assemble.js`), on every example: its parts go on one at a time from
   their place in the palette, with their numbers in the panel; chips first, from the gates up.
   Each step is a real system that _Play_ runs. `record-assembly.cjs` films it.
+- The exam cart is put together by hand (`cart-build.js`): forty-odd pieces, each carried from
+  the palette to its place in the cart's one drawing, springs and wires pulled from end to end.
+  The numbers are the finished cart's from the start; it stands still until the last piece is on.
 
 ## Not yet
 
@@ -382,9 +385,16 @@ transistors); `circuit.js` is the editor and the tie to the machines.
 - **Wires.** Let go on a pin, on another wire (joins them) or on empty space (a
   dot to go on from). Shift takes a whole group D0, D1, D2… at once. _Named
   wires_ with the same name are one wire.
-- **Chips.** Shift-drag a box around parts, name it, _Make a chip_. Its named
-  wires are its pins. Double-click looks inside that copy while it runs; Escape
-  comes back. Changing one changes every copy. Chips stay in the browser.
+- **Chips** (`chips.js`). _+ New chip_ opens an empty sheet with pins A and B in and Q out;
+  _+ In_ and _+ Out_ add more. Click an in-pin to switch it on; the panel shows the truth
+  table, and says when it is a known gate's, so the chip can be drawn as one. Zoom out, or
+  _Done_, and the sheet closes into a chip with those pins, ready for the next one. Zoom in on
+  any chip, or double-click it, and its sheet opens, running. Changing one changes every copy.
+  Chips stay in the browser. Shift-drag a box round parts and _Make a chip_ does it the other
+  way round: what nothing in the group drives becomes an input.
+- **From its table.** A chip without memory can be worked out from its truth table, so that
+  thousands run. The copy that is open always runs its real parts. Off unless ticked: a table
+  knows on and off, not how much current an output can give.
 - **Keys.** R turns, Ctrl+D copies, Delete deletes, Ctrl+Z undoes.
 - **Machines.** A motor turns its own flywheel or anything in the mechanics that
   turns or rolls. It adds K·i, its rotor's inertia and its friction to that
@@ -407,12 +417,16 @@ out.
 
 ### CPU, computer and GPU
 
-Four presets in `circuit-chips.js`. _Watch it being built_ draws every chip from
+Five presets in `circuit-chips.js`. _Watch it being built_ draws every chip from
 the first gate up, then puts them together.
 
 - **A gate made of transistors.** Two MOSFETs and a resistor, powered by a water
   wheel and a battery: NAND, beside the ready-made one. The solver limits a
   MOSFET's steps as SPICE does; without that, a pair with a free middle never settled.
+- **A computer from one gate (NAND).** The CPU below with every gate, latch and flip-flop
+  made of NANDs, 982 of them, and the NAND of two MOSFETs: 3661 parts. It shows the same
+  numbers as the ready-made gates. Zoom in: register, memory cell, flip-flop, latch, NAND,
+  transistors. Its memories and the drivers that share the bus are ready made.
 - **CPU made of gates.** 8 bits, one bus, after the SAP-1 of Malvino and Ben
   Eater: 1160 parts. Fetch takes two steps; the control chip looks up the rest
   by instruction, step and flags. Instructions: NOP, LDA, ADD, SUB, STA, LDI,

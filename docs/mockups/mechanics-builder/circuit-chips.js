@@ -1021,6 +1021,210 @@ function gpuSheet(f = 700) {
   );
   return [list, wires];
 }
+// ---------------------------------------------------------------- everything from one gate
+const pinIn = (name, x, y) => [
+    name,
+    "label",
+    x,
+    y,
+    { name, pin: "in", side: -1 },
+  ],
+  pinOut = (name, x, y) => [name, "label", x, y, { name, pin: "out", side: 1 }];
+/**
+ * The ladder of Nand to Tetris: two transistors make a NAND, NANDs make every other gate and the
+ * bit of memory. Each is drawn as the gate it is, and each NAND is worked out from its truth
+ * table until someone looks into it: then its transistors run.
+ */
+function gateLadder() {
+  const gate = (name, look, list, wires) => {
+    const ins = list.filter((x) => x[4]?.pin === "in").map((x) => x[0]),
+      outs = list.filter((x) => x[4]?.pin === "out").map((x) => x[0]);
+    return Object.assign(defineChip(name, ins, outs, list, wires), { look });
+  };
+  gate(
+    "NAND",
+    "nand",
+    [
+      pinIn("A", -9, 0),
+      pinIn("B", -9, -6),
+      ["v", "high", 0, 10, {}, { r: 3 }],
+      ["r", "resistor", 0, 6, { R: 1000 }, { r: 1 }],
+      ["q1", "nmos", 0, 0],
+      ["q2", "nmos", 0, -6],
+      ["g", "ground", 0, -10],
+      pinOut("Q", 8, 3),
+    ],
+    [
+      ["v.0", "r.1"],
+      ["r.0", "q1.1"],
+      ["q1.2", "q2.1"],
+      ["q2.2", "g.0"],
+      ["A.0", "q1.0"],
+      ["B.0", "q2.0"],
+      ["q1.1", "Q.0"],
+    ]
+  ).fast = { type: "nand" };
+  gate(
+    "NOT",
+    "not",
+    [pinIn("A", -8, 0), ["n", "!NAND", 0, 0], pinOut("Q", 7, 0)],
+    [
+      ["A.0", "n.0"],
+      ["A.0", "n.1"],
+      ["n.2", "Q.0"],
+    ]
+  );
+  gate(
+    "AND",
+    "and",
+    [
+      pinIn("A", -9, 2),
+      pinIn("B", -9, -2),
+      ["n", "!NAND", -1, 0],
+      ["i", "!NOT", 6, 0],
+      pinOut("Q", 12, 0),
+    ],
+    [
+      ["A.0", "n.0"],
+      ["B.0", "n.1"],
+      ["n.2", "i.0"],
+      ["i.1", "Q.0"],
+    ]
+  );
+  gate(
+    "OR",
+    "or",
+    [
+      pinIn("A", -9, 3),
+      pinIn("B", -9, -3),
+      ["a", "!NOT", -2, 3],
+      ["b", "!NOT", -2, -3],
+      ["n", "!NAND", 6, 0],
+      pinOut("Q", 12, 0),
+    ],
+    [
+      ["A.0", "a.0"],
+      ["B.0", "b.0"],
+      ["a.1", "n.0"],
+      ["b.1", "n.1"],
+      ["n.2", "Q.0"],
+    ]
+  );
+  gate(
+    "NOR",
+    "nor",
+    [
+      pinIn("A", -9, 2),
+      pinIn("B", -9, -2),
+      ["o", "!OR", -1, 0],
+      ["i", "!NOT", 6, 0],
+      pinOut("Q", 12, 0),
+    ],
+    [
+      ["A.0", "o.0"],
+      ["B.0", "o.1"],
+      ["o.2", "i.0"],
+      ["i.1", "Q.0"],
+    ]
+  );
+  gate(
+    "XOR",
+    "xor",
+    [
+      pinIn("A", -14, 5),
+      pinIn("B", -14, -5),
+      ["n", "!NAND", -6, 0],
+      ["a", "!NAND", 2, 4],
+      ["b", "!NAND", 2, -4],
+      ["o", "!NAND", 10, 0],
+      pinOut("Q", 16, 0),
+    ],
+    [
+      ["A.0", "n.0"],
+      ["B.0", "n.1"],
+      ["A.0", "a.0"],
+      ["B.0", "b.1"],
+      ["n.2", "a.1"],
+      ["n.2", "b.0"],
+      ["a.2", "o.0"],
+      ["b.2", "o.1"],
+      ["o.2", "Q.0"],
+    ]
+  );
+  // two NANDs hold each other; two more let a new bit in while “open” is on
+  gate(
+    "Latch",
+    "dff",
+    [
+      pinIn("D", -12, 4),
+      pinIn("open", -12, -4),
+      ["s", "!NAND", -4, 3],
+      ["r", "!NAND", -4, -5],
+      ["k", "!NAND", 6, -4],
+      ["q", "!NAND", 6, 2],
+      pinOut("Q", 14, 2),
+      pinOut("Q̄", 14, -4),
+    ],
+    [
+      ["D.0", "s.0"],
+      ["open.0", "s.1"],
+      ["s.2", "r.0", [1]],
+      ["open.0", "r.1"],
+      ["s.2", "q.0"],
+      ["r.2", "k.1"],
+      ["k.2", "q.1", [1]],
+      ["q.2", "k.0", [1.8]],
+      ["q.2", "Q.0"],
+      ["k.2", "Q̄.0"],
+    ]
+  );
+  gate(
+    "Flip-flop",
+    "dff",
+    [
+      pinIn("D", -12, 3),
+      pinIn("clk", -12, -4),
+      ["i", "!NOT", -6, -4],
+      ["m", "!Latch", 0, 2],
+      ["s", "!Latch", 9, 2],
+      pinOut("Q", 15, 3),
+      pinOut("Q̄", 15, 1),
+    ],
+    [
+      ["D.0", "m.0"],
+      ["clk.0", "i.0"],
+      ["i.1", "m.1"],
+      ["m.2", "s.0"],
+      ["clk.0", "s.1", [2]],
+      ["s.2", "Q.0"],
+      ["s.3", "Q̄.0"],
+    ]
+  );
+}
+/** every ready-made gate in every chip becomes one from the ladder */
+function fromLadder() {
+  const mine = new Set([
+      "NAND",
+      "NOT",
+      "AND",
+      "OR",
+      "NOR",
+      "XOR",
+      "Latch",
+      "Flip-flop",
+    ]),
+    as = { dff: "Flip-flop" };
+  for (const def of ckt.defs.values()) {
+    if (mine.has(def.name)) continue;
+    for (const c of def.comps) {
+      const to = as[c.type] ?? c.type.toUpperCase();
+      if (!mine.has(to)) continue;
+      c.type = "chip";
+      c.props = { def: ckt.defs.get(to) };
+    }
+  }
+}
+
 const CIRCUIT_PRESETS = {
   "Four ways to make power": () => {
     ckt.sun = 1000;
@@ -1148,6 +1352,42 @@ const CIRCUIT_PRESETS = {
         <li>Slow it down: click the clock and set 2 Hz.</li>
         <li>Its program is in the RAM chip: look inside, click the memory, and edit the bytes.</li></ul>
         The two memories are ready-made parts, as they are on his boards; everything else is gates.`,
+    };
+    return [-9.5, 12.5, -11.4, 10.4];
+  },
+  "A computer from one gate (NAND)": () => {
+    gateLadder();
+    gateChips();
+    outputChip();
+    ramChip(FIBONACCI);
+    fromLadder();
+    const [list, wires] = cpuSheet(CPU_MODULES);
+    drawing(
+      [...list, ["ck", "clock", -26, 29, { f: 20 }]],
+      [
+        ...wires,
+        ["ck.0", "#clk"],
+        ...upTo(4, (i) => [`mar.Q${i}`, `ram.A${i}`, [-7 + i]]),
+      ]
+    );
+    const count = (def) =>
+        def.name === "NAND"
+          ? 1
+          : def.comps.reduce(
+              (n, c) => n + (c.type === "chip" ? count(c.props.def) : 0),
+              0
+            ),
+      all = ckt.comps.reduce(
+        (n, c) => n + (c.type === "chip" ? count(c.props.def) : 0),
+        0
+      );
+    presetNote = {
+      title: "A computer from one gate",
+      html: `Two transistors make a NAND. NANDs make every other gate, and a loop of them remembers a bit. Bits make registers, and registers and adders make a computer: ${all} NANDs, working out Fibonacci numbers.
+        <ul><li><b>Zoom in on any chip</b> and go on zooming: chip, memory cell, flip-flop, latch, NAND, and the transistors.</li>
+        <li>Zoom out, and each closes into a chip again.</li>
+        <li><b>+ New chip</b>, at the bottom left, starts one of your own.</li></ul>
+        The two memories and the drivers that share the bus are ready made. A NAND is worked out from its truth table until you look into it; then its transistors run.`,
     };
     return [-9.5, 12.5, -11.4, 10.4];
   },

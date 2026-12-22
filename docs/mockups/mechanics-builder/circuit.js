@@ -101,7 +101,9 @@ const wirePath = (W, s = sheet()) => {
 };
 /** half width and height of what is drawn, in grid steps, before turning */
 function sizeOf(c) {
-  if (c.type === "label") return [0.35, 0.35];
+  if (c.type === "label") return c.props.pin ? [3, 0.8] : [0.35, 0.35];
+  if (c.type === "chip" && Circuit.looksLike(c.props.def))
+    return c.props.def.look === "dff" ? [1.4, 1.6] : [1.4, 1];
   if (Optics.has(c)) return opticBox(c);
   if (Frames.has(c)) return Frames.box(c);
   if (Extra.has(c)) return Extra.box(c);
@@ -138,6 +140,11 @@ const inside = (c, at) => {
     [a, b] = TURN[(c.r ?? 0) % 4],
     dx = (at[0] - c.x) / ckt.u,
     dy = (at[1] - c.y) / ckt.u;
+  if (c.props.pin) {
+    // its tag lies to one side of the pin
+    const out = c.props.pin === "in" ? -dx : dx;
+    return out > -0.3 && out < 3.2 && Math.abs(dy) <= hy;
+  }
   return Math.abs(a * dx + b * dy) <= hx && Math.abs(a * dy - b * dx) <= hy;
 };
 
@@ -252,6 +259,9 @@ function makeChip(name) {
       }
     }
   }
+  Chips.direct(def);
+  for (const a of asPin.values())
+    a.name = def.comps.find((c) => c.id === a.id).props.name;
   def.ports = portsOf(def);
   ckt.defs.set(name, def);
   const mid = (k) =>
@@ -287,25 +297,8 @@ function makeChip(name) {
   keepChips();
   renderPanel();
 }
-/** look inside a chip while it runs; Escape comes back out */
-function openChip(chip) {
-  document.getElementById("hint").style.display = "none";
-  ckt.path.push({ chip, view: [...view] });
-  ckt.sel.clear();
-  ckt.selWire = null;
-  fitCircuit();
-  renderPanel();
-}
-function closeChip() {
-  const { chip, view: v } = ckt.path.pop();
-  if (!ckt.path.length) document.getElementById("hint").style.display = "";
-  refreshChip(chip.props.def);
-  rewire();
-  ckt.sel = new Set([chip.id]);
-  fitBounds([v[0], v[1], v[2], v[3]]);
-  keepChips();
-  renderPanel();
-}
+/** look inside a chip while it runs, and come back out: chips.js moves the view */
+let openChip, closeChip;
 function circuitBox(s = sheet()) {
   let b = [Infinity, -Infinity, Infinity, -Infinity];
   for (const c of s.comps) {
@@ -346,6 +339,8 @@ function pack(s = ckt) {
       name: d.name,
       ports: d.ports,
       order: d.order,
+      look: d.look,
+      fast: d.fast,
       ...lean(d),
     })),
   });
@@ -355,7 +350,7 @@ function unpack(text, onlyChips = false) {
   // each drawing keeps its identity, so opened chips stay open after an undo
   for (const d of o.defs) {
     const def = ckt.defs.get(d.name) ?? {};
-    Object.assign(def, d);
+    Object.assign(def, { look: undefined, fast: undefined }, d);
     ckt.defs.set(d.name, def);
   }
   const link = (s) => {
@@ -413,16 +408,26 @@ function rewire() {
   ckt.wires = ckt.wires.filter((W) => every.has(W[0][0]) && every.has(W[1][0]));
   Hydro.wire();
   Tunnel.sweep();
-  const wet = soak(); // what a liquid joins
+  const wet = soak(), // what a liquid joins
+    hands = window.Chips?.hands() ?? { comps: [], wires: [] };
+  circuitEnv.open = new Set(
+    ckt.path.map((_, i, all) =>
+      all
+        .slice(0, i + 1)
+        .map((p) => p.chip.id)
+        .join("/")
+    )
+  );
   ckt.board = live.length
     ? new Circuit.Board(
-        [...live, ...wet.comps],
+        [...live, ...wet.comps, ...hands.comps],
         [
           ...ckt.wires.filter(
             (W) =>
               ids.has(W[0][0]) && ids.has(W[1][0]) && !Hydro.net.hoses.has(W)
           ),
           ...wet.wires,
+          ...hands.wires,
         ],
         circuitEnv
       )
@@ -695,7 +700,8 @@ function placeCircuit(type, m) {
   let c;
   const raw = m;
   m = { x: snap(m.x), y: snap(m.y) };
-  if (type.startsWith("chip:")) {
+  if (type.startsWith("pin:")) c = Chips.addPin(type.slice(4), m);
+  else if (type.startsWith("chip:")) {
     const def = ckt.defs.get(type.slice(5));
     if (!def) return;
     if (ckt.path.some((p) => contains(def, p.chip.props.def))) {
@@ -714,13 +720,14 @@ function placeCircuit(type, m) {
         ? Robots.put(type, raw)
         : addComp(type, m.x, m.y);
     if (type === "label") c.props.name = "";
+    if (c.type === "chip" && !playing) syncPlay();
   }
   ckt.sel = new Set(
     type in Robots.KITS ? Robots.matesOf(c).map((o) => o.id) : [c.id]
   );
   ckt.selWire = null;
   selected = null;
-  rewire();
+  editedCircuit();
   renderPanel();
 }
 /** one end for water and the other for current? */
@@ -952,6 +959,7 @@ function circuitUp(e) {
       return true;
     }
     ckt.last = c && { id: c.id, t: e.timeStamp };
+    if (c?.props.pin === "in") Chips.toggle(c);
     if (c?.type === "switch" && stateOf(c)) press(c, !stateOf(c).closed);
     if (c?.type === "valve") {
       remember();
@@ -1173,11 +1181,13 @@ function netOf([id, k]) {
 function drawCircuit(m, dt) {
   const s = sheet();
   if (ckt.path.length) {
-    octx.fillStyle = "#fffefb";
-    octx.fillRect(0, 0, calcHost.clientWidth, calcHost.clientHeight);
+    m = mapper();
+    m.dt = dt;
+    Chips.drawAround(m);
   }
   m.dt = dt;
-  drawTapWater(m);
+  if (show?.out > 0) return Chips.drawTray(show.done);
+  if (!ckt.path.length) drawTapWater(m);
   if (!ckt.path.length) {
     drawTubs(m, dt);
     drawWaterTanks(m);
@@ -1253,18 +1263,9 @@ function drawCircuit(m, dt) {
   drawPartFields(m, k);
   drawLinks(m, k);
   if (cdrag?.moved) drawDraft(m, k);
-  if (show) drawCaption();
-  else if (ckt.path.length) {
-    octx.fillStyle = INK;
-    octx.font = "600 14px system-ui";
-    octx.textAlign = "left";
-    octx.fillText(
-      "Inside " +
-        ckt.path.map((p) => p.chip.props.def.name).join(" › ") +
-        "   (Esc: back out)",
-      16,
-      24
-    );
+  if (show) {
+    Chips.drawTray(show.done);
+    drawCaption();
   }
 }
 function drawDraft(m, k) {
@@ -1401,7 +1402,7 @@ function buildOrder(s) {
 function startShow(sheets) {
   const kept = [...view];
   playing = false;
-  show = { sheets, t: 0, at: -1, view: kept };
+  show = { sheets, t: 0, at: -1, view: kept, out: 0, done: [] };
   document.getElementById("hint").style.display = "none";
   showAt(0);
 }
@@ -1434,10 +1435,17 @@ function showAt(t) {
     if (def) fitCircuit();
     else fitBounds(show.view);
     show.order = buildOrder(sheet());
+    show.done = show.sheets
+      .slice(0, i)
+      .map(([n]) => ckt.defs.get(n))
+      .filter(Boolean);
   }
+  // done, a sheet closes into its chip
+  const close = name ? 1.1 : 0;
+  show.out = close ? Math.max(0, (t - from - secs + close) / close) : 0;
   // the last bit of each sheet's time is for looking at it
   const n = show.order.length,
-    p = Math.min(1, (t - from) / (secs - 1.2)) * n;
+    p = Math.min(1, (t - from) / (secs - 1 - close)) * n;
   show.parts = new Set();
   show.wires = new Map();
   for (let k = 0; k < Math.min(n, Math.ceil(p)); k++) {
@@ -1710,7 +1718,9 @@ const SYM = {
     line(c, 0.8, 0, 2, 0);
     line(c, 0, 1, 0, 0.38);
   },
-  high(c) {
+  high(c, o) {
+    // the bar stays on top, whichever way the pin points
+    if ((o?.r ?? 0) % 2) return line(c, 1, 0, 0, 0), line(c, 0, -0.5, 0, 0.5);
     line(c, 1, 0, 0, 0, 0, 0.5);
     line(c, -0.5, 0.5, 0.5, 0.5);
   },
@@ -1849,16 +1859,18 @@ function drawComp(m, c, k) {
   if (Optics.has(c)) return drawOptic(c, X, Y, m);
   if (Frames.has(c) || Extra.has(c) || Robots.has(c)) return; // drawn before the wires
   if (c.type === "tunnel") return Tunnel.draw(c, X, Y, k, m.dt ?? 0);
+  if (c.props.pin) return Chips.drawPin(m, c, k);
   const S = stateOf(c),
     [a, b] = TURN[(c.r ?? 0) % 4],
-    on = ckt.sel.has(c.id);
+    on = ckt.sel.has(c.id),
+    look = c.type === "chip" && Circuit.looksLike(c.props.def);
   if (c.type === "pgauge" && S) S.p = Hydro.pressure(c, 0);
   octx.save();
   octx.transform(a * k, -b * k, -b * k, -a * k, X, Y);
   octx.lineWidth = Math.min(Math.max(0.09, 0.8 / k), 2.4 / k);
   octx.strokeStyle = octx.fillStyle = on ? SEL : INK;
   octx.beginPath();
-  if (["chip", "rom", "ram", "screen"].includes(c.type)) {
+  if (!look && ["chip", "rom", "ram", "screen"].includes(c.type)) {
     octx.fillStyle = "#fff";
     octx.fillRect(-hx, -hy, 2 * hx, 2 * hy);
     octx.rect(-hx, -hy, 2 * hx, 2 * hy);
@@ -1867,13 +1879,22 @@ function drawComp(m, c, k) {
         line(octx, x, y, Math.sign(x) * hx, y);
   } else {
     if (k < 1.5) octx.rect(-hx, -hy, 2 * hx, 2 * hy);
-    else SYM[c.type](octx, c, S, c.type === "probe" && litPin(c, 0));
+    else
+      SYM[look ? c.props.def.look : c.type](
+        octx,
+        c,
+        S,
+        c.type === "probe" && litPin(c, 0)
+      );
   }
   octx.stroke();
   octx.restore();
   if (c.type === "screen") return drawScreen(c, S, X, Y, k, hx, hy);
-  if (c.type === "chip") drawFace(c, S, X, Y, k, hy);
-  if (k < 5) return;
+  if (c.type === "chip") {
+    if (!look) drawFace(c, S, X, Y, k, hy);
+    Chips.drawInside(m, c);
+  }
+  if (k < 5 || look) return;
   words(m, c, S, X, Y, k, hx, hy);
 }
 /** words stay upright however the part is turned */
@@ -2076,9 +2097,10 @@ function circuitPanel(section, para) {
     const c = section(`Inside ${sheet().name}`);
     c.append(
       para(
-        "This is the copy you opened, running. What you change here changes in every copy. Its named wires are its pins; a name that starts with _ stays inside."
+        "This is the copy you opened, running. What you change here changes in every copy. Click a pin on the left to switch it on or off."
       )
     );
+    Chips.panel(c, sheet(), para, button);
     button(c, "Back out", closeChip, true);
     return true;
   }
@@ -2113,6 +2135,7 @@ function circuitPanel(section, para) {
   button(box, "Turn", turnChosen);
   button(box, "Copy", copyChosen);
   button(box, "Delete", deleteChosen);
+  if (c.type === "chip") Chips.panel(box, c.props.def, para, button);
   const table = document.createElement("table");
   table.className = "props";
   const row = (label, el, unit = "") => {
@@ -2206,6 +2229,9 @@ function circuitPanel(section, para) {
   const help = CKT_HELP[c.type];
   if (help) box.append(para(help));
   if (c.type.startsWith("lev")) levEquations(c, box);
+  // what the chip does stays in sight while its parts are chosen and wired
+  if (ckt.path.length && c.type !== "chip")
+    Chips.panel(section(`Inside ${s.name}`), s, para, button);
   circuitLive();
   return true;
 }
@@ -2354,7 +2380,9 @@ function circuitPalette() {
 function chipPalette() {
   const d = document.getElementById("chipGroup");
   if (!d) return;
-  d.querySelectorAll(".part").forEach((x) => x.remove());
+  d.querySelectorAll(".part, #newchip").forEach((x) => x.remove());
+  if (window.Chips) d.append(Chips.button());
+  d.append(paletteItem("pin:in", "Pin in"), paletteItem("pin:out", "Pin out"));
   for (const name of ckt.defs.keys())
     d.append(paletteItem("chip:" + name, name));
 }
@@ -2372,10 +2400,16 @@ function paletteItem(type, label) {
   c.strokeStyle = c.fillStyle = INK;
   c.lineJoin = c.lineCap = "round";
   c.beginPath();
-  const kind = type.split(":")[0];
+  let kind = type.split(":")[0];
+  const look = kind === "chip" && ckt.defs.get(type.slice(5));
+  if (look && Circuit.looksLike(look)) kind = look.look;
   if (type === "turbine") {
     c.scale(0.8, 0.8);
     SYM.turbine(c, { props: { Rt: 1.6 * ckt.u } });
+  } else if (kind === "pin") {
+    const w = type === "pin:in" ? 1 : -1;
+    line(c, 1.9 * w, 0, 1.2 * w, 0, 0.5 * w, 0.7, -1.6 * w, 0.7);
+    line(c, 1.2 * w, 0, 0.5 * w, -0.7, -1.6 * w, -0.7, -1.6 * w, 0.7);
   } else if (SYM[kind])
     SYM[kind](c, { props: { name: "x", P: 1, I: 1 } }, null);
   else {

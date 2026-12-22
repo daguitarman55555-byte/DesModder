@@ -342,6 +342,11 @@ const Circuit = (() => {
     knob: { ins: () => 0, run: (S, v, p) => [Math.min(1, p.set / 100)] },
     sonar: { ins: () => 0, run: (S) => [S.share ?? 1] },
     high: { ins: () => 0, run: () => [1] },
+    hand: { ins: () => 0, run: (S, v, p) => [p.on] },
+    table: {
+      ins: (p) => p.n,
+      run: (S, v, p) => p.rows[v.reduce((a, x) => 2 * a + x, 0)],
+    },
     dff: {
       ins: () => 2,
       run(S, v) {
@@ -633,16 +638,28 @@ const Circuit = (() => {
     },
     chip: {
       name: "Chip",
+      // drawn as a box, or as the gate it stands for
       pins: (p) =>
-        box(
-          p.def.ports.filter((x) => x.side < 0).length,
-          p.def.ports.filter((x) => x.side > 0).length
-        ),
+        looksLike(p.def)
+          ? PARTS[p.def.look].pins
+          : box(
+              p.def.ports.filter((x) => x.side < 0).length,
+              p.def.ports.filter((x) => x.side > 0).length
+            ),
       names: (p) => chipPorts(p.def).map((x) => x.name),
       group: "Chips",
       props: {},
     },
   });
+  /** a chip can be drawn as a gate while it has that gate's pins */
+  function looksLike(def) {
+    return (
+      def.look &&
+      PARTS[def.look].pins.length === def.ports.length &&
+      def.ports.filter((x) => x.side > 0).length ===
+        (def.look === "dff" ? 2 : 1)
+    );
+  }
   function tags(s, n) {
     return Array.from({ length: n }, (_, k) => s + k);
   }
@@ -693,6 +710,14 @@ const Circuit = (() => {
   });
   /** wires in a liquid: made while running, never placed by hand */
   Object.assign(PARTS, {
+    // a finger on a chip's input pin, and a chip worked out from its truth table
+    hand: { pins: [[1, 0]], props: {}, hidden: true },
+    table: {
+      pins: (p) =>
+        Array.from({ length: p.n + p.rows[0].length }, (_, i) => [i, 0]),
+      props: {},
+      hidden: true,
+    },
     cell: { pins: two, props: {}, hidden: true },
     film: { pins: two, props: {}, hidden: true },
   });
@@ -733,7 +758,7 @@ const Circuit = (() => {
    * Chips opened up: a chip is only a drawing around the parts inside it, so
    * the solver sees those parts and nothing about it is approximated.
    */
-  function flatten(comps, wires, path = "") {
+  function flatten(comps, wires, open) {
     const out = { comps: [], wires: [] };
     const inner = new Map(); // "chip.pin" → the pin inside
     const go = (list, ws, pre, names) => {
@@ -741,6 +766,18 @@ const Circuit = (() => {
         const id = pre + c.id;
         if (c.type === "chip") {
           const { def } = c.props;
+          if (def.fast && !open?.has(id)) {
+            // its inside is known from its truth table, and nobody is looking
+            const { type, ...p } = def.fast,
+              k = { id: id + "/=", type, props: p };
+            k.S = c.S?.fast ?? fresh(k);
+            (c.S ??= {}).fast = k.S;
+            out.comps.push(k);
+            chipPorts(def).forEach((x, i) =>
+              inner.set(`${id}.${i}`, [k.id, i])
+            );
+            continue;
+          }
           c.S ??= {};
           c.S.in ??= new Map();
           const kids = def.comps.map((k) => {
@@ -763,7 +800,7 @@ const Circuit = (() => {
           [pre + b[0], b[1]],
         ]);
     };
-    go(comps, wires, path, "");
+    go(comps, wires, "", "");
     const deep = ([id, k]) => {
       let at = [id, k];
       while (inner.has(`${at[0]}.${at[1]}`))
@@ -862,7 +899,7 @@ const Circuit = (() => {
      * env: { sun } in W/m², and per part: light(c) W/m², touched(c).
      */
     constructor(comps, wires, env = {}) {
-      const flat = flatten(comps, wires);
+      const flat = flatten(comps, wires, env.open);
       this.comps = flat.comps;
       this.wires = flat.wires;
       this.deep = flat.deep;
@@ -1119,7 +1156,10 @@ const Circuit = (() => {
           if (two) {
             const x = two(lv[c.n[0]], lv[c.n[1]]);
             if (this.booting) c.S.was = 1;
-            if (x !== c.S.out[0]) news.push(c, 0, x);
+            if (x !== c.S.out[0]) {
+              news.push(c, 0, x);
+              if (this.booting) this.tell(news);
+            }
             continue;
           }
           for (let i = 0; i < c.ins; i++) c.vin[i] = lv[c.n[i]];
@@ -1128,15 +1168,23 @@ const Circuit = (() => {
           for (let i = 0; i < out.length; i++)
             if (out[i] !== c.S.out[i]) news.push(c, i, out[i]);
         }
-        for (let i = 0; i < news.length; i += 3) {
-          const c = news[i];
-          c.S.out[news[i + 1]] = news[i + 2];
-          this.settleNet(c.n[c.ins + news[i + 1]]);
-        }
+        this.tell(news);
         this.events = (this.events ?? 0) + list.length;
         list.length = 0;
       }
       return k;
+    }
+    /**
+     * What gates put out changes. Powering on, it changes one by one: two gates that hold each
+     * other, as in a latch, would otherwise swing together for ever.
+     */
+    tell(news) {
+      for (let i = 0; i < news.length; i += 3) {
+        const c = news[i];
+        c.S.out[news[i + 1]] = news[i + 2];
+        this.settleNet(c.n[c.ins + news[i + 1]]);
+      }
+      news.length = 0;
     }
     /** something switched: the slopes from before no longer hold */
     changed() {
@@ -1996,6 +2044,7 @@ const Circuit = (() => {
     pinsOf,
     namesOf,
     chipPorts,
+    looksLike,
     VDD,
   };
 })();

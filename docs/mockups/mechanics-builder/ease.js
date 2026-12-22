@@ -55,10 +55,12 @@ const Ease = (() => {
       takeSnapshot();
     }
     if (d.ckt !== pack()) {
+      const open = ckt.path;
       ckt.path = [];
       ckt.sel.clear();
       ckt.selWire = null;
       unpack(d.ckt);
+      Chips.reopen(open);
       rewire();
       if (!playing) Frames.reset();
       chipPalette();
@@ -272,7 +274,10 @@ const Ease = (() => {
       );
       drawFile();
     };
-    name.onkeydown = (e) => e.key === "Enter" && save();
+    // braces: a handler that returns false would cancel the key
+    name.onkeydown = (e) => {
+      if (e.key === "Enter") save();
+    };
     box.append(name);
     btn(box, "Save in this browser", save);
     for (const n of Object.keys(list)) {

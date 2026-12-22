@@ -624,10 +624,12 @@
     <script src="leak.js"></script>
     <script src="pulley.js"></script>
     <script src="motor-field.js"></script>
+    <script src="cart-build.js"></script>
     <script src="exam-draw.js"></script>
     <script src="closer.js"></script>
     <script src="circuit-core.js"></script>
     <script src="circuit.js"></script>
+    <script src="chips.js"></script>
     <script src="circuit-chips.js"></script>
     <script src="circuit-levels.js"></script>
     <script src="circuit-lightning.js"></script>
@@ -3742,6 +3744,7 @@
           }
         }
         if (show) showAt(show.t + real);
+        Chips.step(real);
         window.Assemble?.step(real);
         drawFrame();
         drawOverlay(playing ? real * speed * Blasts.pace() : 0);
