@@ -182,6 +182,11 @@ async function film(browser, name) {
   const page = await browser.newPage();
   page.setDefaultTimeout(120000);
   page.on("pageerror", (e) => console.log(`${name}: page error ${e.message}`));
+  // a drawing that fails is only a warning on the page: here it ends the film
+  let broken = "";
+  page.on("console", (m) => {
+    if (m.text().startsWith("overlay:")) broken ||= m.text();
+  });
   await page.setViewport(SIZE);
   await page.evaluateOnNewDocument(() => {
     const raf = window.requestAnimationFrame.bind(window),
@@ -241,6 +246,7 @@ async function film(browser, name) {
   let frames = 0,
     at = [SIZE.width / 2, SIZE.height / 2];
   const shoot = async () => {
+    if (broken) throw Error(`${name}: ${broken}`);
     await page.evaluate((ms) => {
       __tick(ms / 2);
       __tick(ms / 2);

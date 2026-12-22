@@ -98,8 +98,14 @@ window.Chips = (() => {
   }
   /** what is around the open sheet: its chip's outline, and beyond that the sheet it stands on */
   function drawAround(m) {
-    const { chip } = ckt.path.at(-1),
-      f = fitOf(chip),
+    const { chip } = ckt.path.at(-1);
+    // shown being built, a sheet has no chip round it yet
+    if (!chip.id) {
+      octx.fillStyle = "#fffefb";
+      octx.fillRect(0, 0, calcHost.clientWidth, calcHost.clientHeight);
+      return;
+    }
+    const f = fitOf(chip),
       far = clamp((0.8 - cover(f, m.scale)) / 0.16),
       M = around(m, chip, f);
     const paper = (a) => {
@@ -119,7 +125,6 @@ window.Chips = (() => {
       }
     }
     paper(1 - far);
-    if (!chip.id) return;
     const [hx, hy] = sizeOf(chip),
       [x, y] = M.px(chip.x - hx * ckt.u, chip.y + hy * ckt.u),
       w = 2 * hx * ckt.u * M.scale,
