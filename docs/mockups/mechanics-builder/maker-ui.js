@@ -420,22 +420,6 @@ A B | Q        a table: 0, 1, or x for either
     think: (t, k = "logic") => ((kind = k), think(t)),
   };
 })();
-/** the rule of a part, read once for each text */
-Maker.lawOf = (() => {
-  const known = new Map();
-  return (text) => {
-    if (!known.has(text)) {
-      let f = () => 0;
-      try {
-        f = Maker.law(text).f;
-      } catch {
-        // half written: it lets nothing through
-      }
-      known.set(text, f);
-    }
-    return known.get(text);
-  };
-})();
 SYM.law = (g) => {
   line(g, -2, 0, -1.2, 0);
   line(g, 1.2, 0, 2, 0);

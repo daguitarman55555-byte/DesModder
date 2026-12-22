@@ -1692,10 +1692,6 @@ const Circuit = (() => {
                 G(a, b, g, i - g * v);
                 break;
               }
-              case "photodiode":
-              case "solar":
-              case "led":
-              case "laserd":
               case "law": {
                 // any rule at all: its slope is measured, and it moves on by steps that
                 // do not multiply its current too much at once
@@ -1719,6 +1715,10 @@ const Circuit = (() => {
                 G(a, b, g, i - g * u);
                 break;
               }
+              case "photodiode":
+              case "solar":
+              case "led":
+              case "laserd":
               case "diode": {
                 // the solar cell: light's current backwards through a diode
                 const nv = this.nvt(c),
