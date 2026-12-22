@@ -126,6 +126,26 @@
     },
   };
   Object.assign(TY, SB.more?.cells.things);
+  // cells that burst: spare skin (its area over that of a sphere of the same size, less 1), how fast
+  // water crosses it (m/s), and the share of the cell that is not water
+  const BURST = {
+    rbc: { slack: 0.4, Pf: 2e-4, dry: 0.4 },
+    wbc: { slack: 1, Pf: 1e-5, dry: 0.3 },
+    hela: { slack: 1, Pf: 1e-5, dry: 0.3 },
+    vesicle: { slack: 0, Pf: 5e-5, dry: 0 },
+    exosome: { slack: 0, Pf: 5e-5, dry: 0.1 },
+    mito: { slack: 0.6, Pf: 1e-4, dry: 0.4 },
+  };
+  const TEAR = 0.04, // a lipid skin tears when stretched by about 4 %
+    VW = 1.8e-5, // m³ of a mole of water
+    INSIDE = 154; // mM of salt inside
+  /** what a round cell's skin gains in area when its surroundings are pushed outwards by a factor k */
+  const stretched = (k) => {
+    const e2 = 1 - k ** -6; // half-axes a/k², a k, a k
+    if (e2 < 1e-9) return 0;
+    const e = Math.sqrt(e2);
+    return (k * k * (1 + ((1 - e2) / e) * Math.atanh(e))) / 2 - 1;
+  };
   const KIND = SB.more?.cells.tools ?? {}; // made in catalog.js: { flow, force, make, knobs, paint }
   const CE = {
     name: "Cells",
@@ -139,6 +159,7 @@
       rhoF: 998,
       grav: true,
       earthB: false,
+      osmosis: false,
     },
     p: [],
     f: [], // fields and walls
@@ -196,6 +217,12 @@
         help: "warms the water: faster jiggling, thermophoresis",
       },
       {
+        k: "laserpop",
+        name: "Laser bubble",
+        g: "Tools",
+        help: "a laser flash boils a speck of water: the bubble grows, collapses and tears cells near it",
+      },
+      {
         k: "magnet",
         name: "Magnet particle",
         g: "Tools",
@@ -203,6 +230,8 @@
       },
     ],
     clock() {
+      if (this.boom)
+        return `1 s on screen = ${SB.si(this.boom.T / 4, "s")}, to see the bubble`;
       return `1 s on screen = ${this.o.warp.toFixed(2)} s (real time ×${this.o.warp.toFixed(2)})`;
     },
     eta(T) {
@@ -268,6 +297,11 @@
           k: "grav",
         },
         {
+          label: "water crosses the skins of cells (osmosis)",
+          check: true,
+          k: "osmosis",
+        },
+        {
           label: "Earth's magnetic field (50 µT, to the right)",
           check: true,
           k: "earthB",
@@ -279,6 +313,122 @@
       this.f = [];
       this.t = 0;
       this.dsum = {};
+      this.boom = null;
+      this.spill = [];
+    },
+    // -------------------------------------------------- bursting
+    burst(q, why) {
+      if (q.open === Infinity) return;
+      q.open = Infinity;
+      q.ghost = true;
+      q.swim0 ??= q.swim;
+      q.swim = 0;
+      this.spill.push({
+        x: q.x,
+        y: q.y,
+        a: q.draw ?? q.a,
+        t: this.t,
+        c: q.col[1],
+      });
+      this.lost = (this.lost ?? 0) + 1;
+      this.why = why;
+    },
+    /** water goes where the salt is: v is the cell's volume against its own at rest */
+    soak(h) {
+      for (const q of this.p) {
+        const B = BURST[q.k];
+        if (!B || q.ghost) continue;
+        const top = ((1 + B.slack) * (1 + TEAR)) ** 1.5,
+          best = B.dry + ((1 - B.dry) * INSIDE) / Math.max(1e-3, this.o.I),
+          v = (q.vol ??= 1),
+          rate =
+            ((B.Pf * 3 * (1 + B.slack)) / q.a) *
+            VW *
+            2 *
+            ((INSIDE * (1 - B.dry)) / Math.max(1e-3, v - B.dry) - this.o.I);
+        let w = v + rate * h;
+        if ((w - best) * (v - best) < 0) w = best;
+        q.vol = Math.max(B.dry + 0.02, w);
+        if (q.vol > top) this.burst(q, "salt");
+      }
+    },
+    /** a flash of laser light leaves a bubble of vapour R0 wide: Rayleigh and Plesset's equation */
+    pop(f) {
+      const rho = this.o.rhoF,
+        p0 = 101325,
+        pv = 2339,
+        sg = 0.0728,
+        mu = this.eta(this.o.T),
+        Rm = f.Rm,
+        Rn = 0.12 * Rm, // the gas left in it
+        run = [];
+      // it opens as it will close, so the growth is the first collapse run backwards
+      let R = Rm,
+        v = 0,
+        t = 0;
+      const acc = (R, v) =>
+        ((p0 + (2 * sg) / Rn) * (Rn / R) ** 4.2 +
+          pv -
+          p0 -
+          (2 * sg) / R -
+          (4 * mu * v) / R) /
+          (rho * R) -
+        (1.5 * v * v) / R;
+      let first = 0,
+        top = 0;
+      for (let i = 0; i < 4e5 && t < 6 * Rm; i++) {
+        const h = Math.min(2e-3 * Rm * 0.1, (0.004 * R) / (Math.abs(v) + 1));
+        const a1 = acc(R, v),
+          a2 = acc(R + (v * h) / 2, v + (a1 * h) / 2),
+          a3 = acc(R + (v * h) / 2 + (a1 * h * h) / 4, v + (a2 * h) / 2),
+          a4 = acc(R + v * h + (a2 * h * h) / 2, v + a3 * h);
+        const V = v;
+        R += v * h + ((a1 + a2 + a3) * h * h) / 6;
+        v += ((a1 + 2 * a2 + 2 * a3 + a4) * h) / 6;
+        t += h;
+        top = Math.max(top, Math.abs(v));
+        if (!first && V < 0 && v >= 0) first = t;
+        if (i % 8 === 0) run.push([t, R]);
+        if (first && t > 3.2 * first) break;
+      }
+      const up = run.filter((r) => r[0] < first).reverse();
+      this.boom = {
+        f,
+        first,
+        top,
+        Rm,
+        T: first + t,
+        t: 0,
+        path: [
+          ...up.map(([s, r]) => [first - s, r]),
+          ...run.map(([s, r]) => [first + s, r]),
+        ],
+        R: 0,
+        home: this.p.map((q) => [q, q.x, q.y]),
+      };
+      f.done = true;
+    },
+    /** the water cannot be squeezed, so what lay d away lies (d³ + R³)^⅓ away */
+    popping(dt) {
+      const B = this.boom;
+      B.t += (dt * B.T) / 4;
+      const i = B.path.findIndex((r) => r[0] > B.t);
+      B.R = i < 0 ? 0 : B.path[i][1];
+      for (const [q, x, y] of B.home) {
+        const dx = x - B.f.x,
+          dy = y - B.f.y,
+          d = Math.max(Math.hypot(dx, dy), 0.2 * q.a),
+          k = Math.cbrt(1 + (B.R / d) ** 3);
+        q.x = B.f.x + dx * k;
+        q.y = B.f.y + dy * k;
+        const b = BURST[q.k];
+        if (b && !q.ghost && stretched(k) > b.slack + TEAR + b.slack * TEAR)
+          this.burst(q, "bubble");
+      }
+      if (i < 0) {
+        this.boom = null;
+        this.f = this.f.filter((f) => f !== B.f);
+      }
     },
     box() {
       return [0.47 * this.view, 0.3 * this.view];
@@ -320,6 +470,8 @@
         this.f.push({ k, x, y, w: L * 0.94, h: L * 0.25, u: 20e-6 });
       else if (KIND[k]) this.f.push({ k, x, y, ...KIND[k].make(L) });
       else if (k === "post") this.f.push({ k, x, y, r: 2e-6 });
+      else if (k === "laserpop")
+        this.f.push({ k, x, y, Rm: 0.16 * L, at: this.t + 1.5 * this.o.warp });
       else if (k === "sugar") this.f.push({ k, x, y, c0: 1 });
       else if (k === "heat") this.f.push({ k, x, y, dT: 15 });
       else if (k === "magnet")
@@ -427,7 +579,11 @@
     },
     // -------------------------------------------------- one step of overdamped Langevin dynamics
     step(dt) {
+      if (this.boom) return this.popping(dt);
       const T0 = dt * this.o.warp;
+      const f0 = this.f.find((f) => f.k === "laserpop" && this.t >= f.at);
+      if (f0) this.pop(f0);
+      if (this.o.osmosis) this.soak(T0);
       if (!this.p.length) {
         this.t += T0;
         return;
@@ -1152,7 +1308,41 @@
             ["#edf2f7", "#4a5568"],
             sel ? "#3182ce" : null
           );
-        else if (f.k === "sugar" || f.k === "heat") {
+        else if (f.k === "laserpop") {
+          const R = this.boom?.f === f ? this.boom.R * s : 0;
+          if (R) {
+            const g = c.createRadialGradient(x - R / 3, y - R / 3, 0, x, y, R);
+            g.addColorStop(0, "#fff");
+            g.addColorStop(0.8, "rgba(235,248,255,.95)");
+            g.addColorStop(1, "rgba(99,179,237,.9)");
+            c.fillStyle = g;
+            c.beginPath();
+            c.arc(x, y, R, 0, 7);
+            c.fill();
+            c.strokeStyle = "#2b6cb0";
+            c.lineWidth = 1.5;
+            c.stroke();
+            SB.text(
+              c,
+              `${SB.si(this.boom.t, "s")}, ${SB.si(this.boom.R, "m")}`,
+              x + R + 6,
+              y,
+              "#2b6cb0",
+              12
+            );
+          } else {
+            c.strokeStyle = sel ? "#3182ce" : "#38a169";
+            c.lineWidth = 1.5;
+            c.beginPath();
+            c.arc(x, y, 6, 0, 7);
+            c.moveTo(x - 11, y);
+            c.lineTo(x + 11, y);
+            c.moveTo(x, y - 11);
+            c.lineTo(x, y + 11);
+            c.stroke();
+            SB.text(c, "laser focus", x + 13, y - 8, "#276749", 11);
+          }
+        } else if (f.k === "sugar" || f.k === "heat") {
           const col = f.k === "sugar" ? "56,161,105" : "221,107,32";
           for (let r = 4; r > 0; r--) {
             c.fillStyle = `rgba(${col},${0.05 * (5 - r)})`;
@@ -1181,9 +1371,33 @@
           SB.text(c, "magnet", x + f.r * s + 4, y, "#2d3748", 11);
         }
       }
+      // what a burst cell held, spreading by diffusion (haemoglobin: 60 µm² a second)
+      this.spill = this.spill.filter((z) => this.t - z.t < 40);
+      for (const z of this.spill) {
+        const [x, y] = P(z.x, z.y),
+          w = Math.sqrt(z.a * z.a + 4 * 6e-11 * (this.t - z.t)),
+          R = 2 * w * s,
+          g = c.createRadialGradient(x, y, 0, x, y, R);
+        c.globalAlpha = Math.min(0.55, 0.55 * (z.a / w) ** 2);
+        g.addColorStop(0, z.c);
+        g.addColorStop(1, "rgba(255,255,255,0)");
+        c.fillStyle = g;
+        c.beginPath();
+        c.arc(x, y, R, 0, 7);
+        c.fill();
+        c.globalAlpha = 1;
+      }
       for (const q of this.p) {
         const [x, y] = P(q.x, q.y),
-          r = Math.max(1.5, (q.draw ?? q.a) * s),
+          r = Math.max(
+            1.5,
+            (q.draw ?? q.a) *
+              // a red cell is a disc: it takes in water by getting rounder first
+              Math.cbrt(
+                q.vol ? (q.draw ? Math.max(1, q.vol / 1.7) : q.vol) : 1
+              ) *
+              s
+          ),
           stuck =
             this.find(q) !== q || this.p.some((o) => o !== q && o.root === q);
         if (q.swim0 ?? q.swim) {
@@ -1210,7 +1424,7 @@
             x,
             y,
             r,
-            q.col,
+            q.ghost ? ["#ffffff", "#e2e8f0"] : q.col,
             q === this.sel ? "#3182ce" : stuck ? "rgba(197,48,48,.5)" : null
           );
         if (q.open) {
@@ -1312,6 +1526,8 @@
       let h = `<h3>Cells, built by you</h3><table>
         <tr><td>particles · clusters</td><td class="num">${this.p.length} · ${clusters}</td></tr>
         <tr><td>water: $\\eta$ at ${(this.o.T - 273.15).toFixed(1)} °C</td><td class="num">${SB.si(eta, "Pa s")}</td></tr>
+        ${this.lost ? `<tr><td>cells burst</td><td class="num">${this.lost}</td></tr>` : ""}
+        ${this.boom ? `<tr><td>bubble's widest, and its time to collapse</td><td class="num">${SB.si(this.boom.Rm, "m")}, ${SB.si(this.boom.first, "s")}</td></tr>` : ""}
         <tr><td>Debye length $\\frac{1}{\\kappa}$</td><td class="num">${SB.si(1 / kap, "m")}</td></tr></table>`;
       const q = TY[this.sel?.k] ? this.sel : null;
       if (q) {
@@ -1342,6 +1558,16 @@
       );
     },
   };
+  const bloods = (n) => {
+    const [bx, by] = CE.box();
+    for (let i = 0, t = 0; i < n && t < 900; t++) {
+      const x = (Math.random() - 0.5) * 1.8 * bx,
+        y = (Math.random() - 0.5) * 1.8 * by;
+      if (CE.p.some((q) => Math.hypot(q.x - x, q.y - y) < 7e-6)) continue;
+      CE.add("rbc", x, y);
+      i++;
+    }
+  };
   CE.presets = [
     [
       "Brownian motion: three sizes",
@@ -1359,6 +1585,25 @@
               (Math.random() - 0.5) * 3e-5,
               (Math.random() - 0.5) * 2e-5
             );
+      },
+    ],
+    [
+      "A laser bubble tears the cells near it",
+      () => {
+        CE.clear();
+        Object.assign(CE.o, { grav: false, I: 154, warp: 1 });
+        CE.view = 1.1e-4;
+        bloods(45);
+        CE.place("laserpop", 0, 0, 0, 0, false);
+      },
+    ],
+    [
+      "Red cells burst in water with too little salt",
+      () => {
+        CE.clear();
+        Object.assign(CE.o, { grav: false, I: 60, warp: 1, osmosis: true });
+        CE.view = 9e-5;
+        bloods(30);
       },
     ],
     [

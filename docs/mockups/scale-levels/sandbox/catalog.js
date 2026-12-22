@@ -1171,7 +1171,7 @@ SB.more = (() => {
     ["N2O", "Laughing gas N₂O", 3.828, 232.4, 44.013, blue],
     ["SO2", "Sulfur dioxide SO₂", 4.112, 335.4, 64.066, warm],
     ["H2S", "Hydrogen sulfide H₂S", 3.623, 301.1, 34.08, warm],
-    ["HCl", "Hydrogen chloride HCl", 3.339, 344.7, 36.46, ice],
+    ["HCl", "Hydrogen chloride HCl", 3.339, 344.7, 36.458, ice],
     [
       "Cl2",
       "Chlorine Cl₂",
@@ -1190,6 +1190,8 @@ SB.more = (() => {
     ["SiH4", "Silane SiH₄", 4.084, 207.6, 32.117, pale],
     ["C2H2", "Acetylene C₂H₂", 4.033, 231.8, 26.038, orange],
     ["UF6", "Uranium hexafluoride UF₆", 5.967, 236.8, 352.02, warm],
+    ["Hat", "Hydrogen atom H", 2.708, 37, 1.008, pale],
+    ["Clat", "Chlorine atom Cl", 3.613, 130.8, 35.45, ["#e6ffe0", "#2f9e44"]],
     ["Hg", "Mercury vapour", 2.969, 750, 200.592, pale],
   ];
   // r₀ in Å and ε in kcal/mol for the 12–6 form (Heinz, Vaia, Farmer and Naik 2008)

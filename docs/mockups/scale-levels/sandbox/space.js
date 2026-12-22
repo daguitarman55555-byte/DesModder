@@ -181,6 +181,17 @@
     // from the coolest gas in a disc (0) to the hottest (1)
     glow = (u) =>
       `hsl(${(4 + 34 * u).toFixed(0)},${(65 + 35 * u).toFixed(0)}%,${(28 + 26 * u).toFixed(0)}%)`;
+  // where dense stars give way: Chandrasekhar's mass less what general relativity and carbon
+  // burning take off it, and about the most that neutrons hold up
+  const M_CH = 1.38 * MS,
+    M_NS = 2.2 * MS,
+    isWD = (p) => p.k === "wd" || p.k === "siriusB",
+    isNS = (p) => T[p.k]?.kind === "compact" && !isWD(p),
+    // Nauenberg's fit: a heavier white dwarf is a smaller one
+    R_WD = (m) => {
+      const x = Math.cbrt(m / (1.454 * MS)) ** 2;
+      return 7.83e6 * Math.sqrt(Math.max(0.02, 1 / x - x));
+    };
   const NFW = Math.log(11) - 10 / 11; // the halo's m is what lies inside ten scale radii
   const SOFT = {
     halo: {
@@ -194,6 +205,11 @@
         );
       },
       u: (r, a) => Math.log1p(r / a) / Math.max(r, 1e-30) / NFW,
+    },
+    ejecta: {
+      // what an explosion throws out: an even ball, a its edge
+      in: (r, a) => Math.min(1, (r / a) ** 3),
+      u: (r, a) => (r < a ? (3 - (r / a) ** 2) / (2 * a) : 1 / r),
     },
     disc: {
       // a Miyamoto–Nagai disc, in its own plane
@@ -394,7 +410,11 @@
       const p = {
         k: kind,
         soft: kind,
-        name: kind === "halo" ? "Dark matter halo" : "Galaxy's stars",
+        name: {
+          halo: "Dark matter halo",
+          disc: "Galaxy's stars",
+          ejecta: "Thrown-out gas",
+        }[kind],
         m,
         a,
         R: 0,
@@ -877,6 +897,7 @@
             (0.05 * r) / (v + 1e-30)
           );
         }
+      for (const p of M) if (p.grow) h = Math.min(h, (0.05 * p.a) / p.grow);
       for (const p of this.b)
         if (p.test && M.length) {
           const A = this.attractor(p.x, p.y);
@@ -906,6 +927,7 @@
       this.slowed = false;
       const t0 = performance.now();
       while (left > 0) {
+        this.fate();
         const M = this.massive();
         const h = Math.min(left, this.hstep(M));
         for (const p of this.b) p.r0 = this.rdot(p);
@@ -934,6 +956,7 @@
           this.periapsis(p, h);
         }
         for (const d of this.disks) this.stepDisk(d, h);
+        this.spread(h);
         left -= h;
         this.t += h;
         for (const p of this.b) this.belowLight(p);
@@ -1511,6 +1534,105 @@
         }
       return ate;
     },
+    // -------------------------------------------------- explosions
+    /** stars that can no longer hold themselves up */
+    fate() {
+      for (const p of [...this.b]) {
+        if (p.boom <= this.t) {
+          delete p.boom;
+          this.collapse(p);
+        } else if (isWD(p) && p.m >= M_CH) this.ignite(p);
+        else if (isNS(p) && p.m > M_NS) {
+          const E1 = this.energy();
+          Object.assign(p, { k: "bh", name: "Black hole", R: BH_RS(p.m) });
+          this.heat += E1 - this.energy();
+          this.note = `more than neutrons can hold up: ${SB.si(p.m / MS, "M☉")} falls into a black hole`;
+        }
+      }
+    },
+    /** p comes apart: m of it flies out with the energy E, and rest stays */
+    explode(p, m, E, rest) {
+      const E1 = this.energy();
+      this.b = this.b.filter((q) => q !== p);
+      if (rest) this.b.push({ ...p, trail: [], ...rest });
+      const g = this.addSoft("ejecta", m, p.R, p.x, p.y);
+      // each layer coasts: speed in step with its distance, so ½∫v² dm = (3/10) m v²
+      Object.assign(g, {
+        vx: p.vx,
+        vy: p.vy,
+        grow: Math.min(0.9 * C, Math.sqrt((10 * E) / (3 * m))),
+        a0: p.R,
+        E,
+        born: this.t,
+      });
+      if (this.sel === p) this.sel = g;
+      this.heat += E1 - this.energy();
+      return g;
+    },
+    /** a white dwarf past the limit: its carbon and oxygen burn through in about a second */
+    ignite(p) {
+      // half to nickel, a third to silicon and its neighbours, less what bound it together
+      const burnt = (p.m / MS) * (0.5 * 1.56e44 + 0.35 * 1.24e44),
+        E = Math.max(2e43, burnt - 5e43);
+      const g = this.explode(p, p.m, E);
+      this.note = `type Ia supernova: ${SB.si(p.m / MS, "M☉")} of carbon and oxygen burn, nothing is left, the gas leaves at ${SB.si(g.grow, "m/s")}`;
+    },
+    /** the iron core of a heavy star falls in */
+    collapse(p) {
+      if (p.m >= 25 * MS) {
+        const E1 = this.energy();
+        Object.assign(p, { k: "bh", name: "Black hole", R: BH_RS(p.m) });
+        this.heat += E1 - this.energy();
+        this.note = `the core falls in and the rest follows: a black hole, and hardly any explosion`;
+        return;
+      }
+      const m = 1.4 * MS,
+        g = this.explode(p, p.m - m, 1.2e44, {
+          k: "ns",
+          name: "Neutron star",
+          m,
+          R: 1.2e4,
+        });
+      this.note = `supernova: ${SB.si(g.m / MS, "M☉")} leave at ${SB.si(g.grow, "m/s")}; ${SB.si((0.6 * G * m * m) / 1.2e4, "J")} went out as neutrinos, 200 times more`;
+    },
+    /** thrown-out gas gets wider, and its wind meets what is in the way */
+    spread(h) {
+      if (!this.b.some((p) => p.grow)) return;
+      const E1 = this.energy();
+      let far = 0;
+      for (const p of this.b) far = Math.max(far, Math.hypot(p.x, p.y));
+      for (const g of this.b.filter((p) => p.grow)) {
+        g.a += g.grow * h;
+        const rho = (3 * g.m) / (4 * Math.PI * g.a ** 3);
+        for (const p of [...this.b]) {
+          if (p.soft || p.test || !(p.R > 0)) continue;
+          const dx = p.x - g.x,
+            dy = p.y - g.y,
+            r = Math.hypot(dx, dy);
+          if (r > g.a || r < g.a0) continue;
+          const wx = g.vx + (g.grow * dx) / g.a - p.vx,
+            wy = g.vy + (g.grow * dy) / g.a - p.vy,
+            w = Math.hypot(wx, wy),
+            A = Math.PI * p.R * p.R,
+            k = (rho * w * A * h) / p.m,
+            f = k / (1 + k);
+          p.vx += wx * f;
+          p.vy += wy * f;
+          if (!["planet", "moon", "small"].includes(T[p.k]?.kind)) continue;
+          p.hot = (p.hot ?? 0) + 0.5 * rho * w ** 3 * A * h;
+          const bound = (0.6 * G * p.m * p.m) / p.R;
+          if (p.hot > bound) {
+            this.b = this.b.filter((q) => q !== p);
+            g.m += p.m;
+            this.note = `${p.name} boils away: the gas brought it more energy than its own gravity holds, ${SB.si(bound, "J")}`;
+          }
+        }
+        // so thin that what is left inside no longer feels it
+        if (g.a > 30 * Math.max(far, this.view))
+          this.b = this.b.filter((q) => q !== g);
+      }
+      this.heat += E1 - this.energy();
+    },
     merge(a, b) {
       const E1 = this.energy(),
         m = a.m + b.m,
@@ -1530,7 +1652,8 @@
           name: "Black hole",
           R: BH_RS(m),
         });
-      else c.R = big.R * Math.cbrt(m / big.m); // the bigger body's density
+      else if (isWD(big)) c.R = R_WD(m);
+      else if (!isNS(big)) c.R = big.R * Math.cbrt(m / big.m); // the bigger body's density
       c.split = a.split && b.split;
       this.b = this.b.filter((p) => p !== a && p !== b);
       this.b.push(c);
@@ -1632,6 +1755,7 @@
             f: (v) => v.toFixed(2),
           },
         ];
+      if (p.soft === "ejecta") return [];
       if (p.soft)
         return [
           {
@@ -1688,6 +1812,7 @@
           set: (v) => {
             p.m = v;
             if (isBH(p)) p.R = BH_RS(v);
+            if (isWD(p)) p.R = R_WD(v);
             this.E0 = this.energy() + this.heat;
           },
           f: (v) => SB.si(v, "kg"),
@@ -1715,6 +1840,14 @@
               {
                 label: `Stand on it: g = ${((G * p.m) / p.R ** 2).toPrecision(3)} m/s²`,
                 button: () => window.standOn?.((G * p.m) / p.R ** 2, p.name),
+              },
+            ]
+          : []),
+        ...(T[p.k]?.kind === "star" && p.m >= 8 * MS
+          ? [
+              {
+                label: "Its core gives way now (supernova)",
+                button: () => this.collapse(p),
               },
             ]
           : []),
@@ -1831,7 +1964,7 @@
             p.name,
             x + p.a * s * 0.75,
             y - p.a * s * 0.75,
-            p.soft === "halo" ? "#6b46c1" : "#744210",
+            { halo: "#6b46c1", disc: "#744210", ejecta: "#c05621" }[p.soft],
             11
           );
           continue;
@@ -1901,6 +2034,7 @@
     },
     /** what lies behind the bodies: the halo, the galaxy, gas, rubble, light */
     drawUnder(c, P, s) {
+      const [W0, H0] = P(0, 0).map((v) => 2 * v);
       const fill = (p, rgb, top, rho, ext) => {
         const [x, y] = P(p.x, p.y),
           g = c.createRadialGradient(x, y, 0, x, y, ext * s);
@@ -1931,6 +2065,30 @@
                 ),
               10 * p.a
             );
+      for (const p of this.b)
+        if (p.soft === "ejecta") {
+          const [x, y] = P(p.x, p.y),
+            R = p.a * s,
+            thin = Math.min(1, (0.15 * this.view) / p.a) ** 0.5, // it thins as it spreads
+            g = c.createRadialGradient(x, y, 0, x, y, R);
+          g.addColorStop(0, `rgba(255,244,214,${0.85 * thin})`);
+          g.addColorStop(0.6, `rgba(246,173,85,${0.6 * thin})`);
+          g.addColorStop(0.93, `rgba(221,107,32,${0.45 * thin})`);
+          g.addColorStop(1, "rgba(197,48,48,0)");
+          c.fillStyle = g;
+          c.beginPath();
+          c.arc(x, y, R, 0, 7);
+          c.fill();
+          // the flash goes ahead of the gas
+          const L = C * (this.t - p.born) * s;
+          if (L < 2 * Math.hypot(W0, H0)) {
+            c.strokeStyle = "rgba(214,158,46,.8)";
+            c.lineWidth = 2;
+            c.beginPath();
+            c.arc(x, y, L, 0, 7);
+            c.stroke();
+          }
+        }
       for (const p of this.b)
         if (p.soft === "disc")
           fill(
@@ -2152,6 +2310,46 @@
         const e = SP.add("earth", 0, 0);
         const m = SP.add("moon", 3.844e8, 0);
         SP.circular(m, e);
+        SP.E0 = SP.energy();
+      },
+    ],
+    [
+      "Two white dwarfs collide: a type Ia supernova",
+      () => {
+        SP.clear();
+        SP.view = 2.2e10;
+        SP.o.warp = 0.003;
+        SP.add("wd", -1.5e8, 0);
+        SP.add("wd", 1.5e8, 0);
+        const M = 2 * T.wd.m,
+          round = (k, r, a) => {
+            const v = Math.sqrt((G * M) / r);
+            return SP.add(
+              k,
+              r * Math.cos(a),
+              r * Math.sin(a),
+              -v * Math.sin(a),
+              v * Math.cos(a)
+            );
+          };
+        round("sun", 5e9, 2.4);
+        round("jup", 8.5e9, -0.5);
+        SP.E0 = SP.energy();
+      },
+    ],
+    [
+      "A heavy star explodes and its companion escapes",
+      () => {
+        SP.clear();
+        SP.view = 1.6e11;
+        SP.o.warp = 0.25;
+        const A = SP.add("blue", 0, 0),
+          B = SP.add("sun", 3e10, 0),
+          v = Math.sqrt((G * (A.m + B.m)) / 3e10),
+          f = B.m / (A.m + B.m);
+        A.vy = -v * f;
+        B.vy = v * (1 - f);
+        A.boom = 1.2 * 86400;
         SP.E0 = SP.energy();
       },
     ],
@@ -2391,7 +2589,23 @@
             String.raw`\ddot{\vec{r}}_{i}=\sum_{j\ne i}Gm_{j}\frac{\vec{r}_{j}-\vec{r}_{i}}{\left|\vec{r}_{j}-\vec{r}_{i}\right|^{3}}`,
           ],
         ]),
-    ...(SP.b.some((p) => p.soft)
+    ...(SP.b.some((p) => p.grow)
+      ? [
+          [
+            "Gas that coasts out of an explosion",
+            String.raw`v\left(r\right)=\frac{r}{t},\qquad\rho=\frac{3M}{4\pi\left(v_{0}t\right)^{3}},\qquad E=\frac{3}{10}Mv_{0}^{2}`,
+          ],
+          [
+            "The heaviest white dwarf (Chandrasekhar)",
+            String.raw`M_{\mathrm{Ch}}\approx5.83\left(\frac{Z}{A}\right)^{2}M_{\odot}\approx1.4\,M_{\odot}`,
+          ],
+          [
+            "Whether a companion on a circle stays",
+            String.raw`\frac{\Delta M}{M_{1}+M_{2}}<\frac{1}{2}`,
+          ],
+        ]
+      : []),
+    ...(SP.b.some((p) => p.soft === "halo" || p.soft === "disc")
       ? [
           [
             "Dark matter's density, and orbital speed",

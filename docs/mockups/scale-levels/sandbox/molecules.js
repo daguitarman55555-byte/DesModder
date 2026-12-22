@@ -157,6 +157,35 @@
     c.fillText(t, x, y + 4);
     c.textAlign = "left";
   };
+  // hydrogen and chlorine: which pair turns into which, the energy taken in and the height of the hill
+  // (kJ/mol; bond energies at 0 K: H₂ 432.1, Cl₂ 239.2, HCl 427.8)
+  const REACT = {};
+  for (const [a, b, c, d, dE, Ea] of [
+    ["Clat", "H2", "HCl", "Hat", 4.3, 19],
+    ["Hat", "Cl2", "HCl", "Clat", -188.6, 5],
+    ["Hat", "HCl", "H2", "Clat", -4.3, 14.7],
+    ["Clat", "HCl", "Cl2", "Hat", 188.6, 193.6],
+  ]) {
+    REACT[a + b] = { a: c, b: d, dE, Ea };
+    REACT[b + a] = { a: d, b: c, dE, Ea };
+  }
+  // ways a molecule holds energy inside: two turns, and what of its vibration is awake near 2000 K
+  const INNER = { H2: 2.6, Cl2: 4, HCl: 3.3 };
+  const gammaR = (k) => {
+    // Marsaglia and Tsang
+    if (k < 1) return gammaR(k + 1) * Math.random() ** (1 / k);
+    const d = k - 1 / 3,
+      c = 1 / Math.sqrt(9 * d);
+    for (;;) {
+      const x = gauss(),
+        v = (1 + c * x) ** 3;
+      if (
+        v > 0 &&
+        Math.log(1 - Math.random()) < 0.5 * x * x + d - d * v + d * Math.log(v)
+      )
+        return d * v;
+    }
+  };
   const MO = {
     name: "Molecules",
     view: 1.2e-8,
@@ -316,6 +345,14 @@
           f: (v) => `g × 10^${v.toFixed(0)}`,
         },
         { label: "speed histogram", check: true, k: "hist" },
+        ...(this.mols.some((m) => m.k === "Cl2")
+          ? [
+              {
+                label: "Flash of blue light: splits some chlorine",
+                button: () => this.flash(),
+              },
+            ]
+          : []),
       ];
     },
     clear() {
@@ -330,6 +367,8 @@
       this.kappa = 0;
       this.settle = 0;
       this.vh = null;
+      this.met = null;
+      this.flashAt = this.flashed = this.count = this.bound = 0;
     },
     boxWalls() {
       const L = 5;
@@ -376,6 +415,7 @@
           fx: 0,
           fy: 0,
           mol: this.mols.length,
+          ...(INNER[t] ? { in: kB * T * gammaR(INNER[t] / 2) } : {}),
           ...(AT[t].I
             ? {
                 th: Math.random() * 2 * Math.PI,
@@ -846,10 +886,179 @@
         if (ok) break;
       }
     },
+    // -------------------------------------------------- hydrogen and chlorine
+    /** blue light: each photon (3.76 eV) that a chlorine molecule takes splits it */
+    flash(share = 0.25) {
+      this.flashed = 1;
+      const spare = 362.8 - 239.2,
+        list = this.mols.filter((m) => m.k === "Cl2");
+      let n = Math.max(1, Math.round(share * list.length));
+      const pair = (t, x, y, skip) => {
+        let U = 0;
+        for (const b of this.a) {
+          if (b === skip) continue;
+          const o = 4 * (TI[t] * NT + TI[b.t]),
+            q = (PAIR[o] / ((x - b.x) ** 2 + (y - b.y) ** 2)) ** 3;
+          U += PAIR[o + 2] * q * (q - 1);
+        }
+        return U;
+      };
+      for (const m of list) {
+        if (!n) break;
+        const p = this.a[m.idx[0]],
+          was = pair("Cl2", p.x, p.y, p);
+        for (let i = 0; i < 12; i++) {
+          const g = Math.random() * 2 * Math.PI,
+            u = [Math.cos(g), Math.sin(g)],
+            d = 0.19,
+            at = [1, -1].map((s) => [p.x + s * d * u[0], p.y + s * d * u[1]]);
+          if (at.some((q) => Math.max(...q.map(Math.abs)) > 4.75)) continue;
+          const o = 4 * (TI.Clat * NT + TI.Clat),
+            q = (PAIR[o] / (4 * d * d)) ** 3,
+            dU =
+              pair("Clat", ...at[0], p) +
+              pair("Clat", ...at[1], p) +
+              PAIR[o + 2] * q * (q - 1) -
+              was;
+          if (dU > 25) continue;
+          // the photon's spare energy, and what the molecule held, drive the halves apart
+          const w = Math.sqrt((spare + (p.in ?? 0) - dU) / AT.Clat.m),
+            [vx, vy] = [p.vx, p.vy];
+          Object.assign(p, {
+            t: "Clat",
+            x: at[0][0],
+            y: at[0][1],
+            vx: vx + w * u[0],
+            vy: vy + w * u[1],
+          });
+          delete p.in;
+          m.k = "Clat";
+          this.a.push({
+            t: "Clat",
+            x: at[1][0],
+            y: at[1][1],
+            vx: vx - w * u[0],
+            vy: vy - w * u[1],
+            fx: 0,
+            fy: 0,
+            mol: this.mols.length,
+          });
+          this.mols.push({
+            k: "Clat",
+            idx: [this.a.length - 1],
+            cons: [],
+            ang: [],
+            excl: new Set(),
+          });
+          this.E0 += spare;
+          n--;
+          break;
+        }
+      }
+      this.forces();
+    },
+    /**
+     * Meetings that count: two that come within reach of each other for the first time. With enough speed
+     * along the line between them they react; otherwise one in five shares its energy between
+     * flight and inner motion (Borgnakke and Larsen). Energy and momentum stay the same to the last digit.
+     */
+    react() {
+      const A = this.a,
+        near = new Set();
+      let done = false;
+      for (let i = 0; i < A.length; i++) {
+        const a = A[i];
+        if (!INNER[a.t] && a.t !== "Hat" && a.t !== "Clat") continue;
+        for (let j = i + 1; j < A.length; j++) {
+          const b = A[j];
+          if (!INNER[b.t] && b.t !== "Hat" && b.t !== "Clat") continue;
+          const dx = b.x - a.x,
+            dy = b.y - a.y,
+            r2 = dx * dx + dy * dy,
+            s2 = PAIR[4 * (TI[a.t] * NT + TI[b.t])];
+          if (r2 > 1.1 * s2) continue;
+          const id = i * 65536 + j;
+          near.add(id);
+          if (this.met?.has(id)) continue;
+          const r = Math.sqrt(r2),
+            u = [dx / r, dy / r],
+            w = [b.vx - a.vx, b.vy - a.vy],
+            vr = w[0] * u[0] + w[1] * u[1];
+          if (vr >= 0) continue;
+          const ma = AT[a.t].m,
+            mb = AT[b.t].m,
+            mu = (ma * mb) / (ma + mb),
+            K = 0.5 * mu * (w[0] ** 2 + w[1] ** 2),
+            all = K + (a.in ?? 0) + (b.in ?? 0),
+            R = REACT[a.t + b.t],
+            cm = [
+              (ma * a.vx + mb * b.vx) / (ma + mb),
+              (ma * a.vy + mb * b.vy) / (ma + mb),
+            ];
+          let E = all,
+            dir = [w[0] / Math.hypot(...w), w[1] / Math.hypot(...w)];
+          if (R && 0.5 * mu * vr * vr > R.Ea) {
+            const U0 = this.U,
+              was = [a.t, b.t];
+            [a.t, b.t] = [R.a, R.b];
+            this.forces();
+            E = all - R.dE - (this.U - U0);
+            if (E <= 0) {
+              [a.t, b.t] = was;
+              this.forces();
+              continue;
+            }
+            this.mols[a.mol].k = a.t;
+            this.mols[b.mol].k = b.t;
+            this.bound = (this.bound ?? 0) + R.dE;
+            this.E0 -= R.dE;
+            this.count = (this.count ?? 0) + 1;
+            done = true;
+            const g = (Math.random() - 0.5) * Math.PI;
+            dir = [
+              u[0] * Math.cos(g) - u[1] * Math.sin(g),
+              u[1] * Math.cos(g) + u[0] * Math.sin(g),
+            ];
+          } else if (Math.random() > 0.2 || !(INNER[a.t] || INNER[b.t]))
+            continue;
+          const x = gammaR(1),
+            p = INNER[a.t] ? gammaR(INNER[a.t] / 2) : 0,
+            q = INNER[b.t] ? gammaR(INNER[b.t] / 2) : 0,
+            f = E / (x + p + q),
+            Ma = AT[a.t].m,
+            Mb = AT[b.t].m,
+            v = Math.sqrt((2 * f * x * (Ma + Mb)) / (Ma * Mb));
+          a.vx = cm[0] - (v * dir[0] * Mb) / (Ma + Mb);
+          a.vy = cm[1] - (v * dir[1] * Mb) / (Ma + Mb);
+          b.vx = cm[0] + (v * dir[0] * Ma) / (Ma + Mb);
+          b.vy = cm[1] + (v * dir[1] * Ma) / (Ma + Mb);
+          for (const [o, e] of [
+            [a, p],
+            [b, q],
+          ])
+            if (e) o.in = f * e;
+            else delete o.in;
+        }
+      }
+      this.met = near;
+      return done;
+    },
     // -------------------------------------------------- velocity Verlet with RATTLE, dt = 2 fs
     step(dtR) {
       this.dt = 0.002;
       if (!this.a.length) return;
+      if (this.flashAt && this.t >= this.flashAt) {
+        this.flashAt = 0;
+        this.flash();
+      }
+      const chain = this.a.some((p) => p.t === "Hat" || p.t === "Clat");
+      if (chain) {
+        // light atoms thrown out by a reaction are fast: no step may carry one past a neighbour
+        let v2 = 1;
+        for (const p of this.a) v2 = Math.max(v2, p.vx * p.vx + p.vy * p.vy);
+        this.dt = Math.min(0.002, 0.008 / Math.sqrt(v2));
+      }
+      if (this.flashed > 0) this.flashed -= dtR;
       const n = Math.min(
           250,
           Math.max(1, Math.round((dtR * this.o.warp) / this.dt))
@@ -931,6 +1140,11 @@
                 h
               );
         this.rattleV();
+        // a reaction may have made something faster: the step is chosen anew
+        if (chain && this.react()) {
+          this.t += h;
+          break;
+        }
         if (this.o.thermo && this.o.ramp)
           this.o.T = Math.min(40000, Math.max(5, this.o.T + this.o.ramp * h));
         this.t += h;
@@ -983,7 +1197,8 @@
       for (const p of this.a)
         K +=
           0.5 * AT[p.t].m * (p.vx * p.vx + p.vy * p.vy) +
-          (p.w ? 0.5 * AT[p.t].I * p.w * p.w : 0);
+          (p.w ? 0.5 * AT[p.t].I * p.w * p.w : 0) +
+          (p.in ?? 0);
       const lid = this.walls.find((w) => w.piston);
       if (lid) K += 0.5 * lid.M * lid.v * lid.v;
       this.K = K;
@@ -1220,6 +1435,10 @@
             11
           );
       }
+      if (this.flashed > 0) {
+        c.fillStyle = `rgba(99,179,237,${0.45 * this.flashed})`;
+        c.fillRect(0, 0, W, H);
+      }
       for (const m of this.mols) {
         for (const [i, j] of m.cons) {
           c.strokeStyle = "#718096";
@@ -1432,6 +1651,7 @@
         <tr><td>temperature (from $\\frac{1}{2}mv^{2}$, per degree of freedom)</td><td class="num">${T.toFixed(1)} K</td></tr>
         <tr><td>energy $E$ (kinetic + LJ + Coulomb + walls + fields)</td><td class="num">${(E / nmol).toFixed(4)} kJ/mol per molecule</td></tr>
         <tr><td>energy drift since start</td><td class="num">${this.open ? "heat bath on" : fmtE(Math.abs((E - this.E0) / (this.K || 1)), 1) + " of KE"}</td></tr>
+        ${this.count ? `<tr><td>reactions so far · heat they gave</td><td class="num">${this.count} · ${(-this.bound).toFixed(0)} kJ/mol</td></tr>` : ""}
         <tr><td>wall pressure (2D: force per length)</td><td class="num">${(Pw * 1.66054).toFixed(3)} mN/m</td></tr>
         <tr><td>ideal gas $\\frac{Nk_{B}T}{A}$</td><td class="num">${(((nmol * kB * T) / area) * 1.66054).toFixed(3)} mN/m</td></tr>
         ${this.cnt && nmol > 8 ? `<tr><td>solid · glass · liquid · gas${this.cnt.ion ? " · ions" : ""}</td><td class="num">${["solid", "glass", "liquid", "gas", ...(this.cnt.ion ? ["ion"] : [])].map((k) => `${((100 * this.cnt[k]) / nmol).toFixed(0)} %`).join(" · ")}</td></tr>` : ""}
@@ -1476,6 +1696,17 @@
           "Bond between two water arms",
           String.raw`U_{\mathrm{HB}}=-\varepsilon_{\mathrm{HB}}\,G\left(r-r_{\mathrm{HB}}\right)G\left(\hat{\imath}\cdot\hat{u}-1\right)G\left(\hat{\jmath}\cdot\hat{u}+1\right),\quad G\left(x\right)=e^{-\frac{x^{2}}{2w^{2}}}`,
         ]);
+      if (this.a.some((p) => p.t === "Hat" || p.t === "Clat"))
+        L.push(
+          [
+            "A chain that feeds itself",
+            String.raw`\mathrm{Cl}+\mathrm{H_{2}}\to\mathrm{HCl}+\mathrm{H},\qquad\mathrm{H}+\mathrm{Cl_{2}}\to\mathrm{HCl}+\mathrm{Cl}+189\,\mathrm{kJ/mol}`,
+          ],
+          [
+            "Which meetings react: speed along the line between them",
+            String.raw`\frac{1}{2}\mu v_{r}^{2}>E_{a},\qquad\mu=\frac{m_{1}m_{2}}{m_{1}+m_{2}}`,
+          ]
+        );
       if (this.cnt?.ion)
         L.push(
           [
@@ -1541,6 +1772,17 @@
         MO.clear();
         MO.o.thermo = false;
         fill("Ar", 70, -4.6, 4.6, -4.6, 4.6, 300);
+      },
+    ],
+    [
+      "Light sets off hydrogen and chlorine",
+      () => {
+        MO.clear();
+        MO.o.thermo = false;
+        MO.o.warp = 5;
+        fill("H2", 60, -4.7, 4.7, -4.7, 4.7, 300);
+        fill("Cl2", 60, -4.6, 4.6, -4.6, 4.6, 300);
+        MO.flashAt = 1.5;
       },
     ],
     [

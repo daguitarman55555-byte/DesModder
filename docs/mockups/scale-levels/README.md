@@ -257,6 +257,30 @@ Two mistakes of physics came out of it:
   is now taken half way: 0.005 % from the integral of Bethe's formula. 100 MeV protons go
   7.711 cm in water; NIST gives 7.718.
 
+## Explosions on every level that has them (2026-12-22)
+
+The human-size ones are in the mechanics builder. Here:
+
+- **Space.** A white dwarf that passes 1.38 M☉, by a collision or by its mass slider, burns
+  through (type Ia). A star above 8 M☉ can be told to collapse: gas at 1.2×10⁴⁴ J and a
+  neutron star, or a black hole above 25 M☉. Neutron stars above 2.2 M☉ fall in. The gas is an
+  even ball that coasts and still pulls, so orbits open as it passes them; its wind pushes
+  stars and boils planets away. The yields and the last two limits are typical measured or modelled
+  values, not solved here. No kick to the neutron star, no light curve.
+- **Cells.** A laser bubble (Rayleigh and Plesset; first collapse 1.556 µs for 17.6 µm,
+  Rayleigh's formula 1.62 without surface tension). Cells near it are stretched and tear.
+  Osmosis bursts red cells below about 68 mM of salt (measured: 50 % at about 73). The bubble stays round:
+  no jet, no shock.
+- **Ultracold.** Bosenova: the force between atoms turns to a pull, the cloud falls in, and
+  atoms that meet three at a time leave. The loss rate is set higher than nature's, so that
+  the collapse stops at a size the grid can show.
+- **Molecules.** Light splits chlorine and starts the chain with hydrogen. Bond energies
+  and barriers are measured; energy is kept to about 3×10⁻⁴ of the motion through the whole run.
+  Nothing falls apart again when hot, so the end is hotter than a real one.
+- **Chemistry.** Strip electrons from a solved molecule and its bare charges fly apart.
+- **Nucleus.** The fission chain reaction was already there.
+- **Ion beam, atom, bond, quark:** nothing at that size explodes.
+
 ## Built since the first plan
 
 Circuits that control machinery, and lower levels that drive higher ones, are in the mechanics builder: a Geiger counter, a gas tube, a photodiode and a reactor's control rod carry a small level's result up through a real device.

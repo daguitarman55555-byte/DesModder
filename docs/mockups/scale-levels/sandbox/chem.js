@@ -453,6 +453,62 @@
         [sa * cb, -sb, ca * cb],
       ];
     },
+    /** a flash of light strips q electrons from every atom: bare charges fly apart (Coulomb explosion) */
+    strip(m, q) {
+      m.run++;
+      m.state = "blown";
+      m.R = m.fine = m.map = m.vib = m.ion = null;
+      m.time = 0;
+      m.atoms.forEach((a) => {
+        a.Q = Math.min(q, a.Z);
+        a.v = [0, 0, 0];
+      });
+      m.E0 = this.push(m).U;
+      m.name += ", stripped";
+    },
+    push(m) {
+      const F = m.atoms.map(() => [0, 0, 0]);
+      let U = 0;
+      for (let i = 0; i < F.length; i++)
+        for (let j = 0; j < i; j++) {
+          const a = m.atoms[i],
+            b = m.atoms[j],
+            d = [a.x - b.x, a.y - b.y, a.z - b.z],
+            r = Math.hypot(...d),
+            u = (a.Q * b.Q) / r;
+          U += u;
+          d.forEach((x, k) => {
+            F[i][k] += (u * x) / (r * r);
+            F[j][k] -= (u * x) / (r * r);
+          });
+        }
+      return { F, U };
+    },
+    /** real time: 8 fs a second, in atomic units */
+    fly(m, dt) {
+      const T = (dt * 8e-15) / AUT,
+        n = Math.max(20, Math.ceil(T / 0.25)),
+        h = T / n;
+      let { F } = this.push(m);
+      const kick = () =>
+        m.atoms.forEach((a, i) => {
+          for (let k = 0; k < 3; k++)
+            a.v[k] += (h * F[i][k]) / (2 * MASS[a.Z - 1] * AMU);
+        });
+      for (let s = 0; s < n; s++) {
+        kick();
+        for (const a of m.atoms) {
+          a.x += h * a.v[0];
+          a.y += h * a.v[1];
+          a.z += h * a.v[2];
+        }
+        ({ F } = this.push(m));
+        kick();
+      }
+      m.F = F;
+      m.time += dt * 8;
+      for (const a of m.atoms) [a.sx, a.sy, a.sz] = [a.x, a.y, a.z];
+    },
     centre: (m) =>
       [0, 1, 2].map(
         (k) =>
@@ -597,6 +653,8 @@
       this.seen = performance.now();
       for (const m of this.mols) if (m.state === "new") this.start(m);
       // the picture glides to where the last answer put each atom
+      for (const m of this.mols)
+        if (m.state === "blown" && m.time < 90) this.fly(m, Math.min(dt, 0.05));
       const k = 1 - Math.exp(-dt * 7);
       for (const a of this.atoms) {
         if (a === this.held) continue;
@@ -661,6 +719,8 @@
     },
     dragLabel: () => "",
     clock() {
+      if (this.mols.some((m) => m.state === "blown"))
+        return "1 s on screen = 8 fs";
       return this.o.motion
         ? `${this.o.dt} fs a step`
         : "sliding to rest, not to scale in time";
@@ -748,6 +808,12 @@
             else if (!v) m.vib = null;
           },
         });
+      if (m?.fine && m.atoms.length > 1)
+        for (const q of [1, 2, 4])
+          L.push({
+            label: `Strip ${q} electron${q > 1 ? "s" : ""} from each atom with a laser flash`,
+            button: () => this.strip(m, q),
+          });
       return L.filter((x) => !x.note);
     },
     fieldsOf() {
@@ -884,7 +950,7 @@
             c.fillText(a.k, x, y + Math.min(17, r * 0.95) * 0.36);
           }
           const i = m.atoms.indexOf(a),
-            q = m.R?.q?.[i];
+            q = m.state === "blown" ? a.Q : m.R?.q?.[i];
           if (q !== undefined && Math.abs(q) > 0.03 && m.atoms.length > 1)
             SB.text(
               c,
@@ -898,7 +964,7 @@
           if (
             this.o.pull &&
             F &&
-            m.state === "solving" &&
+            (m.state === "solving" || m.state === "blown") &&
             Math.hypot(...F) > 2e-3
           ) {
             const [e, u] = this.turn(),
@@ -917,6 +983,7 @@
               ? `solving, step ${m.count}${m.pace > 3 ? `, ${m.pace.toFixed(0)} s a step` : ""}`
               : "solving",
             settled: "",
+            blown: `${(m.time ?? 0).toFixed(1)} fs after the flash`,
             failed: "no answer found",
             big: `over ${LIMIT} atoms: too many to solve here`,
           }[m.state];
@@ -940,6 +1007,32 @@
             return `${h}<p class="note">More than ${LIMIT} atoms: too many to solve here.</p>`;
           if (m.state === "failed")
             return `${h}<p class="note">No answer: ${m.why}</p>`;
+          if (m.state === "blown") {
+            const { U } = this.push(m),
+              E = m.atoms.map(
+                (a) =>
+                  (MASS[a.Z - 1] *
+                    AMU *
+                    (a.v[0] ** 2 + a.v[1] ** 2 + a.v[2] ** 2) *
+                    EV) /
+                  2
+              ),
+              K = E.reduce((t, x) => t + x, 0);
+            h += `<table>${row("time since the flash", `${m.time.toFixed(1)} fs`)}`;
+            h += row("energy the charges held", `${(m.E0 * EV).toFixed(1)} eV`);
+            h += row("already in motion", `${K.toFixed(1)} eV`);
+            h += row(
+              "energy kept, off by",
+              ((K + U * EV) / (m.E0 * EV) - 1).toExponential(0)
+            );
+            m.atoms.slice(0, 6).forEach((a, i) => {
+              h += row(
+                `${a.k}<sup>${a.Q > 1 ? a.Q : ""}+</sup>`,
+                `${E[i].toFixed(1)} eV, ${SB.si(Math.hypot(...a.v) * 2.18769e6, "m/s")}`
+              );
+            });
+            return `${h}</table><p class="note">Each atom is a point charge at the place it had in the molecule. That is how real experiments read a molecule's shape from its pieces; with few electrons gone the remaining bonds would still hold a little.</p>`;
+          }
           if (!R) return `${h}<p class="note">Solving…</p>${this.atSight(m)}`;
           h += "<table>";
           if (n > 1) {
@@ -1155,6 +1248,14 @@
           "At first sight: the share of ionic character",
           "1-e^{-\\left(\\chi_{A}-\\chi_{B}\\right)^{2}/4}",
         ],
+        ...(this.mols.some((m) => m.state === "blown")
+          ? [
+              [
+                "Bare charges flying apart",
+                "M_{i}\\ddot{\\vec{R}}_{i}=\\sum_{j\\ne i}\\frac{Q_{i}Q_{j}}{4\\pi\\varepsilon_{0}}\\frac{\\vec{R}_{i}-\\vec{R}_{j}}{\\left|\\vec{R}_{i}-\\vec{R}_{j}\\right|^{3}}",
+              ],
+            ]
+          : []),
         [
           "What pulls on nucleus A",
           "\\vec{F}_{A}=-\\frac{\\partial E}{\\partial\\vec{R}_{A}}",

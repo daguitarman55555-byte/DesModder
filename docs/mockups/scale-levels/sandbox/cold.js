@@ -14,6 +14,7 @@
     M = N * N,
     LOG = 7;
   const SP = {
+    Rb85: { name: "Rubidium-85", m: 84.911789738, a: 30, add: 0 },
     Rb: { name: "Rubidium-87", m: 86.909180527, a: 100.4, add: 0 },
     Na: { name: "Sodium-23", m: 22.989769282, a: 52, add: 0 },
     He: { name: "Helium-4 (excited)", m: 4.00260325413, a: 142, add: 0 },
@@ -159,6 +160,7 @@
       sp: "Rb",
       a: 100.4, // scattering length, in Bohr radii
       add: 0,
+      K3: 0, // atoms lost three at a time, 10⁻²⁸ cm⁶/s
       f: 300, // Hz
       fz: 3000,
       trap: "bowl",
@@ -616,7 +618,7 @@
         this.density();
         this.E0 = this.energy().E;
       }
-      const alone = !g && !o.T && !o.ramp && !o.edge;
+      const alone = !g && !o.T && !o.ramp && !o.edge && !o.K3;
       let owed = false;
       for (let it = 0; it < n; it++) {
         const stop = performance.now() - t0 > (this.o.add ? 4 : 7);
@@ -637,6 +639,7 @@
           this.renorm(this.Nc);
         } else if (g) this.renorm(this.Nc);
         if (o.edge) this.leak(h);
+        if (o.K3) this.recombine(h);
         if (stop && it < n - 1) {
           this.slowed = true;
           break;
@@ -701,6 +704,24 @@
         this.I[i] *= m;
       }
       this.Nc -= gone;
+      this.lost += gone;
+    },
+    /** three at one place: two pair up and all three fly out. dn/dt = −K₃ n³, solved exactly over the step */
+    recombine(h) {
+      const k = (this.o.K3 * 1e-7) / (Math.sqrt(3) * PI * this.l * this.l),
+        cell = (this.S / N) ** 2;
+      let gone = 0;
+      for (let i = 0; i < M; i++) {
+        const d = this.R[i] ** 2 + this.I[i] ** 2;
+        if (d < 1) continue;
+        const f = 1 / Math.sqrt(1 + 2 * k * h * d * d),
+          r = Math.sqrt(f);
+        gone += d * (1 - f) * cell;
+        this.R[i] *= r;
+        this.I[i] *= r;
+      }
+      this.Nc -= gone;
+      this.Nall -= gone;
       this.lost += gone;
     },
     /** one atom after another through the same slits: the same wave each time, a dot where it is found */
@@ -1114,12 +1135,21 @@
             "a_s",
             "scattering length"
           ),
-          min: 0,
+          min: -60,
           max: 250,
           step: 0.5,
           k: "a",
           set: re("a"),
           f: (v) => `${v.toFixed(1)} a<sub>0</sub>`,
+        },
+        {
+          label: "three that meet leave (10⁻²⁸ cm⁶/s)",
+          min: 0,
+          max: 1000,
+          step: 1,
+          k: "K3",
+          set: re("K3"),
+          f: (v) => v.toFixed(0),
         },
         ...(this.o.sp === "Dy"
           ? [
@@ -1500,7 +1530,13 @@
         cs = Math.sqrt(this.D * g * pk),
         row = (a, b) => `<tr><td>${a}</td><td class="num">${b}</td></tr>`,
         kHz = (v) => `${(v / 2 / PI).toFixed(4)} kHz`,
-        open = o.gam || o.T || o.ramp || o.edge || this.things.some((q) => q.v);
+        open =
+          o.gam ||
+          o.T ||
+          o.ramp ||
+          o.edge ||
+          o.K3 ||
+          this.things.some((q) => q.v);
       let h = row(
         "atoms in the wave" + (o.T ? " · warm" : ""),
         `${E.N.toFixed(E.N < 10 ? 3 : 0)}${o.T ? ` · ${Math.max(0, this.Nall - this.Nc).toFixed(0)}` : ""}`
@@ -1517,7 +1553,12 @@
           ? "gas not left alone"
           : fmtE(Math.abs((E.E - this.E0) / (E.E || 1)), 1)
       );
-      if (g && !this.gun) {
+      if (g < 0)
+        h += row(
+          "they pull: it falls in above about",
+          `${((5.85 * this.D) / -g).toFixed(0)} atoms`
+        );
+      if (g > 0 && !this.gun) {
         h += row("speed of sound at the centre", `${cs.toFixed(2)} mm/s`);
         h += row("healing length $\\xi$", `${this.xi().toFixed(3)} µm`);
       }
@@ -1558,7 +1599,7 @@
         );
       }
       if (o.add) h += row("peak ÷ dip of the density", this.contrast());
-      if (o.edge && !this.gun)
+      if ((o.edge || o.K3) && !this.gun)
         h += row("atoms that left", this.lost.toFixed(0));
       if (this.gun) {
         const lam = (2 * PI * this.D) / this.gun.v,
@@ -1660,7 +1701,12 @@
             String.raw`\psi=\sqrt{n}\,e^{i\theta},\qquad\vec{v}=\frac{\hbar}{m}\nabla\theta`,
           ],
         ];
-      if (o.a && !this.gun)
+      if (o.K3)
+        L.push([
+          "Three that meet leave; a pull wins above a critical number",
+          String.raw`\frac{dn}{dt}=-K_{3}n^{3},\qquad N_{c}\approx\frac{5.85}{\sqrt{8\pi}}\frac{l_{z}}{\left|a_{s}\right|}`,
+        ]);
+      if (o.a > 0 && !this.gun)
         L.push([
           "How strongly atoms push, and how fast sound goes",
           String.raw`g=\frac{4\pi\hbar^{2}a_{s}}{m}\frac{1}{\sqrt{2\pi}\,l},\qquad c=\sqrt{\frac{gn}{m}},\qquad\xi=\frac{\hbar}{\sqrt{2mgn}}`,
@@ -1767,9 +1813,31 @@
       },
     ],
     [
+      "Bosenova: the push turns into a pull",
+      () => {
+        still(2000, 13, {
+          sp: "Rb85",
+          a: 30,
+          add: 0,
+          f: 180,
+          K3: 0,
+          warp: 0.5,
+        });
+        // a magnet turned to the right strength changes the sign of the force between the atoms
+        C.again = [
+          1,
+          () => {
+            C.again = null;
+            Object.assign(C.o, { a: -20, K3: 20, edge: true });
+            C.E0 = null;
+          },
+        ];
+      },
+    ],
+    [
       "Cooling: the atoms fall into one wave",
       () => {
-        still(3000, 13, {}, 1);
+        still(2000, 13, {}, 1);
         // above the critical temperature there is no order: noise
         C.each((p) => {
           C.R[p] = Math.random() - 0.5;
