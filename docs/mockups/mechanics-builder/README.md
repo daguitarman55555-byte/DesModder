@@ -210,6 +210,23 @@ and drag.
   a coil that sets the trap of Ultracold; sunlight from the star of the Space level; the
   speed of sound from the gas of Molecules.
 
+## 163 materials (2026-12-22)
+
+- `stuff.ts` holds the long table, `matter.ts` the first list and the formulas. Balls,
+  bobs, bars, beams, wires, cores, tubs and the ground all choose from it. Values are
+  typed from handbook knowledge, not copied from one source.
+- `node check-stuff.mjs` checks the table with laws that tie its columns together:
+  density from the crystal's cell (within 2.5 %, alloys and magnets 6 %), Dulong and
+  Petit, Wiedemann and Franz, gases by molar mass, γ and Eucken's relation, and the
+  angles of folded molecules. Four entries differ for a known reason, listed there.
+- **Atoms** (`atoms.ts`, `library.js`). Measured cells for the crystals; molecules and
+  polymer chains folded from their bonds; a net without order for glass. Mixtures
+  (concrete, bone, granite …) have no picture.
+- **Magnetism.** Round magnets are exact dipoles that turn; iron is magnetised up to its
+  saturation; every conductor feels eddy currents. Iron does not magnetise iron.
+- **What fills the world.** Any gas or liquid: drag, viscosity, lift and the mass
+  dragged along. A ball of gas is a balloon in 13 µm of rubber.
+
 ## Quick to use (`ease.js`)
 
 - Double-click (or `/`) adds a part where you point. Right-click: what can be done.

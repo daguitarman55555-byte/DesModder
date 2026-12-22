@@ -5,3 +5,4 @@ export * from "./program";
 export * as DD from "./dd";
 export * from "./contact";
 export * as Matter from "./matter";
+export * as Atoms from "./atoms";

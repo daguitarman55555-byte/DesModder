@@ -43,6 +43,8 @@ export interface ContactSpec {
   box?: [number, number];
   /** it stays within the lower half of the circle |d| = R */
   inside?: boolean;
+  /** stiffer than the rest, rad/s: magnets pull harder than any fall presses */
+  hard?: number;
   /** the share kept, by the speed of the hit, when both materials are known */
   law?: (v: number) => number;
   /** the hit now going on: closing speed, bounce, normal, and depth so far */
@@ -132,10 +134,11 @@ function normal<T>(
   rate: T,
   m: number,
   e: number,
-  v0: number
+  v0: number,
+  omega = OMEGA
 ): [T, T, T] {
   const pen = A.sub(A.c(0), gap),
-    spring = A.mul(A.c(m * OMEGA * OMEGA), pen);
+    spring = A.mul(A.c(m * omega * omega), pen);
   let N = A.mul(
     spring,
     A.sub(A.c(1), A.mul(A.c(hitDamping(e) / Math.max(V_REST, v0)), rate))
@@ -159,7 +162,7 @@ const rub = <T>(A: Ar<T>, mu: number, N: T, v: T, m: number) => {
 };
 
 /** set when something is hitting now, or will within a step or two */
-export const impact = { h: 1 / 2880, near: false };
+export const impact = { h: 1 / 2880, near: false, firm: false };
 const soon = (gap: number, closing: number) => {
   if (Math.abs(closing) > V_REST && gap < 3 * Math.abs(closing) * impact.h)
     impact.near = true;
@@ -233,6 +236,7 @@ export function contactTerms<T>(
       });
     const vn = A.add(A.mul(nx, vx), A.mul(ny, vy));
     soon(g, A.n(vn));
+    if (s.hard && g < 0.002) impact.firm = true;
     if (g >= 0) {
       s.armed = true;
       if (w) s.v0 = Math.max(0, -A.n(vn));
@@ -254,7 +258,15 @@ export function contactTerms<T>(
       s.hit = { v, e, n: [A.n(nx), A.n(ny)], p: 0 };
     }
     if (rest) s.hit!.p = -g;
-    const [N, u, l] = normal(A, gap, vn, s.m, s.hit?.e ?? s.e, s.v0 ?? 0);
+    const [N, u, l] = normal(
+      A,
+      gap,
+      vn,
+      s.m,
+      s.hit?.e ?? s.e,
+      s.v0 ?? 0,
+      s.hard
+    );
     const F = rub(A, s.mu, N, vt, s.m);
     U = A.add(U, u);
     lost = A.add(lost, A.add(l, A.mul(F, vt)));
@@ -477,6 +489,8 @@ export interface Env {
   collide: boolean;
   /** the air's density, kg/m³ (0: none; 1.2 at sea level) */
   air: number;
+  /** its viscosity, Pa·s, when it is not air */
+  eta?: number;
   /** wind along x, m/s */
   wind: number;
 }

@@ -43,6 +43,7 @@ function breakCheck() {
       const vc = limitOf(p, matOf(other), s.m);
       if (v <= vc) continue;
       shatter(p, s, id === s.part ? other : s.part, v, vc);
+      breakCheck(); // others may have landed in the same instant
       return true;
     }
   }
@@ -232,9 +233,16 @@ function shatter(p, s, other, v, vc) {
   makeRoom(born.length);
   debris.list.push(...born);
   debris.born += born.length;
-  const zero = E0;
+  const zero = E0,
+    name = (c) => `${c.part}|${c.other}|${c.n}`,
+    going = new Map(sys.contacts.map((c) => [name(c), c]));
   swapSystem();
   E0 = zero;
+  // hits that others are in the middle of go on as they were
+  for (const c of sys.contacts) {
+    const o = going.get(name(c));
+    if (o) Object.assign(c, { hit: o.hit, armed: o.armed, v0: o.v0 });
+  }
   Win += energyNow() - before; // it left with the pieces
   modesInfo = findModes();
   renderPanel();
@@ -607,8 +615,17 @@ const eqBox = (tex) => {
 function stuffMenu(now, keep, none) {
   const el = document.createElement("select");
   if (none) el.append(new Option(none, "", false, !now));
-  for (const [key, a] of Object.entries(STUFF))
-    if (keep(a)) el.append(new Option(a.name, key, false, key === now));
+  const shelves = new Map();
+  for (const [key, a] of Object.entries(STUFF)) {
+    if (!keep(a)) continue;
+    if (!shelves.has(a.grp)) {
+      const s = document.createElement("optgroup");
+      s.label = a.grp;
+      shelves.set(a.grp, s);
+      el.append(s);
+    }
+    shelves.get(a.grp).append(new Option(a.name, key, false, key === now));
+  }
   return el;
 }
 const HIT_EQS = [
@@ -635,7 +652,7 @@ function matterControls(p, section) {
   line.className = "row";
   const el = stuffMenu(
     p.mat,
-    (a) => a.kind !== "liquid",
+    (a) => a.kind !== "liquid" && (p.type === "ball" || a.kind !== "gas"),
     p.type === "ground" ? "as typed above" : "ideal: never breaks"
   );
   el.onchange = () => {
@@ -682,7 +699,7 @@ function matterControls(p, section) {
   const a = STUFF[p.mat],
     f = (x) => +x.toPrecision(3);
   say(
-    `Measured: density ${a.rho} kg/m³, stiffness ${a.E} GPa${a.st ? `, tensile strength ${a.st} MPa (1 cm³), toughness ${a.K} MPa√m` : a.Y ? `, yields at ${a.Y} MPa` : ""}, heat conductivity ${a.k} W/(m·K), resistivity ${a.re.toExponential(1)} Ω·m${a.mur ? `, relative permeability ${a.mur}` : ""}.`
+    `Measured: density ${a.rho} kg/m³, stiffness ${+a.E.toPrecision(3)} GPa${a.st ? `, tensile strength ${a.st} MPa (1 cm³), toughness ${a.K} MPa√m` : a.Y ? `, yields at ${a.Y} MPa` : ""}, heat conductivity ${a.k} W/(m·K), resistivity ${a.re.toExponential(1)} Ω·m${a.mur ? `, relative permeability ${a.mur}` : ""}.`
   );
   if (p.type === "ground") return;
   const under = parts.find((x) => x.type === "ground")?.mat ?? "concrete",
@@ -712,6 +729,30 @@ function drawBalls(m) {
     octx.strokeStyle = selected === p.id ? SEL : INK;
     octx.lineWidth = 1.8;
     octx.stroke();
+    // a magnet shows its north half in red
+    if (p.mat && STUFF[p.mat].Br) {
+      const i = coordIndex(p.id, p.type === "ball" ? "turn" : "th");
+      const a = -q[i];
+      octx.beginPath();
+      octx.arc(x, y, r - 1, a - Math.PI / 2, a + Math.PI / 2);
+      octx.fillStyle = "#c94f4f";
+      octx.fill();
+      if (r > 11) {
+        octx.fillStyle = "#fff";
+        octx.font = "bold 11px system-ui";
+        octx.textAlign = "center";
+        octx.textBaseline = "middle";
+        for (const [t, s] of [
+          ["N", 1],
+          ["S", -1],
+        ])
+          octx.fillText(
+            t,
+            x + s * r * 0.5 * Math.cos(a),
+            y + s * r * 0.5 * Math.sin(a)
+          );
+      }
+    }
     octx.beginPath();
     octx.arc(x - r * 0.3, y - r * 0.3, r * 0.42, 3.3, 4.6);
     octx.strokeStyle = "rgba(255,255,255,0.75)";
@@ -1426,7 +1467,13 @@ function matterPanel(c, box, button, row) {
     row(label, el);
   };
   if (c.type === "bar") {
-    pick("made of", "mat", (a) => a.kind !== "liquid", null, "Cu");
+    pick(
+      "made of",
+      "mat",
+      (a) => a.kind !== "liquid" && a.kind !== "gas",
+      null,
+      "Cu"
+    );
     if (c.S?.broken)
       button(box, "A new bar", () => {
         c.S = undefined;
@@ -1437,10 +1484,16 @@ function matterPanel(c, box, button, row) {
   if (c.type === "coil") {
     const metals = (a) => a.kind === "metal" || a.kind === "alloy";
     pick("wire", "wire", metals, null, "Cu");
-    pick("wound on", "core", (a) => a.mur > 2, "air");
+    pick("wound on", "core", (a) => a.mur > 2 && !a.Br, "air");
   }
   if (c.type === "tub")
-    pick("filled with", "liquid", (a) => a.kind === "liquid", null, "tap");
+    pick(
+      "filled with",
+      "liquid",
+      (a) => a.kind === "liquid" && !a.T,
+      null,
+      "tap"
+    );
   if (c.type === "tap")
     pick(
       "gives",

@@ -19,6 +19,19 @@ const Frames = (() => {
     nylon: ["nylon", 3.0e9, 1140, 7.5e7, 7.5e7],
     rubber: ["rubber", 5.0e6, 1100, 1.5e7, 1.5e7],
   };
+  // everything else solid comes from the one table (matter.ts): what shatters bears its
+  // tensile strength and about ten times that when pushed; the rest bears its yield
+  for (const [k, a] of Object.entries(MechEngine.Matter.MATERIALS))
+    if (!["liquid", "gas"].includes(a.kind) && !STOCK[k]) {
+      const pull = (a.st ?? a.Y ?? 10) * 1e6;
+      STOCK[k] = [
+        a.name.toLowerCase(),
+        a.E * 1e9,
+        a.rho,
+        pull,
+        a.st ? Math.min(10 * pull, (a.Y ?? Infinity) * 1e6) : pull,
+      ];
+    }
   const TYPES = {
     joint: {
       name: "Joint",

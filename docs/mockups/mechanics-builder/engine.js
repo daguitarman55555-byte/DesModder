@@ -26,6 +26,7 @@ var MechEngine = (() => {
   // index.ts
   var mechanics_builder_exports = {};
   __export(mechanics_builder_exports, {
+    Atoms: () => atoms_exports,
     DD: () => dd_exports,
     Expr: () => Expr,
     Matter: () => matter_exports,
@@ -77,23 +78,23 @@ var MechEngine = (() => {
   var solved = /* @__PURE__ */ new Map();
   function hitDamping(e) {
     e = Math.min(0.9999, Math.max(0.01, e));
-    let a = solved.get(e);
-    if (a !== void 0) return a;
+    let a2 = solved.get(e);
+    if (a2 !== void 0) return a2;
     let lo = 1e-9,
       hi = 1 / e - 1e-12;
     for (let i = 0; i < 100; i++) {
-      a = (lo + hi) / 2;
-      const f = a - Math.log1p(a) + e * a + Math.log1p(-e * a);
-      if (f > 0) lo = a;
-      else hi = a;
+      a2 = (lo + hi) / 2;
+      const f = a2 - Math.log1p(a2) + e * a2 + Math.log1p(-e * a2);
+      if (f > 0) lo = a2;
+      else hi = a2;
     }
-    solved.set(e, a);
-    return a;
+    solved.set(e, a2);
+    return a2;
   }
   var V_REST = 0.05;
-  function normal(A2, gap, rate, m, e, v0) {
+  function normal(A2, gap, rate, m2, e, v0, omega = OMEGA) {
     const pen = A2.sub(A2.c(0), gap),
-      spring = A2.mul(A2.c(m * OMEGA * OMEGA), pen);
+      spring = A2.mul(A2.c(m2 * omega * omega), pen);
     let N = A2.mul(
       spring,
       A2.sub(A2.c(1), A2.mul(A2.c(hitDamping(e) / Math.max(V_REST, v0)), rate))
@@ -105,12 +106,12 @@ var MechEngine = (() => {
       A2.mul(A2.sub(spring, N), rate),
     ];
   }
-  var rub = (A2, mu, N, v, m) => {
-    const F = A2.mul(A2.c(mu), N),
-      vs = A2.add(A2.div(F, A2.c(m * STICK)), A2.c(1e-6));
-    return A2.mul(F, A2.div(v, A2.sqrt(A2.add(A2.mul(v, v), A2.mul(vs, vs)))));
+  var rub = (A2, mu, N, v, m2) => {
+    const F2 = A2.mul(A2.c(mu), N),
+      vs = A2.add(A2.div(F2, A2.c(m2 * STICK)), A2.c(1e-6));
+    return A2.mul(F2, A2.div(v, A2.sqrt(A2.add(A2.mul(v, v), A2.mul(vs, vs)))));
   };
-  var impact = { h: 1 / 2880, near: false };
+  var impact = { h: 1 / 2880, near: false, firm: false };
   var soon = (gap, closing) => {
     if (Math.abs(closing) > V_REST && gap < 3 * Math.abs(closing) * impact.h)
       impact.near = true;
@@ -171,6 +172,7 @@ var MechEngine = (() => {
         });
       const vn = A2.add(A2.mul(nx, vx), A2.mul(ny, vy));
       soon(g, A2.n(vn));
+      if (s.hard && g < 2e-3) impact.firm = true;
       if (g >= 0) {
         s.armed = true;
         if (w) s.v0 = Math.max(0, -A2.n(vn));
@@ -190,13 +192,21 @@ var MechEngine = (() => {
         s.hit = { v, e, n: [A2.n(nx), A2.n(ny)], p: 0 };
       }
       if (rest) s.hit.p = -g;
-      const [N, u, l] = normal(A2, gap, vn, s.m, s.hit?.e ?? s.e, s.v0 ?? 0);
-      const F = rub(A2, s.mu, N, vt, s.m);
+      const [N, u, l] = normal(
+        A2,
+        gap,
+        vn,
+        s.m,
+        s.hit?.e ?? s.e,
+        s.v0 ?? 0,
+        s.hard
+      );
+      const F2 = rub(A2, s.mu, N, vt, s.m);
       U = A2.add(U, u);
-      lost = A2.add(lost, A2.add(l, A2.mul(F, vt)));
+      lost = A2.add(lost, A2.add(l, A2.mul(F2, vt)));
       if (!rest) continue;
-      const fx = A2.add(A2.mul(N, nx), A2.mul(F, ny)),
-        fy = A2.sub(A2.mul(N, ny), A2.mul(F, nx));
+      const fx = A2.add(A2.mul(N, nx), A2.mul(F2, ny)),
+        fy = A2.sub(A2.mul(N, ny), A2.mul(F2, nx));
       s.deps.forEach((j, i) => {
         rest[j] = A2.sub(
           rest[j],
@@ -248,12 +258,12 @@ var MechEngine = (() => {
         l = A2.n(t2) > 0 ? A2.sqrt(t2) : zero;
       return { x, y, d: d3, f, l, a: A2.atan2(l, R) };
     };
-    const a = side(s.xa, s.ya, "fa"),
+    const a2 = side(s.xa, s.ya, "fa"),
       b = side(s.xb, s.yb, "fb");
-    const wrap = A2.sub(A2.sub(A2.sub(a.f, b.f), a.a), b.a);
-    const on = A2.n(wrap) > 0;
+    const wrap2 = A2.sub(A2.sub(A2.sub(a2.f, b.f), a2.a), b.a);
+    const on = A2.n(wrap2) > 0;
     let ax, ay, bx, by, L;
-    const ta = A2.sub(a.f, a.a),
+    const ta = A2.sub(a2.f, a2.a),
       tb = A2.add(b.f, b.a);
     if (on) {
       const [sa, ca] = A2.sincos(ta),
@@ -262,10 +272,10 @@ var MechEngine = (() => {
       ay = ca;
       bx = sb;
       by = neg3(cb);
-      L = A2.add(A2.add(a.l, b.l), A2.mul(R, wrap));
+      L = A2.add(A2.add(a2.l, b.l), A2.mul(R, wrap2));
     } else {
-      const dx = A2.sub(a.x, b.x),
-        dy = A2.sub(a.y, b.y);
+      const dx = A2.sub(a2.x, b.x),
+        dy = A2.sub(a2.y, b.y);
       L = A2.sqrt(A2.add(A2.mul(dx, dx), A2.mul(dy, dy)));
       ax = A2.div(dx, L);
       ay = A2.div(dy, L);
@@ -294,7 +304,7 @@ var MechEngine = (() => {
         const slip = A2.sub(A2.mul(A2.c(0.5), A2.sub(va, vb)), A2.mul(R, om)),
           most = A2.mul(
             A2.mul(A2.c(2), Te),
-            tanh(A2, A2.mul(A2.c(s.mu / 2), wrap))
+            tanh(A2, A2.mul(A2.c(s.mu / 2), wrap2))
           );
         if (A2.n(most) > 0) {
           const x = A2.div(
@@ -316,8 +326,8 @@ var MechEngine = (() => {
     }
     const v0 = (s.v0 ??= [0, 0, 0]),
       off = (s.off ??= [true, true, true]);
-    for (const [o, r, m, ix, iy, hit] of [
-      [a, s.ra, s.ma, s.xa, s.ya, 0],
+    for (const [o, r, m2, ix, iy, hit] of [
+      [a2, s.ra, s.ma, s.xa, s.ya, 0],
       [b, s.rb, s.mb, s.xb, s.yb, 1],
     ]) {
       const gap = A2.sub(o.d, A2.c(s.R + r));
@@ -336,17 +346,17 @@ var MechEngine = (() => {
         if (w) v0[hit] = Math.max(0, -A2.n(vn));
         continue;
       }
-      const [N, u, l] = normal(A2, gap, vn, m, s.e, v0[hit]),
-        F = rub(A2, s.mu, N, vt, m);
+      const [N, u, l] = normal(A2, gap, vn, m2, s.e, v0[hit]),
+        F2 = rub(A2, s.mu, N, vt, m2);
       U = A2.add(U, u);
-      lost = A2.add(lost, A2.add(l, A2.mul(F, vt)));
-      push(ix, A2.add(A2.mul(N, nx), A2.mul(F, ny)));
-      push(iy, A2.sub(A2.mul(N, ny), A2.mul(F, nx)));
-      if (s.Mp > 0) push(s.th, A2.mul(F, R));
+      lost = A2.add(lost, A2.add(l, A2.mul(F2, vt)));
+      push(ix, A2.add(A2.mul(N, nx), A2.mul(F2, ny)));
+      push(iy, A2.sub(A2.mul(N, ny), A2.mul(F2, nx)));
+      if (s.Mp > 0) push(s.th, A2.mul(F2, R));
     }
     {
-      const dx = A2.sub(a.x, b.x),
-        dy = A2.sub(a.y, b.y),
+      const dx = A2.sub(a2.x, b.x),
+        dy = A2.sub(a2.y, b.y),
         d2 = A2.sqrt(A2.add(A2.mul(dx, dx), A2.mul(dy, dy))),
         gap = A2.sub(d2, A2.c(s.ra + s.rb));
       if (A2.n(gap) >= -1e-3) off[2] = false;
@@ -361,13 +371,13 @@ var MechEngine = (() => {
         if (A2.n(gap) >= 0) {
           if (w) v0[2] = Math.max(0, -A2.n(vn));
         } else {
-          const m = (s.ma * s.mb) / (s.ma + s.mb),
-            [N, u, l] = normal(A2, gap, vn, m, s.e, v0[2]),
-            F = rub(A2, s.mu, N, vt, m);
+          const m2 = (s.ma * s.mb) / (s.ma + s.mb),
+            [N, u, l] = normal(A2, gap, vn, m2, s.e, v0[2]),
+            F2 = rub(A2, s.mu, N, vt, m2);
           U = A2.add(U, u);
-          lost = A2.add(lost, A2.add(l, A2.mul(F, vt)));
-          const fx = A2.add(A2.mul(N, nx), A2.mul(F, ny)),
-            fy = A2.sub(A2.mul(N, ny), A2.mul(F, nx));
+          lost = A2.add(lost, A2.add(l, A2.mul(F2, vt)));
+          const fx = A2.add(A2.mul(N, nx), A2.mul(F2, ny)),
+            fy = A2.sub(A2.mul(N, ny), A2.mul(F2, nx));
           push(s.xa, fx);
           push(s.ya, fy);
           push(s.xb, neg3(fx));
@@ -399,23 +409,26 @@ var MechEngine = (() => {
           A2.c(s.muk),
           A2.div(A2.c(s.mus - s.muk), A2.add(one, A2.mul(x, x)))
         );
-      let F;
-      if (s.torque) F = A2.mul(mu, A2.c(s.torque));
+      let F2;
+      if (s.torque) F2 = A2.mul(mu, A2.c(s.torque));
       else {
-        let a = zero;
-        for (const j of s.tilt) a = A2.add(a, q[j]);
-        const [si, co] = A2.sincos(a);
+        let a2 = zero;
+        for (const j of s.tilt) a2 = A2.add(a2, q[j]);
+        const [si, co] = A2.sincos(a2);
         let N = A2.mul(A2.c(s.m * s.g), s.steep ? si : co);
         if (s.curve) {
           const u = A2.mul(A2.c(s.curve), w[s.i]);
           N = A2.add(N, A2.div(A2.mul(A2.c(s.m), A2.mul(u, u)), A2.c(s.curve)));
         }
         if (A2.n(N) < 0) N = s.steep ? A2.sub(zero, N) : zero;
-        F = A2.mul(mu, N);
+        F2 = A2.mul(mu, N);
       }
-      if (!(A2.n(F) > 0)) continue;
-      const vs = A2.add(A2.div(F, A2.c(s.m * HOLD)), A2.c(1e-6)),
-        f = A2.mul(F, A2.div(v, A2.sqrt(A2.add(A2.mul(v, v), A2.mul(vs, vs)))));
+      if (!(A2.n(F2) > 0)) continue;
+      const vs = A2.add(A2.div(F2, A2.c(s.m * HOLD)), A2.c(1e-6)),
+        f = A2.mul(
+          F2,
+          A2.div(v, A2.sqrt(A2.add(A2.mul(v, v), A2.mul(vs, vs))))
+        );
       lost = A2.add(lost, A2.mul(f, v));
       if (rest) rest[s.i] = A2.add(rest[s.i], A2.mul(A2.c(s.reach), f));
     }
@@ -454,6 +467,7 @@ var MechEngine = (() => {
   var matter_exports = {};
   __export(matter_exports, {
     MATERIALS: () => MATERIALS,
+    MORE: () => MORE,
     ballMass: () => ballMass,
     ballRadius: () => ballRadius,
     bath: () => bath,
@@ -462,19 +476,1648 @@ var MechEngine = (() => {
     crackArea: () => crackArea,
     crackEnergy: () => crackEnergy,
     demagnetising: () => demagnetising,
+    fillIn: () => fillIn,
     friction: () => friction,
     hertz: () => hertz,
     meeting: () => meeting,
+    moment: () => moment,
+    mur: () => mur,
+    need: () => need,
     pieceSize: () => pieceSize,
+    pull: () => pull,
     resistivity: () => resistivity,
     restitution: () => restitution,
+    stillMagnetic: () => stillMagnetic,
     strength: () => strength,
     windCoil: () => windCoil,
     yieldSpeed: () => yieldSpeed,
   });
-  var metal = (
+
+  // stuff.ts
+  var base = { e0: 0.9, mu: 0.4, al: 0 };
+  var metal = (kind, r, more = {}) => {
+    const [name, rho, E, nu, Y, re, al, k, c, Tm, Lf, tint] = r;
+    return {
+      ...base,
+      name,
+      kind,
+      rho,
+      E,
+      nu,
+      Y,
+      re: re * 1e-8,
+      al: al * 1e-3,
+      k,
+      c,
+      Tm,
+      Lf: Lf * 1e3,
+      tint,
+      e0: 0.95,
+      ...more,
+    };
+  };
+  var brittle = (r, more = {}) => {
+    const [name, rho, E, nu, st, K, re, k, c, Tm, tint] = r;
+    return {
+      ...base,
+      name,
+      kind: "solid",
+      rho,
+      E,
+      nu,
+      st,
+      K,
+      re,
+      k,
+      c,
+      Tm,
+      tint,
+      ...more,
+    };
+  };
+  var tough = (r, more = {}) => {
+    const [name, rho, E, nu, Y, re, k, c, Tm, tint] = r;
+    return {
+      ...base,
+      e0: 0.7,
+      name,
+      kind: "solid",
+      rho,
+      E,
+      nu,
+      Y,
+      re,
+      k,
+      c,
+      Tm,
+      tint,
+      ...more,
+    };
+  };
+  var liquid = (r, more = {}) => {
+    const [name, rho, E, re, k, c, Tf, Tb, Lf, eta, tint] = r;
+    return {
+      ...base,
+      e0: 0,
+      mu: 0,
+      name,
+      kind: "liquid",
+      rho,
+      E,
+      nu: 0.5,
+      re,
+      k,
+      c,
+      Tm: Tb,
+      Tf,
+      Tb,
+      Lf: Lf * 1e3,
+      eta: eta * 1e-3,
+      tint,
+      ...more,
+    };
+  };
+  var gas = (r, more = {}) => {
+    const [name, Mw, eta, k, c, gam, Tf, Tb, Lf, tint] = r;
+    const rho = (101325 * Mw * 1e-3) / (8.314462618 * 293.15);
+    return {
+      ...base,
+      e0: 0,
+      mu: 0,
+      name,
+      kind: "gas",
+      rho: +rho.toPrecision(4),
+      Mw,
+      gam,
+      // how hard it is to squeeze quickly: γp
+      E: (gam * 101325) / 1e9,
+      nu: 0.5,
+      re: 1e15,
+      k: k * 1e-3,
+      c,
+      Tm: Tb,
+      Tf,
+      Tb,
+      Lf: Lf * 1e3,
+      eta: eta * 1e-6,
+      tint,
+      ...more,
+    };
+  };
+  var m = (r, more) => metal("metal", r, more);
+  var a = (r, more) => metal("alloy", r, more);
+  var MORE = {
+    Metals: {
+      Li: m(
+        [
+          "Lithium",
+          534,
+          4.9,
+          0.36,
+          0.6,
+          9.28,
+          4.35,
+          85,
+          3582,
+          453.7,
+          432,
+          "#c9ccd0",
+        ],
+        { chi: 14 }
+      ),
+      Be: m(
+        [
+          "Beryllium",
+          1848,
+          287,
+          0.032,
+          240,
+          3.56,
+          8.4,
+          200,
+          1825,
+          1560,
+          1350,
+          "#a9adb0",
+        ],
+        { chi: -23 }
+      ),
+      Na: m(
+        [
+          "Sodium",
+          968,
+          10,
+          0.34,
+          0.5,
+          4.77,
+          4.7,
+          142,
+          1228,
+          370.9,
+          113,
+          "#d8d6cf",
+        ],
+        { chi: 8.5 }
+      ),
+      K: m(
+        [
+          "Potassium",
+          862,
+          3.5,
+          0.35,
+          0.4,
+          7.2,
+          5.7,
+          102.5,
+          757,
+          336.5,
+          59.6,
+          "#d3d5dc",
+        ],
+        { chi: 5.7 }
+      ),
+      Ca: m(
+        [
+          "Calcium",
+          1550,
+          20,
+          0.31,
+          14,
+          3.36,
+          4.1,
+          201,
+          647,
+          1115,
+          213,
+          "#cfcdc2",
+        ],
+        { chi: 19 }
+      ),
+      V: m(
+        [
+          "Vanadium",
+          6110,
+          128,
+          0.37,
+          310,
+          19.7,
+          3.6,
+          30.7,
+          489,
+          2183,
+          422,
+          "#9aa0a8",
+        ],
+        { chi: 384 }
+      ),
+      Cr: m(
+        [
+          "Chromium",
+          7190,
+          279,
+          0.21,
+          360,
+          12.5,
+          2.5,
+          93.9,
+          449,
+          2180,
+          404,
+          "#c2cad2",
+        ],
+        { chi: 313 }
+      ),
+      Zr: m(
+        [
+          "Zirconium",
+          6520,
+          88,
+          0.34,
+          230,
+          42.1,
+          4.2,
+          22.6,
+          278,
+          2128,
+          230,
+          "#b4b5b3",
+        ],
+        { chi: 109 }
+      ),
+      Nb: m(
+        [
+          "Niobium",
+          8570,
+          105,
+          0.4,
+          105,
+          15.2,
+          3.5,
+          53.7,
+          265,
+          2750,
+          323,
+          "#a5a9b5",
+        ],
+        { chi: 237 }
+      ),
+      Mo: m(
+        [
+          "Molybdenum",
+          10280,
+          329,
+          0.31,
+          415,
+          5.34,
+          4.6,
+          138,
+          251,
+          2896,
+          390,
+          "#9ba1a8",
+        ],
+        { chi: 123 }
+      ),
+      Rh: m(
+        [
+          "Rhodium",
+          12410,
+          380,
+          0.26,
+          70,
+          4.33,
+          4.5,
+          150,
+          243,
+          2237,
+          258,
+          "#d6d4d4",
+        ],
+        { chi: 168 }
+      ),
+      Pd: m(
+        [
+          "Palladium",
+          12023,
+          121,
+          0.39,
+          50,
+          10.5,
+          3.8,
+          71.8,
+          244,
+          1828,
+          157,
+          "#cfcbc4",
+        ],
+        { chi: 806, S: -10.7 }
+      ),
+      Cd: m(
+        [
+          "Cadmium",
+          8650,
+          50,
+          0.3,
+          10,
+          7.1,
+          4.2,
+          96.6,
+          232,
+          594.2,
+          55,
+          "#c3c8cf",
+        ],
+        { chi: -19 }
+      ),
+      In: m(
+        [
+          "Indium",
+          7310,
+          11,
+          0.45,
+          1.5,
+          8.4,
+          4.9,
+          81.8,
+          233,
+          429.7,
+          28.5,
+          "#cdd0d6",
+        ],
+        { chi: -51 }
+      ),
+      Ga: m(
+        [
+          "Gallium",
+          5910,
+          9.8,
+          0.47,
+          15,
+          14,
+          4,
+          40.6,
+          371,
+          302.9,
+          80,
+          "#bcc6d4",
+        ],
+        { chi: -23 }
+      ),
+      Ta: m(
+        [
+          "Tantalum",
+          16650,
+          186,
+          0.34,
+          170,
+          13.1,
+          3.6,
+          57.5,
+          140,
+          3290,
+          202,
+          "#8f959f",
+        ],
+        { chi: 178 }
+      ),
+      Re: m(
+        [
+          "Rhenium",
+          21020,
+          463,
+          0.3,
+          290,
+          18.4,
+          3.9,
+          48,
+          137,
+          3459,
+          325,
+          "#a7aab0",
+        ],
+        { chi: 94 }
+      ),
+      Ir: m(
+        [
+          "Iridium",
+          22560,
+          528,
+          0.26,
+          230,
+          4.7,
+          4.3,
+          147,
+          131,
+          2719,
+          214,
+          "#d9dadb",
+        ],
+        { chi: 38 }
+      ),
+      Nd: m(
+        [
+          "Neodymium (pure)",
+          7010,
+          41,
+          0.28,
+          71,
+          64,
+          1.6,
+          16.5,
+          190,
+          1297,
+          49,
+          "#b9b49f",
+        ],
+        { chi: 3430 }
+      ),
+      U: m(
+        [
+          "Uranium",
+          19050,
+          208,
+          0.23,
+          190,
+          28,
+          2.1,
+          27.5,
+          116,
+          1405,
+          38,
+          "#777a78",
+        ],
+        { chi: 409 }
+      ),
+      Bi: m(
+        [
+          "Bismuth",
+          9780,
+          32,
+          0.33,
+          0,
+          129,
+          4.5,
+          7.97,
+          122,
+          544.6,
+          53,
+          "#c9b6b4",
+        ],
+        { Y: void 0, st: 9, K: 1, chi: -166, S: -72, e0: 0.8 }
+      ),
+    },
+    Alloys: {
+      al6061: a(
+        [
+          "Aluminium 6061",
+          2700,
+          68.9,
+          0.33,
+          276,
+          3.99,
+          3.9,
+          167,
+          896,
+          855,
+          380,
+          "#c3c9d0",
+        ],
+        { chi: 20 }
+      ),
+      dural: a(
+        [
+          "Duralumin (2024)",
+          2780,
+          73,
+          0.33,
+          324,
+          5.82,
+          3,
+          121,
+          875,
+          775,
+          380,
+          "#b9c0c8",
+        ],
+        { chi: 20 }
+      ),
+      ti64: a(
+        [
+          "Titanium 6Al-4V",
+          4430,
+          113.8,
+          0.34,
+          880,
+          171,
+          0.4,
+          6.7,
+          526,
+          1877,
+          290,
+          "#9a9fa7",
+        ],
+        { chi: 180 }
+      ),
+      inconel: a(
+        [
+          "Inconel 718",
+          8190,
+          200,
+          0.29,
+          1030,
+          125,
+          0.1,
+          11.4,
+          435,
+          1533,
+          270,
+          "#9b9a94",
+        ],
+        { mur: 1.001 }
+      ),
+      monel: a(
+        [
+          "Monel 400",
+          8800,
+          180,
+          0.32,
+          240,
+          51,
+          1.1,
+          21.8,
+          427,
+          1573,
+          280,
+          "#aeaaa0",
+        ],
+        { mur: 1.1 }
+      ),
+      invar: a(
+        [
+          "Invar",
+          8050,
+          141,
+          0.29,
+          275,
+          82,
+          1.1,
+          10.2,
+          515,
+          1700,
+          270,
+          "#a1a29c",
+        ],
+        { mur: 1800, Bs: 1.3, Tc: 503 }
+      ),
+      permalloy: a(
+        [
+          "Permalloy (Ni80Fe20)",
+          8700,
+          200,
+          0.31,
+          250,
+          16,
+          4,
+          35,
+          450,
+          1720,
+          300,
+          "#a7a493",
+        ],
+        { mur: 8e3, Bs: 1.08, Tc: 833 }
+      ),
+      maraging: a(
+        [
+          "Maraging steel",
+          8e3,
+          190,
+          0.3,
+          1900,
+          60,
+          1.5,
+          25,
+          460,
+          1686,
+          250,
+          "#717985",
+        ],
+        { mur: 100, Bs: 1.9, Tc: 1e3 }
+      ),
+      becu: a(
+        [
+          "Beryllium copper",
+          8250,
+          131,
+          0.3,
+          1e3,
+          7.7,
+          1,
+          105,
+          420,
+          1139,
+          200,
+          "#c98b52",
+        ],
+        { chi: -8 }
+      ),
+      cupronickel: a(
+        [
+          "Cupronickel (coins)",
+          8900,
+          135,
+          0.33,
+          150,
+          37,
+          0.4,
+          29,
+          380,
+          1443,
+          230,
+          "#bdb8ae",
+        ],
+        { mur: 1.001 }
+      ),
+      manganin: a(
+        [
+          "Manganin",
+          8400,
+          125,
+          0.33,
+          250,
+          48.2,
+          0.01,
+          22,
+          406,
+          1233,
+          220,
+          "#b88f72",
+        ],
+        { chi: 50 }
+      ),
+      sterling: a(
+        [
+          "Sterling silver",
+          10360,
+          75,
+          0.37,
+          124,
+          1.9,
+          3.8,
+          361,
+          245,
+          1075,
+          110,
+          "#d8dbdf",
+        ],
+        { chi: -22 }
+      ),
+      gold18: a(
+        [
+          "18-carat gold",
+          15450,
+          85,
+          0.4,
+          200,
+          12,
+          1,
+          120,
+          170,
+          1163,
+          80,
+          "#d9b354",
+        ],
+        { chi: -28 }
+      ),
+      solder: a(
+        [
+          "Solder (Sn63Pb37)",
+          8400,
+          32,
+          0.4,
+          27,
+          14.7,
+          4,
+          50,
+          176,
+          456,
+          45,
+          "#b4b8bd",
+        ],
+        { chi: -5 }
+      ),
+      pewter: a(
+        ["Pewter", 7300, 53, 0.36, 40, 15, 4, 50, 230, 510, 60, "#a8adb0"],
+        { chi: 2 }
+      ),
+      nitinol: a(
+        [
+          "Nitinol",
+          6450,
+          75,
+          0.33,
+          400,
+          82,
+          0.5,
+          18,
+          500,
+          1583,
+          300,
+          "#8f9297",
+        ],
+        { chi: 250 }
+      ),
+      castiron: brittle(
+        [
+          "Grey cast iron",
+          7200,
+          110,
+          0.26,
+          200,
+          15,
+          1e-6,
+          50,
+          490,
+          1450,
+          "#5e6268",
+        ],
+        { kind: "alloy", mur: 300, Bs: 1.5, Tc: 1010, e0: 0.85 }
+      ),
+    },
+    Magnets: {
+      ndfeb: brittle(
+        [
+          "Neodymium magnet (N42)",
+          7500,
+          160,
+          0.24,
+          80,
+          3,
+          14e-7,
+          9,
+          450,
+          1455,
+          "#b7bcc6",
+        ],
+        { mur: 1.05, Br: 1.3, Hc: 955, Tc: 585, e0: 0.8 }
+      ),
+      smco: brittle(
+        [
+          "Samarium\u2013cobalt magnet",
+          8400,
+          157,
+          0.27,
+          40,
+          2,
+          55e-8,
+          11,
+          370,
+          1595,
+          "#8d8f98",
+        ],
+        { mur: 1.05, Br: 0.95, Hc: 1500, Tc: 1020, e0: 0.8 }
+      ),
+      alnico: brittle(
+        [
+          "Alnico 5 magnet",
+          7300,
+          150,
+          0.3,
+          37,
+          5,
+          47e-8,
+          12,
+          460,
+          1700,
+          "#7f7c78",
+        ],
+        { mur: 4, Br: 1.27, Hc: 51, Tc: 1133, e0: 0.8 }
+      ),
+      hexa: brittle(
+        [
+          "Fridge magnet (hard ferrite)",
+          4900,
+          180,
+          0.28,
+          34,
+          1.5,
+          1e4,
+          4,
+          750,
+          1720,
+          "#3b3c42",
+        ],
+        { mur: 1.05, Br: 0.4, Hc: 250, Tc: 733, e0: 0.8 }
+      ),
+      magnetite: brittle(
+        ["Magnetite", 5170, 175, 0.26, 30, 1, 1e-4, 5.1, 650, 1870, "#33343a"],
+        { mur: 10, Bs: 0.6, Tc: 858, e0: 0.8 }
+      ),
+    },
+    "Glass and ceramics": {
+      silica: brittle(
+        [
+          "Fused silica",
+          2203,
+          72.7,
+          0.17,
+          50,
+          0.75,
+          1e16,
+          1.38,
+          740,
+          1900,
+          "#dcebf0",
+        ],
+        { chi: -11, e0: 0.95 }
+      ),
+      pyrex: brittle(
+        [
+          "Borosilicate glass",
+          2230,
+          63,
+          0.2,
+          45,
+          0.75,
+          1e13,
+          1.14,
+          800,
+          1093,
+          "#cfe3e4",
+        ],
+        { chi: -11, e0: 0.95 }
+      ),
+      tempered: brittle(
+        [
+          "Tempered glass",
+          2500,
+          70,
+          0.22,
+          150,
+          0.75,
+          1e11,
+          1,
+          840,
+          1e3,
+          "#9fd0cf",
+        ],
+        { chi: -13, e0: 0.95 }
+      ),
+      crystal: brittle(
+        [
+          "Lead crystal",
+          3100,
+          57,
+          0.23,
+          35,
+          0.65,
+          1e13,
+          0.8,
+          600,
+          900,
+          "#d9dcef",
+        ],
+        { chi: -13, e0: 0.95 }
+      ),
+      porcelain: brittle(
+        ["Porcelain", 2400, 70, 0.2, 40, 1.2, 1e11, 1.5, 1e3, 1500, "#f4f2ee"],
+        { chi: -12 }
+      ),
+      brick: brittle(
+        ["Brick", 1900, 15, 0.2, 2.5, 0.5, 1e7, 0.7, 840, 1400, "#b0603f"],
+        { Y: 60, e0: 0.7, mu: 0.6 }
+      ),
+      zirconia: brittle(
+        ["Zirconia", 6050, 205, 0.31, 500, 9, 1e10, 2.5, 450, 2950, "#eeeae2"],
+        { chi: -8, e0: 0.95 }
+      ),
+      sic: brittle(
+        [
+          "Silicon carbide",
+          3210,
+          410,
+          0.14,
+          300,
+          4,
+          1e3,
+          120,
+          670,
+          3e3,
+          "#4d555c",
+        ],
+        { chi: -13, e0: 0.95 }
+      ),
+      si3n4: brittle(
+        [
+          "Silicon nitride",
+          3200,
+          310,
+          0.27,
+          600,
+          6,
+          1e12,
+          30,
+          700,
+          2170,
+          "#6b6d70",
+        ],
+        { chi: -9, e0: 0.95 }
+      ),
+      b4c: brittle(
+        [
+          "Boron carbide",
+          2520,
+          460,
+          0.17,
+          250,
+          3,
+          0.1,
+          30,
+          950,
+          2720,
+          "#3e4043",
+        ],
+        { e0: 0.95 }
+      ),
+      wc: brittle(
+        [
+          "Tungsten carbide",
+          14900,
+          630,
+          0.22,
+          900,
+          12,
+          2e-7,
+          85,
+          210,
+          3060,
+          "#6e747b",
+        ],
+        { mur: 1.02, e0: 0.95 }
+      ),
+      mgo: brittle(
+        ["Magnesia", 3580, 290, 0.18, 100, 2, 1e12, 45, 930, 3125, "#efefe8"],
+        { chi: -11 }
+      ),
+      batio: brittle(
+        [
+          "Barium titanate",
+          6020,
+          110,
+          0.3,
+          50,
+          1,
+          1e10,
+          4,
+          430,
+          1898,
+          "#e5dcc6",
+        ],
+        {}
+      ),
+    },
+    "Crystals and semiconductors": {
+      Si: brittle(
+        ["Silicon", 2329, 160, 0.27, 120, 0.9, 2300, 149, 712, 1687, "#6d7682"],
+        { Lf: 179e4, chi: -4, e0: 0.95 }
+      ),
+      Ge: brittle(
+        ["Germanium", 5323, 103, 0.26, 90, 0.6, 0.46, 60, 320, 1211, "#7f8288"],
+        { Lf: 509e3, chi: -7, e0: 0.95 }
+      ),
+      gaas: brittle(
+        [
+          "Gallium arsenide",
+          5317,
+          86,
+          0.31,
+          65,
+          0.46,
+          33e5,
+          50,
+          330,
+          1511,
+          "#5c5b63",
+        ],
+        { chi: -16 }
+      ),
+      diamond: brittle(
+        ["Diamond", 3515, 1050, 0.1, 2800, 5, 1e13, 2200, 509, 3900, "#e3f1f7"],
+        { chi: -22, e0: 0.98, mu: 0.1 }
+      ),
+      quartz: brittle(
+        ["Quartz", 2650, 97, 0.08, 60, 1, 1e12, 8, 740, 1943, "#e7e3ec"],
+        { chi: -14, e0: 0.95 }
+      ),
+      sapphire: brittle(
+        ["Sapphire", 3980, 400, 0.27, 400, 2, 1e14, 38, 760, 2323, "#5b7fc7"],
+        { chi: -18, e0: 0.95 }
+      ),
+      salt: brittle(
+        ["Rock salt", 2165, 40, 0.25, 5, 0.2, 1e10, 6, 864, 1074, "#f1ece8"],
+        { Lf: 48e4, chi: -14, e0: 0.8 }
+      ),
+      fluorite: brittle(
+        ["Fluorite", 3180, 76, 0.28, 35, 0.35, 1e12, 9.7, 854, 1691, "#b79fd6"],
+        { chi: -14 }
+      ),
+      calcite: brittle(
+        ["Calcite", 2711, 80, 0.3, 10, 0.2, 1e12, 3.6, 820, 1100, "#f2eee2"],
+        { chi: -13 }
+      ),
+    },
+    "Stone and earth": {
+      marble: brittle(
+        ["Marble", 2700, 55, 0.25, 8, 1, 1e8, 2.8, 880, 1100, "#e8e6e3"],
+        { Y: 1e3, e0: 0.8, mu: 0.5, chi: -13 }
+      ),
+      limestone: brittle(
+        ["Limestone", 2500, 40, 0.25, 6, 0.8, 1e6, 1.8, 900, 1100, "#d8d0b9"],
+        { Y: 700, e0: 0.75, mu: 0.6 }
+      ),
+      sandstone: brittle(
+        ["Sandstone", 2300, 20, 0.2, 5, 0.7, 1e5, 2.3, 920, 1800, "#cda873"],
+        { Y: 500, e0: 0.7, mu: 0.6 }
+      ),
+      basalt: brittle(
+        ["Basalt", 2950, 80, 0.25, 13, 2, 1e5, 1.7, 840, 1450, "#55565a"],
+        { Y: 2e3, e0: 0.85, mu: 0.6, mur: 1.02 }
+      ),
+      obsidian: brittle(
+        ["Obsidian", 2400, 70, 0.2, 40, 0.8, 1e10, 1.3, 850, 1200, "#1f2024"],
+        {}
+      ),
+      slate: brittle(
+        ["Slate", 2750, 60, 0.2, 10, 1.5, 1e6, 2, 760, 1500, "#5f6b75"],
+        { Y: 1e3, mu: 0.5 }
+      ),
+    },
+    "Plastics and rubber": {
+      ptfe: tough(
+        ["Teflon (PTFE)", 2200, 0.5, 0.46, 23, 1e16, 0.25, 1e3, 600, "#f7f7f4"],
+        { mu: 0.05, chi: -10 }
+      ),
+      pp: tough(
+        ["Polypropylene", 905, 1.4, 0.42, 33, 1e14, 0.2, 1800, 438, "#e9ece8"],
+        { mu: 0.3, chi: -9 }
+      ),
+      pvc: tough(["PVC", 1400, 3, 0.38, 50, 1e14, 0.19, 1e3, 480, "#d9dde2"], {
+        chi: -10,
+      }),
+      ps: brittle(
+        [
+          "Polystyrene",
+          1050,
+          3.2,
+          0.34,
+          45,
+          1,
+          1e15,
+          0.13,
+          1300,
+          373,
+          "#eef1f3",
+        ],
+        { chi: -8, e0: 0.85 }
+      ),
+      pmma: brittle(
+        [
+          "Acrylic (PMMA)",
+          1180,
+          3,
+          0.37,
+          65,
+          1.2,
+          1e14,
+          0.19,
+          1450,
+          378,
+          "#dff0f5",
+        ],
+        { chi: -9, e0: 0.85 }
+      ),
+      pc: tough(
+        ["Polycarbonate", 1200, 2.4, 0.37, 62, 1e14, 0.2, 1200, 420, "#d8e4ec"],
+        { chi: -9 }
+      ),
+      pa: tough(
+        ["Nylon 6,6", 1140, 2.9, 0.39, 75, 1e12, 0.25, 1700, 535, "#ece6d6"],
+        { mu: 0.25, chi: -9 }
+      ),
+      pet: tough(["PET", 1380, 3, 0.39, 60, 1e14, 0.2, 1100, 528, "#dde8ea"], {
+        chi: -9,
+      }),
+      abs: tough(
+        ["ABS", 1050, 2.3, 0.39, 43, 1e14, 0.17, 1400, 378, "#ddd7c8"],
+        { chi: -8 }
+      ),
+      epoxy: brittle(
+        ["Epoxy", 1200, 3, 0.35, 60, 0.7, 1e13, 0.2, 1100, 400, "#e0cf9a"],
+        { chi: -9 }
+      ),
+      kevlar: tough(
+        [
+          "Kevlar fibre",
+          1440,
+          112,
+          0.36,
+          3600,
+          1e13,
+          0.04,
+          1420,
+          770,
+          "#dcbf52",
+        ],
+        { chi: -9 }
+      ),
+      silicone: tough(
+        [
+          "Silicone rubber",
+          1100,
+          5e-3,
+          0.49,
+          void 0,
+          1e13,
+          0.2,
+          1300,
+          520,
+          "#c9cfd6",
+        ],
+        { e0: 0.75, mu: 0.9, chi: -8 }
+      ),
+      foam: tough(
+        [
+          "Polystyrene foam",
+          25,
+          5e-3,
+          0.1,
+          0.1,
+          1e15,
+          0.035,
+          1300,
+          373,
+          "#fafafa",
+        ],
+        { e0: 0.5, mu: 0.5 }
+      ),
+      cfrp: tough(
+        [
+          "Carbon fibre composite",
+          1600,
+          135,
+          0.3,
+          1500,
+          1e-4,
+          7,
+          900,
+          450,
+          "#2f3337",
+        ],
+        { e0: 0.85, mu: 0.3 }
+      ),
+    },
+    "Wood and living things": {
+      pine: tough(
+        ["Pine", 500, 10, 0.35, 40, 1e14, 0.12, 1700, 570, "#dcb982"],
+        { mu: 0.45 }
+      ),
+      balsa: tough(
+        ["Balsa", 160, 3.4, 0.3, 14, 1e14, 0.05, 1700, 570, "#ecd9b2"],
+        { mu: 0.45 }
+      ),
+      ebony: tough(
+        ["Ebony", 1120, 17, 0.35, 90, 1e13, 0.2, 1700, 570, "#3a2d28"],
+        { mu: 0.4 }
+      ),
+      bamboo: tough(
+        ["Bamboo", 700, 18, 0.3, 120, 1e13, 0.17, 1700, 570, "#cdbb6a"],
+        { mu: 0.4 }
+      ),
+      cork: tough(
+        ["Cork", 200, 0.02, 0.05, 1, 1e12, 0.045, 1900, 520, "#c49a68"],
+        { e0: 0.6, mu: 0.6 }
+      ),
+      bone: brittle(
+        ["Bone", 1900, 18, 0.3, 130, 4, 50, 0.5, 1300, 500, "#efe6cf"],
+        { e0: 0.7, chi: -9 }
+      ),
+      enamel: brittle(
+        [
+          "Tooth enamel",
+          2900,
+          84,
+          0.3,
+          20,
+          0.8,
+          1e4,
+          0.9,
+          750,
+          1500,
+          "#f7f3e6",
+        ],
+        {}
+      ),
+      wax: tough(
+        ["Beeswax", 960, 0.05, 0.4, 0.5, 1e13, 0.25, 2500, 336, "#e8c65b"],
+        { Lf: 177e3, e0: 0.4 }
+      ),
+    },
+    Liquids: {
+      ethanol: liquid(
+        ["Ethanol", 789, 0.9, 1e7, 0.17, 2440, 159, 351.4, 846, 1.2, "#e4eef7"],
+        { chi: -7.2 }
+      ),
+      methanol: liquid(
+        [
+          "Methanol",
+          792,
+          0.82,
+          1e6,
+          0.2,
+          2530,
+          175.6,
+          337.8,
+          1100,
+          0.59,
+          "#e2edf5",
+        ],
+        { chi: -6.7 }
+      ),
+      acetone: liquid(
+        [
+          "Acetone",
+          784,
+          0.8,
+          1e6,
+          0.16,
+          2160,
+          178.5,
+          329.2,
+          518,
+          0.32,
+          "#eaf1f4",
+        ],
+        { chi: -5.8 }
+      ),
+      glycerol: liquid(
+        [
+          "Glycerol",
+          1261,
+          4.35,
+          1e7,
+          0.29,
+          2430,
+          291,
+          563,
+          974,
+          1410,
+          "#eee9dc",
+        ],
+        { chi: -9.8 }
+      ),
+      benzene: liquid(
+        [
+          "Benzene",
+          877,
+          1.05,
+          1e12,
+          0.14,
+          1740,
+          278.7,
+          353.2,
+          394,
+          0.65,
+          "#eef0dc",
+        ],
+        { chi: -7.7 }
+      ),
+      hexane: liquid(
+        [
+          "Hexane",
+          659,
+          0.65,
+          1e13,
+          0.12,
+          2260,
+          178,
+          341.9,
+          335,
+          0.31,
+          "#f1f4f0",
+        ],
+        { chi: -7.1 }
+      ),
+      ccl4: liquid(
+        [
+          "Carbon tetrachloride",
+          1594,
+          0.95,
+          1e13,
+          0.1,
+          850,
+          250.3,
+          349.9,
+          194,
+          0.97,
+          "#e9efe9",
+        ],
+        { chi: -8.6 }
+      ),
+      petrol: liquid(
+        ["Petrol", 740, 1, 1e11, 0.14, 2200, 215, 370, 350, 0.6, "#ecd58a"],
+        { chi: -8 }
+      ),
+      olive: liquid(
+        ["Olive oil", 911, 1.6, 1e10, 0.17, 1970, 267, 570, 250, 84, "#cfc04a"],
+        { chi: -8 }
+      ),
+      honey: liquid(
+        ["Honey", 1420, 5, 1e3, 0.5, 2500, 230, 385, 1500, 1e4, "#d99a2b"],
+        { chi: -9 }
+      ),
+      acid: liquid(
+        [
+          "Sulfuric acid (98%)",
+          1830,
+          3,
+          0.1,
+          0.33,
+          1420,
+          283.5,
+          610,
+          511,
+          26.7,
+          "#e8e3cf",
+        ],
+        { chi: -10 }
+      ),
+      bromine: liquid(
+        [
+          "Bromine",
+          3103,
+          1.9,
+          1e10,
+          0.12,
+          474,
+          265.8,
+          332,
+          188,
+          0.94,
+          "#8c2f17",
+        ],
+        { chi: -13.8 }
+      ),
+      galinstan: liquid(
+        [
+          "Galinstan",
+          6440,
+          40,
+          289e-9,
+          16.5,
+          296,
+          254,
+          1573,
+          3e3,
+          2.4,
+          "#c6ccd4",
+        ],
+        {}
+      ),
+      ln2: liquid(
+        [
+          "Liquid nitrogen (77 K)",
+          807,
+          0.3,
+          1e13,
+          0.145,
+          2040,
+          63.2,
+          77.4,
+          199,
+          0.16,
+          "#dbe9f5",
+        ],
+        { chi: -5, T: 77.4 }
+      ),
+      lox: liquid(
+        [
+          "Liquid oxygen (90 K)",
+          1141,
+          0.9,
+          1e13,
+          0.15,
+          1700,
+          54.4,
+          90.2,
+          213,
+          0.19,
+          "#a9c8ee",
+        ],
+        { chi: 3450, T: 90.2 }
+      ),
+      lhe: liquid(
+        [
+          "Liquid helium (4.2 K)",
+          125,
+          5e-3,
+          1e13,
+          0.019,
+          5300,
+          1,
+          4.22,
+          20.7,
+          33e-4,
+          "#f0e9f7",
+        ],
+        { chi: -0.8, T: 4.22 }
+      ),
+    },
+    Gases: {
+      H2: gas(
+        ["Hydrogen", 2.016, 8.8, 182, 14300, 1.41, 14, 20.3, 446, "#dfe8f7"],
+        { chi: -21e-4 }
+      ),
+      He: gas(
+        ["Helium", 4.0026, 19.6, 151, 5193, 1.667, 1, 4.22, 20.7, "#f3e3ee"],
+        { chi: -1e-3 }
+      ),
+      CH4: gas(
+        ["Methane", 16.043, 11, 33, 2220, 1.31, 90.7, 111.7, 511, "#e0ecdc"],
+        { chi: -9e-3 }
+      ),
+      NH3: gas(
+        [
+          "Ammonia",
+          17.031,
+          9.9,
+          24.5,
+          2130,
+          1.31,
+          195.4,
+          239.8,
+          1370,
+          "#dcefe9",
+        ],
+        { chi: -0.01 }
+      ),
+      Ne: gas(
+        ["Neon", 20.18, 31.3, 48.5, 1030, 1.667, 24.6, 27.1, 85, "#f7ddd2"],
+        { chi: -38e-4 }
+      ),
+      CO: gas(
+        [
+          "Carbon monoxide",
+          28.01,
+          17.5,
+          25,
+          1040,
+          1.4,
+          68,
+          81.6,
+          216,
+          "#e6e6e6",
+        ],
+        { chi: -5e-3 }
+      ),
+      N2: gas(
+        ["Nitrogen", 28.014, 17.6, 25.5, 1040, 1.4, 63.2, 77.4, 199, "#e2eaf4"],
+        { chi: -67e-4 }
+      ),
+      air: gas(
+        ["Air", 28.965, 18.1, 25.7, 1006, 1.4, 58, 78.8, 205, "#eaf1f8"],
+        { chi: 0.37 }
+      ),
+      O2: gas(
+        ["Oxygen", 31.998, 20.3, 26.2, 918, 1.4, 54.4, 90.2, 213, "#d5e3f7"],
+        { chi: 1.9 }
+      ),
+      Ar: gas(
+        ["Argon", 39.95, 22.3, 17.5, 520, 1.667, 83.8, 87.3, 161, "#e7def5"],
+        { chi: -0.011 }
+      ),
+      CO2: gas(
+        [
+          "Carbon dioxide",
+          44.009,
+          14.7,
+          16.3,
+          844,
+          1.3,
+          216.6,
+          194.7,
+          571,
+          "#e8e8ea",
+        ],
+        { chi: -0.012 }
+      ),
+      C3H8: gas(
+        ["Propane", 44.097, 8, 17.7, 1670, 1.13, 85.5, 231, 426, "#ecebd9"],
+        { chi: -0.02 }
+      ),
+      Cl2: gas(
+        ["Chlorine", 70.9, 13.3, 8.8, 479, 1.33, 171.6, 239.1, 288, "#d6e39a"],
+        { chi: -0.021 }
+      ),
+      Kr: gas(
+        ["Krypton", 83.798, 25, 9.4, 248, 1.667, 115.8, 119.9, 108, "#e4f0ea"],
+        { chi: -0.016 }
+      ),
+      Xe: gas(
+        ["Xenon", 131.29, 22.8, 5.5, 158, 1.667, 161.4, 165, 96, "#d9e2f2"],
+        { chi: -0.025 }
+      ),
+      SF6: gas(
+        [
+          "Sulfur hexafluoride",
+          146.06,
+          15.2,
+          12.9,
+          664,
+          1.1,
+          222.3,
+          209.3,
+          153,
+          "#e9e6db",
+        ],
+        { chi: -0.023 }
+      ),
+    },
+  };
+  var OLD = {
+    Al: ["Metals", { chi: 20.7 }],
+    Cu: ["Metals", { chi: -9.6 }],
+    Ag: ["Metals", { chi: -24 }],
+    Au: ["Metals", { chi: -34 }],
+    Fe: ["Metals", { Tc: 1043 }],
+    Ni: ["Metals", { Tc: 627 }],
+    Co: ["Metals", { Tc: 1388 }],
+    Ti: ["Metals", { chi: 181 }],
+    W: ["Metals", { chi: 78 }],
+    Pt: ["Metals", { chi: 279 }],
+    Pb: ["Metals", { chi: -16 }],
+    Sn: ["Metals", { chi: 2.4 }],
+    Zn: ["Metals", { chi: -16 }],
+    Mg: ["Metals", { chi: 12 }],
+    steel: ["Alloys", { Tc: 1043 }],
+    hard: ["Alloys", { Tc: 1033 }],
+    inox: ["Alloys"],
+    sife: ["Alloys", { Tc: 1010 }],
+    brass: ["Alloys", { chi: -8 }],
+    bronze: ["Alloys", { chi: -8 }],
+    nichrome: ["Alloys", { chi: 400 }],
+    chromel: ["Alloys", { chi: 400 }],
+    constantan: ["Alloys", { chi: 400 }],
+    glass: ["Glass and ceramics", { chi: -13 }],
+    alumina: ["Glass and ceramics", { chi: -18 }],
+    ferrite: ["Magnets", { Tc: 500, name: "Soft ferrite (coil cores)" }],
+    graphite: ["Crystals and semiconductors", { chi: -16 }],
+    granite: ["Stone and earth"],
+    concrete: ["Stone and earth"],
+    ice: ["Crystals and semiconductors", { chi: -9 }],
+    oak: ["Wood and living things"],
+    rubber: ["Plastics and rubber", { chi: -8 }],
+    poly: ["Plastics and rubber", { chi: -9 }],
+    pure: ["Liquids", { chi: -9.05, eta: 1002e-6, Tf: 273.15, Tb: 373.15 }],
+    tap: ["Liquids", { chi: -9.05, eta: 1002e-6, Tf: 273.15, Tb: 373.15 }],
+    sea: ["Liquids", { chi: -9, eta: 108e-5, Tf: 271.2, Tb: 374 }],
+    oil: ["Liquids", { chi: -8, eta: 0.02, Tf: 223, Tb: 570 }],
+    Hg: ["Liquids", { chi: -28, eta: 155e-5, Tf: 234.3, Tb: 629.9 }],
+  };
+  function fillIn(list) {
+    for (const [k, [grp, more]] of Object.entries(OLD))
+      Object.assign(list[k], { grp }, more);
+    for (const [grp, rows] of Object.entries(MORE))
+      for (const [k, v] of Object.entries(rows)) {
+        if (list[k]) throw new Error(`two materials called ${k}`);
+        list[k] = { ...v, grp };
+      }
+  }
+  var MU0 = 4e-7 * Math.PI;
+  var mur = (a2) => a2.mur ?? 1 + (a2.chi ?? 0) * 1e-6;
+  var moment = (a2, r) => ((a2.Br ?? 0) * (4 / 3) * Math.PI * r ** 3) / MU0;
+  var pull = (a2, r) => {
+    const u = mur(a2);
+    return {
+      alpha: ((4 * Math.PI * r ** 3) / MU0) * ((u - 1) / (u + 2)),
+      most: a2.Bs ? (a2.Bs * (4 / 3) * Math.PI * r ** 3) / MU0 : Infinity,
+      /** field inside it for a unit field outside */
+      inside: (3 * u) / (u + 2),
+    };
+  };
+  function stillMagnetic(a2, T) {
+    if (!a2.Tc) return a2.Br || a2.Bs ? 1 : 0;
+    const at = (t) => {
+      if (t >= a2.Tc) return 0;
+      let m2 = 1;
+      for (let i = 0; i < 200; i++) m2 = Math.tanh((m2 * a2.Tc) / t);
+      return m2;
+    };
+    return at(T) / at(293.15);
+  }
+
+  // matter.ts
+  var metal2 = (
     kind,
-    [name, rho, E, nu, Y, re, al, k, c, Tm, Lf, S, tint, mur, Bs]
+    [name, rho, E, nu, Y, re, al, k, c, Tm, Lf, S, tint, mur2, Bs]
   ) => ({
     name,
     kind,
@@ -492,11 +2135,11 @@ var MechEngine = (() => {
     Lf: Lf * 1e3,
     S,
     tint,
-    mur,
+    mur: mur2,
     Bs,
   });
-  var M = (r) => metal("metal", r);
-  var A = (r) => metal("alloy", r);
+  var M = (r) => metal2("metal", r);
+  var A = (r) => metal2("alloy", r);
   var MATERIALS = {
     Al: M([
       "Aluminium",
@@ -1112,26 +2755,27 @@ var MechEngine = (() => {
       tint: "#b9bfc6",
     },
   };
+  fillIn(MATERIALS);
   var need = (id) => {
-    const m = MATERIALS[id];
-    if (!m) throw new Error(`no material called ${id}`);
-    return m;
+    const m2 = MATERIALS[id];
+    if (!m2) throw new Error(`no material called ${id}`);
+    return m2;
   };
-  var contactModulus = (a, b) =>
-    1e9 / ((1 - a.nu ** 2) / a.E + (1 - b.nu ** 2) / b.E);
-  function hertz(m, R, Es, v) {
+  var contactModulus = (a2, b) =>
+    1e9 / ((1 - a2.nu ** 2) / a2.E + (1 - b.nu ** 2) / b.E);
+  function hertz(m2, R, Es, v) {
     const k = (4 / 3) * Es * Math.sqrt(R),
-      U = 0.5 * m * v * v,
+      U = 0.5 * m2 * v * v,
       depth = ((5 * U) / (2 * k)) ** 0.4;
     return { k, depth, F: k * depth ** 1.5, time: v ? (2.94 * depth) / v : 0 };
   }
-  var yieldSpeed = (m, R, Es, Y) =>
-    Math.sqrt((106 * R ** 3 * (Y * 1e6) ** 5) / (Es ** 4 * m));
-  function restitution(a, b, m, R, v) {
-    const top = Math.min(a.e0, b.e0),
-      Y = Math.min(a.Y ?? Infinity, b.Y ?? Infinity);
+  var yieldSpeed = (m2, R, Es, Y) =>
+    Math.sqrt((106 * R ** 3 * (Y * 1e6) ** 5) / (Es ** 4 * m2));
+  function restitution(a2, b, m2, R, v) {
+    const top = Math.min(a2.e0, b.e0),
+      Y = Math.min(a2.Y ?? Infinity, b.Y ?? Infinity);
     if (!Number.isFinite(Y) || !(v > 0)) return top;
-    const r = yieldSpeed(m, R, contactModulus(a, b), Y) / v;
+    const r = yieldSpeed(m2, R, contactModulus(a2, b), Y) / v;
     if (r >= 1) return top;
     return (
       top *
@@ -1140,34 +2784,46 @@ var MechEngine = (() => {
       (r / (r + 2 * Math.sqrt(1.2 - (r * r) / 5))) ** 0.25
     );
   }
-  var friction = (a, b) => Math.sqrt(a.mu * b.mu);
-  var strength = (a, d2) =>
-    a.st ? a.st * 1e6 * (1e-6 / ((Math.PI / 6) * d2 ** 3)) ** 0.1 : Infinity;
-  function breakSpeed(a, b, d2, m, R) {
-    if (!a.st) return Infinity;
-    const { k } = hertz(m, R, contactModulus(a, b), 1),
-      F = (strength(a, d2) * Math.PI * d2 * d2) / 2.8,
-      U = ((2 * k) / 5) * (F / k) ** (5 / 3);
-    return Math.sqrt((2 * U) / m);
+  var friction = (a2, b) => Math.sqrt(a2.mu * b.mu);
+  var strength = (a2, d2) =>
+    a2.st ? a2.st * 1e6 * (1e-6 / ((Math.PI / 6) * d2 ** 3)) ** 0.1 : Infinity;
+  function breakSpeed(a2, b, d2, m2, R) {
+    if (!a2.st) return Infinity;
+    const { k } = hertz(m2, R, contactModulus(a2, b), 1),
+      F2 = (strength(a2, d2) * Math.PI * d2 * d2) / 2.8,
+      U = ((2 * k) / 5) * (F2 / k) ** (5 / 3);
+    return Math.sqrt((2 * U) / m2);
   }
-  var crackEnergy = (a) =>
-    (((a.K ?? 0) * 1e6) ** 2 * (1 - a.nu ** 2)) / (a.E * 1e9);
-  function pieceSize(a, d2, v) {
-    const c = Math.sqrt((a.E * 1e9) / a.rho),
+  var crackEnergy = (a2) =>
+    (((a2.K ?? 0) * 1e6) ** 2 * (1 - a2.nu ** 2)) / (a2.E * 1e9);
+  function pieceSize(a2, d2, v) {
+    const c = Math.sqrt((a2.E * 1e9) / a2.rho),
       s =
-        ((Math.sqrt(20) * (a.K ?? 1) * 1e6) / ((a.rho * c * v) / d2)) **
+        ((Math.sqrt(20) * (a2.K ?? 1) * 1e6) / ((a2.rho * c * v) / d2)) **
         (2 / 3);
     return Math.min(d2 / 1.6, s);
   }
   var crackArea = (d2, s) =>
     3 * (Math.PI / 6) * d2 ** 3 * Math.max(0, 1 / s - 1 / d2);
-  var ballMass = (a, R) => a.rho * (4 / 3) * Math.PI * R ** 3;
-  var ballRadius = (a, m) => ((3 * m) / (4 * Math.PI * a.rho)) ** (1 / 3);
-  var meeting = (a, b, m, R) => ({
-    e: (v) => restitution(need(a), need(b), m, R, v),
-    mu: friction(need(a), need(b)),
+  var SKIN = 930 * 13e-6;
+  var ballMass = (a2, R) =>
+    a2.rho * (4 / 3) * Math.PI * R ** 3 +
+    (a2.kind === "gas" ? 4 * Math.PI * R * R * SKIN : 0);
+  function ballRadius(a2, m2) {
+    let R = ((3 * m2) / (4 * Math.PI * a2.rho)) ** (1 / 3);
+    if (a2.kind === "gas")
+      for (let i = 0; i < 60; i++)
+        R -=
+          (ballMass(a2, R) - m2) /
+          (4 * Math.PI * R * R * a2.rho + 8 * Math.PI * R * SKIN);
+    return R;
+  }
+  var outside = (id) => (need(id).kind === "gas" ? need("rubber") : need(id));
+  var meeting = (a2, b, m2, R) => ({
+    e: (v) => restitution(outside(a2), outside(b), m2, R, v),
+    mu: friction(outside(a2), outside(b)),
   });
-  var resistivity = (a, T) => a.re * Math.max(0.05, 1 + a.al * (T - 293.15));
+  var resistivity = (a2, T) => a2.re * Math.max(0.05, 1 + a2.al * (T - 293.15));
   function demagnetising(l, d2) {
     const x = l / d2;
     if (Math.abs(x - 1) < 1e-3) return 1 / 3;
@@ -1179,8 +2835,8 @@ var MechEngine = (() => {
     return (1 / (s * s)) * (1 - (x / s) * Math.acos(x));
   }
   function windCoil(N, l, d2, w, wire, core) {
-    const mur = core?.mur ?? 1,
-      mu = mur / (1 + demagnetising(l, d2) * (mur - 1)),
+    const mur2 = core?.mur ?? 1,
+      mu = mur2 / (1 + demagnetising(l, d2) * (mur2 - 1)),
       area = (Math.PI * d2 * d2) / 4,
       L = (4e-7 * Math.PI * N * N * area * mu) / (l + 0.45 * d2);
     return {
@@ -1191,7 +2847,7 @@ var MechEngine = (() => {
       B1: (4e-7 * Math.PI * N * mu) / (l + 0.45 * d2),
     };
   }
-  function bath(nx, ny, h, pins, a) {
+  function bath(nx, ny, h, pins, a2) {
     const n = pins.length,
       size = nx * ny,
       at = pins.map(([i, j]) => j * nx + i),
@@ -1236,34 +2892,34 @@ var MechEngine = (() => {
       }
       maps.push(x);
     }
-    const well = Math.log((0.2079 * h) / a) / (2 * Math.PI),
-      m = n - 1,
-      Z = Array.from({ length: m }, (_, i) =>
+    const well = Math.log((0.2079 * h) / a2) / (2 * Math.PI),
+      m2 = n - 1,
+      Z = Array.from({ length: m2 }, (_, i) =>
         Array.from(
-          { length: m },
+          { length: m2 },
           (_2, j) =>
             maps[i][at[j + 1]] - maps[i][at[0]] + well + (i === j ? well : 0)
         )
       );
     const G = Z.map((row, i) => [...row, ...row.map((_, j) => +(i === j))]);
-    for (let c = 0; c < m; c++) {
+    for (let c = 0; c < m2; c++) {
       let b = c;
-      for (let i = c; i < m; i++)
+      for (let i = c; i < m2; i++)
         if (Math.abs(G[i][c]) > Math.abs(G[b][c])) b = i;
       [G[c], G[b]] = [G[b], G[c]];
       const d2 = G[c][c];
-      for (let j = 0; j < 2 * m; j++) G[c][j] /= d2;
-      for (let i = 0; i < m; i++)
+      for (let j = 0; j < 2 * m2; j++) G[c][j] /= d2;
+      for (let i = 0; i < m2; i++)
         if (i !== c && G[i][c]) {
           const f = G[i][c];
-          for (let j = 0; j < 2 * m; j++) G[i][j] -= f * G[c][j];
+          for (let j = 0; j < 2 * m2; j++) G[i][j] -= f * G[c][j];
         }
     }
     const g = Array.from({ length: n }, () => new Array(n).fill(0));
-    for (let i = 0; i < m; i++) {
+    for (let i = 0; i < m2; i++) {
       let sum = 0;
-      for (let j = 0; j < m; j++) {
-        const v = G[i][j + m];
+      for (let j = 0; j < m2; j++) {
+        const v = G[i][j + m2];
         sum += v;
         if (i !== j) g[i + 1][j + 1] = Math.max(0, -v);
       }
@@ -1296,20 +2952,20 @@ var MechEngine = (() => {
     toString: () => toString,
   });
   var SPLIT = 134217729;
-  function twoSum(a, b) {
-    const s = a + b;
-    const bb = s - a;
-    return [s, a - (s - bb) + (b - bb)];
+  function twoSum(a2, b) {
+    const s = a2 + b;
+    const bb = s - a2;
+    return [s, a2 - (s - bb) + (b - bb)];
   }
-  function quickTwoSum(a, b) {
-    const s = a + b;
-    return [s, b - (s - a)];
+  function quickTwoSum(a2, b) {
+    const s = a2 + b;
+    return [s, b - (s - a2)];
   }
-  function twoProd(a, b) {
-    const p = a * b;
-    let t = SPLIT * a;
-    const ah = t - (t - a);
-    const al = a - ah;
+  function twoProd(a2, b) {
+    const p = a2 * b;
+    let t = SPLIT * a2;
+    const ah = t - (t - a2);
+    const al = a2 - ah;
     t = SPLIT * b;
     const bh = t - (t - b);
     const bl = b - bh;
@@ -1318,42 +2974,42 @@ var MechEngine = (() => {
   var dd = (x) => [x, 0];
   var ZERO = [0, 0];
   var ONE = [1, 0];
-  function add(a, b) {
-    const [s, e] = twoSum(a[0], b[0]);
-    const [t, f] = twoSum(a[1], b[1]);
+  function add(a2, b) {
+    const [s, e] = twoSum(a2[0], b[0]);
+    const [t, f] = twoSum(a2[1], b[1]);
     const [s2, e2] = quickTwoSum(s, e + t);
     return quickTwoSum(s2, e2 + f);
   }
-  var neg = (a) => [-a[0], -a[1]];
-  var sub = (a, b) => add(a, neg(b));
-  function mul(a, b) {
-    const [p, e] = twoProd(a[0], b[0]);
-    return quickTwoSum(p, e + a[0] * b[1] + a[1] * b[0]);
+  var neg = (a2) => [-a2[0], -a2[1]];
+  var sub = (a2, b) => add(a2, neg(b));
+  function mul(a2, b) {
+    const [p, e] = twoProd(a2[0], b[0]);
+    return quickTwoSum(p, e + a2[0] * b[1] + a2[1] * b[0]);
   }
-  function mulN(a, b) {
-    const [p, e] = twoProd(a[0], b);
-    return quickTwoSum(p, e + a[1] * b);
+  function mulN(a2, b) {
+    const [p, e] = twoProd(a2[0], b);
+    return quickTwoSum(p, e + a2[1] * b);
   }
-  function div(a, b) {
-    const q1 = a[0] / b[0];
-    let r = sub(a, mulN(b, q1));
+  function div(a2, b) {
+    const q1 = a2[0] / b[0];
+    let r = sub(a2, mulN(b, q1));
     const q2 = r[0] / b[0];
     r = sub(r, mulN(b, q2));
     const q3 = r[0] / b[0];
     return add(quickTwoSum(q1, q2), [q3, 0]);
   }
-  function sqrt(a) {
-    if (a[0] <= 0) return ZERO;
-    const y = Math.sqrt(a[0]);
+  function sqrt(a2) {
+    if (a2[0] <= 0) return ZERO;
+    const y = Math.sqrt(a2[0]);
     const yy = twoProd(y, y);
-    const r = sub(a, yy);
+    const r = sub(a2, yy);
     return add([y, 0], [r[0] / (2 * y), 0]);
   }
-  function powi(a, n) {
+  function powi(a2, n) {
     if (n === 0) return ONE;
-    if (n < 0) return div(ONE, powi(a, -n));
+    if (n < 0) return div(ONE, powi(a2, -n));
     let r = ONE;
-    let b = a;
+    let b = a2;
     while (n) {
       if (n & 1) r = mul(r, b);
       b = mul(b, b);
@@ -1361,24 +3017,24 @@ var MechEngine = (() => {
     }
     return r;
   }
-  var abs = (a) => (a[0] < 0 ? neg(a) : a);
-  var toNumber = (a) => a[0] + a[1];
+  var abs = (a2) => (a2[0] < 0 ? neg(a2) : a2);
+  var toNumber = (a2) => a2[0] + a2[1];
   var frac = (p, q) => div([p, 0], [q, 0]);
   function fromDecimal(x) {
     if (!Number.isFinite(x) || Number.isInteger(x)) return [x, 0];
-    const m = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/.exec(String(x));
-    if (!m) return [x, 0];
-    const fracDigits = m[3] ?? "";
-    const exp = Number(m[4] ?? 0) - fracDigits.length;
-    let v = [Number(m[2] + fracDigits), 0];
+    const m2 = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/.exec(String(x));
+    if (!m2) return [x, 0];
+    const fracDigits = m2[3] ?? "";
+    const exp = Number(m2[4] ?? 0) - fracDigits.length;
+    let v = [Number(m2[2] + fracDigits), 0];
     v = exp >= 0 ? mul(v, powi([10, 0], exp)) : div(v, powi([10, 0], -exp));
-    return m[1] ? neg(v) : v;
+    return m2[1] ? neg(v) : v;
   }
   var PI = [3.141592653589793, 12246467991473532e-32];
   var HALF_PI = [1.5707963267948966, 6123233995736766e-32];
-  function sincos(a) {
-    const k = Math.round(toNumber(div(a, HALF_PI)));
-    const r = sub(a, mulN(HALF_PI, k));
+  function sincos(a2) {
+    const k = Math.round(toNumber(div(a2, HALF_PI)));
+    const r = sub(a2, mulN(HALF_PI, k));
     const r2 = r;
     const x2 = mul(r2, r2);
     let s = r2;
@@ -1403,11 +3059,11 @@ var MechEngine = (() => {
         return [neg(c), s];
     }
   }
-  function toString(a, digits = 22) {
-    if (a[0] === 0) return "0";
-    if (!Number.isFinite(a[0])) return String(a[0]);
-    const negative = a[0] < 0;
-    let x = abs(a);
+  function toString(a2, digits = 22) {
+    if (a2[0] === 0) return "0";
+    if (!Number.isFinite(a2[0])) return String(a2[0]);
+    const negative = a2[0] < 0;
+    let x = abs(a2);
     let e = Math.floor(Math.log10(x[0]));
     x = e >= 0 ? div(x, powi([10, 0], e)) : mul(x, powi([10, 0], -e));
     if (x[0] >= 10) {
@@ -1439,25 +3095,25 @@ var MechEngine = (() => {
   }
 
   // engine.ts
-  var gcd = (a, b) => {
-    a = Math.abs(a);
+  var gcd = (a2, b) => {
+    a2 = Math.abs(a2);
     b = Math.abs(b);
-    while (b) [a, b] = [b, a % b];
-    return a || 1;
+    while (b) [a2, b] = [b, a2 % b];
+    return a2 || 1;
   };
   var fr = (n, d2 = 1) => {
     if (d2 < 0) [n, d2] = [-n, -d2];
     const g = gcd(n, d2);
     return [n / g, d2 / g];
   };
-  var fadd = (a, b) => fr(a[0] * b[1] + b[0] * a[1], a[1] * b[1]);
-  var fmul = (a, b) => fr(a[0] * b[0], a[1] * b[1]);
-  var fval = (a) => a[0] / a[1];
+  var fadd = (a2, b) => fr(a2[0] * b[1] + b[0] * a2[1], a2[1] * b[1]);
+  var fmul = (a2, b) => fr(a2[0] * b[0], a2[1] * b[1]);
+  var fval = (a2) => a2[0] / a2[1];
   var fromFloat = (x) => fr(Math.round(x * 1e3), 1e3);
-  var monoKey = (m) =>
-    Object.keys(m)
+  var monoKey = (m2) =>
+    Object.keys(m2)
       .sort()
-      .map((s) => `${s}^${m[s]}`)
+      .map((s) => `${s}^${m2[s]}`)
       .join("*");
   var trigKey = (k, f) =>
     k === "1"
@@ -1500,29 +3156,29 @@ var MechEngine = (() => {
     for (const s of keys) out[s] = flip * f[s];
     return { k, f: out, sign: k === "s" ? flip : 1 };
   }
-  function combine(a, b, s) {
-    const out = { ...a };
+  function combine(a2, b, s) {
+    const out = { ...a2 };
     for (const key of Object.keys(b)) out[key] = (out[key] ?? 0) + s * b[key];
     return out;
   }
-  function trigMul(a, b) {
-    if (a.k === "1") return [{ c: fr(1), k: b.k, f: b.f }];
-    if (b.k === "1") return [{ c: fr(1), k: a.k, f: a.f }];
-    const plus = combine(a.f, b.f, 1);
-    const minus = combine(a.f, b.f, -1);
+  function trigMul(a2, b) {
+    if (a2.k === "1") return [{ c: fr(1), k: b.k, f: b.f }];
+    if (b.k === "1") return [{ c: fr(1), k: a2.k, f: a2.f }];
+    const plus = combine(a2.f, b.f, 1);
+    const minus = combine(a2.f, b.f, -1);
     const h = fr(1, 2);
     const nh = fr(-1, 2);
-    if (a.k === "c" && b.k === "c")
+    if (a2.k === "c" && b.k === "c")
       return [
         { c: h, k: "c", f: minus },
         { c: h, k: "c", f: plus },
       ];
-    if (a.k === "s" && b.k === "s")
+    if (a2.k === "s" && b.k === "s")
       return [
         { c: h, k: "c", f: minus },
         { c: nh, k: "c", f: plus },
       ];
-    if (a.k === "s")
+    if (a2.k === "s")
       return [
         { c: h, k: "s", f: plus },
         { c: h, k: "s", f: minus },
@@ -1532,10 +3188,10 @@ var MechEngine = (() => {
       { c: nh, k: "s", f: minus },
     ];
   }
-  function putTrig(e, c, m, k, f) {
+  function putTrig(e, c, m2, k, f) {
     const n = normTrig(k, f);
     if (!n) return;
-    put(e, { c: fmul(c, fr(n.sign)), m, k: n.k, f: n.f });
+    put(e, { c: fmul(c, fr(n.sign)), m: m2, k: n.k, f: n.f });
   }
   var num = (n) => {
     const e = new Expr();
@@ -1552,14 +3208,14 @@ var MechEngine = (() => {
     put(e, { c: fr(1), m: { [s]: power }, k: "1", f: {} });
     return e;
   };
-  var cos = (angle) => {
+  var cos = (angle2) => {
     const e = new Expr();
-    put(e, { c: fr(1), m: {}, k: "c", f: { [angle]: 1 } });
+    put(e, { c: fr(1), m: {}, k: "c", f: { [angle2]: 1 } });
     return e;
   };
-  var sin = (angle) => {
+  var sin = (angle2) => {
     const e = new Expr();
-    put(e, { c: fr(1), m: {}, k: "s", f: { [angle]: 1 } });
+    put(e, { c: fr(1), m: {}, k: "s", f: { [angle2]: 1 } });
     return e;
   };
   function add2(...xs) {
@@ -1574,20 +3230,20 @@ var MechEngine = (() => {
     return e;
   }
   var neg2 = (x) => scale(x, fr(-1));
-  var sub2 = (a, b) => add2(a, neg2(b));
+  var sub2 = (a2, b) => add2(a2, neg2(b));
   function mul2(...xs) {
     let acc = num(1);
     for (const x of xs) {
       const e = new Expr();
-      for (const a of acc.terms)
+      for (const a2 of acc.terms)
         for (const b of x.terms) {
-          const m = { ...a.m };
+          const m2 = { ...a2.m };
           for (const s of Object.keys(b.m)) {
-            m[s] = (m[s] ?? 0) + b.m[s];
-            if (m[s] === 0) delete m[s];
+            m2[s] = (m2[s] ?? 0) + b.m[s];
+            if (m2[s] === 0) delete m2[s];
           }
-          for (const p of trigMul(a, b))
-            putTrig(e, fmul(fmul(a.c, b.c), p.c), m, p.k, p.f);
+          for (const p of trigMul(a2, b))
+            putTrig(e, fmul(fmul(a2.c, b.c), p.c), m2, p.k, p.f);
         }
       acc = e;
     }
@@ -1599,9 +3255,9 @@ var MechEngine = (() => {
     for (const t of e.terms) {
       const p = t.m[s];
       if (p) {
-        const m = { ...t.m, [s]: p - 1 };
-        if (m[s] === 0) delete m[s];
-        put(out, { ...t, c: fmul(t.c, fr(p)), m });
+        const m2 = { ...t.m, [s]: p - 1 };
+        if (m2[s] === 0) delete m2[s];
+        put(out, { ...t, c: fmul(t.c, fr(p)), m: m2 });
       }
       const n = t.f[s];
       if (n && t.k !== "1") {
@@ -1638,17 +3294,19 @@ var MechEngine = (() => {
       if (!Object.keys(t.m).some((s) => names.has(s))) put(out, t);
     return out;
   }
-  function sortSyms(ss, P) {
-    return ss.sort((a, b) => P.rank(a) - P.rank(b) || P.order(a) - P.order(b));
+  function sortSyms(ss, P2) {
+    return ss.sort(
+      (a2, b) => P2.rank(a2) - P2.rank(b) || P2.order(a2) - P2.order(b)
+    );
   }
   function powLatex(s, p) {
     if (p === 1) return s;
-    const base = s.includes("\\dot") || s.includes("\\ddot") ? `{${s}}` : s;
-    return `${base}^{${p}}`;
+    const base2 = s.includes("\\dot") || s.includes("\\ddot") ? `{${s}}` : s;
+    return `${base2}^{${p}}`;
   }
-  function trigLatex(k, f, P) {
+  function trigLatex(k, f, P2) {
     if (k === "1") return "";
-    const keys = sortSyms(Object.keys(f), P);
+    const keys = sortSyms(Object.keys(f), P2);
     let arg = "";
     keys.forEach((s, i) => {
       const n = f[s];
@@ -1659,17 +3317,17 @@ var MechEngine = (() => {
     const single = keys.length === 1 && Math.abs(f[keys[0]]) === 1;
     return `\\${k === "c" ? "cos" : "sin"}${single ? " " + arg : `\\left(${arg}\\right)`}`;
   }
-  function monoLatex(c, m, P, tail = "") {
+  function monoLatex(c, m2, P2, tail = "") {
     const upNames = sortSyms(
-      Object.keys(m).filter((s) => m[s] > 0),
-      P
+      Object.keys(m2).filter((s) => m2[s] > 0),
+      P2
     );
     const downNames = sortSyms(
-      Object.keys(m).filter((s) => m[s] < 0),
-      P
+      Object.keys(m2).filter((s) => m2[s] < 0),
+      P2
     );
-    const up = upNames.map((s) => powLatex(s, m[s])).join("");
-    const down = downNames.map((s) => powLatex(s, -m[s])).join("");
+    const up = upNames.map((s) => powLatex(s, m2[s])).join("");
+    const down = downNames.map((s) => powLatex(s, -m2[s])).join("");
     const [n, dd2] = c;
     const sign = n < 0 ? "-" : "";
     const top = `${Math.abs(n) === 1 && (up || tail) ? "" : Math.abs(n)}${up}`;
@@ -1685,7 +3343,7 @@ var MechEngine = (() => {
       dd2 = (dd2 * t.c[1]) / gcd(dd2, t.c[1]);
     }
     const lead = ts[0].c[0] < 0 ? -1 : 1;
-    const m = {};
+    const m2 = {};
     for (const s of Object.keys(ts[0].m)) {
       let p = ts[0].m[s];
       let everywhere = true;
@@ -1697,18 +3355,18 @@ var MechEngine = (() => {
         }
         p = p > 0 ? Math.min(p, q) : Math.max(p, q);
       }
-      if (everywhere) m[s] = p;
+      if (everywhere) m2[s] = p;
     }
-    return { c: fr(lead * n, dd2), m };
+    return { c: fr(lead * n, dd2), m: m2 };
   }
-  function latex(e, P, opts = {}) {
+  function latex(e, P2, opts = {}) {
     if (e.isZero()) return "0";
     const groups = /* @__PURE__ */ new Map();
     for (const t of e.terms) {
       const kin = {};
       const rest = {};
       for (const s of Object.keys(t.m))
-        (P.rank(s) >= 2 ? kin : rest)[s] = t.m[s];
+        (P2.rank(s) >= 2 ? kin : rest)[s] = t.m[s];
       const key = `${monoKey(kin)}|${trigKey(t.k, t.f)}`;
       let g = groups.get(key);
       if (!g) groups.set(key, (g = { kin, k: t.k, f: t.f, ts: [] }));
@@ -1717,41 +3375,41 @@ var MechEngine = (() => {
     const acc = opts.orderByAcc ?? [];
     const score = (g) => {
       const ks = Object.keys(g.kin);
-      const a = ks.find((s) => P.rank(s) === 3);
-      if (a) return acc.indexOf(a) + (g.k === "1" ? 0 : 0.5);
-      if (ks.length) return 100 + Math.min(...ks.map((s) => P.order(s))) / 1e3;
+      const a2 = ks.find((s) => P2.rank(s) === 3);
+      if (a2) return acc.indexOf(a2) + (g.k === "1" ? 0 : 0.5);
+      if (ks.length) return 100 + Math.min(...ks.map((s) => P2.order(s))) / 1e3;
       return 200 + (g.k === "1" ? 0 : 1);
     };
-    const list = [...groups.values()].sort((a, b) => score(a) - score(b));
+    const list = [...groups.values()].sort((a2, b) => score(a2) - score(b));
     let out = "";
     list.forEach((g, i) => {
-      const ts = g.ts.sort((a, b) => {
-        const ra = Math.max(-1, ...Object.keys(a.m).map((s) => P.rank(s)));
-        const rb = Math.max(-1, ...Object.keys(b.m).map((s) => P.rank(s)));
-        return rb - ra || Object.keys(b.m).length - Object.keys(a.m).length;
+      const ts = g.ts.sort((a2, b) => {
+        const ra = Math.max(-1, ...Object.keys(a2.m).map((s) => P2.rank(s)));
+        const rb = Math.max(-1, ...Object.keys(b.m).map((s) => P2.rank(s)));
+        return rb - ra || Object.keys(b.m).length - Object.keys(a2.m).length;
       });
       const tail =
-        trigLatex(g.k, g.f, P) +
-        sortSyms(Object.keys(g.kin), P)
+        trigLatex(g.k, g.f, P2) +
+        sortSyms(Object.keys(g.kin), P2)
           .map((s) => powLatex(s, g.kin[s]))
           .join("");
       let piece;
-      if (ts.length === 1) piece = monoLatex(ts[0].c, ts[0].m, P, tail);
+      if (ts.length === 1) piece = monoLatex(ts[0].c, ts[0].m, P2, tail);
       else {
         const cf = commonFactor(ts);
         const inner = ts
           .map((t, j) => {
-            const m = { ...t.m };
+            const m2 = { ...t.m };
             for (const s2 of Object.keys(cf.m)) {
-              m[s2] -= cf.m[s2];
-              if (m[s2] === 0) delete m[s2];
+              m2[s2] -= cf.m[s2];
+              if (m2[s2] === 0) delete m2[s2];
             }
             const c = fr(t.c[0] * cf.c[1], t.c[1] * cf.c[0]);
-            const s = monoLatex(c, m, P);
+            const s = monoLatex(c, m2, P2);
             return j && !s.startsWith("-") ? `+${s}` : s;
           })
           .join("");
-        piece = monoLatex(cf.c, cf.m, P, `\\left(${inner}\\right)${tail}`);
+        piece = monoLatex(cf.c, cf.m, P2, `\\left(${inner}\\right)${tail}`);
       }
       out += i && !piece.startsWith("-") ? `+${piece}` : piece;
     });
@@ -2533,16 +4191,16 @@ var MechEngine = (() => {
     },
   };
   var half = fr(1, 2);
-  var blockSize = (m) => 0.22 + 0.12 * Math.sqrt(m);
+  var blockSize = (m2) => 0.22 + 0.12 * Math.sqrt(m2);
   var bobSize = (p) =>
     p.props.R || 0.06 + 0.035 * Math.sqrt(Math.max(p.props.m, 0.05));
   var trigSum = (k, angles) => {
     const e = new Expr();
     if (!angles.length) return k === "c" ? num(1) : num(0);
-    putTrig(e, fr(1), {}, k, Object.fromEntries(angles.map((a) => [a.q, 1])));
+    putTrig(e, fr(1), {}, k, Object.fromEntries(angles.map((a2) => [a2.q, 1])));
     return e;
   };
-  var rateSum = (angles) => add2(...angles.map((a) => sym(a.w)));
+  var rateSum = (angles) => add2(...angles.map((a2) => sym(a2.w)));
   function derive(parts, g, env = STILL) {
     const coords = [];
     const params = [];
@@ -2575,7 +4233,7 @@ var MechEngine = (() => {
       )
         number.set(part.id, ++n);
     params.push({ key: "g", value: g, part: "", prop: "g", label: "gravity" });
-    const P = (part, prop) => {
+    const P2 = (part, prop) => {
       const spec = PARTS[part.type].props[prop];
       const key = spec.sym(number.get(part.id));
       if (!params.some((p2) => p2.key === key))
@@ -2601,13 +4259,13 @@ var MechEngine = (() => {
         });
       return sym(key);
     };
-    const coord = (part, slot, letter, angle, label) => {
+    const coord = (part, slot, letter, angle2, label) => {
       const k = number.get(part.id);
       const c = {
         q: `${letter}_{${k}}`,
         w: `\\dot{${letter}}_{${k}}`,
         z: `\\ddot{${letter}}_{${k}}`,
-        angle,
+        angle: angle2,
         part: part.id,
         slot,
         label,
@@ -2620,16 +4278,36 @@ var MechEngine = (() => {
       mul2(num(half), mass, add2(sq(vel(at[0])), sq(vel(at[1]))));
     const gsym = sym("g");
     const angleOf = /* @__PURE__ */ new Map();
+    const immerse = (part, at) => {
+      if (!(env.air > 0)) return;
+      const k = number.get(part.id),
+        mf = derived(
+          part,
+          `m_{f${k}}`,
+          env.air * (4 / 3) * Math.PI * bobSize(part) ** 3,
+          "mass of air it pushes aside",
+          "$\\frac{4}{3}\\pi\\rho_{\\mathrm{air}}R^{3}$"
+        );
+      V.push(neg2(mul2(mf, gsym, at[1])));
+      Vpieces.push({
+        part: part.id,
+        latex: `-m_{f${k}}\\,g\\,y_{${k}}`,
+      });
+      T.push(mul2(num(half), ke(mf, at)));
+      Tnotes.push(
+        `\\frac{1}{4}m_{f${k}}\\left|\\dot{\\vec{r}}_{${k}}\\right|^{2}\\text{: air dragged along by ball ${k}}`
+      );
+    };
     const attach = (parentId, ox, oy) => {
       const f = frames.get(parentId);
-      const base = f?.r ?? pos.get(parentId);
-      if (!f) return base;
-      if (!f.angle.length) return [add2(base[0], ox), add2(base[1], oy)];
+      const base2 = f?.r ?? pos.get(parentId);
+      if (!f) return base2;
+      if (!f.angle.length) return [add2(base2[0], ox), add2(base2[1], oy)];
       const c = trigSum("c", f.angle),
         s = trigSum("s", f.angle);
       return [
-        add2(base[0], mul2(ox, c), neg2(mul2(oy, s))),
-        add2(base[1], mul2(ox, s), mul2(oy, c)),
+        add2(base2[0], mul2(ox, c), neg2(mul2(oy, s))),
+        add2(base2[1], mul2(ox, s), mul2(oy, c)),
       ];
     };
     const offset = (part, prop) => {
@@ -2674,7 +4352,7 @@ var MechEngine = (() => {
             frames.set(part.id, { r: at, angle: [], carrier: part.id });
             break;
           }
-          const M3 = P(part, "M");
+          const M3 = P2(part, "M");
           const { w: W, h: Hh, rw, Rb } = part.props;
           if (Rb > 0 && part.props.ka > 0) {
             const ph = coord(
@@ -2686,9 +4364,9 @@ var MechEngine = (() => {
             );
             const hh = coord(part, "h", "h", false, "suspension height");
             const ps = coord(part, "psi", "\\psi", true, "chassis pitch");
-            const d2 = P(part, "wb");
+            const d2 = P2(part, "wb");
             const wb = part.props.wb;
-            const a = derived(
+            const a2 = derived(
               part,
               `a_{${k}}`,
               Math.sqrt((Rb - rw) ** 2 - (wb * wb) / 4),
@@ -2700,19 +4378,19 @@ var MechEngine = (() => {
                 return sqrt(sub(mul(r, r), mulN(mul(x(wb), x(wb)), 0.25)));
               }
             );
-            const reach = sub2(a, sym(hh.q));
+            const reach = sub2(a2, sym(hh.q));
             const at = [
               add2(num(part.props.cx), mul2(reach, sin(ph.q))),
               sub2(num(part.props.cy), mul2(reach, cos(ph.q))),
             ];
             pos.set(part.id, at);
             pos.set(`${part.id}:axle`, [
-              add2(num(part.props.cx), mul2(a, sin(ph.q))),
-              sub2(num(part.props.cy), mul2(a, cos(ph.q))),
+              add2(num(part.props.cx), mul2(a2, sin(ph.q))),
+              sub2(num(part.props.cy), mul2(a2, cos(ph.q))),
             ]);
             frames.set(part.id, { r: at, angle: [ph, ps], carrier: part.id });
             T.push(ke(M3, at));
-            const I = derived(
+            const I2 = derived(
               part,
               `I_{${k}}`,
               (part.props.M * (W * W + Hh * Hh)) / 12,
@@ -2724,7 +4402,7 @@ var MechEngine = (() => {
                 return div(mul(x(part.props.M), s), [12, 0]);
               }
             );
-            T.push(mul2(num(half), I, sq(rateSum([ph, ps]))));
+            T.push(mul2(num(half), I2, sq(rateSum([ph, ps]))));
             V.push(mul2(M3, gsym, at[1]));
             Vg.push(mul2(M3, gsym, at[1]));
             if (part.props.mw) {
@@ -2741,18 +4419,18 @@ var MechEngine = (() => {
                 }
               );
               T.push(mul2(num(half), Iw, sq(sym(ph.w))));
-              const y = sub2(num(part.props.cy), mul2(a, cos(ph.q)));
-              V.push(mul2(num(2), P(part, "mw"), gsym, y));
-              Vg.push(mul2(num(2), P(part, "mw"), gsym, y));
+              const y = sub2(num(part.props.cy), mul2(a2, cos(ph.q)));
+              V.push(mul2(num(2), P2(part, "mw"), gsym, y));
+              Vg.push(mul2(num(2), P2(part, "mw"), gsym, y));
             }
             for (const side of [1, -1]) {
               const e = add2(
-                sub2(sym(hh.q), P(part, "h0")),
+                sub2(sym(hh.q), P2(part, "h0")),
                 scale(mul2(d2, sin(ps.q)), fr(side, 2))
               );
-              V.push(mul2(num(half), P(part, "ka"), sq(e)));
+              V.push(mul2(num(half), P2(part, "ka"), sq(e)));
               if (part.props.ba)
-                Dp.push(mul2(num(half), P(part, "ba"), sq(vel(e))));
+                Dp.push(mul2(num(half), P2(part, "ba"), sq(vel(e))));
             }
             const strut = `h_{${k}}-h_{0${k}}\\pm\\frac{d_{${k}}}{2}\\sin\\psi_{${k}}`;
             Vpieces.push({
@@ -2765,7 +4443,7 @@ var MechEngine = (() => {
                 latex: `\\frac{1}{2}b_{a${k}}\\sum_{\\pm}\\left(\\frac{d}{dt}\\left[${strut}\\right]\\right)^{2}`,
               });
             if (part.props.b) {
-              Dp.push(mul2(num(half), P(part, "b"), sq(sym(ph.w))));
+              Dp.push(mul2(num(half), P2(part, "b"), sq(sym(ph.w))));
               Dpieces.push({
                 part: part.id,
                 latex: `\\frac{1}{2}b_{${k}}{${ph.w}}^{2}`,
@@ -2780,7 +4458,7 @@ var MechEngine = (() => {
               "position in the bowl"
             );
             const clear = (W * W) / (8 * Rb) + 0.1;
-            const a = derived(
+            const a2 = derived(
               part,
               `a_{${k}}`,
               Rb - rw - Hh / 2 - clear,
@@ -2794,13 +4472,13 @@ var MechEngine = (() => {
               }
             );
             const at = [
-              add2(num(part.props.cx), mul2(a, sin(ph.q))),
-              sub2(num(part.props.cy), mul2(a, cos(ph.q))),
+              add2(num(part.props.cx), mul2(a2, sin(ph.q))),
+              sub2(num(part.props.cy), mul2(a2, cos(ph.q))),
             ];
             pos.set(part.id, at);
             frames.set(part.id, { r: at, angle: [ph], carrier: part.id });
             T.push(ke(M3, at));
-            const I = derived(
+            const I2 = derived(
               part,
               `I_{${k}}`,
               (part.props.M * (W * W + Hh * Hh)) / 12,
@@ -2812,14 +4490,14 @@ var MechEngine = (() => {
                 return div(mul(x(part.props.M), s), [12, 0]);
               }
             );
-            T.push(mul2(num(half), I, sq(sym(ph.w))));
+            T.push(mul2(num(half), I2, sq(sym(ph.w))));
             Tnotes.push(
               `I_{${k}}=\\frac{1}{12}M_{${k}}\\left(w^{2}+h^{2}\\right)\\text{ from the chassis outline}`
             );
             V.push(mul2(M3, gsym, at[1]));
             Vg.push(mul2(M3, gsym, at[1]));
             if (part.props.b) {
-              Dp.push(mul2(num(half), P(part, "b"), sq(sym(ph.w))));
+              Dp.push(mul2(num(half), P2(part, "b"), sq(sym(ph.w))));
               Dpieces.push({
                 part: part.id,
                 latex: `\\frac{1}{2}b_{${k}}{${ph.w}}^{2}`,
@@ -2832,7 +4510,7 @@ var MechEngine = (() => {
             frames.set(part.id, { r: at, angle: [], carrier: part.id });
             T.push(mul2(num(half), M3, sq(sym(x.w))));
             if (part.props.b) {
-              Dp.push(mul2(num(half), P(part, "b"), sq(sym(x.w))));
+              Dp.push(mul2(num(half), P2(part, "b"), sq(sym(x.w))));
               Dpieces.push({
                 part: part.id,
                 latex: `\\frac{1}{2}b_{${k}}\\dot{x}_{${k}}^{2}`,
@@ -2862,18 +4540,18 @@ var MechEngine = (() => {
             angle: host.angle,
             carrier: host.carrier,
           });
-          const m = P(part, "m");
-          T.push(ke(m, at));
-          V.push(mul2(m, gsym, at[1]));
-          Vg.push(mul2(m, gsym, at[1]));
+          const m2 = P2(part, "m");
+          T.push(ke(m2, at));
+          V.push(mul2(m2, gsym, at[1]));
+          Vg.push(mul2(m2, gsym, at[1]));
           if (v) {
-            V.push(mul2(num(half), P(part, "ky"), sq(sym(v.q))));
+            V.push(mul2(num(half), P2(part, "ky"), sq(sym(v.q))));
             Vpieces.push({
               part: part.id,
               latex: `\\frac{1}{2}k_{y${k}}v_{${k}}^{2}`,
             });
             if (part.props.cy) {
-              Dp.push(mul2(num(half), P(part, "cy"), sq(sym(v.w))));
+              Dp.push(mul2(num(half), P2(part, "cy"), sq(sym(v.w))));
               Dpieces.push({
                 part: part.id,
                 latex: `\\frac{1}{2}c_{y${k}}\\dot{v}_{${k}}^{2}`,
@@ -2881,14 +4559,14 @@ var MechEngine = (() => {
             }
           }
           if (part.props.k) {
-            V.push(mul2(num(half), P(part, "k"), sq(sym(u.q))));
+            V.push(mul2(num(half), P2(part, "k"), sq(sym(u.q))));
             Vpieces.push({
               part: part.id,
               latex: `\\frac{1}{2}k_{${k}}u_{${k}}^{2}`,
             });
           }
           if (part.props.c) {
-            Dp.push(mul2(num(half), P(part, "c"), sq(sym(u.w))));
+            Dp.push(mul2(num(half), P2(part, "c"), sq(sym(u.w))));
             Dpieces.push({
               part: part.id,
               latex: `\\frac{1}{2}c_{${k}}\\dot{u}_{${k}}^{2}`,
@@ -2902,34 +4580,47 @@ var MechEngine = (() => {
             sym(coord(part, "y", "y", false, "ball, up").q),
           ];
           pos.set(part.id, at);
-          const m = P(part, "m");
-          T.push(ke(m, at));
-          V.push(mul2(m, gsym, at[1]));
-          Vg.push(mul2(m, gsym, at[1]));
+          const m2 = P2(part, "m");
+          T.push(ke(m2, at));
+          V.push(mul2(m2, gsym, at[1]));
+          Vg.push(mul2(m2, gsym, at[1]));
+          immerse(part, at);
+          if (part.mat && need(part.mat).Br) {
+            const ph = coord(
+              part,
+              "turn",
+              "\\varphi",
+              true,
+              "its north turned"
+            );
+            T.push(mul2(num(fr(1, 5)), m2, sq(P2(part, "R")), sq(sym(ph.w))));
+            angleOf.set(part.id, ph);
+          }
           break;
         }
         case "rod":
         case "elastic": {
-          const base = mountOf(part);
+          const base2 = mountOf(part);
           const th = coord(part, "th", "\\theta", true, "angle from vertical");
           angleOf.set(part.id, th);
           let len;
           let r;
-          if (part.type === "rod") len = P(part, "l");
+          if (part.type === "rod") len = P2(part, "l");
           else {
             r = coord(part, "r", "r", false, "spring length");
             len = sym(r.q);
           }
           const bob = [
-            add2(base[0], mul2(len, sin(th.q))),
-            sub2(base[1], mul2(len, cos(th.q))),
+            add2(base2[0], mul2(len, sin(th.q))),
+            sub2(base2[1], mul2(len, cos(th.q))),
           ];
           pos.set(part.id, bob);
-          const m = P(part, "m");
-          T.push(ke(m, bob));
-          const weight = part.props.beta ? sub2(m, P(part, "beta")) : m;
+          const m2 = P2(part, "m");
+          T.push(ke(m2, bob));
+          const weight = part.props.beta ? sub2(m2, P2(part, "beta")) : m2;
           V.push(mul2(weight, gsym, bob[1]));
           Vg.push(mul2(weight, gsym, bob[1]));
+          if (part.mat && !part.props.beta) immerse(part, bob);
           if (part.props.mA || part.props.bf) {
             const cid = part.tank ?? carrierOf(part.parent);
             const cf = cid ? frames.get(cid) : null;
@@ -2946,17 +4637,17 @@ var MechEngine = (() => {
               sq(sub2(vel(bob[1]), vf[1]))
             );
             if (part.tank && part.props.beta) {
-              const bt = P(part, "beta");
+              const bt = P2(part, "beta");
               T.push(neg2(ke(bt, bob)), mul2(num(half), bt, rel2));
             }
             if (part.props.mA) {
-              T.push(mul2(num(half), P(part, "mA"), rel2));
+              T.push(mul2(num(half), P2(part, "mA"), rel2));
               Tnotes.push(
                 `\\frac{1}{2}m_{A${k}}\\left|\\dot{\\vec{r}}_{${k}}-\\vec{v}_{f}\\right|^{2}\\text{: water dragged along by bob ${k}}`
               );
             }
             if (part.props.bf) {
-              Dp.push(mul2(num(half), P(part, "bf"), rel2));
+              Dp.push(mul2(num(half), P2(part, "bf"), rel2));
               Dpieces.push({
                 part: part.id,
                 latex: `\\frac{1}{2}b_{f${k}}\\left|\\dot{\\vec{r}}_{${k}}-\\vec{v}_{f}\\right|^{2}`,
@@ -2965,16 +4656,16 @@ var MechEngine = (() => {
           }
           if (part.props.R) {
             const ph = coord(part, "phi", "\\varphi", true, "disk turned");
-            T.push(mul2(num(fr(1, 4)), m, sq(P(part, "R")), sq(sym(ph.w))));
+            T.push(mul2(num(fr(1, 4)), m2, sq(P2(part, "R")), sq(sym(ph.w))));
             Tnotes.push(
               `\\frac{1}{2}\\cdot\\frac{1}{2}m_{${k}}R_{${k}}^{2}\\dot{\\varphi}_{${k}}^{2}\\text{: disk ${k} turning}`
             );
           }
           if (part.type === "rod" && part.props.mr) {
-            const mu = P(part, "mr");
+            const mu = P2(part, "mr");
             const centre = [
-              add2(base[0], mul2(num(half), len, sin(th.q))),
-              sub2(base[1], mul2(num(half), len, cos(th.q))),
+              add2(base2[0], mul2(num(half), len, sin(th.q))),
+              sub2(base2[1], mul2(num(half), len, cos(th.q))),
             ];
             T.push(ke(mu, centre));
             T.push(mul2(num(fr(1, 24)), mu, sq(len), sq(sym(th.w))));
@@ -2986,7 +4677,7 @@ var MechEngine = (() => {
             const rel = parentAngle
               ? sub2(sym(th.w), sym(parentAngle.w))
               : sym(th.w);
-            Dp.push(mul2(num(half), P(part, "b"), sq(rel)));
+            Dp.push(mul2(num(half), P2(part, "b"), sq(rel)));
             Dpieces.push({
               part: part.id,
               latex: parentAngle
@@ -2995,14 +4686,14 @@ var MechEngine = (() => {
             });
           }
           if (r) {
-            const stretch = sub2(sym(r.q), P(part, "l0"));
-            V.push(mul2(num(half), P(part, "k"), sq(stretch)));
+            const stretch = sub2(sym(r.q), P2(part, "l0"));
+            V.push(mul2(num(half), P2(part, "k"), sq(stretch)));
             Vpieces.push({
               part: part.id,
               latex: `\\frac{1}{2}k_{${k}}\\left(r_{${k}}-\\ell_{${k}}\\right)^{2}`,
             });
             if (part.props.c) {
-              Dp.push(mul2(num(half), P(part, "c"), sq(sym(r.w))));
+              Dp.push(mul2(num(half), P2(part, "c"), sq(sym(r.w))));
               Dpieces.push({
                 part: part.id,
                 latex: `\\frac{1}{2}c_{${k}}\\dot{r}_{${k}}^{2}`,
@@ -3012,38 +4703,38 @@ var MechEngine = (() => {
           break;
         }
         case "spring": {
-          const a = coords.find(
+          const a2 = coords.find(
             (c) => c.part === part.parent && c.slot === "x"
           );
-          if (!a) break;
+          if (!a2) break;
           const other = part.other
             ? coords.find((c) => c.part === part.other && c.slot === "x")
             : void 0;
           if (part.other && !other) break;
-          const left = other ? sym(a.q) : P(part, "d");
-          const right = other ? sym(other.q) : sym(a.q);
+          const left = other ? sym(a2.q) : P2(part, "d");
+          const right = other ? sym(other.q) : sym(a2.q);
           const wallRight = !other && part.props.side === 1;
           const ext = wallRight
-            ? sub2(sub2(P(part, "d"), sym(a.q)), P(part, "s"))
-            : sub2(sub2(right, left), P(part, "s"));
-          V.push(mul2(num(half), P(part, "k"), sq(ext)));
+            ? sub2(sub2(P2(part, "d"), sym(a2.q)), P2(part, "s"))
+            : sub2(sub2(right, left), P2(part, "s"));
+          V.push(mul2(num(half), P2(part, "k"), sq(ext)));
           const extLatex = other
-            ? `${other.q}-${a.q}-s_{${k}}`
+            ? `${other.q}-${a2.q}-s_{${k}}`
             : wallRight
-              ? `d_{${k}}-${a.q}-s_{${k}}`
-              : `${a.q}-d_{${k}}-s_{${k}}`;
+              ? `d_{${k}}-${a2.q}-s_{${k}}`
+              : `${a2.q}-d_{${k}}-s_{${k}}`;
           Vpieces.push({
             part: part.id,
             latex: `\\frac{1}{2}k_{${k}}\\left(${extLatex}\\right)^{2}`,
           });
           if (part.props.c) {
-            const rel = other ? sub2(sym(other.w), sym(a.w)) : sym(a.w);
-            Dp.push(mul2(num(half), P(part, "c"), sq(rel)));
+            const rel = other ? sub2(sym(other.w), sym(a2.w)) : sym(a2.w);
+            Dp.push(mul2(num(half), P2(part, "c"), sq(rel)));
             Dpieces.push({
               part: part.id,
               latex: other
-                ? `\\frac{1}{2}c_{${k}}\\left(${other.w}-${a.w}\\right)^{2}`
-                : `\\frac{1}{2}c_{${k}}${a.w}^{2}`,
+                ? `\\frac{1}{2}c_{${k}}\\left(${other.w}-${a2.w}\\right)^{2}`
+                : `\\frac{1}{2}c_{${k}}${a2.w}^{2}`,
             });
           }
           break;
@@ -3066,8 +4757,8 @@ var MechEngine = (() => {
             pos.set(part.id, [num(x2), num(y2)]);
             pos.set(`${part.id}:a`, A2);
             pos.set(`${part.id}:b`, B);
-            const ma2 = P(part, "m1"),
-              mb2 = P(part, "m2");
+            const ma2 = P2(part, "m1"),
+              mb2 = P2(part, "m2");
             T.push(ke(ma2, A2), ke(mb2, B));
             V.push(mul2(ma2, gsym, A2[1]), mul2(mb2, gsym, B[1]));
             Vg.push(mul2(ma2, gsym, A2[1]), mul2(mb2, gsym, B[1]));
@@ -3078,14 +4769,19 @@ var MechEngine = (() => {
               T.push(
                 mul2(
                   num(fr(1, 4)),
-                  P(part, "Mp"),
-                  sq(P(part, "R")),
+                  P2(part, "Mp"),
+                  sq(P2(part, "R")),
                   sq(sym(tc.w))
                 )
               );
               if (part.props.b)
                 Dp.push(
-                  mul2(num(half), P(part, "b"), sq(P(part, "R")), sq(sym(tc.w)))
+                  mul2(
+                    num(half),
+                    P2(part, "b"),
+                    sq(P2(part, "R")),
+                    sq(sym(tc.w))
+                  )
                 );
             }
             winches.push({
@@ -3115,20 +4811,20 @@ var MechEngine = (() => {
           const R = part.props.R;
           const left = [
             num(x - R),
-            sub2(sub2(num(y), P(part, "l1")), sym(sc.q)),
+            sub2(sub2(num(y), P2(part, "l1")), sym(sc.q)),
           ];
           const right = [
             num(x + R),
-            add2(sub2(num(y), P(part, "l2")), sym(sc.q)),
+            add2(sub2(num(y), P2(part, "l2")), sym(sc.q)),
           ];
           pos.set(part.id, [num(x), num(y)]);
           pos.set(`${part.id}:a`, left);
           pos.set(`${part.id}:b`, right);
-          const ma = P(part, "m1");
-          const mb = P(part, "m2");
+          const ma = P2(part, "m1");
+          const mb = P2(part, "m2");
           T.push(ke(ma, left), ke(mb, right));
           if (part.props.Mp) {
-            T.push(mul2(num(fr(1, 4)), P(part, "Mp"), sq(sym(sc.w))));
+            T.push(mul2(num(fr(1, 4)), P2(part, "Mp"), sq(sym(sc.w))));
             Tnotes.push(
               `\\frac{1}{2}\\left(\\frac{1}{2}M_{${k}}R_{${k}}^{2}\\right)\\left(\\frac{${sc.w}}{R_{${k}}}\\right)^{2}=\\frac{1}{4}M_{${k}}${sc.w}^{2}\\text{: the pulley, a disk}`
             );
@@ -3136,7 +4832,7 @@ var MechEngine = (() => {
           V.push(mul2(ma, gsym, left[1]), mul2(mb, gsym, right[1]));
           Vg.push(mul2(ma, gsym, left[1]), mul2(mb, gsym, right[1]));
           if (part.props.b) {
-            Dp.push(mul2(num(half), P(part, "b"), sq(sym(sc.w))));
+            Dp.push(mul2(num(half), P2(part, "b"), sq(sym(sc.w))));
             Dpieces.push({
               part: part.id,
               latex: `\\frac{1}{2}b_{${k}}{${sc.w}}^{2}`,
@@ -3147,9 +4843,9 @@ var MechEngine = (() => {
         case "gears": {
           const ps = coord(part, "psi", "\\psi", true, "driven gear's angle");
           const { x, y, r1, r2 } = part.props;
-          const rb = P(part, "r2");
-          const ma = P(part, "m1");
-          const mb = P(part, "m2");
+          const rb = P2(part, "r2");
+          const ma = P2(part, "m1");
+          const mb = P2(part, "m2");
           T.push(mul2(num(fr(1, 4)), add2(ma, mb), sq(rb), sq(sym(ps.w))));
           Tnotes.push(
             `\\frac{1}{2}\\left(\\frac{1}{2}m_{${k}a}r_{${k}a}^{2}\\right)\\left(\\frac{r_{${k}b}}{r_{${k}a}}${ps.w}\\right)^{2}+\\frac{1}{2}\\left(\\frac{1}{2}m_{${k}b}r_{${k}b}^{2}\\right)${ps.w}^{2}\\text{: the gears, disks}`
@@ -3158,14 +4854,14 @@ var MechEngine = (() => {
           pos.set(part.id, centre);
           frames.set(part.id, { r: centre, angle: [ps], carrier: null });
           if (part.props.k) {
-            V.push(mul2(num(half), P(part, "k"), sq(sym(ps.q))));
+            V.push(mul2(num(half), P2(part, "k"), sq(sym(ps.q))));
             Vpieces.push({
               part: part.id,
               latex: `\\frac{1}{2}\\kappa_{${k}}${ps.q}^{2}`,
             });
           }
           if (part.props.b) {
-            Dp.push(mul2(num(half), P(part, "b"), sq(sym(ps.w))));
+            Dp.push(mul2(num(half), P2(part, "b"), sq(sym(ps.w))));
             Dpieces.push({
               part: part.id,
               latex: `\\frac{1}{2}b_{${k}}{${ps.w}}^{2}`,
@@ -3176,20 +4872,20 @@ var MechEngine = (() => {
         case "link": {
           const at = (id) =>
             coords.find((c) => c.part === id && c.slot === "u");
-          const a = at(part.parent),
+          const a2 = at(part.parent),
             b = at(part.other);
-          if (!a || !b) break;
-          const e = sub2(sym(b.q), sym(a.q));
-          V.push(mul2(num(half), P(part, "k"), sq(e)));
+          if (!a2 || !b) break;
+          const e = sub2(sym(b.q), sym(a2.q));
+          V.push(mul2(num(half), P2(part, "k"), sq(e)));
           Vpieces.push({
             part: part.id,
-            latex: `\\frac{1}{2}k_{${k}}\\left(${b.q}-${a.q}\\right)^{2}`,
+            latex: `\\frac{1}{2}k_{${k}}\\left(${b.q}-${a2.q}\\right)^{2}`,
           });
           if (part.props.c) {
-            Dp.push(mul2(num(half), P(part, "c"), sq(vel(e))));
+            Dp.push(mul2(num(half), P2(part, "c"), sq(vel(e))));
             Dpieces.push({
               part: part.id,
-              latex: `\\frac{1}{2}c_{${k}}\\left(${b.w}-${a.w}\\right)^{2}`,
+              latex: `\\frac{1}{2}c_{${k}}\\left(${b.w}-${a2.w}\\right)^{2}`,
             });
           }
           break;
@@ -3246,13 +4942,13 @@ var MechEngine = (() => {
             `\\frac{1}{2}I_{${k}a}\\left(\\dot{\\chi}+${ga.w}\\right)^{2}+\\frac{1}{2}I_{${k}b}\\left(\\dot{\\chi}-n_{${k}}${ga.w}\\right)^{2}\\text{: the gears, disks}`
           );
           const twist = (label, e, kk, bb) => {
-            V.push(mul2(num(half), P(part, kk), sq(e)));
+            V.push(mul2(num(half), P2(part, kk), sq(e)));
             Vpieces.push({
               part: part.id,
               latex: `\\frac{1}{2}${PARTS.gearbox.props[kk].sym(k)}\\left(${label}\\right)^{2}`,
             });
             if (part.props[bb]) {
-              Dp.push(mul2(num(half), P(part, bb), sq(vel(e))));
+              Dp.push(mul2(num(half), P2(part, bb), sq(vel(e))));
               Dpieces.push({
                 part: part.id,
                 latex: `\\frac{1}{2}${PARTS.gearbox.props[bb].sym(k)}\\left(\\frac{d}{dt}\\left[${label}\\right]\\right)^{2}`,
@@ -3283,8 +4979,8 @@ var MechEngine = (() => {
             break;
           const cid = carrierOf(part.parent);
           const ang = cid ? frames.get(cid).angle : [];
-          const own = (slot, tag, I) => {
-            if (!part.props[I]) return [];
+          const own = (slot, tag, I2) => {
+            if (!part.props[I2]) return [];
             const zc = coord(
               part,
               slot,
@@ -3295,10 +4991,10 @@ var MechEngine = (() => {
             for (const key of ["q", "w", "z"])
               zc[key] = zc[key].replace(`{${k}}`, `{${k}${tag}}`);
             T.push(
-              mul2(num(half), P(part, I), sq(add2(rateSum(ang), sym(zc.w))))
+              mul2(num(half), P2(part, I2), sq(add2(rateSum(ang), sym(zc.w))))
             );
             if (part.props.bz)
-              Dp.push(mul2(num(half), P(part, "bz"), sq(sym(zc.w))));
+              Dp.push(mul2(num(half), P2(part, "bz"), sq(sym(zc.w))));
             return [zc];
           };
           const angA = [...ang, ...own("z1", "a", "I1")],
@@ -3347,10 +5043,10 @@ var MechEngine = (() => {
           );
           if (!host || !(cart || rotor)) break;
           const Q = coord(part, "Q", "Q", false, "charge through the motor");
-          T.push(mul2(num(half), P(part, "Lm"), sq(sym(Q.w))));
+          T.push(mul2(num(half), P2(part, "Lm"), sq(sym(Q.w))));
           if (part.props.Cm) {
             V.push(mul2(num(half), sym(`C_{${k}}`, -1), sq(sym(Q.q))));
-            P(part, "Cm");
+            P2(part, "Cm");
             Vpieces.push({
               part: part.id,
               latex: `\\frac{${Q.q}^{2}}{2C_{${k}}}`,
@@ -3361,7 +5057,7 @@ var MechEngine = (() => {
             T.push(
               mul2(
                 num(half),
-                P(part, "Im"),
+                P2(part, "Im"),
                 sq(add2(rateSum(frames.get(part.parent).angle), sym(al.w)))
               )
             );
@@ -3369,19 +5065,24 @@ var MechEngine = (() => {
               `\\frac{1}{2}I_{${k}}\\left(\\dot{\\chi}+${al.w}\\right)^{2}\\text{: the rotor}`
             );
             if (part.props.bm) {
-              Dp.push(mul2(num(half), P(part, "bm"), sq(sym(al.w))));
+              Dp.push(mul2(num(half), P2(part, "bm"), sq(sym(al.w))));
               Dpieces.push({
                 part: part.id,
                 latex: `\\frac{1}{2}b_{${k}}${al.w}^{2}`,
               });
             }
-            extra.push(mul2(P(part, "K"), sym(al.q), sym(Q.w)));
+            extra.push(mul2(P2(part, "K"), sym(al.q), sym(Q.w)));
             Lextra.push({ part: part.id, latex: `K_{${k}}${al.q}${Q.w}` });
           } else if (cart.slot === "x") {
             extra.push(
-              mul2(P(part, "K"), sym(`\\rho_{${k}}`, -1), sym(cart.q), sym(Q.w))
+              mul2(
+                P2(part, "K"),
+                sym(`\\rho_{${k}}`, -1),
+                sym(cart.q),
+                sym(Q.w)
+              )
             );
-            P(part, "rho");
+            P2(part, "rho");
             Lextra.push({
               part: part.id,
               latex: `\\frac{K_{${k}}}{\\rho_{${k}}}${cart.q}${Q.w}`,
@@ -3395,20 +5096,20 @@ var MechEngine = (() => {
               "R/r_w",
               () => div(fromDecimal(host.props.Rb), fromDecimal(host.props.rw))
             );
-            extra.push(mul2(P(part, "K"), nu, sym(cart.q), sym(Q.w)));
+            extra.push(mul2(P2(part, "K"), nu, sym(cart.q), sym(Q.w)));
             Lextra.push({
               part: part.id,
               latex: `K_{${k}}\\nu_{${k}}${cart.q}${Q.w}`,
             });
           }
           if (part.props.Rm) {
-            Dp.push(mul2(num(half), P(part, "Rm"), sq(sym(Q.w))));
+            Dp.push(mul2(num(half), P2(part, "Rm"), sq(sym(Q.w))));
             Dpieces.push({
               part: part.id,
               latex: `\\frac{1}{2}R_{${k}}${Q.w}^{2}`,
             });
           }
-          const eps = P(part, "eps");
+          const eps = P2(part, "eps");
           forces.set(Q.q, {
             e: eps,
             latex: part.props.f
@@ -3455,12 +5156,12 @@ var MechEngine = (() => {
       const first = opaque.find((o) => o.kind === "dipole");
       for (let i = 0; i < ids.length; i++)
         for (let j = i + 1; j < ids.length; j++) {
-          const [a, b] = [ids[i], ids[j]];
-          if (met.has([a, b].sort().join("|"))) continue;
-          const A2 = mags.get(a),
+          const [a2, b] = [ids[i], ids[j]];
+          if (met.has([a2, b].sort().join("|"))) continue;
+          const A2 = mags.get(a2),
             B = mags.get(b);
           const names = /* @__PURE__ */ new Set();
-          for (const e of [...pos.get(a), ...pos.get(b)])
+          for (const e of [...pos.get(a2), ...pos.get(b)])
             for (const t of e.terms)
               for (const s of [...Object.keys(t.m), ...Object.keys(t.f)])
                 names.add(s);
@@ -3469,13 +5170,13 @@ var MechEngine = (() => {
             .map((c, k) => (names.has(c.q) ? k : -1))
             .filter((k) => k >= 0);
           if (!deps.length) continue;
-          const na = number.get(a) ?? 0,
+          const na = number.get(a2) ?? 0,
             nb = number.get(b) ?? 0;
           opaque.push({
             part: first.part,
             kind: "dipole",
             cross: true,
-            a,
+            a: a2,
             b,
             angA: A2.ang,
             angB: B.ang,
@@ -3485,6 +5186,67 @@ var MechEngine = (() => {
           });
           Vpieces.push({ part: first.part, latex: `U_{B${na},${nb}}` });
         }
+    }
+    const magnetic = [];
+    {
+      for (const o of opaque)
+        if (o.kind === "dipole") {
+          for (const [id, mu, ang] of [
+            [o.a, o.mu[0], o.angA],
+            [o.b, o.mu[1], o.angB],
+          ])
+            if (!magnetic.some((b) => b.id === id))
+              magnetic.push({
+                id,
+                mu,
+                ang,
+                alpha: 0,
+                most: 0,
+                eddy: 0,
+                inside: 1,
+                paired: true,
+                deps: [],
+              });
+        }
+      let made = 0;
+      for (const p2 of parts) {
+        if (!p2.mat || !(p2.props.m > 0) || !pos.has(p2.id)) continue;
+        if (p2.type !== "ball" && p2.type !== "rod" && p2.type !== "elastic")
+          continue;
+        const a2 = need(p2.mat),
+          R = bobSize(p2),
+          mu = moment(a2, R),
+          { alpha, most, inside } = pull(a2, R);
+        if (!mu && Math.abs(mur(a2) - 1) < 1e-7 && a2.re > 1) continue;
+        magnetic.push({
+          id: p2.id,
+          mu,
+          ang: mu ? [coords.indexOf(angleOf.get(p2.id))] : [],
+          alpha: mu ? 0 : alpha,
+          most,
+          eddy: (((2 * Math.PI) / 15) * R ** 5) / a2.re,
+          inside,
+          paired: false,
+          deps: [],
+        });
+        made++;
+      }
+      if (!made || !magnetic.some((b) => b.mu)) magnetic.length = 0;
+      for (const b of magnetic) {
+        const names = /* @__PURE__ */ new Set();
+        for (const e of pos.get(b.id))
+          for (const t of e.terms)
+            for (const s of [...Object.keys(t.m), ...Object.keys(t.f)])
+              names.add(s);
+        b.deps = coords
+          .map((c, k) => (names.has(c.q) ? k : -1))
+          .filter((k) => k >= 0);
+      }
+      if (magnetic.length)
+        Vpieces.push({
+          part: magnetic.find((b) => !b.paired).id,
+          latex: "U_{B}",
+        });
     }
     const charges = parts.filter(
       (p2) => p2.type === "charge" && p2.parent && pos.get(p2.parent)
@@ -3499,27 +5261,27 @@ var MechEngine = (() => {
         .map((c, i) => (names.has(c.q) ? i : -1))
         .filter((i) => i >= 0);
     };
-    for (const c of charges) P(c, "q");
+    for (const c of charges) P2(c, "q");
     for (let i = 0; i < charges.length; i++)
       for (let j = i + 1; j < charges.length; j++) {
-        const a = charges[i],
+        const a2 = charges[i],
           b = charges[j];
-        const deps = depsOf([...pos.get(a.parent), ...pos.get(b.parent)]);
+        const deps = depsOf([...pos.get(a2.parent), ...pos.get(b.parent)]);
         if (!deps.length) continue;
-        const na = number.get(a.id),
+        const na = number.get(a2.id),
           nb = number.get(b.id);
         opaque.push({
-          part: a.id,
+          part: a2.id,
           kind: "coulomb",
-          a: a.parent,
+          a: a2.parent,
           b: b.parent,
           angA: [],
           angB: [],
-          mu: [a.props.q, b.props.q],
+          mu: [a2.props.q, b.props.q],
           deps,
           latex: `U_{E${na}${nb}}=\\frac{1}{4\\pi\\varepsilon_{0}}\\frac{q_{${na}}q_{${nb}}}{\\left|\\vec{r}_{${nb}}-\\vec{r}_{${na}}\\right|}`,
         });
-        Vpieces.push({ part: a.id, latex: `U_{E${na}${nb}}` });
+        Vpieces.push({ part: a2.id, latex: `U_{E${na}${nb}}` });
       }
     for (const f of parts.filter((p2) => p2.type === "efield"))
       for (const c of charges) {
@@ -3527,8 +5289,8 @@ var MechEngine = (() => {
         const nc = number.get(c.id),
           nf = number.get(f.id);
         const terms = [];
-        if (f.props.Ex) terms.push(mul2(P(f, "Ex"), r[0]));
-        if (f.props.Ey) terms.push(mul2(P(f, "Ey"), r[1]));
+        if (f.props.Ex) terms.push(mul2(P2(f, "Ex"), r[0]));
+        if (f.props.Ey) terms.push(mul2(P2(f, "Ey"), r[1]));
         if (!terms.length) continue;
         V.push(neg2(mul2(sym(`q_{${nc}}`), add2(...terms))));
         Vpieces.push({
@@ -3546,7 +5308,7 @@ var MechEngine = (() => {
           mul2(
             num(half),
             sym(`q_{${nc}}`),
-            P(f, "Bz"),
+            P2(f, "Bz"),
             sub2(mul2(r[0], vel(r[1])), mul2(r[1], vel(r[0])))
           )
         );
@@ -3609,9 +5371,9 @@ var MechEngine = (() => {
       const deps = [
         .../* @__PURE__ */ new Set([
           ...depsOf(nodes.flatMap((nd) => [nd.x, nd.y])),
-          ...nodes.map((nd) => nd.angle).filter((a) => a >= 0),
+          ...nodes.map((nd) => nd.angle).filter((a2) => a2 >= 0),
         ]),
-      ].sort((a, b) => a - b);
+      ].sort((a2, b) => a2 - b);
       if (!deps.length) continue;
       opaque.push({
         part: r.id,
@@ -3633,16 +5395,16 @@ var MechEngine = (() => {
         });
     }
     {
-      const touch = (part, d2, R, n2, m, mu, e, more = {}) => {
+      const touch = (part, d2, R, n2, m2, mu, e, more = {}) => {
         const deps = depsOf(d2);
-        if (!env.collide || !deps.length || !(m > 0)) return;
+        if (!env.collide || !deps.length || !(m2 > 0)) return;
         const spec = {
           part,
           dx: d2[0],
           dy: d2[1],
           R,
           n: n2,
-          m,
+          m: m2,
           mu,
           e,
           deps,
@@ -3653,14 +5415,33 @@ var MechEngine = (() => {
         if (one && two) {
           const r = size.get(part) ?? 0,
             r2 = size.get(spec.other) ?? 0,
-            law = meeting(one, two, m, r && r2 ? (r * r2) / (r + r2) : r || r2);
+            law = meeting(
+              one,
+              two,
+              m2,
+              r && r2 ? (r * r2) / (r + r2) : r || r2
+            );
           spec.mu = law.mu;
           spec.law = law.e;
+          const A2 = need(one),
+            B = need(two),
+            pullOn = (a2, b, ra, rb) => {
+              const mu2 = moment(a2, ra),
+                F3 = (2e-7 * mu2) / R ** 3,
+                { alpha, most } = pull(b, rb);
+              return (
+                ((3 * F3) / R) *
+                (moment(b, rb) || Math.min(most, Math.abs(alpha) * F3))
+              );
+            },
+            F2 = Math.max(pullOn(A2, B, r, r2), pullOn(B, A2, r2, r)),
+            hard = Math.sqrt((250 * F2) / (R * m2));
+          if (r && r2 && hard > 600) spec.hard = Math.min(4e3, hard);
         }
         contacts.push(spec);
       };
       const size = /* @__PURE__ */ new Map();
-      const less = (a, b) => [sub2(a[0], b[0]), sub2(a[1], b[1])];
+      const less = (a2, b) => [sub2(a2[0], b[0]), sub2(a2[1], b[1])];
       const at = (x, y) => [num(x), num(y)];
       const loose = [];
       for (const b of parts) {
@@ -3672,11 +5453,11 @@ var MechEngine = (() => {
           size.set(b.id, bobSize(b));
         }
         if (b.type === "pulley")
-          for (const [s, m] of [
+          for (const [s, m2] of [
             ["a", b.props.m1],
             ["b", b.props.m2],
           ])
-            loose.push({ id: `${b.id}:${s}`, r: blockSize(m) / 2, m });
+            loose.push({ id: `${b.id}:${s}`, r: blockSize(m2) / 2, m: m2 });
       }
       for (const f of parts.filter((p2) => p2.type === "ground"))
         for (const b of loose) {
@@ -3727,15 +5508,15 @@ var MechEngine = (() => {
         return false;
       };
       const bobs = loose.filter((b) => pos.has(b.id) && !b.id.includes(":"));
-      bobs.forEach((a, i) => {
+      bobs.forEach((a2, i) => {
         for (const b of bobs.slice(i + 1))
-          if (!under(a.id, b.id) && !under(b.id, a.id))
+          if (!under(a2.id, b.id) && !under(b.id, a2.id))
             touch(
-              a.id,
-              less(pos.get(b.id), pos.get(a.id)),
-              a.r + b.r,
+              a2.id,
+              less(pos.get(b.id), pos.get(a2.id)),
+              a2.r + b.r,
               null,
-              (a.m * b.m) / (a.m + b.m),
+              (a2.m * b.m) / (a2.m + b.m),
               0.1,
               0.95,
               // steel on steel
@@ -3759,17 +5540,17 @@ var MechEngine = (() => {
               0.3,
               { other: o.id }
             );
-            for (const [s2, m2] of [
+            for (const [s2, m3] of [
               ["a", o.props.m1],
               ["b", o.props.m2],
             ]) {
-              const h = blockSize(m2) / 2;
+              const h = blockSize(m3) / 2;
               touch(
                 b.id,
                 less(here, pos.get(`${o.id}:${s2}`)),
                 b.r,
                 null,
-                (b.m * m2) / (b.m + m2),
+                (b.m * m3) / (b.m + m3),
                 0.3,
                 0.4,
                 { other: `${o.id}:${s2}`, box: [h, h] }
@@ -3779,7 +5560,7 @@ var MechEngine = (() => {
           if (!f || (o.type !== "cart" && (exam || o.type !== "slider")))
             continue;
           const M3 = o.type === "cart" ? o.props.M : o.props.m,
-            m = o.props.fixed ? b.m : (b.m * M3) / (b.m + M3);
+            m2 = o.props.fixed ? b.m : (b.m * M3) / (b.m + M3);
           const [dx, dy] = less(here, f.r),
             c = f.angle.length ? trigSum("c", f.angle) : num(1),
             s = f.angle.length ? trigSum("s", f.angle) : num(0),
@@ -3796,7 +5577,7 @@ var MechEngine = (() => {
             hw = o.props.bw ?? 0.22 + 0.08 * Math.sqrt(o.props.m);
             hh = o.props.bh ?? hw * 0.75;
           }
-          touch(b.id, own, b.r, null, m, 0.4, 0.4, {
+          touch(b.id, own, b.r, null, m2, 0.4, 0.4, {
             other: o.id,
             box: [hw, hh],
           });
@@ -3846,15 +5627,15 @@ var MechEngine = (() => {
           sym(coords.find((c) => c.part === p2.id && c.slot === "u").q),
           num(p2.props.ox ?? 0)
         );
-      for (const a of riders)
+      for (const a2 of riders)
         for (const b of riders)
-          if (a !== b && a.parent === b.parent)
+          if (a2 !== b && a2.parent === b.parent)
             touch(
-              a.id,
-              [sub2(run(b), run(a)), num(0)],
-              wide(a) + wide(b),
+              a2.id,
+              [sub2(run(b), run(a2)), num(0)],
+              wide(a2) + wide(b),
               [1, 0],
-              (a.props.m * b.props.m) / (a.props.m + b.props.m),
+              (a2.props.m * b.props.m) / (a2.props.m + b.props.m),
               0,
               0.5
             );
@@ -3865,18 +5646,18 @@ var MechEngine = (() => {
           !p2.props.fixed &&
           pos.has(p2.id)
       );
-      for (const a of flat)
+      for (const a2 of flat)
         for (const b of flat)
           if (
-            a !== b &&
-            Math.abs(a.props.y - b.props.y) < (a.props.h + b.props.h) / 2
+            a2 !== b &&
+            Math.abs(a2.props.y - b.props.y) < (a2.props.h + b.props.h) / 2
           ) {
             touch(
-              a.id,
-              less(pos.get(b.id), pos.get(a.id)),
-              (a.props.w + b.props.w) / 2,
+              a2.id,
+              less(pos.get(b.id), pos.get(a2.id)),
+              (a2.props.w + b.props.w) / 2,
               [1, 0],
-              (a.props.M * b.props.M) / (a.props.M + b.props.M),
+              (a2.props.M * b.props.M) / (a2.props.M + b.props.M),
               0,
               0.6
             );
@@ -4015,7 +5796,7 @@ var MechEngine = (() => {
                 : 0;
         return parts
           .filter((x) => x.parent === id && x.type !== "spring")
-          .reduce((a, x) => a + load(x.id), own);
+          .reduce((a2, x) => a2 + load(x.id), own);
       };
       const at = (id, slot) =>
         coords.findIndex((c) => c.part === id && c.slot === slot);
@@ -4072,7 +5853,7 @@ var MechEngine = (() => {
             `\\mu_{k${kp}}N_{${kp}}\\left|\\dot{u}_{${kp}}\\right|`
           );
         if (p2.props.Tc > 0) {
-          const [i, reach, m, letter] =
+          const [i, reach, m2, letter] =
             p2.type === "pulley"
               ? p2.loose
                 ? [
@@ -4104,7 +5885,7 @@ var MechEngine = (() => {
               mus: 1.25,
               muk: 1,
               reach,
-              m,
+              m: m2,
             },
             `T_{c${kp}}\\left|\\dot{${letter}}_{${kp}}\\right|`
           );
@@ -4122,7 +5903,7 @@ var MechEngine = (() => {
               deps,
               quad: 0.5 * env.air * cd * area,
               // air's viscosity, 1.81×10⁻⁵ Pa·s, scaled with its density
-              lin: 6 * Math.PI * 181e-7 * (env.air / 1.204) * r,
+              lin: 6 * Math.PI * (env.eta ?? 181e-7 * (env.air / 1.204)) * r,
               wind: env.wind,
             });
         };
@@ -4138,11 +5919,11 @@ var MechEngine = (() => {
             blow(p2.id, 0.47, Math.PI * r * r, r);
           }
           if (p2.type === "pulley")
-            for (const [s, m] of [
+            for (const [s, m2] of [
               ["a", p2.props.m1],
               ["b", p2.props.m2],
             ])
-              blow(`${p2.id}:${s}`, 1.05, blockSize(m) ** 2, 0);
+              blow(`${p2.id}:${s}`, 1.05, blockSize(m2) ** 2, 0);
           if (p2.type === "cart" && !p2.props.fixed)
             blow(p2.id, 1.05, p2.props.h ** 2, 0);
         }
@@ -4227,6 +6008,7 @@ var MechEngine = (() => {
       winches,
       dry,
       air,
+      magnetic,
       printer,
     };
   }
@@ -4267,11 +6049,11 @@ var MechEngine = (() => {
     };
     const gradU = (q, i) => {
       const h = 1e-6;
-      const a = Float64Array.from(q);
+      const a2 = Float64Array.from(q);
       const b = Float64Array.from(q);
-      a[i] += h;
+      a2[i] += h;
       b[i] -= h;
-      return (U(a) - U(b)) / (2 * h);
+      return (U(a2) - U(b)) / (2 * h);
     };
     const baseRest = sys.rest.map(c);
     const rest = baseRest.map((f, i) =>
@@ -4335,7 +6117,7 @@ var MechEngine = (() => {
       dq: Float64Array.from(ww),
       dw: accel(N, qq, ww),
     });
-    const shift = (base, dd2, s) => base.map((v, i) => v + s * dd2[i]);
+    const shift = (base2, dd2, s) => base2.map((v, i) => v + s * dd2[i]);
     const power = (qq, ww) => {
       let pin = 0;
       for (let i = 0; i < n; i++) pin += N.force[i](qq, ww, Z0, N.p) * ww[i];
@@ -4366,30 +6148,31 @@ var MechEngine = (() => {
         ? Array.from(N.restAll(qq, W))
         : N.rest.map((f) => f(qq, W, Z0, N.p));
     const jac = (qq) => {
-      const base = r(qq);
-      const J = base.map(() => new Array(n).fill(0));
+      const base2 = r(qq);
+      const J = base2.map(() => new Array(n).fill(0));
       for (let j = 0; j < n; j++) {
         const h = 1e-6;
         const qq2 = Float64Array.from(qq);
         qq2[j] += h;
         const b2 = r(qq2);
-        for (let i = 0; i < n; i++) J[i][j] = (b2[i] - base[i]) / h;
+        for (let i = 0; i < n; i++) J[i][j] = (b2[i] - base2[i]) / h;
       }
-      return { base, J };
+      return { base: base2, J };
     };
     let res = Infinity;
     for (let it = 0; it < 60; it++) {
-      const { base, J } = jac(q);
-      res = Math.max(...base.map(Math.abs));
+      const { base: base2, J } = jac(q);
+      res = Math.max(...base2.map(Math.abs));
       if (res < 1e-10) break;
-      const JtJ = J[0].map((_, a) =>
+      const JtJ = J[0].map((_, a2) =>
         J[0].map(
           (_2, b) =>
-            J.reduce((s, row) => s + row[a] * row[b], 0) + (a === b ? 1e-9 : 0)
+            J.reduce((s, row) => s + row[a2] * row[b], 0) +
+            (a2 === b ? 1e-9 : 0)
         )
       );
       const Jtr = J[0].map(
-        (_, a) => -J.reduce((s, row, i) => s + row[a] * base[i], 0)
+        (_, a2) => -J.reduce((s, row, i) => s + row[a2] * base2[i], 0)
       );
       const step = solve(JtJ, Jtr);
       if (!step) break;
@@ -4438,20 +6221,20 @@ var MechEngine = (() => {
           const c = 1 / Math.sqrt(t * t + 1);
           const s = t * c;
           for (let k = 0; k < n; k++) {
-            const a = S[k][p];
+            const a2 = S[k][p];
             const b = S[k][qq];
-            S[k][p] = c * a - s * b;
-            S[k][qq] = s * a + c * b;
+            S[k][p] = c * a2 - s * b;
+            S[k][qq] = s * a2 + c * b;
           }
           for (let k = 0; k < n; k++) {
-            const a = S[p][k];
+            const a2 = S[p][k];
             const b = S[qq][k];
-            S[p][k] = c * a - s * b;
-            S[qq][k] = s * a + c * b;
+            S[p][k] = c * a2 - s * b;
+            S[qq][k] = s * a2 + c * b;
           }
         }
     }
-    const omega2 = S.map((row, i) => row[i]).sort((a, b) => a - b);
+    const omega2 = S.map((row, i) => row[i]).sort((a2, b) => a2 - b);
     return { ok: true, q, omega2 };
   }
 
@@ -4460,15 +6243,15 @@ var MechEngine = (() => {
   var MAG_CORE = 0.05;
   var KE = 89875517923e-1;
   var FA = {
-    add: (a, b) => a + b,
-    sub: (a, b) => a - b,
-    mul: (a, b) => a * b,
-    div: (a, b) => a / b,
+    add: (a2, b) => a2 + b,
+    sub: (a2, b) => a2 - b,
+    mul: (a2, b) => a2 * b,
+    div: (a2, b) => a2 / b,
     sqrt: Math.sqrt,
     atan2: Math.atan2,
-    sincos: (a) => [Math.sin(a), Math.cos(a)],
+    sincos: (a2) => [Math.sin(a2), Math.cos(a2)],
     c: (x) => x,
-    n: (a) => a,
+    n: (a2) => a2,
   };
   var DA = {
     add,
@@ -4482,7 +6265,7 @@ var MechEngine = (() => {
     n: toNumber,
   };
   function ropeShape(A2, nodes, draw) {
-    const m = nodes.length;
+    const m2 = nodes.length;
     const TWO_PI = A2.add(A2.c(Math.PI), A2.c(Math.PI));
     const twoPi = A2 === DA ? mulN(PI, 2) : TWO_PI;
     const ux = [],
@@ -4490,15 +6273,15 @@ var MechEngine = (() => {
       nx = [],
       ny = [];
     let L = A2.c(0);
-    for (let i = 0; i < m - 1; i++) {
-      const a = nodes[i],
+    for (let i = 0; i < m2 - 1; i++) {
+      const a2 = nodes[i],
         b = nodes[i + 1];
-      const dx = A2.sub(b.x, a.x),
-        dy = A2.sub(b.y, a.y);
+      const dx = A2.sub(b.x, a2.x),
+        dy = A2.sub(b.y, a2.y);
       const Dl = A2.sqrt(A2.add(A2.mul(dx, dx), A2.mul(dy, dy)));
       const ex = A2.div(dx, Dl),
         ey = A2.div(dy, Dl);
-      const cc = A2.div(A2.c(a.rho - b.rho), Dl);
+      const cc = A2.div(A2.c(a2.rho - b.rho), Dl);
       const h2 = A2.sub(A2.c(1), A2.mul(cc, cc));
       const h = A2.n(h2) > 0 ? A2.sqrt(h2) : A2.c(0);
       const vx = A2.sub(A2.mul(cc, ex), A2.mul(h, ey));
@@ -4512,7 +6295,7 @@ var MechEngine = (() => {
         const VX = A2.n(vx),
           VY = A2.n(vy);
         draw.segs.push([
-          [A2.n(a.x) + a.rho * VX, A2.n(a.y) + a.rho * VY],
+          [A2.n(a2.x) + a2.rho * VX, A2.n(a2.y) + a2.rho * VY],
           [A2.n(b.x) + b.rho * VX, A2.n(b.y) + b.rho * VY],
         ]);
       }
@@ -4523,7 +6306,7 @@ var MechEngine = (() => {
       if (k) w = A2.sub(w, A2.mul(A2.c(k), twoPi));
       return w;
     };
-    for (let i = 1; i < m - 1; i++) {
+    for (let i = 1; i < m2 - 1; i++) {
       const nd = nodes[i];
       if (!nd.rho) continue;
       const s = Math.sign(nd.rho);
@@ -4544,14 +6327,14 @@ var MechEngine = (() => {
     }
     const gx = [],
       gy = [];
-    for (let i = 0; i < m; i++) {
+    for (let i = 0; i < m2; i++) {
       let x = A2.c(0),
         y = A2.c(0);
       if (i > 0) {
         x = A2.add(x, ux[i - 1]);
         y = A2.add(y, uy[i - 1]);
       }
-      if (i < m - 1) {
+      if (i < m2 - 1) {
         x = A2.sub(x, ux[i]);
         y = A2.sub(y, uy[i]);
       }
@@ -4559,12 +6342,12 @@ var MechEngine = (() => {
       gy.push(y);
     }
     let dGamma = A2.c(0);
-    const last = nodes[m - 1];
+    const last = nodes[m2 - 1];
     if (last.gamma !== void 0 && last.rho) {
       const s = Math.sign(last.rho);
       const bin = A2.atan2(
-        A2.mul(A2.c(s), ny[m - 2]),
-        A2.mul(A2.c(s), nx[m - 2])
+        A2.mul(A2.c(s), ny[m2 - 2]),
+        A2.mul(A2.c(s), nx[m2 - 2])
       );
       const w = wrapOf(s, bin, last.gamma);
       L = A2.add(L, A2.mul(A2.c(Math.abs(last.rho)), w));
@@ -4599,7 +6382,7 @@ var MechEngine = (() => {
     const harm = (k, f) => {
       const combo = Object.keys(f)
         .map((s) => [at(s), f[s]])
-        .sort((a, b) => a[0] - b[0]);
+        .sort((a2, b) => a2[0] - b[0]);
       const key = `${k}:${combo.map((x) => x.join("*")).join("+")}`;
       let i = hIndex.get(key);
       if (i === void 0) {
@@ -4720,20 +6503,20 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
           k: (o.kind === "coulomb" ? KE : 1e-7) * o.mu[0] * o.mu[1],
         };
       });
-    const magExprs = mags.flatMap((m) => m.exprs);
+    const magExprs = mags.flatMap((m2) => m2.exprs);
     const magFn = compileMany(sys, magExprs, "q,w,p,out", (i) => `out[${i}]`);
     const magOut = new Float64Array(magExprs.length || 1);
     function pairTerms(A2, vals, k, q, g) {
       let U = A2.c(0);
       let off = 0;
       const core2 = A2.mul(A2.c(MAG_CORE), A2.c(MAG_CORE));
-      mags.forEach((m, mi) => {
+      mags.forEach((m2, mi) => {
         const dx = vals[off],
           dy = vals[off + 1];
         const s = A2.add(A2.add(A2.mul(dx, dx), A2.mul(dy, dy)), core2);
         const rs = A2.sqrt(s);
         let gx, gy;
-        if (m.o.kind === "coulomb") {
+        if (m2.o.kind === "coulomb") {
           U = A2.add(U, A2.div(k[mi], rs));
           const c = A2.div(k[mi], A2.mul(s, rs));
           gx = A2.sub(A2.c(0), A2.mul(c, dx));
@@ -4741,8 +6524,8 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         } else {
           const tilt = (list) =>
             A2.sincos(list.reduce((t, i) => A2.add(t, q[i]), A2.c(0)));
-          const [ay, ax] = tilt(m.o.angA),
-            [by, bx] = tilt(m.o.angB);
+          const [ay, ax] = tilt(m2.o.angA),
+            [by, bx] = tilt(m2.o.angB);
           const da = A2.add(A2.mul(ax, dx), A2.mul(ay, dy)),
             db = A2.add(A2.mul(bx, dx), A2.mul(by, dy));
           const cab = A2.add(A2.mul(ax, bx), A2.mul(ay, by));
@@ -4779,12 +6562,12 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
                 A2.mul(three, A2.mul(da, bp))
               )
             );
-            for (const i of m.o.angA) g[i] = A2.add(g[i], ga);
-            for (const i of m.o.angB) g[i] = A2.add(g[i], gb);
+            for (const i of m2.o.angA) g[i] = A2.add(g[i], ga);
+            for (const i of m2.o.angB) g[i] = A2.add(g[i], gb);
           }
         }
         if (g)
-          m.o.deps.forEach((i, j) => {
+          m2.o.deps.forEach((i, j) => {
             g[i] = A2.add(
               g[i],
               A2.add(
@@ -4793,15 +6576,144 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
               )
             );
           });
-        off += m.exprs.length;
+        off += m2.exprs.length;
       });
       return U;
     }
-    const magK = mags.map((m) => m.k);
+    const magK = mags.map((m2) => m2.k);
     const magnets = (q, g) => {
       if (!mags.length) return 0;
       magFn(q, q, p, magOut);
       return pairTerms(FA, magOut, magK, q, g);
+    };
+    const body = sys.magnetic,
+      bodyExprs = body.flatMap((b) => {
+        const e = sys.pos.get(b.id);
+        return [
+          ...e,
+          ...b.deps.flatMap((i) => e.map((x) => d(x, sys.coords[i].q))),
+        ];
+      }),
+      bodyFn = compileMany(sys, bodyExprs, "q,w,p,out", (i) => `out[${i}]`),
+      bodyOut = new Float64Array(bodyExprs.length || 1),
+      bodyAt = [];
+    body.reduce((s, b) => (bodyAt.push(s), s + 2 + 2 * b.deps.length), 0);
+    const Gx = new Float64Array(n),
+      Gy = new Float64Array(n),
+      touched = body.map((b, i) => {
+        const all = new Set(b.deps);
+        body.forEach((s, j) => {
+          if (s.mu && !(j !== i && s.paired && b.paired))
+            for (const k of [...s.deps, ...s.ang]) all.add(k);
+        });
+        return [...all];
+      });
+    const fieldAt = (i, q) => {
+      const o = bodyOut,
+        a2 = bodyAt[i];
+      let bx = 0,
+        by = 0;
+      Gx.fill(0);
+      Gy.fill(0);
+      body.forEach((s, j) => {
+        if (j === i || !s.mu || (s.paired && body[i].paired)) return;
+        let th = 0;
+        for (const k of s.ang) th += q[k];
+        const c = 1e-7 * s.mu,
+          mx = c * Math.cos(th),
+          my = c * Math.sin(th),
+          b = bodyAt[j],
+          x = o[a2] - o[b],
+          y = o[a2 + 1] - o[b + 1],
+          r2 = x * x + y * y + 1e-8,
+          r3 = r2 * Math.sqrt(r2),
+          u = 3 / (r2 * r3),
+          md = mx * x + my * y,
+          k5 = (5 * md) / r2;
+        bx += u * x * md - mx / r3;
+        by += u * y * md - my / r3;
+        const xx = u * (md + 2 * x * mx - k5 * x * x),
+          xy = u * (x * my + y * mx - k5 * x * y),
+          yy = u * (md + 2 * y * my - k5 * y * y);
+        const move = (at, deps, sign) =>
+          deps.forEach((k, m2) => {
+            const dx = sign * o[at + 2 + 2 * m2],
+              dy = sign * o[at + 3 + 2 * m2];
+            Gx[k] += xx * dx + xy * dy;
+            Gy[k] += xy * dx + yy * dy;
+          });
+        move(a2, body[i].deps, 1);
+        move(b, s.deps, -1);
+        const mt = my * x - mx * y;
+        for (const k of s.ang) {
+          Gx[k] += -u * x * mt + my / r3;
+          Gy[k] += -u * y * mt - mx / r3;
+        }
+      });
+      return [bx, by];
+    };
+    const bodies = (q, w, g) => {
+      let U = 0,
+        lost = 0;
+      bodyFn(q, q, p, bodyOut);
+      body.forEach((s, i) => {
+        const [bx, by] = fieldAt(i, q),
+          B = Math.hypot(bx, by);
+        let full = false;
+        if (s.mu) {
+          let th = 0;
+          for (const k of s.ang) th += q[k];
+          const mx = s.mu * Math.cos(th),
+            my = s.mu * Math.sin(th);
+          U -= (mx * bx + my * by) / 2;
+          if (g) {
+            for (const k of touched[i]) g[k] -= (mx * Gx[k] + my * Gy[k]) / 2;
+            for (const k of s.ang) g[k] -= (mx * by - my * bx) / 2;
+          }
+        } else if (s.alpha && B > 0) {
+          full = Math.abs(s.alpha) * B > s.most;
+          const m2 = full ? s.most : s.alpha * B;
+          U -= full ? s.most * B - s.most ** 2 / (2 * s.alpha) : (m2 * B) / 2;
+          if (g)
+            for (const k of touched[i])
+              g[k] -= (m2 / B) * (bx * Gx[k] + by * Gy[k]);
+        }
+        if (!s.eddy || !w) return;
+        for (const k of s.ang) {
+          Gx[k] += by;
+          Gy[k] -= bx;
+        }
+        let vx = 0,
+          vy = 0;
+        for (const k of touched[i]) {
+          vx += Gx[k] * w[k];
+          vy += Gy[k] * w[k];
+        }
+        const c = s.eddy * (full ? 1 : s.inside ** 2);
+        lost += c * (vx * vx + vy * vy);
+        if (g)
+          for (const k of touched[i]) g[k] += c * (vx * Gx[k] + vy * Gy[k]);
+      });
+      return [U, lost];
+    };
+    const moments = (q) => {
+      if (!body.length) return [];
+      bodyFn(q, q, p, bodyOut);
+      return body.map((s, i) => {
+        let th = 0;
+        for (const k of s.ang) th += q[k];
+        const at = [bodyOut[bodyAt[i]], bodyOut[bodyAt[i] + 1]];
+        if (s.mu)
+          return {
+            id: s.id,
+            r: at,
+            m: [s.mu * Math.cos(th), s.mu * Math.sin(th)],
+          };
+        const [bx, by] = fieldAt(i, q),
+          B = Math.hypot(bx, by) || 1,
+          m2 = Math.min(s.most, Math.abs(s.alpha) * B) * Math.sign(s.alpha);
+        return { id: s.id, r: at, m: [(m2 * bx) / B, (m2 * by) / B], B };
+      });
     };
     const ropeList = sys.opaque
       .filter((o) => o.kind === "rope")
@@ -4821,7 +6733,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         Dr = A2.c(0);
       let off = 0;
       for (const r of ropeList) {
-        const m = r.R.nodes.length;
+        const m2 = r.R.nodes.length;
         const nodes = r.R.nodes.map((nd, i) => ({
           x: vals[off + 2 * i],
           y: vals[off + 2 * i + 1],
@@ -4836,16 +6748,16 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         const { L: L2, gx, gy, dGamma } = ropeShape(A2, nodes, pic);
         const dL = r.o.deps.map((j, jj) => {
           let s = A2.c(0);
-          const base = off + 2 * m + jj * 2 * m;
-          for (let i = 0; i < m; i++)
+          const base2 = off + 2 * m2 + jj * 2 * m2;
+          for (let i = 0; i < m2; i++)
             s = A2.add(
               s,
               A2.add(
-                A2.mul(gx[i], vals[base + 2 * i]),
-                A2.mul(gy[i], vals[base + 2 * i + 1])
+                A2.mul(gx[i], vals[base2 + 2 * i]),
+                A2.mul(gy[i], vals[base2 + 2 * i + 1])
               )
             );
-          if (nodes[m - 1].gamma !== void 0 && r.R.nodes[m - 1].angle === j)
+          if (nodes[m2 - 1].gamma !== void 0 && r.R.nodes[m2 - 1].angle === j)
             s = A2.add(s, dGamma);
           return s;
         });
@@ -5001,6 +6913,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
           r[i] += ext.b[i] * w[i] - ext.f[i];
         }
       if (mags.length) magnets(q, r);
+      if (body.length) bodies(q, w, r);
       if (ropeList.length) ropesF(q, w, r);
       if (anyTouch) touchF(q, w, r);
       if (anyResist) resistF(q, w, r);
@@ -5040,6 +6953,11 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
           out[2] += ext.f[i] * w[i];
         }
       if (energy && mags.length) out[0] += magnets(q, null);
+      if (body.length) {
+        const [U, lost] = bodies(q, w, null);
+        out[0] += U;
+        out[1] += lost / 2;
+      }
       if (ropeList.length) {
         const [U, Dr] = ropesF(q, w, null);
         out[0] += U;
@@ -5064,14 +6982,14 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       tw = new Float64Array(n);
     const rk42 = (q, w, h) => {
       if (!anyTouch) return step(q, w, h);
-      const k = impact.near ? 12 : 1;
-      impact.near = false;
+      const k = impact.near ? 12 : impact.firm ? 4 : 1;
+      impact.near = impact.firm = false;
       impact.h = h;
       let gain = 0,
         loss = 0;
       for (let i = 0; i < k; i++) {
-        const [a, b] = step(q, w, h / k);
-        gain += a;
+        const [a2, b] = step(q, w, h / k);
+        gain += a2;
         loss += b;
       }
       return [gain, loss];
@@ -5171,13 +7089,13 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
     const resistD = (q, w, g) =>
       resistTerms(DA, sys.dry, sys.air, ddAirFn(q, q), q, w, g);
     const touchD = (q, w, g) => touchTerms(DA, ddTouchFn(q, q), q, w, g);
-    const magKD = mags.map((m) =>
+    const magKD = mags.map((m2) =>
       mul(
         mul(
-          m.o.kind === "coulomb" ? fromDecimal(KE) : frac(1, 1e7),
-          fromDecimal(m.o.mu[0])
+          m2.o.kind === "coulomb" ? fromDecimal(KE) : frac(1, 1e7),
+          fromDecimal(m2.o.mu[0])
         ),
-        fromDecimal(m.o.mu[1])
+        fromDecimal(m2.o.mu[1])
       )
     );
     const ddMagnets = (q, g) =>
@@ -5199,7 +7117,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       return { M: MM, rest: r, force };
     };
     const ddAux = (q, w) => {
-      const [EE, DDv, P] = ddAuxFn(q, w);
+      const [EE, DDv, P2] = ddAuxFn(q, w);
       let [Ur, Dr] = ropesD(q, w, null);
       if (anyTouch) {
         const [U, lost] = touchD(q, w, null);
@@ -5210,7 +7128,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       return {
         E: add(mags.length ? add(EE, ddMagnets(q, null)) : EE, Ur),
         D: add(DDv, Dr),
-        pin: P,
+        pin: P2,
       };
     };
     let jacFn = null;
@@ -5236,7 +7154,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         };
         const deps = new Set(
           [
-            ...mags.flatMap((m) => [...m.o.deps, ...m.o.angA, ...m.o.angB]),
+            ...mags.flatMap((m2) => [...m2.o.deps, ...m2.o.angA, ...m2.o.angB]),
             ...ropeList.flatMap((r) => r.o.deps),
             ...touch.flatMap((s) => s.deps),
             ...winches.flatMap((s) => [s.xa, s.ya, s.xb, s.yb, s.th]),
@@ -5244,11 +7162,11 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         );
         for (const j of deps) {
           const cd = (h2) => {
-            const a = q.slice(),
+            const a2 = q.slice(),
               b = q.slice();
-            a[j] = add(a[j], [h2, 0]);
+            a2[j] = add(a2[j], [h2, 0]);
             b[j] = sub(b[j], [h2, 0]);
-            const ga = grad(a),
+            const ga = grad(a2),
               gb = grad(b);
             return ga.map((v, i) => div(sub(v, gb[i]), [2 * h2, 0]));
           };
@@ -5273,6 +7191,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       aux,
       forces: (q, w, out) => forceFn(q, w, p, out),
       magnetU: (q) => magnets(q, null),
+      moments,
       ropes: (q, w) => {
         const out = [];
         ropesF(q, w, null, out);
@@ -5352,22 +7271,22 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
     }
     return x;
   }
-  function ddField(P) {
-    const n = P.n;
+  function ddField(P2) {
+    const n = P2.n;
     return (y) => {
       const q = y.slice(0, n),
         w = y.slice(n, 2 * n);
-      if (y.length > 2 * n + 2) P.ddSetTime(y[2 * n + 2]);
-      const { M: M2, rest } = P.ddDyn(q, w);
+      if (y.length > 2 * n + 2) P2.ddSetTime(y[2 * n + 2]);
+      const { M: M2, rest } = P2.ddDyn(q, w);
       const z = ddCholeskySolve(M2, rest.map(neg)) ?? rest.map(() => ZERO);
-      const { D: Dv, pin } = P.ddAux(q, w);
+      const { D: Dv, pin } = P2.ddAux(q, w);
       const out = [...w, ...z, pin, mulN(Dv, 2)];
       if (y.length > 2 * n + 2) out.push(ONE);
       return out;
     };
   }
-  function ddGBS(P, y0, T, tol, onProgress, H0 = 0.02) {
-    const f = ddField(P);
+  function ddGBS(P2, y0, T, tol, onProgress, H0 = 0.02) {
+    const f = ddField(P2);
     const seq = [2, 4, 6, 8, 10, 12, 14, 16];
     const K = seq.length - 1;
     let y = y0.slice();
@@ -5376,7 +7295,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
     let H = Math.min(H0, T);
     let steps = 0,
       evals = 0;
-    const m = y.length;
+    const m2 = y.length;
     while (sub(TT, t)[0] > 0) {
       const left = sub(TT, t);
       const last = H >= toNumber(left);
@@ -5410,12 +7329,12 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         }
         tab.push(row);
       }
-      const a = tab[K][K],
+      const a2 = tab[K][K],
         b = tab[K][K - 1];
       let err = 0;
-      for (let i = 0; i < m; i++) {
-        const scale2 = Math.max(1, Math.abs(a[i][0]));
-        err = Math.max(err, Math.abs(toNumber(sub(a[i], b[i]))) / scale2);
+      for (let i = 0; i < m2; i++) {
+        const scale2 = Math.max(1, Math.abs(a2[i][0]));
+        err = Math.max(err, Math.abs(toNumber(sub(a2[i], b[i]))) / scale2);
       }
       const grow = Math.min(
         2,
@@ -5425,7 +7344,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         )
       );
       if (err <= tol) {
-        y = a;
+        y = a2;
         t = last ? TT : add(t, Hdd);
         steps++;
       }
@@ -5438,26 +7357,26 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
     }
     return { y, steps, evals };
   }
-  function ddRest(P, q0) {
-    const n = P.n;
+  function ddRest(P2, q0) {
+    const n = P2.n;
     let q = Array.from(q0, (v) => [v, 0]);
     const W = q.map(() => ZERO);
     let residual = Infinity;
     for (let it = 0; it < 12; it++) {
-      const r = P.ddDyn(q, W).rest;
+      const r = P2.ddDyn(q, W).rest;
       residual = Math.max(...r.map((v) => Math.abs(toNumber(v))));
       if (residual < 1e-30) break;
-      const J = P.ddRestJac(q);
-      const JtJ = Array.from({ length: n }, (_, a) =>
+      const J = P2.ddRestJac(q);
+      const JtJ = Array.from({ length: n }, (_, a2) =>
         Array.from({ length: n }, (_2, b) => {
-          let s = a === b ? [1e-40, 0] : ZERO;
-          for (let i = 0; i < n; i++) s = add(s, mul(J[i][a], J[i][b]));
+          let s = a2 === b ? [1e-40, 0] : ZERO;
+          for (let i = 0; i < n; i++) s = add(s, mul(J[i][a2], J[i][b]));
           return s;
         })
       );
-      const Jtr = Array.from({ length: n }, (_, a) => {
+      const Jtr = Array.from({ length: n }, (_, a2) => {
         let s = ZERO;
-        for (let i = 0; i < n; i++) s = sub(s, mul(J[i][a], r[i]));
+        for (let i = 0; i < n; i++) s = sub(s, mul(J[i][a2], r[i]));
         return s;
       });
       const step = ddCholeskySolve(JtJ, Jtr);
@@ -5466,11 +7385,11 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
     }
     return residual < 1e-24 ? { q, residual } : null;
   }
-  function ddModes(P, q) {
-    const n = P.n;
+  function ddModes(P2, q) {
+    const n = P2.n;
     const W = q.map(() => ZERO);
-    const { M: M2 } = P.ddDyn(q, W);
-    const K = P.ddRestJac(q);
+    const { M: M2 } = P2.ddDyn(q, W);
+    const K = P2.ddRestJac(q);
     const L = Array.from({ length: n }, () => new Array(n).fill(ZERO));
     for (let i = 0; i < n; i++)
       for (let j = 0; j <= i; j++) {
@@ -5504,10 +7423,10 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       for (let i = 0; i < n; i++)
         for (let j = i + 1; j < n; j++) off += S[i][j][0] ** 2;
       if (off < 1e-64) break;
-      for (let a = 0; a < n; a++)
-        for (let b = a + 1; b < n; b++) {
-          if (Math.abs(S[a][b][0]) < 1e-40) continue;
-          const th = div(sub(S[b][b], S[a][a]), mulN(S[a][b], 2));
+      for (let a2 = 0; a2 < n; a2++)
+        for (let b = a2 + 1; b < n; b++) {
+          if (Math.abs(S[a2][b][0]) < 1e-40) continue;
+          const th = div(sub(S[b][b], S[a2][a2]), mulN(S[a2][b], 2));
           const t = div(
             [Math.sign(th[0] || 1), 0],
             add(abs(th), sqrt(add(mul(th, th), ONE)))
@@ -5515,20 +7434,951 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
           const c = div(ONE, sqrt(add(mul(t, t), ONE)));
           const s = mul(t, c);
           for (let k = 0; k < n; k++) {
-            const x = S[k][a],
+            const x = S[k][a2],
               y = S[k][b];
-            S[k][a] = sub(mul(c, x), mul(s, y));
+            S[k][a2] = sub(mul(c, x), mul(s, y));
             S[k][b] = add(mul(s, x), mul(c, y));
           }
           for (let k = 0; k < n; k++) {
-            const x = S[a][k],
+            const x = S[a2][k],
               y = S[b][k];
-            S[a][k] = sub(mul(c, x), mul(s, y));
+            S[a2][k] = sub(mul(c, x), mul(s, y));
             S[b][k] = add(mul(s, x), mul(c, y));
           }
         }
     }
     return S.map((row, i) => row[i]).sort((x, y) => toNumber(sub(x, y)));
+  }
+
+  // atoms.ts
+  var atoms_exports = {};
+  __export(atoms_exports, {
+    CELLS: () => CELLS,
+    GLASSY: () => GLASSY,
+    LIKE: () => LIKE,
+    REMARK: () => REMARK,
+    SMILES: () => SMILES,
+    WEIGHT: () => WEIGHT,
+    bondLength: () => bondLength,
+    cellDensity: () => cellDensity,
+    closest: () => closest,
+    fold: () => fold,
+    inSpace: () => inSpace,
+    molarMass: () => molarMass,
+    read: () => read,
+  });
+  var cubic = (a2) => [
+    [a2, 0, 0],
+    [0, a2, 0],
+    [0, 0, a2],
+  ];
+  var tetra = (a2, c) => [
+    [a2, 0, 0],
+    [0, a2, 0],
+    [0, 0, c],
+  ];
+  var ortho = (a2, b, c) => [
+    [a2, 0, 0],
+    [0, b, 0],
+    [0, 0, c],
+  ];
+  var hexa = (a2, c) => [
+    [a2, 0, 0],
+    [-a2 / 2, (a2 * Math.sqrt(3)) / 2, 0],
+    [0, 0, c],
+  ];
+  var wrap = (x) => {
+    const y = x - Math.floor(x + 1e-6);
+    return Math.abs(y) < 1e-6 ? 0 : y;
+  };
+  function orbit(ops, centre, at) {
+    const out = [];
+    for (const op of ops.split(";")) {
+      const p = op.split(",").map((e) => {
+        let s = 0;
+        for (const [, sign, num2, v] of e.matchAll(
+          /([+-]?)(\d+\/\d+)?([xyz])?/g
+        )) {
+          if (!num2 && !v) continue;
+          const k = sign === "-" ? -1 : 1;
+          if (num2) s += (k * +num2.split("/")[0]) / +num2.split("/")[1];
+          else s += k * at["xyz".indexOf(v)];
+        }
+        return s;
+      });
+      for (const c of centre) {
+        const q = p.map((x, i) => wrap(x + c[i]));
+        const near = (o) =>
+          o.every((x, i) => {
+            const d2 = Math.abs(x - q[i]);
+            return Math.min(d2, 1 - d2) < 1e-3;
+          });
+        if (!out.some(near)) out.push(q);
+      }
+    }
+    return out;
+  }
+  var P = [[0, 0, 0]];
+  var I = [
+    [0, 0, 0],
+    [0.5, 0.5, 0.5],
+  ];
+  var F = [
+    [0, 0, 0],
+    [0, 0.5, 0.5],
+    [0.5, 0, 0.5],
+    [0.5, 0.5, 0],
+  ];
+  var RH = [
+    [0, 0, 0],
+    [2 / 3, 1 / 3, 1 / 3],
+    [1 / 3, 2 / 3, 2 / 3],
+  ];
+  var fill = (edges, name, centre, sites, mix) => ({
+    edges,
+    name,
+    mix,
+    atoms: sites.flatMap(([el, at, ops]) =>
+      orbit(ops ?? "x,y,z", centre, at).map((p) => ({ el, at: p }))
+    ),
+  });
+  var fcc = (el, a2, mix) =>
+    fill(cubic(a2), "face-centred cubic", F, [[el, [0, 0, 0]]], mix);
+  var bcc = (el, a2, mix) =>
+    fill(cubic(a2), "body-centred cubic", I, [[el, [0, 0, 0]]], mix);
+  var hcp = (el, a2, c, mix) =>
+    fill(
+      hexa(a2, c),
+      "hexagonal close-packed",
+      P,
+      [
+        [el, [1 / 3, 2 / 3, 1 / 4]],
+        [el, [2 / 3, 1 / 3, 3 / 4]],
+      ],
+      mix
+    );
+  var zinc = (A2, B, a2, name) =>
+    fill(cubic(a2), name, F, [
+      [A2, [0, 0, 0]],
+      [B, [0.25, 0.25, 0.25]],
+    ]);
+  var rock = (A2, B, a2) =>
+    fill(cubic(a2), "rock salt", F, [
+      [A2, [0, 0, 0]],
+      [B, [0.5, 0, 0]],
+    ]);
+  var R3C =
+    "x,y,z;-y,x-y,z;y-x,-x,z;y,x,-z+1/2;x-y,-y,-z+1/2;-x,y-x,-z+1/2;-x,-y,-z;y,y-x,-z;x-y,x,-z;-y,-x,z+1/2;y-x,y,z+1/2;x,x-y,z+1/2";
+  var P42MNM =
+    "x,y,z;-x,-y,z;-y+1/2,x+1/2,z+1/2;y+1/2,-x+1/2,z+1/2;-x+1/2,y+1/2,-z+1/2;x+1/2,-y+1/2,-z+1/2;y,x,-z;-y,-x,-z;-x,-y,-z;x,y,-z;y+1/2,-x+1/2,-z+1/2;-y+1/2,x+1/2,-z+1/2;x+1/2,-y+1/2,z+1/2;-x+1/2,y+1/2,z+1/2;-y,-x,z;y,x,z";
+  var P63MMC =
+    "x,y,z;-y,x-y,z;y-x,-x,z;-x,-y,z+1/2;y,y-x,z+1/2;x-y,x,z+1/2;y,x,-z;x-y,-y,-z;-x,y-x,-z;-y,-x,-z+1/2;y-x,y,-z+1/2;x,x-y,-z+1/2;-x,-y,-z;y,y-x,-z;x-y,x,-z;x,y,-z+1/2;-y,x-y,-z+1/2;y-x,-x,-z+1/2;-y,-x,z;y-x,y,z;x,x-y,z;y,x,z+1/2;x-y,-y,z+1/2;-x,y-x,z+1/2";
+  var spinel = (A2, B, a2, u) => {
+    const c = fill(cubic(a2), "inverse spinel", F, [
+      [A2, [1 / 8, 1 / 8, 1 / 8]],
+      [A2, [7 / 8, 7 / 8, 7 / 8]],
+      [B, [1 / 2, 1 / 2, 1 / 2]],
+      [B, [1 / 2, 1 / 4, 1 / 4]],
+      [B, [1 / 4, 1 / 2, 1 / 4]],
+      [B, [1 / 4, 1 / 4, 1 / 2]],
+    ]);
+    const O = [
+      [u, u, u],
+      [u, 1 / 4 - u, 1 / 4 - u],
+      [1 / 4 - u, u, 1 / 4 - u],
+      [1 / 4 - u, 1 / 4 - u, u],
+    ];
+    for (const o of O)
+      for (const s of [o, o.map((x) => -x)])
+        for (const p of orbit("x,y,z", F, s)) c.atoms.push({ el: "O", at: p });
+    return c;
+  };
+  var CELLS = {
+    Li: bcc("Li", 3.51),
+    Na: bcc("Na", 4.291),
+    K: bcc("K", 5.328),
+    V: bcc("V", 3.03),
+    Cr: bcc("Cr", 2.885),
+    Nb: bcc("Nb", 3.301),
+    Mo: bcc("Mo", 3.147),
+    Ta: bcc("Ta", 3.303),
+    W: bcc("W", 3.165),
+    Fe: bcc("Fe", 2.8665),
+    Al: fcc("Al", 4.0495),
+    Cu: fcc("Cu", 3.6149),
+    Ag: fcc("Ag", 4.0853),
+    Au: fcc("Au", 4.0782),
+    Ni: fcc("Ni", 3.524),
+    Pt: fcc("Pt", 3.9242),
+    Pb: fcc("Pb", 4.9508),
+    Pd: fcc("Pd", 3.8907),
+    Rh: fcc("Rh", 3.8034),
+    Ir: fcc("Ir", 3.8394),
+    Ca: fcc("Ca", 5.5884),
+    Ti: hcp("Ti", 2.9508, 4.6855),
+    Mg: hcp("Mg", 3.2094, 5.2108),
+    Zn: hcp("Zn", 2.6649, 4.9468),
+    Co: hcp("Co", 2.5071, 4.0695),
+    Zr: hcp("Zr", 3.232, 5.147),
+    Be: hcp("Be", 2.2858, 3.5843),
+    Cd: hcp("Cd", 2.9794, 5.6186),
+    Re: hcp("Re", 2.761, 4.456),
+    Nd: fill(hexa(3.658, 11.797), "double hexagonal", P, [
+      ["Nd", [0, 0, 0]],
+      ["Nd", [0, 0, 0.5]],
+      ["Nd", [1 / 3, 2 / 3, 0.25]],
+      ["Nd", [2 / 3, 1 / 3, 0.75]],
+    ]),
+    In: fill(tetra(3.253, 4.947), "body-centred tetragonal", I, [
+      ["In", [0, 0, 0]],
+    ]),
+    Sn: fill(tetra(5.8318, 3.1819), "white tin", I, [
+      ["Sn", [0, 0, 0]],
+      ["Sn", [0, 0.5, 0.25]],
+    ]),
+    Ga: fill(
+      ortho(4.5192, 7.6586, 4.5258),
+      "pairs of atoms (\u03B1-gallium)",
+      [
+        [0, 0, 0],
+        [0, 0.5, 0.5],
+      ],
+      [["Ga", [0, 0.1539, 0.081], "x,y,z;-x,-y,-z;x+1/2,-y,z;-x+1/2,y,-z"]]
+    ),
+    U: fill(
+      ortho(2.854, 5.87, 4.955),
+      "wavy sheets (\u03B1-uranium)",
+      [
+        [0, 0, 0],
+        [0.5, 0.5, 0],
+      ],
+      [["U", [0, 0.1025, 0.25], "x,y,z;-x,-y,-z"]]
+    ),
+    Bi: fill(hexa(4.546, 11.862), "puckered layers", RH, [
+      ["Bi", [0, 0, 0.2339], "x,y,z;-x,-y,-z"],
+    ]),
+    Si: zinc("Si", "Si", 5.431, "diamond"),
+    Ge: zinc("Ge", "Ge", 5.6575, "diamond"),
+    diamond: zinc("C", "C", 3.5668, "diamond"),
+    gaas: zinc("Ga", "As", 5.6533, "zincblende"),
+    sic: zinc("Si", "C", 4.3596, "zincblende"),
+    salt: rock("Na", "Cl", 5.6402),
+    mgo: rock("Mg", "O", 4.2117),
+    fluorite: fill(cubic(5.4626), "fluorite", F, [
+      ["Ca", [0, 0, 0]],
+      ["F", [0.25, 0.25, 0.25]],
+      ["F", [0.75, 0.75, 0.75]],
+    ]),
+    zirconia: fill(tetra(3.598, 5.185), "tetragonal zirconia", P, [
+      ["Zr", [0, 0, 0]],
+      ["Zr", [0.5, 0.5, 0.5]],
+      ["O", [0, 0.5, 0.2045]],
+      ["O", [0, 0.5, 0.7045]],
+      ["O", [0.5, 0, 0.7955]],
+      ["O", [0.5, 0, 0.2955]],
+    ]),
+    batio: fill(tetra(3.9945, 4.0335), "perovskite, titanium off centre", P, [
+      ["Ba", [0, 0, 0]],
+      ["Ti", [0.5, 0.5, 0.5215]],
+      ["O", [0.5, 0.5, 0.9764]],
+      ["O", [0.5, 0, 0.4857]],
+      ["O", [0, 0.5, 0.4857]],
+    ]),
+    sapphire: fill(hexa(4.7591, 12.9894), "corundum", RH, [
+      ["Al", [0, 0, 0.3522], R3C],
+      ["O", [0.3063, 0, 0.25], R3C],
+    ]),
+    calcite: fill(hexa(4.9896, 17.061), "calcite", RH, [
+      ["Ca", [0, 0, 0], R3C],
+      ["C", [0, 0, 0.25], R3C],
+      ["O", [0.2578, 0, 0.25], R3C],
+    ]),
+    quartz: fill(hexa(4.9134, 5.4052), "\u03B1-quartz", P, [
+      ["Si", [0.4697, 0, 0], "x,y,z;-y,x-y,z+1/3;y-x,-x,z+2/3"],
+      [
+        "O",
+        [0.4133, 0.2672, 0.1188],
+        "x,y,z;-y,x-y,z+1/3;y-x,-x,z+2/3;y,x,-z;-x,y-x,-z+1/3;x-y,-y,-z+2/3",
+      ],
+    ]),
+    graphite: fill(hexa(2.464, 6.711), "sheets of hexagons", P, [
+      ["C", [0, 0, 0.25]],
+      ["C", [0, 0, 0.75]],
+      ["C", [1 / 3, 2 / 3, 0.25]],
+      ["C", [2 / 3, 1 / 3, 0.75]],
+    ]),
+    ice: fill(
+      hexa(4.511, 7.346),
+      "hexagonal ice (each hydrogen in one of two places)",
+      P,
+      [["O", [1 / 3, 2 / 3, 0.0622], P63MMC]]
+    ),
+    wc: fill(hexa(2.906, 2.837), "tungsten carbide", P, [
+      ["W", [0, 0, 0]],
+      ["C", [1 / 3, 2 / 3, 0.5]],
+    ]),
+    si3n4: fill(hexa(7.608, 2.911), "\u03B2-silicon nitride", P, [
+      [
+        "Si",
+        [0.1733, 0.7694, 0.25],
+        "x,y,z;-y,x-y,z;y-x,-x,z;-x,-y,z+1/2;y,y-x,z+1/2;x-y,x,z+1/2",
+      ],
+      [
+        "N",
+        [0.3323, 0.0314, 0.25],
+        "x,y,z;-y,x-y,z;y-x,-x,z;-x,-y,z+1/2;y,y-x,z+1/2;x-y,x,z+1/2",
+      ],
+      ["N", [1 / 3, 2 / 3, 0.25], "x,y,z;-x,-y,z+1/2"],
+    ]),
+    ndfeb: fill(tetra(8.8, 12.2), "Nd\u2082Fe\u2081\u2084B", P, [
+      ["Nd", [0.268, 0.268, 0], P42MNM],
+      ["Nd", [0.14, -0.14, 0], P42MNM],
+      ["B", [0.371, -0.371, 0], P42MNM],
+      ["Fe", [0.223, 0.567, 0.127], P42MNM],
+      ["Fe", [0.037, 0.36, 0.176], P42MNM],
+      ["Fe", [0.098, 0.098, 0.204], P42MNM],
+      ["Fe", [0.317, 0.317, 0.246], P42MNM],
+      ["Fe", [0.5, 0.5, 0.114], P42MNM],
+      ["Fe", [0, 0.5, 0], P42MNM],
+    ]),
+    smco: fill(hexa(5.002, 3.964), "SmCo\u2085", P, [
+      ["Sm", [0, 0, 0]],
+      ["Co", [1 / 3, 2 / 3, 0]],
+      ["Co", [2 / 3, 1 / 3, 0]],
+      ["Co", [0.5, 0, 0.5]],
+      ["Co", [0, 0.5, 0.5]],
+      ["Co", [0.5, 0.5, 0.5]],
+    ]),
+    hexa: fill(hexa(5.884, 23.05), "SrFe\u2081\u2082O\u2081\u2089", P, [
+      ["Sr", [1 / 3, 2 / 3, 0.75], P63MMC],
+      ["Fe", [0, 0, 0], P63MMC],
+      ["Fe", [0, 0, 0.25], P63MMC],
+      ["Fe", [1 / 3, 2 / 3, 0.0272], P63MMC],
+      ["Fe", [1 / 3, 2 / 3, 0.1903], P63MMC],
+      ["Fe", [0.1689, 0.3378, -0.1082], P63MMC],
+      ["O", [0, 0, 0.1508], P63MMC],
+      ["O", [1 / 3, 2 / 3, -0.0552], P63MMC],
+      ["O", [0.1818, 0.3636, 0.25], P63MMC],
+      ["O", [0.1562, 0.3124, 0.0524], P63MMC],
+      ["O", [0.5021, 1.0042, 0.1494], P63MMC],
+    ]),
+    magnetite: spinel("Fe", "Fe", 8.396, 0.2549),
+    // alloys: the parent's lattice at the alloy's own spacing, sites shared at random
+    brass: fcc("Cu", 3.685, { Cu: [["Zn", 0.3]] }),
+    bronze: fcc("Cu", 3.65, { Cu: [["Sn", 0.055]] }),
+    sterling: fcc("Ag", 4.063, { Ag: [["Cu", 0.12]] }),
+    gold18: fcc("Au", 3.99, {
+      Au: [
+        ["Ag", 0.18],
+        ["Cu", 0.27],
+      ],
+    }),
+    nichrome: fcc("Ni", 3.55, { Ni: [["Cr", 0.22]] }),
+    chromel: fcc("Ni", 3.54, { Ni: [["Cr", 0.11]] }),
+    constantan: fcc("Cu", 3.59, { Cu: [["Ni", 0.47]] }),
+    cupronickel: fcc("Cu", 3.585, { Cu: [["Ni", 0.265]] }),
+    monel: fcc("Ni", 3.55, {
+      Ni: [
+        ["Cu", 0.31],
+        ["Fe", 0.02],
+      ],
+    }),
+    manganin: fcc("Cu", 3.63, {
+      Cu: [
+        ["Mn", 0.135],
+        ["Ni", 0.02],
+      ],
+    }),
+    becu: fcc("Cu", 3.58, { Cu: [["Be", 0.12]] }),
+    inox: fcc("Fe", 3.59, {
+      Fe: [
+        ["Cr", 0.19],
+        ["Ni", 0.09],
+      ],
+    }),
+    invar: fcc("Fe", 3.595, { Fe: [["Ni", 0.35]] }),
+    permalloy: fcc("Ni", 3.548, { Ni: [["Fe", 0.21]] }),
+    inconel: fcc("Ni", 3.6, {
+      Ni: [
+        ["Cr", 0.21],
+        ["Fe", 0.19],
+        ["Nb", 0.03],
+        ["Mo", 0.02],
+      ],
+    }),
+    al6061: fcc("Al", 4.05, {
+      Al: [
+        ["Mg", 0.011],
+        ["Si", 6e-3],
+      ],
+    }),
+    dural: fcc("Al", 4.05, {
+      Al: [
+        ["Cu", 0.019],
+        ["Mg", 0.017],
+      ],
+    }),
+    steel: bcc("Fe", 2.867, { Fe: [["Mn", 8e-3]] }),
+    hard: bcc("Fe", 2.87, { Fe: [["Cr", 0.016]] }),
+    sife: bcc("Fe", 2.863, { Fe: [["Si", 0.062]] }),
+    maraging: bcc("Fe", 2.88, {
+      Fe: [
+        ["Ni", 0.18],
+        ["Co", 0.08],
+        ["Mo", 0.03],
+      ],
+    }),
+    castiron: bcc("Fe", 2.867, { Fe: [["Si", 0.04]] }),
+    ti64: hcp("Ti", 2.925, 4.67, {
+      Ti: [
+        ["Al", 0.102],
+        ["V", 0.036],
+      ],
+    }),
+    alnico: bcc("Fe", 2.87, {
+      Fe: [
+        ["Co", 0.22],
+        ["Al", 0.15],
+        ["Ni", 0.13],
+        ["Cu", 0.03],
+      ],
+    }),
+    nitinol: fill(cubic(3.015), "caesium chloride", P, [
+      ["Ni", [0, 0, 0]],
+      ["Ti", [0.5, 0.5, 0.5]],
+    ]),
+  };
+  var LIKE = {
+    alumina: "sapphire",
+    marble: "calcite",
+    limestone: "calcite",
+    sandstone: "quartz",
+    chalk: "calcite",
+  };
+  var GLASSY = /* @__PURE__ */ new Set([
+    "glass",
+    "silica",
+    "pyrex",
+    "tempered",
+    "crystal",
+    "obsidian",
+  ]);
+  var SMILES = {
+    pure: "O",
+    tap: "O",
+    sea: "O",
+    H2: "[H][H]",
+    He: "[He]",
+    CH4: "C",
+    NH3: "N",
+    Ne: "[Ne]",
+    CO: "[C-]#[O+]",
+    N2: "N#N",
+    air: "N#N",
+    O2: "O=O",
+    Ar: "[Ar]",
+    CO2: "O=C=O",
+    C3H8: "CCC",
+    Cl2: "ClCl",
+    Kr: "[Kr]",
+    Xe: "[Xe]",
+    SF6: "FS(F)(F)(F)(F)F",
+    lhe: "[He]",
+    ln2: "N#N",
+    lox: "O=O",
+    Hg: "[Hg]",
+    bromine: "BrBr",
+    ethanol: "CCO",
+    methanol: "CO",
+    acetone: "CC(=O)C",
+    glycerol: "OCC(O)CO",
+    benzene: "c1ccccc1",
+    hexane: "CCCCCC",
+    ccl4: "ClC(Cl)(Cl)Cl",
+    petrol: "CC(C)CC(C)(C)C",
+    olive: "CCCCCCCCC=CCCCCCCCC(=O)O",
+    honey: "OCC1OC(O)C(O)C(O)C1O",
+    acid: "OS(=O)(=O)O",
+    oil: "CCCCCCCCCCCC",
+    poly: "*CC*",
+    ptfe: "*C(F)(F)C(F)(F)*",
+    pp: "*CC(C)*",
+    pvc: "*CC(Cl)*",
+    ps: "*CC(c1ccccc1)*",
+    foam: "*CC(c1ccccc1)*",
+    pmma: "*CC(C)(C(=O)OC)*",
+    pa: "*NCCCCCCNC(=O)CCCCC(=O)*",
+    pet: "*OCCOC(=O)c1ccc(cc1)C(=O)*",
+    kevlar: "*Nc1ccc(cc1)NC(=O)c1ccc(cc1)C(=O)*",
+    rubber: "*CC(C)=CC*",
+    silicone: "*O[Si](C)(C)*",
+    pc: "*Oc1ccc(cc1)C(C)(C)c1ccc(cc1)OC(=O)*",
+    abs: "*CC(C#N)CC=CC*",
+    epoxy: "*Oc1ccc(cc1)C(C)(C)c1ccc(cc1)OCC(O)C*",
+    oak: "*OC1C(CO)OC(C(O)C1O)*",
+    pine: "*OC1C(CO)OC(C(O)C1O)*",
+    balsa: "*OC1C(CO)OC(C(O)C1O)*",
+    ebony: "*OC1C(CO)OC(C(O)C1O)*",
+    bamboo: "*OC1C(CO)OC(C(O)C1O)*",
+    cork: "*OC1C(CO)OC(C(O)C1O)*",
+    wax: "CCCCCCCCCCCCCCCC(=O)OCCCCCC",
+  };
+  var REMARK = {
+    steel:
+      "About 1 atom in 50 is carbon: some of it squeezed between the iron atoms, most in thin plates of Fe\u2083C.",
+    hard: "Carbon caught between the iron atoms (1 in 25) stretches the cube. That strain makes it hard.",
+    castiron:
+      "Flakes of graphite lie between the iron crystals. Cracks start at them.",
+    alnico:
+      "Needles rich in iron and cobalt in a matrix of nickel and aluminium. The needles hold the magnetism.",
+    tap: "Dissolved ions (about 1 for 5000 molecules) carry its current.",
+    sea: "One sodium and one chloride ion for about 110 molecules.",
+    air: "78 % nitrogen, 21 % oxygen, 1 % argon.",
+    olive: "Oleic acid: the oil carries three of these on a glycerol.",
+    petrol: "Isooctane, one of about 150 molecules in it.",
+    oil: "One of its chains.",
+    honey: "Glucose, one of its sugars, with 17 % water.",
+    wax: "A wax ester, drawn shorter than it is.",
+    rubber: "Sulfur ties the chains together here and there.",
+    alumina: "Many small crystals of this.",
+    marble: "Interlocking crystals of calcite.",
+    limestone: "Small crystals of calcite.",
+    sandstone: "Grains of quartz, cemented.",
+    foam: "Polystyrene, and 98 % air.",
+    oak: "Cellulose, one chain. Lignin holds bundles of them together.",
+    ice: "Only the oxygens are drawn.",
+    glass: "Silica's net, cut open by sodium and calcium.",
+    pyrex: "Silica's net with boron in some of the places.",
+    tempered: "Glass whose skin is squeezed, so that cracks cannot open.",
+    crystal: "Silica's net, cut open by lead.",
+    obsidian: "A silica net with aluminium, sodium and potassium.",
+    invar: "",
+    zirconia:
+      "Yttrium in some of the zirconium's places keeps this form at room temperature.",
+    magnetite:
+      "The iron in the small gaps points against the iron in the large ones. The difference is its magnetism.",
+    lhe: "It does not freeze at 1 atm, however cold.",
+  };
+  var WEIGHT = {
+    H: 1.008,
+    He: 4.0026,
+    Li: 6.94,
+    Be: 9.0122,
+    B: 10.81,
+    C: 12.011,
+    N: 14.007,
+    O: 15.999,
+    F: 18.998,
+    Ne: 20.18,
+    Na: 22.99,
+    Mg: 24.305,
+    Al: 26.982,
+    Si: 28.085,
+    P: 30.974,
+    S: 32.06,
+    Cl: 35.45,
+    Ar: 39.95,
+    K: 39.098,
+    Ca: 40.078,
+    Ti: 47.867,
+    V: 50.942,
+    Cr: 51.996,
+    Mn: 54.938,
+    Fe: 55.845,
+    Co: 58.933,
+    Ni: 58.693,
+    Cu: 63.546,
+    Zn: 65.38,
+    Ga: 69.723,
+    Ge: 72.63,
+    As: 74.922,
+    Br: 79.904,
+    Kr: 83.798,
+    Sr: 87.62,
+    Zr: 91.224,
+    Nb: 92.906,
+    Mo: 95.95,
+    Rh: 102.91,
+    Pd: 106.42,
+    Ag: 107.87,
+    Cd: 112.41,
+    In: 114.82,
+    Sn: 118.71,
+    Xe: 131.29,
+    Ba: 137.33,
+    Nd: 144.24,
+    Sm: 150.36,
+    Ta: 180.95,
+    W: 183.84,
+    Re: 186.21,
+    Ir: 192.22,
+    Pt: 195.08,
+    Au: 196.97,
+    Hg: 200.59,
+    Pb: 207.2,
+    Bi: 208.98,
+    U: 238.03,
+  };
+  var det = ([a2, b, c]) =>
+    a2[0] * (b[1] * c[2] - b[2] * c[1]) -
+    a2[1] * (b[0] * c[2] - b[2] * c[0]) +
+    a2[2] * (b[0] * c[1] - b[1] * c[0]);
+  function cellDensity(c, hydrogens = 0) {
+    let m2 = 0;
+    for (const { el } of c.atoms) {
+      let left = 1,
+        w = 0;
+      for (const [other, share] of c.mix?.[el] ?? []) {
+        w += share * WEIGHT[other];
+        left -= share;
+      }
+      m2 += w + left * WEIGHT[el] + hydrogens * WEIGHT.H;
+    }
+    return (m2 * 166053907e-35) / (det(c.edges) * 1e-30);
+  }
+  var inSpace = (c, f) =>
+    [0, 1, 2].map(
+      (i) => f[0] * c.edges[0][i] + f[1] * c.edges[1][i] + f[2] * c.edges[2][i]
+    );
+  function closest(c) {
+    let best = Infinity;
+    c.atoms.forEach((p, i) =>
+      c.atoms.forEach((q, j) => {
+        for (let n = 0; n < 27; n++) {
+          const s = [
+            (n % 3) - 1,
+            (Math.floor(n / 3) % 3) - 1,
+            Math.floor(n / 9) - 1,
+          ];
+          if (i === j && n === 13) continue;
+          const d2 = inSpace(
+            c,
+            [0, 1, 2].map((k) => q.at[k] - p.at[k] + s[k])
+          );
+          best = Math.min(best, Math.hypot(...d2));
+        }
+      })
+    );
+    return best;
+  }
+  var RADII = {
+    H: [0.32],
+    C: [0.75, 0.67, 0.6],
+    N: [0.71, 0.6, 0.54],
+    O: [0.63, 0.57, 0.53],
+    F: [0.64],
+    Si: [1.16, 1.07],
+    P: [1.11, 1.02],
+    S: [1.03, 0.94],
+    Cl: [0.99],
+    Br: [1.14],
+    I: [1.33],
+  };
+  var LENGTH = {
+    "H-H": 0.741,
+    "C-H": 1.09,
+    "O-H": 0.958,
+    "N-H": 1.012,
+    "C-C": 1.53,
+    "C=C": 1.337,
+    "C#C": 1.203,
+    "C:C": 1.397,
+    "C-N": 1.46,
+    "C#N": 1.157,
+    "C-O": 1.42,
+    "C=O": 1.21,
+    "C#O": 1.128,
+    "C-F": 1.34,
+    "C-Cl": 1.77,
+    "N#N": 1.098,
+    "O=O": 1.208,
+    "F-S": 1.561,
+    "O-S": 1.57,
+    "O=S": 1.42,
+    "Cl-Cl": 1.988,
+    "Br-Br": 2.281,
+    "O-Si": 1.63,
+    "C-Si": 1.86,
+  };
+  function bondLength(a2, b, order) {
+    const sign = { 1: "-", 1.5: ":", 2: "=", 3: "#" }[order] ?? "-",
+      known = LENGTH[[a2, b].sort().join(sign)];
+    if (known) return known;
+    const k = Math.min(3, Math.floor(order)) - 1;
+    const r = (e) => RADII[e]?.[k] ?? RADII[e]?.[0] ?? 1.2;
+    return r(a2) + r(b);
+  }
+  var VALENCE = {
+    H: [1],
+    B: [3],
+    C: [4],
+    N: [3, 5],
+    O: [2],
+    F: [1],
+    Si: [4],
+    P: [3, 5],
+    S: [2, 4, 6],
+    Cl: [1],
+    Br: [1],
+    I: [1],
+  };
+  var OUTER = {
+    H: 1,
+    B: 3,
+    C: 4,
+    N: 5,
+    O: 6,
+    F: 7,
+    Si: 4,
+    P: 5,
+    S: 6,
+    Cl: 7,
+    Br: 7,
+    I: 7,
+  };
+  function read(text, times = 1) {
+    const el = [],
+      bonds = [],
+      small = [],
+      fixed = [],
+      ends = [];
+    let last = -1;
+    const chain = text.startsWith("*"),
+      body = chain ? text.slice(1, -1) : text;
+    for (let n = 0; n < (chain ? times : 1); n++) {
+      const stack = [],
+        ring = /* @__PURE__ */ new Map();
+      let order = 0;
+      if (!chain) last = -1;
+      let first = true;
+      for (const [t] of body.matchAll(
+        /\[[^\]]+\]|Cl|Br|[A-Z]|[a-z]|\d|[()=#]/g
+      )) {
+        if (t === "(") stack.push(last);
+        else if (t === ")") last = stack.pop();
+        else if (t === "=") order = 2;
+        else if (t === "#") order = 3;
+        else if (/\d/.test(t)) {
+          const o = ring.get(t);
+          if (o === void 0) ring.set(t, last);
+          else {
+            bonds.push([o, last, small[o] && small[last] ? 1.5 : order || 1]);
+            ring.delete(t);
+            order = 0;
+          }
+        } else {
+          const name = t.replace(/[[\]+-]|H(?=.)/g, "") || "H",
+            i = el.length;
+          el.push(name[0].toUpperCase() + name.slice(1));
+          small.push(/^[a-z]/.test(t));
+          fixed.push(t.startsWith("["));
+          if (last >= 0)
+            bonds.push([last, i, small[last] && small[i] ? 1.5 : order || 1]);
+          else if (first && chain) ends.push(i);
+          first = false;
+          order = 0;
+          last = i;
+        }
+      }
+    }
+    if (chain) ends.push(last);
+    const heavy = el.length;
+    for (let i = 0; i < heavy; i++) {
+      if (fixed[i] && el[i] !== "Si") continue;
+      const used = bonds.reduce(
+          (s, [a2, b, o]) => s + (a2 === i || b === i ? o : 0),
+          0
+        ),
+        room = (VALENCE[el[i]] ?? [0]).find((v) => v >= used - 0.01) ?? used;
+      for (let h = Math.round(room - used); h > 0; h--) {
+        bonds.push([i, el.length, 1]);
+        el.push("H");
+      }
+    }
+    return { el, bonds, ends };
+  }
+  function angle(g, i, orders) {
+    const el = g.el[i],
+      n = orders.length,
+      used = orders.reduce((s, x) => s + x, 0),
+      lone = Math.max(0, Math.floor(((OUTER[el] ?? 0) - used) / 2 + 0.01)),
+      pairs = n + lone;
+    if (pairs === 2) return 180;
+    if (pairs === 3) return 120;
+    if (el === "O" && n === 2)
+      return orders.length &&
+        g.bonds.filter(
+          ([a2, b]) =>
+            (a2 === i || b === i) && (g.el[a2] === "Si" || g.el[b] === "Si")
+        ).length
+        ? 145
+        : g.bonds.every(
+              ([a2, b]) =>
+                (a2 !== i && b !== i) || g.el[a2] === "H" || g.el[b] === "H"
+            )
+          ? 104.5
+          : 110;
+    if (el === "N" && n === 3) return 107;
+    return 109.471;
+  }
+  function fold(text, times = 1) {
+    const g = read(text, times),
+      n = g.el.length,
+      at = [];
+    let seed = 7;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5;
+    const near = Array.from({ length: n }, () => []);
+    for (const [a2, b, o] of g.bonds) {
+      near[a2].push([b, o]);
+      near[b].push([a2, o]);
+    }
+    const chainy = g.ends.length === 2;
+    for (let i = 0; i < n; i++) {
+      const up = near[i].map(([j]) => j).filter((j) => j < i)[0];
+      if (up === void 0) at.push([i * 1.2, 0, 0]);
+      else
+        at.push([
+          at[up][0] + (chainy || i % 2 ? 1.1 : 0.7) + rnd() * 0.6,
+          at[up][1] + (i % 2 ? 0.8 : -0.8) + rnd(),
+          at[up][2] + rnd() * 1.6,
+        ]);
+    }
+    const pull2 = [],
+      seen = /* @__PURE__ */ new Set();
+    for (const [a2, b, o] of g.bonds) {
+      pull2.push([a2, b, bondLength(g.el[a2], g.el[b], o), 1]);
+      seen.add(Math.min(a2, b) * n + Math.max(a2, b));
+    }
+    for (let i = 0; i < n; i++) {
+      const N = near[i],
+        octa = N.length === 6;
+      const th =
+        (angle(
+          g,
+          i,
+          N.map(([, o]) => o)
+        ) *
+          Math.PI) /
+        180;
+      for (let x = 0; x < N.length; x++)
+        for (let y = x + 1; y < N.length; y++) {
+          const [a2, oa] = N[x],
+            [b, ob] = N[y],
+            ra = bondLength(g.el[i], g.el[a2], oa),
+            rb = bondLength(g.el[i], g.el[b], ob),
+            t = octa ? (y - x === 3 ? Math.PI : Math.PI / 2) : th,
+            key = Math.min(a2, b) * n + Math.max(a2, b);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          pull2.push([
+            a2,
+            b,
+            Math.sqrt(ra * ra + rb * rb - 2 * ra * rb * Math.cos(t)),
+            0.35,
+          ]);
+        }
+    }
+    const flat = [];
+    for (let i = 0; i < n; i++)
+      if (near[i].length === 3 && near[i].some(([, o]) => o > 1))
+        flat.push([i, near[i][0][0], near[i][1][0], near[i][2][0]]);
+    const planes = [];
+    for (const [a2, b, o] of g.bonds)
+      if (o > 1 && o < 3) {
+        for (const [c] of near[a2])
+          for (const [d2] of near[b])
+            if (c !== b && d2 !== a2 && c !== d2) planes.push([c, a2, b, d2]);
+      }
+    const f = Array.from({ length: n }, () => [0, 0, 0]),
+      v = Array.from({ length: n }, () => [0, 0, 0]);
+    const rounds = n > 60 ? 1500 : 3e3;
+    for (let it = 0; it < rounds; it++) {
+      const heat = it < rounds * 0.4 ? 1 - it / (rounds * 0.4) : 0;
+      for (const q of f) q[0] = q[1] = q[2] = 0;
+      const push = (i, j, k) => {
+        for (let d2 = 0; d2 < 3; d2++) {
+          const x = (at[i][d2] - at[j][d2]) * k;
+          f[i][d2] += x;
+          f[j][d2] -= x;
+        }
+      };
+      for (const [a2, b, L, k] of pull2) {
+        const r =
+          Math.hypot(
+            at[a2][0] - at[b][0],
+            at[a2][1] - at[b][1],
+            at[a2][2] - at[b][2]
+          ) || 1e-3;
+        push(a2, b, (-k * (r - L)) / r);
+      }
+      for (let i = 0; i < n; i++)
+        for (let j = i + 1; j < n; j++) {
+          if (seen.has(i * n + j)) continue;
+          const dx = at[i][0] - at[j][0],
+            dy = at[i][1] - at[j][1],
+            dz = at[i][2] - at[j][2],
+            r2 = dx * dx + dy * dy + dz * dz,
+            want =
+              g.el[i] === "H" && g.el[j] === "H"
+                ? 2.4
+                : g.el[i] === "H" || g.el[j] === "H"
+                  ? 2.7
+                  : 3.2;
+          if (r2 < want * want) {
+            const r = Math.sqrt(r2) || 1e-3;
+            push(i, j, ((want - r) / r) * (it > rounds * 0.85 ? 4e-3 : 0.06));
+          }
+        }
+      for (const [i, a2, b, c] of flat)
+        for (let d2 = 0; d2 < 3; d2++) {
+          const x = (at[a2][d2] + at[b][d2] + at[c][d2]) / 3 - at[i][d2];
+          f[i][d2] += 0.3 * x;
+          f[a2][d2] -= 0.1 * x;
+          f[b][d2] -= 0.1 * x;
+          f[c][d2] -= 0.1 * x;
+        }
+      for (const [c, a2, b, d2] of planes) {
+        const s = (p, q) => [p[0] - q[0], p[1] - q[1], p[2] - q[2]],
+          X = (p, q) => [
+            p[1] * q[2] - p[2] * q[1],
+            p[2] * q[0] - p[0] * q[2],
+            p[0] * q[1] - p[1] * q[0],
+          ],
+          nn = X(s(at[c], at[a2]), s(at[b], at[a2])),
+          L = Math.hypot(...nn) || 1,
+          w = s(at[d2], at[b]),
+          h = (nn[0] * w[0] + nn[1] * w[1] + nn[2] * w[2]) / L;
+        for (let k = 0; k < 3; k++) {
+          const x = (0.12 * h * nn[k]) / L;
+          f[d2][k] -= x;
+          f[b][k] += x;
+        }
+      }
+      if (chainy)
+        for (const [e, s] of [
+          [g.ends[0], -1],
+          [g.ends[1], 1],
+        ])
+          f[e][0] += s * 0.25 * (it < rounds * 0.85 ? 1 : 0.1);
+      for (let i = 0; i < n; i++)
+        for (let d2 = 0; d2 < 3; d2++) {
+          v[i][d2] = 0.86 * v[i][d2] + 0.35 * f[i][d2] + heat * 0.05 * rnd();
+          at[i][d2] += Math.max(-0.3, Math.min(0.3, v[i][d2]));
+        }
+    }
+    const mid = [0, 1, 2].map((d2) => at.reduce((s, p) => s + p[d2], 0) / n);
+    return {
+      atoms: at.map((p, i) => ({
+        el: g.el[i],
+        at: p.map((x, d2) => x - mid[d2]),
+      })),
+      bonds: g.bonds,
+    };
+  }
+  function molarMass(text) {
+    const g = read(text, 1);
+    const w = g.el.reduce((s, e) => s + (WEIGHT[e] ?? 0), 0);
+    return w - (text.startsWith("*") ? 2 * WEIGHT.H : 0);
   }
   return __toCommonJS(mechanics_builder_exports);
 })();

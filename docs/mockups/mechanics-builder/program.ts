@@ -222,6 +222,10 @@ export interface Program {
   winches(q: Float64Array, w: Float64Array): WinchView[];
   /** magnet energy alone, for display */
   magnetU(q: Float64Array): number;
+  /** every magnet's moment, and what they make of iron and the rest */
+  moments(
+    q: Float64Array
+  ): { id: string; r: number[]; m: number[]; B?: number }[];
   /** q̈ into z; returns false when M is singular */
   accel(q: Float64Array, w: Float64Array, z: Float64Array): boolean;
   /** one RK4 step in place; returns [work in, work lost] */
@@ -499,6 +503,148 @@ export function program(sys: System): Program {
     return pairTerms(FA, magOut, magK, q, g as unknown as number[] | null);
   };
 
+  // ---- magnetism of bodies. Outside a round magnet the field is exactly a
+  // dipole's. A round body in it is magnetised as in a uniform field, up to its
+  // saturation, and a conductor is slowed by the currents a changing field
+  // drives round in it. Iron does not magnetise other iron here.
+  const body = sys.magnetic,
+    bodyExprs = body.flatMap((b) => {
+      const e = sys.pos.get(b.id)!;
+      return [
+        ...e,
+        ...b.deps.flatMap((i) => e.map((x) => dExpr(x, sys.coords[i].q))),
+      ];
+    }),
+    bodyFn = compileMany(sys, bodyExprs, "q,w,p,out", (i) => `out[${i}]`),
+    bodyOut = new Float64Array(bodyExprs.length || 1),
+    bodyAt: number[] = [];
+  body.reduce((s, b) => (bodyAt.push(s), s + 2 + 2 * b.deps.length), 0);
+  const Gx = new Float64Array(n),
+    Gy = new Float64Array(n),
+    // what the field at each body depends on: where it is, and every magnet
+    touched = body.map((b, i) => {
+      const all = new Set(b.deps);
+      body.forEach((s, j) => {
+        if (s.mu && !(j !== i && s.paired && b.paired))
+          for (const k of [...s.deps, ...s.ang]) all.add(k);
+      });
+      return [...all];
+    });
+  /** the field at body i of all the others, and how it changes with each q */
+  const fieldAt = (i: number, q: Float64Array): [number, number] => {
+    const o = bodyOut,
+      a = bodyAt[i];
+    let bx = 0,
+      by = 0;
+    Gx.fill(0);
+    Gy.fill(0);
+    body.forEach((s, j) => {
+      if (j === i || !s.mu || (s.paired && body[i].paired)) return;
+      let th = 0;
+      for (const k of s.ang) th += q[k];
+      const c = 1e-7 * s.mu,
+        mx = c * Math.cos(th),
+        my = c * Math.sin(th),
+        b = bodyAt[j],
+        x = o[a] - o[b],
+        y = o[a + 1] - o[b + 1],
+        r2 = x * x + y * y + 1e-8,
+        r3 = r2 * Math.sqrt(r2),
+        u = 3 / (r2 * r3),
+        md = mx * x + my * y,
+        k5 = (5 * md) / r2;
+      bx += u * x * md - mx / r3;
+      by += u * y * md - my / r3;
+      const xx = u * (md + 2 * x * mx - k5 * x * x),
+        xy = u * (x * my + y * mx - k5 * x * y),
+        yy = u * (md + 2 * y * my - k5 * y * y);
+      const move = (at: number, deps: number[], sign: number) =>
+        deps.forEach((k, m) => {
+          const dx = sign * o[at + 2 + 2 * m],
+            dy = sign * o[at + 3 + 2 * m];
+          Gx[k] += xx * dx + xy * dy;
+          Gy[k] += xy * dx + yy * dy;
+        });
+      move(a, body[i].deps, 1);
+      move(b, s.deps, -1);
+      const mt = my * x - mx * y; // the moment turned by a right angle: (−m_y, m_x)
+      for (const k of s.ang) {
+        Gx[k] += -u * x * mt + my / r3;
+        Gy[k] += -u * y * mt - mx / r3;
+      }
+    });
+    return [bx, by];
+  };
+  /** adds the forces to g; returns the energy and the power lost to eddies */
+  const bodies = (
+    q: Float64Array,
+    w: Float64Array | null,
+    g: Float64Array | null
+  ): [number, number] => {
+    let U = 0,
+      lost = 0;
+    bodyFn(q, q, p, bodyOut);
+    body.forEach((s, i) => {
+      const [bx, by] = fieldAt(i, q),
+        B = Math.hypot(bx, by);
+      let full = false;
+      if (s.mu) {
+        let th = 0;
+        for (const k of s.ang) th += q[k];
+        const mx = s.mu * Math.cos(th),
+          my = s.mu * Math.sin(th);
+        U -= (mx * bx + my * by) / 2;
+        if (g) {
+          for (const k of touched[i]) g[k] -= (mx * Gx[k] + my * Gy[k]) / 2;
+          for (const k of s.ang) g[k] -= (mx * by - my * bx) / 2;
+        }
+      } else if (s.alpha && B > 0) {
+        full = Math.abs(s.alpha) * B > s.most;
+        const m = full ? s.most : s.alpha * B;
+        U -= full ? s.most * B - s.most ** 2 / (2 * s.alpha) : (m * B) / 2;
+        if (g)
+          for (const k of touched[i])
+            g[k] -= (m / B) * (bx * Gx[k] + by * Gy[k]);
+      }
+      if (!s.eddy || !w) return;
+      // seen from the body, which may itself turn
+      for (const k of s.ang) {
+        Gx[k] += by;
+        Gy[k] -= bx;
+      }
+      let vx = 0,
+        vy = 0;
+      for (const k of touched[i]) {
+        vx += Gx[k] * w[k];
+        vy += Gy[k] * w[k];
+      }
+      const c = s.eddy * (full ? 1 : s.inside ** 2);
+      lost += c * (vx * vx + vy * vy);
+      if (g) for (const k of touched[i]) g[k] += c * (vx * Gx[k] + vy * Gy[k]);
+    });
+    return [U, lost];
+  };
+  /** the moment of every body now, for drawing */
+  const moments = (q: Float64Array) => {
+    if (!body.length) return [];
+    bodyFn(q, q, p, bodyOut);
+    return body.map((s, i) => {
+      let th = 0;
+      for (const k of s.ang) th += q[k];
+      const at = [bodyOut[bodyAt[i]], bodyOut[bodyAt[i] + 1]];
+      if (s.mu)
+        return {
+          id: s.id,
+          r: at,
+          m: [s.mu * Math.cos(th), s.mu * Math.sin(th)],
+        };
+      const [bx, by] = fieldAt(i, q),
+        B = Math.hypot(bx, by) || 1,
+        m = Math.min(s.most, Math.abs(s.alpha) * B) * Math.sign(s.alpha);
+      return { id: s.id, r: at, m: [(m * bx) / B, (m * by) / B], B };
+    });
+  };
+
   // ---- ropes: stop positions and their exact q-derivatives, compiled
   const ropeList = sys.opaque
     .filter((o) => o.kind === "rope")
@@ -752,6 +898,7 @@ export function program(sys: System): Program {
         r[i] += ext.b[i] * w[i] - ext.f[i];
       }
     if (mags.length) magnets(q, r);
+    if (body.length) bodies(q, w, r);
     if (ropeList.length) ropesF(q, w, r);
     if (anyTouch) touchF(q, w, r);
     if (anyResist) resistF(q, w, r);
@@ -797,6 +944,11 @@ export function program(sys: System): Program {
         out[2] += ext.f[i] * w[i];
       }
     if (energy && mags.length) out[0] += magnets(q, null);
+    if (body.length) {
+      const [U, lost] = bodies(q, w, null);
+      out[0] += U;
+      out[1] += lost / 2;
+    }
     if (ropeList.length) {
       const [U, Dr] = ropesF(q, w, null);
       out[0] += U;
@@ -828,8 +980,8 @@ export function program(sys: System): Program {
     h: number
   ): [number, number] => {
     if (!anyTouch) return step(q, w, h);
-    const k = impact.near ? 12 : 1;
-    impact.near = false;
+    const k = impact.near ? 12 : impact.firm ? 4 : 1;
+    impact.near = impact.firm = false;
     impact.h = h;
     let gain = 0,
       loss = 0;
@@ -1052,6 +1204,7 @@ export function program(sys: System): Program {
     aux,
     forces: (q, w, out) => forceFn(q, w, p, out),
     magnetU: (q) => magnets(q, null),
+    moments,
     ropes: (q, w) => {
       const out: RopeDrawing[] = [];
       ropesF(q, w, null, out);

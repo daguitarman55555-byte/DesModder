@@ -27,7 +27,7 @@ import {
   type WinchSpec,
   STILL,
 } from "./contact";
-import { meeting } from "./matter";
+import { meeting, moment, mur, need, pull } from "./matter";
 import * as DDm from "./dd";
 import type { DD } from "./dd";
 
@@ -589,6 +589,22 @@ export interface Opaque {
   };
 }
 
+export interface MagneticSpec {
+  id: string;
+  /** a permanent magnet's moment, A·m² (0: none), and the angles that turn it */
+  mu: number;
+  ang: number[];
+  /** what a field makes of the rest: m = αB up to `most` */
+  alpha: number;
+  most: number;
+  /** eddy currents: (2π/15)σR⁵, and the field inside for one outside */
+  eddy: number;
+  inside: number;
+  /** its force on others of its kind is already in the magnet pairs */
+  paired: boolean;
+  deps: number[];
+}
+
 export interface System {
   coords: Coord[];
   params: Param[];
@@ -625,6 +641,8 @@ export interface System {
   winches: WinchSpec[];
   dry: DrySpec[];
   air: AirSpec[];
+  /** magnets, iron and whatever else feels a field: see magnetism in program.ts */
+  magnetic: MagneticSpec[];
   locked: number[];
   printer: Printer;
 }
@@ -1506,6 +1524,31 @@ export function derive(
   const gsym = sym("g");
   const angleOf = new Map<string, Coord>();
 
+  /**
+   * What the air (or whatever fills the world) does to a round body at rest and
+   * speeding up: it lifts by the weight pushed aside, and half as much goes along.
+   */
+  const immerse = (part: Part, at: [Expr, Expr]) => {
+    if (!(env.air > 0)) return;
+    const k = number.get(part.id)!,
+      mf = derived(
+        part,
+        `m_{f${k}}`,
+        env.air * (4 / 3) * Math.PI * bobSize(part) ** 3,
+        "mass of air it pushes aside",
+        "$\\frac{4}{3}\\pi\\rho_{\\mathrm{air}}R^{3}$"
+      );
+    V.push(neg(mul(mf, gsym, at[1])));
+    Vpieces.push({
+      part: part.id,
+      latex: `-m_{f${k}}\\,g\\,y_{${k}}`,
+    });
+    T.push(mul(num(half), ke(mf, at)));
+    Tnotes.push(
+      `\\frac{1}{4}m_{f${k}}\\left|\\dot{\\vec{r}}_{${k}}\\right|^{2}\\text{: air dragged along by ball ${k}}`
+    );
+  };
+
   /** A point fixed in a part's frame: offsets turn with a turning chassis. */
   const attach = (parentId: string, ox: Expr, oy: Expr): [Expr, Expr] => {
     const f = frames.get(parentId);
@@ -1812,6 +1855,13 @@ export function derive(
         T.push(ke(m, at));
         V.push(mul(m, gsym, at[1]));
         Vg.push(mul(m, gsym, at[1]));
+        immerse(part, at);
+        if (part.mat && need(part.mat).Br) {
+          // a round magnet turns to follow the field
+          const ph = coord(part, "turn", "\\varphi", true, "its north turned");
+          T.push(mul(num(fr(1, 5)), m, sq(P(part, "R")), sq(sym(ph.w))));
+          angleOf.set(part.id, ph);
+        }
         break;
       }
       case "rod":
@@ -1837,6 +1887,7 @@ export function derive(
         const weight = part.props.beta ? sub(m, P(part, "beta")) : m;
         V.push(mul(weight, gsym, bob[1]));
         Vg.push(mul(weight, gsym, bob[1]));
+        if (part.mat && !part.props.beta) immerse(part, bob);
         if (part.props.mA || part.props.bf) {
           // the water moves with its cart: v_f = v_C + χ̇ k × (r − r_C)
           const cid = part.tank ?? carrierOf(part.parent);
@@ -2407,6 +2458,69 @@ export function derive(
       }
   }
 
+  // ---- magnets and iron as bodies: every one of them feels the field of every
+  // magnet; without a magnet there is nothing to feel
+  const magnetic: MagneticSpec[] = [];
+  {
+    for (const o of opaque)
+      if (o.kind === "dipole")
+        for (const [id, mu, ang] of [
+          [o.a, o.mu[0], o.angA],
+          [o.b, o.mu[1], o.angB],
+        ] as [string, number, number[]][])
+          if (!magnetic.some((b) => b.id === id))
+            magnetic.push({
+              id,
+              mu,
+              ang,
+              alpha: 0,
+              most: 0,
+              eddy: 0,
+              inside: 1,
+              paired: true,
+              deps: [],
+            });
+    let made = 0;
+    for (const p of parts) {
+      if (!p.mat || !(p.props.m > 0) || !pos.has(p.id)) continue;
+      if (p.type !== "ball" && p.type !== "rod" && p.type !== "elastic")
+        continue;
+      const a = need(p.mat),
+        R = bobSize(p),
+        mu = moment(a, R),
+        { alpha, most, inside } = pull(a, R);
+      if (!mu && Math.abs(mur(a) - 1) < 1e-7 && a.re > 1) continue;
+      magnetic.push({
+        id: p.id,
+        mu,
+        ang: mu ? [coords.indexOf(angleOf.get(p.id)!)] : [],
+        alpha: mu ? 0 : alpha,
+        most,
+        eddy: (((2 * Math.PI) / 15) * R ** 5) / a.re,
+        inside,
+        paired: false,
+        deps: [],
+      });
+      made++;
+    }
+    if (!made || !magnetic.some((b) => b.mu)) magnetic.length = 0;
+    for (const b of magnetic) {
+      const names = new Set<string>();
+      for (const e of pos.get(b.id)!)
+        for (const t of e.terms)
+          for (const s of [...Object.keys(t.m), ...Object.keys(t.f)])
+            names.add(s);
+      b.deps = coords
+        .map((c, k) => (names.has(c.q) ? k : -1))
+        .filter((k) => k >= 0);
+    }
+    if (magnetic.length)
+      Vpieces.push({
+        part: magnetic.find((b) => !b.paired)!.id,
+        latex: "U_{B}",
+      });
+  }
+
   // ---- charges: Coulomb pairs (kept as U_E, outside the normal form),
   // uniform E (a potential −q E·r) and uniform B (L gains ½ q B (x ẏ − y ẋ),
   // the vector potential A = ½ B × r: velocity-linear, so H is still T + V)
@@ -2587,6 +2701,21 @@ export function derive(
           law = meeting(one, two, m, r && r2 ? (r * r2) / (r + r2) : r || r2);
         spec.mu = law.mu;
         spec.law = law.e;
+        // two of them drawn together sink in by less than 1/250 of the way
+        const A = need(one),
+          B = need(two),
+          pullOn = (a: typeof A, b: typeof A, ra: number, rb: number) => {
+            const mu = moment(a, ra),
+              F = (2e-7 * mu) / R ** 3,
+              { alpha, most } = pull(b, rb);
+            return (
+              ((3 * F) / R) *
+              (moment(b, rb) || Math.min(most, Math.abs(alpha) * F))
+            );
+          },
+          F = Math.max(pullOn(A, B, r, r2), pullOn(B, A, r2, r)),
+          hard = Math.sqrt((250 * F) / (R * m));
+        if (r && r2 && hard > 600) spec.hard = Math.min(4000, hard);
       }
       contacts.push(spec);
     };
@@ -3063,7 +3192,7 @@ export function derive(
             deps,
             quad: 0.5 * env.air * cd * area,
             // air's viscosity, 1.81×10⁻⁵ Pa·s, scaled with its density
-            lin: 6 * Math.PI * 1.81e-5 * (env.air / 1.204) * r,
+            lin: 6 * Math.PI * (env.eta ?? 1.81e-5 * (env.air / 1.204)) * r,
             wind: env.wind,
           });
       };
@@ -3172,6 +3301,7 @@ export function derive(
     winches,
     dry,
     air,
+    magnetic,
     printer,
   };
 }

@@ -7,9 +7,13 @@
  * and working, and are not predicted from the atoms up. Everything made from
  * them below is a textbook formula.
  */
+import { fillIn } from "./stuff";
+
 export interface Material {
   name: string;
-  kind: "metal" | "alloy" | "solid" | "liquid";
+  kind: "metal" | "alloy" | "solid" | "liquid" | "gas";
+  /** the shelf it stands on */
+  grp?: string;
   /** kg/m³ */
   rho: number;
   /** Young's modulus, GPa, and Poisson's ratio */
@@ -37,6 +41,22 @@ export interface Material {
   Bs?: number;
   /** absolute Seebeck coefficient, µV/K */
   S?: number;
+  /** volume susceptibility in 10⁻⁶: drawn to a magnet (+) or pushed away (−) */
+  chi?: number;
+  /** permanent magnets: the field left in them, T, and what undoes it, kA/m */
+  Br?: number;
+  Hc?: number;
+  /** no longer a ferromagnet above this, K */
+  Tc?: number;
+  /** freezes and boils at, K; viscosity, Pa·s */
+  Tf?: number;
+  Tb?: number;
+  eta?: number;
+  /** gases: g/mol, and c_p/c_v */
+  Mw?: number;
+  gam?: number;
+  /** measured at this temperature, K, when not 293 */
+  T?: number;
   tint: string;
 }
 type Row = [
@@ -125,7 +145,8 @@ export const MATERIALS: Record<string, Material> = {
   oil: { name: "Transformer oil", kind: "liquid", rho: 870, E: 1.6, nu: 0.5, e0: 0, mu: 0, re: 1e11, al: 0, k: 0.12, c: 1900, Tm: 570, Lf: 2.5e5, tint: "#e3cd7c" },
   Hg: { name: "Mercury", kind: "liquid", rho: 13534, E: 25, nu: 0.5, e0: 0, mu: 0, re: 9.6e-7, al: 9e-4, k: 8.3, c: 140, Tm: 629.9, Lf: 2.95e5, tint: "#b9bfc6" },
 };
-const need = (id: string): Material => {
+fillIn(MATERIALS);
+export const need = (id: string): Material => {
   const m = MATERIALS[id];
   if (!m) throw new Error(`no material called ${id}`);
   return m;
@@ -201,15 +222,28 @@ export function pieceSize(a: Material, d: number, v: number): number {
 /** crack area when a ball of diameter d falls into pieces of size s */
 export const crackArea = (d: number, s: number) =>
   3 * (Math.PI / 6) * d ** 3 * Math.max(0, 1 / s - 1 / d);
+/** a ball of gas is a balloon: 13 µm of rubber around it, kg/m² */
+const SKIN = 930 * 13e-6;
 export const ballMass = (a: Material, R: number) =>
-  a.rho * (4 / 3) * Math.PI * R ** 3;
-export const ballRadius = (a: Material, m: number) =>
-  ((3 * m) / (4 * Math.PI * a.rho)) ** (1 / 3);
+  a.rho * (4 / 3) * Math.PI * R ** 3 +
+  (a.kind === "gas" ? 4 * Math.PI * R * R * SKIN : 0);
+export function ballRadius(a: Material, m: number) {
+  let R = ((3 * m) / (4 * Math.PI * a.rho)) ** (1 / 3);
+  if (a.kind === "gas")
+    for (let i = 0; i < 60; i++)
+      R -=
+        (ballMass(a, R) - m) /
+        (4 * Math.PI * R * R * a.rho + 8 * Math.PI * R * SKIN);
+  return R;
+}
+/** what touches others: of a balloon, its rubber */
+const outside = (id: string) =>
+  need(id).kind === "gas" ? need("rubber") : need(id);
 
 /** how two parts made of `a` and `b` meet: [bounce at speed v, friction] */
 export const meeting = (a: string, b: string, m: number, R: number) => ({
-  e: (v: number) => restitution(need(a), need(b), m, R, v),
-  mu: friction(need(a), need(b)),
+  e: (v: number) => restitution(outside(a), outside(b), m, R, v),
+  mu: friction(outside(a), outside(b)),
 });
 
 // --------------------------------------------------------- current and field
@@ -345,3 +379,5 @@ export function bath(
   }
   return { g, maps };
 }
+
+export * from "./stuff";

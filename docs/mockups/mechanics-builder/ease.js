@@ -144,7 +144,13 @@ const Ease = (() => {
     ...design(),
     state: start(),
     nextId,
-    env: { g, air: env.air, wind: env.wind, collide: env.collide },
+    env: {
+      g,
+      air: env.air,
+      wind: env.wind,
+      collide: env.collide,
+      fill: env.fill,
+    },
     sun: ckt.sun,
     view: [...view],
     note: presetNote,
@@ -164,6 +170,7 @@ const Ease = (() => {
     G.value = d.env.g;
     G.onchange({ target: G });
     setAir(d.env.air, d.env.wind);
+    if (d.env.fill) Library.fillWorld(d.env.fill, d.env.wind);
     if (env.collide !== d.env.collide) $("collide").click();
     unpack(d.ckt);
     ckt.sun = d.sun;

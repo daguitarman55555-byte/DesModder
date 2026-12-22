@@ -644,6 +644,10 @@ function fieldSources() {
         if (r) dip.push({ r, m: [mu * Math.cos(chi), mu * Math.sin(chi)] });
       }
     }
+  // balls and bobs that are magnets, and what those make of the iron
+  for (const b of P?.moments?.(q) ?? [])
+    if (!seen.has(b.id) && Math.hypot(...b.m) > 1e-6)
+      dip.push({ r: b.r, m: b.m, R: E.bobSize(byId(b.id)), soft: "B" in b });
   for (const p of parts) {
     if (p.type === "charge") {
       const r = posOf(p.parent);
@@ -858,17 +862,20 @@ function drawFields(m, board) {
   // B of every magnet together (the exam draws its own, under its magnets)
   if (layers.B && src.dip.length && !board) {
     const near = (x, y) =>
-      src.dip.some((d) => Math.hypot(x - d.r[0], y - d.r[1]) < 0.06);
-    const lines = [];
-    for (const d of src.dip)
+      src.dip.some(
+        (d) => Math.hypot(x - d.r[0], y - d.r[1]) < (d.R ?? 0.06) * 0.98
+      );
+    const lines = [],
+      most = Math.max(...src.dip.map((d) => Math.hypot(...d.m)));
+    for (const d of src.dip.filter((d) => Math.hypot(...d.m) > most / 100))
       for (let k = 0; k < 12; k++) {
         const a = (2 * Math.PI * k) / 12;
         lines.push(
           traceLine(
             Bfield,
             src,
-            d.r[0] + 0.1 * Math.cos(a),
-            d.r[1] + 0.1 * Math.sin(a),
+            d.r[0] + (d.R ?? 0.1) * Math.cos(a),
+            d.r[1] + (d.R ?? 0.1) * Math.sin(a),
             1,
             view,
             near,
