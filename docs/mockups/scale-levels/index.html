@@ -2699,6 +2699,11 @@
         0,
         only("cold", "Ultracold", 6e-6, -6)
       );
+      LEVELS.splice(
+        LEVELS.findIndex((L) => L.key === "atom"),
+        0,
+        only("chem", "Chemistry", 4.4e-9, -9)
+      );
       LEVELS.forEach((L) => L.reset());
       const ZMAX = 9.6,
         ZMIN = -15.4; // log10 of the view's width in metres
@@ -3249,8 +3254,17 @@
         shownCur = -1,
         posted = null;
       const alphaOf = (L) => {
-        const d = Math.abs(Math.log10(L.width) - z);
-        return d < 0.3 ? 1 : d > 0.8 ? 0 : 1 - (d - 0.3) / 0.5;
+        const at = Math.log10(L.width),
+          d = Math.abs(at - z),
+          // gone before the next level is reached, however near that one is
+          gap = Math.min(
+            ...LEVELS.map((M) =>
+              M === L ? 9 : Math.abs(Math.log10(M.width) - at)
+            )
+          ),
+          end = Math.min(0.8, 0.95 * gap),
+          full = 0.375 * end;
+        return d < full ? 1 : d > end ? 0 : 1 - (d - full) / (end - full);
       };
       function frame(now) {
         const dt = Math.min(0.05, (now - last) / 1000);
@@ -3361,6 +3375,9 @@
     <script src="sandbox/cells.js"></script>
     <script src="sandbox/cold.js"></script>
     <script src="sandbox/molecules.js"></script>
+    <script src="sandbox/dft-atom.js"></script>
+    <script src="sandbox/dft-mol.js"></script>
+    <script src="sandbox/chem.js"></script>
     <script src="sandbox/atom.js"></script>
     <script src="sandbox/bond.js"></script>
     <script src="sandbox/nucleus.js"></script>

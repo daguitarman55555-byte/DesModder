@@ -134,6 +134,41 @@ Limits, also in the panel: the gas is flat and its thickness is the one with lea
 is an ideal one that does not push the wave; the friction γ is a setting, larger in some examples than in experiments
 so things settle within seconds; vortices are marked only in the denser part of the gas.
 
+## Chemistry level, 10⁻⁹ m
+
+Put any of the 103 elements near each other. There is no list of compounds. The page solves the
+Kohn–Sham equations for all the electrons, finds what pulls on each nucleus, moves the atoms and starts
+again until they rest. BF₃ forms that way. What it then says about a compound (shape, strength,
+bond orders, charges, dipole, magnetism, what it costs to take an electron, vibrations) is worked out.
+
+- `dft-atom.js`: a free atom, scalar relativistic from potassium up. The energies agree with NIST's tables
+  to about six decimals from hydrogen to uranium.
+- `dft-mol.js`: atomic orbitals as numbers on a grid, two sizes each, with two sets of the next angular
+  momentum. Integrals on atom-centred grids, electrostatics by multipoles, spins free to differ.
+- `dft-worker.js`: up to five background threads, so the page keeps its frame rate.
+
+Shapes and vibrations use the local density approximation; the energy holding a molecule together has the
+gradient correction (PBE) added at the end.
+
+| Checked against        | Here                    | Measured               |
+| ---------------------- | ----------------------- | ---------------------- |
+| BF₃, length and energy | 1.310 Å, 20.66 eV, flat | 1.307 Å, 20.6 eV, flat |
+| H₂O, angle, dipole     | 104.8°, 1.86 D          | 104.5°, 1.85 D         |
+| H₂O, energy            | 10.10 eV                | 10.06 eV               |
+| H₂O, vibrations (cm⁻¹) | 1560, 3751, 3870        | 1649, 3832, 3943       |
+| N₂, length, energy     | 1.10 Å, 10.4 eV         | 1.098 Å, 9.9 eV        |
+| O₂, length, energy     | 1.21 Å, 6.1 eV          | 1.208 Å, 5.2 eV        |
+| O₂, unpaired electrons | 2                       | 2                      |
+| NaCl, energy, dipole   | 4.10 eV, 8.4 D          | 4.23 eV, 9.0 D         |
+| Au₂, length, energy    | 2.468 Å, 2.35 eV        | 2.472 Å, 2.30 eV       |
+| He, taking an electron | 24.31 eV                | 24.59 eV               |
+
+Limits. Double and triple bonds come out 5 to 20 % too strong, and FeO about 40 %: that is this theory, not the
+grid. Attraction between closed shells by dispersion is not in it. Nine atoms at most in one molecule, and time grows fast: about
+40 s in all for BF₃, some 30 s a step for SF₆. Spins may only line up along one axis, and
+spin–orbit coupling is left out, which matters for the heaviest elements. Sliding to rest finds the nearest resting shape, which need not
+be the best one.
+
 ## Quark level, 10⁻¹⁵ m
 
 - **Colour tubes.** Quarks are joined by a tube with a constant pull of 0.9 GeV/fm (the Lund string), plus the
