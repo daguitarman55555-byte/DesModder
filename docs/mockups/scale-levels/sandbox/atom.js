@@ -539,6 +539,36 @@
       }
       return out;
     },
+    /**
+     * What a gas of these atoms gives off when electrons of V electronvolts cross
+     * it: [wavelength, cross-section] for every line. Each atom is struck in its
+     * ground state and falls by its own branching ratios.
+     */
+    struck(kinds, V) {
+      const all = Object.values(kinds).reduce((a, b) => a + b, 0),
+        lines = new Map();
+      const add = (lam, sig) => {
+        const key = lam.toPrecision(7);
+        lines.set(key, (lines.get(key) ?? 0) + sig);
+      };
+      for (const [sp, count] of Object.entries(kinds)) {
+        const fall = (n, l, sig) => {
+          const D = this.downs(sp, n, l),
+            tot = D.reduce((s, d) => s + d.A, 0);
+          for (const d of D) {
+            const part = (sig * d.A) / tot,
+              dE = this.E(sp, n) - this.E(sp, d.n2);
+            // a two-photon decay counts as two of half the energy
+            if (d.two) add((2 * H * C) / dE, 2 * part);
+            else add((H * C) / dE, part);
+            fall(d.n2, d.l2, part);
+          }
+        };
+        for (const x of this.channels({ sp, n: 1, l: 0 }, V))
+          if (x.kind === "exc") fall(x.n2, x.l2, (x.sig * count) / all);
+      }
+      return [...lines].map(([k, sig]) => [+k, sig]);
+    },
     // -------------------------------------------------- placing and stepping
     newAtom(sp, x, y) {
       const a = {

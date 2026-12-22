@@ -31,6 +31,7 @@
     <script src="circuit-core.js"></script>
     <script src="circuit.js"></script>
     <script src="circuit-chips.js"></script>
+    <script src="circuit-levels.js"></script>
     <style>
       * {
         box-sizing: border-box;
@@ -3417,6 +3418,16 @@
           } else fr.contentWindow.postMessage({ goLevel: k, build: true }, "*");
           mark(k);
         }
+        // devices look at the other levels: their page loads unseen when one is placed
+        window.levelSB = (load) => {
+          if (!loaded && load) {
+            fr.src = "../scale-levels/index.html?level=human&build=1&embed=1";
+            loaded = true;
+          }
+          const L = loaded && fr.contentWindow?.SB;
+          return L && L.nucleus?.o0 ? L : null;
+        };
+        window.goLevel = go;
         window.addEventListener("message", (e) => {
           if (e.source !== fr.contentWindow) return;
           const d = e.data || {};

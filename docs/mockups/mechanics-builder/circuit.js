@@ -397,7 +397,9 @@ function rewire() {
     ckt.machines = ckt.comps.filter(
       (c) => c.type === "motor" || c.type === "turbine"
     );
-  } else ckt.machines = [];
+    ckt.levels = ckt.comps.filter(usesLevels);
+  } else ckt.machines = ckt.levels = [];
+  if (ckt.levels.length) window.levelSB?.(true);
   ckt.trees = null;
   linkMachines();
 }
@@ -490,6 +492,7 @@ function stepCircuit(h) {
     linkMachines();
   }
   for (const c of ckt.machines) if (c.at) c.S.om = c.at.n * w[c.at.i];
+  stepLevels(h);
   B.step(h);
   if (P.ext.on) P.ext.f.fill(0);
   for (const c of ckt.machines) {
@@ -507,6 +510,8 @@ function stepCircuit(h) {
 }
 /** water: taps let it fall, wheels take its swing around the axle */
 function stepTaps(dt) {
+  if (ckt.board) stepRods(dt);
+  driveAtoms();
   for (const c of ckt.comps)
     if (c.type === "tap" && c.props.flow > 0) {
       c.owe = (c.owe ?? 0) + dt * 90;
@@ -1776,6 +1781,10 @@ function shortValue(c, S) {
     case "motor":
     case "turbine":
       return S ? `${Math.abs((S.om * 60) / (2 * Math.PI)).toFixed(0)} rpm` : "";
+    case "gastube":
+      return b?.n ? short(B.v(b), "V") : "";
+    case "geiger":
+      return `${S?.count ?? 0} counts`;
     case "solar":
     case "teg":
       return b?.n ? short(-B.v(b) * B.current(b), "W") : "";
@@ -1871,7 +1880,9 @@ function circuitPanel(section, para) {
     };
     return el;
   };
-  for (const [k, f] of Object.entries(spec.props))
+  for (const [k, f] of Object.entries(
+    c.props.fuel ? { ...spec.props, ...spec.more } : spec.props
+  ))
     row(
       f.label,
       input(c.props[k], (v) => {
@@ -1898,6 +1909,7 @@ function circuitPanel(section, para) {
     };
     row("turns", el);
   }
+  levelPanel(c, box, button, row);
   box.append(table);
   if (c.type === "rom" || c.type === "ram") {
     const el = document.createElement("textarea"),
@@ -1969,6 +1981,7 @@ function circuitLive() {
     B.pinCurrents(b).forEach((i, k) =>
       lines.push(`pin ${k + 1}    ${short(B.V[b.n[k]], "V")}  ${short(i, "A")}`)
     );
+  levelLive(c, S, lines);
   el.textContent = lines.join("\n");
 }
 const CKT_HELP = {

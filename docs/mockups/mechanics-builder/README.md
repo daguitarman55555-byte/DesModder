@@ -256,3 +256,29 @@ against the formula, dot for dot.
 The program memory and the control store are ready-made memories, as on Eater's
 boards; everything else is gates and flip-flops. Loading a preset sets its own
 chips back to how they came.
+
+### Devices between levels
+
+`circuit-levels.js`. Nothing is linked by hand: each device is a real
+instrument, and what is on the lower level decides what it does.
+
+- **Geiger counter.** Its sample is made of the nuclei on the Nucleus level.
+  Pulses come at random at the rate λN times the share of directions that meet
+  the window, less α that stop in the air and 100 µs of blindness after each.
+- **Gas tube.** Electrons cross it with the energy eV and hit the atoms on the
+  Atom level. Every line's strength comes from that level's cross-sections and
+  branching ratios. That level's electron gun follows the tube.
+- **Photodiode.** One electron for each photon caught.
+- **Nuclear heat generator, fuel “what is on the Nucleus level”.** Decay heat,
+  plus a chain reaction: k from the thermal cross-sections of those nuclei, less
+  leakage from a core of that size, less the **control rod** beside it, with
+  delayed neutrons and a reactivity that falls as it heats. Too much and it
+  melts.
+
+Checked: 885 counts in 40 s against 865 ± 29; no light below 10.2 V in hydrogen;
+no light at 30 V from helium ions, which need 40.8 V; the hot side's heat
+balances to 0.2 %; boron-10 stops the reactor.
+
+Left out: a second collision of the same electron, wavelengths silicon handles
+unevenly, the γ rays a counter would also see now and then, and slowing neutrons
+down (the core counts them as slow already).

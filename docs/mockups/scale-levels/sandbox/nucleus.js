@@ -244,6 +244,18 @@
     [a, b]
       .sort((x, y) => (x === "n" ? -1 : y === "n" ? 1 : x < y ? -1 : 1))
       .join("+");
+  // the electron's mean share of Q, from the allowed shape
+  const meanShare = (Q) => {
+    let a = 0,
+      b = 0;
+    for (let i = 0.5; i < 200; i++) {
+      const T = (Q * i) / 200,
+        w = Math.sqrt(T * T + 2 * T * MEM) * (T + MEM) * (Q - T) ** 2;
+      a += w * T;
+      b += w;
+    }
+    return a / b / Q;
+  };
   const sprites = {};
   function sprite(k) {
     // the nucleus drawn once from packed nucleons, then scaled
@@ -930,6 +942,39 @@
       a.held = b.held = false; // a knock-on: the struck nucleus is torn out of its place
       [a.px, a.py] = boost(ps * Math.cos(ang), ps * Math.sin(ang), a.M);
       [b.px, b.py] = boost(-ps * Math.cos(ang), -ps * Math.sin(ang), b.M);
+    },
+    /**
+     * What a visible amount of the nuclei here does: each kind with its half-life,
+     * Q value and the heat of one decay (a neutrino takes its share away), and how
+     * many neutrons one thermal neutron makes among them (2.43 a fission).
+     */
+    sample() {
+      const kinds = new Map();
+      let fis = 0,
+        cap = 0;
+      for (const p of this.b) {
+        if (!p.Z) continue;
+        const N = NU[p.k];
+        for (const c of RX[key("n", p.k)] ?? [])
+          c.fission ? (fis += c.sig) : (cap += c.sig);
+        let k = kinds.get(p.k);
+        if (!k) {
+          k = { k: p.k, name: N.name, A: N.A, count: 0 };
+          if (N.half && N.d) {
+            const D = NU[N.d];
+            k.half = N.half;
+            k.mode = N.mode;
+            k.Q = N.M - D.M - (N.mode === "a" ? NU.He4.M : MEM);
+            k.heat = N.mode === "a" ? k.Q : k.Q * meanShare(k.Q);
+          }
+          kinds.set(p.k, k);
+        }
+        k.count++;
+      }
+      return {
+        kinds: [...kinds.values()],
+        kinf: fis ? (2.43 * fis) / (fis + cap) : 0,
+      };
     },
     skip() {
       // jump the clock to the next decay; what is moving fast has long left by then

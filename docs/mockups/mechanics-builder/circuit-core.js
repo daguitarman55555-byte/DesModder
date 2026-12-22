@@ -82,6 +82,43 @@ const Circuit = (() => {
         k: num("heat leak", "W/K", 0.12, 1e-6),
         Ch: num("heat capacity", "J/K", 0.4, 1e-3),
       },
+      // when its fuel is what lies on the nucleus level
+      more: {
+        mass: num("fuel", "g", 1, 0),
+        size: num("radius of the core", "cm", 18, 0.1),
+        alpha: num("reactivity lost per kelvin", "1/K", 1.4e-5, 0),
+      },
+    },
+    photodiode: {
+      name: "Photodiode",
+      pins: two,
+      group: "Between levels",
+      props: {
+        area: num("area", "cm²", 1, 1e-4),
+        gap: num("distance from the tube", "cm", 1, 0.01),
+        eta: num("electrons per photon", "", 0.6, 0),
+        cells: num("cells in series", "", 1, 1),
+        r: num("series resistance", "Ω", 10, 1e-3),
+      },
+    },
+    gastube: {
+      name: "Gas tube",
+      pins: two,
+      group: "Between levels",
+      props: {
+        G: num("current at 1 V", "A/V^1.5", 2e-5, 0),
+        pa: num("gas pressure", "Pa", 5, 0),
+        len: num("path through the gas", "cm", 5, 0.01),
+      },
+    },
+    rod: {
+      name: "Control rod",
+      pins: two,
+      group: "Between levels",
+      props: {
+        R: num("magnet's resistance", "Ω", 48, 1e-3),
+        worth: num("reactivity it takes", "", 0.05, 0),
+      },
     },
     resistor: {
       name: "Resistor",
@@ -253,6 +290,7 @@ const Circuit = (() => {
       },
     },
   };
+  const isCell = (c) => c.type === "solar" || c.type === "photodiode";
   const LOGIC = {
     not: (a) => a ^ 1,
     and: (a, b) => a & b,
@@ -275,6 +313,7 @@ const Circuit = (() => {
    */
   const DEV = {
     clock: { ins: () => 0, run: (S) => [S.tick ? 1 : 0] },
+    geiger: { ins: () => 0, run: (S) => [S.tick ? 1 : 0] },
     high: { ins: () => 0, run: () => [1] },
     dff: {
       ins: () => 2,
@@ -405,6 +444,16 @@ const Circuit = (() => {
       props: {},
     },
     label: { name: "Named wire", pins: [[0, 0]], group: "Basic", props: {} },
+    geiger: {
+      name: "Geiger counter",
+      pins: [[2, 0]],
+      group: "Between levels",
+      props: {
+        m: num("sample", "ng", 0.1, 0),
+        d: num("distance to the sample", "cm", 3, 0.01),
+        r: num("window radius", "cm", 1, 0.01),
+      },
+    },
     // not electrical: a stream of water for a turbine
     tap: {
       name: "Water tap",
@@ -498,7 +547,8 @@ const Circuit = (() => {
       Object.assign(S, { y: 0, om: 0, th: 0, bar: 0 });
     if (c.type === "lamp") S.T = 300;
     if (c.type === "fuse") Object.assign(S, { hot: 0, blown: false });
-    if (c.type === "teg") Object.assign(S, { T: 300 + p.heat / p.k, age: 0 });
+    if (c.type === "teg")
+      Object.assign(S, { T: p.fuel ? 300 : 300 + p.heat / p.k, age: 0 });
     if (DEV[c.type]) Object.assign(S, { q: 0, was: 1, out: [] });
     if (c.type === "relay") S.on = false;
     return S;
@@ -667,7 +717,15 @@ const Circuit = (() => {
         I.F = new Float64Array(n * n);
         I.x = new Float64Array(n);
         I.live = I.comps.some((c) =>
-          ["diode", "led", "solar", "npn", "nmos"].includes(c.type)
+          [
+            "diode",
+            "led",
+            "solar",
+            "photodiode",
+            "gastube",
+            "npn",
+            "nmos",
+          ].includes(c.type)
         );
         I.dirty = true;
         I.logic =
@@ -874,6 +932,17 @@ const Circuit = (() => {
                 G(a, b, dh / L / k, (y - (dh * K * S.om) / L) / k);
                 break;
               }
+              case "gastube": {
+                // space charge: a hot cathode passes G V^1.5, one way
+                const v = V[a] - V[b],
+                  u = Math.max(v, 0),
+                  g = 1.5 * c.props.G * Math.sqrt(u) + 1e-9,
+                  i = c.props.G * u ** 1.5 + 1e-9 * v;
+                S.ij = i;
+                G(a, b, g, i - g * v);
+                break;
+              }
+              case "photodiode":
               case "solar":
               case "led":
               case "diode": {
@@ -884,7 +953,7 @@ const Circuit = (() => {
                   c.type === "diode" ? 0.02 : c.type === "led" ? 5 : c.props.r;
                 // the junction's own voltage u, with rs·i + u = v
                 const v = V[a] - V[b],
-                  Il = c.type === "solar" ? this.photo(c) : 0;
+                  Il = isCell(c) ? this.photo(c) : 0;
                 let u = S.u ?? 0;
                 for (let k = 0; k < 40; k++) {
                   const ex = expo(u / nv),
@@ -986,12 +1055,12 @@ const Circuit = (() => {
       }
     }
     nvt(c) {
-      if (c.type === "solar") return 1.3 * VT * c.props.cells;
+      if (isCell(c)) return 1.3 * VT * c.props.cells;
       if (c.type === "led") return 2 * VT;
       return c.props.n * VT;
     }
     sat(c) {
-      if (c.type === "solar") return 1e-12 * c.props.area;
+      if (isCell(c)) return 1e-12 * c.props.area;
       // an LED lights near the voltage of its photon, hc/eλ
       if (c.type === "led")
         return c.props.I * Math.exp(-(1239.84 / c.props.nm - 0.15) / (2 * VT));
@@ -1004,7 +1073,9 @@ const Circuit = (() => {
      * series share the area */
     photo(c) {
       return (
-        (this.light(c) * c.props.area * 1e-4 * c.props.eta * 0.45) /
+        ((this.light(c) * c.props.area * 1e-4 * 0.45 +
+          1.602176634e-19 * (this.env.photons?.(c) ?? 0)) *
+          c.props.eta) /
         c.props.cells
       );
     }
@@ -1017,6 +1088,7 @@ const Circuit = (() => {
       const { S, props: p } = c;
       switch (c.type) {
         case "resistor":
+        case "rod":
           return 1 / p.R;
         case "lamp":
           return 1 / this.lampR(c);
@@ -1059,6 +1131,8 @@ const Circuit = (() => {
         case "diode":
         case "led":
         case "solar":
+        case "photodiode":
+        case "gastube":
           return S.ij ?? 0;
         default:
           return this.conduct(c) * v;
@@ -1210,7 +1284,9 @@ const Circuit = (() => {
           }
           case "teg": {
             S.age += h;
-            const heat = p.heat * 0.5 ** (S.age / (p.life * 3.15576e7)),
+            const heat = p.fuel
+                ? (S.nuc ?? 0)
+                : p.heat * 0.5 ** (S.age / (p.life * 3.15576e7)),
               i = -this.current(c);
             // Peltier heat S T i leaves the hot side, half the Joule heat returns
             S.T +=
@@ -1262,7 +1338,7 @@ const Circuit = (() => {
         } else if (c.type === "teg") {
           src -= p.S * (S.T - 300) * i;
           heat += p.r * i * i;
-        } else if (c.type === "solar") src -= v * i;
+        } else if (isCell(c)) src -= v * i;
         else if (c.type === "capacitor") continue;
         else if (
           c.type === "inductor" ||
