@@ -1131,6 +1131,8 @@ const RobotCore = (() => {
           return (this.lamp = a[0] ? 1 : 0);
         case "light":
           return env.light?.(b.X, b.Y) ?? 0;
+        case "temperature":
+          return (env.heat?.(b.X, b.Y) ?? 293.15) - 273.15;
         case "battery":
           return +this.V.toFixed(2);
         case "current":
@@ -1301,6 +1303,7 @@ const RobotCore = (() => {
     ["time", 0],
     ["lamp", 1],
     ["light", 0],
+    ["temperature", 0],
     ["battery", 0],
     ["current", 0],
   ];

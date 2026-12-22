@@ -266,8 +266,9 @@ const Blades = (() => {
   /** the wind's torque on a turbine now */
   function drive(c) {
     const R = c.props.Rt,
-      V = Math.abs(env.wind),
-      way = env.wind < 0 ? -1 : 1,
+      blow = env.wind + Room.flow(c.x, c.y)[0],
+      V = Math.abs(blow),
+      way = blow < 0 ? -1 : 1,
       om = way * (c.S?.om ?? 0);
     if (!(V > 0 && env.air > 0)) return 0;
     return way * 0.5 * env.air * Math.PI * R ** 3 * V * V * Cq((om * R) / V);

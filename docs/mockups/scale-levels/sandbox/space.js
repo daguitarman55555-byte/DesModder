@@ -822,6 +822,25 @@
         }
     },
     /** how fast a body's own clock runs, next to one far away */
+    /** what starlight makes of a body: taken in over its shadow, let out all round, through its air */
+    warmth(p) {
+      const S = this.lightAt(p.name);
+      if (!(S > 0)) return null;
+      const known = {
+          Earth: [0.306, 0.853],
+          Moon: [0.11, 0],
+          Mars: [0.25, 0.02],
+          Venus: [0.77, 148],
+          Titan: [0.265, 0.8],
+          Mercury: [0.088, 0],
+        }[p.name],
+        [A, tau] = known ?? [0.3, 0];
+      return {
+        S,
+        known: !!known,
+        T: (((S * (1 - A)) / (4 * 5.670374419e-8)) * (1 + 0.75 * tau)) ** 0.25,
+      };
+    },
     /** W/m² on a body from every star whose surface is known, less what stands before it */
     lightAt(name) {
       const p = this.b.find((q) => q.name === name);
@@ -2269,7 +2288,16 @@
           <tr><td>hottest ring</td><td class="num">${SB.si(N.T((49 / 36) * d.in), "K")}</td></tr></table>`;
       }
       const p = this.sel && this.b.includes(this.sel) ? this.sel : null,
-        o = p && this.orbit(p);
+        o = p && this.orbit(p),
+        warm =
+          p && ["planet", "moon", "small"].includes(T[p.k]?.kind)
+            ? this.warmth(p)
+            : null;
+      if (warm)
+        h += `<h3>${p.name} is warmed</h3><table>
+          <tr><td>starlight $S$ on it now</td><td class="num">${SB.si(warm.S, "W/m²")}</td></tr>
+          <tr><td>${warm.known ? "mean temperature of its surface" : "mean temperature, if it throws back 30 % and has no air"}</td><td class="num">${warm.T.toFixed(0)} K</td></tr></table>
+          <p class="note">$T=\\left(\\frac{S\\left(1-A\\right)}{4\\sigma}\\left(1+\\frac{3}{4}\\tau\\right)\\right)^{\\frac{1}{4}}$</p>`;
       if (o && this.o.gr) {
         const e2 = 1 - o.e * o.e,
           mu = G * (o.A.m + (p.test ? 0 : p.m)),

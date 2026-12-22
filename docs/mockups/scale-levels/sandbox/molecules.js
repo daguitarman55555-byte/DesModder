@@ -273,7 +273,8 @@
           f: (v) => v.toFixed(2),
         },
         {
-          label: "temperature for new molecules (and the thermostat)",
+          label:
+            "how hot the molecules you add are (and the thermostat, if on)",
           min: 10,
           max: 40000,
           log: true,

@@ -630,7 +630,17 @@
         if (this.wantBins) this.thickness();
         this.count = (this.count ?? 0) + 1;
         this.t += h;
-        if (o.ramp) o.T = Math.max(0, o.T + o.ramp * h);
+        if (o.ramp) {
+          const T = Math.max(0, o.T + o.ramp * h);
+          // it cools because atoms leave: each takes (η + 1)kT with it where the mean is 3kT,
+          // so T goes as N to the power (η + 1)/3 − 1, with the edge at η = 6
+          if (T < o.T && T > 0) {
+            const n = this.Nall * (1 - (T / o.T) ** 0.75);
+            this.Nall -= n;
+            this.lost += n;
+          }
+          o.T = T;
+        }
         if (o.T > 0 || o.ramp) {
           // the share of atoms in the wave follows the temperature; the rest are a warm gas
           const x = Math.max(0, 1 - (o.T / this.Tc()) ** 3),
@@ -1230,15 +1240,7 @@
           f: (v) => v.toFixed(3),
         },
         {
-          label: "temperature",
-          min: 0,
-          max: 800,
-          step: 1,
-          k: "T",
-          f: (v) => v.toFixed(0) + " nK",
-        },
-        {
-          label: "heat (+) or cool (−)",
+          label: "shake the trap (+), or let the hottest atoms out (−)",
           min: -100,
           max: 100,
           step: 1,

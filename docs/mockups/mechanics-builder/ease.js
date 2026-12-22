@@ -151,6 +151,7 @@ const Ease = (() => {
       collide: env.collide,
       fill: env.fill,
     },
+    room: Room.save(),
     sun: ckt.sun,
     view: [...view],
     note: presetNote,
@@ -174,6 +175,7 @@ const Ease = (() => {
     if (env.collide !== d.env.collide) $("collide").click();
     unpack(d.ckt);
     ckt.sun = d.sun;
+    Room.open(d.room);
     rebuild();
     rewire();
     syncSun();

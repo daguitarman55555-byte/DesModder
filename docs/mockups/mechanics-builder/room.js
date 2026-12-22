@@ -1,0 +1,841 @@
+/*
+ * The surroundings, made by what is in them. Every part that gets rid of heat gives it to the
+ * air where it stands; the air carries it, and warm air rises. Each part then feels the air at
+ * its own place. Gravity, sunlight, air and the temperature outside follow from the planet you
+ * stand on and its star.
+ */
+let Room_sync = () => {};
+const Room = (() => {
+  const { abs, min, max, exp, sqrt, PI, ceil } = Math;
+  const R = 8.314462618,
+    SIGMA = 5.670374419e-8,
+    GRAV = 6.6743e-11,
+    LSUN = 3.828e26,
+    AU = 1.495978707e11,
+    EARTH = [5.9722e24, 6.371e6],
+    P0 = 101325,
+    START = 293.15, // a room, before anything in it has run
+    H = 10; // W/(m² K), still air on a surface: the same as the bars use
+  /** mass and radius (Earths), light of the star (Suns), distance (AU), pressure (kPa), molar mass (g/mol),
+   *  share of the light thrown back, how opaque the air is to heat (τ) and to sunlight */
+  const PLACES = {
+    Earth: {
+      m: 1,
+      r: 1,
+      L: 1,
+      d: 1,
+      P: 101.325,
+      M: 28.965,
+      A: 0.306,
+      tau: 0.853,
+      dim: 0.31,
+      cp: 1005,
+    },
+    Moon: {
+      m: 0.0123,
+      r: 0.2727,
+      L: 1,
+      d: 1,
+      P: 0,
+      M: 28.965,
+      A: 0.11,
+      tau: 0,
+      dim: 0,
+      cp: 1005,
+    },
+    Mars: {
+      m: 0.10745,
+      r: 0.532,
+      L: 1,
+      d: 1.5237,
+      P: 0.636,
+      M: 43.34,
+      A: 0.25,
+      tau: 0.02,
+      dim: 0.3,
+      cp: 770,
+    },
+    Venus: {
+      m: 0.815,
+      r: 0.9499,
+      L: 1,
+      d: 0.7233,
+      P: 9200,
+      M: 43.45,
+      A: 0.77,
+      tau: 148,
+      dim: 5,
+      cp: 1150,
+    },
+    Titan: {
+      m: 0.0225,
+      r: 0.4041,
+      L: 1,
+      d: 9.58,
+      P: 146.7,
+      M: 28.6,
+      A: 0.265,
+      tau: 0.8,
+      dim: 2.3,
+      cp: 1040,
+    },
+  };
+  let place = null, // null: a room, with the numbers in the boxes
+    name = "",
+    flux = null, // W/m² from the star of the space level, when standing there
+    closed = false,
+    depth = 1; // m of air into the page
+  /** what a planet and its star make */
+  function climate(p, S = (p.L * LSUN) / (4 * PI * (p.d * AU) ** 2)) {
+    // light taken in = heat let out through a grey air (Eddington)
+    const T =
+      ((S * (1 - p.A)) / (4 * SIGMA)) ** 0.25 * (1 + 0.75 * p.tau) ** 0.25;
+    return {
+      S,
+      T,
+      g: (GRAV * p.m * EARTH[0]) / (p.r * EARTH[1]) ** 2,
+      sun: S * exp(-p.dim),
+      rho: T > 0 ? (p.P * 1000 * p.M * 1e-3) / (R * T) : 0,
+    };
+  }
+  /** the air here before anything warms it: density, heat capacity, temperature, pressure */
+  function still() {
+    if (place) {
+      const c = climate(place, flux ?? undefined);
+      return {
+        rho: c.rho,
+        cp: place.cp,
+        T: c.T,
+        P: place.P * 1000,
+        M: place.M / 1000,
+      };
+    }
+    const a = STUFF[env.fill];
+    if (a?.kind === "liquid")
+      // 2.1·10⁻⁴ per kelvin is water's swelling; other liquids are near it
+      return { rho: a.rho, cp: a.c ?? 4186, T: START, P: P0, beta: 2.1e-4 };
+    const M = a ? (a.rho * R * START) / P0 : 0.028965;
+    return {
+      rho: a ? a.rho : env.air > 0.05 ? env.air : (P0 * M) / (R * START),
+      cp: a?.c ?? 1005,
+      T: START,
+      P: P0,
+      M,
+    };
+  }
+
+  // ---------------------------------------------------------------- the air as a grid
+  let G = null,
+    air = null,
+    T0 = START;
+  function grid() {
+    // around what is on the sheet, and what is in view
+    let [x0, x1, y0, y1] = view;
+    for (const s of ckt.comps)
+      if (s.x !== undefined) {
+        x0 = min(x0, s.x - 0.3);
+        x1 = max(x1, s.x + 0.3);
+        y0 = min(y0, s.y - 0.3);
+        y1 = max(y1, s.y + 0.3);
+      }
+    const floor = parts.find((p) => p.type === "ground");
+    if (floor && floor.props.y > y0 && floor.props.y < y1) y0 = floor.props.y;
+    const dx = max((x1 - x0) / 64, (y1 - y0) / 56),
+      nx = ceil((x1 - x0) / dx),
+      ny = max(4, ceil((y1 - y0) / dx));
+    return {
+      x0,
+      y0,
+      dx,
+      nx,
+      ny,
+      th: new Float64Array(nx * ny), // kelvins above the air outside
+      th2: new Float64Array(nx * ny),
+      u: new Float64Array((nx + 1) * ny),
+      v: new Float64Array(nx * (ny + 1)),
+      u2: new Float64Array((nx + 1) * ny),
+      v2: new Float64Array(nx * (ny + 1)),
+      p: new Float64Array(nx * ny),
+      busy: false,
+    };
+  }
+  const reset = () => {
+    G = null;
+    given = taken = 0;
+  };
+  let given = 0, // J put into the air by the parts
+    taken = 0; // J that left with it
+  /** bilinear weights of a point among cell middles */
+  function at(x, y, f) {
+    const { x0, y0, dx, nx, ny } = G,
+      a = max(0, min(nx - 1.0001, (x - x0) / dx - 0.5)),
+      b = max(0, min(ny - 1.0001, (y - y0) / dx - 0.5)),
+      i = a | 0,
+      j = b | 0,
+      s = a - i,
+      t = b - j;
+    f(i + nx * j, (1 - s) * (1 - t));
+    f(i + 1 + nx * j, s * (1 - t));
+    f(i + nx * (j + 1), (1 - s) * t);
+    f(i + 1 + nx * (j + 1), s * t);
+  }
+  const inside = (x, y) =>
+    G &&
+    x >= G.x0 &&
+    y >= G.y0 &&
+    x <= G.x0 + G.nx * G.dx &&
+    y <= G.y0 + G.ny * G.dx;
+  /** the air's temperature at a point, K */
+  function temp(x, y) {
+    if (!G?.busy || x === undefined || !inside(x, y)) return T0;
+    let s = 0;
+    at(x, y, (k, w) => (s += w * G.th[k]));
+    return T0 + s;
+  }
+  /** wind that the heat makes, on top of the wind that blows */
+  function flow(x, y) {
+    if (!G?.busy || !inside(x, y)) return [0, 0];
+    const i = min(G.nx - 1, ((x - G.x0) / G.dx) | 0),
+      j = min(G.ny - 1, ((y - G.y0) / G.dx) | 0),
+      k = i + (G.nx + 1) * j;
+    return [
+      (G.u[k] + G.u[k + 1]) / 2 - (closed ? 0 : env.wind),
+      (G.v[i + G.nx * j] + G.v[i + G.nx * (j + 1)]) / 2,
+    ];
+  }
+  /** joules for the air at a point */
+  function give(x, y, J) {
+    if (!Number.isFinite(J) || !J || !(air?.rho > 0) || !inside(x, y)) return;
+    G.busy = true;
+    given += J;
+    const C =
+      air.rho *
+      (closed && air.M ? air.cp - R / air.M : air.cp) *
+      G.dx ** 2 *
+      depth;
+    at(x, y, (k, w) => (G.th[k] += (w * J) / C));
+  }
+  const slope = (a, b) => (a * b <= 0 ? 0 : abs(a) < abs(b) ? a : b);
+  function move(dt) {
+    const { nx, ny, dx, th, th2, u, v, u2, v2, p } = G,
+      wind = closed ? 0 : env.wind,
+      N = nx + 1;
+    // warm air is lighter: g(ρ₀ − ρ)/ρ₀, with ρ ∝ 1/T
+    for (let j = 1; j < ny; j++)
+      for (let i = 0; i < nx; i++) {
+        const t = (th[i + nx * j] + th[i + nx * (j - 1)]) / 2;
+        v[i + nx * j] +=
+          dt * g * (air.beta ? air.beta * t : t / max(20, T0 + t));
+      }
+    // the flow carries itself along: each point takes the speed it had upstream
+    const pick = (f, w, h, a, b) => {
+      a = max(0, min(w - 1.0001, a));
+      b = max(0, min(h - 1.0001, b));
+      const i = a | 0,
+        j = b | 0,
+        s = a - i,
+        t = b - j,
+        k = i + w * j;
+      return (
+        (1 - t) * ((1 - s) * f[k] + s * f[k + 1]) +
+        t * ((1 - s) * f[k + w] + s * f[k + w + 1])
+      );
+    };
+    const c = dt / dx;
+    for (let j = 0; j < ny; j++)
+      for (let i = 0; i <= nx; i++) {
+        const V = pick(v, nx, ny + 1, i - 0.5, j + 0.5),
+          k = i + N * j;
+        u2[k] = pick(u, N, ny, i - c * u[k], j - c * V);
+      }
+    for (let j = 0; j <= ny; j++)
+      for (let i = 0; i < nx; i++) {
+        const U = pick(u, N, ny, i + 0.5, j - 0.5),
+          k = i + nx * j;
+        v2[k] = pick(v, nx, ny + 1, i - c * U, j - c * v[k]);
+      }
+    u.set(u2);
+    v.set(v2);
+    for (let i = 0; i < nx; i++) {
+      v[i] = 0; // the floor
+      if (closed) v[i + nx * ny] = 0;
+    }
+    if (closed || wind)
+      for (let j = 0; j < ny; j++) u[N * j] = u[nx + N * j] = wind;
+    // no air piles up anywhere: the pressure that sees to it, from the last one on
+    const open = !(closed || wind);
+    for (let it = 0; it < 24; it++)
+      for (let red = 0; red < 2; red++)
+        for (let j = 0; j < ny; j++)
+          for (let i = (j + red) & 1; i < nx; i += 2) {
+            const k = i + nx * j;
+            let n = 0,
+              s = 0;
+            if (i > 0) n++, (s += p[k - 1]);
+            else if (open) n++;
+            if (i < nx - 1) n++, (s += p[k + 1]);
+            else if (open) n++;
+            if (j > 0) n++, (s += p[k - nx]);
+            if (j < ny - 1) n++, (s += p[k + nx]);
+            else if (!closed) n++;
+            const div = u[i + 1 + N * j] - u[i + N * j] + v[k + nx] - v[k];
+            p[k] += 1.8 * ((s - div) / n - p[k]);
+          }
+    for (let j = 0; j < ny; j++)
+      for (let i = 0; i <= nx; i++) {
+        if ((i === 0 || i === nx) && !open) continue;
+        u[i + N * j] -=
+          (i < nx ? p[i + nx * j] : 0) - (i > 0 ? p[i - 1 + nx * j] : 0);
+      }
+    for (let j = 1; j <= ny; j++)
+      for (let i = 0; i < nx; i++) {
+        if (j === ny && closed) continue;
+        v[i + nx * j] -= (j < ny ? p[i + nx * j] : 0) - p[i + nx * (j - 1)];
+      }
+    // heat goes with the air: what leaves one cell enters the next, so none is lost
+    let top = 0;
+    for (let k = 0; k < u.length; k++) top = max(top, abs(u[k]));
+    let top2 = 0;
+    for (let k = 0; k < v.length; k++) top2 = max(top2, abs(v[k]));
+    const n = min(12, max(1, ceil((1.6 * dt * (top + top2)) / dx))),
+      a = dt / n / dx,
+      still = (2.1e-5 * dt) / n / dx ** 2, // m²/s, heat through still air
+      C = air.rho * air.cp * dx ** 2 * depth,
+      cl = (x) => max(-0.6, min(0.6, x));
+    for (let r = 0; r < n; r++) {
+      th2.set(th);
+      for (let j = 0; j < ny; j++)
+        for (let i = 0; i <= nx; i++) {
+          const f = cl(a * u[i + N * j]),
+            k = i + nx * j,
+            L = i > 0 ? th[k - 1] : 0,
+            Q = i < nx ? th[k] : 0;
+          let F;
+          if (f > 0)
+            F = L + (i > 1 ? 0.5 * (1 - f) * slope(Q - L, L - th[k - 2]) : 0);
+          else
+            F =
+              Q -
+              (i < nx - 1 ? 0.5 * (1 + f) * slope(Q - L, th[k + 1] - Q) : 0);
+          F *= f;
+          if (i > 0 && i < nx) F += still * (L - Q);
+          if (i > 0) th2[k - 1] -= F;
+          if (i < nx) th2[k] += F;
+          if (i === 0) taken -= F * C;
+          if (i === nx) taken += F * C;
+        }
+      for (let j = 1; j <= ny; j++)
+        for (let i = 0; i < nx; i++) {
+          const k = i + nx * j,
+            f = cl(a * v[k]),
+            L = th[k - nx],
+            Q = j < ny ? th[k] : 0;
+          let F;
+          if (f > 0)
+            F =
+              L +
+              (j > 1 ? 0.5 * (1 - f) * slope(Q - L, L - th[k - 2 * nx]) : 0);
+          else
+            F =
+              Q -
+              (j < ny - 1 ? 0.5 * (1 + f) * slope(Q - L, th[k + nx] - Q) : 0);
+          F *= f;
+          if (j < ny) F += still * (L - Q);
+          th2[k - nx] -= F;
+          if (j < ny) th2[k] += F;
+          else taken += F * C;
+        }
+      th.set(th2);
+    }
+  }
+
+  // ---------------------------------------------------------------- who gives heat, and who feels it
+  /** the share of a hot body's light beyond 2.7 µm, which its glass keeps */
+  function kept(T) {
+    const x = 14387.77 / (2.7 * T);
+    let s = 0;
+    for (let n = 1; n < 30; n++)
+      s +=
+        exp(-n * x) *
+        (x ** 3 / n + (3 * x * x) / n ** 2 + (6 * x) / n ** 3 + 6 / n ** 4);
+    return 1 - (15 / PI ** 4) * s;
+  }
+  let lost = 0;
+  function parcels(dt) {
+    const B = ckt.board,
+      thin = min(1, sqrt(air.rho / 1.2)); // thin air takes heat away more slowly
+    for (const c of ckt.comps) {
+      const S = c.S,
+        x = c.x,
+        y = c.y;
+      if (!S || x === undefined) continue;
+      S.air = temp(x, y);
+      S.thin = air.rho > 0 ? thin : 0;
+      const J = S.J ?? 0;
+      S.J = 0;
+      switch (c.type) {
+        case "bar":
+        case "lamp":
+        case "teg":
+        case "burner":
+        case "gascyl":
+        case "cell":
+          break;
+        case "thermo":
+          if (!B?.warm.some((N) => N.show.includes(ckt.at.get(c.id))))
+            S.T = S.air;
+          break;
+        case "tub": {
+          const t = tubOf(c);
+          if (!(t.kg > 0)) break;
+          const wet = t.W * t.deep + 2 * (t.W + t.deep) * t.level,
+            C = t.kg * STUFF[t.main].c,
+            q = (S.T - S.air) * C * -Math.expm1((-H * S.thin * wet * dt) / C);
+          S.T -= q / C;
+          give(x, y, q);
+          break;
+        }
+        case "icebath":
+          // it stays at its temperature, and takes what the air brings: 0.1 m² of it
+          give(x, y, H * S.thin * 0.1 * (273.15 + c.props.T - S.air) * dt);
+          break;
+        default:
+          give(x, y, J);
+      }
+      // what each of these sheds is worked out where its own temperature is
+      if (S.shed) {
+        give(x, y, S.shed);
+        S.shed = 0;
+      }
+      if (c.type === "lamp")
+        give(x, y, (S.glow ?? 0) * kept(max(300, S.T ?? 300)) * dt);
+      if (c.type === "burner" && !S.fed) give(x, y, c.props.P * dt);
+      S.fed = false;
+      if (S.bot) {
+        const b = S.bot.body,
+          q = S.bot.heat - (S.told ?? 0);
+        S.told = S.bot.heat;
+        if (q > 0) give(b.X, b.Y, q);
+      }
+    }
+    // rubbing, dragging and damping end as heat too: given out where the bodies are
+    if (N?.n) {
+      const q = Wloss - lost;
+      lost = Wloss;
+      if (q > 1e-9) {
+        const ps = parts.filter(
+          (p) => isBody(p) || isBob(p) || p.type === "ball"
+        );
+        for (const p of ps) {
+          const a = posOf(p.id);
+          if (a) give(a[0], a[1], q / ps.length);
+        }
+      }
+    }
+    for (const f of Blasts.fires)
+      if (f.heat && f.t < f.T) give(f.x, f.y, (0.7 * f.heat * dt) / f.T);
+  }
+  let told = 0;
+  /** a dish of cells stands in this room: its water is as warm, unless a bath holds it */
+  function dish() {
+    const now = performance.now();
+    if (now - told < 500) return;
+    told = now;
+    const c = levelsNow()?.cells;
+    if (!c) return;
+    c.room = max(273.2, min(363, mean()));
+    if (!c.o.hold) c.o.T = c.room;
+  }
+  function step(dt) {
+    if (!(dt > 0)) return;
+    dish();
+    air = still();
+    if (G && air.T !== T0) {
+      // the air outside changed: what is in here has not yet
+      if (G.busy) for (let k = 0; k < G.th.length; k++) G.th[k] += T0 - air.T;
+    }
+    T0 = air.T;
+    G ??= grid();
+    parcels(dt);
+    if (!G.busy || !(air.rho > 0)) return;
+    let hot = 0;
+    for (let k = 0; k < G.th.length; k++) {
+      // no flame here is hotter; what is above it leaves as light
+      if (G.th[k] + T0 > 2200) G.th[k] = 2200 - T0;
+      if (G.th[k] + T0 < 40) G.th[k] = 40 - T0;
+      hot = max(hot, abs(G.th[k]));
+    }
+    if (hot < 0.002) return;
+    const n = min(4, ceil(dt / 0.02));
+    for (let i = 0; i < n; i++) move(dt / n);
+  }
+  const mean = () => {
+    if (!G) return T0;
+    let s = 0;
+    for (const x of G.th) s += x;
+    return T0 + s / G.th.length;
+  };
+  /** pressure: shut in, warm air presses harder */
+  const press = () => {
+    const a = air ?? still();
+    return closed && !a.beta ? (a.P * mean()) / a.T : a.P;
+  };
+
+  // ---------------------------------------------------------------- drawing
+  let pic = null;
+  const motes = [];
+  function draw(m, dt) {
+    if (!G?.busy || layers.heat === false) return;
+    const { nx, ny, th, x0, y0, dx } = G,
+      o = octx;
+    pic ??= document.createElement("canvas");
+    if (pic.width !== nx || pic.height !== ny) {
+      pic.width = nx;
+      pic.height = ny;
+    }
+    const c = pic.getContext("2d"),
+      im = c.createImageData(nx, ny);
+    for (let j = 0; j < ny; j++)
+      for (let i = 0; i < nx; i++) {
+        const t = th[i + nx * (ny - 1 - j)],
+          k = 4 * (i + nx * j),
+          a = 1 - exp(-abs(t) / 12);
+        im.data[k] = t > 0 ? 226 : 66;
+        im.data[k + 1] = t > 0 ? 106 - 40 * a : 133;
+        im.data[k + 2] = t > 0 ? 44 : 214;
+        im.data[k + 3] = 130 * a;
+      }
+    c.putImageData(im, 0, 0);
+    const [X, Y] = m.px(x0, y0 + ny * dx);
+    o.save();
+    o.imageSmoothingEnabled = true;
+    o.drawImage(pic, X, Y, nx * dx * m.scale, ny * dx * m.scale);
+    if (layers.flow) {
+      // specks that drift with the air, where it is warmer or colder
+      while (motes.length < 90) motes.push({ life: 0 });
+      o.strokeStyle = "rgba(90,60,40,0.45)";
+      o.lineWidth = 1.3;
+      o.lineCap = "round";
+      o.beginPath();
+      for (const p of motes) {
+        if ((p.life -= dt) <= 0 || !inside(p.x, p.y)) {
+          p.life = 0;
+          const k = (Math.random() * th.length) | 0;
+          if (abs(th[k]) < 0.4) continue;
+          p.x = x0 + ((k % nx) + Math.random()) * dx;
+          p.y = y0 + (((k / nx) | 0) + Math.random()) * dx;
+          p.life = 1 + 2 * Math.random();
+        }
+        const [u, v] = flow(p.x, p.y);
+        p.x += u * dt;
+        p.y += v * dt;
+        const [a, b] = m.px(p.x, p.y),
+          q = sqrt(u * u + v * v),
+          l = min(12, 18 * q) / (q || 1);
+        o.moveTo(a, b);
+        o.lineTo(a - u * l - 0.01, b + v * l);
+      }
+      o.stroke();
+    }
+    o.restore();
+  }
+  const degC = (T) => `${(T - 273.15).toFixed(1)} °C`;
+  function lines() {
+    if (place && !(air?.rho > 0)) return ["no air: heat leaves only as light"];
+    if (!G?.busy) return place ? [`outside  ${degC(T0)}`] : [];
+    let lo = 0,
+      hi = 0;
+    for (const x of G.th) (lo = min(lo, x)), (hi = max(hi, x));
+    if (hi - lo < 0.05) return place ? [`outside  ${degC(T0)}`] : [];
+    return [
+      `air      ${degC(T0 + lo)} to ${degC(T0 + hi)}`,
+      ...(closed ? [`pressure ${(press() / 1000).toFixed(2)} kPa`] : []),
+    ];
+  }
+
+  // ---------------------------------------------------------------- the World box
+  const $ = (id) => document.getElementById(id);
+  let ours = false; // these boxes are being filled in, not typed in
+  function show() {
+    const c = place && climate(place, flux ?? undefined);
+    if (c) {
+      ours = true;
+      const G0 = $("g");
+      if (abs(+G0.value - c.g) > 1e-3) {
+        G0.value = +c.g.toPrecision(4);
+        G0.onchange({ target: G0 });
+      }
+      if (abs(env.air - c.rho) > 1e-3 * (c.rho || 1) || env.fill) {
+        setAir(+c.rho.toPrecision(4), env.wind);
+        if (sys) swapSystem();
+      }
+      ckt.sun = +c.sun.toPrecision(4);
+      syncSun();
+      ours = false;
+    }
+    where.value = name && PLACES[name] ? name : place ? "own" : "";
+    planet.style.display = place ? "grid" : "none";
+    for (const el of planet.querySelectorAll("input"))
+      el.value = +place?.[el.dataset.k]?.toPrecision(5);
+    if (c)
+      katex.render(
+        String.raw`\begin{aligned}g&=\frac{GM}{R^{2}}=${c.g.toFixed(2)}\ \mathrm{m/s^{2}}\\[4pt]S&=\frac{L}{4\pi d^{2}}=${c.S.toFixed(1)}\ \mathrm{W/m^{2}}\\[4pt]T&=\left(\frac{S\left(1-A\right)}{4\sigma}\left(1+\tfrac{3}{4}\tau\right)\right)^{\frac{1}{4}}=${c.T.toFixed(1)}\ \mathrm{K}\\[4pt]\rho&=\frac{PM}{RT}=${+c.rho.toPrecision(3)}\ \mathrm{kg/m^{3}}\end{aligned}`,
+        laws,
+        { throwOnError: false }
+      );
+  }
+  /** stand somewhere: a name, a planet's numbers, or null for a room */
+  function go(p, n = "", S = null) {
+    const was = place;
+    place = p && { ...p };
+    name = n;
+    flux = S;
+    if (!p && was) {
+      ours = true;
+      const el = $("g");
+      el.value = 9.81;
+      el.onchange({ target: el });
+      setAir(0, env.wind);
+      ckt.sun = 1000;
+      syncSun();
+      if (sys) swapSystem();
+      ours = false;
+    }
+    reset();
+    show();
+  }
+  const where = document.createElement("select"),
+    planet = document.createElement("div"),
+    laws = document.createElement("div");
+  {
+    const row = (text, el, unit = "") => {
+      const l = document.createElement("label"),
+        s = document.createElement("span"),
+        i = document.createElement("i");
+      s.textContent = text;
+      i.textContent = unit;
+      l.append(s, el, i);
+      return l;
+    };
+    where.append(new Option("a room", ""));
+    for (const k in PLACES) where.append(new Option(k, k));
+    where.append(new Option("another planet", "own"));
+    where.onchange = () => {
+      Links.leave();
+      const k = where.value;
+      go(
+        k === "own" ? { ...(place ?? PLACES.Earth) } : (PLACES[k] ?? null),
+        k === "own" ? "" : k
+      );
+    };
+    for (const [k, t, u] of [
+      ["m", "planet's mass", "Earths"],
+      ["r", "its radius", "Earths"],
+      ["L", "its star's light", "Suns"],
+      ["d", "distance to it", "AU"],
+      ["P", "air pressure", "kPa"],
+      ["tau", "air stops heat (τ)", ""],
+    ]) {
+      const el = Object.assign(document.createElement("input"), {
+        type: "number",
+        step: "any",
+        min: 0,
+      });
+      el.dataset.k = k;
+      el.onchange = () => {
+        const v = parseFloat(el.value);
+        if (!Number.isFinite(v) || v < 0 || (v === 0 && "mrLd".includes(k)))
+          return show();
+        if (k === "L" || k === "d") {
+          Links.leave();
+          flux = null;
+        }
+        place[k] = v;
+        name = "";
+        show();
+      };
+      planet.append(row(t, el, u));
+    }
+    planet.style.cssText = "display:none;gap:inherit";
+    laws.style.cssText = "font-size:12px;padding:6px 0 2px;overflow-x:auto";
+    planet.append(laws);
+    const box = $("g").closest("div"),
+      shut = document.createElement("select"),
+      deep = Object.assign(document.createElement("input"), {
+        type: "number",
+        step: 0.1,
+        min: 0.01,
+        value: 1,
+      });
+    shut.append(
+      new Option("open to the outside", ""),
+      new Option("closed, walls keep heat", "1")
+    );
+    shut.onchange = () => {
+      closed = !!shut.value;
+      reset();
+    };
+    deep.onchange = () => {
+      depth = max(0.01, +deep.value || 1);
+      reset();
+    };
+    box.prepend(row("where", where), planet);
+    box.append(row("the air is", shut), row("air into the page", deep, "m"));
+    Room_sync = () => {
+      shut.value = closed ? "1" : "";
+      deep.value = depth;
+    };
+    // a number typed over a planet's: it is a room with that number from then on
+    const own = () => {
+      if (ours || !place) return;
+      place = null;
+      name = "";
+      flux = null;
+      reset();
+      show();
+    };
+    for (const id of ["g", "air", "sun"])
+      $(id).addEventListener("change", (e) => e.isTrusted && own());
+    layers.heat = true;
+    LAYER_NAMES.heat = "warm and cold air";
+  }
+  const load0 = loadPreset;
+  loadPreset = (n) => {
+    if (place) go(null);
+    closed = false;
+    depth = 1;
+    Room_sync();
+    lost = 0;
+    reset();
+    load0(n);
+    reset();
+  };
+  const again = $("reset").onclick;
+  $("reset").onclick = (e) => {
+    again(e);
+    lost = 0;
+    reset();
+  };
+  return {
+    PLACES,
+    climate,
+    step,
+    draw,
+    lines,
+    temp,
+    flow,
+    give,
+    reset,
+    press,
+    mean,
+    kept,
+    go,
+    still: () => air ?? still(),
+    set closed(v) {
+      closed = v;
+      Room_sync();
+      reset();
+    },
+    get closed() {
+      return closed;
+    },
+    /** on a body of the space level: its own air where we know it, and the light it gets right now */
+    stand(n, gs, S) {
+      const known = PLACES[n],
+        p = known ?? {
+          m: 1,
+          r: sqrt(9.82 / gs),
+          L: 1,
+          d: 1,
+          P: 0,
+          M: 28.965,
+          A: 0.3,
+          tau: 0,
+          dim: 0,
+          cp: 1005,
+        };
+      if (!known) p.r = sqrt((GRAV * EARTH[0]) / gs) / EARTH[1];
+      go(p, known ? n : "", S);
+    },
+    light(S) {
+      if (!place || S === flux) return;
+      flux = S;
+      show();
+    },
+    save: () => ({ place, name, closed, depth }),
+    open(d) {
+      closed = !!d?.closed;
+      depth = d?.depth ?? 1;
+      place = d?.place ?? null;
+      name = d?.name ?? "";
+      flux = null;
+      Room_sync();
+      lost = 0;
+      reset();
+      show();
+    },
+    /** joules in the air now, given to it, and gone with it: for checking */
+    get books() {
+      let s = 0;
+      if (G) for (const x of G.th) s += x;
+      return [
+        s *
+          (air?.rho ?? 0) *
+          (closed && air?.M ? air.cp - R / air.M : (air?.cp ?? 0)) *
+          (G?.dx ?? 0) ** 2 *
+          depth,
+        given,
+        taken,
+      ];
+    },
+  };
+})();
+
+{
+  const heat = [
+    "The heat it sheds warms the air, which carries it off",
+    String.raw`\rho c_{p}\left(\frac{\partial T}{\partial t}+\vec{u}\cdot\nabla T\right)=k\,\nabla^{2}T+\frac{P}{V}`,
+  ];
+  const rise = [
+    "Warm air is lighter, so it rises",
+    String.raw`\frac{\partial\vec{u}}{\partial t}+\left(\vec{u}\cdot\nabla\right)\vec{u}=-\frac{\nabla p}{\rho_{0}}+g\,\frac{T-T_{0}}{T}\,\hat{y},\qquad\nabla\cdot\vec{u}=0`,
+  ];
+  const cool = [
+    "Air on a surface takes heat from it",
+    String.raw`\dot{Q}=hA\left(T-T_{\text{air}}\right)`,
+  ];
+  for (const k of ["burner", "icebath", "thermo"])
+    MATTER_EQS[k] = [...(MATTER_EQS[k] ?? []), cool, heat, rise];
+  for (const k of ["bar", "tub"]) if (MATTER_EQS[k]) MATTER_EQS[k].push(cool);
+  Object.assign(PRESETS, {
+    "Heat that moves the air"() {
+      ckt.sun = 0;
+      const u = ckt.u,
+        put = (t, x, y, p = {}, r = 0) =>
+          Object.assign(addComp(t, x * u, y * u, p), { r });
+      const b = put("battery", -9, 0, { eps: 48, r: 0.2 }, 3),
+        h = put("resistor", -4, -4, { R: 5 }),
+        l = put("lamp", 0, 3, { P: 100, V: 48 }),
+        a = put("ground", -9, -7);
+      addWire([b, 0], [l, 0]);
+      addWire([l, 1], [a, 0]);
+      addWire([b, 0], [h, 0]);
+      addWire([h, 1], [a, 0]);
+      addWire([b, 1], [a, 0]);
+      put("icebath", 9, 4, { T: 0 });
+      for (const [x, y] of [
+        [-4, 5],
+        [9, -6],
+        [2, -6],
+      ])
+        put("thermo", x, y);
+      setTimeout(() => (Room.closed = true));
+      presetNote = {
+        title: "Heat that moves the air",
+        html: `Nothing here has a temperature typed in. The resistor and the lamp heat the air, the ice bath cools it, and the three thermometers read what comes to them. The room is closed, so the pressure rises as it warms.
+        <ul><li>Open it under <b>World</b>: the warm air leaves at the top.</li><li>Stand on the Moon there: no air, so nothing carries the heat.</li></ul>`,
+      };
+      return [-3.8, 3.8, -2.6, 3];
+    },
+  });
+}

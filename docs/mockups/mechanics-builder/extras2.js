@@ -531,6 +531,7 @@ function drawOverlay(dtSim) {
   const m = mapper();
   flowClock.t += dtSim;
   try {
+    Room.draw(m, dtSim);
     paintRows(m, liveRows);
     sampleFlow(dtSim);
     const board = parts.filter((p) => p.type === "cart" && p.look === "exam");

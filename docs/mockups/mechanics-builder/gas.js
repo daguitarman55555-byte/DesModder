@@ -140,8 +140,8 @@ const GasCylinder = (() => {
           held = S.hand !== undefined;
         return [
           v,
-          held ? 0 : ((Z.P - P0) * A - p.c * v) / p.load - g,
-          (watts - p.leak * (T - ROOM) - T * Z.dP * A * v) / Z.C,
+          held ? 0 : ((Z.P - (S.out ?? P0)) * A - p.c * v) / p.load - g,
+          (watts - p.leak * (T - (S.air ?? ROOM)) - T * Z.dP * A * v) / Z.C,
         ];
       };
     let { x, v, T } = S;
@@ -155,6 +155,7 @@ const GasCylinder = (() => {
     S.x = x + sum(0);
     S.v = v + sum(1);
     S.T = T + sum(2);
+    S.shed = (S.shed ?? 0) + h * p.leak * (T - (S.air ?? ROOM));
     // the stops: it lands on them and stays
     if (S.x > TALL || S.x < 0.002) {
       S.x = S.x > TALL ? TALL : 0.002;
@@ -214,7 +215,7 @@ function gasState(c) {
   const S = stateOf(c) ?? (c.S ??= {});
   if (S.x === undefined) {
     const mix = gasMix(c);
-    S.T = GasCylinder.ROOM;
+    S.T = S.air ?? GasCylinder.ROOM;
     S.v = 0;
     S.shut ??= true;
     if (!mix.length) return null;
@@ -238,6 +239,7 @@ function stepGas(dt) {
       level = c;
       if (S.sent !== undefined && Math.abs(M.o.T - S.sent) > 1e-6) S.T = M.o.T;
     }
+    S.out = Room.press();
     const n = Math.max(1, Math.ceil(dt / 5e-4));
     for (let i = 0; i < n; i++)
       GasCylinder.step(S, p, mix, (v * v) / p.R, g, dt / n);

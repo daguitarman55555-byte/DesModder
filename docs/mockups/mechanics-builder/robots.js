@@ -292,6 +292,7 @@ const Robots = (() => {
       Object.assign(lampAt, { x, y });
       return circuitEnv.light(lampAt);
     },
+    heat: (x, y) => Room.temp(x, y),
     floor: (x) => world.tiles?.find(([a, b]) => x >= a && x <= b)?.[2] ?? 0,
   });
   /** the small computer's own legs: four that measure volts, eight that give them */

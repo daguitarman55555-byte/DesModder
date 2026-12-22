@@ -1211,7 +1211,7 @@ const Circuit = (() => {
                 break;
               }
               case "teg": {
-                const E = c.props.S * (S.T - 300);
+                const E = c.props.S * (S.T - (S.air ?? 300));
                 G(a, b, 1 / c.props.r, -E / c.props.r);
                 break;
               }
@@ -1520,6 +1520,14 @@ const Circuit = (() => {
             q += f * FLAME;
           }
         N.T = held ?? q / g;
+        // the rest of a flame's heat passes the bar by
+        for (const c of N.heat)
+          if (c.type !== "icebath") {
+            c.S.fed = true;
+            c.S.shed =
+              (c.S.shed ?? 0) +
+              h * c.props.P * Math.max(0, 1 - (FLAME - N.T) / (FLAME - AIR));
+          }
         for (const [c, k] of N.bars) c.S[k ? "Tb" : "Ta"] = N.T;
         for (const c of N.show) c.S.T = N.T;
       }
@@ -1539,6 +1547,8 @@ const Circuit = (() => {
           d = h / n;
         for (let r = 0; r < n; r++) {
           let flow = 2 * g * (S.Ta - T[0]);
+          const Tr = S.air ?? AIR,
+            hc = 10 * (S.thin ?? 1);
           for (let j = 0; j < CELLS; j++) {
             const on =
                 j === CELLS - 1
@@ -1546,12 +1556,14 @@ const Circuit = (() => {
                   : S.broken && j === CELLS / 2 - 1
                     ? 0
                     : g * (T[j] - T[j + 1]),
+              shed = skin * hc * (T[j] - Tr),
               q =
                 flow -
                 on +
                 joule * Math.max(0.05, 1 + m.al * (T[j] - AIR)) -
-                skin *
-                  (10 * (T[j] - AIR) + 0.3 * SIGMA * (T[j] ** 4 - AIR ** 4));
+                shed -
+                skin * 0.3 * SIGMA * (T[j] ** 4 - Tr ** 4);
+            S.shed = (S.shed ?? 0) + shed * d;
             flow = on;
             // at its melting point heat goes into melting first
             if (T[j] >= m.Tm && q > 0) {
@@ -1580,7 +1592,7 @@ const Circuit = (() => {
         case "ac":
           return (v - this.emf(c, this.t)) / p.r;
         case "teg":
-          return (v - p.S * (S.T - 300)) / p.r;
+          return (v - p.S * (S.T - (S.air ?? 300))) / p.r;
         case "capacitor":
           return p.C * S.f;
         case "bar":
@@ -1735,16 +1747,17 @@ const Circuit = (() => {
             const A = p.P / (SIGMA * (2700 ** 4 - 300 ** 4)),
               v = this.v(c),
               heat = (v * v) / this.lampR(c),
+              Tr = S.air ?? 300,
               Cw = p.P * 5e-5; // a filament takes about a tenth of a second
             // implicit in T, so any step is stable
             let T = S.T;
             for (let k = 0; k < 6; k++) {
               const f =
-                T - S.T - (h / Cw) * (heat - A * SIGMA * (T ** 4 - 300 ** 4));
+                T - S.T - (h / Cw) * (heat - A * SIGMA * (T ** 4 - Tr ** 4));
               T -= f / (1 + (h / Cw) * 4 * A * SIGMA * T ** 3);
             }
-            S.T = Math.max(300, Math.min(6000, T));
-            S.glow = A * SIGMA * (S.T ** 4 - 300 ** 4);
+            S.T = Math.max(Tr, Math.min(6000, T));
+            S.glow = A * SIGMA * (S.T ** 4 - Tr ** 4);
             break;
           }
           case "fuse": {
@@ -1783,11 +1796,16 @@ const Circuit = (() => {
             const heat = p.fuel
                 ? (S.nuc ?? 0)
                 : p.heat * 0.5 ** (S.age / (p.life * 3.15576e7)),
-              i = -this.current(c);
+              i = -this.current(c),
+              Tc = S.air ?? 300;
             // Peltier heat S T i leaves the hot side, half the Joule heat returns
             S.T +=
               (h / p.Ch) *
-              (heat - p.k * (S.T - 300) - p.S * S.T * i + 0.5 * i * i * p.r);
+              (heat - p.k * (S.T - Tc) - p.S * S.T * i + 0.5 * i * i * p.r);
+            // the cold side gives the air what came through and was not made into current
+            S.shed =
+              (S.shed ?? 0) +
+              h * (p.k * (S.T - Tc) + p.S * Tc * i + 0.5 * i * i * p.r);
             break;
           }
         }
@@ -1819,15 +1837,19 @@ const Circuit = (() => {
         shaft = 0;
       for (const c of this.rest) {
         const p = c.props,
-          S = c.S;
+          S = c.S,
+          was = heat;
+        S.q = 0;
         if (c.type === "npn" || c.type === "nmos") {
           const [a, b, e] = c.n,
             V = this.V;
           heat += (S.ic ?? 0) * (V[b] - V[e]) + (S.ib ?? 0) * (V[a] - V[e]);
+          S.q = heat - was;
           continue;
         }
         if (c.type === "driver") {
           heat += p.R * this.driven(c) ** 2;
+          S.q = heat - was;
           continue;
         }
         const i = this.current(c),
@@ -1836,7 +1858,7 @@ const Circuit = (() => {
           src -= this.emf(c, this.t) * i;
           heat += p.r * i * i;
         } else if (c.type === "teg") {
-          src -= p.S * (S.T - 300) * i;
+          src -= p.S * (S.T - (S.air ?? 300)) * i;
           heat += p.r * i * i;
         } else if (isCell(c)) src -= v * i;
         else if (c.type === "capacitor") continue;
@@ -1859,6 +1881,7 @@ const Circuit = (() => {
           if (c.type === "gascyl")
             heat += (S.shut === false ? 1e-9 : 1e3) * this.v(c, 2, 3) ** 2;
         }
+        S.q = heat - was;
       }
       return [src, heat, shaft];
     }
@@ -1866,6 +1889,7 @@ const Circuit = (() => {
       const P1 = this.P1,
         W = (this.W ??= [0, 0, 0]);
       for (let k = 0; k < 3; k++) W[k] += (h * (P0[k] + P1[k])) / 2;
+      for (const c of this.rest) c.S.J = (c.S.J ?? 0) + h * c.S.q;
     }
     /** energy held in capacitors and coils */
     stored() {

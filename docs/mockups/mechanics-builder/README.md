@@ -295,6 +295,32 @@ sideways. Contacts are first order in the step. The motor winding's delay is lef
 slopes, boxes, balls and each other, not the carts, ropes and soft blocks of the other engines. The
 clock of the program stops with the simulation when a page is too busy to keep up.
 
+## Surroundings made by what is in them (2026-12-22, `room.js`)
+
+Temperature is not typed in. Every part gives the heat it sheds to the air where it stands: resistors,
+windings and batteries their `i²R`, a lamp the part of its light that its glass keeps, bars and tubs
+what the air takes from their surface, flames, robots, and machines what they lose by rubbing. The air
+carries that heat, warm air rises, and each part feels the air at its own place: a lamp, a
+thermoelectric generator, a bar, a gas cylinder, a tub, a robot's thermometer, a windmill. Thermometers
+that touch nothing read the air. In a closed room the pressure rises too, and pushes on pistons.
+
+The world around follows from its bodies. Choose a planet under **World**, or stand on one in the space
+level: gravity is `GM/R²`, sunlight `L/4πd²` less what its air stops, the temperature outside is where
+light taken in equals heat let out through a grey air, and the density of the air is `PM/RT`. For Earth,
+Mars, Venus and Titan that gives 288, 211, 737 and 94 K. Typing over a number makes it a room again.
+
+On the other levels: planets show the warmth their stars give them; a dish of cells is as warm as the
+room, unless a heated bath holds it; molecules already measure theirs from their motion; an ultracold
+gas cools because its hottest atoms leave, and so has fewer of them.
+
+**Method.** Boussinesq flow in a slice of air (1 m deep unless changed) on a grid of about 64 by 45,
+pressure by successive over-relaxation, heat by limited fluxes. **Checked:** heat given = heat held +
+heat gone, to 10⁻¹³; the speed of a plume goes as the cube root of its power from 50 to 3200 W.
+
+**Limits.** The flow is flat, and its peak speed is 2.0 to 2.9 `B^⅓` where turbulent plumes measure about
+2, so it is somewhat fast. A room starts at 20 °C. Bodies do not radiate on each other, and drag uses one
+air density for the whole board. The air is not heated by blasts, only by flames.
+
 ## Quick to use (`ease.js`)
 
 - Double-click (or `/`) adds a part where you point. Right-click: what can be done.

@@ -241,7 +241,8 @@
         border-radius: 10px;
         box-shadow: var(--lift);
       }
-      .pop > div > label:not(.inline) {
+      .pop > div > label:not(.inline),
+      .pop > div > div > label {
         display: grid;
         grid-template-columns: 62px 78px 44px;
         gap: 8px;
@@ -3709,6 +3710,7 @@
           stepDebris(span);
           Blasts.step(span, real);
           stepTaps(span);
+          Room.step(span);
           if (![...q, ...w].every(Number.isFinite)) {
             playing = false;
             syncPlay();
@@ -3741,6 +3743,7 @@
                 ]
               : []),
             ...Blasts.lines(),
+            ...Room.lines(),
           ];
           // a long list would hide the machine: it starts folded
           coordsEl.hidden = !N.n;
@@ -3852,12 +3855,11 @@
           if (e.source !== fr.contentWindow) return;
           const d = e.data || {};
           if (Number.isFinite(d.standOn)) {
-            const el = document.getElementById("g");
-            el.value = +d.standOn.toPrecision(4);
-            el.onchange({ target: el });
-            const sun = Links.standUnder(d.name);
+            Room.stand(d.name, d.standOn, Links.shine(d.name));
+            const el = document.getElementById("g"),
+              sun = Links.standUnder(d.name);
             toast(
-              `Standing on ${d.name}: g = ${el.value} m/s² on every level${sun ? `, sunlight ${sun} W/m²` : ""}.`
+              `Standing on ${d.name}: g = ${el.value} m/s² on every level${sun ? `, sunlight ${sun} W/m², ${(Room.still().T - 273.15).toFixed(0)} °C` : ""}.`
             );
           }
           if (!d.atLevel) return;
@@ -3871,6 +3873,7 @@
     <script src="library.js"></script>
     <script src="burn.js"></script>
     <script src="blast.js"></script>
+    <script src="room.js"></script>
     <script src="ease.js"></script>
   </body>
 </html>

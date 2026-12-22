@@ -153,6 +153,7 @@
     o: {
       warp: 1,
       T: 293.15,
+      hold: false, // true: a heated bath keeps it at T
       etaW: true,
       eta: 1e-3,
       I: 1,
@@ -252,12 +253,26 @@
           f: (v) => v.toFixed(2) + "×",
         },
         {
-          label: "temperature",
-          min: 273.2,
-          max: 363,
-          k: "T",
-          f: (v) => `${(v - 273.15).toFixed(1)} °C`,
+          label:
+            "a heated bath holds the water (else it is as warm as the room)",
+          check: true,
+          k: "hold",
+          set: (v) => {
+            this.o.hold = v;
+            if (!v) this.o.T = this.room ?? 293.15;
+          },
         },
+        ...(this.o.hold
+          ? [
+              {
+                label: "the bath is at",
+                min: 273.2,
+                max: 363,
+                k: "T",
+                f: (v) => `${(v - 273.15).toFixed(1)} °C`,
+              },
+            ]
+          : []),
         {
           label: "viscosity is water's at this temperature",
           check: true,

@@ -75,7 +75,7 @@ const Blasts = (() => {
     // with nothing typed, the page's air is left out of the motion; a wave needs it
     return a
       ? { rho: a.rho, P: Burn.PATM, gam: a.gam ?? 1.4 }
-      : { rho: env.air > 0.05 ? env.air : 1.184, P: Burn.PATM, gam: 1.4 };
+      : { rho: Room.still().rho, P: Room.press(), gam: 1.4 };
   };
   function gone(p) {
     const before = energyNow();
@@ -108,6 +108,8 @@ const Blasts = (() => {
   };
   function start(at, opt, words) {
     const air = outside();
+    if (air && !(air.rho > 1e-6))
+      return toast("Without air there is nothing for a blast to cross."), false;
     if (!air)
       return toast("Here a blast can only cross a gas, not a liquid."), false;
     const B = new Burn.Blast({ ...opt, air });
@@ -224,9 +226,11 @@ const Blasts = (() => {
   // ---------------------------------------------------------------- the wave and the machine
   const size = () => Math.hypot(view[1] - view[0], view[3] - view[2]);
   /** how much slower than the chosen speed the clock runs now */
+  // many waves at once take longer to work out: then the clock slows further, not the page
+  let ease = 1;
   function pace() {
     if (!o.slow) return 1;
-    if (live.length) return Math.min(1, size() / 346 / 3);
+    if (live.length) return Math.min(1, size() / 346 / 3) * ease;
     return Math.min(1, 0.02 + 0.98 * calm ** 2);
   }
   const ground = () => parts.find((p) => p.type === "ground")?.props.y;
@@ -278,8 +282,17 @@ const Blasts = (() => {
     for (let i = fires.length; i--; )
       if (fires[i].t > 1.6 * fires[i].T) fires.splice(i, 1);
     // one lit now waits for the next frame, whose clock is already slowed
-    if (!live.length) return touch(dt);
+    if (!live.length) {
+      ease = 1;
+      return touch(dt);
+    }
+    const t0 = performance.now();
     waves(dt);
+    const ms = performance.now() - t0;
+    ease = Math.max(
+      0.1,
+      Math.min(1, ease * Math.max(0.5, Math.min(1.1, 8 / (ms + 0.1))))
+    );
     touch(dt);
   }
   function waves(dt) {

@@ -93,11 +93,12 @@ const Links = (() => {
     last = now;
     const s = levelsNow()?.space.lightAt(star);
     if (s === null || s === undefined) return void (star = null);
-    ckt.sun = +s.toPrecision(4);
-    syncSun();
+    Room.light(s);
   }
   return {
     TYPES,
+    /** W/m² that reaches a body of the space level now */
+    shine: (n) => levelsNow()?.space.lightAt(n) ?? null,
     step,
     standUnder(name) {
       star = name;
