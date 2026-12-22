@@ -1142,7 +1142,7 @@ Object.assign(MATTER_EQS, {
   corner: [
     [
       "Two mirrors at a right angle turn any ray by half a turn",
-      String.raw`\vec{k}\,'=-\vec{k}`,
+      String.raw`\vec{k}'=-\vec{k}`,
     ],
   ],
   filter: [

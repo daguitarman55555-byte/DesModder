@@ -928,7 +928,12 @@ function catchDrops() {
           rim = B.y0 + B.H,
           mixes = of === B.main || (isWater(of) && isWater(B.main)),
           edge = mixes ? B.top : rim;
-        if (d.x < B.x0 || d.x > B.x0 + B.W || d.y > edge || d.y + 0.05 < B.y0)
+        if (
+          d.x < B.x0 ||
+          d.x > B.x0 + B.W ||
+          d.y > edge ||
+          d.y + 0.05 - Math.min(0, d.vy) * (ckt.dt ?? 0) < B.y0
+        )
           continue;
         const over = () => {
           c.S.side = -(c.S.side ?? 1);
@@ -958,6 +963,7 @@ function catchDrops() {
         if (
           c.type === "tub" ||
           c.type === "tap" ||
+          Hydro.has(c) ||
           c.type === "turbine" ||
           c.type === "label" ||
           c.type.startsWith("lev") ||

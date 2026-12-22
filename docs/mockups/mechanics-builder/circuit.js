@@ -105,6 +105,8 @@ function sizeOf(c) {
   if (Optics.has(c)) return opticBox(c);
   if (c.type.startsWith("lev")) return LEV_BOX;
   if (c.type === "gascyl") return [5, 5.2];
+  if (Hydro.has(c)) return hydroBox(c) ?? [1.4, 1];
+  if (c.type === "windmill") return [1.6, 5];
   if (c.type === "turbine") return [2, 1.2];
   if (c.type === "gastube") return [1.4, 1.35];
   if (c.type === "tub") return [c.props.w / 2, c.props.h / 2];
@@ -393,15 +395,25 @@ function keepChips() {
 function rewire() {
   const old = ckt.board;
   const live = ckt.comps.filter(
-    (c) => c.type !== "tap" && c.type !== "tub" && !Optics.loose(c)
+    (c) =>
+      c.type !== "tap" && c.type !== "tub" && !Optics.loose(c) && !Hydro.only(c)
   );
-  const ids = new Set(live.map((c) => c.id));
-  ckt.wires = ckt.wires.filter((W) => ids.has(W[0][0]) && ids.has(W[1][0]));
+  const every = new Set(ckt.comps.map((c) => c.id)),
+    ids = new Set(live.map((c) => c.id));
+  ckt.wires = ckt.wires.filter((W) => every.has(W[0][0]) && every.has(W[1][0]));
+  Hydro.wire();
+  Tunnel.sweep();
   const wet = soak(); // what a liquid joins
   ckt.board = live.length
     ? new Circuit.Board(
         [...live, ...wet.comps],
-        [...ckt.wires, ...wet.wires],
+        [
+          ...ckt.wires.filter(
+            (W) =>
+              ids.has(W[0][0]) && ids.has(W[1][0]) && !Hydro.net.hoses.has(W)
+          ),
+          ...wet.wires,
+        ],
         circuitEnv
       )
     : null;
@@ -410,9 +422,7 @@ function rewire() {
     ckt.board.meters = true;
     ckt.board.W = old?.W;
     ckt.at = new Map(ckt.board.comps.map((c) => [c.id, c]));
-    ckt.machines = ckt.comps.filter(
-      (c) => c.type === "motor" || c.type === "turbine"
-    );
+    ckt.machines = ckt.comps.filter((c) => Circuit.SPINS.has(c.type));
     ckt.levels = ckt.comps.filter(usesLevels);
     ckt.spikes = ckt.board.comps.filter((c) => c.type === "spike");
   } else ckt.machines = ckt.levels = ckt.spikes = [];
@@ -521,7 +531,9 @@ function stepCircuit(h) {
     else {
       // its own flywheel: J ω̇ = K i − b ω, exactly over the step
       const k = Math.exp((-p.b * h) / p.J);
-      S.om = S.om * k + (p.b > 0 ? (M / p.b) * (1 - k) : (M * h) / p.J);
+      if (c.type === "windmill") S.load = Blades.drive(c);
+      const T = M + (S.load ?? 0); // a pump's water pushes back
+      S.om = S.om * k + (p.b > 0 ? (T / p.b) * (1 - k) : (T * h) / p.J);
     }
     S.ang = (S.ang ?? 0) + S.om * h;
   }
@@ -533,6 +545,11 @@ function stepTaps(dt) {
   stepLightning(dt);
   stepLevitation(dt);
   stepGas(dt);
+  if (Hydro.net.comps?.length) {
+    const n = Math.max(1, Math.ceil(dt / 0.004));
+    for (let i = 0; i < n; i++) Hydro.step(dt / n);
+    Hydro.catches(dt);
+  }
   for (const c of ckt.comps)
     if (c.type === "tap" && c.props.flow > 0) {
       c.owe = (c.owe ?? 0) + dt * 90;
@@ -549,6 +566,7 @@ function stepTaps(dt) {
         });
       }
     }
+  ckt.dt = dt;
   stepLiquids(dt);
   const floor = view[2] - 1;
   for (const d of ckt.drops) {
@@ -674,6 +692,15 @@ function placeCircuit(type, m) {
   rewire();
   renderPanel();
 }
+/** one end for water and the other for current? */
+const mixed = (a, b) => {
+  const kind = ([id, k]) => {
+    const c = compBy(id);
+    return !c || c.type === "label" ? null : Hydro.waterPin(c, k);
+  };
+  const [p, q] = [kind(a), kind(b)];
+  return p !== null && q !== null && p !== q;
+};
 const toPx = (x, y) => {
   const p = calc.mathToPixels({ x, y });
   return [p.x, p.y];
@@ -842,6 +869,11 @@ function circuitUp(e) {
     }
     ckt.last = c && { id: c.id, t: e.timeStamp };
     if (c?.type === "switch" && stateOf(c)) press(c, !stateOf(c).closed);
+    if (c?.type === "valve") {
+      remember();
+      [c.props.open, c.props.was] =
+        c.props.open > 0 ? [0, c.props.open] : [c.props.was ?? 100, 0];
+    }
     renderPanel();
     return true;
   }
@@ -858,7 +890,11 @@ function circuitUp(e) {
     const A = d.shift ? groupOf(d.from) : [d.from],
       B = d.shift ? groupOf(to) : [to];
     for (let i = 0; i < Math.min(A.length, B.length); i++)
-      if (
+      if (mixed(A[i], B[i]))
+        toast(
+          "Water goes through hoses, current through wires: they cannot be joined."
+        );
+      else if (
         !same(A[i], B[i]) &&
         !s.wires.some(
           (W) =>
@@ -1001,6 +1037,10 @@ function wireCurrents() {
   const memo = new Map();
   const into = (id, k) => {
     const c = ckt.at?.get(T.pre + id);
+    if (!T.pre) {
+      const w = compBy(id);
+      if (w && Hydro.waterPin(w, k)) return Hydro.into(w, k);
+    }
     if (!c?.n) return 0;
     if (!memo.has(id)) memo.set(id, ckt.board.pinCurrents(c));
     return (memo.get(id)[k] ?? 0) + (T.pre ? 0 : leakAt(id, k));
@@ -1029,14 +1069,20 @@ function drawCircuit(m, dt) {
     octx.fillStyle = "#fffefb";
     octx.fillRect(0, 0, calcHost.clientWidth, calcHost.clientHeight);
   }
+  m.dt = dt;
   drawTapWater(m);
-  if (!ckt.path.length) drawTubs(m, dt);
+  if (!ckt.path.length) {
+    drawTubs(m, dt);
+    drawWaterTanks(m);
+  }
   if (!s.comps.length && !cdrag) return;
   const k = ckt.u * m.scale, // pixels a grid step
     B = ckt.board;
   octx.lineJoin = octx.lineCap = "round";
   // wires, in one path a colour
-  const T = B && k > 3 && !show ? wireCurrents() : null;
+  const T =
+    (B || Hydro.net.hoses.size) && k > 3 && !show ? wireCurrents() : null;
+  const hoses = [];
   const looks = { hi: [], lo: [], ink: [], sel: [] },
     live = [];
   s.wires.forEach((W, i) => {
@@ -1047,6 +1093,7 @@ function drawCircuit(m, dt) {
     const net = B && !show ? netOf(W[0]) : 0;
     const plain = B && net && B.plain[net];
     if (W === ckt.selWire) looks.sel.push(pts);
+    if (Hydro.net.hoses.has(W)) return hoses.push([pts, i]);
     looks[plain ? (B.lv[net] ? "hi" : "lo") : "ink"].push(pts);
     if (T && !plain && Math.abs(T.flow[i]) > 1e-6) live.push([pts, i]);
   });
@@ -1062,6 +1109,7 @@ function drawCircuit(m, dt) {
   };
   const lw = Math.max(0.6, Math.min(2, k * 0.1));
   stroke(looks.sel, "rgba(213,63,140,0.35)", lw + 6);
+  drawHoses(hoses, T, dt, k);
   stroke(looks.lo, LOW, lw);
   stroke(looks.ink, show ? LOW : INK, lw);
   stroke(looks.hi, HIGH, lw * 1.25);
@@ -1149,11 +1197,23 @@ function drawDraft(m, k) {
 }
 function drawTapWater(m) {
   if (ckt.path.length || !ckt.drops.length) return;
-  octx.fillStyle = "rgba(86,140,196,0.85)";
+  // each drop is drawn as far as it falls in a hundredth of a second, so a quick jet
+  // is a smooth stream and a slow drip is round
+  octx.lineCap = "round";
+  const wide = Math.max(2.5, Math.min(6, 0.05 * m.scale)),
+    all = new Path2D();
   for (const d of ckt.drops) {
-    const [x, y] = m.px(d.x, d.y);
-    octx.fillRect(x - 1.5, y - 2.5, 3, 5);
+    const [x, y] = m.px(d.x, d.y),
+      [a, b] = m.px(d.x - 0.011 * d.vx, d.y - 0.011 * d.vy);
+    all.moveTo(x, y);
+    all.lineTo(a + 0.01, b);
   }
+  octx.strokeStyle = "rgba(74,134,196,0.8)";
+  octx.lineWidth = wide;
+  octx.stroke(all);
+  octx.strokeStyle = "rgba(205,229,248,0.9)";
+  octx.lineWidth = wide * 0.35;
+  octx.stroke(all);
 }
 /** a dashed belt from a motor to what it turns */
 function drawLinks(m) {
@@ -1658,13 +1718,15 @@ function drawComp(m, c, k) {
     Y > calcHost.clientHeight + far
   )
     return;
-  if (c.type === "tub") return; // drawn behind everything that stands in it
+  if (c.type === "tub" || c.type === "wtank") return; // drawn behind everything that stands in it
   if (c.type.startsWith("lev")) return drawLev(c, X, Y, k);
   if (c.type === "gascyl") return drawGas(c, X, Y, k);
   if (Optics.has(c)) return drawOptic(c, X, Y, m);
+  if (c.type === "tunnel") return Tunnel.draw(c, X, Y, k, m.dt ?? 0);
   const S = stateOf(c),
     [a, b] = TURN[(c.r ?? 0) % 4],
     on = ckt.sel.has(c.id);
+  if (c.type === "pgauge" && S) S.p = Hydro.pressure(c, 0);
   octx.save();
   octx.transform(a * k, -b * k, -b * k, -a * k, X, Y);
   octx.lineWidth = Math.min(Math.max(0.09, 0.8 / k), 2.4 / k);
@@ -1730,7 +1792,21 @@ function words(m, c, S, X, Y, k, hx, hy) {
   octx.fillStyle = "#4a5568";
   const t = shortValue(c, S);
   if (!t) return;
-  if ((c.r ?? 0) % 2 && Circuit.pinsOf(c).length === 2) {
+  if (
+    c.type === "standpipe" ||
+    c.type === "jack" ||
+    (c.type === "pump" && (c.r ?? 0) % 2)
+  ) {
+    // tall things: the words go beside the water
+    octx.textAlign = "left";
+    say(
+      t,
+      X + (c.type === "standpipe" ? 0.5 : hx + 0.2) * k,
+      Y - k * 0.5,
+      0.65
+    );
+    octx.textAlign = "center";
+  } else if ((c.r ?? 0) % 2 && Circuit.pinsOf(c).length === 2) {
     // a part standing up has its wire below it: the words go beside it
     octx.textAlign = "left";
     say(t, X + (hy + 0.3) * k, Y, 0.65);
@@ -1814,6 +1890,7 @@ function shortValue(c, S) {
   const p = c.props,
     B = ckt.board,
     b = ckt.at?.get(prefix() + c.id);
+  if (Hydro.has(c)) return hydroWord(c);
   switch (c.type) {
     case "battery":
     case "ac":
@@ -1961,6 +2038,7 @@ function circuitPanel(section, para) {
   levelPanel(c, box, button, row);
   gasPanel(c, box, button, row);
   opticPanel(c, box, button, row);
+  windPanel(c, row);
   matterPanel(c, box, button, row);
   if (c.type.startsWith("lev")) levPanel(c, box, button);
   box.append(table);
@@ -2011,6 +2089,8 @@ function circuitLive() {
     const lines = [];
     if (c) matterLive(c, S, lines);
     if (c) opticLive(c, lines);
+    if (c) hydroLive(c, lines);
+    if (c) windLive(c, lines);
     el.textContent = lines.join("\n");
     return;
   }
@@ -2046,12 +2126,43 @@ function circuitLive() {
       lines.push(`pin ${k + 1}    ${short(B.V[b.n[k]], "V")}  ${short(i, "A")}`)
     );
   opticLive(c, lines);
+  hydroLive(c, lines);
+  windLive(c, lines);
   levelLive(c, S, lines);
   matterLive(c, S, lines);
   el.textContent = lines.join("\n");
 }
 const CKT_HELP = {
   battery: "The long line is +.",
+  ac: "Its voltage swings from + to − and back, as many times a second as its frequency.",
+  resistor:
+    "Turns current into heat. The same voltage pushes half the current through twice the resistance.",
+  capacitor:
+    "Two plates that store charge. No charge crosses the gap, so a steady current stops.",
+  inductor:
+    "Its field stores energy, and keeps the current from changing at once. Cut the current and it makes a spark.",
+  lamp: "Its thread glows from its own heat, and resists far more hot than cold.",
+  fuse: "Melts when more than its rating flows for long enough, and saves the rest.",
+  ammeter:
+    "Shows the current through it. Put it in the line: it hardly resists.",
+  voltmeter:
+    "Shows the voltage between its ends. Put it across a part: it takes hardly any current.",
+  ground: "Its wire is called 0 volts. All of them are one wire.",
+  ldr: "Light frees charge in it: the brighter, the less it resists.",
+  diode: "Lets current through one way, once some 0.6 V push it.",
+  led: "A diode that gives light. It wants a resistor in line, or it takes too much.",
+  clock: "Goes on and off by itself.",
+  not: "On when its input is off.",
+  and: "On when both inputs are on.",
+  or: "On when at least one input is on.",
+  nand: "Off only when both inputs are on. Every other gate can be built from it.",
+  nor: "On only when both inputs are off.",
+  xor: "On when just one input is on.",
+  rom: "Gives the number stored at the address on its left pins.",
+  ram: "Keeps numbers: it stores one when told to write, and gives back the one asked for.",
+  hex: "Shows the number on its four pins as one digit, 0 to F.",
+  screen: "Dots, a row for each number it is sent.",
+  high: "Always on: 5 V.",
   solar:
     "The left pin is +. Set the sunlight on the left of the page; lamps nearby count too.",
   teg: "Plutonium's decay heat, turned into current by a thermocouple; what it cannot turn leaves as heat.",

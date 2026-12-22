@@ -283,7 +283,36 @@ Left out: a second collision of the same electron, wavelengths silicon handles
 unevenly, the γ rays a counter would also see now and then, and slowing neutrons
 down (the core counts them as slow already).
 
-### Lightning and shocks
+### Water and wind
+
+**Pipes** (`pipes.js`). Hoses are drawn like wires. Each joint has one total pressure
+(pressure, speed and height together), and all joints are solved at once by Newton's method,
+with the inertia of the water in the pipes. Friction is Darcy and Weisbach's, with the factor
+of Colebrook and White. Tanks, water main, intake, pipe, valve, one-way valve, gear pump,
+venturi tube, glass tubes, gauge, flow meter, nozzle and water lift. The pump sits in a
+circuit and in the water at once; a jet turns the old water turbine, fills tubs and wets
+circuits.
+
+| Checked against                               | Known       | Here        |
+| --------------------------------------------- | ----------- | ----------- |
+| Friction factor at Re 10⁵, smooth             | 0.01799     | 0.01799     |
+| Jet from a tank (Torricelli, with its losses) | 6.86751 m/s | 6.86750 m/s |
+| Water swinging between two tanks              | 7.545 s     | 7.546 s     |
+| Pump: shaft power against water power         | 7.9361 W    | 7.9361 W    |
+
+**Flow tunnel** (`tunnel-worker.js`, `wind.js`). The Navier–Stokes equations in two
+dimensions, off the page's thread: lattice Boltzmann, 36 000 cells, Reynolds numbers from 1 to
+1000, six bodies. Drag, lift and the wake's beat are measured, not looked up. Against the
+published cylinder in a channel (Schäfer and Turek, Re 100): beat 0.302 (0.295 to 0.305), top
+drag 3.28 (3.22 to 3.24). Re 20: drag 5.76
+(5.58).
+
+**Wind turbine**. Its torque comes from the blades, ring by ring (blade element momentum
+theory). It takes 45.5 % of the wind at best; 59.3 % is the limit for any wheel.
+
+Water is incompressible here: no water hammer, and no boiling where the pressure falls low.
+
+## Lightning and shocks
 
 `circuit-lightning.js`. A charged dome or a storm cloud lets go when the air
 breaks down, and the bolt grows by the dielectric breakdown model: Laplace's

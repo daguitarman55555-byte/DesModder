@@ -710,14 +710,15 @@ const Circuit = (() => {
     return out;
   }
 
+  /** parts with a coil on a shaft */
+  const SPINS = new Set(["motor", "turbine", "pump", "windmill"]);
   /** a part's memory at the start */
   function fresh(c) {
     const p = c.props,
       S = { i: 0, v: 0, f: 0, W: 0, heat: 0 };
     if (c.type === "capacitor") S.y = p.v0;
     if (c.type === "inductor" || c.type === "relay") S.y = 0;
-    if (c.type === "motor" || c.type === "turbine")
-      Object.assign(S, { y: 0, om: 0, th: 0, bar: 0 });
+    if (SPINS.has(c.type)) Object.assign(S, { y: 0, om: 0, th: 0, bar: 0 });
     if (c.type === "coil") {
       wind(c);
       S.y = 0;
@@ -1154,6 +1155,8 @@ const Circuit = (() => {
                 break;
               }
               case "motor":
+              case "pump":
+              case "windmill":
               case "turbine": {
                 const { L, R, K } = c.props,
                   k = 1 + (dh * R) / L;
@@ -1497,6 +1500,8 @@ const Circuit = (() => {
         case "coil":
         case "relay":
         case "motor":
+        case "pump":
+        case "windmill":
         case "turbine":
           return S.y;
         case "diode":
@@ -1722,8 +1727,7 @@ const Circuit = (() => {
           c.type === "inductor" ||
           c.type === "coil" ||
           c.type === "relay" ||
-          c.type === "motor" ||
-          c.type === "turbine"
+          SPINS.has(c.type)
         ) {
           heat += (p.R ?? p.r) * i * i;
           if (p.K) shaft += p.K * S.om * i;
@@ -1777,6 +1781,7 @@ const Circuit = (() => {
         return [S.y, -S.y, a + b, -a, -b];
       }
       const i = this.current(c);
+      if (c.type === "pump") return [i, -i, 0, 0];
       if (c.type === "gascyl") {
         const j = (S.shut === false ? 1e-9 : 1e3) * this.v(c, 2, 3);
         return [i, -i, j, -j];
@@ -1785,6 +1790,7 @@ const Circuit = (() => {
     }
   }
   return {
+    SPINS,
     PARTS,
     LOGIC,
     DEV,
