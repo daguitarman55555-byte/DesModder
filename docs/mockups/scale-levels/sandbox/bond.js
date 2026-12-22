@@ -1,0 +1,813 @@
+// Quantum, in one dimension: one particle's wavefunction ψ(x, t) under any potential you build from
+// pieces. Schrödinger's equation is stepped by the split-step Fourier method (Strang splitting; the
+// kinetic part is exact in Fourier space). Packets that reach either edge are absorbed and counted,
+// so reflection and transmission are measured; for one simple piece they are checked against the
+// exact formula averaged over the packet's own spread of momenta. Atomic units inside.
+(() => {
+  const EH = 27.211386245988, // Hartree in eV
+    TAU = 2.4188843265857e-17, // atomic unit of time, s
+    NM = 1e-9 / A0, // a0 per nm
+    N = 2048;
+  const MASS = {
+    e: [1, "electron"],
+    mu: [206.768283, "muon"],
+    p: [1836.15267343, "proton"],
+    n: [1838.68366173, "neutron"],
+  };
+  const fftPlan = (() => {
+    const lev = Math.log2(N),
+      cos = new Float64Array(N / 2),
+      sin = new Float64Array(N / 2),
+      rev = new Uint32Array(N);
+    for (let i = 0; i < N / 2; i++) {
+      cos[i] = Math.cos((2 * Math.PI * i) / N);
+      sin[i] = Math.sin((2 * Math.PI * i) / N);
+    }
+    for (let i = 0; i < N; i++) {
+      let r = 0;
+      for (let b = 0; b < lev; b++) r |= ((i >> b) & 1) << (lev - 1 - b);
+      rev[i] = r;
+    }
+    return { cos, sin, rev };
+  })();
+  function fft(re, im, inv) {
+    const { cos, sin, rev } = fftPlan;
+    for (let i = 0; i < N; i++) {
+      const j = rev[i];
+      if (j > i) {
+        [re[i], re[j]] = [re[j], re[i]];
+        [im[i], im[j]] = [im[j], im[i]];
+      }
+    }
+    for (let size = 2; size <= N; size *= 2) {
+      const half = size / 2,
+        st = N / size;
+      for (let i = 0; i < N; i += size)
+        for (let j = 0; j < half; j++) {
+          const k = j * st,
+            wr = cos[k],
+            wi = inv ? sin[k] : -sin[k],
+            a = i + j,
+            b = a + half,
+            tr = re[b] * wr - im[b] * wi,
+            ti = re[b] * wi + im[b] * wr;
+          re[b] = re[a] - tr;
+          im[b] = im[a] - ti;
+          re[a] += tr;
+          im[a] += ti;
+        }
+    }
+    if (inv)
+      for (let i = 0; i < N; i++) {
+        re[i] /= N;
+        im[i] /= N;
+      }
+  }
+  const PIECE = {
+    barrier: { name: "Barrier", d: { w: 0.15, V: 6 } },
+    well: { name: "Square well", d: { w: 0.6, V: -8 } },
+    step: { name: "Step up", d: { V: 3 } },
+    harm: { name: "Harmonic well (spring)", d: { hw: 1.5 } },
+    morse: { name: "Morse well (a chemical bond)", d: { D: 4.75, a: 19.4 } },
+    spike: { name: "Thin spike (nearly a δ)", d: { w: 0.012, V: 80 } },
+    dwell: { name: "Double well", d: { w: 0.35, sep: 0.5, V: -6 } },
+    atom: { name: "1D atom (soft Coulomb)", d: { Z: 1 } },
+    ramp: { name: "Electric field region", d: { w: 2, F: 2 } },
+    lattice: {
+      name: "Crystal lattice (Kronig–Penney)",
+      d: { n: 8, per: 0.25, w: 0.08, V: 5 },
+    },
+    wall: { name: "Hard wall", d: { w: 0.05, V: 1000 } },
+    absorb: { name: "Absorber (a counter)", d: { w: 0.4 } },
+    detect: { name: "Detector window", d: { w: 0.3 } },
+  };
+  const BO = {
+    name: "Bond",
+    view: 4e-9,
+    o: { warp: 0.5, mass: "e", re: true },
+    pieces: [],
+    t: 0,
+    items: [
+      ...Object.entries(PIECE).map(([k, v]) => ({
+        k,
+        name: v.name,
+        g: ["absorb", "detect"].includes(k) ? "Measuring" : "Potential pieces",
+        help: "tap where it goes along the line",
+      })),
+      {
+        k: "packet",
+        name: "Wave packet",
+        g: "The particle",
+        help: "tap: 5 eV to the right; drag: sideways sets its direction and energy",
+      },
+      {
+        k: "ground",
+        name: "Ground state of what is here",
+        g: "The particle",
+        help: "ψ becomes the lowest eigenstate",
+      },
+      {
+        k: "first",
+        name: "First excited state",
+        g: "The particle",
+        help: "ψ becomes the next eigenstate",
+      },
+      {
+        k: "mix",
+        name: "Ground + first excited, mixed",
+        g: "The particle",
+        help: "a superposition: it sloshes, or tunnels back and forth",
+      },
+    ],
+    clock() {
+      return `1 s on screen = ${SB.si(this.o.warp * 1e-15, "s")}${this.slowed ? " (slowed to keep up)" : ""}`;
+    },
+    env() {
+      return [
+        {
+          label: "time warp (fs per second)",
+          min: 0.01,
+          max: 1000,
+          log: true,
+          k: "warp",
+          f: (v) => SB.si(v * 1e-15, "s"),
+        },
+        {
+          label: "the particle",
+          select: Object.entries(MASS).map(([k, v]) => [k, v[1]]),
+          k: "mass",
+          reset: false,
+          set: (v) => {
+            this.o.mass = v;
+            this.build();
+          },
+        },
+        {
+          label: "box width (resets ψ)",
+          min: 0.5e-9,
+          max: 40e-9,
+          log: true,
+          get: () => this.view,
+          set: (v) => {
+            this.view = v;
+            this.grid();
+          },
+          f: (v) => SB.si(v, "m"),
+        },
+        { label: "draw Re ψ too", check: true, k: "re" },
+      ];
+    },
+    m() {
+      return MASS[this.o.mass][0];
+    },
+    grid() {
+      this.L = this.view / A0;
+      this.dx = this.L / N;
+      this.x = Float64Array.from(
+        { length: N },
+        (_, i) => -this.L / 2 + (i + 0.5) * this.dx
+      );
+      this.re = new Float64Array(N);
+      this.im = new Float64Array(N);
+      this.absL = this.absR = 0;
+      this.t = 0;
+      this.launched = null;
+      this.build();
+    },
+    clear() {
+      this.pieces = [];
+      this.grid();
+    },
+    V0(p, x) {
+      // one piece's potential in hartree at x (a0); its parameters are in eV and nm
+      const X = x / NM - p.x,
+        e = (v) => v / EH;
+      switch (p.k) {
+        case "barrier":
+        case "well":
+        case "wall":
+        case "spike":
+          return Math.abs(X) < p.w / 2 ? e(p.V) : 0;
+        case "step":
+          return X > 0 ? e(p.V) : 0;
+        case "harm": {
+          const w = p.hw / EH; // ħω in hartree, ω in atomic units
+          return 0.5 * this.m() * w * w * (X * NM) ** 2;
+        }
+        case "morse":
+          return e(p.D) * (1 - Math.exp((-p.a / 10) * X * 10)) ** 2 - e(p.D);
+        case "dwell":
+          return Math.abs(Math.abs(X) - p.sep / 2) < p.w / 2 ? e(p.V) : 0;
+        case "atom":
+          return -p.Z / Math.sqrt((X * NM) ** 2 + 2);
+        case "ramp":
+          return e(p.F * Math.max(-p.w / 2, Math.min(p.w / 2, X))); // an electron's energy eFx, flat outside the plates
+        case "lattice": {
+          const u = X / p.per + p.n / 2;
+          if (u < 0 || u > p.n) return 0;
+          return Math.abs(u - Math.floor(u) - 0.5) * p.per < p.w / 2
+            ? e(p.V)
+            : 0;
+        }
+      }
+      return 0;
+    },
+    build() {
+      if (!this.x) return;
+      const m = this.m();
+      this.V = Float64Array.from(this.x, (x) =>
+        this.pieces.reduce((s, p) => s + this.V0(p, x), 0)
+      );
+      // absorbers: the box edges always, and any absorber pieces; W(x) grows as a parabola into the layer
+      this.W = new Float64Array(N);
+      this.side = new Int8Array(N);
+      const edge = 0.08 * this.L;
+      for (let i = 0; i < N; i++) {
+        const x = this.x[i],
+          d = Math.min(x + this.L / 2, this.L / 2 - x);
+        if (d < edge) {
+          this.W[i] = 0.2 * ((edge - d) / edge) ** 2;
+          this.side[i] = x < 0 ? -1 : 1;
+        }
+        for (const p of this.pieces)
+          if (p.k === "absorb" && Math.abs(x / NM - p.x) < p.w / 2) {
+            this.W[i] += 0.1 * (1 - ((2 * (x / NM - p.x)) / p.w) ** 2);
+            this.side[i] = 2;
+          }
+      }
+      this.kk = Float64Array.from(
+        { length: N },
+        (_, j) => (2 * Math.PI * (j < N / 2 ? j : j - N)) / this.L
+      );
+      this.dt = 0.02 * Math.max(1, Math.sqrt(m));
+      const dt = this.dt;
+      this.kc = new Float64Array(N);
+      this.ks = new Float64Array(N);
+      for (let j = 0; j < N; j++) {
+        const ph = (-(this.kk[j] ** 2) / (2 * m)) * dt;
+        this.kc[j] = Math.cos(ph);
+        this.ks[j] = Math.sin(ph);
+      }
+      this.vc = Float64Array.from(this.V, (v) => Math.cos((-v * dt) / 2));
+      this.vs = Float64Array.from(this.V, (v) => Math.sin((-v * dt) / 2));
+      this.wa = Float64Array.from(this.W, (w) => Math.exp((-w * dt) / 2));
+    },
+    halfV() {
+      const { re, im, vc, vs, wa, side } = this;
+      for (let i = 0; i < N; i++) {
+        if (wa[i] < 1) {
+          const before = re[i] * re[i] + im[i] * im[i],
+            lost = before * (1 - wa[i] * wa[i]) * this.dx;
+          if (side[i] === -1) this.absL += lost;
+          else if (side[i] === 1) this.absR += lost;
+          else this.absM = (this.absM ?? 0) + lost;
+        }
+        const a = re[i] * vc[i] - im[i] * vs[i],
+          b = re[i] * vs[i] + im[i] * vc[i];
+        re[i] = a * wa[i];
+        im[i] = b * wa[i];
+      }
+    },
+    step(dt) {
+      if (!this.re) this.grid();
+      const steps = Math.min(
+        400,
+        Math.round((dt * this.o.warp * 1e-15) / TAU / this.dt)
+      );
+      const { re, im, kc, ks } = this;
+      const t0 = performance.now();
+      this.slowed = false;
+      for (let s = 0; s < steps; s++) {
+        // a frame budget: past 14 ms the clock runs slower rather than the page stuttering
+        if ((s & 7) === 7 && performance.now() - t0 > 14) {
+          this.slowed = true;
+          break;
+        }
+        this.halfV();
+        fft(re, im, false);
+        for (let j = 0; j < N; j++) {
+          const a = re[j] * kc[j] - im[j] * ks[j];
+          im[j] = re[j] * ks[j] + im[j] * kc[j];
+          re[j] = a;
+        }
+        fft(re, im, true);
+        this.halfV();
+        this.t += this.dt;
+      }
+    },
+    norm() {
+      let n = 0;
+      for (let i = 0; i < N; i++) n += this.re[i] ** 2 + this.im[i] ** 2;
+      return n * this.dx;
+    },
+    renorm() {
+      const n = Math.sqrt(this.norm());
+      if (!n) return;
+      for (let i = 0; i < N; i++) {
+        this.re[i] /= n;
+        this.im[i] /= n;
+      }
+      this.absL = this.absR = this.absM = 0;
+    },
+    eigen(k) {
+      // the k-th eigenstate of the finite-difference Hamiltonian: Sturm bisection, then inverse iteration
+      const m = this.m(),
+        d = Float64Array.from(this.V, (v) => v + 1 / (m * this.dx * this.dx)),
+        e = -1 / (2 * m * this.dx * this.dx),
+        count = (lam) => {
+          let c = 0,
+            q = d[0] - lam;
+          if (q < 0) c++;
+          for (let i = 1; i < N; i++) {
+            q = d[i] - lam - (e * e) / (q || 1e-300);
+            if (q < 0) c++;
+          }
+          return c;
+        };
+      let lo = Math.min(...this.V) - 1,
+        hi = Math.max(...this.V) + 4 / (m * this.dx * this.dx);
+      for (let it = 0; it < 200; it++) {
+        const mid = (lo + hi) / 2;
+        if (count(mid) > k) hi = mid;
+        else lo = mid;
+      }
+      const lam = (lo + hi) / 2 + 1e-12;
+      let v = new Float64Array(N).fill(1);
+      for (let it = 0; it < 4; it++) {
+        // solve (H − λ)w = v with the Thomas algorithm
+        const c2 = new Float64Array(N),
+          r = new Float64Array(N);
+        let b = d[0] - lam;
+        c2[0] = e / b;
+        r[0] = v[0] / b;
+        for (let i = 1; i < N; i++) {
+          b = d[i] - lam - e * c2[i - 1];
+          c2[i] = e / b;
+          r[i] = (v[i] - e * r[i - 1]) / b;
+        }
+        for (let i = N - 2; i >= 0; i--) r[i] -= c2[i] * r[i + 1];
+        const s = Math.sqrt(r.reduce((a, x) => a + x * x, 0) * this.dx);
+        v = r.map((x) => x / s);
+      }
+      return { E: lam, v };
+    },
+    place(k, x, y, dx, dy, dragged) {
+      const X = x / 1e-9;
+      if (PIECE[k]) {
+        this.pieces.push({ k, x: X, ...structuredClone(PIECE[k].d) });
+        this.build();
+        if (k === "detect") this.pieces[this.pieces.length - 1].msg = "";
+      } else if (k === "packet") {
+        const E = dragged ? 40 * (Math.abs(dx) / (this.view / 2)) ** 2 : 5,
+          dir = dragged ? Math.sign(dx) || 1 : 1;
+        this.addPacket(X, 0.1, E, dir);
+      } else if (k === "ground" || k === "first" || k === "mix") {
+        const a = this.eigen(0),
+          b = this.eigen(1);
+        for (let i = 0; i < N; i++) {
+          this.re[i] =
+            k === "ground"
+              ? a.v[i]
+              : k === "first"
+                ? b.v[i]
+                : (a.v[i] + b.v[i]) / Math.SQRT2;
+          this.im[i] = 0;
+        }
+        this.renorm();
+        this.eig = [a.E, b.E];
+        this.launched = null;
+      }
+    },
+    addPacket(X, s, E, dir) {
+      const k0 = dir * Math.sqrt(2 * this.m() * (E / EH)),
+        x0 = X * NM,
+        sx = s * NM;
+      const had = this.norm() > 1e-9;
+      for (let i = 0; i < N; i++) {
+        const u = (this.x[i] - x0) / sx,
+          g = Math.exp((-u * u) / 4),
+          ph = k0 * this.x[i];
+        this.re[i] += g * Math.cos(ph);
+        this.im[i] += g * Math.sin(ph);
+      }
+      this.renorm();
+      this.launched = had ? null : { E, k0, sk: 1 / (2 * sx) };
+    },
+    measure(p) {
+      // a position measurement over the window: it clicks with probability ∫|ψ|²; ψ then collapses
+      let P = 0;
+      const inW = (x) => Math.abs(x / NM - p.x) < p.w / 2;
+      for (let i = 0; i < N; i++)
+        if (inW(this.x[i])) P += (this.re[i] ** 2 + this.im[i] ** 2) * this.dx;
+      const n = this.norm(),
+        click = Math.random() < P / n;
+      for (let i = 0; i < N; i++)
+        if (inW(this.x[i]) !== click) {
+          this.re[i] = 0;
+          this.im[i] = 0;
+        }
+      this.renorm();
+      p.msg = `${click ? "click: it is here" : "no click: it is elsewhere"} (chance was ${((100 * P) / n).toFixed(1)}%)`;
+      this.launched = null;
+    },
+    expect() {
+      const { re, im, x, dx, V } = this;
+      let n = 0,
+        mx = 0,
+        mx2 = 0,
+        ev = 0;
+      for (let i = 0; i < N; i++) {
+        const r = re[i] ** 2 + im[i] ** 2;
+        n += r;
+        mx += r * x[i];
+        mx2 += r * x[i] * x[i];
+        ev += r * V[i];
+      }
+      const R = Float64Array.from(re),
+        I = Float64Array.from(im);
+      fft(R, I, false);
+      let nk = 0,
+        mk = 0,
+        mk2 = 0;
+      for (let j = 0; j < N; j++) {
+        const r = R[j] ** 2 + I[j] ** 2,
+          k = this.kk[j];
+        nk += r;
+        mk += r * k;
+        mk2 += r * k * k;
+      }
+      const X = mx / n,
+        P = mk / nk;
+      return {
+        norm: n * dx,
+        x: X,
+        dx: Math.sqrt(Math.max(0, mx2 / n - X * X)),
+        p: P,
+        dp: Math.sqrt(Math.max(0, mk2 / nk - P * P)),
+        E: mk2 / nk / (2 * this.m()) + ev / n,
+      };
+    },
+    exactT() {
+      // one barrier, well, spike or step and one packet: T averaged over the packet's Gaussian momenta
+      const P = this.pieces.filter((p) => !["absorb", "detect"].includes(p.k));
+      if (
+        P.length !== 1 ||
+        !this.launched ||
+        !["barrier", "well", "spike", "step"].includes(P[0].k)
+      )
+        return null;
+      const p = P[0],
+        m = this.m(),
+        V = p.V / EH,
+        a = (p.w ?? 0) * NM,
+        { k0, sk } = this.launched;
+      let num = 0,
+        den = 0;
+      for (let i = -400; i <= 400; i++) {
+        const k = k0 + (i / 100) * sk,
+          w = Math.exp(-0.5 * ((k - k0) / sk) ** 2),
+          E = (k * k) / (2 * m);
+        if (Math.sign(k) !== Math.sign(k0) || E <= 0) continue;
+        let T;
+        if (p.k === "step")
+          T =
+            E > V
+              ? (4 * Math.abs(k) * Math.sqrt(2 * m * (E - V))) /
+                (Math.abs(k) + Math.sqrt(2 * m * (E - V))) ** 2
+              : 0;
+        else if (E < V) {
+          const ka = Math.sqrt(2 * m * (V - E)) * a;
+          T = 1 / (1 + (V * V * Math.sinh(ka) ** 2) / (4 * E * (V - E)));
+        } else {
+          const qa = Math.sqrt(2 * m * (E - V)) * a;
+          T =
+            E === V
+              ? 1 / (1 + (m * V * a * a) / 2)
+              : 1 / (1 + (V * V * Math.sin(qa) ** 2) / (4 * E * (E - V)));
+        }
+        num += w * T;
+        den += w;
+      }
+      return num / den;
+    },
+    pick(x, y, s) {
+      const X = x / 1e-9;
+      let best = null,
+        bd = 14 / (s * 1e-9);
+      for (const p of this.pieces) {
+        const d = Math.abs(p.x - X);
+        if (d < bd) [bd, best] = [d, p];
+      }
+      return best;
+    },
+    move(p, x) {
+      p.x = x / 1e-9;
+      this.build();
+    },
+    remove(p) {
+      this.pieces = this.pieces.filter((q) => q !== p);
+      this.build();
+    },
+    props(p) {
+      const R = (label, k, min, max, unit, log) => ({
+        label,
+        min,
+        max,
+        log,
+        get: () => p[k],
+        set: (v) => {
+          p[k] = v;
+          this.build();
+        },
+        f: (v) => `${+v.toPrecision(4)} ${unit}`,
+      });
+      const out = [];
+      if ("V" in p)
+        out.push(
+          R(
+            "height (negative: a well)",
+            "V",
+            -50,
+            p.k === "wall" ? 5000 : 100,
+            "eV"
+          )
+        );
+      if ("w" in p) out.push(R("width", "w", 0.005, 5, "nm", true));
+      if ("hw" in p) out.push(R("spacing ħω", "hw", 0.05, 20, "eV", true));
+      if ("D" in p)
+        out.push(
+          R("depth D", "D", 0.1, 20, "eV", true),
+          R("stiffness a", "a", 2, 60, "/nm", true)
+        );
+      if ("sep" in p) out.push(R("separation", "sep", 0.05, 3, "nm", true));
+      if ("Z" in p) out.push(R("charge Z", "Z", 0.2, 5, "", false));
+      if ("F" in p) out.push(R("field", "F", -20, 20, "V/nm", false));
+      if ("per" in p)
+        out.push(
+          R("period", "per", 0.05, 1, "nm", true),
+          R("number of cells", "n", 2, 30, "", false)
+        );
+      if (p.k === "detect")
+        out.push({ label: "Measure now", button: () => this.measure(p) });
+      return out;
+    },
+    draw(c, W, H, s) {
+      if (!this.re) this.grid();
+      const sx = (x) => W / 2 + x * A0 * s,
+        base = H * 0.62,
+        Vs = this.V,
+        vmax = Math.max(
+          1,
+          ...Array.from(Vs, (v) => Math.min(Math.abs(v) * EH, 60))
+        ),
+        ev = (H * 0.32) / vmax; // pixels per eV
+      // the potential
+      c.fillStyle = "rgba(160,174,192,.25)";
+      c.strokeStyle = "#4a5568";
+      c.lineWidth = 1.5;
+      c.beginPath();
+      c.moveTo(sx(this.x[0]), base);
+      for (let i = 0; i < N; i += 2)
+        c.lineTo(
+          sx(this.x[i]),
+          base - Math.max(-60, Math.min(60, Vs[i] * EH)) * ev
+        );
+      c.lineTo(sx(this.x[N - 1]), base);
+      c.fill();
+      c.stroke();
+      c.strokeStyle = "#cbd5e0";
+      c.beginPath();
+      c.moveTo(0, base);
+      c.lineTo(W, base);
+      c.stroke();
+      // absorbing layers
+      c.fillStyle = "rgba(197,48,48,.06)";
+      for (let i = 0; i < N; i++)
+        if (this.W[i] > 0)
+          c.fillRect(
+            sx(this.x[i]) - 1,
+            base - H * 0.4,
+            Math.max(1, this.dx * A0 * s) + 1,
+            H * 0.5
+          );
+      // |ψ|² and Re ψ
+      let mx = 1e-30;
+      for (let i = 0; i < N; i++)
+        mx = Math.max(mx, this.re[i] ** 2 + this.im[i] ** 2);
+      const ex = this.expect(),
+        Eline = base - ex.E * EH * ev,
+        amp = H * 0.28;
+      c.fillStyle = "rgba(49,130,206,.35)";
+      c.strokeStyle = "#2b6cb0";
+      c.beginPath();
+      c.moveTo(sx(this.x[0]), Eline);
+      for (let i = 0; i < N; i++)
+        c.lineTo(
+          sx(this.x[i]),
+          Eline - ((this.re[i] ** 2 + this.im[i] ** 2) / mx) * amp
+        );
+      c.lineTo(sx(this.x[N - 1]), Eline);
+      c.fill();
+      c.stroke();
+      if (this.o.re) {
+        c.strokeStyle = "rgba(197,48,48,.6)";
+        c.lineWidth = 1;
+        c.beginPath();
+        const sm = Math.sqrt(mx);
+        for (let i = 0; i < N; i++)
+          c.lineTo(sx(this.x[i]), Eline - (this.re[i] / sm) * amp * 0.5);
+        c.stroke();
+      }
+      c.setLineDash([5, 4]);
+      c.strokeStyle = "#2b6cb0";
+      c.beginPath();
+      c.moveTo(0, Eline);
+      c.lineTo(W, Eline);
+      c.stroke();
+      c.setLineDash([]);
+      SB.text(
+        c,
+        `⟨E⟩ = ${(ex.E * EH).toFixed(4)} eV`,
+        10,
+        Eline - 6,
+        "#2b6cb0",
+        11
+      );
+      for (const p of this.pieces) {
+        const x = W / 2 + p.x * 1e-9 * s;
+        if (p === this.sel) {
+          c.strokeStyle = "#3182ce";
+          c.lineWidth = 2;
+          c.strokeRect(x - 10, base - H * 0.42, 20, H * 0.48);
+        }
+        if (p.k === "detect" || p.k === "absorb") {
+          c.fillStyle =
+            p.k === "detect" ? "rgba(56,161,105,.12)" : "rgba(197,48,48,.1)";
+          c.fillRect(
+            x - (p.w * 1e-9 * s) / 2,
+            base - H * 0.42,
+            p.w * 1e-9 * s,
+            H * 0.5
+          );
+          SB.text(
+            c,
+            p.k === "detect"
+              ? p.msg || "detector: select it, then Measure"
+              : "absorber",
+            x - (p.w * 1e-9 * s) / 2,
+            base + 24,
+            p.k === "detect" ? "#2f855a" : "#c53030",
+            11
+          );
+        }
+      }
+      SB.text(
+        c,
+        `${MASS[this.o.mass][1]} · x in nm, energy in eV`,
+        10,
+        H - 14,
+        "#718096",
+        11
+      );
+    },
+    readout() {
+      if (!this.re) this.grid();
+      const e = this.expect(),
+        Tx = this.exactT(),
+        tot = e.norm + this.absL + this.absR + (this.absM ?? 0);
+      let h = `<h3>Quantum in 1D, built by you</h3><table>
+        <tr><td>still in the box</td><td class="num">${e.norm.toFixed(6)}</td></tr>
+        <tr><td>absorbed at the left · right edge</td><td class="num">${this.absL.toFixed(6)} · ${this.absR.toFixed(6)}</td></tr>
+        <tr><td>total probability (should be 1)</td><td class="num">${tot.toFixed(10)}</td></tr>
+        <tr><td>⟨E⟩</td><td class="num">${(e.E * EH).toFixed(6)} eV</td></tr>
+        <tr><td>⟨x⟩ · Δx</td><td class="num">${(e.x / NM).toFixed(4)} · ${(e.dx / NM).toFixed(4)} nm</td></tr>
+        <tr><td>Δx·Δp / (ħ/2), never below 1</td><td class="num">${(2 * e.dx * e.dp).toFixed(4)}</td></tr>
+        <tr><td>time</td><td class="num">${SB.si(this.t * TAU, "s")}</td></tr></table>`;
+      if (Tx !== null) {
+        const done = this.absL + this.absR > 0.98;
+        h += `<h3>Transmission</h3><table><tr><td>exact, averaged over the packet's momenta</td><td class="num">${Tx.toFixed(6)}</td></tr>
+          <tr><td>measured (right ÷ both edges)${done ? "" : ", still arriving"}</td><td class="num">${this.absL + this.absR > 0 ? (this.absR / (this.absL + this.absR)).toFixed(6) : "—"}</td></tr></table>`;
+      }
+      const hp = this.pieces.filter((p) => !["absorb", "detect"].includes(p.k));
+      if (hp.length === 1 && hp[0].k === "harm") {
+        const a = this.eigen(0),
+          b = this.eigen(1);
+        h += `<h3>Spring levels (n + ½)ħω</h3><table><tr><td>ground: exact · computed</td><td class="num">${(hp[0].hw / 2).toFixed(6)} · ${(a.E * EH).toFixed(6)} eV</td></tr><tr><td>first: exact · computed</td><td class="num">${(1.5 * hp[0].hw).toFixed(6)} · ${(b.E * EH).toFixed(6)} eV</td></tr></table>`;
+      }
+      if (this.eig)
+        h += `<p class="note">Lowest two levels here: ${(this.eig[0] * EH).toFixed(5)} and ${(this.eig[1] * EH).toFixed(5)} eV; a mix of them beats with period h/ΔE = ${SB.si(((2 * Math.PI) / (this.eig[1] - this.eig[0])) * TAU, "s")}.</p>`;
+      return (
+        h +
+        `<p class="note">The split-step method keeps total probability exactly (to rounding); the absorbers at the edges count what leaves. One particle in one dimension: two packets placed together are one particle in a superposition, not two particles.</p>`
+      );
+    },
+  };
+  BO.presets = [
+    [
+      "Tunnelling through a barrier",
+      () => {
+        BO.view = 4e-9;
+        BO.o.mass = "e";
+        BO.clear();
+        BO.pieces.push({ k: "barrier", x: 0.2, w: 0.15, V: 6 });
+        BO.build();
+        BO.addPacket(-0.9, 0.12, 5, 1);
+      },
+    ],
+    [
+      "Bouncing off a step",
+      () => {
+        BO.view = 4e-9;
+        BO.o.mass = "e";
+        BO.clear();
+        BO.pieces.push({ k: "step", x: 0.2, V: 3 });
+        BO.build();
+        BO.addPacket(-0.9, 0.12, 4, 1);
+      },
+    ],
+    [
+      "A packet swinging in a spring well",
+      () => {
+        BO.view = 4e-9;
+        BO.o.mass = "e";
+        BO.clear();
+        BO.pieces.push({ k: "harm", x: 0, hw: 1.5 });
+        BO.build();
+        BO.addPacket(
+          -0.5,
+          Math.sqrt(1 / (2 * (1.5 / EH))) / NM,
+          0.0001,
+          1
+        ); /* the ground state's own width: a coherent state */
+      },
+    ],
+    [
+      "Tunnelling back and forth in a double well",
+      () => {
+        BO.view = 3e-9;
+        BO.o.mass = "e";
+        BO.clear();
+        BO.pieces.push({ k: "dwell", x: 0, w: 0.35, sep: 0.55, V: -6 });
+        BO.build();
+        BO.place("mix", 0, 0, 0, 0, false);
+        BO.o.warp = 2;
+      },
+    ],
+    [
+      "Two barriers: some energies slip through (resonance)",
+      () => {
+        BO.view = 5e-9;
+        BO.o.mass = "e";
+        BO.clear();
+        BO.pieces.push(
+          { k: "barrier", x: -0.15, w: 0.1, V: 5 },
+          { k: "barrier", x: 0.15, w: 0.1, V: 5 }
+        );
+        BO.build();
+        BO.addPacket(-1.2, 0.25, 1.65, 1);
+      },
+    ],
+    [
+      "Bloch oscillation: a crystal in a field",
+      () => {
+        BO.view = 12e-9;
+        BO.o.mass = "e";
+        BO.o.warp = 20;
+        BO.clear();
+        BO.pieces.push(
+          { k: "lattice", x: 0, n: 36, per: 0.25, w: 0.08, V: 5 },
+          { k: "ramp", x: 0, w: 9, F: 0.25 }
+        );
+        BO.build();
+        BO.addPacket(0, 0.6, 0.0001, 1);
+      },
+    ],
+    [
+      "A bond vibrating (a proton in a Morse well)",
+      () => {
+        BO.view = 0.6e-9;
+        BO.o.mass = "p";
+        BO.o.warp = 20;
+        BO.clear();
+        BO.pieces.push({ k: "morse", x: -0.03, D: 4.75, a: 19.4 });
+        BO.build();
+        BO.addPacket(-0.015, 0.012, 0.0001, 1);
+      },
+    ],
+    [
+      "Where is it? A measurement collapses ψ",
+      () => {
+        BO.view = 4e-9;
+        BO.o.mass = "e";
+        BO.clear();
+        BO.pieces.push(
+          { k: "well", x: 0, w: 1.6, V: -10 },
+          { k: "detect", x: 0.4, w: 0.3, msg: "" }
+        );
+        BO.build();
+        BO.place("first", 0, 0, 0, 0, false);
+      },
+    ],
+  ];
+  SB.bond = BO;
+})();

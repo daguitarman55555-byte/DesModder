@@ -129,6 +129,10 @@ Rafael sent a German _Technische Mechanik_ exam sketch: m₁ in a channel carryi
 - **Preset:** "Rope, pulleys and a disk on a spring (exam sheet)". Energy balances to 3×10⁻⁴ J over 6 s. The worst moments, about 6×10⁻³ J, come where a rope snaps between slack and taut, since that change is not smooth.
 - **Rope tool:** drop "Rope" on its start, click each pulley or disk it runs over, then its end, and press Enter. The way it turns at each stop is worked out from the clicks, and it is tied unstretched as drawn.
 
+## Level switch
+
+Rafael picked a level switch in the builder (2026-12-21). The bar along the top reads Space · Human · Beam · Cells · Molecules · Atom · Bond · Nucleus. Human is this builder. Any other level opens the scale-levels mock-up over it in build mode, zoomed there with the powers-of-ten animation. Each of those levels has 16–22 parts to place and interact (see `../scale-levels/README.md`). Zooming back to the human level, from the bar or inside that page, hides it again and leaves the builder as it was.
+
 ## Not yet
 
 - Strings, a gas piston with heat flow, and optics (Rafael picked them; next round).

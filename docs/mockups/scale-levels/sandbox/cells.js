@@ -1,0 +1,1180 @@
+// Cells and colloids, 40 µm across, in water. Everything here is overdamped: drag beats inertia by
+// a million, so each particle's velocity is (force)/γ plus Brownian kicks of exactly the right size
+// (γ = 6πηa, D = kT/γ). Electrophoresis uses Henry's law with Ohshima's f(κa); particles that touch
+// stick with probability 1/W, W from the DLVO barrier (Reerink–Overbeek); stuck particles move as one.
+(() => {
+  const NA = 6.02214076e23,
+    MU0 = 4e-7 * Math.PI,
+    EPSW = 78.4 * EPS0;
+  const etaWater = (T) => 2.414e-5 * 10 ** (247.8 / (T - 140)); // Vogel fit for water, good to ~1% from 0 to 100 °C
+  const TY = {
+    silica: {
+      name: "Silica bead 1 µm",
+      a: 0.5e-6,
+      rho: 2000,
+      z: -40,
+      A: 0.8e-20,
+      col: ["#f7fafc", "#a0aec0"],
+    },
+    ps: {
+      name: "Plastic bead 1 µm",
+      a: 0.5e-6,
+      rho: 1050,
+      z: -50,
+      A: 1e-20,
+      col: ["#fefcbf", "#d69e2e"],
+    },
+    amine: {
+      name: "Amine bead (+ charge)",
+      a: 0.5e-6,
+      rho: 1050,
+      z: 40,
+      A: 1e-20,
+      col: ["#fed7d7", "#c53030"],
+    },
+    gold: {
+      name: "Gold nanoparticle 100 nm",
+      a: 50e-9,
+      rho: 19300,
+      z: -35,
+      A: 2.5e-19,
+      col: ["#fefcbf", "#b7791f"],
+    },
+    mag: {
+      name: "Magnetic bead 1 µm",
+      a: 0.5e-6,
+      rho: 1500,
+      z: -30,
+      A: 1e-20,
+      chi: 1,
+      col: ["#e2e8f0", "#2d3748"],
+    },
+    ecoli: {
+      name: "E. coli",
+      a: 0.8e-6,
+      rho: 1100,
+      z: -30,
+      A: 0.5e-20,
+      swim: 20e-6,
+      tumble: 1,
+      col: ["#c6f6d5", "#2f855a"],
+    },
+    mtb: {
+      name: "Magnetotactic bacterium",
+      a: 0.6e-6,
+      rho: 1100,
+      z: -30,
+      A: 0.5e-20,
+      swim: 40e-6,
+      mu: 1e-16,
+      col: ["#bee3f8", "#2c5282"],
+    },
+    rbc: {
+      name: "Red blood cell",
+      a: 2.8e-6,
+      rho: 1100,
+      z: -15,
+      A: 0.5e-20,
+      draw: 4e-6,
+      col: ["#feb2b2", "#c53030"],
+    },
+    yeast: {
+      name: "Yeast cell",
+      a: 2.5e-6,
+      rho: 1110,
+      z: -20,
+      A: 0.5e-20,
+      col: ["#fefcbf", "#975a16"],
+    },
+    vesicle: {
+      name: "Lipid vesicle 400 nm",
+      a: 0.2e-6,
+      rho: 1010,
+      z: -30,
+      A: 0.5e-20,
+      col: ["#faf5ff", "#805ad5"],
+    },
+    virus: {
+      name: "Virus 100 nm",
+      a: 50e-9,
+      rho: 1300,
+      z: -20,
+      A: 0.5e-20,
+      col: ["#e9d8fd", "#6b46c1"],
+    },
+    protein: {
+      name: "Protein 6 nm",
+      a: 3e-9,
+      rho: 1350,
+      z: -10,
+      A: 0.5e-20,
+      col: ["#c4f1f9", "#0987a0"],
+    },
+  };
+  const CE = {
+    name: "Cells",
+    view: 4e-5,
+    o: {
+      warp: 1,
+      T: 293.15,
+      etaW: true,
+      eta: 1e-3,
+      I: 1,
+      rhoF: 998,
+      grav: true,
+      earthB: false,
+    },
+    p: [],
+    f: [], // fields and walls
+    t: 0,
+    id: 0,
+    dsum: {},
+    items: [
+      ...Object.entries(TY).map(([k, v]) => ({
+        k,
+        name: v.name,
+        g: v.swim
+          ? "Swimmers"
+          : k === "rbc" || k === "yeast"
+            ? "Cells"
+            : "Particles",
+        help: `radius ${SB.si(v.a, "m")}, ζ ${v.z} mV`,
+      })),
+      {
+        k: "trap",
+        name: "Optical tweezers",
+        g: "Tools",
+        help: "a focused laser: a Gaussian well that holds a bead",
+      },
+      {
+        k: "elec",
+        name: "Electrodes",
+        g: "Tools",
+        help: "a uniform E field: charged particles drift (electrophoresis)",
+      },
+      {
+        k: "flow",
+        name: "Flow channel",
+        g: "Tools",
+        help: "a parabolic (Poiseuille) flow to the right",
+      },
+      { k: "wall", name: "Wall", g: "Tools", help: "drag to draw a wall" },
+      {
+        k: "post",
+        name: "Post",
+        g: "Tools",
+        help: "a round pillar flow and particles go around",
+      },
+      {
+        k: "sugar",
+        name: "Sugar source",
+        g: "Tools",
+        help: "a gradient E. coli swim up (chemotaxis)",
+      },
+      {
+        k: "heat",
+        name: "Laser heat spot",
+        g: "Tools",
+        help: "warms the water: faster jiggling, thermophoresis",
+      },
+      {
+        k: "magnet",
+        name: "Magnet particle",
+        g: "Tools",
+        help: "a 10 µm NdFeB grain: pulls magnetic beads, steers magnetotactic bacteria",
+      },
+    ],
+    clock() {
+      return `1 s on screen = ${this.o.warp.toFixed(2)} s (real time ×${this.o.warp.toFixed(2)})`;
+    },
+    eta(T) {
+      return this.o.etaW ? etaWater(T) : this.o.eta;
+    },
+    kappa() {
+      // inverse Debye length for a 1:1 salt of ionic strength I (mM = mol/m³)
+      return Math.sqrt((2 * NA * QE * QE * this.o.I) / (EPSW * KB * this.o.T));
+    },
+    env() {
+      return [
+        {
+          label: "time warp",
+          min: 0.05,
+          max: 20,
+          log: true,
+          k: "warp",
+          f: (v) => v.toFixed(2) + "×",
+        },
+        {
+          label: "temperature",
+          min: 273.2,
+          max: 363,
+          k: "T",
+          f: (v) => `${(v - 273.15).toFixed(1)} °C`,
+        },
+        {
+          label: "viscosity is water's at this temperature",
+          check: true,
+          k: "etaW",
+        },
+        ...(this.o.etaW
+          ? []
+          : [
+              {
+                label: "viscosity η",
+                min: 1e-4,
+                max: 1,
+                log: true,
+                k: "eta",
+                f: (v) => SB.si(v, "Pa s"),
+              },
+            ]),
+        {
+          label: "salt (ionic strength)",
+          min: 0.01,
+          max: 1000,
+          log: true,
+          k: "I",
+          f: (v) =>
+            `${SB.si(v * 1e-3, "M")} → Debye ${SB.si(1 / this.kappa(), "m")}`,
+        },
+        {
+          label: "liquid density",
+          min: 800,
+          max: 1500,
+          k: "rhoF",
+          f: (v) => v.toFixed(0) + " kg/m³",
+        },
+        {
+          label: `gravity (g = ${env.g.toFixed(2)} m/s²)`,
+          check: true,
+          k: "grav",
+        },
+        {
+          label: "Earth's magnetic field (50 µT, to the right)",
+          check: true,
+          k: "earthB",
+        },
+      ];
+    },
+    clear() {
+      this.p = [];
+      this.f = [];
+      this.t = 0;
+      this.dsum = {};
+    },
+    box() {
+      return [0.47 * this.view, 0.3 * this.view];
+    },
+    dragLabel(dx, dy) {
+      return SB.si(Math.hypot(dx, dy), "m");
+    },
+    add(k, x, y) {
+      const t = TY[k];
+      const q = {
+        id: this.id++,
+        k,
+        ...t,
+        x,
+        y,
+        th: Math.random() * 2 * Math.PI,
+        run: true,
+        mem: 0,
+        root: null,
+      };
+      q.root = q;
+      this.p.push(q);
+      return q;
+    },
+    place(k, x, y, dx, dy, dragged) {
+      const L = this.view;
+      if (TY[k]) {
+        const n = this.many ?? 1;
+        for (let i = 0; i < n; i++)
+          this.add(
+            k,
+            x + (n > 1 ? (Math.random() - 0.5) * L * 0.2 : 0),
+            y + (n > 1 ? (Math.random() - 0.5) * L * 0.12 : 0)
+          );
+      } else if (k === "trap") this.f.push({ k, x, y, U0: 40, w: 0.5e-6 });
+      else if (k === "elec")
+        this.f.push({ k, x, y, w: L * 0.5, h: L * 0.35, E: 1000 });
+      else if (k === "flow")
+        this.f.push({ k, x, y, w: L * 0.94, h: L * 0.25, u: 20e-6 });
+      else if (k === "post") this.f.push({ k, x, y, r: 2e-6 });
+      else if (k === "sugar") this.f.push({ k, x, y, c0: 1 });
+      else if (k === "heat") this.f.push({ k, x, y, dT: 15 });
+      else if (k === "magnet")
+        this.f.push({ k, x, y, m: 5e-10, ang: 0, r: 5e-6 });
+      else if (k === "wall") {
+        const [x2, y2] =
+          dragged && Math.hypot(dx, dy) > L * 0.02
+            ? [x + dx, y + dy]
+            : [x, y + L * 0.2];
+        this.f.push({
+          k,
+          x1: x,
+          y1: dragged ? y : y - L * 0.1,
+          x2,
+          y2: dragged ? y2 : y + L * 0.1,
+        });
+      }
+    },
+    // -------------------------------------------------- the fields every particle feels
+    Tat(x, y) {
+      let T = this.o.T;
+      for (const f of this.f)
+        if (f.k === "heat")
+          T += (f.dT * 2e-6) / Math.max(2e-6, Math.hypot(x - f.x, y - f.y)); // steady heat from a point: ΔT ∝ 1/r
+      return T;
+    },
+    Bat(x, y) {
+      let Bx = this.o.earthB ? 50e-6 : 0,
+        By = 0;
+      for (const f of this.f)
+        if (f.k === "magnet") {
+          const dx = x - f.x,
+            dy = y - f.y,
+            r = Math.max(Math.hypot(dx, dy), f.r),
+            ux = dx / r,
+            uy = dy / r,
+            mx = f.m * Math.cos(f.ang),
+            my = f.m * Math.sin(f.ang),
+            md = mx * ux + my * uy,
+            k = 1e-7 / r ** 3;
+          Bx += k * (3 * md * ux - mx);
+          By += k * (3 * md * uy - my);
+        }
+      return [Bx, By];
+    },
+    sugarAt(x, y) {
+      let c = 0;
+      for (const f of this.f)
+        if (f.k === "sugar")
+          c += (f.c0 * 2e-6) / Math.max(2e-6, Math.hypot(x - f.x, y - f.y)); // steady diffusion from a point: c ∝ 1/r
+      return c;
+    },
+    henry(a) {
+      // Henry's electrophoretic mobility with Ohshima's closed form for f(κa): 1 (Hückel) to 1.5 (Smoluchowski)
+      const ka = this.kappa() * a,
+        f = 1 + 1 / (2 * (1 + 2.5 / (ka * (1 + 2 * Math.exp(-ka)))) ** 3);
+      return (2 * EPSW * f) / (3 * this.eta(this.o.T));
+    },
+    stability(i, j) {
+      // DLVO between two types: U(h) = 2πεR ζ₁ζ₂ ln(1 + e^{−κh}) − A R/6h; W = e^{Umax/kT}/(2κR)
+      const key = `${i.k}|${j.k}|${this.o.I}|${this.o.T}`;
+      this.Wc ??= {};
+      if (this.Wc[key]) return this.Wc[key];
+      const R = (i.a * j.a) / (i.a + j.a),
+        k = this.kappa(),
+        A = Math.sqrt(i.A * j.A),
+        kT = KB * this.o.T;
+      let Um = 0;
+      for (let e = -9.5; e < -7; e += 0.01) {
+        const h = 10 ** e,
+          U =
+            2 *
+              Math.PI *
+              EPSW *
+              R *
+              i.z *
+              j.z *
+              1e-6 *
+              Math.log(1 + Math.exp(-k * h)) -
+            (A * R) / (6 * h);
+        Um = Math.max(Um, U);
+      }
+      const W = Math.max(1, Math.exp(Math.min(700, Um / kT)) / (2 * k * R));
+      return (this.Wc[key] = { W, Um: Um / kT });
+    },
+    find(q) {
+      while (q.root !== q) q = q.root = q.root.root;
+      return q;
+    },
+    // -------------------------------------------------- one step of overdamped Langevin dynamics
+    step(dt) {
+      const T0 = dt * this.o.warp;
+      if (!this.p.length) {
+        this.t += T0;
+        return;
+      }
+      let amin = Infinity;
+      for (const q of this.p) if (q.a >= 20e-9) amin = Math.min(amin, q.a);
+      const Dmax = (KB * this.o.T) / (6 * Math.PI * this.eta(this.o.T) * amin),
+        n = Math.min(
+          40,
+          Math.max(1, Math.ceil((2 * Dmax * T0) / (0.25 * amin) ** 2))
+        ),
+        h = T0 / n;
+      for (let it = 0; it < n; it++) this.sub(h);
+      this.t += T0;
+    },
+    sub(h) {
+      const g = this.o.grav ? env.g : 0,
+        kT0 = KB * this.o.T;
+      // each particle's own velocity: forces over drag, plus flow, electrophoresis and swimming
+      for (const q of this.p) {
+        const T = this.Tat(q.x, q.y),
+          eta = this.eta(T),
+          gam = 6 * Math.PI * eta * q.a,
+          V = (4 / 3) * Math.PI * q.a ** 3;
+        q.gam = gam;
+        q.kT = KB * T;
+        let Fx = 0,
+          Fy = -(q.rho - this.o.rhoF) * V * g,
+          ux = 0,
+          uy = 0;
+        for (const f of this.f) {
+          const dx = q.x - f.x,
+            dy = q.y - f.y;
+          if (f.k === "trap") {
+            const sc = Math.min(1, (q.a / 0.5e-6) ** 3),
+              e = Math.exp((-2 * (dx * dx + dy * dy)) / (f.w * f.w)),
+              k = (4 * f.U0 * kT0 * sc * e) / (f.w * f.w);
+            Fx -= k * dx;
+            Fy -= k * dy;
+          } else if (
+            f.k === "elec" &&
+            Math.abs(dx) < f.w / 2 &&
+            Math.abs(dy) < f.h / 2
+          )
+            ux += this.henry(q.a) * q.z * 1e-3 * f.E;
+          else if (
+            f.k === "flow" &&
+            Math.abs(dx) < f.w / 2 &&
+            Math.abs(dy) < f.h / 2
+          )
+            ux += f.u * (1 - ((2 * dy) / f.h) ** 2);
+          else if (f.k === "heat") {
+            // thermophoresis: v = −D_T ∇T, D_T ≈ 0.4 µm²/(s K), a typical colloid value
+            const r = Math.max(2e-6, Math.hypot(dx, dy)),
+              gT = (f.dT * 2e-6) / (r * r);
+            ux += (0.4e-12 * gT * dx) / r;
+            uy += (0.4e-12 * gT * dy) / r;
+          }
+        }
+        if (q.chi) {
+          // a superparamagnetic bead: F = (Vχ/2μ0) ∇(B²), the gradient taken numerically
+          const d = 50e-9,
+            B2 = (x, y) => {
+              const [a, b] = this.Bat(x, y);
+              return a * a + b * b;
+            },
+            c = (V * q.chi) / (2 * MU0);
+          Fx += (c * (B2(q.x + d, q.y) - B2(q.x - d, q.y))) / (2 * d);
+          Fy += (c * (B2(q.x, q.y + d) - B2(q.x, q.y - d))) / (2 * d);
+        }
+        if (q.swim) {
+          const Dr = q.kT / (8 * Math.PI * eta * q.a ** 3),
+            gr = 8 * Math.PI * eta * q.a ** 3;
+          if (q.mu) {
+            const [Bx, By] = this.Bat(q.x, q.y);
+            q.th +=
+              ((q.mu *
+                Math.hypot(Bx, By) *
+                Math.sin(Math.atan2(By, Bx) - q.th)) /
+                gr) *
+              h;
+          }
+          if (q.tumble) {
+            // run and tumble; the run lasts longer while the sugar signal rises (a simple chemotaxis memory)
+            const c = this.sugarAt(q.x, q.y),
+              s = c / (c + 0.3),
+              dsdt = (s - q.mem) / 1;
+            q.mem += (s - q.mem) * Math.min(1, h);
+            const rate = q.run
+              ? q.tumble * Math.min(5, Math.max(0.05, Math.exp(-40 * dsdt)))
+              : 10;
+            if (Math.random() < rate * h) {
+              q.run = !q.run;
+              if (!q.run)
+                q.th +=
+                  ((Math.random() < 0.5 ? -1 : 1) *
+                    ((68 + 36 * gauss()) * Math.PI)) /
+                  180;
+            }
+          }
+          q.th += Math.sqrt(2 * Dr * h) * gauss();
+          if (q.run !== false) {
+            ux += q.swim * Math.cos(q.th);
+            uy += q.swim * Math.sin(q.th);
+          }
+        }
+        q.vx = Fx / gam + ux;
+        q.vy = Fy / gam + uy;
+      }
+      // clusters move as one: velocity weighted by drag, kicks from the total drag
+      const groups = new Map();
+      for (const q of this.p) {
+        const r = this.find(q);
+        if (!groups.has(r)) groups.set(r, []);
+        groups.get(r).push(q);
+      }
+      for (const m of groups.values()) {
+        let G = 0,
+          vx = 0,
+          vy = 0,
+          kT = 0;
+        for (const q of m) {
+          G += q.gam;
+          vx += q.gam * q.vx;
+          vy += q.gam * q.vy;
+          kT += q.kT / m.length;
+        }
+        const s = Math.sqrt((2 * kT * h) / G),
+          dx = (vx / G) * h + s * gauss(),
+          dy = (vy / G) * h + s * gauss();
+        for (const q of m) {
+          q.x += dx;
+          q.y += dy;
+        }
+        if (m.length === 1 && !m[0].swim) {
+          const d = (this.dsum[m[0].k] ??= [0, 0]);
+          d[0] += dx * dx + dy * dy - ((vx / G) * h) ** 2 - ((vy / G) * h) ** 2;
+          d[1] += 4 * h;
+        }
+      }
+      this.contacts(groups);
+    },
+    contacts(groups) {
+      const [bx, by] = this.box();
+      // touching particles: stick with probability 1/W, or are pushed apart
+      const P = this.p.filter((q) => q.a >= 20e-9);
+      const now = new Set();
+      for (let i = 0; i < P.length; i++)
+        for (let j = i + 1; j < P.length; j++) {
+          const a = P[i],
+            b = P[j],
+            dx = b.x - a.x,
+            dy = b.y - a.y,
+            d = Math.hypot(dx, dy),
+            s = a.a + b.a;
+          if (d >= s) continue;
+          const ra = this.find(a),
+            rb = this.find(b);
+          if (ra === rb) continue;
+          const key = a.id * 100000 + b.id;
+          now.add(key);
+          if (
+            !this.touch?.has(key) &&
+            Math.random() < 1 / this.stability(a, b).W
+          ) {
+            rb.root = ra; // stuck: one cluster from now on
+            continue;
+          }
+          const ov = s - d,
+            nx = dx / (d || 1),
+            ny = dy / (d || 1),
+            ga = a.gam,
+            gb = b.gam,
+            fa = gb / (ga + gb),
+            fb = ga / (ga + gb);
+          for (const q of groups.get(ra) ?? [a]) {
+            q.x -= nx * ov * fa;
+            q.y -= ny * ov * fa;
+          }
+          for (const q of groups.get(rb) ?? [b]) {
+            q.x += nx * ov * fb;
+            q.y += ny * ov * fb;
+          }
+        }
+      this.touch = now;
+      // the chamber, walls and posts
+      for (const [r, m] of groups) {
+        let sx = 0,
+          sy = 0;
+        for (const q of m) {
+          const ra = Math.max(q.a, 0);
+          if (q.x + sx < -bx + ra) sx = -bx + ra - q.x;
+          if (q.x + sx > bx - ra) sx = bx - ra - q.x;
+          if (q.y + sy < -by + ra) sy = -by + ra - q.y;
+          if (q.y + sy > by - ra) sy = by - ra - q.y;
+          for (const f of this.f) {
+            if (f.k === "post") {
+              const dx = q.x + sx - f.x,
+                dy = q.y + sy - f.y,
+                d = Math.hypot(dx, dy),
+                s = f.r + ra;
+              if (d < s) {
+                sx += (dx / (d || 1)) * (s - d);
+                sy += (dy / (d || 1)) * (s - d);
+              }
+            } else if (f.k === "wall") {
+              const [d, qx, qy] = SB.segDist(
+                q.x + sx,
+                q.y + sy,
+                f.x1,
+                f.y1,
+                f.x2,
+                f.y2
+              );
+              if (d < ra + 0.2e-6) {
+                const nx = (q.x + sx - qx) / (d || 1),
+                  ny = (q.y + sy - qy) / (d || 1);
+                sx += nx * (ra + 0.2e-6 - d);
+                sy += ny * (ra + 0.2e-6 - d);
+              }
+            }
+          }
+        }
+        if (sx || sy)
+          for (const q of m) {
+            q.x += sx;
+            q.y += sy;
+          }
+      }
+    },
+    pick(x, y, s) {
+      let best = null,
+        bd = 14 / s;
+      for (const q of [...this.f, ...this.p]) {
+        const d =
+          q.x1 !== undefined
+            ? SB.segDist(x, y, q.x1, q.y1, q.x2, q.y2)[0]
+            : Math.hypot(x - q.x, y - q.y) - (q.a ?? 0);
+        if (d < bd) [bd, best] = [d, q];
+      }
+      return best;
+    },
+    move(q, x, y) {
+      if (q.x1 !== undefined) {
+        const cx = (q.x1 + q.x2) / 2,
+          cy = (q.y1 + q.y2) / 2;
+        Object.assign(q, {
+          x1: q.x1 + x - cx,
+          x2: q.x2 + x - cx,
+          y1: q.y1 + y - cy,
+          y2: q.y2 + y - cy,
+        });
+      } else if (q.gam !== undefined || TY[q.k]) {
+        const r = this.find(q),
+          dx = x - q.x,
+          dy = y - q.y;
+        for (const o of this.p)
+          if (this.find(o) === r) {
+            o.x += dx;
+            o.y += dy;
+          }
+      } else {
+        q.x = x;
+        q.y = y;
+      }
+    },
+    remove(q) {
+      if (TY[q.k]) {
+        // free its cluster-mates, then drop it
+        for (const o of this.p) o.root = o;
+        this.p = this.p.filter((o) => o !== q);
+      } else this.f = this.f.filter((o) => o !== q);
+    },
+    props(q) {
+      if (TY[q.k])
+        return [
+          {
+            label: "radius",
+            min: 1e-9,
+            max: 1e-5,
+            log: true,
+            get: () => q.a,
+            set: (v) => {
+              q.a = v;
+              this.Wc = {};
+            },
+            f: (v) => SB.si(v, "m"),
+          },
+          {
+            label: "density",
+            min: 900,
+            max: 20000,
+            log: true,
+            get: () => q.rho,
+            set: (v) => (q.rho = v),
+            f: (v) => v.toFixed(0) + " kg/m³",
+          },
+          {
+            label: "zeta potential ζ",
+            min: -80,
+            max: 80,
+            step: 1,
+            get: () => q.z,
+            set: (v) => {
+              q.z = v;
+              this.Wc = {};
+            },
+            f: (v) => v.toFixed(0) + " mV",
+          },
+          ...(q.swim !== undefined
+            ? [
+                {
+                  label: "swimming speed",
+                  min: 0,
+                  max: 1e-4,
+                  get: () => q.swim,
+                  set: (v) => (q.swim = v),
+                  f: (v) => SB.si(v, "m/s"),
+                },
+              ]
+            : []),
+          {
+            label: "Free it from its cluster",
+            button: () => {
+              for (const o of this.p)
+                if (this.find(o) === this.find(q)) o.root = o;
+            },
+          },
+        ];
+      const L = this.view;
+      const sz = [
+        {
+          label: "width",
+          min: L * 0.05,
+          max: L,
+          log: true,
+          get: () => q.w,
+          set: (v) => (q.w = v),
+          f: (v) => SB.si(v, "m"),
+        },
+        {
+          label: "height",
+          min: L * 0.05,
+          max: L,
+          log: true,
+          get: () => q.h,
+          set: (v) => (q.h = v),
+          f: (v) => SB.si(v, "m"),
+        },
+      ];
+      if (q.k === "trap")
+        return [
+          {
+            label: "well depth (× kT, for a 1 µm bead)",
+            min: 1,
+            max: 1000,
+            log: true,
+            get: () => q.U0,
+            set: (v) => (q.U0 = v),
+            f: (v) => v.toFixed(0),
+          },
+          {
+            label: "beam waist",
+            min: 0.2e-6,
+            max: 3e-6,
+            log: true,
+            get: () => q.w,
+            set: (v) => (q.w = v),
+            f: (v) => SB.si(v, "m"),
+          },
+        ];
+      if (q.k === "elec")
+        return [
+          {
+            label: "field E (to the right +)",
+            min: -2e4,
+            max: 2e4,
+            step: 10,
+            get: () => q.E,
+            set: (v) => (q.E = v),
+            f: (v) => SB.si(v, "V/m"),
+          },
+          ...sz,
+        ];
+      if (q.k === "flow")
+        return [
+          {
+            label: "top speed (middle of the channel)",
+            min: 0,
+            max: 2e-4,
+            get: () => q.u,
+            set: (v) => (q.u = v),
+            f: (v) => SB.si(v, "m/s"),
+          },
+          ...sz,
+        ];
+      if (q.k === "post")
+        return [
+          {
+            label: "radius",
+            min: 0.3e-6,
+            max: 1e-5,
+            log: true,
+            get: () => q.r,
+            set: (v) => (q.r = v),
+            f: (v) => SB.si(v, "m"),
+          },
+        ];
+      if (q.k === "heat")
+        return [
+          {
+            label: "warming at its edge",
+            min: 0,
+            max: 60,
+            get: () => q.dT,
+            set: (v) => (q.dT = v),
+            f: (v) => v.toFixed(1) + " K",
+          },
+        ];
+      if (q.k === "sugar")
+        return [
+          {
+            label: "strength (× the bacteria's K_d)",
+            min: 0.05,
+            max: 20,
+            log: true,
+            get: () => q.c0,
+            set: (v) => (q.c0 = v),
+            f: (v) => v.toFixed(2),
+          },
+        ];
+      if (q.k === "magnet")
+        return [
+          {
+            label: "magnetic moment",
+            min: 1e-12,
+            max: 1e-8,
+            log: true,
+            get: () => q.m,
+            set: (v) => (q.m = v),
+            f: (v) => SB.si(v, "A m²"),
+          },
+          {
+            label: "north points (degrees)",
+            min: -180,
+            max: 180,
+            step: 1,
+            get: () => (q.ang * 180) / Math.PI,
+            set: (v) => (q.ang = (v * Math.PI) / 180),
+            f: (v) => v.toFixed(0) + "°",
+          },
+        ];
+      return [];
+    },
+    draw(c, W, H, s) {
+      const P = SB.P(W, H, s),
+        [bx, by] = this.box();
+      c.fillStyle = "rgba(190,227,248,.18)";
+      c.fillRect(...P(-bx, by), 2 * bx * s, 2 * by * s);
+      c.strokeStyle = "#a0aec0";
+      c.strokeRect(...P(-bx, by), 2 * bx * s, 2 * by * s);
+      for (const f of this.f) {
+        const sel = f === this.sel;
+        if (f.x1 !== undefined) {
+          c.strokeStyle = sel ? "#3182ce" : "#2d3748";
+          c.lineWidth = 4;
+          c.beginPath();
+          c.moveTo(...P(f.x1, f.y1));
+          c.lineTo(...P(f.x2, f.y2));
+          c.stroke();
+          continue;
+        }
+        const [x, y] = P(f.x, f.y);
+        if (f.k === "elec" || f.k === "flow") {
+          const w = f.w * s,
+            h = f.h * s;
+          c.fillStyle =
+            f.k === "elec" ? "rgba(214,158,46,.08)" : "rgba(49,130,206,.07)";
+          c.fillRect(x - w / 2, y - h / 2, w, h);
+          c.strokeStyle = sel ? "#3182ce" : "#cbd5e0";
+          c.strokeRect(x - w / 2, y - h / 2, w, h);
+          if (f.k === "elec") {
+            c.fillStyle = "#c53030";
+            c.fillRect(x - w / 2 - 4, y - h / 2, 4, h);
+            c.fillStyle = "#2b6cb0";
+            c.fillRect(x + w / 2, y - h / 2, 4, h);
+            SB.text(
+              c,
+              `E = ${SB.si(f.E, "V/m")}`,
+              x - w / 2 + 6,
+              y - h / 2 + 14,
+              "#975a16",
+              11
+            );
+          } else
+            for (let i = -3; i <= 3; i++) {
+              const yy = (i / 7) * f.h,
+                u = 1 - ((2 * yy) / f.h) ** 2;
+              SB.arrow(
+                c,
+                x - (w * 0.1 * u) / 2,
+                y - yy * s,
+                x + (w * 0.1 * u) / 2,
+                y - yy * s,
+                "#3182ce",
+                1
+              );
+            }
+        } else if (f.k === "trap") {
+          const g = c.createRadialGradient(x, y, 0, x, y, f.w * s * 2);
+          g.addColorStop(0, "rgba(229,62,62,.45)");
+          g.addColorStop(1, "rgba(229,62,62,0)");
+          c.fillStyle = g;
+          c.beginPath();
+          c.arc(x, y, f.w * s * 2, 0, 7);
+          c.fill();
+          SB.text(c, "optical trap", x + 8, y - f.w * s * 2, "#c53030", 11);
+        } else if (f.k === "post")
+          SB.disc(
+            c,
+            x,
+            y,
+            f.r * s,
+            ["#edf2f7", "#4a5568"],
+            sel ? "#3182ce" : null
+          );
+        else if (f.k === "sugar" || f.k === "heat") {
+          const col = f.k === "sugar" ? "56,161,105" : "221,107,32";
+          for (let r = 4; r > 0; r--) {
+            c.fillStyle = `rgba(${col},${0.05 * (5 - r)})`;
+            c.beginPath();
+            c.arc(x, y, r * 2e-6 * s, 0, 7);
+            c.fill();
+          }
+          SB.text(
+            c,
+            f.k === "sugar" ? "sugar" : `+${f.dT.toFixed(0)} K`,
+            x + 6,
+            y - 6,
+            `rgb(${col})`,
+            11
+          );
+        } else if (f.k === "magnet") {
+          c.save();
+          c.translate(x, y);
+          c.rotate(-f.ang);
+          const r = f.r * s;
+          c.fillStyle = "#c53030";
+          c.fillRect(0, -r / 2, r, r);
+          c.fillStyle = "#2b6cb0";
+          c.fillRect(-r, -r / 2, r, r);
+          c.restore();
+          SB.text(c, "magnet", x + f.r * s + 4, y, "#2d3748", 11);
+        }
+      }
+      for (const q of this.p) {
+        const [x, y] = P(q.x, q.y),
+          r = Math.max(1.5, (q.draw ?? q.a) * s),
+          stuck =
+            this.find(q) !== q || this.p.some((o) => o !== q && o.root === q);
+        if (q.swim) {
+          c.save();
+          c.translate(x, y);
+          c.rotate(-q.th);
+          c.fillStyle = q.col[1];
+          c.beginPath();
+          c.ellipse(0, 0, r * 1.5, r * 0.6, 0, 0, 7);
+          c.fill();
+          c.strokeStyle = q.col[1];
+          c.beginPath();
+          c.moveTo(-r * 1.5, 0);
+          for (let i = 1; i < 8; i++)
+            c.lineTo(
+              -r * 1.5 - i * r * 0.35,
+              Math.sin(i + this.t * 40) * r * 0.25
+            );
+          c.stroke();
+          c.restore();
+        } else
+          SB.disc(
+            c,
+            x,
+            y,
+            r,
+            q.col,
+            q === this.sel ? "#3182ce" : stuck ? "rgba(197,48,48,.5)" : null
+          );
+      }
+    },
+    readout() {
+      const kT = KB * this.o.T,
+        eta = this.eta(this.o.T),
+        kap = this.kappa();
+      const clusters = new Set(this.p.map((q) => this.find(q))).size;
+      let h = `<h3>Cells, built by you</h3><table>
+        <tr><td>particles · clusters</td><td class="num">${this.p.length} · ${clusters}</td></tr>
+        <tr><td>water: η at ${(this.o.T - 273.15).toFixed(1)} °C</td><td class="num">${SB.si(eta, "Pa s")}</td></tr>
+        <tr><td>Debye length 1/κ</td><td class="num">${SB.si(1 / kap, "m")}</td></tr></table>`;
+      const q = TY[this.sel?.k] ? this.sel : null;
+      if (q) {
+        const gam = 6 * Math.PI * eta * q.a,
+          D = kT / gam,
+          dm = (q.rho - this.o.rhoF) * (4 / 3) * Math.PI * q.a ** 3,
+          mu = this.henry(q.a) * q.z * 1e-3,
+          st = this.stability(q, q),
+          dd = this.dsum?.[q.k];
+        h += `<h3>${q.name}</h3><table>
+          <tr><td>D = kT/6πηa (Stokes–Einstein)</td><td class="num">${SB.si(D * 1e12, "µm²/s")}</td></tr>
+          ${dd && dd[1] > 0 ? `<tr><td>D measured from the steps taken</td><td class="num">${SB.si((dd[0] / dd[1]) * 1e12, "µm²/s")}</td></tr>` : ""}
+          <tr><td>settling speed Δm g/γ</td><td class="num">${SB.si((dm * env.g) / gam, "m/s")}</td></tr>
+          <tr><td>sedimentation height kT/(Δm g)</td><td class="num">${dm > 0 ? SB.si(kT / (dm * env.g), "m") : "it floats"}</td></tr>
+          <tr><td>electrophoretic mobility (Henry)</td><td class="num">${SB.si(mu * 1e8, "")}×10⁻⁸ m²/Vs</td></tr>
+          <tr><td>DLVO barrier between two of them</td><td class="num">${st.Um.toFixed(1)} kT</td></tr>
+          <tr><td>stability ratio W (1 = every touch sticks)</td><td class="num">${fmtE(st.W, 2)}</td></tr>
+          <tr><td>Reynolds number at 10 µm/s</td><td class="num">${fmtE((this.o.rhoF * 10e-6 * 2 * q.a) / eta, 2)}</td></tr></table>`;
+      }
+      return (
+        h +
+        `<p class="note">Overdamped Langevin dynamics: velocity = force/γ, plus Gaussian kicks of variance 2D·dt, exact for each step. Left out, honestly: hydrodynamic interactions between particles, the flow disturbed by posts and walls, and rotation of clusters. Electrophoresis uses Henry's law (thin or thick double layers), sticking uses the DLVO barrier.</p>`
+      );
+    },
+  };
+  CE.presets = [
+    [
+      "Brownian motion: three sizes",
+      () => {
+        CE.clear();
+        CE.o.grav = false;
+        for (const [k, n] of [
+          ["ps", 8],
+          ["vesicle", 10],
+          ["virus", 14],
+        ])
+          for (let i = 0; i < n; i++)
+            CE.add(
+              k,
+              (Math.random() - 0.5) * 3e-5,
+              (Math.random() - 0.5) * 2e-5
+            );
+      },
+    ],
+    [
+      "Sedimentation: gold sinks, plastic barely does",
+      () => {
+        CE.clear();
+        CE.o.grav = true;
+        CE.o.warp = 5;
+        for (let i = 0; i < 15; i++) {
+          CE.add(
+            "silica",
+            -1e-5 + (Math.random() - 0.5) * 1e-5,
+            (Math.random() - 0.3) * 2e-5
+          );
+          CE.add(
+            "ps",
+            1e-5 + (Math.random() - 0.5) * 1e-5,
+            (Math.random() - 0.3) * 2e-5
+          );
+        }
+      },
+    ],
+    [
+      "Salt makes beads clump (DLVO)",
+      () => {
+        CE.clear();
+        CE.o.grav = false;
+        CE.o.I = 400;
+        CE.o.warp = 4;
+        for (let i = 0; i < 60; i++)
+          CE.add(
+            "ps",
+            (Math.random() - 0.5) * 3.4e-5,
+            (Math.random() - 0.5) * 2.2e-5
+          );
+      },
+    ],
+    [
+      "Electrophoresis: + and − beads part ways",
+      () => {
+        CE.clear();
+        CE.o.grav = false;
+        CE.f.push({ k: "elec", x: 0, y: 0, w: 3.8e-5, h: 2.3e-5, E: 800 });
+        for (let i = 0; i < 12; i++) {
+          CE.add(
+            "silica",
+            (Math.random() - 0.5) * 6e-6,
+            (Math.random() - 0.5) * 1.6e-5
+          );
+          CE.add(
+            "amine",
+            (Math.random() - 0.5) * 6e-6,
+            (Math.random() - 0.5) * 1.6e-5
+          );
+        }
+      },
+    ],
+    [
+      "E. coli swim up a sugar gradient",
+      () => {
+        CE.clear();
+        CE.o.grav = false;
+        CE.f.push({ k: "sugar", x: 1.2e-5, y: 0, c0: 1 });
+        for (let i = 0; i < 20; i++)
+          CE.add(
+            "ecoli",
+            -1.2e-5 + (Math.random() - 0.5) * 6e-6,
+            (Math.random() - 0.5) * 1.6e-5
+          );
+      },
+    ],
+    [
+      "Magnetotactic bacteria follow a magnet",
+      () => {
+        CE.clear();
+        CE.o.grav = false;
+        CE.o.earthB = true;
+        CE.f.push({
+          k: "magnet",
+          x: 1.4e-5,
+          y: 0,
+          m: 5e-10,
+          ang: Math.PI,
+          r: 3e-6,
+        });
+        for (let i = 0; i < 14; i++)
+          CE.add(
+            "mtb",
+            (Math.random() - 0.5) * 2e-5,
+            (Math.random() - 0.5) * 2e-5
+          );
+        for (let i = 0; i < 6; i++)
+          CE.add(
+            "mag",
+            -1.2e-5 + (Math.random() - 0.5) * 4e-6,
+            (Math.random() - 0.5) * 1e-5
+          );
+      },
+    ],
+    [
+      "Optical tweezers hold a bead in a flow",
+      () => {
+        CE.clear();
+        CE.o.grav = false;
+        CE.f.push(
+          { k: "flow", x: 0, y: 0, w: 3.76e-5, h: 1.6e-5, u: 15e-6 },
+          { k: "trap", x: 0, y: 0, U0: 200, w: 0.6e-6 }
+        );
+        CE.add("silica", 0, 0);
+        for (let i = 0; i < 10; i++)
+          CE.add(
+            "vesicle",
+            -1.6e-5 + Math.random() * 8e-6,
+            (Math.random() - 0.5) * 1.2e-5
+          );
+      },
+    ],
+    [
+      "Blood cells and yeast settle past posts",
+      () => {
+        CE.clear();
+        CE.o.grav = true;
+        CE.o.warp = 3;
+        for (const [x, y] of [
+          [-8e-6, -2e-6],
+          [6e-6, -4e-6],
+          [0, -8e-6],
+        ])
+          CE.f.push({ k: "post", x, y, r: 2.5e-6 });
+        for (let i = 0; i < 5; i++) {
+          CE.add(
+            "rbc",
+            (Math.random() - 0.5) * 3e-5,
+            8e-6 + Math.random() * 3e-6
+          );
+          CE.add(
+            "yeast",
+            (Math.random() - 0.5) * 3e-5,
+            6e-6 + Math.random() * 3e-6
+          );
+        }
+      },
+    ],
+  ];
+  SB.cells = CE;
+})();

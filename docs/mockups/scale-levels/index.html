@@ -228,6 +228,58 @@
         font-family: ui-monospace, monospace;
         font-size: 12px;
       }
+      .embed #levels {
+        display: none;
+      }
+      .mode {
+        display: flex;
+        gap: 0;
+        margin: 4px 0 8px;
+      }
+      .mode button {
+        flex: 1;
+        border: 1px solid #1a202c;
+        background: #fff;
+        padding: 7px 6px;
+        font: 600 13px system-ui;
+        cursor: pointer;
+      }
+      .mode button:first-child {
+        border-radius: 6px 0 0 6px;
+      }
+      .mode button:last-child {
+        border-radius: 0 6px 6px 0;
+      }
+      .mode button.on {
+        background: #1a202c;
+        color: #fff;
+      }
+      .pal {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin: 2px 0 6px;
+      }
+      .pal button {
+        border: 1px solid #cbd5e0;
+        background: #fff;
+        border-radius: 14px;
+        padding: 3px 9px;
+        font: 12.5px system-ui;
+        cursor: pointer;
+      }
+      .pal button.on {
+        background: #2b6cb0;
+        border-color: #2b6cb0;
+        color: #fff;
+      }
+      .grp {
+        font: 600 11px system-ui;
+        color: #718096;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        margin-top: 6px;
+      }
       button.act {
         border: 1px solid #cbd5e0;
         background: #fff;
@@ -2710,98 +2762,359 @@
         idleT = -1e9;
       }; // for the tour recorder
       window.LEVELS = LEVELS;
+      // opened from the builder's level switch: ?level=atom&build=1 jumps there in build mode
+      const Q = new URLSearchParams(location.search);
+      // inside the builder: its own level bar replaces this one, and the zoom starts from the human level
+      if (Q.get("embed")) document.body.classList.add("embed");
+      if (Q.get("from")) {
+        const f = LEVELS.find((L) => L.key === Q.get("from"));
+        if (f) setView(Math.log10(f.width));
+      }
+      if (Q.get("level")) {
+        const i = LEVELS.findIndex((L) => L.key === Q.get("level"));
+        if (i >= 0) {
+          if (Q.get("build")) LEVELS[i].build = true;
+          if (Q.get("jump")) window.zoomTo(i);
+          else target = Math.log10(LEVELS[i].width);
+        }
+      }
+      window.addEventListener("message", (e) => {
+        const d = e.data || {};
+        if (!d.goLevel) return;
+        const i = LEVELS.findIndex((L) => L.key === d.goLevel);
+        if (i < 0) return;
+        if (d.build !== undefined && LEVELS[i].key !== "human")
+          LEVELS[i].build = d.build;
+        target = Math.log10(LEVELS[i].width); // the animated jump: the rail slides there
+        idleT = 0;
+        shownCur = -1;
+      });
 
       // ------------------------------------------------------------ the panel
       const readout = document.getElementById("readout"),
         controlsEl = document.getElementById("controls"),
         foot = document.getElementById("foot");
+      // build mode: each level can switch from its demo to a sandbox of parts you place (sandbox/*.js)
+      const SBof = (L) => (L.build && window.SB?.[L.key]) || null;
+      let tool = null,
+        paused = false,
+        drag = null;
+      function ctlRow(s, o, after, el) {
+        // one control: a button, a checkbox, a menu or a slider; get/set default to o[s.k]
+        if (s.button) {
+          const b = document.createElement("button");
+          b.className = "act";
+          b.textContent = s.label;
+          b.onclick = () => {
+            s.button();
+            after(true);
+          };
+          el.append(b);
+          return;
+        }
+        const row = document.createElement("div");
+        row.className = "ctl";
+        const get = s.get ?? (() => o[s.k]),
+          set = s.set ?? ((v) => (o[s.k] = v));
+        const lab = document.createElement("label");
+        lab.textContent = s.label;
+        row.append(lab);
+        if (s.check) {
+          const c = document.createElement("input");
+          c.type = "checkbox";
+          c.checked = get();
+          c.onchange = () => {
+            set(c.checked);
+            after(true);
+          };
+          row.append(c);
+        } else if (s.select) {
+          const sel = document.createElement("select");
+          for (const [v, t] of s.select) {
+            const op = document.createElement("option");
+            op.value = v;
+            op.textContent = t;
+            sel.append(op);
+          }
+          sel.value = get();
+          sel.onchange = () => {
+            set(s.num ? +sel.value : sel.value);
+            after(true);
+          };
+          row.append(sel);
+        } else {
+          const val = document.createElement("span");
+          val.className = "v";
+          row.append(val);
+          const r = document.createElement("input");
+          r.type = "range";
+          r.min = 0;
+          r.max = 1000;
+          r.step = s.step && !s.log ? (1000 * s.step) / (s.max - s.min) : 1;
+          const toV = (u) => {
+            let v = s.log
+              ? s.min * (s.max / s.min) ** (u / 1000)
+              : s.min + ((s.max - s.min) * u) / 1000;
+            if (s.step && !s.log) v = Math.round(v / s.step) * s.step;
+            return v;
+          };
+          const toU = (v) =>
+            s.log
+              ? (1000 * Math.log(v / s.min)) / Math.log(s.max / s.min)
+              : (1000 * (v - s.min)) / (s.max - s.min);
+          r.value = toU(get());
+          val.innerHTML = s.f ? s.f(get()) : get();
+          r.oninput = () => {
+            const v = toV(+r.value);
+            set(v);
+            val.innerHTML = s.f ? s.f(v) : v;
+            after(false);
+          };
+          row.append(r);
+        }
+        el.append(row);
+      }
       function buildControls() {
-        const L = LEVELS[cur];
-        controlsEl.innerHTML = "<h3>Environment and settings</h3>";
-        for (const s of L.controls()) {
-          if (s.button) {
-            const b = document.createElement("button");
-            b.className = "act";
-            b.textContent = s.label;
-            b.onclick = s.button;
-            controlsEl.append(b);
-            continue;
+        const L = LEVELS[cur],
+          S = window.SB?.[L.key];
+        controlsEl.innerHTML = "";
+        if (S) {
+          const m = document.createElement("div");
+          m.className = "mode";
+          for (const [b, t] of [
+            [false, "Watch the demo"],
+            [true, "Build here"],
+          ]) {
+            const x = document.createElement("button");
+            x.textContent = t;
+            x.className = !!L.build === b ? "on" : "";
+            x.onclick = () => {
+              L.build = b;
+              tool = null;
+              buildControls();
+              readout.innerHTML = (SBof(L) ?? L).readout();
+              parent?.postMessage?.({ sbMode: b, level: L.key }, "*");
+            };
+            m.append(x);
+          }
+          controlsEl.append(m);
+        } else if (L.key === "human") {
+          controlsEl.innerHTML = `<div class="pass">At this level the builder is the mechanics builder (about 15 parts: pivots, carts, rods, springs, dampers, magnets, motors, pulleys, gears, ropes, charges, E and B fields). Open it from the level switch there.</div>`;
+        }
+        const B = SBof(L);
+        if (B) {
+          // the palette, grouped
+          const h = document.createElement("h3");
+          h.textContent = tool
+            ? `Placing: ${B.items.find((i) => i.k === tool)?.name} — tap the view (drag to aim or throw)`
+            : "Parts — pick one, then tap the view";
+          controlsEl.append(h);
+          const groups = {};
+          for (const it of B.items) (groups[it.g] ??= []).push(it);
+          const pal = document.createElement("div");
+          pal.className = "pal";
+          const sel = document.createElement("button");
+          sel.textContent = "↖ Select / move";
+          sel.className = tool ? "" : "on";
+          sel.onclick = () => {
+            tool = null;
+            buildControls();
+          };
+          pal.append(sel);
+          controlsEl.append(pal);
+          for (const [g, list] of Object.entries(groups)) {
+            const gl = document.createElement("div");
+            gl.className = "grp";
+            gl.textContent = g;
+            controlsEl.append(gl);
+            const row = document.createElement("div");
+            row.className = "pal";
+            for (const it of list) {
+              const b = document.createElement("button");
+              b.textContent = it.name;
+              b.title = it.help ?? "";
+              b.className = tool === it.k ? "on" : "";
+              b.onclick = () => {
+                tool = tool === it.k ? null : it.k;
+                B.sel = null;
+                buildControls();
+              };
+              row.append(b);
+            }
+            controlsEl.append(row);
+          }
+          if (tool) {
+            const help = document.createElement("p");
+            help.className = "note";
+            help.textContent = B.items.find((i) => i.k === tool)?.help ?? "";
+            controlsEl.append(help);
           }
           const row = document.createElement("div");
-          row.className = "ctl";
-          const get = s.get ?? (() => L.o[s.k]),
-            set = s.set ?? ((v) => (L.o[s.k] = v)),
-            after = () => {
-              if (s.reset) L.reset();
-              readout.innerHTML = L.readout();
-            };
-          const lab = document.createElement("label");
-          lab.textContent = s.label;
-          row.append(lab);
-          if (s.check) {
-            const c = document.createElement("input");
-            c.type = "checkbox";
-            c.checked = get();
-            c.onchange = () => {
-              set(c.checked);
-              after();
-              buildControls();
-            };
-            row.append(c);
-          } else if (s.select) {
-            const sel = document.createElement("select");
-            for (const [v, t] of s.select) {
-              const o = document.createElement("option");
-              o.value = v;
-              o.textContent = t;
-              sel.append(o);
-            }
-            sel.value = get();
-            sel.onchange = () => {
-              set(s.num ? +sel.value : sel.value);
-              after();
-              buildControls();
-            };
-            row.append(sel);
-          } else {
-            const val = document.createElement("span");
-            val.className = "v";
-            row.append(val);
-            const r = document.createElement("input");
-            r.type = "range";
-            r.min = 0;
-            r.max = 1000;
-            r.step = s.step && !s.log ? (1000 * s.step) / (s.max - s.min) : 1;
-            const toV = (u) => {
-              let v = s.log
-                ? s.min * (s.max / s.min) ** (u / 1000)
-                : s.min + ((s.max - s.min) * u) / 1000;
-              if (s.step && !s.log) v = Math.round(v / s.step) * s.step;
-              return v;
-            };
-            const toU = (v) =>
-              s.log
-                ? (1000 * Math.log(v / s.min)) / Math.log(s.max / s.min)
-                : (1000 * (v - s.min)) / (s.max - s.min);
-            r.value = toU(get());
-            val.innerHTML = s.f ? s.f(get()) : get();
-            r.oninput = () => {
-              const v = toV(+r.value);
-              set(v);
-              val.innerHTML = s.f ? s.f(v) : v;
-              after();
-            };
-            row.append(r);
-          }
+          const mk = (t, f) => {
+            const b = document.createElement("button");
+            b.className = "act";
+            b.textContent = t;
+            b.onclick = f;
+            row.append(b);
+          };
+          mk(paused ? "▶ Run" : "❚❚ Pause", () => {
+            paused = !paused;
+            buildControls();
+          });
+          mk("Clear", () => {
+            B.clear();
+            B.sel = null;
+            buildControls();
+          });
+          if (tool)
+            mk("Add 20 here and there", () => {
+              for (let i = 0; i < 20; i++)
+                B.place(
+                  tool,
+                  (Math.random() - 0.5) * 0.8 * B.view,
+                  (Math.random() - 0.5) * 0.45 * B.view,
+                  0,
+                  0,
+                  false
+                );
+            });
           controlsEl.append(row);
+          if (B.sel) {
+            const h3 = document.createElement("h3");
+            h3.textContent = `Selected: ${B.sel.name ?? B.items.find((i) => i.k === (B.sel.k ?? B.sel.sp))?.name ?? B.sel.k ?? "part"}`;
+            controlsEl.append(h3);
+            const box = document.createElement("div");
+            for (const c of B.props(B.sel) ?? [])
+              ctlRow(c, B.sel, (rebuild) => rebuild && buildControls(), box);
+            const del = document.createElement("button");
+            del.className = "act";
+            del.textContent = "Delete it";
+            del.onclick = () => {
+              B.remove(B.sel);
+              B.sel = null;
+              buildControls();
+            };
+            box.append(del);
+            controlsEl.append(box);
+          }
+          const h4 = document.createElement("h3");
+          h4.textContent = "Examples";
+          controlsEl.append(h4);
+          const pr = document.createElement("div");
+          pr.className = "pal";
+          for (const [name, f] of B.presets) {
+            const b = document.createElement("button");
+            b.textContent = name;
+            b.onclick = () => {
+              B.runPreset(f);
+              B.sel = null;
+              tool = null;
+              buildControls();
+            };
+            pr.append(b);
+          }
+          controlsEl.append(pr);
+          const h5 = document.createElement("h3");
+          h5.textContent = "Environment and settings";
+          controlsEl.append(h5);
+          for (const c of B.env())
+            ctlRow(c, B.o, (rebuild) => rebuild && buildControls(), controlsEl);
+          foot.innerHTML = `<h3>The rule between levels</h3><p class="note">What you build here runs on this level's own equations and clock. Only quantities a limit makes valid cross between levels (g, η, T, P, a bond's k, a nucleus's Z and mass).</p>`;
+          return;
         }
+        const h = document.createElement("h3");
+        h.textContent = "Environment and settings";
+        controlsEl.append(h);
+        for (const c of L.controls())
+          ctlRow(
+            c,
+            L.o,
+            (rebuild) => {
+              if (c.reset) L.reset();
+              readout.innerHTML = L.readout();
+              if (rebuild) buildControls();
+            },
+            controlsEl
+          );
         foot.innerHTML = `<h3>The rule between levels</h3><p class="note">Each level runs its own equations, in its own coordinates and on its own clock. A level hands another only a quantity that an average or a limit proves valid there (g, η, T, P, a bond's k, a nucleus's Z and mass), and says the condition. Nothing else crosses.</p>`;
       }
-
+      // placing and moving parts on the stage
+      const toWorld = (e, B, L) => {
+        const r = view.getBoundingClientRect(),
+          s = (view.clientWidth / 10 ** z) * (L.width / B.view);
+        return [
+          (e.clientX - r.left - r.width / 2) / s,
+          (r.height / 2 - (e.clientY - r.top)) / s,
+          s,
+        ];
+      };
+      stage.addEventListener("pointerdown", (e) => {
+        const L = LEVELS[cur],
+          B = SBof(L);
+        if (
+          !B ||
+          e.target.closest("#levels") ||
+          e.target.closest("#rail") ||
+          pts.size > 1
+        )
+          return;
+        const [x, y, s] = toWorld(e, B, L);
+        drag = {
+          id: e.pointerId,
+          x0: x,
+          y0: y,
+          px: e.clientX,
+          py: e.clientY,
+          x,
+          y,
+          moved: false,
+          obj: tool ? null : B.pick(x, y, s),
+        };
+        if (!tool && drag.obj) {
+          B.sel = drag.obj;
+          buildControls();
+        }
+      });
+      stage.addEventListener("pointermove", (e) => {
+        if (!drag || drag.id !== e.pointerId) return;
+        const L = LEVELS[cur],
+          B = SBof(L);
+        if (!B || pts.size > 1) return (drag = null);
+        const [x, y] = toWorld(e, B, L);
+        drag.x = x;
+        drag.y = y;
+        if (Math.hypot(e.clientX - drag.px, e.clientY - drag.py) > 6)
+          drag.moved = true;
+        if (drag.moved && drag.obj) B.move(drag.obj, x, y);
+      });
+      stage.addEventListener("pointerup", (e) => {
+        if (!drag || drag.id !== e.pointerId) return;
+        const L = LEVELS[cur],
+          B = SBof(L),
+          d = drag;
+        drag = null;
+        if (!B) return;
+        if (tool) {
+          const msg = B.place(
+            tool,
+            d.x0,
+            d.y0,
+            d.x - d.x0,
+            d.y - d.y0,
+            d.moved
+          );
+          if (typeof msg === "string")
+            readout.innerHTML = `<p class="note">${msg}</p>`;
+        } else if (!d.obj && !d.moved) {
+          B.sel = null;
+          buildControls();
+        }
+      });
       // ------------------------------------------------------------ the frame
       let last = performance.now(),
         panelT = 0,
-        shownCur = -1;
+        shownCur = -1,
+        posted = null;
       const alphaOf = (L) => {
         const d = Math.abs(Math.log10(L.width) - z);
         return d < 0.3 ? 1 : d > 0.8 ? 0 : 1 - (d - 0.3) / 0.5;
@@ -2824,6 +3137,17 @@
           }
         }
         cur = near(z);
+        // tell the builder which level has settled (not the ones passed on the way)
+        if (
+          window.parent !== window &&
+          target === null &&
+          !pts.size &&
+          idleT < -1e8 &&
+          posted !== LEVELS[cur].key
+        ) {
+          posted = LEVELS[cur].key;
+          window.parent.postMessage({ atLevel: posted }, "*");
+        }
         ctx.fillStyle = "#fff";
         ctx.fillRect(0, 0, W, H);
         const widthM = 10 ** z,
@@ -2833,19 +3157,42 @@
           .filter((x) => x[1] > 0)
           .sort((a, b) => a[1] - b[1]);
         const best = shown.reduce((m, x) => Math.max(m, x[1]), 0);
-        drawFrames(ctx, W, H, s, best < 0.6);
+        // the powers-of-ten frames guide a zoom; while you build on a level they would only clutter it
+        if (!(SBof(LEVELS[cur]) && best > 0.95))
+          drawFrames(ctx, W, H, s, best < 0.6);
         for (const [L, a] of shown) {
-          L.step(dt);
+          const B = SBof(L);
+          if (!(B && paused)) (B ?? L).step(dt);
           ctx.save();
           ctx.globalAlpha = a;
-          L.draw(ctx, W, H, s);
+          if (B) {
+            B.draw(ctx, W, H, s * (L.width / B.view));
+            if (drag && L === LEVELS[cur] && tool && drag.moved) {
+              const sb = s * (L.width / B.view),
+                [ax, ay] = [W / 2 + drag.x0 * sb, H / 2 - drag.y0 * sb],
+                [bx, by] = [W / 2 + drag.x * sb, H / 2 - drag.y * sb];
+              SB.arrow(ctx, ax, ay, bx, by, "#dd6b20", 2);
+              SB.text(
+                ctx,
+                B.dragLabel(drag.x - drag.x0, drag.y - drag.y0),
+                bx + 8,
+                by - 8,
+                "#9c4221",
+                12
+              );
+            }
+          } else L.draw(ctx, W, H, s);
           ctx.restore();
         }
-        const p = Math.floor(Math.log10(widthM / 5)),
-          len = (10 ** p / widthM) * W;
+        const Bc = SBof(LEVELS[cur]),
+          wShown = Bc ? (widthM * Bc.view) / LEVELS[cur].width : widthM,
+          p = Math.floor(Math.log10(wShown / 5)),
+          len = (10 ** p / wShown) * W;
         document.getElementById("scale").innerHTML =
-          `<span style="display:inline-block;width:${len.toFixed(0)}px;border-bottom:2px solid #1a202c;margin-right:6px;vertical-align:middle"></span>10<sup>${p}</sup> m · view 10<sup>${z.toFixed(2)}</sup> m`;
-        document.getElementById("clock").textContent = LEVELS[cur].clock();
+          `<span style="display:inline-block;width:${len.toFixed(0)}px;border-bottom:2px solid #1a202c;margin-right:6px;vertical-align:middle"></span>10<sup>${p}</sup> m · view 10<sup>${Math.log10(wShown).toFixed(2)}</sup> m`;
+        document.getElementById("clock").textContent = (
+          Bc ?? LEVELS[cur]
+        ).clock();
         knob.style.top = `${(100 * (ZMAX - z)) / (ZMAX - ZMIN)}%`;
         [...levelsEl.children].forEach((b, i) =>
           b.classList.toggle("on", i === cur)
@@ -2858,11 +3205,34 @@
         panelT += dt;
         if (panelT > 0.3) {
           panelT = 0;
-          readout.innerHTML = LEVELS[cur].readout();
+          readout.innerHTML = (Bc ?? LEVELS[cur]).readout();
         }
         requestAnimationFrame(frame);
       }
       requestAnimationFrame(frame);
+    </script>
+    <script src="sandbox/core.js"></script>
+    <script src="sandbox/space.js"></script>
+    <script src="sandbox/beam.js"></script>
+    <script src="sandbox/cells.js"></script>
+    <script src="sandbox/molecules.js"></script>
+    <script src="sandbox/atom.js"></script>
+    <script src="sandbox/bond.js"></script>
+    <script src="sandbox/nucleus.js"></script>
+    <script>
+      // build mode starts with an example on every level, so there is always something to see
+      // every example starts from the default settings, so a field or thermostat left on by the last one cannot leak in
+      for (const k of Object.keys(SB))
+        if (SB[k].presets?.length) {
+          const B = SB[k];
+          B.o0 = JSON.stringify(B.o);
+          B.runPreset = (f) => {
+            Object.assign(B.o, JSON.parse(B.o0));
+            f();
+          };
+          B.runPreset(B.presets[0][1]);
+        }
+      buildControls();
     </script>
   </body>
 </html>

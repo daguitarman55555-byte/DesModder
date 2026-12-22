@@ -41,7 +41,55 @@
       #app {
         display: grid;
         grid-template-columns: 190px 1fr 400px;
-        height: 100vh;
+        height: calc(100vh - 40px);
+      }
+      /* the level switch: Human is this builder; every other level opens the scale-levels page over it */
+      #levelbar {
+        height: 40px;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding: 0 10px;
+        border-bottom: 1px solid #e2e8f0;
+        background: #fff;
+        overflow-x: auto;
+        white-space: nowrap;
+      }
+      #levelbar .lab {
+        font-weight: 600;
+        color: #4a5568;
+        margin-right: 6px;
+      }
+      #levelbar button {
+        border: 1px solid #cbd5e0;
+        background: #fff;
+        border-radius: 6px;
+        padding: 4px 10px;
+        font: 13px system-ui;
+        cursor: pointer;
+      }
+      #levelbar button.on {
+        background: #1a202c;
+        border-color: #1a202c;
+        color: #fff;
+      }
+      #levelbar .size {
+        color: #a0aec0;
+        font-size: 11px;
+        margin-left: 3px;
+      }
+      #levelFrame {
+        position: fixed;
+        left: 0;
+        right: 0;
+        top: 40px;
+        bottom: 0;
+        width: 100%;
+        height: calc(100vh - 40px);
+        border: 0;
+        background: #fff;
+        display: none;
+        z-index: 50;
       }
       aside {
         overflow-y: auto;
@@ -276,6 +324,8 @@
     </style>
   </head>
   <body>
+    <div id="levelbar"><span class="lab">Level</span></div>
+    <iframe id="levelFrame" title="Other scale levels"></iframe>
     <div id="app">
       <aside id="palette">
         <h2>Parts — drag onto the graph</h2>
@@ -3079,6 +3129,63 @@
       }
       loadPreset("Cart in a bowl (final exam)");
       requestAnimationFrame(frame);
+    </script>
+    <script>
+      // The level switch. Human is this builder; the others are sandboxes in the scale-levels page, opened over
+      // it in build mode. Switching between them zooms there with the powers-of-ten animation, and zooming back
+      // to the human level inside it (its rail, pinch or wheel) brings this builder back.
+      (() => {
+        const LV = [
+          ["space", "Space", "10⁹ m"],
+          ["human", "Human", "1 m"],
+          ["beam", "Beam", "10 cm"],
+          ["cells", "Cells", "10 µm"],
+          ["molecules", "Molecules", "10 nm"],
+          ["atom", "Atom", "1 nm"],
+          ["bond", "Bond", "1 Å"],
+          ["nucleus", "Nucleus", "10 fm"],
+        ];
+        const bar = document.getElementById("levelbar"),
+          fr = document.getElementById("levelFrame");
+        let at = "human",
+          loaded = false;
+        const mark = (k) => {
+          at = k;
+          for (const b of bar.querySelectorAll("button"))
+            b.classList.toggle("on", b.dataset.k === k);
+        };
+        for (const [k, name, size] of LV) {
+          const b = document.createElement("button");
+          b.dataset.k = k;
+          b.innerHTML = `${name}<span class="size">${size}</span>`;
+          b.onclick = () => go(k);
+          bar.append(b);
+        }
+        function go(k) {
+          if (k === "human") {
+            if (loaded && fr.style.display === "block")
+              fr.contentWindow.postMessage({ goLevel: "human" }, "*");
+            else mark("human");
+            return;
+          }
+          fr.style.display = "block";
+          if (!loaded) {
+            // first visit: load the page and let it zoom from where it opens to the chosen level
+            fr.src = `../scale-levels/index.html?level=${k}&build=1&embed=1&from=human`;
+            loaded = true;
+          } else fr.contentWindow.postMessage({ goLevel: k, build: true }, "*");
+          mark(k);
+        }
+        window.addEventListener("message", (e) => {
+          if (e.source !== fr.contentWindow) return;
+          const d = e.data || {};
+          if (!d.atLevel) return;
+          mark(d.atLevel);
+          // settled on the human level: the builder is that level, so it comes back
+          if (d.atLevel === "human") fr.style.display = "none";
+        });
+        mark("human");
+      })();
     </script>
   </body>
 </html>
