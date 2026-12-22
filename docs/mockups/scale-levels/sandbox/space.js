@@ -533,7 +533,7 @@
       this.b.push(c);
       if (this.sel === a || this.sel === b) this.sel = c;
       this.heat += E1 - this.energy();
-      this.note = `${small.name} hit ${big.name}: ${SB.si(Math.max(0, E1 - this.energy()), "J")} of heat`;
+      this.note = `${small.name} hit ${big.name}: ${SB.si((0.5 * a.m * b.m * ((a.vx - b.vx) ** 2 + (a.vy - b.vy) ** 2)) / m, "J")} of impact energy`;
     },
     tear(s) {
       const E1 = this.energy(),

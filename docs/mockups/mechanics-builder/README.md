@@ -47,19 +47,7 @@ The magnets' 1/d³ energy is outside the normal form. It is kept as U_B, and ∂
 
 ## Presets
 
-- **Cart in a bowl (final exam):** the reduced model of Rafael's solution to his exam sheet. It has 9 coordinates and 18 states:
-
-  - bowl angle φ with a turning chassis;
-  - motor in a series RLC loop (coupling K·ν·φ·Q̇, ν = R/r_w);
-  - three sprung masses;
-  - an elastic double pendulum in water: buoyancy, plus added mass and drag relative to the water moving with the cart;
-  - a magnet pair;
-  - **Fire recoil impulse** on the control mass, applying q̇⁺ = q̇⁻ + M⁻¹J.
-
-  Measured: over 4 s the energy balance closes to 1.8×10⁻⁴ J against 156 J of motor input, at 7× real time.
-
-  Left out, as the panel says: suspension and pitch, motor mounts, the gear train and torsion spring, turning magnets, sloshing water, and the non-ideal Part II effects.
-
+- **Cart in a bowl (final exam):** see "The complete exam cart" below.
 - **Double pendulum, triple pendulum:** the modes match √(g/l·(2∓√2)).
 - **Pendulum on a sprung cart; elastic pendulum; motor-driven crane** (sheet 2, with the cable as an elastic link); **coupled carts with pendulums.**
 
@@ -73,7 +61,7 @@ Rafael asked for: art closer to the sheets; every component drawn; electric and 
 - **Precise mode** (in the panel). The same term lists are evaluated in double-double arithmetic (`dd.ts`, about 32 digits) and integrated by Gragg–Bulirsch–Stoer in a Web Worker (`precise-worker.js`).
   - Each run is done twice, with unrelated step sequences. The "places" column is how many decimal places the two runs agree on.
   - Measured:
-    - Exam cart, 0.5 s: 26–28 places, energy balance 1×10⁻²⁴ J. The live run gets 11–14 places.
+    - The earlier 9-coordinate exam cart, 0.5 s: 26–28 places, energy balance 1×10⁻²⁴ J. The live run gets 11–14 places.
     - Chaotic double pendulum, 1 s: the two runs agree to 21 places.
   - Typed values are read as the decimals typed, not their float64 neighbours. The clock is kept in double-double too.
 - **Rest states and modes, precisely.** Newton's method finds the rest state in double-double; the stiffness comes from exact symbolic derivatives, and the modes from Jacobi rotations. For the double pendulum, ω² matches (g/l)(2 ∓ √2) to 31 digits.
@@ -81,7 +69,7 @@ Rafael asked for: art closer to the sheets; every component drawn; electric and 
 
 ### Drawing and layers
 
-- **Desmos draws** the new parts, wheel spokes that turn, k/c labels, and each motor's series circuit (ε, a zigzag R, coil L, plates C).
+- **Desmos draws** the graph paper and anything that stands still. Everything that moves is painted on the overlay canvas: re-analysing moving rows held the exam cart to 7 frames a second.
 - **An overlay canvas** on the same graph paper draws the things that would be too slow as Desmos rows:
 
   - E field lines; B lines around the magnets; ⊙/⊗ for a uniform B.
@@ -92,7 +80,7 @@ Rafael asked for: art closer to the sheets; every component drawn; electric and 
 
   The water is one-way: the bobs still feel the lumped buoyancy, added-mass and drag terms, which keep the energy accounting exact.
 
-  The overlay draws one frame behind, because Desmos paints a frame after its rows are set. Toggles for each layer sit under the view checkboxes.
+  Toggles for each layer sit under the view checkboxes.
 
 ### New parts
 
@@ -133,12 +121,40 @@ Rafael sent a German _Technische Mechanik_ exam sketch: m₁ in a channel carryi
 
 Rafael picked a level switch in the builder (2026-12-21). The bar along the top reads Space · Human · Beam · Cells · Molecules · Atom · Bond · Nucleus. Human is this builder. Any other level opens the scale-levels mock-up over it in build mode, zoomed there with the powers-of-ten animation. Each of those levels has 16–22 parts to place and interact (see `../scale-levels/README.md`). Zooming back to the human level, from the bar or inside that page, hides it again and leaves the builder as it was.
 
+## The complete exam cart (2026-12-21)
+
+Rafael asked for the full cart: every component present, working and moving, at 60 fps. The preset now has every coordinate of Part I of Rafael's solution: 18 mechanical ones and the charge, so 38 states.
+
+- **Chassis:** bowl angle, suspension height, pitch, two rolling wheels.
+- **Motor:** its housing on springs (two directions), the rotor, and the series RLC circuit.
+- **Drive:** rotor, torsion spring, two gears on a sprung carrier, shaft spring, wheels.
+- **Middle:** m_c between two springs, struck by the recoil impulse every 8 s.
+- **Tank:** on four springs, with live water and two magnets that swing, stretch and turn.
+
+Where things are: `cart.js` builds the parts, `exam-draw.js` draws them, `tank-fluid.js` and `tank-worker.js` run the water in a Web Worker.
+
+Measured on Rafael's computer, in a visible Chrome window of 1487 by 788:
+
+- 60 fps (7 before), the same as an empty page: 960 frames in 16 s, one of them late. Heavy work elsewhere on the computer still shows as uneven frames.
+- The energy balance closes to about 10⁻⁸ J.
+- Precise mode over 0.1 s: two unrelated runs agree to 24–28 decimal places, and the energy balance is 1.4×10⁻²⁴ J. It took a minute.
+- At 960 and 2880 steps a second, φ after 20 s agrees to 4×10⁻¹².
+
+Choices to know about:
+
+- The exam gives no numbers. Sizes are read off its drawing; masses and springs were chosen so that everything visibly moves.
+- The supply alternates. A battery in series with a capacitor pushes once and stops. Set the motor's frequency to 0 for the battery.
+- The magnets' field shows only the loops that stay near them, drawn densely. They are exact lines of the total field.
+- Dragging the cart is limited to ±0.7 rad, where the chassis would leave the rim.
+- Pendulum angles are measured from the world's vertical.
+- Part II is left out (wheels slipping or lifting, gear play, dry friction, heat, hysteresis): the exam does not give the inputs it needs.
+
 ## Not yet
 
 - Strings, a gas piston with heat flow, and optics (Rafael picked them; next round).
 - Inclines, curved tracks, Coulomb friction and impacts.
 - Closed loops; ropes going slack; two-way water forces on the bobs.
-- The precise mode's speed: an interpreted double-double evaluator, about 100 s of computing per simulated second on the exam cart.
+- The precise mode's speed: an interpreted double-double evaluator, about 10 minutes of computing per simulated second on the complete exam cart.
 - 3D.
 - Imported geometry.
 - Sending equations to graph rows.

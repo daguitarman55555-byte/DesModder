@@ -499,7 +499,9 @@ export type PartType =
   | "efield"
   | "bfield"
   | "idler"
-  | "rope";
+  | "rope"
+  | "link"
+  | "gearbox";
 /** One stop of a rope: an attachment, a pulley it passes, or a disk it ends on. */
 export interface RopeStop {
   id: string;
@@ -521,6 +523,8 @@ export interface Part {
   props: Record<string, number>;
   /** rope: its stops, first to last */
   path?: RopeStop[];
+  /** bob: the tank (a slider holding water) it hangs in, when that is not its cart */
+  tank?: string;
 }
 export interface Param {
   key: string;
@@ -544,7 +548,9 @@ export interface Opaque {
   kind: "dipole" | "coulomb" | "rope";
   a: string;
   b: string;
-  angle: number;
+  /** dipole: the angle coordinates whose sum is each moment's direction */
+  angA: number[];
+  angB: number[];
   mu: [number, number];
   deps: number[];
   latex: string;
@@ -594,8 +600,11 @@ export interface System {
   Hmatches: boolean;
   cyclic: number[];
   pos: Map<string, [Expr, Expr]>;
-  /** the chassis angle coordinate of each cart or slider (−1: none) */
-  frameAngle: Map<string, number>;
+  /** the angle coordinates whose sum is the tilt of each cart or slider */
+  frameAngle: Map<string, number[]>;
+  /** supplies that alternate: ε(t) = ε cos(2πft); and circuits whose switch is open */
+  drives: { key: string; amp: number; f: number }[];
+  locked: number[];
   printer: Printer;
 }
 
@@ -682,6 +691,43 @@ export const PARTS: Record<
         min: 0,
         draw: true,
       },
+      ka: {
+        label: "suspension stiffness, each strut (0 = rigid)",
+        unit: "N/m",
+        sym: (n) => `k_{a${n}}`,
+        def: 0,
+        structural: true,
+        min: 0,
+      },
+      ba: {
+        label: "suspension damping, each strut",
+        unit: "N·s/m",
+        sym: (n) => `b_{a${n}}`,
+        def: 0,
+        structural: true,
+        min: 0,
+      },
+      h0: {
+        label: "strut free length",
+        unit: "m",
+        sym: (n) => `h_{0${n}}`,
+        def: 1,
+      },
+      wb: {
+        label: "wheelbase",
+        unit: "m",
+        sym: (n) => `d_{${n}}`,
+        def: 4,
+        min: 0.1,
+      },
+      mw: {
+        label: "mass of each wheel (a disk)",
+        unit: "kg",
+        sym: (n) => `m_{w${n}}`,
+        def: 0,
+        structural: true,
+        min: 0,
+      },
       y: { ...geo("track height", 0), hidden: true },
       cx: { ...geo("bowl centre x", 0), hidden: true },
       cy: { ...geo("bowl centre y", 0), hidden: true },
@@ -717,12 +763,27 @@ export const PARTS: Record<
         min: 0,
       },
       dir: {
-        label: "slides along (0 = cart's x, 1 = cart's y)",
+        label: "slides along (0 = cart's x, 1 = cart's y, 2 = both)",
         unit: "",
         sym: () => "",
         def: 0,
         structural: true,
         draw: true,
+      },
+      ky: {
+        label: "mount stiffness along y (when both)",
+        unit: "N/m",
+        sym: (n) => `k_{y${n}}`,
+        def: 0,
+        min: 0,
+      },
+      cy: {
+        label: "mount damping along y (when both)",
+        unit: "N·s/m",
+        sym: (n) => `c_{y${n}}`,
+        def: 0,
+        structural: true,
+        min: 0,
       },
       p: {
         label: "recoil impulse",
@@ -864,6 +925,30 @@ export const PARTS: Record<
         def: 2000,
         draw: true,
       },
+      I1: {
+        label: "first magnet turns: its inertia (0 = held level)",
+        unit: "kg·m²",
+        sym: (n) => `I_{${n}a}`,
+        def: 0,
+        structural: true,
+        min: 0,
+      },
+      I2: {
+        label: "second magnet turns: its inertia",
+        unit: "kg·m²",
+        sym: (n) => `I_{${n}b}`,
+        def: 0,
+        structural: true,
+        min: 0,
+      },
+      bz: {
+        label: "drag on their turning",
+        unit: "N·m·s",
+        sym: (n) => `b_{\\zeta ${n}}`,
+        def: 0,
+        structural: true,
+        min: 0,
+      },
     },
   },
   motor: {
@@ -903,6 +988,38 @@ export const PARTS: Record<
         unit: "N·m/A",
         sym: (n) => `K_{${n}}`,
         def: 0.5,
+      },
+      Im: {
+        label: "rotor inertia (0 = geared straight to the wheels)",
+        unit: "kg·m²",
+        sym: (n) => `I_{${n}}`,
+        def: 0,
+        structural: true,
+        min: 0,
+      },
+      bm: {
+        label: "bearing drag",
+        unit: "N·m·s",
+        sym: (n) => `b_{${n}}`,
+        def: 0,
+        structural: true,
+        min: 0,
+      },
+      f: {
+        label: "supply frequency (0 = steady)",
+        unit: "Hz",
+        sym: () => "",
+        def: 0,
+        structural: true,
+        min: 0,
+      },
+      open: {
+        label: "switch open (1 = open)",
+        unit: "",
+        sym: () => "",
+        def: 0,
+        structural: true,
+        min: 0,
       },
       rho: {
         label: "wheel radius",
@@ -998,6 +1115,79 @@ export const PARTS: Record<
       y: { ...geo("y", 2), hidden: true },
     },
   },
+  link: {
+    name: "Spring between two masses on a cart",
+    props: {
+      k: {
+        label: "stiffness",
+        unit: "N/m",
+        sym: (n) => `k_{${n}}`,
+        def: 200,
+        min: 0,
+      },
+      c: {
+        label: "damping",
+        unit: "N·s/m",
+        sym: (n) => `c_{${n}}`,
+        def: 0,
+        structural: true,
+        min: 0,
+      },
+    },
+  },
+  gearbox: {
+    name: "Gear train to the wheels",
+    props: {
+      r1: { ...geo("input gear radius", 0.16, 0.02) },
+      r2: { ...geo("output gear radius", 0.24, 0.02) },
+      m1: {
+        label: "input gear mass (a disk)",
+        unit: "kg",
+        sym: () => "",
+        def: 1,
+        min: 0.01,
+        structural: true,
+      },
+      m2: {
+        label: "output gear mass (a disk)",
+        unit: "kg",
+        sym: () => "",
+        def: 2,
+        min: 0.01,
+        structural: true,
+      },
+      kt: {
+        label: "torsion spring to the rotor",
+        unit: "N·m/rad",
+        sym: (n) => `k_{\\tau ${n}}`,
+        def: 40,
+        min: 0,
+      },
+      bt: {
+        label: "its damping",
+        unit: "N·m·s",
+        sym: (n) => `b_{\\tau ${n}}`,
+        def: 0,
+        structural: true,
+        min: 0,
+      },
+      kd: {
+        label: "drive-shaft stiffness",
+        unit: "N·m/rad",
+        sym: (n) => `k_{d${n}}`,
+        def: 200,
+        min: 0,
+      },
+      bd: {
+        label: "drive-shaft damping",
+        unit: "N·m·s",
+        sym: (n) => `b_{d${n}}`,
+        def: 0,
+        structural: true,
+        min: 0,
+      },
+    },
+  },
   charge: {
     name: "Point charge",
     props: {
@@ -1082,11 +1272,22 @@ const half = fr(1, 2);
 
 interface Frame {
   r: [Expr, Expr];
-  /** the chassis angle coordinate, if the chassis turns */
-  angle: Coord | null;
+  /** the angles whose sum is the frame's tilt (none: it never turns) */
+  angle: Coord[];
   /** the cart that carries this part (its water moves with it) */
   carrier: string | null;
 }
+
+/** cos or sin of a sum of angle coordinates */
+const trigSum = (k: "c" | "s", angles: readonly Coord[]): Expr => {
+  const e = new Expr();
+  if (!angles.length) return k === "c" ? num(1) : num(0);
+  putTrig(e, fr(1), {}, k, Object.fromEntries(angles.map((a) => [a.q, 1])));
+  return e;
+};
+/** its rate */
+const rateSum = (angles: readonly Coord[]): Expr =>
+  add(...angles.map((a) => sym(a.w)));
 
 /** Everything derivable from the parts, in one pass. */
 export function derive(parts: readonly Part[], g: number): System {
@@ -1105,6 +1306,8 @@ export function derive(parts: readonly Part[], g: number): System {
   const Lextra: Piece[] = [];
   const Tnotes: string[] = [];
   const opaque: Opaque[] = [];
+  const drives: System["drives"] = [];
+  const locked: number[] = [];
   const forces = new Map<string, { e: Expr; latex: string }>();
 
   let n = 0;
@@ -1178,11 +1381,12 @@ export function derive(parts: readonly Part[], g: number): System {
     const f = frames.get(parentId);
     const base = f?.r ?? pos.get(parentId)!;
     if (!f) return base;
-    if (!f.angle) return [add(base[0], ox), add(base[1], oy)];
-    const a = f.angle.q;
+    if (!f.angle.length) return [add(base[0], ox), add(base[1], oy)];
+    const c = trigSum("c", f.angle),
+      s = trigSum("s", f.angle);
     return [
-      add(base[0], mul(ox, cos(a)), neg(mul(oy, sin(a)))),
-      add(base[1], mul(ox, sin(a)), mul(oy, cos(a))),
+      add(base[0], mul(ox, c), neg(mul(oy, s))),
+      add(base[1], mul(ox, s), mul(oy, c)),
     ];
   };
   /**
@@ -1230,12 +1434,113 @@ export function derive(parts: readonly Part[], g: number): System {
           // held still (a subsystem run on its own): a fixed frame, no coordinate
           const at: [Expr, Expr] = [num(part.props.fx), num(part.props.fy)];
           pos.set(part.id, at);
-          frames.set(part.id, { r: at, angle: null, carrier: part.id });
+          frames.set(part.id, { r: at, angle: [], carrier: part.id });
           break;
         }
         const M = P(part, "M");
         const { w: W, h: Hh, rw, Rb } = part.props;
-        if (Rb > 0) {
+        if (Rb > 0 && part.props.ka > 0) {
+          // the full chassis: bowl angle φ, suspension height h, pitch ψ.
+          // The axle's midpoint A is the middle of the wheels' chord.
+          const ph = coord(
+            part,
+            "phi",
+            "\\varphi",
+            true,
+            "position in the bowl"
+          );
+          const hh = coord(part, "h", "h", false, "suspension height");
+          const ps = coord(part, "psi", "\\psi", true, "chassis pitch");
+          const d2 = P(part, "wb");
+          const wb = part.props.wb;
+          const a = derived(
+            part,
+            `a_{${k}}`,
+            Math.sqrt((Rb - rw) ** 2 - (wb * wb) / 4),
+            "bowl centre to axle midpoint",
+            "√((R − r_w)² − d²/4)",
+            () => {
+              const x = (v: number) => DDm.fromDecimal(v);
+              const r = DDm.sub(x(Rb), x(rw));
+              return DDm.sqrt(
+                DDm.sub(DDm.mul(r, r), DDm.mulN(DDm.mul(x(wb), x(wb)), 0.25))
+              );
+            }
+          );
+          const reach = sub(a, sym(hh.q));
+          const at: [Expr, Expr] = [
+            add(num(part.props.cx), mul(reach, sin(ph.q))),
+            sub(num(part.props.cy), mul(reach, cos(ph.q))),
+          ];
+          pos.set(part.id, at);
+          pos.set(`${part.id}:axle`, [
+            add(num(part.props.cx), mul(a, sin(ph.q))),
+            sub(num(part.props.cy), mul(a, cos(ph.q))),
+          ]);
+          frames.set(part.id, { r: at, angle: [ph, ps], carrier: part.id });
+          T.push(ke(M, at));
+          const I = derived(
+            part,
+            `I_{${k}}`,
+            (part.props.M * (W * W + Hh * Hh)) / 12,
+            "chassis moment of inertia",
+            "M(w² + h²)/12, from its outline",
+            () => {
+              const x = (v: number) => DDm.fromDecimal(v);
+              const s = DDm.add(DDm.mul(x(W), x(W)), DDm.mul(x(Hh), x(Hh)));
+              return DDm.div(DDm.mul(x(part.props.M), s), [12, 0]);
+            }
+          );
+          T.push(mul(num(half), I, sq(rateSum([ph, ps]))));
+          V.push(mul(M, gsym, at[1]));
+          Vg.push(mul(M, gsym, at[1]));
+          if (part.props.mw) {
+            // two rolling disks: ½·2(m_w(R−r_w)² + ½m_w r_w² c_w²)φ̇², c_w r_w = R − r_w
+            const Iw = derived(
+              part,
+              `J_{w${k}}`,
+              3 * part.props.mw * (Rb - rw) ** 2,
+              "both wheels, rolling in the bowl",
+              "2·(3/2)·m_w(R − r_w)²",
+              () => {
+                const x = (v: number) => DDm.fromDecimal(v);
+                const r = DDm.sub(x(Rb), x(rw));
+                return DDm.mulN(DDm.mul(x(part.props.mw), DDm.mul(r, r)), 3);
+              }
+            );
+            T.push(mul(num(half), Iw, sq(sym(ph.w))));
+            const y = sub(num(part.props.cy), mul(a, cos(ph.q)));
+            V.push(mul(num(2), P(part, "mw"), gsym, y));
+            Vg.push(mul(num(2), P(part, "mw"), gsym, y));
+          }
+          // the two struts: e± = h − h₀ ± (d/2) sin ψ
+          for (const side of [1, -1]) {
+            const e = add(
+              sub(sym(hh.q), P(part, "h0")),
+              scale(mul(d2, sin(ps.q)), fr(side, 2))
+            );
+            V.push(mul(num(half), P(part, "ka"), sq(e)));
+            if (part.props.ba)
+              Dp.push(mul(num(half), P(part, "ba"), sq(vel(e))));
+          }
+          const strut = `h_{${k}}-h_{0${k}}\\pm\\tfrac{d_{${k}}}{2}\\sin\\psi_{${k}}`;
+          Vpieces.push({
+            part: part.id,
+            latex: `\\frac{1}{2}k_{a${k}}\\sum_{\\pm}\\left(${strut}\\right)^{2}`,
+          });
+          if (part.props.ba)
+            Dpieces.push({
+              part: part.id,
+              latex: `\\frac{1}{2}b_{a${k}}\\sum_{\\pm}\\left(\\tfrac{d}{dt}\\left[${strut}\\right]\\right)^{2}`,
+            });
+          if (part.props.b) {
+            Dp.push(mul(num(half), P(part, "b"), sq(sym(ph.w))));
+            Dpieces.push({
+              part: part.id,
+              latex: `\\frac{1}{2}b_{${k}}{${ph.w}}^{2}`,
+            });
+          }
+        } else if (Rb > 0) {
           // a cart rolling inside a circular bowl: one angle, and the chassis turns with it
           const ph = coord(
             part,
@@ -1268,7 +1573,7 @@ export function derive(parts: readonly Part[], g: number): System {
             sub(num(part.props.cy), mul(a, cos(ph.q))),
           ];
           pos.set(part.id, at);
-          frames.set(part.id, { r: at, angle: ph, carrier: part.id });
+          frames.set(part.id, { r: at, angle: [ph], carrier: part.id });
           T.push(ke(M, at));
           const I = derived(
             part,
@@ -1299,7 +1604,7 @@ export function derive(parts: readonly Part[], g: number): System {
           const x = coord(part, "x", "x", false, "cart position");
           const at: [Expr, Expr] = [sym(x.q), num(part.props.y)];
           pos.set(part.id, at);
-          frames.set(part.id, { r: at, angle: null, carrier: part.id });
+          frames.set(part.id, { r: at, angle: [], carrier: part.id });
           T.push(mul(num(half), M, sq(sym(x.w))));
           if (part.props.b) {
             Dp.push(mul(num(half), P(part, "b"), sq(sym(x.w))));
@@ -1316,8 +1621,15 @@ export function derive(parts: readonly Part[], g: number): System {
         if (!host) break;
         const u = coord(part, "u", "u", false, "slide on its mount");
         const along = part.props.dir === 1;
+        const both = part.props.dir === 2;
+        const v = both
+          ? coord(part, "v", "v", false, "bounce on its mount")
+          : null;
         const ox = add(offset(part, "ox"), along ? num(0) : sym(u.q));
-        const oy = add(offset(part, "oy"), along ? sym(u.q) : num(0));
+        const oy = add(
+          offset(part, "oy"),
+          along ? sym(u.q) : v ? sym(v.q) : num(0)
+        );
         const at = attach(part.parent!, ox, oy);
         pos.set(part.id, at);
         frames.set(part.id, {
@@ -1329,11 +1641,27 @@ export function derive(parts: readonly Part[], g: number): System {
         T.push(ke(m, at));
         V.push(mul(m, gsym, at[1]));
         Vg.push(mul(m, gsym, at[1]));
-        V.push(mul(num(half), P(part, "k"), sq(sym(u.q))));
-        Vpieces.push({
-          part: part.id,
-          latex: `\\frac{1}{2}k_{${k}}u_{${k}}^{2}`,
-        });
+        if (v) {
+          V.push(mul(num(half), P(part, "ky"), sq(sym(v.q))));
+          Vpieces.push({
+            part: part.id,
+            latex: `\\frac{1}{2}k_{y${k}}v_{${k}}^{2}`,
+          });
+          if (part.props.cy) {
+            Dp.push(mul(num(half), P(part, "cy"), sq(sym(v.w))));
+            Dpieces.push({
+              part: part.id,
+              latex: `\\frac{1}{2}c_{y${k}}\\dot{v}_{${k}}^{2}`,
+            });
+          }
+        }
+        if (part.props.k) {
+          V.push(mul(num(half), P(part, "k"), sq(sym(u.q))));
+          Vpieces.push({
+            part: part.id,
+            latex: `\\frac{1}{2}k_{${k}}u_{${k}}^{2}`,
+          });
+        }
         if (part.props.c) {
           Dp.push(mul(num(half), P(part, "c"), sq(sym(u.w))));
           Dpieces.push({
@@ -1368,11 +1696,11 @@ export function derive(parts: readonly Part[], g: number): System {
         Vg.push(mul(weight, gsym, bob[1]));
         if (part.props.mA || part.props.bf) {
           // the water moves with its cart: v_f = v_C + χ̇ k × (r − r_C)
-          const cid = carrierOf(part.parent);
+          const cid = part.tank ?? carrierOf(part.parent);
           const cf = cid ? frames.get(cid)! : null;
           let vf: [Expr, Expr] = [num(0), num(0)];
           if (cf) {
-            const chiDot = cf.angle ? sym(cf.angle.w) : num(0);
+            const chiDot = rateSum(cf.angle);
             vf = [
               sub(vel(cf.r[0]), mul(chiDot, sub(bob[1], cf.r[1]))),
               add(vel(cf.r[1]), mul(chiDot, sub(bob[0], cf.r[0]))),
@@ -1382,6 +1710,12 @@ export function derive(parts: readonly Part[], g: number): System {
             sq(sub(vel(bob[0]), vf[0])),
             sq(sub(vel(bob[1]), vf[1]))
           );
+          if (part.tank && part.props.beta) {
+            // the tank's own mass counts its full water: a bob takes β out of
+            // it, ½(m − β)v² + ½(m_A + β)|v − v_f|²
+            const bt = P(part, "beta");
+            T.push(neg(ke(bt, bob)), mul(num(half), bt, rel2));
+          }
           if (part.props.mA) {
             T.push(mul(num(half), P(part, "mA"), rel2));
             Tnotes.push(
@@ -1533,7 +1867,7 @@ export function derive(parts: readonly Part[], g: number): System {
         );
         const centre: [Expr, Expr] = [num(x + r1 + r2), num(y)];
         pos.set(part.id, centre);
-        frames.set(part.id, { r: centre, angle: ps, carrier: null });
+        frames.set(part.id, { r: centre, angle: [ps], carrier: null });
         if (part.props.k) {
           V.push(mul(num(half), P(part, "k"), sq(sym(ps.q))));
           Vpieces.push({
@@ -1550,6 +1884,106 @@ export function derive(parts: readonly Part[], g: number): System {
         }
         break;
       }
+      case "link": {
+        const at = (id: string | null | undefined) =>
+          coords.find((c) => c.part === id && c.slot === "u");
+        const a = at(part.parent),
+          b = at(part.other);
+        if (!a || !b) break;
+        const e = sub(sym(b.q), sym(a.q));
+        V.push(mul(num(half), P(part, "k"), sq(e)));
+        Vpieces.push({
+          part: part.id,
+          latex: `\\frac{1}{2}k_{${k}}\\left(${b.q}-${a.q}\\right)^{2}`,
+        });
+        if (part.props.c) {
+          Dp.push(mul(num(half), P(part, "c"), sq(vel(e))));
+          Dpieces.push({
+            part: part.id,
+            latex: `\\frac{1}{2}c_{${k}}\\left(${b.w}-${a.w}\\right)^{2}`,
+          });
+        }
+        break;
+      }
+      case "gearbox": {
+        // input gear γ (on the rotor's torsion spring), output gear −nγ, and
+        // a drive shaft that twists by e_d = nγ − c_wφ − χ against the wheels
+        const f = frames.get(part.parent!);
+        const cart = parts.find((q) => q.id === f?.carrier);
+        const al = coords.find((c) => c.part === part.other && c.slot === "al");
+        if (!f || !cart || !(cart.props.Rb > 0)) break;
+        const ph = coords.find((c) => c.part === cart.id && c.slot === "phi")!;
+        const { r1, r2, m1, m2 } = part.props;
+        const ga = coord(part, "ga", "\\gamma", true, "input gear turned");
+        const x = (v: number) => DDm.fromDecimal(v);
+        const nn = derived(
+          part,
+          `n_{${k}}`,
+          r1 / r2,
+          "gear ratio",
+          "r₁/r₂",
+          () => DDm.div(x(r1), x(r2))
+        );
+        const Ia = derived(
+          part,
+          `I_{${k}a}`,
+          (m1 * r1 * r1) / 2,
+          "input gear inertia",
+          "½m₁r₁²",
+          () => DDm.mulN(DDm.mul(x(m1), DDm.mul(x(r1), x(r1))), 0.5)
+        );
+        const Ib = derived(
+          part,
+          `I_{${k}b}`,
+          (m2 * r2 * r2) / 2,
+          "output gear inertia",
+          "½m₂r₂²",
+          () => DDm.mulN(DDm.mul(x(m2), DDm.mul(x(r2), x(r2))), 0.5)
+        );
+        const cw = derived(
+          part,
+          `c_{w${k}}`,
+          (cart.props.Rb - cart.props.rw) / cart.props.rw,
+          "wheel turns per radian of bowl",
+          "(R − r_w)/r_w",
+          () =>
+            DDm.div(
+              DDm.sub(x(cart.props.Rb), x(cart.props.rw)),
+              x(cart.props.rw)
+            )
+        );
+        const chi = rateSum(f.angle);
+        T.push(
+          mul(num(half), Ia, sq(add(chi, sym(ga.w)))),
+          mul(num(half), Ib, sq(sub(chi, mul(nn, sym(ga.w)))))
+        );
+        Tnotes.push(
+          `\\tfrac{1}{2}I_{${k}a}\\left(\\dot\\chi+${ga.w}\\right)^{2}+\\tfrac{1}{2}I_{${k}b}\\left(\\dot\\chi-n_{${k}}${ga.w}\\right)^{2}\\text{: the gears, disks}`
+        );
+        const twist = (label: string, e: Expr, kk: string, bb: string) => {
+          V.push(mul(num(half), P(part, kk), sq(e)));
+          Vpieces.push({
+            part: part.id,
+            latex: `\\frac{1}{2}${PARTS.gearbox.props[kk].sym(k!)}\\left(${label}\\right)^{2}`,
+          });
+          if (part.props[bb]) {
+            Dp.push(mul(num(half), P(part, bb), sq(vel(e))));
+            Dpieces.push({
+              part: part.id,
+              latex: `\\frac{1}{2}${PARTS.gearbox.props[bb].sym(k!)}\\left(\\tfrac{d}{dt}\\left[${label}\\right]\\right)^{2}`,
+            });
+          }
+        };
+        if (al) twist(`${al.q}-${ga.q}`, sub(sym(al.q), sym(ga.q)), "kt", "bt");
+        const chiQ = add(...f.angle.map((c) => sym(c.q)));
+        twist(
+          `n_{${k}}${ga.q}-c_{w${k}}${ph.q}-\\chi`,
+          sub(sub(mul(nn, sym(ga.q)), mul(cw, sym(ph.q))), chiQ),
+          "kd",
+          "bd"
+        );
+        break;
+      }
       case "idler":
         pos.set(part.id, mountOf(part));
         break;
@@ -1564,13 +1998,36 @@ export function derive(parts: readonly Part[], g: number): System {
         if (!pos.get(part.parent!) || !part.other || !pos.get(part.other))
           break;
         const cid = carrierOf(part.parent);
-        const ang = cid ? frames.get(cid)!.angle : null;
+        const ang = cid ? frames.get(cid)!.angle : [];
+        // free to turn: each bar has its own angle ζ on top of the chassis tilt
+        const own = (slot: string, tag: string, I: string) => {
+          if (!part.props[I]) return [];
+          const zc = coord(part, slot, "\\zeta", true, `magnet ${tag} turned`);
+          for (const key of ["q", "w", "z"] as const)
+            zc[key] = zc[key].replace(`{${k}}`, `{${k}${tag}}`);
+          T.push(mul(num(half), P(part, I), sq(add(rateSum(ang), sym(zc.w)))));
+          if (part.props.bz)
+            Dp.push(mul(num(half), P(part, "bz"), sq(sym(zc.w))));
+          return [zc];
+        };
+        const angA = [...ang, ...own("z1", "a", "I1")],
+          angB = [...ang, ...own("z2", "b", "I2")];
+        if (part.props.I1 || part.props.I2) {
+          Tnotes.push(
+            `\\tfrac{1}{2}I_{${k}a}\\left(\\dot\\chi+\\dot\\zeta_{${k}a}\\right)^{2}+\\tfrac{1}{2}I_{${k}b}\\left(\\dot\\chi+\\dot\\zeta_{${k}b}\\right)^{2}\\text{: the magnets turning}`
+          );
+          if (part.props.bz)
+            Dpieces.push({
+              part: part.id,
+              latex: `\\frac{1}{2}b_{\\zeta ${k}}\\left(\\dot\\zeta_{${k}a}^{2}+\\dot\\zeta_{${k}b}^{2}\\right)`,
+            });
+        }
         const names = new Set<string>();
         for (const e of [...pos.get(part.parent!)!, ...pos.get(part.other)!])
           for (const t of e.terms)
             for (const s of [...Object.keys(t.m), ...Object.keys(t.f)])
               names.add(s);
-        if (ang) names.add(ang.q);
+        for (const c of [...angA, ...angB]) names.add(c.q);
         const deps = coords
           .map((c, i) => (names.has(c.q) ? i : -1))
           .filter((i) => i >= 0);
@@ -1581,7 +2038,8 @@ export function derive(parts: readonly Part[], g: number): System {
           kind: "dipole",
           a: part.parent!,
           b: part.other,
-          angle: ang ? coords.indexOf(ang) : -1,
+          angA: angA.map((c) => coords.indexOf(c)),
+          angB: angB.map((c) => coords.indexOf(c)),
           mu: [part.props.mu1, part.props.mu2],
           deps,
           latex: `U_{B${k}}=\\frac{\\mu_{0}}{4\\pi d^{3}}\\left[\\boldsymbol\\mu_{${na}}\\cdot\\boldsymbol\\mu_{${nb}}-3\\left(\\boldsymbol\\mu_{${na}}\\cdot\\hat{\\mathbf d}\\right)\\left(\\boldsymbol\\mu_{${nb}}\\cdot\\hat{\\mathbf d}\\right)\\right],\\quad \\mathbf d=\\mathbf r_{${nb}}-\\mathbf r_{${na}}`,
@@ -1591,10 +2049,11 @@ export function derive(parts: readonly Part[], g: number): System {
       }
       case "motor": {
         const host = parts.find((p) => p.id === part.parent);
+        const rotor = part.props.Im > 0 && frames.has(part.parent!);
         const cart = coords.find(
           (c) => c.part === part.parent && (c.slot === "x" || c.slot === "phi")
         );
-        if (!host || !cart) break;
+        if (!host || !(cart || rotor)) break;
         const Q = coord(part, "Q", "Q", false, "charge through the motor");
         // magnetic energy ½LQ̇² is the circuit's "kinetic" term
         T.push(mul(num(half), P(part, "Lm"), sq(sym(Q.w))));
@@ -1607,14 +2066,36 @@ export function derive(parts: readonly Part[], g: number): System {
           });
         }
         // the motor: torque K·i on the wheels, back-EMF K·ω, ω the wheels' spin on the chassis
-        if (cart.slot === "x") {
+        if (rotor) {
+          // the rotor turns by α in its housing: torque K·i on it, back-EMF K·α̇
+          const al = coord(part, "al", "\\alpha", true, "rotor turned");
+          T.push(
+            mul(
+              num(half),
+              P(part, "Im"),
+              sq(add(rateSum(frames.get(part.parent!)!.angle), sym(al.w)))
+            )
+          );
+          Tnotes.push(
+            `\\tfrac{1}{2}I_{${k}}\\left(\\dot\\chi+${al.w}\\right)^{2}\\text{: the rotor}`
+          );
+          if (part.props.bm) {
+            Dp.push(mul(num(half), P(part, "bm"), sq(sym(al.w))));
+            Dpieces.push({
+              part: part.id,
+              latex: `\\frac{1}{2}b_{${k}}${al.w}^{2}`,
+            });
+          }
+          extra.push(mul(P(part, "K"), sym(al.q), sym(Q.w)));
+          Lextra.push({ part: part.id, latex: `K_{${k}}${al.q}${Q.w}` });
+        } else if (cart!.slot === "x") {
           extra.push(
-            mul(P(part, "K"), sym(`\\rho_{${k}}`, -1), sym(cart.q), sym(Q.w))
+            mul(P(part, "K"), sym(`\\rho_{${k}}`, -1), sym(cart!.q), sym(Q.w))
           );
           P(part, "rho");
           Lextra.push({
             part: part.id,
-            latex: `\\frac{K_{${k}}}{\\rho_{${k}}}${cart.q}${Q.w}`,
+            latex: `\\frac{K_{${k}}}{\\rho_{${k}}}${cart!.q}${Q.w}`,
           });
         } else {
           // in a bowl the wheel turns (R − r_w)φ̇/r_w and the chassis φ̇ more: Rφ̇/r_w
@@ -1630,10 +2111,10 @@ export function derive(parts: readonly Part[], g: number): System {
                 DDm.fromDecimal(host.props.rw)
               )
           );
-          extra.push(mul(P(part, "K"), nu, sym(cart.q), sym(Q.w)));
+          extra.push(mul(P(part, "K"), nu, sym(cart!.q), sym(Q.w)));
           Lextra.push({
             part: part.id,
-            latex: `K_{${k}}\\nu_{${k}}${cart.q}${Q.w}`,
+            latex: `K_{${k}}\\nu_{${k}}${cart!.q}${Q.w}`,
           });
         }
         if (part.props.Rm) {
@@ -1643,7 +2124,20 @@ export function derive(parts: readonly Part[], g: number): System {
             latex: `\\frac{1}{2}R_{${k}}${Q.w}^{2}`,
           });
         }
-        forces.set(Q.q, { e: P(part, "eps"), latex: `\\varepsilon_{${k}}` });
+        const eps = P(part, "eps");
+        forces.set(Q.q, {
+          e: eps,
+          latex: part.props.f
+            ? `\\varepsilon_{${k}}\\cos\\left(2\\pi\\cdot${part.props.f}\\,t\\right)`
+            : `\\varepsilon_{${k}}`,
+        });
+        if (part.props.f)
+          drives.push({
+            key: PARTS.motor.props.eps.sym(k!),
+            amp: part.props.eps,
+            f: part.props.f,
+          });
+        if (part.props.open) locked.push(coords.indexOf(Q));
         break;
       }
     }
@@ -1696,7 +2190,8 @@ export function derive(parts: readonly Part[], g: number): System {
         kind: "coulomb",
         a: a.parent!,
         b: b.parent!,
-        angle: -1,
+        angA: [],
+        angB: [],
         mu: [a.props.q, b.props.q],
         deps,
         latex: `U_{E${na}${nb}}=\\frac{1}{4\\pi\\varepsilon_{0}}\\frac{q_{${na}}q_{${nb}}}{\\left|\\mathbf r_{${nb}}-\\mathbf r_{${na}}\\right|}`,
@@ -1795,7 +2290,8 @@ export function derive(parts: readonly Part[], g: number): System {
       kind: "rope",
       a: stops[0].id,
       b: stops[stops.length - 1].id,
-      angle: -1,
+      angA: [],
+      angB: [],
       mu: [0, 0],
       deps,
       latex: `U_{S${kR}}=\\frac{1}{2}\\frac{EA_{${kR}}}{L_{${kR}}}\\left\\langle \\ell_{${kR}}(\\mathbf q)-L_{${kR}}\\right\\rangle_{+}^{2}`,
@@ -1848,9 +2344,12 @@ export function derive(parts: readonly Part[], g: number): System {
         : -1
     )
     .filter((i) => i >= 0);
-  const frameAngle = new Map<string, number>();
+  const frameAngle = new Map<string, number[]>();
   for (const [id, f] of frames)
-    frameAngle.set(id, f.angle ? coords.indexOf(f.angle) : -1);
+    frameAngle.set(
+      id,
+      f.angle.map((c) => coords.indexOf(c))
+    );
 
   return {
     coords,
@@ -1878,6 +2377,8 @@ export function derive(parts: readonly Part[], g: number): System {
     cyclic,
     pos,
     frameAngle,
+    drives,
+    locked,
     printer,
   };
 }
@@ -1896,7 +2397,11 @@ export interface Numeric {
 }
 
 export function numeric(sys: System): Numeric {
-  const c = (e: Expr) => compile(e, sys);
+  // a big system has hundreds of entries and most are never asked for one by one
+  const c = (e: Expr): Fn => {
+    let f: Fn | null = null;
+    return (q, w, z, pp) => (f ??= compile(e, sys))(q, w, z, pp);
+  };
   const pos = new Map<string, [Fn, Fn]>();
   for (const [id, [x, y]] of sys.pos) pos.set(id, [c(x), c(y)]);
   const p = Float64Array.from(sys.params.map((pp) => pp.value));
@@ -1911,12 +2416,14 @@ export function numeric(sys: System): Numeric {
       const dx = bx(q, W0, W0, p) - ax(q, W0, W0, p);
       const dy = by(q, W0, W0, p) - ay(q, W0, W0, p);
       const dd = Math.max(Math.hypot(dx, dy), 0.05);
-      const chi = o.angle >= 0 ? q[o.angle] : 0;
-      const ux = Math.cos(chi),
-        uy = Math.sin(chi);
-      const dhat = (ux * dx + uy * dy) / dd;
+      const tilt = (list: number[]) => list.reduce((s, i) => s + q[i], 0);
+      const ta = tilt(o.angA),
+        tb = tilt(o.angB);
+      const da = (Math.cos(ta) * dx + Math.sin(ta) * dy) / dd,
+        db = (Math.cos(tb) * dx + Math.sin(tb) * dy) / dd;
       total +=
-        (1e-7 * o.mu[0] * o.mu[1] * (1 - 3 * dhat * dhat)) / (dd * dd * dd);
+        (1e-7 * o.mu[0] * o.mu[1] * (Math.cos(ta - tb) - 3 * da * db)) /
+        (dd * dd * dd);
     }
     return total;
   };

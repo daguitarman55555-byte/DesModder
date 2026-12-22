@@ -1,10 +1,9 @@
 /*
- * The mechanics builder's drawn layers beyond Desmos's rows: field lines,
+ * Everything that moves in the mechanics builder: the parts, field lines,
  * live water, current in the circuits, free-body arrows and the isolated
- * "ghost" run. Desmos still draws every part; these layers sit on a canvas
- * over the same graph paper, mapped through the calculator's own bounds,
- * because hundreds of moving particles and streamlines as Desmos rows would
- * cost far more than the physics (a frame of rows took 21 ms on 2026-12-21).
+ * "ghost" run. They sit on a canvas over Desmos's graph paper, mapped through
+ * the calculator's own bounds; Desmos keeps the paper and what stands still.
+ * As Desmos rows the parts of the exam cart alone took 60 ms a frame.
  */
 
 // ================================================================ new parts, drawn in Desmos
@@ -111,20 +110,16 @@ function drawNewPart(p, n, sel, b) {
     };
     b.ex.push(segs(`mb-ropeS-${p.id}`, R.segs, style));
     if (R.arcs.length) {
-      const L = (f) => `\\left[${R.arcs.map(f).map(fmt).join(",")}\\right]`;
       // the rope lies on the rim, so it is drawn just outside it
-      const X = L((a) => a.cx),
-        Y = L((a) => a.cy),
-        RR = L((a) => a.r + 0.025);
-      const A0 = L((a) => a.a0),
-        A1 = L((a) => a.a1);
       b.ex.push({
         id: `mb-ropeA-${p.id}`,
-        latex: `\\left(${X}+${RR}\\cos\\left(${A0}+t\\left(${A1}-${A0}\\right)\\right),${Y}+${RR}\\sin\\left(${A0}+t\\left(${A1}-${A0}\\right)\\right)\\right)`,
-        parametricDomain: { min: "0", max: "1" },
+        geo: {
+          t: "arcs",
+          list: R.arcs.map((a) => [a.cx, a.cy, a.r + 0.025, a.a0, a.a1]),
+        },
         ...style,
       });
-    } else b.ex.push({ id: `mb-ropeA-${p.id}`, latex: "", hidden: true });
+    }
     // the knot at each end
     const ends = [R.segs[0][0], R.segs[R.segs.length - 1][1]];
     for (const e of ends) b.pins.push([e[0], e[1], 0.045]);
@@ -205,6 +200,42 @@ function drawNewPart(p, n, sel, b) {
         )
       );
     }
+  }
+  if (p.type === "link") {
+    // a spring between two masses that ride on the same cart
+    const A = byId(p.parent),
+      B = byId(p.other);
+    const [l, r] = toLocal(A.id, ...posOf(B.id))[0] > 0 ? [A, B] : [B, A];
+    const a = local(l.id, l.props.bw ?? 0.3, 0),
+      z = local(r.id, -(r.props.bw ?? 0.3), 0);
+    b.ex.push(poly(`mb-lk-${p.id}`, coil(a, z, 7, 0.1), tint));
+    b.ex.push(
+      label(
+        `mb-lklbl-${p.id}`,
+        [(a[0] + z[0]) / 2, (a[1] + z[1]) / 2 + 0.3],
+        `k${sub(n)}`,
+        "center",
+        "0.8"
+      )
+    );
+  }
+  if (p.type === "gearbox") {
+    const { r1, r2 } = p.props;
+    const ga = q[coordIndex(p.id, "ga")] ?? 0,
+      tilt = chiOf(p.parent);
+    const N2 = Math.max(8, Math.round((2 * Math.PI * r2) / 0.17)),
+      N1 = Math.max(6, Math.round((N2 * r1) / r2));
+    const c1 = local(p.parent, -r1, 0.6),
+      c2 = local(p.parent, r2, 0.6);
+    b.ex.push(
+      poly(`mb-gb1-${p.id}`, gearOutline(c1, r1, N1, tilt + ga), tint),
+      poly(
+        `mb-gb2-${p.id}`,
+        gearOutline(c2, r2, N2, tilt - (r1 / r2) * ga + Math.PI / N2),
+        tint
+      )
+    );
+    b.pins.push([...c1, 0.05], [...c2, 0.05]);
   }
   if (p.type === "gears") {
     const { x, y, r1, r2 } = p.props;
@@ -473,30 +504,92 @@ function drawOverlay(dtSim) {
   octx.clearRect(0, 0, W, H);
   if (!sys) return;
   const m = mapper();
-  // Desmos paints its rows a frame after they are set, so the overlay
-  // shows the previous frame's state too, or it runs ahead of the parts
-  const qNow = Float64Array.from(q),
-    wNow = Float64Array.from(w);
-  if (lagged && lagged.q.length === q.length) {
-    q.set(lagged.q);
-    w.set(lagged.w);
-  }
   try {
+    paintRows(m, liveRows);
     sampleFlow(dtSim);
+    const board = parts.filter((p) => p.type === "cart" && p.look === "exam");
+    for (const p of board) drawExam(m, p, dtSim);
     if (layers.water) drawWater(m, dtSim);
-    if (layers.fields) drawFields(m);
+    // the exam draws its own field lines, under its magnets
+    if (layers.fields && !board.length) drawFields(m);
     if (layers.current) drawCurrent(m, dtSim);
     if (layers.forces) drawForces(m);
     drawGhost(m, dtSim);
   } catch (e) {
-    console.warn("overlay:", e);
-  } finally {
-    q.set(qNow);
-    w.set(wNow);
-    lagged = { q: qNow, w: wNow };
+    console.warn("overlay:", e.stack ?? e);
   }
 }
-let lagged = null;
+
+/**
+ * Paints the frame's rows (segs, circles, poly, fill, label and points) on the
+ * canvas. They keep the shape of Desmos rows, LaTeX included, but Desmos no
+ * longer parses them sixty times a second: that took 60 ms a frame.
+ */
+function paintRows(m, rows) {
+  const c = octx;
+  c.lineJoin = "round";
+  c.lineCap = "round";
+  const trace = (list) =>
+    list.forEach((p, i) => c[i ? "lineTo" : "moveTo"](...m.px(p[0], p[1])));
+  for (const e of rows) {
+    const G = e.geo;
+    if (!G || e.hidden) continue;
+    c.strokeStyle = c.fillStyle = e.color ?? INK;
+    c.lineWidth = e.lineWidth ?? 2;
+    c.setLineDash(e.lineStyle === "DASHED" ? [6, 5] : []);
+    c.globalAlpha = e.lineOpacity ?? 1;
+    c.beginPath();
+    if (G.t === "segs") for (const s of G.list) trace(s);
+    else if (G.t === "poly") trace(G.list);
+    else if (G.t === "arcs")
+      for (const [x, y, r, a0 = 0, a1 = 2 * Math.PI] of G.list) {
+        const [a, b] = m.px(x, y);
+        c.moveTo(
+          a + r * m.scale * Math.cos(a0),
+          b - r * m.scale * Math.sin(a0)
+        );
+        c.arc(a, b, r * m.scale, -a0, -a1, a1 > a0);
+      }
+    else if (G.t === "fill") {
+      trace(G.list);
+      c.closePath();
+      c.globalAlpha = e.fillOpacity ?? 0.4;
+      c.fill();
+      c.globalAlpha = 1;
+    } else if (G.t === "point") {
+      const [a, b] = m.px(...G.at);
+      if (e.pointSize > 1) {
+        c.arc(a, b, e.pointSize / 2, 0, 2 * Math.PI);
+        c.fill();
+      }
+      if (e.label) {
+        const size = 15.5 * +(e.labelSize ?? 1),
+          off = Math.max(6, (e.pointSize ?? 1) / 2 + 5);
+        c.font = `${size}px "STIX Two Text",Cambria,"Times New Roman",serif`;
+        const o = e.labelOrientation ?? "center";
+        c.textAlign =
+          o === "right" ? "left" : o === "left" ? "right" : "center";
+        const y =
+          o === "above"
+            ? b - off
+            : o === "below"
+              ? b + off + size * 0.7
+              : b + size * 0.33;
+        const x = o === "right" ? a + off : o === "left" ? a - off : a;
+        c.lineWidth = 3;
+        c.strokeStyle = "rgba(255,255,255,.85)";
+        c.strokeText(e.label, x, y);
+        c.fillStyle = INK;
+        c.fillText(e.label, x, y);
+        c.textAlign = "left";
+      }
+      continue;
+    }
+    if (e.lineWidth !== 0) c.stroke();
+  }
+  c.setLineDash([]);
+  c.globalAlpha = 1;
+}
 
 // ---------------------------------------------------------------- fields
 function fieldSources() {
@@ -506,11 +599,11 @@ function fieldSources() {
     unifB = [];
   for (const o of sys.opaque)
     if (o.kind === "dipole") {
-      const chi = o.angle >= 0 ? q[o.angle] : 0;
-      for (const [id, mu] of [
-        [o.a, o.mu[0]],
-        [o.b, o.mu[1]],
+      for (const [id, mu, ang] of [
+        [o.a, o.mu[0], o.angA],
+        [o.b, o.mu[1], o.angB],
       ]) {
+        const chi = ang.reduce((s, i) => s + q[i], 0);
         const r = posOf(id);
         if (r) dip.push({ r, m: [mu * Math.cos(chi), mu * Math.sin(chi)] });
       }
@@ -603,6 +696,69 @@ function strokeLine(m, pts, color, width, arrow) {
     octx.moveTo(a + 6 * Math.cos(ang), b + 6 * Math.sin(ang));
     octx.lineTo(a - 4 * Math.cos(ang - 0.6), b - 4 * Math.sin(ang - 0.6));
     octx.lineTo(a - 4 * Math.cos(ang + 0.6), b - 4 * Math.sin(ang + 0.6));
+    octx.fill();
+  }
+}
+/**
+ * The field close to the magnets, dense and compact (Rafael, 2026-12-21). A
+ * dipole's line is widest where it crosses the plane through the magnet's
+ * middle, so starting there, at evenly spaced distances up to `reach`, picks
+ * exactly the loops that stay near. They are still exact lines of the total field.
+ */
+function drawNearField(m, reach = 0.8, perSide = 9) {
+  const src = fieldSources();
+  const step = 0.025;
+  octx.strokeStyle = "rgba(44,90,160,0.6)";
+  octx.fillStyle = "rgba(44,90,160,0.8)";
+  octx.lineWidth = 1;
+  octx.beginPath();
+  const heads = [];
+  for (const d of src.dip) {
+    const M = Math.hypot(...d.m) || 1,
+      n = [-d.m[1] / M, d.m[0] / M];
+    for (const side of [-1, 1])
+      for (let k = 0; k < perSide; k++) {
+        const s = side * (0.21 + ((reach - 0.21) * k) / (perSide - 1));
+        for (const dir of [-1, 1]) {
+          let x = d.r[0] + s * n[0],
+            y = d.r[1] + s * n[1];
+          const line = [[x, y]];
+          let head = null,
+            near = true;
+          for (let i = 0; i < 160; i++) {
+            let [fx, fy] = Bfield(src, x, y);
+            let f = Math.hypot(fx, fy) || 1;
+            [fx, fy] = Bfield(
+              src,
+              x + (dir * step * fx) / f / 2,
+              y + (dir * step * fy) / f / 2
+            );
+            f = Math.hypot(fx, fy) || 1;
+            x += (dir * step * fx) / f;
+            y += (dir * step * fy) / f;
+            line.push([x, y]);
+            if (i === 0 && dir === 1 && k % 2)
+              head = [x, y, Math.atan2(-fy, fx)];
+            const far = Math.min(
+              ...src.dip.map((o) => Math.hypot(x - o.r[0], y - o.r[1]))
+            );
+            // the two magnets together can send a line far off: leave it out
+            if (far > reach * 1.15) near = false;
+            if (far < 0.1 || !near) break;
+          }
+          if (!near) continue;
+          line.forEach((p, i) => octx[i ? "lineTo" : "moveTo"](...m.px(...p)));
+          if (head) heads.push(head);
+        }
+      }
+  }
+  octx.stroke();
+  for (const [x, y, a] of heads) {
+    const [X, Y] = m.px(x, y);
+    octx.beginPath();
+    octx.moveTo(X + 4 * Math.cos(a), Y + 4 * Math.sin(a));
+    octx.lineTo(X - 4 * Math.cos(a - 0.5), Y - 4 * Math.sin(a - 0.5));
+    octx.lineTo(X - 4 * Math.cos(a + 0.5), Y - 4 * Math.sin(a + 0.5));
     octx.fill();
   }
 }
@@ -706,162 +862,118 @@ function drawFields(m) {
 // buoyancy, added-mass and drag terms in 𝓛 and D, which keep the energy
 // bookkeeping exact; the particles show the flow those bobs stir up.
 const tanks = new Map();
-class TankFluid extends FlipFluid {
-  updateSolids() {
-    this.s.set(this.wallS);
-    const { h, fNumX, fNumY } = this;
-    const n = fNumY;
-    for (const o of this.obstacles ?? []) {
-      const reach = o.r + h;
-      const i0 = Math.max(1, Math.floor((o.x - reach) / h)),
-        i1 = Math.min(fNumX - 2, Math.ceil((o.x + reach) / h));
-      const j0 = Math.max(1, Math.floor((o.y - reach) / h)),
-        j1 = Math.min(fNumY - 2, Math.ceil((o.y + reach) / h));
-      for (let i = i0; i <= i1; i++)
-        for (let j = j0; j <= j1; j++) {
-          const dx = (i + 0.5) * h - o.x,
-            dy = (j + 0.5) * h - o.y;
-          if (dx * dx + dy * dy < o.r * o.r) {
-            const c = i * n + j;
-            this.s[c] = 0;
-            this.u[c] = o.vx;
-            this.u[c + n] = o.vx;
-            this.v[c] = o.vy;
-            this.v[c + 1] = o.vy;
-          }
-        }
-    }
-  }
-  handleParticleCollisions() {
-    const list = this.obstacles ?? [];
-    if (!list.length) {
-      this.obstacle.active = false;
-      return super.handleParticleCollisions();
-    }
-    for (const o of list) {
-      this.obstacle = { ...o, active: true };
-      super.handleParticleCollisions();
-    }
-  }
-  integrateParticles(dt, gx, gy, move = true) {
-    const { pos, vel } = this;
-    const F = this.frame;
-    let max2 = 0;
-    for (let i = 0; i < this.numParticles; i++) {
-      const rx = pos[2 * i] + F.ox,
-        ry = pos[2 * i + 1] + F.oy;
-      const vx = vel[2 * i],
-        vy = vel[2 * i + 1];
-      const ax = F.gx + F.al * ry + F.om * F.om * rx + 2 * F.om * vy;
-      const ay = F.gy - F.al * rx + F.om * F.om * ry - 2 * F.om * vx;
-      vel[2 * i] += dt * ax;
-      vel[2 * i + 1] += dt * ay;
-      if (move) {
-        pos[2 * i] += vel[2 * i] * dt;
-        pos[2 * i + 1] += vel[2 * i + 1] * dt;
+let tankWorker = null;
+/** every tank there is: a cart with water in it, or a sliding tank */
+function tankBox(p) {
+  const { wx0, wx1, wy0, wy1, bw, bh, level } = p.props;
+  if (p.type === "cart" && wx1 > wx0)
+    return { x0: wx0, y0: wy0, w: wx1 - wx0, h: wy1 - wy0, open: 0.45 };
+  if (p.type === "slider" && level !== undefined)
+    return {
+      x0: -bw + 0.1,
+      y0: -bh + 0.1,
+      w: 2 * bw - 0.2,
+      h: level + bh - 0.1,
+      open: bh - level + 0.35,
+    };
+  return null;
+}
+
+function drawWater(m, dtSim, only) {
+  for (const p of only ? [only] : parts) {
+    if (!only && p.look === "exam") continue;
+    const box = tankBox(p);
+    if (!box) continue;
+    const key = [p.id, box.x0, box.y0, box.w, box.h].join(":");
+    let T = tanks.get(p.id);
+    if (!T || T.key !== key) tanks.set(p.id, (T = { key, dt: 0, busy: false }));
+    const chi = chiOf(p.id),
+      c = Math.cos(chi),
+      s = Math.sin(chi);
+    T.dt += dtSim;
+    if (!T.busy && (T.dt > 0 || !T.pos)) {
+      if (!tankWorker) {
+        tankWorker = new Worker(`tank-worker.js?${Date.now()}`);
+        tankWorker.onmessage = ({ data }) => {
+          const t2 = tanks.get(data.id);
+          if (!t2 || t2.key !== data.key) return;
+          Object.assign(t2, { pos: data.pos, r: data.r, busy: false });
+        };
+        tankWorker.onerror = (e) => console.warn("water:", e.message);
       }
-      const s2 = vel[2 * i] ** 2 + vel[2 * i + 1] ** 2;
-      if (s2 > max2) max2 = s2;
-    }
-    this.maxSpeed = Math.sqrt(max2);
-  }
-}
-
-function tankFor(p) {
-  const { wx0, wx1, wy0, wy1 } = p.props;
-  const key = `${p.id}:${wx0}:${wx1}:${wy0}:${wy1}`;
-  let T = tanks.get(p.id);
-  if (T && T.key === key) return T;
-  const h = Math.max(0.045, (wx1 - wx0) / 46);
-  const width = wx1 - wx0 + 2 * h,
-    height = wy1 - wy0 + 0.45 + 2 * h;
-  const fl = new TankFluid({ width, height, h, maxParticles: 9000 });
-  fl.obstacles = [];
-  fl.fill(h, h, width - h, wy1 - wy0 + h);
-  T = { key, fl, h, prev: null };
-  tanks.set(p.id, T);
-  return T;
-}
-
-function drawWater(m, dtSim) {
-  for (const p of parts) {
-    if (p.type !== "cart" || !(p.props.wx1 > p.props.wx0)) continue;
-    const T = tankFor(p);
-    const { fl, h } = T;
-    const C = posOf(p.id),
-      chi = chiOf(p.id);
-    const { wx0, wy0 } = p.props;
-    const ox = wx0 - h,
-      oy = wy0 - h; // FLIP origin in the cart's frame
-    if (dtSim > 0) {
-      const now = { C, chi, t: performance.now() };
-      const prev = T.prev;
-      T.prev = {
-        ...now,
-        v: prev
-          ? [(C[0] - prev.C[0]) / dtSim, (C[1] - prev.C[1]) / dtSim]
-          : [0, 0],
-        om: prev ? (chi - prev.chi) / dtSim : 0,
-      };
-      const v = T.prev.v,
-        om = T.prev.om;
-      const a = prev?.v
-        ? [(v[0] - prev.v[0]) / dtSim, (v[1] - prev.v[1]) / dtSim]
-        : [0, 0];
-      const al = prev?.om !== undefined ? (om - prev.om) / dtSim : 0;
-      // into the cart's frame: g − a_C, rotated by −χ
-      const c = Math.cos(chi),
-        s = Math.sin(chi);
-      const wxv = -a[0],
-        wyv = -g - a[1];
-      fl.frame = {
-        gx: c * wxv + s * wyv,
-        gy: -s * wxv + c * wyv,
-        om: Math.max(-20, Math.min(20, om)),
-        al: Math.max(-200, Math.min(200, al)),
-        ox,
-        oy,
-      };
-      // the bobs in this tank, as moving obstacles in the tank's frame
-      fl.obstacles = [];
+      // the mean acceleration since the water last moved: exactly the
+      // velocity the tank gained, over the time it took
+      const velOf = (id) => kinematics(id).v.map((f) => f(q, w, Z, P.p));
+      const v = velOf(p.id),
+        om = (sys.frameAngle.get(p.id) ?? []).reduce((a, i) => a + w[i], 0);
+      const dt = T.dt;
+      const ok = T.v && dt > 0;
+      const a = ok ? [(v[0] - T.v[0]) / dt, (v[1] - T.v[1]) / dt] : [0, 0];
+      const al = ok ? (om - T.om) / dt : 0;
+      Object.assign(T, { v, om });
+      const lim = (x, L) => Math.max(-L, Math.min(L, x));
+      const gx = lim(-a[0], 60),
+        gy = lim(-g - a[1], 60);
+      const C = posOf(p.id);
+      const obstacles = [];
       for (const b of parts) {
         if (!isBob(b)) continue;
-        const bp = posOf(b.id);
-        const [lx, ly] = toLocal(p.id, bp[0], bp[1]);
-        const X = lx - ox,
-          Y = ly - oy;
-        if (X < 0 || X > fl.width || Y < 0 || Y > fl.height) continue;
-        const key = `bob:${b.id}`;
-        const last = T[key];
-        T[key] = [X, Y];
-        const r = 0.1 + 0.05 * Math.sqrt(b.props.m);
-        fl.obstacles.push({
-          x: X,
-          y: Y,
-          r,
-          vx: last ? (X - last[0]) / dtSim : 0,
-          vy: last ? (Y - last[1]) / dtSim : 0,
+        const [lx, ly] = toLocal(p.id, ...posOf(b.id));
+        const x = lx - box.x0,
+          y = ly - box.y0;
+        if (x < 0 || x > box.w || y < 0 || y > box.h + box.open) continue;
+        const bv = velOf(b.id),
+          r = posOf(b.id);
+        // its velocity as seen from the turning tank
+        const ux = bv[0] - v[0] + om * (r[1] - C[1]),
+          uy = bv[1] - v[1] - om * (r[0] - C[0]);
+        obstacles.push({
+          x,
+          y,
+          r: 0.1 + 0.05 * Math.sqrt(b.props.m),
+          vx: c * ux + s * uy,
+          vy: -s * ux + c * uy,
         });
       }
-      fl.advance(Math.min(dtSim, 1 / 30), {
-        transfer: "apic",
-        pressureIters: 40,
-        cfl: 1,
-        maxDt: 1 / 120,
-        maxSteps: 6,
+      tankWorker.postMessage({
+        id: p.id,
+        key,
+        w: box.w,
+        h: box.h,
+        open: box.open,
+        dt: Math.min(dt, 1 / 20),
+        frame: {
+          gx: c * gx + s * gy,
+          gy: -s * gx + c * gy,
+          om: lim(om, 20),
+          al: lim(al, 200),
+          ox: box.x0,
+          oy: box.y0,
+        },
+        obstacles,
       });
+      T.dt = 0;
+      T.busy = true;
     }
-    // draw the particles where the tank is now
-    const c = Math.cos(chi),
-      s = Math.sin(chi);
-    octx.fillStyle = "rgba(70,130,190,0.28)";
-    const rpx = Math.max(1, fl.r * m.scale * 0.9);
-    for (let i = 0; i < fl.numParticles; i++) {
-      const lx = fl.pos[2 * i] + ox,
-        ly = fl.pos[2 * i + 1] + oy;
-      const [a, b] = m.px(C[0] + c * lx - s * ly, C[1] + s * lx + c * ly);
-      octx.fillRect(a - rpx, b - rpx, 2 * rpx, 2 * rpx);
+    if (!T.pos) continue;
+    // draw the particles where the tank is now, in one path
+    const C = posOf(p.id);
+    octx.fillStyle = "rgba(120,170,215,0.5)";
+    const rpx = Math.max(1, T.r * m.scale * 1.15);
+    const [X0, Y0] = m.px(C[0], C[1]),
+      S = m.scale;
+    octx.beginPath();
+    for (let i = 0; i < T.pos.length; i += 2) {
+      const lx = T.pos[i] + box.x0,
+        ly = T.pos[i + 1] + box.y0;
+      octx.rect(
+        X0 + S * (c * lx - s * ly) - rpx,
+        Y0 - S * (s * lx + c * ly) - rpx,
+        2 * rpx,
+        2 * rpx
+      );
     }
+    octx.fill();
   }
 }
 
@@ -869,7 +981,7 @@ function drawWater(m, dtSim) {
 const currentPhase = new Map();
 function drawCurrent(m, dtSim) {
   for (const p of parts) {
-    if (p.type !== "motor") continue;
+    if (p.type !== "motor" || p.look === "exam") continue;
     const host = byId(p.parent);
     if (!host) continue;
     const i = coordIndex(p.id, "Q");

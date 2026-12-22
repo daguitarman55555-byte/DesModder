@@ -4,7 +4,7 @@ Rafael, 2026-12-21: zoom out with an animation to space systems, or in to micro 
 
 Second round, the same day: zoom the way successful games do; atoms with a visible nucleus, electrons and reactions; every environment variable adjustable; small charged particles flowing in E and B fields; as accurate as possible; videos and images for his phone.
 
-Open `index.html` from the mock-up server (`/scale-levels/`). Scroll, pinch or drag the rail to zoom, or pick a level. `record-tour.cjs` records the zoom as MP4 videos (see its header).
+Open `index.html` from the mock-up server (`/scale-levels/`). Scroll, pinch or drag the rail to zoom, or pick a level. `record-tour.cjs` records the zoom as MP4 videos (see its header). `record-builds.cjs` records a system being built on each level, and the exam cart.
 
 ## How the zoom follows the games
 

@@ -152,7 +152,10 @@ function forcesOn(b, z) {
   // magnets this body carries: F = ∇(m·B) from the other magnets
   for (const o of sys.opaque)
     if (o.kind === "dipole" && (o.a === b.id || o.b === b.id)) {
-      const chi = o.angle >= 0 ? q[o.angle] : 0;
+      const chi = (o.a === b.id ? o.angA : o.angB).reduce(
+        (s, i) => s + q[i],
+        0
+      );
       const mu = o.a === b.id ? o.mu[0] : o.mu[1];
       const mvec = [mu * Math.cos(chi), mu * Math.sin(chi)];
       const others = {
@@ -331,12 +334,20 @@ function isolate(ids) {
           });
           fixed.set(host.id, fid);
         }
-        if (p.type === "motor") continue; // a motor needs its cart to roll
+        // a motor geared to the wheels needs its cart to roll; one with its own
+        // rotor runs on a bench
+        if (p.type === "motor" && !(p.props.Im > 0)) continue;
         c.parent = fixed.get(host.id);
       } else continue;
     }
     if (c.other && !keep.has(c.other) && p.type === "magnet") continue;
     if (c.other && !keep.has(c.other) && p.type === "spring") continue;
+    if (p.type === "link" && !(keep.has(p.parent) && keep.has(p.other)))
+      continue;
+    // its shaft ends on the wheels, so it cannot run without the cart
+    if (p.type === "gearbox" && !keep.has(byId(p.parent)?.parent)) continue;
+    // cut loose from its tank, a bob's water stands still
+    if (c.tank && !keep.has(c.tank)) delete c.tank;
     clone.push(c);
   }
   // anchors and fixed carts first, so hosts exist before what hangs on them
@@ -364,6 +375,7 @@ function isolate(ids) {
       return i >= 0 ? w[i] : 0;
     })
   );
+  P2.clock.t = P.clock.t;
   return { parts: clone, sys: s2, P: P2, N: N2, q: q2, w: w2, t: 0 };
 }
 function drawGhost(m, dtSim) {

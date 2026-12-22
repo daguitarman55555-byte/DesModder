@@ -229,6 +229,10 @@ export interface Program {
   /** one RK4 step in place; returns [work in, work lost] */
   rk4(q: Float64Array, w: Float64Array, h: number): [number, number];
   p: Float64Array;
+  /** the time alternating supplies read; rk4 moves it on */
+  clock: { t: number };
+  setTime(t: number): void;
+  ddSetTime(t: DD): void;
   pdd: DD[];
   sys: System;
   /** double-double versions */
@@ -386,53 +390,95 @@ export function program(sys: System): Program {
   const magExprs = mags.flatMap((m) => m.exprs);
   const magFn = compileMany(sys, magExprs, "q,w,p,out", (i) => `out[${i}]`);
   const magOut = new Float64Array(magExprs.length || 1);
-  /** adds ∂U/∂q into g (if given) and returns U */
+  /**
+   * Adds ∂U/∂q into g (if given) and returns U. One routine for float64 and
+   * double-double. Two dipoles whose moments point along û_a, û_b:
+   *   U = k[(û_a·û_b)s − 3(û_a·d)(û_b·d)]/s^{5/2},  s = d² + core².
+   */
+  function pairTerms<T>(
+    A: Ar<T>,
+    vals: ArrayLike<T>,
+    k: T[],
+    q: ArrayLike<T>,
+    g: T[] | null
+  ): T {
+    let U = A.c(0);
+    let off = 0;
+    const core2 = A.mul(A.c(MAG_CORE), A.c(MAG_CORE));
+    mags.forEach((m, mi) => {
+      const dx = vals[off],
+        dy = vals[off + 1];
+      const s = A.add(A.add(A.mul(dx, dx), A.mul(dy, dy)), core2);
+      const rs = A.sqrt(s);
+      let gx: T, gy: T;
+      if (m.o.kind === "coulomb") {
+        // U = k qa qb / √s; ∇_d U = −k qa qb d / s^{3/2}
+        U = A.add(U, A.div(k[mi], rs));
+        const c = A.div(k[mi], A.mul(s, rs));
+        gx = A.sub(A.c(0), A.mul(c, dx));
+        gy = A.sub(A.c(0), A.mul(c, dy));
+      } else {
+        const tilt = (list: number[]) =>
+          A.sincos(list.reduce((t, i) => A.add(t, q[i]), A.c(0)));
+        const [ay, ax] = tilt(m.o.angA),
+          [by, bx] = tilt(m.o.angB);
+        const da = A.add(A.mul(ax, dx), A.mul(ay, dy)),
+          db = A.add(A.mul(bx, dx), A.mul(by, dy));
+        const cab = A.add(A.mul(ax, bx), A.mul(ay, by));
+        const sab = A.sub(A.mul(ax, by), A.mul(ay, bx)); // sin(b − a)
+        const three = A.c(3);
+        const top = A.sub(A.mul(cab, s), A.mul(three, A.mul(da, db)));
+        const c1 = A.div(k[mi], A.mul(A.mul(s, s), rs));
+        U = A.add(U, A.mul(c1, top));
+        const c2 = A.div(A.mul(A.c(5), A.mul(c1, top)), s);
+        const grad = (d: T, u: T, v: T) =>
+          A.sub(
+            A.mul(
+              c1,
+              A.sub(
+                A.mul(A.c(2), A.mul(cab, d)),
+                A.mul(three, A.add(A.mul(u, db), A.mul(v, da)))
+              )
+            ),
+            A.mul(c2, d)
+          );
+        gx = grad(dx, ax, bx);
+        gy = grad(dy, ay, by);
+        if (g) {
+          // turning a: û_a' = (−a_y, a_x)
+          const ap = A.sub(A.mul(ax, dy), A.mul(ay, dx)),
+            bp = A.sub(A.mul(bx, dy), A.mul(by, dx));
+          const ga = A.mul(
+            c1,
+            A.sub(A.mul(sab, s), A.mul(three, A.mul(ap, db)))
+          );
+          const gb = A.mul(
+            c1,
+            A.sub(A.sub(A.c(0), A.mul(sab, s)), A.mul(three, A.mul(da, bp)))
+          );
+          for (const i of m.o.angA) g[i] = A.add(g[i], ga);
+          for (const i of m.o.angB) g[i] = A.add(g[i], gb);
+        }
+      }
+      if (g)
+        m.o.deps.forEach((i, j) => {
+          g[i] = A.add(
+            g[i],
+            A.add(
+              A.mul(gx, vals[off + 2 + 2 * j]),
+              A.mul(gy, vals[off + 3 + 2 * j])
+            )
+          );
+        });
+      off += m.exprs.length;
+    });
+    return U;
+  }
+  const magK = mags.map((m) => m.k);
   const magnets = (q: Float64Array, g: Float64Array | null) => {
     if (!mags.length) return 0;
     magFn(q, q, p, magOut);
-    let U = 0;
-    let off = 0;
-    for (const m of mags) {
-      const dx = magOut[off];
-      const dy = magOut[off + 1];
-      if (m.o.kind === "coulomb") {
-        // U = k qa qb / √s; ∇_d U = −k qa qb d / s^{3/2}
-        const s = dx * dx + dy * dy + MAG_CORE * MAG_CORE;
-        const rs = Math.sqrt(s);
-        U += m.k / rs;
-        if (g) {
-          const c = -m.k / (s * rs);
-          m.o.deps.forEach((i, j) => {
-            g[i] +=
-              c * (dx * magOut[off + 2 + 2 * j] + dy * magOut[off + 3 + 2 * j]);
-          });
-        }
-        off += m.exprs.length;
-        continue;
-      }
-      const chi = m.o.angle >= 0 ? q[m.o.angle] : 0;
-      const ux = Math.cos(chi);
-      const uy = Math.sin(chi);
-      const a = ux * dx + uy * dy;
-      const s = dx * dx + dy * dy + MAG_CORE * MAG_CORE;
-      const s52 = s * s * Math.sqrt(s);
-      U += (m.k * (s - 3 * a * a)) / s52;
-      if (g) {
-        const c1 = m.k / s52;
-        const c2 = (5 * m.k * (s - 3 * a * a)) / (s52 * s);
-        const gx = c1 * (2 * dx - 6 * a * ux) - c2 * dx;
-        const gy = c1 * (2 * dy - 6 * a * uy) - c2 * dy;
-        m.o.deps.forEach((i, j) => {
-          g[i] += gx * magOut[off + 2 + 2 * j] + gy * magOut[off + 3 + 2 * j];
-        });
-        if (m.o.angle >= 0) {
-          const ap = -uy * dx + ux * dy;
-          g[m.o.angle] += c1 * -6 * a * ap;
-        }
-      }
-      off += m.exprs.length;
-    }
-    return U;
+    return pairTerms(FA, magOut, magK, q, g as unknown as number[] | null);
   };
 
   // ---- ropes: stop positions and their exact q-derivatives, compiled
@@ -577,6 +623,30 @@ export function program(sys: System): Program {
   const rest = new Float64Array(n);
   const L = new Float64Array(n * n);
 
+  // supplies ε(t) = ε cos(2πft): the clock sets their value before each stage
+  const drives = sys.drives.map((d) => ({
+    ...d,
+    i: sys.params.findIndex((pp) => pp.key === d.key),
+  }));
+  const clock = { t: 0 };
+  const setTime = (t: number) => {
+    for (const d of drives) p[d.i] = d.amp * Math.cos(2 * Math.PI * d.f * t);
+  };
+  const ddSetTime = (t: DD) => {
+    for (const d of drives)
+      pdd[d.i] = D.mul(
+        D.fromDecimal(d.amp),
+        D.sincos(D.mul(D.mulN(D.mul(D.PI, t), 2), D.fromDecimal(d.f)))[1]
+      );
+  };
+  /** an open switch: no current, so that row of M q̈ = −rest becomes q̈ = 0 */
+  const lock = (M: Float64Array, r: Float64Array) => {
+    for (const i of sys.locked) {
+      for (let j = 0; j < n; j++) M[i * n + j] = M[j * n + i] = i === j ? 1 : 0;
+      r[i] = 0;
+    }
+  };
+
   const dyn = (
     q: Float64Array,
     w: Float64Array,
@@ -589,6 +659,7 @@ export function program(sys: System): Program {
   };
   const accel = (q: Float64Array, w: Float64Array, z: Float64Array) => {
     dyn(q, w, M, rest);
+    if (sys.locked.length) lock(M, rest);
     // Cholesky M = LLᵀ, then two triangular solves for M z = −rest
     for (let i = 0; i < n; i++)
       for (let j = 0; j <= i; j++) {
@@ -623,7 +694,8 @@ export function program(sys: System): Program {
   };
 
   // RK4 scratch
-  const k1q = new Float64Array(n),
+  const q0 = new Float64Array(n),
+    k1q = new Float64Array(n),
     k1w = new Float64Array(n);
   const k2q = new Float64Array(n),
     k2w = new Float64Array(n);
@@ -637,9 +709,12 @@ export function program(sys: System): Program {
     w: Float64Array,
     h: number
   ): [number, number] => {
+    const t0 = clock.t;
+    setTime(t0);
     aux(q, w, auxOut);
     const pin1 = auxOut[2],
       loss1 = 2 * auxOut[1];
+    q0.set(q);
     k1q.set(w);
     accel(q, w, k1w);
     for (let i = 0; i < n; i++) {
@@ -647,6 +722,7 @@ export function program(sys: System): Program {
       tw[i] = w[i] + (h / 2) * k1w[i];
     }
     k2q.set(tw);
+    setTime(t0 + h / 2);
     accel(tq, tw, k2w);
     for (let i = 0; i < n; i++) {
       tq[i] = q[i] + (h / 2) * k2q[i];
@@ -658,13 +734,30 @@ export function program(sys: System): Program {
       tq[i] = q[i] + h * k3q[i];
       tw[i] = w[i] + h * k3w[i];
     }
+    clock.t = t0 + h;
+    setTime(clock.t);
     accel(tq, tw, k4w);
     for (let i = 0; i < n; i++) {
       q[i] += (h / 6) * (k1q[i] + 2 * k2q[i] + 2 * k3q[i] + tw[i]);
       w[i] += (h / 6) * (k1w[i] + 2 * k2w[i] + 2 * k3w[i] + k4w[i]);
     }
+    // work in and work lost by Simpson's rule: the state halfway comes from the
+    // cubic through both ends, so the energy balance is as sharp as the motion
     aux(q, w, auxOut);
-    return [(h / 2) * (pin1 + auxOut[2]), (h / 2) * (loss1 + 2 * auxOut[1])];
+    const pin2 = auxOut[2],
+      loss2 = 2 * auxOut[1];
+    accel(q, w, k4w);
+    for (let i = 0; i < n; i++) {
+      tq[i] = (q0[i] + q[i]) / 2 + (h / 8) * (k1q[i] - w[i]);
+      tw[i] = (k1q[i] + w[i]) / 2 + (h / 8) * (k1w[i] - k4w[i]);
+    }
+    setTime(t0 + h / 2);
+    aux(tq, tw, auxOut);
+    setTime(clock.t);
+    return [
+      (h / 6) * (pin1 + 4 * auxOut[2] + pin2),
+      (h / 6) * (loss1 + 8 * auxOut[1] + loss2),
+    ];
   };
 
   // ---- double-double
@@ -676,84 +769,17 @@ export function program(sys: System): Program {
     if (!ropeList.length) return [D.ZERO, D.ZERO];
     return ropeTerms(DA, ddRopeFn(q, q), q, w, g, null);
   };
-  const CORE2 = D.mul(D.fromDecimal(MAG_CORE), D.fromDecimal(MAG_CORE));
-  const ddMagnets = (q: DD[], g: DD[] | null): DD => {
-    if (!mags.length) return D.ZERO;
-    const out = ddMagFn(q, q);
-    let U: DD = D.ZERO;
-    let off = 0;
-    for (const m of mags) {
-      const dx = out[off],
-        dy = out[off + 1];
-      if (m.o.kind === "coulomb") {
-        const s = D.add(D.add(D.mul(dx, dx), D.mul(dy, dy)), CORE2);
-        const rs = D.sqrt(s);
-        const kk = D.mul(
-          D.mul(D.fromDecimal(KE), D.fromDecimal(m.o.mu[0])),
-          D.fromDecimal(m.o.mu[1])
-        );
-        U = D.add(U, D.div(kk, rs));
-        if (g) {
-          const c = D.neg(D.div(kk, D.mul(s, rs)));
-          m.o.deps.forEach((i, j) => {
-            g[i] = D.add(
-              g[i],
-              D.mul(
-                c,
-                D.add(
-                  D.mul(dx, out[off + 2 + 2 * j]),
-                  D.mul(dy, out[off + 3 + 2 * j])
-                )
-              )
-            );
-          });
-        }
-        off += m.exprs.length;
-        continue;
-      }
-      const [uy, ux] =
-        m.o.angle >= 0 ? D.sincos(q[m.o.angle]) : [D.ZERO, D.ONE];
-      const a = D.add(D.mul(ux, dx), D.mul(uy, dy));
-      const s = D.add(D.add(D.mul(dx, dx), D.mul(dy, dy)), CORE2);
-      const s52 = D.mul(D.mul(s, s), D.sqrt(s));
-      const kk = D.mul(
-        D.mul(D.frac(1, 1e7), D.fromDecimal(m.o.mu[0])),
-        D.fromDecimal(m.o.mu[1])
-      );
-      const num = D.sub(s, D.mulN(D.mul(a, a), 3));
-      U = D.add(U, D.div(D.mul(kk, num), s52));
-      if (g) {
-        const c1 = D.div(kk, s52);
-        const c2 = D.div(D.mulN(D.mul(kk, num), 5), D.mul(s52, s));
-        const gx = D.sub(
-          D.mul(c1, D.sub(D.mulN(dx, 2), D.mulN(D.mul(a, ux), 6))),
-          D.mul(c2, dx)
-        );
-        const gy = D.sub(
-          D.mul(c1, D.sub(D.mulN(dy, 2), D.mulN(D.mul(a, uy), 6))),
-          D.mul(c2, dy)
-        );
-        m.o.deps.forEach((i, j) => {
-          g[i] = D.add(
-            g[i],
-            D.add(
-              D.mul(gx, out[off + 2 + 2 * j]),
-              D.mul(gy, out[off + 3 + 2 * j])
-            )
-          );
-        });
-        if (m.o.angle >= 0) {
-          const ap = D.add(D.mul(D.neg(uy), dx), D.mul(ux, dy));
-          g[m.o.angle] = D.add(
-            g[m.o.angle],
-            D.mulN(D.mul(c1, D.mul(a, ap)), -6)
-          );
-        }
-      }
-      off += m.exprs.length;
-    }
-    return U;
-  };
+  const magKD = mags.map((m) =>
+    D.mul(
+      D.mul(
+        m.o.kind === "coulomb" ? D.fromDecimal(KE) : D.frac(1, 1e7),
+        D.fromDecimal(m.o.mu[0])
+      ),
+      D.fromDecimal(m.o.mu[1])
+    )
+  );
+  const ddMagnets = (q: DD[], g: DD[] | null): DD =>
+    mags.length ? pairTerms(DA, ddMagFn(q, q), magKD, q, g) : D.ZERO;
   const ddDyn = (q: DD[], w: DD[]) => {
     const out = ddDynFn(q, w);
     const MM: DD[][] = Array.from({ length: n }, () => new Array(n));
@@ -762,6 +788,11 @@ export function program(sys: System): Program {
     const force = out.slice(upper.length + n);
     if (mags.length) ddMagnets(q, r);
     if (ropeList.length) ropesD(q, w, r);
+    for (const i of sys.locked) {
+      for (let j = 0; j < n; j++)
+        MM[i][j] = MM[j][i] = i === j ? D.ONE : D.ZERO;
+      r[i] = D.ZERO;
+    }
     return { M: MM, rest: r, force };
   };
   const ddAux = (q: DD[], w: DD[]) => {
@@ -794,7 +825,7 @@ export function program(sys: System): Program {
       };
       const deps = new Set(
         [
-          ...mags.flatMap((m) => [...m.o.deps, m.o.angle]),
+          ...mags.flatMap((m) => [...m.o.deps, ...m.o.angA, ...m.o.angB]),
           ...ropeList.flatMap((r) => r.o.deps),
         ].filter((i) => i >= 0)
       );
@@ -841,6 +872,9 @@ export function program(sys: System): Program {
     p,
     pdd,
     sys,
+    clock,
+    setTime,
+    ddSetTime,
     ddDyn,
     ddAux,
     ddRestJac,
@@ -916,10 +950,15 @@ function ddField(P: Program) {
   return (y: DD[]): DD[] => {
     const q = y.slice(0, n),
       w = y.slice(n, 2 * n);
+    // [q, w, work in, work lost, t]: the clock is a state, so a supply that
+    // alternates is exact inside the extrapolation too
+    if (y.length > 2 * n + 2) P.ddSetTime(y[2 * n + 2]);
     const { M, rest } = P.ddDyn(q, w);
     const z = ddCholeskySolve(M, rest.map(D.neg)) ?? rest.map(() => D.ZERO);
     const { D: Dv, pin } = P.ddAux(q, w);
-    return [...w, ...z, pin, D.mulN(Dv, 2)];
+    const out = [...w, ...z, pin, D.mulN(Dv, 2)];
+    if (y.length > 2 * n + 2) out.push(D.ONE);
+    return out;
   };
 }
 

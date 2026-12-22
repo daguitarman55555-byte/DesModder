@@ -19,6 +19,7 @@ onmessage = ({ data }) => {
         ...data.w.map((v) => [v, 0]),
         [0, 0],
         [0, 0],
+        [data.t0 ?? 0, 0],
       ];
       let last = 0;
       const progress = (share) => (t) => {

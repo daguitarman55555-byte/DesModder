@@ -88,6 +88,13 @@
         z-index: 2;
         cursor: ns-resize;
       }
+      @media (max-width: 600px) {
+        /* a thumb's width: the rest of the view is for placing parts */
+        #rail {
+          right: 0;
+          width: 34px;
+        }
+      }
       #rail .track {
         position: absolute;
         right: 10px;
@@ -117,6 +124,8 @@
         white-space: nowrap;
         background: rgba(255, 255, 255, 0.8);
         padding: 0 2px;
+        /* on a phone the names lie over the view: a tap there places a part, it does not jump levels */
+        pointer-events: none;
       }
       #scale {
         position: absolute;
@@ -2932,7 +2941,7 @@
             for (const it of list) {
               const b = document.createElement("button");
               b.textContent = it.name;
-              b.title = it.help ?? "";
+              b.title = SB.plain(it.help ?? "");
               b.className = tool === it.k ? "on" : "";
               b.onclick = () => {
                 tool = tool === it.k ? null : it.k;
@@ -2946,7 +2955,9 @@
           if (tool) {
             const help = document.createElement("p");
             help.className = "note";
-            help.textContent = B.items.find((i) => i.k === tool)?.help ?? "";
+            help.textContent = SB.plain(
+              B.items.find((i) => i.k === tool)?.help ?? ""
+            );
             controlsEl.append(help);
           }
           const row = document.createElement("div");

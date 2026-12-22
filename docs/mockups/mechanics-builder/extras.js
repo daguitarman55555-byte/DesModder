@@ -107,10 +107,13 @@ function renderPrecise(sec, para, tex) {
     const lq = Float64Array.from(q0),
       lw = Float64Array.from(w0);
     const steps = Math.ceil(T * 2880);
+    const t0 = P.clock.t;
     for (let i = 0; i < steps; i++) P.rk4(lq, lw, T / steps);
+    P.clock.t = t0;
+    P.setTime(t0);
     bar(0);
     preciseCall(
-      { kind: "run", parts, g, q: q0, w: w0, T },
+      { kind: "run", parts, g, q: q0, w: w0, T, t0 },
       (data) => {
         precise = { ...data, live: Array.from(lq) };
         show();

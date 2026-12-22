@@ -57,7 +57,15 @@ SB.arrow = (c, x1, y1, x2, y2, col = "#1a202c", w = 1.6) => {
   c.lineTo(x2 - h * Math.cos(a + 0.4), y2 - h * Math.sin(a + 0.4));
   c.fill();
 };
+// canvas and textContent show tags as text: 10<sup>26</sup> → 10²⁶
+SB.plain = (t) =>
+  String(t).replace(/<sup>(.*?)<\/sup>/g, (_, d) =>
+    [...d]
+      .map((ch) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[ch] ?? (ch === "-" || ch === "−" ? "⁻" : ch))
+      .join("")
+  );
 SB.text = (c, t, x, y, col = "#1a202c", size = 12, align = "left") => {
+  t = SB.plain(t);
   c.font = `${size}px system-ui`;
   c.textAlign = align;
   c.fillStyle = "rgba(255,255,255,.75)";

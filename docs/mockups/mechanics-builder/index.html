@@ -19,10 +19,11 @@
     />
     <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
     <script src="engine.js"></script>
-    <script src="../flip-bench/flip.js"></script>
+    <script src="cart.js"></script>
     <script src="extras.js"></script>
     <script src="extras2.js"></script>
     <script src="extras3.js"></script>
+    <script src="exam-draw.js"></script>
     <style>
       * {
         box-sizing: border-box;
@@ -433,9 +434,31 @@
       const tex = (latex, display = true) => {
         const el = document.createElement("div");
         el.className = "eq";
-        katex.render(latex, el, { displayMode: display, throwOnError: false });
+        const draw = () =>
+          katex.render(latex, el, {
+            displayMode: display,
+            throwOnError: false,
+          });
+        // a big system's equations run to pages: typeset each as it scrolls in
+        if (latex.length > 300) {
+          el.style.minHeight = "60px";
+          el._draw = draw;
+          texLater.observe(el);
+        } else draw();
         return el;
       };
+      const texLater = new IntersectionObserver(
+        (list) => {
+          for (const e of list)
+            if (e.isIntersecting && e.target._draw) {
+              e.target._draw();
+              e.target._draw = null;
+              e.target.style.minHeight = "";
+              texLater.unobserve(e.target);
+            }
+        },
+        { rootMargin: "300px" }
+      );
       const texInline = (latex) => {
         const s = document.createElement("span");
         katex.render(latex, s, { throwOnError: false });
@@ -467,6 +490,7 @@
       const isBob = (p) => p && (p.type === "rod" || p.type === "elastic");
 
       // ------------------------------------------------------------ derive
+      let stepRate = 2880; // integration steps per second of motion
       function rebuild({ equations = true } = {}) {
         sys = E.derive(parts, g);
         // the fast evaluator steps the motion; N stays for positions and
@@ -483,10 +507,20 @@
           N.rest = sys.coords.map(
             (_, i) => (qq, ww) => (P.dyn(qq, ww, Mt, rt), rt[i])
           );
+          N.M = sys.coords.map((_, i) =>
+            sys.coords.map(
+              (_, j) => (qq, ww) => (P.dyn(qq, ww, Mt, rt), Mt[i * n + j])
+            )
+          );
         }
         precise = null;
         q = Float64Array.from(
-          sys.coords.map((c) => state[`${c.part}:${c.slot}`]?.q ?? 0)
+          sys.coords.map(
+            (c) =>
+              state[`${c.part}:${c.slot}`]?.q ??
+              // a suspension just given to a cart starts at its free length
+              (c.slot === "h" ? byId(c.part).props.h0 : 0)
+          )
         );
         w = Float64Array.from(
           sys.coords.map((c) => state[`${c.part}:${c.slot}`]?.w ?? 0)
@@ -495,6 +529,19 @@
         drawStatic();
         if (equations) {
           modesInfo = findModes();
+          // small systems step 2880 times a second. A big one costs more a
+          // step, so it takes what its fastest swing needs: at 960 the exam
+          // cart still balances its energy to one part in 10¹⁰
+          stepRate =
+            sys.coords.length > 8 && modesInfo?.ok
+              ? Math.min(
+                  2880,
+                  Math.max(
+                    960,
+                    16 * Math.sqrt(Math.max(0, ...modesInfo.omega2))
+                  )
+                )
+              : 2880;
           renderPanel();
         }
       }
@@ -529,6 +576,9 @@
         Win = 0;
         Wloss = 0;
         t = 0;
+        P.clock.t = 0;
+        P.setTime(0);
+        for (const p of parts) delete p.firedAt;
       }
       function takeSnapshot() {
         saveState();
@@ -546,8 +596,10 @@
         sys.coords.findIndex((c) => c.part === part && c.slot === slot);
       /** The chassis angle of a cart or sliding mass (0 on a flat track). */
       const chiOf = (id) => {
-        const i = sys.frameAngle.get(id);
-        return i !== undefined && i >= 0 ? q[i] : 0;
+        const list = sys.frameAngle.get(id);
+        let a = 0;
+        if (list) for (const i of list) a += q[i];
+        return a;
       };
       /** A point given in a body's own frame, in world coordinates. */
       const local = (id, lx, ly) => {
@@ -577,15 +629,20 @@
         `\\left[${list.map(([x, y]) => `\\left(${fmt(x)},${fmt(y)}\\right)`).join(",")}\\right]`;
       const L1 = (xs) => `\\left[${xs.map(fmt).join(",")}\\right]`;
       /** Many straight segments as one parametric row: lists broadcast over t. */
+      // Each row holds its geometry; its LaTeX is written only when a row goes to
+      // Desmos (what stands still). What moves is painted from the geometry.
       const segs = (id, list, style) => {
         if (!list.length) return null;
-        const X0 = L1(list.map((s) => s[0][0])),
-          Y0 = L1(list.map((s) => s[0][1]));
-        const X1 = L1(list.map((s) => s[1][0])),
-          Y1 = L1(list.map((s) => s[1][1]));
         return {
           id,
-          latex: `\\left(${X0}+t\\left(${X1}-${X0}\\right),${Y0}+t\\left(${Y1}-${Y0}\\right)\\right)`,
+          geo: { t: "segs", list },
+          get latex() {
+            const X0 = L1(list.map((s) => s[0][0])),
+              Y0 = L1(list.map((s) => s[0][1]));
+            const X1 = L1(list.map((s) => s[1][0])),
+              Y1 = L1(list.map((s) => s[1][1]));
+            return `\\left(${X0}+t\\left(${X1}-${X0}\\right),${Y0}+t\\left(${Y1}-${Y0}\\right)\\right)`;
+          },
           parametricDomain: { min: "0", max: "1" },
           color: INK,
           lineWidth: 2,
@@ -594,13 +651,9 @@
       };
       const circles = (id, list, style) => {
         if (!list.length) return null;
-        const X = L1(list.map((c) => c[0])),
-          Y = L1(list.map((c) => c[1])),
-          R = L1(list.map((c) => c[2]));
         return {
           id,
-          latex: `\\left(${X}+${R}\\cos\\left(2\\pi t\\right),${Y}+${R}\\sin\\left(2\\pi t\\right)\\right)`,
-          parametricDomain: { min: "0", max: "1" },
+          geo: { t: "arcs", list },
           color: INK,
           lineWidth: 2,
           ...style,
@@ -608,7 +661,10 @@
       };
       const poly = (id, list, style) => ({
         id,
-        latex: pts(list),
+        geo: { t: "poly", list },
+        get latex() {
+          return pts(list);
+        },
         lines: true,
         points: false,
         color: INK,
@@ -617,7 +673,7 @@
       });
       const fill = (id, list, style) => ({
         id,
-        latex: `\\operatorname{polygon}\\left(${pts(list)}\\right)`,
+        geo: { t: "fill", list },
         color: MASS,
         fillOpacity: 0.55,
         lineWidth: 2,
@@ -625,10 +681,9 @@
       });
       const label = (id, at, text, orientation = "center", size = "1") => ({
         id,
-        latex: pts([at]),
+        geo: { t: "point", at },
         pointSize: 1,
         label: text,
-        showLabel: true,
         labelOrientation: orientation,
         labelSize: size,
         color: INK,
@@ -690,9 +745,9 @@
 
       // ------------------------------------------------------------ static drawing
       let staticIds = new Set();
-      let dynamicIds = new Set();
+      let liveRows = []; // what moves, painted by drawOverlay
       function commit(ex, ids, previous) {
-        const list = ex.filter(Boolean);
+        const list = ex.filter(Boolean).map(({ geo, ...row }) => row);
         const now = new Set(list.map((e) => e.id));
         const gone = [...previous]
           .filter((id) => !now.has(id))
@@ -705,6 +760,7 @@
         const ex = [];
         const hatches = [];
         for (const p of parts) {
+          if (p.look === "exam") continue; // exam-draw.js draws it whole
           if (p.type === "anchor" && p.props.side === 1) {
             // a pin support on a wall to its left, as the sheet's Festlager
             const { x, y } = p.props;
@@ -825,6 +881,11 @@
       }
 
       // ------------------------------------------------------------ the frame
+      /** the exam cart this part belongs to, while that cart is whole */
+      const examHost = (p) => {
+        const c = parts.find((x) => x.type === "cart" && x.look === "exam");
+        return c && examWhole(examParts(c)) ? c : null;
+      };
       function drawFrame() {
         drawStamp++;
         const ex = [];
@@ -836,6 +897,7 @@
           arcs = [];
         const showAngles = document.getElementById("angles").checked;
         for (const p of parts) {
+          if (p.look === "exam" && examHost(p)) continue;
           const n = sys.number.get(p.id);
           const sel = selected === p.id;
           const tint = sel ? { color: SEL } : {};
@@ -998,8 +1060,16 @@
             // in a bowl the wheel centres sit at R − r_w, the bottom edge of the chassis
             const clear = Rb ? (W * W) / (8 * Rb) + 0.1 : 0;
             const wy = Rb ? -H / 2 - clear : -H / 2 - rw;
-            const wl = local(p.id, -0.32 * W, wy),
+            let wl = local(p.id, -0.32 * W, wy),
               wr = local(p.id, 0.32 * W, wy);
+            if (Rb && p.props.ka > 0) {
+              // on a suspension the wheels follow the bowl, not the chassis
+              const A = posOf(`${p.id}:axle`),
+                f = q[coordIndex(p.id, "phi")],
+                hw = p.props.wb / 2;
+              wl = [A[0] - hw * Math.cos(f), A[1] - hw * Math.sin(f)];
+              wr = [A[0] + hw * Math.cos(f), A[1] + hw * Math.sin(f)];
+            }
             if (Rb)
               thick.push(
                 [local(p.id, -0.32 * W, -H / 2), wl],
@@ -1259,7 +1329,7 @@
               const size = 14 + 8 * Math.sqrt(Math.max(p.props.m, 0.05));
               ex.push({
                 id: `mb-bob-${p.id}`,
-                latex: pts([b]),
+                geo: { t: "point", at: b },
                 color: sel ? SEL : "#3a3a3a",
                 pointSize: size,
                 label: `m${sub(n)}`,
@@ -1364,7 +1434,8 @@
                 if (!pp) return null;
                 return pp.type === "cart" ? pp.id : carrier(pp.parent);
               })(id);
-              const ang = host ? chiOf(host) : 0;
+              const zi = coordIndex(p.id, tag === "a" ? "z1" : "z2");
+              const ang = (host ? chiOf(host) : 0) + (zi >= 0 ? q[zi] : 0);
               const ux = Math.cos(ang),
                 uy = Math.sin(ang);
               const R = (lx, ly) => [
@@ -1392,9 +1463,11 @@
             const host = byId(p.parent);
             const c = local(host.id, p.props.ox, p.props.oy);
             const coord = sys.coords.find((cc) => cc.part === host.id);
-            const turn = host.props.Rb
-              ? q[sys.coords.indexOf(coord)] * (host.props.Rb / host.props.rw)
-              : q[sys.coords.indexOf(coord)] / p.props.rho;
+            const turn = p.props.Im
+              ? -q[coordIndex(p.id, "al")]
+              : host.props.Rb
+                ? q[sys.coords.indexOf(coord)] * (host.props.Rb / host.props.rw)
+                : q[sys.coords.indexOf(coord)] / p.props.rho;
             const ang = -turn;
             wheels.push([...c, 0.32]);
             const box = [
@@ -1535,6 +1608,10 @@
         ex.push(circles("mb-pins", pins, { lineWidth: 2 }));
         // gravity, as the sheets mark it
         const [l, r, , top] = view;
+        if (parts.some((p) => p.look === "exam" && examHost(p))) {
+          liveRows = ex.filter(Boolean); // its sheet has its own g
+          return;
+        }
         const gx = l + (r - l) * 0.06,
           gy = top - (top - view[2]) * 0.1;
         ex.push(
@@ -1566,7 +1643,7 @@
             "1.2"
           )
         );
-        dynamicIds = commit(ex, null, dynamicIds);
+        liveRows = ex.filter(Boolean);
       }
 
       // ------------------------------------------------------------ panel
@@ -1884,7 +1961,7 @@
           fire.title =
             "An internal impulse pair: the mass is kicked, the cart takes the reaction. q̇⁺ = q̇⁻ + M⁻¹J";
           fire.onclick = () => {
-            E.impulse(N, q, w, coordIndex(p.id, "u"), p.props.p);
+            fireRecoil(p);
             toast(
               `Recoil: ${p.props.p} N·s on m${sub(n)}, the reaction on its cart. Total momentum is unchanged.`
             );
@@ -1898,6 +1975,13 @@
         s.append(buttons);
       }
 
+      /** the recoil: an impulse pair, its work booked as work put in */
+      function fireRecoil(p) {
+        const before = N.E(q, w, w, N.p);
+        E.impulse(N, q, w, coordIndex(p.id, "u"), p.props.p);
+        Win += N.E(q, w, w, N.p) - before;
+        p.firedAt = t;
+      }
       function edited() {
         saveState();
         rebuild();
@@ -1957,6 +2041,8 @@
         gears: `<svg width="28" height="22"><circle cx="9" cy="11" r="5.5" fill="#fff" stroke="#1a1a1a" stroke-width="1.6" stroke-dasharray="2 1.2"/><circle cx="19.5" cy="11" r="7" fill="#fff" stroke="#1a1a1a" stroke-width="1.6" stroke-dasharray="2 1.2"/><circle cx="9" cy="11" r="1.2"/><circle cx="19.5" cy="11" r="1.2"/></svg>`,
         charge: `<svg width="28" height="22"><circle cx="14" cy="11" r="7" fill="#fff" stroke="#1a1a1a" stroke-width="1.6"/><text x="10" y="15.5" font-size="13" fill="#1a1a1a">+</text></svg>`,
         efield: `<svg width="28" height="22"><line x1="3" y1="3" x2="25" y2="3" stroke="#1a1a1a" stroke-width="2.4"/><line x1="3" y1="19" x2="25" y2="19" stroke="#1a1a1a" stroke-width="2.4"/><line x1="9" y1="17" x2="9" y2="6" stroke="#c0392b"/><line x1="19" y1="17" x2="19" y2="6" stroke="#c0392b"/></svg>`,
+        link: `<svg width="28" height="22"><rect x="1" y="7" width="7" height="8" fill="#bbb" stroke="#1a1a1a"/><rect x="20" y="7" width="7" height="8" fill="#bbb" stroke="#1a1a1a"/><polyline points="8,11 10,7 12,15 14,7 16,15 18,7 20,11" fill="none" stroke="#1a1a1a" stroke-width="1.4"/></svg>`,
+        gearbox: `<svg width="28" height="22"><circle cx="8" cy="9" r="4.5" fill="#fff" stroke="#1a1a1a" stroke-width="1.6" stroke-dasharray="2 1.2"/><circle cx="18" cy="9" r="6" fill="#fff" stroke="#1a1a1a" stroke-width="1.6" stroke-dasharray="2 1.2"/><line x1="3" y1="18" x2="25" y2="18" stroke="#1a1a1a" stroke-width="2"/></svg>`,
         idler: `<svg width="28" height="22"><line x1="10" y1="2" x2="14" y2="9" stroke="#1a1a1a"/><line x1="18" y1="2" x2="14" y2="9" stroke="#1a1a1a"/><circle cx="14" cy="13" r="7" fill="#fff" stroke="#1a1a1a" stroke-width="1.6"/><circle cx="14" cy="13" r="3.6" fill="none" stroke="#1a1a1a"/><circle cx="14" cy="13" r="1.3"/></svg>`,
         rope: `<svg width="28" height="22"><circle cx="20" cy="7" r="4.5" fill="#fff" stroke="#1a1a1a" stroke-width="1.5"/><path d="M3 19 L15.5 7 A4.5 4.5 0 0 1 24.5 7 L24.5 19" fill="none" stroke="#1a1a1a" stroke-width="2.2"/></svg>`,
         bfield: `<svg width="28" height="22"><rect x="2" y="2" width="24" height="18" fill="none" stroke="#1a1a1a" stroke-dasharray="3 2"/><circle cx="9" cy="11" r="3" fill="none" stroke="#2c5aa0"/><circle cx="9" cy="11" r="0.9" fill="#2c5aa0"/><circle cx="19" cy="11" r="3" fill="none" stroke="#2c5aa0"/><circle cx="19" cy="11" r="0.9" fill="#2c5aa0"/></svg>`,
@@ -1975,6 +2061,9 @@
         charge: "drop on a bob, mass or cart; alone it is fixed",
         efield: "a uniform E field: charges feel qE",
         bfield: "a uniform B field: moving charges curve",
+        link: "drop between two sliding masses on one cart",
+        gearbox:
+          "drop on a sliding mass of a bowl cart: gears a motor's rotor to the wheels",
         idler: "a guide pulley: on a pivot, or on a block it rides",
         rope: "drop on its start, click each pulley it runs over, then its end; Enter",
       };
@@ -2222,6 +2311,35 @@
             "Rope: click each guide pulley or disk it runs over, then where it ends. Enter finishes, Esc cancels."
           );
           return;
+        } else if (type === "link") {
+          const two = parts
+            .filter((p) => p.type === "slider" && p.props.dir !== 1)
+            .map((p) => ({ p, d: pxDist(posOf(p.id), at) }))
+            .sort((u, v) => u.d - v.d);
+          const b = two.slice(1).find((x) => x.p.parent === two[0].p.parent);
+          if (!b || two[0].d > 260)
+            return toast(
+              "Drop the spring between two sliding masses that ride on the same cart."
+            );
+          addPart("link", { parent: two[0].p.id, other: b.p.id });
+        } else if (type === "gearbox") {
+          const s = nearest(at, (p) => p.type === "slider", 80);
+          const mo = parts.find((p) => p.type === "motor" && p.props.Im > 0);
+          if (!s || !mo || !(byId(s.parent)?.props.Rb > 0))
+            return toast(
+              "The gear train needs a sliding mass on a cart in a bowl to sit on, and a motor with its own rotor."
+            );
+          addPart("gearbox", { parent: s.id, other: mo.id });
+        } else if (
+          type === "motor" &&
+          nearest(at, (p) => p.type === "slider", 30)
+        ) {
+          // on a sliding mass it is a bench motor: a rotor of its own
+          const s = nearest(at, (p) => p.type === "slider", 30);
+          addPart("motor", {
+            parent: s.id,
+            props: { ox: 0, oy: 0, Im: 0.5, bm: 0.1 },
+          });
         } else if (type === "motor") {
           const c = cartAt(at) ?? nearest(at, (p) => p.type === "cart", 160);
           if (!c || parts.some((o) => o.type === "motor" && o.parent === c.id))
@@ -2262,6 +2380,11 @@
       function hit(e) {
         const m = toMath(e);
         const at = [m.x, m.y];
+        for (const c of parts)
+          if (c.type === "cart" && c.look === "exam") {
+            const e = hitExam(c, at);
+            if (e) return e;
+          }
         const grab =
           nearest(at, isBob, 16) ??
           nearest(at, (p) => p.type === "slider", 18) ??
@@ -2536,12 +2659,25 @@
             p.props.y = +m.y.toFixed(3);
             rebuild({ equations: false });
           } else if (p.type === "cart") {
-            if (p.props.Rb)
-              q[coordIndex(p.id, "phi")] = Math.atan2(
-                m.x - p.props.cx,
-                p.props.cy - m.y
-              );
-            else q[coordIndex(p.id, "x")] = m.x;
+            if (p.props.Rb) {
+              const i = coordIndex(p.id, "phi");
+              const was = q[i];
+              const to = Math.atan2(m.x - p.props.cx, p.props.cy - m.y);
+              // a long chassis would leave the bowl's rim beyond this
+              q[i] = p.props.ka > 0 ? Math.max(-0.7, Math.min(0.7, to)) : to;
+              // the wheels turn as it is pulled along, and the gears and
+              // rotor with them: otherwise the drive shaft winds up
+              for (const gb of parts) {
+                if (gb.type !== "gearbox" || byId(gb.parent)?.parent !== p.id)
+                  continue;
+                const turn =
+                  ((p.props.Rb / p.props.rw) * (q[i] - was) * gb.props.r2) /
+                  gb.props.r1;
+                q[coordIndex(gb.id, "ga")] += turn;
+                const al = coordIndex(gb.other, "al");
+                if (al >= 0) q[al] += turn;
+              }
+            } else q[coordIndex(p.id, "x")] = m.x;
           } else if (p.type === "pulley") {
             if (drag.slot === "a")
               q[coordIndex(p.id, "s")] = p.props.y - p.props.l1 - m.y;
@@ -2561,6 +2697,7 @@
             const [lx, ly] = toLocal(p.parent, m.x, m.y);
             q[coordIndex(p.id, "u")] =
               p.props.dir === 1 ? ly - p.props.oy : lx - p.props.ox;
+            if (p.props.dir === 2) q[coordIndex(p.id, "v")] = ly - p.props.oy;
           } else {
             const base = mountOf(p);
             const dx = m.x - base[0],
@@ -2608,85 +2745,21 @@
       // Each mirrors a piece of Rafael's reference sheets.
       const PRESETS = {
         "Cart in a bowl (final exam)": () => {
-          // Sheet 4, the reduced model of Rafael's own solution
-          const Rb = 9,
-            rw = 0.35,
-            W = 6.4,
-            H = 3.2;
-          const a = Rb - rw - H / 2;
-          const cart = addPart("cart", {
-            props: {
-              Rb,
-              rw,
-              w: W,
-              h: H,
-              M: 40,
-              b: 3,
-              cx: 0,
-              cy: 8.2,
-              wx0: 0.55,
-              wx1: 2.95,
-              wy0: -1.45,
-              wy1: 0.55,
-            },
-          });
-          state[`${cart.id}:phi`] = { q: -0.42, w: 0 };
-          const motor = addPart("motor", {
-            parent: cart.id,
-            props: {
-              eps: 36,
-              Lm: 0.3,
-              Rm: 2.5,
-              Cm: 0.06,
-              K: 4,
-              rho: rw,
-              ox: -2.2,
-              oy: 0.55,
-            },
-          });
-          state[`${motor.id}:Q`] = { q: 0, w: 0 };
-          const mc = addPart("slider", {
-            parent: cart.id,
-            props: { m: 4, k: 220, c: 4, ox: -0.45, oy: -0.95, dir: 0, p: 10 },
-          });
-          state[`${mc.id}:u`] = { q: 0.12, w: 0 };
-          const gear = addPart("slider", {
-            parent: cart.id,
-            props: { m: 2.5, k: 420, c: 3, ox: -1.75, oy: -0.6, dir: 1, p: 3 },
-          });
-          state[`${gear.id}:u`] = { q: 0, w: 0 };
-          const support = addPart("slider", {
-            parent: cart.id,
-            props: { m: 1, k: 320, c: 1.5, ox: 1.8, oy: 1.25, dir: 0, p: 2 },
-          });
-          state[`${support.id}:u`] = { q: 0, w: 0 };
-          const fluid = { beta: 0.45, mA: 0.25, bf: 1.6 };
-          const e1 = addPart("elastic", {
-            parent: support.id,
-            props: { l0: 0.8, k: 260, m: 1.4, c: 0.4, ...fluid },
-          });
-          state[`${e1.id}:th`] = { q: -0.1, w: 0 };
-          state[`${e1.id}:r`] = { q: 0.88, w: 0 };
-          const e2 = addPart("elastic", {
-            parent: e1.id,
-            props: { l0: 0.8, k: 260, m: 1.4, c: 0.4, ...fluid },
-          });
-          state[`${e2.id}:th`] = { q: -0.55, w: 0 };
-          state[`${e2.id}:r`] = { q: 0.84, w: 0 };
-          addPart("magnet", {
-            parent: e1.id,
-            other: e2.id,
-            props: { mu1: 1800, mu2: 1800 },
-          });
+          examCart(addPart, state);
           presetNote = {
-            title: "Cart in a bowl — the final-exam board (reduced model)",
-            html: `Built from the same parts as everything else, following the reduced model in Rafael's solution:
+            title: "Cart in a bowl — the final exam, complete",
+            html: `Every coordinate of Part I of Rafael's own solution: 18 mechanical ones and the charge, <b>38 states</b>.
               <ul>
-                <li><b>Kept:</b> the bowl angle φ with a turning chassis (inertia from its outline); the DC motor in a series R–L–C loop driving the wheels (K·ν·φ·Q̇); the sprung control mass m<sub>c</sub>, gear carrier and pendulum support; the elastic double pendulum in water (buoyancy β, added mass and drag relative to the moving water); the magnet pair (dipole U<sub>B</sub>); the nuclear recoil as an impulse pair — select the control mass and press <i>Fire recoil impulse</i>.</li>
-                <li><b>Left out for now:</b> suspension height and chassis pitch (h, ψ), motor-housing mounts, the gear train and torsion spring, the magnets turning (ζ), sloshing water and every Part II non-ideal effect. Each is a later gate in the spec.</li>
-              </ul>`,
+                <li><b>Chassis:</b> bowl angle φ, suspension height h, pitch ψ; two rolling wheels.</li>
+                <li><b>Motor:</b> its housing on k<sub>m</sub>, b<sub>m</sub> (two ways), the rotor α, and the series circuit with charge Q.</li>
+                <li><b>Drive:</b> rotor → k<sub>τ</sub> → gears r₁, r₂ on a sprung carrier → k<sub>d</sub> → differential and wheels.</li>
+                <li><b>Middle:</b> m<sub>c</sub> between k<sub>mc</sub> and k<sub>c</sub>, struck by the recoil J<sub>n</sub> every 8 s (or press <i>Fire recoil impulse</i>).</li>
+                <li><b>Tank:</b> on four k<sub>t</sub> springs, with live water; two magnets on springs k₁, k₂ that swing, stretch and turn.</li>
+              </ul>
+              The exam gives no numbers: sizes are read off its drawing, and masses and springs are chosen so everything visibly moves. The supply alternates, because a battery in series with a capacitor only pushes once; select the motor and set its frequency to 0 for the battery.
+              <br><b>Not in it:</b> Part II (wheels lifting off or slipping, gear play, dry friction, heat, hysteresis), which the exam leaves without the inputs it needs. The water you see is moved by the tank and magnets; its push back on them is the buoyancy, added mass and drag of the solution.`,
           };
-          return [-9.2, 9.2, -1.2, 8.6];
+          return [-11.1, 11.1, -0.7, 11.3];
         },
         "Double pendulum (chaotic)": () => {
           const a = addPart("anchor", { props: { x: 0, y: 3 } });
@@ -2990,7 +3063,7 @@
           showYAxis: grid,
         });
         staticIds = new Set();
-        dynamicIds = new Set();
+        liveRows = [];
       }
       function loadPreset(name) {
         clearAll();
@@ -3084,13 +3157,21 @@
         lastFrame = now;
         if (playing && N.n) {
           const span = real * speed;
-          const steps = Math.max(1, Math.ceil(span * 2880));
+          const steps = Math.max(1, Math.ceil(span * stepRate));
           const h = span / steps;
           for (let i = 0; i < steps; i++) {
             const r = P.rk4(q, w, h);
             Win += r[0];
             Wloss += r[1];
           }
+          // recoils that repeat on their own
+          for (const p of parts)
+            if (
+              p.props.every > 0 &&
+              Math.floor((t + span) / p.props.every) >
+                Math.floor(t / p.props.every)
+            )
+              fireRecoil(p);
           t += span;
           if (![...q, ...w].every(Number.isFinite)) {
             playing = false;

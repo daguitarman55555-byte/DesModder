@@ -351,6 +351,12 @@
       }
       return { E: lam, v };
     },
+    dragE(dx) {
+      return 40 * (Math.abs(dx) / (this.view / 2)) ** 2; // eV
+    },
+    dragLabel(dx) {
+      return `E = ${this.dragE(dx).toFixed(2)} eV`;
+    },
     place(k, x, y, dx, dy, dragged) {
       const X = x / 1e-9;
       if (PIECE[k]) {
@@ -358,7 +364,7 @@
         this.build();
         if (k === "detect") this.pieces[this.pieces.length - 1].msg = "";
       } else if (k === "packet") {
-        const E = dragged ? 40 * (Math.abs(dx) / (this.view / 2)) ** 2 : 5,
+        const E = dragged ? this.dragE(dx) : 5,
           dir = dragged ? Math.sign(dx) || 1 : 1;
         this.addPacket(X, 0.1, E, dir);
       } else if (k === "ground" || k === "first" || k === "mix") {
