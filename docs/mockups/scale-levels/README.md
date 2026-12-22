@@ -93,6 +93,23 @@ rosette's turn matches the exact integral (41.33901°); Mercury turns 104 millia
 says. Two 10 M☉ holes merge in 0.56 s, where Peters' leading-order formula says 0.74 s; at that closeness the two
 should differ. Energy is kept to 10⁻³ in rubble and 10⁻² in a merger. Spin and frame dragging are left out.
 
+## Molecules: phases
+
+Molecules can now freeze, melt, boil, sublime, set as a glass and turn into plasma. Nothing tells a molecule its phase:
+the rings and shares only read off how many neighbours it has, how regular they are, and whether they change.
+
+- **Argon, xenon and others**: the same Lennard-Jones forces as before. Flat argon melts near 48 K and boils soon after;
+  in three dimensions it is 84 K, because an atom in a flat crystal has 6 neighbours rather than 12.
+- **Flat water**: the Mercedes-Benz model (Ben-Naim; Silverstein, Haymet and Dill), a disc with three arms that bond.
+  Its ice is open rings of six, which come apart between about 280 and 330 K when heated
+  at 4 K per picosecond. The bond's strength, 13.5 kJ/mol, is chosen, not derived.
+- **Glass**: Kob and Andersen's two-atom alloy, whose atoms prefer each other, cooled at 25 K per picosecond.
+- **Plasma**: Saha's law gives the share of noble atoms that have lost an electron; ions repel through a screened
+  (Debye) force. The free electrons are a smooth background, not drawn one by one.
+
+Checks: forces and torques equal the slope of the energy to 4 decimals; with no heat bath, energy holds to 4×10⁻⁵
+(argon) and 6×10⁻⁴ (water) of the kinetic energy over 2 ps.
+
 ## Quark level, 10⁻¹⁵ m
 
 - **Colour tubes.** Quarks are joined by a tube with a constant pull of 0.9 GeV/fm (the Lund string), plus the

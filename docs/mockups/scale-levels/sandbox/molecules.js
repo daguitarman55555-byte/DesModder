@@ -32,10 +32,48 @@
       col: ["#fff5f5", "#e53e3e"],
     },
     Hw: { s: 0.04, e: 0.192, m: 1.008, q: 0.417, col: ["#ffffff", "#a0aec0"] },
+    // Mercedes-Benz water (Ben-Naim; Silverstein, Haymet and Dill): a disc with three arms that bond,
+    // the model of water made for flat worlds. Lengths from the real hydrogen bond, energy set by ice's 273 K
+    Wm: {
+      s: 0.7 * 0.276,
+      e: 0.1 * 13.5,
+      m: 18.015,
+      I: 0.0178, // u nm²: water's own, about the axis out of its plane
+      col: ["#ebf8ff", "#3182ce"],
+    },
+    // Kob and Andersen's two atoms (a nickel–phosphorus alloy): they like each other more than themselves
+    KA: { s: 0.222, e: 7.77, m: 58.69, col: ["#edf2f7", "#4a5568"] },
+    KB: { s: 0.1954, e: 3.885, m: 30.97, col: ["#feebc8", "#dd6b20"] },
     CH3: { s: 0.375, e: 0.81482, m: 15.035, col: ["#f7fafc", "#2d3748"] },
     CH2: { s: 0.395, e: 0.38246, m: 14.027, col: ["#f7fafc", "#4a5568"] },
   };
   const deg = Math.PI / 180;
+  const HB = { e: 13.5, r: 0.276, w: 0.085 }; // the arms' bond: depth, length, and how exact it must be
+  // energy to take one electron off (eV), and the weights of ion and atom (for Saha's law)
+  const ION = {
+    He: [24.587, 2, 1],
+    Ne: [21.565, 6, 1],
+    Ar: [15.76, 6, 1],
+    Kr: [14.0, 6, 1],
+    Xe: [12.13, 6, 1],
+  };
+  const TY = Object.keys(AT),
+    NT = TY.length,
+    TI = Object.fromEntries(TY.map((k, i) => [k, i]));
+  // every pair of kinds once: σ², 24ε, 4ε, qq
+  const PAIR = new Float64Array(4 * NT * NT);
+  TY.forEach((a, i) =>
+    TY.forEach((b, j) => {
+      let sg = (AT[a].s + AT[b].s) / 2,
+        ep = Math.sqrt(AT[a].e * AT[b].e);
+      if (a + b === "KAKB" || a + b === "KBKA") [sg, ep] = [0.1776, 11.655];
+      const o = 4 * (i * NT + j);
+      PAIR[o] = sg * sg;
+      PAIR[o + 1] = 24 * ep;
+      PAIR[o + 2] = 4 * ep;
+      PAIR[o + 3] = KCOUL * (AT[a].q ?? 0) * (AT[b].q ?? 0);
+    })
+  );
   function chain(n) {
     const at = [],
       cons = [],
@@ -97,6 +135,9 @@
         [1, 2, 0.15139],
       ],
     },
+    Wm: { name: "Flat water (three-armed)", at: [["Wm", 0, 0]] },
+    KA: { name: "Nickel (glass alloy)", at: [["KA", 0, 0]] },
+    KB: { name: "Phosphorus (glass alloy)", at: [["KB", 0, 0]] },
     C10: { name: "Decane chain", ...chain(10) },
     NaCl: {
       name: "Na⁺Cl⁻ ion pair",
@@ -105,6 +146,13 @@
         ["Cl", 0.14, 0],
       ],
     },
+  };
+  const sign = (c, t, x, y) => {
+    c.font = "bold 11px system-ui";
+    c.textAlign = "center";
+    c.fillStyle = "#fff";
+    c.fillText(t, x, y + 4);
+    c.textAlign = "left";
   };
   const MO = {
     name: "Molecules",
@@ -119,6 +167,10 @@
       Ey: 0,
       gexp: 0,
       hist: true,
+      ramp: 0,
+      plasma: true,
+      phase: true,
+      curve: false,
     },
     a: [], // atoms {t, x, y, vx, vy, fx, fy, mol}
     mols: [], // {k, atoms: [indices into a], cons, ang, excl: Set}
@@ -130,8 +182,8 @@
         name: v.name,
         g: ["He", "Ne", "Ar", "Kr", "Xe"].includes(k)
           ? "Noble gases"
-          : ["Na", "Cl", "NaCl"].includes(k)
-            ? "Ions"
+          : ["Na", "Cl", "NaCl", "KA", "KB"].includes(k)
+            ? "Ions and metals"
             : "Molecules",
         help: `tap: one, at the set temperature; drag: thrown`,
       })),
@@ -189,7 +241,7 @@
         {
           label: "temperature for new molecules (and the thermostat)",
           min: 10,
-          max: 2000,
+          max: 40000,
           log: true,
           k: "T",
           f: (v) => v.toFixed(0) + " K",
@@ -205,8 +257,27 @@
           check: true,
           k: "thermo",
         },
+        {
+          label: "rings by phase: solid blue, glass purple, liquid teal",
+          check: true,
+          k: "phase",
+        },
+        { label: "energy against temperature", check: true, k: "curve" },
+        {
+          label: "noble gases ionise when hot (Saha's law)",
+          check: true,
+          k: "plasma",
+        },
         ...(this.o.thermo
           ? [
+              {
+                label: "heat (+) or cool (−) it, K per ps",
+                min: -30,
+                max: 30,
+                step: 0.1,
+                k: "ramp",
+                f: (v) => (Math.abs(v) < 0.05 ? "off" : v.toFixed(1)),
+              },
               {
                 label:
                   "thermostat on neutral atoms only (ions feel only collisions)",
@@ -250,6 +321,10 @@
       this.E0 = null;
       this.pres = [];
       this.vsum = {};
+      this.curvePts = [];
+      this.kappa = 0;
+      this.settle = 0;
+      this.vh = null;
     },
     boxWalls() {
       const L = 5;
@@ -296,6 +371,13 @@
           fx: 0,
           fy: 0,
           mol: this.mols.length,
+          ...(AT[t].I
+            ? {
+                th: Math.random() * 2 * Math.PI,
+                w: Math.sqrt((kB * T) / AT[t].I) * gauss(),
+                tq: 0,
+              }
+            : {}),
         });
       }
       // exclusions: atoms joined by three bonds or fewer (1-2, 1-3, 1-4, as TraPPE does) do not feel each other's LJ and Coulomb
@@ -427,33 +509,70 @@
         p.fx = 0;
         p.fy = 0;
       }
+      // flat arrays: the pair loop is where the time goes
+      if (!this.B || this.B.length < 5 * n)
+        this.B = new Float64Array(5 * n + 500);
+      const B = this.B,
+        X = 0,
+        Y = n,
+        FX = 2 * n,
+        FY = 3 * n,
+        K = 4 * n;
       for (let i = 0; i < n; i++) {
-        const a = A[i],
-          ta = AT[a.t];
+        B[X + i] = A[i].x;
+        B[Y + i] = A[i].y;
+        B[FX + i] = B[FY + i] = 0;
+        B[K + i] = 4 * TI[A[i].t];
+        if (A[i].tq !== undefined) A[i].tq = 0;
+      }
+      const ions = this.kappa > 0,
+        water = 4 * TI.Wm,
+        er = this.o.implicit ? 78.4 : 1;
+      for (let i = 0; i < n; i++) {
+        const xi = B[X + i],
+          yi = B[Y + i],
+          row = B[K + i] * NT,
+          a = A[i],
+          ex = this.mols[a.mol].excl,
+          bound = ex.size > 0;
+        let fx = 0,
+          fy = 0;
         for (let j = i + 1; j < n; j++) {
-          const b = A[j];
-          if (a.mol === b.mol && this.mols[a.mol].excl.has(i * 65536 + j))
-            continue;
-          const tb = AT[b.t],
-            dx = a.x - b.x,
-            dy = a.y - b.y,
-            sg = (ta.s + tb.s) / 2,
-            r2 = Math.max(dx * dx + dy * dy, 0.36 * sg * sg), // below 0.6σ only if something was dropped on top: cap, don't explode
-            ep = Math.sqrt(ta.e * tb.e),
-            s6 = ((sg * sg) / r2) ** 3;
-          let f = (24 * ep * s6 * (2 * s6 - 1)) / r2; // −dU/dr ÷ r
-          U += 4 * ep * s6 * (s6 - 1);
-          if (ta.q && tb.q) {
-            const r = Math.sqrt(r2),
-              e = (KCOUL * ta.q * tb.q) / (r * (this.o.implicit ? 78.4 : 1));
+          if (bound && a.mol === A[j].mol && ex.has(i * 65536 + j)) continue;
+          const dx = xi - B[X + j],
+            dy = yi - B[Y + j],
+            o = row + B[K + j],
+            s2 = PAIR[o],
+            d2 = dx * dx + dy * dy,
+            r2 = d2 > 0.36 * s2 ? d2 : 0.36 * s2, // below 0.6σ only if something was dropped on top: cap, don't explode
+            q2 = s2 / r2,
+            s6 = q2 * q2 * q2;
+          let f = (PAIR[o + 1] * s6 * (2 * s6 - 1)) / r2; // −dU/dr ÷ r
+          U += PAIR[o + 2] * s6 * (s6 - 1);
+          if (PAIR[o + 3]) {
+            const e = PAIR[o + 3] / (Math.sqrt(r2) * er);
             U += e;
             f += e / r2;
+          } else if (ions && a.ion && A[j].ion) {
+            // ions in a cloud of free electrons: Coulomb's push, screened (Debye)
+            const r = Math.sqrt(r2),
+              e = (KCOUL / r) * Math.exp(-this.kappa * r);
+            U += e;
+            f += (e * (1 + this.kappa * r)) / r2;
           }
-          a.fx += f * dx;
-          a.fy += f * dy;
-          b.fx -= f * dx;
-          b.fy -= f * dy;
+          if (B[K + i] === water && B[K + j] === water && r2 < 0.16)
+            U += this.arms(a, A[j], i, j, dx, dy, Math.sqrt(r2), B, FX, FY);
+          fx += f * dx;
+          fy += f * dy;
+          B[FX + j] -= f * dx;
+          B[FY + j] -= f * dy;
         }
+        B[FX + i] += fx;
+        B[FY + i] += fy;
+      }
+      for (let i = 0; i < n; i++) {
+        A[i].fx = B[FX + i];
+        A[i].fy = B[FY + i];
       }
       // chain angles: U = ½k(θ − θ₀)²
       for (const m of this.mols)
@@ -488,7 +607,12 @@
       let wallF = 0;
       for (const w of this.walls) {
         w.F = 0;
+        const x0 = Math.min(w.x1, w.x2) - 1.2,
+          x1 = Math.max(w.x1, w.x2) + 1.2,
+          y0 = Math.min(w.y1, w.y2) - 1.2,
+          y1 = Math.max(w.y1, w.y2) + 1.2;
         for (const p of A) {
+          if (p.x < x0 || p.x > x1 || p.y < y0 || p.y > y1) continue; // out of reach
           const [d, qx, qy] = SB.segDist(p.x, p.y, w.x1, w.y1, w.x2, w.y2),
             nx = (p.x - qx) / (d || 1),
             ny = (p.y - qy) / (d || 1);
@@ -532,6 +656,138 @@
       const lid = this.walls.find((w) => w.piston);
       if (lid) U += lid.Pext * 10 * lid.y1 + lid.M * g * lid.y1;
       this.U = U;
+    },
+    /** the bond between two waters' arms: deep only when both point along the line between them */
+    arms(a, b, i, j, dx, dy, r, B, FX, FY) {
+      const gr = (r - HB.r) / (HB.w * HB.r);
+      if (Math.abs(gr) > 5) return 0;
+      const ux = -dx / r, // from a to b
+        uy = -dy / r,
+        w2 = HB.w * HB.w,
+        // the arm of each that points best; the others are far down their bell curves
+        best = (th, sx, sy) => {
+          const at = Math.atan2(sy, sx),
+            k = Math.round((at - th) / (120 * deg)),
+            g = th + k * 120 * deg - at;
+          return [Math.cos(g), Math.sin(g)];
+        },
+        [ca, sa] = best(a.th, ux, uy),
+        [cb, sb] = best(b.th, -ux, -uy),
+        ga = (ca - 1) / w2,
+        gb = (cb - 1) / w2,
+        g = Math.exp(
+          -0.5 * (gr * gr + (ca - 1) ** 2 / w2 + (cb - 1) ** 2 / w2)
+        ),
+        U = -HB.e * g,
+        // F = −∂U: along the line, and across it from the angles
+        fr = (-U * gr) / (HB.w * HB.r), // pulls when stretched
+        ta = -U * ga * sa, // −∂U/∂(angle of a), from cos′ = −sin
+        tb = -U * gb * sb;
+      a.tq += ta;
+      b.tq += tb;
+      // the line turns when either moves sideways: the torques need this couple
+      const ft = (ta + tb) / r,
+        fx = fr * ux - ft * uy,
+        fy = fr * uy + ft * ux;
+      B[FX + i] += fx;
+      B[FY + i] += fy;
+      B[FX + j] -= fx;
+      B[FY + j] -= fy;
+      return U;
+    },
+    /** Saha: how many noble atoms are ions at this temperature and crowding */
+    ionise() {
+      const N = this.a.filter((p) => ION[p.t]);
+      if (!N.length || !this.o.plasma) {
+        for (const p of N) p.ion = false;
+        this.kappa = 0;
+        return;
+      }
+      const T = this.o.thermo ? this.o.T : this.temperature(),
+        kT = (1.380649e-23 * T) / 1.602176634e-19, // eV
+        lid = this.walls.find((w) => w.piston),
+        area = 10 * ((lid ? lid.y1 : 5) + 5),
+        n3 = (N.length / area) ** 1.5 * 1e27, // the flat crowd as thick as its atoms are far apart
+        lam =
+          (2 * Math.PI * 9.1093837e-31 * 1.380649e-23 * T) ** 1.5 /
+          6.62607015e-34 ** 3;
+      this.sahaX = {};
+      let ne = 0;
+      for (const t of new Set(N.map((p) => p.t))) {
+        const [I, gi, g0] = ION[t],
+          S = (((2 * gi) / g0) * lam * Math.exp(-I / kT)) / n3,
+          x = S > 1e8 ? 1 : (-S + Math.sqrt(S * S + 4 * S)) / 2;
+        this.sahaX[t] = x;
+        for (const p of N)
+          if (p.t === t) {
+            // a few change at a time, at rates that settle to that share
+            if (
+              p.ion ? Math.random() < 0.05 * (1 - x) : Math.random() < 0.05 * x
+            )
+              p.ion = !p.ion;
+            if (p.ion) ne++;
+          }
+      }
+      const n = (ne / N.length) * n3;
+      this.kappa = n
+        ? Math.sqrt(
+            (n * 1.602176634e-19 ** 2) / (8.8541878e-12 * 1.380649e-23 * T)
+          ) * 1e-9
+        : 0;
+    },
+    /** each molecule's surroundings: how many neighbours, and how regular */
+    phases() {
+      const A = this.mols.map((m) => this.a[m.idx[0]]),
+        cnt = { solid: 0, glass: 0, liquid: 0, gas: 0, ion: 0 },
+        look = this.t - (this.lookT ?? -9) >= 4; // every 4 ps: who still has the same neighbours?
+      if (look || this.lookT > this.t) this.lookT = this.t;
+      A.forEach((p) => {
+        p.nb = 0;
+        p.c6 = p.s6 = 0;
+        if (look) p.near = [];
+      });
+      for (let i = 0; i < A.length; i++)
+        for (let j = i + 1; j < A.length; j++) {
+          const p = A[i],
+            q = A[j],
+            wt = p.t === "Wm" && q.t === "Wm",
+            sg = wt ? HB.r * 0.86 : (AT[p.t].s + AT[q.t].s) / 2,
+            dx = q.x - p.x,
+            dy = q.y - p.y;
+          if (dx * dx + dy * dy > (1.42 * sg) ** 2) continue;
+          const k = (wt ? 3 : 6) * Math.atan2(dy, dx),
+            c = Math.cos(k),
+            s = Math.sin(k),
+            f = wt ? -1 : 1; // three arms: seen from the other side the sign turns
+          p.nb++;
+          q.nb++;
+          if (look) p.near.push(q), q.near.push(p);
+          p.c6 += c;
+          p.s6 += s;
+          q.c6 += f * c;
+          q.s6 += f * s;
+        }
+      for (const p of A) {
+        const o = p.nb ? Math.hypot(p.c6, p.s6) / p.nb : 0,
+          need = p.t === "Wm" ? 3 : 4;
+        if (look) {
+          const lost = (p.was ?? []).filter((q) => !p.near.includes(q)).length;
+          p.still = p.was?.length && lost < 1 ? (p.still ?? 0) + 1 : 0;
+          p.was = p.near;
+        }
+        p.ph = p.ion
+          ? "ion"
+          : p.nb >= need && p.nb <= (p.t === "Wm" ? 3 : 7) && o > 0.8
+            ? "solid"
+            : p.nb >= (p.t === "Wm" ? 2 : 3)
+              ? p.still > 1
+                ? "glass" // in disorder, yet nobody has changed places
+                : "liquid"
+              : "gas";
+      }
+      for (const p of A) cnt[p.ph]++;
+      this.cnt = cnt;
+      return cnt;
     },
     shake(old) {
       for (let it = 0; it < 60; it++) {
@@ -599,20 +855,25 @@
         this.forces();
         this.E0 = this.energy();
       }
-      const t0 = performance.now();
+      const t0 = performance.now(),
+        bonds = this.mols.some((m) => m.cons.length);
       this.slowed = false;
       for (let it = 0; it < n; it++) {
-        if (it > 0 && performance.now() - t0 > 14) {
+        if (it > 0 && performance.now() - t0 > 10) {
           this.slowed = true; // the clock slows down instead of the page stuttering
           break;
         }
-        const old = this.a.map((p) => [p.x, p.y]);
+        const old = bonds ? this.a.map((p) => [p.x, p.y]) : null;
         for (const p of this.a) {
           const m = AT[p.t].m;
           p.vx += (p.fx / m) * (h / 2);
           p.vy += (p.fy / m) * (h / 2);
           p.x += p.vx * h;
           p.y += p.vy * h;
+          if (p.w !== undefined) {
+            p.w += (p.tq / AT[p.t].I) * (h / 2);
+            p.th += p.w * h;
+          }
         }
         if (lid) {
           // the piston: M ÿ = (push of the atoms) − P_ext·L − M g
@@ -621,12 +882,13 @@
           lid.v += (a * h) / 2;
           lid.y1 = lid.y2 = lid.y1 + lid.v * h;
         }
-        this.shake(old);
+        if (bonds) this.shake(old);
         this.forces();
         for (const p of this.a) {
           const m = AT[p.t].m;
           p.vx += (p.fx / m) * (h / 2);
           p.vy += (p.fy / m) * (h / 2);
+          if (p.w !== undefined) p.w += (p.tq / AT[p.t].I) * (h / 2);
         }
         if (lid)
           lid.v +=
@@ -664,11 +926,27 @@
                 h
               );
         this.rattleV();
+        if (this.o.thermo && this.o.ramp)
+          this.o.T = Math.min(40000, Math.max(5, this.o.T + this.o.ramp * h));
         this.t += h;
         const bot = this.walls.find((w) => w.bottom),
           top = this.walls.find((w) => w.lid);
         if (bot && top) this.pres.push((bot.F + top.F) / 20); // force per length on the floor and the lid
         if (this.pres.length > 5000) this.pres.shift();
+      }
+      if ((this.tick = (this.tick ?? 0) + 1) % 6 === 0) {
+        this.ionise();
+        this.phases();
+        if (this.o.curve && this.t > (this.settle ?? 0)) {
+          const T = this.temperature(),
+            P = (this.curvePts ??= []);
+          P.push([
+            T,
+            this.U / this.mols.length +
+              (kB * T * this.dof()) / 2 / this.mols.length,
+          ]);
+          if (P.length > 3000) P.splice(0, 1);
+        }
       }
       this.open =
         this.walls.some((w) => w.T) || this.o.thermo || this.o.implicit;
@@ -690,22 +968,34 @@
         s = Math.sqrt(((kB * T) / m) * (1 - c * c));
       p.vx = c * p.vx + s * gauss();
       p.vy = c * p.vy + s * gauss();
+      if (p.w !== undefined)
+        p.w =
+          c * p.w + Math.sqrt(((kB * T) / AT[p.t].I) * (1 - c * c)) * gauss();
     },
     energy() {
       let K = 0;
       for (const p of this.a)
-        K += 0.5 * AT[p.t].m * (p.vx * p.vx + p.vy * p.vy);
+        K +=
+          0.5 * AT[p.t].m * (p.vx * p.vx + p.vy * p.vy) +
+          (p.w ? 0.5 * AT[p.t].I * p.w * p.w : 0);
       const lid = this.walls.find((w) => w.piston);
       if (lid) K += 0.5 * lid.M * lid.v * lid.v;
       this.K = K;
       return K + this.U;
     },
+    dof() {
+      let n = 2 * this.a.length;
+      for (const m of this.mols) n -= m.cons.length;
+      for (const p of this.a) if (p.w !== undefined) n++;
+      return n;
+    },
     temperature() {
-      const nc = this.mols.reduce((s, m) => s + m.cons.length, 0),
-        dof = 2 * this.a.length - nc;
+      const dof = this.dof();
       let K = 0;
       for (const p of this.a)
-        K += 0.5 * AT[p.t].m * (p.vx * p.vx + p.vy * p.vy);
+        K +=
+          0.5 * AT[p.t].m * (p.vx * p.vx + p.vy * p.vy) +
+          (p.w ? 0.5 * AT[p.t].I * p.w * p.w : 0);
       return dof > 0 ? (2 * K) / (dof * kB) : 0;
     },
     // -------------------------------------------------- picking and editing
@@ -936,24 +1226,51 @@
         for (const i of m.idx) {
           const p = this.a[i],
             t = AT[p.t];
+          const [X, Y] = P(p.x, p.y);
+          if (p.th !== undefined) {
+            // water's three arms
+            c.strokeStyle = "#2b6cb0";
+            c.lineWidth = 2;
+            c.beginPath();
+            for (let k = 0; k < 3; k++) {
+              const g = p.th + k * 120 * deg;
+              c.moveTo(X, Y);
+              c.lineTo(
+                X + Math.cos(g) * 0.5 * HB.r * s,
+                Y - Math.sin(g) * 0.5 * HB.r * s
+              );
+            }
+            c.stroke();
+          }
           SB.disc(
             c,
-            ...P(p.x, p.y),
+            X,
+            Y,
             (t.s / 2) * s,
-            t.col,
+            p.ion ? ["#fed7e2", "#b83280"] : t.col,
             m === this.sel ? "#3182ce" : null
           );
+          if (this.o.phase && i === m.idx[0] && p.ph && this.mols.length > 8) {
+            const col = {
+              solid: "#2c5282",
+              glass: "#805ad5",
+              liquid: "#38b2ac",
+              ion: "#b83280",
+            }[p.ph];
+            if (col) {
+              c.strokeStyle = col;
+              c.lineWidth = 2;
+              c.beginPath();
+              c.arc(X, Y, Math.max(2, (t.s / 2) * s + 1), 0, 7);
+              c.stroke();
+            }
+          }
+          if (p.ion && t.s * s > 9) sign(c, "+", X, Y);
           if (t.q && t.s > 0.2)
-            SB.text(
-              c,
-              t.q > 0 ? "+" : "−",
-              P(p.x, p.y)[0] - 3,
-              P(p.x, p.y)[1] + 4,
-              "#fff",
-              10
-            );
+            sign(c, t.q > 0 ? "+" : "−", P(p.x, p.y)[0], P(p.x, p.y)[1]);
         }
       }
+      if (this.o.curve) this.drawCurve(c, W, H);
       if (this.o.hist && this.a.length > 8) {
         // speeds of the commonest atom against the 2D Maxwell–Boltzmann law at the measured temperature
         const cnt = {};
@@ -999,6 +1316,67 @@
         }
         c.stroke();
       }
+    },
+    /** energy a molecule holds against temperature: a jump is a change of phase */
+    drawCurve(c, W, H) {
+      const L = this.curvePts ?? [];
+      if (L.length < 3) return;
+      const x0 = this.o.hist ? 262 : 48,
+        y0 = H - 62,
+        w = Math.min(230, W - x0 - 110),
+        h = 90;
+      let [a, b, lo, hi] = [Infinity, -Infinity, Infinity, -Infinity];
+      for (const [T, u] of L) {
+        a = Math.min(a, T);
+        b = Math.max(b, T);
+        lo = Math.min(lo, u);
+        hi = Math.max(hi, u);
+      }
+      b = Math.max(b, a + 1);
+      hi = Math.max(hi, lo + 0.1);
+      c.fillStyle = "rgba(255,255,255,.8)";
+      c.fillRect(x0 - 44, y0 - h - 16, w + 54, h + 36);
+      c.strokeStyle = "#2d3748";
+      c.lineWidth = 1;
+      c.beginPath();
+      c.moveTo(x0, y0 - h);
+      c.lineTo(x0, y0);
+      c.lineTo(x0 + w, y0);
+      c.stroke();
+      // averaged in slices of temperature, so the steps show through the jitter
+      const n = 44,
+        bin = Array.from({ length: n }, () => [0, 0]);
+      c.fillStyle = "rgba(49,130,206,.25)";
+      for (const [T, u] of L) {
+        const f = (T - a) / (b - a);
+        c.fillRect(x0 + f * w - 1, y0 - ((u - lo) / (hi - lo)) * h - 1, 2, 2);
+        const k = Math.min(n - 1, Math.floor(f * n));
+        bin[k][0] += u;
+        bin[k][1]++;
+      }
+      c.strokeStyle = "#c53030";
+      c.lineWidth = 2;
+      c.beginPath();
+      bin.forEach(([u, m], k) => {
+        if (m > 2)
+          c.lineTo(
+            x0 + ((k + 0.5) / n) * w,
+            y0 - ((u / m - lo) / (hi - lo)) * h
+          );
+      });
+      c.stroke();
+      SB.text(
+        c,
+        "energy per molecule (kJ/mol)",
+        x0 - 40,
+        y0 - h - 5,
+        "#2d3748",
+        10
+      );
+      SB.text(c, hi.toFixed(1), x0 - 4, y0 - h + 12, "#718096", 10, "right");
+      SB.text(c, lo.toFixed(1), x0 - 4, y0, "#718096", 10, "right");
+      SB.text(c, `T: ${a.toFixed(0)} K`, x0, y0 + 14, "#718096", 10);
+      SB.text(c, `${b.toFixed(0)} K`, x0 + w, y0 + 14, "#718096", 10, "right");
     },
     sides() {
       // with a divider: how many of each kind are on each side (Graham's law: rate ∝ 1/√m)
@@ -1047,11 +1425,63 @@
         <tr><td>molecules · atoms</td><td class="num">${nmol} · ${this.a.length}</td></tr>
         <tr><td>temperature (from ½mv², per degree of freedom)</td><td class="num">${T.toFixed(1)} K</td></tr>
         <tr><td>energy E (kinetic + LJ + Coulomb + walls + fields)</td><td class="num">${(E / nmol).toFixed(4)} kJ/mol per molecule</td></tr>
-        <tr><td>drift since start${this.open ? " (heat bath on: not kept)" : ""}</td><td class="num">${fmtE(Math.abs((E - this.E0) / (this.K || 1)), 1)} of KE</td></tr>
+        <tr><td>energy drift since start</td><td class="num">${this.open ? "heat bath on" : fmtE(Math.abs((E - this.E0) / (this.K || 1)), 1) + " of KE"}</td></tr>
         <tr><td>wall pressure (2D: force per length)</td><td class="num">${(Pw * 1.66054).toFixed(3)} mN/m</td></tr>
         <tr><td>ideal gas N k T / A</td><td class="num">${(((nmol * kB * T) / area) * 1.66054).toFixed(3)} mN/m</td></tr>
+        ${this.cnt && nmol > 8 ? `<tr><td>solid · glass · liquid · gas${this.cnt.ion ? " · ions" : ""}</td><td class="num">${["solid", "glass", "liquid", "gas", ...(this.cnt.ion ? ["ion"] : [])].map((k) => `${((100 * this.cnt[k]) / nmol).toFixed(0)} %`).join(" · ")}</td></tr>` : ""}
+        ${this.o.thermo ? `<tr><td>thermostat set to</td><td class="num">${this.o.T.toFixed(0)} K</td></tr>` : ""}
+        ${
+          this.cnt?.ion
+            ? Object.entries(this.sahaX)
+                .map(
+                  ([t, x]) =>
+                    `<tr><td>${t} ionised, by Saha's law</td><td class="num">${(100 * x).toPrecision(3)} %</td></tr>`
+                )
+                .join("") +
+              `<tr><td>Debye length: how far a charge is felt</td><td class="num">${(1 / this.kappa).toPrecision(3)} nm</td></tr>`
+            : ""
+        }
         <tr><td>time</td><td class="num">${this.t.toFixed(2)} ps</td></tr>${this.sides()}${this.drift()}</table>
-        <p class="note">Classical MD in a plane (a 2D slice of the real thing, so pressure is a force per length). Parameters: noble gases from viscosity data, methane, N₂, O₂ and alkanes from TraPPE, water rigid TIP3P (CHARMM), ions Joung–Cheatham. All pairs, no cutoff, dt = 2 fs. Atoms are classical: fine for these heavy atoms at room temperature, wrong for helium below about 20 K.</p>`;
+        <p class="note">Classical MD in a plane (a 2D slice of the real thing, so pressure is a force per length). Parameters: noble gases from viscosity data, methane, N₂, O₂ and alkanes from TraPPE, water rigid TIP3P (CHARMM), ions Joung–Cheatham. All pairs, no cutoff, dt = 2 fs. Atoms are classical: fine for these heavy atoms at room temperature, wrong for helium below about 20 K. A flat world melts and boils sooner than ours: argon near 48 K here, 84 K in space. Nothing tells a molecule its phase; the colours only read off its neighbours.</p>`;
+    },
+    eqs() {
+      const L = [
+        [
+          "Force between two atoms (Lennard-Jones)",
+          String.raw`U\left(r\right)=4\varepsilon\left[\left(\frac{\sigma}{r}\right)^{12}-\left(\frac{\sigma}{r}\right)^{6}\right],\qquad m\ddot{\vec{r}}=-\nabla U`,
+        ],
+        [
+          "Speeds in a flat gas (Maxwell–Boltzmann)",
+          String.raw`f\left(v\right)=\frac{mv}{k_{B}T}\,e^{-\frac{mv^{2}}{2k_{B}T}},\qquad\frac{f_{d}}{2}k_{B}T=\left\langle K\right\rangle`,
+        ],
+      ];
+      if (this.a.some((p) => AT[p.t].q))
+        L.push([
+          "Force between charges (Coulomb)",
+          String.raw`U\left(r\right)=\frac{1}{4\pi\varepsilon_{0}\varepsilon_{r}}\frac{q_{1}q_{2}}{r}`,
+        ]);
+      if (this.o.thermo || this.o.implicit)
+        L.push([
+          "Heat bath (Langevin)",
+          String.raw`m\dot{\vec{v}}=\vec{F}-m\xi\vec{v}+\sqrt{2m\xi k_{B}T}\,\vec{\eta}\left(t\right)`,
+        ]);
+      if (this.a.some((p) => p.t === "Wm"))
+        L.push([
+          "Bond between two water arms",
+          String.raw`U_{\mathrm{HB}}=-\varepsilon_{\mathrm{HB}}\,G\left(r-r_{\mathrm{HB}}\right)G\left(\hat{\imath}\cdot\hat{u}-1\right)G\left(\hat{\jmath}\cdot\hat{u}+1\right),\quad G\left(x\right)=e^{-\frac{x^{2}}{2w^{2}}}`,
+        ]);
+      if (this.cnt?.ion)
+        L.push(
+          [
+            "Share of atoms ionised (Saha)",
+            String.raw`\frac{x^{2}}{1-x}=\frac{1}{n}\frac{2g_{+}}{g_{0}}\left(\frac{2\pi m_{e}k_{B}T}{h^{2}}\right)^{3/2}e^{-\frac{I}{k_{B}T}}`,
+          ],
+          [
+            "Push between ions in a plasma (Debye)",
+            String.raw`U\left(r\right)=\frac{e^{2}}{4\pi\varepsilon_{0}r}e^{-r/\lambda_{D}},\qquad\lambda_{D}=\sqrt{\frac{\varepsilon_{0}k_{B}T}{n_{e}e^{2}}}`,
+          ]
+        );
+      return L;
     },
   };
   MO.clear();
@@ -1070,6 +1500,33 @@
           )
         )
           break;
+  };
+  /** a close-packed block, w atoms wide and h high */
+  const block = (k, w, h, d, T) => {
+    for (let j = 0; j < h; j++)
+      for (let i = 0; i < w; i++)
+        MO.addMol(
+          k,
+          (i - (w - 1) / 2 + (j & 1) / 2 - 0.25) * d,
+          ((j - (h - 1) / 2) * d * Math.sqrt(3)) / 2,
+          0,
+          0,
+          0,
+          T
+        );
+  };
+  /** flat ice: rings of six, every arm holding another's */
+  const ice = (w, h) => {
+    const d = HB.r;
+    for (let i = -w; i <= w; i++)
+      for (let j = -h; j <= h; j++)
+        for (const up of [0, 1]) {
+          const x = d * Math.sqrt(3) * (i + (j & 1) / 2),
+            y = d * (1.5 * j + up);
+          if (Math.hypot(x, y - d / 2) > 1.75) continue;
+          if (MO.addMol("Wm", x, y, 0, 0, 0, 60))
+            MO.a.at(-1).th = up ? -Math.PI / 2 : Math.PI / 2;
+        }
   };
   MO.presets = [
     [
@@ -1168,6 +1625,95 @@
         MO.o.warp = 4;
         fill("Na", 10, -2, 2, -4, 4, 300);
         fill("Cl", 10, -2, 2, -4, 4, 300);
+      },
+    ],
+    [
+      "Argon melts, then boils",
+      () => {
+        MO.clear();
+        block("Ar", 9, 14, 2 ** (1 / 6) * AT.Ar.s * 0.99, 18);
+        Object.assign(MO.o, {
+          thermo: true,
+          T: 18,
+          ramp: 0.7,
+          curve: true,
+          warp: 8,
+          hist: false,
+        });
+      },
+    ],
+    [
+      "A vapour condenses and freezes",
+      () => {
+        MO.clear();
+        MO.o.warp = 8;
+        fill("Ar", 120, -4.6, 4.6, -4.6, 4.6, 110);
+        Object.assign(MO.o, {
+          thermo: true,
+          T: 110,
+          ramp: -0.8,
+          curve: true,
+          hist: false,
+        });
+      },
+    ],
+    [
+      "A glass: cooled too fast to line up",
+      () => {
+        MO.clear();
+        // two kinds of atom, 65 to 35, melted first; then cooled hundreds of times faster than any metal in a mould
+        const n = 15,
+          d = 0.232;
+        for (let i = 0; i < n; i++)
+          for (let j = 0; j < n; j++)
+            MO.addMol(
+              Math.random() < 0.65 ? "KA" : "KB",
+              (i - (n - 1) / 2 + (j & 1) / 2) * d,
+              (j - (n - 1) / 2) * d * 0.9,
+              0,
+              0,
+              0,
+              1500
+            );
+        Object.assign(MO.o, {
+          thermo: true,
+          T: 900,
+          ramp: -25,
+          curve: true,
+          warp: 8,
+          hist: false,
+        });
+        MO.view = 6e-9;
+      },
+    ],
+    [
+      "Ice: open rings of six melt",
+      () => {
+        MO.clear();
+        ice(6, 5);
+        Object.assign(MO.o, {
+          thermo: true,
+          T: 200,
+          ramp: 4,
+          curve: true,
+          warp: 4,
+          hist: false,
+        });
+        MO.view = 6e-9;
+      },
+    ],
+    [
+      "Plasma: argon heated until it loses electrons",
+      () => {
+        MO.clear();
+        fill("Ar", 50, -4.6, 4.6, -4.6, 4.6, 6000);
+        Object.assign(MO.o, {
+          thermo: true,
+          T: 6000,
+          ramp: 5000,
+          warp: 0.4,
+          hist: false,
+        });
       },
     ],
   ];
