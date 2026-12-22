@@ -14,6 +14,7 @@ const debris = { list: [], heat: 0, crack: 0, gone: [], born: 0, note: null };
 const MOST = 160; // pieces in the air at once
 const clearDebris = () => (
   typeof Blasts !== "undefined" && Blasts.stop(),
+  window.Holes?.stop(),
   Object.assign(debris, { list: [], heat: 0, crack: 0, born: 0, note: null })
 );
 /** a mass set by what it is made of and how big it is */

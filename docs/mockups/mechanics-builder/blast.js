@@ -169,6 +169,13 @@ const Blasts = (() => {
         `${name[0].toUpperCase() + name.slice(1)} with ${p.blend}: ${short(b.heat * b.m * (volume(R) / b.V), "J")}, as much as ${grams(b.heat * b.m * (volume(R) / b.V))} of TNT. ${quick ? `A detonation at ${b.cj.D.toFixed(0)} m/s.` : `A flame that eats in at ${FUEL[p.mat].S[p.blend]} m/s.`}`
     );
   }
+  /** the pressure inside a shell, and one that holds as much energy (Pa) */
+  const inside = (p) => {
+    const a = STUFF[p.mat],
+      ideal = p.shell.P * Burn.PATM,
+      [P, u] = Holes.stiff(a.rho * p.shell.P);
+    return [ideal + P, ideal + u * ((a.gam ?? 1.4) - 1)];
+  };
   /** a wall that can take no more */
   function burst(p) {
     const at = [...posOf(p.id)],
@@ -177,7 +184,7 @@ const Blasts = (() => {
       { i, brittle } = holds(p),
       gam = a.gam ?? 1.4,
       V = volume(i),
-      P1 = p.shell.P * Burn.PATM,
+      [, P1] = inside(p),
       mg = a.rho * p.shell.P * V,
       ms = Math.max(1e-6, p.props.m - mg),
       all = ((P1 - Burn.PATM) * V) / (gam - 1),
@@ -188,6 +195,19 @@ const Blasts = (() => {
         ((P1 * V) / (gam - 1)) * (1 - 2 ** (-3 * (gam - 1))) - Burn.PATM * V * 7
       ),
       wall = (W * ms) / (ms + 0.6 * mg);
+    // past this no shock tube tells the story: it is a fireball
+    if (all > 4e12) {
+      gone(p);
+      const v = Math.min(299792458, Math.sqrt((2 * all) / (ms + mg)));
+      Holes.flash(
+        at,
+        all,
+        v,
+        `${STUFF[p.shell.mat].name} gave way. What was squeezed in comes out at ${v > 2.9e8 ? "nearly the speed of light" : Holes.say(v / 1000) + " km/s"}: ${Holes.say(all)} J, as much as ${Holes.tnt(all)}.`,
+        60
+      );
+      return true;
+    }
     if (!outside()) return start(at, {}, () => ""), false;
     const R = p.props.R,
       disk = Array.from({ length: 28 }, (_, k) => {
@@ -362,6 +382,7 @@ const Blasts = (() => {
     for (const p of [...parts]) {
       if (!parts.includes(p) || p.type !== "ball") continue;
       if (p.shell?.pump > 0 && isGas(p)) {
+        p.own = undefined; // its mass is what is pumped in
         p.shell.P += p.shell.pump * dt;
         const was = p.props.m,
           e = energyNow();
@@ -371,7 +392,8 @@ const Blasts = (() => {
           Win += energyNow() - e;
         }
       }
-      if (p.shell && isGas(p) && p.shell.P - 1 > holds(p).top) burst(p);
+      if (p.shell && isGas(p) && inside(p)[0] / Burn.PATM - 1 > holds(p).top)
+        burst(p);
       else if (p.fuse > 0 && t >= p.fuse) light(p);
     }
     if (!parts.some((p) => isGas(p) && FUEL[p.mat])) return;
@@ -492,7 +514,7 @@ const Blasts = (() => {
         octx.lineWidth = wide;
         octx.strokeStyle = STUFF[p.shell.mat].tint;
         octx.beginPath();
-        octx.arc(x, y, p.props.R * m.scale - wide / 2, 0, 7);
+        octx.arc(x, y, Math.max(1, p.props.R * m.scale - wide / 2), 0, 7);
         octx.stroke();
         // how much of what the wall can take is in use
         octx.lineWidth = 3;
@@ -595,8 +617,11 @@ const Blasts = (() => {
       );
       number(
         "filled to",
-        p.shell.P,
-        (v) => (p.shell.P = Math.max(0.01, v)),
+        +p.shell.P.toPrecision(5),
+        (v) => {
+          p.own = undefined;
+          p.shell.P = Math.max(0.01, v);
+        },
         "atm",
         1
       );
@@ -694,6 +719,7 @@ const Blasts = (() => {
     document.getElementById("wind").closest("label").after(lab);
   }
   return {
+    gone,
     live,
     fires,
     light,

@@ -551,6 +551,7 @@ function drawOverlay(dtSim) {
     drawGhost(m, dtSim);
     drawCircuit(m, dtSim);
     drawBolt(m);
+    Holes.draw(m);
     Assemble.draw(m);
     Joints.draw(m);
   } catch (e) {

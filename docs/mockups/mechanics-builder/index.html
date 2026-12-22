@@ -2212,6 +2212,11 @@
         const s = section(`${E.PARTS[p.type].name}${n ? " " + n : ""}`);
         const table = document.createElement("table");
         table.className = "props";
+        // six figures, however small or large it is
+        const shown = (v) =>
+          v && (Math.abs(v) < 1e-3 || Math.abs(v) >= 1e7)
+            ? v.toExponential(5).replace(/\.?0+e\+?/, "e")
+            : String(+v.toPrecision(6));
         const row = (
           labelText,
           symLatex,
@@ -2228,8 +2233,8 @@
           const c = document.createElement("td");
           const input = document.createElement("input");
           input.type = "number";
-          input.step = "0.1";
-          input.value = String(+(+value).toFixed(4));
+          input.step = "any";
+          input.value = shown(+value);
           input.disabled = readonly;
           input.addEventListener("change", () => {
             const v = parseFloat(input.value);
@@ -2275,9 +2280,7 @@
               }
             }
             p.props[key] = v;
-            // a known material: its mass and its size go together
-            if (p.type === "ball" && p.mat && key === "m")
-              p.props.R = +MT.ballRadius(STUFF[p.mat], v).toPrecision(4);
+            if (Holes.set(p, key, v));
             else if (key === "R") weigh(p);
             if (key === "p") delete p.recoil; // a kick typed by hand
             edited();
@@ -2675,6 +2678,7 @@
       function hit(e) {
         const m = toMath(e);
         const at = [m.x, m.y];
+        hitSlot = null;
         for (const c of parts)
           if (c.type === "cart" && c.look === "exam") {
             const e = hitExam(c, at);
@@ -2721,6 +2725,12 @@
             if (pxDist(local(host.id, p.props.ox, p.props.oy), at) < 22)
               return p;
           }
+        // a mount, the ground, a bowl, a track
+        const more = Move.hit(at);
+        if (more) {
+          hitSlot = more[1];
+          return more[0];
+        }
         const c = cartAt(at);
         if (c) return c;
         const r = calcHost.getBoundingClientRect();
@@ -2914,7 +2924,7 @@
           const m0 = toMath(e);
           drag = {
             part: p,
-            slot: hitSlot,
+            slot: Move.grab(p, m0, hitSlot),
             psi0: p.type === "gears" ? q[coordIndex(p.id, "psi")] : 0,
             a0:
               p.type === "gears"
@@ -2946,7 +2956,21 @@
             Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4
           )
             return;
-          const p = drag.part;
+          const p = drag.part,
+            m = toMath(e);
+          if (Move.to(m, e.altKey)) {
+            drag.moved = true;
+            playing = false;
+            w.fill(0);
+            trails.clear();
+            drawFrame();
+            return;
+          }
+          if (p.type !== "gears") {
+            // by the point it was taken at
+            m.x += Move.offset[0];
+            m.y += Move.offset[1];
+          }
           if (
             ![
               "rod",
@@ -2957,7 +2981,6 @@
               "slider",
               "pulley",
               "gears",
-              "ground",
             ].includes(p.type)
           )
             return;
@@ -2965,13 +2988,8 @@
             drag.moved = true;
             playing = false;
           }
-          const m = toMath(e);
           const before = q.slice();
-          if (p.type === "ground") {
-            saveState();
-            p.props.y = +m.y.toFixed(3);
-            rebuild({ equations: false });
-          } else if (p.type === "anchor") {
+          if (p.type === "anchor") {
             saveState();
             p.props.x = +m.x.toFixed(3);
             p.props.y = +m.y.toFixed(3);
@@ -3045,6 +3063,7 @@
           e.stopPropagation();
           const d = drag;
           drag = null;
+          Move.drop();
           if (!d.moved && e.shiftKey) {
             if (group.has(d.part.id)) group.delete(d.part.id);
             else group.add(d.part.id);
@@ -3628,11 +3647,17 @@
           ? Math.min(0.05, (now - lastFrame) / 1000)
           : 1 / 60;
         lastFrame = now;
-        if (
+        if (playing && Holes.takes(real * speed)) {
+          // a black hole's own clock
+        } else if (
           playing &&
-          (N.n || ckt.comps.length || debris.list.length || Blasts.busy())
+          (N.n ||
+            ckt.comps.length ||
+            debris.list.length ||
+            Blasts.busy() ||
+            Holes.busy)
         ) {
-          const span = real * speed * Blasts.pace();
+          const span = real * speed * Blasts.pace() * Holes.pace();
           const steps = Math.max(1, Math.ceil(span * stepRate));
           const h = span / steps;
           Robots.mark();
@@ -3658,6 +3683,7 @@
           stepWater(span);
           stepDebris(span);
           Blasts.step(span, real);
+          Holes.step(span);
           stepTaps(span);
           Room.step(span);
           if (![...q, ...w].every(Number.isFinite)) {
@@ -3694,6 +3720,7 @@
                 ]
               : []),
             ...Blasts.lines(),
+            ...Holes.lines(),
             ...Room.lines(),
           ];
           // a long list would hide the machine: it starts folded
@@ -3833,8 +3860,10 @@
     <script src="burn.js"></script>
     <script src="blast.js"></script>
     <script src="rays.js"></script>
+    <script src="hole.js"></script>
     <script src="room.js"></script>
     <script src="joints.js"></script>
+    <script src="move.js"></script>
     <script src="assemble.js"></script>
     <script src="ease.js"></script>
   </body>

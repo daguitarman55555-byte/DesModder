@@ -43,7 +43,7 @@ window.Joints = (() => {
   }
 
   /** what a part let go at `at` is joined to: {on, pts, …}, or null when nothing is near */
-  function find(type, at) {
+  function find(type, at, ok = () => true) {
     const mounted = (host, [ox, oy] = [0, 0], more) => ({
       on: [host],
       ox,
@@ -64,8 +64,8 @@ window.Joints = (() => {
     if (type === "rod" || type === "elastic") {
       const host =
         pulleyMassNear(at, 40) ??
-        nearest(at, (p) => p.type === "gears", 70) ??
-        nearest(at, (p) => HANGS.includes(p.type), 60) ??
+        nearest(at, (p) => p.type === "gears" && ok(p), 70) ??
+        nearest(at, (p) => HANGS.includes(p.type) && ok(p), 60) ??
         cartAt(at) ??
         nearest(at, (p) => p.type === "cart", 140);
       if (!host) return null;
@@ -157,10 +157,10 @@ window.Joints = (() => {
   }
 
   /** every place such a part could go to now */
-  function mounts(type) {
+  function mounts(type, ok = () => true) {
     const at = (f) =>
       parts
-        .filter(f)
+        .filter((p) => f(p) && ok(p))
         .map((p) => posOf(p.id))
         .filter((r) => r?.every(Number.isFinite));
     const frames = parts
@@ -385,9 +385,9 @@ window.Joints = (() => {
       now = performance.now() / 1000,
       to = px(m);
     if (held?.at) {
-      const got = find(held.type, held.at);
+      const got = find(held.type, held.at, held.ok);
       if (got !== undefined) {
-        for (const p of mounts(held.type)) socket(c, to(p));
+        for (const p of mounts(held.type, held.ok)) socket(c, to(p));
         if (got) {
           preview(
             c,
@@ -440,8 +440,12 @@ window.Joints = (() => {
     if (held && !calcHost.contains(e.relatedTarget)) held.at = null;
   });
 
+  /** something already there is held by its mount, looking for another */
+  const hold = (type, at, ok) => (held = type ? { type, at, ok } : null);
+
   return {
     find,
+    hold,
     mounts,
     of,
     made,

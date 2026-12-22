@@ -574,17 +574,26 @@ const Ease = (() => {
         b.append(q);
       };
       if (c) {
-        line("Copy", "Ctrl+C", copy);
+        line("Copy", "Ctrl+C", () => copy() && Move.forget());
         line("Copy beside it", "Ctrl+D", copyChosen);
         line("Turn", "R", turnChosen);
         if (c.type === "chip") line("Look inside", "", () => openChip(c));
+      }
+      if (p) {
+        line("Copy", "Ctrl+C", () => (Move.copy(), (clip = null)));
+        line("Copy beside it", "Ctrl+D", () => Move.copy() && Move.paste());
       }
       if (c || p || W) {
         line("Delete", "Del", remove);
         b.append(el("hr"));
       }
       line("Add a part here…", "/", () => add(e.clientX, e.clientY));
-      line("Paste here", "Ctrl+V", () => paste(m), !clip);
+      line(
+        "Paste here",
+        "Ctrl+V",
+        () => (Move.has ? Move.paste([m.x, m.y]) : paste(m)),
+        !clip && !Move.has
+      );
       b.append(el("hr"));
       line("Undo", "Ctrl+Z", undo, !past.length);
       line("Redo", "Ctrl+Y", redo, !next.length);
@@ -609,7 +618,12 @@ const Ease = (() => {
     ["R", "turn it"],
     ["F", "fit to the page"],
     ["Drag a number's name", "change it; with Shift, finely"],
-    ["Alt+drag", "move a joint's design while time runs"],
+    [
+      "Alt+drag",
+      "a joint's design while time runs; a rod's length; a mass's place",
+    ],
+    ["Drag a rod by its top", "hang it on something else"],
+    ["Shift+click", "choose several machine parts: they move together"],
   ];
   function help() {
     const b = openBox(innerWidth / 2 - 190, 90);
@@ -636,8 +650,19 @@ const Ease = (() => {
       if (box && k === "escape") shut();
       else if (ctrl && k === "z") (e.shiftKey ? redo : undo)();
       else if (ctrl && k === "y") redo();
-      else if (ctrl && k === "c" && ckt.sel.size) copy();
-      else if (ctrl && k === "x" && ckt.sel.size) copy() && deleteChosen();
+      else if (ctrl && k === "c" && (ckt.sel.size || !Move.copy()))
+        copy() && Move.forget();
+      else if (ctrl && k === "c") clip = null;
+      else if (ctrl && k === "x" && !ckt.sel.size && Move.copy()) {
+        clip = null;
+        remove();
+      } else if (ctrl && k === "v" && Move.has) {
+        const m = toMath({ clientX: mouse.x, clientY: mouse.y });
+        Move.paste([m.x, m.y]);
+      } else if (ctrl && k === "d" && !ckt.sel.size && Move.copy()) {
+        clip = null;
+        Move.paste();
+      } else if (ctrl && k === "x" && ckt.sel.size) copy() && deleteChosen();
       else if (ctrl && k === "v" && clip)
         paste(toMath({ clientX: mouse.x, clientY: mouse.y }));
       else if (ctrl && k === "a" && sheet().comps.length) everything();
@@ -657,7 +682,11 @@ const Ease = (() => {
         }
         if (l.some(Frames.has)) Frames.wire(l.some((c) => c.type !== "slope"));
         ckt.trees = null;
-      } else return;
+      } else if (
+        arrow &&
+        Move.nudge(...arrow.map((a) => a * (e.shiftKey ? 0.5 : 0.1)))
+      );
+      else return;
       e.preventDefault();
       e.stopImmediatePropagation();
     },

@@ -19,7 +19,8 @@ Open it with the `mockups` server in `.claude/launch.json`, at `http://localhost
   Each part attaches to what it is dropped near.
 
 - **Editing.** Click a part to edit it: sizes, masses, stiffnesses, damping, mount points, and the water properties of a bob (displaced mass, added mass, drag). Derived values are shown read-only, for example a chassis's inertia M(w²+h²)/12 from its outline.
-- **Dragging.** Drag a bob, a sliding mass, a cart or a pivot. The simulation pauses, the part follows the pointer through its own coordinates, and on release it runs from there.
+- **Moving** (`move.js`). Everything that was put somewhere can be picked up again, by the point it is grabbed at. The ground is taken by its line or its hatching and lifts what stands on it; a cart stays level until it is clearly pulled up or down; a bowl is taken by its wall, a field box by its middle or a corner, a rod by its top to hang it on something else, or with Alt to change its length. Nothing is pushed into the ground. Arrow keys nudge, Shift+arrow goes further, Ctrl+C, X, V and D copy a part with all that hangs on it. The simulation pauses while a part is held.
+- **Mass and size, each on its own** (`hole.js`). Typing a mass leaves the radius alone; "mass and size" puts them back together at the material's own density. Gas in a shell takes the pressure its mass asks for, with the push of squeezed electrons above 1000 kg/m³. Below 9/8 of its Schwarzschild radius (Buchdahl) a ball falls in: the page follows as free fall seen from far off, the hole gives off Hawking radiation with MacGibbon's count of particles, takes in the light and air round it, and ends in a blast of all the mass it still had. The fall itself gives no blast (Birkhoff). Left out: spin, charge, the light of what falls in, and secondary heating by the blast.
 - **The look follows Rafael's sheets:**
   - black line art and grey masses;
   - hatched ceilings, ground, walls and bowl;
