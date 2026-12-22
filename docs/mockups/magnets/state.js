@@ -306,6 +306,13 @@
     push("dF", R`D_{field}=2^{\frac{5-q_{field}}{4}}`);
     push("dC", R`D_{grid}=2\cdot2^{\frac{5-q_{compass}}{4}}`);
     push("dL", R`K_{lines}=14\cdot2^{\frac{q_{lines}-5}{4}}`);
+    // Points in all the lines together: Desmos takes 10000 in a list, and with
+    // many magnets their number is what a drag costs. Fewer while the magnets
+    // move by themselves, which has to keep up without a hand to wait for.
+    push(
+      "dP",
+      R`K_{pts}=\min\left(9900,\left\{M_{motion}=1:3800,6300\right\}2^{\frac{q_{lines}-5}{4}}\right)`
+    );
     for (const [id, latex] of shapeRows()) push(id, latex);
     for (const n of ["S", "p", "X", "Y", "T", "a", "b", "h"])
       push(`l${n}`, R`${n}_{m}=${each(n)}`);
@@ -337,10 +344,12 @@
     // Local points on the graph, each with its owner.
     push(
       "rot",
-      R`R_{o}\left(q,o\right)=\left(q.xC_{m}\left[o\right]-q.yD_{m}\left[o\right]+X_{m}\left[o\right],q.xD_{m}\left[o\right]+q.yC_{m}\left[o\right]+Y_{m}\left[o\right]\right)`
+      R`R_{o}\left(q,c,s,x,y\right)=\left(cq.x-sq.y+x,sq.x+cq.y+y\right)`
     );
-    push("P1", R`P_{1}=R_{o}\left(U_{1},O_{e}\right)`);
-    push("P2", R`P_{2}=R_{o}\left(U_{2},O_{e}\right)`);
+    const placed = (q, i) =>
+      R`R_{o}\left(${q},C_{m}\left[${i}\right],D_{m}\left[${i}\right],X_{m}\left[${i}\right],Y_{m}\left[${i}\right]\right)`;
+    push("P1", R`P_{1}=${placed("U_{1}", "O_{e}")}`);
+    push("P2", R`P_{2}=${placed("U_{2}", "O_{e}")}`);
     push(
       "Ea",
       R`B_{e}=\left\{M_{earth}>0:E_{arth},0\right\}\left(\cos\left(A_{arth}\right),\sin\left(A_{arth}\right)\right)`
@@ -372,7 +381,7 @@
     );
     push(
       "copy",
-      R`s_{cp}=${COPY.map(([, name, live]) => R`${name}\to ${live}`).join(",")},w_{p}\to1`
+      R`u_{cp}=${COPY.map(([, name, live]) => R`${name}\to ${live}`).join(",")},w_{p}\to1`
     );
 
     // The edges the lines are drawn from: the magnets', or a snapshot.
@@ -388,35 +397,33 @@
     push("Lf", R`L_{2f}=\left[1\right]`);
     push("Ef", R`B_{ef}=\left(0,0\right)`);
 
-    // The field, in two steps, since Desmos takes no with inside a with: the
-    // distances to every edge's ends, then the sum over the edges.
+    // The field at v of the edges P to Q. Every function here is given the
+    // edges instead of naming them: a function that names a moving magnet is
+    // compiled again on every frame of a drag, once on its own row and once
+    // more in each row that calls it. Totals over whole lists, never a sum over
+    // k that reads P[k]: in a loop that costs the length of the list each time,
+    // and six magnets took 0.7 s a frame.
+    push(
+      "Bn",
+      R`B_{n}\left(a,b,G,L,r,q\right)=\operatorname{total}\left(\frac{G}{\left(r+q\right)^{2}-L}\left(\frac{a}{r}+\frac{b}{q}\right)\right)`
+    );
+    push(
+      "Bm",
+      R`B_{m}\left(a,b,G,L\right)=B_{n}\left(a,b,G,L,\left|a\right|,\left|b\right|\right)`
+    );
+    push(
+      "Bj",
+      R`B_{j}\left(v,P,Q,G,L,E\right)=B_{m}\left(v-P,v-Q,G,L\right)+E`
+    );
     push(
       "rd",
       R`r_{d}\left(x,y,P\right)=\sqrt{\left(x-P.x\right)^{2}+\left(y-P.y\right)^{2}}`
     );
-    push(
-      "Bk",
-      R`B_{k}\left(x,y,P,Q,w,r,q\right)=\left(\operatorname{total}\left(w\left(\frac{x-P.x}{r}+\frac{x-Q.x}{q}\right)\right),\operatorname{total}\left(w\left(\frac{y-P.y}{r}+\frac{y-Q.y}{q}\right)\right)\right)`
-    );
-    push(
-      "Bj",
-      R`B_{j}\left(x,y,P,Q,G,L,r,q\right)=B_{k}\left(x,y,P,Q,\frac{G}{\left(r+q\right)^{2}-L},r,q\right)`
-    );
-    const field = (P1, P2, G, L2, E, soft = "") =>
-      R`B_{j}\left(x,y,${P1},${P2},${G},${L2}${soft},r_{d}\left(x,y,${P1}\right),r_{d}\left(x,y,${P2}\right)\right)+${E}`;
+
+    // The field where the magnets are now, for anyone to read or plot.
     push(
       "B",
-      R`B\left(x,y\right)=${field("P_{1}", "P_{2}", "G_{e}", "L_{2}", "B_{e}")}`
-    );
-    push(
-      "near",
-      R`d_{n}\left(x,y\right)=0.5\sqrt{\min\left(\left(\sqrt{\left(x-P_{1}.x\right)^{2}+\left(y-P_{1}.y\right)^{2}}+\sqrt{\left(x-P_{2}.x\right)^{2}+\left(y-P_{2}.y\right)^{2}}\right)^{2}-L_{2}\right)}`
-    );
-
-    // From the stored copy, for the compasses.
-    push(
-      "Bc",
-      R`B_{c}\left(x,y\right)=${field("P_{1g}", "P_{2g}", "G_{g}", "L_{2g}", "B_{eg}")}`
+      R`B\left(x,y\right)=B_{j}\left(\left(x,y\right),P_{1},P_{2},G_{e},L_{2},B_{e}\right)`
     );
 
     // ---- The vector field --------------------------------------------------
@@ -444,16 +451,22 @@
     for (const [id, name, , first] of FIELD_COPY) push(id, R`${name}=${first}`);
     push(
       "vfcp",
-      R`s_{cv}=${FIELD_COPY.map(([, name, live]) => R`${name}\to ${live}`).join(",")}`
+      R`u_{cv}=${FIELD_COPY.map(([, name, live]) => R`${name}\to ${live}`).join(",")}`
     );
-    push(
-      "vfB",
-      R`B_{v}\left(x,y\right)=${field("P_{1v}", "P_{2v}", "G_{v}", "L_{2v}", "B_{ev}")}`
-    );
-    push(
-      "vfG",
-      R`A_{g}=\left[\left(x,y\right)\operatorname{for}x=D_{field}\cdot\left[-\operatorname{floor}\left(\frac{W_{field}}{D_{field}}\right)...\operatorname{floor}\left(\frac{W_{field}}{D_{field}}\right)\right],y=D_{field}\cdot\left[-\operatorname{floor}\left(\frac{9.5}{D_{field}}\right)...\operatorname{floor}\left(\frac{9.2}{D_{field}}\right)\right]\right]`
-    );
+    // Its places are lists of numbers, not of points: three times a frame the
+    // calculator walks every point of every named list, hidden or not, for its
+    // geometry tools. Numbers it leaves alone. Frozen, the spacing is the one
+    // it was frozen at.
+    push("vfDf", R`D_{af}=1`);
+    push("vfDs", R`D_{a}=\left\{M_{field}=2:D_{af},D_{field}\right\}`);
+    // Off, a list has to be empty: behind a condition that is false, Desmos
+    // works out every one of its values all the same. on says when it is not.
+    const along = (from, to, on) =>
+      R`D_{a}\left(\left[1...\left\{${on}:1+\operatorname{floor}\left(\frac{${from}}{D_{a}}\right)+\operatorname{floor}\left(\frac{${to}}{D_{a}}\right),0\right\}\right]-1-\operatorname{floor}\left(\frac{${from}}{D_{a}}\right)\right)`;
+    const grid = (each, on) =>
+      R`\left[${each}\operatorname{for}x=${along("W_{field}", "W_{field}", on)},y=${along("9.5", "9.2", on)}\right]`;
+    push("vfGx", R`A_{x}=${grid("x", "M_{field}>0")}`);
+    push("vfGy", R`A_{y}=${grid("y", "M_{field}>0")}`);
     // How many magnets cover a point. The formula is for the field outside, so
     // an arrow that starts under a body would stick out of it the wrong way.
     // The gaps of a ring and a horseshoe are outside. The polygon counts as
@@ -466,43 +479,49 @@
       "vfO",
       R`i_{o}\left(x,y\right)=i_{n}\left(x\cos\left(T_{v}\right)+y\sin\left(T_{v}\right),y\cos\left(T_{v}\right)-x\sin\left(T_{v}\right)\right)`
     );
-    push(
-      "vfL",
-      R`A_{l}=\left[B_{v}\left(q.x,q.y\right)\left\{i_{o}\left(q.x-X_{v},q.y-Y_{v}\right)>0:0,1\right\}\operatorname{for}q=A_{g}\right]`
-    );
-    push("vfF", R`A_{f}=\left[\left(0,0\right)\right]`);
-    push("vfS", R`A_{s}=\left\{M_{field}=2:A_{f},A_{l}\right\}`);
-    push("vfN", R`A_{n}=\sqrt{A_{s}.x^{2}+A_{s}.y^{2}}+10^{-9}`);
+    // An arrow is one number, so that a frozen field is one list: a thousand
+    // steps of strength in the tens, the direction (0 to 2 pi) in the rest.
     push(
       "vfU",
-      R`A_{u}=\min\left(1,\max\left(0,\frac{\log\left(A_{n}\right)+2.7}{3}\right)\right)`
+      R`a_{u}\left(b\right)=\operatorname{round}\left(1000\min\left(1,\max\left(0,\frac{\log\left(b+10^{-9}\right)+2.7}{3}\right)\right)\right)`
     );
-    push("vfD", R`A_{d}=\frac{D_{field}}{A_{n}}A_{s}`);
-    push("vfP", R`A_{p}=\left(-A_{d}.y,A_{d}.x\right)`);
-    push("vfH", R`A_{h}=0.18+0.28A_{u}`);
+    push(
+      "vfE",
+      R`a_{n}\left(b\right)=10a_{u}\left(\left|b\right|\right)+\arctan\left(b.y,b.x\right)+\pi`
+    );
+    // Over the grid itself: reading A_x[i] in a for costs the square of its
+    // length, a quarter of a second here.
+    push(
+      "vfL",
+      R`A_{l}=${grid(R`\left\{i_{o}\left(x-X_{v},y-Y_{v}\right)=0:a_{n}\left(B_{j}\left(\left(x,y\right),P_{1v},P_{2v},G_{v},L_{2v},B_{ev}\right)\right),-1\right\}`, "M_{field}=1")}`
+    );
+    push("vfF", R`A_{f}=\left[0\right]`);
+    push("vfS", R`A_{s}=\left\{M_{field}=2:A_{f},A_{l}\right\}`);
+    push("vfT", R`A_{u}=\operatorname{floor}\left(\frac{A_{s}}{10}\right)`);
     push(
       "vfC",
-      R`A_{c}=\operatorname{rgb}\left(205-120A_{u},214-170A_{u},226-70A_{u}\right)`
+      R`A_{c}=\operatorname{rgb}\left(205-0.12A_{u},214-0.17A_{u},226-0.07A_{u}\right)`
+    );
+    // From its middle p, along d and across w; h is half its length.
+    push(
+      "vfQ",
+      R`a_{q}\left(p,d,w,h\right)=\operatorname{polygon}\left(${[
+        "p-hd-0.09hw",
+        "p+0.25hd-0.09hw",
+        "p+0.25hd-0.34hw",
+        "p+hd",
+        "p+0.25hd+0.34hw",
+        "p+0.25hd+0.09hw",
+        "p-hd+0.09hw",
+      ].join(",")}\right)`
     );
     push(
-      "vfM",
-      R`A_{m}=A_{g}\left[1...\operatorname{length}\left(A_{s}\right)\right]`
+      "vfP",
+      R`a_{p}\left(p,c,s,h\right)=a_{q}\left(p,D_{a}\left(-c,-s\right),D_{a}\left(s,-c\right),h\right)`
     );
     push(
       "vfA",
-      (() => {
-        const at = (along, across) => R`A_{m}+${along}A_{d}${across}A_{h}A_{p}`;
-        const neck = R`0.25A_{h}`;
-        return R`\operatorname{polygon}\left(${[
-          at("-A_{h}", "-0.09"),
-          at(neck, "-0.09"),
-          at(neck, "-0.34"),
-          "A_{m}+A_{h}A_{d}",
-          at(neck, "+0.34"),
-          at(neck, "+0.09"),
-          at("-A_{h}", "+0.09"),
-        ].join(",")}\right)`.replaceAll("+-", "-");
-      })(),
+      R`a_{p}\left(\left(A_{x},A_{y}\right),\cos\left(A_{s}-10A_{u}\right),\sin\left(A_{s}-10A_{u}\right),\left\{A_{u}\ge0:0.18+0.00028A_{u}\right\}\right)`,
       {
         hidden: false,
         fill: true,
@@ -521,14 +540,6 @@
     push("lG", R`Q_{g}=${src(...SNAP[2])}`);
     push("lL", R`Q_{l}=${src(...SNAP[3])}`);
     push("lE", R`Q_{b}=${src("B_{e}", "B_{ef}")}`);
-    push(
-      "lB",
-      R`B_{l}\left(x,y\right)=${field("Q_{1}", "Q_{2}", "Q_{g}", "Q_{l}", "Q_{b}")}`
-    );
-    push(
-      "ln",
-      R`d_{l}\left(x,y\right)=0.5\sqrt{\min\left(\left(\sqrt{\left(x-Q_{1}.x\right)^{2}+\left(y-Q_{1}.y\right)^{2}}+\sqrt{\left(x-Q_{2}.x\right)^{2}+\left(y-Q_{2}.y\right)^{2}}\right)^{2}-Q_{l}\right)}`
-    );
     // Starts: spread along the edges so each stands for the same charge,
     // which is what makes a stronger magnet send out more lines.
     push("cw", R`c_{w}=\left|Q_{g}\right|`);
@@ -546,7 +557,7 @@
     );
     push(
       "Mt",
-      R`M_{t}=\left\{M_{lines}=0:0,\min\left(2\operatorname{floor}\left(\frac{9900}{K_{steps}+2}\right)\left(1-\frac{E_{0}}{2}\right),2\operatorname{round}\left(K_{lines}\frac{\operatorname{total}\left(c_{w}\right)}{4}\right)\right)\right\}`
+      R`M_{t}=\left\{M_{lines}=0:0,\min\left(2\operatorname{floor}\left(\frac{K_{pts}}{K_{steps}+2}\right)\left(1-\frac{E_{0}}{2}\right),2\operatorname{round}\left(K_{lines}\frac{\operatorname{total}\left(c_{w}\right)}{4}\right)\right)\right\}`
     );
     push(
       "qs",
@@ -570,28 +581,62 @@
     );
     push("un", R`u_{n}\left(v\right)=\frac{v}{\sqrt{v.x^{2}+v.y^{2}}}`);
     // Midpoint steps: short by the poles, short enough to look round in view,
-    // long far out. None once it has arrived. Points of the finished list are
-    // never read back to smooth it: measured, that cost two frames in three,
-    // and more steps cost next to nothing.
+    // long far out. None, and nothing worked out, once it has arrived. Points
+    // of the finished list are never read back to smooth it: measured, that
+    // cost two frames in three, and more steps cost next to nothing.
     push(
       "sz",
-      R`s_{z}\left(d\right)=\left\{d<0.05:0,\min\left(0.12d+0.02,0.35+0.35\max\left(0,d-9\right)\right)\right\}`
+      R`u_{sz}\left(d\right)=\min\left(0.12d+0.02,0.35+0.35\max\left(0,d-9\right)\right)`
+    );
+    // The field again, but naming its edges, and as numbers. Handing the edges
+    // down the recursion compiles in half the time for one magnet and runs
+    // ten times slower for six; this form is the quickest at both.
+    for (const [k, i] of [
+      ["x", 1],
+      ["y", 1],
+      ["x", 2],
+      ["y", 2],
+    ])
+      push(`lQ${k}${i}`, R`Q_{${k}${i}}=Q_{${i}}.${k}`);
+    const far = (x, y, i) =>
+      R`\sqrt{\left(${x}-Q_{x${i}}\right)^{2}+\left(${y}-Q_{y${i}}\right)^{2}}`;
+    push(
+      "lB2",
+      R`B_{l2}\left(x,y,w,r,q\right)=\left(\operatorname{total}\left(w\left(\frac{x-Q_{x1}}{r}+\frac{x-Q_{x2}}{q}\right)\right),\operatorname{total}\left(w\left(\frac{y-Q_{y1}}{r}+\frac{y-Q_{y2}}{q}\right)\right)\right)+Q_{b}`
+    );
+    push(
+      "lB1",
+      R`B_{l1}\left(x,y,r,q\right)=B_{l2}\left(x,y,\frac{Q_{g}}{\left(r+q\right)^{2}-Q_{l}},r,q\right)`
+    );
+    push(
+      "lB",
+      R`B_{l}\left(x,y\right)=B_{l1}\left(x,y,${far("x", "y", 1)},${far("x", "y", 2)}\right)`
     );
     push(
       "mid",
       R`m_{d}\left(v,w,h\right)=v+hu_{n}\left(B_{l}\left(w.x,w.y\right)\right)`
     );
+    // The distances from the ends of the edges give both the length of the
+    // step, from the nearest edge, and the field it starts along.
     push(
-      "st1",
-      R`s_{2}\left(v,h\right)=m_{d}\left(v,m_{d}\left(v,v,0.5h\right),h\right)`
+      "st4",
+      R`s_{4}\left(d\right)=\left\{d<0.05:0,u_{sz}\left(d\right)\right\}`
     );
     push(
-      "st",
-      R`s_{t}\left(v,g\right)=s_{2}\left(v,g\cdot s_{z}\left(d_{l}\left(v.x,v.y\right)\right)\right)`
+      "st3",
+      R`s_{3}\left(v,r,q,h\right)=m_{d}\left(v,v+0.5hu_{n}\left(B_{l1}\left(v.x,v.y,r,q\right)\right),h\right)`
+    );
+    push(
+      "st2",
+      R`s_{2}\left(v,r,q,g\right)=s_{3}\left(v,r,q,g\cdot s_{4}\left(0.5\sqrt{\min\left(\left(r+q\right)^{2}-Q_{l}\right)}\right)\right)`
+    );
+    push(
+      "st1",
+      R`s_{1}\left(v,g\right)=s_{2}\left(v,${far("v.x", "v.y", 1)},${far("v.x", "v.y", 2)},g\right)`
     );
     push(
       "p",
-      R`p_{t}\left(n,i\right)=\left\{n=0:Z_{0}\left[i\right],s_{t}\left(p_{t}\left(n-1,i\right),g_{n}\left[i\right]\right)\right\}`
+      R`p_{t}\left(n,i\right)=\left\{n=0:Z_{0}\left[i\right],s_{1}\left(p_{t}\left(n-1,i\right),g_{n}\left[i\right]\right)\right\}`
     );
     push("ks", R`k_{s}=\left[1...M_{t}\right]\left[g_{n}>-E_{0}-0.5\right]`);
     push(
@@ -606,16 +651,23 @@
         lineOpacity: "0.9",
       }
     );
-    // An arrowhead on each line out of a north edge, pointing along B.
+    // An arrowhead on each line out of a north edge, pointing along B. Indexed
+    // by a list and not in a for, where Desmos works all of L_s out again.
     push(
       "ai",
       R`a_{i}=\left(K_{steps}+2\right)\left(\left[1...\operatorname{length}\left(k_{s}\right)\right]\left[g_{n}\left[k_{s}\right]>0\right]-1\right)+21`
     );
-    push("ah", R`a_{h}=L_{s}\left[a_{i}\right]`);
-    push("ad", R`a_{d}=u_{n}\left(L_{s}\left[a_{i}+1\right]-a_{h}\right)`);
+    push(
+      "ah",
+      R`a_{h}\left(p,d,w\right)=\operatorname{polygon}\left(p+0.17d,p-0.12d+0.1w,p-0.12d-0.1w\right)`
+    );
+    push(
+      "ad",
+      R`a_{d}\left(p,d\right)=a_{h}\left(p,d,\left(-d.y,d.x\right)\right)`
+    );
     push(
       "aw",
-      R`\operatorname{polygon}\left(a_{h}+0.17a_{d},a_{h}-0.12a_{d}+0.1\left(-a_{d}.y,a_{d}.x\right),a_{h}-0.12a_{d}-0.1\left(-a_{d}.y,a_{d}.x\right)\right)`,
+      R`a_{d}\left(L_{s}\left[a_{i}\right],u_{n}\left(L_{s}\left[a_{i}+1\right]-L_{s}\left[a_{i}\right]\right)\right)`,
       {
         hidden: false,
         color: "#5a6b85",
@@ -627,37 +679,44 @@
 
     // ---- Compasses ---------------------------------------------------------
     open("f_compass", "Engine: compasses");
-    push(
-      "cg",
-      R`C_{g}=\left[\left(x,y\right)\operatorname{for}x=\left[-10,-10+D_{grid}...10\right],y=\left[-8,-8+D_{grid}...8\right]\right]`
-    );
+    push("cDf", R`D_{cf}=2`);
+    push("cDs", R`D_{c}=\left\{M_{compass}=2:D_{cf},D_{grid}\right\}`);
+    const every = (from, to, on) =>
+      R`${from}+D_{c}\left(\left[1...\left\{${on}:1+\operatorname{floor}\left(\frac{${to}-${from}}{D_{c}}\right),0\right\}\right]-1\right)`;
+    const dots = (each, on) =>
+      R`\left[${each}\operatorname{for}x=${every("-10", "10", on)},y=${every("-8", "8", on)}\right]`;
+    push("cgx", R`C_{x}=${dots("x", "M_{compass}>0")}`);
+    push("cgy", R`C_{y}=${dots("y", "M_{compass}>0")}`);
+    push("ct", R`c_{t}\left(b\right)=\arctan\left(b.y,b.x\right)`);
     push(
       "cl",
-      R`C_{l}=\left[\arctan\left(v.y,v.x\right)\operatorname{for}v=\left[B_{c}\left(q.x,q.y\right)\operatorname{for}q=C_{g}\right]\right]`
+      R`C_{l}=${dots(R`c_{t}\left(B_{j}\left(\left(x,y\right),P_{1g},P_{2g},G_{g},L_{2g},B_{eg}\right)\right)`, "M_{compass}=1")}`
     );
     push("cf", R`C_{f}=\left[0\right]`);
     push("ca", R`C_{a}=\left\{M_{compass}=2:C_{f},C_{l}\right\}`);
     push(
-      "cd",
-      R`C_{d}=0.27D_{grid}\left(\cos\left(C_{a}\right),\sin\left(C_{a}\right)\right)`
+      "cn",
+      R`c_{n}\left(p,d,w\right)=\operatorname{polygon}\left(p+d,p+0.22w,p-0.22w\right)`
     );
     push(
-      "cc",
-      R`C_{c}=C_{g}\left[1...\operatorname{length}\left(C_{a}\right)\right]`
+      "cm",
+      R`c_{m}\left(p,c,s\right)=c_{n}\left(p,0.27D_{c}\left(c,s\right),0.27D_{c}\left(-s,c\right)\right)`
     );
-    const needle = (sign) =>
-      R`\operatorname{polygon}\left(C_{c}${sign}C_{d},C_{c}+0.22\left(-C_{d}.y,C_{d}.x\right),C_{c}-0.22\left(-C_{d}.y,C_{d}.x\right)\right)\left\{M_{compass}>0\right\}`;
-    for (const [id, sign, color] of [
-      ["cN", "+", "#c83e30"],
-      ["cS", "-", "#2c66ac"],
+    for (const [id, turn, color] of [
+      ["cN", "", "#c83e30"],
+      ["cS", R`+\pi`, "#2c66ac"],
     ])
-      push(id, needle(sign), {
-        hidden: false,
-        fill: true,
-        fillOpacity: "0.4",
-        lines: false,
-        color,
-      });
+      push(
+        id,
+        R`c_{m}\left(\left(C_{x},C_{y}\right),\cos\left(C_{a}${turn}\right),\sin\left(C_{a}${turn}\right)\right)`,
+        {
+          hidden: false,
+          fill: true,
+          fillOpacity: "0.4",
+          lines: false,
+          color,
+        }
+      );
 
     // ---- Bodies ------------------------------------------------------------
     open("f_bodies", "Drawing: the magnets");
@@ -674,16 +733,12 @@
       push(`b${id}l`, R`B_{l${part}}=${all(own)}`);
       push(`b${id}o`, R`B_{o${part}}=${all((i) => `0${own(i)}.x+${i}`)}`);
       push(
-        `b${id}w`,
-        R`B_{w${part}}=R_{o}\left(B_{l${part}},B_{o${part}}\right)`
-      );
-      push(
         `c${id}c`,
         R`c_{ol${part}}=\left\{p_{m}=0:\operatorname{rgb}\left(140,140,140\right),p_{m}${sign}0:${RED},${BLUE}\right\}`
       );
       push(
         `body${id}`,
-        R`\left[\operatorname{polygon}\left(B_{w${part}}\left[B_{o${part}}=i\right]\right)\operatorname{for}i=${upTo("N_{m}")}\right]`,
+        R`\left[\operatorname{polygon}\left(${placed(R`B_{l${part}}\left[B_{o${part}}=i\right]`, "i")}\right)\operatorname{for}i=${upTo("N_{m}")}\right]`,
         {
           hidden: false,
           fill: true,
@@ -698,7 +753,7 @@
     // Windings over a coil.
     push(
       "wind",
-      R`\left[R_{o}\left(\left(a_{m}\left[i\right]\left(2t-1\right),1.12b_{m}\left[i\right]\sin\left(2\pi n_{turns}t\right)\right),i\right)\operatorname{for}i=${upTo("N_{m}")}\left[S_{m}=5\right]\right]`,
+      R`\left[${placed(R`\left(a_{m}\left[i\right]\left(2t-1\right),1.12b_{m}\left[i\right]\sin\left(2\pi n_{turns}t\right)\right)`, "i")}\operatorname{for}i=${upTo("N_{m}")}\left[S_{m}=5\right]\right]`,
       {
         hidden: false,
         color: "#c98a2b",
@@ -707,7 +762,7 @@
       }
     );
     // N on the half the field leaves, S on the other, swapped with p's sign.
-    push("sg", R`s_{g}=\operatorname{sign}\left(p_{m}\right)`);
+    push("sg", R`u_{g}=\operatorname{sign}\left(p_{m}\right)`);
     push("tip", R`t_{ip}=0.8a_{m}-0.5\min\left(1.5b_{m},0.5a_{m}\right)`);
     push(
       "lx",
@@ -719,7 +774,7 @@
     ])
       push(
         `lab${id}`,
-        R`\left[R_{o}\left(\left\{S_{m}\left[i\right]=2:\left(0.7a_{m}\left[i\right],${sign}s_{g}\left[i\right]t_{ip}\left[i\right]\right),\left(${sign}s_{g}\left[i\right]l_{x}\left[i\right],0\right)\right\},i\right)\operatorname{for}i=${upTo("N_{m}")}\left[\left\{S_{m}=5:0,S_{m}=7:0,p_{m}=0:0,1\right\}=1\right]\right]`,
+        R`\left[${placed(R`\left\{S_{m}\left[i\right]=2:\left(0.7a_{m}\left[i\right],${sign}u_{g}\left[i\right]t_{ip}\left[i\right]\right),\left(${sign}u_{g}\left[i\right]l_{x}\left[i\right],0\right)\right\}`, "i")}\operatorname{for}i=${upTo("N_{m}")}\left[\left\{S_{m}=5:0,S_{m}=7:0,p_{m}=0:0,1\right\}=1\right]\right]`,
         {
           hidden: false,
           color: "#ffffff",
@@ -737,10 +792,13 @@
     open("f_force", "Engine: force and torque");
     // Each edge at its two Gauss points, in the field of the other magnets.
     // Softened, so two poles that touch pull hard but not infinitely.
-    push("Fi", R`F_{i}=${upTo(R`\operatorname{length}\left(O_{g}\right)`)}`);
+    push(
+      "Fi",
+      R`F_{i}=${upTo(R`\left\{M_{force}=1:\operatorname{length}\left(O_{g}\right),M_{motion}=1:\operatorname{length}\left(O_{g}\right),0\right\}`)}`
+    );
     push(
       "Bx",
-      R`B_{x}\left(x,y,o\right)=${field("P_{1g}", "P_{2g}", R`G_{g}\left\{O_{g}=o:0,1\right\}`, "L_{2g}", "B_{eg}", "-0.3")}`
+      R`B_{x}\left(v,o\right)=B_{j}\left(v,P_{1g},P_{2g},G_{g}\left\{O_{g}=o:0,1\right\},L_{2g}-0.3,B_{eg}\right)`
     );
     for (const [k, w] of [
       [1, "0.21132"],
@@ -752,27 +810,21 @@
       );
       push(
         `Fv${k}`,
-        R`V_{${k}}=\left[\frac{G_{g}\left[i\right]}{4}B_{x}\left(J_{${k}}\left[i\right].x,J_{${k}}\left[i\right].y,O_{g}\left[i\right]\right)\operatorname{for}i=F_{i}\right]`
+        R`V_{${k}}=\left[\frac{G_{g}\left[i\right]}{4}B_{x}\left(J_{${k}}\left[i\right],O_{g}\left[i\right]\right)\operatorname{for}i=F_{i}\right]`
       );
     }
     push("Oi", R`O_{i}=O_{g}\left[F_{i}\right]`);
     push("Jn", R`N_{f}=${upTo("N_{m}")}`);
-    const sumOver = (f) => R`\left[${f}\operatorname{for}i=N_{f}\right]`;
-    push(
-      "Fx",
-      R`F_{x}=${sumOver(R`\operatorname{total}\left(\left(V_{1}.x+V_{2}.x\right)\left[O_{i}=i\right]\right)`)}`
-    );
-    push(
-      "Fy",
-      R`F_{y}=${sumOver(R`\operatorname{total}\left(\left(V_{1}.y+V_{2}.y\right)\left[O_{i}=i\right]\right)`)}`
-    );
+    // One total a magnet, written out: in a for, Desmos works the whole list
+    // it reads out again for every magnet.
+    const sumOver = (of) =>
+      R`\left[${ALL.map((i) => R`\operatorname{total}\left(${of}\left[O_{i}=${i}\right]\right)`).join(",")}\right]\left[N_{f}\right]`;
+    push("Fx", R`F_{x}=${sumOver(R`\left(V_{1}.x+V_{2}.x\right)`)}`);
+    push("Fy", R`F_{y}=${sumOver(R`\left(V_{1}.y+V_{2}.y\right)`)}`);
     const cross = (k) =>
       R`\left(J_{${k}}.x-X_{g}\left[O_{i}\right]\right)V_{${k}}.y-\left(J_{${k}}.y-Y_{g}\left[O_{i}\right]\right)V_{${k}}.x`;
     push("tq", R`t_{q}=${cross(1)}+${cross(2)}`);
-    push(
-      "Tq",
-      R`T_{q}=${sumOver(R`\operatorname{total}\left(t_{q}\left[O_{i}=i\right]\right)`)}`
-    );
+    push("Tq", R`T_{q}=${sumOver("t_{q}")}`);
     // Shown: live, or as it was when frozen.
     push("Fs", R`F_{sf}=\left[0\right]`);
     push("Fsy", R`F_{sg}=\left[0\right]`);
@@ -938,11 +990,11 @@
     const turned = (to) => R`\operatorname{mod}\left(${to}+\pi,2\pi\right)-\pi`;
     push(
       "move",
-      R`s_{im}=${step("X", "m_{x}")},${step("Y", "m_{y}")},${step("T", "m_{t}", turned)},w_{p}\to0`
+      R`u_{im}=${step("X", "m_{x}")},${step("Y", "m_{y}")},${step("T", "m_{t}", turned)},w_{p}\to0`
     );
     push(
       "turn",
-      R`s_{pin}=A_{arth}\to\operatorname{mod}\left(A_{arth}+0.01v_{speed}+\pi,2\pi\right)-\pi`
+      R`u_{pin}=A_{arth}\to\operatorname{mod}\left(A_{arth}+0.01v_{speed}+\pi,2\pi\right)-\pi`
     );
 
     // ---- Freezing ----------------------------------------------------------
@@ -954,11 +1006,17 @@
     ].join(",");
     const cycle = (m, snap) =>
       R`${m}\to\operatorname{mod}\left(${m}+1,3\right)${snap ? `,${snap}` : ""}`;
-    push("btV", R`b_{t0}=${cycle("M_{field}", R`A_{f}\to A_{s}`)}`);
+    push(
+      "btV",
+      R`b_{t0}=${cycle("M_{field}", R`A_{f}\to A_{s},D_{af}\to D_{a}`)}`
+    );
     push("btL", R`b_{t1}=${cycle("M_{lines}", snapLines)}`);
     // Its angles are only worked out while it is dynamic, so frozen keeps
     // the last ones.
-    push("btC", R`b_{t2}=${cycle("M_{compass}", R`C_{f}\to C_{a}`)}`);
+    push(
+      "btC",
+      R`b_{t2}=${cycle("M_{compass}", R`C_{f}\to C_{a},D_{cf}\to D_{c}`)}`
+    );
     push(
       "btF",
       R`b_{t3}=${cycle(
@@ -1083,7 +1141,7 @@
     // ---- Handles, last so they are on top ----------------------------------
     open("f_handles", "Handles");
     for (const i of ALL) {
-      push(`h${i}`, R`\left(X_{${i}},Y_{${i}}\right)`, {
+      push(`h${i}`, R`H_{${i}}=\left(X_{${i}},Y_{${i}}\right)`, {
         hidden: false,
         points: true,
         dragMode: "XY",
@@ -1091,12 +1149,12 @@
         pointSize: R`\left\{N_{m}\ge${i}:10,0\right\}`,
         pointOpacity: R`\left\{N_{m}\ge${i}:0.95,0\right\}`,
       });
-      // The place and the length are read through the lists, so Desmos can only answer a
-      // drag by turning T: measured 2026-12-21, written with X_i it moved
-      // the magnet instead.
+      // The length is read through a list and the place through the point
+      // above, so Desmos can only answer a drag by turning T: measured
+      // 2026-12-21, written with X_i it moved the magnet instead.
       push(
         `r${i}`,
-        R`\left(\left(a_{m}\left[${i}\right]+0.55\right)\cos\left(T_{${i}}\right)+X_{m}\left[${i}\right],\left(a_{m}\left[${i}\right]+0.55\right)\sin\left(T_{${i}}\right)+Y_{m}\left[${i}\right]\right)`,
+        R`\left(\left(a_{m}\left[${i}\right]+0.55\right)\cos\left(T_{${i}}\right)+H_{${i}}.x,\left(a_{m}\left[${i}\right]+0.55\right)\sin\left(T_{${i}}\right)+H_{${i}}.y\right)`,
         {
           hidden: false,
           points: true,
@@ -1154,13 +1212,10 @@
           "mt",
         ],
       ],
-      [R`M_{lines}>0`, NO_POINT, ["Ls", "z0", "ah", "ad"]],
+      [R`M_{lines}>0`, NO_POINT, ["Ls", "z0"]],
       [R`M_{lines}>0`, NONE, ["cs", "qs", "is", "fs", "gs", "ai", "ks"]],
-      [R`M_{field}=1`, NO_POINT, ["vfL"]],
-      [R`M_{field}>0`, NO_POINT, ["vfS", "vfM", "vfD", "vfP"]],
-      [R`M_{field}>0`, NONE, ["vfN", "vfU", "vfH"]],
-      [R`M_{compass}=1`, NONE, ["cl"]],
-      [R`M_{compass}>0`, NO_POINT, ["cd", "cc"]],
+      [R`M_{field}>0`, NONE, ["vfS", "vfT"]],
+      [R`M_{compass}>0`, NONE, ["ca"]],
     ];
     for (const [when, none, ids] of gates)
       for (const id of ids) {
@@ -1182,7 +1237,7 @@
         list: rows,
         ticker: {
           // Moving: a fresh copy, then a step from it, by turns.
-          handlerLatex: R`\left\{M_{motion}=1:\left\{w_{s}=w_{0}:s_{im},w_{p}=1:s_{im},s_{cp}\right\},M_{force}=1:\left\{\left|w_{s}-w_{0}\right|>0:s_{cp}\right\},M_{compass}=1:\left\{\left|w_{s}-w_{0}\right|>0:s_{cp}\right\}\right\},\left\{M_{field}=1:\left\{\left|w_{s}-w_{1}\right|>0:s_{cv}\right\}\right\},\left\{M_{earth}=1:s_{pin}\right\}`,
+          handlerLatex: R`\left\{M_{motion}=1:\left\{w_{s}=w_{0}:u_{im},w_{p}=1:u_{im},u_{cp}\right\},M_{force}=1:\left\{\left|w_{s}-w_{0}\right|>0:u_{cp}\right\},M_{compass}=1:\left\{\left|w_{s}-w_{0}\right|>0:u_{cp}\right\}\right\},\left\{M_{field}=1:\left\{\left|w_{s}-w_{1}\right|>0:u_{cv}\right\}\right\},\left\{M_{earth}=1:u_{pin}\right\}`,
           minStepLatex: "30",
           open: true,
           playing: true,

@@ -180,28 +180,34 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await set({ "M_{field}": 1 });
     await wait(400);
     {
-      const [gx, gy, ax, ay, n] = [
-        await value("A_{m}.x"),
-        await value("A_{m}.y"),
-        await value("A_{s}.x"),
-        await value("A_{s}.y"),
-        await value("A_{h}"),
+      const [gx, gy, packed] = [
+        await value("A_{x}"),
+        await value("A_{y}"),
+        await value("A_{s}"),
       ];
-      let worst = 0,
+      let turned = 0,
+        off = 0,
         seen = 0;
       for (let k = 0; k < gx.length; k += 7) {
         if (Math.abs(gx[k]) < 1.8 && Math.abs(gy[k]) < 0.6) continue;
         const want = bar(gx[k], gy[k]);
+        const size = Math.floor(packed[k] / 10);
+        const turn = packed[k] - 10 * size - Math.PI;
+        const strong = Math.min(
+          1,
+          Math.max(0, (Math.log10(Math.hypot(...want)) + 2.7) / 3)
+        );
         seen++;
-        worst = Math.max(
-          worst,
-          Math.hypot(ax[k] - want[0], ay[k] - want[1]) / Math.hypot(...want)
+        off = Math.max(off, Math.abs(size / 1000 - strong));
+        turned = Math.max(
+          turned,
+          Math.abs(Math.sin((turn - Math.atan2(want[1], want[0])) / 2))
         );
       }
       check(
         "arrows are the bar's field",
-        seen > 40 && n.length === gx.length && worst < 1e-3,
-        `${gx.length} arrows, ${seen} compared, worst off by ${worst.toExponential(1)}`
+        seen > 40 && packed.length === gx.length && turned < 1e-3 && off < 2e-3,
+        `${gx.length} arrows, ${seen} compared, worst turned by ${turned.toExponential(1)}, strength off by ${off.toExponential(1)}`
       );
     }
     await set({ "M_{field}": 0 });
@@ -352,7 +358,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     );
     await click(1.7, 10.95);
     check("Lines: frozen", await becomes("M_{lines}", 2));
-    const field = async () => [await value("A_{s}.x"), await value("A_{s}.y")];
+    const field = () => value("A_{s}");
     await click(-3, 10.95);
     check("Field: frozen", await becomes("M_{field}", 2));
     const held = await field();
@@ -361,7 +367,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     check("moved past frozen lines", close(await slider("X_{1}"), 4, 0.05));
     check(
       "a frozen field stays as it was",
-      held[0].length > 100 &&
+      held.length > 100 &&
         JSON.stringify(held) === JSON.stringify(await field())
     );
     await shot("mouse-frozen");
@@ -384,9 +390,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     check("Earth's field turns by itself", (await slider("A_{arth}")) > a0);
     // The density knobs: each changes how many are drawn, and only that.
     for (const [name, k, count] of [
-      ["field", 0, R`\operatorname{length}\left(A_{m}\right)`],
+      ["field", 0, R`\operatorname{length}\left(A_{x}\right)`],
       ["lines", 1, R`\operatorname{length}\left(k_{s}\right)`],
-      ["compass", 2, R`\operatorname{length}\left(C_{c}\right)`],
+      ["compass", 2, R`\operatorname{length}\left(C_{x}\right)`],
     ]) {
       const knob = (q) => [-10 + 6.8 * k + 3.45 + 0.3 * q, 11.9];
       await set({ "M_{lines}": 1 });
