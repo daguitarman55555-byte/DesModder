@@ -1006,18 +1006,18 @@ export const PARTS: Record<
         def: 2000,
         draw: true,
       },
-      I1: {
-        label: "first magnet turns: its inertia (0 = held level)",
-        unit: "kg·m²",
-        sym: (n) => `I_{${n}a}`,
+      r1: {
+        label: "first magnet turns: its radius (0 = held level)",
+        unit: "m",
+        sym: () => "",
         def: 0,
         structural: true,
         min: 0,
       },
-      I2: {
-        label: "second magnet turns: its inertia",
-        unit: "kg·m²",
-        sym: (n) => `I_{${n}b}`,
+      r2: {
+        label: "second magnet turns: its radius (0 = held level)",
+        unit: "m",
+        sym: () => "",
         def: 0,
         structural: true,
         min: 0,
@@ -1070,11 +1070,20 @@ export const PARTS: Record<
         sym: (n) => `K_{${n}}`,
         def: 0.5,
       },
-      Im: {
-        label: "rotor inertia (0 = geared straight to the wheels)",
-        unit: "kg·m²",
-        sym: (n) => `I_{${n}}`,
+      mr: {
+        label:
+          "rotor's mass, part of what carries it (0 = geared straight to the wheels)",
+        unit: "kg",
+        sym: () => "",
         def: 0,
+        structural: true,
+        min: 0,
+      },
+      rr: {
+        label: "rotor's radius",
+        unit: "m",
+        sym: () => "",
+        def: 0.28,
         structural: true,
         min: 0,
       },
@@ -1498,6 +1507,12 @@ export function derive(
       });
     return sym(key);
   };
+  /** a disk's inertia about its axle, ½mr², from the typed decimals */
+  const disk = (part: Part, key: string, m: number, r: number, label: string) =>
+    derived(part, key, (m * r * r) / 2, label, "$\\frac{1}{2}mr^{2}$", () => {
+      const x = (v: number) => DDm.fromDecimal(v);
+      return DDm.mulN(DDm.mul(x(m), DDm.mul(x(r), x(r))), 0.5);
+    });
   const coord = (
     part: Part,
     slot: string,
@@ -2251,19 +2266,29 @@ export function derive(
         const cid = carrierOf(part.parent);
         const ang = cid ? frames.get(cid)!.angle : [];
         // free to turn: each bar has its own angle ζ on top of the chassis tilt
-        const own = (slot: string, tag: string, I: string) => {
-          if (!part.props[I]) return [];
+        const own = (slot: string, tag: string, r: string, on: string) => {
+          // the magnet is the body it stands on: a disk of that mass and its own radius
+          const R = part.props[r] ?? 0,
+            m = parts.find((p) => p.id === on)?.props.m ?? 0;
+          if (!(R > 0 && m > 0)) return [];
+          const I = disk(
+            part,
+            `I_{${k}${tag}}`,
+            m,
+            R,
+            `magnet ${tag}'s inertia`
+          );
           const zc = coord(part, slot, "\\zeta", true, `magnet ${tag} turned`);
           for (const key of ["q", "w", "z"] as const)
             zc[key] = zc[key].replace(`{${k}}`, `{${k}${tag}}`);
-          T.push(mul(num(half), P(part, I), sq(add(rateSum(ang), sym(zc.w)))));
+          T.push(mul(num(half), I, sq(add(rateSum(ang), sym(zc.w)))));
           if (part.props.bz)
             Dp.push(mul(num(half), P(part, "bz"), sq(sym(zc.w))));
           return [zc];
         };
-        const angA = [...ang, ...own("z1", "a", "I1")],
-          angB = [...ang, ...own("z2", "b", "I2")];
-        if (part.props.I1 || part.props.I2) {
+        const angA = [...ang, ...own("z1", "a", "r1", part.parent!)],
+          angB = [...ang, ...own("z2", "b", "r2", part.other)];
+        if (angA.length + angB.length > 2 * ang.length) {
           Tnotes.push(
             `\\frac{1}{2}I_{${k}a}\\left(\\dot{\\chi}+\\dot{\\zeta}_{${k}a}\\right)^{2}+\\frac{1}{2}I_{${k}b}\\left(\\dot{\\chi}+\\dot{\\zeta}_{${k}b}\\right)^{2}\\text{: the magnets turning}`
           );
@@ -2300,7 +2325,9 @@ export function derive(
       }
       case "motor": {
         const host = parts.find((p) => p.id === part.parent);
-        const rotor = part.props.Im > 0 && frames.has(part.parent!);
+        // the rotor is some of the mass of what carries it, so it cannot be more than all of it
+        const mr = Math.min(part.props.mr ?? 0, host?.props.m ?? Infinity);
+        const rotor = mr > 0 && part.props.rr > 0 && frames.has(part.parent!);
         const cart = coords.find(
           (c) => c.part === part.parent && (c.slot === "x" || c.slot === "phi")
         );
@@ -2323,7 +2350,7 @@ export function derive(
           T.push(
             mul(
               num(half),
-              P(part, "Im"),
+              disk(part, `I_{${k}}`, mr, part.props.rr, "rotor's inertia"),
               sq(add(rateSum(frames.get(part.parent!)!.angle), sym(al.w)))
             )
           );

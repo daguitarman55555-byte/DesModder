@@ -138,6 +138,10 @@ const Ribbon = (() => {
           ? `: ${CKT_HELP[t.dataset.part]}`
           : "");
     small?.remove();
+    // a tile is a button for a keyboard and for a screen reader too
+    t.tabIndex = 0;
+    t.setAttribute("role", "button");
+    t.setAttribute("aria-label", t.title);
     d.className = "tn";
     d.textContent = SHORT[t.dataset.name] ?? t.dataset.name;
   };
@@ -178,11 +182,8 @@ const Ribbon = (() => {
   }
   function wire(t) {
     if (t.classList.contains("cpart")) return;
-    // a rope wants a start: it is dragged there
     t.addEventListener("click", () =>
-      t.dataset.part === "rope"
-        ? toast("Drag the rope to where it starts.")
-        : place(t.dataset.part, middle())
+      t.dataset.part === "rope" ? startRope() : place(t.dataset.part, middle())
     );
   }
 
@@ -219,14 +220,16 @@ const Ribbon = (() => {
     if (!P?.groups || shelf.hidden) return;
     shut();
     for (const g of P.groups) g.classList.remove("folded");
-    for (
-      let i = P.groups.length - 1;
-      i >= 0 && P.page.scrollWidth > P.page.clientWidth;
-      i--
-    ) {
-      const g = P.groups[i],
-        first = g.tiles.querySelector(".part");
-      if (!first || g.tiles.children.length < 3) continue;
+    // the last ones fold first; groups of two only when that is not enough, and after them it scrolls
+    const back = P.groups.toReversed(),
+      size = (g) => g.tiles.children.length;
+    for (const g of [
+      ...back.filter((g) => size(g) > 2),
+      ...back.filter((g) => size(g) === 2),
+    ]) {
+      if (P.page.scrollWidth <= P.page.clientWidth) break;
+      const first = g.tiles.querySelector(".part");
+      if (!first) continue;
       const pic = first.firstElementChild,
         copy = pic.cloneNode(true);
       if (copy.tagName === "CANVAS") copy.getContext("2d").drawImage(pic, 0, 0);
@@ -376,9 +379,10 @@ const Ribbon = (() => {
   {
     // an example that a later file brings, and no set has
     const all = new Set(SETS.flatMap((s) => s[1]));
-    SETS.find((s) => s[0] === "Matter, water and wind")[1].push(
-      ...Object.keys(PRESETS).filter((n) => !all.has(n))
-    );
+    for (const n of Object.keys(PRESETS).filter((n) => !all.has(n)))
+      SETS.find(
+        (s) => s[0] === (Scope.HOME[n] ?? "Matter, water and wind")
+      )[1].push(n);
   }
   let current = null;
   function card(name) {
@@ -530,6 +534,41 @@ const Ribbon = (() => {
     shut();
     if (!gallery.hidden) endFind();
     if (folded()) show(false);
+  });
+  // the shelf by keyboard: arrows go from tile to tile, Enter or Space takes one
+  bar.addEventListener("keydown", (e) => {
+    const t = e.target.closest?.(".part, .fold");
+    if (!t || t !== document.activeElement) return;
+    const box = t.closest(".rg.open > .tiles, .rpage, #gallery"),
+      all = [...box.querySelectorAll(".part, .fold")].filter(
+        (x) => x.offsetParent || x.getClientRects().length
+      ),
+      i = all.indexOf(t),
+      to = {
+        ArrowRight: i + 1,
+        ArrowLeft: i - 1,
+        Home: 0,
+        End: all.length - 1,
+      }[e.key];
+    if (to !== undefined) {
+      all[(to + all.length) % all.length].focus();
+      all[(to + all.length) % all.length].scrollIntoView({
+        block: "nearest",
+        inline: "nearest",
+      });
+    } else if (e.key === "Enter" || e.key === " ") {
+      t.click();
+      const g = t.closest(".rg");
+      if (t.classList.contains("fold"))
+        g.querySelector(".tiles .part")?.focus();
+      // what was placed is chosen: the arrows now move it
+      else {
+        t.blur();
+        shut();
+      }
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
   });
   tabs.addEventListener("keydown", (e) => {
     const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key],

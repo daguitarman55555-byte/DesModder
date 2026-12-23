@@ -157,8 +157,23 @@
             data.error ? J.no(Error(data.error)) : J.ok(data.out);
             this.next();
           };
+          // a thread that dies takes its question with it: that one is told, the next gets a new thread
+          w.onerror = w.onmessageerror = (e) => {
+            e.preventDefault?.();
+            w.terminate();
+            w.lost = true;
+            this.made--;
+            this.free = this.free.filter((f) => f !== w);
+            for (const [id, J] of this.wait)
+              if (J.w === w) {
+                this.wait.delete(id);
+                J.no(Error("the calculation stopped before it had finished"));
+              }
+            this.next();
+          };
         }
         const J = this.queue.shift();
+        J.w = w;
         this.wait.set(J.id, J);
         w.postMessage({ id: J.id, job: J.job, ...J.data });
       }
@@ -268,6 +283,7 @@
       m.count = 0;
       m.at = m.pace = 0;
       m.pack = null;
+      m.unsure = 0;
       m.fine = null;
       m.vib = null;
       m.ion = null;
@@ -347,7 +363,9 @@
         if (m.at) m.pace = (now - m.at) / 1000;
         m.at = now;
         m.top = Math.max(...F.map((f) => Math.hypot(...f)));
-        m.hist.push([m.count, m.bind]);
+        // electrons that did not settle give no energy worth keeping, and forces only to go on with
+        if (R.ok !== false) m.hist.push([m.count, m.bind]);
+        else if (this.o.motion) m.unsure = (m.unsure ?? 0) + 1;
         if (m.hist.length > 200) m.hist.shift();
         if (this.o.motion) {
           this.verlet(m, F);
@@ -1114,6 +1132,8 @@
               `${m.time.toFixed(1)} fs, ${(m.kin ?? 0).toFixed(3)} eV`
             );
           h += "</table>";
+          if (m.unsure)
+            h += `<p class="note">In ${m.unsure} of the ${m.count} steps the electrons did not settle, so the forces of those steps are a guess.</p>`;
           if (m.state === "solving")
             h += `<p class="note">Step ${m.count}: largest force ${m.top ? (m.top * 82.387).toFixed(2) + " nN" : "…"}</p>`;
           else if (R.ok === false)

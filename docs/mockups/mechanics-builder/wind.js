@@ -307,7 +307,7 @@ const Blades = (() => {
         K: n("generator constant K", "N·m/A", 0.6, 0),
         R: n("winding resistance", "Ω", 0.5, 1e-3),
         L: n("winding inductance", "H", 0.01, 1e-9),
-        J: n("rotor's inertia", "kg·m²", 0.4, 1e-9),
+        mf: n("mass of the blades", "kg", 1.2, 1e-6),
         b: n("bearing friction", "N·m·s", 0.002, 0),
       },
     },

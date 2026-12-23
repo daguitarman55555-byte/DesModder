@@ -123,7 +123,9 @@ function examCart(add, state) {
         Rm: 1.5,
         Cm: 0.6,
         K: 3,
-        Im: 0.6,
+        // 4.8 of the housing's 30 kg
+        mr: 4.8,
+        rr: 0.5,
         bm: 0.05,
         rho: 0.77,
         ox: 0,
@@ -173,7 +175,7 @@ function examCart(add, state) {
       parent: m1.id,
       other: m2.id,
       look: "exam",
-      props: { mu1: -3500, mu2: -3500, I1: 0.09, I2: 0.09, bz: 0.02 },
+      props: { mu1: -3500, mu2: -3500, r1: 0.245, r2: 0.245, bz: 0.02 },
     }),
     { z1: 0, z2: 0 }
   );

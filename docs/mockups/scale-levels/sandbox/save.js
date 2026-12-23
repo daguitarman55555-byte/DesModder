@@ -152,7 +152,7 @@
   ];
   /** one level as plain data */
   SB.pack = (key) => {
-    if (SB[key].joint) return { joint: SB[key].state() };
+    if (SB[key].joint) return { v: LevelFile.VERSION, joint: SB[key].state() };
     const B = SB[key],
       all = [],
       seen = new Map(),
@@ -164,7 +164,7 @@
       const x = write(B[k], seen, all);
       if (x !== undefined) top[k] = x;
     }
-    return { all, top };
+    return { v: LevelFile.VERSION, all, top };
   };
   const kindOf = (x) =>
     typeof x === "number" && x !== x
@@ -178,9 +178,26 @@
             : x === null
               ? "nothing"
               : typeof x;
-  SB.unpack = (key, d) => {
-    if (!LEVELS.includes(key) || !SB[key]) return;
-    if (SB[key].joint) return d.joint && SB[key].restore(d.joint);
+  /*
+   * What a level comes to have only while it runs. Together with what it has from the start these
+   * are the names a file may set; any other name in a file is left out.
+   */
+  const LATER = {
+    space: "E0 b disks g gw gwP heat hitAt note rays sel t view",
+    beam: "cost decays fac flash nstep parts t things view",
+    cells: "Wc boom dsum f lost p spill t touch why",
+    cold: "E0 Nall Nc V0 again bins closed count cv cx di dk dkey dots dr drops ei er fixl flip gun hits img key l left lost mask mkey moving nref ph t things tw vd vkey vort wantBins warmTop",
+    molecules:
+      "B E0 K U a bound cnt count curvePts dt flashAt flashed kappa lookT met mols open owe pres sahaX settle t tick vh vsum walls",
+    chem: "atoms held let mols redo seen t",
+    atom: "atoms cache ev flashes spec t things view",
+    bond: "L V W absL absM absR dt dx eig im kc kk ks launched led left owe pace pieces re side t vc view vs wa x",
+    nucleus: "E0 b em esc flashes log pairs t tunnels view",
+    quark: "E0 grab log lv note p pull s sel skipped t view",
+  };
+  const has = (key, k) => k in SB[key] || LATER[key]?.split(" ").includes(k);
+  SB.known = has;
+  function fill(key, d) {
     const B = SB[key],
       val = read(d.all);
     B.clear();
@@ -188,10 +205,16 @@
       // only what this level has, so a file cannot replace how it works
       if (SKIP.has(k) || k === "__proto__" || typeof B[k] === "function")
         continue;
-      if (Object.getOwnPropertyDescriptor(B, k)?.get) continue;
+      if (!has(key, k) || Object.getOwnPropertyDescriptor(B, k)?.get) continue;
       const x = val(d.top[k]);
-      // a value of another kind than the level works with would break it
-      if (B[k] != null && kindOf(x) !== kindOf(B[k])) continue;
+      if (B[k] != null && kindOf(x) !== kindOf(B[k])) {
+        // nothing where the level starts with something: it keeps what it starts with
+        if (kindOf(x) === "nothing" || x === undefined) continue;
+        throw Error(`“${k}” is of another kind`);
+      }
+      // a wave on a line of another length does not fit this one
+      if (FIXED[key]?.includes(k) && x.length !== B[k].length)
+        throw Error(`“${k}” has another length`);
       // older files keep a wave in seven digits
       B[k] =
         B[k] instanceof Float64Array && !(x instanceof Float64Array)
@@ -199,6 +222,25 @@
           : x;
     }
     B.opened?.();
+    // one look at it: what cannot be worked with is found now, while the old one can still come back
+    B.step(0);
+    B.readout();
+  }
+  const FIXED = { bond: ["re", "im"] };
+  /** all of it or nothing: when a level cannot be opened, what was there stands as before */
+  SB.unpack = (key, d) => {
+    if (!LEVELS.includes(key) || !SB[key]) return;
+    const no = LevelFile.wrong(d);
+    if (no) throw Error(no);
+    if (!!d.joint !== !!SB[key].joint) throw Error("it is of another level");
+    if (d.joint) return SB[key].restore(d.joint);
+    const was = SB.pack(key);
+    try {
+      fill(key, d);
+    } catch (e) {
+      fill(key, was);
+      throw e;
+    }
   };
   SB.levels = LEVELS;
 })();

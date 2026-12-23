@@ -125,7 +125,7 @@ window.Joints = (() => {
     }
     if (type === "gearbox") {
       const s = nearest(at, (p) => p.type === "slider", 80),
-        mo = parts.find((p) => p.type === "motor" && p.props.Im > 0);
+        mo = parts.find((p) => p.type === "motor" && turnsAlone(p));
       return s && mo && byId(s.parent)?.props.Rb > 0 ? both(s, mo) : null;
     }
     if (type === "spring") {
@@ -397,6 +397,18 @@ window.Joints = (() => {
           );
           for (const p of got.pts) socket(c, to(p), true);
         }
+      }
+    }
+    if (ropeDraft) {
+      // the rope so far, and where it would go next
+      const way = ropeDraft.stops.map((s) => to(s.at));
+      for (let i = 1; i < way.length; i++) guide(c, way[i - 1], way[i]);
+      for (const s of ropeSpots()) socket(c, to(s.at));
+      for (const p of way) socket(c, p, true);
+      if (ropeDraft.to) {
+        const p = to(ropeDraft.to);
+        if (way.length) guide(c, way.at(-1), p);
+        if (ropeDraft.spot >= 0) ring(c, p, 13, "#2563eb", 3);
       }
     }
     for (let i = fresh.length; i--; ) {

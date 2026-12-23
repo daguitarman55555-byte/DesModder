@@ -45,7 +45,7 @@ const Ease = (() => {
     const machine = d.parts !== partsText();
     if (machine) {
       saveState();
-      parts = JSON.parse(d.parts);
+      parts = modern(JSON.parse(d.parts));
       state = { ...JSON.parse(d.state), ...(playing ? state : {}) };
       const ids = new Set(parts.map((p) => p.id));
       for (const k of Object.keys(state))
@@ -153,7 +153,7 @@ const Ease = (() => {
     return Object.keys(out).length ? out : undefined;
   }
   let levelsWait = null; // from a file, until the levels' page has loaded
-  function openLevels(d) {
+  function openLevels(d, was) {
     levelsWait = d ?? null;
     if (!d) return;
     window.levelSB(true);
@@ -166,8 +166,13 @@ const Ease = (() => {
             L.unpack(k, d[k]);
           } catch (e) {
             console.warn("level:", k, e);
-            if (L[k].clear) L[k].clear();
-            toast("One of the levels in this file is damaged: it opens empty.");
+            if (was) {
+              open(JSON.parse(was));
+              toast("A level in this file is damaged, so nothing was changed.");
+              return;
+            }
+            L[k].clear?.();
+            toast("One of the levels is damaged: it opens empty.");
           }
           L[k].opened1 = true;
         }
@@ -202,15 +207,16 @@ const Ease = (() => {
     sun: ckt.sun,
     view: [...view],
     note: presetNote,
+    graphs: Scope.save(),
   });
-  function open(d) {
+  function open(d, was) {
     if (d?.is !== "mechanics-builder" || !d.parts || !d.ckt)
       throw Error("not a system of this builder");
     if (env.lent) setAir(...env.lent);
     env.lent = null;
     clearAll();
     tanks.clear();
-    parts = JSON.parse(d.parts);
+    parts = modern(JSON.parse(d.parts));
     state = JSON.parse(d.state);
     nextId = d.nextId;
     presetNote = d.note ?? null;
@@ -228,14 +234,34 @@ const Ease = (() => {
     syncSun();
     chipPalette();
     takeSnapshot();
+    Scope.open(d.graphs);
     fitBounds(d.view);
     renderPanel();
-    openLevels(d.levels);
+    openLevels(d.levels, was);
     now = null;
     past.length = next.length = 0;
     mark();
     playing = false;
     syncPlay();
+  }
+  /** files from when a rotor's or a magnet's inertia was typed: a disk of the same inertia */
+  function modern(list) {
+    const radius = (I, m) => (I > 0 && m > 0 ? Math.sqrt((2 * I) / m) : 0),
+      massOf = (id) => list.find((q) => q.id === id)?.props.m;
+    for (const { type, parent, other, props: p } of list) {
+      if (type === "motor" && "Im" in p) {
+        p.mr = p.Im > 0 ? 0.5 * (massOf(parent) ?? 0) : 0;
+        p.rr = radius(p.Im, p.mr) || 0.28;
+        delete p.Im;
+      }
+      if (type === "magnet" && "I1" in p) {
+        p.r1 = radius(p.I1, massOf(parent));
+        p.r2 = radius(p.I2, massOf(other));
+        delete p.I1;
+        delete p.I2;
+      }
+    }
+    return list;
   }
   /** is everything in this file something the builder knows? If not, what is wrong with it */
   function wrong(d) {
@@ -261,6 +287,10 @@ const Ease = (() => {
       for (const q of s.comps)
         if (!Circuit.PARTS[q?.type])
           return `This file has a part that is not known here: ${q?.type}.`;
+    for (const [k, l] of Object.entries(d.levels ?? {})) {
+      const no = l && LevelFile.wrong(l);
+      if (no) return `This file is damaged at the level “${k}”: ${no}.`;
+    }
     return "";
   }
   const tryOpen = (text) => {
@@ -270,7 +300,7 @@ const Ease = (() => {
         no = wrong(d);
       if (no) return toast(no);
       was = JSON.stringify(whole());
-      open(d);
+      open(d, was);
     } catch (e) {
       console.warn("open:", e);
       toast("This file could not be opened as a system.");
@@ -336,7 +366,7 @@ const Ease = (() => {
       const r = el("div", "saved");
       btn(r, n, () => {
         fileBox.open = false;
-        open(list[n]);
+        tryOpen(JSON.stringify(list[n]));
       });
       btn(
         r,
@@ -635,6 +665,8 @@ const Ease = (() => {
         line("Copy", "Ctrl+C", () => (Move.copy(), (clip = null)));
         line("Copy beside it", "Ctrl+D", () => Move.copy() && Move.paste());
       }
+      if (c || p || W)
+        line("Measure it", "", () => Scope.start(Scope.chosen()));
       if (c || p || W) {
         line("Delete", "Del", remove);
         b.append(el("hr"));
@@ -692,6 +724,12 @@ const Ease = (() => {
     (e) => {
       if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || ropeDraft) return;
       if (window.levelHidden && !window.levelHidden()) return;
+      // a button reached by keyboard answers to these keys itself
+      if (
+        /^(Enter| |Arrow.*|Home|End)$/.test(e.key) &&
+        e.target.matches?.("button:focus-visible, .part:focus-visible")
+      )
+        return;
       const ctrl = e.ctrlKey || e.metaKey,
         k = e.key.toLowerCase(),
         arrow = {
@@ -867,6 +905,7 @@ const Ease = (() => {
     paste,
     KEYS,
     score,
+    under,
     past,
     next,
   };

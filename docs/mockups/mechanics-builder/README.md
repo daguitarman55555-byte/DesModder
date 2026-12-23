@@ -389,7 +389,42 @@ air density for the whole board. The air is not heated by blasts, only by flames
   through or a hook closes. `Joints.find` is the one rule for what takes hold of what: it draws the
   preview and it places the part. In the cart, `exam-draw.js` lists each piece's joints.
 
+## Graphs (`scope.js`, 2026-12-22)
+
+**Graphs** opens a strip under the page. Press **+ Probe** and then a part or a wire; or use **Measure** in
+a part's panel, or right-click → Measure it. Up to 8 probes: place, velocity, angle and its rate, tension,
+length, voltage, current, power, temperature, turning, and the energies of all machines together.
+
+- **When it reads.** After every step of the physics, with that step's own time (960 to 2880 a second).
+  Bars and robots take steps of their own just after; they are read there and laid between those times
+  on straight lines. What is worked out once a picture (water, gas) says “read once a picture”.
+- **Views.** Over time, one lane for each unit; **hold still**, a sweep that starts where the first
+  probe rises through its middle; **one against the other**, for phase portraits. After Reset the run
+  before stays behind, pale. Point at a graph to read it. **Save as CSV** gives every sample.
+- **Numbers.** Mean and rms are integrals over time, not averages of samples. The frequency is counted
+  from the first rise through the middle to the last, each found between two samples.
+- **Kept:** the last 180,000 samples, about a minute at the finest steps. Older ones go.
+- **Checked.** 1 kg on 4 N/m against x = cos 2t: 6×10⁻¹⁴ m off after 9 s, frequency right to 10 digits.
+  A capacitor of 400 µF filling through 1000 Ω: 2 µV off. A robot's wheel: its velocity adds up to its
+  way to 5 digits. 4000 steps of the exam cart with 8 probes end in the same bits as without.
+
+## Files
+
+- A system file is checked before anything changes, and one that fails half way puts back what was there,
+  levels too. Systems kept in the browser go the same way. `../scale-levels/sandbox/save-check.js` is the
+  check for the levels; `node ../scale-levels/sandbox/check-saves.mjs`.
+- Rotors, wheels and magnets have a mass and a radius; the inertia follows (½mr² for a disk, ⅓mR² for a
+  windmill's blades). Files from when it was typed open with a disk of the same inertia. A robot's motor
+  keeps the reflected inertia of its data sheet.
+- **By keyboard:** Tab to the shelf, arrows, Enter to place. A rope is tied by clicks, or by arrows and
+  Space, then Enter; Esc lets go.
+- **Precise mode's “places”** are those on which two runs agree: strong evidence, not a proof. Typed values
+  are exact decimals; the start is the live state's 16-digit numbers. `node check-precise.mjs` compares it
+  with closed forms, a pendulum from 1 rad among them: 21 places right where it claims 19.
+
 ## Not yet
+
+- Graphs of the levels, and of water and gas between two pictures.
 
 - The precise mode's speed: an interpreted double-double evaluator, about 10 minutes of computing per simulated second on the complete exam cart.
 - 3D machines (only free spinning bodies are 3D).

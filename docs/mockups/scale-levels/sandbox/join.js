@@ -337,7 +337,8 @@
         mine: !!J.mine,
       }),
       restore(d) {
-        J.on = eng.filter((e) => d.on?.includes(e.k));
+        if (d.on.some((k) => !by[k])) throw Error("a part in it is not known");
+        J.on = eng.filter((e) => d.on.includes(e.k));
         for (const e of eng) if (d.at?.[e.k]) e.at = d.at[e.k].map(Number);
         J.mid = d.mid.map(Number);
         J.home = +d.home;

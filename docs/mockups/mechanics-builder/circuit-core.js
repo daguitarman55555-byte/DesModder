@@ -271,7 +271,8 @@ const Circuit = (() => {
         K: num("motor constant K", "N·m/A", 0.3, 0),
         R: num("winding resistance", "Ω", 1, 1e-3),
         L: num("winding inductance", "H", 0.01, 1e-9),
-        J: num("own flywheel", "kg·m²", 0.01, 1e-9),
+        mf: num("own flywheel: mass", "kg", 0.5, 1e-6),
+        rf: num("own flywheel: radius", "m", 0.2, 1e-4),
         b: num("bearing friction", "N·m·s", 0.0005, 0),
         ratio: num("turns per turn of what it drives", "", 1, -1e4),
       },
@@ -284,9 +285,9 @@ const Circuit = (() => {
         K: num("generator constant K", "N·m/A", 0.6, 0),
         R: num("winding resistance", "Ω", 1, 1e-3),
         L: num("winding inductance", "H", 0.01, 1e-9),
-        J: num("wheel's inertia", "kg·m²", 0.02, 1e-9),
         b: num("bearing friction", "N·m·s", 0.002, 0),
         Rt: num("wheel radius", "m", 0.35, 0.02),
+        mf: num("wheel's mass", "kg", 0.33, 1e-6),
       },
     },
   };
@@ -1082,6 +1083,21 @@ const Circuit = (() => {
   }
 
   /** parts with a coil on a shaft */
+  /** what turns, from its shape: a disk ½mr², or blades that are rods about their ends, ⅓mR² */
+  const inertia = ({ type, props: p }) =>
+    type === "windmill"
+      ? (p.mf * p.Rt ** 2) / 3
+      : (p.mf * (type === "turbine" ? p.Rt : p.rf) ** 2) / 2;
+  /** a part from when its inertia was typed: the mass that gives the same */
+  function modern(c) {
+    const p = c.props;
+    if (!SPINS.has(c.type) || !(p?.J > 0) || "mf" in p) return;
+    if (c.type === "motor" || c.type === "pump")
+      p.rf = PARTS[c.type].props.rf.def;
+    p.mf = 1;
+    p.mf = p.J / inertia(c);
+    delete p.J;
+  }
   const SPINS = new Set(["motor", "turbine", "pump", "windmill"]);
   /** a part's memory at the start */
   function fresh(c) {
@@ -2439,6 +2455,8 @@ const Circuit = (() => {
   }
   return {
     SPINS,
+    inertia,
+    modern,
     PARTS,
     LOGIC,
     DEV,

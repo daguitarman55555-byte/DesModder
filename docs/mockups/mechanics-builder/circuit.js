@@ -384,6 +384,7 @@ function unpack(text, onlyChips = false) {
   }
   const link = (s) => {
     for (const c of s.comps) {
+      Circuit.modern(c);
       if (c.type === "chip") c.props = { def: ckt.defs.get(c.props.def) };
       const m = /^c(\d+)$/.exec(c.id);
       if (m) ckt.next = Math.max(ckt.next, +m[1] + 1);
@@ -557,7 +558,7 @@ function linkMachines() {
     c.at = s && !c.turns ? { i: s.i, n: (c.props.ratio || 1) * s.per } : null;
     if (!c.at) continue;
     x.on = true;
-    x.m[s.i] += c.props.J * c.at.n ** 2;
+    x.m[s.i] += Circuit.inertia(c) * c.at.n ** 2;
     x.b[s.i] += c.props.b * c.at.n ** 2;
   }
 }
@@ -584,10 +585,11 @@ function stepCircuit(h) {
     else if (c.turns);
     else {
       // its own flywheel: J ω̇ = K i − b ω, exactly over the step
-      const k = Math.exp((-p.b * h) / p.J);
+      const J = Circuit.inertia(c),
+        k = Math.exp((-p.b * h) / J);
       if (c.type === "windmill") S.load = Blades.drive(c);
       const T = M + (S.load ?? 0); // a pump's water pushes back
-      S.om = S.om * k + (p.b > 0 ? (T / p.b) * (1 - k) : (T * h) / p.J);
+      S.om = S.om * k + (p.b > 0 ? (T / p.b) * (1 - k) : (T * h) / J);
     }
     S.ang = (S.ang ?? 0) + S.om * h;
   }
@@ -658,7 +660,8 @@ function hitWheel(c, drops) {
       ty = rx / r,
       vt = d.vx * tx + d.vy * ty,
       I = d.kg * r * r,
-      om = (c.props.J * S.om + I * (vt / r)) / (c.props.J + I);
+      J = Circuit.inertia(c),
+      om = (J * S.om + I * (vt / r)) / (J + I);
     S.om = om;
     d.vx += (om * r - vt) * tx;
     d.vy += (om * r - vt) * ty;

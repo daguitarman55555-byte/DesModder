@@ -10,6 +10,15 @@ let precise = null; // last result, cleared on every rebuild
 let preciseWorker = null;
 let preciseBusy = false;
 
+/** the machine has changed: a question about the old one is dropped at once */
+function preciseStop() {
+  precise = null;
+  if (!preciseBusy) return;
+  preciseWorker?.terminate();
+  preciseWorker = null;
+  preciseBusy = false;
+}
+
 function preciseCall(message, onDone, onProgress) {
   preciseWorker?.terminate();
   const mine = (preciseWorker = new Worker(`precise-worker.js?${Date.now()}`)),
@@ -49,7 +58,7 @@ function coordName(c) {
 function renderPrecise(sec, para, tex) {
   sec.append(
     para(
-      "The live motion uses ordinary 16-digit numbers. Here the same equations run in double-double arithmetic (about 32 digits) with Gragg–Bulirsch–Stoer extrapolation, twice, with tolerances 1000× apart and different steps. “Places” are the decimal places on which the two agree; the answer shown is the finer run's."
+      "The live motion uses ordinary 16-digit numbers. Here the same equations run in double-double arithmetic (about 32 digits) with Gragg–Bulirsch–Stoer extrapolation, twice, with tolerances 1000× apart and different steps. “Places” are the decimal places on which the two runs agree. That is strong evidence, not a proof. Values you typed are read as exact decimals, but the start is the live motion's state, taken as exactly the 16-digit numbers it holds now: the answer is precise for that start."
     )
   );
   if (!sys?.coords.length) return;

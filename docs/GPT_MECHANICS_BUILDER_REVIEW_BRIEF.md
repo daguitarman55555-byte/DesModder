@@ -57,11 +57,13 @@ The menus are new, so please judge them closely (`ribbon.js`, `side.js`, `index.
 - Is what matters seen first on a small laptop (1280 × 720), and does it work by touch and by keyboard alone?
 - Compare it with the best tools you know for this many parts, and say what they do better.
 
+The graphs are the newest part (`scope.js`: probes, an oscilloscope, phase portraits, CSV). Check that reading changes nothing, that the times are right for machines, circuits, bars and robots, and that the numbers (mean, rms, frequency) hold for awkward signals.
+
 **E. Additions.** What physics, parts, sensors, examples or links between levels are missing? Rank them by value against effort. For each one, name the governing equation, a method fast enough for 60 fps, and a test with a known answer.
 
 ## What you can run
 
-- `node check-robots.mjs`, `check-robots-body.mjs`, `check-stuff.mjs`, `check-burn.mjs`, `check-maker.mjs`, `check-pc16.mjs` and `check-parts.mjs` in `mechanics-builder/`, and `node check-elements.mjs` in `scale-levels/sandbox/`. They need no network.
+- `node check-robots.mjs`, `check-robots-body.mjs`, `check-stuff.mjs`, `check-burn.mjs`, `check-maker.mjs`, `check-pc16.mjs`, `check-parts.mjs` and `check-precise.mjs` in `mechanics-builder/`, and `node check-elements.mjs` and `check-saves.mjs` in `scale-levels/sandbox/`. They need no network.
 - The pages need a local web server and the internet (Desmos and KaTeX load from their own sites). If your environment blocks that, say so and review by reading.
 
 ## How to answer

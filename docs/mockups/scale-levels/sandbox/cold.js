@@ -640,9 +640,9 @@
         b = 1 / (1 + g * g),
         t0 = performance.now(),
         want = (dtR * o.warp) / h + (this.left ?? 0),
-        n = Math.min(60, Math.floor(want));
-      this.left = Math.min(1, want - n);
-      this.slowed = false;
+        n = Math.floor(want);
+      this.left = want - n;
+      let did = n;
       if (o.cool) {
         // a hundred times colder every second you watch
         const goal = 0.4 * this.Tc();
@@ -697,10 +697,11 @@
         if (o.edge) this.leak(h);
         if (o.K3) this.recombine(h);
         if (stop && it < n - 1) {
-          this.slowed = true;
+          did = it + 1; // the clock runs slower instead of the page stuttering
           break;
         }
       }
+      if (n) SB.kept(this, did / n);
       if (this.gun) this.shoot();
       if (this.again && this.t > this.again[0]) this.again[1]();
     },
@@ -1150,7 +1151,7 @@
       return `${(Math.hypot(dx, dy) * 2e6).toFixed(1)} mm/s for atoms`;
     },
     clock() {
-      return `1 s on screen = ${this.o.warp.toFixed(2)} ms${this.slowed ? " (slowed to keep up)" : ""}`;
+      return `1 s on screen = ${(this.o.warp * (this.pace ?? 1)).toFixed(2)} ms${SB.late(this)}`;
     },
     env() {
       const re = (k) => (v) => {

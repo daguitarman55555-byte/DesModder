@@ -554,6 +554,7 @@ function drawOverlay(dtSim) {
     Holes.draw(m);
     Assemble.draw(m);
     Joints.draw(m);
+    Scope.frame(m);
   } catch (e) {
     console.warn("overlay:", e.stack ?? e);
   }
@@ -1201,9 +1202,11 @@ function drawMotorFields(m) {
     octx.stroke();
   }
 }
+/** has this motor a rotor of its own, or is it geared straight to the wheels? */
+const turnsAlone = (p) => p.props.mr > 0 && p.props.rr > 0;
 /** how far a motor's rotor has turned from its housing, counterclockwise */
 function motorTurn(p, host) {
-  if (p.props.Im) return q[coordIndex(p.id, "al")];
+  if (turnsAlone(p)) return q[coordIndex(p.id, "al")];
   const x = q[sys.coords.findIndex((cc) => cc.part === host.id)];
   return host.props.Rb
     ? -x * (host.props.Rb / host.props.rw)

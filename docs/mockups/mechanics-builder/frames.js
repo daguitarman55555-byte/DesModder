@@ -610,6 +610,7 @@ const Frames = (() => {
           if (h < 1e-9) continue;
           B.owe -= h;
           if (!B.bad && !B.step(h, W)) B.bad = true;
+          Scope.inner("frame", B.owe - ahead, B);
         }
         cut = i < n - 1 && performance.now() - t0 > 14;
       }
@@ -623,6 +624,7 @@ const Frames = (() => {
       if (!B.n || soft.some(([q]) => q === B)) continue;
       if (rests(B)) {
         B.owe = 0;
+        Scope.inner("frame", -ahead, B);
         continue;
       }
       B.E0 ??= B.energy(g).reduce((a, b) => a + b);
@@ -639,6 +641,7 @@ const Frames = (() => {
         }
         B.owe = Math.max(0, B.owe - due / n);
         if (!B.step(due / n, W)) B.bad = true;
+        Scope.inner("frame", B.owe - ahead, B);
       }
       if (B.bad && !B.told) {
         B.told = true;
@@ -770,6 +773,7 @@ const Frames = (() => {
   }
   /** motors of the circuit turn their crank in step with the current */
   let owe = 0;
+  let ahead = 0;
   function withMotors(h) {
     if (!net.motors) return;
     for (const B of net.bodies)
@@ -782,8 +786,9 @@ const Frames = (() => {
       }
     owe += h;
     if (owe >= 1 / 700) {
+      ahead = h; // this step of the circuit's is not in the graphs yet
       step(owe);
-      owe = 0;
+      owe = ahead = 0;
     }
   }
   /** what is pulled past its strength gives way */
@@ -1428,6 +1433,22 @@ const Frames = (() => {
     net.at.get(c.id)?.body ??
     net.of.get(c.id)?.[0]?.[0] ??
     net.at.get(`${c.id}#0.0`)?.body;
+  /** a joint's or a bar's middle: [x, y, vx, vy] now, or null */
+  function motion(c) {
+    const o = net.at.get(c.id);
+    if (o) {
+      const { x1, v } = o.body,
+        k = 2 * o.i;
+      return [x1[k], x1[k + 1], v[k], v[k + 1]];
+    }
+    const s = net.of.get(c.id);
+    if (!s?.length || !s[0][0]?.x1) return null;
+    const [B, i] = s[s.length >> 1],
+      { a, b } = B.sticks[i] ?? {};
+    if (a === undefined) return null;
+    const mid = (A, k) => (A[2 * a + k] + A[2 * b + k]) / 2;
+    return [mid(B.x1, 0), mid(B.x1, 1), mid(B.v, 0), mid(B.v, 1)];
+  }
   function live(c, out) {
     if (!has(c)) return;
     const S = c.S ?? {},
@@ -1537,6 +1558,8 @@ const Frames = (() => {
       .filter((c) => c.type === "crank")
       .map((c, i) => ({ key: "crank:" + c.id, name: `Crank ${i + 1}` }));
   return {
+    motion,
+    bodyOf,
     TYPES,
     STICK,
     STOCK,

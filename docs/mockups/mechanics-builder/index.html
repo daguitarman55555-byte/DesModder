@@ -204,7 +204,14 @@
       .rpage {
         display: flex;
         padding: 5px 6px 3px;
-        overflow: hidden;
+        overflow-x: auto;
+        overflow-y: hidden;
+        scrollbar-width: thin;
+      }
+      .part:focus-visible,
+      .fold:focus-visible {
+        outline: 2px solid var(--blue, #2563eb);
+        outline-offset: -2px;
       }
       #ribbon.small #shelf {
         position: absolute;
@@ -542,7 +549,7 @@
       #liveBox {
         position: absolute;
         left: 10px;
-        bottom: 10px;
+        bottom: calc(var(--dock, 0px) + 10px);
         z-index: 5;
         max-height: 45%;
         overflow: auto;
@@ -775,7 +782,7 @@
       #toast {
         position: absolute;
         left: 50%;
-        bottom: 18px;
+        bottom: calc(var(--dock, 0px) + 18px);
         transform: translateX(-50%);
         background: #2d3748;
         color: #fff;
@@ -788,6 +795,104 @@
       }
       #toast.show {
         opacity: 0.95;
+      }
+      #scope {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: var(--dock);
+        display: flex;
+        flex-direction: column;
+        background: #fff;
+        border-top: 1px solid var(--line);
+        z-index: 6;
+      }
+      #scope[hidden] {
+        display: none;
+      }
+      #scope header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px 10px;
+        padding: 4px 10px;
+        background: var(--soft);
+        border-bottom: 1px solid var(--line);
+        font-size: 12px;
+      }
+      #scope header span {
+        flex: 1;
+      }
+      #scope button {
+        padding: 2px 8px;
+        font-size: 12px;
+      }
+      #scope button.on,
+      .measure button[aria-pressed="true"],
+      #graphs[aria-pressed="true"] {
+        background: var(--tint);
+        border-color: var(--blue);
+        color: var(--blue);
+      }
+      .sbody {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+      }
+      .sbody canvas {
+        flex: 1;
+        min-width: 0;
+        width: 0;
+        height: 100%;
+        cursor: crosshair;
+      }
+      .slist {
+        width: 250px;
+        overflow: auto;
+        padding: 6px 8px;
+        border-left: 1px solid var(--line);
+        scrollbar-width: thin;
+      }
+      .probe {
+        display: grid;
+        grid-template-columns: 18px 1fr auto;
+        gap: 1px 6px;
+        align-items: center;
+        margin-bottom: 7px;
+        font-size: 12px;
+      }
+      .probe i {
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        color: #fff;
+        font:
+          bold 10px/16px system-ui,
+          sans-serif;
+        text-align: center;
+      }
+      .probe b {
+        font-weight: 600;
+      }
+      .probe small {
+        grid-column: 2 / 4;
+        color: #4a5568;
+        font-variant-numeric: tabular-nums;
+      }
+      #scope .probe button {
+        border-color: transparent;
+        padding: 0 5px;
+      }
+      .measure button {
+        margin: 0 5px 5px 0;
+        padding: 3px 9px;
+        font-size: 12px;
+      }
+      @media (max-width: 860px) {
+        .slist {
+          width: 150px;
+        }
       }
       #hint {
         position: absolute;
@@ -1104,7 +1209,7 @@
             )
           );
         }
-        precise = null;
+        preciseStop();
         q = Float64Array.from(
           sys.coords.map(
             (c) =>
@@ -2928,7 +3033,7 @@
         } else if (type === "rope") {
           const st = ropeStopAt(at, true);
           if (!st) return toast("Start the rope on a pivot, a body or a disk.");
-          ropeDraft = { stops: [st] };
+          ropeDraft = { stops: [st], spot: -1, to: null };
           toast(
             "Rope: click each guide pulley or disk it runs over, then where it ends. Enter finishes, Esc cancels."
           );
@@ -2954,7 +3059,7 @@
             parent: c.id,
             props:
               c.type === "slider"
-                ? { ox: 0, oy: 0, Im: 0.5, bm: 0.1 }
+                ? { ox: 0, oy: 0, mr: 0.5 * c.props.m, rr: 0.28, bm: 0.05 }
                 : { ox: to.ox, oy: to.oy, rho: c.props.rw },
           });
           if (c.type === "cart") state[`${p.id}:Q`] = { q: 0, w: 0 };
@@ -3151,6 +3256,38 @@
         rebuild({ equations: false });
         return { id: a.id, at: posOf(a.id) };
       }
+      /** without a drag: the tile is pressed, then each place it goes to */
+      function startRope() {
+        ropeDraft = { stops: [], spot: -1, to: null };
+        calcHost.focus?.();
+        toast(
+          "Rope: click where it starts, each pulley or disk it runs over, then its end. Or: arrow keys to choose, Space to tie, Enter to finish, Esc to cancel."
+        );
+      }
+      /** what a rope can be tied to, from left to right */
+      const ropeSpots = () =>
+        parts
+          .filter(
+            (p) =>
+              p.type === "idler" ||
+              isBob(p) ||
+              p.type === "slider" ||
+              p.type === "anchor"
+          )
+          .map((p) => ({ id: p.id, at: posOf(p.id) }))
+          .filter((s) => s.at)
+          .sort((a, b) => a.at[0] - b.at[0] || a.at[1] - b.at[1]);
+      function tieRope(st) {
+        const prev = ropeDraft.stops.at(-1);
+        if (prev && prev.id === st.id && prev.rim === st.rim)
+          return finishRope();
+        ropeDraft.stops.push(st);
+        toast(
+          ropeDraft.stops.length === 1
+            ? "Rope: it starts here. Now the next place."
+            : `Rope: ${ropeDraft.stops.length} stops. Click the next, or Enter to finish.`
+        );
+      }
       function finishRope() {
         const d = ropeDraft;
         ropeDraft = null;
@@ -3193,14 +3330,48 @@
         takeSnapshot();
         toast(`Rope tied: ${R.length.toFixed(3)} m, unstretched as drawn.`);
       }
-      window.addEventListener("keydown", (e) => {
-        if (!ropeDraft) return;
-        if (e.key === "Enter") finishRope();
-        if (e.key === "Escape") {
-          ropeDraft = null;
-          toast("Rope cancelled.");
-        }
-      });
+      window.addEventListener(
+        "keydown",
+        (e) => {
+          if (!ropeDraft || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName))
+            return;
+          const go = {
+              ArrowRight: 1,
+              ArrowDown: 1,
+              ArrowLeft: -1,
+              ArrowUp: -1,
+              Tab: e.shiftKey ? -1 : 1,
+            }[e.key],
+            spots = ropeSpots();
+          if (e.key === "Enter") finishRope();
+          else if (e.key === "Escape") {
+            ropeDraft = null;
+            toast("Rope cancelled.");
+          } else if (go && spots.length) {
+            const n = spots.length;
+            ropeDraft.spot =
+              ropeDraft.spot < 0 && go < 0
+                ? n - 1
+                : (ropeDraft.spot + go + n) % n;
+            ropeDraft.to = spots[ropeDraft.spot].at;
+          } else if (e.key === " " && spots[ropeDraft.spot])
+            tieRope(spots[ropeDraft.spot]);
+          else return;
+          e.preventDefault();
+          e.stopImmediatePropagation();
+        },
+        true
+      );
+      calcHost.addEventListener(
+        "pointermove",
+        (e) => {
+          if (!ropeDraft) return;
+          const m = toMath(e);
+          ropeDraft.to = [m.x, m.y];
+          ropeDraft.spot = -1;
+        },
+        true
+      );
       let drag = null;
       calcHost.addEventListener(
         "pointerdown",
@@ -3210,16 +3381,7 @@
             e.preventDefault();
             const m = toMath(e);
             const st = ropeStopAt([m.x, m.y], true);
-            if (st) {
-              const prev = ropeDraft.stops[ropeDraft.stops.length - 1];
-              if (prev.id === st.id && prev.rim === st.rim) finishRope();
-              else {
-                ropeDraft.stops.push(st);
-                toast(
-                  `Rope: ${ropeDraft.stops.length} stops. Click the next, or Enter to finish.`
-                );
-              }
-            }
+            if (st) tieRope(st);
             return;
           }
           if (circuitDown(e)) return;
@@ -3979,13 +4141,15 @@
           Robots.mark();
           for (let i = 0; i < steps; i++) {
             if (ckt.board) stepCircuit(h);
-            if (!N.n) continue;
-            const r = P.rk4(q, w, h);
-            Win += r[0];
-            Wloss += r[1];
-            // a pulley that lands or goes slack swaps q, w and P under us
-            if (sys.ideal.length) pulleyTrip(h);
-            if (sys.fragile.length) breakCheck();
+            if (N.n) {
+              const r = P.rk4(q, w, h);
+              Win += r[0];
+              Wloss += r[1];
+              // a pulley that lands or goes slack swaps q, w and P under us
+              if (sys.ideal.length) pulleyTrip(h);
+              if (sys.fragile.length) breakCheck();
+            }
+            Scope.step(t + (i + 1) * h);
           }
           // recoils that repeat on their own
           for (const p of parts)
@@ -4164,7 +4328,9 @@
     <script src="joints.js"></script>
     <script src="move.js"></script>
     <script src="assemble.js"></script>
+    <script src="../scale-levels/sandbox/save-check.js"></script>
     <script src="ease.js"></script>
+    <script src="scope.js"></script>
     <script src="ribbon.js"></script>
   </body>
 </html>

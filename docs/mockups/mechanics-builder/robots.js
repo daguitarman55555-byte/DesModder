@@ -525,6 +525,8 @@ const Robots = (() => {
         bot.act(H);
       }
       world.step(H);
+      // the bodies stand where they were as this step began, until they are placed again
+      Scope.inner("robot", owe - k * H);
       for (const T of world.trees)
         for (const b of T.bodies) b.F[0] = b.F[1] = b.F[2] = 0;
       if (hand) pull();
@@ -543,6 +545,8 @@ const Robots = (() => {
         );
       }
     }
+    Scope.inner("robot", owe);
+    for (const B of Frames.net.shared ?? []) Scope.inner("frame", owe, B);
     ms = performance.now() - t0;
   }
   /** the bars and blocks a robot is close to, and the blocks those lean on */
@@ -675,7 +679,22 @@ const Robots = (() => {
     for (const c of ckt.comps) if (isPiece(c)) c.S = undefined;
   }
   const isBolted = (c) => isJoint(c) && !c.S?.q?.on.length;
+  /** where a piece is and how fast it goes: [x, y, vx, vy] */
+  function motion(c) {
+    const T = c.S?.tree;
+    if (!T?.n) return null;
+    const b =
+      c.S.q?.b ??
+      c.S.q?.on?.find((s) => s.b)?.b ??
+      (isPiece(c) ? null : T.bodies[0]);
+    if (!b?.Jx) return null;
+    const [x, y] = isPiece(c) ? poseOf(c) : [b.X, b.Y];
+    let om = 0;
+    for (let i = 0; i < T.n; i++) om += b.Jw[i] * T.v[i];
+    return [x, y, b.vx - om * (y - b.Y), b.vy + om * (x - b.X)];
+  }
   return {
+    motion,
     leansOn,
     mark,
     PARTS,
@@ -2059,7 +2078,7 @@ while True:
         eye = at("sonar", -9, -9, { far: 2 }),
         drv = at("driver", 12, 2.5),
         bat = at("battery", 19, 8, { eps: 12, r: 0.1 }, 3),
-        mo = at("motor", 21, 1, { K: 0.05, J: 0.002, R: 1 }),
+        mo = at("motor", 21, 1, { K: 0.05, mf: 0.1, R: 1 }),
         g1 = at("ground", 12, -3),
         g2 = at("ground", 19, 4),
         res = at("resistor", 9, -4, { R: 150 }),

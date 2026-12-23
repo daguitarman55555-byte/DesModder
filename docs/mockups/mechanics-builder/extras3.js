@@ -340,7 +340,7 @@ function isolate(ids) {
         }
         // a motor geared to the wheels needs its cart to roll; one with its own
         // rotor runs on a bench
-        if (p.type === "motor" && !(p.props.Im > 0)) continue;
+        if (p.type === "motor" && !turnsAlone(p)) continue;
         c.parent = fixed.get(host.id);
       } else continue;
     }

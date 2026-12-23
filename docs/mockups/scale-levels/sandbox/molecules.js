@@ -265,7 +265,7 @@
       },
     ],
     clock() {
-      return `1 s on screen = ${this.o.warp.toFixed(2)} ps${this.slowed ? " (slowed to keep up)" : ""}`;
+      return `1 s on screen = ${(this.o.warp * (this.pace ?? 1)).toFixed(2)} ps${SB.late(this)}`;
     },
     env() {
       return [
@@ -1082,10 +1082,9 @@
         this.dt = Math.min(0.002, 0.008 / Math.sqrt(v2));
       }
       if (this.flashed > 0) this.flashed -= dtR;
-      const n = Math.min(
-          250,
-          Math.max(1, Math.round((dtR * this.o.warp) / this.dt))
-        ),
+      // time too short for a step waits for the next frame
+      const want = (dtR * this.o.warp + (this.owe ?? 0)) / this.dt,
+        n = Math.floor(want + 1e-9),
         h = this.dt,
         lid = this.walls.find((w) => w.piston);
       if (this.E0 == null) {
@@ -1094,10 +1093,12 @@
       }
       const t0 = performance.now(),
         bonds = this.mols.some((m) => m.cons.length);
-      this.slowed = false;
+      this.owe = Math.max(0, want - n) * h; // in ps: the step may change
+      let did = n;
       for (let it = 0; it < n; it++) {
+        // the clock slows down instead of the page stuttering
         if (it > 0 && performance.now() - t0 > Math.min(10, SB.slice ?? 10)) {
-          this.slowed = true; // the clock slows down instead of the page stuttering
+          did = it;
           break;
         }
         const old = bonds ? this.a.map((p) => [p.x, p.y]) : null;
@@ -1166,6 +1167,7 @@
         // a reaction may have made something faster: the step is chosen anew
         if (chain && this.react()) {
           this.t += h;
+          did = it + 1;
           break;
         }
         if (this.o.thermo && this.o.ramp)
@@ -1176,6 +1178,7 @@
         if (bot && top) this.pres.push((bot.F + top.F) / 20); // force per length on the floor and the lid
         if (this.pres.length > 5000) this.pres.shift();
       }
+      if (n) SB.kept(this, did / n);
       if ((this.tick = (this.tick ?? 0) + 1) % 6 === 0) {
         this.ionise();
         this.phases();

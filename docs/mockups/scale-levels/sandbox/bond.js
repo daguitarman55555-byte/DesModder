@@ -124,7 +124,7 @@
       },
     ],
     clock() {
-      return `1 s on screen = ${SB.si(this.o.warp * 1e-15, "s")}${this.slowed ? " (slowed to keep up)" : ""}`;
+      return `1 s on screen = ${SB.si(this.o.warp * (this.pace ?? 1) * 1e-15, "s")}${SB.late(this)}`;
     },
     env() {
       return [
@@ -173,8 +173,9 @@
       );
       this.re = new Float64Array(N);
       this.im = new Float64Array(N);
-      this.absL = this.absR = this.absM = 0;
-      this.owe = 0;
+      this.fresh();
+      this.owe = this.left = 0;
+      this.pace = 1;
       this.t = 0;
       this.launched = null;
       this.build();
@@ -182,6 +183,11 @@
     clear() {
       this.pieces = [];
       this.grid();
+    },
+    opened() {
+      const no = this.pieces.find((p) => !Object.hasOwn(PIECE, p?.k));
+      if (no) throw Error("a piece in it is not known here");
+      this.build();
     },
     V0(p, x) {
       // one piece's potential in hartree at x (a0); its parameters are in eV and nm
@@ -274,21 +280,23 @@
         im[i] = b * wa[i];
       }
     },
+    /*
+     * Asked for = done + owed (less than one step) + left out. Only steps that were taken pay the
+     * debt; what a frame has no time for is written down in `left`, and the clock says so.
+     */
     step(dt) {
       if (!this.re) this.grid();
+      const asked = (dt * this.o.warp * 1e-15) / TAU / this.dt;
       // time too short for a whole step is kept for the next frame, so a slow clock still runs true
-      this.owe = (this.owe || 0) + (dt * this.o.warp * 1e-15) / TAU / this.dt;
-      const steps = Math.min(400, Math.floor(this.owe + 1e-9));
-      this.owe = steps < 400 ? Math.max(0, this.owe - steps) : 0;
+      this.owe = (this.owe || 0) + asked;
+      const steps = Math.floor(this.owe + 1e-9);
       const { re, im, kc, ks } = this;
       const t0 = performance.now();
-      this.slowed = false;
-      for (let s = 0; s < steps; s++) {
+      let done = 0;
+      for (; done < steps; done++) {
         // a frame budget: past 14 ms the clock runs slower rather than the page stuttering
-        if ((s & 7) === 7 && performance.now() - t0 > (SB.slice ?? 14)) {
-          this.slowed = true;
+        if ((done & 7) === 7 && performance.now() - t0 > (SB.slice ?? 14))
           break;
-        }
         this.halfV();
         fft(re, im, false);
         for (let j = 0; j < N; j++) {
@@ -300,6 +308,14 @@
         this.halfV();
         this.t += this.dt;
       }
+      this.owe = Math.max(0, this.owe - steps);
+      this.left = (this.left || 0) + steps - done;
+      if (steps) SB.kept(this, done / steps);
+    },
+    /** a new run: nothing has been absorbed or found yet */
+    fresh() {
+      this.absL = this.absR = this.absM = 0;
+      this.led = null;
     },
     norm() {
       let n = 0;
@@ -313,7 +329,6 @@
         this.re[i] /= n;
         this.im[i] /= n;
       }
-      this.absL = this.absR = this.absM = 0;
     },
     eigen(k) {
       // the k-th eigenstate of the finite-difference Hamiltonian: Sturm bisection, then inverse iteration
@@ -386,6 +401,7 @@
           this.im[i] = 0;
         }
         this.renorm();
+        this.fresh();
         this.eig = [a.E, b.E];
         this.launched = null;
       }
@@ -403,6 +419,7 @@
         this.im[i] += g * Math.sin(ph);
       }
       this.renorm();
+      this.fresh();
       this.launched = had ? null : { E, k0, sk: 1 / (2 * sx) };
     },
     measure(p) {
@@ -416,12 +433,26 @@
         p.msg = "nothing is left in the box to find";
         return;
       }
-      const click = Math.random() < P / n;
+      const click = Math.random() < P / n,
+        q = click ? P / n : 1 - P / n;
       for (let i = 0; i < N; i++)
         if (inW(this.x[i]) !== click) {
           this.re[i] = 0;
           this.im[i] = 0;
         }
+      /*
+       * From here on ψ and the counters are about the runs that came out this way: the particle was
+       * still there, and was found as it was. What had happened to the others is kept in `led`, as
+       * shares of all runs: w is the share that is still being followed.
+       */
+      const L = (this.led ??= { w: 1, L: 0, R: 0, M: 0, other: 0, times: 0 });
+      L.L += L.w * this.absL;
+      L.R += L.w * this.absR;
+      L.M += L.w * this.absM;
+      L.other += L.w * n * (1 - q);
+      L.w *= n * q;
+      L.times++;
+      this.absL = this.absR = this.absM = 0;
       this.renorm();
       p.msg = `${click ? "click: it is here" : "no click: it is elsewhere"} (chance was ${((100 * P) / n).toFixed(1)}%)`;
       this.launched = null;
@@ -783,6 +814,7 @@
         Tx = this.exactT(),
         tot = e.norm + this.absL + this.absR + this.absM;
       let h = `<h3>Quantum in 1D, built by you</h3><table>
+        ${this.led ? `<tr><td colspan="2"><b>since the last measurement</b></td></tr>` : ""}
         <tr><td>still in the box</td><td class="num">${e.norm.toFixed(6)}</td></tr>
         <tr><td>absorbed at the left · right edge</td><td class="num">${this.absL.toFixed(6)} · ${this.absR.toFixed(6)}</td></tr>
         ${this.absM ? `<tr><td>taken by the absorber</td><td class="num">${this.absM.toFixed(6)}</td></tr>` : ""}
@@ -791,6 +823,20 @@
         <tr><td>$\\left\\langle x\\right\\rangle$ · $\\Delta x$</td><td class="num">${(e.x / NM).toFixed(4)} · ${(e.dx / NM).toFixed(4)} nm</td></tr>
         <tr><td>$\\frac{\\Delta x\\,\\Delta p}{\\hbar/2}$, never below 1</td><td class="num">${(2 * e.dx * e.dp).toFixed(4)}</td></tr>
         <tr><td>time</td><td class="num">${SB.si(this.t * TAU, "s")}</td></tr></table>`;
+      const l = this.led;
+      if (l) {
+        const f = (v) => v.toFixed(6),
+          L = l.L + l.w * this.absL,
+          R = l.R + l.w * this.absR,
+          M = l.M + l.w * this.absM;
+        h += `<h3>Of all the runs since it was set up</h3><table>
+        <tr><td>followed here, still in the box</td><td class="num">${f(l.w * e.norm)}</td></tr>
+        <tr><td>absorbed at the left · right edge</td><td class="num">${f(L)} · ${f(R)}</td></tr>
+        ${M ? `<tr><td>taken by the absorber</td><td class="num">${f(M)}</td></tr>` : ""}
+        <tr><td>came out the other way when measured</td><td class="num">${f(l.other)}</td></tr>
+        <tr><td>all of them</td><td class="num">${(l.w * e.norm + L + R + M + l.other).toFixed(10)}</td></tr></table>
+        <p class="note">Measured ${l.times === 1 ? "once" : `${l.times} times`}. A measurement leaves only the runs in which the particle was still there and was found as it was, so their chances are counted from 1 again.</p>`;
+      }
       if (Tx !== null) {
         const done = this.absL + this.absR > 0.98;
         h += `<h3>Transmission</h3><table><tr><td>exact, averaged over the packet's momenta</td><td class="num">${Tx.toFixed(6)}</td></tr>

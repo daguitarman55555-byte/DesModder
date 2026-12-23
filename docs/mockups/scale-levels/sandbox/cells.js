@@ -233,7 +233,7 @@
     clock() {
       if (this.boom)
         return `1 s on screen = ${SB.si(this.boom.T / 4, "s")}, to see the bubble`;
-      return `1 s on screen = ${this.o.warp.toFixed(2)} s (real time ×${this.o.warp.toFixed(2)})`;
+      return `1 s on screen = ${(this.o.warp * (this.pace ?? 1)).toFixed(2)} s (real time ×${(this.o.warp * (this.pace ?? 1)).toFixed(2)})${SB.late(this)}`;
     },
     eta(T) {
       return this.o.etaW ? etaWater(T) : this.o.eta;
@@ -598,7 +598,6 @@
       const T0 = dt * this.o.warp;
       const f0 = this.f.find((f) => f.k === "laserpop" && this.t >= f.at);
       if (f0) this.pop(f0);
-      if (this.o.osmosis) this.soak(T0);
       if (!this.p.length) {
         this.t += T0;
         return;
@@ -606,18 +605,20 @@
       let amin = Infinity;
       for (const q of this.p) if (q.a >= 20e-9) amin = Math.min(amin, q.a);
       const Dmax = (KB * this.o.T) / (6 * Math.PI * this.eta(this.o.T) * amin),
-        n = Math.min(
-          40,
-          Math.max(1, Math.ceil((2 * Dmax * T0) / (0.25 * amin) ** 2))
-        ),
+        // a step may carry the smallest of them a quarter of its size, however many that takes
+        n = Math.max(1, Math.ceil((2 * Dmax * T0) / (0.25 * amin) ** 2)),
         h = T0 / n;
       // when 14 ms are gone the clock runs slower rather than the page stuttering
       const t0 = performance.now();
-      for (let it = 0; it < n; it++) {
+      let did = 0;
+      while (did < n) {
         this.sub(h);
         this.t += h;
+        did++;
         if (performance.now() - t0 > (SB.slice ?? 14)) break;
       }
+      if (T0 > 0) SB.kept(this, did / n);
+      if (this.o.osmosis) this.soak(did * h);
       for (const f of this.f) if (f.flash > 0) f.flash -= dt;
       for (const q of this.p)
         if (q.open && this.t > q.open) {

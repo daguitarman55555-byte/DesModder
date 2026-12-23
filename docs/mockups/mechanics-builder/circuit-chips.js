@@ -1247,12 +1247,12 @@ const CIRCUIT_PRESETS = {
         ["l1", "lamp", -14, 12, { P: 6, V: 8 }],
         // falling water turns a wheel
         ["tap", "tap", 2, 21, { flow: 6 }],
-        ["g2", "turbine", 0.8, 11, { K: 1.5, Rt: 0.45, J: 0.05 }],
+        ["g2", "turbine", 0.8, 11, { K: 1.5, Rt: 0.45, mf: 0.5 }],
         ["l2", "lamp", 0.8, 6, { P: 4, V: 8 }],
         // sunlight frees charge
         ["s", "solar", 13, 17, { area: 300 }],
         ["sw", "switch", 10, 12.5, {}, { r: 3 }],
-        ["m", "motor", 13, 8, { K: 0.05, J: 0.002, R: 2 }],
+        ["m", "motor", 13, 8, { K: 0.05, mf: 0.1, R: 2 }],
         // plutonium's heat
         ["t", "teg", 13, 2, { life: 87.7 }],
         ["a", "ammeter", 9, -2],
@@ -1279,7 +1279,7 @@ const CIRCUIT_PRESETS = {
       [
         // falling water makes the power, a battery keeps it even
         ["tap", "tap", -19.2, 14, { flow: 6 }],
-        ["g", "turbine", -18, 0, { K: 0.6, Rt: 0.45, J: 0.05 }, { r: 3 }],
+        ["g", "turbine", -18, 0, { K: 0.6, Rt: 0.45, mf: 0.5 }, { r: 3 }],
         ["d", "diode", -14, 10],
         ["b", "battery", -9, 0, { eps: 5, r: 0.2 }, { r: 3 }],
         ["gn", "ground", -9, -12],
@@ -1421,13 +1421,13 @@ const CIRCUIT_PRESETS = {
           "motor",
           48,
           -5,
-          { K: 0.3, ratio: 12, J: 0.002, R: 8 },
+          { K: 0.3, ratio: 12, mf: 0.1, R: 8 },
           { link: `${p.id}:s` },
         ],
         ["g2", "ground", 50, -12],
         // falling water keeps both batteries charged
         ["tap", "tap", 66.8, 10, { flow: 6 }],
-        ["gen", "turbine", 68, -4, { K: 3, Rt: 0.45, J: 0.05 }, { r: 3 }],
+        ["gen", "turbine", 68, -4, { K: 3, Rt: 0.45, mf: 0.5 }, { r: 3 }],
         ["dg", "diode", 56, -16, {}, { r: 2 }],
         // sensors at both ends of the load's way, side by side in the circuit
         ["five", "battery", 34, 17, { eps: 5 }, { r: 2 }],

@@ -351,7 +351,7 @@
       },
     ],
     clock() {
-      return `1 s on screen = ${SB.si(this.warp(), "s")}${this.o.auto ? " (follows the fastest)" : ""}${this.slowed ? " (slowed to keep up)" : ""}`;
+      return `1 s on screen = ${SB.si(this.warp() * (this.pace ?? 1), "s")}${this.o.auto ? " (follows the fastest)" : ""}${SB.late(this)}`;
     },
     warp() {
       if (!this.o.auto) return this.o.warp;
@@ -759,12 +759,10 @@
       let left = T,
         it = 0;
       const t0 = performance.now();
-      this.slowed = false;
-      while (left > 0 && it++ < 3000 && this.b.length) {
-        if (performance.now() - t0 > (SB.slice ?? 14)) {
-          this.slowed = true; // the clock runs slower instead of the page stuttering
+      while (left > 0 && this.b.length) {
+        // the clock runs slower instead of the page stuttering
+        if ((it++ & 7) === 7 && performance.now() - t0 > (SB.slice ?? 14))
           break;
-        }
         let h = left;
         const C = this.b.filter((p) => p.Z);
         for (let i = 0; i < C.length; i++)
@@ -791,7 +789,7 @@
               Math.max(0.5, 0.2 * this.nearR(p)) /
                 (Math.hypot(p.px, p.py) / this.En(p) + 1e-12)
             );
-        h = Math.max(h, T / 3000, 1e-4);
+        h = Math.min(left, Math.max(h, T / 3000, 1e-4));
         this.kick(C, h / 2);
         for (const p of this.b) {
           const E = this.En(p);
@@ -805,6 +803,7 @@
         this.t += h * FMC;
         this.contacts();
       }
+      if (T > 0) SB.kept(this, this.b.length ? 1 - left / T : 1);
       // decays whose time has come, and particles that left
       for (const p of [...this.b])
         if (p.tD !== undefined && this.t >= p.tD && this.b.includes(p))

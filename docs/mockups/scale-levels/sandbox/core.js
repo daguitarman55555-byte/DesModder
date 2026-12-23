@@ -41,6 +41,16 @@ SB.si = (x, unit, d = 3) => {
     if (a >= f * 0.9995) return `${+(x / f).toPrecision(d)} ${p}${unit}`;
   return `${fmtE(x, d)} ${unit}`;
 };
+/*
+ * How much of the time asked for a level really worked out: share is 1 when it kept up. The clock
+ * shows the speed it runs at (smoothed over some frames), not the speed that was asked for.
+ */
+SB.kept = (B, share) => {
+  B.slowed = share < 1 - 1e-9;
+  const p = 0.9 * (B.pace ?? 1) + 0.1 * Math.max(0, Math.min(1, share));
+  B.pace = !B.slowed && p > 0.99 ? 1 : p;
+};
+SB.late = (B) => ((B.pace ?? 1) < 0.99 ? " (slowed to keep up)" : "");
 SB.P = (W, H, s) => (x, y) => [W / 2 + x * s, H / 2 - y * s];
 SB.arrow = (c, x1, y1, x2, y2, col = "#1a202c", w = 1.6) => {
   const a = Math.atan2(y2 - y1, x2 - x1),

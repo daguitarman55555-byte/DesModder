@@ -1622,6 +1622,7 @@
       BO.re.set(v.re ?? v);
       v.im ? BO.im.set(v.im) : BO.im.fill(0);
       BO.renorm();
+      BO.fresh();
       if (E) BO.eig = E;
       BO.launched = null;
     };

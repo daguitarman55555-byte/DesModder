@@ -268,7 +268,6 @@
     t: 0,
     heat: 0,
     E0: 0,
-    slowed: false,
     items: [
       ...Object.entries(T).map(([k, v]) => ({
         k,
@@ -333,7 +332,7 @@
     ],
     presets: [],
     clock() {
-      return `1 s on screen = ${span(this.o.warp * 86400)}${this.slowed ? " (slowed to keep up)" : ""}`;
+      return `1 s on screen = ${span(this.o.warp * (this.pace ?? 1) * 86400)}${SB.late(this)}`;
     },
     env() {
       return [
@@ -966,8 +965,8 @@
         n = 0;
       const w1 = 1 / (2 - 2 ** (1 / 3)),
         w0 = 1 - 2 * w1;
-      this.slowed = false;
-      const t0 = performance.now();
+      const all = left,
+        t0 = performance.now();
       while (left > 0) {
         this.fate();
         const M = this.massive();
@@ -1005,11 +1004,10 @@
         this.contacts();
         if (this.g) break;
         // past 14 ms of work the clock slows for this frame rather than the page stuttering
-        if (++n > 1500 || ((n & 7) === 0 && performance.now() - t0 > 14)) {
-          this.slowed = true;
-          break;
-        }
+        if ((++n & 7) === 0 && performance.now() - t0 > 14) break;
       }
+      // a collision hands the rest of the frame to the rubble, which is not lateness
+      if (all > 0) SB.kept(this, this.g ? 1 : 1 - left / all);
       if (this.o.trails)
         for (const p of this.b) {
           if (p.test && p.k === "dust") continue;
@@ -1382,7 +1380,7 @@
       let left = dt * this.o.warp * 86400,
         h = Infinity;
       for (let i = 0; i < g.n; i++) h = Math.min(h, 0.12 / Math.sqrt(g.w2[i]));
-      this.slowed = false;
+      const all = left;
       // the last step ended with the forces this one begins with, unless something was moved
       const mark = () => {
         let q = this.b.length;
@@ -1418,11 +1416,9 @@
         this.heat += ((P0 + g.P) * s) / 2;
         left -= s;
         this.t += s;
-        if (performance.now() - t0 > 11) {
-          this.slowed = true;
-          break;
-        }
+        if (performance.now() - t0 > 11) break;
       }
+      if (all > 0) SB.kept(this, 1 - left / all);
       g.mark = mark();
       this.sweep();
       if (this.o.trails)

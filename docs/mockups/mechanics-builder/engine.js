@@ -3822,18 +3822,18 @@ var MechEngine = (() => {
           def: 2e3,
           draw: true,
         },
-        I1: {
-          label: "first magnet turns: its inertia (0 = held level)",
-          unit: "kg\xB7m\xB2",
-          sym: (n) => `I_{${n}a}`,
+        r1: {
+          label: "first magnet turns: its radius (0 = held level)",
+          unit: "m",
+          sym: () => "",
           def: 0,
           structural: true,
           min: 0,
         },
-        I2: {
-          label: "second magnet turns: its inertia",
-          unit: "kg\xB7m\xB2",
-          sym: (n) => `I_{${n}b}`,
+        r2: {
+          label: "second magnet turns: its radius (0 = held level)",
+          unit: "m",
+          sym: () => "",
           def: 0,
           structural: true,
           min: 0,
@@ -3886,11 +3886,20 @@ var MechEngine = (() => {
           sym: (n) => `K_{${n}}`,
           def: 0.5,
         },
-        Im: {
-          label: "rotor inertia (0 = geared straight to the wheels)",
-          unit: "kg\xB7m\xB2",
-          sym: (n) => `I_{${n}}`,
+        mr: {
+          label:
+            "rotor's mass, part of what carries it (0 = geared straight to the wheels)",
+          unit: "kg",
+          sym: () => "",
           def: 0,
+          structural: true,
+          min: 0,
+        },
+        rr: {
+          label: "rotor's radius",
+          unit: "m",
+          sym: () => "",
+          def: 0.28,
           structural: true,
           min: 0,
         },
@@ -4287,6 +4296,18 @@ var MechEngine = (() => {
         });
       return sym(key);
     };
+    const disk = (part, key, m2, r, label) =>
+      derived(
+        part,
+        key,
+        (m2 * r * r) / 2,
+        label,
+        "$\\frac{1}{2}mr^{2}$",
+        () => {
+          const x = (v) => fromDecimal(v);
+          return mulN(mul(x(m2), mul(x(r), x(r))), 0.5);
+        }
+      );
     const coord = (part, slot, letter, angle2, label) => {
       const k = number.get(part.id);
       const c = {
@@ -5007,8 +5028,17 @@ var MechEngine = (() => {
             break;
           const cid = carrierOf(part.parent);
           const ang = cid ? frames.get(cid).angle : [];
-          const own = (slot, tag, I2) => {
-            if (!part.props[I2]) return [];
+          const own = (slot, tag, r, on) => {
+            const R = part.props[r] ?? 0,
+              m2 = parts.find((p2) => p2.id === on)?.props.m ?? 0;
+            if (!(R > 0 && m2 > 0)) return [];
+            const I2 = disk(
+              part,
+              `I_{${k}${tag}}`,
+              m2,
+              R,
+              `magnet ${tag}'s inertia`
+            );
             const zc = coord(
               part,
               slot,
@@ -5018,16 +5048,14 @@ var MechEngine = (() => {
             );
             for (const key of ["q", "w", "z"])
               zc[key] = zc[key].replace(`{${k}}`, `{${k}${tag}}`);
-            T.push(
-              mul2(num(half), P2(part, I2), sq(add2(rateSum(ang), sym(zc.w))))
-            );
+            T.push(mul2(num(half), I2, sq(add2(rateSum(ang), sym(zc.w)))));
             if (part.props.bz)
               Dp.push(mul2(num(half), P2(part, "bz"), sq(sym(zc.w))));
             return [zc];
           };
-          const angA = [...ang, ...own("z1", "a", "I1")],
-            angB = [...ang, ...own("z2", "b", "I2")];
-          if (part.props.I1 || part.props.I2) {
+          const angA = [...ang, ...own("z1", "a", "r1", part.parent)],
+            angB = [...ang, ...own("z2", "b", "r2", part.other)];
+          if (angA.length + angB.length > 2 * ang.length) {
             Tnotes.push(
               `\\frac{1}{2}I_{${k}a}\\left(\\dot{\\chi}+\\dot{\\zeta}_{${k}a}\\right)^{2}+\\frac{1}{2}I_{${k}b}\\left(\\dot{\\chi}+\\dot{\\zeta}_{${k}b}\\right)^{2}\\text{: the magnets turning}`
             );
@@ -5064,7 +5092,8 @@ var MechEngine = (() => {
         }
         case "motor": {
           const host = parts.find((p2) => p2.id === part.parent);
-          const rotor = part.props.Im > 0 && frames.has(part.parent);
+          const mr = Math.min(part.props.mr ?? 0, host?.props.m ?? Infinity);
+          const rotor = mr > 0 && part.props.rr > 0 && frames.has(part.parent);
           const cart = coords.find(
             (c) =>
               c.part === part.parent && (c.slot === "x" || c.slot === "phi")
@@ -5085,7 +5114,7 @@ var MechEngine = (() => {
             T.push(
               mul2(
                 num(half),
-                P2(part, "Im"),
+                disk(part, `I_{${k}}`, mr, part.props.rr, "rotor's inertia"),
                 sq(add2(rateSum(frames.get(part.parent).angle), sym(al.w)))
               )
             );

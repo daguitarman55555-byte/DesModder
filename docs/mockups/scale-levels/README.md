@@ -328,3 +328,12 @@ choose, it takes a button: "Stand on it" on a planet sets g for every other leve
 `sandbox/build-free.mjs` works out the free atoms' energies for the chemistry level and keeps
 them in `dft-free.js` (about an hour, two processes; `--check` compares a few afresh). Without
 that table each thread solves them itself, which is slower.
+
+## Clocks and files (2026-12-22)
+
+- **No time is lost.** Every level does all the steps it owes. When a frame has no time for them, the level's
+  clock slows and the label shows the speed it really has (`SB.kept` and `SB.late` in `core.js`).
+- **The quantum wave** keeps a ledger of what was absorbed left, right and measured. Measuring no longer
+  wipes it: the panel shows “since the last measurement” and all runs since it was set up.
+- **Files** open whole or not at all (`save.js`, `save-check.js`). Unknown names, links to nothing, and
+  numbers that are not numbers are refused with the reason. `node sandbox/check-saves.mjs`: 52 checks.

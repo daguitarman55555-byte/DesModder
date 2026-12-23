@@ -348,7 +348,7 @@ CIRCUIT_PRESETS["Levels that work together"] = () => {
       ["er", "ground", -7, -10],
       ["q2", "nmos", -2, -3],
       ["e4", "ground", -2, -10],
-      ["mo", "motor", 4, 0, { K: 0.05, J: 0.002, R: 4 }],
+      ["mo", "motor", 4, 0, { K: 0.05, mf: 0.1, R: 4 }],
       ["b6", "battery", 9, -3, { eps: 6 }, { r: 3 }],
       ["e6", "ground", 9, -10],
       ["rb", "battery", 17, 18, { eps: 12 }, { r: 2 }],
