@@ -61,7 +61,7 @@ The graphs are the newest part (`scope.js`: probes, an oscilloscope, phase portr
 
 **E. Additions.** What physics, parts, sensors, examples or links between levels are missing? Rank them by value against effort. For each one, name the governing equation, a method fast enough for 60 fps, and a test with a known answer.
 
-The last audit is answered task by task in `mechanics-builder/THIRD_AUDIT_RESULTS.md`, with what was not tested.
+The last two audits are answered in `mechanics-builder/THIRD_AUDIT_RESULTS.md` and `mechanics-builder/FOURTH_AUDIT_RESULTS.md`, with speed before and after and what was not tested.
 
 ## What you can run
 

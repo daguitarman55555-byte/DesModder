@@ -55,7 +55,25 @@ var LevelFile = (() => {
    */
   const CELLS = 2048,
     BOHR = 5.29177210903e-11; // m
-  function bond(top, all) {
+  /*
+   * One particle is somewhere: in the box, or absorbed at an edge or inside. So the wave and the
+   * three shares absorbed never add up to more than 1; and with a record of measurements, neither
+   * do the share still followed times that sum, and what became of the other runs. Less than 1 is
+   * let through (an empty box is 0): nothing is made up to fill it. A wave of seven digits, as old
+   * files have, is off by some 10⁻⁷, and a million steps by less: hence the 10⁻⁶.
+   */
+  const MOST_OF_ONE = 1 + 1e-6;
+  const SHARES = ["w", "L", "R", "M", "other"];
+  function balance(norm, B) {
+    const here = norm + (B.absL ?? 0) + (B.absR ?? 0) + (B.absM ?? 0),
+      l = B.led;
+    if (here > MOST_OF_ONE)
+      return "its wave and what was absorbed are more than one particle";
+    if (l && l.w * here + l.L + l.R + l.M + l.other > MOST_OF_ONE)
+      return "its measurements add up to more than one particle";
+    return "";
+  }
+  function bond(top, all, old) {
     const get = (k) =>
         plain(top[k]) && "r" in top[k] ? all[top[k].r] : top[k],
       near = (a, b) => number(a) && Math.abs(a - b) <= 1e-9 * Math.abs(b);
@@ -87,20 +105,34 @@ var LevelFile = (() => {
         return "its wave has another length";
       for (let i = 0; i < CELLS; i++) total += re[i] ** 2 + im[i] ** 2;
       total *= dx;
-      // less than 1 is right: some of it was absorbed. More than that cannot be
-      if (!(total <= 1.001)) return "its wave holds more than one particle";
+      if (!(total <= MOST_OF_ONE))
+        return "its wave holds more than one particle";
     }
-    for (const k of ["t", "owe", "left"])
-      if (top[k] !== undefined && !number(top[k]))
-        return "its clock is damaged";
-    const share = (x) =>
-      x === undefined || (number(x) && x > -1e-9 && x < 1.001);
-    if (![top.absL, top.absR, top.absM].every(share))
+    // owed is part of one step, and the steps left out were counted
+    if (top.owe !== undefined && Math.floor(top.owe + 1e-9) !== 0)
+      return "its clock is damaged";
+    if (
+      top.left !== undefined &&
+      !(Number.isInteger(top.left) && top.left >= 0)
+    )
+      return "its clock is damaged";
+    const share = (x) => number(x) && x > -1e-9 && x <= MOST_OF_ONE;
+    if (
+      ![top.absL, top.absR, top.absM].every((x) => x === undefined || share(x))
+    )
       return "what it counted is damaged";
-    const led = get("led");
-    if (led?.o && !["w", "L", "R", "M", "other"].every((k) => share(led.o[k])))
-      return "its record of measurements is damaged";
-    return "";
+    let led = get("led") ?? null;
+    if (led) {
+      led = led.o;
+      if (
+        !plain(led) ||
+        !SHARES.every((k) => share(led[k])) ||
+        !(Number.isInteger(led.times) && led.times > 0)
+      )
+        return "its record of measurements is damaged";
+    }
+    // before files had a version a measurement did not start the counters anew: see bond.js
+    return old ? "" : balance(total, { ...top, led });
   }
 
   function wrong(d, key) {
@@ -160,7 +192,12 @@ var LevelFile = (() => {
       if (bad) return bad;
     }
     values(top);
-    return bad || (key === "bond" ? bond(top, all) : "");
+    for (const k of ["t", "owe"])
+      if (typeof top[k] === "number" ? !number(top[k]) : top[k]?.n)
+        if (top[k].n !== "-0") bad ||= "its clock is damaged";
+    if (top.owe < 0 || top.pace < 0 || top.pace > 1)
+      bad ||= "its clock is damaged";
+    return bad || (key === "bond" ? bond(top, all, d.v === undefined) : "");
   }
-  return { VERSION, version, wrong };
+  return { VERSION, version, wrong, balance };
 })();

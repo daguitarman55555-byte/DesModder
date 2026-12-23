@@ -107,11 +107,11 @@ const J = (x) => JSON.parse(JSON.stringify(x));
 b.clear();
 b.addPacket(0.3, 0.1, 5, 1);
 b.place("barrier", 1e-9, 0);
-b.re[0] = 0.123456789012345;
+b.re[0] = 0.00123456789012345;
 const file = J(SB.pack("bond"));
 b.clear();
 SB.unpack("bond", J(file));
-ok("the same bits come back", b.re[0] === 0.123456789012345);
+ok("the same bits come back", b.re[0] === 0.00123456789012345);
 ok("the pieces too", b.pieces.length === 1 && b.pieces[0].k === "barrier");
 ok(
   "written again it is the same",
@@ -161,6 +161,16 @@ const spoil = {
   "a share below nothing": (d) => (d.top.absL = -0.5),
   "a share above all": (d) => (d.top.absM = 2),
   "a clock that is not a number": (d) => (d.top.t = { n: "NaN" }),
+  // a whole wave and half of it absorbed as well
+  "one particle and a half": (d) => (d.top.absM = 0.5),
+  "a little over one": (d) => (d.top.absL = 1e-5),
+  "a whole step owed": (d) => (d.top.owe = 1),
+  "a debt below nothing": (d) => (d.top.owe = -0.25),
+  "steps left out below nothing": (d) => (d.top.left = -1),
+  "half a step left out": (d) => (d.top.left = 0.5),
+  "a pace above all": (d) => (d.top.pace = 3),
+  "a record that is a list": (d) =>
+    (d.top.led = { r: d.all.push({ a: [] }) - 1 }),
   "version “1” as text": (d) => (d.v = "1"),
   "version null": (d) => (d.v = null),
   "version −1": (d) => (d.v = -1),
@@ -221,6 +231,80 @@ for (const [what, how] of Object.entries(spoil)) {
     one[3] > 0 && one[3] < 1 + 1e-9,
     one[3]
   );
+}
+
+// ---------------------------------------------------------------- one particle, wherever it is
+{
+  const total = () => {
+    const here = b.norm() + b.absL + b.absR + b.absM,
+      l = b.led;
+    return l ? l.w * here + l.L + l.R + l.M + l.other : here;
+  };
+  const comes = (what, want) => {
+    const d = J(SB.pack("bond"));
+    let threw = "";
+    try {
+      SB.unpack("bond", J(d));
+    } catch (e) {
+      threw = e.message;
+    }
+    ok(`${what}: opens`, !threw, threw);
+    ok(
+      `${what}: the same`,
+      JSON.stringify(SB.pack("bond")) === JSON.stringify(d)
+    );
+    ok(`${what}: adds up`, Math.abs(total() - want) < 1e-9, total());
+  };
+  b.clear();
+  comes("an empty box", 0);
+  wave(0.75);
+  comes("partly absorbed", 1);
+  dice = 0.5;
+  b.measure({ x: 0, w: 4 });
+  comes("measured", 1);
+  b.owe = 0.75;
+  b.left = 12;
+  comes("part of a step owed, some left out", 1);
+  const d = J(SB.pack("bond"));
+  d.all[d.top.led.r].o.other = 0.5;
+  const was = JSON.stringify(SB.pack("bond"));
+  let threw = "";
+  try {
+    SB.unpack("bond", d);
+  } catch (e) {
+    threw = e.message;
+  }
+  ok(
+    "more in the record than there was: refused",
+    threw && JSON.stringify(SB.pack("bond")) === was
+  );
+  // all of it gone into the edges
+  b.clear();
+  b.absL = 0.25;
+  b.absR = 0.75;
+  comes("all absorbed", 1);
+  // really run into the edges for a while: rounding stays far below what is allowed
+  b.clear();
+  b.o.warp = 1;
+  b.addPacket(0, 0.1, 20, 1);
+  for (let i = 0; i < 400; i++) b.step(1 / 60);
+  ok("some reached an edge", b.absL + b.absR > 0.1, [b.absL, b.absR, b.t]);
+  comes("after a run into the edges", 1);
+  // a file from before versions, measured after half was absorbed: the wave whole, the counters old
+  b.clear();
+  b.addPacket(0, 0.1, 5, 1);
+  b.absR = 0.5;
+  const old = J(SB.pack("bond"));
+  delete old.v;
+  delete old.top.led;
+  SB.unpack("bond", old);
+  ok("before versions: opens with its wave", Math.abs(b.norm() - 1) < 1e-12);
+  ok("before versions: counts anew", b.absR === 0 && b.led === null);
+  wave(0.75);
+  const fine = J(SB.pack("bond"));
+  delete fine.v;
+  SB.unpack("bond", fine);
+  ok("before versions: counters that fit stay", b.absM === 0.25);
 }
 console.log(`${good} right, ${bad} wrong`);
 process.exit(bad ? 1 : 0);

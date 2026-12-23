@@ -1106,13 +1106,16 @@ function waterPicture(T, scale, box) {
     ny = Math.max(1, Math.ceil((h + pad) * k));
   let canvas = T.pic?.canvas;
   if (!canvas) canvas = document.createElement("canvas");
+  let img = T.pic?.img;
   if (canvas.width !== nx || canvas.height !== ny) {
     canvas.width = nx;
     canvas.height = ny;
+    img = null;
   }
-  const g = canvas.getContext("2d"),
-    img = g.createImageData(nx, ny),
-    px = new Uint32Array(img.data.buffer),
+  const g = canvas.getContext("2d");
+  if (img) new Uint32Array(img.data.buffer).fill(0);
+  else img = g.createImageData(nx, ny);
+  const px = new Uint32Array(img.data.buffer),
     // rgba(120, 170, 215, 0.5), little-endian
     tint = (128 << 24) | (215 << 16) | (170 << 8) | 120,
     r = Math.max(1, T.r * scale * 1.15) * (k / scale);
@@ -1128,6 +1131,7 @@ function waterPicture(T, scale, box) {
   g.putImageData(img, 0, 0);
   return (T.pic = {
     canvas,
+    img,
     k,
     of: T.pos,
     w: nx / k,

@@ -57,14 +57,27 @@ const Scope = (() => {
       speed: (k) => u[k](q, w, Z, N.p),
     };
   }
-  const energy = () => (N.n ? N.E(q, w, w, N.p) : 0);
+  // total and potential energy are asked for by several probes at one step: worked out once in it
+  let era = 0;
+  const once = (f) => {
+    let when = -1,
+      v = 0;
+    return () => {
+      if (when !== era) {
+        v = f();
+        when = era;
+      }
+      return v;
+    };
+  };
+  const energy = once(() => (N.n ? N.E(q, w, w, N.p) : 0));
   let rest = null;
   /** the energy with everything stopped where it is */
-  const potential = () => {
+  const potential = once(() => {
     if (!N.n) return 0;
     if (rest?.length !== w.length) rest = new Float64Array(w.length);
     return N.E(q, rest, rest, N.p);
-  };
+  });
   const WHOLE = {
     H: ["total energy H", "J", energy],
     T: ["kinetic energy T", "J", () => energy() - potential()],
@@ -266,6 +279,9 @@ const Scope = (() => {
       whose: whose(of),
       colour: free,
       d,
+      lo: new Float64Array(KEEP / BLOCK),
+      hi: new Float64Array(KEEP / BLOCK),
+      b: 0, // blocks of them that are done
       was: null,
     });
     if (!quiet) show(true);
@@ -280,9 +296,9 @@ const Scope = (() => {
     n = 0;
     last = -1;
     for (const p of list) {
-      p.k = 0;
+      p.k = p.b = 0;
       p.t = null;
-      p.m = p.r = null;
+      p.m = p.r = p.beat = null;
       if (p.row) p.row.textContent = "no reading";
     }
   };
@@ -309,7 +325,13 @@ const Scope = (() => {
       const o = offers(p.of).find((x) => x[0] === p.key);
       if (!o) return false;
       p.read = o[3];
-      p.how = o[4] ?? "step";
+      const how = o[4] ?? "step";
+      // read another way from now on; what was read before stands
+      if (how !== p.how) {
+        p.k = n;
+        p.t = null;
+      }
+      p.how = how;
       return true;
     });
     if (list.length !== all) drawList();
@@ -320,6 +342,7 @@ const Scope = (() => {
     if (!list.length || !Number.isFinite(t)) return;
     if (t < last) again();
     // times only go up: a moment read twice keeps the later reading
+    era++;
     const twice = n && t === last;
     if (twice) n--;
     last = t;
@@ -337,6 +360,7 @@ const Scope = (() => {
   function first(t) {
     if (!list.length || (n && t >= last)) return;
     if (n) again();
+    era++;
     last = t;
     T[0] = t;
     for (const p of list)
@@ -398,7 +422,8 @@ const Scope = (() => {
   /**
    * Over samples a…b, but only what lies from t0 to t1. The graph is straight between two readings
    * next to each other, and mean and effective value are its exact integrals, cut at t0 and t1.
-   * Where a reading is missing nothing is counted; `part` is the share of the time that was. The
+   * Where a reading is missing nothing is counted; `part` is the share of the time shown that was
+   * (the time before 0 was never there to be read). `now` is the last reading in the time shown, never one just past its end. The
    * frequency is that of the rises through the middle: from the first to the last in each unbroken
    * stretch, never across a gap. A wobble smaller than a tenth of the swing does not count.
    */
@@ -430,7 +455,8 @@ const Scope = (() => {
       if (Number.isFinite(v)) {
         if (v < low) low = v;
         if (v > high) high = v;
-        at = i;
+        const t = T[slot(i)];
+        if (t >= t0 && t <= t1) at = i;
       }
       if (i === a || !cut(i)) continue;
       const h = r - l;
@@ -442,10 +468,10 @@ const Scope = (() => {
       if (A > max) max = A;
       if (B > max) max = B;
     }
-    if (at < 0) return null;
+    if (!(high >= low)) return null;
     const out = {
-      now: p.d[slot(at)],
-      end: at,
+      now: at < 0 ? null : p.d[slot(at)],
+      at: at < 0 ? null : T[slot(at)],
       low,
       high,
       min: null,
@@ -489,8 +515,8 @@ const Scope = (() => {
         if (B > mid + band) armed = false;
       }
     close();
-    const from = Math.max(t0, T[slot(0)]),
-      to = Math.min(t1, T[slot(len() - 1)]);
+    const from = t0 === -Infinity ? T[slot(a)] : Math.max(t0, 0),
+      to = t1 === Infinity ? T[slot(b - 1)] : t1;
     return Object.assign(out, {
       min,
       max,
@@ -501,20 +527,56 @@ const Scope = (() => {
       part: Math.min(1, time / (to - from)),
     });
   }
+  /*
+   * The lowest and highest of every 8 readings, worked out once: the pictures ask for them many
+   * times. NaN where one of the 8 is missing. Only readings that will not change any more are in.
+   */
+  const BLOCK = 8;
+  function keepUp(p) {
+    const sure = Math.min(n - 1, p.how === "step" ? n : p.k),
+      gone = n > KEEP ? Math.ceil((n - KEEP) / BLOCK) : 0;
+    p.b = Math.max(p.b, gone);
+    for (; (p.b + 1) * BLOCK <= sure; p.b++) {
+      const s = (p.b * BLOCK) % KEEP;
+      let low = p.d[s],
+        high = low;
+      for (let i = s + 1; i < s + BLOCK; i++) {
+        const v = p.d[i];
+        if (v !== v) low = NaN;
+        if (v < low) low = v;
+        if (v > high) high = v;
+      }
+      p.lo[s / BLOCK] = low;
+      p.hi[s / BLOCK] = high;
+    }
+  }
   /** the lowest, the highest and the last reading of a…b, for the axis */
   function range(p, a, b) {
+    keepUp(p);
+    const first = n > KEEP ? n - KEEP : 0;
     let low = Infinity,
       high = -Infinity,
       end = -1;
     for (let i = a; i < b; i++) {
-      const v = p.d[slot(i)];
+      const at = first + i,
+        s = at % KEEP;
+      let v = p.d[s],
+        w = v;
+      if (!(at % BLOCK) && at / BLOCK < p.b && i + BLOCK <= b) {
+        const j = s / BLOCK;
+        if (p.lo[j] === p.lo[j]) {
+          v = p.lo[j];
+          w = p.hi[j];
+          i += BLOCK - 1;
+        }
+      }
       if (v < low) low = v;
-      if (v > high) high = v;
+      if (w > high) high = w;
       if (v === v) end = i;
     }
     return end < 0 ? null : { low, high, end };
   }
-  let told = 0; // when the numbers were last worked out
+  let turn = 0; // whose numbers are worked out in this picture
   const say = (v, unit) => {
     if (v === null || v === undefined || v !== v) return "—";
     const a = Math.abs(v);
@@ -769,41 +831,59 @@ const Scope = (() => {
     c.stroke();
     c.globalAlpha = 1;
   }
-  /** a graph of p over time: where many samples fall on one column, its lowest and highest */
-  function curve(p, a, b, X, Y) {
-    let col = -1,
-      lo = 0,
-      hi = 0,
+  /**
+   * A graph of p over time, t0 at the left edge and k pixels a second: where many readings fall on
+   * one half pixel, its lowest and highest. Blocks that lie on one of them whole go in one piece.
+   */
+  function curve(p, a, b, t0, k, Y) {
+    keepUp(p);
+    const { d, lo, hi } = p,
+      first = n > KEEP ? n - KEEP : 0;
+    let col = null, // the half pixel being gathered, and the time it ends
+      until = -Infinity,
+      low = 0,
+      high = 0,
       end = 0,
       up = true;
     const flush = () => {
-      if (col < 0) return;
-      const x = col / 2;
-      if (up) c.moveTo(x, lo);
-      c.lineTo(x, lo);
-      if (hi !== lo) c.lineTo(x, hi);
-      c.lineTo(x, end);
+      if (col === null) return;
+      const x = col / 2,
+        y = Y(low);
+      if (up) c.moveTo(x, y);
+      c.lineTo(x, y);
+      if (high !== low) c.lineTo(x, Y(high));
+      c.lineTo(x, Y(end));
       up = false;
     };
-    for (let i = a; i < b; i++) {
-      const v = p.d[slot(i)];
+    for (let i = first + a, to = first + b; i < to; i++) {
+      const s = i % KEEP,
+        t = T[s];
+      let v = d[s],
+        w = v;
       if (v !== v) {
         flush();
-        col = -1;
+        col = null;
+        until = -Infinity;
         up = true;
         continue;
       }
-      const x = Math.round(2 * X(T[slot(i)])),
-        y = Y(v);
-      if (x !== col) {
+      if (t >= until) {
         flush();
-        col = x;
-        lo = hi = y;
-      } else {
-        lo = Math.min(lo, y);
-        hi = Math.max(hi, y);
+        col = Math.round(2 * (L + (t - t0) * k));
+        until = t0 + ((col + 0.5) / 2 - L) / k;
+        low = high = v;
       }
-      end = y;
+      if (!(i % BLOCK) && i / BLOCK < p.b && T[s + BLOCK - 1] < until) {
+        const j = s / BLOCK;
+        if (lo[j] === lo[j]) {
+          v = lo[j];
+          w = hi[j];
+          i += BLOCK - 1;
+        }
+      }
+      if (v < low) low = v;
+      if (w > high) high = w;
+      end = d[i % KEEP];
     }
     flush();
   }
@@ -818,16 +898,22 @@ const Scope = (() => {
       );
       return;
     }
+    // the lines are drawn anew each time; the numbers beside them of one probe at a time, each a few
+    // times a second: enough to be read, and no picture has to wait for all of them
+    turn = (turn + 1) % (list.length + 1);
     let end = T[slot(len() - 1)];
     if (still && !pair) {
       // the last whole sweep that starts with a rise of the first probe
-      const m = numbers(
-        list[0],
-        Math.max(0, from(end - 3 * span) - 1),
-        len(),
-        end - 3 * span,
-        end
-      );
+      const p = list[0];
+      if (turn === list.length || !p.beat)
+        p.beat = numbers(
+          p,
+          Math.max(0, from(end - 3 * span) - 1),
+          len(),
+          end - 3 * span,
+          end
+        );
+      const m = p.beat;
       if (m?.f) {
         const back = Math.ceil((m.last + span - end) * m.f - 1e-9) / m.f;
         const start = m.last - Math.max(0, back);
@@ -837,23 +923,20 @@ const Scope = (() => {
     const t0 = end - span,
       a = Math.max(0, from(t0) - 1),
       b = Math.min(len(), from(end) + 1);
-    // the lines are drawn anew each time; the numbers beside them seven times a second, to be read
-    const words = !playing || performance.now() - told > 140;
-    if (words) told = performance.now();
-    for (const p of list) {
-      p.r = range(p, a, b);
-      if (words || !p.m) p.m = numbers(p, a, b, t0, end);
-    }
+    const fresh = list.filter((p, i) => i === turn || !p.m);
+    for (const p of list) p.r = range(p, a, b);
+    for (const p of fresh) p.m = numbers(p, a, b, t0, end);
     if (pair) against(W, H, a, b);
     else overTime(W, H, a, b, t0, end);
-    if (!words) return;
-    for (const p of list) {
+    for (const p of fresh) {
       const m = p.m;
       if (p.row)
         p.row.textContent = !m
           ? "no reading"
           : [
-              say(m.now, p.unit),
+              m.now === null
+                ? "no reading here"
+                : `${last - m.at < 0.05 ? "now" : `at ${short(+m.at.toFixed(3))} s`} ${say(m.now, p.unit)}`,
               ...(m.mean === null
                 ? []
                 : [
@@ -863,7 +946,7 @@ const Scope = (() => {
                   ]),
               ...(m.f ? [say(m.f, "Hz")] : []),
               ...(m.part < 0.995
-                ? [`over ${Math.floor(100 * m.part)} % of the time`]
+                ? [`read for ${Math.floor(100 * m.part)} % of the time shown`]
                 : []),
               ...(HOW[p.how] ? [HOW[p.how]] : []),
             ].join(" · ");
@@ -929,7 +1012,12 @@ const Scope = (() => {
             1.2,
             0.28
           );
-      for (const p of mine) line(() => curve(p, a, b, X, Y), p.colour, 1.8);
+      for (const p of mine)
+        line(
+          () => curve(p, a, b, t0, (W - L - R) / (t1 - t0), Y),
+          p.colour,
+          1.8
+        );
       c.restore();
       if (mouse && mouse[0] > L && mouse[0] < W - R) {
         const t = t0 + ((mouse[0] - L) / (W - L - R)) * (t1 - t0),

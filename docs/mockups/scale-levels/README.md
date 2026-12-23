@@ -336,6 +336,6 @@ that table each thread solves them itself, which is slower.
 - **The quantum wave** keeps a ledger of what was absorbed left, right and measured. Measuring no longer
   wipes it: the panel shows “since the last measurement” and all runs since it was set up.
 - **Files** open whole or not at all (`save.js`, `save-check.js`). Unknown names, links to nothing, and
-  numbers that are not numbers are refused with the reason. `node sandbox/check-saves.mjs`: 97 checks.
+  numbers that are not numbers are refused with the reason. `node sandbox/check-saves.mjs`: 136 checks.
 - **A saved wave must fit its grid.** Its points and cells follow from the width of the box and are made anew; a
   file whose wave, grid and counters disagree is refused, never scaled to fit.

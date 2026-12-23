@@ -188,11 +188,16 @@
      * From a file. What counts is the box, the wave on it, the counters and the pieces; the line of
      * points and all that is worked out from it are made again here, never taken from the file.
      * That the wave fits this box was asked before (save-check.js).
+     *
+     * Files from before versions: a measurement made the wave whole again but let the counters
+     * stand, so both together could be more than one particle. The wave is right; such counters
+     * tell nothing any more, and start anew.
      */
-    opened() {
+    opened(old) {
       this.L = this.view / A0;
       this.dx = this.L / N;
       this.x = points(this.L);
+      if (old && LevelFile.balance(this.norm(), this)) this.fresh();
       const no = this.pieces.find((p) => !Object.hasOwn(PIECE, p?.k));
       if (no) throw Error("a piece in it is not known here");
       this.build();

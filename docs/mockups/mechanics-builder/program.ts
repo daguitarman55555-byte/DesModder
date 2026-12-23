@@ -297,25 +297,23 @@ function layout(sys: System, exprs: Expr[]) {
 
 type Lists = ReturnType<typeof layout>;
 
-/** JS source for Σ terms, reading harmonics as h0, h1, … */
+/** JS source of each term, reading harmonics as h0, h1, … */
 function source(list: Lists["lists"][number], name: (i: number) => string) {
-  if (!list.length) return "0";
-  return list
-    .map((t) => {
-      const f: string[] = [];
-      const c = t.c[0] / t.c[1];
-      if (c !== 1) f.push(String(c));
-      for (const [i, pw] of t.m) {
-        const v = name(i);
-        if (pw === 1) f.push(v);
-        else if (pw === -1) f.push(`(1/${v})`);
-        else if (pw > 0) f.push(Array(pw).fill(v).join("*"));
-        else f.push(`(1/(${Array(-pw).fill(v).join("*")}))`);
-      }
-      if (t.h >= 0) f.push(`h${t.h}`);
-      return f.length ? f.join("*") : "1";
-    })
-    .join("+");
+  if (!list.length) return ["0"];
+  return list.map((t) => {
+    const f: string[] = [];
+    const c = t.c[0] / t.c[1];
+    if (c !== 1) f.push(String(c));
+    for (const [i, pw] of t.m) {
+      const v = name(i);
+      if (pw === 1) f.push(v);
+      else if (pw === -1) f.push(`(1/${v})`);
+      else if (pw > 0) f.push(Array(pw).fill(v).join("*"));
+      else f.push(`(1/(${Array(-pw).fill(v).join("*")}))`);
+    }
+    if (t.h >= 0) f.push(`h${t.h}`);
+    return f.length ? f.join("*") : "1";
+  });
 }
 
 function compileMany(
@@ -340,8 +338,30 @@ function compileMany(
         .map(([s, k]) => (k === 1 ? name(s) : `${k}*${name(s)}`))
         .join("+")});`
   );
-  lists.forEach((l, i) => lines.push(`${assign(i)}=${source(l, name)};`));
-  const size = lines.reduce((sum, l) => sum + l.length, 0);
+  const sums = lists.map((l) => source(l, name));
+  const size =
+    lines.reduce((sum, l) => sum + l.length, 0) +
+    sums.reduce((sum, l) => sum + l.join("+").length, 0);
+  sums.forEach((terms, i) => {
+    const to = assign(i);
+    if (size < 6000) return lines.push(`${to}=${terms.join("+")};`);
+    // One sum can be too long by itself: the exam cart's energy has 26 000 characters, and a
+    // function that long is never made fast. It goes on where it stopped, term after term in the
+    // same order, so not one bit of it changes.
+    const so = to.split("=").pop()!;
+    let part = "",
+      begun = false;
+    const put = () => {
+      if (part) lines.push(`${to}=${begun ? `${so}+` : ""}${part};`);
+      begun = true;
+      part = "";
+    };
+    for (const t of terms) {
+      part += part ? `+${t}` : t;
+      if (part.length > 1200) put();
+    }
+    put();
+  });
   if (size < 6000) return new Function(args, lines.join("\n")) as any;
   // A browser takes seconds to make one very long function fast, but only an
   // instant for the same work in short ones that share their sines and cosines.

@@ -324,18 +324,28 @@ const Room = (() => {
       for (let j = 0; j < ny; j++) u[N * j] = u[nx + N * j] = wind;
     // no air piles up anywhere: the pressure that sees to it, from the last one on
     const open = !(closed || wind);
+    // what flows out of each cell stays the same all along
+    const out = G.th2;
+    for (let j = 0; j < ny; j++)
+      for (let i = 0; i < nx; i++) {
+        const k = i + nx * j;
+        out[k] = u[k + j + 1] - u[k + j] + v[k + nx] - v[k];
+      }
     for (let it = 0; it < 24; it++)
       for (let red = 0; red < 2; red++)
-        for (let j = 0; j < ny; j++)
+        for (let j = 0; j < ny; j++) {
+          const inner = j > 0 && j < ny - 1;
           for (let i = (j + red) & 1; i < nx; i += 2) {
             const k = i + nx * j;
-            if (i > 0 && j > 0 && i < nx - 1 && j < ny - 1) {
-              // inside, four neighbours: nearly every cell
-              const div = u[k + j + 1] - u[k + j] + v[k + nx] - v[k];
-              p[k] +=
-                1.8 *
-                ((p[k - 1] + p[k + 1] + p[k - nx] + p[k + nx] - div) / 4 -
-                  p[k]);
+            if (inner && i > 0 && i < nx - 1) {
+              // inside, four neighbours: nearly every cell, so the whole row of them at once
+              let c = k;
+              for (const last = nx * j + nx - 1; c < last; c += 2)
+                p[c] +=
+                  1.8 *
+                  ((p[c - 1] + p[c + 1] + p[c - nx] + p[c + nx] - out[c]) / 4 -
+                    p[c]);
+              i = c - nx * j - 2;
               continue;
             }
             let n = 0,
@@ -347,9 +357,9 @@ const Room = (() => {
             if (j > 0) n++, (s += p[k - nx]);
             if (j < ny - 1) n++, (s += p[k + nx]);
             else if (!closed) n++;
-            const div = u[i + 1 + N * j] - u[i + N * j] + v[k + nx] - v[k];
-            p[k] += 1.8 * ((s - div) / n - p[k]);
+            p[k] += 1.8 * ((s - out[k]) / n - p[k]);
           }
+        }
     for (let j = 0; j < ny; j++)
       for (let i = 0; i <= nx; i++) {
         if ((i === 0 || i === nx) && !open) continue;

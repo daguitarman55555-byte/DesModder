@@ -6467,23 +6467,21 @@ var MechEngine = (() => {
     return { harmonics, lists };
   }
   function source(list, name) {
-    if (!list.length) return "0";
-    return list
-      .map((t) => {
-        const f = [];
-        const c = t.c[0] / t.c[1];
-        if (c !== 1) f.push(String(c));
-        for (const [i, pw] of t.m) {
-          const v = name(i);
-          if (pw === 1) f.push(v);
-          else if (pw === -1) f.push(`(1/${v})`);
-          else if (pw > 0) f.push(Array(pw).fill(v).join("*"));
-          else f.push(`(1/(${Array(-pw).fill(v).join("*")}))`);
-        }
-        if (t.h >= 0) f.push(`h${t.h}`);
-        return f.length ? f.join("*") : "1";
-      })
-      .join("+");
+    if (!list.length) return ["0"];
+    return list.map((t) => {
+      const f = [];
+      const c = t.c[0] / t.c[1];
+      if (c !== 1) f.push(String(c));
+      for (const [i, pw] of t.m) {
+        const v = name(i);
+        if (pw === 1) f.push(v);
+        else if (pw === -1) f.push(`(1/${v})`);
+        else if (pw > 0) f.push(Array(pw).fill(v).join("*"));
+        else f.push(`(1/(${Array(-pw).fill(v).join("*")}))`);
+      }
+      if (t.h >= 0) f.push(`h${t.h}`);
+      return f.length ? f.join("*") : "1";
+    });
   }
   function compileMany(sys, exprs, args, assign) {
     const n = sys.coords.length;
@@ -6500,8 +6498,27 @@ var MechEngine = (() => {
       (h, i) =>
         `const h${i}=Math.${h.kind === "c" ? "cos" : "sin"}(${h.combo.map(([s, k]) => (k === 1 ? name(s) : `${k}*${name(s)}`)).join("+")});`
     );
-    lists.forEach((l, i) => lines.push(`${assign(i)}=${source(l, name)};`));
-    const size = lines.reduce((sum, l) => sum + l.length, 0);
+    const sums = lists.map((l) => source(l, name));
+    const size =
+      lines.reduce((sum, l) => sum + l.length, 0) +
+      sums.reduce((sum, l) => sum + l.join("+").length, 0);
+    sums.forEach((terms, i) => {
+      const to = assign(i);
+      if (size < 6e3) return lines.push(`${to}=${terms.join("+")};`);
+      const so = to.split("=").pop();
+      let part = "",
+        begun = false;
+      const put2 = () => {
+        if (part) lines.push(`${to}=${begun ? `${so}+` : ""}${part};`);
+        begun = true;
+        part = "";
+      };
+      for (const t of terms) {
+        part += part ? `+${t}` : t;
+        if (part.length > 1200) put2();
+      }
+      put2();
+    });
     if (size < 6e3) return new Function(args, lines.join("\n"));
     const pieces = [];
     let piece = "";

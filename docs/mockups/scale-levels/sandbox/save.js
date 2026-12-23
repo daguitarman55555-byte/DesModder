@@ -221,9 +221,12 @@
           ? new Float64Array(x)
           : x;
     }
-    B.opened?.();
+    B.opened?.(d.v === undefined);
     // one look at it: what cannot be worked with is found now, while the old one can still come back
+    const t = B.t;
     B.step(0);
+    // opening is not running: whoever owes whole steps has a damaged clock
+    if (!Object.is(B.t, t)) throw Error("its clock is damaged");
     B.readout();
   }
   const FIXED = { bond: ["re", "im"] };

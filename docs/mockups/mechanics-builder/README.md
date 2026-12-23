@@ -405,7 +405,8 @@ length, voltage, current, power, temperature, turning, and the energies of all m
   gives every reading still kept. Drag the top edge, or use the arrow keys on it, for the height.
 - **Numbers.** Over exactly the time that is shown, cut between readings where its edges fall. Mean and rms
   are integrals over time, not averages of samples. The frequency is counted from the first rise through
-  the middle to the last, within unbroken stretches. With gaps it says over how much of the time.
+  the middle to the last, within unbroken stretches. With gaps it says for how much of the time shown
+  there were readings. "Now" is the last reading in the picture; when that is an older one, its time is given.
 - **Velocity** of a machine part is (∂r/∂q)·q̇, differentiated by formula.
 - **The energies** are those of the machines in one set of equations: not circuits, water, gas, bars or robots.
 - **Kept:** the last 180,000 readings, about a minute at the finest steps. Older ones go. Saving a system

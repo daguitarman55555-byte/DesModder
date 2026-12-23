@@ -82,6 +82,48 @@ is("G-NONFINITE: an infinite reading", numbers([0, 1], [0, Infinity]), {
   rms: null,
   f: null,
 });
+is(
+  "G-COVERAGE-REQUESTED: one second read of three shown",
+  numbers([1, 2], [3, 3], 0, 3),
+  {
+    mean: 3,
+    rms: 3,
+    part: 1 / 3,
+    now: 3,
+    at: 2,
+  }
+);
+is(
+  "a run of 2 s in a window of 10: all of it was read",
+  numbers([0, 1, 2], [3, 3, 3], -8, 2),
+  { part: 1 }
+);
+is("older readings are gone", numbers([6, 8, 10], [3, 3, 3], 0, 10), {
+  mean: 3,
+  part: 0.4,
+});
+is(
+  "G-LATEST-WINDOW: y = t on [0, ½], the next reading at 1",
+  numbers([0, 1, 2], [0, 1, 2], 0, 0.5),
+  {
+    now: 0,
+    at: 0,
+    min: 0,
+    max: 0.5,
+    mean: 0.25,
+    part: 1,
+  }
+);
+is(
+  "nothing read inside, but a line through",
+  numbers([0, 1], [0, 1], 0.25, 0.75),
+  {
+    now: null,
+    at: null,
+    mean: 0.5,
+    part: 1,
+  }
+);
 is("two stretches of [0, 4]", numbers([0, 1, 2, 3, 4], [0, 1, N, 3, 4]), {
   mean: 2,
   part: 0.5,
@@ -256,6 +298,93 @@ is("a constant has no frequency", numbers([0, 0.3, 2], [7, 7, 7]), {
     [n.vel.get("p1")[0](q, w, new Float64Array(64), n.p)],
     [1e-3],
     1e-15
+  );
+}
+{
+  // the lines are drawn from the lowest and highest of every 8 readings: the same as from each one
+  const DRAW =
+      cut("  const BLOCK = 8;", "  let turn = 0;") +
+      cut("  function curve(", "  function draw() {"),
+    KEEP = 4000;
+  let seed = 11,
+    wrong = 0,
+    drawn = 0;
+  const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (const [n, holes] of [
+    [900, 0],
+    [3990, 0.002],
+    [9173, 0],
+    [12005, 0.01],
+    [30, 0.2],
+  ]) {
+    const T = new Float64Array(KEEP),
+      d = new Float64Array(KEEP),
+      path = [],
+      c = vm.createContext({
+        T,
+        KEEP,
+        n: 0,
+        L: 54,
+        c: {
+          moveTo: (x, y) => path.push([x, y]),
+          lineTo: (x, y) => path.push([x, y]),
+        },
+        p: {
+          d,
+          lo: new Float64Array(KEEP / 8),
+          hi: new Float64Array(KEEP / 8),
+          b: 0,
+          k: 0,
+          how: "step",
+        },
+      });
+    vm.runInContext(DRAW, c);
+    let t = 0;
+    for (let i = 0; i < n; i++) {
+      T[i % KEEP] = t += 0.0003 + 0.0002 * r();
+      d[i % KEEP] = r() < holes ? NaN : Math.sin(9 * t) + 0.2 * r();
+      c.n = i + 1;
+      if (i % 700 === 0) vm.runInContext("keepUp(p)", c);
+    }
+    const first = Math.max(0, n - KEEP);
+    for (const [a, width] of [
+      [0, 90],
+      [0, 400],
+      [17, 60],
+      [Math.floor(Math.min(n, KEEP) / 3), 200],
+    ]) {
+      const b = Math.min(n, KEEP),
+        t0 = T[(first + a) % KEEP],
+        k = width / (t - t0),
+        want = new Map();
+      let low = Infinity,
+        high = -Infinity;
+      for (let i = first + a; i < first + b; i++) {
+        const v = d[i % KEEP],
+          x = Math.round(2 * (54 + (T[i % KEEP] - t0) * k)) / 2;
+        if (v !== v) continue;
+        low = Math.min(low, v);
+        high = Math.max(high, v);
+        const w = want.get(x) ?? [Infinity, -Infinity];
+        want.set(x, [Math.min(w[0], v), Math.max(w[1], v)]);
+      }
+      path.length = 0;
+      vm.runInContext(`curve(p, ${a}, ${b}, ${t0}, ${k}, (v) => v)`, c);
+      const got = new Map();
+      for (const [x, y] of path) {
+        const w = got.get(x) ?? [Infinity, -Infinity];
+        got.set(x, [Math.min(w[0], y), Math.max(w[1], y)]);
+      }
+      drawn += got.size;
+      if (JSON.stringify([...got]) !== JSON.stringify([...want])) wrong++;
+      const g = vm.runInContext(`range(p, ${a}, ${b})`, c);
+      if (g.low !== low || g.high !== high) wrong++;
+    }
+  }
+  is(
+    "20 lines, drawn as if from every reading",
+    { wrong, some: drawn > 1000 ? 1 : 0 },
+    { wrong: 0, some: 1 }
   );
 }
 console.log(`${good} right, ${bad} wrong`);
