@@ -39,6 +39,12 @@ const Scope = (() => {
     pair = false,
     on = false,
     aim = null, // choosing where a probe goes
+    xy = [0, 1], // which probe goes across, and which up, when one is drawn against another
+    marks = null, // the times of the two cursors
+    held = 0, // the one moved last
+    seen = "", // what the last picture was of
+    dirty = true,
+    quiet = false, // nothing new since the picture before
     mouse = null;
   const len = () => Math.min(n, KEEP),
     slot = (i) => (n > KEEP ? (n + i) % KEEP : i); // the i-th oldest sample
@@ -83,6 +89,8 @@ const Scope = (() => {
     T: ["kinetic energy T", "J", () => energy() - potential()],
     V: ["potential energy V", "J", potential],
     lost: ["energy lost", "J", () => Wloss],
+    in: ["energy put in", "J", () => Win],
+    off: ["energy balance error", "J", () => energy() - E0 - Win + Wloss],
   };
   const shortUnit = (k) => (k === "speed" ? "m/s" : "m");
   /** everything a probe could read here: [key, name, unit, read] */
@@ -281,18 +289,40 @@ const Scope = (() => {
       d,
       lo: new Float64Array(KEEP / BLOCK),
       hi: new Float64Array(KEEP / BLOCK),
+      sum: new Float64Array(KEEP / BLOCK),
+      sum2: new Float64Array(KEEP / BLOCK),
       b: 0, // blocks of them that are done
       was: null,
     });
     if (!quiet) show(true);
     drawList();
   }
+  /** fewer probes: the two that are drawn one against the other stay those two */
+  function stay(next) {
+    const two = xy.map((i) => list[i]);
+    list = next;
+    const [across, up] = two.map((p) => list.indexOf(p));
+    if (list.length < 2) {
+      pair = false;
+      xy = [0, 1];
+      return;
+    }
+    const other = (k) => (k === 0 ? 1 : 0);
+    xy = [
+      across >= 0 ? across : other(up),
+      up >= 0 ? up : other(across >= 0 ? across : other(up)),
+    ];
+    if (pair && (across < 0 || up < 0))
+      toast(
+        `Now ${list[xy[1]].name} against ${list[xy[0]].name}: what was drawn there is gone.`
+      );
+  }
   function drop(p) {
-    list = list.filter((x) => x !== p);
-    if (list.length < 2) pair = false;
+    stay(list.filter((x) => x !== p));
     drawList();
   }
   const forget = () => {
+    dirty = true;
     n = 0;
     last = -1;
     for (const p of list) {
@@ -308,10 +338,28 @@ const Scope = (() => {
       for (const p of list) {
         const t = [],
           v = [],
-          step = Math.max(1, Math.floor(len() / 4000));
-        for (let i = 0; i < len(); i += step) {
+          step = Math.max(1, Math.ceil(len() / 4000));
+        const keep = (i) => {
           t.push(T[slot(i)]);
           v.push(p.d[slot(i)]);
+        };
+        // of each stretch its lowest and its highest, as they came; a gap in it stays a gap
+        for (let i = 0; i < len(); i += step) {
+          let low = -1,
+            high = -1,
+            hole = -1;
+          for (let j = i; j < Math.min(i + step, len()); j++) {
+            const x = p.d[slot(j)];
+            if (x !== x) {
+              hole = j;
+              continue;
+            }
+            if (low < 0 || x < p.d[slot(low)]) low = j;
+            if (high < 0 || x > p.d[slot(high)]) high = j;
+          }
+          const some = new Set([low, high, hole]);
+          some.delete(-1);
+          for (const j of [...some].sort((x, y) => x - y)) keep(j);
         }
         p.was = { t, v };
       }
@@ -321,7 +369,7 @@ const Scope = (() => {
   function relink() {
     if (!list.length) return;
     const all = list.length;
-    list = list.filter((p) => {
+    const left = list.filter((p) => {
       const o = offers(p.of).find((x) => x[0] === p.key);
       if (!o) return false;
       p.read = o[3];
@@ -334,7 +382,9 @@ const Scope = (() => {
       p.how = how;
       return true;
     });
-    if (list.length !== all) drawList();
+    if (left.length === all) return;
+    stay(left);
+    drawList();
   }
 
   /** after each step of the physics, at that step's time */
@@ -450,6 +500,21 @@ const Scope = (() => {
       return true;
     };
     let l, r, A, B, whole;
+    // a block that starts at sample i, lies in the time shown and has no gap up to the next one:
+    // its number, or −1
+    if (p.sum) keepUp(p);
+    const base = p.sum && n > KEEP ? n - KEEP : 0;
+    const block = (i) => {
+      if (!p.sum || (base + i) % BLOCK || i + BLOCK >= b) return -1;
+      const s = (base + i) % KEEP,
+        j = s / BLOCK;
+      return (base + i) / BLOCK < p.b &&
+        p.sum[j] === p.sum[j] &&
+        T[s] >= t0 &&
+        T[(s + BLOCK) % KEEP] <= t1
+        ? j
+        : -1;
+    };
     for (let i = a; i < b; i++) {
       const v = p.d[slot(i)];
       if (Number.isFinite(v)) {
@@ -458,15 +523,30 @@ const Scope = (() => {
         const t = T[slot(i)];
         if (t >= t0 && t <= t1) at = i;
       }
-      if (i === a || !cut(i)) continue;
-      const h = r - l;
-      s += (h * (A + B)) / 2;
-      s2 += (h * (A * A + A * B + B * B)) / 3;
-      time += h;
-      if (A < min) min = A;
-      if (B < min) min = B;
-      if (A > max) max = A;
-      if (B > max) max = B;
+      if (i > a && cut(i)) {
+        const h = r - l;
+        s += (h * (A + B)) / 2;
+        s2 += (h * (A * A + A * B + B * B)) / 3;
+        time += h;
+        if (A < min) min = A;
+        if (B < min) min = B;
+        if (A > max) max = A;
+        if (B > max) max = B;
+      }
+      for (let j; (j = block(i)) >= 0; i += BLOCK) {
+        const e = slot(i + BLOCK),
+          v = p.d[e],
+          lo = Math.min(p.lo[j], v),
+          hi = Math.max(p.hi[j], v);
+        s += p.sum[j];
+        s2 += p.sum2[j];
+        time += T[e] - T[slot(i)];
+        if (lo < low) low = lo;
+        if (hi > high) high = hi;
+        if (lo < min) min = lo;
+        if (hi > max) max = hi;
+        at = i + BLOCK;
+      }
     }
     if (!(high >= low)) return null;
     const out = {
@@ -501,18 +581,25 @@ const Scope = (() => {
       rises = 0;
     };
     if (max - min > 1e-9 * Math.max(Math.abs(min), Math.abs(max)))
-      for (let i = a + 1; i < b; i++) {
-        if (!cut(i)) {
-          if (!whole) close();
-          continue;
+      for (let i = a; i < b; i++) {
+        if (i > a) {
+          if (cut(i)) {
+            if (A < mid - band || B < mid - band) armed = true;
+            if (armed && A < mid && B >= mid) {
+              end = l + ((r - l) * (mid - A)) / (B - A);
+              first ??= end;
+              rises++;
+            }
+            if (B > mid + band) armed = false;
+          } else if (!whole) close();
         }
-        if (A < mid - band || B < mid - band) armed = true;
-        if (armed && A < mid && B >= mid) {
-          end = l + ((r - l) * (mid - A)) / (B - A);
-          first ??= end;
-          rises++;
+        // blocks that stay on one side of the middle have no rise in them
+        for (let j; (j = block(i)) >= 0; i += BLOCK) {
+          const v = p.d[slot(i + BLOCK)];
+          if (Math.max(p.hi[j], v) < mid - band) armed = true;
+          else if (Math.min(p.lo[j], v) > mid + band) armed = false;
+          else break;
         }
-        if (B > mid + band) armed = false;
       }
     close();
     const from = t0 === -Infinity ? T[slot(a)] : Math.max(t0, 0),
@@ -536,7 +623,7 @@ const Scope = (() => {
     const sure = Math.min(n - 1, p.how === "step" ? n : p.k),
       gone = n > KEEP ? Math.ceil((n - KEEP) / BLOCK) : 0;
     p.b = Math.max(p.b, gone);
-    for (; (p.b + 1) * BLOCK <= sure; p.b++) {
+    for (; (p.b + 1) * BLOCK < sure; p.b++) {
       const s = (p.b * BLOCK) % KEEP;
       let low = p.d[s],
         high = low;
@@ -548,6 +635,20 @@ const Scope = (() => {
       }
       p.lo[s / BLOCK] = low;
       p.hi[s / BLOCK] = high;
+      if (!p.sum) continue;
+      // the integrals over it, as far as the first reading of the next one
+      let one = 0,
+        two = 0;
+      for (let i = s; i < s + BLOCK; i++) {
+        const j = (i + 1) % KEEP,
+          h = T[j] - T[i],
+          A = p.d[i],
+          B = p.d[j];
+        one += (h * (A + B)) / 2;
+        two += (h * (A * A + A * B + B * B)) / 3;
+      }
+      p.sum[s / BLOCK] = one;
+      p.sum2[s / BLOCK] = two;
     }
   }
   /** the lowest, the highest and the last reading of a…b, for the axis */
@@ -576,6 +677,7 @@ const Scope = (() => {
     }
     return end < 0 ? null : { low, high, end };
   }
+  let shown = null; // the times at the edges of the picture, for the cursors
   let turn = 0; // whose numbers are worked out in this picture
   const say = (v, unit) => {
     if (v === null || v === undefined || v !== v) return "—";
@@ -603,11 +705,12 @@ const Scope = (() => {
     <button data-do="add">+ Probe</button>
     <label>width <select data-do="span"></select></label>
     <label title="each sweep starts where the first probe's value rises through its middle, so a repeating curve stands still"><input type="checkbox" data-do="still"> hold still</label>
-    <label title="one probe over another, instead of over time"><input type="checkbox" data-do="pair"> one against the other</label>
+    <label title="a phase plot: one probe over another, instead of over time"><input type="checkbox" data-do="pair"> one against the other</label>
     <label data-xy>up <select data-do="up" aria-label="the probe that goes up"></select></label>
     <label data-xy>across <select data-do="across" aria-label="the probe that goes across"></select></label>
     <span></span>
-    <button data-do="csv" title="save every reading still kept, for a spreadsheet. The newest 180,000 are; older ones are gone. Saving the system saves the probes, not their readings.">CSV</button>
+    <button data-do="marks" aria-pressed="false" title="two times on the graph: how far apart they are, and how much each reading changed between them">Cursors</button>
+    <button data-do="csv" title="save every reading still kept, for a spreadsheet. The newest 180,000 are; older ones are gone. Saving the system saves the probes, not their readings.">Save readings</button>
     <button data-do="wipe">Clear</button>
     <button data-do="shut" aria-label="Close the graphs">×</button></header>
     <div class="sbody"><canvas></canvas><div class="slist"></div></div>`;
@@ -621,18 +724,20 @@ const Scope = (() => {
       new Option(s < 1 ? `${+(s * 1000).toFixed(0)} ms` : `${s} s`, s)
     );
   act("span").value = span;
-  act("span").onchange = (e) => (span = +e.target.value);
-  act("still").onchange = (e) => (still = e.target.checked);
+  act("span").onchange = (e) => ((span = +e.target.value), (dirty = true));
+  act("still").onchange = (e) => ((still = e.target.checked), (dirty = true));
   act("pair").onchange = (e) => {
     pair = e.target.checked;
     drawList();
   };
-  let xy = [0, 1]; // which probe goes across, and which up
-  act("across").onchange = (e) => (xy[0] = +e.target.value);
-  act("up").onchange = (e) => (xy[1] = +e.target.value);
+  act("across").onchange = (e) => ((xy[0] = +e.target.value), (dirty = true));
+  act("up").onchange = (e) => ((xy[1] = +e.target.value), (dirty = true));
   act("shut").onclick = () => show(false);
   act("wipe").onclick = () => {
     forget();
+    marks = null;
+    act("marks").classList.remove("on");
+    act("marks").setAttribute("aria-pressed", false);
     for (const p of list) p.was = null;
   };
   act("add").onclick = () => {
@@ -640,37 +745,59 @@ const Scope = (() => {
     act("add").classList.toggle("on", !!aim);
     if (aim) toast("Press the part or the wire to measure. Esc: never mind.");
   };
-  act("csv").onclick = () => {
+  act("csv").onclick = async () => {
     if (!n || !list.length) return toast("Nothing has been measured yet.");
+    const all = len(),
+      told = `${all.toLocaleString("en")} readings, from ${short(+T[slot(0)].toFixed(3))} to ${short(+last.toFixed(3))} s${n > KEEP ? ". Older ones are gone" : ""}.`,
+      parts = [],
+      b = act("csv");
+    b.disabled = true;
+    try {
+      // in pieces, so that no picture waits for it
+      let since = performance.now();
+      for (const piece of lines(true)) {
+        parts.push(piece);
+        if (performance.now() - since < 6) continue;
+        await new Promise((r) => setTimeout(r));
+        since = performance.now();
+      }
+    } finally {
+      b.disabled = false;
+    }
     const a = el("a");
-    a.href = URL.createObjectURL(new Blob([csv()], { type: "text/csv" }));
+    a.href = URL.createObjectURL(new Blob(parts, { type: "text/csv" }));
     a.download = "graphs.csv";
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    toast(
-      `${len().toLocaleString("en")} readings, from ${short(+T[slot(0)].toFixed(3))} to ${short(+last.toFixed(3))} s${n > KEEP ? ". Older ones are gone" : ""}.`
-    );
+    toast(told);
   };
-  function csv() {
+  /** the table of all readings, some rows at a time; `own`: of a copy, as the graphs go on */
+  function* lines(own) {
     const quote = (s) => `"${s.replace(/"/g, '""')}"`,
-      out = [
-        [
-          quote("time (s)"),
-          ...list.map((p) =>
-            quote(
-              `${p.whose}: ${p.name} (${p.unit})${HOW[p.how] && `, ${HOW[p.how]}`}`
-            )
-          ),
-        ].join(","),
-      ];
-    for (let i = 0; i < len(); i++) {
-      const k = slot(i);
-      out.push(
-        [T[k], ...list.map((p) => (p.d[k] === p.d[k] ? p.d[k] : ""))].join(",")
-      );
+      many = len(),
+      begin = slot(0),
+      copy = (d) => (own ? d.slice(0, many) : d),
+      times = copy(T),
+      cols = list.map((p) => copy(p.d));
+    yield [
+      quote("time (s)"),
+      ...list.map((p) =>
+        quote(
+          `${p.whose}: ${p.name} (${p.unit})${HOW[p.how] && `, ${HOW[p.how]}`}`
+        )
+      ),
+    ].join(",");
+    for (let i = 0; i < many; ) {
+      let s = "";
+      for (const to = Math.min(many, i + 500); i < to; i++) {
+        const k = (begin + i) % KEEP;
+        s += "\n" + times[k];
+        for (const d of cols) s += d[k] === d[k] ? "," + d[k] : ",";
+      }
+      yield s;
     }
-    return out.join("\n");
   }
+  const csv = () => [...lines()].join("");
   let high = 236; // pixels
   function show(yes) {
     if (yes !== on) fit(yes, high);
@@ -741,7 +868,12 @@ const Scope = (() => {
   $("collide").after(button);
 
   function drawList() {
+    dirty = true;
     rows.replaceChildren();
+    act("pair").disabled = list.length < 2;
+    act("pair").checked = pair;
+    act("marks").disabled = pair || !list.length;
+    for (const x of box.querySelectorAll("[data-xy]")) x.hidden = !pair;
     if (!list.length) {
       const p = el(
         "p",
@@ -771,10 +903,7 @@ const Scope = (() => {
       r.append(dot, name, x, num);
       rows.append(r);
     });
-    act("pair").disabled = list.length < 2;
-    act("pair").checked = pair;
     if (Math.max(...xy) >= list.length || xy[0] === xy[1]) xy = [0, 1];
-    for (const x of box.querySelectorAll("[data-xy]")) x.hidden = !pair;
     for (const [k, i] of [
       ["across", 0],
       ["up", 1],
@@ -873,7 +1002,12 @@ const Scope = (() => {
         until = t0 + ((col + 0.5) / 2 - L) / k;
         low = high = v;
       }
-      if (!(i % BLOCK) && i / BLOCK < p.b && T[s + BLOCK - 1] < until) {
+      if (
+        !(i % BLOCK) &&
+        i / BLOCK < p.b &&
+        i + BLOCK <= to && // nothing from after the time shown
+        T[s + BLOCK - 1] < until
+      ) {
         const j = s / BLOCK;
         if (lo[j] === lo[j]) {
           v = lo[j];
@@ -887,7 +1021,71 @@ const Scope = (() => {
     }
     flush();
   }
+  /** two times and what changed between them, of the readings nearest to them */
+  function between(p, [ta, tb]) {
+    if (len() < 2) return null;
+    if (Math.min(ta, tb) < T[slot(0)] || Math.max(ta, tb) > last) return null;
+    const near = (t) => {
+      const i = Math.min(len() - 1, from(t));
+      return i && t - T[slot(i - 1)] < T[slot(i)] - t ? i - 1 : i;
+    };
+    const i = near(Math.min(ta, tb)),
+      j = near(Math.max(ta, tb)),
+      a = p.d[slot(i)],
+      b = p.d[slot(j)],
+      time = T[slot(j)] - T[slot(i)];
+    let gap = false;
+    for (let k = i; k <= j && !gap; k++) gap = p.d[slot(k)] !== p.d[slot(k)];
+    return {
+      a,
+      b,
+      time,
+      // what is left of two equal numbers is rounding, not change
+      change: Math.abs(b - a) < 1e-12 * Math.abs(a) ? 0 : b - a,
+      get rate() {
+        return time > 0 ? this.change / time : null;
+      },
+      gap,
+    };
+  }
+  /** the unit of so much of `u` a second */
+  const PER = {
+    "m/s": "m/s²",
+    "rad/s": "rad/s²",
+    J: "W",
+    C: "A",
+  };
+  const across = (p) => {
+    const d = marks && !pair && between(p, marks);
+    if (!d) return [];
+    if (d.a !== d.a || d.b !== d.b) return ["A to B: no reading at a cursor"];
+    return [
+      `A to B: ${d.change > 0 ? "+" : ""}${say(d.change, p.unit)}`,
+      ...(d.rate === null
+        ? []
+        : [`${say(d.rate, PER[p.unit] ?? `${p.unit}/s`)} on average`]),
+      ...(d.gap ? ["readings are missing between"] : []),
+    ];
+  };
   function draw() {
+    // at rest there is nothing to draw again; the first picture at rest has every number new
+    const now = [
+        n,
+        last,
+        cv.clientWidth,
+        cv.clientHeight,
+        devicePixelRatio,
+        marks,
+        mouse,
+        ...list.map((p) => p.k),
+      ].join(),
+      was = seen.split(",", 1)[0];
+    if (now === seen && !dirty && quiet) return;
+    const rested = quiet && !dirty,
+      all = dirty;
+    quiet = was === String(n);
+    seen = now;
+    dirty = false;
     const [W, H] = size();
     if (!list.length || n < 2) {
       c.fillStyle = "#718096";
@@ -905,7 +1103,7 @@ const Scope = (() => {
     if (still && !pair) {
       // the last whole sweep that starts with a rise of the first probe
       const p = list[0];
-      if (turn === list.length || !p.beat)
+      if (turn === list.length || !p.beat || quiet)
         p.beat = numbers(
           p,
           Math.max(0, from(end - 3 * span) - 1),
@@ -923,12 +1121,20 @@ const Scope = (() => {
     const t0 = end - span,
       a = Math.max(0, from(t0) - 1),
       b = Math.min(len(), from(end) + 1);
-    const fresh = list.filter((p, i) => i === turn || !p.m);
+    const fresh = quiet
+      ? rested
+        ? [] // only the pointer has moved
+        : list
+      : list.filter((p, i) => all || i === turn || !p.m);
     for (const p of list) p.r = range(p, a, b);
     for (const p of fresh) p.m = numbers(p, a, b, t0, end);
-    if (pair) against(W, H, a, b);
-    else overTime(W, H, a, b, t0, end);
-    for (const p of fresh) {
+    if (pair) against(W, H, a, b, quiet);
+    else {
+      overTime(W, H, a, b, t0, end);
+      if (marks) drawMarks(W, H, t0, end);
+    }
+    shown = { t0, end, W };
+    for (const p of marks && quiet ? list : fresh) {
       const m = p.m;
       if (p.row)
         p.row.textContent = !m
@@ -949,7 +1155,8 @@ const Scope = (() => {
                 ? [`read for ${Math.floor(100 * m.part)} % of the time shown`]
                 : []),
               ...(HOW[p.how] ? [HOW[p.how]] : []),
-            ].join(" · ");
+            ].join(" · ") +
+            (across(p).length ? `\n${across(p).join(" · ")}` : "");
     }
   }
   const L = 54,
@@ -1019,6 +1226,28 @@ const Scope = (() => {
           1.8
         );
       c.restore();
+      // whose line it is, without the colours
+      mine.forEach((p, j) => {
+        const i = Math.max(
+            a,
+            Math.min(
+              b - 1,
+              from(t1 - ((t1 - t0) * (14 + 17 * j)) / (W - L - R))
+            )
+          ),
+          v = p.d[slot(i)],
+          x = X(T[slot(i)]);
+        if (v !== v || x < L + 8 || x > W - R) return;
+        c.fillStyle = "#fff";
+        c.beginPath();
+        c.arc(x, Y(v), 7, 0, 7);
+        c.fill();
+        c.fillStyle = p.colour;
+        c.font = "bold 10px system-ui, sans-serif";
+        c.textAlign = "center";
+        c.fillText(list.indexOf(p) + 1, x, Y(v) + 3.5);
+        c.font = "11px system-ui, sans-serif";
+      });
       if (mouse && mouse[0] > L && mouse[0] < W - R) {
         const t = t0 + ((mouse[0] - L) / (W - L - R)) * (t1 - t0),
           i = Math.min(len() - 1, from(t)),
@@ -1046,8 +1275,31 @@ const Scope = (() => {
       }
     });
   }
+  /** the two cursors, and the time between them */
+  function drawMarks(W, H, t0, t1) {
+    const X = (t) => L + ((t - t0) / (t1 - t0)) * (W - L - R),
+      [a, b] = [Math.min(...marks), Math.max(...marks)];
+    marks.forEach((t) => {
+      if (t < t0 || t > t1) return;
+      c.fillStyle = "#1a202c";
+      c.fillRect(X(t) - 0.5, 4, 1, H - 22);
+      c.beginPath();
+      c.roundRect(X(t) - 8, H - 34, 16, 15, 3);
+      c.fill();
+      c.fillStyle = "#fff";
+      c.textAlign = "center";
+      c.fillText(t === a ? "A" : "B", X(t), H - 23);
+    });
+    const text = `A ${short(+a.toFixed(4))} s · B ${short(+b.toFixed(4))} s · ${say(b - a, "s")} apart${b > a ? `, ${say(1 / (b - a), "Hz")}` : ""}`;
+    c.textAlign = "center";
+    c.lineWidth = 4;
+    c.strokeStyle = "#fff";
+    c.strokeText(text, (L + W) / 2, 15);
+    c.fillStyle = "#1a202c";
+    c.fillText(text, (L + W) / 2, 15);
+  }
   /** one probe over another: for a place and its speed, the phase portrait */
-  function against(W, H, a, b) {
+  function against(W, H, a, b, whole) {
     const [p, r] = xy.map((i) => list[i]),
       m = p.r,
       s = r.r;
@@ -1070,32 +1322,116 @@ const Scope = (() => {
       c.fillStyle = "#718096";
       c.fillText(short(v), L - 5, Y(v) + 4);
     }
-    const every = Math.max(1, Math.floor((b - a) / 6000));
+    // while it runs, some 6000 points; at rest, every reading. A stretch without a gap always has
+    // its first and its last, and the line is broken wherever either reading is missing
+    const every = whole ? 1 : Math.max(1, Math.floor((b - a) / 6000)),
+      first = n > KEEP ? n - KEEP : 0,
+      done = Math.min(p.b, r.b) * BLOCK; // range() has just brought the blocks up to date
+    let joint = -1; // the last time both were read
     line(
       () => {
-        let pen = false;
-        for (let i = a; i < b; i += every) {
-          const x = p.d[slot(i)],
-            y = r.d[slot(i)],
-            see = Number.isFinite(x - y);
-          if (see) pen ? c.lineTo(X(x), Y(y)) : c.moveTo(X(x), Y(y));
-          pen = see;
+        let pen = false,
+          drawn = -1;
+        const point = (i) => {
+          const j = slot(i);
+          c[pen ? "lineTo" : "moveTo"](X(p.d[j]), Y(r.d[j]));
+          pen = true;
+          drawn = i;
+        };
+        const lift = () => {
+          if (pen && drawn !== joint) point(joint);
+          pen = false;
+        };
+        for (let i = a; i < b; ) {
+          const j = slot(i),
+            k = j / BLOCK;
+          // eight at a time where none of them is missing
+          if (
+            every > 1 &&
+            j % BLOCK === 0 &&
+            i + BLOCK <= b &&
+            first + i + BLOCK <= done &&
+            p.lo[k] === p.lo[k] &&
+            r.lo[k] === r.lo[k]
+          ) {
+            if (!pen) point(i);
+            const next = i + ((every - ((i - a) % every)) % every);
+            for (let l = next; l < i + BLOCK; l += every)
+              if (l !== drawn) point(l);
+            i += BLOCK;
+            joint = i - 1;
+            continue;
+          }
+          if (Number.isFinite(p.d[j] - r.d[j])) {
+            joint = i;
+            if (!pen || (i - a) % every === 0) point(i);
+          } else lift();
+          i++;
         }
+        lift();
       },
       r.colour,
       1.6
     );
-    c.fillStyle = r.colour;
-    c.beginPath();
-    const e = slot(Math.min(m.end, s.end));
-    c.arc(X(p.d[e]), Y(r.d[e]), 4.5, 0, 7);
-    c.fill();
+    if (joint >= 0) {
+      c.fillStyle = r.colour;
+      c.beginPath();
+      const e = slot(joint);
+      c.arc(X(p.d[e]), Y(r.d[e]), 4.5, 0, 7);
+      c.fill();
+    }
     c.fillStyle = "#4a5568";
     c.fillText(`${p.name} (${p.unit}) →`, W - R - 4, H - 24);
     c.textAlign = "left";
     c.fillText(`↑ ${r.name} (${r.unit})`, L + 6, 16);
   }
-  cv.addEventListener("pointermove", (e) => (mouse = [e.offsetX, e.offsetY]));
+  let drag = false;
+  const timeAt = (x) =>
+    Math.max(
+      T[slot(0)],
+      Math.min(
+        last,
+        shown.t0 + ((x - L) / (shown.W - L - R)) * (shown.end - shown.t0)
+      )
+    );
+  cv.addEventListener("pointermove", (e) => {
+    mouse = [e.offsetX, e.offsetY];
+    if (drag && marks && shown && n) marks[held] = timeAt(e.offsetX);
+  });
+  cv.addEventListener("pointerdown", (e) => {
+    if (!marks || pair || !shown || !n) return;
+    // the nearer of the two comes to where it was pressed
+    const t = timeAt(e.offsetX);
+    held = Math.abs(marks[0] - t) <= Math.abs(marks[1] - t) ? 0 : 1;
+    marks[held] = t;
+    drag = true;
+    cv.setPointerCapture(e.pointerId);
+  });
+  for (const k of ["pointerup", "pointercancel"])
+    cv.addEventListener(k, () => (drag = false));
+  cv.addEventListener("keydown", (e) => {
+    const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (!by || !marks || pair || !shown || !n) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const pixel = (shown.end - shown.t0) / (shown.W - L - R),
+      t = marks[held] + by * pixel * (e.shiftKey ? 10 : 1);
+    marks[held] = Math.max(T[slot(0)], Math.min(last, t));
+  });
+  act("marks").onclick = () => {
+    if (marks) marks = null;
+    else {
+      if (!shown || n < 2) return toast("Nothing has been measured yet.");
+      const a = Math.max(shown.t0, T[slot(0)]),
+        b = Math.min(shown.end, last);
+      marks = [a + (b - a) / 3, a + (2 * (b - a)) / 3];
+      cv.tabIndex = 0;
+      toast("Drag A and B along the graph, or press the arrow keys on it.");
+    }
+    act("marks").setAttribute("aria-pressed", !!marks);
+    act("marks").classList.toggle("on", !!marks);
+    dirty = true;
+  };
   cv.addEventListener("pointerleave", () => (mouse = null));
 
   // ---------------------------------------------------------------- on the page
@@ -1113,40 +1449,51 @@ const Scope = (() => {
   }
   function tags(m) {
     if (!on) return;
-    const many = new Map();
+    // the probes of things at one place stand together, by their numbers
+    const there = [];
     list.forEach((p, i) => {
       const at = spot(p.of);
       if (!at) return;
-      const key = p.of.kind + p.of.id + (p.of.pin ?? ""),
-        k = many.get(key) ?? 0,
-        [x, y] = m.px(...at);
-      many.set(key, k + 1);
-      const X = x + 18 + 17 * k,
-        Y = y - 20;
-      octx.save();
-      octx.setLineDash([]);
-      octx.strokeStyle = p.colour;
-      octx.fillStyle = p.colour;
-      octx.lineWidth = 1.5;
-      if (!k) {
-        octx.beginPath();
-        octx.moveTo(x, y);
-        octx.lineTo(X - 6, Y + 6);
-        octx.stroke();
-        octx.beginPath();
-        octx.arc(x, y, 2.5, 0, 7);
-        octx.fill();
-      }
+      const [x, y] = m.px(...at),
+        g = there.find((g) => Math.hypot(g.x - x, g.y - y) < 14);
+      if (g) g.of.push(i);
+      else there.push({ x, y, of: [i] });
+    });
+    octx.save();
+    octx.setLineDash([]);
+    octx.lineWidth = 1.5;
+    octx.font = "bold 10px system-ui, sans-serif";
+    octx.textAlign = "center";
+    octx.textBaseline = "middle";
+    for (const { x, y, of } of there) {
+      const X = x + 18,
+        Y = y - 20,
+        shown = of.length > 3 ? of.slice(0, 2) : of;
+      octx.strokeStyle = octx.fillStyle = list[of[0]].colour;
       octx.beginPath();
-      octx.arc(X, Y, 8, 0, 7);
+      octx.moveTo(x, y);
+      octx.lineTo(X - 6, Y + 6);
+      octx.stroke();
+      octx.beginPath();
+      octx.arc(x, y, 2.5, 0, 7);
+      octx.fill();
+      shown.forEach((i, k) => {
+        octx.fillStyle = list[i].colour;
+        octx.beginPath();
+        octx.arc(X + 17 * k, Y, 8, 0, 7);
+        octx.fill();
+        octx.fillStyle = "#fff";
+        octx.fillText(i + 1, X + 17 * k, Y + 0.5);
+      });
+      if (shown.length === of.length) continue;
+      octx.fillStyle = "#4a5568";
+      octx.beginPath();
+      octx.roundRect(X + 26, Y - 8, 24, 16, 8);
       octx.fill();
       octx.fillStyle = "#fff";
-      octx.font = "bold 10px system-ui, sans-serif";
-      octx.textAlign = "center";
-      octx.textBaseline = "middle";
-      octx.fillText(i + 1, X, Y + 0.5);
-      octx.restore();
-    });
+      octx.fillText(`+${of.length - 2}`, X + 38, Y + 0.5);
+    }
+    octx.restore();
   }
   /** what a new probe on this reads first */
   const FIRST = ["v", "I", "V", "w:th", "w:phi", "H", "F", "L"];
@@ -1245,6 +1592,9 @@ const Scope = (() => {
       clear();
       list = [];
       pair = false;
+      marks = null;
+      act("marks").classList.remove("on");
+      act("marks").setAttribute("aria-pressed", false);
       forget();
       drawList();
     };
@@ -1326,10 +1676,10 @@ const Scope = (() => {
     csv,
     /** all of it as it is now; what comes back puts it there again */
     hold() {
-      const was = { list, n, last, on, span, still, pair, xy, high },
+      const was = { list, n, last, on, span, still, pair, xy, high, marks },
         times = T?.slice();
       return () => {
-        ({ list, n, last, span, still, pair, xy, high } = was);
+        ({ list, n, last, span, still, pair, xy, high, marks } = was);
         if (times) T = times;
         act("span").value = span;
         act("still").checked = still;

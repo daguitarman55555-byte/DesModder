@@ -783,6 +783,7 @@ const Ease = (() => {
     ["Ctrl+K", "search all parts and examples"],
     ["Right-click", "what you can do with it"],
     ["Space", "play or pause"],
+    [".", "one small step of 10 ms"],
     ["Ctrl+Z, Ctrl+Y", "undo, redo: machines and circuits"],
     ["Ctrl+C, X, V", "copy, cut, paste"],
     ["Ctrl+D", "a copy beside it"],
@@ -848,6 +849,7 @@ const Ease = (() => {
       else if (ctrl && k === "a" && sheet().comps.length) everything();
       else if (ctrl || e.altKey) return;
       else if (k === " ") $("play").click();
+      else if (k === ".") $("step").click();
       else if (k === "/") add(mouse.x, mouse.y);
       else if (k === "?") help();
       else if (k === "f") fit();

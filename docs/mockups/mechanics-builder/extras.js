@@ -45,14 +45,112 @@ function preciseCall(message, onDone, onProgress) {
   preciseWorker.postMessage(message);
 }
 
-function coordName(c) {
-  return c.q
-    .replace(/\\varphi/, "φ")
-    .replace(/\\theta/, "θ")
-    .replace(/_\{(\d+)\}/, (_, d) =>
-      [...d].map((x) => "₀₁₂₃₄₅₆₇₈₉"[x]).join("")
+const coordName = (c) => plainName(c.q);
+
+let stepsSeen = null; // the last answer, and the machine it was about
+/**
+ * What the step does to the answer: the motion from now on, with the page's step, half of it and a
+ * quarter. RK4's error falls 16 times with each halving; only where the two differences show that
+ * is an error given, 16/15 of the first. Elsewhere it says what was seen and no more.
+ */
+function renderSteps(sec, para) {
+  sec.append(
+    para(
+      `The motion goes on in ${Math.round(stepRate)} steps a second. This runs it from now with that step, with half of it and with a quarter, beside the page, and compares them after every step. Nothing in the picture changes. It is about the machines: not circuits, water, or what breaks on the way.`
     )
-    .replace(/[\\{}]/g, "");
+  );
+  if (!sys?.coords.length) return;
+  const row = document.createElement("div"),
+    out = document.createElement("div");
+  row.className = "precise-row";
+  row.innerHTML = `<label>for <input type="number" value="${stepsSeen?.T ?? 5}" min="0.1" max="60" step="1"> s</label>
+    <button>Check the steps</button><button hidden>Stop</button>`;
+  out.className = "precise-out";
+  sec.append(row, out);
+  const [go, stop] = row.querySelectorAll("button"),
+    say = (x) => (x === 0 ? "0" : x.toExponential(1).replace("e", "×10^")),
+    up = (x) =>
+      say(x).replace(/\^([+-]?\d+)/, (_, e) =>
+        [...String(+e)].map((c) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[c] ?? "⁻").join("")
+      );
+  const show = () => {
+    const d = stepsSeen;
+    if (!d || d.sys !== sys) return;
+    if (d.kind === "error" || !d.ok) {
+      out.innerHTML = `<p class="note">${d.kind === "error" ? `Stopped: ${d.message}` : "The motion left the numbers in one of the three runs: these steps are too large, or a part has no mass."}</p>`;
+      return;
+    }
+    let bad = 0;
+    const lines = [];
+    sys.coords.forEach((c, i) => {
+      const unit = c.angle ? "rad" : c.slot === "Q" ? "C" : "m";
+      for (const [s, name, u] of [
+        ["q", coordName(c), unit],
+        ["w", `rate of ${coordName(c)}`, unit === "C" ? "A" : `${unit}/s`],
+      ]) {
+        const [a, b, size] = d.far[s].map((x) => x[i]),
+          floor = 1e-12 * Math.max(size, 1e-9),
+          fall = a / b;
+        let told;
+        if (a <= floor) told = "at the limit of 16-digit numbers";
+        else if (!d.jumps && b > floor / 16 && fall > 11 && fall < 23)
+          told = `error about ${up((a * 16) / 15)} ${u}`;
+        else {
+          told = `differs by ${up(a)} ${u}; no error can be given`;
+          bad++;
+        }
+        lines.push(
+          `<tr><td>${name}</td><td class="num">${told}</td><td>${a > floor && b > 0 ? fall.toFixed(1) : ""}</td></tr>`
+        );
+      }
+    });
+    out.innerHTML = `<table class="precise"><tr><th></th><th>largest in ${d.T} s, at ${Math.round(d.rate)} steps/s</th><th title="how many times smaller the difference gets when the step is halved; 16 for RK4">halving</th></tr>${lines.join("")}</table>
+      <p class="note">${
+        bad
+          ? d.jumps
+            ? "Something here touched, slipped or went slack. Forces jump there, the error need not fall 16 times with each halving, and only the difference between two runs is told."
+            : "Where the difference does not fall about 16 times with each halving, it is no measure of the error: the motion may be chaotic, or the step too large."
+          : "An estimate, not a bound. It is of the step alone, not of the model."
+      }</p>`;
+  };
+  show();
+  stop.onclick = () => {
+    preciseStop();
+    stop.hidden = true;
+    go.disabled = false;
+    out.innerHTML = '<p class="note">Stopped.</p>';
+  };
+  go.onclick = () => {
+    const T = Math.min(
+      60,
+      Math.max(0.1, Number(row.querySelector("input").value) || 5)
+    );
+    go.disabled = true;
+    stop.hidden = false;
+    const bar = (share) =>
+      (out.innerHTML = `<div class="bar"><i style="width:${(share * 100).toFixed(0)}%"></i></div>`);
+    bar(0);
+    preciseCall(
+      {
+        kind: "steps",
+        parts: leakedParts(),
+        env,
+        g,
+        q: Array.from(q),
+        w: Array.from(w),
+        T,
+        t0: P.clock.t,
+        rate: stepRate,
+      },
+      (data) => {
+        stepsSeen = { T, ...data, sys };
+        go.disabled = false;
+        stop.hidden = true;
+        show();
+      },
+      bar
+    );
+  };
 }
 
 function renderPrecise(sec, para, tex) {

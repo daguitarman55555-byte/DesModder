@@ -387,5 +387,281 @@ is("a constant has no frequency", numbers([0, 0.3, 2], [7, 7, 7]), {
     { wrong: 0, some: 1 }
   );
 }
+{
+  // mean, effective value, extremes and frequency from blocks of 8: as from each reading by itself
+  const KEEP = 4000;
+  let seed = 5,
+    wrong = [];
+  const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let k = 0; k < 120; k++) {
+    const n = 20 + Math.floor(r() * 12000),
+      holes = [0, 0, 0.0005, 0.02][k % 4],
+      T = new Float64Array(KEEP),
+      d = new Float64Array(KEEP),
+      f = 1 + 20 * r(),
+      noise = k % 3 ? 0.05 : 0;
+    const with8 = {
+      d,
+      ...Object.fromEntries(
+        ["lo", "hi", "sum", "sum2"].map((x) => [x, new Float64Array(KEEP / 8)])
+      ),
+      b: 0,
+      k: 0,
+      how: "step",
+    };
+    const c = vm.createContext({
+      T,
+      KEEP,
+      n: 0,
+      with8,
+      plain: { d },
+      len: () => Math.min(c.n, KEEP),
+      slot: (i) => (c.n > KEEP ? (c.n + i) % KEEP : i),
+    });
+    vm.runInContext(FROM, c);
+    let t = 0;
+    for (let i = 0; i < n; i++) {
+      T[i % KEEP] = t += 0.0003 + 0.0002 * r();
+      d[i % KEEP] = r() < holes ? NaN : Math.sin(f * 6 * t) + noise * r() + 0.3;
+      c.n = i + 1;
+      if (i % 900 === 0) vm.runInContext("keepUp(with8)", c);
+    }
+    const from = T[n > KEEP ? n % KEEP : 0],
+      t0 = from + (t - from) * 0.4 * r() - 0.01,
+      t1 = t - (t - from) * 0.3 * r();
+    const [x, y] = ["with8", "plain"].map((p) =>
+      vm.runInContext(
+        `numbers(${p}, Math.max(0, from(${t0}) - 1), Math.min(len(), from(${t1}) + 1), ${t0}, ${t1})`,
+        c
+      )
+    );
+    for (const m of Object.keys(y ?? {}))
+      if (
+        x[m] !== y[m] &&
+        !(Math.abs(x[m] - y[m]) <= 1e-11 * Math.max(1, Math.abs(y[m])))
+      )
+        wrong.push([k, m, x[m], y[m]]);
+  }
+  is(
+    `X-BLOCKS: 120 records, numbers from blocks as from every reading ${wrong.slice(0, 3)}`,
+    [wrong.length],
+    [0]
+  );
+}
+{
+  // a line is broken where a reading is missing, also between two that are drawn, and the dot is on
+  // the last time both were read
+  const src =
+    cut("  const BLOCK = 8;", "  let turn = 0;") +
+    cut("  function against(", "  let drag = false;");
+  const plot = (x, y, whole = false, KEEP = 1600) => {
+    const calls = [],
+      dots = [],
+      n = x.length;
+    const probe = (all) => {
+      const d = new Float64Array(KEEP).fill(NaN);
+      all.forEach((v, i) => (d[i % KEEP] = v));
+      return {
+        d,
+        lo: new Float64Array(KEEP / 8),
+        hi: new Float64Array(KEEP / 8),
+        b: 0,
+        k: n,
+        how: "step",
+      };
+    };
+    const c = vm.createContext({
+      n,
+      KEEP,
+      L: 0,
+      R: 0,
+      xy: [0, 1],
+      list: [probe(x), probe(y)],
+      room: () => [0, 1],
+      ticks: () => [],
+      short: String,
+      line: (f) => f(),
+      slot: (i) => (n > KEEP ? (n + i) % KEEP : i),
+      c: {
+        fillRect() {},
+        fillText() {},
+        beginPath() {},
+        fill() {},
+        moveTo: (...p) => calls.push(["M", ...p]),
+        lineTo: (...p) => calls.push(["L", ...p]),
+        arc: (...p) => dots.push(p.slice(0, 2)),
+      },
+    });
+    const b = Math.min(n, KEEP);
+    vm.runInContext(
+      `${src}\nfor (const p of list) p.r = range(p, 0, ${b}); against(1, 27, 0, ${b}, ${whole})`,
+      c
+    );
+    return { calls, dots };
+  };
+  const many = 48000,
+    x = Array.from({ length: many }, (_, i) => i / many),
+    y = x.map((_, i) => (i === 20001 || i > 47990 ? NaN : 0.5));
+  const r = plot(x, y, false, 48000);
+  is(
+    "X-GAP: one missing among 48,000, not among those drawn",
+    {
+      runs: r.calls.filter((p) => p[0] === "M").length,
+      before: r.calls.some((p) => p[1] === x[20000]) ? 1 : 0,
+      after: r.calls.some((p) => p[0] === "M" && p[1] === x[20002]) ? 1 : 0,
+      dot: r.dots[0][0],
+      few: r.calls.length < 7000 ? 1 : 0,
+    },
+    { runs: 2, before: 1, after: 1, dot: x[47990], few: 1 }
+  );
+  is(
+    "X-GAP: at rest every reading is drawn",
+    { points: plot(x, y, true, 48000).calls.length },
+    { points: 47990 }
+  );
+  is(
+    "X-DOT: never both read, no dot",
+    { dots: plot([0, NaN], [NaN, 1]).dots.length },
+    { dots: 0 }
+  );
+}
+{
+  // probes are taken off: the axes stay with theirs
+  const c = vm.createContext({
+    toast() {},
+    A: { name: "A" },
+    B: { name: "B" },
+    C: { name: "C" },
+    D: { name: "D" },
+  });
+  vm.runInContext(
+    `let list, xy, pair; ${cut("  function stay(next)", "  function drop(p) {")}
+    const go = (from, two, to) => { list = from; xy = two; pair = true; stay(to); return [...xy.map((i) => list[i]?.name), pair].join(); };`,
+    c
+  );
+  is(
+    "X-AXES: B over C stays when A goes; one gone is replaced by another; one left is no pair",
+    {
+      same: +(vm.runInContext("go([A,B,C,D],[1,2],[B,C,D])", c) === "B,C,true"),
+      one: +(vm.runInContext("go([A,B,C],[1,2],[A,C])", c) === "A,C,true"),
+      two: +(vm.runInContext("go([A,B,C,D],[2,3],[A,B])", c) === "A,B,true"),
+      none: +vm.runInContext("go([A,B],[0,1],[B]).endsWith('false')", c),
+    },
+    { same: 1, one: 1, two: 1, none: 1 }
+  );
+}
+{
+  // the run before, thinned: a missing reading and a short spike are both still in it
+  const n = 12000,
+    T = Float64Array.from({ length: n }, (_, i) => i / 2880),
+    d = Float64Array.from({ length: n }, () => 1);
+  d[7001] = NaN;
+  d[9001] = 50;
+  const p = { d },
+    c = vm.createContext({ list: [p], n, T, len: () => n, slot: (i) => i });
+  vm.runInContext(
+    `const forget = () => {}; ${cut("  function again() {", "  /** the system was built anew")} again()`,
+    c
+  );
+  is(
+    "X-BEFORE: the pale run keeps its gap and its spike",
+    {
+      gap: p.was.v.filter((v) => v !== v).length,
+      spike: Math.max(...p.was.v.filter((v) => v === v)),
+      up: p.was.t.every((t, i) => !i || t > p.was.t[i - 1]) ? 1 : 0,
+      few: p.was.t.length < 12000 ? 1 : 0,
+    },
+    { gap: 1, spike: 50, up: 1, few: 1 }
+  );
+}
+{
+  // two cursors on x = 3t + 2, from 1 to 4 s: 9 m, 3 m/s
+  const n = 5001,
+    T = Float64Array.from({ length: n }, (_, i) => i / 1000),
+    d = T.map((t) => 3 * t + 2),
+    c = vm.createContext({
+      T,
+      n,
+      last: 5,
+      p: { d },
+      len: () => n,
+      slot: (i) => i,
+    });
+  vm.runInContext(
+    cut("  function from(t) {", "  /**\n   * Over samples") +
+      cut("  function between(", "  /** the unit of so much"),
+    c
+  );
+  const at = (a, b) => vm.runInContext(`between(p, [${a}, ${b}])`, c);
+  const r = at(4, 1),
+    z = at(2, 2);
+  is(
+    "X-CURSORS: 9 m in 3 s",
+    [r.change, r.time, r.rate, +r.gap],
+    [9, 3, 3, 0],
+    1e-12
+  );
+  is("X-CURSORS: no time, no rate", [z.rate === null ? 1 : 0], [1]);
+  d[2500] = NaN;
+  is(
+    "X-CURSORS: a gap between is told; outside the readings nothing is",
+    [+at(1, 4).gap, at(1, 7) === null ? 1 : 0],
+    [1, 1]
+  );
+}
+{
+  // the step check's estimate beside the known answer: 1 kg on 10⁴ N/m, let go 1 m from rest
+  let told;
+  const c = vm.createContext({
+    importScripts() {
+      vm.runInContext(
+        fs.readFileSync(new URL("engine.js", import.meta.url), "utf8"),
+        c
+      );
+    },
+    postMessage: (m) => (told = m),
+  });
+  vm.runInContext(
+    fs.readFileSync(new URL("precise-worker.js", import.meta.url), "utf8"),
+    c
+  );
+  const E = vm.runInContext("MechEngine", c);
+  const props = (k, o) => ({
+    ...Object.fromEntries(
+      Object.entries(E.PARTS[k].props).map(([n, s]) => [n, s.def])
+    ),
+    ...o,
+  });
+  c.onmessage({
+    data: {
+      kind: "steps",
+      parts: [
+        { id: "c", type: "cart", props: props("cart", { M: 1, y: 0, b: 0 }) },
+        {
+          id: "s",
+          type: "spring",
+          parent: "c",
+          props: props("spring", { k: 1e4, c: 0, s: 3, d: -3 }),
+        },
+      ],
+      env: { air: 0, wind: 0, collide: true },
+      g: 9.81,
+      q: [1],
+      w: [0],
+      T: 4,
+      rate: 2880,
+    },
+  });
+  is(
+    "X-STEPS: 4.81 µm and 483 µm/s at 2880 steps a second, as the exact motion says",
+    [
+      (told.far.q[0][0] * 16) / 15 / 4.813752e-6,
+      (told.far.w[0][0] * 16) / 15 / 4.83267e-4,
+    ],
+    [1, 1],
+    0.01
+  );
+  is("X-STEPS: nothing touched", [+told.jumps], [0]);
+}
 console.log(`${good} right, ${bad} wrong`);
 process.exit(bad ? 1 : 0);

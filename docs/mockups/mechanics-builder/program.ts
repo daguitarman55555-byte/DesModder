@@ -231,6 +231,8 @@ export interface Program {
   /** one RK4 step in place; returns [work in, work lost] */
   rk4(q: Float64Array, w: Float64Array, h: number): [number, number];
   p: Float64Array;
+  /** whether two bodies press on each other here */
+  touching(q: Float64Array): boolean;
   /** the time alternating supplies read; rk4 moves it on */
   clock: { t: number };
   /** torque, inertia and friction a circuit adds to each coordinate */
@@ -849,6 +851,12 @@ export function program(sys: System): Program {
     return touchTerms(FA, touchOut, q, w, g as unknown as number[] | null);
   };
 
+  /** the energy of what is pressed together: 0 while nothing touches */
+  const touchPress = (q: Float64Array) => {
+    touchFn(q, q, p, touchOut);
+    return contactTerms(FA, touch, touchOut, null, null)[0];
+  };
+
   // ---- mechanics
   const upper: Expr[] = [];
   const upIdx: [number, number][] = [];
@@ -1273,6 +1281,7 @@ export function program(sys: System): Program {
     p,
     pdd,
     sys,
+    touching: (q) => touch.length > 0 && touchPress(q) > 0,
     clock,
     ext,
     setTime,

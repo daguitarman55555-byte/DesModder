@@ -70,6 +70,62 @@ onmessage = ({ data }) => {
         steps: A.steps,
         evals: A.evals,
       });
+    } else if (data.kind === "steps") {
+      // the page's own integrator with its step, half of it and a quarter, compared after every step of the first
+      let touched = false;
+      const slack = (P, q, w) =>
+        ropes && P.ropes(q, w).some((r) => !(r.tension > 0));
+      const ropes = sys.opaque.some((o) => o.kind === "rope");
+      const N = Math.ceil(data.T * data.rate),
+        runs = [1, 2, 4].map((by) => {
+          const P = E.program(sys), // each with its own clock
+            q = Float64Array.from(data.q),
+            w = Float64Array.from(data.w),
+            m = by,
+            h = data.T / N / m;
+          P.clock.t = data.t0 ?? 0;
+          P.setTime(P.clock.t);
+          return {
+            q,
+            w,
+            go() {
+              for (let i = 0; i < m; i++) {
+                P.rk4(q, w, h);
+                // seen at every step of the finest run: a knock may be shorter than the rest of this
+                if (by === 4) touched ||= P.touching(q) || slack(P, q, w);
+              }
+            },
+          };
+        });
+      const zero = () => new Float64Array(n),
+        far = { q: [zero(), zero(), zero()], w: [zero(), zero(), zero()] }; // h:h/2, h/2:h/4, size
+      let told = Date.now(),
+        ok = true;
+      for (let k = 1; k <= N && ok; k++) {
+        for (const r of runs) r.go();
+        for (const s of ["q", "w"]) {
+          const [a, b, c] = runs.map((r) => r[s]);
+          for (let i = 0; i < n; i++) {
+            far[s][0][i] = Math.max(far[s][0][i], Math.abs(a[i] - b[i]));
+            far[s][1][i] = Math.max(far[s][1][i], Math.abs(b[i] - c[i]));
+            far[s][2][i] = Math.max(far[s][2][i], Math.abs(c[i]));
+            ok &&= Number.isFinite(a[i] + b[i] + c[i]);
+          }
+        }
+        if (!(k % 64) && Date.now() - told > 200) {
+          told = Date.now();
+          postMessage({ kind: "progress", share: k / N });
+        }
+      }
+      postMessage({
+        kind: "steps",
+        ok,
+        T: data.T,
+        rate: N / data.T,
+        // where bodies touch, slip or ropes go slack, the forces jump, and no order is owed
+        jumps: touched || !!(sys.winches.length || sys.dry.length),
+        far,
+      });
     } else {
       const r = E.ddRest(P, Float64Array.from(data.q));
       if (!r) {

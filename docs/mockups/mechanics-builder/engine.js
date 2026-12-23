@@ -6925,6 +6925,10 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       touchFn(q, q, p, touchOut);
       return touchTerms(FA, touchOut, q, w, g);
     };
+    const touchPress = (q) => {
+      touchFn(q, q, p, touchOut);
+      return contactTerms(FA, touch, touchOut, null, null)[0];
+    };
     const upper = [];
     const upIdx = [];
     for (let i = 0; i < n; i++)
@@ -7311,6 +7315,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       p,
       pdd,
       sys,
+      touching: (q) => touch.length > 0 && touchPress(q) > 0,
       clock,
       ext,
       setTime,

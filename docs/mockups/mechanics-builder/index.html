@@ -896,6 +896,7 @@
       }
       .probe small {
         grid-column: 2 / 4;
+        white-space: pre-line;
         color: #4a5568;
         font-variant-numeric: tabular-nums;
       }
@@ -961,6 +962,12 @@
       <div id="graph">
         <div id="bar">
           <button id="play" class="primary">Pause</button>
+          <button
+            id="step"
+            title="10 ms of motion, then stop (the full stop key)"
+          >
+            Step
+          </button>
           <button id="reset">Reset</button>
           <select id="speed" title="how fast time runs">
             <option value="0.25">¼×</option>
@@ -2620,6 +2627,7 @@
           );
         } else so.append(para(modesInfo?.why ?? "—"));
         renderPrecise(section("Precise mode", "about 32 digits"), para, tex);
+        renderSteps(section("Are the steps small enough?"), para);
         renderAnalysis(panel, section, para, tex);
       }
 
@@ -4058,6 +4066,12 @@
         playing = !playing;
         syncPlay();
       };
+      let nudge = false; // one small step is asked for
+      document.getElementById("step").onclick = () => {
+        playing = false;
+        syncPlay();
+        nudge = true;
+      };
       document.getElementById("reset").onclick = () => {
         if (!snapshot) return;
         state = JSON.parse(JSON.stringify(snapshot));
@@ -4181,15 +4195,19 @@
       function oneFrame(now) {
         // step by real elapsed time (capped), so a slow or throttled frame
         // rate never slows the physics down
-        const real = lastFrame
-          ? Math.min(0.05, (now - lastFrame) / 1000)
-          : 1 / 60;
+        const real = nudge
+            ? 0.01 / speed
+            : lastFrame
+              ? Math.min(0.05, (now - lastFrame) / 1000)
+              : 1 / 60,
+          going = playing || nudge;
+        nudge = false;
         lastFrame = now;
         let went = 0; // seconds of the sheet's own time in this frame
-        if (playing && Holes.takes(real * speed)) {
+        if (going && Holes.takes(real * speed)) {
           // a black hole's own clock
         } else if (
-          playing &&
+          going &&
           (N.n ||
             ckt.comps.length ||
             debris.list.length ||
