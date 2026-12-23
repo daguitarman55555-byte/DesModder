@@ -146,9 +146,16 @@ Rafael asked for the full cart: every component present, working and moving, at 
 - **Motor:** its housing on springs (two directions), the rotor, and the series RLC circuit.
 - **Drive:** rotor, torsion spring, two gears on a sprung carrier, shaft spring, wheels.
 - **Middle:** m_c between two springs, struck by the recoil impulse every 8 s.
-- **Tank:** on four springs, with live water and two magnets that swing, stretch and turn.
+- **Tank:** on springs below it and beside it, with live water and two magnets that swing, stretch and turn.
 
-Where things are: `cart.js` builds the parts, `exam-draw.js` draws them, `tank-fluid.js` and `tank-worker.js` run the water in a Web Worker.
+**Rebuilt from the shelf's own pieces (2026-12-23).** The cart used to have a drawing of its own that traced the
+exam's picture. That is gone. It is now 14 ordinary parts placed in `cart.js`, and `rig.js` draws every sliding mass,
+motor, gear pair, tank and sprung cart in the exam's style, whoever put it there. The walls are straight and the
+gears reach the wheels by a shaft, a pair of bevel gears and the differential. A motor's rotor is as wide as its
+own radius (0.714 m; its mass was changed so that its inertia is the same). `check-clear.mjs` runs the cart and measures the room between
+every two solid things in it and to the bowl. New on the shelf: a **water tank**; sliding masses have a width and a height.
+
+Where things are: `cart.js` places the parts, `rig.js` draws them, `tank-fluid.js` and `tank-worker.js` run the water in a Web Worker.
 
 Measured on Rafael's computer, in a visible Chrome window of 1487 by 788:
 
@@ -182,7 +189,7 @@ Every force in Part I of the solution was checked off against the model: springs
 
 Choices to know about:
 
-- The exam gives no numbers. Sizes are read off its drawing; masses and springs were chosen so that everything visibly moves.
+- The exam gives no numbers. Sizes follow its drawing; masses and springs were chosen so that everything visibly moves.
 - The supply alternates. A battery in series with a capacitor pushes once and stops. Set the motor's frequency to 0 for the battery.
 - The magnets' field shows only the loops that stay near them, drawn densely. They are exact lines of the total field.
 - Dragging the cart is limited to ±0.7 rad, where the chassis would leave the rim.
@@ -381,13 +388,11 @@ air density for the whole board. The air is not heated by blasts, only by flames
 - _Watch it being built_ (`assemble.js`), on every example: its parts go on one at a time from
   their place on the shelf, with their numbers in the panel; chips first, from the gates up.
   Each step is a real system that _Play_ runs. `record-assembly.cjs` films it.
-- The exam cart is put together by hand (`cart-build.js`): forty-odd pieces, each carried from
-  the shelf to its place in the cart's one drawing, springs and wires pulled from end to end.
-  The numbers are the finished cart's from the start; it stands still until the last piece is on.
+- The exam cart is put together the same way: its 14 real parts, one by one.
 - **Joining** (`joints.js`): while a part is held, the places it can go to light up, the one it
   will take turns green and shows the part there, and when it is let go a bolt turns in, a pin goes
   through or a hook closes. `Joints.find` is the one rule for what takes hold of what: it draws the
-  preview and it places the part. In the cart, `exam-draw.js` lists each piece's joints.
+  preview and it places the part.
 
 ## Graphs (`scope.js`, 2026-12-22)
 

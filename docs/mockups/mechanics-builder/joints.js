@@ -44,6 +44,7 @@ window.Joints = (() => {
 
   /** what a part let go at `at` is joined to: {on, pts, …}, or null when nothing is near */
   function find(type, at, ok = () => true) {
+    type = AS[type] ?? type;
     const mounted = (host, [ox, oy] = [0, 0], more) => ({
       on: [host],
       ox,
@@ -437,7 +438,10 @@ window.Joints = (() => {
     "dragstart",
     (e) => {
       const type = e.target.closest?.(".part[data-part]")?.dataset.part;
-      held = type && E.PARTS[type] ? { type, at: null } : null;
+      held =
+        type && E.PARTS[AS[type] ?? type]
+          ? { type: AS[type] ?? type, at: null }
+          : null;
     },
     true
   );

@@ -78,6 +78,7 @@ With no probes, from an earlier run. The graphs changed once more after it (poin
 
 - **The same bits.** 240 frames in both versions, with up to 8 probes: positions, speeds, energies, voltages, the air's books and every reading in the CSV. Nine scenes: exam cart, triple pendulum, spring, oscilloscope, heated air, wind and battery, Atwood machine, rope and pulleys, rover. The rover had no probes.
 - **One scene cannot be compared**: "Four ways to make power" differs from itself between two runs of the same version, as it did before. Its numbers were close, not equal.
+- **The rover** repeats to the last bit only while the computer has nothing else to do, in either version: its robots get a fixed time in each frame. When quiet, 8 of 8 runs were the same.
 - **The lines**: 20 random ones, with gaps and past the end of the memory, drawn as if from every reading (`check-graphs.mjs`).
 
 ## Commands

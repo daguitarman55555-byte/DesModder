@@ -17,7 +17,7 @@ const Ribbon = (() => {
   const PAGES = [
     [
       "Machines",
-      ["Things that move", "anchor cart slider ball ground"],
+      ["Things that move", "anchor cart slider tank ball ground"],
       ["Hung and sprung", "rod elastic spring link rope"],
       ["Wheels and drives", "pulley idler gears gearbox motor"],
       ["Charges and fields", "magnet charge efield bfield"],

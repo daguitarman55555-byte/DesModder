@@ -1,14 +1,15 @@
 /*
  * The final-exam cart, complete: every coordinate of Part I of Rafael's own
  * solution (18 mechanical ones and the charge, 38 states), built from the same
- * parts as everything else. The exam gives no numbers, so the sizes are read
- * off its drawing (84 px to the metre) and the masses, springs and damping are
- * chosen so that every part visibly moves.
+ * pieces as everything else on the shelf: a cart, five sliding masses (one of them
+ * a tank), three springs between them, a motor, a pair of gears, two springs with
+ * magnets on them. There is no drawing of it anywhere.
+ *
+ * The places follow the exam's own picture, with straight walls and with room
+ * between things that could touch; check-clear.mjs measures that room while it runs.
+ * The exam gives no numbers, so masses, springs and damping are chosen so that every
+ * part visibly moves. Places are in metres from the middle of the cart's body.
  */
-const PX = 84;
-/** a point of the exam's drawing, in the chassis frame */
-const J = (X, Y) => [(X - 883) / PX, (500 - Y) / PX];
-
 function examCart(add, state) {
   const g0 = 9.81;
   const put = (p, start) => {
@@ -18,44 +19,28 @@ function examCart(add, state) {
   };
   const cart = put(
     add("cart", {
-      look: "exam",
       props: {
         Rb: 10.05,
         rw: 0.77,
-        w: 15,
-        h: 6.2,
+        w: 14.4,
+        h: 5.4,
         M: 60,
         b: 60,
         ka: 2400,
         ba: 45,
-        h0: 3.5,
+        h0: 4.25,
         wb: 9,
         mw: 5,
         cx: 0,
         cy: 10.05,
       },
     }),
-    { phi: -0.2, h: 3.22, psi: 0.02 }
+    { phi: -0.2, h: 3.97, psi: 0.02 }
   );
   /** a sprung mass whose rest place is where the drawing shows it, sag included */
-  const mass = (
-    role,
-    m,
-    k,
-    c,
-    ky,
-    cy,
-    [ox, oy],
-    dir,
-    bw,
-    bh,
-    more = {},
-    load = m
-  ) =>
+  const mass = (m, k, c, ky, cy, [ox, oy], dir, bw, bh, more = {}, load = m) =>
     add("slider", {
       parent: cart.id,
-      look: "exam",
-      role,
       props: {
         m,
         k,
@@ -73,11 +58,11 @@ function examCart(add, state) {
     });
   const sag = (m, k) => -(m * g0) / k;
   const housing = put(
-    mass("housing", 30, 1300, 14, 2400, 18, J(550, 531), 2, 1.7, 1.357),
+    mass(30, 1300, 14, 2400, 18, [-3.95, -0.25], 2, 1.7, 1.357),
     { u: 0.03, v: sag(30, 2400) }
   );
   const mc = put(
-    mass("mc", 5, 0, 1.5, 0, 0, J(912, 540), 0, 0.53, 0.256, {
+    mass(5, 0, 1.5, 0, 0, [0.3, 0], 0, 0.53, 0.256, {
       p: 10,
       every: 8,
     }),
@@ -87,35 +72,30 @@ function examCart(add, state) {
   );
   // the kick comes from real decays (leak.js); 10¹⁹ or so would not be felt
   if (typeof setRecoil === "function") setRecoil(mc, "Po-210", 1e20);
-  const carrier = put(
-    mass("carrier", 6.5, 1000, 7, 0, 0, J(828, 682), 1, 1.02, 0.06),
-    { u: sag(6.5, 1000) - 0.03 }
-  );
+  const carrier = put(mass(6.5, 1000, 7, 0, 0, [-0.65, -2.05], 1, 1.02, 0.06), {
+    u: sag(6.5, 1000) - 0.03,
+  });
   const tank = put(
-    mass("tank", 22, 600, 8, 1300, 14, J(1245, 497), 2, 2.08, 1.19, {
+    mass(22, 600, 8, 1300, 14, [4.3, -0.1], 2, 2.08, 1.19, {
       level: 1.02,
     }),
     { u: 0.05, v: sag(22, 1300) }
   );
-  const support = put(
-    mass("support", 1.5, 240, 3, 0, 0, J(1236, 306), 0, 0.12, 0.12),
-    { u: 0 }
-  );
-  const link = (role, a, b, k, c) =>
+  const support = put(mass(1.5, 240, 3, 0, 0, [4.2, 2.2], 0, 0.12, 0.12), {
+    u: 0,
+  });
+  const link = (a, b, k, c) =>
     add("link", {
       parent: a.id,
       other: b.id,
-      look: "exam",
-      role,
       props: { k, c },
     });
-  link("ks", housing, support, 130, 1);
-  link("kmc", housing, mc, 90, 0.6);
-  link("kc", mc, tank, 90, 0.6);
+  link(housing, support, 130, 1);
+  link(housing, mc, 90, 0.6);
+  link(mc, tank, 90, 0.6);
   const motor = put(
     add("motor", {
       parent: housing.id,
-      look: "exam",
       props: {
         eps: 30,
         f: 0.155,
@@ -123,9 +103,9 @@ function examCart(add, state) {
         Rm: 1.5,
         Cm: 0.6,
         K: 3,
-        // 4.8 of the housing's 30 kg
-        mr: 4.8,
-        rr: 0.5,
+        // of the housing's 30 kg; as wide as it is drawn
+        mr: 2.35,
+        rr: 0.714,
         bm: 0.05,
         rho: 0.77,
         ox: 0,
@@ -138,7 +118,6 @@ function examCart(add, state) {
     add("gearbox", {
       parent: carrier.id,
       other: motor.id,
-      look: "exam",
       props: {
         r1: 0.33,
         r2: 0.56,
@@ -152,7 +131,7 @@ function examCart(add, state) {
     }),
     { ga: 0 }
   );
-  const wet = { tank: tank.id, look: "exam" };
+  const wet = { tank: tank.id };
   const fluid = { beta: 1.1, mA: 0.7, bf: 1.2 };
   const m1 = put(
     add("elastic", {
@@ -174,7 +153,6 @@ function examCart(add, state) {
     add("magnet", {
       parent: m1.id,
       other: m2.id,
-      look: "exam",
       props: { mu1: -3500, mu2: -3500, r1: 0.245, r2: 0.245, bz: 0.02 },
     }),
     { z1: 0, z2: 0 }

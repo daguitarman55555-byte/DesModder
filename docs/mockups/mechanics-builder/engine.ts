@@ -2839,8 +2839,7 @@ export function derive(
       if (parts.find((p) => p.id === b.id)?.type !== "ball") continue;
       const here = pos.get(b.id)!;
       for (const o of parts) {
-        const f = frames.get(o.id),
-          exam = (o as { look?: string }).look === "exam";
+        const f = frames.get(o.id);
         if (o.type === "pulley") {
           touch(
             b.id,
@@ -2869,9 +2868,7 @@ export function derive(
             );
           }
         }
-        // what rides inside the exam's cart is behind its walls
-        if (!f || (o.type !== "cart" && (exam || o.type !== "slider")))
-          continue;
+        if (!f || (o.type !== "cart" && o.type !== "slider")) continue;
         const M = o.type === "cart" ? o.props.M : o.props.m,
           m = o.props.fixed ? b.m : (b.m * M) / (b.m + M);
         const [dx, dy] = less(here, f.r),
@@ -2935,7 +2932,6 @@ export function derive(
       (p) =>
         p.type === "slider" &&
         !p.props.dir &&
-        (p as { look?: string }).look !== "exam" &&
         coords.some((c) => c.part === p.id)
     );
     const wide = (p: Part) => p.props.bw ?? 0.22 + 0.08 * Math.sqrt(p.props.m);
@@ -2944,9 +2940,13 @@ export function derive(
         sym(coords.find((c) => c.part === p.id && c.slot === "u")!.q),
         num(p.props.ox ?? 0)
       );
+    const tall = (p: Part) => p.props.bh ?? wide(p) * 0.75;
+    const level = (a: Part, b: Part) =>
+      Math.abs((a.props.oy ?? 0) - (b.props.oy ?? 0)) < tall(a) + tall(b);
+    // one above the other they pass
     for (const a of riders)
       for (const b of riders)
-        if (a !== b && a.parent === b.parent)
+        if (a !== b && a.parent === b.parent && level(a, b))
           touch(
             a.id,
             [sub(run(b), run(a)), num(0)],
@@ -2995,7 +2995,6 @@ export function derive(
     // sliding masses: a channel's ends, the mass they ride on, a cart's ends
     for (const s of parts) {
       if (s.type !== "slider" || s.props.dir === 2 || !pos.has(s.id)) continue;
-      if ((s as { look?: string }).look === "exam") continue;
       const size = 0.22 + 0.08 * Math.sqrt(s.props.m),
         bw = s.props.bw ?? size,
         bh = s.props.bh ?? size * 0.75;

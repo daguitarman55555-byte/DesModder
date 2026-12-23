@@ -217,8 +217,8 @@ const Ease = (() => {
     env.lent = null;
     clearAll();
     tanks.clear();
-    parts = modern(JSON.parse(d.parts));
     state = JSON.parse(d.state);
+    parts = modern(JSON.parse(d.parts), state);
     nextId = d.nextId;
     presetNote = d.note ?? null;
     const G = $("g");
@@ -246,7 +246,36 @@ const Ease = (() => {
     syncPlay();
   }
   /** files from when a rotor's or a magnet's inertia was typed: a disk of the same inertia */
-  function modern(list) {
+  function modern(list, state = {}) {
+    // the exam's cart had a drawing of its own once, whose parts went through each other and the
+    // bowl; now it is made of the same pieces as all else, and they are moved to where there is room
+    const by = {
+      housing: [0.014, 0.119],
+      mc: [-0.045, 0.476],
+      carrier: [0.005, 0.117],
+      tank: [-0.01, -0.136],
+      support: [-0.002, -0.11],
+    };
+    for (const p of list) {
+      if (p.look === "exam" && p.type === "cart") {
+        const { props } = p;
+        props.w -= 0.6;
+        props.h -= 0.8;
+        props.h0 += 0.75;
+        if (state[`${p.id}:h`]) state[`${p.id}:h`].q += 0.75;
+      }
+      if (p.look === "exam" && by[p.role]) {
+        p.props.ox += by[p.role][0];
+        p.props.oy += by[p.role][1];
+      }
+      // the same inertia in a rotor as wide as it was drawn
+      if (p.look === "exam" && p.type === "motor" && p.props.rr > 0) {
+        p.props.mr *= (p.props.rr / 0.714) ** 2;
+        p.props.rr = 0.714;
+      }
+      delete p.look;
+      delete p.role;
+    }
     const radius = (I, m) => (I > 0 && m > 0 ? Math.sqrt((2 * I) / m) : 0),
       massOf = (id) => list.find((q) => q.id === id)?.props.m;
     for (const { type, parent, other, props: p } of list) {

@@ -84,15 +84,12 @@ window.Move = (() => {
     // where something hangs on a cart, before the cart itself
     const on = parts.find(
       (p) =>
-        isBob(p) &&
-        p.look !== "exam" &&
-        isBody(byId(held(p.parent))) &&
-        pxDist(mountOf(p), at) < 9
+        isBob(p) && isBody(byId(held(p.parent))) && pxDist(mountOf(p), at) < 9
     );
     if (on) return [on, "mount"];
     if (cartAt(at)) return null;
     for (const p of parts) {
-      if (p.type !== "cart" || p.look === "exam") continue;
+      if (p.type !== "cart") continue;
       const { Rb, cx, cy } = p.props;
       if (Rb > 0) {
         const r = Math.hypot(at[0] - cx, at[1] - cy);
@@ -193,8 +190,6 @@ window.Move = (() => {
       y = m.y + d.off[1],
       o = p.props,
       r3 = (v) => +v.toFixed(3);
-    if (p.look === "exam" && !(p.type === "cart" && slot === "bowl"))
-      return false;
     if (d.mates.length > 1) {
       const step = [m.x - d.from[0], m.y - d.from[1]];
       d.from = [m.x, m.y];
@@ -372,9 +367,7 @@ window.Move = (() => {
       : [byId(selected)].filter(Boolean);
   function nudge(dx, dy) {
     const was = q.slice(),
-      list = [...new Set(chosen().map(rootOf))].filter(
-        (p) => p.look !== "exam"
-      );
+      list = [...new Set(chosen().map(rootOf))];
     const kept = list.map((p) => [p, { ...p.props }]);
     let any = false;
     for (const p of list) any = shift(p, dx, dy) || any;
@@ -393,7 +386,7 @@ window.Move = (() => {
   let clip = null;
   function copy() {
     const ids = new Set(),
-      from = chosen().filter((p) => p.look !== "exam" && p.type !== "ground");
+      from = chosen().filter((p) => p.type !== "ground");
     for (const p of from) for (const id of under(p)) ids.add(id);
     if (!ids.size) return false;
     // springs, pairs and ropes come along when both their ends do

@@ -112,7 +112,6 @@ window.Assemble = (() => {
 
   function start() {
     if (!can() || run) return;
-    if (CartBuild.can()) return CartBuild.start();
     const sheets = chipSheets();
     if (!sheets.length) return begin();
     startShow(sheets);
@@ -244,7 +243,9 @@ window.Assemble = (() => {
     run.ghost?.remove();
     run.ghost = null;
     const key = s.part
-        ? s.part.type
+        ? Rig.isTank(s.part)
+          ? "tank"
+          : s.part.type
         : s.comp.type === "chip"
           ? "chip:" + s.comp.props.def.name
           : s.comp.type,
@@ -278,7 +279,6 @@ window.Assemble = (() => {
   const FLY = 0.9,
     PULL = 0.5; // s, drawn out from its first joint
   function step(real) {
-    CartBuild.step(real);
     if (!run) return;
     if (!run.hold || run.t < FLY + PULL + 0.3) run.t += real;
     const u = Math.min(1, run.t / FLY),
@@ -300,7 +300,6 @@ window.Assemble = (() => {
   }
   /** everything is back, exactly as it was before */
   function stop(play = false) {
-    CartBuild.stop(play);
     if (!run) return;
     const r = run;
     run = null;
@@ -378,7 +377,7 @@ window.Assemble = (() => {
   window.addEventListener(
     "keydown",
     (e) => {
-      if ((run || CartBuild.on) && e.key === "Escape") stop(true);
+      if (run && e.key === "Escape") stop(true);
     },
     true
   );
@@ -398,7 +397,7 @@ window.Assemble = (() => {
     can,
     chipSheets,
     get on() {
-      return !!run || CartBuild.on;
+      return !!run;
     },
     get run() {
       return run;

@@ -295,7 +295,7 @@ function solids() {
       own(p.id, { r: E.bobSize(p) });
     else if (p.type === "cart")
       own(p.id, { box: [p.props.w / 2, p.props.h / 2] });
-    else if (p.type === "slider" && byId(p.parent)?.look !== "exam") {
+    else if (p.type === "slider") {
       const hw = p.props.bw ?? 0.22 + 0.08 * Math.sqrt(p.props.m);
       own(p.id, { box: [hw, p.props.bh ?? hw * 0.75] });
     } else if (p.type === "pulley")

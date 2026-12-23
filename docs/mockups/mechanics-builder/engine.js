@@ -5584,8 +5584,7 @@ var MechEngine = (() => {
         if (parts.find((p2) => p2.id === b.id)?.type !== "ball") continue;
         const here = pos.get(b.id);
         for (const o of parts) {
-          const f = frames.get(o.id),
-            exam = o.look === "exam";
+          const f = frames.get(o.id);
           if (o.type === "pulley") {
             touch(
               b.id,
@@ -5614,8 +5613,7 @@ var MechEngine = (() => {
               );
             }
           }
-          if (!f || (o.type !== "cart" && (exam || o.type !== "slider")))
-            continue;
+          if (!f || (o.type !== "cart" && o.type !== "slider")) continue;
           const M3 = o.type === "cart" ? o.props.M : o.props.m,
             m2 = o.props.fixed ? b.m : (b.m * M3) / (b.m + M3);
           const [dx, dy] = less(here, f.r),
@@ -5675,7 +5673,6 @@ var MechEngine = (() => {
         (p2) =>
           p2.type === "slider" &&
           !p2.props.dir &&
-          p2.look !== "exam" &&
           coords.some((c) => c.part === p2.id)
       );
       const wide = (p2) => p2.props.bw ?? 0.22 + 0.08 * Math.sqrt(p2.props.m);
@@ -5684,9 +5681,12 @@ var MechEngine = (() => {
           sym(coords.find((c) => c.part === p2.id && c.slot === "u").q),
           num(p2.props.ox ?? 0)
         );
+      const tall = (p2) => p2.props.bh ?? wide(p2) * 0.75;
+      const level = (a2, b) =>
+        Math.abs((a2.props.oy ?? 0) - (b.props.oy ?? 0)) < tall(a2) + tall(b);
       for (const a2 of riders)
         for (const b of riders)
-          if (a2 !== b && a2.parent === b.parent)
+          if (a2 !== b && a2.parent === b.parent && level(a2, b))
             touch(
               a2.id,
               [sub2(run(b), run(a2)), num(0)],
@@ -5737,7 +5737,6 @@ var MechEngine = (() => {
       for (const s of parts) {
         if (s.type !== "slider" || s.props.dir === 2 || !pos.has(s.id))
           continue;
-        if (s.look === "exam") continue;
         const size2 = 0.22 + 0.08 * Math.sqrt(s.props.m),
           bw = s.props.bw ?? size2,
           bh = s.props.bh ?? size2 * 0.75;

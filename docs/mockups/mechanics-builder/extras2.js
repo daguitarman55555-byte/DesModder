@@ -534,17 +534,14 @@ function drawOverlay(dtSim) {
     Room.draw(m, dtSim);
     paintRows(m, liveRows);
     sampleFlow(dtSim);
-    const board = parts.filter((p) => p.type === "cart" && p.look === "exam");
-    if (!board.length) for (const p of parts) if (p.pool > 0) drawPool(m, p);
-    for (const p of board) drawExam(m, p, dtSim);
-    if (CartBuild.on) return;
+    Rig.draw(m, dtSim);
+    for (const p of parts) if (p.pool > 0 && !Rig.owns(p)) drawPool(m, p);
     if (layers.water) drawWater(m);
     drawLeaks(m);
     drawBalls(m);
     drawDebris(m);
     Blasts.draw(m);
-    // the exam draws its own field lines, under its magnets
-    drawFields(m, board.length > 0);
+    drawFields(m);
     drawMotorFields(m);
     if (layers.current) drawCurrent(m, dtSim);
     if (layers.forces) drawForces(m);
@@ -820,8 +817,9 @@ function drawNearField(m, reach = 0.8, perSide = 9) {
   flowDots(octx, glide, B_BLUE, 1.3, 26);
 }
 /** every field on the board that is a total over all its sources */
-function drawFields(m, board) {
-  const src = fieldSources();
+function drawFields(m) {
+  const src = fieldSources(),
+    board = Rig.fieldNear(src);
   const view = m.M;
   const px = (L) => L.map(([x, y, f]) => [...m.px(x, y), f]);
   // E of the charges and the plates together
@@ -866,7 +864,7 @@ function drawFields(m, board) {
     for (const L of lines) strokeLine(m, L, `rgba(${E_RED},0.5)`, 1, true);
     flowDots(octx, lines.map(px), E_RED);
   }
-  // B of every magnet together (the exam draws its own, under its magnets)
+  // B of every magnet together
   if (layers.B && src.dip.length && !board) {
     const near = (x, y) =>
       src.dip.some(
@@ -1069,10 +1067,9 @@ function tankSteps(dtSim) {
 }
 function drawWater(m, only) {
   for (const p of only ? [only] : parts) {
-    if (!only && p.look === "exam") continue;
     const box = tankBox(p),
       T = box && tanks.get(p.id);
-    if (!T?.pos) continue;
+    if (!T?.pos || (!only && Rig.owns(p))) continue;
     const chi = chiOf(p.id);
     // painted once per water step in the tank's own frame, then laid where the
     // tank is now: a path of 3000 squares a frame cost the GPU dropped frames
@@ -1143,10 +1140,10 @@ function waterPicture(T, scale, box) {
 
 // ---------------------------------------------------------------- current
 const currentPhase = new Map();
-/** the fields of every drawn motor and its circuit (the exam draws its own) */
+/** the fields of every drawn motor and its circuit (rig.js paints those on a sliding mass) */
 function drawMotorFields(m) {
   for (const p of parts) {
-    if (p.type !== "motor" || p.look === "exam") continue;
+    if (p.type !== "motor" || Rig.owns(p)) continue;
     const host = byId(p.parent);
     if (!host) continue;
     const i = w[coordIndex(p.id, "Q")],
@@ -1218,7 +1215,7 @@ function motorTurn(p, host) {
 }
 function drawCurrent(m, dtSim) {
   for (const p of parts) {
-    if (p.type !== "motor" || p.look === "exam") continue;
+    if (p.type !== "motor" || Rig.owns(p)) continue;
     const host = byId(p.parent);
     if (!host) continue;
     const i = coordIndex(p.id, "Q");
