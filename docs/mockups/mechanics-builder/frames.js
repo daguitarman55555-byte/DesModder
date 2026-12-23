@@ -597,12 +597,21 @@ const Frames = (() => {
     const mine = new Set(net.shared),
       soft = env.collide ? touching().filter(([B]) => !mine.has(B)) : [];
     if (soft.length && !soft.every(([B]) => rests(B))) {
-      for (const [B] of soft) B.E0 ??= B.energy(g).reduce((a, b) => a + b);
-      const n = Math.max(1, Math.ceil(dt * 240 - 1e-9));
+      let due = 0;
+      for (const [B] of soft) {
+        B.E0 ??= B.energy(g).reduce((a, b) => a + b);
+        due = Math.max(due, (B.owe = (B.owe ?? 0) + dt));
+      }
+      const n = Math.max(1, Math.ceil(due * 240 - 1e-9));
       for (let i = 0; i < n && !cut; i++) {
-        push(soft, dt / n);
-        for (const [B] of soft) if (!B.bad && !B.step(dt / n, W)) B.bad = true;
-        cut = performance.now() - t0 > 14;
+        push(soft, due / n);
+        for (const [B] of soft) {
+          const h = Math.min(due / n, B.owe);
+          if (h < 1e-9) continue;
+          B.owe -= h;
+          if (!B.bad && !B.step(h, W)) B.bad = true;
+        }
+        cut = i < n - 1 && performance.now() - t0 > 14;
       }
       for (const [B] of soft) B.ext = null;
     }
@@ -611,21 +620,25 @@ const Frames = (() => {
         B.calm = 0;
         continue;
       }
-      if (!B.n || soft.some(([q]) => q === B) || rests(B)) continue;
+      if (!B.n || soft.some(([q]) => q === B)) continue;
+      if (rests(B)) {
+        B.owe = 0;
+        continue;
+      }
       B.E0 ??= B.energy(g).reduce((a, b) => a + b);
-      const n = Math.max(
-        1,
-        Math.ceil(dt * (B.n > 150 || B.tris.length ? 240 : 480) - 1e-9)
-      );
-      for (let i = 0; i < n; i++) {
-        if (!B.step(dt / n, W)) {
-          B.bad = true;
-          break;
-        }
-        if (performance.now() - t0 > 14) {
+      // a step is never dropped: what does not fit in this frame is owed
+      const due = (B.owe = (B.owe ?? 0) + dt),
+        n = Math.max(
+          1,
+          Math.ceil(due * (B.n > 150 || B.tris.length ? 240 : 480) - 1e-9)
+        );
+      for (let i = 0; i < n && !B.bad; i++) {
+        if (i && performance.now() - t0 > 14) {
           cut = true;
           break;
         }
+        B.owe = Math.max(0, B.owe - due / n);
+        if (!B.step(due / n, W)) B.bad = true;
       }
       if (B.bad && !B.told) {
         B.told = true;
@@ -635,6 +648,12 @@ const Frames = (() => {
       }
     }
     net.slow = cut;
+    if (cut) {
+      let owed = 0;
+      for (const B of net.bodies)
+        if (!mine.has(B)) owed = Math.max(owed, B.owe ?? 0);
+      Pace.late(owed);
+    }
     net.ms = performance.now() - t0;
     strain();
     for (const c of ckt.comps)

@@ -111,7 +111,28 @@ var MechEngine = (() => {
       vs = A2.add(A2.div(F2, A2.c(m2 * STICK)), A2.c(1e-6));
     return A2.mul(F2, A2.div(v, A2.sqrt(A2.add(A2.mul(v, v), A2.mul(vs, vs)))));
   };
-  var impact = { h: 1 / 2880, near: false, firm: false };
+  var impact = {
+    h: 1 / 2880,
+    near: false,
+    firm: false,
+    /** something moves so fast that a step could carry it past a surface */
+    fast: false,
+    /** the longest next step that lands no fast body deep inside another, s */
+    most: Infinity,
+  };
+  var deepest = (s) => {
+    const size = s.R + (s.box ? Math.min(s.box[0], s.box[1]) : 0);
+    return size > 0 ? Math.min(0.08, 0.4 * size) : 0.04;
+  };
+  var stiffness = (s) => Math.max(s.hard ?? OMEGA, (s.v0 ?? 0) / deepest(s));
+  var approach = (s, gap, closing) => {
+    const d2 = deepest(s);
+    if (closing > OMEGA * d2)
+      impact.most = Math.min(
+        impact.most,
+        Math.max(0.9 * gap, 0.05 * d2) / closing
+      );
+  };
   var soon = (gap, closing) => {
     if (Math.abs(closing) > V_REST && gap < 3 * Math.abs(closing) * impact.h)
       impact.near = true;
@@ -161,7 +182,7 @@ var MechEngine = (() => {
       const g = A2.n(gap);
       if (g > 0.25) {
         s.armed = true;
-        continue;
+        if (!impact.fast) continue;
       }
       let vx = A2.c(0),
         vy = A2.c(0);
@@ -171,6 +192,8 @@ var MechEngine = (() => {
           vy = A2.add(vy, A2.mul(vals[at + 3 + 2 * i], w[j]));
         });
       const vn = A2.add(A2.mul(nx, vx), A2.mul(ny, vy));
+      approach(s, g, -A2.n(vn));
+      if (g > 0.25) continue;
       soon(g, A2.n(vn));
       if (s.hard && g < 2e-3) impact.firm = true;
       if (g >= 0) {
@@ -192,6 +215,11 @@ var MechEngine = (() => {
         s.hit = { v, e, n: [A2.n(nx), A2.n(ny)], p: 0 };
       }
       if (rest) s.hit.p = -g;
+      const om = stiffness(s);
+      if (om > OMEGA) {
+        impact.most = Math.min(impact.most, 0.05 / om);
+        if (rest && Math.abs(A2.n(vn)) < V_REST && -g * om * om < 50) s.v0 = 0;
+      }
       const [N, u, l] = normal(
         A2,
         gap,
@@ -199,7 +227,7 @@ var MechEngine = (() => {
         s.m,
         s.hit?.e ?? s.e,
         s.v0 ?? 0,
-        s.hard
+        om
       );
       const F2 = rub(A2, s.mu, N, vt, s.m);
       U = A2.add(U, u);
@@ -6608,6 +6636,15 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         });
         return [...all];
       });
+    const move = (at, deps, xx, xy, yy) => {
+      const o = bodyOut;
+      for (let m2 = 0; m2 < deps.length; m2++) {
+        const dx = o[at + 2 + 2 * m2],
+          dy = o[at + 3 + 2 * m2];
+        Gx[deps[m2]] += xx * dx + xy * dy;
+        Gy[deps[m2]] += xy * dx + yy * dy;
+      }
+    };
     const fieldAt = (i, q) => {
       const o = bodyOut,
         a2 = bodyAt[i];
@@ -6615,8 +6652,9 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         by = 0;
       Gx.fill(0);
       Gy.fill(0);
-      body.forEach((s, j) => {
-        if (j === i || !s.mu || (s.paired && body[i].paired)) return;
+      for (let j = 0; j < body.length; j++) {
+        const s = body[j];
+        if (j === i || !s.mu || (s.paired && body[i].paired)) continue;
         let th = 0;
         for (const k of s.ang) th += q[k];
         const c = 1e-7 * s.mu,
@@ -6635,21 +6673,14 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         const xx = u * (md + 2 * x * mx - k5 * x * x),
           xy = u * (x * my + y * mx - k5 * x * y),
           yy = u * (md + 2 * y * my - k5 * y * y);
-        const move = (at, deps, sign) =>
-          deps.forEach((k, m2) => {
-            const dx = sign * o[at + 2 + 2 * m2],
-              dy = sign * o[at + 3 + 2 * m2];
-            Gx[k] += xx * dx + xy * dy;
-            Gy[k] += xy * dx + yy * dy;
-          });
-        move(a2, body[i].deps, 1);
-        move(b, s.deps, -1);
+        move(a2, body[i].deps, xx, xy, yy);
+        move(b, s.deps, -xx, -xy, -yy);
         const mt = my * x - mx * y;
         for (const k of s.ang) {
           Gx[k] += -u * x * mt + my / r3;
           Gy[k] += -u * y * mt - mx / r3;
         }
-      });
+      }
       return [bx, by];
     };
     const bodies = (q, w, g) => {
@@ -6901,6 +6932,8 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
     };
     const ext = {
       on: false,
+      stuck: false,
+      // no acceleration could be found: something that moves has no mass
       f: new Float64Array(n),
       m: new Float64Array(n),
       b: new Float64Array(n),
@@ -6926,7 +6959,8 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
           let s = M2[i * n + j];
           for (let k = 0; k < j; k++) s -= L[i * n + k] * L[j * n + k];
           if (i === j) {
-            if (!(s > 0)) return gaussian(M2, rest, z, n);
+            if (!(s > 0))
+              return gaussian(M2, rest, z, n) || !(ext.stuck = true);
             L[i * n + i] = Math.sqrt(s);
           } else L[i * n + j] = s / L[j * n + j];
         }
@@ -6987,11 +7021,27 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       impact.h = h;
       let gain = 0,
         loss = 0;
-      for (let i = 0; i < k; i++) {
-        const [a2, b] = step(q, w, h / k);
-        gain += a2;
-        loss += b;
+      impact.fast = false;
+      for (let i = 0; i < n; i++) if (Math.abs(w[i]) > 60) impact.fast = true;
+      if (impact.fast) {
+        impact.most = Infinity;
+        touchF(q, w, null);
       }
+      if (impact.most === Infinity)
+        for (let i = 0; i < k; i++) {
+          const [a2, b] = step(q, w, h / k);
+          gain += a2;
+          loss += b;
+        }
+      else
+        for (let left = h, i = 0; left > 1e-9 * h && i < 2e4; i++) {
+          const d2 = Math.min(left, h / k, impact.most);
+          impact.most = Infinity;
+          const [a2, b] = step(q, w, d2);
+          gain += a2;
+          loss += b;
+          left -= d2;
+        }
       return [gain, loss];
     };
     const smooth = !anyTouch && !anyResist && !ropeList.length;
@@ -7278,7 +7328,11 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         w = y.slice(n, 2 * n);
       if (y.length > 2 * n + 2) P2.ddSetTime(y[2 * n + 2]);
       const { M: M2, rest } = P2.ddDyn(q, w);
-      const z = ddCholeskySolve(M2, rest.map(neg)) ?? rest.map(() => ZERO);
+      const z = ddCholeskySolve(M2, rest.map(neg));
+      if (!z)
+        throw new Error(
+          "some coordinate has no mass to move here, so its acceleration has no value. Give the part some mass."
+        );
       const { D: Dv, pin } = P2.ddAux(q, w);
       const out = [...w, ...z, pin, mulN(Dv, 2)];
       if (y.length > 2 * n + 2) out.push(ONE);

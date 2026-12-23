@@ -162,7 +162,34 @@ const rub = <T>(A: Ar<T>, mu: number, N: T, v: T, m: number) => {
 };
 
 /** set when something is hitting now, or will within a step or two */
-export const impact = { h: 1 / 2880, near: false, firm: false };
+export const impact = {
+  h: 1 / 2880,
+  near: false,
+  firm: false,
+  /** something moves so fast that a step could carry it past a surface */
+  fast: false,
+  /** the longest next step that lands no fast body deep inside another, s */
+  most: Infinity,
+};
+/**
+ * How deep a hit may go. The usual spring lets a body in by v₀/ω, which past some speed is more than
+ * its own size: a real hit is then shorter, not deeper. So the spring is as stiff as v₀ asks for.
+ */
+const deepest = (s: ContactSpec) => {
+  const size = s.R + (s.box ? Math.min(s.box[0], s.box[1]) : 0);
+  return size > 0 ? Math.min(0.08, 0.4 * size) : 0.04;
+};
+const stiffness = (s: ContactSpec) =>
+  Math.max(s.hard ?? OMEGA, (s.v0 ?? 0) / deepest(s));
+/** a fast body goes nearly up to the surface in one step, then in by small ones */
+const approach = (s: ContactSpec, gap: number, closing: number) => {
+  const d = deepest(s);
+  if (closing > OMEGA * d)
+    impact.most = Math.min(
+      impact.most,
+      Math.max(0.9 * gap, 0.05 * d) / closing
+    );
+};
 const soon = (gap: number, closing: number) => {
   if (Math.abs(closing) > V_REST && gap < 3 * Math.abs(closing) * impact.h)
     impact.near = true;
@@ -225,7 +252,7 @@ export function contactTerms<T>(
     const g = A.n(gap);
     if (g > 0.25) {
       s.armed = true;
-      continue;
+      if (!impact.fast) continue;
     }
     let vx = A.c(0),
       vy = A.c(0);
@@ -235,6 +262,8 @@ export function contactTerms<T>(
         vy = A.add(vy, A.mul(vals[at + 3 + 2 * i], w[j]));
       });
     const vn = A.add(A.mul(nx, vx), A.mul(ny, vy));
+    approach(s, g, -A.n(vn));
+    if (g > 0.25) continue;
     soon(g, A.n(vn));
     if (s.hard && g < 0.002) impact.firm = true;
     if (g >= 0) {
@@ -258,15 +287,13 @@ export function contactTerms<T>(
       s.hit = { v, e, n: [A.n(nx), A.n(ny)], p: 0 };
     }
     if (rest) s.hit!.p = -g;
-    const [N, u, l] = normal(
-      A,
-      gap,
-      vn,
-      s.m,
-      s.hit?.e ?? s.e,
-      s.v0 ?? 0,
-      s.hard
-    );
+    const om = stiffness(s);
+    if (om > OMEGA) {
+      impact.most = Math.min(impact.most, 0.05 / om);
+      // come to rest on it, it needs no stiffer spring than any other
+      if (rest && Math.abs(A.n(vn)) < V_REST && -g * om * om < 50) s.v0 = 0;
+    }
+    const [N, u, l] = normal(A, gap, vn, s.m, s.hit?.e ?? s.e, s.v0 ?? 0, om);
     const F = rub(A, s.mu, N, vt, s.m);
     U = A.add(U, u);
     lost = A.add(lost, A.add(l, A.mul(F, vt)));

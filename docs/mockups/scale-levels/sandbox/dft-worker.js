@@ -82,14 +82,17 @@ const JOBS = {
   },
   /** forces with one atom moved: a column of the vibrations' matrix */
   column({ atoms, start }) {
-    const R = DFTMol.solve(atoms, { start, tol: 1e-9 });
+    let R = DFTMol.solve(atoms, { start, tol: 1e-9 });
+    // the last digits can stay restless; the forces need only these
+    if (R.steps === undefined) R = DFTMol.solve(atoms, { start, tol: 1e-7 });
     return DFTMol.forces(R, { flat: false });
   },
   ion({ atoms, charge }) {
     // a bare proton: energies count from the plain atom's, so it stands that much up
     if (atoms.length === 1 && atoms[0][0] === charge)
       return -DFTMol.element(charge).E;
-    return DFTMol.solve(atoms, { charge, tol: 1e-6 }).E;
+    const R = DFTMol.solve(atoms, { charge, tol: 1e-6 });
+    return R.steps === undefined ? null : R.E; // not settled: no answer, not a wrong one
   },
 };
 self.onmessage = ({ data }) => {

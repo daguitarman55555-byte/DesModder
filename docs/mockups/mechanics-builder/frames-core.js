@@ -28,6 +28,20 @@ const FrameCore = (() => {
     }
     return [a, b, c, d];
   };
+  /** the same, written into out: no list is made and thrown away */
+  const grown = (q, X, out) => {
+    const { n, G } = q,
+      i = 2 * n[0],
+      j = 2 * n[1],
+      k = 2 * n[2];
+    out[0] = X[i] * G[0] + X[j] * G[2] + X[k] * G[4];
+    out[1] = X[i] * G[1] + X[j] * G[3] + X[k] * G[5];
+    out[2] = X[i + 1] * G[0] + X[j + 1] * G[2] + X[k + 1] * G[4];
+    out[3] = X[i + 1] * G[1] + X[j + 1] * G[3] + X[k + 1] * G[5];
+    return out;
+  };
+  const F1 = new Float64Array(4),
+    col = new Float64Array(8);
   /** energy of a change of area J; it has no bottom at J → 0, so nothing folds over */
   const swell = (q, J) => {
     const l = Math.log(J);
@@ -93,6 +107,18 @@ const FrameCore = (() => {
                 b = max(b, abs(this.d[p] - this.d[q]));
       this.keep = [];
       this.b = b;
+      // how far each row of the matrix reaches, with what elimination fills in: past it all is zero
+      this.far = Int32Array.from({ length: k }, (_, i) => i);
+      for (let i = 0; i < n; i++)
+        for (const j of [i, ...near[i]])
+          for (const p of [2 * i, 2 * i + 1])
+            for (const q of [2 * j, 2 * j + 1]) {
+              const [I, J] = [this.d[p], this.d[q]];
+              if (I >= 0 && J > this.far[I]) this.far[I] = J;
+            }
+      for (let i = 0; i < k; i++)
+        for (let j = i + 1; j <= this.far[i]; j++)
+          if (this.far[j] < this.far[i]) this.far[j] = this.far[i];
       this.w = 2 * b + 1;
       this.A = new Float64Array(k * this.w);
       this.M = new Float64Array(k * this.w);
@@ -128,6 +154,7 @@ const FrameCore = (() => {
     }
     /** a 2×2 block, turned into the two nodes' free directions */
     addK(A, i, j, xx, xy, yx, yy) {
+      if (this.kept && A === this.A) return; // the matrix of a moment ago still serves
       const { d, e, w, b } = this;
       if (e[4 * i] === 1 && e[4 * j] === 1) {
         // both free along x and y: nothing to turn
@@ -172,11 +199,11 @@ const FrameCore = (() => {
     }
     /** solves A x = r in place, by elimination inside the band */
     solve() {
-      const { A, r, n, w, b } = this;
+      const { A, r, n, w, b, far } = this;
       for (let i = 0; i < n; i++) {
         const row = i * w + b,
           p = 1 / A[row],
-          top = min(n, i + b + 1),
+          top = far[i] + 1,
           wide = top - i;
         for (let j = i + 1; j < top; j++) {
           const at = j * w + i - j + b;
@@ -190,9 +217,25 @@ const FrameCore = (() => {
       }
       for (let i = n - 1; i >= 0; i--) {
         let s = r[i];
-        for (let c = 1, e = min(b, n - 1 - i); c <= e; c++)
+        for (let c = 1, e = far[i] - i; c <= e; c++)
           s -= A[i * w + b + c] * r[i + c];
         r[i] = s / A[i * w + b];
+      }
+    }
+    /** the same with a matrix that solve() has already worked through: far less work */
+    again() {
+      const { A, r, n, w, b, far } = this;
+      for (let i = 0; i < n; i++) {
+        const f = r[i];
+        if (f !== 0)
+          for (let j = i + 1, e = far[i]; j <= e; j++)
+            r[j] -= A[j * w + i - j + b] * f;
+      }
+      for (let i = n - 1; i >= 0; i--) {
+        const row = i * w + b;
+        let s = r[i];
+        for (let c = 1, e = far[i] - i; c <= e; c++) s -= A[row + c] * r[i + c];
+        r[i] = s / A[row];
       }
     }
     /**
@@ -200,7 +243,7 @@ const FrameCore = (() => {
      * solves A δx = F, A = 2M/h² + K, and turns δx into δv = 2 δx/h; a blow p is F = p/h.
      */
     yields(list) {
-      const { A, n, w, b, d, e } = this,
+      const { A, n, w, b, d, e, far } = this,
         k = 2 * list.length,
         C = new Float64Array(k * k),
         r = new Float64Array(n),
@@ -218,11 +261,11 @@ const FrameCore = (() => {
         if (!any) continue;
         for (let j = 0; j < n; j++)
           if (r[j])
-            for (let m = j + 1, t = min(n, j + b + 1); m < t; m++)
+            for (let m = j + 1, t = far[j]; m <= t; m++)
               r[m] -= A[m * w + j - m + b] * r[j];
         for (let j = n - 1; j >= 0; j--) {
           let s = r[j];
-          for (let m = j + 1, t = min(n, j + b + 1); m < t; m++)
+          for (let m = j + 1, t = far[j]; m <= t; m++)
             s -= A[j * w + m - j + b] * r[m];
           r[j] = s / A[j * w + b];
         }
@@ -356,9 +399,15 @@ const FrameCore = (() => {
       }
       const pull = world.pull?.body === this ? world.pull : null;
       let last = Infinity;
-      for (let it = 0; it < 14; it++) {
+      // A soft body has a big matrix, which hardly changes from one step to the next. What must
+      // vanish is worked out anew each round, so an old matrix gives the same answer; it only takes
+      // more rounds, each far cheaper. Once they close in by less than five times, it is renewed
+      const soft = this.tris.length && !this.sticks.length;
+      this.kept = soft && this.keptH === h;
+      for (let it = 0; it < (soft ? 24 : 14); it++) {
         this.round = it;
-        for (let i = 0; i < A.length; i++) A[i] = (2 / (h * h)) * M[i];
+        const mh = 2 / (h * h);
+        if (!this.kept) for (let i = 0; i < A.length; i++) A[i] = mh * M[i];
         f.set(G);
         for (const s of this.sticks) this.stick(s, h);
         for (const q of this.bends) this.bend(q, h);
@@ -395,7 +444,12 @@ const FrameCore = (() => {
                 e[4 * i + 2 * p + 1] * f[2 * i + 1];
           }
         this.inertia(h);
-        this.solve();
+        const old = this.kept;
+        if (old) this.again();
+        else {
+          this.solve();
+          this.keptH = h;
+        }
         let big = 0;
         for (let i = 0; i < nodes.length; i++) {
           let dx = 0,
@@ -412,10 +466,22 @@ const FrameCore = (() => {
         }
         this.its = it + 1;
         if (!(big < 1e6)) {
+          this.keptH = 0;
           x1.set(x0);
           return deep < 6 ? "again" : false;
         }
         for (const s of this.sticks) this.tension(s, h);
+        if (old) {
+          // what is still wrong is at most this
+          const q = it ? big / last : 1;
+          if (big < 1e-11 || (q < 0.2 && big * q < 1e-11)) {
+            last = 0;
+            break;
+          }
+          if (it && q > 0.2) this.kept = false;
+          last = big;
+          continue;
+        }
         // each round squares what was wrong: past 1e-7 of a soft body the next is rounding
         if (
           big < (this.tris.length ? 1e-7 : 1e-11) ||
@@ -424,6 +490,7 @@ const FrameCore = (() => {
           last = 0;
           break;
         }
+        if (soft && it && big < 0.3 * last) this.kept = true;
         last = big;
       }
       if (last > 1e-7 && deep < 6) return "again";
@@ -474,7 +541,9 @@ const FrameCore = (() => {
         const F = (s.c * (c - a)) / h;
         return N + F > 0 ? [N + F, c ? K + s.c / h : K] : [0, 0];
       }
-      return [k * ((l0 + l1) / 2 - L) + (s.c * (l1 - l0)) / h, k / 2 + s.c / h];
+      const N = k * ((l0 + l1) / 2 - L) + (s.c * (l1 - l0)) / h;
+      // a taut rope that shortens fast goes limp before its friction could push
+      return s.slack && N < 0 ? [0, 0] : [N, k / 2 + s.c / h];
     }
     stick(s, h) {
       const { x0, x1, f } = this,
@@ -597,9 +666,11 @@ const FrameCore = (() => {
     tri(q, h) {
       const { x0, x1, f, A } = this,
         { n, G, V, mu, lam } = q,
-        F0 = grow(q, x0),
-        F1 = grow(q, x1),
-        J0 = F0[0] * F0[3] - F0[1] * F0[2],
+        // where the step started does not change while it is being solved
+        F0 = (q.F0 ??= new Float64Array(4));
+      if (this.round === 0) grown(q, x0, F0);
+      grown(q, x1, F1);
+      const J0 = F0[0] * F0[3] - F0[1] * F0[2],
         J1 = F1[0] * F1[3] - F1[1] * F1[2];
       if (!(J1 > 0)) return false;
       const a = (F0[0] + F1[0]) / 2,
@@ -638,10 +709,10 @@ const FrameCore = (() => {
         f[2 * n[i]] -= V * (Pa * g + Pb * k);
         f[2 * n[i] + 1] -= V * (Pc * g + Pd * k);
       }
+      if (this.kept) return true;
       for (let j = 0; j < 3; j++) {
         const g = G[2 * j],
-          k = G[2 * j + 1],
-          col = [];
+          k = G[2 * j + 1];
         for (let s = 0; s < 2; s++) {
           // node j moves along x or y: F₁ changes by (g, k) in that row
           const A1 = s ? 0 : g,
@@ -652,20 +723,22 @@ const FrameCore = (() => {
             sx = F1[0] * A1 + F1[2] * C1,
             sy = F1[1] * B1 + F1[3] * D1,
             sz = (F1[0] * B1 + F1[1] * A1 + F1[2] * D1 + F1[3] * C1) / 2;
-          col.push(
+          col[4 * s] =
             (mu * A1 + p * D1) / 2 +
-              dJ * d +
-              e * (a * sx + b * sz + (A1 * xx + B1 * xy) / 2),
+            dJ * d +
+            e * (a * sx + b * sz + (A1 * xx + B1 * xy) / 2);
+          col[4 * s + 1] =
             (mu * B1 - p * C1) / 2 -
-              dJ * c +
-              e * (a * sz + b * sy + (A1 * xy + B1 * yy) / 2),
+            dJ * c +
+            e * (a * sz + b * sy + (A1 * xy + B1 * yy) / 2);
+          col[4 * s + 2] =
             (mu * C1 - p * B1) / 2 -
-              dJ * b +
-              e * (c * sx + d * sz + (C1 * xx + D1 * xy) / 2),
+            dJ * b +
+            e * (c * sx + d * sz + (C1 * xx + D1 * xy) / 2);
+          col[4 * s + 3] =
             (mu * D1 + p * A1) / 2 +
-              dJ * a +
-              e * (c * sz + d * sy + (C1 * xy + D1 * yy) / 2)
-          );
+            dJ * a +
+            e * (c * sz + d * sy + (C1 * xy + D1 * yy) / 2);
         }
         for (let i = 0; i < 3; i++) {
           const u = V * G[2 * i],
@@ -739,7 +812,12 @@ const FrameCore = (() => {
       this.touched ||= !!pull || this.nodes.some((p) => p.down) || !!this.air;
       for (const s of this.sticks) {
         if (s.beat) this.Win -= s.N * (s.L1 - s.L0);
-        if (s.c) this.Wloss += (s.c * (s.lp - s.l0) ** 2) / h;
+        if (s.slack && s.c) {
+          // what it took from the motion and no longer holds
+          const was = max(0, s.l0 - s.L0),
+            is = max(0, s.lp - s.L1);
+          this.Wloss += s.N * (s.lp - s.l0) - (s.k * (is * is - was * was)) / 2;
+        } else if (s.c) this.Wloss += (s.c * (s.lp - s.l0) ** 2) / h;
         if (s.spin) this.Win += s.spin.now * s.spin.is * h;
       }
       for (const q of this.tris) this.Wloss += q.lost;
@@ -796,6 +874,8 @@ const FrameCore = (() => {
     /** how stiff it is where it stands, as a full matrix, and its mass likewise */
     matrices() {
       const { A, M, n, w, b, f } = this;
+      this.kept = false;
+      this.keptH = 0;
       A.fill(0);
       f.fill(0);
       this.x0.set(this.x1);
@@ -805,6 +885,8 @@ const FrameCore = (() => {
           this.x1[2 * s.b + 1] - this.x1[2 * s.a + 1]
         );
         s.L0 = s.L1 = s.L;
+        // a limp rope holds nothing, so it gives no stiffness either
+        if (s.slack && s.l0 < s.L * (1 - 1e-9)) continue;
         const c = s.c,
           spin = s.spin,
           slack = s.slack;

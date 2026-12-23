@@ -511,12 +511,12 @@ const Robots = (() => {
     if (!world.trees.length) return;
     const t0 = performance.now();
     world.g = g;
-    owe = min(owe + dt, 0.06);
+    owe += dt;
     let k = 0;
     slow = false;
     const K = Math.floor(owe / H + 1e-9);
-    owe -= K * H;
-    if (K) RobotTouch.run(world, K, H, one);
+    // what did not fit in this frame stays owed, and the whole sheet slows until it is done
+    if (K) owe = max(0, owe - RobotTouch.run(world, K, H, one, dt) * H);
     function one() {
       for (const { bot, main } of robots) {
         // no battery, no computer
@@ -529,9 +529,9 @@ const Robots = (() => {
         for (const b of T.bodies) b.F[0] = b.F[1] = b.F[2] = 0;
       if (hand) pull();
       if (!(++k % 8) && performance.now() - t0 > 14) {
-        slow = true;
-        owe = 0;
-        return false;
+        slow = k < K;
+        if (slow) Pace.late((K - k) * H);
+        return !slow;
       }
     }
     for (const T of world.trees) {

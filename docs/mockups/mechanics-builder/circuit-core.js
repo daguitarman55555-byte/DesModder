@@ -439,7 +439,14 @@ const Circuit = (() => {
   /** a column of pins on one side of a box, top to bottom, one apart */
   const column = (x, n, top) =>
     Array.from({ length: n }, (_, k) => [x, top - k]);
+  const boxes = new Map(); // the pins of a box are asked for at every drawing
   const box = (left, right, half = 2.5) => {
+    const key = `${left},${right},${half}`;
+    let b = boxes.get(key);
+    if (!b) boxes.set(key, (b = boxPins(left, right, half)));
+    return b;
+  };
+  const boxPins = (left, right, half) => {
     const h = Math.max(left, right),
       x = half + 0.5;
     return [...column(-x, left, (h - 1) / 2), ...column(x, right, (h - 1) / 2)];

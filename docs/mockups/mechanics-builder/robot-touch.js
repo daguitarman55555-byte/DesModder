@@ -43,15 +43,17 @@ const RobotTouch = (() => {
   // ---------------------------------------------------------------- the machines
   /** called before the machines take their step */
   function mark() {
+    // robots that have not yet lived through the last frame start from where they left off
+    if (before?.late && before.P === P && before.n === q.length) return;
     before = null;
     if (!N?.n || !env.collide) return;
     const at = new Map();
     for (const b of solids()) at.set(b.id, b);
-    if (at.size) before = { P, n: q.length, w: Float64Array.from(w), at };
+    if (at.size) before = { P, n: q.length, at, late: before?.late ?? 0 };
   }
   const names = new Map(); // a contact keeps its push from step to step by name
   const nameOf = (k) => names.get(k) ?? (names.set(k, serial++), names.get(k));
-  function machines(T) {
+  function machines(T, span) {
     if (!before || before.P !== P || before.n !== q.length) return null;
     const n = q.length;
     let X = null;
@@ -102,17 +104,36 @@ const RobotTouch = (() => {
         ["Jw", 2],
       ])
         Object.defineProperty(b, k, { get: () => (J ?? jac())[i] });
-      const gx = s.x - o.x - o.v[0] * T,
-        gy = s.y - o.y - o.v[1] * T,
-        ga = s.chi - o.chi - o.rate * T;
+      // the cubic that has the right place and the right speed at both ends of the machines' step
+      const S = span,
+        way = (p0, v0, p1, v1) => {
+          const g = p1 - p0 - v0 * S,
+            d = (v1 - v0) * S,
+            A = 3 * g - d,
+            B = d - 2 * g;
+          return (u) => [
+            p0 + u * (v0 * S + u * (A + u * B)),
+            v0 + (u * (2 * A + 3 * u * B)) / S,
+          ];
+        },
+        wx = way(o.x, o.v[0], s.x, s.v[0]),
+        wy = way(o.y, o.v[1], s.y, s.v[1]),
+        wa = way(o.chi, o.rate, s.chi, s.rate);
+      b.path = (u) => {
+        const [x, vx] = wx(u),
+          [y, vy] = wy(u),
+          [chi, rate] = wa(u);
+        return { ...o, x, y, chi, rate, v: [vx, vy] };
+      };
       b.place = (t) => {
-        const u = t / T;
-        let x = o.x + o.v[0] * t + gx * u * u,
-          y = o.y + o.v[1] * t + gy * u * u,
-          a = o.chi + o.rate * t + ga * u * u;
-        b.vx0 = b.vx = o.v[0] + (2 * gx * u) / T;
-        b.vy0 = b.vy = o.v[1] + (2 * gy * u) / T;
-        b.w0 = b.w = o.rate + (2 * ga * u) / T;
+        const u = min(1, t / T);
+        let x, y, a;
+        [x, b.vx] = wx(u);
+        [y, b.vy] = wy(u);
+        [a, b.w] = wa(u);
+        b.vx0 = b.vx;
+        b.vy0 = b.vy;
+        b.w0 = b.w;
         if (J)
           for (let i = 0; i < n; i++) {
             x += J[0][i] * tree.d[i];
@@ -399,16 +420,22 @@ const RobotTouch = (() => {
 
   // ---------------------------------------------------------------- one frame together
   const PIECE = 8; // robot steps to one step of a bar: 1/250 s
-  /** runs the robots for K steps of H; one() is a step of theirs, and says when to stop */
-  function run(world, K, H, one) {
+  /**
+   * Runs the robots for K steps of H; one() is a step of theirs, and says when to stop. The machines
+   * went on by dt in this frame. Gives back how many steps were done; the others are still owed.
+   */
+  function run(world, K, H, one, dt) {
     const T = K * H,
-      M = machines(T),
+      M = machines(T, dt + (before?.late ?? 0)),
       soft = Frames.net.shared ?? [];
     let k = 0;
     if (!M && !soft.length) {
       world.guests = [];
-      while (k < K && one() !== false) k++;
-      return;
+      while (k < K) {
+        k++;
+        if (one() === false) break;
+      }
+      return k;
     }
     let cut = false;
     while (k < K && !cut) {
@@ -418,7 +445,8 @@ const RobotTouch = (() => {
         .map((B) => guestOf(B, world.trees, h, (b, f) => Frames.alone(b, h, f)))
         .filter(Boolean);
       world.guests = M ? [M, ...G] : G;
-      for (let i = 0; i < n && !cut; i++) {
+      let i = 0;
+      for (; i < n && !cut; i++) {
         if (M) for (const b of M.bodies) b.place((k + i) * H);
         for (const g of G) {
           for (const b of g.bodies) b.place(i * H);
@@ -426,12 +454,21 @@ const RobotTouch = (() => {
         }
         cut = one() === false;
       }
-      k += n;
-      const pushed = new Map(G.map((g) => [g.B, forceOf(g, h)]));
+      // the bars go exactly as far as the robots did
+      k += i;
+      const done = i * H,
+        pushed = new Map(G.map((g) => [g.B, forceOf(g, done)]));
       for (const B of soft) B.pushed = pushed.get(B);
-      Frames.together(soft, h, pushed);
+      Frames.together(soft, done, pushed);
     }
-    if (M) giveMachines(M);
+    if (M) {
+      const left = (1 - k / K) * (dt + before.late);
+      if (left > 1e-9)
+        for (const b of M.bodies) before.at.set(b.of, b.path(k / K));
+      before.late = left > 1e-9 ? left : 0;
+      giveMachines(M);
+    }
+    return k;
   }
   /** what an eye can see besides robots: the machines, bars and blocks as they are now */
   function sight() {

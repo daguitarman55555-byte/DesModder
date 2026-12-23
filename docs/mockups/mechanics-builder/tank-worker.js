@@ -19,6 +19,7 @@ const drop = (fl, i) => {
     a.copyWithin(k * i, k * j, k * j + k);
 };
 onmessage = ({ data }) => {
+  if (data.drop !== undefined) return void tanks.delete(data.drop);
   const {
     id,
     key,

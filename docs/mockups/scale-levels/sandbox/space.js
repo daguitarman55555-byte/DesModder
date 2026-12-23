@@ -392,14 +392,16 @@
     massive() {
       return this.b.filter((p) => !p.test);
     },
-    attractor(x, y, skip) {
+    attractor(x, y, skip, list = this.b) {
       // the body whose pull is strongest here
       let best = null,
         bg = 0;
-      for (const p of this.b)
+      for (const p of list)
         if (!p.test && p !== skip) {
           const r2 = (p.x - x) ** 2 + (p.y - y) ** 2 + 1,
-            g = (p.m * this.within(p, Math.sqrt(r2))) / r2;
+            all = p.m / r2;
+          if (all <= bg) continue;
+          const g = p.soft ? all * this.within(p, Math.sqrt(r2)) : all;
           if (g > bg) [bg, best] = [g, p];
         }
       return best;
@@ -658,24 +660,28 @@
           eta = mu / M,
           vx = b.vx - a.vx,
           vy = b.vy - a.vy,
-          v2 = vx * vx + vy * vy,
+          v2S = vx * vx + vy * vy,
           rd = (dx * vx + dy * vy) / r;
         if (eta < 1e-5) {
           // exact on a geodesic: E = mu c^2 (f dt/dtau - 1), written to keep its digits
           const w = (2 * gm) / C2,
             f = Math.max(1e-6, 1 - w),
-            q = (rd * rd) / (f * C2) + (v2 - rd * rd) / C2,
+            q = (rd * rd) / (f * C2) + (v2S - rd * rd) / C2,
             k = Math.sqrt(Math.max(1e-12, f - q));
-          return mu * ((C2 * (q - w * f)) / (k * (f + k)) - v2 / 2);
+          return mu * ((C2 * (q - w * f)) / (k * (f + k)) - v2S / 2);
         }
-        // the same two parts as the force
-        const g = gm / C2,
+        // the same two parts as the force, in its harmonic coordinates (see acc)
+        const rh = Math.max(r - (G * M) / C2, 1e-3 * r),
+          gh = (G * M) / rh,
+          vt2 = (v2S - rd * rd) * (rh / r) ** 2,
+          v2 = rd * rd + vt2,
+          g = Math.min(gh / C2, 1 - 1e-6),
           f = (1 - g) / (1 + g),
-          q = (rd * rd) / (f * C2) + ((1 + g) ** 2 * (v2 - rd * rd)) / C2,
+          q = (rd * rd) / (f * C2) + ((1 + g) ** 2 * vt2) / C2,
           k = Math.sqrt(Math.max(1e-12, f - q));
         return (
-          mu * ((C2 * (q - (f * 2 * g) / (1 + g))) / (k * (f + k)) - v2 / 2) +
-          ((mu * eta) / C2) * (0.5 * gm * (v2 + rd * rd) - 1.125 * v2 * v2)
+          mu * ((C2 * (q - (f * 2 * g) / (1 + g))) / (k * (f + k)) - v2S / 2) +
+          ((mu * eta) / C2) * (0.5 * gh * (v2 + rd * rd) - 1.125 * v2 * v2)
         );
       }
       return E;
@@ -766,12 +772,20 @@
               ax = s * o[0];
               ay = s * o[1];
             } else {
-              const gm = (G * m) / r,
-                nx = dx / r,
+              /*
+               * The sheet's distances are Schwarzschild's, as for light companions: a ring of radius
+               * r is 2πr round. The formula below is in harmonic ones, r_h = r − GM/c². So place and
+               * speed are turned into those, and the pull back: the angle and ṙ are the same in both.
+               */
+              const nx = dx / r,
                 ny = dy / r,
-                v2 = vx * vx + vy * vy,
+                rh = Math.max(r - (G * m) / C2, 1e-3 * r),
+                gm = (G * m) / rh,
                 rd = vx * nx + vy * ny,
-                g = gm / C2,
+                turn = (vy * nx - vx * ny) / r, // the angle's rate
+                vt = turn * rh,
+                v2 = rd * rd + vt * vt,
+                g = Math.min(gm / C2, 1 - 1e-6),
                 // Kidder, Will and Wiseman: Schwarzschild's exact pull (harmonic
                 // coordinates) plus the first-order terms of two comparable masses
                 A =
@@ -779,13 +793,19 @@
                   (1 + 3 * eta) * v2 -
                   ((g * (2 - g)) / (1 - g * g) + 1.5 * eta) * rd * rd,
                 B = (2 * eta - (4 - 2 * g) / (1 - g * g)) * rd,
-                k1 = -gm / r / C2,
+                k1 = -gm / rh / C2,
                 // the push back from the waves they send out
-                k2 = ((8 / 5) * eta * gm * gm) / r / (C2 * C2 * C),
+                k2 = ((8 / 5) * eta * gm * gm) / rh / (C2 * C2 * C),
                 P = rd * (3 * v2 + (17 / 3) * gm),
                 Q = -(v2 + 3 * gm);
-              ax += k1 * (A * nx + B * vx) + k2 * (P * nx + Q * vx);
-              ay += k1 * (A * ny + B * vy) + k2 * (P * ny + Q * vy);
+              // along the line and across it, first there and then here
+              const an = -gm / rh + k1 * (A + B * rd) + k2 * (P + Q * rd),
+                at = (k1 * B + k2 * Q) * vt,
+                spin = (at - 2 * rd * turn) / rh, // the angle's second rate
+                arS = an + (rh - r) * turn * turn,
+                atS = r * spin + 2 * rd * turn;
+              ax = arS * nx - atS * ny;
+              ay = arS * ny + atS * nx;
               this.gwP +=
                 ((8 / 15) *
                   eta *
@@ -793,7 +813,7 @@
                   m *
                   gm ** 3 *
                   (12 * v2 - 11 * rd * rd)) /
-                r /
+                rh /
                 (C2 * C2 * C);
             }
           }
@@ -919,16 +939,19 @@
       for (const p of M) if (p.grow) h = Math.min(h, (0.05 * p.a) / p.grow);
       for (const p of this.b)
         if (p.test && M.length) {
-          const A = this.attractor(p.x, p.y);
+          const A = this.attractor(p.x, p.y, null, M);
           if (A) {
             const r = Math.hypot(p.x - A.x, p.y - A.y);
-            h = Math.min(
-              h,
-              0.02 *
-                Math.sqrt((r * r * r) / (G * A.m * this.within(A, r) + 1e-30)),
-              // near a horizon things change over r/c
-              this.o.gr && r < 60 * BH_RS(A.m) ? (0.04 * r) / C : Infinity
-            );
+            // near a horizon things change over r/c
+            if (this.o.gr && r < 60 * BH_RS(A.m))
+              h = Math.min(h, (0.04 * r) / C);
+            // not all of a soft body's mass lies within r. If all of it would not make the step
+            // shorter, there is no need to work out how much does
+            const k = (4e-4 * r * r * r) / (G * A.m);
+            if (k < h * h) {
+              const q = this.within(A, r);
+              h = Math.min(h, Math.sqrt(k / (q + 1e-30)));
+            }
           }
         }
       return h;

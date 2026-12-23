@@ -538,7 +538,7 @@ function drawOverlay(dtSim) {
     if (!board.length) for (const p of parts) if (p.pool > 0) drawPool(m, p);
     for (const p of board) drawExam(m, p, dtSim);
     if (CartBuild.on) return;
-    if (layers.water) drawWater(m, dtSim);
+    if (layers.water) drawWater(m);
     drawLeaks(m);
     drawBalls(m);
     drawDebris(m);
@@ -952,11 +952,13 @@ function tankBox(p) {
   return null;
 }
 
-function drawWater(m, dtSim, only) {
-  for (const p of only ? [only] : parts) {
-    if (!only && p.look === "exam") continue;
+/** the water moves by the sheet's clock, whether it is drawn or not */
+function tankSteps(dtSim) {
+  const ids = new Set();
+  for (const p of parts) {
     const box = tankBox(p);
     if (!box) continue;
+    ids.add(p.id);
     const key = [p.id, box.x0, box.y0, box.w, box.h].join(":");
     let T = tanks.get(p.id);
     if (!T || T.key !== key)
@@ -965,6 +967,8 @@ function drawWater(m, dtSim, only) {
       c = Math.cos(chi),
       s = Math.sin(chi);
     T.dt += dtSim;
+    // more than two of its frames behind: everything waits a little
+    if (T.dt > 0.11 && T.pos) Pace.late(T.dt - 0.11);
     if (!T.busy && (T.dt > 0 || !T.pos)) {
       if (!tankWorker) {
         tankWorker = new Worker(`tank-worker.js?${Date.now()}`);
@@ -991,11 +995,19 @@ function drawWater(m, dtSim, only) {
       const velOf = (id) => kinematics(id).v.map((f) => f(q, w, Z, P.p));
       const v = velOf(p.id),
         om = (sys.frameAngle.get(p.id) ?? []).reduce((a, i) => a + w[i], 0);
-      const dt = T.dt;
+      // time it could not do yet stays in T.dt
+      const all = T.dt,
+        dt = Math.min(all, 1 / 20);
       const ok = T.v && dt > 0;
-      const a = ok ? [(v[0] - T.v[0]) / dt, (v[1] - T.v[1]) / dt] : [0, 0];
-      const al = ok ? (om - T.om) / dt : 0;
-      Object.assign(T, { v, om });
+      const a = ok ? [(v[0] - T.v[0]) / all, (v[1] - T.v[1]) / all] : [0, 0];
+      const al = ok ? (om - T.om) / all : 0;
+      // the speed the water has caught up with: the rest of the gain waits with the rest of the time
+      if (ok)
+        Object.assign(T, {
+          v: [T.v[0] + a[0] * dt, T.v[1] + a[1] * dt],
+          om: T.om + al * dt,
+        });
+      else Object.assign(T, { v, om });
       const lim = (x, L) => Math.max(-L, Math.min(L, x));
       const gx = lim(-a[0], 60),
         gy = lim(-g - a[1], 60);
@@ -1032,7 +1044,7 @@ function drawWater(m, dtSim, only) {
         w: box.w,
         h: box.h,
         open: box.open,
-        dt: Math.min(dt, 1 / 20),
+        dt,
         frame: {
           gx: c * gx + s * gy,
           gy: -s * gx + c * gy,
@@ -1043,10 +1055,24 @@ function drawWater(m, dtSim, only) {
         },
         obstacles,
       });
-      T.dt = 0;
+      T.dt -= dt;
       T.busy = true;
     }
-    if (!T.pos) continue;
+  }
+  // tanks that are gone: their water goes too
+  for (const id of tanks.keys())
+    if (!ids.has(id)) {
+      tanks.delete(id);
+      tankWorker?.postMessage({ drop: id });
+    }
+}
+function drawWater(m, only) {
+  for (const p of only ? [only] : parts) {
+    if (!only && p.look === "exam") continue;
+    const box = tankBox(p),
+      T = box && tanks.get(p.id);
+    if (!T?.pos) continue;
+    const chi = chiOf(p.id);
     // painted once per water step in the tank's own frame, then laid where the
     // tank is now: a path of 3000 squares a frame cost the GPU dropped frames
     const C = posOf(p.id),

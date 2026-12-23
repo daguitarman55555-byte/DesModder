@@ -161,16 +161,23 @@
       if (SKIP.has(k) || typeof B[k] === "function") continue;
       if (Object.getOwnPropertyDescriptor(B, k).get) continue;
       if (B.saving?.not.includes(k)) continue;
-      const x = write(
-        // a wave in seven digits, half as long to write
-        B.saving?.short.includes(k) ? new Float32Array(B[k]) : B[k],
-        seen,
-        all
-      );
+      const x = write(B[k], seen, all);
       if (x !== undefined) top[k] = x;
     }
     return { all, top };
   };
+  const kindOf = (x) =>
+    typeof x === "number" && x !== x
+      ? "nothing"
+      : ArrayBuffer.isView(x)
+        ? "numbers"
+        : Array.isArray(x)
+          ? "list"
+          : x instanceof Map || x instanceof Set
+            ? x.constructor.name
+            : x === null
+              ? "nothing"
+              : typeof x;
   SB.unpack = (key, d) => {
     if (!LEVELS.includes(key) || !SB[key]) return;
     if (SB[key].joint) return d.joint && SB[key].restore(d.joint);
@@ -183,7 +190,13 @@
         continue;
       if (Object.getOwnPropertyDescriptor(B, k)?.get) continue;
       const x = val(d.top[k]);
-      B[k] = B.saving?.short.includes(k) ? new Float64Array(x) : x;
+      // a value of another kind than the level works with would break it
+      if (B[k] != null && kindOf(x) !== kindOf(B[k])) continue;
+      // older files keep a wave in seven digits
+      B[k] =
+        B[k] instanceof Float64Array && !(x instanceof Float64Array)
+          ? new Float64Array(x)
+          : x;
     }
     B.opened?.();
   };

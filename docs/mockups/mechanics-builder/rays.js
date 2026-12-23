@@ -157,31 +157,82 @@ const Rays = (() => {
     return out;
   }
   let moved = 0; // J that went from one body to another
+  /*
+   * How much of a body's light falls on each other body. It is worked out again only when something
+   * has moved. The shares of what one body sends out may not add up to more than all of it, and
+   * Aᵢ Fᵢⱼ = Aⱼ Fⱼᵢ has to hold, so a pair is scaled by whichever of its two needs it more.
+   */
+  let seen = null;
+  function views(B, L) {
+    const now = [];
+    for (const b of B) now.push(b.x, b.y, b.A, b.c.id);
+    for (const s of L) now.push(s.x, s.y, s.c?.id);
+    if (
+      seen &&
+      seen.walls === walls &&
+      seen.now.length === now.length &&
+      now.every((x, i) => x === seen.now[i])
+    )
+      return seen;
+    const n = B.length,
+      F = new Float64Array(n * n),
+      lit = new Float64Array(n * L.length),
+      all = new Float64Array(n);
+    for (let i = 0; i < n; i++)
+      for (let k = i + 1; k < n; k++) {
+        const b = B[i],
+          o = B[k];
+        if (o.c === b.c || (b.bead && o.bead)) continue;
+        if (shaded(b.x, b.y, o.x, o.y, b.c, o.c)) continue;
+        const d2 = (b.x - o.x) ** 2 + (b.y - o.y) ** 2,
+          // no body gets more than half of what another sends out
+          see = min((b.A * o.A) / (16 * PI * d2 || 1e-9), 0.5 * min(b.A, o.A));
+        F[i * n + k] = see;
+        // a bead is too small to take light from the others
+        if (!b.bead && !o.bead) {
+          all[i] += see;
+          all[k] += see;
+        }
+      }
+    for (let i = 0; i < n; i++)
+      for (let k = i + 1; k < n; k++)
+        if (!B[i].bead && !B[k].bead)
+          F[i * n + k] *= min(1, B[i].A / all[i], B[k].A / all[k]);
+    L.forEach((s, j) => {
+      let sum = 0;
+      for (let i = 0; i < n; i++) {
+        const b = B[i];
+        if (s.c === b.c || shaded(s.x, s.y, b.x, b.y, s.c, b.c)) continue;
+        const d2 = (s.x - b.x) ** 2 + (s.y - b.y) ** 2;
+        lit[i * L.length + j] = min(0.5, b.A / (16 * PI * d2 || 1e-9));
+        if (!b.bead) sum += lit[i * L.length + j];
+      }
+      if (sum > 1)
+        for (let i = 0; i < n; i++)
+          if (!B[i].bead) lit[i * L.length + j] /= sum;
+    });
+    return (seen = { now, walls, F, lit });
+  }
   function step(dt, air, T0, down) {
     if ((look -= dt) <= 0) {
       look = 0.25;
       walls = blockers();
     }
     const B = bodies(dt),
-      L = lights();
+      L = lights(),
+      { F, lit } = views(B, L),
+      n = B.length;
     for (let i = 0; i < B.length; i++) {
       const b = B[i];
       let J = 0;
-      for (const s of L) {
-        if (s.c === b.c || shaded(s.x, s.y, b.x, b.y, s.c, b.c)) continue;
-        const d = hypot(s.x - b.x, s.y - b.y);
-        J += dt * b.eps * s.P * min(0.5, b.A / (16 * PI * d * d || 1e-9));
-      }
+      for (let j = 0; j < L.length; j++)
+        J += dt * b.eps * L[j].P * lit[i * L.length + j];
       if (J) b.take(J);
       for (let k = i + 1; k < B.length; k++) {
-        const o = B[k];
-        if (o.c === b.c || (b.bead && o.bead) || abs(o.T - b.T) < 0.05)
-          continue;
-        if (shaded(b.x, b.y, o.x, o.y, b.c, o.c)) continue;
-        const d2 = (b.x - o.x) ** 2 + (b.y - o.y) ** 2,
-          // no body gets more than half of what another sends out
-          see = min((b.A * o.A) / (16 * PI * d2 || 1e-9), 0.5 * min(b.A, o.A)),
-          q = dt * b.eps * o.eps * SIGMA * (b.T ** 4 - o.T ** 4) * see;
+        const o = B[k],
+          see = F[i * n + k];
+        if (!see || abs(o.T - b.T) < 0.05) continue;
+        const q = dt * b.eps * o.eps * SIGMA * (b.T ** 4 - o.T ** 4) * see;
         // a bead is too small to change the other
         if (!b.bead) o.take(q);
         if (!o.bead) b.take(-q);

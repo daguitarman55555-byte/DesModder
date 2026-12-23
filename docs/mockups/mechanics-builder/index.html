@@ -3918,6 +3918,26 @@
           .replace(/[{}]/g, "");
       let lastLive = 0,
         lastFrame = 0;
+      /**
+       * One clock for everything. What cannot keep up (robots, bars, water) keeps its unfinished time
+       * and says how much that is; the sheet's next frame is shorter by just that. So every part is at
+       * the same moment again as soon as it can be, and one slow frame costs no more than itself.
+       */
+      const Pace = {
+        k: 1, // the sheet's speed of late, to be read
+        owed: 0,
+        /** so many seconds of the sheet's time did not fit in the frame */
+        late(s) {
+          if (s > 1e-9) this.owed = Math.max(this.owed, s);
+        },
+        /** how much of the time that is due the sheet may go on */
+        next(due) {
+          const go = Math.max(0.001 * due, due - this.owed);
+          this.owed = 0;
+          if (due > 0) this.k += (go / due - this.k) / 20;
+          return go;
+        },
+      };
       let faults = 0;
       /** one frame; an error in it is told once, and does not stop the next one */
       function frame(now) {
@@ -3941,6 +3961,7 @@
           ? Math.min(0.05, (now - lastFrame) / 1000)
           : 1 / 60;
         lastFrame = now;
+        let went = 0; // seconds of the sheet's own time in this frame
         if (playing && Holes.takes(real * speed)) {
           // a black hole's own clock
         } else if (
@@ -3951,7 +3972,8 @@
             Blasts.busy() ||
             Holes.busy)
         ) {
-          const span = real * speed * Blasts.pace() * Holes.pace();
+          const span = Pace.next(real * speed * Blasts.pace() * Holes.pace());
+          went = span;
           const steps = Math.max(1, Math.ceil(span * stepRate));
           const h = span / steps;
           Robots.mark();
@@ -3974,13 +3996,15 @@
             )
               fireRecoil(p);
           t += span;
+          tankSteps(span);
           stepWater(span);
           stepDebris(span);
           Blasts.step(span, real);
           Holes.step(span);
           stepTaps(span);
           Room.step(span);
-          if (![...q, ...w].every(Number.isFinite)) {
+          if (P.ext.stuck || ![...q, ...w].every(Number.isFinite)) {
+            P.ext.stuck = false;
             playing = false;
             syncPlay();
             toast(
@@ -3992,13 +4016,18 @@
         Chips.step(real);
         window.Assemble?.step(real);
         drawFrame();
-        drawOverlay(playing ? real * speed * Blasts.pace() : 0);
+        drawOverlay(went);
         if (now - lastLive > 120 && N) {
           lastLive = now;
           const En = N.n ? N.E(q, w, w, N.p) : 0;
           const residual = En - E0 - Win + Wloss;
           const lines = [
             `t        ${t.toFixed(2)} s`,
+            ...(playing && Pace.k < 0.97
+              ? [
+                  `pace     ${(100 * Pace.k).toFixed(0)} %, so that all parts keep together`,
+                ]
+              : []),
             ...(N.n
               ? [
                   `H = T+V  ${En.toFixed(4)} J`,

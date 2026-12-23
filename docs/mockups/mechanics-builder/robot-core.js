@@ -74,7 +74,16 @@ const RobotCore = (() => {
       this.M = new Float64Array(n * n);
       this.L = new Float64Array(n * n);
       this.f = new Float64Array(n);
+      // the number before each on the way to the root: two limbs share no joint, so their entry in M is
+      // zero. Factored from the tips inwards, it stays zero (Featherstone)
+      this.up = new Int32Array(n).fill(-1);
       for (const b of this.bodies) {
+        const from = b.parent?.last ?? -1;
+        b.last = b.joint === "fixed" ? -1 : b.joint === "free" ? 2 : b.d;
+        if (b.joint === "free") this.up.set([-1, 0, 1]);
+        else if (b.joint !== "fixed" && !b.with) this.up[b.d] = from;
+        else if (b.with && this.up[b.d] !== from)
+          throw Error("Two parts on one slide need one parent.");
         b.Jx = new Float64Array(n);
         b.Jy = new Float64Array(n);
         b.Jw = new Float64Array(n);
@@ -156,7 +165,7 @@ const RobotCore = (() => {
           b.Y = b.py + ty;
           let vx = 0,
             vy = 0;
-          for (let k = 0; k < this.n; k++) {
+          for (let k = b.last; k >= 0; k = this.up[k]) {
             vx += Jx[k] * v[k];
             vy += Jy[k] * v[k];
           }
@@ -184,7 +193,7 @@ const RobotCore = (() => {
     }
     /** M(q) and every force that is not a contact; then the speeds they alone would give */
     free(h, g) {
-      const { n, M, f, v } = this;
+      const { n, M, f, v, up } = this;
       if (!n) return;
       M.fill(0);
       f.fill(0);
@@ -193,25 +202,28 @@ const RobotCore = (() => {
         const { Jx, Jy, Jw, m, I, F } = b,
           fx = F[0] - m * b.ax,
           fy = F[1] - m * (g + b.ay);
-        for (let i = 0; i < n; i++) {
+        for (let i = b.last; i >= 0; i = up[i]) {
           const x = m * Jx[i],
             y = m * Jy[i],
             w = I * Jw[i];
           f[i] += Jx[i] * fx + Jy[i] * fy + Jw[i] * F[2];
           if (x || y || w)
-            for (let j = 0; j <= i; j++)
+            for (let j = i; j >= 0; j = up[j])
               M[i * n + j] += x * Jx[j] + y * Jy[j] + w * Jw[j];
         }
       }
       for (const a of this.act) this.drive(a, h);
-      // M = L Lᵀ
+      // M = Lᵀ L
       const L = this.L;
-      for (let i = 0; i < n; i++)
-        for (let j = 0; j <= i; j++) {
-          let s = M[i * n + j];
-          for (let k = 0; k < j; k++) s -= L[i * n + k] * L[j * n + k];
-          L[i * n + j] = i === j ? sqrt(s) : s / L[j * n + j];
-        }
+      L.set(M);
+      for (let k = n - 1; k >= 0; k--) {
+        const row = k * n,
+          p = 1 / (L[row + k] = sqrt(L[row + k]));
+        for (let i = up[k]; i >= 0; i = up[i]) L[row + i] *= p;
+        for (let i = up[k]; i >= 0; i = up[i])
+          for (let j = i; j >= 0; j = up[j])
+            L[i * n + j] -= L[row + i] * L[row + j];
+      }
       this.shut = null;
       this.solve(f);
       for (let i = 0; i < n; i++) v[i] += h * f[i];
@@ -223,67 +235,88 @@ const RobotCore = (() => {
      * M⁻¹ stands for what is left: M⁻¹ − M⁻¹Gᵀ(G M⁻¹ Gᵀ)⁻¹G M⁻¹, so nothing else can open a loop.
      */
     close(h) {
-      const { n, v } = this,
-        m = 2 * this.ties.length,
-        G = [],
-        Y = [],
-        want = [];
-      for (const q of this.ties) {
-        const end = (b, [x, y]) => [
-            cos(b.a) * x - sin(b.a) * y,
-            sin(b.a) * x + cos(b.a) * y,
-          ],
-          a = end(q.A, q.a),
-          b = end(q.B, q.b);
-        for (const k of [0, 1]) {
-          const g = new Float64Array(n),
-            j = k ? "Jy" : "Jx",
-            ra = k ? a[0] : -a[1],
-            rb = k ? b[0] : -b[1];
-          for (let i = 0; i < n; i++)
-            g[i] = q.B[j][i] + rb * q.B.Jw[i] - q.A[j][i] - ra * q.A.Jw[i];
-          const y = g.slice();
-          this.solve(y);
-          // only the hinges on the way to the two ends count
-          const at = [];
-          for (let i = 0; i < n; i++) if (g[i]) at.push(i);
-          G.push(
-            Object.assign(
-              at.map((i) => g[i]),
-              { at }
-            )
-          );
-          Y.push(y);
-          const c = k ? "Y" : "X";
-          want.push(-(q.B[c] + b[k] - q.A[c] - a[k]) / h);
+      const { n, v, up, L } = this,
+        m = 2 * this.ties.length;
+      // M = Lᵀ L, so G M⁻¹ Gᵀ = Zᵀ Z with Lᵀ Z = Gᵀ; and Z is zero off the way to the two ends
+      const C = (this.loop ??= {
+        G: new Float64Array(m * n),
+        Z: new Float64Array(m * n),
+        S: new Float64Array(m * m),
+        sum: new Float64Array(n),
+        want: new Float64Array(m),
+        l: new Float64Array(m),
+        at: this.ties.map((q) => {
+          const on = new Set();
+          for (const b of [q.A, q.B])
+            for (let k = b.last; k >= 0; k = up[k]) on.add(k);
+          return Int32Array.from([...on].sort((a, b) => b - a));
+        }),
+        m,
+      });
+      const { G, Z, S, want } = C;
+      for (let t = 0; t < this.ties.length; t++) {
+        const { A, B, a, b } = this.ties[t],
+          at = C.at[t],
+          ax = cos(A.a) * a[0] - sin(A.a) * a[1],
+          ay = sin(A.a) * a[0] + cos(A.a) * a[1],
+          bx = cos(B.a) * b[0] - sin(B.a) * b[1],
+          by = sin(B.a) * b[0] + cos(B.a) * b[1],
+          x = 2 * t * n,
+          y = x + n;
+        for (const i of at) {
+          Z[x + i] = G[x + i] = B.Jx[i] - by * B.Jw[i] - A.Jx[i] + ay * A.Jw[i];
+          Z[y + i] = G[y + i] = B.Jy[i] + bx * B.Jw[i] - A.Jy[i] - ax * A.Jw[i];
+        }
+        want[2 * t] = -(B.X + bx - A.X - ax) / h;
+        want[2 * t + 1] = -(B.Y + by - A.Y - ay) / h;
+        for (const i of at) {
+          const p = 1 / L[i * n + i],
+            zx = (Z[x + i] *= p),
+            zy = (Z[y + i] *= p);
+          for (let k = up[i]; k >= 0; k = up[k]) {
+            Z[x + k] -= L[i * n + k] * zx;
+            Z[y + k] -= L[i * n + k] * zy;
+          }
         }
       }
-      const S = new Float64Array(m * m);
-      for (let i = 0; i < m; i++)
+      for (let i = 0; i < m; i++) {
+        const at = C.at[i >> 1];
         for (let j = 0; j <= i; j++) {
           let s = 0;
-          const g = G[i],
-            y = Y[j];
-          for (let k = 0; k < g.length; k++) s += g[k] * y[g.at[k]];
+          for (let k = 0; k < at.length; k++)
+            s += Z[i * n + at[k]] * Z[j * n + at[k]];
           const d = s;
           for (let k = 0; k < j; k++) s -= S[i * m + k] * S[j * m + k];
           // a hinge the others already hold in place adds nothing
           S[i * m + j] =
             i === j ? (s > 1e-9 * d ? sqrt(s) : Infinity) : s / S[j * m + j];
         }
-      this.shut = { G, Y, S, m };
-      const l = this.hold(v, want);
+      }
+      this.shut = C;
+      this.hold(v, want);
+      this.held(v);
+    }
+    /** M⁻¹ Gᵀ λ, added to b */
+    held(b) {
+      const { n, L, up } = this,
+        { Z, l, m, at, sum } = this.shut;
+      sum.fill(0);
       for (let r = 0; r < m; r++)
-        for (let i = 0; i < n; i++) v[i] += Y[r][i] * l[r];
+        for (const i of at[r >> 1]) sum[i] += Z[r * n + i] * l[r];
+      for (let i = 0; i < n; i++) {
+        let s = sum[i];
+        for (let k = up[i]; k >= 0; k = up[k]) s -= L[i * n + k] * sum[k];
+        b[i] += sum[i] = s / L[i * n + i];
+      }
     }
     /** the pushes in the closing hinges that make G b what is wanted */
     hold(b, want) {
-      const { G, S, m } = this.shut,
-        l = new Float64Array(m);
+      const { n } = this,
+        { G, S, m, at: ways, l } = this.shut;
       for (let r = 0; r < m; r++) {
         let s = want ? want[r] : 0;
-        const g = G[r];
-        for (let i = 0; i < g.length; i++) s -= g[i] * b[g.at[i]];
+        const at = ways[r >> 1];
+        for (let i = 0; i < at.length; i++) s -= G[r * n + at[i]] * b[at[i]];
         for (let k = 0; k < r; k++) s -= S[r * m + k] * l[k];
         l[r] = s / S[r * m + r];
       }
@@ -295,22 +328,20 @@ const RobotCore = (() => {
       return l;
     }
     solve(b) {
-      const { n, L } = this;
+      const { n, L, up } = this;
+      for (let i = n - 1; i >= 0; i--) {
+        if (b[i] === 0) continue;
+        const s = (b[i] /= L[i * n + i]);
+        for (let k = up[i]; k >= 0; k = up[k]) b[k] -= L[i * n + k] * s;
+      }
       for (let i = 0; i < n; i++) {
         let s = b[i];
-        for (let k = 0; k < i; k++) s -= L[i * n + k] * b[k];
-        b[i] = s / L[i * n + i];
-      }
-      for (let i = n - 1; i >= 0; i--) {
-        let s = b[i];
-        for (let k = i + 1; k < n; k++) s -= L[k * n + i] * b[k];
+        for (let k = up[i]; k >= 0; k = up[k]) s -= L[i * n + k] * b[k];
         b[i] = s / L[i * n + i];
       }
       if (this.shut) {
-        const { Y, m } = this.shut,
-          l = this.hold(b);
-        for (let r = 0; r < m; r++)
-          for (let i = 0; i < n; i++) b[i] += Y[r][i] * l[r];
+        this.hold(b);
+        this.held(b);
       }
     }
     /** how fast a joint moves, seen from its parent */

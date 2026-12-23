@@ -6,7 +6,7 @@
  */
 /* exported Elements */
 var Elements = (() => {
-  // symbol, electronegativity (Pauling), first ionisation energy (eV), electron affinity (eV; 0: none),
+  // symbol, electronegativity (Pauling), first ionisation energy (eV), electron affinity (eV; 0: it cannot hold one more; -: not known),
   // single-bond radius (pm; Pyykkö and Atsumi 2009), melts, boils (K), usual oxidation states,
   // strength of the single bond to its own kind (kJ/mol) where one is known
   /* prettier-ignore */
@@ -69,13 +69,13 @@ Cs 0.79 3.894 0.472 232 301.6 944 1 44
 Ba 0.89 5.212 0.145 196 1000 2170 2
 La 1.10 5.577 0.557 180 1193 3737 3
 Ce 1.12 5.539 0.6 163 1068 3716 4,3
-Pr 1.13 5.473 0.11 176 1208 3793 3
-Nd 1.14 5.525 0.10 174 1297 3347 3
+Pr 1.13 5.470 0.109 176 1208 3793 3
+Nd 1.14 5.525 0.097 174 1297 3347 3
 Pm 1.13 5.582 0.13 173 1315 3273 3
 Sm 1.17 5.644 0.16 172 1345 2067 3,2
-Eu 1.2 5.670 0.12 168 1099 1802 3,2
+Eu 1.2 5.670 0.116 168 1099 1802 3,2
 Gd 1.20 6.150 0.21 169 1585 3546 3
-Tb 1.1 5.864 0.13 168 1629 3503 3,4
+Tb 1.1 5.864 0.131 168 1629 3503 3,4
 Dy 1.22 5.939 0.02 167 1680 2840 3
 Ho 1.23 6.022 0.34 166 1734 2993 3
 Er 1.24 6.108 0.31 165 1802 3141 3
@@ -104,15 +104,15 @@ Th 1.3 6.307 0.61 175 2023 5061 4
 Pa 1.5 5.89 0.55 169 1841 4300 5,4
 U 1.38 6.194 0.31 170 1405 4404 6,4
 Np 1.36 6.266 0.48 171 917 4273 5,4
-Pu 1.28 6.026 0 172 912.5 3501 4,3
+Pu 1.28 6.026 - 172 912.5 3501 4,3
 Am 1.13 5.974 0.10 166 1449 2880 3
 Cm 1.28 5.991 0.28 166 1613 3383 3
-Bk 1.3 6.198 0 168 1259 2900 3,4
-Cf 1.3 6.282 0 168 1173 1743 3
-Es 1.3 6.368 0 165 1133 1269 3
+Bk 1.3 6.198 - 168 1259 2900 3,4
+Cf 1.3 6.282 - 168 1173 1743 3
+Es 1.3 6.368 - 165 1133 1269 3
 Fm 1.3 6.50 0.35 167 1800 - 3
 Md 1.3 6.58 0.98 173 1100 - 3,2
-No 1.3 6.66 0 176 1100 - 2,3
+No 1.3 6.66 - 176 1100 - 2,3
 Lr 1.3 4.96 0.47 161 1900 - 3`;
   const num = (t) => (t === undefined || t === "-" ? null : +t),
     T = TEXT.trim()
@@ -123,7 +123,7 @@ Lr 1.3 4.96 0.47 161 1900 - 3`;
           k,
           en: num(en),
           ie: +ie,
-          ea: +ea,
+          ea: num(ea),
           r: +r,
           melt: num(melt),
           boil: num(boil),

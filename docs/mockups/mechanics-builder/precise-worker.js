@@ -32,10 +32,17 @@ onmessage = ({ data }) => {
           });
         }
       };
-      // the same tolerance twice with different first steps, so the two runs
-      // take unrelated step sequences: what they agree on is not luck
-      const A = E.ddGBS(P, y0, data.T, 1e-25, progress([0, 0.5]), 0.02);
-      const B = E.ddGBS(P, y0, data.T, 1e-25, progress([0.5, 0.5]), 0.0137);
+      // the page's own integrator over the same time, to compare
+      const live = Float64Array.from(data.q),
+        lw = Float64Array.from(data.w),
+        N = Math.ceil(data.T * 2880);
+      P.clock.t = data.t0 ?? 0;
+      P.setTime(P.clock.t);
+      for (let i = 0; i < N; i++) P.rk4(live, lw, data.T / N);
+      // the second run allows 1000 times the error and starts with another step, so what the two
+      // agree on is what the worse of them has right: the answer shown is the better one
+      const A = E.ddGBS(P, y0, data.T, 1e-25, progress([0, 0.6]), 0.02);
+      const B = E.ddGBS(P, y0, data.T, 1e-22, progress([0.6, 0.4]), 0.0137);
       const E0 = P.ddAux(y0.slice(0, n), y0.slice(n, 2 * n)).E;
       const E1 = P.ddAux(A.y.slice(0, n), A.y.slice(n, 2 * n)).E;
       const balance = DD.add(
@@ -55,6 +62,7 @@ onmessage = ({ data }) => {
         qNum: A.y.slice(0, n).map(DD.toNumber),
         wNum: A.y.slice(n, 2 * n).map(DD.toNumber),
         digits,
+        live: Array.from(live),
         energy: str(E1),
         workIn: str(A.y[2 * n], 12),
         workLost: str(A.y[2 * n + 1], 12),

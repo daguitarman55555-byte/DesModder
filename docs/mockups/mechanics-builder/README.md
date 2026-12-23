@@ -68,7 +68,7 @@ Rafael asked for: art closer to the sheets; every component drawn; electric and 
 
 - **Faster live motion.** `program.ts` compiles every output of a system into one function, so each cos/sin is computed once per evaluation. It solves M q̈ = −rest by Cholesky and allocates nothing per step. RK4 runs 2.7× faster on the exam cart, so the live run now takes 2880 steps per second.
 - **Precise mode** (in the panel). The same term lists are evaluated in double-double arithmetic (`dd.ts`, about 32 digits) and integrated by Gragg–Bulirsch–Stoer in a Web Worker (`precise-worker.js`).
-  - Each run is done twice, with unrelated step sequences. The "places" column is how many decimal places the two runs agree on.
+  - Each run is done twice, with unrelated step sequences. Since 2026-12-22 the second run has a tolerance a thousand times looser (10⁻²² against 10⁻²⁵): two equally strict runs can share an error, and then agree on wrong digits. The "places" column is how many decimal places the two runs agree on.
   - Measured:
     - The earlier 9-coordinate exam cart, 0.5 s: 26–28 places, energy balance 1×10⁻²⁴ J. The live run gets 11–14 places.
     - Chaotic double pendulum, 1 s: the two runs agree to 21 places.

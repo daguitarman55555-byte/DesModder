@@ -12,14 +12,24 @@ let preciseBusy = false;
 
 function preciseCall(message, onDone, onProgress) {
   preciseWorker?.terminate();
-  preciseWorker = new Worker(`precise-worker.js?${Date.now()}`);
+  const mine = (preciseWorker = new Worker(`precise-worker.js?${Date.now()}`)),
+    asked = sys; // the machine the question is about
+  // an answer to an older question, or about a machine that has changed since, is not shown
+  const old = () => {
+    if (mine === preciseWorker && asked === sys) return false;
+    mine.terminate();
+    if (mine === preciseWorker) preciseBusy = false;
+    return true;
+  };
   preciseBusy = true;
   preciseWorker.onmessage = ({ data }) => {
+    if (old()) return;
     if (data.kind === "progress") return onProgress?.(data.share);
     preciseBusy = false;
     onDone(data);
   };
   preciseWorker.onerror = (e) => {
+    if (old()) return;
     preciseBusy = false;
     onDone({ kind: "error", message: e.message || "a file did not load" });
   };
@@ -39,7 +49,7 @@ function coordName(c) {
 function renderPrecise(sec, para, tex) {
   sec.append(
     para(
-      "The live motion uses ordinary 16-digit numbers. Here the same equations run in double-double arithmetic (about 32 digits) with Gragg–Bulirsch–Stoer extrapolation, twice at tolerances 1000× apart. “Places” are the decimal places two runs with unrelated step sequences agree on."
+      "The live motion uses ordinary 16-digit numbers. Here the same equations run in double-double arithmetic (about 32 digits) with Gragg–Bulirsch–Stoer extrapolation, twice, with tolerances 1000× apart and different steps. “Places” are the decimal places on which the two agree; the answer shown is the finer run's."
     )
   );
   if (!sys?.coords.length) return;
@@ -107,19 +117,12 @@ function renderPrecise(sec, para, tex) {
     const T = Math.max(0.05, Number(row.querySelector("#pr-T").value) || 1);
     const q0 = Array.from(q),
       w0 = Array.from(w);
-    // the live integrator over the same span, for comparison
-    const lq = Float64Array.from(q0),
-      lw = Float64Array.from(w0);
-    const steps = Math.ceil(T * 2880);
     const t0 = P.clock.t;
-    for (let i = 0; i < steps; i++) P.rk4(lq, lw, T / steps);
-    P.clock.t = t0;
-    P.setTime(t0);
     bar(0);
     preciseCall(
       { kind: "run", parts: leakedParts(), env, g, q: q0, w: w0, T, t0 },
       (data) => {
-        precise = { ...data, live: Array.from(lq) };
+        precise = data;
         show();
       },
       bar

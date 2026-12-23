@@ -561,7 +561,8 @@
         [1, 0, -1].map((charge) => pool.run("ion", { atoms, charge }, live))
       );
       if (!this.alive(m, run, epoch)) return;
-      m.ion = { take: (plus - E0) * EV, give: (E0 - minus) * EV };
+      const ev = (a, b) => (a === null || b === null ? null : (a - b) * EV);
+      m.ion = { take: ev(plus, E0), give: ev(E0, minus) };
     },
     /** the vibrations: how the forces change when each atom is moved */
     async vibrate(m) {
@@ -1037,7 +1038,7 @@
           h += "<table>";
           if (n > 1) {
             // the rough grid of the way there is not good enough to quote
-            if (m.fine) {
+            if (m.fine && R.ok !== false) {
               h += row("energy holding it together", `${m.bind.toFixed(2)} eV`);
               h += row(
                 "the same for a mole",
@@ -1083,7 +1084,11 @@
               h += row("to take an electron", `${m.ion.take.toFixed(2)} eV`);
             h += row(
               "gained by adding one",
-              m.ion.give > 0.05 ? `${m.ion.give.toFixed(2)} eV` : "nothing"
+              m.ion.give === null
+                ? "did not settle"
+                : m.ion.give > 0.05
+                  ? `${m.ion.give.toFixed(2)} eV`
+                  : "nothing"
             );
           }
           if (m.vib?.modes) {
@@ -1111,6 +1116,8 @@
           h += "</table>";
           if (m.state === "solving")
             h += `<p class="note">Step ${m.count}: largest force ${m.top ? (m.top * 82.387).toFixed(2) + " nN" : "…"}</p>`;
+          else if (R.ok === false)
+            h += `<p class="note">The electrons did not settle on one pattern: two of them are too close in energy for this method. The picture is a guess, so no energies are given.</p>`;
           else if (m.rough)
             h += `<p class="note">It had not quite come to rest.</p>`;
           if (R.basis)
@@ -1131,11 +1138,26 @@
         return `<p class="note">Measured</p><table>${[
           e.en && row("electronegativity", e.en.toFixed(2)),
           row("takes to lose an electron", `${e.ie.toFixed(2)} eV`),
-          e.ea && row("gains by adding one", `${e.ea.toFixed(2)} eV`),
+          row(
+            "gains by adding one",
+            e.ea === null
+              ? "not known"
+              : e.ea
+                ? `${e.ea.toFixed(3)} eV`
+                : "nothing: it cannot hold one more"
+          ),
           row("radius in a single bond", `${(e.r / 100).toFixed(2)} Å`),
           e.ox.length && row("usual charges", e.ox.map(sign).join(", ")),
           e.melt && row("melts at", `${e.melt} K`),
-          e.boil && row("boils at", `${e.boil} K`),
+          e.boil &&
+            row(
+              // carbon and arsenic have no liquid at the pressure of air
+              e.melt || kinds[0] === 2
+                ? "boils at"
+                : "turns straight to gas at",
+              `${e.boil} K`
+            ),
+          kinds[0] === 6 && row("melts only above", "10.8 MPa, near 4600 K"),
         ]
           .filter(Boolean)
           .join("")}</table>`;

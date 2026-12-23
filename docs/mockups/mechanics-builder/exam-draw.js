@@ -1161,7 +1161,7 @@ function drawExam(m, cart, dtSim) {
     text("k_t", C(1409, 636), 23);
   });
   piece("water", T(1245, 500), () => {
-    if (layers.water) drawWater(m, dtSim, R.tank);
+    if (layers.water) drawWater(m, R.tank);
     else
       shape(
         [T(1080, 411), T(1410, 411), T(1410, 588), T(1080, 588)],

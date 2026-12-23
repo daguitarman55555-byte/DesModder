@@ -2206,7 +2206,6 @@
       "cx",
       "img",
     ].concat(["key", "vkey", "again", "shows"]),
-    short: ["R", "I"],
   };
   C.opened = function () {
     this.potential();

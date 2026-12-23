@@ -162,7 +162,13 @@ const Ease = (() => {
       levelsWait = null;
       for (const k of L.levels)
         if (d[k] && k !== "beam") {
-          L.unpack(k, d[k]);
+          try {
+            L.unpack(k, d[k]);
+          } catch (e) {
+            console.warn("level:", k, e);
+            if (L[k].clear) L[k].clear();
+            toast("One of the levels in this file is damaged: it opens empty.");
+          }
           L[k].opened1 = true;
         }
       // files from before the vacuum chamber: a beam that works with this circuit gets one
@@ -231,11 +237,45 @@ const Ease = (() => {
     playing = false;
     syncPlay();
   }
+  /** is everything in this file something the builder knows? If not, what is wrong with it */
+  function wrong(d) {
+    if (d?.is !== "mechanics-builder" || !d.parts || !d.ckt)
+      return "This file is not a system of this builder.";
+    if (d.version > 1)
+      return "This file is from a newer version of the builder.";
+    const number = (x) => typeof x === "number" && Number.isFinite(x),
+      ps = JSON.parse(d.parts),
+      c = JSON.parse(d.ckt),
+      sheets = [c, ...(c.defs ?? []).filter((q) => !q.kit)];
+    if (!Array.isArray(ps) || sheets.some((s) => !Array.isArray(s.comps)))
+      return "This file is damaged.";
+    for (const p of ps) {
+      const known = E.PARTS[p?.type]?.props;
+      if (!known)
+        return `This file has a part that is not known here: ${p?.type}.`;
+      for (const [k, v] of Object.entries(p.props ?? {}))
+        if (known[k] && typeof known[k].def === "number" && !number(v))
+          return `This file is damaged: “${known[k].label}” is not a number.`;
+    }
+    for (const s of sheets)
+      for (const q of s.comps)
+        if (!Circuit.PARTS[q?.type])
+          return `This file has a part that is not known here: ${q?.type}.`;
+    return "";
+  }
   const tryOpen = (text) => {
+    let was = null;
     try {
-      open(JSON.parse(text));
-    } catch {
+      const d = JSON.parse(text),
+        no = wrong(d);
+      if (no) return toast(no);
+      was = JSON.stringify(whole());
+      open(d);
+    } catch (e) {
+      console.warn("open:", e);
       toast("This file could not be opened as a system.");
+      // what was on the sheet comes back
+      if (was) open(JSON.parse(was));
     }
   };
   let lastWait = 0;

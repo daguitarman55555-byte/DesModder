@@ -246,11 +246,10 @@ const Blasts = (() => {
   // ---------------------------------------------------------------- the wave and the machine
   const size = () => Math.hypot(view[1] - view[0], view[3] - view[2]);
   /** how much slower than the chosen speed the clock runs now */
-  // many waves at once take longer to work out: then the clock slows further, not the page
-  let ease = 1;
+  let owed = 0; // time of the waves that did not fit in the frame
   function pace() {
     if (!o.slow) return 1;
-    if (live.length) return Math.min(1, size() / 346 / 3) * ease;
+    if (live.length) return Math.min(1, size() / 346 / 3);
     return Math.min(1, 0.02 + 0.98 * calm ** 2);
   }
   const ground = () => parts.find((p) => p.type === "ground")?.props.y;
@@ -302,29 +301,32 @@ const Blasts = (() => {
     for (let i = fires.length; i--; )
       if (fires[i].t > 1.6 * fires[i].T) fires.splice(i, 1);
     // one lit now waits for the next frame, whose clock is already slowed
-    if (!live.length) {
-      ease = 1;
-      return touch(dt);
-    }
-    const t0 = performance.now();
-    waves(dt);
-    const ms = performance.now() - t0;
-    ease = Math.max(
-      0.1,
-      Math.min(1, ease * Math.max(0.5, Math.min(1.1, 8 / (ms + 0.1))))
-    );
+    if (live.length) waves(dt);
     touch(dt);
   }
   function waves(dt) {
     const B0 = sys.coords.length ? solids() : [],
       J = B0.map(() => [0, 0]),
-      sub = Math.max(2, Math.min(24, Math.ceil(dt / 4e-5))),
+      most = Math.max(4e-5, dt / 24),
+      t0 = performance.now(),
       bots = Robots.bodies();
-    for (let k = 0; k < sub; k++) {
-      const h = dt / sub;
-      for (const B of live) {
-        let left = h;
-        for (let g = 0; left > 1e-12 && g < 4000; g++) left -= B.step(left);
+    dt += owed;
+    owed = 0;
+    let late = false;
+    while (dt > 1e-12 && !late) {
+      // the waves go on by a few steps at a time; what they push, they push every `most` seconds
+      let h = 0;
+      while (dt > 1e-12 && h < most) {
+        if ((late = performance.now() - t0 > 8)) break;
+        let c = Math.min(dt, most - h);
+        for (const B of live)
+          c = Math.min(c, (20 * B.dr) / Math.max(B.top, B.D));
+        for (const B of live) {
+          let left = c;
+          for (let g = 0; left > 1e-12 && g < 4000; g++) left -= B.step(left);
+        }
+        h += c;
+        dt -= c;
       }
       B0.forEach((b, i) => {
         const r = b.r ?? Math.sqrt((4 * b.box[0] * b.box[1]) / Math.PI);
@@ -347,6 +349,8 @@ const Blasts = (() => {
         d.vy += (s * F[1] * h) / d.m;
       }
     }
+    // the rest comes in the next frame, and everything else waits for it
+    if (dt > 1e-12) Pace.late((owed = dt));
     Robots.blown();
     if (B0.length && J.some((j) => j[0] || j[1])) {
       const e = energyNow(),
@@ -376,6 +380,7 @@ const Blasts = (() => {
     const S = size();
     for (let i = live.length; i--; )
       if (live[i].front > 1.25 * S) live.splice(i, 1);
+    if (!live.length) owed = 0;
   }
   /** flames and arcs on the page, fuses, and walls that are asked too much */
   function touch(dt) {
@@ -797,7 +802,7 @@ Object.assign(PRESETS, {
       p.blend = "oxygen";
       if (!i) p.fuse = 0.6;
       weigh(p);
-      state[`${p.id}:x`] = { q: -1.2 + 0.4 * i, w: 0 };
+      state[`${p.id}:x`] = { q: -1.02 + 0.34 * i, w: 0 };
       state[`${p.id}:y`] = { q: 0.16, w: 0 };
     }
     for (const [x, mat] of [

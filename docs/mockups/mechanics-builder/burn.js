@@ -353,17 +353,26 @@ var Burn = (() => {
       this.front = a;
       this.look();
     }
-    look() {
-      let top = 0,
-        front = 0;
+    /** speeds and pressures of the first `upto` cells; nothing has reached the others yet */
+    look(upto = CELLS) {
+      let top = upto < CELLS ? this.calm : 0,
+        front = 0,
+        live = 0;
       const { rho, mom, E, K, p, u } = this;
-      for (let i = 0; i < CELLS; i++) {
+      const Pa = this.air.P;
+      let calm = 0;
+      for (let i = 0; i < upto; i++) {
         u[i] = mom[i] / rho[i];
         p[i] = Math.max(1, (E[i] - 0.5 * rho[i] * u[i] ** 2) / K[i]);
         const c = Math.abs(u[i]) + Math.sqrt(((1 + 1 / K[i]) * p[i]) / rho[i]);
         if (c > top) top = c;
-        if (Math.abs(p[i] - this.air.P) > 5e-5 * this.air.P) front = i;
+        const off = Math.abs(p[i] - Pa);
+        if (off > 1e-13 * Pa || u[i]) live = i;
+        else if (c > calm) calm = c;
+        if (off > 5e-5 * Pa) front = i;
       }
+      if (upto === CELLS) this.calm = calm; // the speed of sound in what is still
+      this.live = live;
       this.top = top;
       this.front = (front + 1) * this.dr;
       if (front > CELLS - 8) this.widen();
@@ -414,13 +423,22 @@ var Burn = (() => {
         )),
         S = (this.S ??= new Float64Array(n + 1)),
         sl = (this.sl ??= Array.from({ length: 5 }, () => new Float64Array(n))),
-        prim = [rho, u, p, K, fuel];
+        prim = [rho, u, p, K, fuel],
+        // in one step news travels two cells. Beyond them the gas is at rest at one pressure, where
+        // all that these equations do is leave it as it is
+        m = Math.min(
+          n,
+          Math.max(
+            this.live,
+            this.rf < 1e9 ? Math.floor(this.rf / dr) + 1 : 0
+          ) + 4
+        );
       // straight lines through the cells, never past either neighbour (van Leer's limiter),
       // carried half a step on (Hancock)
       for (let k = 0; k < 5; k++) {
         const v = prim[k],
           o = sl[k];
-        for (let i = 0; i < n; i++) {
+        for (let i = 0, e = Math.min(n, m + 1); i < e; i++) {
           const l = i ? v[i] - v[i - 1] : k === 1 ? 2 * v[0] : 0,
             r = i < n - 1 ? v[i + 1] - v[i] : 0;
           o[i] =
@@ -436,7 +454,11 @@ var Burn = (() => {
           U = u[i],
           P = p[i],
           g = 1 + 1 / K[i],
-          [a, b, c, d, f] = [sl[0][i], sl[1][i], sl[2][i], sl[3][i], sl[4][i]],
+          a = sl[0][i],
+          b = sl[1][i],
+          c = sl[2][i],
+          d = sl[3][i],
+          f = sl[4][i],
           geo = (2 * U) / ((i + 0.5) * dr);
         o[0] = R + 0.5 * s * a - h * (U * a + R * b) - 0.5 * dt * R * geo;
         o[1] = U + 0.5 * s * b - h * (U * b + c / R);
@@ -448,21 +470,35 @@ var Burn = (() => {
           0.5 * s * f -
           h * (U * f + fuel[i] * b) -
           0.5 * dt * fuel[i] * geo;
-        if (!(o[0] > 1e-6) || !(o[2] > 1))
-          [o[0], o[1], o[2], o[3], o[4]] = [R, U, P, K[i], fuel[i]];
+        if (!(o[0] > 1e-6) || !(o[2] > 1)) {
+          o[0] = R;
+          o[1] = U;
+          o[2] = P;
+          o[3] = K[i];
+          o[4] = fuel[i];
+        }
         o[4] = Math.max(0, o[4]);
       };
-      const L = [0, 0, 0, 0, 0],
-        Rr = [0, 0, 0, 0, 0];
+      const L = (this.L ??= new Float64Array(5)),
+        Rr = (this.R ??= new Float64Array(5)),
+        [F0, F1, F2, F3, F4] = F;
       F[1][0] = p[0];
       F[0][0] = F[2][0] = F[4][0] = S[0] = 0;
-      for (let i = 1; i <= n; i++) {
+      for (let i = 1; i <= m; i++) {
         side(i - 1, 1, L);
         if (i < n) side(i, -1, Rr);
         else for (let k = 0; k < 5; k++) Rr[k] = L[k];
         // the three waves that leave the seam (HLLC; Toro)
-        const [r1, u1, p1, k1, f1] = L,
-          [r2, u2, p2, k2, f2] = Rr,
+        const r1 = L[0],
+          u1 = L[1],
+          p1 = L[2],
+          k1 = L[3],
+          f1 = L[4],
+          r2 = Rr[0],
+          u2 = Rr[1],
+          p2 = Rr[2],
+          k2 = Rr[3],
+          f2 = Rr[4],
           c1 = Math.sqrt(((1 + 1 / k1) * p1) / r1),
           c2 = Math.sqrt(((1 + 1 / k2) * p2) / r2),
           s1 = Math.min(u1 - c1, u2 - c2),
@@ -471,9 +507,12 @@ var Burn = (() => {
             (p2 - p1 + r1 * u1 * (s1 - u1) - r2 * u2 * (s2 - u2)) /
             (r1 * (s1 - u1) - r2 * (s2 - u2)),
           one = sm >= 0,
-          [r, U, P, k, f, s] = one
-            ? [r1, u1, p1, k1, f1, s1]
-            : [r2, u2, p2, k2, f2, s2],
+          r = one ? r1 : r2,
+          U = one ? u1 : u2,
+          P = one ? p1 : p2,
+          k = one ? k1 : k2,
+          f = one ? f1 : f2,
+          s = one ? s1 : s2,
           e = k * P + 0.5 * r * U * U;
         let q0 = r,
           q1 = r * U,
@@ -489,26 +528,25 @@ var Burn = (() => {
           extra = 1;
         }
         const at = extra * s;
-        F[0][i] = r * U + at * (q0 - r);
-        F[1][i] = r * U * U + P + at * (q1 - r * U);
-        F[2][i] = U * (e + P) + at * (q2 - e);
-        F[4][i] = f * U + at * (qf - f);
+        F0[i] = r * U + at * (q0 - r);
+        F1[i] = r * U * U + P + at * (q1 - r * U);
+        F2[i] = U * (e + P) + at * (q2 - e);
+        F4[i] = f * U + at * (qf - f);
         // 1/(γ − 1) rides with the gas, so a seam between two gases makes no false waves (Abgrall)
-        F[3][i] = extra ? (one ? k1 : k2) : U > 0 ? k1 : k2;
+        F3[i] = extra ? (one ? k1 : k2) : U > 0 ? k1 : k2;
         S[i] = extra ? sm : U;
       }
-      for (let i = 0; i < n; i++) {
+      for (let i = 0; i < m; i++) {
         const a = i ** 2,
           b = (i + 1) ** 2,
           v = ((i + 1) ** 3 - i ** 3) / 3,
           h = dt / dr / v;
-        rho[i] = Math.max(1e-6, rho[i] - h * (b * F[0][i + 1] - a * F[0][i]));
-        mom[i] += -h * (b * F[1][i + 1] - a * F[1][i]) + h * (b - a) * p[i];
-        E[i] -= h * (b * F[2][i + 1] - a * F[2][i]);
-        fuel[i] = Math.max(0, fuel[i] - h * (b * F[4][i + 1] - a * F[4][i]));
+        rho[i] = Math.max(1e-6, rho[i] - h * (b * F0[i + 1] - a * F0[i]));
+        mom[i] += -h * (b * F1[i + 1] - a * F1[i]) + h * (b - a) * p[i];
+        E[i] -= h * (b * F2[i + 1] - a * F2[i]);
+        fuel[i] = Math.max(0, fuel[i] - h * (b * F4[i + 1] - a * F4[i]));
         const k = K[i];
-        K[i] -=
-          h * (b * S[i + 1] * (F[3][i + 1] - k) - a * S[i] * (F[3][i] - k));
+        K[i] -= h * (b * S[i + 1] * (F3[i + 1] - k) - a * S[i] * (F3[i] - k));
       }
       // the flame: it moves with the gas just ahead of it, and eats into it besides
       if (this.q && this.rf < 1e9) {
@@ -546,7 +584,7 @@ var Burn = (() => {
         if (left < 1e-9 * rho[0] * n) this.rf = Infinity;
       }
       this.t += dt;
-      this.look();
+      this.look(m);
       return dt;
     }
     /** pressure above the still air, and the wind, at a distance r */

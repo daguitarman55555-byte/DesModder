@@ -234,7 +234,13 @@ export interface Program {
   /** the time alternating supplies read; rk4 moves it on */
   clock: { t: number };
   /** torque, inertia and friction a circuit adds to each coordinate */
-  ext: { on: boolean; f: Float64Array; m: Float64Array; b: Float64Array };
+  ext: {
+    on: boolean;
+    stuck: boolean;
+    f: Float64Array;
+    m: Float64Array;
+    b: Float64Array;
+  };
   setTime(t: number): void;
   ddSetTime(t: DD): void;
   pdd: DD[];
@@ -531,6 +537,21 @@ export function program(sys: System): Program {
       return [...all];
     });
   /** the field at body i of all the others, and how it changes with each q */
+  const move = (
+    at: number,
+    deps: number[],
+    xx: number,
+    xy: number,
+    yy: number
+  ) => {
+    const o = bodyOut;
+    for (let m = 0; m < deps.length; m++) {
+      const dx = o[at + 2 + 2 * m],
+        dy = o[at + 3 + 2 * m];
+      Gx[deps[m]] += xx * dx + xy * dy;
+      Gy[deps[m]] += xy * dx + yy * dy;
+    }
+  };
   const fieldAt = (i: number, q: Float64Array): [number, number] => {
     const o = bodyOut,
       a = bodyAt[i];
@@ -538,8 +559,9 @@ export function program(sys: System): Program {
       by = 0;
     Gx.fill(0);
     Gy.fill(0);
-    body.forEach((s, j) => {
-      if (j === i || !s.mu || (s.paired && body[i].paired)) return;
+    for (let j = 0; j < body.length; j++) {
+      const s = body[j];
+      if (j === i || !s.mu || (s.paired && body[i].paired)) continue;
       let th = 0;
       for (const k of s.ang) th += q[k];
       const c = 1e-7 * s.mu,
@@ -558,21 +580,14 @@ export function program(sys: System): Program {
       const xx = u * (md + 2 * x * mx - k5 * x * x),
         xy = u * (x * my + y * mx - k5 * x * y),
         yy = u * (md + 2 * y * my - k5 * y * y);
-      const move = (at: number, deps: number[], sign: number) =>
-        deps.forEach((k, m) => {
-          const dx = sign * o[at + 2 + 2 * m],
-            dy = sign * o[at + 3 + 2 * m];
-          Gx[k] += xx * dx + xy * dy;
-          Gy[k] += xy * dx + yy * dy;
-        });
-      move(a, body[i].deps, 1);
-      move(b, s.deps, -1);
+      move(a, body[i].deps, xx, xy, yy);
+      move(b, s.deps, -xx, -xy, -yy);
       const mt = my * x - mx * y; // the moment turned by a right angle: (−m_y, m_x)
       for (const k of s.ang) {
         Gx[k] += -u * x * mt + my / r3;
         Gy[k] += -u * y * mt - mx / r3;
       }
-    });
+    }
     return [bx, by];
   };
   /** adds the forces to g; returns the energy and the power lost to eddies */
@@ -881,6 +896,7 @@ export function program(sys: System): Program {
    */
   const ext = {
     on: false,
+    stuck: false, // no acceleration could be found: something that moves has no mass
     f: new Float64Array(n),
     m: new Float64Array(n),
     b: new Float64Array(n),
@@ -912,7 +928,7 @@ export function program(sys: System): Program {
         let s = M[i * n + j];
         for (let k = 0; k < j; k++) s -= L[i * n + k] * L[j * n + k];
         if (i === j) {
-          if (!(s > 0)) return gaussian(M, rest, z, n);
+          if (!(s > 0)) return gaussian(M, rest, z, n) || !(ext.stuck = true);
           L[i * n + i] = Math.sqrt(s);
         } else L[i * n + j] = s / L[j * n + j];
       }
@@ -985,11 +1001,27 @@ export function program(sys: System): Program {
     impact.h = h;
     let gain = 0,
       loss = 0;
-    for (let i = 0; i < k; i++) {
-      const [a, b] = step(q, w, h / k);
-      gain += a;
-      loss += b;
+    impact.fast = false;
+    for (let i = 0; i < n; i++) if (Math.abs(w[i]) > 60) impact.fast = true;
+    if (impact.fast) {
+      impact.most = Infinity;
+      touchF(q, w, null); // how far is it to the next surface
     }
+    if (impact.most === Infinity)
+      for (let i = 0; i < k; i++) {
+        const [a, b] = step(q, w, h / k);
+        gain += a;
+        loss += b;
+      }
+    else
+      for (let left = h, i = 0; left > 1e-9 * h && i < 2e4; i++) {
+        const d = Math.min(left, h / k, impact.most);
+        impact.most = Infinity;
+        const [a, b] = step(q, w, d);
+        gain += a;
+        loss += b;
+        left -= d;
+      }
     return [gain, loss];
   };
   // what the last step ended on. Contact, rope and friction forces can hold a
@@ -1304,7 +1336,12 @@ function ddField(P: Program) {
     // alternates is exact inside the extrapolation too
     if (y.length > 2 * n + 2) P.ddSetTime(y[2 * n + 2]);
     const { M, rest } = P.ddDyn(q, w);
-    const z = ddCholeskySolve(M, rest.map(D.neg)) ?? rest.map(() => D.ZERO);
+    const z = ddCholeskySolve(M, rest.map(D.neg));
+    // no acceleration can be named here: saying "zero" would be a made-up answer
+    if (!z)
+      throw new Error(
+        "some coordinate has no mass to move here, so its acceleration has no value. Give the part some mass."
+      );
     const { D: Dv, pin } = P.ddAux(q, w);
     const out = [...w, ...z, pin, D.mulN(Dv, 2)];
     if (y.length > 2 * n + 2) out.push(D.ONE);

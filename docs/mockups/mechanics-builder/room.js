@@ -141,7 +141,7 @@ const Room = (() => {
     const floor = parts.find((p) => p.type === "ground");
     if (floor && floor.props.y > y0 && floor.props.y < y1) y0 = floor.props.y;
     const dx = max((x1 - x0) / 64, (y1 - y0) / 56),
-      nx = ceil((x1 - x0) / dx),
+      nx = max(4, ceil((x1 - x0) / dx)),
       ny = max(4, ceil((y1 - y0) / dx));
     return {
       x0,
@@ -222,7 +222,8 @@ const Room = (() => {
    * Whirls smaller than a cell mix the air too. Smagorinsky: νₜ = (Cₛ Δ)² |S|, with |S| the rate at
    * which the flow is sheared; heat is mixed 1/0.85 as fast as motion is.
    */
-  const CS = 0.35;
+  const CS = 0.35,
+    MOST = 0.16; // νₜ dt/Δ² an explicit step of the full stress can take
   function mix(dt) {
     const { nx, ny, dx, u, v, u2, v2, nu } = G,
       N = nx + 1,
@@ -238,39 +239,40 @@ const Room = (() => {
             (V(i + 1, j) + V(i + 1, j + 1) - V(i - 1, j) - V(i - 1, j + 1)) / 4;
         // νₜ dt/Δ², and no more than an explicit step can take
         nu[i + nx * j] = min(
-          0.2,
+          MOST,
           CS * CS * dt * (sqrt(2 * (a * a + b * b) + c * c) / dx)
         );
       }
-    const q = (i, j) =>
-      nu[max(0, min(nx - 1, i)) + nx * max(0, min(ny - 1, j))];
+    /*
+     * The push of one bit of air on the next, τ = ν (∇u + ∇uᵀ), is worked out once at each border
+     * and given to both sides with opposite signs: whatever νₜ does from cell to cell, no momentum
+     * is made or lost. (One νₜ times each cell's own ∇²u, as before, did not keep it.)
+     */
     u2.set(u);
     v2.set(v);
     for (let j = 0; j < ny; j++)
+      for (let i = 0; i < nx; i++) {
+        const k = i + N * j,
+          c = i + nx * j,
+          n = 2 * nu[c],
+          a = n * (u2[k + 1] - u2[k]),
+          b = n * (v2[c + nx] - v2[c]);
+        if (i > 0) u[k] += a;
+        if (i < nx - 1) u[k + 1] -= a;
+        if (j > 0) v[c] += b;
+        if (j < ny - 1) v[c + nx] -= b;
+      }
+    // the corners, where u changes upwards and v sideways
+    for (let j = 1; j < ny; j++)
       for (let i = 1; i < nx; i++) {
         const k = i + N * j,
-          c = u2[k],
-          n = (q(i - 1, j) + q(i, j)) / 2;
-        u[k] +=
-          n *
-          (u2[k - 1] +
-            u2[k + 1] +
-            (j > 0 ? u2[k - N] : c) +
-            (j < ny - 1 ? u2[k + N] : c) -
-            4 * c);
-      }
-    for (let j = 1; j < ny; j++)
-      for (let i = 0; i < nx; i++) {
-        const k = i + nx * j,
-          c = v2[k],
-          n = (q(i, j - 1) + q(i, j)) / 2;
-        v[k] +=
-          n *
-          (v2[k - nx] +
-            v2[k + nx] +
-            (i > 0 ? v2[k - 1] : c) +
-            (i < nx - 1 ? v2[k + 1] : c) -
-            4 * c);
+          c = i + nx * j,
+          n = (nu[c] + nu[c - 1] + nu[c - nx] + nu[c - nx - 1]) / 4,
+          t = n * (u2[k] - u2[k - N] + v2[c] - v2[c - 1]);
+        u[k] -= t;
+        u[k - N] += t;
+        v[c] -= t;
+        v[c - 1] += t;
       }
   }
   function move(dt) {
@@ -327,6 +329,15 @@ const Room = (() => {
         for (let j = 0; j < ny; j++)
           for (let i = (j + red) & 1; i < nx; i += 2) {
             const k = i + nx * j;
+            if (i > 0 && j > 0 && i < nx - 1 && j < ny - 1) {
+              // inside, four neighbours: nearly every cell
+              const div = u[k + j + 1] - u[k + j] + v[k + nx] - v[k];
+              p[k] +=
+                1.8 *
+                ((p[k - 1] + p[k + 1] + p[k - nx] + p[k + nx] - div) / 4 -
+                  p[k]);
+              continue;
+            }
             let n = 0,
               s = 0;
             if (i > 0) n++, (s += p[k - 1]);
@@ -512,9 +523,15 @@ const Room = (() => {
     if (!(dt > 0)) return;
     dish();
     air = still();
-    if (G && air.T !== T0) {
+    const C =
+      air.rho *
+      (closed && air.M ? air.cp - R / air.M : air.cp) *
+      (G?.dx ?? 0) ** 2 *
+      depth;
+    if (G && air.T !== T0 && G.busy) {
       // the air outside changed: what is in here has not yet
-      if (G.busy) for (let k = 0; k < G.th.length; k++) G.th[k] += T0 - air.T;
+      for (let k = 0; k < G.th.length; k++) G.th[k] += T0 - air.T;
+      given += (T0 - air.T) * C * G.th.length;
     }
     T0 = air.T;
     G ??= grid();
@@ -526,9 +543,10 @@ const Room = (() => {
     if (!G.busy || !(air.rho > 0)) return;
     let hot = 0;
     for (let k = 0; k < G.th.length; k++) {
-      // no flame here is hotter; what is above it leaves as light
-      if (G.th[k] + T0 > 2200) G.th[k] = 2200 - T0;
-      if (G.th[k] + T0 < 40) G.th[k] = 40 - T0;
+      // no flame here is hotter; what is above it leaves as light, and is counted as gone
+      const was = G.th[k];
+      G.th[k] = max(40 - T0, min(2200 - T0, was));
+      if (G.th[k] !== was) taken += (was - G.th[k]) * C;
       hot = max(hot, abs(G.th[k]));
     }
     if (hot < 0.002) return;

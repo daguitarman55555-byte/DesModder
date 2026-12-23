@@ -173,7 +173,8 @@
       );
       this.re = new Float64Array(N);
       this.im = new Float64Array(N);
-      this.absL = this.absR = 0;
+      this.absL = this.absR = this.absM = 0;
+      this.owe = 0;
       this.t = 0;
       this.launched = null;
       this.build();
@@ -265,7 +266,7 @@
             lost = before * (1 - wa[i] * wa[i]) * this.dx;
           if (side[i] === -1) this.absL += lost;
           else if (side[i] === 1) this.absR += lost;
-          else this.absM = (this.absM ?? 0) + lost;
+          else this.absM += lost;
         }
         const a = re[i] * vc[i] - im[i] * vs[i],
           b = re[i] * vs[i] + im[i] * vc[i];
@@ -275,10 +276,10 @@
     },
     step(dt) {
       if (!this.re) this.grid();
-      const steps = Math.min(
-        400,
-        Math.round((dt * this.o.warp * 1e-15) / TAU / this.dt)
-      );
+      // time too short for a whole step is kept for the next frame, so a slow clock still runs true
+      this.owe = (this.owe || 0) + (dt * this.o.warp * 1e-15) / TAU / this.dt;
+      const steps = Math.min(400, Math.floor(this.owe + 1e-9));
+      this.owe = steps < 400 ? Math.max(0, this.owe - steps) : 0;
       const { re, im, kc, ks } = this;
       const t0 = performance.now();
       this.slowed = false;
@@ -410,8 +411,12 @@
       const inW = (x) => Math.abs(x / NM - p.x) < p.w / 2;
       for (let i = 0; i < N; i++)
         if (inW(this.x[i])) P += (this.re[i] ** 2 + this.im[i] ** 2) * this.dx;
-      const n = this.norm(),
-        click = Math.random() < P / n;
+      const n = this.norm();
+      if (!(n > 1e-9)) {
+        p.msg = "nothing is left in the box to find";
+        return;
+      }
+      const click = Math.random() < P / n;
       for (let i = 0; i < N; i++)
         if (inW(this.x[i]) !== click) {
           this.re[i] = 0;
@@ -776,10 +781,11 @@
       if (!this.re) this.grid();
       const e = this.expect(),
         Tx = this.exactT(),
-        tot = e.norm + this.absL + this.absR + (this.absM ?? 0);
+        tot = e.norm + this.absL + this.absR + this.absM;
       let h = `<h3>Quantum in 1D, built by you</h3><table>
         <tr><td>still in the box</td><td class="num">${e.norm.toFixed(6)}</td></tr>
         <tr><td>absorbed at the left · right edge</td><td class="num">${this.absL.toFixed(6)} · ${this.absR.toFixed(6)}</td></tr>
+        ${this.absM ? `<tr><td>taken by the absorber</td><td class="num">${this.absM.toFixed(6)}</td></tr>` : ""}
         <tr><td>total probability (should be 1)</td><td class="num">${tot.toFixed(10)}</td></tr>
         <tr><td>$\\left\\langle E\\right\\rangle$</td><td class="num">${(e.E * EH).toFixed(6)} eV</td></tr>
         <tr><td>$\\left\\langle x\\right\\rangle$ · $\\Delta x$</td><td class="num">${(e.x / NM).toFixed(4)} · ${(e.dx / NM).toFixed(4)} nm</td></tr>
