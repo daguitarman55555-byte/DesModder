@@ -348,9 +348,9 @@ const Library = (() => {
         y,
         r
       );
-      g.addColorStop(0, "#fff");
-      g.addColorStop(0.35, TINT[el] ?? "#999");
-      g.addColorStop(1, TINT[el] ?? "#999");
+      g.addColorStop(0, Look.own("#fff"));
+      g.addColorStop(0.35, Look.own(TINT[el] ?? "#999"));
+      g.addColorStop(1, Look.own(TINT[el] ?? "#999"));
       pen.fillStyle = g;
       pen.beginPath();
       pen.arc(x, y, r, 0, 7);

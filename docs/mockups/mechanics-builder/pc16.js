@@ -625,7 +625,7 @@ w = (X & Y) << L`,
       if (v === "glass") {
         const F = glassOf(c, S)?.fast,
           [x, y, w, h] = frame(c);
-        octx.fillStyle = "#12141a";
+        octx.fillStyle = Look.own("#12141a");
         octx.fillRect(
           X + (x - 0.4) * k,
           Y - (y + 0.4) * k,
@@ -634,7 +634,9 @@ w = (X & Y) << L`,
         );
         if (F) {
           octx.imageSmoothingEnabled = w * k < W;
-          octx.drawImage(paint(F), X + x * k, Y - y * k, w * k, h * k);
+          Look.picture(octx, () =>
+            octx.drawImage(paint(F), X + x * k, Y - y * k, w * k, h * k)
+          );
           octx.imageSmoothingEnabled = true;
         }
         return true;
@@ -643,26 +645,30 @@ w = (X & Y) << L`,
         i0 = F?.i0 ?? 0;
       if (v === "tile") {
         const s = Math.min(2 * hx - 4, 2 * hy - 1);
-        octx.fillStyle = "#12141a";
+        octx.fillStyle = Look.own("#12141a");
         octx.fillRect(X - (s / 2) * k, Y - (s / 2) * k, s * k, s * k);
         if (F?.top || F?.mem) {
           const top = F.top;
           octx.imageSmoothingEnabled = false;
           if (top?.mem?.length === W * H)
-            octx.drawImage(
-              paint(top),
-              i0 % W,
-              Math.floor(i0 / W),
-              8,
-              8,
-              X - (s / 2) * k,
-              Y - (s / 2) * k,
-              s * k,
-              s * k
+            Look.picture(octx, () =>
+              octx.drawImage(
+                paint(top),
+                i0 % W,
+                Math.floor(i0 / W),
+                8,
+                8,
+                X - (s / 2) * k,
+                Y - (s / 2) * k,
+                s * k,
+                s * k
+              )
             );
           else
             for (let j = 0; j < 64; j++) {
-              octx.fillStyle = `rgb(${RGB[F.mem[(j >> 3) * W + (j & 7)] ?? 0]})`;
+              octx.fillStyle = Look.own(
+                `rgb(${RGB[F.mem[(j >> 3) * W + (j & 7)] ?? 0]})`
+              );
               octx.fillRect(
                 X + ((j & 7) / 8 - 0.5) * s * k,
                 Y + ((j >> 3) / 8 - 0.5) * s * k,

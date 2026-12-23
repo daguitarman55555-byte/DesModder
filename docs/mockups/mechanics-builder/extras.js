@@ -92,7 +92,8 @@ function renderSteps(sec, para) {
           floor = 1e-12 * Math.max(size, 1e-9),
           fall = a / b;
         let told;
-        if (a <= floor) told = "at the limit of 16-digit numbers";
+        if (a <= floor)
+          told = `${a > 0 ? `differs by ${up(a)} ${u}: ` : ""}too little to judge`;
         else if (!d.jumps && b > floor / 16 && fall > 11 && fall < 23)
           told = `error about ${up((a * 16) / 15)} ${u}`;
         else {
@@ -108,9 +109,9 @@ function renderSteps(sec, para) {
       <p class="note">${
         bad
           ? d.jumps
-            ? "Something here touched, slipped or went slack. Forces jump there, the error need not fall 16 times with each halving, and only the difference between two runs is told."
+            ? `${d.touched === null ? "Something here slips or winds a rope" : `Something here touched or went slack, first at t = ${+d.touched.toFixed(3)} s`}. Forces jump there, the error need not fall 16 times with each halving, and only the difference between two runs is told.`
             : "Where the difference does not fall about 16 times with each halving, it is no measure of the error: the motion may be chaotic, or the step too large."
-          : "An estimate, not a bound. It is of the step alone, not of the model."
+          : "The largest at any step, not only at the end. An estimate, not a bound. It is of the step alone, not of the model."
       }</p>`;
   };
   show();
@@ -192,8 +193,8 @@ function renderPrecise(sec, para, tex) {
               : Math.max(0, Math.floor(-Math.log10(live)));
         return `<tr><td>${coordName(c)}</td><td class="num">${precise.q[i]}</td><td>${d}</td><td>${liveDigits}</td></tr>`;
       });
-      out.innerHTML = `<table class="precise"><tr><th></th><th>at t = ${precise.T} s</th><th>places</th><th>live</th></tr>${lines.join("")}</table>
-        <p class="note">H = ${precise.energy} J · in ${precise.workIn} J · lost ${precise.workLost} J · balance ${precise.balance} J · ${precise.steps} steps, ${precise.evals} evaluations. “live”: decimal places the 16-digit RK4 (2880 steps/s) got right over the same time.</p>
+      out.innerHTML = `<table class="precise"><tr><th></th><th>at t = ${precise.T} s</th><th>places</th><th title="how many decimal places the page's own method got right">page</th></tr>${lines.join("")}</table>
+        <p class="note">H = ${precise.energy} J · in ${precise.workIn} J · lost ${precise.workLost} J · balance ${precise.balance} J · ${precise.steps} steps, ${precise.evals} evaluations. “page”: decimal places the page's own method, RK4 with 16 digits, got right over the same time in even steps, ${Math.round(precise.rate)} a second. The page itself fits its steps to each picture, so they are that long or a little shorter.</p>
         <button id="pr-jump">Put the graph at this state</button>`;
       out.querySelector("#pr-jump").onclick = () => {
         precise.qNum.forEach((v, i) => (q[i] = v));
@@ -227,7 +228,17 @@ function renderPrecise(sec, para, tex) {
     const t0 = P.clock.t;
     bar(0);
     preciseCall(
-      { kind: "run", parts: leakedParts(), env, g, q: q0, w: w0, T, t0 },
+      {
+        kind: "run",
+        parts: leakedParts(),
+        env,
+        g,
+        q: q0,
+        w: w0,
+        T,
+        t0,
+        rate: stepRate,
+      },
       (data) => {
         precise = data;
         show();

@@ -35,7 +35,7 @@ onmessage = ({ data }) => {
       // the page's own integrator over the same time, to compare
       const live = Float64Array.from(data.q),
         lw = Float64Array.from(data.w),
-        N = Math.ceil(data.T * 2880);
+        N = Math.ceil(data.T * data.rate - 1e-6);
       P.clock.t = data.t0 ?? 0;
       P.setTime(P.clock.t);
       for (let i = 0; i < N; i++) P.rk4(live, lw, data.T / N);
@@ -63,6 +63,7 @@ onmessage = ({ data }) => {
         wNum: A.y.slice(n, 2 * n).map(DD.toNumber),
         digits,
         live: Array.from(live),
+        rate: N / data.T,
         energy: str(E1),
         workIn: str(A.y[2 * n], 12),
         workLost: str(A.y[2 * n + 1], 12),
@@ -72,7 +73,7 @@ onmessage = ({ data }) => {
       });
     } else if (data.kind === "steps") {
       // the page's own integrator with its step, half of it and a quarter, compared after every step of the first
-      let touched = false;
+      let touched = null; // when anything first touched or went slack, in any of the runs
       const slack = (P, q, w) =>
         ropes && P.ropes(q, w).some((r) => !(r.tension > 0));
       const ropes = sys.opaque.some((o) => o.kind === "rope");
@@ -92,7 +93,8 @@ onmessage = ({ data }) => {
               for (let i = 0; i < m; i++) {
                 P.rk4(q, w, h);
                 // seen at every step of the finest run: a knock may be shorter than the rest of this
-                if (by === 4) touched ||= P.touching(q) || slack(P, q, w);
+                if (touched === null && (P.touching(q) || slack(P, q, w)))
+                  touched = P.clock.t;
               }
             },
           };
@@ -123,7 +125,8 @@ onmessage = ({ data }) => {
         T: data.T,
         rate: N / data.T,
         // where bodies touch, slip or ropes go slack, the forces jump, and no order is owed
-        jumps: touched || !!(sys.winches.length || sys.dry.length),
+        touched,
+        jumps: touched !== null || !!(sys.winches.length || sys.dry.length),
         far,
       });
     } else {

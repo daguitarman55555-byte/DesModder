@@ -194,16 +194,26 @@ const servoWired = (c) =>
   [0, 1].every((k) =>
     ckt.wires.some((W) => [W[0], W[1]].some((e) => e[0] === c.id && e[1] === k))
   );
-function stepLevitation(dt) {
+function stepLevitation(span) {
+  const began = performance.now();
   for (const c of ckt.comps) {
     if (!c.type.startsWith("lev")) continue;
     const B = levOf(c),
-      n = Math.max(1, Math.ceil(dt / B.W.pace(B.h)));
-    let joules = 0;
+      due = (B.owe ?? 0) + span,
+      n = Math.max(1, Math.ceil(due / B.W.pace(B.h)));
+    let joules = 0,
+      dt = due;
     for (let i = 0; i < n; i++) {
-      B.W.step(dt / n);
-      if (B.W.servo) joules += ((B.W.volts ?? 0) * B.W.i * dt) / n;
+      // what does not fit in the frame is owed, and the sheet slows down with it
+      if (i % 8 === 7 && performance.now() - began > 14) {
+        dt = (due * i) / n;
+        break;
+      }
+      B.W.step(due / n);
+      if (B.W.servo) joules += ((B.W.volts ?? 0) * B.W.i * due) / n;
     }
+    B.owe = due - dt;
+    if (B.owe > 1e-9) Pace.late(B.owe);
     if (B.W.servo && dt > 0) feedServo(c, B, joules, dt);
     B.phase += 2 * Math.PI * (c.props.f ?? 0) * dt;
     if (c.type === "levsheet") B.phase += c.props.v * dt;
@@ -624,8 +634,8 @@ function levLive(c) {
     const v = Math.abs(c.props.v);
     out.push(
       `drag     ${short(Math.abs(F[0]), "N")}`,
-      `images   sink at ${W.w.toFixed(2)} m/s`,
-      `steady   lift/drag = v/w = ${(v / W.w).toFixed(2)}`
+      W.w < 1e6 ? `images   sink at ${W.w.toFixed(2)} m/s` : "",
+      W.w < 1e6 ? `steady   lift/drag = v/w = ${(v / W.w).toFixed(2)}` : ""
     );
   }
   if (c.type === "levservo")

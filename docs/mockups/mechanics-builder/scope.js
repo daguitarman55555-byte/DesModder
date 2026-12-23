@@ -15,16 +15,29 @@ const Scope = (() => {
       className: cls,
       textContent: text,
     });
+  // neighbours in this order stay apart for the colour-blind too, on white and on black
   const COLOURS = [
-    "#2563eb",
-    "#c2410c",
-    "#0f766e",
-    "#9333ea",
-    "#b91c1c",
-    "#4d7c0f",
-    "#0369a1",
-    "#a21caf",
-  ];
+      "#2563eb",
+      "#c2410c",
+      "#0f766e",
+      "#b91c1c",
+      "#9333ea",
+      "#4d7c0f",
+      "#c026a8",
+      "#a16207",
+    ],
+    // the same hues as 3Blue1Brown has them
+    ON_BLACK = [
+      "#58c4dd",
+      "#ff862f",
+      "#5cd0b3",
+      "#fc6255",
+      "#caa3e8",
+      "#83c167",
+      "#d147bd",
+      "#f4d345",
+    ],
+    hue = (p) => (Look.dark ? ON_BLACK[COLOURS.indexOf(p.colour)] : p.colour);
   const MOST = COLOURS.length,
     KEEP = 180000, // samples: at 2880 a second, a minute and two seconds
     SPANS = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 60];
@@ -469,6 +482,11 @@ const Scope = (() => {
     }
     return a;
   }
+  /** the reading nearest to time t */
+  function near(t) {
+    const i = Math.min(len() - 1, from(t));
+    return i && t - T[slot(i - 1)] < T[slot(i)] - t ? i - 1 : i;
+  }
   /**
    * Over samples a…b, but only what lies from t0 to t1. The graph is straight between two readings
    * next to each other, and mean and effective value are its exact integrals, cut at t0 and t1.
@@ -756,7 +774,8 @@ const Scope = (() => {
       // in pieces, so that no picture waits for it
       let since = performance.now();
       for (const piece of lines(true)) {
-        parts.push(piece);
+        // turned into bytes here: all of them at once would hold the page for a tenth of a second
+        parts.push(new Blob([piece]));
         if (performance.now() - since < 6) continue;
         await new Promise((r) => setTimeout(r));
         since = performance.now();
@@ -895,7 +914,7 @@ const Scope = (() => {
         name = el("b", "", `${p.whose}: ${p.name}`),
         x = el("button", "", "×"),
         num = el("small");
-      dot.style.background = p.colour;
+      dot.style.background = hue(p);
       dot.textContent = i + 1;
       x.setAttribute("aria-label", `take the probe off: ${p.name}`);
       x.onclick = () => drop(p);
@@ -947,7 +966,7 @@ const Scope = (() => {
     }
     c.setTransform(k, 0, 0, k, 0, 0);
     c.clearRect(0, 0, W, H);
-    c.font = "11px system-ui, sans-serif";
+    c.font = FONT;
     return [W, H];
   }
   function line(points, colour, wide, alpha = 1) {
@@ -1025,10 +1044,6 @@ const Scope = (() => {
   function between(p, [ta, tb]) {
     if (len() < 2) return null;
     if (Math.min(ta, tb) < T[slot(0)] || Math.max(ta, tb) > last) return null;
-    const near = (t) => {
-      const i = Math.min(len() - 1, from(t));
-      return i && t - T[slot(i - 1)] < T[slot(i)] - t ? i - 1 : i;
-    };
     const i = near(Math.min(ta, tb)),
       j = near(Math.max(ta, tb)),
       a = p.d[slot(i)],
@@ -1040,8 +1055,7 @@ const Scope = (() => {
       a,
       b,
       time,
-      // what is left of two equal numbers is rounding, not change
-      change: Math.abs(b - a) < 1e-12 * Math.abs(a) ? 0 : b - a,
+      change: b - a,
       get rate() {
         return time > 0 ? this.change / time : null;
       },
@@ -1059,6 +1073,9 @@ const Scope = (() => {
     const d = marks && !pair && between(p, marks);
     if (!d) return [];
     if (d.a !== d.a || d.b !== d.b) return ["A to B: no reading at a cursor"];
+    // a few of the last places of a 16-digit number are its rounding: said so, not shown as motion
+    if (d.time > 0 && Math.abs(d.change) <= 2e-15 * Math.abs(d.a))
+      return [`A to B: no change in 15 digits`];
     return [
       `A to B: ${d.change > 0 ? "+" : ""}${say(d.change, p.unit)}`,
       ...(d.rate === null
@@ -1075,6 +1092,7 @@ const Scope = (() => {
         cv.clientWidth,
         cv.clientHeight,
         devicePixelRatio,
+        Look.dark,
         marks,
         mouse,
         ...list.map((p) => p.k),
@@ -1087,8 +1105,9 @@ const Scope = (() => {
     seen = now;
     dirty = false;
     const [W, H] = size();
+    INK = Look.dark ? BLACK : WHITE;
     if (!list.length || n < 2) {
-      c.fillStyle = "#718096";
+      c.fillStyle = INK.number;
       c.fillText(
         list.length ? "Press Play: nothing has moved yet." : "No probes yet.",
         16,
@@ -1155,12 +1174,49 @@ const Scope = (() => {
                 ? [`read for ${Math.floor(100 * m.part)} % of the time shown`]
                 : []),
               ...(HOW[p.how] ? [HOW[p.how]] : []),
-            ].join(" · ") +
-            (across(p).length ? `\n${across(p).join(" · ")}` : "");
+            ]
+              .join(" · ")
+              .concat(across(p).length ? `\n${across(p).join(" · ")}` : "")
+              .replace(/-(?=\d)/g, "−");
     }
   }
+  // the look of 3Blue1Brown's graphs: black paper, quiet axes, a few bright lines, book figures
+  // on black; and the same drawing in dark ink on white
+  const BLACK = {
+      paper: "#000",
+      grid: "rgba(41, 171, 202, 0.2)",
+      axis: "#777",
+      number: "#aaa",
+      text: "#eee",
+    },
+    WHITE = {
+      paper: "#fff",
+      grid: "#e6eef2",
+      axis: "#8a94a3",
+      number: "#5b6676",
+      text: "#1a202c",
+    },
+    FONT =
+      '13px "STIX Two Text", "Cambria Math", Cambria, "Times New Roman", serif',
+    sign = (text) => String(text).replace(/^-/, "−");
+  let INK = WHITE;
   const L = 54,
-    R = 10;
+    R = 18;
+  /** the point where a line now is: a dot in a soft light of its own colour */
+  function glow(x, y, colour) {
+    c.fillStyle = colour;
+    for (const [r, alpha] of [
+      [11, 0.12],
+      [7.5, 0.22],
+      [4, 1],
+    ]) {
+      c.globalAlpha = alpha;
+      c.beginPath();
+      c.arc(x, y, r, 0, 7);
+      c.fill();
+    }
+    c.globalAlpha = 1;
+  }
   function overTime(W, H, a, b, t0, t1) {
     // one lane for each unit, so that metres and amperes never share an axis
     const units = [...new Set(list.map((p) => p.unit))],
@@ -1170,10 +1226,10 @@ const Scope = (() => {
     c.textAlign = "center";
     for (const t of ticks(t0, t1, Math.max(3, W / 110))) {
       if (t < -1e-12) continue;
-      c.fillStyle = "#e8edf3";
+      c.fillStyle = INK.grid;
       c.fillRect(X(t), 4, 1, H - foot - 4);
-      c.fillStyle = "#718096";
-      c.fillText(`${short(t)}${t1 - t0 < 0.5 ? "" : ""} s`, X(t), H - 5);
+      c.fillStyle = INK.number;
+      c.fillText(`${sign(short(t))} s`, X(t), H - 5);
     }
     units.forEach((unit, k) => {
       const mine = list.filter((p) => p.unit === unit),
@@ -1187,18 +1243,16 @@ const Scope = (() => {
         Y = (v) => top + h - 3 - ((v - lo) / (hi - lo)) * (h - 6);
       c.textAlign = "right";
       for (const v of ticks(lo, hi, Math.max(2, h / 34))) {
-        c.fillStyle = v === 0 ? "#cbd5e0" : "#edf1f6";
+        c.fillStyle = v === 0 ? INK.axis : INK.grid;
         c.fillRect(L, Y(v), W - L - R, 1);
-        c.fillStyle = "#718096";
-        c.fillText(short(v), L - 5, Y(v) + 4);
+        c.fillStyle = INK.number;
+        c.fillText(sign(short(v)), L - 7, Y(v) + 4);
       }
       c.textAlign = "left";
-      c.fillStyle = "#4a5568";
-      c.fillText(unit, 4, top + 12);
-      if (k) {
-        c.fillStyle = "#cbd5e0";
-        c.fillRect(0, top, W, 1);
-      }
+      c.fillStyle = INK.text;
+      c.fillText(unit, 6, top + 13);
+      c.fillStyle = INK.axis;
+      c.fillRect(L, top + 3, 1, h - 6);
       c.save();
       c.beginPath();
       c.rect(L, top, W - L - R, h);
@@ -1215,57 +1269,62 @@ const Scope = (() => {
                 pen = see;
               });
             },
-            p.colour,
-            1.2,
-            0.28
+            hue(p),
+            1.4,
+            0.4
           );
       for (const p of mine)
-        line(
-          () => curve(p, a, b, t0, (W - L - R) / (t1 - t0), Y),
-          p.colour,
-          1.8
-        );
+        line(() => curve(p, a, b, t0, (W - L - R) / (t1 - t0), Y), hue(p), 2.4);
       c.restore();
+      // where each of them is at the right edge, if it was read there
+      const e = slot(Math.max(a, Math.min(len(), from(t1) + 1) - 1));
+      for (const p of mine)
+        if (p.d[e] === p.d[e] && T[e] >= t0 && T[e] <= t1)
+          glow(X(T[e]), Y(p.d[e]), hue(p));
       // whose line it is, without the colours
       mine.forEach((p, j) => {
         const i = Math.max(
             a,
             Math.min(
               b - 1,
-              from(t1 - ((t1 - t0) * (14 + 17 * j)) / (W - L - R))
+              from(t1 - ((t1 - t0) * (26 + 19 * j)) / (W - L - R))
             )
           ),
           v = p.d[slot(i)],
           x = X(T[slot(i)]);
         if (v !== v || x < L + 8 || x > W - R) return;
-        c.fillStyle = "#fff";
+        c.fillStyle = INK.paper;
+        c.beginPath();
+        c.arc(x, Y(v), 9, 0, 7);
+        c.fill();
+        c.fillStyle = hue(p);
         c.beginPath();
         c.arc(x, Y(v), 7, 0, 7);
         c.fill();
-        c.fillStyle = p.colour;
+        c.fillStyle = INK.paper;
         c.font = "bold 10px system-ui, sans-serif";
         c.textAlign = "center";
         c.fillText(list.indexOf(p) + 1, x, Y(v) + 3.5);
-        c.font = "11px system-ui, sans-serif";
+        c.font = FONT;
       });
       if (mouse && mouse[0] > L && mouse[0] < W - R) {
         const t = t0 + ((mouse[0] - L) / (W - L - R)) * (t1 - t0),
           i = Math.min(len() - 1, from(t)),
           s = slot(i);
         if (t <= T[slot(len() - 1)] && t >= T[slot(0)]) {
-          c.fillStyle = "#4a5568";
+          c.fillStyle = INK.number;
           c.fillRect(X(T[s]), top, 1, h);
           mine.forEach((p, j) => {
             if (p.d[s] !== p.d[s]) return;
-            c.fillStyle = p.colour;
+            c.fillStyle = hue(p);
             c.beginPath();
             c.arc(X(T[s]), Y(p.d[s]), 3.5, 0, 7);
             c.fill();
             const text = `${say(p.d[s], unit)}${k + j ? "" : `  at ${short(+T[s].toFixed(5))} s`}`,
               left = X(T[s]) > W - 170;
             c.textAlign = left ? "right" : "left";
-            c.lineWidth = 3;
-            c.strokeStyle = "#fff";
+            c.lineWidth = 4;
+            c.strokeStyle = INK.paper;
             const x = X(T[s]) + (left ? -8 : 8),
               y = top + 14 + 14 * j;
             c.strokeText(text, x, y);
@@ -1277,25 +1336,41 @@ const Scope = (() => {
   }
   /** the two cursors, and the time between them */
   function drawMarks(W, H, t0, t1) {
+    // they stand on readings, the ones the numbers beside are worked out from
     const X = (t) => L + ((t - t0) / (t1 - t0)) * (W - L - R),
-      [a, b] = [Math.min(...marks), Math.max(...marks)];
-    marks.forEach((t) => {
-      if (t < t0 || t > t1) return;
-      c.fillStyle = "#1a202c";
-      c.fillRect(X(t) - 0.5, 4, 1, H - 22);
-      c.beginPath();
-      c.roundRect(X(t) - 8, H - 34, 16, 15, 3);
-      c.fill();
-      c.fillStyle = "#fff";
-      c.textAlign = "center";
-      c.fillText(t === a ? "A" : "B", X(t), H - 23);
-    });
-    const text = `A ${short(+a.toFixed(4))} s · B ${short(+b.toFixed(4))} s · ${say(b - a, "s")} apart${b > a ? `, ${say(1 / (b - a), "Hz")}` : ""}`;
+      gone = Math.min(...marks) < T[slot(0)] || Math.max(...marks) > last,
+      times = marks.map((t) => T[slot(near(t))]),
+      [a, b] = [Math.min(...times), Math.max(...times)];
+    if (!gone)
+      for (const t of new Set(times)) {
+        if (t < t0 || t > t1) continue;
+        const name = a === b ? "A B" : t === a ? "A" : "B",
+          wide = 8 * name.length + 8;
+        c.fillStyle = INK.text;
+        c.fillRect(X(t) - 0.5, 4, 1, H - 22);
+        c.beginPath();
+        c.roundRect(X(t) - wide / 2, H - 34, wide, 15, 3);
+        c.fill();
+        c.fillStyle = INK.paper;
+        c.textAlign = "center";
+        c.fillText(name, X(t), H - 23);
+      }
+    // as many places as tell one reading from the next
+    const places = Math.max(
+        0,
+        Math.min(9, 1 - Math.floor(Math.log10((t1 - t0) / (W - L - R))))
+      ),
+      at = (t) => +t.toFixed(places);
+    const text = gone
+      ? "A cursor is outside the readings kept: press the graph to bring it back"
+      : a === b
+        ? `Same sample, at ${at(a)} s`
+        : `A ${at(a)} s · B ${at(b)} s · Δt ${say(b - a, "s")} · 1/Δt ${say(1 / (b - a), "Hz")}`;
     c.textAlign = "center";
     c.lineWidth = 4;
-    c.strokeStyle = "#fff";
+    c.strokeStyle = INK.paper;
     c.strokeText(text, (L + W) / 2, 15);
-    c.fillStyle = "#1a202c";
+    c.fillStyle = INK.text;
     c.fillText(text, (L + W) / 2, 15);
   }
   /** one probe over another: for a place and its speed, the phase portrait */
@@ -1310,17 +1385,17 @@ const Scope = (() => {
       Y = (v) => H - 20 - ((v - y0) / (y1 - y0)) * (H - 26);
     c.textAlign = "center";
     for (const v of ticks(x0, x1, W / 110)) {
-      c.fillStyle = v === 0 ? "#cbd5e0" : "#edf1f6";
+      c.fillStyle = v === 0 ? INK.axis : INK.grid;
       c.fillRect(X(v), 6, 1, H - 26);
-      c.fillStyle = "#718096";
-      c.fillText(short(v), X(v), H - 6);
+      c.fillStyle = INK.number;
+      c.fillText(sign(short(v)), X(v), H - 6);
     }
     c.textAlign = "right";
     for (const v of ticks(y0, y1, H / 40)) {
-      c.fillStyle = v === 0 ? "#cbd5e0" : "#edf1f6";
+      c.fillStyle = v === 0 ? INK.axis : INK.grid;
       c.fillRect(L, Y(v), W - L - R, 1);
-      c.fillStyle = "#718096";
-      c.fillText(short(v), L - 5, Y(v) + 4);
+      c.fillStyle = INK.number;
+      c.fillText(sign(short(v)), L - 7, Y(v) + 4);
     }
     // while it runs, some 6000 points; at rest, every reading. A stretch without a gap always has
     // its first and its last, and the line is broken wherever either reading is missing
@@ -1370,17 +1445,14 @@ const Scope = (() => {
         }
         lift();
       },
-      r.colour,
-      1.6
+      hue(r),
+      2
     );
     if (joint >= 0) {
-      c.fillStyle = r.colour;
-      c.beginPath();
       const e = slot(joint);
-      c.arc(X(p.d[e]), Y(r.d[e]), 4.5, 0, 7);
-      c.fill();
+      glow(X(p.d[e]), Y(r.d[e]), hue(r));
     }
-    c.fillStyle = "#4a5568";
+    c.fillStyle = INK.text;
     c.fillText(`${p.name} (${p.unit}) →`, W - R - 4, H - 24);
     c.textAlign = "left";
     c.fillText(`↑ ${r.name} (${r.unit})`, L + 6, 16);
@@ -1400,9 +1472,15 @@ const Scope = (() => {
   });
   cv.addEventListener("pointerdown", (e) => {
     if (!marks || pair || !shown || !n) return;
-    // the nearer of the two comes to where it was pressed
-    const t = timeAt(e.offsetX);
-    held = Math.abs(marks[0] - t) <= Math.abs(marks[1] - t) ? 0 : 1;
+    // the nearer of the two comes to where it was pressed; one whose readings are gone, first
+    const t = timeAt(e.offsetX),
+      lost = marks.findIndex((m) => m < T[slot(0)] || m > last);
+    held =
+      lost >= 0
+        ? lost
+        : Math.abs(marks[0] - t) <= Math.abs(marks[1] - t)
+          ? 0
+          : 1;
     marks[held] = t;
     drag = true;
     cv.setPointerCapture(e.pointerId);
@@ -1414,9 +1492,15 @@ const Scope = (() => {
     if (!by || !marks || pair || !shown || !n) return;
     e.preventDefault();
     e.stopPropagation();
+    // a pixel further, and at least to the next reading
     const pixel = (shown.end - shown.t0) / (shown.W - L - R),
-      t = marks[held] + by * pixel * (e.shiftKey ? 10 : 1);
-    marks[held] = Math.max(T[slot(0)], Math.min(last, t));
+      i = near(marks[held]),
+      next = T[slot(Math.max(0, Math.min(len() - 1, i + by)))],
+      t = T[slot(i)] + by * pixel * (e.shiftKey ? 10 : 1);
+    marks[held] = Math.max(
+      T[slot(0)],
+      Math.min(last, by > 0 ? Math.max(t, next) : Math.min(t, next))
+    );
   });
   act("marks").onclick = () => {
     if (marks) marks = null;

@@ -3,7 +3,13 @@
  * a body that spins in space; a tank of waves; and a solid that shows where it is strained.
  */
 const Extra = (() => {
-  const num = (label, unit, def, min) => ({ label, unit, def, min: min ?? 0 });
+  const num = (label, unit, def, min, max) => ({
+    label,
+    unit,
+    def,
+    min: min ?? 0,
+    max,
+  });
   const { sin, cos, sqrt, hypot, PI, max, min, abs } = Math;
 
   // ---------------------------------------------------------------- a formula in x
@@ -201,7 +207,7 @@ const Extra = (() => {
       h: num("down", "m", 2, 0.01),
       R: num("radius of the loop", "m", 0.5, 0.05),
       r: num("radius of the runners", "m", 0.1, 0.01),
-      mu: num("friction", "", 0.5, 0),
+      mu: num("friction", "", 0.5, 0, 10),
     },
     fresh(c) {
       const K = course(c);
@@ -440,9 +446,9 @@ const Extra = (() => {
       b: num("side b", "cm", 10, 0.1),
       c: num("side c", "cm", 3, 0.1),
       m: num("mass", "kg", 1, 1e-3),
-      wa: num("spin about a", "rad/s", 0.02, -1e4),
-      wb: num("spin about b", "rad/s", 7, -1e4),
-      wc: num("spin about c", "rad/s", 0, -1e4),
+      wa: num("spin about a", "rad/s", 0.02, -1e4, 1e4),
+      wb: num("spin about b", "rad/s", 7, -1e4, 1e4),
+      wc: num("spin about c", "rad/s", 0, -1e4, 1e4),
       l: num("top: foot to middle", "cm", 6, 0),
       lean: num("top: leans by", "°", 25, 0),
     },
@@ -1520,7 +1526,7 @@ const Extra = (() => {
         F.far
           ? `that is  ${(F.top / F.far).toFixed(2)} times what is far from it`
           : "",
-        `bears    ${short(F.limit, "Pa")}: it ${F.top > F.limit ? "gives way" : `holds, ${(F.limit / F.top).toFixed(1)} times over`}`,
+        `bears    ${short(F.limit, "Pa")}: it ${F.top > F.limit ? "gives way" : F.top > 0 ? `holds, ${(F.limit / F.top).toFixed(1)} times over` : "holds"}`,
         `moves    ${short(F.most, "m")} at most`,
         `${F.el.length} pieces`
       );

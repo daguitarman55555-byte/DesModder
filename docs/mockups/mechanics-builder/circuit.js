@@ -385,6 +385,7 @@ function unpack(text, onlyChips = false) {
   const link = (s) => {
     for (const c of s.comps) {
       Circuit.modern(c);
+      Range.tidy(Circuit.PARTS[c.type]?.props, c.props);
       if (c.type === "chip") c.props = { def: ckt.defs.get(c.props.def) };
       const m = /^c(\d+)$/.exec(c.id);
       if (m) ckt.next = Math.max(ckt.next, +m[1] + 1);
@@ -1869,8 +1870,8 @@ function fillRing(c, r, colour) {
 function glow(c, r, colour) {
   c.stroke();
   const G = c.createRadialGradient(0, 0, 0, 0, 0, r);
-  G.addColorStop(0, colour);
-  G.addColorStop(1, "rgba(255,255,255,0)");
+  G.addColorStop(0, Look.own(colour));
+  G.addColorStop(1, Look.own("rgba(255,255,255,0)"));
   c.fillStyle = G;
   c.beginPath();
   c.arc(0, 0, r, 0, 7);
@@ -2246,7 +2247,8 @@ function circuitPanel(section, para) {
     c.props.fuel ? { ...spec.props, ...spec.more } : spec.props
   )) {
     const el = input(c.props[k], (v) => {
-      if (Number.isFinite(v)) c.props[k] = Math.max(f.min ?? -Infinity, v);
+      if (Number.isFinite(v)) c.props[k] = Range.typed(f, v);
+      el.value = c.props[k];
     });
     el.dataset.k = k;
     row(f.label, el, f.unit);
@@ -2328,7 +2330,7 @@ function circuitLive() {
     b = ckt.board && ckt.at.get(prefix() + c?.id),
     S = c && stateOf(c);
   if (c?.type.startsWith("lev")) {
-    el.textContent = levLive(c).join("\n");
+    el.textContent = levLive(c).filter(Boolean).join("\n");
     return;
   }
   if (c) Vacuum.live(c);

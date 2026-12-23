@@ -7,7 +7,13 @@
  * as a hand would; while it stands still, a drag changes the design.
  */
 const Frames = (() => {
-  const num = (label, unit, def, min) => ({ label, unit, def, min: min ?? 0 });
+  const num = (label, unit, def, min, max) => ({
+    label,
+    unit,
+    def,
+    min: min ?? 0,
+    max,
+  });
   // Young's modulus (Pa), density, stress it bears pulled and pushed (Pa), damping ratio
   const STOCK = {
     steel: ["steel", 2.0e11, 7850, 4.0e8, 4.0e8],
@@ -70,7 +76,7 @@ const Frames = (() => {
       name: "Crank with a motor",
       props: {
         d: num("thickness", "mm", 20, 0.01),
-        rps: num("turns a second (− is clockwise)", "", 0.5, -1e3),
+        rps: num("turns a second (− is clockwise)", "", 0.5, -1e3, 1e3),
         T: num("most torque", "N·m", 200, 0),
       },
     },
@@ -79,7 +85,7 @@ const Frames = (() => {
       props: {
         w: num("length", "m", 4, 0.01),
         deg: num("tilt", "°", 0, -180),
-        mu: num("friction", "", 0.4, 0),
+        mu: num("friction", "", 0.4, 0, 10),
       },
     },
     jelly: {
@@ -91,7 +97,7 @@ const Frames = (() => {
         rho: num("density", "kg/m³", 1000, 1),
         t: num("depth into the page", "m", 0.2, 1e-4),
         tau: num("loss (delay of its push)", "ms", 4, 0),
-        nu: num("how little it shrinks (Poisson, up to 0.5)", "", 0.45, 0),
+        nu: num("how little it shrinks (Poisson, up to 0.5)", "", 0.45, 0, 0.5),
       },
     },
   };
@@ -172,7 +178,7 @@ const Frames = (() => {
     const index = new Map();
     const node = (key, p) => {
       const o = !fresh && was.get(key);
-      if (o && old.has(o.body)) {
+      if (o && old.has(o.body) && !p.moved) {
         const { x1, v } = o.body;
         Object.assign(p, {
           x: x1[2 * o.i],
@@ -251,7 +257,7 @@ const Frames = (() => {
         if (c.type === "actuator")
           s.beat = { A: p.A / 100, f: p.f, ph: (p.ph * Math.PI) / 180 };
         if (c.type === "crank") {
-          s.spin = { om: 2 * Math.PI * p.rps, max: p.T };
+          s.spin = { om: 2 * Math.PI * p.rps, max: p.T, is: 0 };
           c.S.stick = undefined;
         }
         sticks.push(s);
@@ -326,7 +332,8 @@ const Frames = (() => {
           });
         }
     }
-    for (const c of live) if (c.type === "jelly") lattice(c, node, tris);
+    for (const c of live)
+      if (c.type === "jelly") lattice(c, node, tris, fresh ? null : was);
     for (const c of ckt.machines ?? [])
       if (c.type === "motor" && c.link?.startsWith("crank:")) {
         const s = sticks.find((q) => q.of.id === c.link.slice(6));
@@ -463,11 +470,11 @@ const Frames = (() => {
   const ballR = (c) =>
     Math.min(0.25, Math.max(0.06, 0.075 * Math.cbrt(c.props.m)));
   /** a soft block: a net of triangles, each of the material */
-  function lattice(c, node, tris) {
+  function lattice(c, node, tris, was) {
     const p = c.props,
       nx = Math.max(2, Math.round(p.w / Math.max(p.w / 9, p.h / 6))),
       s = p.w / nx,
-      ny = Math.max(2, Math.round(p.h / (s * 0.8660254))),
+      ny = Math.min(24, Math.max(2, Math.round(p.h / (s * 0.8660254)))), // a tall thin one gets long triangles
       dy = p.h / ny,
       id = [];
     c.S ??= {};
@@ -476,6 +483,22 @@ const Frames = (() => {
       j % 2
         ? [0, ...Array.from({ length: nx }, (_, i) => i + 0.5), nx]
         : Array.from({ length: nx + 1 }, (_, i) => i);
+    // another size is another grid: it stands where the old one stood, and goes on as fast
+    const size = `${p.w} ${p.h}`,
+      had =
+        c.S.size && c.S.size !== size && !p.held
+          ? (c.S.keys?.map((k) => was?.get(k)).filter(Boolean) ?? [])
+          : [],
+      moved = !!c.S.size && c.S.size !== size,
+      go = { x: c.x, y: c.y - p.h / 2, vx: 0, vy: 0 };
+    c.S.size = size;
+    if (had.length) {
+      const mean = (f) => had.reduce((a, o) => a + f(o), 0) / had.length;
+      go.x = mean((o) => o.body.x1[2 * o.i]);
+      go.y = Math.min(...had.map((o) => o.body.x1[2 * o.i + 1]));
+      go.vx = mean((o) => o.body.v[2 * o.i]);
+      go.vy = mean((o) => o.body.v[2 * o.i + 1]);
+    }
     const all = p.rho * p.w * p.h * p.t;
     let shares = 0;
     const share = (j, i, row) =>
@@ -488,8 +511,11 @@ const Frames = (() => {
       id.push(
         xs(j).map((x, i, row) =>
           node(`${c.id}#${j}.${i}`, {
-            x: c.x - p.w / 2 + x * s,
-            y: c.y - p.h / 2 + j * dy,
+            x: go.x - p.w / 2 + x * s,
+            y: go.y + j * dy,
+            vx: go.vx,
+            vy: go.vy,
+            moved,
             m: (all * share(j, i, row)) / shares,
             hold: c.props.held && j === ny ? 2 : 0,
             R: 0,

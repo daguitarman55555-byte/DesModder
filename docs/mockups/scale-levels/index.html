@@ -23,6 +23,7 @@
         - time follows scale (Universe Sandbox): each level has its own clock;
         - "on rails" off screen (KSP): a level out of view does not step.
     -->
+    <script src="look.js"></script>
     <style>
       * {
         box-sizing: border-box;
@@ -31,6 +32,19 @@
       body {
         margin: 0;
         height: 100%;
+      }
+      #look {
+        position: absolute;
+        right: 10px;
+        bottom: 10px;
+        padding: 3px 10px;
+        border: 1px solid #cbd5e0;
+        border-radius: 6px;
+        background: #fff;
+        color: inherit;
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
       }
       body {
         font:
@@ -475,12 +489,18 @@
       };
       const ball = (c, x, y, r, light, dark) => {
         const g = c.createRadialGradient(x - r / 3, y - r / 3, r / 6, x, y, r);
-        g.addColorStop(0, light);
-        g.addColorStop(1, dark);
+        g.addColorStop(0, Look.own(light));
+        g.addColorStop(1, Look.own(dark));
         c.fillStyle = g;
         c.beginPath();
         c.arc(x, y, r, 0, 7);
         c.fill();
+        if (Look.dark && dark === "#000") {
+          // black on black: its rim, where light goes round it
+          c.strokeStyle = Look.own("#f6ad55");
+          c.lineWidth = 1.5;
+          c.stroke();
+        }
       };
       // what crosses between levels: only quantities a valid limit passes
       const env = { gLinked: true, g: 9.82 };
@@ -2756,12 +2776,12 @@
               gw = 200,
               gh = 90,
               tmax = Math.max(this.t, N.half * 3);
-            c.fillStyle = "rgba(255,255,255,.9)";
-            c.fillRect(gx - 6, gy - 20, gw + 12, gh + 26);
-            c.strokeStyle = "#cbd5e0";
-            c.lineWidth = 1;
-            c.strokeRect(gx, gy, gw, gh);
-            c.strokeStyle = "#1a202c";
+            SB.paper(c, gx - 10, gy - 26, gw + 20, gh + 36);
+            c.fillStyle = SB.INK.axis;
+            c.fillRect(gx, gy, 1, gh);
+            c.fillRect(gx, gy + gh, gw, 1);
+            c.lineWidth = 2;
+            c.strokeStyle = SB.INK.blue;
             c.beginPath();
             for (let i = 0; i <= 60; i++) {
               const t = (tmax * i) / 60,
@@ -2769,7 +2789,7 @@
               i ? c.lineTo(gx + (gw * i) / 60, y) : c.moveTo(gx, y);
             }
             c.stroke();
-            c.fillStyle = "#c53030";
+            c.fillStyle = SB.INK.red;
             for (const [t, n] of this.hist)
               c.fillRect(
                 gx + (gw * t) / tmax - 1,
@@ -2777,13 +2797,8 @@
                 2,
                 2
               );
-            c.fillStyle = "#4a5568";
-            c.font = "11px system-ui";
-            c.fillText(
-              "10⁵ nuclei: N(t) red, exact 2^(−t/T½) black",
-              gx,
-              gy - 6
-            );
+            SB.note(c, "10⁵ nuclei left", gx, gy - 9, SB.INK.red);
+            SB.note(c, "2^(−t/T½)", gx + gw, gy - 9, SB.INK.blue, 13, "right");
           }
           c.fillStyle = "#718096";
           c.font = "12px system-ui";
@@ -3150,6 +3165,11 @@
       const readout = document.getElementById("readout"),
         controlsEl = document.getElementById("controls"),
         foot = document.getElementById("foot");
+      // inside the builder its own switch does this page too
+      if (parent === window)
+        document.getElementById("stage").append(Look.button());
+      // the dots on the list of parts are coloured when it is made
+      Look.onchange(() => (shownCur = -1));
       // build mode: each level can switch from its demo to a sandbox of parts you place (sandbox/*.js)
       const SBof = (L) =>
         (L.scale.build && L === L.scale.make && window.SB?.[L.key]) || null;
@@ -3318,7 +3338,7 @@
           if (col) {
             const dot = document.createElement("i");
             dot.style.background = Array.isArray(col)
-              ? `radial-gradient(circle at 35% 30%, ${col[0]}, ${col[1]} 75%)`
+              ? `radial-gradient(circle at 35% 30%, ${Look.own(col[0])}, ${Look.own(col[1])} 75%)`
               : col;
             b.append(dot);
           }

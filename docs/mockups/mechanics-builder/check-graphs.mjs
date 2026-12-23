@@ -481,6 +481,10 @@ is("a constant has no frequency", numbers([0, 0.3, 2], [7, 7, 7]), {
       ticks: () => [],
       short: String,
       line: (f) => f(),
+      hue: () => "",
+      sign: String,
+      INK: {},
+      glow: (...p) => dots.push(p.slice(0, 2)),
       slot: (i) => (n > KEEP ? (n + i) % KEEP : i),
       c: {
         fillRect() {},

@@ -17,6 +17,7 @@
       rel="stylesheet"
       href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css"
     />
+    <script src="../scale-levels/look.js"></script>
     <style>
       :root {
         --ink: #1a202c;
@@ -808,6 +809,36 @@
         border-top: 1px solid var(--line);
         z-index: 6;
       }
+      /* the graphs have their own black, as in 3Blue1Brown's films; look.js turns the rest */
+      html.dark #scope {
+        --line: #333;
+        --soft: #000;
+        --tint: #12313a;
+        --blue: #58c4dd;
+        color: #ddd;
+        color-scheme: dark;
+        background: #000;
+      }
+      html.dark #scope button,
+      html.dark #scope select {
+        background: #111;
+        border-color: #444;
+        color: #ddd;
+      }
+      html.dark #scope button:hover {
+        border-color: var(--blue);
+      }
+      html.dark #scope button.on {
+        background: var(--tint);
+        border-color: var(--blue);
+        color: var(--blue);
+      }
+      html.dark #scope .probe i {
+        color: #000;
+      }
+      html.dark #scope .probe small {
+        color: #aaa;
+      }
       .sgrip {
         position: absolute;
         inset: -5px 0 auto;
@@ -1046,6 +1077,7 @@
     <!-- down here, so that the page shows before they have loaded -->
     <script src="https://www.desmos.com/api/v1.13/calculator.js?apiKey=dcb31709b452b1cf9dc26972add0fda6"></script>
     <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+    <script src="range.js"></script>
     <script src="engine.js"></script>
     <script src="cart.js"></script>
     <script src="extras.js"></script>
@@ -1271,6 +1303,11 @@
           renderPanel();
         }
         if (sys.winches.length) stepRate = 2880;
+        // something stiffer than all of that: with steps of 2.7 of its time the motion would blow up
+        // (Runge and Kutta's fourth order) and with half a one it would lose energy, so it gets twelve steps
+        const fast = E.fastest(P, q, w),
+          rate = fast > 720 ? Math.min(3e5, 12 * fast) : 0;
+        if (rate > stepRate) stepRate = rate;
       }
       // Small oscillations about a stable rest state when there is one (the
       // hanging chain), else the nearest: a swinging pendulum's nearest rest
@@ -1473,15 +1510,22 @@
 
       // ------------------------------------------------------------ static drawing
       let staticIds = new Set();
+      let staticSent = new Map(); // id → what the page was last given for it
       let liveRows = []; // what moves, painted by drawOverlay
       function commit(ex, ids, previous) {
-        const list = ex.filter(Boolean).map(({ geo, ...row }) => row);
+        const list = ex.filter(Boolean).map(({ geo, ...row }) => row),
+          text = new Map(list.map((e) => [e.id, JSON.stringify(e)]));
         const now = new Set(list.map((e) => e.id));
         const gone = [...previous]
           .filter((id) => !now.has(id))
           .map((id) => ({ id }));
         if (gone.length) calc.removeExpressions(gone);
-        calc.setExpressions(list);
+        // giving the page a row costs it milliseconds, also when the row is the same as before
+        const fresh = list.filter(
+          (e) => staticSent.get(e.id) !== text.get(e.id)
+        );
+        if (fresh.length) calc.setExpressions(fresh);
+        staticSent = text;
         return now;
       }
       function drawStatic() {
@@ -2702,7 +2746,7 @@
           if (p.type === "motor" && key === "rho" && host?.props.Rb) continue;
           row(spec.label, spec.sym(n), p.props[key], spec.unit, (v) => {
             const old = p.props[key];
-            v = spec.min !== undefined ? Math.max(spec.min, v) : v;
+            v = Range.typed(spec, v);
             if (p.type === "cart" && key === "Rb" && old > 0 !== v > 0) {
               // switching track shape: keep the cart where it is
               saveState();
@@ -2726,12 +2770,14 @@
         if (p.type === "slider") {
           const [bw, bh] = Rig.half(p);
           row("width", "", 2 * bw, "m", (v) => {
-            p.props.bw = Math.max(0.05, v / 2);
+            const f = { label: "width", unit: "m", min: 0.1 };
+            p.props.bw = Range.typed(f, v) / 2;
             p.props.bh ??= bh;
             edited();
           });
           row("height", "", 2 * bh, "m", (v) => {
-            p.props.bh = Math.max(0.03, v / 2);
+            const f = { label: "height", unit: "m", min: 0.06 };
+            p.props.bh = Range.typed(f, v) / 2;
             p.props.bw ??= bw;
             edited();
           });
@@ -3984,6 +4030,7 @@
           showYAxis: grid,
         });
         staticIds = new Set();
+        staticSent = new Map();
         liveRows = [];
       }
       function loadPreset(name) {
@@ -4066,14 +4113,15 @@
         playing = !playing;
         syncPlay();
       };
-      let nudge = false; // one small step is asked for
+      let nudge = 0; // seconds asked for by Step and not gone yet
       document.getElementById("step").onclick = () => {
         playing = false;
         syncPlay();
-        nudge = true;
+        nudge += 0.01; // each press counts, also when they come faster than pictures
       };
       document.getElementById("reset").onclick = () => {
         if (!snapshot) return;
+        nudge = 0;
         state = JSON.parse(JSON.stringify(snapshot));
         const mended = mendAll(),
           threaded = threadPulleys();
@@ -4195,17 +4243,18 @@
       function oneFrame(now) {
         // step by real elapsed time (capped), so a slow or throttled frame
         // rate never slows the physics down
-        const real = nudge
-            ? 0.01 / speed
-            : lastFrame
-              ? Math.min(0.05, (now - lastFrame) / 1000)
-              : 1 / 60,
-          going = playing || nudge;
-        nudge = false;
+        const real = lastFrame
+          ? Math.min(0.05, (now - lastFrame) / 1000)
+          : 1 / 60;
+        if (playing) nudge = 0;
+        // Step is playing until its time has gone: over several pictures, if something is behind
+        const going = playing || nudge > 0,
+          most = (dt) => (playing ? dt : Math.min(dt, nudge));
         lastFrame = now;
         let went = 0; // seconds of the sheet's own time in this frame
-        if (going && Holes.takes(real * speed)) {
+        if (going && Holes.takes(most(real * speed))) {
           // a black hole's own clock
+          nudge = Math.max(0, nudge - real * speed);
         } else if (
           going &&
           (N.n ||
@@ -4214,12 +4263,14 @@
             Blasts.busy() ||
             Holes.busy)
         ) {
-          const span = Pace.next(real * speed * Blasts.pace() * Holes.pace());
-          went = span;
+          let span = Pace.next(
+            most(real * speed * Blasts.pace() * Holes.pace())
+          );
           const steps = Math.max(1, Math.ceil(span * stepRate));
           const h = span / steps;
           Robots.mark();
           Scope.first(t);
+          const began = performance.now();
           for (let i = 0; i < steps; i++) {
             if (ckt.board) stepCircuit(h);
             if (N.n) {
@@ -4231,7 +4282,22 @@
               if (sys.fragile.length) breakCheck();
             }
             Scope.step(t + (i + 1) * h);
+            // a stiff machine takes very many, and one that spins fast against something splits
+            // each: what does not fit in the frame is left out of it, and all else on the sheet
+            // goes by the same shorter time
+            const stiff = stepRate > 2880;
+            if (
+              i < steps - 1 &&
+              (!stiff || i % 64 === 63) &&
+              performance.now() - began > (stiff ? 14 : 40)
+            ) {
+              Pace.k += ((i + 1) / steps - 1) / 20;
+              span = (i + 1) * h;
+              break;
+            }
           }
+          nudge = nudge - span > 1e-12 ? nudge - span : 0;
+          went = span;
           // recoils that repeat on their own
           for (const p of parts)
             if (
@@ -4250,13 +4316,14 @@
           Room.step(span);
           if (P.ext.stuck || ![...q, ...w].every(Number.isFinite)) {
             P.ext.stuck = false;
+            nudge = 0;
             playing = false;
             syncPlay();
             toast(
-              "The motion blew up: a part may have no mass. Reset, or give it some."
+              "The motion blew up: a part may have no mass, or something may be far too stiff. Reset, and give it other values."
             );
           }
-        }
+        } else nudge = 0;
         if (show) showAt(show.t + real);
         Chips.step(real);
         window.Assemble?.step(real);
@@ -4340,6 +4407,7 @@
           S.b.onclick = () => go(S.keys[0]);
           bar.append(S.b);
         }
+        bar.append(Look.button());
         function go(k) {
           // ions fly on this level, in a vacuum chamber
           if (k === "beam") {

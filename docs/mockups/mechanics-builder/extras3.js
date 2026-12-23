@@ -276,36 +276,44 @@ function sampleFlow(dtSim) {
   flow.last = { powers, total, Eg, dE: Eg - flow.E0 };
 }
 function drawFlowChart(canvas) {
-  const c = canvas.getContext("2d");
-  const W = canvas.width,
-    H = canvas.height;
+  const c = canvas.getContext("2d"),
+    k = devicePixelRatio || 1,
+    W = canvas.clientWidth || 380,
+    H = canvas.clientHeight || 110;
+  if (canvas.width !== Math.round(W * k)) canvas.width = Math.round(W * k);
+  if (canvas.height !== Math.round(H * k)) canvas.height = Math.round(H * k);
+  c.setTransform(k, 0, 0, k, 0, 0);
   c.clearRect(0, 0, W, H);
   const hist = flow.hist;
   if (hist.length < 2) return;
   let max = 1e-6;
   for (const h of hist)
     for (const [k] of FLOW_KINDS) max = Math.max(max, Math.abs(h[k]));
-  const t0 = hist[0].t,
-    t1 = hist[hist.length - 1].t;
-  c.strokeStyle = "#ddd";
-  c.beginPath();
-  c.moveTo(0, H / 2);
-  c.lineTo(W, H / 2);
-  c.stroke();
+  const t1 = hist[hist.length - 1].t,
+    t0 = Math.min(hist[0].t, t1 - 1e-9),
+    X = (t) => 10 + ((t - t0) / (t1 - t0)) * (W - 24),
+    Y = (v) => H / 2 - (v / max) * (H / 2 - 18);
+  c.font = '12px "STIX Two Text", "Cambria Math", Cambria, serif';
+  c.fillStyle = "#e6eef2";
+  for (let t = Math.ceil(t0); t <= t1; t++) c.fillRect(X(t), 0, 1, H);
+  c.fillRect(0, Y(max), W, 1);
+  c.fillRect(0, Y(-max), W, 1);
+  c.fillStyle = "#8a94a3";
+  c.fillRect(0, H / 2, W, 1);
+  c.lineJoin = "round";
   for (const [k, , col] of FLOW_KINDS) {
-    c.strokeStyle = col;
-    c.lineWidth = 1.5;
+    c.strokeStyle = c.fillStyle = col;
+    c.lineWidth = 2;
     c.beginPath();
-    hist.forEach((h, i) => {
-      const x = ((h.t - t0) / Math.max(t1 - t0, 1e-9)) * W;
-      const y = H / 2 - (h[k] / max) * (H / 2 - 4);
-      i ? c.lineTo(x, y) : c.moveTo(x, y);
-    });
+    for (const h of hist) c.lineTo(X(h.t), Y(h[k]));
     c.stroke();
+    c.beginPath();
+    c.arc(X(t1), Y(hist[hist.length - 1][k]), 3.5, 0, 7);
+    c.fill();
   }
-  c.fillStyle = "#555";
-  c.font = "10px system-ui";
-  c.fillText(`±${max.toPrecision(3)} W`, 4, 11);
+  c.fillStyle = "#1a202c";
+  c.fillText(`+${max.toPrecision(3)} W: energy comes in`, 6, 13);
+  c.fillText(`−${max.toPrecision(3)} W: energy leaves`, 6, H - 5);
 }
 
 // ---------------------------------------------------------------- run it alone

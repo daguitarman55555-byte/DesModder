@@ -654,6 +654,8 @@ type Spec = {
   def: number;
   structural?: boolean;
   min?: number;
+  /** without one, its unit has one (range.js) */
+  max?: number;
   draw?: boolean;
   hidden?: boolean;
 };
@@ -838,6 +840,7 @@ export const PARTS: Record<
         sym: () => "",
         def: 0,
         min: 0,
+        max: 10,
         draw: true,
       },
       muk: {
@@ -846,6 +849,7 @@ export const PARTS: Record<
         sym: () => "",
         def: 0,
         min: 0,
+        max: 10,
         draw: true,
       },
       p: {
@@ -1362,14 +1366,16 @@ export const PARTS: Record<
         sym: () => "",
         def: 0.5,
         min: 0,
+        max: 10,
         draw: true,
       },
       e: {
-        label: "bounce (0 = dead, 1 = perfect)",
+        label: "bounce (0.01 or less = dead, 1 = perfect)",
         unit: "",
         sym: () => "",
         def: 0.2,
         min: 0,
+        max: 1,
         draw: true,
       },
     },

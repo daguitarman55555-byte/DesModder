@@ -825,16 +825,18 @@
       if (!this.re) this.grid();
       const e = this.expect(),
         Tx = this.exactT(),
-        tot = e.norm + this.absL + this.absR + this.absM;
+        tot = e.norm + this.absL + this.absR + this.absM,
+        // with nothing left in the box there is no mean to speak of
+        of = (v, unit = "") => (e.norm > 1e-12 ? v() + unit : "—");
       let h = `<h3>Quantum in 1D, built by you</h3><table>
         ${this.led ? `<tr><td colspan="2"><b>since the last measurement</b></td></tr>` : ""}
         <tr><td>still in the box</td><td class="num">${e.norm.toFixed(6)}</td></tr>
         <tr><td>absorbed at the left · right edge</td><td class="num">${this.absL.toFixed(6)} · ${this.absR.toFixed(6)}</td></tr>
         ${this.absM ? `<tr><td>taken by the absorber</td><td class="num">${this.absM.toFixed(6)}</td></tr>` : ""}
         <tr><td>total probability (should be 1)</td><td class="num">${tot.toFixed(10)}</td></tr>
-        <tr><td>$\\left\\langle E\\right\\rangle$</td><td class="num">${(e.E * EH).toFixed(6)} eV</td></tr>
-        <tr><td>$\\left\\langle x\\right\\rangle$ · $\\Delta x$</td><td class="num">${(e.x / NM).toFixed(4)} · ${(e.dx / NM).toFixed(4)} nm</td></tr>
-        <tr><td>$\\frac{\\Delta x\\,\\Delta p}{\\hbar/2}$, never below 1</td><td class="num">${(2 * e.dx * e.dp).toFixed(4)}</td></tr>
+        <tr><td>$\\left\\langle E\\right\\rangle$</td><td class="num">${of(() => (e.E * EH).toFixed(6), " eV")}</td></tr>
+        <tr><td>$\\left\\langle x\\right\\rangle$ · $\\Delta x$</td><td class="num">${of(() => `${(e.x / NM).toFixed(4)} · ${(e.dx / NM).toFixed(4)}`, " nm")}</td></tr>
+        <tr><td>$\\frac{\\Delta x\\,\\Delta p}{\\hbar/2}$, never below 1</td><td class="num">${of(() => (2 * e.dx * e.dp).toFixed(4))}</td></tr>
         <tr><td>time</td><td class="num">${SB.si(this.t * TAU, "s")}</td></tr></table>`;
       const l = this.led;
       if (l) {

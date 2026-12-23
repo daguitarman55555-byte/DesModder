@@ -22,7 +22,18 @@ const Circuit = (() => {
     ROUT = 100;
   const SIGMA = 5.670374e-8;
 
-  const num = (label, unit, def, min = 0) => ({ label, unit, def, min });
+  const num = (label, unit, def, min = 0, max) => ({
+    label,
+    unit,
+    def,
+    min,
+    max,
+  });
+  /** how many: a whole number from 1 to max */
+  const count = (label, def, max) => ({
+    ...num(label, "", def, 1, max),
+    whole: true,
+  });
   /** pins: [x, y] in grid units; a two-pin part lies along x */
   const two = [
     [-2, 0],
@@ -470,8 +481,8 @@ const Circuit = (() => {
       names: (p) => [...tags("A", p.A), "on", ...tags("D", p.D)],
       group: "Logic (5 V)",
       props: {
-        A: num("address bits", "", 4, 1),
-        D: num("data bits", "", 8, 1),
+        A: count("address bits", 4, 14),
+        D: count("data bits", 8, 24),
       },
     },
     ram: {
@@ -487,8 +498,8 @@ const Circuit = (() => {
       ],
       group: "Logic (5 V)",
       props: {
-        A: num("address bits", "", 4, 1),
-        D: num("data bits", "", 8, 1),
+        A: count("address bits", 4, 14),
+        D: count("data bits", 8, 24),
       },
     },
     hex: {
@@ -510,8 +521,8 @@ const Circuit = (() => {
       ],
       group: "Logic (5 V)",
       props: {
-        X: num("columns, 2 to the", "", 3, 1),
-        Y: num("rows, 2 to the", "", 3, 1),
+        X: count("columns, 2 to the", 3, 6),
+        Y: count("rows, 2 to the", 3, 6),
       },
     },
     high: {
@@ -597,7 +608,7 @@ const Circuit = (() => {
         Br: num("magnet's remanence", "T", 1.3, 0.05),
         R: num("magnet's radius", "mm", 5, 1),
         h: num("magnet's height", "mm", 6, 1),
-        v: num("speed of the copper", "m/s", 12, -1e4),
+        v: num("speed of the copper", "m/s", 12, -1e3, 1e3),
         d: num("its thickness", "mm", 5, 0.1),
         sigma: num("its conductivity", "MS/m", 59.6, 0),
       },

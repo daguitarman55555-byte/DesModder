@@ -267,6 +267,8 @@
     b: [], // bodies {m, R, x, y, vx, vy, t (template), test, split, trail, name, eng}
     t: 0,
     heat: 0,
+    inside: 0,
+    plunge: null,
     E0: 0,
     items: [
       ...Object.entries(T).map(([k, v]) => ({
@@ -379,7 +381,8 @@
     clear() {
       this.b = [];
       this.t = 0;
-      this.heat = 0;
+      this.plunge = null;
+      this.heat = this.inside = 0;
       this.E0 = 0;
       this.gw = 0;
       this.rays = [];
@@ -1001,6 +1004,7 @@
         left -= h;
         this.t += h;
         for (const p of this.b) this.belowLight(p);
+        if (this.plunge) this.fallIn(h);
         this.contacts();
         if (this.g) break;
         // past 14 ms of work the clock slows for this frame rather than the page stuttering
@@ -1014,6 +1018,49 @@
           p.trail.push([p.x, p.y]);
           if (p.trail.length > 600) p.trail.shift();
         }
+    },
+    /**
+     * The last plunge of two holes. No closed law moves them here, and the series above would throw
+     * them apart. So they are led: about their centre of mass, the turning going from the last stable
+     * orbit's rate to that of the new hole's ringing, in some 60 GM/c³. This is a picture of the
+     * plunge; its energy and the hole that is left come from full solutions (merge).
+     */
+    fallIn(h) {
+      const d = this.plunge,
+        holes = this.b.filter(isBH);
+      let near = null;
+      holes.forEach((a, i) => {
+        for (const b of holes.slice(i + 1)) {
+          const r = Math.hypot(b.x - a.x, b.y - a.y);
+          if (!near || r < near[2]) near = [a, b, r];
+        }
+      });
+      if (!near) return (this.plunge = null);
+      const [a, b] = near,
+        m = a.m + b.m,
+        unit = (G * m) / (C2 * C), // the time light takes past half a horizon
+        end = 0.97 * (a.R + b.R);
+      d.t += h;
+      const u = Math.min(1, d.t / (60 * unit)),
+        last = (Math.sign(d.rate) * 0.27) / unit,
+        w = d.rate + (last - d.rate) * u * u,
+        r = end + (d.r - end) * (1 - u * u);
+      d.angle += w * h;
+      const X = (a.m * a.x + b.m * b.x) / m,
+        Y = (a.m * a.y + b.m * b.y) / m,
+        U = (a.m * a.vx + b.m * b.vx) / m,
+        V = (a.m * a.vy + b.m * b.vy) / m,
+        [x, y] = [r * Math.cos(d.angle), r * Math.sin(d.angle)];
+      for (const [p, k] of [
+        [a, -b.m / m],
+        [b, a.m / m],
+      ])
+        Object.assign(p, {
+          x: X + k * x,
+          y: Y + k * y,
+          vx: U - k * w * y,
+          vy: V + k * w * x,
+        });
     },
     /** no body outruns light, whatever a throw or a coarse step says */
     belowLight(p) {
@@ -1549,10 +1596,34 @@
               (a.m + b.m);
             this.shatter([a, b]);
             this.note = `${b.name} hit ${a.name} with ${SB.si(E, "J")}: both are rubble now, held by their own gravity`;
-            this.heat = 0;
+            this.heat = this.inside = 0;
             this.E0 = this.energy();
             this.hitAt = this.t;
             return;
+          }
+          if (this.o.gr && this.o.merge && isBH(a) && isBH(b)) {
+            // inside the last stable orbit, 6GM/c², the series in v/c that moves them says nothing
+            // about energy any more: the count waits here until they are one
+            const near = r < 3 * (a.R + b.R);
+            if (near && !this.plunge) {
+              const mu = (a.m * b.m) / (a.m + b.m),
+                x = b.x - a.x,
+                y = b.y - a.y,
+                u = b.vx - a.vx,
+                v = b.vy - a.vy;
+              this.plunge = {
+                E: this.energy(),
+                gw: this.gw,
+                orbit: Math.min(
+                  0,
+                  0.5 * mu * (u * u + v * v) - (G * a.m * b.m) / r
+                ),
+                t: 0,
+                r,
+                angle: Math.atan2(y, x),
+                rate: (x * v - y * u) / (r * r),
+              };
+            }
           }
           if (this.o.merge && r < a.R + b.R) {
             this.merge(a, b);
@@ -1563,7 +1634,9 @@
               s.split &&
               !isBH(s) &&
               T[s.k]?.kind !== "compact" &&
-              s.m < B.m / 30 &&
+              // near a star of its own size a body is a partner, but a hole or a dead star is small
+              // enough to come close to and tear at any size
+              s.m < B.m / (isBH(B) || T[B.k]?.kind === "compact" ? 1 : 30) &&
               s.m > 1e18 &&
               r < 2.44 * s.R * Math.cbrt(B.m / s.m)
             )
@@ -1696,8 +1769,34 @@
       this.b = this.b.filter((p) => p !== a && p !== b);
       this.b.push(c);
       if (this.sel === a || this.sel === b) this.sel = c;
-      this.heat += E1 - this.energy();
-      this.note = `${small.name} hit ${big.name}: ${SB.si((0.5 * a.m * b.m * ((a.vx - b.vx) ** 2 + (a.vy - b.vy) ** 2)) / m, "J")} of impact energy`;
+      if (this.plunge && isBH(a) && isBH(b)) {
+        // the rest from full solutions of Einstein's equations: what two holes without spin send off
+        // on their whole way in is a share of their mass that hangs on ν = m₁m₂/M² alone (Jiménez-
+        // Forteza and others 2017; the first term is a small body's at the last stable orbit)
+        const nu = (a.m * b.m) / (m * m),
+          part =
+            (1 - Math.sqrt(8) / 3) * nu +
+            0.5635376058 * nu ** 2 -
+            0.8661680065 * nu ** 3 +
+            3.181941595 * nu ** 4,
+          { E, gw, orbit } = this.plunge;
+        c.m = m * (1 - part);
+        c.R = BH_RS(c.m);
+        const rest = part * m * C2 + orbit, // some of it is gone already
+          gone = E - this.energy();
+        this.gw = gw + rest;
+        this.heat += gone - rest;
+        this.inside += gone - rest;
+        this.plunge = null;
+        this.note = `two black holes are one: ${((part * m) / MS).toPrecision(3)} M☉ of their mass, ${(100 * part).toFixed(1)} %, went out as gravitational waves`;
+        return;
+      }
+      // what they had against each other is heat; the pull between them is inside the one body now
+      const gone = E1 - this.energy(),
+        hit = (0.5 * a.m * b.m * ((a.vx - b.vx) ** 2 + (a.vy - b.vy) ** 2)) / m;
+      this.heat += gone;
+      this.inside += gone - hit;
+      this.note = `${small.name} hit ${big.name}: ${SB.si(hit, "J")} of impact energy`;
     },
     tear(s) {
       const E1 = this.energy(),
@@ -1717,7 +1816,10 @@
           trail: [],
         });
       }
-      this.heat += E1 - this.energy();
+      // the pull that held it together is between the pieces now: that is no heat
+      const gone = E1 - this.energy();
+      this.heat += gone;
+      this.inside += gone;
       this.note = `${s.name} crossed the Roche limit and broke into ${k} pieces`;
     },
     pick(x, y, s) {
@@ -2255,8 +2357,9 @@
     },
     readout() {
       const M = this.massive(),
-        E = this.energy(),
-        bal = E + this.heat + this.gw - this.E0;
+        E = this.plunge?.E ?? this.energy(),
+        gw = this.plunge?.gw ?? this.gw,
+        bal = E + this.heat + gw - this.E0;
       let px = 0,
         py = 0,
         L = 0;
@@ -2269,8 +2372,8 @@
         <tr><td>massive bodies · test particles</td><td class="num">${M.length} · ${this.b.length - M.length}</td></tr>
         <tr><td>time</td><td class="num">${span(this.t)}</td></tr>
         <tr><td>energy $E$ (kinetic + gravity)</td><td class="num">${SB.si(E, "J")}</td></tr>
-        <tr><td>impact and tidal heat</td><td class="num">${SB.si(this.heat, "J")}</td></tr>
-        ${this.gw ? `<tr><td>sent off as gravitational waves</td><td class="num">${SB.si(this.gw, "J")}</td></tr>` : ""}
+        <tr><td>impact and tidal heat</td><td class="num">${SB.si(this.heat - this.inside, "J")}</td></tr>${this.inside ? `<tr><td>now inside bodies, as their own pull or mass</td><td class="num">${SB.si(this.inside, "J")}</td></tr>` : ""}
+        ${gw ? `<tr><td>sent off as gravitational waves</td><td class="num">${SB.si(gw, "J")}</td></tr>` : ""}
         <tr><td>balance, (all of these $-\\,E_{0}$) $/\\left|E_{0}\\right|$</td><td class="num">${this.E0 ? fmtE(bal / Math.abs(this.E0), 1) : "—"}</td></tr>
         <tr><td>total momentum</td><td class="num">${SB.si(Math.hypot(px, py), "kg m/s")}</td></tr></table>`;
       if (this.g) {
@@ -2341,7 +2444,7 @@
         h +
         `<p class="note">${
           this.o.gr
-            ? "Light bodies and light follow exact paths in Schwarzschild's curved space around each mass. Pairs of heavy bodies get the first correction to Newton and lose energy to gravitational waves; that is good until they are a few of their own radii apart, so the last instant of a merger is not. Spin is left out."
+            ? "Light bodies and light follow exact paths in Schwarzschild's curved space around each mass. Pairs of heavy bodies get the first correction to Newton and lose energy to gravitational waves; that is good until they are a few of their own radii apart, so what two black holes send off in their last plunge is taken from full solutions of Einstein's equations instead. Spin is left out."
             : "Newton's gravity between every pair, exact $1/r^{2}$."
         } Merges keep mass and momentum, and the energy they lose is counted as heat, so the balance should stay near zero. Rubble is a flat slice of grains that pull, push and rub on each other.</p>`
       );

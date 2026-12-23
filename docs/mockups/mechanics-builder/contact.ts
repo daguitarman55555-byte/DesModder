@@ -107,7 +107,9 @@ export const ROPE_K = 6e4;
  */
 const solved = new Map<number, number>();
 export function hitDamping(e: number): number {
-  e = Math.min(0.9999, Math.max(0.01, e));
+  // 1 loses nothing. Below 0.01 the damping would have no end: a hundredth of the speed is the least
+  if (e >= 1) return 0;
+  e = Math.max(0.01, e);
   let a = solved.get(e);
   if (a !== undefined) return a;
   let lo = 1e-9,

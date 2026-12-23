@@ -205,15 +205,18 @@ A B | Q        a table: 0, 1, or x for either
         X = (v) => 20 + ((v - lo) / (hi - lo)) * (W - 40),
         Y = (i) =>
           H / 2 - (Math.max(-1.1, Math.min(1.1, i / top)) * (H - 50)) / 2;
-      g.strokeStyle = "#b8c2cc";
+      g.fillStyle = "#1a202c";
+      g.font = '22px "STIX Two Text", "Cambria Math", Cambria, serif';
+      g.strokeStyle = "#8a94a3";
       g.beginPath();
       g.moveTo(10, Y(0));
       g.lineTo(W - 10, Y(0));
       g.moveTo(X(0), 10);
       g.lineTo(X(0), H - 10);
       g.stroke();
-      g.strokeStyle = "#c2410c";
-      g.lineWidth = 3;
+      g.strokeStyle = "#0079a0";
+      g.lineWidth = 5;
+      g.lineJoin = "round";
       g.beginPath();
       ys.forEach((y, i) =>
         g[i ? "lineTo" : "moveTo"](X(lo + ((hi - lo) * i) / 200), Y(y))

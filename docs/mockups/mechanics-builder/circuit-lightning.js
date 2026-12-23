@@ -274,8 +274,8 @@ function drawBolt(m) {
         [x, y] = m.px(c.x, c.y),
         r = c.props.Rs * m.scale,
         G = octx.createRadialGradient(x, y, r * 0.9, x, y, r * 1.6);
-      G.addColorStop(0, `rgba(124,92,255,${0.45 * f * f})`);
-      G.addColorStop(1, "rgba(124,92,255,0)");
+      G.addColorStop(0, Look.own(`rgba(124,92,255,${0.45 * f * f})`));
+      G.addColorStop(1, Look.own("rgba(124,92,255,0)"));
       octx.fillStyle = G;
       octx.beginPath();
       octx.arc(x, y, r * 1.6, 0, 7);
@@ -297,7 +297,7 @@ function drawBolt(m) {
       octx.moveTo(...at(B.up[k]));
       octx.lineTo(...at(k));
     }
-  octx.strokeStyle = `rgba(124,92,255,${0.55 * fade})`;
+  octx.strokeStyle = Look.own(`rgba(124,92,255,${0.55 * fade})`);
   octx.lineWidth = 1.2;
   octx.stroke();
   if (B.main) {
@@ -311,7 +311,7 @@ function drawBolt(m) {
       [2.4, `rgba(255,255,255,${fade})`],
     ]) {
       octx.lineWidth = wide;
-      octx.strokeStyle = col;
+      octx.strokeStyle = Look.own(col);
       octx.stroke();
     }
     const [x, y] = at(B.done);

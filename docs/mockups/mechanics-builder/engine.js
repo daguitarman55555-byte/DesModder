@@ -48,6 +48,7 @@ var MechEngine = (() => {
     ddRest: () => ddRest,
     derive: () => derive,
     dt: () => dt,
+    fastest: () => fastest,
     fr: () => fr,
     hitDamping: () => hitDamping,
     impact: () => impact,
@@ -77,7 +78,8 @@ var MechEngine = (() => {
   var ROPE_K = 6e4;
   var solved = /* @__PURE__ */ new Map();
   function hitDamping(e) {
-    e = Math.min(0.9999, Math.max(0.01, e));
+    if (e >= 1) return 0;
+    e = Math.max(0.01, e);
     let a2 = solved.get(e);
     if (a2 !== void 0) return a2;
     let lo = 1e-9,
@@ -3649,6 +3651,7 @@ var MechEngine = (() => {
           sym: () => "",
           def: 0,
           min: 0,
+          max: 10,
           draw: true,
         },
         muk: {
@@ -3657,6 +3660,7 @@ var MechEngine = (() => {
           sym: () => "",
           def: 0,
           min: 0,
+          max: 10,
           draw: true,
         },
         p: {
@@ -4181,14 +4185,16 @@ var MechEngine = (() => {
           sym: () => "",
           def: 0.5,
           min: 0,
+          max: 10,
           draw: true,
         },
         e: {
-          label: "bounce (0 = dead, 1 = perfect)",
+          label: "bounce (0.01 or less = dead, 1 = perfect)",
           unit: "",
           sym: () => "",
           def: 0.2,
           min: 0,
+          max: 1,
           draw: true,
         },
       },
@@ -7560,6 +7566,46 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         }
     }
     return S.map((row, i) => row[i]).sort((x, y) => toNumber(sub(x, y)));
+  }
+
+  // stiff.ts
+  function fastest(P2, q, w) {
+    const n = P2.n,
+      m2 = 2 * n;
+    if (!n) return 0;
+    let A2 = Array.from({ length: m2 }, () => new Float64Array(m2));
+    for (let i = 0; i < n; i++) A2[i][n + i] = 1;
+    const up = new Float64Array(n),
+      down = new Float64Array(n),
+      h = 1e-6;
+    for (let j = 0; j < m2; j++) {
+      const x = [q.slice(), w.slice()],
+        at = x[j < n ? 0 : 1],
+        k = j % n,
+        v = at[k];
+      at[k] = v + h;
+      if (!P2.accel(x[0], x[1], up)) return NaN;
+      at[k] = v - h;
+      if (!P2.accel(x[0], x[1], down)) return NaN;
+      for (let i = 0; i < n; i++) A2[n + i][j] = (up[i] - down[i]) / (2 * h);
+    }
+    let log = 0;
+    for (let k = 1; ; k *= 2) {
+      const size = Math.max(
+        ...A2.map((r) => r.reduce((s, x) => s + Math.abs(x), 0))
+      );
+      if (!(size > 0)) return size === 0 ? 0 : NaN;
+      log += Math.log(size) / k;
+      if (k >= 256) return Math.exp(log);
+      const B = A2.map((r) => r.map((x) => x / size));
+      A2 = B.map((r) => {
+        const o = new Float64Array(m2);
+        r.forEach((x, i) => {
+          if (x) for (let j = 0; j < m2; j++) o[j] += x * B[i][j];
+        });
+        return o;
+      });
+    }
   }
 
   // atoms.ts

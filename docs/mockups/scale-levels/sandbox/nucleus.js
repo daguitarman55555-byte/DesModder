@@ -275,6 +275,7 @@
     return a / b / Q;
   };
   const sprites = {};
+  Look.onchange(() => Object.keys(sprites).forEach((k) => delete sprites[k]));
   function sprite(k) {
     // the nucleus drawn once from packed nucleons, then scaled
     if (sprites[k]) return sprites[k];

@@ -1520,6 +1520,7 @@ const Optics = (() => {
         height,
         T.a,
         layers.ghosts,
+        Look.dark,
       ].join();
     if (sheetKey !== key) {
       sheetOf ??= document.createElement("canvas").getContext("2d");
@@ -1547,7 +1548,7 @@ const Optics = (() => {
       if (!layers.ghosts && k.a < 0.3) continue;
       o.globalAlpha = k.a;
       if (k.wide === 2) {
-        o.fillStyle = o.strokeStyle = k.colour;
+        o.fillStyle = o.strokeStyle = Look.own(k.colour);
         o.lineWidth = 0.5 / z;
         o.fill(k.path);
         o.stroke(k.path);
@@ -1555,14 +1556,16 @@ const Optics = (() => {
       }
       if (k.colour === "white") {
         // white light on white paper: a pale beam with an edge
-        o.strokeStyle = "#8d94a3";
-        o.lineWidth = 3.2 / z;
-        o.stroke(k.path);
-        o.globalAlpha = 1;
-        o.strokeStyle = "#fffdf0";
+        if (!Look.dark) {
+          o.strokeStyle = "#8d94a3";
+          o.lineWidth = 3.2 / z;
+          o.stroke(k.path);
+        }
+        if (!Look.dark) o.globalAlpha = 1;
+        o.strokeStyle = Look.own("#fffdf0");
         o.lineWidth = 1.8 / z;
       } else {
-        o.strokeStyle = k.colour;
+        o.strokeStyle = Look.own(k.colour);
         o.lineWidth = (k.wide ? 1.9 : 1) / z;
       }
       o.stroke(k.path);

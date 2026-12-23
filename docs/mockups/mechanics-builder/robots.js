@@ -111,8 +111,8 @@ const Robots = (() => {
     crate: [
       "Loose box",
       {
-        w: num("width", "m", 0.1, 0.02),
-        h: num("height", "m", 0.1, 0.02),
+        w: num("width", "m", 0.1, 0.01),
+        h: num("height", "m", 0.1, 0.01),
         deep: num("depth into the page", "m", 0.1, 0.01),
       },
     ],

@@ -1084,7 +1084,7 @@
           hi = sp.auto ? Math.max(...lams) * 1.05 : sp.hi,
           x0 = 10,
           w = W - 20,
-          y0 = H2 - 70,
+          y0 = H2 - 118,
           hh = 56,
           nb = 300,
           bins = new Array(nb).fill(0);
@@ -1092,15 +1092,12 @@
           const u = Math.log(l / lo) / Math.log(hi / lo);
           if (u >= 0 && u < 1) bins[Math.floor(u * nb)]++;
         }
-        c.fillStyle = "rgba(255,255,255,.9)";
-        c.fillRect(x0, y0, w, hh);
-        c.strokeStyle = "#cbd5e0";
-        c.strokeRect(x0, y0, w, hh);
+        SB.paper(c, x0, y0 - 4, w, hh + 22);
         const m = Math.max(...bins);
         bins.forEach((b, i) => {
           if (!b) return;
           const l = lo * (hi / lo) ** ((i + 0.5) / nb);
-          c.fillStyle = wavelengthColor(l);
+          c.fillStyle = Look.own(wavelengthColor(l));
           c.fillRect(
             x0 + (i * w) / nb,
             y0 + hh - 4 - ((hh - 18) * b) / m,
@@ -1112,24 +1109,36 @@
           .map((b, i) => [b, i])
           .sort((a, b) => b[0] - a[0])
           .slice(0, 4);
+        const said = [];
         for (const [b, i] of top)
-          if (b)
-            SB.text(
+          if (
+            b &&
+            !said.some((j) => Math.abs(j - i) * w < 80 * nb) &&
+            said.push(i)
+          )
+            SB.note(
               c,
               `${SB.si(lo * (hi / lo) ** ((i + 0.5) / nb), "m", 6)}`,
               x0 + (i * w) / nb,
               y0 + 12,
-              "#2d3748",
-              10
+              SB.INK.text,
+              12
             );
-        SB.text(c, `${SB.si(lo, "m")}`, x0 + 2, y0 + hh + 12, "#718096", 10);
-        SB.text(
+        SB.note(
+          c,
+          `${SB.si(lo, "m")}`,
+          x0 + 6,
+          y0 + hh + 13,
+          SB.INK.number,
+          12
+        );
+        SB.note(
           c,
           `${SB.si(hi, "m")}`,
-          x0 + w,
-          y0 + hh + 12,
-          "#718096",
-          10,
+          x0 + w - 6,
+          y0 + hh + 13,
+          SB.INK.number,
+          12,
           "right"
         );
       }

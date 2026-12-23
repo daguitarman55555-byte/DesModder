@@ -27,7 +27,7 @@ The review's patch speeds up the line of a phase plot. In the page that line was
 
 At rest nothing is drawn again until something changes. Saving 180 000 readings of 8 probes: the longest wait between pictures was 305 ms and is 114 ms, and saving takes 0.5 s instead of 0.3 s.
 
-**Atwood's slow picture.** One picture in 45 s took 33 ms: the one in which a block lands or its rope goes slack. New equations are derived and compiled then (19 ms of it). It comes once for each such event and not at random. It is not changed.
+**Atwood's slow picture.** One picture in 45 s took 33 ms: the one in which a block lands or its rope goes slack. It comes once for each such event and not at random. (Corrected in `SIXTH_AUDIT_RESULTS.md`: almost all of it was Desmos drawing again what had not changed, not compiling. That is mended.)
 
 ## New
 

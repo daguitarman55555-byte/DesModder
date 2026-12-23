@@ -279,6 +279,7 @@ const Ease = (() => {
     const radius = (I, m) => (I > 0 && m > 0 ? Math.sqrt((2 * I) / m) : 0),
       massOf = (id) => list.find((q) => q.id === id)?.props.m;
     for (const { type, parent, other, props: p } of list) {
+      Range.tidy(E.PARTS[type].props, p);
       if (type === "motor" && "Im" in p) {
         p.mr = p.Im > 0 ? 0.5 * (massOf(parent) ?? 0) : 0;
         p.rr = radius(p.Im, p.mr) || 0.28;

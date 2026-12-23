@@ -3,7 +3,13 @@
  * about them, and the examples. optics.js does the light itself.
  */
 {
-  const n = (label, unit, def, min) => ({ label, unit, def, min: min ?? -1e9 }),
+  const n = (label, unit, def, min, max) => ({
+      label,
+      unit,
+      def,
+      min: min ?? -1e9,
+      max,
+    }),
     deg = n("aimed", "°", 0),
     h = (v = 1) => n("height", "m", v, 0.05),
     two = [
@@ -88,7 +94,7 @@
     }),
     prism: part("Prism", GLASS, {
       a: n("side", "m", 1, 0.1),
-      apex: n("top angle", "°", 60, 5),
+      apex: n("top angle", "°", 60, 5, 170),
       deg,
     }),
     block: part("Block of glass", GLASS, {
@@ -706,7 +712,7 @@ function drawCaught(c, X, Y, m, t) {
     X,
     Y
   );
-  o.fillStyle = "#14171f";
+  o.fillStyle = Look.own("#14171f");
   o.fillRect(-0.03, -h / 2, 0.17, h);
   // exposed for its brightest place
   for (let i = 0; i < N; i++) {
@@ -716,7 +722,9 @@ function drawCaught(c, X, Y, m, t) {
       col =
         q[0] + q[1] + q[2] > 1e-5 * top ? Optics.rgb(q) : [0.55, 0.45, 0.75],
       k = Math.max(dim, 0.9 * Math.min(1, seen.P[i] / top) * 0.6);
-    o.fillStyle = `rgb(${col.map((v) => Math.round(255 * Optics.gamma(v * k))).join()})`;
+    o.fillStyle = Look.own(
+      `rgb(${col.map((v) => Math.round(255 * Optics.gamma(v * k))).join()})`
+    );
     o.fillRect(-0.03, (i / N - 0.5) * h, 0.17, (1.15 * h) / N);
   }
   o.strokeStyle = "#2d3748";

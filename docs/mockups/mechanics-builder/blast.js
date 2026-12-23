@@ -469,9 +469,9 @@ const Blasts = (() => {
         const [x, y] = m.px(B.x, B.y),
           r = B.hot * m.scale,
           g = octx.createRadialGradient(x, y, 0, x, y, r);
-        g.addColorStop(0, "rgba(255,246,205,.95)");
-        g.addColorStop(0.6, "rgba(255,190,70,.8)");
-        g.addColorStop(1, "rgba(240,110,30,0)");
+        g.addColorStop(0, Look.own("rgba(255,246,205,.95)"));
+        g.addColorStop(0.6, Look.own("rgba(255,190,70,.8)"));
+        g.addColorStop(1, Look.own("rgba(240,110,30,0)"));
         octx.fillStyle = g;
         octx.beginPath();
         octx.arc(x, y, r, 0, 7);
@@ -499,9 +499,9 @@ const Blasts = (() => {
         a = f.t < f.T ? 1 : Math.max(0, 1 - (f.t - f.T) / (0.6 * f.T)),
         [x, y] = m.px(f.x, f.y + 1.2 * f.t),
         g = octx.createRadialGradient(x, y, 0, x, y, r);
-      g.addColorStop(0, `rgba(255,240,190,${0.9 * a})`);
-      g.addColorStop(0.6, `rgba(255,170,60,${0.75 * a})`);
-      g.addColorStop(1, "rgba(230,90,20,0)");
+      g.addColorStop(0, Look.own(`rgba(255,240,190,${0.9 * a})`));
+      g.addColorStop(0.6, Look.own(`rgba(255,170,60,${0.75 * a})`));
+      g.addColorStop(1, Look.own("rgba(230,90,20,0)"));
       octx.fillStyle = g;
       octx.beginPath();
       octx.arc(x, y, r, 0, 7);

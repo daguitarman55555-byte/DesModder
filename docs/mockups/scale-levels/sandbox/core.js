@@ -156,19 +156,44 @@ SB.crossT = (ax, ay, bx, by, cx, cy, dx, dy) => {
   return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? [t, u] : null;
 };
 SB.expo = () => -Math.log(1 - Math.random()); // an exponential waiting time with mean 1
-SB.hist = (c, x, y, w, h, bins, col, label) => {
-  const m = Math.max(1, ...bins);
-  c.fillStyle = "rgba(255,255,255,.85)";
-  c.fillRect(x, y, w, h);
-  c.strokeStyle = "#cbd5e0";
-  c.strokeRect(x, y, w, h);
+// graphs: plain paper, quiet axes, a few strong lines, book figures. In dark mode look.js turns
+// them, and these inks become the blue and the red of 3Blue1Brown on black
+SB.INK = {
+  axis: "#8a94a3",
+  number: "#5b6676",
+  text: "#1a202c",
+  blue: "#0079a0",
+  red: "#d93a2a",
+};
+SB.paper = (c, x, y, w, h) => {
+  c.fillStyle = "rgba(255,255,255,.93)";
+  c.strokeStyle = "#dbe3ea";
+  c.lineWidth = 1;
+  c.beginPath();
+  c.roundRect(x, y, w, h, 6);
+  c.fill();
+  c.stroke();
+};
+/** words on a graph: on its paper, so with nothing behind them */
+SB.note = (c, t, x, y, col = SB.INK.text, size = 13, align = "left") => {
+  c.font = `${size}px "STIX Two Text", "Cambria Math", Cambria, "Times New Roman", serif`;
+  c.textAlign = align;
   c.fillStyle = col;
-  const bw = w / bins.length;
+  c.fillText(t, x, y);
+  c.textAlign = "left";
+};
+SB.hist = (c, x, y, w, h, bins, col, label) => {
+  const m = Math.max(1, ...bins),
+    bw = w / bins.length;
+  SB.paper(c, x - 8, y - 6, w + 16, h + 14);
+  c.fillStyle = col;
   bins.forEach((b, i) => {
     const bh = ((h - 16) * b) / m;
-    c.fillRect(x + i * bw, y + h - bh, Math.max(1, bw - 0.5), bh);
+    c.fillRect(x + i * bw, y + h - bh, Math.max(1, bw - 1), bh);
   });
-  if (label) SB.text(c, label, x + 4, y + 12, "#4a5568", 11);
+  c.fillStyle = SB.INK.axis;
+  c.fillRect(x, y + h, w, 1);
+  if (label) SB.note(c, label, x, y + 9);
 };
 // a disc drawn with a soft highlight, used by most levels
 SB.disc = (c, x, y, r, col, ring) => {

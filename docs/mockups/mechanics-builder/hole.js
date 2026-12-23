@@ -587,10 +587,10 @@ window.Holes = (() => {
         r = Math.max(1, burst.r * m.scale),
         a = Math.max(0, 1 - Math.max(0, burst.t - 2.6) / 1.9),
         k = c.createRadialGradient(x, y, 0, x, y, r);
-      k.addColorStop(0, `rgba(255,255,255,${a})`);
-      k.addColorStop(0.7, `rgba(255,248,214,${0.97 * a})`);
-      k.addColorStop(0.95, `rgba(255,196,84,${0.85 * a})`);
-      k.addColorStop(1, "rgba(240,110,30,0)");
+      k.addColorStop(0, Look.own(`rgba(255,255,255,${a})`));
+      k.addColorStop(0.7, Look.own(`rgba(255,248,214,${0.97 * a})`));
+      k.addColorStop(0.95, Look.own(`rgba(255,196,84,${0.85 * a})`));
+      k.addColorStop(1, Look.own("rgba(240,110,30,0)"));
       c.save();
       c.fillStyle = k;
       c.beginPath();
@@ -632,7 +632,7 @@ window.Holes = (() => {
         k = Math.max(0.12, Math.min(1, b.at / b.r0)),
         s = Math.max(1, b.r * m.scale);
       c.globalAlpha = b.dim ?? 1;
-      c.fillStyle = b.col;
+      c.fillStyle = Look.own(b.col);
       // drawn out along the way it falls, and squeezed across it
       c.save();
       c.translate(px, py);
@@ -651,9 +651,9 @@ window.Holes = (() => {
       // what it gives off, brighter as it shrinks
       const g2 = 10 + 90 * hot,
         k = c.createRadialGradient(x, y, 0, x, y, g2);
-      k.addColorStop(0, `rgba(255,255,255,${0.25 + 0.75 * hot})`);
-      k.addColorStop(0.25, `rgba(150,190,255,${0.15 + 0.7 * hot})`);
-      k.addColorStop(1, "rgba(120,160,255,0)");
+      k.addColorStop(0, Look.own(`rgba(255,255,255,${0.25 + 0.75 * hot})`));
+      k.addColorStop(0.25, Look.own(`rgba(150,190,255,${0.15 + 0.7 * hot})`));
+      k.addColorStop(1, Look.own("rgba(120,160,255,0)"));
       c.fillStyle = k;
       c.beginPath();
       c.arc(x, y, g2, 0, 7);
@@ -663,16 +663,16 @@ window.Holes = (() => {
       // light that comes nearer than 2.6 r_s does not get away: that is the dark one sees
       const see = 2.598 * R,
         k = c.createRadialGradient(x, y, R, x, y, see * 1.25);
-      k.addColorStop(0, "rgba(10,12,18,1)");
-      k.addColorStop(0.72, "rgba(10,12,18,.93)");
-      k.addColorStop(0.8, "rgba(255,190,110,.75)");
-      k.addColorStop(1, "rgba(255,190,110,0)");
+      k.addColorStop(0, Look.own("rgba(10,12,18,1)"));
+      k.addColorStop(0.72, Look.own("rgba(10,12,18,.93)"));
+      k.addColorStop(0.8, Look.own("rgba(255,190,110,.75)"));
+      k.addColorStop(1, Look.own("rgba(255,190,110,0)"));
       c.fillStyle = k;
       c.beginPath();
       c.arc(x, y, see * 1.25, 0, 7);
       c.fill();
     }
-    c.fillStyle = "#05070c";
+    c.fillStyle = Look.own("#05070c");
     c.beginPath();
     c.arc(x, y, Math.max(3, R), 0, 7);
     c.fill();

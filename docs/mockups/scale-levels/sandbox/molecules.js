@@ -374,6 +374,8 @@
       this.settle = 0;
       this.vh = null;
       this.met = null;
+      this.fine = 1;
+      this.stuck = false;
       this.flashAt = this.flashed = this.count = this.bound = 0;
     },
     boxWalls() {
@@ -857,9 +859,16 @@
       this.cnt = cnt;
       return cnt;
     },
+    /**
+     * Puts the bonds back to their lengths along where they pointed before the step. False when it
+     * cannot: a bond that turned by nearly a right angle in one step has no such way back, and
+     * dividing by that angle's cosine would lose the atoms. The step is then taken again, shorter.
+     */
     shake(old) {
+      let off = 0; // the largest share by which a bond's squared length is wrong
       for (let it = 0; it < 60; it++) {
         let ok = true;
+        off = 0;
         for (const m of this.mols)
           for (const [i, j, d] of m.cons) {
             const a = this.a[i],
@@ -867,13 +876,16 @@
               rx = a.x - b.x,
               ry = a.y - b.y,
               diff = rx * rx + ry * ry - d * d;
+            off = Math.max(off, Math.abs(diff) / (d * d));
             if (Math.abs(diff) < 1e-10 * d * d) continue;
             ok = false;
             const ox = old[i][0] - old[j][0],
               oy = old[i][1] - old[j][1],
-              ia = 1 / AT[a.t].m,
+              along = rx * ox + ry * oy;
+            if (!(along > 0.05 * d * d)) return false;
+            const ia = 1 / AT[a.t].m,
               ib = 1 / AT[b.t].m,
-              g = diff / (2 * (ia + ib) * (rx * ox + ry * oy));
+              g = diff / (2 * (ia + ib) * along);
             a.x -= g * ox * ia;
             a.y -= g * oy * ia;
             b.x += g * ox * ib;
@@ -883,8 +895,9 @@
             b.vx += (g * ox * ib) / this.dt;
             b.vy += (g * oy * ib) / this.dt;
           }
-        if (ok) break;
+        if (ok) return true;
       }
+      return off < 1e-6;
     },
     rattleV() {
       for (let it = 0; it < 60; it++) {
@@ -1068,7 +1081,8 @@
     },
     // -------------------------------------------------- velocity Verlet with RATTLE, dt = 2 fs
     step(dtR) {
-      this.dt = 0.002;
+      this.fine ??= 1; // how much of the usual step a hard moment leaves
+      this.dt = 0.002 * this.fine;
       if (!this.a.length) return;
       if (this.flashAt && this.t >= this.flashAt) {
         this.flashAt = 0;
@@ -1079,7 +1093,7 @@
         // light atoms thrown out by a reaction are fast: no step may carry one past a neighbour
         let v2 = 1;
         for (const p of this.a) v2 = Math.max(v2, p.vx * p.vx + p.vy * p.vy);
-        this.dt = Math.min(0.002, 0.008 / Math.sqrt(v2));
+        this.dt = Math.min(0.002, 0.008 / Math.sqrt(v2)) * this.fine;
       }
       if (this.flashed > 0) this.flashed -= dtR;
       // time too short for a step waits for the next frame
@@ -1101,7 +1115,10 @@
           did = it;
           break;
         }
-        const old = bonds ? this.a.map((p) => [p.x, p.y]) : null;
+        const old = bonds
+            ? this.a.map((p) => [p.x, p.y, p.vx, p.vy, p.w, p.th])
+            : null,
+          lidWas = lid && [lid.v, lid.y1];
         for (const p of this.a) {
           const m = AT[p.t].m;
           p.vx += (p.fx / m) * (h / 2);
@@ -1120,7 +1137,27 @@
           lid.v += (a * h) / 2;
           lid.y1 = lid.y2 = lid.y1 + lid.v * h;
         }
-        if (bonds) this.shake(old);
+        if (bonds && !this.shake(old)) {
+          // nothing of this step stands, neither place nor speed nor clock
+          this.a.forEach((p, i) => {
+            const o = old[i];
+            [p.x, p.y, p.vx, p.vy] = o;
+            if (p.w !== undefined) [, , , , p.w, p.th] = o;
+          });
+          if (lid) [lid.v, lid.y1] = [lidWas[0], (lid.y2 = lidWas[1])];
+          this.forces();
+          this.fine /= 2;
+          this.easy = 0;
+          this.stuck = this.fine < 1e-4;
+          if (this.stuck) this.fine = 1e-4;
+          did = it;
+          break;
+        }
+        this.stuck = false;
+        if (this.fine < 1 && ++this.easy >= 50) {
+          this.fine = Math.min(1, 2 * this.fine);
+          this.easy = 0;
+        }
         this.forces();
         for (const p of this.a) {
           const m = AT[p.t].m;
@@ -1559,8 +1596,8 @@
             ]++;
         this.vh = (this.vh ?? bins).map((v, i) => 0.97 * v + 0.03 * bins[i]);
         const x0 = 10,
-          y0 = (SB.scr?.[1] ?? H) - 110,
-          w = 190,
+          y0 = (SB.scr?.[1] ?? H) - 146,
+          w = 236,
           hh = 90;
         SB.hist(
           c,
@@ -1569,14 +1606,14 @@
           w,
           hh,
           this.vh,
-          "rgba(49,130,206,.5)",
+          "#8cc4d6",
           `${t} speeds vs Maxwell–Boltzmann, ${T.toFixed(0)} K`
         );
         const N = cnt[t],
           dv = vmax / nb,
           mx = Math.max(1, ...this.vh);
-        c.strokeStyle = "#c53030";
-        c.lineWidth = 1.5;
+        c.strokeStyle = SB.INK.red;
+        c.lineWidth = 2;
         c.beginPath();
         for (let i = 0; i <= 60; i++) {
           const v = (i / 60) * vmax,
@@ -1593,8 +1630,8 @@
       if (SB.scr) [W, H] = SB.scr;
       const L = this.curvePts ?? [];
       if (L.length < 3) return;
-      const x0 = this.o.hist ? 262 : 48,
-        y0 = H - 62,
+      const x0 = this.o.hist ? 312 : 56,
+        y0 = H - 68,
         w = Math.min(230, W - x0 - 110),
         h = 90;
       let [a, b, lo, hi] = [Infinity, -Infinity, Infinity, -Infinity];
@@ -1606,9 +1643,8 @@
       }
       b = Math.max(b, a + 1);
       hi = Math.max(hi, lo + 0.1);
-      c.fillStyle = "rgba(255,255,255,.8)";
-      c.fillRect(x0 - 44, y0 - h - 16, w + 54, h + 36);
-      c.strokeStyle = "#2d3748";
+      SB.paper(c, x0 - 48, y0 - h - 20, w + 62, h + 42);
+      c.strokeStyle = SB.INK.axis;
       c.lineWidth = 1;
       c.beginPath();
       c.moveTo(x0, y0 - h);
@@ -1618,7 +1654,7 @@
       // averaged in slices of temperature, so the steps show through the jitter
       const n = 44,
         bin = Array.from({ length: n }, () => [0, 0]);
-      c.fillStyle = "rgba(49,130,206,.25)";
+      c.fillStyle = "rgba(0,121,160,.3)";
       for (const [T, u] of L) {
         const f = (T - a) / (b - a);
         c.fillRect(x0 + f * w - 1, y0 - ((u - lo) / (hi - lo)) * h - 1, 2, 2);
@@ -1626,7 +1662,7 @@
         bin[k][0] += u;
         bin[k][1]++;
       }
-      c.strokeStyle = "#c53030";
+      c.strokeStyle = SB.INK.red;
       c.lineWidth = 2;
       c.beginPath();
       bin.forEach(([u, m], k) => {
@@ -1637,18 +1673,34 @@
           );
       });
       c.stroke();
-      SB.text(
+      SB.note(
         c,
         "energy per molecule (kJ/mol)",
         x0 - 40,
         y0 - h - 5,
-        "#2d3748",
-        10
+        SB.INK.text,
+        13
       );
-      SB.text(c, hi.toFixed(1), x0 - 4, y0 - h + 12, "#718096", 10, "right");
-      SB.text(c, lo.toFixed(1), x0 - 4, y0, "#718096", 10, "right");
-      SB.text(c, `T: ${a.toFixed(0)} K`, x0, y0 + 14, "#718096", 10);
-      SB.text(c, `${b.toFixed(0)} K`, x0 + w, y0 + 14, "#718096", 10, "right");
+      SB.note(
+        c,
+        hi.toFixed(1),
+        x0 - 4,
+        y0 - h + 12,
+        SB.INK.number,
+        12,
+        "right"
+      );
+      SB.note(c, lo.toFixed(1), x0 - 4, y0, SB.INK.number, 12, "right");
+      SB.note(c, `T: ${a.toFixed(0)} K`, x0, y0 + 14, SB.INK.number, 12);
+      SB.note(
+        c,
+        `${b.toFixed(0)} K`,
+        x0 + w,
+        y0 + 14,
+        SB.INK.number,
+        12,
+        "right"
+      );
     },
     sides() {
       // with a divider: how many of each kind are on each side (Graham's law: rate ∝ 1/√m)
@@ -1714,7 +1766,7 @@
               `<tr><td>Debye length: how far a charge is felt</td><td class="num">${(1 / this.kappa).toPrecision(3)} nm</td></tr>`
             : ""
         }
-        <tr><td>time</td><td class="num">${this.t.toFixed(2)} ps</td></tr>${this.sides()}${this.drift()}</table>
+        <tr><td>time</td><td class="num">${this.t.toFixed(2)} ps</td></tr>${this.stuck ? `<tr><td colspan="2" class="note">The clock stands still: two atoms meet too hard for any step this can take. Cool them, or start again.</td></tr>` : ""}${this.sides()}${this.drift()}</table>
         <p class="note">Classical MD in a plane (a 2D slice of the real thing, so pressure is a force per length). Parameters: noble gases from viscosity data, methane, N₂, O₂ and alkanes from TraPPE, water rigid TIP3P (CHARMM), ions Joung–Cheatham. All pairs, no cutoff, dt = 2 fs. Atoms are classical: fine for these heavy atoms at room temperature, wrong for helium below about 20 K. A flat world melts and boils sooner than ours: argon near 48 K here, 84 K in space. Nothing tells a molecule its phase; the colours only read off its neighbours.</p>`;
     },
     eqs() {

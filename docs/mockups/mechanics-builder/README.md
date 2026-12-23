@@ -418,10 +418,18 @@ length, voltage, current, power, temperature, turning, and the energies of all m
   saves its probes, not what they read.
 - **Cursors** puts two times, A and B, on the graph. Drag them, or use the arrow keys. Every probe then says how much it changed between them and how fast on average, and says so if readings are missing between.
 - **Step**, or the full stop key, moves everything on by 10 ms and stops.
+- **Look**: after 3Blue1Brown's films, on black in dark mode and on white in light mode. A cursor stands on a reading, never between two.
 - **Are the steps small enough?** (under Analysis) runs the machines from now with the page's step, half of it and a quarter, beside the page. It gives an error only where halving makes the difference about 16 times smaller, as it must for this method, and where nothing touched, slipped or went slack. Elsewhere it gives only the difference it saw.
 - **Checked.** `node check-graphs.mjs`: the numbers against closed forms. 1 kg on 4 N/m against x = cos 2t: 6×10⁻¹⁴ m off after 9 s, frequency right to 10 digits.
   A capacitor of 400 µF filling through 1000 Ω: 2 µV off. A robot's wheel: its velocity adds up to its
   way to 5 digits. 4000 steps of the exam cart with 8 probes end in the same bits as without.
+
+## Light and dark, and what a number may be (2026-12-23)
+
+- One button by the levels (`../scale-levels/look.js`). Everything is drawn once, in ink on white; in dark the page turns it. A colour that has to be seen as it is goes through `Look.own`, a picture through `Look.picture`.
+- **Every property has a range** (`range.js`): its own, or that of its unit. A value outside is brought back and the page says so. Files are treated the same.
+- **The step follows the machine** (`stiff.ts`): 2880 a second, and 12 for each radian or decay of the fastest thing in it when that needs more.
+- The least bounce is 0.01: below that the damping of a hit has no end.
 
 ## Files
 
