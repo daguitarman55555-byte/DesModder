@@ -665,7 +665,9 @@
       const alone = !g && !o.T && !o.ramp && !o.edge && !o.K3;
       let owed = false;
       for (let it = 0; it < n; it++) {
-        const stop = performance.now() - t0 > (this.o.add ? 4 : 7);
+        // the last step that fits in the frame, judged by what one step has cost so far
+        const used = performance.now() - t0,
+          stop = used + (1.5 * used) / Math.max(1, it) > (this.o.add ? 6 : 8);
         for (const q of this.things) this.drive(q, h);
         this.wantBins = this.count % 8 === 0;
         const more = alone && it < n - 1 && !stop;
@@ -1932,12 +1934,20 @@
     }
   };
   /** Bose's sum Σ zᵏ/k² */
-  const g2 = (z) => {
+  const bose = (z) => {
     if (z > 0.995) return 1.6449 - (1 - z) * (1 - Math.log(1 - z + 1e-12));
     let s = 0,
       p = z;
     for (let k = 1; k < 14 && p > 1e-6; k++, p *= z) s += p / (k * k);
     return s;
+  };
+  // it is asked for in every cell of every picture, so it is read from a table; near 1 it is steep
+  const G2 = Float64Array.from({ length: 1025 }, (_, i) => bose(i / 1024));
+  const g2 = (z) => {
+    if (z > 0.97) return bose(z);
+    const u = z * 1024,
+      i = u | 0;
+    return G2[i] + (u - i) * (G2[i + 1] - G2[i]);
   };
 
   // ------------------------------------------------------------ examples
