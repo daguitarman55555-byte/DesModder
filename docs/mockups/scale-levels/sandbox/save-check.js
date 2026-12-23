@@ -1,6 +1,6 @@
 /*
  * Is a level from a file whole? Asked before anything on the page is touched, by the levels' page
- * and by the builder. LevelFile.wrong(key, d) says what is wrong with it, or "".
+ * and by the builder. LevelFile.wrong(d, key) says what is wrong with it, or "".
  */
 var LevelFile = (() => {
   const VERSION = 1;
@@ -32,10 +32,81 @@ var LevelFile = (() => {
     return "";
   }
 
-  function wrong(d) {
+  /** files had no version at first; since then it is a whole number from 1 on */
+  const version = (v, top = VERSION) =>
+    v === undefined || (Number.isInteger(v) && v >= 1 && v <= top)
+      ? ""
+      : Number.isInteger(v) && v > top
+        ? "it is from a newer version"
+        : "its version is damaged";
+  const KIND = { Float64Array, Float32Array };
+  const list = (x) => {
+    if (!KIND[x.t]) return null;
+    const s = atob(x.d),
+      b = new Uint8Array(s.length);
+    for (let i = 0; i < b.length; i++) b[i] = s.charCodeAt(i);
+    return new KIND[x.t](b.buffer);
+  };
+
+  /*
+   * The quantum line. Its wave means something only together with its grid: 2048 cells of a box as
+   * wide as the view. A changed cell width would change every probability and leave the wave
+   * looking the same, so a file whose parts disagree is refused; nothing is scaled to make it fit.
+   */
+  const CELLS = 2048,
+    BOHR = 5.29177210903e-11; // m
+  function bond(top, all) {
+    const get = (k) =>
+        plain(top[k]) && "r" in top[k] ? all[top[k].r] : top[k],
+      near = (a, b) => number(a) && Math.abs(a - b) <= 1e-9 * Math.abs(b);
+    if (!number(top.view) || top.view <= 0)
+      return "the width of its box is damaged";
+    const L = top.view / BOHR,
+      dx = L / CELLS;
+    if (top.L !== undefined && !near(top.L, L))
+      return "the width of its box does not fit its view";
+    if (top.dx !== undefined && !near(top.dx, dx))
+      return "its cells do not fill its box";
+    const line = (k) => {
+      const x = get(k);
+      return plain(x) && KIND[x.t] ? list(x) : null;
+    };
+    if (top.x !== undefined) {
+      const x = line("x");
+      if (
+        x?.length !== CELLS ||
+        !x.every((v, i) => Math.abs(v + L / 2 - (i + 0.5) * dx) < 1e-6 * L)
+      )
+        return "its points do not lie along its box";
+    }
+    let total = 0;
+    if (top.re !== undefined || top.im !== undefined) {
+      const re = line("re"),
+        im = line("im");
+      if (re?.length !== CELLS || im?.length !== CELLS)
+        return "its wave has another length";
+      for (let i = 0; i < CELLS; i++) total += re[i] ** 2 + im[i] ** 2;
+      total *= dx;
+      // less than 1 is right: some of it was absorbed. More than that cannot be
+      if (!(total <= 1.001)) return "its wave holds more than one particle";
+    }
+    for (const k of ["t", "owe", "left"])
+      if (top[k] !== undefined && !number(top[k]))
+        return "its clock is damaged";
+    const share = (x) =>
+      x === undefined || (number(x) && x > -1e-9 && x < 1.001);
+    if (![top.absL, top.absR, top.absM].every(share))
+      return "what it counted is damaged";
+    const led = get("led");
+    if (led?.o && !["w", "L", "R", "M", "other"].every((k) => share(led.o[k])))
+      return "its record of measurements is damaged";
+    return "";
+  }
+
+  function wrong(d, key) {
     if (!plain(d)) return "it is not a level";
-    if (d.v !== undefined && !(d.v <= VERSION))
-      return "it is from a newer version";
+    const no = version(d.v);
+    if (no) return no;
     if ("joint" in d) return joint(d.joint);
     const { all, top } = d;
     if (!Array.isArray(all) || !plain(top)) return "its contents are missing";
@@ -67,6 +138,9 @@ var LevelFile = (() => {
           // not text of that kind: bytes stays −1
         }
         if (!n || bytes < 0 || bytes % n) return "a list of numbers is damaged";
+        // no level ever keeps such a one in a list
+        if (list(x)?.some((v) => !Number.isFinite(v)))
+          return "a list has something in it that is not a number";
       } else if ("a" in x) {
         if (!Array.isArray(x.a)) return "a list in it is damaged";
         x.a.forEach(value);
@@ -86,7 +160,7 @@ var LevelFile = (() => {
       if (bad) return bad;
     }
     values(top);
-    return bad;
+    return bad || (key === "bond" ? bond(top, all) : "");
   }
-  return { VERSION, wrong };
+  return { VERSION, version, wrong };
 })();

@@ -144,7 +144,36 @@ const spoil = {
   "a piece of no kind": (d) => (d.all[d.all[d.top.pieces.r].a[0].r].o.k = "zz"),
   "cut short": (d) => (d.all.length = 2),
   "a joint level": (d) => ((d.joint = {}), 0),
+  // the wave means something only together with its grid
+  "points cut short": (d) => numbers(d, "x", (x) => x.slice(0, 100)),
+  "points somewhere else": (d) => numbers(d, "x", (x) => x.map((v) => v * 1.5)),
+  "points in another order": (d) => numbers(d, "x", (x) => x.reverse()),
+  "wider cells": (d) => (d.top.dx *= 2),
+  "another box": (d) => (d.top.L *= 2),
+  "another view": (d) => (d.top.view *= 2),
+  "no width": (d) => (d.top.view = 0),
+  "a view below nothing": (d) => (d.top.view = -4e-9),
+  "a wave that is not a number": (d) =>
+    numbers(d, "re", (x) => ((x[7] = NaN), x)),
+  "an infinite wave": (d) => numbers(d, "im", (x) => ((x[7] = Infinity), x)),
+  "two particles in one wave": (d) =>
+    ["re", "im"].forEach((k) => numbers(d, k, (x) => x.map((v) => 1.5 * v))),
+  "a share below nothing": (d) => (d.top.absL = -0.5),
+  "a share above all": (d) => (d.top.absM = 2),
+  "a clock that is not a number": (d) => (d.top.t = { n: "NaN" }),
+  "version “1” as text": (d) => (d.v = "1"),
+  "version null": (d) => (d.v = null),
+  "version −1": (d) => (d.v = -1),
+  "version 0": (d) => (d.v = 0),
+  "version ½": (d) => (d.v = 0.5),
+  "version true": (d) => (d.v = true),
 };
+function numbers(d, k, how) {
+  const x = d.all[d.top[k].r],
+    raw = Uint8Array.from(atob(x.d), (c) => c.charCodeAt(0)),
+    out = new Uint8Array(how(new Float64Array(raw.buffer)).buffer);
+  x.d = btoa(Array.from(out, (c) => String.fromCharCode(c)).join(""));
+}
 for (const [what, how] of Object.entries(spoil)) {
   const d = J(file),
     was = JSON.stringify(SB.pack("bond"));
@@ -157,6 +186,41 @@ for (const [what, how] of Object.entries(spoil)) {
   }
   ok(`${what}: refused`, threw, "it opened");
   ok(`${what}: nothing changed`, JSON.stringify(SB.pack("bond")) === was);
+}
+
+// ---------------------------------------------------------------- opened, it goes on as it was
+{
+  SB.unpack("bond", J(file));
+  const go = () => {
+    for (let i = 0; i < 50; i++) b.step(1 / 60);
+    return [Array.from(b.re), Array.from(b.im), b.t, b.norm()];
+  };
+  const one = go();
+  // the same run, once never saved and once saved and opened on the way
+  const half = J(SB.pack("bond")),
+    straight = go();
+  SB.unpack("bond", half);
+  ok(
+    "saved on the way: the run ends the same",
+    JSON.stringify(go()) === JSON.stringify(straight)
+  );
+  const lean = J(file);
+  for (const k of ["x", "dx", "L"]) delete lean.top[k];
+  SB.unpack("bond", lean);
+  ok(
+    "the grid is made from the view",
+    b.dx === b.view / 5.29177210903e-11 / 2048
+  );
+  ok(
+    "opened again it does the same, bit for bit",
+    JSON.stringify(go()) === JSON.stringify(one)
+  );
+  ok("time went by", one[2] > file.top.t, one[2]);
+  ok(
+    "and it is still at most one particle",
+    one[3] > 0 && one[3] < 1 + 1e-9,
+    one[3]
+  );
 }
 console.log(`${good} right, ${bad} wrong`);
 process.exit(bad ? 1 : 0);

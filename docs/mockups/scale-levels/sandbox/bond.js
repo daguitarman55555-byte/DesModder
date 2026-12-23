@@ -83,6 +83,9 @@
   };
   Object.assign(PIECE, SB.more?.bond.pieces);
   Object.assign(MASS, SB.more?.bond.masses);
+  /** the middles of N equal cells of a box from −L/2 to L/2 */
+  const points = (L) =>
+    Float64Array.from({ length: N }, (_, i) => -L / 2 + (i + 0.5) * (L / N));
   const BO = {
     name: "Bond",
     view: 4e-9,
@@ -167,10 +170,7 @@
     grid() {
       this.L = this.view / A0;
       this.dx = this.L / N;
-      this.x = Float64Array.from(
-        { length: N },
-        (_, i) => -this.L / 2 + (i + 0.5) * this.dx
-      );
+      this.x = points(this.L);
       this.re = new Float64Array(N);
       this.im = new Float64Array(N);
       this.fresh();
@@ -184,7 +184,15 @@
       this.pieces = [];
       this.grid();
     },
+    /*
+     * From a file. What counts is the box, the wave on it, the counters and the pieces; the line of
+     * points and all that is worked out from it are made again here, never taken from the file.
+     * That the wave fits this box was asked before (save-check.js).
+     */
     opened() {
+      this.L = this.view / A0;
+      this.dx = this.L / N;
+      this.x = points(this.L);
       const no = this.pieces.find((p) => !Object.hasOwn(PIECE, p?.k));
       if (no) throw Error("a piece in it is not known here");
       this.build();

@@ -61,9 +61,11 @@ The graphs are the newest part (`scope.js`: probes, an oscilloscope, phase portr
 
 **E. Additions.** What physics, parts, sensors, examples or links between levels are missing? Rank them by value against effort. For each one, name the governing equation, a method fast enough for 60 fps, and a test with a known answer.
 
+The last audit is answered task by task in `mechanics-builder/THIRD_AUDIT_RESULTS.md`, with what was not tested.
+
 ## What you can run
 
-- `node check-robots.mjs`, `check-robots-body.mjs`, `check-stuff.mjs`, `check-burn.mjs`, `check-maker.mjs`, `check-pc16.mjs`, `check-parts.mjs` and `check-precise.mjs` in `mechanics-builder/`, and `node check-elements.mjs` and `check-saves.mjs` in `scale-levels/sandbox/`. They need no network.
+- `node check-robots.mjs`, `check-robots-body.mjs`, `check-stuff.mjs`, `check-burn.mjs`, `check-maker.mjs`, `check-pc16.mjs`, `check-parts.mjs`, `check-precise.mjs` and `check-graphs.mjs` in `mechanics-builder/`, and `node check-elements.mjs` and `check-saves.mjs` in `scale-levels/sandbox/`. They need no network.
 - The pages need a local web server and the internet (Desmos and KaTeX load from their own sites). If your environment blocks that, say so and review by reading.
 
 ## How to answer

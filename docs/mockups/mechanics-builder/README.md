@@ -93,8 +93,8 @@ Rafael asked for: art closer to the sheets; every component drawn; electric and 
 
 ### New parts
 
-- Pulley + rope (Atwood); a disk pulley has inertia ¼M.
-- Gear pair: disks with inertia ¼(m_a + m_b)r_b², an optional torsion spring, and pendulums on the driven gear.
+- Pulley + rope (Atwood); a disk pulley (I = ½MR²) adds ¼Mẏ² to the kinetic energy, ẏ being the rope's speed.
+- Gear pair: two disks that add ¼(m_a + m_b)r_b²ψ̇² to the kinetic energy (each I = ½mr²), an optional torsion spring, and pendulums on the driven gear.
 - Point charges: Coulomb pairs, on a body or fixed.
 - Capacitor plates: a uniform E, as the potential −qE·r.
 - Coil: a uniform B, through L += ½qB(xẏ − yẋ).
@@ -397,14 +397,20 @@ length, voltage, current, power, temperature, turning, and the energies of all m
 
 - **When it reads.** After every step of the physics, with that step's own time (960 to 2880 a second).
   Bars and robots take steps of their own just after; they are read there and laid between those times
-  on straight lines. What is worked out once a picture (water, gas) says “read once a picture”.
+  on straight lines. What is worked out once a picture (water, gas) says so, and so do the others, in the list and in the CSV.
+  Where nothing was read there is a gap: nothing is made up before the first reading or across a missing one.
 - **Views.** Over time, one lane for each unit; **hold still**, a sweep that starts where the first
   probe rises through its middle; **one against the other**, for phase portraits. After Reset the run
-  before stays behind, pale. Point at a graph to read it. **Save as CSV** gives every sample.
-- **Numbers.** Mean and rms are integrals over time, not averages of samples. The frequency is counted
-  from the first rise through the middle to the last, each found between two samples.
-- **Kept:** the last 180,000 samples, about a minute at the finest steps. Older ones go.
-- **Checked.** 1 kg on 4 N/m against x = cos 2t: 6×10⁻¹⁴ m off after 9 s, frequency right to 10 digits.
+  before stays behind, pale. Choose which probe goes up and which across. Point at a graph to read it. **CSV**
+  gives every reading still kept. Drag the top edge, or use the arrow keys on it, for the height.
+- **Numbers.** Over exactly the time that is shown, cut between readings where its edges fall. Mean and rms
+  are integrals over time, not averages of samples. The frequency is counted from the first rise through
+  the middle to the last, within unbroken stretches. With gaps it says over how much of the time.
+- **Velocity** of a machine part is (∂r/∂q)·q̇, differentiated by formula.
+- **The energies** are those of the machines in one set of equations: not circuits, water, gas, bars or robots.
+- **Kept:** the last 180,000 readings, about a minute at the finest steps. Older ones go. Saving a system
+  saves its probes, not what they read.
+- **Checked.** `node check-graphs.mjs`: the numbers against closed forms. 1 kg on 4 N/m against x = cos 2t: 6×10⁻¹⁴ m off after 9 s, frequency right to 10 digits.
   A capacitor of 400 µF filling through 1000 Ω: 2 µV off. A robot's wheel: its velocity adds up to its
   way to 5 digits. 4000 steps of the exam cart with 8 probes end in the same bits as without.
 

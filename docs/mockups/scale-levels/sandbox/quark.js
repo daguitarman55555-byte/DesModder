@@ -833,6 +833,8 @@
       this.log.length = Math.min(this.log.length, 6);
     },
     put(p, x, y, px = 0, py = 0) {
+      // nothing without mass can stand still: it goes at the speed of light, whatever its energy
+      if (!p.m && !px && !py) px = 0.5;
       Object.assign(p, { x, y, px, py, trail: [] });
       if (p.k === "had") inside(p);
       p.dies = this.lifeOf(p) < 3e-22 ? this.t + this.gone(p) : Infinity;
@@ -922,9 +924,7 @@
       } else if (k[0] === "q" && Q[k[1]]) msg = this.loneQuark(k[1], an, X, Y);
       else if (k === "ee") msg = this.collide(X, Y);
       else if (FREE[k]) {
-        const p = mkFree(k, an);
-        if (!p.m && !px && !py) this.put(p, X, Y, 0.5, 0);
-        else this.put(p, X, Y, px, py);
+        this.put(mkFree(k, an), X, Y, px, py);
       }
       this.E0 = this.energy();
       return msg;

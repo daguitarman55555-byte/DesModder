@@ -153,7 +153,7 @@ const Ease = (() => {
     return Object.keys(out).length ? out : undefined;
   }
   let levelsWait = null; // from a file, until the levels' page has loaded
-  function openLevels(d, was) {
+  function openLevels(d, back) {
     levelsWait = d ?? null;
     if (!d) return;
     window.levelSB(true);
@@ -166,8 +166,8 @@ const Ease = (() => {
             L.unpack(k, d[k]);
           } catch (e) {
             console.warn("level:", k, e);
-            if (was) {
-              open(JSON.parse(was));
+            if (back) {
+              back();
               toast("A level in this file is damaged, so nothing was changed.");
               return;
             }
@@ -209,7 +209,8 @@ const Ease = (() => {
     note: presetNote,
     graphs: Scope.save(),
   });
-  function open(d, was) {
+  /** back: what puts everything as it was, should one of the levels turn out damaged */
+  function open(d, back) {
     if (d?.is !== "mechanics-builder" || !d.parts || !d.ckt)
       throw Error("not a system of this builder");
     if (env.lent) setAir(...env.lent);
@@ -237,7 +238,7 @@ const Ease = (() => {
     Scope.open(d.graphs);
     fitBounds(d.view);
     renderPanel();
-    openLevels(d.levels, was);
+    openLevels(d.levels, back);
     now = null;
     past.length = next.length = 0;
     mark();
@@ -267,8 +268,8 @@ const Ease = (() => {
   function wrong(d) {
     if (d?.is !== "mechanics-builder" || !d.parts || !d.ckt)
       return "This file is not a system of this builder.";
-    if (d.version > 1)
-      return "This file is from a newer version of the builder.";
+    const old = LevelFile.version(d.version, 1);
+    if (old) return `This file cannot be opened: ${old}.`;
     const number = (x) => typeof x === "number" && Number.isFinite(x),
       ps = JSON.parse(d.parts),
       c = JSON.parse(d.ckt),
@@ -288,24 +289,83 @@ const Ease = (() => {
         if (!Circuit.PARTS[q?.type])
           return `This file has a part that is not known here: ${q?.type}.`;
     for (const [k, l] of Object.entries(d.levels ?? {})) {
-      const no = l && LevelFile.wrong(l);
+      const no = l && LevelFile.wrong(l, k);
       if (no) return `This file is damaged at the level “${k}”: ${no}.`;
     }
+    // what holds it together: a place for each thing named, and equations that can be written
+    const ids = new Set(ps.map((p) => p.id)),
+      st = JSON.parse(d.state);
+    if (ids.size !== ps.length || ps.some((p) => typeof p.id !== "string"))
+      return "This file is damaged: two of its parts have one name.";
+    for (const p of ps)
+      for (const o of [p.parent, p.other])
+        if (o && !ids.has(o))
+          return "This file is damaged: a part hangs on one that is not in it.";
+    for (const s of Object.values(st))
+      if (!number(s?.q) || !number(s?.w))
+        return "This file is damaged: a place or a speed is not a number.";
+    if (!["g", "air", "wind"].every((k) => number(d.env?.[k])))
+      return "This file is damaged: its surroundings are not whole.";
+    if (d.view?.length !== 4 || !d.view.every(number) || !number(d.nextId))
+      return "This file is damaged.";
+    for (const s of sheets) {
+      const has = new Set(s.comps.map((q) => q.id));
+      if (
+        !Array.isArray(s.wires) ||
+        s.wires.some((W) => !has.has(W?.[0]?.[0]) || !has.has(W?.[1]?.[0]))
+      )
+        return "This file is damaged: a wire ends at nothing.";
+    }
+    E.program(E.derive(modern(ps), d.env.g, { ...env, ...d.env }));
     return "";
   }
+  /**
+   * The running session, by hand: the motion as it is this moment, its clock and books, what was
+   * measured, and the steps back. What comes back puts the system there again, for when a file
+   * turns out damaged after the page was already cleared.
+   */
+  function hold() {
+    const text = JSON.stringify(whole()),
+      live = [q, w].map((x) => Float64Array.from(x)),
+      books = [t, E0, Win, Wloss],
+      mem = new Map(ckt.comps.map((c) => [c.id, c.S])),
+      clock = ckt.board?.t,
+      steps = [past.slice(), next.slice(), now],
+      graphs = Scope.hold(),
+      was = { playing, selected, sel: [...ckt.sel] };
+    return () => {
+      open(JSON.parse(text));
+      live.forEach((x, i) => (i ? w : q).set(x));
+      [t, E0, Win, Wloss] = books;
+      P.clock.t = t;
+      P.setTime(t);
+      for (const c of ckt.comps) if (mem.get(c.id)) c.S = mem.get(c.id);
+      rewire();
+      if (ckt.board && clock) ckt.board.t = clock;
+      past.splice(0, Infinity, ...steps[0]);
+      next.splice(0, Infinity, ...steps[1]);
+      now = steps[2];
+      selected = was.selected;
+      for (const id of was.sel) ckt.sel.add(id);
+      graphs();
+      playing = was.playing;
+      syncPlay();
+      renderPanel();
+    };
+  }
   const tryOpen = (text) => {
-    let was = null;
+    let back = null;
     try {
       const d = JSON.parse(text),
         no = wrong(d);
       if (no) return toast(no);
-      was = JSON.stringify(whole());
-      open(d, was);
+      back = hold();
+      open(d, back);
     } catch (e) {
       console.warn("open:", e);
       toast("This file could not be opened as a system.");
       // what was on the sheet comes back
-      if (was) open(JSON.parse(was));
+      back?.();
     }
   };
   let lastWait = 0;

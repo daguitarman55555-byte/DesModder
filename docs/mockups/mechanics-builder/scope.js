@@ -5,7 +5,8 @@
  * changes nothing in the system.
  * Machines and circuits step together and give the graphs their times. Bars and robots take steps
  * of their own just after: they are read there, and laid between those times on straight lines. What
- * is worked out once a picture (water, gas, heat outside a circuit) is read once a picture, and says so.
+ * is worked out once a picture (water, gas, heat outside a circuit) is read once a picture. Both say so.
+ * Where nothing was read there is nothing: no value is made up before the first or across a gap.
  */
 const Scope = (() => {
   const $ = (id) => document.getElementById(id);
@@ -47,25 +48,13 @@ const Scope = (() => {
   const SLOT_UNIT = { Q: "C" };
   const has = (id) => !!N?.pos.get(id);
   const Z = new Float64Array(64);
-  /** where a machine part is, and how fast it goes there: dr/dt = (∂r/∂q)·q̇ */
+  /** where a machine part is, and how fast it goes there: dr/dt = (∂r/∂q)·q̇, by formula */
   function motion(id) {
-    const f = N.pos.get(id);
-    let a, b;
-    const EPS = 1e-5;
+    const f = N.pos.get(id),
+      u = N.vel.get(id);
     return {
       place: (k) => f[k](q, w, Z, N.p),
-      speed(k) {
-        if (a?.length !== q.length) {
-          a = new Float64Array(q.length);
-          b = new Float64Array(q.length);
-        }
-        // over a time so short that the difference is good to ten digits
-        for (let i = 0; i < q.length; i++) {
-          a[i] = q[i] + EPS * w[i];
-          b[i] = q[i] - EPS * w[i];
-        }
-        return (f[k](a, w, Z, N.p) - f[k](b, w, Z, N.p)) / (2 * EPS);
-      },
+      speed: (k) => u[k](q, w, Z, N.p),
     };
   }
   const energy = () => (N.n ? N.E(q, w, w, N.p) : 0);
@@ -242,7 +231,7 @@ const Scope = (() => {
   const same = (a, b) => a.kind === b.kind && a.id === b.id && a.pin === b.pin;
   /** what it is on, in words */
   function whose(of) {
-    if (of.kind === "whole") return "the whole system";
+    if (of.kind === "whole") return "all machines";
     if (of.kind === "wire") return "wire";
     if (of.kind === "part") {
       const p = byId(of.id);
@@ -293,6 +282,8 @@ const Scope = (() => {
     for (const p of list) {
       p.k = 0;
       p.t = null;
+      p.m = p.r = null;
+      if (p.row) p.row.textContent = "no reading";
     }
   };
   /** a new run: the one before stays, pale, behind it */
@@ -326,17 +317,36 @@ const Scope = (() => {
 
   /** after each step of the physics, at that step's time */
   function step(t) {
-    if (!list.length) return;
+    if (!list.length || !Number.isFinite(t)) return;
     if (t < last) again();
+    // times only go up: a moment read twice keeps the later reading
+    const twice = n && t === last;
+    if (twice) n--;
     last = t;
     const k = n % KEEP;
     T[k] = t;
-    for (const p of list) p.d[k] = p.how === "step" ? value(p) : NaN;
+    for (const p of list)
+      if (p.how === "step") p.d[k] = value(p);
+      else if (!twice) p.d[k] = NaN;
     n++;
+  }
+  /**
+   * How a run starts, before its first step. A machine's place and speed are known then; a
+   * circuit's voltages are not, until it has been solved once.
+   */
+  function first(t) {
+    if (!list.length || (n && t >= last)) return;
+    if (n) again();
+    last = t;
+    T[0] = t;
+    for (const p of list)
+      p.d[0] = p.of.kind === "part" || p.of.kind === "whole" ? value(p) : NaN;
+    n = 1;
   }
   function value(p) {
     try {
-      return p.read();
+      const v = p.read();
+      return Number.isFinite(v) ? v : NaN;
     } catch {
       return NaN; // what it was on is gone
     }
@@ -351,15 +361,23 @@ const Scope = (() => {
       )
         lay(p, last - back, value(p));
   }
+  /**
+   * A reading v at time t, put on the times of the graphs: at its own time it stands as it is, and
+   * between two readings there is a straight line. Before the first one, and next to a missing one,
+   * nothing is known and nothing is written.
+   */
   function lay(p, t, v) {
     if (p.t !== null && t < p.t) return;
-    p.k = Math.max(p.k, n - KEEP);
+    p.k = Math.max(Math.min(p.k, n), n - KEEP);
+    const line = p.t !== null && t > p.t && Number.isFinite(v - p.v);
     for (; p.k < n && T[p.k % KEEP] <= t + 1e-9; p.k++) {
       const s = T[p.k % KEEP];
       p.d[p.k % KEEP] =
-        p.t === null || t - p.t < 1e-12
+        Math.abs(s - t) <= 1e-9
           ? v
-          : p.v + ((v - p.v) * (s - p.t)) / (t - p.t);
+          : line
+            ? p.v + ((v - p.v) * (s - p.t)) / (t - p.t)
+            : NaN;
     }
     p.t = t;
     p.v = v;
@@ -378,61 +396,125 @@ const Scope = (() => {
     return a;
   }
   /**
-   * Over samples a…b. Mean and effective value are integrals over time (trapezoids), since the
-   * steps need not be equal. The frequency is that of its rises through the middle: from the first
-   * to the last of them, each found between two samples; a wobble smaller than a tenth of the
-   * swing does not count.
+   * Over samples a…b, but only what lies from t0 to t1. The graph is straight between two readings
+   * next to each other, and mean and effective value are its exact integrals, cut at t0 and t1.
+   * Where a reading is missing nothing is counted; `part` is the share of the time that was. The
+   * frequency is that of the rises through the middle: from the first to the last in each unbroken
+   * stretch, never across a gap. A wobble smaller than a tenth of the swing does not count.
    */
-  function numbers(p, a, b) {
-    let min = Infinity,
-      max = -Infinity;
-    for (let i = a; i < b; i++) {
-      const v = p.d[slot(i)];
-      if (v < min) min = v;
-      if (v > max) max = v;
-    }
-    if (!(max >= min)) return null;
-    let s = 0,
+  function numbers(p, a, b, t0 = -Infinity, t1 = Infinity) {
+    let low = Infinity, // of all readings, for the axis
+      high = -Infinity,
+      at = -1,
+      min = Infinity, // of what is counted
+      max = -Infinity,
+      s = 0,
       s2 = 0,
       time = 0;
+    const cut = (i) => {
+      const ta = T[slot(i - 1)],
+        tb = T[slot(i)],
+        u = p.d[slot(i - 1)],
+        v = p.d[slot(i)];
+      l = Math.max(ta, t0);
+      r = Math.min(tb, t1);
+      whole = Number.isFinite(v - u) && tb > ta;
+      if (!whole || !(r > l)) return false;
+      A = l === ta ? u : u + ((v - u) * (l - ta)) / (tb - ta);
+      B = r === tb ? v : u + ((v - u) * (r - ta)) / (tb - ta);
+      return true;
+    };
+    let l, r, A, B, whole;
+    for (let i = a; i < b; i++) {
+      const v = p.d[slot(i)];
+      if (Number.isFinite(v)) {
+        if (v < low) low = v;
+        if (v > high) high = v;
+        at = i;
+      }
+      if (i === a || !cut(i)) continue;
+      const h = r - l;
+      s += (h * (A + B)) / 2;
+      s2 += (h * (A * A + A * B + B * B)) / 3;
+      time += h;
+      if (A < min) min = A;
+      if (B < min) min = B;
+      if (A > max) max = A;
+      if (B > max) max = B;
+    }
+    if (at < 0) return null;
+    const out = {
+      now: p.d[slot(at)],
+      end: at,
+      low,
+      high,
+      min: null,
+      max: null,
+      mean: null,
+      rms: null,
+      f: null,
+      last: null,
+      part: 0,
+    };
+    if (!time) return out;
     const mid = (min + max) / 2,
       band = 0.05 * (max - min);
     let armed = false,
       first = null,
       end = null,
-      rises = -1;
-    for (let i = a + 1; i < b; i++) {
-      const u = p.d[slot(i - 1)],
-        v = p.d[slot(i)],
-        t0 = T[slot(i - 1)],
-        h = T[slot(i)] - t0;
-      if (u !== u || v !== v) continue;
-      s += ((u + v) / 2) * h;
-      s2 += ((u * u + u * v + v * v) / 3) * h;
-      time += h;
-      if (v < mid - band) armed = true;
-      if (armed && u < mid && v >= mid) {
-        const at = t0 + (h * (mid - u)) / (v - u);
-        first ??= at;
-        end = at;
-        rises++;
+      rises = 0,
+      cycles = 0,
+      over = 0;
+    const close = () => {
+      if (rises > 1) {
+        cycles += rises - 1;
+        over += end - first;
       }
-      if (v > mid + band) armed = false;
-    }
-    const size = Math.max(Math.abs(min), Math.abs(max));
-    let now = b - 1; // the last steps may not be read yet
-    while (now > a && p.d[slot(now)] !== p.d[slot(now)]) now--;
-    return {
-      now: p.d[slot(now)],
-      end: now,
+      armed = false;
+      first = null;
+      rises = 0;
+    };
+    if (max - min > 1e-9 * Math.max(Math.abs(min), Math.abs(max)))
+      for (let i = a + 1; i < b; i++) {
+        if (!cut(i)) {
+          if (!whole) close();
+          continue;
+        }
+        if (A < mid - band || B < mid - band) armed = true;
+        if (armed && A < mid && B >= mid) {
+          end = l + ((r - l) * (mid - A)) / (B - A);
+          first ??= end;
+          rises++;
+        }
+        if (B > mid + band) armed = false;
+      }
+    close();
+    const from = Math.max(t0, T[slot(0)]),
+      to = Math.min(t1, T[slot(len() - 1)]);
+    return Object.assign(out, {
       min,
       max,
-      mean: time ? s / time : min,
-      rms: time ? Math.sqrt(s2 / time) : Math.abs(min),
-      f: rises > 0 && max - min > 1e-9 * size ? rises / (end - first) : null,
+      mean: s / time,
+      rms: Math.sqrt(s2 / time),
+      f: over > 0 ? cycles / over : null,
       last: end,
-    };
+      part: Math.min(1, time / (to - from)),
+    });
   }
+  /** the lowest, the highest and the last reading of a…b, for the axis */
+  function range(p, a, b) {
+    let low = Infinity,
+      high = -Infinity,
+      end = -1;
+    for (let i = a; i < b; i++) {
+      const v = p.d[slot(i)];
+      if (v < low) low = v;
+      if (v > high) high = v;
+      if (v === v) end = i;
+    }
+    return end < 0 ? null : { low, high, end };
+  }
+  let told = 0; // when the numbers were last worked out
   const say = (v, unit) => {
     if (v === null || v === undefined || v !== v) return "—";
     const a = Math.abs(v);
@@ -444,6 +526,13 @@ const Scope = (() => {
   };
 
   // ---------------------------------------------------------------- the box under the page
+  // a robot or a bar is read at its own steps; what is known once a picture, once a picture
+  const HOW = {
+    step: "",
+    robot: "read at its own steps, straight lines between",
+    frame: "read at its own steps, straight lines between",
+    picture: "read once a picture, straight lines between",
+  };
   const box = el("section");
   box.id = "scope";
   box.hidden = true;
@@ -452,9 +541,11 @@ const Scope = (() => {
     <button data-do="add">+ Probe</button>
     <label>width <select data-do="span"></select></label>
     <label title="each sweep starts where the first probe's value rises through its middle, so a repeating curve stands still"><input type="checkbox" data-do="still"> hold still</label>
-    <label title="the second probe over the first, instead of over time"><input type="checkbox" data-do="pair"> one against the other</label>
+    <label title="one probe over another, instead of over time"><input type="checkbox" data-do="pair"> one against the other</label>
+    <label data-xy>up <select data-do="up" aria-label="the probe that goes up"></select></label>
+    <label data-xy>across <select data-do="across" aria-label="the probe that goes across"></select></label>
     <span></span>
-    <button data-do="csv" title="every sample, for a spreadsheet">Save as CSV</button>
+    <button data-do="csv" title="save every reading still kept, for a spreadsheet. The newest 180,000 are; older ones are gone. Saving the system saves the probes, not their readings.">CSV</button>
     <button data-do="wipe">Clear</button>
     <button data-do="shut" aria-label="Close the graphs">×</button></header>
     <div class="sbody"><canvas></canvas><div class="slist"></div></div>`;
@@ -470,7 +561,13 @@ const Scope = (() => {
   act("span").value = span;
   act("span").onchange = (e) => (span = +e.target.value);
   act("still").onchange = (e) => (still = e.target.checked);
-  act("pair").onchange = (e) => (pair = e.target.checked);
+  act("pair").onchange = (e) => {
+    pair = e.target.checked;
+    drawList();
+  };
+  let xy = [0, 1]; // which probe goes across, and which up
+  act("across").onchange = (e) => (xy[0] = +e.target.value);
+  act("up").onchange = (e) => (xy[1] = +e.target.value);
   act("shut").onclick = () => show(false);
   act("wipe").onclick = () => {
     forget();
@@ -488,13 +585,20 @@ const Scope = (() => {
     a.download = "graphs.csv";
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    toast(
+      `${len().toLocaleString("en")} readings, from ${short(+T[slot(0)].toFixed(3))} to ${short(+last.toFixed(3))} s${n > KEEP ? ". Older ones are gone" : ""}.`
+    );
   };
   function csv() {
     const quote = (s) => `"${s.replace(/"/g, '""')}"`,
       out = [
         [
           quote("time (s)"),
-          ...list.map((p) => quote(`${p.whose}: ${p.name} (${p.unit})`)),
+          ...list.map((p) =>
+            quote(
+              `${p.whose}: ${p.name} (${p.unit})${HOW[p.how] && `, ${HOW[p.how]}`}`
+            )
+          ),
         ].join(","),
       ];
     for (let i = 0; i < len(); i++) {
@@ -505,17 +609,23 @@ const Scope = (() => {
     }
     return out.join("\n");
   }
-  const HIGH = 236;
+  let high = 236; // pixels
   function show(yes) {
-    if (yes === on) return;
+    if (yes !== on) fit(yes, high);
+  }
+  function fit(yes, tall) {
     on = yes;
+    high = Math.round(
+      Math.max(120, Math.min(tall, $("graph").clientHeight - 160))
+    );
+    grip.setAttribute("aria-valuenow", high);
     box.hidden = !on;
     button.setAttribute("aria-pressed", on);
     // the page above it keeps its scale and its middle
     const h = calcHost.clientHeight,
       v = [...view];
-    $("graph").style.setProperty("--dock", on ? `${HIGH}px` : "0px");
-    calcHost.style.bottom = on ? `${HIGH}px` : "0";
+    $("graph").style.setProperty("--dock", on ? `${high}px` : "0px");
+    calcHost.style.bottom = on ? `${high}px` : "0";
     calc.resize();
     const k = calcHost.clientHeight / h,
       mid = (v[2] + v[3]) / 2,
@@ -527,6 +637,40 @@ const Scope = (() => {
     if (!on) aim = null;
     drawList();
   }
+  // the edge between the page and the graphs: dragged, or moved with the arrow keys
+  const grip = el("div", "sgrip");
+  grip.tabIndex = 0;
+  grip.title = "drag, or use the arrow keys, for taller or lower graphs";
+  for (const [k, v] of Object.entries({
+    role: "separator",
+    "aria-orientation": "horizontal",
+    "aria-label": "Height of the graphs",
+    "aria-valuemin": 120,
+  }))
+    grip.setAttribute(k, v);
+  box.prepend(grip);
+  grip.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    const y = e.clientY,
+      was = high,
+      move = (o) => fit(true, was + y - o.clientY),
+      up = () => {
+        grip.removeEventListener("pointermove", move);
+        grip.removeEventListener("pointerup", up);
+        grip.removeEventListener("pointercancel", up);
+      };
+    grip.setPointerCapture(e.pointerId);
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", up);
+    grip.addEventListener("pointercancel", up);
+  });
+  grip.addEventListener("keydown", (e) => {
+    const by = { ArrowUp: 24, ArrowDown: -24 }[e.key];
+    if (!by) return;
+    e.preventDefault();
+    e.stopPropagation();
+    fit(true, high + by);
+  });
   const button = el("button", "", "Graphs");
   button.id = "graphs";
   button.title = "measure parts and wires, and draw what they do over time";
@@ -542,7 +686,9 @@ const Scope = (() => {
         "note",
         "Press “+ Probe”, then a part or a wire. Or choose a part and look under “Measure” in its panel."
       );
-      const e = el("button", "", "Energy of the whole system");
+      const e = el("button", "", "Energy of the machines");
+      e.title =
+        "of the parts moved by one set of equations: not circuits, water, gas, bars or robots";
       e.onclick = () =>
         ["H", "T", "V"].forEach((k) => put({ kind: "whole" }, k));
       rows.append(p);
@@ -565,6 +711,17 @@ const Scope = (() => {
     });
     act("pair").disabled = list.length < 2;
     act("pair").checked = pair;
+    if (Math.max(...xy) >= list.length || xy[0] === xy[1]) xy = [0, 1];
+    for (const x of box.querySelectorAll("[data-xy]")) x.hidden = !pair;
+    for (const [k, i] of [
+      ["across", 0],
+      ["up", 1],
+    ]) {
+      act(k).replaceChildren(
+        ...list.map((p, j) => new Option(`${j + 1}: ${p.name}`, j))
+      );
+      act(k).value = xy[i];
+    }
   }
 
   // ---------------------------------------------------------------- the picture
@@ -664,7 +821,13 @@ const Scope = (() => {
     let end = T[slot(len() - 1)];
     if (still && !pair) {
       // the last whole sweep that starts with a rise of the first probe
-      const m = numbers(list[0], from(end - 3 * span), len());
+      const m = numbers(
+        list[0],
+        Math.max(0, from(end - 3 * span) - 1),
+        len(),
+        end - 3 * span,
+        end
+      );
       if (m?.f) {
         const back = Math.ceil((m.last + span - end) * m.f - 1e-9) / m.f;
         const start = m.last - Math.max(0, back);
@@ -674,14 +837,36 @@ const Scope = (() => {
     const t0 = end - span,
       a = Math.max(0, from(t0) - 1),
       b = Math.min(len(), from(end) + 1);
+    // the lines are drawn anew each time; the numbers beside them seven times a second, to be read
+    const words = !playing || performance.now() - told > 140;
+    if (words) told = performance.now();
+    for (const p of list) {
+      p.r = range(p, a, b);
+      if (words || !p.m) p.m = numbers(p, a, b, t0, end);
+    }
     if (pair) against(W, H, a, b);
     else overTime(W, H, a, b, t0, end);
+    if (!words) return;
     for (const p of list) {
-      const m = numbers(p, a, b);
+      const m = p.m;
       if (p.row)
-        p.row.textContent = m
-          ? `${say(m.now, p.unit)} · from ${say(m.min, "")}to ${say(m.max, p.unit)} · mean ${say(m.mean, p.unit)} · rms ${say(m.rms, p.unit)}${m.f ? ` · ${say(m.f, "Hz")}` : ""}${p.how === "picture" ? " · read once a picture" : ""}`
-          : "no reading";
+        p.row.textContent = !m
+          ? "no reading"
+          : [
+              say(m.now, p.unit),
+              ...(m.mean === null
+                ? []
+                : [
+                    `from ${say(m.min, "")}to ${say(m.max, p.unit)}`,
+                    `mean ${say(m.mean, p.unit)}`,
+                    `rms ${say(m.rms, p.unit)}`,
+                  ]),
+              ...(m.f ? [say(m.f, "Hz")] : []),
+              ...(m.part < 0.995
+                ? [`over ${Math.floor(100 * m.part)} % of the time`]
+                : []),
+              ...(HOW[p.how] ? [HOW[p.how]] : []),
+            ].join(" · ");
     }
   }
   const L = 54,
@@ -703,11 +888,11 @@ const Scope = (() => {
     units.forEach((unit, k) => {
       const mine = list.filter((p) => p.unit === unit),
         top = 4 + k * h,
-        ms = mine.map((p) => numbers(p, a, b)).filter(Boolean);
+        ms = mine.map((p) => p.r).filter(Boolean);
       if (!ms.length) return;
       const [lo, hi] = room(
-          Math.min(...ms.map((m) => m.min)),
-          Math.max(...ms.map((m) => m.max))
+          Math.min(...ms.map((m) => m.low)),
+          Math.max(...ms.map((m) => m.high))
         ),
         Y = (v) => top + h - 3 - ((v - lo) / (hi - lo)) * (h - 6);
       c.textAlign = "right";
@@ -731,11 +916,15 @@ const Scope = (() => {
       for (const p of mine)
         if (p.was)
           line(
-            () =>
-              p.was.t.forEach(
-                (t, i) =>
-                  t >= t0 - 1 && t <= t1 + 1 && c.lineTo(X(t), Y(p.was.v[i]))
-              ),
+            () => {
+              let pen = false;
+              p.was.t.forEach((t, i) => {
+                const v = p.was.v[i],
+                  see = v === v && t >= t0 - 1 && t <= t1 + 1;
+                if (see) pen ? c.lineTo(X(t), Y(v)) : c.moveTo(X(t), Y(v));
+                pen = see;
+              });
+            },
             p.colour,
             1.2,
             0.28
@@ -771,12 +960,12 @@ const Scope = (() => {
   }
   /** one probe over another: for a place and its speed, the phase portrait */
   function against(W, H, a, b) {
-    const [p, r] = list,
-      m = numbers(p, a, b),
-      s = numbers(r, a, b);
+    const [p, r] = xy.map((i) => list[i]),
+      m = p.r,
+      s = r.r;
     if (!m || !s) return;
-    const [x0, x1] = room(m.min, m.max),
-      [y0, y1] = room(s.min, s.max),
+    const [x0, x1] = room(m.low, m.high),
+      [y0, y1] = room(s.low, s.high),
       X = (v) => L + ((v - x0) / (x1 - x0)) * (W - L - R),
       Y = (v) => H - 20 - ((v - y0) / (y1 - y0)) * (H - 26);
     c.textAlign = "center";
@@ -796,9 +985,14 @@ const Scope = (() => {
     const every = Math.max(1, Math.floor((b - a) / 6000));
     line(
       () => {
-        for (let i = a; i < b; i += every)
-          if (p.d[slot(i)] - r.d[slot(i)] === p.d[slot(i)] - r.d[slot(i)])
-            c.lineTo(X(p.d[slot(i)]), Y(r.d[slot(i)]));
+        let pen = false;
+        for (let i = a; i < b; i += every) {
+          const x = p.d[slot(i)],
+            y = r.d[slot(i)],
+            see = Number.isFinite(x - y);
+          if (see) pen ? c.lineTo(X(x), Y(y)) : c.moveTo(X(x), Y(y));
+          pen = see;
+        }
       },
       r.colour,
       1.6
@@ -1025,6 +1219,7 @@ const Scope = (() => {
   return {
     HOME,
     step,
+    first,
     inner,
     start,
     put,
@@ -1041,6 +1236,20 @@ const Scope = (() => {
     under,
     numbers: () => list.map((p) => numbers(p, 0, len())),
     csv,
+    /** all of it as it is now; what comes back puts it there again */
+    hold() {
+      const was = { list, n, last, on, span, still, pair, xy, high },
+        times = T?.slice();
+      return () => {
+        ({ list, n, last, span, still, pair, xy, high } = was);
+        if (times) T = times;
+        act("span").value = span;
+        act("still").checked = still;
+        relink();
+        if (on !== was.on) fit(was.on, high);
+        drawList();
+      };
+    },
     save: () =>
       list.length
         ? {
@@ -1048,6 +1257,8 @@ const Scope = (() => {
             span,
             still,
             pair,
+            xy,
+            high,
             list: list.map(({ of, key }) => ({ of, key })),
           }
         : undefined,
@@ -1058,6 +1269,12 @@ const Scope = (() => {
       for (const p of Array.isArray(d.list) ? d.list : [])
         if (p?.of?.kind) put(p.of, p.key, { quiet: true });
       pair = !!d.pair && list.length > 1;
+      if (
+        Array.isArray(d.xy) &&
+        d.xy.every((i) => Number.isInteger(i) && list[i])
+      )
+        xy = d.xy.slice(0, 2);
+      if (Number.isFinite(d.high)) high = d.high;
       show(d.on !== false);
       drawList();
     },

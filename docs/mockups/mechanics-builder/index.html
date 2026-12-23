@@ -808,6 +808,25 @@
         border-top: 1px solid var(--line);
         z-index: 6;
       }
+      .sgrip {
+        position: absolute;
+        inset: -5px 0 auto;
+        height: 10px;
+        cursor: ns-resize;
+        touch-action: none;
+      }
+      .sgrip:hover,
+      .sgrip:focus-visible {
+        background: linear-gradient(var(--blue), var(--blue)) center / 100% 3px
+          no-repeat;
+        outline: 0;
+      }
+      #scope [hidden] {
+        display: none;
+      }
+      #scope [data-xy] select {
+        max-width: 84px;
+      }
       #scope[hidden] {
         display: none;
       }
@@ -4139,6 +4158,7 @@
           const steps = Math.max(1, Math.ceil(span * stepRate));
           const h = span / steps;
           Robots.mark();
+          Scope.first(t);
           for (let i = 0; i < steps; i++) {
             if (ckt.board) stepCircuit(h);
             if (N.n) {

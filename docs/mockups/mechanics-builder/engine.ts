@@ -3343,6 +3343,8 @@ export interface Numeric {
   D: Fn;
   force: Fn[];
   pos: Map<string, [Fn, Fn]>;
+  /** how fast each of those points goes: dr/dt = Σ (∂r/∂q) q̇, differentiated exactly */
+  vel: Map<string, [Fn, Fn]>;
   p: Float64Array;
   /** every rest force, or the whole mass matrix, worked out in one go */
   restAll?: (q: Float64Array, w: Float64Array) => ArrayLike<number>;
@@ -3363,6 +3365,13 @@ export function numeric(sys: System): Numeric {
   };
   const pos = new Map<string, [Fn, Fn]>();
   for (const [id, [x, y]] of sys.pos) pos.set(id, [c(x), c(y)]);
+  const rate = (e: Expr): Fn => {
+    let f: Fn | null = null;
+    return (q, w, z, pp) =>
+      (f ??= compile(dt(e, sys.coords), sys))(q, w, z, pp);
+  };
+  const vel = new Map<string, [Fn, Fn]>();
+  for (const [id, [x, y]] of sys.pos) vel.set(id, [rate(x), rate(y)]);
   const p = Float64Array.from(sys.params.map((pp) => pp.value));
   const W0 = new Float64Array(sys.coords.length);
   // magnets: U = μ0/(4π d³)[μa·μb − 3(μa·d̂)(μb·d̂)], both moments along the chassis x
@@ -3409,6 +3418,7 @@ export function numeric(sys: System): Numeric {
     D: c(sys.D),
     force: sys.force.map(c),
     pos,
+    vel,
     p,
   };
 }

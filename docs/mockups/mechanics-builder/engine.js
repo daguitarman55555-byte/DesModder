@@ -6082,6 +6082,13 @@ var MechEngine = (() => {
     };
     const pos = /* @__PURE__ */ new Map();
     for (const [id, [x, y]] of sys.pos) pos.set(id, [c(x), c(y)]);
+    const rate = (e) => {
+      let f = null;
+      return (q, w, z, pp) =>
+        (f ??= compile(dt(e, sys.coords), sys))(q, w, z, pp);
+    };
+    const vel = /* @__PURE__ */ new Map();
+    for (const [id, [x, y]] of sys.pos) vel.set(id, [rate(x), rate(y)]);
     const p = Float64Array.from(sys.params.map((pp) => pp.value));
     const W0 = new Float64Array(sys.coords.length);
     const U = (q) => {
@@ -6127,6 +6134,7 @@ var MechEngine = (() => {
       D: c(sys.D),
       force: sys.force.map(c),
       pos,
+      vel,
       p,
     };
   }

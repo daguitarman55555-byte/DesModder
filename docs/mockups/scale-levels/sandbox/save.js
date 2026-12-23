@@ -230,7 +230,7 @@
   /** all of it or nothing: when a level cannot be opened, what was there stands as before */
   SB.unpack = (key, d) => {
     if (!LEVELS.includes(key) || !SB[key]) return;
-    const no = LevelFile.wrong(d);
+    const no = LevelFile.wrong(d, key);
     if (no) throw Error(no);
     if (!!d.joint !== !!SB[key].joint) throw Error("it is of another level");
     if (d.joint) return SB[key].restore(d.joint);
