@@ -247,7 +247,7 @@ Object.assign(CKT_HELP, {
   geiger:
     "Counts the nuclei on the Nucleus level: its sample is made of whatever is there. α particles stop after a few centimetres of air, and very weak β in the window. Decays come at random, so the count jitters as a real one does.",
   gastube:
-    "Electrons cross it with the energy of the voltage and hit the atoms that are on the Atom level. Below the first excitation (10.2 V for hydrogen) they cannot make light. One hit for each electron is counted. The Atom level's electron gun follows this tube.",
+    "Electrons cross it with the energy of the voltage and hit the atoms that are on the Atoms level. Below the first excitation (10.2 V for hydrogen) they cannot make light. One hit for each electron is counted. The Atom level's electron gun follows this tube.",
   photodiode:
     "The left pin is +. Each photon caught frees one electron. It sees the gas tube beside it, and the sun and lamps.",
   rod: "Its magnet lifts it out of the reactor beside it: 12 V lifts it all the way, slowly. Without current it drops back and stops the reaction.",
@@ -415,7 +415,7 @@ CIRCUIT_PRESETS["Levels that work together"] = () => {
     title: "Levels that work together",
     html: `Three instruments, each run by what is on a smaller level.
       <ul><li><b>Radiation alarm:</b> cobalt-60 on the Nucleus level decays; the counter's pulses fill a capacitor, which closes the relay. Take the cobalt away there and the lamp goes out.</li>
-      <li><b>Light switch:</b> electrons with the battery's 30 V hit the hydrogen on the Atom level. Its light frees electrons in the photodiode, and that starts the motor. Below 10.2 V no atom can be excited, and the motor stops.</li>
+      <li><b>Light switch:</b> electrons with the battery's 30 V hit the hydrogen on the Atoms level. Its light frees electrons in the photodiode, and that starts the motor. Below 10.2 V no atom can be excited, and the motor stops.</li>
       <li><b>Reactor:</b> close its switch and the rod rises. The uranium on the Nucleus level then keeps its own reaction going, and the heat makes current. Put boron-10 next to it and it dies.</li></ul>`,
   };
   return [-6.2, 7, -3.4, 5.6];

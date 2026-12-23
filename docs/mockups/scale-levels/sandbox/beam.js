@@ -43,6 +43,7 @@
   const BM = {
     name: "Beam",
     view: 0.4,
+    ms: 14, // what a frame may cost
     o: { warp: 3e-8, space: false, grav: true },
     parts: [], // particles
     things: [], // sources, fields, screens
@@ -50,9 +51,9 @@
     items: [
       {
         k: "gun-e",
-        name: "Electron gun",
+        name: "Particle source",
         g: "Sources",
-        help: "fires electrons; drag to aim",
+        help: "electrons at first: tap it to choose any other particle or ion, and its energy; drag to aim",
       },
       {
         k: "gun-pos",
@@ -148,7 +149,7 @@
       },
       {
         k: "foil",
-        name: "Gold foil",
+        name: "Metal foil",
         g: "Matter",
         help: "Rutherford scattering off gold nuclei, 0.4 µm thick",
       },
@@ -187,7 +188,7 @@
           k: "space",
         },
         {
-          label: `gravity (g = ${env.g.toFixed(2)} m/s², from the levels above)`,
+          label: `gravity (g = ${env.g.toFixed(2)} m/s²)`,
           check: true,
           k: "grav",
         },
@@ -433,7 +434,7 @@
         1,
         Math.max(
           1e-4,
-          (this.fac ?? 1) * (this.cost > 14 ? 14 / this.cost : 1.25)
+          (this.fac ?? 1) * (this.cost > this.ms ? this.ms / this.cost : 1.25)
         )
       );
       const t0 = performance.now(),
@@ -551,7 +552,7 @@
             }
           }
           this.t = end;
-          if (performance.now() - t0 > 12) break;
+          if (performance.now() - t0 > 0.85 * this.ms) break;
         }
       }
       this.parts = this.parts.filter(
@@ -683,6 +684,12 @@
       f.d = d;
       f.nAu = nAu;
     },
+    nameOf: (f) =>
+      f.k === "gun"
+        ? `Particle source: ${SPEC[f.sp].name}`
+        : f.k === "foil"
+          ? "Gold foil"
+          : FOIL[f.k]?.name,
     pick(x, y, s) {
       let best = null,
         bd = 16 / s;
@@ -928,6 +935,18 @@
         return [...KIND[f.k].knobs(f, L), ...(f.w === undefined ? [] : sz)];
       if (f.k === "foil" || FOIL[f.k])
         return [
+          {
+            label: "made of",
+            select: [
+              ["foil", "gold"],
+              ...Object.entries(FOIL).map(([k, v]) => [
+                k,
+                v.name.replace(" foil", "").toLowerCase(),
+              ]),
+            ],
+            get: () => f.k,
+            set: (v) => Object.assign(f, { k: v, n: 0, big: 0 }),
+          },
           {
             label: "thickness",
             min: 0.01,

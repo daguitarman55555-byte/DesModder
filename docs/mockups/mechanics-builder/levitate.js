@@ -10,19 +10,35 @@ const LEV_BOX = [7, 6]; // half width and height of a bench, in grid steps
 const levs = new Map(); // id → the running bench
 const GRAPHITE = 2200;
 
+/** too warm to superconduct */
+const levWarm = (p) => (p.T ?? 77) >= (p.Tc ?? 92);
 /** the running bench of a part, built from what its table says */
 function levOf(c) {
-  const key = JSON.stringify(c.props) + g;
+  const p = c.props;
+  if (p.warm) {
+    // files from before the temperature was a number
+    p.T = 293;
+    delete p.warm;
+  }
+  // its temperature changes while it runs, so it does not make a new bench
+  const key = JSON.stringify({ ...p, T: 0, Tc: 0 }) + g;
   let B = levs.get(c.id);
-  if (B?.key === key) return B;
-  const p = c.props,
-    mm = 1e-3,
+  if (B?.key === key) {
+    if (c.type === "levsuper" && B.W.slab.warm !== levWarm(p)) {
+      B.W.slab.warm = levWarm(p);
+      // the flux that runs through it as it goes cold is caught
+      if (!B.W.slab.warm) B.W.cool();
+      B.lines = null;
+    }
+    return B;
+  }
+  const mm = 1e-3,
     body = p.R && { Br: p.Br, R: p.R * mm, h: p.h * mm };
   B = { key, wide: 0.06, low: 0.008, h: 1 / 1440 };
   if (c.type === "levsuper") {
     B.W = new Lev.World({
       body,
-      slab: { kind: p.pin === 0 ? "super" : "pinned", warm: p.warm },
+      slab: { kind: p.pin === 0 ? "super" : "pinned", warm: levWarm(p) },
       g: p.flip ? -g : g,
       drag: p.c * mm,
       wobble: 3,
@@ -400,7 +416,7 @@ function drawLev(c, X, Y, k) {
     B.lines = levLines(B, many > 1);
     B.drawn = [s[0], s[2], s[6], s[8]];
   }
-  if (layers.fields !== false) {
+  if (layers.B) {
     const px = B.lines.map((L) => L.map(([x, z, f]) => [...at(x, z), f]));
     o.strokeStyle = "rgba(44,90,160,0.45)";
     o.lineWidth = 1;
@@ -472,8 +488,8 @@ function drawLev(c, X, Y, k) {
 }
 const levTitle = (c) =>
   ({
-    levsuper: c.props.warm
-      ? "Warm: no longer superconducting"
+    levsuper: levWarm(c.props)
+      ? `${+(c.props.T ?? 77).toFixed(0)} K: too warm to superconduct`
       : c.props.pin === 0
         ? "Superconductor, no pinning"
         : c.props.flip
@@ -542,36 +558,31 @@ function levPanel(c, box, button) {
     };
   button(box, "Start again", () => levOf(c).restart(), true);
   if (c.type === "levsuper") {
-    // these keep the magnet where it is
-    const live = (fn) => () => {
-      const W = B.W,
-        s = Array.from(W.s),
-        frozen = W.frozen;
-      remember();
-      fn();
-      const N = levOf(c);
-      N.W.s.set(s);
-      N.W.frozen = frozen;
-      if (!p.warm && p.now) N.W.cool();
-      delete p.now;
-      N.key = JSON.stringify(p) + g;
-      renderPanel();
+    // it warms and cools with the magnet where it is
+    const row = document.createElement("label"),
+      say = () =>
+        (word.textContent = `Temperature ${+(p.T ?? 77).toFixed(0)} K: ${levWarm(p) ? "too warm, an ordinary ceramic" : "superconducting"}`),
+      word = document.createElement("span"),
+      slide = Object.assign(document.createElement("input"), {
+        type: "range",
+        min: 4,
+        max: 300,
+        step: 1,
+        value: p.T ?? 77,
+      });
+    row.style.display = slide.style.width = "block";
+    slide.style.width = "100%";
+    slide.setAttribute("aria-label", "temperature of the superconductor");
+    slide.onpointerdown = () => remember();
+    slide.oninput = () => {
+      p.T = +slide.value;
+      levOf(c);
+      say();
     };
-    if (p.warm)
-      button(
-        box,
-        "Cool it here",
-        live(() => {
-          delete p.warm;
-          p.now = 1;
-        })
-      );
-    else
-      button(
-        box,
-        "Let it warm up",
-        live(() => (p.warm = 1))
-      );
+    slide.onchange = () => renderPanel();
+    say();
+    row.append(word, slide);
+    box.append(row);
     button(
       box,
       p.pin === 0 ? "With pinning" : "Without pinning",
@@ -750,7 +761,7 @@ function levEquations(c, box) {
 }
 Object.assign(CKT_HELP, {
   levsuper:
-    "Pull the magnet and let go. With pinning it returns to where the slab was cooled, even hanging below it. Without pinning the slab only pushes up, so nothing brings the magnet back. The magnet is treated as a point dipole; the pinning is perfect, so flux never creeps.",
+    "Set its temperature: below 92 K (this ceramic, YBCO) it superconducts, above it does not. Pull the magnet and let go. With pinning it returns to where the slab was cooled, even hanging below it. Without pinning the slab only pushes up, so nothing brings the magnet back. The magnet is treated as a point dipole; the pinning is perfect, so flux never creeps.",
   levdia:
     "Graphite pushes every field away, feebly. The big magnet far above carries the weight, and the two sheets stop the magnet from rising or falling. Remove the push (set χ to 0) and it sticks to one of them.",
   levsheet:
@@ -858,7 +869,7 @@ CIRCUIT_PRESETS["Quantum locking"] = () => {
   presetNote = {
     title: "Quantum locking",
     html: `Left, a superconductor that lets no field in: it pushes the magnet up but does not hold it, so it stays wherever you slide it. Right, one that was cooled with the magnet in place: the flux that ran through it is caught, and the magnet stays where it was.
-      Click the right bench, let it warm up, move the magnet, and cool it again: it locks at the new place.`,
+      Click the right bench, raise its temperature above 92 K, move the magnet, and lower it again: it locks at the new place.`,
   };
   return [-4, 4, -2.2, 2.2];
 };

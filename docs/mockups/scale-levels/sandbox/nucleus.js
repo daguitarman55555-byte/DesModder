@@ -761,7 +761,7 @@
       const t0 = performance.now();
       this.slowed = false;
       while (left > 0 && it++ < 3000 && this.b.length) {
-        if (performance.now() - t0 > 14) {
+        if (performance.now() - t0 > (SB.slice ?? 14)) {
           this.slowed = true; // the clock runs slower instead of the page stuttering
           break;
         }
@@ -809,7 +809,7 @@
       for (const p of [...this.b])
         if (p.tD !== undefined && this.t >= p.tD && this.b.includes(p))
           this.decay(p);
-      const lim = (3 * this.view) / 1e-15;
+      const lim = (3 * (this.wide || this.view)) / 1e-15;
       for (const p of [...this.b])
         if (Math.abs(p.x) > lim || Math.abs(p.y) > lim) {
           this.esc +=
@@ -1021,7 +1021,7 @@
       for (const p of [...this.b])
         if (
           (Math.hypot(p.px, p.py) / this.En(p)) * (dt / FMC) >
-          (3 * this.view) / 1e-15
+          (3 * (this.wide || this.view)) / 1e-15
         ) {
           this.esc += this.En(p);
           this.b = this.b.filter((o) => o !== p);

@@ -11,7 +11,7 @@
   // around a living thing, which keeps two bodies apart
   const TY = {
     silica: {
-      name: "Silica bead 1 µm",
+      name: "Silica bead",
       a: 0.5e-6,
       rho: 2000,
       z: -40,
@@ -19,7 +19,7 @@
       col: ["#f7fafc", "#a0aec0"],
     },
     ps: {
-      name: "Plastic bead 1 µm",
+      name: "Plastic bead",
       a: 0.5e-6,
       rho: 1050,
       z: -50,
@@ -35,7 +35,7 @@
       col: ["#fed7d7", "#c53030"],
     },
     gold: {
-      name: "Gold nanoparticle 100 nm",
+      name: "Gold nanoparticle",
       a: 50e-9,
       rho: 19300,
       z: -35,
@@ -43,7 +43,7 @@
       col: ["#fefcbf", "#b7791f"],
     },
     mag: {
-      name: "Magnetic bead 1 µm",
+      name: "Magnetic bead",
       a: 0.5e-6,
       rho: 1500,
       z: -30,
@@ -616,7 +616,7 @@
       for (let it = 0; it < n; it++) {
         this.sub(h);
         this.t += h;
-        if (performance.now() - t0 > 14) break;
+        if (performance.now() - t0 > (SB.slice ?? 14)) break;
       }
       for (const f of this.f) if (f.flash > 0) f.flash -= dt;
       for (const q of this.p)
@@ -959,6 +959,23 @@
         if (d < bd) [bd, best] = [d, q];
       }
       return best;
+    },
+    /** twenty more beads or cells like q, with its size, density and charge */
+    again(q) {
+      const keep = ["a", "rho", "z", "A", "chi"].filter((k) => k in q);
+      for (let i = 0; i < 20; i++) {
+        const had = this.p.length;
+        this.place(
+          q.k,
+          q.x + (Math.random() - 0.5) * 0.7 * this.view,
+          q.y + (Math.random() - 0.5) * 0.4 * this.view,
+          0,
+          0,
+          false
+        );
+        for (const o of this.p.slice(had)) for (const k of keep) o[k] = q[k];
+      }
+      this.Wc = {};
     },
     move(q, x, y) {
       if (q.x1 !== undefined) {

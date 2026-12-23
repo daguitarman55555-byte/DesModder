@@ -115,7 +115,7 @@ const Frames = (() => {
     return { name, E, rho, pull, push, r, A, I: (Math.PI * r ** 4) / 4 };
   };
   /**
-   * What a crystal of the bond on the Bond level would be: one bond of stiffness 2Da² for
+   * What a crystal of the bond on the Atoms level would be: one bond of stiffness 2Da² for
    * every r₀² of cross-section. It breaks where the bond's pull is greatest, Da/2.
    */
   function bondStuff() {
@@ -126,7 +126,7 @@ const Frames = (() => {
       r0 = BOND_LENGTH,
       k = 2 * b.D * eV * a * a,
       top = (0.5 * b.D * eV * a) / (r0 * r0);
-    return [`the bond on the Bond level`, k / r0, 3510, top, top];
+    return [`the bond on the Atoms level`, k / r0, 3510, top, top];
   }
   const BOND_LENGTH = 1.54e-10;
 
@@ -1372,7 +1372,7 @@ const Frames = (() => {
         "mat",
         [
           ...Object.entries(STOCK).map(([k, v]) => [k, v[0]]),
-          ["bond", "the bond on the Bond level"],
+          ["bond", "the bond on the Atoms level"],
         ],
         "steel",
         () => c.props.mat === "bond" && window.levelSB?.(true)
@@ -1458,7 +1458,7 @@ const Frames = (() => {
             out.push(
               bondStuff()
                 ? `E        ${short(q.E, "Pa")} from the bond`
-                : "no Morse well on the Bond level: steel stands in"
+                : "no Morse well on the Atoms level: steel stands in"
             );
         }
         const s = seg[0][1].spin;

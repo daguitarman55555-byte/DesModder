@@ -903,7 +903,7 @@ const Extra = (() => {
         o.stroke();
       }
     },
-    /** how fast sound is here: typed, or in the gas on the Molecules level */
+    /** how fast sound is here: typed, or in the gas on the Atoms level */
     speed(c) {
       if (!c.props.gas) return c.props.c;
       const M = levelsNow()?.molecules;
@@ -925,7 +925,7 @@ const Extra = (() => {
       const v = this.speed(c),
         p = c.props;
       if (v === null)
-        return void out.push("no gas this knows on the Molecules level");
+        return void out.push("no gas this knows on the Atoms level");
       const lam = v / p.f,
         real = p.w / (((NX - 2 * PAD) / NX) * p.lam); // what a drawn wavelength is on the page
       out.push(
@@ -949,7 +949,7 @@ const Extra = (() => {
       const el = document.createElement("select");
       el.append(
         new Option("as typed", "", false, !c.props.gas),
-        new Option("the gas on the Molecules level", "1", false, !!c.props.gas)
+        new Option("the gas on the Atoms level", "1", false, !!c.props.gas)
       );
       el.onchange = () => {
         remember();

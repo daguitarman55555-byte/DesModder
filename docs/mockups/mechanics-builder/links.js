@@ -1,5 +1,6 @@
 /*
- * More real devices between levels. A coil's current is the field the beam feels; the
+ * More real devices, two of them for the vacuum chamber that stands nearest (vacuum.js) and
+ * two that reach other levels. A coil's current is the field the beam feels; the
  * charge a beam brings is a current; a voltage across a flow cell is the field its beads
  * feel; the current in trap coils is how tightly cold atoms are held; and the star over
  * the planet you stand on is the sunlight on your panels.
@@ -10,8 +11,8 @@ const Links = (() => {
     U0 = 1.66053907e-27,
     TYPES = new Set(["bcoil", "cup", "flowcell", "trapcoil"]),
     TO = {
-      bcoil: ["beam", "Go to its beam"],
-      cup: ["beam", "Go to its beam"],
+      bcoil: [null, "Go to its beam"],
+      cup: [null, "Go to its beam"],
       flowcell: ["cells", "Go to its beads"],
       trapcoil: ["cold", "Go to its atoms"],
     };
@@ -47,7 +48,7 @@ const Links = (() => {
         i = v * B.conduct(b);
       if (c.type === "bcoil") {
         c.S.B = fieldOf(c, i);
-        for (const f of L.beam.things) if (f.k === "B") f.B = c.S.B;
+        for (const f of beamOf(c)?.things ?? []) if (f.k === "B") f.B = c.S.B;
       } else if (c.type === "flowcell") {
         c.S.E = v / (c.props.gap * 1e-3);
         for (const f of L.cells.f) if (f.k === "elec") f.E = c.S.E;
@@ -56,16 +57,28 @@ const Links = (() => {
         L.cold.o.f = Math.min(1000, Math.max(10, c.S.f));
       }
     }
-    const cups = mine.filter((c) => c.type === "cup"),
-      beamed = cups.length || mine.some((c) => c.type === "bcoil");
-    // out of sight, the beam still runs
-    if (beamed && window.levelHidden?.() && L.beam.things.length)
-      L.beam.step(dt);
-    if (!cups.length) return;
+    // cups at one chamber all read the same screens, so each chamber is counted once
+    const caught = new Map();
+    for (const c of mine)
+      if (c.type === "cup") {
+        const near = Vacuum.nearest(c);
+        if (!caught.has(near)) caught.set(near, landed(beamOf(c)));
+        const k = Math.exp(-dt / 0.35);
+        c.S.Ic = (c.S.Ic ?? 0) * k + (caught.get(near) * (1 - k)) / dt;
+      }
+  }
+  /** the beam that a device stands beside: the one in the nearest chamber */
+  const beamOf = (c) => {
+    const near = Vacuum.nearest(c);
+    return near && Vacuum.of(near);
+  };
+  /** the charge that has landed on its screens since the last look */
+  function landed(beam) {
+    if (!beam) return 0;
     const guns = new Map();
-    for (const q of L.beam.things) if (q.k === "gun") guns.set(q.sp, q);
+    for (const q of beam.things) if (q.k === "gun") guns.set(q.sp, q);
     let Q = 0;
-    for (const s of L.beam.things) {
+    for (const s of beam.things) {
       if (s.k !== "screen") continue;
       let from = seen.get(s) ?? s.hits.length;
       if (from > s.hits.length) from = 0;
@@ -73,15 +86,12 @@ const Links = (() => {
         const sp = s.hits[from][1],
           q = guns.get(sp);
         // each dot stands for all that its source gives in the time between two dots
-        if (q) Q += (Math.sign(L.beam.chargeOf(sp)) * q.I) / q.rate;
+        if (q) Q += (Math.sign(beam.chargeOf(sp)) * q.I) / q.rate;
       }
       if (s.hits.length > 3000) s.hits.splice(0, 1500);
       seen.set(s, s.hits.length);
     }
-    for (const c of cups) {
-      const k = Math.exp(-dt / 0.35);
-      c.S.Ic = (c.S.Ic ?? 0) * k + (Q * (1 - k)) / dt;
-    }
+    return Q;
   }
   /** the light of the star above the planet stood on, a few times a second */
   let last = 0,
@@ -112,7 +122,8 @@ const Links = (() => {
     },
     panel(c, box, button) {
       const [k, words] = TO[c.type] ?? [];
-      if (k) button(box, words, () => window.goLevel(k));
+      if (words)
+        button(box, words, () => (k ? window.goLevel(k) : Vacuum.show(c)));
     },
     live(c, S, out) {
       if (!TYPES.has(c.type)) return;
@@ -121,14 +132,14 @@ const Links = (() => {
       if (c.type === "bcoil")
         out.push(
           `field    ${short(S.B ?? 0, "T")}`,
-          `drives   ${L.beam.things.filter((f) => f.k === "B").length} magnets on the Beam level`
+          `drives   ${beamOf(c)?.things.filter((f) => f.k === "B").length ?? 0} magnets in the vacuum chamber`
         );
       if (c.type === "cup")
         out.push(
           `catches  ${short(S.Ic ?? 0, "A")}`,
-          L.beam.things.some((f) => f.k === "screen")
+          beamOf(c)?.things.some((f) => f.k === "screen")
             ? ""
-            : "put a detector screen on the Beam level: it is this cup"
+            : "put a detector screen in a vacuum chamber: it is this cup"
         );
       if (c.type === "flowcell") out.push(`field    ${short(S.E ?? 0, "V/m")}`);
       if (c.type === "trapcoil")
@@ -222,12 +233,12 @@ const Links = (() => {
   });
   Object.assign(CKT_HELP, {
     bcoil:
-      "Its current makes the field of every magnetic region on the Beam level: more current, tighter circles.",
-    cup: "Catches the charge that lands on the detector screens of the Beam level. A short screen catches one kind of particle and lets the others by.",
+      "Its current makes the field of every magnetic region in the nearest vacuum chamber: more current, tighter circles.",
+    cup: "Catches the charge that lands on the detector screens of the nearest vacuum chamber. A short screen catches one kind of particle and lets the others by.",
     flowcell:
-      "Its voltage is the electric field on the Cells level: + and − beads drift apart.",
+      "Its voltage is the electric field in the water of the Micro level: + and − beads drift apart.",
     trapcoil:
-      "Its current holds the atoms of the Ultracold level: more current, a tighter trap.",
+      "Its current holds the ultracold atoms of the Micro level: more current, a tighter trap.",
   });
   const R = String.raw;
   Object.assign(MATTER_EQS, {

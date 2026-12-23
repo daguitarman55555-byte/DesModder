@@ -563,6 +563,8 @@ const Circuit = (() => {
         R: num("magnet's radius", "mm", 5, 1),
         h: num("magnet's height", "mm", 4, 1),
         z0: num("cooled at a height of", "mm", 12, 3),
+        T: num("temperature of the superconductor", "K", 77, 1),
+        Tc: num("superconducts below", "K", 92, 1),
         c: num("damping", "mN·s/m", 8, 0),
       },
     },
@@ -1265,9 +1267,16 @@ const Circuit = (() => {
       this.rest = this.comps.filter(
         (c) =>
           !DEV[c.type] &&
-          !["ground", "label", "tap", "tub", "dome", "cloud", "spike"].includes(
-            c.type
-          ) &&
+          ![
+            "ground",
+            "label",
+            "tap",
+            "tub",
+            "dome",
+            "cloud",
+            "spike",
+            "vacuum",
+          ].includes(c.type) &&
           !HEAT.has(c.type) &&
           (c.type === "levservo" || !c.type.startsWith("lev"))
       );

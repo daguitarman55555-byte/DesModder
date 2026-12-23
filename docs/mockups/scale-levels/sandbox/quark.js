@@ -777,6 +777,11 @@
     env() {
       return [
         {
+          label: "what you put in is antimatter",
+          check: true,
+          k: "anti",
+        },
+        {
           label: "speed (fm/c per second)",
           min: 0.05,
           max: 10,
@@ -809,7 +814,6 @@
           set: (v) => (this.view = v),
           f: (v) => SB.si(v, "m"),
         },
-        { label: "place antiparticles", check: true, k: "anti" },
         { label: "short-lived particles decay", check: true, k: "live" },
         { label: "Skip to the next decay", button: () => this.skip() },
       ];
@@ -1440,7 +1444,7 @@
         }
       }
       // what has left for good
-      const W = this.view * 1e15;
+      const W = (this.wide || this.view) * 1e15;
       this.p = this.p.filter((p) => {
         const out = Math.hypot(p.x, p.y) > 2.2 * W;
         if (out) this.E0 -= E(p) + (p.extra ?? 0);
@@ -1530,7 +1534,32 @@
     },
     props(p) {
       if (p.open) return [];
+      const own =
+        p.k === "had"
+          ? p.f.length === 2 && p.f[0] === p.f[1]
+          : FREE[p.id]?.self; // it is its own antiparticle
       return [
+        ...(own
+          ? []
+          : [
+              {
+                label: "it is antimatter",
+                check: true,
+                get: () =>
+                  p.k === "had" && p.f.length === 2 ? !!p.over : p.anti,
+                set: (v) => {
+                  const q =
+                    p.k !== "had"
+                      ? mkFree(p.id, v)
+                      : p.f.length === 2
+                        ? hadron([p.f[1], p.f[0]], p.j)
+                        : hadron(p.f, p.j, v);
+                  Object.assign(p, q, { over: v });
+                  if (p.k === "had") inside(p);
+                  this.E0 = this.energy();
+                },
+              },
+            ]),
         { label: "Let it decay now", button: () => this.decay(p) },
         {
           label: "Stop it",

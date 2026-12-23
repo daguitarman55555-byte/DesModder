@@ -4,7 +4,15 @@
  * afterwards. Drawings, functions and what is only remembered for speed stay out.
  */
 (() => {
-  const SKIP = new Set(["items", "presets", "name", "o0", "more", "tray"]);
+  const SKIP = new Set([
+    "items",
+    "presets",
+    "name",
+    "o0",
+    "more",
+    "tray",
+    "still",
+  ]);
   const LISTS = {
     Float64Array,
     Float32Array,
@@ -137,9 +145,14 @@
     "bond",
     "nucleus",
     "quark",
+    // last: what of all this is shown together, and where (join.js)
+    "micro",
+    "atoms",
+    "nuclei",
   ];
   /** one level as plain data */
   SB.pack = (key) => {
+    if (SB[key].joint) return { joint: SB[key].state() };
     const B = SB[key],
       all = [],
       seen = new Map(),
@@ -160,6 +173,7 @@
   };
   SB.unpack = (key, d) => {
     if (!LEVELS.includes(key) || !SB[key]) return;
+    if (SB[key].joint) return d.joint && SB[key].restore(d.joint);
     const B = SB[key],
       val = read(d.all);
     B.clear();

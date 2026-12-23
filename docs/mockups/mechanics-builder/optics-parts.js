@@ -61,13 +61,17 @@
       t: n("thinnest place", "m", 0.03, 0.005),
       deg,
     }),
-    concave: part("Hollow lens", GLASS, {
-      R1: n("first curve's radius", "m", -2),
-      R2: n("second curve's radius", "m", 2),
-      h: h(),
-      t: n("thinnest place", "m", 0.05, 0.005),
-      deg,
-    }),
+    // a lens whose radii have the other signs: old files have it, the shelf has one lens
+    concave: Object.assign(
+      part("Hollow lens", GLASS, {
+        R1: n("first curve's radius", "m", -2),
+        R2: n("second curve's radius", "m", 2),
+        h: h(),
+        t: n("thinnest place", "m", 0.05, 0.005),
+        deg,
+      }),
+      { hidden: true }
+    ),
     achromat: part("Achromatic pair", GLASS, {
       f: n("focal length", "m", 2),
       h: h(0.8),
@@ -953,7 +957,7 @@ Object.assign(CKT_HELP, {
     "White light, thirty-six colours of it, in the shares a body at 5772 K gives.",
   bulb: "Light in every direction, or in a fan.",
   collim:
-    "Makes a narrow beam out of a lamp, an LED or a gas tube beside it. With the gas tube, the beam holds exactly the lines the atoms on the Atom level give.",
+    "Makes a narrow beam out of a lamp, an LED or a gas tube beside it. With the gas tube, the beam holds exactly the lines the atoms on the Atoms level give.",
   lens: "Real glass, traced through both faces, so you can see that rays far from the middle miss the focus, and that blue bends more than red.",
   concave: "Thinner in the middle: it spreads light.",
   achromat:
@@ -1341,7 +1345,7 @@ MATTER_EQS.piezo = MATTER_EQS.mirror;
       });
       tell(
         "Reading hydrogen's light",
-        `The battery drives electrons through the tube, where they hit the atoms on the <b>Atom</b> level. The grating sorts the light they give: red 656 nm, blue-green 486 nm, violet 434 nm.
+        `The battery drives electrons through the tube, where they hit the atoms on the <b>Atoms</b> level. The grating sorts the light they give: red 656 nm, blue-green 486 nm, violet 434 nm.
         <ul><li>Go to the atoms, take the hydrogen away and put in helium ions: other lines appear here.</li></ul>`
       );
       return [-5.2, 4.4, -3.4, 2.6];

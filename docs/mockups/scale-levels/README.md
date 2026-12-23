@@ -14,24 +14,33 @@ Open `index.html` from the mock-up server (`/scale-levels/`). Scroll, pinch or d
 - **Time follows scale**, as in Universe Sandbox: each level has its own clock, shown bottom right.
 - **"On rails" off screen** (KSP): a level out of view does not step.
 
-## Five scales (2026-12-22)
+## One place for each scale (2026-12-22)
 
-Rafael: most levels happen on the same scale but have different tabs. So there is one tab a
-scale, and what happens there is chosen inside it:
+Rafael: things of one size belong in one place, not in tabs beside each other. So there are five
+places, and everything of a size stands together in its own:
 
-| Tab     | Views in it                                   |
-| ------- | --------------------------------------------- |
-| Space   | Space                                         |
-| Human   | Machines (the builder), Ion beam              |
-| Micro   | Cells, Ultracold gas                          |
-| Atoms   | Many molecules, Chemistry, One atom, One bond |
-| Nucleus | Nuclei, Quarks                                |
+| Place   | What can stand there together                                                  |
+| ------- | ------------------------------------------------------------------------------ |
+| Space   | stars, planets, holes, galaxies                                                |
+| Human   | the builder; ion beams run in a vacuum chamber you put on the same plane       |
+| Micro   | cells and beads in water, and a gas in a vacuum chamber                        |
+| Atoms   | a crowd of molecules, atoms that bond, atoms and light, one particle on a line |
+| Nucleus | nuclei, and the quarks inside a particle                                       |
 
-One search box finds the parts of every view at that scale, and picking one goes to its view with the
-part in hand; the examples are listed together too. The views keep their own equations and
-clocks: a molecule that flies as a hard ball and one whose electrons are solved for
-are the same thing at the same size, but no single calculation does both. Zooming still passes
-through every view. Below, "level" means a view.
+`sandbox/join.js` puts the engines of one size on one plane with one camera. The engines keep their own
+equations and clocks, because no single calculation does both; they act on each other where nature does
+(water stops at the chamber's wall, the crowd bounces off a solved molecule), and a thing can be handed
+from one to another ("Solve its electrons", "Let it join the crowd", "See its quarks").
+
+**Settings are not things (2026-12-22).** Very cold is a temperature, not a level or a part. A gas comes in
+at the room's temperature and has a slider from 1000 K to under a billionth of a kelvin; below its critical
+temperature it becomes one wave by itself. The same was done for every part that was really a setting: one
+particle source (particle, energy), one foil (metal), one wall (its temperature, whether atoms stick), one
+laser, lamp and electron gun (line, temperature, energy), one nuclear source, bead sizes, a hydrogen atom's
+state, what a quantum wave starts as, and antimatter. The old keys still work in examples and files
+(the end of `sandbox/more.js`).
+
+Below, "level" means one engine.
 
 ## Levels
 
@@ -69,7 +78,7 @@ Each level panel now has **Watch the demo | Build here**. Build mode gives a pal
 | Atom (16)       | H, D, T, He⁺, Li²⁺, C⁵⁺, muonic H, positronium, bare proton, a row of 6 atoms; laser, hot lamp, electron gun, spectrometer; field plates, magnet                                                   | exact one-electron rates (E1 from radial integrals, 2s two-photon), drawn by Gillespie; laser, blackbody, collisions, field ionisation, Zeeman, re-absorption       | lines and lifetimes from the exact formulas                                                                                   |
 | Bond (17)       | barrier, well, step, spring, Morse, spike, double well, soft-Coulomb atom, field, Kronig–Penney lattice, wall, absorber, detector; packet, ground, first, mixed states                             | 1D Schrödinger, split-step Fourier on 2048 points; absorbers count what leaves; eigenstates by Sturm bisection                                                      | total probability 1.0000000000; T measured against the exact packet-averaged T                                                |
 | Nucleus (22)    | n, p, d, t, ³He, α, ⁶Li, ⁷Li, ⁹Be, ¹⁰B, ¹¹B, ¹²C, ¹⁴C, ¹⁴N, ¹⁶O, ²⁷Al, ⁶⁰Co, ¹⁹⁷Au, ²¹⁰Po, ²³⁵U, ²³⁸U; a particle source                                                                           | relativistic Coulomb between every pair; reactions on contact or by WKB tunnelling; neutrons by cross-section (1/v); α, β⁻, β⁺ decays; skip ahead to the next decay | Q from AME2020 masses: 17.589 (D+T), 173.280 (fission), 5.702, −1.192, 17.346, 2.790, 5.407 MeV; energy kept to ~10⁻⁴ MeV     |
-| Ultracold (8)   | a cloud of atoms (Rb, Na, He\* or dipolar Dy), a vortex either way, a dark soliton, a laser that repels or attracts, a sheet of light, two slits                                                   | Gross–Pitaevskii in a plane, split-step Fourier                                                                                                                     | see the ultracold section                                                                                                     |
+| Gas (28)        | a gas (Rb, Na, He\* or dipolar Dy), a vortex either way, a dark soliton, a laser that repels or attracts, a sheet of light, two slits                                                              | Gross–Pitaevskii in a plane, split-step Fourier                                                                                                                     | see the ultracold section                                                                                                     |
 | Chemistry (103) | every element from H to Lr; nothing about compounds is listed                                                                                                                                      | density functional theory (LSDA) on the atoms' own orbitals; the forces move the atoms                                                                              | see the chemistry section                                                                                                     |
 | Quark (27)      | quarks, leptons, bosons and hadrons                                                                                                                                                                | a confining tube between colours; decays from the vertices and the conservation laws                                                                                | see the quark section                                                                                                         |
 
@@ -89,15 +98,15 @@ graphite, a molecule at its measured shape) and more examples.
 | Level     | Parts | Examples |
 | --------- | ----- | -------- |
 | Space     | 86    | 25       |
-| Beam      | 67    | 13       |
-| Cells     | 66    | 14       |
-| Ultracold | 37    | 9        |
-| Molecules | 82    | 16       |
+| Beam      | 35    | 13       |
+| Cells     | 62    | 14       |
+| Cold gas  | 28    | 9        |
+| Molecules | 81    | 16       |
 | Chemistry | 163   | 12       |
-| Atom      | 57    | 8        |
-| Bond      | 64    | 13       |
-| Nucleus   | 130   | 14       |
-| Quark     | 76    | 9        |
+| Atom      | 38    | 8        |
+| Bond      | 37    | 13       |
+| Nucleus   | 123   | 14       |
+| Quark     | 65    | 9        |
 
 Checked against published values: Io 1.769 days, Charon 6.388 days, the figure eight closes
 on itself after one period, all 40 new decays' energies, ranges in matter within 4 % (α
@@ -161,9 +170,11 @@ the rings and shares only read off how many neighbours it has, how regular they 
 Checks: forces and torques equal the slope of the energy to 4 decimals; with no heat bath, energy holds to 4×10⁻⁵
 (argon) and 6×10⁻⁴ (water) of the kinetic energy over 2 ps.
 
-## Ultracold level, 10⁻⁶ m
+## Gas in a vacuum chamber, 10⁻⁶ m
 
-A few thousand atoms so cold that they share one wave. The Gross–Pitaevskii equation is solved on a 128 × 128 grid
+A few thousand atoms at any temperature. Warm, they fly about on their own, and the cloud is Bose's ideal
+gas: $n=\frac{\left(k_{B}T\right)^{2}}{2\pi\hbar^{3}\omega_{z}/m}g_{2}\left(ze^{-V/k_{B}T}\right)$, with the fugacity z found from the number of atoms. Below T_c they share one wave; T_c and the share follow the shape of the
+trap (T³ in a bowl, T^5/2 in a ring, T² in a box). The Gross–Pitaevskii equation is solved on a 128 × 128 grid
 (split step with Fourier transforms); vortices, sound, stripes, tunnelling and the supersolid come out of it.
 
 | Checked against                          | Here             | Exact or expected              |
@@ -182,8 +193,8 @@ droplets that still share one wave. Settled in a slowly turning trap it carries 
 92, 77% at 90, and nothing at 94, where it is a plain superfluid.
 
 Limits, also in the panel: the gas is flat and its thickness is the one with least energy at each moment; the warm gas
-is an ideal one that does not push the wave; the friction γ is a setting, larger in some examples than in experiments
-so things settle within seconds; vortices are marked only in the denser part of the gas.
+is an ideal one that does not push the wave; the friction γ = 12a²mk_BT/(πħ²) comes from the warm atoms, and
+more can be added, as some examples do, so things settle within seconds; vortices are marked only in the denser part of the gas.
 
 ## Chemistry level, 10⁻⁹ m
 
@@ -290,7 +301,7 @@ The human-size ones are in the mechanics builder. Here:
   Rayleigh's formula 1.62 without surface tension). Cells near it are stretched and tear.
   Osmosis bursts red cells below about 68 mM of salt (measured: 50 % at about 73). The bubble stays round:
   no jet, no shock.
-- **Ultracold.** Bosenova: the force between atoms turns to a pull, the cloud falls in, and
+- **Cold gas.** Bosenova: the force between atoms turns to a pull, the cloud falls in, and
   atoms that meet three at a time leave. The loss rate is set higher than nature's, so that
   the collapse stops at a size the grid can show.
 - **Molecules.** Light splits chlorine and starts the chain with hydrogen. Bond energies

@@ -1999,8 +1999,15 @@
         );
         QK.E0 = QK.energy();
       },
-      had = (f, j, anti, kind) => put(() => QK.hadron([...f], j, anti, kind)),
-      free = (k) => put(() => QK.free(k, true));
+      had = (f, j, anti, kind) => put(() => one(f, j, anti, kind)),
+      free = (k) => put(() => QK.free(k, true)),
+      // "antimatter" set: a baryon turns over, a meson swaps its quark and antiquark
+      one = (f, j, anti = false, kind) => {
+        const on = QK.o.anti;
+        return f.length === 2
+          ? QK.hadron(on ? [f[1], f[0]] : [...f], j, false, kind)
+          : QK.hadron([...f], j, anti || on, kind);
+      };
     const list = [
       [
         "More mesons",
@@ -2176,5 +2183,85 @@
         ],
       ]
     );
+  }
+
+  // ================================================================ settings are not things
+  // A temperature, an energy, a size or a state belongs to the thing that has it. These keys still
+  // work, for examples and old files, but on the shelf there is one thing with that setting.
+  const setting = (S, re) => (S.items = S.items.filter((i) => !re.test(i.k)));
+  setting(SB.cold, /^sp-/);
+  setting(SB.beam, /^(gun-(?!e$)|foil.)/);
+  setting(SB.bond, /^(ms-|eig|mix|pk|coh$|still0$|ground$|first$)/);
+  setting(SB.atom, /^(bare|l\d+|lsun|lvega|lhot|g\d+k?|h\d[a-z])$/);
+  setting(SB.nucleus, /^s(n|f|14|p|d|a|c)$/);
+  setting(SB.quark, /^x-(pim|km|apr|ane|ala|aom|pos|amu|ata|wm|anu)$/);
+  setting(SB.cells, /^(ps200|ps3|sil300|au20|magbig)$/);
+  setting(SB.molecules, /^(hot|cold|sticky)$/);
+  {
+    // whirls and dark lines are shapes of the one wave: a warm gas has none to shape
+    const CO = SB.cold,
+      put = CO.place,
+      free = new Set(["cloud", "beam", "well", "wall", "slits"]);
+    CO.place = function (k, ...at) {
+      if (!free.has(k) && !k.startsWith("sp-") && !SB.more.cold.lights[k]) {
+        if (!this.Nall) return "Put a gas in first.";
+        if (this.o.T > 0.98 * this.Tc())
+          return "The gas is too warm to be one wave: lower its temperature first.";
+      }
+      return put.call(this, k, ...at);
+    };
+  }
+  {
+    // what the quantum wave starts as
+    const BO = SB.bond,
+      env = BO.env,
+      starts = [
+        ["", "choose…"],
+        ["packet", "a packet that moves"],
+        ["still0", "a packet at rest"],
+        ["ground", "level 1 (the ground state)"],
+        ["first", "level 2"],
+        ...[2, 3, 4, 5, 6, 8, 10].map((k) => ["eig" + k, `level ${k + 1}`]),
+        ["mix", "levels 1 and 2 together"],
+        ["mix13", "levels 1 and 3 together"],
+        ["mix23", "levels 2 and 3 together"],
+        ["coh", "eight levels: swings like a ball"],
+      ];
+    BO.env = function () {
+      const L = env.call(this),
+        at = L.findIndex((c) => c.select);
+      L.splice(
+        at + 1,
+        0,
+        {
+          label: "start the wave as",
+          select: starts,
+          get: () => "",
+          set: (k) => {
+            if (!k) return;
+            this.re.fill(0);
+            this.im.fill(0);
+            this.place(k, k === "packet" ? -this.view / 4 : 0, 0, 0, 0, false);
+          },
+        },
+        {
+          label: "energy of a packet you put in",
+          min: 0.01,
+          max: 100,
+          log: true,
+          k: "pE",
+          f: (v) => SB.si(v, "eV"),
+        },
+        {
+          label: "width of a packet you put in",
+          min: 0.02,
+          max: 1,
+          log: true,
+          k: "pw",
+          f: (v) => SB.si(v * 1e-9, "m"),
+        }
+      );
+      return L;
+    };
   }
 })();

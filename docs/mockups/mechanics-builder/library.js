@@ -29,13 +29,29 @@ const Library = (() => {
   const box = document.createElement("div");
   box.id = "lib";
   box.hidden = true;
-  box.innerHTML = `<div class="left"><input placeholder="Search ${Object.keys(STUFF).length} materials" /><div class="list"></div></div><div class="right"></div>`;
+  box.innerHTML = `<div class="left"><input placeholder="Search ${Object.keys(STUFF).length - 4} materials" /><div class="list"></div></div><div class="right"></div>`;
   document.body.append(box);
   const find = box.querySelector("input"),
     list = box.querySelector(".list"),
     page = box.querySelector(".right");
   let now = "ndfeb",
     T = 293.15;
+  // one substance has one place in the list; its temperature says whether it is ice, water or gas
+  const COLD = {
+      N2: ["ln2", 77.36],
+      O2: ["lox", 90.19],
+      He: ["lhe", 4.222],
+      pure: ["ice", 273.15],
+    },
+    WHOLE = Object.fromEntries(
+      Object.entries(COLD).map(([k, [c, t]]) => [c, [k, t]])
+    ),
+    /** the values that hold for k at the temperature T */
+    asAt = (k) => {
+      const base = WHOLE[k]?.[0] ?? k,
+        c = COLD[base];
+      return c && T < c[1] ? c[0] : base;
+    };
 
   // ------------------------------------------------------------ colours and sizes of atoms
   // the usual colours of models (Corey, Pauling, Koltun; Jmol for the metals)
@@ -475,6 +491,8 @@ const Library = (() => {
   };
   function show(k) {
     now = k;
+    // asked for as a liquid or as ice: then it is as cold as that
+    if (asAt(k) !== k) T = WHOLE[k] ? 0.98 * WHOLE[k][1] : 293.15;
     const a = STUFF[k];
     scene = build(k);
     zoom = 1;
@@ -484,7 +502,9 @@ const Library = (() => {
     const top = document.createElement("div");
     top.className = "top";
     const h = document.createElement("h2");
-    h.textContent = a.name;
+    h.textContent = WHOLE[k]
+      ? `${STUFF[WHOLE[k][0]].name}, ${k === "ice" ? "frozen (ice)" : "liquid"}`
+      : a.name;
     top.append(h);
     if (a.kind !== "liquid")
       button(
@@ -564,6 +584,7 @@ const Library = (() => {
       word.innerHTML = `At <b>${T.toFixed(T < 20 ? 1 : 0)} K</b> (${(T - 273.15).toFixed(0)} °C) it is <b>${state(a, T)}</b>${a.Br || a.Tc ? `, with ${left > 0 ? (100 * left).toFixed(0) + " %" : "none"} of its room-temperature magnetism` : ""}.`;
     };
     slide.oninput = tell;
+    slide.onchange = () => asAt(now) !== now && show(asAt(now));
     tell();
     heat.append(word, slide);
     const note = document.createElement("p");
@@ -573,7 +594,7 @@ const Library = (() => {
     R.append(p, table, heat, note);
     page.append(top, L, R);
     for (const b of list.querySelectorAll("button"))
-      b.classList.toggle("on", b.dataset.k === k);
+      b.classList.toggle("on", b.dataset.k === (WHOLE[k]?.[0] ?? k));
     requestAnimationFrame(draw);
   }
   function state_(id, [x, y]) {
@@ -592,9 +613,11 @@ const Library = (() => {
         ORDER.indexOf(p[1].grp) - ORDER.indexOf(q[1].grp) ||
         p[1].name.localeCompare(q[1].name)
     )) {
+      if (WHOLE[k]) continue;
+      const cold = COLD[k] && STUFF[COLD[k][0]].name;
       if (
         !words.every((w) =>
-          (a.name + " " + a.grp + " " + k).toLowerCase().includes(w)
+          `${a.name} ${cold ?? ""} ${a.grp} ${k}`.toLowerCase().includes(w)
         )
       )
         continue;
@@ -604,7 +627,12 @@ const Library = (() => {
             textContent: (shelf = a.grp),
           })
         );
-      const b = button(list, "", () => show(k), k === now ? "on" : "");
+      const b = button(
+        list,
+        "",
+        () => show(asAt(k)),
+        asAt(k) === now ? "on" : ""
+      );
       b.dataset.k = k;
       b.innerHTML = `<i style="background:${a.tint}"></i>${a.name}`;
     }

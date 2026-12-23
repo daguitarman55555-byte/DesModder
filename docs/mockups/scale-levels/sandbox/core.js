@@ -180,19 +180,23 @@ SB.disc = (c, x, y, r, col, ring) => {
 SB.show = { fields: true, labels: true, flow: true };
 SB.drawFields = (B, c, W, H, s) => {
   if (!SB.show.fields || !B.fieldsOf) return;
+  // the plane's origin on the screen; where a joint view has been moved, it is not the middle
+  const ox = W / 2,
+    oy = H / 2;
+  if (SB.scr) [W, H] = SB.scr;
   const D = Math.max(30, Math.min(52, W / 20)),
     nx = Math.ceil(W / D),
     ny = Math.ceil(H / D),
     x0 = (W - (nx - 1) * D) / 2,
     y0 = (H - (ny - 1) * D) / 2;
-  let line = 0;
+  let line = SB.fieldLine ?? 0;
   B.fieldsOf().forEach((F, n) => {
     const val = new Float64Array(2 * nx * ny),
       mags = [];
     for (let j = 0; j < ny; j++)
       for (let i = 0; i < nx; i++) {
-        const x = (x0 + i * D - W / 2) / s,
-          y = (H / 2 - y0 - j * D) / s,
+        const x = (x0 + i * D - ox) / s,
+          y = (oy - y0 - j * D) / s,
           k = 2 * (j * nx + i);
         if (F.z) val[k] = F.z(x, y);
         else {
@@ -202,7 +206,7 @@ SB.drawFields = (B, c, W, H, s) => {
         }
       }
     if (F.avg) {
-      const key = `${n}:${nx}:${ny}:${s.toPrecision(4)}`,
+      const key = `${n}:${nx}:${ny}:${s.toPrecision(4)}:${Math.round(ox)}:${Math.round(oy)}`,
         old = B.fieldAvg;
       if (old?.key === key)
         for (let k = 0; k < val.length; k++)
@@ -274,6 +278,7 @@ SB.drawFields = (B, c, W, H, s) => {
       "right"
     );
   });
+  if (SB.fieldLine !== undefined) SB.fieldLine = line;
 };
 const FIELD_E = "192,57,43",
   FIELD_B = "44,90,160",

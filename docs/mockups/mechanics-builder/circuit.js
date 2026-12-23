@@ -121,6 +121,7 @@ function sizeOf(c) {
   if (c.type === "mcu") return [3, 4.2];
   if (c.type === "driver") return [2, 2];
   if (c.type.startsWith("lev")) return LEV_BOX;
+  if (Vacuum.has(c)) return Vacuum.BOX;
   if (c.type === "gascyl") return [5, 5.2];
   if (Hydro.has(c)) return hydroBox(c) ?? [1.4, 1];
   if (c.type === "windmill") return [1.6, 5];
@@ -597,6 +598,7 @@ function stepTaps(dt) {
   driveAtoms();
   stepLightning(dt);
   stepLevitation(dt);
+  Vacuum.step(dt);
   stepGas(dt);
   if (!Frames.net.motors) Frames.step(dt);
   Extra.step(dt);
@@ -673,6 +675,7 @@ function resetCircuit() {
   ckt.drops = [];
   Frames.reset();
   resetLevitation();
+  Vacuum.reset();
   if (ckt.board) ckt.board.t = 0;
   if (ckt.board) ckt.board.W = undefined;
   rewire();
@@ -729,6 +732,7 @@ function addWire(a, b, f) {
   sheet().wires.push(f === undefined ? [end(a), end(b)] : [end(a), end(b), f]);
 }
 function placeCircuit(type, m) {
+  if (type.startsWith("bm:")) return Vacuum.put(type.slice(3), m);
   remember();
   let c;
   const raw = m;
@@ -874,6 +878,8 @@ function circuitDown(e) {
     if (!e.altKey && !e.shiftKey && PC16.touch(c, m))
       return take({ kind: "tap", c });
     if (grabLev(c, m)) return take({ kind: "lev", c });
+    const thing = Vacuum.grab(c, m);
+    if (thing) return take(thing);
     if (grabGas(c, m)) return take({ kind: "gas", c });
     if (grabOptic(c, m)) return take({ kind: "aim", c });
     return take({ kind: "part", c, shift: e.shiftKey });
@@ -945,6 +951,7 @@ function circuitMove(e) {
   d.m = m;
   if (d.kind === "tap") return true;
   if (d.kind === "lev") return moveLev(d.c, m);
+  if (d.kind === "vac") return Vacuum.pull(d, m);
   if (d.kind === "gas") return moveGas(d.c, m);
   if (d.kind === "pull") return Frames.pull(m), true;
   if (d.kind === "bot") return Robots.pull(m), true;
@@ -973,6 +980,7 @@ function circuitUp(e) {
     s = sheet();
   cdrag = null;
   if (d.kind === "lev") dropLev(d.c);
+  if (d.kind === "vac") Vacuum.drop(d);
   if (d.kind === "gas") gasState(d.c).hand = undefined;
   if (d.kind === "pull") return Frames.letGo(), true;
   if (d.kind === "bot") return Robots.letGo(), true;
@@ -1005,6 +1013,12 @@ function circuitUp(e) {
     }
     renderPanel();
     return true;
+  }
+  if (d.kind === "vac" || d.kind === "lev") {
+    // pulling something in a bench chooses the bench too
+    ckt.sel = new Set([d.c.id]);
+    selected = null;
+    return renderPanel(), true;
   }
   if (d.kind === "end") return renderPanel(), true;
   if (d.at?.some(([c]) => Robots.isPiece(c)))
@@ -1063,6 +1077,7 @@ function editedCircuit() {
 }
 function deleteChosen() {
   if (!ckt.sel.size && !ckt.selWire) return false;
+  if (Vacuum.removeChosen()) return true;
   remember();
   const s = sheet();
   if (ckt.selWire) s.wires = s.wires.filter((W) => W !== ckt.selWire);
@@ -1916,6 +1931,7 @@ function drawComp(m, c, k) {
     return;
   if (c.type === "tub" || c.type === "wtank") return; // drawn behind everything that stands in it
   if (c.type.startsWith("lev")) return drawLev(c, X, Y, k);
+  if (Vacuum.has(c)) return Vacuum.draw(c, X, Y, k);
   if (c.type === "gascyl") return drawGas(c, X, Y, k);
   if (Optics.has(c)) return drawOptic(c, X, Y, m);
   if (Frames.has(c) || Extra.has(c) || Robots.has(c)) return; // drawn before the wires
@@ -2262,6 +2278,7 @@ function circuitPanel(section, para) {
   Robots.panel(c, box, button, row);
   matterPanel(c, box, button, row);
   if (c.type.startsWith("lev")) levPanel(c, box, button);
+  Vacuum.panel(c, box, button);
   box.append(table);
   if (PC16.panel(c, box, button, para));
   else if (c.type === "rom" || c.type === "ram") {
@@ -2294,6 +2311,7 @@ function circuitPanel(section, para) {
   const help = CKT_HELP[c.type];
   if (help) box.append(para(help));
   if (c.type.startsWith("lev")) levEquations(c, box);
+  Vacuum.equations(c, box);
   // what the chip does stays in sight while its parts are chosen and wired
   if (ckt.path.length && c.type !== "chip")
     Chips.panel(section(`Inside ${s.name}`), s, para, button);
@@ -2310,6 +2328,7 @@ function circuitLive() {
     el.textContent = levLive(c).join("\n");
     return;
   }
+  if (c) Vacuum.live(c);
   if (!b?.n) {
     const lines = [];
     if (c) matterLive(c, S, lines);
@@ -2437,6 +2456,12 @@ function circuitPalette() {
     for (const [type, label] of list) d.append(paletteItem(type, label));
     host.append(d);
   }
+  for (const [name, list] of Vacuum.listed) {
+    const d = document.createElement("details");
+    d.innerHTML = `<summary>${name}</summary>`;
+    d.append(...list.map((i) => paletteItem(`bm:${i[0]}`, i[1])));
+    host.append(d);
+  }
   host.prepend(MakerUI.button());
   const d = document.createElement("details");
   d.id = "chipGroup";
@@ -2508,8 +2533,9 @@ function paletteDrawing(c, type, wide) {
     const w = type === "pin:in" ? 1 : -1;
     line(c, 1.9 * w, 0, 1.2 * w, 0, 0.5 * w, 0.7, -1.6 * w, 0.7);
     line(c, 1.2 * w, 0, 0.5 * w, -0.7, -1.6 * w, -0.7, -1.6 * w, 0.7);
-  } else if (SYM[kind])
-    SYM[kind](c, { props: { name: "x", P: 1, I: 1 } }, null);
+  } else if (kind === "bm")
+    Vacuum.glyph(c, type.slice(3), Vacuum.colour(type.slice(3)));
+  else if (SYM[kind]) SYM[kind](c, { props: { name: "x", P: 1, I: 1 } }, null);
   else {
     c.rect(-1.2, -1.1, 2.4, 2.2);
     for (const y of [-0.6, 0, 0.6])

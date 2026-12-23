@@ -86,7 +86,7 @@
   const BO = {
     name: "Bond",
     view: 4e-9,
-    o: { warp: 0.5, mass: "e", re: true },
+    o: { warp: 0.5, mass: "e", re: true, pE: 5, pw: 0.1 },
     pieces: [],
     t: 0,
     items: [
@@ -102,7 +102,7 @@
         k: "packet",
         name: "Wave packet",
         g: "The particle",
-        help: "tap: 5 eV to the right; drag: sideways sets its direction and energy",
+        help: "tap: moves to the right with the energy set above; drag: sideways sets its direction and energy",
       },
       {
         k: "ground",
@@ -284,7 +284,7 @@
       this.slowed = false;
       for (let s = 0; s < steps; s++) {
         // a frame budget: past 14 ms the clock runs slower rather than the page stuttering
-        if ((s & 7) === 7 && performance.now() - t0 > 14) {
+        if ((s & 7) === 7 && performance.now() - t0 > (SB.slice ?? 14)) {
           this.slowed = true;
           break;
         }
@@ -369,9 +369,9 @@
         this.build();
         if (k === "detect") this.pieces[this.pieces.length - 1].msg = "";
       } else if (k === "packet") {
-        const E = dragged ? this.dragE(dx) : 5,
+        const E = dragged ? this.dragE(dx) : this.o.pE,
           dir = dragged ? Math.sign(dx) || 1 : 1;
-        this.addPacket(X, 0.1, E, dir);
+        this.addPacket(X, this.o.pw, E, dir);
       } else if (k === "ground" || k === "first" || k === "mix") {
         const a = this.eigen(0),
           b = this.eigen(1);

@@ -126,9 +126,17 @@ Rafael sent a German _Technische Mechanik_ exam sketch: m₁ in a channel carryi
 - **Preset:** "Rope, pulleys and a disk on a spring (exam sheet)". Energy balances to 3×10⁻⁴ J over 6 s. The worst moments, about 6×10⁻³ J, come where a rope snaps between slack and taut, since that change is not smooth.
 - **Rope tool:** drop "Rope" on its start, click each pulley or disk it runs over, then its end, and press Enter. The way it turns at each stop is worked out from the clicks, and it is tied unstretched as drawn.
 
+## Settings are not parts (2026-12-22)
+
+Rafael: something like "very cold" is a temperature, not a thing. So the superconductor has a temperature:
+raise it past 92 K and the magnet drops, lower it and the magnet is caught where it is then. Nitrogen, oxygen,
+helium and water each have one page in the materials library, and the page's temperature says whether you see
+the gas, the liquid or the ice. A hollow lens is a lens whose radii have the other signs, a foil has a metal,
+and one particle source fires any particle.
+
 ## Level switch
 
-Rafael picked a level switch in the builder (2026-12-21). The bar along the top has one button a scale, Space · Human · Micro · Atoms · Nucleus, and next to the one you are at, its views (Human: Machines, Ion beam). Machines is this builder. Any other view opens the scale-levels mock-up over it in build mode, zoomed there with the powers-of-ten animation. Each of those levels has 16–22 parts to place and interact (see `../scale-levels/README.md`). Zooming back to the human level, from the bar or inside that page, hides it again and leaves the builder as it was.
+Rafael picked a level switch in the builder (2026-12-21). The bar along the top has one button a scale, Space · Human · Micro · Atoms · Nucleus, one place each. Human is this builder; ion beams are part of it, in a **vacuum chamber** you put on the same plane (`vacuum.js`). Any other button opens the scale-levels mock-up over it in build mode, zoomed there with the powers-of-ten animation. Each of those levels has 16–22 parts to place and interact (see `../scale-levels/README.md`). Zooming back to the human level, from the bar or inside that page, hides it again and leaves the builder as it was.
 
 ## The complete exam cart (2026-12-21)
 
@@ -224,7 +232,7 @@ and drag.
 - **Strained solids.** Plane stress around holes, slots, notches and arches.
 - **Links between levels** (`links.js`). A coil whose field bends the ions of the Beam
   level and a cup that turns the ions it catches into a current; a flow cell for Cells;
-  a coil that sets the trap of Ultracold; sunlight from the star of the Space level; the
+  a coil that holds the trapped gas of the Micro level; sunlight from the star of the Space level; the
   speed of sound from the gas of Molecules.
 
 ## 163 materials (2026-12-22)
@@ -491,7 +499,7 @@ instrument, and what is on the lower level decides what it does.
   Pulses come at random at the rate λN times the share of directions that meet
   the window, less α that stop in the air and 100 µs of blindness after each.
 - **Gas tube.** Electrons cross it with the energy eV and hit the atoms on the
-  Atom level. Every line's strength comes from that level's cross-sections and
+  Atoms level. Every line's strength comes from that level's cross-sections and
   branching ratios. That level's electron gun follows the tube.
 - **Photodiode.** One electron for each photon caught.
 - **Nuclear heat generator, fuel “what is on the Nucleus level”.** Decay heat,
@@ -553,9 +561,9 @@ Checked: a rod took 60 of 60 bolts; without it 19 of 60 hit the cart and the
 rest the ground. A 5 C bolt put 5.000 C through the rod's resistor. Each spark
 from the 30 cm dome carries 24.6 µC and 9.04 J.
 
-On the other levels: electrodes on the Cells level can give a 100 µs shock that
+On the other levels: electrodes on the Micro level can give a 100 µs shock that
 opens membranes past 1.5 a E = 1 V. Atoms already lose electrons to strong
-fields and to fast electrons, which is how a spark starts. The Beam level is a
+fields and to fast electrons, which is how a spark starts. A beam runs in a
 vacuum, and a bond or a nucleus has no air to break down, so they have none.
 
 Left out: a bolt sees carts, bobs, blocks and rods, all as if earthed, but not
@@ -638,7 +646,7 @@ written `$…$` and set by `mathIn()`.
 ## The gas cylinder
 
 `gas.js`: a piston on a real gas (second virial coefficient from the Lennard-Jones force),
-a heater, and a switch the piston works. Filled from the Molecules level, it shares one
+a heater, and a switch the piston works. Filled from the Atoms level, it shares one
 temperature with it, both ways.
 
 ## Light
@@ -663,7 +671,7 @@ temperature with it, both ways.
 It works with the rest: photodiodes, solar cells and light-dependent resistors feel beams;
 bobs, carts and balls stop them; water in a tub bends them; laser diodes, crystals and
 moving mirrors take their voltage from the circuit; and the lamp collimator sends out
-exactly the lines of the atoms on the Atom level.
+exactly the lines of the atoms on the Atoms level.
 
 Checked: energy at a surface to 1e-15, Malus to 6 digits, Michelson against cos² to 6
 digits, an isolator that passes one way and stops the other, slit and grating angles, the

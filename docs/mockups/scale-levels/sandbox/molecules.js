@@ -227,7 +227,12 @@
         g: "Noble gases",
         help: "a cold hexagonal cluster: heat it and watch it melt",
       },
-      { k: "wall", name: "Wall", g: "Walls", help: "drag to draw" },
+      {
+        k: "wall",
+        name: "Wall",
+        g: "Walls",
+        help: "drag to draw; it can hold a temperature, and atoms can stick to it",
+      },
       {
         k: "hot",
         name: "Hot wall",
@@ -616,6 +621,23 @@
         B[FX + i] += fx;
         B[FY + i] += fy;
       }
+      // atoms that stand among them, held where they are (join.js): the crowd bounces off
+      for (const q of this.still ?? [])
+        for (let i = 0; i < n; i++) {
+          const dx = B[X + i] - q.x,
+            dy = B[Y + i] - q.y,
+            d2 = dx * dx + dy * dy;
+          if (d2 > 1.44) continue;
+          const T = AT[A[i].t],
+            s2 = ((T.s + q.s) / 2) ** 2,
+            e = 4 * Math.sqrt(T.e * q.e),
+            r2 = Math.max(d2, 0.36 * s2),
+            s6 = (s2 / r2) ** 3,
+            f = (6 * e * s6 * (2 * s6 - 1)) / r2;
+          U += e * s6 * (s6 - 1);
+          B[FX + i] += f * dx;
+          B[FY + i] += f * dy;
+        }
       for (let i = 0; i < n; i++) {
         A[i].fx = B[FX + i];
         A[i].fy = B[FY + i];
@@ -1074,7 +1096,7 @@
         bonds = this.mols.some((m) => m.cons.length);
       this.slowed = false;
       for (let it = 0; it < n; it++) {
-        if (it > 0 && performance.now() - t0 > 10) {
+        if (it > 0 && performance.now() - t0 > Math.min(10, SB.slice ?? 10)) {
           this.slowed = true; // the clock slows down instead of the page stuttering
           break;
         }
@@ -1352,19 +1374,39 @@
             f: (v) => SB.si(v, "u"),
           },
         ];
-      if (o.T)
-        return [
-          {
-            label: "wall temperature",
-            min: 10,
-            max: 3000,
-            log: true,
-            get: () => o.T,
-            set: (v) => (o.T = v),
-            f: (v) => v.toFixed(0) + " K",
+      return [
+        {
+          label: "holds a temperature of its own",
+          check: true,
+          get: () => !!o.T,
+          set: (v) => {
+            o.T = v ? 300 : undefined;
+            this.E0 = null;
           },
-        ];
-      return [];
+        },
+        ...(o.T
+          ? [
+              {
+                label: "wall temperature",
+                min: 10,
+                max: 3000,
+                log: true,
+                get: () => o.T,
+                set: (v) => (o.T = v),
+                f: (v) => v.toFixed(0) + " K",
+              },
+            ]
+          : []),
+        {
+          label: "atoms stick to it (as to graphite)",
+          check: true,
+          get: () => !!o.sticky,
+          set: (v) => {
+            o.sticky = v;
+            this.E0 = null;
+          },
+        },
+      ];
     },
     fieldsOf() {
       const Q = this.a.filter((p) => AT[p.t].q),
@@ -1438,7 +1480,7 @@
       }
       if (this.flashed > 0) {
         c.fillStyle = `rgba(99,179,237,${0.45 * this.flashed})`;
-        c.fillRect(0, 0, W, H);
+        c.fillRect(0, 0, ...(SB.scr ?? [W, H]).slice(0, 2));
       }
       for (const m of this.mols) {
         for (const [i, j] of m.cons) {
@@ -1514,7 +1556,7 @@
             ]++;
         this.vh = (this.vh ?? bins).map((v, i) => 0.97 * v + 0.03 * bins[i]);
         const x0 = 10,
-          y0 = H - 110,
+          y0 = (SB.scr?.[1] ?? H) - 110,
           w = 190,
           hh = 90;
         SB.hist(
@@ -1545,6 +1587,7 @@
     },
     /** energy a molecule holds against temperature: a jump is a change of phase */
     drawCurve(c, W, H) {
+      if (SB.scr) [W, H] = SB.scr;
       const L = this.curvePts ?? [];
       if (L.length < 3) return;
       const x0 = this.o.hist ? 262 : 48,

@@ -933,6 +933,7 @@
     },
     draw(c, W, H2, s) {
       const P = SB.P(W, H2, s);
+      if (SB.scr) [W, H2] = SB.scr;
       for (const f of this.things) {
         const [x, y] = P(f.x, f.y),
           sel = f === this.sel;

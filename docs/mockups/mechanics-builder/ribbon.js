@@ -45,6 +45,15 @@ const Ribbon = (() => {
       ["Waves and polarisation", null],
     ],
     [
+      "Beams",
+      ["Beams: chamber", null, "Chamber"],
+      ["Beams: sources", null, "Sources"],
+      ["Beams: fields", null, "Fields and traps"],
+      ["Beams: what stops them", null, "What stops them"],
+      ["Beams: ions", null, "Ions"],
+      ["Beams: ready made", null, "Ready made"],
+    ],
+    [
       "Matter",
       ["Materials", null, "Materials and heat"],
       ["Levitation", null],
@@ -147,9 +156,9 @@ const Ribbon = (() => {
           x = X + ring * w * Math.cos(a),
           y = Y + ring * w * 0.8 * Math.sin(a);
         if (there.every((p) => Math.hypot(p[0] - x, p[1] - y) > 0.8 * w))
-          return { x, y };
+          return { x, y, free: true };
       }
-    return { x: X, y: Y };
+    return { x: X, y: Y, free: true };
   }
   /** the same tile once more, for a search or a build: it can be dragged and pressed too */
   function twin(t) {

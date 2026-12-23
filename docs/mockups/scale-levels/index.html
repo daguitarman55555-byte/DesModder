@@ -236,31 +236,8 @@
         font-family: ui-monospace, monospace;
         font-size: 12px;
       }
-      .embed #levels,
-      .embed .views {
+      .embed #levels {
         display: none;
-      }
-      .views {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 2px 14px;
-        margin: 2px 0 10px;
-        border-bottom: 1px solid #cbd5e0;
-      }
-      .views button {
-        border: 0;
-        background: none;
-        padding: 6px 0;
-        margin-bottom: -1px;
-        font: 14px system-ui;
-        color: #4a5568;
-        cursor: pointer;
-        border-bottom: 2px solid transparent;
-      }
-      .views button.on {
-        color: #1a202c;
-        font-weight: 600;
-        border-bottom-color: #1a202c;
       }
       .mode {
         display: flex;
@@ -2875,7 +2852,6 @@
         name,
         width,
         pow,
-        build: true,
         only: true,
         o: {},
         clock: () => "",
@@ -2885,52 +2861,50 @@
         draw() {},
         readout: () => "",
       });
-      LEVELS.push(only("quark", "Quark", 4e-15, -15));
-      LEVELS.splice(
-        LEVELS.findIndex((L) => L.key === "molecules"),
-        0,
-        only("cold", "Ultracold", 6e-6, -6)
+      LEVELS.push(
+        only("micro", "Micro", 4e-5, -5),
+        only("atoms", "Atoms", 1.2e-8, -9),
+        only("nuclei", "Nucleus", 4e-14, -14)
       );
-      LEVELS.splice(
-        LEVELS.findIndex((L) => L.key === "atom"),
-        0,
-        only("chem", "Chemistry", 4.4e-9, -9)
-      );
+      const EMBED = !!new URLSearchParams(location.search).get("embed");
       LEVELS.forEach((L) => L.reset());
-      // one tab for each scale. What happens there may need different equations: those are its views,
-      // chosen inside it, and its parts and examples are listed together
+      // one tab for each scale, and one place in it where everything of that size is built (sandbox/join.js)
       const SCALES = [
-        ["Space", 9, { space: "Space" }],
-        ["Human", 0, { human: "Machines", beam: "Ion beam" }],
-        ["Micro", -5, { cells: "Cells", cold: "Ultracold gas" }],
+        ["Space", 9, ["space"], "space"],
+        // the human scale is built in the mechanics builder, which opens this page for the others
         [
-          "Atoms",
-          -9,
-          {
-            molecules: "Many molecules",
-            chem: "Chemistry",
-            atom: "One atom",
-            bond: "One bond",
-          },
+          "Human",
+          0,
+          EMBED ? ["human"] : ["human", "beam"],
+          EMBED ? "" : "beam",
         ],
-        ["Nucleus", -14, { nucleus: "Nuclei", quark: "Quarks" }],
-      ].map(([name, pow, of]) => {
-        const views = Object.entries(of).map(([key, label]) => {
-          const L = LEVELS.find((x) => x.key === key);
-          L.label = label;
-          return L;
-        });
-        const S = { name, pow, views, last: views[0] };
-        for (const L of views) L.scale = S;
+        ["Micro", -5, ["cells"], "micro", "cold"],
+        ["Atoms", -9, ["molecules", "atom", "bond"], "atoms", "chem"],
+        ["Nucleus", -14, ["nucleus"], "nuclei", "quark"],
+      ].map(([name, pow, demos, make, more]) => {
+        const of = (key) => LEVELS.find((x) => x.key === key),
+          S = {
+            name,
+            pow,
+            build: false,
+            demos: demos.map(of),
+            make: of(make) ?? null,
+            keys: new Set([...demos, make, more]),
+          };
+        S.last = S.demos[0];
+        for (const L of LEVELS) if (S.keys.has(L.key)) L.scale = S;
         return S;
       });
-      let arrive = null;
-      /** go to a view, with a part in hand if one was chosen for it */
-      function goTo(L, part = null) {
-        if (!L.only) L.build = LEVELS[cur].build || !!part || L.build;
-        arrive = { L, part };
-        target = Math.log10(L.width);
-      }
+      if (EMBED)
+        LEVELS.splice(
+          LEVELS.findIndex((L) => L.key === "beam"),
+          1
+        );
+      if (EMBED) for (const S of SCALES) S.build = !!S.make;
+      /** the pictures one can stop at: a scale's demos, or its one place to build */
+      const live = (L) =>
+        L.scale.build ? L === L.scale.make : L.scale.demos.includes(L);
+      const stopOf = (S) => (S.build ? S.make : S.last);
       const ZMAX = 9.6,
         ZMIN = -15.4; // log10 of the view's width in metres
       let z = Math.log10(LEVELS[1].width),
@@ -2940,11 +2914,13 @@
       const near = (zz) =>
         LEVELS.reduce(
           (b, L, i) =>
-            Math.abs(Math.log10(L.width) - zz) <
-            Math.abs(Math.log10(LEVELS[b].width) - zz)
+            live(L) &&
+            (b < 0 ||
+              Math.abs(Math.log10(L.width) - zz) <
+                Math.abs(Math.log10(LEVELS[b].width) - zz))
               ? i
               : b,
-          0
+          -1
         );
       // a landmark for every power of ten, drawn on that power's square frame, as in the Eames film Powers of Ten
       const MARKS = {
@@ -3004,8 +2980,7 @@
       SCALES.forEach((S) => {
         const b = document.createElement("button");
         b.textContent = S.name;
-        b.title = S.views.map((L) => L.label).join(", ");
-        b.onclick = () => (target = Math.log10(S.last.width));
+        b.onclick = () => (target = Math.log10(stopOf(S).width));
         levelsEl.append(b);
       });
       // names on the rail keep a line's height between them, however close their sizes are
@@ -3016,8 +2991,8 @@
             (S) =>
               (h *
                 (ZMAX -
-                  S.views.reduce((t, L) => t + Math.log10(L.width), 0) /
-                    S.views.length)) /
+                  S.demos.reduce((t, L) => t + Math.log10(L.width), 0) /
+                    S.demos.length)) /
               (ZMAX - ZMIN)
           ),
           gap = 16;
@@ -3043,12 +3018,20 @@
         "wheel",
         (e) => {
           e.preventDefault();
+          // inside a place its own camera zooms first, about the pointer, as far as that scale goes
+          const L = LEVELS[cur],
+            B = settled(L) && SBof(L);
+          if (B?.joint) {
+            const [x, y] = toWorld(e, B, L);
+            if (B.zoom(10 ** (e.deltaY * 0.0011), x, y)) return;
+          }
           z = Math.min(ZMAX, Math.max(ZMIN, z + e.deltaY * 0.0022));
           target = null;
           idleT = 0;
         },
         { passive: false }
       );
+      const settled = (L) => Math.abs(z - Math.log10(L.width)) < 0.02;
       const pts = new Map();
       let pinch0 = null,
         railDrag = false;
@@ -3072,7 +3055,13 @@
         if (railDrag) return railMove(e);
         if (pts.size === 2) {
           const [a, b] = [...pts.values()],
-            d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+            d = Math.hypot(a[0] - b[0], a[1] - b[1]),
+            B = settled(LEVELS[cur]) && SBof(LEVELS[cur]);
+          if (pinch0 && B?.joint) {
+            const ok = B.zoom(pinch0.d / d);
+            pinch0 = { d: ok ? d : pinch0.d, z };
+            if (ok) return;
+          }
           if (pinch0)
             z = Math.min(
               ZMAX,
@@ -3101,20 +3090,32 @@
         idleT = -1e9;
       }; // for the tour recorder
       window.LEVELS = LEVELS;
+      /** where a level's things are: its scale's one place when that is built on, or its demo */
+      function placeOf(key, build) {
+        const S = SCALES.find((s) => s.keys.has(key));
+        if (!S) return null;
+        if (build !== undefined && S.make) S.build = build;
+        if (S.build) return S.make;
+        return S.demos.find((L) => L.key === key) ?? S.demos[0];
+      }
+      window.placeOf = placeOf;
       // opened from the builder's level switch: ?level=atom&build=1 jumps there in build mode
       const Q = new URLSearchParams(location.search);
       // inside the builder: its own level bar replaces this one, and the zoom starts from the human level
-      if (Q.get("embed")) document.body.classList.add("embed");
+      if (EMBED) document.body.classList.add("embed");
       if (Q.get("from")) {
         const f = LEVELS.find((L) => L.key === Q.get("from"));
         if (f) setView(Math.log10(f.width));
       }
       if (Q.get("level")) {
-        const i = LEVELS.findIndex((L) => L.key === Q.get("level"));
-        if (i >= 0) {
-          if (Q.get("build")) LEVELS[i].build = true;
-          if (Q.get("jump")) window.zoomTo(i);
-          else target = Math.log10(LEVELS[i].width);
+        const L = placeOf(Q.get("level"), Q.get("build") ? true : undefined);
+        if (L) {
+          if (Q.get("jump")) setView(Math.log10(L.width));
+          else target = Math.log10(L.width);
+          // its things are there once the sandboxes have loaded
+          window.addEventListener("load", () =>
+            SBof(L)?.focus?.(Q.get("level"))
+          );
         }
       }
       /** the choice of where the room stands is a person's, so it takes a button */
@@ -3136,11 +3137,11 @@
           shownCur = -1;
         }
         if (!d.goLevel) return;
-        const i = LEVELS.findIndex((L) => L.key === d.goLevel);
-        if (i < 0) return;
-        if (d.build !== undefined && LEVELS[i].key !== "human")
-          LEVELS[i].build = d.build;
-        target = Math.log10(LEVELS[i].width); // the animated jump: the rail slides there
+        const L = placeOf(d.goLevel, d.build);
+        if (!L) return;
+        SBof(L)?.focus?.(d.goLevel);
+        posted = null; // arriving is told again, even where we already are
+        target = Math.log10(L.width); // the animated jump: the rail slides there
         idleT = 0;
         shownCur = -1;
       });
@@ -3150,7 +3151,8 @@
         controlsEl = document.getElementById("controls"),
         foot = document.getElementById("foot");
       // build mode: each level can switch from its demo to a sandbox of parts you place (sandbox/*.js)
-      const SBof = (L) => (L.build && window.SB?.[L.key]) || null;
+      const SBof = (L) =>
+        (L.scale.build && L === L.scale.make && window.SB?.[L.key]) || null;
       let tool = null,
         paused = false,
         drag = null;
@@ -3275,14 +3277,16 @@
         }
       }
       /** what is typed in the search box and which groups are open, kept for each level */
-      const shelf = {};
+      const shelf = {},
+        openFolds = new Set();
       /** the parts: a search box over groups that fold, each part with its own colour */
       function buildPalette(B, key) {
         const st = (shelf[key] ??= { q: "", open: null }),
           groups = new Map();
         for (const it of B.items) {
-          if (!groups.has(it.g)) groups.set(it.g, []);
-          groups.get(it.g).push(it);
+          const id = `${it.sec ?? ""}|${it.g}`;
+          if (!groups.has(id)) groups.set(id, []);
+          groups.get(id).push(it);
         }
         st.open ??= new Set([groups.keys().next().value]);
         const now = B.items.find((i) => i.k === tool),
@@ -3296,17 +3300,9 @@
           tool = null;
           buildControls();
         };
-        // the other views at this scale: their parts are found here too
-        const kin = LEVELS[cur].scale.views.filter(
-            (V) => V !== LEVELS[cur] && window.SB?.[V.key]?.items
-          ),
-          total = kin.reduce(
-            (t, V) => t + SB[V.key].items.length,
-            B.items.length
-          );
         const box = document.createElement("input");
         box.type = "search";
-        box.placeholder = `Search ${total} parts`;
+        box.placeholder = `Search ${B.items.length} parts`;
         box.setAttribute("aria-label", "Search the parts");
         box.value = st.q;
         top.append(sel, box);
@@ -3316,9 +3312,9 @@
           ? `Placing ${now.name}: tap the view. Drag to aim or throw.`
           : "Pick a part, then tap the view.";
         const list = document.createElement("div");
-        const chip = (it, V) => {
+        const chip = (it) => {
           const b = document.createElement("button"),
-            col = it.col ?? (V ? SB[V.key] : B).look?.(it.k);
+            col = it.col ?? B.look?.(it.k);
           if (col) {
             const dot = document.createElement("i");
             dot.style.background = Array.isArray(col)
@@ -3328,9 +3324,8 @@
           }
           b.append(it.name);
           b.title = SB.plain(it.help ?? "");
-          b.className = !V && tool === it.k ? "on" : "";
+          b.className = tool === it.k ? "on" : "";
           b.onclick = () => {
-            if (V) return goTo(V, it.k);
             tool = tool === it.k ? null : it.k;
             B.sel = null;
             buildControls();
@@ -3344,21 +3339,30 @@
               q
                 .split(/\s+/)
                 .every((w) =>
-                  `${it.name} ${it.g} ${it.help ?? ""} ${it.k}`
+                  `${it.name} ${it.g} ${it.sec ?? ""} ${it.help ?? ""} ${it.k}`
                     .toLowerCase()
                     .includes(w)
                 );
-          let any = 0;
+          let any = 0,
+            sec = null;
           for (const [g, all] of groups) {
             const its = q ? all.filter(hit) : all;
             if (!its.length) continue;
+            if (its[0].sec && its[0].sec !== sec) {
+              sec = its[0].sec;
+              list.append(
+                Object.assign(document.createElement("h4"), {
+                  textContent: sec,
+                })
+              );
+            }
             any += its.length;
             const open = q || st.open.has(g),
               head = document.createElement("button");
             head.className = "grp";
             head.setAttribute("aria-expanded", String(!!open));
             head.innerHTML = `<span>${open ? "▾" : "▸"} </span>`;
-            head.append(g);
+            head.append(its[0].g);
             const n = document.createElement("em");
             n.textContent = its.length;
             head.append(n);
@@ -3385,37 +3389,6 @@
             row.append(...its.map((it) => chip(it)));
             list.append(row);
           }
-          for (const V of kin) {
-            const its = SB[V.key].items.filter((it) => !q || hit(it));
-            if (!its.length) continue;
-            any += its.length;
-            const id = `view ${V.key}`,
-              open = q || st.open.has(id),
-              head = document.createElement("button");
-            head.className = "grp kin";
-            head.setAttribute("aria-expanded", String(!!open));
-            head.append(`${open ? "▾" : "▸"} ${V.label}`);
-            const n = document.createElement("em");
-            n.textContent = its.length;
-            head.append(n);
-            head.onclick = () => {
-              if (st.open.has(id)) st.open.delete(id);
-              else st.open.add(id);
-              fill();
-            };
-            list.append(head);
-            if (!open) continue;
-            const row = document.createElement("div");
-            row.className = "pal";
-            row.append(...its.slice(0, 60).map((it) => chip(it, V)));
-            if (its.length > 60) {
-              const more = document.createElement("button");
-              more.textContent = `all ${its.length} →`;
-              more.onclick = () => goTo(V);
-              row.append(more);
-            }
-            list.append(row);
-          }
           if (!any) list.textContent = "Nothing here has that name.";
         };
         box.oninput = () => {
@@ -3426,22 +3399,10 @@
         controlsEl.append(top, say, list);
       }
       function buildControls() {
-        const L = LEVELS[cur],
-          S = window.SB?.[L.key];
+        const L = LEVELS[cur];
         controlsEl.innerHTML = "";
-        if (L.scale.views.length > 1) {
-          const m = document.createElement("div");
-          m.className = "views";
-          for (const V of L.scale.views) {
-            const x = document.createElement("button");
-            x.textContent = V.label;
-            x.className = V === L ? "on" : "";
-            x.onclick = () => V !== L && goTo(V);
-            m.append(x);
-          }
-          controlsEl.append(m);
-        }
-        if (S && !L.only) {
+        const make = L.scale.make;
+        if (make && window.SB?.[make.key]) {
           const m = document.createElement("div");
           m.className = "mode";
           for (const [b, t] of [
@@ -3450,12 +3411,13 @@
           ]) {
             const x = document.createElement("button");
             x.textContent = t;
-            x.className = !!L.build === b ? "on" : "";
+            x.className = L.scale.build === b ? "on" : "";
             x.onclick = () => {
-              L.build = b;
+              L.scale.build = b;
               tool = null;
-              buildControls();
-              readout.innerHTML = mathIn((SBof(L) ?? L).readout());
+              // the demo and the place to build may have different widths
+              setView(Math.log10(stopOf(L.scale).width));
+              shownCur = -1;
               parent?.postMessage?.({ sbMode: b, level: L.key }, "*");
             };
             m.append(x);
@@ -3492,13 +3454,14 @@
             B.sel = null;
             buildControls();
           });
+          if (B.fit) mk("Fit", () => B.fit());
           if (tool)
             mk("Add 20 here and there", () => {
               for (let i = 0; i < 20; i++)
                 B.place(
                   tool,
-                  (Math.random() - 0.5) * 0.8 * B.view,
-                  (Math.random() - 0.5) * 0.45 * B.view,
+                  (B.mid?.[0] ?? 0) + (Math.random() - 0.5) * 0.8 * B.view,
+                  (B.mid?.[1] ?? 0) + (Math.random() - 0.5) * 0.45 * B.view,
                   0,
                   0,
                   false
@@ -3507,11 +3470,21 @@
           controlsEl.append(row);
           if (B.sel) {
             const h3 = document.createElement("h3");
-            h3.textContent = `Selected: ${B.sel.name ?? B.items.find((i) => i.k === (B.sel.k ?? B.sel.sp))?.name ?? B.sel.k ?? "part"}`;
+            h3.textContent = `Selected: ${B.nameOf?.(B.sel) ?? B.sel.name ?? B.items.find((i) => i.k === (B.sel.k ?? B.sel.sp))?.name ?? B.sel.k ?? "part"}`;
             controlsEl.append(h3);
             const box = document.createElement("div");
             for (const c of B.props(B.sel) ?? [])
               ctlRow(c, B.sel, (rebuild) => rebuild && buildControls(), box);
+            if (B.canAgain?.(B.sel))
+              ctlRow(
+                {
+                  label: "Add 20 more like it",
+                  button: () => B.again(B.sel),
+                },
+                B.sel,
+                () => {},
+                box
+              );
             const del = document.createElement("button");
             del.className = "act";
             del.textContent = "Delete it";
@@ -3528,7 +3501,8 @@
           controlsEl.append(h4);
           const pr = document.createElement("div");
           pr.className = "pal";
-          for (const [name, f] of B.presets) {
+          const folds = new Map();
+          for (const [name, f, sec] of B.presets) {
             const b = document.createElement("button");
             b.textContent = name;
             b.onclick = () => {
@@ -3537,29 +3511,24 @@
               tool = null;
               buildControls();
             };
-            pr.append(b);
-          }
-          for (const V of L.scale.views) {
-            const list = V !== L && window.SB?.[V.key]?.presets;
-            if (!list?.length) continue;
-            const more = document.createElement("details");
-            more.innerHTML = `<summary>${V.label}: ${list.length} more</summary>`;
-            const box = document.createElement("div");
-            box.className = "pal";
-            for (const [name, f] of list) {
-              const b = document.createElement("button");
-              b.textContent = name;
-              b.onclick = () => {
-                const K = SB[V.key];
-                K.sel = null;
-                V.build = true;
-                K.runPreset(f);
-                goTo(V);
-              };
-              box.append(b);
+            if (!sec) {
+              pr.append(b);
+              continue;
             }
-            more.append(box);
-            controlsEl.append(more);
+            if (!folds.has(sec)) {
+              const box = document.createElement("div"),
+                more = document.createElement("details"),
+                many = B.presets.filter((p) => p[2] === sec).length;
+              box.className = "pal";
+              more.innerHTML = `<summary>${sec}: ${many}</summary>`;
+              more.open = openFolds.has(sec);
+              more.ontoggle = () =>
+                openFolds[more.open ? "add" : "delete"](sec);
+              more.append(box);
+              controlsEl.append(more);
+              folds.set(sec, box);
+            }
+            folds.get(sec).append(b);
           }
           controlsEl.insertBefore(pr, h4.nextSibling);
           const h5 = document.createElement("h3");
@@ -3567,7 +3536,19 @@
           controlsEl.append(h5);
           showRows(B, controlsEl);
           for (const c of B.env())
-            ctlRow(c, B.o, (rebuild) => rebuild && buildControls(), controlsEl);
+            if (c.head)
+              controlsEl.append(
+                Object.assign(document.createElement("h4"), {
+                  textContent: c.head,
+                })
+              );
+            else
+              ctlRow(
+                c,
+                B.o,
+                (rebuild) => rebuild && buildControls(),
+                controlsEl
+              );
           foot.innerHTML = `<div id="eqs"></div><h3>The rule between levels</h3><p class="note">What you build here runs on this level's own equations and clock. Only quantities a limit makes valid cross between levels (g, η, T, P, a bond's k, a nucleus's Z and mass).</p>`;
           return;
         }
@@ -3593,8 +3574,8 @@
         const r = view.getBoundingClientRect(),
           s = (view.clientWidth / 10 ** z) * (L.width / B.view);
         return [
-          (e.clientX - r.left - r.width / 2) / s,
-          (r.height / 2 - (e.clientY - r.top)) / s,
+          (B.mid?.[0] ?? 0) + (e.clientX - r.left - r.width / 2) / s,
+          (B.mid?.[1] ?? 0) + (r.height / 2 - (e.clientY - r.top)) / s,
           s,
         ];
       };
@@ -3619,6 +3600,7 @@
           y,
           moved: false,
           obj: tool ? null : B.pick(x, y, s),
+          mid: B.mid,
         };
         if (!tool && drag.obj) {
           B.sel = drag.obj;
@@ -3630,7 +3612,18 @@
         const L = LEVELS[cur],
           B = SBof(L);
         if (!B || pts.size > 1) return (drag = null);
-        const [x, y] = toWorld(e, B, L);
+        const [x, y, s] = toWorld(e, B, L);
+        if (!tool && !drag.obj && drag.mid) {
+          // empty space in the hand: the view is moved
+          if (Math.hypot(e.clientX - drag.px, e.clientY - drag.py) > 6)
+            drag.moved = true;
+          if (drag.moved)
+            B.mid = [
+              drag.mid[0] - (e.clientX - drag.px) / s,
+              drag.mid[1] + (e.clientY - drag.py) / s,
+            ];
+          return;
+        }
         drag.x = x;
         drag.y = y;
         if (Math.hypot(e.clientX - drag.px, e.clientY - drag.py) > 6)
@@ -3645,6 +3638,7 @@
         drag = null;
         if (!B) return;
         if (tool) {
+          const some = B.on?.length;
           const msg = B.place(
             tool,
             d.x0,
@@ -3653,8 +3647,9 @@
             d.y - d.y0,
             d.moved
           );
-          if (typeof msg === "string")
-            readout.innerHTML = `<p class="note">${msg}</p>`;
+          if (typeof msg === "string") say(msg);
+          // the first of its kind here brings its settings and readings with it
+          if (some !== B.on?.length) buildControls();
         } else if (!d.obj && !d.moved) {
           B.sel = null;
           buildControls();
@@ -3663,11 +3658,11 @@
       // ------------------------------------------------------------ the frame
       // what is drawn, on every level alike; none of it changes the physics
       function showRows(B, box) {
-        const has = B.fieldsOf || B === SB.bond;
+        const has = B.fieldsOf || B.joint;
         for (const [k, label] of [
           ["labels", "labels"],
           ...(has ? [["fields", "fields and forces"]] : []),
-          ...(B.fieldsOf ? [["flow", "markers flowing along the fields"]] : []),
+          ...(has ? [["flow", "markers flowing along the fields"]] : []),
         ])
           ctlRow(
             { label: `show ${label}`, check: true, k },
@@ -3688,7 +3683,7 @@
           // gone before the next level is reached, however near that one is
           gap = Math.min(
             ...LEVELS.map((M) =>
-              M === L ? 9 : Math.abs(Math.log10(M.width) - at)
+              M === L || !live(M) ? 9 : Math.abs(Math.log10(M.width) - at)
             )
           ),
           end = Math.min(0.8, 0.95 * gap),
@@ -3714,6 +3709,12 @@
         }
         requestAnimationFrame(frame);
       }
+      /** a sentence about what the last tap did, above the readings for some seconds */
+      let said = null;
+      const say = (text) => {
+        said = { text, until: performance.now() + 7000 };
+        panelT = 1e9;
+      };
       function oneFrame(now) {
         const dt = Math.min(0.05, (now - last) / 1000);
         last = now;
@@ -3732,8 +3733,9 @@
           }
         }
         cur = near(z);
+        const S = LEVELS[cur].scale;
         // remembered once it has settled, not while passing by
-        if (target === null) LEVELS[cur].scale.last = LEVELS[cur];
+        if (target === null && !S.build) S.last = LEVELS[cur];
         // tell the builder which level has settled (not the ones passed on the way)
         if (
           window.parent !== window &&
@@ -3750,7 +3752,8 @@
         const widthM = 10 ** z,
           s = W / widthM;
         // level of detail by apparent size: every level whose picture fits is drawn, faded by its distance in scale
-        const shown = LEVELS.map((L) => [L, alphaOf(L)])
+        const shown = LEVELS.filter(live)
+          .map((L) => [L, alphaOf(L)])
           .filter((x) => x[1] > 0)
           .sort((a, b) => a[1] - b[1]);
         const best = shown.reduce((m, x) => Math.max(m, x[1]), 0);
@@ -3764,16 +3767,21 @@
           ctx.globalAlpha = a;
           if (!SB.show.labels) ctx.fillText = noText;
           if (B) {
-            SB.drawFields(B, ctx, W, H, s * (L.width / B.view));
-            B.draw(ctx, W, H, s * (L.width / B.view));
+            const sb = s * (L.width / B.view);
+            if (B.joint) B.paint(ctx, W, H, sb);
+            else {
+              SB.drawFields(B, ctx, W, H, sb);
+              B.draw(ctx, W, H, sb);
+            }
             if (drag && L === LEVELS[cur] && tool && drag.moved) {
-              const sb = s * (L.width / B.view),
-                [ax, ay] = [W / 2 + drag.x0 * sb, H / 2 - drag.y0 * sb],
-                [bx, by] = [W / 2 + drag.x * sb, H / 2 - drag.y * sb];
+              const [mx, my] = B.mid ?? [0, 0],
+                P = (x, y) => [W / 2 + (x - mx) * sb, H / 2 - (y - my) * sb],
+                [ax, ay] = P(drag.x0, drag.y0),
+                [bx, by] = P(drag.x, drag.y);
               SB.arrow(ctx, ax, ay, bx, by, "#dd6b20", 2);
               SB.text(
                 ctx,
-                B.dragLabel(drag.x - drag.x0, drag.y - drag.y0),
+                B.dragLabel(drag.x - drag.x0, drag.y - drag.y0, tool),
                 bx + 8,
                 by - 8,
                 "#9c4221",
@@ -3803,16 +3811,18 @@
         if (shownCur !== cur) {
           shownCur = cur;
           const L = LEVELS[cur];
-          // a part belongs to the view it was picked in
-          tool = arrive?.L === L ? arrive.part : null;
-          if (arrive?.L === L) arrive = null;
+          // a part belongs to the scale it was picked in
+          if (!SBof(L)?.items.some((i) => i.k === tool)) tool = null;
           buildControls();
           panelT = 1e9;
         }
         panelT += dt;
         if (panelT > 0.3) {
           panelT = 0;
-          readout.innerHTML = mathIn((Bc ?? LEVELS[cur]).readout());
+          if (said && now > said.until) said = null;
+          readout.innerHTML =
+            (said ? `<div class="pass">${said.text}</div>` : "") +
+            mathIn((Bc ?? LEVELS[cur]).readout());
           showEquations();
         }
       }
@@ -3838,12 +3848,13 @@
     <script src="sandbox/nucleus.js"></script>
     <script src="sandbox/quark.js"></script>
     <script src="sandbox/more.js"></script>
+    <script src="sandbox/join.js"></script>
     <script src="sandbox/save.js"></script>
     <script>
       // build mode starts with an example on every level, so there is always something to see
       // every example starts from the default settings, so a field or thermostat left on by the last one cannot leak in
       for (const k of Object.keys(SB))
-        if (SB[k].presets?.length) {
+        if (!SB[k].joint && SB[k].presets?.length) {
           const B = SB[k];
           B.o0 = JSON.stringify(B.o);
           const view = B.view;
@@ -3854,6 +3865,9 @@
           };
           B.runPreset(B.presets[0][1]);
         }
+      for (const k of Object.keys(SB)) if (SB[k].joint) SB[k].start();
+      // the builder writes the same names and readings beside its vacuum chamber
+      SB.math = (t) => mathIn(String(t));
       buildControls();
     </script>
   </body>

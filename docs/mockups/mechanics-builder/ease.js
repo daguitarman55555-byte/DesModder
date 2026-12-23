@@ -147,7 +147,8 @@ const Ease = (() => {
     if (!L?.pack) return levelsWait ?? undefined;
     const out = {};
     for (const k of L.levels)
-      if (levelSeen(k) || ckt.levels.length || L[k]?.opened1)
+      if (k === "beam") continue;
+      else if (levelSeen(k) || ckt.levels.length || L[k]?.opened1)
         out[k] = L.pack(k);
     return Object.keys(out).length ? out : undefined;
   }
@@ -160,10 +161,21 @@ const Ease = (() => {
       if (levelsWait !== d) return;
       levelsWait = null;
       for (const k of L.levels)
-        if (d[k]) {
+        if (d[k] && k !== "beam") {
           L.unpack(k, d[k]);
           L[k].opened1 = true;
         }
+      // files from before the vacuum chamber: a beam that works with this circuit gets one
+      if (
+        d.beam &&
+        ckt.comps.some((c) => c.type === "bcoil" || c.type === "cup") &&
+        !ckt.comps.some(Vacuum.has)
+      ) {
+        L.unpack("beam", d.beam);
+        Vacuum.adopt(L.beam);
+        rewire();
+        renderPanel();
+      }
     });
   }
   const whole = () => ({
@@ -358,7 +370,7 @@ const Ease = (() => {
     for (const [k, v] of Object.entries(E.PARTS))
       out.push([v.name, "machine", (m) => place(k, m)]);
     for (const [k, v] of Object.entries(Circuit.PARTS))
-      if (v.group && v.name && k !== "chip" && k !== "label")
+      if (v.group && v.name && !v.hidden && k !== "chip" && k !== "label")
         out.push([v.name, v.group, (m) => placeCircuit(k, m)]);
     for (const n of ckt.defs.keys())
       out.push([n, "your chips", (m) => placeCircuit("chip:" + n, m)]);

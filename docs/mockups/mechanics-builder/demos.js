@@ -357,20 +357,23 @@
           ["b2.1", "e2"],
         ]
       );
-      whenLevels((L) => {
-        const B = L.beam;
-        B.presets.find((p) => p[0].startsWith("Mass spec"))[1]();
+      const tube = addComp("vacuum", 0.6, 6, {
+        want: "Mass spectrometer: neon isotopes",
+      });
+      whenLevels(() => {
+        const B = Vacuum.of(tube);
         // in place of the long screen, a cup 3 mm wide where neon-20 lands at 0.5 T
         const s = B.things.find((f) => f.k === "screen");
         Object.assign(s, { x1: -0.0896, x2: -0.0876 });
         for (const q of B.things) if (q.k === "gun") q.rate = 8;
+        Vacuum.kept(tube, B);
       });
       note(
         "A magnet that sorts isotopes",
-        `A mass spectrometer, built from both ends. The current swings slowly, so the field on the <b>Beam</b> level does too, and the circles of neon-20 and neon-22 sweep over a narrow cup. The lamp lights as each kind lands in it.
-        <ul><li>Open the Beam level to watch the ions sweep past.</li><li>Take the AC source away: one field, one isotope.</li></ul>`
+        `A mass spectrometer, built from both ends. The current swings slowly, so the field in the <b>vacuum chamber</b> does too, and the circles of neon-20 and neon-22 sweep over a narrow cup. The lamp lights as each kind lands in it.
+        <ul><li>The cup is the short green screen in the chamber: watch the ions sweep past it.</li><li>Take the AC source away: one field, one isotope.</li></ul>`
       );
-      return [-4.2, 5.4, -1.2, 3.8];
+      return [-5, 6.2, -1.2, 8.8];
     },
   });
 }

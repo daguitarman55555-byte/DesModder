@@ -14,7 +14,7 @@ const GasCylinder = (() => {
     NA = 6.02214076e23,
     P0 = 101325,
     ROOM = 293.15;
-  // eps/k (K) and sigma (nm) as on the Molecules level; for N2 and O2, one ball in
+  // eps/k (K) and sigma (nm) as on the Atoms level; for N2 and O2, one ball in
   // place of two (Hirschfelder). m: g/mol, rot: turning freedoms, vib: [cm⁻¹, how many]
   const KINDS = {
     He: { name: "helium", e: 10.21, s: 0.2556, m: 4.0026, rot: 0, Tb: 4.2 },
@@ -391,7 +391,7 @@ function drawGas(c, X, Y, k) {
       mix.length
         ? `${names}, ${T.toFixed(0)} K`
         : p.level
-          ? "no gas on the Molecules level"
+          ? "no gas on the Atoms level"
           : "",
       X,
       Y + 6 * k
@@ -473,7 +473,7 @@ SYM.gascyl = (c) => {
   line(c, -1, -1.2, -0.5, -1, 0, -1.2, 0.5, -1, 1, -1.2);
 };
 CKT_HELP.gascyl =
-  "Heat the gas and it lifts the weight. Drag the piston: squeezing the gas warms it. Its switch is closed until the piston passes the dashed line. Give it the gas on the Molecules level and both share one temperature: heat either, and the other follows.";
+  "Heat the gas and it lifts the weight. Drag the piston: squeezing the gas warms it. Its switch is closed until the piston passes the dashed line. Give it the gas on the Atoms level and both share one temperature: heat either, and the other follows.";
 MATTER_EQS.gascyl = [
   [
     "The molecules' pushes, with a first correction for their size and pull",
@@ -521,12 +521,7 @@ function gasPanel(c, box, button, row) {
   for (const [k, K] of Object.entries(GasCylinder.KINDS))
     el.append(new Option(K.name, k, false, k === now));
   el.append(
-    new Option(
-      "what is on the Molecules level",
-      "level",
-      false,
-      now === "level"
-    )
+    new Option("what is on the Atoms level", "level", false, now === "level")
   );
   el.onchange = () => {
     remember();
@@ -600,7 +595,7 @@ CIRCUIT_PRESETS["A gas lifts a weight, molecule by molecule"] = () => {
   });
   presetNote = {
     title: "A gas lifts a weight, molecule by molecule",
-    html: `The cylinder is filled with what is on the <b>Molecules</b> level. It is one gas seen at two sizes, so it has one temperature.
+    html: `The cylinder is filled with what is on the <b>Atoms</b> level. It is one gas seen at two sizes, so it has one temperature.
       <ul><li>The battery heats it, it swells, and the piston rises. At the dashed line the piston opens its own switch, the gas cools, and it sinks again: an engine that runs itself.</li>
       <li>Go to its molecules: they speed up and slow down with it. Set their temperature there and come back: the piston has moved.</li>
       <li>Drag the piston down quickly: the gas gets hot with no heater at all.</li></ul>`,

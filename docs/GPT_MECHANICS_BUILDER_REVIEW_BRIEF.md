@@ -7,7 +7,7 @@ You are reviewing two connected HTML mock-ups. They will become a panel of a Des
 A person drags parts onto a plane and they move by real equations.
 
 - **`mechanics-builder/`** is the human scale (1 m): machines with exact Euler–Lagrange equations, circuits up to a CPU and GPU made of gates and a 16-bit computer that plays solitaire, water, wind, room air and heat, optics, bars and ropes, 163 materials, magnetic levitation, explosions, and programmable robots made of ordinary parts.
-- **`scale-levels/`** is everything else: space, ion beams, cells, ultracold gas, molecules, chemistry, atoms, bonds (a quantum wave), nuclei and quarks. The builder opens it in a frame. Levels affect each other only where that happens in reality.
+- **`scale-levels/`** is everything else, one place for each size: Space, Micro (cells and beads in water, a gas in a vacuum chamber that condenses when you cool it), Atoms (molecules, chemistry, atoms and light, a quantum wave) and Nucleus (nuclei and quarks). Ion beams run in a vacuum chamber inside the builder. Rule to check: a setting, such as a temperature, an energy or a size, must never be a separate part or level; report any that still is. The builder opens it in a frame. Levels affect each other only where that happens in reality.
 
 Start with the two `README.md` files. They state every method, every check already made and every known limit. `CONTENTS.md` says what each file does. `pictures/` shows each level and stills from the build videos.
 

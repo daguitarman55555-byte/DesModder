@@ -1,4 +1,4 @@
-// Ultracold gases, at a few µm. Units inside: µm, ms, atoms; every energy is divided by ħ, so it is in 1/ms.
+// A gas in a vacuum chamber, at any temperature; below T_c it becomes one wave. A few µm wide. Units inside: µm, ms, atoms; every energy is divided by ħ, so it is in 1/ms.
 // All the atoms share one wave ψ(x, y), with |ψ|² the atoms per µm². It obeys the Gross–Pitaevskii equation
 //   i ψ' = [−(D/2)∇² + V − Ω L_z + g|ψ|² + dipoles + g_q|ψ|³] ψ,   D = ħ/m,
 // solved exactly in its parts, one after the other (split step with Fourier transforms, second order in time).
@@ -22,6 +22,9 @@
   };
   Object.assign(SP, SB.more?.cold.species);
   const LIGHT = SB.more?.cold.lights ?? {}; // shapes of light made in catalog.js
+  const ROOM = 293.15e9; // nK
+  /** a temperature in nK, in the unit that suits it */
+  const fmtT = (v) => SB.si(v * 1e-9, "K");
   const D_of = (k) => (HBAR / (SP[k].m * U)) * 1e9; // m²/s → µm²/ms
 
   // ------------------------------------------------------------ Fourier transforms, 128 × 128
@@ -154,7 +157,7 @@
   const CAM = 3.4; // µm: where the camera stands, for the slits
 
   const C = {
-    name: "Ultracold gas",
+    name: "Gas",
     view: 1.35e-5,
     o: {
       sp: "Rb",
@@ -188,9 +191,9 @@
     items: [
       {
         k: "cloud",
-        name: "Cloud of atoms",
-        g: "Atoms",
-        help: "tap: 500 more atoms in the same wave; drag: thrown",
+        name: "Gas",
+        g: "Gas",
+        help: "tap: 500 more atoms. The first ones are as warm as the room; the gas's temperature is a setting",
       },
       {
         k: "vp",
@@ -271,10 +274,36 @@
           : 0,
       };
     },
+    /** the number of warm atoms goes as T to this power, which the trap's shape sets */
+    get pw() {
+      return { bowl: 3, ring: 2.5 }[this.o.trap] ?? 2;
+    },
     /** critical temperature of an ideal gas in this trap, nK */
     Tc() {
-      const wm = (this.w * this.w * this.wz) ** (1 / 3) * 1000;
-      return ((0.9405 * HBAR * wm * Math.cbrt(this.Nall)) / KBO) * 1e9;
+      const { D, w, wz, S, Nall } = this,
+        { trap, R } = this.o;
+      let k; // k_B T_c / ħ, in 1/ms
+      if (trap === "bowl") k = 0.9405 * Math.cbrt(w * w * wz * Nall);
+      else if (trap === "ring")
+        k =
+          ((Nall * w * wz * Math.sqrt(2 * PI * D)) / (1.34149 * 2 * PI * R)) **
+          0.4;
+      else {
+        const A = trap === "box" ? 4 * R * R : S * S;
+        k = Math.sqrt((2 * PI * D * wz * Nall) / (1.64493 * A));
+      }
+      return ((HBAR * k * 1000) / KBO) * 1e9;
+    },
+    /** k_B T / ħ, in 1/ms */
+    get kT() {
+      return (KBO * this.o.T * 1e-9) / HBAR / 1000;
+    },
+    /** friction of the warm atoms on the wave, γ = 12 a² m k_B T / (π ħ²), and what is added by hand */
+    get gamma() {
+      return Math.min(
+        0.1,
+        this.o.gam + (12 * (this.o.a * A0) ** 2 * this.kT) / (PI * this.D)
+      );
     },
     clear() {
       this.R.fill(0);
@@ -606,7 +635,7 @@
       if (!this.Nall) return;
       const o = this.o,
         h = this.dt,
-        g = o.gam,
+        g = this.gamma,
         a = g / (1 + g * g),
         b = 1 / (1 + g * g),
         t0 = performance.now(),
@@ -614,6 +643,21 @@
         n = Math.min(60, Math.floor(want));
       this.left = Math.min(1, want - n);
       this.slowed = false;
+      if (o.cool) {
+        // a hundred times colder every second you watch
+        const goal = 0.4 * this.Tc();
+        o.T = Math.max(goal, o.T * 10 ** (-2 * dtR));
+        if (o.T <= goal) o.cool = false;
+      }
+      if (o.T > 1.5 * this.Tc() && !o.ramp) {
+        // no wave to work out: only the warm atoms fly, and the light may move
+        for (const q of this.things) this.drive(q, n * h);
+        this.potential();
+        if (this.Nc > 1) this.renorm((this.Nc = 1));
+        this.t += n * h;
+        if (this.gun) this.gun = this.hits = null;
+        return;
+      }
       if (this.E0 == null) {
         this.density();
         this.E0 = this.energy().E;
@@ -643,7 +687,7 @@
         }
         if (o.T > 0 || o.ramp) {
           // the share of atoms in the wave follows the temperature; the rest are a warm gas
-          const x = Math.max(0, 1 - (o.T / this.Tc()) ** 3),
+          const x = Math.max(0, 1 - (o.T / this.Tc()) ** this.pw),
             goal = Math.max(1, this.Nall * x);
           this.Nc += (goal - this.Nc) * (1 - Math.exp(-h / 0.4));
           this.renorm(this.Nc);
@@ -939,11 +983,15 @@
       this.density();
       const mu = Math.max(4, this.str(this.l).g * this.peak());
       if (k === "cloud") {
-        const v = dragged ? 2 : 0;
-        this.blob(x, y, dx * v, dy * v, 500);
-        this.Nc = this.density();
+        const v = dragged ? 2 : 0,
+          o = this.o;
+        // what is let in has the room's warmth: cooling it is up to you
+        if (!this.Nall) Object.assign(o, { T: ROOM, ramp: 0, cool: false });
         this.Nall = Math.max(this.Nall, 0) + 500;
-        if (!this.o.T) this.Nall = this.Nc;
+        const x0 = Math.max(0, 1 - (o.T / this.Tc()) ** this.pw);
+        this.blob(x, y, dx * v, dy * v, Math.max(0.01, 500 * x0));
+        this.Nc = this.density();
+        if (!o.T) this.Nall = this.Nc;
       } else if (k === "vp" || k === "vm") {
         this.twist(x, y, k === "vp" ? 1 : -1, this.xi());
         this.renorm(this.Nc);
@@ -1109,13 +1157,30 @@
       };
       return [
         {
-          label: "time warp (ms per second)",
-          min: 0.1,
-          max: 20,
+          label: "temperature of the gas",
+          min: 1,
+          max: 1e12,
           log: true,
-          k: "warp",
-          f: (v) => v.toFixed(2),
+          get: () => Math.max(1, this.o.T),
+          set: (v) => {
+            Object.assign(this.o, {
+              T: v < 1.02 ? 0 : v,
+              ramp: 0,
+              cool: false,
+            });
+            if (!this.o.T) this.renorm((this.Nc = this.Nall));
+            this.E0 = null;
+          },
+          f: (v) => (v < 1.02 ? "as cold as it gets" : fmtT(v)),
         },
+        ...(this.Nall && this.o.T > this.Tc()
+          ? [
+              {
+                label: `Cool it until it is one wave (below ${fmtT(this.Tc())})`,
+                button: () => Object.assign(this.o, { cool: true, ramp: 0 }),
+              },
+            ]
+          : []),
         {
           label: "atom",
           select: Object.entries(SP).map(([k, v]) => [k, v.name]),
@@ -1139,6 +1204,14 @@
             this.E0 = null;
           },
           f: (v) => v.toFixed(0),
+        },
+        {
+          label: "time warp (ms per second)",
+          min: 0.1,
+          max: 20,
+          log: true,
+          k: "warp",
+          f: (v) => v.toFixed(2),
         },
         {
           label: "how strongly atoms push apart (a_s, in Bohr radii)".replace(
@@ -1231,7 +1304,7 @@
           f: (v) => v.toFixed(3),
         },
         {
-          label: "friction with the warm gas, $\\gamma$",
+          label: "more friction than the warm atoms give, $\\gamma$",
           min: 0,
           max: 0.1,
           step: 0.001,
@@ -1343,22 +1416,43 @@
       }
       // the warm atoms, spread by their heat (Bose–Einstein, ideal gas)
       const warm = this.o.T > 0 ? Math.max(0, this.Nall - this.Nc) : 0,
-        kT = (KBO * this.o.T * 1e-9) / HBAR / 1000,
+        kT = this.kT,
         d = this.img.data;
-      let w0 = 0;
+      let w0 = 0,
+        z = 1; // the fugacity: 1 while there is a wave, less above T_c
       if (warm) {
-        // Σ over the cells of g₂(e^{−V/kT}), so the total is right
-        for (let i = 0; i < M; i += 3)
-          w0 += 3 * g2(Math.exp(-Math.max(0, this.V[i]) / kT));
-        w0 = warm / (w0 * (S / N) ** 2);
+        // Σ over the cells of g₂(z e^{−V/kT}), so the total is right
+        const sum = (z) => {
+          let t = 0;
+          for (let i = 0; i < M; i += 7)
+            t += 7 * g2(z * Math.exp(-Math.max(0, this.V[i]) / kT));
+          return t * (S / N) ** 2;
+        };
+        if (this.o.T > this.Tc()) {
+          const per = (kT * kT) / (2 * PI * this.D * this.wz); // atoms per µm² for g₂ = 1
+          let lo = 0,
+            hi = 1;
+          if (per * sum(1) > warm)
+            for (let i = 0; i < 24; i++) {
+              z = (lo + hi) / 2;
+              if (per * sum(z) > warm) hi = z;
+              else lo = z;
+            }
+          z = Math.max(z, 1e-6);
+        }
+        w0 = warm / sum(z);
       }
-      this.warmTop = w0 * 1.645;
+      const warmAt = (p) => w0 * g2(z * Math.exp(-Math.max(0, this.V[p]) / kT));
+      this.warmTop = w0 * g2(z);
+      // both are drawn on one scale, so a wave of a few atoms does not look like a full one
+      const top = Math.max(nr, this.warmTop),
+        hot = this.o.T > this.Tc();
       const flow = [0, 0];
       for (let j = 0; j < N; j++)
         for (let i = 0; i < N; i++) {
           const p = j * N + i,
             q = 4 * ((N - 1 - j) * N + i),
-            u = Math.min(1, n[p] / nr),
+            u = hot ? 0 : Math.min(1, n[p] / top),
             a = Math.pow(u, 0.6);
           let r, g, b;
           if (this.o.hue) {
@@ -1375,14 +1469,7 @@
           g = 1 - a * (1 - g);
           b = 1 - a * (1 - b);
           if (warm) {
-            const e =
-              0.55 *
-              Math.min(
-                1,
-                (w0 * g2(Math.exp(-Math.max(0, this.V[p]) / kT))) /
-                  Math.max(this.warmTop, 1e-9)
-              ) *
-              Math.min(1, warm / this.Nall + 0.15);
+            const e = 0.55 * Math.sqrt(Math.min(1, warmAt(p) / top));
             g *= 1 - 0.4 * e;
             b *= 1 - 0.85 * e;
           }
@@ -1398,13 +1485,14 @@
           }
         }
       const vv = (Math.sqrt(flow[0] / (flow[1] || 1)) * (this.D * N)) / 2 / S;
-      this.moving = vv > 0.01;
+      this.moving = !hot && vv > 0.01;
       this.cx.putImageData(this.img, 0, 0);
       // cell centres sit half a cell off the corner
       const [x0, y0] = PT(-S / 2 - S / N / 2, S / 2 - S / N / 2);
       c.imageSmoothingEnabled = true;
       c.imageSmoothingQuality = "high";
       c.drawImage(this.cv, x0, y0, S * s, S * s);
+      this.warmDots(c, PT, warm, kT);
       c.strokeStyle = "#e2e8f0";
       c.lineWidth = 1;
       c.strokeRect(...PT(-S / 2, S / 2), S * s, S * s);
@@ -1520,9 +1608,85 @@
       if (this.note) SB.text(c, this.note, 12, 70, "#9c4221", 12);
     },
     // ---------------------------------------------------------- the panel
+    /** some of the warm atoms, at their real speeds while those can be followed */
+    warmDots(c, PT, warm, kT) {
+      const { S, D, V, w } = this,
+        v = Math.sqrt(kT * D), // √(kT/m), µm/ms
+        dt = Math.max(0, this.t - (this.tw ?? this.t)),
+        L = (this.dots ??= []),
+        dx = S / N,
+        cell = (x, y) =>
+          Math.max(1, Math.min(N - 2, Math.round(y / dx + N / 2))) * N +
+          Math.max(1, Math.min(N - 2, Math.round(x / dx + N / 2)));
+      this.tw = this.t;
+      const seen = Math.min(1, 1.5 - (v * dt) / (0.04 * S));
+      if (!warm || seen <= 0) {
+        L.length = 0;
+        if (warm)
+          SB.text(
+            c,
+            `atoms fly at ${SB.si(Math.sqrt(3) * v * 1e-3, "m/s")}: too fast to draw one by one`,
+            PT(-S / 2, 0)[0] + 10,
+            PT(0, -S / 2)[1] - 12,
+            "#7b341e",
+            11
+          );
+        return;
+      }
+      const bell = () =>
+        Math.sqrt(-2 * Math.log(1 - Math.random())) *
+        Math.cos(2 * PI * Math.random());
+      // warmer or colder than a moment ago: they speed up or slow down, and the cloud swells or shrinks
+      if (this.vd && this.vd !== v) {
+        const wide = (v) => Math.min(v / w, 0.29 * S),
+          f = v / this.vd,
+          g = this.o.trap === "bowl" ? wide(v) / wide(this.vd) : 1;
+        for (const q of L) {
+          q[0] *= g;
+          q[1] *= g;
+          q[2] *= f;
+          q[3] *= f;
+        }
+      }
+      this.vd = v;
+      const n = Math.round(150 * Math.min(1, warm / this.Nall));
+      if (L.length > n) L.length = n;
+      while (L.length < n) {
+        let x, y;
+        for (let k = 0; k < 40; k++) {
+          x = (Math.random() - 0.5) * S;
+          y = (Math.random() - 0.5) * S;
+          if (Math.random() < Math.exp(-Math.max(0, V[cell(x, y)]) / kT)) break;
+        }
+        L.push([x, y, v * bell(), v * bell()]);
+      }
+      const m = Math.max(1, Math.min(12, Math.ceil((dt * w) / 0.15))),
+        h = dt / m;
+      c.fillStyle = `rgba(192,86,33,${0.8 * seen})`;
+      c.beginPath();
+      for (const q of L) {
+        for (let k = 0; k < m; k++) {
+          const p = cell(q[0], q[1]),
+            a = (h * D) / (2 * dx);
+          q[2] -= a * (V[p + 1] - V[p - 1]);
+          q[3] -= a * (V[p + N] - V[p - N]);
+          for (const i of [0, 1]) {
+            q[i] += h * q[i + 2];
+            if (Math.abs(q[i]) > S / 2) {
+              q[i] = Math.sign(q[i]) * S - q[i];
+              q[i + 2] *= -1;
+            }
+          }
+        }
+        const [X, Y] = PT(q[0], q[1]);
+        c.moveTo(X + 1.7, Y);
+        c.arc(X, Y, 1.7, 0, 2 * PI);
+      }
+      c.fill();
+    },
     readout() {
       if (!this.Nall)
-        return `<h3>Ultracold gas</h3><p class="note">Pick a cloud of atoms, then tap the view.</p>`;
+        return `<h3>Gas</h3><p class="note">Pick the gas, then tap the view. It comes in at the room's temperature: cool it, and below a few hundred billionths of a kelvin its atoms fall into one wave.</p>`;
       this.density();
       const E = this.energy(),
         o = this.o,
@@ -1541,13 +1705,21 @@
           this.things.some((q) => q.v);
       let h = row(
         "atoms in the wave" + (o.T ? " · warm" : ""),
-        `${E.N.toFixed(E.N < 10 ? 3 : 0)}${o.T ? ` · ${Math.max(0, this.Nall - this.Nc).toFixed(0)}` : ""}`
+        `${o.T > this.Tc() ? 0 : E.N.toFixed(E.N < 10 ? 3 : 0)}${o.T ? ` · ${Math.max(0, this.Nall - this.Nc).toFixed(0)}` : ""}`
       );
-      if (o.T || o.ramp)
+      h =
+        row(
+          "temperature · one wave below",
+          `${o.T ? fmtT(o.T) : "under 1 nK"} · ${fmtT(this.Tc())}`
+        ) + h;
+      if (o.T)
         h += row(
-          "temperature · condenses below",
-          `${o.T.toFixed(0)} · ${this.Tc().toFixed(0)} nK`
+          "speed of a warm atom, $\\sqrt{\\frac{3k_{B}T}{m}}$",
+          SB.si(Math.sqrt(3 * this.kT * this.D) * 1e-3, "m/s")
         );
+      if (o.T > this.Tc())
+        return `<h3>${SP[o.sp].name} gas, ${fmtT(o.T)}</h3><table>${h}${row("time", `${this.t.toFixed(2)} ms`)}</table>
+        <p class="note">An ordinary gas: the atoms fly about on their own. ${this.kT > 20 * this.w * 5 ? "It is too warm for the trap to gather it, so it fills the chamber. " : ""}Lower its temperature: below ${fmtT(this.Tc())} the atoms begin to share one wave (Bose–Einstein condensation).</p>`;
       h += row("energy per atom, $\\frac{E}{Nh}$", kHz(E.E / E.N));
       h += row(
         "energy drift since start",
@@ -1617,8 +1789,8 @@
           );
       }
       h += row("time", `${this.t.toFixed(2)} ms`);
-      return `<h3>${SP[o.sp].name}, one wave</h3><table>${h}</table>
-        <p class="note">One wave for every atom (Gross–Pitaevskii), flat because the trap is tight across the plane. Seen from above, so gravity acts only if the plane is tilted. The warm gas is an ideal one: it is drawn and counted, but does not push the wave, and $\\gamma$ stands for its friction.${o.add ? " Quantum fluctuations are included: without them these droplets would collapse." : ""}</p>`;
+      return `<h3>${SP[o.sp].name} gas, ${o.T ? `${fmtT(o.T)}: part of it is one wave` : "so cold that it is one wave"}</h3><table>${h}</table>
+        <p class="note">One wave for every atom (Gross–Pitaevskii), flat because the trap is tight across the plane. Seen from above, so gravity acts only if the plane is tilted. The warm gas is an ideal one: it is drawn and counted, but does not push the wave, and its friction $\\gamma=\\frac{12a^{2}mk_{B}T}{\\pi\\hbar^{2}}$ calms the wave.${o.add ? " Quantum fluctuations are included: without them these droplets would collapse." : ""}</p>`;
     },
     winding() {
       // the phase added up once round the ring
@@ -1718,7 +1890,7 @@
           "Circulation comes in whole steps",
           String.raw`\oint\vec{v}\cdot d\vec{\ell}=q\frac{h}{m},\quad q\in\mathbb{Z}${this.Om ? String.raw`;\qquad n_{v}=\frac{2\Omega m}{h}` : ""}`,
         ]);
-      if (o.gam)
+      if (this.gamma)
         L.push([
           "Friction with the warm gas",
           String.raw`\left(i-\gamma\right)\hbar\frac{\partial\psi}{\partial t}=\left(\hat{H}-\mu\right)\psi`,
@@ -1726,7 +1898,11 @@
       if (o.T || o.ramp)
         L.push([
           "Share of atoms in the wave",
-          String.raw`\frac{N_{0}}{N}=1-\left(\frac{T}{T_{c}}\right)^{3},\qquad k_{B}T_{c}=\hbar\bar{\omega}\left(\frac{N}{\zeta\left(3\right)}\right)^{1/3}`,
+          {
+            bowl: String.raw`\frac{N_{0}}{N}=1-\left(\frac{T}{T_{c}}\right)^{3},\qquad k_{B}T_{c}=\hbar\bar{\omega}\left(\frac{N}{\zeta\left(3\right)}\right)^{1/3}`,
+            ring: String.raw`\frac{N_{0}}{N}=1-\left(\frac{T}{T_{c}}\right)^{5/2},\qquad N=\zeta\left(\frac{5}{2}\right)\frac{2\pi R}{\hbar}\sqrt{\frac{mk_{B}T_{c}}{2\pi}}\frac{\left(k_{B}T_{c}\right)^{2}}{\hbar^{2}\omega\omega_{z}}`,
+          }[o.trap] ??
+            String.raw`\frac{N_{0}}{N}=1-\left(\frac{T}{T_{c}}\right)^{2},\qquad k_{B}T_{c}=\sqrt{\frac{2\pi\hbar^{3}\omega_{z}N}{\zeta\left(2\right)mA}}`,
         ]);
       if (this.things.some((q) => q.k === "wall"))
         L.push([
@@ -2015,6 +2191,7 @@
       "xi",
       "yr",
       "yi",
+      "dots",
       "cv",
       "cx",
       "img",
