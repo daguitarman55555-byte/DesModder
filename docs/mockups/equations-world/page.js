@@ -567,7 +567,7 @@ function thingCard(t) {
           click: () => {
             scene.things = scene.things.filter((q) => q !== t);
             for (const r of scene.rows)
-              if (r.target === t.id) r.target = scene.things[0]?.id;
+              if (r.target === t.id) r.target = undefined; // said in red until another is chosen
             build(true);
             fillAll();
           },

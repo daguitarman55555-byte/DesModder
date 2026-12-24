@@ -331,6 +331,32 @@ console.log("— a V holds a ball at two points");
   say(p.list.length === 2, "   points of contact", p.list.length);
 }
 
+console.log("— steps, corners and ends");
+{
+  // floor(x) has slope 0 everywhere and yet is not one level line
+  let w = world(ball({ x: 2.5, y: 4 }), ground("y=\\operatorname{floor}(x)"));
+  w.advance(2);
+  near(
+    "a ball on the step of floor(x) at x = 2.5 rests at 2 + r",
+    w.bodies[0].p[1],
+    2.2,
+    1e-9
+  );
+  // the end of a ledge is a point: a ball at rest over it, d past the end, turns about that point.
+  // Starting still, its first acceleration along the tangent is g sinα/(1+½) while it does not slip
+  w = world(
+    ball({ x: 1.05, y: Math.sqrt(0.04 - 0.05 ** 2) }),
+    ground("y=0\\{-1<x<1\\}", { mu: 2 })
+  );
+  w.advance(1e-3);
+  near(
+    "a ball over the end of a ledge starts to turn with g sinα/1.5",
+    Math.hypot(w.bodies[0].v[0], w.bodies[0].v[1]) / 1e-3,
+    (g * 0.25) / 1.5,
+    1e-4
+  );
+}
+
 console.log("— ground that moves");
 {
   // y = ½ sin 6t: the ball leaves when the ground would have to pull, ½·36 sin 6t = g
