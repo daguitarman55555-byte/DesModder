@@ -334,7 +334,7 @@ const EquationWorld = (() => {
         c.moves = !Q.tree.isN(a[3], 0) || !Q.tree.isN(b[3], 0);
         // y = 2 or x = 5: whether it is near is seen at once
         const [flat] = q.shape === "y" ? [b] : [a];
-        if (q.shape !== "point" && Q.tree.isN(flat[1], 0))
+        if (q.shape !== "point" && !Q.names(flat[0]).has("u"))
           c.flat = make(flat[0]);
         c.X = a.map(make);
         c.Y = b.map(make);
@@ -388,9 +388,17 @@ const EquationWorld = (() => {
       const e = this.env;
       e[2] = x;
       e[3] = y;
-      const [, fx, fy, fxx, fxy, fyy, ft, fxt, fyt, ftt] = c.F.map((f, i) =>
-        i ? f(e) : 0
-      );
+      const F = c.F,
+        m = c.moves,
+        fx = F[1](e),
+        fy = F[2](e),
+        fxx = F[3](e),
+        fxy = F[4](e),
+        fyy = F[5](e),
+        ft = m ? F[6](e) : 0,
+        fxt = m ? F[7](e) : 0,
+        fyt = m ? F[8](e) : 0,
+        ftt = m ? F[9](e) : 0;
       const G = Math.hypot(fx, fy),
         nx = fx / G,
         ny = fy / G,
@@ -1418,7 +1426,7 @@ const EquationWorld = (() => {
           r = Math.min(c.a.round, c.b?.round ?? Infinity);
         h = Math.min(h, (0.4 * r) / v);
       }
-      this.loose = active.length > CROWD;
+      this.loose = active.length > CROWD || this.t < (this.plain ?? 0);
       if (this.loose) return this.heap(Math.min(h, H / 2), active);
       const s = this.save(),
         first = active.map((c) => c.foot && { ...c.foot, p: { ...c.foot.p } });
@@ -1445,6 +1453,13 @@ const EquationWorld = (() => {
       let went = h;
       if (run(h) < -EVENT) {
         this.stats.events++;
+        // a dozen instants within 0.1 s is chatter: plain steps for the next 0.1 s
+        const last = (this.instants ??= []);
+        last.push(this.t);
+        if (last.length > 12 && last.shift() > this.t - 0.1) {
+          this.plain = this.t + 0.1;
+          this.instants = [];
+        }
         let lo = 0,
           hi = h,
           glo = null,
@@ -1480,7 +1495,7 @@ const EquationWorld = (() => {
     }
     /**
      * A heap has many small slips a second, and to look for the instant of each is wasted. With more than
-     * CROWD contacts held, one short step of h with the blows that keep every contact is taken instead:
+     * CROWD contacts held, or after a dozen instants within 0.1 s, one short step of h with the blows that keep every contact is taken instead:
      * right to first order in h, where the search above is right to fourth.
      */
     heap(h, active) {
@@ -1548,7 +1563,33 @@ const EquationWorld = (() => {
         }
         if (all.length < 2 || most < 1e-10) break;
       }
+      // something heavy on something light: such rounds hardly move it, so all at once
+      for (const c of all) this.refresh(c);
+      if (all.some((c) => c.gap < -EVENT)) {
+        for (const b of this.bodies) b.dv = [0, 0, 0];
+        this.solve(
+          all.map((c) => ({ ...c, mu: 0, T: 0, N: c.gap, pn: 0, pt: 0 })),
+          (b) => b.dv,
+          false
+        );
+        for (const b of this.bodies)
+          for (let i = 0; i < 3; i++) b.p[i] += b.dv[i];
+      }
       this.time();
+      if (held.length > 1) {
+        // the same for their speeds: one after another, the last would spoil the first
+        for (const c of held) this.refresh(c);
+        for (const b of this.bodies) b.dv = [0, 0, 0];
+        this.solve(
+          held.map((c) => ({ ...c, mu: 0, T: 0, N: c.rate, pn: 0, pt: 0 })),
+          (b) => b.dv,
+          false
+        );
+        for (const b of this.bodies)
+          for (let i = 0; i < 3; i++) b.v[i] += b.dv[i];
+        for (const c of held) this.measure(c);
+        return;
+      }
       for (const c of held) {
         this.refresh(c);
         if (!(c.mn > 0)) continue;
