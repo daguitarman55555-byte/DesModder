@@ -661,6 +661,18 @@ const Circuit = (() => {
         A: num("cross-section", "mm²", 20, 1e-4),
       },
     },
+    bimetal: {
+      name: "Bimetal switch",
+      pins: two,
+      group: "Materials",
+      props: {
+        L: num("length", "cm", 4, 0.1),
+        h: num("both strips together", "mm", 0.2, 1e-3),
+        w: num("width", "mm", 5, 0.01),
+        gap: num("lets go when bent by", "mm", 1.5, 0),
+        snap: num("comes back sooner by", "mm", 0.3, 0),
+      },
+    },
     coil: {
       name: "Wound coil",
       pins: two,
@@ -803,6 +815,19 @@ const Circuit = (() => {
   const matter = () =>
     (Circuit.matter ??= globalThis.MechEngine?.Matter) ?? null;
   const stuff = (id) => matter().MATERIALS[id];
+  /** a bimetal: its resistance, heat capacity, surface, and how far its tip goes for a kelvin, m */
+  function strips(c) {
+    const p = c.props,
+      a = stuff(p.a ?? "brass"),
+      b = stuff(p.b ?? "invar"),
+      [L, h, w] = [p.L / 100, p.h / 1000, p.w / 1000];
+    return {
+      R: L / ((w * h * (1 / a.re + 1 / b.re)) / 2),
+      C: (L * w * h * (a.rho * a.c + b.rho * b.c)) / 2,
+      A: 2 * L * (w + h),
+      bend: matter().bimetal(a, b, L, h),
+    };
+  }
   /** a wound coil's inductance and resistance, from its shape */
   function wind(c) {
     const p = c.props,
@@ -1134,6 +1159,7 @@ const Circuit = (() => {
         ohm: 0,
       });
     }
+    if (c.type === "bimetal") Object.assign(S, { T: AIR, closed: !p.inv });
     if (HEAT.has(c.type)) S.T = c.type === "icebath" ? 273.15 + p.T : AIR;
     if (c.type === "lamp") S.T = 300;
     if (c.type === "fuse") Object.assign(S, { hot: 0, blown: false });
@@ -1326,6 +1352,7 @@ const Circuit = (() => {
           "switch",
           "button",
           "touch",
+          "bimetal",
           "relay",
           "teg",
           "driver",
@@ -1961,6 +1988,8 @@ const Circuit = (() => {
         case "button":
         case "touch":
           return S.closed ? 1e3 : S.arc ? S.ai / 25 : 1e-9;
+        case "bimetal":
+          return S.closed ? 1 / strips(c).R : S.arc ? S.ai / 25 : 1e-9;
         case "levservo":
           return S.load || 1e-7; // what its controller draws (levitate.js)
         case "piezo":
@@ -2380,6 +2409,30 @@ const Circuit = (() => {
             } else this.arc(c, i);
             break;
           }
+          case "bimetal": {
+            // warmed by its own current and by the air; it bends, and lets go (or takes hold)
+            const X = strips(c),
+              i = this.current(c),
+              Tr = S.air ?? AIR,
+              k =
+                X.A *
+                (10 * (S.thin ?? 1) +
+                  0.3 * SIGMA * (S.T + Tr) * (S.T ** 2 + Tr ** 2)),
+              was = S.T,
+              end = Tr + (S.closed ? i * i * X.R : 0) / (k || 1e-12);
+            // towards the warmth at which it sheds what it gets, exactly for a steady current
+            S.T = end + (S.T - end) * Math.exp((-h * k) / X.C);
+            const mid = (was + S.T) / 2;
+            S.shed = (S.shed ?? 0) + X.A * 10 * (S.thin ?? 1) * (mid - Tr) * h;
+            const bent = Math.abs(X.bend * (S.T - AIR)) * 1000,
+              away = S.away ? bent > p.gap - p.snap : bent > p.gap;
+            S.away = away;
+            if (away === !p.inv ? S.closed : !S.closed) {
+              S.closed = !S.closed;
+              this.changed();
+            }
+          }
+          // falls through
           case "switch":
           case "button":
           case "touch":
@@ -2556,6 +2609,7 @@ const Circuit = (() => {
     LOGIC,
     DEV,
     HEAT,
+    strips,
     Board,
     fresh,
     wind,

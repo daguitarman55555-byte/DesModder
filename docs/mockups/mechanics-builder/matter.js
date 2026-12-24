@@ -1412,6 +1412,40 @@ Object.assign(SYM, {
       c.closePath();
     } else c.rect(-1.5, -0.32, 3, 0.64);
   },
+  bimetal(c, o, S) {
+    line(c, -2, 0, -1.2, 0);
+    line(c, 1.2, 0, 2, 0);
+    ring(c, 0.12, 1.2);
+    // how far it is bent, drawn larger, against how far it has to go
+    const p = o.props,
+      f = S
+        ? Math.min(
+            1.3,
+            (Circuit.strips(o).bend * (S.T - 293.15) * 1000) /
+              Math.max(p.gap, 0.01)
+          )
+        : 0,
+      rest = p.inv ? 0.75 : 0.06,
+      way = p.inv ? -0.69 : 0.69,
+      y = (s) => rest * s + way * Math.max(-1.3, f) * s * s,
+      hot = (id, up) => {
+        c.save();
+        c.strokeStyle = hotColour(STUFF[id].tint, S?.T ?? 293);
+        c.lineWidth = 0.17;
+        c.beginPath();
+        for (let i = 0; i <= 12; i++)
+          c[i ? "lineTo" : "moveTo"](-1.2 + 0.2 * i, y(i / 12) + up);
+        c.stroke();
+        c.restore();
+      };
+    c.stroke();
+    // the one that grows more is on the outside of the bend
+    hot(p.a ?? "brass", p.inv ? 0.09 : -0.09);
+    hot(p.b ?? "invar", p.inv ? -0.09 : 0.09);
+    c.beginPath();
+    c.rect(-1.35, -0.3, 0.15, 0.6);
+    if (S?.arc) spark(c, 0.5);
+  },
   coil(c, o) {
     if (o.props.core)
       fillBox(c, -1.35, -0.17, 2.7, 0.34, STUFF[o.props.core].tint);
@@ -1476,15 +1510,17 @@ const matterValue = (c, S) =>
         ? "melted through"
         : `${STUFF[c.props.mat ?? "Cu"].name}, ${degC(Math.max(...S.T))}`
       : STUFF[c.props.mat ?? "Cu"].name
-    : c.type === "coil"
-      ? short(c.props.L ?? 0, "H")
-      : Circuit.HEAT.has(c.type) && S?.T
-        ? c.type === "burner"
-          ? S.out
-            ? "no oxygen: it is out"
-            : short(c.props.P, "W")
-          : degC(S.T)
-        : "";
+    : c.type === "bimetal"
+      ? `${degC(S?.T ?? 293.15)}, ${S?.closed ? "closed" : "open"}`
+      : c.type === "coil"
+        ? short(c.props.L ?? 0, "H")
+        : Circuit.HEAT.has(c.type) && S?.T
+          ? c.type === "burner"
+            ? S.out
+              ? "no oxygen: it is out"
+              : short(c.props.P, "W")
+            : degC(S.T)
+          : "";
 /** choices of material in a circuit part's panel */
 function matterPanel(c, box, button, row) {
   const pick = (label, key, keep, none, fallback) => {
@@ -1512,6 +1548,22 @@ function matterPanel(c, box, button, row) {
         editedCircuit();
         renderPanel();
       });
+  }
+  if (c.type === "bimetal") {
+    const grows = (a) => (a.kind === "metal" || a.kind === "alloy") && a.ex;
+    pick("one strip", "a", grows, null, "brass");
+    pick("the other", "b", grows, null, "invar");
+    button(
+      box,
+      c.props.inv ? "Let it open when warm" : "Let it close when warm",
+      () => {
+        remember();
+        c.props.inv = c.props.inv ? undefined : 1;
+        c.S = undefined;
+        editedCircuit();
+        renderPanel();
+      }
+    );
   }
   if (c.type === "coil") {
     const metals = (a) => a.kind === "metal" || a.kind === "alloy";
@@ -1570,7 +1622,28 @@ function matterLive(c, S, lines) {
       `R        ${S.broken ? "open: it melted" : short(S.ohm, "Ω")}`,
       `carries  ${short((m.k * c.props.A * 1e-6 * (S.Ta - S.Tb)) / (c.props.L / 100), "W")} of heat, left to right, when steady`
     );
+    if (m.ex) {
+      const mean = S.T.reduce((s, T) => s + T, 0) / S.T.length - 293.15,
+        press = m.ex * mean * m.E * 1e3; // MPa
+      lines.push(
+        `longer   by ${short(m.ex * mean * (c.props.L / 100), "m")} than at 20 °C`,
+        `held     between walls it would ${mean < 0 ? "pull" : "press"} with ${short(Math.abs(press) * c.props.A, "N")}${Math.abs(press) > (m.st ?? m.Y ?? Infinity) ? ": more than it can stand" : ""}`
+      );
+    }
     if (m.S) lines.push(`own emf  ${short(m.S * 1e-6 * (S.Ta - S.Tb), "V")}`);
+  }
+  if (c.type === "bimetal") {
+    const X = Circuit.strips(c),
+      k = Math.abs(X.bend) * 1000,
+      at = c.props.gap / k;
+    lines.push(
+      `bends    ${short(k / 1000, "m")} for each kelvin`,
+      `now      ${short(Math.abs(X.bend * ((S?.T ?? 293.15) - 293.15)), "m")} at ${degC(S?.T ?? 293.15)}`,
+      k > 0
+        ? `${c.props.inv ? "closes" : "opens "}   at ${degC(293.15 + at)}, back at ${degC(293.15 + Math.max(0, at - c.props.snap / k))}`
+        : "two strips of one metal do not bend",
+      `warms    in about ${(X.C / X.A / 11.7).toFixed(0)} s`
+    );
   }
   if (c.type === "coil" && B) {
     const W = Circuit.wind(c),
@@ -1607,10 +1680,24 @@ function matterLive(c, S, lines) {
     );
 }
 const MATTER_EQS = {
+  bimetal: [
+    [
+      "The metal that grows more pushes the pair round. For two strips of equal thickness, together h, with n the ratio of their stiffnesses (Timoshenko)",
+      "\\delta=\\frac{L^{2}}{2}\\cdot\\frac{24\\left(\\alpha_{1}-\\alpha_{2}\\right)\\left(T-T_{0}\\right)}{h\\left(12+\\left(1+n\\right)\\left(1+\\frac{1}{n}\\right)\\right)}",
+    ],
+    [
+      "Its own current and the air warm it",
+      "C\\frac{dT}{dt}=I^{2}R-A\\left[h_{c}\\left(T-T_{\\text{air}}\\right)+\\varepsilon\\sigma\\left(T^{4}-T_{\\text{air}}^{4}\\right)\\right]",
+    ],
+  ],
   bar: [
     [
       "Current and heat in every slice",
       "\\rho_{m}c\\,\\frac{\\partial T}{\\partial t}=k\\,\\frac{\\partial^{2}T}{\\partial x^{2}}+\\rho_{e}\\!\\left(T\\right)\\left(\\frac{I}{A}\\right)^{2}-\\frac{p}{A}\\left[h\\left(T-T_{0}\\right)+\\varepsilon\\sigma\\left(T^{4}-T_{0}^{4}\\right)\\right]",
+    ],
+    [
+      "Warm, it is longer; held between walls that do not give, it presses instead",
+      "\\Delta L=\\alpha L\\,\\Delta T,\\qquad F=EA\\,\\alpha\\,\\Delta T",
     ],
     [
       "Its resistance, and the voltage a hot end makes (Seebeck)",
@@ -1644,6 +1731,8 @@ const MATTER_EQS = {
 };
 Object.assign(CKT_HELP, {
   bar: "A piece of any material. It carries current and heat, warms, loses heat to the air, and melts through if it gets too hot. Join two different metals and heat the joint: that is a thermocouple.",
+  bimetal:
+    "Two metals stuck together. One grows more when warm, so the strip bends and the contact opens: a thermostat, or a breaker when its own current warms it. It feels the air where it stands, so put it above what it should watch. The bend is drawn larger than it is.",
   coil: "Its inductance and resistance follow from its turns, its size, its wire and what it is wound on.",
   burner:
     "Heats the joint it is wired to. It gives less as the joint nears the flame's own 1930 °C. Without oxygen in the air round it, it goes out.",
@@ -1739,7 +1828,7 @@ CIRCUIT_PRESETS["Heat, current and magnetism"] = () => {
       ["ch", "bar", -13, 10, { mat: "chromel", L: 6, A: 6 }],
       ["cn", "bar", -13, 7, { mat: "constantan", L: 6, A: 6 }],
       ["i1", "icebath", -10, 12, { T: 0 }, { r: 2 }],
-      ["i2", "icebath", -10, 5, { T: 0 }],
+      ["i2", "icebath", -8.5, 4, { T: 0 }],
       ["vm", "voltmeter", -7, 8.5, {}, { r: 1 }],
       ["th", "thermo", -16, 13],
       // one current through three metals
@@ -1747,7 +1836,7 @@ CIRCUIT_PRESETS["Heat, current and magnetism"] = () => {
       ["m1", "bar", 4, 11, { mat: "Cu", L: 6, A: 1 }],
       ["m2", "bar", 9, 11, { mat: "Fe", L: 6, A: 1 }],
       ["m3", "bar", 14, 11, { mat: "nichrome", L: 6, A: 1 }],
-      ["am", "ammeter", 9, 3],
+      ["am", "ammeter", 17.5, 7, {}, { r: 1 }],
       // the same coil, twice
       ["ac", "ac", -13, -4, { eps: 6, f: 4 }, { r: 1 }],
       ["k1", "coil", -7, -1, { N: 800, l: 20, d: 4, w: 1.5 }],
@@ -1784,5 +1873,43 @@ CIRCUIT_PRESETS["Heat, current and magnetism"] = () => {
       <li><b>Bottom:</b> the same coil on air and on an iron rod. Iron strengthens the field about eighteen times, so the coil holds back the alternating current much harder.</li></ul>
       Click any bar or coil to change what it is made of.`,
   };
-  return [-5.2, 5, -2.2, 3.8];
+  return [-5.2, 6.1, -2.2, 3.8];
+};
+CIRCUIT_PRESETS["A strip that bends when warm"] = () => {
+  const list = [],
+    wires = [];
+  [20, 42, 84].forEach((P, k) => {
+    const x = 11 * k - 15,
+      n = (s) => s + k;
+    list.push(
+      [n("b"), "battery", x, 3, { eps: 12, r: 0.05 }, { r: 1 }],
+      [
+        n("s"),
+        "bimetal",
+        x + 4,
+        7,
+        { L: 3, h: 0.1, w: 1.5, b: "steel", gap: 4, snap: 0.6 },
+      ],
+      [n("l"), "lamp", x + 8, 3, { V: 12, P }, { r: 3 }],
+      [n("a"), "ammeter", x + 4, -1]
+    );
+    wires.push(
+      [n("b") + ".1", n("s") + ".0"],
+      [n("s") + ".1", n("l") + ".0"],
+      [n("l") + ".1", n("a") + ".1"],
+      [n("a") + ".0", n("b") + ".0"]
+    );
+  });
+  drawing(list, wires);
+  presetNote = {
+    title: "A strip that bends when warm",
+    html: `Three equal batteries and three equal strips of brass on steel. Only the lamps differ: 20 W, 42 W and 84 W.
+      <ul><li>Warm brass grows more than warm steel, so the strip bends, and far enough bent it opens the circuit.</li>
+      <li>Its own current warms it, with I²R. Twice the current warms it four times as fast.</li>
+      <li><b>Left:</b> it sheds that heat to the air before it gets warm enough. The lamp stays lit.</li>
+      <li><b>Middle:</b> it opens, cools, closes and warms again: the flasher of older cars.</li>
+      <li><b>Right:</b> it opens much sooner and stays closed for a shorter time. This is how a breaker guards a wire.</li></ul>
+      Click a strip to change its metals, thickness or gap.`,
+  };
+  return [-5.2, 5, -1.2, 3.2];
 };

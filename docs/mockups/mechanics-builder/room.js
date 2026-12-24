@@ -463,6 +463,7 @@ const Room = (() => {
       S.J = 0;
       switch (c.type) {
         case "bar":
+        case "bimetal":
         case "lamp":
         case "teg":
         case "burner":

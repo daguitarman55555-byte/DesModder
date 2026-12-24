@@ -36,6 +36,8 @@ export interface Material {
   /** melts (or boils, softens, chars) at, K; heat it takes to melt, J/kg */
   Tm: number;
   Lf?: number;
+  /** how much longer a kelvin makes it, 1/K; none where samples do not agree */
+  ex?: number;
   /** relative permeability and the field it saturates at, T */
   mur?: number;
   Bs?: number;
@@ -250,6 +252,17 @@ export const meeting = (a: string, b: string, m: number, R: number) => ({
 /** resistivity at temperature T (K) */
 export const resistivity = (a: Material, T: number) =>
   a.re * Math.max(0.05, 1 + a.al * (T - 293.15));
+/**
+ * Two strips of the same thickness, stuck together and held at one end: how far the other end moves
+ * sideways for each kelvin (Timoshenko 1925). κ = 6 Δα ΔT (1 + m)² / (h [3(1 + m)² + (1 + mn)(m² +
+ * 1/(mn))]) with m = 1 here and n the ratio of their stiffnesses; the tip goes κL²/2 towards the
+ * one that grows less.
+ */
+export function bimetal(a: Material, b: Material, L: number, h: number) {
+  const n = a.E / b.E,
+    bend = 24 / (h * (12 + (1 + n) * (1 + 1 / n)));
+  return (((a.ex ?? 0) - (b.ex ?? 0)) * bend * L * L) / 2;
+}
 /** how far a rod of length l and width d weakens its own magnetisation */
 export function demagnetising(l: number, d: number): number {
   const x = l / d;

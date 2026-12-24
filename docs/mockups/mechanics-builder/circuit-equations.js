@@ -26,12 +26,13 @@ const CircuitEqs = (() => {
     switch: "S",
     button: "S",
     touch: "S",
+    bimetal: "S",
     ammeter: "A",
     voltmeter: "V",
   };
   /** those that only carry current in proportion to their voltage */
   const OHMIC = new Set(
-    "resistor rod lamp fuse switch button touch ammeter voltmeter ldr bar bcoil flowcell trapcoil".split(
+    "resistor rod lamp fuse switch button touch bimetal ammeter voltmeter ldr bar bcoil flowcell trapcoil".split(
       " "
     )
   );

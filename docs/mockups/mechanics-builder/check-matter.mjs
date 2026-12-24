@@ -193,5 +193,244 @@ function board(L, W) {
   );
 }
 
+// ---------------------------------------------------------------- magnets
+let id = 0;
+/** balls of materials, each {mat, R, at: [x, y], v: [vx, vy], turn} */
+function balls(list, g = 0) {
+  const parts = list.map((b) => ({
+      id: `p${id++}`,
+      type: "ball",
+      mat: b.mat,
+      props: {
+        ...Object.fromEntries(
+          Object.entries(E.PARTS.ball.props).map(([k, s]) => [k, s.def])
+        ),
+        R: b.R,
+        m: E.Matter.ballMass(STUFF[b.mat], b.R),
+      },
+    })),
+    sys = E.derive(structuredClone(parts), g, {
+      air: 0,
+      wind: 0,
+      collide: false,
+    }),
+    P = E.program(sys),
+    q = new Float64Array(P.n),
+    w = new Float64Array(P.n),
+    a = new Float64Array(P.n),
+    at = (k, slot) =>
+      sys.coords.findIndex((c) => c.part === parts[k].id && c.slot === slot);
+  list.forEach((b, k) => {
+    q[at(k, "x")] = b.at[0];
+    q[at(k, "y")] = b.at[1];
+    if (b.v) [w[at(k, "x")], w[at(k, "y")]] = b.v;
+    if (b.turn) q[at(k, "turn")] = b.turn;
+  });
+  return {
+    P,
+    q,
+    w,
+    at,
+    parts,
+    /** the force on ball k, N */
+    force(k) {
+      P.accel(q, w, a);
+      const m = parts[k].props.m;
+      return [a[at(k, "x")] * m, a[at(k, "y")] * m];
+    },
+    energy() {
+      const o = new Float64Array(3);
+      P.aux(q, w, o);
+      return o[0];
+    },
+  };
+}
+const MU0 = 4e-7 * PI,
+  V = (R) => (4 / 3) * PI * R ** 3;
+{
+  // two magnets on one line: F = 3μ₀m₁m₂/(2πr⁴), and side by side half of that, the other way
+  const R = 0.05,
+    m = (1.3 * V(R)) / MU0,
+    F = (r) => (3 * MU0 * m * m) / (2 * PI * r ** 4);
+  for (const r of [0.5, 1, 2])
+    is(
+      `two magnets in line at ${r} m, N`,
+      balls([
+        { mat: "ndfeb", R, at: [0, 0] },
+        { mat: "ndfeb", R, at: [r, 0] },
+      ]).force(0)[0],
+      F(r),
+      1e-6
+    );
+  const s = balls([
+    { mat: "ndfeb", R, at: [0, 0] },
+    { mat: "ndfeb", R, at: [0, 1] },
+  ]);
+  is("  side by side they push, N", s.force(1)[1], F(1) / 2, 1e-6);
+  // any two, askew: equal and opposite, and with the turning no angular momentum is made
+  const k = balls([
+      { mat: "ndfeb", R, at: [0.1, 0.2], turn: 0.7 },
+      { mat: "alnico", R: 0.07, at: [0.6, -0.1], turn: -2 },
+      { mat: "Fe", R: 0.04, at: [0.2, 0.7] },
+    ]),
+    f = [0, 1, 2].map((j) => k.force(j)),
+    size = Math.hypot(...f[0]);
+  is(
+    "three askew: the forces add up to, N",
+    f.reduce((t, x) => t + x[0], 0),
+    0,
+    1e-9,
+    size
+  );
+  is(
+    "  and upwards",
+    f.reduce((t, x) => t + x[1], 0),
+    0,
+    1e-9,
+    size
+  );
+  const a = new Float64Array(k.P.n);
+  k.P.accel(k.q, k.w, a);
+  let L = 0;
+  f.forEach((x, j) => {
+    L += k.q[k.at(j, "x")] * x[1] - k.q[k.at(j, "y")] * x[0];
+    const i = k.at(j, "turn");
+    if (i >= 0) L += 0.4 * k.parts[j].props.m * k.parts[j].props.R ** 2 * a[i];
+  });
+  is("  and so do their turning moments, N·m", L, 0, 1e-9, size);
+}
+{
+  // iron far from a magnet: m = 4πR³B/μ₀ · (μ−1)/(μ+2), so F = m dB/dr goes as 1/r⁷
+  const R = 0.05,
+    m = (1.3 * V(R)) / MU0,
+    r = 1.5,
+    B = (2e-7 * m) / r ** 3,
+    al = ((4 * PI * R ** 3) / MU0) * (4999 / 5002);
+  is(
+    "iron at 1.5 m from a magnet, N",
+    -balls([
+      { mat: "ndfeb", R, at: [0, 0] },
+      { mat: "Fe", R, at: [r, 0] },
+    ]).force(1)[0],
+    (3 * al * B * B) / r,
+    1e-6
+  );
+}
+{
+  // a copper ball thrown past: what its motion loses is the heat 2πR⁵Ḃ²/15ρ
+  const R = 0.03,
+    r = 0.4,
+    v = 2,
+    m = (1.3 * V(0.05)) / MU0,
+    dB = (3 * 2e-7 * m * v) / r ** 4,
+    s = balls([
+      { mat: "ndfeb", R: 0.05, at: [0, 0] },
+      { mat: "Cu", R, at: [r, 0], v: [v, 0] },
+    ]);
+  const still = balls([
+    { mat: "ndfeb", R: 0.05, at: [0, 0] },
+    { mat: "Cu", R, at: [r, 0] },
+  ]).force(1)[0];
+  is(
+    "a copper ball leaving a magnet is braked by, W",
+    -(s.force(1)[0] - still) * v,
+    (2 * PI * R ** 5 * dB * dB) / (15 * STUFF.Cu.re),
+    // copper lets in 6 millionths less field than there is outside
+    2e-5
+  );
+}
+
+// ---------------------------------------------------------------- growing with warmth
+{
+  // two strips glued together: no net pull and no net moment on any cut, summed over thin layers
+  const byLayers = (a, b, L, h) => {
+      const n = 4000,
+        d = h / n;
+      let [s0, s1, s2, f0, f1] = [0, 0, 0, 0, 0];
+      for (let i = 0; i < n; i++) {
+        const y = (i + 0.5) * d - h / 2,
+          m = y < 0 ? a : b;
+        s0 += m.E * d;
+        s1 += m.E * y * d;
+        s2 += m.E * y * y * d;
+        f0 += m.E * m.ex * d;
+        f1 += m.E * m.ex * y * d;
+      }
+      return (Math.abs((f1 * s0 - f0 * s1) / (s0 * s2 - s1 * s1)) * L * L) / 2;
+    },
+    tip = (a, b, L, h) => Math.abs(E.Matter.bimetal(STUFF[a], STUFF[b], L, h));
+  for (const [a, b] of [
+    ["brass", "invar"],
+    ["Al", "W"],
+    ["Pb", "steel"],
+  ])
+    is(
+      `tip of a ${a}/${b} strip, m for a kelvin`,
+      tip(a, b, 0.04, 2e-4),
+      byLayers(STUFF[a], STUFF[b], 0.04, 2e-4),
+      1e-6
+    );
+  is("two strips of one metal", tip("Cu", "Cu", 0.04, 2e-4), 0, 1e-15, 1e-5);
+
+  // slowly warmed by the air: opens at gap/bend, comes back snap/bend cooler
+  const b = board([["b", "bimetal", {}]], []),
+    c = b.c("b"),
+    k = byLayers(STUFF.brass, STUFF.invar, 0.04, 2e-4) * 1000,
+    seen = [];
+  let T = 293.15,
+    was = true;
+  const go = (to, n) => {
+    const d = (to - T) / n;
+    for (let i = 0; i < n; i++) {
+      c.S.air = T += d;
+      b.B.step(1 / 20);
+      if (c.S.closed !== was) seen.push(c.S.T);
+      was = c.S.closed;
+    }
+  };
+  go(393.15, 40000);
+  go(293.15, 40000);
+  is("times it switched", seen.length, 2, 0);
+  is("opens at, K", seen[0], 293.15 + 1.5 / k, 1e-2, 1);
+  is("closes again at, K", seen[1], 293.15 + 1.2 / k, 1e-2, 1);
+
+  // a breaker: its own current warms it to where it sheds all it gets
+  const R =
+      0.04 / (((5e-3 * 2e-4) / 2) * (1 / STUFF.brass.re + 1 / STUFF.invar.re)),
+    A = 2 * 0.04 * 5.2e-3,
+    I = 8 / (1 + R),
+    w = board(
+      [
+        ["s", "battery", { eps: 8, r: 1 }],
+        ["b", "bimetal", { gap: 50 }],
+      ],
+      [
+        ["s.0", "b.0"],
+        ["s.1", "b.1"],
+      ]
+    );
+  w.run(300, 1 / 60);
+  let [lo, hi] = [293.15, 3000];
+  for (let i = 0; i < 80; i++) {
+    const t = (lo + hi) / 2,
+      out = A * (10 * (t - 293.15) + 0.3 * SIGMA * (t ** 4 - 293.15 ** 4));
+    if (out < I * I * R) lo = t;
+    else hi = t;
+  }
+  is(`steady at ${I.toFixed(3)} A, K`, w.c("b").S.T, lo, 1e-3, lo - 293.15);
+
+  // Grueneisen's rule: 3 alpha K / (rho c) is a number between about 1 and 3 for a metal
+  for (const id of ["Cu", "Al", "Ag", "Au", "Fe", "W", "Pb", "Ni"]) {
+    const m = STUFF[id];
+    const K = m.E / (3 * (1 - 2 * m.nu));
+    is(
+      `Grueneisen's number of ${id}`,
+      (3 * m.ex * K * 1e9) / (m.rho * m.c),
+      2,
+      0.6
+    );
+  }
+}
+
 console.log(`${ok} right, ${bad} wrong`);
 process.exitCode = bad ? 1 : 0;
