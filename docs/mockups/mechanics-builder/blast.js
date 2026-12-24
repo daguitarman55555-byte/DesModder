@@ -111,8 +111,6 @@ const Blasts = (() => {
     const air = outside();
     if (air && !(air.rho > 1e-6))
       return toast("Without air there is nothing for a blast to cross."), false;
-    if (!air)
-      return toast("Here a blast can only cross a gas, not a liquid."), false;
     const B = new Burn.Blast({ ...opt, air });
     B.x = at[0];
     B.y = at[1];
@@ -124,6 +122,13 @@ const Blasts = (() => {
     told = words(B);
     toast(told);
     return true;
+  }
+  /** in a liquid: said once, not at every frame that it is asked */
+  function cannot(p) {
+    if (!duds.has(p))
+      toast("Here a blast can only cross a gas, not a liquid. It holds.");
+    duds.add(p);
+    return false;
   }
   /** something hot touches this ball */
   function light(p) {
@@ -162,7 +167,7 @@ const Blasts = (() => {
     }
     const b = Burn.burn(mix),
       quick = p.burns === "detonation";
-    if (!outside()) return start(at, {}, () => ""), false;
+    if (!outside()) return cannot(p);
     gone(p);
     return start(
       at,
@@ -222,7 +227,7 @@ const Blasts = (() => {
       );
       return true;
     }
-    if (!outside()) return start(at, {}, () => ""), false;
+    if (!outside()) return cannot(p);
     const R = p.props.R,
       disk = Array.from({ length: 28 }, (_, k) => {
         const c = (2 * Math.PI * k) / 28;
@@ -321,7 +326,11 @@ const Blasts = (() => {
   function waves(dt) {
     const B0 = sys.coords.length ? solids() : [],
       J = B0.map(() => [0, 0]),
-      most = Math.max(4e-5, dt / 24),
+      // what is left of a push, once the wave is past, is a small difference: so often enough to
+      // see the wave cross the smallest body, but no more often than the wave itself moves on
+      small = Math.min(...B0.map((b) => b.r ?? Math.min(...b.box))) / 2800,
+      cell = Math.min(...live.map((B) => B.dr / Math.max(B.top, B.D))) / 3,
+      most = Math.min(Math.max(4e-5, dt / 24), Math.max(small, cell)),
       t0 = performance.now(),
       bots = Robots.bodies();
     dt += owed;
