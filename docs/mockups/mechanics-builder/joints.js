@@ -65,6 +65,12 @@ window.Joints = (() => {
     if (type === "rod" || type === "elastic") {
       const host =
         pulleyMassNear(at, 40) ??
+        parts.find((p) => {
+          // anywhere on the face of a driven gear
+          if (p.type !== "gears" || !ok(p)) return false;
+          const c = posOf(p.id);
+          return Math.hypot(at[0] - c[0], at[1] - c[1]) < p.props.r2;
+        }) ??
         nearest(at, (p) => p.type === "gears" && ok(p), 70) ??
         nearest(at, (p) => HANGS.includes(p.type) && ok(p), 60) ??
         cartAt(at) ??

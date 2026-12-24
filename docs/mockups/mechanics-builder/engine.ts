@@ -2023,6 +2023,7 @@ function build(
             add(base[0], mul(num(half), len, sin(th.q))),
             sub(base[1], mul(num(half), len, cos(th.q))),
           ];
+          pos.set(`${part.id}:rod`, centre);
           T.push(ke(mu, centre));
           // a uniform rod spins about its centre too: I = μl²/12
           T.push(mul(num(fr(1, 24)), mu, sq(len), sq(sym(th.w))));
@@ -2921,7 +2922,7 @@ function build(
             (a.m * b.m) / (a.m + b.m),
             0.1,
             0.95, // steel on steel
-            { other: b.id }
+            { other: b.id, way: { sign: -1, on: b.id } }
           );
     });
     // a free ball meets everything solid: carts, what rides on them, pulleys
@@ -2954,7 +2955,11 @@ function build(
               (b.m * m) / (b.m + m),
               0.3,
               0.4,
-              { other: `${o.id}:${s}`, box: [h, h] }
+              {
+                other: `${o.id}:${s}`,
+                box: [h, h],
+                way: { on: `${o.id}:${s}` },
+              }
             );
           }
         }
@@ -2981,6 +2986,7 @@ function build(
         touch(b.id, own, b.r, null, m, 0.4, 0.4, {
           other: o.id,
           box: [hw, hh],
+          way: { turn: f.angle.map((x) => coords.indexOf(x)), on: o.id },
         });
         // the bowl it runs in, from the inside
         if (o.type === "cart" && o.props.Rb > 0)
@@ -3015,7 +3021,9 @@ function build(
         [[-1, 0], -bw + 0.1 + b.r],
         [[0, 1], -bh + 0.1 + b.r],
       ] as [[number, number], number][])
-        touch(b.id, own, R, n, b.m, 0.2, 0.3);
+        touch(b.id, own, R, n, b.m, 0.2, 0.3, {
+          way: { turn: f.angle.map((x) => coords.indexOf(x)), on: tank.id },
+        });
     }
     // two masses sliding on one mount cannot pass through each other
     const riders = parts.filter(
@@ -3030,6 +3038,8 @@ function build(
         sym(coords.find((c) => c.part === p.id && c.slot === "u")!.q),
         num(p.props.ox ?? 0)
       );
+    const tilt = (p: Part) =>
+      (frames.get(p.id)?.angle ?? []).map((c) => coords.indexOf(c));
     const tall = (p: Part) => p.props.bh ?? wide(p) * 0.75;
     const level = (a: Part, b: Part) =>
       Math.abs((a.props.oy ?? 0) - (b.props.oy ?? 0)) < tall(a) + tall(b);
@@ -3044,7 +3054,8 @@ function build(
             [1, 0],
             (a.props.m * b.props.m) / (a.props.m + b.props.m),
             0,
-            0.5
+            0.5,
+            { way: { sign: -1, turn: tilt(a), on: b.id } }
           );
     // flat carts: into each other, and into the wall a spring ties them to
     const flat = parts.filter(
@@ -3064,7 +3075,8 @@ function build(
             [1, 0],
             (a.props.M * b.props.M) / (a.props.M + b.props.M),
             0,
-            0.6
+            0.6,
+            { way: { sign: -1, on: b.id } }
           );
         }
     for (const s of parts)
@@ -3103,7 +3115,15 @@ function build(
           [1, 0],
           s.props.m,
           0,
-          0.4
+          0.4,
+          {
+            way: {
+              sign: n,
+              turn: tilt(s),
+              quarter: s.props.dir === 1 ? 1 : 0,
+              on: host.id,
+            },
+          }
         );
       if (host.type === "slider") {
         if (s.props.dir) continue;
@@ -3121,7 +3141,8 @@ function build(
               [1, 0],
               s.props.m,
               0,
-              0.4
+              0.4,
+              { way: { sign: n, turn: tilt(s), on: ch.id } }
             );
         }
         const hw = host.props.bw ?? 0.22 + 0.08 * Math.sqrt(host.props.m);
@@ -3155,7 +3176,14 @@ function build(
             [1, 0],
             e.props.m,
             0,
-            0.4
+            0.4,
+            {
+              way: {
+                turn: [coords.indexOf(angleOf.get(e.id)!)],
+                quarter: -1,
+                on: e.parent,
+              },
+            }
           );
       }
     // a rope's end is drawn up to a guide pulley and no further
@@ -3180,7 +3208,8 @@ function build(
             null,
             host.props.m ?? host.props.M ?? 1,
             0.3,
-            0.2
+            0.2,
+            { way: { id: end.id, on: wheel.id } }
           );
       }
     }
@@ -3270,6 +3299,7 @@ function build(
         const deps = depsOf(e);
         if (deps.length)
           air.push({
+            part: id,
             dx: e[0],
             dy: e[1],
             deps,

@@ -278,7 +278,12 @@ var MechEngine = (() => {
     }
     return [U, lost];
   }
-  var pressed = { U: 0, lost: 0 };
+  var pressed = {
+    U: 0,
+    lost: 0,
+    /** while set: told of every touch, its push (x, y) and its friction (x, y) */
+    told: null,
+  };
   function contactNumbers(list, vals, w, rest, places, need2) {
     let U = 0,
       lost = 0;
@@ -371,6 +376,7 @@ var MechEngine = (() => {
         F2 = most * (vt / Math.sqrt(vt * vt + vs * vs));
       U += 0.5 * (spring * pen);
       lost += (spring - N) * vn + F2 * vt;
+      pressed.told?.(s, N * nx, N * ny, F2 * ny, -F2 * nx);
       if (!rest) continue;
       const fx = N * nx + F2 * ny,
         fy = N * ny - F2 * nx;
@@ -4958,6 +4964,7 @@ var MechEngine = (() => {
               add2(base2[0], mul2(num(half), len, sin(th.q))),
               sub2(base2[1], mul2(num(half), len, cos(th.q))),
             ];
+            pos.set(`${part.id}:rod`, centre);
             T.push(ke(mu, centre));
             T.push(mul2(num(fr(1, 24)), mu, sq(len), sq(sym(th.w))));
             V.push(mul2(mu, gsym, centre[1]));
@@ -5840,7 +5847,7 @@ var MechEngine = (() => {
               0.1,
               0.95,
               // steel on steel
-              { other: b.id }
+              { other: b.id, way: { sign: -1, on: b.id } }
             );
       });
       for (const b of bobs) {
@@ -5872,7 +5879,11 @@ var MechEngine = (() => {
                 (b.m * m3) / (b.m + m3),
                 0.3,
                 0.4,
-                { other: `${o.id}:${s2}`, box: [h, h] }
+                {
+                  other: `${o.id}:${s2}`,
+                  box: [h, h],
+                  way: { on: `${o.id}:${s2}` },
+                }
               );
             }
           }
@@ -5898,6 +5909,7 @@ var MechEngine = (() => {
           touch(b.id, own, b.r, null, m2, 0.4, 0.4, {
             other: o.id,
             box: [hw, hh],
+            way: { turn: f.angle.map((x) => coords.indexOf(x)), on: o.id },
           });
           if (o.type === "cart" && o.props.Rb > 0)
             touch(
@@ -5930,7 +5942,9 @@ var MechEngine = (() => {
           [[-1, 0], -bw + 0.1 + b.r],
           [[0, 1], -bh + 0.1 + b.r],
         ])
-          touch(b.id, own, R, n2, b.m, 0.2, 0.3);
+          touch(b.id, own, R, n2, b.m, 0.2, 0.3, {
+            way: { turn: f.angle.map((x) => coords.indexOf(x)), on: tank.id },
+          });
       }
       const riders = parts.filter(
         (p2) =>
@@ -5944,6 +5958,8 @@ var MechEngine = (() => {
           sym(coords.find((c) => c.part === p2.id && c.slot === "u").q),
           num(p2.props.ox ?? 0)
         );
+      const tilt = (p2) =>
+        (frames.get(p2.id)?.angle ?? []).map((c) => coords.indexOf(c));
       const tall = (p2) => p2.props.bh ?? wide2(p2) * 0.75;
       const level = (a2, b) =>
         Math.abs((a2.props.oy ?? 0) - (b.props.oy ?? 0)) < tall(a2) + tall(b);
@@ -5957,7 +5973,8 @@ var MechEngine = (() => {
               [1, 0],
               (a2.props.m * b.props.m) / (a2.props.m + b.props.m),
               0,
-              0.5
+              0.5,
+              { way: { sign: -1, turn: tilt(a2), on: b.id } }
             );
       const flat = parts.filter(
         (p2) =>
@@ -5979,7 +5996,8 @@ var MechEngine = (() => {
               [1, 0],
               (a2.props.M * b.props.M) / (a2.props.M + b.props.M),
               0,
-              0.6
+              0.6,
+              { way: { sign: -1, on: b.id } }
             );
           }
       for (const s of parts)
@@ -6018,7 +6036,15 @@ var MechEngine = (() => {
             [1, 0],
             s.props.m,
             0,
-            0.4
+            0.4,
+            {
+              way: {
+                sign: n2,
+                turn: tilt(s),
+                quarter: s.props.dir === 1 ? 1 : 0,
+                on: host.id,
+              },
+            }
           );
         if (host.type === "slider") {
           if (s.props.dir) continue;
@@ -6035,7 +6061,8 @@ var MechEngine = (() => {
                 [1, 0],
                 s.props.m,
                 0,
-                0.4
+                0.4,
+                { way: { sign: n2, turn: tilt(s), on: ch.id } }
               );
           }
           const hw = host.props.bw ?? 0.22 + 0.08 * Math.sqrt(host.props.m);
@@ -6068,7 +6095,14 @@ var MechEngine = (() => {
               [1, 0],
               e.props.m,
               0,
-              0.4
+              0.4,
+              {
+                way: {
+                  turn: [coords.indexOf(angleOf.get(e.id))],
+                  quarter: -1,
+                  on: e.parent,
+                },
+              }
             );
         }
       for (const rp of parts.filter(
@@ -6094,7 +6128,8 @@ var MechEngine = (() => {
               null,
               host.props.m ?? host.props.M ?? 1,
               0.3,
-              0.2
+              0.2,
+              { way: { id: end.id, on: wheel.id } }
             );
         }
       }
@@ -6175,6 +6210,7 @@ var MechEngine = (() => {
           const deps = depsOf(e);
           if (deps.length)
             air.push({
+              part: id,
               dx: e[0],
               dy: e[1],
               deps,
@@ -7061,7 +7097,9 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
               : A2.c(nd.gamma0)
             : void 0,
         }));
-        const pic = draw ? { segs: [], arcs: [], length: 0, tension: 0 } : null;
+        const pic = draw
+          ? { segs: [], arcs: [], length: 0, tension: 0, pull: [] }
+          : null;
         const { L: L2, gx, gy, dGamma } = ropeShape(A2, nodes, pic);
         const dL = r.o.deps.map((j, jj) => {
           let s = A2.c(0);
@@ -7102,6 +7140,10 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         if (pic && draw) {
           pic.length = A2.n(L2);
           pic.tension = A2.n(T);
+          pic.pull = gx.map((x, i) => [
+            -A2.n(T) * A2.n(x),
+            -A2.n(T) * A2.n(gy[i]),
+          ]);
           draw.push(pic);
         }
         off += r.exprs.length;
@@ -8006,6 +8048,51 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         }));
       },
       loosen: () => mode.fill(void 0),
+      pushes(q, w) {
+        const out = [];
+        if (touch.length) {
+          pressed.told = (s, x, y2, fx, fy) => {
+            const { way = {} } = s,
+              id = way.id ?? s.part,
+              a2 =
+                (way.turn ?? []).reduce((t, i) => t + q[i], 0) +
+                ((way.quarter ?? 0) * Math.PI) / 2,
+              [si, co] = [Math.sin(a2), Math.cos(a2)],
+              k = way.sign ?? 1;
+            for (const [kind, X, Y] of [
+              ["touch", x, y2],
+              ["grip", fx, fy],
+            ]) {
+              if (!X && !Y) continue;
+              const F2 = [k * (co * X - si * Y), k * (si * X + co * Y)];
+              out.push({ id, kind, with: way.on ?? s.other, F: F2 });
+              if (way.on)
+                out.push({ id: way.on, kind, with: id, F: [-F2[0], -F2[1]] });
+            }
+          };
+          const near = around(q);
+          for (const i of near.i) fill2(i, q);
+          contactNumbers(near.list, touchOut, w, null, near.at);
+          pressed.told = null;
+        }
+        if (sys.air.length) {
+          airFn(q, q, p, airOut);
+          let at = 0;
+          for (const s of sys.air) {
+            let vx = 0,
+              vy = 0;
+            s.deps.forEach((j, k) => {
+              vx += airOut[at + 2 * k] * w[j];
+              vy += airOut[at + 2 * k + 1] * w[j];
+            });
+            at += 2 * s.deps.length;
+            vx -= s.wind;
+            const c = s.lin + s.quad * Math.hypot(vx, vy);
+            out.push({ id: s.part, kind: "air", F: [-c * vx, -c * vy] });
+          }
+        }
+        return out;
+      },
       rk4: rk42,
       p,
       pdd,

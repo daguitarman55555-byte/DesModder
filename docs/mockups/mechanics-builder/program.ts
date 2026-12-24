@@ -85,6 +85,8 @@ export interface RopeDrawing {
   arcs: { cx: number; cy: number; r: number; a0: number; a1: number }[];
   length: number;
   tension: number;
+  /** its pull on each of its stops, N */
+  pull: [number, number][];
 }
 interface RopeNode<T> {
   x: T;
@@ -256,6 +258,16 @@ export interface Program {
     q: Float64Array,
     w: Float64Array
   ): { part: string; F: number; most: number; N: number; holds: boolean }[];
+  /** what touches and air do to each body, on the page: for the arrows */
+  pushes(
+    q: Float64Array,
+    w: Float64Array
+  ): {
+    id: string;
+    kind: "touch" | "grip" | "air";
+    with?: string;
+    F: [number, number];
+  }[];
   /** forgets which surfaces hold and which slide: they are looked at anew */
   loosen(): void;
   /** no contact, rope or friction in it: its forces hang on q, w and t alone */
@@ -757,7 +769,7 @@ export function program(sys: System): Program {
           : undefined,
       }));
       const pic: RopeDrawing | null = draw
-        ? { segs: [], arcs: [], length: 0, tension: 0 }
+        ? { segs: [], arcs: [], length: 0, tension: 0, pull: [] }
         : null;
       const { L, gx, gy, dGamma } = ropeShape(A, nodes, pic);
       // ∂L/∂q_j through every stop, and through a wound end's disk angle
@@ -800,6 +812,7 @@ export function program(sys: System): Program {
       if (pic && draw) {
         pic.length = A.n(L);
         pic.tension = A.n(T);
+        pic.pull = gx.map((x, i) => [-A.n(T) * A.n(x), -A.n(T) * A.n(gy[i])]);
         draw.push(pic);
       }
       off += r.exprs.length;
@@ -1828,6 +1841,54 @@ export function program(sys: System): Program {
       }));
     },
     loosen: () => mode.fill(undefined),
+    pushes(q, w) {
+      const out: ReturnType<Program["pushes"]> = [];
+      if (touch.length) {
+        pressed.told = (s, x, y, fx, fy) => {
+          const { way = {} } = s,
+            id = way.id ?? s.part,
+            a =
+              (way.turn ?? []).reduce((t, i) => t + q[i], 0) +
+              ((way.quarter ?? 0) * Math.PI) / 2,
+            [si, co] = [Math.sin(a), Math.cos(a)],
+            k = way.sign ?? 1;
+          for (const [kind, X, Y] of [
+            ["touch", x, y],
+            ["grip", fx, fy],
+          ] as const) {
+            if (!X && !Y) continue;
+            const F: [number, number] = [
+              k * (co * X - si * Y),
+              k * (si * X + co * Y),
+            ];
+            out.push({ id, kind, with: way.on ?? s.other, F });
+            if (way.on)
+              out.push({ id: way.on, kind, with: id, F: [-F[0], -F[1]] });
+          }
+        };
+        const near = around(q);
+        for (const i of near.i) fill(i, q);
+        contactNumbers(near.list, touchOut, w, null, near.at);
+        pressed.told = null;
+      }
+      if (sys.air.length) {
+        airFn(q, q, p, airOut);
+        let at = 0;
+        for (const s of sys.air) {
+          let vx = 0,
+            vy = 0;
+          s.deps.forEach((j, k) => {
+            vx += airOut[at + 2 * k] * w[j];
+            vy += airOut[at + 2 * k + 1] * w[j];
+          });
+          at += 2 * s.deps.length;
+          vx -= s.wind;
+          const c = s.lin + s.quad * Math.hypot(vx, vy);
+          out.push({ id: s.part, kind: "air", F: [-c * vx, -c * vy] });
+        }
+      }
+      return out;
+    },
     rk4,
     p,
     pdd,

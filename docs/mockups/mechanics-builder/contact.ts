@@ -39,6 +39,17 @@ export interface ContactSpec {
   deps: number[];
   /** what it meets; n points from there to `part`, or the other way for a pair */
   other?: string;
+  /**
+   * How the force it finds acts on the page, for the arrows: on `id` (or `part`), with this sign,
+   * turned by the sum of these angles and so many quarters of a turn; and the opposite on `on`.
+   */
+  way?: {
+    id?: string;
+    on?: string;
+    sign?: number;
+    turn?: number[];
+    quarter?: number;
+  };
   /** half the size of a box, in its own frame: R is then kept from its faces */
   box?: [number, number];
   /** it stays within the lower half of the circle |d| = R */
@@ -344,7 +355,14 @@ export function contactTerms<T>(
 }
 
 /** what contactNumbers found: the energy pressed in, and the power lost */
-export const pressed = { U: 0, lost: 0 };
+export const pressed = {
+  U: 0,
+  lost: 0,
+  /** while set: told of every touch, its push (x, y) and its friction (x, y) */
+  told: null as
+    | null
+    | ((s: ContactSpec, x: number, y: number, fx: number, fy: number) => void),
+};
 /**
  * contactTerms for plain numbers. The same operations in the same order, so the same bits, but
  * written out: in a heap of forty balls nearly all the time goes into this. check-crowd.mjs
@@ -448,6 +466,7 @@ export function contactNumbers(
       F = most * (vt / Math.sqrt(vt * vt + vs * vs));
     U += 0.5 * (spring * pen);
     lost += (spring - N) * vn + F * vt;
+    pressed.told?.(s, N * nx, N * ny, F * ny, -F * nx);
     if (!rest) continue;
     const fx = N * nx + F * ny,
       fy = N * ny - F * nx;
@@ -693,6 +712,7 @@ export interface DrySpec {
 }
 /** Air on a body: ½ρC_dA|v|v and Stokes' 6πηr v, v relative to the wind. */
 export interface AirSpec {
+  part: string;
   dx: Expr;
   dy: Expr;
   deps: number[];

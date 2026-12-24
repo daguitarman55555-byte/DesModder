@@ -1,0 +1,135 @@
+// The forces that are drawn on every body, against its motion: they are each worked out on their
+// own, so on a body without a bar or guide nothing may be left of m·a, a track may only push square
+// to itself, and what one body does to another comes back. In every machine among the examples, and
+// on sheets made here.
+//   node docs/mockups/mechanics-builder/check-machines-page.cjs http://localhost:8766/ [folder for pictures]
+const puppeteer = require("puppeteer");
+const base = process.argv[2] ?? "http://localhost:8766/",
+  pics = process.argv[3];
+let ok = 0,
+  bad = 0;
+const is = (name, seen, answer, within) => {
+  const right = Math.abs(seen - answer) <= within;
+  right ? ok++ : bad++;
+  console.log(right ? "ok " : "BAD", `${name}: ${seen}, answer ${answer}`);
+};
+(async () => {
+  const b = await puppeteer.launch({
+    headless: true,
+    args: ["--no-sandbox"],
+    defaultViewport: { width: 1400, height: 800 },
+  });
+  try {
+    const p = await b.newPage();
+    p.on("pageerror", (e) => is(e.message, 1, 0, 0));
+    await p.goto(`${base}mechanics-builder/`);
+    await p.waitForFunction(
+      () => typeof Optics !== "undefined" && typeof Scope !== "undefined"
+    );
+    /** what no force accounts for: [body, share along its slide or whole, share in all] */
+    await p.evaluate(() => {
+      window.leftovers = () => {
+        playing = false;
+        drawStamp++;
+        const z = zNow(),
+          out = [];
+        for (const b of bodiesOf(new Set(parts.map((x) => x.id)))) {
+          const f = forcesOn(b, z),
+            size = Math.max(...f.list.map((x) => Math.hypot(...x.F))),
+            t = b.part.type,
+            wet = b.part.props.beta || b.part.props.bf;
+          if (wet || (t === "slider" && b.part.props.dir === 2)) continue;
+          const drives = parts.some(
+            (x) => x.type === "motor" && x.parent === b.id
+          );
+          let left = null;
+          if (t === "ball" || t === "elastic") left = Math.hypot(...f.left);
+          else if (t === "slider") {
+            const [s] = slideOf(b.part);
+            left = Math.abs(f.left[0] * s[0] + f.left[1] * s[1]);
+          } else if (t === "cart" && !b.part.props.Rb && !drives)
+            left = Math.abs(f.left[0]);
+          else if (t === "rod" && !b.part.props.Tc && !b.part.props.b) {
+            // a light bar pulls along itself
+            const m = mountOf(b.part),
+              r = posOf(b.id),
+              d = [r[0] - m[0], r[1] - m[1]];
+            if (!b.part.props.mr)
+              left =
+                Math.abs(f.left[0] * d[1] - f.left[1] * d[0]) /
+                Math.hypot(...d);
+          }
+          if (left !== null) out.push([`${b.name} ${t}`, left / size]);
+        }
+        return out;
+      };
+    });
+    const names = await p.evaluate(() => Object.keys(PRESETS).slice(0, 11));
+    for (const n of names) {
+      await p.evaluate((n) => loadPreset(n), n);
+      await new Promise((r) => setTimeout(r, 900));
+      for (const [who, left] of await p.evaluate(() => leftovers()))
+        is(`${n}, ${who}: left over`, left, 0, 1e-8);
+    }
+    // two balls in the wind, one on the other's way; a cart on a rough track with a rubbing mass on it
+    const seen = await p.evaluate(async () => {
+      clearAll();
+      setAir(0, 0);
+      const f = addPart("ground", { props: { y: 0, mu: 0.4 } }),
+        a = addPart("ball", { props: { m: 1, R: 0.2 } }),
+        c = addPart("cart", { props: { y: 3, M: 2, crr: 0.05, b: 0.3 } }),
+        s = addPart("slider", {
+          parent: c.id,
+          props: { m: 1, k: 30, mus: 0.2, muk: 0.1, c: 0.1, oy: 0.5 },
+        }),
+        r = addPart("rod", { parent: s.id, props: { l: 1, m: 0.5 } });
+      state[`${a.id}:x`] = { q: -3, w: 3 };
+      state[`${a.id}:y`] = { q: 0.2, w: 0 };
+      state[`${c.id}:x`] = { q: 0, w: 2 };
+      state[`${s.id}:u`] = { q: 0.1, w: 1 };
+      state[`${r.id}:th`] = { q: 0.5, w: 0 };
+      rebuild();
+      for (let i = 0; i < 288; i++) P.rk4(q, w, 1 / 2880);
+      const left = leftovers(),
+        z = zNow(),
+        on = (id) => forcesOn(bodiesOf([id])[0], z).list,
+        find = (l, t) => l.find((x) => x.label.startsWith(t))?.F ?? [NaN, NaN];
+      void f;
+      group = new Set([a.id, c.id, s.id, r.id]);
+      fitBounds([-4, 4, -0.6, 4.4]);
+      drawFrame();
+      return {
+        left,
+        push: find(on(a.id), "push"),
+        grip: find(on(a.id), "friction"),
+        roll: find(on(c.id), "rolling resistance"),
+        rub: find(on(s.id), "friction"),
+        load: P.rubs(q, w).map((x) => x.N),
+        track: find(on(c.id), "track"),
+        labels: on(c.id).map((x) => x.label),
+      };
+    });
+    for (const [who, left] of seen.left)
+      is(`own sheet, ${who}: left over`, left, 0, 1e-8);
+    is("the ground carries the ball, N", seen.push[1], 9.81, 1e-3);
+    is("  and rubs with μN against its way, N", seen.grip[0], -3.924, 1e-3);
+    is(
+      "the track pushes with the load that rubs, N",
+      seen.track[1],
+      seen.load[0],
+      1e-8
+    );
+    is(
+      "  and the rolling resistance is C of it, N",
+      seen.roll[0],
+      -0.05 * seen.load[0],
+      1e-8
+    );
+    await new Promise((r) => setTimeout(r, 300));
+    if (pics) await p.screenshot({ path: `${pics}/forces.png` });
+  } finally {
+    await b.close();
+  }
+  console.log(ok, "right,", bad, "wrong");
+  process.exit(bad ? 1 : 0);
+})();

@@ -77,58 +77,8 @@ function bodiesOf(ids) {
   return out;
 }
 
-/** Every force on a body, world components: the known ones, then the joint. */
-function forcesOn(b, z) {
-  const K = kinematics(b.id);
-  if (!K) return null;
-  const r = posOf(b.id);
-  const v = K.v.map((f) => f(q, w, z, P.p));
-  const a = K.a.map((f) => f(q, w, z, P.p));
-  const list = [];
-  list.push({
-    kind: "weight",
-    label: `${b.name}g`,
-    F: [0, -b.m * g],
-    color: "#1a1a1a",
-  });
-  if (b.beta)
-    list.push({
-      kind: "water",
-      label: "buoyancy",
-      F: [0, b.beta * g],
-      color: "#2c7fb8",
-    });
-  const p = b.part;
-  if (p.type === "elastic") {
-    const mnt = mountOf(p);
-    const d = [r[0] - mnt[0], r[1] - mnt[1]];
-    const L = Math.hypot(d[0], d[1]) || 1;
-    const rr = q[coordIndex(p.id, "r")],
-      rd = w[coordIndex(p.id, "r")];
-    const f = -(p.props.k * (rr - p.props.l0) + (p.props.c || 0) * rd);
-    list.push({
-      kind: "spring",
-      label: `spring k${sub(sys.number.get(p.id))}`,
-      F: [(f * d[0]) / L, (f * d[1]) / L],
-      color: "#2e7d32",
-    });
-  }
-  if (p.type === "slider") {
-    const u = q[coordIndex(p.id, "u")],
-      ud = w[coordIndex(p.id, "u")];
-    const f = -(p.props.k * u + (p.props.c || 0) * ud);
-    const chi = chiOf(p.parent);
-    const dir =
-      p.props.dir === 1
-        ? [-Math.sin(chi), Math.cos(chi)]
-        : [Math.cos(chi), Math.sin(chi)];
-    list.push({
-      kind: "spring",
-      label: `spring k${sub(sys.number.get(p.id))}`,
-      F: [f * dir[0], f * dir[1]],
-      color: "#2e7d32",
-    });
-  }
+/** the forces of fields on a body's charges and magnets */
+function fieldForces(b, r, v, list) {
   // fields on any charge this body carries
   const src = fieldSources();
   for (const c of parts.filter(
@@ -182,21 +132,230 @@ function forcesOn(b, z) {
       });
     }
   }
-  const known = list.reduce((s, f) => [s[0] + f.F[0], s[1] + f.F[1]], [0, 0]);
-  const ma = [b.m * a[0], b.m * a[1]];
-  const joint = [ma[0] - known[0], ma[1] - known[1]];
-  const jointName =
-    p.type === "rod"
-      ? "rod tension + water"
-      : p.type === "elastic"
-        ? "pivot + water"
-        : p.type === "slider"
-          ? "guide (normal)"
-          : p.type === "pulley"
-            ? "rope tension"
-            : "wheels + joints";
-  list.push({ kind: "joint", label: jointName, F: joint, color: "#7b3fa0" });
-  return { r, v, a, ma, list };
+}
+/** what touches, air and ropes do to every body, worked out once for a picture */
+let pushed = { stamp: null };
+function pushesNow() {
+  if (pushed.stamp !== drawStamp || pushed.sys !== sys)
+    pushed = {
+      stamp: drawStamp,
+      sys,
+      list: P.pushes(q, w),
+      rubs: P.rubs(q, w),
+    };
+  return pushed;
+}
+const FORCE = {
+  spring: "#2e7d32",
+  touch: "#b7791f",
+  grip: "#dd6b20",
+  air: "#2c7fb8",
+  joint: "#7b3fa0",
+};
+/** the parts that hang from a body or ride on it, by the point they are fixed to */
+const carriedBy = (id) =>
+  parts.filter((p) => p.parent === id && (isBob(p) || p.type === "slider"));
+const accelOf = (id, z) => kinematics(id).a.map((f) => f(q, w, z, P.p));
+/** the pull of a hanging spring on its bob */
+function coilPull(p) {
+  const r = posOf(p.id),
+    mnt = mountOf(p),
+    d = [r[0] - mnt[0], r[1] - mnt[1]],
+    L = Math.hypot(d[0], d[1]) || 1,
+    i = coordIndex(p.id, "r"),
+    f = -(p.props.k * (q[i] - p.props.l0) + (p.props.c || 0) * w[i]);
+  return [(f * d[0]) / L, (f * d[1]) / L];
+}
+/** what a part's mount does to it: its mass times its acceleration, less all that acts on it otherwise */
+function mountPush(p, z) {
+  if (p.type === "elastic") return coilPull(p);
+  const b = bodiesOf([p.id])[0],
+    a = accelOf(p.id, z),
+    F = [b.m * a[0], b.m * a[1]];
+  for (const f of actingOn(b, z)) {
+    F[0] -= f.F[0];
+    F[1] -= f.F[1];
+  }
+  if (p.type === "rod" && p.props.mr) {
+    // the bar's own weight and inertia go through its hinge too
+    const c = accelOf(`${p.id}:rod`, z);
+    F[0] += p.props.mr * c[0];
+    F[1] += p.props.mr * (c[1] + g);
+  }
+  return F;
+}
+/** every force on a body but that of its own mount or track */
+function actingOn(b, z) {
+  const K = kinematics(b.id),
+    r = posOf(b.id),
+    v = K.v.map((f) => f(q, w, z, P.p)),
+    p = b.part,
+    list = [],
+    say = (kind, label, F, color = FORCE[kind]) =>
+      list.push({ kind, label, F, color }),
+    num = (id) => sub(sys.number.get(String(id).split(":")[0]) ?? "");
+  say("weight", `${b.name}g`, [0, -b.m * g], "#1a1a1a");
+  if (b.beta) say("water", "buoyancy", [0, b.beta * g], "#2c7fb8");
+  // springs between two carts, or a cart and a wall
+  for (const s of parts) {
+    if (s.type !== "spring" || (s.parent !== b.id && s.other !== b.id))
+      continue;
+    const x = (id) => coordIndex(id, "x"),
+      i = x(s.parent),
+      j = s.other ? x(s.other) : -1;
+    if (i < 0 || (s.other && j < 0)) continue;
+    // how far it is stretched, how fast, and which way that pulls its first end
+    const way = s.other ? 1 : s.props.side === 1 ? 1 : -1,
+      long = s.other ? q[j] - q[i] : way * (s.props.d - q[i]),
+      rate = s.other ? w[j] - w[i] : -way * w[i],
+      T = s.props.k * (long - s.props.s) + (s.props.c || 0) * rate;
+    say("spring", `spring k${num(s.id)}`, [
+      (s.other === b.id ? -1 : 1) * way * T,
+      0,
+    ]);
+  }
+  // springs between two masses on one cart
+  for (const s of parts) {
+    if (s.type !== "link" || (s.parent !== b.id && s.other !== b.id)) continue;
+    const i = coordIndex(s.parent, "u"),
+      j = coordIndex(s.other, "u");
+    if (i < 0 || j < 0) continue;
+    const T = s.props.k * (q[j] - q[i]) + (s.props.c || 0) * (w[j] - w[i]),
+      [c] = slideOf(p);
+    say(
+      "spring",
+      `spring k${num(s.id)}`,
+      c.map((x) => (s.other === b.id ? -T : T) * x)
+    );
+  }
+  if (p.type === "cart" && p.props.b) {
+    const k = p.props.Rb > 0 ? null : -p.props.b * v[0];
+    if (k !== null) say("grip", "rolling friction", [k, 0]);
+  }
+  const { list: all, rubs } = pushesNow();
+  if (p.type === "cart" && !(p.props.Rb > 0))
+    for (const f of rubs)
+      if (f.part === p.id) say("grip", "rolling resistance", [-f.F, 0]);
+  const by = (id) => {
+    const o = byId(String(id).split(":")[0]);
+    if (!o) return "";
+    if (o.props.fixed) return ", channel";
+    return o.type === "ground"
+      ? ", ground"
+      : `, ${E.PARTS[o.type].name.toLowerCase()} ${sys.number.get(o.id) ?? ""}`.trim();
+  };
+  for (const f of all)
+    if (f.id === b.id)
+      say(
+        f.kind,
+        f.kind === "air"
+          ? "air drag"
+          : f.kind === "grip"
+            ? `friction${by(f.with)}`
+            : `push${by(f.with)}`,
+        f.F
+      );
+  // ropes: the pull at each stop that is on this body, or on a guide pulley it carries
+  const ropes = sys.opaque.filter((o) => o.kind === "rope"),
+    shapes = ropes.length ? ropeShapes() : [];
+  ropes.forEach((o, k) => {
+    const F = [0, 0];
+    byId(o.part)?.path?.forEach((st, i) => {
+      const at = byId(st.id);
+      if (st.id !== b.id && !(at?.type === "idler" && at.parent === b.id))
+        return;
+      const T = shapes[k]?.pull?.[i];
+      if (T) {
+        F[0] += T[0];
+        F[1] += T[1];
+      }
+    });
+    if (F[0] || F[1]) say("joint", `rope S${num(o.part)}`, F, "#8b5e34");
+  });
+  // what hangs from it or rides on it pulls back
+  for (const c of carriedBy(b.id)) {
+    if (!bodiesOf([c.id]).length) continue;
+    const F = mountPush(c, z);
+    say("joint", `from m${num(c.id)}`, [-F[0], -F[1]]);
+  }
+  fieldForces(b, r, v, list);
+  return list;
+}
+/** along what a sliding mass goes, and square to it */
+function slideOf(p) {
+  const x = chiOf(p.parent) + (p.props.dir === 1 ? Math.PI / 2 : 0);
+  return [
+    [Math.cos(x), Math.sin(x)],
+    [-Math.sin(x), Math.cos(x)],
+  ];
+}
+/** Every force on a body, on the page; what is left of m·a is its bar, guide, track or rope */
+function forcesOn(b, z) {
+  const K = kinematics(b.id);
+  if (!K) return null;
+  const r = posOf(b.id),
+    v = K.v.map((f) => f(q, w, z, P.p)),
+    a = accelOf(b.id, z),
+    p = b.part,
+    list = actingOn(b, z),
+    num = sub(sys.number.get(p.id));
+  if (p.type === "elastic")
+    list.push({
+      kind: "spring",
+      label: `spring k${num}`,
+      F: coilPull(p),
+      color: FORCE.spring,
+    });
+  if (p.type === "slider") {
+    const [s, n] = slideOf(p),
+      both = p.props.dir === 2,
+      pull = (slot, k, c) => {
+        const i = coordIndex(p.id, slot);
+        return i < 0 ? 0 : -((k || 0) * q[i] + (c || 0) * w[i]);
+      },
+      f = pull("u", p.props.k, p.props.c),
+      h = both ? pull("v", p.props.ky, p.props.cy) : 0;
+    list.push({
+      kind: "spring",
+      label: `spring k${num}`,
+      F: [f * s[0] + h * n[0], f * s[1] + h * n[1]],
+      color: FORCE.spring,
+    });
+    for (const x of pushesNow().rubs)
+      if (x.part === p.id)
+        list.push({
+          kind: "grip",
+          label: x.holds ? "friction (holds)" : "friction",
+          F: [-x.F * s[0], -x.F * s[1]],
+          color: FORCE.grip,
+        });
+  }
+  const ma = [b.m * a[0], b.m * a[1]],
+    left = list.reduce((s, f) => [s[0] - f.F[0], s[1] - f.F[1]], ma.slice()),
+    wet = p.props.mA || p.props.bf || p.props.beta,
+    name =
+      p.type === "rod"
+        ? wet
+          ? "rod + water"
+          : "rod"
+        : p.type === "elastic" || p.type === "ball"
+          ? wet
+            ? "water"
+            : "air it pushes aside"
+          : p.type === "slider"
+            ? p.props.dir === 2
+              ? "water in it"
+              : "guide"
+            : p.type === "pulley"
+              ? "rope"
+              : p.props.Rb > 0
+                ? "wheels"
+                : "track",
+    size = Math.max(...list.map((f) => Math.hypot(...f.F)), Math.hypot(...ma));
+  // what is only rounding is no force
+  if (Math.hypot(...left) > 1e-9 * size)
+    list.push({ kind: "joint", label: name, F: left, color: FORCE.joint });
+  return { r, v, a, ma, left, list };
 }
 
 function arrow(m, from, F, scale, color, text, dashed) {
@@ -204,6 +363,7 @@ function arrow(m, from, F, scale, color, text, dashed) {
   const len = Math.hypot(F[0], F[1]);
   if (len < 1e-9) return;
   const L = Math.min(110, scale * len);
+  if (L < 1.5) return;
   const ux = F[0] / len,
     uy = -F[1] / len;
   const x1 = x0 + L * ux,
@@ -217,19 +377,49 @@ function arrow(m, from, F, scale, color, text, dashed) {
   octx.lineTo(x1, y1);
   octx.stroke();
   octx.setLineDash([]);
+  if (scale * len > 110) {
+    // longer than there is room for: broken, as on a drawing
+    for (const k of [0.5, 0.56]) {
+      const x = x0 + k * L * ux,
+        y = y0 + k * L * uy;
+      octx.beginPath();
+      octx.moveTo(x - 5 * uy - 2 * ux, y + 5 * ux - 2 * uy);
+      octx.lineTo(x + 5 * uy + 2 * ux, y - 5 * ux + 2 * uy);
+      octx.stroke();
+    }
+  }
   const ang = Math.atan2(uy, ux);
   octx.beginPath();
   octx.moveTo(x1, y1);
   octx.lineTo(x1 - 9 * Math.cos(ang - 0.4), y1 - 9 * Math.sin(ang - 0.4));
   octx.lineTo(x1 - 9 * Math.cos(ang + 0.4), y1 - 9 * Math.sin(ang + 0.4));
   octx.fill();
-  if (text && layers.labels) {
+  if (text && layers.labels && L > 7) {
     octx.font = "11px system-ui";
-    octx.fillText(text, x1 + 4, y1 - 4);
+    const wide = octx.measureText(text).width;
+    let y = y1 - 4;
+    // one name under the other where they would lie on each other
+    while (
+      arrow.names.some(
+        (n) =>
+          Math.abs(n[1] - y) < 12 &&
+          x1 + 4 < n[0] + n[2] &&
+          n[0] < x1 + 4 + wide
+      )
+    )
+      y += 12;
+    arrow.names.push([x1 + 4, y, wide]);
+    octx.lineWidth = 3;
+    octx.strokeStyle = "rgba(255,255,255,.85)";
+    octx.strokeText(text, x1 + 4, y);
+    octx.fillText(text, x1 + 4, y);
   }
 }
 
+/** where names of arrows are in this picture: [x, y, width] */
+arrow.names = [];
 function drawForces(m) {
+  arrow.names = [];
   const ids = group.size ? group : selected ? new Set([selected]) : null;
   if (!ids) return;
   const z = zNow();
@@ -249,13 +439,16 @@ const FLOW_KINDS = [
   ["spring", "springs", "#2e7d32"],
   ["water", "water", "#2c7fb8"],
   ["field", "fields", "#c0392b"],
+  ["touch", "touches", "#b7791f"],
+  ["grip", "friction", "#dd6b20"],
+  ["air", "air", "#3b9ccf"],
 ];
 function sampleFlow(dtSim) {
   if (!group.size || dtSim <= 0) return;
   const key = [...group].sort().join(",");
   if (flow.key !== key) flow = { key, hist: [], E0: null, integral: 0, t: 0 };
   const z = zNow();
-  const powers = { joint: 0, spring: 0, water: 0, field: 0 };
+  const powers = Object.fromEntries(FLOW_KINDS.map(([k]) => [k, 0]));
   let Eg = 0;
   for (const b of bodiesOf(group)) {
     const fb = forcesOn(b, z);
@@ -540,7 +733,7 @@ function renderAnalysis(panel, section, para, tex) {
     sec.append(tbl);
     sec.append(
       para(
-        "The joint force is what the rest of the system must supply: m·a minus every force known on its own (weight, springs, buoyancy, fields). The table is taken when the panel is drawn; the arrows move live."
+        "Every force is worked out on its own. What is left of m·a is what the bar, guide, track or rope must supply; nothing is left on a body that has none. An arrow with a break in it is longer than there is room for. The table is taken when the panel is drawn; the arrows move live."
       )
     );
 
