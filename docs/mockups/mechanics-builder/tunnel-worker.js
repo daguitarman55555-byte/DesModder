@@ -112,6 +112,7 @@ class Flow {
       hi: -Infinity,
       max: 0,
       up: [],
+      marks: [],
     };
   }
   inlet(y) {
@@ -387,7 +388,11 @@ class Flow {
     if (S.armed && this.was < mid && cl >= mid) {
       S.armed = false;
       S.up.push(this.t - (cl - mid) / (cl - this.was || 1));
-      if (S.up.length > 7) S.up.shift();
+      S.marks.push([S.n, S.cd, S.cl, (S.hi - S.lo) / 2]);
+      if (S.up.length > 7) {
+        S.up.shift();
+        S.marks.shift();
+      }
       if (S.lo < S.hi) {
         S.mid = (S.lo + S.hi) / 2;
         S.amp = (S.hi - S.lo) / 2;
@@ -402,7 +407,51 @@ class Flow {
   strouhal() {
     const { up, amp } = this.sum;
     if (up.length < 4 || !(amp > 0.01)) return 0;
-    return (((up.length - 1) / (up.at(-1) - up[0])) * this.D) / this.U;
+    // it beats once the last three beats are as long as one another; before that the wake is
+    // still finding its beat, and a mean over what has been would be wrong for a long time
+    const k = this.even(),
+      { marks } = this.sum;
+    // and it must not be dying away: below the Reynolds number where a wake begins to beat, it
+    // still rocks for a while after the start
+    return k < 3 || marks.at(-1)[3] < 0.93 * marks.at(-3)[3]
+      ? 0
+      : ((k / (up.at(-1) - up.at(-1 - k))) * this.D) / this.U;
+  }
+  /** how many of the last beats are of one length, to 5 % */
+  even() {
+    const { up } = this.sum,
+      last = up.at(-1) - up.at(-2);
+    let k = 0;
+    while (
+      k + 1 < up.length &&
+      Math.abs(up.at(-1 - k) - up.at(-2 - k) - last) < 0.05 * last
+    )
+      k++;
+    return k;
+  }
+  /**
+   * Mean drag and lift: over whole beats when the wake beats, else over the last ten to twenty
+   * lengths of the body that went by. What came before, while the flow was settling, is left out.
+   */
+  mean() {
+    const S = this.sum,
+      now = [S.n, S.cd, S.cl],
+      gone = Math.floor((S.n * this.U) / this.D / 10);
+    if (gone !== S.gone) {
+      S.gone = gone;
+      S.blocks = [...(S.blocks ?? []).slice(-1), now];
+    }
+    const beats = this.strouhal() > 0,
+      to = beats ? S.marks.at(-1) : now,
+      from = beats
+        ? S.marks.at(-1 - this.even())
+        : gone > 1
+          ? S.blocks[0]
+          : [0, 0, 0],
+      n = to[0] - from[0];
+    return n > 0
+      ? [(to[1] - from[1]) / n, (to[2] - from[2]) / n]
+      : [this.cd, this.cl];
   }
 }
 function equil(r, ux, uy, out) {
@@ -553,8 +602,8 @@ if (typeof module === "undefined") {
     }
     const specks = smoke(F, n);
     paint(F, m.view, R.img);
-    const S = F.sum;
     if ((F.t * F.U) / F.D < 12) F.meter();
+    const [cd, cl] = F.mean();
     createImageBitmap(R.img).then((pic) =>
       postMessage(
         {
@@ -566,8 +615,8 @@ if (typeof module === "undefined") {
           steps: n,
           ms: performance.now() - t0,
           age: (F.t * F.U) / F.D,
-          cd: S.n ? S.cd / S.n : F.cd,
-          cl: S.n ? S.cl / S.n : F.cl,
+          cd,
+          cl,
           now: [F.cd, F.cl],
           St: F.strouhal(),
         },

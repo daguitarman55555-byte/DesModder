@@ -411,6 +411,13 @@ function windPanel(c, row) {
     row(words, el);
   }
 }
+/** how much of the tunnel's height the body stands in the way of, % */
+function blocks(c, T) {
+  const y = (T.outline ?? []).flat().map((q) => q[1]);
+  return y.length
+    ? (100 * (Math.max(...y) - Math.min(...y))) / T.cfg.ny
+    : c.props.size;
+}
 function windLive(c, lines) {
   const p = c.props;
   if (c.type === "tunnel") {
@@ -425,11 +432,16 @@ function windLive(c, lines) {
       `lift     C ${T.cl.toFixed(3)}, ${short(T.cl * q, "N")} a metre`,
       T.St
         ? `beat     St ${T.St.toFixed(3)}, ${short((T.St * p.U) / p.d / 1e-3, "Hz")}`
-        : "beat     none: the wake is still, or has only begun"
+        : "beat     none: the wake is still, or has only begun",
+      `walls    the body takes up ${blocks(c, T).toFixed(0)} % of the height, so the flow squeezes past: more drag and a quicker beat than in open air`
     );
+    if (T.cfg.D < 10)
+      lines.push(
+        `coarse   the body is only ${T.cfg.D.toFixed(0)} cells across: a larger size is truer`
+      );
   }
   if (c.type === "windmill") {
-    const V = Math.abs(env.wind),
+    const V = Math.abs(env.wind + Room.flow(c.x, c.y)[0]), // the same air that drives it
       om = Math.abs(c.S?.om ?? 0),
       lam = V ? (om * p.Rt) / V : 0,
       all = 0.5 * env.air * Math.PI * p.Rt ** 2 * V ** 3;
