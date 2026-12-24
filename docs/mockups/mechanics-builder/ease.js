@@ -714,6 +714,7 @@ const Ease = (() => {
       made.push({ ...c, id, x: c.x + dx, y: c.y + dy, props: { ...c.props } });
     }
     s.comps.push(...made);
+    Robots.beside(made);
     for (const [a, b, ...f] of clip.wires)
       s.wires.push([[as.get(a[0]), a[1]], [as.get(b[0]), b[1]], ...f]);
     Frames.relink(made, as);
