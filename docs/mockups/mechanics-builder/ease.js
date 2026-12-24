@@ -217,6 +217,9 @@ const Ease = (() => {
     env.lent = null;
     clearAll();
     tanks.clear();
+    // the machine that was here must not write its places over those that are opened: setting
+    // gravity keeps them first, and its parts are called p1, p2, … too
+    sys = null;
     state = JSON.parse(d.state);
     parts = modern(JSON.parse(d.parts), state);
     nextId = d.nextId;
