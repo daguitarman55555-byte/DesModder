@@ -1951,7 +1951,7 @@ function drawComp(m, c, k) {
   if (c.props.pin) return Chips.drawPin(m, c, k);
   const S = stateOf(c),
     [a, b] = TURN[(c.r ?? 0) % 4],
-    on = ckt.sel.has(c.id),
+    on = ckt.sel.has(c.id) || ckt.hot?.has(c),
     look = c.type === "chip" && Circuit.looksLike(c.props.def);
   if (c.type === "pgauge" && S) S.p = Hydro.pressure(c, 0);
   octx.save();

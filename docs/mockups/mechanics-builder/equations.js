@@ -322,21 +322,13 @@ const Eqs = (() => {
     s.classList.add("eqbar");
     s.dataset.tab = "eq";
     if (many) {
-      const pick = el("div", "seg");
-      for (const [k, name, title] of [
-        ["in", "In the system", "their own rows, with all that acts on them"],
-        ["alone", "On their own", "as if nothing else were on the sheet"],
-        ["all", "Whole system", "every equation"],
-      ]) {
-        const b = el("button", how === k ? "on" : "", name);
-        b.title = title;
-        b.onclick = () => {
-          how = k;
-          renderPanel();
-        };
-        pick.append(b);
-      }
-      s.append(pick);
+      s.append(
+        choice([
+          ["in", "In the system", "their own rows, with all that acts on them"],
+          ["alone", "On their own", "as if nothing else were on the sheet"],
+          ["all", "Whole system", "every equation"],
+        ])
+      );
     }
     if (v.own.length) {
       const r = el("div", "row"),
@@ -389,6 +381,21 @@ const Eqs = (() => {
     );
     if (p.textContent) s.append(p);
   }
+  /** whose equations: one button of a few is pressed */
+  function choice(list) {
+    const pick = el("div", "seg"),
+      now = list.some((x) => x[0] === how) ? how : list[0][0];
+    for (const [k, name, title = ""] of list) {
+      const b = el("button", now === k ? "on" : "", name);
+      b.title = title;
+      b.onclick = () => {
+        how = k;
+        renderPanel();
+      };
+      pick.append(b);
+    }
+    return pick;
+  }
   /** to the equations of what is chosen */
   function open() {
     if (how === "all") how = "in";
@@ -397,6 +404,8 @@ const Eqs = (() => {
   }
   return {
     open,
+    choice,
+    send,
     view,
     bar,
     latex,

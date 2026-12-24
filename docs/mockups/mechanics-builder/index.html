@@ -772,6 +772,16 @@
       .seg button + button {
         border-left: 0;
       }
+      .values {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 18px;
+        padding: 4px 0;
+      }
+      .points:hover {
+        color: var(--ink);
+        cursor: help;
+      }
       #boxtool.on,
       .seg button.on {
         background: var(--ink);
@@ -2665,6 +2675,7 @@
         const eq = Side.want("eq");
         if (!eq && !Side.want("more")) return;
         if (!sys.coords.length && ckt.comps.length) {
+          if (CircuitEqs.panel(section, para)) return;
           const picked = ckt.comps.filter((c) => ckt.sel.has(c.id));
           circuitLaws(
             section(picked.length ? "Equations of these parts" : "Equations"),
@@ -2681,7 +2692,13 @@
           return;
         }
         const L = (e, o) => E.latex(e, sys.printer, o);
-        if (eq) return writeOut(section, para);
+        if (eq) {
+          writeOut(section, para);
+          // the machine's come first; with nothing chosen its circuit follows
+          if (ckt.comps.length && !Many.count())
+            CircuitEqs.panel(section, para);
+          return;
+        }
         const sh = section("Energy and what is conserved");
         sh.append(
           tex(
@@ -2751,7 +2768,7 @@
         Eqs.bar(section, V);
         const { S, own } = V;
         const picked = ckt.comps.filter((c) => ckt.sel.has(c.id));
-        if (picked.length)
+        if (picked.length && !CircuitEqs.panel(section, para))
           circuitLaws(section("Equations of the chosen circuit parts"), picked);
         if (!own.length) return;
         const L = (e, o) => E.latex(e, S.printer, o);
@@ -4767,5 +4784,6 @@
     <script src="scope.js"></script>
     <script src="ribbon.js"></script>
     <script src="equations.js"></script>
+    <script src="circuit-equations.js"></script>
   </body>
 </html>
