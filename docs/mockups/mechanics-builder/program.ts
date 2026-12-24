@@ -1101,36 +1101,11 @@ export function program(sys: System): Program {
       return `M[${a * n + b}]=M[${b * n + a}]`;
     }
   );
-  // in what order Cholesky takes the coordinates: machine after machine, as they came in each
-  const order: number[] = [];
-  {
-    const seen = new Set<number>(),
-      near: number[][] = Array.from({ length: n }, () => []);
-    for (const k of some) {
-      const [a, b] = upIdx[k];
-      near[a].push(b);
-      near[b].push(a);
-    }
-    for (let i = 0; i < n; i++) {
-      if (seen.has(i)) continue;
-      const mine = [i];
-      seen.add(i);
-      for (const a of mine)
-        for (const b of near[a])
-          if (!seen.has(b)) {
-            seen.add(b);
-            mine.push(b);
-          }
-      order.push(...mine.sort((a, b) => a - b));
-    }
-  }
-  // the first place in each row, in that order, that is not nothing: left of it L is nothing too
-  const start = order.map((a, i) => {
-    for (let j = 0; j < i; j++)
-      if (termsOf(sys.M[Math.min(a, order[j])][Math.max(a, order[j])]).length)
-        return j;
-    return i;
-  });
+  const triangles = triangular(
+    n,
+    some.map((k) => upIdx[k]),
+    dry.length > 0
+  );
   const E = addExpr(sys.T, sys.V);
   // Σ Q_i q̇_i, built as one expression so it shares the harmonics
   const pin = addExpr(
@@ -1166,7 +1141,6 @@ export function program(sys: System): Program {
   const M = new Float64Array(n * n);
   const rest = new Float64Array(n);
   const L = new Float64Array(n * n);
-  const y = new Float64Array(n);
 
   // supplies ε(t) = ε cos(2πft): the clock sets their value before each stage
   const drives = sys.drives.map((d) => ({
@@ -1222,46 +1196,23 @@ export function program(sys: System): Program {
     if (anyTouch) touchF(q, w, r);
     if (anyResist) resistF(q, w, r);
   };
-  /** M z = −b with the M last factored: by its triangle, or whole where that could not be had */
+  // M z = −b with the M last factored: by its triangle, or whole where that could not be had
   let whole = false;
   const solveFor = (b: Float64Array, z: Float64Array) => {
     if (whole) return gaussian(M, b, z, n);
-    for (let i = 0; i < n; i++) {
-      let s = -b[order[i]];
-      for (let k = start[i]; k < i; k++) s -= L[i * n + k] * y[k];
-      y[i] = s / L[i * n + i];
-    }
-    for (let i = n - 1; i >= 0; i--) {
-      const s = (y[i] /= L[i * n + i]);
-      for (let k = start[i]; k < i; k++) y[k] -= L[i * n + k] * s;
-      z[order[i]] = s;
-    }
+    for (const t of triangles) t.solve(M, b, z, L);
     return true;
   };
   const accel = (q: Float64Array, w: Float64Array, z: Float64Array) => {
     dyn(q, w, M, rest);
     if (sys.locked.length) lock(M, rest);
     whole = false;
-    // Cholesky M = LLᵀ, then two triangular solves for M z = −rest
-    // (what is known to be nothing is passed over)
-    for (let i = 0; i < n; i++) {
-      const row = order[i] * n;
-      for (let j = start[i]; j <= i; j++) {
-        let s = M[row + order[j]];
-        for (let k = Math.max(start[i], start[j]); k < j; k++)
-          s -= L[i * n + k] * L[j * n + k];
-        if (i === j) {
-          if (!(s > 0)) {
-            whole = true;
-            if (!gaussian(M, rest, z, n)) return !(ext.stuck = true);
-            if (dry.length) rub(q, w, z);
-            return true;
-          }
-          L[i * n + i] = Math.sqrt(s);
-        } else L[i * n + j] = s / L[j * n + j];
+    for (const t of triangles)
+      if (!t.both(M, rest, z, L)) {
+        whole = true;
+        if (!gaussian(M, rest, z, n)) return !(ext.stuck = true);
+        break;
       }
-    }
-    solveFor(rest, z);
     if (dry.length) rub(q, w, z);
     return true;
   };
@@ -1903,6 +1854,184 @@ export function program(sys: System): Program {
     ddAux,
     ddDry,
     ddRestJac,
+  };
+}
+
+/** M z = −b for some of the coordinates, which do not hang together with the others */
+interface Triangle {
+  /** factors M and solves; false where a pivot is not positive */
+  both: (
+    M: Float64Array,
+    b: Float64Array,
+    z: Float64Array,
+    L: Float64Array
+  ) => boolean;
+  /** solves again with what was factored last */
+  solve: (
+    M: Float64Array,
+    b: Float64Array,
+    z: Float64Array,
+    L: Float64Array
+  ) => void;
+}
+
+/**
+ * Which places of a machine's mass matrix are nothing never changes, so M = L D Lᵀ and the two
+ * triangular solves are written out once, without loops, indices or the zeros. `places` are the
+ * places (i ≤ j) of M that are not always nothing; `keep` stores L for `solve`.
+ */
+export function triangular(
+  n: number,
+  places: [number, number][],
+  keep: boolean
+): Triangle[] {
+  const near = Array.from({ length: n }, () => new Set<number>());
+  for (const [a, b] of places) {
+    near[a].add(b);
+    near[b].add(a);
+  }
+  const seen = new Set<number>(),
+    out: Triangle[] = [];
+  let made: string[][] = [],
+    long = 0;
+  const args = ["M", "b", "z", "L"],
+    flush = () => {
+      if (!made.length) return;
+      const [both, solve] = [0, 1].map((k) =>
+        made.map((m) => `{${m[k]}}`).join("\n")
+      );
+      out.push({
+        both: new Function(
+          ...args,
+          `${both}\nreturn true;`
+        ) as Triangle["both"],
+        solve: new Function(...args, solve) as Triangle["solve"],
+      });
+      made = [];
+      long = 0;
+    };
+  for (let i = 0; i < n; i++) {
+    if (seen.has(i)) continue;
+    const mine = [i];
+    seen.add(i);
+    for (const a of mine)
+      for (const b of near[a])
+        if (!seen.has(b)) {
+          seen.add(b);
+          mine.push(b);
+        }
+    mine.sort((a, b) => a - b);
+    // past this a browser takes longer to make it fast than it saves
+    if (mine.length > WRITTEN) {
+      out.push(looped(n, mine));
+      continue;
+    }
+    const code = writtenOut(n, mine, near, keep);
+    if (long && long + code[0].length > 6000) flush();
+    made.push(code);
+    long += code[0].length;
+  }
+  flush();
+  return out;
+}
+/** the most coordinates of one machine whose triangle is written out */
+const WRITTEN = 24;
+
+function writtenOut(
+  n: number,
+  of: number[],
+  near: Set<number>[],
+  keep: boolean
+): string[] {
+  const m = of.length,
+    // the places of L that can be other than nothing: those of M, and what the elimination fills
+    full = of.map((a) => of.map((b) => near[a].has(b)));
+  for (let k = 0; k < m; k++)
+    for (let i = k + 1; i < m; i++)
+      if (full[i][k])
+        for (let j = k + 1; j < i; j++) if (full[j][k]) full[i][j] = true;
+  const factor: string[] = [];
+  for (let i = 0; i < m; i++) {
+    // u = l d is what the rows below need, so that each row is divided by once
+    for (let j = 0; j < i; j++) {
+      if (!full[i][j]) continue;
+      let sum = near[of[i]].has(of[j]) ? `M[${of[i] * n + of[j]}]` : "0";
+      for (let k = 0; k < j; k++)
+        if (full[i][k] && full[j][k]) sum += `-u${i}_${k}*l${j}_${k}`;
+      factor.push(`const u${i}_${j}=${sum},l${i}_${j}=u${i}_${j}*d${j};`);
+      if (keep) factor.push(`L[${of[i] * n + of[j]}]=l${i}_${j};`);
+    }
+    let sum = `M[${of[i] * n + of[i]}]`;
+    for (let k = 0; k < i; k++) if (full[i][k]) sum += `-u${i}_${k}*l${i}_${k}`;
+    factor.push(
+      `const p${i}=${sum};if(!(p${i}>0))return false;const d${i}=1/p${i};`
+    );
+    if (keep) factor.push(`L[${of[i] * n + of[i]}]=d${i};`);
+  }
+  const back = (
+    l: (i: number, j: number) => string,
+    d: (i: number) => string
+  ) => {
+    const lines: string[] = [];
+    for (let i = 0; i < m; i++) {
+      let sum = `-b[${of[i]}]`;
+      for (let k = 0; k < i; k++) if (full[i][k]) sum += `-${l(i, k)}*y${k}`;
+      lines.push(`const y${i}=${sum};`);
+    }
+    for (let i = m - 1; i >= 0; i--) {
+      let sum = `y${i}*${d(i)}`;
+      for (let k = i + 1; k < m; k++)
+        if (full[k][i]) sum += `-${l(k, i)}*x${k}`;
+      lines.push(`const x${i}=${sum};z[${of[i]}]=x${i};`);
+    }
+    return lines;
+  };
+  return [
+    [
+      ...factor,
+      ...back(
+        (i, j) => `l${i}_${j}`,
+        (i) => `d${i}`
+      ),
+    ].join(""),
+    back(
+      (i, j) => `L[${of[i] * n + of[j]}]`,
+      (i) => `L[${of[i] * n + of[i]}]`
+    ).join(""),
+  ];
+}
+
+/** the same by loops, for a machine of very many coordinates */
+function looped(n: number, of: number[]): Triangle {
+  const m = of.length,
+    y = new Float64Array(m);
+  const solve: Triangle["solve"] = (_M, b, z, L) => {
+    for (let i = 0; i < m; i++) {
+      let s = -b[of[i]];
+      for (let k = 0; k < i; k++) s -= L[of[i] * n + of[k]] * y[k];
+      y[i] = s / L[of[i] * n + of[i]];
+    }
+    for (let i = m - 1; i >= 0; i--) {
+      const s = (y[i] /= L[of[i] * n + of[i]]);
+      for (let k = 0; k < i; k++) y[k] -= L[of[i] * n + of[k]] * s;
+      z[of[i]] = s;
+    }
+  };
+  return {
+    solve,
+    both(M, b, z, L) {
+      for (let i = 0; i < m; i++)
+        for (let j = 0; j <= i; j++) {
+          let s = M[of[i] * n + of[j]];
+          for (let k = 0; k < j; k++)
+            s -= L[of[i] * n + of[k]] * L[of[j] * n + of[k]];
+          if (i > j) L[of[i] * n + of[j]] = s / L[of[j] * n + of[j]];
+          else if (s > 0) L[of[i] * n + of[i]] = Math.sqrt(s);
+          else return false;
+        }
+      solve(M, b, z, L);
+      return true;
+    },
   };
 }
 

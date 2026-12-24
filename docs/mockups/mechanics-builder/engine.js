@@ -74,6 +74,7 @@ var MechEngine = (() => {
     stepsFor: () => stepsFor,
     sub: () => sub2,
     sym: () => sym,
+    triangular: () => triangular,
     winchTerms: () => winchTerms,
   });
 
@@ -6984,23 +6985,23 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
           my = c * Math.sin(th),
           b = bodyAt[j],
           x = o[a2] - o[b],
-          y2 = o[a2 + 1] - o[b + 1],
-          r2 = x * x + y2 * y2 + 1e-8,
+          y = o[a2 + 1] - o[b + 1],
+          r2 = x * x + y * y + 1e-8,
           r3 = r2 * Math.sqrt(r2),
           u = 3 / (r2 * r3),
-          md = mx * x + my * y2,
+          md = mx * x + my * y,
           k5 = (5 * md) / r2;
         bx += u * x * md - mx / r3;
-        by += u * y2 * md - my / r3;
+        by += u * y * md - my / r3;
         const xx = u * (md + 2 * x * mx - k5 * x * x),
-          xy = u * (x * my + y2 * mx - k5 * x * y2),
-          yy = u * (md + 2 * y2 * my - k5 * y2 * y2);
+          xy = u * (x * my + y * mx - k5 * x * y),
+          yy = u * (md + 2 * y * my - k5 * y * y);
         move(a2, body[i].deps, xx, xy, yy);
         move(b, s.deps, -xx, -xy, -yy);
-        const mt = my * x - mx * y2;
+        const mt = my * x - mx * y;
         for (const k of s.ang) {
           Gx[k] += -u * x * mt + my / r3;
-          Gy[k] += -u * y2 * mt - mx / r3;
+          Gy[k] += -u * y * mt - mx / r3;
         }
       }
       return [bx, by];
@@ -7233,8 +7234,8 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         let far = 0;
         for (let i = 0; i < touch.length; i++) {
           const x = touchOut[places[i]] - wasAt[2 * i],
-            y2 = touchOut[places[i] + 1] - wasAt[2 * i + 1];
-          far = Math.max(far, x * x + y2 * y2);
+            y = touchOut[places[i] + 1] - wasAt[2 * i + 1];
+          far = Math.max(far, x * x + y * y);
         }
         const reach = 2 * NEAR + 8 * 4 * Math.sqrt(far);
         scan.ids = [];
@@ -7376,36 +7377,11 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         return `M[${a2 * n + b}]=M[${b * n + a2}]`;
       }
     );
-    const order = [];
-    {
-      const seen = /* @__PURE__ */ new Set(),
-        near = Array.from({ length: n }, () => []);
-      for (const k of some) {
-        const [a2, b] = upIdx[k];
-        near[a2].push(b);
-        near[b].push(a2);
-      }
-      for (let i = 0; i < n; i++) {
-        if (seen.has(i)) continue;
-        const mine = [i];
-        seen.add(i);
-        for (const a2 of mine)
-          for (const b of near[a2])
-            if (!seen.has(b)) {
-              seen.add(b);
-              mine.push(b);
-            }
-        order.push(...mine.sort((a2, b) => a2 - b));
-      }
-    }
-    const start = order.map((a2, i) => {
-      for (let j = 0; j < i; j++)
-        if (
-          termsOf(sys.M[Math.min(a2, order[j])][Math.max(a2, order[j])]).length
-        )
-          return j;
-      return i;
-    });
+    const triangles = triangular(
+      n,
+      some.map((k) => upIdx[k]),
+      dry.length > 0
+    );
     const E = add2(sys.T, sys.V);
     const pin = add2(...sys.force.map((f, i) => mul2(f, sym(sys.coords[i].w))));
     const lossFn = compileMany(
@@ -7441,7 +7417,6 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
     const M2 = new Float64Array(n * n);
     const rest = new Float64Array(n);
     const L = new Float64Array(n * n);
-    const y = new Float64Array(n);
     const drives = sys.drives.map((d2) => ({
       ...d2,
       i: sys.params.findIndex((pp) => pp.key === d2.key),
@@ -7490,40 +7465,19 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
     let whole = false;
     const solveFor = (b, z) => {
       if (whole) return gaussian(M2, b, z, n);
-      for (let i = 0; i < n; i++) {
-        let s = -b[order[i]];
-        for (let k = start[i]; k < i; k++) s -= L[i * n + k] * y[k];
-        y[i] = s / L[i * n + i];
-      }
-      for (let i = n - 1; i >= 0; i--) {
-        const s = (y[i] /= L[i * n + i]);
-        for (let k = start[i]; k < i; k++) y[k] -= L[i * n + k] * s;
-        z[order[i]] = s;
-      }
+      for (const t of triangles) t.solve(M2, b, z, L);
       return true;
     };
     const accel2 = (q, w, z) => {
       dyn(q, w, M2, rest);
       if (sys.locked.length) lock(M2, rest);
       whole = false;
-      for (let i = 0; i < n; i++) {
-        const row = order[i] * n;
-        for (let j = start[i]; j <= i; j++) {
-          let s = M2[row + order[j]];
-          for (let k = Math.max(start[i], start[j]); k < j; k++)
-            s -= L[i * n + k] * L[j * n + k];
-          if (i === j) {
-            if (!(s > 0)) {
-              whole = true;
-              if (!gaussian(M2, rest, z, n)) return !(ext.stuck = true);
-              if (dry.length) rub2(q, w, z);
-              return true;
-            }
-            L[i * n + i] = Math.sqrt(s);
-          } else L[i * n + j] = s / L[j * n + j];
+      for (const t of triangles)
+        if (!t.both(M2, rest, z, L)) {
+          whole = true;
+          if (!gaussian(M2, rest, z, n)) return !(ext.stuck = true);
+          break;
         }
-      }
-      solveFor(rest, z);
       if (dry.length) rub2(q, w, z);
       return true;
     };
@@ -8051,7 +8005,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       pushes(q, w) {
         const out = [];
         if (touch.length) {
-          pressed.told = (s, x, y2, fx, fy) => {
+          pressed.told = (s, x, y, fx, fy) => {
             const { way = {} } = s,
               id = way.id ?? s.part,
               a2 =
@@ -8060,7 +8014,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
               [si, co] = [Math.sin(a2), Math.cos(a2)],
               k = way.sign ?? 1;
             for (const [kind, X, Y] of [
-              ["touch", x, y2],
+              ["touch", x, y],
               ["grip", fx, fy],
             ]) {
               if (!X && !Y) continue;
@@ -8107,6 +8061,144 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       ddAux,
       ddDry,
       ddRestJac,
+    };
+  }
+  function triangular(n, places, keep) {
+    const near = Array.from({ length: n }, () => /* @__PURE__ */ new Set());
+    for (const [a2, b] of places) {
+      near[a2].add(b);
+      near[b].add(a2);
+    }
+    const seen = /* @__PURE__ */ new Set(),
+      out = [];
+    let made = [],
+      long = 0;
+    const args = ["M", "b", "z", "L"],
+      flush = () => {
+        if (!made.length) return;
+        const [both, solve2] = [0, 1].map((k) =>
+          made.map((m2) => `{${m2[k]}}`).join("\n")
+        );
+        out.push({
+          both: new Function(
+            ...args,
+            `${both}
+return true;`
+          ),
+          solve: new Function(...args, solve2),
+        });
+        made = [];
+        long = 0;
+      };
+    for (let i = 0; i < n; i++) {
+      if (seen.has(i)) continue;
+      const mine = [i];
+      seen.add(i);
+      for (const a2 of mine)
+        for (const b of near[a2])
+          if (!seen.has(b)) {
+            seen.add(b);
+            mine.push(b);
+          }
+      mine.sort((a2, b) => a2 - b);
+      if (mine.length > WRITTEN) {
+        out.push(looped(n, mine));
+        continue;
+      }
+      const code = writtenOut(n, mine, near, keep);
+      if (long && long + code[0].length > 6e3) flush();
+      made.push(code);
+      long += code[0].length;
+    }
+    flush();
+    return out;
+  }
+  var WRITTEN = 24;
+  function writtenOut(n, of, near, keep) {
+    const m2 = of.length,
+      full = of.map((a2) => of.map((b) => near[a2].has(b)));
+    for (let k = 0; k < m2; k++)
+      for (let i = k + 1; i < m2; i++)
+        if (full[i][k]) {
+          for (let j = k + 1; j < i; j++) if (full[j][k]) full[i][j] = true;
+        }
+    const factor = [];
+    for (let i = 0; i < m2; i++) {
+      for (let j = 0; j < i; j++) {
+        if (!full[i][j]) continue;
+        let sum2 = near[of[i]].has(of[j]) ? `M[${of[i] * n + of[j]}]` : "0";
+        for (let k = 0; k < j; k++)
+          if (full[i][k] && full[j][k]) sum2 += `-u${i}_${k}*l${j}_${k}`;
+        factor.push(`const u${i}_${j}=${sum2},l${i}_${j}=u${i}_${j}*d${j};`);
+        if (keep) factor.push(`L[${of[i] * n + of[j]}]=l${i}_${j};`);
+      }
+      let sum = `M[${of[i] * n + of[i]}]`;
+      for (let k = 0; k < i; k++)
+        if (full[i][k]) sum += `-u${i}_${k}*l${i}_${k}`;
+      factor.push(
+        `const p${i}=${sum};if(!(p${i}>0))return false;const d${i}=1/p${i};`
+      );
+      if (keep) factor.push(`L[${of[i] * n + of[i]}]=d${i};`);
+    }
+    const back = (l, d2) => {
+      const lines = [];
+      for (let i = 0; i < m2; i++) {
+        let sum = `-b[${of[i]}]`;
+        for (let k = 0; k < i; k++) if (full[i][k]) sum += `-${l(i, k)}*y${k}`;
+        lines.push(`const y${i}=${sum};`);
+      }
+      for (let i = m2 - 1; i >= 0; i--) {
+        let sum = `y${i}*${d2(i)}`;
+        for (let k = i + 1; k < m2; k++)
+          if (full[k][i]) sum += `-${l(k, i)}*x${k}`;
+        lines.push(`const x${i}=${sum};z[${of[i]}]=x${i};`);
+      }
+      return lines;
+    };
+    return [
+      [
+        ...factor,
+        ...back(
+          (i, j) => `l${i}_${j}`,
+          (i) => `d${i}`
+        ),
+      ].join(""),
+      back(
+        (i, j) => `L[${of[i] * n + of[j]}]`,
+        (i) => `L[${of[i] * n + of[i]}]`
+      ).join(""),
+    ];
+  }
+  function looped(n, of) {
+    const m2 = of.length,
+      y = new Float64Array(m2);
+    const solve2 = (_M, b, z, L) => {
+      for (let i = 0; i < m2; i++) {
+        let s = -b[of[i]];
+        for (let k = 0; k < i; k++) s -= L[of[i] * n + of[k]] * y[k];
+        y[i] = s / L[of[i] * n + of[i]];
+      }
+      for (let i = m2 - 1; i >= 0; i--) {
+        const s = (y[i] /= L[of[i] * n + of[i]]);
+        for (let k = 0; k < i; k++) y[k] -= L[of[i] * n + of[k]] * s;
+        z[of[i]] = s;
+      }
+    };
+    return {
+      solve: solve2,
+      both(M2, b, z, L) {
+        for (let i = 0; i < m2; i++)
+          for (let j = 0; j <= i; j++) {
+            let s = M2[of[i] * n + of[j]];
+            for (let k = 0; k < j; k++)
+              s -= L[of[i] * n + of[k]] * L[of[j] * n + of[k]];
+            if (i > j) L[of[i] * n + of[j]] = s / L[of[j] * n + of[j]];
+            else if (s > 0) L[of[i] * n + of[i]] = Math.sqrt(s);
+            else return false;
+          }
+        solve2(M2, b, z, L);
+        return true;
+      },
     };
   }
   function gaussian(M2, rest, z, n) {

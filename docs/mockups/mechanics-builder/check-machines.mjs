@@ -489,5 +489,57 @@ for (const [name, props] of [
     1e-6
   );
 }
+// ---------------------------------------------------------------- the written-out triangle
+{
+  // M = A Aᵀ + 1 with holes, of several machines at once and in mixed order: does M z = −b hold?
+  let seed = 11,
+    worst = 0,
+    again = 0,
+    refused = 0;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let go = 0; go < 60; go++) {
+    const n = 2 + (go % 40),
+      M = new Float64Array(n * n),
+      places = [],
+      b = Float64Array.from({ length: n }, () => rnd() - 0.5),
+      sum = new Float64Array(n).fill(0.1);
+    // sure to be positive: every diagonal is more than the rest of its row
+    for (let i = 0; i < n; i++)
+      for (let j = i + 1; j < n; j++) {
+        // two or three machines, by what is left of i over 3; one long one when go is large
+        if ((go % 2 && i % 3 !== j % 3) || rnd() < 0.5) continue;
+        const v = 2 * rnd() - 1;
+        M[i * n + j] = M[j * n + i] = v;
+        sum[i] += Math.abs(v);
+        sum[j] += Math.abs(v);
+        places.push([i, j]);
+      }
+    for (let i = 0; i < n; i++) {
+      M[i * n + i] = sum[i];
+      places.push([i, i]);
+    }
+    const L = new Float64Array(n * n),
+      ts = E.triangular(n, places, true),
+      left = (z, b) =>
+        Math.max(
+          ...b.map((x, i) => {
+            let s = x;
+            for (let j = 0; j < n; j++) s += M[i * n + j] * z[j];
+            return Math.abs(s);
+          })
+        ),
+      z = new Float64Array(n),
+      c = b.map((x) => 1 - x);
+    if (!ts.every((t) => t.both(M, b, z, L))) worst = 1;
+    worst = Math.max(worst, left(z, b));
+    for (const t of ts) t.solve(M, c, z, L);
+    again = Math.max(again, left(z, c));
+    M[0] = -1;
+    if (!ts.every((t) => t.both(M, b, z, L))) refused++;
+  }
+  is("60 mass matrices with holes: M z + b, largest", worst, 0, 1e-13);
+  is("  solved again with another load", again, 0, 1e-13);
+  is("  a pivot that is not positive is refused", refused, 60, 0);
+}
 console.log(ok, "right,", bad, "wrong");
 process.exit(bad ? 1 : 0);
