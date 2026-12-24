@@ -436,6 +436,7 @@ const Library = (() => {
             : "softens or melts at",
         C(a.Tm),
       ]);
+    if (a.ex) out.push(["a metre grows, each kelvin", `${f(a.ex * 1e6)} µm`]);
     if (a.eta) out.push(["viscosity", `${ten(a.eta * 1e3)} mPa·s`]);
     if (a.Br)
       out.push(

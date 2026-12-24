@@ -661,6 +661,18 @@ const Circuit = (() => {
         A: num("cross-section", "mm²", 20, 1e-4),
       },
     },
+    bimetal: {
+      name: "Bimetal switch",
+      pins: two,
+      group: "Materials",
+      props: {
+        L: num("length", "cm", 4, 0.1),
+        h: num("both strips together", "mm", 0.2, 1e-3),
+        w: num("width", "mm", 5, 0.01),
+        gap: num("lets go when bent by", "mm", 1.5, 0),
+        snap: num("comes back sooner by", "mm", 0.3, 0),
+      },
+    },
     coil: {
       name: "Wound coil",
       pins: two,
@@ -803,6 +815,19 @@ const Circuit = (() => {
   const matter = () =>
     (Circuit.matter ??= globalThis.MechEngine?.Matter) ?? null;
   const stuff = (id) => matter().MATERIALS[id];
+  /** a bimetal: its resistance, heat capacity, surface, and how far its tip goes for a kelvin, m */
+  function strips(c) {
+    const p = c.props,
+      a = stuff(p.a ?? "brass"),
+      b = stuff(p.b ?? "invar"),
+      [L, h, w] = [p.L / 100, p.h / 1000, p.w / 1000];
+    return {
+      R: L / ((w * h * (1 / a.re + 1 / b.re)) / 2),
+      C: (L * w * h * (a.rho * a.c + b.rho * b.c)) / 2,
+      A: 2 * L * (w + h),
+      bend: matter().bimetal(a, b, L, h),
+    };
+  }
   /** a wound coil's inductance and resistance, from its shape */
   function wind(c) {
     const p = c.props,
@@ -1123,14 +1148,18 @@ const Circuit = (() => {
       wind(c);
       S.y = 0;
     }
-    if (c.type === "bar")
+    if (c.type === "bar") {
+      // ice comes at its melting point: there is none as warm as the room
+      const T = Math.min(AIR, stuff(p.mat ?? "Cu").Tm);
       Object.assign(S, {
-        T: new Float64Array(CELLS).fill(AIR),
+        T: new Float64Array(CELLS).fill(T),
         melt: new Float64Array(CELLS),
-        Ta: AIR,
-        Tb: AIR,
+        Ta: T,
+        Tb: T,
         ohm: 0,
       });
+    }
+    if (c.type === "bimetal") Object.assign(S, { T: AIR, closed: !p.inv });
     if (HEAT.has(c.type)) S.T = c.type === "icebath" ? 273.15 + p.T : AIR;
     if (c.type === "lamp") S.T = 300;
     if (c.type === "fuse") Object.assign(S, { hot: 0, blown: false });
@@ -1333,6 +1362,7 @@ const Circuit = (() => {
           "switch",
           "button",
           "touch",
+          "bimetal",
           "relay",
           "teg",
           "driver",
@@ -1981,6 +2011,8 @@ const Circuit = (() => {
         case "button":
         case "touch":
           return S.closed ? 1e3 : S.arc ? S.ai / 25 : 1e-9;
+        case "bimetal":
+          return S.closed ? 1 / strips(c).R : S.arc ? S.ai / 25 : 1e-9;
         case "levservo":
           return S.load || 1e-7; // what its controller draws (levitate.js)
         case "piezo":
@@ -2041,7 +2073,7 @@ const Circuit = (() => {
         }
         for (const c of N.heat)
           if (c.type === "icebath") held = 273.15 + c.props.T;
-          else {
+          else if (!c.S.out) {
             const f = c.props.P / (FLAME - AIR);
             g += f;
             q += f * FLAME;
@@ -2049,7 +2081,7 @@ const Circuit = (() => {
         N.T = held ?? q / g;
         // the rest of a flame's heat passes the bar by
         for (const c of N.heat)
-          if (c.type !== "icebath") {
+          if (c.type !== "icebath" && !c.S.out) {
             c.S.fed = true;
             c.S.past = Math.max(0, 1 - (FLAME - N.T) / (FLAME - AIR));
             // a fifth of a flame's heat is light (rays.js)
@@ -2076,6 +2108,7 @@ const Circuit = (() => {
           let flow = 2 * g * (S.Ta - T[0]);
           const Tr = S.air ?? AIR,
             hc = 10 * (S.thin ?? 1);
+          const lit = r === 0 && S.lit; // light that fell on it, J (rays.js)
           for (let j = 0; j < CELLS; j++) {
             const on =
                 j === CELLS - 1
@@ -2092,16 +2125,32 @@ const Circuit = (() => {
                 skin * 0.3 * SIGMA * (T[j] ** 4 - Tr ** 4);
             S.shed = (S.shed ?? 0) + shed * d;
             flow = on;
-            // at its melting point heat goes into melting first
-            if (T[j] >= m.Tm && q > 0) {
-              S.melt[j] += (q * d) / (m.rho * a * dx);
-              if (S.melt[j] > (m.Lf ?? 0) && !S.broken) {
+            // at its melting point heat goes into melting first, and comes
+            // back out of it before the bar can cool: no joule is dropped
+            const heat = (q * d + (lit ? lit[j] : 0)) / (m.rho * a * dx);
+            if (T[j] < m.Tm || (heat < 0 && !(S.melt[j] > 0))) {
+              T[j] += heat / m.c;
+              if (T[j] > m.Tm) {
+                S.melt[j] = (T[j] - m.Tm) * m.c;
+                T[j] = m.Tm;
+              }
+            } else {
+              S.melt[j] += heat;
+              if (S.melt[j] < 0) {
+                T[j] = m.Tm + S.melt[j] / m.c;
+                S.melt[j] = 0;
+              }
+            }
+            if (S.melt[j] > (m.Lf ?? 0)) {
+              S.melt[j] = m.Lf ?? 0; // what is hotter drips off
+              if (!S.broken) {
                 S.broken = true;
                 S.at = j;
                 this.changed();
               }
-            } else T[j] = Math.min(m.Tm, T[j] + (q * d) / C);
+            }
           }
+          if (lit) lit.fill(0);
         }
         this.barOhm(c);
       }
@@ -2460,6 +2509,30 @@ const Circuit = (() => {
             } else this.arc(c, i);
             break;
           }
+          case "bimetal": {
+            // warmed by its own current and by the air; it bends, and lets go (or takes hold)
+            const X = strips(c),
+              i = this.current(c),
+              Tr = S.air ?? AIR,
+              k =
+                X.A *
+                (10 * (S.thin ?? 1) +
+                  0.3 * SIGMA * (S.T + Tr) * (S.T ** 2 + Tr ** 2)),
+              was = S.T,
+              end = Tr + (S.closed ? i * i * X.R : 0) / (k || 1e-12);
+            // towards the warmth at which it sheds what it gets, exactly for a steady current
+            S.T = end + (S.T - end) * Math.exp((-h * k) / X.C);
+            const mid = (was + S.T) / 2;
+            S.shed = (S.shed ?? 0) + X.A * 10 * (S.thin ?? 1) * (mid - Tr) * h;
+            const bent = Math.abs(X.bend * (S.T - AIR)) * 1000,
+              away = S.away ? bent > p.gap - p.snap : bent > p.gap;
+            S.away = away;
+            if (away === !p.inv ? S.closed : !S.closed) {
+              S.closed = !S.closed;
+              this.changed();
+            }
+          }
+          // falls through
           case "switch":
           case "button":
           case "touch":
@@ -2675,6 +2748,7 @@ const Circuit = (() => {
     LOGIC,
     DEV,
     HEAT,
+    strips,
     Board,
     fresh,
     wind,

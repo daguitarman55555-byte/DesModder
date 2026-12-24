@@ -124,6 +124,13 @@ const Room = (() => {
     };
   }
 
+  /** is there oxygen in the air here? Of the planets only Earth's has it; in a room, unless it is
+   *  filled with something else */
+  const oxygen = () =>
+    place
+      ? place.P > 0 && abs(place.M - 28.965) < 0.01
+      : !env.fill || env.fill === "air" || env.fill === "O2";
+
   // ---------------------------------------------------------------- the air as a grid
   let G = null,
     air = null,
@@ -451,10 +458,12 @@ const Room = (() => {
       if (!S || x === undefined) continue;
       S.air = temp(x, y);
       S.thin = air.rho > 0 ? thin : 0;
+      if (c.type === "burner") S.out = !oxygen();
       const J = S.J ?? 0;
       S.J = 0;
       switch (c.type) {
         case "bar":
+        case "bimetal":
         case "lamp":
         case "teg":
         case "burner":
@@ -473,6 +482,21 @@ const Room = (() => {
             q = (S.T - S.air) * C * -Math.expm1((-H * S.thin * wet * dt) / C);
           S.T -= q / C;
           give(x, y, q);
+          warmTub(t, 0); // it may boil already, where little air presses on it
+          // its open surface dries, and the vapour takes its heat with it
+          const V = MechEngine.Matter.evaporation(
+            t.main,
+            S.T,
+            press(),
+            H * S.thin
+          );
+          if (V) {
+            const out = min(0.5 * t.kg, V.rate * t.W * t.deep * dt);
+            S.T -= (out * V.L) / C;
+            for (const k in S.kg) S.kg[k] *= 1 - out / t.kg;
+            S.dried = (S.dried ?? 0) + out;
+            S.dry = [out / dt, V.p]; // for the panel
+          } else S.dry = undefined;
           break;
         }
         case "icebath":
@@ -491,7 +515,7 @@ const Room = (() => {
         give(x, y, (S.glow ?? 0) * kept(max(300, S.T ?? 300)) * dt);
       if (c.type === "burner" && !S.fed) {
         S.past = 1;
-        give(x, y, 0.8 * c.props.P * dt);
+        if (!S.out) give(x, y, 0.8 * c.props.P * dt);
       }
       S.fed = false;
       if (S.bot) {
@@ -839,6 +863,7 @@ const Room = (() => {
     press,
     mean,
     kept,
+    oxygen,
     go,
     still: () => air ?? still(),
     set closed(v) {
@@ -917,6 +942,16 @@ const Room = (() => {
   for (const k of ["burner", "icebath", "thermo"])
     MATTER_EQS[k] = [...(MATTER_EQS[k] ?? []), cool, heat, rise];
   for (const k of ["bar", "tub"]) if (MATTER_EQS[k]) MATTER_EQS[k].push(cool);
+  MATTER_EQS.tub?.push(
+    [
+      "Its open surface dries, and the vapour takes heat with it. The warmer, the faster, up to where its vapour presses as hard as the air: there it boils",
+      String.raw`\dot{m}=\frac{MhA}{C_{p}}\left(\frac{D}{a}\right)^{\frac{2}{3}}\ln\frac{P}{P-p\left(T\right)},\qquad\dot{Q}=\dot{m}L\left(T\right)`,
+    ],
+    [
+      "How hard its vapour presses (Clausius and Clapeyron)",
+      String.raw`\frac{dp}{dT}=\frac{ML\left(T\right)p}{RT^{2}}`,
+    ]
+  );
   Object.assign(PRESETS, {
     "Heat that moves the air"() {
       ckt.sun = 0;

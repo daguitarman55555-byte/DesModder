@@ -627,14 +627,18 @@ var MechEngine = (() => {
     ballMass: () => ballMass,
     ballRadius: () => ballRadius,
     bath: () => bath,
+    bimetal: () => bimetal,
+    boiling: () => boiling,
     breakSpeed: () => breakSpeed,
     contactModulus: () => contactModulus,
     crackArea: () => crackArea,
     crackEnergy: () => crackEnergy,
     demagnetising: () => demagnetising,
+    evaporation: () => evaporation,
     fillIn: () => fillIn,
     friction: () => friction,
     hertz: () => hertz,
+    lightPast: () => lightPast,
     meeting: () => meeting,
     moment: () => moment,
     mur: () => mur,
@@ -1924,7 +1928,7 @@ var MechEngine = (() => {
           2430,
           291,
           563,
-          974,
+          662,
           1410,
           "#eee9dc",
         ],
@@ -2225,7 +2229,7 @@ var MechEngine = (() => {
     glass: ["Glass and ceramics", { chi: -13 }],
     alumina: ["Glass and ceramics", { chi: -18 }],
     ferrite: ["Magnets", { Tc: 500, name: "Soft ferrite (coil cores)" }],
-    graphite: ["Crystals and semiconductors", { chi: -16 }],
+    graphite: ["Crystals and semiconductors", { chi: -170 }],
     granite: ["Stone and earth"],
     concrete: ["Stone and earth"],
     ice: ["Crystals and semiconductors", { chi: -9 }],
@@ -2246,7 +2250,123 @@ var MechEngine = (() => {
         if (list[k]) throw new Error(`two materials called ${k}`);
         list[k] = { ...v, grp };
       }
+    for (const [k, x] of Object.entries(SWELL)) {
+      if (!list[k]) throw new Error(`no material called ${k}`);
+      list[k].ex = x * 1e-6;
+    }
   }
+  var SWELL = {
+    Al: 23.1,
+    Cu: 16.5,
+    Ag: 18.9,
+    Au: 14.2,
+    Fe: 11.8,
+    Ni: 13.4,
+    Co: 13,
+    Ti: 8.6,
+    W: 4.5,
+    Pt: 8.8,
+    Pb: 28.9,
+    Sn: 22,
+    Zn: 30.2,
+    Mg: 24.8,
+    steel: 11.7,
+    hard: 11.5,
+    inox: 17.3,
+    sife: 12,
+    brass: 19,
+    bronze: 18,
+    nichrome: 13.4,
+    chromel: 13.1,
+    constantan: 14.9,
+    glass: 9,
+    alumina: 7,
+    ferrite: 10,
+    graphite: 4,
+    granite: 8,
+    concrete: 11,
+    ice: 51,
+    oak: 5,
+    rubber: 220,
+    poly: 150,
+    Li: 46,
+    Be: 11.3,
+    Na: 71,
+    K: 83.3,
+    Ca: 22.3,
+    V: 8.4,
+    Cr: 4.9,
+    Zr: 5.7,
+    Nb: 7.3,
+    Mo: 4.8,
+    Rh: 8.2,
+    Pd: 11.8,
+    Cd: 30.8,
+    In: 32.1,
+    Ga: 18,
+    Ta: 6.3,
+    Re: 6.2,
+    Ir: 6.4,
+    Nd: 9.6,
+    U: 13.9,
+    Bi: 13.4,
+    al6061: 23.6,
+    dural: 23.2,
+    ti64: 8.6,
+    inconel: 13,
+    monel: 13.9,
+    invar: 1.2,
+    maraging: 10.1,
+    becu: 17.5,
+    cupronickel: 16.2,
+    manganin: 18,
+    sterling: 19,
+    solder: 24.7,
+    nitinol: 11,
+    castiron: 10.5,
+    smco: 10,
+    alnico: 11.5,
+    hexa: 10,
+    silica: 0.55,
+    pyrex: 3.3,
+    tempered: 9,
+    crystal: 9,
+    porcelain: 6,
+    brick: 5.5,
+    zirconia: 10.5,
+    sic: 4,
+    si3n4: 3,
+    b4c: 5,
+    wc: 5.5,
+    mgo: 10.8,
+    Si: 2.6,
+    Ge: 5.9,
+    gaas: 5.7,
+    diamond: 1.1,
+    quartz: 11.6,
+    sapphire: 5.6,
+    salt: 40,
+    fluorite: 18.9,
+    marble: 8,
+    limestone: 6,
+    sandstone: 11,
+    basalt: 6,
+    slate: 9,
+    ptfe: 125,
+    pp: 100,
+    pvc: 60,
+    ps: 70,
+    pmma: 72,
+    pc: 67,
+    pa: 80,
+    pet: 65,
+    abs: 80,
+    epoxy: 55,
+    silicone: 270,
+    foam: 70,
+    pine: 5,
+    bamboo: 4,
+  };
   var MU0 = 4e-7 * Math.PI;
   var mur = (a2) => a2.mur ?? 1 + (a2.chi ?? 0) * 1e-6;
   var moment = (a2, r) => ((a2.Br ?? 0) * (4 / 3) * Math.PI * r ** 3) / MU0;
@@ -2979,7 +3099,88 @@ var MechEngine = (() => {
     e: (v) => restitution(outside(a2), outside(b), m2, R, v),
     mu: friction(outside(a2), outside(b)),
   });
+  var WATER = [0.018015, 1900, 25e-6];
+  var VAPOUR = {
+    pure: WATER,
+    tap: WATER,
+    sea: WATER,
+    ethanol: [0.04607, 1600, 12e-6],
+    methanol: [0.03204, 1400, 16e-6],
+    acetone: [0.05808, 1300, 11e-6],
+    benzene: [0.07811, 1050, 9e-6],
+    hexane: [0.08618, 1660, 8e-6],
+    ccl4: [0.1538, 540, 8e-6],
+    bromine: [0.1598, 225, 1e-5],
+  };
+  function evaporation(id, T, P2, h) {
+    const V = VAPOUR[id];
+    if (!V || !(P2 > 0) || !(T > 0)) return void 0;
+    const a2 = MATERIALS[id],
+      [M2, cv, D] = V,
+      dc = a2.c - cv,
+      A2 = a2.Lf + dc * a2.Tm,
+      p =
+        101325 *
+        Math.exp(
+          (-M2 / 8.314463) *
+            (A2 * (1 / T - 1 / a2.Tm) + dc * Math.log(T / a2.Tm))
+        ),
+      share = Math.min(0.99, p / P2);
+    return {
+      p,
+      L: A2 - dc * T,
+      rate:
+        ((M2 * h) / (29.1 * (214e-7 / D) ** (2 / 3))) * -Math.log(1 - share),
+    };
+  }
+  function boiling(id, P2) {
+    const a2 = MATERIALS[id],
+      ice = a2.Tf ?? 273.15;
+    if (!VAPOUR[id]) return [a2.Tm, a2.Lf ?? Infinity];
+    let [lo, hi] = [ice, Math.max(1.6 * a2.Tm, ice)];
+    for (let i = 0; i < 50; i++) {
+      const T = (lo + hi) / 2;
+      if (evaporation(id, T, 1, 0).p < P2) lo = T;
+      else hi = T;
+    }
+    return [lo, evaporation(id, lo, 1, 0).L];
+  }
   var resistivity = (a2, T) => a2.re * Math.max(0.05, 1 + a2.al * (T - 293.15));
+  function bimetal(a2, b, L, h) {
+    const n = a2.E / b.E,
+      bend = 24 / (h * (12 + (1 + n) * (1 + 1 / n)));
+    return (((a2.ex ?? 0) - (b.ex ?? 0)) * bend * L * L) / 2;
+  }
+  function lightPast(b, step = 0.01) {
+    const side = Math.sign(b) || 1,
+      way = [],
+      bend = (u2) => 1.5 * u2 * u2 - u2;
+    let u = 0,
+      v = 1 / Math.max(Math.abs(b), 1e-9),
+      turn = null;
+    for (let k = 0; k * step < 60; k++) {
+      const h = step,
+        [a1, b1] = [v, bend(u)],
+        [a2, b2] = [v + (h / 2) * b1, bend(u + (h / 2) * a1)],
+        [a3, b3] = [v + (h / 2) * b2, bend(u + (h / 2) * a2)],
+        [a4, b4] = [v + h * b3, bend(u + h * a3)],
+        w = u + (h / 6) * (a1 + 2 * a2 + 2 * a3 + a4),
+        f = (k + 1) * h;
+      if (w <= 0) {
+        turn = k * h - u / v - Math.PI;
+        break;
+      }
+      if (w >= 1) {
+        const at = k * h + (h * (1 - u)) / (w - u);
+        way.push([-Math.cos(at), side * Math.sin(at)]);
+        break;
+      }
+      u = w;
+      v += (h / 6) * (b1 + 2 * b2 + 2 * b3 + b4);
+      way.push([-Math.cos(f) / u, (side * Math.sin(f)) / u]);
+    }
+    return { way, turn };
+  }
   function demagnetising(l, d2) {
     const x = l / d2;
     if (Math.abs(x - 1) < 1e-3) return 1 / 3;

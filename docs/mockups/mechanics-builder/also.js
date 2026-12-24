@@ -93,6 +93,7 @@ const ALSO = {
   "c:iris": "aperture diaphragm hole",
   "c:catcher": "screen detector",
   "c:bar": "rod metal conduct heat iron copper",
+  "c:bimetal": "thermostat thermal expansion breaker heat switch strip",
   "c:coil": "solenoid electromagnet winding inductor field",
   "c:burner": "flame heater fire heat",
   "c:icebath": "cold cooler",

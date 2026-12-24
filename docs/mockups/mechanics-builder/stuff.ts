@@ -248,7 +248,7 @@ export const MORE: Record<string, Record<string, Material>> = {
     ethanol: liquid(["Ethanol", 789, 0.9, 1e7, 0.17, 2440, 159, 351.4, 846, 1.2, "#e4eef7"], { chi: -7.2 }),
     methanol: liquid(["Methanol", 792, 0.82, 1e6, 0.2, 2530, 175.6, 337.8, 1100, 0.59, "#e2edf5"], { chi: -6.7 }),
     acetone: liquid(["Acetone", 784, 0.8, 1e6, 0.16, 2160, 178.5, 329.2, 518, 0.32, "#eaf1f4"], { chi: -5.8 }),
-    glycerol: liquid(["Glycerol", 1261, 4.35, 1e7, 0.29, 2430, 291, 563, 974, 1410, "#eee9dc"], { chi: -9.8 }),
+    glycerol: liquid(["Glycerol", 1261, 4.35, 1e7, 0.29, 2430, 291, 563, 662, 1410, "#eee9dc"], { chi: -9.8 }),
     benzene: liquid(["Benzene", 877, 1.05, 1e12, 0.14, 1740, 278.7, 353.2, 394, 0.65, "#eef0dc"], { chi: -7.7 }),
     hexane: liquid(["Hexane", 659, 0.65, 1e13, 0.12, 2260, 178, 341.9, 335, 0.31, "#f1f4f0"], { chi: -7.1 }),
     ccl4: liquid(["Carbon tetrachloride", 1594, 0.95, 1e13, 0.1, 850, 250.3, 349.9, 194, 0.97, "#e9efe9"], { chi: -8.6 }),
@@ -294,7 +294,7 @@ const OLD: Record<string, [string, More?]> = {
   chromel: ["Alloys", { chi: 400 }], constantan: ["Alloys", { chi: 400 }],
   glass: ["Glass and ceramics", { chi: -13 }], alumina: ["Glass and ceramics", { chi: -18 }],
   ferrite: ["Magnets", { Tc: 500, name: "Soft ferrite (coil cores)" }],
-  graphite: ["Crystals and semiconductors", { chi: -16 }],
+  graphite: ["Crystals and semiconductors", { chi: -170 }],
   granite: ["Stone and earth"], concrete: ["Stone and earth"], ice: ["Crystals and semiconductors", { chi: -9 }],
   oak: ["Wood and living things"], rubber: ["Plastics and rubber", { chi: -8 }], poly: ["Plastics and rubber", { chi: -9 }],
   pure: ["Liquids", { chi: -9.05, eta: 1.002e-3, Tf: 273.15, Tb: 373.15 }],
@@ -311,7 +311,31 @@ export function fillIn(list: Record<string, Material>) {
       if (list[k]) throw new Error(`two materials called ${k}`);
       list[k] = { ...v, grp };
     }
+  for (const [k, x] of Object.entries(SWELL)) {
+    if (!list[k]) throw new Error(`no material called ${k}`);
+    list[k].ex = x * 1e-6;
+  }
 }
+
+/**
+ * How much longer each kelvin makes a length of it, in 10⁻⁶ (along the grain of wood; the mean of a
+ * crystal's directions). Left out where samples do not agree.
+ */
+/* prettier-ignore */
+const SWELL: Record<string, number> = {
+  Al: 23.1, Cu: 16.5, Ag: 18.9, Au: 14.2, Fe: 11.8, Ni: 13.4, Co: 13, Ti: 8.6, W: 4.5, Pt: 8.8, Pb: 28.9, Sn: 22, Zn: 30.2, Mg: 24.8,
+  steel: 11.7, hard: 11.5, inox: 17.3, sife: 12, brass: 19, bronze: 18, nichrome: 13.4, chromel: 13.1, constantan: 14.9,
+  glass: 9, alumina: 7, ferrite: 10, graphite: 4, granite: 8, concrete: 11, ice: 51, oak: 5, rubber: 220, poly: 150,
+  Li: 46, Be: 11.3, Na: 71, K: 83.3, Ca: 22.3, V: 8.4, Cr: 4.9, Zr: 5.7, Nb: 7.3, Mo: 4.8, Rh: 8.2, Pd: 11.8, Cd: 30.8, In: 32.1,
+  Ga: 18, Ta: 6.3, Re: 6.2, Ir: 6.4, Nd: 9.6, U: 13.9, Bi: 13.4,
+  al6061: 23.6, dural: 23.2, ti64: 8.6, inconel: 13, monel: 13.9, invar: 1.2, maraging: 10.1, becu: 17.5, cupronickel: 16.2,
+  manganin: 18, sterling: 19, solder: 24.7, nitinol: 11, castiron: 10.5, smco: 10, alnico: 11.5, hexa: 10,
+  silica: 0.55, pyrex: 3.3, tempered: 9, crystal: 9, porcelain: 6, brick: 5.5, zirconia: 10.5, sic: 4, si3n4: 3, b4c: 5, wc: 5.5, mgo: 10.8,
+  Si: 2.6, Ge: 5.9, gaas: 5.7, diamond: 1.1, quartz: 11.6, sapphire: 5.6, salt: 40, fluorite: 18.9,
+  marble: 8, limestone: 6, sandstone: 11, basalt: 6, slate: 9,
+  ptfe: 125, pp: 100, pvc: 60, ps: 70, pmma: 72, pc: 67, pa: 80, pet: 65, abs: 80, epoxy: 55, silicone: 270, foam: 70,
+  pine: 5, bamboo: 4,
+};
 
 // --------------------------------------------------------------- magnetism
 const MU0 = 4e-7 * Math.PI;

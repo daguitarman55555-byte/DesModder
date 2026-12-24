@@ -68,18 +68,16 @@ const Rays = (() => {
     return false;
   }
   /** what is warm, or can be warmed: place, surface, how black, and what a joule does to it */
-  function bodies(dt) {
+  function bodies(dt, T0) {
     const out = [];
     for (const c of ckt.comps) {
       const S = c.S;
       if (!S || c.x === undefined) continue;
-      if (c.type === "bar" && Array.isArray(S.T)) {
+      if (c.type === "bar" && S.T?.length) {
         const n = S.T.length,
-          { L, A, mat } = c.props,
-          m = STUFF[mat ?? "Cu"],
+          { L, A } = c.props,
           a = A * 1e-6,
           dx = L / 100 / n,
-          C = m.rho * m.c * a * dx,
           [p, q] = [0, 1].map((k) => pinAt(c, k)),
           G = 5; // four lumps of it are enough for how it looks from outside
         for (let g = 0; g < n; g += G) {
@@ -93,8 +91,13 @@ const Rays = (() => {
             T,
             A: 2 * sqrt(PI * a) * dx * G,
             eps: 0.3,
+            // its own light it sends to the room already (circuit-core.js), all round: the
+            // share that falls on a body instead of on the room is not to leave it twice
+            home: S.air ?? T0,
             take: (J) => {
-              for (let j = g; j < g + G; j++) S.T[j] += J / G / C;
+              // the bar's own step uses it, and melts with it if it must
+              S.lit ??= new Float64Array(n);
+              for (let j = g; j < g + G; j++) S.lit[j] += J / G;
             },
           });
         }
@@ -108,7 +111,7 @@ const Rays = (() => {
             T: S.T,
             A: 2 * (t.W * t.deep + (t.W + t.deep) * t.level),
             eps: 0.95,
-            take: (J) => (S.T += J / (t.kg * STUFF[t.main].c)),
+            take: (J) => warmTub(t, J),
           });
       } else if (c.type === "thermo") {
         // a small dark bead: it is as warm as the light on it and the air round it make it
@@ -149,7 +152,7 @@ const Rays = (() => {
           y: c.y,
           P: c.S.glow * (1 - Room.kept(max(300, c.S.T ?? 300))),
         });
-      else if (c.type === "burner" && c.props.P > 0)
+      else if (c.type === "burner" && c.props.P > 0 && !c.S?.out)
         out.push({ c, x: c.x, y: c.y, P: 0.2 * c.props.P * (c.S?.past ?? 1) });
     for (const f of Blasts.fires)
       if (f.heat && f.t < f.T)
@@ -218,7 +221,7 @@ const Rays = (() => {
       look = 0.25;
       walls = blockers();
     }
-    const B = bodies(dt),
+    const B = bodies(dt, T0),
       L = lights(),
       { F, lit } = views(B, L),
       n = B.length;
@@ -231,8 +234,12 @@ const Rays = (() => {
       for (let k = i + 1; k < B.length; k++) {
         const o = B[k],
           see = F[i * n + k];
-        if (!see || abs(o.T - b.T) < 0.05) continue;
-        const q = dt * b.eps * o.eps * SIGMA * (b.T ** 4 - o.T ** 4) * see;
+        if (!see) continue;
+        const u = dt * b.eps * o.eps * SIGMA * see;
+        if (b.home && !o.bead) b.take(u * (b.T ** 4 - b.home ** 4));
+        if (o.home && !b.bead) o.take(u * (o.T ** 4 - o.home ** 4));
+        if (abs(o.T - b.T) < 0.05) continue;
+        const q = u * (b.T ** 4 - o.T ** 4);
         // a bead is too small to change the other
         if (!b.bead) o.take(q);
         if (!o.bead) b.take(-q);
