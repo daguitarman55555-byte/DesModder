@@ -3477,7 +3477,7 @@
           const type = e.dataTransfer.getData("text/plain");
           if (E.PARTS[AS[type] ?? type]) place(type, toMath(e));
           else if (type.startsWith("c:"))
-            placeCircuit(type.slice(2), toMath(e));
+            placeCircuit(type.slice(2), toMath(e), true);
         },
         true
       );
@@ -4652,6 +4652,7 @@
                   `cracks   ${debris.crack.toFixed(2)} J, heat ${debris.heat.toFixed(1)} J`,
                 ]
               : []),
+            ...CircuitNotes.lines(),
             ...Blasts.lines(),
             ...Holes.lines(),
             ...Room.lines(),
@@ -4784,6 +4785,8 @@
     <script src="scope.js"></script>
     <script src="ribbon.js"></script>
     <script src="equations.js"></script>
+    <script src="circuit-modes.js"></script>
     <script src="circuit-equations.js"></script>
+    <script src="circuit-notes.js"></script>
   </body>
 </html>
