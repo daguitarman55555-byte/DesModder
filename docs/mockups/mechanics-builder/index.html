@@ -568,11 +568,15 @@
         box-shadow: var(--lift);
       }
       .pop > div > label:not(.inline),
-      .pop > div > div > label {
+      .pop > div > div > label:not(.inline) {
         display: grid;
         grid-template-columns: 62px 78px 44px;
         gap: 8px;
         align-items: center;
+      }
+      .pop .layers {
+        display: grid;
+        gap: 5px;
       }
       .pop i {
         font-style: normal;
@@ -4522,6 +4526,29 @@
         for (const d of document.querySelectorAll(".pop[open]"))
           if (!d.contains(e.target)) d.open = false;
       });
+      // pressed on the sheet: the keys are the sheet's again, not those of the last button
+      calcHost.addEventListener(
+        "pointerdown",
+        () => {
+          const at = document.activeElement;
+          if (at?.matches("button, summary, .part")) at.blur();
+        },
+        true
+      );
+      // Escape puts a menu away first, and only then what is chosen
+      addEventListener(
+        "keydown",
+        (e) => {
+          const open = document.querySelector(".pop[open]");
+          if (e.key !== "Escape" || !open) return;
+          const at = document.activeElement,
+            head = open.querySelector("summary");
+          if (at !== head && open.contains(at)) head.focus();
+          open.open = false;
+          e.stopImmediatePropagation();
+        },
+        true
+      );
       const liveEl = document.getElementById("live"),
         coordsEl = document.getElementById("liveCoords");
       const GREEK = {

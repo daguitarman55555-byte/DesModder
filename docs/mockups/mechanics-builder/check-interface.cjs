@@ -423,6 +423,91 @@ const is = (name, seen, answer) => {
   await drag(await p.evaluate(() => [ckt.comps[0].x, ckt.comps[0].y]), [3, -2]);
   is("  by the resistor too", await apart(), were);
 
+  // ------------------------------------------------ menus and keys
+  await lay();
+  await key("Control", "a");
+  const world = () => p.evaluate(() => !!document.querySelector(".pop[open]")),
+    chosen = () => p.evaluate(() => Many.count());
+  await p.click("#bar summary");
+  is("a menu opens", await world(), true);
+  await key("Escape");
+  is(
+    "  Escape puts the menu away, not the selection",
+    [await world(), await chosen()],
+    [false, 3]
+  );
+  const was = await p.evaluate(() => ckt.comps.map((c) => [c.x, c.y]));
+  await click(was[0], false);
+  await key("ArrowRight");
+  is(
+    "  after a press on the sheet the arrows move what is chosen",
+    (await p.evaluate(() => ckt.comps[0].x)) - was[0][0],
+    0.25
+  );
+  await p.evaluate(() => document.querySelector("#bar summary").focus());
+  await key("Tab");
+  await key("Shift", "Tab");
+  await key("Space");
+  is(
+    "  Space on a menu opens it and does not start the time",
+    [await world(), await p.evaluate(() => playing)],
+    [true, false]
+  );
+  await key("Escape");
+  is(
+    "a wire between two pins that look the same way stays off its parts",
+    await p.evaluate(() => {
+      emptyPlane();
+      const u = ckt.u,
+        a = addComp("switch", 0, 4 * u),
+        b = addComp("battery", 5 * u, -4 * u);
+      let through = 0;
+      for (const [i, j] of [
+        [0, 1],
+        [1, 0],
+        [0, 0],
+        [1, 1],
+      ]) {
+        ckt.wires.length = 0;
+        const [p, q] = [pinAt(a, i), pinAt(b, j)];
+        if (Math.sign(p[0] - a.x) !== Math.sign(q[0] - b.x)) continue;
+        addWire([a, i], [b, j]);
+        const path = wirePath(ckt.wires[0]);
+        // the upright piece between the two ends of either part
+        for (const c of [a, b]) {
+          const x = [0, 1].map((k) => pinAt(c, k)[0]).sort((m, n) => m - n);
+          for (const [X] of path.slice(1, -1))
+            if (X > x[0] + 1e-9 && X < x[1] - 1e-9) through++;
+        }
+      }
+      return through;
+    }),
+    0
+  );
+
+  // an example takes the place of what was built, and Undo returns to it
+  await lay();
+  await p.evaluate(() => Ease.mark());
+  const steps0 = await steps();
+  await p.evaluate(() => loadPreset("Triple pendulum"));
+  await wait(500);
+  const comps = () => p.evaluate(() => ckt.comps.length);
+  is("an example opens in place of what was built", await comps(), 0);
+  await key("Control", "z");
+  await wait(300);
+  is(
+    "  Ctrl+Z brings that back, with its own steps",
+    [await comps(), await steps()],
+    [3, steps0]
+  );
+  await p.evaluate(() => loadPreset("Four ways to make power"));
+  await wait(2500);
+  await p.evaluate(() => {
+    toast("");
+    loadPreset("Triple pendulum");
+  });
+  is("  an example that was only watched is not kept", await said(), "");
+
   // ------------------------------------------------ the page
   await p.evaluate(() => emptyPlane());
   await wait(400);

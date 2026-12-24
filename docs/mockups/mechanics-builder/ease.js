@@ -15,7 +15,7 @@ const Ease = (() => {
     Object.assign(el("style"), {
       textContent: `
       .ezbox{position:fixed;z-index:60;background:#fff;border:1px solid #cbd5e0;border-radius:8px;
-        box-shadow:0 8px 28px rgba(0,0,0,.18);font-size:13px;padding:5px;min-width:190px;max-height:340px;overflow:auto}
+        box-shadow:0 8px 28px rgba(0,0,0,.18);font-size:13px;padding:5px;min-width:190px;max-height:calc(100vh - 12px);overflow:auto}
       .ezbox input{width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #cbd5e0;border-radius:6px;font:inherit;margin-bottom:4px}
       .ezbox button{display:flex;justify-content:space-between;gap:18px;width:100%;border:0;background:none;padding:6px 9px;
         border-radius:5px;font:inherit;text-align:left;cursor:pointer;color:#1a202c}
@@ -94,8 +94,25 @@ const Ease = (() => {
     now = { ...d, state: start() };
     keepLast();
   }
+  // an example or a file takes the place of what was built: the last step back returns to that
+  let gone = null;
+  const setAside = () => {
+    // only what a person did counts, not what the running machine changed by itself
+    return past.length && !Assemble.on ? hold() : null;
+  };
+  const wasHere = (back, quiet) => {
+    if (!back) return;
+    gone = back;
+    if (!quiet) toast("Ctrl+Z brings back what was here.");
+  };
   function step(from, to, word) {
     mark();
+    if (from === past && !past.length && gone) {
+      const back = gone;
+      gone = null;
+      back();
+      return toast("Back to what was here before.");
+    }
     const d = from.pop();
     if (!d) return toast(`Nothing to ${word}.`);
     to.push(now);
@@ -113,10 +130,12 @@ const Ease = (() => {
   {
     const load = loadPreset;
     loadPreset = (name) => {
+      const back = setAside();
       load(name);
       now = null;
       past.length = next.length = 0;
       later();
+      wasHere(back);
     };
   }
   let wait = 0,
@@ -426,8 +445,10 @@ const Ease = (() => {
       const d = JSON.parse(text),
         no = wrong(d);
       if (no) return toast(no);
+      const built = setAside();
       back = hold();
       open(d, back);
+      wasHere(built, Range.changes().length);
     } catch (e) {
       console.warn("open:", e);
       toast("This file could not be opened as a system.");
@@ -475,10 +496,12 @@ const Ease = (() => {
     const save = () => {
       const n = name.value.trim();
       if (!n) return name.focus();
-      const all = { ...kept(), [n]: whole() };
+      const old = kept(),
+        again = Object.hasOwn(old, n),
+        all = { ...old, [n]: whole() };
       toast(
         store(KEY, JSON.stringify(all))
-          ? `Saved “${n}” in this browser.`
+          ? `Saved “${n}” in this browser${again ? ", in place of the older one" : ""}.`
           : "This browser has no room left for it. Download it as a file instead."
       );
       drawFile();
@@ -495,10 +518,16 @@ const Ease = (() => {
         fileBox.open = false;
         tryOpen(JSON.stringify(list[n]));
       });
-      btn(
+      // it cannot be undone, so it is asked: the second press does it
+      const x = btn(
         r,
         "×",
         () => {
+          if (x.textContent === "×") {
+            x.textContent = "Forget it?";
+            x.onblur = () => (x.textContent = "×");
+            return;
+          }
           const all = kept();
           delete all[n];
           store(KEY, JSON.stringify(all));
@@ -506,6 +535,7 @@ const Ease = (() => {
         },
         `forget “${n}”`
       );
+      x.setAttribute("aria-label", `forget “${n}”`);
       box.append(r);
     }
     box.append(el("hr"));
@@ -621,8 +651,16 @@ const Ease = (() => {
       at = Math.min(at, Math.max(0, shown.length - 1));
       list.replaceChildren(
         ...shown.map(([n, g], i) => {
-          const q = el("button", i === at ? "on" : "");
-          q.append(el("span", "", n), el("i", "", g));
+          const q = el("button", i === at ? "on" : ""),
+            full = parts.length || sheet().comps.length;
+          q.append(
+            el("span", "", n),
+            el(
+              "i",
+              "",
+              g === "example" && full ? "example, in place of this" : g
+            )
+          );
           q.onclick = () => put(i);
           return q;
         })
@@ -851,7 +889,7 @@ const Ease = (() => {
       line("Add a part here…", "/", () => add(e.clientX, e.clientY));
       line("Paste here", "Ctrl+V", () => pasteAll(m), !clip && !Move.has);
       b.append(el("hr"));
-      line("Undo", "Ctrl+Z", undo, !past.length);
+      line("Undo", "Ctrl+Z", undo, !past.length && !gone);
       line("Redo", "Ctrl+Y", redo, !next.length);
       line(playing ? "Pause" : "Play", "Space", () => $("play").click());
       line("Fit to the page", "F", fit);
@@ -939,7 +977,7 @@ const Ease = (() => {
       // a button reached by keyboard answers to these keys itself
       if (
         /^(Enter| |Arrow.*|Home|End)$/.test(e.key) &&
-        e.target.matches?.("button:focus-visible, .part:focus-visible")
+        e.target.matches?.(":is(button, summary, .part, #pgrip):focus-visible")
       )
         return;
       const ctrl = e.ctrlKey || e.metaKey,

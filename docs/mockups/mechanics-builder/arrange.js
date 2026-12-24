@@ -162,6 +162,10 @@ const Arrange = (() => {
       toast("One of them is locked: L unlocks it.");
       return null;
     }
+    if (Many.machines().length)
+      toast(
+        `Only the circuit parts and frames were ${word}: machines hang by their weight and stay.`
+      );
     return cs;
   }
   /** a quarter turn to the right, all as one body */

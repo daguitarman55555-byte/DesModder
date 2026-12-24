@@ -74,6 +74,9 @@ const pinWay = (c, k) => {
     c.type === "ground" || (Math.abs(x) < 0.1 && Math.abs(y) > 0.1) ? 2 : 1;
   return (c.r ?? 0) % 2 ? 3 - flat : flat;
 };
+/** the side a pin looks to, along the way its wire leaves: -1, 1, or 0 for none */
+const pinFace = (c, k) =>
+  Math.sign(turned(c, Circuit.pinsOf(c)[k])[pinWay(c, k) - 1] ?? 0);
 function route(a, b, wa, wb, f = 0.5) {
   const [x0, y0] = a,
     [x1, y1] = b;
@@ -101,12 +104,20 @@ const wirePath = (W, s = sheet()) => {
     A = compBy(a[0], s),
     B = compBy(b[0], s);
   if (!A || !B) return null;
+  const p = pinAt(A, a[1]),
+    q = pinAt(B, b[1]),
+    wa = pinWay(A, a[1]),
+    wb = pinWay(B, b[1]);
+  // two pins that look the same way: halfway would be back across one of their own parts
+  const face = wa && wa === wb && f === undefined ? pinFace(A, a[1]) : 0;
   return route(
-    pinAt(A, a[1]),
-    pinAt(B, b[1]),
-    pinWay(A, a[1]),
-    pinWay(B, b[1]),
-    f
+    p,
+    q,
+    wa,
+    wb,
+    face && face === pinFace(B, b[1])
+      ? +(face * (q[wa - 1] - p[wa - 1]) > 0)
+      : f
   );
 };
 /** half width and height of what is drawn, in grid steps, before turning */
