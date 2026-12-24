@@ -787,7 +787,7 @@ function opticWord(c) {
     }
     case "catcher": {
       const s = Optics.now.screens.get(c),
-        M = s && Optics.measure(s.P, p.h);
+        M = s && Optics.measure(s, p.h);
       return M?.gap
         ? `bright lines ${short(M.gap, "m")} apart`
         : M?.wide
@@ -823,7 +823,7 @@ function opticPanel(c, box, button, row) {
     };
     row("made of", el);
   }
-  if (Optics.KINDS[c.type].make && Optics.loose(c))
+  if (Circuit.PARTS[c.type].group !== "Light sources" && Optics.loose(c))
     button(box, "Put it on the beam", () => {
       const at = Optics.beamAt(c.x, c.y);
       if (!at) return toast("There is no beam yet: switch a light on first.");
@@ -958,7 +958,7 @@ function opticLive(c, lines) {
         `middle   ${at.toFixed(3)} m`,
         `spread   ${Math.sqrt(Math.max(0, a2 / sum - at * at)).toFixed(3)} m`
       );
-      const M = G.measure(s.P, p.h);
+      const M = G.measure(s, p.h);
       if (M?.gap) lines.push(`lines    ${short(M.gap, "m")} apart`);
       if (M?.wide) lines.push(`width    ${short(M.wide, "m")} at half height`);
     }

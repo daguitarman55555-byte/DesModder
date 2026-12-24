@@ -481,7 +481,7 @@ for (const pol of [0, PI / 2])
       0.015,
       1
     );
-    const M = O.measure(S.P, 2);
+    const M = O.measure(S, 2);
     if (n > 1)
       is(
         "  distance of the lines that is shown, m",
@@ -505,6 +505,15 @@ for (const pol of [0, PI / 2])
       1,
       0
     );
+}
+{
+  // nothing shines through the housing of a source, and its own light gets out
+  const [, , w] = lay(
+    ["laser", -3, 0, { P: 1000 }],
+    ["laser", 0, 0, { P: 500, nm: 500 }],
+    ["catcher", 3, 0, {}]
+  );
+  is("a laser behind a laser: light on the screen, W", look(w).W, 0.5, 1e-12);
 }
 {
   // a part is put on the middle of the nearest beam, square to it

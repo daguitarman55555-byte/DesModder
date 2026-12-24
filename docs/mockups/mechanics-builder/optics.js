@@ -271,11 +271,27 @@ const Optics = (() => {
    * across it. A glass surface names the body it closes, with its normal outward.
    */
   const KINDS = {
-    laser: { size: () => [0.4, 0.14] },
-    laserd: { size: () => [0.5, 0.25] },
-    sunslit: { size: (p) => [0.1, p.w / 2 + 0.2] },
+    // the housing of a source stops light from elsewhere, and what comes back to it
+    laser: {
+      size: () => [0.4, 0.14],
+      make: () => poly(boxPoints({ w: 0.8, h: 0.24 }), { stop: 1 }),
+    },
+    laserd: {
+      size: () => [0.5, 0.25],
+      make: () => poly(boxPoints({ w: 1, h: 0.46 }), { stop: 1 }),
+    },
+    sunslit: {
+      size: (p) => [0.1, p.w / 2 + 0.2],
+      make: (p) =>
+        [-1, 1].map((k) =>
+          seg(0, (k * p.w) / 2, 0, k * (p.w / 2 + 0.2), { stop: 1 })
+        ),
+    },
     bulb: { size: () => [0.2, 0.2] },
-    collim: { size: (p) => [0.45, p.w / 2 + 0.12] },
+    collim: {
+      size: (p) => [0.45, p.w / 2 + 0.12],
+      make: (p) => poly(boxPoints({ w: 0.9, h: p.w + 0.24 }), { stop: 1 }),
+    },
     lens: {
       size: (p) => [Math.abs(lensShape(p).d) / 2 + 0.06, p.h / 2],
       make(p) {
@@ -1438,7 +1454,15 @@ const Optics = (() => {
       ),
       one
     );
-    return { seg, on, looks, dark, axis, count: lines.length };
+    return {
+      seg,
+      on,
+      looks,
+      dark,
+      axis,
+      count: lines.length,
+      pure: s.light.length < 2,
+    };
   }
   /** the beam nearest to a point: { x, y, a: its direction, d: how far } or null */
   function beamAt(x, y) {
@@ -1461,7 +1485,7 @@ const Optics = (() => {
    * What the pattern on a screen measures: { gap } between bright lines that are evenly spaced, or
    * { wide }, how far what is at least half as bright as the brightest reaches; both in m, null when it is neither.
    */
-  function measure(P, h) {
+  function measure({ P, pure }, h) {
     const top = Math.max(...P),
       d = h / P.length,
       tops = [];
@@ -1487,7 +1511,7 @@ const Optics = (() => {
       }
     }
     if (up && P[hi] > 0.1 * top) tops.push([hi, P[hi]]);
-    if (tops.length > 2) {
+    if (pure && tops.length > 2) {
       const n = tops.length - 1,
         gap = (tops[n][0] - tops[0][0]) / n;
       return tops.every(
@@ -1610,6 +1634,8 @@ const Optics = (() => {
               })
             );
           T.W += o.W * K.P;
+          // lines of one colour tell a wave apart from the lines of a spectrum
+          T.pure = T.pure !== false && K.pure;
           for (let i = 0; i < BINS; i++) T.P[i] += o.P[i] * K.P;
           for (let i = 0; i < 3 * BINS; i++) T.xyz[i] += o.xyz[i] * K.P;
         }
