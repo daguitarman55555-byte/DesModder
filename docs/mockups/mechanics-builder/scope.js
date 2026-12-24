@@ -1529,6 +1529,8 @@ const Scope = (() => {
       ...res.values.map(([k, v, u, d]) => `${k} ${sure(v, u, units[d])}`),
       `off by ${say(res.rms, p.unit, 2)} (rms)`,
       ...(res.r2 === null ? [] : [`R² ${+res.r2.toFixed(6)}`]),
+      // of a long run only the last minute is kept reading by reading
+      `from ${say(res.t0, "s")} to ${say(res.t0 + res.T, "s")}`,
     ]
       .join(" · ")
       .replace(/-(?=\d)/g, "−");
@@ -1541,7 +1543,8 @@ const Scope = (() => {
         unit: p.unit,
         as: `${Measure.KINDS[res.kind].name} through ${p.name}`,
       };
-    if (old < 0 && list.length >= MOST) return;
+    if (old < 0 && list.length >= MOST)
+      return void (found.textContent += ` · not drawn: ${MOST} graphs are the most`);
     put(of, "f", { quiet: true, instead: old < 0 ? undefined : old });
     drawn.set(p, list.at(old < 0 ? -1 : old));
   };
@@ -1763,14 +1766,20 @@ const Scope = (() => {
           .join("\t")
       );
     }
-    return { text: out.join("\n"), rows: out.length - 1, all: b - a };
+    return {
+      text: out.join("\n"),
+      rows: out.length - 1,
+      all: b - a,
+      t0: T[slot(a)],
+      t1: T[slot(b - 1)],
+    };
   }
   act("copy").onclick = () => {
     const x = list.length && table();
     if (!x || !x.rows) return toast("Nothing has been measured yet.");
     Eqs.send(
       x.text,
-      `Copied ${x.rows} rows${x.rows < x.all ? ` of ${x.all.toLocaleString("en")}, evenly picked` : ""}: the time, then ${list.map((p, i) => `p${i + 1} in ${p.unit}`).join(", ")}.${list.length > 5 ? " Desmos takes the first five of them." : ""}`
+      `Copied ${x.rows} rows${x.rows < x.all ? ` of ${x.all.toLocaleString("en")}, evenly picked` : ""}, from ${say(x.t0, "s")} to ${say(x.t1, "s")}: the time, then ${list.map((p, i) => `p${i + 1} in ${p.unit}`).join(", ")}.${list.length > 5 ? " Desmos takes the first five of them." : ""}`
     );
   };
   let high = 236; // pixels

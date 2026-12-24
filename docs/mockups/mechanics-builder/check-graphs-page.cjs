@@ -505,6 +505,43 @@ const RUNS = [
       calm
     );
   }
+  // a quarter of an hour: one reading that sticks out is still there, and a fit says what it is of
+  if (!only || only === "long") {
+    const r = await p.evaluate(async () => {
+      loadPreset("A spring and its graphs");
+      playing = false;
+      while (Scope.list.length) document.querySelector(".probe button").click();
+      Scope.put(
+        { kind: "formula", id: "50/(1+(1000(t-200))^2)", unit: "N" },
+        "f",
+        { quiet: true }
+      );
+      Scope.show(true);
+      Scope.first(0);
+      for (let i = 1; i <= 2880 * 900; i++) {
+        Scope.step(i / 2880);
+        if (i % 57600 === 0) await new Promise((r) => setTimeout(r, 25));
+      }
+      const s = document.querySelector("[data-do=span]");
+      s.value = [...s.options].find((o) => /whole run/.test(o.text)).value;
+      s.onchange({ target: s });
+      await new Promise((r) => setTimeout(r, 900));
+      const told = document.querySelector(".probe small").textContent;
+      document.querySelector("[data-do=fit]").click();
+      document.querySelector("form.fit button").click();
+      return [told, document.querySelector("form.fit small").textContent];
+    });
+    is(
+      "after 15 minutes the highest is still the needle at 200 s",
+      /to 50 N/.test(r[0]),
+      r
+    );
+    is(
+      "  and the fit says that it is of the last minute",
+      /from 83\d\.?\d* s to 900 s/.test(r[1]),
+      r
+    );
+  }
   // MORE
   await b.close();
   console.log(`${ok} right, ${bad} wrong`);
