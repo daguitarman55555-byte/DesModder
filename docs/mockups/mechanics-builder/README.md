@@ -231,7 +231,7 @@ and drag.
   A bar breaks by buckling (Euler) or by its strength. _Its own tones_ gives the
   frequencies. Rigid frames start settled under their load.
 - **Soft blocks and slopes.** Triangles of neo-Hookean rubber; contact with friction.
-  They touch slopes, the ground and each other. Bars and joints still pass through them.
+  They touch slopes, the ground and each other. Bars and joints lie on them too.
 - **Tracks** (`extra.js`). Things that slide or roll on a slope, an arc, a cycloid or a
   loop, slip when the grip is not enough, and leave the track when it stops pushing.
 - **Spinning bodies in 3D.** The block that flips, and a top under gravity.
@@ -461,9 +461,8 @@ length, voltage, current, power, temperature, turning, and the energies of all m
 - Graphs of the levels, and of water and gas between two pictures.
 
 - The precise mode's speed: an interpreted double-double evaluator, about 10 minutes of computing per simulated second on the complete exam cart.
-- 3D machines (only free spinning bodies are 3D).
+- 3D machines here (only free spinning bodies are 3D). Their own mock-up is `../mechanics-3d`.
 - Imported geometry.
-- Sending equations to graph rows.
 - Tried in Chromium and Firefox, not in Safari.
 
 ## Circuits
@@ -595,12 +594,12 @@ venturi tube, glass tubes, gauge, flow meter, nozzle and water lift. The pump si
 circuit and in the water at once; a jet turns the old water turbine, fills tubs and wets
 circuits.
 
-| Checked against                               | Known       | Here        |
-| --------------------------------------------- | ----------- | ----------- |
-| Friction factor at Re 10⁵, smooth             | 0.01799     | 0.01799     |
-| Jet from a tank (Torricelli, with its losses) | 6.86751 m/s | 6.86750 m/s |
-| Water swinging between two tanks              | 7.545 s     | 7.546 s     |
-| Pump: shaft power against water power         | 7.9361 W    | 7.9361 W    |
+| Checked against                          | Known       | Here        |
+| ---------------------------------------- | ----------- | ----------- |
+| Friction factor at Re 10⁵, smooth        | 0.01799     | 0.01799     |
+| Jet as wide as its hose, with its losses | 5.64363 m/s | 5.64175 m/s |
+| Water swinging between two tanks         | 7.545 s     | 7.546 s     |
+| Pump: shaft power against water power    | 7.9361 W    | 7.9361 W    |
 
 **Flow tunnel** (`tunnel-worker.js`, `wind.js`). The Navier–Stokes equations in two
 dimensions, off the page's thread: lattice Boltzmann, 36 000 cells, Reynolds numbers from 1 to
@@ -612,7 +611,7 @@ drag 3.28 (3.22 to 3.24). Re 20: drag 5.76
 **Wind turbine**. Its torque comes from the blades, ring by ring (blade element momentum
 theory). It takes 45.5 % of the wind at best; 59.3 % is the limit for any wheel.
 
-Water is incompressible here: no water hammer, and no boiling where the pressure falls low.
+Water is incompressible here: no water hammer. Where the pressure falls so low that it would boil, the page says so.
 
 ## Lightning and shocks
 
@@ -773,7 +772,7 @@ Other words for parts, for the search only, are in `also.js`.
 
 - Point at any equation and press **Copy**: it goes to the clipboard as LaTeX. Marking equations with the mouse and Ctrl+C does the same.
 - **Copy as LaTeX** takes all equations of motion that are shown, their equals signs in line.
-- **Copy for Desmos** takes rows that run: the values, the accelerations solved for, a drawing, and a step in time. Paste them into an empty line of a Desmos graph and press the arrow on the last row. Collisions are not in them. Magnets, charges, dry friction, winches, air and motors driven by a circuit cannot be written this way, and then the button says so.
+- **Copy for Desmos** takes rows that run: the values, the accelerations solved for, a drawing, and a step in time. Paste them into an empty line of a Desmos graph and press the arrow on the last row. The step also uses the acceleration before, so its error falls with the square of the step. Charges, pairs of magnets, air, wind, open switches and dry friction are in them. Collisions are not, and the panel says so. Slack ropes, loosened winches, loose magnets, two frictions in one machine and motors driven by a circuit cannot be written this way: the button then gives the reason.
 - A **circuit** has its own: the current balance at each joint and the law of each part, with its names and values. Point at a line and the parts it is about light up. `check-circuit-equations.cjs` puts the running engine's numbers into them.
 - Choose one part or several and press **E**: only their equations are shown, as they are in the system or on their own, as if nothing else were on the sheet.
 
@@ -784,3 +783,43 @@ Other words for parts, for the search only, are in `also.js`.
 - The Part tab shows each property they share, with one box that sets it for all.
 
 `check-select.cjs` does all of this with a real mouse and keyboard, and has Desmos work out the pasted rows.
+
+## Many hands (2026-12-24)
+
+Every part was placed, run and compared with paper, area by area. New since then:
+
+**Circuits** (`circuit-modes.js`, `circuit-notes.js`; `check-circuits.mjs`, `check-circuits.cjs`)
+
+- **How it answers in time**, in the Equations tab: each time constant and swing, what an alternating source feels (impedance, phase, rms current, mean power) and its current at every other frequency. All of it comes from the solver's own matrix.
+- The Live box says where the circuit's energy went, and in plain words what is wrong: a short circuit, two sources or two outputs that fight, an LED or lamp with too much current. A real one would burn out; here it is only said.
+- A two-pin part dropped on a wire goes into it. A chosen part says what it is doing.
+- A motor's own flywheel is solved together with its current, so a very light one no longer runs away.
+
+**Structures, water and gas** (`check-fluids.cjs`)
+
+- Forces at the supports of a chosen frame, with the turning force of a clamp. Bars, joints and trusses lie on soft blocks.
+- Tanks, tubs, the standpipe and the gas cylinder always stand upright.
+- The tunnel says how much of its height the body fills. A beat is only given when there is one.
+
+**Matter** (`check-matter.mjs`)
+
+- Metals grow when warm. New part: **Bimetal switch** (thermostat, breaker, flasher).
+- Flames need oxygen. Open tubs dry and cool, and boil where their vapour presses as hard as the air: 100 °C here, 71.5 °C at a third of the pressure.
+- Shells burst by the difference between inside and outside. A black hole can show how light goes past it.
+
+**Light and beams** (`check-light.mjs`)
+
+- A chosen lens or curved mirror shows its foci, F. **Put it on the beam** moves a part onto the nearest beam, square to it.
+- The beam's clock now tells the time that really passed: when there is too much to do, it says that it is slowed. Chamber walls stop what hits them. Charges that repel keep their energy (3×10⁻⁴).
+
+**Robots** (`check-robots-more.mjs`, `check-robots-page.cjs`)
+
+- Sums follow Python: `7 // 2`, `-7 % 3`, and dividing by 0 stops on that line with a message. `time()` counts from the start of the program, and `bumped()` is the plate itself.
+- **Step** runs one line and only as much of the world as it takes. **Words** lists all that this robot knows. Each sensor block shows its value.
+- Blocks can be copied, given another “or if” and removed. A chosen robot shows its centre of mass, its weight and what the ground gives back.
+
+**Graphs and analysis** (`measure.js`, `chaos.js`; `check-measure.mjs`, `check-chaos.mjs`, `check-graphs-page.cjs`)
+
+- **Fit** puts a line, parabola, exponential, sine or dying sine through what is shown, each number with its standard error. **Spectrum** shows its frequencies. **Copy** gives a table for Desmos or a spreadsheet: up to 500 rows, of which Desmos keeps 6 columns.
+- Cursors give the mean slope and the area between them.
+- **How far ahead can it be known?** runs two starts a ten-millionth apart and says how fast they part (the largest Lyapunov exponent, with its error), with a Poincaré section.
