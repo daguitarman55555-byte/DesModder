@@ -81,7 +81,12 @@ var MechEngine = (() => {
   var P0 = 2e-5;
   var ROPE_K = 6e4;
   var solved = /* @__PURE__ */ new Map();
+  var asked = NaN;
+  var told = 0;
   function hitDamping(e) {
+    return e === asked ? told : (told = findDamping((asked = e)));
+  }
+  function findDamping(e) {
     if (e >= 1) return 0;
     e = Math.max(0.01, e);
     let a2 = solved.get(e);
@@ -6295,6 +6300,7 @@ var MechEngine = (() => {
       [b[i], b[piv]] = [b[piv], b[i]];
       for (let r = i + 1; r < n; r++) {
         const f = A2[r][i] / A2[i][i];
+        if (f === 0) continue;
         for (let c = i; c < n; c++) A2[r][c] -= f * A2[i][c];
         b[r] -= f * b[i];
       }
@@ -6363,21 +6369,31 @@ var MechEngine = (() => {
       }
       return { base: base2, J };
     };
-    let res = Infinity;
+    let res = Infinity,
+      best = Infinity,
+      since = 0;
     for (let it = 0; it < 60; it++) {
       const { base: base2, J } = jac(q);
       res = Math.max(...base2.map(Math.abs));
       if (res < 1e-10) break;
-      const JtJ = J[0].map((_, a2) =>
-        J[0].map(
-          (_2, b) =>
-            J.reduce((s, row) => s + row[a2] * row[b], 0) +
-            (a2 === b ? 1e-9 : 0)
-        )
-      );
-      const Jtr = J[0].map(
-        (_, a2) => -J.reduce((s, row, i) => s + row[a2] * base2[i], 0)
-      );
+      if (res < 0.99 * best) {
+        best = res;
+        since = it;
+      } else if (n > 12 && it - since > 10) break;
+      const JtJ = base2.map((_, a2) => {
+        const row = new Array(n).fill(0);
+        row[a2] = 1e-9;
+        return row;
+      });
+      const Jtr = new Array(n).fill(0);
+      J.forEach((row, i) => {
+        const at = [];
+        for (let a2 = 0; a2 < n; a2++) if (row[a2] !== 0) at.push(a2);
+        for (const a2 of at) {
+          Jtr[a2] -= row[a2] * base2[i];
+          for (const b of at) JtJ[a2][b] += row[a2] * row[b];
+        }
+      });
       const step = solve(JtJ, Jtr);
       if (!step) break;
       for (let i = 0; i < n; i++) q[i] += step[i];

@@ -90,6 +90,68 @@ const Lev = (() => {
       out[1] += (b * y) / rho;
     }
   }
+  /**
+   * The same field together with how it changes from place to place, for the pull on a small
+   * magnet: G gets ∂xBx, ∂yBy, ∂zBz, ∂xBy, ∂xBz, ∂yBz. Off the wire B has neither sources nor
+   * whirls, so ∂zBρ = ∂ρBz and ∂ρBρ = −Bρ/ρ − ∂zBz: two derivatives give all. They come from
+   * m K′ = (E/(1 − m) − K)/2 and m E′ = (E − K)/2.
+   */
+  function loopAnd(out, G, r, cx, cz, a, I) {
+    const x = r[0] - cx,
+      y = r[1],
+      z = r[2] - cz,
+      rho = Math.sqrt(x * x + y * y);
+    let Bz, P, Z, D;
+    if (rho < 2e-3 * a) {
+      // close to the axis by the series in ρ: the formula would take equal numbers from each other
+      const s = a * a + z * z,
+        z2 = (z * z) / s,
+        c = (MU0 * I * a * a) / (2 * s * Math.sqrt(s)),
+        c1 = (-3 * c * z) / s,
+        c2 = (c * (15 * z2 - 3)) / s,
+        c3 = (c * z * (45 - 105 * z2)) / (s * s),
+        c4 = (c * (45 - 630 * z2 + 945 * z2 * z2)) / (s * s),
+        p = rho * rho;
+      Bz = c - (p * c2) / 4 + (p * p * c4) / 64;
+      P = -c1 / 2 + (p * c3) / 16;
+      Z = c1 - (p * c3) / 4;
+      D = (-rho * c2) / 2 + (p * rho * c4) / 16;
+    } else {
+      const q = (a + rho) ** 2 + z * z,
+        d = (a - rho) ** 2 + z * z;
+      ellip((4 * a * rho) / q);
+      const Kk = KE[0],
+        Ek = KE[1],
+        c = (MU0 * I) / (2 * Math.PI * Math.sqrt(q)),
+        g = (a * a - rho * rho - z * z) / d,
+        mK = ((Ek * q) / d - Kk) / 2,
+        mE = (Ek - Kk) / 2,
+        u = 1 / rho - (2 * (a + rho)) / q,
+        sum = Kk + g * Ek;
+      Bz = c * sum;
+      P =
+        ((c * z) / (rho * rho)) *
+        (-Kk + ((a * a + rho * rho + z * z) / d) * Ek);
+      Z = -c * z * (sum / q + (2 * (1 + g) * Ek) / d + (2 * (mK + g * mE)) / q);
+      D =
+        c *
+        ((-sum * (a + rho)) / q +
+          ((-2 * rho + 2 * g * (a - rho)) / d) * Ek +
+          (mK + g * mE) * u);
+    }
+    const ex = rho ? x / rho : 1,
+      ey = rho ? y / rho : 0,
+      A = -P - Z;
+    out[0] += P * x;
+    out[1] += P * y;
+    out[2] += Bz;
+    G[0] += ex * ex * A + ey * ey * P;
+    G[1] += ey * ey * A + ex * ex * P;
+    G[2] += Z;
+    G[3] += ex * ey * (A - P);
+    G[4] += ex * D;
+    G[5] += ey * D;
+  }
   /** a flat magnet Br, height h, as n loops round its rim (and round its hole) */
   function diskLoops({ x = 0, z, Br, R, h, hole = 0 }, n = 5) {
     const out = [];
@@ -157,9 +219,10 @@ const Lev = (() => {
       return 2 / (MU0 * this.slab.sigma * this.slab.d);
     }
     /** the field at r of everything but the floater, whose state is s */
-    field(r, s, out = [0, 0, 0], own = true, far = true) {
-      for (const [x, z, a, I] of this.loops) loop(out, r, x, z, a, I);
-      if (this.servo && this.i) {
+    field(r, s, out = [0, 0, 0], own = true, far = true, rings = true) {
+      if (rings)
+        for (const [x, z, a, I] of this.loops) loop(out, r, x, z, a, I);
+      if (rings && this.servo && this.i) {
         const c = this.servo;
         loop(out, r, c.x ?? 0, c.z, c.R, c.N * this.i);
       }
@@ -210,28 +273,19 @@ const Lev = (() => {
       const F = [0, 0, 0],
         { m, slab, mirror: k } = this,
         servo = this.servo && this.i;
-      // rings of current: by a small step to each side
+      const B = (this.ringB ??= [0, 0, 0]);
+      B[0] = B[1] = B[2] = 0;
       if (this.loops.length || servo) {
-        const h = 1e-6,
-          r = [s[0], s[1], s[2]],
-          p = [0, 0, 0],
-          rings = (sign) => {
-            for (const [x, z, a, I] of this.loops)
-              loop(p, r, x, z, a, sign * I);
-            if (servo) {
-              const c = this.servo;
-              loop(p, r, c.x ?? 0, c.z, c.R, sign * c.N * this.i);
-            }
-          };
-        for (let i = 0; i < 3; i++) {
-          p[0] = p[1] = p[2] = 0;
-          r[i] = s[i] + h;
-          rings(1);
-          r[i] = s[i] - h;
-          rings(-1);
-          r[i] = s[i];
-          for (let j = 0; j < 3; j++) F[i] += (m * s[6 + j] * p[j]) / (2 * h);
+        const r = [s[0], s[1], s[2]],
+          G = (this.ringG ??= new Float64Array(6)).fill(0);
+        for (const [x, z, a, I] of this.loops) loopAnd(B, G, r, x, z, a, I);
+        if (servo) {
+          const c = this.servo;
+          loopAnd(B, G, r, c.x ?? 0, c.z, c.R, c.N * this.i);
         }
+        F[0] += m * (G[0] * s[6] + G[3] * s[7] + G[4] * s[8]);
+        F[1] += m * (G[3] * s[6] + G[1] * s[7] + G[5] * s[8]);
+        F[2] += m * (G[4] * s[6] + G[5] * s[7] + G[2] * s[8]);
       }
       // images are dipoles: exactly
       const on = (x, y, z, a, b, c) =>
@@ -269,7 +323,8 @@ const Lev = (() => {
         d[5] += k * (this.hand[1] - s[2]) - 90 * s[5];
       }
       if (this.rigid) return d.fill(0, 6);
-      const B = this.field([s[0], s[1], s[2]], s),
+      const [bx, by, bz] = this.ringB,
+        B = this.field([s[0], s[1], s[2]], s, [bx, by, bz], true, true, false),
         [nx, ny, nz] = [s[6], s[7], s[8]],
         [lx, ly, lz] = [s[9], s[10], s[11]];
       d[6] = (ly * nz - lz * ny) / this.I1;
@@ -466,6 +521,6 @@ const Lev = (() => {
       );
     }
   }
-  return { MU0, World, loop, dipole, ellip, diskLoops };
+  return { MU0, World, loop, loopAnd, dipole, ellip, diskLoops };
 })();
 if (typeof module !== "undefined") module.exports = Lev;

@@ -3471,6 +3471,7 @@ export function solve(A: number[][], b: number[]): number[] | null {
     [b[i], b[piv]] = [b[piv], b[i]];
     for (let r = i + 1; r < n; r++) {
       const f = A[r][i] / A[i][i];
+      if (f === 0) continue;
       for (let c = i; c < n; c++) A[r][c] -= f * A[i][c];
       b[r] -= f * b[i];
     }
@@ -3557,20 +3558,33 @@ export function modes(
     }
     return { base, J };
   };
-  let res = Infinity;
+  let res = Infinity,
+    best = Infinity,
+    since = 0;
   for (let it = 0; it < 60; it++) {
     const { base, J } = jac(q);
     res = Math.max(...base.map(Math.abs));
     if (res < 1e-10) break;
-    const JtJ = J[0].map((_, a) =>
-      J[0].map(
-        (_, b) =>
-          J.reduce((s, row) => s + row[a] * row[b], 0) + (a === b ? 1e-9 : 0)
-      )
-    );
-    const Jtr = J[0].map(
-      (_, a) => -J.reduce((s, row, i) => s + row[a] * base[i], 0)
-    );
+    // A big heap may have no rest state near. Once ten rounds have brought it no closer, it has none
+    if (res < 0.99 * best) {
+      best = res;
+      since = it;
+    } else if (n > 12 && it - since > 10) break;
+    // JᵀJ, from what is not zero: in a big build most parts know nothing of each other
+    const JtJ = base.map((_, a) => {
+      const row = new Array<number>(n).fill(0);
+      row[a] = 1e-9;
+      return row;
+    });
+    const Jtr = new Array<number>(n).fill(0);
+    J.forEach((row, i) => {
+      const at: number[] = [];
+      for (let a = 0; a < n; a++) if (row[a] !== 0) at.push(a);
+      for (const a of at) {
+        Jtr[a] -= row[a] * base[i];
+        for (const b of at) JtJ[a][b] += row[a] * row[b];
+      }
+    });
     const step = solve(JtJ, Jtr);
     if (!step) break;
     for (let i = 0; i < n; i++) q[i] += step[i];

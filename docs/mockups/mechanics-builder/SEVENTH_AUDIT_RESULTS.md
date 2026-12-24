@@ -50,6 +50,24 @@ LONGRUNS
 - **Clear** can be undone for 15 s, and what was read in between is kept too.
 - A hit also says how much energy it took.
 
+## Many copies of one example on a sheet
+
+Share of real time, before and after. Nothing is worked out more coarsely; it is only done with less work.
+
+| On the sheet                                                       | Before | After |
+| ------------------------------------------------------------------ | ------ | ----- |
+| Soft blocks, one sheet, while they land                            | 0.77   | 1.00  |
+| Soft blocks, 4 sheets                                              | 0.4    | 0.6   |
+| Magnetic levitation, 6 sheets                                      | 0.52   | 0.97  |
+| 8 walking robots                                                   | 0.82   | 1.00  |
+| 8 arms that sort                                                   | 0.62   | 0.99  |
+| 24 bridges (864 parts), 12 slits, 12 rovers, 6 sheets of lightning | 1.00   | 1.00  |
+
+- **A fault found on the way**: two soft blocks that leaned on each other could be thrown apart at 400 m/s. The push between them was mass over step length squared, so a very short step at the end of a frame made it enormous. It is now the same at every step length.
+- Rubbing near rest made the solver swing to and fro without end. It now finds the way a thing rubs as an unknown of its own (primal-dual Newton, after Chan, Golub and Mulet): the worst step takes 8 solutions, not 297, with the same answer.
+- The pull between a magnet and a ring of current uses the exact slope of the field in place of a difference of two fields.
+- Changing something in a heap of 80 balls takes 0.23 s, not 1.6 s. The heap keeps real time, but at about 23 pictures a second.
+
 ## Other things from the review
 
 - **Its own tones** shows how a frame moves at each tone, much larger and slower than it is.

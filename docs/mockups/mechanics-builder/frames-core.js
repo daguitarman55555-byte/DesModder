@@ -247,7 +247,7 @@ const FrameCore = (() => {
         k = 2 * list.length,
         C = new Float64Array(k * k),
         r = new Float64Array(n),
-        q = 2 / (this.hA * this.hA);
+        q = 2 / (this.keptH * this.keptH);
       for (let c = 0; c < k; c++) {
         const i = list[c >> 1],
           x = c & 1;
@@ -363,7 +363,7 @@ const FrameCore = (() => {
       this.hA = h;
       if (!n) return true;
       x0.set(x1);
-      const floors = world.floors ?? [];
+      const floors = this.near(world.floors ?? [], h);
       for (let i = 0; i < N2; i++)
         if (nodes[i >> 1].hold !== 2) x1[i] += h * v[i];
       // a support that a hand carries along, at no more than 3 m/s
@@ -403,7 +403,8 @@ const FrameCore = (() => {
       // vanish is worked out anew each round, so an old matrix gives the same answer; it only takes
       // more rounds, each far cheaper. Once they close in by less than five times, it is renewed
       const soft = this.tris.length && !this.sticks.length;
-      this.kept = soft && this.keptH === h;
+      this.kept = soft && abs(this.keptH / h - 1) < 0.08;
+      this.fresh = 0;
       for (let it = 0; it < (soft ? 24 : 14); it++) {
         this.round = it;
         const mh = 2 / (h * h);
@@ -474,11 +475,14 @@ const FrameCore = (() => {
         if (old) {
           // what is still wrong is at most this
           const q = it ? big / last : 1;
-          if (big < 1e-11 || (q < 0.2 && big * q < 1e-11)) {
+          if (big < 1e-10 || (q < 0.2 && big * q < 1e-10)) {
             last = 0;
             break;
           }
-          if (it && q > 0.2) this.kept = false;
+          if (it && q > 0.2) {
+            this.kept = false;
+            this.fresh = it + 1;
+          }
           last = big;
           continue;
         }
@@ -490,7 +494,14 @@ const FrameCore = (() => {
           last = 0;
           break;
         }
-        if (soft && it && big < 0.3 * last) this.kept = true;
+        // where it rubs, an old matrix will do only once the slip is known to a part of 2 mm/s
+        if (
+          soft &&
+          it &&
+          big < 0.3 * last &&
+          (big < 2e-4 * h || !nodes.some((p) => p.down))
+        )
+          this.kept = true;
         last = big;
       }
       if (last > 1e-7 && deep < 6) return "again";
@@ -501,10 +512,56 @@ const FrameCore = (() => {
       this.t += h;
       return true;
     }
+    /** how far from its diagonal the mass has anything: nowhere in a soft body, whose nodes carry it */
+    reach() {
+      const { M, n, w, b } = this;
+      let m = 0;
+      for (let i = 0; i < n; i++)
+        for (let c = 0; c < w; c++) if (M[i * w + c]) m = max(m, abs(c - b));
+      return m;
+    }
+    /** the floors it could touch in this step: near its box, a little larger than it moves */
+    near(floors, h) {
+      const { x1, v, nodes } = this;
+      if (floors.length < 3) return floors;
+      let l = 1e300,
+        r = -1e300,
+        d = 1e300,
+        u = -1e300,
+        far = 0;
+      for (let i = 0; i < nodes.length; i++) {
+        const x = x1[2 * i],
+          y = x1[2 * i + 1];
+        if (x < l) l = x;
+        if (x > r) r = x;
+        if (y < d) d = y;
+        if (y > u) u = y;
+        far = max(
+          far,
+          h * (abs(v[2 * i]) + abs(v[2 * i + 1])),
+          nodes[i].R ?? 0
+        );
+      }
+      far = 2 * far + 0.05;
+      const cx = (l + r) / 2,
+        cy = (d + u) / 2,
+        a = (r - l) / 2 + far,
+        c = (u - d) / 2 + far;
+      return floors.filter((F) => {
+        const up = F.nx * cx + F.ny * cy - F.d,
+          on = F.ny * cx - F.nx * cy;
+        return (
+          up < abs(F.nx) * a + abs(F.ny) * c &&
+          on + abs(F.ny) * a + abs(F.nx) * c > F.lo &&
+          on - abs(F.ny) * a - abs(F.nx) * c < F.hi
+        );
+      });
+    }
     /** r −= M (2/h²)(x₁ − x₀ − h v₀), row by row of the band */
     inertia(h) {
       const { M, r, n, w, b, d, e, x0, x1, v, nodes } = this,
         u = (this.u ??= new Float64Array(n)),
+        m = (this.wideM ??= this.reach()),
         q = 2 / (h * h);
       for (let i = 0; i < nodes.length; i++) {
         const dx = x1[2 * i] - x0[2 * i] - h * v[2 * i],
@@ -517,7 +574,7 @@ const FrameCore = (() => {
       }
       for (let i = 0; i < n; i++) {
         let s = 0;
-        for (let j = max(0, i - b), t = min(n - 1, i + b); j <= t; j++)
+        for (let j = max(0, i - m), t = min(n - 1, i + m); j <= t; j++)
           s += M[i * w + j - i + b] * u[j];
         r[i] -= s;
       }
@@ -787,12 +844,27 @@ const FrameCore = (() => {
         vt = (-ny * ux + nx * uy) / h,
         slip = hypot(vt, 2e-3),
         // rubbing μN against the slip, smooth through rest
-        s1 = (F.mu * vt) / slip,
-        // first by the chord, which never overshoots; close by, by the true slope
-        T =
-          ((F.mu * N) / slip / h) * (this.round % 6 < 3 ? 1 : 4e-6 / slip ** 2),
+        w = vt / slip,
+        s1 = F.mu * w,
+        // Which way it rubs is found beside the place, as an unknown of its own held within ±1 (the
+        // primal-dual Newton of Chan, Golub and Mulet). The slope then goes by itself from the
+        // chord, which never overshoots, to the true one. The force is the same with any slope
+        at =
+          (this.rub ??= new WeakMap()).get(F) ??
+          new Float64Array(3 * this.nodes.length),
+        o = 3 * i,
+        dual =
+          this.round > this.fresh && at[o + 2]
+            ? max(-1, min(1, at[o] + at[o + 2] * (vt - at[o + 1])))
+            : 0,
+        rise = max(0, 1 - dual * w) / slip,
+        T = (F.mu * N * rise) / h,
         tx = -ny,
         ty = nx;
+      this.rub.set(F, at);
+      at[o] = w;
+      at[o + 1] = vt;
+      at[o + 2] = rise;
       f[2 * i] += N * (nx - s1 * tx);
       f[2 * i + 1] += N * (ny - s1 * ty);
       this.addK(

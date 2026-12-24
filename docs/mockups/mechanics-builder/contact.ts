@@ -106,7 +106,13 @@ export const ROPE_K = 6e4;
  * solved once for a; then D = a/v₀ gives exactly e at any speed v₀.
  */
 const solved = new Map<number, number>();
+// a heap is of one stuff or two: most asks are for what was asked just before
+let asked = NaN,
+  told = 0;
 export function hitDamping(e: number): number {
+  return e === asked ? told : (told = findDamping((asked = e)));
+}
+function findDamping(e: number): number {
   // 1 loses nothing. Below 0.01 the damping would have no end: a hundredth of the speed is the least
   if (e >= 1) return 0;
   e = Math.max(0.01, e);

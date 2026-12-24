@@ -531,6 +531,7 @@ const RobotCore = (() => {
       this.sight = []; // and all that an eye can see of them
       this.t = 0;
       this.rounds = 40;
+      this.lent = [];
     }
     /** one row of the contact equations: along (nx, ny) at (x, y), or a twist */
     row(A, B, x, y, nx, ny, twist) {
@@ -539,7 +540,7 @@ const RobotCore = (() => {
         if (b.still || !b.tree.n) return null;
         if (b.push) return b.push(x, y, nx, ny, s, twist);
         const T = b.tree,
-          J = new Float64Array(T.n),
+          J = this.lend(T.n),
           rx = x - b.X,
           ry = y - b.Y,
           w = twist ? 1 : rx * ny - ry * nx;
@@ -555,20 +556,169 @@ const RobotCore = (() => {
           : [a, b].filter(Boolean);
       return this.finish(R, parts);
     }
+    /** an array for this step alone; the next step takes it again */
+    lend(n) {
+      const P = (this.lent[n] ??= { at: 0, all: [] });
+      return (P.all[P.at++] ??= new Float64Array(n));
+    }
     finish(R, parts) {
       R.p = parts.map(([T, J]) => {
-        const W = J.slice();
+        const W = this.lend(T.n);
+        W.set(J);
         T.solve(W);
         for (let i = 0; i < T.n; i++) R.k += J[i] * W[i];
         return { v: T.v, J, W, n: T.n, sum: T.J };
       });
       return R;
     }
+    /** the contacts in groups that have no moving thing in common: each group settles by itself */
+    apart(rows) {
+      const root = new Map(),
+        top = (v) => {
+          let u = v;
+          while (root.get(u) !== u) u = root.get(u);
+          root.set(v, u);
+          return u;
+        };
+      for (const R of rows)
+        for (const s of R.p) if (!root.has(s.v)) root.set(s.v, s.v);
+      if (root.size < 2) return [rows];
+      for (const { p } of rows)
+        if (p.length > 1) root.set(top(p[0].v), top(p[1].v));
+      const out = new Map();
+      for (const R of rows) {
+        if (!R.p.length) continue;
+        const u = top(R.p[0].v),
+          L = out.get(u);
+        L ? L.push(R) : out.set(u, [R]);
+      }
+      return out.values();
+    }
+    /** the pushes one after another, each against the speeds that the others left */
+    round(rows) {
+      for (let it = 0; it < this.rounds; it++) {
+        let most = 0;
+        for (let r = 0; r < rows.length; r++) {
+          const R = rows[r];
+          if (!R.k) continue;
+          let v = 0;
+          for (const s of R.p) {
+            const { J, n } = s,
+              u = s.v;
+            for (let i = 0; i < n; i++) v += J[i] * u[i];
+          }
+          let l = R.l + ((R.want ?? 0) - v) / R.k;
+          if (R.N) {
+            const top = R.mu * R.N.l;
+            l = l > top ? top : l < -top ? -top : l;
+          } else if (l < 0) l = 0;
+          const d = l - R.l;
+          if (!d) continue;
+          R.l = l;
+          most = max(most, d * d * R.k);
+          for (const s of R.p) {
+            const { W, n } = s,
+              u = s.v;
+            for (let i = 0; i < n; i++) u[i] += W[i] * d;
+          }
+        }
+        if (most < 1e-14) break;
+        this.last = it;
+      }
+    }
+    /**
+     * The same rounds with the speeds of the joints left out. How much push r changes the speed at
+     * contact k is worked out once, G = Jₖ M⁻¹ Jᵣᵀ, and the rounds then go by these numbers alone.
+     * Pays when a robot has more joints than contacts; else it says so and round() does it.
+     */
+    agree(rows) {
+      const m = rows.length,
+        on = new Map();
+      let plain = 0,
+        short = 0;
+      for (let r = 0; r < m; r++) {
+        if (!rows[r].k) continue;
+        for (const s of rows[r].p) {
+          let L = on.get(s.v);
+          if (!L) on.set(s.v, (L = []));
+          L.push(r, s);
+          plain += 2 * s.n;
+        }
+      }
+      for (const L of on.values()) short += (L.length * L.length) / 4;
+      if (!m || short > 0.6 * plain) return false;
+      const from = new Int32Array(m + 1),
+        who = new Int32Array(short),
+        G = new Float64Array(short),
+        v = new Float64Array(m),
+        was = new Float64Array(m);
+      let at = 0;
+      for (let r = 0; r < m; r++) {
+        const R = rows[r];
+        from[r] = at;
+        was[r] = R.l;
+        if (!R.k) continue;
+        for (const s of R.p) {
+          const { J, W, n } = s,
+            u = s.v,
+            L = on.get(u);
+          for (let i = 0; i < n; i++) v[r] += J[i] * u[i];
+          for (let c = 0; c < L.length; c += 2) {
+            const K = L[c + 1].J;
+            let g = 0;
+            for (let i = 0; i < n; i++) g += K[i] * W[i];
+            who[at] = L[c];
+            G[at++] = g;
+          }
+        }
+      }
+      from[m] = at;
+      for (let it = 0; it < this.rounds; it++) {
+        let most = 0;
+        for (let r = 0; r < m; r++) {
+          const R = rows[r];
+          if (!R.k) continue;
+          let l = R.l + ((R.want ?? 0) - v[r]) / R.k;
+          if (R.N) {
+            const top = R.mu * R.N.l;
+            l = l > top ? top : l < -top ? -top : l;
+          } else if (l < 0) l = 0;
+          const d = l - R.l;
+          if (!d) continue;
+          R.l = l;
+          most = max(most, d * d * R.k);
+          for (let c = from[r], e = from[r + 1]; c < e; c++)
+            v[who[c]] += G[c] * d;
+        }
+        if (most < 1e-14) break;
+        this.last = it;
+      }
+      for (let r = 0; r < m; r++) {
+        const d = rows[r].l - was[r];
+        if (d)
+          for (const { W, v: u, n } of rows[r].p)
+            for (let i = 0; i < n; i++) u[i] += W[i] * d;
+      }
+      return true;
+    }
     step(h) {
+      for (const P of this.lent) if (P) P.at = 0;
       const all = [];
       for (const T of this.trees) {
         T.place();
-        for (const b of T.bodies) all.push(b);
+        // the box round all of it: two that are apart need no look at their parts
+        T.from = all.length;
+        T.l = T.d = 1e300;
+        T.r = T.u = -1e300;
+        for (const b of T.bodies) {
+          all.push(b);
+          const e = b.reach + 0.02 + h * (abs(b.vx ?? 0) + abs(b.vy ?? 0));
+          T.l = min(T.l, b.X - e);
+          T.r = max(T.r, b.X + e);
+          T.d = min(T.d, b.Y - e);
+          T.u = max(T.u, b.Y + e);
+        }
+        T.to = all.length;
       }
       // speeds before, for bounces
       const speed = (b, x, y, nx, ny) =>
@@ -627,7 +777,19 @@ const RobotCore = (() => {
           for (const T of this.guests) for (const b of T.bodies) pair(A, b);
         }
         for (let j = i + 1; j < all.length; j++) {
-          const B = all[j];
+          const B = all[j],
+            S = B.tree;
+          if (
+            S !== A.tree &&
+            j === S.from &&
+            (S.l > A.tree.r ||
+              S.r < A.tree.l ||
+              S.d > A.tree.u ||
+              S.u < A.tree.d)
+          ) {
+            j = S.to - 1;
+            continue;
+          }
           if (B.ghost) continue;
           if (A.tree === B.tree) {
             // neighbours are joined by their joint; what was drawn over each other passes
@@ -699,35 +861,7 @@ const RobotCore = (() => {
           for (const s of R.p)
             for (let i = 0; i < s.n; i++) s.v[i] += s.W[i] * R.l;
       // every push depends on the others: go round until they agree
-      for (let it = 0; it < this.rounds; it++) {
-        let most = 0;
-        for (let r = 0; r < rows.length; r++) {
-          const R = rows[r];
-          if (!R.k) continue;
-          let v = 0;
-          for (const s of R.p) {
-            const { J, n } = s,
-              u = s.v;
-            for (let i = 0; i < n; i++) v += J[i] * u[i];
-          }
-          let l = R.l + ((R.want ?? 0) - v) / R.k;
-          if (R.N) {
-            const top = R.mu * R.N.l;
-            l = l > top ? top : l < -top ? -top : l;
-          } else if (l < 0) l = 0;
-          const d = l - R.l;
-          if (!d) continue;
-          R.l = l;
-          most = max(most, d * d * R.k);
-          for (const s of R.p) {
-            const { W, n } = s,
-              u = s.v;
-            for (let i = 0; i < n; i++) u[i] += W[i] * d;
-          }
-        }
-        if (most < 1e-14) break;
-        this.last = it;
-      }
+      for (const own of this.apart(rows)) if (!this.agree(own)) this.round(own);
       for (const c of this.touch) {
         next.set(c.key, [c.N.l, c.F.l, c.R?.l]);
         c.fn = c.N.l / h;

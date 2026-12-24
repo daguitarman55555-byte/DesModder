@@ -630,7 +630,7 @@ const Frames = (() => {
       }
       const n = Math.max(1, Math.ceil(due * 240 - 1e-9));
       for (let i = 0; i < n && !cut; i++) {
-        push(soft, due / n);
+        push(soft);
         for (const [B] of soft) {
           const h = Math.min(due / n, B.owe);
           if (h < 1e-9) continue;
@@ -707,7 +707,7 @@ const Frames = (() => {
     if (!list.length) return;
     const W = world(),
       soft = env.collide ? touching().filter(([B]) => list.includes(B)) : [];
-    if (soft.length) push(soft, h);
+    if (soft.length) push(soft);
     for (const B of list) {
       const f = pushed.get(B);
       if (f) {
@@ -743,15 +743,47 @@ const Frames = (() => {
     return all.filter((p) => all.some((q) => q !== p && near(p[2], q[2])));
   }
   /** a corner that is inside another block is pushed out of its nearest side, and rubs */
-  function push(soft, h) {
+  // How hard, for each kg and m (s⁻²), and how much it loses (s⁻¹). It must not hang on the length
+  // of the step: with h⁻² the short step that ends a frame threw two blocks apart at 400 m/s
+  const STIFF = 7000,
+    LOSS = 36;
+  function push(soft) {
     for (const [B] of soft) (B.ext ??= new Float64Array(B.x1.length)).fill(0);
-    for (const [A, ra] of soft)
-      for (const [B, rb] of soft) {
-        if (A === B) continue;
+    const boxes = soft.map(([B, ring]) => {
+      const X = B.x1;
+      let l = 1e300,
+        r = -1e300,
+        d = 1e300,
+        u = -1e300;
+      for (const i of ring) {
+        const x = X[2 * i],
+          y = X[2 * i + 1];
+        if (x < l) l = x;
+        if (x > r) r = x;
+        if (y < d) d = y;
+        if (y > u) u = y;
+      }
+      return [l, r, d, u];
+    });
+    for (let m = 0; m < soft.length; m++)
+      for (let n = 0; n < soft.length; n++) {
+        const [A, ra] = soft[m],
+          [B, rb] = soft[n],
+          [l, r, d0, u0] = boxes[n],
+          near = boxes[m];
+        if (
+          A === B ||
+          near[1] < l ||
+          near[0] > r ||
+          near[3] < d0 ||
+          near[2] > u0
+        )
+          continue;
         const X = B.x1;
         for (const i of ra) {
           const x = A.x1[2 * i],
             y = A.x1[2 * i + 1];
+          if (x < l || x > r || y < d0 || y > u0) continue;
           let inside = false,
             best = null;
           for (let k = 0; k < rb.length; k++) {
@@ -778,14 +810,12 @@ const Frames = (() => {
             nx = px / d,
             ny = py / d,
             m = Math.min(A.mass[i], B.mass[a], B.mass[b]),
-            k = (0.12 * m) / (h * h),
+            k = m * STIFF,
             vx = A.v[2 * i] - (1 - u) * B.v[2 * a] - u * B.v[2 * b],
             vy = A.v[2 * i + 1] - (1 - u) * B.v[2 * a + 1] - u * B.v[2 * b + 1],
-            N = Math.max(0, k * d - ((0.15 * m) / h) * (vx * nx + vy * ny)),
+            N = Math.max(0, k * d - m * LOSS * (vx * nx + vy * ny)),
             vt = -vx * ny + vy * nx,
-            T =
-              -Math.sign(vt) *
-              Math.min(0.5 * N, ((0.15 * m) / h) * Math.abs(vt)),
+            T = -Math.sign(vt) * Math.min(0.5 * N, m * LOSS * Math.abs(vt)),
             fx = N * nx - T * ny,
             fy = N * ny + T * nx;
           A.ext[2 * i] += fx;

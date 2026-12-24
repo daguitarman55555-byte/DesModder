@@ -244,6 +244,35 @@ async function bench(b) {
     is("  with no step missing between", s.gap, 1, 0.01);
     is("  and x = cos 2t in all of them", s.far, 0, 1e-9);
   }
+  {
+    // two soft blocks slide down and lean on one another, with frames of uneven length: the
+    // short step that ends such a frame once threw them apart at 400 m/s
+    const s = await p.evaluate(() => {
+      loadPreset("Soft blocks and slopes");
+      playing = false;
+      const seen = new Set(),
+        P = FrameCore.Body.prototype,
+        step = P.step;
+      let most = 0,
+        k = 7;
+      P.step = function (h, W, deep = 0) {
+        seen.add(this);
+        const ok = step.call(this, h, W, deep);
+        if (!deep) for (const v of this.v) most = Math.max(most, Math.abs(v));
+        return ok;
+      };
+      for (let t = 0; t < 12; ) {
+        k = (k * 16807) % 2147483647;
+        const dt = k % 5 ? 1 / 60 : 1e-5 + (k % 997) / 5e4;
+        Frames.step(dt);
+        t += dt;
+      }
+      P.step = step;
+      return { most, bad: [...seen].filter((B) => B.bad).length, n: seen.size };
+    });
+    is("soft blocks that meet: all of them whole", s.n - s.bad, 3, 0);
+    is("  none faster than 12 m/s", s.most < 12 ? 1 : 0, 1, 0);
+  }
   await p.close();
 }
 async function levels(b) {
