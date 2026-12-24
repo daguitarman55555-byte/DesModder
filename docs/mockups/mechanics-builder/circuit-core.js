@@ -78,7 +78,7 @@ const Circuit = (() => {
       group: "Sources",
       props: {
         area: num("area", "cm²", 100, 0.01),
-        eta: num("light turned into charge", "", 0.9),
+        eta: num("light turned into charge", "", 0.9, 0, 1),
         cells: num("cells in series", "", 10, 1),
         r: num("series resistance", "Ω", 0.2, 1e-3),
       },
@@ -109,7 +109,7 @@ const Circuit = (() => {
       props: {
         area: num("area", "cm²", 1, 1e-4),
         gap: num("distance from the tube", "cm", 1, 0.01),
-        eta: num("electrons per photon", "", 0.6, 0),
+        eta: num("electrons per photon", "", 0.6, 0, 1),
         cells: num("cells in series", "", 1, 1),
         r: num("series resistance", "Ω", 10, 1e-3),
       },
@@ -1191,6 +1191,9 @@ const Circuit = (() => {
   };
   const expo = (x) => (x > 80 ? Math.exp(80) * (1 + x - 80) : Math.exp(x));
 
+  /** what a square of its state is worth, in half joules: C for a volt, L for an ampere */
+  const worth = (c) => (c.type === "capacitor" ? c.props.C : c.props.L);
+
   class Board {
     /**
      * comps: { id, type, props, S?, closed? }; wires: [[id, pin], [id, pin]].
@@ -1259,12 +1262,18 @@ const Circuit = (() => {
       for (const c of this.comps) {
         for (const net of c.n) if (net) of(net).comps.add(c);
       }
+      // with no ground, the − of a source is called zero volts, as on paper
+      const low = new Map();
+      for (const type of ["battery", "ac", "solar", "teg"])
+        for (const c of this.comps)
+          if (c.type === type && c.n[1] && !low.has(root(c.n[1])))
+            low.set(root(c.n[1]), c.n[1]);
       for (let i = 1; i < next; i++) {
         const I = of(i);
         // a gate's input leaks a little to ground, which also fixes the zero
         if ([...I.comps].some((c) => DEV[c.type])) I.grounded = true;
-        // a floating island: its first net is called zero volts
-        if (!I.grounded && !I.zero) {
+        // a floating island without a source: its first net
+        if (!I.grounded && !I.zero && i === (low.get(root(i)) ?? i)) {
           I.zero = i;
           continue;
         }
@@ -1300,6 +1309,7 @@ const Circuit = (() => {
       }
       this.solved = this.islands.filter((I) => !I.logic && I.n);
       this.gates = this.comps.filter((c) => DEV[c.type]);
+      this.rods = this.comps.filter((c) => c.type === "spike");
       this.rest = this.comps.filter(
         (c) =>
           !DEV[c.type] &&
@@ -1359,7 +1369,8 @@ const Circuit = (() => {
         if (!this.plain[i] && this.fan[i].length) this.mixed.push(i);
       for (const I of this.solved)
         I.tri = I.comps.some((c) => ["tri", "rom", "ram"].includes(c.type));
-      this.dyn = this.slow = undefined;
+      this.dyn = this.slow = this.turning = this.acs = undefined;
+      this.feeds = undefined;
       this.jump = true;
       this.flat();
       for (const c of this.gates) this.wake(c);
@@ -1669,7 +1680,8 @@ const Circuit = (() => {
                 break;
               }
               case "teg": {
-                const E = c.props.S * (S.T - (S.air ?? 300));
+                // kept: it warms on after this, and its current is the one that was solved
+                const E = (S.E = c.props.S * (S.T - (S.air ?? 300)));
                 G(a, b, 1 / c.props.r, -E / c.props.r);
                 break;
               }
@@ -1697,9 +1709,12 @@ const Circuit = (() => {
               case "pump":
               case "windmill":
               case "turbine": {
+                // its own flywheel turns in the same step, so a light one cannot run away:
+                // ω = ω₀ + sKi, with s and ω₀ from Jω' = Ki + T − bω
                 const { L, R, K } = c.props,
-                  k = 1 + (dh * R) / L;
-                G(a, b, dh / L / k, (y - (dh * K * S.om) / L) / k);
+                  [w0, s] = this.shaft(c, dh),
+                  k = 1 + (dh * (R + K * K * s)) / L;
+                G(a, b, dh / L / k, (y - (dh * K * w0) / L) / k);
                 break;
               }
               case "bar": {
@@ -1900,6 +1915,14 @@ const Circuit = (() => {
         }
       }
     }
+    /** a machine's speed as ω₀ + sKi after dh; S.own is its own flywheel, if nothing else holds it */
+    shaft(c, dh) {
+      const { S, props: p } = c,
+        o = S.own;
+      if (!o) return [S.om, 0];
+      const s = dh / (o.J + dh * p.b);
+      return [s * ((o.J * S.omBase) / dh + o.T), s];
+    }
     nvt(c) {
       if (isCell(c)) return 1.3 * VT * c.props.cells;
       if (c.type === "led" || c.type === "laserd") return 2 * VT;
@@ -1964,7 +1987,10 @@ const Circuit = (() => {
         case "pockels":
           return 1e-9; // crystals: they take a voltage and hardly any current
         case "ldr":
-          return 1 / (p.R10 * Math.max(1e-4, this.light(c)) ** -p.a);
+          return Math.max(
+            1e-12,
+            Math.min(1e6, Math.max(1e-4, this.light(c)) ** p.a / p.R10)
+          );
       }
       return 0;
     }
@@ -2093,7 +2119,7 @@ const Circuit = (() => {
         case "ac":
           return (v - this.emf(c, this.t)) / p.r;
         case "teg":
-          return (v - p.S * (S.T - (S.air ?? 300))) / p.r;
+          return (v - (S.E ?? v)) / p.r;
         case "capacitor":
           return p.C * S.f;
         case "bar":
@@ -2132,7 +2158,7 @@ const Circuit = (() => {
       const dyn = (this.dyn ??= this.comps.filter((c) => c.S.y !== undefined));
       this.cuts ??= 1;
       const n = this.cuts;
-      this.off = 0;
+      this.off = this.lost = 0;
       if (n === 1) this.one(h);
       else {
         const began = performance.now();
@@ -2145,14 +2171,25 @@ const Circuit = (() => {
         const each = (performance.now() - began) / 1000 / n;
         this.cost = this.cost ? this.cost + (each - this.cost) / 30 : each;
       }
-      if (!dyn.length) return;
+      // a source needs its steps too, also where nothing is held that would show an error
+      let beat = 0;
+      for (const c of (this.acs ??= this.comps.filter((c) => c.type === "ac")))
+        beat = Math.max(beat, 24 * c.props.f * h);
+      if (!dyn.length && beat <= 1 && n === 1) return;
       const most = Math.max(
           1,
           Math.min(4096, ((this.room ?? Infinity) * h) / (this.cost ?? 2e-5))
         ),
         // the error of a step goes as its length cubed
-        want = n * Math.cbrt(this.off / ERR);
-      this.behind = want > 2 * most;
+        want = Math.max(beat, n * Math.cbrt(this.off / ERR));
+      // maybe too quick to be followed: it has all the steps there is time for, and each still
+      // leaves out enough to see, of something that holds a share of the energy that counts.
+      // circuit-notes.js asks the circuit itself whether that is a swing
+      this.behind =
+        want > 2 * most &&
+        n >= most / 2 &&
+        (this.lost > 2e-3 || beat > 2 * most);
+      this.finest = most / h; // steps a second, at best
       if (n > most) this.cuts = Math.max(1, n / 2);
       else if (want > n) {
         this.calm = 0;
@@ -2236,19 +2273,31 @@ const Circuit = (() => {
             S = c.S;
           if (c.type === "capacitor") S.yn = y1(c);
           else {
-            const R = p.R ?? p.r ?? 0,
-              e = p.K ? p.K * S.om : 0;
+            const [w0, s] = p.K ? this.shaft(c, dh) : [0, 0],
+              e = p.K ? p.K * w0 : 0,
+              R = (p.R ?? p.r ?? 0) + (p.K ? p.K * p.K * s : 0);
             S.yn = (a + (dh * (this.v(c) - e)) / p.L) / (1 + (dh * R) / p.L);
+            if (S.own) S.omn = w0 + s * p.K * S.yn;
           }
           S.fn = (S.yn - a) / dh;
         }
       };
-      const meters = this.meters;
-      // the power as it was when the last step was solved; after a switch, or
-      // on the first step, the power that holds from now on
-      const P0 = this.jump ? null : this.P1;
-      if (this.jump) {
+      const meters = this.meters,
+        turning = (this.turning ??= dyn.filter((c) => SPINS.has(c.type)));
+      for (const c of turning)
+        if (!!c.S.own !== !!c.S.held) {
+          // it was joined to a machine, or let go
+          c.S.held = !!c.S.own;
+          for (const I of this.solved) I.dirty = true;
+        }
+      this.rush = this.slip = 0;
+      // energy goes by the method's own weights: what it held at the start, between and at the
+      // end of the step; after a switch, what holds from now on
+      if (meters) this.book(this.jump ? 0 : B0 * h);
+      const first = this.jump;
+      if (first) {
         for (const c of dyn) base.set(c, c.S.y);
+        for (const c of turning) c.S.omBase = c.S.om;
         this.t += h;
         this.stage(h, this.t, base);
         // a coil's current cannot stop at once: the gap that opened breaks down
@@ -2264,26 +2313,69 @@ const Circuit = (() => {
           this.stage(h, this.t, base);
         }
         read(h);
-        for (const c of dyn) c.S.bar = c.S.yn;
+        for (const c of dyn) {
+          c.S.bar = c.S.yn;
+          // a rush quicker than the step (a capacitor switched onto another) still leaves its
+          // heat: what coils and capacitors gave and the powers at the end do not show
+          this.rush += 0.5 * worth(c) * (c.S.yn - c.S.y) ** 2;
+        }
+        for (const { S } of turning)
+          if (S.own) this.slip += 0.5 * S.own.J * (S.omn - S.om) ** 2;
         this.jump = false;
         for (const I of this.solved) I.dirty = true;
       } else {
         const d = D * h;
         for (const c of dyn) base.set(c, c.S.y + d * c.S.f);
+        for (const { S, props: p } of turning)
+          if (S.own)
+            S.omBase =
+              S.om + (d * (p.K * S.y + S.own.T - p.b * S.om)) / S.own.J;
         this.stage(d, this.t + GAMMA * h, base);
         read(d);
         const k1 = 1 / (GAMMA * (2 - GAMMA)),
           k0 = ((1 - GAMMA) * (1 - GAMMA)) / (GAMMA * (2 - GAMMA));
         for (const c of dyn) {
           c.S.fm = c.S.fn;
+          c.S.ym = c.S.yn;
           c.S.bar = B0 * (c.S.y + c.S.yn);
           base.set(c, k1 * c.S.yn - k0 * c.S.y);
+        }
+        for (const { S } of turning)
+          if (S.own) S.omBase = k1 * S.omn - k0 * S.om;
+        if (meters) {
+          const t = this.t;
+          this.t += GAMMA * h;
+          for (const { S } of dyn) [S.y, S.yn] = [S.yn, S.y];
+          for (const { S } of turning) if (S.own) [S.om, S.omn] = [S.omn, S.om];
+          this.Pm = this.power();
+          this.book(B0 * h, this.Pm);
+          for (const { S } of dyn) [S.y, S.yn] = [S.yn, S.y];
+          for (const { S } of turning)
+            if (S.own) {
+              [S.om, S.omn] = [S.omn, S.om];
+              S.omm = S.omn;
+            }
+          this.t = t;
         }
         this.t += h;
         this.stage(d, this.t, base);
         read(d);
+        for (const { S, props: p } of turning)
+          if (S.own) {
+            const push = (y, w) => w * (p.K * y + S.own.T - p.b * w);
+            this.slip +=
+              h *
+                (B0 * (push(S.y, S.om) + push(S.ym, S.omm ?? S.om)) +
+                  D * push(S.yn, S.omn)) -
+              0.5 * S.own.J * (S.omn ** 2 - S.om ** 2);
+          }
+        let full = 0;
         for (const c of dyn) {
           const S = c.S;
+          this.rush +=
+            worth(c) *
+            (h * (B0 * (S.y * S.f + S.ym * S.fm) + D * S.yn * S.fn) -
+              0.5 * (S.yn ** 2 - S.y ** 2));
           S.bar += D * S.yn;
           // what this step leaves out (Bank and others, 1985), of the most there has been lately
           S.top = Math.max(
@@ -2299,17 +2391,25 @@ const Circuit = (() => {
               )) /
             S.top;
           if (e > this.off) this.off = e;
+          const U = worth(c) * S.top ** 2;
+          if (U > full) full = U;
+          if (e > this.lost && U > 1e-4 * (this.full ?? 0)) this.lost = e;
         }
+        this.full = full;
       }
       for (const c of dyn) {
         c.S.y = c.S.yn;
         c.S.f = c.S.fn;
       }
+      for (const { S } of turning) if (S.own) S.om = S.omn;
       // before heat and arcs change the resistances these currents belong to
-      this.P1 = meters ? this.power() : null;
+      if (meters) {
+        this.P1 = this.power();
+        this.book(first ? h : D * h);
+        this.settle();
+      }
       this.after(h);
       if (this.warm.length) this.heatBars(h);
-      if (meters) this.book(P0 ?? this.P1, h);
     }
     /** what heat, switches and nuclei do after a step */
     after(h) {
@@ -2385,10 +2485,13 @@ const Circuit = (() => {
                 : p.heat * 0.5 ** (S.age / (p.life * 3.15576e7)),
               i = -this.current(c),
               Tc = S.air ?? 300;
-            // Peltier heat S T i leaves the hot side, half the Joule heat returns
+            // Peltier heat S T i leaves the hot side, half the Joule heat returns; a warmer joint
+            // loses more, and drives more current: taken along, so that no step is too long
+            const more = p.k + p.S * i + (p.S * (p.S * S.T - i * p.r)) / p.r;
             S.T +=
-              (h / p.Ch) *
-              (heat - p.k * (S.T - Tc) - p.S * S.T * i + 0.5 * i * i * p.r);
+              ((h / p.Ch) *
+                (heat - p.k * (S.T - Tc) - p.S * S.T * i + 0.5 * i * i * p.r)) /
+              (1 + (h / p.Ch) * Math.max(0, more));
             // the cold side gives the air what came through and was not made into current
             S.shed =
               (S.shed ?? 0) +
@@ -2445,7 +2548,7 @@ const Circuit = (() => {
           src -= this.emf(c, this.t) * i;
           heat += p.r * i * i;
         } else if (c.type === "teg") {
-          src -= p.S * (S.T - (S.air ?? 300)) * i;
+          src -= (S.E ?? 0) * i;
           heat += p.r * i * i;
         } else if (isCell(c)) src -= v * i;
         else if (c.type === "capacitor") continue;
@@ -2470,13 +2573,49 @@ const Circuit = (() => {
         }
         S.q = heat - was;
       }
+      // what lightning drives into a rod, against the rod's own voltage
+      for (const c of this.rods) src += (c.S.I ?? 0) * this.V[c.n[0]];
+      // a gate's output is 0 or 5 V behind 100 Ω, and what it drives takes its power from there
+      for (const [net, S, k] of (this.feeds ??= this.outlets())) {
+        const o = S.out[k];
+        if (o === LETGO) continue;
+        const E = VDD * (o ?? 0),
+          i = (E - this.V[net]) / ROUT;
+        src += E * i;
+        heat += ROUT * i * i;
+      }
       return [src, heat, shaft];
     }
-    book(P0, h) {
-      const P1 = this.P1,
-        W = (this.W ??= [0, 0, 0]);
-      for (let k = 0; k < 3; k++) W[k] += (h * (P0[k] + P1[k])) / 2;
-      for (const c of this.rest) c.S.J = (c.S.J ?? 0) + h * c.S.q;
+    /** the outputs of gates that meet something other than gates */
+    outlets() {
+      const at = new Set(this.solved.flatMap((I) => I.nets)),
+        out = [];
+      for (const net of at)
+        for (const [S, k] of this.drive[net]) out.push([net, S, k]);
+      return out;
+    }
+    /** the powers that were just worked out, held for so many seconds */
+    book(s, P = this.P1) {
+      const W = (this.W ??= [0, 0, 0]);
+      if (!s || !P) return;
+      for (let k = 0; k < 3; k++) W[k] += s * P[k];
+      for (const c of this.rest) c.S.e = (c.S.e ?? 0) + s * c.S.q;
+    }
+    /**
+     * What swings faster than the steps dies out in the sum as it would in the resistances, and
+     * its energy is heat there: shared out as the rest of this step's heat is.
+     */
+    settle() {
+      const { W, rush, slip } = this;
+      let sum = 0;
+      for (const { S } of this.rest) sum += S.e ?? 0;
+      const all = sum > 0 ? Math.max(0, 1 + (rush + slip) / sum) : 1;
+      W[1] += rush + slip;
+      W[2] -= slip;
+      for (const { S } of this.rest) {
+        S.J = (S.J ?? 0) + (S.e ?? 0) * all;
+        S.e = 0;
+      }
     }
     /** energy held in capacitors and coils */
     stored() {
@@ -2539,6 +2678,7 @@ const Circuit = (() => {
     Board,
     fresh,
     wind,
+    solve,
     pinsOf,
     namesOf,
     chipPorts,
