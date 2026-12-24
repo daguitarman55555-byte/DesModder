@@ -611,5 +611,58 @@ const kg = (R) => R.tree.bodies.reduce((s, b) => s + b.m, 0);
     );
   }
 }
+// ---------------------------------------------------------------- a spring in a hinge
+for (const k of [0.5, 200, 1e6]) {
+  // a bar on a hinge that is held by the ground: Ω² = k/I about the hinge, and no energy is lost
+  const W = new C.World();
+  W.g = 0;
+  const [R] = make(
+      [
+        ["rbar", 0, 0, { w: 0.1, h: 0.04 }],
+        ["bolt", -0.03, 0, {}],
+        ["rbar", 0.12, 0, { w: 0.2, h: 0.03, layer: "near" }],
+        ["hinge", 0.03, 0, { k }],
+      ],
+      W
+    ),
+    b = R.tree.act.find((a) => a.spring).of,
+    I = b.I + b.m * 0.09 ** 2,
+    Om = Math.sqrt(k / I),
+    w0 = 0.01 * Om;
+  R.tree.v[b.d] = w0;
+  W.step(1e-9);
+  let most = 0,
+    late = 0,
+    turns = 0,
+    was = 0,
+    first = 0,
+    last = 0;
+  const h = 1 / 2000,
+    n = 8000;
+  for (let i = 0; i < n; i++) {
+    R.act(h);
+    W.step(h);
+    const q = R.tree.q[b.d] - b.parent.a;
+    if (was < 0 && q >= 0) {
+      last = W.t - (h * q) / (q - was);
+      first ||= last;
+      turns++;
+    }
+    was = q;
+    if (i < n / 4) most = Math.max(most, Math.abs(q));
+    if (i > (3 * n) / 4) late = Math.max(late, Math.abs(q));
+  }
+  ok(`a spring of ${k} N·m/rad stays finite`, Number.isFinite(was), `${was}`);
+  near(`${k} N·m/rad: as far at the end as at first`, late / most, 1, 0.02);
+  if (k < 1e6)
+    near(
+      `${k} N·m/rad: the time of a swing`,
+      (last - first) / (turns - 1),
+      (2 * Math.PI) / Om,
+      ((2 * Math.PI) / Om) * 0.02,
+      " s"
+    );
+}
+
 console.log(bad ? `${bad} BAD` : "all ok");
 process.exit(bad ? 1 : 0);

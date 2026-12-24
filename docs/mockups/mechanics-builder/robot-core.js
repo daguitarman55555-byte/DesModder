@@ -1323,6 +1323,7 @@ const RobotCore = (() => {
                 spring: j.p.k,
                 T: 0,
                 D: j.p.c,
+                damp: j.p.c,
                 J: 0,
               });
           }
@@ -1668,9 +1669,16 @@ const RobotCore = (() => {
       const T = this.tree,
         on = this.alive,
         volts = this.volts || 1;
+      // the bodies still stand where the last step began: a spring must feel where they are now
+      if (T.act.some((a) => a.spring !== undefined)) T.place();
       for (const a of T.act)
-        if (a.spring !== undefined)
-          a.T = -a.spring * (T.q[a.of.d] - a.of.parent.a);
+        if (a.spring !== undefined) {
+          // Newmark's rule with β = ¼, θ ≈ θ₁ + (h/4)(ω₂ − ω₁): steady for a spring of any stiffness,
+          // and it neither adds nor takes energy
+          const q = T.q[a.of.d] - a.of.parent.a;
+          a.T = -a.spring * (q - (h / 4) * T.rel(a));
+          a.D = a.damp + (h / 4) * a.spring;
+        }
       let amps = on
           ? ((this.brain ? 2 : 0) + (this.lamp ? 4 * this.lamps.length : 0)) /
             volts
