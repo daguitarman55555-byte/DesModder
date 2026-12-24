@@ -126,6 +126,7 @@ function stepWater(dt) {
         const u = Math.sqrt(2 * pull * depth),
           dm = Math.min(W.left, W.sigma * CD * W.hole * u * dt);
         W.out += dm;
+        W.left -= dm; // what spills over the rim in this step comes out of the rest
         blow(pushOn(p.id, dm * u * c, dm * u * s, 1)); // the jet goes left
         W.jet = u;
         // its water, as drops in the picture
