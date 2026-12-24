@@ -555,6 +555,7 @@
             this.after(p, h);
             p.tt = this.t;
             this.hitThings(p);
+            this.mark(p);
           });
         }
       } else {
@@ -575,6 +576,7 @@
               this.push(p, h, g, null, p.tt);
               p.tt = end - p.tt - h < 1e-10 * T ? end : p.tt + h;
               this.hitThings(p);
+              this.mark(p);
             }
             if (!p.dead) slowest = Math.min(slowest, p.tt);
           }
@@ -594,13 +596,29 @@
           Math.abs(p.x) < (this.walls?.[0] ?? 1.5) * L &&
           Math.abs(p.y) < (this.walls?.[1] ?? 1.5) * L
       );
-      for (const p of this.parts) {
-        const l = p.trail[p.trail.length - 1];
-        if (Math.hypot(l[0] - p.x, l[1] - p.y) > L / 400)
-          p.trail.push([p.x, p.y]);
+      for (const p of this.parts) this.mark(p, L / 400);
+      this.cost = performance.now() - t0;
+    },
+    /**
+     * Adds a point to the path that is drawn. A frame can hold whole turns, so a point is due as soon as the
+     * particle has left the line it was last seen on by 1/500 of the view: the straight piece that is drawn then
+     * misses the curve by a quarter of that, less than a pixel. `far`: also when it has come this far.
+     */
+    mark(p, far = Infinity) {
+      const l = p.trail[p.trail.length - 1],
+        dx = p.x - l[0],
+        dy = p.y - l[1],
+        way = (p.way ??= [p.px, p.py]),
+        n = Math.hypot(way[0], way[1]);
+      if (
+        Math.hypot(dx, dy) > far ||
+        Math.abs(dx * way[1] - dy * way[0]) > (n * this.view) / 500 ||
+        way[0] * p.px + way[1] * p.py < 0
+      ) {
+        p.trail.push([p.x, p.y]);
+        p.way = [p.px, p.py];
         if (p.trail.length > 700) p.trail.shift();
       }
-      this.cost = performance.now() - t0;
     },
     /**
      * What a charge q makes at a place dx, dy from it: [Ex, Ey, Bz]. It is the field of a charge in steady
@@ -1796,7 +1814,7 @@
           { k: "B", x: 0, y: 0, w: 1.36, h: 1.2, B: 0.3 },
           {
             k: "gun",
-            x: -0.25,
+            x: 0.23, // its circle has this radius: it goes round the middle
             y: 0,
             ang: Math.PI / 2,
             sp: "mu",

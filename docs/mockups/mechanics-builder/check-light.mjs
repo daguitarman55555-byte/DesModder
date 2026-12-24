@@ -375,6 +375,56 @@ for (const warp of [3e-8, 1e-5]) {
   is("  and its swing, m", wide, (2 * MP * 1000) / (QE * 0.05 ** 2), 5e-3);
 }
 
+{
+  // the path that is drawn follows the curve, also when one frame holds a third of a turn
+  empty(0.4, 1e-6);
+  B.things.push({ k: "B", x: 0, y: 0, w: 0.4, h: 0.4, B: 0.1 });
+  const p = B.spawn("p", 0.05, 0, PI / 2, 1200, 1),
+    r = sqrt(2 * MP * 1200 * QE) / (QE * 0.1);
+  run(20, 1 / 5);
+  let off = 0;
+  for (let i = 1; i < p.trail.length; i++) {
+    // the middle of each straight piece, from the middle of the circle at (0.05 + r, 0)
+    const x = (p.trail[i][0] + p.trail[i - 1][0]) / 2,
+      y = (p.trail[i][1] + p.trail[i - 1][1]) / 2;
+    off = max(off, abs(hypot(x - 0.05 - r, y) - r));
+  }
+  is(
+    "drawn circle: how far a straight piece misses it, of the view",
+    off / 0.4,
+    0,
+    1e-3,
+    1
+  );
+}
+
+{
+  // the ready-made muon ring: between the walls of a chamber a muon comes round, and round again
+  B.presets.find(([name]) => name.startsWith("Muons"))[1]();
+  Object.assign(B, { t: 0, slice: 0, pace: 1, ms: 1e9, walls: [0.5, 0.2875] });
+  B.o.warp = 1e-8;
+  run(5);
+  const p = B.parts[0],
+    a0 = Math.atan2(p.py, p.px);
+  p.tau = 1; // this one does not decay
+  let last = a0,
+    turned = 0;
+  const from = B.t;
+  while (B.t < from + 3 / 39.93e6) {
+    run(1);
+    const a = Math.atan2(p.py, p.px);
+    turned += Math.atan2(Math.sin(a - last), Math.cos(a - last));
+    last = a;
+  }
+  is("muon ring: still in flight", B.parts.includes(p) ? 1 : 0, 1, 0);
+  is(
+    "  turns, against qB/2πγm",
+    abs(turned) / 2 / PI,
+    ((B.t - from) * QE * 0.3) / (2 * PI * p.m * B.gamma(p)),
+    1e-3
+  );
+}
+
 // ---------------------------------------------------------------- light on the bench
 const Y = {
   console,
