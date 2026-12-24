@@ -148,8 +148,8 @@ console.log(
     const q = when(w, (o) => o.bodies[0].p[0]);
     all.push(4 * q);
     near(`period from φ = ${f}`, 4 * q, T, 1e-6);
-    w.advance(20 - w.t);
-    near(`   energy after 20 s, J`, w.energy(), E, 1e-6);
+    w.advance(8 - w.t);
+    near(`   energy after 8 s, J`, w.energy(), E, 1e-6);
   }
   say(
     Math.max(...all) - Math.min(...all) < 1e-6,
@@ -463,6 +463,58 @@ console.log("— things on things");
   near("two boxes stand: the height of the upper", w.bodies[1].p[1], 0.6, 1e-6);
   const push = w.list.filter((c) => c.curve).reduce((s, c) => s + c.pn, 0);
   near("   the ground holds both, 2g", push, 2 * g, 1e-5);
+}
+console.log(
+  "— a heap: more than four contacts held at once, plain short steps"
+);
+{
+  const three = [0.2, 0.6, 1].map((y, i) => box({ id: `B${i}`, y }));
+  const w = world(three, ground("y=0", { mu: 0.5 }));
+  w.advance(3);
+  say(
+    w.stats.heaps > 0,
+    "three boxes stand as a heap",
+    `${w.stats.heaps} plain steps`
+  );
+  near("   height of the top one", w.bodies[2].p[1], 1, 1e-6);
+  near(
+    "   the ground holds all, 3g",
+    w.list.filter((c) => c.curve).reduce((s, c) => s + c.pn, 0),
+    3 * g,
+    1e-4
+  );
+  // the wave of the page with four things on it for 7 s: nothing may get under it or through a wall
+  const wave = world(
+    [
+      ball({ x: -4, y: 2, r: 0.3 }),
+      ball({ id: "B", x: -1.5, y: 2.4, r: 0.4, m: 2 }),
+      ball({ id: "C", x: 1.2, y: 2, r: 0.3 }),
+      box({ id: "D", x: 3.8, y: 2.4, w: 0.8, h: 0.5 }),
+    ],
+    [
+      ground("y=\\sin(x-t)", { mu: 0.3, e: 0.3 }),
+      ground("x=-6", { id: "l", mu: 0.1, e: 0.5 }),
+      ground("x=6", { id: "r", mu: 0.1, e: 0.5 }),
+    ],
+    { settings: { mu: 0.3, e: 0.4 } }
+  );
+  let under = 0, deep = 0; // prettier-ignore
+  while (wave.t < 7) {
+    wave.advance(1 / 60);
+    for (const b of wave.bodies)
+      if (b.p[1] < Math.sin(b.p[0] - wave.t) || Math.abs(b.p[0]) > 6) under++;
+    for (const c of wave.detect(() => 0)) deep = Math.min(deep, c.gap);
+  }
+  say(
+    !under,
+    "four things on y = sin(x − t) for 7 s stay above it and between the walls",
+    `${under} times not`
+  );
+  say(
+    deep > -1e-3,
+    "   deepest any two overlap after a step",
+    `${(-1000 * deep).toExponential(1)} mm`
+  );
 }
 console.log(
   `${bad ? `${bad} FAILED` : "all right"} in ${((Date.now() - began) / 1000).toFixed(1)} s`

@@ -8,9 +8,11 @@
 const EquationWorld = (() => {
   const Q = typeof module !== "undefined" ? require("./equation.js") : Equation;
   const { N, V, add, mul } = Q.tree;
-  const TOUCH = 1e-8, // m: this close is touching
+  const TOUCH = 1e-7, // m: this close is touching
+    CROWD = 4, // contacts held at once; with more, short plain steps are taken
     EVENT = 1e-9, // m, or m/s for slip: how exactly an instant is found
     REST = 0.01, // m/s: slower arrivals do not bounce
+    SLOW = 1e-3, // m/s
     STICK = 1e-5, // m/s: slower than this is not slipping
     H = 1 / 240; // s: the longest step
   const THING = ["x", "y", "v_x", "v_y", "theta", "omega"];
@@ -34,7 +36,14 @@ const EquationWorld = (() => {
       this.settings = { g: 9.81, wind: 0, mu: 0.5, e: 0.5, ...settings };
       this.slots = new Map(["u", "t", ...THING].map((n, i) => [n, i]));
       this.env = new Float64Array(96);
-      this.stats = { steps: 0, events: 0, stuck: 0, hits: 0, feet: 0 };
+      this.stats = {
+        steps: 0,
+        events: 0,
+        stuck: 0,
+        heaps: 0,
+        hits: 0,
+        feet: 0,
+      };
       this.errors = {}; // by row
       this.free = new Set(); // names that need a slider
       this.curves = [];
@@ -323,6 +332,10 @@ const EquationWorld = (() => {
         };
         const [a, b] = [d(X), d(Y)];
         c.moves = !Q.tree.isN(a[3], 0) || !Q.tree.isN(b[3], 0);
+        // y = 2 or x = 5: whether it is near is seen at once
+        const [flat] = q.shape === "y" ? [b] : [a];
+        if (q.shape !== "point" && Q.tree.isN(flat[1], 0))
+          c.flat = make(flat[0]);
         c.X = a.map(make);
         c.Y = b.map(make);
         tests(q.where, by, ["u", "x", "y", "t"]);
@@ -499,8 +512,14 @@ const EquationWorld = (() => {
       }
       let lo = c.lo(e),
         hi = c.hi(e),
-        K = 16;
+        // a window much smaller than a ball holds little of a curve
+        K = R < 0.06 ? 4 : R < 0.2 ? 8 : 16;
       const ends = [lo, hi];
+      if (
+        c.flat !== undefined &&
+        Math.abs((c.along === "y" ? qy : qx) - c.flat(e)) > R
+      )
+        return out;
       if (c.along !== "point") {
         const m = c.along === "y" ? qx : qy;
         lo = Math.max(lo, m - R);
@@ -521,7 +540,18 @@ const EquationWorld = (() => {
             c.px[i] = o.px;
             c.py[i] = o.py;
           }
+          // all of it is in this rectangle, but for what bulges out between two places
+          let long = 0;
+          for (let i = 0; i < K; i++)
+            long = Math.max(
+              long,
+              Math.hypot(c.px[i + 1] - c.px[i], c.py[i + 1] - c.py[i])
+            );
+          c.box = [Math.min(...c.px) - long, Math.max(...c.px) + long,
+            Math.min(...c.py) - long, Math.max(...c.py) + long]; // prettier-ignore
         }
+        const [l, h, d, u] = c.box;
+        if (qx < l - R || qx > h + R || qy < d - R || qy > u + R) return out;
         const ok = (v) => !Number.isNaN(v);
         for (let i = 0; i < K; i++) {
           const [x0, y0, x1, y1] = [c.px[i], c.py[i], c.px[i + 1], c.py[i + 1]];
@@ -912,6 +942,12 @@ const EquationWorld = (() => {
         for (const curve of this.curves) {
           if (curve.only) continue;
           const { mu, e } = curve;
+          // eight places of a box are looked at only when the whole of it is near
+          if (
+            !a.ball &&
+            !this.feet(curve, a.p[0], a.p[1], a.reach + R, null).length
+          )
+            continue;
           for (let k = 0; k < a.corners.length; k++) {
             const [qx, qy, ox, oy] = this.pointOf(a, k);
             for (const foot of this.feet(curve, qx, qy, a.round + R, null)) {
@@ -1075,56 +1111,166 @@ const EquationWorld = (() => {
     }
     /**
      * The pushes of the contacts, all at once: none pulls, and friction is at most μ times the push
-     * (Coulomb). One contact after another until nothing changes. want(c) is what a push and a rub
-     * must bring to 0 (N, T); move(b) is the acceleration, or the velocity, they change.
+     * (Coulomb). move(b) is the acceleration, or the change of velocity, that they add to; c.N and c.T
+     * are what is there without it. A few sweeps, one contact after another, tell which contacts push
+     * and which stick; for those the equations are linear and are solved exactly. The answer is taken
+     * only if it keeps every one of the conditions, else the sweeps go on.
      */
     solve(list, move, sliding) {
-      const give = (c, pn, pt) => {
-        const tx = -c.ny,
-          ty = c.nx;
-        for (const [b, s, ln, lt] of [
-          [c.a, 1, c.an, c.at],
-          [c.b, -1, c.bn, c.bt],
-        ]) {
-          if (!b) continue;
-          const m = move(b);
-          m[0] += s * b.inv[0] * (pn * c.nx + pt * tx);
-          m[1] += s * b.inv[1] * (pn * c.ny + pt * ty);
-          m[2] += s * b.inv[2] * (pn * ln + pt * lt);
+      const n = list.length,
+        m = 2 * n;
+      // rows 2i: the push of contact i; 2i + 1: its friction
+      const J = [];
+      for (const c of list) {
+        J.push([c.a, c.b, c.nx, c.ny, c.an, c.bn ?? 0]);
+        J.push([c.a, c.b, -c.ny, c.nx, c.at, c.bt ?? 0]);
+      }
+      const A = new Float64Array(m * m),
+        q = new Float64Array(m),
+        z = new Float64Array(m);
+      for (let r = 0; r < m; r++) {
+        const [a, b, x, y, la, lb] = J[r],
+          u = move(a),
+          c = list[r >> 1];
+        q[r] = x * u[0] + y * u[1] + la * u[2] + (r % 2 ? c.T : c.N);
+        if (b) {
+          const v = move(b);
+          q[r] -= x * v[0] + y * v[1] + lb * v[2];
         }
+        z[r] = r % 2 ? c.pt : c.pn;
+        for (let s = 0; s <= r; s++) {
+          const [d, e, X, Y, ld, le] = J[s];
+          let k = 0;
+          if (a === d)
+            k += x * X * a.inv[0] + y * Y * a.inv[1] + la * ld * a.inv[2];
+          if (b && b === e)
+            k += x * X * b.inv[0] + y * Y * b.inv[1] + lb * le * b.inv[2];
+          if (e && a === e)
+            k -= x * X * a.inv[0] + y * Y * a.inv[1] + la * le * a.inv[2];
+          if (b && b === d)
+            k -= x * X * b.inv[0] + y * Y * b.inv[1] + lb * ld * b.inv[2];
+          A[r * m + s] = A[s * m + r] = k;
+        }
+      }
+      const left = (r, w) => {
+        let v = q[r];
+        for (let s = 0; s < m; s++) v += A[r * m + s] * w[s];
+        return v;
       };
-      const now = (c) => {
-        const m = move(c.a),
-          k = c.b && move(c.b),
-          x = m[0] - (k ? k[0] : 0),
-          y = m[1] - (k ? k[1] : 0);
-        return [
-          x * c.nx + y * c.ny + m[2] * c.an - (k ? k[2] * c.bn : 0) + c.N,
-          -x * c.ny + y * c.nx + m[2] * c.at - (k ? k[2] * c.bt : 0) + c.T,
-        ];
-      };
-      for (const c of list) give(c, c.pn, c.pt);
-      for (let turn = 0; turn < 400; turn++) {
-        let most = 0,
-          size = 1e-12;
-        for (const c of list) {
-          if (c.mn <= 0) continue;
-          const pn = Math.max(0, c.pn - now(c)[0] / c.mn);
-          give(c, pn - c.pn, 0);
-          let d = Math.abs(pn - c.pn);
-          c.pn = pn;
+      let size = 0;
+      for (const v of q) size = Math.max(size, Math.abs(v));
+      const tol = 1e-10 * size + 1e-15;
+      const sweep = () => {
+        let most = 0;
+        for (let i = 0; i < n; i++) {
+          const r = 2 * i,
+            c = list[i],
+            k = A[r * m + r],
+            l = A[(r + 1) * m + r + 1];
+          if (!(k > 0)) continue;
+          const pn = Math.max(0, z[r] - left(r, z) / k);
+          most = Math.max(most, Math.abs(pn - z[r]) * k);
+          z[r] = pn;
           const max = c.mu * pn;
           let pt = 0;
           if (sliding && c.way) pt = -c.way * max;
-          else if (c.mt > 0)
-            pt = Math.max(-max, Math.min(max, c.pt - now(c)[1] / c.mt));
-          give(c, 0, pt - c.pt);
-          d = Math.max(d, Math.abs(pt - c.pt));
-          c.pt = pt;
-          most = Math.max(most, d);
-          size = Math.max(size, pn);
+          else if (l > 0)
+            pt = Math.max(-max, Math.min(max, z[r + 1] - left(r + 1, z) / l));
+          most = Math.max(most, Math.abs(pt - z[r + 1]) * l);
+          z[r + 1] = pt;
         }
-        if (most <= 1e-14 * size) break;
+        return most;
+      };
+      const exact = () => {
+        // the unknown ones, and how friction at its limit follows its push
+        const free = [],
+          tied = new Float64Array(n);
+        for (let i = 0; i < n; i++) {
+          if (!(z[2 * i] > 0)) continue;
+          free.push(2 * i);
+          const max = list[i].mu * z[2 * i],
+            pt = z[2 * i + 1];
+          if (sliding && list[i].way) tied[i] = -list[i].way * list[i].mu;
+          else if (max > 0 && Math.abs(pt) < max * (1 - 1e-9))
+            free.push(2 * i + 1);
+          else if (max > 0) tied[i] = Math.sign(pt) * list[i].mu;
+        }
+        const k = free.length,
+          w = Float64Array.from(z);
+        for (let i = 0; i < n; i++)
+          if (tied[i]) w[2 * i + 1] = tied[i] * w[2 * i];
+        if (k) {
+          const M = free.map((r) => {
+            const row = free.map((s) => {
+              let v = A[r * m + s];
+              if (!(s % 2) && tied[s >> 1])
+                v += A[r * m + s + 1] * tied[s >> 1];
+              return v;
+            });
+            row.push(-left(r, w));
+            return row;
+          });
+          // two corners and a wall can share a load in many ways: the share the sweeps found stays
+          for (let i = 0; i < k; i++)
+            M[i][i] += 1e-11 * A[free[i] * m + free[i]];
+          for (let i = 0; i < k; i++) {
+            let p = i;
+            for (let j = i + 1; j < k; j++)
+              if (Math.abs(M[j][i]) > Math.abs(M[p][i])) p = j;
+            [M[i], M[p]] = [M[p], M[i]];
+            if (!M[i][i]) return false;
+            for (let j = i + 1; j < k; j++) {
+              const f = M[j][i] / M[i][i];
+              if (f) for (let l = i; l <= k; l++) M[j][l] -= f * M[i][l];
+            }
+          }
+          for (let i = k - 1; i >= 0; i--) {
+            let v = M[i][k];
+            for (let j = i + 1; j < k; j++) v -= M[i][j] * M[j][k];
+            M[i][k] = v / M[i][i];
+          }
+          free.forEach((r, i) => (w[r] += M[i][k]));
+          for (let i = 0; i < n; i++)
+            if (tied[i]) w[2 * i + 1] = tied[i] * w[2 * i];
+        }
+        for (let i = 0; i < n; i++) {
+          const r = 2 * i,
+            N = left(r, w),
+            T = left(r + 1, w),
+            k = A[r * m + r],
+            l = A[(r + 1) * m + r + 1];
+          if (!(k > 0)) continue;
+          if (!(w[r] * k >= -tol) || !(N >= -tol) || (w[r] > 0 && N > tol))
+            return false;
+          if (sliding && list[i].way) continue;
+          const max = list[i].mu * w[r];
+          if (Math.abs(w[r + 1]) * l > max * l + tol) return false;
+          if (tied[i] && T * Math.sign(tied[i]) > tol) return false;
+          if (!tied[i] && l > 0 && w[r] > 0 && max > 0 && Math.abs(T) > tol)
+            return false;
+        }
+        z.set(w);
+        return true;
+      };
+      for (let turn = 0; turn < 25; turn++) {
+        let most = 0;
+        for (let i = 0; i < 6; i++) most = sweep();
+        if (exact() || most <= tol) break;
+      }
+      for (let r = 0; r < m; r++) {
+        const [a, b, x, y, la, lb] = J[r],
+          p = r % 2 ? z[r] : Math.max(0, z[r]);
+        if (r % 2) list[r >> 1].pt = p;
+        else list[r >> 1].pn = p;
+        const u = move(a);
+        u[0] += p * x * a.inv[0];
+        u[1] += p * y * a.inv[1];
+        u[2] += p * la * a.inv[2];
+        if (!b) continue;
+        const v = move(b);
+        v[0] -= p * x * b.inv[0];
+        v[1] -= p * y * b.inv[1];
+        v[2] -= p * lb * b.inv[2];
       }
     }
     /** the rates of everything, with these contacts held */
@@ -1237,38 +1383,40 @@ const EquationWorld = (() => {
     /** goes on by at most h; returns how far it went */
     step(h) {
       this.stats.steps++;
+      // short steps only where something is near enough to be reached
+      const g = Math.abs(this.value("g")),
+        speed = new Map();
+      for (const b of this.bodies) {
+        const own =
+          Math.hypot(b.v[0], b.v[1]) +
+          Math.abs(b.v[2]) * (b.ball ? 0 : b.reach) +
+          (g + Math.hypot(b.a[0], b.a[1])) * h;
+        // a curve that strikes it sends it off at up to twice its own speed
+        let most = 0;
+        for (const c of this.curves)
+          if (!c.only)
+            most = Math.max(most, this.swift(b, c, b.reach + own * h));
+        speed.set(b, own + 2 * most);
+      }
+      const near = this.detect((b) => speed.get(b) * h + 0.05 * b.round);
       // what is touching now, and the blows
-      let list = this.detect((b) => 0.05 * b.round).filter(
-        (c) => c.gap <= TOUCH
-      );
+      const list = near.filter((c) => c.gap <= TOUCH);
       this.bounce(list);
-      const active = list.filter((c) => c.rate <= 1e-7);
+      // one that parts more slowly than SLOW is still held: whether it is pushed or let go is for the
+      // forces to say. Else things in a heap would tap each other a million times a second.
+      const active = list.filter((c) => c.rate <= SLOW);
       for (const c of active) {
         c.pn = c.pt = 0;
         // which way it slips, for this step: the step ends where that changes
         c.way = Math.abs(c.slip) > STICK ? Math.sign(c.slip) : 0;
       }
-      // short steps only where something is near enough to be reached
-      const g = Math.abs(this.value("g"));
-      const speed = new Map();
-      for (const b of this.bodies) {
-        let v =
-          Math.hypot(b.v[0], b.v[1]) +
-          Math.abs(b.v[2]) * (b.ball ? 0 : b.reach);
-        v += (g + Math.hypot(b.a[0], b.a[1])) * h;
-        const own = v;
-        for (const c of this.curves)
-          if (!c.only)
-            v = Math.max(v, own + this.swift(b, c, b.reach + own * h));
-        speed.set(b, v);
-      }
-      const near = this.detect((b) => speed.get(b) * h);
       for (const c of near) {
-        if (active.some((d) => this.same(c, d))) continue;
+        if (active.includes(c)) continue;
         const v = speed.get(c.a) + (c.b ? speed.get(c.b) : 0),
           r = Math.min(c.a.round, c.b?.round ?? Infinity);
         h = Math.min(h, (0.4 * r) / v);
       }
+      if (active.length > CROWD) return this.heap(Math.min(h, H / 2), active);
       const s = this.save(),
         first = active.map((c) => c.foot && { ...c.foot, p: { ...c.foot.p } });
       let seen = [];
@@ -1327,25 +1475,75 @@ const EquationWorld = (() => {
       this.list = active.filter((c) => c.pn > 0);
       return went;
     }
+    /**
+     * A heap has many small slips a second, and to look for the instant of each is wasted. With more than
+     * CROWD contacts held, one short step of h with the blows that keep every contact is taken instead:
+     * right to first order in h, where the search above is right to fourth.
+     */
+    heap(h, active) {
+      this.stats.heaps++;
+      this.time();
+      for (const b of this.bodies) {
+        this.freely(b);
+        b.dv = b.a.map((a) => a * h);
+      }
+      this.time();
+      for (const c of active) {
+        this.refresh(c);
+        c.N = c.rate + c.accN * h;
+        c.T = c.slip + c.accT * h;
+      }
+      this.solve(active, (b) => b.dv, false);
+      const rates = this.quantities.map((q) => q.at(this.env));
+      for (const b of this.bodies)
+        for (let i = 0; i < 3; i++) {
+          b.p[i] += h * (b.v[i] + b.dv[i] / 2);
+          b.v[i] += b.dv[i];
+        }
+      this.quantities.forEach((q, i) => (q.value += h * rates[i]));
+      this.t += h;
+      for (const b of this.bodies) this.snap(b);
+      this.time();
+      for (const c of active) this.refresh(c);
+      this.settle(
+        active,
+        this.detect((b) => 0.01 * b.round)
+      );
+      // blows to forces, to be drawn
+      for (const c of active) {
+        c.pn /= h;
+        c.pt /= h;
+      }
+      this.list = active.filter((c) => c.pn > 0);
+      return h;
+    }
     /** takes out what the step left over: a gap of 1e-10 m, a speed into the ground of 1e-12 m/s */
     settle(active, seen) {
       const held = active.filter((c) => c.pn > 0 && Math.abs(c.gap) < 1e-3),
         deep = seen.filter(
           (c) => c.gap < -EVENT && !held.some((d) => this.same(c, d))
         );
-      for (const c of [...held, ...deep]) {
-        const m = c.mn;
-        if (!(m > 0)) continue;
-        const k = -c.gap / m;
-        for (const [b, s, l] of [
-          [c.a, 1, c.an],
-          [c.b, -1, c.bn],
-        ]) {
-          if (!b) continue;
-          b.p[0] += s * k * b.inv[0] * c.nx;
-          b.p[1] += s * k * b.inv[1] * c.ny;
-          b.p[2] += s * k * b.inv[2] * l;
+      // one after another disturbs the ones before, so round again until all are right
+      const all = [...held, ...deep];
+      this.time();
+      for (let turn = 0; turn < 12; turn++) {
+        let most = 0;
+        for (const c of all) {
+          if (turn) this.refresh(c);
+          if (!(c.mn > 0) || (turn && c.gap > 0 && !held.includes(c))) continue;
+          most = Math.max(most, Math.abs(c.gap));
+          const k = -c.gap / c.mn;
+          for (const [b, s, l] of [
+            [c.a, 1, c.an],
+            [c.b, -1, c.bn],
+          ]) {
+            if (!b) continue;
+            b.p[0] += s * k * b.inv[0] * c.nx;
+            b.p[1] += s * k * b.inv[1] * c.ny;
+            b.p[2] += s * k * b.inv[2] * l;
+          }
         }
+        if (all.length < 2 || most < 1e-10) break;
       }
       this.time();
       for (const c of held) {

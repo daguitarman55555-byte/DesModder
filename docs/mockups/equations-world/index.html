@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Mock-up: equations that act on the world</title>
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css"
+    />
+    <link rel="stylesheet" href="page.css" />
+  </head>
+  <body>
+    <div id="app">
+      <aside>
+        <header>
+          <h1>Equations that act</h1>
+          <button id="look" title="Light or dark"></button>
+        </header>
+        <div id="examples" role="group" aria-label="Examples"></div>
+        <p id="about"></p>
+        <h2>Equations <button class="small" id="addRow">+ Equation</button></h2>
+        <div id="rows"></div>
+        <div id="sliders"></div>
+        <h2>
+          Things
+          <span>
+            <button class="small" id="addBall">+ Ball</button>
+            <button class="small" id="addBox">+ Box</button>
+          </span>
+        </h2>
+        <div id="things"></div>
+        <h2>Settings</h2>
+        <div id="settings"></div>
+        <details id="reading">
+          <summary>How it would read a real Desmos graph</summary>
+          <p>
+            An equation in a Desmos row can be read in two ways: take its text
+            and read it here, or ask Desmos for values of it with a helper
+            expression. This measures both on a real calculator.
+          </p>
+          <button id="measure">Load Desmos and measure</button>
+          <div id="measured"></div>
+          <div id="calc"></div>
+        </details>
+      </aside>
+      <main>
+        <canvas id="sheet"></canvas>
+        <div id="bar">
+          <button id="play" class="main"></button>
+          <button id="step" title="Goes on by 1/60 s">Step</button>
+          <button id="reset">Reset</button>
+          <select id="speed" aria-label="Speed">
+            <option value="0.1">0.1×</option>
+            <option value="0.25">0.25×</option>
+            <option value="1" selected>1×</option>
+            <option value="2">2×</option>
+          </select>
+          <label><input type="checkbox" id="forces" checked /> Forces</label>
+          <label><input type="checkbox" id="trails" /> Paths</label>
+          <button id="home" title="Back to the view of the start">Home</button>
+        </div>
+        <div id="live"></div>
+        <div id="plotbox">
+          <div id="plotbar">
+            <select id="plotThing" aria-label="Whose graph"></select>
+            <select id="plotWhat" aria-label="Which graph">
+              <option value="x">x, m</option>
+              <option value="y">y, m</option>
+              <option value="v_x">speed along x, m/s</option>
+              <option value="v_y">speed along y, m/s</option>
+              <option value="omega">ω, rad/s</option>
+              <option value="E">energy of all, J</option>
+            </select>
+          </div>
+          <canvas id="plot"></canvas>
+        </div>
+      </main>
+    </div>
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+    <script src="equation.js"></script>
+    <script src="world.js"></script>
+    <script src="desmos-read.js"></script>
+    <script src="examples.js"></script>
+    <script src="page.js"></script>
+  </body>
+</html>

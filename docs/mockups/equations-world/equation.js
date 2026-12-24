@@ -746,10 +746,13 @@ const Equation = (() => {
   }
   /** the row as a textbook sets it */
   function showRow(r) {
-    const w = r.where.length
-      ? `\\ \\left\\{${r.where
-          .map((c) => showTests([c]))
-          .join(",\\ ")}\\right\\}`
+    // 0 < x and x < 3 that were typed as one are shown as one
+    const chains = [];
+    for (const c of r.where)
+      if (chains.at(-1)?.at(-1).r === c.l) chains.at(-1).push(c);
+      else chains.push([c]);
+    const w = chains.length
+      ? `\\ \\left\\{${chains.map((c) => showTests(c)).join(",\\ ")}\\right\\}`
       : "";
     if (r.shape === "point")
       return `${r.named ? `${name(r.named)}=` : ""}\\left(${show(r.X)},\\ ${show(r.Y)}\\right)${w}`;
