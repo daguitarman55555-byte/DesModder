@@ -719,13 +719,38 @@ const Ease = (() => {
     editedCircuit();
     renderPanel();
   }
-  const remove = () => {
-    if (deleteChosen()) return true;
-    if (!selected) return false;
-    removePart(selected);
-    renderPanel();
+  const remove = () => Many.remove();
+  /** machines and circuit parts together, to one clipboard */
+  function copyAll() {
+    const a = Many.machines().length > 0 && Move.copy(),
+      b = copy();
+    if (!a && !b) return false;
+    if (!a) Move.forget();
+    if (!b) clip = null;
     return true;
+  }
+  /** both kinds keep their places to each other; without a place, beside the first ones */
+  function pasteAll(m) {
+    if (!Move.has)
+      return clip ? paste(m ?? near()) : toast("Nothing was copied yet.");
+    if (!clip) return Move.paste(m && [m.x, m.y]);
+    const c = near(0),
+      from = Move.clip.c,
+      by = m ? [m.x - from[0], m.y - from[1]] : [2 * ckt.u, -2 * ckt.u],
+      step = by.map(snap);
+    paste({ x: c.x + step[0], y: c.y + step[1] });
+    const sel = ckt.sel;
+    Move.paste([from[0] + step[0], from[1] + step[1]]);
+    ckt.sel = sel;
+    renderPanel();
+  }
+  /** the middle of the circuit parts that were copied, or a little beside it */
+  const near = (k = 2) => {
+    const l = clip.comps.filter((c) => !c.a),
+      mid = (f) => l.reduce((q, c) => q + f(c), 0) / (l.length || 1);
+    return { x: mid((c) => c.x) + k * ckt.u, y: mid((c) => c.y) - k * ckt.u };
   };
+  const beside = () => copyAll() && pasteAll();
   function fit() {
     const b = ckt.comps.length ? circuitBox() : [1e9, -1e9, 1e9, -1e9];
     for (const p of parts) {
@@ -742,9 +767,9 @@ const Ease = (() => {
     fitBounds([b[0] - pad, b[1] + pad, b[2] - pad, b[3] + pad]);
   }
   const everything = () => {
-    ckt.sel = new Set(sheet().comps.map((c) => c.id));
-    selected = null;
+    Many.all();
     renderPanel();
+    drawFrame();
   };
 
   // ---------------------------------------------------------------- the menu
@@ -758,15 +783,18 @@ const Ease = (() => {
         W = !c && !p ? wireNear(e) : null,
         m = toMath(e),
         b = openBox(e.clientX, e.clientY);
-      if (c && !ckt.sel.has(c.id)) ckt.sel = new Set([c.id]);
-      if (c || W) selected = null;
+      if (c && !ckt.sel.has(c.id)) {
+        ckt.sel = new Set([c.id]);
+        Many.choose([]);
+      }
+      if (W) Many.choose([]);
       if (W) {
         ckt.sel.clear();
         ckt.selWire = W;
       }
-      if (p) {
+      if (p && !Many.machines().includes(p)) {
         ckt.sel.clear();
-        selected = p.id;
+        Many.choose([p.id]);
       }
       renderPanel();
       const line = (text, key, f, off = false) => {
@@ -781,14 +809,17 @@ const Ease = (() => {
         b.append(q);
       };
       if (c) {
-        line("Copy", "Ctrl+C", () => copy() && Move.forget());
-        line("Copy beside it", "Ctrl+D", copyChosen);
+        line("Copy", "Ctrl+C", copyAll);
+        line("Copy beside it", "Ctrl+D", beside);
         line("Turn", "R", turnChosen);
         if (c.type === "chip") line("Look inside", "", () => openChip(c));
       }
       if (p) {
-        line("Copy", "Ctrl+C", () => (Move.copy(), (clip = null)));
-        line("Copy beside it", "Ctrl+D", () => Move.copy() && Move.paste());
+        line("Copy", "Ctrl+C", copyAll);
+        line("Copy beside it", "Ctrl+D", beside);
+        line(Many.count() > 1 ? "Their equations" : "Its equations", "E", () =>
+          Eqs.open()
+        );
       }
       if (c || p || W)
         line("Measure it", "", () => Scope.start(Scope.chosen()));
@@ -797,12 +828,7 @@ const Ease = (() => {
         b.append(el("hr"));
       }
       line("Add a part here…", "/", () => add(e.clientX, e.clientY));
-      line(
-        "Paste here",
-        "Ctrl+V",
-        () => (Move.has ? Move.paste([m.x, m.y]) : paste(m)),
-        !clip && !Move.has
-      );
+      line("Paste here", "Ctrl+V", () => pasteAll(m), !clip && !Move.has);
       b.append(el("hr"));
       line("Undo", "Ctrl+Z", undo, !past.length);
       line("Redo", "Ctrl+Y", redo, !next.length);
@@ -823,8 +849,10 @@ const Ease = (() => {
     ["Ctrl+Z, Ctrl+Y", "undo, redo: machines and circuits"],
     ["Ctrl+C, X, V", "copy, cut, paste"],
     ["Ctrl+D", "a copy beside it"],
-    ["Ctrl+A", "choose everything in the circuit"],
-    ["Shift+drag", "choose with a box"],
+    ["Ctrl+A", "choose everything"],
+    ["Shift+drag, or S", "choose with a box; Shift+click adds one"],
+    ["Delete", "take away what is chosen"],
+    ["E", "the equations of what is chosen"],
     ["Arrows", "move what is chosen; with Shift, five steps"],
     ["R", "turn it"],
     ["F", "fit to the page"],
@@ -867,28 +895,28 @@ const Ease = (() => {
       if (box && k === "escape") shut();
       else if (ctrl && k === "z") (e.shiftKey ? redo : undo)();
       else if (ctrl && k === "y") redo();
-      else if (ctrl && k === "c" && (ckt.sel.size || !Move.copy()))
-        copy() && Move.forget();
-      else if (ctrl && k === "c") clip = null;
-      else if (ctrl && k === "x" && !ckt.sel.size && Move.copy()) {
-        clip = null;
-        remove();
-      } else if (ctrl && k === "v" && Move.has) {
-        const m = toMath({ clientX: mouse.x, clientY: mouse.y });
-        Move.paste([m.x, m.y]);
-      } else if (ctrl && k === "d" && !ckt.sel.size && Move.copy()) {
-        clip = null;
-        Move.paste();
-      } else if (ctrl && k === "x" && ckt.sel.size) copy() && deleteChosen();
-      else if (ctrl && k === "v" && clip)
-        paste(toMath({ clientX: mouse.x, clientY: mouse.y }));
-      else if (ctrl && k === "a" && sheet().comps.length) everything();
-      else if (ctrl || e.altKey) return;
+      else if (ctrl && k === "c") {
+        // words that are marked, in the panel for one, are copied as words
+        if (!getSelection().isCollapsed || !copyAll()) return;
+      } else if (ctrl && k === "x") copyAll() && remove();
+      else if (ctrl && k === "v" && (Move.has || clip))
+        pasteAll(toMath({ clientX: mouse.x, clientY: mouse.y }));
+      else if (ctrl && k === "d" && Many.count()) beside();
+      else if (ctrl && k === "a" && (parts.length || sheet().comps.length))
+        everything();
+      else if (k === "escape" && (Many.on || Many.count())) {
+        if (Many.on) Many.tool(false);
+        else Many.none();
+        renderPanel();
+        drawFrame();
+      } else if (ctrl || e.altKey) return;
       else if (k === " ") $("play").click();
       else if (k === ".") $("step").click();
       else if (k === "/") add(mouse.x, mouse.y);
       else if (k === "?") help();
       else if (k === "f") fit();
+      else if (k === "s") Many.tool(!Many.on);
+      else if (k === "e") Eqs.open();
       else if (k === "delete" || k === "backspace") {
         if (!remove()) return;
       } else if (arrow && ckt.sel.size) {
@@ -900,6 +928,7 @@ const Ease = (() => {
         }
         if (l.some(Frames.has)) Frames.wire(l.some((c) => c.type !== "slope"));
         ckt.trees = null;
+        if (Many.machines().length) Move.nudge(arrow[0] * s, arrow[1] * s);
       } else if (
         arrow &&
         Move.nudge(...arrow.map((a) => a * (e.shiftKey ? 0.5 : 0.1)))
@@ -1029,8 +1058,9 @@ const Ease = (() => {
     whole,
     wrong,
     fit,
-    copy,
-    paste,
+    copy: copyAll,
+    paste: pasteAll,
+    beside,
     KEYS,
     score,
     under,

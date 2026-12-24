@@ -274,6 +274,63 @@ async function bench(b) {
     is("  none faster than 12 m/s", s.most < 12 ? 1 : 0, 1, 0);
   }
   {
+    // a motor on a battery: it nears KV/(K² + Rb) as e^{−t/τ}, τ = RJ/(K² + Rb), when L is small.
+    // Then its wire is parted, and only its bearings slow it: e^{−bt/J}
+    const V = 6,
+      K = 0.3,
+      R = 2,
+      b = 0.002,
+      J = 0.5 * 0.5 * 0.2 ** 2,
+      end = (K * V) / (K * K + R * b),
+      tau = (R * J) / (K * K + R * b);
+    const [one, last, coast] = await p.evaluate(
+      (V, K, R, b, tau) => {
+        emptyPlane();
+        playing = false;
+        const at = drawing(
+            [
+              ["s", "battery", 0, 0, { eps: V, r: 1e-6 }],
+              ["w", "switch", 4, 0, {}],
+              ["m", "motor", 8, 0, { K, R, L: 1e-5, b, mf: 0.5, rf: 0.2 }],
+              ["g", "ground", 0, -4, {}],
+            ],
+            [
+              ["s.0", "w.0"],
+              ["w.1", "m.0"],
+              ["m.1", "g.0"],
+              ["s.1", "g.0"],
+            ]
+          ),
+          S = (rewire(), stateOf(at.m)),
+          run = (T) => {
+            const n = Math.ceil(T * 2880);
+            for (let i = 0; i < n; i++) stepCircuit(T / n);
+            return Math.abs(S.om);
+          };
+        stateOf(at.w).closed = true;
+        ckt.board.changed();
+        const one = run(tau),
+          last = run(20 * tau);
+        stateOf(at.w).closed = false;
+        ckt.board.changed();
+        return [one, last, run(2) / last];
+      },
+      V,
+      K,
+      R,
+      b,
+      tau
+    );
+    is(
+      "a motor after one time constant, rad/s",
+      one,
+      end * (1 - Math.exp(-1)),
+      5e-3
+    );
+    is("  and in the end", last, end, 1e-4);
+    is("  unplugged, after 2 s, of that", coast, Math.exp((-b * 2) / J), 2e-3);
+  }
+  {
     // the search finds what is on the sheet and goes there; long sums and mass matrices lose nothing
     const s = await p.evaluate(async () => {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -297,8 +354,11 @@ async function bench(b) {
       Side.pick("eq");
       await wait(500);
       const T = [...document.querySelectorAll("#panel .eq")].find((e) =>
-        e.textContent.startsWith("T=")
+        e._latex.startsWith("T=")
       );
+      // a long one is written when it comes into sight
+      T.scrollIntoView();
+      await wait(300);
       return {
         x: c.x,
         off,

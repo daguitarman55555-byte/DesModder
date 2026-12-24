@@ -105,6 +105,35 @@ window.Move = (() => {
     return null;
   }
 
+  /** what the chosen machines stand on; carts on one track go up and down together */
+  const roots = () => [
+    ...new Set(
+      Many.machines()
+        .map(rootOf)
+        .flatMap((p) => (flat(p) ? train(p) : [p]))
+    ),
+  ];
+  /** the circuit parts that are chosen with them, and where they were */
+  const along = () =>
+    Frames.withEnds(Many.comps()).map((c) => (Robots.lift(c), [c, c.x, c.y]));
+  /** a drag that began on a circuit part takes the machines along */
+  function start(m) {
+    d = { p: null, mates: roots(), comps: [], from: [m.x, m.y] };
+    return true;
+  }
+  function slide(m) {
+    const step = [m.x - d.from[0], m.y - d.from[1]];
+    d.from = [m.x, m.y];
+    for (const k of d.mates) shift(k, ...step);
+    saveState();
+    still();
+  }
+  function done() {
+    d = null;
+    saveState();
+    rebuild();
+    takeSnapshot();
+  }
   function grab(p, m, slot) {
     const at = [m.x, m.y],
       s = slot ?? slotOf(p, at),
@@ -115,6 +144,7 @@ window.Move = (() => {
       slot: s,
       off: [g0[0] - at[0], g0[1] - at[1]],
       from: at,
+      begun: at,
       g0,
       props: { ...p.props },
       x: flat(p) ? posOf(p.id)[0] : 0,
@@ -126,10 +156,11 @@ window.Move = (() => {
                 b.type === "ball" && posOf(b.id)[1] - E.bobSize(b) - G < 0.03
             )
           : [],
-      mates: group.has(p.id)
-        ? [...new Set([...group].map(byId).filter(Boolean).map(rootOf))]
-        : [],
+      mates: group.has(p.id) ? roots() : [],
+      comps:
+        group.has(p.id) || (selected === p.id && ckt.sel.size) ? along() : [],
     };
+    if (d.comps.length && !d.mates.length) d.mates = [rootOf(p)];
     return s;
   }
   const still = () => (rebuild({ equations: false }), true);
@@ -190,12 +221,18 @@ window.Move = (() => {
       y = m.y + d.off[1],
       o = p.props,
       r3 = (v) => +v.toFixed(3);
-    if (d.mates.length > 1) {
-      const step = [m.x - d.from[0], m.y - d.from[1]];
-      d.from = [m.x, m.y];
-      for (const k of d.mates) shift(k, ...step);
-      saveState();
-      return still();
+    if (d.mates.length) {
+      for (const [c, x0, y0] of d.comps) {
+        const by = [m.x - d.begun[0], m.y - d.begun[1]],
+          to = Robots.isPiece(c) ? Robots.fine : snap;
+        c.x = to(x0 + by[0]);
+        c.y = to(y0 + by[1]);
+      }
+      if (d.comps.some(([c]) => Frames.has(c)))
+        Frames.wire(d.comps.some(([c]) => c.type !== "slope"));
+      ckt.trees = null;
+      slide(m);
+      return true;
     }
     if (p.type === "ground") {
       o.y = r3(y);
@@ -333,6 +370,11 @@ window.Move = (() => {
   function drop() {
     const k = d;
     d = null;
+    if (k?.comps.length) {
+      const list = k.comps.map((x) => x[0]);
+      if (list.some((c) => Robots.isPiece(c))) Robots.settle(list);
+      Frames.dropped(list);
+    }
     if (!k || k.slot !== "mount" || !k.to) return;
     Joints.hold(null);
     const { p } = k,
@@ -361,13 +403,10 @@ window.Move = (() => {
   }
 
   // ---------------------------------------------------------------- by the keys
-  const chosen = () =>
-    group.size > 1
-      ? [...group].map(byId).filter(Boolean)
-      : [byId(selected)].filter(Boolean);
+  const chosen = () => Many.machines();
   function nudge(dx, dy) {
     const was = q.slice(),
-      list = [...new Set(chosen().map(rootOf))];
+      list = roots();
     const kept = list.map((p) => [p, { ...p.props }]);
     let any = false;
     for (const p of list) any = shift(p, dx, dy) || any;
@@ -408,6 +447,7 @@ window.Move = (() => {
         parts: parts.filter((p) => ids.has(p.id)),
         state: Object.entries(state).filter(([k]) => ids.has(held(k))),
         c: posOf(from[0].id) ?? gripOf(from[0]),
+        many: from.length > 1 || ckt.sel.size > 0,
       })
     );
     return true;
@@ -440,8 +480,7 @@ window.Move = (() => {
       else if (!fresh.some((f) => f.id === held(p.parent)) && isBob(p))
         put(p, "th", q[coordIndex(p.id, "th")] + 0.35);
     }
-    if (fresh.length) selected = fresh[0].id;
-    group.clear();
+    Many.choose((clip.many ? fresh : fresh.slice(0, 1)).map((p) => p.id));
     saveState();
     rebuild();
     takeSnapshot();
@@ -451,6 +490,9 @@ window.Move = (() => {
   return {
     hit,
     grab,
+    start,
+    slide,
+    done,
     to,
     drop,
     nudge,

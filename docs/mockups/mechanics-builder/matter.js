@@ -723,7 +723,7 @@ function drawBalls(m) {
     octx.arc(x, y, r, 0, 7);
     octx.fillStyle = p.mat ? STUFF[p.mat].tint : "#8a8a8a";
     octx.fill();
-    octx.strokeStyle = selected === p.id ? SEL : INK;
+    octx.strokeStyle = selected === p.id || group.has(p.id) ? SEL : INK;
     octx.lineWidth = 1.8;
     octx.stroke();
     // a magnet shows its north half in red

@@ -743,6 +743,41 @@
         overflow-y: hidden;
         padding: 2px 0;
       }
+      #panel {
+        position: relative;
+      }
+      .copyone {
+        position: absolute;
+        right: 6px;
+        z-index: 3;
+        padding: 1px 8px;
+        font-size: 12px;
+      }
+      .eqbar .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin: 6px 0;
+      }
+      .seg {
+        display: flex;
+        margin: 6px 0;
+      }
+      .seg button {
+        flex: 1;
+        padding: 4px 6px;
+        border-radius: 0;
+        font-size: 12px;
+      }
+      .seg button + button {
+        border-left: 0;
+      }
+      #boxtool.on,
+      .seg button.on {
+        background: var(--ink);
+        border-color: var(--ink);
+        color: #fff;
+      }
       .eq.sum {
         padding: 4px 0 4px 1.4em;
       }
@@ -1301,6 +1336,7 @@
       const tex = (latex, display = true) => {
         const el = document.createElement("div");
         el.className = "eq";
+        el._latex = latex;
         const terms = display ? termsIn(latex) : [];
         const draw = () =>
           terms.length > 2 && latex.length > 90
@@ -1828,7 +1864,7 @@
         for (const p of parts) {
           if (Rig.owns(p)) continue; // rig.js paints it
           const n = sys.number.get(p.id);
-          const sel = selected === p.id;
+          const sel = selected === p.id || group.has(p.id);
           const tint = sel ? { color: SEL } : {};
           if (p.type === "anchor" && p.props.side === 1) {
             const { x, y } = p.props;
@@ -2595,6 +2631,7 @@
             ),
           });
         // a chosen part of a circuit has a panel of its own; the other tabs are about the whole system
+        if (Side.want("part") && Many.panel(section, para)) return;
         if (circuitPanel(section, para) && Side.want("part")) return;
         if (ckt.machines?.some((c) => c.at))
           section("Turned by a circuit").append(
@@ -2628,7 +2665,11 @@
         const eq = Side.want("eq");
         if (!eq && !Side.want("more")) return;
         if (!sys.coords.length && ckt.comps.length) {
-          circuitLaws(section("Equations"));
+          const picked = ckt.comps.filter((c) => ckt.sel.has(c.id));
+          circuitLaws(
+            section(picked.length ? "Equations of these parts" : "Equations"),
+            picked.length ? picked : undefined
+          );
           return;
         }
         if (!sys.coords.length) {
@@ -2639,156 +2680,8 @@
           );
           return;
         }
-        const P = sys.printer;
-        const L = (e, o) => E.latex(e, P, o);
-        const acc = sys.coords.map((c) => c.z);
-
-        if (eq) {
-          const sc = section(
-            "Generalized coordinates",
-            "one per joint; a circuit loop adds its charge"
-          );
-          sc.append(
-            tex(
-              `\\vec{q}=\\left(${(sys.coords.length > 12 ? [...sys.coords.slice(0, 5).map((c) => c.q), "\\ldots", sys.coords.at(-1).q] : sys.coords.map((c) => c.q)).join(",\\;")}\\right)`
-            )
-          );
-          const ul = document.createElement("div");
-          ul.className = "note";
-          // those of one kind together
-          const kinds = new Map();
-          for (const c of sys.coords)
-            kinds.set(c.label, [...(kinds.get(c.label) ?? []), c.q]);
-          [...kinds].forEach(([label, names], i) =>
-            ul.append(
-              i ? " · " : "",
-              ...names.flatMap((n, k) =>
-                k ? [", ", texInline(n)] : [texInline(n)]
-              ),
-              ` ${label}`
-            )
-          );
-          sc.append(
-            ul,
-            para(
-              `${sys.coords.length} coordinate${sys.coords.length === 1 ? "" : "s"}: ${2 * sys.coords.length} first-order states.`
-            )
-          );
-
-          const se = section("Energies", "built part by part");
-          se.append(tex(`T=${L(sys.T)}`));
-          for (const note of sys.Tnotes) se.append(tex(note));
-          const vParts = [
-            sys.Vgrav.isZero() ? "" : L(sys.Vgrav),
-            ...sys.Vpieces.map((p) => p.latex),
-          ].filter(Boolean);
-          se.append(
-            tex(
-              `V=${vParts.length ? vParts.join("+").replace(/\+-/g, "-") : "0"}`
-            )
-          );
-          for (const o of sys.opaque) se.append(tex(o.latex));
-          if (sys.Dpieces.length)
-            se.append(tex(`D=${sys.Dpieces.map((p) => p.latex).join("+")}`));
-          if (
-            sys.Dpieces.some((p) => p.latex.includes("\\vec{v}_{f}")) ||
-            sys.Tnotes.some((n) => n.includes("v_{f}"))
-          )
-            se.append(
-              tex(
-                `\\vec{v}_{f}=\\dot{\\vec{r}}_{C}+\\dot{\\chi}\\,\\hat{k}\\times\\left(\\vec{r}-\\vec{r}_{C}\\right)\\quad\\text{(the water moves with the cart)}`
-              )
-            );
-          se.append(
-            tex(
-              `\\mathcal{L}=T-V${sys.Lextra.map((p) => "+" + p.latex).join("")}`
-            )
-          );
-          if (sys.Lextra.length)
-            se.append(
-              para(
-                "The motor term is linear in a velocity: it moves energy between the circuit and the wheels and stores none."
-              )
-            );
-          const derivedParams = sys.params.filter((p) => p.derived);
-          for (const p of derivedParams) {
-            const d = document.createElement("div");
-            d.style.margin = "4px 0";
-            d.append(texInline(`${p.key}=${p.value.toFixed(4)}`));
-            const how = para(`${p.label}: ${p.derived}`);
-            how.style.margin = "0 0 0 12px";
-            d.append(how);
-            se.append(d);
-          }
-          se.append(
-            para(
-              "Constant terms (heights of pivots and tracks) are dropped: they change no equation."
-            )
-          );
-
-          const sp = section(
-            "Generalized momenta",
-            setTex("p_{i}=\\frac{\\partial\\mathcal{L}}{\\partial\\dot{q}_{i}}")
-          );
-          sys.coords.forEach((c, i) =>
-            sp.append(tex(`p_{${c.q}}=${L(sys.p[i])}`))
-          );
-
-          const sl = section("Euler–Lagrange equations");
-          sl.append(
-            tex(
-              `\\frac{d}{dt}\\frac{\\partial\\mathcal{L}}{\\partial\\dot{q}_{i}}-\\frac{\\partial\\mathcal{L}}{\\partial q_{i}}+\\frac{\\partial D}{\\partial\\dot{q}_{i}}=Q_{i}`
-            )
-          );
-          sys.coords.forEach((c, i) => {
-            const h = document.createElement("div");
-            h.className = "note";
-            h.append(
-              document.createTextNode("for "),
-              texInline(c.q),
-              document.createTextNode(` (${c.label}):`)
-            );
-            const extra = sys.opaqueLatex[i].map((s) => "+" + s).join("");
-            sl.append(
-              h,
-              tex(
-                `${L(sys.EL[i], { orderByAcc: acc })}${extra}=${sys.forceLatex[i]}`
-              )
-            );
-          });
-          if (sys.opaque.length)
-            sl.append(
-              para(
-                "$U_{B}$ (magnets, $1/d^{3}$) and $U_{E}$ (charges, $1/d$) are outside the trig-polynomial algebra, so they stay as named potentials; their gradients are taken in closed form, $\\nabla U\\cdot\\frac{\\partial\\vec{d}}{\\partial q}$, with the position derivatives exact. Both use a 5 cm core ($d^{2}\\to d^{2}+\\varepsilon^{2}$) so touching magnets push apart with a finite force."
-              )
-            );
-
-          const sm = section(
-            "Mass matrix",
-            `${setTex("M\\left(\\vec{q}\\right)\\ddot{\\vec{q}}+\\ldots=\\vec{Q}")}; M is the metric of configuration space`
-          );
-          const box = (at) =>
-              `\\begin{bmatrix}${at.map((i) => at.map((j) => L(sys.M[i][j])).join("&")).join("\\\\")}\\end{bmatrix}`,
-            all = sys.coords.map((_, i) => i),
-            blocks = blocksOf(sys.M);
-          if (all.length < 7 || blocks.length < 2)
-            sm.append(tex(`M\\left(\\vec{q}\\right)=${box(all)}`));
-          else {
-            sm.append(
-              para(
-                `${blocks.length} blocks. Between them all is zero: parts of two blocks do not share a motion.`
-              )
-            );
-            for (const at of blocks)
-              sm.append(
-                tex(
-                  `M_{${at.map((i) => sys.coords[i].q).join(",")}}=${box(at)}`
-                )
-              );
-          }
-
-          return;
-        }
+        const L = (e, o) => E.latex(e, sys.printer, o);
+        if (eq) return writeOut(section, para);
         const sh = section("Energy and what is conserved");
         sh.append(
           tex(
@@ -2850,6 +2743,189 @@
         renderPrecise(section("Precise mode", "about 32 digits"), para, tex);
         renderSteps(section("Are the steps small enough?"), para);
         renderAnalysis(panel, section, para, tex);
+      }
+
+      /** the equations of the sheet, or of the parts that are chosen */
+      function writeOut(section, para) {
+        const V = Eqs.view();
+        Eqs.bar(section, V);
+        const { S, own } = V;
+        const picked = ckt.comps.filter((c) => ckt.sel.has(c.id));
+        if (picked.length)
+          circuitLaws(section("Equations of the chosen circuit parts"), picked);
+        if (!own.length) return;
+        const L = (e, o) => E.latex(e, S.printer, o);
+        const acc = S.coords.map((c) => c.z);
+        const mine = own.map((i) => S.coords[i]);
+        // in the middle of a system: only what these parts brought to it
+        const some = V.how === "in";
+        const ours = (p) => !some || V.ids.has(p.part);
+        const sl = section("Equations of motion", "Euler and Lagrange");
+        sl.append(
+          tex(
+            `\\frac{d}{dt}\\frac{\\partial\\mathcal{L}}{\\partial\\dot{q}_{i}}-\\frac{\\partial\\mathcal{L}}{\\partial q_{i}}+\\frac{\\partial D}{\\partial\\dot{q}_{i}}=Q_{i}`
+          )
+        );
+        own.forEach((i) => {
+          const c = S.coords[i];
+          const h = document.createElement("div");
+          h.className = "note";
+          h.append(
+            document.createTextNode("for "),
+            texInline(c.q),
+            document.createTextNode(` (${c.label}):`)
+          );
+          const extra = S.opaqueLatex[i].map((s) => "+" + s).join("");
+          sl.append(
+            h,
+            tex(`${L(S.EL[i], { orderByAcc: acc })}${extra}=${S.forceLatex[i]}`)
+          );
+        });
+        if (S.opaque.length)
+          sl.append(
+            para(
+              "$U_{B}$ (magnets, $1/d^{3}$) and $U_{E}$ (charges, $1/d$) are outside the trig-polynomial algebra, so they stay as named potentials; their gradients are taken in closed form, $\\nabla U\\cdot\\frac{\\partial\\vec{d}}{\\partial q}$, with the position derivatives exact. Both use a 5 cm core ($d^{2}\\to d^{2}+\\varepsilon^{2}$) so touching magnets push apart with a finite force."
+            )
+          );
+
+        if (some) {
+          const outside = new Set();
+          for (const i of own)
+            for (const t of S.EL[i].terms)
+              for (const s of [...Object.keys(t.m), ...Object.keys(t.f)]) {
+                const c = S.coords.find(
+                  (x) => x.q === s || x.w === s || x.z === s
+                );
+                if (c && !mine.includes(c)) outside.add(c.q);
+              }
+          sl.append(
+            para(
+              outside.size
+                ? `Moved by the rest of the system: ${[...outside].map((s) => `$${s}$`).join(", ")}. These rows are the same as in the whole system.`
+                : "Nothing else on the sheet is in them."
+            )
+          );
+        }
+
+        const sc = section(
+          "Generalized coordinates",
+          "one per joint; a circuit loop adds its charge"
+        );
+        sc.append(
+          tex(
+            `\\vec{q}=\\left(${(mine.length > 12 ? [...mine.slice(0, 5).map((c) => c.q), "\\ldots", mine.at(-1).q] : mine.map((c) => c.q)).join(",\\;")}\\right)`
+          )
+        );
+        const ul = document.createElement("div");
+        ul.className = "note";
+        // those of one kind together
+        const kinds = new Map();
+        for (const c of mine)
+          kinds.set(c.label, [...(kinds.get(c.label) ?? []), c.q]);
+        [...kinds].forEach(([label, names], i) =>
+          ul.append(
+            i ? " · " : "",
+            ...names.flatMap((n, k) =>
+              k ? [", ", texInline(n)] : [texInline(n)]
+            ),
+            ` ${label}`
+          )
+        );
+        sc.append(
+          ul,
+          para(
+            `${mine.length} coordinate${mine.length === 1 ? "" : "s"}: ${2 * mine.length} first-order states.`
+          )
+        );
+
+        const se = section(
+          "Energies",
+          some ? "what these parts bring" : "built part by part"
+        );
+        const shares = S.shares.filter(ours);
+        se.append(tex(`T=${L(some ? E.add(...shares.map((x) => x.T)) : S.T)}`));
+        if (!some) for (const note of S.Tnotes) se.append(tex(note));
+        const vParts = [
+          ...(some ? [E.add(...shares.map((x) => x.V))] : [S.Vgrav]).map((e) =>
+            e.isZero() ? "" : L(e)
+          ),
+          ...(some ? [] : S.Vpieces).map((p) => p.latex),
+        ].filter(Boolean);
+        se.append(
+          tex(
+            `V=${vParts.length ? vParts.join("+").replace(/\+-/g, "-") : "0"}`
+          )
+        );
+        if (!some) for (const o of S.opaque) se.append(tex(o.latex));
+        const lost = S.Dpieces.filter(ours);
+        if (lost.length)
+          se.append(tex(`D=${lost.map((p) => p.latex).join("+")}`));
+        if (
+          lost.some((p) => p.latex.includes("\\vec{v}_{f}")) ||
+          S.Tnotes.some((n) => n.includes("v_{f}"))
+        )
+          se.append(
+            tex(
+              `\\vec{v}_{f}=\\dot{\\vec{r}}_{C}+\\dot{\\chi}\\,\\hat{k}\\times\\left(\\vec{r}-\\vec{r}_{C}\\right)\\quad\\text{(the water moves with the cart)}`
+            )
+          );
+        if (!some)
+          se.append(
+            tex(
+              `\\mathcal{L}=T-V${S.Lextra.map((p) => "+" + p.latex).join("")}`
+            )
+          );
+        if (!some && S.Lextra.length)
+          se.append(
+            para(
+              "The motor term is linear in a velocity: it moves energy between the circuit and the wheels and stores none."
+            )
+          );
+        const derivedParams = S.params.filter((p) => p.derived && ours(p));
+        for (const p of derivedParams) {
+          const d = document.createElement("div");
+          d.style.margin = "4px 0";
+          d.append(texInline(`${p.key}=${p.value.toFixed(4)}`));
+          const how = para(`${p.label}: ${p.derived}`);
+          how.style.margin = "0 0 0 12px";
+          d.append(how);
+          se.append(d);
+        }
+        se.append(
+          para(
+            "Constant terms (heights of pivots and tracks) are dropped: they change no equation."
+          )
+        );
+
+        const sp = section(
+          "Generalized momenta",
+          setTex("p_{i}=\\frac{\\partial\\mathcal{L}}{\\partial\\dot{q}_{i}}")
+        );
+        own.forEach((i) => sp.append(tex(`p_{${S.coords[i].q}}=${L(S.p[i])}`)));
+
+        const sm = section(
+          "Mass matrix",
+          `${setTex("M\\left(\\vec{q}\\right)\\ddot{\\vec{q}}+\\ldots=\\vec{Q}")}; M is the metric of configuration space`
+        );
+        const box = (at) =>
+            `\\begin{bmatrix}${at.map((i) => at.map((j) => L(S.M[i][j])).join("&")).join("\\\\")}\\end{bmatrix}`,
+          all = own,
+          blocks = blocksOf(own.map((i) => own.map((j) => S.M[i][j]))).map(
+            (at) => at.map((i) => own[i])
+          );
+        if (all.length < 7 || blocks.length < 2)
+          sm.append(tex(`M\\left(\\vec{q}\\right)=${box(all)}`));
+        else {
+          sm.append(
+            para(
+              `${blocks.length} blocks. Between them all is zero: parts of two blocks do not share a motion.`
+            )
+          );
+          for (const at of blocks)
+            sm.append(
+              tex(`M_{${at.map((i) => S.coords[i].q).join(",")}}=${box(at)}`)
+            );
+        }
       }
 
       function renderProps(section) {
@@ -3000,6 +3076,10 @@
           buttons.append(fire);
         }
         Closer.button(p, buttons);
+        const its = document.createElement("button");
+        its.textContent = "Its equations";
+        its.onclick = () => Eqs.open();
+        buttons.append(its);
         const del = document.createElement("button");
         del.textContent = "Delete part";
         del.onclick = () => removePart(p.id);
@@ -3680,9 +3760,10 @@
           if (ckt.path.length) return;
           const p = hit(e);
           if (!p) {
-            if (selected) {
-              selected = null;
+            if (Many.count()) {
+              Many.none();
               renderPanel();
+              drawFrame();
             }
             return;
           }
@@ -3832,14 +3913,16 @@
           drag = null;
           Move.drop();
           if (!d.moved && e.shiftKey) {
-            if (group.has(d.part.id)) group.delete(d.part.id);
-            else group.add(d.part.id);
+            Many.flip(d.part.id);
             renderPanel();
             drawFrame();
             return;
           }
-          selected = d.part.id;
-          ckt.sel.clear();
+          // a drag of several leaves them chosen; a click, or another part, chooses one
+          if (!d.moved || !Many.machines().includes(d.part)) {
+            Many.choose([d.part.id]);
+            ckt.sel.clear();
+          }
           ckt.selWire = null;
           if (!d.moved) {
             renderPanel();
@@ -4666,6 +4749,7 @@
         mark("human");
       })();
     </script>
+    <script src="select.js"></script>
     <script src="library.js"></script>
     <script src="burn.js"></script>
     <script src="blast.js"></script>
@@ -4682,5 +4766,6 @@
     <script src="field-probe.js"></script>
     <script src="scope.js"></script>
     <script src="ribbon.js"></script>
+    <script src="equations.js"></script>
   </body>
 </html>

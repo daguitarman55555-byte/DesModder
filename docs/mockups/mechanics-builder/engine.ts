@@ -435,11 +435,11 @@ export function latex(
       const rb = Math.max(-1, ...Object.keys(b.m).map((s) => P.rank(s)));
       return rb - ra || Object.keys(b.m).length - Object.keys(a.m).length;
     });
+    // θ̈ cos θ, as in a book: after it, θ̈ could be read as part of the angle
     const tail =
-      trigLatex(g.k, g.f, P) +
       sortSyms(Object.keys(g.kin), P)
         .map((s) => powLatex(s, g.kin[s]))
-        .join("");
+        .join("") + trigLatex(g.k, g.f, P);
     let piece: string;
     if (ts.length === 1) piece = monoLatex(ts[0].c, ts[0].m, P, tail);
     else {
@@ -1464,7 +1464,9 @@ const rateSum = (angles: readonly Coord[]): Expr =>
 export function derive(
   parts: readonly Part[],
   g: number,
-  env: Env = STILL
+  env: Env = STILL,
+  /** numbers they have already: a few parts taken out of a sheet keep their names */
+  names?: ReadonlyMap<string, number>
 ): System {
   const coords: Coord[] = [];
   const params: Param[] = [];
@@ -1498,7 +1500,7 @@ export function derive(
       part.type !== "ground" &&
       !(part.type === "cart" && part.props.fixed)
     )
-      number.set(part.id, ++n);
+      number.set(part.id, names?.get(part.id) ?? ++n);
 
   params.push({ key: "g", value: g, part: "", prop: "g", label: "gravity" });
   const P = (part: Part, prop: string): Expr => {

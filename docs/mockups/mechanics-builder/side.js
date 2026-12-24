@@ -11,7 +11,7 @@ const Side = (() => {
     ["more", "Analysis"],
   ];
   const EQ =
-      /^(Generalized|Energies|Equations|Euler|Mass matrix|Turned by a circuit|The rope is free)/,
+      /^(Generalized|Energies|Equations|The whole system|Euler|Mass matrix|Turned by a circuit|The rope is free)/,
     MORE =
       /^(Energy and what|Small oscillations|Precise mode|Are the steps|Analyze)/;
   const panel = document.getElementById("panel"),
@@ -57,13 +57,15 @@ const Side = (() => {
     }
     const chosen = !!(
       selected ||
+      group.size ||
       ckt.sel.size ||
       ckt.selWire ||
       ckt.path.length
     );
     buttons.get("about").hidden = !presetNote;
     buttons.get("more").hidden = !sys?.coords.length;
-    if (chosen && !had && now !== "part") {
+    // whoever reads the equations goes on reading them: they are now those of the part
+    if (chosen && !had && now !== "part" && now !== "eq") {
       had = chosen;
       return pick("part");
     }

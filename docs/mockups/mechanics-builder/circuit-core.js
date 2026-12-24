@@ -17,6 +17,8 @@ const Circuit = (() => {
   const GAMMA = 2 - Math.SQRT2,
     D = GAMMA / 2,
     B0 = Math.SQRT2 / 4, // the method's weights for an integral over a step
+    LEFT = (3 * GAMMA * GAMMA - 4 * GAMMA + 2) / (6 * (2 - GAMMA)), // its error, by the third slope
+    ERR = 5e-6, // of the whole, in one step: about 120 steps a swing, late by 1 part in 10,000
     VT = 0.025852; // kT/e at 300 K
   const VDD = 5,
     ROUT = 100;
@@ -2120,8 +2122,52 @@ const Circuit = (() => {
       }
     }
 
-    /** moves everything on by h; motors read S.om and leave S.bar, mean current */
+    /**
+     * Moves everything on by h; motors read S.om and leave S.bar, their mean current over it.
+     * A ring of coil and capacitor can swing hundreds of times a second, so h is cut into as many
+     * steps as the method's own error asks for. `room` is how many seconds of work a second of the
+     * sheet may cost: a swing too quick for that is followed as well as there is time for.
+     */
     step(h) {
+      const dyn = (this.dyn ??= this.comps.filter((c) => c.S.y !== undefined));
+      this.cuts ??= 1;
+      const n = this.cuts;
+      this.off = 0;
+      if (n === 1) this.one(h);
+      else {
+        const began = performance.now();
+        for (const c of dyn) c.S.sum = 0;
+        for (let i = 0; i < n; i++) {
+          this.one(h / n);
+          for (const c of dyn) c.S.sum += c.S.bar;
+        }
+        for (const c of dyn) c.S.bar = c.S.sum / n;
+        const each = (performance.now() - began) / 1000 / n;
+        this.cost = this.cost ? this.cost + (each - this.cost) / 30 : each;
+      }
+      if (!dyn.length) return;
+      const most = Math.max(
+          1,
+          Math.min(4096, ((this.room ?? Infinity) * h) / (this.cost ?? 2e-5))
+        ),
+        // the error of a step goes as its length cubed
+        want = n * Math.cbrt(this.off / ERR);
+      this.behind = want > 2 * most;
+      if (n > most) this.cuts = Math.max(1, n / 2);
+      else if (want > n) {
+        this.calm = 0;
+        this.cuts = Math.max(
+          n,
+          2 ** Math.floor(Math.log2(Math.min(4 * n, 2 * want - 1, most)))
+        );
+      } else if (n > 1 && want < n / 3) {
+        if (++this.calm > 200) {
+          this.calm = 0;
+          this.cuts = n / 2;
+        }
+      } else this.calm = 0;
+    }
+    one(h) {
       // logic is far quicker than the rest: up to 200 gate delays in a step
       // a clock quicker than the step ticks several times in it
       for (const c of this.clocks) {
@@ -2229,13 +2275,31 @@ const Circuit = (() => {
         const k1 = 1 / (GAMMA * (2 - GAMMA)),
           k0 = ((1 - GAMMA) * (1 - GAMMA)) / (GAMMA * (2 - GAMMA));
         for (const c of dyn) {
+          c.S.fm = c.S.fn;
           c.S.bar = B0 * (c.S.y + c.S.yn);
           base.set(c, k1 * c.S.yn - k0 * c.S.y);
         }
         this.t += h;
         this.stage(d, this.t, base);
         read(d);
-        for (const c of dyn) c.S.bar += D * c.S.yn;
+        for (const c of dyn) {
+          const S = c.S;
+          S.bar += D * S.yn;
+          // what this step leaves out (Bank and others, 1985), of the most there has been lately
+          S.top = Math.max(
+            Math.abs(S.yn),
+            (S.top ?? 0) * (1 - h),
+            c.type === "capacitor" ? 1e-3 : 1e-6
+          );
+          const e =
+            (LEFT *
+              h *
+              Math.abs(
+                S.f / GAMMA - S.fm / (GAMMA * (1 - GAMMA)) + S.fn / (1 - GAMMA)
+              )) /
+            S.top;
+          if (e > this.off) this.off = e;
+        }
       }
       for (const c of dyn) {
         c.S.y = c.S.yn;

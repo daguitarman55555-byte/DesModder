@@ -407,6 +407,165 @@ function board(L, W, w = 0) {
   );
 }
 
+{
+  // 70 resistors and 4 batteries between 26 points at random: Kirchhoff's two laws, and against the
+  // node equations G v = i solved here
+  let seed = 11;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647,
+    L = [["g", "ground", {}]],
+    W = [],
+    at = [];
+  for (let n = 0; n < 26; n++) {
+    // every point is the first pin of a resistor to the one before
+    L.push([`p${n}`, "resistor", { R: 10 + 990 * rnd() }]);
+    at.push(`p${n}.0`);
+    W.push([`p${n}.1`, n ? at[n - 1] : "g.0"]);
+  }
+  const ends = [];
+  for (let k = 0; k < 48; k++) {
+    const a = Math.floor(26 * rnd()),
+      c = (a + 1 + Math.floor(25 * rnd())) % 26,
+      bat = k < 4;
+    L.push([
+      `e${k}`,
+      bat ? "battery" : "resistor",
+      bat ? { eps: 3 + 9 * rnd(), r: 1 + rnd() } : { R: 10 + 990 * rnd() },
+    ]);
+    W.push([`e${k}.0`, at[a]], [`e${k}.1`, at[c]]);
+    ends.push([a, c]);
+  }
+  const b = board(L, W);
+  b.run(0.01);
+  const n = 26,
+    G = Array.from({ length: n }, () => new Array(n + 1).fill(0)),
+    add = (a, c, g, e = 0) => {
+      // a current g(vₐ − v_c − e) leaves a
+      for (const [x, y, s] of [
+        [a, c, 1],
+        [c, a, -1],
+      ]) {
+        if (x < 0) continue;
+        G[x][x] += g;
+        if (y >= 0) G[x][y] -= g;
+        G[x][n] += s * g * e;
+      }
+    };
+  for (let k = 0; k < n; k++) add(k, k - 1, 1 / L[k + 1][2].R);
+  ends.forEach(([a, c], k) => {
+    const p = L[27 + k][2];
+    p.eps ? add(a, c, 1 / p.r, p.eps) : add(a, c, 1 / p.R);
+  });
+  for (let i = 0; i < n; i++) {
+    let p = i;
+    for (let r = i; r < n; r++)
+      if (Math.abs(G[r][i]) > Math.abs(G[p][i])) p = r;
+    [G[i], G[p]] = [G[p], G[i]];
+    for (let r = 0; r < n; r++)
+      if (r !== i) {
+        const f = G[r][i] / G[i][i];
+        for (let c = i; c <= n; c++) G[r][c] -= f * G[i][c];
+      }
+  }
+  const v = G.map((r, i) => r[n] / r[i]);
+  let off = 0,
+    heat = 0,
+    fed = 0;
+  ends.forEach(([a, c], k) => {
+    const x = b.c(`e${k}`),
+      V = b.B.v(x),
+      I = b.B.current(x);
+    off = Math.max(off, Math.abs(V - (v[a] - v[c])));
+    if (k < 4) fed -= V * I;
+    else heat += V * I;
+  });
+  for (let k = 0; k < n; k++) {
+    const x = b.c(`p${k}`);
+    heat += b.B.v(x) * b.B.current(x);
+  }
+  is("a net of 74 parts: voltages, off by, V", off, 0, 1e-7);
+  is("  and what the batteries give is the heat, W", fed, heat, 1e-7);
+}
+{
+  // R, L and C in a ring: ω² = 1/LC − (R/2L)², and it dies as e^{−Rt/2L}
+  const R = 4,
+    l = 0.05,
+    C = 2e-5,
+    b = board(
+      [
+        ["c", "capacitor", { C, v0: 10 }],
+        ["l", "inductor", { L: l, r: 0.001 }],
+        ["r", "resistor", { R: R - 0.001 }],
+        ["g", "ground", {}],
+      ],
+      [
+        ["c.0", "l.0"],
+        ["l.1", "r.0"],
+        ["r.1", "g.0"],
+        ["c.1", "g.0"],
+      ]
+    ),
+    a = R / (2 * l),
+    om = Math.sqrt(1 / (l * C) - a * a),
+    T = 58 / 2880;
+  b.run(T);
+  const V = 10 * exp(-a * T) * (Math.cos(om * T) + (a / om) * Math.sin(om * T));
+  is("R, L and C ring, after 3 swings, V", b.B.v(b.c("c")), V, 2e-3, 10);
+}
+{
+  // a supply that swings, through R and L: the current's top is ε/√(R² + ω²L²)
+  const f = 50,
+    b = board(
+      [
+        ["s", "ac", { eps: 10, f, r: 1 }],
+        ["r", "resistor", { R: 9 }],
+        ["l", "inductor", { L: 0.05, r: 0.001 }],
+        ["g", "ground", {}],
+      ],
+      [
+        ["s.0", "r.0"],
+        ["r.1", "l.0"],
+        ["l.1", "g.0"],
+        ["s.1", "g.0"],
+      ]
+    );
+  let top = 0;
+  b.run(0.2, 1 / 2880, (t) => {
+    if (t > 0.1) top = Math.max(top, Math.abs(b.B.current(b.c("r"))));
+  });
+  is(
+    "50 Hz through R and L, top of the current, A",
+    top,
+    10 / Math.hypot(10.001, 2 * PI * f * 0.05),
+    2e-3
+  );
+}
+{
+  // a diode in line with 1 kΩ on 5 V: 5 = IR + nV_T ln(I/I_s + 1)
+  const b = board(
+    [
+      ["s", "battery", { eps: 5, r: 1e-6 }],
+      ["r", "resistor", { R: 1000 }],
+      ["d", "diode", {}],
+      ["g", "ground", {}],
+    ],
+    [
+      ["s.0", "r.0"],
+      ["r.1", "d.0"],
+      ["d.1", "g.0"],
+      ["s.1", "g.0"],
+    ]
+  );
+  b.run(0.01);
+  let I = 4e-3;
+  for (let i = 0; i < 50; i++)
+    I = (5 - 0.025852 * Math.log(I / 1e-12 + 1)) / 1000;
+  is(
+    "a diode in line with 1 kΩ, mA",
+    1e3 * Math.abs(b.B.current(b.c("r"))),
+    1e3 * I,
+    1e-4
+  );
+}
 // ---------------------------------------------------------------- bars
 {
   // a level bar let go about one end: at the bottom ω² = 3g/ℓ

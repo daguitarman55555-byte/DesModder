@@ -575,6 +575,7 @@ function stepCircuit(h) {
   stepLevels(h);
   Robots.chips(h);
   if (ckt.spikes.length) feedRods(h);
+  B.room = 0.2 / speed;
   B.step(h);
   Frames.withMotors(h);
   if (P.ext.on) P.ext.f.fill(0);
@@ -849,7 +850,8 @@ function circuitDown(e) {
   if (e.button || ropeDraft) return false;
   if (show) stopShow();
   const s = sheet();
-  if (!s.comps.length && !e.shiftKey) return false;
+  const boxing = e.shiftKey || Many.on;
+  if (!s.comps.length && !boxing) return false;
   const m = toMath(e);
   const take = (d) => {
     e.stopPropagation();
@@ -890,8 +892,10 @@ function circuitDown(e) {
   }
   const W = wireNear(e);
   if (W) return take({ kind: "branch", W });
-  if (e.shiftKey) return take({ kind: "box" });
-  if (ckt.sel.size || ckt.selWire) {
+  // a machine under the pointer is chosen or moved, not boxed
+  if (boxing && (ckt.path.length || !hit(e)))
+    return take({ kind: "box", more: e.shiftKey });
+  if ((ckt.sel.size || ckt.selWire) && !group.size) {
     ckt.sel.clear();
     ckt.selWire = null;
     renderPanel();
@@ -932,10 +936,14 @@ function circuitMove(e) {
     if (d.kind === "part" && d.c.type !== "button") {
       remember();
       // a robot moves as a whole; a piece that was chosen first moves alone
-      if (!ckt.sel.has(d.c.id))
+      if (!ckt.sel.has(d.c.id)) {
+        Many.choose([]);
         ckt.sel = new Set(
           Robots.isPiece(d.c) ? Robots.matesOf(d.c).map((c) => c.id) : [d.c.id]
         );
+      }
+      // machines chosen with it come along
+      if (Many.machines().length) d.with = Move.start(d.m0);
       for (const c of sheet().comps) if (ckt.sel.has(c.id)) Robots.lift(c);
       d.at = Frames.withEnds(
         sheet().comps.filter((c) => ckt.sel.has(c.id))
@@ -972,6 +980,7 @@ function circuitMove(e) {
       c.x = snap(x + m.x - d.m0.x);
       c.y = snap(y + m.y - d.m0.y);
     }
+  if (d.with) Move.slide(m);
   if (d.at?.some(([c]) => Frames.has(c)))
     Frames.wire(d.at.some(([c]) => c.type !== "slope"));
   if (d.kind === "wire") d.over = pinNear(e, 14);
@@ -992,9 +1001,11 @@ function circuitUp(e) {
   if (d.kind === "tap") return true;
   if (!d.moved) {
     const c = d.kind === "wire" ? compBy(d.from[0]) : d.c;
-    selected = null;
+    if (!e.shiftKey) Many.choose([]);
     ckt.selWire = d.W ?? null;
-    if (c && e.shiftKey)
+    if (d.kind === "box") {
+      if (!e.shiftKey) ckt.sel.clear();
+    } else if (c && e.shiftKey)
       ckt.sel.has(c.id) ? ckt.sel.delete(c.id) : ckt.sel.add(c.id);
     else ckt.sel = new Set(c ? [c.id] : []);
     // a second click soon after opens a chip; the first already chose it
@@ -1057,19 +1068,16 @@ function circuitUp(e) {
   } else if (d.kind === "box" && d.m) {
     const [x0, x1] = [d.m0.x, d.m.x].sort((a, b) => a - b),
       [y0, y1] = [d.m0.y, d.m.y].sort((a, b) => a - b);
-    ckt.sel = new Set(
-      s.comps
-        .filter((c) => c.x >= x0 && c.x <= x1 && c.y >= y0 && c.y <= y1)
-        .map((c) => c.id)
-    );
-    selected = null;
+    Many.box(x0, x1, y0, y1, d.more);
     renderPanel();
+    drawFrame();
   } else if (d.kind === "bar") {
     Frames.draw1(d.root, toMath(e));
     editedCircuit();
     renderPanel();
   } else if (d.at) {
     Frames.dropped(d.at.map((x) => x[0]));
+    if (d.with) Move.done();
     renderPanel();
   }
   return true;
@@ -2198,6 +2206,7 @@ function circuitPanel(section, para) {
     button(c, "Copy", copyChosen);
     button(c, "Turn", turnChosen);
     button(c, "Delete", deleteChosen);
+    Many.shared(c, [], chosen);
     c.append(
       para(
         "Named wires in the group become the chip's pins; so does every wire that leaves it."

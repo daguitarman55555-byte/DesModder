@@ -345,7 +345,7 @@ const Scope = (() => {
     if (of.kind === "part") {
       const p = byId(of.id);
       return p
-        ? `${E.PARTS[p.type].name} ${sys.number?.get?.(p.id) ?? parts.indexOf(p) + 1}`
+        ? `${E.PARTS[p.type].name} ${sys.number?.get?.(p.id) ?? parts.filter((x) => x.type === p.type).indexOf(p) + 1}`
         : "";
     }
     const c = ckt.at?.get(of.id) ?? comp(of.id);

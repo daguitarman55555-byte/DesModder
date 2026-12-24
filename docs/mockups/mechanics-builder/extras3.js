@@ -367,7 +367,7 @@ function isolate(ids) {
     (a, b) =>
       (a.id.startsWith("iso-") ? 0 : 1) - (b.id.startsWith("iso-") ? 0 : 1)
   );
-  const s2 = E.derive(clone, g, env);
+  const s2 = E.derive(clone, g, env, sys.number);
   if (!s2.coords.length) return null;
   const P2 = E.program(s2);
   const N2 = E.numeric(s2);
@@ -475,7 +475,7 @@ function renderAnalysis(panel, section, para, tex) {
   const clear = document.createElement("button");
   clear.textContent = "Clear the group";
   clear.onclick = () => {
-    group.clear();
+    Many.none();
     ghost = null;
     renderPanel();
     drawFrame();

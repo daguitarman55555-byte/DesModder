@@ -75,6 +75,18 @@ Share of real time, before and after. Nothing is worked out more coarsely; it is
 - The mass matrix is shown as its blocks. 64 coordinates made a table of 4,096 entries, nearly all zero.
 - cos(θ₉ − θ₁₀) is no longer written cos(−θ₉ + θ₁₀).
 
+## Equations to copy, choosing by dragging
+
+- Equations can be copied one at a time or together, as LaTeX or as rows for Desmos, and shown for the chosen parts alone. The accelerations that Desmos works out from the rows agree with the engine to 13 digits.
+- A box now takes machines as well as circuit parts. Shift+click on a machine had stopped working: it began an empty box instead. Delete took only one of several chosen machines.
+- A velocity is written before a cosine: θ̈ cos θ, not cos θ θ̈, which could be misread.
+
+## Circuits that ring
+
+The page took 2880 steps a second for every circuit. A coil and capacitor at 159 Hz then got 18 steps a swing, and after three swings the voltage was wrong by 2 to 4% of its height. The method's own error (Bank and others, 1985) now sets how many steps are taken, and it is wrong by 0.02%. A swing too quick for the time there is gets as many steps as fit; at a slower speed it gets more.
+
+New answers from paper: 74 resistors and batteries at random against the node equations, a ring of R, L and C, 50 Hz through R and L, a diode in line with a resistor, and a motor that starts, settles and coasts.
+
 ## Other things from the review
 
 - **Its own tones** shows how a frame moves at each tone, much larger and slower than it is.

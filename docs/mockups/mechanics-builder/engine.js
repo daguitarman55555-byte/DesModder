@@ -3557,10 +3557,9 @@ var MechEngine = (() => {
         return rb - ra || Object.keys(b.m).length - Object.keys(a2.m).length;
       });
       const tail =
-        trigLatex(g.k, g.f, P2) +
         sortSyms(Object.keys(g.kin), P2)
           .map((s) => powLatex(s, g.kin[s]))
-          .join("");
+          .join("") + trigLatex(g.k, g.f, P2);
       let piece;
       if (ts.length === 1) piece = monoLatex(ts[0].c, ts[0].m, P2, tail);
       else {
@@ -4386,7 +4385,7 @@ var MechEngine = (() => {
     return e;
   };
   var rateSum = (angles) => add2(...angles.map((a2) => sym(a2.w)));
-  function derive(parts, g, env = STILL) {
+  function derive(parts, g, env = STILL, names) {
     const coords = [];
     const params = [];
     const number = /* @__PURE__ */ new Map();
@@ -4417,7 +4416,7 @@ var MechEngine = (() => {
         part.type !== "ground" &&
         !(part.type === "cart" && part.props.fixed)
       )
-        number.set(part.id, ++n);
+        number.set(part.id, names?.get(part.id) ?? ++n);
     params.push({ key: "g", value: g, part: "", prop: "g", label: "gravity" });
     const P2 = (part, prop) => {
       const spec = PARTS[part.type].props[prop];
@@ -5215,14 +5214,14 @@ var MechEngine = (() => {
                 latex: `\\frac{1}{2}b_{\\zeta ${k}}\\left(\\dot{\\zeta}_{${k}a}^{2}+\\dot{\\zeta}_{${k}b}^{2}\\right)`,
               });
           }
-          const names = /* @__PURE__ */ new Set();
+          const names2 = /* @__PURE__ */ new Set();
           for (const e of [...pos.get(part.parent), ...pos.get(part.other)])
             for (const t of e.terms)
               for (const s of [...Object.keys(t.m), ...Object.keys(t.f)])
-                names.add(s);
-          for (const c of [...angA, ...angB]) names.add(c.q);
+                names2.add(s);
+          for (const c of [...angA, ...angB]) names2.add(c.q);
           const deps = coords
-            .map((c, i) => (names.has(c.q) ? i : -1))
+            .map((c, i) => (names2.has(c.q) ? i : -1))
             .filter((i) => i >= 0);
           const na = number.get(part.parent);
           const nb = number.get(part.other);
@@ -5373,14 +5372,14 @@ var MechEngine = (() => {
           if (met.has([a2, b].sort().join("|"))) continue;
           const A2 = mags.get(a2),
             B = mags.get(b);
-          const names = /* @__PURE__ */ new Set();
+          const names2 = /* @__PURE__ */ new Set();
           for (const e of [...pos.get(a2), ...pos.get(b)])
             for (const t of e.terms)
               for (const s of [...Object.keys(t.m), ...Object.keys(t.f)])
-                names.add(s);
-          for (const k of [...A2.ang, ...B.ang]) names.add(coords[k].q);
+                names2.add(s);
+          for (const k of [...A2.ang, ...B.ang]) names2.add(coords[k].q);
           const deps = coords
-            .map((c, k) => (names.has(c.q) ? k : -1))
+            .map((c, k) => (names2.has(c.q) ? k : -1))
             .filter((k) => k >= 0);
           if (!deps.length) continue;
           const na = number.get(a2) ?? 0,
@@ -5446,13 +5445,13 @@ var MechEngine = (() => {
       }
       if (!made || !magnetic.some((b) => b.mu)) magnetic.length = 0;
       for (const b of magnetic) {
-        const names = /* @__PURE__ */ new Set();
+        const names2 = /* @__PURE__ */ new Set();
         for (const e of pos.get(b.id))
           for (const t of e.terms)
             for (const s of [...Object.keys(t.m), ...Object.keys(t.f)])
-              names.add(s);
+              names2.add(s);
         b.deps = coords
-          .map((c, k) => (names.has(c.q) ? k : -1))
+          .map((c, k) => (names2.has(c.q) ? k : -1))
           .filter((k) => k >= 0);
       }
       if (magnetic.length)
@@ -5465,13 +5464,13 @@ var MechEngine = (() => {
       (p2) => p2.type === "charge" && p2.parent && pos.get(p2.parent)
     );
     const depsOf = (exprs) => {
-      const names = /* @__PURE__ */ new Set();
+      const names2 = /* @__PURE__ */ new Set();
       for (const e of exprs)
         for (const t of e.terms)
           for (const s2 of [...Object.keys(t.m), ...Object.keys(t.f)])
-            names.add(s2);
+            names2.add(s2);
       return coords
-        .map((c, i) => (names.has(c.q) ? i : -1))
+        .map((c, i) => (names2.has(c.q) ? i : -1))
         .filter((i) => i >= 0);
     };
     for (const c of charges) P2(c, "q");

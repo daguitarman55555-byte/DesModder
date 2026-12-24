@@ -768,3 +768,18 @@ Other words for parts, for the search only, are in `also.js`.
 
 - The search (Ctrl+K) also finds what is on the sheet: “resistor 3”, “100 Ω”, “rod 12”. Press one and the view glides there.
 - **Equations**: a sum breaks between its terms, and one with more than 16 shows the first 12 with a button for the rest. A mass matrix of 7 or more coordinates is shown block by block, one for each group that shares a motion.
+
+## Your equations, to copy
+
+- Point at any equation and press **Copy**: it goes to the clipboard as LaTeX. Marking equations with the mouse and Ctrl+C does the same.
+- **Copy as LaTeX** takes all equations of motion that are shown, their equals signs in line.
+- **Copy for Desmos** takes rows that run: the values, the accelerations solved for, a drawing, and a step in time. Paste them into an empty line of a Desmos graph and press the arrow on the last row. Collisions are not in them. Magnets, charges, dry friction, winches, air and motors driven by a circuit cannot be written this way, and then the button says so.
+- Choose one part or several and press **E**: only their equations are shown, as they are in the system or on their own, as if nothing else were on the sheet.
+
+## Choosing many things
+
+- Hold Shift and drag a box, or press **S** (the Select button) and drag. Shift+click adds or takes away one. Ctrl+A takes all, Escape lets go.
+- Drag any chosen thing and all of them move, machines and circuit parts together. Delete, Ctrl+C, X, V and D work on all of them.
+- The Part tab shows each property they share, with one box that sets it for all.
+
+`check-select.cjs` does all of this with a real mouse and keyboard, and has Desmos work out the pasted rows.
