@@ -774,6 +774,7 @@ Other words for parts, for the search only, are in `also.js`.
 - Point at any equation and press **Copy**: it goes to the clipboard as LaTeX. Marking equations with the mouse and Ctrl+C does the same.
 - **Copy as LaTeX** takes all equations of motion that are shown, their equals signs in line.
 - **Copy for Desmos** takes rows that run: the values, the accelerations solved for, a drawing, and a step in time. Paste them into an empty line of a Desmos graph and press the arrow on the last row. Collisions are not in them. Magnets, charges, dry friction, winches, air and motors driven by a circuit cannot be written this way, and then the button says so.
+- A **circuit** has its own: the current balance at each joint and the law of each part, with its names and values. Point at a line and the parts it is about light up. `check-circuit-equations.cjs` puts the running engine's numbers into them.
 - Choose one part or several and press **E**: only their equations are shown, as they are in the system or on their own, as if nothing else were on the sheet.
 
 ## Choosing many things

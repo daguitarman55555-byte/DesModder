@@ -472,6 +472,142 @@ const FILMS = {
     await d.say("Light or dark, whenever you like");
     await d.wait(3);
   },
+  // choosing many things, moving and changing them, and their equations, taken to Desmos
+  async choose(d) {
+    await d.run(() => {
+      Look.set(true);
+      loadPreset("Coupled carts with pendulums");
+      playing = false;
+      syncPlay();
+      Side.pick("part");
+      renderPanel();
+    });
+    const where = (i) => d.run((i) => posOf(parts[i].id), i),
+      c1 = await where(0),
+      r1 = await where(5),
+      r2 = await where(6);
+    await d.say("Press Select, and drag a box around what you want");
+    await d.press("#boxtool");
+    await d.pull([c1[0] - 1.4, c1[1] + 0.9], [r1[0] + 0.3, r1[1] - 0.4]);
+    await d.wait(1);
+    await d.press("#boxtool");
+    await d.say("Only the equations of what is chosen: key E");
+    await d.key("e");
+    await d.wait(3);
+    await d.say("Shift+click adds one more");
+    await d.click(...(await d.on(r2)), "Shift");
+    await d.wait(2.5);
+    await d.press(".seg button", "On their own");
+    await d.say("Or on their own, as if nothing else were there");
+    await d.wait(3);
+    await d.press(".eqbar button", "Copy as LaTeX");
+    await d.say("Copied, for a report");
+    await d.wait(2);
+
+    await d.run(() => {
+      Many.none();
+      Eqs.how = "in";
+      emptyPlane();
+      for (const x of [-2, 0, 2]) {
+        const a = addPart("anchor", { props: { x, y: 2.4 } }),
+          r = addPart("rod", { parent: a.id, props: { l: 1, m: 1 } });
+        state[`${r.id}:th`] = { q: 0.4, w: 0 };
+      }
+      rebuild();
+      takeSnapshot();
+      Many.none();
+      Side.pick("part");
+      renderPanel();
+      fitBounds([-4, 6, -1, 4]);
+    });
+    await d.say("Several at once: drag one and all of them move");
+    await d.press("#boxtool");
+    await d.pull([-3, 3.1], [2.8, 0.9]);
+    await d.press("#boxtool");
+    await d.press("[role=tab]", "Part");
+    await d.wait(1);
+    const bob = await where(1);
+    await d.pull(bob, [bob[0] + 0.8, bob[1] - 0.5]);
+    await d.wait(1);
+    await d.say("Type a length once, and each of them gets it");
+    await d.value("1.6");
+    await d.wait(1.5);
+    await d.say(
+      "Ctrl+D copies them, Delete takes them away, Ctrl+Z brings them back"
+    );
+    await d.combo("Control", "d");
+    await d.wait(1.5);
+    await d.key("Delete");
+    await d.wait(1.5);
+    await d.combo("Control", "z");
+    await d.wait(1.5);
+    await d.run(() => Many.none());
+    await d.play();
+    await d.wait(3);
+
+    await d.run(() => {
+      loadPreset("Double pendulum (chaotic)");
+      playing = false;
+      syncPlay();
+      Side.pick("eq");
+      renderPanel();
+    });
+    await d.say("The same equations, as rows that run in Desmos");
+    await d.wait(1.5);
+    await d.press(".eqbar button", "Copy for Desmos");
+    await d.wait(1.5);
+    await d.run(() => {
+      const box = document.createElement("div");
+      box.id = "__desmos";
+      box.style.cssText = "position:fixed;inset:0;z-index:9000;background:#fff";
+      document.body.append(box);
+      window.__D = Desmos.GraphingCalculator(box, { actions: true });
+      __D.setMathBounds({ left: -4, right: 4, bottom: -0.6, top: 6 });
+      document.querySelector("#__desmos .dcg-api-trial-notice-close")?.click();
+    });
+    await d.say("An empty Desmos graph: Ctrl+V");
+    await d.wait(1.5);
+    await d.press("#__desmos .dcg-expressionitem");
+    await d.combo("Control", "v");
+    await d.wait(3);
+    await d.say("Each press of the last row is one step in time");
+    await d.run(() => {
+      const rows = __D.getExpressions();
+      window.__last = rows.at(-1).id;
+      document
+        .querySelector(`#__desmos .dcg-expressionitem[expr-id="${__last}"]`)
+        ?.scrollIntoView({ block: "center" });
+    });
+    await d.wait(1);
+    for (let i = 0; i < 40; i++) {
+      await d.press(
+        "#__desmos .dcg-action-button, #__desmos [aria-label*=action i]"
+      );
+      await d.wait(0.05);
+    }
+    await d.wait(2);
+  },
+  // a circuit, and the equations that hold for it
+  async circuit(d) {
+    await d.run(() => {
+      Look.set(true);
+      loadPreset("A gate made of transistors");
+      Side.pick("eq");
+      renderPanel();
+    });
+    await d.play();
+    await d.say("A circuit has its own equations too: one for each joint");
+    await d.wait(3);
+    for (let i = 0; i < 4; i++) {
+      await d.over(".points", i);
+      await d.wait(1.2);
+    }
+    await d.say("Point at a line, and the parts it is about light up");
+    await d.over(".points", 6);
+    await d.wait(2);
+    await d.press(".eqbar button", "Copy as LaTeX");
+    await d.wait(2);
+  },
   // every example in the gallery, one after the other
   examples1: (d) => everyExample(d, 0),
   examples2: (d) => everyExample(d, 1),
@@ -664,7 +800,7 @@ async function film(browser, name) {
       const host = document.querySelector("dialog[open]") ?? document.body;
       if (!host.contains(__dot) || __dot.parentNode !== host)
         host.append(__dot, __cap);
-      const inner = [...window.frames].filter((f) => f.__holding);
+      const inner = Array.from(window.frames).filter((f) => f.__holding);
       for (let i = 0; i < 2; i++) {
         __tick(ms / 2);
         for (const f of inner) f.__tick(ms / 2);
@@ -776,6 +912,45 @@ async function film(browser, name) {
       await page.mouse.up();
       await d.wait(0.1);
     },
+    /** a place on the sheet, on the screen */
+    on: ([x, y]) =>
+      page.evaluate(
+        (x, y) => {
+          const r = calcHost.getBoundingClientRect(),
+            o = calc.mathToPixels({ x, y });
+          return [r.left + o.x, r.top + o.y];
+        },
+        x,
+        y
+      ),
+    /** the mouse held down from one place on the sheet to another */
+    pull: async (a, b) => {
+      await d.move(...(await d.on(a)));
+      await page.mouse.down();
+      await d.move(...(await d.on(b)), 24);
+      await page.mouse.up();
+      await d.wait(0.3);
+    },
+    combo: async (hold, k) => {
+      await page.keyboard.down(hold);
+      await page.keyboard.press(k);
+      await page.keyboard.up(hold);
+      await d.wait(0.2);
+    },
+    /** the mouse over the i-th of these, without a click */
+    over: async (css, i) => {
+      const p = await page.evaluate(
+        (q, i) => {
+          const e = document.querySelectorAll(q)[i];
+          e.scrollIntoView({ block: "center" });
+          const r = e.getBoundingClientRect();
+          return [r.left + 40, r.top + r.height / 2];
+        },
+        css,
+        i
+      );
+      await d.move(...p);
+    },
     /** along the graph until the words of a hit show */
     hoverHit: async () => {
       await page.evaluate(() => {
@@ -846,11 +1021,13 @@ async function film(browser, name) {
         await shoot();
       }
     },
-    click: async (x, y) => {
+    click: async (x, y, hold) => {
       await d.move(x, y);
+      if (hold) await page.keyboard.down(hold);
       await page.mouse.down();
       await shoot();
       await page.mouse.up();
+      if (hold) await page.keyboard.up(hold);
       await shoot();
     },
     /** a button, by selector and by how its words begin */
@@ -1163,6 +1340,12 @@ async function film(browser, name) {
       headless: true,
       protocolTimeout: 600000,
     });
+    await browser
+      .defaultBrowserContext()
+      .overridePermissions(new URL(BASE).origin, [
+        "clipboard-read",
+        "clipboard-write",
+      ]);
     try {
       await film(browser, name);
     } catch (e) {
