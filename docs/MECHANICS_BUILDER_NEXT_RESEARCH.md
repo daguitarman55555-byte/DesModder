@@ -89,8 +89,9 @@ that the usual way of imitating them failed its accuracy test in Chrome. It suit
 - Order: free body, hinge and ball joint; checked against MuJoCo and known tops; then contacts; then drawing.
 - **Tried:** `mockups/mechanics-3d` has hinges, ball joints and free bodies, and no contacts yet. Its check has
   ten tests: the flips of a thrown handle against Jacobi's formula, a steady top against theory, and the flat
-  builder's double pendulum, which it repeats to 1.4e-14. It works its equations out in numbers and gives none
-  to copy. A step with 8 speeds takes about 130 µs (measured under load), so it needs section 1 as well.
+  builder's double pendulum, which it repeats to 1.4e-14. The page also derives its equations
+  with letters, to copy, using the flat builder's own algebra; `check-derive.mjs` finds the same accelerations
+  both ways in nine kinds of scene. A step with 8 speeds takes about 130 µs (measured under load), so it needs section 1 as well.
 
 ## 5. Menus
 
@@ -103,8 +104,7 @@ that the usual way of imitating them failed its accuracy test in Chrome. It suit
 
 1. A fast core that must rebuild when a slider moves, or a slightly slower one that never has to?
 2. Realistic mode: textures made by formula only, or also a few CC0 photographs (a bigger download)?
-3. 3D: our own derived equations first (equations to copy, fewer things), or a ready engine first (many loose
-   things soon, no equations)?
+3. 3D: **decided on 24 December 2026: our own derived equations first.** Heaps of loose things come later.
 
 ## What is weak in this research
 

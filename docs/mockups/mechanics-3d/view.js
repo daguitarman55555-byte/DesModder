@@ -97,16 +97,23 @@ const SCENES = {
       body(
         [
           box(0.05, 0.05, 0.4, WOOD, [0, 0, -0.4]),
-          cyl(0.05, 0.1, STEEL, 0, [0, 0, -0.8]),
+          cyl(0.045, 0.12, STEEL, 0, [0, 0, -0.8]),
         ],
         { parent: -1, joint: "hinge", axis: [0, 1, 0], at: [0, 0, 1.75] }
       ),
-      body([box(0.04, 0.04, 0.32, STEEL, [0, 0, -0.32])], {
-        parent: 0,
-        joint: "hinge",
-        axis: [1, 0, 0],
-        at: [0, 0, -0.8],
-      }),
+      body(
+        // a fork: its two sides swing past the first rod
+        [
+          box(0.02, 0.04, 0.32, STEEL, [0.09, 0, -0.32]),
+          box(0.02, 0.04, 0.32, STEEL, [-0.09, 0, -0.32]),
+        ],
+        {
+          parent: 0,
+          joint: "hinge",
+          axis: [1, 0, 0],
+          at: [0, 0, -0.8],
+        }
+      ),
     ],
     start: (W) => {
       W.q.set([1.6, 0.9]);
@@ -240,6 +247,63 @@ gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
 gl.enableVertexAttribArray(0);
 gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
 
+/** the equations of this scene, one under the other, each with a button that copies it */
+let lines = [];
+function write() {
+  const free = W.bodies.length === 1 && W.bodies[0].joint === "free",
+    S = free ? Derive.thrown(W.bodies[0], scene.g) : Derive.derive(W.bodies),
+    tex = (at, s) => katex.render(s, at, { throwOnError: false }),
+    ball = W.bodies.some((b) => b.joint === "ball");
+  const used = new Set(
+    S.motion.flatMap((e) => e.terms.flatMap((t) => Object.keys(t.m)))
+  );
+  lines = S.motion.map((e) => `${S.print(e)}=0`);
+  $("how").textContent = free
+    ? "Newton for the middle of mass; Euler for the turning, about the body's own axes."
+    : "Derived from this scene by Lagrange, one for each coordinate." +
+      (ball
+        ? " The angles φ, θ, ψ fail where θ = 0; the motion itself is worked out with quaternions."
+        : "");
+  $("eqs").replaceChildren(
+    ...lines.map((s) => {
+      const row = document.createElement("div"),
+        eq = document.createElement("div"),
+        b = document.createElement("button");
+      row.className = "eq";
+      tex(eq, s);
+      b.textContent = "Copy";
+      b.onclick = () => copy(s);
+      row.append(eq, b);
+      return row;
+    })
+  );
+  $("letters").replaceChildren(
+    ...[
+      ...S.coords.map((c) => [c.q, "", c.label]),
+      ...[...S.values]
+        .filter(([s]) => used.has(s))
+        .map(([s, v]) => [s, `= ${+v.value.toPrecision(4)} ${v.unit}`, v.says]),
+      ...(scene.g ? [["g", `= ${scene.g} m/s²`, "gravity"]] : []),
+    ].map(([s, v, says]) => {
+      const r = document.createElement("tr"),
+        cells = [0, 1, 2].map(() => r.insertCell());
+      tex(cells[0], s);
+      cells[1].textContent = v;
+      cells[2].textContent = says;
+      return r;
+    })
+  );
+}
+async function copy(s) {
+  try {
+    await navigator.clipboard.writeText(s);
+    $("copied").textContent = "Copied as LaTeX.";
+  } catch {
+    $("copied").textContent = "The browser did not allow copying.";
+  }
+  setTimeout(() => ($("copied").textContent = ""), 2000);
+}
+
 const eye = { a: 0.7, e: 0.35, d: 3.5, z: 1 };
 let W,
   scene,
@@ -256,6 +320,7 @@ function load(name) {
   E0 = W.books().E;
   [eye.z, eye.d] = scene.eye;
   $("says").textContent = scene.says;
+  write();
 }
 function draw() {
   const r = devicePixelRatio || 1,
@@ -454,6 +519,7 @@ for (const n of Object.keys(SCENES)) {
 }
 $("scene").onchange = () => load($("scene").value);
 $("again").onclick = () => load($("scene").value);
+$("copyall").onclick = () => copy(lines.join("\n"));
 $("play").onclick = () => {
   playing = !playing;
   $("play").textContent = playing ? "Pause" : "Play";
