@@ -186,6 +186,133 @@ const CircuitNotes = (() => {
     }
   }
 
+  // ---------------------------------------------------------------- a part by itself
+  const PINS = {
+    npn: ["base", "collector", "emitter"],
+    nmos: ["gate", "drain", "source"],
+    relay: ["coil", "coil", "contact", "pulled", "at rest"],
+  };
+  /** what a cell in this light can do: {open V, shorted A, best W}; dP/dI = 0 between the two */
+  function best(b) {
+    const B = ckt.board,
+      nv = B.nvt(b),
+      Is = B.sat(b),
+      IL = B.photo(b),
+      { r } = b.props,
+      v = (i) => nv * Math.log((IL - i) / Is + 1) - i * r;
+    if (!(IL > 0)) return null;
+    // shorted: v(i) = 0, and v falls all the way
+    let [lo, hi] = [0, IL];
+    for (let k = 0; k < 80; k++) {
+      const m = (lo + hi) / 2;
+      v(m) > 0 ? (lo = m) : (hi = m);
+    }
+    const isc = lo;
+    [lo, hi] = [0, isc];
+    for (let k = 0; k < 80; k++) {
+      const m = (lo + hi) / 2;
+      v(m) - m * (nv / (IL - m + Is) + r) > 0 ? (lo = m) : (hi = m);
+    }
+    return { open: v(0), shorted: isc, most: lo * v(lo) };
+  }
+  /** more lines for the part that is chosen; v and i of a part with two ends */
+  function more(b, v, i) {
+    const { S, props: p, type } = b,
+      B = ckt.board,
+      row = (what, x) => `${what.padEnd(8)} ${x}`;
+    switch (type) {
+      case "battery":
+      case "ac": {
+        const e = B.emf(b, B.t),
+          out = -e * i;
+        return [
+          row(out < 0 ? "takes in" : "makes", short(Math.abs(out), "W")),
+          row("lost in", `${short(i * i * p.r, "W")} in its own resistance`),
+        ];
+      }
+      case "capacitor":
+        return [
+          row("charge", short(p.C * v, "C")),
+          row("holds", short(0.5 * p.C * v * v, "J")),
+        ];
+      case "inductor":
+        return [row("holds", short(0.5 * p.L * i * i, "J"))];
+      case "fuse":
+        return [
+          S.blown
+            ? "melted: reset to have it whole again"
+            : row(
+                "its wire",
+                `${(100 * S.hot).toFixed(0)} % of the way to melting`
+              ),
+        ];
+      case "solar": {
+        const q = best(b);
+        return q
+          ? [
+              row("open", short(q.open, "V")),
+              row("shorted", short(q.shorted, "A")),
+              row(
+                "at best",
+                `${short(q.most, "W")}, fill factor ${(q.most / (q.open * q.shorted)).toFixed(2)}`
+              ),
+            ]
+          : ["no light on it"];
+      }
+      case "motor":
+      case "turbine":
+      case "windmill": {
+        const own = p.K * S.om,
+          shaft = own * i,
+          in_ = v * i,
+          out = [row("its own", `${short(own, "V")} from turning`)];
+        if (shaft > 0 && in_ > 1e-9)
+          out.push(
+            row(
+              "works as",
+              `a motor, ${((100 * shaft) / in_).toFixed(0)} % to the shaft`
+            )
+          );
+        else if (shaft < -1e-9 && in_ < 0)
+          out.push(
+            row(
+              "works as",
+              `a generator, ${((100 * in_) / shaft).toFixed(0)} % to the wires`
+            )
+          );
+        else if (shaft < -1e-9)
+          out.push(row("works as", "a brake: both sides make heat"));
+        return out;
+      }
+      case "npn": {
+        const on = S.be > 0.4,
+          full = on && S.bc > 0.4;
+        return [
+          !(S.ic > 1e-7)
+            ? "shut: no current is let through"
+            : full
+              ? `full on: ${short(B.V[b.n[1]] - B.V[b.n[2]], "V")} left across it, and more at the base changes little`
+              : `amplifies: ${(S.ic / S.ib).toFixed(0)} times the base's current`,
+        ];
+      }
+      case "nmos": {
+        const over = (S.vds >= 0 ? S.vgs : S.vgs - S.vds) - p.Vt;
+        return [
+          over <= 0
+            ? `shut: the gate is ${short(-over, "V")} below its threshold`
+            : Math.abs(S.vds) < over
+              ? `open like a resistance of ${short(1 / (p.k * (over - Math.abs(S.vds) / 2)), "Ω")}`
+              : "full: the gate alone sets the current, whatever the drain's voltage",
+        ];
+      }
+      case "relay":
+        return [
+          `its coil ${S.on ? "holds the contact" : "lets the contact rest"}`,
+        ];
+    }
+    return [];
+  }
+
   // ---------------------------------------------------------------- into a wire
   /**
    * The wire a part would go into where it lies: {W, x, y, r, near, far}, or null. Only a part with
@@ -244,5 +371,5 @@ const CircuitNotes = (() => {
     );
     return true;
   }
-  return { step, lines, rewired, draw, onto, insert };
+  return { PINS, more, best, step, lines, rewired, draw, onto, insert };
 })();

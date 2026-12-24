@@ -460,6 +460,29 @@ const inline = (type, props, eps, R, env) =>
   is("  current, A", b.i("r"), (0.05 * (lo - 300)) / 4, 1e-4);
 }
 {
+  // open, it warms up and gives nothing
+  const b = sheet(
+    { x: ["teg", {}], r: ["voltmeter"] },
+    "x.0 r.0, r.1 g.0, x.1 g.0"
+  );
+  b.c("x").S.T = 400;
+  let most = 0;
+  b.run(0.2, H, () => (most = max(most, abs(b.i("x")))));
+  is("open heat generator while it warms, A", most, 0, 1e-5, 1);
+  // a flash into a rod: what it brings is what the resistance to earth makes of it
+  const f = sheet(
+    { x: ["spike"], r: ["resistor", { R: 10 }] },
+    "x.0 r.0, r.1 g.0"
+  );
+  f.c("x").S.I = 1000;
+  f.run(1e-3);
+  is(
+    "1 kA of lightning through 10 Ω, J",
+    f.B.W[0],
+    1000 ** 2 * 10 * f.B.t,
+    1e-6
+  );
+  is("  all of it heat, J", f.B.W[1], f.B.W[0], 1e-6);
   // silly numbers give no nonsense: a leak of heat or a Seebeck voltage beyond all measure
   for (const p of [{ k: 1e9 }, { S: 1e3 }, { S: 0.5, Ch: 1e-3 }]) {
     const b = sheet(
@@ -495,6 +518,12 @@ const inline = (type, props, eps, R, env) =>
   b = sheet({ a: ["battery", {}], r: ["resistor", {}] }, "a.0 r.0, a.1 r.1");
   b.run(0.1);
   is("a loop with no ground, A", b.i("r"), 9 / 10.2, 1e-6);
+  is(
+    "  whose zero is the − of the battery, V",
+    b.B.V[b.c("r").n[0]],
+    90 / 10.2,
+    1e-6
+  );
   b = sheet(
     {
       s: ["battery", { eps: 10, r: 1 }],

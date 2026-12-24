@@ -542,6 +542,9 @@ function shafts() {
       add(`${name}: wheels`, p.props.Rb / p.props.rw);
     else if (k.slot === "s" && p.type === "pulley")
       add(`${name}: wheel`, 1 / p.props.R);
+    // its rope is slack: the same wheel, now with an angle of its own
+    else if (k.slot === "turn" && p.type === "pulley")
+      out.push({ key: `${k.part}:s`, i, per: 1, name: `${name}: wheel` });
     else if (k.slot === "th" && isBob(p)) add(`${name}: pivot`, 1);
     else if (k.slot === "psi" && p.type === "gears")
       add(`${name}: big gear`, 1);
@@ -2385,6 +2388,7 @@ function circuitLive() {
       `current  ${short(i, "A")}`,
       `power    ${short(v * i, "W")}`
     );
+    lines.push(...CircuitNotes.more(b, v, i));
     if (S.T > 0) lines.push(`heat     ${S.T.toFixed(0)} K`);
     if (S.om !== undefined)
       lines.push(
@@ -2392,13 +2396,18 @@ function circuitLive() {
         `torque   ${short(c.props.K * S.y, "N·m")}`
       );
     if (c.type === "solar" || c.type === "ldr")
-      lines.push(`light    ${B.light(b).toPrecision(3)} W/m²`);
+      lines.push(`light    ${+B.light(b).toPrecision(3)} W/m²`);
   } else if (c.type === "label" || c.type === "ground")
     lines.push(`voltage  ${short(B.V[b.n[0]], "V")}`);
-  else
+  else {
+    const names = CircuitNotes.PINS[c.type];
     B.pinCurrents(b).forEach((i, k) =>
-      lines.push(`pin ${k + 1}    ${short(B.V[b.n[k]], "V")}  ${short(i, "A")}`)
+      lines.push(
+        `${(names?.[k] ?? `pin ${k + 1}`).padEnd(10)}${short(B.V[b.n[k]], "V").padEnd(9)} ${short(i, "A")}`
+      )
     );
+    lines.push(...CircuitNotes.more(b));
+  }
   Robots.live(c, lines);
   opticLive(c, lines);
   hydroLive(c, lines);

@@ -1262,12 +1262,18 @@ const Circuit = (() => {
       for (const c of this.comps) {
         for (const net of c.n) if (net) of(net).comps.add(c);
       }
+      // with no ground, the − of a source is called zero volts, as on paper
+      const low = new Map();
+      for (const type of ["battery", "ac", "solar", "teg"])
+        for (const c of this.comps)
+          if (c.type === type && c.n[1] && !low.has(root(c.n[1])))
+            low.set(root(c.n[1]), c.n[1]);
       for (let i = 1; i < next; i++) {
         const I = of(i);
         // a gate's input leaks a little to ground, which also fixes the zero
         if ([...I.comps].some((c) => DEV[c.type])) I.grounded = true;
-        // a floating island: its first net is called zero volts
-        if (!I.grounded && !I.zero) {
+        // a floating island without a source: its first net
+        if (!I.grounded && !I.zero && i === (low.get(root(i)) ?? i)) {
           I.zero = i;
           continue;
         }
@@ -1303,6 +1309,7 @@ const Circuit = (() => {
       }
       this.solved = this.islands.filter((I) => !I.logic && I.n);
       this.gates = this.comps.filter((c) => DEV[c.type]);
+      this.rods = this.comps.filter((c) => c.type === "spike");
       this.rest = this.comps.filter(
         (c) =>
           !DEV[c.type] &&
@@ -1673,7 +1680,8 @@ const Circuit = (() => {
                 break;
               }
               case "teg": {
-                const E = c.props.S * (S.T - (S.air ?? 300));
+                // kept: it warms on after this, and its current is the one that was solved
+                const E = (S.E = c.props.S * (S.T - (S.air ?? 300)));
                 G(a, b, 1 / c.props.r, -E / c.props.r);
                 break;
               }
@@ -2111,7 +2119,7 @@ const Circuit = (() => {
         case "ac":
           return (v - this.emf(c, this.t)) / p.r;
         case "teg":
-          return (v - p.S * (S.T - (S.air ?? 300))) / p.r;
+          return (v - (S.E ?? v)) / p.r;
         case "capacitor":
           return p.C * S.f;
         case "bar":
@@ -2540,7 +2548,7 @@ const Circuit = (() => {
           src -= this.emf(c, this.t) * i;
           heat += p.r * i * i;
         } else if (c.type === "teg") {
-          src -= p.S * (S.T - (S.air ?? 300)) * i;
+          src -= (S.E ?? 0) * i;
           heat += p.r * i * i;
         } else if (isCell(c)) src -= v * i;
         else if (c.type === "capacitor") continue;
@@ -2565,6 +2573,8 @@ const Circuit = (() => {
         }
         S.q = heat - was;
       }
+      // what lightning drives into a rod, against the rod's own voltage
+      for (const c of this.rods) src += (c.S.I ?? 0) * this.V[c.n[0]];
       // a gate's output is 0 or 5 V behind 100 Ω, and what it drives takes its power from there
       for (const [net, S, k] of (this.feeds ??= this.outlets())) {
         const o = S.out[k];

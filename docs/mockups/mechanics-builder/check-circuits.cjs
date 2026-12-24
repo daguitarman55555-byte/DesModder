@@ -125,7 +125,60 @@ const is = (name, right, ...seen) => {
       "a lamp let go beside the wires stays loose",
       (await p.evaluate(() => ckt.wires.length)) === 6
     );
+    // a motor that winds so fast that the rope goes slack keeps its wheel
+    const hoist = await p.evaluate(async () => {
+      emptyPlane();
+      const q = addPart("pulley", {
+        props: { x: 0, y: 3, m1: 0.05, m2: 0.05, l1: 20, l2: 20 },
+      });
+      rebuild();
+      const s = addComp("battery", 6, 0, { eps: 3 }),
+        x = addComp("motor", 6, 3, { K: 1, R: 0.5, L: 0.001, b: 0.001 });
+      x.link = `${q.id}:s`;
+      addWire([s, 0], [x, 0]);
+      addWire([s, 1], [x, 1]);
+      rewire();
+      playing = true;
+      syncPlay();
+      await new Promise((r) => setTimeout(r, 1200));
+      const i = sys.coords.findIndex((k) => k.slot === "turn");
+      return { slack: i >= 0, om: x.S.om, wheel: i >= 0 ? w[i] : NaN };
+    });
+    is("a fast motor makes a light hoist's rope slack", hoist.slack, hoist);
+    is(
+      "  and still turns its wheel, near V/K = 3 rad/s",
+      Math.abs(hoist.om - 3) < 0.05 && Math.abs(hoist.wheel - hoist.om) < 0.01,
+      hoist
+    );
+    // a motor inside a chip
+    const inner = await p.evaluate(async () => {
+      emptyPlane();
+      defineChip(
+        "Fan",
+        ["a", "b"],
+        [],
+        [["m", "motor", 0, 0, { K: 0.5, R: 1, b: 0 }]],
+        [
+          ["#a", "m.0"],
+          ["#b", "m.1"],
+        ]
+      );
+      const s = addComp("battery", 0, 0, { eps: 3 }),
+        c = addComp("chip", 6, 0, { def: ckt.defs.get("Fan") });
+      addWire([s, 0], [c, 0]);
+      addWire([s, 1], [c, 1]);
+      rewire();
+      playing = false;
+      for (let i = 0; i < 2880 * 3; i++) stepCircuit(1 / 2880);
+      return ckt.board.comps.find((x) => x.type === "motor").S.om;
+    });
+    is(
+      "a motor inside a chip turns, at V/K = 6 rad/s",
+      Math.abs(inner - 6) < 1e-3,
+      inner
+    );
     for (const name of [
+      "Lightning and sparks",
       "Four ways to make power",
       "A gate made of transistors",
       "Computer that runs a hoist",
@@ -142,11 +195,13 @@ const is = (name, right, ...seen) => {
         return {
           real: B.V.every(Number.isFinite) && B.W.every(Number.isFinite),
           quick: CircuitNotes.lines().filter((s) => /too quick/.test(s)),
+          off: CircuitNotes.lines().filter((s) => /off by/.test(s)),
           said: CircuitEqs.answers().length,
         };
       }, name);
       is(`${name}: real numbers`, r.real);
       is("  no swing is called too quick", !r.quick.length, r.quick);
+      is("  its energy adds up", !r.off.length, r.off);
       is("  its time constants are written", r.said > 0);
     }
   } finally {
