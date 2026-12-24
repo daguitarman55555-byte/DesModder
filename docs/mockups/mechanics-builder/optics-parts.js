@@ -825,7 +825,7 @@ function opticPanel(c, box, button, row) {
   }
   if (Circuit.PARTS[c.type].group !== "Light sources" && Optics.loose(c))
     button(box, "Put it on the beam", () => {
-      const at = Optics.beamAt(c.x, c.y);
+      const at = Optics.beamAt(c.x, c.y, c);
       if (!at) return toast("There is no beam yet: switch a light on first.");
       remember();
       c.x = at.x;

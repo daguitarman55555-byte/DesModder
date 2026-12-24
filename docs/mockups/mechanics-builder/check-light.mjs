@@ -271,6 +271,110 @@ for (const warp of [3e-8, 1e-5]) {
   is("  the clock is slow", B.pace < 0.9 ? 1 : 0, 1, 0);
 }
 
+{
+  // what each field leaves unchanged, exactly, on paper; the largest change on the way
+  const keeps = (
+    name,
+    k,
+    o,
+    [x, y, ang, KE],
+    sp,
+    warp,
+    n,
+    law,
+    size,
+    within
+  ) => {
+    empty(0.4, warp);
+    B.place(k, 0, 0, 0, 0, false);
+    const f = Object.assign(B.things[0], o),
+      p = B.spawn(sp, x, y, ang, KE, 1),
+      was = law(p, f);
+    let off = 0;
+    for (let i = 0; i < n; i++) {
+      run(1);
+      off = max(off, abs(law(p, f) - was));
+    }
+    is(name, B.parts.length ? off / size : NaN, 0, within, 1);
+    return p;
+  };
+  const K = (p) => (B.gamma(p) - 1) * p.m * C * C;
+  const ring = keeps(
+    "1/r deflector: K + qK₀ ln r stays, of K",
+    "sector",
+    { K: 2000, R: 0.2 },
+    [0.05, 0, PI / 2, 300],
+    "p",
+    3e-8,
+    300,
+    (p, f) => K(p) + p.q * f.K * Math.log(hypot(p.x, p.y)),
+    300 * QE,
+    1e-3
+  );
+  is(
+    "  and the ion has moved",
+    hypot(ring.x - 0.05, ring.y) > 0.01 ? 1 : 0,
+    1,
+    0
+  );
+  keeps(
+    "betatron: xp_y − yp_x + qr²B(t)/2 stays, of itself",
+    "betatron",
+    { R: 0.1, B: 0.005, dB: 2e4 },
+    [0.02, 0, -PI / 2, 1e3],
+    "e",
+    3e-8,
+    60,
+    (p, f) =>
+      p.x * p.py -
+      p.y * p.px +
+      (p.q * (p.x ** 2 + p.y ** 2) * (f.B + f.dB * (p.tt - f.t0))) / 2,
+    0.02 * sqrt(2 * ME * 1e3 * QE),
+    2e-3
+  );
+  for (const E of [1e6, 1e9, 1e10]) {
+    // from rest in a plane wave: γ − 1 = a²/2 with a = (qEλ/2πmc²) sin φ
+    empty(0.4, 1e-9);
+    B.walls = [1e9, 1e9]; // it soon runs out of the picture, where flight ends
+    B.place("light", 0, 0, 0, 0, false);
+    const f = Object.assign(B.things[0], { w: 1e9, h: 1e9, E, lam: 0.03 }),
+      p = B.spawn("e", 0, 0, 0, 1e-6, 1),
+      a0 = (QE * E * f.lam) / (2 * PI * ME * C * C);
+    let off = 0,
+      top = 0;
+    for (let i = 0; i < 200; i++) {
+      run(1);
+      const g = (a0 * Math.sin((2 * PI * (p.x - C * B.t)) / f.lam)) ** 2 / 2;
+      top = max(top, g);
+      off = max(off, abs(B.gamma(p) - 1 - g));
+    }
+    is(
+      `electron in light of ${E} V/m: γ − 1, furthest off, of the top`,
+      off / top,
+      0,
+      0.02,
+      1
+    );
+  }
+}
+{
+  // E across B: a proton let go drifts at E/B and swings 2mE/qB² to the side
+  empty(4, 1e-6);
+  B.place("B", 0, 0, 0, 0, false);
+  B.place("E", 0, 0, 0, 0, false);
+  Object.assign(B.things[0], { w: 4e3, h: 4e3, B: 0.05 });
+  Object.assign(B.things[1], { w: 4e3, h: 4e3, Ey: 1000 });
+  const p = B.spawn("p", 0, 0, 0, 1e-6, 1),
+    turn = (2 * PI * MP) / (QE * 0.05);
+  let wide = 0;
+  while (B.t < 40 * turn) {
+    run(1);
+    wide = max(wide, abs(p.y));
+  }
+  is("drift across E and B, m/s", p.x / B.t, 1000 / 0.05, 5e-3);
+  is("  and its swing, m", wide, (2 * MP * 1000) / (QE * 0.05 ** 2), 5e-3);
+}
+
 // ---------------------------------------------------------------- light on the bench
 const Y = {
   console,
@@ -530,6 +634,103 @@ for (const pol of [0, PI / 2])
     1
   );
   is("  the middle of a wide one", O.beamAt(1, 4.6).y, 5, 1e-12);
+  // a lens that only grazes a beam bends it: it is put on the beam that comes, not on that
+  const [, L] = lay(["laser", -3, 0, { w: 0.4 }], ["lens", 0, 0.5, { h: 1 }]);
+  O.update();
+  const to = O.beamAt(L.x, L.y, L);
+  is("a lens goes to the light that comes to it: height", to.y, 0, 1e-12, 1);
+  is("  and is not turned", to.a, 0, 1e-12, 1);
+}
+{
+  // every number of every part at both of its ends: no light is made, and nothing breaks
+  let most = 0,
+    left = 0,
+    all = 0,
+    broken = 0;
+  for (const [type, D] of Object.entries(Y.Circuit.PARTS)) {
+    if (!O.KINDS[type]?.make || D.group === "Light sources") continue;
+    for (const [k, v] of Object.entries(D.props))
+      for (const end of [v.min, 0, v.max])
+        for (const deg of [0, 37]) {
+          if (typeof v.def !== "number" || end === undefined) continue;
+          if (end < v.min || end > v.max) continue;
+          lay([type, 0, 0, { deg, [k]: end }]);
+          const lines = shoot(0.13),
+            out = gone(lines).filter(
+              (l) => abs(hypot(l.x1 - l.r.x, l.y1 - l.r.y) - 60) < 1e-6
+            );
+          all++;
+          if (out.length) left++;
+          if (!lines.every((l) => Number.isFinite(l.x1 + l.y1 + l.P))) broken++;
+          most = max(
+            most,
+            out.reduce((s, l) => s + l.P, 0)
+          );
+        }
+  }
+  is(
+    "all parts at their ends: the most light that leaves, of what came",
+    max(1, most),
+    1,
+    1e-9
+  );
+  is("  places that are not a number", broken, 0, 0, 1);
+  is(
+    "  light does leave most of them",
+    left > 0.8 * all && all > 200 ? 1 : 0,
+    1,
+    0
+  );
+}
+
+// ---------------------------------------------------------------- heat that travels as light
+{
+  const Z = {
+    Math,
+    Room: { box: null, kept: () => 0 },
+    Blasts: { fires: [] },
+    N: null,
+    parts: [],
+    STUFF: { Cu: { rho: 8960, c: 385 } },
+    ckt: { sun: 0, comps: [], u: 0.25, at: new Map(), board: null },
+    pinAt: (c, k) => [c.x + (k - 0.5) * 0.01, c.y],
+  };
+  vm.createContext(Z);
+  vm.runInContext(read("./rays.js") + "\nglobalThis.Rays = Rays;", Z);
+  const bar = (id, x, T) => ({
+      id,
+      type: "bar",
+      x,
+      y: 0,
+      props: { L: 10, A: 100 },
+      S: { T: Array(10).fill(T) },
+    }),
+    // one bar: 10 cm of copper, 1 cm² across
+    heat = 8960 * 385 * 1e-4 * 0.1,
+    skin = 2 * sqrt(PI * 1e-4) * 0.1,
+    mean = (c) => c.S.T.reduce((a, b) => a + b, 0) / 10;
+  // one second: in less, what they gain is lost in the last digits of 1000 K
+  for (const d of [1, 3]) {
+    const a = bar("a", 0, 1000),
+      b = bar("b", d, 300);
+    Z.ckt.comps = [a, b];
+    Z.Rays.reset();
+    Z.Rays.step(1, { rho: 1.2 }, 293, 0);
+    const P = (mean(b) - 300) * heat;
+    is(
+      `two warm bars ${d} m apart: W from one to the other`,
+      P,
+      (0.09 * 5.670374419e-8 * (1000 ** 4 - 300 ** 4) * skin ** 2) /
+        (16 * PI * d * d),
+      1e-3
+    );
+    is(
+      "  what one gains the other has lost, W",
+      (1000 - mean(a)) * heat,
+      P,
+      1e-6
+    );
+  }
 }
 console.log(`${ok} right, ${bad} wrong`);
 process.exit(bad ? 1 : 0);

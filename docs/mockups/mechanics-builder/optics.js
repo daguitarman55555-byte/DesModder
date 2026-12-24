@@ -714,7 +714,8 @@ const Optics = (() => {
     }
     return out;
   }
-  function scene(dark) {
+  /** `but`: a part that is left out */
+  function scene(dark, but) {
     const S = [];
     let id = 0;
     const add = (s, c, co, si) => {
@@ -733,7 +734,7 @@ const Optics = (() => {
     };
     for (const c of ckt.comps) {
       const K = KINDS[c.type];
-      if (K?.make) {
+      if (K?.make && c !== but) {
         const th = angle(c),
           co = Math.cos(th),
           si = Math.sin(th);
@@ -1409,17 +1410,6 @@ const Optics = (() => {
       seg = new Float64Array(4 * lines.length),
       on = new Map();
     lines.forEach((l, i) => seg.set([l.r.x, l.r.y, l.x1, l.y1], 4 * i));
-    // the middle ray of a beam, or all of a fan, where at least a tenth of it goes: what parts are put on
-    const mid = s.fan ? -1 : s.rays.length >> 1,
-      full = (l) => s.light[l.r.li][1] / s.rays.length / (l.r.q === 2 ? 1 : 2),
-      axis = lines
-        .filter(
-          (l) =>
-            (mid < 0 || l.r.idx === mid) &&
-            l.r.li === s.light.length >> 1 &&
-            l.P * l.r.gain > 0.1 * full(l)
-        )
-        .map((l) => [l.r.x, l.r.y, l.x1, l.y1]);
     const by = new Map();
     for (const h of hits) {
       if (!by.has(h.s.c)) by.set(h.s.c, []);
@@ -1459,17 +1449,31 @@ const Optics = (() => {
       on,
       looks,
       dark,
-      axis,
       count: lines.length,
       pure: s.light.length < 2,
     };
   }
-  /** the beam nearest to a point: { x, y, a: its direction, d: how far } or null */
-  function beamAt(x, y) {
+  /**
+   * The beam nearest to a point: { x, y, a: its direction, d: how far } or null. It is traced as if the
+   * part `but` were not there: a lens is put on the light that comes to it, not on what it bent itself.
+   */
+  function beamAt(x, y, but) {
     let best = null;
-    for (const K of kept.values())
-      for (const [x0, y0, x1, y1] of K.axis) {
-        const ex = x1 - x0,
+    const S = scene(shadows(), but);
+    for (const s of now.src) {
+      // the middle ray of a beam, or all of a fan, where at least a tenth of it goes
+      const mid = s.fan ? -1 : s.rays.length >> 1,
+        full = (r) => s.light[r.li][1] / s.rays.length / (r.q === 2 ? 1 : 2);
+      for (const l of trace([{ ...s, P: 1 }], S).lines) {
+        if (
+          (mid >= 0 && l.r.idx !== mid) ||
+          l.r.li !== s.light.length >> 1 ||
+          !(l.P * l.r.gain > 0.1 * full(l.r))
+        )
+          continue;
+        const { x: x0, y: y0 } = l.r,
+          { x1, y1 } = l,
+          ex = x1 - x0,
           ey = y1 - y0,
           t = Math.max(
             0,
@@ -1479,6 +1483,7 @@ const Optics = (() => {
         at.d = Math.hypot(at.x - x, at.y - y);
         if (!best || at.d < best.d - 1e-9) best = at;
       }
+    }
     return best;
   }
   /**
