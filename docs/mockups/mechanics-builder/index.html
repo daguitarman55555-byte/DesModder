@@ -970,6 +970,13 @@
         border-bottom: 1px solid var(--line);
         font-size: 12px;
       }
+      #scope form.fit {
+        flex-shrink: 0;
+      }
+      #scope form.fit small {
+        flex: 1 1 260px;
+        font-variant-numeric: tabular-nums;
+      }
       #scope form input {
         width: 210px;
         padding: 3px 7px;
@@ -1030,6 +1037,7 @@
         text-align: center;
       }
       .probe b {
+        overflow-wrap: anywhere;
         font-weight: 600;
       }
       /* a point's quantity is chosen in the list */
@@ -4784,6 +4792,7 @@
     <script src="ease.js"></script>
     <script src="formula.js"></script>
     <script src="field-probe.js"></script>
+    <script src="measure.js"></script>
     <script src="scope.js"></script>
     <script src="ribbon.js"></script>
     <script src="equations.js"></script>

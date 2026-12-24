@@ -351,6 +351,118 @@ const RUNS = [
       ""
     );
   }
+  // a curve through the readings, the spectrum, the cursors and the table, on x = e^{−0.15t}…
+  if (!only || only === "read") {
+    await p.evaluate(() => {
+      loadPreset("A spring and its graphs");
+      playing = false;
+      parts.find((x) => x.type === "spring").props.c = 0.3;
+      rebuild();
+    });
+    const spring = await p.evaluate(() => {
+      const c = parts.find((x) => x.type === "cart"),
+        s = parts.find((x) => x.type === "spring");
+      Scope.put({ kind: "part", id: c.id }, "x", { quiet: true });
+      Scope.put({ kind: "part", id: c.id }, "vx", { quiet: true });
+      Scope.show(true);
+      Scope.first(0);
+      for (let i = 1; i <= 2880 * 9; i++) {
+        P.rk4(q, w, 1 / 2880);
+        Scope.step(i / 2880);
+      }
+      return {
+        m: c.props.M,
+        k: s.props.k,
+        c: 0.3,
+        names: Scope.list.map((x) => x.name),
+      };
+    });
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms)),
+      told = () => p.$eval("form.fit small", (x) => x.textContent),
+      give = (text, what) =>
+        Number(
+          text
+            .split(" · ")
+            .find((x) => x.startsWith(what))
+            ?.slice(what.length)
+            .trim()
+            .split(" ")[0]
+            .replace("−", "-")
+        );
+    await wait(400);
+    const at = spring.names.indexOf("x");
+    await p.click("[data-do=fit]");
+    await p.select("[data-fit=who]", String(at));
+    await p.select("[data-fit=kind]", "damped");
+    await p.click("form.fit button");
+    const text = await told(),
+      gone = spring.c / (2 * spring.m),
+      omega = Math.sqrt(spring.k / spring.m - gone ** 2);
+    is(
+      "a fitted swing gives ω = √(k/m − (c/2m)²) and 2m/c",
+      Math.abs(give(text, "ω") - omega) < 1e-5 &&
+        Math.abs(give(text, "falls to 1/e in") - 1 / gone) < 1e-4,
+      [text, omega, 1 / gone]
+    );
+    const drawn = await p.evaluate((at) => {
+      const f = Scope.list.at(-1).d,
+        x = Scope.list[at].d;
+      let worst = 0;
+      for (let i = 0; i < Scope.count(); i++)
+        worst = Math.max(worst, Math.abs(f[i] - x[i]));
+      return worst;
+    }, at);
+    is("  and its curve lies on the readings", drawn < 1e-8, drawn);
+    const n = await p.evaluate(() => Scope.list.length);
+    await p.select("[data-fit=kind]", "line");
+    await p.click("form.fit button");
+    is(
+      "  another curve takes the place of the first",
+      (await p.evaluate(() => Scope.list.length)) === n,
+      n
+    );
+    const t = await p.evaluate(() => {
+      const x = Scope.table(100),
+        rows = x.text.split("\n").map((r) => r.split("\t"));
+      return {
+        rows: x.rows,
+        wide: [...new Set(rows.map((r) => r.length))],
+        head: rows[0],
+        last: rows.at(-1).map(Number),
+        t: Scope.list[0].d[Scope.count() - 1],
+      };
+    });
+    is(
+      "the table: 100 rows, the time and every probe, the last reading last",
+      t.rows === 100 &&
+        t.wide.join() === String(n + 1) &&
+        t.head[0] === "t_{ime}" &&
+        Math.abs(t.last[0] - 9) < 1e-9 &&
+        Math.abs(t.last[1] - t.t) < 1e-11,
+      t
+    );
+    await p.click("[data-do=tones]");
+    await wait(600);
+    const f = await p.evaluate((at) => Scope.list[at].tone?.top[0]?.f, at);
+    is(
+      "the spectrum's line is where the swing is",
+      Math.abs(f - omega / 2 / Math.PI) < 0.005,
+      [f, omega / 2 / Math.PI]
+    );
+    const back = await p.evaluate(() => {
+      const d = JSON.parse(JSON.stringify(Scope.save()));
+      while (Scope.list.length) document.querySelector(".probe button").click();
+      Scope.open(d);
+      return [Scope.save().list, d.list, Scope.save().tones].map((x) =>
+        JSON.stringify(x)
+      );
+    });
+    is(
+      "saved and opened again: the same graphs",
+      back[0] === back[1] && back[2] === "true",
+      back
+    );
+  }
   // MORE
   await b.close();
   console.log(`${ok} right, ${bad} wrong`);
