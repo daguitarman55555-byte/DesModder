@@ -395,5 +395,99 @@ for (const [name, props] of [
     1e-14
   );
 }
+// ---------------------------------------------------------------- the track with runners (extra.js)
+{
+  const src = readFileSync(new URL("extra.js", import.meta.url), "utf8"),
+    { KINDS } = new Function(
+      "g",
+      `${src.slice(0, src.indexOf("\n})();") + 6)}return Extra;`
+    )(9.81),
+    G = 9.81;
+  /** lets one runner go down a track until it is there, or for t seconds */
+  const run = (runs, props, t = 20, dt = 1 / 60) => {
+    const c = {
+        props: { w: 4, h: 2, R: 0.5, r: 0.1, mu: 0.5, runs, ...props },
+      },
+      S = KINDS.track.fresh(c);
+    while (S.t < t - 1e-9 && !S.runs[0].done) KINDS.track.step(c, S, dt);
+    return S.runs[0];
+  };
+  // w 4, h 2: a slope of L = √20, sin θ = 1/√5, cos θ = 2/√5
+  const L = Math.sqrt(20),
+    si = 1 / Math.sqrt(5),
+    co = 2 / Math.sqrt(5),
+    down = (a) => Math.sqrt((2 * L) / a);
+  let q = run("block", { mu: 0.55 }, 5);
+  is(
+    "a block on a slope of 0.5, μ = 0.55, creeps in 5 s, m",
+    q.p * L,
+    0,
+    1e-12
+  );
+  q = run("block", { mu: 0.3 });
+  is("  μ = 0.3: down after, s", q.time, down(G * (si - 0.3 * co)), 1e-6);
+  q = run("ball", { mu: 0.5 });
+  is(
+    "a solid ball that rolls: down after, s",
+    q.time,
+    down((5 / 7) * G * si),
+    1e-6
+  );
+  q = run("hoop", { mu: 0.1 });
+  is(
+    "a hoop that slips, μ = 0.1: down after, s",
+    q.time,
+    down(G * (si - 0.1 * co)),
+    1e-6
+  );
+  is("  and it turns with, 1/s", q.om, (0.1 * G * co * q.time) / 0.1, 1e-4);
+  // the cycloid is the fastest: from the cusp to angle a in a √(R/g); it starts a hair below the cusp
+  q = run("block", { shape: "fastest", mu: 0 });
+  {
+    let [a, b] = [1e-6, 2 * Math.PI - 1e-6];
+    for (let i = 0; i < 80; i++) {
+      const m = (a + b) / 2;
+      (m - Math.sin(m)) / (1 - Math.cos(m)) < 2 ? (a = m) : (b = m);
+    }
+    const Rc = 2 / (1 - Math.cos(a));
+    is(
+      "down the cycloid without friction, s",
+      q.time,
+      a * Math.sqrt(Rc / G),
+      2e-3
+    );
+  }
+  // (down a wall it would slip first: nothing presses it on)
+  q = run("ball", { shape: "own", f: "0.5(x-2)^2", w: 2, mu: 10 });
+  is(
+    "a ball that rolls 2 m down a curve: speed, m/s",
+    q.v,
+    Math.sqrt((10 / 7) * G * 2),
+    1e-6
+  );
+  // over the top of a loop of radius R a block needs v² = gR, so h = 2.5 R
+  q = run("block", { shape: "loop", h: 1.26, mu: 0 });
+  is(
+    "from 2.52 R a block goes round the loop: it arrives with, m/s",
+    q.v,
+    Math.sqrt(2 * G * 1.26),
+    1e-4
+  );
+  q = run("block", { shape: "loop", h: 1, mu: 0 }, 5);
+  is(
+    "  from 2 R it falls off: it has less",
+    q.v < Math.sqrt(2 * G) - 0.1 ? 1 : 0,
+    1,
+    0
+  );
+  // off a round hill of radius 1 it goes where cos φ = 2/3 of what it was at the start, with v² = g cos φ
+  q = run("block", { shape: "own", f: "sqrt(1-(x+0.2)^2)", w: 0.79, mu: 0 }, 3);
+  is(
+    "off a round hill: it flies on with, m/s",
+    q.vx ?? 0,
+    Math.sqrt(G * ((2 / 3) * Math.sqrt(0.96)) ** 3),
+    1e-6
+  );
+}
 console.log(ok, "right,", bad, "wrong");
 process.exit(bad ? 1 : 0);
