@@ -507,7 +507,8 @@ const Ribbon = (() => {
       // as near as before, but never so far off that the part is lost
       w = Math.min((r - l) / 2, 8),
       h = (w * (t - b)) / (r - l);
-    selected = x.machine ? x.id : null;
+    Many.none();
+    Many.choose(x.machine ? [x.id] : []);
     ckt.sel = new Set(x.machine ? [] : [x.id]);
     renderPanel();
     Side.pick("part");

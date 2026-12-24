@@ -895,7 +895,8 @@ function circuitDown(e) {
   // a machine under the pointer is chosen or moved, not boxed
   if (boxing && (ckt.path.length || !hit(e)))
     return take({ kind: "box", more: e.shiftKey });
-  if ((ckt.sel.size || ckt.selWire) && !group.size) {
+  // a machine that was pressed may be one of those chosen, and takes these along
+  if ((ckt.sel.size || ckt.selWire) && (ckt.path.length || !hit(e))) {
     ckt.sel.clear();
     ckt.selWire = null;
     renderPanel();
@@ -933,7 +934,12 @@ function circuitMove(e) {
       Robots.grab(d.c, m)
     )
       d.kind = "bot";
-    if (d.kind === "part" && d.c.type !== "button") {
+    if (d.kind === "part" && d.c.lock) {
+      d.kind = "still";
+      toast("It is locked in its place. L unlocks it.");
+    }
+    if (d.kind === "part") {
+      if (d.c.type === "button") press(d.c, false); // it is moved, not pressed
       remember();
       // a robot moves as a whole; a piece that was chosen first moves alone
       if (!ckt.sel.has(d.c.id)) {
@@ -945,9 +951,9 @@ function circuitMove(e) {
       // machines chosen with it come along
       if (Many.machines().length) d.with = Move.start(d.m0);
       for (const c of sheet().comps) if (ckt.sel.has(c.id)) Robots.lift(c);
-      d.at = Frames.withEnds(
-        sheet().comps.filter((c) => ckt.sel.has(c.id))
-      ).map((c) => [c, c.x, c.y]);
+      d.at = Frames.withEnds(sheet().comps.filter((c) => ckt.sel.has(c.id)))
+        .filter((c) => !c.lock)
+        .map((c) => [c, c.x, c.y]);
     }
     if (d.kind === "end") {
       remember();
@@ -961,7 +967,7 @@ function circuitMove(e) {
     }
   }
   d.m = m;
-  if (d.kind === "tap") return true;
+  if (d.kind === "tap" || d.kind === "still") return true;
   if (d.kind === "lev") return moveLev(d.c, m);
   if (d.kind === "vac") return Vacuum.pull(d, m);
   if (d.kind === "gas") return moveGas(d.c, m);
@@ -969,6 +975,15 @@ function circuitMove(e) {
   if (d.kind === "bot") return Robots.pull(m), true;
   if (d.kind === "aim") return moveOptic(d.c, m, e.shiftKey);
   if (d.kind === "end") return Robots.stretch(d, m), true;
+  // machines first: when the ground stops them, all stop
+  if (
+    d.with &&
+    !Move.slide({
+      x: d.m0.x + snap(m.x - d.m0.x),
+      y: d.m0.y + snap(m.y - d.m0.y),
+    })
+  )
+    return true;
   if (d.at)
     for (const [c, x, y] of d.at) {
       if (Robots.isPiece(c)) {
@@ -980,7 +995,6 @@ function circuitMove(e) {
       c.x = snap(x + m.x - d.m0.x);
       c.y = snap(y + m.y - d.m0.y);
     }
-  if (d.with) Move.slide(m);
   if (d.at?.some(([c]) => Frames.has(c)))
     Frames.wire(d.at.some(([c]) => c.type !== "slope"));
   if (d.kind === "wire") d.over = pinNear(e, 14);
@@ -998,7 +1012,7 @@ function circuitUp(e) {
   if (d.kind === "pull") return Frames.letGo(), true;
   if (d.kind === "bot") return Robots.letGo(), true;
   if (d.kind === "part" && d.c.type === "button") press(d.c, false);
-  if (d.kind === "tap") return true;
+  if (d.kind === "tap" || d.kind === "still") return true;
   if (!d.moved) {
     const c = d.kind === "wire" ? compBy(d.from[0]) : d.c;
     if (!e.shiftKey) Many.choose([]);
@@ -1118,7 +1132,7 @@ function copyChosen() {
   const as = new Map();
   // a bar needs its joints
   for (const c of Frames.withEnds(mine)) if (!mine.includes(c)) mine.push(c);
-  for (const { S, n, ins, vin, at, ...c } of mine) {
+  for (const { S, n, ins, vin, at, lock, ...c } of mine) {
     const id = "c" + ckt.next++;
     as.set(c.id, id);
     s.comps.push({
@@ -1141,14 +1155,7 @@ function copyChosen() {
   renderPanel();
 }
 function turnChosen() {
-  remember();
-  const mine = sheet().comps.filter((c) => ckt.sel.has(c.id)),
-    bits = mine.filter(Robots.isPiece);
-  // pieces of a robot turn together, about their middle
-  const X = bits.reduce((s, c) => s + c.x, 0) / bits.length,
-    Y = bits.reduce((s, c) => s + c.y, 0) / bits.length;
-  for (const c of bits) [c.x, c.y] = [X + (c.y - Y), Y - (c.x - X)];
-  for (const c of mine) c.r = ((c.r ?? 0) + 3) % 4;
+  Arrange.turn();
 }
 window.addEventListener("keydown", (e) => {
   if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || ropeDraft) return;
@@ -2205,7 +2212,8 @@ function circuitPanel(section, para) {
     button(c, "Make a chip", () => makeChip(name.value.trim()), true);
     button(c, "Copy", copyChosen);
     button(c, "Turn", turnChosen);
-    button(c, "Delete", deleteChosen);
+    button(c, "Delete", () => Many.remove());
+    Arrange.panel(c);
     Many.shared(c, [], chosen);
     c.append(
       para(
@@ -2226,7 +2234,8 @@ function circuitPanel(section, para) {
   if (c.type === "chip") button(box, "Look inside", () => openChip(c), true);
   button(box, "Turn", turnChosen);
   button(box, "Copy", copyChosen);
-  button(box, "Delete", deleteChosen);
+  Arrange.lockButton(box, button);
+  button(box, "Delete", () => Many.remove());
   if (c.type === "chip") Chips.panel(box, c.props.def, para, button);
   const table = document.createElement("table");
   table.className = "props";

@@ -76,9 +76,175 @@ const Side = (() => {
     had = chosen;
     if (buttons.get(now).hidden) pick("part");
   }
+
+  // ---------------------------------------------------------------- an empty sheet
+  const el = (tag, cls, text) =>
+    Object.assign(document.createElement(tag), {
+      className: cls,
+      textContent: text,
+    });
+  /** three small things that show at once what can be done, and where the rest is */
+  const FIRST = [
+    [
+      "A pendulum",
+      "it swings; pull its bob, and read its equation",
+      () => {
+        const [X, Y] = [(view[0] + view[1]) / 2, (view[2] + view[3]) / 2],
+          a = addPart("anchor", { props: { x: X, y: Y + 1.2 } }),
+          r = addPart("rod", { parent: a.id, props: { l: 2, m: 1 } });
+        state[`${r.id}:th`] = { q: 0.7, w: 0 };
+      },
+    ],
+    [
+      "A lamp on a battery",
+      "with a switch; click it to open the circuit",
+      () => {
+        const { u } = ckt,
+          X = snap((view[0] + view[1]) / 2),
+          Y = snap((view[2] + view[3]) / 2),
+          b = addComp("battery", X, Y - 3 * u),
+          s = addComp("switch", X - 4 * u, Y + 3 * u),
+          l = addComp("lamp", X + 4 * u, Y + 3 * u),
+          right = Circuit.pinsOf(b)[0][0] > 0 ? 0 : 1;
+        s.S = { ...Circuit.fresh(s), closed: true };
+        addWire([b, 1 - right], [s, 0]);
+        addWire([s, 1], [l, 0]);
+        addWire([l, 1], [b, right]);
+      },
+    ],
+    [
+      "A cart on a spring",
+      "it rolls to and fro; change its mass and see",
+      () => {
+        const [X, Y] = [(view[0] + view[1]) / 2, (view[2] + view[3]) / 2],
+          c = addPart("cart", { props: { y: Y, M: 2 } });
+        state[`${c.id}:x`] = { q: X + 1, w: 0 };
+        addPart("spring", {
+          parent: c.id,
+          other: null,
+          props: { k: 12, d: X - 3, s: 3, side: 0 },
+        });
+      },
+    ],
+  ];
+  function start(section) {
+    const s = section("Begin here");
+    s.append(
+      el(
+        "p",
+        "note",
+        "Drag a part from the shelf above onto the sheet, or double-click the sheet and type its name. Or begin with one of these, and change it:"
+      )
+    );
+    const list = el("div", "first");
+    for (const [name, says, build] of FIRST) {
+      const b = el("button", "", "");
+      b.append(el("b", "", name), el("span", "", says));
+      b.onclick = () => {
+        saveState();
+        build();
+        rebuild();
+        rewire();
+        takeSnapshot();
+        playing = true;
+        syncPlay();
+        const one = parts.at(-1);
+        if (one && !ckt.comps.length)
+          Many.choose([parts.find(isBob)?.id ?? parts[0].id]);
+        renderPanel();
+        Ease.mark();
+      };
+      list.append(b);
+    }
+    const more = el("button", "", "");
+    more.append(
+      el("b", "", "Examples"),
+      el(
+        "span",
+        "",
+        `${Object.keys(PRESETS).length} whole systems, with pictures`
+      )
+    );
+    more.onclick = () => document.getElementById("rtabs").lastChild.click();
+    list.append(more);
+    s.append(list);
+  }
+
+  // ---------------------------------------------------------------- its width
+  {
+    const grip = document.getElementById("pgrip"),
+      app = document.getElementById("app"),
+      KEEP = "mech-side",
+      least = 300,
+      most = () => Math.max(least, Math.min(900, innerWidth - 420));
+    let want = null; // as it was set by hand; a narrow window gives less for as long as it is narrow
+    const put = () => {
+        const w = want && Math.min(most(), Math.max(least, want));
+        if (w) app.style.setProperty("--side", `${w}px`);
+        else app.style.removeProperty("--side");
+        grip.setAttribute("aria-valuenow", Math.round(panel.offsetWidth));
+      },
+      keep = () => {
+        try {
+          want
+            ? localStorage.setItem(KEEP, want)
+            : localStorage.removeItem(KEEP);
+        } catch {
+          // it works without
+        }
+      },
+      /** the sheet keeps its scale and its left side */
+      set = (w) => {
+        const [l, r, b, t] = view,
+          was = calcHost.clientWidth;
+        want = w;
+        put();
+        calc.resize();
+        if (was)
+          fitBounds([l, l + ((r - l) * calcHost.clientWidth) / was, b, t]);
+      };
+    try {
+      want = +localStorage.getItem(KEEP) || null;
+    } catch {
+      // nothing kept
+    }
+    put();
+    addEventListener("resize", put);
+    grip.onpointerdown = (e) => {
+      if (e.button) return;
+      grip.setPointerCapture(e.pointerId);
+      const x = e.clientX,
+        w = panel.offsetWidth;
+      grip.onpointermove = (m) =>
+        set(Math.max(least, Math.min(most(), w + x - m.clientX)));
+      grip.onpointerup = grip.onpointercancel = () => {
+        grip.onpointermove = grip.onpointerup = grip.onpointercancel = null;
+        keep();
+      };
+      e.preventDefault();
+    };
+    grip.ondblclick = () => (set(null), keep());
+    grip.onkeydown = (e) => {
+      const d = { ArrowLeft: 20, ArrowRight: -20 }[e.key];
+      if (!d) return;
+      set(Math.max(least, Math.min(most(), panel.offsetWidth + d)));
+      keep();
+      e.preventDefault();
+      e.stopPropagation();
+    };
+  }
+  document.head.append(
+    Object.assign(document.createElement("style"), {
+      textContent: `
+      .first{display:grid;gap:6px;margin-top:8px}
+      .first button{display:grid;gap:1px;padding:8px 11px;text-align:left}
+      .first span{color:var(--quiet);font-size:12px}`,
+    })
+  );
   new MutationObserver(sort).observe(panel, { childList: true });
   mark();
   return {
+    start,
     /** is this tab's content needed? */
     want: (k) => now === k,
     pick,

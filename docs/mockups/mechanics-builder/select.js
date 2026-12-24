@@ -46,7 +46,15 @@ const Many = (() => {
       for (const p of parts) {
         if (p.type === "ground" || p.other || p.path) continue;
         const o = p.props,
-          at = "x0" in o ? null : posOf(p.id);
+          up = p.parent && posOf(p.parent),
+          at =
+            "x0" in o
+              ? null
+              : p.type === "motor" || p.type === "idler" || p.type === "charge"
+                ? up
+                : Move.walled(p)
+                  ? up && holds(up) && [o.d, up[1]]
+                  : posOf(p.id);
         if (at ? holds(at) : "x0" in o && holds([o.x0, o.y0]))
           if (at || holds([o.x1, o.y1])) ids.add(p.id);
       }
@@ -71,9 +79,21 @@ const Many = (() => {
     );
   }
   function remove() {
+    const kept = [...machines(), ...comps()].filter((x) => x.lock);
+    if (kept.length) {
+      toast(
+        `${kept.length === 1 ? "One part is" : `${kept.length} parts are`} locked and stay${kept.length === 1 ? "s" : ""}. L unlocks.`
+      );
+      choose(
+        machines()
+          .filter((p) => !p.lock)
+          .map((p) => p.id)
+      );
+      for (const c of kept) ckt.sel.delete(c.id);
+    }
     const ids = machines().map((p) => p.id),
       any = deleteChosen();
-    for (const id of ids) if (byId(id)) removePart(id);
+    if (ids.length) removePart(ids);
     choose([]);
     if (ids.length) {
       renderPanel();
@@ -177,12 +197,14 @@ const Many = (() => {
     button("Their equations", () => Eqs.open(), true);
     button("Copy beside", () => Ease.beside());
     button("Delete", remove);
+    if (cs.length) button("Turn", Arrange.turn);
     button("Let go", () => {
       none();
       renderPanel();
       drawFrame();
     });
     s.append(r);
+    Arrange.panel(s);
     shared(s, ps, cs);
     s.append(
       para("Drag any of them and all move. A value typed here goes to each.")

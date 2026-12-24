@@ -21,12 +21,17 @@ const Ease = (() => {
         border-radius:5px;font:inherit;text-align:left;cursor:pointer;color:#1a202c}
       .ezbox button:hover,.ezbox button.on{background:#ebf4ff}
       .ezbox button:disabled{color:#a0aec0;background:none;cursor:default}
-      .ezbox i{font-style:normal;color:#718096;font-size:12px}
+      .ezbox i{font-style:normal;color:var(--quiet);font-size:12px}
       .ezbox hr{border:0;border-top:1px solid #edf2f7;margin:4px 0}
       #ezTip{position:absolute;pointer-events:none;z-index:8;background:rgba(26,32,44,.92);color:#fff;border-radius:6px;
         padding:4px 8px;font-size:12px;line-height:1.45;white-space:pre;display:none}
       table.props td.drag{cursor:ew-resize;user-select:none;touch-action:none}
       table.props td.drag:hover{color:#2b6cb0}
+      .ezhelp{width:min(760px,calc(100vw - 20px));max-height:calc(100vh - 80px);padding:14px 20px;columns:2 300px;column-gap:28px}
+      .ezhelp section{break-inside:avoid;border:0;padding:0 0 12px}
+      .ezhelp div{display:grid;grid-template-columns:132px 1fr;gap:10px;padding:3px 0;line-height:1.35}
+      .ezhelp b{font-weight:600}.ezhelp span{color:var(--quiet)}
+      .ezhelp>button{position:absolute;top:6px;right:8px;width:auto;padding:2px 9px;font-size:17px}
       #ezFile .saved{display:flex;gap:4px}
       #ezFile .saved button:first-child{flex:1;text-align:left}`,
     })
@@ -687,7 +692,7 @@ const Ease = (() => {
     for (const c of Frames.withEnds(mine)) if (!mine.includes(c)) mine.push(c);
     const ids = new Set(mine.map((c) => c.id));
     clip = {
-      comps: mine.map(({ S, n, ins, vin, at, scope, wet, ...c }) => ({
+      comps: mine.map(({ S, n, ins, vin, at, scope, wet, lock, ...c }) => ({
         ...c,
         props: { ...c.props },
       })),
@@ -742,6 +747,15 @@ const Ease = (() => {
     const sel = ckt.sel;
     Move.paste([from[0] + step[0], from[1] + step[1]]);
     ckt.sel = sel;
+    // a motor that turned a copied machine turns the copy
+    let linked = false;
+    for (const x of ckt.comps)
+      if (sel.has(x.id) && x.link) {
+        const [head, ...rest] = x.link.split(":"),
+          to = Move.as.get(head);
+        if (to) (x.link = [to, ...rest].join(":")), (linked = true);
+      }
+    if (linked) linkMachines();
     renderPanel();
   }
   /** the middle of the circuit parts that were copied, or a little beside it */
@@ -812,6 +826,7 @@ const Ease = (() => {
         line("Copy", "Ctrl+C", copyAll);
         line("Copy beside it", "Ctrl+D", beside);
         line("Turn", "R", turnChosen);
+        if (Many.count() > 1) line("Mirror", "M", Arrange.mirror);
         if (c.type === "chip") line("Look inside", "", () => openChip(c));
       }
       if (p) {
@@ -823,6 +838,12 @@ const Ease = (() => {
       }
       if (c || p || W)
         line("Measure it", "", () => Scope.start(Scope.chosen()));
+      if (c || p)
+        line(
+          Arrange.locked() ? "Unlock" : "Lock in its place",
+          "L",
+          Arrange.lock
+        );
       if (c || p || W) {
         line("Delete", "Del", remove);
         b.append(el("hr"));
@@ -841,42 +862,79 @@ const Ease = (() => {
 
   // ---------------------------------------------------------------- keys
   const KEYS = [
+    ["Put things on the sheet"],
     ["Double-click, or /", "add a part where you point"],
-    ["Ctrl+K", "search all parts and examples"],
+    ["Ctrl+K", "search all parts, examples and this sheet"],
     ["Right-click", "what you can do with it"],
-    ["Space", "play or pause"],
-    [".", "one small step of 10 ms"],
-    ["Ctrl+Z, Ctrl+Y", "undo, redo: machines and circuits"],
+    ["Choose"],
+    ["Click", "one part; Shift+click takes more, or lets one go"],
+    ["Shift+drag, or S", "all that is in a box"],
+    ["Ctrl+A, Esc", "everything, nothing"],
+    ["Change"],
+    ["Drag, or arrows", "move what is chosen; Shift+arrows, five steps"],
+    ["R, M", "turn by a quarter, mirror: several as one"],
+    ["L", "lock it in its place, or unlock it"],
+    ["Delete", "take away what is chosen"],
     ["Ctrl+C, X, V", "copy, cut, paste"],
     ["Ctrl+D", "a copy beside it"],
-    ["Ctrl+A", "choose everything"],
-    ["Shift+drag, or S", "choose with a box; Shift+click adds one"],
-    ["Delete", "take away what is chosen"],
-    ["E", "the equations of what is chosen"],
-    ["Arrows", "move what is chosen; with Shift, five steps"],
-    ["R", "turn it"],
-    ["F", "fit to the page"],
+    ["Ctrl+Z, Ctrl+Y", "undo, redo: machines and circuits"],
+    ["Alt+drag", "a rod's length; a mass's place; a joint while time runs"],
+    ["Drag a rod by its top", "hang it on something else"],
+    ["Numbers"],
+    ["Type 20 cm, 4.7k, 3/4", "units and sums are worked out"],
     ["Drag a number's name", "change it; with Shift, finely"],
     [
-      "Alt+drag",
-      "a joint's design while time runs; a rod's length; a mass's place",
+      "Up, Down in its box",
+      "a little more, a little less; Shift, ten times that",
     ],
-    ["Drag a rod by its top", "hang it on something else"],
-    ["Shift+click", "choose several machine parts: they move together"],
+    ["Look"],
+    ["Space", "play or pause"],
+    [".", "one small step of 10 ms"],
+    ["F", "fit to the page"],
+    ["E", "the equations of what is chosen"],
+    ["?", "this list"],
   ];
   function help() {
-    const b = openBox(innerWidth / 2 - 190, 90);
+    if (box?.classList.contains("ezhelp")) return shut();
+    const b = openBox(innerWidth / 2 - 380, 60),
+      close = el("button", "", "×");
+    b.classList.add("ezhelp");
+    b.setAttribute("role", "dialog");
+    b.setAttribute("aria-label", "Keys and mouse");
+    close.setAttribute("aria-label", "Close");
+    close.onclick = shut;
+    let part;
     for (const [k, t] of KEYS) {
-      const q = el("button");
-      q.append(el("b", "", k), el("i", "", t));
-      b.append(q);
+      if (!t) {
+        b.append((part = el("section")));
+        part.append(el("h3", "", k));
+        continue;
+      }
+      const q = el("div");
+      q.append(el("b", "", k), el("span", "", t));
+      part.append(q);
     }
+    b.append(close);
     settle();
+    close.focus();
   }
   window.addEventListener(
     "keydown",
     (e) => {
-      if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || ropeDraft) return;
+      if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || ropeDraft) {
+        // in a box where nothing was typed yet, Undo is still the page's
+        const el = e.target,
+          free =
+            /^(checkbox|range)$/.test(el.type) ||
+            (Typing.isNum(el) && el.value === el.dataset.num);
+        if (
+          ropeDraft ||
+          !free ||
+          !(e.ctrlKey || e.metaKey) ||
+          !/^[zy]$/i.test(e.key)
+        )
+          return;
+      }
       if (window.levelHidden && !window.levelHidden()) return;
       // a button reached by keyboard answers to these keys itself
       if (
@@ -913,15 +971,18 @@ const Ease = (() => {
       else if (k === " ") $("play").click();
       else if (k === ".") $("step").click();
       else if (k === "/") add(mouse.x, mouse.y);
-      else if (k === "?") help();
+      else if (k === "?") return help(), e.preventDefault();
       else if (k === "f") fit();
       else if (k === "s") Many.tool(!Many.on);
       else if (k === "e") Eqs.open();
+      else if (k === "r" && Many.count()) Arrange.turn();
+      else if (k === "m" && Many.count()) Arrange.mirror();
+      else if (k === "l" && Many.count()) Arrange.lock();
       else if (k === "delete" || k === "backspace") {
         if (!remove()) return;
       } else if (arrow && ckt.sel.size) {
         const s = ckt.u * (e.shiftKey ? 5 : 1),
-          l = Frames.withEnds(sheet().comps.filter((c) => ckt.sel.has(c.id)));
+          l = Frames.withEnds(Many.comps()).filter((c) => !c.lock);
         for (const c of l) {
           c.x = snap(c.x + arrow[0] * s);
           c.y = snap(c.y + arrow[1] * s);
@@ -943,7 +1004,9 @@ const Ease = (() => {
   // ---------------------------------------------------------------- numbers you drag
 
   const numberOf = (td) =>
-    td?.parentNode.querySelector("input[type=number]:not(:disabled)");
+    td?.parentNode.querySelector(
+      "input[type=number]:not(:disabled), input[data-num]:not(:disabled)"
+    );
   $("panel").addEventListener("pointerover", (e) => {
     const td = e.target.closest?.("table.props td:first-child");
     if (td && numberOf(td)) {
