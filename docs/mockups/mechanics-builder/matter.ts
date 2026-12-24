@@ -288,6 +288,22 @@ export function evaporation(id: string, T: number, P: number, h: number) {
     rate: ((M * h) / (29.1 * (2.14e-5 / D) ** (2 / 3))) * -Math.log(1 - share),
   };
 }
+/**
+ * Boils where its vapour presses as hard as the air on it, K, and takes this much heat, J/kg.
+ * Never below its freezing point; as its table says where the vapour is not known.
+ */
+export function boiling(id: string, P: number): [number, number] {
+  const a = MATERIALS[id],
+    ice = a.Tf ?? 273.15;
+  if (!VAPOUR[id]) return [a.Tm, a.Lf ?? Infinity];
+  let [lo, hi] = [ice, Math.max(1.6 * a.Tm, ice)];
+  for (let i = 0; i < 50; i++) {
+    const T = (lo + hi) / 2;
+    if (evaporation(id, T, 1, 0)!.p < P) lo = T;
+    else hi = T;
+  }
+  return [lo, evaporation(id, lo, 1, 0)!.L];
+}
 /** resistivity at temperature T (K) */
 export const resistivity = (a: Material, T: number) =>
   a.re * Math.max(0.05, 1 + a.al * (T - 293.15));

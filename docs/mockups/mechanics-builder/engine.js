@@ -628,6 +628,7 @@ var MechEngine = (() => {
     ballRadius: () => ballRadius,
     bath: () => bath,
     bimetal: () => bimetal,
+    boiling: () => boiling,
     breakSpeed: () => breakSpeed,
     contactModulus: () => contactModulus,
     crackArea: () => crackArea,
@@ -3131,6 +3132,18 @@ var MechEngine = (() => {
       rate:
         ((M2 * h) / (29.1 * (214e-7 / D) ** (2 / 3))) * -Math.log(1 - share),
     };
+  }
+  function boiling(id, P2) {
+    const a2 = MATERIALS[id],
+      ice = a2.Tf ?? 273.15;
+    if (!VAPOUR[id]) return [a2.Tm, a2.Lf ?? Infinity];
+    let [lo, hi] = [ice, Math.max(1.6 * a2.Tm, ice)];
+    for (let i = 0; i < 50; i++) {
+      const T = (lo + hi) / 2;
+      if (evaporation(id, T, 1, 0).p < P2) lo = T;
+      else hi = T;
+    }
+    return [lo, evaporation(id, lo, 1, 0).L];
   }
   var resistivity = (a2, T) => a2.re * Math.max(0.05, 1 + a2.al * (T - 293.15));
   function bimetal(a2, b, L, h) {

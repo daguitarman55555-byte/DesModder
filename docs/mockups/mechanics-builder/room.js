@@ -482,6 +482,7 @@ const Room = (() => {
             q = (S.T - S.air) * C * -Math.expm1((-H * S.thin * wet * dt) / C);
           S.T -= q / C;
           give(x, y, q);
+          warmTub(t, 0); // it may boil already, where little air presses on it
           // its open surface dries, and the vapour takes its heat with it
           const V = MechEngine.Matter.evaporation(
             t.main,

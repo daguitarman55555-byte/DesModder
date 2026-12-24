@@ -834,9 +834,15 @@ function warmTub(B, J) {
     C = B.kg * a.c;
   if (!(C > 0)) return;
   S.T += J / C;
-  if (!(S.T > a.Tm)) return;
-  const gone = Math.min(B.kg, ((S.T - a.Tm) * C) / (a.Lf ?? Infinity));
-  S.T = a.Tm;
+  // under less air it boils sooner
+  const [Tb, L] =
+    STUFF[env.fill]?.kind === "liquid"
+      ? [a.Tm, a.Lf ?? Infinity]
+      : MT.boiling(B.main, Room.press());
+  S.boils = Tb;
+  if (!(S.T > Tb)) return;
+  const gone = B.kg * -Math.expm1((-(S.T - Tb) * a.c) / L);
+  S.T = Tb;
   // what is left keeps its mixture (in truth the salt stays behind, and sea water grows saltier)
   for (const k in S.kg) S.kg[k] *= 1 - gone / B.kg;
   B.kg -= gone;
@@ -1674,6 +1680,7 @@ function matterLive(c, S, lines) {
         `dries    ${short(60 * 1000 * s.dry[0], "g")} a minute, ${short(1000 * s.dried, "g")} so far`,
         `vapour   presses with ${short(s.dry[1], "Pa")}`
       );
+    if (s.boils) lines.push(`boils    at ${degC(s.boils)} here`);
     if (s.steam > 1e-6)
       lines.push(`boiled   ${short(1000 * s.steam, "g")} away`);
     if (isWater(T.main))

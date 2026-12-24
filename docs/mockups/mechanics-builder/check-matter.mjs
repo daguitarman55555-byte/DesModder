@@ -606,6 +606,26 @@ const MU0 = 4e-7 * PI,
   ])
     is(`vapour of ${id} at ${C} °C, Pa`, at(id, C).p, p, off);
   is("heat to dry water at 20 °C, J/kg", at("pure", 20).L, 2.4535e6, 0.01);
+  // it boils where that is the pressure of the air: steam tables
+  for (const [P, C] of [
+    [101325, 100],
+    [33700, 71.7],
+    [2339, 20],
+    [2e5, 120.2],
+  ])
+    is(
+      `water boils under ${P} Pa at, °C`,
+      E.Matter.boiling("tap", P)[0] - 273.15,
+      C,
+      1,
+      1
+    );
+  is(
+    "  under none, as cold as it can be water, K",
+    E.Matter.boiling("tap", 0)[0],
+    273.15,
+    1e-6
+  );
   // A wet cloth in dry air of 20 °C. The 5.8 °C of psychrometric tables is for air that is left
   // saturated; in still air vapour spreads faster than heat, (D/a)^⅔ = 1.11 times, and it comes
   // out colder. Here with Magnus's vapour pressure and the measured heat of drying.
