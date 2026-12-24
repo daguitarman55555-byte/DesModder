@@ -922,6 +922,17 @@ const RobotEdit = (() => {
     addEventListener("pointerup", up);
     addEventListener("pointercancel", end);
   }
+  // a click on the sheet chooses something there: Delete and Ctrl C are for that from then on
+  addEventListener(
+    "pointerdown",
+    (e) => {
+      if (!sel || e.target.closest?.("#rbEd")) return;
+      sel = null;
+      for (const b of document.querySelectorAll("#rbEd .rb.sel"))
+        b.classList.remove("sel");
+    },
+    true
+  );
   let clip = ""; // a block that was copied, as text: it can go into another robot too
   const find = ([l, i]) => i < l.length;
   function drop(list, i, s) {

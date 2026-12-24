@@ -96,6 +96,57 @@ const is = (what, a, b, tol = 0) => {
   await chord("z");
   is("undone twice", await code(), first);
 
+  // a block is chosen, then a part on the sheet: the keys are for the part. And a copy is a second robot
+  await tap("if");
+  const at = await p.evaluate(() => {
+    const B = Robots.robots[0].bot.body,
+      r = calcHost.getBoundingClientRect(),
+      k = r.width / (view[1] - view[0]);
+    return [
+      r.x + (B.X - view[0]) * k,
+      r.y + r.height / 2 - (B.Y - (view[2] + view[3]) / 2) * k,
+    ];
+  });
+  await p.mouse.click(...at);
+  await z(200);
+  await p.evaluate(() => {
+    // the button for this lies under the editor
+    ckt.sel = new Set(Robots.robots[0].comps.map((c) => c.id));
+    renderPanel();
+  });
+  await chord("c");
+  await chord("v");
+  const two = () =>
+    p.evaluate(() => {
+      Robots.sync();
+      return Robots.robots
+        .map((R) => `${R.comps.length} ${Robots.codeOf(R.main).length}`)
+        .join(", ");
+    });
+  const alone = `13 ${first.length}`;
+  is("its program is as it was", await code(), first);
+  is("a copy is a second robot", await two(), `${alone}, ${alone}`);
+  const apart = await p.evaluate(async () => {
+    const X = () =>
+      Robots.robots.map((R) => R.bot.body.X).sort((a, b) => a - b);
+    const [a, b] = X(),
+      far = b - a;
+    for (const R of Robots.robots) {
+      R.main.props.code = "drive(0)";
+      Robots.load(R.main);
+    }
+    for (let i = 0; i < 60; i++) Robots.step(1 / 60);
+    const [c, d] = X();
+    return [far, Math.max(Math.abs(c - a), Math.abs(d - b))];
+  });
+  is("beside the first, not in it, m", apart[0] > 0.5, true);
+  is("and neither pushes the other, m", apart[1], 0, 0.02);
+  await p.evaluate((code) => {
+    for (const R of Robots.robots) R.main.props.code = code;
+  }, first);
+  await chord("z");
+  is("undone, one is left", await two(), alone);
+
   // one line at a time: which line, and that the world waits meanwhile
   await press("#rbEd header button", "Run again");
   await p.evaluate(() => {

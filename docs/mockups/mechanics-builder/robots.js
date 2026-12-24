@@ -776,6 +776,63 @@ const Robots = (() => {
         c.y += best[2];
       }
   }
+  /**
+   * A robot that is put down on another would grow together with it, since pieces that overlap at a
+   * joint are joined. A copy of several pieces goes beside what is there, to the nearer side.
+   */
+  function beside(moved) {
+    const list = moved.filter((c) => isPiece(c) && !isJoint(c)),
+      box = (c, [x, y, a]) => {
+        const [w, h] = halfOf(c),
+          X = abs(w * cos(a)) + abs(h * sin(a)),
+          Y = abs(w * sin(a)) + abs(h * cos(a));
+        return [x - X, x + X, y - Y, y + Y];
+      },
+      drawn = (c) => [c.x, c.y, ((c.props.deg ?? 0) * PI) / 180];
+    if (list.length < 2) return;
+    const mine = list.map((c) => box(c, drawn(c))),
+      rest = ckt.comps
+        .filter((c) => isPiece(c) && !isJoint(c) && !moved.includes(c))
+        // where it stands now, and where it goes back to
+        .flatMap((c) => [box(c, poseOf(c)), box(c, drawn(c))])
+        .concat(
+          // boxes, balls and walls; what only stands on the floor is not in it
+          ckt.comps
+            .filter((c) => ["crate", "rball", "rfloor"].includes(c.type))
+            .map((c) => {
+              const { w, h, r, deg = 0 } = c.props,
+                a = (deg * PI) / 180,
+                X = r ?? (abs(w * cos(a)) + abs(h * sin(a))) / 2,
+                Y = r ?? (abs(w * sin(a)) + abs(h * cos(a))) / 2,
+                [x, y] = c.S?.tree?.bodies[0]
+                  ? [c.S.tree.bodies[0].X, c.S.tree.bodies[0].Y]
+                  : [c.x, c.y];
+              return [x - X, x + X, y - Y + 0.005, y + Y - 0.005];
+            })
+        ),
+      clear = 0.03;
+    const way = (s) => {
+      let d = 0;
+      for (let go = true, n = 0; go && n < 500; n++) {
+        go = false;
+        for (const p of mine)
+          for (const q of rest)
+            if (
+              p[0] + d < q[1] &&
+              p[1] + d > q[0] &&
+              p[2] < q[3] &&
+              p[3] > q[2]
+            ) {
+              d = s > 0 ? q[1] - p[0] + clear : q[0] - p[1] - clear;
+              go = true;
+            }
+      }
+      return d;
+    };
+    const [r, l] = [way(1), way(-1)],
+      d = r <= -l ? r : l;
+    for (const c of moved) c.x += d;
+  }
   /** building is done with the clock stopped, on robots as they were drawn */
   function halt() {
     if (playing) {
@@ -830,6 +887,7 @@ const Robots = (() => {
     programmable,
     load,
     nextLine,
+    beside,
     peek,
     forcesOn,
     codeOf,
