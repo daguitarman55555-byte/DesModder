@@ -293,19 +293,21 @@ const Frames = (() => {
             if (!meets.has(J)) meets.set(J, []);
             meets
               .get(J)
-              .push([i, j, (far.x - J.x) / D, (far.y - J.y) / D, l, stiff]);
+              .push([i, j, (far.x - J.x) / D, (far.y - J.y) / D, l, stiff, c]);
           }
       }
     }
     for (const [J, list] of meets) {
       if (J.props.hold === "pin")
-        for (const [i, j, x, y, l, k] of list)
+        for (const [i, j, x, y, l, k, c] of list)
           bends.push({
             c: k,
             tau: 2e-4,
             tx: x,
             ty: y,
             weld: true,
+            on: [c],
+            node: i,
             w: [
               [i, -1 / l, 0],
               [j, 1 / l, 0],
@@ -314,8 +316,8 @@ const Frames = (() => {
       else
         for (let n = 1; n < list.length; n++) {
           // the second's direction is the first's, turned by the angle they were drawn at
-          const [i, j, x, y, l, k] = list[0],
-            [, j2, x2, y2, l2, k2] = list[n],
+          const [i, j, x, y, l, k, c] = list[0],
+            [, j2, x2, y2, l2, k2, c2] = list[n],
             co = x * x2 + y * y2,
             si = x * y2 - y * x2;
           bends.push({
@@ -324,6 +326,8 @@ const Frames = (() => {
             tx: 0,
             ty: 0,
             weld: true,
+            on: [c, c2],
+            node: i,
             w: [
               [i, co / l - 1 / l2, si / l],
               [j, -co / l, -si / l],
@@ -362,7 +366,10 @@ const Frames = (() => {
     net.bodies = [];
     for (const { n, s, b, t } of sets.values()) {
       for (const q of s) [q.a, q.b] = [nodes[q.a].k, nodes[q.b].k];
-      for (const q of b) q.w = q.w.map(([i, x, y]) => [nodes[i].k, x, y]);
+      for (const q of b) {
+        q.w = q.w.map(([i, x, y]) => [nodes[i].k, x, y]);
+        if (q.weld) q.node = nodes[q.node].k;
+      }
       for (const q of t) q.n = q.n.map((i) => nodes[i].k);
       const B = new FrameCore.Body(
         n.map((i) => nodes[i]),
@@ -380,12 +387,14 @@ const Frames = (() => {
         if (!net.of.has(q.of.id)) net.of.set(q.of.id, []);
         net.of.get(q.of.id).push([B, q]);
       }
-      // a frame that cannot move starts at rest under its load, not with a jolt
+      // a frame of stiff bars that cannot move starts at rest under its load, not with a jolt; a
+      // beam is let go straight, and rings
       if (
         !same &&
         B.n &&
         B.n < 120 &&
         !B.sticks.some((s) => s.slack || s.beat || s.spin) &&
+        !B.bends.some((b) => !b.weld) &&
         B.freedom().ways === 0
       ) {
         const x = B.x1.slice();
@@ -472,9 +481,12 @@ const Frames = (() => {
   /** a soft block: a net of triangles, each of the material */
   function lattice(c, node, tris, was) {
     const p = c.props,
-      nx = Math.max(2, Math.round(p.w / Math.max(p.w / 9, p.h / 6))),
+      // Six rows across its thin side: with two, a slender block bends as if it were twice as
+      // stiff, for a flat triangle cannot bend. A very slender one gets as many as 120 cells allow
+      cell = Math.max(Math.min(p.w, p.h) / 6, Math.sqrt((p.w * p.h) / 120)),
+      nx = Math.min(60, Math.max(2, Math.round(p.w / cell))),
       s = p.w / nx,
-      ny = Math.min(24, Math.max(2, Math.round(p.h / (s * 0.8660254)))), // a tall thin one gets long triangles
+      ny = Math.min(60, Math.max(2, Math.round(p.h / (s * 0.8660254)))),
       dy = p.h / ny,
       id = [];
     c.S ??= {};
@@ -852,33 +864,54 @@ const Frames = (() => {
     let broke = false;
     for (const list of net.of.values()) {
       const c = list[0][1].of;
-      if (!STUFFED.has(c.type) || c.props.safe || c.S.broken) continue;
+      if (!STUFFED.has(c.type) || c.S.broken) continue;
       const q = solid(c),
         euler =
           c.type === "link" || c.type === "actuator"
             ? (Math.PI ** 2 * q.E * q.I) / gap(c) ** 2
             : Infinity;
-      let top = 0;
+      let top = 0,
+        bent = 0;
+      const [body] = list[0],
+        // how hard it is bent: inside a beam, and where a weld holds its end
+        moments = body.bends
+          .filter((b) => b.of === c || b.on?.includes(c))
+          .map((b) => [b, b.c * Math.hypot(b.X ?? 0, b.Y ?? 0)]);
       for (const [B, s] of list) {
-        let sig = s.N / q.A;
-        if (c.type === "beam") {
-          const r = B.bends.find((b) => b.of === c && b.i === s.i + 1);
-          if (r)
-            sig +=
-              (Math.sign(sig) || 1) * q.E * q.r * (Math.hypot(r.X, r.Y) / s.L);
-        }
-        const u = Math.max(sig / q.pull, -sig / q.push, -s.N / euler);
+        let M = 0;
+        for (const [b, m] of moments)
+          if (
+            m > M &&
+            (b.weld
+              ? b.node === s.a || b.node === s.b
+              : b.i === s.i || b.i === s.i + 1)
+          )
+            M = m;
+        // one face is pulled by the bend and the other pushed; each has its own limit
+        const N = s.N / q.A,
+          sig = (M * q.r) / q.I,
+          pulled = (N + sig) / q.pull,
+          pushed = (sig - N) / q.push,
+          u = Math.max(pulled, pushed, -s.N / euler);
+        bent = Math.max(bent, M);
         if (u > top) {
           top = u;
           c.S.worst = s.i + 1;
         }
-        if (u > 1 && B.t > 0.05) {
+        if (u > 1 && B.t > 0.05 && !c.props.safe) {
           c.S.broken = s.i + 1;
           c.S.how =
-            -s.N / euler > 1 ? "buckled" : sig > 0 ? "pulled apart" : "crushed";
+            -s.N / euler > 1
+              ? "buckled"
+              : sig > Math.abs(N)
+                ? "bent until it broke"
+                : pulled > pushed
+                  ? "pulled apart"
+                  : "crushed";
           broke = true;
         }
       }
+      c.S.bent = bent;
       c.S.load = top;
       if (c.S.broken) toast(`${TYPES[c.type].name}: ${c.S.how}.`);
     }
@@ -1385,6 +1418,64 @@ const Frames = (() => {
     }
     octx.restore();
   }
+  /** what holds up the frame that is chosen, at every support, and the weight it carries */
+  function drawSupports(m) {
+    for (const B of net.bodies) {
+      const mine = [...ckt.sel].some((id) => {
+        const c = byIdC(id);
+        return (
+          c && (c.type === "joint" || STICK.has(c.type)) && bodyOf(c) === B
+        );
+      });
+      if (!mine || !B.n) continue;
+      const held = joints()
+        .filter((c) => c.props.hold && net.at.get(c.id)?.body === B)
+        .map((c) => [now(c), B.support(net.at.get(c.id).i, g)]);
+      if (!held.length) continue;
+      const all = B.mass.reduce((a, b) => a + b, 0),
+        mid = [0, 1].map(
+          (k) => B.mass.reduce((s, q, i) => s + q * B.x1[2 * i + k], 0) / all
+        ),
+        most = Math.max(all * g, ...held.map(([, [x, y]]) => Math.hypot(x, y)));
+      if (!(most > 1e-9)) continue;
+      const word = (F) => short(Math.hypot(...F), "N");
+      const W = [0, -all * g];
+      if (g) arrow(m, mid, W, 60 / most, "#8d6e63", word(W));
+      for (const [at, [x, y, turn]] of held) {
+        if (Math.hypot(x, y) > 1e-3 * most)
+          arrow(m, at, [x, y], 60 / most, "#7b3fa0", word([x, y]));
+        if (!(Math.abs(turn) > 1e-6 * most)) continue;
+        // the clamp's turning, as a bent arrow round it
+        const [X, Y] = m.px(...at),
+          r = 24,
+          q = Math.sign(turn),
+          z = Math.PI - q * 1.1,
+          end = [X + r * Math.cos(z), Y - r * Math.sin(z)],
+          d = z + (q * Math.PI) / 2;
+        octx.beginPath();
+        octx.arc(X, Y, r, -(Math.PI + q * 1.1), -z, q > 0);
+        octx.strokeStyle = octx.fillStyle = "#7b3fa0";
+        octx.lineWidth = 2;
+        octx.stroke();
+        octx.beginPath();
+        octx.moveTo(end[0] + 5 * Math.cos(d), end[1] - 5 * Math.sin(d));
+        for (const e of [2.5, -2.5])
+          octx.lineTo(
+            end[0] + 6 * Math.cos(d + e),
+            end[1] - 6 * Math.sin(d + e)
+          );
+        octx.fill();
+        if (layers.labels) {
+          octx.font = "11px system-ui";
+          octx.textAlign = "right";
+          octx.textBaseline = "middle";
+          octx.fillText(short(Math.abs(turn), "N·m"), X - r - 8, Y);
+          octx.textAlign = "left";
+          octx.textBaseline = "alphabetic";
+        }
+      }
+    }
+  }
   function drawAll(m) {
     drawSwing(m);
     if (ckt.path.length) return;
@@ -1392,6 +1483,7 @@ const Frames = (() => {
     for (const c of ckt.comps) if (c.type === "jelly") drawJelly(m, c);
     for (const c of ckt.comps) if (STICK.has(c.type)) drawStick(m, c);
     for (const c of ckt.comps) if (c.type === "joint") drawJoint(m, c);
+    if (layers.forces) drawSupports(m);
     if (hand && !hand.carry) {
       const { body: B, i } = hand;
       octx.setLineDash([4, 4]);
@@ -1502,16 +1594,41 @@ const Frames = (() => {
     button(box, "Its own tones", () => {
       const B = bodyOf(c);
       if (!B) return;
-      if (B.n > 170)
+      if (B.n > (B.tris.length ? 600 : 170))
         return toast("Too many pieces to work out its tones here.");
       const T = new FrameCore.Body(
         B.nodes.map((p, i) => ({ ...p, x: B.x1[2 * i], y: B.x1[2 * i + 1] })),
         B.sticks.map((s) => ({ ...s, L1: undefined })),
-        B.bends.map((b) => ({ ...b }))
+        B.bends.map((b) => ({ ...b })),
+        B.tris.map((q) => ({ ...q, F0: undefined }))
       );
-      T.settle({ g });
-      const all = T.tones(true),
-        top = all.at(-1).w2,
+      // what nothing holds has no rest to go to: a loose block rings about its own shape
+      if (T.nodes.some((p) => p.hold)) T.settle({ g });
+      else if (T.tris.length) {
+        // held by two of its points only so that it cannot drift while it finds that shape
+        const X = B.x1,
+          z = T.nodes.length - 1,
+          R = new FrameCore.Body(
+            T.nodes.map((p, i) =>
+              i === 0
+                ? { ...p, hold: 2 }
+                : i === z
+                  ? {
+                      ...p,
+                      hold: 1,
+                      ang: Math.atan2(X[2 * z + 1] - X[1], X[2 * z] - X[0]),
+                    }
+                  : { ...p }
+            ),
+            [],
+            [],
+            T.tris.map((q) => ({ ...q, F0: undefined }))
+          );
+        if (R.settle({ g: 0 })) T.x1.set(R.x1);
+      }
+      const few = T.tris.length ? T.lowest(5) : null,
+        all = few?.list ?? T.tones(true),
+        top = few?.top ?? all.at(-1).w2,
         some = all.filter((x) => x.w2 > 1e-9 * top && x.w2 > 1e-6).slice(0, 5);
       c.S ??= {};
       c.S.tones = some.map((x) => Math.sqrt(x.w2) / 2 / Math.PI);
@@ -1522,7 +1639,18 @@ const Frames = (() => {
             c,
             was: JSON.stringify(c.props),
             x: T.x1,
-            sticks: T.sticks,
+            // of a soft block, its outline
+            sticks: [
+              ...T.sticks,
+              ...ckt.comps.flatMap((q) =>
+                q.type === "jelly" && bodyOf(q) === B
+                  ? q.S.keys.map((k, i, all) => ({
+                      a: net.at.get(k).i,
+                      b: net.at.get(all[(i + 1) % all.length]).i,
+                    }))
+                  : []
+              ),
+            ],
             some,
             k: 0,
           };
@@ -1578,22 +1706,17 @@ const Frames = (() => {
     if (c.type === "joint" && B) {
       const { i } = net.at.get(c.id),
         v = Math.hypot(B.v[2 * i], B.v[2 * i + 1]);
-      if (c.props.hold === "pin") {
-        let x = 0,
-          y = 0;
-        for (const s of B.sticks)
-          if (s.a === i || s.b === i) {
-            const q = s.a === i ? 1 : -1,
-              l = Math.hypot(
-                B.x1[2 * s.b] - B.x1[2 * s.a],
-                B.x1[2 * s.b + 1] - B.x1[2 * s.a + 1]
-              );
-            x += (q * s.N * (B.x1[2 * s.b] - B.x1[2 * s.a])) / l;
-            y += (q * s.N * (B.x1[2 * s.b + 1] - B.x1[2 * s.a + 1])) / l;
-          }
+      if (c.props.hold) {
+        const [x, y, turn] = B.support(i, g);
         out.push(
-          `held by  ${short(-x, "N")} across, ${short(-y + B.mass[i] * g, "N")} up`
+          `held by  ${short(x, "N")} across, ${short(y, "N")} up`,
+          ...(B.bends.some((q) => q.w.length === 2 && q.w[0][0] === i)
+            ? [
+                `         ${short(Math.abs(turn), "N·m")} ${turn < 0 ? "clockwise" : "anticlockwise"}`,
+              ]
+            : [])
         );
+        if (c.props.hold === "slide") out.push(`speed    ${short(v, "m/s")}`);
       } else out.push(`speed    ${short(v, "m/s")}`);
     }
     if (STICK.has(c.type)) {
@@ -1608,6 +1731,9 @@ const Frames = (() => {
         if (STUFFED.has(c.type)) {
           const q = solid(c);
           out.push(
+            ...(S.bent > 0
+              ? [`bends it ${short(S.bent, "N·m")} at the most`]
+              : []),
             `load     ${(100 * (S.load ?? 0)).toPrecision(3)} % of what it bears`,
             `mass     ${mass(q.rho * q.A * gap(c))}`
           );
