@@ -1123,14 +1123,17 @@ const Circuit = (() => {
       wind(c);
       S.y = 0;
     }
-    if (c.type === "bar")
+    if (c.type === "bar") {
+      // ice comes at its melting point: there is none as warm as the room
+      const T = Math.min(AIR, stuff(p.mat ?? "Cu").Tm);
       Object.assign(S, {
-        T: new Float64Array(CELLS).fill(AIR),
+        T: new Float64Array(CELLS).fill(T),
         melt: new Float64Array(CELLS),
-        Ta: AIR,
-        Tb: AIR,
+        Ta: T,
+        Tb: T,
         ohm: 0,
       });
+    }
     if (HEAT.has(c.type)) S.T = c.type === "icebath" ? 273.15 + p.T : AIR;
     if (c.type === "lamp") S.T = 300;
     if (c.type === "fuse") Object.assign(S, { hot: 0, blown: false });
@@ -2015,7 +2018,7 @@ const Circuit = (() => {
         }
         for (const c of N.heat)
           if (c.type === "icebath") held = 273.15 + c.props.T;
-          else {
+          else if (!c.S.out) {
             const f = c.props.P / (FLAME - AIR);
             g += f;
             q += f * FLAME;
@@ -2023,7 +2026,7 @@ const Circuit = (() => {
         N.T = held ?? q / g;
         // the rest of a flame's heat passes the bar by
         for (const c of N.heat)
-          if (c.type !== "icebath") {
+          if (c.type !== "icebath" && !c.S.out) {
             c.S.fed = true;
             c.S.past = Math.max(0, 1 - (FLAME - N.T) / (FLAME - AIR));
             // a fifth of a flame's heat is light (rays.js)
@@ -2050,6 +2053,7 @@ const Circuit = (() => {
           let flow = 2 * g * (S.Ta - T[0]);
           const Tr = S.air ?? AIR,
             hc = 10 * (S.thin ?? 1);
+          const lit = r === 0 && S.lit; // light that fell on it, J (rays.js)
           for (let j = 0; j < CELLS; j++) {
             const on =
                 j === CELLS - 1
@@ -2066,16 +2070,32 @@ const Circuit = (() => {
                 skin * 0.3 * SIGMA * (T[j] ** 4 - Tr ** 4);
             S.shed = (S.shed ?? 0) + shed * d;
             flow = on;
-            // at its melting point heat goes into melting first
-            if (T[j] >= m.Tm && q > 0) {
-              S.melt[j] += (q * d) / (m.rho * a * dx);
-              if (S.melt[j] > (m.Lf ?? 0) && !S.broken) {
+            // at its melting point heat goes into melting first, and comes
+            // back out of it before the bar can cool: no joule is dropped
+            const heat = (q * d + (lit ? lit[j] : 0)) / (m.rho * a * dx);
+            if (T[j] < m.Tm || (heat < 0 && !(S.melt[j] > 0))) {
+              T[j] += heat / m.c;
+              if (T[j] > m.Tm) {
+                S.melt[j] = (T[j] - m.Tm) * m.c;
+                T[j] = m.Tm;
+              }
+            } else {
+              S.melt[j] += heat;
+              if (S.melt[j] < 0) {
+                T[j] = m.Tm + S.melt[j] / m.c;
+                S.melt[j] = 0;
+              }
+            }
+            if (S.melt[j] > (m.Lf ?? 0)) {
+              S.melt[j] = m.Lf ?? 0; // what is hotter drips off
+              if (!S.broken) {
                 S.broken = true;
                 S.at = j;
                 this.changed();
               }
-            } else T[j] = Math.min(m.Tm, T[j] + (q * d) / C);
+            }
           }
+          if (lit) lit.fill(0);
         }
         this.barOhm(c);
       }

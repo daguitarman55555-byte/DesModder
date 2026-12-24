@@ -124,6 +124,13 @@ const Room = (() => {
     };
   }
 
+  /** is there oxygen in the air here? Of the planets only Earth's has it; in a room, unless it is
+   *  filled with something else */
+  const oxygen = () =>
+    place
+      ? place.P > 0 && abs(place.M - 28.965) < 0.01
+      : !env.fill || env.fill === "air" || env.fill === "O2";
+
   // ---------------------------------------------------------------- the air as a grid
   let G = null,
     air = null,
@@ -451,6 +458,7 @@ const Room = (() => {
       if (!S || x === undefined) continue;
       S.air = temp(x, y);
       S.thin = air.rho > 0 ? thin : 0;
+      if (c.type === "burner") S.out = !oxygen();
       const J = S.J ?? 0;
       S.J = 0;
       switch (c.type) {
@@ -491,7 +499,7 @@ const Room = (() => {
         give(x, y, (S.glow ?? 0) * kept(max(300, S.T ?? 300)) * dt);
       if (c.type === "burner" && !S.fed) {
         S.past = 1;
-        give(x, y, 0.8 * c.props.P * dt);
+        if (!S.out) give(x, y, 0.8 * c.props.P * dt);
       }
       S.fed = false;
       if (S.bot) {
@@ -839,6 +847,7 @@ const Room = (() => {
     press,
     mean,
     kept,
+    oxygen,
     go,
     still: () => air ?? still(),
     set closed(v) {

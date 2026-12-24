@@ -16,7 +16,8 @@ const Blasts = (() => {
     C3H8: { o2: 5, S: { air: 0.43, oxygen: 3.7 } },
   };
   const live = [],
-    fires = [];
+    fires = [],
+    duds = new WeakSet(); // told once that they cannot burn here
   const o = { slow: true };
   let calm = 0, // seconds on the page since the last wave left
     heard = null,
@@ -134,6 +135,14 @@ const Blasts = (() => {
       name = STUFF[p.mat].name.toLowerCase();
     if (!mix) {
       // alone it can only burn where it meets the air: a ball of fire, and no blast
+      if (!Room.oxygen()) {
+        if (!duds.has(p))
+          toast(
+            `${STUFF[p.mat].name} needs oxygen to burn, and there is none around it here. Mixed with oxygen it would burn anywhere.`
+          );
+        duds.add(p);
+        return false;
+      }
       const m = STUFF[p.mat].rho * volume(R),
         heat = { H2: 120, CH4: 50, C3H8: 46.4 }[p.mat] * 1e6 * m;
       gone(p);
@@ -141,6 +150,7 @@ const Blasts = (() => {
         x: at[0],
         y: at[1],
         t: 0,
+        heat, // J: it warms the air and shines on what is near (room.js, rays.js)
         // sizes and times of fuel fireballs (Roberts 1982)
         r: 2.9 * m ** (1 / 3),
         T: Math.max(0.25, 0.45 * m ** (1 / 3)),
@@ -169,6 +179,9 @@ const Blasts = (() => {
         `${name[0].toUpperCase() + name.slice(1)} with ${p.blend}: ${short(b.heat * b.m * (volume(R) / b.V), "J")}, as much as ${grams(b.heat * b.m * (volume(R) / b.V))} of TNT. ${quick ? `A detonation at ${b.cj.D.toFixed(0)} m/s.` : `A flame that eats in at ${FUEL[p.mat].S[p.blend]} m/s.`}`
     );
   }
+  /** the pressure outside, Pa: none on the Moon */
+  const around = () =>
+    STUFF[env.fill]?.kind === "liquid" ? Burn.PATM : Room.press();
   /** the pressure inside a shell, and one that holds as much energy (Pa) */
   const inside = (p) => {
     const a = STUFF[p.mat],
@@ -187,12 +200,13 @@ const Blasts = (() => {
       [, P1] = inside(p),
       mg = a.rho * p.shell.P * V,
       ms = Math.max(1e-6, p.props.m - mg),
-      all = ((P1 - Burn.PATM) * V) / (gam - 1),
+      Pa = around(),
+      all = ((P1 - Pa) * V) / (gam - 1),
       // it drives the wall until the gaps between the pieces are as wide as they are: twice
       // the size. The gas follows the wall, its speed rising from the middle outwards
       W = Math.max(
         0,
-        ((P1 * V) / (gam - 1)) * (1 - 2 ** (-3 * (gam - 1))) - Burn.PATM * V * 7
+        ((P1 * V) / (gam - 1)) * (1 - 2 ** (-3 * (gam - 1))) - Pa * V * 7
       ),
       wall = (W * ms) / (ms + 0.6 * mg);
     // past this no shock tube tells the story: it is a fireball
@@ -227,7 +241,7 @@ const Blasts = (() => {
       {
         a: i,
         rho: a.rho * shell.P,
-        P: Burn.PATM + (left * (gam - 1)) / V,
+        P: Pa + (left * (gam - 1)) / V,
         gam,
       },
       () =>
@@ -397,13 +411,20 @@ const Blasts = (() => {
           Win += energyNow() - e;
         }
       }
-      if (p.shell && isGas(p) && inside(p)[0] / Burn.PATM - 1 > holds(p).top)
+      if (
+        p.shell &&
+        isGas(p) &&
+        (inside(p)[0] - around()) / Burn.PATM > holds(p).top
+      )
         burst(p);
       else if (p.fuse > 0 && t >= p.fuse) light(p);
     }
     if (!parts.some((p) => isGas(p) && FUEL[p.mat])) return;
     for (const c of ckt.comps)
-      if (c.S?.arc || (c.type === "burner" && !ckt.path.length))
+      if (
+        c.S?.arc ||
+        (c.type === "burner" && c.props.P > 0 && !c.S?.out && !ckt.path.length)
+      )
         near(c.x, c.y, 0.08);
     const B = ckt.bolt;
     if (B?.main && B.age < 0.1)
@@ -515,7 +536,10 @@ const Blasts = (() => {
         const [x, y] = m.px(...at),
           wide = Math.max(2.5, (p.shell.t / 1000) * m.scale),
           { top } = holds(p),
-          f = Math.max(0, Math.min(1, (p.shell.P - 1) / top));
+          f = Math.max(
+            0,
+            Math.min(1, (p.shell.P - around() / Burn.PATM) / top)
+          );
         octx.lineWidth = wide;
         octx.strokeStyle = STUFF[p.shell.mat].tint;
         octx.beginPath();
@@ -632,7 +656,7 @@ const Blasts = (() => {
       );
       const { top, Y } = holds(p);
       say(
-        `The wall stands ${+(top + 1).toPrecision(3)} atm; past that it bursts. Its material gives way at ${+Y.toPrecision(3)} MPa.`
+        `The wall stands ${+(top + around() / Burn.PATM).toPrecision(3)} atm; past that it bursts. Its material gives way at ${+Y.toPrecision(3)} MPa.`
       );
       section.append(
         eqBox(

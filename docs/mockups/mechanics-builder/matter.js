@@ -827,6 +827,21 @@ function tubOf(c) {
       (vol ? sigma / vol : 0) * (isWater(main) ? 1 + 0.02 * (S.T - 293.15) : 1),
   };
 }
+/** joules into (or out of) a tub: first it warms; at its boiling point the rest makes steam */
+function warmTub(B, J) {
+  const S = B.S,
+    a = STUFF[B.main],
+    C = B.kg * a.c;
+  if (!(C > 0)) return;
+  S.T += J / C;
+  if (!(S.T > a.Tm)) return;
+  const gone = Math.min(B.kg, ((S.T - a.Tm) * C) / (a.Lf ?? Infinity));
+  S.T = a.Tm;
+  // what is left keeps its mixture (in truth the salt stays behind, and sea water grows saltier)
+  for (const k in S.kg) S.kg[k] *= 1 - gone / B.kg;
+  B.kg -= gone;
+  S.steam = (S.steam ?? 0) + gone;
+}
 const FIELDCACHE = new Map();
 /** bare pins under the surface of each tub, as grid points of its liquid */
 function wetPins() {
@@ -1094,10 +1109,7 @@ function stepLiquids(dt) {
     t.c.S.W = W;
     // hydrogen: one molecule for two electrons
     t.c.S.gas = (t.c.S.gas ?? 0) + (I * dt) / (2 * 96485.33212);
-    t.c.S.T = Math.min(
-      STUFF[t.B.main].Tm,
-      t.c.S.T + (W * dt) / (t.B.kg * STUFF[t.B.main].c)
-    );
+    warmTub(t.B, W * dt);
   }
   for (const f of ckt.soak?.films ?? [])
     for (const l of f.links) set(l, f.G(...l.pair));
@@ -1416,9 +1428,9 @@ Object.assign(SYM, {
       );
     }
   },
-  burner(c, o) {
+  burner(c, o, S) {
     line(c, 0, 1, 0, 0.75);
-    if (o.props.P > 0) {
+    if (o.props.P > 0 && !S?.out) {
       c.save();
       c.fillStyle = "#f08a24";
       c.beginPath();
@@ -1468,7 +1480,9 @@ const matterValue = (c, S) =>
       ? short(c.props.L ?? 0, "H")
       : Circuit.HEAT.has(c.type) && S?.T
         ? c.type === "burner"
-          ? short(c.props.P, "W")
+          ? S.out
+            ? "no oxygen: it is out"
+            : short(c.props.P, "W")
           : degC(S.T)
         : "";
 /** choices of material in a circuit part's panel */
@@ -1582,6 +1596,8 @@ function matterLive(c, S, lines) {
       `current  ${short(s.I ?? 0, "A")}`,
       `heat     ${short(s.W ?? 0, "W")}, ${degC(s.T)}`
     );
+    if (s.steam > 1e-6)
+      lines.push(`boiled   ${short(1000 * s.steam, "g")} away`);
     if (isWater(T.main))
       lines.push(`hydrogen ${short((s.gas ?? 0) * 2.016e-3 * 1000, "g")} made`);
   }
@@ -1630,7 +1646,7 @@ Object.assign(CKT_HELP, {
   bar: "A piece of any material. It carries current and heat, warms, loses heat to the air, and melts through if it gets too hot. Join two different metals and heat the joint: that is a thermocouple.",
   coil: "Its inductance and resistance follow from its turns, its size, its wire and what it is wound on.",
   burner:
-    "Heats the joint it is wired to. It gives less as the joint nears the flame's own 1930 °C.",
+    "Heats the joint it is wired to. It gives less as the joint nears the flame's own 1930 °C. Without oxygen in the air round it, it goes out.",
   icebath: "Holds the joint it is wired to at one temperature.",
   thermo: "Shows the temperature where bars meet.",
   tub: "Pins inside the liquid are bare wires; wires between parts are insulated. Pure water hardly conducts, tap water a little, sea water well. Water passes almost nothing below about 1.5 V. Pour in another water and they mix.",
