@@ -270,5 +270,257 @@ for (const warp of [3e-8, 1e-5]) {
   is("dots of a source on a slow clock", made, (B.t / 1e-4) * 40, 1.01, 1);
   is("  the clock is slow", B.pace < 0.9 ? 1 : 0, 1, 0);
 }
+
+// ---------------------------------------------------------------- light on the bench
+const Y = {
+  console,
+  Math,
+  performance,
+  Path2D: class {
+    moveTo() {}
+    lineTo() {}
+    closePath() {}
+  },
+  SYM: {},
+  CKT_HELP: {},
+  MATTER_EQS: {},
+  CIRCUIT_PRESETS: {},
+  circuitEnv: { photons: () => 0, light: () => 0 },
+  ckt: { comps: [], u: 0.25, at: new Map(), board: null },
+  parts: [],
+  short: (x, unit) => `${x} ${unit}`,
+};
+Y.window = Y;
+vm.createContext(Y);
+for (const [f, more] of [
+  ["circuit-core", "globalThis.Circuit ??= Circuit;"],
+  ["optics", "globalThis.Optics = Optics;"],
+  ["optics-parts", ""],
+])
+  vm.runInContext(read(`./${f}.js`) + "\n" + more, Y, { filename: f });
+const O = Y.Optics,
+  LAM = 587.56e-9;
+let ids = 0;
+/** puts parts on an empty sheet: [type, x, y, props] */
+const lay = (...list) =>
+    (Y.ckt.comps = list.map(([type, x, y, props]) => ({
+      id: "c" + ids++,
+      type,
+      x,
+      y,
+      r: 0,
+      props: {
+        ...Object.fromEntries(
+          Object.entries(Y.Circuit.PARTS[type].props).map(([k, v]) => [
+            k,
+            v.def,
+          ])
+        ),
+        ...props,
+      },
+    }))),
+  look = (c) => {
+    O.update();
+    return O.now.screens.get(c);
+  },
+  /** follows one ray that starts at (−3, h) along x, and gives every piece of it */
+  shoot = (h, { lam = LAM, pol = 0, Lc = 0 } = {}) =>
+    O.trace(
+      [{ c: {}, light: [[lam, 1]], P: 1, rays: [[-3, h, 1, 0]], pol, Lc }],
+      O.scene([])
+    ).lines,
+  gone = (lines) => lines.filter((l) => hypot(l.x1 - l.r.x, l.y1 - l.r.y) > 50),
+  /** where the strongest piece that leaves crosses the axis */
+  meets = (h, lam) => {
+    const { r } = gone(shoot(h, { lam })).sort((a, b) => b.P - a.P)[0];
+    return { at: r.x - (r.y * r.dx) / r.dy, f: (-h * r.dx) / r.dy };
+  };
+for (const [type, props] of [
+  ["lens", {}],
+  ["lens", { R1: 0.6, R2: 3, h: 0.6 }],
+  ["lens", { R1: -2, R2: 2, mat: "SF10" }],
+  ["achromat", {}],
+  ["achromat", { f: -2 }],
+  ["achromat", { f: 5, h: 0.5 }],
+  ["ballens", { mat: "BK7" }],
+]) {
+  const [c] = lay([type, 0, 0, props]),
+    F = O.foci(c),
+    seen = meets(1e-4);
+  is(
+    `${type} ${JSON.stringify(props)}: the F that is drawn, m`,
+    F.far,
+    seen.at,
+    1e-6
+  );
+  is("  and its focal length", F.f, seen.f, 1e-6);
+  if (type === "achromat") {
+    is("  is the one asked for", F.f, c.props.f, 1e-6);
+    is(
+      "  red meets blue, of f",
+      (meets(1e-4, 656.27e-9).at - meets(1e-4, 486.13e-9).at) / F.f,
+      0,
+      1e-6,
+      1
+    );
+  }
+}
+for (const [type, props] of [
+  ["cmirror", {}],
+  ["cmirror", { Rc: 0.1 }],
+  ["dish", {}],
+]) {
+  const [c] = lay([type, 0, 0, props]);
+  is(
+    `${type} ${JSON.stringify(props)}: the F that is drawn, m`,
+    O.foci(c).near,
+    meets(1e-4).at,
+    1e-6
+  );
+}
+for (const mat of ["SF10", "BK7", "H2O"]) {
+  // the least a prism of 60° can turn light
+  let least = 999;
+  for (let deg = -60; deg < 60; deg += 0.5) {
+    lay(["prism", 0, 0, { mat, deg }]);
+    for (const { r } of gone(shoot(0)))
+      if (r.deep === 2 && !r.med.length)
+        least = min(least, abs(Math.atan2(r.dy, r.dx)));
+  }
+  is(
+    `a prism of ${mat} turns light by at least, rad`,
+    least,
+    2 * Math.asin(O.index(mat, LAM) / 2) - PI / 3,
+    1e-4
+  );
+}
+for (const pol of [0, PI / 2])
+  for (const deg of [0, 56.6, 80]) {
+    // no light is lost in clear glass: every piece that leaves adds up to what came
+    lay(["block", 0, 0, { w: 0.5, h: 20, deg }]);
+    is(
+      `glass at ${deg}°, field at ${Math.round((pol * 180) / PI)}°: all that leaves`,
+      gone(shoot(0, { pol })).reduce((s, l) => s + l.P, 0),
+      1,
+      3e-4
+    );
+  }
+{
+  const beam = { nm: 632.8, P: 1000 },
+    lam = 632.8e-9;
+  /** Mach–Zehnder: a loss-free pair of splitters, and what stands in one arm */
+  const two = (...more) => {
+    const c = lay(
+      ["laser", -3, 0, beam],
+      ["splitter", 0, 0, { deg: -45 }],
+      ["mirror", 2, 0, { deg: -45 }],
+      ["mirror", 0, 2, { deg: -45 }],
+      ["splitter", 2, 2, { deg: -45 }],
+      ["catcher", 4, 2, { h: 0.5 }],
+      ["catcher", 2, 4, { h: 0.5, deg: 90 }],
+      ...more
+    );
+    look(c[5]);
+    return [5, 6].map((i) => O.now.screens.get(c[i])?.W ?? 0);
+  };
+  is("two equal arms: all of it goes one way", two()[0], 1, 1e-12);
+  for (const nm of [100, 300]) {
+    // ten metres are 10⁷ waves, so 16 digits leave 10⁻⁸ of one.
+    // one mirror pushed back by s at 45° makes that way longer by √2 s
+    const c = two();
+    Y.ckt.comps[2].props.nm = nm;
+    const [a, b] =
+      (look(Y.ckt.comps[5]),
+      [5, 6].map((i) => O.now.screens.get(Y.ckt.comps[i])?.W ?? 0));
+    is(
+      `  a mirror pushed by ${nm} nm`,
+      a,
+      Math.cos((PI * sqrt(2) * nm * 1e-9) / lam) ** 2,
+      1e-7
+    );
+    is("  and the two ways together", a + b, c[0] + c[1], 1e-12);
+  }
+  /** what a film or a gap lets through, by the sum of all echoes (Airy) */
+  for (const deg of [0, 5, 40]) {
+    const c = lay(
+        ["laser", -3, 0, beam],
+        ["etalon", 0, 0, { deg }],
+        ["catcher", 4, 0, {}]
+      ),
+      half = (2 * PI * 10e-6 * Math.cos((deg * PI) / 180)) / lam;
+    is(
+      `Fabry–Pérot at ${deg}°`,
+      look(c[2]).W,
+      1 / (1 + ((4 * 0.9) / 0.01) * Math.sin(half) ** 2),
+      1e-9
+    );
+  }
+  for (const [n, a, d] of [
+    [1, 20, 20],
+    [2, 4, 20],
+  ]) {
+    const c = lay(
+        ["laser", -3, 0, beam],
+        ["slits", 0, 0, { n, a, d }],
+        ["catcher", 5, 0, { h: 2 }]
+      ),
+      S = look(c[2]),
+      law = (y) => {
+        const th = Math.atan2(y, 5),
+          q = (PI * 1e-6 * Math.sin(th)) / lam,
+          one = Math.sin(a * q) / (a * q);
+        return (one * (n > 1 ? Math.cos(d * q) : 1)) ** 2 * Math.cos(th);
+      },
+      ys = [...S.P].map((_, i) => ((i + 0.5) / S.P.length - 0.5) * 2),
+      top = max(...S.P),
+      best = max(...ys.map(law));
+    is(
+      `${n} slit(s): the whole pattern, furthest off, of its top`,
+      max(...ys.map((y, i) => abs(S.P[i] / top - law(y) / best))),
+      0,
+      0.015,
+      1
+    );
+    const M = O.measure(S.P, 2);
+    if (n > 1)
+      is(
+        "  distance of the lines that is shown, m",
+        M.gap,
+        (5 * lam) / 20e-6,
+        0.02
+      );
+    else
+      is("  width that is shown, m", M.wide, (0.8859 * 5 * lam) / 20e-6, 0.02);
+  }
+  // no part gives out more light than it gets, whatever is typed
+  for (const [type, k] of [
+    ["splitter", "R"],
+    ["mirror", "R"],
+    ["etalon", "R"],
+    ["grating", "open"],
+  ])
+    is(
+      `${type}: the most it may be set to`,
+      Y.Circuit.PARTS[type].props[k].max,
+      1,
+      0
+    );
+}
+{
+  // a part is put on the middle of the nearest beam, square to it
+  lay(["laser", -3, 0, { deg: 10 }], ["laser", -3, 5, { w: 0.4 }]);
+  O.update();
+  const at = O.beamAt(1, 0.2),
+    a = PI / 18;
+  is("nearest beam: its direction", at.a, a, 1e-12);
+  is(
+    "  a place on it",
+    (at.x + 3) * Math.sin(a) - at.y * Math.cos(a),
+    0,
+    1e-12,
+    1
+  );
+  is("  the middle of a wide one", O.beamAt(1, 4.6).y, 5, 1e-12);
+}
 console.log(`${ok} right, ${bad} wrong`);
 process.exit(bad ? 1 : 0);

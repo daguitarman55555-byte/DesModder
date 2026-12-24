@@ -216,6 +216,56 @@ const Optics = (() => {
       n = index(p.mat ?? "BK7", lam);
     return 1 / ((n - 1) * (1 / R1 - 1 / R2 + ((n - 1) * d) / (n * R1 * R2)));
   }
+  /**
+   * Rays close to the axis through faces [x, R, n after it], first face first: { f, near, far } with the
+   * two foci as places along the axis. Matrices of thick lenses: height y and slope × index change in turn.
+   */
+  function paraxial(faces) {
+    const run = (list) => {
+      let y = 1,
+        u = 0, // n × slope
+        n = 1,
+        x = list[0][0];
+      for (const [at, R, after] of list) {
+        y += ((at - x) * u) / n;
+        x = at;
+        u -= ((after - n) * y) / R;
+        n = after;
+      }
+      return [-1 / u, x - y / u];
+    };
+    const [f, far] = run(faces),
+      back = faces
+        .map(([x, R], i) => [-x, -R, i ? faces[i - 1][2] : 1])
+        .reverse();
+    return { f, far, near: -run(back)[1] };
+  }
+  /** where parallel light meets, on both sides: { f, near, far }, or null for a part that has no focus */
+  function foci(c, lam = F_LINE) {
+    const p = c.props;
+    let F = null;
+    if (c.type === "lens" || c.type === "concave") {
+      const { R1, R2, x1, x2 } = lensShape(p);
+      F = paraxial([
+        [x1, R1, index(p.mat ?? "BK7", lam)],
+        [x2, R2, 1],
+      ]);
+    } else if (c.type === "ballens")
+      F = paraxial([
+        [-p.d / 2, p.d / 2, index(p.mat ?? "H2O", lam)],
+        [p.d / 2, -p.d / 2, 1],
+      ]);
+    else if (c.type === "achromat") F = pair(doublet(p), lam);
+    else if (c.type === "thinlens") F = { f: p.f, near: -p.f, far: p.f };
+    else if (c.type === "cmirror") {
+      const f = hollow(p) / 2;
+      F = { f, near: -f };
+    } else if (c.type === "dish") F = { f: p.f, near: -p.f };
+    return F && Math.abs(F.f) < 1e4 && F.f ? F : null;
+  }
+  /** a curved mirror's radius: no less than its height allows; 0 is flat */
+  const hollow = (p) =>
+    !p.Rc ? 1e9 : Math.sign(p.Rc) * Math.max(Math.abs(p.Rc), (p.h / 2) * 1.02);
   /*
    * Kinds of part. `make` gives its surfaces in its own axes: x along the light, y
    * across it. A glass surface names the body it closes, with its normal outward.
@@ -247,8 +297,7 @@ const Optics = (() => {
       make(p) {
         const h = p.h / 2,
           D = doublet(p),
-          x1 = -D.t1 - 0.02,
-          x3 = 0.04 + D.t2;
+          { x1, x3 } = D;
         return [
           arc(x1, D.R1, h, { glass: "BK7", out: -1 }),
           arc(0, D.R2, h, { glass: "BK7", next: "F2", out: 1 }),
@@ -260,7 +309,7 @@ const Optics = (() => {
     },
     thinlens: {
       size: (p) => [0.08, p.h / 2],
-      make: (p) => [seg(0, -p.h / 2, 0, p.h / 2, { ideal: p.f })],
+      make: (p) => [seg(0, -p.h / 2, 0, p.h / 2, { ideal: p.f || 1e9 })],
     },
     ballens: {
       size: (p) => [p.d / 2, p.d / 2],
@@ -308,12 +357,16 @@ const Optics = (() => {
       ],
     },
     cmirror: {
-      size: (p) => [0.1 + Math.abs(sag(p.Rc, p.h / 2)), p.h / 2],
-      make: (p) => [arc(0, -p.Rc, p.h / 2, { mirror: p.R })],
+      size: (p) => [0.1 + Math.abs(sag(hollow(p), p.h / 2)), p.h / 2],
+      make: (p) => [arc(0, -hollow(p), p.h / 2, { mirror: p.R })],
     },
     dish: {
-      size: (p) => [0.1 + p.h ** 2 / (16 * Math.abs(p.f)), p.h / 2],
-      make: (p) => [{ dish: 1, f: p.f, h: p.h / 2, mirror: p.R }],
+      size: (p) => [0.1 + p.h ** 2 / (16 * Math.abs(p.f || 1e9)), p.h / 2],
+      make: (p) => [
+        p.f
+          ? { dish: 1, f: p.f, h: p.h / 2, mirror: p.R }
+          : seg(0, -p.h / 2, 0, p.h / 2, { mirror: p.R }),
+      ],
     },
     corner: {
       size: (p) => [p.h / 4 + 0.05, p.h / 2],
@@ -376,7 +429,8 @@ const Optics = (() => {
         seg(0, -p.h / 2, 0, p.h / 2, {
           slits: Math.max(1, Math.round(p.n)),
           a: p.a * 1e-6,
-          d: p.d * 1e-6,
+          // slits wider than their distance run together into one
+          d: Math.max(p.d, p.a) * 1e-6,
         }),
       ],
     },
@@ -436,29 +490,71 @@ const Optics = (() => {
     }
     return [...a, ...b.reverse()];
   }
-  /** curves of a crown and flint pair with focal length f and no first-order colour error */
+  /**
+   * Curves of a crown and flint pair whose focal length is f and whose red and blue foci fall together.
+   * Thin lenses give the first guess, φ₁/V₁ + φ₂/V₂ = 0; Newton's method then finds the two powers for
+   * the real thicknesses. A pair can be no steeper than its height allows: f is at least 2.4 of it.
+   */
+  const pairs = new Map();
   function doublet(p) {
+    const key = p.f + " " + p.h;
+    let D = pairs.get(key);
+    if (D) return D;
     const V = (m) =>
         (index(m, F_LINE) - 1) / (index(m, 486.13e-9) - index(m, 656.27e-9)),
       V1 = V("BK7"),
       V2 = V("F2"),
-      f = Math.sign(p.f || 1) * Math.max(Math.abs(p.f), p.h * 2.9),
-      P1 = V1 / (V1 - V2) / f, // powers: φ₁/V₁ + φ₂/V₂ = 0
-      P2 = -V2 / (V1 - V2) / f,
-      k1 = P1 / (index("BK7", F_LINE) - 1),
-      k2 = P2 / (index("F2", F_LINE) - 1),
-      R1 = 1 / (0.58 * k1), // near the bending with the least spherical error
-      R2 = 1 / (1 / R1 - k1),
-      R3 = 1 / (1 / R2 - k2),
-      h = p.h / 2;
-    return {
-      R1,
-      R2,
-      R3,
-      t1: Math.max(0.03, sag(R1, h) - sag(R2, h) + 0.03),
-      t2: Math.max(0.03, sag(R2, h) - sag(R3, h) + 0.03),
-    };
+      f = Math.sign(p.f || 1) * Math.max(Math.abs(p.f), p.h * 2.4),
+      h = p.h / 2,
+      shape = ([P1, P2]) => {
+        const k1 = P1 / f / (index("BK7", F_LINE) - 1),
+          k2 = P2 / f / (index("F2", F_LINE) - 1),
+          R1 = 1 / (0.58 * k1), // near the bending with the least spherical error
+          R2 = 1 / (1 / R1 - k1),
+          R3 = 1 / (1 / R2 - k2),
+          t1 = Math.max(0.03, sag(R1, h) - sag(R2, h) + 0.03),
+          t2 = Math.max(0.03, sag(R2, h) - sag(R3, h) + 0.03);
+        return { R1, R2, R3, x1: -t1 - 0.02, x3: t2 + 0.04 };
+      },
+      miss = (P) => {
+        const S = shape(P);
+        return [
+          f / pair(S).f - 1,
+          (pair(S, 656.27e-9).far - pair(S, 486.13e-9).far) / f,
+        ];
+      };
+    let P = [V1 / (V1 - V2), -V2 / (V1 - V2)];
+    for (let i = 0; i < 20; i++) {
+      const [a, b] = miss(P),
+        e = 1e-5,
+        [a1, b1] = miss([P[0] + e, P[1]]),
+        [a2, b2] = miss([P[0], P[1] + e]),
+        m = [(a1 - a) / e, (a2 - a) / e, (b1 - b) / e, (b2 - b) / e],
+        det = m[0] * m[3] - m[1] * m[2],
+        off = Math.hypot(a, b);
+      if (off < 1e-12) break;
+      // a step that makes it worse is halved
+      for (let k = 1; k > 1e-3; k /= 2) {
+        const Q = [
+          P[0] - (k * (m[3] * a - m[1] * b)) / det,
+          P[1] - (k * (m[0] * b - m[2] * a)) / det,
+        ];
+        if (!(Math.hypot(...miss(Q)) < off)) continue;
+        P = Q;
+        break;
+      }
+    }
+    D = { ...shape(P), f };
+    if (pairs.size > 200) pairs.clear();
+    pairs.set(key, D);
+    return D;
   }
+  const pair = (D, lam = F_LINE) =>
+    paraxial([
+      [D.x1, D.R1, index("BK7", lam)],
+      [0, D.R2, index("F2", lam)],
+      [D.x3, D.R3, 1],
+    ]);
   const volts = (c) => {
     const b = ckt.at?.get(c.id);
     return b?.n && ckt.board ? ckt.board.v(b) : 0;
@@ -1198,9 +1294,8 @@ const Optics = (() => {
     }
     for (const run of runs.values()) {
       run.sort((a, b) => a[0] - b[0]);
-      run.forEach(([i, x], n) => {
-        const col = src[x.r.k].xyz[x.r.li],
-          s = src[x.r.k],
+      const cells = run.map(([i, x], n) => {
+        const s = src[x.r.k],
           joined = s.light.length > 20 || x.r.of || s.rays.length > 2,
           half = (o) =>
             joined && o && Math.abs(o[0] - i) === 1 ? (x.u + o[1].u) / 2 : null;
@@ -1208,8 +1303,30 @@ const Optics = (() => {
           b = half(run[n + 1]);
         a ??= b === null ? x.u : 2 * x.u - b;
         b ??= 2 * x.u - a;
-        put(Math.min(a, b), Math.max(a, b), x.P, col);
+        return { x, a, b, col: src[x.r.k].xyz[x.r.li] };
       });
+      if (run[0][1].r.of) {
+        // a pattern that was sampled ray by ray runs straight from one sample to the next
+        const thick = cells.map(({ x, a, b }) => x.P / Math.abs(b - a)),
+          parts = [];
+        let sum = 0,
+          all = 0;
+        cells.forEach(({ x, a, b, col }, n) => {
+          all += x.P;
+          for (const [e, w] of [
+            [a, thick[n - 1] ?? thick[n]],
+            [b, thick[n + 1] ?? thick[n]],
+          ]) {
+            const P = Math.abs(e - x.u) * (0.75 * thick[n] + 0.25 * w);
+            sum += P;
+            parts.push([Math.min(e, x.u), Math.max(e, x.u), P, col]);
+          }
+        });
+        if (sum > 0)
+          for (const [a, b, P, col] of parts) put(a, b, (P * all) / sum, col);
+      } else
+        for (const { x, a, b, col } of cells)
+          put(Math.min(a, b), Math.max(a, b), x.P, col);
     }
     return out;
   }
@@ -1276,6 +1393,17 @@ const Optics = (() => {
       seg = new Float64Array(4 * lines.length),
       on = new Map();
     lines.forEach((l, i) => seg.set([l.r.x, l.r.y, l.x1, l.y1], 4 * i));
+    // the middle ray of a beam, or all of a fan, where at least a tenth of it goes: what parts are put on
+    const mid = s.fan ? -1 : s.rays.length >> 1,
+      full = (l) => s.light[l.r.li][1] / s.rays.length / (l.r.q === 2 ? 1 : 2),
+      axis = lines
+        .filter(
+          (l) =>
+            (mid < 0 || l.r.idx === mid) &&
+            l.r.li === s.light.length >> 1 &&
+            l.P * l.r.gain > 0.1 * full(l)
+        )
+        .map((l) => [l.r.x, l.r.y, l.x1, l.y1]);
     const by = new Map();
     for (const h of hits) {
       if (!by.has(h.s.c)) by.set(h.s.c, []);
@@ -1310,7 +1438,71 @@ const Optics = (() => {
       ),
       one
     );
-    return { seg, on, looks, dark, count: lines.length };
+    return { seg, on, looks, dark, axis, count: lines.length };
+  }
+  /** the beam nearest to a point: { x, y, a: its direction, d: how far } or null */
+  function beamAt(x, y) {
+    let best = null;
+    for (const K of kept.values())
+      for (const [x0, y0, x1, y1] of K.axis) {
+        const ex = x1 - x0,
+          ey = y1 - y0,
+          t = Math.max(
+            0,
+            Math.min(1, ((x - x0) * ex + (y - y0) * ey) / (ex * ex + ey * ey))
+          ),
+          at = { x: x0 + t * ex, y: y0 + t * ey, a: Math.atan2(ey, ex) };
+        at.d = Math.hypot(at.x - x, at.y - y);
+        if (!best || at.d < best.d - 1e-9) best = at;
+      }
+    return best;
+  }
+  /**
+   * What the pattern on a screen measures: { gap } between bright lines that are evenly spaced, or
+   * { wide }, how far what is at least half as bright as the brightest reaches; both in m, null when it is neither.
+   */
+  function measure(P, h) {
+    const top = Math.max(...P),
+      d = h / P.length,
+      tops = [];
+    if (!(top > 0)) return null;
+    // a maximum counts when the light falls by a tenth of the brightest on both sides of it
+    let hi = 0,
+      lo = 0,
+      up = true;
+    for (let i = 0; i < P.length; i++) {
+      if (up) {
+        if (P[i] >= P[hi]) hi = i;
+        else if (P[i] < P[hi] - 0.1 * top) {
+          let j = hi;
+          while (j && P[j - 1] === P[hi]) j--;
+          tops.push([(j + hi) / 2, P[hi]]);
+          up = false;
+          lo = i;
+        }
+      } else if (P[i] <= P[lo]) lo = i;
+      else if (P[i] > P[lo] + 0.1 * top) {
+        up = true;
+        hi = i;
+      }
+    }
+    if (up && P[hi] > 0.1 * top) tops.push([hi, P[hi]]);
+    if (tops.length > 2) {
+      const n = tops.length - 1,
+        gap = (tops[n][0] - tops[0][0]) / n;
+      return tops.every(
+        ([x], i) => !i || Math.abs(x - tops[i - 1][0] - gap) < 0.12 * gap + 1.01
+      )
+        ? { gap: gap * d }
+        : null;
+    }
+    // from the first place at half the height to the last, between two places of the count
+    const half = top / 2,
+      a = P.findIndex((v) => v >= half),
+      b = P.findLastIndex((v) => v >= half),
+      over = (i, j) => (P[i] - half) / (P[i] - (P[j] ?? 0)),
+      w = b - a + over(a, a - 1) + over(b, b + 1);
+    return w > 3 ? { wide: w * d } : null;
   }
   function isStale(K, key, dark) {
     if (K?.key !== key || K.dark.length !== dark.length) return true;
@@ -1583,6 +1775,10 @@ const Optics = (() => {
     fresnel,
     layer,
     focal,
+    foci,
+    hollow,
+    beamAt,
+    measure,
     doublet,
     lensShape,
     sag,
