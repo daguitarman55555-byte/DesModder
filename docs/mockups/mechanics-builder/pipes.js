@@ -10,7 +10,7 @@
 const Hydro = (() => {
   const RHO = 998.2, // kg/m³ and Pa·s at 20 °C
     MU = 1.0016e-3,
-    TINY = 1e-13; // what a shut part lets through, m³/s per Pa
+    TINY = 1e-15; // what a shut part lets through, m³/s per Pa
   const round = (mm) => (Math.PI * (mm / 1000) ** 2) / 4;
   /** friction factor of a full pipe */
   function friction(Re, rough) {
@@ -46,7 +46,21 @@ const Hydro = (() => {
       ((friction(Re, p.rough / p.D) * p.L) / D + (p.K ?? 0)) * 0.5 * RHO * v * v
     );
   }
-  const turb = (K, A) => (Q) => (K * RHO * Q * Q) / (2 * A * A);
+  /**
+   * A bend, a gap or an end: K of the speed's ½ρv². Creeping water loses more than that, K(1 + 75/Re):
+   * so the loss falls evenly to nothing with the flow, and a dead end comes to rest.
+   */
+  const turb = (K, A) => {
+    const slow = (K * 75 * MU) / (2 * A * Math.sqrt((4 * A) / Math.PI));
+    return (Q) => (K * RHO * Q * Q) / (2 * A * A) + slow * Q;
+  };
+  /** at a tank's wall: half of ½ρv² to get into the hose, all of it lost in the still water */
+  const mouth = (p) => ({
+    loss: turb(1, round(p.D)),
+    out: turb(0.5, round(p.D)),
+  });
+  /** no more than `most` can pass: what is not there cannot flow */
+  const upTo = (loss, most) => (Q) => loss(Q) + 1e14 * Math.max(0, Q - most);
   /** Q ≥ 0 with loss(Q) + I·Q = d, for a rising loss; and dQ/dd */
   function invert(loss, I, d, guess) {
     let lo = 0,
@@ -148,7 +162,12 @@ const Hydro = (() => {
       const r = find(`${W[0][0]}.${W[0][1]}`);
       if (no.has(r)) net.hoses.add(W);
     });
-    if (net.phi.length !== no.size) net.phi = new Float64Array(no.size);
+    // a first guess: at every joint the water just stands there
+    net.phi = new Float64Array(no.size);
+    for (const c of comps)
+      c.wn.forEach((i, k) => {
+        if (i >= 0) net.phi[i] = RHO * g * pinY(c, k);
+      });
     net.nodes = no.size;
   }
   const pinY = (c, k) => pinAt(c, k)[1];
@@ -182,7 +201,8 @@ const Hydro = (() => {
     });
   /**
    * What joins what this step. A link: a, b (joint numbers, b = −1 for a fixed φ),
-   * loss(Q), inertia I (Pa·s/m³ over the step), push (added φ), and key for its flow.
+   * loss(Q), out(Q) for the way from b to a where that differs, inertia I (Pa·s/m³ over the step),
+   * push (added φ), and key for its flow.
    */
   function links(dt) {
     const out = [],
@@ -195,20 +215,23 @@ const Hydro = (() => {
         out.push({ c, k, a, b, loss, I: 0, push: 0, fix: 0, ...more });
       switch (c.type) {
         case "main":
-          add("Q", n[0], -1, turb(1.5, round(p.D)), {
+          add("Q", n[0], -1, mouth(p).loss, {
+            out: mouth(p).out,
             fix: p.p * 1000 + G * pinY(c, 0),
           });
           break;
         case "wtank": {
           const T = tankOf(c);
-          for (const k of [0, 1]) {
-            const dry = T.top <= pinY(c, k) + 1e-3 - 0.25 * ckt.u;
-            // an empty tank can still be filled from below
-            add("Q" + k, n[k], -1, turb(1.5, round(p.D)), {
+          const { loss, out } = mouth(p),
+            // both outlets draw on the same water
+            half = T.S.V / dt / 2;
+          // an empty tank can still be filled from below
+          for (const k of [0, 1])
+            add("Q" + k, n[k], -1, loss, {
+              out: upTo(out, half),
               fix: G * Math.max(T.top, T.y0),
-              oneWay: T.level < 1e-4 || dry ? 1 : 0,
+              oneWay: T.S.V <= 0 ? 1 : 0,
             });
-          }
           break;
         }
         case "pipe": {
@@ -257,17 +280,18 @@ const Hydro = (() => {
           break;
         }
         case "standpipe": {
-          const A = round(p.D);
-          add(
-            "Q",
-            n[0],
-            -1,
-            (Q) => (2e4 + (dt * G) / A) * Q + (RHO * Q * Q) / (2 * A * A),
-            {
-              fix: G * (pinY(c, 0) + (S.h ?? 0)),
-              oneWay: (S.h ?? 0) <= 0 ? 1 : 0,
-            }
-          );
+          const A = round(p.D),
+            h = S.h ?? 0,
+            // the water that stands in it has to be set moving too
+            I = (RHO * h) / A / dt,
+            still = 2e4 + (dt * G) / A;
+          add("Q", n[0], -1, (Q) => still * Q + (RHO * Q * Q) / (2 * A * A), {
+            out: upTo((Q) => still * Q, (h * A) / dt),
+            I,
+            push: I * (S.Q ?? 0),
+            fix: G * (pinY(c, 0) + h),
+            oneWay: h <= 0 ? 1 : 0,
+          });
           break;
         }
         case "nozzle": {
@@ -282,19 +306,20 @@ const Hydro = (() => {
           const A = round(p.D),
             x = S.x ?? 0,
             v = S.v ?? 0;
-          // M(v′ − v)/dt = φA − ρg(y + x + v′dt)A − Mg − cv′, with Q = v′A
-          const at = (p.M * g) / A,
-            M = p.M / A / dt;
-          add(
-            "Q",
-            n[0],
-            -1,
-            (Q) => ((p.c + p.M / dt) / A / A + (G * dt) / A) * Q,
-            {
-              fix: G * (pinY(c, 0) + x) + at - M * v,
-              oneWay: x <= 0 ? 1 : x >= p.stroke ? -1 : 0,
-            }
-          );
+          // M(v′ − v)/dt = φA − ρg(y + x + v′dt)A − Mg − cv′, with Q = v′A, where M is the load and
+          // the water under it. Turned on its side it lifts nothing; upside down its load hangs
+          const up = TURN[(c.r ?? 0) % 4][0],
+            at = (p.M * g * up) / A,
+            all = p.M + RHO * A * x,
+            M = all / A / dt,
+            // upside down, the load runs away with it: what holds that back is only what is new
+            loss = (Q) =>
+              ((p.c + all / dt) / A / A + (G * dt * Math.max(0, up)) / A) * Q;
+          add("Q", n[0], -1, upTo(loss, (Math.max(0, p.stroke - x) * A) / dt), {
+            out: upTo(loss, (x * A) / dt),
+            fix: G * (pinY(c, 0) + x * up) + at - M * v,
+            oneWay: x <= 0 ? 1 : x >= p.stroke ? -1 : 0,
+          });
           break;
         }
         case "intake": {
@@ -302,7 +327,10 @@ const Hydro = (() => {
             B = t && tubOf(t);
           S.tub = t;
           if (B && isWater(B.main) && B.top > c.y)
-            add("Q", n[0], -1, turb(1.5, round(p.D)), { fix: G * B.top });
+            add("Q", n[0], -1, mouth(p).loss, {
+              out: upTo(mouth(p).out, B.kg / RHO / dt),
+              fix: G * B.top,
+            });
           else S.Q = 0;
           break;
         }
@@ -321,16 +349,17 @@ const Hydro = (() => {
         ? (L.oneWay === 1 && d < 0) || (L.oneWay === -1 && d > 0)
         : L.oneWay && d < 0;
     if (shut) return [TINY * d, TINY];
-    const [Q, k] = invert(L.loss, L.I, Math.abs(d), Math.abs(L.Q ?? 0) || 1e-6);
+    const loss = d < 0 && L.out ? L.out : L.loss,
+      [Q, k] = invert(loss, L.I, Math.abs(d), Math.abs(L.Q ?? 0) || 1e-6);
     return [s * Q, Math.min(k, 1e3)];
   }
   function solveFor(dt) {
     const n = net.nodes,
       phi = net.phi,
+      was = phi.slice(),
       LK = links(dt),
       J = new Float64Array(n * n),
       r = new Float64Array(n);
-    let worst = 0;
     const balance = () => {
       J.fill(0);
       r.fill(0);
@@ -349,28 +378,42 @@ const Hydro = (() => {
       let e = 0;
       for (let i = 0; i < n; i++) {
         J[i * n + i] += TINY;
-        r[i] += TINY * phi[i];
+        // a joint that nothing flows to keeps the pressure it had
+        r[i] += TINY * (phi[i] - was[i]);
         e += r[i] * r[i];
       }
       return Math.sqrt(e);
     };
     let e = balance();
     const old = new Float64Array(n);
-    for (let it = 0; it < 40 && e > 1e-13; it++) {
+    for (let it = 0; it < 60 && e > 1e-13; it++) {
       const dx = gauss(J, r, n);
       if (!dx) break;
       old.set(phi);
-      let t = 1,
-        now = Infinity;
-      for (let j = 0; j < 9; j++, t /= 2) {
+      // Every flow rises with the pressure that drives it, so the pressures that balance are the
+      // bottom of one valley (Millar's content), and the way Newton points goes down it. How far to
+      // go is where the slope along that way is gone. The size of what is left over is no guide: it
+      // may have to grow on the way
+      const slope = (t) => {
         for (let i = 0; i < n; i++) phi[i] = old[i] - t * dx[i];
-        now = balance();
-        if (now < e * (1 - 1e-3 * t)) break;
+        e = balance();
+        let s = 0;
+        for (let i = 0; i < n; i++) s += r[i] * dx[i];
+        return s;
+      };
+      let s0 = 0;
+      for (let i = 0; i < n; i++) s0 += r[i] * dx[i];
+      let lo = 0,
+        hi = Infinity,
+        t = 1;
+      for (let j = 0; j < 40; j++) {
+        const s = slope(t);
+        if (e <= 1e-13 || Math.abs(s) <= 0.3 * s0) break;
+        if (s > 0) lo = t;
+        else hi = t;
+        t = hi < Infinity ? (lo + hi) / 2 : 2 * t;
+        if (hi - lo < 1e-15 * hi) break;
       }
-      if (!(now < e) && now > 1e-10) worst = now;
-      const done = Math.abs(e - now) < 1e-15;
-      e = now;
-      if (done) break;
     }
     net.err = e;
     return LK;
@@ -441,8 +484,12 @@ const Hydro = (() => {
           if (S.tub) {
             const kg = S.tub.S.kg,
               all = Object.values(kg).reduce((a, b) => a + b, 0),
-              keep = Math.max(0, 1 + (Q * RHO * dt) / Math.max(all, 1e-9));
-            for (const j in kg) kg[j] *= keep;
+              more = Q * RHO * dt;
+            // what is drawn is the mixture; what comes back is water
+            if (more > 0) kg.tap = (kg.tap ?? 0) + more;
+            else
+              for (const j in kg)
+                kg[j] *= Math.max(0, 1 + more / Math.max(all, 1e-9));
           }
           break;
         case "nozzle":
@@ -552,7 +599,33 @@ const Hydro = (() => {
     const i = c.wn?.[k];
     return i >= 0 ? net.phi[i] - RHO * g * pinY(c, k) : 0;
   };
+  /**
+   * The lowest pressure in the water at its pins, Pa, counted from nothing at all. Below the 2.3 kPa
+   * of its vapour at 20 °C real water boils, and the column breaks: these equations do not know that.
+   */
+  const BOILS = 2339;
+  function lowest(c) {
+    let low = Infinity;
+    (c.wn ?? []).forEach((i, k) => {
+      if (!(i >= 0)) return;
+      const p = c.props,
+        D =
+          c.type === "venturi"
+            ? k === 3
+              ? p.D2
+              : p.D1
+            : ["pump", "jack", "pgauge"].includes(c.type)
+              ? 0
+              : p.D,
+        Q = c.type === "venturi" ? (c.S?.w?.Q ?? 0) : into(c, k),
+        v = D ? Q / round(D) : 0;
+      low = Math.min(low, Room.press() + pressure(c, k) - (RHO * v * v) / 2);
+    });
+    return low;
+  }
   return {
+    BOILS,
+    lowest,
     PARTS,
     RHO,
     MU,
@@ -589,10 +662,12 @@ const Hydro = (() => {
   Object.assign(Circuit.PARTS, {
     wtank: part(
       "Water tank",
-      [
-        [-2, -3],
-        [2, -3],
-      ],
+      // two spouts under its floor, wherever that is
+      ({ w = 5, h = 5 } = {}) =>
+        [-1, 1].map((s) => [
+          s * (w >= 4 ? 2 : Math.max(0.25, w / 2 - 0.5)),
+          -Math.ceil(h / 2 + 0.5),
+        ]),
       {
         w: n("width", "steps", 5, 1),
         h: n("height", "steps", 5, 1),
@@ -1031,7 +1106,7 @@ function hydroLive(c, lines) {
     }
     case "jack":
       lines.push(
-        `raised   ${((S.x ?? 0) * 100).toFixed(1)} cm`,
+        `pushed   ${((S.x ?? 0) * 100).toFixed(1)} cm out`,
         `pressure ${P(0)}`,
         `lifts    ${short(Hydro.pressure(c, 0) * Hydro.round(p.D), "N")}`
       );
@@ -1054,6 +1129,13 @@ function hydroLive(c, lines) {
           `leaves at ${((S.Q ?? 0) / Hydro.round(p.D)).toFixed(2)} m/s`
         );
   }
+  const low = Hydro.lowest(c);
+  if (low < Hydro.BOILS)
+    lines.push(
+      low < 0
+        ? "beyond   what water can do: it would have to be pulled apart here, so real water boils and the flow breaks"
+        : "boils    real water would, at a pressure this low, and the flow would break"
+    );
 }
 Object.assign(CKT_HELP, {
   main: "The town's supply: it holds one pressure at this height.",

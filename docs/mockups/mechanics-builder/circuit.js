@@ -1163,7 +1163,13 @@ function turnChosen() {
   const X = bits.reduce((s, c) => s + c.x, 0) / bits.length,
     Y = bits.reduce((s, c) => s + c.y, 0) / bits.length;
   for (const c of bits) [c.x, c.y] = [X + (c.y - Y), Y - (c.x - X)];
-  for (const c of mine) c.r = ((c.r ?? 0) + 3) % 4;
+  // what holds a liquid by its weight, or a weight by a gas, stands upright
+  const up = mine.filter((c) =>
+    ["wtank", "tub", "standpipe", "gascyl"].includes(c.type)
+  );
+  for (const c of mine) if (!up.includes(c)) c.r = ((c.r ?? 0) + 3) % 4;
+  if (up.length && up.length === mine.length)
+    toast(`${Circuit.PARTS[up[0].type].name}: it always stands upright.`);
 }
 window.addEventListener("keydown", (e) => {
   if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || ropeDraft) return;
