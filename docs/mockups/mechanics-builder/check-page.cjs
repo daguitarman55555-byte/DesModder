@@ -273,6 +273,46 @@ async function bench(b) {
     is("soft blocks that meet: all of them whole", s.n - s.bad, 3, 0);
     is("  none faster than 12 m/s", s.most < 12 ? 1 : 0, 1, 0);
   }
+  {
+    // the search finds what is on the sheet and goes there; long sums and mass matrices lose nothing
+    const s = await p.evaluate(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      loadPreset("Triple pendulum");
+      playing = false;
+      for (let i = 0; i < 4; i++)
+        placeCircuit("resistor", { x: 20 + 4 * i, y: 9 });
+      const find = document.getElementById("find");
+      find.value = "resistor 3";
+      find.oninput();
+      document.querySelector("#gallery .there button").click();
+      await wait(1000);
+      const c = ckt.comps.find((x) => ckt.sel.has(x.id)),
+        off = Math.abs((view[0] + view[1]) / 2 - c.x);
+      clearAll();
+      for (let i = 0; i < 11; i++) {
+        const a = addPart("anchor", { props: { x: i, y: 2 } });
+        addPart("rod", { parent: a.id, props: { l: 0.6, m: 1 } });
+      }
+      rebuild();
+      Side.pick("eq");
+      await wait(500);
+      const T = [...document.querySelectorAll("#panel .eq")].find((e) =>
+        e.textContent.startsWith("T=")
+      );
+      return {
+        x: c.x,
+        off,
+        shown: T.querySelectorAll(":scope > span").length,
+        blocks: +/(\d+) blocks/.exec(
+          document.getElementById("panel").textContent
+        )?.[1],
+      };
+    });
+    is("search: the third resistor, x", s.x, 28, 0.02);
+    is("  in the middle of the view, off by", s.off, 0, 1e-6);
+    is("terms of T for 11 rods", s.shown, 11, 0);
+    is("  and blocks of M", s.blocks, 11, 0);
+  }
   await p.close();
 }
 async function levels(b) {

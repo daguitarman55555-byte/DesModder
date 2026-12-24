@@ -3301,11 +3301,23 @@ var MechEngine = (() => {
     if (c[0] === 0) e.t.delete(key);
     else e.t.set(key, { ...old, c });
   }
+  var wide = /* @__PURE__ */ new Map();
+  var inOrder = (s) => {
+    let w = wide.get(s);
+    if (w === void 0)
+      wide.set(s, (w = s.replace(/\d+/g, (d2) => d2.padStart(6, "0"))));
+    return w;
+  };
+  var byName = (a2, b) => {
+    const x = inOrder(a2),
+      y = inOrder(b);
+    return x < y ? -1 : x > y ? 1 : 0;
+  };
   function normTrig(k, f) {
     if (k === "1") return { k, f: {}, sign: 1 };
     const keys = Object.keys(f)
       .filter((s) => f[s] !== 0)
-      .sort();
+      .sort(byName);
     if (keys.length === 0) return k === "c" ? { k: "1", f: {}, sign: 1 } : null;
     const flip = f[keys[0]] < 0 ? -1 : 1;
     const out = {};
@@ -5819,13 +5831,13 @@ var MechEngine = (() => {
           !p2.props.dir &&
           coords.some((c) => c.part === p2.id)
       );
-      const wide = (p2) => p2.props.bw ?? 0.22 + 0.08 * Math.sqrt(p2.props.m);
+      const wide2 = (p2) => p2.props.bw ?? 0.22 + 0.08 * Math.sqrt(p2.props.m);
       const run = (p2) =>
         add2(
           sym(coords.find((c) => c.part === p2.id && c.slot === "u").q),
           num(p2.props.ox ?? 0)
         );
-      const tall = (p2) => p2.props.bh ?? wide(p2) * 0.75;
+      const tall = (p2) => p2.props.bh ?? wide2(p2) * 0.75;
       const level = (a2, b) =>
         Math.abs((a2.props.oy ?? 0) - (b.props.oy ?? 0)) < tall(a2) + tall(b);
       for (const a2 of riders)
@@ -5834,7 +5846,7 @@ var MechEngine = (() => {
             touch(
               a2.id,
               [sub2(run(b), run(a2)), num(0)],
-              wide(a2) + wide(b),
+              wide2(a2) + wide2(b),
               [1, 0],
               (a2.props.m * b.props.m) / (a2.props.m + b.props.m),
               0,

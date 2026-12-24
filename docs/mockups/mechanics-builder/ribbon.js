@@ -498,6 +498,50 @@ const Ribbon = (() => {
     if (!gallery.children.length) gallery.hidden = true;
   }
   find.onfocus = () => find.value.trim() || start();
+  /** the view glides to a part that is on the sheet, and the part is chosen */
+  function goTo(x) {
+    endFind();
+    const m = x.machine && posOf(x.id),
+      at = m || [x.c.x, x.c.y],
+      [l, r, b, t] = view,
+      // as near as before, but never so far off that the part is lost
+      w = Math.min((r - l) / 2, 8),
+      h = (w * (t - b)) / (r - l);
+    selected = x.machine ? x.id : null;
+    ckt.sel = new Set(x.machine ? [] : [x.id]);
+    renderPanel();
+    Side.pick("part");
+    Chips.glide([at[0] - w, at[0] + w, at[1] - h, at[1] + h], 0.6);
+  }
+  /** all that stands on the sheet, with what its panel calls it and what is written beside it */
+  function onSheet() {
+    const all = [
+      ...parts
+        .filter((p) => posOf(p.id))
+        .map((p) => ({
+          id: p.id,
+          machine: true,
+          name: Scope.whose({ kind: "part", id: p.id }),
+          more: p.type,
+        })),
+      ...sheet().comps.map((c) => ({
+        id: c.id,
+        c,
+        name: Scope.whose({ kind: "comp", id: c.id }),
+        more: shortValue(c, c.S) || "",
+      })),
+    ];
+    // many of one name: numbered row by row, as one reads
+    const same = new Map();
+    for (const x of all)
+      if (x.c) same.set(x.name, [...(same.get(x.name) ?? []), x]);
+    for (const L of same.values())
+      if (L.length > 1)
+        L.sort((a, b) => b.c.y - a.c.y || a.c.x - b.c.x).forEach(
+          (x, k) => (x.name += ` ${k + 1}`)
+        );
+    return all;
+  }
   function found(text) {
     const words = text.toLowerCase().split(/\s+/).filter(Boolean),
       best = (list, name, group) =>
@@ -522,12 +566,31 @@ const Ribbon = (() => {
       row.append(...tiles.map(twin));
       gallery.append(el("b", "", "Parts"), row);
     }
+    const here = best(
+      onSheet(),
+      (x) => `${x.name} ${x.more}`,
+      () => ""
+    );
+    if (here.length) {
+      const row = el("div", "there");
+      row.append(
+        ...here.slice(0, 16).map((x) => {
+          const b = el("button", "", x.name);
+          if (!x.machine && x.more) b.append(el("small", "", ` ${x.more}`));
+          b.onclick = () => goTo(x);
+          return b;
+        })
+      );
+      if (here.length > 16)
+        row.append(el("span", "note", `and ${here.length - 16} more`));
+      gallery.append(el("b", "", "On this sheet"), row);
+    }
     if (ex.length) {
       const row = el("div", "cards");
       row.append(...ex.map((x) => card(x[0])));
       gallery.append(el("b", "", "Examples"), row);
     }
-    if (!tiles.length && !ex.length) {
+    if (!tiles.length && !ex.length && !here.length) {
       const b = el("button", "primary", "Make a part…");
       b.onclick = () => {
         endFind();
@@ -553,10 +616,10 @@ const Ribbon = (() => {
     if (e.key === "Escape") endFind();
     else if (e.key === "Enter") {
       if (find.value.trim())
-        gallery.querySelector(".part, .card, .primary")?.click();
+        gallery.querySelector(".part, .there button, .card, .primary")?.click();
       endFind();
     } else if (e.key === "ArrowDown") {
-      gallery.querySelector(".part, .card, .primary")?.focus();
+      gallery.querySelector(".part, .there button, .card, .primary")?.focus();
       e.preventDefault();
     }
   };

@@ -763,3 +763,8 @@ of six fields.
 `node check-answers.mjs` and `node check-page.cjs http://localhost:8766/` build textbook problems and compare them with
 the formula. `node check-files.cjs http://localhost:8766/` saves and opens every example, and damages a file in nine ways.
 Other words for parts, for the search only, are in `also.js`.
+
+## Big sheets
+
+- The search (Ctrl+K) also finds what is on the sheet: “resistor 3”, “100 Ω”, “rod 12”. Press one and the view glides there.
+- **Equations**: a sum breaks between its terms, and one with more than 16 shows the first 12 with a button for the rest. A mass matrix of 7 or more coordinates is shown block by block, one for each group that shares a motion.

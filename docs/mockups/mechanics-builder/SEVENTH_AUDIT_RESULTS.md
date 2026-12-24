@@ -68,6 +68,13 @@ Share of real time, before and after. Nothing is worked out more coarsely; it is
 - The pull between a magnet and a ring of current uses the exact slope of the field in place of a difference of two fields.
 - Changing something in a heap of 80 balls takes 0.23 s, not 1.6 s. The heap keeps real time, but at about 23 pictures a second.
 
+## Reading and finding in a big build
+
+- The search also finds the parts that are on the sheet, and the view glides to the one pressed.
+- Equations break over lines between their terms. The kinetic energy of 96 parts was one line 13,000 pixels wide.
+- The mass matrix is shown as its blocks. 64 coordinates made a table of 4,096 entries, nearly all zero.
+- cos(θ₉ − θ₁₀) is no longer written cos(−θ₉ + θ₁₀).
+
 ## Other things from the review
 
 - **Its own tones** shows how a frame moves at each tone, much larger and slower than it is.

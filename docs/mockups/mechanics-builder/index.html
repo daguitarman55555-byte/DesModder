@@ -341,6 +341,19 @@
         color: var(--quiet);
         font-size: 12px;
       }
+      #gallery .there {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
+      }
+      #gallery .there button {
+        padding: 4px 10px;
+        font-size: 12.5px;
+      }
+      #gallery .there small {
+        color: #718096;
+      }
       #gallery .tiles {
         flex-wrap: wrap;
       }
@@ -730,6 +743,23 @@
         overflow-y: hidden;
         padding: 2px 0;
       }
+      .eq.sum {
+        padding: 4px 0 4px 1.4em;
+      }
+      .eq.sum > span {
+        display: inline-block;
+        padding: 3px 0;
+        line-height: 1.2;
+        white-space: nowrap;
+      }
+      .eq.sum > span:first-child {
+        margin-left: -1.4em;
+      }
+      .eq.sum > button {
+        margin-left: 6px;
+        padding: 1px 8px;
+        font-size: 12px;
+      }
       .eq .katex-display {
         margin: 4px 0;
         text-align: left;
@@ -1014,7 +1044,7 @@
         <input
           id="find"
           type="search"
-          placeholder="Search parts and examples (Ctrl+K)"
+          placeholder="Search parts, examples, this sheet (Ctrl+K)"
           aria-label="Search parts and examples"
         />
         <button id="rfold" title="Fold the parts away">▴</button>
@@ -1213,14 +1243,72 @@
           .map((d) => SUB[+d])
           .join("");
       const fmt = (x) => (Math.abs(x) < 1e-9 ? "0" : x.toFixed(4));
+      /** the terms of a sum, each with its sign, the first with all that stands left of the = */
+      function termsIn(latex) {
+        const out = [];
+        let deep = 0,
+          from = 0,
+          last = "";
+        for (let i = 0; i < latex.length; i++) {
+          const c = latex[i];
+          if (c === "\\") {
+            const word = /^\\([a-zA-Z]+|.)/.exec(latex.slice(i, i + 24))[0];
+            if (word === "\\left" || word === "\\begin") deep++;
+            if (word === "\\right" || word === "\\end") deep--;
+            i += word.length - 1;
+            // the bracket after \left and \right is part of them
+            if (word === "\\left" || word === "\\right") i++;
+            last = word === "\\cdot" || word === "\\times" ? "=" : "x";
+            continue;
+          }
+          if (c === "{") deep++;
+          else if (c === "}") deep--;
+          else if ((c === "+" || c === "-") && !deep && last && last !== "=") {
+            out.push(latex.slice(from, i));
+            from = i;
+            last = "=";
+            continue;
+          }
+          if (c !== " ") last = c === "=" ? "=" : "x";
+        }
+        out.push(latex.slice(from));
+        return out;
+      }
+      /** a sum that breaks between its terms, as in a book; a very long one shows its first dozen */
+      function sumOver(el, terms, most = 12) {
+        el.textContent = "";
+        el.classList.add("sum");
+        const cut = terms.length > most + 4 ? most : terms.length,
+          put = (list) =>
+            list.map((s) => {
+              const one = document.createElement("span");
+              katex.render(
+                `\\displaystyle ${/^[+-]/.test(s) ? "{}" : ""}${s}`,
+                one,
+                {
+                  throwOnError: false,
+                }
+              );
+              return one;
+            });
+        el.append(...put(terms.slice(0, cut)));
+        if (cut === terms.length) return;
+        const more = document.createElement("button");
+        more.textContent = `… and ${terms.length - cut} more terms`;
+        more.onclick = () => more.replaceWith(...put(terms.slice(cut)));
+        el.append(more);
+      }
       const tex = (latex, display = true) => {
         const el = document.createElement("div");
         el.className = "eq";
+        const terms = display ? termsIn(latex) : [];
         const draw = () =>
-          katex.render(latex, el, {
-            displayMode: display,
-            throwOnError: false,
-          });
+          terms.length > 2 && latex.length > 90
+            ? sumOver(el, terms)
+            : katex.render(latex, el, {
+                displayMode: display,
+                throwOnError: false,
+              });
         // a big system's equations run to pages: typeset each as it scrolls in
         if (latex.length > 300) {
           el.style.minHeight = "60px";
@@ -1248,6 +1336,24 @@
             : latex,
         mathIn = (html) =>
           html.replace(/\$([^$]+)\$/g, (_, latex) => setTex(latex));
+      /** the groups of coordinates that a matrix ties together */
+      function blocksOf(M) {
+        const seen = new Set(),
+          out = [];
+        M.forEach((_, i) => {
+          if (seen.has(i)) return;
+          const at = [i];
+          seen.add(i);
+          for (const a of at)
+            M.forEach((_, j) => {
+              if (seen.has(j) || (M[a][j].isZero() && M[j][a].isZero())) return;
+              seen.add(j);
+              at.push(j);
+            });
+          out.push(at.sort((a, b) => a - b));
+        });
+        return out;
+      }
       const texInline = (latex) => {
         const s = document.createElement("span");
         katex.render(latex, s, { throwOnError: false });
@@ -2544,18 +2650,23 @@
           );
           sc.append(
             tex(
-              `\\vec{q}=\\left(${sys.coords.map((c) => c.q).join(",\\;")}\\right)`
+              `\\vec{q}=\\left(${(sys.coords.length > 12 ? [...sys.coords.slice(0, 5).map((c) => c.q), "\\ldots", sys.coords.at(-1).q] : sys.coords.map((c) => c.q)).join(",\\;")}\\right)`
             )
           );
           const ul = document.createElement("div");
           ul.className = "note";
-          ul.append(
-            ...sys.coords.flatMap((c, i) => [
-              texInline(c.q),
-              document.createTextNode(
-                ` ${c.label}${i < sys.coords.length - 1 ? " · " : ""}`
+          // those of one kind together
+          const kinds = new Map();
+          for (const c of sys.coords)
+            kinds.set(c.label, [...(kinds.get(c.label) ?? []), c.q]);
+          [...kinds].forEach(([label, names], i) =>
+            ul.append(
+              i ? " · " : "",
+              ...names.flatMap((n, k) =>
+                k ? [", ", texInline(n)] : [texInline(n)]
               ),
-            ])
+              ` ${label}`
+            )
           );
           sc.append(
             ul,
@@ -2656,11 +2767,25 @@
             "Mass matrix",
             `${setTex("M\\left(\\vec{q}\\right)\\ddot{\\vec{q}}+\\ldots=\\vec{Q}")}; M is the metric of configuration space`
           );
-          sm.append(
-            tex(
-              `M\\left(\\vec{q}\\right)=\\begin{bmatrix}${sys.M.map((row) => row.map((e) => L(e)).join("&")).join("\\\\")}\\end{bmatrix}`
-            )
-          );
+          const box = (at) =>
+              `\\begin{bmatrix}${at.map((i) => at.map((j) => L(sys.M[i][j])).join("&")).join("\\\\")}\\end{bmatrix}`,
+            all = sys.coords.map((_, i) => i),
+            blocks = blocksOf(sys.M);
+          if (all.length < 7 || blocks.length < 2)
+            sm.append(tex(`M\\left(\\vec{q}\\right)=${box(all)}`));
+          else {
+            sm.append(
+              para(
+                `${blocks.length} blocks. Between them all is zero: parts of two blocks do not share a motion.`
+              )
+            );
+            for (const at of blocks)
+              sm.append(
+                tex(
+                  `M_{${at.map((i) => sys.coords[i].q).join(",")}}=${box(at)}`
+                )
+              );
+          }
 
           return;
         }

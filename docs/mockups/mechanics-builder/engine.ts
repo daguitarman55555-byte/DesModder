@@ -95,6 +95,20 @@ function put(e: Expr, term: Term) {
   else e.t.set(key, { ...old, c });
 }
 
+/** names with their numbers in order: θ₉ before θ₁₀, so that cos(θ₉ − θ₁₀) has no sign in front */
+const wide = new Map<string, string>();
+const inOrder = (s: string) => {
+  let w = wide.get(s);
+  if (w === undefined)
+    wide.set(s, (w = s.replace(/\d+/g, (d) => d.padStart(6, "0"))));
+  return w;
+};
+const byName = (a: string, b: string) => {
+  const x = inOrder(a),
+    y = inOrder(b);
+  return x < y ? -1 : x > y ? 1 : 0;
+};
+
 /** A harmonic in canonical form: sorted, no zeros, first frequency positive. */
 function normTrig(
   k: Kind,
@@ -103,7 +117,7 @@ function normTrig(
   if (k === "1") return { k, f: {}, sign: 1 };
   const keys = Object.keys(f)
     .filter((s) => f[s] !== 0)
-    .sort();
+    .sort(byName);
   if (keys.length === 0) return k === "c" ? { k: "1", f: {}, sign: 1 } : null;
   const flip = f[keys[0]] < 0 ? -1 : 1;
   const out: Record<string, number> = {};
