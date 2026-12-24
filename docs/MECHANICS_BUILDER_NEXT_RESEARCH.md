@@ -74,6 +74,8 @@ that the usual way of imitating them failed its accuracy test in Chrome. It suit
   (grain, brushing, rust, bubbles) and ship at most a few small pictures.
 - The normal-map method lights a flat picture as if it had relief. It needs one WebGL layer under the ink.
 - The ink drawing stays as its own mode. Colour and shine should come from the material's own data.
+- **Tried:** `mockups/realistic-mode` draws 13 materials by formula, in ink or lit. 211 things ran at 60
+  pictures a second on this laptop's built-in graphics. It does not touch the builder.
 
 ## 4. Going to 3D
 
@@ -85,6 +87,10 @@ that the usual way of imitating them failed its accuracy test in Chrome. It suit
   (released mid-2026, MIT, still 0.1). MuJoCo has official WebAssembly bindings and works in joint
   coordinates as we do, so it is the best **referee** for our 3D answers.
 - Order: free body, hinge and ball joint; checked against MuJoCo and known tops; then contacts; then drawing.
+- **Tried:** `mockups/mechanics-3d` has hinges, ball joints and free bodies, and no contacts yet. Its check has
+  ten tests: the flips of a thrown handle against Jacobi's formula, a steady top against theory, and the flat
+  builder's double pendulum, which it repeats to 1.4e-14. It works its equations out in numbers and gives none
+  to copy. A step with 8 speeds takes about 130 µs (measured under load), so it needs section 1 as well.
 
 ## 5. Menus
 

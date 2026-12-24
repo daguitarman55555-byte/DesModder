@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>The builder in 3D: a mock-up</title>
+    <meta name="viewport" content="width=device-width" />
+    <style>
+      body {
+        margin: 0;
+        display: flex;
+        height: 100vh;
+        font:
+          14px/1.4 system-ui,
+          sans-serif;
+        color: #22252b;
+        background: #faf8f2;
+      }
+      canvas {
+        flex: 1;
+        min-width: 0;
+        height: 100%;
+        cursor: grab;
+        touch-action: none;
+      }
+      aside {
+        width: 280px;
+        box-sizing: border-box;
+        padding: 14px;
+        overflow: auto;
+        border-left: 1px solid #ccc5b8;
+      }
+      h1 {
+        font-size: 17px;
+        margin: 0 0 8px;
+      }
+      select,
+      button,
+      input[type="range"] {
+        width: 100%;
+        box-sizing: border-box;
+        margin: 4px 0;
+      }
+      button {
+        padding: 6px;
+      }
+      small {
+        color: #655f55;
+      }
+      td:last-child {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      table {
+        width: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <aside>
+      <h1>The builder in 3D</h1>
+      <label for="scene">What to look at</label>
+      <select id="scene"></select>
+      <p id="says"></p>
+      <button id="play">Pause</button>
+      <button id="again">Start again</button>
+      <label for="speed">Speed <span id="speedV"></span></label>
+      <input id="speed" type="range" min="0.05" max="1" step="0.05" value="1" />
+      <label><input id="arrows" type="checkbox" checked /> Arrows</label>
+      <p>
+        <small
+          ><b style="color: #b3261e">red</b>: the turning rate <i>ω</i>.
+          <b style="color: #1f5fa8">blue</b>: the angular momentum <i>L</i>. The
+          curve is where the marked point has been.</small
+        >
+      </p>
+      <table id="books"></table>
+      <p>
+        <small>Drag to look around, wheel to come closer.</small>
+      </p>
+    </aside>
+    <script src="bodies.js"></script>
+    <script src="view.js"></script>
+  </body>
+</html>
