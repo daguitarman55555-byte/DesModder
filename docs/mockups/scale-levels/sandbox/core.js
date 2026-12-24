@@ -41,6 +41,28 @@ SB.si = (x, unit, d = 3) => {
     if (a >= f * 0.9995) return `${+(x / f).toPrecision(d)} ${p}${unit}`;
   return `${fmtE(x, d)} ${unit}`;
 };
+/** a time as people say it: seconds and their small parts, then minutes, days, years, billions of years */
+SB.span = (t, d = 3) => {
+  const n = (x) => String(+x.toPrecision(d)),
+    y = t / YEAR;
+  return !isFinite(t) || t < 60
+    ? SB.si(t, "s", d)
+    : t < 5400
+      ? `${n(t / 60)} min`
+      : t < 172800
+        ? `${n(t / 3600)} h`
+        : y < 2
+          ? `${n(t / 86400)} days`
+          : y < 9999.5
+            ? `${n(y)} years`
+            : y < 999500
+              ? `${n(y / 1e3)} thousand years`
+              : y < 9.995e8
+                ? `${n(y / 1e6)} million years`
+                : y < 1e13
+                  ? `${n(y / 1e9)} billion years`
+                  : `${SB.plain(fmtE(y, d - 1))} years`;
+};
 /*
  * How much of the time asked for a level really worked out: share is 1 when it kept up. The clock
  * shows the speed it runs at (smoothed over some frames), not the speed that was asked for.

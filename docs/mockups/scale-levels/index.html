@@ -463,7 +463,9 @@
         if (x === 0) return "0";
         const e = Math.floor(Math.log10(Math.abs(x)));
         if (e >= -2 && e <= 4) return (+x.toPrecision(d + 1)).toString();
-        return `${(x / 10 ** e).toFixed(d)}×10<sup>${e}</sup>`;
+        // rounded first: 9.996 is 1.00 of the next power, not 10.00 of this one
+        const [m, p] = x.toExponential(d).split("e");
+        return `${m}×10<sup>${+p}</sup>`;
       };
       const plain = (s) => s.replace(/<sup>(.*?)<\/sup>/g, (_, e) => sup(e));
       const places = (a, b) => {
@@ -3271,7 +3273,8 @@
         });
       }
       /** the equations a level is running, in textbook form */
-      let eqShown = "";
+      let eqShown = "",
+        eqWait = []; // formulas still to be set: one a picture, once the zoom has come to rest
       function showEquations(force) {
         const el = document.getElementById("eqs"),
           L = LEVELS[cur],
@@ -3279,6 +3282,7 @@
           key = JSON.stringify(list);
         if (!el || (!force && key === eqShown && el.firstChild)) return;
         eqShown = key;
+        eqWait = [];
         el.innerHTML = list.length ? "<h3>Equations at work</h3>" : "";
         for (const [name, latex] of list) {
           const p = document.createElement("div");
@@ -3286,18 +3290,32 @@
           p.textContent = name;
           const d = document.createElement("div");
           d.className = "eq";
-          if (window.katex)
-            katex.render(latex, d, { displayMode: true, throwOnError: false });
-          else d.textContent = latex;
           el.append(p, d);
+          eqWait.push([d, latex]);
         }
+        // those that were set before cost nothing, and stand at once
+        if (eqWait.every(([, latex]) => eqSet.has(latex)))
+          while (eqWait.length) setEquation();
+      }
+      const eqSet = new Map();
+      function setEquation() {
+        const next = eqWait.shift();
+        if (!next) return;
+        const [d, latex] = next;
+        if (!window.katex) return (d.textContent = latex);
+        if (!eqSet.has(latex))
+          eqSet.set(
+            latex,
+            katex.renderToString(latex, {
+              displayMode: true,
+              throwOnError: false,
+            })
+          );
+        d.innerHTML = eqSet.get(latex);
         // a long one shrinks to the panel rather than running off it
-        for (const d of el.querySelectorAll(".eq")) {
-          const k = d.querySelector(".katex"),
-            w = k?.scrollWidth ?? 0;
-          if (w > d.clientWidth && d.clientWidth)
-            d.style.fontSize = `${Math.max(0.7, d.clientWidth / w) * 100}%`;
-        }
+        const w = d.querySelector(".katex")?.scrollWidth ?? 0;
+        if (w > d.clientWidth && d.clientWidth)
+          d.style.fontSize = `${Math.max(0.7, d.clientWidth / w) * 100}%`;
       }
       /** what is typed in the search box and which groups are open, kept for each level */
       const shelf = {},
@@ -3848,6 +3866,7 @@
             mathIn((Bc ?? LEVELS[cur]).readout());
           showEquations();
         }
+        if (target === null) setEquation();
       }
       // the build-mode files below load after this script: start once they are here
       window.addEventListener("load", () => {

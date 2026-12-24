@@ -330,6 +330,8 @@
       this.dsum = {};
       this.boom = null;
       this.spill = [];
+      this.lost = 0;
+      this.why = null;
     },
     // -------------------------------------------------- bursting
     burst(q, why) {

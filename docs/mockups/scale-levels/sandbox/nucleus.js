@@ -274,6 +274,17 @@
     }
     return a / b / Q;
   };
+  /** a momentum (MeV/c) in a frame that moves at (bx, by) of light's speed, as seen from here */
+  const boosted = (qx, qy, m, bx, by) => {
+    const b2 = bx * bx + by * by,
+      gam = 1 / Math.sqrt(1 - b2),
+      f =
+        b2 > 0
+          ? ((gam - 1) * (bx * qx + by * qy)) / b2 + gam * Math.hypot(m, qx, qy)
+          : 0;
+    return [qx + f * bx, qy + f * by];
+  };
+  const E_SITE = 25e-6; // MeV: about what it takes to knock an atom out of its place in a solid
   const sprites = {};
   Look.onchange(() => Object.keys(sprites).forEach((k) => delete sprites[k]));
   function sprite(k) {
@@ -342,7 +353,7 @@
               : NU[k].A <= 150
                 ? "Heavy"
                 : "Heaviest",
-        help: `${NU[k].half ? `half-life ${SB.si(NU[k].half / (NU[k].half > YEAR ? YEAR : 1), NU[k].half > YEAR ? "years" : "s")}; ` : "stable; "}tap: at rest; drag: thrown (energy from the length)`,
+        help: `${NU[k].half ? `half-life ${SB.span(NU[k].half)}; ` : "stable; "}tap: at rest; drag: thrown (energy from the length)`,
       })),
       {
         k: "emit",
@@ -484,6 +495,7 @@
       return this.b.reduce((s, p) => s + this.En(p), 0) + this.U(this.b);
     },
     // -------------------------------------------------- reactions with exact energy and momentum
+    /** the split of what comes out: phase space for three bodies, exact two-body kinematics for the last two */
     react(parents, outs, opts = {}) {
       const others = this.b.filter((p) => !parents.includes(p)),
         E1 =
@@ -539,6 +551,57 @@
           Px -= q.px;
           Py -= q.py;
         }
+      // a third product goes off first, with its share of phase space: ∝ √(x(1 − x)) of the most it can have
+      for (const k of ks.splice(2)) {
+        const N = NU[k],
+          rest = ks.reduce((s, q) => s + (q === "g" ? 0 : NU[q].M), 0),
+          a = Math.random() * 2 * Math.PI,
+          far = 1.5 * (N.R + ks.reduce((s, q) => s + (NU[q]?.R ?? 0), 0)),
+          q = {
+            k,
+            Z: N.Z,
+            A: N.A,
+            M: N.M,
+            R: N.R,
+            x: cx + far * Math.cos(a),
+            y: cy + far * Math.sin(a),
+            id: Math.random(),
+          },
+          // the push it still has from everything around it, and the push of the two that are left
+          lift =
+            this.U([q, ...others, ...extra]) - this.U([...others, ...extra]),
+          Zs = ks.map((j) => NU[j]?.Z ?? 0),
+          Z2 = Zs.reduce((s, z) => s + z, 0),
+          // what the last two keep as pushes: with this one, with each other and with the rest
+          pair =
+            (KE2 * N.Z * Z2) / far +
+            (KE2 * Zs[0] * Zs[1]) /
+              ks.reduce((s, j) => s + (NU[j]?.R ?? 0), 0.5) +
+            this.U([{ x: cx, y: cy, Z: Z2 }, ...others]) -
+            this.U(others),
+          W = Math.sqrt(Math.max(0, budget * budget - Px * Px - Py * Py)),
+          free = W - rest - N.M - lift - pair;
+        if (!(free > 0)) return false;
+        let x;
+        do x = Math.random();
+        while (Math.random() > 2 * Math.sqrt(x * (1 - x)));
+        const T = (x * free * rest) / (rest + N.M),
+          pm = Math.sqrt(T * T + 2 * T * N.M);
+        [q.px, q.py] = boosted(
+          pm * Math.cos(a),
+          pm * Math.sin(a),
+          N.M,
+          Px / budget,
+          Py / budget
+        );
+        if (N.half && N.mode !== "stop")
+          q.tD = this.t + (N.half / Math.LN2) * SB.expo();
+        extra.push(q);
+        budget -= this.En(q) + lift;
+        Px -= q.px;
+        Py -= q.py;
+      }
+      const near = others.concat(extra.filter((q) => q.Z));
       const [k1, k2] = ks,
         m1 = k1 === "g" ? 0 : NU[k1].M,
         m2 = k2 === "g" ? 0 : NU[k2].M,
@@ -556,7 +619,7 @@
           b = { x: cx + ux * d * f2, y: cy + uy * d * f2, Z: Z2 },
           Uo =
             (Z1 && Z2 ? (KE2 * Z1 * Z2) / d : 0) +
-            others.reduce(
+            near.reduce(
               (s, o) =>
                 s +
                 (o.Z
@@ -581,18 +644,8 @@
                 Math.max(0, (W * W - (m1 + m2) ** 2) * (W * W - (m1 - m2) ** 2))
               ) /
               (2 * W),
-            bx = Px / E,
-            by = Py / E,
-            b2 = bx * bx + by * by,
-            gam = 1 / Math.sqrt(1 - b2),
-            boost = (qx, qy, m) => {
-              const e = Math.sqrt(m * m + qx * qx + qy * qy),
-                bp = bx * qx + by * qy,
-                f = b2 > 0 ? ((gam - 1) * bp) / b2 + gam * e : 0;
-              return [qx + f * bx, qy + f * by];
-            },
-            [p1x, p1y] = boost(-ps * ux, -ps * uy, m1),
-            [p2x, p2y] = boost(ps * ux, ps * uy, m2);
+            [p1x, p1y] = boosted(-ps * ux, -ps * uy, m1, Px / E, Py / E),
+            [p2x, p2y] = boosted(ps * ux, ps * uy, m2, Px / E, Py / E);
           this.b = others.concat(extra);
           const made = [];
           for (const [k, q, qx, qy] of [
@@ -634,10 +687,14 @@
             ks.reduce((s, k) => s + (k === "g" ? 0 : NU[k].M), 0) -
             extra.reduce((s, q) => s + q.M, 0);
           this.log.unshift(
-            `${opts.label ?? parents.map((p) => NU[p.k].name).join(" + ")} → ${[...ks, ...extra.map(() => "n")].map((k) => (k === "g" ? "γ" : NU[k].name)).join(" + ")}: Q = ${Q.toFixed(3)} MeV`
+            `${opts.label ?? parents.map((p) => NU[p.k].name).join(" + ")} → ${[...ks, ...extra.map((q) => q.k)].map((k) => (k === "g" ? "γ" : NU[k].name)).join(" + ")}: Q = ${Q.toFixed(3)} MeV`
           );
           this.log.length = Math.min(this.log.length, 7);
           this.flashes.push({ x: cx, y: cy, t: 0.9, kind: "boom" });
+          // what is left of a nucleus in a solid does not get far in it
+          if (opts.solid || (k2 === "g" && parents.some((p) => p.held)))
+            for (const p of made)
+              if (p.A > 4) Object.assign(p, { solid: true, home: [cx, cy] });
           return true;
         }
         d *= 1.3;
@@ -652,6 +709,7 @@
             (KE2 * NU[N.d].Z * 2) /
             Math.max(0.5, N.M - NU[N.d].M - NU.He4.M - 0.05),
           label: `${N.name} α decay`,
+          solid: p.held || p.solid,
         });
       else if (N.mode === "2a")
         this.react([p], ["He4", "He4"], {
@@ -671,24 +729,36 @@
         const pe = Math.sqrt(T * T + 2 * T * MEM),
           a1 = Math.random() * 2 * Math.PI,
           a2 = Math.random() * 2 * Math.PI,
-          Enu = Q - T,
+          // where the nucleus rests: the neutrino takes just what electron and recoil leave it
+          Er = N.M - T - MEM,
+          Enu =
+            (Er * Er - D.M * D.M - pe * pe) /
+            (2 * (Er + pe * Math.cos(a1 - a2))),
           rx = -(pe * Math.cos(a1) + Enu * Math.cos(a2)),
-          ry = -(pe * Math.sin(a1) + Enu * Math.sin(a2));
-        const E0 = this.En(p);
+          ry = -(pe * Math.sin(a1) + Enu * Math.sin(a2)),
+          kick = Math.hypot(D.M, rx, ry) - D.M;
+        const E0 = this.energy(),
+          En = this.En(p);
+        // seen from here the nucleus was moving, and all three go with it
+        let [px, py] = boosted(rx, ry, D.M, p.px / En, p.py / En);
+        if (p.held && kick < E_SITE) px = py = 0;
+        else if (p.held)
+          Object.assign(p, { held: false, solid: true, home: [p.x, p.y] });
         Object.assign(p, {
           k: N.d,
           Z: D.Z,
           A: D.A,
           M: D.M,
           R: D.R,
-          px: p.px + rx,
-          py: p.py + ry,
+          px,
+          py,
         });
         p.tD =
           D.half && D.mode !== "stop"
             ? this.t + (D.half / Math.LN2) * SB.expo()
             : undefined;
-        this.esc += E0 - this.En(p); // what the electron and neutrino carry away
+        // what the electron and the neutrino carry away, and the solid; the push on the other nuclei counts
+        this.esc += E0 - this.energy();
         this.flashes.push(
           {
             x: p.x,
@@ -701,7 +771,7 @@
           { x: p.x, y: p.y, ang: a2, t: 0.8, kind: "nu", E: Enu }
         );
         this.log.unshift(
-          `${N.name} β${N.mode === "b-" ? "⁻" : "⁺"} decay → ${D.name}: electron ${(T * 1000).toFixed(1)} keV, Q = ${(Q + (N.mode === "b+" ? 0 : 0)).toFixed(4)} MeV`
+          `${N.name} β${N.mode === "b-" ? "⁻" : "⁺"} decay → ${D.name}: electron ${(T * 1000).toFixed(1)} keV, Q = ${Q.toFixed(4)} MeV`
         );
         this.log.length = Math.min(this.log.length, 7);
       }
@@ -820,6 +890,10 @@
       const lim = (3 * (this.wide || this.view)) / 1e-15;
       for (const p of [...this.b])
         if (Math.abs(p.x) > lim || Math.abs(p.y) > lim) {
+          if (p.solid) {
+            this.stop(p);
+            continue;
+          }
           this.esc +=
             this.En(p) +
             this.U([p, ...this.b.filter((o) => o !== p)]) -
@@ -834,6 +908,20 @@
       }
       for (const f of this.flashes) f.t -= dtR;
       this.flashes = this.flashes.filter((f) => f.t > 0);
+    },
+    /**
+     * A recoiling nucleus of 0.1 MeV gets some tens of nanometres into a solid and stays there, ten
+     * thousand times further than this view is wide. So the view goes with it: it is drawn where it began.
+     */
+    stop(p) {
+      const E = this.energy();
+      [p.x, p.y] = p.home;
+      Object.assign(p, { px: 0, py: 0, held: true, solid: false, tr: [] });
+      this.esc += E - this.energy();
+      this.log.unshift(
+        `${NU[p.k].name} came to rest in the solid a little further on; the view went with it`
+      );
+      this.log.length = Math.min(this.log.length, 7);
     },
     nearR(p) {
       let r = Infinity;
@@ -991,20 +1079,25 @@
           ) /
           (2 * W),
         bx = Px / E,
-        by = Py / E,
-        b2 = bx * bx + by * by,
-        gam = 1 / Math.sqrt(1 - b2);
+        by = Py / E;
       let ang;
       if (!a.Z || !b.Z) ang = Math.random() * 2 * Math.PI;
       else ang = Math.atan2(a.y - b.y, a.x - b.x);
-      const boost = (qx, qy, m) => {
-        const e = Math.sqrt(m * m + qx * qx + qy * qy),
-          f = b2 > 0 ? ((gam - 1) * (bx * qx + by * qy)) / b2 + gam * e : 0;
-        return [qx + f * bx, qy + f * by];
-      };
       a.held = b.held = false; // a knock-on: the struck nucleus is torn out of its place
-      [a.px, a.py] = boost(ps * Math.cos(ang), ps * Math.sin(ang), a.M);
-      [b.px, b.py] = boost(-ps * Math.cos(ang), -ps * Math.sin(ang), b.M);
+      [a.px, a.py] = boosted(
+        ps * Math.cos(ang),
+        ps * Math.sin(ang),
+        a.M,
+        bx,
+        by
+      );
+      [b.px, b.py] = boosted(
+        -ps * Math.cos(ang),
+        -ps * Math.sin(ang),
+        b.M,
+        bx,
+        by
+      );
     },
     /**
      * What a visible amount of the nuclei here does: each kind with its half-life,
@@ -1049,12 +1142,17 @@
           (Math.hypot(p.px, p.py) / this.En(p)) * (dt / FMC) >
           (3 * (this.wide || this.view)) / 1e-15
         ) {
+          if (p.solid) {
+            this.stop(p);
+            continue;
+          }
           this.esc += this.En(p);
           this.b = this.b.filter((o) => o !== p);
         }
       this.E0 = null;
       this.t = next;
-      this.log.unshift(`skipped ${SB.si(dt, "s")} ahead`);
+      this.log.unshift(`skipped ${SB.span(dt)} ahead`);
+      this.log.length = Math.min(this.log.length, 7);
     },
     // -------------------------------------------------- editing and drawing
     pick(x, y, s) {
@@ -1373,7 +1471,7 @@
             .map(([k, n]) => `${n} ${NU[k].name}`)
             .join(", ") || "nothing"
         }</td></tr>
-        <tr><td>time</td><td class="num">${SB.si(this.t, "s")}</td></tr>
+        <tr><td>time</td><td class="num">${SB.span(this.t)}</td></tr>
         <tr><td>energy balance (rest + kinetic + Coulomb + carried off − start)</td><td class="num">${fmtE(bal, 2)} MeV</td></tr>
         ${this.tunnels ? `<tr><td>reactions by tunnelling</td><td class="num">${this.tunnels}</td></tr>` : ""}</table>`;
       if (this.log.length)
@@ -1388,7 +1486,7 @@
           <tr><td>nuclear mass</td><td class="num">${N.M.toFixed(4)} MeV/c²</td></tr>
           <tr><td>binding energy per nucleon</td><td class="num">${N.A > 1 ? (Bnd / N.A).toFixed(4) + " MeV" : "—"}</td></tr>
           <tr><td>held in a solid</td><td class="num">${p.held ? "yes" : "no, free"}</td></tr>
-          <tr><td>half-life</td><td class="num">${N.half ? SB.si(N.half, "s") : "stable"}</td></tr>
+          <tr><td>half-life</td><td class="num">${N.half ? SB.span(N.half, 4) : "stable"}</td></tr>
           <tr><td>kinetic energy · speed</td><td class="num">${SB.si(K * 1e6, "eV")} · ${(Math.hypot(p.px, p.py) / this.En(p)).toPrecision(4)} c</td></tr>
           ${p.lastP !== undefined ? `<tr><td>last tunnelling chance (WKB)</td><td class="num">${fmtE(p.lastP, 2)}</td></tr>` : ""}</table>`;
       }
