@@ -6,6 +6,83 @@ const puppeteer = require("puppeteer");
 const base = process.argv[2] ?? "http://localhost:8816/";
 
 const TESTS = {
+  "space: a speed that is typed gives Kepler's year"() {
+    const S = SB.space,
+      AU = 1.495978707e11,
+      G = 6.6743e-11;
+    Object.assign(S.o, JSON.parse(S.o0), { gr: false, trails: false, warp: 1 });
+    S.clear();
+    S.view = 3 * AU;
+    SB.slice = 1e9;
+    const sun = S.add("sun", 0, 0),
+      e = S.add("earth", AU, 0),
+      [speed, way] = S.going(e);
+    way.set(90);
+    speed.set(35000);
+    const M = sun.m + e.m,
+      a = 1 / (2 / AU - 35000 ** 2 / (G * M)),
+      T = 2 * Math.PI * Math.sqrt(a ** 3 / (G * M));
+    let was = 0,
+      t = 0;
+    for (let i = 0; i < 900 && !t; i++) {
+      S.step(1);
+      const y = e.y - sun.y;
+      if (was < 0 && y >= 0) t = S.t - y / (e.vy - sun.vy);
+      was = y;
+    }
+    return [["days", t / 86400, T / 86400, 0.01]];
+  },
+  "space: two that merge keep mass and momentum"() {
+    const S = SB.space,
+      sum = (f) => S.b.reduce((s, b) => s + f(b), 0),
+      all = () => [
+        sum((b) => b.m),
+        sum((b) => b.m * b.vx),
+        sum((b) => b.m * b.vy),
+      ];
+    Object.assign(S.o, JSON.parse(S.o0), { gr: false, rubble: false });
+    S.clear();
+    S.view = 1.5e11;
+    S.add("sun", 0, 0, 3e4, 0);
+    S.add("jup", 5e10, 0, -4e5, 1000);
+    const was = all();
+    for (let i = 0; i < 400 && S.b.length > 1; i++) S.step(0.01);
+    return [
+      ["one is left", S.b.length, 1, 0],
+      ...all().map((v, i) => [
+        ["mass", "momentum in x", "momentum in y"][i] + ", now ÷ before",
+        v / was[i],
+        1,
+        1e-12,
+      ]),
+    ];
+  },
+  "space: a spacecraft's engine runs beside rubble too"() {
+    const S = SB.space;
+    Object.assign(S.o, JSON.parse(S.o0), { warp: 0.001 });
+    S.clear();
+    S.view = 1e8;
+    S.add("earth", 0, 0);
+    S.place("craft", 3e7, 0, 0, 0, false);
+    const c = S.b.at(-1);
+    S.add("moon", -4e7, 0, 0, 0);
+    S.add("moon", -4e7 + 3.4e6, 0, -9e3, 0);
+    S.step(0.01);
+    const grains = S.g?.n ?? 0,
+      free = [c.vx, c.vy];
+    c.thrust = 1000; // so strong that gravity hardly counts
+    const t = S.t;
+    S.step(0.01);
+    return [
+      ["the moons broke up", +(grains > 10), 1, 0],
+      [
+        "m/s gained a second",
+        Math.hypot(c.vx - free[0], c.vy - free[1]) / (S.t - t),
+        1000,
+        5,
+      ],
+    ];
+  },
   "nucleus: a nuclide's mass and its binding energy a nucleon"() {
     const N = SB.nucleus,
       of = (k) => {

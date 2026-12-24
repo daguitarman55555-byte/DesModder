@@ -837,6 +837,10 @@
           p.ax += o[0];
           p.ay += o[1];
         }
+      this.engines();
+    },
+    /** what a spacecraft's engine adds, along the way it goes round what holds it */
+    engines() {
       for (const p of this.b)
         if (p.thrust) {
           const A = this.attractor(p.x, p.y),
@@ -1443,6 +1447,7 @@
         b.ax = qx;
         b.ay = qy;
       }
+      this.engines();
       this.g.P = P;
       this.g.U = U;
     },
@@ -1492,6 +1497,7 @@
         for (const b of this.b) {
           b.vx += (b.ax * s) / 2;
           b.vy += (b.ay * s) / 2;
+          if (b.thrust) b.dv += b.thrust * s;
         }
         this.heat += ((P0 + g.P) * s) / 2;
         left -= s;
@@ -1896,6 +1902,43 @@
       this.disks = this.disks.filter((q) => q !== p && q.A !== p);
       this.E0 = this.energy() + this.heat;
     },
+    /** how fast and which way: seen from what holds it, as orbits are written down */
+    going(p) {
+      let A = this.attractor(p.x, p.y, p);
+      // a planet is not timed from its moon
+      if (A && !p.test && A.m < p.m) A = null;
+      const u = () => A?.vx ?? 0,
+        w = () => A?.vy ?? 0,
+        fast = () => Math.hypot(p.vx - u(), p.vy - w()),
+        way = () =>
+          fast() > 0 ? Math.atan2(p.vy - w(), p.vx - u()) : (p.aim ?? 0),
+        go = (v, a) => {
+          p.aim = a;
+          p.vx = u() + v * Math.cos(a);
+          p.vy = w() + v * Math.sin(a);
+          this.belowLight(p);
+          this.E0 = this.energy() + this.heat;
+        };
+      return [
+        {
+          label: A ? `speed, seen from ${A.name}` : "speed",
+          min: 1,
+          max: 2.9e8,
+          log: true,
+          get: () => Math.max(1, fast()),
+          set: (v) => go(v, way()),
+          f: (v) => SB.si(v, "m/s", 4),
+        },
+        {
+          label: "direction (° from the right, turning left)",
+          min: -180,
+          max: 180,
+          get: () => (way() * 180) / Math.PI,
+          set: (v) => go(fast(), (v * Math.PI) / 180),
+          f: (v) => `${v.toFixed(1)}°`,
+        },
+      ];
+    },
     props(p) {
       if (p.k === "beam")
         return [
@@ -1984,6 +2027,7 @@
             set: (v) => (p.thrust = v),
             f: (v) => v.toFixed(2),
           },
+          ...this.going(p),
           {
             label: "Put it on a circular orbit",
             button: () => this.circular(p, this.attractor(p.x, p.y, p)),
@@ -2015,6 +2059,7 @@
           },
           f: (v) => SB.si(v, "m"),
         },
+        ...this.going(p),
         {
           label: "Put it on a circular orbit",
           button: () => {
