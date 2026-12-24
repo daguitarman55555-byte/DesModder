@@ -3034,6 +3034,9 @@
             if (Holes.set(p, key, v));
             else if (key === "R") weigh(p);
             if (key === "p") delete p.recoil; // a kick typed by hand
+            // a wall typed on the other side of the cart holds the spring from there
+            if (p.type === "spring" && key === "d")
+              p.props.side = v > posOf(p.parent)[0] ? 1 : 0;
             edited();
           });
         }

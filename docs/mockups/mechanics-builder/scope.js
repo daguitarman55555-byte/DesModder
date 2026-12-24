@@ -125,10 +125,63 @@ const Scope = (() => {
     if (rest?.length !== w.length) rest = new Float64Array(w.length);
     return N.E(q, rest, rest, N.p);
   });
+  /** how far a spring between carts and walls is stretched, and how fast that grows */
+  function stretch(p) {
+    const a = motion(p.parent),
+      b = p.other && has(p.other) ? motion(p.other) : null,
+      // the same way round as in the equations: it is pushed through, not turned over
+      way = !b && p.props.side !== 1 ? -1 : 1,
+      gap = () => (b ? b.place(0) : p.props.d) - a.place(0),
+      rate = () => (b ? b.speed(0) : 0) - a.speed(0);
+    return {
+      by: () => way * gap() - p.props.s,
+      rate: () => way * rate(),
+    };
+  }
+  /**
+   * The equations drop what never changes. A spring's ½ks² is such a thing, but a spring that is not
+   * stretched holds no energy: the graphs give it back.
+   */
+  const dropped = () => {
+    let sum = 0;
+    if (!N.n) return 0;
+    const e = P.shares(q, w);
+    sys.shares.forEach((s, i) => {
+      const p = byId(s.part);
+      if (p?.type === "elastic") sum += 0.5 * p.props.k * p.props.l0 ** 2;
+      if (p?.type === "spring" && has(p.parent))
+        sum += 0.5 * p.props.k * stretch(p).by() ** 2 - e[2 * i + 1];
+    });
+    return sum;
+  };
+  let base = null; // [the system, what its equations dropped]
+  const level = () => {
+    if (base?.[0] !== sys) base = [sys, dropped()];
+    return base[1];
+  };
+  /** every coordinate's acceleration at this instant, worked out once in it */
+  let acc = new Float64Array(0);
+  const rates = once(() => {
+    if (acc.length !== N.n) acc = new Float64Array(N.n);
+    P.accel(q, w, acc);
+    return acc;
+  });
+  /** what a body weighs in on: its mass, where all of it goes the same way */
+  const massOf = (p, side) =>
+    p.type === "pulley"
+      ? p.props[side === "a" ? "m1" : "m2"]
+      : p.type === "cart"
+        ? p.props.mw &&
+          sys.coords.some((c) => c.part === p.id && c.slot === "h")
+          ? 0
+          : p.props.M + 2 * (p.props.mw || 0)
+        : p.props.mr
+          ? 0 // a heavy rod, or a rotor beside it, goes other ways than the bob
+          : (p.props.m ?? 0);
   const WHOLE = {
-    H: ["total energy H", "J", energy],
+    H: ["total energy H", "J", () => energy() + level()],
     T: ["kinetic energy T", "J", () => energy() - potential()],
-    V: ["potential energy V", "J", potential],
+    V: ["potential energy V", "J", () => potential() + level()],
     lost: ["energy lost", "J", () => Wloss],
     in: ["energy put in", "J", () => Win],
     off: ["energy balance error", "J", () => energy() - E0 - Win + Wloss],
@@ -175,7 +228,8 @@ const Scope = (() => {
       const own = sys.shares.findIndex((s) => s.part === p.id);
       const body = (id, tag = "") => {
         if (!has(id)) return;
-        const m = motion(id);
+        const m = motion(id),
+          M = massOf(p, id.split(":")[1]);
         out.push(
           [`x${tag}`, `x${tag}`, "m", () => m.place(0)],
           [`y${tag}`, `y${tag}`, "m", () => m.place(1)],
@@ -188,6 +242,28 @@ const Scope = (() => {
           [`vx${tag}`, `velocity x${tag}`, "m/s", () => m.speed(0)],
           [`vy${tag}`, `velocity y${tag}`, "m/s", () => m.speed(1)]
         );
+        const fast = (k) => () => kinematics(id).a[k](q, w, rates(), N.p);
+        ["x", "y"].forEach((d, k) =>
+          out.push([`a${d}${tag}`, `acceleration ${d}${tag}`, "m/s²", fast(k)])
+        );
+        if (M > 0) {
+          ["x", "y"].forEach((d, k) =>
+            out.push([
+              `p${d}${tag}`,
+              `momentum ${d}${tag}`,
+              "kg·m/s",
+              () => M * m.speed(k),
+            ])
+          );
+          ["x", "y"].forEach((d, k) =>
+            out.push([
+              `F${d}${tag}`,
+              `net force ${d}${tag}`,
+              "N",
+              () => M * fast(k)(),
+            ])
+          );
+        }
       };
       if (p.type === "pulley")
         for (const s of ["a", "b"]) body(`${p.id}:${s}`, s === "a" ? "₁" : "₂");
@@ -211,8 +287,59 @@ const Scope = (() => {
       if (own >= 0)
         out.push(
           ["ET", "energy of motion", "J", () => P.shares(q, w)[2 * own]],
-          ["EV", "stored energy", "J", () => P.shares(q, w)[2 * own + 1]]
+          [
+            "EV",
+            "stored energy",
+            "J",
+            p.type === "spring" && has(p.parent)
+              ? () => 0.5 * p.props.k * stretch(p).by() ** 2
+              : () => P.shares(q, w)[2 * own + 1],
+          ]
         );
+      if (p.type === "elastic") {
+        const i = coordIndex(p.id, "r");
+        if (i >= 0)
+          out.push(
+            [
+              "Fs",
+              "pull of the spring",
+              "N",
+              () => p.props.k * (q[i] - p.props.l0) + (p.props.c || 0) * w[i],
+            ],
+            [
+              "Es",
+              "energy in the spring",
+              "J",
+              () => 0.5 * p.props.k * (q[i] - p.props.l0) ** 2,
+            ]
+          );
+      }
+      // the pull along a light rod, where nothing but its weight acts on the bob besides
+      if (
+        p.type === "rod" &&
+        has(p.id) &&
+        !p.props.mr &&
+        !p.props.beta &&
+        !p.tank &&
+        !(env.air > 0) &&
+        !sys.magnetic.length &&
+        !parts.some(
+          (x) => String(x.parent).split(":")[0] === p.id || x.other === p.id
+        )
+      )
+        out.push([
+          "Fr",
+          "pull of the rod",
+          "N",
+          () => {
+            if (P.touching(q)) return NaN; // the ground pushes too
+            const a = kinematics(p.id).a.map((f) => f(q, w, rates(), N.p)),
+              th = q[coordIndex(p.id, "th")];
+            return (
+              p.props.m * ((a[1] + g) * Math.cos(th) - a[0] * Math.sin(th))
+            );
+          },
+        ]);
       if (p.type === "rope") {
         const k = sys.opaque
           .filter((o) => o.kind === "rope")
@@ -234,7 +361,17 @@ const Scope = (() => {
             b
               ? Math.abs(b.place(0) - a.place(0))
               : Math.abs(a.place(0) - p.props.d);
-          out.push(["L", "length", "m", L]);
+          const s = stretch(p);
+          out.push(
+            ["L", "length", "m", L],
+            ["dL", "stretch", "m", s.by],
+            [
+              "Fs",
+              "pull of the spring",
+              "N",
+              () => p.props.k * s.by() + (p.props.c || 0) * s.rate(),
+            ]
+          );
         }
       }
       return out;
@@ -1114,6 +1251,7 @@ const Scope = (() => {
     <button data-do="marks" aria-pressed="false" title="two times on the graph: how far apart they are, and how much each reading changed between them">Cursors</button>
     <button data-do="where" aria-pressed="false" title="how much energy each part of the machines has now: of motion, and stored in height, springs and magnets">Energy</button>
     <button data-do="csv" title="save every reading still kept, for a spreadsheet. The newest 180,000 are; of older ones only their lowest and highest. Saving the system saves the probes, not their readings.">Save</button>
+    <button data-do="copy" title="copy the numbers in sight as a table, 500 rows at most: paste it into an empty line of Desmos, or into a spreadsheet">Copy</button>
     <button data-do="wipe">Clear</button>
     <button data-do="shut" aria-label="Close the graphs">×</button></header>
     <form hidden><label>y = <input aria-label="A formula of the time t" placeholder="cos(2t)" spellcheck="false" autocomplete="off"></label>
@@ -1327,6 +1465,34 @@ const Scope = (() => {
     }
   }
   const csv = () => [...lines()].join("");
+  /**
+   * The readings in sight as a table with tabs between, as Desmos and spreadsheets take it: readings as
+   * they were made, `most` of them evenly picked where there are more.
+   */
+  function table(most = 500) {
+    if (!shown || n < 2) return null;
+    const a = from(shown.t0),
+      b = Math.min(len(), from(shown.end + ulps())),
+      step = Math.max(1, (b - 1 - a) / (most - 1)),
+      out = [["t_{ime}", ...list.map((_, i) => `p_{${i + 1}}`)].join("\t")];
+    for (let x = a; Math.round(x) < b; x += step) {
+      const s = slot(Math.round(x));
+      out.push(
+        [T[s], ...list.map((p) => p.d[s])]
+          .map((v) => (v === v ? String(+v.toPrecision(12)) : ""))
+          .join("\t")
+      );
+    }
+    return { text: out.join("\n"), rows: out.length - 1, all: b - a };
+  }
+  act("copy").onclick = () => {
+    const x = list.length && table();
+    if (!x || !x.rows) return toast("Nothing has been measured yet.");
+    Eqs.send(
+      x.text,
+      `Copied ${x.rows} rows${x.rows < x.all ? ` of ${x.all.toLocaleString("en")}, evenly picked` : ""}: the time, then ${list.map((p, i) => `p${i + 1} in ${p.unit}`).join(", ")}.${list.length > 5 ? " Desmos takes the first five of them." : ""}`
+    );
+  };
   let high = 236; // pixels
   function show(yes) {
     if (yes !== on) fit(yes, high);
@@ -1656,7 +1822,26 @@ const Scope = (() => {
     "rad/s": "rad/s²",
     J: "W",
     C: "A",
+    "kg·m/s": "N",
   };
+  /** the unit of the area under a graph of `u` over time */
+  const AREA = {
+    "m/s²": "m/s",
+    "rad/s²": "rad/s",
+    N: "N·s",
+    W: "J",
+    A: "C",
+    V: "V·s",
+  };
+  const areaUnit = (u) =>
+    AREA[u] ?? (u.endsWith("/s") ? u.slice(0, -2) : `${u}·s`);
+  /** the area between the graph and zero from one cursor to the other; below zero it counts as less */
+  function area(p, [ta, tb]) {
+    const [a, b] = [Math.min(ta, tb), Math.max(ta, tb)],
+      i = near(a),
+      j = near(b);
+    return j > i ? (numbers(p, i, j + 1)?.s ?? null) : null;
+  }
   const across = (p) => {
     const d = marks && !pair && between(p, marks);
     if (!d) return [];
@@ -1668,7 +1853,10 @@ const Scope = (() => {
       `A to B: ${d.change > 0 ? "+" : ""}${say(d.change, p.unit)}`,
       ...(d.rate === null
         ? []
-        : [`${say(d.rate, PER[p.unit] ?? `${p.unit}/s`)} on average`]),
+        : [`slope ${say(d.rate, PER[p.unit] ?? `${p.unit}/s`)} on average`]),
+      ...(d.gap || !(d.time > 0)
+        ? []
+        : [`area ${say(area(p, marks), areaUnit(p.unit))}`]),
       ...(d.gap ? ["readings are missing between"] : []),
     ];
   };
@@ -1942,6 +2130,46 @@ const Scope = (() => {
           hue(p),
           2.4
         );
+      // between the cursors: the area counted, and the line whose slope is told
+      if (
+        marks &&
+        Math.min(...marks) >= T[slot(0)] &&
+        Math.max(...marks) <= last
+      )
+        for (const p of mine) {
+          const [i, j] = [near(Math.min(...marks)), near(Math.max(...marks))],
+            u = p.d[slot(i)],
+            v = p.d[slot(j)];
+          if (!(j > i) || v - u !== v - u) continue;
+          const ta = T[slot(i)],
+            tb = T[slot(j)];
+          if (mine.length < 3) {
+            c.fillStyle = hue(p);
+            c.globalAlpha = 0.16;
+            c.beginPath();
+            c.moveTo(X(ta), Y(0));
+            c.lineTo(X(ta), Y(u));
+            const many = Math.max(1, Math.ceil((X(tb) - X(ta)) / 2));
+            for (let k = 1; k < many; k++) {
+              const e = p.d[slot(near(ta + ((tb - ta) * k) / many))];
+              if (e === e) c.lineTo(X(ta + ((tb - ta) * k) / many), Y(e));
+            }
+            c.lineTo(X(tb), Y(v));
+            c.lineTo(X(tb), Y(0));
+            c.fill();
+            c.globalAlpha = 1;
+          }
+          c.setLineDash([6, 4]);
+          line(
+            () => {
+              c.moveTo(X(ta), Y(u));
+              c.lineTo(X(tb), Y(v));
+            },
+            hue(p),
+            1.4
+          );
+          c.setLineDash([]);
+        }
       c.restore();
       // where each of them is at the right edge, if it was read there
       for (const p of mine) {
@@ -2768,6 +2996,9 @@ const Scope = (() => {
     numbers: () => list.map((p) => numbers(p, 0, len())),
     csv,
     count: () => n,
+    table,
+    /** what a probe on this could read, for the checks */
+    offers,
     /** what the first probe has read, for the checks */
     readings: () => ({
       t: Array.from({ length: len() }, (_, i) => T[slot(i)]),
