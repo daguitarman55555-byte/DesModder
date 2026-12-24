@@ -78,7 +78,7 @@ const Circuit = (() => {
       group: "Sources",
       props: {
         area: num("area", "cm²", 100, 0.01),
-        eta: num("light turned into charge", "", 0.9),
+        eta: num("light turned into charge", "", 0.9, 0, 1),
         cells: num("cells in series", "", 10, 1),
         r: num("series resistance", "Ω", 0.2, 1e-3),
       },
@@ -109,7 +109,7 @@ const Circuit = (() => {
       props: {
         area: num("area", "cm²", 1, 1e-4),
         gap: num("distance from the tube", "cm", 1, 0.01),
-        eta: num("electrons per photon", "", 0.6, 0),
+        eta: num("electrons per photon", "", 0.6, 0, 1),
         cells: num("cells in series", "", 1, 1),
         r: num("series resistance", "Ω", 10, 1e-3),
       },
@@ -1363,6 +1363,7 @@ const Circuit = (() => {
       for (const I of this.solved)
         I.tri = I.comps.some((c) => ["tri", "rom", "ram"].includes(c.type));
       this.dyn = this.slow = this.turning = this.acs = undefined;
+      this.feeds = undefined;
       this.jump = true;
       this.flat();
       for (const c of this.gates) this.wake(c);
@@ -1978,7 +1979,10 @@ const Circuit = (() => {
         case "pockels":
           return 1e-9; // crystals: they take a voltage and hardly any current
         case "ldr":
-          return 1 / (p.R10 * Math.max(1e-4, this.light(c)) ** -p.a);
+          return Math.max(
+            1e-12,
+            Math.min(1e6, Math.max(1e-4, this.light(c)) ** p.a / p.R10)
+          );
       }
       return 0;
     }
@@ -2473,10 +2477,13 @@ const Circuit = (() => {
                 : p.heat * 0.5 ** (S.age / (p.life * 3.15576e7)),
               i = -this.current(c),
               Tc = S.air ?? 300;
-            // Peltier heat S T i leaves the hot side, half the Joule heat returns
+            // Peltier heat S T i leaves the hot side, half the Joule heat returns; a warmer joint
+            // loses more, and drives more current: taken along, so that no step is too long
+            const more = p.k + p.S * i + (p.S * (p.S * S.T - i * p.r)) / p.r;
             S.T +=
-              (h / p.Ch) *
-              (heat - p.k * (S.T - Tc) - p.S * S.T * i + 0.5 * i * i * p.r);
+              ((h / p.Ch) *
+                (heat - p.k * (S.T - Tc) - p.S * S.T * i + 0.5 * i * i * p.r)) /
+              (1 + (h / p.Ch) * Math.max(0, more));
             // the cold side gives the air what came through and was not made into current
             S.shed =
               (S.shed ?? 0) +
@@ -2558,7 +2565,24 @@ const Circuit = (() => {
         }
         S.q = heat - was;
       }
+      // a gate's output is 0 or 5 V behind 100 Ω, and what it drives takes its power from there
+      for (const [net, S, k] of (this.feeds ??= this.outlets())) {
+        const o = S.out[k];
+        if (o === LETGO) continue;
+        const E = VDD * (o ?? 0),
+          i = (E - this.V[net]) / ROUT;
+        src += E * i;
+        heat += ROUT * i * i;
+      }
       return [src, heat, shaft];
+    }
+    /** the outputs of gates that meet something other than gates */
+    outlets() {
+      const at = new Set(this.solved.flatMap((I) => I.nets)),
+        out = [];
+      for (const net of at)
+        for (const [S, k] of this.drive[net]) out.push([net, S, k]);
+      return out;
     }
     /** the powers that were just worked out, held for so many seconds */
     book(s, P = this.P1) {

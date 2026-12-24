@@ -10,11 +10,13 @@ const CircuitNotes = (() => {
   let found = [],
     slow = -1e9, // when a swing was last too quick, and which
     quick = null,
-    asked = 0;
+    asked = 0,
+    of = null;
   const name = (c) => Circuit.PARTS[c.type].name.toLowerCase();
   /** every step: how long has a source lost all its voltage inside itself? */
   function step(h) {
     const B = ckt.board;
+    if (of !== B) [of, slow] = [B, -1e9]; // another circuit
     if (B.behind && performance.now() - asked > 300) {
       asked = performance.now();
       const q = CircuitModes.tooQuick(B, B.finest);
@@ -27,6 +29,62 @@ const CircuitNotes = (() => {
       if (!e || e < 0.3 * Math.abs(c.props.eps)) continue; // a swing that passes through nought
       S.shorted = Math.abs(B.v(c)) < 0.05 * e ? (S.shorted ?? 0) + h : 0;
     }
+  }
+  let start = 0, // what was held when it was wired as it is now, less what had gone by then
+    fights = new Map();
+  const gone = (B) => (B.W ? B.W[0] - B.W[1] - B.W[2] : 0);
+  /** a part put in or changed brings its own energy: the books go on from there */
+  function rewired() {
+    const B = ckt.board;
+    fights = new Map();
+    start = B ? B.stored() - gone(B) : 0;
+  }
+  /** where the energy of the sources went */
+  function books(B) {
+    if (!B.W) return [];
+    const [src, heat, shaft] = B.W,
+      held = B.stored(),
+      most = Math.max(Math.abs(src), Math.abs(heat), held);
+    if (!(most > 1e-6)) return [];
+    const off = held - gone(B) - start;
+    // what comes in stands on the left, what it became on the right
+    const come = [],
+      became = [`${short(heat, "J")} heat`],
+      put = (x, from, to) => {
+        if (Math.abs(x) < 1e-4 * most) return;
+        if (x > 0) came(come, x, from);
+        else came(became, -x, to);
+      },
+      came = (list, x, what) => list.push(`${short(x, "J")} ${what}`);
+    put(src, "from the sources", "back into the sources");
+    put(-shaft, "from shafts", "to shafts");
+    put(start - held, "that was stored", "stored");
+    return [
+      `circuit  ${come.join(" + ") || "0 J"} = ${became.join(" + ")}${
+        Math.abs(off) > 1e-3 * most ? `, off by ${short(off, "J")}` : ""
+      }`,
+    ];
+  }
+  /** outputs of gates that pull one wire two ways, and keep doing so */
+  function pulled(B) {
+    const out = [];
+    if (B.gates.length > 2000) return out; // a computer's buses change hands all the time
+    for (let net = 1; net < B.nets; net++) {
+      const d = B.drive[net];
+      if (d.length < 2) continue;
+      const on = d.some(([S, k]) => S.out[k] === 1),
+        off = d.some(([S, k]) => S.out[k] === 0),
+        n = on && off ? (fights.get(net) ?? 0) + 1 : 0;
+      fights.set(net, n);
+      if (n < 4) continue;
+      const c = B.gates.find((c) => c.nout.includes(net));
+      out.push([
+        c,
+        "two outputs fight",
+        `two outputs are on one wire, one says 5 V and the other 0: it stays at ${short(B.V[net], "V")}. Bus drivers take turns on a wire`,
+      ]);
+    }
+    return out;
   }
   /** [part of the board, a word at it, the whole sentence] */
   function look() {
@@ -80,22 +138,28 @@ const CircuitNotes = (() => {
   /** for the readout beside the sheet */
   function lines() {
     found = look();
+    if (!ckt.board) return [];
+    found.push(...pulled(ckt.board));
     const out = [...new Set(found.map((x) => x[2]))]
       .slice(0, 4)
       .map((s) => `circuit  ${s}`);
     if (ckt.board && performance.now() - slow < 3000) {
       const f = short(quick.f, "Hz"),
-        two = quick.who
-          ?.filter((w) => w[1] > 0.1)
-          .slice(0, 2)
-          .map((w) => name(w[0]));
+        two = [
+          ...new Set(
+            quick.who
+              ?.filter((w) => w[1] > 0.1)
+              .slice(0, 2)
+              .map((w) => (w[2] ? "its wheel" : name(w[0])))
+          ),
+        ].sort((a, b) => (a === "its wheel") - (b === "its wheel"));
       out.push(
         quick.source
           ? `circuit  the source swings ${f}, too quick to be followed at this speed: what you see is not its true shape. Slow motion helps`
-          : `circuit  ${two.join(" and ")} swing at ${f}, too quick to be followed at this speed: here the swing dies out sooner than it should. Slow motion helps`
+          : `circuit  ${two.join(" and ")} ${two[1] ? "swing" : "swings"} at ${f}, too quick to be followed at this speed: here the swing dies out sooner than it should. Slow motion helps`
       );
     }
-    return out;
+    return [...books(ckt.board), ...out];
   }
   function draw(m, k) {
     if (k < 5) return;
@@ -112,6 +176,11 @@ const CircuitNotes = (() => {
       octx.textBaseline = "middle";
       // on the side where its value is not written
       octx.textAlign = up ? "right" : "center";
+      // clear of the wires that it lies over
+      octx.lineWidth = 5;
+      octx.lineJoin = "round";
+      octx.strokeStyle = "#ffffff";
+      octx.strokeText(word, up ? X - 1.4 * k : X, up ? Y : Y - 1.7 * k);
       octx.fillText(word, up ? X - 1.4 * k : X, up ? Y : Y - 1.7 * k);
       octx.restore();
     }
@@ -175,5 +244,5 @@ const CircuitNotes = (() => {
     );
     return true;
   }
-  return { step, lines, draw, onto, insert };
+  return { step, lines, rewired, draw, onto, insert };
 })();

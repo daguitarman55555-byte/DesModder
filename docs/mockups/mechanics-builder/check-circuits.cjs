@@ -82,7 +82,16 @@ const is = (name, right, ...seen) => {
     });
     is("a resistor let go on the wire goes into it", r[0] === 6, r);
     is("  and takes 9/10.2 A", Math.abs(r[1] - 9 / 10.2) < 1e-6, r);
-    is("  and the short is over", (await notes()) === "", await notes());
+    is(
+      "  and the short is over",
+      !/short circuit/.test(await notes()),
+      await notes()
+    );
+    is(
+      "  the books are kept",
+      /J from the sources = .*J heat/.test(await notes()),
+      await notes()
+    );
     // a loose capacitor, taken with the mouse to the upright wire on the left
     await drop("c:capacitor", -5, 1.5);
     await wait(700);

@@ -371,8 +371,13 @@ const CircuitEqs = (() => {
       out.push([
         Math.abs(turn) < 0.05
           ? "Its current swings in step with its voltage"
-          : `Its current is ${Math.abs(turn).toFixed(1)}° ${turn > 0 ? "late" : "early"}, and its mean power is`,
-        `I_{\\mathrm{rms}}=\\frac{${p.name}}{\\sqrt{2}\\left|Z_{${k}}\\right|}=${say(rms, "A")},\\quad P=I_{\\mathrm{rms}}^{2}\\operatorname{Re}Z_{${k}}=${say(rms * rms * R, "W")}`,
+          : `Its current is ${Math.abs(turn).toFixed(1)}° ${turn > 0 ? "late" : "early"}. The current, and the mean power:`,
+        `I_{\\mathrm{rms}}=\\frac{${p.name}}{\\sqrt{2}\\left|Z_{${k}}\\right|}=${say(rms, "A")}`,
+        [p.c],
+      ]);
+      out.push([
+        "",
+        `P=I_{\\mathrm{rms}}^{2}\\operatorname{Re}Z_{${k}}=${say(rms * rms * R, "W")}`,
         [p.c],
       ]);
       // the parts by themselves at this beat
@@ -402,6 +407,79 @@ const CircuitEqs = (() => {
         [],
       ]);
     return out;
+  }
+
+  /** the top of a source's current against its frequency, both on scales of tens */
+  function beats(c) {
+    const B = ckt.board,
+      b = ckt.at.get(prefix() + c.id),
+      I = b && B.solved.find((q) => q.comps.includes(b));
+    if (!I || I.live || !(c.props.f > 0) || !(c.props.eps > 0)) return null;
+    if (!I.comps.some((q) => q.S.y !== undefined)) return null; // the same at every beat
+    const go = CircuitModes.sweep(B, b),
+      swing = CircuitModes.modes(B)?.list.filter((m) => m.im > Math.abs(m.re));
+    if (!go) return null;
+    // two tens to each side of now, and as far as its own swings lie
+    const f0 = Math.log10(c.props.f),
+      own = (swing ?? [])
+        .filter((m) => m.who.some(([q]) => I.comps.includes(q)))
+        .map((m) => Math.log10(m.im / (2 * Math.PI)))
+        .filter((x) => Math.abs(x - f0) < 6),
+      lo = Math.floor(Math.min(f0, ...own) - 1.5),
+      hi = Math.ceil(Math.max(f0, ...own) + 1.5),
+      xs = Array.from({ length: 361 }, (_, k) => lo + ((hi - lo) * k) / 360);
+    // a sharp top lies between two of these: its own place is asked for too
+    for (const m of swing ?? [])
+      for (let k = -20; k <= 20; k++) {
+        const f = (m.im + (k / 5) * m.re) / (2 * Math.PI),
+          x = Math.log10(f);
+        if (x > lo && x < hi) xs.push(x);
+      }
+    xs.push(f0);
+    xs.sort((a, b) => a - b);
+    const top = (x) => {
+        const s = go(10 ** x);
+        return s ? Math.log10(Math.hypot(...s.I)) : NaN;
+      },
+      ys = xs.map(top);
+    if (!ys.every(Number.isFinite)) return null;
+    let y0 = Math.min(...ys),
+      y1 = Math.max(...ys);
+    y0 = Math.max(y0, y1 - 6);
+    const mid = Math.max(0, 0.8 - (y1 - y0)) / 2;
+    y0 -= mid + 0.08;
+    y1 += mid + 0.08;
+    const [w, h, L, Bm] = [336, 170, 46, 24],
+      X = (x) => L + ((x - lo) / (hi - lo)) * (w - L - 18),
+      Y = (y) => 8 + ((y1 - y) / (y1 - y0)) * (h - 8 - Bm),
+      parts = [];
+    for (let k = lo, n = Math.ceil((hi - lo) / 6); k <= hi; k += n)
+      parts.push(
+        `<line x1="${X(k)}" x2="${X(k)}" y1="8" y2="${h - Bm}" class="g"/><text x="${X(k)}" y="${h - 8}" text-anchor="middle">${short(10 ** k, "Hz")}</text>`
+      );
+    // a line for each ten, or for 1, 2 and 5 where there is less than that to see
+    const marks = [];
+    for (let k = Math.floor(y0); k <= Math.ceil(y1); k++)
+      for (const m of y1 - y0 < 2 ? [1, 2, 5] : [1])
+        marks.push(k + Math.log10(m));
+    const seen = marks.filter((y) => y > y0 && y < y1),
+      every = Math.ceil(seen.length / 6);
+    seen.forEach((y, i) => {
+      if (i % every) return;
+      parts.push(
+        `<line x1="${L}" x2="${w - 18}" y1="${Y(y)}" y2="${Y(y)}" class="g"/><text x="${L - 5}" y="${Y(y) + 3.5}" text-anchor="end">${short(10 ** y, "A")}</text>`
+      );
+    });
+    const line = xs
+      .map(
+        (x, i) =>
+          `${i ? "L" : "M"}${X(x).toFixed(1)} ${Y(Math.max(ys[i], y0)).toFixed(1)}`
+      )
+      .join("");
+    const e = document.createElement("div");
+    e.className = "beats";
+    e.innerHTML = `<svg viewBox="0 0 ${w} ${h}" width="100%" role="img" aria-label="current against frequency"><style>.beats text{font:10px system-ui;fill:currentColor;opacity:.75}.beats .g{stroke:currentColor;opacity:.15}</style>${parts.join("")}<line x1="${X(f0)}" x2="${X(f0)}" y1="8" y2="${h - Bm}" stroke="#e0a030" stroke-dasharray="4 3"/><path d="${line}" fill="none" stroke="#58a6d8" stroke-width="2.2" stroke-linejoin="round"/><circle cx="${X(f0)}" cy="${Y(top(f0))}" r="4" fill="#e0a030"/></svg>`;
+    return e;
   }
 
   const latex = (W) => {
@@ -472,13 +550,24 @@ const CircuitEqs = (() => {
       t.dataset.tab = "eq";
       t.append(
         para(
-          "After any change each of these dies out as $e^{-t/\\tau}$: to a third in one $\\tau$, to a hundredth in five."
+          "After any change each of these dies out as $e^{-t/\\tau}$: to a third in one $\\tau$, to less than a hundredth in five."
         )
       );
       for (const [text, eq, who] of ways.slice(0, MOST)) {
-        t.append(who.length ? points(para(text), who) : para(text));
+        if (text) t.append(who.length ? points(para(text), who) : para(text));
         if (eq) t.append(tex(eq));
       }
+      for (const c of some ? chosen : sheet().comps)
+        if (c.type === "ac") {
+          const g = beats(c);
+          if (g)
+            t.append(
+              para(
+                `The current of $${called(some ? write(null) : W)(ckt.at.get(prefix() + c.id))[1]}$ at other beats, with its voltage kept as it is. The line is where it is now.`
+              ),
+              g
+            );
+        }
     }
     const with0 = full.slice(0, MOST);
     if (with0.length) {
@@ -513,5 +602,5 @@ const CircuitEqs = (() => {
       return (all.map ??= new Map(write(null).parts.map((p) => [p.c, p.name])));
     }
   }
-  return { write, answers, latex, panel };
+  return { write, answers, beats, latex, panel };
 })();

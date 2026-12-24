@@ -460,6 +460,25 @@ const inline = (type, props, eps, R, env) =>
   is("  current, A", b.i("r"), (0.05 * (lo - 300)) / 4, 1e-4);
 }
 {
+  // silly numbers give no nonsense: a leak of heat or a Seebeck voltage beyond all measure
+  for (const p of [{ k: 1e9 }, { S: 1e3 }, { S: 0.5, Ch: 1e-3 }]) {
+    const b = sheet(
+      { x: ["teg", p], r: ["resistor", { R: 2 }] },
+      "x.0 r.0, r.1 g.0, x.1 g.0"
+    );
+    b.run(5);
+    const { T } = b.c("x").S,
+      q = { heat: 60, S: 0.05, r: 2, k: 0.12, ...p },
+      i = b.i("r");
+    is(
+      `heat generator with ${JSON.stringify(p)}: heat in = heat out, W`,
+      q.k * (T - 300) + q.S * T * i - 0.5 * i * i * q.r,
+      60,
+      1e-3
+    );
+  }
+}
+{
   // silly circuits still have an answer
   let b = sheet({ a: ["battery", { eps: 9, r: 0.2 }] }, "a.0 g.0, a.1 g.0");
   b.run(0.1);
@@ -524,6 +543,159 @@ const inline = (type, props, eps, R, env) =>
   is("  after the spark, J", z, a, 1e-2, 10.125);
   is("  the current is gone, A", b.i("l"), 0, 1e-4);
 }
+// ---------------------------------------------------------------- logic
+{
+  const TABLE = {
+    and: [0, 0, 0, 1],
+    or: [0, 1, 1, 1],
+    nand: [1, 1, 1, 0],
+    nor: [1, 0, 0, 0],
+    xor: [0, 1, 1, 0],
+  };
+  for (const [type, want] of Object.entries(TABLE)) {
+    // by real switches and pull-down resistors, and read as volts on a load
+    const b = sheet(
+      {
+        v: ["battery", { eps: 5, r: 0.1 }],
+        a: ["switch"],
+        b: ["switch"],
+        ra: ["resistor", { R: 1e4 }],
+        rb: ["resistor", { R: 1e4 }],
+        x: [type],
+        rl: ["resistor", { R: 1e4 }],
+      },
+      "v.0 a.0, v.0 b.0, a.1 x.0, b.1 x.1, x.0 ra.0, ra.1 g.0, x.1 rb.0, rb.1 g.0, x.2 rl.0, rl.1 g.0, v.1 g.0"
+    );
+    const seen = want.map((_, k) => {
+      b.press("a", !!(k & 2));
+      b.press("b", !!(k & 1));
+      b.run(0.01);
+      return b.v("rl");
+    });
+    is(
+      `${type.toUpperCase()} on switches, all four rows, V`,
+      max(...seen.map((v, k) => abs(v - (want[k] * 5e4) / 10100))),
+      0,
+      1e-2
+    );
+  }
+}
+{
+  // a flip-flop that is fed its own opposite halves the clock
+  const b = sheet(
+    { c: ["clock", { f: 10 }], d: ["dff"], e: ["dff"] },
+    "c.0 d.1, d.3 d.0, d.2 e.1, e.3 e.0"
+  );
+  let up = [0, 0, 0],
+    was = [0, 0, 0];
+  b.run(8, H, () => {
+    ["c", "d", "e"].forEach((n, k) => {
+      const v = b.B.V[b.c(n).n[n === "c" ? 0 : 2]] > 2.5;
+      if (v && !was[k]) up[k]++;
+      was[k] = v;
+    });
+  });
+  is("a clock of 10 Hz rises in 8 s", up[0], 80, 0, 80);
+  is("  through one flip-flop", up[1], 40, 0, 40);
+  is("  and through two", up[2], 20, 0, 20);
+}
+{
+  // a gate that drives a coil: what its 5 V gives is heat and field
+  const b = sheet(
+    { c: ["clock", { f: 3 }], n: ["not"], l: ["inductor", { L: 5, r: 40 }] },
+    "c.0 n.0, n.1 l.0, l.1 g.0"
+  );
+  b.run(2);
+  const [src, z] = b.balance();
+  is("a gate drives a coil: energy, J", z, src, 1e-4);
+  is("  and it gives something", +(src > 0.01), 1, 0);
+}
+{
+  // a latch of two NANDs keeps a bit; two drivers on a wire that disagree leave it halfway
+  const b = sheet(
+    {
+      h: ["high"],
+      n: ["nand"],
+      m: ["nand"],
+      s: ["switch"],
+      r: ["switch"],
+      ps: ["resistor", { R: 1e4 }],
+      pr: ["resistor", { R: 1e4 }],
+      v: ["battery", { eps: 5, r: 0.1 }],
+    },
+    "v.0 ps.0, v.0 pr.0, v.1 g.0, ps.1 n.0, pr.1 m.1, s.0 n.0, s.1 g.0, r.0 m.1, r.1 g.0, n.2 m.0, m.2 n.1"
+  );
+  const Q = () => b.B.lv[b.c("n").n[2]],
+    tap = (k) => {
+      b.press(k, true);
+      b.run(0.01);
+      b.press(k, false);
+      b.run(0.05);
+      return Q();
+    };
+  is(
+    "a latch set, kept, cleared, set",
+    [tap("s"), Q(), tap("r"), Q(), tap("s")].join("") * 1,
+    11001,
+    0
+  );
+  const c = sheet(
+    { h: ["high"], i: ["not"], p: ["probe"] },
+    "h.0 i.0, i.1 p.0, h.0 p.0"
+  );
+  c.run(0.01);
+  is("two outputs against each other, V", c.B.V[c.c("p").n[0]], 2.5, 1e-3);
+}
+{
+  // memory: written on the clock's edge, read back, and off it lets go of its wires
+  const comps = {
+      m: ["ram", { A: 3, D: 4 }],
+      ck: ["hand", { on: 0 }],
+      w: ["hand", { on: 1 }],
+      en: ["hand", { on: 1 }],
+    },
+    wires = ["w.0 m.7", "ck.0 m.8", "en.0 m.9"];
+  for (let k = 0; k < 7; k++) {
+    comps["i" + k] = ["hand", { on: 0 }];
+    wires.push(`i${k}.0 m.${k}`);
+  }
+  for (let k = 0; k < 4; k++) {
+    comps["r" + k] = ["resistor", { R: 1e4 }];
+    wires.push(`m.${10 + k} r${k}.0`, `r${k}.1 g.0`);
+  }
+  const b = sheet(comps, wires.join(", ")),
+    hand = (n, v) => {
+      b.c(n).props.on = v;
+      b.B.wake(b.c(n));
+    },
+    set = (from, n, x) => {
+      for (let k = 0; k < n; k++) hand("i" + (from + k), (x >> k) & 1);
+    },
+    read = () =>
+      [0, 1, 2, 3].reduce((s, k) => s + ((b.v("r" + k) > 2.5) << k), 0);
+  const word = (a) => (a * 7 + 3) & 15;
+  hand("en", 0);
+  for (let a = 0; a < 8; a++) {
+    set(0, 3, a);
+    set(3, 4, word(a));
+    b.run(0.005);
+    hand("ck", 1);
+    b.run(0.005);
+    hand("ck", 0);
+    b.run(0.005);
+  }
+  is("memory that is off holds nothing up", read(), 0, 0);
+  hand("w", 0);
+  hand("en", 1);
+  let wrong = 0;
+  for (let a = 7; a >= 0; a--) {
+    set(0, 3, a);
+    b.run(0.005);
+    if (read() !== word(a)) wrong++;
+  }
+  is("  all eight words come back, wrong", wrong, 0, 0);
+}
+
 // ---------------------------------------------------------------- poles and swings
 const Modes = need("./circuit-modes.js");
 {
@@ -609,6 +781,25 @@ const Modes = need("./circuit-modes.js");
   // the solver lets every joint leak 1e-12 S, which 1/ωC = 66 Ω feels as some 1e-9 of R
   is("  what the source feels at 120 Hz: R, Ω", z[0], R, 1e-8);
   is("  and X = ωL − 1/ωC, Ω", z[1], w * L - 1 / (w * C), 1e-9);
+  const go = Modes.sweep(b.B, b.c("s")),
+    top = (f) => hypot(...go(f).I);
+  is(
+    "  at resonance only R is left, A",
+    top(1 / (2 * PI * sqrt(L * C))),
+    10 / R,
+    1e-6
+  );
+  is(
+    "  at any beat, off by",
+    max(
+      ...[0.01, 1, 90, 159, 161, 1e3, 1e6].map((f) => {
+        const q = 2 * PI * f;
+        return abs((top(f) * hypot(R, q * L - 1 / (q * C))) / 10 - 1);
+      })
+    ),
+    0,
+    1e-5
+  );
 }
 {
   // two pairs of R and C one after the other: λ² + λ(3/RC) + 1/(RC)² = 0 for equal ones

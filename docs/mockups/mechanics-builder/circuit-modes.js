@@ -363,15 +363,19 @@ const CircuitModes = (() => {
    * Steady swings from one source alone, everything else still: {Z: [R, X] that it feels, its own
    * resistance included, I: its current, V: [re, im] of each joint}, as tops, not rms.
    */
-  function swings(B, c, f = c.props.f) {
+  const swings = (B, c, f = c.props.f) => sweep(B, c)?.(f) ?? null;
+  /** the same for any beat, with the circuit made straight only once: a function of f */
+  function sweep(B, c) {
     const M = straight(B);
     if (!M) return null;
-    const w = 2 * Math.PI * f,
-      u = c.props.eps;
+    const u = c.props.eps;
     // with nothing held there is no matrix yet: a resistance is all there is
     if (!M.states.length) return null;
     const one = M.to(c);
     M.done();
+    return (f) => at(B, c, M, one, u, 2 * Math.PI * f);
+  }
+  function at(B, c, M, one, u, w) {
     // (I − R + iωH·R) x = what the source adds in one step
     const x = solve(
         M.R.map((r, i) => r.map((q, j) => [(i === j ? 1 : 0) - q, w * H * q])),
@@ -405,6 +409,6 @@ const CircuitModes = (() => {
     );
     return m ? { f: m.im / (2 * Math.PI), who: m.who } : null;
   }
-  return { modes, swings, tooQuick, eigen };
+  return { modes, swings, sweep, tooQuick, eigen };
 })();
 if (typeof module !== "undefined") module.exports = CircuitModes;

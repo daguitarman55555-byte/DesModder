@@ -484,6 +484,7 @@ function rewire() {
   if (ckt.levels.length) window.levelSB?.(true);
   ckt.trees = ckt.sources = null;
   linkMachines();
+  CircuitNotes.rewired();
   Frames.wire();
 }
 const circuitEnv = {
