@@ -1027,7 +1027,11 @@
       if (this.o.trails)
         for (const p of this.b) {
           if (p.test && p.k === "dust") continue;
-          p.trail.push([p.x, p.y]);
+          p.trail.push(
+            this.plunges.some((d) => d.pair.includes(p))
+              ? [p.x, p.y, true] // led, not solved
+              : [p.x, p.y]
+          );
           if (p.trail.length > 600) p.trail.shift();
         }
     },
@@ -2105,10 +2109,21 @@
             : "rgba(74,85,104,.45)";
           c.lineWidth = 1;
           c.beginPath();
-          p.trail.forEach(([x, y], i) =>
-            i ? c.lineTo(...P(x, y)) : c.moveTo(...P(x, y))
+          p.trail.forEach(([x, y, led], i) =>
+            i && !led ? c.lineTo(...P(x, y)) : c.moveTo(...P(x, y))
           );
           c.stroke();
+          if (!p.trail.some((q) => q[2])) continue;
+          // the last plunge is a picture of one, and looks like it
+          c.setLineDash([3, 3]);
+          c.strokeStyle = "#dd6b20";
+          c.lineWidth = 1.5;
+          c.beginPath();
+          p.trail.forEach(([x, y, led], i) =>
+            i && led ? c.lineTo(...P(x, y)) : c.moveTo(...P(x, y))
+          );
+          c.stroke();
+          c.setLineDash([]);
         }
       const sel = this.sel && this.b.includes(this.sel) ? this.sel : null;
       if (sel && !sel.test) {
@@ -2211,6 +2226,18 @@
         SB.disc(c, x, y, r, t.col, p === sel ? "#3182ce" : null);
         if (p === sel || this.b.filter((q) => !q.test).length < 9)
           SB.text(c, p.name, x + r + 5, y - 4, "#2d3748", 11);
+      }
+      for (const { pair } of this.plunges) {
+        const [x, y] = P(pair[0].x, pair[0].y),
+          [X, Y] = P(pair[1].x, pair[1].y);
+        SB.text(
+          c,
+          "illustrated plunge: drawn, not solved",
+          (x + X) / 2 - 90,
+          Math.max(y, Y) + 34 + pair[0].R * s,
+          "#dd6b20",
+          11
+        );
       }
       if (this.note) SB.text(c, this.note, 12, H - 40, "#9c4221", 12);
       if (this.o.curve) this.drawCurve(c, W, H);

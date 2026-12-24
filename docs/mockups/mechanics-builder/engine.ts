@@ -611,6 +611,8 @@ export interface System {
   number: Map<string, number>;
   T: Expr;
   V: Expr;
+  /** what each part brought to T and V: they add up to them */
+  shares: { part: string; T: Expr; V: Expr }[];
   /** gravity alone, for display beside the spring pieces */
   Vgrav: Expr;
   D: Expr;
@@ -1460,6 +1462,7 @@ export function derive(
   const Vg: Expr[] = [];
   const Dp: Expr[] = [];
   const extra: Expr[] = [];
+  const shares: System["shares"] = [];
   const Vpieces: Piece[] = [];
   const Dpieces: Piece[] = [];
   const Lextra: Piece[] = [];
@@ -1623,6 +1626,7 @@ export function derive(
 
   for (const part of parts) {
     const k = number.get(part.id);
+    const had = [T.length, V.length];
     switch (part.type) {
       case "anchor":
         pos.set(part.id, [num(part.props.x), num(part.props.y)]);
@@ -2429,6 +2433,12 @@ export function derive(
         break;
       }
     }
+    if (T.length > had[0] || V.length > had[1])
+      shares.push({
+        part: part.id,
+        T: add(...T.slice(had[0])),
+        V: add(...V.slice(had[1])),
+      });
   }
 
   const rank = new Map<string, number>();
@@ -3311,6 +3321,7 @@ export function derive(
     number,
     T: Te,
     V: Ve,
+    shares: shares.map((s) => ({ ...s, V: dropConstants(s.V, coords) })),
     Vgrav: dropConstants(add(...Vg), coords),
     D: De,
     L: Le,

@@ -278,12 +278,263 @@ const FILMS = {
     await d.say("It is under “Your chips” from now on");
     await d.wait(3);
   },
+  // moving about in a graph, a formula beside a probe, and what each hit was
+  async graphs(d) {
+    await d.run(() => {
+      Look.set(true);
+      emptyPlane();
+      addPart("ground", { props: { e: 0.8 } });
+      const a = addPart("ball", { props: {} }),
+        b = addPart("ball", { props: {} });
+      state[a.id + ":x"] = { q: -0.6, w: 0.5 };
+      state[a.id + ":y"] = { q: 1.2, w: 0 };
+      state[b.id + ":x"] = { q: 0.6, w: -0.2 };
+      state[b.id + ":y"] = { q: 0.7, w: 0 };
+      rebuild();
+      takeSnapshot();
+      fitBounds([-2, 2, -0.3, 1.6]);
+      Scope.put({ kind: "part", id: a.id }, "y");
+      Scope.put({ kind: "part", id: a.id }, "vy");
+    });
+    await d.say("A ball's height and speed, and the formula of free fall");
+    await d.press('#scope [data-do="own"]');
+    await d.type("#scope form input", "1.2 - 4.905 t^2", 0.05);
+    await d.key("Enter");
+    await d.wait(1);
+    await d.play();
+    await d.say("The two agree, until it meets the ground");
+    await d.wait(5);
+    await d.say("Each hit leaves a mark: what met what, and how fast");
+    await d.hoverHit();
+    await d.wait(2.5);
+    await d.say("Turn the wheel to go in and out of time");
+    await d.wheel(0.45, 0.4, -120, 14);
+    await d.wait(1.5);
+    await d.say("Drag to move along");
+    await d.drag([0.35, 0.4], [0.75, 0.4]);
+    await d.wait(1);
+    await d.drag([0.7, 0.4], [0.4, 0.4]);
+    await d.wait(1);
+    await d.say("Turn it on the numbers to stretch the values");
+    await d.wheel(0.03, 0.2, -120, 6);
+    await d.wait(1.5);
+    await d.say("Now: back to the latest, with all of it in sight");
+    await d.press('#scope [data-do="live"]');
+    await d.wait(2);
+    await d.say("Whole run: everything since the start");
+    await d.run(() => {
+      const s = document.querySelector('[data-do="span"]');
+      s.value = "Infinity";
+      s.dispatchEvent(new Event("change"));
+    });
+    await d.wait(4);
+    await d.say("Cursors: how much changed between two times");
+    await d.press('#scope [data-do="marks"]');
+    await d.wait(3);
+    await d.press('#scope [data-do="marks"]');
+    await d.run(() => {
+      loadPreset("A spring and its graphs");
+      Look.set(false);
+    });
+    await d.play();
+    await d.say("One against the other: a spring's phase portrait, in light");
+    await d.press("#scope label", " phase");
+    await d.wait(6);
+  },
+  // a hundred things at once, and more
+  async big(d) {
+    const make = async (words, f, s) => {
+      await d.say("");
+      await d.run(f);
+      await d.run(() => {
+        rebuild();
+        takeSnapshot();
+        fitAll?.();
+      });
+      await d.say(words);
+      await d.wait(0.7);
+      await d.play();
+      await d.wait(s);
+    };
+    await d.run(() => {
+      Look.set(true);
+      window.fitAll = null;
+    });
+    await make(
+      "60 double pendulums: 180 parts, each able to touch any other",
+      () => {
+        clearAll();
+        for (let i = 0; i < 60; i++) {
+          const a = addPart("anchor", {
+              props: { x: (i % 10) * 1.5, y: Math.floor(i / 10) * 2 },
+            }),
+            r = addPart("rod", { parent: a.id, props: { l: 0.6, m: 1 } }),
+            s = addPart("rod", { parent: r.id, props: { l: 0.5, m: 0.5 } });
+          state[r.id + ":th"] = { q: 1 + i * 0.1, w: 0 };
+          state[s.id + ":th"] = { q: 0.5, w: 0 };
+        }
+        fitBounds([-1.5, 15, -1.6, 11.4]);
+      },
+      9
+    );
+    await make(
+      "80 balls fall into a heap",
+      () => {
+        clearAll();
+        addPart("ground", { props: {} });
+        for (let i = 0; i < 80; i++) {
+          const b = addPart("ball", { props: {} });
+          state[b.id + ":x"] = {
+            q: (i % 10) * 0.3 - 1.5 + 0.013 * (i % 7),
+            w: 0,
+          };
+          state[b.id + ":y"] = { q: 0.6 + Math.floor(i / 10) * 0.3, w: 0 };
+        }
+        fitBounds([-3.2, 3.2, -0.5, 3.2]);
+      },
+      8
+    );
+    await make(
+      "150 resistors, 150 capacitors and 150 diodes charge up",
+      () => {
+        clearAll();
+        const L = [
+            ["s", "battery", -8, 0, { eps: 9, r: 0.1 }, { r: 3 }],
+            ["g", "ground", -8, -9],
+          ],
+          W = [["s.1", "g.0"]];
+        let last = "s.0";
+        for (let i = 0; i < 150; i++) {
+          const x = (i % 30) * 5,
+            y = -Math.floor(i / 30) * 14;
+          L.push(
+            ["r" + i, "resistor", x, y + 4, { R: 100 }],
+            ["c" + i, "capacitor", x + 3, y, { C: 1e-4 }, { r: 3 }],
+            ["d" + i, i % 2 ? "led" : "diode", x + 3, y - 6, {}, { r: 3 }]
+          );
+          W.push(
+            [last, "r" + i + ".0"],
+            [`r${i}.1`, `c${i}.0`],
+            [`c${i}.1`, `d${i}.0`],
+            [`d${i}.1`, "g.0"]
+          );
+          last = `r${i}.1`;
+        }
+        drawing(L, W);
+        fitBounds([-12 * ckt.u, 154 * ckt.u, -68 * ckt.u, 12 * ckt.u]);
+      },
+      7
+    );
+  },
+  // finding, placing, changing and asking
+  async tools(d) {
+    await d.run(() => {
+      Look.set(false);
+      emptyPlane();
+      fitBounds([-3, 3, -1.2, 2.6]);
+    });
+    await d.say("Every part is on the shelf, by what it is for");
+    for (const n of [
+      "Machines",
+      "Structures",
+      "Circuits",
+      "Chips",
+      "Water",
+      "Light",
+      "Beams",
+      "Matter",
+      "Robots",
+    ]) {
+      await d.press("#tabs button, [role=tab]", n);
+      await d.wait(0.9);
+    }
+    await d.say("Or search for it");
+    await d.type("#find", "pendulum", 0.08);
+    await d.wait(1.5);
+    await d.key("Escape");
+    await d.run(() => loadPreset("Atwood machine with a pendulum (sheet 1)"));
+    await d.play();
+    await d.say("Open an example, and select a part");
+    await d.wait(1.5);
+    await d.run(() => {
+      selected = parts.find((p) => p.type === "pulley").id;
+      renderPanel();
+    });
+    await d.say("Its size and material set its mass and inertia");
+    await d.wait(3);
+    await d.press("[role=tab]", "Equations");
+    await d.say("Its equations of motion, worked out from what you built");
+    await d.wait(4);
+    await d.press("[role=tab]", "Analysis");
+    await d.say("And ways to look further into it");
+    await d.wait(3);
+    await d.run(() => Look.set(true));
+    await d.say("Light or dark, whenever you like");
+    await d.wait(3);
+  },
+  // every example in the gallery, one after the other
+  examples1: (d) => everyExample(d, 0),
+  examples2: (d) => everyExample(d, 1),
+  examples3: (d) => everyExample(d, 2),
+  // out to the planets and in to the nucleus with the wheel alone
+  async wheel(d) {
+    await d.run(() => {
+      Look.set(true);
+      loadPreset("Atwood machine with a pendulum (sheet 1)");
+    });
+    await d.play();
+    await d.say("The wheel zooms, and it takes a good deal of it to leave");
+    await d.wait(2);
+    await d.turn(120, 60, "Space");
+    await d.say("Space");
+    await d.wait(3);
+    await d.turn(-120, 90, "Human");
+    await d.say("And back");
+    await d.wait(2);
+  },
+  levels1: (d) => everyLevel(d, "Space", "space"),
+  levels2: (d) => everyLevel(d, "Micro", "micro"),
+  levels3: (d) => everyLevel(d, "Atoms", "atoms"),
+  levels4: (d) => everyLevel(d, "Nucleus", "nucleus"),
   async gpu(d) {
     await d.build("GPU made of gates (rings)", "A GPU, from the gates up");
     await d.say("Four lanes draw rings, 64 dots a picture");
     await d.wait(14);
   },
 };
+
+async function everyExample(d, k) {
+  const names = await d.run(() => Object.keys(PRESETS)),
+    each = Math.ceil(names.length / 3);
+  await d.run(() => Look.set(true));
+  for (const n of names.slice(k * each, (k + 1) * each)) {
+    await d.run((n) => {
+      loadPreset(n);
+      document.querySelector("dialog[open]")?.close();
+    }, n);
+    await d.play();
+    await d.say(n);
+    await d.wait(3);
+  }
+}
+
+async function everyLevel(d, button, key) {
+  await d.press("button", button);
+  await d.level();
+  const n = await d.inside((k) => SB[k].presets.length, key);
+  for (let i = 0; i < n; i++) {
+    const words = await d.inside(
+      (k, i) => {
+        SB[k].runPreset(SB[k].presets[i][1]);
+        return SB[k].presets[i][0];
+      },
+      key,
+      i
+    );
+    await d.say(`${button}: ${words}`);
+    await d.wait(3);
+  }
+}
 
 async function film(browser, name) {
   const page = await browser.newPage();
@@ -302,7 +553,11 @@ async function film(browser, name) {
       now = 0,
       seed = 20261222;
     const queue = [];
-    performance.now = () => (held ? now : real());
+    // a level's page works for so many milliseconds of a picture: it has to see them pass
+    const top = window.parent === window;
+    let from = 0;
+    performance.now = () =>
+      held ? now + (top ? 0 : Math.min(30, real() - from)) : real();
     window.requestAnimationFrame = (f) =>
       held ? queue.push(f) : raf((x) => (held ? queue.push(f) : f(x)));
     window.__hold = () => {
@@ -311,6 +566,7 @@ async function film(browser, name) {
     };
     window.__tick = (ms) => {
       now += ms;
+      from = real();
       for (const f of queue.splice(0)) f(now);
     };
     Math.random = () => {
@@ -408,8 +664,11 @@ async function film(browser, name) {
       const host = document.querySelector("dialog[open]") ?? document.body;
       if (!host.contains(__dot) || __dot.parentNode !== host)
         host.append(__dot, __cap);
-      __tick(ms / 2);
-      __tick(ms / 2);
+      const inner = [...window.frames].filter((f) => f.__holding);
+      for (let i = 0; i < 2; i++) {
+        __tick(ms / 2);
+        for (const f of inner) f.__tick(ms / 2);
+      }
     }, 1000 / FPS);
     frames++;
     if (CHECK) return;
@@ -463,7 +722,110 @@ async function film(browser, name) {
         });
       await page.evaluate((x) => (__cap.textContent = x), t);
     },
-    run: (f) => page.evaluate(f),
+    run: (f, ...a) => page.evaluate(f, ...a),
+    key: (k) => page.keyboard.press(k),
+    play: () =>
+      page.evaluate(() => {
+        if (!playing) {
+          playing = true;
+          syncPlay();
+        }
+      }),
+    /** the level's page, once it is there, on the film's clock too */
+    level: async () => {
+      for (let i = 0; i < 400; i++) {
+        const ok = await page.evaluate(() => {
+          const f = document.querySelector("iframe")?.contentWindow;
+          if (!f?.SB?.pack || !f.__hold) return false;
+          if (!f.__holding) f.__hold();
+          return (f.__holding = true);
+        });
+        if (ok) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      await d.wait(1.5);
+    },
+    inside: (f, ...a) =>
+      page
+        .frames()
+        .find((x) => x.url().includes("scale-levels"))
+        .evaluate(f, ...a),
+    /** a place on the graph, as shares of its width and height */
+    spot: (u, v) =>
+      page.evaluate(
+        (u, v) => {
+          const r = document
+            .querySelector("#scope canvas")
+            .getBoundingClientRect();
+          return [r.left + u * r.width, r.top + v * r.height];
+        },
+        u,
+        v
+      ),
+    wheel: async (u, v, dy, n) => {
+      await d.move(...(await d.spot(u, v)));
+      for (let i = 0; i < n; i++) {
+        await page.mouse.wheel({ deltaY: dy });
+        await d.wait(0.1);
+      }
+    },
+    drag: async (a, b) => {
+      await d.move(...(await d.spot(...a)));
+      await page.mouse.down();
+      await d.move(...(await d.spot(...b)), 24);
+      await page.mouse.up();
+      await d.wait(0.1);
+    },
+    /** along the graph until the words of a hit show */
+    hoverHit: async () => {
+      await page.evaluate(() => {
+        const plain = CanvasRenderingContext2D.prototype.fillText;
+        CanvasRenderingContext2D.prototype.fillText = function (w, ...r) {
+          if (/ meets /.test(w)) window.__drawn = w;
+          return plain.call(this, w, ...r);
+        };
+      });
+      for (let u = 0.95; u > 0.2; u -= 0.004) {
+        const [x, y] = await d.spot(u, 0.5);
+        await page.mouse.move(x, y);
+        at = [x, y];
+        await page.evaluate(
+          (p, q) => {
+            __dot.style.left = p + "px";
+            __dot.style.top = q + "px";
+          },
+          x,
+          y
+        );
+        if (Math.round(u * 250) % 3 === 0) await shoot();
+        if (await page.evaluate(() => /meets/.test(window.__drawn ?? "")))
+          return;
+      }
+    },
+    /** the wheel over the plane until that level's button is the one pressed */
+    turn: async (dy, most, name) => {
+      const r = await page.evaluate(() => {
+        const r = calcHost.getBoundingClientRect();
+        return [r.left + r.width / 2, r.top + r.height / 2];
+      });
+      await d.move(...r);
+      for (let i = 0; i < most; i++) {
+        await page.mouse.wheel({ deltaY: dy });
+        await d.wait(0.12);
+        const there = await page.evaluate(
+          (n) =>
+            [...document.querySelectorAll("button")].some(
+              (b) =>
+                b.textContent.startsWith(n) &&
+                (b.classList.contains("on") ||
+                  b.getAttribute("aria-pressed") === "true")
+            ),
+          name
+        );
+        if (there) break;
+      }
+      if (name !== "Human") await d.level();
+    },
     wait: async (s) => {
       for (let i = 0; i < s * FPS; i++) await shoot();
     },

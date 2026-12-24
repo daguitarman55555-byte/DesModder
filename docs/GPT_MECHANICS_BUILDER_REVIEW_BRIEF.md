@@ -54,18 +54,18 @@ The menus are new, so please judge them closely (`ribbon.js`, `side.js`, `index.
 
 - Is every part under the tab where you would look first? Name each one you would move, and where.
 - Are the short names on the tiles clear without the tooltip?
-- Is what matters seen first on a small laptop (1280 × 720), and does it work by touch and by keyboard alone?
+- Is what matters seen first on a small laptop (1280 × 720), and does it work by keyboard alone?
 - Compare it with the best tools you know for this many parts, and say what they do better.
 
 The graphs are the newest part (`scope.js`: probes, an oscilloscope, phase portraits, CSV). Check that reading changes nothing, that the times are right for machines, circuits, bars and robots, and that the numbers (mean, rms, frequency) hold for awkward signals.
 
 **E. Additions.** What physics, parts, sensors, examples or links between levels are missing? Rank them by value against effort. For each one, name the governing equation, a method fast enough for 60 fps, and a test with a known answer.
 
-The last four audits are answered in `mechanics-builder/THIRD_AUDIT_RESULTS.md`, `FOURTH_AUDIT_RESULTS.md`, `FIFTH_AUDIT_RESULTS.md` and `SIXTH_AUDIT_RESULTS.md` beside it, with speed before and after, what was not tested and what was left out on purpose. New since the fourth: cursors and a Step button for the graphs, and "Are the steps small enough?" under Analysis. New since the fifth: a light and a dark mode, graphs after 3Blue1Brown, a range for every number (`range.js`), a step that follows the stiffest thing (`stiff.ts`), and black holes that merge. Tests that cut functions out of `scope.js` need its names `INK`, `sign`, `glow`, `hue` and `FONT`.
+The last five audits are answered in `mechanics-builder/THIRD_AUDIT_RESULTS.md`, `FOURTH_AUDIT_RESULTS.md`, `FIFTH_AUDIT_RESULTS.md`, `SIXTH_AUDIT_RESULTS.md` and `SEVENTH_AUDIT_RESULTS.md` beside it, with speed before and after, what was not tested and what was left out on purpose. New since the fourth: cursors and a Step button for the graphs, and "Are the steps small enough?" under Analysis. New since the fifth: a light and a dark mode, graphs after 3Blue1Brown, a range for every number (`range.js`), a step that follows the stiffest thing (`stiff.ts`), and black holes that merge. New since the sixth: steps from an energy target (`stepsFor` in `stiff.ts`), near pairs and machines solved apart (`program.ts`), substeps in a hit counted in seconds (`contact.ts`), a plunge for each pair of black holes (`space.js`), and graphs you can zoom, drag, see the whole run of, lay a formula on, and read hits from (`scope.js`, `formula.js`). Touch and phones come last and are optional: the extension cannot run there, so please spend nothing on them. Tests that cut functions out of `scope.js` need its names `INK`, `sign`, `glow`, `hue` and `FONT`.
 
 ## What you can run
 
-- `node check-robots.mjs`, `check-robots-body.mjs`, `check-stuff.mjs`, `check-burn.mjs`, `check-maker.mjs`, `check-pc16.mjs`, `check-parts.mjs`, `check-precise.mjs` and `check-graphs.mjs` in `mechanics-builder/`, and `node check-elements.mjs`, `check-saves.mjs` and `check-molecules.mjs` in `scale-levels/sandbox/`. They need no network.
+- `node check-robots.mjs`, `check-robots-body.mjs`, `check-stuff.mjs`, `check-burn.mjs`, `check-maker.mjs`, `check-pc16.mjs`, `check-parts.mjs`, `check-precise.mjs`, `check-formula.mjs`, `check-crowd.mjs` and `check-graphs.mjs` in `mechanics-builder/`, and `node check-elements.mjs`, `check-saves.mjs` and `check-molecules.mjs` in `scale-levels/sandbox/`. They need no network.
 - The pages need a local web server and the internet (Desmos and KaTeX load from their own sites). If your environment blocks that, say so and review by reading.
 
 ## How to answer

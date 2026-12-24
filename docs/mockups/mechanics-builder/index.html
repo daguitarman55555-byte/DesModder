@@ -871,6 +871,18 @@
         border-bottom: 1px solid var(--line);
         font-size: 12px;
       }
+      /* the bars of energy have no times to move through */
+      #scope.bars
+        header
+        :is(
+          label,
+          [data-do="out"],
+          [data-do="in"],
+          [data-do="marks"],
+          [data-do="live"]
+        ) {
+        display: none;
+      }
       #scope header span {
         flex: 1;
       }
@@ -926,7 +938,7 @@
       }
       .probe {
         display: grid;
-        grid-template-columns: 18px 1fr auto;
+        grid-template-columns: 18px minmax(0, 1fr) auto;
         gap: 1px 6px;
         align-items: center;
         margin-bottom: 7px;
@@ -944,6 +956,13 @@
       }
       .probe b {
         font-weight: 600;
+      }
+      /* a point's quantity is chosen in the list */
+      .probe select {
+        min-width: 0;
+        width: 100%;
+        padding: 2px 4px;
+        font-size: 12px;
       }
       .probe small {
         grid-column: 2 / 4;
@@ -4532,8 +4551,10 @@
     <script src="move.js"></script>
     <script src="assemble.js"></script>
     <script src="../scale-levels/sandbox/save-check.js"></script>
+    <script src="also.js"></script>
     <script src="ease.js"></script>
     <script src="formula.js"></script>
+    <script src="field-probe.js"></script>
     <script src="scope.js"></script>
     <script src="ribbon.js"></script>
   </body>

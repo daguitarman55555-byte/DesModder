@@ -545,7 +545,7 @@ is("a constant has no frequency", numbers([0, 0.3, 2], [7, 7, 7]), {
     D: { name: "D" },
   });
   vm.runInContext(
-    `let list, xy, pair; ${cut("  function stay(next)", "  function drop(p) {")}
+    `let list, xy, pair; const noWayBack = () => {}; ${cut("  function stay(next)", "  function drop(p) {")}
     const go = (from, two, to) => { list = from; xy = two; pair = true; stay(to); return [...xy.map((i) => list[i]?.name), pair].join(); };`,
     c
   );
@@ -570,7 +570,7 @@ is("a constant has no frequency", numbers([0, 0.3, 2], [7, 7, 7]), {
   const p = { d },
     c = vm.createContext({ list: [p], n, T, len: () => n, slot: (i) => i });
   vm.runInContext(
-    `const forget = () => {}; ${cut("  function again() {", "  /** the system was built anew")} again()`,
+    `const forget = () => {}, noWayBack = () => {}; ${cut("  function again() {", "  /** the system was built anew")} again()`,
     c
   );
   is(

@@ -79,6 +79,8 @@ const Scope = (() => {
     aim = null, // choosing where a probe goes
     xy = [0, 1], // which probe goes across, and which up, when one is drawn against another
     marks = null, // the times of the two cursors
+    where = false, // bars of the energy in each part, in place of the graphs
+    reach = 0, // how far those bars go
     held = 0, // the one moved last
     seen = "", // what the last picture was of
     dirty = true,
@@ -170,6 +172,7 @@ const Scope = (() => {
       const p = byId(of.id);
       if (!p) return [];
       const out = [];
+      const own = sys.shares.findIndex((s) => s.part === p.id);
       const body = (id, tag = "") => {
         if (!has(id)) return;
         const m = motion(id);
@@ -205,6 +208,11 @@ const Scope = (() => {
           ]
         );
       });
+      if (own >= 0)
+        out.push(
+          ["ET", "energy of motion", "J", () => P.shares(q, w)[2 * own]],
+          ["EV", "stored energy", "J", () => P.shares(q, w)[2 * own + 1]]
+        );
       if (p.type === "rope") {
         const k = sys.opaque
           .filter((o) => o.kind === "rope")
@@ -230,6 +238,10 @@ const Scope = (() => {
         }
       }
       return out;
+    }
+    if (of.kind === "point") {
+      const r = placeOf(of);
+      return r ? Fields.offers(...r) : [];
     }
     if (of.kind === "wire") {
       const net = () => ckt.at?.get(of.id)?.n?.[of.pin];
@@ -319,10 +331,16 @@ const Scope = (() => {
       : null;
   };
   const same = (a, b) => a.kind === b.kind && a.id === b.id && a.pin === b.pin;
+  /** a place on the plane is written into its name */
+  const placeOf = (of) => {
+    const r = String(of.id).split(" ").map(Number);
+    return r.length === 2 && r.every(Number.isFinite) ? r : null;
+  };
   /** what it is on, in words */
   function whose(of) {
     if (of.kind === "whole") return "all machines";
     if (of.kind === "wire") return "wire";
+    if (of.kind === "point") return `at (${(placeOf(of) ?? []).join(", ")})`;
     if (of.kind === "formula") return "formula";
     if (of.kind === "part") {
       const p = byId(of.id);
@@ -335,17 +353,20 @@ const Scope = (() => {
   }
 
   // ---------------------------------------------------------------- probes
-  function put(of, key, { quiet } = {}) {
+  function put(of, key, { quiet, instead } = {}) {
     if (list.some((p) => p.key === key && same(p.of, of))) return;
-    if (list.length >= MOST)
+    if (instead === undefined && list.length >= MOST)
       return toast(`${MOST} probes are the most at one time.`);
     const o = offers(of).find((x) => x[0] === key);
     if (!o) return;
-    const free = COLOURS.find((c) => !list.some((p) => p.colour === c));
+    const free =
+      list[instead]?.colour ??
+      COLOURS.find((c) => !list.some((p) => p.colour === c));
     const d = new Float64Array(KEEP).fill(NaN);
     T ??= new Float64Array(KEEP);
     old.T ??= new Float64Array(OLD + 1);
-    list.push({
+    noWayBack();
+    list.splice(instead ?? list.length, instead === undefined ? 0 : 1, {
       of,
       key,
       name: o[1],
@@ -376,6 +397,7 @@ const Scope = (() => {
   }
   /** fewer probes: the two that are drawn one against the other stay those two */
   function stay(next) {
+    noWayBack();
     const two = xy.map((i) => list[i]);
     list = next;
     const [across, up] = two.map((p) => list.indexOf(p));
@@ -430,8 +452,81 @@ const Scope = (() => {
       if (p.row) p.row.textContent = "no reading";
     }
   };
+  /**
+   * Clear, and a way back for a while. Everything read goes aside as it is and new room is made; if it
+   * is asked for again, what was read in between is put after it, for no step was missed.
+   */
+  let aside = null;
+  const fresh = (x) => new x.constructor(x.length);
+  function setAside() {
+    if (n < 2 || !list.length) return;
+    aside = {
+      n,
+      last,
+      hits,
+      marks,
+      T,
+      old: { ...old },
+      list,
+      had: list.map((p) => ({ ...p, o: { ...p.o } })),
+    };
+    T = fresh(T);
+    if (old.T) old.T = fresh(old.T);
+    for (const p of list) {
+      for (const k of ["d", "lo", "hi", "sum", "sum2"]) p[k] = fresh(p[k]);
+      p.o = Object.fromEntries(
+        Object.entries(p.o).map(([k, x]) => [k, fresh(x).fill(NaN)])
+      );
+    }
+    act("wipe").textContent = "Undo";
+    act("wipe").title = "bring back what was cleared";
+    aside.timer = setTimeout(noWayBack, 15000);
+  }
+  function noWayBack() {
+    if (!aside) return;
+    clearTimeout(aside.timer);
+    aside = null;
+    act("wipe").textContent = "Clear";
+    act("wipe").title = "";
+  }
+  function bringBack() {
+    const a = aside,
+      now = {
+        n,
+        T,
+        hits,
+        last,
+        d: list.map((p) => p.d),
+        k: list.map((p) => [p.k, p.t, p.v]),
+      },
+      from = Math.max(0, n - KEEP);
+    noWayBack();
+    ({ n, last, marks, T, old } = a);
+    list.forEach((p, i) => Object.assign(p, a.had[i], { row: p.row }));
+    // the first reading of the new ones may be the last of the old, read twice
+    for (let i = from; i < now.n; i++) {
+      const s = i % KEEP;
+      if (now.T[s] <= last) continue;
+      const k = n % KEEP;
+      T[k] = last = now.T[s];
+      list.forEach((p, j) => (p.d[k] = now.d[j][s]));
+      n++;
+    }
+    if (now.n)
+      list.forEach((p, j) => {
+        [p.k, p.t, p.v] = now.k[j];
+        p.k += n - now.n;
+      });
+    hits = [...a.hits, ...now.hits];
+    dirty = true;
+    act("marks").classList.toggle("on", !!marks);
+    act("marks").setAttribute("aria-pressed", !!marks);
+    store();
+    live();
+  }
   /** a new run: the one before stays, pale, behind it */
   function again() {
+    noWayBack();
     if (n > 20)
       for (const p of list) {
         const t = [],
@@ -515,6 +610,7 @@ const Scope = (() => {
     if (!list.length) E.impact.log = null; // nobody listens
     if (!list.length || !Number.isFinite(t)) return;
     if (t < last - ulps()) again();
+    if (aside && t < aside.last - ulps()) noWayBack(); // the clock was set back in between
     // times only go up: a moment read twice keeps the later reading
     era++;
     const twice = n && t <= last;
@@ -538,6 +634,7 @@ const Scope = (() => {
         e: s.hit?.e ?? s.e,
         a: s.part,
         b: s.other,
+        m: s.m,
       });
       if (hits.length > 6000) hits.splice(0, 1000);
     }
@@ -554,7 +651,7 @@ const Scope = (() => {
     last = t;
     T[0] = t;
     for (const p of list)
-      p.d[0] = p.of.kind === "part" || p.of.kind === "whole" ? value(p) : NaN;
+      p.d[0] = ["part", "whole", "point"].includes(p.of.kind) ? value(p) : NaN;
     for (const p of list) if (p.of.kind === "formula") p.d[0] = value(p);
     n = 1;
   }
@@ -1007,7 +1104,7 @@ const Scope = (() => {
     <button data-do="own" aria-expanded="false" title="draw a formula of the time beside what is measured">+ Formula</button>
     <label>width <select data-do="span"></select></label>
     <label title="each sweep starts where the first probe's value rises through its middle, so a repeating curve stands still"><input type="checkbox" data-do="still"> hold still</label>
-    <label title="a phase plot: one probe over another, instead of over time"><input type="checkbox" data-do="pair"> one against the other</label>
+    <label title="a phase plot: one probe over another, instead of over time"><input type="checkbox" data-do="pair"> phase plot</label>
     <label data-xy>up <select data-do="up" aria-label="the probe that goes up"></select></label>
     <label data-xy>across <select data-do="across" aria-label="the probe that goes across"></select></label>
     <span></span>
@@ -1015,6 +1112,7 @@ const Scope = (() => {
     <button data-do="out" aria-label="Zoom out" title="show more time (or the wheel on the graph)">−</button>
     <button data-do="in" aria-label="Zoom in" title="show less time (or the wheel on the graph; on the numbers at the left, or with Shift, it zooms the values)">+</button>
     <button data-do="marks" aria-pressed="false" title="two times on the graph: how far apart they are, and how much each reading changed between them">Cursors</button>
+    <button data-do="where" aria-pressed="false" title="how much energy each part of the machines has now: of motion, and stored in height, springs and magnets">Energy</button>
     <button data-do="csv" title="save every reading still kept, for a spreadsheet. The newest 180,000 are; of older ones only their lowest and highest. Saving the system saves the probes, not their readings.">Save</button>
     <button data-do="wipe">Clear</button>
     <button data-do="shut" aria-label="Close the graphs">×</button></header>
@@ -1118,6 +1216,8 @@ const Scope = (() => {
   act("up").onchange = (e) => ((xy[1] = +e.target.value), (dirty = true));
   act("shut").onclick = () => show(false);
   act("wipe").onclick = () => {
+    if (aside) return bringBack();
+    setAside();
     forget();
     marks = null;
     act("marks").classList.remove("on");
@@ -1127,7 +1227,10 @@ const Scope = (() => {
   act("add").onclick = () => {
     aim = aim ? null : { at: null };
     act("add").classList.toggle("on", !!aim);
-    if (aim) toast("Press the part or the wire to measure. Esc: never mind.");
+    if (aim)
+      toast(
+        "Press a part, a wire or an empty place to measure there. Esc: never mind."
+      );
   };
   const form = box.querySelector("form"),
     entry = form.querySelector("input"),
@@ -1293,6 +1396,21 @@ const Scope = (() => {
   button.onclick = () => show(!on);
   $("collide").after(button);
 
+  /** a point has no panel, so what is read there is chosen in the list */
+  function choice(p) {
+    const s = el("select");
+    s.setAttribute("aria-label", "what is read here");
+    for (const [k, name] of offers(p.of))
+      s.append(new Option(`${p.whose}: ${name}`, k, false, k === p.key));
+    s.onchange = () => {
+      const o = offers(p.of).find((x) => x[0] === s.value),
+        i = list.indexOf(p);
+      if (!o || list.some((x) => x.key === o[0] && same(x.of, p.of)))
+        return drawList();
+      put(p.of, o[0], { quiet: true, instead: i });
+    };
+    return s;
+  }
   function drawList() {
     dirty = true;
     rows.replaceChildren();
@@ -1304,7 +1422,7 @@ const Scope = (() => {
       const p = el(
         "p",
         "note",
-        "Press “+ Probe”, then a part or a wire. Or choose a part and look under “Measure” in its panel."
+        "Press “+ Probe”, then a part, a wire, or an empty place to read the fields and the air there. Or choose a part and look under “Measure” in its panel."
       );
       const e = el("button", "", "Energy of the machines");
       e.title =
@@ -1318,7 +1436,10 @@ const Scope = (() => {
     list.forEach((p, i) => {
       const r = el("div", "probe"),
         dot = el("i"),
-        name = el("b", "", `${p.whose}: ${p.name}`),
+        name =
+          p.of.kind === "point"
+            ? choice(p)
+            : el("b", "", `${p.whose}: ${p.name}`),
         x = el("button", "", "×"),
         num = el("small");
       dot.style.background = hue(p);
@@ -1560,6 +1681,7 @@ const Scope = (() => {
         cv.clientHeight,
         devicePixelRatio,
         Look.dark,
+        where && `${t} ${sys.shares.length} ${playing}`,
         marks,
         mouse,
         ...list.map((p) => p.k),
@@ -1573,6 +1695,7 @@ const Scope = (() => {
     dirty = false;
     const [W, H] = size();
     INK = Look.dark ? BLACK : WHITE;
+    if (where) return drawWhere(W, H);
     if (!list.length || n < 2) {
       c.fillStyle = INK.number;
       c.fillText(
@@ -1923,7 +2046,10 @@ const Scope = (() => {
           ? whose({ kind: "part", id: p.id })
           : "a wall";
     };
-    const text = `${name(near.a)} meets ${name(near.b)} at ${say(near.v, "m/s")} and keeps ${short(+near.e.toFixed(3))} of it, ${short(+near.t.toFixed(4))} s`,
+    const words = `${name(near.a)} meets ${name(near.b)} at ${say(near.v, "m/s")} and keeps ${short(+near.e.toFixed(3))} of it, ${short(+near.t.toFixed(4))} s`,
+      // in the push along the line of the hit: ½mv²(1 − e²), m being what the two are to each other
+      gone = 0.5 * near.m * near.v ** 2 * (1 - near.e ** 2),
+      text = gone > 0 ? `${words}: about ${say(gone, "J")} lost` : words,
       left = X(near.t) > (L + W) / 2;
     c.textAlign = left ? "right" : "left";
     c.lineWidth = 4;
@@ -1931,6 +2057,131 @@ const Scope = (() => {
     c.strokeText(text, X(near.t) + (left ? -6 : 6), y - 9);
     c.fillStyle = INK.text;
     c.fillText(text, X(near.t) + (left ? -6 : 6), y - 9);
+  }
+  /**
+   * The energy in each part: what it brought to T and to V, which add up to them. Only changes of V
+   * mean something, so V is counted from the least that part has had since the view was opened or the
+   * clock went back. What is left belongs to no single part: magnets that pull each other, ropes that
+   * stretch, what is pressed, a rotor in the circuit.
+   */
+  let least = new Map(),
+    seenAt = 0;
+  function parted() {
+    if (!N.n) return [];
+    if (t < seenAt || least.sys !== sys) {
+      least = new Map();
+      least.sys = sys;
+      reach = 0;
+    }
+    seenAt = t;
+    const e = P.shares(q, w),
+      all = sys.shares.map((s, i) => ({
+        id: s.part,
+        name: whose({ kind: "part", id: s.part }),
+        T: e[2 * i],
+        V: e[2 * i + 1],
+      })),
+      between = N.E(q, w, w, N.p) - all.reduce((sum, r) => sum + r.T + r.V, 0),
+      size = all.reduce((sum, r) => sum + Math.abs(r.T) + Math.abs(r.V), 0);
+    if (Math.abs(between) > 1e-9 * Math.max(size, 1e-9))
+      all.push({ id: "", name: "shared", T: 0, V: between });
+    for (const r of all) {
+      const low = Math.min(r.V, least.get(r.id) ?? Infinity);
+      least.set(r.id, low);
+      r.V -= low;
+    }
+    return all;
+  }
+  function drawWhere(W, H) {
+    let all = parted();
+    if (!all.length) {
+      c.fillStyle = INK.number;
+      c.fillText(
+        "No machine here. Bars, circuits, water and robots are not in these bars.",
+        16,
+        24
+      );
+      return;
+    }
+    const deep = Math.max(1, Math.floor((H - 44) / 22)),
+      columns = Math.max(
+        1,
+        Math.min(Math.floor(W / 290), Math.ceil(all.length / deep))
+      ),
+      room = columns * deep;
+    if (all.length > room) {
+      // the largest, in their own order, and the others together
+      const size = (r) => r.T + r.V,
+        big = new Set(
+          [...all].sort((a, b) => size(b) - size(a)).slice(0, room - 1)
+        ),
+        rest = { T: 0, V: 0, name: `${all.length - room + 1} others` };
+      for (const r of all)
+        if (!big.has(r)) {
+          rest.T += r.T;
+          rest.V += r.V;
+        }
+      all = [...all.filter((r) => big.has(r)), rest];
+    }
+    const most = Math.max(1e-12, ...all.flatMap((r) => [r.T, r.V])),
+      step = 10 ** Math.floor(Math.log10(most)),
+      nice = [1, 2, 5, 10].find((k) => k * step >= most) * step;
+    // it grows at once, and shrinks only when far too long
+    if (!(reach >= nice) || reach > 20 * nice) reach = nice;
+    const wide = W / columns,
+      tall = Math.min(34, (H - 44) / Math.min(deep, all.length)),
+      motion = Look.dark ? ON_BLACK[0] : COLOURS[0],
+      stored = Look.dark ? ON_BLACK[1] : COLOURS[1],
+      long = wide - 112 - 84;
+    let x = 12;
+    c.textAlign = "left";
+    for (const [col, words] of [
+      [motion, "of motion"],
+      [stored, "stored, above the least so far"],
+    ]) {
+      c.fillStyle = col;
+      c.fillRect(x, 6, 10, 8);
+      c.fillStyle = INK.text;
+      c.fillText(words, x + 15, 14);
+      x += 32 + c.measureText(words).width;
+    }
+    const books = `turned to heat ${say(Wloss, "J")} · put in ${say(Win, "J")}`;
+    c.fillStyle = INK.number;
+    if (x + c.measureText(books).width < W) c.fillText(books, x + 4, 14);
+    for (let j = 0; j < columns; j++) {
+      const from = j * wide + 112;
+      c.textAlign = "center";
+      for (const k of [0, 0.5, 1]) {
+        c.fillStyle = k ? INK.grid : INK.axis;
+        c.fillRect(from + k * long, 20, 1, H - 40);
+        c.fillStyle = INK.number;
+        c.fillText(
+          `${say(k * reach, "").trim()}${k === 1 ? " J" : ""}`,
+          from + k * long,
+          H - 6
+        );
+      }
+    }
+    const h = Math.min(11, tall * 0.4);
+    all.forEach((r, i) => {
+      const from = Math.floor(i / deep) * wide + 112,
+        mid = 22 + (i % deep) * tall + tall / 2;
+      c.textAlign = "right";
+      c.fillStyle = INK.text;
+      // a long name keeps its number, which is what tells it from the others
+      let name = r.name;
+      const [, words, no] = /^(.*?)( \d+)?$/.exec(name);
+      for (let k = words.length; k > 3 && c.measureText(name).width > 100; k--)
+        name = `${words.slice(0, k).trimEnd()}…${no ?? ""}`;
+      c.fillText(name, from - 8, mid + 4, 104);
+      c.fillStyle = motion;
+      c.fillRect(from, mid - h, (r.T / reach) * long, h - 1);
+      c.fillStyle = stored;
+      c.fillRect(from, mid, (r.V / reach) * long, h - 1);
+      c.fillStyle = INK.text;
+      c.fillText(say(r.T + r.V, "J"), from + long + 78, mid + 4, 74);
+    });
+    c.textAlign = "left";
   }
   /** the two cursors, and the time between them */
   function drawMarks(W, H, t0, t1) {
@@ -2210,6 +2461,15 @@ const Scope = (() => {
       Math.min(last, by > 0 ? Math.max(t, next) : Math.min(t, next))
     );
   });
+  act("where").onclick = () => {
+    where = !where;
+    reach = 0;
+    act("where").setAttribute("aria-pressed", where);
+    act("where").classList.toggle("on", where);
+    box.classList.toggle("bars", where);
+    least = new Map();
+    dirty = true;
+  };
   act("marks").onclick = () => {
     if (marks) marks = null;
     else {
@@ -2233,6 +2493,7 @@ const Scope = (() => {
       return p && (posOf(p.id) ?? posOf(`${p.id}:a`) ?? posOf(p.parent));
     }
     if (of.kind === "wire") return of.at;
+    if (of.kind === "point") return placeOf(of);
     const c0 = of.kind === "comp" && comp(of.id);
     return c0
       ? (Frames.motion(c0) ?? Robots.motion(c0) ?? [c0.x, c0.y]).slice(0, 2)
@@ -2252,6 +2513,41 @@ const Scope = (() => {
     });
     octx.save();
     octx.setLineDash([]);
+    const points = new Set(
+      list.filter((p) => p.of.kind === "point").map((p) => p.of.id)
+    );
+    for (const id of points) {
+      const r = placeOf({ id }),
+        [x, y] = m.px(...r);
+      octx.strokeStyle = "#1a202c";
+      octx.lineWidth = 1;
+      octx.beginPath();
+      for (const [a, b] of [
+        [7, 0],
+        [0, 7],
+      ]) {
+        octx.moveTo(x - a, y - b);
+        octx.lineTo(x + a, y + b);
+      }
+      octx.stroke();
+      for (const [a, b, colour] of Fields.arrows(...r)) {
+        const k = 36 / Math.hypot(a, b),
+          X = x + a * k,
+          Y = y - b * k,
+          h = Math.atan2(Y - y, X - x);
+        octx.strokeStyle = octx.fillStyle = colour;
+        octx.lineWidth = 2;
+        octx.beginPath();
+        octx.moveTo(x, y);
+        octx.lineTo(X, Y);
+        octx.stroke();
+        octx.beginPath();
+        octx.moveTo(X + 5 * Math.cos(h), Y + 5 * Math.sin(h));
+        for (const s of [2.5, -2.5])
+          octx.lineTo(X + 5 * Math.cos(h + s), Y + 5 * Math.sin(h + s));
+        octx.fill();
+      }
+    }
     octx.lineWidth = 1.5;
     octx.font = "bold 10px system-ui, sans-serif";
     octx.textAlign = "center";
@@ -2300,8 +2596,13 @@ const Scope = (() => {
     if (c0) return { kind: "comp", id: prefix() + c0.id };
     const p = !ckt.path.length && hit(e);
     if (p) return { kind: "part", id: p.id };
-    const W = wireNear(e, 10);
-    return W ? wireOf(W, toMath(e)) : null;
+    const W = wireNear(e, 10),
+      m = toMath(e);
+    if (W) return wireOf(W, m);
+    // nothing there but the fields and the air
+    const u = 10 ** Math.floor(Math.log10((view[1] - view[0]) / 200)),
+      r = (v) => +(Math.round(v / u) * u).toPrecision(8);
+    return { kind: "point", id: `${r(m.x)} ${r(m.y)}` };
   }
   const wireOf = (W, m) => {
     // the wire's voltage is that of the pin at its end; a joint in the wire is one too
@@ -2320,7 +2621,6 @@ const Scope = (() => {
       e.stopPropagation();
       e.preventDefault();
       const of = under(e);
-      if (!of) return toast("There is nothing to measure there.");
       aim = null;
       act("add").classList.remove("on");
       start(of);
@@ -2404,7 +2704,7 @@ const Scope = (() => {
       state[`${p.id}:x`] = { q: 1, w: 0 };
       presetNote = {
         title: "A spring and its graphs",
-        html: String.raw`<ul><li>A mass of 1 kg on a spring of 4 N/m, let go 1 m from rest: $x=\cos 2t$, $v=-2\sin 2t$, and the energy stays 2 J</li><li>The place, the speed and the energies are read after every step of the motion</li><li>Tick “one against the other” to see the speed over the place: a closed ellipse, since nothing is lost</li><li>Give the spring some damping, and the ellipse winds in. The run before stays behind it, pale</li></ul>`,
+        html: String.raw`<ul><li>A mass of 1 kg on a spring of 4 N/m, let go 1 m from rest: $x=\cos 2t$, $v=-2\sin 2t$, and the energy stays 2 J</li><li>The place, the speed and the energies are read after every step of the motion</li><li>Tick “phase plot” to see the speed over the place: a closed ellipse, since nothing is lost</li><li>Give the spring some damping, and the ellipse winds in. The run before stays behind it, pale</li></ul>`,
       };
       later(() => {
         wide(10);
@@ -2462,12 +2762,20 @@ const Scope = (() => {
       if (on && ++skip % 2) draw();
     },
     chosen,
+    whose,
     show,
     under,
     numbers: () => list.map((p) => numbers(p, 0, len())),
     csv,
+    count: () => n,
+    /** what the first probe has read, for the checks */
+    readings: () => ({
+      t: Array.from({ length: len() }, (_, i) => T[slot(i)]),
+      x: Array.from({ length: len() }, (_, i) => list[0].d[slot(i)]),
+    }),
     /** all of it as it is now; what comes back puts it there again */
     hold() {
+      noWayBack();
       const was = { list, n, last, on, span, still, pair, xy, high, marks },
         times = T?.slice(),
         long = { ...old, T: old.T?.slice() };

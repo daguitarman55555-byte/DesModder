@@ -328,14 +328,23 @@ const Ease = (() => {
       if (no) return `This file is damaged at the level “${k}”: ${no}.`;
     }
     // what holds it together: a place for each thing named, and equations that can be written
-    const ids = new Set(ps.map((p) => p.id)),
+    const host = (id) => String(id).split(":")[0], // “p2:a” is the block on side a of the pulley p2
+      ids = new Set(ps.map((p) => p.id)),
       st = JSON.parse(d.state);
     if (ids.size !== ps.length || ps.some((p) => typeof p.id !== "string"))
       return "This file is damaged: two of its parts have one name.";
     for (const p of ps)
       for (const o of [p.parent, p.other])
-        if (o && !ids.has(o))
+        if (o && !ids.has(host(o)))
           return "This file is damaged: a part hangs on one that is not in it.";
+    // each hangs on another, and the last on none
+    const by = new Map(ps.map((q) => [q.id, q]));
+    for (const p of ps) {
+      let n = 0;
+      for (let q = p; q; q = q.parent && by.get(host(q.parent)))
+        if (++n > ps.length)
+          return "This file is damaged: parts hang on one another in a ring.";
+    }
     for (const s of Object.values(st))
       if (!number(s?.q) || !number(s?.w))
         return "This file is damaged: a place or a speed is not a number.";
@@ -345,11 +354,29 @@ const Ease = (() => {
       return "This file is damaged.";
     for (const s of sheets) {
       const has = new Set(s.comps.map((q) => q.id));
+      if (has.size !== s.comps.length)
+        return "This file is damaged: two of its parts have one name.";
       if (
         !Array.isArray(s.wires) ||
         s.wires.some((W) => !has.has(W?.[0]?.[0]) || !has.has(W?.[1]?.[0]))
       )
         return "This file is damaged: a wire ends at nothing.";
+      // a wire to a pin that is not there would be left out of the sums without a word
+      const kind = new Map(s.comps.map((q) => [q.id, q]));
+      for (const [id, k] of s.wires.flatMap((W) => W.slice(0, 2))) {
+        const q = kind.get(id),
+          pins = q.type === "chip" ? null : Circuit.pinsOf(q);
+        if (!Number.isInteger(k) || k < 0 || (pins && k >= pins.length))
+          return `This file is damaged: a wire goes to pin ${k}, which “${Circuit.PARTS[q.type].name}” does not have.`;
+      }
+      for (const q of s.comps) {
+        const known = Circuit.PARTS[q.type].props ?? {};
+        for (const [k, v] of Object.entries(q.props ?? {}))
+          if (known[k] && typeof known[k].def === "number" && !number(v))
+            return `This file is damaged: “${known[k].label}” is not a number.`;
+        if (!number(q.x) || !number(q.y))
+          return "This file is damaged: a place is not a number.";
+      }
     }
     E.program(E.derive(modern(ps), d.env.g, { ...env, ...d.env }));
     return "";
@@ -533,10 +560,10 @@ const Ease = (() => {
   function things() {
     const out = [];
     for (const [k, v] of Object.entries(E.PARTS))
-      out.push([v.name, "machine", (m) => place(k, m)]);
+      out.push([v.name, "machine", (m) => place(k, m), ALSO[k]]);
     for (const [k, v] of Object.entries(Circuit.PARTS))
       if (v.group && v.name && !v.hidden && k !== "chip" && k !== "label")
-        out.push([v.name, v.group, (m) => placeCircuit(k, m)]);
+        out.push([v.name, v.group, (m) => placeCircuit(k, m), ALSO["c:" + k]]);
     for (const n of ckt.defs.keys())
       out.push([n, "your chips", (m) => placeCircuit("chip:" + n, m)]);
     for (const n of Object.keys(PRESETS))
@@ -571,7 +598,10 @@ const Ease = (() => {
       const words = inp.value.toLowerCase().split(/\s+/).filter(Boolean);
       shown = words.length
         ? all
-            .map((t) => [score(t[0], t[1], words), t])
+            .map((t) => [
+              score(t[0], t[3] ? `${t[1]} ${t[3]}` : t[1], words),
+              t,
+            ])
             .filter((t) => t[0] > 0)
             .sort((p, q) => q[0] - p[0])
             .slice(0, 9)
@@ -997,6 +1027,7 @@ const Ease = (() => {
     add,
     open,
     whole,
+    wrong,
     fit,
     copy,
     paste,

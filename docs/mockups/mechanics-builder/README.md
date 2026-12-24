@@ -405,7 +405,7 @@ length, voltage, current, power, temperature, turning, and the energies of all m
   on straight lines. What is worked out once a picture (water, gas) says so, and so do the others, in the list and in the CSV.
   Where nothing was read there is a gap: nothing is made up before the first reading or across a missing one.
 - **Views.** Over time, one lane for each unit; **hold still**, a sweep that starts where the first
-  probe rises through its middle; **one against the other**, for phase portraits. After Reset the run
+  probe rises through its middle; **phase plot**, one probe over another. After Reset the run
   before stays behind, pale. Choose which probe goes up and which across. Point at a graph to read it. **CSV**
   gives every reading still kept. Drag the top edge, or use the arrow keys on it, for the height.
 - **Numbers.** Over exactly the time that is shown, cut between readings where its edges fall. Mean and rms
@@ -414,12 +414,22 @@ length, voltage, current, power, temperature, turning, and the energies of all m
   there were readings. "Now" is the last reading in the picture; when that is an older one, its time is given.
 - **Velocity** of a machine part is (∂r/∂q)·q̇, differentiated by formula.
 - **The energies** are those of the machines in one set of equations: not circuits, water, gas, bars or robots.
-- **Kept:** the last 180,000 readings, about a minute at the finest steps. Older ones go. Saving a system
-  saves its probes, not what they read.
+- **Moving about.** The wheel goes in and out of time; on the numbers at the left, or with Shift, of the
+  values. A drag moves along. **Now**, or a double click, goes back to the latest, at the width that was picked.
+- **Kept:** the last 180,000 readings, and of all older ones the lowest and highest of each stretch, so that
+  **whole run** shows everything since the start in the same memory. Where it changes from one to the other the
+  graph has a dashed line. Saving a system saves its probes, not what they read.
+- **+ Formula** (`formula.js`) draws a function of t, or of the probes by number: `1.2 - 4.905t^2`, `p1 - p2`.
+  It reads the words itself and never runs them as a program. `node check-formula.mjs`.
+- **Marks** at the foot of the graph are hits above 0.05 m/s. Point at one: what met what, how fast, and the
+  share of the speed it kept.
 - **Cursors** puts two times, A and B, on the graph. Drag them, or use the arrow keys. Every probe then says how much it changed between them and how fast on average, and says so if readings are missing between.
 - **Step**, or the full stop key, moves everything on by 10 ms and stops.
 - **Look**: after 3Blue1Brown's films, on black in dark mode and on white in light mode. A cursor stands on a reading, never between two.
 - **Are the steps small enough?** (under Analysis) runs the machines from now with the page's step, half of it and a quarter, beside the page. It gives an error only where halving makes the difference about 16 times smaller, as it must for this method, and where nothing touched, slipped or went slack. Elsewhere it gives only the difference it saw.
+- **+ Probe** on an empty place (`field-probe.js`) reads what is felt there: E⃗ and B⃗ with their arrows, the air, or the pressure in a tank.
+- **Energy** shows bars of what each part holds: ½mv² and what is stored above the least so far. What belongs to no one part (magnets, ropes, contacts) has a row of its own.
+- **Clear** turns into **Undo** for 15 s.
 - **Checked.** `node check-graphs.mjs`: the numbers against closed forms. 1 kg on 4 N/m against x = cos 2t: 6×10⁻¹⁴ m off after 9 s, frequency right to 10 digits.
   A capacitor of 400 µF filling through 1000 Ω: 2 µV off. A robot's wheel: its velocity adds up to its
   way to 5 digits. 4000 steps of the exam cart with 8 probes end in the same bits as without.
@@ -428,7 +438,8 @@ length, voltage, current, power, temperature, turning, and the energies of all m
 
 - One button by the levels (`../scale-levels/look.js`). Everything is drawn once, in ink on white; in dark the page turns it. A colour that has to be seen as it is goes through `Look.own`, a picture through `Look.picture`.
 - **Every property has a range** (`range.js`): its own, or that of its unit. A value outside is brought back and the page says so. Files are treated the same.
-- **The step follows the machine** (`stiff.ts`): 2880 a second, and 12 for each radian or decay of the fastest thing in it when that needs more.
+- **The step follows the machine** (`stiff.ts`): small enough that the fastest swing in it loses at most a ten-thousandth of its energy a minute. Where that is more work than a picture has time for, the sheet's clock slows down and says so; where it is out of reach it stops and says why.
+- **Large builds** (`program.ts`): the distance of every pair of bodies is asked only now and then, and at each step only that of the pairs that could meet before the next time. Machines that do not hang together are solved apart. `node check-crowd.mjs` compares this with asking every pair, bit for bit.
 - The least bounce is 0.01: below that the damping of a hit has no end.
 
 ## Files
@@ -746,3 +757,9 @@ screen: five examples on one page run at 55 frames a second. Ten run at 27, up f
 made the difference: light as above, only the circuits that hold a lamp or a hot bar are
 factored again, and a levitating magnet feels its images by the exact dipole force instead
 of six fields.
+
+## Known answers
+
+`node check-answers.mjs` and `node check-page.cjs http://localhost:8766/` build textbook problems and compare them with
+the formula. `node check-files.cjs http://localhost:8766/` saves and opens every example, and damages a file in nine ways.
+Other words for parts, for the search only, are in `also.js`.

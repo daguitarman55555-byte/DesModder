@@ -4380,6 +4380,7 @@ var MechEngine = (() => {
     const Vg = [];
     const Dp = [];
     const extra = [];
+    const shares = [];
     const Vpieces = [];
     const Dpieces = [];
     const Lextra = [];
@@ -4521,6 +4522,7 @@ var MechEngine = (() => {
     };
     for (const part of parts) {
       const k = number.get(part.id);
+      const had = [T.length, V.length];
       switch (part.type) {
         case "anchor":
           pos.set(part.id, [num(part.props.x), num(part.props.y)]);
@@ -5314,6 +5316,12 @@ var MechEngine = (() => {
           break;
         }
       }
+      if (T.length > had[0] || V.length > had[1])
+        shares.push({
+          part: part.id,
+          T: add2(...T.slice(had[0])),
+          V: add2(...V.slice(had[1])),
+        });
     }
     const rank = /* @__PURE__ */ new Map();
     const order = /* @__PURE__ */ new Map();
@@ -6169,6 +6177,7 @@ var MechEngine = (() => {
       number,
       T: Te,
       V: Ve,
+      shares: shares.map((s) => ({ ...s, V: dropConstants(s.V, coords) })),
       Vgrav: dropConstants(add2(...Vg), coords),
       D: De,
       L: Le,
@@ -7261,6 +7270,18 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       "q,w,p,out",
       (i) => `out[${i}]`
     );
+    let shareFn = null;
+    const shareOut = new Float64Array(2 * sys.shares.length);
+    const shares = (q, w) => {
+      shareFn ??= compileMany(
+        sys,
+        sys.shares.flatMap((s) => [s.T, s.V]),
+        "q,w,p,out",
+        (i) => `out[${i}]`
+      );
+      shareFn(q, w, p, shareOut);
+      return shareOut;
+    };
     const forceFn = compileMany(
       sys,
       sys.force,
@@ -7653,6 +7674,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
           winchTerms(FA, s, q, w, null, v);
           return v;
         }),
+      shares,
       accel: accel2,
       rk4: rk42,
       p,

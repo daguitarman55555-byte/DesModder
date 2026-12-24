@@ -446,6 +446,58 @@ const Ribbon = (() => {
   }
 
   // ---------------------------------------------------------------- the search
+  const nameOf = (t) =>
+    (t.classList.contains("cpart") ? "c:" : "") + t.dataset.part;
+  /** what was placed last comes first, without its other copies; six are enough */
+  let lately = Array.isArray(kept.lately) ? kept.lately : [];
+  const used = (name) => {
+    lately = [name, ...lately.filter((x) => x !== name)].slice(0, 6);
+    keep({ lately });
+  };
+  {
+    const one = place,
+      two = placeCircuit;
+    place = (type, m) => {
+      used(type);
+      return one(type, m);
+    };
+    placeCircuit = (type, m) => {
+      used("c:" + type);
+      return two(type, m);
+    };
+  }
+  /** nothing typed yet: what was used lately, and what can be joined to the part that is chosen */
+  function start() {
+    const tiles = [...shelf.querySelectorAll(".part")],
+      host = selected && parts.find((p) => p.id === selected),
+      row = (words, list) => {
+        if (!list.length) return;
+        const r = el("div", "tiles");
+        r.append(...list.map(twin));
+        gallery.append(el("b", "", words), r);
+      };
+    gallery.hidden = false;
+    gallery.replaceChildren();
+    row(
+      "Used lately",
+      lately.map((n) => tiles.find((t) => nameOf(t) === n)).filter(Boolean)
+    );
+    if (host)
+      row(
+        `Can be joined to ${Scope.whose({ kind: "part", id: host.id })}`,
+        tiles.filter(
+          (t) =>
+            !t.classList.contains("cpart") &&
+            Joints.find(
+              t.dataset.part,
+              posOf(host.id),
+              (h) => h === host
+            )?.on.includes(host)
+        )
+      );
+    if (!gallery.children.length) gallery.hidden = true;
+  }
+  find.onfocus = () => find.value.trim() || start();
   function found(text) {
     const words = text.toLowerCase().split(/\s+/).filter(Boolean),
       best = (list, name, group) =>
@@ -457,7 +509,8 @@ const Ribbon = (() => {
     const tiles = best(
         [...shelf.querySelectorAll(".part")],
         (t) => t.dataset.name,
-        (t) => `${t.title} ${t.closest(".rg").lastElementChild.textContent}`
+        (t) =>
+          `${t.title} ${t.closest(".rg").lastElementChild.textContent} ${ALSO[nameOf(t)] ?? ""}`
       ).slice(0, 24),
       ex = best(
         SETS.flatMap(([s, l]) => l.map((n) => [n, s])),
@@ -491,11 +544,16 @@ const Ribbon = (() => {
     find.blur();
     showGallery(false);
   }
-  find.oninput = () => showGallery(!!find.value.trim(), find.value.trim());
+  find.oninput = () => {
+    const words = find.value.trim();
+    showGallery(!!words, words);
+    if (!words) start();
+  };
   find.onkeydown = (e) => {
     if (e.key === "Escape") endFind();
     else if (e.key === "Enter") {
-      gallery.querySelector(".part, .card, .primary")?.click();
+      if (find.value.trim())
+        gallery.querySelector(".part, .card, .primary")?.click();
       endFind();
     } else if (e.key === "ArrowDown") {
       gallery.querySelector(".part, .card, .primary")?.focus();

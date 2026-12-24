@@ -1,0 +1,73 @@
+# Seventh review: what was done
+
+Run on 23 December 2026. Before: `83a18e94`. After: the commit that adds this file.
+
+## What the review found
+
+| Finding                                                     | Before                                                     | Now                                                                                                                                                         |
+| ----------------------------------------------------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P0: a stiff spring loses or gains energy, with no word      | the rate stopped at a ceiling while the spring got stiffer | the rate follows the fastest swing with no jump in it. If it does not fit in a picture the sheet slows down and says so; beyond reach it stops and says why |
+| P0: 518400 and 518401 N/m treated differently               | 1.9 % and 0.008 % lost in 2 s                              | one formula (`stepsFor`), for at most 10⁻⁴ of the energy a minute                                                                                           |
+| P0: a plunge moves the wrong pair of black holes            | one record, and "the closest pair" chosen again each time  | each pair has its own plunge and its own books; two at once, and one hole taken away in the middle, are tried                                               |
+| P0: stiffness far from the origin                           | the small shift was rounded away                           | the shift that really happened is what is divided by                                                                                                        |
+| P1: a speed that was not the motion shown, during a plunge  | only the sideways part                                     | the speed is that of the path                                                                                                                               |
+| P1: waves with energy below zero                            | possible                                                   | only counted upwards; what the fit does not explain stays in the balance, in sight                                                                          |
+| P1: friction below zero                                     | accepted                                                   | 0 is the least                                                                                                                                              |
+| P1: `check-precise` was green and tried nothing             | no rate given, so no steps                                 | the rate is given, the live state is checked, and a request without one is refused                                                                          |
+| P1: "a minute" of graph was 0.6 s at the finest steps       | not said                                                   | the last 180,000 readings, and of everything older the lowest and highest of each stretch, for the whole run. The graph shows where one ends                |
+| P1: opening a file changed numbers in silence               | silent                                                     | "Opened, but these were outside what a part can have: mass −3 → 10⁻¹² kg; …"                                                                                |
+| P1: `check-molecules` could leave cases out                 | 8 right, whatever ran                                      | the exact list of cases is asked for                                                                                                                        |
+| P2: cursor times that look the same, ↓ in the search, spare | as described                                               | fixed, all three                                                                                                                                            |
+| P2: loop magnet far away on its axis                        | 4×10⁻⁹ off at 1000 m                                       | the exact limit on the axis                                                                                                                                 |
+| P2: pure blue in dark mode                                  | shown as (32, 32, 69)                                      | **not changed**: a colour that strong cannot come back out of the page's turn. Lamps and stars do not use one                                               |
+
+## Large builds
+
+| What                                            | Before               | Now                      |
+| ----------------------------------------------- | -------------------- | ------------------------ |
+| 60 double pendulums (180 parts, 7,140 pairs)    | 45 ms a picture      | 17 ms                    |
+| the same, putting it together                   | 1780 ms              | 480 ms                   |
+| a heap of 40 balls                              | 40 % of real time    | real time                |
+| a heap of 80 balls                              |                      | 92 % of real time        |
+| 450 circuit parts                               |                      | 1.6 ms of work a picture |
+| 80 parts at random on the nucleus level         | 17 pictures a second | 47                       |
+| 80 at random in space, 420 pieces of rubble too | 31                   | 31 to 37                 |
+
+How: the distance of every pair is asked only now and then, and at each step only that of the pairs that could meet before the next time (`near`). Machines that do not hang together are solved apart. `check-crowd.mjs` runs both ways and compares them bit for bit.
+
+## Long runs
+
+LONGRUNS
+
+## Graphs
+
+- The wheel goes in and out of time, or of the values on the numbers and with Shift. A drag moves along. **Now** or a double click goes back, to the width that was picked. **Whole run** keeps everything since the start.
+- **+ Formula** draws a function of t beside what is measured, or one made of the probes: `p1 - (1.2 - 4.905t^2)`.
+- Every hit above 0.05 m/s leaves a mark. Point at it: "Ball 1 meets the ground at 4.429 m/s and keeps 0.7 of it, 0.4517 s".
+
+- **Energy**: bars of what each part holds, blue for motion and orange for what is stored. They add up to the whole (checked on 25 examples, to 10⁻⁹).
+- **+ Probe** on an empty place reads the fields and the air there: E, B, temperature, wind, and in a tank the pressure of the liquid. The electric reading is the force on a charge that the motion itself uses, over the charge.
+- **Clear** can be undone for 15 s, and what was read in between is kept too.
+- A hit also says how much energy it took.
+
+## Other things from the review
+
+- **Its own tones** shows how a frame moves at each tone, much larger and slower than it is.
+- The search knows other words (“generator”, “linear actuator”, “velocity selector”, “tension”). Opened with nothing typed, it shows what was used lately and what can be joined to the chosen part. No tile was moved or renamed.
+- The last plunge of two black holes is dashed and says “drawn, not solved”.
+- Files: a pin that is not there, parts that hang on one another in a ring, a value that is not a number, and one name twice are refused with the reason. While trying this, an old fault came up: **a saved Atwood machine with something hung on a block was refused as damaged**. It opens now, and so does every example (`check-files.cjs`).
+- Answers on paper (`check-answers.mjs`, `check-page.cjs`): 46 of them, among them Atwood, the period of a wide pendulum, two masses on three springs, a charge in a magnetic field, 15/17 A, RC, RL, a bridge, a falling bar, a beam's sag, tone and shapes, a ray through glass, two slits, Brewster's angle, gas pressed without heat, water pressure, two suns, and the turning of an orbit.
+
+## Levels
+
+To leave a level now takes 3.5 times as much zoom as before.
+
+## Not done
+
+- Touch and phones: last on the list, since the extension cannot run there.
+- Not tried: Firefox and Safari, and a slow computer. All times are from one computer.
+- The heap of 80 balls and the space level with much rubble run below full speed; the page says so while it does.
+
+## To run
+
+CHECKS

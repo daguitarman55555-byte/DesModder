@@ -1,0 +1,126 @@
+/*
+ * What is felt at one point of the plane: the electric field of the charges, the magnetic field of
+ * the magnets, the air. The same sums the motion uses, with the same small core around each
+ * source, so a charge q put there feels q(E⃗ + v⃗ × B⃗).
+ */
+const Fields = (() => {
+  const KE = 8.9875517923e9, // N·m²/C², as in program.ts
+    CORE2 = 0.05 ** 2; // m²: a source is not a point, here or in the motion
+  /**
+   * charges: [x, y, q] · magnets: {r: [x, y], m: [mx, my]} · even: [Ex, Ey, Bz], the same everywhere.
+   * Gives [Ex, Ey, Bx, By, Bz]; the magnets lie in the plane, so theirs has no part out of it.
+   */
+  function sum({ charges = [], magnets = [], even = [0, 0, 0] }, x, y) {
+    let [Ex, Ey, Bz] = even,
+      Bx = 0,
+      By = 0;
+    for (const [a, b, c] of charges) {
+      const dx = x - a,
+        dy = y - b,
+        s = dx * dx + dy * dy + CORE2,
+        k = (KE * c) / (s * Math.sqrt(s));
+      Ex += k * dx;
+      Ey += k * dy;
+    }
+    for (const { r, m } of magnets) {
+      const dx = x - r[0],
+        dy = y - r[1],
+        s = dx * dx + dy * dy + CORE2,
+        k = 1e-7 / (s * s * Math.sqrt(s)),
+        along = 3 * (m[0] * dx + m[1] * dy);
+      Bx += k * (along * dx - m[0] * s);
+      By += k * (along * dy - m[1] * s);
+    }
+    return [Ex, Ey, Bx, By, Bz];
+  }
+  /** what there is on the sheet now to make a field */
+  function sources() {
+    const even = [0, 0, 0],
+      charges = [];
+    for (const p of parts)
+      if (p.type === "efield") {
+        even[0] += p.props.Ex;
+        even[1] += p.props.Ey;
+      } else if (p.type === "bfield") even[2] += p.props.Bz;
+      else if (p.type === "charge") {
+        const r = posOf(p.parent);
+        if (r) charges.push([...r, p.props.q]);
+      }
+    return { charges, even, magnets: N.n ? P.moments(q) : [] };
+  }
+  /** a tank of water or a tub of any liquid: {walls, top, rho} */
+  function vessel(c) {
+    if (c.type === "wtank") {
+      const T = Hydro.tankOf(c);
+      return { ...T, rho: Hydro.RHO };
+    }
+    if (c.type !== "tub") return null;
+    const T = tubOf(c);
+    return { ...T, rho: T.level > 0 ? T.kg / (T.W * T.deep * T.level) : 0 };
+  }
+  /** the one whose walls that place is within */
+  const tankAt = (x, y) =>
+    ckt.comps.find((c) => {
+      const T = vessel(c);
+      return T && x > T.x0 && x < T.x0 + T.W && y > T.y0 && y < T.y0 + T.H;
+    });
+  const depth = (c, y) =>
+    ckt.comps.includes(c) ? Math.max(0, vessel(c).top - y) : NaN;
+  /** everything a probe standing at x, y can read: [key, name, unit, read, how] */
+  function offers(x, y) {
+    const S = sources(),
+      at = (f) => () => f(sum(sources(), x, y)),
+      out = [],
+      tank = tankAt(x, y);
+    if (tank)
+      out.push(
+        [
+          "pw",
+          "pressure of the liquid",
+          "Pa",
+          () => g * depth(tank, y) * (vessel(tank)?.rho ?? NaN),
+        ],
+        ["dw", "depth under the surface", "m", () => depth(tank, y)]
+      );
+    if (S.charges.length || S.even[0] || S.even[1])
+      out.push(
+        ["E", "electric field", "V/m", at((v) => Math.hypot(v[0], v[1]))],
+        ["Ex", "electric field x", "V/m", at((v) => v[0])],
+        ["Ey", "electric field y", "V/m", at((v) => v[1])]
+      );
+    if (S.magnets.length || S.even[2])
+      out.push([
+        "B",
+        "magnetic field",
+        "T",
+        at((v) => Math.hypot(v[2], v[3], v[4])),
+      ]);
+    if (S.magnets.length)
+      out.push(
+        ["Bx", "magnetic field x", "T", at((v) => v[2])],
+        ["By", "magnetic field y", "T", at((v) => v[3])]
+      );
+    if (S.even[2])
+      out.push(["Bz", "magnetic field out of the page", "T", at((v) => v[4])]);
+    const wind = () => {
+      const [u, v] = Room.flow(x, y);
+      return [u + env.wind, v];
+    };
+    out.push(
+      ["Ta", "air temperature", "K", () => Room.temp(x, y), "picture"],
+      ["wa", "air speed", "m/s", () => Math.hypot(...wind()), "picture"],
+      ["pa", "air pressure", "Pa", () => Room.press(), "picture"]
+    );
+    return out;
+  }
+  /** the fields as arrows at that point, for the page: [x, y, colour] with the length left out */
+  function arrows(x, y) {
+    const [Ex, Ey, Bx, By] = sum(sources(), x, y);
+    return [
+      [Ex, Ey, "#c0392b"],
+      [Bx, By, "#2c5aa0"],
+    ].filter(([a, b]) => Math.hypot(a, b) > 0);
+  }
+  return { sum, offers, arrows };
+})();
+if (typeof module !== "undefined") module.exports = Fields;

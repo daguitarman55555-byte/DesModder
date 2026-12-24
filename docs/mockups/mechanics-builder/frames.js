@@ -1320,7 +1320,43 @@ const Frames = (() => {
     }
     o.stroke();
   }
+  let swing = null; // the shape of a tone that is being shown
+  /** a tone's shape about where it rests, larger and slower than it is */
+  function drawSwing(m) {
+    const f = swing?.some[swing.k];
+    if (!f || !ckt.sel.has(swing.c.id) || !ckt.comps.includes(swing.c)) return;
+    const { x, sticks } = swing;
+    let [a, b, c, d] = [Infinity, -Infinity, Infinity, -Infinity];
+    for (let i = 0; i < x.length; i += 2) {
+      a = Math.min(a, x[i]);
+      b = Math.max(b, x[i]);
+      c = Math.min(c, x[i + 1]);
+      d = Math.max(d, x[i + 1]);
+    }
+    const size = 0.12 * Math.hypot(b - a, d - c);
+    octx.save();
+    octx.strokeStyle = "#805ad5";
+    octx.lineCap = "round";
+    for (const [far, wide] of [
+      [size * Math.sin(performance.now() / 320), 3],
+      [size, 1],
+      [-size, 1],
+    ]) {
+      octx.lineWidth = wide;
+      octx.setLineDash(wide === 1 ? [4, 4] : []);
+      octx.beginPath();
+      const at = (i) =>
+        m.px(x[2 * i] + far * f.u[2 * i], x[2 * i + 1] + far * f.u[2 * i + 1]);
+      for (const s of sticks) {
+        octx.moveTo(...at(s.a));
+        octx.lineTo(...at(s.b));
+      }
+      octx.stroke();
+    }
+    octx.restore();
+  }
   function drawAll(m) {
+    drawSwing(m);
     if (ckt.path.length) return;
     for (const c of ckt.comps) if (c.type === "slope") drawSlope(m, c);
     for (const c of ckt.comps) if (c.type === "jelly") drawJelly(m, c);
@@ -1444,16 +1480,45 @@ const Frames = (() => {
         B.bends.map((b) => ({ ...b }))
       );
       T.settle({ g });
-      const all = T.tones(),
-        top = all.at(-1);
+      const all = T.tones(true),
+        top = all.at(-1).w2,
+        some = all.filter((x) => x.w2 > 1e-9 * top && x.w2 > 1e-6).slice(0, 5);
       c.S ??= {};
-      c.S.tones = all
-        .filter((x) => x > 1e-9 * top && x > 1e-6)
-        .slice(0, 5)
-        .map((x) => Math.sqrt(x) / 2 / Math.PI);
-      c.S.loose = all.filter((x) => x < -1e-9 * top).length;
+      c.S.tones = some.map((x) => Math.sqrt(x.w2) / 2 / Math.PI);
+      c.S.loose = all.filter((x) => x.w2 < -1e-9 * top).length;
+      swing = c.S.loose
+        ? null
+        : {
+            c,
+            was: JSON.stringify(c.props),
+            x: T.x1,
+            sticks: T.sticks,
+            some,
+            k: 0,
+          };
       circuitLive();
+      renderPanel();
     });
+    if (swing?.c === c && swing.was !== JSON.stringify(c.props)) swing = null; // another beam now
+    if (swing?.c === c && swing.some.length) {
+      // how it moves at each of them
+      const row = document.createElement("div");
+      row.className = "measure";
+      swing.some.forEach((x, k) => {
+        const b = document.createElement("button");
+        b.textContent = short(Math.sqrt(x.w2) / 2 / Math.PI, "Hz");
+        b.title = "show how it moves at this tone, much larger and slower";
+        b.setAttribute("aria-pressed", swing.k === k);
+        b.onclick = () => {
+          swing.k = swing.k === k ? -1 : k;
+          [...row.children].forEach((z, j) =>
+            z.setAttribute("aria-pressed", swing?.k === j)
+          );
+        };
+        row.append(b);
+      });
+      box.append(row);
+    }
   }
   const bodyOf = (c) =>
     net.at.get(c.id)?.body ??

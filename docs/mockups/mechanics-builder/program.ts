@@ -218,6 +218,8 @@ export interface Program {
   ): void;
   /** [E, D, power in] at (q, w) */
   aux(q: Float64Array, w: Float64Array, out: Float64Array): void;
+  /** kinetic and potential energy of each part in sys.shares, two numbers for each */
+  shares(q: Float64Array, w: Float64Array): Float64Array;
   /** generalized forces at (q, w) */
   forces(q: Float64Array, w: Float64Array, out: Float64Array): void;
   /** each rope's path, length and tension, for drawing */
@@ -1099,6 +1101,18 @@ export function program(sys: System): Program {
     "q,w,p,out",
     (i) => `out[${i}]`
   );
+  let shareFn: ReturnType<typeof compileMany> | null = null; // made when it is first asked for
+  const shareOut = new Float64Array(2 * sys.shares.length);
+  const shares = (q: Float64Array, w: Float64Array) => {
+    shareFn ??= compileMany(
+      sys,
+      sys.shares.flatMap((s) => [s.T, s.V]),
+      "q,w,p,out",
+      (i) => `out[${i}]`
+    );
+    shareFn(q, w, p, shareOut);
+    return shareOut;
+  };
   const forceFn = compileMany(sys, sys.force, "q,w,p,out", (i) => `out[${i}]`);
 
   const M = new Float64Array(n * n);
@@ -1529,6 +1543,7 @@ export function program(sys: System): Program {
         winchTerms(FA, s, q, w, null, v);
         return v;
       }),
+    shares,
     accel,
     rk4,
     p,

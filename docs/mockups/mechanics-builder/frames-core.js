@@ -964,10 +964,20 @@ const FrameCore = (() => {
       }
       return false;
     }
-    /** its own tones: K u = ω² M u, by Jacobi's turns; [ω², …] from the lowest */
-    tones() {
+    /**
+     * Its own tones: K u = ω² M u, by Jacobi's turns; [ω², …] from the lowest. With `shapes`, how
+     * each moves too: {w2, u}, u being [x, y] of every node, the largest of them 1 long.
+     */
+    tones(shapes = false) {
       const [K, M] = this.matrices(),
-        n = this.n;
+        n = this.n,
+        V =
+          shapes &&
+          Array.from({ length: n }, (_, i) => {
+            const v = new Float64Array(n);
+            v[i] = 1;
+            return v;
+          });
       // M = LLᵀ, then L⁻¹ K L⁻ᵀ
       for (let j = 0; j < n; j++)
         for (let i = j; i < n; i++) {
@@ -1009,6 +1019,17 @@ const FrameCore = (() => {
               K[k][p] = c * u - s * v;
               K[k][q] = s * u + c * v;
             }
+            // the turns themselves, one after the other: V's rows become the shapes
+            if (V) {
+              const P = V[p],
+                Q = V[q];
+              for (let k = 0; k < n; k++) {
+                const u = P[k],
+                  v = Q[k];
+                P[k] = c * u - s * v;
+                Q[k] = s * u + c * v;
+              }
+            }
             const P = K[p],
               Q = K[q];
             for (let k = 0; k < n; k++) {
@@ -1019,7 +1040,27 @@ const FrameCore = (() => {
             }
           }
       }
-      return K.map((row, i) => row[i]).sort((a, b) => a - b);
+      if (!V) return K.map((row, i) => row[i]).sort((a, b) => a - b);
+      return V.map((y, i) => {
+        // u = L⁻ᵀ y, then from the free directions back to x and y
+        for (let j = n - 1; j >= 0; j--) {
+          let s = y[j];
+          for (let k = j + 1; k < n; k++) s -= M[k][j] * y[k];
+          y[j] = s / M[j][j];
+        }
+        const u = new Float64Array(2 * this.nodes.length);
+        let big = 0;
+        for (let a = 0; a < this.nodes.length; a++) {
+          for (let p = 0; p < 2; p++) {
+            const I = this.d[2 * a + p];
+            if (I < 0) continue;
+            u[2 * a] += this.e[4 * a + 2 * p] * y[I];
+            u[2 * a + 1] += this.e[4 * a + 2 * p + 1] * y[I];
+          }
+          big = max(big, hypot(u[2 * a], u[2 * a + 1]));
+        }
+        return { w2: K[i][i], u: u.map((x) => x / (big || 1)) };
+      }).sort((a, b) => a.w2 - b.w2);
     }
     /**
      * Ways it can move with every bar as long as it is, and `spare`: how many of its conditions (one
