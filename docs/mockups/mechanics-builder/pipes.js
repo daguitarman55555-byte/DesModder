@@ -91,6 +91,9 @@ const Hydro = (() => {
     jack: {},
     intake: {},
   };
+  // other shelves add their own parts to the list, to be left out of the wiring: they carry no water
+  const WET = new Set(Object.keys(PARTS)),
+    wet = (c) => WET.has(c.type);
   /** pins of a part that carry water */
   const waterPin = (c, k) => has(c) && k >= (PARTS[c.type].wired ?? 0);
   const net = {
@@ -560,6 +563,7 @@ const Hydro = (() => {
     friction,
     pipeLoss,
     has,
+    wet,
     only,
     waterPin,
     net,
@@ -987,7 +991,7 @@ function hydroWord(c) {
   return "";
 }
 function hydroLive(c, lines) {
-  if (!Hydro.has(c) || c.type === "tunnel") return;
+  if (!Hydro.wet(c)) return;
   const S = c.S?.w ?? {},
     p = c.props,
     P = (k) => `${(Hydro.pressure(c, k) / 1000).toFixed(2)} kPa`,
