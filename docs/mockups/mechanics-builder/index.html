@@ -970,6 +970,13 @@
         border-bottom: 1px solid var(--line);
         font-size: 12px;
       }
+      #scope form.fit {
+        flex-shrink: 0;
+      }
+      #scope form.fit small {
+        flex: 1 1 260px;
+        font-variant-numeric: tabular-nums;
+      }
       #scope form input {
         width: 210px;
         padding: 3px 7px;
@@ -1030,6 +1037,7 @@
         text-align: center;
       }
       .probe b {
+        overflow-wrap: anywhere;
         font-weight: 600;
       }
       /* a point's quantity is chosen in the list */
@@ -2761,6 +2769,7 @@
         } else so.append(para(modesInfo?.why ?? "—"));
         renderPrecise(section("Precise mode", "about 32 digits"), para, tex);
         renderSteps(section("Are the steps small enough?"), para);
+        renderChaos(section("How far ahead can it be known?"), para);
         renderAnalysis(panel, section, para, tex);
       }
 
@@ -3036,6 +3045,9 @@
             if (Holes.set(p, key, v));
             else if (key === "R") weigh(p);
             if (key === "p") delete p.recoil; // a kick typed by hand
+            // a wall typed on the other side of the cart holds the spring from there
+            if (p.type === "spring" && key === "d")
+              p.props.side = v > posOf(p.parent)[0] ? 1 : 0;
             edited();
           });
         }
@@ -4784,6 +4796,8 @@
     <script src="ease.js"></script>
     <script src="formula.js"></script>
     <script src="field-probe.js"></script>
+    <script src="measure.js"></script>
+    <script src="chaos.js"></script>
     <script src="scope.js"></script>
     <script src="ribbon.js"></script>
     <script src="equations.js"></script>
