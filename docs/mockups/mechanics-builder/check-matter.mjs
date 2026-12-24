@@ -476,5 +476,120 @@ const MU0 = 4e-7 * PI,
   );
 }
 
+// ---------------------------------------------------------------- held up by magnetism
+{
+  const Lev = need("./levitate-core.js"),
+    MU0 = Lev.MU0,
+    body = { Br: 1.3, R: 0.005, h: 0.004 },
+    m = (1.3 * PI * 0.005 ** 2 * 0.004) / MU0,
+    M = PI * 0.005 ** 2 * 0.004 * 7500;
+  // on the axis of a round magnet: B = (Br/2)[(z + h)/√((z + h)² + R²) − z/√(z² + R²)]
+  const face = (z, R, h) =>
+    ((z + h) / Math.hypot(z + h, R) - z / Math.hypot(z, R)) / 2;
+  for (const z of [0.005, 0.02, 0.1]) {
+    const o = [0, 0, 0];
+    for (const [x, at, a, I] of Lev.diskLoops(
+      { z: -0.005, Br: 1.2, R: 0.02, h: 0.01 },
+      40
+    ))
+      Lev.loop(o, [0, 0, z], x, at, a, I);
+    is(
+      `round magnet, field ${z * 1000} mm over its face, T`,
+      o[2],
+      1.2 * face(z, 0.02, 0.01),
+      1e-3
+    );
+  }
+  {
+    // how the field of a loop changes from place to place, against differences of the field
+    const r = [0.013, 0.004, 0.009],
+      G = new Float64Array(6),
+      at = (d, k) => {
+        const o = [0, 0, 0],
+          q = [...r];
+        q[k] += d;
+        Lev.loop(o, q, 0.002, 0.001, 0.02, 100);
+        return o;
+      },
+      by = (i, k) => (at(1e-6, k)[i] - at(-1e-6, k)[i]) / 2e-6;
+    Lev.loopAnd([0, 0, 0], G, r, 0.002, 0.001, 0.02, 100);
+    [
+      [0, 0],
+      [1, 1],
+      [2, 2],
+      [1, 0],
+      [2, 0],
+      [2, 1],
+    ].forEach(([i, k], j) =>
+      is(`  gradient ${"xyz"[k]} of B${"xyz"[i]}, T/m`, G[j], by(i, k), 1e-5)
+    );
+  }
+  // over a superconductor: 3μ₀m²/(2π(2z)⁴) standing, half of that lying
+  const W = (slab, more = {}) => new Lev.World({ body, slab, ...more });
+  const over = (slab, n) => {
+      const w = W(slab);
+      w.put([0, 0, 0.012], n);
+      return w.force()[2];
+    },
+    F0 = (3 * MU0 * m * m) / (2 * PI * 0.024 ** 4);
+  is(
+    "standing over a superconductor, N",
+    over({ kind: "super" }, [0, 0, 1]),
+    F0,
+    1e-9
+  );
+  is("  lying over it", over({ kind: "super" }, [1, 0, 0]), F0 / 2, 1e-9);
+  is(
+    "  over graphite, −χ/(2 + χ) of it",
+    over({ kind: "dia", chi: -4.5e-4 }, [0, 0, 1]),
+    (F0 * 4.5e-4) / (2 - 4.5e-4),
+    1e-9
+  );
+  {
+    // let go, it comes to rest where that is its weight
+    const w = W({ kind: "super" }, { drag: 0.02, wobble: 5, guide: 0.01 });
+    w.put([0, 0, 0.012], [1, 0, 0]);
+    for (let i = 0; i < 20 * 1440; i++) w.step(1 / 1440);
+    is(
+      "  floats at, m",
+      w.s[2],
+      ((3 * MU0 * m * m) / (64 * PI * M * 9.81)) ** 0.25,
+      1e-4
+    );
+  }
+  {
+    // pinned: cooled in place it is held there with no force, and pulled back when lifted
+    const w = W({ kind: "pinned" });
+    w.put([0, 0, 0.01], [0, 0, 1]);
+    w.cool();
+    is("  cooled in place it feels, N", w.force()[2], 0, 1e-12, F0);
+    w.s[2] = 0.011;
+    is("  1 mm higher it is pulled, sign", Math.sign(w.force()[2]), -1, 0);
+    // without friction its energy stays
+    w.drag = 0;
+    w.put([0.001, 0, 0.0105], [0.1, 0, 1]);
+    const E0 = w.energy(),
+      rest = w.M * w.g * 0.0005;
+    for (let i = 0; i < 14400; i++) w.step(1 / 14400);
+    is("  swinging 1 s it keeps its energy, J", w.energy(), E0, 1e-3, rest);
+  }
+  // over a running sheet (Reitz 1970): lift F(1 − w/√(v² + w²)), drag w/v of the lift
+  for (const v of [2, 12, 60]) {
+    const slab = { kind: "sheet", sigma: 59.6e6, d: 5e-4, v },
+      w = W(slab, { rigid: true, g: 0, guide: 0 }),
+      sinks = 2 / (MU0 * slab.sigma * slab.d),
+      F = (3 * MU0 * m * m) / (2 * PI * 0.024 ** 4);
+    w.put([0, 0, 0.012], [0, 0, 1]);
+    for (let i = 0; i < 3000; i++) {
+      w.step(w.pace(1 / 1440));
+      w.s.set([0, 0, 0.012, 0, 0, 0]);
+    }
+    const [fx, , fz] = w.force(),
+      lift = F * (1 - sinks / Math.hypot(v, sinks));
+    is(`copper running past at ${v} m/s lifts, N`, fz, lift, 0.01);
+    is("  and drags, N", Math.abs(fx), (lift * sinks) / v, 0.01);
+  }
+}
+
 console.log(`${ok} right, ${bad} wrong`);
 process.exitCode = bad ? 1 : 0;
