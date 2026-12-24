@@ -198,7 +198,10 @@ const Vacuum = (() => {
       view: 0.4,
       t: 0,
       ms: 6,
-      fac: 1,
+      pace: 1,
+      slice: 0,
+      // it is a steel box: what reaches a wall stays there (in widths of the chamber)
+      walls: [0.5, (BOX[1] - LID / 2) / (2 * BOX[0])],
       cost: 0,
       nstep: 0,
       decays: 0,

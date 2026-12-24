@@ -161,7 +161,7 @@
       },
     ],
     clock() {
-      return `1 s on screen = ${SB.si(this.o.warp * (this.fac ?? 1), "s")}${(this.fac ?? 1) < 0.99 ? " (slowed to keep up)" : ""}`;
+      return `1 s on screen = ${SB.si(this.o.warp * (this.pace ?? 1), "s")}${SB.late(this)}`;
     },
     env() {
       return [
@@ -230,6 +230,7 @@
           spread: 0,
           I: 1e-6,
           acc: 0,
+          wide: 0,
         });
       } else if (KIND[k])
         this.things.push({ k, x, y, ...KIND[k].make(L, this) });
@@ -267,7 +268,7 @@
           ph: 0,
         });
       else if (k === "penning")
-        this.things.push({ k, x, y, R: L * 0.12, B: 1, V0: 10, d: 0.01 });
+        this.things.push({ k, x, y, R: L * 0.12, B: 1, V0: -10, d: 0.01 });
       else if (k === "charge")
         this.things.push({ k, x, y, Q: 1e-9, r: L * 0.015 });
       else if (k === "dipole")
@@ -329,6 +330,7 @@
         col: S.col,
         tau: S.tau ? S.tau * SB.expo() : Infinity,
         age: 0,
+        tt: this.t, // the time it has been followed to; later than the clock while it waits in its source
       };
       this.parts.push(p);
       return p;
@@ -429,52 +431,72 @@
     },
     step(dt) {
       this.nstep = (this.nstep ?? 0) + 1;
-      // adaptive: if the last frame's physics took over 14 ms, this one covers proportionally less time (shown on the clock)
-      this.fac = Math.min(
-        1,
-        Math.max(
-          1e-4,
-          (this.fac ?? 1) * (this.cost > this.ms ? this.ms / this.cost : 1.25)
-        )
-      );
       const t0 = performance.now(),
-        T = dt * this.o.warp * this.fac,
+        T = dt * this.o.warp,
         L = this.view;
-      // sources
+      const t1 = this.t;
+      for (const p of this.parts)
+        if (!(p.tt >= t1) || p.tt - t1 > this.o.warp) p.tt = t1;
+      // sources: each particle leaves at its own moment, on the clock of the beam and not of the screen,
+      // so a clock that runs slower neither crowds a beam nor adds to its current
       for (const g of this.things)
         if (g.k === "gun") {
-          g.acc += dt * g.rate;
-          while (g.acc >= 1) {
+          const from = g.acc;
+          g.acc += (T / this.o.warp) * g.rate;
+          for (let i = 1; g.acc >= 1; i++) {
             g.acc -= 1;
             const tEmit = this.o.warp / g.rate, // sim time between particles
               w = this.o.space
                 ? Math.max(1, (g.I * tEmit) / Math.abs(SPEC[g.sp].q))
                 : 1,
               a = g.ang + ((g.spread * Math.PI) / 180) * (Math.random() - 0.5);
-            this.spawn(g.sp, g.x, g.y, a, g.KE, w);
+            const off = (g.wide ?? 0) * (Math.random() - 0.5);
+            this.spawn(
+              g.sp,
+              g.x - off * Math.sin(g.ang),
+              g.y + off * Math.cos(g.ang),
+              a,
+              g.KE,
+              w
+            ).tt = t1 + Math.max(0, i - from) * tEmit;
           }
         }
       const n = this.parts.length;
       if (!n) {
         this.t += T;
+        SB.kept(this, 1);
         return;
       }
       const g = this.o.grav ? env.g : 0,
         hMin = (p, t = this.t) => {
-          const [B] = this.fieldAt(p, p.x, p.y, t),
+          const [B, Ex, Ey] = this.fieldAt(p, p.x, p.y, t),
             gam = Math.sqrt(
               1 + (p.px * p.px + p.py * p.py) / (p.m * p.m * C * C)
             ),
             v = Math.hypot(p.px, p.py) / (gam * p.m),
             wc = Math.abs(p.q * B) / (gam * p.m) || 1e-30;
-          let h = Math.min(0.05 / wc, L / 400 / (v + 1e-30));
-          for (const f of p.near ?? this.things) {
+          // how far one step may go; one that starts from rest is judged by its push
+          let far = L / 400;
+          for (const f of p.near ?? this.things)
             if (f.k === "charge")
-              h = Math.min(
-                h,
-                (0.02 * Math.max(Math.hypot(p.x - f.x, p.y - f.y), f.r)) /
-                  (v + 1e-30)
+              far = Math.min(
+                far,
+                0.02 * Math.max(Math.hypot(p.x - f.x, p.y - f.y), f.r)
               );
+            else if (KIND[f.k]?.core)
+              far = Math.min(
+                far,
+                0.02 *
+                  Math.max(Math.hypot(p.x - f.x, p.y - f.y), KIND[f.k].core(f))
+              );
+          let h = Math.min(
+            0.05 / wc,
+            far / (v + 1e-30),
+            Math.sqrt(
+              (2 * far * p.m) / (Math.abs(p.q) * Math.hypot(Ex, Ey) + 1e-60)
+            )
+          );
+          for (const f of p.near ?? this.things) {
             // field edges are sharp: steps halve toward an edge so the step that crosses it is only about L/50000 long;
             // a long step straddling an edge applies the field over the wrong length and bends the beam by mrad
             let d = Infinity;
@@ -504,59 +526,73 @@
           return h;
         };
       if (this.o.space) {
-        // shared steps so every pair sees the same instant
+        // shared steps so every pair sees the same instant: half a kick, a drift, and the other half
+        // with the push at the new places. A step is short beside the time a pair needs to change
         for (const p of this.parts) p.near = undefined;
-        let left = T,
-          it = 0;
-        while (left > 0 && it++ < 150) {
-          let h = left;
-          for (const p of this.parts) h = Math.min(h, hMin(p));
-          const F = this.parts.map((p) => {
-            let fx = 0,
-              fy = 0;
-            for (const q of this.parts)
-              if (q !== p) {
-                const dx = p.x - q.x,
-                  dy = p.y - q.y,
-                  r2 = dx * dx + dy * dy + (L * 1e-4) ** 2,
-                  f = (KC * p.q * q.q * q.w) / (r2 * Math.sqrt(r2));
-                fx += f * dx;
-                fy += f * dy;
-              }
-            return [fx / p.q, fy / p.q];
+        const end = t1 + T;
+        let on = [],
+          F = this.pushes(on);
+        while (this.t < end && performance.now() - t0 < this.ms) {
+          let h = end - this.t;
+          const now = this.t + 1e-12 * T,
+            here = this.parts.filter((p) => !p.dead && p.tt <= now);
+          for (const p of this.parts)
+            if (!p.dead && p.tt > now) h = Math.min(h, p.tt - this.t);
+          if (here.length !== on.length || here.some((p, i) => p !== on[i])) {
+            on = here;
+            F = this.pushes(on);
+          }
+          for (const p of on) h = Math.min(h, hMin(p));
+          h = Math.min(h, F.h);
+          on.forEach((p, i) => {
+            this.kick(p, h / 2, g, F[i], this.t);
+            this.drift(p, h);
           });
-          this.parts.forEach((p, i) => this.push(p, h, g, F[i]));
+          F = this.pushes(on);
           this.t += h;
-          left -= h;
-          this.collide();
+          on.forEach((p, i) => {
+            this.kick(p, h / 2, g, F[i], this.t);
+            this.after(p, h);
+            p.tt = this.t;
+            this.hitThings(p);
+          });
         }
-        if (left > 0) this.t += left;
       } else {
-        // the frame is cut into slices, and every particle is taken to the end of one before
-        // the next begins. When 12 ms are gone the clock runs slower: none lags behind
-        const slices = 16;
-        for (let k = 0; k < slices; k++) {
-          const end = this.t + T / slices;
+        // the frame is cut into slices, and every particle is taken to the end of one before the next
+        // begins: a whole frame at once if that is easy, less when a slice proves too long. When the time
+        // for a frame is up the rest is left. The clock shows what the slowest of them has reached
+        while (this.t < t1 + T * (1 - 1e-9)) {
+          const cut = Math.min(this.slice || T, T),
+            end = Math.min(t1 + T, this.t + cut);
+          let slowest = end;
           for (const p of this.parts) {
+            if (p.dead) continue;
             // light's way in a slice, and the strip in which steps shrink toward an edge
-            p.near = this.about(p, (C * T) / slices + L / 300);
-            let left = T / slices,
-              it = 0,
-              tt = this.t;
-            while (left > 0 && it++ < 400 && !p.dead) {
-              const h = Math.min(left, hMin(p, tt));
-              this.push(p, h, g, null, tt);
-              tt += h;
-              left -= h;
+            p.near = this.about(p, C * cut + L / 300);
+            let it = 0;
+            while (p.tt < end && it++ < 100 && !p.dead) {
+              const h = Math.min(end - p.tt, hMin(p, p.tt));
+              this.push(p, h, g, null, p.tt);
+              p.tt = end - p.tt - h < 1e-10 * T ? end : p.tt + h;
               this.hitThings(p);
             }
+            if (!p.dead) slowest = Math.min(slowest, p.tt);
           }
-          this.t = end;
+          this.t = Math.max(this.t, slowest);
+          this.slice = slowest < end ? cut / 2 : 1.5 * cut;
           if (performance.now() - t0 > 0.85 * this.ms) break;
         }
       }
+      // what the frame could not do is not asked of the sources either
+      const did = this.t - t1;
+      for (const g of this.things)
+        if (g.k === "gun") g.acc -= ((T - did) / this.o.warp) * g.rate;
+      if (dt > 0) SB.kept(this, did / (dt * this.o.warp));
       this.parts = this.parts.filter(
-        (p) => !p.dead && Math.abs(p.x) < L * 1.5 && Math.abs(p.y) < L * 1.5
+        (p) =>
+          !p.dead &&
+          Math.abs(p.x) < (this.walls?.[0] ?? 1.5) * L &&
+          Math.abs(p.y) < (this.walls?.[1] ?? 1.5) * L
       );
       for (const p of this.parts) {
         const l = p.trail[p.trail.length - 1];
@@ -566,42 +602,109 @@
       }
       this.cost = performance.now() - t0;
     },
-    collide() {
-      for (const p of this.parts) this.hitThings(p);
+    /**
+     * What a charge q makes at a place dx, dy from it: [Ex, Ey, Bz]. It is the field of a charge in steady
+     * motion, so for two that fly side by side the magnetic pull takes back all but 1/γ² of the electric push. Within a
+     * ten-thousandth of the view its dot is taken as a small cloud.
+     */
+    ofCharge(q, dx, dy) {
+      const mc = q.m * C,
+        g2 = 1 + (q.px * q.px + q.py * q.py) / (mc * mc),
+        // (γ β·r)² + r² is the distance squared seen by the charge itself
+        along = (q.px * dx + q.py * dy) / mc,
+        r2 = dx * dx + dy * dy + along * along + (this.view * 1e-4) ** 2,
+        e = (KC * q.q * q.w * Math.sqrt(g2)) / (r2 * Math.sqrt(r2)),
+        k = e / (mc * Math.sqrt(g2) * C);
+      return [e * dx, e * dy, k * (q.px * dy - q.py * dx)];
+    },
+    /** the fields of all the others where each particle is, and the step (h) that follows them */
+    pushes(on) {
+      const n = on.length,
+        F = on.map(() => [0, 0, 0]),
+        soft = (this.view * 1e-4) ** 2,
+        // ofCharge, with what depends on one particle alone worked out once
+        G = on.map((q) => this.gamma(q)),
+        U = on.map((q) => q.px / q.m),
+        V = on.map((q) => q.py / q.m),
+        A = on.map((q, i) => KC * q.q * q.w * G[i]);
+      let h2 = Infinity;
+      for (let i = 0; i < n; i++) {
+        const p = on[i],
+          f = F[i],
+          qm = Math.abs(p.q) / p.m;
+        for (let j = 0; j < i; j++) {
+          const q = on[j],
+            dx = p.x - q.x,
+            dy = p.y - q.y,
+            d2 = dx * dx + dy * dy + soft,
+            aj = (U[j] * dx + V[j] * dy) / C,
+            ai = (U[i] * dx + V[i] * dy) / C,
+            rj = d2 + aj * aj,
+            ri = d2 + ai * ai,
+            ej = A[j] / (rj * Math.sqrt(rj)),
+            ei = -A[i] / (ri * Math.sqrt(ri)),
+            g = F[j];
+          f[0] += ej * dx;
+          f[1] += ej * dy;
+          f[2] += (ej / (G[j] * C * C)) * (U[j] * dy - V[j] * dx);
+          g[0] += ei * dx;
+          g[1] += ei * dy;
+          g[2] += (ei / (G[i] * C * C)) * (U[i] * dy - V[i] * dx);
+          // the two change places in about √(r/a), or r/v when one flies past the other
+          const du = U[i] - U[j],
+            dv = V[i] - V[j];
+          h2 = Math.min(
+            h2,
+            1 / (Math.abs(ej) * qm + Math.abs(ei * q.q) / q.m),
+            d2 / (du * du + dv * dv)
+          );
+        }
+      }
+      F.h = 0.05 * Math.sqrt(h2);
+      return F;
     },
     push(p, h, g, Fsc, t = this.t) {
       // kick–drift–kick: a relativistic Boris velocity update over h/2 with the field where the particle starts,
       // a straight drift, then another over h/2 with the field where it lands. Keeping velocity and position at the
       // same instant (rather than leapfrogged half a step apart) stays second order when the step size changes,
       // which it does near every sharp field edge; the leapfrog form turned ions 20 mrad off course there.
+      this.kick(p, h / 2, g, Fsc, t);
+      this.drift(p, h);
+      this.kick(p, h / 2, g, Fsc, t + h);
+      this.after(p, h);
+    },
+    kick(p, tau, g, Fsc, t) {
       const qm = p.q / p.m,
-        kick = (x, y, tt, tau) => {
-          const [B, Ex0, Ey0] = this.fieldAt(p, x, y, tt),
-            Ex = Ex0 + (Fsc ? Fsc[0] : 0),
-            Ey = Ey0 + (Fsc ? Fsc[1] : 0);
-          let ux = p.px / p.m + (qm * Ex * tau) / 2,
-            uy = p.py / p.m + (qm * Ey * tau) / 2 - (g * tau) / 2;
-          const gam = Math.sqrt(1 + (ux * ux + uy * uy) / (C * C)),
-            tz = (qm * B * tau) / (2 * gam),
-            s = (2 * tz) / (1 + tz * tz),
-            upx = ux + uy * tz,
-            upy = uy - ux * tz;
-          ux += upy * s;
-          uy -= upx * s;
-          ux += (qm * Ex * tau) / 2;
-          uy += (qm * Ey * tau) / 2 - (g * tau) / 2;
-          p.px = ux * p.m;
-          p.py = uy * p.m;
-        };
+        [B0, Ex0, Ey0] = this.fieldAt(p, p.x, p.y, t),
+        Ex = Ex0 + (Fsc ? Fsc[0] : 0),
+        Ey = Ey0 + (Fsc ? Fsc[1] : 0),
+        B = B0 + (Fsc ? Fsc[2] : 0);
+      let ux = p.px / p.m + (qm * Ex * tau) / 2,
+        uy = p.py / p.m + (qm * Ey * tau) / 2 - (g * tau) / 2;
+      const gam = Math.sqrt(1 + (ux * ux + uy * uy) / (C * C)),
+        tz = (qm * B * tau) / (2 * gam),
+        s = (2 * tz) / (1 + tz * tz),
+        upx = ux + uy * tz,
+        upy = uy - ux * tz;
+      ux += upy * s;
+      uy -= upx * s;
+      ux += (qm * Ex * tau) / 2;
+      uy += (qm * Ey * tau) / 2 - (g * tau) / 2;
+      p.px = ux * p.m;
+      p.py = uy * p.m;
+    },
+    gamma: (p) =>
+      Math.sqrt(1 + (p.px * p.px + p.py * p.py) / (p.m * p.m * C * C)),
+    drift(p, h) {
+      const g2 = this.gamma(p);
       p.ox = p.x;
       p.oy = p.y;
-      kick(p.x, p.y, t, h / 2);
-      const g2 = Math.sqrt(
-        1 + (p.px * p.px + p.py * p.py) / (p.m * p.m * C * C)
-      );
       p.x += (p.px / (p.m * g2)) * h;
       p.y += (p.py / (p.m * g2)) * h;
-      kick(p.x, p.y, t + h, h / 2);
+      p.age += h / g2; // proper time runs slow by γ
+    },
+    /** what matter and its own age do to it in a step */
+    after(p, h) {
       for (const f of p.near ?? this.things)
         if (
           !p.dead &&
@@ -609,10 +712,7 @@
           KIND[f.k].inside(f, p.x - f.x, p.y - f.y)
         )
           KIND[f.k].slow(f, p, h);
-      if (isFinite(p.tau)) {
-        p.age += h / g2; // proper time runs slow by γ
-        if (p.age >= p.tau) this.muDecay(p, g2);
-      }
+      if (p.age >= p.tau && !p.dead) this.muDecay(p, this.gamma(p));
     },
     muDecay(p, gam) {
       // μ⁻ → e⁻ ν̄e νμ: electron energy from the Michel spectrum x²(3 − 2x), direction even in the muon's frame, then boosted
@@ -636,6 +736,7 @@
         pty = pp * Math.sin(a) - pl * ny,
         pl2 = gam * (pl + (v * E) / (C * C));
       const e = this.spawn(p.q > 0 ? "pos" : "e", p.x, p.y, 0, 0, 1);
+      e.tt = p.tt;
       e.px = ptx + pl2 * nx;
       e.py = pty + pl2 * ny;
       e.col = "#38a169";
@@ -669,12 +770,18 @@
     rutherford(p, f) {
       // single scattering off the nearest gold nucleus: b from the areal density, θ = 2 atan(d/2b)
       const M = FOIL[f.k] ?? { rho: 19.32e3, A: 196.96656879, Z: 79 },
-        nAu = (M.rho / (M.A * U)) * f.t_um * 1e-6, // nuclei per m²
-        b = Math.sqrt(SB.expo() / (nAu * Math.PI)),
         pm = Math.hypot(p.px, p.py),
+        len = Math.hypot(f.x2 - f.x1, f.y2 - f.y1),
+        // a slanted foil is thicker for the particle, up to its whole length
+        slant = Math.max(
+          Math.abs(p.px * (f.y2 - f.y1) - p.py * (f.x2 - f.x1)) / (pm * len),
+          (f.t_um * 1e-6) / len
+        ),
+        nAu = ((M.rho / (M.A * U)) * f.t_um * 1e-6) / slant, // nuclei it passes, per m²
+        b = Math.sqrt(SB.expo() / (nAu * Math.PI)),
         gam = Math.sqrt(1 + (pm * pm) / (p.m * p.m * C * C)),
-        K = (gam - 1) * p.m * C * C,
-        d = (KC * Math.abs(p.q) * M.Z * QE) / K,
+        // head on it would stop at d when slow: 2k/pv holds at any speed
+        d = (2 * KC * Math.abs(p.q) * M.Z * QE * gam * p.m) / (pm * pm),
         th = 2 * Math.atan(d / (2 * b)) * (Math.random() < 0.5 ? 1 : -1),
         c = Math.cos(th),
         s = Math.sin(th);
@@ -787,6 +894,14 @@
             f: (v) => v.toFixed(1) + "°",
           },
           {
+            label: "width of the beam",
+            min: 0,
+            max: L / 4,
+            get: () => f.wide ?? 0,
+            set: (v) => (f.wide = v),
+            f: (v) => SB.si(v, "m"),
+          },
+          {
             label: "particles drawn per screen second",
             min: 0,
             max: 40,
@@ -878,8 +993,9 @@
         return [
           Bs,
           {
-            label: "trap voltage $V_{0}$",
-            min: 0,
+            label:
+              "trap voltage $V_{0}$ (− holds electrons, + holds positive ions)",
+            min: -1000,
             max: 1000,
             get: () => f.V0,
             set: (v) => (f.V0 = v),
@@ -973,8 +1089,8 @@
           ),
         L = [];
       // with space charge on, the beam's own field pushes it too
-      const soft = (this.view * 1e-4) ** 2,
-        Q = this.o.space ? this.parts : [];
+      const Q = this.o.space ? this.parts : [],
+        fast = Q.some((q) => this.gamma(q) > 1.05);
       if (
         Q.length ||
         has(
@@ -994,17 +1110,15 @@
             if (!own(x, y, ["E", "wien"]))
               [, Ex, Ey] = this.field(x, y, this.t);
             for (const q of Q) {
-              const dx = x - q.x,
-                dy = y - q.y,
-                r2 = dx * dx + dy * dy + soft,
-                e = (KC * q.q * q.w) / (r2 * Math.sqrt(r2));
-              Ex += e * dx;
-              Ey += e * dy;
+              const e = this.ofCharge(q, x - q.x, y - q.y);
+              Ex += e[0];
+              Ey += e[1];
             }
             return [Ex, Ey];
           },
         });
       if (
+        fast ||
         has(
           "cyc",
           "penning",
@@ -1015,8 +1129,12 @@
         L.push({
           name: "magnetic field B (⊙ out, ⊗ in)",
           col: FIELD_B,
-          z: (x, y) =>
-            own(x, y, ["B", "wien"]) ? 0 : this.field(x, y, this.t)[0],
+          z: (x, y) => {
+            let B = own(x, y, ["B", "wien"]) ? 0 : this.field(x, y, this.t)[0];
+            if (fast)
+              for (const q of Q) B += this.ofCharge(q, x - q.x, y - q.y)[2];
+            return B;
+          },
         });
       return L;
     },
@@ -1336,7 +1454,7 @@
         ]);
       if (has("penning"))
         L.push([
-          "Penning trap: its field pushes outward, B turns it back",
+          "Penning trap, with the sign of $V_{0}$ that holds along the axis: across it E pushes outward, B turns it back",
           String.raw`\Phi=\frac{V_{0}}{2d^{2}}\left(z^{2}-\frac{r^{2}}{2}\right),\qquad\vec{E}=\frac{V_{0}}{2d^{2}}\,\vec{r}`,
         ]);
       if (has("charge") || this.o.space)
@@ -1368,7 +1486,111 @@
         ]);
       return L;
     },
+    /** what a thing does to each kind of particle that its sources give or that flies now */
+    numbers(f) {
+      const kinds = new Map();
+      for (const g of this.things)
+        if (g.k === "gun") {
+          const K = g.KE * QE,
+            mc = SPEC[g.sp].m * C;
+          kinds.set(`${g.sp} ${g.KE}`, [
+            g.sp,
+            Math.sqrt(K * K + 2 * K * mc * C) / C,
+            `${SPEC[g.sp].name}, ${SB.si(g.KE, "eV")}`,
+          ]);
+        }
+      const loose = ["penning", "paul", "sector"].includes(f.k);
+      if (loose || !kinds.size)
+        for (const p of this.parts)
+          if (![...kinds.values()].some((k) => k[0] === p.sp))
+            kinds.set(p.sp, [p.sp, Math.hypot(p.px, p.py), SPEC[p.sp].name]);
+      const out = [];
+      for (const [sp, p, name] of [...kinds.values()].slice(0, 4)) {
+        const S = SPEC[sp],
+          q = Math.abs(S.q),
+          mc = S.m * C,
+          gam = Math.sqrt(1 + (p / mc) ** 2),
+          v = p / (gam * S.m),
+          say = (t, x) => out.push([`${name}: ${t}`, x]);
+        if (!(p > 0) && !["penning", "paul"].includes(f.k)) continue;
+        if (f.k === "B" && f.B) {
+          say("radius $\\frac{p}{qB}$", SB.si(p / (q * Math.abs(f.B)), "m"));
+          say(
+            "turns a second $\\frac{qB}{2\\pi\\gamma m}$",
+            SB.si((q * Math.abs(f.B)) / (2 * Math.PI * gam * S.m), "Hz")
+          );
+        } else if (f.k === "E")
+          say(
+            "turned by a pass through the middle",
+            `${((Math.atan((S.q * f.Ey * f.w) / (p * v)) * 180) / Math.PI).toPrecision(3)}°`
+          );
+        else if (f.k === "quad" || f.k === "magquad") {
+          const G = f.k === "quad" ? f.Gq / v : f.G;
+          if (G)
+            say(
+              S.q * G > 0
+                ? "drawn together, thin-lens $f=\\frac{p}{qGw}$"
+                : "spread apart, thin-lens $f$",
+              SB.si(p / (S.q * G * f.w), "m")
+            );
+        } else if (f.k === "penning") {
+          const wc = (q * Math.abs(f.B)) / S.m,
+            wz2 = (S.q * f.V0) / (S.m * f.d * f.d),
+            D = (wc * wc) / 4 - wz2 / 2,
+            Hz = (w) => SB.si(w / (2 * Math.PI), "Hz");
+          if (wz2 < 0)
+            say(
+              "not held",
+              "this sign of $V_{0}$ drives it out along the axis"
+            );
+          else if (D <= 0) say("not held", "B is too weak for this voltage");
+          else {
+            say("cyclotron $f_{+}$", Hz(wc / 2 + Math.sqrt(D)));
+            say("magnetron $f_{-}$", Hz(wz2 / 2 / (wc / 2 + Math.sqrt(D))));
+            say("along the axis $f_{z}$ (not drawn)", Hz(Math.sqrt(wz2)));
+          }
+        } else if (f.k === "paul") {
+          const W2 = (2 * Math.PI * f.f * f.d) ** 2 * S.m,
+            mq = (2 * q * f.V) / W2,
+            ma = (4 * S.q * f.U) / W2;
+          say(
+            "Mathieu $q$, $a$",
+            `${mq.toPrecision(3)}, ${+ma.toPrecision(3)}`
+          );
+          say(
+            "held",
+            SB.mathieu(ma, mq) && SB.mathieu(-ma, mq)
+              ? "yes"
+              : "no: it swings ever wider"
+          );
+        } else if (f.k === "sector" && f.K)
+          say(
+            "goes round a circle when $qK=pv$, that is $K$ =",
+            SB.si((p * v) / S.q, "V")
+          );
+        else if (f.k === "undulator") {
+          const K = (q * f.B * f.lam) / (2 * Math.PI * mc);
+          say("strength $K$", K.toPrecision(3));
+          say(
+            "its light, straight ahead",
+            SB.si((f.lam / (2 * gam * gam)) * (1 + (K * K) / 2), "m")
+          );
+        } else if (f.k === "chamber") {
+          const r = KIND.chamber.range(f, S, p);
+          say("stops after", r ? SB.si(r, "m") : "more than a kilometre");
+        }
+      }
+      return out;
+    },
     readout() {
+      const rows = (title, list) =>
+        list.length
+          ? `<h3>${title}</h3><table>${list
+              .map(
+                ([a, b]) => `<tr><td>${a}</td><td class="num">${b}</td></tr>`
+              )
+              .join("")}</table>`
+          : "";
       let h = `<h3>Beam, built by you</h3><table>
         <tr><td>particles in flight</td><td class="num">${this.parts.length}</td></tr>
         <tr><td>time</td><td class="num">${SB.si(this.t, "s")}</td></tr>
@@ -1377,35 +1599,52 @@
         if (f.k === "screen" && f.hits.length) {
           const by = {};
           for (const [u, sp] of f.hits) (by[sp] ??= []).push(u);
-          h += `<h3>Screen</h3><table>${Object.entries(by)
-            .map(([sp, us]) => {
-              const m = us.reduce((a, b) => a + b, 0) / us.length;
-              return `<tr><td>${SPEC[sp].name}: ${us.length} hits, mean position along it</td><td class="num">${(m * 1000).toFixed(3)} mm</td></tr>`;
+          h += rows(
+            "Screen",
+            Object.entries(by).flatMap(([sp, us]) => {
+              const m = us.reduce((a, b) => a + b, 0) / us.length,
+                v = us.reduce((a, b) => a + (b - m) ** 2, 0) / us.length;
+              return [
+                [
+                  `${SPEC[sp].name}: ${us.length} hits, mean position along it`,
+                  `${(m * 1000).toFixed(3)} mm`,
+                ],
+                [
+                  "their spread, one standard deviation",
+                  SB.si(Math.sqrt(v), "m"),
+                ],
+              ];
             })
-            .join("")}</table>`;
+          );
         }
         if ((f.k === "foil" || FOIL[f.k]) && f.n) {
-          // single-scattering prediction for θ > 10°: n t π (d/2)² cot²(5°)
-          const pred =
-            (f.nAu * Math.PI * (f.d / 2) ** 2) / Math.tan(Math.PI / 36) ** 2;
+          // the nearest nucleus turns it more than 10° when b < (d/2) cot 5°: 1 − exp(−n t π b²)
+          const pred = -Math.expm1(
+            (-f.nAu * Math.PI * (f.d / 2) ** 2) / Math.tan(Math.PI / 36) ** 2
+          );
           h += `<h3>${FOIL[f.k]?.name ?? "Gold foil"}</h3><table><tr><td>particles through</td><td class="num">${f.n}</td></tr>
             <tr><td>turned more than 10°: measured</td><td class="num">${((100 * f.big) / f.n).toFixed(2)} %</td></tr>
             <tr><td>Rutherford's law predicts</td><td class="num">${(100 * pred).toFixed(2)} %</td></tr></table>`;
         }
         if (f.k === "cyc") {
           const S = SPEC[f.sp],
-            Kmax = (S.q * f.B * f.R) ** 2 / (2 * S.m);
+            mc2 = S.m * C * C,
+            pc = Math.abs(S.q * f.B * f.R) * C,
+            Kmax = (pc * pc) / (Math.sqrt(pc * pc + mc2 * mc2) + mc2);
           h += `<h3>Cyclotron</h3><table><tr><td>RF frequency $\\frac{qB}{2\\pi m}$</td><td class="num">${SB.si((Math.abs(S.q) * f.B) / (2 * Math.PI * S.m), "Hz")}</td></tr>
-            <tr><td>top energy $\\frac{\\left(qBR\\right)^{2}}{2m}$, non-relativistic</td><td class="num">${SB.si(Kmax / QE, "eV")}</td></tr></table>
+            <tr><td>energy that B can still turn at the rim, $\\sqrt{\\left(qBRc\\right)^{2}+m^{2}c^{4}}-mc^{2}$</td><td class="num">${SB.si(Kmax / QE, "eV")}</td></tr></table>
             <p class="note">At high energy the particle's mass grows by $\\gamma$, its turns slow, and it falls out of step with the RF: why cyclotrons top out and synchrotrons exist.</p>`;
         }
-        if (f.k === "penning") {
-          const S = SPEC.e,
-            wc = (Math.abs(S.q) * f.B) / S.m,
-            wz2 = (Math.abs(S.q) * f.V0) / (S.m * f.d * f.d),
-            wm = wc / 2 - Math.sqrt((wc * wc) / 4 - wz2 / 2);
-          h += `<h3>Penning trap (for an electron)</h3><table><tr><td>cyclotron $f_{+}$</td><td class="num">${SB.si((wc - wm) / (2 * Math.PI), "Hz")}</td></tr><tr><td>magnetron $f_{-}$</td><td class="num">${SB.si(wm / (2 * Math.PI), "Hz")}</td></tr></table>`;
-        }
+        if (f.k !== "screen" && f.k !== "gun")
+          h += rows(
+            {
+              B: "Magnetic field region",
+              E: "Plates",
+              quad: "Electrostatic quadrupole",
+              penning: "Penning trap",
+            }[f.k] ?? KIND[f.k]?.name,
+            this.numbers(f)
+          );
       }
       const p = this.sel;
       if (p?.k === "gun") {
@@ -1583,7 +1822,7 @@
           y: 0,
           R: 0.02,
           B: 0.001,
-          V0: 2,
+          V0: -2,
           d: 0.01,
         });
         const p = BM.spawn("e", 0.004, 0, Math.PI / 2, 0.5, 1);
@@ -1605,7 +1844,7 @@
       () => {
         BM.clear();
         BM.view = 0.4;
-        BM.o.warp = 2e-9;
+        BM.o.warp = 5e-9;
         BM.o.space = true;
         BM.things.push({
           k: "gun",
@@ -1614,14 +1853,37 @@
           ang: 0,
           sp: "e",
           KE: 200,
-          rate: 30,
+          rate: 15,
           spread: 0,
           I: 0.02,
           acc: 0,
+          wide: 0.012,
         });
       },
     ],
   ];
+  /** does x'' + (a − 2q cos 2τ) x = 0 stay small? Floquet: when |trace| of one period's map is under 2 */
+  SB.mathieu = (a, q) => {
+    const n = 400,
+      h = Math.PI / n,
+      acc = (x, t) => -(a - 2 * q * Math.cos(2 * t)) * x;
+    let tr = 0;
+    for (const at of [0, 1]) {
+      let x = at ? 0 : 1,
+        v = at;
+      for (let i = 0; i < n; i++) {
+        const t = i * h,
+          k1 = acc(x, t),
+          k2 = acc(x + (h / 2) * v, t + h / 2),
+          k3 = acc(x + (h / 2) * v + (h * h * k1) / 4, t + h / 2),
+          k4 = acc(x + h * v + (h * h * k2) / 2, t + h);
+        x += h * v + (h * h * (k1 + k2 + k3)) / 6;
+        v += (h * (k1 + 2 * k2 + 2 * k3 + k4)) / 6;
+      }
+      tr += at ? v : x;
+    }
+    return Math.abs(tr) < 2;
+  };
   /** a part's colour, for the list of parts */
   BM.look = (k) => (SPEC[k.slice(4)] ?? SPEC[{ "gun-pos": "pos" }[k]])?.col;
   SB.beam = BM;
