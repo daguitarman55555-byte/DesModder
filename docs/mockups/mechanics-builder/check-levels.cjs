@@ -57,6 +57,50 @@ const TESTS = {
       ]),
     ];
   },
+  "space: a crowd that merges and tears keeps its energy, and does not stop the page"() {
+    const S = SB.space,
+      pair = S.pairE,
+      out = [];
+    Object.assign(S.o, JSON.parse(S.o0));
+    S.clear();
+    S.view = 1.5e11;
+    for (let i = 0; i < 40; i++)
+      S.add(
+        i % 5 ? "moon" : "sun",
+        (i % 8) * 1.7e10,
+        Math.floor(i / 8) * 1.9e10,
+        1e3 * i,
+        -5e2 * i
+      );
+    for (const [what, f] of [
+      ["two merge", () => S.merge(S.b[3], S.b[10])],
+      ["a star eats a moon", () => S.merge(S.b[0], S.b[7])],
+      ["one is torn", () => S.tear(S.b[5])],
+    ]) {
+      const was = S.energy() + S.heat;
+      let n = 0;
+      S.pairE = function (...a) {
+        n++;
+        return pair.apply(this, a);
+      };
+      f();
+      S.pairE = pair;
+      out.push([
+        `${what}: energy with heat, now ÷ before`,
+        (S.energy() + S.heat) / was,
+        1,
+        1e-11,
+      ]);
+      // all pairs twice would be some 1500; those of the bodies that changed are far fewer
+      out.push([
+        `${what}: pairs counted, at most 600`,
+        Math.max(600, n),
+        600,
+        0,
+      ]);
+    }
+    return out;
+  },
   "space: a spacecraft's engine runs beside rubble too"() {
     const S = SB.space;
     Object.assign(S.o, JSON.parse(S.o0), { warp: 0.001 });

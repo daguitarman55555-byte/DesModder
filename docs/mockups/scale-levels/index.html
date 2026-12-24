@@ -4020,6 +4020,8 @@
         ) {
           posted = LEVELS[cur].key;
           window.parent.postMessage({ atLevel: posted }, "*");
+          // the keys go where the eye is: Ctrl+Z here must not undo on the sheet behind
+          (posted === "human" ? window.parent : window).focus();
         }
         ctx.fillStyle = "#fff";
         ctx.fillRect(0, 0, W, H);
