@@ -109,30 +109,30 @@
     }),
     mirror: part("Mirror", MIRROR, {
       h: h(0.75),
-      R: n("turns back", "", 1, 0),
+      R: n("turns back", "", 1, 0, 1),
       nm: n("pushed back by", "nm", 0),
       deg,
     }),
     cmirror: part("Curved mirror", MIRROR, {
       Rc: n("radius (+: hollow)", "m", 3),
       h: h(),
-      R: n("turns back", "", 1, 0),
+      R: n("turns back", "", 1, 0, 1),
       deg,
     }),
     dish: part("Parabolic mirror", MIRROR, {
       f: n("focal length", "m", 1),
       h: h(1.5),
-      R: n("turns back", "", 1, 0),
+      R: n("turns back", "", 1, 0, 1),
       deg,
     }),
     corner: part("Corner reflector", MIRROR, {
       h: h(),
-      R: n("turns back", "", 1, 0),
+      R: n("turns back", "", 1, 0, 1),
       deg,
     }),
     splitter: part("Beam splitter", MIRROR, {
       h: h(0.75),
-      R: n("turns back", "", 0.5, 0),
+      R: n("turns back", "", 0.5, 0, 1),
       deg,
     }),
     piezo: part(
@@ -140,7 +140,7 @@
       MIRROR,
       {
         h: h(0.75),
-        R: n("turns back", "", 1, 0),
+        R: n("turns back", "", 1, 0, 1),
         k: n("moves", "nm/V", 50),
         deg,
       },
@@ -181,7 +181,7 @@
     }),
     grating: part("Diffraction grating", WAVE, {
       lines: n("lines", "/mm", 600, 1),
-      open: n("open part of each line", "", 0.5, 0.01),
+      open: n("open part of each line", "", 0.5, 0.01, 1),
       h: h(0.6),
       deg,
     }),
@@ -200,7 +200,7 @@
     }),
     etalon: part("Fabry–Pérot plates", WAVE, {
       gap: n("gap", "µm", 10, 0),
-      R: n("each turns back", "", 0.9, 0),
+      R: n("each turns back", "", 0.9, 0, 1),
       h: h(0.6),
       deg,
     }),
@@ -298,6 +298,28 @@ function drawOptic(c, X, Y, m) {
     o.fillStyle = "#fff";
     o.fill();
     o.stroke();
+    // its foci: where light that comes in along the axis meets, or seems to come from
+    const F = Optics.foci(c);
+    for (const x of F ? [F.near, F.far] : []) {
+      if (!Number.isFinite(x)) continue;
+      const s = 5 * px;
+      o.beginPath();
+      o.moveTo(x - s, -s);
+      o.lineTo(x + s, s);
+      o.moveTo(x - s, s);
+      o.lineTo(x + s, -s);
+      o.stroke();
+      o.save();
+      o.translate(x, 0);
+      o.rotate(-t);
+      o.scale(px, -px);
+      o.font = `italic 15px ${FACE_MATH}`;
+      o.textAlign = "center";
+      o.textBaseline = "bottom";
+      o.fillStyle = SEL;
+      o.fillText("F", 0, -8);
+      o.restore();
+    }
   }
   o.restore();
   if (c.type === "catcher") drawCaught(c, X, Y, m, t);
@@ -474,8 +496,7 @@ function opticShape(o, c, a, b, px, on) {
     }
     case "achromat": {
       const D = Optics.doublet(p),
-        x1 = -D.t1 - 0.02,
-        x3 = 0.04 + D.t2,
+        { x1, x3 } = D,
         s = (R, x) => curve(R, b).map(([u, y]) => [u + x, y]);
       glassy(o, [...s(D.R1, x1), ...s(D.R2, 0).reverse()], px);
       o.save();
@@ -562,14 +583,14 @@ function opticShape(o, c, a, b, px, on) {
       break;
     }
     case "cmirror":
-      silver(o, curve(-p.Rc, b), px, 1);
+      silver(o, curve(-Optics.hollow(p), b), px, 1);
       break;
     case "dish":
       silver(
         o,
         Array.from({ length: 33 }, (_, i) => {
           const y = b * (i / 16 - 1);
-          return [(-y * y) / (4 * p.f), y];
+          return [p.f ? (-y * y) / (4 * p.f) : 0, y];
         }),
         px
       );
@@ -691,6 +712,8 @@ function opticShape(o, c, a, b, px, on) {
       break;
   }
 }
+const FACE_MATH =
+  '"STIX Two Text", "Cambria Math", Cambria, "Times New Roman", serif';
 /** the pattern on a screen, with its brightness beside it */
 function drawCaught(c, X, Y, m, t) {
   const seen = Optics.now.screens.get(c);
@@ -758,9 +781,19 @@ function opticWord(c) {
     case "thinlens":
     case "achromat":
     case "dish":
-      return `f = ${len(p.f)}`;
-    case "cmirror":
-      return `f = ${len(p.Rc / 2)}`;
+    case "cmirror": {
+      const F = Optics.foci(c);
+      return F ? `f = ${len(F.f)}` : "flat";
+    }
+    case "catcher": {
+      const s = Optics.now.screens.get(c),
+        M = s && Optics.measure(s, p.h);
+      return M?.gap
+        ? `bright lines ${short(M.gap, "m")} apart`
+        : M?.wide
+          ? `${short(M.wide, "m")} wide`
+          : "";
+    }
     case "grating":
       return `${p.lines} /mm`;
     case "polariser":
@@ -790,6 +823,18 @@ function opticPanel(c, box, button, row) {
     };
     row("made of", el);
   }
+  if (Circuit.PARTS[c.type].group !== "Light sources" && Optics.loose(c))
+    button(box, "Put it on the beam", () => {
+      const at = Optics.beamAt(c.x, c.y, c);
+      if (!at) return toast("There is no beam yet: switch a light on first.");
+      remember();
+      c.x = at.x;
+      c.y = at.y;
+      const a = (at.a * 180) / Math.PI - (c.r ?? 0) * 90;
+      c.props.deg = +((((a % 360) + 540) % 360) - 180).toFixed(3);
+      editedCircuit();
+      renderPanel();
+    });
   if (c.type === "collim") {
     const o = Optics.lampOf(c);
     if (o?.type === "gastube")
@@ -839,6 +884,20 @@ function opticLive(c, lines) {
       );
     }
   }
+  const F = G.foci(c),
+    m = (x) => `${f(Math.abs(x), 4)} m`;
+  if (F) {
+    if (c.type === "achromat")
+      lines.push(
+        `f        ${f(F.f, 4)} m${Math.abs(F.f - p.f) > 1e-3 * Math.abs(p.f) ? ", the shortest at this height" : ""}`,
+        `red, blue meet ${f(G.foci(c, 656.27e-9).far, 5)}, ${f(G.foci(c, 486.13e-9).far, 5)} m from its middle`
+      );
+    lines.push(
+      F.far === undefined
+        ? `focus F  ${m(F.near)} ${F.near < 0 ? "before" : "behind"} it`
+        : `focus F  ${m(F.far)} ${F.far > 0 ? "past" : "before"} its middle`
+    );
+  }
   if (c.type === "laserd") {
     lines.push(`light    ${short(G.diodeLight(c), "W")}`);
   }
@@ -863,7 +922,9 @@ function opticLive(c, lines) {
   if (c.type === "slits") {
     const lam = G.now.src[0]?.light[0][0] ?? yellow;
     lines.push(
-      `fringes  ${((lam / (p.d * 1e-6)) * d).toFixed(3)}° apart`,
+      p.n < 1.5
+        ? "one slit: no fringes, only its own hump"
+        : `fringes  ${((lam / (Math.max(p.a, p.d) * 1e-6)) * d).toFixed(3)}° apart`,
       `envelope dark at ${(Math.asin(Math.min(1, lam / (p.a * 1e-6))) * d).toFixed(2)}°`,
       `far away past ${short((Math.max(p.a, (p.n - 1) * p.d) * 1e-6) ** 2 / lam, "m")}`
     );
@@ -897,6 +958,9 @@ function opticLive(c, lines) {
         `middle   ${at.toFixed(3)} m`,
         `spread   ${Math.sqrt(Math.max(0, a2 / sum - at * at)).toFixed(3)} m`
       );
+      const M = G.measure(s, p.h);
+      if (M?.gap) lines.push(`lines    ${short(M.gap, "m")} apart`);
+      if (M?.wide) lines.push(`width    ${short(M.wide, "m")} at half height`);
     }
   }
 }
@@ -1044,7 +1108,7 @@ Object.assign(MATTER_EQS, {
   ],
   achromat: [
     [
-      "The two glasses cancel each other's colours",
+      "The two glasses cancel each other's colours (thin ones: thickness shifts the shares a little)",
       String.raw`\frac{\phi_{1}}{V_{1}}+\frac{\phi_{2}}{V_{2}}=0,\qquad V=\frac{n_{d}-1}{n_{F}-n_{C}}`,
     ],
     ["and share the bending", String.raw`\phi_{1}+\phi_{2}=\frac{1}{f}`],

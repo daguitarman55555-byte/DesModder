@@ -198,7 +198,10 @@ const Vacuum = (() => {
       view: 0.4,
       t: 0,
       ms: 6,
-      fac: 1,
+      pace: 1,
+      slice: 0,
+      // it is a steel box: what reaches a wall stays there (in widths of the chamber)
+      walls: [0.5, (BOX[1] - LID / 2) / (2 * BOX[0])],
       cost: 0,
       nstep: 0,
       decays: 0,
@@ -248,6 +251,46 @@ const Vacuum = (() => {
         py: q.py,
       });
   }
+  /** what a file says is in a chamber, without what the engine could not fly; lost: something was left out */
+  function sound(text, base) {
+    let d = null;
+    try {
+      d = JSON.parse(text);
+    } catch {
+      // not a chamber at all: an empty one
+    }
+    const ok = Number.isFinite,
+      list = (a, good) =>
+        Array.isArray(a) ? a.filter((f) => f && good(f)) : [],
+      flies = (q) => base.chargeOf(q.sp) !== 0,
+      things = list(
+        d?.things,
+        (f) =>
+          typeof f.k === "string" &&
+          (f.x1 === undefined
+            ? ok(f.x) && ok(f.y)
+            : [f.x1, f.y1, f.x2, f.y2].every(ok)) &&
+          (f.k !== "gun" || (flies(f) && [f.KE, f.rate, f.ang].every(ok)))
+      ),
+      start = list(
+        d?.start,
+        (q) => flies(q) && [q.x, q.y, q.px, q.py].every(ok)
+      ),
+      o = {};
+    for (const k in base.o)
+      if (typeof d?.o?.[k] === typeof base.o[k] && (k !== "warp" || d.o[k] > 0))
+        o[k] = d.o[k];
+    return {
+      view: d?.view > 0 ? d.view : 0.4,
+      things,
+      start,
+      o,
+      lost:
+        !d ||
+        things.length !== d.things?.length ||
+        start.length !== d.start?.length,
+    };
+  }
   /** the running engine of a chamber; null while its page still loads */
   function of(c) {
     let run = runs.get(c.id);
@@ -266,7 +309,9 @@ const Vacuum = (() => {
       }
       c.props.inside = text(run);
     } else if (c.props.inside) {
-      const d = JSON.parse(c.props.inside);
+      const d = sound(c.props.inside, base);
+      if (d.lost)
+        toast("Something in this vacuum chamber was damaged and is left out.");
       Object.assign(run, { view: d.view, things: d.things, start: d.start });
       Object.assign(run.o, d.o);
       run.sel = run.things[sel] ?? null;
