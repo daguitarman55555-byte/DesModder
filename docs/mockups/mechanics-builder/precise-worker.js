@@ -3,7 +3,7 @@
  * the double-double integrator (or the rest-state and mode search) off the
  * page's thread, so the graph keeps moving while it works.
  */
-importScripts(`engine.js?${Date.now()}`);
+importScripts(`engine.js?${Date.now()}`, `chaos.js?${Date.now()}`);
 const E = MechEngine;
 const DD = E.DD;
 const str = (x, n = 22) => DD.toString(x, n);
@@ -78,6 +78,18 @@ onmessage = ({ data }) => {
         steps: A.steps,
         evals: A.evals,
       });
+    } else if (data.kind === "chaos") {
+      let told = Date.now();
+      const r = chaosRun(
+        () => E.program(sys),
+        data,
+        (share) => {
+          if (Date.now() - told < 200) return;
+          told = Date.now();
+          postMessage({ kind: "progress", share });
+        }
+      );
+      postMessage({ kind: "chaos", ...r });
     } else if (data.kind === "steps") {
       // the page's own integrator with its step, half of it and a quarter, compared after every step of the first
       let touched = null; // when anything first touched or went slack, in any of the runs

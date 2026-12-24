@@ -13,7 +13,7 @@ const Side = (() => {
   const EQ =
       /^(Generalized|Energies|Equations|The whole system|Euler|Mass matrix|Turned by a circuit|The rope is free)/,
     MORE =
-      /^(Energy and what|Small oscillations|Precise mode|Are the steps|Analyze)/;
+      /^(Energy and what|Small oscillations|Precise mode|Are the steps|How far ahead|Analyze)/;
   const panel = document.getElementById("panel"),
     row = document.getElementById("ptabs");
   let now = "about",

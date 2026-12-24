@@ -463,6 +463,48 @@ const RUNS = [
       back
     );
   }
+  // the question of the Analysis tab, asked on the page
+  if (!only || only === "chaos") {
+    const ask = async (setup) => {
+      await p.evaluate((setup) => {
+        (0, eval)(setup);
+        playing = false;
+        Side.pick("more");
+        renderPanel();
+      }, setup);
+      const button = await p.evaluateHandle(() =>
+        [...document.querySelectorAll("#panel button")].find(
+          (b) => b.textContent === "Compare two starts"
+        )
+      );
+      await p.waitForFunction((b) => b.offsetParent, { timeout: 5000 }, button);
+      await button.click();
+      await p.waitForFunction(() => chaosSeen?.sys === sys && !preciseBusy, {
+        timeout: 50000,
+      });
+      return p.evaluate(() => ({
+        text: [...document.querySelectorAll("#panel .precise-out .note")]
+          .map((x) => x.textContent)
+          .join(" "),
+        cuts: chaosSeen.cuts.length,
+        picture: !!document.querySelector("#panel .precise-out canvas"),
+      }));
+    };
+    const wild = await ask(
+      `loadPreset("Triple pendulum"); q.fill(2); w.fill(0); playing = false`
+    );
+    is(
+      "three rods thrown high: a difference grows tenfold, and there is a picture",
+      /grows tenfold/.test(wild.text) && wild.picture && wild.cuts > 5,
+      wild
+    );
+    const calm = await ask(`loadPreset("A spring and its graphs")`);
+    is(
+      "a cart on a spring: no sign of chaos",
+      /No sign of chaos/.test(calm.text),
+      calm
+    );
+  }
   // MORE
   await b.close();
   console.log(`${ok} right, ${bad} wrong`);

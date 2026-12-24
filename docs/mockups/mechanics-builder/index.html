@@ -2767,6 +2767,7 @@
         } else so.append(para(modesInfo?.why ?? "—"));
         renderPrecise(section("Precise mode", "about 32 digits"), para, tex);
         renderSteps(section("Are the steps small enough?"), para);
+        renderChaos(section("How far ahead can it be known?"), para);
         renderAnalysis(panel, section, para, tex);
       }
 
@@ -4793,6 +4794,7 @@
     <script src="formula.js"></script>
     <script src="field-probe.js"></script>
     <script src="measure.js"></script>
+    <script src="chaos.js"></script>
     <script src="scope.js"></script>
     <script src="ribbon.js"></script>
     <script src="equations.js"></script>
