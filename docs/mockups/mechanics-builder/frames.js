@@ -633,17 +633,34 @@ const Frames = (() => {
     // what a robot is close to takes its steps with it (robot-touch.js)
     net.shared = Robots.leansOn(touching);
     const mine = new Set(net.shared),
-      soft = env.collide ? touching().filter(([B]) => !mine.has(B)) : [];
-    if (soft.length && !soft.every(([B]) => rests(B))) {
+      blocks = env.collide ? jellies().filter(([B]) => !mine.has(B)) : [],
+      // bars and joints that are at a block, and the blocks that something is at
+      on = blocks.length
+        ? net.bodies.filter(
+            (B) =>
+              B.n &&
+              !B.tris.length &&
+              !mine.has(B) &&
+              blocks.some((q) => near(q[2], boxOf(B)))
+          )
+        : [],
+      soft = blocks.filter(
+        (p) =>
+          blocks.some((q) => q !== p && near(p[2], q[2])) ||
+          on.some((B) => near(p[2], boxOf(B)))
+      ),
+      both = [...soft.map(([B]) => B), ...on];
+    if (both.length && !both.every(rests)) {
       let due = 0;
-      for (const [B] of soft) {
+      for (const B of both) {
         B.E0 ??= B.energy(g).reduce((a, b) => a + b);
         due = Math.max(due, (B.owe = (B.owe ?? 0) + dt));
       }
-      const n = Math.max(1, Math.ceil(due * 240 - 1e-9));
+      const n = Math.max(1, Math.ceil(due * (on.length ? 480 : 240) - 1e-9));
       for (let i = 0; i < n && !cut; i++) {
         push(soft);
-        for (const [B] of soft) {
+        if (on.length) lean(on, soft);
+        for (const B of both) {
           const h = Math.min(due / n, B.owe);
           if (h < 1e-9) continue;
           B.owe -= h;
@@ -652,14 +669,14 @@ const Frames = (() => {
         }
         cut = i < n - 1 && performance.now() - t0 > 14;
       }
-      for (const [B] of soft) B.ext = null;
+      for (const B of both) B.ext = null;
     }
     for (const B of net.bodies) {
       if (mine.has(B)) {
         B.calm = 0;
         continue;
       }
-      if (!B.n || soft.some(([q]) => q === B)) continue;
+      if (!B.n || both.includes(B)) continue;
       if (rests(B)) {
         B.owe = 0;
         Scope.inner("frame", -ahead, B);
@@ -730,29 +747,158 @@ const Frames = (() => {
       B.ext = null;
     }
   }
-  /** soft blocks whose boxes meet, each with its outline as places in its body */
-  function touching() {
+  /** the soft blocks, each with its outline as places in its body */
+  function jellies() {
     const all = [];
     for (const c of ckt.comps) {
       const o = c.type === "jelly" && c.S?.keys && net.at.get(c.S.keys[0]);
       if (!o) continue;
-      const X = o.body.x1,
-        ring = c.S.keys.map((k) => net.at.get(k).i),
-        box = [1e9, -1e9, 1e9, -1e9];
-      for (const i of ring) {
-        box[0] = Math.min(box[0], X[2 * i]);
-        box[1] = Math.max(box[1], X[2 * i]);
-        box[2] = Math.min(box[2], X[2 * i + 1]);
-        box[3] = Math.max(box[3], X[2 * i + 1]);
-      }
-      all.push([o.body, ring, box, c]);
+      const ring = c.S.keys.map((k) => net.at.get(k).i);
+      all.push([o.body, ring, boxOf(o.body, ring), c]);
     }
-    const near = (a, b) =>
-      a[0] < b[1] + 0.1 &&
-      b[0] < a[1] + 0.1 &&
-      a[2] < b[3] + 0.1 &&
-      b[2] < a[3] + 0.1;
+    return all;
+  }
+  /** the box round a body, or round some of its places: [left, right, down, up] */
+  function boxOf(B, some = B.nodes.keys()) {
+    const X = B.x1,
+      box = [1e9, -1e9, 1e9, -1e9];
+    for (const i of some) {
+      const r = B.nodes[i].R ?? 0;
+      box[0] = Math.min(box[0], X[2 * i] - r);
+      box[1] = Math.max(box[1], X[2 * i] + r);
+      box[2] = Math.min(box[2], X[2 * i + 1] - r);
+      box[3] = Math.max(box[3], X[2 * i + 1] + r);
+    }
+    return box;
+  }
+  const near = (a, b) =>
+    a[0] < b[1] + 0.1 &&
+    b[0] < a[1] + 0.1 &&
+    a[2] < b[3] + 0.1 &&
+    b[2] < a[3] + 0.1;
+  /** soft blocks whose boxes meet */
+  function touching() {
+    const all = jellies();
     return all.filter((p) => all.some((q) => q !== p && near(p[2], q[2])));
+  }
+  /**
+   * Joints, bars and ropes against soft blocks. Each joint, and points along each bar no further
+   * apart than the block's own corners, is pushed out by the nearest side, and pushes back on that
+   * side's two corners. How hard goes by the mass that a blow there would have to move.
+   */
+  function lean(frames, soft) {
+    const FIRM = 4 * STIFF, // twice as many steps as two blocks take: four times as firm
+      DAMP = 2 * LOSS;
+    for (const B of frames) (B.ext ??= new Float64Array(B.x1.length)).fill(0);
+    for (const A of frames) {
+      const X = A.x1,
+        points = [];
+      A.nodes.forEach((p, i) => {
+        const wide = A.sticks.reduce(
+          (r, s) => (s.a === i || s.b === i ? Math.max(r, s.wide / 2) : r),
+          0
+        );
+        points.push([i, i, 0, Math.max(p.R ?? 0, wide)]);
+      });
+      for (const s of A.sticks) {
+        if (s.soft) continue;
+        const l = Math.hypot(
+            X[2 * s.b] - X[2 * s.a],
+            X[2 * s.b + 1] - X[2 * s.a + 1]
+          ),
+          n = Math.min(80, Math.floor(l / 0.07));
+        for (let i = 1; i < n; i++) points.push([s.a, s.b, i / n, s.wide / 2]);
+      }
+      const light = (B, a, b, u) =>
+        (B.nodes[a].hold === 2 ? 0 : (1 - u) ** 2 / Math.max(1e-6, B.mass[a])) +
+        (B.nodes[b].hold === 2 || a === b
+          ? 0
+          : u ** 2 / Math.max(1e-6, B.mass[b]));
+      for (const [B, ring, box] of soft) {
+        const Y = B.x1,
+          hits = [],
+          bar = new Map(),
+          side = new Map();
+        for (const [a, b, u, R] of points) {
+          const x = (1 - u) * X[2 * a] + u * X[2 * b],
+            y = (1 - u) * X[2 * a + 1] + u * X[2 * b + 1];
+          if (
+            x < box[0] - R ||
+            x > box[1] + R ||
+            y < box[2] - R ||
+            y > box[3] + R
+          )
+            continue;
+          let inside = false,
+            best = null;
+          for (let k = 0; k < ring.length; k++) {
+            const p = ring[k],
+              q = ring[(k + 1) % ring.length],
+              ax = Y[2 * p],
+              ay = Y[2 * p + 1],
+              dx = Y[2 * q] - ax,
+              dy = Y[2 * q + 1] - ay;
+            if (ay > y !== ay + dy > y && x < ax + ((y - ay) / dy) * dx)
+              inside = !inside;
+            const w = Math.max(
+                0,
+                Math.min(
+                  1,
+                  ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1e-12)
+                )
+              ),
+              px = ax + w * dx - x,
+              py = ay + w * dy - y,
+              d = Math.hypot(px, py);
+            if (!best || d < best[0]) best = [d, px, py, p, q, w];
+          }
+          const [d, px, py, p, q, w] = best;
+          if (d < 1e-9 || (!inside && d >= R)) continue;
+          const o = inside ? 1 / d : -1 / d,
+            key = [a * 1e5 + b, p * 1e5 + q];
+          bar.set(key[0], (bar.get(key[0]) ?? 0) + 1);
+          side.set(key[1], (side.get(key[1]) ?? 0) + 1);
+          hits.push([
+            a,
+            b,
+            u,
+            p,
+            q,
+            w,
+            px * o,
+            py * o,
+            inside ? R + d : R - d,
+            key,
+          ]);
+        }
+        for (const [a, b, u, p, q, w, nx, ny, deep, key] of hits) {
+          const m =
+              1 /
+              (bar.get(key[0]) * light(A, a, b, u) +
+                side.get(key[1]) * light(B, p, q, w) || Infinity),
+            at = (V, i, j, z, k) => (1 - z) * V[2 * i + k] + z * V[2 * j + k],
+            vx = at(A.v, a, b, u, 0) - at(B.v, p, q, w, 0),
+            vy = at(A.v, a, b, u, 1) - at(B.v, p, q, w, 1),
+            out = vx * nx + vy * ny;
+          // drawn inside one another, they part at a walk, not with a bang
+          if (deep > 0.06 && out > 0.5) continue;
+          const N = m * Math.max(0, FIRM * deep - DAMP * out),
+            vt = -vx * ny + vy * nx,
+            T = -Math.sign(vt) * Math.min(0.5 * N, m * DAMP * Math.abs(vt)),
+            fx = N * nx - T * ny,
+            fy = N * ny + T * nx;
+          for (const [E, i, z] of [
+            [A.ext, a, 1 - u],
+            [A.ext, b, u],
+            [B.ext, p, w - 1],
+            [B.ext, q, -w],
+          ]) {
+            E[2 * i] += z * fx;
+            E[2 * i + 1] += z * fy;
+          }
+        }
+      }
+    }
   }
   /** a corner that is inside another block is pushed out of its nearest side, and rubs */
   // How hard, for each kg and m (s⁻²), and how much it loses (s⁻¹). It must not hang on the length

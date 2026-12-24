@@ -379,7 +379,189 @@ async function water(p) {
   is("60 nets joined at random: a joint is off by, m³/s", s.off, 0, 1e-5);
   is("  water that came or went, kg", s.lost, 0, 2e-3);
 }
-const PARTS = [structures, water];
+async function gas(p) {
+  const s = await p.evaluate(() => {
+    const out = {},
+      G = GasCylinder,
+      o = { n: 10, load: 1, rad: 3, leak: 0, c: 6 },
+      Ar = [["Ar", 1]],
+      run = (k, S, T, h = 5e-4, mix = Ar) => {
+        for (let i = 0; i < Math.round(T / h); i++) G.step(S, k, mix, 0, g, h);
+        return S;
+      };
+    {
+      // helium squeezed to half by hand: T V^(2/3) stays, but for the little its molecules' room does
+      const S = run(o, { x: 0.08, v: 0, T: 293.15, hand: 0.04 }, 2, 5e-4, [
+        ["He", 1],
+      ]);
+      out.squeeze = [S.T, 293.15 * (0.08 / S.x) ** (2 / 3)];
+    }
+    {
+      // Rüchardt's experiment: the piston bobs on the gas, ω² = γPA/(Mx)
+      const k = { ...o, c: 0, load: 5 },
+        x = G.rest(k, Ar, 293.15, g),
+        S = { x: x * 1.002, v: 0, T: 293.15 },
+        up = [];
+      let was = 1;
+      for (let i = 0; i < 30000; i++) {
+        G.step(S, k, Ar, 0, g, 1e-5);
+        if (was < 0 && S.v >= 0) up.push(i * 1e-5);
+        was = S.v;
+      }
+      const P = G.P0 + (5 * g) / G.area(k);
+      out.bob = [
+        up[1] - up[0],
+        2 * Math.PI * Math.sqrt((5 * x) / ((5 / 3) * P * G.area(k))),
+      ];
+    }
+    {
+      // a light piston in thick oil: far quicker than the step
+      const k = { ...o, c: 100, load: 0.01 },
+        S = run(k, { x: 0.1, v: 0, T: 293.15 }, 3),
+        // the gas is squeezed with no heat, P V^(5/3), until the push is even; the oil keeps its own
+        P = G.P0 + (0.01 * g) / G.area(k),
+        x = 0.1 * ((0.01 * G.R * 293.15) / (0.1 * G.area(k)) / P) ** 0.6;
+      out.stiff = [S.x, x];
+    }
+    {
+      // far too little gas: the piston lies on its lower stop, and that warms nothing
+      const k = { ...o, n: 0.1 },
+        S = { x: 0.0021, v: 0, T: 293.15 };
+      run(k, S, 0.1);
+      const T = S.T;
+      run(k, S, 2);
+      out.stop = [S.T, T];
+      out.once = [T, 293.15 * (0.0021 / 0.002) ** (2 / 3)];
+    }
+    return out;
+  });
+  is("helium squeezed to half: T, K", ...s.squeeze, 1e-3);
+  is("a piston bobs on argon in, s", ...s.bob, 1e-3);
+  is("a light piston in thick oil comes to rest at, m", ...s.stiff, 2e-3);
+  is("a piston that lies on its stop: the gas after 2 s, K", ...s.stop, 1e-9);
+  is("  and the squeeze that got it there gave, K", ...s.once, 1e-3);
+}
+/** things that meet, and things that are turned */
+async function together(p) {
+  const s = await p.evaluate(() => {
+    const out = {},
+      run = (T) => {
+        for (let i = 0; i < T * 60; i++) Frames.step(1 / 60);
+      },
+      all = () =>
+        Frames.net.bodies
+          .filter((B) => B.n)
+          .reduce((s, B) => s + B.energy(g).reduce((a, b) => a + b), 0);
+    for (const m of [3, 30]) {
+      // a bar with a weight at each end is let go above a soft block
+      const at = build(
+        [
+          ["a", -0.5, 1.2, { m }],
+          ["b", 0.5, 1.2, { m }],
+        ],
+        [["link", "a", "b"]]
+      );
+      addComp("slope", 0, 0, { w: 5 });
+      const block = addComp("jelly", 0, 0.4, { w: 1.6, h: 0.75, E: 80 });
+      rewire();
+      const E = all();
+      let most = -1e9;
+      for (let i = 0; i < 60; i++) {
+        run(0.05);
+        most = Math.max(most, all() - E);
+      }
+      const o = block.S.keys.map((k) => Frames.net.at.get(k)),
+        top = Math.max(...o.map((q) => q.body.x1[2 * q.i + 1])),
+        a = Frames.net.bodies.find((B) => B.n && !B.tris.length);
+      out[m] = [Frames.now(at.a)[1] - a.nodes[0].R - top, a.nodes[0].R, most];
+    }
+    const on = (r) => {
+      // one jack, four ways round, on the same main, after a second
+      emptyPlane();
+      const at = drawing(
+        [
+          ["m", "main", 0, 0, { p: 100, D: 50 }],
+          ["v", "pipe", 6, 0, { L: 1, D: 20 }],
+          ["j", "jack", 12, 4, { D: 100, M: 20, c: 500, stroke: 3 }, { r }],
+        ],
+        [
+          ["m", "v.0"],
+          ["v.1", "j"],
+        ]
+      );
+      rewire();
+      for (let i = 0; i < 250; i++) Hydro.step(0.004);
+      const S = at.j.S.w,
+        w = S.v,
+        // the push its pressure gives, less the friction and what the load gains
+        P = Hydro.pressure(at.j, 0) * Math.PI * 0.05 ** 2;
+      Hydro.step(0.004);
+      const load = 20 + Math.PI * 0.05 ** 2 * 1000 * S.x;
+      return (P - 500 * S.v - (load * (S.v - w)) / 0.004) / (load * g);
+    };
+    out.jack = [0, 1, 2, 3].map(on);
+    emptyPlane();
+    const at = drawing(
+      [
+        ["t", "wtank", 0, 0, {}],
+        ["r", "pipe", 8, 0, {}],
+      ],
+      []
+    );
+    ckt.sel = new Set([at.t.id, at.r.id]);
+    turnChosen();
+    out.turn = [at.t.r ?? 0, at.r.r ?? 0];
+    return out;
+  });
+  for (const m of [3, 30]) {
+    const [gap, R, most] = s[m];
+    is(`${m} kg joints lie on a soft block, sunk by, m`, -gap, 0, 0.25 * R, 1);
+    is("  and no energy came from the touch, J", Math.max(0, most), 0, 1e-6);
+  }
+  // upright it lifts the load and the water under it, on its side nothing, upside down they hang
+  [1, 0, -1, 0].forEach((w, r) =>
+    is(
+      `a jack turned ${90 * r}° lifts, of the weight on it`,
+      s.jack[r],
+      w,
+      0.02
+    )
+  );
+  is("turning a tank and a pipe: the tank stays up", s.turn[0], 0, 0);
+  is("  the pipe turns", s.turn[1], 3, 0);
+}
+/** the wind tunnel's own reckoning, without the page: a cylinder in a small tunnel */
+async function tunnel() {
+  const { Flow } = require("./tunnel-worker.js"),
+    D = 10,
+    ny = 70,
+    wake = (Re) => {
+      const F = new Flow({
+        nx: 130,
+        ny,
+        D,
+        Re,
+        shape: "circle",
+        deg: 0,
+        at: [31, 35.5],
+        U: 0.08,
+      });
+      while ((F.t * F.U) / F.D < 60) {
+        F.step();
+        if ((F.t * F.U) / F.D < 12) F.meter();
+      }
+      return [F.strouhal(), F.mean()[0]];
+    },
+    [St, cd] = wake(100),
+    // the walls make the air go faster past the body, by at most the gap that is left
+    fast = 1 / (1 - D / ny),
+    mid = (a, b) => [(a + b) / 2, (b - a) / (a + b)];
+  // in open air St = 0.165 and C_d = 1.33 (Williamson; Park, Kwon and Choi)
+  is("a cylinder at Re 100: Strouhal number", St, ...mid(0.165, 0.165 * fast));
+  is("  and drag", cd, ...mid(1.33, 1.33 * fast * fast));
+  is("at Re 30 its wake does not beat", wake(30)[0], 0, 0);
+}
+const PARTS = [structures, water, gas, together, tunnel];
 (async () => {
   const b = await puppeteer.launch({
     headless: true,
