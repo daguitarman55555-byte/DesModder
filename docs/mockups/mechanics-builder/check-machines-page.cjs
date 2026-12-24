@@ -71,7 +71,26 @@ const is = (name, seen, answer, within) => {
       for (const [who, left] of await p.evaluate(() => leftovers()))
         is(`${n}, ${who}: left over`, left, 0, 1e-8);
     }
-    // two balls in the wind, one on the other's way; a cart on a rough track with a rubbing mass on it
+    // the example of the block that friction carries: 10 /s² times the swing, against 4.905 at most
+    await p.evaluate(() => {
+      loadPreset("A block that rides on a shaking cart");
+      playing = false;
+    });
+    const rode = await p.evaluate(() => {
+      let most = 0;
+      const u = sys.coords.flatMap((c, i) => (c.slot === "u" ? [i] : [])),
+        far = [0, 0];
+      for (let i = 0; i < 2 * 2880; i++) {
+        P.rk4(q, w, 1 / 2880);
+        most = Math.max(most, Math.abs(P.rubs(q, w)[0].F));
+        u.forEach((j, k) => (far[k] = Math.max(far[k], Math.abs(q[j]))));
+      }
+      return { most, far };
+    });
+    is("a block let go within reach of friction slides, m", rode.far[0], 0, 0);
+    is("  the friction that carries it, at most, N", rode.most, 4.5, 1e-5);
+    is("  let go from farther out it slides", +(rode.far[1] > 0.1), 1, 0);
+    // a ball that slides on the ground; a cart on a rough track with a rubbing mass on it
     const seen = await p.evaluate(async () => {
       clearAll();
       setAir(0, 0);
