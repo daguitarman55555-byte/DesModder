@@ -344,6 +344,13 @@ const Equation = (() => {
       if (a.k === "v") {
         if (a.v === "e") return N(Math.E);
         const f = functions[a.v];
+        if (f && is("'")) {
+          // f'(2x): the derivative of f, taken at 2x
+          let d = f.tree;
+          for (; is("'"); i++) d = diff(d, f.of);
+          need("(");
+          return put(d, { [f.of]: inside(")") });
+        }
         if (f && is("(")) {
           i++;
           return put(f.tree, { [f.of]: inside(")") });

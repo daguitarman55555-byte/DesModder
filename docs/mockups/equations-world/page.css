@@ -211,6 +211,9 @@ label.num input[type="number"] {
   cursor: pointer;
   font-weight: 600;
 }
+#reading button {
+  margin: 0 0 6px;
+}
 #reading p {
   color: var(--quiet);
 }

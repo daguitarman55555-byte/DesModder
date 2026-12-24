@@ -1330,12 +1330,14 @@ const EquationWorld = (() => {
 
     // ------------------------------------------------------------- the steps
     bounce(list) {
+      // in the plain steps of a heap, what is let go for one step comes back at about g·h: no blow
+      const rest = this.loose ? 0.05 : REST;
       if (!list.some((c) => c.rate < -1e-13)) return;
       for (const c of list) {
         c.pn = c.pt = 0;
-        c.N = c.rate < -REST ? c.rate * (1 + c.e) : c.rate;
+        c.N = c.rate < -rest ? c.rate * (1 + c.e) : c.rate;
         c.T = c.slip;
-        if (c.rate < -REST) this.stats.hits++;
+        if (c.rate < -rest) this.stats.hits++;
       }
       for (const b of this.bodies) b.dv = [0, 0, 0];
       this.solve(list, (b) => b.dv, false);
@@ -1400,7 +1402,7 @@ const EquationWorld = (() => {
       }
       const near = this.detect((b) => speed.get(b) * h + 0.05 * b.round);
       // what is touching now, and the blows
-      const list = near.filter((c) => c.gap <= TOUCH);
+      const list = near.filter((c) => c.gap <= (this.loose ? 1e-5 : TOUCH));
       this.bounce(list);
       // one that parts more slowly than SLOW is still held: whether it is pushed or let go is for the
       // forces to say. Else things in a heap would tap each other a million times a second.
@@ -1416,7 +1418,8 @@ const EquationWorld = (() => {
           r = Math.min(c.a.round, c.b?.round ?? Infinity);
         h = Math.min(h, (0.4 * r) / v);
       }
-      if (active.length > CROWD) return this.heap(Math.min(h, H / 2), active);
+      this.loose = active.length > CROWD;
+      if (this.loose) return this.heap(Math.min(h, H / 2), active);
       const s = this.save(),
         first = active.map((c) => c.foot && { ...c.foot, p: { ...c.foot.p } });
       let seen = [];

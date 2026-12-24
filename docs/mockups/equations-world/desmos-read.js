@@ -45,21 +45,23 @@ const DesmosRead = (() => {
   async function measure(host) {
     const c = await load(host);
     const out = [];
-    const text = "f\\left(x\\right)=4\\sin\\left(x-a\\right)+\\frac{x^{2}}{10}";
-    c.setExpression({ id: "a", latex: "a=1" });
+    const text =
+      "f_{m}\\left(x\\right)=4\\sin\\left(x-a_{m}\\right)+\\frac{x^{2}}{10}";
+    // on its own rows, taken away at the end
+    c.setExpression({ id: "a", latex: "a_{m}=1" });
     c.setExpression({ id: "f", latex: text });
     const truth = (x, a) => 4 * Math.sin(x - a) + (x * x) / 10,
       slope = (x, a) => 4 * Math.cos(x - a) + x / 5;
     const { compile, row, diff } = Equation,
       slots = new Map([
         ["x", 0],
-        ["a", 1],
+        ["a_m", 1],
       ]);
     // by values
     for (const n of [1, 100, 1000, 10000])
       for (const [what, name, exact] of [
-        ["f", "f", truth],
-        ["f′", "f'", slope],
+        ["f", "f_{m}", truth],
+        ["f′", "f_{m}'", slope],
       ]) {
         if (what === "f′" && n !== 1000) continue;
         const xs = Array.from(
@@ -87,7 +89,7 @@ const DesmosRead = (() => {
           const [ms, got] = await wait(
             h,
             "listValue",
-            () => c.setExpression({ id: "a", latex: `a=${a}` }),
+            () => c.setExpression({ id: "a", latex: `a_{m}=${a}` }),
             (q) => Math.abs(q[0] - want) < 1e-6
           );
           later.push(ms);
@@ -105,7 +107,7 @@ const DesmosRead = (() => {
           n,
         });
         h.latex = "0";
-        c.setExpression({ id: "a", latex: "a=1" });
+        c.setExpression({ id: "a", latex: "a_{m}=1" });
         await new Promise((r) => setTimeout(r, 60));
       }
     // by text: what Desmos keeps of the row is read here
@@ -147,7 +149,8 @@ const DesmosRead = (() => {
         n,
       });
     }
+    for (const id of ["f", "a"]) c.removeExpression({ id });
     return { kept, rows: out };
   }
-  return { measure };
+  return { measure, load };
 })();

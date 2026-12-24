@@ -98,7 +98,7 @@ const EXAMPLES = (() => {
       name: "Same time from any height",
       about:
         "Three cycloids. The balls start at different heights and reach the bottom together (Huygens, 1659), after π√(a/g) = 1.00 s.",
-      view: [0, 2.8, 4.7],
+      view: [1.6, 1.9, 5.6],
       rows: [bowl(1, 0), bowl(1, 2.6), bowl(1, 5.2)],
       things: [
         ball("Ball 1", ...at(-0.7, 0), { r: 0.2 }),

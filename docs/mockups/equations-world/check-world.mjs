@@ -105,6 +105,17 @@ console.log("— reading and derivatives");
       `off by at most ${off.toExponential(1)}`
     );
   }
+  const w = world([], [
+    { id: "f", text: "f(x)=x^3+x", role: "draw" },
+    { id: "d", text: "y=f'(2x)+f''(1)", role: "draw" },
+  ]); // prettier-ignore
+  w.env[0] = 0.5;
+  near(
+    "f(x) = x³ + x in another row: f'(2x) + f''(1) at x = ½",
+    w.curves[1].Y[0](w.env),
+    10,
+    1e-14
+  );
   let refused = 0;
   for (const t of [
     "y=2x(",

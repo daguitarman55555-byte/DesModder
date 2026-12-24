@@ -27,7 +27,10 @@ const INKS_DARK = [
 ];
 
 let scene, world, playing = false, choice = null, base, view; // prettier-ignore
-let nextId = 1;
+const FOLLOW = "Open a Desmos graph and use its equations";
+let follows = false;
+let nextId = 1,
+  trial = null; // the curve that is being typed
 let trails = new Map(),
   graph = [],
   slow = false,
@@ -46,6 +49,8 @@ function open(i) {
   base = [...x.view];
   view = [...x.view];
   choice = null;
+  follows = false;
+  $("follow").textContent = FOLLOW;
   [...$("examples").children].forEach((b, j) =>
     b.setAttribute("aria-pressed", String(i === j))
   );
@@ -268,6 +273,8 @@ function rowCard(r) {
       on: { click: () => edit() },
     });
     show.style.color = colour(r.id);
+    // a long one is set smaller
+    if (shown?.length > 90) show.style.fontSize = "12px";
     if (shown) math(shown, show);
     else show.textContent = r.text || "Type an equation";
     const top = el(
@@ -294,19 +301,34 @@ function rowCard(r) {
         spellcheck: false,
         "aria-label": "Equation",
       });
-      let gone = false;
+      let gone = false,
+        keep = false;
+      const was = r.text;
       const close = () => {
         if (gone) return;
         gone = true;
+        trial = null;
+        r.text = keep ? was : type.value;
+        // typed by hand here, it no longer follows the Desmos row it came from
+        if (r.text !== was) delete r.from;
         again();
       };
       type.addEventListener("input", () => {
-        r.text = type.value;
-        build(true);
+        // shown while it is typed, and put to work when it is finished: y = 4 on the way to
+        // y = 4 sin(x) must not throw the balls about
+        trial = new EquationWorld.World({
+          rows: [{ id: r.id, text: type.value, role: "draw" }],
+          sliders: scene.sliders,
+          settings: scene.settings,
+        });
+        trial.t = world.t;
+        card.querySelector(".error").textContent = trial.errors[r.id] ?? "";
       });
       type.addEventListener("blur", close);
       type.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === "Escape") type.blur();
+        // Escape: as it was
+        keep = e.key === "Escape";
+        if (e.key === "Enter" || keep) type.blur();
       });
       show.replaceWith(type);
       type.focus();
@@ -640,7 +662,7 @@ function fit(canvas, c) {
   return [w, h];
 }
 /** the curve now, as strokes of points [x, y] in metres */
-function strokes(c) {
+function strokes(c, world) {
   const e = world.env,
     out = [];
   world.time();
@@ -764,8 +786,8 @@ function backOf(c) {
   }
   return p.sx * dy - p.sy * dx > 0 ? -1 : 1;
 }
-function drawCurve(c) {
-  const lines = strokes(c);
+function drawCurve(c, of = world) {
+  const lines = strokes(c, of);
   pen.strokeStyle = colour(c.row);
   pen.lineWidth = c.only ? 1.6 : 2.6;
   pen.lineJoin = "round";
@@ -915,6 +937,12 @@ function draw() {
       );
   }
   for (const c of world.curves) drawCurve(c);
+  if (trial)
+    try {
+      for (const c of trial.curves) drawCurve(c, trial);
+    } catch {
+      // half typed: nothing to draw yet
+    }
   if ($("trails").checked)
     for (const [id, l] of trails) {
       const b = world.bodies.find((q) => q.id === id);
@@ -1043,13 +1071,26 @@ function draw() {
     pen.font = "12px system-ui, sans-serif";
     const D = dark();
     for (const [c, t] of [
-      [D ? "#ffffff" : "#1a1a1a", "weight"],
-      [D ? "#7fd6a0" : "#2e7d4f", "push N"],
-      [D ? "#f0bd62" : "#b9770e", "friction f"],
-      [D ? "#c4a0f5" : "#7b4bb3", "spring"],
-      [D ? "#ff8a7a" : "#c0392b", "your F"],
-      [D ? "#6fd3e0" : "#0f7c8a", "wind"],
-    ]) {
+      [D ? "#ffffff" : "#1a1a1a", "weight", scene.things.some((o) => !o.rail)],
+      [
+        D ? "#7fd6a0" : "#2e7d4f",
+        "push N",
+        scene.rows.some((o) => o.role === "ground") || scene.things.length > 1,
+      ],
+      [
+        D ? "#f0bd62" : "#b9770e",
+        "friction f",
+        scene.rows.some((o) => o.role === "ground" && o.mu > 0) ||
+          scene.things.length > 1,
+      ],
+      [D ? "#c4a0f5" : "#7b4bb3", "spring", scene.things.some((o) => o.spring)],
+      [
+        D ? "#ff8a7a" : "#c0392b",
+        "your F",
+        scene.rows.some((o) => o.role === "force"),
+      ],
+      [D ? "#6fd3e0" : "#0f7c8a", "wind", !!world.value("wind")],
+    ].filter((l) => l[2])) {
       arrow(x, Hpx - 14, 20, 0, c);
       pen.fillText(t, x + 25, Hpx - 10);
       x += 38 + pen.measureText(t).width;
@@ -1325,6 +1366,59 @@ $("measure").onclick = async () => {
   b.disabled = false;
   b.textContent = "Measure again";
   play(was);
+};
+/** the rows of the real Desmos graph below, in the list above, until an example is opened */
+function follow(calc) {
+  if (!follows || $("measure").disabled) return;
+  const seen = calc
+    .getExpressions()
+    .filter((e) => e.latex && e.type !== "table")
+    .map((e) => ({ from: e.id, text: e.latex }));
+  let fresh = false;
+  scene.rows = scene.rows.filter((r) => {
+    const here = !r.from || seen.some((s) => s.from === r.from);
+    fresh ||= !here;
+    return here;
+  });
+  for (const s of seen) {
+    const r = scene.rows.find((q) => q.from === s.from);
+    if (r?.text === s.text) continue;
+    if (r) r.text = s.text;
+    else {
+      const curve = /x|y/.test(s.text);
+      scene.rows.push({
+        id: `r${nextId++}`,
+        ...s,
+        role: curve ? "ground" : "draw",
+        mu: 0.5,
+        e: 0.4,
+      });
+    }
+    fresh = true;
+  }
+  if (!fresh) return;
+  build(true);
+  fillRows();
+}
+$("follow").onclick = async () => {
+  try {
+    const calc = await DesmosRead.load($("calc"));
+    if (!calc.getExpressions().some((e) => e.latex))
+      calc.setExpressions([
+        { id: "1", latex: "a=2" },
+        { id: "2", latex: "y=a\\sin\\left(x\\right)+\\frac{x^{2}}{10}" },
+      ]);
+    if (!follows) {
+      scene.rows = [];
+      if (!calc.heard) calc.observeEvent("change", () => follow(calc));
+      calc.heard = true;
+    }
+    follows = true;
+    follow(calc);
+    $("follow").textContent = "Following it: edit the graph below";
+  } catch (e) {
+    $("measured").textContent = e.message;
+  }
 };
 const KEY = "mechanics-look"; // the same switch as the builder's
 const look = (d, keep) => {
