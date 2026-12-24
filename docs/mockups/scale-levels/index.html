@@ -245,7 +245,16 @@
         grid-column: 1 / 3;
         width: 100%;
       }
+      .ctl .v input {
+        width: 7em;
+        font: inherit;
+        text-align: right;
+      }
+      .act:disabled {
+        opacity: 0.35;
+      }
       .ctl .v {
+        cursor: text;
         text-align: right;
         font-family: ui-monospace, monospace;
         font-size: 12px;
@@ -3181,13 +3190,179 @@
       let tool = null,
         paused = false,
         drag = null;
+      /*
+       * Undo. Before each change the whole level is written down as a file would hold it (save.js),
+       * so going back is going back to that moment: what stood there, its speed, its settings and
+       * its clock. Each level has its own past.
+       */
+      const PAST = {},
+        pastOf = (B) =>
+          (PAST[Object.keys(SB).find((k) => SB[k] === B)] ??= {
+            back: [],
+            on: [],
+          });
+      function written(B) {
+        const key = Object.keys(SB).find((k) => SB[k] === B),
+          parts = {};
+        for (const k of B.joint ? B.on.map((e) => e.k) : [key])
+          parts[k] = SB.pack(k);
+        return { key, parts, joint: B.joint && SB.pack(key) };
+      }
+      function rewrite(B, d) {
+        // engines that joined in later have nothing here at that moment
+        for (const e of B.joint ? B.on : []) if (!d.parts[e.k]) e.E.clear();
+        for (const k in d.parts) SB.unpack(k, d.parts[k]);
+        if (d.joint) SB.unpack(d.key, d.joint);
+        B.sel = null;
+        drag = null;
+      }
+      let lastTag = null,
+        lastAt = 0;
+      /** call before a change; a run of changes with the same tag (a slider in the hand) is one */
+      function remember(tag) {
+        const B = SBof(LEVELS[cur]);
+        if (!B || !SB.pack) return;
+        const t = performance.now(),
+          same = tag && tag === lastTag && t - lastAt < 1500;
+        lastTag = tag;
+        lastAt = t;
+        if (same) return;
+        const P = pastOf(B);
+        P.back.push(written(B));
+        if (P.back.length > 40) P.back.shift();
+        P.on = [];
+        undoLook();
+      }
+      function undo(dir) {
+        const B = SBof(LEVELS[cur]);
+        if (!B) return;
+        const P = pastOf(B),
+          [from, to] = dir < 0 ? [P.back, P.on] : [P.on, P.back];
+        if (!from.length) return;
+        const now = written(B);
+        try {
+          rewrite(B, from.at(-1));
+          from.pop();
+          to.push(now);
+        } catch (e) {
+          rewrite(B, now);
+          say(`That could not be brought back: ${e.message}.`);
+        }
+        lastTag = null;
+        buildControls();
+      }
+      const undoLook = () => {
+        const B = SBof(LEVELS[cur]),
+          P = B && pastOf(B);
+        for (const [id, l] of [
+          ["undo", P?.back],
+          ["redo", P?.on],
+        ]) {
+          const b = document.getElementById(id);
+          if (b) b.disabled = !l?.length;
+        }
+      };
+      function removeSel() {
+        const B = SBof(LEVELS[cur]);
+        if (!B?.sel) return;
+        remember();
+        B.remove(B.sel);
+        B.sel = null;
+        buildControls();
+      }
+      window.addEventListener("keydown", (e) => {
+        const B = SBof(LEVELS[cur]);
+        if (!B || e.altKey) return;
+        const t = e.target;
+        // what is typed into a box belongs to the box
+        if (
+          t.matches?.(
+            "select, textarea, input:not([type=range],[type=checkbox])"
+          )
+        )
+          return;
+        const k = e.key.toLowerCase();
+        if (e.ctrlKey || e.metaKey) {
+          if (k === "z") undo(e.shiftKey ? 1 : -1);
+          else if (k === "y") undo(1);
+          else return;
+        } else if (k === "delete" || k === "backspace") removeSel();
+        else if (k === "escape") {
+          if (!tool && !B.sel) return;
+          tool = null;
+          B.sel = null;
+          buildControls();
+        } else if (k === " " && !t.matches?.("button, summary, input")) {
+          paused = !paused;
+          buildControls();
+        } else return;
+        e.preventDefault();
+      });
+      /** the first number in a text and what follows it: "25.0 µm" is [25, "µm", 1] with its digits */
+      const SUPN = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+      function numberIn(html) {
+        const el = document.createElement("i");
+        el.innerHTML = String(html).replace(/<sup>(.*?)<\/sup>/g, "^$1");
+        const text = el.textContent
+            .replace(/[−⁻]/g, "-")
+            .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => SUPN.indexOf(c))
+            .replace(/μ/g, "µ"),
+          m = text.match(
+            /^[^\d.+-]*([+-]?(?:\d+\.?\d*|\.\d+))(?:\s*[×x*]\s*10\^?(-?\d+)|e([+-]?\d+))?\s*([^\s\d(,;→=]*)/i
+          );
+        if (!m) return null;
+        const p = +(m[2] ?? m[3] ?? 0);
+        return {
+          n: +m[1] * 10 ** p,
+          unit: m[4],
+          last: 10 ** (p - (m[1].split(".")[1]?.length ?? 0)),
+        };
+      }
+      /** the setting at which a slider would show this text; NaN or null when it never does */
+      function settingFor(text, s, now, toV) {
+        const want = numberIn(text),
+          show = (v) => numberIn(s.f ? s.f(v) : v);
+        if (!want) return null;
+        const unit = want.unit || show(now)?.unit,
+          all = [];
+        for (let u = 0; u <= 1000; u += 2) {
+          const v = toV(u),
+            q = show(v);
+          if (q?.unit === unit) all.push([v, q.n, q.last]);
+        }
+        if (all.length < 2) return null;
+        const a = all[0],
+          b = all.at(-1),
+          up = b[1] >= a[1] ? 1 : -1,
+          n = want.n;
+        // past either end is no setting: the row then says how far it goes
+        if ((n - a[1]) * up < -a[2] || (n - b[1]) * up > b[2]) return NaN;
+        if ((n - a[1]) * up <= 0) return a[0];
+        if ((n - b[1]) * up >= 0) return b[0];
+        // most scales are a unit apart, no more: then it is exact, to every digit typed
+        let v = a[0] + ((n - a[1]) * (b[0] - a[0])) / (b[1] - a[1]);
+        const got = show(v);
+        if (Math.abs(got.n - n) > 0.6 * got.last) {
+          let i = all.findIndex((q) => (q[1] - n) * up >= 0),
+            [lo, hi] = [all[i - 1][0], all[i][0]];
+          for (let k = 0; k < 60; k++) {
+            v = (lo + hi) / 2;
+            if ((show(v).n - n) * up < 0) lo = v;
+            else hi = v;
+          }
+        }
+        return s.step && !s.log ? Math.round(v / s.step) * s.step : v;
+      }
       function ctlRow(s, o, after, el) {
+        const tag = o === SB?.show ? null : `${s.label}`,
+          keep = () => tag && remember(tag);
         // one control: a button, a checkbox, a menu or a slider; get/set default to o[s.k]
         if (s.button) {
           const b = document.createElement("button");
           b.className = "act";
           b.innerHTML = mathIn(plainText(s.label));
           b.onclick = () => {
+            remember();
             s.button();
             after(true);
           };
@@ -3206,6 +3381,7 @@
           c.type = "checkbox";
           c.checked = get();
           c.onchange = () => {
+            keep();
             set(c.checked);
             after(true);
           };
@@ -3220,6 +3396,7 @@
           }
           sel.value = get();
           sel.onchange = () => {
+            keep();
             set(s.num ? +sel.value : sel.value);
             after(true);
           };
@@ -3248,9 +3425,51 @@
           val.innerHTML = s.f ? s.f(get()) : get();
           r.oninput = () => {
             const v = toV(+r.value);
+            keep();
             set(v);
             val.innerHTML = s.f ? s.f(v) : v;
             after(false);
+          };
+          val.title = "Click to type a value";
+          val.onclick = () => {
+            if (val.querySelector("input")) return;
+            const was = numberIn(val.innerHTML),
+              box = document.createElement("input");
+            box.setAttribute("aria-label", `Value of ${s.label}`);
+            box.value = was
+              ? `${+was.n.toPrecision(6)}${was.unit ? " " + was.unit : ""}`
+              : "";
+            const first = box.value;
+            const shut = (take) => {
+              box.onblur = null;
+              const v =
+                take && box.value !== first
+                  ? settingFor(box.value, s, get(), (u) => toV(u))
+                  : null;
+              if (v !== null && Number.isFinite(v)) {
+                keep();
+                set(v);
+                r.value = toU(v);
+              }
+              const words = (q) => (s.f ? s.f(q) : q);
+              val.innerHTML = words(get());
+              if (v === null && take && box.value !== first)
+                val.innerHTML += `<br>give a number, as in ${words(get())}`;
+              else if (v !== null && !Number.isFinite(v))
+                val.innerHTML += `<br>from ${words(s.min)} to ${words(s.max)}`;
+              else if (v !== null) after(false);
+            };
+            box.onkeydown = (e) => {
+              if (e.key === "Enter") shut(true);
+              else if (e.key === "Escape") shut(false);
+              else return;
+              e.preventDefault();
+              e.stopPropagation();
+            };
+            box.onblur = () => shut(true);
+            val.replaceChildren(box);
+            box.focus();
+            box.select();
           };
           row.append(r);
         }
@@ -3490,7 +3709,15 @@
             paused = !paused;
             buildControls();
           });
+          for (const [id, sign, name, dir] of [
+            ["undo", "↶", "Undo (Ctrl+Z)", -1],
+            ["redo", "↷", "Redo (Ctrl+Y)", 1],
+          ]) {
+            mk(sign, () => undo(dir));
+            Object.assign(row.lastChild, { id, title: name, ariaLabel: name });
+          }
           mk("Clear", () => {
+            remember();
             B.clear();
             B.sel = null;
             buildControls();
@@ -3498,6 +3725,7 @@
           if (B.fit) mk("Fit", () => B.fit());
           if (tool)
             mk("Add 20 here and there", () => {
+              remember();
               for (let i = 0; i < 20; i++)
                 B.place(
                   tool,
@@ -3509,6 +3737,7 @@
                 );
             });
           controlsEl.append(row);
+          undoLook();
           if (B.sel) {
             const h3 = document.createElement("h3");
             h3.textContent = `Selected: ${B.nameOf?.(B.sel) ?? B.sel.name ?? B.items.find((i) => i.k === (B.sel.k ?? B.sel.sp))?.name ?? B.sel.k ?? "part"}`;
@@ -3529,11 +3758,8 @@
             const del = document.createElement("button");
             del.className = "act";
             del.textContent = "Delete it";
-            del.onclick = () => {
-              B.remove(B.sel);
-              B.sel = null;
-              buildControls();
-            };
+            del.title = "Delete (or the Delete key)";
+            del.onclick = removeSel;
             box.append(del);
             controlsEl.append(box);
           }
@@ -3547,6 +3773,7 @@
             const b = document.createElement("button");
             b.textContent = name;
             b.onclick = () => {
+              remember();
               B.sel = null;
               B.runPreset(f);
               tool = null;
@@ -3667,8 +3894,13 @@
         }
         drag.x = x;
         drag.y = y;
-        if (Math.hypot(e.clientX - drag.px, e.clientY - drag.py) > 6)
+        if (
+          !drag.moved &&
+          Math.hypot(e.clientX - drag.px, e.clientY - drag.py) > 6
+        ) {
           drag.moved = true;
+          if (drag.obj) remember();
+        }
         if (drag.moved && drag.obj) B.move(drag.obj, x, y);
       });
       stage.addEventListener("pointerup", (e) => {
@@ -3680,6 +3912,7 @@
         if (!B) return;
         if (tool) {
           const some = B.on?.length;
+          remember();
           const msg = B.place(
             tool,
             d.x0,

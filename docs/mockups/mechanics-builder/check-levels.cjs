@@ -188,6 +188,180 @@ const TESTS = {
         );
       }
     }
+    await page.close();
+    // the same with a real mouse and real keys, on every place
+    const hand = await browser.newPage();
+    await hand.setViewport({ width: 1280, height: 860 });
+    hand.on("pageerror", (e) => {
+      bad++;
+      console.log("WRONG  the page stopped:", e.message);
+    });
+    const is = (what, got, want) => {
+        const ok = JSON.stringify(got) === JSON.stringify(want);
+        n++;
+        if (!ok) bad++;
+        console.log(
+          `  ${ok ? "ok   " : "WRONG"}  ${what}${ok ? "" : `: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`}`
+        );
+      },
+      sees = (f, ...a) => hand.evaluate(f, ...a),
+      key = async (...k) => {
+        for (const x of k.slice(0, -1)) await hand.keyboard.down(x);
+        await hand.keyboard.press(k.at(-1));
+        for (const x of k.slice(0, -1)) await hand.keyboard.up(x);
+      };
+    for (const [place, part, things] of [
+      ["space", "moon", "b"],
+      ["cells", "cells:silica", "cells.p"],
+      ["atom", "atom:H", "atom.atoms"],
+      ["nucleus", "nucleus:C14", "nucleus.b"],
+    ]) {
+      console.log(`by hand: ${place}`);
+      await hand.goto(`${base}scale-levels/?level=${place}&build=1&jump=1`, {
+        waitUntil: "load",
+      });
+      await hand.waitForFunction(() => SBof(LEVELS[cur]));
+      await sees(() => {
+        const B = SBof(LEVELS[cur]);
+        paused = true;
+        B.clear();
+        buildControls();
+      });
+      const count = () =>
+          sees(
+            (p) =>
+              p
+                .split(".")
+                .reduce(
+                  (o, k) => o[k],
+                  p.includes(".") ? SB : SBof(LEVELS[cur])
+                ).length,
+            things
+          ),
+        held = await sees((k) => {
+          const B = SBof(LEVELS[cur]),
+            it =
+              B.items.find((i) => i.k === k) ??
+              B.items.find((i) => i.k.startsWith(k.split(":")[0] + ":")) ??
+              B.items[0];
+          tool = it.k;
+          buildControls();
+          return it.k;
+        }, part);
+      const at = [430, 330];
+      await hand.mouse.click(...at);
+      is(`a tap places ${held}`, await count(), 1);
+      await hand.mouse.click(at[0] + 120, at[1]);
+      await key("Control", "z");
+      is("Ctrl+Z takes the second back", await count(), 1);
+      await key("Control", "y");
+      is("Ctrl+Y brings it again", await count(), 2);
+      await key("Escape");
+      is("Esc puts the part down", await sees(() => tool), null);
+      await hand.mouse.click(...at);
+      is("a tap chooses", await sees(() => !!SBof(LEVELS[cur]).sel), true);
+      await key("Delete");
+      is("Delete removes it", await count(), 1);
+      await key("Control", "z");
+      is("and Ctrl+Z brings it back", await count(), 2);
+      await key(" ");
+      is("the space bar runs", await sees(() => paused), false);
+      await key(" ");
+      is("and stops", await sees(() => paused), true);
+      // every example undone leaves what was there before, to the last digit
+      is(
+        "examples undone leave the level as it was",
+        await sees(() => {
+          const B = SBof(LEVELS[cur]),
+            // everything that has a place: what it is, where, and how fast; and the settings.
+            // (Trails and counters of pictures may differ; a contact may push by a rounding.)
+            text = (looks = 1) => {
+              for (let i = 0; i < looks; i++) B.step(0);
+              const w = written(B),
+                of = (v) => (typeof v === "number" ? v.toPrecision(9) : "");
+              return JSON.stringify([
+                Object.keys(w.parts).map((k) => [
+                  k,
+                  SB[k].o,
+                  SB[k].t,
+                  w.parts[k].all
+                    .filter((q) => q.o && "x" in q.o && "y" in q.o)
+                    .map(({ o: q }) =>
+                      [q.k ?? q.sp, q.x, q.y, q.vx, q.vy, q.px, q.py]
+                        .map((v) => (typeof v === "string" ? v : of(v)))
+                        .join()
+                    )
+                    .sort(),
+                ]),
+                w.joint?.joint.on,
+                B.view,
+              ]);
+            },
+            wrong = [];
+          for (const [name] of B.presets) {
+            const was = text(),
+              b = [...document.querySelectorAll("#controls .pal button")].find(
+                (b) => b.textContent === name
+              );
+            b.click();
+            // beads laid over each other are pushed apart first, until all is still
+            let now = text(60);
+            for (let i = 0, was; i < 40 && was !== now; i++) {
+              was = now;
+              now = text(20);
+            }
+            undo(-1);
+            if (text() !== was) wrong.push(`${name}: undo`);
+            undo(1);
+            if (text() !== now) wrong.push(`${name}: redo`);
+            undo(-1);
+          }
+          return wrong;
+        }),
+        []
+      );
+    }
+    console.log("by hand: values typed");
+    is(
+      "each slider takes what is typed",
+      await sees(() => {
+        const wrong = [];
+        let k = 0;
+        for (const s of [
+          "space",
+          "cells",
+          "cold",
+          "molecules",
+          "atom",
+          "bond",
+          "nucleus",
+          "quark",
+        ])
+          for (const c of SB[s].env()) {
+            if (c.button || c.check || c.select || c.head) continue;
+            const toV = (u) => {
+              if (c.log) return c.min * (c.max / c.min) ** (u / 1000);
+              const v = c.min + ((c.max - c.min) * u) / 1000;
+              return c.step ? Math.round(v / c.step) * c.step : v;
+            };
+            for (const u of [130, 480, 910]) {
+              const shown = c.f ? c.f(toV(u)) : toV(u),
+                v = settingFor(
+                  String(shown).replace(/<sup>(.*?)<\/sup>/, "^$1"),
+                  c,
+                  toV(500),
+                  toV
+                ),
+                back = v === null ? null : c.f ? c.f(v) : v;
+              k++;
+              if (numberIn(back)?.n !== numberIn(shown)?.n)
+                wrong.push(`${s}, ${c.label}: ${shown} became ${back}`);
+            }
+          }
+        return k > 50 ? wrong : ["too few looked at: " + k];
+      }),
+      []
+    );
   } finally {
     await browser.close();
   }
