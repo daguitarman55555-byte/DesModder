@@ -38,7 +38,9 @@ const env = { air: 0, wind: 0, collide: true };
 let ok = 0,
   bad = 0;
 function ask(name, parts, q, w, T, want, least) {
-  page.onmessage({ data: { kind: "run", parts, env, g: 9.81, q, w, T } });
+  page.onmessage({
+    data: { kind: "run", rate: 2880, parts, env, g: 9.81, q, w, T },
+  });
   if (said.kind === "error") {
     bad++;
     return console.log(`BAD ${name}: ${said.message}`);
@@ -47,10 +49,18 @@ function ask(name, parts, q, w, T, want, least) {
     right = want.map((v, i) => places(seen[i], v)),
     worst = Math.min(...right),
     claimed = Math.min(...said.digits),
-    good = worst >= least && worst >= Math.min(claimed, 21);
+    // the page's own integrator, over the same second
+    off = Math.max(
+      ...want.map((v, i) => Math.abs([...said.live, ...said.liveW][i] - v))
+    ),
+    good =
+      worst >= least &&
+      worst >= Math.min(claimed, 21) &&
+      said.rate === 2880 &&
+      off < 1e-10;
   good ? ok++ : bad++;
   console.log(
-    `${good ? "ok " : "BAD"} ${name}: ${worst} places right, ${claimed} claimed, live ${Math.min(...said.live.map((v, i) => places(v, want[i])))}`
+    `${good ? "ok " : "BAD"} ${name}: ${worst} places right, ${claimed} claimed; the page's own steps are off by ${off.toExponential(1)}`
   );
   if (!good) console.log(seen, want);
 }

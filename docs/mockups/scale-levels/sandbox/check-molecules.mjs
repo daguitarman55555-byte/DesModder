@@ -39,6 +39,12 @@ const M = c.SB.molecules,
         )
       )
     );
+// the examples with bonds that need nothing from the page: each must be there and be run
+const WANT = new Set([
+  "Salt dissolves in a water droplet (thermostat at 300 K)",
+  "A piston squeezes a gas",
+  "A chain on a sticky surface",
+]);
 M.clear();
 const usual = { ...M.o };
 // ---------------------------------------------------------------- every example with bonds
@@ -50,6 +56,7 @@ for (const [name, f] of M.presets) {
     continue; // its molecules come with catalog.js, which needs the page
   }
   if (!M.mols.some((m) => m.cons.length)) continue;
+  WANT.delete(name);
   let least = 1;
   for (let i = 0; i < 60; i++) {
     M.step(1 / 60);
@@ -61,6 +68,7 @@ for (const [name, f] of M.presets) {
     `bonds off by ${worst().toExponential(1)}, smallest step ${least}, ${M.t.toFixed(2)} ps`
   );
 }
+ok("every one of these examples was run", !WANT.size, [...WANT].join(", "));
 // ---------------------------------------------------------------- a bond that turns a right angle in one step
 const pair = (spin) => {
   M.clear();

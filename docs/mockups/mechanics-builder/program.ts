@@ -30,9 +30,13 @@ import {
 } from "./engine";
 import {
   type Ar,
+  type ContactSpec,
   type WinchView,
+  contactNumbers,
   contactTerms,
+  gapOf,
   impact,
+  pressed,
   resistTerms,
   winchTerms,
 } from "./contact";
@@ -243,6 +247,8 @@ export interface Program {
     m: Float64Array;
     b: Float64Array;
   };
+  /** no contact, rope or friction in it: its forces hang on q, w and t alone */
+  smooth: boolean;
   setTime(t: number): void;
   ddSetTime(t: DD): void;
   pdd: DD[];
@@ -798,24 +804,143 @@ export function program(sys: System): Program {
   const touch = sys.contacts,
     winches = sys.winches,
     anyTouch = touch.length + winches.length > 0;
-  const touchExprs = touch.flatMap((s) => [
+  const touchOf = (s: ContactSpec) => [
     s.dx,
     s.dy,
     ...s.deps.flatMap((i) => [
       dExpr(s.dx, sys.coords[i].q),
       dExpr(s.dy, sys.coords[i].q),
     ]),
-  ]);
-  const touchFn = compileMany(sys, touchExprs, "q,w,p,out", (i) => `out[${i}]`);
-  const touchOut = new Float64Array(touchExprs.length || 1);
+  ];
+  // Of many bodies nearly every pair is far apart. How far is worked out for all of them at once;
+  // the forces, and what they need, only for those that are near (the numbers are the same).
+  const places: number[] = [];
+  let room = 0;
+  for (const s of touch) {
+    places.push(room);
+    room += 2 + 2 * s.deps.length;
+  }
+  const touchOut = new Float64Array(room || 1);
+  const whereFn = compileMany(
+    sys,
+    touch.flatMap((s) => [s.dx, s.dy]),
+    "q,w,p,out",
+    (i) => `out[${places[i >> 1] + (i & 1)}]`
+  );
+  type Fill = (
+    q: Float64Array,
+    w: Float64Array,
+    p: Float64Array,
+    out: Float64Array
+  ) => void;
+  const fills: Fill[] = [];
+  /** the i-th pair's distance and its derivatives, by a function made when it is first near */
+  const fill = (i: number, q: Float64Array) =>
+    (fills[i] ??= compileMany(
+      sys,
+      touchOf(touch[i]),
+      "q,w,p,out",
+      (k) => `out[${places[i] + k}]`
+    ))(q, q, p, touchOut);
+  type Pairs = { list: ContactSpec[]; at: number[]; i: number[] };
+  const none = (): Pairs => ({ list: [], at: [], i: [] });
+  const take = (a: Pairs, i: number) => {
+    a.list.push(touch[i]);
+    a.at.push(places[i]);
+    a.i.push(i);
+  };
+  /** what contactTerms notes for a pair that is far apart */
+  const apart = (s: ContactSpec) => {
+    s.armed = true;
+    s.hit = null;
+  };
+  const gap = (i: number) =>
+    gapOf(touch[i], touchOut[places[i]], touchOut[places[i] + 1]);
+  const gaps = new Float64Array(touch.length),
+    wasAt = new Float64Array(2 * touch.length);
+  /** the pairs that can come near within the step that is being made; null: any instant */
+  let awake: Pairs | null = null;
+  // What contactTerms does for a pair that is apart is to note the speed it closes at, for the
+  // step that brings it together. Two centimetres and four times the way they go in this step
+  // are far enough off for that to be a later one.
+  const NEAR = 0.02;
+  const ahead = new Float64Array(n);
+  /**
+   * The pairs worth a look for the next few steps. Of a hundred bodies there are five thousand
+   * pairs, so all of them are only gone through once in eight steps, with room for the fastest
+   * two to go four times as far as they do now; sooner if something has sped up or been moved.
+   */
+  const scan = {
+    left: 0,
+    w: 0,
+    ids: [] as number[],
+    q: new Float64Array(n).fill(NaN),
+  };
+  const wake = (q: Float64Array, w: Float64Array, h: number) => {
+    awake = null;
+    if (touch.length < 4) return;
+    let top = 0,
+      moved = false;
+    for (let i = 0; i < n; i++) {
+      top = Math.max(top, Math.abs(w[i]));
+      if (scan.q[i] !== q[i]) moved = true;
+      ahead[i] = q[i] + h * w[i];
+    }
+    if (moved || !(h <= scan.left) || top > 2 * scan.w + 0.1) {
+      scan.left = 8 * h;
+      scan.w = top;
+      whereFn(q, q, p, touchOut);
+      for (let i = 0; i < touch.length; i++) {
+        gaps[i] = gap(i);
+        wasAt[2 * i] = touchOut[places[i]];
+        wasAt[2 * i + 1] = touchOut[places[i] + 1];
+      }
+      whereFn(ahead, ahead, p, touchOut);
+      let far = 0;
+      for (let i = 0; i < touch.length; i++) {
+        const x = touchOut[places[i]] - wasAt[2 * i],
+          y = touchOut[places[i] + 1] - wasAt[2 * i + 1];
+        far = Math.max(far, x * x + y * y);
+      }
+      const reach = 2 * NEAR + 8 * 4 * Math.sqrt(far);
+      scan.ids = [];
+      for (let i = 0; i < touch.length; i++)
+        if (gaps[i] > reach) apart(touch[i]);
+        else scan.ids.push(i);
+    }
+    scan.left -= h;
+    const now = none();
+    for (const i of scan.ids) {
+      fill(i, q);
+      gaps[i] = gap(i);
+      fill(i, ahead);
+      if (gaps[i] > NEAR + 4 * Math.abs(gap(i) - gaps[i])) apart(touch[i]);
+      else take(now, i);
+    }
+    awake = now;
+  };
+  /** the pairs near one another about q, when no step is being made */
+  const about = { q: new Float64Array(n).fill(NaN), pairs: none() };
+  const around = (q: Float64Array) => {
+    let same = true;
+    for (let i = 0; same && i < n; i++)
+      same = Math.abs(q[i] - about.q[i]) <= 1e-4;
+    if (same) return about.pairs;
+    about.q.set(q);
+    about.pairs = none();
+    whereFn(q, q, p, touchOut);
+    for (let i = 0; i < touch.length; i++)
+      if (gap(i) > 0.05) apart(touch[i]);
+      else take(about.pairs, i);
+    return about.pairs;
+  };
   function touchTerms<T>(
     A: Ar<T>,
-    vals: ArrayLike<T>,
+    [U, lost]: [T, T],
     q: ArrayLike<T>,
     w: ArrayLike<T> | null,
     g: T[] | null
   ): [T, T] {
-    let [U, lost] = contactTerms(A, touch, vals, w, g);
     for (const s of winches) {
       const [u, l] = winchTerms(A, s, q, w, g, null);
       U = A.add(U, u);
@@ -842,19 +967,68 @@ export function program(sys: System): Program {
     const r = g as unknown as number[] | null;
     return resistTerms(FA, sys.dry, sys.air, airOut, q, w, r);
   };
+  /** what touchF found last with its forces, while a step is being made */
+  const held = {
+    may: false,
+    on: false,
+    q: new Float64Array(n),
+    w: new Float64Array(n),
+    g: new Float64Array(n),
+    U: 0,
+    lost: 0,
+  };
   const touchF = (
     q: Float64Array,
     w: Float64Array | null,
     g: Float64Array | null
   ) => {
-    touchFn(q, q, p, touchOut);
-    return touchTerms(FA, touchOut, q, w, g as unknown as number[] | null);
+    // Within a step the same instant is asked for up to four times: the end of one substep is the
+    // start of the next, and each wants the forces and the power lost.
+    if (held.on && w) {
+      let same = true;
+      for (let i = 0; same && i < n; i++)
+        same = held.q[i] === q[i] && held.w[i] === w[i];
+      if (same) {
+        if (g) for (let i = 0; i < n; i++) g[i] += held.g[i];
+        return [held.U, held.lost] as [number, number];
+      }
+    }
+    const to = g;
+    if (g) {
+      held.on = false;
+      g = held.g.fill(0);
+    }
+    const r = g as unknown as number[] | null;
+    let hit: [number, number] = [0, 0];
+    if (impact.fast && !awake) {
+      whereFn(q, q, p, touchOut);
+      contactNumbers(touch, touchOut, w, g, places, (i) => fill(i, q));
+      hit = [pressed.U, pressed.lost];
+    } else if (touch.length) {
+      const near = awake ?? around(q);
+      if (near.list.length) {
+        for (const i of near.i) fill(i, q);
+        contactNumbers(near.list, touchOut, w, g, near.at);
+        hit = [pressed.U, pressed.lost];
+      }
+    }
+    const all = touchTerms(FA, hit, q, w, r);
+    if (to && w) {
+      for (let i = 0; i < n; i++) to[i] += held.g[i];
+      held.q.set(q);
+      held.w.set(w);
+      [held.U, held.lost] = all;
+      held.on = held.may;
+    }
+    return all;
   };
 
   /** the energy of what is pressed together: 0 while nothing touches */
   const touchPress = (q: Float64Array) => {
-    touchFn(q, q, p, touchOut);
-    return contactTerms(FA, touch, touchOut, null, null)[0];
+    const near = around(q);
+    for (const i of near.i) fill(i, q);
+    contactNumbers(near.list, touchOut, null, null, near.at);
+    return pressed.U;
   };
 
   // ---- mechanics
@@ -865,11 +1039,48 @@ export function program(sys: System): Program {
       upper.push(sys.M[i][j]);
       upIdx.push([i, j]);
     }
-  const dynFn = compileMany(sys, [...upper, ...sys.rest], "q,w,p,M,r", (i) =>
-    i < upper.length
-      ? `M[${upIdx[i][0] * n + upIdx[i][1]}]=M[${upIdx[i][1] * n + upIdx[i][0]}]`
-      : `r[${i - upper.length}]`
+  // machines that do not hang together have only zeros between them: those are not worked out
+  const some = upper.flatMap((e, k) => (termsOf(e).length ? [k] : []));
+  const dynFn = compileMany(
+    sys,
+    [...some.map((k) => upper[k]), ...sys.rest],
+    "q,w,p,M,r",
+    (i) => {
+      if (i >= some.length) return `r[${i - some.length}]`;
+      const [a, b] = upIdx[some[i]];
+      return `M[${a * n + b}]=M[${b * n + a}]`;
+    }
   );
+  // in what order Cholesky takes the coordinates: machine after machine, as they came in each
+  const order: number[] = [];
+  {
+    const seen = new Set<number>(),
+      near: number[][] = Array.from({ length: n }, () => []);
+    for (const k of some) {
+      const [a, b] = upIdx[k];
+      near[a].push(b);
+      near[b].push(a);
+    }
+    for (let i = 0; i < n; i++) {
+      if (seen.has(i)) continue;
+      const mine = [i];
+      seen.add(i);
+      for (const a of mine)
+        for (const b of near[a])
+          if (!seen.has(b)) {
+            seen.add(b);
+            mine.push(b);
+          }
+      order.push(...mine.sort((a, b) => a - b));
+    }
+  }
+  // the first place in each row, in that order, that is not nothing: left of it L is nothing too
+  const start = order.map((a, i) => {
+    for (let j = 0; j < i; j++)
+      if (termsOf(sys.M[Math.min(a, order[j])][Math.max(a, order[j])]).length)
+        return j;
+    return i;
+  });
   const E = addExpr(sys.T, sys.V);
   // Σ Q_i q̇_i, built as one expression so it shares the harmonics
   const pin = addExpr(
@@ -893,6 +1104,7 @@ export function program(sys: System): Program {
   const M = new Float64Array(n * n);
   const rest = new Float64Array(n);
   const L = new Float64Array(n * n);
+  const y = new Float64Array(n);
 
   // supplies ε(t) = ε cos(2πft): the clock sets their value before each stage
   const drives = sys.drives.map((d) => ({
@@ -935,6 +1147,7 @@ export function program(sys: System): Program {
     MM: Float64Array,
     r: Float64Array
   ) => {
+    MM.fill(0);
     dynFn(q, w, p, MM, r);
     if (ext.on)
       for (let i = 0; i < n; i++) {
@@ -951,24 +1164,28 @@ export function program(sys: System): Program {
     dyn(q, w, M, rest);
     if (sys.locked.length) lock(M, rest);
     // Cholesky M = LLᵀ, then two triangular solves for M z = −rest
-    for (let i = 0; i < n; i++)
-      for (let j = 0; j <= i; j++) {
-        let s = M[i * n + j];
-        for (let k = 0; k < j; k++) s -= L[i * n + k] * L[j * n + k];
+    // (what is known to be nothing is passed over)
+    for (let i = 0; i < n; i++) {
+      const row = order[i] * n;
+      for (let j = start[i]; j <= i; j++) {
+        let s = M[row + order[j]];
+        for (let k = Math.max(start[i], start[j]); k < j; k++)
+          s -= L[i * n + k] * L[j * n + k];
         if (i === j) {
           if (!(s > 0)) return gaussian(M, rest, z, n) || !(ext.stuck = true);
           L[i * n + i] = Math.sqrt(s);
         } else L[i * n + j] = s / L[j * n + j];
       }
+    }
     for (let i = 0; i < n; i++) {
-      let s = -rest[i];
-      for (let k = 0; k < i; k++) s -= L[i * n + k] * z[k];
-      z[i] = s / L[i * n + i];
+      let s = -rest[order[i]];
+      for (let k = start[i]; k < i; k++) s -= L[i * n + k] * y[k];
+      y[i] = s / L[i * n + i];
     }
     for (let i = n - 1; i >= 0; i--) {
-      let s = z[i];
-      for (let k = i + 1; k < n; k++) s -= L[k * n + i] * z[k];
-      z[i] = s / L[i * n + i];
+      const s = (y[i] /= L[i * n + i]);
+      for (let k = start[i]; k < i; k++) y[k] -= L[i * n + k] * s;
+      z[order[i]] = s;
     }
     return true;
   };
@@ -1017,14 +1234,26 @@ export function program(sys: System): Program {
   const k4w = new Float64Array(n);
   const tq = new Float64Array(n),
     tw = new Float64Array(n);
-  /** a hit lasts some milliseconds: 12 substeps while one is near */
+  /** a hit lasts some milliseconds: 34 560 steps a second while one is near */
   const rk4 = (
     q: Float64Array,
     w: Float64Array,
     h: number
   ): [number, number] => {
+    impact.left = 0;
     if (!anyTouch) return step(q, w, h);
-    const k = impact.near ? 12 : impact.firm ? 4 : 1;
+    // (in a heap the hits are many and the books still close to a ten-thousandth with 8)
+    // In seconds, not in shares of the step: a large machine takes 960 steps a second, and the
+    // hits in it are as short as in any other.
+    const k = Math.max(
+      1,
+      Math.ceil(
+        2880 *
+          h *
+          (impact.near ? (touch.length > 60 ? 8 : 12) : impact.firm ? 4 : 0) -
+          1e-6
+      )
+    );
     impact.near = impact.firm = false;
     impact.h = h;
     let gain = 0,
@@ -1035,14 +1264,19 @@ export function program(sys: System): Program {
       impact.most = Infinity;
       touchF(q, w, null); // how far is it to the next surface
     }
+    // a body that fast is followed from afar
+    if (!impact.fast) wake(q, w, h);
+    held.on = false;
+    held.may = true;
     if (impact.most === Infinity)
       for (let i = 0; i < k; i++) {
         const [a, b] = step(q, w, h / k);
         gain += a;
         loss += b;
       }
-    else
-      for (let left = h, i = 0; left > 1e-9 * h && i < 2e4; i++) {
+    else {
+      let left = h;
+      for (let i = 0; left > 1e-9 * h && i < 4e3; i++) {
         const d = Math.min(left, h / k, impact.most);
         impact.most = Infinity;
         const [a, b] = step(q, w, d);
@@ -1050,6 +1284,12 @@ export function program(sys: System): Program {
         loss += b;
         left -= d;
       }
+      if (left > 1e-9 * h) impact.left = left;
+    }
+    awake = null;
+    scan.q.set(q);
+    impact.fast = false;
+    held.may = held.on = false;
     return [gain, loss];
   };
   // what the last step ended on. Contact, rope and friction forces can hold a
@@ -1081,17 +1321,17 @@ export function program(sys: System): Program {
     // a step ends by working out what the next one starts with. Where nothing
     // has been moved or changed since, it is taken over as it is
     const again = smooth && known(q, w, t0);
-    if (!again) {
+    q0.set(q);
+    k1q.set(w);
+    if (again) k1w.set(end.k);
+    else {
+      accel(q, w, k1w);
       aux(q, w, auxOut, false);
       end.pin = auxOut[2];
       end.loss = 2 * auxOut[1];
     }
     const pin1 = end.pin,
       loss1 = end.loss;
-    q0.set(q);
-    k1q.set(w);
-    if (again) k1w.set(end.k);
-    else accel(q, w, k1w);
     for (let i = 0; i < n; i++) {
       tq[i] = q[i] + (h / 2) * w[i];
       tw[i] = w[i] + (h / 2) * k1w[i];
@@ -1118,10 +1358,10 @@ export function program(sys: System): Program {
     }
     // work in and work lost by Simpson's rule: the state halfway comes from the
     // cubic through both ends, so the energy balance is as sharp as the motion
+    accel(q, w, k4w);
     aux(q, w, auxOut, false);
     const pin2 = auxOut[2],
       loss2 = 2 * auxOut[1];
-    accel(q, w, k4w);
     end.t = NaN;
     if (smooth && !ext.on && !sys.locked.length) {
       end.t = clock.t;
@@ -1146,20 +1386,33 @@ export function program(sys: System): Program {
   };
 
   // ---- double-double
-  const ddDynFn = ddMany(sys, [...upper, ...sys.rest, ...sys.force], pdd);
-  const ddAuxFn = ddMany(sys, [E, sys.D, pin], pdd);
-  const ddMagFn = ddMany(sys, magExprs, pdd);
-  const ddRopeFn = ddMany(sys, ropeExprs, pdd);
+  // each made when it is first asked for: a page that only plays never does
+  const later = (make: () => (q: DD[], w: DD[]) => DD[]) => {
+    let f: ReturnType<typeof make> | null = null;
+    return (q: DD[], w: DD[]) => (f ??= make())(q, w);
+  };
+  const ddDynFn = later(() =>
+    ddMany(sys, [...upper, ...sys.rest, ...sys.force], pdd)
+  );
+  const ddAuxFn = later(() => ddMany(sys, [E, sys.D, pin], pdd));
+  const ddMagFn = later(() => ddMany(sys, magExprs, pdd));
+  const ddRopeFn = later(() => ddMany(sys, ropeExprs, pdd));
   const ropesD = (q: DD[], w: DD[] | null, g: DD[] | null): [DD, DD] => {
     if (!ropeList.length) return [D.ZERO, D.ZERO];
     return ropeTerms(DA, ddRopeFn(q, q), q, w, g, null);
   };
-  const ddTouchFn = ddMany(sys, touchExprs, pdd);
-  const ddAirFn = ddMany(sys, airExprs, pdd);
+  const ddTouchFn = later(() => ddMany(sys, touch.flatMap(touchOf), pdd));
+  const ddAirFn = later(() => ddMany(sys, airExprs, pdd));
   const resistD = (q: DD[], w: DD[], g: DD[] | null) =>
     resistTerms(DA, sys.dry, sys.air, ddAirFn(q, q), q, w, g);
   const touchD = (q: DD[], w: DD[] | null, g: DD[] | null) =>
-    touchTerms(DA, ddTouchFn(q, q), q, w, g);
+    touchTerms(
+      DA,
+      contactTerms(DA, touch, touch.length ? ddTouchFn(q, q) : [], w, g),
+      q,
+      w,
+      g
+    );
   const magKD = mags.map((m) =>
     D.mul(
       D.mul(
@@ -1285,6 +1538,7 @@ export function program(sys: System): Program {
     clock,
     ext,
     setTime,
+    smooth,
     ddSetTime,
     ddDyn,
     ddAux,

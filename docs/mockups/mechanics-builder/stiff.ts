@@ -3,13 +3,33 @@ import type { Program } from "./program";
 /**
  * How fast the fastest thing in the machine goes here, in 1/s: a spring's ω, or the rate b/m at
  * which friction eats a speed. Near (q, w) the motion is ẋ = Jx, with x = (δq, δw), and the
- * answer is J's spectral radius. Gelfand: ρ(J) = lim ‖Jᵏ‖^(1/k), with k doubled by squaring.
+ * answer is J's spectral radius.
  */
 export function fastest(P: Program, q: Float64Array, w: Float64Array) {
+  const J = jacobian(P, q, w);
+  return J ? radius(J) : NaN;
+}
+
+/**
+ * How many steps a second Runge and Kutta's fourth order needs here. What swings at ω with steps of
+ * z = ωh keeps 1 − z⁶/72 of its energy a step, so over a time T it loses ωT z⁵/72 of it: steps that
+ * lose no more than one part in 10⁴ a minute follow. A speed that friction eats is gone long
+ * before that matters: twelve steps in its time 1/ρ. The springs of ropes and contacts are damped
+ * themselves, so a machine that has them needs six of its fastest. NaN where no acceleration can be found.
+ */
+export function stepsFor(P: Program, q: Float64Array, w: Float64Array) {
+  const J = jacobian(P, q, w),
+    n = P.n;
+  if (!J) return NaN;
+  if (!P.smooth) return 6 * radius(J);
+  const swing = Math.sqrt(radius(J.slice(n).map((r) => r.slice(0, n))));
+  return Math.max(12 * radius(J), swing * ((swing * 60) / 72e-4) ** 0.2);
+}
+
+function jacobian(P: Program, q: Float64Array, w: Float64Array) {
   const n = P.n,
     m = 2 * n;
-  if (!n) return 0;
-  let A = Array.from({ length: m }, () => new Float64Array(m));
+  const A = Array.from({ length: m }, () => new Float64Array(m));
   for (let i = 0; i < n; i++) A[i][n + i] = 1;
   const up = new Float64Array(n),
     down = new Float64Array(n),
@@ -19,13 +39,24 @@ export function fastest(P: Program, q: Float64Array, w: Float64Array) {
       at = x[j < n ? 0 : 1],
       k = j % n,
       v = at[k];
-    at[k] = v + h;
-    if (!P.accel(x[0], x[1], up)) return NaN;
-    at[k] = v - h;
-    if (!P.accel(x[0], x[1], down)) return NaN;
-    for (let i = 0; i < n; i++) A[n + i][j] = (up[i] - down[i]) / (2 * h);
+    // a step that the number can hold: far from the origin 1e-6 would round away
+    const d = Math.max(h, 64 * Number.EPSILON * Math.abs(v)),
+      hi = v + d,
+      lo = v - d;
+    at[k] = hi;
+    if (!P.accel(x[0], x[1], up)) return null;
+    at[k] = lo;
+    if (!P.accel(x[0], x[1], down)) return null;
+    for (let i = 0; i < n; i++) A[n + i][j] = (up[i] - down[i]) / (hi - lo);
   }
-  // ln‖J^(2^s)‖ / 2^s, the sizes taken out as they come so that nothing overflows
+  return A;
+}
+
+/** The size of the greatest eigenvalue. Gelfand: ρ(A) = lim ‖Aᵏ‖^(1/k), with k doubled by squaring */
+function radius(A: Float64Array[]) {
+  const m = A.length;
+  if (!m) return 0;
+  // ln‖A^(2^s)‖ / 2^s, the sizes taken out as they come so that nothing overflows
   let log = 0;
   for (let k = 1; ; k *= 2) {
     const size = Math.max(

@@ -874,6 +874,26 @@
       #scope header span {
         flex: 1;
       }
+      #scope form:not([hidden]) {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px 10px;
+        padding: 4px 10px;
+        border-bottom: 1px solid var(--line);
+        font-size: 12px;
+      }
+      #scope form input {
+        width: 210px;
+        padding: 3px 7px;
+        font:
+          13px ui-monospace,
+          monospace;
+        color: inherit;
+        background: transparent;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+      }
       #scope button {
         padding: 2px 8px;
         font-size: 12px;
@@ -1303,11 +1323,24 @@
           renderPanel();
         }
         if (sys.winches.length) stepRate = 2880;
-        // something stiffer than all of that: with steps of 2.7 of its time the motion would blow up
-        // (Runge and Kutta's fourth order) and with half a one it would lose energy, so it gets twelve steps
-        const fast = E.fastest(P, q, w),
-          rate = fast > 720 ? Math.min(3e5, 12 * fast) : 0;
-        if (rate > stepRate) stepRate = rate;
+        baseRate = stepRate;
+        paceMaker();
+      }
+      let baseRate = 2880, // what a machine without anything stiff takes
+        rateAt = 0; // when the rate was last worked out
+      /**
+       * As many steps as the stiffest thing in the machine needs, without a limit: where they do not fit
+       * in a picture the whole sheet goes slower and says so, and nothing is worked out any worse.
+       */
+      function paceMaker() {
+        rateAt = performance.now();
+        const need = Math.max(
+          // while bodies touch, each step is four of its own (program.ts)
+          (E.stepsFor(P, q, w) || 0) / (P.touching(q) ? 4 : 1),
+          ...sys.drives.map((d) => 100 * d.f) // a supply's own swing
+        );
+        stepRate = Math.max(baseRate, need);
+        return need;
       }
       // Small oscillations about a stable rest state when there is one (the
       // hanging chain), else the nearest: a swinging pendulum's nearest rest
@@ -4244,7 +4277,7 @@
         // step by real elapsed time (capped), so a slow or throttled frame
         // rate never slows the physics down
         const real = lastFrame
-          ? Math.min(0.05, (now - lastFrame) / 1000)
+          ? Math.max(0, Math.min(0.05, (now - lastFrame) / 1000))
           : 1 / 60;
         if (playing) nudge = 0;
         // Step is playing until its time has gone: over several pictures, if something is behind
@@ -4281,7 +4314,15 @@
               if (sys.ideal.length) pulleyTrip(h);
               if (sys.fragile.length) breakCheck();
             }
-            Scope.step(t + (i + 1) * h);
+            if (E.impact.left) {
+              // too many hits for one picture: the sheet's time stops where the machine's did
+              span = (i + 1) * h - E.impact.left;
+              E.impact.left = 0;
+              Pace.k += (span / (steps * h) - 1) / 20;
+              Scope.step(t + span);
+              break;
+            }
+            Scope.step(i === steps - 1 ? t + span : t + (i + 1) * h);
             // a stiff machine takes very many, and one that spins fast against something splits
             // each: what does not fit in the frame is left out of it, and all else on the sheet
             // goes by the same shorter time
@@ -4295,6 +4336,17 @@
               span = (i + 1) * h;
               break;
             }
+          }
+          // what is stiff here may not have been so where it started. Contact and friction remember,
+          // so only machines without them can be asked at any time
+          if (N.n && P.smooth && began - rateAt > 400) paceMaker();
+          if (stepRate > 1e11) {
+            nudge = 0;
+            playing = false;
+            syncPlay();
+            toast(
+              "Something here is so stiff, or so light, that a second of it would take hours. It is stopped: give it other values."
+            );
           }
           nudge = nudge - span > 1e-12 ? nudge - span : 0;
           went = span;
@@ -4337,7 +4389,9 @@
             `t        ${t.toFixed(2)} s`,
             ...(playing && Pace.k < 0.97
               ? [
-                  `pace     ${(100 * Pace.k).toFixed(0)} %, so that all parts keep together`,
+                  stepRate > 2880 && Pace.k < 0.9
+                    ? `pace     ${+(100 * Pace.k).toPrecision(2)} %: something is very stiff, it takes ${(+stepRate.toPrecision(2)).toLocaleString("en")} steps a second`
+                    : `pace     ${(100 * Pace.k).toFixed(0)} %, so that all parts keep together`,
                 ]
               : []),
             ...(N.n
@@ -4479,6 +4533,7 @@
     <script src="assemble.js"></script>
     <script src="../scale-levels/sandbox/save-check.js"></script>
     <script src="ease.js"></script>
+    <script src="formula.js"></script>
     <script src="scope.js"></script>
     <script src="ribbon.js"></script>
   </body>

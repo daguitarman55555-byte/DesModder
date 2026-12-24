@@ -165,6 +165,8 @@ const rub = <T>(A: Ar<T>, mu: number, N: T, v: T, m: number) => {
 
 /** set when something is hitting now, or will within a step or two */
 export const impact = {
+  /** of the last step: the time its substeps did not reach (index.html goes on from there) */
+  left: 0,
   h: 1 / 2880,
   near: false,
   firm: false,
@@ -172,6 +174,8 @@ export const impact = {
   fast: false,
   /** the longest next step that lands no fast body deep inside another, s */
   most: Infinity,
+  /** what has just hit, for whoever wants to know (the graphs); null: nobody does */
+  log: null as ContactSpec[] | null,
 };
 /**
  * How deep a hit may go. The usual spring lets a body in by v₀/ω, which past some speed is more than
@@ -197,9 +201,22 @@ const soon = (gap: number, closing: number) => {
     impact.near = true;
 };
 
+/** how far apart two bodies are (dx, dy are numbers): the gap that contactTerms finds, or less */
+export function gapOf(s: ContactSpec, dx: number, dy: number) {
+  if (s.box) {
+    dx = Math.sign(dx) * Math.max(0, Math.abs(dx) - s.box[0]);
+    dy = Math.sign(dy) * Math.max(0, Math.abs(dy) - s.box[1]);
+  }
+  if (s.n) return s.n[0] * dx + s.n[1] * dy - s.R;
+  const g = Math.sqrt(dx * dx + dy * dy) - s.R;
+  return s.inside ? -g : g;
+}
+
 /**
  * Adds the contacts' generalized forces to `rest` (which is −force). `vals`
- * holds dx, dy and then ∂dx/∂q, ∂dy/∂q for each of a contact's coordinates.
+ * holds dx, dy and then ∂dx/∂q, ∂dy/∂q for each of a contact's coordinates: one contact after
+ * the other, or where `at` says. `need(i)` is called before the derivatives of the i-th are read,
+ * so that they are only worked out for bodies close enough to matter.
  * Returns [energy stored, power lost].
  */
 export function contactTerms<T>(
@@ -207,13 +224,16 @@ export function contactTerms<T>(
   list: ContactSpec[],
   vals: ArrayLike<T>,
   w: ArrayLike<T> | null,
-  rest: T[] | null
+  rest: T[] | null,
+  places?: ArrayLike<number>,
+  need?: (i: number) => void
 ): [T, T] {
   let U = A.c(0),
     lost = A.c(0),
     off = 0;
-  for (const s of list) {
-    const at = off;
+  for (let k = 0; k < list.length; k++) {
+    const s = list[k],
+      at = places ? places[k] : off;
     off += 2 + 2 * s.deps.length;
     let dx = vals[at],
       dy = vals[at + 1];
@@ -256,6 +276,7 @@ export function contactTerms<T>(
       s.armed = true;
       if (!impact.fast) continue;
     }
+    need?.(k);
     let vx = A.c(0),
       vy = A.c(0);
     if (w)
@@ -287,6 +308,7 @@ export function contactTerms<T>(
         ? Math.round(1e3 * s.law(Math.max(v, V_REST))) / 1e3
         : s.e;
       s.hit = { v, e, n: [A.n(nx), A.n(ny)], p: 0 };
+      if (v > V_REST) impact.log?.push(s);
     }
     if (rest) s.hit!.p = -g;
     const om = stiffness(s);
@@ -310,6 +332,120 @@ export function contactTerms<T>(
     });
   }
   return [U, lost];
+}
+
+/** what contactNumbers found: the energy pressed in, and the power lost */
+export const pressed = { U: 0, lost: 0 };
+/**
+ * contactTerms for plain numbers. The same operations in the same order, so the same bits, but
+ * written out: in a heap of forty balls nearly all the time goes into this. check-crowd.mjs
+ * holds the two against each other. `vals` has every pair's place in `places`.
+ */
+export function contactNumbers(
+  list: ContactSpec[],
+  vals: Float64Array,
+  w: Float64Array | null,
+  rest: Float64Array | null,
+  places: ArrayLike<number>,
+  need?: (i: number) => void
+) {
+  let U = 0,
+    lost = 0;
+  for (let k = 0; k < list.length; k++) {
+    const s = list[k],
+      at = places[k],
+      deps = s.deps;
+    let dx = vals[at],
+      dy = vals[at + 1];
+    if (s.box) {
+      const [a, b] = s.box;
+      dx = dx > a ? dx - a : dx < -a ? dx + a : dx * 0;
+      dy = dy > b ? dy - b : dy < -b ? dy + b : dy * 0;
+      if (dx === 0 && dy === 0) {
+        s.armed = false;
+        continue;
+      }
+    }
+    if (s.inside && dy > 0) continue;
+    let nx: number, ny: number, gap: number;
+    if (s.n) {
+      nx = s.n[0];
+      ny = s.n[1];
+      gap = nx * dx + ny * dy - s.R;
+    } else {
+      const d = Math.sqrt(dx * dx + dy * dy);
+      nx = dx / d;
+      ny = dy / d;
+      gap = d - s.R;
+      if (s.inside) {
+        nx = 0 - nx;
+        ny = 0 - ny;
+        gap = 0 - gap;
+      }
+    }
+    if (gap > 0.25) {
+      s.armed = true;
+      if (!impact.fast) continue;
+    }
+    need?.(k);
+    let vx = 0,
+      vy = 0;
+    if (w)
+      for (let i = 0; i < deps.length; i++) {
+        const v = w[deps[i]];
+        vx += vals[at + 2 + 2 * i] * v;
+        vy += vals[at + 3 + 2 * i] * v;
+      }
+    const vn = nx * vx + ny * vy;
+    approach(s, gap, -vn);
+    if (gap > 0.25) continue;
+    soon(gap, vn);
+    if (s.hard && gap < 0.002) impact.firm = true;
+    if (gap >= 0) {
+      s.armed = true;
+      if (w) s.v0 = Math.max(0, -vn);
+      if (rest) s.hit = null;
+      continue;
+    }
+    if (!s.armed || gap < -0.12) {
+      s.armed = false;
+      continue;
+    }
+    const vt = nx * vy - ny * vx;
+    if (rest) {
+      if (!s.hit) {
+        const v = s.v0 ?? 0,
+          e = s.law ? Math.round(1e3 * s.law(Math.max(v, V_REST))) / 1e3 : s.e;
+        s.hit = { v, e, n: [nx, ny], p: 0 };
+        if (v > V_REST) impact.log?.push(s);
+      }
+      s.hit.p = -gap;
+    }
+    const om = stiffness(s);
+    if (om > OMEGA) {
+      impact.most = Math.min(impact.most, 0.05 / om);
+      if (rest && Math.abs(vn) < V_REST && -gap * om * om < 50) s.v0 = 0;
+    }
+    // as in normal() and rub()
+    const pen = 0 - gap,
+      spring = s.m * om * om * pen;
+    let N =
+      spring *
+      (1 - (hitDamping(s.hit?.e ?? s.e) / Math.max(V_REST, s.v0 ?? 0)) * vn);
+    if (N < 0) N = 0;
+    const most = s.mu * N,
+      vs = most / (s.m * STICK) + 1e-6,
+      F = most * (vt / Math.sqrt(vt * vt + vs * vs));
+    U += 0.5 * (spring * pen);
+    lost += (spring - N) * vn + F * vt;
+    if (!rest) continue;
+    const fx = N * nx + F * ny,
+      fy = N * ny - F * nx;
+    for (let i = 0; i < deps.length; i++)
+      rest[deps[i]] -= fx * vals[at + 2 + 2 * i] + fy * vals[at + 3 + 2 * i];
+  }
+  pressed.U = U;
+  pressed.lost = lost;
 }
 
 /** tanh by the exponential's series, halved ten times first */

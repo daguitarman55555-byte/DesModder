@@ -711,6 +711,7 @@ function matterControls(p, section) {
 }
 /** the ball itself, drawn with the bodies */
 function drawBalls(m) {
+  const round = [];
   for (const p of parts) {
     if (p.type !== "ball" && !(isBob(p) && p.mat)) continue;
     if (!(p.props.m > 0)) continue;
@@ -753,13 +754,34 @@ function drawBalls(m) {
     octx.arc(x - r * 0.3, y - r * 0.3, r * 0.42, 3.3, 4.6);
     octx.strokeStyle = "rgba(255,255,255,0.75)";
     octx.stroke();
-    if (layers.labels) {
-      octx.fillStyle = INK;
-      octx.font = "12px system-ui";
-      octx.textAlign = "left";
-      octx.textBaseline = "middle";
-      octx.fillText(p.mat ? STUFF[p.mat].name : "ball", x + r + 5, y);
-    }
+    round.push({
+      x,
+      y,
+      r,
+      name: p.mat ? STUFF[p.mat].name : "ball",
+      own: selected === p.id,
+    });
+  }
+  if (!layers.labels) return;
+  octx.fillStyle = INK;
+  octx.font = "12px system-ui";
+  octx.textAlign = "left";
+  octx.textBaseline = "middle";
+  // in a heap a name has no room: it is left out where it would lie on another ball
+  for (const b of round) {
+    const from = b.x + b.r + 5,
+      to = from + octx.measureText(b.name).width;
+    if (
+      b.own ||
+      !round.some(
+        (o) =>
+          o !== b &&
+          Math.abs(o.y - b.y) < o.r + 6 &&
+          o.x + o.r > from - 3 &&
+          o.x - o.r < to
+      )
+    )
+      octx.fillText(b.name, from, b.y);
   }
 }
 

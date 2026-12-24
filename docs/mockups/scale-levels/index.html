@@ -3029,6 +3029,9 @@
         t.textContent = `${L.name} 10${sup(L.pow)}`;
         rail.append(t);
       });
+      // a level is not left by accident: its place is zoomed as far as it goes, and then it takes this many
+      // times the zoom that the way itself would (Rafael, 2026-12-23). The buttons and the rail go at once.
+      const HOLD = 3.5;
       stage.addEventListener(
         "wheel",
         (e) => {
@@ -3040,7 +3043,7 @@
             const [x, y] = toWorld(e, B, L);
             if (B.zoom(10 ** (e.deltaY * 0.0011), x, y)) return;
           }
-          z = Math.min(ZMAX, Math.max(ZMIN, z + e.deltaY * 0.0022));
+          z = Math.min(ZMAX, Math.max(ZMIN, z + (e.deltaY * 0.0022) / HOLD));
           target = null;
           idleT = 0;
         },
@@ -3080,7 +3083,7 @@
           if (pinch0)
             z = Math.min(
               ZMAX,
-              Math.max(ZMIN, pinch0.z - Math.log10(d / pinch0.d))
+              Math.max(ZMIN, pinch0.z - Math.log10(d / pinch0.d) / HOLD)
             );
           else pinch0 = { d, z };
           target = null;
@@ -3741,7 +3744,7 @@
         const W = (view.width = view.clientWidth),
           H = (view.height = view.clientHeight);
         idleT += dt;
-        if (target === null && idleT > 0.45 && !pts.size)
+        if (target === null && idleT > 1.2 && !pts.size)
           target = Math.log10(LEVELS[near(z)].width);
         if (target !== null) {
           const d = target - z;

@@ -1021,7 +1021,10 @@ const FrameCore = (() => {
       }
       return K.map((row, i) => row[i]).sort((a, b) => a - b);
     }
-    /** ways it can move with every bar as long as it is, and bars it could spare */
+    /**
+     * Ways it can move with every bar as long as it is, and `spare`: how many of its conditions (one
+     * a bar, two a welded joint) the others already hold. Without welds that many bars could go.
+     */
     freedom() {
       const rows = [];
       const row = (l) => {
@@ -1067,7 +1070,8 @@ const FrameCore = (() => {
       }
       return {
         ways: this.n - rank,
-        spare: this.sticks.filter((s) => !s.slack && !s.soft).length - rank,
+        spare: all - rank,
+        welded: this.bends.some((q) => q.weld),
       };
     }
   }

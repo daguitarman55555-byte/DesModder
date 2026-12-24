@@ -13,6 +13,13 @@ onmessage = ({ data }) => {
     const sys = E.derive(data.parts, data.g, data.env);
     const P = E.program(sys);
     const n = P.n;
+    if (
+      data.kind !== "modes" &&
+      !(data.rate > 0 && data.T > 0 && data.T * data.rate < 1e9)
+    )
+      throw new Error("no number of steps can be made of this time and rate");
+    // one count for both
+    const N = Math.ceil(data.T * data.rate - 1e-6);
     if (data.kind === "run") {
       const y0 = [
         ...data.q.map((v) => [v, 0]),
@@ -34,8 +41,7 @@ onmessage = ({ data }) => {
       };
       // the page's own integrator over the same time, to compare
       const live = Float64Array.from(data.q),
-        lw = Float64Array.from(data.w),
-        N = Math.ceil(data.T * data.rate - 1e-6);
+        lw = Float64Array.from(data.w);
       P.clock.t = data.t0 ?? 0;
       P.setTime(P.clock.t);
       for (let i = 0; i < N; i++) P.rk4(live, lw, data.T / N);
@@ -63,6 +69,7 @@ onmessage = ({ data }) => {
         wNum: A.y.slice(n, 2 * n).map(DD.toNumber),
         digits,
         live: Array.from(live),
+        liveW: Array.from(lw),
         rate: N / data.T,
         energy: str(E1),
         workIn: str(A.y[2 * n], 12),
@@ -77,28 +84,27 @@ onmessage = ({ data }) => {
       const slack = (P, q, w) =>
         ropes && P.ropes(q, w).some((r) => !(r.tension > 0));
       const ropes = sys.opaque.some((o) => o.kind === "rope");
-      const N = Math.ceil(data.T * data.rate),
-        runs = [1, 2, 4].map((by) => {
-          const P = E.program(sys), // each with its own clock
-            q = Float64Array.from(data.q),
-            w = Float64Array.from(data.w),
-            m = by,
-            h = data.T / N / m;
-          P.clock.t = data.t0 ?? 0;
-          P.setTime(P.clock.t);
-          return {
-            q,
-            w,
-            go() {
-              for (let i = 0; i < m; i++) {
-                P.rk4(q, w, h);
-                // seen at every step of the finest run: a knock may be shorter than the rest of this
-                if (touched === null && (P.touching(q) || slack(P, q, w)))
-                  touched = P.clock.t;
-              }
-            },
-          };
-        });
+      const runs = [1, 2, 4].map((by) => {
+        const P = E.program(sys), // each with its own clock
+          q = Float64Array.from(data.q),
+          w = Float64Array.from(data.w),
+          m = by,
+          h = data.T / N / m;
+        P.clock.t = data.t0 ?? 0;
+        P.setTime(P.clock.t);
+        return {
+          q,
+          w,
+          go() {
+            for (let i = 0; i < m; i++) {
+              P.rk4(q, w, h);
+              // seen at every step of the finest run: a knock may be shorter than the rest of this
+              if (touched === null && (P.touching(q) || slack(P, q, w)))
+                touched = P.clock.t;
+            }
+          },
+        };
+      });
       const zero = () => new Float64Array(n),
         far = { q: [zero(), zero(), zero()], w: [zero(), zero(), zero()] }; // h:h/2, h/2:h/4, size
       let told = Date.now(),

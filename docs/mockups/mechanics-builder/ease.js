@@ -244,6 +244,11 @@ const Ease = (() => {
     mark();
     playing = false;
     syncPlay();
+    const other = Range.changes();
+    if (other.length)
+      toast(
+        `Opened, but these were outside what a part can have: ${other.slice(0, 3).join("; ")}${other.length > 3 ? `; and ${other.length - 3} more` : ""}.`
+      );
   }
   /** files from when a rotor's or a magnet's inertia was typed: a disk of the same inertia */
   function modern(list, state = {}) {

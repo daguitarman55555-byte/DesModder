@@ -498,7 +498,7 @@ const Ribbon = (() => {
       gallery.querySelector(".part, .card, .primary")?.click();
       endFind();
     } else if (e.key === "ArrowDown") {
-      gallery.querySelector(".card, .primary")?.focus();
+      gallery.querySelector(".part, .card, .primary")?.focus();
       e.preventDefault();
     }
   };

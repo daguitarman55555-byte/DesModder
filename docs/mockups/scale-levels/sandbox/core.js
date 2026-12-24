@@ -226,10 +226,18 @@ SB.drawFields = (B, c, W, H, s) => {
     y0 = (H - (ny - 1) * D) / 2;
   let line = SB.fieldLine ?? 0;
   B.fieldsOf().forEach((F, n) => {
-    const val = new Float64Array(2 * nx * ny),
+    // The field of many bodies takes longer than a picture may: then only every second, third or
+    // fourth arrow is worked out anew, in turns, and none is older than four pictures.
+    const place = `${nx}:${ny}:${s.toPrecision(6)}:${ox.toFixed(1)}:${oy.toFixed(1)}`,
+      held = ((B.fieldKept ??= [])[n] ??= {}),
+      turns = held.place === place && !F.avg ? held.turns : 1,
+      val = turns > 1 ? held.val : new Float64Array(2 * nx * ny),
+      from = performance.now(),
       mags = [];
+    held.turn = ((held.turn ?? 0) + 1) % turns;
     for (let j = 0; j < ny; j++)
       for (let i = 0; i < nx; i++) {
+        if (turns > 1 && (i + 2 * j) % turns !== held.turn) continue;
         const x = (x0 + i * D - ox) / s,
           y = (oy - y0 - j * D) / s,
           k = 2 * (j * nx + i);
@@ -240,6 +248,11 @@ SB.drawFields = (B, c, W, H, s) => {
           val[k + 1] = v[1];
         }
       }
+    const whole = (performance.now() - from) * turns;
+    held.cost = held.place === place ? 0.9 * held.cost + 0.1 * whole : whole;
+    held.place = place;
+    held.val = val;
+    held.turns = Math.max(1, Math.min(4, Math.ceil(held.cost / 2)));
     if (F.avg) {
       const key = `${n}:${nx}:${ny}:${s.toPrecision(4)}:${Math.round(ox)}:${Math.round(oy)}`,
         old = B.fieldAvg;

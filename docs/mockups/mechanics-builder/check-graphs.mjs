@@ -484,12 +484,18 @@ is("a constant has no frequency", numbers([0, 0.3, 2], [7, 7, 7]), {
       hue: () => "",
       sign: String,
       INK: {},
+      flat: null,
+      lanes: [],
       glow: (...p) => dots.push(p.slice(0, 2)),
       slot: (i) => (n > KEEP ? (n + i) % KEEP : i),
       c: {
         fillRect() {},
         fillText() {},
         beginPath() {},
+        rect() {},
+        clip() {},
+        save() {},
+        restore() {},
         fill() {},
         moveTo: (...p) => calls.push(["M", ...p]),
         lineTo: (...p) => calls.push(["L", ...p]),
@@ -666,6 +672,70 @@ is("a constant has no frequency", numbers([0, 0.3, 2], [7, 7, 7]), {
     0.01
   );
   is("X-STEPS: nothing touched", [+told.jumps], [0]);
+}
+// ---------------------------------------------------------------- the whole run, long after its first readings made room
+{
+  const K = 4000,
+    OLD = 512,
+    c = vm.createContext({ KEEP: K, OLD, n: 0, last: -1 });
+  vm.runInContext(
+    `${FROM};
+     const len = () => Math.min(n, KEEP), slot = (i) => (n > KEEP ? (n + i) % KEEP : i);
+     const T = new Float64Array(KEEP), old = { w: 64, m: 0, T: new Float64Array(OLD + 1) };
+     const probe = () => ({ how: "step", b: 0, d: new Float64Array(KEEP),
+       ...Object.fromEntries(["lo", "hi", "sum", "sum2"].map((x) => [x, new Float64Array(KEEP / 8)])),
+       o: Object.fromEntries(["lo", "hi", "sum", "sum2", "time"].map((x) => [x, new Float64Array(OLD).fill(NaN)])) });
+     const list = [probe(), probe()];
+     const feed = (t, a, b) => { T[n % KEEP] = last = t; list[0].d[n % KEEP] = a; list[1].d[n % KEEP] = b; n++; };
+     const all = (k, t0, t1) => { const past = before(t0, t1), a = Math.max(0, from(t0) - 1), b = Math.min(len(), from(t1) + 1);
+       return since(list[k], numbers(list[k], a, b, t0, t1), past, t0, t1); };`,
+    c
+  );
+  const t = [],
+    a = [],
+    b = [];
+  let when = 0;
+  for (let i = 0; i < 150000; i++) {
+    t.push(when);
+    a.push(Math.sin(3 * when) + (i === 777 ? 9 : 0)); // one spike, early on
+    b.push(i % 5000 < 40 ? NaN : when);
+    when += 0.0004 + 0.0002 * Math.sin(i);
+    vm.runInContext("feed", c)(t[i], a[i], b[i]);
+    if (i % 48 === 0) vm.runInContext("store()", c);
+  }
+  const exact = (y, t0, t1) => {
+    let s = 0,
+      s2 = 0,
+      time = 0,
+      min = Infinity,
+      max = -Infinity;
+    for (let i = 1; i < t.length; i++) {
+      if (t[i - 1] < t0 || t[i] > t1 || !(y[i] - y[i - 1] === y[i] - y[i - 1]))
+        continue;
+      const h = t[i] - t[i - 1];
+      s += (h * (y[i] + y[i - 1])) / 2;
+      s2 += (h * (y[i] ** 2 + y[i] * y[i - 1] + y[i - 1] ** 2)) / 3;
+      time += h;
+      min = Math.min(min, y[i], y[i - 1]);
+      max = Math.max(max, y[i], y[i - 1]);
+    }
+    return { mean: s / time, rms: Math.sqrt(s2 / time), min, max };
+  };
+  const end = t.at(-1),
+    seen = (k, x, y) => vm.runInContext(`all(${k}, ${x}, ${y})`, c);
+  is(
+    "X-WHOLE-RUN: 150,000 readings with room for 4,000: mean, rms, lowest and highest, the spike too",
+    seen(0, 0, end),
+    exact(a, 0, end),
+    // where the two kinds meet, at most a stretch is counted twice
+    2e-3
+  );
+  is(
+    "X-WHOLE-RUN: with readings missing",
+    seen(1, 0, end),
+    exact(b, 0, end),
+    2e-3
+  );
 }
 console.log(`${good} right, ${bad} wrong`);
 process.exit(bad ? 1 : 0);

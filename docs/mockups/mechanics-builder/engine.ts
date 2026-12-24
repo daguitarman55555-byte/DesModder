@@ -716,6 +716,7 @@ export const PARTS: Record<
       b: {
         label: "rolling friction, viscous",
         unit: "N·s/m",
+        min: 0,
         sym: (n) => `b_{${n}}`,
         def: 0,
         structural: true,
@@ -889,6 +890,7 @@ export const PARTS: Record<
       b: {
         label: "pivot friction",
         unit: "N·m·s",
+        min: 0,
         sym: (n) => `b_{${n}}`,
         def: 0,
         structural: true,
@@ -941,6 +943,7 @@ export const PARTS: Record<
       c: {
         label: "spring damping",
         unit: "N·s/m",
+        min: 0,
         sym: (n) => `c_{${n}}`,
         def: 0,
         structural: true,
@@ -979,6 +982,7 @@ export const PARTS: Record<
       c: {
         label: "damping",
         unit: "N·s/m",
+        min: 0,
         sym: (n) => `c_{${n}}`,
         def: 0,
         structural: true,

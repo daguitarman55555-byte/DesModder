@@ -762,20 +762,28 @@
       const t0 = performance.now();
       while (left > 0 && this.b.length) {
         // the clock runs slower instead of the page stuttering
-        if ((it++ & 7) === 7 && performance.now() - t0 > (SB.slice ?? 14))
+        // (among many nuclei one step is long, so it looks at the clock after each)
+        if (
+          (it++ & (this.b.length > 30 ? 0 : 7)) ===
+            (this.b.length > 30 ? 0 : 7) &&
+          it > 1 &&
+          performance.now() - t0 > (SB.slice ?? 14)
+        )
           break;
         let h = left;
         const C = this.b.filter((p) => p.Z);
+        for (const p of C) {
+          const E = this.En(p);
+          p.vx = p.px / E;
+          p.vy = p.py / E;
+        }
         for (let i = 0; i < C.length; i++)
           for (let j = i + 1; j < C.length; j++) {
             const a = C[i],
               b = C[j];
             if (a.held && b.held) continue; // neither moves: no step limit from this pair
-            const r = Math.hypot(a.x - b.x, a.y - b.y),
-              v = Math.hypot(
-                a.px / this.En(a) - b.px / this.En(b),
-                a.py / this.En(a) - b.py / this.En(b)
-              ),
+            const r = Math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2),
+              v = Math.sqrt((a.vx - b.vx) ** 2 + (a.vy - b.vy) ** 2),
               mu = a.held ? b.M : b.held ? a.M : (a.M * b.M) / (a.M + b.M);
             h = Math.min(
               h,
@@ -866,21 +874,40 @@
             // a neutron: did its path this step pass inside the cross-section disc?
             const [n, t] = !a.Z ? [a, b] : [b, a];
             if (!n.ox && n.ox !== 0) continue;
-            const pairK = n.id + t.id;
-            const [d] = SB.segDist(t.x, t.y, n.ox, n.oy, n.x, n.y),
-              E = this.En(n) - n.M;
+            const E = this.En(n) - n.M;
             // the wide cross-sections of slow neutrons are the same all along a free path
             if (n.E0 !== E) {
               n.E0 = E;
               n.S0 = new Map();
+              n.met ??= new Map(); // those it has just passed, and within what distance
             }
-            if (this.pairs.get(pairK) && d > 1.2 * this.pairs.get(pairK))
-              this.pairs.delete(pairK);
-            if (this.pairs.has(pairK)) continue;
-            let S = n.S0.get(t.k);
-            if (!S) n.S0.set(t.k, (S = this.sigma(t.k, n, E)));
-            let sr = 0;
-            for (const x of S) sr += x.s;
+            let of = n.S0.get(t.k);
+            if (!of) {
+              const S = this.sigma(t.k, n, E),
+                sr = S.reduce((s, x) => s + x.s, 0),
+                sel =
+                  100 *
+                  (ELASTIC[t.k] ?? (2 * Math.PI * (t.R + 0.85) ** 2) / 100 / 1);
+              of = { S, sr, sel };
+              // how far away it can still do something
+              of.far = Math.sqrt(Math.max(sr, t.Z ? sel : 0) / Math.PI);
+              n.S0.set(t.k, of);
+            }
+            const { S, sr, sel } = of,
+              was = n.met.get(t.id);
+            if (was === undefined) {
+              // out of its reach all along this step's path?
+              const far = of.far + Math.abs(n.x - n.ox) + Math.abs(n.y - n.oy);
+              if (
+                !of.far ||
+                Math.abs(t.x - n.x) > far ||
+                Math.abs(t.y - n.y) > far
+              )
+                continue;
+            }
+            const [d] = SB.segDist(t.x, t.y, n.ox, n.oy, n.x, n.y);
+            if (was && d > 1.2 * was) n.met.delete(t.id);
+            if (n.met.has(t.id)) continue;
             if (sr > 0 && d < Math.sqrt(sr / Math.PI)) {
               let r = Math.random() * sr;
               for (const x of S)
@@ -893,24 +920,23 @@
                         : undefined,
                     })
                   )
-                    this.pairs.set(pairK, Math.sqrt(sr / Math.PI));
+                    n.met.set(t.id, Math.sqrt(sr / Math.PI));
                   break;
                 }
               continue;
             }
-            const sel =
-              100 *
-              (ELASTIC[t.k] ?? (2 * Math.PI * (t.R + 0.85) ** 2) / 100 / 1);
             if (t.Z !== 0 && d < Math.sqrt(sel / Math.PI)) {
               this.scatter(n, t);
-              this.pairs.set(pairK, Math.sqrt(sel / Math.PI));
+              n.met.set(t.id, Math.sqrt(sel / Math.PI));
             }
             continue;
           }
           const dx = a.x - b.x,
             dy = a.y - b.y,
-            r = Math.hypot(dx, dy),
-            vr =
+            r = Math.sqrt(dx * dx + dy * dy);
+          // neither touching nor near enough to tunnel, now or by the next step
+          if (r > 120 && r > a.R + b.R) continue;
+          const vr =
               (dx * (a.px / this.En(a) - b.px / this.En(b)) +
                 dy * (a.py / this.En(a) - b.py / this.En(b))) /
               r,

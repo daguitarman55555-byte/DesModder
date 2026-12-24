@@ -73,6 +73,11 @@ const Lev = (() => {
       rho = Math.sqrt(x * x + y * y),
       q = (a + rho) ** 2 + z * z,
       d = (a - rho) ** 2 + z * z;
+    if (rho === 0) {
+      // on the axis by its own formula: the one below takes two nearly equal numbers from each other
+      out[2] += (MU0 * I * a * a) / (2 * q ** 1.5);
+      return;
+    }
     ellip((4 * a * rho) / q);
     const Kk = KE[0],
       Ek = KE[1],

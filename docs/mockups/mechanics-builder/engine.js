@@ -39,6 +39,7 @@ var MechEngine = (() => {
     blockSize: () => blockSize,
     bobSize: () => bobSize,
     compile: () => compile,
+    contactNumbers: () => contactNumbers,
     contactTerms: () => contactTerms,
     cos: () => cos,
     d: () => d,
@@ -50,6 +51,7 @@ var MechEngine = (() => {
     dt: () => dt,
     fastest: () => fastest,
     fr: () => fr,
+    gapOf: () => gapOf,
     hitDamping: () => hitDamping,
     impact: () => impact,
     impulse: () => impulse,
@@ -59,6 +61,7 @@ var MechEngine = (() => {
     neg: () => neg2,
     num: () => num,
     numeric: () => numeric,
+    pressed: () => pressed,
     program: () => program,
     resistTerms: () => resistTerms,
     rk4: () => rk4,
@@ -66,6 +69,7 @@ var MechEngine = (() => {
     sin: () => sin,
     solve: () => solve,
     sq: () => sq,
+    stepsFor: () => stepsFor,
     sub: () => sub2,
     sym: () => sym,
     winchTerms: () => winchTerms,
@@ -114,6 +118,8 @@ var MechEngine = (() => {
     return A2.mul(F2, A2.div(v, A2.sqrt(A2.add(A2.mul(v, v), A2.mul(vs, vs)))));
   };
   var impact = {
+    /** of the last step: the time its substeps did not reach (index.html goes on from there) */
+    left: 0,
     h: 1 / 2880,
     near: false,
     firm: false,
@@ -121,6 +127,8 @@ var MechEngine = (() => {
     fast: false,
     /** the longest next step that lands no fast body deep inside another, s */
     most: Infinity,
+    /** what has just hit, for whoever wants to know (the graphs); null: nobody does */
+    log: null,
   };
   var deepest = (s) => {
     const size = s.R + (s.box ? Math.min(s.box[0], s.box[1]) : 0);
@@ -139,12 +147,22 @@ var MechEngine = (() => {
     if (Math.abs(closing) > V_REST && gap < 3 * Math.abs(closing) * impact.h)
       impact.near = true;
   };
-  function contactTerms(A2, list, vals, w, rest) {
+  function gapOf(s, dx, dy) {
+    if (s.box) {
+      dx = Math.sign(dx) * Math.max(0, Math.abs(dx) - s.box[0]);
+      dy = Math.sign(dy) * Math.max(0, Math.abs(dy) - s.box[1]);
+    }
+    if (s.n) return s.n[0] * dx + s.n[1] * dy - s.R;
+    const g = Math.sqrt(dx * dx + dy * dy) - s.R;
+    return s.inside ? -g : g;
+  }
+  function contactTerms(A2, list, vals, w, rest, places, need2) {
     let U = A2.c(0),
       lost = A2.c(0),
       off = 0;
-    for (const s of list) {
-      const at = off;
+    for (let k = 0; k < list.length; k++) {
+      const s = list[k],
+        at = places ? places[k] : off;
       off += 2 + 2 * s.deps.length;
       let dx = vals[at],
         dy = vals[at + 1];
@@ -186,6 +204,7 @@ var MechEngine = (() => {
         s.armed = true;
         if (!impact.fast) continue;
       }
+      need2?.(k);
       let vx = A2.c(0),
         vy = A2.c(0);
       if (w)
@@ -215,6 +234,7 @@ var MechEngine = (() => {
           ? Math.round(1e3 * s.law(Math.max(v, V_REST))) / 1e3
           : s.e;
         s.hit = { v, e, n: [A2.n(nx), A2.n(ny)], p: 0 };
+        if (v > V_REST) impact.log?.push(s);
       }
       if (rest) s.hit.p = -g;
       const om = stiffness(s);
@@ -248,6 +268,107 @@ var MechEngine = (() => {
       });
     }
     return [U, lost];
+  }
+  var pressed = { U: 0, lost: 0 };
+  function contactNumbers(list, vals, w, rest, places, need2) {
+    let U = 0,
+      lost = 0;
+    for (let k = 0; k < list.length; k++) {
+      const s = list[k],
+        at = places[k],
+        deps = s.deps;
+      let dx = vals[at],
+        dy = vals[at + 1];
+      if (s.box) {
+        const [a2, b] = s.box;
+        dx = dx > a2 ? dx - a2 : dx < -a2 ? dx + a2 : dx * 0;
+        dy = dy > b ? dy - b : dy < -b ? dy + b : dy * 0;
+        if (dx === 0 && dy === 0) {
+          s.armed = false;
+          continue;
+        }
+      }
+      if (s.inside && dy > 0) continue;
+      let nx, ny, gap;
+      if (s.n) {
+        nx = s.n[0];
+        ny = s.n[1];
+        gap = nx * dx + ny * dy - s.R;
+      } else {
+        const d2 = Math.sqrt(dx * dx + dy * dy);
+        nx = dx / d2;
+        ny = dy / d2;
+        gap = d2 - s.R;
+        if (s.inside) {
+          nx = 0 - nx;
+          ny = 0 - ny;
+          gap = 0 - gap;
+        }
+      }
+      if (gap > 0.25) {
+        s.armed = true;
+        if (!impact.fast) continue;
+      }
+      need2?.(k);
+      let vx = 0,
+        vy = 0;
+      if (w)
+        for (let i = 0; i < deps.length; i++) {
+          const v = w[deps[i]];
+          vx += vals[at + 2 + 2 * i] * v;
+          vy += vals[at + 3 + 2 * i] * v;
+        }
+      const vn = nx * vx + ny * vy;
+      approach(s, gap, -vn);
+      if (gap > 0.25) continue;
+      soon(gap, vn);
+      if (s.hard && gap < 2e-3) impact.firm = true;
+      if (gap >= 0) {
+        s.armed = true;
+        if (w) s.v0 = Math.max(0, -vn);
+        if (rest) s.hit = null;
+        continue;
+      }
+      if (!s.armed || gap < -0.12) {
+        s.armed = false;
+        continue;
+      }
+      const vt = nx * vy - ny * vx;
+      if (rest) {
+        if (!s.hit) {
+          const v = s.v0 ?? 0,
+            e = s.law
+              ? Math.round(1e3 * s.law(Math.max(v, V_REST))) / 1e3
+              : s.e;
+          s.hit = { v, e, n: [nx, ny], p: 0 };
+          if (v > V_REST) impact.log?.push(s);
+        }
+        s.hit.p = -gap;
+      }
+      const om = stiffness(s);
+      if (om > OMEGA) {
+        impact.most = Math.min(impact.most, 0.05 / om);
+        if (rest && Math.abs(vn) < V_REST && -gap * om * om < 50) s.v0 = 0;
+      }
+      const pen = 0 - gap,
+        spring = s.m * om * om * pen;
+      let N =
+        spring *
+        (1 - (hitDamping(s.hit?.e ?? s.e) / Math.max(V_REST, s.v0 ?? 0)) * vn);
+      if (N < 0) N = 0;
+      const most = s.mu * N,
+        vs = most / (s.m * STICK) + 1e-6,
+        F2 = most * (vt / Math.sqrt(vt * vt + vs * vs));
+      U += 0.5 * (spring * pen);
+      lost += (spring - N) * vn + F2 * vt;
+      if (!rest) continue;
+      const fx = N * nx + F2 * ny,
+        fy = N * ny - F2 * nx;
+      for (let i = 0; i < deps.length; i++)
+        rest[deps[i]] -= fx * vals[at + 2 + 2 * i] + fy * vals[at + 3 + 2 * i];
+    }
+    pressed.U = U;
+    pressed.lost = lost;
   }
   function tanh(A2, x) {
     if (A2.n(x) > 30) return A2.c(1);
@@ -3527,6 +3648,7 @@ var MechEngine = (() => {
         b: {
           label: "rolling friction, viscous",
           unit: "N\xB7s/m",
+          min: 0,
           sym: (n) => `b_{${n}}`,
           def: 0,
           structural: true,
@@ -3700,6 +3822,7 @@ var MechEngine = (() => {
         b: {
           label: "pivot friction",
           unit: "N\xB7m\xB7s",
+          min: 0,
           sym: (n) => `b_{${n}}`,
           def: 0,
           structural: true,
@@ -3752,6 +3875,7 @@ var MechEngine = (() => {
         c: {
           label: "spring damping",
           unit: "N\xB7s/m",
+          min: 0,
           sym: (n) => `c_{${n}}`,
           def: 0,
           structural: true,
@@ -3790,6 +3914,7 @@ var MechEngine = (() => {
         c: {
           label: "damping",
           unit: "N\xB7s/m",
+          min: 0,
           sym: (n) => `c_{${n}}`,
           def: 0,
           structural: true,
@@ -5417,14 +5542,14 @@ var MechEngine = (() => {
           });
           return;
         }
-        const radius = host.type === "idler" ? host.props.r : R;
+        const radius2 = host.type === "idler" ? host.props.r : R;
         const turn = i === 0 || (last && st.rim === void 0) ? 0 : (st.s ?? 1);
         const point =
           st.ox || st.oy ? attach(st.id, num(st.ox ?? 0), num(st.oy ?? 0)) : at;
         nodes.push({
           x: point[0],
           y: point[1],
-          rho: turn * radius,
+          rho: turn * radius2,
           angle: last && st.rim !== void 0 ? phi : -1,
           gamma0: st.rim ?? 0,
           end: last && st.rim !== void 0,
@@ -6721,23 +6846,23 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
           my = c * Math.sin(th),
           b = bodyAt[j],
           x = o[a2] - o[b],
-          y = o[a2 + 1] - o[b + 1],
-          r2 = x * x + y * y + 1e-8,
+          y2 = o[a2 + 1] - o[b + 1],
+          r2 = x * x + y2 * y2 + 1e-8,
           r3 = r2 * Math.sqrt(r2),
           u = 3 / (r2 * r3),
-          md = mx * x + my * y,
+          md = mx * x + my * y2,
           k5 = (5 * md) / r2;
         bx += u * x * md - mx / r3;
-        by += u * y * md - my / r3;
+        by += u * y2 * md - my / r3;
         const xx = u * (md + 2 * x * mx - k5 * x * x),
-          xy = u * (x * my + y * mx - k5 * x * y),
-          yy = u * (md + 2 * y * my - k5 * y * y);
+          xy = u * (x * my + y2 * mx - k5 * x * y2),
+          yy = u * (md + 2 * y2 * my - k5 * y2 * y2);
         move(a2, body[i].deps, xx, xy, yy);
         move(b, s.deps, -xx, -xy, -yy);
-        const mt = my * x - mx * y;
+        const mt = my * x - mx * y2;
         for (const k of s.ang) {
           Gx[k] += -u * x * mt + my / r3;
-          Gy[k] += -u * y * mt - mx / r3;
+          Gy[k] += -u * y2 * mt - mx / r3;
         }
       }
       return [bx, by];
@@ -6889,23 +7014,116 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
     const touch = sys.contacts,
       winches = sys.winches,
       anyTouch = touch.length + winches.length > 0;
-    const touchExprs = touch.flatMap((s) => [
+    const touchOf = (s) => [
       s.dx,
       s.dy,
       ...s.deps.flatMap((i) => [
         d(s.dx, sys.coords[i].q),
         d(s.dy, sys.coords[i].q),
       ]),
-    ]);
-    const touchFn = compileMany(
+    ];
+    const places = [];
+    let room = 0;
+    for (const s of touch) {
+      places.push(room);
+      room += 2 + 2 * s.deps.length;
+    }
+    const touchOut = new Float64Array(room || 1);
+    const whereFn = compileMany(
       sys,
-      touchExprs,
+      touch.flatMap((s) => [s.dx, s.dy]),
       "q,w,p,out",
-      (i) => `out[${i}]`
+      (i) => `out[${places[i >> 1] + (i & 1)}]`
     );
-    const touchOut = new Float64Array(touchExprs.length || 1);
-    function touchTerms(A2, vals, q, w, g) {
-      let [U, lost] = contactTerms(A2, touch, vals, w, g);
+    const fills = [];
+    const fill2 = (i, q) =>
+      (fills[i] ??= compileMany(
+        sys,
+        touchOf(touch[i]),
+        "q,w,p,out",
+        (k) => `out[${places[i] + k}]`
+      ))(q, q, p, touchOut);
+    const none = () => ({ list: [], at: [], i: [] });
+    const take = (a2, i) => {
+      a2.list.push(touch[i]);
+      a2.at.push(places[i]);
+      a2.i.push(i);
+    };
+    const apart = (s) => {
+      s.armed = true;
+      s.hit = null;
+    };
+    const gap = (i) =>
+      gapOf(touch[i], touchOut[places[i]], touchOut[places[i] + 1]);
+    const gaps = new Float64Array(touch.length),
+      wasAt = new Float64Array(2 * touch.length);
+    let awake = null;
+    const NEAR = 0.02;
+    const ahead = new Float64Array(n);
+    const scan = {
+      left: 0,
+      w: 0,
+      ids: [],
+      q: new Float64Array(n).fill(NaN),
+    };
+    const wake = (q, w, h) => {
+      awake = null;
+      if (touch.length < 4) return;
+      let top = 0,
+        moved = false;
+      for (let i = 0; i < n; i++) {
+        top = Math.max(top, Math.abs(w[i]));
+        if (scan.q[i] !== q[i]) moved = true;
+        ahead[i] = q[i] + h * w[i];
+      }
+      if (moved || !(h <= scan.left) || top > 2 * scan.w + 0.1) {
+        scan.left = 8 * h;
+        scan.w = top;
+        whereFn(q, q, p, touchOut);
+        for (let i = 0; i < touch.length; i++) {
+          gaps[i] = gap(i);
+          wasAt[2 * i] = touchOut[places[i]];
+          wasAt[2 * i + 1] = touchOut[places[i] + 1];
+        }
+        whereFn(ahead, ahead, p, touchOut);
+        let far = 0;
+        for (let i = 0; i < touch.length; i++) {
+          const x = touchOut[places[i]] - wasAt[2 * i],
+            y2 = touchOut[places[i] + 1] - wasAt[2 * i + 1];
+          far = Math.max(far, x * x + y2 * y2);
+        }
+        const reach = 2 * NEAR + 8 * 4 * Math.sqrt(far);
+        scan.ids = [];
+        for (let i = 0; i < touch.length; i++)
+          if (gaps[i] > reach) apart(touch[i]);
+          else scan.ids.push(i);
+      }
+      scan.left -= h;
+      const now = none();
+      for (const i of scan.ids) {
+        fill2(i, q);
+        gaps[i] = gap(i);
+        fill2(i, ahead);
+        if (gaps[i] > NEAR + 4 * Math.abs(gap(i) - gaps[i])) apart(touch[i]);
+        else take(now, i);
+      }
+      awake = now;
+    };
+    const about = { q: new Float64Array(n).fill(NaN), pairs: none() };
+    const around = (q) => {
+      let same = true;
+      for (let i = 0; same && i < n; i++)
+        same = Math.abs(q[i] - about.q[i]) <= 1e-4;
+      if (same) return about.pairs;
+      about.q.set(q);
+      about.pairs = none();
+      whereFn(q, q, p, touchOut);
+      for (let i = 0; i < touch.length; i++)
+        if (gap(i) > 0.05) apart(touch[i]);
+        else take(about.pairs, i);
+      return about.pairs;
+    };
+    function touchTerms(A2, [U, lost], q, w, g) {
       for (const s of winches) {
         const [u, l] = winchTerms(A2, s, q, w, g, null);
         U = A2.add(U, u);
@@ -6927,13 +7145,59 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       const r = g;
       return resistTerms(FA, sys.dry, sys.air, airOut, q, w, r);
     };
+    const held = {
+      may: false,
+      on: false,
+      q: new Float64Array(n),
+      w: new Float64Array(n),
+      g: new Float64Array(n),
+      U: 0,
+      lost: 0,
+    };
     const touchF = (q, w, g) => {
-      touchFn(q, q, p, touchOut);
-      return touchTerms(FA, touchOut, q, w, g);
+      if (held.on && w) {
+        let same = true;
+        for (let i = 0; same && i < n; i++)
+          same = held.q[i] === q[i] && held.w[i] === w[i];
+        if (same) {
+          if (g) for (let i = 0; i < n; i++) g[i] += held.g[i];
+          return [held.U, held.lost];
+        }
+      }
+      const to = g;
+      if (g) {
+        held.on = false;
+        g = held.g.fill(0);
+      }
+      const r = g;
+      let hit = [0, 0];
+      if (impact.fast && !awake) {
+        whereFn(q, q, p, touchOut);
+        contactNumbers(touch, touchOut, w, g, places, (i) => fill2(i, q));
+        hit = [pressed.U, pressed.lost];
+      } else if (touch.length) {
+        const near = awake ?? around(q);
+        if (near.list.length) {
+          for (const i of near.i) fill2(i, q);
+          contactNumbers(near.list, touchOut, w, g, near.at);
+          hit = [pressed.U, pressed.lost];
+        }
+      }
+      const all = touchTerms(FA, hit, q, w, r);
+      if (to && w) {
+        for (let i = 0; i < n; i++) to[i] += held.g[i];
+        held.q.set(q);
+        held.w.set(w);
+        [held.U, held.lost] = all;
+        held.on = held.may;
+      }
+      return all;
     };
     const touchPress = (q) => {
-      touchFn(q, q, p, touchOut);
-      return contactTerms(FA, touch, touchOut, null, null)[0];
+      const near = around(q);
+      for (const i of near.i) fill2(i, q);
+      contactNumbers(near.list, touchOut, null, null, near.at);
+      return pressed.U;
     };
     const upper = [];
     const upIdx = [];
@@ -6942,11 +7206,47 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         upper.push(sys.M[i][j]);
         upIdx.push([i, j]);
       }
-    const dynFn = compileMany(sys, [...upper, ...sys.rest], "q,w,p,M,r", (i) =>
-      i < upper.length
-        ? `M[${upIdx[i][0] * n + upIdx[i][1]}]=M[${upIdx[i][1] * n + upIdx[i][0]}]`
-        : `r[${i - upper.length}]`
+    const some = upper.flatMap((e, k) => (termsOf(e).length ? [k] : []));
+    const dynFn = compileMany(
+      sys,
+      [...some.map((k) => upper[k]), ...sys.rest],
+      "q,w,p,M,r",
+      (i) => {
+        if (i >= some.length) return `r[${i - some.length}]`;
+        const [a2, b] = upIdx[some[i]];
+        return `M[${a2 * n + b}]=M[${b * n + a2}]`;
+      }
     );
+    const order = [];
+    {
+      const seen = /* @__PURE__ */ new Set(),
+        near = Array.from({ length: n }, () => []);
+      for (const k of some) {
+        const [a2, b] = upIdx[k];
+        near[a2].push(b);
+        near[b].push(a2);
+      }
+      for (let i = 0; i < n; i++) {
+        if (seen.has(i)) continue;
+        const mine = [i];
+        seen.add(i);
+        for (const a2 of mine)
+          for (const b of near[a2])
+            if (!seen.has(b)) {
+              seen.add(b);
+              mine.push(b);
+            }
+        order.push(...mine.sort((a2, b) => a2 - b));
+      }
+    }
+    const start = order.map((a2, i) => {
+      for (let j = 0; j < i; j++)
+        if (
+          termsOf(sys.M[Math.min(a2, order[j])][Math.max(a2, order[j])]).length
+        )
+          return j;
+      return i;
+    });
     const E = add2(sys.T, sys.V);
     const pin = add2(...sys.force.map((f, i) => mul2(f, sym(sys.coords[i].w))));
     const lossFn = compileMany(
@@ -6970,6 +7270,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
     const M2 = new Float64Array(n * n);
     const rest = new Float64Array(n);
     const L = new Float64Array(n * n);
+    const y = new Float64Array(n);
     const drives = sys.drives.map((d2) => ({
       ...d2,
       i: sys.params.findIndex((pp) => pp.key === d2.key),
@@ -7002,6 +7303,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       b: new Float64Array(n),
     };
     const dyn = (q, w, MM, r) => {
+      MM.fill(0);
       dynFn(q, w, p, MM, r);
       if (ext.on)
         for (let i = 0; i < n; i++) {
@@ -7017,25 +7319,28 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
     const accel2 = (q, w, z) => {
       dyn(q, w, M2, rest);
       if (sys.locked.length) lock(M2, rest);
-      for (let i = 0; i < n; i++)
-        for (let j = 0; j <= i; j++) {
-          let s = M2[i * n + j];
-          for (let k = 0; k < j; k++) s -= L[i * n + k] * L[j * n + k];
+      for (let i = 0; i < n; i++) {
+        const row = order[i] * n;
+        for (let j = start[i]; j <= i; j++) {
+          let s = M2[row + order[j]];
+          for (let k = Math.max(start[i], start[j]); k < j; k++)
+            s -= L[i * n + k] * L[j * n + k];
           if (i === j) {
             if (!(s > 0))
               return gaussian(M2, rest, z, n) || !(ext.stuck = true);
             L[i * n + i] = Math.sqrt(s);
           } else L[i * n + j] = s / L[j * n + j];
         }
+      }
       for (let i = 0; i < n; i++) {
-        let s = -rest[i];
-        for (let k = 0; k < i; k++) s -= L[i * n + k] * z[k];
-        z[i] = s / L[i * n + i];
+        let s = -rest[order[i]];
+        for (let k = start[i]; k < i; k++) s -= L[i * n + k] * y[k];
+        y[i] = s / L[i * n + i];
       }
       for (let i = n - 1; i >= 0; i--) {
-        let s = z[i];
-        for (let k = i + 1; k < n; k++) s -= L[k * n + i] * z[k];
-        z[i] = s / L[i * n + i];
+        const s = (y[i] /= L[i * n + i]);
+        for (let k = start[i]; k < i; k++) y[k] -= L[i * n + k] * s;
+        z[order[i]] = s;
       }
       return true;
     };
@@ -7078,8 +7383,17 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
     const tq = new Float64Array(n),
       tw = new Float64Array(n);
     const rk42 = (q, w, h) => {
+      impact.left = 0;
       if (!anyTouch) return step(q, w, h);
-      const k = impact.near ? 12 : impact.firm ? 4 : 1;
+      const k = Math.max(
+        1,
+        Math.ceil(
+          2880 *
+            h *
+            (impact.near ? (touch.length > 60 ? 8 : 12) : impact.firm ? 4 : 0) -
+            1e-6
+        )
+      );
       impact.near = impact.firm = false;
       impact.h = h;
       let gain = 0,
@@ -7090,14 +7404,18 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         impact.most = Infinity;
         touchF(q, w, null);
       }
+      if (!impact.fast) wake(q, w, h);
+      held.on = false;
+      held.may = true;
       if (impact.most === Infinity)
         for (let i = 0; i < k; i++) {
           const [a2, b] = step(q, w, h / k);
           gain += a2;
           loss += b;
         }
-      else
-        for (let left = h, i = 0; left > 1e-9 * h && i < 2e4; i++) {
+      else {
+        let left = h;
+        for (let i = 0; left > 1e-9 * h && i < 4e3; i++) {
           const d2 = Math.min(left, h / k, impact.most);
           impact.most = Infinity;
           const [a2, b] = step(q, w, d2);
@@ -7105,6 +7423,12 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
           loss += b;
           left -= d2;
         }
+        if (left > 1e-9 * h) impact.left = left;
+      }
+      awake = null;
+      scan.q.set(q);
+      impact.fast = false;
+      held.may = held.on = false;
       return [gain, loss];
     };
     const smooth = !anyTouch && !anyResist && !ropeList.length;
@@ -7128,17 +7452,17 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       const t0 = clock.t;
       setTime(t0);
       const again = smooth && known(q, w, t0);
-      if (!again) {
+      q0.set(q);
+      k1q.set(w);
+      if (again) k1w.set(end.k);
+      else {
+        accel2(q, w, k1w);
         aux(q, w, auxOut, false);
         end.pin = auxOut[2];
         end.loss = 2 * auxOut[1];
       }
       const pin1 = end.pin,
         loss1 = end.loss;
-      q0.set(q);
-      k1q.set(w);
-      if (again) k1w.set(end.k);
-      else accel2(q, w, k1w);
       for (let i = 0; i < n; i++) {
         tq[i] = q[i] + (h / 2) * w[i];
         tw[i] = w[i] + (h / 2) * k1w[i];
@@ -7163,10 +7487,10 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         q[i] += (h / 6) * (k1q[i] + 2 * k2q[i] + 2 * k3q[i] + tw[i]);
         w[i] += (h / 6) * (k1w[i] + 2 * k2w[i] + 2 * k3w[i] + k4w[i]);
       }
+      accel2(q, w, k4w);
       aux(q, w, auxOut, false);
       const pin2 = auxOut[2],
         loss2 = 2 * auxOut[1];
-      accel2(q, w, k4w);
       end.t = NaN;
       if (smooth && !ext.on && !sys.locked.length) {
         end.t = clock.t;
@@ -7189,19 +7513,32 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         (h / 6) * (loss1 + 8 * auxOut[1] + loss2),
       ];
     };
-    const ddDynFn = ddMany(sys, [...upper, ...sys.rest, ...sys.force], pdd);
-    const ddAuxFn = ddMany(sys, [E, sys.D, pin], pdd);
-    const ddMagFn = ddMany(sys, magExprs, pdd);
-    const ddRopeFn = ddMany(sys, ropeExprs, pdd);
+    const later = (make) => {
+      let f = null;
+      return (q, w) => (f ??= make())(q, w);
+    };
+    const ddDynFn = later(() =>
+      ddMany(sys, [...upper, ...sys.rest, ...sys.force], pdd)
+    );
+    const ddAuxFn = later(() => ddMany(sys, [E, sys.D, pin], pdd));
+    const ddMagFn = later(() => ddMany(sys, magExprs, pdd));
+    const ddRopeFn = later(() => ddMany(sys, ropeExprs, pdd));
     const ropesD = (q, w, g) => {
       if (!ropeList.length) return [ZERO, ZERO];
       return ropeTerms(DA, ddRopeFn(q, q), q, w, g, null);
     };
-    const ddTouchFn = ddMany(sys, touchExprs, pdd);
-    const ddAirFn = ddMany(sys, airExprs, pdd);
+    const ddTouchFn = later(() => ddMany(sys, touch.flatMap(touchOf), pdd));
+    const ddAirFn = later(() => ddMany(sys, airExprs, pdd));
     const resistD = (q, w, g) =>
       resistTerms(DA, sys.dry, sys.air, ddAirFn(q, q), q, w, g);
-    const touchD = (q, w, g) => touchTerms(DA, ddTouchFn(q, q), q, w, g);
+    const touchD = (q, w, g) =>
+      touchTerms(
+        DA,
+        contactTerms(DA, touch, touch.length ? ddTouchFn(q, q) : [], w, g),
+        q,
+        w,
+        g
+      );
     const magKD = mags.map((m2) =>
       mul(
         mul(
@@ -7325,6 +7662,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       clock,
       ext,
       setTime,
+      smooth,
       ddSetTime,
       ddDyn,
       ddAux,
@@ -7570,10 +7908,21 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
 
   // stiff.ts
   function fastest(P2, q, w) {
+    const J = jacobian(P2, q, w);
+    return J ? radius(J) : NaN;
+  }
+  function stepsFor(P2, q, w) {
+    const J = jacobian(P2, q, w),
+      n = P2.n;
+    if (!J) return NaN;
+    if (!P2.smooth) return 6 * radius(J);
+    const swing = Math.sqrt(radius(J.slice(n).map((r) => r.slice(0, n))));
+    return Math.max(12 * radius(J), swing * ((swing * 60) / 72e-4) ** 0.2);
+  }
+  function jacobian(P2, q, w) {
     const n = P2.n,
       m2 = 2 * n;
-    if (!n) return 0;
-    let A2 = Array.from({ length: m2 }, () => new Float64Array(m2));
+    const A2 = Array.from({ length: m2 }, () => new Float64Array(m2));
     for (let i = 0; i < n; i++) A2[i][n + i] = 1;
     const up = new Float64Array(n),
       down = new Float64Array(n),
@@ -7583,12 +7932,20 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         at = x[j < n ? 0 : 1],
         k = j % n,
         v = at[k];
-      at[k] = v + h;
-      if (!P2.accel(x[0], x[1], up)) return NaN;
-      at[k] = v - h;
-      if (!P2.accel(x[0], x[1], down)) return NaN;
-      for (let i = 0; i < n; i++) A2[n + i][j] = (up[i] - down[i]) / (2 * h);
+      const d2 = Math.max(h, 64 * Number.EPSILON * Math.abs(v)),
+        hi = v + d2,
+        lo = v - d2;
+      at[k] = hi;
+      if (!P2.accel(x[0], x[1], up)) return null;
+      at[k] = lo;
+      if (!P2.accel(x[0], x[1], down)) return null;
+      for (let i = 0; i < n; i++) A2[n + i][j] = (up[i] - down[i]) / (hi - lo);
     }
+    return A2;
+  }
+  function radius(A2) {
+    const m2 = A2.length;
+    if (!m2) return 0;
     let log = 0;
     for (let k = 1; ; k *= 2) {
       const size = Math.max(

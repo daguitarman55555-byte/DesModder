@@ -268,7 +268,8 @@
     t: 0,
     heat: 0,
     inside: 0,
-    plunge: null,
+    plunges: [], // pairs of holes on their last way in: {pair, t, r, angle, rate, orbit}
+    held: null, // {E, gw}: the books as they were when the first of them began
     E0: 0,
     items: [
       ...Object.entries(T).map(([k, v]) => ({
@@ -363,6 +364,8 @@
           get: () => this.o.gr,
           set: (v) => {
             this.o.gr = v;
+            this.plunges = [];
+            this.held = null;
             this.E0 = this.energy() + this.heat;
             this.gw = 0;
           },
@@ -381,7 +384,8 @@
     clear() {
       this.b = [];
       this.t = 0;
-      this.plunge = null;
+      this.plunges = [];
+      this.held = null;
       this.heat = this.inside = 0;
       this.E0 = 0;
       this.gw = 0;
@@ -1004,11 +1008,19 @@
         left -= h;
         this.t += h;
         for (const p of this.b) this.belowLight(p);
-        if (this.plunge) this.fallIn(h);
+        if (this.plunges.length) {
+          for (const d of this.plunges) this.fallIn(d, h);
+          this.plunges = this.plunges.filter((d) => !d.off);
+          this.settle();
+        }
         this.contacts();
         if (this.g) break;
         // past 14 ms of work the clock slows for this frame rather than the page stuttering
-        if ((++n & 7) === 0 && performance.now() - t0 > 14) break;
+        if (
+          ++n % (this.b.length > 60 ? 1 : 8) === 0 &&
+          performance.now() - t0 > (SB.slice ?? 14)
+        )
+          break;
       }
       // a collision hands the rest of the frame to the rubble, which is not lateness
       if (all > 0) SB.kept(this, this.g ? 1 : 1 - left / all);
@@ -1025,31 +1037,24 @@
      * orbit's rate to that of the new hole's ringing, in some 60 GM/c³. This is a picture of the
      * plunge; its energy and the hole that is left come from full solutions (merge).
      */
-    fallIn(h) {
-      const d = this.plunge,
-        holes = this.b.filter(isBH);
-      let near = null;
-      holes.forEach((a, i) => {
-        for (const b of holes.slice(i + 1)) {
-          const r = Math.hypot(b.x - a.x, b.y - a.y);
-          if (!near || r < near[2]) near = [a, b, r];
-        }
-      });
-      if (!near) return (this.plunge = null);
-      const [a, b] = near,
-        m = a.m + b.m,
+    fallIn(d, h) {
+      const [a, b] = d.pair;
+      // one of the two is gone
+      if (!this.led(d)) return (d.off = true);
+      const m = a.m + b.m,
         unit = (G * m) / (C2 * C), // the time light takes past half a horizon
         end = 0.97 * (a.R + b.R);
       d.t += h;
       const u = Math.min(1, d.t / (60 * unit)),
         last = (Math.sign(d.rate) * 0.27) / unit,
         w = d.rate + (last - d.rate) * u * u,
-        r = end + (d.r - end) * (1 - u * u);
+        r = end + (d.r - end) * (1 - u * u),
+        rate = u < 1 ? (-2 * (d.r - end) * u) / (60 * unit) : 0; // dr/dt of the same path
       d.angle += w * h;
-      const X = (a.m * a.x + b.m * b.x) / m,
-        Y = (a.m * a.y + b.m * b.y) / m,
-        U = (a.m * a.vx + b.m * b.vx) / m,
-        V = (a.m * a.vy + b.m * b.vy) / m,
+      // their centre of mass goes on as it went
+      const [U, V] = d.go,
+        X = (d.mid[0] += U * h),
+        Y = (d.mid[1] += V * h),
         [x, y] = [r * Math.cos(d.angle), r * Math.sin(d.angle)];
       for (const [p, k] of [
         [a, -b.m / m],
@@ -1058,9 +1063,22 @@
         Object.assign(p, {
           x: X + k * x,
           y: Y + k * y,
-          vx: U - k * w * y,
-          vy: V + k * w * x,
+          vx: U + k * ((rate * x) / r - w * y),
+          vy: V + k * ((rate * y) / r + w * x),
         });
+    },
+    /** when no pair is on its last way in any more, the books are open again */
+    settle() {
+      if (!this.held || this.plunges.length) return;
+      const gone = this.held.E - this.energy();
+      this.gw = this.held.gw;
+      this.heat += gone;
+      this.inside += gone;
+      this.held = null;
+    },
+    /** are the two holes that a plunge began with still there? */
+    led({ pair: [a, b] }) {
+      return this.b.includes(a) && this.b.includes(b);
     },
     /** no body outruns light, whatever a throw or a coarse step says */
     belowLight(p) {
@@ -1387,17 +1405,28 @@
         const { x: bx, y: by, m: bm, soft } = b;
         let qx = 0,
           qy = 0;
-        for (let i = 0; i < n; i++) {
-          const dx = bx - x[i],
-            dy = by - y[i],
-            r = Math.max(1, Math.sqrt(dx * dx + dy * dy)),
-            k = (soft ? G * this.within(b, r) : G) / (r * r * r);
-          ax[i] += k * bm * dx;
-          ay[i] += k * bm * dy;
-          qx -= k * m[i] * dx;
-          qy -= k * m[i] * dy;
-          if (!b.test) U -= (G * bm * m[i]) / r;
-        }
+        // a test body only feels the grains: they do not feel it
+        if (b.test && !soft)
+          for (let i = 0; i < n; i++) {
+            const dx = bx - x[i],
+              dy = by - y[i],
+              r2 = Math.max(1, dx * dx + dy * dy),
+              k = (G * m[i]) / (r2 * Math.sqrt(r2));
+            qx -= k * dx;
+            qy -= k * dy;
+          }
+        else
+          for (let i = 0; i < n; i++) {
+            const dx = bx - x[i],
+              dy = by - y[i],
+              r = Math.max(1, Math.sqrt(dx * dx + dy * dy)),
+              k = (soft ? G * this.within(b, r) : G) / (r * r * r);
+            ax[i] += k * bm * dx;
+            ay[i] += k * bm * dy;
+            qx -= k * m[i] * dx;
+            qy -= k * m[i] * dy;
+            if (!b.test) U -= (G * bm * m[i]) / r;
+          }
         for (const a of M) {
           if (a === b) continue;
           const dx = a.x - bx,
@@ -1463,7 +1492,7 @@
         this.heat += ((P0 + g.P) * s) / 2;
         left -= s;
         this.t += s;
-        if (performance.now() - t0 > 11) break;
+        if (performance.now() - t0 > Math.min(7, SB.slice ?? 7)) break;
       }
       if (all > 0) SB.kept(this, 1 - left / all);
       g.mark = mark();
@@ -1479,11 +1508,14 @@
     sweep() {
       const g = this.g;
       for (const b of [...this.b]) {
-        const hit = [];
+        if (b.soft) continue;
+        const hit = [],
+          { x, y, R } = g,
+          { x: bx, y: by, R: bR } = b;
         for (let i = 0; i < g.n; i++)
-          if (Math.hypot(g.x[i] - b.x, g.y[i] - b.y) < b.R + g.R[i])
+          if ((x[i] - bx) ** 2 + (y[i] - by) ** 2 < (bR + R[i]) ** 2)
             hit.push(i);
-        if (!hit.length || b.soft) continue;
+        if (!hit.length) continue;
         if (b.test) {
           this.b = this.b.filter((q) => q !== b);
           continue;
@@ -1605,15 +1637,23 @@
             // inside the last stable orbit, 6GM/c², the series in v/c that moves them says nothing
             // about energy any more: the count waits here until they are one
             const near = r < 3 * (a.R + b.R);
-            if (near && !this.plunge) {
+            if (
+              near &&
+              !this.plunges.some(
+                (d) => d.pair.includes(a) || d.pair.includes(b)
+              )
+            ) {
               const mu = (a.m * b.m) / (a.m + b.m),
+                mean = (k) => (a.m * a[k] + b.m * b[k]) / (a.m + b.m),
                 x = b.x - a.x,
                 y = b.y - a.y,
                 u = b.vx - a.vx,
                 v = b.vy - a.vy;
-              this.plunge = {
-                E: this.energy(),
-                gw: this.gw,
+              this.held ??= { E: this.energy(), gw: this.gw };
+              this.plunges.push({
+                pair: [a, b], // these two and no others, however close another comes
+                mid: ["x", "y"].map(mean),
+                go: ["vx", "vy"].map(mean),
                 orbit: Math.min(
                   0,
                   0.5 * mu * (u * u + v * v) - (G * a.m * b.m) / r
@@ -1622,7 +1662,7 @@
                 r,
                 angle: Math.atan2(y, x),
                 rate: (x * v - y * u) / (r * r),
-              };
+              });
             }
           }
           if (this.o.merge && r < a.R + b.R) {
@@ -1769,7 +1809,10 @@
       this.b = this.b.filter((p) => p !== a && p !== b);
       this.b.push(c);
       if (this.sel === a || this.sel === b) this.sel = c;
-      if (this.plunge && isBH(a) && isBH(b)) {
+      const fall = this.plunges.find(
+        (d) => d.pair.includes(a) && d.pair.includes(b)
+      );
+      if (fall) {
         // the rest from full solutions of Einstein's equations: what two holes without spin send off
         // on their whole way in is a share of their mass that hangs on ν = m₁m₂/M² alone (Jiménez-
         // Forteza and others 2017; the first term is a small body's at the last stable orbit)
@@ -1778,16 +1821,16 @@
             (1 - Math.sqrt(8) / 3) * nu +
             0.5635376058 * nu ** 2 -
             0.8661680065 * nu ** 3 +
-            3.181941595 * nu ** 4,
-          { E, gw, orbit } = this.plunge;
+            3.181941595 * nu ** 4;
         c.m = m * (1 - part);
         c.R = BH_RS(c.m);
-        const rest = part * m * C2 + orbit, // some of it is gone already
-          gone = E - this.energy();
-        this.gw = gw + rest;
-        this.heat += gone - rest;
-        this.inside += gone - rest;
-        this.plunge = null;
+        // some of it is gone already: what the orbit had lost by then. Waves never bring any back
+        const rest = Math.max(0, part * m * C2 + fall.orbit);
+        this.plunges = this.plunges.filter((d) => d !== fall);
+        const all = this.held;
+        all.gw += rest;
+        all.E -= rest;
+        this.settle();
         this.note = `two black holes are one: ${((part * m) / MS).toPrecision(3)} M☉ of their mass, ${(100 * part).toFixed(1)} %, went out as gravitational waves`;
         return;
       }
@@ -2357,8 +2400,8 @@
     },
     readout() {
       const M = this.massive(),
-        E = this.plunge?.E ?? this.energy(),
-        gw = this.plunge?.gw ?? this.gw,
+        E = this.held?.E ?? this.energy(),
+        gw = this.held?.gw ?? this.gw,
         bal = E + this.heat + gw - this.E0;
       let px = 0,
         py = 0,
@@ -2372,7 +2415,7 @@
         <tr><td>massive bodies · test particles</td><td class="num">${M.length} · ${this.b.length - M.length}</td></tr>
         <tr><td>time</td><td class="num">${span(this.t)}</td></tr>
         <tr><td>energy $E$ (kinetic + gravity)</td><td class="num">${SB.si(E, "J")}</td></tr>
-        <tr><td>impact and tidal heat</td><td class="num">${SB.si(this.heat - this.inside, "J")}</td></tr>${this.inside ? `<tr><td>now inside bodies, as their own pull or mass</td><td class="num">${SB.si(this.inside, "J")}</td></tr>` : ""}
+        <tr><td>impact and tidal heat</td><td class="num">${SB.si(this.heat - this.inside, "J")}</td></tr>${this.inside ? `<tr><td>now inside bodies, as their own pull or mass</td><td class="num">${SB.si(this.inside, "J")}</td></tr>` : ""}${this.held ? `<tr><td colspan="2">the last plunge: this path is drawn, not solved, and the energies wait until the two are one</td></tr>` : ""}
         ${gw ? `<tr><td>sent off as gravitational waves</td><td class="num">${SB.si(gw, "J")}</td></tr>` : ""}
         <tr><td>balance, (all of these $-\\,E_{0}$) $/\\left|E_{0}\\right|$</td><td class="num">${this.E0 ? fmtE(bal / Math.abs(this.E0), 1) : "—"}</td></tr>
         <tr><td>total momentum</td><td class="num">${SB.si(Math.hypot(px, py), "kg m/s")}</td></tr></table>`;

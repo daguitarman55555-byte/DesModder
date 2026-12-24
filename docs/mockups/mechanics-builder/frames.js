@@ -1544,7 +1544,11 @@ const Frames = (() => {
           ? `the whole can move in ${F.ways} way${F.ways > 1 ? "s" : ""}`
           : "the whole is rigid",
         ...(F.spare > 0
-          ? [`and could spare ${F.spare} bar${F.spare > 1 ? "s" : ""}`]
+          ? [
+              F.welded
+                ? `held ${F.spare} time${F.spare > 1 ? "s" : ""} more than it needs`
+                : `and could spare ${F.spare} bar${F.spare > 1 ? "s" : ""}`,
+            ]
           : [])
       );
     const [T, V] = B.energy(g);
