@@ -313,6 +313,7 @@ const Robots = (() => {
           c.x - c.props.w / 2,
           c.x + c.props.w / 2,
           PAINT[c.props.paint ?? "red"][0],
+          floorUnder(c.x, c.y) ?? c.y,
         ]);
     }
     world.trees = world.trees.filter(
@@ -436,7 +437,10 @@ const Robots = (() => {
       return circuitEnv.light(lampAt);
     },
     heat: (x, y) => Room.temp(x, y),
-    floor: (x) => world.tiles?.find(([a, b]) => x >= a && x <= b)?.[2] ?? 0,
+    floor: (x, y) =>
+      world.tiles?.findLast(
+        ([a, b, , top]) => x >= a && x <= b && abs(y - top) < 0.02
+      )?.[2] ?? 0,
   });
   /** the small computer's own legs: four that measure volts, eight that give them */
   const live = (c) => ckt.at?.get(prefixOf(c) + c.id) ?? c;
@@ -453,7 +457,7 @@ const Robots = (() => {
       case "wait":
         return chip.sleep(a[0]), 0;
       case "time":
-        return B?.t ?? 0;
+        return (B?.t ?? 0) - chip.began;
       case "read": {
         // ten bits, and the 10 µs a small converter takes
         const net = b.n?.[max(0, min(3, Math.round(a[0]) || 0))],
@@ -1861,6 +1865,7 @@ for i in range(4):
     c = colour()
     grip(60)
     move_hand(x, 0.3)
+    wait(0.4)  # hold still to weigh
     print("box", i + 1, "weighs", weight())
     if c == RED:
         put(-0.45, red)
@@ -1900,6 +1905,7 @@ for i in range(5):
     magnet(True)
     move_hand(x, 0.4)
     if holding() > 1:
+        wait(0.4)
         found += 1
         print("box", i + 1, "is iron:", weight(), "kg")
         move_hand(-0.4 - 0.12 * found, 0.4)

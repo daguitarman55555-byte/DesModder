@@ -932,7 +932,7 @@ const RobotEdit = (() => {
   }
   const UNITS = {
     wait: "seconds",
-    time: "seconds since the start",
+    time: "seconds since the program began",
     motor: "which one, then −100 to 100 % of the battery",
     slide: "which one, then metres from where it was drawn",
     look: "metres, by one of the range finders",
@@ -950,7 +950,7 @@ const RobotEdit = (() => {
     distance_back: "m to what is behind",
     tilt: "degrees; more than 0 is leaning forwards",
     tilt_rate: "degrees a second",
-    bumped: "its front or back touches something",
+    bumped: "something presses on a bumper",
     colour: "RED, GREEN, BLUE, YELLOW, BLACK or NONE",
     move_hand: "x, y in m; goes on when it is there",
     hand_x: "m",
@@ -958,7 +958,8 @@ const RobotEdit = (() => {
     grip: "newtons, 150 at most; 0 opens",
     magnet: "True or False",
     holding: "newtons with which it holds something",
-    weight: "kg of what it holds",
+    weight:
+      "kg of what it holds; hold still first, or it feels the start and stop too",
     iron: "a magnet would lift what is under the hand",
     joint: "number and degrees; does not wait",
     angle: "degrees between a joint's two parts",

@@ -153,7 +153,9 @@ says(
       c = run(text),
       want = new Function("a", `return ${js}`)(1.7),
       got = c.vars().find((v) => v[0] === "b")[1];
-    if (!Object.is(got, want) && got !== want) wrong++;
+    // what divides by 0 stops there and says so, as in Python
+    if (!Number.isFinite(want)) wrong += !/divides by 0/.test(c.error?.text);
+    else if (!Object.is(got, want) && got !== want) wrong++;
   }
   ok("400 random sums, to the last bit", !wrong, wrong || "");
 }

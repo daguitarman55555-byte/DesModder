@@ -1883,10 +1883,12 @@ const RobotCore = (() => {
       };
       const paint = (e) => {
         if (!e) return 0;
-        const [d, who, w, x] = this.below(e);
+        const [d, who, w, x, y] = this.below(e);
         if (d >= 0.5 || !who) return 0;
         return (
-          (w?.src?.paint ?? who.paint) || (who.still ? env.floor?.(x) : 0) || 0
+          (w?.src?.paint ?? who.paint) ||
+          (who.still ? env.floor?.(x, y) : 0) ||
+          0
         );
       };
       const wheel = this.motors.findLast((M) => M.R);
@@ -1894,7 +1896,8 @@ const RobotCore = (() => {
         case "wait":
           return chip.sleep(a[0]), 0;
         case "time":
-          return this.world.t;
+          // since this program began, not since the page did
+          return this.world.t - (chip.began ?? 0);
         case "lamp":
           return (this.lamp = a[0] ? 1 : 0);
         case "light":
@@ -1933,13 +1936,16 @@ const RobotCore = (() => {
           return -this.gyro.b.w / DEG + this.noise(0.1);
         case "bumped":
           return this.bumpers.some((q) => {
-            const [, , dx, dy] = this.look(q);
-            return this.world.touch.some(
-              (c) =>
-                ((c.A === q.b && c.nx * dx + c.ny * dy > 0.7) ||
-                  (c.B === q.b && c.nx * dx + c.ny * dy < -0.7)) &&
-                c.fn > 0.5
-            );
+            const [x, y, dx, dy] = this.look(q);
+            return this.world.touch.some((c) => {
+              const s = c.A === q.b ? 1 : c.B === q.b ? -1 : 0;
+              if (!s || c.fn < 0.5 || s * (c.nx * dx + c.ny * dy) < 0.7)
+                return false;
+              // on the plate itself, not somewhere else on that side of the robot
+              const along = (c.x - x) * dx + (c.y - y) * dy,
+                up = (c.y - y) * dx - (c.x - x) * dy;
+              return abs(along) < q.w + 0.004 && abs(up) < q.h / 2 + 0.004;
+            });
           });
         case "colour":
           return paint(this.seers[0]);
@@ -2036,7 +2042,7 @@ const RobotCore = (() => {
       if (!e) return [9, null];
       const [x, y, dx, dy] = this.look(e),
         [d, who, w] = this.world.ray(x, y, dx, dy, 0.5, this.tree);
-      return [d, who, w, x + d * dx];
+      return [d, who, w, x + d * dx, y + d * dy];
     }
     /** the hand: in front of the arm's first joint, above the floor it was drawn on */
     handLocal() {
@@ -2132,7 +2138,8 @@ const RobotCore = (() => {
         { w: L, h: H, deep: 0.24, wall: 0.003, mat: "Al", paint: "white" },
       ]);
       for (const s of [-1, 1]) {
-        const x = s * (L / 2 - 0.9 * R);
+        // the bumper stands a little further out than they do, or it would never meet a wall
+        const x = s * (L / 2 - 0.95 * R);
         out.push(
           ["rwheel", x, R, { R, wide: 0.04, wall: 0.018, layer: "near" }],
           ["wheelmotor", x, R, { gear: 30 }]
@@ -2145,7 +2152,7 @@ const RobotCore = (() => {
         ["eye", L / 2 - 0.012, y, {}],
         ["eye", 0.012 - L / 2, y, { deg: 180 }],
         ["coloureye", 0, R + 0.012, { deg: -90 }],
-        ["bumper", L / 2 - 0.005, y - 0.045, {}],
+        ["bumper", L / 2 - 1e-4, y - 0.045, {}],
         ["rlamp", 0.17, y + 0.085, {}]
       );
       if (arm) out.push(...ARM(0.06, R + H, 0.32, 0.28, 30, hand, "far"));
@@ -2176,7 +2183,8 @@ const RobotCore = (() => {
         ["gyro", 0, y - 0.07, {}],
         ["eye", 0.075, y + 0.08, {}],
         ["eye", -0.075, y + 0.08, { deg: 180 }],
-        ["rlamp", 0, y + L / 2 + 0.01, {}],
+        // screwed to the bar, whose top is at y + L / 2
+        ["rlamp", 0, y + L / 2 - 0.008, {}],
       ];
     },
     robarm({ hand = "claw", code } = {}) {
