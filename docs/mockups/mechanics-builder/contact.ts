@@ -129,6 +129,8 @@ function findDamping(e: number): number {
   solved.set(e, a!);
   return a!;
 }
+/** a body this little inside another as the page opens lies on it: it was saved at rest, or put there */
+const LYING = 1e-3;
 /** below this speed a touch is resting, not a hit */
 const V_REST = 0.05;
 
@@ -302,6 +304,7 @@ export function contactTerms<T>(
       continue;
     }
     // placed inside one another by hand: they part before they can touch
+    if (s.armed === undefined && g > -LYING) s.armed = true;
     if (!s.armed || g < -0.12) {
       s.armed = false;
       continue;
@@ -413,6 +416,7 @@ export function contactNumbers(
       if (rest) s.hit = null;
       continue;
     }
+    if (s.armed === undefined && gap > -LYING) s.armed = true;
     if (!s.armed || gap < -0.12) {
       s.armed = false;
       continue;
@@ -651,9 +655,6 @@ export function winchTerms<T>(
 
 // ---------------------------------------------------------------- resistances
 
-/** dry friction holds at this rate, 1/s: near its limit it creeps ~1 mm/s */
-const HOLD = 5000;
-
 /** What acts on the whole board rather than on one part. */
 export interface Env {
   /** bodies meet each other, walls and the ground */
@@ -668,25 +669,27 @@ export interface Env {
 export const STILL: Env = { collide: true, air: 0, wind: 0 };
 
 /**
- * Dry friction on one coordinate, whose surface slides at reach·q̇ᵢ under a
- * normal load N. Static friction μs falls to the sliding μk within some
- * centimetres a second (Stribeck). N follows the tilt and, in a bowl, the
- * speed; it leaves out the shaking of what rides on top.
+ * Coulomb friction where two parts slide or turn on each other. The surface slides at
+ *   v = reach (q̇ᵢ − Σ q̇ⱼ),  j in `minus`: a hinge rubs by how its two sides turn on each other.
+ * It either holds (v = 0, and the friction is whatever that takes, up to μs N) or slides against
+ * μ(v) N, with μs falling to μk within some centimetres a second (Stribeck).
  */
 export interface DrySpec {
+  part: string;
   i: number;
+  minus: number[];
   reach: number;
   mus: number;
   muk: number;
-  m: number;
-  g: number;
-  /** the angles that tilt the surface; steep: the load is m g |sin| */
-  tilt: number[];
-  steep: boolean;
-  /** radius of the path, for a cart pressed into a bowl */
-  curve: number;
   /** a plain friction torque instead of μN */
   torque?: number;
+  /**
+   * The load pressed across the surface, N = rest + Σ rowⱼ q̈ⱼ: Lagrange's equation for moving
+   * the part, and all it carries, straight off the surface. So it follows what swings on top.
+   */
+  load?: { row: Expr[]; rest: Expr };
+  /** guided on both sides (a channel): |N| rubs. Otherwise it lifts off where N < 0 */
+  both: boolean;
 }
 /** Air on a body: ½ρC_dA|v|v and Stokes' 6πηr v, v relative to the wind. */
 export interface AirSpec {
@@ -698,46 +701,134 @@ export interface AirSpec {
   wind: number;
 }
 
-/** Adds the resistances to `rest`; returns the power they take. */
-export function resistTerms<T>(
+/** the speed of one surface on the other */
+export function slip<T>(A: Ar<T>, s: DrySpec, w: ArrayLike<T>): T {
+  let v = w[s.i];
+  for (const j of s.minus) v = A.sub(v, w[j]);
+  return A.mul(A.c(s.reach), v);
+}
+/** μ at that speed */
+const gripAt = <T>(A: Ar<T>, s: DrySpec, v: T): T => {
+  const x = A.mul(v, A.c(20));
+  return A.add(
+    A.c(s.muk),
+    A.div(A.c(s.mus - s.muk), A.add(A.c(1), A.mul(x, x)))
+  );
+};
+
+/** A small system of equations by elimination; a row that says nothing leaves its unknown 0 */
+function small<T>(A: Ar<T>, M: T[][], b: T[]): T[] {
+  const n = b.length,
+    x: T[] = new Array(n).fill(A.c(0)),
+    dead: boolean[] = [],
+    size = Math.max(...M.map((r, i) => Math.abs(A.n(r[i]))));
+  for (let i = 0; i < n; i++) {
+    let p = i;
+    for (let r = i + 1; r < n; r++)
+      if (Math.abs(A.n(M[r][i])) > Math.abs(A.n(M[p][i]))) p = r;
+    [M[i], M[p]] = [M[p], M[i]];
+    [b[i], b[p]] = [b[p], b[i]];
+    if ((dead[i] = !(Math.abs(A.n(M[i][i])) > 1e-13 * size))) continue;
+    for (let r = i + 1; r < n; r++) {
+      const f = A.div(M[r][i], M[i][i]);
+      for (let c = i; c < n; c++) M[r][c] = A.sub(M[r][c], A.mul(f, M[i][c]));
+      b[r] = A.sub(b[r], A.mul(f, b[i]));
+    }
+  }
+  for (let i = n - 1; i >= 0; i--) {
+    if (dead[i]) continue;
+    let s = b[i];
+    for (let c = i + 1; c < n; c++) s = A.sub(s, A.mul(M[i][c], x[c]));
+    x[i] = A.div(s, M[i][i]);
+  }
+  return x;
+}
+
+/**
+ * The friction F of every surface, all at once, for a machine that would accelerate by z without
+ * it. `mode` says how each one is: 0 holds, ±1 slides that way. A friction F of surface l changes
+ * the accelerations by −Y[l] F, with Y[l] = M⁻¹aₗ and aₗ the way that surface slides. So
+ *   holding:  aₖ·(z − ΣY F) = 0
+ *   sliding:  Fₖ = ± μ N,  and N hangs on the accelerations too.
+ * `loads` has N's rest and its row for each. Changes z into the true accelerations and gives
+ * [F, the most it could be, N] for each surface.
+ */
+export function dryForces<T>(
   A: Ar<T>,
   dry: DrySpec[],
+  mode: ArrayLike<number>,
+  loads: T[][],
+  Y: ArrayLike<T>[],
+  z: T[] | Float64Array,
+  w: ArrayLike<T>
+): [T, T, T][] {
+  const zero = A.c(0),
+    along = (s: DrySpec, x: ArrayLike<T>) => slip(A, s, x),
+    press = (k: number, x: ArrayLike<T>) => {
+      let N = zero;
+      for (let j = 1; j < loads[k].length; j++)
+        N = A.add(N, A.mul(loads[k][j], x[j - 1]));
+      return N;
+    },
+    mu = dry.map((s, k) => gripAt(A, s, mode[k] ? slip(A, s, w) : zero)),
+    N0 = dry.map((s, k) =>
+      s.torque ? A.c(s.torque) : A.add(loads[k][0], press(k, z as ArrayLike<T>))
+    ),
+    share = dry.map((s, k) => Y.map((y) => (s.torque ? zero : press(k, y)))),
+    // which side of a guide is pressed: found by trying, it settles in a round or two
+    side = N0.map((N) => (A.n(N) < 0 ? -1 : 1));
+  let F: T[] = [],
+    N: T[] = [];
+  for (let go = 0; go < 8; go++) {
+    const M = dry.map((s, k) =>
+        Y.map((y, l) => {
+          if (!mode[k]) return along(s, y);
+          const own = A.c(k === l ? 1 : 0);
+          if (side[k] < 0 && !dry[k].both) return own;
+          return A.add(
+            own,
+            A.mul(A.mul(A.c(mode[k] * side[k]), mu[k]), share[k][l])
+          );
+        })
+      ),
+      b = dry.map((s, k) =>
+        !mode[k]
+          ? along(s, z as ArrayLike<T>)
+          : side[k] < 0 && !s.both
+            ? zero
+            : A.mul(A.mul(A.c(mode[k] * side[k]), mu[k]), N0[k])
+      );
+    F = small(A, M, b);
+    N = N0.map((x, k) =>
+      F.reduce((s, f, l) => A.sub(s, A.mul(share[k][l], f)), x)
+    );
+    let same = true;
+    N.forEach((x, k) => {
+      const now = A.n(x) < 0 ? -1 : 1;
+      if (now !== side[k]) same = false;
+      side[k] = now;
+    });
+    if (same) break;
+  }
+  for (let i = 0; i < z.length; i++)
+    for (let l = 0; l < F.length; l++)
+      (z as T[])[i] = A.sub((z as T[])[i], A.mul(Y[l][i], F[l]));
+  return dry.map((s, k) => {
+    const n = side[k] < 0 ? (s.both ? A.sub(zero, N[k]) : zero) : N[k];
+    return [F[k], A.mul(mu[k], n), n];
+  });
+}
+
+/** Adds the air's drag to `rest`; returns the power it takes. */
+export function airTerms<T>(
+  A: Ar<T>,
   air: AirSpec[],
   vals: ArrayLike<T>,
-  q: ArrayLike<T>,
   w: ArrayLike<T>,
   rest: T[] | null
 ): T {
-  const zero = A.c(0),
-    one = A.c(1);
+  const zero = A.c(0);
   let lost = zero;
-  for (const s of dry) {
-    const v = A.mul(A.c(s.reach), w[s.i]);
-    const x = A.mul(v, A.c(1 / 0.05)),
-      mu = A.add(
-        A.c(s.muk),
-        A.div(A.c(s.mus - s.muk), A.add(one, A.mul(x, x)))
-      );
-    let F: T;
-    if (s.torque) F = A.mul(mu, A.c(s.torque));
-    else {
-      let a = zero;
-      for (const j of s.tilt) a = A.add(a, q[j]);
-      const [si, co] = A.sincos(a);
-      let N = A.mul(A.c(s.m * s.g), s.steep ? si : co);
-      if (s.curve) {
-        const u = A.mul(A.c(s.curve), w[s.i]);
-        N = A.add(N, A.div(A.mul(A.c(s.m), A.mul(u, u)), A.c(s.curve)));
-      }
-      if (A.n(N) < 0) N = s.steep ? A.sub(zero, N) : zero;
-      F = A.mul(mu, N);
-    }
-    if (!(A.n(F) > 0)) continue;
-    const vs = A.add(A.div(F, A.c(s.m * HOLD)), A.c(1e-6)),
-      f = A.mul(F, A.div(v, A.sqrt(A.add(A.mul(v, v), A.mul(vs, vs)))));
-    lost = A.add(lost, A.mul(f, v));
-    if (rest) rest[s.i] = A.add(rest[s.i], A.mul(A.c(s.reach), f));
-  }
   let at = 0;
   for (const s of air) {
     let vx = zero,

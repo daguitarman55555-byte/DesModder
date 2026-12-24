@@ -1468,7 +1468,27 @@ export function derive(
   /** numbers they have already: a few parts taken out of a sheet keep their names */
   names?: ReadonlyMap<string, number>
 ): System {
+  return build(parts, g, env, names, null) as System;
+}
+
+/**
+ * The load on the surface that `lifted` slides or rolls on, N = rest + Σ rowⱼ q̈ⱼ. The part is
+ * given one more coordinate, straight off that surface; N is what it takes to hold it at 0,
+ * which is Lagrange's equation for it. Everything that rides on the part is in it.
+ */
+const LIFT = { q: "\\delta", w: "\\dot{\\delta}", z: "\\ddot{\\delta}" };
+function build(
+  parts: readonly Part[],
+  g: number,
+  env: Env,
+  names: ReadonlyMap<string, number> | undefined,
+  lifted: string | null
+): System | { row: (cs: readonly Coord[]) => Expr[]; rest: Expr } {
   const coords: Coord[] = [];
+  /** how far a part is off its surface: nothing, but for the one whose load is asked */
+  const lift = (part: Part) => (part.id === lifted ? sym(LIFT.q) : num(0));
+  if (lifted)
+    coords.push({ ...LIFT, angle: false, part: "", slot: "lift", label: "" });
   const params: Param[] = [];
   const number = new Map<string, number>();
   const pos = new Map<string, [Expr, Expr]>();
@@ -1632,6 +1652,11 @@ export function derive(
       ? attach(part.parent!, offset(part, "ox"), offset(part, "oy"))
       : attach(part.parent!, num(0), num(0));
   };
+  /** the angles that turn what a hinge is fixed to: a bar, a gear, a chassis that tilts */
+  const holds = (part: Part): readonly Coord[] => {
+    const up = angleOf.get(part.parent!);
+    return up ? [up] : (frames.get(part.parent!)?.angle ?? []);
+  };
   const carrierOf = (id: string | undefined): string | null => {
     if (!id) return null;
     const f = frames.get(id);
@@ -1685,15 +1710,16 @@ export function derive(
               );
             }
           );
-          const reach = sub(a, sym(hh.q));
+          const rim = sub(a, lift(part));
+          const reach = sub(rim, sym(hh.q));
           const at: [Expr, Expr] = [
             add(num(part.props.cx), mul(reach, sin(ph.q))),
             sub(num(part.props.cy), mul(reach, cos(ph.q))),
           ];
           pos.set(part.id, at);
           pos.set(`${part.id}:axle`, [
-            add(num(part.props.cx), mul(a, sin(ph.q))),
-            sub(num(part.props.cy), mul(a, cos(ph.q))),
+            add(num(part.props.cx), mul(rim, sin(ph.q))),
+            sub(num(part.props.cy), mul(rim, cos(ph.q))),
           ]);
           frames.set(part.id, { r: at, angle: [ph, ps], carrier: part.id });
           T.push(ke(M, at));
@@ -1727,7 +1753,16 @@ export function derive(
               }
             );
             T.push(mul(num(half), Iw, sq(sym(ph.w))));
-            const y = sub(num(part.props.cy), mul(a, cos(ph.q)));
+            const y = sub(num(part.props.cy), mul(rim, cos(ph.q)));
+            // what presses the wheels themselves into the bend is theirs alone
+            if (part.id === lifted)
+              T.push(
+                mul(
+                  P(part, "mw"),
+                  sub(sq(sub(num(Rb - rw), lift(part))), num((Rb - rw) ** 2)),
+                  sq(sym(ph.w))
+                )
+              );
             V.push(mul(num(2), P(part, "mw"), gsym, y));
             Vg.push(mul(num(2), P(part, "mw"), gsym, y));
           }
@@ -1786,9 +1821,10 @@ export function derive(
               );
             }
           );
+          const rim = sub(a, lift(part));
           const at: [Expr, Expr] = [
-            add(num(part.props.cx), mul(a, sin(ph.q))),
-            sub(num(part.props.cy), mul(a, cos(ph.q))),
+            add(num(part.props.cx), mul(rim, sin(ph.q))),
+            sub(num(part.props.cy), mul(rim, cos(ph.q))),
           ];
           pos.set(part.id, at);
           frames.set(part.id, { r: at, angle: [ph], carrier: part.id });
@@ -1820,10 +1856,14 @@ export function derive(
           }
         } else {
           const x = coord(part, "x", "x", false, "cart position");
-          const at: [Expr, Expr] = [sym(x.q), num(part.props.y)];
+          const at: [Expr, Expr] = [
+            sym(x.q),
+            add(num(part.props.y), lift(part)),
+          ];
           pos.set(part.id, at);
           frames.set(part.id, { r: at, angle: [], carrier: part.id });
-          T.push(mul(num(half), M, sq(sym(x.w))));
+          T.push(ke(M, at));
+          if (part.id === lifted) V.push(mul(M, gsym, at[1]));
           if (part.props.b) {
             Dp.push(mul(num(half), P(part, "b"), sq(sym(x.w))));
             Dpieces.push({
@@ -1843,10 +1883,10 @@ export function derive(
         const v = both
           ? coord(part, "v", "v", false, "bounce on its mount")
           : null;
-        const ox = add(offset(part, "ox"), along ? num(0) : sym(u.q));
+        const ox = add(offset(part, "ox"), along ? lift(part) : sym(u.q));
         const oy = add(
           offset(part, "oy"),
-          along ? sym(u.q) : v ? sym(v.q) : num(0)
+          along ? sym(u.q) : v ? sym(v.q) : lift(part)
         );
         const at = attach(part.parent!, ox, oy);
         pos.set(part.id, at);
@@ -1990,15 +2030,14 @@ export function derive(
           Vg.push(mul(mu, gsym, centre[1]));
         }
         if (part.type === "rod" && part.props.b) {
-          const parentAngle = angleOf.get(part.parent!);
-          const rel = parentAngle
-            ? sub(sym(th.w), sym(parentAngle.w))
-            : sym(th.w);
-          Dp.push(mul(num(half), P(part, "b"), sq(rel)));
+          const own = holds(part);
+          Dp.push(
+            mul(num(half), P(part, "b"), sq(sub(sym(th.w), rateSum(own))))
+          );
           Dpieces.push({
             part: part.id,
-            latex: parentAngle
-              ? `\\frac{1}{2}b_{${k}}\\left(${th.w}-${parentAngle.w}\\right)^{2}`
+            latex: own.length
+              ? `\\frac{1}{2}b_{${k}}\\left(${th.w}${own.map((c) => `-${c.w}`).join("")}\\right)^{2}`
               : `\\frac{1}{2}b_{${k}}${th.w}^{2}`,
           });
         }
@@ -2455,6 +2494,21 @@ export function derive(
         T: add(...T.slice(had[0])),
         V: add(...V.slice(had[1])),
       });
+  }
+
+  if (lifted) {
+    // d/dt ∂𝓛/∂δ̇ − ∂𝓛/∂δ + ∂D/∂δ̇, with δ held at 0
+    const Lg = add(...T, neg(add(...V)), ...extra),
+      row = add(
+        dt(d(Lg, LIFT.w), coords),
+        neg(d(Lg, LIFT.q)),
+        d(add(...Dp), LIFT.w)
+      ),
+      flat = withoutSymbols(row, new Set([LIFT.q, LIFT.w, LIFT.z]));
+    return {
+      row: (cs) => cs.map((c) => d(flat, c.z)),
+      rest: withoutSymbols(flat, new Set(coords.map((c) => c.z))),
+    };
   }
 
   const rank = new Map<string, number>();
@@ -3134,22 +3188,6 @@ export function derive(
 
   // ---- resistances: dry friction where parts slide, roll or turn, and air
   {
-    /** a part and everything that rides on it or hangs from it */
-    const load = (id: string): number => {
-      const p = parts.find((x) => x.id === id);
-      if (!p) return 0;
-      const own =
-        p.type === "cart"
-          ? p.props.M + 2 * (p.props.mw || 0)
-          : p.type === "gearbox"
-            ? p.props.m1 + p.props.m2
-            : p.type === "slider" || p.type === "rod" || p.type === "elastic"
-              ? p.props.m + (p.props.mr || 0)
-              : 0;
-      return parts
-        .filter((x) => x.parent === id && x.type !== "spring")
-        .reduce((a, x) => a + load(x.id), own);
-    };
     const at = (id: string, slot: string) =>
       coords.findIndex((c) => c.part === id && c.slot === slot);
     for (const p of parts) {
@@ -3160,30 +3198,32 @@ export function derive(
         latex: string
       ) => {
         if (i < 0) return;
+        if (!spec.torque) {
+          const l = build(parts, g, env, number, p.id) as {
+            row: (cs: readonly Coord[]) => Expr[];
+            rest: Expr;
+          };
+          spec.load = { row: l.row(coords), rest: l.rest };
+        }
         dry.push({
+          part: p.id,
           i,
+          minus: [],
           reach: 1,
-          m: 1,
-          g,
-          tilt: [],
-          steep: false,
-          curve: 0,
+          both: false,
           ...spec,
         });
         Dpieces.push({ part: p.id, latex });
       };
       if (p.type === "cart" && p.props.crr > 0 && !p.props.fixed) {
-        const c = { mus: p.props.crr, muk: p.props.crr, m: load(p.id) };
-        if (p.props.Rb > 0) {
-          const i = at(p.id, "phi"),
-            r = p.props.Rb - p.props.rw;
-          if (i >= 0)
-            add1(
-              i,
-              { ...c, reach: r, curve: r, tilt: [i] },
-              `C_{r${kp}}N_{${kp}}\\left|v_{${kp}}\\right|`
-            );
-        } else
+        const c = { mus: p.props.crr, muk: p.props.crr };
+        if (p.props.Rb > 0)
+          add1(
+            at(p.id, "phi"),
+            { ...c, reach: p.props.Rb - p.props.rw },
+            `C_{r${kp}}N_{${kp}}\\left|v_{${kp}}\\right|`
+          );
+        else
           add1(
             at(p.id, "x"),
             c,
@@ -3200,45 +3240,26 @@ export function derive(
           {
             muk: p.props.muk ?? 0,
             mus: Math.max(p.props.mus ?? 0, p.props.muk ?? 0),
-            m: load(p.id),
-            tilt: (frames.get(p.id)?.angle ?? []).map((c) => coords.indexOf(c)),
-            steep: p.props.dir === 1,
+            both: true,
           },
-          `\\mu_{k${kp}}N_{${kp}}\\left|\\dot{u}_{${kp}}\\right|`
+          `\\mu_{k${kp}}\\left|N_{${kp}}\\right|\\left|\\dot{u}_{${kp}}\\right|`
         );
       if (p.props.Tc > 0) {
-        const [i, reach, m, letter] =
-          p.type === "pulley"
-            ? p.loose
-              ? [
-                  at(p.id, "turn"),
-                  1,
-                  p.props.Mp * p.props.R ** 2 * 0.5,
-                  "\\theta",
-                ]
-              : [
-                  at(p.id, "s"),
-                  1 / p.props.R,
-                  (p.props.m1 + p.props.m2) * p.props.R ** 2,
-                  "s",
-                ]
-            : [
-                at(p.id, "th"),
-                1,
-                Math.max(1e-3, p.props.m * (p.props.l ?? p.props.l0 ?? 1) ** 2),
-                "\\theta",
-              ];
+        const pulley = p.type === "pulley",
+          own = pulley ? [] : holds(p),
+          i = at(p.id, pulley ? (p.loose ? "turn" : "s") : "th");
+        if (i < 0) continue;
         add1(
-          i as number,
+          i,
           // a dry bearing needs about a quarter more to start than to turn
           {
             torque: p.props.Tc,
             mus: 1.25,
             muk: 1,
-            reach: reach as number,
-            m: m as number,
+            reach: pulley && !p.loose ? 1 / p.props.R : 1,
+            minus: own.map((c) => coords.indexOf(c)),
           },
-          `T_{c${kp}}\\left|\\dot{${letter}}_{${kp}}\\right|`
+          `T_{c${kp}}\\left|${[coords[i], ...own].map((c) => c.w).join("-")}\\right|`
         );
       }
     }

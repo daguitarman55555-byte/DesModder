@@ -36,6 +36,7 @@ var MechEngine = (() => {
     STILL: () => STILL,
     accel: () => accel,
     add: () => add2,
+    airTerms: () => airTerms,
     blockSize: () => blockSize,
     bobSize: () => bobSize,
     compile: () => compile,
@@ -48,6 +49,7 @@ var MechEngine = (() => {
     ddModes: () => ddModes,
     ddRest: () => ddRest,
     derive: () => derive,
+    dryForces: () => dryForces,
     dt: () => dt,
     fastest: () => fastest,
     fr: () => fr,
@@ -63,10 +65,10 @@ var MechEngine = (() => {
     numeric: () => numeric,
     pressed: () => pressed,
     program: () => program,
-    resistTerms: () => resistTerms,
     rk4: () => rk4,
     scale: () => scale,
     sin: () => sin,
+    slip: () => slip,
     solve: () => solve,
     sq: () => sq,
     stepsFor: () => stepsFor,
@@ -102,6 +104,7 @@ var MechEngine = (() => {
     solved.set(e, a2);
     return a2;
   }
+  var LYING = 1e-3;
   var V_REST = 0.05;
   function normal(A2, gap, rate, m2, e, v0, omega = OMEGA) {
     const pen = A2.sub(A2.c(0), gap),
@@ -228,6 +231,7 @@ var MechEngine = (() => {
         if (rest) s.hit = null;
         continue;
       }
+      if (s.armed === void 0 && g > -LYING) s.armed = true;
       if (!s.armed || g < -0.12) {
         s.armed = false;
         continue;
@@ -334,6 +338,7 @@ var MechEngine = (() => {
         if (rest) s.hit = null;
         continue;
       }
+      if (s.armed === void 0 && gap > -LYING) s.armed = true;
       if (!s.armed || gap < -0.12) {
         s.armed = false;
         continue;
@@ -457,20 +462,20 @@ var MechEngine = (() => {
       lost = A2.mul(A2.sub(Te, el), Ld);
       let half2 = zero;
       if (on && s.Mp > 0) {
-        const slip = A2.sub(A2.mul(A2.c(0.5), A2.sub(va, vb)), A2.mul(R, om)),
+        const slip2 = A2.sub(A2.mul(A2.c(0.5), A2.sub(va, vb)), A2.mul(R, om)),
           most = A2.mul(
             A2.mul(A2.c(2), Te),
             tanh(A2, A2.mul(A2.c(s.mu / 2), wrap2))
           );
         if (A2.n(most) > 0) {
           const x = A2.div(
-              A2.mul(A2.c(450 * Math.min(s.Mp, 2 * s.ma, 2 * s.mb)), slip),
+              A2.mul(A2.c(450 * Math.min(s.Mp, 2 * s.ma, 2 * s.mb)), slip2),
               most
             ),
             f = A2.div(A2.mul(most, x), A2.sqrt(A2.add(A2.c(1), A2.mul(x, x))));
           half2 = A2.mul(A2.c(0.5), f);
           push(s.th, A2.mul(f, R));
-          lost = A2.add(lost, A2.mul(f, slip));
+          lost = A2.add(lost, A2.mul(f, slip2));
         }
       }
       const Ta = A2.add(Te, half2),
@@ -552,42 +557,105 @@ var MechEngine = (() => {
       });
     return [U, lost];
   }
-  var HOLD = 5e3;
   var STILL = { collide: true, air: 0, wind: 0 };
-  function resistTerms(A2, dry, air, vals, q, w, rest) {
-    const zero = A2.c(0),
-      one = A2.c(1);
-    let lost = zero;
-    for (const s of dry) {
-      const v = A2.mul(A2.c(s.reach), w[s.i]);
-      const x = A2.mul(v, A2.c(1 / 0.05)),
-        mu = A2.add(
-          A2.c(s.muk),
-          A2.div(A2.c(s.mus - s.muk), A2.add(one, A2.mul(x, x)))
-        );
-      let F2;
-      if (s.torque) F2 = A2.mul(mu, A2.c(s.torque));
-      else {
-        let a2 = zero;
-        for (const j of s.tilt) a2 = A2.add(a2, q[j]);
-        const [si, co] = A2.sincos(a2);
-        let N = A2.mul(A2.c(s.m * s.g), s.steep ? si : co);
-        if (s.curve) {
-          const u = A2.mul(A2.c(s.curve), w[s.i]);
-          N = A2.add(N, A2.div(A2.mul(A2.c(s.m), A2.mul(u, u)), A2.c(s.curve)));
-        }
-        if (A2.n(N) < 0) N = s.steep ? A2.sub(zero, N) : zero;
-        F2 = A2.mul(mu, N);
+  function slip(A2, s, w) {
+    let v = w[s.i];
+    for (const j of s.minus) v = A2.sub(v, w[j]);
+    return A2.mul(A2.c(s.reach), v);
+  }
+  var gripAt = (A2, s, v) => {
+    const x = A2.mul(v, A2.c(20));
+    return A2.add(
+      A2.c(s.muk),
+      A2.div(A2.c(s.mus - s.muk), A2.add(A2.c(1), A2.mul(x, x)))
+    );
+  };
+  function small(A2, M2, b) {
+    const n = b.length,
+      x = new Array(n).fill(A2.c(0)),
+      dead = [],
+      size = Math.max(...M2.map((r, i) => Math.abs(A2.n(r[i]))));
+    for (let i = 0; i < n; i++) {
+      let p = i;
+      for (let r = i + 1; r < n; r++)
+        if (Math.abs(A2.n(M2[r][i])) > Math.abs(A2.n(M2[p][i]))) p = r;
+      [M2[i], M2[p]] = [M2[p], M2[i]];
+      [b[i], b[p]] = [b[p], b[i]];
+      if ((dead[i] = !(Math.abs(A2.n(M2[i][i])) > 1e-13 * size))) continue;
+      for (let r = i + 1; r < n; r++) {
+        const f = A2.div(M2[r][i], M2[i][i]);
+        for (let c = i; c < n; c++)
+          M2[r][c] = A2.sub(M2[r][c], A2.mul(f, M2[i][c]));
+        b[r] = A2.sub(b[r], A2.mul(f, b[i]));
       }
-      if (!(A2.n(F2) > 0)) continue;
-      const vs = A2.add(A2.div(F2, A2.c(s.m * HOLD)), A2.c(1e-6)),
-        f = A2.mul(
-          F2,
-          A2.div(v, A2.sqrt(A2.add(A2.mul(v, v), A2.mul(vs, vs))))
-        );
-      lost = A2.add(lost, A2.mul(f, v));
-      if (rest) rest[s.i] = A2.add(rest[s.i], A2.mul(A2.c(s.reach), f));
     }
+    for (let i = n - 1; i >= 0; i--) {
+      if (dead[i]) continue;
+      let s = b[i];
+      for (let c = i + 1; c < n; c++) s = A2.sub(s, A2.mul(M2[i][c], x[c]));
+      x[i] = A2.div(s, M2[i][i]);
+    }
+    return x;
+  }
+  function dryForces(A2, dry, mode, loads, Y, z, w) {
+    const zero = A2.c(0),
+      along = (s, x) => slip(A2, s, x),
+      press = (k, x) => {
+        let N2 = zero;
+        for (let j = 1; j < loads[k].length; j++)
+          N2 = A2.add(N2, A2.mul(loads[k][j], x[j - 1]));
+        return N2;
+      },
+      mu = dry.map((s, k) => gripAt(A2, s, mode[k] ? slip(A2, s, w) : zero)),
+      N0 = dry.map((s, k) =>
+        s.torque ? A2.c(s.torque) : A2.add(loads[k][0], press(k, z))
+      ),
+      share = dry.map((s, k) => Y.map((y) => (s.torque ? zero : press(k, y)))),
+      side = N0.map((N2) => (A2.n(N2) < 0 ? -1 : 1));
+    let F2 = [],
+      N = [];
+    for (let go = 0; go < 8; go++) {
+      const M2 = dry.map((s, k) =>
+          Y.map((y, l) => {
+            if (!mode[k]) return along(s, y);
+            const own = A2.c(k === l ? 1 : 0);
+            if (side[k] < 0 && !dry[k].both) return own;
+            return A2.add(
+              own,
+              A2.mul(A2.mul(A2.c(mode[k] * side[k]), mu[k]), share[k][l])
+            );
+          })
+        ),
+        b = dry.map((s, k) =>
+          !mode[k]
+            ? along(s, z)
+            : side[k] < 0 && !s.both
+              ? zero
+              : A2.mul(A2.mul(A2.c(mode[k] * side[k]), mu[k]), N0[k])
+        );
+      F2 = small(A2, M2, b);
+      N = N0.map((x, k) =>
+        F2.reduce((s, f, l) => A2.sub(s, A2.mul(share[k][l], f)), x)
+      );
+      let same = true;
+      N.forEach((x, k) => {
+        const now = A2.n(x) < 0 ? -1 : 1;
+        if (now !== side[k]) same = false;
+        side[k] = now;
+      });
+      if (same) break;
+    }
+    for (let i = 0; i < z.length; i++)
+      for (let l = 0; l < F2.length; l++)
+        z[i] = A2.sub(z[i], A2.mul(Y[l][i], F2[l]));
+    return dry.map((s, k) => {
+      const n = side[k] < 0 ? (s.both ? A2.sub(zero, N[k]) : zero) : N[k];
+      return [F2[k], A2.mul(mu[k], n), n];
+    });
+  }
+  function airTerms(A2, air, vals, w, rest) {
+    const zero = A2.c(0);
+    let lost = zero;
     let at = 0;
     for (const s of air) {
       let vx = zero,
@@ -4386,7 +4454,14 @@ var MechEngine = (() => {
   };
   var rateSum = (angles) => add2(...angles.map((a2) => sym(a2.w)));
   function derive(parts, g, env = STILL, names) {
+    return build(parts, g, env, names, null);
+  }
+  var LIFT = { q: "\\delta", w: "\\dot{\\delta}", z: "\\ddot{\\delta}" };
+  function build(parts, g, env, names, lifted) {
     const coords = [];
+    const lift = (part) => (part.id === lifted ? sym(LIFT.q) : num(0));
+    if (lifted)
+      coords.push({ ...LIFT, angle: false, part: "", slot: "lift", label: "" });
     const params = [];
     const number = /* @__PURE__ */ new Map();
     const pos = /* @__PURE__ */ new Map();
@@ -4529,6 +4604,10 @@ var MechEngine = (() => {
         ? attach(part.parent, offset(part, "ox"), offset(part, "oy"))
         : attach(part.parent, num(0), num(0));
     };
+    const holds = (part) => {
+      const up = angleOf.get(part.parent);
+      return up ? [up] : (frames.get(part.parent)?.angle ?? []);
+    };
     const carrierOf = (id) => {
       if (!id) return null;
       const f = frames.get(id);
@@ -4576,15 +4655,16 @@ var MechEngine = (() => {
                 return sqrt(sub(mul(r, r), mulN(mul(x(wb), x(wb)), 0.25)));
               }
             );
-            const reach = sub2(a2, sym(hh.q));
+            const rim = sub2(a2, lift(part));
+            const reach = sub2(rim, sym(hh.q));
             const at = [
               add2(num(part.props.cx), mul2(reach, sin(ph.q))),
               sub2(num(part.props.cy), mul2(reach, cos(ph.q))),
             ];
             pos.set(part.id, at);
             pos.set(`${part.id}:axle`, [
-              add2(num(part.props.cx), mul2(a2, sin(ph.q))),
-              sub2(num(part.props.cy), mul2(a2, cos(ph.q))),
+              add2(num(part.props.cx), mul2(rim, sin(ph.q))),
+              sub2(num(part.props.cy), mul2(rim, cos(ph.q))),
             ]);
             frames.set(part.id, { r: at, angle: [ph, ps], carrier: part.id });
             T.push(ke(M3, at));
@@ -4617,7 +4697,18 @@ var MechEngine = (() => {
                 }
               );
               T.push(mul2(num(half), Iw, sq(sym(ph.w))));
-              const y = sub2(num(part.props.cy), mul2(a2, cos(ph.q)));
+              const y = sub2(num(part.props.cy), mul2(rim, cos(ph.q)));
+              if (part.id === lifted)
+                T.push(
+                  mul2(
+                    P2(part, "mw"),
+                    sub2(
+                      sq(sub2(num(Rb - rw), lift(part))),
+                      num((Rb - rw) ** 2)
+                    ),
+                    sq(sym(ph.w))
+                  )
+                );
               V.push(mul2(num(2), P2(part, "mw"), gsym, y));
               Vg.push(mul2(num(2), P2(part, "mw"), gsym, y));
             }
@@ -4669,9 +4760,10 @@ var MechEngine = (() => {
                 return sub(sub(sub(x(Rb), x(rw)), mulN(x(Hh), 0.5)), clr);
               }
             );
+            const rim = sub2(a2, lift(part));
             const at = [
-              add2(num(part.props.cx), mul2(a2, sin(ph.q))),
-              sub2(num(part.props.cy), mul2(a2, cos(ph.q))),
+              add2(num(part.props.cx), mul2(rim, sin(ph.q))),
+              sub2(num(part.props.cy), mul2(rim, cos(ph.q))),
             ];
             pos.set(part.id, at);
             frames.set(part.id, { r: at, angle: [ph], carrier: part.id });
@@ -4703,10 +4795,11 @@ var MechEngine = (() => {
             }
           } else {
             const x = coord(part, "x", "x", false, "cart position");
-            const at = [sym(x.q), num(part.props.y)];
+            const at = [sym(x.q), add2(num(part.props.y), lift(part))];
             pos.set(part.id, at);
             frames.set(part.id, { r: at, angle: [], carrier: part.id });
-            T.push(mul2(num(half), M3, sq(sym(x.w))));
+            T.push(ke(M3, at));
+            if (part.id === lifted) V.push(mul2(M3, gsym, at[1]));
             if (part.props.b) {
               Dp.push(mul2(num(half), P2(part, "b"), sq(sym(x.w))));
               Dpieces.push({
@@ -4726,10 +4819,10 @@ var MechEngine = (() => {
           const v = both
             ? coord(part, "v", "v", false, "bounce on its mount")
             : null;
-          const ox = add2(offset(part, "ox"), along ? num(0) : sym(u.q));
+          const ox = add2(offset(part, "ox"), along ? lift(part) : sym(u.q));
           const oy = add2(
             offset(part, "oy"),
-            along ? sym(u.q) : v ? sym(v.q) : num(0)
+            along ? sym(u.q) : v ? sym(v.q) : lift(part)
           );
           const at = attach(part.parent, ox, oy);
           pos.set(part.id, at);
@@ -4871,15 +4964,14 @@ var MechEngine = (() => {
             Vg.push(mul2(mu, gsym, centre[1]));
           }
           if (part.type === "rod" && part.props.b) {
-            const parentAngle = angleOf.get(part.parent);
-            const rel = parentAngle
-              ? sub2(sym(th.w), sym(parentAngle.w))
-              : sym(th.w);
-            Dp.push(mul2(num(half), P2(part, "b"), sq(rel)));
+            const own = holds(part);
+            Dp.push(
+              mul2(num(half), P2(part, "b"), sq(sub2(sym(th.w), rateSum(own))))
+            );
             Dpieces.push({
               part: part.id,
-              latex: parentAngle
-                ? `\\frac{1}{2}b_{${k}}\\left(${th.w}-${parentAngle.w}\\right)^{2}`
+              latex: own.length
+                ? `\\frac{1}{2}b_{${k}}\\left(${th.w}${own.map((c) => `-${c.w}`).join("")}\\right)^{2}`
                 : `\\frac{1}{2}b_{${k}}${th.w}^{2}`,
             });
           }
@@ -5338,6 +5430,22 @@ var MechEngine = (() => {
           T: add2(...T.slice(had[0])),
           V: add2(...V.slice(had[1])),
         });
+    }
+    if (lifted) {
+      const Lg = add2(...T, neg2(add2(...V)), ...extra),
+        row = add2(
+          dt(d(Lg, LIFT.w), coords),
+          neg2(d(Lg, LIFT.q)),
+          d(add2(...Dp), LIFT.w)
+        ),
+        flat = withoutSymbols(
+          row,
+          /* @__PURE__ */ new Set([LIFT.q, LIFT.w, LIFT.z])
+        );
+      return {
+        row: (cs) => cs.map((c) => d(flat, c.z)),
+        rest: withoutSymbols(flat, new Set(coords.map((c) => c.z))),
+      };
     }
     const rank = /* @__PURE__ */ new Map();
     const order = /* @__PURE__ */ new Map();
@@ -5992,53 +6100,35 @@ var MechEngine = (() => {
       }
     }
     {
-      const load = (id) => {
-        const p2 = parts.find((x) => x.id === id);
-        if (!p2) return 0;
-        const own =
-          p2.type === "cart"
-            ? p2.props.M + 2 * (p2.props.mw || 0)
-            : p2.type === "gearbox"
-              ? p2.props.m1 + p2.props.m2
-              : p2.type === "slider" ||
-                  p2.type === "rod" ||
-                  p2.type === "elastic"
-                ? p2.props.m + (p2.props.mr || 0)
-                : 0;
-        return parts
-          .filter((x) => x.parent === id && x.type !== "spring")
-          .reduce((a2, x) => a2 + load(x.id), own);
-      };
       const at = (id, slot) =>
         coords.findIndex((c) => c.part === id && c.slot === slot);
       for (const p2 of parts) {
         const kp = number.get(p2.id);
         const add1 = (i, spec, latex2) => {
           if (i < 0) return;
+          if (!spec.torque) {
+            const l = build(parts, g, env, number, p2.id);
+            spec.load = { row: l.row(coords), rest: l.rest };
+          }
           dry.push({
+            part: p2.id,
             i,
+            minus: [],
             reach: 1,
-            m: 1,
-            g,
-            tilt: [],
-            steep: false,
-            curve: 0,
+            both: false,
             ...spec,
           });
           Dpieces.push({ part: p2.id, latex: latex2 });
         };
         if (p2.type === "cart" && p2.props.crr > 0 && !p2.props.fixed) {
-          const c = { mus: p2.props.crr, muk: p2.props.crr, m: load(p2.id) };
-          if (p2.props.Rb > 0) {
-            const i = at(p2.id, "phi"),
-              r = p2.props.Rb - p2.props.rw;
-            if (i >= 0)
-              add1(
-                i,
-                { ...c, reach: r, curve: r, tilt: [i] },
-                `C_{r${kp}}N_{${kp}}\\left|v_{${kp}}\\right|`
-              );
-          } else
+          const c = { mus: p2.props.crr, muk: p2.props.crr };
+          if (p2.props.Rb > 0)
+            add1(
+              at(p2.id, "phi"),
+              { ...c, reach: p2.props.Rb - p2.props.rw },
+              `C_{r${kp}}N_{${kp}}\\left|v_{${kp}}\\right|`
+            );
+          else
             add1(
               at(p2.id, "x"),
               c,
@@ -6055,39 +6145,15 @@ var MechEngine = (() => {
             {
               muk: p2.props.muk ?? 0,
               mus: Math.max(p2.props.mus ?? 0, p2.props.muk ?? 0),
-              m: load(p2.id),
-              tilt: (frames.get(p2.id)?.angle ?? []).map((c) =>
-                coords.indexOf(c)
-              ),
-              steep: p2.props.dir === 1,
+              both: true,
             },
-            `\\mu_{k${kp}}N_{${kp}}\\left|\\dot{u}_{${kp}}\\right|`
+            `\\mu_{k${kp}}\\left|N_{${kp}}\\right|\\left|\\dot{u}_{${kp}}\\right|`
           );
         if (p2.props.Tc > 0) {
-          const [i, reach, m2, letter] =
-            p2.type === "pulley"
-              ? p2.loose
-                ? [
-                    at(p2.id, "turn"),
-                    1,
-                    p2.props.Mp * p2.props.R ** 2 * 0.5,
-                    "\\theta",
-                  ]
-                : [
-                    at(p2.id, "s"),
-                    1 / p2.props.R,
-                    (p2.props.m1 + p2.props.m2) * p2.props.R ** 2,
-                    "s",
-                  ]
-              : [
-                  at(p2.id, "th"),
-                  1,
-                  Math.max(
-                    1e-3,
-                    p2.props.m * (p2.props.l ?? p2.props.l0 ?? 1) ** 2
-                  ),
-                  "\\theta",
-                ];
+          const pulley = p2.type === "pulley",
+            own = pulley ? [] : holds(p2),
+            i = at(p2.id, pulley ? (p2.loose ? "turn" : "s") : "th");
+          if (i < 0) continue;
           add1(
             i,
             // a dry bearing needs about a quarter more to start than to turn
@@ -6095,10 +6161,10 @@ var MechEngine = (() => {
               torque: p2.props.Tc,
               mus: 1.25,
               muk: 1,
-              reach,
-              m: m2,
+              reach: pulley && !p2.loose ? 1 / p2.props.R : 1,
+              minus: own.map((c) => coords.indexOf(c)),
             },
-            `T_{c${kp}}\\left|\\dot{${letter}}_{${kp}}\\right|`
+            `T_{c${kp}}\\left|${[coords[i], ...own].map((c) => c.w).join("-")}\\right|`
           );
         }
       }
@@ -7167,7 +7233,22 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       }
       return [U, lost];
     }
-    const anyResist = sys.dry.length + sys.air.length > 0;
+    const anyResist = sys.air.length > 0,
+      dry = sys.dry,
+      mode = dry.map(() => void 0),
+      loadAt = dry.map(() => 0);
+    const loadExprs = dry.flatMap((s, k) => {
+      loadAt[k] = k ? loadAt[k - 1] + (dry[k - 1].load ? n + 1 : 0) : 0;
+      return s.load ? [s.load.rest, ...s.load.row] : [];
+    });
+    const loadFn = compileMany(sys, loadExprs, "q,w,p,out", (i) => `out[${i}]`),
+      loadOut = new Float64Array(loadExprs.length || 1);
+    const loadsOf = (vals) =>
+      dry.map((s, k) =>
+        s.load
+          ? Array.from({ length: n + 1 }, (_, j) => vals[loadAt[k] + j])
+          : []
+      );
     const airExprs = sys.air.flatMap((s) =>
       s.deps.flatMap((i) => [
         d(s.dx, sys.coords[i].q),
@@ -7179,7 +7260,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
     const resistF = (q, w, g) => {
       airFn(q, q, p, airOut);
       const r = g;
-      return resistTerms(FA, sys.dry, sys.air, airOut, q, w, r);
+      return airTerms(FA, sys.air, airOut, w, r);
     };
     const held = {
       may: false,
@@ -7364,24 +7445,11 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       if (anyTouch) touchF(q, w, r);
       if (anyResist) resistF(q, w, r);
     };
-    const accel2 = (q, w, z) => {
-      dyn(q, w, M2, rest);
-      if (sys.locked.length) lock(M2, rest);
+    let whole = false;
+    const solveFor = (b, z) => {
+      if (whole) return gaussian(M2, b, z, n);
       for (let i = 0; i < n; i++) {
-        const row = order[i] * n;
-        for (let j = start[i]; j <= i; j++) {
-          let s = M2[row + order[j]];
-          for (let k = Math.max(start[i], start[j]); k < j; k++)
-            s -= L[i * n + k] * L[j * n + k];
-          if (i === j) {
-            if (!(s > 0))
-              return gaussian(M2, rest, z, n) || !(ext.stuck = true);
-            L[i * n + i] = Math.sqrt(s);
-          } else L[i * n + j] = s / L[j * n + j];
-        }
-      }
-      for (let i = 0; i < n; i++) {
-        let s = -rest[order[i]];
+        let s = -b[order[i]];
         for (let k = start[i]; k < i; k++) s -= L[i * n + k] * y[k];
         y[i] = s / L[i * n + i];
       }
@@ -7391,6 +7459,192 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         z[order[i]] = s;
       }
       return true;
+    };
+    const accel2 = (q, w, z) => {
+      dyn(q, w, M2, rest);
+      if (sys.locked.length) lock(M2, rest);
+      whole = false;
+      for (let i = 0; i < n; i++) {
+        const row = order[i] * n;
+        for (let j = start[i]; j <= i; j++) {
+          let s = M2[row + order[j]];
+          for (let k = Math.max(start[i], start[j]); k < j; k++)
+            s -= L[i * n + k] * L[j * n + k];
+          if (i === j) {
+            if (!(s > 0)) {
+              whole = true;
+              if (!gaussian(M2, rest, z, n)) return !(ext.stuck = true);
+              if (dry.length) rub2(q, w, z);
+              return true;
+            }
+            L[i * n + i] = Math.sqrt(s);
+          } else L[i * n + j] = s / L[j * n + j];
+        }
+      }
+      solveFor(rest, z);
+      if (dry.length) rub2(q, w, z);
+      return true;
+    };
+    const rubbed = {
+      q: new Float64Array(n).fill(NaN),
+      w: new Float64Array(n),
+      F: [],
+      mode: [],
+      z: new Float64Array(n),
+    };
+    const ways = dry.map((s) => {
+      const a2 = new Float64Array(n);
+      a2[s.i] -= s.reach;
+      for (const j of s.minus) a2[j] += s.reach;
+      for (const i of sys.locked) a2[i] = 0;
+      return a2;
+    });
+    const swept = dry.map(() => new Float64Array(n));
+    const modeOf = (k, w) => mode[k] ?? restOr(slip(FA, dry[k], w), 1e-7);
+    const restOr = (v, still) => (Math.abs(v) <= still ? 0 : Math.sign(v));
+    const rub2 = (q, w, z) => {
+      dry.forEach((_, k) => solveFor(ways[k], swept[k]));
+      loadFn(q, w, p, loadOut);
+      rubbed.F = dryForces(
+        FA,
+        dry,
+        dry.map((_, k) => modeOf(k, w)),
+        loadsOf(loadOut),
+        swept,
+        z,
+        w
+      );
+      rubbed.q.set(q);
+      rubbed.w.set(w);
+      rubbed.z.set(z);
+      rubbed.mode = mode.slice();
+    };
+    const rubLoss = (q, w) => {
+      if (!dry.length) return 0;
+      let same = true;
+      for (let i = 0; same && i < n; i++)
+        same = rubbed.q[i] === q[i] && rubbed.w[i] === w[i];
+      if (!same || mode.some((m2, k) => m2 !== rubbed.mode[k]))
+        accel2(q, w, scratch);
+      return rubbed.F.reduce(
+        (s, [F2], k) => s + (modeOf(k, w) ? F2 * slip(FA, dry[k], w) : 0),
+        0
+      );
+    };
+    const scratch = new Float64Array(n);
+    const settle = (q, w) => {
+      dry.forEach((s, k) => {
+        const v = slip(FA, s, w),
+          m2 = mode[k];
+        if (m2 === void 0) mode[k] = restOr(v, 1e-7);
+        else if (m2 === 0 || m2 * v < -1e-5) mode[k] = restOr(v, 1e-5);
+      });
+      const tried = /* @__PURE__ */ new Set();
+      for (let go = 0; go < 2 * dry.length + 2; go++) {
+        if (!accel2(q, w, scratch)) return;
+        let worst = -1,
+          over = 1e-10;
+        rubbed.F.forEach(([F2, most], k) => {
+          if (mode[k] || !(Math.abs(F2) - most > over * (most + 1e-9))) return;
+          over = (Math.abs(F2) - most) / (most + 1e-9);
+          worst = k;
+        });
+        if (worst >= 0) {
+          mode[worst] = Math.sign(rubbed.F[worst][0]);
+          continue;
+        }
+        const back = dry.findIndex(
+          (s, k) =>
+            mode[k] &&
+            !tried.has(k) &&
+            Math.abs(slip(FA, s, w)) < 1e-9 &&
+            mode[k] * slip(FA, s, scratch) < -1e-9
+        );
+        if (back < 0) return;
+        tried.add(back);
+        mode[back] = 0;
+      }
+    };
+    const stop = (k, w) => {
+      const s = dry[k];
+      w[s.i] -= slip(FA, s, w) / s.reach;
+    };
+    const was = { q: new Float64Array(n), w: new Float64Array(n) };
+    const glide = (q, w, h) => {
+      if (!dry.length) return step(q, w, h);
+      let left = h,
+        gain = 0,
+        lost = 0;
+      for (let cut = 0; left > 1e-9 * h; cut++) {
+        settle(q, w);
+        mode.forEach((m3, k) => m3 === 0 && stop(k, w));
+        const t0 = clock.t;
+        was.q.set(q);
+        was.w.set(w);
+        const again = (d2) => {
+          q.set(was.q);
+          w.set(was.w);
+          clock.t = t0;
+          return step(q, w, d2);
+        };
+        let [a2, b] = step(q, w, left),
+          first = -1,
+          when = left;
+        dry.forEach((s2, k) => {
+          const m3 = mode[k];
+          if (!m3) return;
+          const v0 = m3 * slip(FA, s2, was.w),
+            v1 = m3 * slip(FA, s2, w);
+          if (v1 >= 0) return;
+          const at = v0 > 0 ? (left * v0) / (v0 - v1) : 0;
+          if (first < 0 || at < when) {
+            first = k;
+            when = at;
+          }
+        });
+        if (first < 0 || cut > 40) return [gain + a2, lost + b];
+        const s = dry[first],
+          m2 = mode[first],
+          speed = () => m2 * slip(FA, s, w);
+        let lo = 0,
+          hi = left,
+          flo = m2 * slip(FA, s, was.w),
+          fhi = speed();
+        if (flo > 1e-9) {
+          for (let i = 0; i < 40; i++) {
+            when = (lo * fhi - hi * flo) / (fhi - flo);
+            [a2, b] = again(when);
+            const f = speed();
+            if (Math.abs(f) < 1e-12 || hi - lo < 1e-15) break;
+            if (f > 0) {
+              lo = when;
+              flo = f;
+              fhi /= 2;
+            } else {
+              hi = when;
+              fhi = f;
+              flo /= 2;
+            }
+          }
+          stop(first, w);
+          mode[first] = 0;
+          gain += a2;
+          lost += b;
+          left -= when;
+        } else {
+          q.set(was.q);
+          w.set(was.w);
+          clock.t = t0;
+          stop(first, w);
+          mode[first] = 0;
+          const d2 = Math.min(left, h / 16);
+          [a2, b] = step(q, w, d2);
+          gain += a2;
+          lost += b;
+          left -= d2;
+        }
+      }
+      return [gain, lost];
     };
     const auxOut = new Float64Array(3);
     const aux = (q, w, out, energy = true) => {
@@ -7419,6 +7673,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         out[1] += lost / 2;
       }
       if (anyResist) out[1] += resistF(q, w, null) / 2;
+      if (dry.length) out[1] += rubLoss(q, w) / 2;
     };
     const q0 = new Float64Array(n),
       k1q = new Float64Array(n),
@@ -7432,7 +7687,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       tw = new Float64Array(n);
     const rk42 = (q, w, h) => {
       impact.left = 0;
-      if (!anyTouch) return step(q, w, h);
+      if (!anyTouch) return glide(q, w, h);
       const k = Math.max(
         1,
         Math.ceil(
@@ -7457,7 +7712,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       held.may = true;
       if (impact.most === Infinity)
         for (let i = 0; i < k; i++) {
-          const [a2, b] = step(q, w, h / k);
+          const [a2, b] = glide(q, w, h / k);
           gain += a2;
           loss += b;
         }
@@ -7466,7 +7721,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         for (let i = 0; left > 1e-9 * h && i < 4e3; i++) {
           const d2 = Math.min(left, h / k, impact.most);
           impact.most = Infinity;
-          const [a2, b] = step(q, w, d2);
+          const [a2, b] = glide(q, w, d2);
           gain += a2;
           loss += b;
           left -= d2;
@@ -7479,7 +7734,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       held.may = held.on = false;
       return [gain, loss];
     };
-    const smooth = !anyTouch && !anyResist && !ropeList.length;
+    const smooth = !anyTouch && !anyResist && !dry.length && !ropeList.length;
     const end = {
       t: NaN,
       pin: 0,
@@ -7577,8 +7832,40 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
     };
     const ddTouchFn = later(() => ddMany(sys, touch.flatMap(touchOf), pdd));
     const ddAirFn = later(() => ddMany(sys, airExprs, pdd));
-    const resistD = (q, w, g) =>
-      resistTerms(DA, sys.dry, sys.air, ddAirFn(q, q), q, w, g);
+    const resistD = (q, w, g) => airTerms(DA, sys.air, ddAirFn(q, q), w, g);
+    const ddLoadFn = later(() => ddMany(sys, loadExprs, pdd));
+    const ddRub = (q, w, z, solve2) =>
+      dryForces(
+        DA,
+        dry,
+        dry.map((_, k) => mode[k] ?? 0),
+        loadsOf(loadExprs.length ? ddLoadFn(q, w) : []),
+        ways.map((a2) => solve2(Array.from(a2, (x) => [-x, 0]))),
+        z,
+        w
+      );
+    const ddDry = {
+      any: dry.length > 0,
+      settle,
+      act: (q, w, z, solve2) =>
+        ddRub(q, w, z, solve2).reduce(
+          (s, [F2], k) => (mode[k] ? add(s, mul(F2, slip(DA, dry[k], w))) : s),
+          ZERO
+        ),
+      room: (q, w, z, solve2) =>
+        ddRub(q, w, z, solve2).map(([F2, most], k) =>
+          mode[k] ? mulN(slip(DA, dry[k], w), mode[k]) : sub(most, abs(F2))
+        ),
+      turn(k, w) {
+        if (!mode[k]) {
+          mode[k] = Math.sign(rubbed.F[k][0]) || 1;
+          return;
+        }
+        mode[k] = 0;
+        const s = dry[k];
+        w[s.i] = s.minus.reduce((v, j) => add(v, w[j]), ZERO);
+      },
+    };
     const touchD = (q, w, g) =>
       touchTerms(
         DA,
@@ -7702,7 +7989,23 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
           return v;
         }),
       shares,
-      accel: accel2,
+      accel(q, w, z) {
+        if (dry.length) settle(q, w);
+        return accel2(q, w, z);
+      },
+      rubs(q, w) {
+        if (!dry.length) return [];
+        settle(q, w);
+        accel2(q, w, scratch);
+        return dry.map((s, k) => ({
+          part: s.part,
+          F: rubbed.F[k][0],
+          most: rubbed.F[k][1],
+          N: s.load ? rubbed.F[k][2] : NaN,
+          holds: !mode[k],
+        }));
+      },
+      loosen: () => mode.fill(void 0),
       rk4: rk42,
       p,
       pdd,
@@ -7715,6 +8018,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       ddSetTime,
       ddDyn,
       ddAux,
+      ddDry,
       ddRestJac,
     };
   }
@@ -7746,8 +8050,9 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
     }
     return true;
   }
-  function ddCholeskySolve(A2, b) {
-    const n = b.length;
+  var ddCholeskySolve = (A2, b) => ddFactor(A2)?.(b) ?? null;
+  function ddFactor(A2) {
+    const n = A2.length;
     const L = Array.from({ length: n }, () => new Array(n).fill(ZERO));
     for (let i = 0; i < n; i++)
       for (let j = 0; j <= i; j++) {
@@ -7758,19 +8063,21 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
           L[i][i] = sqrt(s);
         } else L[i][j] = div(s, L[j][j]);
       }
-    const y = new Array(n);
-    for (let i = 0; i < n; i++) {
-      let s = b[i];
-      for (let k = 0; k < i; k++) s = sub(s, mul(L[i][k], y[k]));
-      y[i] = div(s, L[i][i]);
-    }
-    const x = new Array(n);
-    for (let i = n - 1; i >= 0; i--) {
-      let s = y[i];
-      for (let k = i + 1; k < n; k++) s = sub(s, mul(L[k][i], x[k]));
-      x[i] = div(s, L[i][i]);
-    }
-    return x;
+    return (b) => {
+      const y = new Array(n);
+      for (let i = 0; i < n; i++) {
+        let s = b[i];
+        for (let k = 0; k < i; k++) s = sub(s, mul(L[i][k], y[k]));
+        y[i] = div(s, L[i][i]);
+      }
+      const x = new Array(n);
+      for (let i = n - 1; i >= 0; i--) {
+        let s = y[i];
+        for (let k = i + 1; k < n; k++) s = sub(s, mul(L[k][i], x[k]));
+        x[i] = div(s, L[i][i]);
+      }
+      return x;
+    };
   }
   function ddField(P2) {
     const n = P2.n;
@@ -7779,13 +8086,16 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         w = y.slice(n, 2 * n);
       if (y.length > 2 * n + 2) P2.ddSetTime(y[2 * n + 2]);
       const { M: M2, rest } = P2.ddDyn(q, w);
-      const z = ddCholeskySolve(M2, rest.map(neg));
+      const solve2 = ddFactor(M2),
+        z = solve2?.(rest.map(neg));
       if (!z)
         throw new Error(
           "some coordinate has no mass to move here, so its acceleration has no value. Give the part some mass."
         );
       const { D: Dv, pin } = P2.ddAux(q, w);
-      const out = [...w, ...z, pin, mulN(Dv, 2)];
+      let lost = mulN(Dv, 2);
+      if (P2.ddDry.any) lost = add(lost, P2.ddDry.act(q, w, z, solve2));
+      const out = [...w, ...z, pin, lost];
       if (y.length > 2 * n + 2) out.push(ONE);
       return out;
     };
@@ -7801,10 +8111,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
     let steps = 0,
       evals = 0;
     const m2 = y.length;
-    while (sub(TT, t)[0] > 0) {
-      const left = sub(TT, t);
-      const last = H >= toNumber(left);
-      const Hdd = last ? left : [H, 0];
+    const large = (Hdd) => {
       const tab = [];
       const f0 = f(y);
       evals++;
@@ -7841,6 +8148,67 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         const scale2 = Math.max(1, Math.abs(a2[i][0]));
         err = Math.max(err, Math.abs(toNumber(sub(a2[i], b[i]))) / scale2);
       }
+      return { a: a2, err };
+    };
+    const n = P2.n,
+      dry = P2.ddDry,
+      parted = (y2) => [y2.slice(0, n), y2.slice(n, 2 * n)],
+      room = (y2) => {
+        const [q, w] = parted(y2),
+          { M: M2, rest } = P2.ddDyn(q, w),
+          solve2 = ddFactor(M2);
+        return dry.room(q, w, solve2(rest.map(neg)), solve2);
+      },
+      settle = () => {
+        const [q, w] = parted(y);
+        dry.settle(
+          Float64Array.from(q, toNumber),
+          Float64Array.from(w, toNumber)
+        );
+      };
+    if (dry.any) {
+      P2.loosen();
+      settle();
+    }
+    const corner = (Hdd, end) => {
+      const r0 = room(y).map(toNumber),
+        r1 = room(end).map(toNumber);
+      let k = -1,
+        soonest = Infinity;
+      r1.forEach((v, i) => {
+        const at2 = Math.max(0, r0[i]) / (Math.max(0, r0[i]) - v);
+        if (v < -1e-24 && at2 < soonest) [k, soonest] = [i, at2];
+      });
+      if (k < 0) return null;
+      let lo = ZERO,
+        hi = Hdd,
+        flo = room(y)[k],
+        fhi = room(end)[k],
+        at = Hdd,
+        s = end;
+      if (!(flo[0] > 1e-24)) return null;
+      for (let i = 0; i < 60; i++) {
+        at = div(sub(mul(lo, fhi), mul(hi, flo)), sub(fhi, flo));
+        s = large(at).a;
+        const v = room(s)[k];
+        if (Math.abs(v[0]) < 1e-27 || sub(hi, lo)[0] < 1e-29) break;
+        if (v[0] > 0) {
+          lo = at;
+          flo = v;
+          fhi = mulN(fhi, 0.5);
+        } else {
+          hi = at;
+          fhi = v;
+          flo = mulN(flo, 0.5);
+        }
+      }
+      return [at, s, k];
+    };
+    while (sub(TT, t)[0] > 0) {
+      const left = sub(TT, t);
+      const last = H >= toNumber(left);
+      const Hdd = last ? left : [H, 0];
+      const { a: a2, err } = large(Hdd);
       const grow = Math.min(
         2,
         Math.max(
@@ -7849,6 +8217,17 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         )
       );
       if (err <= tol) {
+        const cut = dry.any && corner(Hdd, a2);
+        if (cut) {
+          y = cut[1];
+          const w = y.slice(n, 2 * n);
+          dry.turn(cut[2], w);
+          w.forEach((v, i) => (y[n + i] = v));
+          t = add(t, cut[0]);
+          steps++;
+          settle();
+          continue;
+        }
         y = a2;
         t = last ? TT : add(t, Hdd);
         steps++;
@@ -8703,7 +9082,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
   function read(text, times = 1) {
     const el = [],
       bonds = [],
-      small = [],
+      small2 = [],
       fixed = [],
       ends = [];
     let last = -1;
@@ -8726,7 +9105,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
           const o = ring.get(t);
           if (o === void 0) ring.set(t, last);
           else {
-            bonds.push([o, last, small[o] && small[last] ? 1.5 : order || 1]);
+            bonds.push([o, last, small2[o] && small2[last] ? 1.5 : order || 1]);
             ring.delete(t);
             order = 0;
           }
@@ -8734,10 +9113,10 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
           const name = t.replace(/[[\]+-]|H(?=.)/g, "") || "H",
             i = el.length;
           el.push(name[0].toUpperCase() + name.slice(1));
-          small.push(/^[a-z]/.test(t));
+          small2.push(/^[a-z]/.test(t));
           fixed.push(t.startsWith("["));
           if (last >= 0)
-            bonds.push([last, i, small[last] && small[i] ? 1.5 : order || 1]);
+            bonds.push([last, i, small2[last] && small2[i] ? 1.5 : order || 1]);
           else if (first && chain) ends.push(i);
           first = false;
           order = 0;
