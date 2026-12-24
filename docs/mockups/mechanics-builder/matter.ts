@@ -263,6 +263,43 @@ export function bimetal(a: Material, b: Material, L: number, h: number) {
     bend = 24 / (h * (12 + (1 + n) * (1 + 1 / n)));
   return (((a.ex ?? 0) - (b.ex ?? 0)) * bend * L * L) / 2;
 }
+/**
+ * Light going past a black hole, in the plane it travels in; lengths in Schwarzschild radii. It comes
+ * from far off, aimed to miss the middle by b. With u = r_s/r: u″ = −u + 3u²/2 (Schwarzschild), from
+ * u = 0 and u′ = 1/b. Gives the way it takes, [x, y] with the light coming from −x, and the angle it
+ * is turned by, or null if it falls in.
+ */
+export function lightPast(b: number, step = 0.01) {
+  const side = Math.sign(b) || 1,
+    way: [number, number][] = [],
+    bend = (u: number) => 1.5 * u * u - u;
+  let u = 0,
+    v = 1 / Math.max(Math.abs(b), 1e-9),
+    turn: number | null = null;
+  for (let k = 0; k * step < 60; k++) {
+    const h = step,
+      [a1, b1] = [v, bend(u)],
+      [a2, b2] = [v + (h / 2) * b1, bend(u + (h / 2) * a1)],
+      [a3, b3] = [v + (h / 2) * b2, bend(u + (h / 2) * a2)],
+      [a4, b4] = [v + h * b3, bend(u + h * a3)],
+      w = u + (h / 6) * (a1 + 2 * a2 + 2 * a3 + a4),
+      f = (k + 1) * h;
+    if (w <= 0) {
+      // out again: where u is 0, by the slope
+      turn = k * h - u / v - Math.PI;
+      break;
+    }
+    if (w >= 1) {
+      const at = k * h + (h * (1 - u)) / (w - u);
+      way.push([-Math.cos(at), side * Math.sin(at)]);
+      break;
+    }
+    u = w;
+    v += (h / 6) * (b1 + 2 * b2 + 2 * b3 + b4);
+    way.push([-Math.cos(f) / u, (side * Math.sin(f)) / u]);
+  }
+  return { way, turn };
+}
 /** how far a rod of length l and width d weakens its own magnetisation */
 export function demagnetising(l: number, d: number): number {
   const x = l / d;

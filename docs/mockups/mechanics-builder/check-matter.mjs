@@ -432,5 +432,49 @@ const MU0 = 4e-7 * PI,
   }
 }
 
+// ---------------------------------------------------------------- light past a black hole
+{
+  const past = (b) => E.Matter.lightPast(b).turn,
+    // the closest it comes, from b = r/√(1 − 1/r), then 2∫du/√(1/b² − u² + u³) − π with u = u₀ sin s
+    byIntegral = (b) => {
+      let [lo, hi] = [1.5, b];
+      for (let i = 0; i < 100; i++) {
+        const r = (lo + hi) / 2;
+        if (r / sqrt(1 - 1 / r) < b) lo = r;
+        else hi = r;
+      }
+      const u0 = 1 / lo,
+        n = 200000;
+      let s = 0;
+      for (let i = 0; i < n; i++) {
+        const u = u0 * sin(((i + 0.5) / n) * (PI / 2));
+        // 1/b² − u² + u³ = (u₀ − u)(u₀ + u − u₀² − u₀u − u²), and du = √(u₀² − u²) ds
+        s += sqrt((u0 + u) / (u0 + u - (u0 * u0 + u0 * u + u * u)));
+      }
+      return (2 * s * (PI / 2)) / n - PI;
+    };
+  for (const b of [2.7, 3, 5, 20])
+    is(
+      `light missing the middle by ${b} r_s is turned by, rad`,
+      past(b),
+      byIntegral(b),
+      1e-5
+    );
+  is("  far off, 2r_s/b (Einstein)", past(1e4), 2e-4, 2e-4);
+  let [lo, hi] = [1, 5];
+  for (let i = 0; i < 40; i++) {
+    const b = (lo + hi) / 2;
+    if (past(b) === null) lo = b;
+    else hi = b;
+  }
+  is("  nearer than this it falls in, r_s", lo, (3 * sqrt(3)) / 2, 1e-6);
+  is(
+    "  and falls in on the other side alike",
+    E.Matter.lightPast(-2).way.at(-1)[1],
+    -E.Matter.lightPast(2).way.at(-1)[1],
+    0
+  );
+}
+
 console.log(`${ok} right, ${bad} wrong`);
 process.exitCode = bad ? 1 : 0;
