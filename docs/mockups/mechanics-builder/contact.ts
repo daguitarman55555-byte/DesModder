@@ -839,6 +839,139 @@ export function dryForces<T>(
   });
 }
 
+/** room for `dryNumbers`, for k surfaces */
+export const dryRoom = (k: number) => ({
+  mu: new Float64Array(k),
+  N0: new Float64Array(k),
+  share: new Float64Array(k * k),
+  side: new Float64Array(k),
+  M: new Float64Array(k * k),
+  b: new Float64Array(k),
+  F: new Float64Array(k),
+  N: new Float64Array(k),
+  dead: new Uint8Array(k),
+});
+
+/**
+ * `dryForces` in plain numbers, step for step the same (check-machines.mjs holds it to the last
+ * bit): this is asked seven times in every step. `at[k]` is where surface k's load begins in
+ * `loads`.
+ */
+export function dryNumbers(
+  dry: DrySpec[],
+  mode: ArrayLike<number>,
+  loads: ArrayLike<number>,
+  at: ArrayLike<number>,
+  Y: ArrayLike<number>[],
+  z: Float64Array,
+  w: ArrayLike<number>,
+  room: ReturnType<typeof dryRoom>
+): [number, number, number][] {
+  const K = dry.length,
+    n = z.length,
+    { mu, N0, share, side, M, b, F, N, dead } = room;
+  for (let k = 0; k < K; k++) {
+    const s = dry[k],
+      o = at[k] + 1;
+    let v = 0;
+    if (mode[k]) {
+      v = w[s.i];
+      for (let i = 0; i < s.minus.length; i++) v -= w[s.minus[i]];
+      v *= s.reach;
+    }
+    v *= 20;
+    mu[k] = s.muk + (s.mus - s.muk) / (1 + v * v);
+    if (s.torque) {
+      N0[k] = s.torque;
+      for (let l = 0; l < K; l++) share[k * K + l] = 0;
+    } else {
+      let sum = 0;
+      if (s.load) for (let j = 0; j < n; j++) sum += loads[o + j] * z[j];
+      N0[k] = loads[o - 1] + sum;
+      for (let l = 0; l < K; l++) {
+        const y = Y[l];
+        sum = 0;
+        if (s.load) for (let j = 0; j < n; j++) sum += loads[o + j] * y[j];
+        share[k * K + l] = sum;
+      }
+    }
+    side[k] = N0[k] < 0 ? -1 : 1;
+  }
+  for (let go = 0; go < 8; go++) {
+    for (let k = 0; k < K; k++) {
+      const s = dry[k];
+      if (!mode[k]) {
+        for (let l = 0; l <= K; l++) {
+          const x = l < K ? Y[l] : z;
+          let v = x[s.i];
+          for (let i = 0; i < s.minus.length; i++) v -= x[s.minus[i]];
+          v *= s.reach;
+          if (l < K) M[k * K + l] = v;
+          else b[k] = v;
+        }
+      } else {
+        const off = side[k] < 0 && !s.both,
+          c = mode[k] * side[k] * mu[k];
+        for (let l = 0; l < K; l++)
+          M[k * K + l] = (k === l ? 1 : 0) + (off ? 0 : c * share[k * K + l]);
+        b[k] = off ? 0 : c * N0[k];
+      }
+    }
+    // elimination; a row that says nothing leaves its unknown 0
+    let size = 0;
+    for (let i = 0; i < K; i++) size = Math.max(size, Math.abs(M[i * K + i]));
+    for (let i = 0; i < K; i++) {
+      let top = i;
+      for (let r = i + 1; r < K; r++)
+        if (Math.abs(M[r * K + i]) > Math.abs(M[top * K + i])) top = r;
+      if (top !== i) {
+        for (let c = 0; c < K; c++) {
+          const x = M[i * K + c];
+          M[i * K + c] = M[top * K + c];
+          M[top * K + c] = x;
+        }
+        const x = b[i];
+        b[i] = b[top];
+        b[top] = x;
+      }
+      dead[i] = Math.abs(M[i * K + i]) > 1e-13 * size ? 0 : 1;
+      if (dead[i]) continue;
+      for (let r = i + 1; r < K; r++) {
+        const f = M[r * K + i] / M[i * K + i];
+        for (let c = i; c < K; c++) M[r * K + c] -= f * M[i * K + c];
+        b[r] -= f * b[i];
+      }
+    }
+    for (let i = K - 1; i >= 0; i--) {
+      let x = 0;
+      if (!dead[i]) {
+        x = b[i];
+        for (let c = i + 1; c < K; c++) x -= M[i * K + c] * F[c];
+        x /= M[i * K + i];
+      }
+      F[i] = x;
+    }
+    let same = true;
+    for (let k = 0; k < K; k++) {
+      let x = N0[k];
+      for (let l = 0; l < K; l++) x -= share[k * K + l] * F[l];
+      N[k] = x;
+      const now = x < 0 ? -1 : 1;
+      if (now !== side[k]) same = false;
+      side[k] = now;
+    }
+    if (same) break;
+  }
+  for (let i = 0; i < n; i++)
+    for (let l = 0; l < K; l++) z[i] -= Y[l][i] * F[l];
+  const out: [number, number, number][] = [];
+  for (let k = 0; k < K; k++) {
+    const x = side[k] < 0 ? (dry[k].both ? 0 - N[k] : 0) : N[k];
+    out.push([F[k], mu[k] * x, x]);
+  }
+  return out;
+}
+
 /** Adds the air's drag to `rest`; returns the power it takes. */
 export function airTerms<T>(
   A: Ar<T>,

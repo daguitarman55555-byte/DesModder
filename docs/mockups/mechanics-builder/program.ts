@@ -38,6 +38,8 @@ import {
   impact,
   airTerms,
   dryForces,
+  dryNumbers,
+  dryRoom,
   pressed,
   slip,
   winchTerms,
@@ -1238,18 +1240,13 @@ export function program(sys: System): Program {
     mode[k] ?? restOr(slip(FA, dry[k], w), 1e-7);
   const restOr = (v: number, still: number) =>
     Math.abs(v) <= still ? 0 : Math.sign(v);
+  const dryScratch = dryRoom(dry.length),
+    modes = new Float64Array(dry.length);
   const rub = (q: Float64Array, w: Float64Array, z: Float64Array) => {
     dry.forEach((_, k) => solveFor(ways[k], swept[k]));
     loadFn(q, w, p, loadOut);
-    rubbed.F = dryForces(
-      FA,
-      dry,
-      dry.map((_, k) => modeOf(k, w)),
-      loadsOf(loadOut),
-      swept,
-      z,
-      w
-    );
+    for (let k = 0; k < dry.length; k++) modes[k] = modeOf(k, w);
+    rubbed.F = dryNumbers(dry, modes, loadOut, loadAt, swept, z, w, dryScratch);
     rubbed.q.set(q);
     rubbed.w.set(w);
     rubbed.z.set(z);

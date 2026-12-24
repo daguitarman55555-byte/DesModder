@@ -50,6 +50,8 @@ var MechEngine = (() => {
     ddRest: () => ddRest,
     derive: () => derive,
     dryForces: () => dryForces,
+    dryNumbers: () => dryNumbers,
+    dryRoom: () => dryRoom,
     dt: () => dt,
     fastest: () => fastest,
     fr: () => fr,
@@ -659,6 +661,123 @@ var MechEngine = (() => {
       const n = side[k] < 0 ? (s.both ? A2.sub(zero, N[k]) : zero) : N[k];
       return [F2[k], A2.mul(mu[k], n), n];
     });
+  }
+  var dryRoom = (k) => ({
+    mu: new Float64Array(k),
+    N0: new Float64Array(k),
+    share: new Float64Array(k * k),
+    side: new Float64Array(k),
+    M: new Float64Array(k * k),
+    b: new Float64Array(k),
+    F: new Float64Array(k),
+    N: new Float64Array(k),
+    dead: new Uint8Array(k),
+  });
+  function dryNumbers(dry, mode, loads, at, Y, z, w, room) {
+    const K = dry.length,
+      n = z.length,
+      { mu, N0, share, side, M: M2, b, F: F2, N, dead } = room;
+    for (let k = 0; k < K; k++) {
+      const s = dry[k],
+        o = at[k] + 1;
+      let v = 0;
+      if (mode[k]) {
+        v = w[s.i];
+        for (let i = 0; i < s.minus.length; i++) v -= w[s.minus[i]];
+        v *= s.reach;
+      }
+      v *= 20;
+      mu[k] = s.muk + (s.mus - s.muk) / (1 + v * v);
+      if (s.torque) {
+        N0[k] = s.torque;
+        for (let l = 0; l < K; l++) share[k * K + l] = 0;
+      } else {
+        let sum = 0;
+        if (s.load) for (let j = 0; j < n; j++) sum += loads[o + j] * z[j];
+        N0[k] = loads[o - 1] + sum;
+        for (let l = 0; l < K; l++) {
+          const y = Y[l];
+          sum = 0;
+          if (s.load) for (let j = 0; j < n; j++) sum += loads[o + j] * y[j];
+          share[k * K + l] = sum;
+        }
+      }
+      side[k] = N0[k] < 0 ? -1 : 1;
+    }
+    for (let go = 0; go < 8; go++) {
+      for (let k = 0; k < K; k++) {
+        const s = dry[k];
+        if (!mode[k]) {
+          for (let l = 0; l <= K; l++) {
+            const x = l < K ? Y[l] : z;
+            let v = x[s.i];
+            for (let i = 0; i < s.minus.length; i++) v -= x[s.minus[i]];
+            v *= s.reach;
+            if (l < K) M2[k * K + l] = v;
+            else b[k] = v;
+          }
+        } else {
+          const off = side[k] < 0 && !s.both,
+            c = mode[k] * side[k] * mu[k];
+          for (let l = 0; l < K; l++)
+            M2[k * K + l] =
+              (k === l ? 1 : 0) + (off ? 0 : c * share[k * K + l]);
+          b[k] = off ? 0 : c * N0[k];
+        }
+      }
+      let size = 0;
+      for (let i = 0; i < K; i++)
+        size = Math.max(size, Math.abs(M2[i * K + i]));
+      for (let i = 0; i < K; i++) {
+        let top = i;
+        for (let r = i + 1; r < K; r++)
+          if (Math.abs(M2[r * K + i]) > Math.abs(M2[top * K + i])) top = r;
+        if (top !== i) {
+          for (let c = 0; c < K; c++) {
+            const x2 = M2[i * K + c];
+            M2[i * K + c] = M2[top * K + c];
+            M2[top * K + c] = x2;
+          }
+          const x = b[i];
+          b[i] = b[top];
+          b[top] = x;
+        }
+        dead[i] = Math.abs(M2[i * K + i]) > 1e-13 * size ? 0 : 1;
+        if (dead[i]) continue;
+        for (let r = i + 1; r < K; r++) {
+          const f = M2[r * K + i] / M2[i * K + i];
+          for (let c = i; c < K; c++) M2[r * K + c] -= f * M2[i * K + c];
+          b[r] -= f * b[i];
+        }
+      }
+      for (let i = K - 1; i >= 0; i--) {
+        let x = 0;
+        if (!dead[i]) {
+          x = b[i];
+          for (let c = i + 1; c < K; c++) x -= M2[i * K + c] * F2[c];
+          x /= M2[i * K + i];
+        }
+        F2[i] = x;
+      }
+      let same = true;
+      for (let k = 0; k < K; k++) {
+        let x = N0[k];
+        for (let l = 0; l < K; l++) x -= share[k * K + l] * F2[l];
+        N[k] = x;
+        const now = x < 0 ? -1 : 1;
+        if (now !== side[k]) same = false;
+        side[k] = now;
+      }
+      if (same) break;
+    }
+    for (let i = 0; i < n; i++)
+      for (let l = 0; l < K; l++) z[i] -= Y[l][i] * F2[l];
+    const out = [];
+    for (let k = 0; k < K; k++) {
+      const x = side[k] < 0 ? (dry[k].both ? 0 - N[k] : 0) : N[k];
+      out.push([F2[k], mu[k] * x, x]);
+    }
+    return out;
   }
   function airTerms(A2, air, vals, w, rest) {
     const zero = A2.c(0);
@@ -7498,17 +7617,21 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
     const swept = dry.map(() => new Float64Array(n));
     const modeOf = (k, w) => mode[k] ?? restOr(slip(FA, dry[k], w), 1e-7);
     const restOr = (v, still) => (Math.abs(v) <= still ? 0 : Math.sign(v));
+    const dryScratch = dryRoom(dry.length),
+      modes2 = new Float64Array(dry.length);
     const rub2 = (q, w, z) => {
       dry.forEach((_, k) => solveFor(ways[k], swept[k]));
       loadFn(q, w, p, loadOut);
-      rubbed.F = dryForces(
-        FA,
+      for (let k = 0; k < dry.length; k++) modes2[k] = modeOf(k, w);
+      rubbed.F = dryNumbers(
         dry,
-        dry.map((_, k) => modeOf(k, w)),
-        loadsOf(loadOut),
+        modes2,
+        loadOut,
+        loadAt,
         swept,
         z,
-        w
+        w,
+        dryScratch
       );
       rubbed.q.set(q);
       rubbed.w.set(w);

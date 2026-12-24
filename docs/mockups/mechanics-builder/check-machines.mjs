@@ -541,5 +541,67 @@ for (const [name, props] of [
   is("  solved again with another load", again, 0, 1e-13);
   is("  a pivot that is not positive is refused", refused, 60, 0);
 }
+// ---------------------------------------------------------------- dry friction, both ways of working it out
+{
+  let seed = 3,
+    off = 0,
+    felt = 0;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647,
+    R = (a, b) => a + (b - a) * rnd(),
+    num = {
+      add: (a, b) => a + b,
+      sub: (a, b) => a - b,
+      mul: (a, b) => a * b,
+      div: (a, b) => a / b,
+      c: (x) => x,
+      n: (x) => x,
+    };
+  for (let go = 0; go < 20000; go++) {
+    const n = 1 + Math.floor(R(0, 5)),
+      K = 1 + Math.floor(R(0, 4)),
+      line = (a, b) => Float64Array.from({ length: n }, () => R(a, b)),
+      dry = Array.from({ length: K }, () => {
+        const torque = rnd() < 0.3 ? R(0.1, 2) : undefined,
+          i = Math.floor(R(0, n));
+        return {
+          i,
+          minus: i && rnd() < 0.5 ? [i - 1] : [],
+          reach: R(0.1, 2),
+          mus: R(0.3, 0.9),
+          muk: R(0.05, 0.3),
+          torque,
+          load: torque ? undefined : {},
+          both: rnd() < 0.5,
+        };
+      }),
+      mode = dry.map(() => Math.floor(R(0, 3)) - 1),
+      flat = Float64Array.from({ length: K * (n + 1) }, () => R(-3, 12)),
+      at = dry.map((_, k) => k * (n + 1)),
+      Y = dry.map(() => line(-0.3, 1)),
+      z = line(-5, 5),
+      w = line(-1, 1),
+      z2 = z.slice(),
+      a = E.dryForces(
+        num,
+        dry,
+        mode,
+        dry.map((s, k) =>
+          s.load ? [...flat.subarray(at[k], at[k] + n + 1)] : []
+        ),
+        Y,
+        z,
+        w
+      ),
+      b = E.dryNumbers(dry, mode, flat, at, Y, z2, w, E.dryRoom(K));
+    if (a.some(([F]) => F)) felt++;
+    if (
+      a.some((r, k) => r.some((x, i) => x !== b[k][i])) ||
+      z.some((x, i) => x !== z2[i])
+    )
+      off++;
+  }
+  is("dry friction in plain numbers, unlike the other", off, 0, 0);
+  is("  of 20000 tries, with friction in", felt > 19000 ? 1 : felt, 1, 0);
+}
 console.log(ok, "right,", bad, "wrong");
 process.exit(bad ? 1 : 0);
