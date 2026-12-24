@@ -306,15 +306,18 @@ const Hydro = (() => {
           const A = round(p.D),
             x = S.x ?? 0,
             v = S.v ?? 0;
-          // M(v′ − v)/dt = φA − ρg(y + x + v′dt)A − Mg − cv′, with Q = v′A
-          // where M is the load and the water under it
-          const at = (p.M * g) / A,
+          // M(v′ − v)/dt = φA − ρg(y + x + v′dt)A − Mg − cv′, with Q = v′A, where M is the load and
+          // the water under it. Turned on its side it lifts nothing; upside down its load hangs
+          const up = TURN[(c.r ?? 0) % 4][0],
+            at = (p.M * g * up) / A,
             all = p.M + RHO * A * x,
             M = all / A / dt,
-            loss = (Q) => ((p.c + all / dt) / A / A + (G * dt) / A) * Q;
+            // upside down, the load runs away with it: what holds that back is only what is new
+            loss = (Q) =>
+              ((p.c + all / dt) / A / A + (G * dt * Math.max(0, up)) / A) * Q;
           add("Q", n[0], -1, upTo(loss, (Math.max(0, p.stroke - x) * A) / dt), {
             out: upTo(loss, (x * A) / dt),
-            fix: G * (pinY(c, 0) + x) + at - M * v,
+            fix: G * (pinY(c, 0) + x * up) + at - M * v,
             oneWay: x <= 0 ? 1 : x >= p.stroke ? -1 : 0,
           });
           break;
@@ -1103,7 +1106,7 @@ function hydroLive(c, lines) {
     }
     case "jack":
       lines.push(
-        `raised   ${((S.x ?? 0) * 100).toFixed(1)} cm`,
+        `pushed   ${((S.x ?? 0) * 100).toFixed(1)} cm out`,
         `pressure ${P(0)}`,
         `lifts    ${short(Hydro.pressure(c, 0) * Hydro.round(p.D), "N")}`
       );
