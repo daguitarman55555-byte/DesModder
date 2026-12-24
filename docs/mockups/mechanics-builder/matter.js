@@ -1669,6 +1669,11 @@ function matterLive(c, S, lines) {
       `current  ${short(s.I ?? 0, "A")}`,
       `heat     ${short(s.W ?? 0, "W")}, ${degC(s.T)}`
     );
+    if (s.dry?.[0] > 0)
+      lines.push(
+        `dries    ${short(60 * 1000 * s.dry[0], "g")} a minute, ${short(1000 * s.dried, "g")} so far`,
+        `vapour   presses with ${short(s.dry[1], "Pa")}`
+      );
     if (s.steam > 1e-6)
       lines.push(`boiled   ${short(1000 * s.steam, "g")} away`);
     if (isWater(T.main))
@@ -1738,7 +1743,7 @@ Object.assign(CKT_HELP, {
     "Heats the joint it is wired to. It gives less as the joint nears the flame's own 1930 °C. Without oxygen in the air round it, it goes out.",
   icebath: "Holds the joint it is wired to at one temperature.",
   thermo: "Shows the temperature where bars meet.",
-  tub: "Pins inside the liquid are bare wires; wires between parts are insulated. Pure water hardly conducts, tap water a little, sea water well. Water passes almost nothing below about 1.5 V. Pour in another water and they mix.",
+  tub: "Pins inside the liquid are bare wires; wires between parts are insulated. Pure water hardly conducts, tap water a little, sea water well. Water passes almost nothing below about 1.5 V. Pour in another water and they mix. An open tub dries, which cools it: from each square metre of its surface, hot water loses far more heat that way than by warming the air.",
   tap: "Water falls from it: over a wheel, into a tub, or onto a circuit.",
 });
 

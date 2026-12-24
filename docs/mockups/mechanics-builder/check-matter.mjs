@@ -591,5 +591,51 @@ const MU0 = 4e-7 * PI,
   }
 }
 
+// ---------------------------------------------------------------- an open tub dries
+{
+  const at = (id, C, h = 10) => E.Matter.evaporation(id, C + 273.15, 101325, h);
+  // measured vapour pressures (steam tables; NIST for the others)
+  for (const [id, C, p, off] of [
+    ["pure", 20, 2339, 0.05],
+    ["pure", 60, 19946, 0.03],
+    ["pure", 90, 70182, 0.01],
+    ["ethanol", 20, 5950, 0.12],
+    ["acetone", 20, 24600, 0.05],
+    ["benzene", 25, 12700, 0.06],
+    ["hexane", 25, 20200, 0.07],
+  ])
+    is(`vapour of ${id} at ${C} °C, Pa`, at(id, C).p, p, off);
+  is("heat to dry water at 20 °C, J/kg", at("pure", 20).L, 2.4535e6, 0.01);
+  // A wet cloth in dry air of 20 °C. The 5.8 °C of psychrometric tables is for air that is left
+  // saturated; in still air vapour spreads faster than heat, (D/a)^⅔ = 1.11 times, and it comes
+  // out colder. Here with Magnus's vapour pressure and the measured heat of drying.
+  const cloth = (cools) => {
+      let [lo, hi] = [-10, 20];
+      for (let i = 0; i < 50; i++) {
+        const C = (lo + hi) / 2;
+        if (cools(C) < 10 * (20 - C)) lo = C;
+        else hi = C;
+      }
+      return lo;
+    },
+    byMagnus = (faster) =>
+      cloth((C) => {
+        const p = 611.2 * exp((17.62 * C) / (243.12 + C));
+        return (
+          ((0.018015 * 10 * faster) / 29.1) *
+          -Math.log(1 - p / 101325) *
+          (2.501e6 - 2361 * C)
+        );
+      });
+  is("the tables' wet cloth, °C", byMagnus(1), 5.8, 0.1, 1);
+  is(
+    "  in still air, °C",
+    cloth((C) => at("pure", C).rate * at("pure", C).L),
+    byMagnus((2.5 / 2.14) ** (2 / 3)),
+    0.5,
+    1
+  );
+}
+
 console.log(`${ok} right, ${bad} wrong`);
 process.exitCode = bad ? 1 : 0;

@@ -633,6 +633,7 @@ var MechEngine = (() => {
     crackArea: () => crackArea,
     crackEnergy: () => crackEnergy,
     demagnetising: () => demagnetising,
+    evaporation: () => evaporation,
     fillIn: () => fillIn,
     friction: () => friction,
     hertz: () => hertz,
@@ -3097,6 +3098,40 @@ var MechEngine = (() => {
     e: (v) => restitution(outside(a2), outside(b), m2, R, v),
     mu: friction(outside(a2), outside(b)),
   });
+  var WATER = [0.018015, 1900, 25e-6];
+  var VAPOUR = {
+    pure: WATER,
+    tap: WATER,
+    sea: WATER,
+    ethanol: [0.04607, 1600, 12e-6],
+    methanol: [0.03204, 1400, 16e-6],
+    acetone: [0.05808, 1300, 11e-6],
+    benzene: [0.07811, 1050, 9e-6],
+    hexane: [0.08618, 1660, 8e-6],
+    ccl4: [0.1538, 540, 8e-6],
+    bromine: [0.1598, 225, 1e-5],
+  };
+  function evaporation(id, T, P2, h) {
+    const V = VAPOUR[id];
+    if (!V || !(P2 > 0) || !(T > 0)) return void 0;
+    const a2 = MATERIALS[id],
+      [M2, cv, D] = V,
+      dc = a2.c - cv,
+      A2 = a2.Lf + dc * a2.Tm,
+      p =
+        101325 *
+        Math.exp(
+          (-M2 / 8.314463) *
+            (A2 * (1 / T - 1 / a2.Tm) + dc * Math.log(T / a2.Tm))
+        ),
+      share = Math.min(0.99, p / P2);
+    return {
+      p,
+      L: A2 - dc * T,
+      rate:
+        ((M2 * h) / (29.1 * (214e-7 / D) ** (2 / 3))) * -Math.log(1 - share),
+    };
+  }
   var resistivity = (a2, T) => a2.re * Math.max(0.05, 1 + a2.al * (T - 293.15));
   function bimetal(a2, b, L, h) {
     const n = a2.E / b.E,

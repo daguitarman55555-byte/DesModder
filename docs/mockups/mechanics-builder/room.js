@@ -482,6 +482,20 @@ const Room = (() => {
             q = (S.T - S.air) * C * -Math.expm1((-H * S.thin * wet * dt) / C);
           S.T -= q / C;
           give(x, y, q);
+          // its open surface dries, and the vapour takes its heat with it
+          const V = MechEngine.Matter.evaporation(
+            t.main,
+            S.T,
+            press(),
+            H * S.thin
+          );
+          if (V) {
+            const out = min(0.5 * t.kg, V.rate * t.W * t.deep * dt);
+            S.T -= (out * V.L) / C;
+            for (const k in S.kg) S.kg[k] *= 1 - out / t.kg;
+            S.dried = (S.dried ?? 0) + out;
+            S.dry = [out / dt, V.p]; // for the panel
+          } else S.dry = undefined;
           break;
         }
         case "icebath":
@@ -927,6 +941,16 @@ const Room = (() => {
   for (const k of ["burner", "icebath", "thermo"])
     MATTER_EQS[k] = [...(MATTER_EQS[k] ?? []), cool, heat, rise];
   for (const k of ["bar", "tub"]) if (MATTER_EQS[k]) MATTER_EQS[k].push(cool);
+  MATTER_EQS.tub?.push(
+    [
+      "Its open surface dries, and the vapour takes heat with it. The warmer, the faster, up to where its vapour presses as hard as the air: there it boils",
+      String.raw`\dot{m}=\frac{MhA}{C_{p}}\left(\frac{D}{a}\right)^{\frac{2}{3}}\ln\frac{P}{P-p\left(T\right)},\qquad\dot{Q}=\dot{m}L\left(T\right)`,
+    ],
+    [
+      "How hard its vapour presses (Clausius and Clapeyron)",
+      String.raw`\frac{dp}{dT}=\frac{ML\left(T\right)p}{RT^{2}}`,
+    ]
+  );
   Object.assign(PRESETS, {
     "Heat that moves the air"() {
       ckt.sun = 0;

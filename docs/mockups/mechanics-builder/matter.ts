@@ -249,6 +249,45 @@ export const meeting = (a: string, b: string, m: number, R: number) => ({
 });
 
 // --------------------------------------------------------- current and field
+/** as a vapour: kg/mol, heat capacity J/(kg·K), and how fast it spreads through air, m²/s */
+const WATER = [0.018015, 1900, 2.5e-5];
+const VAPOUR: Record<string, number[]> = {
+  pure: WATER,
+  tap: WATER,
+  sea: WATER,
+  ethanol: [0.04607, 1600, 1.2e-5],
+  methanol: [0.03204, 1400, 1.6e-5],
+  acetone: [0.05808, 1300, 1.1e-5],
+  benzene: [0.07811, 1050, 9e-6],
+  hexane: [0.08618, 1660, 8e-6],
+  ccl4: [0.1538, 540, 8e-6],
+  bromine: [0.1598, 225, 1e-5],
+};
+/**
+ * A liquid's open surface in dry air of pressure P (Pa) that takes h W/(m²·K) from it: the vapour
+ * pressure (Clausius–Clapeyron, its heat growing as it is colder by Kirchhoff's law), the heat it
+ * takes to leave (J/kg) and what leaves (kg/(m²·s)). Vapour is carried off the way heat is
+ * (Chilton and Colburn 1934), with Stefan's logarithm for the wind it makes itself.
+ */
+export function evaporation(id: string, T: number, P: number, h: number) {
+  const V = VAPOUR[id];
+  if (!V || !(P > 0) || !(T > 0)) return undefined;
+  const a = MATERIALS[id],
+    [M, cv, D] = V,
+    dc = a.c - cv,
+    A = a.Lf! + dc * a.Tm,
+    p =
+      101325 *
+      Math.exp(
+        (-M / 8.314463) * (A * (1 / T - 1 / a.Tm) + dc * Math.log(T / a.Tm))
+      ),
+    share = Math.min(0.99, p / P);
+  return {
+    p,
+    L: A - dc * T,
+    rate: ((M * h) / (29.1 * (2.14e-5 / D) ** (2 / 3))) * -Math.log(1 - share),
+  };
+}
 /** resistivity at temperature T (K) */
 export const resistivity = (a: Material, T: number) =>
   a.re * Math.max(0.05, 1 + a.al * (T - 293.15));
