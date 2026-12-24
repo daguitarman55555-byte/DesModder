@@ -723,13 +723,24 @@ const Ribbon = (() => {
   if (kept.small) setFold(true);
   new ResizeObserver(fit).observe(shelf);
   document.fonts?.ready.then(fit);
-  // the clock and its settings stand beside the levels when there is room
-  const wide = matchMedia("(min-width: 1290px)"),
-    settle = () =>
-      wide.matches
-        ? $("levelbar").append($("bar"))
-        : $("graph").prepend($("bar"));
-  wide.onchange = settle;
+  // the clock and its settings stand beside the levels when there is room, which is measured:
+  // the words are not equally long in both modes, nor in every font
+  const settle = () => {
+    const bar = $("bar"),
+      levels = $("levelbar"),
+      last = [...levels.children].filter((x) => x !== bar).at(-1),
+      need = [...bar.children].reduce((s, x) => s + x.offsetWidth + 6, 24),
+      room =
+        levels.getBoundingClientRect().right -
+        last.getBoundingClientRect().right;
+    const up = need <= room;
+    if (up !== (bar.parentNode === levels))
+      up ? levels.append(bar) : $("graph").prepend(bar);
+  };
+  addEventListener("resize", settle);
+  $("levelbar").addEventListener("click", () => setTimeout(settle));
+  document.fonts?.ready.then(settle);
+  addEventListener("load", settle); // files after this one add their buttons too
   settle();
   return { reveal, middle, pick, shut, slug, fold: setFold, SETS };
 })();

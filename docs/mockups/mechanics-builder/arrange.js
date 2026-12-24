@@ -277,16 +277,27 @@ const Arrange = (() => {
   };
   function panel(to) {
     const n = units().length,
-      row = el("div", "row arrange"),
-      add = (name, title, f, off) => {
+      set = (name) => {
+        const row = el("div", "arrange");
+        row.setAttribute("role", "group");
+        row.setAttribute("aria-label", name);
+        row.append(el("b", "", name));
+        to.append(row);
+        return row;
+      },
+      add = (row, name, title, f, off) => {
         const b = el("button");
+        // the word stays beside the drawing: a drawing alone has to be learned
         b.innerHTML = ICON[name];
+        b.append(el("span", "", name));
         b.title = title;
-        b.setAttribute("aria-label", title);
+        b.setAttribute("aria-label", `${name}: ${title}`);
         b.disabled = off;
         b.onclick = f;
         row.append(b);
       };
+    const lines = set("Line up"),
+      gaps = set("Even gaps");
     for (const [side, words] of [
       ["left", "Left sides in line"],
       ["centre", "Middles in line, one above the other"],
@@ -295,20 +306,21 @@ const Arrange = (() => {
       ["middle", "Middles in line, side by side"],
       ["bottom", "Undersides in line"],
     ])
-      add(side, words, () => line(side), n < 2);
+      add(lines, side, words, () => line(side), n < 2);
     add(
+      gaps,
       "across",
       "The same gap between all, side by side",
       () => space(0),
       n < 3
     );
     add(
+      gaps,
       "down",
       "The same gap between all, one above the other",
       () => space(1),
       n < 3
     );
-    to.append(row);
     const more = el("div", "row");
     if (Many.comps().length) {
       const b = el("button", "", "Mirror");
@@ -322,9 +334,10 @@ const Arrange = (() => {
   document.head.append(
     Object.assign(el("style"), {
       textContent: `
-      .arrange{gap:3px}
-      .arrange button{display:flex;padding:5px 6px}
-      .arrange button:nth-child(3n+1):not(:first-child){margin-left:7px}
+      .arrange{display:flex;flex-wrap:wrap;gap:3px;margin:6px 0}
+      .arrange b{flex:1 0 100%;font-size:12px;font-weight:600;color:var(--quiet)}
+      .arrange button{display:grid;justify-items:center;gap:1px;min-width:46px;padding:4px 3px 3px}
+      .arrange span{font-size:11px;line-height:1.2}
       .arrange button:disabled{opacity:.35;cursor:default}`,
     })
   );

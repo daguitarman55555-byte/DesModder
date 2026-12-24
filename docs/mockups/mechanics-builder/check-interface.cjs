@@ -540,10 +540,23 @@ const is = (name, seen, answer) => {
   );
   for (const [w, h] of [
     [1000, 650],
+    [1300, 700],
     [1360, 860],
   ]) {
     await p.setViewport({ width: w, height: h });
     await wait(400);
+    is(
+      `at ${w} points no button of the bar is off the page`,
+      await p.evaluate(() =>
+        Math.max(
+          0,
+          ...[...document.querySelectorAll("#bar > *")].map(
+            (x) => x.getBoundingClientRect().right - innerWidth
+          )
+        )
+      ),
+      0
+    );
     is(
       `at ${w} points the hints are clear of the buttons`,
       await p.evaluate(() => {
