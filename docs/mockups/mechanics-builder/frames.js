@@ -345,6 +345,14 @@ const Frames = (() => {
         s.spin = { T: 0, om: 0, is: s.spin?.is ?? 0, motor: c };
         nodes[s.b].mi = (c.props.J * (c.props.ratio || 1) ** 2) / s.L ** 2;
       }
+    // a coil spring is drawn without mass. At an end that holds nothing its pin weighs 5 g: with
+    // no mass at all no acceleration would be right
+    const heavy = new Set();
+    for (const s of sticks) if (s.m) heavy.add(s.a).add(s.b);
+    for (const q of tris) for (const i of q.n) heavy.add(i);
+    for (const s of sticks)
+      for (const i of [s.a, s.b])
+        if (!heavy.has(i) && !nodes[i].m && !nodes[i].mi) nodes[i].m = 0.005;
     // what hangs together is one body; bodies apart are worked out apart
     const up = nodes.map((_, i) => i);
     const root = (i) => {
@@ -583,6 +591,7 @@ const Frames = (() => {
     const floors = env.collide
       ? [
           ...net.floors,
+          ...Robots.sides(),
           ...parts
             .filter((p) => p.type === "ground")
             .map((p) => ({
@@ -600,21 +609,35 @@ const Frames = (() => {
       air: env.air,
       wind: env.wind,
       floors,
+      pools: Robots.pools(),
       pull: hand?.carry ? null : hand,
     };
   }
+  /** how much each tub's liquid is pushed aside by bars and blocks, m³ */
+  function displace(pools) {
+    for (const p of pools) {
+      p.c.S.under = 0;
+      for (const B of net.bodies)
+        for (let i = 0; i < B.nodes.length; i++)
+          p.c.S.under += (B.under(i, p) * B.mass[i]) / (B.rho?.[i] ?? 7850);
+    }
+  }
   function step(dt) {
+    net.shared = []; // of a block that was deleted, too
     if (!net.bodies.length) return;
     const t0 = performance.now(),
       W = world();
+    for (const B of net.bodies) B.rho ??= densities(B);
+    if (W.pools.length) displace(W.pools);
     let cut = false;
     // what has come to rest is left alone until something about it changes
     const key = [
       W.g,
       W.air,
       W.wind,
+      W.pools.map((p) => p.top.toFixed(4)),
       env.collide,
-      W.floors.map(Object.values),
+      W.floors.map((F) => [F.nx, F.ny, F.d, F.mu, F.lo, F.hi]),
     ].join();
     if (key !== net.key) {
       net.key = key;
@@ -723,6 +746,19 @@ const Frames = (() => {
         if (!e || Math.hypot(e[0] - at[0], e[1] - at[1]) > 0.012) T.push(at);
         if (T.length > 900) T.splice(0, T.length - 900);
       }
+  }
+  /** kg/m³ of what each place of a body is made of, for what lies in a liquid */
+  function densities(B) {
+    const rho = new Float64Array(B.nodes.length).fill(7850);
+    for (const s of B.sticks)
+      if (s.of?.props.mat)
+        rho[s.a] = rho[s.b] = STUFF[s.of.props.mat]?.rho ?? 7850;
+    const soft = jellies().find(([o]) => o === B)?.[3];
+    if (soft) {
+      for (const t of B.tris) for (const i of t.n) rho[i] = soft.props.rho;
+      B.thick = soft.props.t;
+    }
+    return rho;
   }
   /** one step of a body by itself, to see where it would go */
   function alone(B, h, f) {

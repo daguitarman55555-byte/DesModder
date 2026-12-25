@@ -1680,6 +1680,28 @@ const Extra = (() => {
     formula,
     course,
     around,
+    /**
+     * The rail of a track as anything else meets it: rows of places on the sheet. A loop is passed by
+     * on the near side, as its way in and its way out cross.
+     */
+    rails(c) {
+      const K = course(c),
+        { w, h, r } = c.props,
+        n = 64,
+        from = K?.from ?? 0,
+        row = (a, b, n) =>
+          Array.from({ length: n + 1 }, (_, i) => {
+            const A = around(K, a + ((b - a) * i) / n);
+            return [
+              c.x - w / 2 + A.at[0] + r * A.ty,
+              c.y - h / 2 + A.at[1] - r * A.tx,
+            ];
+          });
+      if (!K) return [];
+      return K.joins
+        ? [row(0, 1 - 1e-9, n), row(2, K.end, 1)]
+        : [row(from, K.end, n)];
+    },
     box(c) {
       const p = c.props;
       if (c.type === "spinner") return [4, 4];

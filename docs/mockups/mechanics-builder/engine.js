@@ -241,7 +241,9 @@ var MechEngine = (() => {
         s.armed = false;
         continue;
       }
-      const vt = A2.sub(A2.mul(nx, vy), A2.mul(ny, vx));
+      let vt = A2.sub(A2.mul(nx, vy), A2.mul(ny, vx));
+      if (w && s.rolls)
+        for (const [j, R] of s.rolls) vt = A2.sub(vt, A2.mul(A2.c(R), w[j]));
       if (rest && !s.hit) {
         const v = s.v0 ?? 0;
         const e = s.law
@@ -265,7 +267,7 @@ var MechEngine = (() => {
         s.v0 ?? 0,
         om
       );
-      const F2 = rub(A2, s.mu, N, vt, s.m);
+      const F2 = rub(A2, s.mu, N, vt, s.along ?? s.m);
       U = A2.add(U, u);
       lost = A2.add(lost, A2.add(l, A2.mul(F2, vt)));
       if (!rest) continue;
@@ -280,6 +282,9 @@ var MechEngine = (() => {
           )
         );
       });
+      if (s.rolls)
+        for (const [j, R] of s.rolls)
+          rest[j] = A2.sub(rest[j], A2.mul(F2, A2.c(R)));
     }
     return [U, lost];
   }
@@ -353,7 +358,8 @@ var MechEngine = (() => {
         s.armed = false;
         continue;
       }
-      const vt = nx * vy - ny * vx;
+      let vt = nx * vy - ny * vx;
+      if (w && s.rolls) for (const [j, R] of s.rolls) vt -= R * w[j];
       if (rest) {
         if (!s.hit) {
           const v = s.v0 ?? 0,
@@ -375,7 +381,7 @@ var MechEngine = (() => {
       let N = spring * (1 - dampOf(s.hit?.e ?? s.e, s.v0 ?? 0, pen, om) * vn);
       if (N < 0) N = 0;
       const most = s.mu * N,
-        vs = most / (s.m * STICK) + 1e-6,
+        vs = most / ((s.along ?? s.m) * STICK) + 1e-6,
         F2 = most * (vt / Math.sqrt(vt * vt + vs * vs));
       U += 0.5 * (spring * pen);
       lost += (spring - N) * vn + F2 * vt;
@@ -385,6 +391,7 @@ var MechEngine = (() => {
         fy = N * ny - F2 * nx;
       for (let i = 0; i < deps.length; i++)
         rest[deps[i]] -= fx * vals[at + 2 + 2 * i] + fy * vals[at + 3 + 2 * i];
+      if (s.rolls) for (const [j, R] of s.rolls) rest[j] -= F2 * R;
     }
     pressed.U = U;
     pressed.lost = lost;
@@ -5203,16 +5210,18 @@ var MechEngine = (() => {
           V.push(mul2(m2, gsym, at[1]));
           Vg.push(mul2(m2, gsym, at[1]));
           immerse(part, at);
-          if (part.mat && need(part.mat).Br) {
+          const magnet = part.mat && need(part.mat).Br,
+            solid = !part.mat || need(part.mat).kind !== "gas";
+          if (magnet || (env.collide && solid)) {
             const ph = coord(
               part,
               "turn",
               "\\varphi",
               true,
-              "its north turned"
+              magnet ? "its north turned" : "ball turned"
             );
             T.push(mul2(num(fr(1, 5)), m2, sq(P2(part, "R")), sq(sym(ph.w))));
-            angleOf.set(part.id, ph);
+            if (magnet) angleOf.set(part.id, ph);
           }
           break;
         }
@@ -6085,6 +6094,23 @@ var MechEngine = (() => {
             F2 = Math.max(pullOn(A2, B, r, r2), pullOn(B, A2, r2, r)),
             hard = Math.sqrt((250 * F2) / (R * m2));
           if (r && r2 && hard > 600) spec.hard = Math.min(4e3, hard);
+        }
+        const rolls = [];
+        let give = 1 / m2;
+        for (const id of [part, spec.other]) {
+          const b = parts.find((p2) => p2.id === id),
+            j = coords.findIndex((c) => c.part === id && c.slot === "turn");
+          if (j < 0 || (b?.type !== "ball" && b?.type !== "pulley")) continue;
+          rolls.push([j, b.props.R]);
+          give +=
+            (b.type === "ball" ? 5 / 2 : 2) /
+            (b.type === "ball" ? b.props.m : b.props.Mp);
+        }
+        if (rolls.length) {
+          if (spec.box)
+            for (const j of spec.way?.turn ?? []) rolls.push([j, -R]);
+          spec.rolls = rolls;
+          spec.along = 1 / give;
         }
         contacts.push(spec);
       };

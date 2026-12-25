@@ -1941,11 +1941,19 @@ function build(
         V.push(mul(m, gsym, at[1]));
         Vg.push(mul(m, gsym, at[1]));
         immerse(part, at);
-        if (part.mat && need(part.mat).Br) {
-          // a round magnet turns to follow the field
-          const ph = coord(part, "turn", "\\varphi", true, "its north turned");
+        const magnet = part.mat && need(part.mat).Br,
+          solid = !part.mat || need(part.mat).kind !== "gas";
+        if (magnet || (env.collide && solid)) {
+          // it rolls where it touches; a round magnet also turns to follow the field
+          const ph = coord(
+            part,
+            "turn",
+            "\\varphi",
+            true,
+            magnet ? "its north turned" : "ball turned"
+          );
           T.push(mul(num(fr(1, 5)), m, sq(P(part, "R")), sq(sym(ph.w))));
-          angleOf.set(part.id, ph);
+          if (magnet) angleOf.set(part.id, ph);
         }
         break;
       }
@@ -2834,6 +2842,24 @@ function build(
           F = Math.max(pullOn(A, B, r, r2), pullOn(B, A, r2, r)),
           hard = Math.sqrt((250 * F) / (R * m));
         if (r && r2 && hard > 600) spec.hard = Math.min(4000, hard);
+      }
+      // a ball rolls: ½ · ⅖mR² φ̇² is its energy of turning
+      const rolls: [number, number][] = [];
+      let give = 1 / m;
+      for (const id of [part, spec.other]) {
+        const b = parts.find((p) => p.id === id),
+          j = coords.findIndex((c) => c.part === id && c.slot === "turn");
+        if (j < 0 || (b?.type !== "ball" && b?.type !== "pulley")) continue;
+        rolls.push([j, b.props.R]);
+        give +=
+          (b.type === "ball" ? 5 / 2 : 2) /
+          (b.type === "ball" ? b.props.m : b.props.Mp);
+      }
+      if (rolls.length) {
+        // against a box the speeds are those seen from it, and it turns too
+        if (spec.box) for (const j of spec.way?.turn ?? []) rolls.push([j, -R]);
+        spec.rolls = rolls;
+        spec.along = 1 / give;
       }
       contacts.push(spec);
     };

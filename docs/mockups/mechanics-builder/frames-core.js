@@ -385,7 +385,29 @@ const FrameCore = (() => {
       Object.assign(this, K.o);
     }
     /** its own weight, and air that moves past its bars */
-    loads({ g = 9.81, air = 0, wind = 0 }) {
+    /** the share of place i that is below the surface of a pool {x0, x1, y0, top} */
+    under(i, p) {
+      const x = this.x1[2 * i],
+        y = this.x1[2 * i + 1],
+        size = Math.sqrt(
+          this.mass[i] / ((this.rho?.[i] ?? 7850) * (this.thick ?? 0.05))
+        );
+      if (x < p.x0 || x > p.x1 || y < p.y0 - 0.05) return 0;
+      return max(0, min(1, (p.top - y) / (size || 1e-9) + 0.5));
+    }
+    /** the sides of a soft body that look outwards, as pairs of places counter-clockwise */
+    skin() {
+      if (this.outer) return this.outer;
+      const all = new Map();
+      for (const { n } of this.tris)
+        n.forEach((a, k) =>
+          all.set(`${a},${n[(k + 1) % 3]}`, [a, n[(k + 1) % 3]])
+        );
+      return (this.outer = [...all.values()].filter(
+        ([a, b]) => !all.has(`${b},${a}`)
+      ));
+    }
+    loads({ g = 9.81, air = 0, wind = 0, pools = [] }) {
       const { g: G, mass, v, x1: X } = this;
       for (let i = 0; i < mass.length; i++) {
         G[2 * i] = 0;
@@ -395,7 +417,36 @@ const FrameCore = (() => {
       if (this.ext) {
         for (let i = 0; i < G.length; i++) G[i] += this.ext[i];
       }
+      for (const p of pools)
+        for (let i = 0; i < mass.length; i++) {
+          const s = this.under(i, p);
+          if (!s) continue;
+          // what it pushes aside lifts it, and the liquid holds it back
+          const V = (s * mass[i]) / (this.rho?.[i] ?? 7850),
+            c =
+              0.55 * p.rho * V ** (2 / 3) * hypot(v[2 * i], v[2 * i + 1]) +
+              1e-6;
+          G[2 * i + 1] += p.rho * g * V - c * v[2 * i + 1];
+          G[2 * i] -= c * v[2 * i];
+          this.air = true;
+        }
       if (!(air > 0)) return;
+      // the wind presses on the side of a soft block that it blows at
+      for (const [a, b] of this.tris.length ? this.skin() : []) {
+        const dx = X[2 * b] - X[2 * a],
+          dy = X[2 * b + 1] - X[2 * a + 1],
+          l = hypot(dx, dy) || 1,
+          un =
+            ((wind - (v[2 * a] + v[2 * b]) / 2) * dy +
+              ((v[2 * a + 1] + v[2 * b + 1]) / 2) * dx) /
+            l;
+        if (un >= 0) continue; // out of the block is (dy, −dx)
+        const F = (0.5 * air * 1.1 * (this.thick ?? 0.05) * un * un) / 2;
+        for (const i of [a, b]) {
+          G[2 * i] -= F * dy;
+          G[2 * i + 1] += F * dx;
+        }
+      }
       for (const s of this.sticks) {
         if (!s.wide) continue;
         const dx = X[2 * s.b] - X[2 * s.a],
@@ -909,6 +960,11 @@ const FrameCore = (() => {
       if (g1 >= 0 && g0 >= 0) return false;
       const s = ny * x0[2 * i] - nx * x0[2 * i + 1];
       if (s < F.lo || s > F.hi || g0 < -(R + (F.thick ?? 1e9))) return false;
+      // inside a box only the nearest side pushes
+      if (F.box)
+        for (const o of F.box)
+          if (o.nx * x0[2 * i] + o.ny * x0[2 * i + 1] - o.d - R > g0)
+            return false;
       const k = mass[i] * 2.5e5,
         a = max(0, -g0),
         z = max(0, -g1),
