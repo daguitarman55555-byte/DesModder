@@ -38,19 +38,27 @@ const Ease = (() => {
   );
 
   // ---------------------------------------------------------------- what a system is
-  // these change by themselves while time runs: they are not the design
-  const FLOW = new Set(["sigma", "water", "mark", "firedAt"]);
+  // these change by themselves while time runs: they are not the design. A rope that came off its
+  // pulley while it ran (loose) has the coordinates of that moment, which the start does not know
+  const FLOW = new Set(["sigma", "water", "mark", "firedAt", "loose"]);
   const partsText = () =>
     JSON.stringify(parts, (k, v) => (FLOW.has(k) ? undefined : v));
   const design = () => ({ parts: partsText(), ckt: pack() });
   const same = (a, b) => a.parts === b.parts && a.ckt === b.ckt;
   const start = () => JSON.stringify(snapshot ?? {});
 
+  const looseNow = () =>
+    new Map(parts.filter((p) => p.loose).map((p) => [p.id, p.loose]));
+  const loosen = (was) => {
+    for (const p of parts) if (was.has(p.id)) p.loose = was.get(p.id);
+  };
   function putBack(d) {
     const machine = d.parts !== partsText();
     if (machine) {
       saveState();
+      const off = looseNow();
       parts = modern(JSON.parse(d.parts));
+      if (playing) loosen(off); // it goes on as it hangs; stopped, it starts again
       state = { ...JSON.parse(d.state), ...(playing ? state : {}) };
       const ids = new Set(parts.map((p) => p.id));
       for (const k of Object.keys(state))
@@ -416,6 +424,7 @@ const Ease = (() => {
   function hold() {
     const text = JSON.stringify(whole()),
       live = [q, w].map((x) => Float64Array.from(x)),
+      off = looseNow(),
       books = [t, E0, Win, Wloss],
       mem = new Map(ckt.comps.map((c) => [c.id, c.S])),
       clock = ckt.board?.t,
@@ -424,6 +433,10 @@ const Ease = (() => {
       was = { playing, selected, sel: [...ckt.sel] };
     return () => {
       open(JSON.parse(text));
+      if (off.size) {
+        loosen(off);
+        rebuild(); // with the coordinates it had then
+      }
       live.forEach((x, i) => (i ? w : q).set(x));
       [t, E0, Win, Wloss] = books;
       P.clock.t = t;

@@ -558,6 +558,52 @@ const is = (name, seen, answer) => {
     );
   }
 
+  // ------------------------------------------------ a rope that came off its pulley while it ran
+  await p.evaluate(() => {
+    emptyPlane();
+    addPart("pulley", { props: { x: 0, y: 3 } });
+    rebuild();
+    takeSnapshot();
+    fitBounds([-4, 6, -3, 4]);
+    Ease.mark();
+    addComp("lamp", 3, 2);
+    rewire();
+    Ease.mark();
+    playing = true;
+    syncPlay();
+  });
+  await p.waitForFunction(() => parts[0].loose, { timeout: 30000 });
+  await p.evaluate(() => {
+    playing = false;
+    syncPlay();
+    ckt.comps[0].x = 3.5;
+    Ease.mark(); // the step that is taken back was made after the rope came off
+    window.kept = JSON.stringify(Ease.whole());
+  });
+  await key("Control", "z");
+  await key("Control", "z");
+  await key("Control", "z");
+  await key("Control", "y");
+  await key("Control", "y");
+  await key("Control", "y");
+  const hangs = () =>
+    p.evaluate(async () => {
+      playing = true;
+      syncPlay();
+      await new Promise((r) => setTimeout(r, 700));
+      const r = [[...q].every(Number.isFinite), t > 0.1, playing];
+      playing = false;
+      syncPlay();
+      return r;
+    });
+  is("undo and redo after a rope came off: it runs", await hangs(), [
+    true,
+    true,
+    true,
+  ]);
+  await p.evaluate(() => Ease.open(JSON.parse(window.kept)));
+  is("  and so does the file saved then", await hangs(), [true, true, true]);
+
   // ------------------------------------------------ the page
   await p.evaluate(() => emptyPlane());
   await wait(400);
