@@ -1383,9 +1383,14 @@ const Frames = (() => {
       o.strokeStyle = "rgba(255,255,255,0.9)";
       o.lineWidth = 3;
       const T = short(Math.abs(N), "N");
-      o.strokeText(T, x, y);
+      // along its bar, so that no two bars' words can meet
+      o.save();
+      o.translate(x, y);
+      o.rotate(Math.atan((r[1] - q[1]) / (r[0] - q[0] || 1e-9)));
+      o.strokeText(T, 0, 0);
       o.fillStyle = N > 0 ? "#b91c1c" : "#1d4ed8";
-      o.fillText(T, x, y);
+      o.fillText(T, 0, 0);
+      o.restore();
     }
   }
   function coilSpring(o, a, b, colour) {
@@ -1461,9 +1466,10 @@ const Frames = (() => {
     if (p.m > 0 && layers.labels && r > 6) {
       o.fillStyle = INK;
       o.font = "11px system-ui";
-      o.textAlign = "left";
-      o.textBaseline = "middle";
-      o.fillText(mass(p.m), X + r + 4, Y);
+      // under it: a bar may leave it on either side
+      o.textAlign = "center";
+      o.textBaseline = "top";
+      o.fillText(mass(p.m), X, Y + r + 5);
     }
   }
   function drawJelly(m, c) {

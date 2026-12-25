@@ -2289,10 +2289,10 @@ while True:
         knob = at("knob", -10, 3, { set: 80 }),
         eye = at("sonar", -9, -9, { far: 2 }),
         drv = at("driver", 12, 2.5),
-        bat = at("battery", 19, 8, { eps: 12, r: 0.1 }, 3),
-        mo = at("motor", 21, 1, { K: 0.05, mf: 0.1, R: 1 }),
+        bat = at("battery", 19, 9, { eps: 12, r: 0.1 }, 3),
+        mo = at("motor", 21, 1, { K: 0.05, mf: 0.1, R: 1 }, 2),
         g1 = at("ground", 12, -3),
-        g2 = at("ground", 19, 4),
+        g2 = at("ground", 19, 5),
         res = at("resistor", 9, -4, { R: 150 }),
         led = at("led", 15, -4),
         g3 = at("ground", 18, -7);
