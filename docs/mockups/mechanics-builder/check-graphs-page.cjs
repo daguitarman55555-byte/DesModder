@@ -72,7 +72,7 @@ const RUNS = [
        r = addPart("slider", { parent: a.id, props: { m: 1, k: 30, mus: 0.4, muk: 0.3 } });
      state[r.id + ":u"] = { q: 0.4, w: 0 }; rebuild()`,
     300,
-    3e-4, // 1.4e-4 is the engine's: its friction is steep near rest, not a jump
+    2e-5,
   ],
   [
     "a dry bearing that holds a rod up",
@@ -81,7 +81,28 @@ const RUNS = [
        r = addPart("rod", { parent: a.id, props: { l: 1, m: 1, Tc: 3 } });
      state[r.id + ":th"] = { q: 0.3, w: 0 }; rebuild()`,
     200,
-    1e-3, // the engine lets it creep, a millimetre a second at most
+    1e-9, // it does not move at all
+  ],
+  [
+    "rolling friction under a pendulum, whose swing presses the cart down",
+    `clearAll();
+     const a = addPart("cart", { props: { M: 1, y: 0, b: 0, crr: 0.03 } }),
+       r = addPart("rod", { parent: a.id, props: { l: 1, m: 2 } });
+     state[a.id + ":x"] = { q: 0, w: 3 };
+     state[r.id + ":th"] = { q: 1.2, w: 0 }; rebuild()`,
+    300,
+    3e-5,
+  ],
+  [
+    "a dry hinge between two rods that both turn",
+    `clearAll();
+     const a = addPart("anchor", { props: { x: 0, y: 2 } }),
+       r = addPart("rod", { parent: a.id, props: { l: 1, m: 1 } }),
+       s = addPart("rod", { parent: r.id, props: { l: 0.7, m: 1, Tc: 1 } });
+     state[r.id + ":th"] = { q: 1, w: 0 };
+     state[s.id + ":th"] = { q: -0.5, w: 6 }; rebuild()`,
+    250,
+    6e-5,
   ],
 ];
 (async () => {
@@ -116,7 +137,7 @@ const RUNS = [
         });
         D.setExpressions(R.list.map((latex, i) => ({ id: `r${i}`, latex })));
         const told = (i) => D.expressionAnalysis[`r${i}`];
-        for (let k = 0; k < 200 && !R.list.every((_, i) => told(i)); k++)
+        for (let k = 0; k < 1000 && !R.list.every((_, i) => told(i)); k++)
           await wait(25);
         const wrong = R.list.filter((_, i) => told(i)?.isError);
         const value = (name) => {

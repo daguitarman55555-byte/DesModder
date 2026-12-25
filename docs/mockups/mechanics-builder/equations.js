@@ -202,6 +202,18 @@ const Eqs = (() => {
     }
     return Math.exp(log);
   }
+  /** an expression as a number, with `at` for the letters in it */
+  const valueOf = (e, at) =>
+    e.terms.reduce((sum, t) => {
+      let x = t.c[0] / t.c[1];
+      for (const k in t.m) x *= at.get(k) ** t.m[k];
+      if (t.k !== "1") {
+        let a = 0;
+        for (const k in t.f) a += t.f[k] * at.get(k);
+        x *= t.k === "c" ? Math.cos(a) : Math.sin(a);
+      }
+      return sum + x;
+    }, 0);
   /** one figure, rounded down: 0.0013 → 0.001 */
   const plain1 = (x) => {
     const e = 10 ** Math.floor(Math.log10(x));
@@ -328,64 +340,171 @@ const Eqs = (() => {
       }),
       /** what friction adds to each velocity in one step */
       kick = S.coords.map(() => "");
+    // the accelerations now, without friction, as numbers: the step wants those of a step before
+    const smooth = S.dry.length ? E.program({ ...S, dry: [] }) : run,
+      before = new Float64Array(n),
+      clock = run.clock.t;
+    if (smooth !== run) smooth.setTime(clock);
+    smooth.accel(Float64Array.from(qs), Float64Array.from(ws), before);
+    const known = new Map([
+        ...S.params.map((p) => [p.key, p.value]),
+        ...S.coords.flatMap((c, i) => [
+          [c.q, qs[i]],
+          [c.w, ws[i]],
+        ]),
+      ]),
+      /** an expression as a number, now */
+      worth = (x) => valueOf(x, known),
+      /** what a unit push along two surfaces does to every velocity, now */
+      push = (s) => {
+        const M = new Float64Array(n * n),
+          r = new Float64Array(n),
+          a = S.coords.map(() => 0);
+        smooth.dyn(Float64Array.from(qs), Float64Array.from(ws), M, r);
+        a[s.i] = s.reach;
+        for (const j of s.minus) a[j] -= s.reach;
+        for (const i of S.locked)
+          for (let j = 0; j < n; j++) M[i * n + j] = M[j * n + i] = +(i === j);
+        return E.solve(
+          Array.from({ length: n }, (_, i) =>
+            Array.from(M.subarray(i * n, i * n + n))
+          ),
+          a.map((x, i) => (S.locked.includes(i) ? 0 : x))
+        );
+      };
+    /** quantities that friction needs in the middle of a step: [name, its row now, its value now] */
+    const lag = [],
+      /** the masses hang on where things are, and so does what a push does */
+      turns = S.M.some((r) =>
+        r.some((x) =>
+          x.terms.some((t) =>
+            [t.m, t.f].some((o) => S.coords.some((c) => c.q in o))
+          )
+        )
+      );
     for (const s of S.dry) {
-      // what a unit impulse on that coordinate does to every velocity: a column of M⁻¹
-      const e = S.coords.map((_, i) => (i === s.i ? "1" : null));
+      const no = `${s.i + 1}`,
+        /** how fast one surface moves on the other, from what the coordinates do */
+        along = (of) =>
+          `\\left(${of(s.i)}${s.minus.map((j) => `-${of(j)}`).join("")}\\right)${s.reach === 1 ? "" : `\\cdot ${number(s.reach)}`}`,
+        // what a unit push along the surfaces does to every velocity: M⁻¹ of that push
+        e = S.coords.map((_, i) =>
+          i === s.i
+            ? row("E", `${no}k${i + 1}`, number(s.reach))
+            : s.minus.includes(i)
+              ? row("E", `${no}k${i + 1}`, `-${number(s.reach)}`)
+              : null
+        );
       for (let k = 0; k < n; k++)
         for (let i = k + 1; i < n; i++)
           if (L[i][k] && e[k])
             e[i] = row(
               "E",
-              `${s.i + 1}k${i + 1}`,
-              `${e[i] ?? ""}-${L[i][k]}${e[k] === "1" ? "" : e[k]}`
+              `${no}k${i + 1}`,
+              `${e[i] ?? ""}-${L[i][k]}${e[k]}`
             );
-      const u = [];
+      const here = [];
       for (let k = n - 1; k >= 0; k--) {
         const top = [
           e[k] ?? "",
-          ...u.flatMap((x, j) => (x && A[k][j] ? [`-${A[k][j]}${x}`] : [])),
+          ...here.flatMap((x, j) => (x && A[k][j] ? [`-${A[k][j]}${x}`] : [])),
         ].join("");
         if (top)
-          u[k] = row("U", `${s.i + 1}k${k + 1}`, `\\frac{${top}}{${A[k][k]}}`);
+          here[k] = row("U", `${no}k${k + 1}`, `\\frac{${top}}{${A[k][k]}}`);
       }
-      const own = names.get(S.coords[s.i].w),
-        no = `${s.i + 1}`,
-        gkey = S.params.some((p) => p.key === "g") ? named("g") : number(s.g),
-        tilt = `\\left(${s.tilt.map((j) => names.get(S.coords[j].q)).join("+") || "0"}\\right)`,
-        /** the most that friction can do to this velocity in a step, when it slips at v */
-        most = (v) => {
-          const press = s.torque
-              ? number(s.torque)
-              : s.steep
-                ? `\\left|${number(s.m)}\\cdot ${gkey}\\sin${tilt}\\right|`
-                : s.tilt.length
-                  ? `\\max\\left(0,${number(s.m)}\\cdot ${gkey}\\cos${tilt}${s.curve ? `+${number(s.m * s.curve)}${v}^{2}` : ""}\\right)`
-                  : `${number(s.m)}\\cdot ${gkey}`,
-            mu =
-              s.mus === s.muk
-                ? number(s.muk)
-                : `\\left(${number(s.muk)}+\\frac{${number(+(s.mus - s.muk).toPrecision(12))}}{1+${number(+(400 * s.reach ** 2).toPrecision(12))}${v}^{2}}\\right)`;
-          return row(
-            "R",
-            no,
-            `${h}${u[s.i]}\\cdot ${number(s.reach)}\\cdot ${mu}\\cdot ${press}`
-          );
-        },
+      /** as it will be in the middle of the step: half a step on from here and the step before */
+      const middle = (letter, below, at, now) => {
+        const old = fresh("b", `${letter}${below}`);
+        lag.push([old, at, now]);
+        return row(letter, below, `\\frac{3${at}-${old}}{2}`);
+      };
+      const pushed = push(s),
+        u = turns
+          ? here.map((x, k) => x && middle("U", `${no}k${k + 1}`, x, pushed[k]))
+          : here;
+      const own = row(
+          "G",
+          no,
+          along((i) => names.get(S.coords[i].w))
+        ),
+        gives = row(
+          "U",
+          no,
+          along((i) => u[i] ?? "0")
+        ),
         W = row(
           "W",
           no,
-          `\\frac{${h}}{2}\\left(3${z[s.i]}-${prev[s.i]}\\right)`
+          `\\frac{${h}}{2}\\left(3${along((i) => z[i])}-${along((i) => prev[i])}\\right)`
         ),
+        // the way it slips, or would
+        way = row(
+          "S",
+          no,
+          `\\left\\{${own}=0:\\operatorname{sign}\\left(${W}\\right),\\operatorname{sign}\\left(${own}\\right)\\right\\}`
+        ),
+        /** Σ rowⱼ xⱼ of the load N = rest + Σ rowⱼ q̈ⱼ */
+        press = (x) =>
+          s.load.row.flatMap((r, j) =>
+            r.isZero() || !x[j] ? [] : [`\\left(${say(r)}\\right)${x[j]}`]
+          );
+      let N = null,
+        share = null;
+      if (!s.load) N = number(s.torque);
+      else {
+        const [rest, ...r] = [s.load.rest, ...s.load.row].map((x) => worth(x)),
+          near = r.reduce((a, x, j) => a + x * before[j], rest),
+          of = press(here);
+        N = middle(
+          "N",
+          no,
+          row(
+            "N",
+            no,
+            [
+              ...(s.load.rest.isZero() ? [] : [say(s.load.rest)]),
+              ...press(z),
+            ].join("+") || "0"
+          ),
+          near
+        );
+        if (of.length)
+          share = middle(
+            "Q",
+            no,
+            row("Q", no, of.join("+")),
+            r.reduce((a, x, j) => a + x * pushed[j], 0)
+          );
+      }
+      /** the most that friction can do to the slip in a step, when it slips at v */
+      const most = (v) => {
+          const mu =
+              s.mus === s.muk
+                ? number(s.muk)
+                : row(
+                    "M",
+                    no,
+                    `${number(s.muk)}+\\frac{${number(+(s.mus - s.muk).toPrecision(12))}}{1+400${v}^{2}}`
+                  ),
+            side = s.both ? `\\operatorname{sign}\\left(${N}\\right)` : "",
+            load = !s.load
+              ? N
+              : s.both
+                ? `\\left|${N}\\right|`
+                : `\\max\\left(0,${N}\\right)`;
+          // friction moves the machine, and so changes the load that makes it
+          return row(
+            "R",
+            no,
+            `\\frac{${h}${gives}\\cdot ${mu}\\cdot ${load}}{${share ? `1+${way}${side}\\cdot ${mu}\\cdot ${share}` : "1"}}`
+          );
+        },
         /**
-         * The velocity after a step. While it slips one way, friction takes `B`. Where it would turn
+         * The slip after a step. While it goes one way, friction takes `B`. Where it would turn
          * round within the step, that share of the step is left in which it holds, or slips back.
          */
         after = (B) => {
-          const V = row(
-            "V",
-            no,
-            `${own}+${W}-\\operatorname{sign}\\left(${own}\\right)${B}`
-          );
+          const V = row("V", no, `${own}+${W}-${way}${B}`);
           return row(
             "V",
             no,
@@ -394,9 +513,9 @@ const Eqs = (() => {
         };
       let end = after(most(own));
       // what depends on the speed is taken in the middle of the step
-      if (s.mus !== s.muk || s.curve)
+      if (s.mus !== s.muk)
         end = after(most(row("V", no, `\\frac{${own}+${end}}{2}`)));
-      const J = row("J", no, `\\frac{${own}+${W}-${end}}{${u[s.i]}}`);
+      const J = row("J", no, `\\frac{${own}+${W}-${end}}{${gives}}`);
       u.forEach((x, k) => (kick[k] += `-${J}${x}`));
     }
     // where the parts are, with a line from each to what it hangs from
@@ -441,9 +560,6 @@ const Eqs = (() => {
         `${names.get(c.q)}=${number(+qs[i].toPrecision(12))}`,
         `${names.get(c.w)}=${number(+ws[i].toPrecision(12))}`,
       ]),
-      smooth = S.dry.length ? E.program({ ...S, dry: [] }) : run,
-      before = new Float64Array(n),
-      clock = run.clock.t,
       step = [
         ...S.coords.flatMap((c, i) => {
           const [a, b, d] = [c.q, c.w, c.z].map((s) => names.get(s));
@@ -453,10 +569,9 @@ const Eqs = (() => {
             `${prev[i]}\\to ${d}`,
           ];
         }),
+        ...lag.map(([old, at]) => `${old}\\to ${at}`),
         `${t}\\to ${t}+${h}`,
       ].join(",");
-    if (smooth !== run) smooth.setTime(clock);
-    smooth.accel(Float64Array.from(qs), Float64Array.from(ws), before);
     const every = plain1(
       Math.min(
         0.002,
@@ -473,6 +588,7 @@ const Eqs = (() => {
         `${t}=${S.drives.length ? number(+clock.toPrecision(12)) : 0}`,
         ...now,
         ...prev.map((s, i) => `${s}=${number(+before[i].toPrecision(12))}`),
+        ...lag.map(([old, , now]) => `${old}=${number(+now.toPrecision(12))}`),
         ...work,
         ...draw,
         `${fresh("S", "tep")}=${step}`,
