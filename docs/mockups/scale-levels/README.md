@@ -32,6 +32,15 @@ equations and clocks, because no single calculation does both; they act on each 
 (water stops at the chamber's wall, the crowd bounces off a solved molecule), and a thing can be handed
 from one to another ("Solve its electrons", "Let it join the crowd", "See its quarks").
 
+**What acts on what (2026-12-25, `sandbox/cross.js`).** On the Atoms plane the crowd, solved molecules and
+lit atoms push each other on the crowd's clock (Lennard-Jones with UFF sizes, and
+$F=\frac{1}{4\pi\varepsilon_{0}}\frac{q_{1}q_{2}}{r^{2}}$ between charges); a solved molecule is moved whole and
+is not turned. Charges beside the quantum line change its potential, and its cloud pulls back. On the Nucleus
+plane every charge of the two engines pushes every other on one shared clock. On the Micro plane the chamber's
+wall is as warm as the water, and the air left inside throws atoms out of the trap; beads and cold atoms do not
+touch. What is put down on the Atoms plane comes in softly over 1 ps, so that it does not shoot its neighbours
+away. The energy and momentum of all this are booked: `node sandbox/check-cross.cjs http://localhost:8765/`.
+
 **Settings are not things (2026-12-22).** Very cold is a temperature, not a level or a part. A gas comes in
 at the room's temperature and has a slider from 1000 K to under a billionth of a kelvin; below its critical
 temperature it becomes one wave by itself. The same was done for every part that was really a setting: one
