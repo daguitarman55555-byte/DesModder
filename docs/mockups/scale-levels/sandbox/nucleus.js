@@ -8,6 +8,9 @@
   const UM = 931.49410242,
     MEM = 0.51099895,
     KE2 = 1.43996448, // e²/4πε₀, MeV·fm
+    // 1/r, and inside half a femtometre what a ball of charge has there: its slope is the force
+    // that kick() gives, or two protons born on one spot would gain energy from nothing
+    over = (r) => (r > 0.5 ? 1 / r : (0.75 - r * r) / 0.25),
     HC = 197.3269804, // ħc, MeV·fm
     FMC = 3.33564095198e-24; // one fm/c in seconds
   const Y = YEAR;
@@ -484,11 +487,10 @@
         for (let j = i + 1; j < list.length; j++)
           if (list[i].Z && list[j].Z)
             U +=
-              (KE2 * list[i].Z * list[j].Z) /
-              Math.max(
-                0.5,
-                Math.hypot(list[i].x - list[j].x, list[i].y - list[j].y)
-              );
+              KE2 *
+              list[i].Z *
+              list[j].Z *
+              over(Math.hypot(list[i].x - list[j].x, list[i].y - list[j].y));
       return U;
     },
     energy() {
@@ -508,8 +510,7 @@
                 (t, p) =>
                   t +
                   (p.Z && o.Z
-                    ? (KE2 * p.Z * o.Z) /
-                      Math.max(0.5, Math.hypot(p.x - o.x, p.y - o.y))
+                    ? KE2 * p.Z * o.Z * over(Math.hypot(p.x - o.x, p.y - o.y))
                     : 0),
                 0
               ),
@@ -625,12 +626,8 @@
                 (o.Z
                   ? KE2 *
                     o.Z *
-                    ((Z1
-                      ? Z1 / Math.max(0.5, Math.hypot(a.x - o.x, a.y - o.y))
-                      : 0) +
-                      (Z2
-                        ? Z2 / Math.max(0.5, Math.hypot(b.x - o.x, b.y - o.y))
-                        : 0))
+                    ((Z1 ? Z1 * over(Math.hypot(a.x - o.x, a.y - o.y)) : 0) +
+                      (Z2 ? Z2 * over(Math.hypot(b.x - o.x, b.y - o.y)) : 0))
                   : 0),
               0
             ),
@@ -868,7 +865,7 @@
               Math.max(0.5, 0.2 * this.nearR(p)) /
                 (Math.hypot(p.px, p.py) / this.En(p) + 1e-12)
             );
-        h = Math.min(left, Math.max(h, T / 3000, 1e-4));
+        h = Math.min(left, Math.max(h, 1e-4));
         this.kick(C, h / 2);
         for (const p of this.b) {
           const E = this.En(p);

@@ -1096,10 +1096,13 @@
           y0 = H2 - 118,
           hh = 56,
           nb = 300,
-          bins = new Array(nb).fill(0);
+          bins = new Array(nb).fill(0),
+          seen = new Array(nb).fill(0);
         for (const l of lams) {
           const u = Math.log(l / lo) / Math.log(hi / lo);
-          if (u >= 0 && u < 1) bins[Math.floor(u * nb)]++;
+          if (!(u >= 0 && u < 1)) continue;
+          bins[Math.floor(u * nb)]++;
+          seen[Math.floor(u * nb)] += l;
         }
         SB.paper(c, x0, y0 - 4, w, hh + 22);
         const m = Math.max(...bins);
@@ -1127,7 +1130,8 @@
           )
             SB.note(
               c,
-              `${SB.si(lo * (hi / lo) ** ((i + 0.5) / nb), "m", 6)}`,
+              // the photons' own wavelength, not the middle of the bar they fell in
+              SB.si(seen[i] / b, "m", 6),
               x0 + (i * w) / nb,
               y0 + 12,
               SB.INK.text,

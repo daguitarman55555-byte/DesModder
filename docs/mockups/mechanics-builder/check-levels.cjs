@@ -143,6 +143,23 @@ const TESTS = {
       ["U235", 7.5909],
     ].map(([k, e]) => [`${k}: B/A`, of(k), e, 0.003]);
   },
+  "nucleus: two protons born on one spot part with the energy they had"() {
+    const N = SB.nucleus;
+    N.runPreset(N.presets[0][1]);
+    N.clear();
+    N.o.auto = false;
+    N.o.warp = 3e-22;
+    N.add("H1", 0, 0);
+    N.add("H1", 0.1, 0);
+    const E = N.energy();
+    N.E0 = E;
+    for (let i = 0; i < 60; i++) N.step(0.03);
+    const [a, b] = N.b;
+    return [
+      ["they flew apart (fm)", +(Math.hypot(a.x - b.x, a.y - b.y) > 5), 1, 0],
+      ["energy (MeV)", N.energy() + N.esc - E, 0, 2e-3],
+    ];
+  },
   "nucleus: a beta decay next to another nucleus keeps the books"() {
     const N = SB.nucleus;
     N.o.auto = false;
