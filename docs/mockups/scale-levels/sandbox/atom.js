@@ -49,6 +49,7 @@
     Ps: { name: "Positronium (e⁺ e⁻)", Z: 1, M: ME, l: ME, col: "#c53030" },
   };
   Object.assign(SPC, SB.more?.atom);
+  SB.oneElectron = SPC; // read by cross.js
   // radial integrals ∫R_nl R_n'l' r³ dr in units of a (universal for every hydrogen-like atom)
   const NMAX = 6,
     RI = {};
@@ -273,7 +274,9 @@
       const out = [],
         S = SPC[at.sp];
       if (!at.n) return out;
-      const [F] = this.fieldAt(at.x, at.y);
+      // the plates' field, and that of the charges which stand near (cross.js)
+      const [ex, ey] = at.near ?? [0, 0],
+        F = Math.hypot(ex, this.fieldAt(at.x, at.y)[0] + ey);
       if (F > (S.Z ** 3 / (16 * at.n ** 4)) * FAU * (this.mu(at.sp) / ME) ** 2)
         out.push({ rate: 1e15, kind: "field" });
       if (S.decay) out.push({ rate: S.decay, kind: "mudecay" });
@@ -371,12 +374,24 @@
         s = Math.sin(ang);
       let best = null;
       for (const b of this.atoms) {
-        if (b === src || !b.n || b.sp !== src.sp) continue;
+        if (b === src || !b.n) continue;
         const dx = b.x - src.x,
           dy = b.y - src.y,
           along = dx * c + dy * s,
           across = Math.abs(-dx * s + dy * c);
         if (along <= 0) continue;
+        // enough energy to free its electron: Kramers' cross-section, as for the catching of one
+        const need = -this.E(b.sp, b.n);
+        if (Ephot > need) {
+          const S = SPC[b.sp],
+            sig =
+              ((7.907e-22 * b.n) / S.Z ** 2) *
+              (ME / this.mu(b.sp)) ** 2 *
+              (need / Ephot) ** 3;
+          if (across < Math.sqrt(sig / Math.PI) && (!best || along < best[1]))
+            best = [b, along, null];
+          continue;
+        }
         for (const u of this.ups(b.sp, b.n, b.l)) {
           const dE = this.E(b.sp, u.n2) - this.E(b.sp, b.n);
           if (Math.abs(dE - Ephot) > 1e-6 * dE) continue;
@@ -391,6 +406,12 @@
       }
       if (best) {
         const [b, , u] = best;
+        if (!u) {
+          this.flashes.push({ x: b.x, y: b.y, ang: 0, t: 0.8, kind: "ion" });
+          this.ionize(b);
+          this.ev.photo = (this.ev.photo ?? 0) + 1;
+          return;
+        }
         this.setState(b, u.n2, u.l2, this.mBranch(b.l, b.m, u.l2));
         this.ev.trapped = (this.ev.trapped ?? 0) + 1;
       }
@@ -1220,7 +1241,7 @@
         ${Object.entries(this.ev ?? {})
           .map(
             ([k, v]) =>
-              `<tr><td>${{ photons: "photons given off", trapped: "photons caught by a neighbour", electrons: "electrons fired", exc: "excited by an electron", ion: "ionised by an electron", rec: "recombined", field: "torn off by the field", ann: "positronium annihilated", mudecay: "muons decayed" }[k] ?? k}</td><td class="num">${v}</td></tr>`
+              `<tr><td>${{ photons: "photons given off", trapped: "photons caught by a neighbour", photo: "electrons freed by a neighbour's light", electrons: "electrons fired", exc: "excited by an electron", ion: "ionised by an electron", rec: "recombined", field: "torn off by the field", ann: "positronium annihilated", mudecay: "muons decayed" }[k] ?? k}</td><td class="num">${v}</td></tr>`
           )
           .join("")}</table>`;
       const at = this.atoms.includes(this.sel) ? this.sel : null;

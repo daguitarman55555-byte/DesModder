@@ -11,7 +11,8 @@
     "o0",
     "more",
     "tray",
-    "still",
+    "guests",
+    "zones",
   ]);
   const LISTS = {
     Float64Array,
@@ -186,7 +187,7 @@
     space: "E0 b disks g gw gwP heat hitAt note rays sel t view",
     beam: "cost decays fac flash nstep parts t things view",
     cells: "Wc boom dsum f lost p spill t touch why",
-    cold: "E0 Nall Nc V0 again bins closed count cv cx di dk dkey dots dr drops ei er fixl flip gun hits img key l left lost mask mkey moving nref ph t things tw vd vkey vort wantBins warmTop",
+    cold: "E0 Nall Nc Twall V0 again struck bins closed count cv cx di dk dkey dots dr drops ei er fixl flip gun hits img key l left lost mask mkey moving nref ph t things tw vd vkey vort wantBins warmTop",
     molecules:
       "B E0 K U a bound cnt count curvePts dt flashAt flashed kappa lookT met mols open owe pres sahaX settle t tick vh vsum walls",
     chem: "atoms held let mols redo seen t",
@@ -206,7 +207,10 @@
       if (SKIP.has(k) || k === "__proto__" || typeof B[k] === "function")
         continue;
       if (!has(key, k) || Object.getOwnPropertyDescriptor(B, k)?.get) continue;
-      const x = val(d.top[k]);
+      let x = val(d.top[k]);
+      // a setting that is newer than the file has its usual value
+      if (k === "o" && B.o0 && kindOf(x) === "object")
+        x = { ...JSON.parse(B.o0), ...x };
       if (B[k] != null && kindOf(x) !== kindOf(B[k])) {
         // nothing where the level starts with something: it keeps what it starts with
         if (kindOf(x) === "nothing" || x === undefined) continue;

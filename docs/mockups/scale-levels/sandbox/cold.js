@@ -21,6 +21,35 @@
     Dy: { name: "Dysprosium-164", m: 163.929181874, a: 90, add: 130.8 },
   };
   Object.assign(SP, SB.more?.cold.species);
+  /*
+   * What the air left in the chamber does. A trapped atom that a stray nitrogen molecule passes is thrown
+   * out of a trap this shallow by almost any push, so the whole cross-section of their attraction
+   * −C₆/r⁶ counts (Massey and Mohr; Landau and Lifshitz: σ = 8.08 (C₆/ħv)^⅖), with C₆ from how easily both
+   * are pulled out of shape (Slater and Kirkwood): α in atomic units and the electrons that answer.
+   */
+  const SOFT = {
+    H: [4.5, 1],
+    He: [316, 1], // the excited atom
+    Li: [164, 1],
+    Na: [163, 1],
+    K: [290, 1],
+    Rb: [319, 1],
+    Cs: [401, 1],
+    Ca: [157, 2],
+    Sr: [197, 2],
+    Cr: [78, 2],
+    Er: [150, 2],
+    Dy: [163, 2],
+    Yb: [139, 2],
+  };
+  /** atoms lost a second, each, in air of P pascal at T kelvin */
+  const strays = (sp, P, T) => {
+    const [a, n] = SOFT[sp.replace(/\d+/, "")] ?? [200, 1],
+      [b, k] = [11.74, 10],
+      c6 = ((1.5 * a * b) / (Math.sqrt(a / n) + Math.sqrt(b / k))) * 9.5734e-80,
+      v = Math.sqrt((8 * KBO * T) / (PI * 28.0134 * U));
+    return (P / (KBO * T)) * 8.08 * (c6 / (HBAR * v)) ** 0.4 * v;
+  };
   const LIGHT = SB.more?.cold.lights ?? {}; // shapes of light made in catalog.js
   const ROOM = 293.15e9; // nK
   /** a temperature in nK, in the unit that suits it */
@@ -178,7 +207,9 @@
       hue: false,
       edge: false,
       watch: false,
+      P: 1e-9, // Pa of air left in the chamber
     },
+    Twall: 293.15, // K: the chamber's wall is as warm as what stands around it (join.js)
     S: 12,
     R: f64(),
     I: f64(),
@@ -322,6 +353,30 @@
       this.l = Math.sqrt(this.D / this.wz);
       this.fixl = false;
       this.again = null;
+      this.struck = 0;
+    },
+    strays() {
+      return strays(this.o.sp, this.o.P, this.Twall);
+    },
+    /** stray molecules of air throw atoms out, one by one, wave and warm gas alike */
+    knocked(h) {
+      if (!this.o.P || this.gun) return;
+      this.struck =
+        (this.struck ?? 0) + this.Nall * -Math.expm1(-this.strays() * h * 1e-3);
+      const n = Math.min(this.Nall, Math.floor(this.struck));
+      if (!n) return;
+      this.struck -= n;
+      const left = 1 - n / this.Nall,
+        s = Math.sqrt(left);
+      this.Nall -= n;
+      this.Nc *= left;
+      this.lost += n;
+      for (let i = 0; i < M; i++) {
+        this.R[i] *= s;
+        this.I[i] *= s;
+      }
+      if (this.Nall < 1) return this.clear();
+      this.E0 = null; // what they took along is not in the gas's books any more
     },
     // ---------------------------------------------------------- the forces from outside
     shows: new WeakMap(),
@@ -655,6 +710,7 @@
         this.potential();
         if (this.Nc > 1) this.renorm((this.Nc = 1));
         this.t += n * h;
+        this.knocked(n * h);
         if (this.gun) this.gun = this.hits = null;
         return;
       }
@@ -702,6 +758,7 @@
         }
       }
       if (n) SB.kept(this, did / n);
+      this.knocked(did * h);
       if (this.gun) this.shoot();
       if (this.again && this.t > this.again[0]) this.again[1]();
     },
@@ -1333,6 +1390,15 @@
           f: (v) => v.toFixed(1) + "°",
         },
         {
+          label: "air left in the chamber",
+          min: 1e-10,
+          max: 1e5,
+          log: true,
+          k: "P",
+          f: (v) =>
+            `${SB.si(v, "Pa")}: an atom stays ${SB.span(1 / strays(this.o.sp, v, this.Twall), 2)}`,
+        },
+        {
           label: "atoms leave at the rim",
           check: true,
           k: "edge",
@@ -1776,7 +1842,7 @@
         );
       }
       if (o.add) h += row("peak ÷ dip of the density", this.contrast());
-      if ((o.edge || o.K3) && !this.gun)
+      if ((o.edge || o.K3 || this.lost) && !this.gun)
         h += row("atoms that left", this.lost.toFixed(0));
       if (this.gun) {
         const lam = (2 * PI * this.D) / this.gun.v,
@@ -1918,6 +1984,11 @@
           o.watch
             ? String.raw`P\left(x\right)=\left|\psi_{1}\right|^{2}+\left|\psi_{2}\right|^{2}`
             : String.raw`P\left(x\right)=\left|\psi_{1}+\psi_{2}\right|^{2},\qquad\Delta x=\frac{\lambda L}{d},\quad\lambda=\frac{h}{mv}`,
+        ]);
+      if (this.Nall && !this.gun)
+        L.push([
+          "Air left in the chamber throws atoms out",
+          String.raw`\frac{dN}{dt}=-\frac{P}{k_{B}T_{\mathrm{wall}}}\sigma vN,\qquad\sigma=8.08\left(\frac{C_{6}}{\hbar v}\right)^{2/5}`,
         ]);
       if (o.add)
         L.push([

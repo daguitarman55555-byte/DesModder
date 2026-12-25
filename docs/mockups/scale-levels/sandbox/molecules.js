@@ -48,6 +48,7 @@
     CH2: { s: 0.395, e: 0.38246, m: 14.027, col: ["#f7fafc", "#4a5568"] },
   };
   Object.assign(AT, SB.more?.molecules.atoms);
+  SB.crowdKinds = AT; // read by cross.js
   const deg = Math.PI / 180;
   const HB = { e: 13.5, r: 0.276, w: 0.085 }; // the arms' bond: depth, length, and how exact it must be
   // energy to take one electron off (eV), and the weights of ion and atom (for Saha's law)
@@ -186,6 +187,17 @@
         return d * v;
     }
   };
+  /** energy of two that meet (Lennard-Jones and Coulomb); push is then −dU/dr ÷ r */
+  let push = 0;
+  function meets(a, b, dx, dy, dz, er) {
+    const s2 = ((a.s + b.s) / 2) ** 2,
+      e = 4 * Math.sqrt(a.e * b.e),
+      r2 = Math.max(dx * dx + dy * dy + dz * dz, 0.36 * s2),
+      s6 = (s2 / r2) ** 3,
+      c = a.q && b.q ? (KCOUL * a.q * b.q) / (Math.sqrt(r2) * er) : 0;
+    push = (6 * e * s6 * (2 * s6 - 1) + c) / r2;
+    return e * s6 * (s6 - 1) + c;
+  }
   const MO = {
     name: "Molecules",
     view: 1.2e-8,
@@ -623,23 +635,34 @@
         B[FX + i] += fx;
         B[FY + i] += fy;
       }
-      // atoms that stand among them, held where they are (join.js): the crowd bounces off
-      for (const q of this.still ?? [])
-        for (let i = 0; i < n; i++) {
-          const dx = B[X + i] - q.x,
-            dy = B[Y + i] - q.y,
-            d2 = dx * dx + dy * dy;
-          if (d2 > 1.44) continue;
-          const T = AT[A[i].t],
-            s2 = ((T.s + q.s) / 2) ** 2,
-            e = 4 * Math.sqrt(T.e * q.e),
-            r2 = Math.max(d2, 0.36 * s2),
-            s6 = (s2 / r2) ** 3,
-            f = (6 * e * s6 * (2 * s6 - 1)) / r2;
-          U += e * s6 * (s6 - 1);
-          B[FX + i] += f * dx;
-          B[FY + i] += f * dy;
+      // solved molecules and lit atoms that move among them (cross.js): each push has its answer
+      const G = this.guests ?? [];
+      for (const g of G) g.fx = g.fy = 0;
+      G.forEach((g, k) => {
+        for (const q of g.sites) {
+          const gx = g.x + q.dx,
+            gy = g.y + q.dy;
+          for (let i = 0; i < n; i++) {
+            const dx = B[X + i] - gx,
+              dy = B[Y + i] - gy;
+            U += meets(AT[A[i].t], q, dx, dy, q.z, er);
+            B[FX + i] += push * dx;
+            B[FY + i] += push * dy;
+            g.fx -= push * dx;
+            g.fy -= push * dy;
+          }
+          for (let l = k + 1; l < G.length; l++)
+            for (const p of G[l].sites) {
+              const dx = G[l].x + p.dx - gx,
+                dy = G[l].y + p.dy - gy;
+              U += meets(p, q, dx, dy, p.z - q.z, er);
+              G[l].fx += push * dx;
+              G[l].fy += push * dy;
+              g.fx -= push * dx;
+              g.fy -= push * dy;
+            }
         }
+      });
       for (let i = 0; i < n; i++) {
         A[i].fx = B[FX + i];
         A[i].fy = B[FY + i];
@@ -710,6 +733,38 @@
             p.fy += f * ny;
           }
         }
+      }
+      for (const m of G)
+        for (const q of m.sites)
+          for (const w of this.walls) {
+            const x = m.x + q.dx,
+              y = m.y + q.dy,
+              [d, qx, qy] = SB.segDist(x, y, w.x1, w.y1, w.x2, w.y2),
+              sw = 0.5 * q.s + 0.05;
+            if (d >= 1.122462 * sw) continue;
+            const dc = Math.max(d, 0.6 * sw),
+              s6 = (sw / dc) ** 6,
+              f = (24 * s6 * (2 * s6 - 1)) / dc;
+            U += 4 * s6 * (s6 - 1) + 1;
+            m.fx += (f * (x - qx)) / (d || 1);
+            m.fy += (f * (y - qy)) / (d || 1);
+            w.F += f;
+          }
+      // field plates of the lit atoms act on every charge between them; the work they do is counted
+      if (this.zones?.length) {
+        const work = (p, x, y, q) => {
+          let f = 0;
+          for (const z of this.zones)
+            if (Math.abs(x - z.x) < z.w / 2 && Math.abs(y - z.y) < z.h / 2)
+              f += q * z.E * VNM;
+          if (this.E0 != null && p.zy !== undefined)
+            this.E0 += 0.5 * (p.zf + f) * (y - p.zy);
+          p.zy = y;
+          p.zf = f;
+          p.fy += f;
+        };
+        for (const p of A) if (AT[p.t].q) work(p, p.x, p.y, AT[p.t].q);
+        for (const m of G) if (m.q) work(m, m.x, m.y, m.q);
       }
       // outside fields
       const g = 9.80665e-15 * 10 ** this.o.gexp;
@@ -1083,7 +1138,8 @@
     step(dtR) {
       this.fine ??= 1; // how much of the usual step a hard moment leaves
       this.dt = 0.002 * this.fine;
-      if (!this.a.length) return;
+      const guests = this.guests ?? [];
+      if (!this.a.length && guests.length < 2) return;
       if (this.flashAt && this.t >= this.flashAt) {
         this.flashAt = 0;
         this.flash();
@@ -1118,7 +1174,15 @@
         const old = bonds
             ? this.a.map((p) => [p.x, p.y, p.vx, p.vy, p.w, p.th])
             : null,
-          lidWas = lid && [lid.v, lid.y1];
+          lidWas = lid && [lid.v, lid.y1],
+          were = guests.map((g) => [g.x, g.y, g.vx, g.vy]);
+        for (const g of guests)
+          if (g.free) {
+            g.vx += (g.fx / g.m) * (h / 2);
+            g.vy += (g.fy / g.m) * (h / 2);
+            g.x += g.vx * h;
+            g.y += g.vy * h;
+          }
         for (const p of this.a) {
           const m = AT[p.t].m;
           p.vx += (p.fx / m) * (h / 2);
@@ -1139,6 +1203,7 @@
         }
         if (bonds && !this.shake(old)) {
           // nothing of this step stands, neither place nor speed nor clock
+          guests.forEach((g, i) => ([g.x, g.y, g.vx, g.vy] = were[i]));
           this.a.forEach((p, i) => {
             const o = old[i];
             [p.x, p.y, p.vx, p.vy] = o;
@@ -1165,6 +1230,23 @@
           p.vy += (p.fy / m) * (h / 2);
           if (p.w !== undefined) p.w += (p.tq / AT[p.t].I) * (h / 2);
         }
+        for (const g of guests)
+          if (g.free) {
+            g.vx += (g.fx / g.m) * (h / 2);
+            g.vy += (g.fy / g.m) * (h / 2);
+            // the water or the heat bath around the crowd is around them too
+            const xi = this.o.implicit
+              ? (6 * Math.PI * 8.9e-4 * g.r * 1e-9 * 1e-12) / (g.m * U)
+              : this.o.thermo
+                ? 1
+                : 0;
+            if (xi) {
+              const c = Math.exp(-xi * h),
+                s = Math.sqrt(((kB * this.o.T) / g.m) * (1 - c * c));
+              g.vx = c * g.vx + s * gauss();
+              g.vy = c * g.vy + s * gauss();
+            }
+          }
         if (lid)
           lid.v +=
             ((lid.F - lid.Pext * 10) / lid.M -
@@ -1262,6 +1344,8 @@
           0.5 * AT[p.t].m * (p.vx * p.vx + p.vy * p.vy) +
           (p.w ? 0.5 * AT[p.t].I * p.w * p.w : 0) +
           (p.in ?? 0);
+      for (const g of this.guests ?? [])
+        if (g.free) K += 0.5 * g.m * (g.vx * g.vx + g.vy * g.vy);
       const lid = this.walls.find((w) => w.piston);
       if (lid) K += 0.5 * lid.M * lid.v * lid.v;
       this.K = K;

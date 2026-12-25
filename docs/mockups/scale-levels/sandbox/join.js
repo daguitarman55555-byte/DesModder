@@ -206,7 +206,10 @@
       move(q, x, y) {
         J.mine = true;
         if (q.frame) q.at = [x - q.grab[0], y - q.grab[1]];
-        else own.E.move(q, x - own.at[0], y - own.at[1]);
+        else {
+          own.E.move(q, x - own.at[0], y - own.at[1]);
+          if (q.V) q.V = [0, 0]; // it is held
+        }
       },
       remove(q) {
         J.mine = true;
@@ -276,14 +279,16 @@
           .filter(([, l]) => !seen.has(l) && seen.add(l));
       },
       clock: () =>
-        J.on.length > 1
+        J.on.length > 1 && !extra.step
           ? "each part has its own clock: see the readings"
           : (J.on[0]?.E.clock() ?? ""),
       // ------------------------------------------------ time and picture
       step(dt) {
         SB.slice = 14 / Math.max(1, J.on.length);
         extra.meet?.(J);
-        for (const e of J.on) e.E.step(dt);
+        if (extra.step) extra.step(J, dt);
+        else for (const e of J.on) e.E.step(dt);
+        extra.after?.(J);
         SB.slice = undefined;
       },
       paint(c, W, H, s) {
@@ -344,6 +349,7 @@
         J.mid = d.mid.map(Number);
         J.home = +d.home;
         J.mine = !!d.mine;
+        J.opened = true;
         J.wide = 0;
         J.sel = null;
         J.camera(clamp(+d.view, ...range));
@@ -415,11 +421,13 @@
     [1.5e-6, 3e-4],
     {
       apart:
-        "The water and the gas do not touch: the gas is in a vacuum, at a temperature of its own. Beads stop at the chamber's wall.",
+        "The water and the gas do not touch: beads stop at the chamber's wall. The wall is as warm as the water, and so is the little air left inside, which throws atoms out of the trap one by one.",
       // water, and what swims in it, stays out of the vacuum
       meet(J) {
         const f = J.by.cold,
           C = J.by.cells;
+        // the water keeps the wall, and the air left behind it, at its own temperature
+        f.E.Twall = J.on.includes(C) ? C.E.Tat(...f.at) : 293.15;
         if (!J.on.includes(f) || !J.on.includes(C)) return;
         const r = (f.E.S * 1e-6) / 2;
         for (const q of C.E.p) {
@@ -449,16 +457,6 @@
   );
 
   // ------------------------------------------------------------------ nanometres
-  // Rappé's universal force field: distance of least energy (Å) and depth (kcal/mol), H to Kr
-  const UFF =
-    "2.886 .044 2.362 .056 2.451 .025 2.745 .085 4.083 .18 3.851 .105 3.66 .069 3.5 .06 3.364 .05 3.243 .042 2.983 .03 3.021 .111 4.499 .505 4.295 .402 4.147 .305 4.035 .274 3.947 .227 3.868 .185 3.812 .035 3.399 .238 3.295 .019 3.175 .017 3.144 .016 3.023 .015 2.961 .013 2.912 .013 2.872 .014 2.834 .015 3.495 .005 2.763 .124 4.383 .415 4.28 .379 4.23 .309 4.205 .291 4.189 .251 4.141 .22"
-      .split(" ")
-      .map(Number);
-  /** an atom's size σ (nm) and depth ε (kJ/mol) as the crowd feels it */
-  const lj = (Z) => {
-    const i = 2 * (Math.min(Z, 36) - 1);
-    return { s: (UFF[i] / 2 ** (1 / 6)) * 0.1, e: UFF[i + 1] * 4.184 };
-  };
   const plainDigits = (t) =>
     String(t).replace(/[₀-₉]/g, (d) => "₀₁₂₃₄₅₆₇₈₉".indexOf(d));
   /** H2O → [H, H, O]; null when it is not a formula of known elements */
@@ -472,6 +470,19 @@
     }
     return out;
   }
+  /** the speed of some of the crowd's atoms as one, nm/ps */
+  const flight = (at) => {
+    let m = 0,
+      x = 0,
+      y = 0;
+    for (const p of at) {
+      const w = SB.crowdKinds[p.t].m;
+      m += w;
+      x += w * p.vx;
+      y += w * p.vy;
+    }
+    return [x / m, y / m];
+  };
   const crowdKey = (m) => {
     const want = atomsOf(plainDigits(m.name))?.sort().join();
     return (
@@ -500,36 +511,11 @@
     [1.5e-10, 6e-8],
     {
       apart:
-        "The crowd bounces off the atoms whose electrons are solved. Light and electron beams act on the atoms made for them, and the wave has its own line.",
-      meet(J) {
-        const M = J.by.molecules.E,
-          still = [];
-        if (J.on.includes(J.by.molecules)) {
-          if (J.on.includes(J.by.chem)) {
-            const C = J.by.chem.E;
-            for (const m of C.mols)
-              for (const a of m.atoms) {
-                const [x, y] = C.onScreen(a, m);
-                still.push({ x: x * 1e9, y: y * 1e9, ...lj(a.Z) });
-              }
-          }
-          if (J.on.includes(J.by.atom))
-            for (const a of J.by.atom.E.atoms)
-              if (["H", "D", "T"].includes(a.sp))
-                still.push({ x: a.x * 1e9, y: a.y * 1e9, ...lj(1) });
-        }
-        const is = still
-          .map((q) => `${q.x.toFixed(4)},${q.y.toFixed(4)}`)
-          .join();
-        if (is !== J.stillWas) {
-          // someone moved a wall of the crowd's world: its energy is counted from here
-          J.stillWas = is;
-          M.E0 = null;
-        }
-        M.still = still.length ? still : null;
-      },
+        "The crowd's molecules push solved molecules and lit atoms, and are pushed back, on the crowd's clock; charges act on charges. An atom's light keeps its own, much slower clock. The wave has its own line.",
+      meet: (J) => SB.cross.atoms.before(J),
+      after: (J) => SB.cross.atoms.after(J),
       eqs: (J) =>
-        J.by.molecules.E.still && J.on.length > 1
+        J.bodies?.length && J.on.includes(J.by.molecules)
           ? [
               [
                 "The crowd meets a solved atom",
@@ -549,7 +535,8 @@
                 const at = q.idx.map((i) => ({ ...M.E.a[i] })),
                   x0 = at.reduce((t, p) => t + p.x, 0) / at.length,
                   y0 = at.reduce((t, p) => t + p.y, 0) / at.length,
-                  sites = at.map((p) => p.t.replace(/(w|at)$/, ""));
+                  sites = at.map((p) => p.t.replace(/(w|at)$/, "")),
+                  V = flight(at);
                 J.use(C);
                 M.E.remove(q);
                 let first;
@@ -579,6 +566,7 @@
                     );
                   });
                 }
+                for (const a of C.E.molOf(first)?.atoms ?? []) a.V ??= V;
                 J.choose(C, first);
               },
             },
@@ -596,7 +584,16 @@
                 const [x, y] = C.E.onScreen(q, m);
                 J.use(M);
                 for (const a of [...m.atoms]) C.E.remove(a);
+                const n = M.E.a.length;
                 M.E.place(is, x, y, 0, 0, false);
+                // it goes on as it flew
+                const own = M.E.a.slice(n),
+                  was = flight(own);
+                if (q.V)
+                  for (const p of own) {
+                    p.vx += q.V[0] - was[0];
+                    p.vy += q.V[1] - was[1];
+                  }
                 J.choose(M, null);
               },
             });
@@ -607,7 +604,9 @@
                 const [x, y] = C.E.onScreen(q, m);
                 J.use(A);
                 C.E.remove(q);
-                J.choose(A, A.E.newAtom("H", x, y));
+                const a = A.E.newAtom("H", x, y);
+                Object.assign(a, { V: q.V, stay: true });
+                J.choose(A, a);
               },
             });
           return out;
@@ -620,6 +619,7 @@
                 J.use(C);
                 const a = C.E.place("H", q.x, q.y);
                 if (typeof a === "string") return;
+                a.V = q.V;
                 A.E.remove(q);
                 J.choose(C, a);
               },
@@ -669,7 +669,17 @@
     [2e-15, 6e-12],
     {
       apart:
-        "A proton or neutron made of quarks that comes within the nuclear force's reach of a nucleus becomes one of the nuclei's particles, with the same momentum.",
+        "A proton or neutron made of quarks that comes within the nuclear force's reach of a nucleus becomes one of the nuclei's particles, with the same momentum. All of them share one clock, and every charge pushes every other.",
+      step: (J, dt) => SB.cross.nuclei.step(J, dt),
+      eqs: (J) =>
+        J.on.includes(J.by.quark) && J.on.length > 1
+          ? [
+              [
+                "Every two charges, a nucleus and an electron alike",
+                String.raw`F=\frac{q_{1}q_{2}}{4\pi\varepsilon_{0}r^{2}}`,
+              ],
+            ]
+          : [],
       meet(J) {
         const N = J.by.nucleus,
           K = J.by.quark;

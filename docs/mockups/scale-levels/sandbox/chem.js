@@ -33,6 +33,7 @@
     232.04, 231.04, 238.03, 237, 244, 243, 247, 247, 251, 252, 257, 258, 259,
     262,
   ];
+  SB.chemMass = MASS; // read by cross.js
   const kind = (Z) => {
     if ([2, 10, 18, 36, 54, 86].includes(Z)) return "Noble gases";
     if ([3, 11, 19, 37, 55, 87].includes(Z)) return "Alkali metals";
@@ -237,6 +238,8 @@
       this.regroup();
       return a;
     },
+    /** how near two atoms must be to feel each other's electrons, in Bohr radii */
+    reach: (Z1, Z2) => 1.75 * (radius(Z1) + radius(Z2)) + 0.6,
     /** atoms within reach of each other are one problem */
     regroup() {
       const home = new Map(
@@ -253,7 +256,7 @@
             if (
               Math.hypot(g[i].x - b.x, g[i].y - b.y, g[i].z - b.z) <
               // once together, they are let go only when well apart
-              (1.75 * (radius(g[i].Z) + radius(b.Z)) + 0.6) *
+              this.reach(g[i].Z, b.Z) *
                 (home.get(g[i]) === home.get(b) && home.get(b) ? 1.45 : 1)
             ) {
               g.push(b);
