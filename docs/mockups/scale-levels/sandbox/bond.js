@@ -272,6 +272,7 @@
         const v = this.lay(p);
         for (let i = 0; i < N; i++) this.V[i] += v[i];
       }
+      if (this.from) for (let i = 0; i < N; i++) this.V[i] += this.from[i];
       /*
        * Absorbers: the box edges always, and any absorber pieces. At the edges it is Manolopoulos's
        * layer (J. Chem. Phys. 117, 9552, 2002): it grows without limit at the edge itself, so no
@@ -315,9 +316,53 @@
         this.kc[j] = Math.cos(ph);
         this.ks[j] = Math.sin(ph);
       }
-      this.vc = Float64Array.from(this.V, (v) => Math.cos((-v * dt) / 2));
-      this.vs = Float64Array.from(this.V, (v) => Math.sin((-v * dt) / 2));
+      this.turns();
       this.wa = Float64Array.from(this.W, (w) => Math.exp((-w * dt) / 2));
+    },
+    /** how far each point's phase turns in half a step */
+    turns() {
+      const h = -this.dt / 2;
+      this.vc = Float64Array.from(this.V, (v) => Math.cos(v * h));
+      this.vs = Float64Array.from(this.V, (v) => Math.sin(v * h));
+    },
+    /** the charge of what runs on the line, in e */
+    charge() {
+      return { e: -1, mu: -1, p: 1, n: 0 }[this.o.mass];
+    },
+    /**
+     * Charges that stand beside the line (cross.js) add their Coulomb energy to V, softened as the
+     * line's own soft atom is: all = [x, y, z, charge], in a₀ from the middle of the line.
+     */
+    beside(all) {
+      if (!this.x) this.grid();
+      const q = this.charge(),
+        was = this.from;
+      if (!q || !all.length) {
+        if (!was) return;
+        this.from = null;
+        return this.build();
+      }
+      // smooth on the scale of a₀: worked out at every eighth point, straight in between
+      const K = 8,
+        n = N / K,
+        c = new Float64Array(n + 1);
+      for (let i = 0; i <= n; i++) {
+        const x = this.x[0] + i * K * this.dx;
+        for (const [X, Y, Z, Q] of all)
+          c[i] += (q * Q) / Math.sqrt((x - X) ** 2 + Y * Y + Z * Z + 2);
+      }
+      if (was && c.every((v, i) => Math.abs(v - this.fromC?.[i]) < 1e-7))
+        return;
+      this.fromC = c;
+      this.from = Float64Array.from({ length: N }, (_, i) => {
+        const j = Math.floor(i / K),
+          f = i / K - j;
+        return c[j] * (1 - f) + c[j + 1] * f;
+      });
+      for (let i = 0; i < N; i++)
+        this.V[i] += this.from[i] - (was ? was[i] : 0);
+      this.eig = null;
+      this.turns();
     },
     halfV() {
       const { re, im, vc, vs, wa, side } = this;

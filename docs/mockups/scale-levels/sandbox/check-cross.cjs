@@ -160,6 +160,42 @@ const TESTS = {
       ["and it is in one place only", atom.E.atoms.length, 0, 0],
     ];
   },
+  "an ion beside the line pulls the electron on it, and is pulled back"() {
+    const J = fresh("atoms"),
+      { molecules, bond } = J.by;
+    J.use(molecules);
+    J.use(bond);
+    bond.at = [0, 0];
+    const M = molecules.E,
+      B = bond.E;
+    B.addPacket(0, 0.2, 0, 1);
+    M.place("Na", 0, 1e-9, 0, 0, false);
+    Object.assign(M.a[0], { vx: 0, vy: 0 });
+    M.E0 = null;
+    J.step(0);
+    const mid = B.V[1024],
+      a = 1 / 0.0529177210903;
+    // the ion's pull is the mean of e²r/(r² + 2a₀²)^{3/2} over the wave
+    let f = 0,
+      n = 0;
+    for (let i = 0; i < 2048; i++) {
+      const p = B.re[i] ** 2 + B.im[i] ** 2;
+      n += p;
+      f += (p * 138.935458) / ((B.x[i] / a) ** 2 + 1 + 2 / a ** 2) ** 1.5;
+    }
+    J.on.splice(J.on.indexOf(molecules), 1);
+    J.step(0);
+    return [
+      [
+        "energy of the electron there, hartree",
+        mid,
+        -1 / Math.sqrt(a * a + 2),
+        1e-6,
+      ],
+      ["pull on the ion, kJ/mol/nm", -M.a[0].fy / (f / n), 1, 0.01],
+      ["nothing left when the ion is gone", B.V[1024], 0, 1e-12],
+    ];
+  },
   "light with enough energy frees a neighbour's electron"() {
     const J = fresh("atoms"),
       { atom } = J.by;

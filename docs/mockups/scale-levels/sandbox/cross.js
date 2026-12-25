@@ -115,13 +115,50 @@
       ].join()
     ).join(";") + JSON.stringify(Z);
 
-  /** the push of every charge near a one-electron atom, V/m: enough of it frees the electron */
-  function fieldNear(J) {
-    const { molecules, atom } = J.by,
-      M = molecules.E,
-      on = J.on.includes(molecules),
+  /** the particle on its line as the others feel it: its charge spread as |ψ|², held to the line */
+  function ofWave(J) {
+    const e = J.by.bond,
+      B = e.E,
+      q = B.charge(),
+      S = 32;
+    if (!q || !B.re) return null;
+    const n = B.re.length / S,
+      sites = [];
+    for (let i = 0; i < S; i++) {
+      let p = 0;
+      for (let j = i * n; j < (i + 1) * n; j++)
+        p += B.re[j] ** 2 + B.im[j] ** 2;
+      p *= B.dx * q;
+      if (Math.abs(p) > 1e-4)
+        sites.push({
+          dx: (B.x[0] + (i + 0.5) * n * B.dx) * BOHR * 1e9,
+          dy: 0,
+          z: 0,
+          s: 0,
+          e: 0,
+          q: p,
+          soft: 2 * (BOHR * 1e9) ** 2,
+        });
+    }
+    return {
+      m: 1,
+      x: e.at[0] * 1e9,
+      y: e.at[1] * 1e9,
+      vx: 0,
+      vy: 0,
+      r: 0,
+      q: 0,
+      free: false,
+      wave: true,
+      sites,
+      back() {},
+    };
+  }
+  /** every charge of the plane but the quantum particle's: where (nm), how much, whose; er: how much water weakens it */
+  function sources(J) {
+    const M = J.by.molecules.E,
+      on = J.on.includes(J.by.molecules),
       er = on && M.o.implicit ? 78.4 : 1,
-      K = ((KC / VNM) * 1e9) / er,
       all = [];
     if (on)
       for (const p of M.a) {
@@ -129,8 +166,15 @@
         if (q) all.push([p.x, p.y, 0, q]);
       }
     for (const g of J.bodies)
-      for (const s of g.sites)
-        if (s.q) all.push([g.x + s.dx, g.y + s.dy, s.z, s.q, g]);
+      if (!g.wave)
+        for (const s of g.sites)
+          if (s.q) all.push([g.x + s.dx, g.y + s.dy, s.z, s.q, g]);
+    return { all, er };
+  }
+  /** the push of every charge near a one-electron atom, V/m: enough of it frees the electron */
+  function fieldNear(J) {
+    const { all, er } = sources(J),
+      K = ((KC / VNM) * 1e9) / er;
     J.bodies.forEach((g) => {
       if (!g.atom) return;
       let ex = 0,
@@ -151,7 +195,7 @@
 
   const atoms = {
     before(J) {
-      const { molecules, chem, atom } = J.by,
+      const { molecules, chem, atom, bond } = J.by,
         M = molecules.E,
         C = chem.E,
         A = atom.E,
@@ -177,6 +221,10 @@
           if (g) G.push(Object.assign(g, { atom: a }));
           else delete a.near;
         }
+      if (J.on.includes(bond)) {
+        const w = ofWave(J);
+        if (w) G.push(w);
+      }
       J.bodies = G;
       if (crowd) {
         const Z = J.on.includes(atom)
@@ -209,6 +257,18 @@
         for (const g of J.bodies) [g.x0, g.y0] = [g.x, g.y];
       }
       if (J.on.includes(atom)) fieldNear(J);
+      if (J.on.includes(bond)) {
+        const { all, er } = sources(J),
+          a = BOHR * 1e9;
+        bond.E.beside(
+          all.map(([x, y, z, q]) => [
+            (x - bond.at[0] * 1e9) / a,
+            (y - bond.at[1] * 1e9) / a,
+            z / a,
+            q / er,
+          ])
+        );
+      }
     },
     after(J) {
       if (!J.on.includes(J.by.molecules)) return;

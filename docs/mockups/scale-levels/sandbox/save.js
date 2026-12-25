@@ -13,6 +13,8 @@
     "tray",
     "guests",
     "zones",
+    "from",
+    "fromC",
   ]);
   const LISTS = {
     Float64Array,

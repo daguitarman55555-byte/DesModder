@@ -511,7 +511,7 @@
     [1.5e-10, 6e-8],
     {
       apart:
-        "The crowd's molecules push solved molecules and lit atoms, and are pushed back, on the crowd's clock; charges act on charges. An atom's light keeps its own, much slower clock. The wave has its own line.",
+        "The crowd's molecules push solved molecules and lit atoms, and are pushed back, on the crowd's clock; charges act on charges. An atom's light keeps its own, much slower clock. The wave keeps to its own line, but charges beside it change its potential, and it pulls on them.",
       meet: (J) => SB.cross.atoms.before(J),
       after: (J) => SB.cross.atoms.after(J),
       eqs: (J) =>

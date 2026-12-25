@@ -192,10 +192,14 @@
   function meets(a, b, dx, dy, dz, er) {
     const s2 = ((a.s + b.s) / 2) ** 2,
       e = 4 * Math.sqrt(a.e * b.e),
-      r2 = Math.max(dx * dx + dy * dy + dz * dz, 0.36 * s2),
+      d2 = dx * dx + dy * dy + dz * dz,
+      r2 = Math.max(d2, 0.36 * s2),
       s6 = (s2 / r2) ** 3,
-      c = a.q && b.q ? (KCOUL * a.q * b.q) / (Math.sqrt(r2) * er) : 0;
-    push = (6 * e * s6 * (2 * s6 - 1) + c) / r2;
+      // a quantum particle is a cloud, not a point: soft is the square of its size
+      soft = (a.soft ?? 0) + (b.soft ?? 0),
+      c2 = soft ? d2 + soft : r2,
+      c = a.q && b.q ? (KCOUL * a.q * b.q) / (Math.sqrt(c2) * er) : 0;
+    push = (6 * e * s6 * (2 * s6 - 1)) / r2 + c / c2;
     return e * s6 * (s6 - 1) + c;
   }
   const MO = {
