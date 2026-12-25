@@ -313,6 +313,20 @@ const is = (name, seen, answer, within) => {
       out.blown = ckt.comps[0].S.tree.v[0] - (20 * k * T) / (1 + k * T);
       g = was;
       setAir(0, 0);
+      // a ball in air falls into an empty tub: the air that goes along with it is stopped too
+      clearAll();
+      setAir(1.2, 0);
+      ball(-0.4, 1.4, 0, 2);
+      put({
+        id: "c1",
+        type: "tub",
+        props: { w: 14, h: 6, full: 0, deep: 30, a: 2 },
+      });
+      const books = () => energyNow() - Win + Wloss,
+        held = books();
+      run(1.5);
+      out.thud = books() - held;
+      setAir(0, 0);
       // a coil spring whose ends hold nothing falls as one thing
       clearAll();
       put(
@@ -345,6 +359,7 @@ const is = (name, seen, answer, within) => {
     is("a deleted block pushes no more, m/s", met.gone, 0, 1e-12);
     is("a ball rolls down 30°, m/s²", met.roll, (9.81 * 5) / 14, 0.004);
     is("  with every joule told", met.balance, 0, 1e-9);
+    is("a ball in air falls into a tub: its books, J", met.thud, 0, 1e-8);
     is("a soft block on it keeps its width, m", met.wide, 1, 0.08);
     is("  and lies on top, m", met.low, 0.1, 0.004);
     is("a ball goes along a track, m", +(met.track[0] > -1), 1, 0);

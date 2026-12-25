@@ -140,7 +140,7 @@ const Meet = (() => {
           V,
           s: Math.cbrt((3 * V) / 4 / PI), // as wide as it is for what flows past
           // what the board's air has to do with it (engine.ts goes by the size it draws)
-          Va: p.mat ? (4 / 3) * PI * r ** 3 : 0,
+          Va: p.mat || p.type === "ball" ? (4 / 3) * PI * r ** 3 : 0,
           mat,
           free: ix >= 0 && iy >= 0 && !sys.locked.length ? [ix, iy] : null,
           turn: free ? coordIndex(id, "turn") : -1,
