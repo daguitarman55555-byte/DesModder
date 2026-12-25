@@ -686,6 +686,28 @@ can give its coil no more volts than they bring, and it draws the watts the coil
 takes (3.2 W to hold still). At 24 V it catches the magnet from 18 mm, at 12 V from
 22 mm, at 7 V only from 29 mm, one below where it holds.
 
+### Parts of one kind and those of another (`mutual.js`, `check-mutual.cjs`)
+
+Coils, magnets on machines, levitation benches, domes and beam chambers act on one
+another by their fields. Distances are true ones: a bench or a chamber is drawn
+larger, but a centimetre in it counts as a centimetre from its middle on.
+
+- A magnet by a coil: λ = m·b, with b the coil's field for an ampere. The push is
+  i ∂λ/∂q and the voltage dλ/dt, so what the swing loses the wire's heat gains
+  (0.01 % over 3 s). Iron is drawn to a coil whichever way its current goes.
+- A bench's magnet feels all that is outside and pulls back on the machines'
+  magnets. A field past 100(1 − T/T_c)^1.5 T ends the superconductor.
+- A vacuum chamber is a place with a pressure, which a pump keeps and which can be
+  let up to that of the room. Its gas slows a beam (Bethe), turns it (screened
+  Rutherford) and stops slow particles. Steel walls keep electric fields and light
+  out, glass lets them in, both let magnetic fields through. What the beam brings
+  warms the wall, the wall the room, and a hot enough wall melts and lets air in.
+
+Limits: the chamber still has its own slow clock and its beam cannot leave it.
+Balls pass through it. Fields that lie in the page push a beam out of the page,
+which is only given as a reading. The beam does not push back on what bends it
+(about 10⁻¹⁰ N for a microampere).
+
 ## Materials, breaking and short circuits (2026-12-22)
 
 `matter.ts` holds a table of measured properties (metals, alloys, brittle solids,

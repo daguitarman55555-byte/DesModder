@@ -1932,7 +1932,8 @@ const Circuit = (() => {
               case "inductor": {
                 const { L, r } = c.props,
                   k = 1 + (dh * r) / L;
-                G(a, b, dh / L / k, y / k);
+                // a magnet that moves near it drives a voltage of its own (mutual.js)
+                G(a, b, dh / L / k, (y - (dh * (S.emf ?? 0)) / L) / k);
                 break;
               }
               case "motor":
@@ -2528,7 +2529,7 @@ const Circuit = (() => {
           if (c.type === "capacitor") S.yn = y1(c);
           else {
             const [w0, s] = p.K ? this.shaft(c, dh) : [0, 0],
-              e = p.K ? p.K * w0 : 0,
+              e = p.K ? p.K * w0 : (S.emf ?? 0),
               R = (p.R ?? p.r ?? 0) + (p.K ? p.K * p.K * s : 0);
             S.yn = (a + (dh * (this.v(c) - e)) / p.L) / (1 + (dh * R) / p.L);
             if (S.own) S.omn = w0 + s * p.K * S.yn;
@@ -2661,6 +2662,8 @@ const Circuit = (() => {
         this.P1 = this.power();
         this.book(first ? h : D * h);
         this.settle();
+        // to a magnet that moves by a coil: its voltage holds for a step, so the mean current counts
+        for (const { S } of dyn) if (S.emf) this.W[2] += S.emf * S.bar * h;
       }
       this.after(h);
       if (this.warm.length) this.heatBars(h);

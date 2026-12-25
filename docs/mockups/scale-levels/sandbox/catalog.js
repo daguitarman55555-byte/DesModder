@@ -553,6 +553,94 @@ SB.more = (() => {
       pp,
     };
   };
+  /*
+   * Thin or thick gas in the whole of a chamber: { n: molecules a m³, rho: g/cm³ }, taken as nitrogen's
+   * atoms. A fast charge loses energy to its electrons by Bethe's law and is turned by its nuclei, whose
+   * charge the electrons hide from afar (Wentzel). Turns are drawn one by one, but for the many that are
+   * too small to matter singly: their sum is a normal spread. So the same few lines hold from a single
+   * hit in a poor vacuum to thousands in open air. A slow one (an electron under 500 eV, an ion slower
+   * than the electrons of an atom) is lost at its first hit: scattered at any angle, or neutral.
+   */
+  const gas = (() => {
+    const Z = 7,
+      SLOW = 1e-19, // m²: a molecule, as a slow charge meets it
+      ORBIT = 2.1877e6, // m/s
+      AIR = { ZA: 0.49919, I: 85.7 },
+      TF = 0.8853 * 5.29177e-11 * Z ** (-1 / 3), // m: how far out the nucleus is hidden
+      HBAR = 1.054571817e-34;
+    const look = (p) => {
+      const mc = p.m * C,
+        pp = Math.hypot(p.px, p.py),
+        gam = Math.sqrt(1 + (pp / mc) ** 2),
+        v = pp / (gam * p.m),
+        K = (pp * pp) / (p.m * (gam + 1));
+      return { pp, v, K, slow: p.m < 1e-29 ? K < 500 * QE : v < ORBIT };
+    };
+    /** the screening A, and σ for a turn with s = sin²(θ/2) above c: πa²(1/(c + A) − 1/(1 + A)) */
+    const turn = (p, { pp, v }) => {
+      const a2 =
+          (Z * (Z + 1) * ((p.q / QE) * KC * QE * QE) ** 2) / (pp * v) ** 2,
+        born = (Z * Math.abs(p.q / QE)) / (137.036 * (v / C)),
+        A = ((HBAR / (pp * TF)) ** 2 * (1.13 + 3.76 * born ** 2)) / 4;
+      return { a2, A };
+    };
+    return {
+      look,
+      turn,
+      /** metres between two hits */
+      free(p, g) {
+        const at = look(p);
+        if (at.slow) return 1 / (g.n * SLOW);
+        const { a2, A } = turn(p, at);
+        return (A * (1 + A)) / (2 * g.n * Math.PI * a2);
+      },
+      /** a step loses at most a fiftieth of the energy, and turns by about a tenth at most */
+      step(p, g) {
+        const at = look(p);
+        if (!(at.v > 0)) return Infinity;
+        if (at.slow) return 0.1 / (g.n * SLOW * at.v);
+        const { S } = bethe(p, { ...AIR, rho: g.rho }),
+          { a2, A } = turn(p, at),
+          bend = 8 * Math.PI * g.n * a2 * Math.log(1 + 1 / A);
+        return Math.min((0.02 * at.K) / S, 0.01 / bend) / at.v;
+      },
+      /** what it meets in h seconds; gives the joules it left in the gas */
+      meet(p, h, g) {
+        const at = look(p),
+          way = at.v * h;
+        if (!(way > 0)) return 0;
+        if (at.slow) {
+          if (Math.random() < -Math.expm1(-g.n * SLOW * way)) p.dead = true;
+          return 0; // its energy goes where it stops
+        }
+        const { S } = bethe(p, { ...AIR, rho: g.rho }),
+          K = Math.max(0.5 * at.K, at.K - S * way),
+          k = Math.sqrt(K * K + 2 * K * p.m * C * C) / C / at.pp,
+          { a2, A } = turn(p, at),
+          // atoms are two a molecule
+          M = 2 * g.n * way * Math.PI * a2,
+          // about three turns in a step are drawn singly; if there are fewer in all, every one
+          cut = Math.min(1, Math.max(0, M / 3 - A)),
+          many = M * (1 / (cut + A) - 1 / (1 + A)),
+          // the mean square turn of the rest, half of it in the plane
+          rest = cut ? 4 * M * (Math.log(1 + cut / A) - cut / (cut + A)) : 0;
+        let th = rest ? Math.sqrt(rest / 2) * gauss() : 0;
+        for (let left = many - SB.expo(); left > 0; left -= SB.expo()) {
+          const lo = 1 / (cut + A),
+            s = 1 / (lo - Math.random() * (lo - 1 / (1 + A))) - A,
+            full = 2 * Math.asin(Math.sqrt(Math.min(1, Math.max(0, s))));
+          th += Math.atan2(
+            Math.sin(full) * Math.cos(2 * Math.PI * Math.random()),
+            Math.cos(full)
+          );
+        }
+        const c = k * Math.cos(th),
+          s = k * Math.sin(th);
+        [p.px, p.py] = [c * p.px - s * p.py, s * p.px + c * p.py];
+        return at.K - K;
+      },
+    };
+  })();
   // density g/cm³, Z/A, mean excitation energy eV (NIST)
   const MATTER = {
     air: { name: "air", rho: 1.20479e-3, ZA: 0.49919, I: 85.7 },
@@ -1868,6 +1956,7 @@ SB.more = (() => {
 
   return {
     space,
+    gas,
     beam: { species, fields, foils },
     cells: { things, tools },
     cold: { species: species2, lights },

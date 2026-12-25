@@ -8,9 +8,15 @@ const Fields = (() => {
     CORE2 = 0.05 ** 2; // m²: a source is not a point, here or in the motion
   /**
    * charges: [x, y, q] · magnets: {r: [x, y], m: [mx, my]} · even: [Ex, Ey, Bz], the same everywhere.
-   * Gives [Ex, Ey, Bx, By, Bz]; the magnets lie in the plane, so theirs has no part out of it.
+   * poles: [x, y, strength in A·m, half width], the ends of a coil that carries current; ends: [x, y, m],
+   * magnets that stand upright in the page, seen end-on.
+   * Gives [Ex, Ey, Bx, By, Bz]; magnets and coils lie in the plane, so theirs has no part out of it.
    */
-  function sum({ charges = [], magnets = [], even = [0, 0, 0] }, x, y) {
+  function sum(
+    { charges = [], magnets = [], poles = [], ends = [], even = [0, 0, 0] },
+    x,
+    y
+  ) {
     let [Ex, Ey, Bz] = even,
       Bx = 0,
       By = 0;
@@ -31,10 +37,22 @@ const Fields = (() => {
       Bx += k * (along * dx - m[0] * s);
       By += k * (along * dy - m[1] * s);
     }
+    for (const [a, b, m, r] of poles) {
+      const dx = x - a,
+        dy = y - b,
+        s = dx * dx + dy * dy + r * r,
+        k = (1e-7 * m) / (s * Math.sqrt(s));
+      Bx += k * dx;
+      By += k * dy;
+    }
+    for (const [a, b, m] of ends) {
+      const s = (x - a) ** 2 + (y - b) ** 2 + CORE2;
+      Bz -= (1e-7 * m) / (s * Math.sqrt(s));
+    }
     return [Ex, Ey, Bx, By, Bz];
   }
-  /** what there is on the sheet now to make a field */
-  function sources() {
+  /** what there is on the sheet now to make a field; `but`: a part that is left out, for what it feels itself */
+  function sources(but) {
     const even = [0, 0, 0],
       charges = [];
     for (const p of parts)
@@ -46,7 +64,14 @@ const Fields = (() => {
         const r = posOf(p.parent);
         if (r) charges.push([...r, p.props.q]);
       }
-    return { charges, even, magnets: N.n ? P.moments(q) : [] };
+    const more = Mutual.sources(but);
+    return {
+      charges: [...charges, ...more.charges],
+      even,
+      magnets: [...(N.n ? P.moments(q) : []), ...more.magnets],
+      poles: more.poles,
+      ends: more.ends,
+    };
   }
   /** a tank of water or a tub of any liquid: {walls, top, rho} */
   function vessel(c) {
@@ -88,19 +113,20 @@ const Fields = (() => {
         ["Ex", "electric field x", "V/m", at((v) => v[0])],
         ["Ey", "electric field y", "V/m", at((v) => v[1])]
       );
-    if (S.magnets.length || S.even[2])
+    const near = S.magnets.length || S.poles.length;
+    if (near || S.even[2] || S.ends.length)
       out.push([
         "B",
         "magnetic field",
         "T",
         at((v) => Math.hypot(v[2], v[3], v[4])),
       ]);
-    if (S.magnets.length)
+    if (near)
       out.push(
         ["Bx", "magnetic field x", "T", at((v) => v[2])],
         ["By", "magnetic field y", "T", at((v) => v[3])]
       );
-    if (S.even[2])
+    if (S.even[2] || S.ends.length)
       out.push(["Bz", "magnetic field out of the page", "T", at((v) => v[4])]);
     const wind = () => {
       const [u, v] = Room.flow(x, y);
@@ -121,6 +147,6 @@ const Fields = (() => {
       [Bx, By, "#2c5aa0"],
     ].filter(([a, b]) => Math.hypot(a, b) > 0);
   }
-  return { sum, offers, arrows };
+  return { sum, sources, offers, arrows };
 })();
 if (typeof module !== "undefined") module.exports = Fields;

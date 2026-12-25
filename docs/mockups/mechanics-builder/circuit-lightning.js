@@ -64,7 +64,12 @@ function strikeable() {
         if (at) out.push([at[0], at[1], 0.16, p]);
       }
   for (const c of ckt.comps)
-    if (c.type === "spike") {
+    if (c.type === "vacuum" && c.props.wall !== "glass") {
+      // the steel lid of a chamber, which stands on the earth
+      const [hx, hy] = Vacuum.BOX;
+      for (let i = -hx; i <= hx; i++)
+        out.push([c.x + i * ckt.u, c.y + hy * ckt.u, 0.15, c]);
+    } else if (c.type === "spike") {
       const [dx, dy] = turned(c, [0, 1.6]),
         [ex, ey] = turned(c, [0, -2]);
       for (let k = 0; k <= 8; k++)
