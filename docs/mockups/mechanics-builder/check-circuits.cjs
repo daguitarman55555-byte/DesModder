@@ -67,8 +67,10 @@ const is = (name, right, ...seen) => {
       rewire();
       playing = true;
       syncPlay();
+      window.t0 = ckt.board.t;
     });
-    await wait(900);
+    // by the circuit's own clock: a busy machine shows less of it in the same time
+    await p.waitForFunction(() => ckt.board.t - t0 > 0.5, { timeout: 20000 });
     is(
       "a battery on a bare wire: 45 A is told",
       /short circuit: 45 A/.test(await notes()),

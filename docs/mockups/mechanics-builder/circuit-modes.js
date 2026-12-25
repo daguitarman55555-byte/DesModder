@@ -232,12 +232,12 @@ const CircuitModes = (() => {
         touched = new Map();
       for (const [net, i] of list) {
         const I = island.get(net);
-        if (!I?.P) continue;
+        if (!I?.ready) continue;
         if (!touched.has(I)) touched.set(I, new Float64Array(I.n));
         touched.get(I)[B.where[net]] += i;
       }
       for (const [I, x] of touched) {
-        Circuit_.solve(I.F, I.P, I.n, x);
+        I.M.solve(x);
         I.nets.forEach((k, i) => (out[k] = x[i]));
       }
       return out;
