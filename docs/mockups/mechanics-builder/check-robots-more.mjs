@@ -513,7 +513,7 @@ const kg = (R) => R.tree.bodies.reduce((s, b) => s + b.m, 0);
   near(
     "the battery's current: two motors and the computer",
     R.amps,
-    2 * i + 2 / R.volts,
+    2 * i + 2 / V,
     0.02,
     " A"
   );
@@ -521,14 +521,18 @@ const kg = (R) => R.tree.bodies.reduce((s, b) => s + b.m, 0);
   const u0 = R.used,
     h0 = R.heat,
     y0 = R.body.Y,
-    s0 = R.travel;
-  let E = 0;
-  run(W, R, code, 1, () => (E += (R.V * R.amps) / 2000));
+    s0 = R.travel,
+    g0 = R.given;
+  run(W, R, code, 1);
+  const E = R.given - g0;
   const lift = m * G * (R.body.Y - y0),
     way = (R.body.Y - y0) / Math.sin(a),
     roll = 0.012 * m * G * Math.cos(a) * way,
     brush = 2 * M.brush * om * om,
-    want = lift + roll + brush + (R.heat - h0) + (2 * R.V) / R.volts;
+    // its heat: two windings, two brushes, the computer's 2 W, and the 0.06 Ω of the cells
+    warm = 2 * M.r * i * i + brush + 2 + 0.06 * (2 * i + 2 / V) ** 2,
+    want = lift + roll + warm;
+  near("the heat in it in 1 s", R.heat - h0, warm, 0.003 * warm, " J");
   near("energy from the battery in 1 s", E, want, 0.003 * want, " J");
   near("charge used", R.used - u0, 2 * i + 2 / R.volts, 0.02, " A·s");
 }
@@ -662,6 +666,132 @@ for (const k of [0.5, 200, 1e6]) {
       ((2 * Math.PI) / Om) * 0.02,
       " s"
     );
+}
+
+// ---------------------------------------------------------------- where the energy goes
+{
+  const h = 1 / 2000;
+  /** runs it for t seconds: J from the cells, J more of motion and height, J of heat */
+  const ledger = (W, bots, codes, t) => {
+    const chips = bots.map(
+        (R, i) =>
+          codes[i] &&
+          new L.Chip(L.compile(L.parse(codes[i]), R.api()), (n, a, k) =>
+            R.call(n, a, k)
+          )
+      ),
+      E = () => {
+        for (const T of W.trees) T.place();
+        return W.trees.reduce((s, T) => s + T.energy(W.g), 0);
+      },
+      E0 = E();
+    let top = 0,
+      fast = 0;
+    for (let i = 0; i < Math.round(t / h); i++) {
+      bots.forEach((R, k) => {
+        chips[k] && chips[k].run(W.t, h);
+        R.plan(h);
+        R.act(h);
+      });
+      W.step(h);
+      for (const T of W.trees)
+        for (const b of T.bodies) {
+          b.F.fill(0);
+          fast = Math.max(fast, Math.hypot(b.vx, b.vy));
+        }
+      if (i % 20 === 0) top = Math.max(top, E() - E0);
+    }
+    return {
+      given: bots.reduce((s, R) => s + R.given, 0),
+      more: E() - E0,
+      rub: W.heat,
+      heat: bots.reduce((s, R) => s + R.heat, 0),
+      top,
+      fast,
+    };
+  };
+  const adds = (name, l, most) => {
+    const off = l.given - l.more - l.heat - l.rub,
+      all = Math.max(l.given, Math.abs(l.more), l.rub),
+      f = (v) => v.toFixed(3);
+    ok(
+      `energy: ${name}`,
+      Math.abs(off) < most * all && l.rub > -1e-3 * all,
+      `cells ${f(l.given)} = motion, height ${f(l.more)} + robot ${f(l.heat)} + contacts ${f(l.rub)} J, off ${((100 * off) / all).toFixed(3)} %`
+    );
+  };
+  const land = (mu = 0.8) => {
+    const W = new C.World();
+    W.still.push(slab(0, -0.1, 40, 0.2, 0, { mu }));
+    return W;
+  };
+  const box = (W, x, y, vx = 0) => {
+    const T = C.loose({ w: 0.1, h: 0.1, m: 0.7, x, y });
+    T.v[0] = vx;
+    W.trees.push(T);
+    T.place();
+    return T;
+  };
+  for (const [name, mu, y, code, t] of [
+    [
+      "a rover forwards, back and stop",
+      0.8,
+      0,
+      "drive(100)\nwait(2)\ndrive(-60)\nwait(2)\ndrive(0)",
+      5,
+    ],
+    ["a rover that spins on ice", 0.01, 0, "drive(100)", 3],
+    ["a rover that falls 1 m", 0.8, 1, "", 2],
+  ]) {
+    const W = land(mu),
+      [R] = make(C.KITS.rover(), W, 0, y);
+    adds(name, ledger(W, [R], [code], t), 0.01);
+  }
+  {
+    const W = land();
+    for (let i = 0; i < 6; i++) box(W, 0.02 * (i % 2), 0.05 + 0.13 * i);
+    adds("six boxes fall on a pile", ledger(W, [], [], 3), 0.01);
+  }
+  {
+    const W = land(),
+      T = box(W, 0, 0.05, 3);
+    adds("a box slides to a stop", ledger(W, [], [], 2), 0.01);
+    const way = 9 / (2 * Math.sqrt(0.5 * 0.8) * G);
+    near("it goes v²/2μg", T.q[0], way, 0.01 * way, " m");
+  }
+  // the kits with the programs they come with
+  const text = fs.readFileSync(new URL("robots.js", import.meta.url), "utf8"),
+    from = text.indexOf("const START = {"),
+    START = vm.runInNewContext(
+      `(${text.slice(from + "const START = ".length, text.indexOf("\n  };", from) + 4)})`
+    );
+  for (const [name, t, code] of [
+    ["balancer", 5],
+    ["walker", 6],
+    ["strider", 5, "drive(60)"],
+    ["robarm", 6],
+  ]) {
+    const W = land(),
+      [R] = make(C.KITS[name](), W);
+    adds(
+      `the kit ${name}, at work`,
+      ledger(W, [R], [code ?? START[name]], t),
+      0.03
+    );
+  }
+  // two that were put into each other come apart, and nobody gives them speed for it
+  for (const dx of [0.02, 0.1, 0.2, 0.35]) {
+    const W = land(),
+      [A] = make(C.KITS.rover(), W),
+      [B] = make(C.KITS.rover(), W, dx),
+      l = ledger(W, [A, B], [], 6),
+      far = Math.abs(A.body.X - B.body.X);
+    ok(
+      `two rovers put ${dx} m from each other`,
+      l.fast < 0.05 && l.top < 0.05 && far > 0.45,
+      `now ${far.toFixed(3)} m, fastest ${l.fast.toFixed(3)} m/s, at most ${l.top.toFixed(3)} J more`
+    );
+  }
 }
 
 console.log(bad ? `${bad} BAD` : "all ok");

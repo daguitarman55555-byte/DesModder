@@ -19,7 +19,18 @@ const is = (what, a, b, tol = 0) => {
     defaultViewport: { width: 1500, height: 850 },
   });
   const p = await b.newPage(),
-    z = (ms) => new Promise((r) => setTimeout(r, ms));
+    // by the page's own clock, and two pictures more: a page that is slow gets the time it needs
+    z = (ms) =>
+      p.evaluate(
+        (ms) =>
+          new Promise((r) =>
+            setTimeout(
+              () => requestAnimationFrame(() => requestAnimationFrame(r)),
+              ms
+            )
+          ),
+        ms
+      );
   p.on("pageerror", (e) => is("no error in the page", e.message, "none"));
   await p.goto(`${base}mechanics-builder/`);
   await p.waitForFunction(

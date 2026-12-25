@@ -531,7 +531,9 @@ const RobotCore = (() => {
       this.sight = []; // and all that an eye can see of them
       this.t = 0;
       this.rounds = 40;
+      this.heat = 0; // J, from rubbing and from blows, since the beginning
       this.lent = [];
+      this.mixed = new Map(); // pairs that were put into each other, as [one, other]
     }
     /** one row of the contact equations: along (nx, ny) at (x, y), or a twist */
     row(A, B, x, y, nx, ny, twist) {
@@ -799,6 +801,7 @@ const RobotCore = (() => {
           pair(A, B);
         }
       }
+      this.untangle(found);
       for (const T of this.trees) T.free(h, this.g);
       const rows = [];
       this.touch.length = 0;
@@ -809,20 +812,25 @@ const RobotCore = (() => {
           N = this.row(A, B, x, y, nx, ny),
           F = this.row(A, B, x, y, -ny, nx);
         if (!N.k) continue;
-        // apart: it may close the gap and no more. Overlapping: eased out, slowly
-        N.want = gap > 0 ? -gap / h : min(0.2, (max(0, -gap - 1e-4) * 0.1) / h);
+        // apart: it may close the gap and no more. Overlapping is put right afterwards, by ease()
+        N.want = gap > 0 ? -gap / h : 0;
         const e = min(a?.e ?? A.e, b?.e ?? B.e);
         if (v0 < -0.2 && v0 * h < -gap) N.want = max(N.want, -e * v0);
         F.mu = mu;
         F.N = N;
         if (A.guest || B.guest) {
-          N.want -= drift(A, B, x, y, nx, ny);
-          F.want = -drift(A, B, x, y, -ny, nx);
+          N.drift = -drift(A, B, x, y, nx, ny);
+          N.want += N.drift;
+          F.want = F.drift = -drift(A, B, x, y, -ny, nx);
         }
         const old = this.was.get(key);
         N.l = old?.[0] ?? 0;
         F.l = old?.[1] ?? 0;
+        N.gap = gap;
         const c = { A, B, x, y, nx, ny, N, F };
+        // the speeds as they met, for the heat
+        N.v0 = v0;
+        F.v0 = speed(B, x, y, -ny, nx) - speed(A, x, y, -ny, nx);
         rows.push(N, F);
         // a tyre flattens a little: its push stands in front of the axle by crr·R
         const roll = max(a?.roll ?? A.roll ?? 0, b?.roll ?? B.roll ?? 0);
@@ -831,7 +839,8 @@ const RobotCore = (() => {
           R.mu = roll;
           R.N = N;
           R.l = old?.[2] ?? 0;
-          if (A.guest || B.guest) R.want = -drift(A, B, x, y, 0, 0, true);
+          if (A.guest || B.guest)
+            R.want = R.drift = -drift(A, B, x, y, 0, 0, true);
           c.R = R;
           rows.push(R);
         }
@@ -853,7 +862,9 @@ const RobotCore = (() => {
               J[k] = w * (s ? (k === b.d ? 1 : 0) : b.Jw[k] - b.parent.Jw[k]);
             const R = this.finish({ k: 0, l: 0 }, [[T, J]]),
               gap = under ? x - b.stop[0] : b.stop[1] - x;
-            R.want = gap > 0 ? -gap / h : min(1, (-gap * 0.1) / h);
+            R.want = gap > 0 ? -gap / h : 0;
+            R.gap = gap;
+            R.stop = true;
             rows.push(R);
           }
       for (const R of rows)
@@ -868,13 +879,117 @@ const RobotCore = (() => {
         c.ft = c.F.l / h;
       }
       this.was = next;
+      this.heat += this.lost();
+      const ease = this.ease(rows, h);
       for (const T of this.guests) T.move(h);
       for (const R of rows)
         for (const s of R.p)
           if (s.sum) for (let i = 0; i < s.n; i++) s.sum[i] += s.J[i] * R.l;
       for (const T of this.trees)
         for (let i = 0; i < T.n; i++) T.q[i] += h * T.v[i];
+      if (ease)
+        for (const [T, u] of ease)
+          for (let i = 0; i < T.n; i++) T.q[i] += h * u[i];
       this.t += h;
+    }
+    /**
+     * Two things that were put into each other touch at many places that push against one another, and
+     * no speed obeys them all. No motion leads there: contacts are felt before they close. Until the
+     * two are apart they do not touch, and ease() shifts them sideways, which lifts nothing.
+     */
+    untangle(found) {
+      const name = (A, B) => `${A.tree.bodies[0].id},${B.tree.bodies[0].id}`,
+        deep = new Map();
+      for (const [A, B, , , , , gap] of found) {
+        if (!A.tree || !B.tree || A.tree === B.tree) continue;
+        if (A.guest || B.guest) continue;
+        const k = name(A, B);
+        if (gap < (deep.get(k)?.[2] ?? -1e-3))
+          deep.set(k, [A.tree, B.tree, gap]);
+      }
+      for (const [k, [A, B]] of this.mixed)
+        if (deep.get(k)?.[0] !== A || deep.get(k)?.[1] !== B)
+          this.mixed.delete(k);
+      for (const [k, [A, B, gap]] of deep)
+        if (gap < -0.005 && !this.mixed.has(k)) this.mixed.set(k, [A, B]);
+      if (!this.mixed.size) return;
+      let n = 0;
+      for (const f of found)
+        if (!f[0].tree || !f[1].tree || !this.mixed.has(name(f[0], f[1])))
+          found[n++] = f;
+      found.length = n;
+    }
+    /** what the contacts turned into heat in this step, J: each push times the mean of the speeds at which it slid */
+    lost() {
+      let Q = 0;
+      for (const { N, F, R } of this.touch) {
+        const speed = (row) => {
+          let v = 0;
+          for (const { J, v: u, n } of row.p)
+            for (let i = 0; i < n; i++) v += J[i] * u[i];
+          return v - (row.drift ?? 0);
+        };
+        Q -= (N.l * (N.v0 + speed(N)) + F.l * (F.v0 + speed(F))) / 2;
+        if (R) Q -= R.l * speed(R);
+      }
+      return Q;
+    }
+    /**
+     * Things that overlap are moved apart, a tenth of the way in each step and at most 0.2 m/s. This
+     * moves them and is not a speed they keep: as a speed it would be energy that nobody gave them.
+     */
+    ease(rows, h) {
+      if (!this.mixed.size && !rows.some((R) => R.gap < -1e-4)) return null;
+      const us = new Map(
+          this.trees.map((T) => [T.v, [T, new Float64Array(T.n)]])
+        ),
+        list = [];
+      for (const R of rows) {
+        if (R.gap === undefined) continue;
+        let v = 0,
+          k = 0;
+        const p = [];
+        for (const s of R.p) {
+          for (let i = 0; i < s.n; i++) v += s.J[i] * s.v[i];
+          const u = us.get(s.v);
+          if (!u) continue; // a machine or a bar has its own way
+          for (let i = 0; i < s.n; i++) k += s.J[i] * s.W[i];
+          p.push({ ...s, v: u[1] });
+        }
+        if (!(k > 1e-12)) continue;
+        const want =
+          R.gap < 0
+            ? min(R.stop ? 1 : 0.2, (max(0, -R.gap - 1e-4) * 0.1) / h)
+            : min(0, -(R.gap / h + v));
+        list.push({ p, k, l: 0, want });
+      }
+      for (const [A, B] of this.mixed.values()) {
+        const mid = (T) => {
+            const m = T.bodies.reduce((s, b) => s + b.m, 0);
+            return [T.bodies.reduce((s, b) => s + b.m * b.X, 0) / m, m];
+          },
+          [xa, ma] = mid(A),
+          [xb, mb] = mid(B),
+          way = xb < xa ? -1 : 1,
+          p = [];
+        let k = 0;
+        for (const [T, s, m] of [
+          [A, -way, ma],
+          [B, way, mb],
+        ]) {
+          // what is bolted to the ground stays
+          if (T.bodies[0].joint !== "free") continue;
+          const J = new Float64Array(T.n),
+            W = new Float64Array(T.n);
+          J[0] = s;
+          W[0] = s / m;
+          k += 1 / m;
+          p.push({ v: us.get(T.v)[1], J, W, n: T.n });
+        }
+        if (k) list.push({ p, k, l: 0, want: 0.2 });
+      }
+      this.round(list);
+      return us.values();
     }
     /** how far a ray gets, and what it meets */
     ray(x, y, dx, dy, far, not) {
@@ -1086,6 +1201,7 @@ const RobotCore = (() => {
       this.power = 0;
       this.used = 0;
       this.heat = 0;
+      this.given = 0;
       this.amps = 0;
       this.travel = 0;
       const of = (t) => pieces.filter((q) => q.type === t);
@@ -1667,8 +1783,7 @@ const RobotCore = (() => {
     /** motors, magnet and battery, just before a step of h */
     act(h) {
       const T = this.tree,
-        on = this.alive,
-        volts = this.volts || 1;
+        on = this.alive;
       // the bodies still stand where the last step began: a spring must feel where they are now
       if (T.act.some((a) => a.spring !== undefined)) T.place();
       for (const a of T.act)
@@ -1679,12 +1794,16 @@ const RobotCore = (() => {
           a.T = -a.spring * (q - (h / 4) * T.rel(a));
           a.D = a.damp + (h / 4) * a.spring;
         }
-      let amps = on
-          ? ((this.brain ? 2 : 0) + (this.lamp ? 4 * this.lamps.length : 0)) /
-            volts
-          : 0,
-        heat = 0;
-      const V = (this.V = on ? max(0, this.full() - 0.06 * this.amps) : 0);
+      const full = on ? this.full() : 0,
+        V = (this.V = max(0, full - 0.06 * this.amps)),
+        // the computer and the lamps take their watts, whatever the volts are
+        rest =
+          on && V > 0
+            ? (this.brain ? 2 : 0) + (this.lamp ? 4 * this.lamps.length : 0)
+            : 0;
+      let amps = V > 0 ? rest / V : 0,
+        // what goes in as current and does not come out as motion is heat
+        heat = rest;
       for (const M of this.motors) {
         const s = T.rel(M) * M.sg,
           n = M.n,
@@ -1694,8 +1813,9 @@ const RobotCore = (() => {
         M.T = (-M.sg * (M.K * n * duty * V)) / M.r; // forwards rolls clockwise
         M.D = (M.K * n) ** 2 / M.r + M.brush;
         M.i = (-duty * V - e) / M.r;
-        amps += max(0, -duty * M.i);
-        heat += M.r * M.i ** 2;
+        const drawn = max(0, -duty * M.i);
+        amps += drawn;
+        heat += V * drawn - (M.sg * M.T - M.D * s) * s;
       }
       /** a motor that goes to a place: x where it is, s how fast; it lags no more than it must */
       const follow = (S, x, s, most, A) => {
@@ -1704,6 +1824,7 @@ const RobotCore = (() => {
           A.D = 0.02 * S.top;
           S.t = 0;
           S.rel = x;
+          heat += A.D * s * s;
           return;
         }
         S.rel += max(-S.rate * h, min(S.rate * h, S.goal - S.rel));
@@ -1727,8 +1848,9 @@ const RobotCore = (() => {
         // at its greatest push it turns 12 A into heat at the voltage it was wound for
         const i = (12 * abs(t)) / S.top,
           loss = S.slide ? 0.02 * abs(t) : (0.3 * i * i * S.top) / 60;
-        amps += max(0, t * s + loss) / volts;
-        heat += loss;
+        const drawn = max(0, t * s + loss);
+        if (V > 0) amps += drawn / V;
+        heat += drawn - t * s;
       };
       for (const S of this.servos) {
         const b = S.of,
@@ -1755,7 +1877,9 @@ const RobotCore = (() => {
       if (this.arm) this.weigh(h);
       this.amps += (amps - this.amps) * min(1, h / 0.005);
       this.used += amps * h;
-      this.heat += heat * h;
+      // J that the cells gave, and that became heat: in the cells, the motors, the computer
+      this.given += amps * full * h;
+      this.heat += (heat + amps * (full - V)) * h;
       if (this.body.joint !== "fixed") this.travel += this.body.vx * h;
     }
     /** how hard the hand pushes up on what it touches, over the last twentieth of a second */
