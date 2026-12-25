@@ -293,7 +293,13 @@ function solids() {
     };
     if ((isBob(p) || p.type === "ball") && p.props.m > 0)
       own(p.id, { r: E.bobSize(p) });
-    else if (p.type === "cart")
+    // a ball turns where it is rubbed
+    if (p.type === "ball" && p.props.m > 0) {
+      const i = coordIndex(p.id, "turn"),
+        b = out.at(-1);
+      if (i >= 0 && b?.id === p.id)
+        Object.assign(b, { turns: [i], chi: q[i], rate: w[i] });
+    } else if (p.type === "cart")
       own(p.id, { box: [p.props.w / 2, p.props.h / 2] });
     else if (p.type === "slider") {
       const hw = p.props.bw ?? 0.22 + 0.08 * Math.sqrt(p.props.m);
@@ -726,6 +732,19 @@ function drawBalls(m) {
     octx.strokeStyle = selected === p.id || group.has(p.id) ? SEL : INK;
     octx.lineWidth = 1.8;
     octx.stroke();
+    const roll = p.type === "ball" && r > 5 ? coordIndex(p.id, "turn") : -1;
+    if (roll >= 0 && !(p.mat && STUFF[p.mat].Br)) {
+      // a line across it, so that rolling can be seen
+      const c = 0.72 * r * Math.cos(q[roll]),
+        s = -0.72 * r * Math.sin(q[roll]);
+      octx.globalAlpha = 0.55;
+      octx.lineWidth = 1.4;
+      octx.beginPath();
+      octx.moveTo(x - c, y - s);
+      octx.lineTo(x + c, y + s);
+      octx.stroke();
+      octx.globalAlpha = 1;
+    }
     // a magnet shows its north half in red
     if (p.mat && STUFF[p.mat].Br) {
       const i = coordIndex(p.id, p.type === "ball" ? "turn" : "th");

@@ -50,6 +50,13 @@ export interface ContactSpec {
     turn?: number[];
     quarter?: number;
   };
+  /**
+   * What turns in place, as [its angle's index, how far its surface is from its middle]: where they
+   * touch, the surfaces then pass each other at vt − Σ R ω, for either of the two.
+   */
+  rolls?: [number, number][];
+  /** what a push along the surface has to move, when turning is part of it: 1/(1/m + Σ R²/I) */
+  along?: number;
   /** half the size of a box, in its own frame: R is then kept from its faces */
   box?: [number, number];
   /** it stays within the lower half of the circle |d| = R */
@@ -327,7 +334,9 @@ export function contactTerms<T>(
       s.armed = false;
       continue;
     }
-    const vt = A.sub(A.mul(nx, vy), A.mul(ny, vx));
+    let vt = A.sub(A.mul(nx, vy), A.mul(ny, vx));
+    if (w && s.rolls)
+      for (const [j, R] of s.rolls) vt = A.sub(vt, A.mul(A.c(R), w[j]));
     if (rest && !s.hit) {
       const v = s.v0 ?? 0;
       // a thousandth is close enough, and keeps the table of dampings short
@@ -345,7 +354,7 @@ export function contactTerms<T>(
       if (rest && Math.abs(A.n(vn)) < V_REST && -g * om * om < 50) s.v0 = 0;
     }
     const [N, u, l] = normal(A, gap, vn, s.m, s.hit?.e ?? s.e, s.v0 ?? 0, om);
-    const F = rub(A, s.mu, N, vt, s.m);
+    const F = rub(A, s.mu, N, vt, s.along ?? s.m);
     U = A.add(U, u);
     lost = A.add(lost, A.add(l, A.mul(F, vt)));
     if (!rest) continue;
@@ -357,6 +366,8 @@ export function contactTerms<T>(
         A.add(A.mul(fx, vals[at + 2 + 2 * i]), A.mul(fy, vals[at + 3 + 2 * i]))
       );
     });
+    if (s.rolls)
+      for (const [j, R] of s.rolls) rest[j] = A.sub(rest[j], A.mul(F, A.c(R)));
   }
   return [U, lost];
 }
@@ -446,7 +457,8 @@ export function contactNumbers(
       s.armed = false;
       continue;
     }
-    const vt = nx * vy - ny * vx;
+    let vt = nx * vy - ny * vx;
+    if (w && s.rolls) for (const [j, R] of s.rolls) vt -= R * w[j];
     if (rest) {
       if (!s.hit) {
         const v = s.v0 ?? 0,
@@ -467,7 +479,7 @@ export function contactNumbers(
     let N = spring * (1 - dampOf(s.hit?.e ?? s.e, s.v0 ?? 0, pen, om) * vn);
     if (N < 0) N = 0;
     const most = s.mu * N,
-      vs = most / (s.m * STICK) + 1e-6,
+      vs = most / ((s.along ?? s.m) * STICK) + 1e-6,
       F = most * (vt / Math.sqrt(vt * vt + vs * vs));
     U += 0.5 * (spring * pen);
     lost += (spring - N) * vn + F * vt;
@@ -477,6 +489,7 @@ export function contactNumbers(
       fy = N * ny - F * nx;
     for (let i = 0; i < deps.length; i++)
       rest[deps[i]] -= fx * vals[at + 2 + 2 * i] + fy * vals[at + 3 + 2 * i];
+    if (s.rolls) for (const [j, R] of s.rolls) rest[j] -= F * R;
   }
   pressed.U = U;
   pressed.lost = lost;

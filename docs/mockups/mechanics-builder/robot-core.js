@@ -801,6 +801,18 @@ const RobotCore = (() => {
           pair(A, B);
         }
       }
+      // machines among bars, soft blocks, slopes and what is bolted down. Between themselves and with
+      // the ground they have their own contacts (contact.ts)
+      this.guests.forEach((T, i) => {
+        if (!T.machines) return;
+        for (const b of T.bodies) {
+          for (const S of this.still) if (!S.ground) pair(b, S);
+          for (const A of all) if (A.joint === "fixed" && !A.ghost) pair(b, A);
+          this.guests.forEach((G, j) => {
+            if (j !== i) for (const c of G.bodies) pair(b, c);
+          });
+        }
+      });
       this.untangle(found);
       for (const T of this.trees) T.free(h, this.g);
       const rows = [];
@@ -922,15 +934,19 @@ const RobotCore = (() => {
     /** what the contacts turned into heat in this step, J: each push times the mean of the speeds at which it slid */
     lost() {
       let Q = 0;
-      for (const { N, F, R } of this.touch) {
+      for (const { A, B, N, F, R } of this.touch) {
         const speed = (row) => {
           let v = 0;
           for (const { J, v: u, n } of row.p)
             for (let i = 0; i < n; i++) v += J[i] * u[i];
           return v - (row.drift ?? 0);
         };
-        Q -= (N.l * (N.v0 + speed(N)) + F.l * (F.v0 + speed(F))) / 2;
-        if (R) Q -= R.l * speed(R);
+        let q = -(N.l * (N.v0 + speed(N)) + F.l * (F.v0 + speed(F))) / 2;
+        if (R) q -= R.l * speed(R);
+        Q += q;
+        // the machine books it as lost, not as work that somebody did on it
+        const M = [A, B].find((b) => b.guest && b.tree.machines);
+        if (M) M.tree.Q += q;
       }
       return Q;
     }
@@ -943,15 +959,22 @@ const RobotCore = (() => {
       const us = new Map(
           this.trees.map((T) => [T.v, [T, new Float64Array(T.n)]])
         ),
+        // where no robot is part of it, the machine is what goes out of the way
+        guests = new Map(
+          this.guests
+            .filter((T) => T.machines)
+            .map((T) => [T.v, [T, new Float64Array(T.n)]])
+        ),
         list = [];
       for (const R of rows) {
         if (R.gap === undefined) continue;
         let v = 0,
           k = 0;
-        const p = [];
+        const p = [],
+          own = !R.p.some((s) => us.has(s.v));
         for (const s of R.p) {
           for (let i = 0; i < s.n; i++) v += s.J[i] * s.v[i];
-          const u = us.get(s.v);
+          const u = us.get(s.v) ?? (own && guests.get(s.v));
           if (!u) continue; // a machine or a bar has its own way
           for (let i = 0; i < s.n; i++) k += s.J[i] * s.W[i];
           p.push({ ...s, v: u[1] });
@@ -989,6 +1012,8 @@ const RobotCore = (() => {
         if (k) list.push({ p, k, l: 0, want: 0.2 });
       }
       this.round(list);
+      for (const [T, u] of guests.values())
+        for (let i = 0; i < T.n; i++) T.d[i] += h * u[i];
       return us.values();
     }
     /** how far a ray gets, and what it meets */

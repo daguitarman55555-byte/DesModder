@@ -613,8 +613,8 @@ for (const e of [0, 0.05, 0.2, 0.5]) {
     ),
     P = E.program(sys),
     y = sys.coords.findIndex((c) => c.slot === "y"),
-    q = new Float64Array(2),
-    w = new Float64Array(2),
+    q = new Float64Array(sys.coords.length),
+    w = new Float64Array(sys.coords.length),
     o = new Float64Array(3),
     energy = () => (P.aux(q, w, o), o[0]);
   q[y] = 1;
@@ -633,6 +633,41 @@ for (const e of [0, 0.05, 0.2, 0.5]) {
   is(`bounce ${e}: speed kept`, -up / down, e, 0.02);
   is("  and then lies still, m/s", moves, 0, 1e-12);
   is("  with its energy accounted for, J", energy() + lost, E0, 2e-5);
+}
+// a ball thrown flat along the ground slides, then rolls at 5/7 of its speed: 2/7 of its energy is
+// heat. On a cart that is free to go, it leaves the sum of the momenta as it was
+for (const on of ["ground", "cart"]) {
+  const base =
+      on === "ground"
+        ? part("ground", null, { y: 0, mu: 0.4 })
+        : part("cart", null, { M: 2, w: 9, h: 0.5, rw: 0.1 }),
+    ball = part("ball", null, { m: 1, R: 0.2 }),
+    sys = E.derive(structuredClone([base, ball]), g, {
+      air: 0,
+      wind: 0,
+      collide: true,
+    }),
+    P = E.program(sys),
+    n = sys.coords.length,
+    at = (slot, p) =>
+      sys.coords.findIndex((c) => c.slot === slot && c.part === p.id),
+    q = new Float64Array(n),
+    w = new Float64Array(n),
+    o = new Float64Array(3),
+    energy = () => (P.aux(q, w, o), o[0]),
+    [x, y, turn] = ["x", "y", "turn"].map((s) => at(s, ball));
+  q[y] = on === "ground" ? 0.2 : 0.45;
+  w[x] = 3;
+  const E0 = energy();
+  let lost = 0;
+  for (let i = 0; i < 2880; i++) lost += P.rk4(q, w, 1 / 2880)[1];
+  // on the cart: v − V = Rω from ω = 5/(2R)(3 − v), 2V = 3 − v
+  const v = on === "ground" ? 15 / 7 : 9 / 4,
+    V = on === "ground" ? 0 : (3 - v) / 2;
+  is(`a ball thrown along a ${on} ends at, m/s`, w[x], v, 1e-6);
+  is("  and rolls without slipping, m/s", w[x] + w[turn] * 0.2, V, 1e-6);
+  if (on === "cart") is("  the cart goes, m/s", w[at("x", base)], V, 1e-6);
+  is("  with its energy accounted for, J", energy() + lost, E0, 2e-4);
 }
 console.log(ok, "right,", bad, "wrong");
 process.exit(bad ? 1 : 0);

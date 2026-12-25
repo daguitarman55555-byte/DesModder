@@ -144,6 +144,110 @@ const is = (name, seen, answer, within) => {
       -0.05 * seen.load[0],
       1e-8
     );
+    // machines meet bars, soft blocks, slopes and floors: what one gains the other gives
+    const met = await p.evaluate(() => {
+      const out = {},
+        run = (s) => {
+          const t0 = t;
+          playing = true;
+          while (t - t0 < s) {
+            lastFrame = 1e7;
+            oneFrame(1e7 + 1000 / 60);
+          }
+          playing = false;
+          lastFrame = 0;
+          return t - t0;
+        },
+        put = (...list) => {
+          ckt.comps.push(...list.map((c) => ({ r: 0, x: 0, y: 0, ...c })));
+          ckt.next = 20;
+          editedCircuit();
+          Frames.wire(true);
+        },
+        ball = (x, y, vy, m = 0.5) => {
+          const a = addPart("ball", { props: { m, R: 0.1 } });
+          state[`${a.id}:x`] = { q: x, w: 0 };
+          state[`${a.id}:y`] = { q: y, w: vy };
+          rebuild();
+        },
+        was = g;
+      for (const what of ["bar", "jelly"]) {
+        clearAll();
+        setAir(0, 0);
+        g = 0;
+        ball(0.2, 1, -2);
+        if (what === "bar")
+          put(
+            { id: "c1", type: "joint", x: -0.5, props: { m: 0 } },
+            { id: "c2", type: "joint", x: 0.5, props: { m: 0 } },
+            { id: "c3", type: "link", a: "c1", b: "c2", props: { d: 20 } }
+          );
+        else
+          put({
+            id: "c1",
+            type: "jelly",
+            props: {
+              w: 1,
+              h: 0.75,
+              E: 150,
+              rho: 1000,
+              t: 0.02,
+              tau: 4,
+              nu: 0.45,
+            },
+          });
+        run(1);
+        const B = Frames.net.bodies[0];
+        let P = 0.5 * w[1];
+        for (let i = 0; i < B.nodes.length; i++)
+          P += B.mass[i] * B.v[2 * i + 1];
+        out[what] = {
+          P,
+          E: N.E(q, w, w, N.p) + B.energy(0).reduce((a, b) => a + b) + Wloss,
+          v: w[1],
+        };
+      }
+      // the block is gone, and so is what it did
+      ckt.comps = [];
+      editedCircuit();
+      Frames.wire(true);
+      const v = w[1];
+      run(0.2);
+      out.gone = w[1] - v;
+      g = was;
+      clearAll();
+      setAir(0, 0);
+      const a = Math.PI / 6;
+      ball(-4 * Math.cos(a) + 0.1 * Math.sin(a), 2 + 0.1 * Math.cos(a), 0);
+      put({ id: "c1", type: "slope", props: { w: 12, deg: -30, mu: 0.6 } });
+      run(1);
+      out.roll = Math.hypot(w[0], w[1]) / t;
+      out.balance = energyNow() - E0 - Win + Wloss;
+      clearAll();
+      setAir(0, 0);
+      ball(0, 1, 0);
+      put({
+        id: "c1",
+        type: "rfloor",
+        props: { w: 2, h: 0.2, deg: 0, mat: "concrete" },
+      });
+      run(3);
+      out.floor = q[1];
+      return out;
+    });
+    is(
+      "a ball and a free bar keep their momentum, kg m/s",
+      met.bar.P,
+      -1,
+      1e-9
+    );
+    is("  and their energy, J", met.bar.E, 1, 1e-4);
+    is("  the ball came back", +(met.bar.v > 0), 1, 0);
+    is("a ball and a soft block keep theirs", met.jelly.P, -1, 1e-9);
+    is("a deleted block pushes no more, m/s", met.gone, 0, 1e-12);
+    is("a ball rolls down 30°, m/s²", met.roll, (9.81 * 5) / 14, 0.004);
+    is("  with every joule told", met.balance, 0, 1e-9);
+    is("a ball lies on a floor of the robots, m", met.floor, 0.2, 3e-4);
     await new Promise((r) => setTimeout(r, 300));
     if (pics) await p.screenshot({ path: `${pics}/forces.png` });
   } finally {

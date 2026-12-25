@@ -604,6 +604,7 @@ const Frames = (() => {
     };
   }
   function step(dt) {
+    net.shared = []; // of a block that was deleted, too
     if (!net.bodies.length) return;
     const t0 = performance.now(),
       W = world();

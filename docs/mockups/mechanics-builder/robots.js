@@ -174,8 +174,9 @@ const Robots = (() => {
     for (const p of parts)
       if (p.type === "ground") {
         const y = p.props.y;
-        out.push(
-          Core.fixed(
+        out.push({
+          ground: true,
+          ...Core.fixed(
             [
               [-500, y - 9],
               [500, y - 9],
@@ -183,8 +184,8 @@ const Robots = (() => {
               [-500, y],
             ],
             { mu: p.props.mu ?? 0.5 }
-          )
-        );
+          ),
+        });
       }
     return out;
   }
@@ -304,9 +305,6 @@ const Robots = (() => {
       world.trees = [];
       robots = [];
       pieceKey = "";
-      world.still = [];
-      seen = "";
-      return mine;
     }
     const now =
       mine
@@ -593,7 +591,13 @@ const Robots = (() => {
       ckt.comps.some((c) => c.type === "sonar")
         ? RobotTouch.sight()
         : [];
-    if (!world.trees.length) return;
+    // machines also meet bars, soft blocks and slopes where there is no robot
+    if (!world.trees.length && !RobotTouch.meets(world.still)) {
+      world.guests = [];
+      world.touch.length = 0;
+      owe = 0;
+      return;
+    }
     if (waits && !playing) return;
     waits = false;
     const t0 = performance.now();
@@ -658,14 +662,15 @@ const Robots = (() => {
   }
   /** the bars and blocks a robot is close to, and the blocks those lean on */
   function leansOn(touching) {
-    if (!world.trees.length) return [];
     const list = RobotTouch.shared(world.trees),
       soft = list.length && env.collide ? touching() : [];
     if (soft.some(([B]) => list.includes(B)))
       for (const [B] of soft) if (!list.includes(B)) list.push(B);
     return list;
   }
-  const mark = () => world.trees.length && RobotTouch.mark();
+  const mark = () =>
+    (world.trees.length || world.still.length || Frames.net.bodies.length) &&
+    RobotTouch.mark();
   // a hand on a robot or a box while it runs: a spring to the finger
   let hand = null;
   function pull() {
