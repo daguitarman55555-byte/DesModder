@@ -9,6 +9,7 @@ const Range = (() => {
     cm: 1e4,
     mm: 1e5,
     "°": 360,
+    "%": 100,
     "grid steps": 100,
     steps: 100,
     "N·s/m": 1e5,

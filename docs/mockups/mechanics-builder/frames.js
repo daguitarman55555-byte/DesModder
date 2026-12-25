@@ -52,7 +52,7 @@ const Frames = (() => {
       name: "Rope or string",
       props: {
         d: num("thickness", "mm", 6, 0.001),
-        slack: num("longer than the gap by", "%", 5, -50),
+        slack: num("longer than the gap by", "%", 5, -50, 1000),
       },
     },
     fspring: {

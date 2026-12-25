@@ -611,6 +611,27 @@ drag 3.28 (3.22 to 3.24). Re 20: drag 5.76
 **Wind turbine**. Its torque comes from the blades, ring by ring (blade element momentum
 theory). It takes 45.5 % of the wind at best; 59.3 % is the limit for any wheel.
 
+**What falls into it** (`meet.js`). A tub, a tank and a tunnel are part of the same world as
+the rest. Balls, bobs, the blocks of a pulley, bars and broken pieces are held by their walls,
+float, sink and are carried by the flow. The liquid rises by what is put into it and runs over
+the rim. What the rubbing takes warms the tub, a tap's cold water cools it, and gas cylinders,
+bars and resistors in it lose their heat to the liquid and not to the air. A jet pushes what it
+hits. The air that leaves a tunnel blows on through the room. The arrows on a chosen ball show
+what the water and the wall do.
+
+$$m\,\frac{dv}{dt} = \ldots + (\rho - \rho_{\text{air}})Vg - \tfrac{1}{2}\rho C_d A|u|u - 6\pi\eta r u - \tfrac{1}{2}\rho V\,\frac{du}{dt}$$
+
+| Checked against                         | Known     | Here      |
+| --------------------------------------- | --------- | --------- |
+| Pine ball, share of it under water      | 0.5009    | 0.5019    |
+| Rise of the water in the tank           | 5.245 mm  | 5.256 mm  |
+| Speed at which a glass ball sinks       | 1.294 m/s | 1.297 m/s |
+| Tap into a hot tub, temperature reached | 342.04 K  | 342.01 K  |
+
+Left out: the tunnel does not feel what is dropped into it; robots, crates and carts do not
+float or meet the wind; a bar floats but does not raise the level; water in pipes and tanks
+has no temperature; tubs stand fixed. How fast waves calm a floating ball is an estimate.
+
 Water is incompressible here: no water hammer. Where the pressure falls so low that it would boil, the page says so.
 
 ## Lightning and shocks

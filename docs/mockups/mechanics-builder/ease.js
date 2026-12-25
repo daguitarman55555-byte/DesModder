@@ -706,18 +706,17 @@ const Ease = (() => {
   function under(e) {
     const m = toMath(e),
       l = [...sheet().comps].reverse().filter((c) => inside(c, [m.x, m.y]));
-    return (
-      l.find((c) => c.type === "joint") ??
-      l.find((c) => !["jelly", "slope"].includes(c.type)) ??
-      l[0]
-    );
+    return meantOf(l);
   }
   calcHost.addEventListener(
     "dblclick",
     (e) => {
       e.stopPropagation();
       e.preventDefault();
-      if (ropeDraft || under(e) || pinNear(e) || wireNear(e)) return;
+      // things go into a tub, a tank and a tunnel, so inside them there is room for a new part
+      const on = under(e);
+      if (on && !HOLLOW.has(on.type)) return;
+      if (ropeDraft || pinNear(e) || wireNear(e)) return;
       if (!ckt.path.length && hit(e)) return;
       add(e.clientX, e.clientY);
     },

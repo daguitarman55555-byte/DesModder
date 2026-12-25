@@ -187,20 +187,39 @@ const Meet = (() => {
       w[b.free[1]] += k * jy;
     } else blow(pushOn(b.id, jx, jy, 1));
   }
+  const placeOf = (b) =>
+    b.d ? [b.d.x, b.d.y] : b.free ? [q[b.free[0]], q[b.free[1]]] : posOf(b.id);
   const speedOf = (b) =>
-    b.d ? [b.d.vx, b.d.vy] : kinematics(b.id).v.map((f) => f(q, w, Z, P.p));
+    b.d
+      ? [b.d.vx, b.d.vy]
+      : b.free
+        ? [w[b.free[0]], w[b.free[1]]]
+        : kinematics(b.id).v.map((f) => f(q, w, Z, P.p));
   /** one body and all that it is in, for h seconds */
   function one(b, h, all, tubes) {
-    const [x, y] = b.d ? [b.d.x, b.d.y] : posOf(b.id),
+    const [x, y] = placeOf(b),
       r = b.r;
     let v = null,
       R = null,
-      wet = 0;
+      wet = 0,
+      ma = 0; // kg of fluid that go along
+    const now = [0, 0, 0, 0]; // N, from the fluid and from the walls
     const start = () => {
         v = speedOf(b);
         R = b.d ? [1 / b.m, 0, 1 / b.m] : ease(b);
       },
-      kick = (jx, jy) => {
+      kick = (jx, jy, kind) => {
+        now[kind] += jx / h;
+        now[kind + 1] += jy / h;
+        if (kind && ma) {
+          // a wall stops the water that goes along too: it pushes that much harder, the water back
+          const bx = (ma * (R[0] * jx + R[1] * jy)) / h,
+            by = (ma * (R[1] * jx + R[2] * jy)) / h;
+          now[2] += bx;
+          now[3] += by;
+          now[0] -= bx;
+          now[1] -= by;
+        }
         const a = [v[0] + R[0] * jx + R[1] * jy, v[1] + R[1] * jx + R[2] * jy];
         push(b, jx, jy);
         // the work of a blow is the push times the mean of the speeds before and after
@@ -224,7 +243,7 @@ const Meet = (() => {
                 (b.V / 2) *
                 Math.sqrt(abs(g) / r)),
           k1 = 0.5 * rho * 0.47 * PI * b.s * b.s * part,
-          ma = 0.5 * rho * V,
+          along = 0.5 * rho * V,
           // the board's air has lifted it already
           up = (rho * b.V - env.air * b.Va) * part * g;
         // the fluid that goes along has to be sped up by whatever speeds up the body, its weight too:
@@ -233,9 +252,9 @@ const Meet = (() => {
         let a = v;
         for (let i = 0; i < 4; i++) {
           const k = k0 + k1 * hypot(a[0] - vf[0], a[1] - vf[1]),
-            c = h * k + ma,
-            bx = h * k * vf[0] + ma * was[0],
-            by = h * k * vf[1] + ma * was[1] + h * up,
+            c = h * k + along,
+            bx = h * k * vf[0] + along * was[0],
+            by = h * k * vf[1] + along * was[1] + h * up,
             // (1 + R c) v′ = v + R b
             A = 1 + R[0] * c,
             B = R[1] * c,
@@ -246,9 +265,10 @@ const Meet = (() => {
           a = [(D * X - B * Y) / q, (A * Y - B * X) / q];
         }
         const k = k0 + k1 * hypot(a[0] - vf[0], a[1] - vf[1]),
-          jx = -h * k * (a[0] - vf[0]) - ma * (a[0] - was[0]),
-          jy = -h * k * (a[1] - vf[1]) - ma * (a[1] - was[1]) + h * up;
-        kick(jx, jy);
+          jx = -h * k * (a[0] - vf[0]) - along * (a[0] - was[0]),
+          jy = -h * k * (a[1] - vf[1]) - along * (a[1] - was[1]) + h * up;
+        kick(jx, jy, 0);
+        ma += along;
         wet += part;
         // what the rubbing takes ends as heat in the liquid
         if (still) still(h * k * (a[0] ** 2 + a[1] ** 2));
@@ -265,7 +285,7 @@ const Meet = (() => {
       if (inside && V.level > 0 && y - r < V.top) {
         const part = sunk(r, V.top - y + r) / ((4 / 3) * PI * r ** 3);
         V.S.next = (V.S.next ?? 0) + part * b.V;
-        fluid(V.rho, V.eta, part, [0, 0], (J) => V.tub && warmTub(V.tub, J));
+        fluid(V.rho, V.eta, part, [0, 0], (J) => (V.heat = (V.heat ?? 0) + J));
       }
       if (!env.collide) continue;
       for (const [ax, ay, bx, by] of box(V)) {
@@ -301,13 +321,16 @@ const Meet = (() => {
         const vt = -v[0] * j + v[1] * i,
           gt = R[0] * j * j - 2 * R[1] * i * j + R[2] * i * i,
           T = max(-law.mu * J, min(law.mu * J, gt > 1e-12 ? -vt / gt : 0));
-        kick(J * i - T * j, J * j + T * i);
+        kick(J * i - T * j, J * j + T * i, 2);
       }
     }
     for (const c of tubes) {
       const F = inTunnel(c, x, y);
       if (F) fluid(F.rho, F.eta, 1, F.v);
     }
+    // the pushes as they are shown: a mean over the last twentieth of a second
+    b.F ??= [0, 0, 0, 0];
+    for (let i = 0; i < 4; i++) b.F[i] += (now[i] - b.F[i]) * min(1, h / 0.05);
     // walls stop the fluid round it as well
     b.last = wet ? v : null;
     if (b.air) {
@@ -406,6 +429,11 @@ const Meet = (() => {
       for (const d of debris.list) one(heft(d), dt, ready.all, ready.tubes);
       if (!N.n || debris.list.length) for (const V of ready.all) settle(V, 0);
     }
+    for (const V of ready.all)
+      if (V.tub && V.heat) {
+        warmTub(tubOf(V.c), V.heat);
+        V.heat = 0;
+      }
     splash(dt);
   }
   /**
@@ -414,6 +442,19 @@ const Meet = (() => {
    */
   function splash(dt) {
     const drops = ckt.drops;
+    if (drops.length)
+      for (const V of ready.all)
+        for (const d of drops) {
+          // the side of a tub is no way in or out
+          if (d.dead || d.y < V.y0 || d.y > V.y0 + V.H) continue;
+          const was = d.x - d.vx * dt;
+          for (const x of [V.x0, V.x0 + V.W])
+            if (was < x !== d.x < x) {
+              d.x = x + (was < x ? -2e-3 : 2e-3);
+              d.vx *= -0.1;
+              break;
+            }
+        }
     if (!drops.length || !N.n) return;
     for (const b of list()) {
       const [x, y] = posOf(b.id);
@@ -475,6 +516,24 @@ const Meet = (() => {
       D = b * b - a * c;
     return D > 0 && a > 0 ? max(0, min(1, (-b - Math.sqrt(D)) / a)) : 0;
   }
+  /** what fluid and walls do to a body now: [kind, words, [Fx, Fy]] */
+  function pushes(id) {
+    const F = ready.on && list().find((b) => b.id === id)?.F;
+    if (!F) return [];
+    return [
+      ["water", "what flows round it", [F[0], F[1]]],
+      ["touch", "push of the wall", [F[2], F[3]]],
+    ].filter((f) => hypot(...f[2]) > 1e-6);
+  }
+  /** and how they speed it up */
+  function hastens(id) {
+    const b = ready.on && list().find((b) => b.id === id);
+    if (!b?.F || !b.F.some(Boolean)) return [0, 0];
+    const R = ease(b),
+      x = b.F[0] + b.F[2],
+      y = b.F[1] + b.F[3];
+    return [R[0] * x + R[1] * y, R[1] * x + R[2] * y];
+  }
   /** which fluid of a tub, a tank or a tunnel a place is in, or null; nothing at all if there are none */
   function fluidAt() {
     if (!ready.on) return null;
@@ -500,6 +559,8 @@ const Meet = (() => {
   }
   return {
     fluidAt,
+    pushes,
+    hastens,
     look,
     step,
     frame,

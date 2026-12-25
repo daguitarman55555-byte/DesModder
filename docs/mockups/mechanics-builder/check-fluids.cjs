@@ -818,13 +818,57 @@ async function meets(p) {
       run(4);
       out.blown = [m.S.om, posOf(b.id)[0]];
     }
+    {
+      // one lies on the floor of a tub, one floats: the arrows shown have to hold them up
+      clean();
+      addComp("tub", 0, 0, { deep: 100 });
+      const b = ball("glass", -0.8, -0.6, 0.1),
+        c = ball("pine", 0.8, 0.2, 0.1);
+      rebuild();
+      run(20);
+      const f = (b) => Meet.pushes(b.id).map((f) => f[2][1]),
+        V = b.props.m / STUFF.glass.rho;
+      out.arrows = [f(b), [Hydro.RHO * V * g, (b.props.m - Hydro.RHO * V) * g]];
+      out.held = [f(c)[0], c.props.m * g];
+      // under the pointer lie the ball and the tub: the ball is meant
+      out.meant = meantOf([ckt.comps[0], { type: "gauge" }]).type;
+    }
+    {
+      // two bars at the same distance on both sides of a blast
+      clean();
+      const bar = (x) => {
+        const [a, b] = [-0.25, 0.25].map((y) => addComp("joint", x, y, {}));
+        addComp("link", 0, 0, { mat: "oak", safe: true }, { a: a.id, b: b.id });
+        return a;
+      };
+      const l = bar(-1.2),
+        k = bar(1.2),
+        h = ball("H2", 0, 0, 0.5);
+      h.blend = "O2";
+      h.burns = "detonation";
+      rebuild();
+      rewire();
+      Meet.look();
+      Blasts.light(h);
+      for (let i = 0; i < 400; i++) {
+        Blasts.step(1 / 2400, 1 / 60);
+        Frames.step(1 / 2400);
+      }
+      const B = Frames.net.bodies;
+      out.burst = [l, k].map((c) => Frames.now(c)[0]);
+      out.burstBooks = B.map(
+        (b) =>
+          b.energy(g).reduce((x, y) => x + y) - (b.E0 ?? 0) - b.Win + b.Wloss
+      );
+    }
     emptyPlane();
     return out;
   });
   is("a pine ball floats with this share of it under", ...s.floats, 0.02);
   is("  and the water stands higher by, m", ...s.rises, 0.02);
   is("  energy in the books is off by, J", s.books, 0, 1e-9);
-  is("a glass ball sinks at, m/s", ...s.sinks, 0.01);
+  // its weight acts between two looks at the water, so its speed goes up and down by g/480
+  is("a glass ball sinks at, m/s", ...s.sinks, 0.02);
   is("  and the floor of the tank holds it, m", ...s.floor, 1e-3);
   is("a jet and the ball it hits keep their momentum", ...s.jet, 1e-9);
   is("  across it too", s.up, 0, 1e-9);
@@ -839,6 +883,33 @@ async function meets(p) {
   );
   is("a tunnel's wind turns a windmill behind it", +(s.blown[0] > 1), 1, 0);
   is("  and blows a light ball along", +(s.blown[1] > 4.1), 1, 0);
+  is(
+    "water is shown to lift a sunk ball with, N",
+    s.arrows[0][0],
+    s.arrows[1][0],
+    0.01
+  );
+  is("  and the floor with the rest, N", s.arrows[0][1], s.arrows[1][1], 0.01);
+  is("  and a floating one with its weight, N", ...s.held, 0.01);
+  is(
+    "what lies in a tub is taken before the tub",
+    +(s.meant === "gauge"),
+    1,
+    0
+  );
+  is("a blast throws a bar beside it away, m", +(s.burst[1] > 1.21), 1, 0);
+  is(
+    "  and one on the other side as far",
+    2.4 + s.burst[0],
+    2.4 - s.burst[1],
+    1e-6
+  );
+  is(
+    "  energy in the books is off by, J",
+    Math.max(...s.burstBooks.map(Math.abs)),
+    0,
+    1e-6
+  );
 }
 // the list may be cut to those named: ... localhost:8766/ meets,water
 const PARTS = [structures, water, gas, together, loads, meets, tunnel].filter(
