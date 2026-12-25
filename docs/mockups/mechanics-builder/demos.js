@@ -247,6 +247,33 @@
       );
       return [-4, 5.6, -1.4, 4.4];
     },
+    "A block that rides on a shaking cart"() {
+      ckt.sun = 0;
+      // two of the same, let go from this side and from that of the farthest that friction can hold
+      for (const [y, x] of [
+        [2.4, 0.45],
+        [0, 0.7],
+      ]) {
+        const c = addPart("cart", {
+          props: { y, M: 2, w: 2.2, h: 0.4, rw: 0.14 },
+        });
+        state[`${c.id}:x`] = { q: x, w: 0 };
+        addPart("slider", {
+          parent: c.id,
+          props: { m: 1, k: 0, oy: 0.67, mus: 0.5, muk: 0.3 },
+        });
+        addPart("spring", {
+          parent: c.id,
+          props: { k: 30, d: -3.6, s: 3.6, side: 0 },
+        });
+      }
+      note(
+        "A block that rides on a shaking cart",
+        `Only friction carries the block along. Both carts have the same spring; the lower one was let go from farther out.
+        <ul><li>The block needs a = ω²A of the cart, with ω² = k/(M + m) = 10 /s². Friction gives at most μ<sub>s</sub>g = 4.9 m/s², so it holds up to A = 0.49 m.</li><li>Above, A = 0.45 m: it holds. Below, A = 0.7 m: it slips, and rubs until the swing is small enough.</li><li>Click a block and see its friction arrow turn round with the cart. Then make μ<sub>s</sub> smaller.</li></ul>`
+      );
+      return [-4.2, 3.4, -0.6, 3.8];
+    },
     "The fastest way down"() {
       ckt.sun = 0;
       const all = { w: 3.2, h: 1.6, mu: 0, r: 0.08, runs: "block" };

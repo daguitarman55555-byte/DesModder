@@ -237,92 +237,185 @@ const Extra = (() => {
         for (const q of S.runs) this.run(c, S.K, q, h, S.t);
       }
     },
+    /**
+     * One runner for h seconds. It holds, rolls or slips, and each of these has smooth equations of
+     * its own; where one ends (it stops, its grip gives, it lets go of the track) is found, and
+     * the next begins there.
+     */
     run(c, K, q, h, t) {
-      if (q.done) return;
       const { r, mu } = c.props;
-      if (q.fly) {
-        const o = [q.x, q.y];
-        q.x += h * q.vx;
-        q.y += h * q.vy - 0.5 * g * h * h;
-        q.vy -= g * h;
-        q.turn += q.om * h;
-        const hit = this.land(K, o, [q.x, q.y]);
-        if (hit !== null) {
-          const a = around(K, hit);
-          q.fly = false;
-          q.p = hit;
-          q.v = q.vx * a.tx + q.vy * a.ty; // what went into the track is lost
+      for (let i = 0; h > 0 && i < 50 && !q.done; i++) {
+        if (q.fly) {
+          h = this.flight(c, K, q, h);
+          continue;
         }
-        if (q.y < -3 * c.props.h - 3) q.done = true;
-        return;
-      }
-      const A = around(K, q.p),
-        N = g * A.tx + A.k * q.v * q.v; // per kilogram
-      if (N < 0) {
-        Object.assign(q, {
-          fly: true,
-          x: A.at[0],
-          y: A.at[1],
-          vx: q.v * A.tx,
-          vy: q.v * A.ty,
-        });
-        return;
-      }
-      const slide = q.v - q.om * r;
-      // rolling needs this much grip; past μN it slips
-      const need = (-g * A.ty * q.beta) / (1 + q.beta),
-        rolls =
-          q.beta > 0 &&
-          abs(slide) < 1e-6 + 2 * mu * g * h &&
-          abs(need) <= mu * N;
-      const acc = (p, v) => {
-        const a = around(K, p);
-        return [v / a.s, rolls ? (-g * a.ty) / (1 + q.beta) : -g * a.ty];
-      };
-      // its hold on the ground opposes the slip
-      const F = rolls ? 0 : mu * N * (abs(slide) > 1e-9 ? Math.sign(slide) : 0);
-      const [k1, l1] = acc(q.p, q.v),
-        [k2, l2] = acc(q.p + (h / 2) * k1, q.v + (h / 2) * l1),
-        [k3, l3] = acc(q.p + (h / 2) * k2, q.v + (h / 2) * l2),
-        [k4, l4] = acc(q.p + h * k3, q.v + h * l3),
-        was = q.v;
-      q.p += (h / 6) * (k1 + 2 * k2 + 2 * k3 + k4);
-      q.v += (h / 6) * (l1 + 2 * l2 + 2 * l3 + l4);
-      if (rolls) q.om = q.v / r;
-      else {
-        q.v -= F * h;
-        if (q.beta > 0) q.om += ((F / q.beta) * h) / r;
-        else if (was * q.v < 0 || (was === 0 && abs(g * A.ty) < mu * N)) {
-          if (abs(g * A.ty) < mu * N) q.v = 0;
+        // it lies on the track, or on the back of it when it came down there (side −1)
+        const side = (q.side ??= 1),
+          A = around(K, q.p),
+          N = side * (g * A.tx + A.k * q.v * q.v); // per kilogram
+        if (N < 0) {
+          Object.assign(q, {
+            fly: true,
+            beside: q.p,
+            x: A.at[0],
+            y: A.at[1],
+            vx: q.v * A.tx,
+            vy: q.v * A.ty,
+          });
+          continue;
         }
-      }
-      q.turn += q.om * h;
-      if (q.p >= K.end) {
-        q.p = K.end;
-        q.done = true;
-        q.time = t;
-      }
-      if (q.p < 0) {
-        q.p = 0;
-        q.v = max(0, q.v);
+        const pull = -g * A.ty,
+          slip = q.beta > 0 ? q.v - q.om * r : q.v,
+          still = abs(slip) <= 1e-12 * (1 + abs(q.v)),
+          // rolling, or holding, takes this much grip; past μN it slips
+          need = q.beta > 0 ? (pull * q.beta) / (1 + q.beta) : pull,
+          grips = still && abs(need) <= mu * N,
+          way = still ? Math.sign(need) : Math.sign(slip);
+        if (q.p <= 0 && q.v <= 0 && pull <= 0) {
+          // it leans against the upper end
+          q.p = q.v = q.om = 0;
+          return;
+        }
+        if (grips && !q.beta) {
+          q.v = 0;
+          return;
+        }
+        const rate = ([p, v]) => {
+          const a = around(K, p),
+            G = -g * a.ty,
+            F = way * mu * max(0, side * (g * a.tx + a.k * v * v));
+          return grips
+            ? [v / a.s, G / (1 + q.beta), G / (1 + q.beta) / r, v / r]
+            : [v / a.s, G - F, q.beta ? F / q.beta / r : 0, 0];
+        };
+        const y0 = [q.p, q.v, q.om, q.turn],
+          at = (e) => {
+            const to = (k, f) => y0.map((x, i) => x + e * f * k[i]);
+            const k1 = rate(y0);
+            k1[3] = q.om;
+            const y2 = to(k1, 0.5),
+              k2 = rate(y2);
+            k2[3] = y2[2];
+            const y3 = to(k2, 0.5),
+              k3 = rate(y3);
+            k3[3] = y3[2];
+            const y4 = to(k3, 1),
+              k4 = rate(y4);
+            k4[3] = y4[2];
+            return y0.map(
+              (x, i) => x + (e / 6) * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i])
+            );
+          };
+        const join = (K.joins ?? []).find((j) => q.p < j);
+        /** which of the ends it is past, if any */
+        const past = ([p, v, om]) => {
+          if (p >= K.end) return "there";
+          if (p < 0) return "back";
+          if (join && p >= join) return "join";
+          const a = around(K, p),
+            push = side * (g * a.tx + a.k * v * v);
+          if (push < 0) return "off";
+          if (!grips) return way * (v - (q.beta ? om * r : 0)) < 0 && "grips";
+          return (abs(g * a.ty) * q.beta) / (1 + q.beta) > mu * push && "slips";
+        };
+        let e = h,
+          y = at(e),
+          end = past(y);
+        if (end) {
+          let lo = 0;
+          for (let n = 0; n < 48; n++) {
+            const m = (lo + e) / 2,
+              z = at(m),
+              was = past(z);
+            if (was) [e, y, end] = [m, z, was];
+            else lo = m;
+          }
+        }
+        [q.p, q.v, q.om, q.turn] = y;
+        h -= e;
+        if (end === "grips") {
+          if (q.beta) q.om = q.v / r;
+          else q.v = 0;
+        }
+        if (grips) q.om = q.v / r;
+        if (end === "there") {
+          q.p = K.end;
+          q.done = true;
+          q.time = t - h;
+        }
+        if (end === "back") q.p = q.v = 0;
       }
     },
-    /** where a flight from a to b meets the track, or null */
-    land(K, a, b) {
-      const n = 240;
-      let o = K.r(0);
+    /** in the air for h seconds, or until it comes down on the track; gives what is left of h */
+    flight(c, K, q, h) {
+      const o = [q.x, q.y],
+        at = (e) => [o[0] + e * q.vx, o[1] + e * q.vy - 0.5 * g * e * e],
+        size = c.props.w + c.props.h;
+      /** the place on the track beside it, and its height above the side it left */
+      const beside = ([x, y], p) => {
+        let a = around(K, p);
+        for (let i = 0; i < 6; i++) {
+          p += ((x - a.at[0]) * a.tx + (y - a.at[1]) * a.ty) / a.s;
+          if (!(p > 0 && p < K.end)) return null;
+          a = around(K, p);
+        }
+        const up = q.side * ((y - a.at[1]) * a.tx - (x - a.at[0]) * a.ty);
+        return abs(up) < 0.01 * size ? { p, up } : null;
+      };
+      // just off the track, its height over the curve itself tells whether it is back; a tenth of
+      // a micrometre is left for rounding
+      const near = q.beside == null ? null : beside(at(h), q.beside);
+      let hit = null;
+      if (near && near.up < -1e-7) {
+        let lo = 0,
+          hi = h,
+          b = near;
+        for (let i = 0; i < 48; i++) {
+          const m = (lo + hi) / 2,
+            z = beside(at(m), q.beside);
+          if (z && z.up < -1e-7) [hi, b] = [m, z];
+          else lo = m;
+        }
+        hit = [b.p, hi / h, q.side];
+      }
+      q.beside = near?.p ?? null;
+      // and any other piece of it by where the two cross
+      hit ??= this.land(K, o, at(h), near?.p);
+      const e = hit ? hit[1] * h : h;
+      [q.x, q.y] = at(e);
+      q.vy -= g * e;
+      q.turn += q.om * e;
+      if (hit) {
+        const a = around(K, hit[0]);
+        q.fly = false;
+        q.p = hit[0];
+        q.side = hit[2];
+        q.v = q.vx * a.tx + q.vy * a.ty; // what went into the track is lost
+      }
+      if (q.y < -3 * c.props.h - 3) q.done = true;
+      return h - e;
+    },
+    /**
+     * where a flight from a to b meets the track, but not beside p: [place on it, share of the
+     * flight, side], or null
+     */
+    land(K, a, b, but = NaN) {
+      // so many pieces that none is farther from the curve than a few millionths of its size
+      const n = 3000;
+      K.fine ??= Array.from({ length: n + 1 }, (_, i) => K.r((i / n) * K.end));
+      let o = K.fine[0];
       for (let i = 1; i <= n; i++) {
-        const p = K.r((i / n) * K.end),
+        const p = K.fine[i],
           d = (b[0] - a[0]) * (p[1] - o[1]) - (b[1] - a[1]) * (p[0] - o[0]);
-        if (abs(d) > 1e-15) {
+        if (abs(d) > 1e-15 && !(abs(i - (n * but) / K.end) < n / 100)) {
           const u =
               ((o[0] - a[0]) * (p[1] - o[1]) - (o[1] - a[1]) * (p[0] - o[0])) /
               d,
             v =
               ((o[0] - a[0]) * (b[1] - a[1]) - (o[1] - a[1]) * (b[0] - a[0])) /
               d;
-          if (u > 1e-6 && u <= 1 && v >= 0 && v <= 1)
-            return ((i - 1 + v) / n) * K.end;
+          if (u >= 0 && u <= 1 && v >= 0 && v <= 1)
+            return [((i - 1 + v) / n) * K.end, u, d > 0 ? 1 : -1];
         }
         o = p;
       }

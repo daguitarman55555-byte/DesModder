@@ -1598,7 +1598,7 @@
       /** Where a part hangs from: a point on its cart or mass, or a pivot or bob. */
       const mountOf = (p) => {
         const host = byId(p.parent);
-        return isBody(host)
+        return isBody(host) || host?.type === "gears"
           ? local(host.id, p.props.ox ?? 0, p.props.oy ?? 0)
           : posOf(p.parent);
       };
@@ -3530,6 +3530,14 @@
             if (pxDist([p.props.x, p.props.y], at) < 18) return p;
           }
           if (p.type === "gears") {
+            // where something hangs on its face, before the gear itself
+            const on = parts.find(
+              (b) => isBob(b) && b.parent === p.id && pxDist(mountOf(b), at) < 9
+            );
+            if (on) {
+              hitSlot = "mount";
+              return on;
+            }
             const c2 = posOf(p.id);
             if (Math.hypot(at[0] - c2[0], at[1] - c2[1]) < p.props.r2) return p;
             if (Math.hypot(at[0] - p.props.x, at[1] - p.props.y) < p.props.r1)
