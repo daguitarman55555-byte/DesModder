@@ -292,7 +292,7 @@ function solids() {
       });
     };
     if ((isBob(p) || p.type === "ball") && p.props.m > 0)
-      own(p.id, { r: E.bobSize(p) });
+      own(p.id, { r: E.bobSize(p), m: p.props.m });
     // a ball turns where it is rubbed
     if (p.type === "ball" && p.props.m > 0) {
       const i = coordIndex(p.id, "turn"),
@@ -829,7 +829,11 @@ function tubOf(c) {
     kg += m;
     sigma += v / STUFF[k].re; // salt water thinned with fresh
   }
-  const level = Math.min(H, vol / (W * deep));
+  // what floats or lies in it makes it stand higher (robots.js)
+  const level = Math.min(
+    H,
+    (vol + (S.aside ?? 0) + (S.under ?? 0)) / (W * deep)
+  );
   return {
     S,
     W,
@@ -839,6 +843,7 @@ function tubOf(c) {
     deep,
     kg,
     level,
+    vol,
     main,
     top: y0 + level,
     // water gains about 2 % a kelvin

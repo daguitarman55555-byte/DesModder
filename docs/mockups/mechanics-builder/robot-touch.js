@@ -98,9 +98,10 @@ const RobotTouch = (() => {
       if (!o) continue;
       const stuff = STUFF[s.mat] ?? STUFF.steel,
         shape = s.r ? { r: s.r, x: 0, y: 0 } : quad();
-      shape.src = {};
+      shape.src = { sphere: !!s.r };
       const b = {
         id: nameOf(s.id),
+        m: s.m,
         of: s.id,
         guest: true,
         tree,
