@@ -518,6 +518,7 @@ const Solids = (() => {
         { n: 8 }
       );
   return {
+    fill,
     push,
     turned,
     tube,

@@ -1,0 +1,294 @@
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#fbf9f4, #1b1d22);
+  --card: light-dark(#fff, #24272e);
+  --ink: light-dark(#22252b, #e6e4de);
+  --soft: light-dark(#6b655a, #a5a299);
+  --line: light-dark(#d8d2c6, #3a3e47);
+  --main: light-dark(#1f6f8b, #58b8d6);
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  font:
+    13px/1.4 system-ui,
+    sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+}
+header {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+header b {
+  font-size: 15px;
+  margin-right: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gap {
+  flex: 1;
+}
+label {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+}
+header input[type="range"] {
+  width: 90px;
+}
+output {
+  width: 38px;
+  font-variant-numeric: tabular-nums;
+}
+main {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+nav {
+  width: 178px;
+  padding: 10px;
+  overflow: auto;
+  border-right: 1px solid var(--line);
+}
+aside {
+  width: 312px;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--line);
+}
+#panel {
+  flex: 1;
+  overflow: auto;
+  padding: 10px 12px 30px;
+}
+#tabs {
+  display: flex;
+  border-bottom: 1px solid var(--line);
+}
+#tabs button {
+  flex: 1;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  padding: 8px 2px;
+  border-bottom: 2px solid transparent;
+}
+#tabs button.on {
+  border-color: var(--main);
+  font-weight: 600;
+}
+button,
+select,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+button {
+  cursor: pointer;
+}
+button:hover {
+  border-color: var(--main);
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+button.main {
+  background: var(--main);
+  color: light-dark(#fff, #10222a);
+  border-color: var(--main);
+  font-weight: 600;
+}
+:focus-visible {
+  outline: 2px solid var(--main);
+  outline-offset: 1px;
+}
+nav > button,
+nav > input {
+  width: 100%;
+  margin-bottom: 7px;
+}
+#shelf h3,
+#panel h3 {
+  font-size: 12px;
+  color: var(--soft);
+  margin: 12px 0 4px;
+  font-weight: 600;
+}
+#shelf button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border-color: transparent;
+  background: none;
+  padding: 3px 6px;
+}
+#shelf button:hover {
+  background: var(--card);
+  border-color: var(--line);
+}
+#stage {
+  flex: 1;
+  position: relative;
+  min-width: 0;
+}
+#stage canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+#over {
+  pointer-events: none;
+}
+#tools {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  gap: 4px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 5px;
+}
+#tools button {
+  white-space: nowrap;
+}
+#tools[hidden] {
+  display: none;
+}
+#tools button.on {
+  border-color: var(--main);
+  box-shadow: inset 0 0 0 1px var(--main);
+}
+#hint {
+  position: absolute;
+  left: 12px;
+  bottom: 10px;
+  color: var(--soft);
+  pointer-events: none;
+}
+#cap {
+  position: absolute;
+  left: 22px;
+  top: 16px;
+  color: var(--ink);
+  pointer-events: none;
+  max-width: 60%;
+}
+#cap h1 {
+  font-size: 25px;
+  margin: 0;
+}
+#cap p {
+  font-size: 16px;
+  margin: 3px 0;
+}
+#toast {
+  position: absolute;
+  bottom: 34px;
+  left: 50%;
+  translate: -50% 0;
+  background: #22252b;
+  color: #fff;
+  border-radius: 8px;
+  padding: 8px 14px;
+  opacity: 0;
+  transition: opacity 0.2s;
+  max-width: 80%;
+}
+#toast.on {
+  opacity: 1;
+}
+#toast button {
+  background: none;
+  color: inherit;
+  margin-left: 6px;
+}
+.row {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  margin: 4px 0;
+  flex-wrap: wrap;
+}
+.row > span:first-child {
+  flex: 1;
+}
+.row input:not([type="checkbox"]) {
+  width: 82px;
+}
+.row i {
+  width: 30px;
+  font-style: normal;
+  color: var(--soft);
+}
+.row input.wrong {
+  border-color: #c33;
+}
+.three input {
+  width: 62px !important;
+}
+.step {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 3px 8px;
+  margin: 5px 0;
+  background: var(--card);
+}
+.step.bad {
+  border-color: #c33;
+}
+.step summary {
+  cursor: pointer;
+}
+.step summary small {
+  float: right;
+}
+small {
+  color: var(--soft);
+}
+.bad small.why {
+  color: #c33;
+}
+textarea {
+  width: 100%;
+  height: 300px;
+  font:
+    11px/1.4 ui-monospace,
+    monospace;
+}
+.eq {
+  overflow-x: auto;
+  padding: 2px 0;
+}
+#panel canvas {
+  width: 100%;
+  height: 130px;
+}
+table {
+  width: 100%;
+}
+td:last-child {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}

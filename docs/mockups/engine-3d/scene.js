@@ -53,6 +53,7 @@ const Scene = (() => {
     C = vec4(pow(c,vec3(1./1.12)), alpha);
     if(road>1.5) C = vec4(sky*(.78+.22*shadow(vec3(0,0,1))),1.);
     G = alpha<.999 ? vec4(0.) : vec4(n*.5+.5, id);
+    if(road>2.5) C = vec4(base,1.);
     if(road>.5) G.a = 1.; }`;
   const VD = `${COMMON}
   in vec3 p; uniform mat4 body, sun; out float Y; void main(){ vec4 w=body*vec4(p,1.); Y=w.y; gl_Position=sun*w; }`;
@@ -125,8 +126,17 @@ const Scene = (() => {
         gl.enableVertexAttribArray(i);
         gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 24, i * 12);
       }
-      store.set(mesh, (b = { vao, n }));
+      const vbo = gl.getParameter(gl.ARRAY_BUFFER_BINDING);
+      store.set(mesh, (b = { vao, n, vbo }));
       return b;
+    }
+    /** a mesh that will not be drawn again */
+    function drop(mesh) {
+      const b = store.get(mesh);
+      if (!b) return;
+      gl.deleteVertexArray(b.vao);
+      gl.deleteBuffer(b.vbo);
+      store.delete(mesh);
     }
     // ---------------------------------------------- where it is drawn before the ink
     const SH = 2048,
@@ -221,7 +231,7 @@ const Scene = (() => {
     const SUN = unit([0.45, 0.5, 0.95]);
     /**
      * one picture. cam: { a, e, d, to: [x, y, z], fov }, items: { mesh, m, colour, glow, alpha, saw,
-     * two, road, still }, reach: how far round `to` shadows are drawn
+     * two, road (1 asphalt, 2 only shadows, 3 paint), still }, reach: how far round `to` shadows are drawn
      */
     function draw(
       items,
@@ -237,7 +247,7 @@ const Scene = (() => {
       const B = size(),
         dir = [cos(cam.a) * cos(cam.e), sin(cam.a) * cos(cam.e), sin(cam.e)],
         at = cam.to.map((x, i) => x + dir[i] * cam.d),
-        near = Math.max(20, cam.d * 0.04),
+        near = cam.near ?? Math.max(20, cam.d * 0.04),
         far = Math.max(6000, cam.d * 14),
         t = 1 / tan((cam.fov ?? 0.62) / 2),
         asp = B.w / B.h,
@@ -354,7 +364,7 @@ const Scene = (() => {
           : null;
       };
     }
-    return { draw, gl };
+    return { draw, gl, drop };
   }
   return { make };
 })();
