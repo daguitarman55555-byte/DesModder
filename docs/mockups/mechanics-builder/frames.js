@@ -1645,10 +1645,13 @@ const Frames = (() => {
     if (p.m > 0 && layers.labels && r > 6) {
       o.fillStyle = INK;
       o.font = "11px system-ui";
-      // under it: a bar may leave it on either side
+      // in it where there is room, else under it: a bar may leave it on either side
+      const T = mass(p.m),
+        fits = o.measureText(T).width < 2 * r - 8;
+      if (fits) o.fillStyle = "#fff";
       o.textAlign = "center";
-      o.textBaseline = "top";
-      o.fillText(mass(p.m), X, Y + r + 5);
+      o.textBaseline = fits ? "middle" : "top";
+      o.fillText(T, X, fits ? Y : Y + r + 5);
     }
   }
   function drawJelly(m, c) {

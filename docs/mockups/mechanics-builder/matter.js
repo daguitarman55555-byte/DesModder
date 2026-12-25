@@ -520,7 +520,7 @@ function stepDebris(dt) {
 function again(d, v, other, more) {
   const mat = STUFF[d.mat],
     D = 2 * d.r;
-  if (D < 0.03 || debris.list.length + 4 * more.length > MOST) return;
+  if (D < 0.03 || debris.list.length + 4 * (more.length + 1) > MOST) return;
   if (more.some((x) => x[0] === d)) return;
   const vc = MT.breakSpeed(mat, STUFF[other], D, d.m, d.r);
   if (v < vc) return;
