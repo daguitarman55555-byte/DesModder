@@ -36,6 +36,7 @@ const is = (name, seen, answer, within = 0, size = Math.abs(answer) || 1) => {
         clearAll();
         fitBounds(at);
         playing = false;
+        speed = 1e-3; // a circuit may take the time it needs, however busy this computer is
       };
       /** seconds of the sheet's time, a picture at a time, as the page itself goes on */
       window.go = (s) => {
@@ -112,11 +113,12 @@ const is = (name, seen, answer, within = 0, size = Math.abs(answer) || 1) => {
       addWire([k, 1], [e, 1]);
       editedCircuit();
       rewire();
-      Mutual.induce(1e-3);
+      const felt = CoilFields.pull();
       const S = ckt.at.get(k.id).S,
         volts = S.emf;
       S.bar = 1;
-      Mutual.push();
+      P.ext.f.fill(0);
+      CoilFields.push(felt);
       return { volts, watts: P.ext.f.reduce((s, f, i) => s + f * w[i], 0) };
     });
     is(

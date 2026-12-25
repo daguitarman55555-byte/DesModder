@@ -495,6 +495,7 @@ function rewire() {
   if (ckt.levels.length) window.levelSB?.(true);
   ckt.trees = ckt.sources = null;
   linkMachines();
+  sights = new Map();
   CircuitNotes.rewired();
   Frames.wire();
 }
@@ -502,16 +503,16 @@ const circuitEnv = {
   get sun() {
     return ckt.sun;
   },
-  /** light from the lamps and LEDs around, falling off as 1/r² */
+  /** sunlight comes from above, where no roof is in the way */
+  sunOn(c) {
+    if (!ckt.sun || c.scope || c.x === undefined) return ckt.sun;
+    return seenFrom(c).sky ? ckt.sun : 0;
+  },
+  /** light from the lamps, LEDs, flames and gas tubes around, falling off as 1/r² */
   light(c) {
     if (c.scope || c.x === undefined) return 0;
     let I = 0;
-    for (const o of ckt.comps) {
-      const W = lightOf(o);
-      if (!W || o === c) continue;
-      const d = Math.max(0.1, Math.hypot(o.x - c.x, o.y - c.y));
-      I += W / (4 * Math.PI * d * d);
-    }
+    for (const [o, share] of seenFrom(c).list) I += shineOf(o) * share;
     return I;
   },
   touched(c) {
@@ -529,6 +530,46 @@ const circuitEnv = {
     return Robots.near(c.x, c.y, c.props.reach);
   },
 };
+/**
+ * What each part sees: the lights that nothing hides, and the sky. It is asked many times in a
+ * step and things move little in one picture, so it is looked at once a picture.
+ */
+let sights = new Map();
+function seenFrom(c) {
+  const had = c.id && sights.get(c.id);
+  if (had && had.x === c.x && had.y === c.y) return had;
+  const list = [];
+  for (const o of ckt.comps) {
+    if (!SHINES.has(o.type) || o.id === c.id) continue;
+    if (Rays.shaded(o.x, o.y, c.x, c.y, o, c)) continue;
+    const d = Math.max(0.1, Math.hypot(o.x - c.x, o.y - c.y));
+    list.push([o, 1 / (4 * Math.PI * d * d)]);
+  }
+  const now = {
+    x: c.x,
+    y: c.y,
+    list,
+    sky: !Rays.shaded(c.x, c.y, c.x, c.y + 50, c),
+  };
+  if (c.id) sights.set(c.id, now);
+  return now;
+}
+const SHINES = new Set(["lamp", "led", "burner", "gastube"]);
+/** what a part sends out all round, also what lenses are not asked about */
+function shineOf(c) {
+  if (c.type === "burner")
+    // a fifth of a flame leaves as light, from soot at 1800 K: 6.6 % of it is short enough
+    return c.S && !c.S.out ? 0.2 * 0.066 * c.props.P * (c.S.past ?? 1) : 0;
+  if (c.type === "gastube")
+    return c.S
+      ? tubeLines(c).reduce(
+          (s, [lam, n]) =>
+            s + (lam > 380e-9 && lam < 1100e-9 ? (n * 1.98645e-25) / lam : 0),
+          0
+        )
+      : 0;
+  return lightOf(c);
+}
 /** watts of light that silicon can use */
 function lightOf(c) {
   if (!c.S) return 0;
@@ -570,17 +611,18 @@ function linkMachines() {
   x.f.fill(0);
   x.m.fill(0);
   x.b.fill(0);
-  x.on = false;
+  ckt.tied = false;
   const all = shafts();
   for (const c of ckt.machines ?? []) {
     const s = c.type === "motor" && all.find((k) => k.key === c.link);
     c.turns = !!s && s.i === undefined; // a crank, which is stepped with the bars
     c.at = s && !c.turns ? { i: s.i, n: (c.props.ratio || 1) * s.per } : null;
     if (!c.at) continue;
-    x.on = true;
+    ckt.tied = true;
     x.m[s.i] += Circuit.inertia(c) * c.at.n ** 2;
     x.b[s.i] += c.props.b * c.at.n ** 2;
   }
+  x.on = ckt.tied;
 }
 /** one step of the electricity, just before the machines take the same step */
 function stepCircuit(h) {
@@ -606,11 +648,13 @@ function stepCircuit(h) {
   Robots.chips(h);
   if (ckt.spikes.length) feedRods(h);
   B.room = 0.2 / speed;
-  Mutual.induce(h);
+  const felt = CoilFields.pull(); // magnets that move past coils, charges by a dome
   B.step(h);
   CircuitNotes.step(h);
   Frames.withMotors(h);
+  P.ext.on = ckt.tied || !!felt;
   if (P.ext.on) P.ext.f.fill(0);
+  CoilFields.push(felt);
   for (const c of ckt.machines) {
     const S = c.S,
       p = c.props,
@@ -618,10 +662,10 @@ function stepCircuit(h) {
     if (c.at) P.ext.f[c.at.i] += c.at.n * M;
     S.ang = (S.ang ?? 0) + S.om * h;
   }
-  Mutual.push();
 }
 /** water: taps let it fall, wheels take its swing around the axle */
 function stepTaps(dt) {
+  sights = new Map();
   if (ckt.board) stepRods(dt);
   driveAtoms();
   stepLightning(dt);
@@ -2477,7 +2521,7 @@ const CKT_HELP = {
   inductor:
     "Its field stores energy, and keeps the current from changing at once. Cut the current and it makes a spark.",
   lamp: "Its thread glows from its own heat, and resists far more hot than cold.",
-  fuse: "Melts when more than its rating flows for long enough, and saves the rest.",
+  fuse: "Carries its rated current for ever. Past twice that it melts after a moment, and saves the rest.",
   ammeter:
     "Shows the current through it. Put it in the line: it hardly resists.",
   voltmeter:

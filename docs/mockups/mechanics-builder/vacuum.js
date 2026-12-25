@@ -246,7 +246,8 @@ const Vacuum = (() => {
       wall = glass(c);
     if (
       S.even.some(Boolean) ||
-      [S.charges, S.magnets, S.poles, S.ends].some((l) => l.length)
+      S.coils ||
+      [S.charges, S.magnets, S.ends].some((l) => l.length)
     ) {
       const at = Fields.sum(S, c.x, c.y);
       run.beside = Math.hypot(at[2], at[3]);

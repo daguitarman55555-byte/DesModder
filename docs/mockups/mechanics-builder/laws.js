@@ -28,6 +28,10 @@ const LAWS = {
       "It resists any change of current",
       String.raw`V=L\frac{dI}{dt}+Ir,\qquad U=\frac{1}{2}LI^{2}`,
     ],
+    [
+      "Near another coil, or a magnet that moves, it shares their flux",
+      String.raw`V_{1}=L_{1}\frac{dI_{1}}{dt}+I_{1}r_{1}+M\frac{dI_{2}}{dt}+\frac{d\Phi}{dt},\qquad M\le\sqrt{L_{1}L_{2}}`,
+    ],
   ],
   relay: [
     ["The coil that pulls its contact over", String.raw`V=L\frac{dI}{dt}+IR`],

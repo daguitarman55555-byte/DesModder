@@ -853,6 +853,8 @@ Every part was placed, run and compared with paper, area by area. New since then
 
 **Circuits** (`circuit-modes.js`, `circuit-notes.js`; `check-circuits.mjs`, `check-circuits.cjs`, `check-sparse.mjs`)
 
+- **Coils act on what is near** (`circuit-fields.js`). Two coils share flux by where they stand (mutual inductance), a magnet of a machine that moves makes a voltage in a coil and is pushed back by its current, iron is drawn in, a charged dome pushes on charges. The same change of flux with place gives both the voltage and the force, so what one side loses the other gains. Not yet: the field of plain wires, and coils on robots, on levitation or on the vacuum chamber's beam.
+- Heat goes into what a part stands in: under the liquid of a tub it warms the liquid. Light from lamps, LEDs, flames, gas tubes and the sun stops at walls and roofs before it reaches a light sensor or a solar cell.
 - The solver passes over what is nothing, and works out again only what changed. A ladder of 400 joints takes 200 times less arithmetic, a grid of 400 takes 26 times less. Small circuits gain 1.5 to 4 times. Against exact fractions, on resistances from 10⁻⁹ to 10⁹ Ω, it is right to 10⁻¹², where the old way was off by 8×10⁻⁴.
 
 - **How it answers in time**, in the Equations tab: each time constant and swing, what an alternating source feels (impedance, phase, rms current, mean power) and its current at every other frequency. All of it comes from the solver's own matrix.

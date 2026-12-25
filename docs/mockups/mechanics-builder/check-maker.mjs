@@ -164,6 +164,27 @@ is(
   [0.05, 0.25, 0.7]
 );
 is("law2", Maker.law("i = 0.01*v^3 - 0.02*v").f(2), 0.04);
+for (const [text, v, t, i] of [
+  ["i = 0.001 v^3", 2, 0, 0.008],
+  ["i = -v^2", 3, 0, -9],
+  ["i = sin(100t) + v/50", 1, 0.01, Math.sin(1) + 0.02],
+  ["i = e^{v}", 1, 0, Math.E],
+  ["i = 2 log(v)", Math.E, 0, 2],
+])
+  is(
+    `written as on paper: ${text}`,
+    +Maker.law(text).f(v, t).toFixed(12),
+    +i.toFixed(12)
+  );
+for (const w of ["999-bit adder", "0-bit adder", "counter to 0"]) {
+  let said = "";
+  try {
+    Maker.words(w);
+  } catch (e) {
+    said = e.message;
+  }
+  is(`${w} is refused`, /can have 2 to 32|count to 1/.test(said), true);
+}
 for (const w of ["alert(1)", "v.constructor", "v=3"]) {
   let t = false;
   try {

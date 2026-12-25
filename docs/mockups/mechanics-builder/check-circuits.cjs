@@ -206,6 +206,208 @@ const is = (name, right, ...seen) => {
       is("  its energy adds up", !r.off.length, r.off);
       is("  its time constants are written", r.said > 0);
     }
+    // ---------------------------------------------- what circuits do without a wire
+    const alone = (build, T) =>
+      p.evaluate(
+        async (build, T) => {
+          emptyPlane();
+          const pick = new Function(build)();
+          rebuild();
+          if (pick.at) Object.assign(state, pick.at);
+          rebuild();
+          takeSnapshot();
+          rewire();
+          renderPanel();
+          playing = true;
+          syncPlay();
+          const t1 = ckt.board.t + T,
+            peak = {};
+          for (let k = 0; k < 600 && ckt.board.t < t1; k++) {
+            await new Promise((r) => setTimeout(r, 20));
+            for (const [n, id] of Object.entries(pick.see ?? {}))
+              peak[n] = Math.max(
+                peak[n] ?? 0,
+                Math.abs(ckt.board.v(ckt.at.get(id)))
+              );
+          }
+          playing = false;
+          syncPlay();
+          return {
+            peak,
+            told: pick.tell && new Function(`return ${pick.tell}`)(),
+            W: ckt.board.W,
+            held: ckt.board.stored(),
+            Win,
+            off: energyNow() - E0 - Win + Wloss,
+            pos: pick.look ? posOf(pick.look) : null,
+            share: pick.coil && CoilFields.partners(pick.coil),
+            modes: CircuitModes.modes(ckt.board)?.list.map((m) => m.re),
+            eqs: CircuitEqs.write
+              ? JSON.stringify(CircuitEqs.write().parts)
+              : "",
+            B:
+              pick.probe &&
+              Fields.offers(...pick.probe).find((o) => o[0] === "B")?.[3](),
+          };
+        },
+        build,
+        T
+      );
+    const two = await alone(
+      `const s = addComp("ac", -3, 0, { eps: 10, f: 50, r: 0.1 }, { r: 1 }),
+        a = addComp("inductor", 0, 0, { L: 0.5, r: 0.1 }, { r: 1 }),
+        c = addComp("inductor", 0, 0, { L: 2, r: 0.1 }, { r: 1 }),
+        R = addComp("resistor", 3, 0, { R: 4000 }, { r: 1 });
+      addWire([s, 0], [a, 0]); addWire([s, 1], [a, 1]);
+      addWire([c, 0], [R, 0]); addWire([c, 1], [R, 1]);
+      return { see: { R: R.id }, coil: a.id, probe: [0, 0.5] };`,
+      2
+    );
+    is(
+      "two coils on one spot are a transformer: k = 0.98",
+      Math.abs(two.share[0][2] - 0.98) < 1e-6,
+      two.share
+    );
+    is(
+      "  1:2 in turns makes 2k times the voltage",
+      Math.abs(two.peak.R - 19.6) < 0.4,
+      two.peak
+    );
+    is(
+      "  its books are kept",
+      Math.abs(two.W[0] - two.W[1] - two.W[2] - two.held) < 1e-4 * two.W[0],
+      two.W,
+      two.held
+    );
+    is(
+      "  both see it in their equations",
+      /M_\{L1L2\}\\+dot\{I\}_\{L2\}.*M_\{L1L2\}\\+dot\{I\}_\{L1\}/.test(
+        two.eqs
+      ),
+      two.eqs
+    );
+    is("  a probe beside them feels their field", two.B > 0, two.B);
+    const swing = await alone(
+      `const a = addPart("anchor", { props: { x: 0, y: 3 } }),
+        m = addPart("elastic", { parent: a.id, props: { m: 2, k: 60 } });
+      m.mat = "ndfeb";
+      const c = addComp("inductor", 0, 0.4, { L: 0.5, r: 1 }, { r: 1 }),
+        R = addComp("resistor", 1.5, 0.4, { R: 5 }, { r: 1 });
+      addWire([c, 0], [R, 0]); addWire([c, 1], [R, 1]);
+      return { look: m.id, see: { R: R.id }, at: { [m.id + ":th"]: { q: 0.2, w: 0 }, [m.id + ":r"]: { q: 1.6, w: 0 } } };`,
+      4
+    );
+    is(
+      "a magnet that swings over a coil drives a current",
+      swing.peak.R > 0.02,
+      swing.peak
+    );
+    is(
+      "  what the machine loses the circuit gets",
+      swing.Win < -1e-4 && Math.abs(swing.Win / swing.W[2] - 1) < 5e-3,
+      swing.Win,
+      swing.W
+    );
+    is(
+      "  and it becomes heat",
+      Math.abs(swing.W[1] + swing.held + swing.W[2]) < 1e-6 * swing.W[1],
+      swing.W,
+      swing.held
+    );
+    const iron = await alone(
+      `addPart("ground", { props: { x: 0, y: -2 } });
+      const d = addPart("ball", { props: { x: 0, y: -1.8, m: 0.2 } });
+      d.mat = "Fe";
+      const c = addComp("coil", 0, -1.2, { N: 3000, l: 30, d: 20, w: 3, core: "Fe" }, { r: 1 }),
+        s = addComp("battery", 3, -1, { eps: 400, r: 0.1 }, { r: 1 });
+      addWire([c, 0], [s, 0]); addWire([c, 1], [s, 1]);
+      return { look: d.id, see: {} };`,
+      1
+    );
+    is(
+      "a coil with a current lifts an iron ball",
+      iron.pos[1] > -1.7 && iron.Win > 0.01,
+      iron.pos,
+      iron.Win
+    );
+    const dome = await alone(
+      `const a = addPart("anchor", { props: { x: 0, y: 3 } }),
+        r = addPart("rod", { parent: a.id, props: { l: 1.5, m: 0.02 } });
+      addPart("charge", { parent: r.id, props: { q: 2e-6 } });
+      addComp("dome", -0.9, 1.4, { Rs: 0.25, I: 5 });
+      return { look: r.id, see: {} };`,
+      2
+    );
+    is(
+      "a charged dome pushes a charge of its sign away",
+      dome.pos[0] > 0.1 && Math.abs(dome.off) < 1e-8,
+      dome.pos,
+      dome.off
+    );
+    const heater = await alone(
+      `const s = addComp("battery", 0, 2, { eps: 100, r: 0.01 }),
+        R = addComp("resistor", 0, -1, { R: 10 });
+      addComp("tub", 0, -1, { full: 80 });
+      addWire([s, 0], [R, 0]); addWire([s, 1], [R, 1]);
+      return { tell: "[(ckt.comps[2].S.T - 293.15) * tubOf(ckt.comps[2]).kg * 4186, Room.temp(0, -1)]" };`,
+      3
+    );
+    is(
+      "a resistor under water warms the water, not the air",
+      heater.told[0] > 0.6 * heater.W[1] && heater.told[1] < 294,
+      heater.told,
+      heater.W
+    );
+    const lit = (more) =>
+      alone(
+        `ckt.sun = ${more.includes("roof") ? 1000 : 0};
+        const L = addComp("lamp", -2, 0, { P: 20, V: 12 }),
+          s = addComp("battery", -2, -2, { eps: 12 }),
+          D = addComp("ldr", 2, 0);
+        addWire([s, 0], [L, 0]); addWire([s, 1], [L, 1]);
+        ${more}
+        return { tell: "ckt.board.light(ckt.at.get(ckt.comps[2].id))" };`,
+        0.8
+      );
+    // the cloud stands above the edge of the picture: that must not matter
+    const storm = await alone(
+      `fitBounds([-1, 1, -0.6, 0.6]);
+      const c = addComp("cloud", 0, 5, { Q: 20, every: 1 }), s = addComp("spike", 0, 1),
+        a = addComp("coil", 0, 0, {}), g = addComp("ground", 0, -1),
+        b = addComp("coil", 0.05, 0, {}), R = addComp("resistor", 1, 0, { R: 1 });
+      addWire([s, 0], [a, 0]); addWire([a, 1], [g, 0]);
+      addWire([b, 0], [R, 0]); addWire([b, 1], [R, 1]);
+      return { tell: "[ckt.comps[0].S.hits ?? 0, ckt.at.get(ckt.comps[5].id).S.q]" };`,
+      4
+    );
+    is("lightning strikes, seen or not", storm.told[0] > 0, storm.told);
+    const pair = await alone(
+      `const s = addComp("ac", 0, 2, {}), a = addComp("coil", 0, 0, {}), b = addComp("coil", 0.2, 0, {}),
+        R = addComp("resistor", 2, 0, { R: 5 });
+      addWire([s, 0], [a, 0]); addWire([s, 1], [a, 1]);
+      addWire([b, 0], [R, 0]); addWire([b, 1], [R, 1]);
+      ckt.sel.clear(); ckt.sel.add(a.id);
+      return { tell: "(renderPanel(), document.getElementById('panel').textContent)" };`,
+      0.5
+    );
+    is(
+      "a chosen coil says what it shares",
+      /% of its flux with/.test(pair.told)
+    );
+    is("a lamp lights a light sensor", (await lit("")).told > 0.01);
+    is(
+      "  not through a wall",
+      (await lit(`addComp("rfloor", 0, 0, { w: 0.2, h: 3 });`)).told === 0
+    );
+    is(
+      "the sun does not shine through a roof",
+      (await lit(`addComp("rfloor", 2, 1.5, { w: 2, h: 0.2 }); // roof`)).told <
+        1
+    );
+    is(
+      "a flame lights it too",
+      (await lit(`addComp("burner", 2, -1, { P: 500 });`)).told > 0.1
+    );
   } finally {
     await b.close();
   }

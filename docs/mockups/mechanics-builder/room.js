@@ -489,8 +489,9 @@ const Room = (() => {
       // a part in a tub gives its heat to the liquid, which takes it some 50 times as fast as air
       const dipped = c.type !== "tub" && Meet.tubAt(x, y);
       S.air = dipped ? dipped.S.T : airTemp(x, y);
+      S.dipped = !!dipped; // what it sends out stays in the liquid (rays.js)
       S.thin = dipped ? 50 : air.rho > 0 ? thin : 0;
-      if (c.type === "burner") S.out = !oxygen();
+      if (c.type === "burner") S.out = S.dipped || !oxygen();
       const J = S.J ?? 0;
       S.J = 0;
       switch (c.type) {
