@@ -86,6 +86,13 @@
   /** the middles of N equal cells of a box from −L/2 to L/2 */
   const points = (L) =>
     Float64Array.from({ length: N }, (_, i) => -L / 2 + (i + 0.5) * (L / N));
+  const EDGE = 0.12; // the share of the box that each absorbing edge takes
+  // pieces that jump from one height to another at a point
+  const SHARP = new Set(
+    "barrier well wall spike step dwell lattice down res tri bounce messy quasi".split(
+      " "
+    )
+  );
   const BO = {
     name: "Bond",
     view: 4e-9,
@@ -200,7 +207,9 @@
       if (old && LevelFile.balance(this.norm(), this)) this.fresh();
       const no = this.pieces.find((p) => !Object.hasOwn(PIECE, p?.k));
       if (no) throw Error("a piece in it is not known here");
+      const eig = this.eig;
       this.build();
+      this.eig = eig;
     },
     V0(p, x) {
       // one piece's potential in hartree at x (a0); its parameters are in eV and nm
@@ -237,21 +246,54 @@
       }
       return 0;
     },
+    /*
+     * One piece on the whole line. A sharp edge falls somewhere inside a cell; that cell gets the
+     * mean over its width, or a barrier would be wrong by up to a cell and a thin one be missed.
+     */
+    lay(p) {
+      if (!SHARP.has(p.k)) return this.x.map((x) => this.V0(p, x));
+      const n = 32;
+      return this.x.map((x) => {
+        const a = this.V0(p, x - 0.4999 * this.dx),
+          b = this.V0(p, x + 0.4999 * this.dx);
+        if (a === b && !(p.w * NM < this.dx)) return this.V0(p, x);
+        let s = 0;
+        for (let j = 0; j < n; j++)
+          s += this.V0(p, x + ((j + 0.5) / n - 0.5) * this.dx);
+        return s / n;
+      });
+    },
     build() {
       if (!this.x) return;
+      this.eig = null; // other pieces, other levels
       const m = this.m();
-      this.V = Float64Array.from(this.x, (x) =>
-        this.pieces.reduce((s, p) => s + this.V0(p, x), 0)
-      );
-      // absorbers: the box edges always, and any absorber pieces; W(x) grows as a parabola into the layer
+      this.V = new Float64Array(N);
+      for (const p of this.pieces) {
+        const v = this.lay(p);
+        for (let i = 0; i < N; i++) this.V[i] += v[i];
+      }
+      /*
+       * Absorbers: the box edges always, and any absorber pieces. At the edges it is Manolopoulos's
+       * layer (J. Chem. Phys. 117, 9552, 2002): it grows without limit at the edge itself, so no
+       * part of the wave passes it and comes in again on the other side to be counted there. In
+       * its shape c is fixed by the equation; the layer's width sets the slowest wave, kmin, that
+       * it takes with less than a hundredth thrown back.
+       */
       this.W = new Float64Array(N);
       this.side = new Int8Array(N);
-      const edge = 0.08 * this.L;
+      const edge = EDGE * this.L,
+        c = 2.62206,
+        kmin = c / (0.4 * edge),
+        y = (u) =>
+          (1 - 16 / c ** 3) * u -
+          ((1 - 17 / c ** 3) / c ** 2) * u ** 3 +
+          4 / (c - u) ** 2 -
+          4 / (c + u) ** 2;
       for (let i = 0; i < N; i++) {
         const x = this.x[i],
           d = Math.min(x + this.L / 2, this.L / 2 - x);
         if (d < edge) {
-          this.W[i] = 0.2 * ((edge - d) / edge) ** 2;
+          this.W[i] = ((kmin * kmin) / (2 * m)) * y((c * (edge - d)) / edge);
           this.side[i] = x < 0 ? -1 : 1;
         }
         for (const p of this.pieces)
@@ -433,7 +475,7 @@
       }
       this.renorm();
       this.fresh();
-      this.launched = had ? null : { E, k0, sk: 1 / (2 * sx) };
+      this.launched = had ? null : { E, k0, sk: 1 / (2 * sx), x0 };
     },
     measure(p) {
       // a position measurement over the window: it clicks with probability ∫|ψ|²; ψ then collapses
@@ -518,9 +560,16 @@
         return null;
       const p = P[0],
         m = this.m(),
-        V = p.V / EH,
         a = (p.w ?? 0) * NM,
-        { k0, sk } = this.launched;
+        { k0, sk, x0 } = this.launched,
+        // how far the packet starts from the piece, on the side it comes from
+        room =
+          (k0 > 0 ? p.x * NM - x0 : x0 - p.x * NM) -
+          (p.k === "step" ? 0 : a / 2);
+      // it has to start clear of the piece and run at it, or there is nothing to compare
+      if (!(room > 3 / (2 * sk))) return null;
+      // from the high side a step goes down
+      const V = (p.k === "step" && k0 < 0 ? -p.V : p.V) / EH;
       let num = 0,
         den = 0;
       for (let i = -400; i <= 400; i++) {
@@ -853,9 +902,11 @@
         <p class="note">Measured ${l.times === 1 ? "once" : `${l.times} times`}. A measurement leaves only the runs in which the particle was still there and was found as it was, so their chances are counted from 1 again.</p>`;
       }
       if (Tx !== null) {
-        const done = this.absL + this.absR > 0.98;
+        const done = this.absL + this.absR > 0.98,
+          [side, far] =
+            this.launched.k0 > 0 ? ["right", this.absR] : ["left", this.absL];
         h += `<h3>Transmission</h3><table><tr><td>exact, averaged over the packet's momenta</td><td class="num">${Tx.toFixed(6)}</td></tr>
-          <tr><td>measured (right ÷ both edges)${done ? "" : ", still arriving"}</td><td class="num">${this.absL + this.absR > 0 ? (this.absR / (this.absL + this.absR)).toFixed(6) : "—"}</td></tr></table>`;
+          <tr><td>measured (${side} ÷ both edges)${done ? "" : ", still arriving"}</td><td class="num">${this.absL + this.absR > 0 ? (far / (this.absL + this.absR)).toFixed(6) : "—"}</td></tr></table>`;
       }
       const hp = this.pieces.filter((p) => !["absorb", "detect"].includes(p.k));
       if (hp.length === 1 && hp[0].k === "harm") {
@@ -941,11 +992,13 @@
       () => {
         BO.view = 12e-9;
         BO.o.mass = "e";
-        BO.o.warp = 20;
+        BO.o.warp = 4;
         BO.clear();
+        // its lowest band is 1.23 eV wide, so in 0.5 V/nm it swings 2.5 nm there and back, in
+        // T = h/eFd = 23.6 fs. A wider band would carry it out of the crystal before it turned
         BO.pieces.push(
-          { k: "lattice", x: 0, n: 36, per: 0.25, w: 0.08, V: 5 },
-          { k: "ramp", x: 0, w: 9, F: 0.25 }
+          { k: "lattice", x: 0, n: 26, per: 0.35, w: 0.08, V: 15 },
+          { k: "ramp", x: 0, w: 9.1, F: 0.5 }
         );
         BO.build();
         BO.addPacket(0, 0.6, 0.0001, 1);

@@ -137,7 +137,7 @@
       },
     ],
     clock() {
-      return `1 s on screen = ${SB.si(this.o.warp, "s")}`;
+      return `1 s on screen = ${SB.si(this.o.warp * (this.pace ?? 1), "s")}${SB.late(this)}`;
     },
     env() {
       return [
@@ -306,6 +306,7 @@
                 rate: this.laserW(f, at.sp) * ((2 * d.l2 + 1) / (2 * at.l + 1)),
                 kind: "stim",
                 d,
+                by: f,
               });
       }
       for (const u of this.ups(at.sp, at.n, at.l)) {
@@ -414,9 +415,8 @@
           this.emit(
             at,
             dE + zee,
-            e.kind === "stim"
-              ? this.things.find((f) => f.k === "laser")?.ang
-              : undefined,
+            // it goes the way of the light that called for it
+            e.by?.ang,
             `${at.n}${"spdfgh"[at.l]}→${d.n2}${"spdfgh"[d.l2]}`
           );
         this.setState(at, d.n2, d.l2, m2);
@@ -634,37 +634,46 @@
         this.things.push({ k, x, y, auto: true, lo: 100e-9, hi: 700e-9 });
     },
     step(dt) {
-      const T = dt * this.o.warp;
-      for (const g of this.things)
-        if (g.k === "gun") {
-          // a Poisson number of electrons this frame
-          let n = 0,
-            tt = SB.expo() / g.rate;
-          while (tt < T && n < 40) {
-            n++;
-            tt += SB.expo() / g.rate;
+      const T = dt * this.o.warp,
+        t0 = performance.now(),
+        sum = (R) => R.reduce((s, r) => s + r.rate, 0);
+      let left = T;
+      // in pieces short enough for some ten events each, so that all atoms go through time
+      // together; when the time for this picture is gone the clock runs slower, and says so
+      for (let piece = 0; left > 0; piece++) {
+        if (piece && performance.now() - t0 > (SB.slice ?? 14)) break;
+        if (piece > 5000) break;
+        let top = 0;
+        for (const g of this.things)
+          if (g.k === "gun") top = Math.max(top, g.rate);
+        for (const at of this.atoms) top = Math.max(top, sum(this.rates(at)));
+        const h = Math.min(left, 10 / top);
+        for (const g of this.things)
+          if (g.k === "gun")
+            for (let u = SB.expo() / g.rate; u < h; u += SB.expo() / g.rate)
+              this.fire(g);
+        for (const at of [...this.atoms])
+          for (let rest = h; this.atoms.includes(at); ) {
+            const R = this.rates(at),
+              tot = sum(R);
+            if (tot <= 0) break;
+            const w = SB.expo() / tot;
+            if (w > rest) break; // memoryless: the remainder starts afresh
+            rest -= w;
+            let r = Math.random() * tot;
+            for (const e of R)
+              if ((r -= e.rate) <= 0) {
+                this.act(at, e);
+                break;
+              }
           }
-          for (let i = 0; i < n; i++) this.fire(g);
-        }
-      for (const at of [...this.atoms]) {
-        let left = T,
-          it = 0;
-        while (it++ < 50 && this.atoms.includes(at)) {
-          const R = this.rates(at),
-            tot = R.reduce((s, r) => s + r.rate, 0);
-          if (tot <= 0) break;
-          const w = SB.expo() / tot;
-          if (w > left) break; // memoryless: the remainder starts afresh next frame
-          left -= w;
-          let r = Math.random() * tot;
-          for (const e of R)
-            if ((r -= e.rate) <= 0) {
-              this.act(at, e);
-              break;
-            }
-        }
+        left -= h;
+        this.t += h;
+        // the eye cannot follow more than these
+        if (this.flashes.length > 300)
+          this.flashes.splice(0, this.flashes.length - 300);
       }
-      this.t += T;
+      if (T > 0) SB.kept(this, 1 - left / T);
       for (const f of this.flashes) f.t -= dt;
       this.flashes = this.flashes.filter((f) => f.t > 0);
       if (this.spec.length > 4000) this.spec.splice(0, this.spec.length - 4000);
@@ -1087,10 +1096,13 @@
           y0 = H2 - 118,
           hh = 56,
           nb = 300,
-          bins = new Array(nb).fill(0);
+          bins = new Array(nb).fill(0),
+          seen = new Array(nb).fill(0);
         for (const l of lams) {
           const u = Math.log(l / lo) / Math.log(hi / lo);
-          if (u >= 0 && u < 1) bins[Math.floor(u * nb)]++;
+          if (!(u >= 0 && u < 1)) continue;
+          bins[Math.floor(u * nb)]++;
+          seen[Math.floor(u * nb)] += l;
         }
         SB.paper(c, x0, y0 - 4, w, hh + 22);
         const m = Math.max(...bins);
@@ -1118,7 +1130,8 @@
           )
             SB.note(
               c,
-              `${SB.si(lo * (hi / lo) ** ((i + 0.5) / nb), "m", 6)}`,
+              // the photons' own wavelength, not the middle of the bar they fell in
+              SB.si(seen[i] / b, "m", 6),
               x0 + (i * w) / nb,
               y0 + 12,
               SB.INK.text,

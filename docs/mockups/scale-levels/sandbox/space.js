@@ -702,6 +702,27 @@
       }
       return E + (this.g ? this.rubbleEnergy() : 0);
     },
+    /*
+     * The part of energy() that hangs on these bodies: their motion, what they are to each other and
+     * to all the rest. When some bodies become others and nothing else changes, the difference of
+     * two shares is the whole difference, without counting every pair in the sky again.
+     */
+    share(set) {
+      let E = 0;
+      const rest = this.massive().filter((p) => !set.includes(p));
+      for (let i = 0; i < set.length; i++) {
+        const a = set[i];
+        E += 0.5 * a.m * (a.vx * a.vx + a.vy * a.vy);
+        for (let j = i + 1; j < set.length; j++) E += this.pairE(a, set[j]);
+        for (const b of rest) E += this.pairE(a, b);
+        if (this.g)
+          for (let k = 0; k < this.g.n; k++)
+            E -=
+              (G * a.m * this.g.m[k]) /
+              Math.max(1, Math.hypot(a.x - this.g.x[k], a.y - this.g.y[k]));
+      }
+      return E;
+    },
     /**
      * What b's gravity does to something small at (dx, dy) from b moving at (vx, vy)
      * past it: the exact geodesic of Schwarzschild's metric in coordinate time. It
@@ -837,6 +858,10 @@
           p.ax += o[0];
           p.ay += o[1];
         }
+      this.engines();
+    },
+    /** what a spacecraft's engine adds, along the way it goes round what holds it */
+    engines() {
       for (const p of this.b)
         if (p.thrust) {
           const A = this.attractor(p.x, p.y),
@@ -1443,6 +1468,7 @@
         b.ax = qx;
         b.ay = qy;
       }
+      this.engines();
       this.g.P = P;
       this.g.U = U;
     },
@@ -1492,6 +1518,7 @@
         for (const b of this.b) {
           b.vx += (b.ax * s) / 2;
           b.vy += (b.ay * s) / 2;
+          if (b.thrust) b.dv += b.thrust * s;
         }
         this.heat += ((P0 + g.P) * s) / 2;
         left -= s;
@@ -1789,7 +1816,7 @@
       this.heat += E1 - this.energy();
     },
     merge(a, b) {
-      const E1 = this.energy(),
+      const E1 = this.share([a, b]),
         m = a.m + b.m,
         [big, small] = a.m >= b.m ? [a, b] : [b, a];
       const c = {
@@ -1839,16 +1866,17 @@
         return;
       }
       // what they had against each other is heat; the pull between them is inside the one body now
-      const gone = E1 - this.energy(),
+      const gone = E1 - this.share([c]),
         hit = (0.5 * a.m * b.m * ((a.vx - b.vx) ** 2 + (a.vy - b.vy) ** 2)) / m;
       this.heat += gone;
       this.inside += gone - hit;
       this.note = `${small.name} hit ${big.name}: ${SB.si(hit, "J")} of impact energy`;
     },
     tear(s) {
-      const E1 = this.energy(),
+      const E1 = this.share([s]),
         k = 12,
-        rf = s.R / Math.cbrt(k);
+        rf = s.R / Math.cbrt(k),
+        from = this.b.length - 1;
       this.b = this.b.filter((p) => p !== s);
       for (let i = 0; i < k; i++) {
         const a = (2 * Math.PI * i) / k;
@@ -1864,7 +1892,7 @@
         });
       }
       // the pull that held it together is between the pieces now: that is no heat
-      const gone = E1 - this.energy();
+      const gone = E1 - this.share(this.b.slice(from));
       this.heat += gone;
       this.inside += gone;
       this.note = `${s.name} crossed the Roche limit and broke into ${k} pieces`;
@@ -1895,6 +1923,43 @@
       this.rays = this.rays.filter((q) => q !== p);
       this.disks = this.disks.filter((q) => q !== p && q.A !== p);
       this.E0 = this.energy() + this.heat;
+    },
+    /** how fast and which way: seen from what holds it, as orbits are written down */
+    going(p) {
+      let A = this.attractor(p.x, p.y, p);
+      // a planet is not timed from its moon
+      if (A && !p.test && A.m < p.m) A = null;
+      const u = () => A?.vx ?? 0,
+        w = () => A?.vy ?? 0,
+        fast = () => Math.hypot(p.vx - u(), p.vy - w()),
+        way = () =>
+          fast() > 0 ? Math.atan2(p.vy - w(), p.vx - u()) : (p.aim ?? 0),
+        go = (v, a) => {
+          p.aim = a;
+          p.vx = u() + v * Math.cos(a);
+          p.vy = w() + v * Math.sin(a);
+          this.belowLight(p);
+          this.E0 = this.energy() + this.heat;
+        };
+      return [
+        {
+          label: A ? `speed, seen from ${A.name}` : "speed",
+          min: 1,
+          max: 2.9e8,
+          log: true,
+          get: () => Math.max(1, fast()),
+          set: (v) => go(v, way()),
+          f: (v) => SB.si(v, "m/s", 4),
+        },
+        {
+          label: "direction (° from the right, turning left)",
+          min: -180,
+          max: 180,
+          get: () => (way() * 180) / Math.PI,
+          set: (v) => go(fast(), (v * Math.PI) / 180),
+          f: (v) => `${v.toFixed(1)}°`,
+        },
+      ];
     },
     props(p) {
       if (p.k === "beam")
@@ -1984,6 +2049,7 @@
             set: (v) => (p.thrust = v),
             f: (v) => v.toFixed(2),
           },
+          ...this.going(p),
           {
             label: "Put it on a circular orbit",
             button: () => this.circular(p, this.attractor(p.x, p.y, p)),
@@ -2015,6 +2081,7 @@
           },
           f: (v) => SB.si(v, "m"),
         },
+        ...this.going(p),
         {
           label: "Put it on a circular orbit",
           button: () => {
