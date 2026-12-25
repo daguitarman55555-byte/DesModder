@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width" />
+  <title>A petrol engine, part by part</title>
+  <link rel="stylesheet" href="show.css" />
+  <canvas id="view"></canvas>
+  <div id="cap">
+    <span id="count"></span>
+    <h1 id="name"></h1>
+    <p id="says"></p>
+  </div>
+  <div id="dials"></div>
+  <canvas id="graph" width="420" height="300" hidden></canvas>
+  <nav>
+    <button id="back">Back</button><button id="play">Pause</button
+    ><button id="next">Next</button>
+    <input
+      id="bar"
+      type="range"
+      min="0"
+      max="1000"
+      value="0"
+      aria-label="Where the building is"
+    />
+    <a href="electric.html">The electric one</a>
+  </nav>
+  <script src="solids.js"></script>
+  <script src="motor.js"></script>
+  <script src="kit.js"></script>
+  <script src="petrol.js"></script>
+  <script src="car.js"></script>
+  <script src="petrol-run.js"></script>
+  <script src="scene.js"></script>
+  <script src="show.js"></script>
+</html>
