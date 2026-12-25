@@ -755,30 +755,28 @@ for (const pol of [0, PI / 2])
       props: { L: 10, A: 100 },
       S: { T: Array(10).fill(T) },
     }),
-    // one bar: 10 cm of copper, 1 cm² across
-    heat = 8960 * 385 * 1e-4 * 0.1,
     skin = 2 * sqrt(PI * 1e-4) * 0.1,
-    mean = (c) => c.S.T.reduce((a, b) => a + b, 0) / 10;
-  // one second: in less, what they gain is lost in the last digits of 1000 K
+    // the joules that light left in a bar; its own step (circuit-core.js) turns them into warmth
+    got = (c) => c.S.lit.reduce((a, b) => a + b, 0);
   for (const d of [1, 3]) {
     const a = bar("a", 0, 1000),
       b = bar("b", d, 300);
     Z.ckt.comps = [a, b];
     Z.Rays.reset();
     Z.Rays.step(1, { rho: 1.2 }, 293, 0);
-    const P = (mean(b) - 300) * heat;
+    const share = (0.09 * 5.670374419e-8 * skin ** 2) / (16 * PI * d * d);
     is(
       `two warm bars ${d} m apart: W from one to the other`,
-      P,
-      (0.09 * 5.670374419e-8 * (1000 ** 4 - 300 ** 4) * skin ** 2) /
-        (16 * PI * d * d),
+      got(b) - got(a),
+      share * (1000 ** 4 - 300 ** 4),
       1e-3
     );
+    // what a bar sends to the room at 293 K its own step has counted already
     is(
-      "  what one gains the other has lost, W",
-      (1000 - mean(a)) * heat,
-      P,
-      1e-6
+      "  what falls on the cold one, beyond the room's own light, W",
+      got(b),
+      share * (1000 ** 4 - 293 ** 4),
+      1e-3
     );
   }
 }
