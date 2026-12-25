@@ -8,7 +8,7 @@
  * transistors are solved by Newton's method.
  *
  * Nets that only meet through ground or through a gate's input cannot disturb
- * each other, so each such island has its own small matrix, factored again only
+ * each other, so each such island has its own small sparse matrix (Sparse), factored again only
  * when a conductance changes. That is what lets hundreds of gates run live.
  *
  * Runs in the page and in node.
@@ -1170,6 +1170,8 @@ const Circuit = (() => {
     return S;
   }
 
+  /** what the solver has done so far, in multiply-and-subtracts: check-sparse.mjs reads it */
+  const work = { factor: 0, solve: 0, whole: 0, part: 0, kept: 0, dense: 0 };
   /** dense LU with partial pivoting, in place; null if singular */
   function factor(A, n) {
     const P = new Int32Array(n);
@@ -1188,12 +1190,16 @@ const Circuit = (() => {
       if (!(Math.abs(d) > 1e-300)) return null;
       for (let i = k + 1; i < n; i++) {
         const f = (A[i * n + k] /= d);
-        if (f) for (let j = k + 1; j < n; j++) A[i * n + j] -= f * A[k * n + j];
+        if (f) {
+          work.factor += n - k - 1;
+          for (let j = k + 1; j < n; j++) A[i * n + j] -= f * A[k * n + j];
+        }
       }
     }
     return P;
   }
   function solve(A, P, n, x) {
+    work.solve += n * (n - 1);
     for (let k = 0; k < n; k++) {
       const r = P[k];
       if (r !== k) {
@@ -1207,6 +1213,196 @@ const Circuit = (() => {
     for (let i = n - 1; i >= 0; i--) {
       for (let j = i + 1; j < n; j++) x[i] -= A[i * n + j] * x[j];
       x[i] /= A[i * n + i];
+    }
+  }
+  /**
+   * The matrix of one island. Which joints touch which hardly ever changes, so the order in which
+   * they are worked away (least degree first: Rose 1972) and the places that fill up on the way are
+   * found once. After that only the rows whose numbers changed are worked out again, and the rows
+   * that build on them (the elimination tree: Liu 1990). The rest stands as it is.
+   *
+   * A pivot is what a joint has to earth, plus what it has to the joints that are left. Added up
+   * so, and not subtracted from the diagonal, it keeps all its digits however unlike the
+   * resistances are (Grassmann, Taksar and Heyman 1985; Alfa, Xue and Ye 2002). That holds while
+   * no part steers another; a row where one does takes the usual difference. The diagonal is
+   * always the pivot, so a multiplier may grow large there: then the dense way with its row
+   * swaps does it.
+   */
+  const LARGEST = 1e3; // multiplier; a passive circuit has none above 1
+  class Sparse {
+    constructor(n) {
+      this.n = n;
+      this.m = 0;
+      this.id = new Int32Array(n * n).fill(-1);
+      this.row = [];
+      this.col = [];
+      this.a = new Float64Array(6 * n + 8);
+      this.s = new Float64Array(n); // each row's sum: what the joint has to earth
+      this.sWas = new Float64Array(n);
+      this.b = new Float64Array(n);
+      for (let i = 0; i < n; i++) this.entry(i, i);
+    }
+    entry(i, j) {
+      const e = this.m++;
+      if (e === this.a.length) {
+        const more = new Float64Array(2 * e);
+        more.set(this.a);
+        this.a = more;
+      }
+      this.row.push(i);
+      this.col.push(j);
+      this.order = null;
+      return (this.id[i * this.n + j] = e);
+    }
+    clear() {
+      this.a.fill(0);
+      this.s.fill(0);
+    }
+    /** a number off the diagonal */
+    add(i, j, g) {
+      let e = this.id[i * this.n + j];
+      if (e < 0) e = this.entry(i, j);
+      this.a[e] += g;
+    }
+    /** the order, and the places of L and U, from the places that are taken now */
+    arrange() {
+      const { n, m, row, col } = this,
+        near = Array.from({ length: n }, () => new Set());
+      for (let e = n; e < m; e++) {
+        near[row[e]].add(col[e]);
+        near[col[e]].add(row[e]);
+      }
+      const order = (this.order = new Int32Array(n)),
+        at = new Int32Array(n).fill(-1),
+        after = [];
+      for (let k = 0; k < n; k++) {
+        let best = -1;
+        for (let i = 0; i < n; i++)
+          if (at[i] < 0 && (best < 0 || near[i].size < near[best].size))
+            best = i;
+        order[k] = best;
+        at[best] = k;
+        const list = [...near[best]];
+        after.push(list);
+        for (const i of list) {
+          near[i].delete(best);
+          for (const j of list) if (i !== j) near[i].add(j);
+        }
+      }
+      // rows of U, and the rows of L below: L has the same places, turned over
+      const Up = (this.Up = new Int32Array(n + 1)),
+        Lp = (this.Lp = new Int32Array(n + 1)),
+        left = Array.from({ length: n }, () => []);
+      after.forEach((list, k) => {
+        Up[k + 1] = Up[k] + list.length;
+        for (const i of list) left[at[i]].push(k); // k grows, so these are in order
+      });
+      this.Uj = new Int32Array(Up[n]);
+      after.forEach((list, k) =>
+        this.Uj.set(
+          list.map((i) => at[i]).sort((p, q) => p - q),
+          Up[k]
+        )
+      );
+      left.forEach((list, i) => (Lp[i + 1] = Lp[i] + list.length));
+      this.Lj = new Int32Array(Lp[n]);
+      left.forEach((list, i) => this.Lj.set(list, Lp[i]));
+      this.Ux = new Float64Array(Up[n]);
+      this.Lx = new Float64Array(Lp[n]);
+      this.d = new Float64Array(n);
+      this.e = new Float64Array(n); // row sums, worked along with the rows
+      // the entries of A, row by row in the new order
+      const mine = Array.from({ length: n }, () => []);
+      for (let e = 0; e < m; e++) mine[at[row[e]]].push(e);
+      this.Ap = new Int32Array(n + 1);
+      mine.forEach((list, i) => (this.Ap[i + 1] = this.Ap[i] + list.length));
+      this.Ae = Int32Array.from(mine.flat());
+      this.Aj = this.Ae.map((e) => at[col[e]]);
+      this.was = new Float64Array(m);
+      this.w = new Float64Array(n);
+      this.fresh = new Uint8Array(n);
+      this.good = false; // nothing of the numbers is worked out yet
+    }
+    /** false if there is no answer */
+    factor() {
+      if (!this.order) this.arrange();
+      const { n, a, s, was, sWas, w, d, e, order, fresh } = this,
+        { Up, Uj, Ux, Lp, Lj, Lx, Ap, Ae, Aj } = this,
+        all = !this.good;
+      let count = 0,
+        rows = 0,
+        fine = !Sparse.dense;
+      for (let i = 0; i < n && fine; i++) {
+        const o = order[i];
+        let need = all || s[o] !== sWas[o];
+        for (let q = Ap[i]; q < Ap[i + 1] && !need; q++)
+          need = a[Ae[q]] !== was[Ae[q]];
+        for (let q = Lp[i]; q < Lp[i + 1] && !need; q++) need = fresh[Lj[q]];
+        fresh[i] = need ? 1 : 0;
+        if (!need) continue;
+        rows++;
+        for (let q = Lp[i]; q < Lp[i + 1]; q++) w[Lj[q]] = 0;
+        for (let q = Up[i]; q < Up[i + 1]; q++) w[Uj[q]] = 0;
+        w[i] = 0;
+        for (let q = Ap[i]; q < Ap[i + 1]; q++) {
+          w[Aj[q]] = a[Ae[q]];
+          was[Ae[q]] = a[Ae[q]];
+        }
+        let sum = (sWas[o] = s[o]);
+        for (let q = Lp[i]; q < Lp[i + 1]; q++) {
+          const k = Lj[q],
+            f = (Lx[q] = w[k] / d[k]);
+          if (!f) continue;
+          if (!(Math.abs(f) <= LARGEST)) {
+            fine = false;
+            break;
+          }
+          count += Up[k + 1] - Up[k] + 1;
+          for (let r = Up[k]; r < Up[k + 1]; r++) w[Uj[r]] -= f * Ux[r];
+          sum -= f * e[k];
+        }
+        let plain = sum >= 0,
+          pivot = sum;
+        for (let q = Up[i]; q < Up[i + 1]; q++) {
+          const u = (Ux[q] = w[Uj[q]]);
+          if (u > 0) plain = false;
+          pivot -= u;
+        }
+        e[i] = sum;
+        d[i] = plain ? pivot : w[i];
+        if (!(Math.abs(d[i]) > 1e-300)) fine = false;
+      }
+      work.factor += count;
+      if (fine) {
+        if (rows === n) work.whole++;
+        else if (rows) work.part++;
+        else work.kept++;
+        this.good = true;
+        this.P = null;
+        return true;
+      }
+      this.good = false;
+      work.dense++;
+      const F = (this.F ??= new Float64Array(n * n)).fill(0);
+      for (let k = 0; k < this.m; k++) F[this.row[k] * n + this.col[k]] = a[k];
+      this.P = factor(F, n);
+      return !!this.P;
+    }
+    solve(x) {
+      const { n, order, b, d, Up, Uj, Ux, Lp, Lj, Lx } = this;
+      if (this.P) return solve(this.F, this.P, n, x);
+      for (let i = 0; i < n; i++) {
+        let v = x[order[i]];
+        for (let q = Lp[i]; q < Lp[i + 1]; q++) v -= Lx[q] * b[Lj[q]];
+        b[i] = v;
+      }
+      for (let i = n - 1; i >= 0; i--) {
+        let v = b[i];
+        for (let q = Up[i]; q < Up[i + 1]; q++) v -= Ux[q] * b[Uj[q]];
+        b[i] = v / d[i];
+      }
+      for (let i = 0; i < n; i++) x[order[i]] = b[i];
+      work.solve += Lp[n] + Up[n];
     }
   }
   /** keeps Newton from overshooting an exponential (as SPICE does) */
@@ -1314,8 +1510,8 @@ const Circuit = (() => {
         const n = I.nets.length;
         I.comps = [...I.comps];
         I.n = n;
-        I.A = new Float64Array(n * n);
-        I.F = new Float64Array(n * n);
+        I.M = new Sparse(n);
+        I.ready = false; // has M been factored, and could it be?
         I.x = new Float64Array(n);
         I.live = I.comps.some((c) =>
           [
@@ -1625,12 +1821,12 @@ const Circuit = (() => {
     stage(dh, t, base) {
       for (const I of this.solved) {
         const n = I.n,
-          A = I.A,
+          M = I.M,
           x = I.x;
         for (let it = 0; it < 60; it++) {
           x.fill(0);
           const mats = I.dirty || I.live || I.tri || I.dh !== dh;
-          if (mats) A.fill(0);
+          if (mats) M.clear();
           const V = this.V,
             at = this.where;
           const G = (a, b, g, s) => {
@@ -1639,29 +1835,33 @@ const Circuit = (() => {
             const i = a && I.nets[at[a]] === a ? at[a] : -1,
               j = b && I.nets[at[b]] === b ? at[b] : -1;
             if (mats) {
-              if (i >= 0) A[i * n + i] += g;
-              if (j >= 0) A[j * n + j] += g;
+              if (i >= 0) M.a[i] += g;
+              if (j >= 0) M.a[j] += g;
               if (i >= 0 && j >= 0) {
-                A[i * n + j] -= g;
-                A[j * n + i] -= g;
-              }
+                M.add(i, j, -g);
+                M.add(j, i, -g);
+              } else if (i >= 0) M.s[i] += g;
+              else if (j >= 0) M.s[j] += g;
             }
             if (i >= 0) x[i] -= s;
             if (j >= 0) x[j] += s;
           };
           // a current gm(Vc − Vd) from a to b
-          const GM = (a, b, c, d, gm) => {
-            for (const [r, sr] of [
-              [a, 1],
-              [b, -1],
-            ])
-              for (const [k, sk] of [
-                [c, 1],
-                [d, -1],
-              ])
-                if (r && k && I.nets[at[r]] === r && I.nets[at[k]] === k)
-                  A[at[r] * n + at[k]] += sr * sk * gm;
-          };
+          const here = (k) => k && I.nets[at[k]] === k,
+            GM = (a, b, c, d, gm) => {
+              const C = here(c),
+                D = here(d);
+              for (const [r, g] of [
+                [a, gm],
+                [b, -gm],
+              ]) {
+                if (!here(r)) continue;
+                if (C) M.add(at[r], at[c], g);
+                if (D) M.add(at[r], at[d], -g);
+                // seen from both ends alike, a common voltage steers nothing
+                if (C !== D) M.s[at[r]] += C ? g : -g;
+              }
+            };
           let still = true;
           for (const c of I.comps) {
             const S = c.S,
@@ -1924,17 +2124,18 @@ const Circuit = (() => {
                 G(a, b, this.conduct(c), 0);
             }
           }
-          let P = I.P;
           if (mats) {
             // a net tied to nothing conducting: held at zero, softly
-            for (let i = 0; i < n; i++) A[i * n + i] += 1e-12;
-            I.F.set(A);
-            P = I.P = factor(I.F, n);
+            for (let i = 0; i < n; i++) {
+              M.a[i] += 1e-12;
+              M.s[i] += 1e-12;
+            }
+            I.ready = M.factor();
             I.dirty = false;
             I.dh = dh;
           }
-          if (!P) break;
-          solve(I.F, P, n, x);
+          if (!I.ready) break;
+          M.solve(x);
           let move = 0;
           for (let i = 0; i < n; i++) {
             const net = I.nets[i];
@@ -2752,7 +2953,8 @@ const Circuit = (() => {
     Board,
     fresh,
     wind,
-    solve,
+    Sparse,
+    work,
     pinsOf,
     namesOf,
     chipPorts,
