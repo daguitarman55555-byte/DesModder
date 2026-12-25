@@ -653,11 +653,23 @@ function stepTaps(dt) {
     }
   ckt.dt = dt;
   stepLiquids(dt);
-  const floor = view[2] - 1;
+  const floor = view[2] - 1,
+    ground = parts.find((p) => p.type === "ground")?.props.y ?? -Infinity;
   for (const d of ckt.drops) {
+    if (d.y <= ground && d.vy <= 0 && d.y > ground - 0.5) {
+      // it has landed: it runs along the ground, slower and slower
+      d.vx *= Math.exp(-2 * dt);
+      d.x += d.vx * dt;
+      d.vy = 0;
+      d.y = ground;
+      d.age += dt;
+      continue;
+    }
+    const above = d.y > ground;
     d.vy -= g * dt;
     d.x += d.vx * dt;
     d.y += d.vy * dt;
+    if (above && d.y < ground) d.y = ground;
     d.age += dt;
   }
   if (ckt.drops.length)
@@ -869,6 +881,15 @@ function groupOf([id, k]) {
   return out;
 }
 let cdrag = null;
+/** things are put into these, and are chosen before them */
+const HOLLOW = new Set(["tub", "wtank", "tunnel"]);
+/** which of several parts under the pointer is meant: joints lie on their bars, and bars over what is wide */
+const meantOf = (l, first) =>
+  first ??
+  l.find((c) => c.type === "joint") ??
+  l.find((c) => !["jelly", "slope"].includes(c.type) && !HOLLOW.has(c.type)) ??
+  l.find((c) => HOLLOW.has(c.type)) ??
+  l[0];
 function circuitDown(e) {
   if (e.button || ropeDraft) return false;
   if (show) stopShow();
@@ -896,13 +917,9 @@ function circuitDown(e) {
   if (pin && !(joint && e.altKey))
     return take({ kind: "wire", from: pin, shift: e.shiftKey });
   const under = [...s.comps].reverse().filter((c) => inside(c, [m.x, m.y]));
-  // joints lie on their bars, and bars over what is wide
-  const c =
-    Robots.topmost(under) ??
-    under.find((c) => c.type === "joint") ??
-    under.find((c) => !["jelly", "slope"].includes(c.type)) ??
-    under[0];
-  if (c) {
+  const c = meantOf(under, Robots.topmost(under));
+  // a ball in a tub is taken, and not the tub
+  if (c && !(HOLLOW.has(c.type) && !ckt.path.length && hit(e))) {
     if (c.type === "button" && stateOf(c)) press(c, true);
     if (!e.altKey && !e.shiftKey && PC16.touch(c, m))
       return take({ kind: "tap", c });

@@ -201,13 +201,13 @@ const Robots = (() => {
     sidesOf = { list: world.still, sides: out };
     return out;
   }
-  /** the ground of the machines, sloped blocks, floors and tracks: whatever stands still */
+  const STILL = new Set(["rfloor", "slope", "tile", "track", "tub", "wtank"]);
+  /** the ground of the machines, sloped blocks, tubs and floors: whatever stands still */
   function stillThings() {
     const out = [];
     for (const c of ckt.comps)
       if (c.type === "rfloor") out.push(floorPiece(c));
       else if (c.type === "track") out.push(...railOf(c));
-      else if (c.type === "tub") out.push(...wallsOf(c));
       else if (c.type === "slope") {
         const a = (c.props.deg * PI) / 180,
           w = c.props.w / 2,
@@ -221,6 +221,9 @@ const Robots = (() => {
           })
         );
       }
+    // the machines and the bars meet these walls by themselves (meet.js)
+    for (const s of Meet.slabs())
+      out.push({ ground: true, ...Core.fixed(s, { mu: 0.4 }) });
     for (const p of parts)
       if (p.type === "ground") {
         const y = p.props.y;
@@ -329,9 +332,8 @@ const Robots = (() => {
     const p = c.props;
     const s = stuffOf(c, c.type === "crate" ? "oak" : "rubber"),
       ball = c.type === "rball",
-      m = ball ? (4 / 3) * PI * p.r ** 3 * s.rho : p.w * p.h * p.deep * s.rho,
-      made = {};
-    return Object.assign(made, {
+      m = ball ? (4 / 3) * PI * p.r ** 3 * s.rho : p.w * p.h * p.deep * s.rho;
+    return {
       tree: Core.loose({
         ...(ball ? { r: p.r } : { w: p.w, h: p.h }),
         m,
@@ -344,50 +346,10 @@ const Robots = (() => {
         iron: s.mur > 1.5 ? min(1, s.Bs ?? 1) : 0,
         paint: PAINT[p.paint ?? "none"][0],
         of: c,
-        into: ball ? { sphere: true } : { deep: p.deep },
       }),
-    });
-  }
-  /** the tubs as the bodies meet them: walls, and the liquid with its height */
-  const tubs = () => ckt.comps.filter((c) => c.type === "tub");
-  function pools() {
-    return tubs().map((c) => {
-      const B = tubOf(c);
-      return {
-        c,
-        x0: B.x0,
-        x1: B.x0 + B.W,
-        y0: B.y0,
-        top: B.top,
-        rho: B.vol > 0 ? B.kg / B.vol : 0,
-        aside: 0,
-      };
-    });
-  }
-  function wallsOf(c) {
-    const { x0, y0, W, H } = tubOf(c),
-      t = 0.02,
-      wall = (l, r, d, u) =>
-        Core.fixed(
-          [
-            [l, d],
-            [r, d],
-            [r, u],
-            [l, u],
-          ],
-          { mu: 0.4, of: c }
-        );
-    const all = [
-      wall(x0 - t, x0 + W + t, y0 - t, y0),
-      wall(x0 - t, x0, y0, y0 + H),
-      wall(x0 + W, x0 + W + t, y0, y0 + H),
-    ];
-    // whatever is anywhere in the tub is near it
-    all[0].span = [x0, x0 + W, y0 - t, y0 + H];
-    return all;
+    };
   }
   let seen = "";
-  const STILL = new Set(["rfloor", "slope", "track", "tub"]);
   /** brings the world up to date with the drawing; what has not changed keeps moving */
   function sync() {
     if (ckt.comps.some((c) => c.type in KITS)) unpackKits();
@@ -687,14 +649,12 @@ const Robots = (() => {
       world.guests = [];
       world.touch.length = 0;
       owe = 0;
-      return;
+      return Meet.robots([], 0);
     }
     if (waits && !playing) return;
     waits = false;
     const t0 = performance.now();
     world.g = g;
-    world.air = env.air > 0 ? { rho: env.air, wind: env.wind } : null;
-    world.pools = pools();
     world.close = RobotTouch.within(world.still, world.trees);
     owe += dt;
     let k = 0;
@@ -721,6 +681,7 @@ const Robots = (() => {
         bot.act(H);
       }
       nextBot = 0;
+      Meet.robots(world.trees, H);
       world.step(H);
       for (const c of world.touch) {
         const p = pushes.get(c.key) ?? { n: 0, x: 0, y: 0, fn: 0, ft: 0 };
@@ -741,7 +702,6 @@ const Robots = (() => {
         return !slow;
       }
     }
-    for (const { c, aside } of world.pools) c.S.aside = aside;
     for (const T of world.trees) {
       T.place();
       if (T.n && !T.v.every((x) => abs(x) < 1e4)) {
@@ -961,7 +921,6 @@ const Robots = (() => {
     motion,
     leansOn,
     sides,
-    pools,
     mark,
     PARTS,
     PIECES,
@@ -1139,6 +1098,12 @@ const Robots = (() => {
         )
       );
     },
+    /** kg/m³ of what a piece, a crate or a loose ball is made of */
+    stuff: (c) =>
+      (isPiece(c)
+        ? madeOf(c)
+        : stuffOf(c, c.type === "crate" ? "oak" : "rubber")
+      ).rho,
     /** a blast pushes on every part of a robot, and on every box */
     bodies() {
       const out = [];

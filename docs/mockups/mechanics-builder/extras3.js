@@ -155,7 +155,10 @@ const FORCE = {
 /** the parts that hang from a body or ride on it, by the point they are fixed to */
 const carriedBy = (id) =>
   parts.filter((p) => p.parent === id && (isBob(p) || p.type === "slider"));
-const accelOf = (id, z) => kinematics(id).a.map((f) => f(q, w, z, P.p));
+const accelOf = (id, z) => {
+  const more = Meet.hastens(id);
+  return kinematics(id).a.map((f, i) => f(q, w, z, P.p) + more[i]);
+};
 /** the pull of a hanging spring on its bob */
 function coilPull(p) {
   const r = posOf(p.id),
@@ -196,6 +199,8 @@ function actingOn(b, z) {
     num = (id) => sub(sys.number.get(String(id).split(":")[0]) ?? "");
   say("weight", `${b.name}g`, [0, -b.m * g], "#1a1a1a");
   if (b.beta) say("water", "buoyancy", [0, b.beta * g], "#2c7fb8");
+  for (const [kind, label, F] of Meet.pushes(b.id))
+    say(kind, label, F, FORCE[kind] ?? FORCE.air);
   // springs between two carts, or a cart and a wall
   for (const s of parts) {
     if (s.type !== "spring" || (s.parent !== b.id && s.other !== b.id))

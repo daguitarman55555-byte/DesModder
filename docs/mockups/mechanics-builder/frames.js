@@ -52,7 +52,7 @@ const Frames = (() => {
       name: "Rope or string",
       props: {
         d: num("thickness", "mm", 6, 0.001),
-        slack: num("longer than the gap by", "%", 5, -50),
+        slack: num("longer than the gap by", "%", 5, -50, 1000),
       },
     },
     fspring: {
@@ -251,6 +251,7 @@ const Frames = (() => {
             slack: c.type === "cord",
             soft: c.type === "fspring",
             wide: q ? 2 * q.r : 0,
+            vol: q ? q.A * l : 0,
             of: c,
             i,
           };
@@ -592,6 +593,7 @@ const Frames = (() => {
       ? [
           ...net.floors,
           ...Robots.sides(),
+          ...Meet.floors(),
           ...parts
             .filter((p) => p.type === "ground")
             .map((p) => ({
@@ -608,34 +610,35 @@ const Frames = (() => {
       g,
       air: env.air,
       wind: env.wind,
+      at: Meet.fluidAt(),
       floors,
-      pools: Robots.pools(),
+      pools: Meet.vessels(),
       pull: hand?.carry ? null : hand,
     };
   }
-  /** how much each tub's liquid is pushed aside by bars and blocks, m³ */
+  /** how much each tub's liquid is pushed aside by bars and blocks, m³ (meet.js) */
   function displace(pools) {
     for (const p of pools) {
-      p.c.S.under = 0;
+      p.S.soft = 0;
+      if (!(p.level > 0)) continue;
       for (const B of net.bodies)
         for (let i = 0; i < B.nodes.length; i++)
-          p.c.S.under += (B.under(i, p) * B.mass[i]) / (B.rho?.[i] ?? 7850);
+          p.S.soft += (B.under(i, p) * B.mass[i]) / (B.rho?.[i] ?? 7850);
     }
   }
   function step(dt) {
     net.shared = []; // of a block that was deleted, too
-    if (!net.bodies.length) return;
+    if (!net.bodies.length) return displace(Meet.vessels());
     const t0 = performance.now(),
       W = world();
     for (const B of net.bodies) B.rho ??= densities(B);
-    if (W.pools.length) displace(W.pools);
+    displace(W.pools);
     let cut = false;
     // what has come to rest is left alone until something about it changes
     const key = [
       W.g,
       W.air,
       W.wind,
-      W.pools.map((p) => p.top.toFixed(4)),
       env.collide,
       W.floors.map((F) => [F.nx, F.ny, F.d, F.mu, F.lo, F.hi]),
     ].join();
@@ -646,6 +649,9 @@ const Frames = (() => {
     const rests = (B) => {
       if ((B.driven ??= B.sticks.some((s) => s.beat || s.spin))) return false;
       if (hand?.body === B || B.nodes.some((q) => q.to))
+        return (B.calm = 0) > 0;
+      // where something flows or is wet, it can be moved again at any time
+      if (W.at && B.nodes.some((_, i) => W.at(B.x1[2 * i], B.x1[2 * i + 1])))
         return (B.calm = 0) > 0;
       if (B.calm > 0.3) return true;
       let top = 0;

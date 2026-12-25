@@ -295,8 +295,9 @@ const is = (name, seen, answer, within) => {
       run(20);
       const B = tubOf(c);
       // it may lie askew: what counts is how much of it is under
-      out.floats = (c.S.aside - (4 / 3) * Math.PI * 0.001) / 0.008;
-      out.rises = (B.top - top0) * B.W * B.deep - c.S.aside;
+      out.floats = c.S.dip / 0.008;
+      out.rises =
+        (B.top - top0) * B.W * B.deep - c.S.dip - (4 / 3) * Math.PI * 0.001;
       out.sinks = q[1] - B.y0;
       // wind: v' = c(U − v)²/m on a box that nothing rubs
       clearAll();
@@ -308,7 +309,7 @@ const is = (name, seen, answer, within) => {
         props: { w: 0.2, h: 0.2, deep: 0.2, mat: "oak" },
       });
       const T = run(2),
-        k = (0.5 * 1.2 * 1.1 * 0.04 * 20) / (0.008 * STUFF.oak.rho);
+        k = (0.5 * 1.2 * 1.05 * 0.04 * 20) / (0.008 * (STUFF.oak.rho + 0.6)); // and half the air it moves aside
       out.blown = ckt.comps[0].S.tree.v[0] - (20 * k * T) / (1 + k * T);
       g = was;
       setAir(0, 0);

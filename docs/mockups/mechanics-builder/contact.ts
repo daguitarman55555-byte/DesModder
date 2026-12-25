@@ -737,6 +737,10 @@ export interface AirSpec {
   quad: number;
   lin: number;
   wind: number;
+  /** the wind at its own place, on top of the board's: set as it goes (meet.js) */
+  gust?: number[];
+  /** how much of it is in this air, and not in a tub: 1 unless said */
+  share?: number;
 }
 
 /** the speed of one surface on the other */
@@ -1008,11 +1012,13 @@ export function airTerms<T>(
       vx = A.add(vx, A.mul(vals[at + 2 * k], w[j]));
       vy = A.add(vy, A.mul(vals[at + 2 * k + 1], w[j]));
     });
-    const rx = A.sub(vx, A.c(s.wind)),
-      sp = A.sqrt(A.add(A.add(A.mul(rx, rx), A.mul(vy, vy)), A.c(1e-30))),
-      k = A.add(A.c(s.lin), A.mul(A.c(s.quad), sp)),
+    const rx = A.sub(vx, A.c(s.wind + (s.gust?.[0] ?? 0))),
+      ry = A.sub(vy, A.c(s.gust?.[1] ?? 0)),
+      sp = A.sqrt(A.add(A.add(A.mul(rx, rx), A.mul(ry, ry)), A.c(1e-30))),
+      on = s.share ?? 1,
+      k = A.add(A.c(on * s.lin), A.mul(A.c(on * s.quad), sp)),
       fx = A.mul(k, rx),
-      fy = A.mul(k, vy);
+      fy = A.mul(k, ry);
     // against a wind this can be negative: the wind does work on the body
     lost = A.add(lost, A.add(A.mul(fx, vx), A.mul(fy, vy)));
     if (rest)

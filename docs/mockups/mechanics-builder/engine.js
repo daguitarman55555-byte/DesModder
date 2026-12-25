@@ -797,13 +797,15 @@ var MechEngine = (() => {
         vx = A2.add(vx, A2.mul(vals[at + 2 * k2], w[j]));
         vy = A2.add(vy, A2.mul(vals[at + 2 * k2 + 1], w[j]));
       });
-      const rx = A2.sub(vx, A2.c(s.wind)),
+      const rx = A2.sub(vx, A2.c(s.wind + (s.gust?.[0] ?? 0))),
+        ry = A2.sub(vy, A2.c(s.gust?.[1] ?? 0)),
         sp = A2.sqrt(
-          A2.add(A2.add(A2.mul(rx, rx), A2.mul(vy, vy)), A2.c(1e-30))
+          A2.add(A2.add(A2.mul(rx, rx), A2.mul(ry, ry)), A2.c(1e-30))
         ),
-        k = A2.add(A2.c(s.lin), A2.mul(A2.c(s.quad), sp)),
+        on = s.share ?? 1,
+        k = A2.add(A2.c(on * s.lin), A2.mul(A2.c(on * s.quad), sp)),
         fx = A2.mul(k, rx),
-        fy = A2.mul(k, vy);
+        fy = A2.mul(k, ry);
       lost = A2.add(lost, A2.add(A2.mul(fx, vx), A2.mul(fy, vy)));
       if (rest)
         s.deps.forEach((j, i) => {
@@ -8390,8 +8392,9 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
               vy += airOut[at + 2 * k + 1] * w[j];
             });
             at += 2 * s.deps.length;
-            vx -= s.wind;
-            const c = s.lin + s.quad * Math.hypot(vx, vy);
+            vx -= s.wind + (s.gust?.[0] ?? 0);
+            vy -= s.gust?.[1] ?? 0;
+            const c = (s.share ?? 1) * (s.lin + s.quad * Math.hypot(vx, vy));
             out.push({ id: s.part, kind: "air", F: [-c * vx, -c * vy] });
           }
         }

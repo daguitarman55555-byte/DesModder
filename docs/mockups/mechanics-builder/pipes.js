@@ -184,7 +184,7 @@ const Hydro = (() => {
     c.S.w ??= {};
     const S = c.S.w;
     S.V ??= (area * H * p.full) / 100;
-    const level = Math.min(H, S.V / area);
+    const level = Math.min(H, S.V && (S.V + (S.under ?? 0)) / area);
     return {
       W,
       H,
@@ -511,7 +511,7 @@ const Hydro = (() => {
       }
       if (c.type === "wtank") {
         const T = tankOf(c),
-          full = T.area * T.H;
+          full = T.area * T.H - (T.S.under ?? 0);
         if (T.S.V > full) {
           T.S.side = -(T.S.side ?? 1);
           spill(

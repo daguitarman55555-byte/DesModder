@@ -829,11 +829,8 @@ function tubOf(c) {
     kg += m;
     sigma += v / STUFF[k].re; // salt water thinned with fresh
   }
-  // what floats or lies in it makes it stand higher (robots.js)
-  const level = Math.min(
-    H,
-    (vol + (S.aside ?? 0) + (S.under ?? 0)) / (W * deep)
-  );
+  // it stands higher by what is in it (meet.js)
+  const level = Math.min(H, vol && (vol + (S.under ?? 0)) / (W * deep));
   return {
     S,
     W,
@@ -843,7 +840,6 @@ function tubOf(c) {
     deep,
     kg,
     level,
-    vol,
     main,
     top: y0 + level,
     // water gains about 2 % a kelvin
@@ -1052,12 +1048,18 @@ function catchDrops() {
           Object.assign(d, over()); // it stays apart, and runs off the rim
           break;
         }
+        // it brings its own heat along: water from a tap or a pipe is at 20 °C
+        const c1 = STUFF[of].c * d.kg,
+          c2 = STUFF[B.main].c * B.kg;
+        if (c1 + c2 > 0)
+          c.S.T = (c2 * c.S.T + c1 * (d.T ?? 293.15)) / (c1 + c2);
         c.S.kg[of] = (c.S.kg[of] ?? 0) + d.kg;
+        B.kg += d.kg;
         if (B.level > B.H - 1e-3) {
           // full: as much of the mixture leaves over the rim
-          const keep = B.kg / (B.kg + d.kg);
+          const keep = 1 - d.kg / B.kg;
           for (const k in c.S.kg) c.S.kg[k] *= keep;
-          spilt.push({ ...d, ...over(), of: B.main, age: 0 });
+          spilt.push({ ...d, ...over(), of: B.main, T: c.S.T, age: 0 });
         }
         d.dead = true;
         break;

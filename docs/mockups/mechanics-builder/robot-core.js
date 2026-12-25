@@ -519,45 +519,6 @@ const RobotCore = (() => {
     }
   }
 
-  // ---------------------------------------------------------------- what lies in air or in a liquid
-  /** the part of a shape below the height top: [area, middle x, middle y, width across the flow (ux, uy)] */
-  function under(w, top, ux, uy) {
-    let pts = w.pts;
-    if (!pts) {
-      if (w.y - w.r >= top) return null;
-      if (w.y + w.r <= top) return [PI * w.r * w.r, w.x, w.y, 2 * w.r];
-      pts = Array.from({ length: 24 }, (_, i) => [
-        w.x + w.r * cos((i * PI) / 12),
-        w.y + w.r * sin((i * PI) / 12),
-      ]);
-    }
-    const cut = [];
-    pts.forEach((a, i) => {
-      const b = pts[(i + 1) % pts.length];
-      if (a[1] < top) cut.push(a);
-      if (a[1] < top !== b[1] < top) {
-        const t = (top - a[1]) / (b[1] - a[1]);
-        cut.push([a[0] + t * (b[0] - a[0]), top]);
-      }
-    });
-    let A = 0,
-      X = 0,
-      Y = 0,
-      lo = Infinity,
-      hi = -Infinity;
-    cut.forEach((a, i) => {
-      const b = cut[(i + 1) % cut.length],
-        c = a[0] * b[1] - b[0] * a[1],
-        s = a[0] * uy - a[1] * ux;
-      A += c / 2;
-      X += ((a[0] + b[0]) * c) / 6;
-      Y += ((a[1] + b[1]) * c) / 6;
-      lo = min(lo, s);
-      hi = max(hi, s);
-    });
-    return A > 1e-12 ? [A, X / A, Y / A, hi - lo] : null;
-  }
-
   // ---------------------------------------------------------------- the world
   class World {
     constructor() {
@@ -568,8 +529,6 @@ const RobotCore = (() => {
       this.was = new Map();
       this.touch = [];
       this.guests = []; // machines, bars and soft blocks that are close: see robot-touch.js
-      this.air = null; // {rho, wind}: what fills the world, and how fast it goes
-      this.pools = []; // {x0, x1, y0, top, rho}: the liquid in each tub
       this.sight = []; // and all that an eye can see of them
       this.t = 0;
       this.rounds = 40;
@@ -745,79 +704,6 @@ const RobotCore = (() => {
       }
       return true;
     }
-    /**
-     * Air and liquids: what is pushed aside weighs ρgV and lifts by that much, and the flow drags with
-     * ½ρC_dA|u|u. What a body pushes aside makes the liquid in the tub stand higher (pool.aside, m³).
-     */
-    soak(h) {
-      const { air, pools } = this;
-      for (const p of pools) p.aside = 0;
-      if (!air && !pools.length) return;
-      const on = (b, L, own) => {
-        for (const w of b.world) {
-          if (L.x0 !== undefined && !(b.X > L.x0 && b.X < L.x1 && b.Y > L.y0))
-            continue;
-          const vx = b.vx - (L.wind ?? 0),
-            vy = b.vy,
-            u = hypot(vx, vy),
-            s = under(w, L.top ?? Infinity, u ? vx / u : 1, u ? vy / u : 0);
-          if (!s) continue;
-          let [A, x, y, wide] = s,
-            V,
-            side,
-            Cd = 1.1;
-          if (w.src.sphere) {
-            // a cap of height t: V = πt²(3R − t)/3
-            const R = w.r,
-              t = min(2 * R, (L.top ?? Infinity) - w.y + R);
-            V = (PI * t * t * (3 * R - t)) / 3;
-            y = w.y - (3 * (2 * R - t) ** 2) / (4 * (3 * R - t));
-            side = A;
-            Cd = 0.47;
-          } else {
-            const deep = w.src.deep ?? 0.05;
-            V = A * deep * (w.src.full ?? 1);
-            side = wide * deep;
-          }
-          if (L.aside !== undefined) L.aside += V;
-          const c = 0.5 * L.rho * Cd * side * u,
-            m = b.m ?? 1,
-            // at most what stops it within the step
-            k = c / (1 + (h * c) / m),
-            Fx = -k * vx,
-            Fy = L.rho * this.g * V - k * vy,
-            // turning is held back by the same flow at half its width
-            M =
-              (x - b.X) * Fy -
-              (y - b.Y) * Fx -
-              (0.02 * L.rho * Cd * wide ** 3 * side * abs(b.w) * b.w) /
-                (1 + h * abs(b.w));
-          own(Fx, Fy, M);
-        }
-      };
-      for (const T of this.trees)
-        for (const b of T.bodies)
-          if (b.joint !== "fixed")
-            for (const L of air ? [air, ...pools] : pools)
-              on(b, L, (x, y, m) => {
-                b.F[0] += x;
-                b.F[1] += y;
-                b.F[2] += m;
-              });
-      // a machine feels the air in its own equations
-      for (const T of this.guests)
-        if (T.machines)
-          for (const b of T.bodies)
-            if (b.world[0].src.sphere)
-              for (const L of pools)
-                on(b, L, (x, y, m) => {
-                  const J = new Float64Array(T.n);
-                  for (let i = 0; i < T.n; i++)
-                    J[i] = h * (x * b.Jx[i] + y * b.Jy[i] + m * b.Jw[i]);
-                  T.solve(J);
-                  for (let i = 0; i < T.n; i++) T.v[i] += J[i];
-                });
-    }
     step(h) {
       for (const P of this.lent) if (P) P.at = 0;
       const all = [];
@@ -932,7 +818,6 @@ const RobotCore = (() => {
         }
       });
       this.untangle(found);
-      this.soak(h);
       for (const T of this.trees) T.free(h, this.g);
       const rows = [];
       this.touch.length = 0;
@@ -1179,13 +1064,13 @@ const RobotCore = (() => {
   const smooth = (t) => t * t * t * (10 - 15 * t + 6 * t * t);
   /** a loose thing: a box or a ball */
   function loose(what) {
-    const { w, h, r, m, mu = 0.5, e = 0.1, x, y, a = 0, into, ...more } = what;
+    const { w, h, r, m, mu = 0.5, e = 0.1, x, y, a = 0, ...more } = what;
     const T = new Tree("loose");
     T.add({
       joint: "free",
       m,
       I: r ? 0.4 * m * r * r : rodI(m, w, h),
-      shapes: [Object.assign(r ? disc(r) : box(w, h), into)],
+      shapes: [r ? disc(r) : box(w, h)],
       mu,
       e,
       roll: r ? 0.002 * r : 0,
@@ -1464,11 +1349,6 @@ const RobotCore = (() => {
               iron: q.iron,
               paint: q.p.paint,
               layer: q.layer,
-              deep: q.p.deep ?? q.p.wide ?? 0.05,
-              // a hollow bar is closed at its ends, a wheel lets the liquid in between its spokes
-              full: q.r
-                ? 1 - 0.9 * (1 - min(1, (q.p.wall || q.r) / q.r)) ** 2
-                : 1,
               piece: q,
             });
           });
