@@ -77,19 +77,33 @@ function strikeable() {
     }
   return out;
 }
-/** a new channel from a dome or cloud, on a grid over the view */
+/** where the earth is: the ground, or else a metre below the lowest thing there is */
+function earthY() {
+  const g = groundY();
+  if (g !== null && g !== undefined) return g;
+  let low = Infinity;
+  for (const c of ckt.comps) low = Math.min(low, c.y);
+  for (const [, y, r] of strikeable()) low = Math.min(low, y - r);
+  return low - 1;
+}
+/**
+ * A new channel from a dome or cloud, on a grid over the place it can reach: as far to each side
+ * as one and a half times its height. What is on the screen has no part in it.
+ */
 function startBolt(from) {
-  const nx = 96,
-    d = (view[1] - view[0]) / nx,
-    ny = Math.max(20, Math.ceil((view[3] - view[2]) / d)),
+  const earth = earthY(),
+    tall = Math.max(from.y - earth, 4 * (from.props.Rs ?? 0), 8 * ckt.u),
+    nx = 96,
+    d = (3 * tall) / nx,
+    ny = Math.ceil((1.3 * tall) / d) + 2,
     n = nx * ny,
     B = {
       from,
       nx,
       ny,
       d,
-      x0: view[0],
-      y0: view[2],
+      x0: from.x - 1.5 * tall,
+      y0: earth - 2 * d,
       phi: new Float32Array(n).fill(0.5),
       kind: new Uint8Array(n), // 0 air, 1 the channel, 2 something to hit
       hit: new Array(n),
@@ -99,7 +113,7 @@ function startBolt(from) {
       done: null,
       jit: Array.from({ length: n }, () => Math.random() - 0.5),
     };
-  const floor = groundY() ?? view[2] + d,
+  const floor = earth,
     put = (x, y, r, what, kind) => {
       const lo = (v, o) => Math.floor((v - o) / d - 0.5);
       for (let j = lo(y - r, B.y0); j <= lo(y + r, B.y0) + 1; j++)
@@ -224,7 +238,7 @@ function stepLightning(dt) {
     const R = c.props.Rs,
       C = domeC(c);
     S.Q = (S.Q ?? 0) + c.props.I * 1e-6 * dt;
-    let gap = c.y - R - (groundY() ?? view[2]);
+    let gap = c.y - R - earthY();
     for (const [x, y, r] of strikeable())
       gap = Math.min(gap, Math.hypot(x - c.x, y - c.y) - R - r);
     gap = Math.max(gap, 1e-3);

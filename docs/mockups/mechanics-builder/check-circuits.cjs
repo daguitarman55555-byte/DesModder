@@ -369,6 +369,18 @@ const is = (name, right, ...seen) => {
         return { tell: "ckt.board.light(ckt.at.get(ckt.comps[2].id))" };`,
         0.8
       );
+    // the cloud stands above the edge of the picture: that must not matter
+    const storm = await alone(
+      `fitBounds([-1, 1, -0.6, 0.6]);
+      const c = addComp("cloud", 0, 5, { Q: 20, every: 1 }), s = addComp("spike", 0, 1),
+        a = addComp("coil", 0, 0, {}), g = addComp("ground", 0, -1),
+        b = addComp("coil", 0.05, 0, {}), R = addComp("resistor", 1, 0, { R: 1 });
+      addWire([s, 0], [a, 0]); addWire([a, 1], [g, 0]);
+      addWire([b, 0], [R, 0]); addWire([b, 1], [R, 1]);
+      return { tell: "[ckt.comps[0].S.hits ?? 0, ckt.at.get(ckt.comps[5].id).S.q]" };`,
+      4
+    );
+    is("lightning strikes, seen or not", storm.told[0] > 0, storm.told);
     is("a lamp lights a light sensor", (await lit("")).told > 0.01);
     is(
       "  not through a wall",
