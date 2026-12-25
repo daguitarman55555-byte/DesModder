@@ -612,7 +612,7 @@ drag 3.28 (3.22 to 3.24). Re 20: drag 5.76
 theory). It takes 45.5 % of the wind at best; 59.3 % is the limit for any wheel.
 
 **What falls into it** (`meet.js`). A tub, a tank and a tunnel are part of the same world as
-the rest. Balls, bobs, the blocks of a pulley, bars and broken pieces are held by their walls,
+the rest. Balls, bobs, the blocks of a pulley, bars, robots, crates and broken pieces are held by their walls,
 float, sink and are carried by the flow. The liquid rises by what is put into it and runs over
 the rim. What the rubbing takes warms the tub, a tap's cold water cools it, and gas cylinders,
 bars and resistors in it lose their heat to the liquid and not to the air. A jet pushes what it
@@ -628,8 +628,8 @@ $$m\,\frac{dv}{dt} = \ldots + (\rho - \rho_{\text{air}})Vg - \tfrac{1}{2}\rho C_
 | Speed at which a glass ball sinks       | 1.294 m/s | 1.297 m/s |
 | Tap into a hot tub, temperature reached | 342.04 K  | 342.01 K  |
 
-Left out: the tunnel does not feel what is dropped into it; robots, crates and carts do not
-float or meet the wind; a bar floats but does not raise the level; water in pipes and tanks
+Left out: the tunnel does not feel what is dropped into it; carts and
+sliding masses do not meet tubs; motors on a robot count as having no volume; a bar floats but does not raise the level; water in pipes and tanks
 has no temperature; tubs stand fixed. How fast waves calm a floating ball is an estimate.
 
 Water is incompressible here: no water hammer. Where the pressure falls so low that it would boil, the page says so.

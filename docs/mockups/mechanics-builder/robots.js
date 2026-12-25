@@ -597,7 +597,7 @@ const Robots = (() => {
       ckt.comps.some((c) => c.type === "sonar")
         ? RobotTouch.sight()
         : [];
-    if (!world.trees.length) return;
+    if (!world.trees.length) return Meet.robots([], 0);
     if (waits && !playing) return;
     waits = false;
     const t0 = performance.now();
@@ -627,6 +627,7 @@ const Robots = (() => {
         bot.act(H);
       }
       nextBot = 0;
+      Meet.robots(world.trees, H);
       world.step(H);
       for (const c of world.touch) {
         const p = pushes.get(c.key) ?? { n: 0, x: 0, y: 0, fn: 0, ft: 0 };
@@ -1041,6 +1042,12 @@ const Robots = (() => {
         )
       );
     },
+    /** kg/m³ of what a piece, a crate or a loose ball is made of */
+    stuff: (c) =>
+      (isPiece(c)
+        ? madeOf(c)
+        : stuffOf(c, c.type === "crate" ? "oak" : "rubber")
+      ).rho,
     /** a blast pushes on every part of a robot, and on every box */
     bodies() {
       const out = [];

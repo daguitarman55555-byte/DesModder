@@ -834,6 +834,43 @@ async function meets(p) {
       out.meant = meantOf([ckt.comps[0], { type: "gauge" }]).type;
     }
     {
+      // a crate and a ball afloat push away their own weight of water; a plank lies down in it
+      clean();
+      const k = addComp("tub", 0, -1, { w: 16, h: 8, full: 60, deep: 50 }),
+        kg = () => Robots.bodies().reduce((s, b) => s + b.m, 0);
+      Robots.put("crate", { x: -1, y: 0.6 });
+      Robots.put("rball", { x: 1, y: 0.6 });
+      rewire();
+      run(20);
+      out.afloat = [k.S.under * STUFF.tap.rho, kg()];
+      clean();
+      addComp("tub", 0, -1, { w: 16, h: 8, full: 60, deep: 50 });
+      Robots.put("crate", { x: 0, y: 0.6 });
+      const c = ckt.comps.at(-1);
+      Object.assign(c.props, { w: 0.8, h: 0.1, mat: "pine" });
+      c.r = 1;
+      rewire();
+      run(20);
+      out.plank = Math.abs(Math.sin(Robots.bodies()[0].a));
+      clean();
+      Robots.put("rball", { x: 0, y: 0 });
+      rewire();
+      env.air = 1.2;
+      env.wind = 12;
+      run(60);
+      const b = Robots.bodies()[0];
+      out.fall = [
+        [b.vx, 12],
+        [
+          -b.vy,
+          Math.sqrt(
+            ((b.m - (4 / 3) * Math.PI * b.reach ** 3 * 1.2) * g) /
+              (0.5 * 1.2 * 0.47 * Math.PI * b.reach ** 2)
+          ),
+        ],
+      ];
+    }
+    {
       // two bars at the same distance on both sides of a blast
       clean();
       const bar = (x) => {
@@ -897,6 +934,10 @@ async function meets(p) {
     1,
     0
   );
+  is("a crate and a ball afloat push away their weight, kg", ...s.afloat, 0.01);
+  is("  a plank put in upright lies down", s.plank, 0, 0.01);
+  is("a loose ball goes with the wind at last, m/s", ...s.fall[0], 0.01);
+  is("  and falls through air no faster than, m/s", ...s.fall[1], 0.01);
   is("a blast throws a bar beside it away, m", +(s.burst[1] > 1.21), 1, 0);
   is(
     "  and one on the other side as far",

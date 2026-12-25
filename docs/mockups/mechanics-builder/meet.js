@@ -357,7 +357,7 @@ const Meet = (() => {
     const S = V.S,
       area = V.W * V.deep;
     if (dt) return;
-    const want = min(0.95 * area * V.H, S.next ?? 0);
+    const want = min(0.95 * area * V.H, (S.next ?? 0) + (S.dip ?? 0));
     S.next = 0;
     // half way at each look, so that a ball that nearly fills its tub finds its level
     S.under =
@@ -405,6 +405,177 @@ const Meet = (() => {
     ready.tubes = tunnels();
     ready.on = ready.all.length + ready.tubes.length > 0;
   }
+
+  // ---------------------------------------------------------------- robots, crates and loose balls
+  /** the part of a convex outline that lies below a surface: [its share, middle x, middle y] */
+  function dipped(pts, top) {
+    const area = (l) => {
+      let A = 0,
+        X = 0,
+        Y = 0;
+      l.forEach(([x, y], i) => {
+        const [u, v] = l[(i + 1) % l.length],
+          k = x * v - u * y;
+        A += k / 2;
+        X += ((x + u) * k) / 6;
+        Y += ((y + v) * k) / 6;
+      });
+      return [A, X / A, Y / A];
+    };
+    const cut = [];
+    pts.forEach((p, i) => {
+      const o = pts[(i + 1) % pts.length];
+      if (p[1] <= top) cut.push(p);
+      if (p[1] <= top !== o[1] <= top) {
+        const s = (top - p[1]) / (o[1] - p[1]);
+        cut.push([p[0] + s * (o[0] - p[0]), top]);
+      }
+    });
+    if (cut.length < 3) return [0, 0, 0];
+    const [a, x, y] = area(cut);
+    return [a / area(pts)[0], x, y];
+  }
+  /** what one shape of a robot is to the fluid: how much room it takes up, how deep it is into the page */
+  function hull(b, s) {
+    if (s.hull) return s.hull;
+    const q = s.src?.piece,
+      c = q?.c ?? b.of,
+      p = c?.props ?? {};
+    // the motors and other devices are given by their mass alone: they are only what the flow meets
+    const V = !c || q?.device ? 0 : (q?.m ?? b.m) / Robots.stuff(c);
+    return (s.hull = {
+      V,
+      ball: c?.type === "rball",
+      deep: p.deep ?? p.wide ?? 0.03,
+    });
+  }
+  /**
+   * The same for each body of a robot, and for crates and loose balls: lift at the middle of what is
+   * under, which rights a boat or turns it over, and the drag of water and wind, solved for the
+   * speed at the end of the step. The water that goes along is counted as if the body were loose.
+   */
+  function robots(trees, h) {
+    for (const V of ready.all) V.S.dip = 0;
+    if (!ready.on && !(env.air > 0)) return;
+    for (const T of trees)
+      for (const b of T.bodies) {
+        let fx = 0,
+          fy = 0,
+          turn = 0,
+          k = 0, // N s/m
+          kx = 0,
+          ky = 0,
+          kw = 0,
+          along = 0;
+        for (const s of b.world) {
+          const { V, ball, deep } = hull(b, s),
+            X = s.r === undefined ? null : s,
+            pts = s.pts;
+          let size = s.r, // half its width
+            low = Infinity,
+            left = Infinity,
+            right = -Infinity,
+            high = -Infinity;
+          if (X)
+            (low = s.y - s.r),
+              (high = s.y + s.r),
+              (left = s.x - s.r),
+              (right = s.x + s.r);
+          else
+            for (const [x, y] of pts) {
+              low = min(low, y);
+              high = max(high, y);
+              left = min(left, x);
+              right = max(right, x);
+            }
+          size ??= hypot(right - left, high - low) / 2;
+          const cx = X ? s.x : (left + right) / 2,
+            cy = X ? s.y : (low + high) / 2,
+            /** one fluid, with the share of the shape in it, the middle of that, and its flow */
+            fluid = (rho, eta, part, x, y, vf, wave, V0) => {
+              const up = part * V * rho * g,
+                vx = vf[0] - b.vx,
+                vy = vf[1] - b.vy,
+                u = hypot(vx, vy),
+                // as wide as it stands across the flow
+                wide =
+                  X || !u
+                    ? 2 * size
+                    : (abs(vy) * (right - left) + abs(vx) * (high - low)) / u,
+                A = ball ? PI * size * size : wide * deep,
+                c =
+                  part *
+                    (0.5 * rho * (ball ? 0.47 : X ? 1.1 : 1.05) * A * u +
+                      6 * PI * eta * size) +
+                  (wave
+                    ? 0.8 *
+                      part *
+                      (1 - part) *
+                      rho *
+                      (V / 2) *
+                      Math.sqrt(abs(g) / size)
+                    : 0);
+              fy += up;
+              turn += (x - b.X) * up;
+              k += c;
+              kx += c * vf[0];
+              ky += c * vf[1];
+              if (!X)
+                kw +=
+                  part *
+                  (0.25 * rho * 1.05 * deep * size ** 4 * abs(b.w) +
+                    8 * PI * eta * size ** 3 +
+                    (wave
+                      ? 0.2 *
+                        (1 - part) *
+                        rho *
+                        V *
+                        size *
+                        size *
+                        Math.sqrt(abs(g) / size)
+                      : 0));
+              along += 0.5 * rho * V * part;
+              if (V0) V0.S.dip += part * V;
+            };
+          let dry = 1;
+          if (ready.on) {
+            for (const W of ready.all) {
+              if (cx < W.x0 || cx > W.x0 + W.W || cy < W.y0 || low > W.top)
+                continue;
+              const [part, x, y] = !X
+                ? dipped(pts, W.top)
+                : ball
+                  ? [sunk(s.r, W.top - low) / ((4 / 3) * PI * s.r ** 3), s.x, 0]
+                  : [disc(s.r, W.top - s.y), s.x, 0];
+              if (part > 0) fluid(W.rho, W.eta, part, x, y, [0, 0], true, W);
+              dry -= part;
+            }
+            for (const c of ready.tubes) {
+              const F = inTunnel(c, cx, cy);
+              if (F) {
+                fluid(F.rho, F.eta, 1, cx, cy, F.v, false);
+                dry = 0;
+              }
+            }
+          }
+          if (dry > 0 && env.air > 0)
+            fluid(env.air, 1.8e-5, dry, cx, cy, wind(cx, cy), false);
+        }
+        if (b.joint === "fixed" || !(k || fy)) continue;
+        // (m + mₐ) dv/dt = −m g + lift + k (v_f − v), for the speed at the end of the step
+        const m = b.m + along,
+          ax = (kx - k * b.vx) / (m + h * k),
+          ay = (fy - b.m * g + ky - k * b.vy) / (m + h * k);
+        b.F[0] += fx + b.m * ax;
+        b.F[1] += b.m * (ay + g);
+        b.F[2] += turn - (kw * b.w) / (1 + (h * kw) / b.I);
+      }
+  }
+  /** the share of a disc that lies below a line `d` above its middle */
+  const disc = (r, d) => {
+    const s = max(-1, min(1, d / r));
+    return 1 - (Math.acos(s) - s * Math.sqrt(1 - s * s)) / PI;
+  };
 
   // ---------------------------------------------------------------- pieces, and falling water
   const known = new WeakMap(),
@@ -559,6 +730,7 @@ const Meet = (() => {
   }
   return {
     fluidAt,
+    robots,
     pushes,
     hastens,
     look,

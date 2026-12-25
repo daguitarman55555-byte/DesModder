@@ -2896,9 +2896,18 @@
             para(
               outside.size
                 ? `Moved by the rest of the system: ${[...outside].map((s) => `$${s}$`).join(", ")}. These rows are the same as in the whole system.`
-                : "Nothing else on the sheet is in them."
+                : "None of the other machines is in them."
             )
           );
+          if (own.some((i) => Meet.pushes(S.coords[i].part).length))
+            sl.append(
+              para(
+                "Water, wind and the walls of its tub push on it too. They are added at each step, as forces:"
+              ),
+              tex(
+                "\\vec{F}=\\left(\\rho-\\rho_{\\text{air}}\\right)Vg\\,\\hat{y}-\\frac{1}{2}\\rho C_{d}A\\left|\\vec{u}\\right|\\vec{u}-6\\pi\\eta r\\vec{u}-\\frac{1}{2}\\rho V\\frac{d\\vec{u}}{dt}+\\vec{N}"
+              )
+            );
         }
 
         const sc = section(
