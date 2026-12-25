@@ -654,7 +654,7 @@ function fieldSources() {
     }
   // balls and bobs that are magnets, and what those make of the iron
   for (const b of P?.moments?.(q) ?? [])
-    if (!seen.has(b.id) && Math.hypot(...b.m) > 1e-6)
+    if (!seen.has(b.id) && byId(b.id) && Math.hypot(...b.m) > 1e-6)
       dip.push({ r: b.r, m: b.m, R: E.bobSize(byId(b.id)), soft: "B" in b });
   for (const p of parts) {
     if (p.type === "charge") {

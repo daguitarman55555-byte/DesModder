@@ -611,6 +611,27 @@ drag 3.28 (3.22 to 3.24). Re 20: drag 5.76
 **Wind turbine**. Its torque comes from the blades, ring by ring (blade element momentum
 theory). It takes 45.5 % of the wind at best; 59.3 % is the limit for any wheel.
 
+**What falls into it** (`meet.js`). A tub, a tank and a tunnel are part of the same world as
+the rest. Balls, bobs, the blocks of a pulley, bars, robots, crates and broken pieces are held by their walls,
+float, sink and are carried by the flow. The liquid rises by what is put into it and runs over
+the rim. What the rubbing takes warms the tub, a tap's cold water cools it, and gas cylinders,
+bars and resistors in it lose their heat to the liquid and not to the air. A jet pushes what it
+hits. The air that leaves a tunnel blows on through the room. The arrows on a chosen ball show
+what the water and the wall do.
+
+$$m\,\frac{dv}{dt} = \ldots + (\rho - \rho_{\text{air}})Vg - \tfrac{1}{2}\rho C_d A|u|u - 6\pi\eta r u - \tfrac{1}{2}\rho V\,\frac{du}{dt}$$
+
+| Checked against                         | Known     | Here      |
+| --------------------------------------- | --------- | --------- |
+| Pine ball, share of it under water      | 0.5009    | 0.5019    |
+| Rise of the water in the tank           | 5.245 mm  | 5.256 mm  |
+| Speed at which a glass ball sinks       | 1.294 m/s | 1.297 m/s |
+| Tap into a hot tub, temperature reached | 342.04 K  | 342.01 K  |
+
+Left out: the tunnel does not feel what is dropped into it; carts and
+sliding masses do not meet tubs; motors on a robot count as having no volume; a bar floats but does not raise the level; water in pipes and tanks
+has no temperature; tubs stand fixed. How fast waves calm a floating ball is an estimate.
+
 Water is incompressible here: no water hammer. Where the pressure falls so low that it would boil, the page says so.
 
 ## Lightning and shocks
@@ -664,6 +685,28 @@ The servo has two pins. With nothing joined it runs on its own supply; with wire
 can give its coil no more volts than they bring, and it draws the watts the coil
 takes (3.2 W to hold still). At 24 V it catches the magnet from 18 mm, at 12 V from
 22 mm, at 7 V only from 29 mm, one below where it holds.
+
+### Parts of one kind and those of another (`mutual.js`, `check-mutual.cjs`)
+
+Coils, magnets on machines, levitation benches, domes and beam chambers act on one
+another by their fields. Distances are true ones: a bench or a chamber is drawn
+larger, but a centimetre in it counts as a centimetre from its middle on.
+
+- A magnet by a coil: λ = m·b, with b the coil's field for an ampere. The push is
+  i ∂λ/∂q and the voltage dλ/dt, so what the swing loses the wire's heat gains
+  (0.01 % over 3 s). Iron is drawn to a coil whichever way its current goes.
+- A bench's magnet feels all that is outside and pulls back on the machines'
+  magnets. A field past 100(1 − T/T_c)^1.5 T ends the superconductor.
+- A vacuum chamber is a place with a pressure, which a pump keeps and which can be
+  let up to that of the room. Its gas slows a beam (Bethe), turns it (screened
+  Rutherford) and stops slow particles. Steel walls keep electric fields and light
+  out, glass lets them in, both let magnetic fields through. What the beam brings
+  warms the wall, the wall the room, and a hot enough wall melts and lets air in.
+
+Limits: the chamber still has its own slow clock and its beam cannot leave it.
+Balls pass through it. Fields that lie in the page push a beam out of the page,
+which is only given as a reading. The beam does not push back on what bends it
+(about 10⁻¹⁰ N for a microampere).
 
 ## Materials, breaking and short circuits (2026-12-22)
 
@@ -810,6 +853,8 @@ Every part was placed, run and compared with paper, area by area. New since then
 
 **Circuits** (`circuit-modes.js`, `circuit-notes.js`; `check-circuits.mjs`, `check-circuits.cjs`, `check-sparse.mjs`)
 
+- **Coils act on what is near** (`circuit-fields.js`). Two coils share flux by where they stand (mutual inductance), a magnet of a machine that moves makes a voltage in a coil and is pushed back by its current, iron is drawn in, a charged dome pushes on charges. The same change of flux with place gives both the voltage and the force, so what one side loses the other gains. Not yet: the field of plain wires, and coils on robots, on levitation or on the vacuum chamber's beam.
+- Heat goes into what a part stands in: under the liquid of a tub it warms the liquid. Light from lamps, LEDs, flames, gas tubes and the sun stops at walls and roofs before it reaches a light sensor or a solar cell.
 - The solver passes over what is nothing, and works out again only what changed. A ladder of 400 joints takes 200 times less arithmetic, a grid of 400 takes 26 times less. Small circuits gain 1.5 to 4 times. Against exact fractions, on resistances from 10⁻⁹ to 10⁹ Ω, it is right to 10⁻¹², where the old way was off by 8×10⁻⁴.
 
 - **How it answers in time**, in the Equations tab: each time constant and swing, what an alternating source feels (impedance, phase, rms current, mean power) and its current at every other frequency. All of it comes from the solver's own matrix.

@@ -173,7 +173,8 @@ const Lev = (() => {
      * servo: { z, R, N, ohm, henry, kp, kd, gain, aim, vmax }
      * more:  drag (N·s/m), wobble (1/s), fade (1/s, of the spin),
      *        rigid (on a carriage: it does not turn), guide (N/m, sideways),
-     *        room [half width, height], hand [x, z]
+     *        room [half width, height], hand [x, z],
+     *        outer { B, G }: the field of what stands around the bench, and its slopes xx, yy, zz, xz
      */
     constructor({ body, loops = [], slab, servo, g = 9.81, ...more }) {
       Object.assign(this, { loops, slab, servo, g, drag: 0 }, more);
@@ -295,6 +296,12 @@ const Lev = (() => {
         on(s[0], s[1], -s[2], a, b, c);
         if (slab.top) on(s[0], s[1], 2 * slab.top - s[2], a, b, c);
       }
+      if (this.outer) {
+        const [xx, yy, zz, xz] = this.outer.G;
+        F[0] += m * (xx * s[6] + xz * s[8]);
+        F[1] += m * yy * s[7];
+        F[2] += m * (xz * s[6] + zz * s[8]);
+      }
       const f = slab?.kind === "pinned" && !slab.warm && this.frozen;
       if (f) on(f[0], f[1], -f[2], -m * f[6], -m * f[7], m * f[8]);
       if (slab?.kind === "sheet")
@@ -327,6 +334,8 @@ const Lev = (() => {
         B = this.field([s[0], s[1], s[2]], s, [bx, by, bz], true, true, false),
         [nx, ny, nz] = [s[6], s[7], s[8]],
         [lx, ly, lz] = [s[9], s[10], s[11]];
+      if (this.outer && !this.held)
+        for (let i = 0; i < 3; i++) B[i] += this.outer.B[i];
       d[6] = (ly * nz - lz * ny) / this.I1;
       d[7] = (lz * nx - lx * nz) / this.I1;
       d[8] = (lx * ny - ly * nx) / this.I1;
@@ -417,6 +426,17 @@ const Lev = (() => {
       const { s, work } = this,
         [a, b, c, d, y] = work;
       if (this.servo) this.steer(h);
+      if (this.outer) {
+        // a field so strong that the magnet would swing in it faster than the steps holds it in line
+        const B = this.outer.B,
+          b = Math.hypot(...B);
+        this.held = !this.rigid && (this.m * b) / this.I1 > (0.5 / h) ** 2;
+        if (this.held)
+          for (let i = 0; i < 3; i++) {
+            s[6 + i] = B[i] / b;
+            s[9 + i] = 0;
+          }
+      }
       if (this.slab?.kind === "sheet") this.last ??= this.mirrorOf(s);
       this.deriv(s, a);
       for (let i = 0; i < 12; i++) y[i] = s[i] + (h / 2) * a[i];
@@ -510,8 +530,9 @@ const Lev = (() => {
         l2 = L[0] ** 2 + L[1] ** 2 + L[2] ** 2,
         dot = (B) => this.m * (B[0] * n[0] + B[1] * n[1] + B[2] * n[2]),
         r = [s[0], s[1], s[2]],
-        fixed = dot(this.field(r, s, [0, 0, 0], false)),
-        all = dot(this.field(r, s));
+        out = this.outer?.B ?? [0, 0, 0],
+        fixed = dot(this.field(r, s, [0, 0, 0], false)) + dot(out),
+        all = dot(this.field(r, s)) + dot(out);
       return (
         0.5 * this.M * (s[3] ** 2 + s[4] ** 2 + s[5] ** 2) +
         this.M * this.g * s[2] +

@@ -1,8 +1,15 @@
 /*
- * A vacuum chamber on the plane. Ions fly only where there is no air, and far too fast to see,
- * so the chamber brings both: its inside is empty, and its clock is slow. Everything else is
- * the same plane: circuits stand beside it, a coil's current makes the field of its magnets
- * (links.js), and what lands on its screens is a current again.
+ * A vacuum chamber on the plane. Ions fly only where there is hardly any air, and far too fast to
+ * see, so the chamber brings a pump and a slow clock. Everything else is the same plane:
+ *
+ * - its pressure is what the pump keeps, or the room's when it is open; gas turns, slows and stops a beam;
+ * - magnetic fields from outside go through its walls, electric ones only if they are of glass: steel
+ *   leads its charges to where they cancel them (Faraday's cage);
+ * - light goes through glass and stops at steel;
+ * - what a beam brings warms the walls, and they warm the room; steel that is hit too hard melts;
+ * - a coil's current makes the field of its magnets (links.js), and what lands on its screens is a current.
+ *
+ * It is 40 cm wide (or as wide as it is set), only drawn larger: see mutual.js.
  *
  * What moves in it is the beam engine of the scale-levels page (sandbox/beam.js), which has no
  * chamber of its own any more: each chamber here is one copy of that engine with its own things.
@@ -188,6 +195,124 @@ const Vacuum = (() => {
     return L?.beam ?? null;
   };
   const SBnow = () => levelsNow();
+  // ---------------------------------------------------------------- the place it stands in
+  const PUMPED = 1e-4, // Pa: a good pump's vacuum
+    WALL = {
+      steel: { name: "steel", melts: 1700 },
+      glass: { name: "glass", melts: 1093 }, // K: it goes soft
+    },
+    HOLDS = 1e4, // J/K: some 20 kg of it
+    LOSES = [6, 0.6 * 0.3 * 5.670374419e-8]; // W/K to the air from 0.6 m², W/K⁴ as light
+  const wallOf = (c) => WALL[c.props.wall] ?? WALL.steel,
+    glass = (c) => wallOf(c) === WALL.glass;
+  /** its pressure, temperature and heat go on by dt, and its beam is told what surrounds it */
+  function stand(c, run, dt) {
+    const room = Room.temp(c.x, c.y),
+      open = c.props.open || run.hole;
+    run.T ??= room;
+    // the beam's heat, then what the wall gives the room
+    const J = run.warmth;
+    run.warmth = 0;
+    if (dt > 0) {
+      run.watts =
+        (run.watts ?? 0) + (J / dt - (run.watts ?? 0)) * Math.min(1, dt / 0.5);
+      run.T += J / HOLDS;
+      const [k, r] = LOSES,
+        T = Math.min(run.T, 1e4),
+        // the slope of the loss, so that a long step cannot overshoot
+        cool =
+          (k * (T - room) + r * (T ** 4 - room ** 4)) /
+          (1 + (dt * (k + 4 * r * T ** 3)) / HOLDS);
+      run.T -= (cool * dt) / HOLDS;
+      Room.give(c.x, c.y, cool * dt);
+      if (run.T > wallOf(c).melts) {
+        run.T = wallOf(c).melts;
+        if (!run.hole)
+          toast(
+            "The beam has melted the wall of its chamber: the air comes in."
+          );
+        run.hole = true;
+      }
+    }
+    // a pump and a leak, or an open door: the pressure goes to where they balance
+    const to = open
+      ? Room.press()
+      : Math.min(c.props.P ?? PUMPED, Room.press());
+    run.P = to + ((run.P ?? to) - to) * Math.exp(-dt / 0.4);
+    // P = nkT; the density follows from the molar mass of air
+    const n = run.P / (1.380649e-23 * run.T);
+    run.gas = n > 0 ? { n, rho: (n * 28.965) / 6.02214076e26 / 1e3 } : null;
+    const S = Fields.sources(c),
+      wall = glass(c);
+    if (
+      S.even.some(Boolean) ||
+      S.coils ||
+      [S.charges, S.magnets, S.ends].some((l) => l.length)
+    ) {
+      const at = Fields.sum(S, c.x, c.y);
+      run.beside = Math.hypot(at[2], at[3]);
+      const E = wall && Math.hypot(at[0], at[1]) > 0.1, // what bends no beam that could be seen is left out
+        B = Math.abs(at[4]) > 1e-8;
+      run.outside =
+        E || B
+          ? Object.assign(
+              (x, y) => {
+                const o = Fields.sum(S, c.x + x, c.y + y);
+                return wall ? [o[4], o[0], o[1]] : [o[4], 0, 0];
+              },
+              { E, B }
+            )
+          : null;
+      run.shut = !wall && Math.hypot(at[0], at[1]);
+    } else run.outside = run.beside = run.shut = null;
+  }
+  /** what in it makes a field outside: charges through glass only, magnets through either */
+  function sources(c) {
+    const run = runs.get(c.id),
+      out = { charges: [], ends: [] };
+    for (const f of run?.things ?? [])
+      if (f.k === "charge" && glass(c))
+        out.charges.push([c.x + f.x, c.y + f.y, f.Q]);
+      else if (f.k === "dipole") out.ends.push([c.x + f.x, c.y + f.y, f.mz]);
+    return out;
+  }
+  /** what light meets: the walls, and what stands inside. Places on the plane as they are drawn */
+  function meets(c) {
+    const [hx, hy] = BOX.map((x) => x * ckt.u),
+      w = 0.32 * ckt.u,
+      run = runs.get(c.id),
+      out = {
+        glass: glass(c),
+        panes: [
+          [-hx - w, -hy, -hx, hy],
+          [hx, -hy, hx + w, hy],
+          [-hx - w, hy, hx + w, hy + w],
+          [-hx - w, -hy - w, hx + w, -hy],
+        ],
+        stops: [],
+      };
+    if (run) {
+      const k = ckt.u / perStep(run),
+        y0 = (LID / 2) * ckt.u;
+      for (const f of run.things) {
+        if (f.x1 === undefined) continue;
+        const a = [k * f.x1, k * f.y1 - y0],
+          b = [k * f.x2, k * f.y2 - y0];
+        if (f.k !== "slit") out.stops.push([...a, ...b]);
+        else {
+          const g = (k * f.gap) / 2,
+            l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1,
+            [u, v] = [(b[0] - a[0]) / l, (b[1] - a[1]) / l],
+            [x, y] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+          out.stops.push(
+            [...a, x - g * u, y - g * v],
+            [x + g * u, y + g * v, ...b]
+          );
+        }
+      }
+    }
+    return out;
+  }
   /** a copy of the engine that shares its laws and nothing else */
   function fresh(base) {
     return Object.assign(Object.create(base), {
@@ -205,6 +330,7 @@ const Vacuum = (() => {
       cost: 0,
       nstep: 0,
       decays: 0,
+      warmth: 0,
       sel: null,
       flash: null,
       fieldAvg: undefined,
@@ -240,6 +366,8 @@ const Vacuum = (() => {
     });
   function fly(run) {
     run.parts = [];
+    run.warmth = run.watts = 0;
+    run.T = run.P = run.hole = undefined;
     run.t = run.decays = 0;
     for (const f of run.things) {
       if (f.k === "gun") f.acc = 0;
@@ -502,7 +630,7 @@ const Vacuum = (() => {
       wall = Math.max(2, 0.32 * k);
     o.save();
     // steel all round, and nothing at all inside
-    o.fillStyle = "#c3cad3";
+    o.fillStyle = glass(c) ? "#d5e9ee" : "#c3cad3";
     o.beginPath();
     o.roundRect(
       X - hx - wall,
@@ -518,12 +646,14 @@ const Vacuum = (() => {
     o.fillStyle = "#fff";
     o.fillRect(X - hx, Y - hy + lid, 2 * hx, 2 * hy - lid);
     const name = c.props.name || "Vacuum chamber";
+    let after = X - hx; // where the name ends
     if (k > 4 && layers.labels !== false) {
       o.fillStyle = INK;
       o.textBaseline = "middle";
       o.textAlign = "left";
       o.font = `600 ${Math.min(14, k * 0.95)}px system-ui`;
       o.fillText(name, X - hx + 6, Y - hy + lid / 2);
+      after += 18 + o.measureText(name).width;
     }
     if (!run) {
       o.fillStyle = INK;
@@ -540,7 +670,15 @@ const Vacuum = (() => {
         l = (p / run.view) * 2 * hx;
       o.textAlign = "right";
       o.font = `${Math.min(12, k * 0.85)}px system-ui`;
-      o.fillText(S.plain(run.clock()), X + hx - l - 18, Y - hy + lid / 2);
+      // the clock in as many words as there is room for beside the name
+      const end = X + hx - l - 18,
+        long = S.plain(run.clock()),
+        says = [
+          long,
+          long.replace(" (slowed to keep up)", ", slowed"),
+          long.replace(" on screen", "").split(" (")[0],
+        ].find((s) => o.measureText(s).width < end - after);
+      if (says) o.fillText(says, end, Y - hy + lid / 2);
       o.fillRect(X + hx - l - 8, Y - hy + lid * 0.72, l, 2);
       o.textAlign = "center";
       o.fillText(S.si(p, "m"), X + hx - l / 2 - 8, Y - hy + lid * 0.42);
@@ -587,6 +725,7 @@ const Vacuum = (() => {
       const run = of(c);
       if (!run) continue;
       run.ms = 7 / all.length;
+      stand(c, run, dt);
       run.step(dt);
     }
   }
@@ -725,6 +864,34 @@ const Vacuum = (() => {
       more.append(out);
       head(more, "The chamber");
     }
+    const p = c.props;
+    for (const s of [
+      {
+        label: "its walls",
+        select: [
+          ["steel", "steel: no electric field or light comes in"],
+          ["glass", "glass: both come in"],
+        ],
+        get: () => (glass(c) ? "glass" : "steel"),
+        set: (v) => (p.wall = v),
+      },
+      {
+        label: "pressure that the pump keeps",
+        min: 1e-7,
+        max: 101325,
+        log: true,
+        get: () => p.P ?? PUMPED,
+        set: (v) => (p.P = v),
+        f: (v) => SBnow().si(v, "Pa"),
+      },
+      {
+        label: "open to the air of the room",
+        check: true,
+        get: () => !!p.open,
+        set: (v) => (p.open = v),
+      },
+    ])
+      control(c, run, s, p, more);
     for (const s of run.env())
       control(
         c,
@@ -746,11 +913,43 @@ const Vacuum = (() => {
       .map((i) => [i[0], i[1]])
   );
   const nameOf = (f) => SBnow().beam?.nameOf(f) ?? NAMES[f.k] ?? f.k;
+  /** what its place is like, as rows of a table */
+  function around(run) {
+    const { si } = SBnow(),
+      rows = [],
+      p = run.parts.find((q) => !q.dead);
+    if (run.P !== undefined) rows.push(["pressure in it", si(run.P, "Pa")]);
+    if (p && run.gas)
+      rows.push([
+        "way between two hits on its gas",
+        si(SBnow().more.gas.free(p, run.gas), "m"),
+      ]);
+    if (run.T) rows.push(["its walls", `${(run.T - 273.15).toFixed(1)} °C`]);
+    if (run.watts > 1e-12)
+      rows.push(["heat from the beam", si(run.watts, "W")]);
+    if (run.outside?.B)
+      rows.push(["magnetic field from outside", si(run.outside(0, 0)[0], "T")]);
+    if (run.outside?.E)
+      rows.push([
+        "electric field from outside",
+        si(Math.hypot(...run.outside(0, 0).slice(1)), "V/m"),
+      ]);
+    if (run.shut > 1e-6)
+      rows.push(["electric field its steel keeps out", si(run.shut, "V/m")]);
+    if (p && run.beside > 1e-12)
+      rows.push([
+        `field of magnets beside it, ${si(run.beside, "T")}, lies in the page and bends the beam out of it with a radius of`,
+        si(Math.hypot(p.px, p.py) / (Math.abs(p.q) * run.beside), "m"),
+      ]);
+    return `<h3>Its place</h3><table>${rows
+      .map(([a, b]) => `<tr><td>${a}</td><td class="num">${b}</td></tr>`)
+      .join("")}</table>`;
+  }
   /** its readings, set as mathematics */
   function live(c) {
     const el = document.getElementById("vacRead"),
       run = has(c) && of(c);
-    if (el && run) el.innerHTML = SBnow().math(run.readout());
+    if (el && run) el.innerHTML = SBnow().math(around(run) + run.readout());
   }
   function equations(c, box) {
     const run = has(c) && of(c);
@@ -948,6 +1147,8 @@ const Vacuum = (() => {
   ]);
   return {
     BOX,
+    sources,
+    meets,
     ITEMS,
     EXAMPLES,
     listed,

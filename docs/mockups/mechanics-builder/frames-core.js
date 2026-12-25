@@ -384,8 +384,30 @@ const FrameCore = (() => {
       this.tris.forEach((s, i) => Object.assign(s, K.q[i]));
       Object.assign(this, K.o);
     }
+    /** the share of place i that is below the surface of a pool {x0, x1, y0, top} */
+    under(i, p) {
+      const x = this.x1[2 * i],
+        y = this.x1[2 * i + 1],
+        size = Math.sqrt(
+          this.mass[i] / ((this.rho?.[i] ?? 7850) * (this.thick ?? 0.05))
+        );
+      if (x < p.x0 || x > p.x1 || y < p.y0 - 0.05) return 0;
+      return max(0, min(1, (p.top - y) / (size || 1e-9) + 0.5));
+    }
+    /** the sides of a soft body that look outwards, as pairs of places counter-clockwise */
+    skin() {
+      if (this.outer) return this.outer;
+      const all = new Map();
+      for (const { n } of this.tris)
+        n.forEach((a, k) =>
+          all.set(`${a},${n[(k + 1) % 3]}`, [a, n[(k + 1) % 3]])
+        );
+      return (this.outer = [...all.values()].filter(
+        ([a, b]) => !all.has(`${b},${a}`)
+      ));
+    }
     /** its own weight, and air that moves past its bars */
-    loads({ g = 9.81, air = 0, wind = 0 }) {
+    loads({ g = 9.81, air = 0, wind = 0, at = null, pools = [] }) {
       const { g: G, mass, v, x1: X } = this;
       for (let i = 0; i < mass.length; i++) {
         G[2 * i] = 0;
@@ -395,13 +417,51 @@ const FrameCore = (() => {
       if (this.ext) {
         for (let i = 0; i < G.length; i++) G[i] += this.ext[i];
       }
+      // a soft block in a liquid; its bars are looked at by themselves (soaked)
+      for (const p of this.tris.length ? pools : [])
+        for (let i = 0; i < mass.length; i++) {
+          const s = this.under(i, p);
+          if (!s) continue;
+          // what it pushes aside lifts it, and the liquid holds it back
+          const V = (s * mass[i]) / (this.rho?.[i] ?? 7850),
+            c =
+              0.55 * p.rho * V ** (2 / 3) * hypot(v[2 * i], v[2 * i + 1]) +
+              1e-6;
+          G[2 * i + 1] += p.rho * g * V - c * v[2 * i + 1];
+          G[2 * i] -= c * v[2 * i];
+          this.air = true;
+        }
+      if (at) this.soaked(at, g);
       if (!(air > 0)) return;
+      // the wind presses on the side of a soft block that it blows at
+      for (const [a, b] of this.tris.length ? this.skin() : []) {
+        const dx = X[2 * b] - X[2 * a],
+          dy = X[2 * b + 1] - X[2 * a + 1],
+          l = hypot(dx, dy) || 1,
+          F0 = at?.(
+            (X[2 * a] + X[2 * b]) / 2,
+            (X[2 * a + 1] + X[2 * b + 1]) / 2
+          ),
+          [wx, wy] = F0 ? F0.v : [wind, 0],
+          un =
+            ((wx - (v[2 * a] + v[2 * b]) / 2) * dy +
+              ((v[2 * a + 1] + v[2 * b + 1]) / 2 - wy) * dx) /
+            l;
+        if (un >= 0 || F0?.wet) continue; // out of the block is (dy, −dx)
+        const F =
+          (0.5 * (F0?.rho ?? air) * 1.1 * (this.thick ?? 0.05) * un * un) / 2;
+        for (const i of [a, b]) {
+          G[2 * i] -= F * dy;
+          G[2 * i + 1] += F * dx;
+        }
+      }
       for (const s of this.sticks) {
         if (!s.wide) continue;
         const dx = X[2 * s.b] - X[2 * s.a],
           dy = X[2 * s.b + 1] - X[2 * s.a + 1],
           l = hypot(dx, dy) || 1;
         for (const i of [s.a, s.b]) {
+          if (at?.(X[2 * i], X[2 * i + 1])) continue; // not in this air
           // the flow across the bar pushes it; along it, hardly
           const un = (-(wind - v[2 * i]) * dy - v[2 * i + 1] * dx) / l,
             F = 0.5 * air * 1.1 * s.wide * 0.5 * l * abs(un) * un;
@@ -410,6 +470,32 @@ const FrameCore = (() => {
         }
       }
       this.air = true;
+    }
+    /**
+     * What is in a tub or a tunnel (`at` gives the fluid of a place: rho, eta and its speed v): it is
+     * lifted by the weight of what it pushes aside, and rubs against what flows across it.
+     */
+    soaked(at, g) {
+      const { g: G, mass, v, x1: X } = this;
+      for (const s of this.sticks) {
+        if (!s.wide) continue;
+        const dx = X[2 * s.b] - X[2 * s.a],
+          dy = X[2 * s.b + 1] - X[2 * s.a + 1],
+          l = hypot(dx, dy) || 1;
+        for (const i of [s.a, s.b]) {
+          const F = at(X[2 * i], X[2 * i + 1]);
+          if (!F) continue;
+          G[2 * i + 1] += (F.rho * (s.vol ?? 0) * g) / 2;
+          const nx = -dy / l,
+            ny = dx / l,
+            un = (F.v[0] - v[2 * i]) * nx + (F.v[1] - v[2 * i + 1]) * ny,
+            c = 0.5 * F.rho * 1.1 * s.wide * 0.5 * l * abs(un),
+            // a thick fluid stops a light bar, and does not throw it back
+            f = (c * un) / (1 + (c * (this.hA || 1 / 480)) / mass[i]);
+          G[2 * i] += f * nx;
+          G[2 * i + 1] += f * ny;
+        }
+      }
     }
     /** one step; world: {g, air, wind, floors: [{nx, ny, d, mu, lo, hi}], pull} */
     step(h, world, deep = 0) {
@@ -909,6 +995,11 @@ const FrameCore = (() => {
       if (g1 >= 0 && g0 >= 0) return false;
       const s = ny * x0[2 * i] - nx * x0[2 * i + 1];
       if (s < F.lo || s > F.hi || g0 < -(R + (F.thick ?? 1e9))) return false;
+      // inside a box only the nearest side pushes
+      if (F.box)
+        for (const o of F.box)
+          if (o.nx * x0[2 * i] + o.ny * x0[2 * i + 1] - o.d - R > g0)
+            return false;
       const k = mass[i] * 2.5e5,
         a = max(0, -g0),
         z = max(0, -g1),

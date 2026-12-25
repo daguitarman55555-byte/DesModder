@@ -1830,8 +1830,9 @@ export function program(sys: System): Program {
             vy += airOut[at + 2 * k + 1] * w[j];
           });
           at += 2 * s.deps.length;
-          vx -= s.wind;
-          const c = s.lin + s.quad * Math.hypot(vx, vy);
+          vx -= s.wind + (s.gust?.[0] ?? 0);
+          vy -= s.gust?.[1] ?? 0;
+          const c = (s.share ?? 1) * (s.lin + s.quad * Math.hypot(vx, vy));
           out.push({ id: s.part, kind: "air", F: [-c * vx, -c * vy] });
         }
       }

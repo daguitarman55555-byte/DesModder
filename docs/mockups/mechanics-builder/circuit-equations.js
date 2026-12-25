@@ -80,6 +80,12 @@ const CircuitEqs = (() => {
         out.now.set(key, x);
         return key;
       };
+    // coils by their number, for the flux that they send each other
+    const coilNo = new Map(
+      all
+        .filter(([c]) => LETTER[c.type] === "L")
+        .map(([, b], i) => [b.id, `L${i + 1}`])
+    );
     for (const [c, b] of all) {
       const letter = LETTER[c.type] ?? (OHMIC.has(c.type) ? "R" : "X"),
         k = (many.get(letter) ?? 0) + 1;
@@ -160,8 +166,23 @@ const CircuitEqs = (() => {
         both(i, `-${i}`);
         out.now.set(i, b.S.y).set(`\\dot{I}_{${id}}`, b.S.f);
         const K = turns && value(`K_{${id}}`, p.K, "V·s");
+        let others = "";
+        for (const [far, M] of CoilFields.partners(b.id)) {
+          const j = coilNo.get(far);
+          if (!j) continue;
+          // the same number seen from either coil
+          const m = `M_{${[id, j].sort((a, b) => a.localeCompare(b, "en", { numeric: true })).join("")}}`;
+          if (!out.now.has(m)) value(m, M, "H");
+          others += `+${m}\\dot{I}_{${j}}`;
+          out.now.set(`\\dot{I}_{${j}}`, ckt.at.get(far)?.S.f ?? 0);
+        }
+        let magnet = "";
+        if (b.S.emf) {
+          magnet = `-\\dot{\\Phi}_{${id}}`;
+          out.now.set(`\\dot{\\Phi}_{${id}}`, b.S.emf);
+        }
         eqs.push(
-          `${L}\\dot{I}_{${id}}=${diff(A, Z)}-${R}${i}${turns ? `-${K}${w}` : ""}`
+          `${L}\\dot{I}_{${id}}${others}=${diff(A, Z)}-${R}${i}${turns ? `-${K}${w}` : ""}${magnet}`
         );
         if (c.type === "relay") {
           // its contact: the common pin lies on one of the other two

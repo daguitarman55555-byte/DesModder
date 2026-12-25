@@ -253,6 +253,82 @@ for (const warp of [3e-8, 1e-5]) {
   is("  what the panel says", say, p.x + 0.19, 1e-3);
 }
 {
+  // gas in the whole chamber. A slow electron flies as far as e^(−x/λ) lets it, λ = kT/(Pσ)
+  const G = X.SB.more.gas,
+    fill = (P, T = 293.15) => {
+      const n = P / (1.380649e-23 * T);
+      return { n, rho: (n * 28.965) / 6.02214076e29 };
+    },
+    normal = () =>
+      sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * PI * Math.random());
+  X.gauss = normal;
+  empty(4, 1e-7);
+  B.gas = fill(0.5);
+  const lam = 1 / (B.gas.n * 1e-19);
+  let N = 4000;
+  for (let i = 0; i < N; i++) B.spawn("e", 0, 0, 0, 100, 1);
+  B.things.push({ k: "screen", x1: 0.1, y1: -1, x2: 0.1, y2: 1, hits: [] });
+  run(16);
+  is(
+    `100 eV electrons through 0.1 m at 0.5 Pa (λ = ${lam.toFixed(3)} m)`,
+    B.things[0].hits.length / N,
+    Math.exp(-0.1 / lam),
+    0.04
+  );
+  // fast protons through a metre of open air: Highland's formula for the middle of the spread (PDG 34.16)
+  empty(4, 1e-6);
+  B.warmth = 0;
+  B.gas = fill(101325);
+  const K = 50e6;
+  N = 1500;
+  const ps = Array.from({ length: N }, () => B.spawn("p", 0, 0, 0, K, 1)),
+    turn = [];
+  B.things.push({ k: "screen", x1: 1, y1: -1, x2: 1, y2: 1, hits: [] });
+  run(1);
+  let left = 0;
+  for (const p of ps) {
+    turn.push(abs(Math.atan2(p.py, p.px)));
+    left += B.energyOf(p) / QE / N;
+  }
+  turn.sort((a, b) => a - b);
+  const x = (B.gas.rho * 100) / 36.62,
+    mc2 = (MP * C * C) / QE,
+    pv = (K * (K + 2 * mc2)) / (K + mc2),
+    want =
+      (13.6e6 / pv) * sqrt(x) * (1 + 0.038 * Math.log(x / (pv / (K + mc2))));
+  is(
+    "50 MeV protons after 1 m of air: spread, rad",
+    turn[(0.6827 * N) | 0],
+    want,
+    0.1
+  );
+  // NIST PSTAR: 10.0 MeV cm²/g at 50 MeV in dry air, 11.0 by the end
+  is("  and what they lost, MeV", (K - left) / 1e6, 1.34, 0.03);
+  is("  is in the gas, J", B.warmth / N - left * QE, (K - left) * QE, 0.03);
+  B.gas = undefined;
+  B.warmth = 0;
+  X.gauss = () => 0;
+}
+{
+  // a magnet of 20 000 T beside the chamber: a million turns a frame, and the drift is E × B/B²
+  empty(0.4, 3e-8);
+  B.outside = () => [2e4, 3e6, 4e6];
+  const p = B.spawn("e", 0, 0, 0.3, 1e3, 1);
+  run(60, 1 / 60);
+  is("an electron in 20 000 T drifts along x, m", p.x, (4e6 / 2e4) * B.t, 1e-2);
+  is("  and y", p.y, (-3e6 / 2e4) * B.t, 1e-2);
+  is("  in the time the clock says, s", B.t, 3e-8, 1e-6);
+  is("  and keeps its energy, eV", B.energyOf(p) / QE, 1e3, 1e-2);
+  // a weak one: the circle itself
+  empty(0.4, 3e-8);
+  B.outside = () => [1e-3, 0, 0];
+  const e = B.spawn("e", 0, 0, 0, 1e3, 1),
+    r = hypot(e.px, e.py) / (QE * 1e-3);
+  run(20);
+  is("  in 1 mT it stays on its circle, m", hypot(e.x, e.y - r), r, 1e-4);
+  B.outside = undefined;
+}
+{
   // sources keep their current when the clock is late: a particle every 1/rate seconds of its time
   empty(0.4, 1e-4);
   B.ms = 0;
@@ -429,7 +505,7 @@ for (const warp of [3e-8, 1e-5]) {
 const Y = {
   console,
   Math,
-  performance,
+  performance: { now: () => 0 }, // light may take the time it needs, however busy this computer is
   Path2D: class {
     moveTo() {}
     lineTo() {}

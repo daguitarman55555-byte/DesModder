@@ -50,6 +50,13 @@ export interface ContactSpec {
     turn?: number[];
     quarter?: number;
   };
+  /**
+   * What turns in place, as [its angle's index, how far its surface is from its middle]: where they
+   * touch, the surfaces then pass each other at vt − Σ R ω, for either of the two.
+   */
+  rolls?: [number, number][];
+  /** what a push along the surface has to move, when turning is part of it: 1/(1/m + Σ R²/I) */
+  along?: number;
   /** half the size of a box, in its own frame: R is then kept from its faces */
   box?: [number, number];
   /** it stays within the lower half of the circle |d| = R */
@@ -327,7 +334,9 @@ export function contactTerms<T>(
       s.armed = false;
       continue;
     }
-    const vt = A.sub(A.mul(nx, vy), A.mul(ny, vx));
+    let vt = A.sub(A.mul(nx, vy), A.mul(ny, vx));
+    if (w && s.rolls)
+      for (const [j, R] of s.rolls) vt = A.sub(vt, A.mul(A.c(R), w[j]));
     if (rest && !s.hit) {
       const v = s.v0 ?? 0;
       // a thousandth is close enough, and keeps the table of dampings short
@@ -345,7 +354,7 @@ export function contactTerms<T>(
       if (rest && Math.abs(A.n(vn)) < V_REST && -g * om * om < 50) s.v0 = 0;
     }
     const [N, u, l] = normal(A, gap, vn, s.m, s.hit?.e ?? s.e, s.v0 ?? 0, om);
-    const F = rub(A, s.mu, N, vt, s.m);
+    const F = rub(A, s.mu, N, vt, s.along ?? s.m);
     U = A.add(U, u);
     lost = A.add(lost, A.add(l, A.mul(F, vt)));
     if (!rest) continue;
@@ -357,6 +366,8 @@ export function contactTerms<T>(
         A.add(A.mul(fx, vals[at + 2 + 2 * i]), A.mul(fy, vals[at + 3 + 2 * i]))
       );
     });
+    if (s.rolls)
+      for (const [j, R] of s.rolls) rest[j] = A.sub(rest[j], A.mul(F, A.c(R)));
   }
   return [U, lost];
 }
@@ -446,7 +457,8 @@ export function contactNumbers(
       s.armed = false;
       continue;
     }
-    const vt = nx * vy - ny * vx;
+    let vt = nx * vy - ny * vx;
+    if (w && s.rolls) for (const [j, R] of s.rolls) vt -= R * w[j];
     if (rest) {
       if (!s.hit) {
         const v = s.v0 ?? 0,
@@ -467,7 +479,7 @@ export function contactNumbers(
     let N = spring * (1 - dampOf(s.hit?.e ?? s.e, s.v0 ?? 0, pen, om) * vn);
     if (N < 0) N = 0;
     const most = s.mu * N,
-      vs = most / (s.m * STICK) + 1e-6,
+      vs = most / ((s.along ?? s.m) * STICK) + 1e-6,
       F = most * (vt / Math.sqrt(vt * vt + vs * vs));
     U += 0.5 * (spring * pen);
     lost += (spring - N) * vn + F * vt;
@@ -477,6 +489,7 @@ export function contactNumbers(
       fy = N * ny - F * nx;
     for (let i = 0; i < deps.length; i++)
       rest[deps[i]] -= fx * vals[at + 2 + 2 * i] + fy * vals[at + 3 + 2 * i];
+    if (s.rolls) for (const [j, R] of s.rolls) rest[j] -= F * R;
   }
   pressed.U = U;
   pressed.lost = lost;
@@ -724,6 +737,10 @@ export interface AirSpec {
   quad: number;
   lin: number;
   wind: number;
+  /** the wind at its own place, on top of the board's: set as it goes (meet.js) */
+  gust?: number[];
+  /** how much of it is in this air, and not in a tub: 1 unless said */
+  share?: number;
 }
 
 /** the speed of one surface on the other */
@@ -995,11 +1012,13 @@ export function airTerms<T>(
       vx = A.add(vx, A.mul(vals[at + 2 * k], w[j]));
       vy = A.add(vy, A.mul(vals[at + 2 * k + 1], w[j]));
     });
-    const rx = A.sub(vx, A.c(s.wind)),
-      sp = A.sqrt(A.add(A.add(A.mul(rx, rx), A.mul(vy, vy)), A.c(1e-30))),
-      k = A.add(A.c(s.lin), A.mul(A.c(s.quad), sp)),
+    const rx = A.sub(vx, A.c(s.wind + (s.gust?.[0] ?? 0))),
+      ry = A.sub(vy, A.c(s.gust?.[1] ?? 0)),
+      sp = A.sqrt(A.add(A.add(A.mul(rx, rx), A.mul(ry, ry)), A.c(1e-30))),
+      on = s.share ?? 1,
+      k = A.add(A.c(on * s.lin), A.mul(A.c(on * s.quad), sp)),
       fx = A.mul(k, rx),
-      fy = A.mul(k, vy);
+      fy = A.mul(k, ry);
     // against a wind this can be negative: the wind does work on the body
     lost = A.add(lost, A.add(A.mul(fx, vx), A.mul(fy, vy)));
     if (rest)

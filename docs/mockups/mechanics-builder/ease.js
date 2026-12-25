@@ -38,19 +38,27 @@ const Ease = (() => {
   );
 
   // ---------------------------------------------------------------- what a system is
-  // these change by themselves while time runs: they are not the design
-  const FLOW = new Set(["sigma", "water", "mark", "firedAt"]);
+  // these change by themselves while time runs: they are not the design. A rope that came off its
+  // pulley while it ran (loose) has the coordinates of that moment, which the start does not know
+  const FLOW = new Set(["sigma", "water", "mark", "firedAt", "loose"]);
   const partsText = () =>
     JSON.stringify(parts, (k, v) => (FLOW.has(k) ? undefined : v));
   const design = () => ({ parts: partsText(), ckt: pack() });
   const same = (a, b) => a.parts === b.parts && a.ckt === b.ckt;
   const start = () => JSON.stringify(snapshot ?? {});
 
+  const looseNow = () =>
+    new Map(parts.filter((p) => p.loose).map((p) => [p.id, p.loose]));
+  const loosen = (was) => {
+    for (const p of parts) if (was.has(p.id)) p.loose = was.get(p.id);
+  };
   function putBack(d) {
     const machine = d.parts !== partsText();
     if (machine) {
       saveState();
+      const off = looseNow();
       parts = modern(JSON.parse(d.parts));
+      if (playing) loosen(off); // it goes on as it hangs; stopped, it starts again
       state = { ...JSON.parse(d.state), ...(playing ? state : {}) };
       const ids = new Set(parts.map((p) => p.id));
       for (const k of Object.keys(state))
@@ -416,6 +424,7 @@ const Ease = (() => {
   function hold() {
     const text = JSON.stringify(whole()),
       live = [q, w].map((x) => Float64Array.from(x)),
+      off = looseNow(),
       books = [t, E0, Win, Wloss],
       mem = new Map(ckt.comps.map((c) => [c.id, c.S])),
       clock = ckt.board?.t,
@@ -424,6 +433,10 @@ const Ease = (() => {
       was = { playing, selected, sel: [...ckt.sel] };
     return () => {
       open(JSON.parse(text));
+      if (off.size) {
+        loosen(off);
+        rebuild(); // with the coordinates it had then
+      }
       live.forEach((x, i) => (i ? w : q).set(x));
       [t, E0, Win, Wloss] = books;
       P.clock.t = t;
@@ -594,7 +607,16 @@ const Ease = (() => {
   );
 
   // ---------------------------------------------------------------- add where you point
-  const recent = [];
+  const recent = [],
+    // two parts can have one name (a machine stands on a Ground, a circuit is earthed by one)
+    key = (t) => `${t[0]}\n${t[1]}`;
+  /** of two with one name, first what was taken last, then what goes with most of the sheet */
+  function kin(t) {
+    const k = recent.indexOf(key(t));
+    if (k >= 0) return 10 - k;
+    const wires = sheet().comps.length > parts.length;
+    return (t[1] !== "machine") === wires ? 1 : 0;
+  }
   function things() {
     const out = [];
     for (const [k, v] of Object.entries(E.PARTS))
@@ -641,13 +663,13 @@ const Ease = (() => {
               t,
             ])
             .filter((t) => t[0] > 0)
-            .sort((p, q) => q[0] - p[0])
+            .sort((p, q) => q[0] - p[0] || kin(q[1]) - kin(p[1]))
             .slice(0, 9)
             .map((t) => t[1])
         : [
-            ...recent.map((n) => all.find((t) => t[0] === n)).filter(Boolean),
+            ...recent.map((n) => all.find((t) => key(t) === n)).filter(Boolean),
             ...["Joint", "Bar", "Battery", "Cart", "Track with runners"]
-              .filter((n) => !recent.includes(n))
+              .filter((n) => !recent.some((k) => k.startsWith(`${n}\n`)))
               .map((n) => all.find((t) => t[0] === n))
               .filter(Boolean),
           ].slice(0, 9);
@@ -661,7 +683,11 @@ const Ease = (() => {
             el(
               "i",
               "",
-              g === "example" && full ? "example, in place of this" : g
+              g === "example" && full
+                ? "example, in place of this"
+                : ["Sources", "Basic", "Control", "Electronics"].includes(g)
+                  ? `circuit: ${g.toLowerCase()}`
+                  : g
             )
           );
           q.onclick = () => put(i);
@@ -676,9 +702,9 @@ const Ease = (() => {
       if (!t) return;
       shut();
       if (t[1] !== "example") {
-        const k = recent.indexOf(t[0]);
+        const k = recent.indexOf(key(t));
         if (k >= 0) recent.splice(k, 1);
-        recent.unshift(t[0]);
+        recent.unshift(key(t));
         recent.length = Math.min(recent.length, 5);
       }
       t[2](m);
@@ -706,18 +732,17 @@ const Ease = (() => {
   function under(e) {
     const m = toMath(e),
       l = [...sheet().comps].reverse().filter((c) => inside(c, [m.x, m.y]));
-    return (
-      l.find((c) => c.type === "joint") ??
-      l.find((c) => !["jelly", "slope"].includes(c.type)) ??
-      l[0]
-    );
+    return meantOf(l);
   }
   calcHost.addEventListener(
     "dblclick",
     (e) => {
       e.stopPropagation();
       e.preventDefault();
-      if (ropeDraft || under(e) || pinNear(e) || wireNear(e)) return;
+      // things go into a tub, a tank and a tunnel, so inside them there is room for a new part
+      const on = under(e);
+      if (on && !HOLLOW.has(on.type)) return;
+      if (ropeDraft || pinNear(e) || wireNear(e)) return;
       if (!ckt.path.length && hit(e)) return;
       add(e.clientX, e.clientY);
     },

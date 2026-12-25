@@ -772,7 +772,8 @@
     hadron,
     free: mkFree,
     clock() {
-      return `1 s on screen = ${this.o.rate.toFixed(2)} fm/c = ${SB.plain(fmtE(this.o.rate * FMC, 2))} s`;
+      const r = this.shared || this.o.rate;
+      return `1 s on screen = ${r < 1e4 ? r.toFixed(2) : SB.plain(fmtE(r, 2))} fm/c = ${SB.plain(fmtE(r * FMC, 2))} s`;
     },
     env() {
       return [
@@ -872,6 +873,8 @@
         l = (q.x * ux + q.y * uy) * (1 / g - 1);
       return { x: s.x + q.x + l * ux, y: s.y + q.y + l * uy };
     },
+    /** charge of a tube's end */
+    endCharge: (a) => (a.anti ? -1 : 1) * a.f.reduce((t, f) => t + Q[f].q, 0),
     totals() {
       let q = 0,
         B = 0,
@@ -880,7 +883,7 @@
       for (const s of this.s)
         for (const a of s.q) {
           const k = a.anti ? -1 : 1;
-          q += k * a.f.reduce((t, f) => t + Q[f].q, 0);
+          q += this.endCharge(a);
           B += (k * a.f.length) / 3;
         }
       return [q, B, L].map((v) => Math.round(v * 1e6) / 1e6 + 0);
@@ -1387,8 +1390,11 @@
       return true;
     },
     step(dt) {
-      const T = dt * this.o.rate,
-        n = Math.max(1, Math.ceil(T / 0.004)),
+      const T = dt * (this.shared || this.o.rate),
+        // beside slow nuclei the clock runs far faster than quarks turn: what moves inside is a
+        // picture of a cloud, and shows at most this much of its motion
+        inner = Math.min(T, 0.5),
+        n = Math.max(1, Math.ceil(inner / 0.004)),
         h = T / n;
       for (let i = 0; i < n; i++) {
         for (const s of this.s) this.stepTube(s, h);
@@ -1397,7 +1403,7 @@
           const e = E(p) + (p.extra ?? 0);
           p.x += (p.px / e) * h;
           p.y += (p.py / e) * h;
-          if (p.in && !(this.pull?.p === p)) this.stepIn(p, h);
+          if (p.in && !(this.pull?.p === p)) this.stepIn(p, inner / n);
         }
         this.t += h;
       }

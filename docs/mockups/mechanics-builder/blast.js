@@ -323,6 +323,42 @@ const Blasts = (() => {
     if (live.length) waves(dt);
     touch(dt);
   }
+  /** the wave on a bar: the pressure on its two sides and the wind across it, half of it at each end */
+  function hitBar(B, s, h, stood) {
+    const X = B.x1,
+      v = B.v,
+      [a, b] = [2 * s.a, 2 * s.b],
+      x = (X[a] + X[b]) / 2,
+      y = (X[a + 1] + X[b + 1]) / 2,
+      dx = X[b] - X[a],
+      dy = X[b + 1] - X[a + 1],
+      l = Math.hypot(dx, dy) || 1,
+      r = s.wide / 2;
+    if (!live.some((W) => W.front > Math.hypot(x - W.x, y - W.y) - l / 2))
+      return;
+    const nx = -dy / l,
+      ny = dx / l,
+      [p1] = field(x + r * nx, y + r * ny),
+      [p2] = field(x - r * nx, y - r * ny),
+      [, u, w, rho] = field(x, y),
+      un = (u - (v[a] + v[b]) / 2) * nx + (w - (v[a + 1] + v[b + 1]) / 2) * ny,
+      F =
+        (p2 - p1) * (Math.PI / 2) * r * l +
+        0.5 * rho * 1.1 * s.wide * l * Math.abs(un) * un;
+    if (!F) return;
+    if (!stood.has(B))
+      stood.set(
+        B,
+        B.energy(g).reduce((a, b) => a + b)
+      );
+    for (const i of [s.a, s.b]) {
+      const m = B.mass[i],
+        // no faster than the wind behind the wave can carry it
+        J = Math.sign(F) * Math.min((Math.abs(F) * h) / 2, 0.5 * m * 340);
+      if (B.d[2 * i] >= 0) v[2 * i] += (J * nx) / m;
+      if (B.d[2 * i + 1] >= 0) v[2 * i + 1] += (J * ny) / m;
+    }
+  }
   function waves(dt) {
     const B0 = sys.coords.length ? solids() : [],
       J = B0.map(() => [0, 0]),
@@ -332,7 +368,11 @@ const Blasts = (() => {
       cell = Math.min(...live.map((B) => B.dr / Math.max(B.top, B.D))) / 3,
       most = Math.min(Math.max(4e-5, dt / 24), Math.max(small, cell)),
       t0 = performance.now(),
-      bots = Robots.bodies();
+      bots = Robots.bodies(),
+      bars = Frames.net.bodies.flatMap((B) =>
+        B.n ? B.sticks.filter((s) => s.wide).map((s) => [B, s]) : []
+      ),
+      stood = new Map(); // bodies of bars that were hit, with the energy they had
     dt += owed;
     owed = 0;
     let late = false;
@@ -364,6 +404,7 @@ const Blasts = (() => {
         b.blow[0] += F[0] * h;
         b.blow[1] += F[1] * h;
       }
+      for (const [B, s] of bars) hitBar(B, s, h, stood);
       for (const d of debris.list) {
         const F = push(d.x, d.y, d.r, d.vx, d.vy),
           top = 0.5 * d.m * 340; // a crumb goes with the wind, no faster
@@ -375,6 +416,10 @@ const Blasts = (() => {
     // the rest comes in the next frame, and everything else waits for it
     if (dt > 1e-12) Pace.late((owed = dt));
     Robots.blown();
+    for (const [B, was] of stood) {
+      B.Win += B.energy(g).reduce((a, b) => a + b) - was;
+      B.calm = 0;
+    }
     if (B0.length && J.some((j) => j[0] || j[1])) {
       const e = energyNow(),
         f = new Float64Array(sys.coords.length);

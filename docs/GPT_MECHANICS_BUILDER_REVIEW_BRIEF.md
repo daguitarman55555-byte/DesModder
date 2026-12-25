@@ -9,6 +9,10 @@ A person drags parts onto a plane and they move by real equations.
 - **`mechanics-builder/`** is the human scale (1 m): machines with exact Euler–Lagrange equations, circuits up to a CPU and GPU made of gates and a 16-bit computer that plays solitaire, water, wind, room air and heat, optics, bars and ropes, 163 materials, magnetic levitation, explosions, and programmable robots made of ordinary parts.
 - **`scale-levels/`** is everything else, one place for each size: Space, Micro (cells and beads in water, a gas in a vacuum chamber that condenses when you cool it), Atoms (molecules, chemistry, atoms and light, a quantum wave) and Nucleus (nuclei and quarks). Ion beams run in a vacuum chamber inside the builder. Rule to check: a setting, such as a temperature, an energy or a size, must never be a separate part or level; report any that still is. The builder opens it in a frame. Levels affect each other only where that happens in reality.
 
+- **`engine-3d/`** is new: a petrol engine and an electric motor made of coils, each built part by part in 3D and driving the same car, from our own equations. Its README lists them.
+
+New since the last review: things float, sink, roll and are blown along; coils act on each other, on magnets and on iron; fields, light, pressure and heat go through the vacuum chamber's wall; engines on one level push on each other. `meet.js`, `mutual.js`, `circuit-fields.js` and `sandbox/cross.js` hold this. Please look for pairs of things that still ignore each other, and for energy that is lost or counted twice where two of them meet.
+
 Start with the two `README.md` files. They state every method, every check already made and every known limit. `CONTENTS.md` says what each file does. `pictures/` shows each level and stills from the build videos.
 
 ## Decided already

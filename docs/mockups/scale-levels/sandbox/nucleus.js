@@ -369,6 +369,7 @@
       return `1 s on screen = ${SB.si(this.warp() * (this.pace ?? 1), "s")}${this.o.auto ? " (follows the fastest)" : ""}${SB.late(this)}`;
     },
     warp() {
+      if (this.shared) return this.shared; // one clock with the particles beside them (cross.js)
       if (!this.o.auto) return this.o.warp;
       let v = 0;
       for (const p of this.b)
@@ -879,7 +880,8 @@
         this.t += h * FMC;
         this.contacts();
       }
-      if (T > 0) SB.kept(this, this.b.length ? 1 - left / T : 1);
+      this.ran = this.b.length ? T - left : T;
+      if (T > 0) SB.kept(this, this.ran / T);
       // decays whose time has come, and particles that left
       for (const p of [...this.b])
         if (p.tD !== undefined && this.t >= p.tD && this.b.includes(p))

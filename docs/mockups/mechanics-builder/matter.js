@@ -292,8 +292,14 @@ function solids() {
       });
     };
     if ((isBob(p) || p.type === "ball") && p.props.m > 0)
-      own(p.id, { r: E.bobSize(p) });
-    else if (p.type === "cart")
+      own(p.id, { r: E.bobSize(p), m: p.props.m });
+    // a ball turns where it is rubbed
+    if (p.type === "ball" && p.props.m > 0) {
+      const i = coordIndex(p.id, "turn"),
+        b = out.at(-1);
+      if (i >= 0 && b?.id === p.id)
+        Object.assign(b, { turns: [i], chi: q[i], rate: w[i] });
+    } else if (p.type === "cart")
       own(p.id, { box: [p.props.w / 2, p.props.h / 2] });
     else if (p.type === "slider") {
       const hw = p.props.bw ?? 0.22 + 0.08 * Math.sqrt(p.props.m);
@@ -726,6 +732,19 @@ function drawBalls(m) {
     octx.strokeStyle = selected === p.id || group.has(p.id) ? SEL : INK;
     octx.lineWidth = 1.8;
     octx.stroke();
+    const roll = p.type === "ball" && r > 5 ? coordIndex(p.id, "turn") : -1;
+    if (roll >= 0 && !(p.mat && STUFF[p.mat].Br)) {
+      // a line across it, so that rolling can be seen
+      const c = 0.72 * r * Math.cos(q[roll]),
+        s = -0.72 * r * Math.sin(q[roll]);
+      octx.globalAlpha = 0.55;
+      octx.lineWidth = 1.4;
+      octx.beginPath();
+      octx.moveTo(x - c, y - s);
+      octx.lineTo(x + c, y + s);
+      octx.stroke();
+      octx.globalAlpha = 1;
+    }
     // a magnet shows its north half in red
     if (p.mat && STUFF[p.mat].Br) {
       const i = coordIndex(p.id, p.type === "ball" ? "turn" : "th");
@@ -810,7 +829,8 @@ function tubOf(c) {
     kg += m;
     sigma += v / STUFF[k].re; // salt water thinned with fresh
   }
-  const level = Math.min(H, vol / (W * deep));
+  // it stands higher by what is in it (meet.js)
+  const level = Math.min(H, vol && (vol + (S.under ?? 0)) / (W * deep));
   return {
     S,
     W,
@@ -1028,12 +1048,18 @@ function catchDrops() {
           Object.assign(d, over()); // it stays apart, and runs off the rim
           break;
         }
+        // it brings its own heat along: water from a tap or a pipe is at 20 °C
+        const c1 = STUFF[of].c * d.kg,
+          c2 = STUFF[B.main].c * B.kg;
+        if (c1 + c2 > 0)
+          c.S.T = (c2 * c.S.T + c1 * (d.T ?? 293.15)) / (c1 + c2);
         c.S.kg[of] = (c.S.kg[of] ?? 0) + d.kg;
+        B.kg += d.kg;
         if (B.level > B.H - 1e-3) {
           // full: as much of the mixture leaves over the rim
-          const keep = B.kg / (B.kg + d.kg);
+          const keep = 1 - d.kg / B.kg;
           for (const k in c.S.kg) c.S.kg[k] *= keep;
-          spilt.push({ ...d, ...over(), of: B.main, age: 0 });
+          spilt.push({ ...d, ...over(), of: B.main, T: c.S.T, age: 0 });
         }
         d.dead = true;
         break;

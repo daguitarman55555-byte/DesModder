@@ -10,8 +10,13 @@ const LEV_BOX = [7, 6]; // half width and height of a bench, in grid steps
 const levs = new Map(); // id → the running bench
 const GRAPHITE = 2200;
 
-/** too warm to superconduct */
-const levWarm = (p) => (p.T ?? 77) >= (p.Tc ?? 92);
+/** too warm to superconduct, or in a field past what it bears: 100 T cold, and less the warmer it is */
+const levWarm = (p, B = 0) => {
+  const t = (p.T ?? 77) / (p.Tc ?? 92);
+  return t >= 1 || B > 100 * (1 - t) ** 1.5;
+};
+/** the field of all else on the plane where a bench stands, T */
+const levOuter = (c) => Math.hypot(...(levs.get(c.id)?.W.outer?.B ?? [0]));
 /** the running bench of a part, built from what its table says */
 function levOf(c) {
   const p = c.props;
@@ -24,8 +29,8 @@ function levOf(c) {
   const key = JSON.stringify({ ...p, T: 0, Tc: 0 }) + g;
   let B = levs.get(c.id);
   if (B?.key === key) {
-    if (c.type === "levsuper" && B.W.slab.warm !== levWarm(p)) {
-      B.W.slab.warm = levWarm(p);
+    if (c.type === "levsuper" && B.W.slab.warm !== levWarm(p, levOuter(c))) {
+      B.W.slab.warm = levWarm(p, levOuter(c));
       // the flux that runs through it as it goes cold is caught
       if (!B.W.slab.warm) B.W.cool();
       B.lines = null;
@@ -498,8 +503,10 @@ function drawLev(c, X, Y, k) {
 }
 const levTitle = (c) =>
   ({
-    levsuper: levWarm(c.props)
-      ? `${+(c.props.T ?? 77).toFixed(0)} K: too warm to superconduct`
+    levsuper: levWarm(c.props, levOuter(c))
+      ? levWarm(c.props)
+        ? `${+(c.props.T ?? 77).toFixed(0)} K: too warm to superconduct`
+        : `${short(levOuter(c), "T")}: too strong a field`
       : c.props.pin === 0
         ? "Superconductor, no pinning"
         : c.props.flip
@@ -571,7 +578,7 @@ function levPanel(c, box, button) {
     // it warms and cools with the magnet where it is
     const row = document.createElement("label"),
       say = () =>
-        (word.textContent = `Temperature ${+(p.T ?? 77).toFixed(0)} K: ${levWarm(p) ? "too warm, an ordinary ceramic" : "superconducting"}`),
+        (word.textContent = `Temperature ${+(p.T ?? 77).toFixed(0)} K: ${levWarm(p) ? "too warm, an ordinary ceramic" : levWarm(p, levOuter(c)) ? "cold enough, but the field here is too strong" : "superconducting"}`),
       word = document.createElement("span"),
       slide = Object.assign(document.createElement("input"), {
         type: "range",

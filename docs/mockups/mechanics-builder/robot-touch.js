@@ -11,6 +11,7 @@
 const RobotTouch = (() => {
   const { min, max, hypot, cos, sin, ceil } = Math;
   let before = null, // the machines at the start of the frame
+    boxes = [], // and the room each of them may need in it
     serial = 1e6;
   const quad = () => ({
     pts: [0, 1, 2, 3].map(() => [0, 0]),
@@ -34,6 +35,8 @@ const RobotTouch = (() => {
       this.J = new Float64Array(n); // the sum of the pushes
       this.solve = solve;
       this.bodies = [];
+      this.machines = false;
+      this.Q = 0; // J, what its touches turned into heat
     }
     move(h) {
       for (let i = 0; i < this.n; i++) this.d[i] += h * this.v[i];
@@ -46,11 +49,40 @@ const RobotTouch = (() => {
     // robots that have not yet lived through the last frame start from where they left off
     if (before?.late && before.P === P && before.n === q.length) return;
     before = null;
+    boxes = [];
     if (!N?.n || !env.collide) return;
     const at = new Map();
     for (const b of solids()) at.set(b.id, b);
-    if (at.size) before = { P, n: q.length, at, late: before?.late ?? 0 };
+    if (!at.size) return;
+    before = { P, n: q.length, at, late: 0 };
+    // where each can be by the end of this frame
+    boxes = [...at.values()].map((b) => {
+      const r = (b.r ?? hypot(...b.box)) + 0.05 * hypot(...b.v);
+      return [b.x - r, b.x + r, b.y - r, b.y + r];
+    });
   }
+  /** is a machine near a bar, a soft block, a slope or a floor of its own? */
+  function meets(still) {
+    if (!before || !env.collide) return false;
+    if (Frames.net.shared?.length) return true;
+    const near = still.some(
+      (S) => !S.ground && boxes.some((o) => close(o, spanOf(S)))
+    );
+    // nothing is owed to what is not there
+    if (!near) before = null;
+    return near;
+  }
+  /** what stands still where something can come in this frame */
+  const within = (still, trees) => {
+    if (still.length < 8) return still;
+    const all = rooms(trees);
+    return still.filter((S) => all.some((o) => close(o, spanOf(S))));
+  };
+  const spanOf = (S) =>
+    (S.span ??= S.world[0].pts.reduce(
+      (o, [x, y]) => [min(o[0], x), max(o[1], x), min(o[2], y), max(o[3], y)],
+      [1e9, -1e9, 1e9, -1e9]
+    ));
   const names = new Map(); // a contact keeps its push from step to step by name
   const nameOf = (k) => names.get(k) ?? (names.set(k, serial++), names.get(k));
   function machines(T, span) {
@@ -66,6 +98,7 @@ const RobotTouch = (() => {
         b[i] = s;
       }
     });
+    tree.machines = true;
     for (const s of solids()) {
       const o = before.at.get(s.id);
       if (!o) continue;
@@ -74,6 +107,7 @@ const RobotTouch = (() => {
       shape.src = {};
       const b = {
         id: nameOf(s.id),
+        m: s.m,
         of: s.id,
         guest: true,
         tree,
@@ -181,17 +215,24 @@ const RobotTouch = (() => {
     P.dyn(q, w, M, r);
     for (const i of sys.locked)
       for (let k = 0; k < n; k++) M[i * n + k] = M[k * n + i] = i === k ? 1 : 0;
+    // Gauss and Jordan, all columns at once; M is positive, so its diagonal will do for pivots
     const X = new Float64Array(n * n);
+    for (let i = 0; i < n; i++) X[i * n + i] = sys.locked.includes(i) ? 0 : 1;
     for (let c = 0; c < n; c++) {
-      const f = Array(n).fill(0);
-      if (!sys.locked.includes(c)) f[c] = 1;
-      const x = E.solve(
-        Array.from({ length: n }, (_, i) =>
-          Array.from(M.subarray(i * n, i * n + n))
-        ),
-        f
-      );
-      if (x) for (let i = 0; i < n; i++) X[i * n + c] = x[i];
+      const d = M[c * n + c];
+      if (!(d > 0)) return X.fill(0);
+      for (let k = 0; k < n; k++) {
+        M[c * n + k] /= d;
+        X[c * n + k] /= d;
+      }
+      for (let i = 0; i < n; i++) {
+        const f = M[i * n + c];
+        if (i === c || !f) continue;
+        for (let k = 0; k < n; k++) {
+          M[i * n + k] -= f * M[c * n + k];
+          X[i * n + k] -= f * X[c * n + k];
+        }
+      }
     }
     return X;
   }
@@ -203,7 +244,8 @@ const RobotTouch = (() => {
       q[i] += T.d[i];
       w[i] += T.v[i];
     }
-    Win += N.E(q, w, w, N.p) - was;
+    Win += N.E(q, w, w, N.p) - was + T.Q;
+    Wloss += T.Q;
   }
 
   // ---------------------------------------------------------------- bars, ropes, soft blocks
@@ -243,10 +285,16 @@ const RobotTouch = (() => {
     return o;
   };
   const NEAR = 0.12;
-  /** the bodies some robot is close to: they step together with it */
+  const close = (b, o) =>
+    b[0] < o[1] + NEAR &&
+    o[0] < b[1] + NEAR &&
+    b[2] < o[3] + NEAR &&
+    o[2] < b[3] + NEAR;
+  /** the bodies some robot or machine is close to: they step together with it */
   function shared(trees) {
-    if (!env.collide || !trees.length) return [];
-    const boxes = trees.filter((T) => T.n).map(boxOf);
+    if (!env.collide) return [];
+    const all = rooms(trees);
+    if (!all.length) return [];
     return Frames.net.bodies.filter((B) => {
       if (B.bad || !sides(B).length) return false;
       const o = [1e9, -1e9, 1e9, -1e9],
@@ -257,22 +305,28 @@ const RobotTouch = (() => {
         o[2] = min(o[2], X[i + 1]);
         o[3] = max(o[3], X[i + 1]);
       }
-      return boxes.some(
-        (b) =>
-          b[0] < o[1] + NEAR &&
-          o[0] < b[1] + NEAR &&
-          b[2] < o[3] + NEAR &&
-          o[2] < b[3] + NEAR
-      );
+      return all.some((b) => close(b, o));
     });
   }
+  const rooms = (trees) => [
+    ...trees
+      .filter((T) => T.n)
+      .map((T) => {
+        const o = boxOf(T);
+        let far = 0;
+        for (const b of T.bodies)
+          far = max(far, hypot(b.vx ?? 0, b.vy ?? 0) * 0.05);
+        return [o[0] - far, o[1] + far, o[2] - far, o[3] + far];
+      }),
+    ...(before ? boxes : []),
+  ];
   /** one body for the next T seconds: where it would go alone, and how it gives way */
   function guestOf(B, trees, T, alone) {
-    const boxes = trees.map(boxOf),
+    const all = rooms(trees),
       x0 = B.x1.slice(),
       v0 = B.v.slice(),
       list = sides(B).filter(([a, b]) =>
-        boxes.some(
+        all.some(
           (o) =>
             min(x0[2 * a], x0[2 * b]) < o[1] + NEAR &&
             max(x0[2 * a], x0[2 * b]) > o[0] - NEAR &&
@@ -517,5 +571,5 @@ const RobotTouch = (() => {
       }
     return out;
   }
-  return { mark, run, shared, sight };
+  return { mark, run, meets, within, shared, sight };
 })();

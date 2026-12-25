@@ -482,7 +482,8 @@ const Ribbon = (() => {
       "Used lately",
       lately.map((n) => tiles.find((t) => nameOf(t) === n)).filter(Boolean)
     );
-    if (host)
+    // a charge, a field or a motor has no place of its own to join things to
+    if (host && posOf(host.id))
       row(
         `Can be joined to ${Scope.whose({ kind: "part", id: host.id })}`,
         tiles.filter(

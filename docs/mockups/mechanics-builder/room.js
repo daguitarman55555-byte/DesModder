@@ -164,6 +164,7 @@ const Room = (() => {
       v2: new Float64Array(nx * (ny + 1)),
       p: new Float64Array(nx * ny),
       nu: new Float64Array(nx * ny),
+      wind: 0, // m/s of it that is the wind over the whole sheet
       busy: false,
     };
   }
@@ -194,8 +195,10 @@ const Room = (() => {
     y >= G.y0 &&
     x <= G.x0 + G.nx * G.dx &&
     y <= G.y0 + G.ny * G.dx;
-  /** the air's temperature at a point, K */
-  function temp(x, y) {
+  /** the temperature at a point, K: of the liquid of a tub, if it is in one, or else of the air */
+  const temp = (x, y) =>
+    (x !== undefined && Meet.tubAt(x, y)?.S.T) || airTemp(x, y);
+  function airTemp(x, y) {
     if (!G?.busy || x === undefined || !inside(x, y)) return T0;
     let s = 0;
     at(x, y, (k, w) => (s += w * G.th[k]));
@@ -208,12 +211,17 @@ const Room = (() => {
       j = min(G.ny - 1, ((y - G.y0) / G.dx) | 0),
       k = i + (G.nx + 1) * j;
     return [
-      (G.u[k] + G.u[k + 1]) / 2 - (closed ? 0 : env.wind),
+      (G.u[k] + G.u[k + 1]) / 2 - G.wind,
       (G.v[i + G.nx * j] + G.v[i + G.nx * (j + 1)]) / 2,
     ];
   }
-  /** joules for the air at a point */
+  /** joules for what is at a point: the liquid of a tub, or the air */
   function give(x, y, J) {
+    const B = J && Number.isFinite(J) && Meet.tubAt(x, y);
+    if (B) warmTub(B, J);
+    else warm(x, y, J);
+  }
+  function warm(x, y, J) {
     if (!Number.isFinite(J) || !J || !(air?.rho > 0) || !inside(x, y)) return;
     G.busy = true;
     given += J;
@@ -282,6 +290,21 @@ const Room = (() => {
         v[c - 1] += t;
       }
   }
+  let fans = [], // [cells i0, i1, j0, j1, speed]: where a tunnel sets the air's speed
+    stirred = false;
+  function jets() {
+    const out = [];
+    for (const c of ckt.comps) {
+      // a tunnel of water goes round in its own pipes
+      if (c.type !== "tunnel" || c.props.rho > 50) continue;
+      const w = (c.props.w * ckt.u) / 2,
+        h = (c.props.h * ckt.u) / 2,
+        i = (x) => max(0, min(G.nx, Math.round((x - G.x0) / G.dx))),
+        j = (y) => max(0, min(G.ny, Math.round((y - G.y0) / G.dx)));
+      out.push([i(c.x - w), i(c.x + w), j(c.y - h), j(c.y + h), c.props.U]);
+    }
+    return out;
+  }
   function move(dt) {
     const { nx, ny, dx, th, th2, u, v, u2, v2, p, nu } = G,
       wind = closed ? 0 : env.wind,
@@ -329,6 +352,11 @@ const Room = (() => {
     }
     if (closed || wind)
       for (let j = 0; j < ny; j++) u[N * j] = u[nx + N * j] = wind;
+    for (const [i0, i1, j0, j1, U] of fans)
+      for (let j = j0; j < j1; j++) {
+        for (let i = i0; i <= i1; i++) u[i + N * j] = U;
+        for (let i = i0; i < i1; i++) v[i + nx * j] = 0;
+      }
     // no air piles up anywhere: the pressure that sees to it, from the last one on
     const open = !(closed || wind);
     // what flows out of each cell stays the same all along
@@ -380,7 +408,9 @@ const Room = (() => {
       }
     // heat goes with the air: what leaves one cell enters the next, so none is lost
     let top = 0;
-    for (let k = 0; k < u.length; k++) top = max(top, abs(u[k]));
+    for (let k = 0; k < u.length; k++) top = max(top, abs(u[k] - wind));
+    for (const f of v) top = max(top, abs(f));
+    stirred = top > 0.01;
     let top2 = 0;
     for (let k = 0; k < v.length; k++) top2 = max(top2, abs(v[k]));
     const n = min(12, max(1, ceil((1.6 * dt * (top + top2)) / dx))),
@@ -456,9 +486,12 @@ const Room = (() => {
         x = c.x,
         y = c.y;
       if (!S || x === undefined) continue;
-      S.air = temp(x, y);
-      S.thin = air.rho > 0 ? thin : 0;
-      if (c.type === "burner") S.out = !oxygen();
+      // a part in a tub gives its heat to the liquid, which takes it some 50 times as fast as air
+      const dipped = c.type !== "tub" && Meet.tubAt(x, y);
+      S.air = dipped ? dipped.S.T : airTemp(x, y);
+      S.dipped = !!dipped; // what it sends out stays in the liquid (rays.js)
+      S.thin = dipped ? 50 : air.rho > 0 ? thin : 0;
+      if (c.type === "burner") S.out = S.dipped || !oxygen();
       const J = S.J ?? 0;
       S.J = 0;
       switch (c.type) {
@@ -481,7 +514,7 @@ const Room = (() => {
             C = t.kg * STUFF[t.main].c,
             q = (S.T - S.air) * C * -Math.expm1((-H * S.thin * wet * dt) / C);
           S.T -= q / C;
-          give(x, y, q);
+          warm(x, y, q);
           warmTub(t, 0); // it may boil already, where little air presses on it
           // its open surface dries, and the vapour takes its heat with it
           const V = MechEngine.Matter.evaporation(
@@ -569,11 +602,20 @@ const Room = (() => {
     }
     T0 = air.T;
     G ??= grid();
+    const blows = closed ? 0 : env.wind;
+    if (G.wind !== blows) {
+      // the wind blows over the whole sheet, and what heat has set in motion goes along in it
+      for (let k = 0; k < G.u.length; k++) G.u[k] += blows - G.wind;
+      G.wind = blows;
+    }
     parcels(dt);
     // heat that comes down from the sky: on a planet, what keeps its mean temperature
     const c = place && climate(place, flux ?? undefined),
       sky = SIGMA * T0 ** 4 - (c ? (c.S * (1 - place.A)) / 4 : 0);
     Rays.step(dt, air, T0, max(0, sky));
+    // what a tunnel blows out goes on into the room, and what it draws in comes from there
+    fans = STUFF[env.fill]?.kind === "liquid" ? [] : jets();
+    if (fans.length) G.busy = true;
     if (!G.busy || !(air.rho > 0)) return;
     let hot = 0;
     for (let k = 0; k < G.th.length; k++) {
@@ -583,7 +625,12 @@ const Room = (() => {
       if (G.th[k] !== was) taken += (was - G.th[k]) * C;
       hot = max(hot, abs(G.th[k]));
     }
-    if (hot < 0.002) return;
+    if (hot < 0.002 && !fans.length && !stirred) {
+      // calm again: nothing is left but the wind
+      G.u.fill(blows);
+      G.v.fill(0);
+      return;
+    }
     const n = min(4, ceil(dt / 0.02));
     for (let i = 0; i < n; i++) move(dt / n);
   }

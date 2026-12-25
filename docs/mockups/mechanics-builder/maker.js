@@ -1110,14 +1110,17 @@ const Maker = (() => {
       if (b && t.includes(a) && !t.includes(b)) t = t.replace(a, b);
     const k = KNOWN.find(([n]) => t.includes(n));
     if (!k) return null;
-    const n = Math.min(
-        32,
-        Math.max(
-          k[0] === "decoder" ? 1 : 2,
-          +(/(\d+)[- ]*(?:bits?|inputs?|in\b)/.exec(t)?.[1] ?? k[1])
-        )
-      ),
-      to = +(/(?:up )?to (\d+)/.exec(t)?.[1] ?? 0),
+    const said = /(\d+)[- ]*(?:bits?|inputs?|in\b)/.exec(t)?.[1],
+      least = k[0] === "decoder" ? 1 : 2,
+      most = k[0] === "decoder" ? 5 : k[0] === "multiplier" ? 8 : 32,
+      upTo = /(?:up )?to (\d+)/.exec(t)?.[1];
+    // another size than was asked for would be a surprise
+    if (said !== undefined && k[1] && (+said < least || +said > most))
+      throw new Oops(0, `A ${k[0]} can have ${least} to ${most} bits here.`);
+    if (upTo !== undefined && !(+upTo > 0 && +upTo < 2 ** 32))
+      throw new Oops(0, "It has to count to 1 at least, and to less than 2³².");
+    const n = Math.min(32, Math.max(least, +(said ?? k[1]))),
+      to = +(upTo ?? 0),
       many = k[1] && !to && k[0] !== "random bits";
     return [
       (many
@@ -1179,14 +1182,36 @@ const Maker = (() => {
       if (w === "v" || w === "t") return (seen[w] = 1), "";
       return FN.includes(w) ? "" : "§";
     });
-    if (
+    const strange =
       /[^-+*/^().,\d\s<>?:=]/.test(bad) ||
-      /=(?!=)/.test(bad.replace(/[<>=]=/g, ""))
-    )
+      /=(?!=)/.test(bad.replace(/[<>=]=/g, ""));
+    // as it is written on paper: 0.001v^3, −v², 2 sin(100t), e^{v}
+    const paper = () => {
+      const F =
+        typeof Formula === "undefined" ? require("./formula.js") : Formula;
+      try {
+        const { f } = F.read(
+            e
+              .replace(/\{/g, "(")
+              .replace(/\}/g, ")")
+              .replace(/\blog\b/g, "ln")
+              .replace(/(^|[^a-z])v(?![a-z])/gi, "$1p1 ")
+          ),
+          g = (v, t) => f(t, () => v);
+        if (/p\d/i.test(e) || !Number.isFinite(g(0.1, 0.1))) return null;
+        return { f: g, time: /(^|[^a-z])t(?![a-z])/i.test(e) };
+      } catch {
+        return null;
+      }
+    };
+    if (strange) {
+      const read = paper();
+      if (read) return read;
       throw new Oops(
         0,
         `Use v (volts), t (seconds), numbers and ${FN.slice(0, 9).join(", ")}.`
       );
+    }
     let f;
     try {
       f = new Function(
@@ -1196,6 +1221,8 @@ const Maker = (() => {
       );
       if (!Number.isFinite(f(0.1, 0.1))) throw 0;
     } catch {
+      const read = paper();
+      if (read) return read;
       throw new Oops(0, "I cannot work this formula out.");
     }
     return { f, time: !!seen.t };

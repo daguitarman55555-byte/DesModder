@@ -197,6 +197,47 @@ const CircuitModes = (() => {
     return out;
   }
 
+  /**
+   * Coils that share flux: each starts its step with y − P(y′ − y) in the place of y, Pᵢⱼ = Mᵢⱼ/Lᵢ.
+   * So y′ = R₀(y − P(y′ − y)) + b, which gives R = (1 + R₀P)⁻¹R₀(1 + P), and the voltages follow.
+   */
+  function sharing({ mutual: { list, M } }, out) {
+    const { states, to } = out,
+      R0 = out.R,
+      V0 = out.Vs,
+      n = states.length,
+      at = states.map(({ c, turns }) => (turns ? -1 : list.indexOf(c))),
+      P = at.map((i, a) =>
+        at.map((j) => (i < 0 || j < 0 ? 0 : M[i][j] / states[a].worth))
+      ),
+      one = (i, j) => +(i === j),
+      times = (A, X) =>
+        A.map((r) =>
+          X[0].map((_, j) => r.reduce((s, x, k) => s + x * X[k][j], 0))
+        ),
+      R0P = times(R0, P),
+      undo = (b) =>
+        solve(
+          R0P.map((r, i) => r.map((x, j) => [x + one(i, j), 0])),
+          b.map((x) => [x, 0])
+        ).map(([x]) => x),
+      right = R0.map((r, i) => r.map((x, j) => x + R0P[i][j]));
+    const cols = right[0].map((_, j) => undo(right.map((r) => r[j])));
+    out.R = states.map((_, i) => cols.map((c) => c[i]));
+    // what each state really starts with, for one of them raised by one
+    const PR = times(P, out.R),
+      mix = (w) =>
+        V0[0].map((_, k) => V0.reduce((s, v, i) => s + v[k] * w[i], 0));
+    out.Vs = states.map((_, j) =>
+      mix(states.map((_, i) => one(i, j) + P[i][j] - PR[i][j]))
+    );
+    out.to = (c) => {
+      const { V, y } = to(c),
+        x = undo(y),
+        less = mix(P.map((r) => r.reduce((s, p, k) => s + p * x[k], 0)));
+      return { V: V.map((v, k) => v - less[k]), y: x };
+    };
+  }
   /** R, and how every joint's voltage leans on what is held; null if too much is held */
   function straight(B) {
     const inside = new Set(B.solved.flatMap((I) => I.comps)),
@@ -289,6 +330,7 @@ const CircuitModes = (() => {
       return { V, y: after(V, -1) };
     };
     const out = { states, R, Vs, to };
+    if (B.mutual) sharing(B, out);
     out.done = () => {
       B.V.set(V0);
       for (const [S, was] of kept) {

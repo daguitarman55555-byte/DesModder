@@ -739,6 +739,21 @@ const Optics = (() => {
           co = Math.cos(th),
           si = Math.sin(th);
         for (const s of K.make(c.props, c)) add(s, c, co, si);
+      } else if (c.type === "vacuum") {
+        const V = Vacuum.meets(c);
+        // four panes of glass, or steel
+        V.panes.forEach(([a, b, d, e], i) => {
+          const box = [
+              [a, b],
+              [d, b],
+              [d, e],
+              [a, e],
+            ],
+            of = V.glass && { id: `${c.id}/${i}` };
+          for (const s of poly(box, V.glass ? { glass: "BK7" } : { stop: 1 }))
+            add(of ? { ...s, of } : s, c, 1, 0);
+        });
+        for (const l of V.stops) add(seg(...l, { stop: 1 }), c, 1, 0);
       } else if (["photodiode", "solar", "ldr"].includes(c.type))
         add(
           { arc: 1, cx: 0, cy: 0, R: 0.3, side: 0, h: 9, sensor: 1 },
@@ -1370,6 +1385,9 @@ const Optics = (() => {
         if (has(c)) for (const q in c.props) k += "," + c.props[q];
         if (c.type === "piezo" || c.type === "pockels")
           k += volts(c).toFixed(4);
+      } else if (c.type === "vacuum") {
+        const V = Vacuum.meets(c);
+        k += `v${c.x},${c.y},${V.glass},${V.stops.join()}`;
       } else if (c.type === "tub")
         k += `t${c.x},${c.y},${tubOf(c).top.toFixed(3)}`;
     return k;

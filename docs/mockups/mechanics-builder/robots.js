@@ -153,11 +153,61 @@ const Robots = (() => {
       of: c,
     });
   }
-  /** the ground of the machines, sloped blocks and floors: whatever stands still */
+  const RAIL = 0.03; // m, how thick the rail of a track is
+  /** the rail of a track as thin pieces; what lies on its upper side rubs with the track's own μ */
+  function railOf(c) {
+    return Extra.rails(c).flatMap((row) =>
+      row.slice(1).map((b, i) => {
+        const a = row[i],
+          L = hypot(b[0] - a[0], b[1] - a[1]) || 1,
+          x = ((b[1] - a[1]) / L) * RAIL,
+          y = ((a[0] - b[0]) / L) * RAIL;
+        return Core.fixed([[a[0] + x, a[1] + y], [b[0] + x, b[1] + y], b, a], {
+          mu: c.props.mu,
+          of: c,
+        });
+      })
+    );
+  }
+  /** the floors, walls and tracks as bars and soft blocks meet them: each side with its way out */
+  let sidesOf = { list: null, sides: [] };
+  function sides() {
+    if (sidesOf.list === world.still) return sidesOf.sides;
+    const out = [];
+    for (const S of world.still) {
+      if (S.ground || !S.of) continue;
+      const [{ pts, n }] = S.world,
+        rail = S.of.type === "track",
+        box = [];
+      pts.forEach((a, i) => {
+        const b = pts[(i + 1) % 4],
+          [nx, ny] = n[i],
+          s = [a, b].map(([x, y]) => ny * x - nx * y),
+          c = pts[(i + 2) % 4];
+        if (rail && i & 1) return; // its pieces go on in each other
+        box.push({
+          box,
+          nx,
+          ny,
+          d: nx * a[0] + ny * a[1],
+          mu: S.mu,
+          lo: min(...s),
+          hi: max(...s),
+          thick: nx * (a[0] - c[0]) + ny * (a[1] - c[1]),
+        });
+      });
+      out.push(...box);
+    }
+    sidesOf = { list: world.still, sides: out };
+    return out;
+  }
+  const STILL = new Set(["rfloor", "slope", "tile", "track", "tub", "wtank"]);
+  /** the ground of the machines, sloped blocks, tubs and floors: whatever stands still */
   function stillThings() {
     const out = [];
     for (const c of ckt.comps)
       if (c.type === "rfloor") out.push(floorPiece(c));
+      else if (c.type === "track") out.push(...railOf(c));
       else if (c.type === "slope") {
         const a = (c.props.deg * PI) / 180,
           w = c.props.w / 2,
@@ -171,11 +221,15 @@ const Robots = (() => {
           })
         );
       }
+    // the machines and the bars meet these walls by themselves (meet.js)
+    for (const s of Meet.slabs())
+      out.push({ ground: true, ...Core.fixed(s, { mu: 0.4 }) });
     for (const p of parts)
       if (p.type === "ground") {
         const y = p.props.y;
-        out.push(
-          Core.fixed(
+        out.push({
+          ground: true,
+          ...Core.fixed(
             [
               [-500, y - 9],
               [500, y - 9],
@@ -183,8 +237,8 @@ const Robots = (() => {
               [-500, y],
             ],
             { mu: p.props.mu ?? 0.5 }
-          )
-        );
+          ),
+        });
       }
     return out;
   }
@@ -304,14 +358,11 @@ const Robots = (() => {
       world.trees = [];
       robots = [];
       pieceKey = "";
-      world.still = [];
-      seen = "";
-      return mine;
     }
     const now =
       mine
-        .concat(ckt.comps.filter((c) => c.type === "slope"))
-        .filter((c) => ["rfloor", "slope", "tile"].includes(c.type))
+        .concat(ckt.comps.filter((c) => STILL.has(c.type)))
+        .filter((c) => STILL.has(c.type) || c.type === "tile")
         .map((c) => c.id + keyOf(c))
         .join() +
       parts
@@ -593,11 +644,18 @@ const Robots = (() => {
       ckt.comps.some((c) => c.type === "sonar")
         ? RobotTouch.sight()
         : [];
-    if (!world.trees.length) return;
+    // machines also meet bars, soft blocks and slopes where there is no robot
+    if (!world.trees.length && !RobotTouch.meets(world.still)) {
+      world.guests = [];
+      world.touch.length = 0;
+      owe = 0;
+      return Meet.robots([], 0);
+    }
     if (waits && !playing) return;
     waits = false;
     const t0 = performance.now();
     world.g = g;
+    world.close = RobotTouch.within(world.still, world.trees);
     owe += dt;
     let k = 0;
     slow = false;
@@ -623,6 +681,7 @@ const Robots = (() => {
         bot.act(H);
       }
       nextBot = 0;
+      Meet.robots(world.trees, H);
       world.step(H);
       for (const c of world.touch) {
         const p = pushes.get(c.key) ?? { n: 0, x: 0, y: 0, fn: 0, ft: 0 };
@@ -658,14 +717,15 @@ const Robots = (() => {
   }
   /** the bars and blocks a robot is close to, and the blocks those lean on */
   function leansOn(touching) {
-    if (!world.trees.length) return [];
     const list = RobotTouch.shared(world.trees),
       soft = list.length && env.collide ? touching() : [];
     if (soft.some(([B]) => list.includes(B)))
       for (const [B] of soft) if (!list.includes(B)) list.push(B);
     return list;
   }
-  const mark = () => world.trees.length && RobotTouch.mark();
+  const mark = () =>
+    (world.trees.length || world.still.length || Frames.net.bodies.length) &&
+    RobotTouch.mark();
   // a hand on a robot or a box while it runs: a spring to the finger
   let hand = null;
   function pull() {
@@ -860,6 +920,7 @@ const Robots = (() => {
   return {
     motion,
     leansOn,
+    sides,
     mark,
     PARTS,
     PIECES,
@@ -1037,6 +1098,12 @@ const Robots = (() => {
         )
       );
     },
+    /** kg/m³ of what a piece, a crate or a loose ball is made of */
+    stuff: (c) =>
+      (isPiece(c)
+        ? madeOf(c)
+        : stuffOf(c, c.type === "crate" ? "oak" : "rubber")
+      ).rho,
     /** a blast pushes on every part of a robot, and on every box */
     bodies() {
       const out = [];

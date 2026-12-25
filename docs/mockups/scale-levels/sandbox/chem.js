@@ -33,6 +33,7 @@
     232.04, 231.04, 238.03, 237, 244, 243, 247, 247, 251, 252, 257, 258, 259,
     262,
   ];
+  SB.chemMass = MASS; // read by cross.js
   const kind = (Z) => {
     if ([2, 10, 18, 36, 54, 86].includes(Z)) return "Noble gases";
     if ([3, 11, 19, 37, 55, 87].includes(Z)) return "Alkali metals";
@@ -182,6 +183,8 @@
 
   const LIMIT = 9; // atoms a molecule may have here
   let serial = 1;
+  // pictures belong to the page, not to what was built: a molecule that held one could not be written down
+  const PICS = new WeakMap();
   const B = {
     name: "Chemistry",
     view: 1.6e-9,
@@ -210,6 +213,16 @@
       this.epoch++;
       pool.queue.length = 0;
     },
+    /** from a file, or one step back: what was being solved then is solved again from where it stood */
+    opened() {
+      this.held = null;
+      this.mols = this.mols.filter(Boolean); // files from before could lose one
+      for (const m of this.mols)
+        if (m.state === "solving" || (m.state === "settled" && !m.ion))
+          m.state = "new";
+      for (const a of this.atoms) serial = Math.max(serial, a.id + 1);
+      this.regroup();
+    },
     /** z: metres out of the page, for whole molecules placed at a known shape */
     place(k, x, y, _dx, _dy, _dragged, z) {
       const Z = SYM.indexOf(k) + 1,
@@ -237,6 +250,8 @@
       this.regroup();
       return a;
     },
+    /** how near two atoms must be to feel each other's electrons, in Bohr radii */
+    reach: (Z1, Z2) => 1.75 * (radius(Z1) + radius(Z2)) + 0.6,
     /** atoms within reach of each other are one problem */
     regroup() {
       const home = new Map(
@@ -253,7 +268,7 @@
             if (
               Math.hypot(g[i].x - b.x, g[i].y - b.y, g[i].z - b.z) <
               // once together, they are let go only when well apart
-              (1.75 * (radius(g[i].Z) + radius(b.Z)) + 0.6) *
+              this.reach(g[i].Z, b.Z) *
                 (home.get(g[i]) === home.get(b) && home.get(b) ? 1.45 : 1)
             ) {
               g.push(b);
@@ -573,7 +588,6 @@
       m.bind = (R.free - R.E) * EV;
       m.map = R.map;
       m.mapTurn = JSON.stringify([this.o.yaw, this.o.tip]);
-      m.pic = null;
       // take one electron away, and add one
       const [plus, E0, minus] = await Promise.all(
         [1, 0, -1].map((charge) => pool.run("ion", { atoms, charge }, live))
@@ -876,7 +890,7 @@
       ];
     },
     picture(m) {
-      if (m.pic) return m.pic;
+      if (PICS.get(m)?.map === m.map) return PICS.get(m).cv;
       const { nx, ny, sum } = m.map,
         cv = document.createElement("canvas");
       cv.width = nx;
@@ -893,7 +907,8 @@
           I.data.set([r, gg, b, 165 * a], k);
         }
       g.putImageData(I, 0, 0);
-      return (m.pic = cv);
+      PICS.set(m, { map: m.map, cv });
+      return cv;
     },
     draw(c, W, H, s) {
       const P = SB.P(W, H, s),
