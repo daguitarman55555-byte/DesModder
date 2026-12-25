@@ -1171,7 +1171,15 @@ const Circuit = (() => {
   }
 
   /** what the solver has done so far, in multiply-and-subtracts: check-sparse.mjs reads it */
-  const work = { factor: 0, solve: 0, whole: 0, part: 0, kept: 0, dense: 0 };
+  const work = {
+    tries: 0,
+    factor: 0,
+    solve: 0,
+    whole: 0,
+    part: 0,
+    kept: 0,
+    dense: 0,
+  };
   /** dense LU with partial pivoting, in place; null if singular */
   function factor(A, n) {
     const P = new Int32Array(n);
@@ -1922,6 +1930,10 @@ const Circuit = (() => {
           M = I.M,
           x = I.x;
         for (let it = 0; it < 60; it++) {
+          // a try squares what is left of the error, so one that has not come to rest after a few
+          // only shakes in the last figures (a circuit tied to no ground does, by some nV)
+          const near = it < 6 ? 1e-9 : 1e-7;
+          work.tries++;
           x.fill(0);
           const mats = I.dirty || I.live || I.tri || I.dh !== dh;
           if (mats) M.clear();
@@ -2061,7 +2073,7 @@ const Circuit = (() => {
                 if (Math.abs(d) > step && Math.abs(v) > Math.abs(u))
                   u += Math.sign(d) * step * (1 + Math.log(Math.abs(d) / step));
                 else u = v;
-                if (Math.abs(v - (S.u ?? 0)) > 1e-9) still = false;
+                if (Math.abs(v - (S.u ?? 0)) > near) still = false;
                 S.u = u;
                 const e = expo(Math.abs(u) / TAFEL),
                   i = Math.sign(u) * c.props.i0 * (e - 1 / e),
@@ -2096,7 +2108,7 @@ const Circuit = (() => {
                   i = f(u, t) || 0;
                 let g = (f(u + d, t) - f(u - d, t)) / (2 * d);
                 g = Number.isFinite(g) ? g + 1e-12 : 1e-12;
-                if (Math.abs(u - v) > 1e-9 || Math.abs(u - u0) > 1e-9)
+                if (Math.abs(u - v) > near || Math.abs(u - u0) > near)
                   still = false;
                 S.u = u;
                 S.ij = i + g * (v - u);
@@ -2130,7 +2142,7 @@ const Circuit = (() => {
                   gd = (Is * ex) / nv + 1e-12,
                   g = gd / (1 + rs * gd),
                   i = Is * (ex - 1) - Il + 1e-12 * u;
-                if (Math.abs(u - (S.u ?? 0)) > 1e-9) still = false;
+                if (Math.abs(u - (S.u ?? 0)) > near) still = false;
                 S.u = u;
                 S.ij = i;
                 G(a, b, g, i - g * v);
@@ -2142,8 +2154,8 @@ const Circuit = (() => {
                 const vbe = soft(V[a] - V[e], S.be ?? 0, VT, Is),
                   vbc = soft(V[a] - V[b], S.bc ?? 0, VT, Is);
                 if (
-                  Math.abs(vbe - (S.be ?? 0)) > 1e-9 ||
-                  Math.abs(vbc - (S.bc ?? 0)) > 1e-9
+                  Math.abs(vbe - (S.be ?? 0)) > near ||
+                  Math.abs(vbc - (S.bc ?? 0)) > near
                 )
                   still = false;
                 S.be = vbe;
@@ -2182,7 +2194,7 @@ const Circuit = (() => {
                   vds = -fetDrain(vgd - g1, -d0);
                   vgs = vgd + vds;
                 }
-                if (Math.abs(vgs - g1) + Math.abs(vds - d1) > 1e-9)
+                if (Math.abs(vgs - g1) + Math.abs(vds - d1) > near)
                   still = false;
                 S.vgs = vgs;
                 S.vds = vds;
@@ -2240,7 +2252,7 @@ const Circuit = (() => {
             move = Math.max(move, Math.abs(x[i] - V[net]));
             V[net] = x[i];
           }
-          if (!I.live || (still && move < 1e-9)) break;
+          if (!I.live || (still && move < near)) break;
         }
       }
     }

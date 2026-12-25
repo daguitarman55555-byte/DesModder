@@ -1097,5 +1097,33 @@ const Modes = need("./circuit-modes.js");
     1e-9
   );
 }
+{
+  // a transistor wide open in a circuit tied to no ground: its voltages shake by some nV, the
+  // last figures there are, and it was worked out sixty times a step because of that
+  const { B, press } = sheet(
+    {
+      b: ["battery", { eps: 9 }],
+      w: ["switch", {}],
+      l: ["lamp", {}],
+      r: ["resistor", { R: 20 }],
+      q: ["npn", {}],
+      k: ["relay", {}],
+      d: ["driver", {}],
+      f: ["fuse", {}],
+    },
+    "b.0 w.0, w.1 l.0, l.1 b.1, r.0 b.0, r.1 q.0, q.2 b.1, k.0 b.0, k.1 q.1, k.2 b.0, k.3 d.0, d.1 f.0, f.1 b.1"
+  );
+  press("w", true);
+  for (let i = 0; i < 4000; i++) B.step(1 / 2880);
+  Circuit.work.tries = 0;
+  for (let i = 0; i < 200; i++) B.step(1 / 2880);
+  const a = Circuit.work.tries / 200;
+  is(
+    "tries a step of a transistor wide open, 30 at most",
+    max(a, 30),
+    30,
+    1e-9
+  );
+}
 console.log(`${ok} right, ${bad} wrong`);
 process.exit(bad ? 1 : 0);

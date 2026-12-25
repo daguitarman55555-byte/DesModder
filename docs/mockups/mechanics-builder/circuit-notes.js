@@ -239,7 +239,7 @@ const CircuitNotes = (() => {
       case "inductor":
         return [
           row("holds", short(0.5 * p.L * i * i, "J")),
-          ...CoilFields.partners(c.id).map(([id, M, k]) =>
+          ...CoilFields.partners(b.id).map(([id, M, k]) =>
             row(
               "shares",
               `${(100 * k).toFixed(1)} % of its flux with the ${name(ckt.at.get(id))}, M = ${short(M, "H")}`

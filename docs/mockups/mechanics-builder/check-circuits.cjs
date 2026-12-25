@@ -381,6 +381,19 @@ const is = (name, right, ...seen) => {
       4
     );
     is("lightning strikes, seen or not", storm.told[0] > 0, storm.told);
+    const pair = await alone(
+      `const s = addComp("ac", 0, 2, {}), a = addComp("coil", 0, 0, {}), b = addComp("coil", 0.2, 0, {}),
+        R = addComp("resistor", 2, 0, { R: 5 });
+      addWire([s, 0], [a, 0]); addWire([s, 1], [a, 1]);
+      addWire([b, 0], [R, 0]); addWire([b, 1], [R, 1]);
+      ckt.sel.clear(); ckt.sel.add(a.id);
+      return { tell: "(renderPanel(), document.getElementById('panel').textContent)" };`,
+      0.5
+    );
+    is(
+      "a chosen coil says what it shares",
+      /% of its flux with/.test(pair.told)
+    );
     is("a lamp lights a light sensor", (await lit("")).told > 0.01);
     is(
       "  not through a wall",
