@@ -394,7 +394,6 @@ const FrameCore = (() => {
       this.airW = 0;
       if (this.ext) {
         for (let i = 0; i < G.length; i++) G[i] += this.ext[i];
-        this.touched = true;
       }
       if (!(air > 0)) return;
       for (const s of this.sticks) {
@@ -969,6 +968,10 @@ const FrameCore = (() => {
     /** what drives put in, what damping takes out */
     books(h, pull) {
       const { x0, x1 } = this;
+      // what others push into it, or take
+      if (this.ext)
+        for (let i = 0; i < x1.length; i++)
+          this.Win += this.ext[i] * (x1[i] - x0[i]);
       this.touched ||= !!pull || this.nodes.some((p) => p.down) || !!this.air;
       for (const s of this.sticks) {
         if (s.beat) this.Win -= s.N * (s.L1 - s.L0);
