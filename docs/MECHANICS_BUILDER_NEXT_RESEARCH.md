@@ -106,6 +106,38 @@ that the usual way of imitating them failed its accuracy test in Chrome. It suit
 2. Realistic mode: textures made by formula only, or also a few CC0 photographs (a bigger download)?
 3. 3D: **decided on 24 December 2026: our own derived equations first.** Heaps of loose things come later.
 
+## 7. Nothing by itself: what still does not act on what
+
+Five bug hunts built large contraptions and asked of each pair of things: does either feel the other? Most
+pairs that did nothing act now. Balls roll, and meet bars, soft blocks, slopes, floors and tubs. Everything
+floats, sinks and is blown along. Coils act on coils, magnets and iron. Fields, light, pressure and heat go
+through the wall of the vacuum chamber. On the levels, molecules, atoms and nuclei of different engines push
+on each other.
+
+What is left, the most useful first. The costs are estimates.
+
+| What does nothing yet                | How to couple it                                                                            | Cost a frame               | A test with a known answer |
+| ------------------------------------ | ------------------------------------------------------------------------------------------- | -------------------------- | -------------------------- |
+| hot water in pipes and tanks         | $\rho c V\,\dot T=\sum\dot m c\,(T_{in}-T)$, upwind, one temperature for each joint         | < 0.1 ms                   | the sum of the enthalpies  |
+| a ball's own temperature             | $mc\,\dot T=hA(T_f-T)+$ light, and latent heat for ice                                      | < 0.1 ms                   | ice in a tub               |
+| a ball on a gear                     | the gear as a round solid whose angle is the rolling coordinate                             | one distance for each ball | angular momentum           |
+| the wind behind a windmill or a ball | the drag, taken from the room's air                                                         | 0.1 ms                     | the wake's speed, $1-2a$   |
+| plain wires                          | $d\vec B=\frac{\mu_0 I}{4\pi}\frac{d\vec l\times\hat r}{r^2}$, $\vec F=I\vec l\times\vec B$ | pieces × bodies            | two parallel wires         |
+| an iron core that joins two coils    | $L$ and $M$ from where the iron is and how full it is                                       | small                      | $V_2/V_1=N_2/N_1$          |
+| a motor's shaft on a robot's joint   | one shared angle in the robot's solver                                                      | none                       | power in = work + heat     |
+| a blast under water                  | stiffened gas in the wave solver                                                            | twice a blast now          | Cole's pressure law        |
+| what stands in a flow tunnel         | lattice Boltzmann with moving walls                                                         | 1 ms, in its worker        | momentum lost = gained     |
+
+Two things are still worlds of their own, and need a larger step:
+
+- **The vacuum chamber.** Its walls would become ordinary solid parts. Any closed space would have a pressure,
+  $V\dot P=-S(P-P_p)+C(P_{out}-P)$, so a vacuum is only a place where $P$ is low. A 1 keV electron crosses
+  0.4 m in 21 ns, so for everything else the beam is a steady line: its path is traced once a frame, and it
+  brings current, heat and force by $I\,dt$. Traps and pulses keep a slow clock, shown on the part.
+- **The cold gas at Micro.** One grid for the whole place would hold $T$, $p$, $\vec E$, $\vec B$, light and flow.
+  Each engine reads it and gives back heat, charge and momentum. Cold and vacuum are then what the grid says
+  at a spot, and a magnet or a tweezer beside the gas acts on it by itself.
+
 ## What is weak in this research
 
 No fair 2026 comparison of 3D engines was found, no survey of what teachers ask for, and no measurement of

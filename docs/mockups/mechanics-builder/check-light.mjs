@@ -505,7 +505,7 @@ for (const warp of [3e-8, 1e-5]) {
 const Y = {
   console,
   Math,
-  performance,
+  performance: { now: () => 0 }, // light may take the time it needs, however busy this computer is
   Path2D: class {
     moveTo() {}
     lineTo() {}
