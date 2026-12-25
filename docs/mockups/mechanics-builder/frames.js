@@ -251,6 +251,7 @@ const Frames = (() => {
             slack: c.type === "cord",
             soft: c.type === "fspring",
             wide: q ? 2 * q.r : 0,
+            vol: q ? q.A * l : 0,
             of: c,
             i,
           };
@@ -583,6 +584,7 @@ const Frames = (() => {
     const floors = env.collide
       ? [
           ...net.floors,
+          ...Meet.floors(),
           ...parts
             .filter((p) => p.type === "ground")
             .map((p) => ({
@@ -599,6 +601,7 @@ const Frames = (() => {
       g,
       air: env.air,
       wind: env.wind,
+      at: Meet.fluidAt(),
       floors,
       pull: hand?.carry ? null : hand,
     };
@@ -623,6 +626,9 @@ const Frames = (() => {
     const rests = (B) => {
       if ((B.driven ??= B.sticks.some((s) => s.beat || s.spin))) return false;
       if (hand?.body === B || B.nodes.some((q) => q.to))
+        return (B.calm = 0) > 0;
+      // where something flows or is wet, it can be moved again at any time
+      if (W.at && B.nodes.some((_, i) => W.at(B.x1[2 * i], B.x1[2 * i + 1])))
         return (B.calm = 0) > 0;
       if (B.calm > 0.3) return true;
       let top = 0;

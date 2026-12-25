@@ -385,7 +385,7 @@ const FrameCore = (() => {
       Object.assign(this, K.o);
     }
     /** its own weight, and air that moves past its bars */
-    loads({ g = 9.81, air = 0, wind = 0 }) {
+    loads({ g = 9.81, air = 0, wind = 0, at = null }) {
       const { g: G, mass, v, x1: X } = this;
       for (let i = 0; i < mass.length; i++) {
         G[2 * i] = 0;
@@ -395,6 +395,7 @@ const FrameCore = (() => {
       if (this.ext) {
         for (let i = 0; i < G.length; i++) G[i] += this.ext[i];
       }
+      if (at) this.soaked(at, g);
       if (!(air > 0)) return;
       for (const s of this.sticks) {
         if (!s.wide) continue;
@@ -402,6 +403,7 @@ const FrameCore = (() => {
           dy = X[2 * s.b + 1] - X[2 * s.a + 1],
           l = hypot(dx, dy) || 1;
         for (const i of [s.a, s.b]) {
+          if (at?.(X[2 * i], X[2 * i + 1])) continue; // not in this air
           // the flow across the bar pushes it; along it, hardly
           const un = (-(wind - v[2 * i]) * dy - v[2 * i + 1] * dx) / l,
             F = 0.5 * air * 1.1 * s.wide * 0.5 * l * abs(un) * un;
@@ -410,6 +412,32 @@ const FrameCore = (() => {
         }
       }
       this.air = true;
+    }
+    /**
+     * What is in a tub or a tunnel (`at` gives the fluid of a place: rho, eta and its speed v): it is
+     * lifted by the weight of what it pushes aside, and rubs against what flows across it.
+     */
+    soaked(at, g) {
+      const { g: G, mass, v, x1: X } = this;
+      for (const s of this.sticks) {
+        if (!s.wide) continue;
+        const dx = X[2 * s.b] - X[2 * s.a],
+          dy = X[2 * s.b + 1] - X[2 * s.a + 1],
+          l = hypot(dx, dy) || 1;
+        for (const i of [s.a, s.b]) {
+          const F = at(X[2 * i], X[2 * i + 1]);
+          if (!F) continue;
+          G[2 * i + 1] += (F.rho * (s.vol ?? 0) * g) / 2;
+          const nx = -dy / l,
+            ny = dx / l,
+            un = (F.v[0] - v[2 * i]) * nx + (F.v[1] - v[2 * i + 1]) * ny,
+            c = 0.5 * F.rho * 1.1 * s.wide * 0.5 * l * abs(un),
+            // a thick fluid stops a light bar, and does not throw it back
+            f = (c * un) / (1 + (c * (this.hA || 1 / 480)) / mass[i]);
+          G[2 * i] += f * nx;
+          G[2 * i + 1] += f * ny;
+        }
+      }
     }
     /** one step; world: {g, air, wind, floors: [{nx, ny, d, mu, lo, hi}], pull} */
     step(h, world, deep = 0) {

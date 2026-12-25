@@ -575,6 +575,28 @@ function smoke(F, steps) {
   }
   return S.x.slice(0, 2 * S.n);
 }
+/** the flow on a coarser net, in units of the speed that comes in, for what is put in it (meet.js) */
+function coarse(F) {
+  const { W, nx, ny, u, v, U } = F,
+    s = 4,
+    a = Math.floor(nx / s),
+    b = Math.floor(ny / s),
+    out = new Float32Array(2 * a * b);
+  for (let j = 0; j < b; j++)
+    for (let i = 0; i < a; i++) {
+      let p = 0,
+        q = 0;
+      for (let y = 1; y <= s; y++)
+        for (let x = 1; x <= s; x++) {
+          const k = (j * s + y) * W + i * s + x;
+          p += u[k];
+          q += v[k];
+        }
+      out[2 * (i + a * j)] = p / (s * s * U);
+      out[2 * (i + a * j) + 1] = q / (s * s * U);
+    }
+  return { nx: a, ny: b, v: out };
+}
 if (typeof module === "undefined") {
   const flows = new Map();
   onmessage = ({ data: m }) => {
@@ -603,7 +625,8 @@ if (typeof module === "undefined") {
     const specks = smoke(F, n);
     paint(F, m.view, R.img);
     if ((F.t * F.U) / F.D < 12) F.meter();
-    const [cd, cl] = F.mean();
+    const [cd, cl] = F.mean(),
+      field = coarse(F);
     createImageBitmap(R.img).then((pic) =>
       postMessage(
         {
@@ -611,6 +634,7 @@ if (typeof module === "undefined") {
           key: m.key,
           pic,
           specks,
+          field,
           outline: n === F.t ? F.outline : null,
           steps: n,
           ms: performance.now() - t0,
@@ -620,7 +644,7 @@ if (typeof module === "undefined") {
           now: [F.cd, F.cl],
           St: F.strouhal(),
         },
-        [pic, specks.buffer]
+        [pic, specks.buffer, field.v.buffer]
       )
     );
   };

@@ -674,7 +674,176 @@ async function loads(p) {
     0
   );
 }
-const PARTS = [structures, water, gas, together, loads, tunnel];
+/** what is put into a tub, a tank or a tunnel, or under a jet, is part of the same world */
+async function meets(p) {
+  const s = await p.evaluate(() => {
+    const out = {},
+      clean = () => {
+        emptyPlane();
+        env.air = env.wind = 0;
+        Room.reset();
+        t = 0;
+      },
+      ball = (mat, x, y, R, vx = 0) => {
+        const b = addPart("ball", { mat, props: { R, m: 1 } });
+        weigh(b);
+        state[b.id + ":x"] = { q: x, w: vx };
+        state[b.id + ":y"] = { q: y, w: 0 };
+        return b;
+      },
+      run = (T) => {
+        for (let i = 0; i < Math.round(T * 60); i++) {
+          Meet.look();
+          for (let k = 0; k < 48; k++) {
+            if (ckt.board) stepCircuit(1 / 2880);
+            if (!N.n) continue;
+            Meet.step(1 / 2880);
+            const r = P.rk4(q, w, 1 / 2880);
+            Win += r[0];
+            Wloss += r[1];
+          }
+          t += 1 / 60;
+          Meet.frame(1 / 60);
+          stepTaps(1 / 60);
+          Room.step(1 / 60);
+        }
+      },
+      books = () => N.E(q, w, w, N.p) - E0 - Win + Wloss;
+    {
+      clean();
+      const c = addComp("wtank", 0, 0, { w: 8, h: 8 }),
+        b = ball("pine", 0, 0.3, 0.1);
+      rebuild();
+      const top = Hydro.tankOf(c).top;
+      run(60);
+      const T = Hydro.tankOf(c),
+        V = (4 / 3) * Math.PI * 0.001,
+        under = Meet.sunk(0.1, T.top - posOf(b.id)[1] + 0.1);
+      out.floats = [under / V, STUFF.pine.rho / Hydro.RHO];
+      out.rises = [T.top - top, (V * STUFF.pine.rho) / Hydro.RHO / T.area];
+      out.books = books();
+    }
+    {
+      clean();
+      addComp("wtank", 0, 0, { w: 8, h: 80, deep: 5 });
+      const b = ball("glass", 0, 8, 0.02);
+      rebuild();
+      run(2.5);
+      const V = b.props.m / STUFF.glass.rho,
+        A = Math.PI * 0.02 ** 2;
+      out.sinks = [
+        -w[1],
+        Math.sqrt(((b.props.m - Hydro.RHO * V) * g) / (0.5 * 998.2 * 0.47 * A)),
+      ];
+      run(16);
+      out.floor = [posOf(b.id)[1], -10 + 0.02];
+    }
+    {
+      // a jet from the left: what the drops lose, the ball has
+      clean();
+      const b = ball("pine", 0, 0, 0.1),
+        g0 = g;
+      rebuild();
+      g = 0;
+      ckt.drops = Array.from({ length: 50 }, (_, i) => ({
+        x: -0.3 - 0.03 * i,
+        y: 0.05 * Math.sin(i),
+        vx: 6,
+        vy: 0,
+        kg: 0.01,
+        of: "tap",
+        age: 0,
+      }));
+      for (let i = 0; i < 30; i++) {
+        Meet.look();
+        Meet.frame(1 / 60);
+        for (const d of ckt.drops) {
+          d.x += d.vx / 60;
+          d.y += d.vy / 60;
+        }
+        q[0] += w[0] / 60;
+        q[1] += w[1] / 60;
+      }
+      const sum = (k) => ckt.drops.reduce((s, d) => s + d.kg * d[k], 0);
+      out.jet = [b.props.m * w[0] + sum("vx"), 50 * 0.01 * 6];
+      out.up = b.props.m * w[1] + sum("vy");
+      out.moved = w[0] > 0.1;
+      g = g0;
+    }
+    {
+      clean();
+      addComp("tub", 0, 0, { deep: 50 });
+      const at = [
+        ["joint", -0.4, 1],
+        ["joint", 0.4, 1.1],
+        ["joint", -0.9, 1],
+        ["joint", -1.1, 1.1],
+      ].map((a) => addComp(...a));
+      const tie = (a, b, p) => addComp("link", 0, 0, p, { a: a.id, b: b.id });
+      tie(at[0], at[1], { mat: "pine", d: 60 });
+      tie(at[2], at[3], { mat: "steel" });
+      rewire();
+      run(8);
+      out.bars = at.map((a) => Frames.now(a)[1]);
+    }
+    {
+      clean();
+      const c = addComp("tub", 0, 0, { full: 30 });
+      addComp("tap", 0, 2, { flow: 5 });
+      rewire();
+      const B = tubOf(c);
+      B.S.T = 350;
+      const kg = B.kg;
+      run(5);
+      const C = tubOf(c);
+      out.mixed = [C.S.T, (kg * 350 + (C.kg - kg) * 293.15) / C.kg];
+    }
+    {
+      clean();
+      const c = addComp("tub", 0, 0, { full: 100, w: 16, h: 20 }),
+        y = addComp("gascyl", 0, 0);
+      rewire();
+      tubOf(c).S.T = 353;
+      run(20);
+      out.bath = [y.S.T, c.S.T];
+    }
+    {
+      clean();
+      env.air = 1.2;
+      addComp("tunnel", 0, 0, { U: 8 });
+      const m = addComp("windmill", 4.5, 0, { Rt: 0.6 }),
+        b = ball("foam", 4, 1.2, 0.1);
+      rebuild();
+      rewire();
+      run(4);
+      out.blown = [m.S.om, posOf(b.id)[0]];
+    }
+    emptyPlane();
+    return out;
+  });
+  is("a pine ball floats with this share of it under", ...s.floats, 0.02);
+  is("  and the water stands higher by, m", ...s.rises, 0.02);
+  is("  energy in the books is off by, J", s.books, 0, 1e-9);
+  is("a glass ball sinks at, m/s", ...s.sinks, 0.01);
+  is("  and the floor of the tank holds it, m", ...s.floor, 1e-3);
+  is("a jet and the ball it hits keep their momentum", ...s.jet, 1e-9);
+  is("  across it too", s.up, 0, 1e-9);
+  is("  and the ball moves", +s.moved, 1, 0);
+  is("a wooden bar floats in a tub", +(s.bars[0] > 0 && s.bars[1] > 0), 1, 0);
+  is("  a steel one lies on its floor, m", s.bars[2], -0.75, 1e-2);
+  is("cold water from a tap cools a hot tub, K", ...s.mixed, 3e-4);
+  is(
+    "gas in a cylinder is as warm as the tub it stands in, K",
+    ...s.bath,
+    1e-3
+  );
+  is("a tunnel's wind turns a windmill behind it", +(s.blown[0] > 1), 1, 0);
+  is("  and blows a light ball along", +(s.blown[1] > 4.1), 1, 0);
+}
+// the list may be cut to those named: ... localhost:8766/ meets,water
+const PARTS = [structures, water, gas, together, loads, meets, tunnel].filter(
+  (f) => !process.argv[3] || process.argv[3].split(",").includes(f.name)
+);
 (async () => {
   const b = await puppeteer.launch({
     headless: true,

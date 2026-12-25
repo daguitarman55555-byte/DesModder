@@ -153,7 +153,8 @@ const Robots = (() => {
       of: c,
     });
   }
-  /** the ground of the machines, sloped blocks and floors: whatever stands still */
+  const STILL = new Set(["rfloor", "slope", "tile", "tub", "wtank"]);
+  /** the ground of the machines, sloped blocks, tubs and floors: whatever stands still */
   function stillThings() {
     const out = [];
     for (const c of ckt.comps)
@@ -171,6 +172,7 @@ const Robots = (() => {
           })
         );
       }
+    for (const s of Meet.slabs()) out.push(Core.fixed(s, { mu: 0.4 }));
     for (const p of parts)
       if (p.type === "ground") {
         const y = p.props.y;
@@ -310,8 +312,10 @@ const Robots = (() => {
     }
     const now =
       mine
-        .concat(ckt.comps.filter((c) => c.type === "slope"))
-        .filter((c) => ["rfloor", "slope", "tile"].includes(c.type))
+        .concat(
+          ckt.comps.filter((c) => ["slope", "tub", "wtank"].includes(c.type))
+        )
+        .filter((c) => STILL.has(c.type))
         .map((c) => c.id + keyOf(c))
         .join() +
       parts

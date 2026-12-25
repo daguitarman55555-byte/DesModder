@@ -653,11 +653,23 @@ function stepTaps(dt) {
     }
   ckt.dt = dt;
   stepLiquids(dt);
-  const floor = view[2] - 1;
+  const floor = view[2] - 1,
+    ground = parts.find((p) => p.type === "ground")?.props.y ?? -Infinity;
   for (const d of ckt.drops) {
+    if (d.y <= ground && d.vy <= 0 && d.y > ground - 0.5) {
+      // it has landed: it runs along the ground, slower and slower
+      d.vx *= Math.exp(-2 * dt);
+      d.x += d.vx * dt;
+      d.vy = 0;
+      d.y = ground;
+      d.age += dt;
+      continue;
+    }
+    const above = d.y > ground;
     d.vy -= g * dt;
     d.x += d.vx * dt;
     d.y += d.vy * dt;
+    if (above && d.y < ground) d.y = ground;
     d.age += dt;
   }
   if (ckt.drops.length)

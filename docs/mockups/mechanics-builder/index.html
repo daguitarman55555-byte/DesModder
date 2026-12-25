@@ -4665,11 +4665,13 @@
           const steps = Math.max(1, Math.ceil(span * stepRate));
           const h = span / steps;
           Robots.mark();
+          Meet.look();
           Scope.first(t);
           const began = performance.now();
           for (let i = 0; i < steps; i++) {
             if (ckt.board) stepCircuit(h);
             if (N.n) {
+              Meet.step(h);
               const r = P.rk4(q, w, h);
               Win += r[0];
               Wloss += r[1];
@@ -4724,6 +4726,7 @@
           t += span;
           tankSteps(span);
           stepWater(span);
+          Meet.frame(span);
           stepDebris(span);
           Blasts.step(span, real);
           Holes.step(span);
@@ -4896,6 +4899,7 @@
     </script>
     <script src="select.js"></script>
     <script src="library.js"></script>
+    <script src="meet.js"></script>
     <script src="burn.js"></script>
     <script src="blast.js"></script>
     <script src="rays.js"></script>
