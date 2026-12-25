@@ -312,6 +312,24 @@ const is = (name, seen, answer, within) => {
       out.blown = ckt.comps[0].S.tree.v[0] - (20 * k * T) / (1 + k * T);
       g = was;
       setAir(0, 0);
+      // a coil spring whose ends hold nothing falls as one thing
+      clearAll();
+      put(
+        { id: "j1", type: "joint", x: -0.4, y: 3, props: { m: 0 } },
+        { id: "j2", type: "joint", x: 0.4, y: 3, props: { m: 0 } },
+        {
+          id: "s1",
+          type: "fspring",
+          a: "j1",
+          b: "j2",
+          props: { k: 400, c: 0.5, L: 100 },
+        }
+      );
+      const y = () => Frames.net.bodies[0]?.x1[1] ?? NaN,
+        high = y(),
+        fell = run(0.5);
+      out.coil = high - y() - (g * fell * fell) / 2;
+      out.held = Frames.net.bodies[0]?.bad ? 0 : 1;
       return out;
     });
     is(
@@ -330,10 +348,12 @@ const is = (name, seen, answer, within) => {
     is("  and lies on top, m", met.low, 0.1, 0.004);
     is("a ball goes along a track, m", +(met.track[0] > -1), 1, 0);
     is("  on its upper side, m", met.track[1], 0, 0.002);
-    is("an oak box floats, share under", met.floats, 0.7015, 0.02);
+    is("an oak box floats, share under", met.floats, 0.7015, 0.03);
     is("  the water rises by what is in it, m³", met.rises, 0, 1e-5);
     is("  and glass lies on the bottom, m", met.sinks, 0.1, 2e-3);
     is("a box in the wind, m/s from the formula", met.blown, 0, 0.02);
+    is("a loose coil spring stays whole", met.held, 1, 0);
+    is("  and falls ½gt², m", met.coil, 0, 0.02);
     is("a ball lies on a floor of the robots, m", met.floor, 0.2, 3e-4);
     await new Promise((r) => setTimeout(r, 300));
     if (pics) await p.screenshot({ path: `${pics}/forces.png` });

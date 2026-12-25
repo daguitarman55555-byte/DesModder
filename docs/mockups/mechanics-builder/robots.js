@@ -695,6 +695,7 @@ const Robots = (() => {
     world.g = g;
     world.air = env.air > 0 ? { rho: env.air, wind: env.wind } : null;
     world.pools = pools();
+    world.close = RobotTouch.within(world.still, world.trees);
     owe += dt;
     let k = 0;
     slow = false;

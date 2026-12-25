@@ -564,6 +564,7 @@ const RobotCore = (() => {
       this.g = 9.81;
       this.trees = [];
       this.still = [];
+      this.close = null; // those of them that something can reach in this frame; null: ask for all
       this.was = new Map();
       this.touch = [];
       this.guests = []; // machines, bars and soft blocks that are close: see robot-touch.js
@@ -854,10 +855,13 @@ const RobotCore = (() => {
           }
         return s;
       };
-      const found = [];
+      const found = [],
+        close = this.close ?? this.still;
       const pair = (A, B) => {
-        const d = hypot(A.X - B.X, A.Y - B.Y);
-        if (d > A.reach + B.reach + 0.02) return;
+        const dx = A.X - B.X,
+          dy = A.Y - B.Y,
+          R = A.reach + B.reach + 0.02;
+        if (dx * dx + dy * dy > R * R) return;
         const fast =
           0.004 +
           h *
@@ -889,7 +893,7 @@ const RobotCore = (() => {
         const A = all[i];
         if (A.ghost) continue;
         if (A.joint !== "fixed") {
-          for (const S of this.still) pair(A, S);
+          for (const S of close) pair(A, S);
           for (const T of this.guests) for (const b of T.bodies) pair(A, b);
         }
         for (let j = i + 1; j < all.length; j++) {
@@ -920,7 +924,7 @@ const RobotCore = (() => {
       this.guests.forEach((T, i) => {
         if (!T.machines) return;
         for (const b of T.bodies) {
-          for (const S of this.still) if (!S.ground) pair(b, S);
+          for (const S of close) if (!S.ground) pair(b, S);
           for (const A of all) if (A.joint === "fixed" && !A.ghost) pair(b, A);
           this.guests.forEach((G, j) => {
             if (j !== i) for (const c of G.bodies) pair(b, c);

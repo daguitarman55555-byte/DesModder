@@ -345,6 +345,14 @@ const Frames = (() => {
         s.spin = { T: 0, om: 0, is: s.spin?.is ?? 0, motor: c };
         nodes[s.b].mi = (c.props.J * (c.props.ratio || 1) ** 2) / s.L ** 2;
       }
+    // a coil spring is drawn without mass. At an end that holds nothing its pin weighs 5 g: with
+    // no mass at all no acceleration would be right
+    const heavy = new Set();
+    for (const s of sticks) if (s.m) heavy.add(s.a).add(s.b);
+    for (const q of tris) for (const i of q.n) heavy.add(i);
+    for (const s of sticks)
+      for (const i of [s.a, s.b])
+        if (!heavy.has(i) && !nodes[i].m && !nodes[i].mi) nodes[i].m = 0.005;
     // what hangs together is one body; bodies apart are worked out apart
     const up = nodes.map((_, i) => i);
     const root = (i) => {

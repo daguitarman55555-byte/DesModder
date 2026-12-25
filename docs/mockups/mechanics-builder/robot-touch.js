@@ -72,6 +72,12 @@ const RobotTouch = (() => {
     if (!near) before = null;
     return near;
   }
+  /** what stands still where something can come in this frame */
+  const within = (still, trees) => {
+    if (still.length < 8) return still;
+    const all = rooms(trees);
+    return still.filter((S) => all.some((o) => close(o, spanOf(S))));
+  };
   const spanOf = (S) =>
     (S.span ??= S.world[0].pts.reduce(
       (o, [x, y]) => [min(o[0], x), max(o[1], x), min(o[2], y), max(o[3], y)],
@@ -209,17 +215,24 @@ const RobotTouch = (() => {
     P.dyn(q, w, M, r);
     for (const i of sys.locked)
       for (let k = 0; k < n; k++) M[i * n + k] = M[k * n + i] = i === k ? 1 : 0;
+    // Gauss and Jordan, all columns at once; M is positive, so its diagonal will do for pivots
     const X = new Float64Array(n * n);
+    for (let i = 0; i < n; i++) X[i * n + i] = sys.locked.includes(i) ? 0 : 1;
     for (let c = 0; c < n; c++) {
-      const f = Array(n).fill(0);
-      if (!sys.locked.includes(c)) f[c] = 1;
-      const x = E.solve(
-        Array.from({ length: n }, (_, i) =>
-          Array.from(M.subarray(i * n, i * n + n))
-        ),
-        f
-      );
-      if (x) for (let i = 0; i < n; i++) X[i * n + c] = x[i];
+      const d = M[c * n + c];
+      if (!(d > 0)) return X.fill(0);
+      for (let k = 0; k < n; k++) {
+        M[c * n + k] /= d;
+        X[c * n + k] /= d;
+      }
+      for (let i = 0; i < n; i++) {
+        const f = M[i * n + c];
+        if (i === c || !f) continue;
+        for (let k = 0; k < n; k++) {
+          M[i * n + k] -= f * M[c * n + k];
+          X[i * n + k] -= f * X[c * n + k];
+        }
+      }
     }
     return X;
   }
@@ -296,7 +309,15 @@ const RobotTouch = (() => {
     });
   }
   const rooms = (trees) => [
-    ...trees.filter((T) => T.n).map(boxOf),
+    ...trees
+      .filter((T) => T.n)
+      .map((T) => {
+        const o = boxOf(T);
+        let far = 0;
+        for (const b of T.bodies)
+          far = max(far, hypot(b.vx ?? 0, b.vy ?? 0) * 0.05);
+        return [o[0] - far, o[1] + far, o[2] - far, o[3] + far];
+      }),
     ...(before ? boxes : []),
   ];
   /** one body for the next T seconds: where it would go alone, and how it gives way */
@@ -550,5 +571,5 @@ const RobotTouch = (() => {
       }
     return out;
   }
-  return { mark, run, meets, shared, sight };
+  return { mark, run, meets, within, shared, sight };
 })();
