@@ -788,7 +788,29 @@ Other words for parts, for the search only, are in `also.js`.
 
 Every part was placed, run and compared with paper, area by area. New since then:
 
-**Circuits** (`circuit-modes.js`, `circuit-notes.js`; `check-circuits.mjs`, `check-circuits.cjs`)
+**Machines** (`contact.ts`, `engine.ts`, `program.ts`; `check-machines.mjs`, `check-machines-page.cjs`)
+
+- Dry friction holds exactly until what is asked of it passes μₛN, and the step is cut at the instant something stops or lets go. Its load N is Lagrange's equation for lifting the part straight off its surface, so it follows what swings on top. Example: **A block that rides on a shaking cart**.
+- Every force on a chosen part is an arrow with its name, and together they make m·a (to 10⁻¹⁵ on 11 examples; bodies in water are left out).
+- The accelerations are solved without loops, passing over what is always nothing: the exam cart's step takes 35 µs, not 55, and one with dry friction 17 µs, not 103.
+- A ball with a bounce of 0 lies still, and its energy adds up (`dampOf`).
+- The rows for Desmos write the same friction, its load and its effect on that load. In a real Desmos calculator they agree with the engine to between 6×10⁻⁶ and 3×10⁻⁵ m.
+
+**Interface** (`arrange.js`, `typing.js`; `check-interface.cjs`)
+
+- A number box takes units, commas, fractions, π and powers: `20 cm`, `5,2`, `π/6`. What it cannot read it refuses in words.
+- Line up, even gaps, turn and mirror as one, and lock. Keys R, M and L. Robots and linkages keep their shape when moved.
+- Undo brings back the sheet that an example or a file replaced. The empty sheet offers where to begin. The side panel can be made wider.
+
+**Levels** (`check-levels.cjs`)
+
+- Undo and redo on every level, values typed in the unit that is shown, and a speed and direction for every body in space.
+- Energy is kept where it was not: close protons, three products of one reaction, decay beside another nucleus. The quantum wave no longer comes back round the edge of its box.
+- 80 things put at random into space took 10 to 15 s, and now take 0.3 s. While a level lies over the builder, nothing under it is painted; the machines there go on, to the same last bit.
+
+**Circuits** (`circuit-modes.js`, `circuit-notes.js`; `check-circuits.mjs`, `check-circuits.cjs`, `check-sparse.mjs`)
+
+- The solver passes over what is nothing, and works out again only what changed. A ladder of 400 joints takes 200 times less arithmetic, a grid of 400 takes 26 times less. Small circuits gain 1.5 to 4 times. Against exact fractions, on resistances from 10⁻⁹ to 10⁹ Ω, it is right to 10⁻¹², where the old way was off by 8×10⁻⁴.
 
 - **How it answers in time**, in the Equations tab: each time constant and swing, what an alternating source feels (impedance, phase, rms current, mean power) and its current at every other frequency. All of it comes from the solver's own matrix.
 - The Live box says where the circuit's energy went, and in plain words what is wrong: a short circuit, two sources or two outputs that fight, an LED or lamp with too much current. A real one would burn out; here it is only said.
@@ -797,7 +819,7 @@ Every part was placed, run and compared with paper, area by area. New since then
 
 **Structures, water and gas** (`check-fluids.cjs`)
 
-- Forces at the supports of a chosen frame, with the turning force of a clamp. Bars, joints and trusses lie on soft blocks.
+- Forces at the supports of a chosen frame, with the turning force of a clamp. Bars, joints and trusses lie on soft blocks, whatever they weigh: the push is solved with the step, and touching never adds energy. Very heavy ones run in slow motion, and the page says so.
 - Tanks, tubs, the standpipe and the gas cylinder always stand upright.
 - The tunnel says how much of its height the body fills. A beat is only given when there is one.
 
@@ -816,6 +838,7 @@ Every part was placed, run and compared with paper, area by area. New since then
 
 - Sums follow Python: `7 // 2`, `-7 % 3`, and dividing by 0 stops on that line with a message. `time()` counts from the start of the program, and `bumped()` is the plate itself.
 - **Step** runs one line and only as much of the world as it takes. **Words** lists all that this robot knows. Each sensor block shows its value.
+- Robots put into each other part gently; they used to fly off at up to 114 m/s. What the cells give is found again as motion, height and heat: to 1 % for a rover, 1.7 % for the walker.
 - Blocks can be copied, given another “or if” and removed. A chosen robot shows its centre of mass, its weight and what the ground gives back.
 
 **Graphs and analysis** (`measure.js`, `chaos.js`; `check-measure.mjs`, `check-chaos.mjs`, `check-graphs-page.cjs`)
@@ -823,3 +846,11 @@ Every part was placed, run and compared with paper, area by area. New since then
 - **Fit** puts a line, parabola, exponential, sine or dying sine through what is shown, each number with its standard error. **Spectrum** shows its frequencies. **Copy** gives a table for Desmos or a spreadsheet: up to 500 rows, of which Desmos keeps 6 columns.
 - Cursors give the mean slope and the area between them.
 - **How far ahead can it be known?** runs two starts a ten-millionth apart and says how fast they part (the largest Lyapunov exponent, with its error), with a Poincaré section.
+
+**Beside the builder**, each a mock-up of its own, nothing of them in the builder yet:
+
+- `../equations-world/`: a typed equation, or a row from Desmos, becomes ground, wall, force, motion or a rate of change (`check-world.mjs`).
+- `../mechanics-3d/`: spinning bodies in space, from equations we derive ourselves and can copy (`check-derive.mjs`, `check-space.mjs`).
+- `../realistic-mode/`: materials that look like themselves, drawn by formula.
+
+**Known limits**: balls do not roll or spin in the machine engine. Block against block, and robots against blocks, still touch with a fixed stiffness. Motors joined to machines follow one step late. Precise mode is slow (about 30 s) when μₛ and μₖ differ.
