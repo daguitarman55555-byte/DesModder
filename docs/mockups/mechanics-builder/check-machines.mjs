@@ -603,5 +603,36 @@ for (const [name, props] of [
   is("dry friction in plain numbers, unlike the other", off, 0, 0);
   is("  of 20000 tries, with friction in", felt > 19000 ? 1 : felt, 1, 0);
 }
+// a ball let go above the ground: what it keeps of its speed, and that it then lies still
+for (const e of [0, 0.05, 0.2, 0.5]) {
+  const ball = part("ball", null, { m: 1, R: 0.1 }),
+    sys = E.derive(
+      structuredClone([part("ground", null, { y: 0, e }), ball]),
+      g,
+      { air: 0, wind: 0, collide: true }
+    ),
+    P = E.program(sys),
+    y = sys.coords.findIndex((c) => c.slot === "y"),
+    q = new Float64Array(2),
+    w = new Float64Array(2),
+    o = new Float64Array(3),
+    energy = () => (P.aux(q, w, o), o[0]);
+  q[y] = 1;
+  const E0 = energy();
+  let down = 0,
+    up = 0,
+    lost = 0,
+    moves = 0;
+  for (let i = 0; i < 6 * 2880; i++) {
+    lost += P.rk4(q, w, 1 / 2880)[1];
+    if (!up) down = Math.min(down, w[y]);
+    up = Math.max(up, w[y]);
+    if (i > 5 * 2880) moves = Math.max(moves, Math.abs(w[y]));
+  }
+  // a dead one keeps less than a fiftieth
+  is(`bounce ${e}: speed kept`, -up / down, e, 0.02);
+  is("  and then lies still, m/s", moves, 0, 1e-12);
+  is("  with its energy accounted for, J", energy() + lost, E0, 2e-5);
+}
 console.log(ok, "right,", bad, "wrong");
 process.exit(bad ? 1 : 0);

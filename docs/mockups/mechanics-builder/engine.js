@@ -107,6 +107,8 @@ var MechEngine = (() => {
     solved.set(e, a2);
     return a2;
   }
+  var dampOf = (e, v0, pen, omega) =>
+    Math.min(hitDamping(e) / Math.max(V_REST, v0), 8 / (omega * pen));
   var LYING = 1e-3;
   var V_REST = 0.05;
   function normal(A2, gap, rate, m2, e, v0, omega = OMEGA) {
@@ -114,7 +116,7 @@ var MechEngine = (() => {
       spring = A2.mul(A2.c(m2 * omega * omega), pen);
     let N = A2.mul(
       spring,
-      A2.sub(A2.c(1), A2.mul(A2.c(hitDamping(e) / Math.max(V_REST, v0)), rate))
+      A2.sub(A2.c(1), A2.mul(A2.c(dampOf(e, v0, A2.n(pen), omega)), rate))
     );
     if (A2.n(N) < 0) N = A2.c(0);
     return [
@@ -370,9 +372,7 @@ var MechEngine = (() => {
       }
       const pen = 0 - gap,
         spring = s.m * om * om * pen;
-      let N =
-        spring *
-        (1 - (hitDamping(s.hit?.e ?? s.e) / Math.max(V_REST, s.v0 ?? 0)) * vn);
+      let N = spring * (1 - dampOf(s.hit?.e ?? s.e, s.v0 ?? 0, pen, om) * vn);
       if (N < 0) N = 0;
       const most = s.mu * N,
         vs = most / (s.m * STICK) + 1e-6,

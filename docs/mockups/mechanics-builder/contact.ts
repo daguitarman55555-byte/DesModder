@@ -140,6 +140,13 @@ function findDamping(e: number): number {
   solved.set(e, a!);
   return a!;
 }
+/**
+ * How hard a hit is damped, D in N = k p (1 + D ṗ), for a hit that began at v0, now `pen` deep. The
+ * least bouncy would be damped without end, more than any step can follow. Eight times the contact's
+ * own frequency is enough: so damped, it goes back to where it lies without ever leaving.
+ */
+const dampOf = (e: number, v0: number, pen: number, omega: number) =>
+  Math.min(hitDamping(e) / Math.max(V_REST, v0), 8 / (omega * pen));
 /** a body this little inside another as the page opens lies on it: it was saved at rest, or put there */
 const LYING = 1e-3;
 /** below this speed a touch is resting, not a hit */
@@ -162,7 +169,7 @@ function normal<T>(
     spring = A.mul(A.c(m * omega * omega), pen);
   let N = A.mul(
     spring,
-    A.sub(A.c(1), A.mul(A.c(hitDamping(e) / Math.max(V_REST, v0)), rate))
+    A.sub(A.c(1), A.mul(A.c(dampOf(e, v0, A.n(pen), omega)), rate))
   );
   if (A.n(N) < 0) N = A.c(0); // it never pulls
   return [
@@ -457,9 +464,7 @@ export function contactNumbers(
     // as in normal() and rub()
     const pen = 0 - gap,
       spring = s.m * om * om * pen;
-    let N =
-      spring *
-      (1 - (hitDamping(s.hit?.e ?? s.e) / Math.max(V_REST, s.v0 ?? 0)) * vn);
+    let N = spring * (1 - dampOf(s.hit?.e ?? s.e, s.v0 ?? 0, pen, om) * vn);
     if (N < 0) N = 0;
     const most = s.mu * N,
       vs = most / (s.m * STICK) + 1e-6,

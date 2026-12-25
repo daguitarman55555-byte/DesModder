@@ -2133,9 +2133,9 @@ function drawScreen(c, S, X, Y, k, hx, hy) {
     s = (2 * hx * k - 0.8 * k) / Math.max(nx, ny),
     x0 = X - (s * nx) / 2,
     y0 = Y - (s * ny) / 2;
-  octx.fillStyle = "#101418";
+  octx.fillStyle = Look.own("#101418");
   octx.fillRect(x0, y0, s * nx, s * ny);
-  octx.fillStyle = "#ffd24a";
+  octx.fillStyle = Look.own("#ffd24a");
   if (S?.mem)
     for (let j = 0; j < ny; j++)
       for (let i = 0; i < nx; i++)
