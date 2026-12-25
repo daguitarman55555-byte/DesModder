@@ -53,7 +53,7 @@
       }
       #app {
         display: grid;
-        grid-template-columns: 1fr 384px;
+        grid-template-columns: minmax(0, 1fr) var(--side, 384px);
         flex: 1;
         min-height: 0;
       }
@@ -89,9 +89,12 @@
         color: #fff;
       }
       #levelbar .size {
-        color: #a0aec0;
+        color: var(--quiet);
         font-size: 11px;
         margin-left: 3px;
+      }
+      #levelbar button.on .size {
+        color: #cbd5e1;
       }
       #levelFrame {
         position: fixed;
@@ -107,11 +110,27 @@
         z-index: 50;
       }
       aside {
+        position: relative;
         display: flex;
         flex-direction: column;
         min-width: 0;
         min-height: 0;
         border-left: 1px solid var(--line);
+      }
+      /* pulled sideways, the panel gets wider: long equations need room */
+      #pgrip {
+        position: absolute;
+        inset: 0 auto 0 -5px;
+        width: 10px;
+        z-index: 7;
+        cursor: ew-resize;
+        touch-action: none;
+      }
+      #pgrip:hover,
+      #pgrip:focus-visible {
+        background: linear-gradient(var(--blue), var(--blue)) center / 3px 100%
+          no-repeat;
+        outline: 0;
       }
       #ptabs {
         display: flex;
@@ -352,7 +371,7 @@
         font-size: 12.5px;
       }
       #gallery .there small {
-        color: #718096;
+        color: var(--quiet);
       }
       #gallery .tiles {
         flex-wrap: wrap;
@@ -417,7 +436,7 @@
         font-size: 11px;
         text-transform: uppercase;
         letter-spacing: 0.06em;
-        color: #718096;
+        color: var(--quiet);
         margin: 14px 0 6px;
       }
       h2:first-child {
@@ -472,12 +491,9 @@
           flex: none;
         }
       }
-      #bar ~ #hint {
-        top: 62px;
-      }
       @media (max-width: 1100px) {
         #app {
-          grid-template-columns: 1fr 330px;
+          grid-template-columns: minmax(0, 1fr) var(--side, 330px);
         }
       }
       @media (max-width: 860px) {
@@ -488,6 +504,9 @@
         aside {
           border-left: 0;
           border-top: 1px solid var(--line);
+        }
+        #pgrip {
+          display: none;
         }
         #graph {
           min-width: 0;
@@ -549,11 +568,15 @@
         box-shadow: var(--lift);
       }
       .pop > div > label:not(.inline),
-      .pop > div > div > label {
+      .pop > div > div > label:not(.inline) {
         display: grid;
         grid-template-columns: 62px 78px 44px;
         gap: 8px;
         align-items: center;
+      }
+      .pop .layers {
+        display: grid;
+        gap: 5px;
       }
       .pop i {
         font-style: normal;
@@ -736,7 +759,7 @@
       }
       section > h3 small {
         font-weight: 400;
-        color: #718096;
+        color: var(--quiet);
       }
       .eq {
         overflow-x: auto;
@@ -813,7 +836,7 @@
         text-align: left;
       }
       .note {
-        color: #718096;
+        color: var(--quiet);
         font-size: 12px;
         margin: 4px 0;
       }
@@ -846,8 +869,16 @@
         white-space: pre-wrap;
       }
       table.props td.unit {
-        color: #718096;
+        color: var(--quiet);
         font-size: 12px;
+      }
+      #liveBox {
+        max-width: min(46%, 330px);
+      }
+      #live div {
+        white-space: pre-wrap;
+        padding-left: 9ch;
+        text-indent: -9ch;
       }
       .live {
         font-variant-numeric: tabular-nums;
@@ -1189,9 +1220,17 @@
         <div id="hint">
           Drag a bob, mass or cart to move it · click a part to edit it
         </div>
-        <div id="toast"></div>
+        <div id="toast" role="status"></div>
       </div>
       <aside id="side">
+        <div
+          id="pgrip"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Width of the panel"
+          title="Drag to make the panel wider; double-click for its usual width"
+          tabindex="0"
+        ></div>
         <div id="ptabs" role="tablist"></div>
         <div id="panel"></div>
       </aside>
@@ -1420,7 +1459,11 @@
         el.textContent = msg;
         el.classList.add("show");
         clearTimeout(toast.t);
-        toast.t = setTimeout(() => el.classList.remove("show"), 3200);
+        // long enough to be read
+        toast.t = setTimeout(
+          () => el.classList.remove("show"),
+          Math.max(3200, 60 * msg.length)
+        );
       };
       const byId = (id) => parts.find((p) => p.id === id);
       const defaults = (type) =>
@@ -1871,6 +1914,26 @@
       }
 
       // ------------------------------------------------------------ the frame
+      // the hints stand under the bar, however many rows it takes
+      let belowHint = 0;
+      {
+        const bar = document.getElementById("bar"),
+          hint = document.getElementById("hint"),
+          lay = () => {
+            const over = bar.parentNode.id === "graph";
+            hint.style.top = over
+              ? `${bar.offsetTop + bar.offsetHeight + 8}px`
+              : "";
+            belowHint = hint.offsetHeight
+              ? hint.offsetTop + hint.offsetHeight
+              : over
+                ? bar.offsetTop + bar.offsetHeight
+                : 0;
+          },
+          seen = new ResizeObserver(lay);
+        for (const e of [bar, hint, document.getElementById("graph")])
+          seen.observe(e);
+      }
       function drawFrame() {
         drawStamp++;
         const ex = [];
@@ -2079,14 +2142,19 @@
                 }
             }
             const mid = parts.some(
-              (q) => q.type === "motor" && q.parent === p.id
+              (q) =>
+                q.parent === p.id &&
+                (q.type === "motor" ||
+                  (isBob(q) &&
+                    Math.abs(q.props.ox ?? 0) < W / 4 &&
+                    Math.abs(q.props.oy ?? 0) < H / 2 + 0.01))
             );
             ex.push(
               label(
                 `mb-cartlbl-${p.id}`,
                 local(
                   p.id,
-                  // over the corner when a motor fills the middle
+                  // over the corner when a motor or a joint fills the middle
                   Rb || mid ? -W / 2 + (Rb ? 0.35 : 0.1) : 0,
                   Rb ? H / 2 - 0.3 : mid ? H / 2 + 0.17 : 0
                 ),
@@ -2597,36 +2665,33 @@
           liveRows = ex.filter(Boolean);
           return;
         }
-        const gx = l + (r - l) * 0.06,
-          gy = top - (top - view[2]) * 0.1;
+        // as long on the screen at every zoom, and under the line of hints
+        const k = (r - l) / (calcHost.clientWidth || 1),
+          gx = l + 46 * k,
+          gy = top - (belowHint + 14) * k,
+          gl = gy - 58 * k;
         ex.push(
           segs(
             "mb-g",
             [
               [
                 [gx, gy],
-                [gx, gy - 0.8],
+                [gx, gl],
               ],
               [
-                [gx, gy - 0.8],
-                [gx - 0.12, gy - 0.6],
+                [gx, gl],
+                [gx - 8 * k, gl + 14 * k],
               ],
               [
-                [gx, gy - 0.8],
-                [gx + 0.12, gy - 0.6],
+                [gx, gl],
+                [gx + 8 * k, gl + 14 * k],
               ],
             ],
             { lineWidth: 2 }
           )
         );
         ex.push(
-          label(
-            "mb-glbl",
-            [gx + (r - l) * 0.025, gy - 0.4],
-            "g",
-            "center",
-            "1.2"
-          )
+          label("mb-glbl", [gx + 20 * k, (gy + gl) / 2], "g", "center", "1.2")
         );
         liveRows = ex.filter(Boolean);
       }
@@ -2958,11 +3023,12 @@
 
       function renderProps(section) {
         if (!selected || !byId(selected)) {
+          if (!parts.length && !ckt.comps.length) return Side.start(section);
           section("Selected part").append(
             Object.assign(document.createElement("p"), {
               className: "note",
               textContent:
-                "Click a part on the graph to edit its size and properties.",
+                "Click a part on the graph to edit its size and properties. Shift+click takes more of them.",
             })
           );
           return;
@@ -3111,9 +3177,10 @@
         its.textContent = "Its equations";
         its.onclick = () => Eqs.open();
         buttons.append(its);
+        Arrange.lockButton(buttons);
         const del = document.createElement("button");
         del.textContent = "Delete part";
-        del.onclick = () => removePart(p.id);
+        del.onclick = () => Many.remove();
         buttons.append(del);
         s.append(buttons);
         if (isWet(p)) waterControls(p, s);
@@ -3134,8 +3201,9 @@
         rebuild();
         takeSnapshot();
       }
+      /** one part, or a list of them, with all that hangs on them */
       function removePart(id) {
-        const doomed = new Set([id]);
+        const doomed = new Set([id].flat());
         let grew = true;
         while (grew) {
           grew = false;
@@ -3845,6 +3913,11 @@
             return;
           const p = drag.part,
             m = toMath(e);
+          if (p.lock) {
+            if (!drag.told) toast("It is locked in its place. L unlocks it.");
+            drag.told = true;
+            return;
+          }
           if (Move.to(m, e.altKey)) {
             drag.moved = true;
             playing = false;
@@ -4475,6 +4548,29 @@
         for (const d of document.querySelectorAll(".pop[open]"))
           if (!d.contains(e.target)) d.open = false;
       });
+      // pressed on the sheet: the keys are the sheet's again, not those of the last button
+      calcHost.addEventListener(
+        "pointerdown",
+        () => {
+          const at = document.activeElement;
+          if (at?.matches("button, summary, .part")) at.blur();
+        },
+        true
+      );
+      // Escape puts a menu away first, and only then what is chosen
+      addEventListener(
+        "keydown",
+        (e) => {
+          const open = document.querySelector(".pop[open]");
+          if (e.key !== "Escape" || !open) return;
+          const at = document.activeElement,
+            head = open.querySelector("summary");
+          if (at !== head && open.contains(at)) head.focus();
+          open.open = false;
+          e.stopImmediatePropagation();
+        },
+        true
+      );
       const liveEl = document.getElementById("live"),
         coordsEl = document.getElementById("liveCoords");
       const GREEK = {
@@ -4689,7 +4785,15 @@
             coordsEl.lastElementChild.textContent = sys.coords
               .map((c, i) => `${plainName(c.q).padEnd(9)}${q[i].toFixed(3)}`)
               .join("\n");
-          liveEl.textContent = lines.join("\n");
+          // a line each, so that a long one wraps under its own words
+          if (liveEl.said !== lines.join()) {
+            liveEl.said = lines.join();
+            liveEl.replaceChildren(
+              ...lines.map((x) =>
+                Object.assign(document.createElement("div"), { textContent: x })
+              )
+            );
+          }
           waterReadout();
           circuitLive();
         }
@@ -4798,9 +4902,11 @@
     <script src="room.js"></script>
     <script src="joints.js"></script>
     <script src="move.js"></script>
+    <script src="arrange.js"></script>
     <script src="assemble.js"></script>
     <script src="../scale-levels/sandbox/save-check.js"></script>
     <script src="also.js"></script>
+    <script src="typing.js"></script>
     <script src="ease.js"></script>
     <script src="formula.js"></script>
     <script src="field-probe.js"></script>

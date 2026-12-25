@@ -105,28 +105,47 @@ window.Move = (() => {
     return null;
   }
 
-  /** what the chosen machines stand on; carts on one track go up and down together */
-  const roots = () => [
-    ...new Set(
-      Many.machines()
-        .map(rootOf)
-        .flatMap((p) => (flat(p) ? train(p) : [p]))
-    ),
-  ];
+  /** a spring from a cart to a wall: the wall is its own to move */
+  const walled = (p) => p.type === "spring" && !p.other;
+  /**
+   * What moves when the chosen machines do: what they stand on, and the walls that are chosen. Each
+   * with how much of the way sideways it goes: carts on one track go up and down together, and
+   * sideways only those that are chosen.
+   */
+  const roots = () => {
+    const own = new Set(
+      Many.machines().map((p) => (walled(p) ? p : rootOf(p)))
+    );
+    const all = new Set([...own].flatMap((p) => (flat(p) ? train(p) : [p])));
+    return [...all].filter((p) => !p.lock).map((p) => [p, own.has(p) ? 1 : 0]);
+  };
   /** the circuit parts that are chosen with them, and where they were */
   const along = () =>
-    Frames.withEnds(Many.comps()).map((c) => (Robots.lift(c), [c, c.x, c.y]));
+    Frames.withEnds(Many.comps())
+      .filter((c) => !c.lock)
+      .map((c) => (Robots.lift(c), [c, c.x, c.y]));
   /** a drag that began on a circuit part takes the machines along */
   function start(m) {
     d = { p: null, mates: roots(), comps: [], from: [m.x, m.y] };
     return true;
   }
+  /** false when the ground is in the way: then nothing has moved */
   function slide(m) {
-    const step = [m.x - d.from[0], m.y - d.from[1]];
-    d.from = [m.x, m.y];
-    for (const k of d.mates) shift(k, ...step);
+    const step = [m.x - d.from[0], m.y - d.from[1]],
+      was = [q.slice(), parts.map((p) => ({ ...p.props }))],
+      free = !underGround();
+    for (const [k, side] of d.mates) shift(k, side * step[0], step[1]);
     saveState();
     still();
+    if (free && underGround()) {
+      parts.forEach((p, i) => (p.props = was[1][i]));
+      q.set(was[0]);
+      saveState();
+      still();
+      return false;
+    }
+    d.from = [m.x, m.y];
+    return true;
   }
   function done() {
     d = null;
@@ -160,7 +179,7 @@ window.Move = (() => {
       comps:
         group.has(p.id) || (selected === p.id && ckt.sel.size) ? along() : [],
     };
-    if (d.comps.length && !d.mates.length) d.mates = [rootOf(p)];
+    if (d.comps.length && !d.mates.length) d.mates = [[rootOf(p), 1]];
     return s;
   }
   const still = () => (rebuild({ equations: false }), true);
@@ -185,6 +204,7 @@ window.Move = (() => {
       put(p, "x", q[coordIndex(p.id, "x")] + dx);
       put(p, "y", q[coordIndex(p.id, "y")] + dy);
     } else if (p.type === "ground") add("y", dy);
+    else if (walled(p)) add("d", dx);
     else if ("x0" in o)
       for (const [k, v] of [
         ["x0", dx],
@@ -203,6 +223,7 @@ window.Move = (() => {
   /** the pointer is at m: true when this part is ours to move */
   function to(m, alt) {
     if (!d) return false;
+    if (d.mates.length) return follow(m, alt); // slide looks after the ground itself
     const was = [q.slice(), parts.map((p) => ({ ...p.props }))],
       free = !underGround(),
       ours = follow(m, alt);
@@ -222,16 +243,21 @@ window.Move = (() => {
       o = p.props,
       r3 = (v) => +v.toFixed(3);
     if (d.mates.length) {
+      const by = [m.x - d.begun[0], m.y - d.begun[1]];
+      // with circuit parts all go by whole steps of the grid, and keep their places to each other
+      if (d.comps.some(([c]) => !Robots.isPiece(c))) {
+        by[0] = snap(by[0]);
+        by[1] = snap(by[1]);
+      }
+      if (!slide({ x: d.begun[0] + by[0], y: d.begun[1] + by[1] })) return true;
       for (const [c, x0, y0] of d.comps) {
-        const by = [m.x - d.begun[0], m.y - d.begun[1]],
-          to = Robots.isPiece(c) ? Robots.fine : snap;
+        const to = Robots.isPiece(c) ? Robots.fine : snap;
         c.x = to(x0 + by[0]);
         c.y = to(y0 + by[1]);
       }
       if (d.comps.some(([c]) => Frames.has(c)))
         Frames.wire(d.comps.some(([c]) => c.type !== "slope"));
       ckt.trees = null;
-      slide(m);
       return true;
     }
     if (p.type === "ground") {
@@ -407,13 +433,14 @@ window.Move = (() => {
   function nudge(dx, dy) {
     const was = q.slice(),
       list = roots();
-    const kept = list.map((p) => [p, { ...p.props }]);
+    const kept = list.map(([p]) => [p, { ...p.props }]);
     let any = false;
-    for (const p of list) any = shift(p, dx, dy) || any;
+    for (const [p, side] of list) any = shift(p, side * dx, dy) || any;
     if (!any) return false;
     if (underGround()) {
       for (const [p, o] of kept) p.props = o;
       q.set(was);
+      toast("The ground is in the way.");
       return true;
     }
     saveState();
@@ -422,7 +449,8 @@ window.Move = (() => {
     renderPanel();
     return true;
   }
-  let clip = null;
+  let clip = null,
+    named = new Map();
   function copy() {
     const ids = new Set(),
       from = chosen().filter((p) => p.type !== "ground");
@@ -465,6 +493,7 @@ window.Move = (() => {
       const id = `p${nextId++}`;
       as.set(c.id, id);
       const n = { ...c, id };
+      delete n.lock;
       if (c.parent) n.parent = re(c.parent);
       if (c.other) n.other = re(c.other);
       if (c.path) n.path = c.path.map((s) => ({ ...s, id: re(s.id) }));
@@ -472,11 +501,12 @@ window.Move = (() => {
     }
     for (const [k, v] of clip.state)
       if (as.has(held(k))) state[re(k)] = { ...v };
+    named = as;
     // one that hangs where the first one hangs is set beside it
     const fresh = [...as.values()].map(byId);
     rebuild({ equations: false });
     for (const p of fresh) {
-      if (!p.parent) shift(p, dx, dy);
+      if (!p.parent || walled(p)) shift(p, dx, dy);
       else if (!fresh.some((f) => f.id === held(p.parent)) && isBob(p))
         put(p, "th", q[coordIndex(p.id, "th")] + 0.35);
     }
@@ -499,6 +529,13 @@ window.Move = (() => {
     copy,
     paste,
     under,
+    shift,
+    rootOf,
+    walled,
+    /** the new names of what was pasted last, by the old ones */
+    get as() {
+      return named;
+    },
     get has() {
       return !!clip;
     },

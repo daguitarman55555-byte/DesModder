@@ -1225,7 +1225,10 @@ const Frames = (() => {
       );
       if (o) {
         merge(c, o);
-        ckt.sel = new Set([o.id]);
+        // one of many that were moved: the others stay chosen
+        if (ckt.sel.size < 2) ckt.sel.clear();
+        ckt.sel.delete(c.id);
+        ckt.sel.add(o.id);
       }
     }
     wire(!playing);
