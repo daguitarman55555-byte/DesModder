@@ -129,6 +129,7 @@
         const e = by[k];
         if (!e) return;
         if (!J.on.includes(e)) {
+          if (e.E.rough) e.E.runPreset(e.E.presets[0][1]);
           if (!J.mine) J.on = [];
           J.on.push(e);
           J.on.sort((p, q) => eng.indexOf(p) - eng.indexOf(q));

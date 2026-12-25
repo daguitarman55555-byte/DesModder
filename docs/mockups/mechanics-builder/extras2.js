@@ -530,21 +530,25 @@ function drawOverlay(dtSim) {
   if (!sys) return;
   const m = Chips.world(mapper());
   flowClock.t += dtSim;
+  // while another level lies over the sheet its machines go on, but nobody sees what is only painted
+  const seen = window.levelHidden?.() ?? true;
   try {
     Room.draw(m, dtSim);
-    paintRows(m, liveRows);
+    if (seen) paintRows(m, liveRows);
     sampleFlow(dtSim);
     Rig.draw(m, dtSim);
     for (const p of parts) if (p.pool > 0 && !Rig.owns(p)) drawPool(m, p);
-    if (layers.water) drawWater(m);
+    if (layers.water && seen) drawWater(m);
     drawLeaks(m);
-    drawBalls(m);
+    if (seen) drawBalls(m);
     drawDebris(m);
     Blasts.draw(m);
-    drawFields(m);
-    drawMotorFields(m);
+    if (seen) {
+      drawFields(m);
+      drawMotorFields(m);
+    }
     if (layers.current) drawCurrent(m, dtSim);
-    if (layers.forces) drawForces(m);
+    if (layers.forces && seen) drawForces(m);
     drawGhost(m, dtSim);
     drawCircuit(m, dtSim);
     drawBolt(m);

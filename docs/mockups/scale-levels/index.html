@@ -4140,9 +4140,17 @@
           B.runPreset = (f) => {
             Object.assign(B.o, JSON.parse(B.o0));
             B.view = view;
+            B.rough = false;
             f();
           };
+          // the gas takes half a second to come to rest in its trap: only when someone looks at it
+          const { relax } = B;
+          if (k === "cold") B.relax = () => {};
           B.runPreset(B.presets[0][1]);
+          if (k === "cold") {
+            B.relax = relax;
+            B.rough = true;
+          }
         }
       for (const k of Object.keys(SB)) if (SB[k].joint) SB[k].start();
       // the builder writes the same names and readings beside its vacuum chamber
