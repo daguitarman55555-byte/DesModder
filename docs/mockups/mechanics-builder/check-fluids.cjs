@@ -561,7 +561,120 @@ async function tunnel() {
   is("  and drag", cd, ...mid(1.33, 1.33 * fast * fast));
   is("at Re 30 its wake does not beat", wake(30)[0], 0, 0);
 }
-const PARTS = [structures, water, gas, together, tunnel];
+/** loads from light to very heavy on a soft block: carried, with every joule accounted for */
+async function loads(p) {
+  const s = await p.evaluate(() => {
+    const E = (B) => B.energy(g).reduce((a, b) => a + b),
+      /** how far a joint's rim is from the block: less than nothing if it is in it */
+      gap = (c, block) => {
+        const P = block.S.keys.map((k) => {
+            const o = Frames.net.at.get(k);
+            return [o.body.x1[2 * o.i], o.body.x1[2 * o.i + 1]];
+          }),
+          [x, y] = Frames.now(c);
+        let d = 1e9,
+          inside = false;
+        P.forEach(([ax, ay], k) => {
+          const [bx, by] = P[(k + 1) % P.length],
+            dx = bx - ax,
+            dy = by - ay;
+          if (ay > y !== by > y && x < ax + ((y - ay) / dy) * dx)
+            inside = !inside;
+          const w = Math.max(
+            0,
+            Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy))
+          );
+          d = Math.min(d, Math.hypot(ax + w * dx - x, ay + w * dy - y));
+        });
+        return (inside ? -d : d) - Frames.net.at.get(c.id).body.nodes[0].R;
+      },
+      /** joints a and b on a bar, over (or in) a block on the ground, for so long */
+      trial = (a, b, T, frame, tau) => {
+        const at = build([a, b], [["link", "a", "b"]]);
+        addComp("slope", 0, 0, { w: 5 });
+        // The loss is chosen so that the load comes to rest within the check: a heavier one bobs
+        // more slowly, and needs a longer delay for the same damping
+        const block = addComp("jelly", 0, 0.4, {
+          w: 1.6,
+          h: 0.75,
+          E: 80,
+          tau,
+        });
+        rewire();
+        const all = Frames.net.bodies.filter((B) => B.n || B.tris.length),
+          bar = Frames.net.bodies.find((B) => !B.tris.length),
+          soft = Frames.net.bodies.find((B) => B.tris.length),
+          sum = () => all.reduce((s, B) => s + E(B), 0),
+          first = sum(),
+          E0 = E(bar),
+          o = { most: 0, in: 0, low: 1e9, high: -1e9 };
+        for (let i = 0; i < T / frame; i++) {
+          Frames.step(frame);
+          o.most = Math.max(o.most, sum() - first);
+          o.in = Math.max(o.in, -gap(at.a, block), -gap(at.b, block));
+          if (i * frame > T - 1) {
+            const y = Frames.now(at.a)[1];
+            o.low = Math.min(o.low, y);
+            o.high = Math.max(o.high, y);
+          }
+        }
+        o.book = E(bar) - E0 - bar.Win + bar.Wloss;
+        o.took = -(bar.Win + soft.Win);
+        o.purse = bar.purse?.get(soft) ?? 0;
+        o.top = soft.x1.reduce((m, y, i) => (i & 1 ? Math.max(m, y) : m), -1e9);
+        return o;
+      },
+      over = (m, T, frame, tau) =>
+        trial(["a", -0.5, 1.03, { m }], ["b", 0.5, 1.03, { m }], T, frame, tau);
+    return {
+      m100: over(100, 5, 1 / 60, 40),
+      m1000: over(1000, 8, 1 / 240, 200),
+      // a held bar drawn right through the middle of a block
+      drawn: trial(
+        ["a", -1.4, 0.4, { on: "fixed" }],
+        ["b", 1.4, 0.4, { on: "fixed" }],
+        1.5,
+        1 / 60,
+        4
+      ),
+    };
+  });
+  for (const [m, o] of [
+    [100, s.m100],
+    [1000, s.m1000],
+  ]) {
+    is(
+      `two joints of ${m} kg on a block: deepest in it, m`,
+      Math.max(0, o.in),
+      0,
+      0.03
+    );
+    is("  in the last second they moved, m", o.high - o.low, 0, 0.01);
+    is("  they lie well off the ground, m", Math.min(o.low, 0.4), 0.4, 1e-9);
+    is("  energy above the start, J", o.most, 0, 1e-6);
+    is("  the bar's books are off by, J", o.book, 0, 1e-6);
+    is(
+      "  what one lost the other got, but for the rubbing, J",
+      o.took,
+      o.purse,
+      1e-6,
+      1
+    );
+  }
+  is(
+    "a bar drawn in a block: energy above the start, J",
+    s.drawn.most,
+    0,
+    1e-6
+  );
+  is(
+    "  the block is not thrown: its top, m",
+    Math.min(s.drawn.top, 0.8),
+    s.drawn.top,
+    0
+  );
+}
+const PARTS = [structures, water, gas, together, loads, tunnel];
 (async () => {
   const b = await puppeteer.launch({
     headless: true,

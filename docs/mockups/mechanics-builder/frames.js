@@ -634,42 +634,43 @@ const Frames = (() => {
     net.shared = Robots.leansOn(touching);
     const mine = new Set(net.shared),
       blocks = env.collide ? jellies().filter(([B]) => !mine.has(B)) : [],
-      // bars and joints that are at a block, and the blocks that something is at
-      on = blocks.length
-        ? net.bodies.filter(
-            (B) =>
-              B.n &&
-              !B.tris.length &&
-              !mine.has(B) &&
-              blocks.some((q) => near(q[2], boxOf(B)))
-          )
-        : [],
-      soft = blocks.filter(
-        (p) =>
-          blocks.some((q) => q !== p && near(p[2], q[2])) ||
-          on.some((B) => near(p[2], boxOf(B)))
-      ),
-      both = [...soft.map(([B]) => B), ...on];
-    if (both.length && !both.every(rests)) {
+      // Where there are soft blocks, all go by one clock: were one ahead of another when a frame
+      // runs out of time, it would pass through where the other has not yet come to
+      both = blocks.length ? net.bodies.filter((B) => B.n && !mine.has(B)) : [];
+    if (both.length) {
       let due = 0;
       for (const B of both) {
         B.E0 ??= B.energy(g).reduce((a, b) => a + b);
-        due = Math.max(due, (B.owe = (B.owe ?? 0) + dt));
+        due = Math.max(due, (B.owe ?? 0) + dt);
       }
-      const n = Math.max(1, Math.ceil(due * (on.length ? 480 : 240) - 1e-9));
-      for (let i = 0; i < n && !cut; i++) {
+      // what rests, and has nothing that moves beside it, is the same at any time
+      const still = new Set(both.filter(rests)),
+        box = new Map(both.map((B) => [B, boxOf(B)])),
+        up = both.filter((B) => !still.has(B));
+      for (let i = 0; i < up.length; i++)
+        for (const B of still)
+          if (near(box.get(B), box.get(up[i]))) {
+            still.delete(B);
+            up.push(B);
+          }
+      const soft = blocks.filter(([B]) => up.includes(B)),
+        on = up.filter((B) => !B.tris.length),
+        n = Math.max(1, Math.ceil(due * 240 - 1e-9)),
+        h = due / n;
+      for (let i = 0; i < n && !cut && up.length; i++) {
+        due = Math.max(0, due - h);
         push(soft);
-        if (on.length) lean(on, soft);
-        for (const B of both) {
-          const h = Math.min(due / n, B.owe);
-          if (h < 1e-9) continue;
-          B.owe -= h;
-          if (!B.bad && !B.step(h, W)) B.bad = true;
-          Scope.inner("frame", B.owe - ahead, B);
-        }
+        for (const B of on) B.ext = null; // last step's pushes are not this one's
+        lean(on, soft, up, h, W);
+        for (const B of up) Scope.inner("frame", due - ahead, B);
         cut = i < n - 1 && performance.now() - t0 > 14;
       }
-      for (const B of both) B.ext = null;
+      if (!up.length) due = 0;
+      for (const B of both) {
+        B.owe = due;
+        B.ext = null;
+        if (still.has(B)) Scope.inner("frame", due - ahead, B);
+      }
     }
     for (const B of net.bodies) {
       if (mine.has(B)) {
@@ -781,15 +782,10 @@ const Frames = (() => {
     const all = jellies();
     return all.filter((p) => all.some((q) => q !== p && near(p[2], q[2])));
   }
-  /**
-   * Joints, bars and ropes against soft blocks. Each joint, and points along each bar no further
-   * apart than the block's own corners, is pushed out by the nearest side, and pushes back on that
-   * side's two corners. How hard goes by the mass that a blow there would have to move.
-   */
-  function lean(frames, soft) {
-    const FIRM = 4 * STIFF, // twice as many steps as two blocks take: four times as firm
-      DAMP = 2 * LOSS;
-    for (const B of frames) (B.ext ??= new Float64Array(B.x1.length)).fill(0);
+  /** where joints and bars are at soft blocks: [bar's body, its two joints, how far along,
+   *  block's body, its two corners, how far along, the way out, the gap] */
+  function touches(frames, soft, h) {
+    const hits = [];
     for (const A of frames) {
       const X = A.x1,
         points = [];
@@ -809,24 +805,27 @@ const Frames = (() => {
           n = Math.min(80, Math.floor(l / 0.07));
         for (let i = 1; i < n; i++) points.push([s.a, s.b, i / n, s.wide / 2]);
       }
-      const light = (B, a, b, u) =>
-        (B.nodes[a].hold === 2 ? 0 : (1 - u) ** 2 / Math.max(1e-6, B.mass[a])) +
-        (B.nodes[b].hold === 2 || a === b
-          ? 0
-          : u ** 2 / Math.max(1e-6, B.mass[b]));
+      let far = 0;
+      for (const v of A.v) far = Math.max(far, Math.abs(v));
       for (const [B, ring, box] of soft) {
-        const Y = B.x1,
-          hits = [],
-          bar = new Map(),
-          side = new Map();
+        const Y = B.x1;
+        let quick = far;
+        for (const i of ring)
+          quick = Math.max(
+            quick,
+            Math.abs(B.v[2 * i]),
+            Math.abs(B.v[2 * i + 1])
+          );
+        const reach = 3 * h * (quick + 0.1);
         for (const [a, b, u, R] of points) {
           const x = (1 - u) * X[2 * a] + u * X[2 * b],
-            y = (1 - u) * X[2 * a + 1] + u * X[2 * b + 1];
+            y = (1 - u) * X[2 * a + 1] + u * X[2 * b + 1],
+            r = R + reach;
           if (
-            x < box[0] - R ||
-            x > box[1] + R ||
-            y < box[2] - R ||
-            y > box[3] + R
+            x < box[0] - r ||
+            x > box[1] + r ||
+            y < box[2] - r ||
+            y > box[3] + r
           )
             continue;
           let inside = false,
@@ -853,51 +852,231 @@ const Frames = (() => {
             if (!best || d < best[0]) best = [d, px, py, p, q, w];
           }
           const [d, px, py, p, q, w] = best;
-          if (d < 1e-9 || (!inside && d >= R)) continue;
-          const o = inside ? 1 / d : -1 / d,
-            key = [a * 1e5 + b, p * 1e5 + q];
-          bar.set(key[0], (bar.get(key[0]) ?? 0) + 1);
-          side.set(key[1], (side.get(key[1]) ?? 0) + 1);
+          if (d < 1e-9 || (!inside && d >= r)) continue;
+          const o = inside ? 1 / d : -1 / d;
           hits.push([
+            A,
             a,
             b,
             u,
+            B,
             p,
             q,
             w,
             px * o,
             py * o,
-            inside ? R + d : R - d,
-            key,
+            inside ? -R - d : d - R,
           ]);
+          // the block's own corners round a wide joint
+          if (!inside && a === b && R > 0.03)
+            for (const i of ring) {
+              const cx = x - Y[2 * i],
+                cy = y - Y[2 * i + 1],
+                c = Math.hypot(cx, cy);
+              if (c < r && (i !== p || w > 0) && (i !== q || w < 1))
+                hits.push([A, a, a, 0, B, i, i, 0, cx / c, cy / c, c - R]);
+            }
         }
-        for (const [a, b, u, p, q, w, nx, ny, deep, key] of hits) {
-          const m =
-              1 /
-              (bar.get(key[0]) * light(A, a, b, u) +
-                side.get(key[1]) * light(B, p, q, w) || Infinity),
-            at = (V, i, j, z, k) => (1 - z) * V[2 * i + k] + z * V[2 * j + k],
-            vx = at(A.v, a, b, u, 0) - at(B.v, p, q, w, 0),
-            vy = at(A.v, a, b, u, 1) - at(B.v, p, q, w, 1),
-            out = vx * nx + vy * ny;
-          // drawn inside one another, they part at a walk, not with a bang
-          if (deep > 0.06 && out > 0.5) continue;
-          const N = m * Math.max(0, FIRM * deep - DAMP * out),
-            vt = -vx * ny + vy * nx,
-            T = -Math.sign(vt) * Math.min(0.5 * N, m * DAMP * Math.abs(vt)),
-            fx = N * nx - T * ny,
-            fy = N * ny + T * nx;
-          for (const [E, i, z] of [
-            [A.ext, a, 1 - u],
-            [A.ext, b, u],
-            [B.ext, p, w - 1],
-            [B.ext, q, -w],
-          ]) {
-            E[2 * i] += z * fx;
-            E[2 * i + 1] += z * fy;
+      }
+    }
+    return hits;
+  }
+  /**
+   * A step of soft blocks and of the bars and joints that lie on them. Where they touch they may not
+   * come closer, and rub with μ = 0.5. The pushes that this takes are the unknowns: how each body
+   * gives way to them, its own stiffness and all it carries included, follows from the matrix that
+   * its step has just solved (the Schur complement). So any load is carried, on any block. The
+   * pushes are found by going round them until none asks for a change (projected Gauss and Seidel),
+   * the step is taken again with them, and what is still wrong is put right the same way.
+   */
+  function lean(frames, soft, all, h, W) {
+    const step = (B) => {
+        // bars alone ring faster than blocks do: two steps for one
+        const n = B.ext || B.n > 150 ? 1 : 2;
+        for (let i = 0; i < n; i++)
+          if (!B.bad && !B.step(h / n, W)) B.bad = true;
+      },
+      hits = frames.length
+        ? touches(
+            frames,
+            soft.filter(([B]) => all.includes(B)),
+            h
+          )
+        : [];
+    if (!hits.length) {
+      for (const B of frames) B.rubs = null;
+      return all.forEach(step);
+    }
+    const some = [...new Set(hits.flatMap((c) => [c[0], c[4]]))],
+      before = new Map(some.map((B) => [B, [B.remember(), B.ext?.slice()]])),
+      // each touch as numbers on the joints it is at: across the side, then along it
+      rows = [];
+    for (const [A, a, b, u, B, p, q, w, nx, ny, gap] of hits)
+      for (const [x, y] of [
+        [nx, ny],
+        [-ny, nx],
+      ])
+        rows.push({
+          on: [
+            [A, a, 1 - u, x, y],
+            [A, b, u, x, y],
+            [B, p, w - 1, x, y],
+            [B, q, -w, x, y],
+          ].filter((e) => e[2]),
+          gap,
+          P: 0,
+          key: `${a},${b},${u.toFixed(3)}`,
+          A,
+          B,
+        });
+    const speed = (r) =>
+      r.on.reduce(
+        (s, [B, i, z, x, y]) => s + z * (x * B.v[2 * i] + y * B.v[2 * i + 1]),
+        0
+      );
+    for (let k = 0; k < rows.length; k += 2) {
+      const r = rows[k],
+        // what the last step ended with is a good guess
+        old = r.A.rubs?.get(r.B)?.get(r.key);
+      r.was = speed(r);
+      rows[k + 1].was = speed(rows[k + 1]);
+      if (old && r.gap < 1e-3) [r.P, rows[k + 1].P] = old;
+      // Not closer than touching at the end of the step, and never thrown back: at rest at most
+      r.least = Math.min(0, (-2 * Math.max(0, r.gap)) / h - r.was);
+    }
+    // Sunk in by what a blow took to stop, it is let out again slowly, with energy that touching
+    // has taken before and no other: what was drawn inside a block stays where it was drawn
+    const lift = new Map();
+    for (let k = 0; k < rows.length; k += 2) {
+      const r = rows[k],
+        purse = (r.A.purse ??= new WeakMap()).get(r.B) ?? 0;
+      if (r.gap < -1e-3 && r.P > 0 && purse > 0 && Math.abs(r.was) < 0.02)
+        lift.set(r, Math.min(0.01, (0.1 * (-r.gap - 1e-3)) / h));
+    }
+    let need = 0;
+    for (const [r, v] of lift) need += (r.P * v) / 2;
+    for (const [r, v] of lift)
+      r.least =
+        v * Math.min(1, (0.5 * r.A.purse.get(r.B)) / Math.max(need, 1e-12));
+    const load = () => {
+      for (const B of some) {
+        const e = before.get(B)[1];
+        B.ext ??= new Float64Array(B.x1.length);
+        if (e) B.ext.set(e);
+        else B.ext.fill(0);
+      }
+      for (const r of rows)
+        if (r.P)
+          for (const [B, i, z, x, y] of r.on) {
+            B.ext[2 * i] += (r.P * z * x) / h;
+            B.ext[2 * i + 1] += (r.P * z * y) / h;
+          }
+    };
+    load();
+    all.forEach(step);
+    if (some.some((B) => B.bad)) return;
+    const n = rows.length,
+      G = new Float64Array(n * n);
+    let known = false;
+    for (let round = 0; round < 6; round++) {
+      const now = rows.map(speed);
+      let wrong = 0;
+      for (let k = 0; k < n; k += 2) {
+        const r = rows[k],
+          off = r.least - now[k];
+        wrong = Math.max(wrong, r.P > 0 ? Math.abs(off) : off);
+        // rubbing less than it may, it must have come to rest
+        const t = rows[k + 1],
+          cap = 0.5 * r.P,
+          v = now[k + 1];
+        if (t.P < cap) wrong = Math.max(wrong, Math.min(0, -t.was) - v);
+        if (t.P > -cap) wrong = Math.max(wrong, v - Math.max(0, -t.was));
+        if (Math.abs(t.P) > cap * (1 + 1e-6)) wrong = 1;
+      }
+      if (wrong < 3e-6) break;
+      if (!known) {
+        known = true;
+        // how each gives way to each
+        G.fill(0);
+        for (const B of some) {
+          const mine = rows
+              .map((r, k) => [k, r.on.filter((e) => e[0] === B)])
+              .filter((e) => e[1].length),
+            list = [...new Set(mine.flatMap((e) => e[1].map((o) => o[1])))],
+            at = new Map(list.map((i, k) => [i, k])),
+            m = 2 * list.length,
+            C = B.yields(list);
+          for (const [k, on] of mine) {
+            const to = new Float64Array(m);
+            for (const [, i, z, x, y] of on) {
+              const c = 2 * at.get(i);
+              for (let o = 0; o < m; o++)
+                to[o] += z * (x * C[o * m + c] + y * C[o * m + c + 1]);
+            }
+            for (const [j, un] of mine)
+              for (const [, i, z, x, y] of un) {
+                const c = 2 * at.get(i);
+                G[j * n + k] += z * (x * to[c] + y * to[c + 1]);
+              }
           }
         }
       }
+      const P0 = rows.map((r) => r.P);
+      let top = 0;
+      for (let k = 0; k < n; k++) top = Math.max(top, G[k * n + k]);
+      if (!(top > 0)) break;
+      const eps = 1e-9 * top;
+      for (let it = 0; it < 200; it++) {
+        let most = 0;
+        for (let k = 0; k < n; k++) {
+          const r = rows[k];
+          let v = now[k] - G[k * n + k] * P0[k];
+          for (let j = 0; j < n; j++)
+            if (j !== k) v += G[k * n + j] * (rows[j].P - P0[j]);
+          // v is how it would go without this push. Rubbing brings it to rest, or no further
+          // back than it came: so on the whole step it can only take energy
+          const cap = k & 1 ? 0.5 * rows[k - 1].P : Infinity,
+            goal =
+              k & 1
+                ? Math.max(
+                    Math.min(0, -r.was),
+                    Math.min(Math.max(0, -r.was), v)
+                  )
+                : r.least,
+            P = Math.min(
+              cap,
+              Math.max(k & 1 ? -cap : 0, (goal - v) / (G[k * n + k] + eps))
+            );
+          most = Math.max(most, Math.abs(P - r.P) * G[k * n + k]);
+          r.P = P;
+        }
+        if (most < 1e-7) break;
+      }
+      if (rows.every((r, k) => Math.abs(r.P - P0[k]) * top < 3e-6)) break;
+      for (const B of some) B.recall(before.get(B)[0]);
+      load();
+      some.forEach(step);
+      if (some.some((B) => B.bad)) return;
+    }
+    // what touching took from them goes in the purse
+    for (const A of frames) A.rubs = null;
+    for (let k = 0; k < n; k += 2) {
+      const r = rows[k],
+        t = rows[k + 1];
+      let U = 0;
+      for (const e of [r, t])
+        for (const [B, i, z, x, y] of e.on) {
+          const x0 = before.get(B)[0].x;
+          U +=
+            ((e.P * z) / h) *
+            (x * (B.x1[2 * i] - x0[2 * i]) +
+              y * (B.x1[2 * i + 1] - x0[2 * i + 1]));
+        }
+      r.A.purse.set(r.B, (r.A.purse.get(r.B) ?? 0) - U);
+      if (!r.P) continue;
+      const kept = (r.A.rubs ??= new Map());
+      if (!kept.has(r.B)) kept.set(r.B, new Map());
+      kept.get(r.B).set(r.key, [r.P, t.P]);
     }
   }
   /** a corner that is inside another block is pushed out of its nearest side, and rubs */
