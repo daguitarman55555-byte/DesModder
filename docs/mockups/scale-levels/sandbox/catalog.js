@@ -337,6 +337,7 @@ SB.more = (() => {
         const r = Math.max(Math.hypot(x, y), f.R * 0.02);
         return [0, (-f.K * x) / (r * r), (-f.K * y) / (r * r)];
       },
+      core: (f) => f.R * 0.02, // steps shrink toward the middle, down to here
       make: (L) => ({ R: L * 0.2, K: 2000 }),
       knobs: (f, L) => [
         knob(f, "strength $rE$", "K", -1e5, 1e5, "V"),
@@ -417,6 +418,7 @@ SB.more = (() => {
           k = (2 * KC * f.lam) / r2;
         return [0, k * x, k * y];
       },
+      core: (f) => f.R * 0.01,
       make: (L) => ({ R: L * 0.3, lam: 1e-8 }),
       knobs: (f, L) => [
         knob(f, "charge on each metre", "lam", -1e-6, 1e-6, "C/m"),
@@ -497,6 +499,27 @@ SB.more = (() => {
         const q = mom(K) / pp;
         p.px *= q;
         p.py *= q;
+      },
+      /** how far a particle of species S and momentum p0 gets, m: Simpson's rule for dK/S over ln K */
+      range: (f, S, p0) => {
+        const mc = S.m * C,
+          mom = (K) => Math.sqrt(K * K + 2 * K * mc * C) / C,
+          K1 = (p0 * p0) / (S.m * (Math.sqrt(1 + (p0 / mc) ** 2) + 1)),
+          K0 = 500 * QE,
+          n = 200,
+          u = Math.log(K1 / K0) / n;
+        if (!(u > 0)) return 1e-12;
+        let sum = 0;
+        for (let i = 0; i <= n; i++) {
+          const K = K0 * Math.exp(i * u),
+            { S: loss } = bethe(
+              { m: S.m, q: S.q, px: mom(K), py: 0 },
+              MATTER[f.mat]
+            );
+          sum += ((i % n ? (i % 2 ? 4 : 2) : 1) * K) / loss;
+        }
+        const r = (sum * u) / 3;
+        return r < 1000 ? r : 0;
       },
       make: (L) => ({ w: L * 0.4, h: L * 0.3, mat: "air" }),
       knobs: (f) => [

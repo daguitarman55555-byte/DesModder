@@ -1,0 +1,587 @@
+// Bars, beams, soft blocks, water, gas and wind on the sheet, each against a formula on paper.
+// The parts are put on an empty sheet and run by the page's own code.
+//   node docs/mockups/mechanics-builder/check-fluids.cjs http://localhost:8766/
+const puppeteer = require("puppeteer");
+const base = process.argv[2] ?? "http://localhost:8766/";
+let ok = 0,
+  bad = 0;
+const is = (name, seen, answer, within, size = Math.abs(answer) || 1) => {
+  const off = Math.abs(seen - answer) / size,
+    right = off <= within;
+  if (right) ok++;
+  else bad++;
+  console.log(
+    right ? "ok " : "BAD",
+    `${name}: ${+(+seen).toPrecision(7)}, answer ${+(+answer).toPrecision(7)}, off ${off.toExponential(1)}`
+  );
+};
+/** what the page needs to build a frame by name and let it come to rest */
+const tools = () => {
+  playing = false;
+  window.area = (d) => Math.PI * (d / 2000) ** 2;
+  window.second = (d) => (Math.PI * (d / 2000) ** 4) / 4;
+  window.build = (joints, sticks) => {
+    emptyPlane();
+    env.air = env.wind = 0;
+    const at = {};
+    for (const [k, x, y, p = {}] of joints) at[k] = addComp("joint", x, y, p);
+    for (const [t, a, b, p = {}] of sticks)
+      at[a + b] = addComp(t, 0, 0, p, { a: at[a].id, b: at[b].id });
+    rewire();
+    return at;
+  };
+  window.rest = () => {
+    for (const B of Frames.net.bodies) {
+      B.settle({ g });
+      for (const s of B.sticks) s.L1 = undefined;
+      B.v.fill(0);
+      for (let i = 0; i < 4; i++) B.step(1 / 480, { g, floors: [] });
+      B.calm = 0;
+    }
+    Frames.step(1 / 480);
+  };
+  window.held = (c) => {
+    const o = Frames.net.at.get(c.id);
+    return o.body.support(o.i, g);
+  };
+};
+async function structures(p) {
+  const s = await p.evaluate(() => {
+    const out = {},
+      clamp = { hold: "pin", stiff: true };
+    {
+      const L = 2,
+        d = 30,
+        F = 0.5 * g,
+        w = 7850 * area(d) * g,
+        at = build(
+          [
+            ["a", 0, 0, clamp],
+            ["b", L, 0, { m: 0.5 }],
+          ],
+          [["beam", "a", "b", { d, safe: true }]]
+        );
+      rest();
+      const M = F * L + (w * L * L) / 2;
+      out.sag = [
+        -Frames.now(at.b)[1],
+        (F * L ** 3) / 3 / (2e11 * second(d)) +
+          (w * L ** 4) / 8 / (2e11 * second(d)),
+      ];
+      out.clamp = [held(at.a)[1], F + w * L];
+      out.turn = [held(at.a)[2], M];
+      out.load = [at.ab.S.load, (M * d) / 2000 / second(d) / 4e8];
+      out.ways = Frames.bodyOf(at.a).freedom();
+    }
+    {
+      // concrete: what counts is the face that is pulled, though the column is pushed as a whole
+      const d = 60,
+        k = { d, mat: "concrete", safe: true },
+        at = build(
+          [
+            ["a", 0, 0, clamp],
+            ["b", 0, 1, { stiff: true }],
+            ["c", 0.3, 1, { m: 40 }],
+          ],
+          [
+            ["link", "a", "b", k],
+            ["link", "b", "c", k],
+          ]
+        );
+      rest();
+      const m = 2400 * area(d) * g,
+        M = 40 * g * 0.3 + (m * 0.3 * 0.3) / 2,
+        N = 40 * g + m * 1.3;
+      out.face = [
+        at.ab.S.load,
+        ((M * d) / 2000 / second(d) - N / area(d)) / 3e6,
+      ];
+    }
+    {
+      const at = build(
+          [
+            ["a", 0, 0, clamp],
+            ["b", 0, 2, { stiff: true }],
+            ["c", 2, 2, { stiff: true }],
+            ["d", 2, 0, clamp],
+          ],
+          [
+            ["link", "a", "b"],
+            ["link", "b", "c"],
+            ["link", "c", "d"],
+          ]
+        ),
+        f = Frames.bodyOf(at.a).freedom();
+      out.portal = [f.ways, f.spare];
+    }
+    {
+      const at = build(
+          [
+            ["a", -1, 0, { hold: "pin" }],
+            ["b", 1, 0, { hold: "slide", ang: 0 }],
+            ["c", 0, 1, { m: 1000 }],
+          ],
+          [
+            ["link", "a", "c", { d: 40 }],
+            ["link", "b", "c", { d: 40 }],
+            ["link", "a", "b", { d: 40 }],
+          ]
+        ),
+        bar = 7850 * area(40) * g;
+      rest();
+      const N = (c) => Frames.net.of.get(c.id)[0][1].N;
+      // half of every bar's weight stands at each of its ends
+      out.push = [-N(at.ac), (1000 * g + bar * Math.SQRT2) / Math.SQRT2];
+      out.pull = [N(at.ab), (1000 * g + bar * Math.SQRT2) / 2];
+      out.rail = [held(at.b)[1], (1000 * g + bar * (2 + 2 * Math.SQRT2)) / 2];
+    }
+    {
+      // a level bar let go about one end: its pivot carries mg/4 at first, 5mg/2 at the bottom
+      const at = build(
+          [
+            ["a", 0, 0, { hold: "pin" }],
+            ["b", 1, 0],
+          ],
+          [["link", "a", "b", { d: 20 }]]
+        ),
+        B = Frames.bodyOf(at.a),
+        k = 2 * Frames.net.at.get(at.b.id).i,
+        mg = 7850 * area(20) * g;
+      B.step(1e-4, { g });
+      out.go = [held(at.a)[1] / mg, 0.25];
+      for (let i = 0; i < 20000 && B.x1[k] > 0; i++) B.step(1 / 5000, { g });
+      out.low = [held(at.a)[1] / mg, 2.5];
+    }
+    const soft = (o) => {
+      emptyPlane();
+      env.air = env.wind = 0;
+      const c = addComp("jelly", 0, 0, o);
+      rewire();
+      return [c, Frames.bodyOf(c)];
+    };
+    {
+      const [, B] = soft({ w: 3, h: 0.3, E: 1000, nu: 0 }),
+        real = (x) => Math.sqrt(x) / 2 / Math.PI,
+        few = B.lowest(5).list.map((x) => x.w2),
+        all = B.tones().slice(0, few.length);
+      out.free = [
+        real(few.find((x) => x > 1)),
+        ((4.73004 ** 2 / 2 / Math.PI) * Math.sqrt((1e3 * 0.3 ** 2) / 12)) / 9,
+      ];
+      out.same = Math.max(
+        ...few.map((x, i) => (x > 1 ? Math.abs(x / all[i] - 1) : 0))
+      );
+    }
+    {
+      const [, B] = soft({ w: 0.25, h: 1, E: 1000, nu: 0, held: true });
+      const ok = B.settle({ g }),
+        y = Math.min(...B.x1.filter((_, i) => i % 2));
+      out.hang = [ok ? -0.5 - y : NaN, (1000 * g) / 2e6];
+    }
+    return out;
+  });
+  is("a clamped steel beam: its end sags, m", ...s.sag, 0.01);
+  is("  its clamp carries, N", ...s.clamp, 1e-6);
+  is("  and holds it against turning with, N·m", ...s.turn, 1e-3);
+  is("  the share of its strength that takes: Mr/I", ...s.load, 1e-3);
+  is("  ways it can move", s.ways.ways, 0, 0);
+  is("  and conditions too many", s.ways.spare, 0, 0);
+  is("a concrete post under a side load: its pulled face", ...s.face, 0.02);
+  is("a portal clamped at both feet: ways", s.portal[0], 0, 0);
+  is("  and conditions too many", s.portal[1], 3, 0);
+  is("a triangle of bars: the slanted ones are pushed, N", ...s.push, 1e-4);
+  is("  the level one is pulled, N", ...s.pull, 1e-4);
+  is("  and the rail carries, N", ...s.rail, 1e-4);
+  is("a level bar let go: its pivot carries, of its weight", ...s.go, 1e-3);
+  is("  and at the bottom", ...s.low, 1e-3);
+  is("a soft bar that floats rings at, Hz", ...s.free, 0.05);
+  is("  its few lowest tones are those of all", s.same, 0, 1e-6);
+  is("a soft bar hung by its top grows by, m", ...s.hang, 0.01);
+}
+async function water(p) {
+  const s = await p.evaluate(() => {
+    const out = {},
+      R = Hydro.RHO,
+      lay = (list, wires) => {
+        emptyPlane();
+        ckt.drops.length = 0;
+        const at = drawing(list, wires);
+        rewire();
+        return at;
+      },
+      run = (T, h = 0.004) => {
+        for (let t = 0; t < T - 1e-9; t += h) Hydro.step(h);
+      },
+      /** all the water there is: in tanks, tubes and lifts, and on its way out */
+      all = () => {
+        let m = ckt.drops.reduce((a, d) => a + d.kg, 0);
+        for (const c of ckt.comps) {
+          const S = c.S?.w;
+          if (!S) continue;
+          if (c.type === "wtank") m += Hydro.tankOf(c).S.V * R;
+          if (c.type === "standpipe")
+            m += (S.h ?? 0) * Hydro.round(c.props.D) * R;
+          if (c.type === "jack") m += (S.x ?? 0) * Hydro.round(c.props.D) * R;
+          if (c.type === "nozzle") m += S.kg ?? 0;
+        }
+        return m;
+      };
+    {
+      // a nozzle as wide as the hose: half of ½ρv² to get in, 0.04 in the nozzle, all of it going out
+      const at = lay(
+        [
+          ["t", "wtank", 0, 10, { w: 4, h: 4, full: 50, deep: 50, D: 20 }],
+          ["n", "nozzle", 6, 0, { D: 20 }],
+        ],
+        [["t.1", "n"]]
+      );
+      run(0.1);
+      out.jet = [
+        at.n.S.w.Q / Hydro.round(20),
+        Math.sqrt((2 * g * (Hydro.tankOf(at.t).top - at.n.y)) / 1.54),
+      ];
+    }
+    {
+      const at = lay(
+        [
+          ["t", "wtank", 0, 10, { w: 4, h: 4, full: 50, deep: 0.05, D: 80 }],
+          ["n", "nozzle", 6, 0, { D: 60 }],
+        ],
+        [["t.1", "n"]]
+      );
+      Hydro.tankOf(at.t);
+      const m = all();
+      run(3);
+      out.dry = [all(), m];
+      out.left = Hydro.tankOf(at.t).S.V * R;
+    }
+    {
+      const at = lay(
+        [
+          ["m", "main", 0, 0, { p: 500, D: 100 }],
+          ["a", "jack", 6, 3, { D: 50, M: 1, c: 1, stroke: 0.2 }],
+        ],
+        [["m", "a"]]
+      );
+      let V = 0;
+      for (let i = 0; i < 500; i++) {
+        Hydro.step(0.004);
+        V += at.a.S.w.Q * 0.004;
+      }
+      out.lift = [V * 1e6, 0.2 * Hydro.round(50) * 1e6];
+    }
+    {
+      // two open tubes joined below: ω² = 2g over the length of all the water that moves
+      const at = lay(
+        [
+          ["a", "standpipe", -4, 0, { D: 20, tall: 3 }],
+          ["p", "pipe", 0, -2, { L: 4, D: 20 }],
+          ["b", "standpipe", 4, 0, { D: 20, tall: 3 }],
+        ],
+        [
+          ["a", "p.0"],
+          ["p.1", "b"],
+        ]
+      );
+      at.a.S.w.h = 1.2;
+      at.b.S.w.h = 0.8;
+      const up = [];
+      let was = 1;
+      for (let t = 0; t < 8; t += 0.001) {
+        Hydro.step(0.001);
+        const y = at.a.S.w.h - at.b.S.w.h;
+        if (was < 0 && y >= 0) up.push(t);
+        was = y;
+      }
+      out.swing = [up[1] - up[0], 2 * Math.PI * Math.sqrt(6 / 2 / g)];
+    }
+    {
+      // a hose from an intake that hangs above the water: nothing comes
+      const at = lay(
+        [
+          ["u", "tub", 0, -9, { w: 6, h: 4, full: 20, deep: 10 }],
+          ["i", "intake", 0, -9.8, { D: 20 }],
+          ["n", "nozzle", 8, -14, { D: 15 }],
+        ],
+        [["i", "n"]]
+      );
+      run(2);
+      out.air = all();
+    }
+    {
+      const spout = (h) => {
+        const at = lay([["t", "wtank", 0, 0, { w: 3, h }]], []);
+        return (Hydro.tankOf(at.t).y0 - pinAt(at.t, 0)[1]) / ckt.u;
+      };
+      out.spout = [1, 3, 5, 9].every((h) => spout(h) > 0 && spout(h) <= 1);
+    }
+    {
+      // nets joined at random: every joint must balance, and no water come or go
+      let seed = 11;
+      const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647,
+        one = (l) => l[Math.floor(rnd() * l.length)];
+      out.off = out.lost = 0;
+      for (let k = 0; k < 60; k++) {
+        emptyPlane();
+        ckt.drops.length = 0;
+        const pins = [];
+        for (let i = 0, n = 3 + Math.floor(rnd() * 8); i < n; i++) {
+          const t = one(
+              "wtank pipe valve checkv venturi standpipe nozzle jack flowm pgauge pipe wtank".split(
+                " "
+              )
+            ),
+            o = {
+              D: one([2, 15, 25, 60, 200]),
+              open: one([0, 5, 50, 100]),
+              full: rnd() * 100,
+              deep: one([0.01, 0.3, 3]),
+              stroke: 0.4,
+              M: rnd() * 50,
+              tall: 1 + rnd() * 2,
+              L: one([0.1, 3, 50]),
+              D1: 50,
+              D2: 5 + rnd() * 40,
+            },
+            c = addComp(
+              t,
+              (i % 4) * 10 * ckt.u,
+              (Math.floor(rnd() * 16) - 8) * ckt.u,
+              Object.fromEntries(
+                Object.entries(o).filter(([q]) => Circuit.PARTS[t].props[q])
+              )
+            );
+          Circuit.pinsOf(c).forEach((_, q) => pins.push([c, q]));
+        }
+        for (let i = 0; i < pins.length * 0.9; i++) {
+          const a = one(pins),
+            b = one(pins);
+          if (a[0] !== b[0]) addWire(a, b);
+        }
+        rewire();
+        const m = all();
+        for (let i = 0; i < 300; i++) {
+          Hydro.step(0.004);
+          out.off = Math.max(out.off, Hydro.net.err);
+        }
+        out.lost = Math.max(out.lost, Math.abs(all() - m));
+      }
+    }
+    return out;
+  });
+  is("a jet as wide as its hose leaves at, m/s", ...s.jet, 1e-3);
+  is("a tank that runs dry: all its water is somewhere, kg", ...s.dry, 1e-5);
+  is("  and none is left in it", s.left, 0, 0.01);
+  is("a lift rises to its stop: water taken, cm³", ...s.lift, 1e-3);
+  is("two open tubes joined below swing in, s", ...s.swing, 5e-3);
+  is("an intake above the water gives, kg", s.air, 0, 1e-3);
+  is("a tank's spouts are under its floor", s.spout ? 1 : 0, 1, 0);
+  is("60 nets joined at random: a joint is off by, m³/s", s.off, 0, 1e-5);
+  is("  water that came or went, kg", s.lost, 0, 2e-3);
+}
+async function gas(p) {
+  const s = await p.evaluate(() => {
+    const out = {},
+      G = GasCylinder,
+      o = { n: 10, load: 1, rad: 3, leak: 0, c: 6 },
+      Ar = [["Ar", 1]],
+      run = (k, S, T, h = 5e-4, mix = Ar) => {
+        for (let i = 0; i < Math.round(T / h); i++) G.step(S, k, mix, 0, g, h);
+        return S;
+      };
+    {
+      // helium squeezed to half by hand: T V^(2/3) stays, but for the little its molecules' room does
+      const S = run(o, { x: 0.08, v: 0, T: 293.15, hand: 0.04 }, 2, 5e-4, [
+        ["He", 1],
+      ]);
+      out.squeeze = [S.T, 293.15 * (0.08 / S.x) ** (2 / 3)];
+    }
+    {
+      // Rüchardt's experiment: the piston bobs on the gas, ω² = γPA/(Mx)
+      const k = { ...o, c: 0, load: 5 },
+        x = G.rest(k, Ar, 293.15, g),
+        S = { x: x * 1.002, v: 0, T: 293.15 },
+        up = [];
+      let was = 1;
+      for (let i = 0; i < 30000; i++) {
+        G.step(S, k, Ar, 0, g, 1e-5);
+        if (was < 0 && S.v >= 0) up.push(i * 1e-5);
+        was = S.v;
+      }
+      const P = G.P0 + (5 * g) / G.area(k);
+      out.bob = [
+        up[1] - up[0],
+        2 * Math.PI * Math.sqrt((5 * x) / ((5 / 3) * P * G.area(k))),
+      ];
+    }
+    {
+      // a light piston in thick oil: far quicker than the step
+      const k = { ...o, c: 100, load: 0.01 },
+        S = run(k, { x: 0.1, v: 0, T: 293.15 }, 3),
+        // the gas is squeezed with no heat, P V^(5/3), until the push is even; the oil keeps its own
+        P = G.P0 + (0.01 * g) / G.area(k),
+        x = 0.1 * ((0.01 * G.R * 293.15) / (0.1 * G.area(k)) / P) ** 0.6;
+      out.stiff = [S.x, x];
+    }
+    {
+      // far too little gas: the piston lies on its lower stop, and that warms nothing
+      const k = { ...o, n: 0.1 },
+        S = { x: 0.0021, v: 0, T: 293.15 };
+      run(k, S, 0.1);
+      const T = S.T;
+      run(k, S, 2);
+      out.stop = [S.T, T];
+      out.once = [T, 293.15 * (0.0021 / 0.002) ** (2 / 3)];
+    }
+    return out;
+  });
+  is("helium squeezed to half: T, K", ...s.squeeze, 1e-3);
+  is("a piston bobs on argon in, s", ...s.bob, 1e-3);
+  is("a light piston in thick oil comes to rest at, m", ...s.stiff, 2e-3);
+  is("a piston that lies on its stop: the gas after 2 s, K", ...s.stop, 1e-9);
+  is("  and the squeeze that got it there gave, K", ...s.once, 1e-3);
+}
+/** things that meet, and things that are turned */
+async function together(p) {
+  const s = await p.evaluate(() => {
+    const out = {},
+      run = (T) => {
+        for (let i = 0; i < T * 60; i++) Frames.step(1 / 60);
+      },
+      all = () =>
+        Frames.net.bodies
+          .filter((B) => B.n)
+          .reduce((s, B) => s + B.energy(g).reduce((a, b) => a + b), 0);
+    for (const m of [3, 30]) {
+      // a bar with a weight at each end is let go above a soft block
+      const at = build(
+        [
+          ["a", -0.5, 1.2, { m }],
+          ["b", 0.5, 1.2, { m }],
+        ],
+        [["link", "a", "b"]]
+      );
+      addComp("slope", 0, 0, { w: 5 });
+      const block = addComp("jelly", 0, 0.4, { w: 1.6, h: 0.75, E: 80 });
+      rewire();
+      const E = all();
+      let most = -1e9;
+      for (let i = 0; i < 60; i++) {
+        run(0.05);
+        most = Math.max(most, all() - E);
+      }
+      const o = block.S.keys.map((k) => Frames.net.at.get(k)),
+        top = Math.max(...o.map((q) => q.body.x1[2 * q.i + 1])),
+        a = Frames.net.bodies.find((B) => B.n && !B.tris.length);
+      out[m] = [Frames.now(at.a)[1] - a.nodes[0].R - top, a.nodes[0].R, most];
+    }
+    const on = (r) => {
+      // one jack, four ways round, on the same main, after a second
+      emptyPlane();
+      const at = drawing(
+        [
+          ["m", "main", 0, 0, { p: 100, D: 50 }],
+          ["v", "pipe", 6, 0, { L: 1, D: 20 }],
+          ["j", "jack", 12, 4, { D: 100, M: 20, c: 500, stroke: 3 }, { r }],
+        ],
+        [
+          ["m", "v.0"],
+          ["v.1", "j"],
+        ]
+      );
+      rewire();
+      for (let i = 0; i < 250; i++) Hydro.step(0.004);
+      const S = at.j.S.w,
+        w = S.v,
+        // the push its pressure gives, less the friction and what the load gains
+        P = Hydro.pressure(at.j, 0) * Math.PI * 0.05 ** 2;
+      Hydro.step(0.004);
+      const load = 20 + Math.PI * 0.05 ** 2 * 1000 * S.x;
+      return (P - 500 * S.v - (load * (S.v - w)) / 0.004) / (load * g);
+    };
+    out.jack = [0, 1, 2, 3].map(on);
+    emptyPlane();
+    const at = drawing(
+      [
+        ["t", "wtank", 0, 0, {}],
+        ["r", "pipe", 8, 0, {}],
+      ],
+      []
+    );
+    ckt.sel = new Set([at.t.id, at.r.id]);
+    turnChosen();
+    out.turn = [at.t.r ?? 0, at.r.r ?? 0];
+    return out;
+  });
+  for (const m of [3, 30]) {
+    const [gap, R, most] = s[m];
+    is(`${m} kg joints lie on a soft block, sunk by, m`, -gap, 0, 0.25 * R, 1);
+    is("  and no energy came from the touch, J", Math.max(0, most), 0, 1e-6);
+  }
+  // upright it lifts the load and the water under it, on its side nothing, upside down they hang
+  [1, 0, -1, 0].forEach((w, r) =>
+    is(
+      `a jack turned ${90 * r}° lifts, of the weight on it`,
+      s.jack[r],
+      w,
+      0.02
+    )
+  );
+  is("turning a tank and a pipe: the tank stays up", s.turn[0], 0, 0);
+  is("  the pipe turns", s.turn[1], 3, 0);
+}
+/** the wind tunnel's own reckoning, without the page: a cylinder in a small tunnel */
+async function tunnel() {
+  const { Flow } = require("./tunnel-worker.js"),
+    D = 10,
+    ny = 70,
+    wake = (Re) => {
+      const F = new Flow({
+        nx: 130,
+        ny,
+        D,
+        Re,
+        shape: "circle",
+        deg: 0,
+        at: [31, 35.5],
+        U: 0.08,
+      });
+      while ((F.t * F.U) / F.D < 60) {
+        F.step();
+        if ((F.t * F.U) / F.D < 12) F.meter();
+      }
+      return [F.strouhal(), F.mean()[0]];
+    },
+    [St, cd] = wake(100),
+    // the walls make the air go faster past the body, by at most the gap that is left
+    fast = 1 / (1 - D / ny),
+    mid = (a, b) => [(a + b) / 2, (b - a) / (a + b)];
+  // in open air St = 0.165 and C_d = 1.33 (Williamson; Park, Kwon and Choi)
+  is("a cylinder at Re 100: Strouhal number", St, ...mid(0.165, 0.165 * fast));
+  is("  and drag", cd, ...mid(1.33, 1.33 * fast * fast));
+  is("at Re 30 its wake does not beat", wake(30)[0], 0, 0);
+}
+const PARTS = [structures, water, gas, together, tunnel];
+(async () => {
+  const b = await puppeteer.launch({
+    headless: true,
+    defaultViewport: { width: 1280, height: 800 },
+  });
+  for (const f of PARTS)
+    try {
+      const p = await b.newPage();
+      p.on("pageerror", (e) => is(e.message, 1, 0, 0));
+      await p.goto(`${base}mechanics-builder/`);
+      await p.waitForFunction(
+        () => typeof Optics !== "undefined" && typeof Scope !== "undefined"
+      );
+      await p.evaluate(tools);
+      await f(p);
+      await p.close();
+    } catch (e) {
+      is(e.message.slice(0, 200), 1, 0, 0);
+    }
+  await b.close();
+  console.log(`${ok} right, ${bad} wrong`);
+  process.exit(bad ? 1 : 0);
+})();

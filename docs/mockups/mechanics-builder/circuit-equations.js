@@ -26,12 +26,13 @@ const CircuitEqs = (() => {
     switch: "S",
     button: "S",
     touch: "S",
+    bimetal: "S",
     ammeter: "A",
     voltmeter: "V",
   };
   /** those that only carry current in proportion to their voltage */
   const OHMIC = new Set(
-    "resistor rod lamp fuse switch button touch ammeter voltmeter ldr bar bcoil flowcell trapcoil".split(
+    "resistor rod lamp fuse switch button touch bimetal ammeter voltmeter ldr bar bcoil flowcell trapcoil".split(
       " "
     )
   );
@@ -281,6 +282,207 @@ const CircuitEqs = (() => {
       : `${+m}\\cdot 10^{${+e}}`;
   };
 
+  /** a part of the board, as it is called on this page */
+  function called(all) {
+    const at = new Map(all.parts.map((p) => [prefix() + p.c.id, p]));
+    return (b, turns) => {
+      const p = at.get(b.id);
+      return p && [p, turns ? p.name.replace("M", "\\omega") : p.name];
+    };
+  }
+  const say = (x, unit) =>
+    `${short0(x)}\\ \\mathrm{${unit.replace("Ω", "\\Omega")}}`;
+  /**
+   * Its own swings and time constants, and what each swinging source feels: [text, formula, parts].
+   * Worked out by circuit-modes.js from the solver's own matrix.
+   */
+  function answers(all = write(null)) {
+    const B = ckt.board;
+    if (!B?.solved.length) return [];
+    const M = CircuitModes.modes(B),
+      word = called(all),
+      out = [];
+    if (!M)
+      return [
+        [
+          "Too much is held in this circuit to list its ways to change here.",
+          null,
+          [],
+        ],
+      ];
+    for (const m of M.list) {
+      const who = m.who
+        .filter((w) => w[1] > 0.1)
+        .slice(0, 4)
+        .map(([b, part, turns]) => [word(b, turns), part, b])
+        .filter((x) => x[0]);
+      if (!who.length) continue; // inside a chip that is closed
+      // a coil in a line that is open: only the trace of current that an open switch lets by
+      const [top] = who;
+      if (!m.im && top[1] > 0.999 && top[2].props.L && !m.who[0][2])
+        if (top[2].props.L * Math.abs(m.re) > 1e7) continue;
+      const names = who.map((x) => `$${x[0][1]}$`).join(", "),
+        comps = who.map((x) => x[0][0].c),
+        a = Math.abs(m.re),
+        away = m.re > 0 ? "grows" : "dies out";
+      if (m.im) {
+        const w0 = Math.hypot(m.re, m.im);
+        out.push([
+          `${names}: a swing that ${a < 1e-9 * w0 ? "goes on" : away}`,
+          `f=${say(m.im / (2 * Math.PI), "Hz")}${a < 1e-9 * w0 ? "" : `,\\quad \\tau=${say(1 / a, "s")},\\quad Q=${short0(w0 / (2 * a))}`}`,
+          comps,
+        ]);
+        continue;
+      }
+      const [[[p], share, b]] = who,
+        t = 1 / a,
+        one = share > 0.999 && m.re < 0;
+      // held by one part alone: the rest of the circuit is a single resistance to it
+      const how = !one
+        ? ""
+        : b.type === "capacitor"
+          ? `=R_{\\mathrm{th}}${p.name},\\quad R_{\\mathrm{th}}=${say(t / b.props.C, "Ω")}`
+          : b.props.L && !m.who[0][2]
+            ? `=\\frac{L}{R_{\\mathrm{th}}},\\quad R_{\\mathrm{th}}=${say(b.props.L / t, "Ω")}`
+            : "";
+      out.push([
+        `${names}: ${m.re > 0 ? "runs away" : "settles"}`,
+        `\\tau=${say(t, "s")}${how}`,
+        comps,
+      ]);
+    }
+    for (const b of B.comps) {
+      if (b.type !== "ac") continue;
+      const p = word(b)?.[0],
+        I = B.solved.find((q) => q.comps.includes(b));
+      // a part that bends the current makes other swings of one: no impedance then
+      if (!p || !I || I.live) continue;
+      const s = CircuitModes.swings(B, b);
+      if (!s || !Number.isFinite(s.Z[0])) continue;
+      const [R, X] = s.Z,
+        Z = Math.hypot(R, X),
+        k = p.name.match(/\d+/)[0],
+        turn = (Math.atan2(X, R) * 180) / Math.PI,
+        rms = b.props.eps / Z / Math.SQRT2;
+      out.push([
+        `$${p.name}$ at ${short(b.props.f, "Hz")} feels, once all has settled, a resistance and what coils and capacitors add`,
+        `Z_{${k}}=${short0(R)}${X < 0 ? "-" : "+"}${short0(Math.abs(X))}\\,i\\ \\Omega,\\quad \\left|Z_{${k}}\\right|=${say(Z, "Ω")}`,
+        [p.c],
+      ]);
+      out.push([
+        Math.abs(turn) < 0.05
+          ? "Its current swings in step with its voltage"
+          : `Its current is ${Math.abs(turn).toFixed(1)}° ${turn > 0 ? "late" : "early"}. The current, and the mean power:`,
+        `I_{\\mathrm{rms}}=\\frac{${p.name}}{\\sqrt{2}\\left|Z_{${k}}\\right|}=${say(rms, "A")}`,
+        [p.c],
+      ]);
+      out.push([
+        "",
+        `P=I_{\\mathrm{rms}}^{2}\\operatorname{Re}Z_{${k}}=${say(rms * rms * R, "W")}`,
+        [p.c],
+      ]);
+      // the parts by themselves at this beat
+      for (const { c, turns } of s.states) {
+        const q = !turns && word(c);
+        if (!q || !I.comps.includes(c) || "K" in c.props) continue;
+        const w = 2 * Math.PI * b.props.f;
+        out.push([
+          `${q[0].title} $${q[1]}$ at that beat`,
+          c.type === "capacitor"
+            ? `\\left|Z\\right|=\\frac{1}{2\\pi f${q[1]}}=${say(1 / (w * c.props.C), "Ω")}`
+            : `\\left|Z\\right|=\\sqrt{R^{2}+\\left(2\\pi fL\\right)^{2}}=${say(Math.hypot(c.props.R ?? c.props.r, w * c.props.L), "Ω")}`,
+          [q[0].c],
+        ]);
+      }
+    }
+    if (M.still)
+      out.push([
+        `${M.still === 1 ? "One charge, current or turning keeps what it has" : `${M.still} charges, currents or turnings keep what they have`}: nothing here lets it go.`,
+        null,
+        [],
+      ]);
+    if (out.length && B.solved.some((I) => I.live))
+      out.push([
+        "Diodes, lights and transistors are taken as they conduct now: these numbers are for small changes from here.",
+        null,
+        [],
+      ]);
+    return out;
+  }
+
+  /** the top of a source's current against its frequency, both on scales of tens */
+  function beats(c) {
+    const B = ckt.board,
+      b = ckt.at.get(prefix() + c.id),
+      I = b && B.solved.find((q) => q.comps.includes(b));
+    if (!I || I.live || !(c.props.f > 0) || !(c.props.eps > 0)) return null;
+    if (!I.comps.some((q) => q.S.y !== undefined)) return null; // the same at every beat
+    const go = CircuitModes.sweep(B, b),
+      swing = CircuitModes.modes(B)?.list.filter((m) => m.im > Math.abs(m.re));
+    if (!go) return null;
+    // two tens to each side of now, and as far as its own swings lie
+    const f0 = Math.log10(c.props.f),
+      own = (swing ?? [])
+        .filter((m) => m.who.some(([q]) => I.comps.includes(q)))
+        .map((m) => Math.log10(m.im / (2 * Math.PI)))
+        .filter((x) => Math.abs(x - f0) < 6),
+      lo = Math.floor(Math.min(f0, ...own) - 1.5),
+      hi = Math.ceil(Math.max(f0, ...own) + 1.5),
+      xs = Array.from({ length: 361 }, (_, k) => lo + ((hi - lo) * k) / 360);
+    // a sharp top lies between two of these: its own place is asked for too
+    for (const m of swing ?? [])
+      for (let k = -20; k <= 20; k++) {
+        const f = (m.im + (k / 5) * m.re) / (2 * Math.PI),
+          x = Math.log10(f);
+        if (x > lo && x < hi) xs.push(x);
+      }
+    xs.push(f0);
+    xs.sort((a, b) => a - b);
+    const top = (x) => {
+        const s = go(10 ** x);
+        return s ? Math.log10(Math.hypot(...s.I)) : NaN;
+      },
+      ys = xs.map(top);
+    if (!ys.every(Number.isFinite)) return null;
+    let y0 = Math.min(...ys),
+      y1 = Math.max(...ys);
+    y0 = Math.max(y0, y1 - 6);
+    const mid = Math.max(0, 0.8 - (y1 - y0)) / 2;
+    y0 -= mid + 0.08;
+    y1 += mid + 0.08;
+    const [w, h, L, Bm] = [336, 170, 46, 24],
+      X = (x) => L + ((x - lo) / (hi - lo)) * (w - L - 18),
+      Y = (y) => 8 + ((y1 - y) / (y1 - y0)) * (h - 8 - Bm),
+      parts = [];
+    for (let k = lo, n = Math.ceil((hi - lo) / 6); k <= hi; k += n)
+      parts.push(
+        `<line x1="${X(k)}" x2="${X(k)}" y1="8" y2="${h - Bm}" class="g"/><text x="${X(k)}" y="${h - 8}" text-anchor="middle">${short(10 ** k, "Hz")}</text>`
+      );
+    // a line for each ten, or for 1, 2 and 5 where there is less than that to see
+    const marks = [];
+    for (let k = Math.floor(y0); k <= Math.ceil(y1); k++)
+      for (const m of y1 - y0 < 2 ? [1, 2, 5] : [1])
+        marks.push(k + Math.log10(m));
+    const seen = marks.filter((y) => y > y0 && y < y1),
+      every = Math.ceil(seen.length / 6);
+    seen.forEach((y, i) => {
+      if (i % every) return;
+      parts.push(
+        `<line x1="${L}" x2="${w - 18}" y1="${Y(y)}" y2="${Y(y)}" class="g"/><text x="${L - 5}" y="${Y(y) + 3.5}" text-anchor="end">${short(10 ** y, "A")}</text>`
+      );
+    });
+    const line = xs
+      .map(
+        (x, i) =>
+          `${i ? "L" : "M"}${X(x).toFixed(1)} ${Y(Math.max(ys[i], y0)).toFixed(1)}`
+      )
+      .join("");
+    const e = document.createElement("div");
+    e.className = "beats";
+    e.innerHTML = `<svg viewBox="0 0 ${w} ${h}" width="100%" role="img" aria-label="current against frequency"><style>.beats text{font:10px system-ui;fill:currentColor;opacity:.75}.beats .g{stroke:currentColor;opacity:.15}</style>${parts.join("")}<line x1="${X(f0)}" x2="${X(f0)}" y1="8" y2="${h - Bm}" stroke="#e0a030" stroke-dasharray="4 3"/><path d="${line}" fill="none" stroke="#58a6d8" stroke-width="2.2" stroke-linejoin="round"/><circle cx="${X(f0)}" cy="${Y(top(f0))}" r="4" fill="#e0a030"/></svg>`;
+    return e;
+  }
+
   const latex = (W) => {
     const all = [
       ...W.joints.map((j) => j.eq),
@@ -341,6 +543,33 @@ const CircuitEqs = (() => {
       s.append(
         para(`${W.left} more joints: choose a few parts to read theirs.`)
       );
+    const ways = answers(some ? undefined : W).filter(
+      (x) => !some || x[2].some((c) => chosen.includes(c))
+    );
+    if (ways.length) {
+      const t = section("How it answers in time");
+      t.dataset.tab = "eq";
+      t.append(
+        para(
+          "After any change each of these dies out as $e^{-t/\\tau}$: to a third in one $\\tau$, to less than a hundredth in five."
+        )
+      );
+      for (const [text, eq, who] of ways.slice(0, MOST)) {
+        if (text) t.append(who.length ? points(para(text), who) : para(text));
+        if (eq) t.append(tex(eq));
+      }
+      for (const c of some ? chosen : sheet().comps)
+        if (c.type === "ac") {
+          const g = beats(c);
+          if (g)
+            t.append(
+              para(
+                `The current of $${called(some ? write(null) : W)(ckt.at.get(prefix() + c.id))[1]}$ at other beats, with its voltage kept as it is. The line is where it is now.`
+              ),
+              g
+            );
+        }
+    }
     const with0 = full.slice(0, MOST);
     if (with0.length) {
       const t = section("Each part's own");
@@ -374,5 +603,5 @@ const CircuitEqs = (() => {
       return (all.map ??= new Map(write(null).parts.map((p) => [p.c, p.name])));
     }
   }
-  return { write, latex, panel };
+  return { write, answers, beats, latex, panel };
 })();

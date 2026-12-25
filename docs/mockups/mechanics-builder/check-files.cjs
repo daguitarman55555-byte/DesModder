@@ -40,6 +40,35 @@ const base = process.argv[2] ?? "http://localhost:8766/";
     is(`${n} is whole`, !no, no);
     is(`${n} comes back the same`, same);
   }
+  // what was on the sheet, and ran, leaves nothing of itself in what is opened
+  for (const [n, after] of [
+    ["Triple pendulum", "Computer that runs a hoist"],
+    ["Computer that runs a hoist", "Computer that runs a hoist"],
+    ["Four ways to make power", "Four ways to make power"],
+    ["Triple pendulum", "Triple pendulum"],
+  ]) {
+    const r = await p.evaluate(
+      async (n, after) => {
+        loadPreset(n);
+        playing = false;
+        const d = JSON.parse(JSON.stringify(Ease.whole()));
+        loadPreset(after);
+        playing = true;
+        await new Promise((r) => setTimeout(r, 1500));
+        const ran = t;
+        playing = false;
+        Ease.open(JSON.parse(JSON.stringify(d)));
+        return [Ease.whole().state === d.state, ran > 0.1];
+      },
+      n,
+      after
+    );
+    is(
+      `${n}, opened while ${after} ran, starts as it was saved`,
+      r[0] && r[1],
+      r
+    );
+  }
   const harm = {
     "a pin that is not there": (c) => (c.wires[0][0][1] = 9),
     "a pin that is half": (c) => (c.wires[0][0][1] = 0.5),

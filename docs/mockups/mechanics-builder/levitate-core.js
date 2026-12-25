@@ -352,8 +352,10 @@ const Lev = (() => {
       this.clock = (this.clock ?? 0) + h;
       H.push([this.clock, this.last]);
       const age = (i) => this.clock - H[i][0];
+      // out of reach once it has sunk, or been carried off, far enough
+      const off = Math.hypot(w, v);
       let old = 0;
-      while (old < H.length - 1 && w * age(old) > 6 * z2) old++;
+      while (old < H.length - 1 && off * age(old) > 6 * z2) old++;
       if (old > 200) H.splice(0, old), (old = 0);
       this.trail = [];
       const put = (i, k, deep) => {

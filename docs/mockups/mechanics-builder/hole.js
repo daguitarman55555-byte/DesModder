@@ -82,9 +82,10 @@ window.Holes = (() => {
   function feeds(M, air) {
     if (!(air?.rho > 0) || !(air.T > 0)) return 0;
     const cs2 = 1.4 * 287 * air.T,
-      bondi = (4 * Math.PI * 0.7 * (G * M) ** 2 * air.rho) / cs2 ** 1.5,
-      // where its own light would hold the air off
-      most = (4 * Math.PI * G * M * U * C) / 6.6524587e-29,
+      // λ = ¼(2/(5 − 3γ))^((5 − 3γ)/(2(γ − 1))) = 0.625 for air, γ = 1.4
+      bondi = (4 * Math.PI * 0.625 * (G * M) ** 2 * air.rho) / cs2 ** 1.5,
+      // where its own light would hold the air off; air has two units of mass to each electron
+      most = (4 * Math.PI * G * M * 2 * U * C) / 6.6524587e-29,
       shine = loss(M) * C * C;
     return shine > most ? 0 : Math.min(bondi, (most - shine) / (0.1 * C * C));
   }
@@ -180,7 +181,7 @@ window.Holes = (() => {
   // ---------------------------------------------------------------- a hole on the page
   let hole = null, // {x, y, vx, vy, M, M0, t, bits, lapse, flash}
     told = "";
-  const o = { sky: true };
+  const o = { sky: true, light: false };
   const reach = () =>
     Math.max(view[1] - view[0], view[3] - view[2], 1e-3) * 0.75;
   /** how long something at rest at r takes to fall to it */
@@ -676,6 +677,7 @@ window.Holes = (() => {
     c.beginPath();
     c.arc(x, y, Math.max(3, R), 0, 7);
     c.fill();
+    if (o.light && R > 3) rays(c, x, y, R);
     c.restore();
     note(
       c,
@@ -685,6 +687,38 @@ window.Holes = (() => {
         ? `black hole, ${kgs(h.M)}`
         : `black hole, ${kgs(h.M)}: drawn larger, it is ${say(2 * S)} m across`
     );
+  }
+  let bent = null; // the rays, once: they are the same for every hole, in its own radius
+  /** light from the left going past, and the two rings that matter */
+  function rays(c, x, y, R) {
+    bent ??= Array.from({ length: 25 }, (_, i) =>
+      E.Matter.lightPast((i - 12) / 2 || 1e-6)
+    );
+    c.lineWidth = 1.5;
+    for (const { way, turn } of bent) {
+      c.strokeStyle = Look.own(turn === null ? "#c2513a" : "#d9921f");
+      c.beginPath();
+      let on = false;
+      for (const [a, b] of way) {
+        if (Math.hypot(a, b) > 60) continue;
+        c[on ? "lineTo" : "moveTo"](x + a * R, y - b * R);
+        on = true;
+      }
+      c.stroke();
+    }
+    c.lineWidth = 1.2;
+    for (const [r, s] of [
+      [1.5, "light can circle here"],
+      [3, "last steady orbit"],
+    ]) {
+      c.strokeStyle = Look.own("#6f9fe0");
+      c.setLineDash([5, 5]);
+      c.beginPath();
+      c.arc(x, y, r * R, 0, 7);
+      c.stroke();
+      c.setLineDash([]);
+      if (R > 25) note(c, x, y + r * R + 15, s);
+    }
   }
   function note(c, x, y, s) {
     if (!layers.labels) return;
@@ -766,8 +800,30 @@ window.Holes = (() => {
     };
     box("held in place", !!hole.held, (v) => (hole.held = v));
     box("lit by the sky, 2.7 K", o.sky, (v) => (o.sky = v));
+    box("light going past it", o.light, (v) => {
+      o.light = v;
+      renderPanel();
+    });
     s.append(line);
+    if (o.light)
+      p(
+        rs(hole.M) * mapper().scale > 3
+          ? "Light comes from the left. Aimed nearer to the middle than 2.6 rₛ it falls in (red). A clock standing at the inner ring runs at 58% of a far one; a clock going round on the outer ring, at 71%. Inside that ring no orbit is steady."
+          : "It is too small on this page for its light to be seen bending: zoom in on it."
+      );
     for (const [t, tex] of [
+      ...(o.light
+        ? [
+            [
+              "How light bends, with u = 1/r and φ the angle round the middle:",
+              String.raw`\frac{d^{2}u}{d\varphi^{2}}=-u+\frac{3}{2}r_{s}u^{2}`,
+            ],
+            [
+              "How fast a clock standing at r runs:",
+              String.raw`\frac{d\tau}{dt}=\sqrt{1-\frac{r_{s}}{r}}`,
+            ],
+          ]
+        : []),
       ["Its horizon:", String.raw`r_{s}=\frac{2GM}{c^{2}}`],
       ["How hot it is:", String.raw`T=\frac{\hbar c^{3}}{8\pi GMk_{B}}`],
       [

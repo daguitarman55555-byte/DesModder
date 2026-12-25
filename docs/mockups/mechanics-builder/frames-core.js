@@ -47,6 +47,89 @@ const FrameCore = (() => {
     const l = Math.log(J);
     return (0.5 * q.lam * l - q.mu) * l;
   };
+  /** all ω² of K u = ω² M u, from the lowest; with `shapes`, [ω², u] of each. Uses up K and M */
+  function pencil(K, M, shapes) {
+    const n = K.length,
+      V =
+        shapes &&
+        Array.from({ length: n }, (_, i) => {
+          const v = new Float64Array(n);
+          v[i] = 1;
+          return v;
+        });
+    // M = LLᵀ, then L⁻¹ K L⁻ᵀ
+    for (let j = 0; j < n; j++)
+      for (let i = j; i < n; i++) {
+        let s = M[i][j];
+        for (let k = 0; k < j; k++) s -= M[i][k] * M[j][k];
+        M[i][j] = i === j ? sqrt(max(s, 1e-30)) : s / M[j][j];
+      }
+    for (let c = 0; c < n; c++)
+      for (let i = 0; i < n; i++) {
+        let s = K[i][c];
+        for (let k = 0; k < i; k++) s -= M[i][k] * K[k][c];
+        K[i][c] = s / M[i][i];
+      }
+    for (let c = 0; c < n; c++)
+      for (let i = 0; i < n; i++) {
+        let s = K[c][i];
+        for (let k = 0; k < i; k++) s -= M[i][k] * K[c][k];
+        K[c][i] = s / M[i][i];
+      }
+    for (let sweep = 0; sweep < 40; sweep++) {
+      let off = 0,
+        on = 0;
+      for (let i = 0; i < n; i++) {
+        on += K[i][i] ** 2;
+        for (let j = 0; j < i; j++) off += K[i][j] ** 2;
+      }
+      if (off < 1e-26 * on) break;
+      for (let p = 0; p < n; p++)
+        for (let q = p + 1; q < n; q++) {
+          const x = K[p][q];
+          if (x * x < 1e-34 * abs(K[p][p] * K[q][q])) continue;
+          const th = (K[q][q] - K[p][p]) / (2 * x),
+            t = (Math.sign(th) || 1) / (abs(th) + sqrt(th * th + 1)),
+            c = 1 / sqrt(t * t + 1),
+            s = t * c;
+          for (let k = 0; k < n; k++) {
+            const u = K[k][p],
+              v = K[k][q];
+            K[k][p] = c * u - s * v;
+            K[k][q] = s * u + c * v;
+          }
+          // the turns themselves, one after the other: V's rows become the shapes
+          if (V) {
+            const P = V[p],
+              Q = V[q];
+            for (let k = 0; k < n; k++) {
+              const u = P[k],
+                v = Q[k];
+              P[k] = c * u - s * v;
+              Q[k] = s * u + c * v;
+            }
+          }
+          const P = K[p],
+            Q = K[q];
+          for (let k = 0; k < n; k++) {
+            const u = P[k],
+              v = Q[k];
+            P[k] = c * u - s * v;
+            Q[k] = s * u + c * v;
+          }
+        }
+    }
+    if (!V) return K.map((row, i) => row[i]).sort((a, b) => a - b);
+    return V.map((y, i) => {
+      // u = L⁻ᵀ y
+      for (let j = n - 1; j >= 0; j--) {
+        let s = y[j];
+        for (let k = j + 1; k < n; k++) s -= M[k][j] * y[k];
+        y[j] = s / M[j][j];
+      }
+      return [K[i][i], y];
+    }).sort((a, b) => a[0] - b[0]);
+  }
   class Body {
     constructor(nodes, sticks, bends, tris = []) {
       Object.assign(this, { nodes, sticks, bends, tris });
@@ -505,7 +588,12 @@ const FrameCore = (() => {
         last = big;
       }
       if (last > 1e-7 && deep < 6) return "again";
-      for (let i = 0; i < N2; i++) v[i] = (2 * (x1[i] - x0[i])) / h - v[i];
+      const acc = (this.acc ??= new Float64Array(N2));
+      for (let i = 0; i < N2; i++) {
+        const is = (2 * (x1[i] - x0[i])) / h - v[i];
+        acc[i] = (is - v[i]) / h;
+        v[i] = is;
+      }
       for (let i = 0; i < nodes.length; i++)
         if (nodes[i].hold === 2) v[2 * i] = v[2 * i + 1] = 0;
       this.books(h, pull);
@@ -943,11 +1031,69 @@ const FrameCore = (() => {
       }
       return [T, V];
     }
+    /**
+     * What its support gives a held node: [across, up, turning], from Newton's law for that node.
+     * All that pulls on it counts: bars, bends (so the shear of a clamped beam), a motor, weight, air.
+     */
+    support(i, g = 9.81) {
+      const { x1: X, nodes, acc } = this,
+        k = 2 * i;
+      let x = this.t > 0 ? -this.g[k] : 0,
+        y = this.t > 0 ? -this.g[k + 1] : this.mass[i] * g,
+        turn = 0;
+      if (acc) {
+        x += nodes[i].m * acc[k];
+        y += nodes[i].m * acc[k + 1];
+      }
+      for (const s of this.sticks) {
+        if (s.a !== i && s.b !== i) continue;
+        const o = 2 * (s.a === i ? s.b : s.a),
+          dx = X[o] - X[k],
+          dy = X[o + 1] - X[k + 1],
+          l = hypot(dx, dy) || 1;
+        x -= (s.N * dx) / l;
+        y -= (s.N * dy) / l;
+        if (acc) {
+          x += s.m * (acc[k] / 3 + acc[o] / 6);
+          y += s.m * (acc[k + 1] / 3 + acc[o + 1] / 6);
+        }
+        if (s.spin) {
+          const F = ((s.a === i ? 1 : -1) * (s.spin.now ?? 0)) / l;
+          x += F * (s.px ?? 0);
+          y += F * (s.py ?? 0);
+        }
+      }
+      for (const q of this.bends) {
+        const at = q.w.find((e) => e[0] === i);
+        if (!at) continue;
+        let bx = -q.tx,
+          by = -q.ty;
+        for (const [j, a, b] of q.w) {
+          bx += a * X[2 * j] - b * X[2 * j + 1];
+          by += b * X[2 * j] + a * X[2 * j + 1];
+        }
+        x += q.c * (at[1] * bx + at[2] * by);
+        y += q.c * (at[1] * by - at[2] * bx);
+        // a clamp: the way the bar points against the way it is held
+        if (q.w.length === 2 && q.w[0][0] === i)
+          turn += q.c * ((bx + q.tx) * q.ty - (by + q.ty) * q.tx);
+      }
+      if (nodes[i].hold === 1) {
+        // a rail pushes across itself only
+        const nx = this.e[4 * i + 2],
+          ny = this.e[4 * i + 3],
+          N = x * nx + y * ny;
+        [x, y] = [N * nx, N * ny];
+      }
+      // what is only rounding, beside the rest, is nothing
+      const least = 1e-7 * (abs(x) + abs(y));
+      return [abs(x) < least ? 0 : x, abs(y) < least ? 0 : y, turn];
+    }
     /** how stiff it is where it stands, as a full matrix, and its mass likewise */
     matrices() {
       const { A, M, n, w, b, f } = this;
       this.kept = false;
-      this.keptH = 0;
+      this.keptH = this.round = 0;
       A.fill(0);
       f.fill(0);
       this.x0.set(this.x1);
@@ -992,6 +1138,8 @@ const FrameCore = (() => {
     settle(world) {
       const { x1, x0, f, r, A, n, d, e, nodes } = this;
       this.v.fill(0);
+      this.kept = false; // each round has a matrix, and a start, of its own
+      this.keptH = this.round = 0;
       this.loads(world);
       for (let it = 0; it < 60; it++) {
         A.fill(0);
@@ -1042,101 +1190,125 @@ const FrameCore = (() => {
      */
     tones(shapes = false) {
       const [K, M] = this.matrices(),
-        n = this.n,
-        V =
-          shapes &&
-          Array.from({ length: n }, (_, i) => {
-            const v = new Float64Array(n);
-            v[i] = 1;
-            return v;
-          });
-      // M = LLᵀ, then L⁻¹ K L⁻ᵀ
-      for (let j = 0; j < n; j++)
-        for (let i = j; i < n; i++) {
-          let s = M[i][j];
-          for (let k = 0; k < j; k++) s -= M[i][k] * M[j][k];
-          M[i][j] = i === j ? sqrt(max(s, 1e-30)) : s / M[j][j];
-        }
-      for (let c = 0; c < n; c++)
-        for (let i = 0; i < n; i++) {
-          let s = K[i][c];
-          for (let k = 0; k < i; k++) s -= M[i][k] * K[k][c];
-          K[i][c] = s / M[i][i];
-        }
-      for (let c = 0; c < n; c++)
-        for (let i = 0; i < n; i++) {
-          let s = K[c][i];
-          for (let k = 0; k < i; k++) s -= M[i][k] * K[c][k];
-          K[c][i] = s / M[i][i];
-        }
-      for (let sweep = 0; sweep < 40; sweep++) {
-        let off = 0,
-          on = 0;
-        for (let i = 0; i < n; i++) {
-          on += K[i][i] ** 2;
-          for (let j = 0; j < i; j++) off += K[i][j] ** 2;
-        }
-        if (off < 1e-26 * on) break;
-        for (let p = 0; p < n; p++)
-          for (let q = p + 1; q < n; q++) {
-            const x = K[p][q];
-            if (x * x < 1e-34 * abs(K[p][p] * K[q][q])) continue;
-            const th = (K[q][q] - K[p][p]) / (2 * x),
-              t = (Math.sign(th) || 1) / (abs(th) + sqrt(th * th + 1)),
-              c = 1 / sqrt(t * t + 1),
-              s = t * c;
-            for (let k = 0; k < n; k++) {
-              const u = K[k][p],
-                v = K[k][q];
-              K[k][p] = c * u - s * v;
-              K[k][q] = s * u + c * v;
-            }
-            // the turns themselves, one after the other: V's rows become the shapes
-            if (V) {
-              const P = V[p],
-                Q = V[q];
-              for (let k = 0; k < n; k++) {
-                const u = P[k],
-                  v = Q[k];
-                P[k] = c * u - s * v;
-                Q[k] = s * u + c * v;
-              }
-            }
-            const P = K[p],
-              Q = K[q];
-            for (let k = 0; k < n; k++) {
-              const u = P[k],
-                v = Q[k];
-              P[k] = c * u - s * v;
-              Q[k] = s * u + c * v;
-            }
-          }
-      }
-      if (!V) return K.map((row, i) => row[i]).sort((a, b) => a - b);
-      return V.map((y, i) => {
-        // u = L⁻ᵀ y, then from the free directions back to x and y
-        for (let j = n - 1; j >= 0; j--) {
-          let s = y[j];
-          for (let k = j + 1; k < n; k++) s -= M[k][j] * y[k];
-          y[j] = s / M[j][j];
-        }
-        const u = new Float64Array(2 * this.nodes.length);
-        let big = 0;
-        for (let a = 0; a < this.nodes.length; a++) {
-          for (let p = 0; p < 2; p++) {
-            const I = this.d[2 * a + p];
-            if (I < 0) continue;
-            u[2 * a] += this.e[4 * a + 2 * p] * y[I];
-            u[2 * a + 1] += this.e[4 * a + 2 * p + 1] * y[I];
-          }
-          big = max(big, hypot(u[2 * a], u[2 * a + 1]));
-        }
-        return { w2: K[i][i], u: u.map((x) => x / (big || 1)) };
-      }).sort((a, b) => a.w2 - b.w2);
+        all = pencil(K, M, shapes);
+      return shapes ? all.map(([w2, y]) => ({ w2, u: this.shape(y) })) : all;
     }
     /**
-     * Ways it can move with every bar as long as it is, and `spare`: how many of its conditions (one
-     * a bar, two a welded joint) the others already hold. Without welds that many bars could go.
+     * Its few lowest tones, of a body too large for all of them: `many` shapes at once are bent by
+     * their own inertia again and again (Bathe's subspace iteration). A shift σ keeps a body that
+     * nothing holds from flying off. Also `top`, about its highest ω².
+     */
+    lowest(many = 5) {
+      const [K, M] = this.matrices(),
+        { n, b } = this,
+        p = min(n, 2 * many + 6),
+        times = (Q, x) => {
+          const y = new Float64Array(n);
+          for (let i = 0; i < n; i++) {
+            let s = 0;
+            for (let j = max(0, i - b), t = min(n - 1, i + b); j <= t; j++)
+              s += Q[i][j] * x[j];
+            y[i] = s;
+          }
+          return y;
+        },
+        dot = (x, y) => {
+          let s = 0;
+          for (let i = 0; i < n; i++) s += x[i] * y[i];
+          return s;
+        };
+      let top = 0;
+      for (let i = 0; i < n; i++) top = max(top, K[i][i] / M[i][i]);
+      // K + σM = LLᵀ; a body that would rather fall over needs a larger σ
+      let L = null;
+      for (let sigma = 1e-7 * top; !L; sigma *= 10) {
+        L = K.map((r, i) => r.map((x, j) => x + sigma * M[i][j]));
+        for (let j = 0; j < n && L; j++)
+          for (let i = j, t = min(n - 1, j + b); i <= t; i++) {
+            let s = L[i][j];
+            for (let k = max(0, i - b); k < j; k++) s -= L[i][k] * L[j][k];
+            if (i > j) L[i][j] = s / L[j][j];
+            else if (s > 0) L[i][j] = sqrt(s);
+            else {
+              L = null;
+              break;
+            }
+          }
+        if (sigma > 1e3 * top) return { top, list: [] };
+      }
+      let X = Array.from({ length: p }, (_, c) =>
+          Float64Array.from({ length: n }, (_, i) =>
+            Math.sin((c + 1) * (i + 1) * 0.7390851 + c * c)
+          )
+        ),
+        was = null;
+      for (let it = 0; it < 80; it++) {
+        const Y = X.map((x) => {
+          const y = times(M, x);
+          for (let i = 0; i < n; i++) {
+            let s = y[i];
+            for (let k = max(0, i - b); k < i; k++) s -= L[i][k] * y[k];
+            y[i] = s / L[i][i];
+          }
+          for (let i = n - 1; i >= 0; i--) {
+            let s = y[i];
+            for (let k = i + 1, t = min(n - 1, i + b); k <= t; k++)
+              s -= L[k][i] * y[k];
+            y[i] = s / L[i][i];
+          }
+          const l = sqrt(dot(y, y)) || 1;
+          return y.map((q) => q / l);
+        });
+        const KY = Y.map((y) => times(K, y)),
+          MY = Y.map((y) => times(M, y)),
+          turn = pencil(
+            Y.map((x) => Float64Array.from(KY, (y) => dot(x, y))),
+            Y.map((x) => Float64Array.from(MY, (y) => dot(x, y))),
+            true
+          );
+        X = turn.map(([, z]) => {
+          const x = new Float64Array(n);
+          for (let c = 0; c < p; c++)
+            for (let i = 0; i < n; i++) x[i] += z[c] * Y[c][i];
+          return x;
+        });
+        const now = turn.map(([w2]) => w2);
+        const still =
+          was &&
+          now
+            .slice(0, many + 3)
+            .every((x, i) => abs(x - was[i]) < 1e-9 * abs(x) + 1e-12 * top);
+        was = now;
+        if (still) break;
+      }
+      return {
+        top,
+        list: X.slice(0, many + 3).map((x, i) => ({
+          w2: was[i],
+          u: this.shape(x),
+        })),
+      };
+    }
+    /** from the free directions back to x and y of every node, the largest of them 1 long */
+    shape(y) {
+      const { nodes, d, e } = this,
+        u = new Float64Array(2 * nodes.length);
+      let big = 0;
+      for (let a = 0; a < nodes.length; a++) {
+        for (let p = 0; p < 2; p++) {
+          const I = d[2 * a + p];
+          if (I < 0) continue;
+          u[2 * a] += e[4 * a + 2 * p] * y[I];
+          u[2 * a + 1] += e[4 * a + 2 * p + 1] * y[I];
+        }
+        big = max(big, hypot(u[2 * a], u[2 * a + 1]));
+      }
+      return u.map((x) => x / (big || 1));
+    }
+    /**
+     * Ways it can move with every bar as long as it is and every beam as straight, and `spare`: how
+     * many of its conditions (one a bar, one an angle that is kept) the others already hold. Without
+     * welds that many bars could go.
      */
     freedom() {
       const rows = [];
@@ -1161,11 +1333,16 @@ const FrameCore = (() => {
             [s.b, x / l, y / l],
           ]);
         }
-      for (const q of this.bends)
-        if (q.weld) {
-          row(q.w.map(([i, a, b]) => [i, a, -b]));
-          row(q.w.map(([i, a, b]) => [i, b, a]));
-        }
+      // An angle that is kept is one condition: across the bar. Along it, the bend only says once
+      // more what the bars' lengths say already
+      for (const q of this.bends) {
+        const [i] = q.w[0],
+          [j] = q.w.at(-1),
+          l = hypot(X[2 * j] - X[2 * i], X[2 * j + 1] - X[2 * i + 1]) || 1,
+          x = (X[2 * i + 1] - X[2 * j + 1]) / l,
+          y = (X[2 * j] - X[2 * i]) / l;
+        row(q.w.map(([k, a, b]) => [k, a * x + b * y, a * y - b * x]));
+      }
       const all = rows.length;
       let rank = 0;
       for (let c = 0; c < this.n && rank < all; c++) {

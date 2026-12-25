@@ -36,8 +36,12 @@ import {
   contactTerms,
   gapOf,
   impact,
+  airTerms,
+  dryForces,
+  dryNumbers,
+  dryRoom,
   pressed,
-  resistTerms,
+  slip,
   winchTerms,
 } from "./contact";
 import * as D from "./dd";
@@ -83,6 +87,8 @@ export interface RopeDrawing {
   arcs: { cx: number; cy: number; r: number; a0: number; a1: number }[];
   length: number;
   tension: number;
+  /** its pull on each of its stops, N */
+  pull: [number, number][];
 }
 interface RopeNode<T> {
   x: T;
@@ -249,6 +255,23 @@ export interface Program {
     m: Float64Array;
     b: Float64Array;
   };
+  /** what each surface with dry friction does here: the friction against its slip, the most it can be, the load */
+  rubs(
+    q: Float64Array,
+    w: Float64Array
+  ): { part: string; F: number; most: number; N: number; holds: boolean }[];
+  /** what touches and air do to each body, on the page: for the arrows */
+  pushes(
+    q: Float64Array,
+    w: Float64Array
+  ): {
+    id: string;
+    kind: "touch" | "grip" | "air";
+    with?: string;
+    F: [number, number];
+  }[];
+  /** forgets which surfaces hold and which slide: they are looked at anew */
+  loosen(): void;
   /** no contact, rope or friction in it: its forces hang on q, w and t alone */
   smooth: boolean;
   setTime(t: number): void;
@@ -258,7 +281,20 @@ export interface Program {
   /** double-double versions */
   ddDyn(q: DD[], w: DD[]): { M: DD[][]; rest: DD[]; force: DD[] };
   ddAux(q: DD[], w: DD[]): { E: DD; D: DD; pin: DD };
+  ddDry: DryPrecise;
   ddRestJac(q: DD[]): DD[][];
+}
+
+/** dry friction for the precise integrator: which surfaces hold does not change within a step */
+export interface DryPrecise {
+  any: boolean;
+  settle(q: Float64Array, w: Float64Array): void;
+  /** the true accelerations from z = −M⁻¹rest, and the power lost */
+  act(q: DD[], w: DD[], z: DD[], solve: (b: DD[]) => DD[]): DD;
+  /** for each surface what turns negative when it stops, or lets go */
+  room(q: DD[], w: DD[], z: DD[], solve: (b: DD[]) => DD[]): DD[];
+  /** brings surface k to rest exactly, or lets it go */
+  turn(k: number, w: DD[]): void;
 }
 
 /** Lays out symbols, harmonics and terms once; both evaluators read this. */
@@ -735,7 +771,7 @@ export function program(sys: System): Program {
           : undefined,
       }));
       const pic: RopeDrawing | null = draw
-        ? { segs: [], arcs: [], length: 0, tension: 0 }
+        ? { segs: [], arcs: [], length: 0, tension: 0, pull: [] }
         : null;
       const { L, gx, gy, dGamma } = ropeShape(A, nodes, pic);
       // ∂L/∂q_j through every stop, and through a wound end's disk angle
@@ -778,6 +814,7 @@ export function program(sys: System): Program {
       if (pic && draw) {
         pic.length = A.n(L);
         pic.tension = A.n(T);
+        pic.pull = gx.map((x, i) => [-A.n(T) * A.n(x), -A.n(T) * A.n(gy[i])]);
         draw.push(pic);
       }
       off += r.exprs.length;
@@ -951,7 +988,20 @@ export function program(sys: System): Program {
     return [U, lost];
   }
   // ---- dry friction and air
-  const anyResist = sys.dry.length + sys.air.length > 0;
+  const anyResist = sys.air.length > 0,
+    dry = sys.dry,
+    mode: (number | undefined)[] = dry.map(() => undefined), // 0 holds, ±1 slides that way
+    loadAt = dry.map(() => 0);
+  const loadExprs = dry.flatMap((s, k) => {
+    loadAt[k] = k ? loadAt[k - 1] + (dry[k - 1].load ? n + 1 : 0) : 0;
+    return s.load ? [s.load.rest, ...s.load.row] : [];
+  });
+  const loadFn = compileMany(sys, loadExprs, "q,w,p,out", (i) => `out[${i}]`),
+    loadOut = new Float64Array(loadExprs.length || 1);
+  const loadsOf = <T>(vals: ArrayLike<T>): T[][] =>
+    dry.map((s, k) =>
+      s.load ? Array.from({ length: n + 1 }, (_, j) => vals[loadAt[k] + j]) : []
+    );
   const airExprs = sys.air.flatMap((s) =>
     s.deps.flatMap((i) => [
       dExpr(s.dx, sys.coords[i].q),
@@ -967,7 +1017,7 @@ export function program(sys: System): Program {
   ) => {
     airFn(q, q, p, airOut);
     const r = g as unknown as number[] | null;
-    return resistTerms(FA, sys.dry, sys.air, airOut, q, w, r);
+    return airTerms(FA, sys.air, airOut, w, r);
   };
   /** what touchF found last with its forces, while a step is being made */
   const held = {
@@ -1053,36 +1103,11 @@ export function program(sys: System): Program {
       return `M[${a * n + b}]=M[${b * n + a}]`;
     }
   );
-  // in what order Cholesky takes the coordinates: machine after machine, as they came in each
-  const order: number[] = [];
-  {
-    const seen = new Set<number>(),
-      near: number[][] = Array.from({ length: n }, () => []);
-    for (const k of some) {
-      const [a, b] = upIdx[k];
-      near[a].push(b);
-      near[b].push(a);
-    }
-    for (let i = 0; i < n; i++) {
-      if (seen.has(i)) continue;
-      const mine = [i];
-      seen.add(i);
-      for (const a of mine)
-        for (const b of near[a])
-          if (!seen.has(b)) {
-            seen.add(b);
-            mine.push(b);
-          }
-      order.push(...mine.sort((a, b) => a - b));
-    }
-  }
-  // the first place in each row, in that order, that is not nothing: left of it L is nothing too
-  const start = order.map((a, i) => {
-    for (let j = 0; j < i; j++)
-      if (termsOf(sys.M[Math.min(a, order[j])][Math.max(a, order[j])]).length)
-        return j;
-    return i;
-  });
+  const triangles = triangular(
+    n,
+    some.map((k) => upIdx[k]),
+    dry.length > 0
+  );
   const E = addExpr(sys.T, sys.V);
   // Σ Q_i q̇_i, built as one expression so it shares the harmonics
   const pin = addExpr(
@@ -1118,7 +1143,6 @@ export function program(sys: System): Program {
   const M = new Float64Array(n * n);
   const rest = new Float64Array(n);
   const L = new Float64Array(n * n);
-  const y = new Float64Array(n);
 
   // supplies ε(t) = ε cos(2πft): the clock sets their value before each stage
   const drives = sys.drives.map((d) => ({
@@ -1174,34 +1198,203 @@ export function program(sys: System): Program {
     if (anyTouch) touchF(q, w, r);
     if (anyResist) resistF(q, w, r);
   };
+  // M z = −b with the M last factored: by its triangle, or whole where that could not be had
+  let whole = false;
+  const solveFor = (b: Float64Array, z: Float64Array) => {
+    if (whole) return gaussian(M, b, z, n);
+    for (const t of triangles) t.solve(M, b, z, L);
+    return true;
+  };
   const accel = (q: Float64Array, w: Float64Array, z: Float64Array) => {
     dyn(q, w, M, rest);
     if (sys.locked.length) lock(M, rest);
-    // Cholesky M = LLᵀ, then two triangular solves for M z = −rest
-    // (what is known to be nothing is passed over)
-    for (let i = 0; i < n; i++) {
-      const row = order[i] * n;
-      for (let j = start[i]; j <= i; j++) {
-        let s = M[row + order[j]];
-        for (let k = Math.max(start[i], start[j]); k < j; k++)
-          s -= L[i * n + k] * L[j * n + k];
-        if (i === j) {
-          if (!(s > 0)) return gaussian(M, rest, z, n) || !(ext.stuck = true);
-          L[i * n + i] = Math.sqrt(s);
-        } else L[i * n + j] = s / L[j * n + j];
+    whole = false;
+    for (const t of triangles)
+      if (!t.both(M, rest, z, L)) {
+        whole = true;
+        if (!gaussian(M, rest, z, n)) return !(ext.stuck = true);
+        break;
+      }
+    if (dry.length) rub(q, w, z);
+    return true;
+  };
+
+  // ---- dry friction: every surface holds or slides, and says so for a whole step
+  /** what the surfaces did at the state last asked for */
+  const rubbed = {
+    q: new Float64Array(n).fill(NaN),
+    w: new Float64Array(n),
+    F: [] as [number, number, number][],
+    mode: [] as (number | undefined)[],
+    z: new Float64Array(n),
+  };
+  const ways = dry.map((s) => {
+    const a = new Float64Array(n); // −a, as solveFor takes the negative
+    a[s.i] -= s.reach;
+    for (const j of s.minus) a[j] += s.reach;
+    for (const i of sys.locked) a[i] = 0;
+    return a;
+  });
+  const swept = dry.map(() => new Float64Array(n));
+  const modeOf = (k: number, w: Float64Array) =>
+    mode[k] ?? restOr(slip(FA, dry[k], w), 1e-7);
+  const restOr = (v: number, still: number) =>
+    Math.abs(v) <= still ? 0 : Math.sign(v);
+  const dryScratch = dryRoom(dry.length),
+    modes = new Float64Array(dry.length);
+  const rub = (q: Float64Array, w: Float64Array, z: Float64Array) => {
+    dry.forEach((_, k) => solveFor(ways[k], swept[k]));
+    loadFn(q, w, p, loadOut);
+    for (let k = 0; k < dry.length; k++) modes[k] = modeOf(k, w);
+    rubbed.F = dryNumbers(dry, modes, loadOut, loadAt, swept, z, w, dryScratch);
+    rubbed.q.set(q);
+    rubbed.w.set(w);
+    rubbed.z.set(z);
+    rubbed.mode = mode.slice();
+  };
+  /** the power friction takes: worked out with the accelerations, as the load hangs on them */
+  const rubLoss = (q: Float64Array, w: Float64Array) => {
+    if (!dry.length) return 0;
+    let same = true;
+    for (let i = 0; same && i < n; i++)
+      same = rubbed.q[i] === q[i] && rubbed.w[i] === w[i];
+    if (!same || mode.some((m, k) => m !== rubbed.mode[k]))
+      accel(q, w, scratch);
+    return rubbed.F.reduce(
+      (s, [F], k) => s + (modeOf(k, w) ? F * slip(FA, dry[k], w) : 0),
+      0
+    );
+  };
+  const scratch = new Float64Array(n);
+  /** which surfaces hold and which slide, from how things move and what is asked of them */
+  const settle = (q: Float64Array, w: Float64Array) => {
+    dry.forEach((s, k) => {
+      const v = slip(FA, s, w),
+        m = mode[k];
+      // a kick sets it going; what is left of a speed below that is nothing
+      if (m === undefined) mode[k] = restOr(v, 1e-7);
+      else if (m === 0 || m * v < -1e-5) mode[k] = restOr(v, 1e-5);
+    });
+    const tried = new Set<number>();
+    for (let go = 0; go < 2 * dry.length + 2; go++) {
+      if (!accel(q, w, scratch)) return;
+      let worst = -1,
+        over = 1e-10;
+      rubbed.F.forEach(([F, most], k) => {
+        if (mode[k] || !(Math.abs(F) - most > over * (most + 1e-9))) return;
+        over = (Math.abs(F) - most) / (most + 1e-9);
+        worst = k;
+      });
+      if (worst >= 0) {
+        mode[worst] = Math.sign(rubbed.F[worst][0]);
+        continue;
+      }
+      // let go and pushed back at once: it holds after all
+      const back = dry.findIndex(
+        (s, k) =>
+          mode[k] &&
+          !tried.has(k) &&
+          Math.abs(slip(FA, s, w)) < 1e-9 &&
+          mode[k]! * slip(FA, s, scratch) < -1e-9
+      );
+      if (back < 0) return;
+      tried.add(back);
+      mode[back] = 0;
+    }
+  };
+  /** the speed of one surface on the other made nothing, by the side that slides */
+  const stop = (k: number, w: Float64Array) => {
+    const s = dry[k];
+    w[s.i] -= slip(FA, s, w) / s.reach;
+  };
+  /**
+   * A step in which surfaces may stop or let go. Which of them hold is fixed while a step is made,
+   * so that the forces are smooth in it; the instant one comes to rest is looked for, and the step
+   * is cut there.
+   */
+  const was = { q: new Float64Array(n), w: new Float64Array(n) };
+  const glide = (
+    q: Float64Array,
+    w: Float64Array,
+    h: number
+  ): [number, number] => {
+    if (!dry.length) return step(q, w, h);
+    let left = h,
+      gain = 0,
+      lost = 0;
+    for (let cut = 0; left > 1e-9 * h; cut++) {
+      settle(q, w);
+      mode.forEach((m, k) => m === 0 && stop(k, w));
+      const t0 = clock.t;
+      was.q.set(q);
+      was.w.set(w);
+      const again = (d: number) => {
+        q.set(was.q);
+        w.set(was.w);
+        clock.t = t0;
+        return step(q, w, d);
+      };
+      let [a, b] = step(q, w, left),
+        first = -1,
+        when = left;
+      dry.forEach((s, k) => {
+        const m = mode[k];
+        if (!m) return;
+        const v0 = m * slip(FA, s, was.w),
+          v1 = m * slip(FA, s, w);
+        if (v1 >= 0) return;
+        const at = v0 > 0 ? (left * v0) / (v0 - v1) : 0;
+        if (first < 0 || at < when) {
+          first = k;
+          when = at;
+        }
+      });
+      if (first < 0 || cut > 40) return [gain + a, lost + b];
+      const s = dry[first],
+        m = mode[first]!,
+        speed = () => m * slip(FA, s, w);
+      let lo = 0,
+        hi = left,
+        flo = m * slip(FA, s, was.w),
+        fhi = speed();
+      if (flo > 1e-9) {
+        // false position, with Illinois's cure for an end that never moves
+        for (let i = 0; i < 40; i++) {
+          when = (lo * fhi - hi * flo) / (fhi - flo);
+          [a, b] = again(when);
+          const f = speed();
+          if (Math.abs(f) < 1e-12 || hi - lo < 1e-15) break;
+          if (f > 0) {
+            lo = when;
+            flo = f;
+            fhi /= 2;
+          } else {
+            hi = when;
+            fhi = f;
+            flo /= 2;
+          }
+        }
+        stop(first, w);
+        mode[first] = 0;
+        gain += a;
+        lost += b;
+        left -= when;
+      } else {
+        // it was at rest already
+        q.set(was.q);
+        w.set(was.w);
+        clock.t = t0;
+        stop(first, w);
+        mode[first] = 0;
+        // held for a little, whatever is asked of it: so that this comes to an end
+        const d = Math.min(left, h / 16);
+        [a, b] = step(q, w, d);
+        gain += a;
+        lost += b;
+        left -= d;
       }
     }
-    for (let i = 0; i < n; i++) {
-      let s = -rest[order[i]];
-      for (let k = start[i]; k < i; k++) s -= L[i * n + k] * y[k];
-      y[i] = s / L[i * n + i];
-    }
-    for (let i = n - 1; i >= 0; i--) {
-      const s = (y[i] /= L[i * n + i]);
-      for (let k = start[i]; k < i; k++) y[k] -= L[i * n + k] * s;
-      z[order[i]] = s;
-    }
-    return true;
+    return [gain, lost];
   };
   const auxOut = new Float64Array(3);
   const aux = (
@@ -1235,6 +1428,7 @@ export function program(sys: System): Program {
       out[1] += lost / 2;
     }
     if (anyResist) out[1] += resistF(q, w, null) / 2;
+    if (dry.length) out[1] += rubLoss(q, w) / 2;
   };
 
   // RK4 scratch
@@ -1255,7 +1449,7 @@ export function program(sys: System): Program {
     h: number
   ): [number, number] => {
     impact.left = 0;
-    if (!anyTouch) return step(q, w, h);
+    if (!anyTouch) return glide(q, w, h);
     // (in a heap the hits are many and the books still close to a ten-thousandth with 8)
     // In seconds, not in shares of the step: a large machine takes 960 steps a second, and the
     // hits in it are as short as in any other.
@@ -1284,7 +1478,7 @@ export function program(sys: System): Program {
     held.may = true;
     if (impact.most === Infinity)
       for (let i = 0; i < k; i++) {
-        const [a, b] = step(q, w, h / k);
+        const [a, b] = glide(q, w, h / k);
         gain += a;
         loss += b;
       }
@@ -1293,7 +1487,7 @@ export function program(sys: System): Program {
       for (let i = 0; left > 1e-9 * h && i < 4e3; i++) {
         const d = Math.min(left, h / k, impact.most);
         impact.most = Infinity;
-        const [a, b] = step(q, w, d);
+        const [a, b] = glide(q, w, d);
         gain += a;
         loss += b;
         left -= d;
@@ -1308,7 +1502,7 @@ export function program(sys: System): Program {
   };
   // what the last step ended on. Contact, rope and friction forces can hold a
   // state of their own, so systems with those work it out anew
-  const smooth = !anyTouch && !anyResist && !ropeList.length;
+  const smooth = !anyTouch && !anyResist && !dry.length && !ropeList.length;
   const end = {
     t: NaN,
     pin: 0,
@@ -1418,7 +1612,41 @@ export function program(sys: System): Program {
   const ddTouchFn = later(() => ddMany(sys, touch.flatMap(touchOf), pdd));
   const ddAirFn = later(() => ddMany(sys, airExprs, pdd));
   const resistD = (q: DD[], w: DD[], g: DD[] | null) =>
-    resistTerms(DA, sys.dry, sys.air, ddAirFn(q, q), q, w, g);
+    airTerms(DA, sys.air, ddAirFn(q, q), w, g);
+  const ddLoadFn = later(() => ddMany(sys, loadExprs, pdd));
+  const ddRub = (q: DD[], w: DD[], z: DD[], solve: (b: DD[]) => DD[]) =>
+    dryForces(
+      DA,
+      dry,
+      dry.map((_, k) => mode[k] ?? 0),
+      loadsOf(loadExprs.length ? ddLoadFn(q, w) : []),
+      ways.map((a) => solve(Array.from(a, (x): DD => [-x, 0]))),
+      z,
+      w
+    );
+  const ddDry: DryPrecise = {
+    any: dry.length > 0,
+    settle,
+    act: (q, w, z, solve) =>
+      ddRub(q, w, z, solve).reduce(
+        (s, [F], k) => (mode[k] ? D.add(s, D.mul(F, slip(DA, dry[k], w))) : s),
+        D.ZERO
+      ),
+    room: (q, w, z, solve) =>
+      ddRub(q, w, z, solve).map(([F, most], k) =>
+        mode[k] ? D.mulN(slip(DA, dry[k], w), mode[k]!) : D.sub(most, D.abs(F))
+      ),
+    turn(k, w) {
+      if (!mode[k]) {
+        // it lets go the way it was being pushed
+        mode[k] = Math.sign(rubbed.F[k][0]) || 1;
+        return;
+      }
+      mode[k] = 0;
+      const s = dry[k];
+      w[s.i] = s.minus.reduce((v, j) => D.add(v, w[j]), D.ZERO);
+    },
+  };
   const touchD = (q: DD[], w: DD[] | null, g: DD[] | null) =>
     touchTerms(
       DA,
@@ -1544,7 +1772,71 @@ export function program(sys: System): Program {
         return v;
       }),
     shares,
-    accel,
+    accel(q, w, z) {
+      if (dry.length) settle(q, w);
+      return accel(q, w, z);
+    },
+    rubs(q, w) {
+      if (!dry.length) return [];
+      settle(q, w);
+      accel(q, w, scratch);
+      return dry.map((s, k) => ({
+        part: s.part,
+        F: rubbed.F[k][0],
+        most: rubbed.F[k][1],
+        N: s.load ? rubbed.F[k][2] : NaN,
+        holds: !mode[k],
+      }));
+    },
+    loosen: () => mode.fill(undefined),
+    pushes(q, w) {
+      const out: ReturnType<Program["pushes"]> = [];
+      if (touch.length) {
+        pressed.told = (s, x, y, fx, fy) => {
+          const { way = {} } = s,
+            id = way.id ?? s.part,
+            a =
+              (way.turn ?? []).reduce((t, i) => t + q[i], 0) +
+              ((way.quarter ?? 0) * Math.PI) / 2,
+            [si, co] = [Math.sin(a), Math.cos(a)],
+            k = way.sign ?? 1;
+          for (const [kind, X, Y] of [
+            ["touch", x, y],
+            ["grip", fx, fy],
+          ] as const) {
+            if (!X && !Y) continue;
+            const F: [number, number] = [
+              k * (co * X - si * Y),
+              k * (si * X + co * Y),
+            ];
+            out.push({ id, kind, with: way.on ?? s.other, F });
+            if (way.on)
+              out.push({ id: way.on, kind, with: id, F: [-F[0], -F[1]] });
+          }
+        };
+        const near = around(q);
+        for (const i of near.i) fill(i, q);
+        contactNumbers(near.list, touchOut, w, null, near.at);
+        pressed.told = null;
+      }
+      if (sys.air.length) {
+        airFn(q, q, p, airOut);
+        let at = 0;
+        for (const s of sys.air) {
+          let vx = 0,
+            vy = 0;
+          s.deps.forEach((j, k) => {
+            vx += airOut[at + 2 * k] * w[j];
+            vy += airOut[at + 2 * k + 1] * w[j];
+          });
+          at += 2 * s.deps.length;
+          vx -= s.wind;
+          const c = s.lin + s.quad * Math.hypot(vx, vy);
+          out.push({ id: s.part, kind: "air", F: [-c * vx, -c * vy] });
+        }
+      }
+      return out;
+    },
     rk4,
     p,
     pdd,
@@ -1557,7 +1849,186 @@ export function program(sys: System): Program {
     ddSetTime,
     ddDyn,
     ddAux,
+    ddDry,
     ddRestJac,
+  };
+}
+
+/** M z = −b for some of the coordinates, which do not hang together with the others */
+interface Triangle {
+  /** factors M and solves; false where a pivot is not positive */
+  both: (
+    M: Float64Array,
+    b: Float64Array,
+    z: Float64Array,
+    L: Float64Array
+  ) => boolean;
+  /** solves again with what was factored last */
+  solve: (
+    M: Float64Array,
+    b: Float64Array,
+    z: Float64Array,
+    L: Float64Array
+  ) => void;
+}
+
+/**
+ * Which places of a machine's mass matrix are nothing never changes, so M = L D Lᵀ and the two
+ * triangular solves are written out once, without loops, indices or the zeros. `places` are the
+ * places (i ≤ j) of M that are not always nothing; `keep` stores L for `solve`.
+ */
+export function triangular(
+  n: number,
+  places: [number, number][],
+  keep: boolean
+): Triangle[] {
+  const near = Array.from({ length: n }, () => new Set<number>());
+  for (const [a, b] of places) {
+    near[a].add(b);
+    near[b].add(a);
+  }
+  const seen = new Set<number>(),
+    out: Triangle[] = [];
+  let made: string[][] = [],
+    long = 0;
+  const args = ["M", "b", "z", "L"],
+    flush = () => {
+      if (!made.length) return;
+      const [both, solve] = [0, 1].map((k) =>
+        made.map((m) => `{${m[k]}}`).join("\n")
+      );
+      out.push({
+        both: new Function(
+          ...args,
+          `${both}\nreturn true;`
+        ) as Triangle["both"],
+        solve: new Function(...args, solve) as Triangle["solve"],
+      });
+      made = [];
+      long = 0;
+    };
+  for (let i = 0; i < n; i++) {
+    if (seen.has(i)) continue;
+    const mine = [i];
+    seen.add(i);
+    for (const a of mine)
+      for (const b of near[a])
+        if (!seen.has(b)) {
+          seen.add(b);
+          mine.push(b);
+        }
+    mine.sort((a, b) => a - b);
+    // past this a browser takes longer to make it fast than it saves
+    if (mine.length > WRITTEN) {
+      out.push(looped(n, mine));
+      continue;
+    }
+    const code = writtenOut(n, mine, near, keep);
+    if (long && long + code[0].length > 6000) flush();
+    made.push(code);
+    long += code[0].length;
+  }
+  flush();
+  return out;
+}
+/** the most coordinates of one machine whose triangle is written out */
+const WRITTEN = 24;
+
+function writtenOut(
+  n: number,
+  of: number[],
+  near: Set<number>[],
+  keep: boolean
+): string[] {
+  const m = of.length,
+    // the places of L that can be other than nothing: those of M, and what the elimination fills
+    full = of.map((a) => of.map((b) => near[a].has(b)));
+  for (let k = 0; k < m; k++)
+    for (let i = k + 1; i < m; i++)
+      if (full[i][k])
+        for (let j = k + 1; j < i; j++) if (full[j][k]) full[i][j] = true;
+  const factor: string[] = [];
+  for (let i = 0; i < m; i++) {
+    // u = l d is what the rows below need, so that each row is divided by once
+    for (let j = 0; j < i; j++) {
+      if (!full[i][j]) continue;
+      let sum = near[of[i]].has(of[j]) ? `M[${of[i] * n + of[j]}]` : "0";
+      for (let k = 0; k < j; k++)
+        if (full[i][k] && full[j][k]) sum += `-u${i}_${k}*l${j}_${k}`;
+      factor.push(`const u${i}_${j}=${sum},l${i}_${j}=u${i}_${j}*d${j};`);
+      if (keep) factor.push(`L[${of[i] * n + of[j]}]=l${i}_${j};`);
+    }
+    let sum = `M[${of[i] * n + of[i]}]`;
+    for (let k = 0; k < i; k++) if (full[i][k]) sum += `-u${i}_${k}*l${i}_${k}`;
+    factor.push(
+      `const p${i}=${sum};if(!(p${i}>0))return false;const d${i}=1/p${i};`
+    );
+    if (keep) factor.push(`L[${of[i] * n + of[i]}]=d${i};`);
+  }
+  const back = (
+    l: (i: number, j: number) => string,
+    d: (i: number) => string
+  ) => {
+    const lines: string[] = [];
+    for (let i = 0; i < m; i++) {
+      let sum = `-b[${of[i]}]`;
+      for (let k = 0; k < i; k++) if (full[i][k]) sum += `-${l(i, k)}*y${k}`;
+      lines.push(`const y${i}=${sum};`);
+    }
+    for (let i = m - 1; i >= 0; i--) {
+      let sum = `y${i}*${d(i)}`;
+      for (let k = i + 1; k < m; k++)
+        if (full[k][i]) sum += `-${l(k, i)}*x${k}`;
+      lines.push(`const x${i}=${sum};z[${of[i]}]=x${i};`);
+    }
+    return lines;
+  };
+  return [
+    [
+      ...factor,
+      ...back(
+        (i, j) => `l${i}_${j}`,
+        (i) => `d${i}`
+      ),
+    ].join(""),
+    back(
+      (i, j) => `L[${of[i] * n + of[j]}]`,
+      (i) => `L[${of[i] * n + of[i]}]`
+    ).join(""),
+  ];
+}
+
+/** the same by loops, for a machine of very many coordinates */
+function looped(n: number, of: number[]): Triangle {
+  const m = of.length,
+    y = new Float64Array(m);
+  const solve: Triangle["solve"] = (_M, b, z, L) => {
+    for (let i = 0; i < m; i++) {
+      let s = -b[of[i]];
+      for (let k = 0; k < i; k++) s -= L[of[i] * n + of[k]] * y[k];
+      y[i] = s / L[of[i] * n + of[i]];
+    }
+    for (let i = m - 1; i >= 0; i--) {
+      const s = (y[i] /= L[of[i] * n + of[i]]);
+      for (let k = 0; k < i; k++) y[k] -= L[of[i] * n + of[k]] * s;
+      z[of[i]] = s;
+    }
+  };
+  return {
+    solve,
+    both(M, b, z, L) {
+      for (let i = 0; i < m; i++)
+        for (let j = 0; j <= i; j++) {
+          let s = M[of[i] * n + of[j]];
+          for (let k = 0; k < j; k++)
+            s -= L[of[i] * n + of[k]] * L[of[j] * n + of[k]];
+          if (i > j) L[of[i] * n + of[j]] = s / L[of[j] * n + of[j]];
+          else if (s > 0) L[of[i] * n + of[i]] = Math.sqrt(s);
+          else return false;
+        }
+      solve(M, b, z, L);
+      return true;
+    },
   };
 }
 
@@ -1597,8 +2068,11 @@ function gaussian(
 
 // ---------------------------------------------------------------- precise mode
 
-export function ddCholeskySolve(A: DD[][], b: DD[]): DD[] | null {
-  const n = b.length;
+export const ddCholeskySolve = (A: DD[][], b: DD[]): DD[] | null =>
+  ddFactor(A)?.(b) ?? null;
+/** A x = b for as many b as are asked, from one Cholesky factor; null: A is not positive */
+function ddFactor(A: DD[][]): ((b: DD[]) => DD[]) | null {
+  const n = A.length;
   const L: DD[][] = Array.from({ length: n }, () => new Array(n).fill(D.ZERO));
   for (let i = 0; i < n; i++)
     for (let j = 0; j <= i; j++) {
@@ -1609,19 +2083,21 @@ export function ddCholeskySolve(A: DD[][], b: DD[]): DD[] | null {
         L[i][i] = D.sqrt(s);
       } else L[i][j] = D.div(s, L[j][j]);
     }
-  const y: DD[] = new Array(n);
-  for (let i = 0; i < n; i++) {
-    let s = b[i];
-    for (let k = 0; k < i; k++) s = D.sub(s, D.mul(L[i][k], y[k]));
-    y[i] = D.div(s, L[i][i]);
-  }
-  const x: DD[] = new Array(n);
-  for (let i = n - 1; i >= 0; i--) {
-    let s = y[i];
-    for (let k = i + 1; k < n; k++) s = D.sub(s, D.mul(L[k][i], x[k]));
-    x[i] = D.div(s, L[i][i]);
-  }
-  return x;
+  return (b) => {
+    const y: DD[] = new Array(n);
+    for (let i = 0; i < n; i++) {
+      let s = b[i];
+      for (let k = 0; k < i; k++) s = D.sub(s, D.mul(L[i][k], y[k]));
+      y[i] = D.div(s, L[i][i]);
+    }
+    const x: DD[] = new Array(n);
+    for (let i = n - 1; i >= 0; i--) {
+      let s = y[i];
+      for (let k = i + 1; k < n; k++) s = D.sub(s, D.mul(L[k][i], x[k]));
+      x[i] = D.div(s, L[i][i]);
+    }
+    return x;
+  };
 }
 
 /** y = [q, q̇, work in, work lost]; y' in double-double. */
@@ -1634,14 +2110,17 @@ function ddField(P: Program) {
     // alternates is exact inside the extrapolation too
     if (y.length > 2 * n + 2) P.ddSetTime(y[2 * n + 2]);
     const { M, rest } = P.ddDyn(q, w);
-    const z = ddCholeskySolve(M, rest.map(D.neg));
+    const solve = ddFactor(M),
+      z = solve?.(rest.map(D.neg));
     // no acceleration can be named here: saying "zero" would be a made-up answer
     if (!z)
       throw new Error(
         "some coordinate has no mass to move here, so its acceleration has no value. Give the part some mass."
       );
     const { D: Dv, pin } = P.ddAux(q, w);
-    const out = [...w, ...z, pin, D.mulN(Dv, 2)];
+    let lost = D.mulN(Dv, 2);
+    if (P.ddDry.any) lost = D.add(lost, P.ddDry.act(q, w, z, solve!));
+    const out = [...w, ...z, pin, lost];
     if (y.length > 2 * n + 2) out.push(D.ONE);
     return out;
   };
@@ -1676,10 +2155,8 @@ export function ddGBS(
   let steps = 0,
     evals = 0;
   const m = y.length;
-  while (D.sub(TT, t)[0] > 0) {
-    const left = D.sub(TT, t);
-    const last = H >= D.toNumber(left);
-    const Hdd: DD = last ? left : [H, 0];
+  /** one large step from y, and how far its two best columns are apart */
+  const large = (Hdd: DD) => {
     const tab: DD[][][] = [];
     const f0 = f(y);
     evals++;
@@ -1720,6 +2197,69 @@ export function ddGBS(
       const scale = Math.max(1, Math.abs(a[i][0]));
       err = Math.max(err, Math.abs(D.toNumber(D.sub(a[i], b[i]))) / scale);
     }
+    return { a, err };
+  };
+  // ---- dry friction: the surfaces that hold and those that slide
+  const n = P.n,
+    dry = P.ddDry,
+    parted = (y: DD[]) => [y.slice(0, n), y.slice(n, 2 * n)] as const,
+    room = (y: DD[]) => {
+      const [q, w] = parted(y),
+        { M, rest } = P.ddDyn(q, w),
+        solve = ddFactor(M)!;
+      return dry.room(q, w, solve(rest.map(D.neg)), solve);
+    },
+    settle = () => {
+      const [q, w] = parted(y);
+      dry.settle(
+        Float64Array.from(q, D.toNumber),
+        Float64Array.from(w, D.toNumber)
+      );
+    };
+  if (dry.any) {
+    P.loosen();
+    settle();
+  }
+  /** the step at which the first surface stops or lets go, if one does before Hdd: [step, state, which] */
+  const corner = (Hdd: DD, end: DD[]): [DD, DD[], number] | null => {
+    const r0 = room(y).map(D.toNumber),
+      r1 = room(end).map(D.toNumber);
+    let k = -1,
+      soonest = Infinity;
+    r1.forEach((v, i) => {
+      const at = Math.max(0, r0[i]) / (Math.max(0, r0[i]) - v);
+      if (v < -1e-24 && at < soonest) [k, soonest] = [i, at];
+    });
+    if (k < 0) return null;
+    let lo: DD = D.ZERO,
+      hi = Hdd,
+      flo = room(y)[k],
+      fhi = room(end)[k],
+      at = Hdd,
+      s = end;
+    if (!(flo[0] > 1e-24)) return null; // it starts there: what settle chose stands
+    for (let i = 0; i < 60; i++) {
+      at = D.div(D.sub(D.mul(lo, fhi), D.mul(hi, flo)), D.sub(fhi, flo));
+      s = large(at).a;
+      const v = room(s)[k];
+      if (Math.abs(v[0]) < 1e-27 || D.sub(hi, lo)[0] < 1e-29) break;
+      if (v[0] > 0) {
+        lo = at;
+        flo = v;
+        fhi = D.mulN(fhi, 0.5);
+      } else {
+        hi = at;
+        fhi = v;
+        flo = D.mulN(flo, 0.5);
+      }
+    }
+    return [at, s, k];
+  };
+  while (D.sub(TT, t)[0] > 0) {
+    const left = D.sub(TT, t);
+    const last = H >= D.toNumber(left);
+    const Hdd: DD = last ? left : [H, 0];
+    const { a, err } = large(Hdd);
     const grow = Math.min(
       2,
       Math.max(
@@ -1728,6 +2268,17 @@ export function ddGBS(
       )
     );
     if (err <= tol) {
+      const cut = dry.any && corner(Hdd, a);
+      if (cut) {
+        y = cut[1];
+        const w = y.slice(n, 2 * n);
+        dry.turn(cut[2], w);
+        w.forEach((v, i) => (y[n + i] = v));
+        t = D.add(t, cut[0]);
+        steps++;
+        settle();
+        continue;
+      }
       y = a;
       t = last ? TT : D.add(t, Hdd);
       steps++;
