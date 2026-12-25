@@ -1598,6 +1598,7 @@ const Circuit = (() => {
       this.dyn = this.slow = this.turning = this.acs = undefined;
       this.feeds = undefined;
       this.jump = true;
+      this.mutual = null; // circuit-fields.js says again which coils feel each other
       this.flat();
       for (const c of this.gates) this.wake(c);
       for (const c of this.gates)
@@ -1819,7 +1820,104 @@ const Circuit = (() => {
     }
     /** one implicit stage at time t: y = a + dh·f(y) for every C and L */
     stage(dh, t, base) {
-      for (const I of this.solved) {
+      this.stand(this.solved, dh, t, base);
+      if (this.mutual) this.agree(dh, t, base);
+    }
+    /**
+     * Coils that stand near each other share flux: Lᵢ i̇ᵢ + Σ Mᵢⱼ i̇ⱼ = vᵢ − rᵢiᵢ − eᵢ, where eᵢ (S.emf)
+     * is what a moving magnet makes. `list` holds the coils, `M` the henries of each pair.
+     * circuit-fields.js works them out from where they stand.
+     */
+    couple(list, M) {
+      for (const c of this.comps) if (c.S.mut) c.S.mut = 0;
+      if (!list.length) return void (this.mutual = null);
+      const at = new Set(list.flatMap((c) => c.n));
+      this.mutual = {
+        list,
+        M,
+        near: this.solved.filter((I) => I.nets.some((n) => at.has(n))),
+        H: null,
+      };
+    }
+    /** what a coil starts a step with, less what others and a moving magnet take off it */
+    pushed(c, y, dh) {
+      const { emf, mut } = c.S;
+      return emf || mut ? y - (dh * (emf ?? 0) + (mut ?? 0)) / c.props.L : y;
+    }
+    /** a coil's current at the end of a stage, from the voltage across it */
+    coilNow(c, y, dh) {
+      const { L, r } = c.props;
+      return (
+        (this.pushed(c, y, dh) + (dh * this.v(c)) / L) / (1 + (dh * r) / L)
+      );
+    }
+    /**
+     * The flux that coils send each other has to agree with the currents they then have. That is one
+     * number for each coil, found by Broyden's method; what it learnt about the circuit is kept from
+     * step to step, so that one or two rounds do.
+     */
+    agree(dh, t, base) {
+      const X = this.mutual,
+        { list, M, near } = X,
+        n = list.length,
+        u = list.map((c) => c.S.mut ?? 0),
+        miss = () => {
+          const di = list.map(
+            (c) => this.coilNow(c, base.get(c), dh) - base.get(c)
+          );
+          let most = 0;
+          const r = u.map((x, k) => {
+            let f = 0;
+            for (let j = 0; j < n; j++) {
+              f += M[k][j] * di[j];
+              most = Math.max(
+                most,
+                Math.abs(M[k][j]) *
+                  (Math.abs(di[j]) + Math.abs(base.get(list[j])))
+              );
+            }
+            return f - x;
+          });
+          return [r, 1e-11 * most + 1e-18];
+        };
+      let [r, tol] = miss();
+      for (let it = 0; it < 60; it++) {
+        if (!r.some((x) => Math.abs(x) > tol)) return;
+        if (!X.H || it === 30)
+          X.H = list.map((_, i) => list.map((_, j) => +(i === j)));
+        const H = X.H,
+          d = H.map((row) => row.reduce((s, x, j) => s + x * r[j], 0));
+        for (let k = 0; k < n; k++) list[k].S.mut = u[k] += d[k];
+        this.stand(near, dh, t, base);
+        const [r1, tol1] = miss(),
+          // −H Δr is the way that this change of the miss asked for
+          y = H.map(
+            (row) => -row.reduce((s, x, j) => s + x * (r1[j] - r[j]), 0)
+          ),
+          dy = d.reduce((s, x, j) => s + x * y[j], 0);
+        if (Math.abs(dy) > 1e-300) {
+          const dH = list.map((_, j) =>
+            d.reduce((s, x, i) => s + x * H[i][j], 0)
+          );
+          for (let i = 0; i < n; i++)
+            for (let j = 0; j < n; j++) H[i][j] += ((d[i] - y[i]) * dH[j]) / dy;
+        }
+        r = r1;
+        tol = tol1;
+      }
+    }
+    /** Σ Mᵢⱼ f(i, j) over the pairs */
+    pairs(f) {
+      const X = this.mutual;
+      let s = 0;
+      if (X)
+        for (let i = 0; i < X.list.length; i++)
+          for (let j = 0; j < i; j++)
+            s += X.M[i][j] * f(X.list[i].S, X.list[j].S);
+      return s;
+    }
+    stand(solved, dh, t, base) {
+      for (const I of solved) {
         const n = I.n,
           M = I.M,
           x = I.x;
@@ -1932,7 +2030,7 @@ const Circuit = (() => {
               case "inductor": {
                 const { L, r } = c.props,
                   k = 1 + (dh * r) / L;
-                G(a, b, dh / L / k, y / k);
+                G(a, b, dh / L / k, this.pushed(c, y, dh) / k);
                 break;
               }
               case "motor":
@@ -2526,6 +2624,8 @@ const Circuit = (() => {
             p = c.props,
             S = c.S;
           if (c.type === "capacitor") S.yn = y1(c);
+          else if (c.type === "inductor" || c.type === "coil")
+            S.yn = this.coilNow(c, a, dh);
           else {
             const [w0, s] = p.K ? this.shaft(c, dh) : [0, 0],
               e = p.K ? p.K * w0 : 0,
@@ -2573,6 +2673,7 @@ const Circuit = (() => {
           // heat: what coils and capacitors gave and the powers at the end do not show
           this.rush += 0.5 * worth(c) * (c.S.yn - c.S.y) ** 2;
         }
+        this.rush += this.pairs((a, b) => (a.yn - a.y) * (b.yn - b.y));
         for (const { S } of turning)
           if (S.own) this.slip += 0.5 * S.own.J * (S.omn - S.om) ** 2;
         this.jump = false;
@@ -2650,6 +2751,13 @@ const Circuit = (() => {
           if (e > this.lost && U > 1e-4 * (this.full ?? 0)) this.lost = e;
         }
         this.full = full;
+        this.rush += this.pairs(
+          (a, b) =>
+            h *
+              (B0 * (a.y * b.f + b.y * a.f + a.ym * b.fm + b.ym * a.fm) +
+                D * (a.yn * b.fn + b.yn * a.fn)) -
+            (a.yn * b.yn - a.y * b.y)
+        );
       }
       for (const c of dyn) {
         c.S.y = c.S.yn;
@@ -2838,6 +2946,7 @@ const Circuit = (() => {
         ) {
           heat += (p.R ?? p.r) * i * i;
           if (p.K) shaft += p.K * S.om * i;
+          else if (S.emf) shaft += S.emf * i;
           if (c.type === "relay")
             for (const [k, g] of [
               [3, S.on ? 1e3 : 1e-9],
@@ -2901,7 +3010,7 @@ const Circuit = (() => {
       for (const c of this.comps)
         if (c.type === "capacitor") E += 0.5 * c.props.C * c.S.y ** 2;
         else if (c.S.y !== undefined) E += 0.5 * c.props.L * c.S.y ** 2;
-      return E;
+      return E + this.pairs((a, b) => a.y * b.y);
     }
     /** what a motor driver sends out of its first output */
     driven(c) {

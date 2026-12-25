@@ -57,7 +57,7 @@ const CircuitNotes = (() => {
       },
       came = (list, x, what) => list.push(`${short(x, "J")} ${what}`);
     put(src, "from the sources", "back into the sources");
-    put(-shaft, "from shafts", "to shafts");
+    put(-shaft, "from what moves", "to what moves");
     put(start - held, "that was stored", "stored");
     return [
       `circuit  ${come.join(" + ") || "0 J"} = ${became.join(" + ")}${
@@ -235,8 +235,20 @@ const CircuitNotes = (() => {
           row("charge", short(p.C * v, "C")),
           row("holds", short(0.5 * p.C * v * v, "J")),
         ];
+      case "coil":
       case "inductor":
-        return [row("holds", short(0.5 * p.L * i * i, "J"))];
+        return [
+          row("holds", short(0.5 * p.L * i * i, "J")),
+          ...CoilFields.partners(c.id).map(([id, M, k]) =>
+            row(
+              "shares",
+              `${(100 * k).toFixed(1)} % of its flux with the ${name(ckt.at.get(id))}, M = ${short(M, "H")}`
+            )
+          ),
+          ...(S.emf
+            ? [row("magnet", `${short(S.emf, "V")} from one that moves by`)]
+            : []),
+        ];
       case "fuse":
         return [
           S.blown

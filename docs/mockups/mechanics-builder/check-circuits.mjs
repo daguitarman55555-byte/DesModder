@@ -941,5 +941,161 @@ const Modes = need("./circuit-modes.js");
   a.run(0.1, 1 / 2880);
   is("5 kHz on a resistance, W", a.B.W[1] / a.B.t, 5, 1e-2);
 }
+// ------------------------------------------------ coils that feel each other
+{
+  // two rings alike, one charged: k makes two tones, ω/√(1+k) and ω/√(1−k)
+  const L = 0.1,
+    C = 1e-4,
+    k = 0.4,
+    r = sheet(
+      {
+        a: ["inductor", { L, r: 0 }],
+        A: ["capacitor", { C, v0: 10 }],
+        b: ["inductor", { L, r: 0 }],
+        B: ["capacitor", { C }],
+        q: ["ground"],
+      },
+      "a.0 A.0, a.1 A.1, a.1 g.0, b.0 B.0, b.1 B.1, b.1 q.0"
+    );
+  r.B.couple(
+    [r.c("a"), r.c("b")],
+    [
+      [0, k * L],
+      [k * L, 0],
+    ]
+  );
+  const T = 0.05,
+    n = 5000;
+  for (let i = 0; i < n; i++) r.B.step(T / n);
+  const w = 1 / sqrt(L * C),
+    [w1, w2] = [w / sqrt(1 + k), w / sqrt(1 - k)],
+    tones = CircuitModes.modes(r.B)
+      .list.map((m) => abs(m.im))
+      .sort((a, b) => a - b);
+  is("two coupled rings: the low tone, rad/s", tones[0], w1, 1e-6);
+  is("  the high one", tones[1], w2, 1e-6);
+  is(
+    "two coupled rings: the charged one, V",
+    r.v("A"),
+    5 * (Math.cos(w1 * T) + Math.cos(w2 * T)),
+    2e-3,
+    10
+  );
+  is(
+    "  the other one, which had nothing",
+    r.v("B"),
+    5 * (Math.cos(w1 * T) - Math.cos(w2 * T)),
+    2e-3,
+    10
+  );
+  is(
+    "  no energy is made or lost but in the books",
+    r.B.stored() - (r.B.W[0] - r.B.W[1] - r.B.W[2]),
+    0.5 * C * 100,
+    1e-9
+  );
+}
+{
+  // a transformer, k = 0.98, 1:2 turns, 50 Hz into 40 Ω: against its phasors
+  const L1 = 0.5,
+    L2 = 2,
+    M = 0.98 * sqrt(L1 * L2),
+    w = 2 * PI * 50,
+    r = sheet(
+      {
+        s: ["ac", { eps: 10, f: 50, r: 1 }],
+        a: ["inductor", { L: L1, r: 0.5 }],
+        b: ["inductor", { L: L2, r: 1 }],
+        R: ["resistor", { R: 40 }],
+        q: ["ground"],
+      },
+      "s.0 a.0, s.1 g.0, a.1 g.0, b.0 R.0, b.1 q.0, R.1 q.0"
+    );
+  r.B.couple(
+    [r.c("a"), r.c("b")],
+    [
+      [0, M],
+      [M, 0],
+    ]
+  );
+  let sum = 0,
+    N = 0;
+  const h = 1 / 2880;
+  for (let i = 0; i < 2880 * 4; i++) {
+    r.B.step(h);
+    if (r.B.t > 3) (sum += r.v("R") ** 2), N++;
+  }
+  // (Z₁ + jωL₁) I₁ + jωM I₂ = E, jωM I₁ + (Z₂ + jωL₂) I₂ = 0
+  const mul = ([a, b], [c, d]) => [a * c - b * d, a * d + b * c],
+    div = ([a, b], [c, d]) => {
+      const m = c * c + d * d;
+      return [(a * c + b * d) / m, (b * c - a * d) / m];
+    },
+    Z1 = [1.5, w * L1],
+    Z2 = [41, w * L2],
+    jM = [0, w * M],
+    back = mul(jM, jM),
+    D = mul(Z1, Z2).map((x, i) => x - back[i]),
+    I2 = div([0, -10 * w * M], D),
+    // the source is given by its peak
+    volts = (hypot(...I2) * 40) / sqrt(2);
+  is("a transformer at 50 Hz into 40 Ω, V", sqrt(sum / N), volts, 3e-3);
+  is(
+    "  what the source gives is heat",
+    r.B.W[1] + r.B.stored(),
+    r.B.W[0],
+    1e-6
+  );
+}
+{
+  // the field of a coil: on the axis of a flat one it is the loop's own, μ₀m/2π(a² + z²)^{3/2}
+  const F = need("./circuit-fields.js"),
+    K = { x: 0, y: 0, b: [1, 0], len: 0, a: 1, NA: 3 },
+    [bx, by] = F.fieldOf(K, 2, 0);
+  is(
+    "a loop's field on its axis, T",
+    bx,
+    (2e-7 * 3) / (1 + 0.05 ** 2 + 4) ** 1.5,
+    1e-12
+  );
+  is("  and none across it", by, 0, 1e-20);
+  const far = { x: 30, y: 40, b: [0, 1], len: 0.5, a: 0.3, NA: 5 },
+    near = { ...K, len: 0.7 },
+    // two dipoles 50 m apart: μ₀/4π·3(b·r̂)(c·r̂)/r³, since b·c = 0
+    M = (1e-7 * 15 * 3 * 0.6 * 0.8) / 50 ** 3;
+  is(
+    "two far coils share what two dipoles do, H",
+    F.between(near, far),
+    M,
+    2e-3
+  );
+  is(
+    "  the same from either side",
+    F.between(far, near),
+    F.between(near, far),
+    1e-14
+  );
+}
+{
+  // a magnet that comes by: a steady 2 V in a coil of 1 H behind 4 Ω, taken from the magnet
+  const r = sheet(
+    { a: ["inductor", { L: 1, r: 1 }], R: ["resistor", { R: 3 }] },
+    "a.0 R.0, a.1 R.1, a.1 g.0"
+  );
+  r.c("a").S.emf = 2;
+  for (let i = 0; i < 960; i++) r.B.step(H);
+  is(
+    "a moving magnet's 2 V: the current, A",
+    r.i("a"),
+    -0.5 * (1 - exp(-4)),
+    1e-5
+  );
+  is(
+    "  the magnet pays for the heat and the field",
+    -r.B.W[2],
+    r.B.W[1] + r.B.stored(),
+    1e-9
+  );
+}
 console.log(`${ok} right, ${bad} wrong`);
 process.exit(bad ? 1 : 0);

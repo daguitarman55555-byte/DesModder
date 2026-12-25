@@ -8,12 +8,12 @@ const Fields = (() => {
     CORE2 = 0.05 ** 2; // m²: a source is not a point, here or in the motion
   /**
    * charges: [x, y, q] · magnets: {r: [x, y], m: [mx, my]} · even: [Ex, Ey, Bz], the same everywhere.
+   * coils: a function that gives their [Bx, By] at a place.
    * Gives [Ex, Ey, Bx, By, Bz]; the magnets lie in the plane, so theirs has no part out of it.
    */
-  function sum({ charges = [], magnets = [], even = [0, 0, 0] }, x, y) {
+  function sum({ charges = [], magnets = [], even = [0, 0, 0], coils }, x, y) {
     let [Ex, Ey, Bz] = even,
-      Bx = 0,
-      By = 0;
+      [Bx, By] = coils?.(x, y) ?? [0, 0];
     for (const [a, b, c] of charges) {
       const dx = x - a,
         dy = y - b,
@@ -33,6 +33,11 @@ const Fields = (() => {
     }
     return [Ex, Ey, Bx, By, Bz];
   }
+  /** bobs that are magnets by themselves, magnet pairs, and what they make of iron */
+  const magnetsNow = () =>
+      N.n ? fieldSources().dip.map(({ r, m }) => ({ r, m })) : [],
+    coilsNow = () =>
+      CoilFields.coils.some((K) => K.c.S.y) ? CoilFields.at : null;
   /** what there is on the sheet now to make a field */
   function sources() {
     const even = [0, 0, 0],
@@ -46,7 +51,11 @@ const Fields = (() => {
         const r = posOf(p.parent);
         if (r) charges.push([...r, p.props.q]);
       }
-    return { charges, even, magnets: N.n ? P.moments(q) : [] };
+    // a dome is a charge too, felt from outside it
+    for (const c of ckt.comps)
+      if (c.type === "dome" && c.S?.Q) charges.push([c.x, c.y, c.S.Q]);
+    // coils are not points: their field is added as it is
+    return { charges, even, magnets: magnetsNow(), coils: coilsNow() };
   }
   /** a tank of water or a tub of any liquid: {walls, top, rho} */
   function vessel(c) {
@@ -88,14 +97,15 @@ const Fields = (() => {
         ["Ex", "electric field x", "V/m", at((v) => v[0])],
         ["Ey", "electric field y", "V/m", at((v) => v[1])]
       );
-    if (S.magnets.length || S.even[2])
+    const lying = S.magnets.length || CoilFields.coils.length;
+    if (lying || S.even[2])
       out.push([
         "B",
         "magnetic field",
         "T",
         at((v) => Math.hypot(v[2], v[3], v[4])),
       ]);
-    if (S.magnets.length)
+    if (lying)
       out.push(
         ["Bx", "magnetic field x", "T", at((v) => v[2])],
         ["By", "magnetic field y", "T", at((v) => v[3])]

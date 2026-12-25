@@ -570,17 +570,18 @@ function linkMachines() {
   x.f.fill(0);
   x.m.fill(0);
   x.b.fill(0);
-  x.on = false;
+  ckt.tied = false;
   const all = shafts();
   for (const c of ckt.machines ?? []) {
     const s = c.type === "motor" && all.find((k) => k.key === c.link);
     c.turns = !!s && s.i === undefined; // a crank, which is stepped with the bars
     c.at = s && !c.turns ? { i: s.i, n: (c.props.ratio || 1) * s.per } : null;
     if (!c.at) continue;
-    x.on = true;
+    ckt.tied = true;
     x.m[s.i] += Circuit.inertia(c) * c.at.n ** 2;
     x.b[s.i] += c.props.b * c.at.n ** 2;
   }
+  x.on = ckt.tied;
 }
 /** one step of the electricity, just before the machines take the same step */
 function stepCircuit(h) {
@@ -606,10 +607,13 @@ function stepCircuit(h) {
   Robots.chips(h);
   if (ckt.spikes.length) feedRods(h);
   B.room = 0.2 / speed;
+  const felt = CoilFields.pull(); // magnets that move past coils, charges by a dome
   B.step(h);
   CircuitNotes.step(h);
   Frames.withMotors(h);
+  P.ext.on = ckt.tied || !!felt;
   if (P.ext.on) P.ext.f.fill(0);
+  CoilFields.push(felt);
   for (const c of ckt.machines) {
     const S = c.S,
       p = c.props,
