@@ -558,6 +558,39 @@ const is = (name, seen, answer) => {
     );
   }
 
+  // ------------------------------------------------ two parts with one name
+  await p.evaluate(() => {
+    emptyPlane();
+    fitBounds([-4, 6, -3, 4]);
+  });
+  const named = async (name, x, y) => {
+    await p.mouse.click(...(await px(x, y)), { clickCount: 2 });
+    await wait();
+    await p.keyboard.type(name);
+    await key("Enter");
+    await key("Escape");
+  };
+  await named("ground", 0, -2);
+  await named("battery", 0, 2);
+  await named("resistor", 3, 2);
+  const earths = () =>
+    p.evaluate(() => ckt.comps.filter((c) => c.type === "ground").length);
+  is("“ground” on an empty sheet is the machines' ground", await earths(), 0);
+  await p.evaluate(() => {
+    parts.length = 0;
+    rebuild();
+  });
+  await p.reload();
+  await p.waitForFunction(() => typeof Eqs !== "undefined");
+  await wait(800);
+  await p.evaluate(() => {
+    emptyPlane();
+    fitBounds([-4, 6, -3, 4]);
+  });
+  await named("battery", 0, 2);
+  await named("ground", 0, 0);
+  is("  beside a battery it is the circuit's", await earths(), 1);
+
   // ------------------------------------------------ a rope that came off its pulley while it ran
   await p.evaluate(() => {
     emptyPlane();

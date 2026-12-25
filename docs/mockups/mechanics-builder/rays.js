@@ -72,7 +72,8 @@ const Rays = (() => {
     const out = [];
     for (const c of ckt.comps) {
       const S = c.S;
-      if (!S || c.x === undefined) continue;
+      // under a liquid nothing shines further than the liquid, which has its heat already (room.js)
+      if (!S || c.x === undefined || S.dipped) continue;
       if (c.type === "bar" && S.T?.length) {
         const n = S.T.length,
           { L, A } = c.props,

@@ -2265,7 +2265,9 @@ const Circuit = (() => {
       return c.props.Is;
     }
     light(c) {
-      return (this.env.sun ?? 0) + (this.env.light?.(c) ?? 0);
+      return (
+        (this.env.sunOn?.(c) ?? this.env.sun ?? 0) + (this.env.light?.(c) ?? 0)
+      );
     }
     /** the current light frees: silicon gives about 0.45 A per watt, and cells in
      * series share the area */

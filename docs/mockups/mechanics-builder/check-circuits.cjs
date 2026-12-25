@@ -234,6 +234,7 @@ const is = (name, right, ...seen) => {
           syncPlay();
           return {
             peak,
+            told: pick.tell && new Function(`return ${pick.tell}`)(),
             W: ckt.board.W,
             held: ckt.board.stored(),
             Win,
@@ -342,6 +343,45 @@ const is = (name, right, ...seen) => {
       dome.pos[0] > 0.1 && Math.abs(dome.off) < 1e-8,
       dome.pos,
       dome.off
+    );
+    const heater = await alone(
+      `const s = addComp("battery", 0, 2, { eps: 100, r: 0.01 }),
+        R = addComp("resistor", 0, -1, { R: 10 });
+      addComp("tub", 0, -1, { full: 80 });
+      addWire([s, 0], [R, 0]); addWire([s, 1], [R, 1]);
+      return { tell: "[(ckt.comps[2].S.T - 293.15) * tubOf(ckt.comps[2]).kg * 4186, Room.temp(0, -1)]" };`,
+      3
+    );
+    is(
+      "a resistor under water warms the water, not the air",
+      heater.told[0] > 0.6 * heater.W[1] && heater.told[1] < 294,
+      heater.told,
+      heater.W
+    );
+    const lit = (more) =>
+      alone(
+        `ckt.sun = ${more.includes("roof") ? 1000 : 0};
+        const L = addComp("lamp", -2, 0, { P: 20, V: 12 }),
+          s = addComp("battery", -2, -2, { eps: 12 }),
+          D = addComp("ldr", 2, 0);
+        addWire([s, 0], [L, 0]); addWire([s, 1], [L, 1]);
+        ${more}
+        return { tell: "ckt.board.light(ckt.at.get(ckt.comps[2].id))" };`,
+        0.8
+      );
+    is("a lamp lights a light sensor", (await lit("")).told > 0.01);
+    is(
+      "  not through a wall",
+      (await lit(`addComp("rfloor", 0, 0, { w: 0.2, h: 3 });`)).told === 0
+    );
+    is(
+      "the sun does not shine through a roof",
+      (await lit(`addComp("rfloor", 2, 1.5, { w: 2, h: 0.2 }); // roof`)).told <
+        1
+    );
+    is(
+      "a flame lights it too",
+      (await lit(`addComp("burner", 2, -1, { P: 500 });`)).told > 0.1
     );
   } finally {
     await b.close();

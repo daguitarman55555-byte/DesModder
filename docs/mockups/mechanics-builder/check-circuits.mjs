@@ -969,7 +969,7 @@ const Modes = need("./circuit-modes.js");
   for (let i = 0; i < n; i++) r.B.step(T / n);
   const w = 1 / sqrt(L * C),
     [w1, w2] = [w / sqrt(1 + k), w / sqrt(1 - k)],
-    tones = CircuitModes.modes(r.B)
+    tones = Modes.modes(r.B)
       .list.map((m) => abs(m.im))
       .sort((a, b) => a - b);
   is("two coupled rings: the low tone, rad/s", tones[0], w1, 1e-6);

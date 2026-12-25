@@ -448,17 +448,28 @@ const Room = (() => {
     return 1 - (15 / PI ** 4) * s;
   }
   let lost = 0;
+  const giveAir = give,
+    WET = 50; // a liquid takes heat off a surface about fifty times as well as still air: 500 W/(m² K)
   function parcels(dt) {
     const B = ckt.board,
       thin = min(1, sqrt(air.rho / 1.2)); // thin air takes heat away more slowly
+    const baths = ckt.comps.filter((c) => c.type === "tub").map(tubOf);
     for (const c of ckt.comps) {
       const S = c.S,
         x = c.x,
         y = c.y;
       if (!S || x === undefined) continue;
-      S.air = temp(x, y);
-      S.thin = air.rho > 0 ? thin : 0;
-      if (c.type === "burner") S.out = !oxygen();
+      // under a liquid it is the liquid that feels its heat, and that it feels
+      const bath =
+          c.type !== "tub" &&
+          baths.find(
+            (t) => x > t.x0 && x < t.x0 + t.W && y > t.y0 && y < t.top
+          ),
+        give = bath && bath.kg > 0 ? (_x, _y, J) => warmTub(bath, J) : giveAir;
+      S.dipped = give !== giveAir;
+      S.air = S.dipped ? bath.S.T : temp(x, y);
+      S.thin = S.dipped ? WET : air.rho > 0 ? thin : 0;
+      if (c.type === "burner") S.out = S.dipped || !oxygen();
       const J = S.J ?? 0;
       S.J = 0;
       switch (c.type) {

@@ -607,7 +607,16 @@ const Ease = (() => {
   );
 
   // ---------------------------------------------------------------- add where you point
-  const recent = [];
+  const recent = [],
+    // two parts can have one name (a machine stands on a Ground, a circuit is earthed by one)
+    key = (t) => `${t[0]}\n${t[1]}`;
+  /** of two with one name, first what was taken last, then what goes with most of the sheet */
+  function kin(t) {
+    const k = recent.indexOf(key(t));
+    if (k >= 0) return 10 - k;
+    const wires = sheet().comps.length > parts.length;
+    return (t[1] !== "machine") === wires ? 1 : 0;
+  }
   function things() {
     const out = [];
     for (const [k, v] of Object.entries(E.PARTS))
@@ -654,13 +663,13 @@ const Ease = (() => {
               t,
             ])
             .filter((t) => t[0] > 0)
-            .sort((p, q) => q[0] - p[0])
+            .sort((p, q) => q[0] - p[0] || kin(q[1]) - kin(p[1]))
             .slice(0, 9)
             .map((t) => t[1])
         : [
-            ...recent.map((n) => all.find((t) => t[0] === n)).filter(Boolean),
+            ...recent.map((n) => all.find((t) => key(t) === n)).filter(Boolean),
             ...["Joint", "Bar", "Battery", "Cart", "Track with runners"]
-              .filter((n) => !recent.includes(n))
+              .filter((n) => !recent.some((k) => k.startsWith(`${n}\n`)))
               .map((n) => all.find((t) => t[0] === n))
               .filter(Boolean),
           ].slice(0, 9);
@@ -674,7 +683,11 @@ const Ease = (() => {
             el(
               "i",
               "",
-              g === "example" && full ? "example, in place of this" : g
+              g === "example" && full
+                ? "example, in place of this"
+                : ["Sources", "Basic", "Control", "Electronics"].includes(g)
+                  ? `circuit: ${g.toLowerCase()}`
+                  : g
             )
           );
           q.onclick = () => put(i);
@@ -689,9 +702,9 @@ const Ease = (() => {
       if (!t) return;
       shut();
       if (t[1] !== "example") {
-        const k = recent.indexOf(t[0]);
+        const k = recent.indexOf(key(t));
         if (k >= 0) recent.splice(k, 1);
-        recent.unshift(t[0]);
+        recent.unshift(key(t));
         recent.length = Math.min(recent.length, 5);
       }
       t[2](m);
