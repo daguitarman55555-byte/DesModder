@@ -606,6 +606,7 @@ function stepCircuit(h) {
   Robots.chips(h);
   if (ckt.spikes.length) feedRods(h);
   B.room = 0.2 / speed;
+  Mutual.induce(h);
   B.step(h);
   CircuitNotes.step(h);
   Frames.withMotors(h);
@@ -617,12 +618,14 @@ function stepCircuit(h) {
     if (c.at) P.ext.f[c.at.i] += c.at.n * M;
     S.ang = (S.ang ?? 0) + S.om * h;
   }
+  Mutual.push();
 }
 /** water: taps let it fall, wheels take its swing around the axle */
 function stepTaps(dt) {
   if (ckt.board) stepRods(dt);
   driveAtoms();
   stepLightning(dt);
+  Mutual.step(dt);
   stepLevitation(dt);
   Vacuum.step(dt);
   stepGas(dt);

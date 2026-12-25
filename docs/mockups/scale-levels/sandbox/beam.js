@@ -312,7 +312,7 @@
         }
       }
     },
-    spawn(sp, x, y, ang, KE_eV, w) {
+    spawn(sp, x, y, ang, KE_eV, w, many = 1) {
       const S = SPEC[sp],
         mc2 = S.m * C * C,
         K = KE_eV * QE,
@@ -326,6 +326,7 @@
         px: pmag * Math.cos(ang),
         py: pmag * Math.sin(ang),
         w,
+        many, // how many real ones it stands for, by the screen's clock
         trail: [[x, y]],
         col: S.col,
         tau: S.tau ? S.tau * SB.expo() : Infinity,
@@ -395,6 +396,13 @@
           B += (-MU0 * f.mz) / (4 * Math.PI * r ** 3); // in the plane through a dipole's middle, B = −μ0 m/(4π r³)
         }
       }
+      if (this.outside) {
+        // what stands around the chamber makes a field in it too
+        const o = this.outside(x, y);
+        B += o[0];
+        Ex += o[1];
+        Ey += o[2];
+      }
       return [B, Ex, Ey];
     },
     /** the things a particle can meet before it has gone a way m: all others have no say */
@@ -435,6 +443,7 @@
         T = dt * this.o.warp,
         L = this.view;
       const t1 = this.t;
+      this.frame = T;
       for (const p of this.parts)
         if (!(p.tt >= t1) || p.tt - t1 > this.o.warp) p.tt = t1;
       // sources: each particle leaves at its own moment, on the clock of the beam and not of the screen,
@@ -457,7 +466,9 @@
               g.y + off * Math.cos(g.ang),
               a,
               g.KE,
-              w
+              w,
+              // each dot stands for all that its source sends out between two dots
+              g.I / g.rate / Math.abs(SPEC[g.sp].q)
             ).tt = t1 + Math.max(0, i - from) * tEmit;
           }
         }
@@ -473,8 +484,11 @@
             gam = Math.sqrt(
               1 + (p.px * p.px + p.py * p.py) / (p.m * p.m * C * C)
             ),
-            v = Math.hypot(p.px, p.py) / (gam * p.m),
-            wc = Math.abs(p.q * B) / (gam * p.m) || 1e-30;
+            // of tiny circles only the drift of their middle covers ground
+            v = this.winds(p, B, Ex, Ey, g)
+              ? Math.hypot(...this.driftOf(p, B, Ex, Ey, g))
+              : Math.hypot(p.px, p.py) / (gam * p.m),
+            wc = p.wind ? 1e-30 : Math.abs(p.q * B) / (gam * p.m) || 1e-30;
           // how far one step may go; one that starts from rest is judged by its push
           let far = L / 400;
           for (const f of p.near ?? this.things)
@@ -492,10 +506,13 @@
           let h = Math.min(
             0.05 / wc,
             far / (v + 1e-30),
-            Math.sqrt(
-              (2 * far * p.m) / (Math.abs(p.q) * Math.hypot(Ex, Ey) + 1e-60)
-            )
+            p.wind
+              ? Infinity
+              : Math.sqrt(
+                  (2 * far * p.m) / (Math.abs(p.q) * Math.hypot(Ex, Ey) + 1e-60)
+                )
           );
+          if (this.gas) h = Math.min(h, SB.more.gas.step(p, this.gas));
           for (const f of p.near ?? this.things) {
             // field edges are sharp: steps halve toward an edge so the step that crosses it is only about L/50000 long;
             // a long step straddling an edge applies the field over the wrong length and bends the beam by mrad
@@ -542,7 +559,10 @@
             on = here;
             F = this.pushes(on);
           }
-          for (const p of on) h = Math.min(h, hMin(p));
+          for (const p of on) {
+            h = Math.min(h, hMin(p));
+            p.wind = false; // here all take the same short steps
+          }
           h = Math.min(h, F.h);
           on.forEach((p, i) => {
             this.kick(p, h / 2, g, F[i], this.t);
@@ -590,12 +610,17 @@
       for (const g of this.things)
         if (g.k === "gun") g.acc -= ((T - did) / this.o.warp) * g.rate;
       if (dt > 0) SB.kept(this, did / (dt * this.o.warp));
-      this.parts = this.parts.filter(
-        (p) =>
+      this.parts = this.parts.filter((p) => {
+        if (
           !p.dead &&
           Math.abs(p.x) < (this.walls?.[0] ?? 1.5) * L &&
           Math.abs(p.y) < (this.walls?.[1] ?? 1.5) * L
-      );
+        )
+          return true;
+        // what stops a particle gets its energy as heat
+        if (!p.gone) this.warmth += p.many * this.energyOf(p);
+        return false;
+      });
       for (const p of this.parts) this.mark(p, L / 400);
       this.cost = performance.now() - t0;
     },
@@ -612,8 +637,11 @@
         n = Math.hypot(way[0], way[1]);
       if (
         Math.hypot(dx, dy) > far ||
-        Math.abs(dx * way[1] - dy * way[0]) > (n * this.view) / 500 ||
-        way[0] * p.px + way[1] * p.py < 0
+        // the way of tiny circles is that of their middle
+        (p.wind
+          ? Math.hypot(dx, dy) > this.view / 1000
+          : Math.abs(dx * way[1] - dy * way[0]) > (n * this.view) / 500 ||
+            way[0] * p.px + way[1] * p.py < 0)
       ) {
         p.trail.push([p.x, p.y]);
         p.way = [p.px, p.py];
@@ -682,6 +710,7 @@
       return F;
     },
     push(p, h, g, Fsc, t = this.t) {
+      if (p.wind) return this.whirl(p, h, g, t);
       // kick–drift–kick: a relativistic Boris velocity update over h/2 with the field where the particle starts,
       // a straight drift, then another over h/2 with the field where it lands. Keeping velocity and position at the
       // same instant (rather than leapfrogged half a step apart) stays second order when the step size changes,
@@ -689,6 +718,48 @@
       this.kick(p, h / 2, g, Fsc, t);
       this.drift(p, h);
       this.kick(p, h / 2, g, Fsc, t + h);
+      this.after(p, h);
+    },
+    /**
+     * Is its circle so small (1/4000 of the view) that the field is the same all round it? Then whole
+     * turns are taken at once: in a strong magnet a frame may hold a million of them.
+     */
+    winds(p, B, Ex, Ey, g) {
+      const pm = Math.hypot(p.px, p.py),
+        qB = Math.abs(p.q * B);
+      p.wind =
+        // more than a thousand turns in this picture: fewer are followed one by one
+        qB * this.frame > 6000 * p.m &&
+        qB * this.view > 4000 * pm &&
+        // the drift is worked out for speeds well under light's, and must be the smaller part of the circle's field
+        Math.hypot(Ex, Ey) + Math.abs((g * p.m) / p.q) <
+          0.1 * C * Math.abs(B) &&
+        qB * this.view * Math.abs(B * p.q) >
+          4000 * p.m * (Math.abs(p.q) * Math.hypot(Ex, Ey) + p.m * g);
+      return p.wind;
+    },
+    /** the middle of the circle goes along at E × B/B², gravity pulling like a field of −mg/q */
+    driftOf: (p, B, Ex, Ey, g) => [(Ey - (g * p.m) / p.q) / B, -Ex / B],
+    /** exact for a field that is even over the circle */
+    whirl(p, h, g, t) {
+      const [B, Ex, Ey] = this.fieldAt(p, p.x, p.y, t),
+        g2 = this.gamma(p),
+        k = (p.q * B) / p.m,
+        [dx, dy] = this.driftOf(p, B, Ex, Ey, g),
+        ux = p.px / p.m - dx,
+        uy = p.py / p.m - dy,
+        a = ((k * h) / g2) % (2 * Math.PI),
+        c = Math.cos(a),
+        s = Math.sin(a),
+        vx = c * ux + s * uy,
+        vy = c * uy - s * ux;
+      p.ox = p.x;
+      p.oy = p.y;
+      p.x += dx * h - (vy - uy) / k;
+      p.y += dy * h + (vx - ux) / k;
+      p.px = (vx + dx) * p.m;
+      p.py = (vy + dy) * p.m;
+      p.age += h / g2;
       this.after(p, h);
     },
     kick(p, tau, g, Fsc, t) {
@@ -711,6 +782,11 @@
       p.px = ux * p.m;
       p.py = uy * p.m;
     },
+    warmth: 0, // joules left in walls, screens and gas, by the screen's clock
+    energyOf(p) {
+      const p2 = p.px * p.px + p.py * p.py;
+      return p2 / (p.m * (this.gamma(p) + 1));
+    },
     gamma: (p) =>
       Math.sqrt(1 + (p.px * p.px + p.py * p.py) / (p.m * p.m * C * C)),
     drift(p, h) {
@@ -723,6 +799,7 @@
     },
     /** what matter and its own age do to it in a step */
     after(p, h) {
+      if (this.gas) this.warmth += p.many * SB.more.gas.meet(p, h, this.gas);
       for (const f of p.near ?? this.things)
         if (
           !p.dead &&
@@ -753,7 +830,8 @@
         ptx = pp * Math.cos(a) - pl * nx,
         pty = pp * Math.sin(a) - pl * ny,
         pl2 = gam * (pl + (v * E) / (C * C));
-      const e = this.spawn(p.q > 0 ? "pos" : "e", p.x, p.y, 0, 0, 1);
+      const e = this.spawn(p.q > 0 ? "pos" : "e", p.x, p.y, 0, 0, 1, p.many);
+      p.gone = true; // what it had left goes with the electron and two neutrinos
       e.tt = p.tt;
       e.px = ptx + pl2 * nx;
       e.py = pty + pl2 * ny;
@@ -1111,6 +1189,7 @@
         fast = Q.some((q) => this.gamma(q) > 1.05);
       if (
         Q.length ||
+        this.outside?.E ||
         has(
           "quad",
           "cyc",
@@ -1137,6 +1216,7 @@
         });
       if (
         fast ||
+        this.outside?.B ||
         has(
           "cyc",
           "penning",
@@ -1445,6 +1525,22 @@
           "Motion of a charge",
           String.raw`\frac{d\vec{p}}{dt}=q\left(\vec{E}+\vec{v}\times\vec{B}\right)+m\vec{g},\qquad\vec{p}=\gamma m\vec{v}`,
         ],
+        ...(this.gas
+          ? [
+              [
+                "Way between two hits on gas molecules",
+                String.raw`\lambda=\frac{1}{n\sigma},\qquad n=\frac{P}{k_{B}T}`,
+              ],
+              [
+                "Turned by one atom of the gas (screened Rutherford)",
+                String.raw`\frac{d\sigma}{d\Omega}=\left(\frac{a}{2}\right)^{2}\frac{1}{\left(\sin^{2}\frac{\theta}{2}+A\right)^{2}},\qquad a=\frac{Zzke^{2}}{pv}`,
+              ],
+              [
+                "Slowed by its electrons (Bethe)",
+                String.raw`-\frac{dE}{dx}=K\rho\,\frac{Z}{A}\,\frac{z^{2}}{\beta^{2}}\left(\ln\frac{2m_{e}c^{2}\beta^{2}\gamma^{2}}{I}-\beta^{2}\right)`,
+              ],
+            ]
+          : []),
         [
           "Relativity",
           String.raw`\gamma=\sqrt{1+\frac{p^{2}}{m^{2}c^{2}}},\qquad K=\left(\gamma-1\right)mc^{2}`,

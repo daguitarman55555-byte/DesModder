@@ -1275,6 +1275,7 @@
     <script src="extra.js"></script>
     <script src="links.js"></script>
     <script src="vacuum.js"></script>
+    <script src="mutual.js"></script>
     <script src="robot-lang.js"></script>
     <script src="robot-core.js"></script>
     <script src="robot-touch.js"></script>
@@ -3349,6 +3350,9 @@
       }
       function place(type, m) {
         saveState();
+        // the new part is what is chosen, not what was chosen before as well
+        ckt.sel.clear();
+        ckt.selWire = null;
         presetNote = null;
         const at = [m.x, m.y],
           to = Joints.find(type, at); // what it takes hold of, as it was shown
