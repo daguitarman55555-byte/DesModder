@@ -995,17 +995,20 @@ function circuitMove(e) {
     })
   )
     return true;
-  if (d.at)
+  if (d.at) {
+    // several keep their places to each other, also those that are off the grid: one step for all
+    const by =
+      d.at.every(([c]) => Robots.isPiece(c)) && !d.with
+        ? Robots.fine
+        : d.at.length > 1 || d.with
+          ? snap
+          : null;
     for (const [c, x, y] of d.at) {
-      if (Robots.isPiece(c)) {
-        // the pieces keep their places to each other, off the grid
-        c.x = x + Robots.fine(m.x - d.m0.x);
-        c.y = y + Robots.fine(m.y - d.m0.y);
-        continue;
-      }
-      c.x = snap(x + m.x - d.m0.x);
-      c.y = snap(y + m.y - d.m0.y);
+      const [dx, dy] = [m.x - d.m0.x, m.y - d.m0.y];
+      c.x = by ? +(x + by(dx)).toFixed(6) : snap(x + dx);
+      c.y = by ? +(y + by(dy)).toFixed(6) : snap(y + dy);
     }
+  }
   if (d.at?.some(([c]) => Frames.has(c)))
     Frames.wire(d.at.some(([c]) => c.type !== "slope"));
   if (d.kind === "wire") d.over = pinNear(e, 14);

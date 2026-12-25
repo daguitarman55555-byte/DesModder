@@ -508,6 +508,56 @@ const is = (name, seen, answer) => {
   });
   is("  an example that was only watched is not kept", await said(), "");
 
+  // ------------------------------------------------ several off the grid keep their shape
+  for (const name of [
+    "A robot that walks",
+    "A walking leg (Jansen's linkage)",
+  ]) {
+    await p.evaluate((name) => {
+      document.activeElement.blur();
+      loadPreset(name);
+      playing = false;
+      syncPlay();
+      Many.all();
+      renderPanel();
+    }, name);
+    await wait(500);
+    const spread = async (act) => {
+        // bars lie between their joints and have no place of their own
+        const at = () =>
+            p.evaluate(() =>
+              ckt.comps.filter((c) => !c.a).map((c) => [c.x, c.y])
+            ),
+          a = await at();
+        await act();
+        const b = await at(),
+          d = b.map((v, i) => [v[0] - a[i][0], v[1] - a[i][1]]),
+          far = Math.hypot(...d[0]);
+        return [
+          far > 0.05,
+          Math.max(
+            ...d.map((v) => Math.hypot(v[0] - d[0][0], v[1] - d[0][1]))
+          ) < 1e-5,
+        ];
+      },
+      grab = () =>
+        p.evaluate(() => {
+          const c = ckt.comps.find((x) => ["rbar", "joint"].includes(x.type));
+          return [c.x, c.y];
+        });
+    is(
+      `${name}, moved by an arrow, keeps its shape`,
+      await spread(() => key("ArrowUp")),
+      [true, true]
+    );
+    const [x, y] = await grab();
+    is(
+      "  and by the mouse",
+      await spread(() => drag([x, y], [x + 0.31, y + 0.17])),
+      [true, true]
+    );
+  }
+
   // ------------------------------------------------ the page
   await p.evaluate(() => emptyPlane());
   await wait(400);

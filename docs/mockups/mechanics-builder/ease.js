@@ -1022,8 +1022,10 @@ const Ease = (() => {
         const s = ckt.u * (e.shiftKey ? 5 : 1),
           l = Frames.withEnds(Many.comps()).filter((c) => !c.lock);
         for (const c of l) {
-          c.x = snap(c.x + arrow[0] * s);
-          c.y = snap(c.y + arrow[1] * s);
+          // one alone goes to the grid; several keep their places to each other
+          const on = l.length > 1 ? (v) => +v.toFixed(6) : snap;
+          c.x = on(c.x + arrow[0] * s);
+          c.y = on(c.y + arrow[1] * s);
         }
         if (l.some(Frames.has)) Frames.wire(l.some((c) => c.type !== "slope"));
         ckt.trees = null;
