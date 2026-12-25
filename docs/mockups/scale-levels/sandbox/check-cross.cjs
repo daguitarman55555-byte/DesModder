@@ -292,6 +292,46 @@ const TESTS = {
       ["the atom flies on", atom.E.atoms[0].V[0], v, 1e-9],
     ];
   },
+  "a molecule that was drawn is still there one step back"() {
+    const J = fresh("atoms"),
+      C = J.by.chem.E;
+    J.use(J.by.chem);
+    molecule(C, 0, 0);
+    J.step(1e-3);
+    const m = C.mols[0],
+      n = 8,
+      top = Math.max(...C.atoms.map((a) => a.id));
+    m.state = "settled";
+    m.map = {
+      x0: -4,
+      y0: -4,
+      d: 1,
+      nx: n,
+      ny: n,
+      sum: new Float64Array(n * n),
+    };
+    m.R = { mu: [0, 0, 0], q: [0, 0, 0] };
+    const map = m.map;
+    C.picture(m);
+    const d = JSON.parse(JSON.stringify(SB.pack("chem")));
+    // the made-up answer has no more in it than the picture needs
+    const { readout } = C;
+    C.readout = () => [];
+    SB.unpack("chem", d);
+    C.readout = readout;
+    const now = C.mols[0];
+    C.place("He", 3e-9, 0);
+    return [
+      ["molecules", C.mols.filter(Boolean).length, 2, 0],
+      ["its map of electrons is there", now?.map?.nx ?? 0, map.nx, 0],
+      [
+        "a new atom has a number of its own (1 yes)",
+        +(C.atoms.at(-1).id > top),
+        1,
+        0,
+      ],
+    ];
+  },
   "an electron made of the quark engine feels a nucleus"() {
     const J = fresh("nuclei"),
       { nucleus, quark } = J.by;
