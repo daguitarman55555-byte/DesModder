@@ -504,7 +504,9 @@ function drawLev(c, X, Y, k) {
 const levTitle = (c) =>
   ({
     levsuper: levWarm(c.props, levOuter(c))
-      ? `${+(c.props.T ?? 77).toFixed(0)} K: too warm to superconduct`
+      ? levWarm(c.props)
+        ? `${+(c.props.T ?? 77).toFixed(0)} K: too warm to superconduct`
+        : `${short(levOuter(c), "T")}: too strong a field`
       : c.props.pin === 0
         ? "Superconductor, no pinning"
         : c.props.flip
@@ -576,7 +578,7 @@ function levPanel(c, box, button) {
     // it warms and cools with the magnet where it is
     const row = document.createElement("label"),
       say = () =>
-        (word.textContent = `Temperature ${+(p.T ?? 77).toFixed(0)} K: ${levWarm(p) ? "too warm, an ordinary ceramic" : "superconducting"}`),
+        (word.textContent = `Temperature ${+(p.T ?? 77).toFixed(0)} K: ${levWarm(p) ? "too warm, an ordinary ceramic" : levWarm(p, levOuter(c)) ? "cold enough, but the field here is too strong" : "superconducting"}`),
       word = document.createElement("span"),
       slide = Object.assign(document.createElement("input"), {
         type: "range",

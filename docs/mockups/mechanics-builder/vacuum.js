@@ -250,8 +250,8 @@ const Vacuum = (() => {
     ) {
       const at = Fields.sum(S, c.x, c.y);
       run.beside = Math.hypot(at[2], at[3]);
-      const E = wall && Math.hypot(at[0], at[1]) > 0,
-        B = at[4] !== 0;
+      const E = wall && Math.hypot(at[0], at[1]) > 0.1, // what bends no beam that could be seen is left out
+        B = Math.abs(at[4]) > 1e-8;
       run.outside =
         E || B
           ? Object.assign(
@@ -645,12 +645,14 @@ const Vacuum = (() => {
     o.fillStyle = "#fff";
     o.fillRect(X - hx, Y - hy + lid, 2 * hx, 2 * hy - lid);
     const name = c.props.name || "Vacuum chamber";
+    let after = X - hx; // where the name ends
     if (k > 4 && layers.labels !== false) {
       o.fillStyle = INK;
       o.textBaseline = "middle";
       o.textAlign = "left";
       o.font = `600 ${Math.min(14, k * 0.95)}px system-ui`;
       o.fillText(name, X - hx + 6, Y - hy + lid / 2);
+      after += 18 + o.measureText(name).width;
     }
     if (!run) {
       o.fillStyle = INK;
@@ -667,7 +669,15 @@ const Vacuum = (() => {
         l = (p / run.view) * 2 * hx;
       o.textAlign = "right";
       o.font = `${Math.min(12, k * 0.85)}px system-ui`;
-      o.fillText(S.plain(run.clock()), X + hx - l - 18, Y - hy + lid / 2);
+      // the clock in as many words as there is room for beside the name
+      const end = X + hx - l - 18,
+        long = S.plain(run.clock()),
+        says = [
+          long,
+          long.replace(" (slowed to keep up)", ", slowed"),
+          long.replace(" on screen", "").split(" (")[0],
+        ].find((s) => o.measureText(s).width < end - after);
+      if (says) o.fillText(says, end, Y - hy + lid / 2);
       o.fillRect(X + hx - l - 8, Y - hy + lid * 0.72, l, 2);
       o.textAlign = "center";
       o.fillText(S.si(p, "m"), X + hx - l / 2 - 8, Y - hy + lid * 0.42);

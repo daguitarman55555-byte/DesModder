@@ -22,6 +22,11 @@ const is = (name, seen, answer, within = 0, size = Math.abs(answer) || 1) => {
       wait = (ms) => new Promise((r) => setTimeout(r, ms)),
       shot = (n) => pics && p.screenshot({ path: `${pics}/mutual-${n}.png` });
     p.on("pageerror", (e) => is(e.message, 1, 0));
+    // a fault while drawing is caught by the page, which goes on and only writes it down
+    p.on("console", (m) => {
+      if (m.type() === "error" && !/Failed to load/.test(m.text()))
+        is(m.text(), 1, 0);
+    });
     await p.goto(`${base}mechanics-builder/`);
     await p.waitForFunction(
       () => typeof Mutual !== "undefined" && typeof Scope !== "undefined"
