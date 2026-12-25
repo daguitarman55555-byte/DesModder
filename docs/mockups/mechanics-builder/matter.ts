@@ -36,6 +36,8 @@ export interface Material {
   /** melts (or boils, softens, chars) at, K; heat it takes to melt, J/kg */
   Tm: number;
   Lf?: number;
+  /** how much longer a kelvin makes it, 1/K; none where samples do not agree */
+  ex?: number;
   /** relative permeability and the field it saturates at, T */
   mur?: number;
   Bs?: number;
@@ -247,9 +249,112 @@ export const meeting = (a: string, b: string, m: number, R: number) => ({
 });
 
 // --------------------------------------------------------- current and field
+/** as a vapour: kg/mol, heat capacity J/(kg·K), and how fast it spreads through air, m²/s */
+const WATER = [0.018015, 1900, 2.5e-5];
+const VAPOUR: Record<string, number[]> = {
+  pure: WATER,
+  tap: WATER,
+  sea: WATER,
+  ethanol: [0.04607, 1600, 1.2e-5],
+  methanol: [0.03204, 1400, 1.6e-5],
+  acetone: [0.05808, 1300, 1.1e-5],
+  benzene: [0.07811, 1050, 9e-6],
+  hexane: [0.08618, 1660, 8e-6],
+  ccl4: [0.1538, 540, 8e-6],
+  bromine: [0.1598, 225, 1e-5],
+};
+/**
+ * A liquid's open surface in dry air of pressure P (Pa) that takes h W/(m²·K) from it: the vapour
+ * pressure (Clausius–Clapeyron, its heat growing as it is colder by Kirchhoff's law), the heat it
+ * takes to leave (J/kg) and what leaves (kg/(m²·s)). Vapour is carried off the way heat is
+ * (Chilton and Colburn 1934), with Stefan's logarithm for the wind it makes itself.
+ */
+export function evaporation(id: string, T: number, P: number, h: number) {
+  const V = VAPOUR[id];
+  if (!V || !(P > 0) || !(T > 0)) return undefined;
+  const a = MATERIALS[id],
+    [M, cv, D] = V,
+    dc = a.c - cv,
+    A = a.Lf! + dc * a.Tm,
+    p =
+      101325 *
+      Math.exp(
+        (-M / 8.314463) * (A * (1 / T - 1 / a.Tm) + dc * Math.log(T / a.Tm))
+      ),
+    share = Math.min(0.99, p / P);
+  return {
+    p,
+    L: A - dc * T,
+    rate: ((M * h) / (29.1 * (2.14e-5 / D) ** (2 / 3))) * -Math.log(1 - share),
+  };
+}
+/**
+ * Boils where its vapour presses as hard as the air on it, K, and takes this much heat, J/kg.
+ * Never below its freezing point; as its table says where the vapour is not known.
+ */
+export function boiling(id: string, P: number): [number, number] {
+  const a = MATERIALS[id],
+    ice = a.Tf ?? 273.15;
+  if (!VAPOUR[id]) return [a.Tm, a.Lf ?? Infinity];
+  let [lo, hi] = [ice, Math.max(1.6 * a.Tm, ice)];
+  for (let i = 0; i < 50; i++) {
+    const T = (lo + hi) / 2;
+    if (evaporation(id, T, 1, 0)!.p < P) lo = T;
+    else hi = T;
+  }
+  return [lo, evaporation(id, lo, 1, 0)!.L];
+}
 /** resistivity at temperature T (K) */
 export const resistivity = (a: Material, T: number) =>
   a.re * Math.max(0.05, 1 + a.al * (T - 293.15));
+/**
+ * Two strips of the same thickness, stuck together and held at one end: how far the other end moves
+ * sideways for each kelvin (Timoshenko 1925). κ = 6 Δα ΔT (1 + m)² / (h [3(1 + m)² + (1 + mn)(m² +
+ * 1/(mn))]) with m = 1 here and n the ratio of their stiffnesses; the tip goes κL²/2 towards the
+ * one that grows less.
+ */
+export function bimetal(a: Material, b: Material, L: number, h: number) {
+  const n = a.E / b.E,
+    bend = 24 / (h * (12 + (1 + n) * (1 + 1 / n)));
+  return (((a.ex ?? 0) - (b.ex ?? 0)) * bend * L * L) / 2;
+}
+/**
+ * Light going past a black hole, in the plane it travels in; lengths in Schwarzschild radii. It comes
+ * from far off, aimed to miss the middle by b. With u = r_s/r: u″ = −u + 3u²/2 (Schwarzschild), from
+ * u = 0 and u′ = 1/b. Gives the way it takes, [x, y] with the light coming from −x, and the angle it
+ * is turned by, or null if it falls in.
+ */
+export function lightPast(b: number, step = 0.01) {
+  const side = Math.sign(b) || 1,
+    way: [number, number][] = [],
+    bend = (u: number) => 1.5 * u * u - u;
+  let u = 0,
+    v = 1 / Math.max(Math.abs(b), 1e-9),
+    turn: number | null = null;
+  for (let k = 0; k * step < 60; k++) {
+    const h = step,
+      [a1, b1] = [v, bend(u)],
+      [a2, b2] = [v + (h / 2) * b1, bend(u + (h / 2) * a1)],
+      [a3, b3] = [v + (h / 2) * b2, bend(u + (h / 2) * a2)],
+      [a4, b4] = [v + h * b3, bend(u + h * a3)],
+      w = u + (h / 6) * (a1 + 2 * a2 + 2 * a3 + a4),
+      f = (k + 1) * h;
+    if (w <= 0) {
+      // out again: where u is 0, by the slope
+      turn = k * h - u / v - Math.PI;
+      break;
+    }
+    if (w >= 1) {
+      const at = k * h + (h * (1 - u)) / (w - u);
+      way.push([-Math.cos(at), side * Math.sin(at)]);
+      break;
+    }
+    u = w;
+    v += (h / 6) * (b1 + 2 * b2 + 2 * b3 + b4);
+    way.push([-Math.cos(f) / u, (side * Math.sin(f)) / u]);
+  }
+  return { way, turn };
+}
 /** how far a rod of length l and width d weakens its own magnetisation */
 export function demagnetising(l: number, d: number): number {
   const x = l / d;

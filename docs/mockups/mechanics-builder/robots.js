@@ -216,6 +216,17 @@ const Robots = (() => {
   const matesOf = (c) => (sync(), robotOf(c)?.comps ?? [c]);
   function assemble(mine) {
     const list = mine.filter(isPiece);
+    // undo makes every part anew under its old number, with the motion it had: the robots go over to those
+    const byId = new Map(list.map((c) => [c.id, c]));
+    for (const R of robots)
+      if (
+        R.comps.some((c) => byId.get(c.id) !== c) &&
+        R.comps.every((c) => byId.get(c.id)?.S?.asm === R)
+      ) {
+        R.comps = R.comps.map((c) => byId.get(c.id));
+        for (const q of R.bot.pieces) q.c = byId.get(q.id) ?? q.c;
+        R.bot.tree.comp = R.main = byId.get(R.main.id);
+      }
     const key = list.map((c) => c.id + keyOf(c)).join("|");
     const whole = (R) => R.comps.every((c) => c.S?.asm === R);
     if (key !== pieceKey || !robots.every(whole)) {
@@ -249,8 +260,11 @@ const Robots = (() => {
       world.trees = world.trees.filter((T) => !T.robot || now.has(T));
       for (const R of fresh) if (R.bot.brain) load(R.main);
     }
-    for (const R of robots)
+    for (const R of robots) {
       if (!world.trees.includes(R.bot.tree)) world.trees.push(R.bot.tree);
+      // undo brings an older program back without touching a piece: the chip must run what is shown
+      if (R.bot.brain && R.main.S.code !== codeOf(R.main)) load(R.main);
+    }
   }
   /** what older files and lists call one part becomes its pieces */
   function unpackKits() {
@@ -313,6 +327,7 @@ const Robots = (() => {
           c.x - c.props.w / 2,
           c.x + c.props.w / 2,
           PAINT[c.props.paint ?? "red"][0],
+          floorUnder(c.x, c.y) ?? c.y,
         ]);
     }
     world.trees = world.trees.filter(
@@ -322,6 +337,7 @@ const Robots = (() => {
       if (["rfloor", "tile"].includes(c.type) || isPiece(c)) continue;
       const key = keyOf(c);
       if (c.S?.tree && c.S.key === key) {
+        c.S.tree.comp = c;
         if (!world.trees.includes(c.S.tree)) world.trees.push(c.S.tree);
         continue;
       }
@@ -436,7 +452,10 @@ const Robots = (() => {
       return circuitEnv.light(lampAt);
     },
     heat: (x, y) => Room.temp(x, y),
-    floor: (x) => world.tiles?.find(([a, b]) => x >= a && x <= b)?.[2] ?? 0,
+    floor: (x, y) =>
+      world.tiles?.findLast(
+        ([a, b, , top]) => x >= a && x <= b && abs(y - top) < 0.02
+      )?.[2] ?? 0,
   });
   /** the small computer's own legs: four that measure volts, eight that give them */
   const live = (c) => ckt.at?.get(prefixOf(c) + c.id) ?? c;
@@ -453,7 +472,7 @@ const Robots = (() => {
       case "wait":
         return chip.sleep(a[0]), 0;
       case "time":
-        return B?.t ?? 0;
+        return (B?.t ?? 0) - chip.began;
       case "read": {
         // ten bits, and the 10 µs a small converter takes
         const net = b.n?.[max(0, min(3, Math.round(a[0]) || 0))],
@@ -473,11 +492,53 @@ const Robots = (() => {
     }
     return 0;
   }
+  // ---------------------------------------------------------------- one line at a time, and a look at the sensors
+  let stopHere = false,
+    waits = false; // stopped after a line: what is left of the frame does not count
+  /** runs this part's program to its next line, and the world as long as that takes; then all of it waits */
+  function nextLine(c) {
+    if (!c.S?.chip || c.S.chip.state !== "run") load(c);
+    const chip = c.S?.chip;
+    if (!chip) return false;
+    chip.oneLine(() => {
+      stopHere = waits = true;
+      playing = false;
+      syncPlay();
+    });
+    playing = true;
+    waits = false;
+    syncPlay();
+    return true;
+  }
+  /** what a sensor says now, without its noise and without the program noticing: a number, or null */
+  function peek(c, name) {
+    const args =
+        (apiOf(c).find((a) => a[0] === name)?.[1] ?? 0)
+          ? [name === "read" ? 0 : 1]
+          : [],
+      chip = { sleep() {}, owe: 0 };
+    chip.began = c.S?.chip?.began;
+    if (c.type === "mcu") {
+      if (!ckt.board || !c.S) return null;
+      chip.began ??= ckt.board.t;
+      return pinsDo(c, name, args, chip);
+    }
+    const bot = robotOf(c)?.bot;
+    if (!bot?.alive) return null;
+    chip.began ??= bot.world.t;
+    const { seed, beam } = bot,
+      { noise } = bot.p;
+    bot.p.noise = 0;
+    const r = bot.call(name, args, chip, envOf());
+    bot.p.noise = noise;
+    Object.assign(bot, { seed, beam });
+    return r;
+  }
   /** before each step of the electricity */
   function chips(h) {
     for (const c of ckt.comps)
       if (c.type === "mcu") {
-        if (!c.S?.chip && !c.S?.wrong) load(c);
+        if ((!c.S?.chip && !c.S?.wrong) || c.S.code !== codeOf(c)) load(c);
         if (c.S.chip) c.S.chip.run(ckt.board.t, h);
       } else if (c.type === "sonar") {
         const S = live(c).S,
@@ -500,6 +561,30 @@ const Robots = (() => {
   }
 
   // ---------------------------------------------------------------- moving
+  // whose program is next in this step; a program that is stopped after a line leaves the rest for later
+  let nextBot = 0;
+  /** what touched what in the last frame: sums over its steps, for the arrows */
+  const pushes = new Map();
+  /** the outside forces on a robot, each at its place: its weight and what every contact gives, N */
+  function forcesOn(bot) {
+    const own = bot.tree.bodies,
+      m = own.reduce((s, b) => s + b.m, 0),
+      at = ["X", "Y"].map((k) => own.reduce((s, b) => s + b.m * b[k], 0) / m),
+      list = [];
+    for (const p of pushes.values())
+      for (const [b, s] of [
+        [p.A, -1],
+        [p.B, 1],
+      ])
+        if (own.includes(b) && !own.includes(s > 0 ? p.A : p.B)) {
+          const N = (s * p.fn) / pushes.k,
+            f = (s * p.ft) / pushes.k,
+            r = [p.x / p.n, p.y / p.n];
+          list.push({ kind: "N", at: r, F: [N * p.nx, N * p.ny] });
+          list.push({ kind: "f", at: r, F: [-f * p.ny, f * p.nx] });
+        }
+    return { m, at, weight: [0, -m * world.g], list };
+  }
   function step(dt) {
     const mine = sync();
     // eyes see carts, bars and blocks too
@@ -509,22 +594,44 @@ const Robots = (() => {
         ? RobotTouch.sight()
         : [];
     if (!world.trees.length) return;
+    if (waits && !playing) return;
+    waits = false;
     const t0 = performance.now();
     world.g = g;
     owe += dt;
     let k = 0;
     slow = false;
+    if (Math.floor((owe + dt) / H + 1e-9)) {
+      pushes.clear();
+      pushes.k = 0;
+    }
     const K = Math.floor(owe / H + 1e-9);
     // what did not fit in this frame stays owed, and the whole sheet slows until it is done
     if (K) owe = max(0, owe - RobotTouch.run(world, K, H, one, dt) * H);
     function one() {
-      for (const { bot, main } of robots) {
+      for (; nextBot < robots.length; nextBot++) {
+        const { bot, main } = robots[nextBot];
         // no battery, no computer
         if (main.S.chip && bot.alive) main.S.chip.run(world.t, H);
+        if (stopHere) {
+          // a single line is done: nothing else moves either, and nothing is owed
+          stopHere = false;
+          owe = k * H;
+          return false;
+        }
         bot.plan(H);
         bot.act(H);
       }
+      nextBot = 0;
       world.step(H);
+      for (const c of world.touch) {
+        const p = pushes.get(c.key) ?? { n: 0, x: 0, y: 0, fn: 0, ft: 0 };
+        pushes.set(c.key, p);
+        Object.assign(p, { A: c.A, B: c.B, nx: c.nx, ny: c.ny });
+        p.n++;
+        for (const w of ["x", "y", "fn", "ft"]) p[w] += c[w];
+      }
+      pushes.k = (pushes.k ?? 0) + 1;
       // the bodies stand where they were as this step began, until they are placed again
       Scope.inner("robot", owe - k * H);
       for (const T of world.trees)
@@ -669,6 +776,63 @@ const Robots = (() => {
         c.y += best[2];
       }
   }
+  /**
+   * A robot that is put down on another would grow together with it, since pieces that overlap at a
+   * joint are joined. A copy of several pieces goes beside what is there, to the nearer side.
+   */
+  function beside(moved) {
+    const list = moved.filter((c) => isPiece(c) && !isJoint(c)),
+      box = (c, [x, y, a]) => {
+        const [w, h] = halfOf(c),
+          X = abs(w * cos(a)) + abs(h * sin(a)),
+          Y = abs(w * sin(a)) + abs(h * cos(a));
+        return [x - X, x + X, y - Y, y + Y];
+      },
+      drawn = (c) => [c.x, c.y, ((c.props.deg ?? 0) * PI) / 180];
+    if (list.length < 2) return;
+    const mine = list.map((c) => box(c, drawn(c))),
+      rest = ckt.comps
+        .filter((c) => isPiece(c) && !isJoint(c) && !moved.includes(c))
+        // where it stands now, and where it goes back to
+        .flatMap((c) => [box(c, poseOf(c)), box(c, drawn(c))])
+        .concat(
+          // boxes, balls and walls; what only stands on the floor is not in it
+          ckt.comps
+            .filter((c) => ["crate", "rball", "rfloor"].includes(c.type))
+            .map((c) => {
+              const { w, h, r, deg = 0 } = c.props,
+                a = (deg * PI) / 180,
+                X = r ?? (abs(w * cos(a)) + abs(h * sin(a))) / 2,
+                Y = r ?? (abs(w * sin(a)) + abs(h * cos(a))) / 2,
+                [x, y] = c.S?.tree?.bodies[0]
+                  ? [c.S.tree.bodies[0].X, c.S.tree.bodies[0].Y]
+                  : [c.x, c.y];
+              return [x - X, x + X, y - Y + 0.005, y + Y - 0.005];
+            })
+        ),
+      clear = 0.03;
+    const way = (s) => {
+      let d = 0;
+      for (let go = true, n = 0; go && n < 500; n++) {
+        go = false;
+        for (const p of mine)
+          for (const q of rest)
+            if (
+              p[0] + d < q[1] &&
+              p[1] + d > q[0] &&
+              p[2] < q[3] &&
+              p[3] > q[2]
+            ) {
+              d = s > 0 ? q[1] - p[0] + clear : q[0] - p[1] - clear;
+              go = true;
+            }
+      }
+      return d;
+    };
+    const [r, l] = [way(1), way(-1)],
+      d = r <= -l ? r : l;
+    for (const c of moved) c.x += d;
+  }
   /** building is done with the clock stopped, on robots as they were drawn */
   function halt() {
     if (playing) {
@@ -722,6 +886,10 @@ const Robots = (() => {
     has: (c) => has(c) || c.type in KITS,
     programmable,
     load,
+    nextLine,
+    beside,
+    peek,
+    forcesOn,
     codeOf,
     apiOf,
     sync,
@@ -1024,6 +1192,48 @@ const Robots = (() => {
               drawPiece(c, R);
     for (const c of mine) if (Robots.isJoint(c)) drawJoint(c);
     for (const R of Robots.robots) drawBeam(R.bot);
+    for (const R of Robots.robots)
+      if (R.comps.some((c) => ckt.sel.has(c.id))) drawBalance(R.bot);
+    /** the centre of mass of a chosen robot, its weight, and what the ground gives back */
+    function drawBalance(R) {
+      const f = Robots.forcesOn(R),
+        scale = 55 / Math.max(f.m * g, 1e-9); // the weight is 55 px, as for a machine
+      if (layers.forces) {
+        arrow(m, f.at, f.weight, scale, "#1a1a1a", "mg");
+        // less than a hundredth of the weight is not worth a word
+        for (const q of f.list)
+          if (hypot(...q.F) > 0.01 * f.m * g)
+            arrow(
+              m,
+              q.at,
+              q.F,
+              scale,
+              q.kind === "N" ? "#7b3fa0" : "#b7791f",
+              q.kind
+            );
+      }
+      // the sign of a textbook: a circle in quarters
+      const [X, Y] = m.px(...f.at),
+        r = 6;
+      o.save();
+      o.fillStyle = "#fff";
+      o.lineWidth = 1.4;
+      o.strokeStyle = INK;
+      o.beginPath();
+      o.arc(X, Y, r, 0, 7);
+      o.fill();
+      o.fillStyle = INK;
+      for (const a of [0, PI]) {
+        o.beginPath();
+        o.moveTo(X, Y);
+        o.arc(X, Y, r, a, a + PI / 2);
+        o.fill();
+      }
+      o.beginPath();
+      o.arc(X, Y, r, 0, 7);
+      o.stroke();
+      o.restore();
+    }
     function drawBeam(R) {
       // the range finder's beam
       if (!R.beam || R.world.t - R.beam.t >= 0.25 || layers.fields === false)
@@ -1861,6 +2071,7 @@ for i in range(4):
     c = colour()
     grip(60)
     move_hand(x, 0.3)
+    wait(0.4)  # hold still to weigh
     print("box", i + 1, "weighs", weight())
     if c == RED:
         put(-0.45, red)
@@ -1900,6 +2111,7 @@ for i in range(5):
     magnet(True)
     move_hand(x, 0.4)
     if holding() > 1:
+        wait(0.4)
         found += 1
         print("box", i + 1, "is iron:", weight(), "kg")
         move_hand(-0.4 - 0.12 * found, 0.4)

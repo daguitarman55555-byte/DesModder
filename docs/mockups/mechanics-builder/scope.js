@@ -125,10 +125,63 @@ const Scope = (() => {
     if (rest?.length !== w.length) rest = new Float64Array(w.length);
     return N.E(q, rest, rest, N.p);
   });
+  /** how far a spring between carts and walls is stretched, and how fast that grows */
+  function stretch(p) {
+    const a = motion(p.parent),
+      b = p.other && has(p.other) ? motion(p.other) : null,
+      // the same way round as in the equations: it is pushed through, not turned over
+      way = !b && p.props.side !== 1 ? -1 : 1,
+      gap = () => (b ? b.place(0) : p.props.d) - a.place(0),
+      rate = () => (b ? b.speed(0) : 0) - a.speed(0);
+    return {
+      by: () => way * gap() - p.props.s,
+      rate: () => way * rate(),
+    };
+  }
+  /**
+   * The equations drop what never changes. A spring's ½ks² is such a thing, but a spring that is not
+   * stretched holds no energy: the graphs give it back.
+   */
+  const dropped = () => {
+    let sum = 0;
+    if (!N.n) return 0;
+    const e = P.shares(q, w);
+    sys.shares.forEach((s, i) => {
+      const p = byId(s.part);
+      if (p?.type === "elastic") sum += 0.5 * p.props.k * p.props.l0 ** 2;
+      if (p?.type === "spring" && has(p.parent))
+        sum += 0.5 * p.props.k * stretch(p).by() ** 2 - e[2 * i + 1];
+    });
+    return sum;
+  };
+  let base = null; // [the system, what its equations dropped]
+  const level = () => {
+    if (base?.[0] !== sys) base = [sys, dropped()];
+    return base[1];
+  };
+  /** every coordinate's acceleration at this instant, worked out once in it */
+  let acc = new Float64Array(0);
+  const rates = once(() => {
+    if (acc.length !== N.n) acc = new Float64Array(N.n);
+    P.accel(q, w, acc);
+    return acc;
+  });
+  /** what a body weighs in on: its mass, where all of it goes the same way */
+  const massOf = (p, side) =>
+    p.type === "pulley"
+      ? p.props[side === "a" ? "m1" : "m2"]
+      : p.type === "cart"
+        ? p.props.mw &&
+          sys.coords.some((c) => c.part === p.id && c.slot === "h")
+          ? 0
+          : p.props.M + 2 * (p.props.mw || 0)
+        : p.props.mr
+          ? 0 // a heavy rod, or a rotor beside it, goes other ways than the bob
+          : (p.props.m ?? 0);
   const WHOLE = {
-    H: ["total energy H", "J", energy],
+    H: ["total energy H", "J", () => energy() + level()],
     T: ["kinetic energy T", "J", () => energy() - potential()],
-    V: ["potential energy V", "J", potential],
+    V: ["potential energy V", "J", () => potential() + level()],
     lost: ["energy lost", "J", () => Wloss],
     in: ["energy put in", "J", () => Win],
     off: ["energy balance error", "J", () => energy() - E0 - Win + Wloss],
@@ -140,6 +193,15 @@ const Scope = (() => {
       .replace(/\^3(?![\d.])/g, "³")
       .replace(/-/g, "−")
       .replace(/\*/g, "·");
+  /** a fitted curve has ten figures in every number: four of them say what it is */
+  const nameOf = (of) =>
+    written(
+      of.as
+        ? String(of.id).replace(/\d+\.?\d*(?:e[-+]?\d+)?/g, (x) =>
+            String(+(+x).toPrecision(4))
+          )
+        : of.id
+    );
   /**
    * A formula's value now. It may ask for other probes, by their numbers; those have been read
    * already, for the same instant.
@@ -166,7 +228,7 @@ const Scope = (() => {
       return Object.entries(WHOLE).map(([k, v]) => [k, ...v]);
     if (of.kind === "formula") {
       const f = told(of);
-      return f ? [["f", written(of.id), String(of.unit).slice(0, 12), f]] : [];
+      return f ? [["f", nameOf(of), String(of.unit).slice(0, 12), f]] : [];
     }
     if (of.kind === "part") {
       const p = byId(of.id);
@@ -175,7 +237,8 @@ const Scope = (() => {
       const own = sys.shares.findIndex((s) => s.part === p.id);
       const body = (id, tag = "") => {
         if (!has(id)) return;
-        const m = motion(id);
+        const m = motion(id),
+          M = massOf(p, id.split(":")[1]);
         out.push(
           [`x${tag}`, `x${tag}`, "m", () => m.place(0)],
           [`y${tag}`, `y${tag}`, "m", () => m.place(1)],
@@ -188,6 +251,28 @@ const Scope = (() => {
           [`vx${tag}`, `velocity x${tag}`, "m/s", () => m.speed(0)],
           [`vy${tag}`, `velocity y${tag}`, "m/s", () => m.speed(1)]
         );
+        const fast = (k) => () => kinematics(id).a[k](q, w, rates(), N.p);
+        ["x", "y"].forEach((d, k) =>
+          out.push([`a${d}${tag}`, `acceleration ${d}${tag}`, "m/s²", fast(k)])
+        );
+        if (M > 0) {
+          ["x", "y"].forEach((d, k) =>
+            out.push([
+              `p${d}${tag}`,
+              `momentum ${d}${tag}`,
+              "kg·m/s",
+              () => M * m.speed(k),
+            ])
+          );
+          ["x", "y"].forEach((d, k) =>
+            out.push([
+              `F${d}${tag}`,
+              `net force ${d}${tag}`,
+              "N",
+              () => M * fast(k)(),
+            ])
+          );
+        }
       };
       if (p.type === "pulley")
         for (const s of ["a", "b"]) body(`${p.id}:${s}`, s === "a" ? "₁" : "₂");
@@ -211,8 +296,59 @@ const Scope = (() => {
       if (own >= 0)
         out.push(
           ["ET", "energy of motion", "J", () => P.shares(q, w)[2 * own]],
-          ["EV", "stored energy", "J", () => P.shares(q, w)[2 * own + 1]]
+          [
+            "EV",
+            "stored energy",
+            "J",
+            p.type === "spring" && has(p.parent)
+              ? () => 0.5 * p.props.k * stretch(p).by() ** 2
+              : () => P.shares(q, w)[2 * own + 1],
+          ]
         );
+      if (p.type === "elastic") {
+        const i = coordIndex(p.id, "r");
+        if (i >= 0)
+          out.push(
+            [
+              "Fs",
+              "pull of the spring",
+              "N",
+              () => p.props.k * (q[i] - p.props.l0) + (p.props.c || 0) * w[i],
+            ],
+            [
+              "Es",
+              "energy in the spring",
+              "J",
+              () => 0.5 * p.props.k * (q[i] - p.props.l0) ** 2,
+            ]
+          );
+      }
+      // the pull along a light rod, where nothing but its weight acts on the bob besides
+      if (
+        p.type === "rod" &&
+        has(p.id) &&
+        !p.props.mr &&
+        !p.props.beta &&
+        !p.tank &&
+        !(env.air > 0) &&
+        !sys.magnetic.length &&
+        !parts.some(
+          (x) => String(x.parent).split(":")[0] === p.id || x.other === p.id
+        )
+      )
+        out.push([
+          "Fr",
+          "pull of the rod",
+          "N",
+          () => {
+            if (P.touching(q)) return NaN; // the ground pushes too
+            const a = kinematics(p.id).a.map((f) => f(q, w, rates(), N.p)),
+              th = q[coordIndex(p.id, "th")];
+            return (
+              p.props.m * ((a[1] + g) * Math.cos(th) - a[0] * Math.sin(th))
+            );
+          },
+        ]);
       if (p.type === "rope") {
         const k = sys.opaque
           .filter((o) => o.kind === "rope")
@@ -234,7 +370,17 @@ const Scope = (() => {
             b
               ? Math.abs(b.place(0) - a.place(0))
               : Math.abs(a.place(0) - p.props.d);
-          out.push(["L", "length", "m", L]);
+          const s = stretch(p);
+          out.push(
+            ["L", "length", "m", L],
+            ["dL", "stretch", "m", s.by],
+            [
+              "Fs",
+              "pull of the spring",
+              "N",
+              () => p.props.k * s.by() + (p.props.c || 0) * s.rate(),
+            ]
+          );
         }
       }
       return out;
@@ -341,7 +487,7 @@ const Scope = (() => {
     if (of.kind === "whole") return "all machines";
     if (of.kind === "wire") return "wire";
     if (of.kind === "point") return `at (${(placeOf(of) ?? []).join(", ")})`;
-    if (of.kind === "formula") return "formula";
+    if (of.kind === "formula") return of.as ? String(of.as) : "formula";
     if (of.kind === "part") {
       const p = byId(of.id);
       return p
@@ -392,6 +538,14 @@ const Scope = (() => {
       ),
       was: null,
     });
+    // a formula is known at every time that was read, not only from now on
+    if (of.kind === "formula" && n) {
+      const { f } = Formula.read(String(of.id));
+      for (let i = 0; i < len(); i++) {
+        const s = slot(i);
+        d[s] = f(T[s], (k) => list[k - 1].d[s]);
+      }
+    }
     if (!quiet) show(true);
     drawList();
   }
@@ -430,7 +584,7 @@ const Scope = (() => {
     for (const x of left)
       if (x.of.kind === "formula") {
         x.of = { ...x.of, id: Formula.renumber(x.of.id, (j) => to[j - 1]) };
-        x.name = written(x.of.id);
+        x.name = nameOf(x.of);
       }
     stay(left);
     for (const x of left)
@@ -581,7 +735,7 @@ const Scope = (() => {
       for (const p of kept)
         if (p.of.kind === "formula") {
           p.of = { ...p.of, id: Formula.renumber(p.of.id, (j) => to[j - 1]) };
-          p.name = written(p.of.id);
+          p.name = nameOf(p.of);
         }
       stay(kept);
     }
@@ -1077,15 +1231,26 @@ const Scope = (() => {
   }
   let shown = null; // the times at the edges of the picture, for the cursors
   let turn = 0; // whose numbers are worked out in this picture
-  const say = (v, unit) => {
+  const say = (v, unit, places = 4) => {
     if (v === null || v === undefined || v !== v) return "—";
     const a = Math.abs(v);
     if (a && (a < 1e-3 || a >= 1e5)) {
-      const [m, e] = v.toExponential(2).split("e");
+      const [m, e] = v.toExponential(places - 2).split("e");
       return `${m}×10${[...String(+e)].map((c) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[c] ?? "⁻").join("")} ${unit}`;
     }
-    return `${+v.toPrecision(4)} ${unit}`;
+    return `${+v.toPrecision(places)} ${unit}`;
   };
+  /** as many places as tell the lowest from the highest */
+  const apart = ({ min, max }) =>
+    max > min
+      ? Math.max(
+          4,
+          Math.min(
+            12,
+            2 + Math.ceil(Math.log10(Math.max(-min, max) / (max - min)))
+          )
+        )
+      : 4;
 
   // ---------------------------------------------------------------- the box under the page
   // a robot or a bar is read at its own steps; what is known once a picture, once a picture
@@ -1101,10 +1266,12 @@ const Scope = (() => {
   box.setAttribute("aria-label", "Graphs");
   box.innerHTML = `<header><b>Graphs</b>
     <button data-do="add">+ Probe</button>
+    <button data-do="fit" aria-expanded="false" title="the line, parabola, sine or exponential that lies nearest to the readings, with how sure its numbers are">Fit</button>
     <button data-do="own" aria-expanded="false" title="draw a formula of the time beside what is measured">+ Formula</button>
     <label>width <select data-do="span"></select></label>
-    <label title="each sweep starts where the first probe's value rises through its middle, so a repeating curve stands still"><input type="checkbox" data-do="still"> hold still</label>
+    <label data-t title="each sweep starts where the first probe's value rises through its middle, so a repeating curve stands still"><input type="checkbox" data-do="still"> hold still</label>
     <label title="a phase plot: one probe over another, instead of over time"><input type="checkbox" data-do="pair"> phase plot</label>
+    <label title="how much of each frequency is in what is shown: a Fourier transform"><input type="checkbox" data-do="tones"> spectrum</label>
     <label data-xy>up <select data-do="up" aria-label="the probe that goes up"></select></label>
     <label data-xy>across <select data-do="across" aria-label="the probe that goes across"></select></label>
     <span></span>
@@ -1114,11 +1281,15 @@ const Scope = (() => {
     <button data-do="marks" aria-pressed="false" title="two times on the graph: how far apart they are, and how much each reading changed between them">Cursors</button>
     <button data-do="where" aria-pressed="false" title="how much energy each part of the machines has now: of motion, and stored in height, springs and magnets">Energy</button>
     <button data-do="csv" title="save every reading still kept, for a spreadsheet. The newest 180,000 are; of older ones only their lowest and highest. Saving the system saves the probes, not their readings.">Save</button>
+    <button data-do="copy" title="copy the numbers in sight as a table, 500 rows at most: paste it into an empty line of Desmos, or into a spreadsheet">Copy</button>
     <button data-do="wipe">Clear</button>
     <button data-do="shut" aria-label="Close the graphs">×</button></header>
     <form hidden><label>y = <input aria-label="A formula of the time t" placeholder="cos(2t)" spellcheck="false" autocomplete="off"></label>
     <label>in <select aria-label="Its unit"></select></label><button>Draw</button>
     <small>t is the time; p1 is what probe 1 reads, so p1 − cos(2t) is how far the two are apart</small></form>
+    <form class="fit" hidden><label>probe <select data-fit="who" aria-label="the probe a curve is fitted to"></select></label>
+    <label>curve <select data-fit="kind" aria-label="the kind of curve"></select></label><button>Fit</button>
+    <small>Through the readings between the cursors, or through all that are shown</small></form>
     <div class="sbody"><canvas></canvas><div class="slist"></div></div>`;
   $("graph").append(box);
   const act = (k) => box.querySelector(`[data-do="${k}"]`),
@@ -1159,6 +1330,7 @@ const Scope = (() => {
   act("span").onchange = (e) => wide(+e.target.value);
   /** the latest again, and every value in sight */
   function live() {
+    band = null;
     win = flat = null;
     axes.clear();
     wide(picked);
@@ -1167,6 +1339,11 @@ const Scope = (() => {
   /** the time shown, f times as long, about the time `about`; the running end stays where it is */
   function zoom(f, about) {
     if (!shown || n < 2) return;
+    if (tones) {
+      band = Math.max(1e-9, toneEnd * f);
+      dirty = true;
+      return;
+    }
     const { t0, end } = shown,
       was = end - t0,
       least = Math.max(
@@ -1210,6 +1387,7 @@ const Scope = (() => {
   act("still").onchange = (e) => ((still = e.target.checked), (dirty = true));
   act("pair").onchange = (e) => {
     pair = e.target.checked;
+    if (pair) tones = false;
     drawList();
   };
   act("across").onchange = (e) => ((xy[0] = +e.target.value), (dirty = true));
@@ -1242,6 +1420,7 @@ const Scope = (() => {
     act("own").setAttribute("aria-expanded", !form.hidden);
     act("own").classList.toggle("on", !form.hidden);
     if (form.hidden) return;
+    if (!fitting.hidden) act("fit").onclick();
     const units = [...new Set(list.map((p) => p.unit))];
     unitOf.replaceChildren(
       ...(units.length ? units : ["m"]).map((u) => new Option(u, u))
@@ -1273,6 +1452,248 @@ const Scope = (() => {
     put({ kind: "formula", id: text, unit: unitOf.value || "m" }, "f");
     entry.value = "";
   };
+  // ---------------------------------------------------------------- a curve through the readings
+  const fitting = box.querySelector("form.fit"),
+    [who, kindOf] = fitting.querySelectorAll("select"),
+    found = fitting.querySelector("small"),
+    asked = found.textContent,
+    drawn = new Map(); // probe → the curve fitted to it
+  for (const [k, { name }] of Object.entries(Measure.KINDS))
+    kindOf.append(new Option(name, k));
+  const listWho = () => {
+    const was = who.value;
+    who.replaceChildren(
+      ...list.flatMap((p, i) =>
+        p.of.as ? [] : [new Option(`${i + 1}: ${p.name}`, i)]
+      )
+    );
+    if ([...who.options].some((o) => o.value === was)) who.value = was;
+  };
+  act("fit").onclick = () => {
+    fitting.hidden = !fitting.hidden;
+    act("fit").setAttribute("aria-expanded", !fitting.hidden);
+    act("fit").classList.toggle("on", !fitting.hidden);
+    if (fitting.hidden) return;
+    if (!form.hidden) act("own").onclick();
+    listWho();
+    found.textContent = asked;
+  };
+  fitting.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Escape") act("fit").onclick();
+  });
+  who.onchange = kindOf.onchange = () => (found.textContent = asked);
+  /** the finite readings of p from t0 to t1: [times, values] */
+  function readings(p, t0, t1, whole = false) {
+    let ts = [],
+      ys = [];
+    for (let i = from(t0); i < len() && T[slot(i)] <= t1; i++) {
+      const s = slot(i);
+      if (p.d[s] === p.d[s]) {
+        ts.push(T[s]);
+        ys.push(p.d[s]);
+      } else if (whole) [ts, ys] = [[], []];
+    }
+    return [ts, ys];
+  }
+  /** a number and its error: the error with two figures, the number as far as that goes */
+  function sure(v, e, unit) {
+    if (!(e > 1e-12 * Math.abs(v))) return say(v, unit, 6).trim();
+    const places = Math.max(
+      2,
+      Math.min(12, 2 + Math.floor(Math.log10(Math.abs(v) / e || 1)))
+    );
+    return `${say(v, "", places)}± ${say(e, unit, 2)}`;
+  }
+  fitting.onsubmit = (e) => {
+    e.preventDefault();
+    const p = list[who.value];
+    if (!p || !shown || n < 2)
+      return void (found.textContent = "Nothing has been measured yet.");
+    const [a, b] = marks
+        ? [Math.min(...marks), Math.max(...marks)]
+        : [shown.t0, shown.end],
+      res = Measure.fit(kindOf.value, ...readings(p, a, b));
+    if (!res)
+      return void (found.textContent =
+        "Too few readings for this curve there.");
+    const per = (u) => PER[u] ?? `${u}/s`,
+      units = {
+        "1,0": p.unit,
+        "1,-1": per(p.unit),
+        "1,-2": per(per(p.unit)),
+        "0,1": "s",
+        "0,-1": "rad/s",
+      };
+    found.textContent = [
+      ...res.values.map(([k, v, u, d]) => `${k} ${sure(v, u, units[d])}`),
+      `off by ${say(res.rms, p.unit, 2)} (rms)`,
+      ...(res.r2 === null ? [] : [`R² ${+res.r2.toFixed(6)}`]),
+      // of a long run only the last minute is kept reading by reading
+      `from ${say(res.t0, "s")} to ${say(res.t0 + res.T, "s")}`,
+    ]
+      .join(" · ")
+      .replace(/-(?=\d)/g, "−");
+    found.title =
+      "± is one standard error, from the scatter of the readings about the curve. Neighbouring readings that scatter together count for fewer. It says nothing about whether this is the right kind of curve.";
+    const old = list.indexOf(drawn.get(p)),
+      of = {
+        kind: "formula",
+        id: res.text,
+        unit: p.unit,
+        as: `${Measure.KINDS[res.kind].name} through ${p.name}`,
+      };
+    if (old < 0 && list.length >= MOST)
+      return void (found.textContent += ` · not drawn: ${MOST} graphs are the most`);
+    put(of, "f", { quiet: true, instead: old < 0 ? undefined : old });
+    drawn.set(p, list.at(old < 0 ? -1 : old));
+  };
+  // ---------------------------------------------------------------- the tones
+  let tones = false,
+    band = null; // the highest frequency shown, where a person has chosen it
+  act("tones").onchange = (e) => {
+    tones = e.target.checked;
+    if (tones) pair = false;
+    band = null;
+    drawList();
+  };
+  let turnOf = -1e9; // when one was last worked out while it ran
+  /** the spectrum of what p read from t0 to t1, in its last stretch without a gap */
+  function toneOf(p, t0, t1, live) {
+    const now = performance.now(),
+      key = `${live} ${n} ${t0} ${t1}`;
+    if (
+      p.tone?.key === key ||
+      (live &&
+        // while it runs: each once a second, and one in a picture
+        (now - (p.tone?.at ?? -1e9) < 1000 || now - turnOf < 40))
+    )
+      return p.tone;
+    const s = Measure.spectrum(
+      ...readings(p, t0, t1, true),
+      live ? 32768 : undefined,
+      !live
+    );
+    if (live) turnOf = now;
+    return (p.tone = { key, at: now, s, top: s ? Measure.peaks(s) : [] });
+  }
+  function drawTones(W, H, t0, t1, live) {
+    const all = list
+      .map((p) => [p, toneOf(p, t0, t1, live)])
+      .filter((x) => x[1]?.s);
+    c.textAlign = "left";
+    if (!all.length) {
+      c.fillStyle = INK.number;
+      c.fillText("Too few readings for a spectrum yet.", 16, 24);
+      return;
+    }
+    const nyq = Math.max(...all.map(([, x]) => x.s.A.length * x.s.df));
+    // as far as anything reaches a hundredth of the strongest line
+    let far = 0;
+    for (const [, { s }] of all) {
+      const top = s.A.reduce((a, b) => Math.max(a, b), 0);
+      let k = s.A.length - 1;
+      while (k > 8 && !(s.A[k] > 0.01 * top)) k--;
+      far = Math.max(far, k * s.df);
+    }
+    const end = Math.min(nyq, band ?? 1.3 * far),
+      units = [...new Set(all.map(([p]) => p.unit))],
+      foot = 18,
+      h = (H - foot - 4) / units.length,
+      X = (f) => L + (f / end) * (W - L - R);
+    toneEnd = end;
+    c.textAlign = "center";
+    const at = ticks(0, end, Math.max(3, W / 110)),
+      [texts, ten] = labels(at, 90);
+    at.forEach((f, i) => {
+      c.fillStyle = INK.grid;
+      c.fillRect(X(f), 4, 1, H - foot - 4);
+      c.fillStyle = INK.number;
+      c.fillText(`${texts[i]}${ten ? `·${TEN(ten)}` : ""} Hz`, X(f), H - 5);
+    });
+    units.forEach((unit, k) => {
+      const mine = all.filter(([p]) => p.unit === unit),
+        top = 4 + k * h,
+        most =
+          1.25 *
+          Math.max(
+            1e-300,
+            ...mine.map(([, x]) => x.s.A.reduce((a, b) => Math.max(a, b), 0))
+          ),
+        Y = (v) => top + h - 3 - (v / most) * (h - 6),
+        rungs = ticks(0, most, Math.max(2, h / 34)),
+        [texts, ten] = labels(rungs);
+      c.textAlign = "right";
+      rungs.forEach((v, i) => {
+        c.fillStyle = v ? INK.grid : INK.axis;
+        c.fillRect(L, Y(v), W - L - R, 1);
+        c.fillStyle = INK.number;
+        if (Y(v) - top > 22) c.fillText(texts[i], L - 7, Y(v) + 4);
+      });
+      c.textAlign = "left";
+      c.fillStyle = INK.text;
+      c.fillText(ten ? `${TEN(ten)} ${unit}` : unit, 6, top + 13);
+      c.fillStyle = INK.axis;
+      c.fillRect(L, top + 3, 1, h - 6);
+      const said = [];
+      for (const [p, { s, top: lines }] of mine) {
+        line(
+          () => {
+            const step = Math.max(
+              1,
+              Math.floor(end / s.df / (2 * (W - L - R)))
+            );
+            c.moveTo(X(0), Y(0));
+            if (s.fine) {
+              for (let i = 1; i < s.fine.length && (i * s.df) / 4 <= end; i++)
+                c.lineTo(X((i * s.df) / 4), Y(s.fine[i]));
+              return;
+            }
+            for (let i = 1; i < s.A.length && i * s.df <= end; i += step) {
+              let v = 0;
+              for (let j = i; j < i + step && j < s.A.length; j++)
+                if (s.A[j] > v) v = s.A[j];
+              c.lineTo(X(i * s.df), Y(v));
+            }
+          },
+          hue(p),
+          2
+        );
+        // a fitted curve has the tones of what it was fitted to
+        for (const { f, a } of p.of.as ? [] : lines) {
+          if (f > end) continue;
+          glow(X(f), Y(a), hue(p));
+          const text = `${say(f, "Hz")} · ${say(a, p.unit, 3)}`,
+            w = c.measureText(text).width,
+            left = X(f) + w + 12 > W - R,
+            x = X(f) + (left ? -10 - w : 10);
+          let y = Math.max(top + 13, Y(a) + 4);
+          while (
+            said.some(
+              (r) => Math.abs(r[1] - y) < 14 && x < r[0] + r[2] && x + w > r[0]
+            )
+          )
+            y += 14;
+          if (y > top + h - 4) continue;
+          said.push([x, y, w]);
+          c.lineWidth = 4;
+          c.strokeStyle = INK.paper;
+          c.strokeText(text, x, y);
+          c.fillStyle = hue(p);
+          c.fillText(text, x, y);
+        }
+      }
+    });
+    c.textAlign = "right";
+    c.fillStyle = INK.number;
+    const T = Math.max(...all.map(([, x]) => x.s.T));
+    c.fillText(
+      `amplitudes, from ${say(T, "s")}: lines nearer than ${say(2 / T, "Hz")} run together`,
+      W - R - 4,
+      16
+    );
+  }
+  let toneEnd = 1;
   act("csv").onclick = async () => {
     if (!n || !list.length) return toast("Nothing has been measured yet.");
     const all = len(),
@@ -1327,6 +1748,40 @@ const Scope = (() => {
     }
   }
   const csv = () => [...lines()].join("");
+  /**
+   * The readings in sight as a table with tabs between, as Desmos and spreadsheets take it: readings as
+   * they were made, `most` of them evenly picked where there are more.
+   */
+  function table(most = 500) {
+    if (!shown || n < 2) return null;
+    const a = from(shown.t0),
+      b = Math.min(len(), from(shown.end + ulps())),
+      step = Math.max(1, (b - 1 - a) / (most - 1)),
+      out = [["t_{ime}", ...list.map((_, i) => `p_{${i + 1}}`)].join("\t")];
+    for (let x = a; Math.round(x) < b; x += step) {
+      const s = slot(Math.round(x));
+      out.push(
+        [T[s], ...list.map((p) => p.d[s])]
+          .map((v) => (v === v ? String(+v.toPrecision(12)) : ""))
+          .join("\t")
+      );
+    }
+    return {
+      text: out.join("\n"),
+      rows: out.length - 1,
+      all: b - a,
+      t0: T[slot(a)],
+      t1: T[slot(b - 1)],
+    };
+  }
+  act("copy").onclick = () => {
+    const x = list.length && table();
+    if (!x || !x.rows) return toast("Nothing has been measured yet.");
+    Eqs.send(
+      x.text,
+      `Copied ${x.rows} rows${x.rows < x.all ? ` of ${x.all.toLocaleString("en")}, evenly picked` : ""}, from ${say(x.t0, "s")} to ${say(x.t1, "s")}: the time, then ${list.map((p, i) => `p${i + 1} in ${p.unit}`).join(", ")}.${list.length > 5 ? " Desmos takes the first five of them." : ""}`
+    );
+  };
   let high = 236; // pixels
   function show(yes) {
     if (yes !== on) fit(yes, high);
@@ -1416,8 +1871,12 @@ const Scope = (() => {
     rows.replaceChildren();
     act("pair").disabled = list.length < 2;
     act("pair").checked = pair;
-    act("marks").disabled = pair || !list.length;
+    act("tones").checked = tones;
+    act("tones").disabled = !list.length;
+    act("marks").disabled = pair || tones || !list.length;
+    listWho();
     for (const x of box.querySelectorAll("[data-xy]")) x.hidden = !pair;
+    box.querySelector("[data-t]").hidden = pair || tones;
     if (!list.length) {
       const p = el(
         "p",
@@ -1477,6 +1936,41 @@ const Scope = (() => {
     v && (Math.abs(v) < 1e-3 || Math.abs(v) >= 1e5)
       ? v.toExponential(1)
       : String(+v.toPrecision(6));
+  const TEN = (e) =>
+    `10${[...String(e)].map((c) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[c] ?? "⁻").join("")}`;
+  /**
+   * The numbers beside an axis, no two alike: a power of ten that all share goes to the unit (nm to
+   * 10¹² m), and where they differ in late places only, what they have in common goes there too.
+   * [the texts, the power of ten or 0, what is to be added or 0]
+   */
+  function labels(vs, wide = L - 12) {
+    if (!vs.length) return [[], 0, 0];
+    const step = vs.length > 1 ? vs[1] - vs[0] : Math.abs(vs[0]) || 1,
+      write = (vs) => {
+        const most = Math.max(step, ...vs.map(Math.abs)),
+          e =
+            most < 1e-3 || most >= 1e5
+              ? 3 * Math.floor(Math.log10(most) / 3 + 1e-9)
+              : 0,
+          places = Math.max(
+            0,
+            Math.min(20, e - Math.floor(Math.log10(step) + 1e-9))
+          );
+        return [
+          vs.map((v) =>
+            sign((v / 10 ** e).toFixed(places)).replace(/^−(0\.?0*)$/, "$1")
+          ),
+          e,
+        ];
+      },
+      [texts, e] = write(vs);
+    if (texts.every((s) => c.measureText(s).width <= wide))
+      return [texts, e, 0];
+    const mid = vs[vs.length >> 1];
+    return [...write(vs.map((v) => +(v - mid).toPrecision(6))), mid];
+  }
+  /** all its places */
+  const far = (v) => sign(String(+v.toPrecision(12)));
   const room = (lo, hi) => {
     const d = hi - lo,
       least = 1e-6 * Math.max(Math.abs(lo), Math.abs(hi), 1e-9);
@@ -1656,7 +2150,26 @@ const Scope = (() => {
     "rad/s": "rad/s²",
     J: "W",
     C: "A",
+    "kg·m/s": "N",
   };
+  /** the unit of the area under a graph of `u` over time */
+  const AREA = {
+    "m/s²": "m/s",
+    "rad/s²": "rad/s",
+    N: "N·s",
+    W: "J",
+    A: "C",
+    V: "V·s",
+  };
+  const areaUnit = (u) =>
+    AREA[u] ?? (u.endsWith("/s") ? u.slice(0, -2) : `${u}·s`);
+  /** the area between the graph and zero from one cursor to the other; below zero it counts as less */
+  function area(p, [ta, tb]) {
+    const [a, b] = [Math.min(ta, tb), Math.max(ta, tb)],
+      i = near(a),
+      j = near(b);
+    return j > i ? (numbers(p, i, j + 1)?.s ?? null) : null;
+  }
   const across = (p) => {
     const d = marks && !pair && between(p, marks);
     if (!d) return [];
@@ -1668,7 +2181,10 @@ const Scope = (() => {
       `A to B: ${d.change > 0 ? "+" : ""}${say(d.change, p.unit)}`,
       ...(d.rate === null
         ? []
-        : [`${say(d.rate, PER[p.unit] ?? `${p.unit}/s`)} on average`]),
+        : [`slope ${say(d.rate, PER[p.unit] ?? `${p.unit}/s`)} on average`]),
+      ...(d.gap || !(d.time > 0)
+        ? []
+        : [`area ${say(area(p, marks), areaUnit(p.unit))}`]),
       ...(d.gap ? ["readings are missing between"] : []),
     ];
   };
@@ -1758,14 +2274,16 @@ const Scope = (() => {
         if (p.m) p.m.each = old.T[past[1]] - old.T[past[1] - 1];
       }
     }
-    if (pair) against(W, H, a, b, quiet, past);
+    if (tones)
+      drawTones(W, H, Math.max(t0, T[slot(0)]), Math.min(end, last), !quiet);
+    else if (pair) against(W, H, a, b, quiet, past);
     else {
       overTime(W, H, a, b, t0, end, past);
       if (hits.length) drawHits(W, H, t0, end);
       if (marks) drawMarks(W, H, t0, end);
     }
     shown = { t0, end, W, H };
-    act("live").hidden = !(win || axes.size || flat || span !== picked);
+    act("live").hidden = !(band || win || axes.size || flat || span !== picked);
     for (const p of marks && quiet ? list : fresh) {
       const m = p.m;
       if (p.row)
@@ -1778,9 +2296,9 @@ const Scope = (() => {
               ...(m.mean === null
                 ? []
                 : [
-                    `from ${say(m.min, "")}to ${say(m.max, p.unit)}`,
-                    `mean ${say(m.mean, p.unit)}`,
-                    `rms ${say(m.rms, p.unit)}`,
+                    `from ${say(m.min, "", apart(m))}to ${say(m.max, p.unit, apart(m))}`,
+                    `mean ${say(m.mean, p.unit, apart(m))}`,
+                    `rms ${say(m.rms, p.unit, apart(m))}`,
                   ]),
               ...(m.f ? [say(m.f, "Hz") + (m.lately ? " of late" : "")] : []),
               ...(m.part < 0.995
@@ -1894,22 +2412,29 @@ const Scope = (() => {
       const inLane = (v) => v >= lo && v <= hi;
       lanes.push({ unit, top, h, lo, hi });
       c.textAlign = "right";
-      for (const v of ticks(lo, hi, Math.max(2, h / 34))) {
+      // one number alone gives no scale
+      let rungs = [];
+      for (let k = Math.max(2, h / 34); rungs.length < 2 && k < 20; k *= 1.5)
+        rungs = ticks(lo, hi, k);
+      const [texts, ten, more] = labels(rungs),
+        title = ten ? `${TEN(ten)} ${unit}` : unit;
+      rungs.forEach((v, i) => {
         c.fillStyle = v === 0 ? INK.axis : INK.grid;
         c.fillRect(L, Y(v), W - L - R, 1);
         c.fillStyle = INK.number;
         // the unit stands there already
-        const text = sign(short(v));
+        const text = texts[i];
         if (
           Y(v) - top < 22 &&
-          c.measureText(text).width + c.measureText(unit).width > L - 16
+          c.measureText(text).width + c.measureText(title).width > L - 16
         )
-          continue;
+          return;
         c.fillText(text, L - 7, Y(v) + 4);
-      }
+      });
       c.textAlign = "left";
       c.fillStyle = INK.text;
-      c.fillText(unit, 6, top + 13);
+      c.fillText(title, 6, top + 13);
+      if (more) c.fillText(`${far(more)} ${unit} +`, L + 6, top + 13);
       c.fillStyle = INK.axis;
       c.fillRect(L, top + 3, 1, h - 6);
       c.save();
@@ -1942,6 +2467,46 @@ const Scope = (() => {
           hue(p),
           2.4
         );
+      // between the cursors: the area counted, and the line whose slope is told
+      if (
+        marks &&
+        Math.min(...marks) >= T[slot(0)] &&
+        Math.max(...marks) <= last
+      )
+        for (const p of mine) {
+          const [i, j] = [near(Math.min(...marks)), near(Math.max(...marks))],
+            u = p.d[slot(i)],
+            v = p.d[slot(j)];
+          if (!(j > i) || v - u !== v - u) continue;
+          const ta = T[slot(i)],
+            tb = T[slot(j)];
+          if (mine.length < 3) {
+            c.fillStyle = hue(p);
+            c.globalAlpha = 0.16;
+            c.beginPath();
+            c.moveTo(X(ta), Y(0));
+            c.lineTo(X(ta), Y(u));
+            const many = Math.max(1, Math.ceil((X(tb) - X(ta)) / 2));
+            for (let k = 1; k < many; k++) {
+              const e = p.d[slot(near(ta + ((tb - ta) * k) / many))];
+              if (e === e) c.lineTo(X(ta + ((tb - ta) * k) / many), Y(e));
+            }
+            c.lineTo(X(tb), Y(v));
+            c.lineTo(X(tb), Y(0));
+            c.fill();
+            c.globalAlpha = 1;
+          }
+          c.setLineDash([6, 4]);
+          line(
+            () => {
+              c.moveTo(X(ta), Y(u));
+              c.lineTo(X(tb), Y(v));
+            },
+            hue(p),
+            1.4
+          );
+          c.setLineDash([]);
+        }
       c.restore();
       // where each of them is at the right edge, if it was read there
       for (const p of mine) {
@@ -2242,19 +2807,21 @@ const Scope = (() => {
       Y = (v) => H - 20 - ((v - y0) / (y1 - y0)) * (H - 26);
     lanes = [{ x0, x1, lo: y0, hi: y1, top: 6, h: H - 26 }];
     c.textAlign = "center";
-    for (const v of ticks(x0, x1, W / 110)) {
-      c.fillStyle = v === 0 ? INK.axis : INK.grid;
-      c.fillRect(X(v), 6, 1, H - 26);
-      c.fillStyle = INK.number;
-      c.fillText(sign(short(v)), X(v), H - 6);
-    }
-    c.textAlign = "right";
-    for (const v of ticks(y0, y1, H / 40)) {
-      c.fillStyle = v === 0 ? INK.axis : INK.grid;
-      c.fillRect(L, Y(v), W - L - R, 1);
-      c.fillStyle = INK.number;
-      c.fillText(sign(short(v)), L - 7, Y(v) + 4);
-    }
+    const units = [p.unit, r.unit];
+    [ticks(x0, x1, W / 110), ticks(y0, y1, H / 40)].forEach((at, up) => {
+      const [texts, ten, more] = labels(at, up ? L - 12 : 90);
+      if (ten) units[up] = `${TEN(ten)} ${units[up]}`;
+      if (more) units[up] += `, and ${far(more)} ${[p, r][up].unit} more`;
+      c.textAlign = up ? "right" : "center";
+      at.forEach((v, i) => {
+        c.fillStyle = v === 0 ? INK.axis : INK.grid;
+        if (up) c.fillRect(L, Y(v), W - L - R, 1);
+        else c.fillRect(X(v), 6, 1, H - 26);
+        c.fillStyle = INK.number;
+        if (up) c.fillText(texts[i], L - 7, Y(v) + 4);
+        else c.fillText(texts[i], X(v), H - 6);
+      });
+    });
     // while it runs, some 6000 points; at rest, every reading. A stretch without a gap always has
     // its first and its last, and the line is broken wherever either reading is missing
     const every = whole ? 1 : Math.max(1, Math.floor((b - a) / 6000)),
@@ -2324,9 +2891,9 @@ const Scope = (() => {
     c.restore();
     c.fillStyle = INK.text;
     c.textAlign = "right";
-    c.fillText(`${p.name} (${p.unit}) →`, W - R - 4, H - 24);
+    c.fillText(`${p.name} (${units[0]}) →`, W - R - 4, H - 24);
     c.textAlign = "left";
-    c.fillText(`↑ ${r.name} (${r.unit})`, L + 6, 16);
+    c.fillText(`↑ ${r.name} (${units[1]})`, L + 6, 16);
   }
   let drag = false;
   const timeAt = (x) =>
@@ -2385,7 +2952,7 @@ const Scope = (() => {
             (e.offsetX - L) / (W - L - R),
             1 - (e.offsetY - l.top) / l.h
           );
-      } else if (l && (e.shiftKey || e.offsetX <= L)) {
+      } else if (!tones && l && (e.shiftKey || e.offsetX <= L)) {
         const g = e.shiftKey && !e.deltaY ? Math.exp(e.deltaX * 0.0018) : f,
           y = l.lo + (1 - (e.offsetY - l.top - 3) / (l.h - 6)) * (l.hi - l.lo);
         axes.set(l.unit, [y + (l.lo - y) * g, y + (l.hi - y) * g]);
@@ -2396,7 +2963,7 @@ const Scope = (() => {
   );
   cv.addEventListener("dblclick", live);
   cv.addEventListener("pointerdown", (e) => {
-    if (!shown || !n) return;
+    if (!shown || !n || tones) return;
     cv.setPointerCapture(e.pointerId);
     // a cursor is taken by its line; anywhere else it is the graph that is taken, and a press alone
     // brings the nearer cursor there
@@ -2682,7 +3249,7 @@ const Scope = (() => {
     clearAll = () => {
       clear();
       list = [];
-      pair = false;
+      pair = tones = false;
       marks = null;
       act("marks").classList.remove("on");
       act("marks").setAttribute("aria-pressed", false);
@@ -2768,6 +3335,9 @@ const Scope = (() => {
     numbers: () => list.map((p) => numbers(p, 0, len())),
     csv,
     count: () => n,
+    table,
+    /** what a probe on this could read, for the checks */
+    offers,
     /** what the first probe has read, for the checks */
     readings: () => ({
       t: Array.from({ length: len() }, (_, i) => T[slot(i)]),
@@ -2776,11 +3346,23 @@ const Scope = (() => {
     /** all of it as it is now; what comes back puts it there again */
     hold() {
       noWayBack();
-      const was = { list, n, last, on, span, still, pair, xy, high, marks },
+      const was = {
+          list,
+          n,
+          last,
+          on,
+          span,
+          still,
+          pair,
+          tones,
+          xy,
+          high,
+          marks,
+        },
         times = T?.slice(),
         long = { ...old, T: old.T?.slice() };
       return () => {
-        ({ list, n, last, span, still, pair, xy, high, marks } = was);
+        ({ list, n, last, span, still, pair, tones, xy, high, marks } = was);
         if (times) T = times;
         old = long;
         live();
@@ -2798,6 +3380,7 @@ const Scope = (() => {
             span: span === Infinity ? "all" : span,
             still,
             pair,
+            tones,
             xy,
             high,
             list: list.map(({ of, key }) => ({ of, key })),
@@ -2812,6 +3395,7 @@ const Scope = (() => {
       for (const p of Array.isArray(d.list) ? d.list : [])
         if (p?.of?.kind) put(p.of, p.key, { quiet: true });
       pair = !!d.pair && list.length > 1;
+      tones = !!d.tones && !pair && list.length > 0;
       if (
         Array.isArray(d.xy) &&
         d.xy.every((i) => Number.isInteger(i) && list[i])

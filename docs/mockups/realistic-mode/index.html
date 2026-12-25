@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Realistic mode: a mock-up</title>
+    <meta name="viewport" content="width=device-width" />
+    <style>
+      body {
+        margin: 0;
+        font:
+          14px/1.4 system-ui,
+          sans-serif;
+        display: flex;
+        height: 100vh;
+        color: #222;
+        background: #f4f1ea;
+      }
+      canvas {
+        flex: 1;
+        min-width: 0;
+        height: 100%;
+        cursor: pointer;
+      }
+      aside {
+        width: 270px;
+        padding: 14px;
+        box-sizing: border-box;
+        overflow: auto;
+        border-left: 1px solid #ccc5b8;
+      }
+      h1 {
+        font-size: 17px;
+        margin: 0 0 8px;
+      }
+      label {
+        display: block;
+        margin: 10px 0 2px;
+      }
+      input[type="range"],
+      select {
+        width: 100%;
+        box-sizing: border-box;
+      }
+      .looks {
+        display: flex;
+        gap: 6px;
+      }
+      button {
+        flex: 1;
+        padding: 6px;
+        border: 1px solid #998f7e;
+        border-radius: 6px;
+        background: #fff;
+        cursor: pointer;
+      }
+      button.on {
+        background: #2f4b6e;
+        color: #fff;
+      }
+      small {
+        color: #655f55;
+      }
+      body.dark {
+        color: #e6e2da;
+        background: #1c1e22;
+      }
+      body.dark small {
+        color: #aaa59b;
+      }
+      body.dark button:not(.on),
+      body.dark select {
+        background: #2a2d33;
+        color: inherit;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <aside>
+      <h1>Realistic mode</h1>
+      <div class="looks">
+        <button id="ink">Ink</button
+        ><button id="real" class="on">Realistic</button>
+      </div>
+      <label for="mat">Material of <b id="which"></b></label>
+      <select id="mat"></select>
+      <small>Click a thing to choose it.</small>
+      <label for="light"
+        >Where the light stands <span id="lightV"></span
+      ></label>
+      <input id="light" type="range" min="0" max="360" value="125" />
+      <label for="heat"
+        >Temperature of the chosen thing <span id="heatV"></span
+      ></label>
+      <input id="heat" type="range" min="293" max="1800" value="293" />
+      <label for="many"
+        >Speed test: lay more things on top <span id="manyV"></span
+      ></label>
+      <input id="many" type="range" min="0" max="200" value="0" />
+      <label><input id="run" type="checkbox" checked /> Moving</label>
+      <label><input id="dark" type="checkbox" /> Dark</label>
+      <p><small id="cost"></small></p>
+      <p>
+        <small
+          >Every texture is worked out by a formula as it is drawn: no picture
+          is loaded. The grain belongs to the thing and turns with it; the shine
+          stays with the light. Metals show their own measured colour.</small
+        >
+      </p>
+    </aside>
+    <script src="materials.js"></script>
+    <script src="look.js"></script>
+  </body>
+</html>

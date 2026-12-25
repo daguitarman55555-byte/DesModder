@@ -461,9 +461,9 @@ const Ribbon = (() => {
       used(type);
       return one(type, m);
     };
-    placeCircuit = (type, m) => {
+    placeCircuit = (type, m, dropped) => {
       used("c:" + type);
-      return two(type, m);
+      return two(type, m, dropped);
     };
   }
   /** nothing typed yet: what was used lately, and what can be joined to the part that is chosen */

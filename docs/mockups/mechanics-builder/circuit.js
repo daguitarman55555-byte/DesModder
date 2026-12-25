@@ -486,11 +486,16 @@ function rewire() {
     ckt.at = new Map(ckt.board.comps.map((c) => [c.id, c]));
     ckt.machines = ckt.comps.filter((c) => Circuit.SPINS.has(c.type));
     ckt.spikes = ckt.board.comps.filter((c) => c.type === "spike");
-  } else ckt.machines = ckt.spikes = [];
+    // a motor in a chip turns its own flywheel; nothing outside can hold it
+    ckt.hidden = ckt.board.comps.filter(
+      (c) => c.scope && Circuit.SPINS.has(c.type)
+    );
+  } else ckt.machines = ckt.spikes = ckt.hidden = [];
   ckt.levels = ckt.comps.filter(usesLevels);
   if (ckt.levels.length) window.levelSB?.(true);
-  ckt.trees = null;
+  ckt.trees = ckt.sources = null;
   linkMachines();
+  CircuitNotes.rewired();
   Frames.wire();
 }
 const circuitEnv = {
@@ -548,6 +553,9 @@ function shafts() {
       add(`${name}: wheels`, p.props.Rb / p.props.rw);
     else if (k.slot === "s" && p.type === "pulley")
       add(`${name}: wheel`, 1 / p.props.R);
+    // its rope is slack: the same wheel, now with an angle of its own
+    else if (k.slot === "turn" && p.type === "pulley")
+      out.push({ key: `${k.part}:s`, i, per: 1, name: `${name}: wheel` });
     else if (k.slot === "th" && isBob(p)) add(`${name}: pivot`, 1);
     else if (k.slot === "psi" && p.type === "gears")
       add(`${name}: big gear`, 1);
@@ -582,12 +590,24 @@ function stepCircuit(h) {
     ckt.linked = P; // the machines were rebuilt
     linkMachines();
   }
-  for (const c of ckt.machines) if (c.at) c.S.om = c.at.n * w[c.at.i];
+  for (const c of ckt.machines) {
+    if (c.at) c.S.om = c.at.n * w[c.at.i];
+    if (c.at || c.turns) c.S.own = undefined;
+    else {
+      // its own flywheel, turned by the solver together with its current
+      if (c.type === "windmill") c.S.load = Blades.drive(c);
+      const own = (c.S.own ??= {});
+      own.J = Circuit.inertia(c);
+      own.T = c.S.load ?? 0; // a pump's water pushes back
+    }
+  }
+  for (const c of ckt.hidden) c.S.own ??= { J: Circuit.inertia(c), T: 0 };
   stepLevels(h);
   Robots.chips(h);
   if (ckt.spikes.length) feedRods(h);
   B.room = 0.2 / speed;
   B.step(h);
+  CircuitNotes.step(h);
   Frames.withMotors(h);
   if (P.ext.on) P.ext.f.fill(0);
   for (const c of ckt.machines) {
@@ -595,15 +615,6 @@ function stepCircuit(h) {
       p = c.props,
       M = p.K * (S.bar ?? 0);
     if (c.at) P.ext.f[c.at.i] += c.at.n * M;
-    else if (c.turns);
-    else {
-      // its own flywheel: J ω̇ = K i − b ω, exactly over the step
-      const J = Circuit.inertia(c),
-        k = Math.exp((-p.b * h) / J);
-      if (c.type === "windmill") S.load = Blades.drive(c);
-      const T = M + (S.load ?? 0); // a pump's water pushes back
-      S.om = S.om * k + (p.b > 0 ? (T / p.b) * (1 - k) : (T * h) / J);
-    }
     S.ang = (S.ang ?? 0) + S.om * h;
   }
 }
@@ -747,7 +758,7 @@ function addWire(a, b, f) {
   };
   sheet().wires.push(f === undefined ? [end(a), end(b)] : [end(a), end(b), f]);
 }
-function placeCircuit(type, m) {
+function placeCircuit(type, m, dropped) {
   if (type.startsWith("bm:")) return Vacuum.put(type.slice(3), m);
   remember();
   let c;
@@ -780,6 +791,7 @@ function placeCircuit(type, m) {
   );
   ckt.selWire = null;
   selected = null;
+  if (dropped) CircuitNotes.insert(c); // let go on a wire: into the wire
   editedCircuit();
   renderPanel();
 }
@@ -1009,6 +1021,7 @@ function circuitMove(e) {
       c.y = by ? +(y + by(dy)).toFixed(6) : snap(y + dy);
     }
   }
+  d.onto = d.at?.length === 1 && !d.with ? CircuitNotes.onto(d.at[0][0]) : null;
   if (d.at?.some(([c]) => Frames.has(c)))
     Frames.wire(d.at.some(([c]) => c.type !== "slope"));
   if (d.kind === "wire") d.over = pinNear(e, 14);
@@ -1106,6 +1119,8 @@ function circuitUp(e) {
   } else if (d.at) {
     Frames.dropped(d.at.map((x) => x[0]));
     if (d.with) Move.done();
+    else if (d.at.length === 1 && CircuitNotes.insert(d.at[0][0]))
+      editedCircuit();
     renderPanel();
   }
   return true;
@@ -1322,7 +1337,7 @@ function drawCircuit(m, dt) {
     else if (ckt.grow?.has(W)) pts = partOf(pts, ckt.grow.get(W));
     const net = B && !show ? nets.of[i] : 0;
     const plain = B && net && B.plain[net];
-    if (W === ckt.selWire) looks.sel.push(pts);
+    if (W === ckt.selWire || W === cdrag?.onto?.W) looks.sel.push(pts);
     if (Hydro.net.hoses.has(W)) return hoses.push([pts, i]);
     looks[plain ? (B.lv[net] ? "hi" : "lo") : "ink"].push(pts);
     if (T && !plain && Math.abs(T.flow[i]) > 1e-6) live.push([pts, i]);
@@ -1370,6 +1385,7 @@ function drawCircuit(m, dt) {
     if (layers.light) Optics.drawLight(m);
   }
   drawPartFields(m, k);
+  if (!show) CircuitNotes.draw(m, k);
   drawLinks(m, k);
   if (cdrag?.moved) drawDraft(m, k);
   if (show) {
@@ -2395,6 +2411,7 @@ function circuitLive() {
       `current  ${short(i, "A")}`,
       `power    ${short(v * i, "W")}`
     );
+    lines.push(...CircuitNotes.more(b, v, i));
     if (S.T > 0) lines.push(`heat     ${S.T.toFixed(0)} K`);
     if (S.om !== undefined)
       lines.push(
@@ -2402,13 +2419,18 @@ function circuitLive() {
         `torque   ${short(c.props.K * S.y, "N·m")}`
       );
     if (c.type === "solar" || c.type === "ldr")
-      lines.push(`light    ${B.light(b).toPrecision(3)} W/m²`);
+      lines.push(`light    ${+B.light(b).toPrecision(3)} W/m²`);
   } else if (c.type === "label" || c.type === "ground")
     lines.push(`voltage  ${short(B.V[b.n[0]], "V")}`);
-  else
+  else {
+    const names = CircuitNotes.PINS[c.type];
     B.pinCurrents(b).forEach((i, k) =>
-      lines.push(`pin ${k + 1}    ${short(B.V[b.n[k]], "V")}  ${short(i, "A")}`)
+      lines.push(
+        `${(names?.[k] ?? `pin ${k + 1}`).padEnd(10)}${short(B.V[b.n[k]], "V").padEnd(9)} ${short(i, "A")}`
+      )
     );
+    lines.push(...CircuitNotes.more(b));
+  }
   Robots.live(c, lines);
   opticLive(c, lines);
   hydroLive(c, lines);

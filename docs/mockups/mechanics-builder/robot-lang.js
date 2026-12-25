@@ -25,22 +25,47 @@ const RobotLang = (() => {
       " "
     )
   );
+  /** signs of other languages, and what to write here */
+  const FOREIGN = {
+    "&&": "For “both”, write the word: and",
+    "||": "For “one or the other”, write the word: or",
+    "!": "For “not”, write the word: not. For “is not equal to”: !=",
+    ";": "Put each thing on a line of its own, without “;”.",
+    "{": "No curly brackets here: end the line above with a colon “:” and push in what belongs inside by four spaces.",
+    "}": "No curly brackets here: what belongs inside is pushed in by four spaces.",
+    '"': 'The words in quotes do not end: put a “"” after them.',
+    "'": "The words in quotes do not end: put a “'” after them.",
+    "×": "To multiply, write: *",
+    "·": "To multiply, write: *",
+    "÷": "To divide, write: /",
+    "^": "For “to the power”, write: **",
+    "≤": "Write it as: <=",
+    "≥": "Write it as: >=",
+    "≠": "Write it as: !=",
+  };
   function tokens(text, line) {
+    text = text.replace(/−/g, "-"); // the minus of a text editor
     const out = [],
       re =
-        /\s*(?:(#.*)|(\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+)|([A-Za-z_]\w*)|("[^"]*"|'[^']*')|(\*\*|\/\/|[<>=!]=|[-+*/%]=|[-+*/%<>=()[\],:.]))/y;
+        /\s*(?:(#.*)|(\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+)|([A-Za-z_]\w*)|("[^"]*"|'[^']*'|“[^”]*”)|(\*\*|\/\/|[<>=!]=|[-+*/%]=|[-+*/%<>=()[\],:.]))/y;
     let i = 0;
     while (i < text.length) {
       if (!text.slice(i).trim()) break;
       re.lastIndex = i;
       const m = re.exec(text);
-      if (!m)
+      if (!m) {
+        const rest = text.slice(i).trim(),
+          two = rest.slice(0, 2);
         throw new Oops(
           line,
-          `I cannot read “${text.slice(i).trim()[0]}” here.`
+          FOREIGN[two] ?? FOREIGN[rest[0]] ?? `I cannot read “${rest[0]}” here.`
         );
+      }
       i = re.lastIndex;
-      if (m[1] !== undefined) break;
+      if (m[1] !== undefined) {
+        out.note = m[1].slice(1).trim();
+        break;
+      }
       out.push(
         m[2] !== undefined
           ? { k: "num", v: +m[2], s: m[2] }
@@ -85,6 +110,11 @@ const RobotLang = (() => {
     }
     need(k, what = `“${k}”`) {
       const x = this.take(k);
+      if (!x && k === ":" && this.k === "=")
+        throw new Oops(
+          this.line,
+          "To ask whether two things are the same, write two of them: “==”."
+        );
       if (!x)
         throw new Oops(
           this.line,
@@ -95,11 +125,16 @@ const RobotLang = (() => {
       return x;
     }
     end() {
-      if (this.i < this.t.length)
-        throw new Oops(
-          this.line,
-          `I did not expect “${this.t[this.i].v}” here.`
-        );
+      if (this.i >= this.t.length) return;
+      const [was, now] = [this.t[this.i - 1], this.t[this.i]];
+      throw new Oops(
+        this.line,
+        was?.k === "num" && now.k === "name"
+          ? `To multiply, write a “*” between them: ${was.s} * ${now.v}`
+          : now.k === ","
+            ? "Do one thing on each line: I did not expect a comma here."
+            : `I did not expect “${now.s ?? now.v}” here.`
+      );
     }
     expr(p = 0) {
       let a;
@@ -160,7 +195,12 @@ const RobotLang = (() => {
         } else if (this.take(".")) {
           const f = this.need("name", "append");
           if (f.v !== "append")
-            throw new Oops(this.line, `Lists have .append( ), not .${f.v}.`);
+            throw new Oops(
+              this.line,
+              f.v === "sleep"
+                ? "To let time pass, write: wait(1)"
+                : `Lists have .append( ), not .${f.v}.`
+            );
           this.need("(");
           e = { t: "call", f: "append", a: [e, ...this.list(")")], dot: true };
         } else return e;
@@ -178,15 +218,64 @@ const RobotLang = (() => {
       return out;
     }
   }
+  /** a line that is a value and nothing else: what was probably meant */
+  function idle(e, R) {
+    if (e.t === "bin" && e.op === "==" && e.a.t === "name")
+      return `To give ${e.a.v} a value, write one “=”: ${show(e.a)} = ${show(e.b)}`;
+    const next = R.t[R.i];
+    if (e.t === "name" && next)
+      return next.k === ","
+        ? `Give one name its value on each line: ${e.v} = 0`
+        : ["num", "str", "name", "True", "False"].includes(next.k)
+          ? `What it works with goes in brackets: ${e.v}(${next.k === "str" ? `"${next.v}"` : (next.s ?? next.v)})`
+          : `I did not expect “${next.v}” here.`;
+    if (e.t === "name")
+      return `“${e.v}” alone does nothing. To do it, write brackets: ${e.v}( ). To give it a value: ${e.v} = 0`;
+    return "This line works something out and then does nothing with it.";
+  }
+  /** how other languages begin a line */
+  function strange(t, line) {
+    const [a, b, c] = t,
+      no = (text) => {
+        throw new Oops(line, text);
+      };
+    if (a?.k === "else" && b?.k === "if")
+      no("Write “else if” as one word: elif");
+    if (b?.k === "+" && c?.k === "+" && t.length === 3)
+      no(`To add one, write: ${a.v} += 1`);
+    if (b?.k === "-" && c?.k === "-" && t.length === 3)
+      no(`To take one away, write: ${a.v} -= 1`);
+    if (a?.k !== "name" || !b || b.k === "=" || b.k === "(") return;
+    if (a.v === "import" || a.v === "from")
+      no("Nothing has to be imported: take this line out.");
+    if (["elseif", "elsif"].includes(a.v)) no("Write it as: elif");
+    if (["repeat", "loop", "forever"].includes(a.v))
+      no(
+        a.v === "forever" || b.k === ":"
+          ? "To go on for ever, write: while True:"
+          : `To repeat, write: for i in range(${b.k === "num" ? b.s : 10}):`
+      );
+    if (["function", "func", "void"].includes(a.v) && b.k === "name")
+      no(`To make something of your own to do, write: def ${b.v}():`);
+    if (
+      ["var", "let", "const", "int", "float", "double", "bool", "set"].includes(
+        a.v
+      ) &&
+      b.k === "name"
+    )
+      no(`Only the name and its value: ${b.v} = 0`);
+  }
   /** text → a list of statements; every one knows its line, counted from 1 */
   function parse(text) {
     const rows = [];
+    let gap = false;
     text
       .replace(/\t/g, "    ")
       .split(/\r?\n/)
       .forEach((s, i) => {
-        if (!s.trim()) return;
-        rows.push({ in: s.search(/\S/), s: s.trim(), line: i + 1 });
+        if (!s.trim()) return void (gap = rows.length > 0);
+        rows.push({ in: s.search(/\S/), s: s.trim(), line: i + 1, gap });
+        gap = false;
       });
     let at = 0;
     const block = (depth) => {
@@ -199,7 +288,12 @@ const RobotLang = (() => {
           while (rows[n]?.s[0] === "#") n++;
           if (rows[n] && rows[n].in < depth) return out;
           at++;
-          out.push({ t: "note", text: r.s.slice(1).trim(), line: r.line });
+          out.push({
+            t: "note",
+            text: r.s.slice(1).trim(),
+            line: r.line,
+            gap: r.gap,
+          });
           continue;
         }
         if (r.in < depth) return out;
@@ -261,32 +355,41 @@ const RobotLang = (() => {
           };
         throw new Oops(line, "Only a name can stand left of “=”.");
       }
-      if (e.t !== "call")
-        throw new Oops(
-          line,
-          "This line works something out and then does nothing with it."
-        );
+      if (e.t !== "call") throw new Oops(line, idle(e, R));
       return { t: "do", e, line };
     };
     const one = (r, before) => {
-      const R = new Reader(tokens(r.s, r.line), r.line),
-        line = r.line;
+      const toks = tokens(r.s, r.line),
+        R = new Reader(toks, r.line),
+        line = r.line,
+        // notes may stand between an if and its else: they end what is above them
+        above = (word) => {
+          const notes = [];
+          while (before.at(-1)?.t === "note") notes.unshift(before.pop());
+          const p = before.at(-1);
+          if (p?.t !== "if" || p.no)
+            throw new Oops(line, `“${word}” needs an “if” above it.`);
+          p.arms.at(-1).body.push(...notes);
+          return p;
+        };
+      strange(toks, line);
       let s;
       if (R.take("if"))
-        s = { t: "if", arms: [{ c: R.expr(), body: body(r, R), line }], line };
+        s = {
+          t: "if",
+          arms: [{ c: R.expr(), body: body(r, R), line, side: toks.note }],
+          line,
+        };
       else if (R.take("elif")) {
-        const p = before.at(-1);
-        if (p?.t !== "if" || p.no)
-          throw new Oops(line, "“elif” needs an “if” above it.");
-        p.arms.push({ c: R.expr(), body: body(r, R), line });
+        const p = above("elif");
+        p.arms.push({ c: R.expr(), body: body(r, R), line, side: toks.note });
         before.pop();
         return p;
       } else if (R.take("else")) {
-        const p = before.at(-1);
-        if (p?.t !== "if" || p.no)
-          throw new Oops(line, "“else” needs an “if” above it.");
+        const p = above("else");
         p.no = body(r, R);
         p.noLine = line;
+        p.noSide = toks.note;
         before.pop();
         return p;
       } else if (R.take("while"))
@@ -304,7 +407,10 @@ const RobotLang = (() => {
           args = [];
         R.need("(");
         while (!R.take(")")) {
-          args.push(R.need("name", "a name").v);
+          const a = R.need("name", "a name").v;
+          if (args.includes(a))
+            throw new Oops(line, `Two values of ${name} are both called ${a}.`);
+          args.push(a);
           if (!R.take(",")) {
             R.need(")");
             break;
@@ -313,6 +419,8 @@ const RobotLang = (() => {
         s = { t: "def", name, args, body: body(r, R), line };
       } else s = simple(R, r);
       R.end();
+      if (toks.note && s.t !== "if") s.side = toks.note;
+      if (r.gap) s.gap = true;
       return s;
     };
     const first = rows.find((r) => r.s[0] !== "#");
@@ -330,9 +438,10 @@ const RobotLang = (() => {
     const wrap = (s, q) => (q < p ? `(${s})` : s);
     switch (e.t) {
       case "num":
-        return e.word ?? e.s ?? String(e.v);
+        // −3 inside a power needs its brackets: -3 ** 2 is −9
+        return e.word ?? wrap(e.s ?? String(e.v), e.v < 0 ? 7 : 9);
       case "str":
-        return `"${e.v}"`;
+        return e.v.includes('"') ? `'${e.v}'` : `"${e.v}"`;
       case "name":
         return e.v;
       case "not":
@@ -363,8 +472,15 @@ const RobotLang = (() => {
   function print(tree, pad = "") {
     const out = [],
       deep = pad + "    ",
-      inner = (b) => out.push(print(b.length ? b : [{ t: "pass" }], deep));
+      inner = (b) =>
+        out.push(
+          print(b.some((s) => s.t !== "note") ? b : [...b, { t: "pass" }], deep)
+        ),
+      // a note at the end of a line stays there
+      side = (t) => (t ? `  # ${t}` : ""),
+      air = () => out.length && out.at(-1) !== "" && out.push("");
     tree.forEach((s, i) => {
+      if (s.gap) air();
       switch (s.t) {
         case "note":
           out.push(`${pad}# ${s.text}`);
@@ -389,35 +505,36 @@ const RobotLang = (() => {
           break;
         case "if":
           s.arms.forEach((a, k) => {
-            out.push(`${pad}${k ? "elif" : "if"} ${show(a.c)}:`);
+            out.push(`${pad}${k ? "elif" : "if"} ${show(a.c)}:${side(a.side)}`);
             inner(a.body);
           });
           if (s.no) {
-            out.push(`${pad}else:`);
+            out.push(`${pad}else:${side(s.noSide)}`);
             inner(s.no);
           }
           break;
         case "while":
-          out.push(`${pad}while ${show(s.c)}:`);
+          out.push(`${pad}while ${show(s.c)}:${side(s.side)}`);
           inner(s.body);
           break;
         case "for": {
           const zero = s.a.t === "num" && s.a.v === 0 && !s.c;
           out.push(
-            `${pad}for ${s.name} in range(${zero ? "" : show(s.a) + ", "}${show(s.b)}${s.c ? ", " + show(s.c) : ""}):`
+            `${pad}for ${s.name} in range(${zero ? "" : show(s.a) + ", "}${show(s.b)}${s.c ? ", " + show(s.c) : ""}):${side(s.side)}`
           );
           inner(s.body);
           break;
         }
         case "def":
-          if (i && !pad) out.push("");
-          out.push(`${pad}def ${s.name}(${s.args.join(", ")}):`);
+          if (i && !pad && tree[i - 1].t !== "note") air();
+          out.push(`${pad}def ${s.name}(${s.args.join(", ")}):${side(s.side)}`);
           inner(s.body);
-          if (!pad && tree[i + 1] && tree[i + 1].t !== "def") out.push("");
+          if (!pad && tree[i + 1] && tree[i + 1].t !== "def") air();
           break;
         default:
           out.push(pad + s.t);
       }
+      if (s.side && !s.body) out.push(out.pop() + side(s.side));
     });
     return out.join("\n");
   }
@@ -488,6 +605,46 @@ const RobotLang = (() => {
             : Math.round(x),
     ],
     pow: [2, Math.pow],
+    // what sums need and nobody calls by name; as Python works them out
+    _trunc: [1, Math.trunc],
+    _div: [
+      2,
+      (a, b) => {
+        const m = a % b,
+          q = (a - m) / b;
+        return Math.round(m && m < 0 !== b < 0 ? q - 1 : q);
+      },
+    ],
+    _mod: [
+      2,
+      (a, b) => {
+        const m = a % b;
+        return m && m < 0 !== b < 0 ? m + b : m;
+      },
+    ],
+    _round: [
+      2,
+      (x, n) => {
+        n = Math.max(0, Math.min(15, Math.round(n)));
+        const t = x * 10 ** n;
+        // a tie goes to the even one, as in Python
+        return Math.abs(t % 1) === 0.5 && t / 10 ** n === x
+          ? (2 * Math.round(t / 2)) / 10 ** n
+          : +x.toFixed(n);
+      },
+    ],
+  };
+  /** what cannot be worked out, said plainly; else nothing */
+  const cannot = (name, x, y, r) => {
+    if (r === r && Math.abs(r) !== Infinity) return null;
+    if (x !== x || y !== y || Math.abs(x) === Infinity) return null;
+    if (name === "log")
+      return `log( ) only works for numbers above 0, and this is ${tidy(x)}.`;
+    if (name === "pow" && r !== r)
+      return `(${tidy(x)}) ** ${tidy(y)} is not a real number: below 0, only whole powers work.`;
+    if (name === "pow" && x === 0)
+      return "This is 0 to a power below 0, and that divides by 0.";
+    return "This number is too large to write down.";
   };
   const INLINE = { abs: 1, sqrt: 1, min: 2, max: 2, int: 1 };
   const SYS = {
@@ -501,6 +658,9 @@ const RobotLang = (() => {
     append: 8,
     done: 9,
     random: 10,
+    zero: 11,
+    root: 12,
+    still: 13,
   };
   const OWN = 32; // the maths library starts here, the robot's own functions at 64
   const BUILTIN = {
@@ -509,8 +669,14 @@ const RobotLang = (() => {
     append: 2,
     random: 2,
     ...INLINE,
-    ...Object.fromEntries(Object.entries(MATHS).map(([k, v]) => [k, v[0]])),
+    ...Object.fromEntries(
+      Object.entries(MATHS)
+        .filter(([k]) => k[0] !== "_")
+        .map(([k, v]) => [k, v[0]])
+    ),
   };
+  const MATH = Object.keys(MATHS),
+    LEAST = Number.MIN_VALUE;
   /** what the names in capitals stand for */
   const CONST = { RED: 1, GREEN: 2, BLUE: 3, YELLOW: 4, BLACK: 5, NONE: 0 };
   /**
@@ -526,6 +692,8 @@ const RobotLang = (() => {
       funcs = new Map(),
       mathId = Object.keys(MATHS),
       own = new Map(api.map(([n, a], i) => [n, [a, 64 + i]]));
+    const again = new Set(); // instructions that only go back to the top of a loop
+    const frames = []; // which names live on the stack, and where, while a def is at work
     let line = 0,
       F = null; // the function being written
     const emit = (w) => {
@@ -560,7 +728,8 @@ const RobotLang = (() => {
           bail(
             funcs.has(name) || own.has(name) || name in BUILTIN
               ? `${name} is something to do: write ${name}( ).`
-              : `I do not know “${name}”. Give it a value first: ${name} = 0`
+              : (ELSEWHERE[name] ??
+                  `I do not know “${name}”. ${likely(name, [...known, ...(F?.has.keys() ?? [])]) || `Give it a value first: ${name} = 0`}`)
           );
         emit(enc.I(gAddr(name) * 8 - 2048, GP, 3, f, 0x07));
       }
@@ -583,6 +752,21 @@ const RobotLang = (() => {
       li(n, A7);
       emit(0x73);
     };
+    /** goes on only if whole number register r is not 0; else the program stops there and says why */
+    const must = (r, why) => {
+      emit(enc.B(12, 0, r, 1));
+      sys(why);
+    };
+    // a register no sum uses
+    const SPARE = 17;
+    /** f is about to divide */
+    const notZero = (e, f) => {
+      if (e.t === "num" && e.v) return;
+      emit(enc.R(0x69, 0, 0, 0, SPARE, 0x53));
+      emit(enc.R(0x51, SPARE, f, 2, T0, 0x53)); // 1 when it is 0
+      emit(enc.I(-1, T0, 0, T0, 0x13));
+      must(T0, SYS.zero);
+    };
     // what waits in registers goes to the stack while something is called
     const spill = (d, back) => {
       for (let i = 0; i < d; i++)
@@ -604,6 +788,11 @@ const RobotLang = (() => {
     const count = (n, a) => (n === 1 ? `1 value` : `${n} values`);
     function call(e, d) {
       const { f, a } = e;
+      if (f === "round" && a.length === 2) {
+        args(a, d);
+        sys(OWN + mathId.indexOf("_round"));
+        return finish(d);
+      }
       const check = (n) => {
         if (a.length !== n)
           bail(
@@ -647,7 +836,7 @@ const RobotLang = (() => {
         bail(
           known.has(f)
             ? `${f} is a value, not something to do.`
-            : `This one cannot do “${f}”. ${near(f)}`
+            : `This one cannot do “${f}”. ${near(f)}`.trim()
         );
       check(BUILTIN[f]);
       const x = () => temp(d),
@@ -655,10 +844,15 @@ const RobotLang = (() => {
       if (f in INLINE) {
         a.forEach((q, i) => value(q, d + i));
         if (f === "abs") emit(enc.R(0x11, x(), x(), 2, x(), 0x53));
-        if (f === "sqrt") emit(enc.R(0x2d, 0, x(), 7, x(), 0x53));
+        if (f === "sqrt") {
+          emit(enc.R(0x69, 0, 0, 0, SPARE, 0x53));
+          emit(enc.R(0x51, x(), SPARE, 0, T0, 0x53)); // 0 ≤ x
+          must(T0, SYS.root);
+          emit(enc.R(0x2d, 0, x(), 7, x(), 0x53));
+        }
         if (f === "min") emit(enc.R(0x15, y(), x(), 0, x(), 0x53));
         if (f === "max") emit(enc.R(0x15, y(), x(), 1, x(), 0x53));
-        if (f === "int") whole(x(), 1);
+        if (f === "int") lib("_trunc", d);
         return;
       }
       args(a, d);
@@ -667,16 +861,16 @@ const RobotLang = (() => {
     }
     const near = (f) => {
       const all = [...own.keys(), ...Object.keys(BUILTIN), ...funcs.keys()],
-        hit = all.find(
-          (n) =>
-            n[0] === f[0] && (n.startsWith(f.slice(0, 3)) || f.startsWith(n))
-        );
-      return hit ? `Did you mean ${hit}( )?` : "";
+        same = (SAME[f.toLowerCase()] ?? []).find((n) => all.includes(n)),
+        hit = same ?? all.find((n) => n === f.toLowerCase());
+      return hit ? `Did you mean ${hit}( )?` : likely(f, all, "( )");
     };
-    /** rounds to a whole number: mode 1 toward zero, 2 down */
-    const whole = (f, mode) => {
-      emit(enc.R(0x61, 0, f, mode, T0, 0x53));
-      emit(enc.R(0x69, 0, T0, 0, f, 0x53));
+    /** a function of the maths library on what is in temp(d), temp(d + 1)… */
+    const lib = (name, d) => {
+      spill(d);
+      for (let i = 0; i < MATHS[name][0]; i++) move(temp(d + i), FA + i);
+      sys(OWN + mathId.indexOf(name));
+      finish(d);
     };
     const CMP = {
       "==": [2, 0],
@@ -734,23 +928,19 @@ const RobotLang = (() => {
             sys(OWN + mathId.indexOf("pow"));
             return finish(d);
           }
+          if (e.a.t === "list" || e.b.t === "list")
+            bail(
+              "Lists cannot be used in sums. To put one more in a list: a.append(5)"
+            );
           value(e.a, d);
           value(e.b, d + 1);
           const g = temp(d + 1);
+          if (["/", "//", "%"].includes(e.op)) notZero(e.b, g);
           if (e.op === "+") return emit(enc.R(0x01, g, f, 7, f, 0x53));
           if (e.op === "-") return emit(enc.R(0x05, g, f, 7, f, 0x53));
           if (e.op === "*") return emit(enc.R(0x09, g, f, 7, f, 0x53));
           if (e.op === "/") return emit(enc.R(0x0d, g, f, 7, f, 0x53));
-          if (e.op === "//") {
-            emit(enc.R(0x0d, g, f, 7, f, 0x53));
-            return whole(f, 2);
-          }
-          // a % b = a − b ⌊a/b⌋
-          const q = temp(d + 2);
-          emit(enc.R(0x0d, g, f, 7, q, 0x53));
-          whole(q, 2);
-          emit(enc.R(0x09, g, q, 7, q, 0x53));
-          return emit(enc.R(0x05, q, f, 7, f, 0x53));
+          return lib(e.op === "//" ? "_div" : "_mod", d);
         }
       }
       // a yes or no as a number, 1 or 0
@@ -856,6 +1046,7 @@ const RobotLang = (() => {
             body(s.body);
             loops.pop();
             line = s.line ?? line;
+            again.add(code.length);
             jump(top);
             mark(end);
             break;
@@ -875,8 +1066,15 @@ const RobotLang = (() => {
             put(now, TMP[0]);
             value(s.b, 0);
             put(last, TMP[0]);
-            if (s.c) value(s.c, 0);
-            else number(1, TMP[0]);
+            if (s.c) {
+              value(s.c, 0);
+              if (s.c.t !== "num" || !s.c.v) {
+                emit(enc.R(0x69, 0, 0, 0, SPARE, 0x53));
+                emit(enc.R(0x51, SPARE, TMP[0], 2, T0, 0x53));
+                emit(enc.I(-1, T0, 0, T0, 0x13));
+                must(T0, SYS.still);
+              }
+            } else number(1, TMP[0]);
             put(by, TMP[0]);
             mark(top);
             // go on while (last − now)·by > 0
@@ -899,6 +1097,7 @@ const RobotLang = (() => {
             get(by, TMP[1]);
             emit(enc.R(0x01, TMP[1], TMP[0], 7, TMP[0], 0x53));
             put(now, TMP[0]);
+            for (let i = step.at; i <= code.length; i++) again.add(i);
             jump(top);
             mark(end);
             break;
@@ -928,10 +1127,14 @@ const RobotLang = (() => {
         if (s.no) walk(s.no, f);
         if (s.body && s.t !== "def") walk(s.body, f);
       });
-    const known = new Set(Object.keys(CONST));
+    const known = new Set(Object.keys(CONST)),
+      outside = new Set();
     walk(tree, (s) => {
       line = s.line ?? line;
-      if (["set", "for", "aug"].includes(s.t)) known.add(s.name);
+      if (["set", "for", "aug"].includes(s.t)) {
+        known.add(s.name);
+        outside.add(s.name);
+      }
       if (s.t === "def") {
         if (funcs.has(s.name)) bail(`There are two called ${s.name}.`);
         if (own.has(s.name) || s.name in BUILTIN)
@@ -973,6 +1176,7 @@ const RobotLang = (() => {
         size = (spillAt + TMP.length * 8 + 8 + 15) & ~15;
       if (size > 2000) bail("That is too many names in one def.");
       F = { name: fn.name, has, own, spill: spillAt, loops: 0, end: label() };
+      if (fn.name) ownNames(fn, has);
       line = fn.line ?? 1;
       emit(enc.I(-size, SP, 0, SP, 0x13));
       emit(enc.S(size - 4, RA, SP, 2, 0x23));
@@ -980,13 +1184,66 @@ const RobotLang = (() => {
         fn.args.forEach((a, i) =>
           emit(enc.S(has.get(a) * 8, FA + i, SP, 3, 0x27))
         );
+      // a def's own names start at 0, not at what an earlier call left there
+      if (has.size > (fn.args?.length ?? 0)) {
+        number(0, TMP[0]);
+        for (const [n, i] of has)
+          if (!fn.args.includes(n)) emit(enc.S(i * 8, TMP[0], SP, 3, 0x27));
+      }
+      const ready = code.length;
       body(fn.body);
       if (fn.name) number(0, FA);
       mark(F.end);
       if (!fn.name) sys(SYS.done);
       emit(enc.I(size - 4, SP, 2, RA, 0x03));
       emit(enc.I(size, SP, 0, SP, 0x13));
+      // from the first line of the body to the last its names are in place
+      if (fn.name)
+        frames.push({ name: fn.name, from: ready, to: code.length, has });
       emit(0x8067); // ret
+    };
+    /** inside a def, a name that is given a value there is another one than outside: said before it surprises */
+    const ownNames = (fn, has) => {
+      const set = new Set(fn.args),
+        reads = (e) => {
+          if (!e) return;
+          if (
+            e.t === "name" &&
+            has.has(e.v) &&
+            !set.has(e.v) &&
+            outside.has(e.v)
+          )
+            bail(
+              `Inside a def, “${e.v}” is a new name, not the one outside. To use that one, begin the def with: global ${e.v}`
+            );
+          for (const k of [e.a, e.b, e.i])
+            Array.isArray(k)
+              ? k.forEach(reads)
+              : typeof k === "object" && reads(k);
+        },
+        look = (list) =>
+          list.forEach((s) => {
+            line = s.line ?? line;
+            if (s.t === "aug") {
+              reads({ t: "name", v: s.name });
+              if (has.has(s.name) && !set.has(s.name))
+                bail(
+                  `“${s.name}” has no value here yet. Give it one first: ${s.name} = 0`
+                );
+            }
+            if (s.t === "if")
+              s.arms.forEach((a) => {
+                line = a.line ?? line;
+                reads(a.c);
+                look(a.body);
+              });
+            for (const e of [s.e, s.c, s.a, s.b, s.i])
+              if (e && typeof e === "object") reads(e);
+            if (s.t === "set" || s.t === "for") set.add(s.name);
+            if (s.no) look(s.no);
+            if (s.body) look(s.body);
+          });
+      look(fn.body);
     };
     write({ name: null, body: tree, args: [] });
     for (const fn of funcs.values()) {
@@ -1004,8 +1261,75 @@ const RobotLang = (() => {
       strings,
       globals: [...globals.keys()],
       api: api.map((a) => a[0]),
+      frames,
+      again,
     };
   }
+  /** words of other languages and robots → what this one may call it, best first */
+  const SAME = Object.fromEntries(
+    [
+      ["forward forwards go move run steer", "drive motor"],
+      ["sleep delay pause", "wait"],
+      ["turn rotate servo set_angle setangle", "joint motor"],
+      ["range sonar ultrasonic get_distance", "distance look"],
+      ["color getcolor get_color", "colour colour_at"],
+      ["touch touched touching bump pressed", "bumped"],
+      ["led light_on", "lamp"],
+      ["millis clock now seconds", "time"],
+      ["analogread analog_read", "read"],
+      ["analogwrite digitalwrite digital_write", "write"],
+      ["lean gyro angle_x", "tilt"],
+      ["open release", "grip magnet"],
+      ["close grab hold", "grip magnet"],
+      ["say echo console printf println log_text", "print"],
+      ["floor trunc", "int"],
+      ["fabs size", "abs"],
+      ["root", "sqrt"],
+      ["randint rand uniform", "random"],
+      ["length count", "len"],
+      ["encoder odometer position", "travelled angle"],
+    ].flatMap(([from, to]) => from.split(" ").map((w) => [w, to.split(" ")]))
+  );
+  const ELSEWHERE = {
+    true: "Write True with a capital T.",
+    TRUE: "Write it as: True",
+    false: "Write False with a capital F.",
+    FALSE: "Write it as: False",
+    None: "There is no None here: use 0.",
+    null: "There is no null here: use 0.",
+    pi: "Angles are in degrees here. If you need π: 3.14159265",
+  };
+  /** how many letters have to change to make one word of the other */
+  const apart = (a, b) => {
+    let row = [...b, 0].map((_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      const next = [i];
+      for (let j = 1; j <= b.length; j++)
+        next[j] = Math.min(
+          row[j] + 1,
+          next[j - 1] + 1,
+          row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)
+        );
+      row = next;
+    }
+    return row[b.length];
+  };
+  const likely = (word, all, after = "") => {
+    if (word.length < 3) return "";
+    const w = word.toLowerCase();
+    let best = null,
+      least = Math.max(1, Math.floor(word.length / 3)) + 0.5;
+    for (const n of all) {
+      const d = Math.min(
+        apart(w, n.toLowerCase()),
+        w.length > 3 && n.length > 3 && (n.startsWith(w) || w.startsWith(n))
+          ? 1
+          : 9
+      );
+      if (d < least) [best, least] = [n, d];
+    }
+    return best ? `Did you mean ${best}${after}?` : "";
+  };
 
   // ---------------------------------------------------------------- the processor
   const RT = [
@@ -1164,7 +1488,8 @@ const RobotLang = (() => {
       this.f = new Float64Array(32);
       this.x[SP] = MEM;
       this.x[GP] = DATA + 2048;
-      this.free = DATA + 4096 + prog.pool.length * 8;
+      this.free = this.first = DATA + 4096 + prog.pool.length * 8;
+      this.lists = new Set();
       this.pc = 0;
       this.count = 0;
       this.until = 0;
@@ -1184,21 +1509,92 @@ const RobotLang = (() => {
     vars() {
       return this.prog.globals.map((n, i) => [n, this.dv[DATA / 8 + i]]);
     }
-    /** a list lives in memory as: how many, how much room, then the numbers */
-    isList(p) {
+    /** the def that is at work, and the names it has to itself; null outside one */
+    inner() {
+      const at = this.pc >> 2,
+        fn = this.prog.frames?.find((f) => at >= f.from && at < f.to);
       return (
-        p >= DATA + 4096 && p < this.free && p % 8 === 0 && this.lists?.has(p)
+        fn && {
+          name: fn.name,
+          vars: [...fn.has].map(([n, i]) => [
+            n,
+            this.dv[(this.x[SP] >> 3) + i],
+          ]),
+        }
       );
     }
+    /*
+     * A list lives in memory as: how many, how much room, then the numbers. A name holds where it is,
+     * as a multiple of the smallest number there is: no sum ever gives such a number, so a list is never
+     * taken for one, nor a number for a list.
+     */
+    isList(v) {
+      return v > 0 && v < 1e-300 && this.lists.has(v / LEAST);
+    }
+    /** the numbers of a list, or null */
+    items(v) {
+      if (!this.isList(v)) return null;
+      const p = v / LEAST;
+      return this.dv.subarray((p >> 3) + 1, (p >> 3) + 1 + this.w[p >> 2]);
+    }
+    /** a value as it is written: a number, or a list with what is in it */
+    write(v, deep = 0, most = 1e9) {
+      const L = this.items(v);
+      if (!L) return tidy(v);
+      if (deep > 3) return "[…]";
+      const say = [...L.subarray(0, most)].map((x) =>
+        this.write(x, deep + 1, most)
+      );
+      return `[${say.join(", ")}${L.length > most ? ", …" : ""}]`;
+    }
     room(n) {
-      const p = this.free;
-      this.free += 8 + 8 * n;
-      if (this.free > this.x[SP] - 4096) {
-        this.free = p;
-        this.fail("The memory is full: lists made again and again fill it up.");
+      const size = 8 + 8 * n,
+        top = () => this.x[SP] - 4096;
+      if (this.free + size > top()) this.tidyUp();
+      if (this.free + size > top()) {
+        this.fail("The memory is full: the lists have grown too long.");
         return 0;
       }
+      const p = this.free;
+      this.free += size;
+      this.lists.add(p);
       return p;
+    }
+    /** lists that no name holds any more are thrown away, and the others moved together */
+    tidyUp() {
+      const { dv, w, lists, f } = this,
+        keep = new Set(),
+        todo = [],
+        see = (v) => {
+          if (!this.isList(v) || keep.has(v / LEAST)) return;
+          keep.add(v / LEAST);
+          todo.push(v);
+        },
+        each = (from, to, g) => {
+          for (let i = from >> 3; i < to >> 3; i++) dv[i] = g(dv[i]);
+        },
+        look = (v) => (see(v), v);
+      each(DATA, DATA + 4096, look);
+      each(this.x[SP], MEM, look);
+      f.forEach(look);
+      while (todo.length) this.items(todo.pop()).forEach(look);
+      const to = new Map();
+      let free = this.first;
+      for (const p of [...keep].sort((a, b) => a - b)) {
+        const size = 8 + 8 * w[(p >> 2) + 1];
+        dv.copyWithin(free >> 3, p >> 3, (p + size) >> 3);
+        to.set(p * LEAST, free * LEAST);
+        free += size;
+      }
+      const move = (v) => to.get(v) ?? v;
+      lists.clear();
+      for (const v of to.values()) lists.add(v / LEAST);
+      for (const p of lists) each(p + 8, p + 8 + 8 * w[p >> 2], move);
+      each(DATA, DATA + 4096, move);
+      each(this.x[SP], MEM, move);
+      f.forEach((v, i) => (f[i] = move(v)));
+      this.owe -= (this.free - DATA) / 8; // it takes its time, too
+      this.free = free;
     }
     ecall() {
       const n = this.x[A7],
@@ -1211,8 +1607,13 @@ const RobotLang = (() => {
         return;
       }
       if (n >= OWN) {
-        const [k, g] = MATHS[Object.keys(MATHS)[n - OWN]];
-        f[FA] = k === 1 ? g(x) : g(x, f[FA + 1]);
+        const name = MATH[n - OWN],
+          [k, g] = MATHS[name],
+          y = k === 1 ? 0 : f[FA + 1],
+          r = g(x, y),
+          why = cannot(name, x, y, r);
+        if (why) return this.fail(why);
+        f[FA] = r;
         this.owe -= 40; // about what a small library takes
         return;
       }
@@ -1220,7 +1621,8 @@ const RobotLang = (() => {
         this.out[this.out.length - 1] += (this.out.at(-1) ? " " : "") + s;
       };
       const at = (p, i, what) => {
-        if (!this.isList(p)) return this.fail("That is not a list."), -1;
+        if (!this.isList(p)) return this.fail(notList(p)), -1;
+        p /= LEAST;
         const len = this.w[p >> 2],
           k = Math.floor(i) + (i < 0 ? len : 0);
         if (!(k >= 0 && k < len))
@@ -1234,12 +1636,7 @@ const RobotLang = (() => {
       };
       switch (n) {
         case SYS.print:
-          if (this.isList(x)) {
-            const p = x >> 3;
-            say(
-              `[${[...this.dv.subarray(p + 1, p + 1 + this.w[x >> 2])].map(tidy).join(", ")}]`
-            );
-          } else say(tidy(x));
+          say(this.write(x));
           break;
         case SYS.printText:
           say(this.prog.strings[this.x[A0]]);
@@ -1254,10 +1651,11 @@ const RobotLang = (() => {
             cap = Math.max(4, len),
             p = this.room(cap);
           if (!p) return;
-          (this.lists ??= new Set()).add(p);
           this.w[p >> 2] = len;
           this.w[(p >> 2) + 1] = cap;
-          f[FA] = p;
+          // empty until it is filled: what lay there before is no part of it
+          this.dv.fill(0, (p >> 3) + 1, (p >> 3) + 1 + cap);
+          f[FA] = p * LEAST;
           break;
         }
         case SYS.get: {
@@ -1271,17 +1669,15 @@ const RobotLang = (() => {
           break;
         }
         case SYS.len:
-          if (!this.isList(x)) return this.fail("That is not a list.");
-          f[FA] = this.w[x >> 2];
+          if (!this.isList(x)) return this.fail(notList(x));
+          f[FA] = this.items(x).length;
           break;
         case SYS.append: {
-          if (!this.isList(x)) return this.fail("That is not a list.");
-          const q = x >> 2,
+          if (!this.isList(x)) return this.fail(notList(x));
+          const q = (x / LEAST) >> 2,
             len = this.w[q];
-          if (len === this.w[q + 1])
-            // the list keeps its address, so there is room only up to its size
-            return this.grow(x, f[FA + 1]);
-          this.dv[(x >> 3) + 1 + len] = f[FA + 1];
+          if (len === this.w[q + 1]) return this.grow();
+          this.dv[(q >> 1) + 1 + len] = f[FA + 1];
           this.w[q]++;
           break;
         }
@@ -1290,35 +1686,54 @@ const RobotLang = (() => {
           f[FA] = x + (f[FA + 1] - x) * (this.seed / 0x7fffffff);
           break;
         }
+        case SYS.zero:
+          return this.fail(
+            "This divides by 0. If that can happen, ask first: if x != 0:"
+          );
+        case SYS.root:
+          return this.fail(
+            "This is the root of a number below 0, which there is not. sqrt(max(0, x)) is safe."
+          );
+        case SYS.still:
+          return this.fail("range( ) cannot count in steps of 0.");
         case SYS.done:
           this.state = "done";
           break;
       }
     }
-    /** a full list moves to twice the room, and every name that held it follows */
-    grow(p, v) {
-      const len = this.w[p >> 2],
+    /** a full list, in fa0, moves to twice the room, and every name that held it follows */
+    grow() {
+      const { f, dv, w, lists } = this;
+      let p = f[FA] / LEAST;
+      const len = w[p >> 2],
         q = this.room(2 * len);
       if (!q) return;
-      this.dv.copyWithin((q >> 3) + 1, (p >> 3) + 1, (p >> 3) + 1 + len);
-      this.w[q >> 2] = len + 1;
-      this.w[(q >> 2) + 1] = 2 * len;
-      this.dv[(q >> 3) + 1 + len] = v;
-      this.lists.delete(p);
-      this.lists.add(q);
-      for (let i = DATA >> 3; i < MEM >> 3; i++) {
-        if (i === (DATA + 4096) >> 3) i += this.prog.pool.length;
-        if (this.dv[i] === p) this.dv[i] = q;
-      }
-      for (let i = 0; i < 32; i++) if (this.f[i] === p) this.f[i] = q;
+      p = f[FA] / LEAST; // making room may have moved it
+      dv.copyWithin((q >> 3) + 1, (p >> 3) + 1, (p >> 3) + 1 + len);
+      w[q >> 2] = len + 1;
+      w[(q >> 2) + 1] = 2 * len;
+      dv[(q >> 3) + 1 + len] = f[FA + 1];
+      lists.delete(p);
+      const was = p * LEAST,
+        now = q * LEAST;
+      for (let i = DATA >> 3; i < MEM >> 3; i++) if (dv[i] === was) dv[i] = now;
+      for (let i = 0; i < 32; i++) if (f[i] === was) f[i] = now;
     }
     /** sleeps until time t */
     sleep(s) {
       this.until = this.t + Math.max(0, s || 0);
       this.asleep = true;
     }
+    /**
+     * The next line, and no more: run( ) then stops as soon as the program comes to another line, or round
+     * to the top of its loop, and calls back. Waiting takes the time it takes.
+     */
+    oneLine(then) {
+      this.single = { then, line: this.line };
+    }
     run(t, dt) {
       this.t = t;
+      if (!(this.began <= t)) this.began = t;
       if (this.state !== "run") return;
       if (this.hold) {
         if (!this.hold()) return;
@@ -1329,6 +1744,34 @@ const RobotLang = (() => {
         this.asleep = false;
       }
       this.owe = Math.min(this.owe, 0) + this.hz * dt;
+      if (!this.single) return this.work();
+      const S = this.single;
+      while (
+        this.owe > 0 &&
+        this.state === "run" &&
+        !this.asleep &&
+        !this.hold
+      ) {
+        const all = this.owe,
+          one = Math.min(all, 1);
+        this.owe = one;
+        this.work();
+        this.owe += all - one;
+        // on the way back to the top of a loop is no place to stop
+        if (this.prog.again.has(this.pc >> 2)) S.round = true;
+        else if (S.round || this.line !== S.line) break;
+      }
+      if (
+        this.state !== "run" ||
+        (!this.asleep && !this.hold && this.owe > 0)
+      ) {
+        this.single = null;
+        this.owe = 0;
+        S.then();
+      }
+    }
+    /** instructions, one after another, as long as there is time owed */
+    work() {
       const { O, D: Dd, A, B, N, x, f, w, dv } = this,
         end = O.length;
       let pc = this.pc >> 2,
@@ -1471,8 +1914,13 @@ const RobotLang = (() => {
       this.owe = left;
     }
   }
+  /** six figures, and never fewer than the whole part has */
   const tidy = (v) =>
-    Number.isInteger(v) ? String(v) : String(+v.toPrecision(6));
+    Number.isInteger(v)
+      ? String(v)
+      : String(Math.abs(v) >= 1e5 ? +v.toFixed(1) : +v.toPrecision(6));
+  const notList = (v) =>
+    `This is the number ${tidy(v)}, not a list. A list is made with: a = [1, 2, 3]`;
   return {
     Oops,
     parse,

@@ -43,6 +43,18 @@ const RobotEdit = (() => {
       .rb.run>.h{box-shadow:inset 0 0 0 2px #ffe08a;border-radius:6px}
       .rb.sel{outline:2px solid #1a202c;outline-offset:1px}
       .rb.bad{outline:2px solid #e53e3e}
+      .rb .side{color:rgba(255,255,255,.85);font-style:italic;font-size:12px}
+      .rb .more{display:none;gap:4px;padding:0 9px 6px}
+      .rb.sel>.more{display:flex}
+      #rbEd .rb .more button{font-size:12px;padding:1px 7px;border:0;background:rgba(255,255,255,.92);color:#1a202c}
+      #rbEd .shelf>div{display:flex;align-items:center;gap:7px}
+      #rbEd .val{font:12px ui-monospace,Consolas,monospace;color:#4a5568;white-space:nowrap}
+      #rbEd .words{font:13px/1.5 system-ui;color:#4a5568}
+      #rbEd .words h4{margin:16px 0 4px;font:600 13px system-ui;color:#1a202c}
+      #rbEd .words h4:first-child{margin-top:0}
+      #rbEd .words>div{display:grid;grid-template-columns:200px 1fr 80px;gap:10px;padding:3px 0;border-top:1px solid #e2e8f0}
+      #rbEd .words code{font:12.5px/1.5 ui-monospace,Consolas,monospace;color:#1a202c;white-space:pre-wrap}
+      #rbEd .words .val{text-align:right}
       .rb.note{background:none;color:#718096;font-style:italic}
       .rv{display:inline-flex;align-items:center;gap:4px;background:var(--c);color:#fff;border-radius:11px;padding:2px 8px;font:13px system-ui;
         box-shadow:0 0 0 1px rgba(255,255,255,.55);cursor:pointer;min-height:18px}
@@ -164,6 +176,10 @@ const RobotEdit = (() => {
     },
     "go"
   );
+  button(head, "Step", () => {
+    if (!Robots.nextLine(of)) toast("First mend the line below.");
+  }).title =
+    "Runs one line of the program, and the world as long as that line takes. Then everything waits.";
   button(head, "Stop", () => {
     if (of.S?.chip) of.S.chip.state = "off";
     of.S?.bot?.motors.forEach((M) => (M.duty = 0));
@@ -174,6 +190,7 @@ const RobotEdit = (() => {
     ["blocks", "Blocks"],
     ["text", "Text"],
     ["asm", "Machine code"],
+    ["words", "Words"],
   ];
   for (const [k, t] of TABS)
     button(tabs, t, () => ((tab = k), render())).dataset.k = k;
@@ -217,7 +234,24 @@ const RobotEdit = (() => {
     else shown = t;
     trouble();
   }
-  const commit = () => keep(Lang.print(tree));
+  const commit = () => {
+    // the text is read anew, so the chosen block is found again by its number
+    const s = sel && find(sel) ? sel[0][sel[1]] : null;
+    chosen = s ? inOrder(tree).findIndex(([l, i]) => l[i] === s) : -1;
+    keep(Lang.print(tree));
+    chosen = -1;
+  };
+  let chosen = -1;
+  /** every block, from top to bottom, as [list, place] */
+  function inOrder(list, out = []) {
+    list.forEach((s, i) => {
+      if (s.t !== "pass") out.push([list, i]);
+      s.arms?.forEach((a) => inOrder(a.body, out));
+      if (s.no) inOrder(s.no, out);
+      if (s.body) inOrder(s.body, out);
+    });
+    return out;
+  }
   function trouble() {
     const w = of.S?.wrong ?? of.S?.chip?.error;
     const t = w ? `Line ${w.line}: ${w.text}` : "";
@@ -233,6 +267,7 @@ const RobotEdit = (() => {
     if (tab === "blocks") {
       try {
         tree = Lang.parse(shown);
+        sel = inOrder(tree)[chosen] ?? null;
         drawBlocks();
       } catch (e) {
         if (!(e instanceof Lang.Oops)) throw e;
@@ -248,6 +283,7 @@ const RobotEdit = (() => {
         body.append(s);
       }
     } else if (tab === "text") drawText();
+    else if (tab === "words") drawWords();
     else drawAsm();
     const s = body.querySelector(".sheet");
     if (s) s.scrollTop = top;
@@ -274,6 +310,12 @@ const RobotEdit = (() => {
         if (args[k]) to.append(slot(args[k], (e) => set(k, e)));
       } else if (p.trim()) to.append($("span", "", p.trim()));
     }
+    // more values than its words have places for, as in round(x, 2)
+    for (; i < args.length; i++) {
+      const k = i;
+      to.append(slot(args[k], (e) => set(k, e)));
+    }
+    if (UNITS[f]) to.title = `${f}( ): ${UNITS[f]}`;
   }
   /** a value: a number to type, or a round block that holds others */
   function slot(e, set) {
@@ -398,6 +440,115 @@ const RobotEdit = (() => {
     };
     return i;
   };
+  /** f on every statement, g on every value in them */
+  function each(list, f, g) {
+    const into = (e) => {
+      if (!e || typeof e !== "object") return;
+      g(e);
+      for (const k of [e.a, e.b, e.i])
+        Array.isArray(k) ? k.forEach(into) : into(k);
+    };
+    for (const s of list) {
+      f(s);
+      for (const e of [s.e, s.c, s.a, s.b, s.i]) into(e);
+      s.arms?.forEach((a) => (into(a.c), each(a.body, f, g)));
+      if (s.no) each(s.no, f, g);
+      if (s.body) each(s.body, f, g);
+    }
+  }
+  const taken = () => {
+    const all = new Set();
+    each(
+      tree,
+      (s) => (s.name && all.add(s.name), s.args?.forEach((a) => all.add(a))),
+      (e) => e.t === "name" && all.add(e.v)
+    );
+    return all;
+  };
+  /** a def and everything that calls it, or a value it is given and every use of that inside it */
+  function renameDef(s, n) {
+    each(
+      tree,
+      () => {},
+      (e) => e.t === "call" && e.f === s.name && (e.f = n)
+    );
+    s.name = n;
+  }
+  function renameValue(s, k, n) {
+    const was = s.args[k];
+    each(
+      s.body,
+      (q) => q.name === was && (q.name = n),
+      (e) => e.t === "name" && e.v === was && (e.v = n)
+    );
+    s.args[k] = n;
+  }
+  /** what can be done to a chosen block: small buttons under it */
+  function more(s, list, i) {
+    const m = $("div", "more"),
+      add = (text, title, f) => {
+        const q = button(m, text, () => {
+          f();
+          commit();
+        });
+        q.title = title;
+      };
+    if (s.t === "if") {
+      add("+ or if", "Another case, tried when those above are not so", () =>
+        s.arms.push({
+          c: one("if 1 < 2:\n    pass").arms[0].c,
+          body: one("while True:\n    pass").body,
+        })
+      );
+      if (s.arms.length > 1)
+        add("− or if", "Takes the last case away", () => s.arms.pop());
+      if (s.no)
+        add("− otherwise", "Takes the last part away", () => (s.no = null));
+      else
+        add("+ otherwise", "What to do when no case is so", () => {
+          s.no = [{ t: "pass" }];
+        });
+    }
+    if (s.t === "def") {
+      const calls = (g) =>
+        each(
+          tree,
+          () => {},
+          (e) => e.t === "call" && e.f === s.name && g(e.a)
+        );
+      if (s.args.length < 8)
+        add("+ value", "One more value to give it", () => {
+          const all = taken();
+          s.args.push(
+            [..."abcdefgh", ...[..."abcdefgh"].map((q) => q + 2)].find(
+              (q) => !all.has(q)
+            ) ?? `v${s.args.length}`
+          );
+          calls((a) => a.push({ t: "num", v: 0 }));
+        });
+      if (s.args.length)
+        add("− value", "Takes the last value away", () => {
+          s.args.pop();
+          calls((a) => (a.length = Math.min(a.length, s.args.length)));
+        });
+    }
+    if (s.t === "do" && s.e.f === "print") {
+      add("+ value", "One more thing to say", () =>
+        s.e.a.push({ t: "num", v: 0 })
+      );
+      if (s.e.a.length > 1)
+        add("− value", "Takes the last one away", () => s.e.a.pop());
+    }
+    add("copy", "The same again below it (Ctrl D)", () =>
+      list.splice(i + 1, 0, twin(s))
+    );
+    add("remove", "Takes it out (Delete)", () => {
+      list.splice(i, 1);
+      sel = null;
+    });
+    return m;
+  }
+  const twin = (s) => one(Lang.print([s]));
   /** a statement as a block; list and i say where it hangs */
   function block(s, list, i) {
     const b = $("div", "rb"),
@@ -474,6 +625,7 @@ const RobotEdit = (() => {
         colour("flow");
         s.arms.forEach((a, k) => {
           const g = k ? $("div", "h") : h;
+          if (k && a.line) byLine.set(a.line, g);
           g.append($("span", "", k ? "or if" : "if"));
           g.append(
             slot(a.c, (e) => {
@@ -481,12 +633,16 @@ const RobotEdit = (() => {
               commit();
             })
           );
-          if (k) b.append(g);
+          if (k) {
+            b.append(g);
+            if (a.side) g.append($("span", "side", `# ${a.side}`));
+          }
           b.append(mouth(a.body));
         });
         if (s.no) {
           const g = $("div", "h");
           g.append($("span", "", "otherwise"));
+          if (s.noSide) g.append($("span", "side", `# ${s.noSide}`));
           b.append(g, mouth(s.no));
         }
         break;
@@ -525,8 +681,11 @@ const RobotEdit = (() => {
       case "def":
         colour("own");
         say("to do");
-        h.append(nameBox(s.name, (n) => (s.name = n)));
-        if (s.args.length) say(`with ${s.args.join(", ")}`);
+        h.append(nameBox(s.name, (n) => renameDef(s, n)));
+        if (s.args.length) say("with");
+        s.args.forEach((a, k) =>
+          h.append(nameBox(a, (n) => renameValue(s, k, n)))
+        );
         b.append(mouth(s.body));
         break;
       case "return":
@@ -548,7 +707,10 @@ const RobotEdit = (() => {
           }[s.t]
         );
     }
+    const side = s.t === "if" ? s.arms[0].side : s.side;
+    if (side) h.append($("span", "side", `# ${side}`));
     if (sel && sel[0] === list && sel[1] === i) b.classList.add("sel");
+    if (s.t !== "note" && i !== null) h.after(more(s, list, i));
     return b;
   }
   const one = (t) => Lang.parse(t)[0];
@@ -571,6 +733,13 @@ const RobotEdit = (() => {
         if (s.no) walk(s.no);
       });
     walk(tree);
+    const all = taken(),
+      fresh = (n) => {
+        let k = 2;
+        if (!all.has(n)) return n;
+        while (all.has(n + k)) k++;
+        return n + k;
+      };
     const near = api.includes("distance") ? "distance() < 0.4" : "time() > 5";
     return [
       ["Do", pick("move")],
@@ -622,7 +791,8 @@ const RobotEdit = (() => {
       [
         "Your own",
         [
-          ["def my_move():\n    pass"],
+          [`def ${fresh("my_move")}():\n    pass`],
+          ...(defs.length ? [["return 0"]] : []),
           ...defs.map((d) => [`${d.name}(${d.args.map(() => 0).join(", ")})`]),
           ['print("hello")'],
           ["print(time())"],
@@ -633,14 +803,20 @@ const RobotEdit = (() => {
   let sheet = null,
     bar = null;
   function drawBlocks() {
-    byLine = new Map();
     const side = $("div", "shelf");
     for (const [name, list] of shelf()) {
       side.append($("h4", "", name));
       for (const [t, value] of list) {
         const w = $("div");
         if (value) w.append(slot(expr(t), () => {}));
-        else w.append(block(one(t), [], 0));
+        else w.append(block(one(t), [], null));
+        const f = /^(\w+)\(/.exec(t)?.[1];
+        if (WORDS[f]?.[0] === "sense" && name === "Sensors") {
+          const v = $("span", "val");
+          v.rbSense = f;
+          w.append(v);
+        }
+        if (UNITS[f]) w.title = UNITS[f];
         w.querySelectorAll("input,select").forEach((x) => (x.tabIndex = -1));
         for (const x of w.querySelectorAll("*")) x.style.pointerEvents = "none";
         w.style.cursor = "grab";
@@ -648,6 +824,7 @@ const RobotEdit = (() => {
         side.append(w);
       }
     }
+    byLine = new Map(); // of the program, not of the shelf
     sheet = $("div", "sheet");
     sheet.rbList = tree;
     tree.forEach((s, i) => sheet.append(block(s, tree, i)));
@@ -655,7 +832,7 @@ const RobotEdit = (() => {
     bar.id = "rbDrop";
     sheet.append(bar);
     sheet.addEventListener("pointerdown", (e) => {
-      if (e.target.closest("input,select")) return;
+      if (e.target.closest("input,select,button")) return;
       const b = e.target.closest(".rb");
       if (!b) return void ((sel = null), mark());
       lift(e, b, { from: b.rbAt });
@@ -745,6 +922,18 @@ const RobotEdit = (() => {
     addEventListener("pointerup", up);
     addEventListener("pointercancel", end);
   }
+  // a click on the sheet chooses something there: Delete and Ctrl C are for that from then on
+  addEventListener(
+    "pointerdown",
+    (e) => {
+      if (!sel || e.target.closest?.("#rbEd")) return;
+      sel = null;
+      for (const b of document.querySelectorAll("#rbEd .rb.sel"))
+        b.classList.remove("sel");
+    },
+    true
+  );
+  let clip = ""; // a block that was copied, as text: it can go into another robot too
   const find = ([l, i]) => i < l.length;
   function drop(list, i, s) {
     // what only held the place goes
@@ -753,7 +942,8 @@ const RobotEdit = (() => {
       i = 0;
     }
     list.splice(i, 0, s);
-    sel = null;
+    // the next one that is tapped goes below this one
+    if (sel) sel = [list, i];
     commit();
   }
   /** where a block let go here would land */
@@ -817,11 +1007,21 @@ const RobotEdit = (() => {
         e.target.closest?.("input,select,textarea")
       )
         return;
-      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      const key = e.ctrlKey || e.metaKey ? e.key.toLowerCase() : "",
+        gone = e.key === "Delete" || e.key === "Backspace" || key === "x";
+      if (!gone && !["c", "v", "d"].includes(key)) return;
+      if (key === "v" && !clip) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (find(sel)) sel[0].splice(sel[1], 1);
-      sel = null;
+      if (!find(sel)) return;
+      const [list, i] = sel;
+      if (key === "c" || key === "x") clip = Lang.print([list[i]]);
+      if (key === "c")
+        return toast("Copied. Ctrl V puts it after the chosen block.");
+      if (gone) list.splice(i, 1);
+      else
+        list.splice(i + 1, 0, one(key === "d" ? Lang.print([list[i]]) : clip));
+      if (gone) sel = null;
       commit();
     },
     true
@@ -932,7 +1132,7 @@ const RobotEdit = (() => {
   }
   const UNITS = {
     wait: "seconds",
-    time: "seconds since the start",
+    time: "seconds since the program began",
     motor: "which one, then −100 to 100 % of the battery",
     slide: "which one, then metres from where it was drawn",
     look: "metres, by one of the range finders",
@@ -950,7 +1150,7 @@ const RobotEdit = (() => {
     distance_back: "m to what is behind",
     tilt: "degrees; more than 0 is leaning forwards",
     tilt_rate: "degrees a second",
-    bumped: "its front or back touches something",
+    bumped: "something presses on a bumper",
     colour: "RED, GREEN, BLUE, YELLOW, BLACK or NONE",
     move_hand: "x, y in m; goes on when it is there",
     hand_x: "m",
@@ -958,7 +1158,8 @@ const RobotEdit = (() => {
     grip: "newtons, 150 at most; 0 opens",
     magnet: "True or False",
     holding: "newtons with which it holds something",
-    weight: "kg of what it holds",
+    weight:
+      "kg of what it holds; hold still first, or it feels the start and stop too",
     iron: "a magnet would lift what is under the hand",
     joint: "number and degrees; does not wait",
     angle: "degrees between a joint's two parts",
@@ -967,6 +1168,118 @@ const RobotEdit = (() => {
     read: "A0 to A3, 0 to 5 volts",
     write: "D0 to D7, then a share from 0 to 1",
   };
+
+  const COLOURS = ["none", "red", "green", "blue", "yellow", "black"],
+    UNIT = {
+      time: "s",
+      distance: "m",
+      distance_back: "m",
+      look: "m",
+      speed: "m/s",
+      travelled: "m",
+      tilt: "°",
+      tilt_rate: "°/s",
+      angle: "°",
+      slid: "m",
+      light: "W/m²",
+      temperature: "°C",
+      battery: "V",
+      current: "A",
+      hand_x: "m",
+      hand_y: "m",
+      holding: "N",
+      weight: "kg",
+      read: "V",
+    };
+  /** what a sensor says now, in words */
+  function sensed(f) {
+    const v = Robots.peek(of, f);
+    if (v === null || v === undefined) return "";
+    if (f === "colour" || f === "colour_at") return COLOURS[v] ?? "none";
+    if (["bumped", "iron", "foot_down"].includes(f)) return v ? "yes" : "no";
+    return `${+(+v).toFixed(2)} ${UNIT[f] ?? ""}`.trim();
+  }
+
+  // ---------------------------------------------------------------- every word, and what it does
+  const ORDER = [
+    ["while True:\n    …", "does what is pushed in below it for ever"],
+    ["while x < 5:\n    …", "again and again, as long as this is so"],
+    ["for i in range(10):\n    …", "ten times; i counts 0, 1, 2 … 9"],
+    ["range(2, 10, 2)", "from 2, up to but not with 10, in steps of 2"],
+    [
+      "if x > 1:\n    …\nelif x > 0:\n    …\nelse:\n    …",
+      "the first case that is so, or else the last part",
+    ],
+    ["break", "leaves the loop"],
+    ["continue", "goes on with the next round of the loop"],
+    ["x = 5", "gives x a value"],
+    ["x += 1", "adds to it; also -= *= /="],
+    ["== != < <= > >=", "is equal, is not equal, less, …"],
+    ["and   or   not", "both, one of them, the opposite"],
+    ["# words", "a note for people; the robot skips it"],
+  ];
+  const OWN = [
+    ["def go(d, v):\n    …", "something of your own to do: go(1, 50)"],
+    ["return x", "ends a def and gives x back"],
+    ["global x", "first in a def: use the x outside, not a new one"],
+  ];
+  const LISTS = [
+    ["a = [4, 7, 9]", "a list of three"],
+    ["a[0]", "its first; a[-1] is its last"],
+    ["a.append(5)", "puts one more at its end"],
+    ["len(a)", "how many are in it"],
+  ];
+  const SUMS = [
+    ["+ - * /", "7 / 2 is 3.5"],
+    ["// %", "whole division and what is left: 7 // 2 is 3, 7 % 2 is 1"],
+    ["x ** 2", "x to the power 2"],
+    ["sin cos tan", "of an angle in degrees"],
+    ["asin acos atan2(y, x)", "back to an angle in degrees"],
+    ["sqrt(x)", "the root of x"],
+    ["abs(x)", "x without its sign"],
+    ["min(a, b)  max(a, b)", "the smaller, the larger"],
+    ["max(-1, min(1, x))", "x, kept between −1 and 1"],
+    ["round(x, 2)  int(x)", "to 2 places; the whole part"],
+    ["exp(x)  log(x)", "e to the power x, and back"],
+    ["random(0, 10)", "any number between them"],
+  ];
+  function drawWords() {
+    const s = $("div", "sheet"),
+      w = $("div", "words"),
+      api = Robots.apiOf(of).map((a) => a[0]),
+      head = (t) => w.append($("h4", "", t)),
+      row = (code, say, f) => {
+        const r = $("div"),
+          v = $("span", "val");
+        if (f) v.rbSense = f;
+        r.append($("code", "", code), $("span", "", say), v);
+        w.append(r);
+      },
+      call = (f) => `${f}(${WORDS[f][2].join(", ")})`;
+    head("What it can do");
+    for (const f of api)
+      if (WORDS[f][0] !== "sense") row(call(f), UNITS[f] ?? WORDS[f][1]);
+    row('print("x is", x)', "writes below, for you to read");
+    head("What it can sense, and what that is now");
+    for (const f of api)
+      if (WORDS[f][0] === "sense") row(call(f), UNITS[f] ?? WORDS[f][1], f);
+    for (const [t, list] of [
+      ["In what order", ORDER],
+      ["Your own", OWN],
+      ["Lists", LISTS],
+      ["Sums", SUMS],
+    ]) {
+      head(t);
+      for (const [a, b] of list) row(a, b);
+    }
+    const no = Object.entries(Robots.NEEDS).filter(([f]) => !api.includes(f));
+    if (of.type !== "mcu" && no.length) {
+      head("With more parts on it");
+      for (const [f, part] of no) row(call(f), `needs ${part}`);
+    }
+    s.append(w);
+    body.append(s);
+  }
 
   // ---------------------------------------------------------------- machine code
   let asm = null;
@@ -1024,7 +1337,10 @@ const RobotEdit = (() => {
       document.activeElement.matches("input,textarea,select");
     if (text() !== shown && !busy) render();
     const chip = of.S?.chip,
-      line = chip && playing && chip.state === "run" ? chip.line : 0;
+      line =
+        chip?.state === "run" && (playing || chip.began !== undefined)
+          ? chip.line
+          : 0;
     let el = null;
     if (tab === "blocks") el = byLine.get(line);
     else if (tab === "text")
@@ -1048,14 +1364,15 @@ const RobotEdit = (() => {
       out.textContent = said || "";
       out.scrollTop = 1e6;
     }
-    const v = chip
-      ? chip
-          .vars()
-          .map(
-            ([n, x]) =>
-              `${n} = ${chip.isList(x) ? "[" + [...chip.dv.subarray((x >> 3) + 1, (x >> 3) + 1 + Math.min(12, chip.w[x >> 2]))].map(Lang.tidy).join(", ") + "]" : Lang.tidy(x)}`
-          )
-      : [];
+    const row = ([n, x]) => `${n} = ${chip.write(x, 0, 12)}`,
+      v = chip ? chip.vars().map(row) : [],
+      inner = chip?.state === "run" ? chip.inner() : null;
+    if (inner?.vars.length)
+      v.push("", `inside ${inner.name}:`, ...inner.vars.map(row));
+    for (const x of body.querySelectorAll(".val")) {
+      const s = x.rbSense ? sensed(x.rbSense) : "";
+      if (x.textContent !== s) x.textContent = s;
+    }
     if (chip)
       v.push(
         "",

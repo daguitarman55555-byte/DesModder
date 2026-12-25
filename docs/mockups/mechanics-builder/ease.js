@@ -241,6 +241,9 @@ const Ease = (() => {
     env.lent = null;
     clearAll();
     tanks.clear();
+    // the machine that was here must not write its places over those that are opened: setting
+    // gravity keeps them first, and its parts are called p1, p2, … too
+    sys = null;
     state = JSON.parse(d.state);
     parts = modern(JSON.parse(d.parts), state);
     nextId = d.nextId;
@@ -754,6 +757,7 @@ const Ease = (() => {
       made.push({ ...c, id, x: c.x + dx, y: c.y + dy, props: { ...c.props } });
     }
     s.comps.push(...made);
+    Robots.beside(made);
     for (const [a, b, ...f] of clip.wires)
       s.wires.push([[as.get(a[0]), a[1]], [as.get(b[0]), b[1]], ...f]);
     Frames.relink(made, as);

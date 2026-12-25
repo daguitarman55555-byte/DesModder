@@ -16,7 +16,8 @@ const Links = (() => {
       flowcell: ["cells", "Go to its beads"],
       trapcoil: ["cold", "Go to its atoms"],
     };
-  const seen = new WeakMap(); // screens: how many hits were counted
+  const seen = new WeakMap(), // screens: how many hits were counted
+    clock = new WeakMap(); // beams: the time at the last look
   /** the field between the poles: iron adds little once it is full, near 2 T */
   const fieldOf = (c, i) => {
     const B = (MU0 * c.props.N * i) / (c.props.gap * 1e-2);
@@ -63,8 +64,9 @@ const Links = (() => {
       if (c.type === "cup") {
         const near = Vacuum.nearest(c);
         if (!caught.has(near)) caught.set(near, landed(beamOf(c)));
-        const k = Math.exp(-dt / 0.35);
-        c.S.Ic = (c.S.Ic ?? 0) * k + (caught.get(near) * (1 - k)) / dt;
+        const { Q, T } = caught.get(near),
+          k = Math.exp(-T / 0.35);
+        if (T > 0) c.S.Ic = (c.S.Ic ?? 0) * k + (Q * (1 - k)) / T;
       }
   }
   /** the beam that a device stands beside: the one in the nearest chamber */
@@ -72,9 +74,11 @@ const Links = (() => {
     const near = Vacuum.nearest(c);
     return near && Vacuum.of(near);
   };
-  /** the charge that has landed on its screens since the last look */
+  /** the charge that has landed on its screens since the last look, and the seconds that took by its clock */
   function landed(beam) {
-    if (!beam) return 0;
+    if (!beam) return { Q: 0, T: 1 };
+    const T = Math.max(0, beam.t - (clock.get(beam) ?? beam.t)) / beam.o.warp;
+    clock.set(beam, beam.t);
     const guns = new Map();
     for (const q of beam.things) if (q.k === "gun") guns.set(q.sp, q);
     let Q = 0;
@@ -91,7 +95,7 @@ const Links = (() => {
       if (s.hits.length > 3000) s.hits.splice(0, 1500);
       seen.set(s, s.hits.length);
     }
-    return Q;
+    return { Q, T };
   }
   /** the light of the star above the planet stood on, a few times a second */
   let last = 0,

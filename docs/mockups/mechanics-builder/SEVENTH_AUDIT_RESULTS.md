@@ -81,6 +81,8 @@ Share of real time, before and after. Nothing is worked out more coarsely; it is
 - A box now takes machines as well as circuit parts. Shift+click on a machine had stopped working: it began an empty box instead. Delete took only one of several chosen machines.
 - A velocity is written before a cosine: θ̈ cos θ, not cos θ θ̈, which could be misread.
 
+- A circuit's own equations are written too, joint by joint and part by part. With the running engine's numbers in them, 12 examples agree to 1% or better; what is left is a lamp's filament, which warms between the solving and the reading.
+
 ## Circuits that ring
 
 The page took 2880 steps a second for every circuit. A coil and capacitor at 159 Hz then got 18 steps a swing, and after three swings the voltage was wrong by 2 to 4% of its height. The method's own error (Bank and others, 1985) now sets how many steps are taken, and it is wrong by 0.02%. A swing too quick for the time there is gets as many steps as fit; at a slower speed it gets more.

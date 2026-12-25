@@ -120,7 +120,8 @@ const GasCylinder = (() => {
     };
   }
   const area = (p) => Math.PI * (p.rad / 100) ** 2;
-  const TALL = 0.2; // the cylinder is 20 cm high inside
+  const TALL = 0.2, // the cylinder is 20 cm high inside
+    LOW = 0.002;
   /** where the piston rests at temperature T */
   function rest(p, mix, T, g) {
     const A = area(p),
@@ -129,15 +130,70 @@ const GasCylinder = (() => {
     let V = (n * R * T) / P;
     for (let i = 0; i < 30; i++)
       V = ((n * R * T) / P) * (1 + (virial(mix, T)[0] * n) / V);
-    return Math.max(0.002, Math.min(TALL, V / A));
+    return Math.max(LOW, Math.min(TALL, V / A));
+  }
+  /**
+   * A step that takes the slopes where it arrives (Alexander's two-stage method, second order): what
+   * is quicker than the step then dies away in it, as it does in truth.
+   */
+  function ahead(f, y, h) {
+    const G = 1 - Math.SQRT1_2,
+      stage = (from) => {
+        // z = from + Gh f(z), by Newton
+        let z = from.slice();
+        for (let it = 0; it < 30; it++) {
+          const F = f(...z),
+            r = z.map((q, i) => q - from[i] - G * h * F[i]),
+            J = [[], [], []];
+          for (let j = 0; j < 3; j++) {
+            const e = 1e-6 * [0.1, 1, 300][j],
+              w = z.slice();
+            w[j] += e;
+            const W = f(...w);
+            for (let i = 0; i < 3; i++)
+              J[i][j] = (i === j ? 1 : 0) - (G * h * (W[i] - F[i])) / e;
+          }
+          const det = (a, b, c) =>
+              a[0] * (b[1] * c[2] - b[2] * c[1]) -
+              a[1] * (b[0] * c[2] - b[2] * c[0]) +
+              a[2] * (b[0] * c[1] - b[1] * c[0]),
+            D = det(...J),
+            d = [0, 1, 2].map(
+              (k) =>
+                det(...J.map((R, i) => R.map((q, j) => (j === k ? r[i] : q)))) /
+                D
+            );
+          // the gas may not be squeezed through nothing, nor cooled past it, on the way
+          const s = Math.min(
+            1,
+            d[0] > 0 ? (0.5 * Math.max(1e-3, z[0])) / d[0] : 1,
+            d[2] > 0 ? (0.5 * z[2]) / d[2] : 1
+          );
+          z = z.map((q, i) => q - s * d[i]);
+          if (Math.abs(d[0]) < 1e-12 && Math.abs(d[2]) < 1e-8) break;
+        }
+        return f(...z);
+      },
+      a = stage(y),
+      b = stage(y.map((q, i) => q + (1 - G) * h * a[i]));
+    return y.map((q, i) => q + h * ((1 - G) * a[i] + G * b[i]));
   }
   /** one step: M ẍ = (P − P₀)A − Mg − cẋ, and C Ṫ = heat − T(∂P/∂T)V̇ */
   function step(S, p, mix, watts, g, h) {
     const A = area(p),
       n = p.n / 1000,
+      push = (x, T) =>
+        ((state(mix, n, T, Math.max(1e-3, x) * A).P - (S.out ?? P0)) * A) /
+          p.load -
+        g,
+      // against a stop, and pressed to it: it stands there, and does no work on the gas
+      rests =
+        S.hand === undefined &&
+        S.v === 0 &&
+        (S.x >= TALL ? push(S.x, S.T) > 0 : S.x <= LOW && push(S.x, S.T) < 0),
+      held = S.hand !== undefined || rests,
       f = (x, v, T) => {
-        const Z = state(mix, n, T, Math.max(1e-3, x) * A),
-          held = S.hand !== undefined;
+        const Z = state(mix, n, T, Math.max(1e-3, x) * A);
         return [
           v,
           held ? 0 : ((Z.P - (S.out ?? P0)) * A - p.c * v) / p.load - g,
@@ -147,18 +203,48 @@ const GasCylinder = (() => {
     let { x, v, T } = S;
     if (S.hand !== undefined)
       v = Math.max(-1.5, Math.min(1.5, 25 * (S.hand - x)));
-    const a = f(x, v, T),
-      b = f(x + (h / 2) * a[0], v + (h / 2) * a[1], T + (h / 2) * a[2]),
-      c = f(x + (h / 2) * b[0], v + (h / 2) * b[1], T + (h / 2) * b[2]),
-      d = f(x + h * c[0], v + h * c[1], T + h * c[2]),
-      sum = (i) => (h / 6) * (a[i] + 2 * b[i] + 2 * c[i] + d[i]);
-    S.x = x + sum(0);
-    S.v = v + sum(1);
-    S.T = T + sum(2);
+    // How fast the quickest thing in it goes: friction on a light piston, the spring that the gas
+    // is, heat through the wall. A step much longer than that must look ahead, or it blows up
+    const Z = state(mix, n, T, Math.max(1e-3, x) * A),
+      quick = Math.max(
+        held ? 0 : p.c / p.load,
+        !held
+          ? Math.sqrt(
+              ((T * Z.dP * Z.dP * A * A) / Z.C +
+                (Z.P * A) / Math.max(1e-3, x)) /
+                p.load
+            )
+          : 0,
+        p.leak / Z.C
+      );
+    if (h * quick > 0.5) [S.x, S.v, S.T] = ahead(f, [x, v, T], h);
+    else {
+      const a = f(x, v, T),
+        b = f(x + (h / 2) * a[0], v + (h / 2) * a[1], T + (h / 2) * a[2]),
+        c = f(x + (h / 2) * b[0], v + (h / 2) * b[1], T + (h / 2) * b[2]),
+        d = f(x + h * c[0], v + h * c[1], T + h * c[2]),
+        sum = (i) => (h / 6) * (a[i] + 2 * b[i] + 2 * c[i] + d[i]);
+      S.x = x + sum(0);
+      S.v = v + sum(1);
+      S.T = T + sum(2);
+    }
     S.shed = (S.shed ?? 0) + h * p.leak * (T - (S.air ?? ROOM));
     // the stops: it lands on them and stays
-    if (S.x > TALL || S.x < 0.002) {
-      S.x = S.x > TALL ? TALL : 0.002;
+    if (S.x > TALL || S.x < LOW) {
+      // it stops there, and so does the squeezing: from where it was to the stop, with no heat
+      const to = S.x > TALL ? TALL : LOW,
+        d = (to - x) / 8,
+        warm = (y, T) => {
+          const Q = state(mix, n, T, y * A);
+          return (-T * Q.dP * A) / Q.C;
+        };
+      S.T = T + (h * (watts - p.leak * (T - (S.air ?? ROOM)))) / Z.C;
+      for (let i = 0; i < 8; i++) {
+        const y = x + i * d,
+          k = warm(y, S.T);
+        S.T += d * warm(y + d / 2, S.T + (d / 2) * k);
+      }
+      S.x = to;
       if (S.x === TALL ? S.v > 0 : S.v < 0) S.v = 0;
     }
     const low = Math.max(...mix.map(([k]) => KINDS[k].Tb));
@@ -553,6 +639,16 @@ function gasLive(c, S, lines) {
     `molecules ${Math.sqrt((3 * 8.314462618 * S.T) / m).toFixed(0)} m/s (rms)`,
     `switch   ${S.shut ? "closed" : "open"}`
   );
+  // the gas by its molecules' own room: the next corrections are no longer small
+  const full = mix.reduce(
+    (s, [k, x]) =>
+      s +
+      (x * 2 * Math.PI * 6.02214076e23 * (GasCylinder.KINDS[k].s * 1e-9) ** 3) /
+        3,
+    0
+  );
+  if ((full * p.n) / 1000 / V > 0.2)
+    lines.push("squeezed so tight that this pressure is only a rough guess");
   if (S.wet) lines.push("it would turn liquid here; held at its boiling point");
 }
 

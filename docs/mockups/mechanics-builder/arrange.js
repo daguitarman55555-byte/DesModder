@@ -168,20 +168,25 @@ const Arrange = (() => {
       );
     return cs;
   }
+  /** what holds a liquid by its weight, or a weight by a gas, stands upright */
+  const UPRIGHT = new Set(["wtank", "tub", "standpipe", "gascyl"]);
   /** a quarter turn to the right, all as one body */
   function turn() {
     const cs = chosen("turned");
     if (!cs) return;
+    if (cs.length && cs.every((c) => UPRIGHT.has(c.type)))
+      toast(`${Circuit.PARTS[cs[0].type].name}: it always stands upright.`);
     if (cs.length > 1) {
       const [X, Y] = middleOf(cs);
       for (const c of cs)
         [c.x, c.y] = [X + (c.y - Y), Y - (c.x - X)].map((v) => +v.toFixed(4));
     }
-    for (const c of cs) c.r = ((c.r ?? 0) + 3) % 4;
+    for (const c of cs) if (!UPRIGHT.has(c.type)) c.r = ((c.r ?? 0) + 3) % 4;
     done(false);
   }
   /** the quarter turn in which its pins lie as in a mirror; null when there is none */
   function mirrored(c) {
+    if (UPRIGHT.has(c.type)) return c.r ?? 0;
     const pins = Circuit.pinsOf(c),
       at = pins.map((x) => turned(c, x));
     if (!pins.length) return (4 - (c.r ?? 0)) % 4; // what is up stays up
