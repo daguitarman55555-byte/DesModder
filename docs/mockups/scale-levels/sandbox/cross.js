@@ -28,8 +28,16 @@
   };
 
   // ------------------------------------------------------------------ nanometres
+  /**
+   * What is put down on top of others comes in softly: its push grows to its full size over a
+   * picosecond, so that they move aside instead of being shot away. The work of that is the hand's.
+   */
+  const grown = (a, t) => {
+    if (!(a.since <= t)) a.since = t;
+    return Math.min(1, t - a.since);
+  };
   /** a molecule of the solver as one body: where its atoms are around its middle, and how it moves */
-  function ofMolecule(C, m, turn) {
+  function ofMolecule(C, m, turn, t) {
     const c = C.centre(m),
       dot = (d, p) => d[0] * p[0] + d[1] * p[1] + d[2] * p[2],
       q = m.state === "blown" ? null : m.R?.q,
@@ -45,6 +53,7 @@
         free: m.state !== "blown" && !m.atoms.includes(C.held),
       };
     g.sites = m.atoms.map((a, i) => {
+      const w = grown(a, t);
       const M = SB.chemMass[a.Z - 1],
         d = [a.x - c[0], a.y - c[1], a.z - c[2]],
         [dx, dy, z] = turn.map((p) => dot(d, p) * BOHR * 1e9),
@@ -56,6 +65,8 @@
           // a lone atom is neutral to the last digit
           q: q ? (m.atoms.length > 1 ? (q[i] ?? 0) : 0) : (a.Q ?? 0),
         };
+      s.grow = w;
+      s.q *= w;
       g.m += M;
       g.vx += M * (a.V?.[0] ?? 0);
       g.vy += M * (a.V?.[1] ?? 0);
@@ -83,11 +94,12 @@
     return g;
   }
   /** an atom with one electron as a body; null for what is no atom to a molecule (a positron, a muon's tiny atom) */
-  function ofAtom(a) {
+  function ofAtom(a, t) {
     const S = SB.oneElectron[a.sp];
     if (!S || S.M < 1000 * ME || S.l !== ME) return null;
     const Z = S.Z,
-      q = a.n ? Z - 1 : Z,
+      w = grown(a, t),
+      q = (a.n ? Z - 1 : Z) * w,
       g = {
         m: (S.M + (a.n ? S.l : 0)) / U,
         x: a.x * 1e9,
@@ -98,6 +110,7 @@
         free: true,
         sites: [{ dx: 0, dy: 0, z: 0, ...lj(Z), q }],
       };
+    g.sites[0].grow = w;
     g.r = g.sites[0].s / 2;
     g.back = (x, y, V) => {
       a.x += x * 1e-9;
@@ -111,7 +124,9 @@
       [
         g.free,
         ...[g.x, g.y, g.vx, g.vy].map((v) => v.toFixed(7)),
-        ...g.sites.map((q) => [q.dx, q.dy, q.z, q.q].map((v) => v.toFixed(6))),
+        ...g.sites.map((q) =>
+          [q.dx, q.dy, q.z, q.q, q.grow ?? 1].map((v) => v.toFixed(6))
+        ),
       ].join()
     ).join(";") + JSON.stringify(Z);
 
@@ -213,11 +228,11 @@
           C.regroup();
         const turn = C.turn();
         for (const m of C.mols)
-          if (m.atoms.length) G.push(ofMolecule(C, m, turn));
+          if (m.atoms.length) G.push(ofMolecule(C, m, turn, M.t));
       }
       if (J.on.includes(atom))
         for (const a of A.atoms) {
-          const g = ofAtom(a);
+          const g = ofAtom(a, M.t);
           if (g) G.push(Object.assign(g, { atom: a }));
           else delete a.near;
         }
@@ -294,6 +309,7 @@
         const b = C.place("H", a.x, a.y);
         if (typeof b === "string") continue;
         b.V = a.V;
+        b.since = a.since;
         A.remove(a);
         if (J.sel === a) J.sel = null;
       }

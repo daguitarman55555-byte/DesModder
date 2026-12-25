@@ -187,20 +187,49 @@
         return d * v;
     }
   };
-  /** energy of two that meet (Lennard-Jones and Coulomb); push is then −dU/dr ÷ r */
+  /**
+   * Energy of two that meet (Lennard-Jones and Coulomb); push is then −dU/dr ÷ r.
+   * grow < 1: one of them was just put down here, perhaps on top of the other, and its hard middle is
+   * still soft, as when free energies are worked out, so that they part without a bang.
+   * soft: a quantum particle is a cloud, not a point; soft is the square of its size.
+   */
   let push = 0;
-  function meets(a, b, dx, dy, dz, er) {
-    const s2 = ((a.s + b.s) / 2) ** 2,
-      e = 4 * Math.sqrt(a.e * b.e),
+  function meets(w, dx, dy, dz, er) {
+    const { s2, e, qq, grow, soft } = w,
       d2 = dx * dx + dy * dy + dz * dz,
       r2 = Math.max(d2, 0.36 * s2),
-      s6 = (s2 / r2) ** 3,
-      // a quantum particle is a cloud, not a point: soft is the square of its size
-      soft = (a.soft ?? 0) + (b.soft ?? 0),
-      c2 = soft ? d2 + soft : r2,
-      c = a.q && b.q ? (KCOUL * a.q * b.q) / (Math.sqrt(c2) * er) : 0;
-    push = (6 * e * s6 * (2 * s6 - 1)) / r2 + c / c2;
-    return e * s6 * (s6 - 1) + c;
+      c2 = soft ? d2 + soft : r2;
+    let energy = 0;
+    push = 0;
+    if (qq) {
+      energy = qq / (Math.sqrt(c2) * er);
+      push = energy / c2;
+      // nearer than the cap the push falls evenly to zero, and the energy is that push's own
+      if (!soft) energy += 0.5 * push * (r2 - d2);
+    }
+    if (!e) return energy;
+    if (grow < 1) {
+      const B = d2 / s2 + 1.5 * (1 - grow),
+        s6 = 1 / (B * B * B);
+      push += (6 * e * grow * s6 * (2 * s6 - 1)) / (B * s2);
+      return energy + e * grow * s6 * (s6 - 1);
+    }
+    const q2 = s2 / r2,
+      s6 = q2 * q2 * q2,
+      f = (6 * e * s6 * (2 * s6 - 1)) / r2;
+    push += f;
+    return energy + e * s6 * (s6 - 1) + 0.5 * f * (r2 - d2);
+  }
+  /** what two kinds are to each other; null when they feel nothing */
+  function pairOf(a, b) {
+    const w = {
+      s2: ((a.s + b.s) / 2) ** 2,
+      e: 4 * Math.sqrt(a.e * b.e),
+      qq: KCOUL * (a.q ?? 0) * (b.q ?? 0),
+      grow: (a.grow ?? 1) * (b.grow ?? 1),
+      soft: (a.soft ?? 0) + (b.soft ?? 0),
+    };
+    return w.e || w.qq ? w : null;
   }
   const MO = {
     name: "Molecules",
@@ -629,6 +658,8 @@
             U += e;
             f += (e * (1 + this.kappa * r)) / r2;
           }
+          // nearer than the cap the push falls evenly to zero, and the energy is that push's own
+          if (r2 > d2) U += 0.5 * f * (r2 - d2);
           if (B[K + i] === water && B[K + j] === water && r2 < 0.16)
             U += this.arms(a, A[j], i, j, dx, dy, Math.sqrt(r2), B, FX, FY);
           fx += f * dx;
@@ -639,34 +670,6 @@
         B[FX + i] += fx;
         B[FY + i] += fy;
       }
-      // solved molecules and lit atoms that move among them (cross.js): each push has its answer
-      const G = this.guests ?? [];
-      for (const g of G) g.fx = g.fy = 0;
-      G.forEach((g, k) => {
-        for (const q of g.sites) {
-          const gx = g.x + q.dx,
-            gy = g.y + q.dy;
-          for (let i = 0; i < n; i++) {
-            const dx = B[X + i] - gx,
-              dy = B[Y + i] - gy;
-            U += meets(AT[A[i].t], q, dx, dy, q.z, er);
-            B[FX + i] += push * dx;
-            B[FY + i] += push * dy;
-            g.fx -= push * dx;
-            g.fy -= push * dy;
-          }
-          for (let l = k + 1; l < G.length; l++)
-            for (const p of G[l].sites) {
-              const dx = G[l].x + p.dx - gx,
-                dy = G[l].y + p.dy - gy;
-              U += meets(p, q, dx, dy, p.z - q.z, er);
-              G[l].fx += push * dx;
-              G[l].fy += push * dy;
-              g.fx -= push * dx;
-              g.fy -= push * dy;
-            }
-        }
-      });
       for (let i = 0; i < n; i++) {
         A[i].fx = B[FX + i];
         A[i].fy = B[FY + i];
@@ -738,22 +741,6 @@
           }
         }
       }
-      for (const m of G)
-        for (const q of m.sites)
-          for (const w of this.walls) {
-            const x = m.x + q.dx,
-              y = m.y + q.dy,
-              [d, qx, qy] = SB.segDist(x, y, w.x1, w.y1, w.x2, w.y2),
-              sw = 0.5 * q.s + 0.05;
-            if (d >= 1.122462 * sw) continue;
-            const dc = Math.max(d, 0.6 * sw),
-              s6 = (sw / dc) ** 6,
-              f = (24 * s6 * (2 * s6 - 1)) / dc;
-            U += 4 * s6 * (s6 - 1) + 1;
-            m.fx += (f * (x - qx)) / (d || 1);
-            m.fy += (f * (y - qy)) / (d || 1);
-            w.F += f;
-          }
       // field plates of the lit atoms act on every charge between them; the work they do is counted
       if (this.zones?.length) {
         const work = (p, x, y, q) => {
@@ -765,10 +752,11 @@
             this.E0 += 0.5 * (p.zf + f) * (y - p.zy);
           p.zy = y;
           p.zf = f;
-          p.fy += f;
+          return f;
         };
-        for (const p of A) if (AT[p.t].q) work(p, p.x, p.y, AT[p.t].q);
-        for (const m of G) if (m.q) work(m, m.x, m.y, m.q);
+        for (const p of A) if (AT[p.t].q) p.fy += work(p, p.x, p.y, AT[p.t].q);
+        for (const m of this.guests ?? [])
+          m.sy = m.q ? work(m, m.x, m.y, m.q) : 0;
       }
       // outside fields
       const g = 9.80665e-15 * 10 ** this.o.gexp;
@@ -784,7 +772,106 @@
       }
       const lid = this.walls.find((w) => w.piston);
       if (lid) U += lid.Pext * 10 * lid.y1 + lid.M * g * lid.y1;
-      this.U = U;
+      this.Uown = U;
+      this.among();
+    },
+    /**
+     * Solved molecules and lit atoms that move among the crowd (cross.js): each push has its answer.
+     * Kept apart from the crowd's own forces, for a bare charge needs many short steps where the crowd
+     * needs one, and there are few of them.
+     */
+    among() {
+      const G = this.guests ?? [],
+        A = this.a,
+        er = this.o.implicit ? 78.4 : 1;
+      let U = 0;
+      if (G.length) for (const p of A) p.gx = p.gy = 0;
+      for (const g of G) g.fx = g.fy = 0;
+      G.forEach((g, k) => {
+        for (const q of g.sites) {
+          const gx = g.x + q.dx,
+            gy = g.y + q.dy;
+          const row = (q.with ??= {}); // by kind of the crowd's atoms
+          let fx = 0,
+            fy = 0,
+            kind,
+            w;
+          for (const p of A) {
+            if (p.t !== kind) {
+              kind = p.t;
+              if (row[kind] === undefined) row[kind] = pairOf(AT[kind], q);
+              w = row[kind];
+            }
+            if (!w) continue;
+            const dx = p.x - gx,
+              dy = p.y - gy;
+            U += meets(w, dx, dy, q.z, er);
+            p.gx += push * dx;
+            p.gy += push * dy;
+            fx -= push * dx;
+            fy -= push * dy;
+          }
+          g.fx += fx;
+          g.fy += fy;
+          for (let l = k + 1; l < G.length; l++)
+            for (const p of G[l].sites) {
+              const w = pairOf(p, q);
+              if (!w) continue;
+              const dx = G[l].x + p.dx - gx,
+                dy = G[l].y + p.dy - gy;
+              U += meets(w, dx, dy, p.z - q.z, er);
+              G[l].fx += push * dx;
+              G[l].fy += push * dy;
+              g.fx -= push * dx;
+              g.fy -= push * dy;
+            }
+          if (!g.free) continue;
+          for (const w of this.walls) {
+            const [d, qx, qy] = SB.segDist(gx, gy, w.x1, w.y1, w.x2, w.y2),
+              sw = 0.5 * q.s + 0.05;
+            if (d >= 1.122462 * sw) continue;
+            const dc = Math.max(d, 0.6 * sw),
+              s6 = (sw / dc) ** 6,
+              f = (24 * s6 * (2 * s6 - 1)) / dc;
+            U += 4 * s6 * (s6 - 1) + 1;
+            g.fx += (f * (gx - qx)) / (d || 1);
+            g.fy += (f * (gy - qy)) / (d || 1);
+          }
+        }
+      });
+      this.U = this.Uown + U;
+    },
+    /** everything goes on for h, in as many parts as the guests need (Tuckerman's two time steps) */
+    glide(guests, h) {
+      const n = this.cut(guests),
+        s = h / n,
+        kick = () => {
+          for (const p of this.a) {
+            const m = AT[p.t].m;
+            p.vx += ((p.gx ?? 0) / m) * (s / 2);
+            p.vy += ((p.gy ?? 0) / m) * (s / 2);
+          }
+          for (const g of guests)
+            if (g.free) {
+              g.vx += (g.fx / g.m) * (s / 2);
+              g.vy += (g.fy / g.m) * (s / 2);
+            }
+        };
+      for (let i = 0; i < n; i++) {
+        if (i) this.among();
+        if (i) kick();
+        kick();
+        for (const p of this.a) {
+          p.x += p.vx * s;
+          p.y += p.vy * s;
+        }
+        for (const g of guests)
+          if (g.free) {
+            g.x += g.vx * s;
+            g.y += g.vy * s;
+          }
+      }
+      return s;
     },
     /** the bond between two waters' arms: deep only when both point along the line between them */
     arms(a, b, i, j, dx, dy, r, B, FX, FY) {
@@ -1159,7 +1246,6 @@
       // time too short for a step waits for the next frame
       const want = (dtR * this.o.warp + (this.owe ?? 0)) / this.dt,
         n = Math.floor(want + 1e-9),
-        h = this.dt,
         lid = this.walls.find((w) => w.piston);
       if (this.E0 == null) {
         this.forces();
@@ -1167,7 +1253,8 @@
       }
       const t0 = performance.now(),
         bonds = this.mols.some((m) => m.cons.length);
-      this.owe = Math.max(0, want - n) * h; // in ps: the step may change
+      this.owe = Math.max(0, want - n) * this.dt; // in ps: the step may change
+      const h = this.dt;
       let did = n;
       for (let it = 0; it < n; it++) {
         // the clock slows down instead of the page stuttering
@@ -1180,23 +1267,24 @@
             : null,
           lidWas = lid && [lid.v, lid.y1],
           were = guests.map((g) => [g.x, g.y, g.vx, g.vy]);
-        for (const g of guests)
-          if (g.free) {
-            g.vx += (g.fx / g.m) * (h / 2);
-            g.vy += (g.fy / g.m) * (h / 2);
-            g.x += g.vx * h;
-            g.y += g.vy * h;
-          }
         for (const p of this.a) {
           const m = AT[p.t].m;
           p.vx += (p.fx / m) * (h / 2);
           p.vy += (p.fy / m) * (h / 2);
-          p.x += p.vx * h;
-          p.y += p.vy * h;
+          if (!guests.length) {
+            p.x += p.vx * h;
+            p.y += p.vy * h;
+          }
           if (p.w !== undefined) {
             p.w += (p.tq / AT[p.t].I) * (h / 2);
             p.th += p.w * h;
           }
+        }
+        let last = 0; // the short step whose closing half is still owed
+        if (guests.length) {
+          for (const g of guests)
+            if (g.free) g.vy += ((g.sy ?? 0) / g.m) * (h / 2);
+          last = this.glide(guests, h);
         }
         if (lid) {
           // the piston: M ÿ = (push of the atoms) − P_ext·L − M g
@@ -1214,6 +1302,7 @@
             if (p.w !== undefined) [, , , , p.w, p.th] = o;
           });
           if (lid) [lid.v, lid.y1] = [lidWas[0], (lid.y2 = lidWas[1])];
+          if (guests.length) this.among();
           this.forces();
           this.fine /= 2;
           this.easy = 0;
@@ -1232,12 +1321,16 @@
           const m = AT[p.t].m;
           p.vx += (p.fx / m) * (h / 2);
           p.vy += (p.fy / m) * (h / 2);
+          if (last) {
+            p.vx += (p.gx / m) * (last / 2);
+            p.vy += (p.gy / m) * (last / 2);
+          }
           if (p.w !== undefined) p.w += (p.tq / AT[p.t].I) * (h / 2);
         }
         for (const g of guests)
           if (g.free) {
-            g.vx += (g.fx / g.m) * (h / 2);
-            g.vy += (g.fy / g.m) * (h / 2);
+            g.vx += (g.fx / g.m) * (last / 2);
+            g.vy += (g.fy / g.m) * (last / 2) + ((g.sy ?? 0) / g.m) * (h / 2);
             // the water or the heat bath around the crowd is around them too
             const xi = this.o.implicit
               ? (6 * Math.PI * 8.9e-4 * g.r * 1e-9 * 1e-12) / (g.m * U)
@@ -1318,6 +1411,18 @@
       }
       this.open =
         this.walls.some((w) => w.T) || this.o.thermo || this.o.implicit;
+    },
+    /** in how many parts a step must be taken so that none of the guests goes far in one */
+    cut(guests) {
+      let far = 0;
+      for (const g of guests)
+        if (g.free)
+          far = Math.max(
+            far,
+            Math.hypot(g.vx, g.vy) * this.dt,
+            (Math.hypot(g.fx, g.fy) / g.m) * this.dt ** 2
+          );
+      return Math.min(40, Math.max(1, Math.ceil(far / 0.003)));
     },
     Dwater(t) {
       // diffusion in water at 25 °C, nm²/ps: Na⁺ and Cl⁻ measured (CRC); others from Stokes–Einstein with radius σ/2

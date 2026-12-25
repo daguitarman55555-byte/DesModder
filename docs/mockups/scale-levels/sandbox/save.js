@@ -191,7 +191,7 @@
     cells: "Wc boom dsum f lost p spill t touch why",
     cold: "E0 Nall Nc Twall V0 again struck bins closed count cv cx di dk dkey dots dr drops ei er fixl flip gun hits img key l left lost mask mkey moving nref ph t things tw vd vkey vort wantBins warmTop",
     molecules:
-      "B E0 K U a bound cnt count curvePts dt flashAt flashed kappa lookT met mols open owe pres sahaX settle t tick vh vsum walls",
+      "B E0 K U Uown a bound cnt count curvePts dt flashAt flashed kappa lookT met mols open owe pres sahaX settle t tick vh vsum walls",
     chem: "atoms held let mols redo seen t",
     atom: "atoms cache ev flashes spec t things view",
     bond: "L V W absL absM absR dt dx eig im kc kk ks launched led left owe pace pieces re side t vc view vs wa x",

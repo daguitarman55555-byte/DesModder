@@ -12,6 +12,7 @@ const TESTS = {
     J.use(chem);
     const M = molecules.E;
     molecule(chem.E, 0, 0);
+    longHere(J);
     M.place("Ar", -0.6e-9, 0.05e-9, 0, 0, false);
     Object.assign(M.a[0], { vx: 0.6, vy: 0 });
     M.E0 = null;
@@ -59,6 +60,7 @@ const TESTS = {
     J.use(atom);
     const M = molecules.E,
       h = atom.E.newAtom("H", 0, 0);
+    longHere(J);
     M.place("Ar", -0.6e-9, 0, 0, 0, false);
     Object.assign(M.a[0], { vx: 0.4, vy: 0 });
     M.E0 = null;
@@ -85,15 +87,66 @@ const TESTS = {
     J.use(atom);
     const M = molecules.E;
     atom.E.newAtom("H", 0, 0).n = 0;
+    longHere(J);
     M.place("Cl", 1e-9, 0, 0, 0, false);
     Object.assign(M.a[0], { vx: 0, vy: 0 });
     M.E0 = null;
     J.step(0);
     const q = 2 ** (1 / 6);
     return [
-      ["Coulomb's pull at 1 nm, kJ/mol/nm", -M.a[0].fx, 138.935, 1],
-      ["and its answer", (M.guests?.[0].fx ?? 0) / -M.a[0].fx, 1, 1e-12],
+      ["Coulomb's pull at 1 nm, kJ/mol/nm", -M.a[0].gx, 138.935, 1],
+      ["and its answer", (M.guests?.[0].fx ?? 0) / -M.a[0].gx, 1, 1e-12],
     ].slice(0, q ? 2 : 0);
+  },
+  "a bare proton that falls onto an ion makes no energy out of nothing"() {
+    const J = fresh("atoms"),
+      { molecules, atom } = J.by;
+    J.use(molecules);
+    J.use(atom);
+    const M = molecules.E;
+    atom.E.newAtom("H", 0, 0.02e-9).n = 0;
+    longHere(J);
+    M.place("Cl", 0.8e-9, 0, 0, 0, false);
+    Object.assign(M.a[0], { vx: 0, vy: 0 });
+    M.E0 = null;
+    let most = 0,
+      top = 0;
+    for (let i = 0; i < 120; i++) {
+      J.step(1 / 60);
+      most = Math.max(most, Math.abs(M.energy() - M.E0));
+      top = Math.max(top, M.K);
+    }
+    return [
+      ["it falls in (1 yes)", +(top > 200), 1, 0],
+      [
+        "energy not accounted for, of the most it moved with",
+        most / top,
+        0,
+        0.03,
+      ],
+    ];
+  },
+  "an atom put down on top of a molecule does not shoot it away"() {
+    const J = fresh("atoms"),
+      { molecules, atom } = J.by;
+    J.use(molecules);
+    J.use(atom);
+    const M = molecules.E;
+    M.place("Ar", 0, 0, 0, 0, false);
+    Object.assign(M.a[0], { vx: 0, vy: 0 });
+    atom.E.newAtom("H", 0.04e-9, 0.01e-9);
+    for (let i = 0; i < 60; i++) J.step(1 / 60);
+    const h = atom.E.atoms[0];
+    return [
+      [
+        "they are apart (1 yes)",
+        +(Math.hypot(h.x * 1e9 - M.a[0].x, h.y * 1e9 - M.a[0].y) > 0.25),
+        1,
+        0,
+      ],
+      ["energy of motion, kJ/mol: some kT", M.energy() - M.U, 0, 15],
+      ["what the hand did is in the books", (M.energy() - M.E0) / M.K, 0, 0.01],
+    ];
   },
   "the field of an ion tears an electron off an excited atom, not off one at rest"() {
     const J = fresh("atoms"),
@@ -105,6 +158,7 @@ const TESTS = {
       J.use(atom);
       const a = atom.E.newAtom("H", 0, 0);
       a.n = n;
+      longHere(J);
       molecules.E.place("Na", 0.9e-9, 0, 0, 0, false);
       Object.assign(molecules.E.a[0], { vx: 0, vy: 0 });
       J.step(0);
@@ -127,6 +181,7 @@ const TESTS = {
     atom.E.view = 1e-8;
     atom.E.place("plates", 0, 0, 0, 0, false);
     Object.assign(atom.E.things[0], { F: 5e8, w: 4e-9, h: 4e-9 });
+    longHere(J);
     M.place("Na", 0, 0, 0, 0, false);
     Object.assign(M.a[0], { vx: 0, vy: 0 });
     M.E0 = null;
@@ -169,6 +224,7 @@ const TESTS = {
     const M = molecules.E,
       B = bond.E;
     B.addPacket(0, 0.2, 0, 1);
+    longHere(J);
     M.place("Na", 0, 1e-9, 0, 0, false);
     Object.assign(M.a[0], { vx: 0, vy: 0 });
     M.E0 = null;
@@ -192,7 +248,7 @@ const TESTS = {
         -1 / Math.sqrt(a * a + 2),
         1e-6,
       ],
-      ["pull on the ion, kJ/mol/nm", -M.a[0].fy / (f / n), 1, 0.01],
+      ["pull on the ion, kJ/mol/nm", -M.a[0].gy / (f / n), 1, 0.01],
       ["nothing left when the ion is gone", B.V[1024], 0, 1e-12],
     ];
   },
@@ -219,6 +275,7 @@ const TESTS = {
     J.use(atom);
     const M = molecules.E;
     atom.E.newAtom("H", 0, 0).V = [1, 0.5];
+    longHere(J);
     for (let i = 0; i < 5; i++)
       M.place("N2", (i - 2) * 1.2e-9, 1.5e-9, 0, 0, false);
     for (let i = 0; i < 30; i++) J.step(1 / 60);
@@ -358,6 +415,11 @@ const TESTS = {
         for (const e of J.eng) Object.assign(e.E.o, JSON.parse(e.E.o0));
         J.camera(J.home);
         return J;
+      };
+      /** what stands among the crowd has been there for long */
+      window.longHere = (J) => {
+        for (const a of [...J.by.chem.E.atoms, ...J.by.atom.E.atoms])
+          a.since = -9;
       };
       /** water at its known shape, with nothing sent to the solver */
       window.molecule = (C, x, y) => {
