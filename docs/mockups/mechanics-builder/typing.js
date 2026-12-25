@@ -161,18 +161,27 @@ const Typing = (() => {
 
   /** commas: 5,2 is a decimal, 12,000 and 1,234.5 are thousands */
   function plain(text) {
-    return text
-      .trim()
-      .replace(/[−–]/g, "-")
-      .replace(/(\d)\s*(?:×|x|·|\*)\s*10\s*\^?\s*([-+]?\d+)/g, "$1e$2")
-      .replace(/(?<![\d.,])\d{1,3}(?:,\d{3})+(?![\d,])/g, (m) =>
-        /^0/.test(m) ? m : m.replaceAll(",", "")
-      )
-      .replace(/(\d),(\d)/g, "$1.$2");
+    return (
+      text
+        .trim()
+        .replace(/[−–]/g, "-")
+        // 2x10^3: here the x is a times, and the sum below does the rest
+        .replace(/(\d)\s*x\s*(?=10\b)/g, "$1*")
+        .replace(/(?<![\d.,])\d{1,3}(?:,\d{3})+(?![\d,])/g, (m) =>
+          /^0/.test(m) ? m : m.replaceAll(",", "")
+        )
+        .replace(/(\d),(\d)/g, "$1.$2")
+    );
   }
   const KINDS = { "°C": 273.15, "℃": 273.15 };
   /** the value of what was typed, in the unit of the box: { v } or { why } */
   function read(text, of = "") {
+    const got = turned(text, of);
+    return "v" in got && !Number.isFinite(got.v)
+      ? { why: `“${text.trim()}” is too large to be worked with` }
+      : got;
+  }
+  function turned(text, of) {
     let v, rest;
     try {
       [v, rest] = sum(plain(text));

@@ -61,7 +61,7 @@ function chaosRun(make, { q, w, t0 = 0, T, rate, plane }, tell = () => {}) {
     } else if (plane) {
       const x0 = off(from[0][plane.i]),
         x1 = off(a.q[plane.i]);
-      if (x0 < 0 && x1 >= 0 && x1 - x0 < 1) {
+      if (x0 < 0 && x1 >= 0 && (!plane.angle || x1 - x0 < 1)) {
         // the cubic through both places with both speeds, and when it passes
         const at = (i, s) => {
           const p = from[0][i],

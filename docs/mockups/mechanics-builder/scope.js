@@ -495,7 +495,12 @@ const Scope = (() => {
         : "";
     }
     const c = ckt.at?.get(of.id) ?? comp(of.id);
-    return c?.props?.name || Circuit.PARTS[c?.type]?.name || "part";
+    return (
+      c?.props?.name ||
+      (c && Vacuum.called(c)) ||
+      Circuit.PARTS[c?.type]?.name ||
+      "part"
+    );
   }
 
   // ---------------------------------------------------------------- probes
@@ -1588,7 +1593,7 @@ const Scope = (() => {
       c.fillText("Too few readings for a spectrum yet.", 16, 24);
       return;
     }
-    const nyq = Math.max(...all.map(([, x]) => x.s.A.length * x.s.df));
+    const nyq = Math.min(...all.map(([, x]) => x.s.top));
     // as far as anything reaches a hundredth of the strongest line
     let far = 0;
     for (const [, { s }] of all) {
@@ -1689,7 +1694,7 @@ const Scope = (() => {
     c.fillStyle = INK.number;
     const T = Math.max(...all.map(([, x]) => x.s.T));
     c.fillText(
-      `amplitudes, from ${say(T, "s")}: lines nearer than ${say(2 / T, "Hz")} run together`,
+      `amplitudes, from ${say(T, "s")} read ${say(2 * nyq, "Hz")}: up to ${say(nyq, "Hz")} can be told, lines nearer than ${say(2 / T, "Hz")} run together`,
       W - R - 4,
       16
     );

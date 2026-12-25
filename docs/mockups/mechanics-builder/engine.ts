@@ -2821,7 +2821,7 @@ function build(
       // known materials set the bounce, at the speed of each hit, and the grip
       const one = parts.find((p) => p.id === part)?.mat,
         two = parts.find((p) => p.id === spec.other)?.mat;
-      if (one && two) {
+      if (one && two && !spec.long) {
         const r = size.get(part) ?? 0,
           r2 = size.get(spec.other!) ?? 0,
           law = meeting(one, two, m, r && r2 ? (r * r2) / (r + r2) : r || r2);
@@ -2857,7 +2857,8 @@ function build(
       }
       if (rolls.length) {
         // against a box the speeds are those seen from it, and it turns too
-        if (spec.box) for (const j of spec.way?.turn ?? []) rolls.push([j, -R]);
+        if (spec.box || spec.long)
+          for (const j of spec.way?.turn ?? []) rolls.push([j, -R]);
         spec.rolls = rolls;
         spec.along = 1 / give;
       }
@@ -2951,6 +2952,68 @@ function build(
             { other: b.id, way: { sign: -1, on: b.id } }
           );
     });
+    // and the bars and coils that are between two others, from one end to the other
+    for (const o of parts) {
+      let from: [Expr, Expr] | undefined, long: Expr | undefined;
+      let turn: number[] = [],
+        quarter = 0,
+        c: Expr,
+        s: Expr;
+      // half as wide as it is drawn
+      const wide = o.type === "rod" ? 0.02 : o.props.c ? 0.19 : 0.1;
+      if (o.type === "rod" || o.type === "elastic") {
+        const th = angleOf.get(o.id)!,
+          stretch = coords.find((x) => x.part === o.id && x.slot === "r");
+        from = mountOf(o);
+        long = stretch ? sym(stretch.q) : P(o, "l");
+        turn = [coords.indexOf(th)];
+        [c, s] = [cos(th.q), sin(th.q)];
+      } else if (o.type === "spring") {
+        const A = parts.find((p) => p.id === o.parent),
+          B = parts.find((p) => p.id === o.other),
+          a = A && pos.get(A.id);
+        if (!a || A.type !== "cart" || (o.other && !B)) continue;
+        // between two edges, level
+        const half = (p: Part) => num(p.props.w / 2),
+          right = B || o.props.side === 1,
+          x0 = right ? add(a[0], half(A)) : num(o.props.d),
+          x1 = B
+            ? sub(pos.get(B.id)![0], half(B))
+            : right
+              ? num(o.props.d)
+              : sub(a[0], half(A));
+        from = [x0, a[1]];
+        long = sub(x1, x0);
+        quarter = 1;
+        [c, s] = [num(0), num(1)];
+      } else continue;
+      for (const b of bobs) {
+        if (b.id === o.id || under(b.id, o.id) || under(o.id, b.id)) continue;
+        const [dx, dy] = less(pos.get(b.id)!, from),
+          mo = o.props.m || o.props.mr,
+          m = mo > 0 ? (b.m * mo) / (b.m + mo) : b.m,
+          grip = o.type === "rod" ? 0.3 : 0, // a ball slides along the wire of a coil
+          more = { other: o.id };
+        touch(
+          b.id,
+          [add(mul(dx, c), mul(dy, s)), sub(mul(dy, c), mul(dx, s))],
+          b.r + wide,
+          null,
+          m,
+          grip,
+          0.5,
+          {
+            ...more,
+            long,
+            open: o.type === "spring",
+            way: { turn, quarter, ...(o.type !== "spring" && { on: o.id }) },
+          }
+        );
+        // where it hangs; a bob there is round already
+        if (o.type !== "spring" && !bobs.some((x) => x.id === o.parent))
+          touch(b.id, [dx, dy], b.r + wide, null, b.m, grip, 0.5, more);
+      }
+    }
     // a free ball meets everything solid: carts, what rides on them, pulleys
     for (const b of bobs) {
       if (parts.find((p) => p.id === b.id)?.type !== "ball") continue;

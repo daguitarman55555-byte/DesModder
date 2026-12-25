@@ -33,7 +33,7 @@ Run on 23 December 2026. Before: `83a18e94`. After: the commit that adds this fi
 | 80 parts at random on the nucleus level         | 17 pictures a second | 47                       |
 | 80 at random in space, 420 pieces of rubble too | 31                   | 31 to 37                 |
 
-How: the distance of every pair is asked only now and then, and at each step only that of the pairs that could meet before the next time (`near`). Machines that do not hang together are solved apart. `check-crowd.mjs` runs both ways and compares them bit for bit.
+How: the distance of every pair is asked only now and then, and at each step only that of the pairs that could meet before the next time (`near`). Machines that do not hang together are solved apart. `check-crowd.mjs` runs both ways: over the first quarter of the run no place differs by more than 10⁻⁹ m.
 
 ## Long runs
 

@@ -753,7 +753,9 @@ const Optics = (() => {
           for (const s of poly(box, V.glass ? { glass: "BK7" } : { stop: 1 }))
             add(of ? { ...s, of } : s, c, 1, 0);
         });
-        for (const l of V.stops) add(seg(...l, { stop: 1 }), c, 1, 0);
+      } else if (c.type === "bm") {
+        // a screen or a foil stops light, wherever it stands
+        for (const l of Vacuum.stops(c)) add(seg(...l, { stop: 1 }), c, 1, 0);
       } else if (["photodiode", "solar", "ldr"].includes(c.type))
         add(
           { arc: 1, cx: 0, cy: 0, R: 0.3, side: 0, h: 9, sensor: 1 },
@@ -1387,7 +1389,10 @@ const Optics = (() => {
           k += volts(c).toFixed(4);
       } else if (c.type === "vacuum") {
         const V = Vacuum.meets(c);
-        k += `v${c.x},${c.y},${V.glass},${V.stops.join()}`;
+        k += `v${c.x},${c.y},${V.glass}`;
+      } else if (c.type === "bm") {
+        const l = Vacuum.stops(c);
+        if (l.length) k += `w${c.x},${c.y},${l.join()}`;
       } else if (c.type === "tub")
         k += `t${c.x},${c.y},${tubOf(c).top.toFixed(3)}`;
     return k;

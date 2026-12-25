@@ -161,6 +161,7 @@ var MechEngine = (() => {
       impact.near = true;
   };
   function gapOf(s, dx, dy) {
+    if (s.long) dy = dy > 0 ? dy : Math.min(0, dy + s.span);
     if (s.box) {
       dx = Math.sign(dx) * Math.max(0, Math.abs(dx) - s.box[0]);
       dy = Math.sign(dy) * Math.max(0, Math.abs(dy) - s.box[1]);
@@ -196,6 +197,13 @@ var MechEngine = (() => {
           continue;
         }
       }
+      let past = false;
+      if (s.long) {
+        const y = A2.n(dy);
+        past = y > 0 || y < -s.span;
+        if (!past) dy = A2.mul(dy, A2.c(0));
+        else if (y < 0) dy = A2.add(dy, A2.c(s.span));
+      }
       if (s.inside && A2.n(dy) > 0) continue;
       if (s.n) {
         nx = A2.c(s.n[0]);
@@ -203,8 +211,8 @@ var MechEngine = (() => {
         gap = A2.sub(A2.add(A2.mul(nx, dx), A2.mul(ny, dy)), A2.c(s.R));
       } else {
         const d2 = A2.sqrt(A2.add(A2.mul(dx, dx), A2.mul(dy, dy)));
-        nx = A2.div(dx, d2);
-        ny = A2.div(dy, d2);
+        nx = A2.n(d2) ? A2.div(dx, d2) : A2.c(1);
+        ny = A2.n(d2) ? A2.div(dy, d2) : A2.c(0);
         gap = A2.sub(d2, A2.c(s.R));
         if (s.inside) {
           nx = A2.sub(A2.c(0), nx);
@@ -230,8 +238,8 @@ var MechEngine = (() => {
       if (g > 0.25) continue;
       soon(g, A2.n(vn));
       if (s.hard && g < 2e-3) impact.firm = true;
-      if (g >= 0) {
-        s.armed = true;
+      if (g >= 0 || past) {
+        s.armed = g >= 0 || (!s.open && s.armed);
         if (w) s.v0 = Math.max(0, -A2.n(vn));
         if (rest) s.hit = null;
         continue;
@@ -312,6 +320,12 @@ var MechEngine = (() => {
           continue;
         }
       }
+      let past = false;
+      if (s.long) {
+        past = dy > 0 || dy < -s.span;
+        if (!past) dy = 0;
+        else if (dy < 0) dy += s.span;
+      }
       if (s.inside && dy > 0) continue;
       let nx, ny, gap;
       if (s.n) {
@@ -320,8 +334,8 @@ var MechEngine = (() => {
         gap = nx * dx + ny * dy - s.R;
       } else {
         const d2 = Math.sqrt(dx * dx + dy * dy);
-        nx = dx / d2;
-        ny = dy / d2;
+        nx = d2 ? dx / d2 : 1;
+        ny = d2 ? dy / d2 : 0;
         gap = d2 - s.R;
         if (s.inside) {
           nx = 0 - nx;
@@ -347,8 +361,8 @@ var MechEngine = (() => {
       if (gap > 0.25) continue;
       soon(gap, vn);
       if (s.hard && gap < 2e-3) impact.firm = true;
-      if (gap >= 0) {
-        s.armed = true;
+      if (gap >= 0 || past) {
+        s.armed = gap >= 0 || (!s.open && s.armed);
         if (w) s.v0 = Math.max(0, -vn);
         if (rest) s.hit = null;
         continue;
@@ -6071,7 +6085,7 @@ var MechEngine = (() => {
         };
         const one = parts.find((p2) => p2.id === part)?.mat,
           two = parts.find((p2) => p2.id === spec.other)?.mat;
-        if (one && two) {
+        if (one && two && !spec.long) {
           const r = size.get(part) ?? 0,
             r2 = size.get(spec.other) ?? 0,
             law = meeting(
@@ -6109,7 +6123,7 @@ var MechEngine = (() => {
             (b.type === "ball" ? b.props.m : b.props.Mp);
         }
         if (rolls.length) {
-          if (spec.box)
+          if (spec.box || spec.long)
             for (const j of spec.way?.turn ?? []) rolls.push([j, -R]);
           spec.rolls = rolls;
           spec.along = 1 / give;
@@ -6199,6 +6213,64 @@ var MechEngine = (() => {
               { other: b.id, way: { sign: -1, on: b.id } }
             );
       });
+      for (const o of parts) {
+        let from, long;
+        let turn = [],
+          quarter = 0,
+          c,
+          s;
+        const wide3 = o.type === "rod" ? 0.02 : o.props.c ? 0.19 : 0.1;
+        if (o.type === "rod" || o.type === "elastic") {
+          const th = angleOf.get(o.id),
+            stretch = coords.find((x) => x.part === o.id && x.slot === "r");
+          from = mountOf(o);
+          long = stretch ? sym(stretch.q) : P2(o, "l");
+          turn = [coords.indexOf(th)];
+          [c, s] = [cos(th.q), sin(th.q)];
+        } else if (o.type === "spring") {
+          const A2 = parts.find((p2) => p2.id === o.parent),
+            B = parts.find((p2) => p2.id === o.other),
+            a2 = A2 && pos.get(A2.id);
+          if (!a2 || A2.type !== "cart" || (o.other && !B)) continue;
+          const half2 = (p2) => num(p2.props.w / 2),
+            right = B || o.props.side === 1,
+            x0 = right ? add2(a2[0], half2(A2)) : num(o.props.d),
+            x1 = B
+              ? sub2(pos.get(B.id)[0], half2(B))
+              : right
+                ? num(o.props.d)
+                : sub2(a2[0], half2(A2));
+          from = [x0, a2[1]];
+          long = sub2(x1, x0);
+          quarter = 1;
+          [c, s] = [num(0), num(1)];
+        } else continue;
+        for (const b of bobs) {
+          if (b.id === o.id || under(b.id, o.id) || under(o.id, b.id)) continue;
+          const [dx, dy] = less(pos.get(b.id), from),
+            mo = o.props.m || o.props.mr,
+            m2 = mo > 0 ? (b.m * mo) / (b.m + mo) : b.m,
+            grip = o.type === "rod" ? 0.3 : 0,
+            more = { other: o.id };
+          touch(
+            b.id,
+            [add2(mul2(dx, c), mul2(dy, s)), sub2(mul2(dy, c), mul2(dx, s))],
+            b.r + wide3,
+            null,
+            m2,
+            grip,
+            0.5,
+            {
+              ...more,
+              long,
+              open: o.type === "spring",
+              way: { turn, quarter, ...(o.type !== "spring" && { on: o.id }) },
+            }
+          );
+          if (o.type !== "spring" && !bobs.some((x) => x.id === o.parent))
+            touch(b.id, [dx, dy], b.r + wide3, null, b.m, grip, 0.5, more);
+        }
+      }
       for (const b of bobs) {
         if (parts.find((p2) => p2.id === b.id)?.type !== "ball") continue;
         const here = pos.get(b.id);
@@ -7546,6 +7618,19 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       s.armed = true;
       s.hit = null;
     };
+    const longs = touch.filter((s) => s.long),
+      longOut = new Float64Array(longs.length || 1),
+      longFn = compileMany(
+        sys,
+        longs.map((s) => s.long),
+        "q,w,p,out",
+        (i) => `out[${i}]`
+      );
+    const measure = (q) => {
+      if (!longs.length) return;
+      longFn(q, q, p, longOut);
+      longs.forEach((s, i) => (s.span = longOut[i]));
+    };
     const gap = (i) =>
       gapOf(touch[i], touchOut[places[i]], touchOut[places[i] + 1]);
     const gaps = new Float64Array(touch.length),
@@ -7562,6 +7647,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
     const wake = (q, w, h) => {
       awake = null;
       if (touch.length < 4) return;
+      measure(q);
       let top = 0,
         moved = false;
       for (let i = 0; i < n; i++) {
@@ -7610,6 +7696,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       if (same) return about.pairs;
       about.q.set(q);
       about.pairs = none();
+      measure(q);
       whereFn(q, q, p, touchOut);
       for (let i = 0; i < touch.length; i++)
         if (gap(i) > 0.05) apart(touch[i]);
@@ -7678,6 +7765,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         g = held.g.fill(0);
       }
       const r = g;
+      measure(q);
       let hit = [0, 0];
       if (impact.fast && !awake) {
         whereFn(q, q, p, touchOut);
@@ -7796,6 +7884,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       m: new Float64Array(n),
       b: new Float64Array(n),
     };
+    const quiet = { on: false };
     const dyn = (q, w, MM, r) => {
       MM.fill(0);
       dynFn(q, w, p, MM, r);
@@ -7806,8 +7895,8 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         }
       if (mags.length) magnets(q, r);
       if (body.length) bodies(q, w, r);
-      if (ropeList.length) ropesF(q, w, r);
-      if (anyTouch) touchF(q, w, r);
+      if (ropeList.length && !quiet.on) ropesF(q, w, r);
+      if (anyTouch && !quiet.on) touchF(q, w, r);
       if (anyResist) resistF(q, w, r);
     };
     let whole = false;
@@ -7826,7 +7915,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
           if (!gaussian(M2, rest, z, n)) return !(ext.stuck = true);
           break;
         }
-      if (dry.length) rub2(q, w, z);
+      if (dry.length && !quiet.on) rub2(q, w, z);
       return true;
     };
     const rubbed = {
@@ -8214,14 +8303,16 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         w[s.i] = s.minus.reduce((v, j) => add(v, w[j]), ZERO);
       },
     };
-    const touchD = (q, w, g) =>
-      touchTerms(
+    const touchD = (q, w, g) => {
+      measure(Float64Array.from(q, (x) => x[0]));
+      return touchTerms(
         DA,
         contactTerms(DA, touch, touch.length ? ddTouchFn(q, q) : [], w, g),
         q,
         w,
         g
       );
+    };
     const magKD = mags.map((m2) =>
       mul(
         mul(
@@ -8408,6 +8499,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       clock,
       ext,
       setTime,
+      quiet,
       smooth,
       ddSetTime,
       ddDyn,
@@ -8875,9 +8967,15 @@ return true;`
     const J = jacobian(P2, q, w),
       n = P2.n;
     if (!J) return NaN;
-    if (!P2.smooth) return 6 * radius(J);
-    const swing = Math.sqrt(radius(J.slice(n).map((r) => r.slice(0, n))));
-    return Math.max(12 * radius(J), swing * ((swing * 60) / 72e-4) ** 0.2);
+    const lasting = (J2) => {
+      const swing = Math.sqrt(radius(J2.slice(n).map((r) => r.slice(0, n))));
+      return swing * ((swing * 60) / 72e-4) ** 0.2;
+    };
+    if (P2.smooth) return Math.max(12 * radius(J), lasting(J));
+    P2.quiet.on = true;
+    const free = jacobian(P2, q, w);
+    P2.quiet.on = false;
+    return Math.max(6 * radius(J), free ? lasting(free) : NaN);
   }
   function jacobian(P2, q, w) {
     const n = P2.n,

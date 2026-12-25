@@ -272,6 +272,8 @@ export interface Program {
   }[];
   /** forgets which surfaces hold and which slide: they are looked at anew */
   loosen(): void;
+  /** on: the accelerations as they would be without contacts, ropes and dry friction */
+  quiet: { on: boolean };
   /** no contact, rope or friction in it: its forces hang on q, w and t alone */
   smooth: boolean;
   setTime(t: number): void;
@@ -893,6 +895,20 @@ export function program(sys: System): Program {
     s.armed = true;
     s.hit = null;
   };
+  // the bars and coils among them, and how long each is
+  const longs = touch.filter((s) => s.long),
+    longOut = new Float64Array(longs.length || 1),
+    longFn = compileMany(
+      sys,
+      longs.map((s) => s.long!),
+      "q,w,p,out",
+      (i) => `out[${i}]`
+    );
+  const measure = (q: Float64Array) => {
+    if (!longs.length) return;
+    longFn(q, q, p, longOut);
+    longs.forEach((s, i) => (s.span = longOut[i]));
+  };
   const gap = (i: number) =>
     gapOf(touch[i], touchOut[places[i]], touchOut[places[i] + 1]);
   const gaps = new Float64Array(touch.length),
@@ -918,6 +934,7 @@ export function program(sys: System): Program {
   const wake = (q: Float64Array, w: Float64Array, h: number) => {
     awake = null;
     if (touch.length < 4) return;
+    measure(q);
     let top = 0,
       moved = false;
     for (let i = 0; i < n; i++) {
@@ -967,6 +984,7 @@ export function program(sys: System): Program {
     if (same) return about.pairs;
     about.q.set(q);
     about.pairs = none();
+    measure(q);
     whereFn(q, q, p, touchOut);
     for (let i = 0; i < touch.length; i++)
       if (gap(i) > 0.05) apart(touch[i]);
@@ -1051,6 +1069,7 @@ export function program(sys: System): Program {
       g = held.g.fill(0);
     }
     const r = g as unknown as number[] | null;
+    measure(q);
     let hit: [number, number] = [0, 0];
     if (impact.fast && !awake) {
       whereFn(q, q, p, touchOut);
@@ -1179,6 +1198,7 @@ export function program(sys: System): Program {
     m: new Float64Array(n),
     b: new Float64Array(n),
   };
+  const quiet = { on: false };
   const dyn = (
     q: Float64Array,
     w: Float64Array,
@@ -1194,8 +1214,8 @@ export function program(sys: System): Program {
       }
     if (mags.length) magnets(q, r);
     if (body.length) bodies(q, w, r);
-    if (ropeList.length) ropesF(q, w, r);
-    if (anyTouch) touchF(q, w, r);
+    if (ropeList.length && !quiet.on) ropesF(q, w, r);
+    if (anyTouch && !quiet.on) touchF(q, w, r);
     if (anyResist) resistF(q, w, r);
   };
   // M z = −b with the M last factored: by its triangle, or whole where that could not be had
@@ -1215,7 +1235,7 @@ export function program(sys: System): Program {
         if (!gaussian(M, rest, z, n)) return !(ext.stuck = true);
         break;
       }
-    if (dry.length) rub(q, w, z);
+    if (dry.length && !quiet.on) rub(q, w, z);
     return true;
   };
 
@@ -1647,14 +1667,16 @@ export function program(sys: System): Program {
       w[s.i] = s.minus.reduce((v, j) => D.add(v, w[j]), D.ZERO);
     },
   };
-  const touchD = (q: DD[], w: DD[] | null, g: DD[] | null) =>
-    touchTerms(
+  const touchD = (q: DD[], w: DD[] | null, g: DD[] | null) => {
+    measure(Float64Array.from(q, (x) => x[0]));
+    return touchTerms(
       DA,
       contactTerms(DA, touch, touch.length ? ddTouchFn(q, q) : [], w, g),
       q,
       w,
       g
     );
+  };
   const magKD = mags.map((m) =>
     D.mul(
       D.mul(
@@ -1846,6 +1868,7 @@ export function program(sys: System): Program {
     clock,
     ext,
     setTime,
+    quiet,
     smooth,
     ddSetTime,
     ddDyn,

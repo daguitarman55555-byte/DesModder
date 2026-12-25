@@ -12,7 +12,8 @@ const CircuitNotes = (() => {
     quick = null,
     asked = 0,
     of = null;
-  const name = (c) => Circuit.PARTS[c.type].name.toLowerCase();
+  const name = (c) =>
+    (Vacuum.called(c) ?? Circuit.PARTS[c.type].name).toLowerCase();
   /** every step: how long has a source lost all its voltage inside itself? */
   function step(h) {
     const B = ckt.board;

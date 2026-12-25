@@ -40,6 +40,10 @@ its error; the floor pushes and rubs by impulses. The energy given, lost and lef
     node check-equations.mjs
     node check-machine.mjs engine   # or cart, planets, walker
 
+A film of a machine being made and run, with this folder's parent served:
+
+    node record.cjs http://localhost:8850/ out.mp4 engine 9 [a CAD file]
+
 ## What it does not do yet
 
 - Parts touch only the floor. Two parts that are not joined pass through each other.

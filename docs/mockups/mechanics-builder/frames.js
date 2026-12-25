@@ -2181,6 +2181,9 @@ const Frames = (() => {
     const all = new Set(list);
     for (const c of list)
       if (STICK.has(c.type)) for (const e of ends(c)) if (e) all.add(e);
+    // what stands in a vacuum chamber goes with it
+    for (const c of list)
+      if (Vacuum.has(c)) for (const x of Vacuum.contents(c)) all.add(x);
     return [...all].filter((c) => !STICK.has(c.type));
   };
   const cranks = () =>

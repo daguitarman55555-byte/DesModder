@@ -766,7 +766,7 @@ const Ease = (() => {
     };
     return true;
   }
-  function paste(m) {
+  function paste(m, exactly) {
     if (!clip) return toast("Nothing was copied yet.");
     const s = sheet(),
       as = new Map(),
@@ -782,6 +782,18 @@ const Ease = (() => {
       made.push({ ...c, id, x: c.x + dx, y: c.y + dy, props: { ...c.props } });
     }
     s.comps.push(...made);
+    // robots stay on their floor: Robots.beside finds them room there
+    if (!exactly && !made.some(Robots.isPiece)) {
+      const [x, y] = Arrange.clear(
+        new Set(made.map((c) => c.id)),
+        [0, 0],
+        ckt.u / 2
+      );
+      for (const c of made) {
+        c.x += x;
+        c.y += y;
+      }
+    }
     Robots.beside(made);
     for (const [a, b, ...f] of clip.wires)
       s.wires.push([[as.get(a[0]), a[1]], [as.get(b[0]), b[1]], ...f]);
@@ -810,9 +822,29 @@ const Ease = (() => {
       from = Move.clip.c,
       by = m ? [m.x - from[0], m.y - from[1]] : [2 * ckt.u, -2 * ckt.u],
       step = by.map(snap);
-    paste({ x: c.x + step[0], y: c.y + step[1] });
+    // both are put in first, then moved together to where they are free
+    paste({ x: c.x + step[0], y: c.y + step[1] }, true);
     const sel = ckt.sel;
-    Move.paste([from[0] + step[0], from[1] + step[1]]);
+    Move.paste([from[0] + step[0], from[1] + step[1]], true);
+    const ids = new Set([...sel, ...Move.as.values()]),
+      [x, y] = Arrange.clear(ids, [0, 0], ckt.u / 2);
+    if (
+      (x || y) &&
+      !ckt.comps.some((k) => sel.has(k.id) && Robots.isPiece(k))
+    ) {
+      for (const k of ckt.comps)
+        if (sel.has(k.id)) {
+          k.x += x;
+          k.y += y;
+        }
+      for (const id of Move.as.values()) {
+        const p = byId(id);
+        if (!p.parent || Move.walled(p)) Move.shift(p, x, y);
+      }
+      saveState();
+      rebuild();
+      takeSnapshot();
+    }
     ckt.sel = sel;
     // a motor that turned a copied machine turns the copy
     let linked = false;
@@ -1130,7 +1162,7 @@ const Ease = (() => {
   $("graph").append(tip);
   let over = null;
   function describe(c) {
-    const out = [Circuit.PARTS[c.type].name],
+    const out = [Vacuum.called(c) ?? Circuit.PARTS[c.type].name],
       b = ckt.board && ckt.at?.get(prefix() + c.id);
     if (c.type === "chip") out[0] = c.props.def.name;
     if (b?.n && Circuit.pinsOf(c).length === 2) {
@@ -1165,7 +1197,7 @@ const Ease = (() => {
     try {
       text = describe(c);
     } catch {
-      text = Circuit.PARTS[c.type].name;
+      text = Vacuum.called(c) ?? Circuit.PARTS[c.type].name;
     }
     if (tip.textContent !== text) tip.textContent = text;
     const r = $("graph").getBoundingClientRect();

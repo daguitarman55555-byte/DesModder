@@ -39,6 +39,17 @@ const Meet = (() => {
       }
     return out;
   }
+  /** a chamber's wall has two faces, and a lid */
+  const shell = (B) =>
+    [0, B.thick].flatMap((t) => {
+      const [a, b, d, e] = [B.x0 - t, B.y0 - t, B.x0 + B.W + t, B.y0 + B.H + t];
+      return [
+        [a, b, d, b],
+        [d, b, d, e],
+        [d, e, a, e],
+        [a, e, a, b],
+      ];
+    });
   const box = (V) => [
     // its walls, from the rim down, along the floor and up again
     [V.x0, V.y0 + V.H, V.x0, V.y0],
@@ -49,7 +60,8 @@ const Meet = (() => {
   function floors() {
     const out = [],
       side = (nx, ny, d, lo, hi) =>
-        out.push({ nx, ny, d, lo, hi, mu: 0.4, thick: 0.004 });
+        out.push({ nx, ny, d, lo, hi, mu: 0.4, thick });
+    let thick = 0.004;
     for (const c of ckt.comps) {
       if (c.type !== "tub" && c.type !== "wtank") continue;
       const u = ckt.u,
@@ -64,11 +76,39 @@ const Meet = (() => {
         side(-1, 0, -x, y0, y0 + H);
       }
     }
+    for (const B of Vacuum.walls()) {
+      thick = B.thick / 2;
+      const [a, b, d, e] = [B.x0, B.y0, B.x0 + B.W, B.y0 + B.H],
+        w = B.thick;
+      // from within
+      side(0, 1, b, a, d);
+      side(0, -1, -e, -d, -a);
+      side(1, 0, a, -e, -b);
+      side(-1, 0, -d, b, e);
+      // and from without
+      side(0, -1, w - b, -d - w, w - a);
+      side(0, 1, e + w, a - w, d + w);
+      side(-1, 0, w - a, b - w, e + w);
+      side(1, 0, d + w, -e - w, w - b);
+    }
     return out;
   }
   /** the same walls for robots: thin boxes */
-  const slabs = () =>
-    ckt.comps
+  const slabs = () => [
+    ...Vacuum.walls().flatMap(({ x0, y0, W, H, thick: w }) =>
+      [
+        [x0 - w, y0 - w, x0 + W + w, y0],
+        [x0 - w, y0 + H, x0 + W + w, y0 + H + w],
+        [x0 - w, y0, x0, y0 + H],
+        [x0 + W, y0, x0 + W + w, y0 + H],
+      ].map(([a, b, d, e]) => [
+        [a, b],
+        [d, b],
+        [d, e],
+        [a, e],
+      ])
+    ),
+    ...ckt.comps
       .filter((c) => c.type === "tub" || c.type === "wtank")
       .flatMap((c) => {
         const u = ckt.u,
@@ -87,7 +127,8 @@ const Meet = (() => {
           slab(-w - t, -h, -w, h),
           slab(w, -h, w + t, h),
         ];
-      });
+      }),
+  ];
 
   // ---------------------------------------------------------------- the air at a place
   const tunnels = () => ckt.comps.filter((c) => c.type === "tunnel");
@@ -274,6 +315,7 @@ const Meet = (() => {
         // what the rubbing takes ends as heat in the liquid
         if (still) still(h * k * (a[0] ** 2 + a[1] ** 2));
       };
+    let thin = 1; // the air round it, of the air of the board
     for (const V of all) {
       if (
         x + r < V.x0 - 0.5 ||
@@ -283,13 +325,21 @@ const Meet = (() => {
       )
         continue;
       const inside = x > V.x0 && x < V.x0 + V.W && y > V.y0;
+      if (V.air < 1 && inside && y < V.y0 + V.H) {
+        // the air that is not there does not lift it, nor has it to be sped up with it (half of it is)
+        thin = V.air;
+        if (b.Va) {
+          if (!v) start();
+          kick(0, -h * (1 - thin) * 1.5 * env.air * b.Va * g, 0);
+        }
+      }
       if (inside && V.level > 0 && y - r < V.top) {
         const part = sunk(r, V.top - y + r) / ((4 / 3) * PI * r ** 3);
         V.S.next = (V.S.next ?? 0) + part * b.V;
         fluid(V.rho, V.eta, part, [0, 0], (J) => (V.heat = (V.heat ?? 0) + J));
       }
       if (!env.collide) continue;
-      for (const [ax, ay, bx, by] of box(V)) {
+      for (const [ax, ay, bx, by] of V.air === undefined ? box(V) : shell(V)) {
         const dx = bx - ax,
           dy = by - ay,
           t = max(
@@ -312,7 +362,7 @@ const Meet = (() => {
         const give = R[0] * i * i + 2 * R[1] * i * j + R[2] * j * j;
         if (!(give > 1e-12)) continue;
         const slow = -vn < 0.1 + 2 * abs(g) * h,
-          law = MT.meeting(b.mat ?? "steel", "glass", 1 / give, r),
+          law = MT.meeting(b.mat ?? "steel", V.mat ?? "glass", 1 / give, r),
           // out of it again at no more than 0.5 m/s, if it was put there
           to = slow
             ? min(0.5, max(0, -gap - 1e-4) / h, (0.2 * max(0, -gap)) / h) -
@@ -345,7 +395,7 @@ const Meet = (() => {
     b.last = wet ? v : null;
     if (b.air) {
       // the board's air blows on what is out of the water, as it blows at that place
-      b.air.share = max(0, 1 - wet);
+      b.air.share = thin * max(0, 1 - wet);
       b.air.gust = Room.flow(x, y);
     }
   }
@@ -359,7 +409,7 @@ const Meet = (() => {
     const dt = owe;
     owe = 0;
     if (!ready.on && !sys.air.length) return;
-    for (const b of list()) one(b, dt, ready.all, ready.tubes);
+    for (const b of list()) one(b, dt, ready.met, ready.tubes);
     for (const V of ready.all) settle(V, 0);
   }
   /** how far the liquid has risen: by what is in it */
@@ -407,7 +457,7 @@ const Meet = (() => {
       S.owe = 0;
     }
   }
-  const ready = { on: false, all: [], tubes: [] };
+  const ready = { on: false, all: [], met: [], tubes: [] };
   /** at the start of a frame: what there is to meet */
   let clock = 0;
   function look() {
@@ -416,7 +466,8 @@ const Meet = (() => {
     clock = t;
     ready.all = vessels();
     ready.tubes = tunnels();
-    ready.on = ready.all.length + ready.tubes.length > 0;
+    ready.met = [...ready.all, ...Vacuum.walls()];
+    ready.on = ready.met.length + ready.tubes.length > 0;
   }
 
   // ---------------------------------------------------------------- robots, crates and loose balls
@@ -754,6 +805,9 @@ const Meet = (() => {
     floors,
     slabs,
     vessels,
+    push,
+    /** the machines' balls, bobs and blocks with where they are */
+    balls: () => (N.n ? list().map((b) => ({ b, at: placeOf(b) })) : []),
     tubAt,
     sunk,
   };

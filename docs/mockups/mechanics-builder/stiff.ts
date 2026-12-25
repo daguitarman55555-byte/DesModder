@@ -15,15 +15,22 @@ export function fastest(P: Program, q: Float64Array, w: Float64Array) {
  * z = ωh keeps 1 − z⁶/72 of its energy a step, so over a time T it loses ωT z⁵/72 of it: steps that
  * lose no more than one part in 10⁴ a minute follow. A speed that friction eats is gone long
  * before that matters: twelve steps in its time 1/ρ. The springs of ropes and contacts are damped
- * themselves, so a machine that has them needs six of its fastest. NaN where no acceleration can be found.
+ * themselves, so where they act six steps in the time of the fastest do; the springs and swings that
+ * are there besides are asked for on their own. NaN where no acceleration can be found.
  */
 export function stepsFor(P: Program, q: Float64Array, w: Float64Array) {
   const J = jacobian(P, q, w),
     n = P.n;
   if (!J) return NaN;
-  if (!P.smooth) return 6 * radius(J);
-  const swing = Math.sqrt(radius(J.slice(n).map((r) => r.slice(0, n))));
-  return Math.max(12 * radius(J), swing * ((swing * 60) / 72e-4) ** 0.2);
+  const lasting = (J: Float64Array[]) => {
+    const swing = Math.sqrt(radius(J.slice(n).map((r) => r.slice(0, n))));
+    return swing * ((swing * 60) / 72e-4) ** 0.2;
+  };
+  if (P.smooth) return Math.max(12 * radius(J), lasting(J));
+  P.quiet.on = true;
+  const free = jacobian(P, q, w);
+  P.quiet.on = false;
+  return Math.max(6 * radius(J), free ? lasting(free) : NaN);
 }
 
 function jacobian(P: Program, q: Float64Array, w: Float64Array) {

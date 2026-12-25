@@ -1,22 +1,26 @@
 /*
- * A vacuum chamber on the plane. Ions fly only where there is hardly any air, and far too fast to
- * see, so the chamber brings a pump and a slow clock. Everything else is the same plane:
+ * Beams of charges, and the vacuum they need. A source, a magnet, a pair of plates and a screen are
+ * parts of the plane like any other (type "bm"): each is chosen, moved, copied and thrown away by
+ * itself, and stands wherever it is put. How far a charge gets is a matter of the air at that place:
  *
- * - its pressure is what the pump keeps, or the room's when it is open; gas turns, slows and stops a beam;
- * - magnetic fields from outside go through its walls, electric ones only if they are of glass: steel
- *   leads its charges to where they cancel them (Faraday's cage);
- * - light goes through glass and stops at steel;
+ * - on the open plane that is the room's air, in which a beam is over at once. On the Moon it flies;
+ * - a vacuum chamber is a closed box with a pump. Its walls are solid: balls, bars and robots stop at
+ *   them, and in it nothing is blown along, slowed or lifted by air that is not there;
+ * - its pressure follows V dP/dt = −S (P − P_pump), and C (P_room − P) once it is open;
+ * - magnetic fields go through its walls, electric ones only if they are of glass: steel leads its
+ *   charges to where they cancel them (Faraday's cage); light goes through glass and stops at steel;
  * - what a beam brings warms the walls, and they warm the room; steel that is hit too hard melts;
+ * - what stands in the way of a beam stops it and is pushed by it;
  * - a coil's current makes the field of its magnets (links.js), and what lands on its screens is a current.
  *
  * It is 40 cm wide (or as wide as it is set), only drawn larger: see mutual.js.
  *
- * What moves in it is the beam engine of the scale-levels page (sandbox/beam.js), which has no
- * chamber of its own any more: each chamber here is one copy of that engine with its own things.
- * What stands in a chamber is kept as text in the part, so undo, copies and files carry it.
+ * The laws are those of the scale-levels page (sandbox/beam.js). Each place, a chamber or the open
+ * plane, is one copy of that engine with the parts that stand in it.
  */
 const Vacuum = (() => {
   const BOX = [16, 10], // half width and height, in grid steps
+    WIDE = 0.32, // its wall
     LID = 1.6; // the strip at the top: its name, and where it is taken hold of
   // [key, name, what it does, colour]: the engine's own list, needed before its page has loaded
   const ITEMS = {
@@ -188,8 +192,11 @@ const Vacuum = (() => {
     "Ions held by a swinging field (Paul trap)",
     "Carbon and gold foils side by side",
   ];
-  const runs = new Map(); // id of a chamber → its running engine
-  const has = (c) => c.type === "vacuum";
+  const runs = new Map(), // id of a chamber → its running engine; "" is the open plane
+    kin = new Map(); // id of a part of a beam → {f: what the engine knows it as, text, rel, home}
+  const has = (c) => c.type === "vacuum",
+    isPart = (c) => c.type === "bm",
+    size = [2 * BOX[0], 2 * BOX[1] - LID]; // of the space in it, in grid steps
   const engine = () => {
     const L = levelsNow() ?? window.levelSB?.(true);
     return L?.beam ?? null;
@@ -205,14 +212,26 @@ const Vacuum = (() => {
     LOSES = [6, 0.6 * 0.3 * 5.670374419e-8]; // W/K to the air from 0.6 m², W/K⁴ as light
   const wallOf = (c) => WALL[c.props.wall] ?? WALL.steel,
     glass = (c) => wallOf(c) === WALL.glass;
+  const DEEP = 0.25, // m into the page
+    PUMP = 60; // L/s
+  /** m³ in it, and what flows through its open door for each Pa: 116 m/s for the air of a room */
+  const holds = (run) => (run.view ** 2 * size[1] * DEEP) / size[0],
+    door = (run) => 116 * run.view * DEEP * 0.5;
   /** its pressure, temperature and heat go on by dt, and its beam is told what surrounds it */
   function stand(c, run, dt) {
-    const room = Room.temp(c.x, c.y),
-      open = c.props.open || run.hole;
+    const room = Room.temp(run.at.x, run.at.y),
+      J = run.warmth;
+    run.warmth = 0;
+    if (!c) {
+      // the open plane: the air is the room's, and so is the heat
+      run.T = room;
+      run.P = Room.press();
+      if (J > 0) Room.give(run.at.x, run.at.y, J);
+      return feels(null, run);
+    }
+    const open = c.props.open || run.hole;
     run.T ??= room;
     // the beam's heat, then what the wall gives the room
-    const J = run.warmth;
-    run.warmth = 0;
     if (dt > 0) {
       run.watts =
         (run.watts ?? 0) + (J / dt - (run.watts ?? 0)) * Math.min(1, dt / 0.5);
@@ -234,99 +253,124 @@ const Vacuum = (() => {
         run.hole = true;
       }
     }
-    // a pump and a leak, or an open door: the pressure goes to where they balance
+    // V dP/dt = −S (P − P_pump), or C (P_room − P) when it is open and the pump is off
     const to = open
-      ? Room.press()
-      : Math.min(c.props.P ?? PUMPED, Room.press());
-    run.P = to + ((run.P ?? to) - to) * Math.exp(-dt / 0.4);
+        ? Room.press()
+        : Math.min(c.props.P ?? PUMPED, Room.press()),
+      rate = (open ? door(run) : (c.props.S ?? PUMP) * 1e-3) / holds(run);
+    run.P = to + ((run.P ?? to) - to) * Math.exp(-dt * rate);
+    feels(c, run);
+  }
+  /** the gas and the fields at a place */
+  function feels(c, run) {
     // P = nkT; the density follows from the molar mass of air
     const n = run.P / (1.380649e-23 * run.T);
     run.gas = n > 0 ? { n, rho: (n * 28.965) / 6.02214076e26 / 1e3 } : null;
     const S = Fields.sources(c),
-      wall = glass(c);
+      lets = !c || glass(c), // electric fields too
+      { x: X, y: Y } = run.at,
+      // around a chamber its true size counts; on the open plane a thing is where it stands
+      k = c ? 1 : ckt.u / perStep(run);
     if (
       S.even.some(Boolean) ||
       S.coils ||
       [S.charges, S.magnets, S.ends].some((l) => l.length)
     ) {
-      const at = Fields.sum(S, c.x, c.y);
+      const at = Fields.sum(S, X, Y);
       run.beside = Math.hypot(at[2], at[3]);
-      const E = wall && Math.hypot(at[0], at[1]) > 0.1, // what bends no beam that could be seen is left out
+      const E = lets && Math.hypot(at[0], at[1]) > 0.1, // what bends no beam that could be seen is left out
         B = Math.abs(at[4]) > 1e-8;
       run.outside =
         E || B
           ? Object.assign(
               (x, y) => {
-                const o = Fields.sum(S, c.x + x, c.y + y);
-                return wall ? [o[4], o[0], o[1]] : [o[4], 0, 0];
+                const o = Fields.sum(S, X + k * x, Y + k * y);
+                return lets ? [o[4], o[0], o[1]] : [o[4], 0, 0];
               },
               { E, B }
             )
           : null;
-      run.shut = !wall && Math.hypot(at[0], at[1]);
+      run.shut = !lets && Math.hypot(at[0], at[1]);
     } else run.outside = run.beside = run.shut = null;
   }
-  /** what in it makes a field outside: charges through glass only, magnets through either */
-  function sources(c) {
-    const run = runs.get(c.id),
-      out = { charges: [], ends: [] };
-    for (const f of run?.things ?? [])
-      if (f.k === "charge" && glass(c))
-        out.charges.push([c.x + f.x, c.y + f.y, f.Q]);
-      else if (f.k === "dipole") out.ends.push([c.x + f.x, c.y + f.y, f.mz]);
+  /**
+   * What a part of a beam makes outside its own place `but` (a chamber, or null for the open plane):
+   * charges through glass only, magnets through either.
+   */
+  function sources(c, but) {
+    const out = { charges: [], ends: [] },
+      f = isPart(c) && kin.get(c.id)?.f;
+    if (!f || (f.k !== "charge" && f.k !== "dipole")) return out;
+    const home = homeOf(c);
+    if (home === but) return out;
+    const at = home ? [home.x + f.x, home.y + f.y] : [c.x, c.y];
+    if (f.k === "dipole") out.ends.push([...at, f.mz]);
+    else if (!home || glass(home)) out.charges.push([...at, f.Q]);
     return out;
   }
-  /** what light meets: the walls, and what stands inside. Places on the plane as they are drawn */
+  /** what light meets: the walls of a chamber */
   function meets(c) {
     const [hx, hy] = BOX.map((x) => x * ckt.u),
-      w = 0.32 * ckt.u,
-      run = runs.get(c.id),
-      out = {
-        glass: glass(c),
-        panes: [
-          [-hx - w, -hy, -hx, hy],
-          [hx, -hy, hx + w, hy],
-          [-hx - w, hy, hx + w, hy + w],
-          [-hx - w, -hy - w, hx + w, -hy],
-        ],
-        stops: [],
-      };
-    if (run) {
-      const k = ckt.u / perStep(run),
-        y0 = (LID / 2) * ckt.u;
-      for (const f of run.things) {
-        if (f.x1 === undefined) continue;
-        const a = [k * f.x1, k * f.y1 - y0],
-          b = [k * f.x2, k * f.y2 - y0];
-        if (f.k !== "slit") out.stops.push([...a, ...b]);
-        else {
-          const g = (k * f.gap) / 2,
-            l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1,
-            [u, v] = [(b[0] - a[0]) / l, (b[1] - a[1]) / l],
-            [x, y] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-          out.stops.push(
-            [...a, x - g * u, y - g * v],
-            [x + g * u, y + g * v, ...b]
-          );
-        }
-      }
-    }
-    return out;
+      w = WIDE * ckt.u;
+    return {
+      glass: glass(c),
+      panes: [
+        [-hx - w, -hy, -hx, hy],
+        [hx, -hy, hx + w, hy],
+        [-hx - w, hy, hx + w, hy + w],
+        [-hx - w, -hy - w, hx + w, -hy],
+      ],
+    };
   }
+  /** and the screens, walls and foils, wherever they stand: pieces of a line from the part's middle */
+  function stops(c) {
+    const K = kin.get(c.id),
+      f = K?.f;
+    if (f?.x1 === undefined) return [];
+    const k = ckt.u / scaleAt(homeOf(c)),
+      a = [k * K.rel[0], k * K.rel[1]],
+      b = [k * K.rel[2], k * K.rel[3]];
+    if (f.k !== "slit") return [[...a, ...b]];
+    const g = (k * f.gap) / 2,
+      l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1,
+      [u, v] = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+    return [
+      [...a, -g * u, -g * v],
+      [g * u, g * v, ...b],
+    ];
+  }
+  /** the walls for all that moves on the plane: {x0, y0, W, H} of the space in it, and how thick */
+  const walls = () =>
+    chambers().map((c) => {
+      const run = runs.get(c.id),
+        out = Room.press();
+      return {
+        c,
+        x0: c.x - BOX[0] * ckt.u,
+        y0: c.y - BOX[1] * ckt.u,
+        W: 2 * BOX[0] * ckt.u,
+        H: 2 * BOX[1] * ckt.u,
+        thick: WIDE * ckt.u,
+        mat: glass(c) ? "glass" : "steel",
+        // the air in it, of that around it
+        air: out > 0 ? Math.min(1, (run?.P ?? c.props.P ?? PUMPED) / out) : 0,
+      };
+    });
   /** a copy of the engine that shares its laws and nothing else */
-  function fresh(base) {
+  function fresh(base, at) {
     return Object.assign(Object.create(base), {
       o: JSON.parse(base.o0),
       parts: [],
       things: [],
-      start: [], // particles put in by hand, as they were then
       view: 0.4,
       t: 0,
       ms: 6,
       pace: 1,
       slice: 0,
       // it is a steel box: what reaches a wall stays there (in widths of the chamber)
-      walls: [0.5, (BOX[1] - LID / 2) / (2 * BOX[0])],
+      walls: at ? [0.5, size[1] / size[0] / 2] : undefined,
+      at: at ?? { x: 0, y: 0 },
+      hitThings,
       cost: 0,
       nstep: 0,
       decays: 0,
@@ -355,15 +399,278 @@ const Vacuum = (() => {
     }
   }
   const lean = ({ sp, x, y, px, py, w }) => ({ sp, x, y, px, py, w });
-  const text = (run) =>
-    JSON.stringify({
-      view: run.view,
-      o: run.o,
-      things: run.things.map(({ hits, n, big, acc, ...f }) =>
-        hits ? { ...f, hits: [] } : f
-      ),
-      start: run.start,
-    });
+  /** a thing as text, without where it is and what has happened to it */
+  function text(f) {
+    const { x, y, x1, y1, x2, y2, hits, n, big, acc, ...own } = f,
+      at = x1 === undefined ? null : [(x1 + x2) / 2, (y1 + y2) / 2];
+    if (at)
+      own.rel = [x1 - at[0], y1 - at[1], x2 - at[0], y2 - at[1]].map(
+        (v) => +v.toPrecision(12)
+      );
+    return JSON.stringify(own);
+  }
+  /** a thing from its text; null if the engine could not fly it */
+  function read(t, base) {
+    let f = null;
+    try {
+      f = JSON.parse(t);
+    } catch {
+      // nothing that could be read
+    }
+    const ok = Number.isFinite,
+      flies = (q) => base.chargeOf(q.sp) !== 0;
+    if (!f || typeof f.k !== "string") return null;
+    if (f.rel && !(f.rel.length === 4 && f.rel.every(ok))) return null;
+    if (f.k === "gun" && !(flies(f) && [f.KE, f.rate, f.ang].every(ok)))
+      return null;
+    if (
+      f.k === "bunch" &&
+      !(
+        Array.isArray(f.list) &&
+        f.list.every((q) => flies(q) && [q.x, q.y, q.px, q.py].every(ok))
+      )
+    )
+      return null;
+    return f;
+  }
+  function dataOf(c) {
+    try {
+      return JSON.parse(c.props.inside) ?? {};
+    } catch {
+      return {};
+    }
+  }
+  /** the view and the clock of a chamber are kept in its part */
+  const settle = (c, run) =>
+    (c.props.inside = JSON.stringify({ view: run.view, o: run.o }));
+
+  // ---------------------------------------------------------------- which place is it in
+  const homes = () => (ckt.path.length ? [] : chambers());
+  const within = (c, m) =>
+    Math.abs(m.x - c.x) <= BOX[0] * ckt.u &&
+    m.y >= c.y - BOX[1] * ckt.u &&
+    m.y <= c.y + (BOX[1] - LID) * ckt.u;
+  /** the chamber a part stands in; null: the open plane */
+  const homeOf = (c) => chambers().find((x) => within(x, c)) ?? null;
+  const contents = (c) => ckt.comps.filter((x) => isPart(x) && homeOf(x) === c);
+  /** metres in a grid step of a place */
+  const scaleAt = (home) => {
+    const v = home && (runs.get(home.id)?.view ?? dataOf(home).view);
+    return (v > 0 ? v : 0.4) / size[0];
+  };
+  const partOf = (f, at, home) => {
+    const k = scaleAt(home) / ckt.u,
+      x = f.x ?? (f.x1 + f.x2) / 2,
+      y = f.y ?? (f.y1 + f.y2) / 2,
+      c = {
+        id: "c" + ckt.next++,
+        type: "bm",
+        x: at.x + x / k,
+        y: at.y + (y - (home ? (LID / 2) * scaleAt(home) : 0)) / k,
+        r: 0,
+        props: { f: text(f) },
+      };
+    ckt.comps.push(c);
+    return c;
+  };
+  /** particles put in by hand are one part: where each was, and how fast */
+  const bunch = (list) => {
+    const x = list.reduce((s, q) => s + q.x, 0) / list.length,
+      y = list.reduce((s, q) => s + q.y, 0) / list.length;
+    return {
+      k: "bunch",
+      x,
+      y,
+      list: list.map((q) => ({ ...lean(q), x: q.x - x, y: q.y - y })),
+    };
+  };
+  /** a file from when a chamber kept its things to itself, or an example: they become parts */
+  function unpack(c, d) {
+    const f = [...(d.things ?? [])].filter(
+      (q) =>
+        q &&
+        (q.x1 === undefined
+          ? Number.isFinite(q.x) && Number.isFinite(q.y)
+          : [q.x1, q.y1, q.x2, q.y2].every(Number.isFinite))
+    );
+    if (d.start?.length) f.push(bunch(d.start));
+    for (const q of f) partOf(q, c, c);
+    return f.length === (d.things?.length ?? 0) + (d.start?.length ? 1 : 0);
+  }
+  /** the running engine of a chamber, or of the open plane (null); null while its page still loads */
+  function of(c) {
+    const id = c?.id ?? "";
+    let run = runs.get(id);
+    if (run && !c) return run;
+    if (run && !c.props.want && run.key === c.props.inside) {
+      run.at = c;
+      return run;
+    }
+    const base = engine();
+    if (!base?.o0) return null;
+    if (!run) {
+      run = fresh(base, c);
+      runs.set(id, run);
+    }
+    if (!c) return run;
+    run.at = c;
+    if (c.props.want) {
+      const f = base.presets.find((p) => p[0] === c.props.want)?.[1];
+      delete c.props.want;
+      if (f) {
+        const old = new Set(contents(c)),
+          m = made(base, run, f);
+        ckt.comps = ckt.comps.filter((x) => !old.has(x));
+        run.view = m.view;
+        run.parts = [];
+        settle(c, run);
+        unpack(c, { things: m.things, start: m.parts.map(lean) });
+      }
+    } else {
+      const d = dataOf(c);
+      run.view = d.view > 0 ? d.view : 0.4;
+      for (const k in base.o)
+        if (
+          typeof d.o?.[k] === typeof base.o[k] &&
+          (k !== "warp" || d.o[k] > 0)
+        )
+          run.o[k] = d.o[k];
+      if (d.things || d.start || (c.props.inside && !d.o)) {
+        settle(c, run);
+        if (!unpack(c, d) || !d.o)
+          toast(
+            "Something in this vacuum chamber was damaged and is left out."
+          );
+      }
+    }
+    settle(c, run);
+    run.key = c.props.inside;
+    return run;
+  }
+  /** every part of a beam is given to the engine of the place it stands in */
+  function gather() {
+    const all = ckt.comps.filter(isPart),
+      cs = chambers(),
+      lists = new Map();
+    for (const id of runs.keys())
+      if (id && !cs.some((c) => c.id === id)) runs.delete(id);
+    // chambers first: an old file or an example puts its parts on the plane
+    for (const c of cs) if (!of(c)) return false;
+    if (!all.length && !cs.length) {
+      kin.clear();
+      runs.clear();
+      return false;
+    }
+    const base = engine();
+    if (!base?.o0) return false;
+    const here = new Set();
+    for (const c of ckt.comps.filter(isPart)) {
+      here.add(c.id);
+      let K = kin.get(c.id);
+      if (!K || K.text !== c.props.f) {
+        const f = read(c.props.f, base);
+        if (!f) {
+          ckt.comps = ckt.comps.filter((x) => x !== c);
+          toast("A damaged part of a beam is left out.");
+          continue;
+        }
+        const { rel, ...own } = f;
+        // the same thing with other values keeps what it has counted
+        const was = K?.f.k === f.k ? K.f : null;
+        if (!was) Object.assign(own, own.k === "gun" ? { acc: 0 } : null);
+        if (rel && !was?.hits) Object.assign(own, { hits: [], n: 0, big: 0 });
+        K = { ...K, f: Object.assign(was ?? {}, own), rel, text: c.props.f };
+        kin.set(c.id, K);
+        K.new = true;
+      }
+      if (c.r) spin(c, K);
+      const home = homeOf(c),
+        run = of(home),
+        id = home?.id ?? "";
+      if (!run) return false;
+      if (!home && !lists.has("") && !run.things.length)
+        // the open plane is measured from the first thing that stands on it
+        run.at = { x: c.x, y: c.y };
+      const [x, y] = into(home, run, c),
+        f = K.f;
+      if (K.rel) {
+        f.x1 = x + K.rel[0];
+        f.y1 = y + K.rel[1];
+        f.x2 = x + K.rel[2];
+        f.y2 = y + K.rel[3];
+      } else {
+        const far = Math.hypot(x - f.x, y - f.y);
+        if (
+          f.k === "bunch" &&
+          (K.new || K.home !== id || far > 1e-6 * run.view)
+        ) {
+          for (const r of runs.values())
+            r.parts = r.parts.filter((p) => p.of !== c.id);
+          Object.assign(f, { x, y });
+          sow(run, c.id, f);
+        }
+        f.x = x;
+        f.y = y;
+      }
+      K.home = id;
+      K.new = false;
+      if (!lists.has(id)) lists.set(id, []);
+      if (f.k !== "bunch") lists.get(id).push(f);
+    }
+    for (const id of kin.keys())
+      if (!here.has(id)) {
+        for (const r of runs.values())
+          r.parts = r.parts.filter((p) => p.of !== id);
+        kin.delete(id);
+      }
+    const one = ckt.sel.size === 1 && kin.get([...ckt.sel][0])?.f;
+    for (const [id, run] of runs) {
+      run.things = lists.get(id) ?? [];
+      run.sel = run.things.find((f) => f === one) ?? null;
+    }
+    if (runs.has("") && !lists.has("")) runs.delete("");
+    return true;
+  }
+  /** a quarter turn of the part is one of what it does */
+  function spin(c, K) {
+    const f = K.f;
+    for (let i = (((c.r ?? 0) % 4) + 4) % 4; i; i--) {
+      if (f.ang !== undefined) f.ang += Math.PI / 2;
+      if (K.rel) K.rel = [-K.rel[1], K.rel[0], -K.rel[3], K.rel[2]];
+      if (f.w !== undefined) [f.w, f.h] = [f.h, f.w];
+      if (f.list)
+        f.list = f.list.map((q) => ({
+          ...q,
+          x: -q.y,
+          y: q.x,
+          px: -q.py,
+          py: q.px,
+        }));
+    }
+    c.r = 0;
+    write(c, K);
+  }
+  /** what was changed on the thing goes back into its part */
+  function write(c, K) {
+    const f = K.f;
+    if (K.rel)
+      [f.x1, f.y1, f.x2, f.y2] = [
+        (f.x ?? 0) + K.rel[0],
+        (f.y ?? 0) + K.rel[1],
+        (f.x ?? 0) + K.rel[2],
+        (f.y ?? 0) + K.rel[3],
+      ];
+    c.props.f = K.text = text(f);
+  }
+  function sow(run, id, f) {
+    for (const q of f.list)
+      Object.assign(run.spawn(q.sp, f.x + q.x, f.y + q.y, 0, 0, q.w), {
+        px: q.px,
+        py: q.py,
+        of: id,
+      });
+  }
+  /** from the start again */
   function fly(run) {
     run.parts = [];
     run.warmth = run.watts = 0;
@@ -373,84 +680,38 @@ const Vacuum = (() => {
       if (f.k === "gun") f.acc = 0;
       if (f.hits) Object.assign(f, { hits: [], n: 0, big: 0 });
     }
-    for (const q of run.start)
-      Object.assign(run.spawn(q.sp, q.x, q.y, 0, 0, q.w), {
-        px: q.px,
-        py: q.py,
-      });
+    for (const [id, K] of kin)
+      if (K.f.k === "bunch" && runs.get(K.home) === run) sow(run, id, K.f);
   }
-  /** what a file says is in a chamber, without what the engine could not fly; lost: something was left out */
-  function sound(text, base) {
-    let d = null;
-    try {
-      d = JSON.parse(text);
-    } catch {
-      // not a chamber at all: an empty one
+  /** what a program has changed in the list of a chamber's things becomes parts, too */
+  function kept(c, run) {
+    const list = new Set(run.things),
+      mine = contents(c);
+    for (const x of mine) {
+      const K = kin.get(x.id);
+      if (!K || K.f.k === "bunch") continue;
+      if (!list.delete(K.f)) ckt.comps = ckt.comps.filter((o) => o !== x);
+      else back(x, K, c, run);
     }
-    const ok = Number.isFinite,
-      list = (a, good) =>
-        Array.isArray(a) ? a.filter((f) => f && good(f)) : [],
-      flies = (q) => base.chargeOf(q.sp) !== 0,
-      things = list(
-        d?.things,
-        (f) =>
-          typeof f.k === "string" &&
-          (f.x1 === undefined
-            ? ok(f.x) && ok(f.y)
-            : [f.x1, f.y1, f.x2, f.y2].every(ok)) &&
-          (f.k !== "gun" || (flies(f) && [f.KE, f.rate, f.ang].every(ok)))
-      ),
-      start = list(
-        d?.start,
-        (q) => flies(q) && [q.x, q.y, q.px, q.py].every(ok)
-      ),
-      o = {};
-    for (const k in base.o)
-      if (typeof d?.o?.[k] === typeof base.o[k] && (k !== "warp" || d.o[k] > 0))
-        o[k] = d.o[k];
-    return {
-      view: d?.view > 0 ? d.view : 0.4,
-      things,
-      start,
-      o,
-      lost:
-        !d ||
-        things.length !== d.things?.length ||
-        start.length !== d.start?.length,
-    };
-  }
-  /** the running engine of a chamber; null while its page still loads */
-  function of(c) {
-    let run = runs.get(c.id);
-    if (run && !c.props.want && run.key === c.props.inside) return run;
-    const base = engine();
-    if (!base?.o0) return null;
-    const sel = run ? run.things.indexOf(run.sel) : -1;
-    run = fresh(base);
-    if (c.props.want) {
-      const f = base.presets.find((p) => p[0] === c.props.want)?.[1];
-      delete c.props.want;
-      if (f) {
-        const m = made(base, run, f);
-        Object.assign(run, { view: m.view, things: m.things });
-        run.start = m.parts.map(lean);
-      }
-      c.props.inside = text(run);
-    } else if (c.props.inside) {
-      const d = sound(c.props.inside, base);
-      if (d.lost)
-        toast("Something in this vacuum chamber was damaged and is left out.");
-      Object.assign(run, { view: d.view, things: d.things, start: d.start });
-      Object.assign(run.o, d.o);
-      run.sel = run.things[sel] ?? null;
+    for (const f of list) {
+      const x = partOf(f, c, c),
+        { rel } = JSON.parse(x.props.f);
+      kin.set(x.id, { f, rel, text: x.props.f, home: c.id });
     }
-    fly(run);
+    settle(c, run);
     run.key = c.props.inside;
-    runs.set(c.id, run);
-    return run;
   }
-  /** something in it was changed by hand */
-  const kept = (c, run) => (run.key = c.props.inside = text(run));
+  /** a thing's place and values, as its part has them */
+  function back(x, K, home, run) {
+    const f = K.f,
+      X = f.x1 === undefined ? f.x : (f.x1 + f.x2) / 2,
+      Y = f.y1 === undefined ? f.y : (f.y1 + f.y2) / 2,
+      [px, py] = outOf(home, run, X, Y);
+    x.x = px;
+    x.y = py;
+    x.props.f = K.text = text(f);
+    if (K.rel) K.rel = JSON.parse(K.text).rel;
+  }
   const chambers = () => ckt.comps.filter(has);
   const nearest = (at) =>
     chambers().reduce(
@@ -463,47 +724,49 @@ const Vacuum = (() => {
     );
 
   // ---------------------------------------------------------------- places
-  const perStep = (run) => run.view / (2 * BOX[0]); // its metres in a grid step
-  /** its own metres of a point on the plane; its middle is a little under the part's */
-  const into = (c, run, m) => {
-    const k = perStep(run) / ckt.u;
-    return [(m.x - c.x) * k, (m.y - c.y) * k + (LID / 2) * perStep(run)];
+  const perStep = (run) => run.view / size[0]; // its metres in a grid step
+  /** its own metres of a point on the plane; the middle of a chamber is a little under the part's */
+  const into = (home, run, m) => {
+    const k = perStep(run) / ckt.u,
+      up = home ? (LID / 2) * perStep(run) : 0;
+    return [(m.x - run.at.x) * k, (m.y - run.at.y) * k + up];
   };
-  const inIt = (c, m) =>
-    Math.abs(m.x - c.x) < BOX[0] * ckt.u &&
-    m.y > c.y - BOX[1] * ckt.u &&
-    m.y < c.y + (BOX[1] - LID) * ckt.u;
+  const outOf = (home, run, x, y) => {
+    const k = perStep(run) / ckt.u,
+      up = home ? (LID / 2) * perStep(run) : 0;
+    return [run.at.x + x / k, run.at.y + (y - up) / k];
+  };
   const seen = (c) =>
     c.x > view[0] && c.x < view[1] && c.y > view[2] && c.y < view[3];
-  /** a part of a beam line put on the plane: into the chamber there, or into a new one */
+  /** a part of a beam put on the plane, where it is dropped */
   function put(k, m) {
     if (ckt.path.length)
-      return toast("A vacuum chamber does not fit in a chip: go back first.");
+      return toast("A beam does not fit in a chip: go back first.");
     remember();
-    const chosen = ckt.sel.size === 1 && compBy([...ckt.sel][0]);
-    let c = m.free
-        ? (chosen && has(chosen) && chosen) || chambers().find(seen)
-        : chambers().find((x) => inIt(x, m)),
-      at = m;
-    if (!c) {
-      c = addComp("vacuum", snap(m.x), snap(m.y));
-      at = null;
-      toast("Ions need a vacuum, so this comes with a chamber.");
-    }
-    ckt.sel = new Set([c.id]);
+    const chosen = ckt.sel.size === 1 && compBy([...ckt.sel][0]),
+      home = m.free
+        ? (chosen && has(chosen) && chosen) ||
+          (chosen && isPart(chosen) && homeOf(chosen)) ||
+          chambers().find(seen) ||
+          null
+        : homeOf(m);
     ckt.selWire = null;
     selected = null;
     const go = (tries) => {
-      const run = of(c);
-      if (!run) return tries && setTimeout(() => go(tries - 1), 120);
-      const [x, y] = at && !m.free ? into(c, run, at) : spot(run);
-      add(c, run, k, x, y);
+      if (!engine()?.o0) return tries && setTimeout(() => go(tries - 1), 120);
+      const run = of(home);
+      if (!home && !run.things.length) run.at = { x: m.x, y: m.y };
+      const [x, y] = home && m.free ? spot(run) : into(home, run, m);
+      ckt.sel = new Set(add(home, run, k, x, y).map((c) => c.id));
+      gather();
+      if (!home && Room.press() > 1)
+        toast(
+          "In the air a beam is over at once. Put it into a vacuum chamber to let it fly."
+        );
       Ease.mark();
       editedCircuit();
       renderPanel();
     };
-    editedCircuit();
-    renderPanel();
     go(200);
   }
   /** the free place nearest to the middle */
@@ -524,16 +787,55 @@ const Vacuum = (() => {
       }
     return [0, 0];
   }
-  function add(c, run, k, x, y) {
-    const m = made(engine(), run, (B) => B.place(k, x, y, 0, 0, false));
-    run.things.push(...m.things);
-    run.parts.push(...m.parts);
-    run.start.push(...m.parts.map(lean));
-    run.sel = m.things.at(-1) ?? null;
-    kept(c, run);
+  function add(home, run, k, x, y) {
+    const m = made(engine(), run, (B) => B.place(k, x, y, 0, 0, false)),
+      list = [...m.things];
+    if (m.parts.length) list.push(bunch(m.parts));
+    return list.map((f) => partOf(f, run.at, home));
   }
 
   // ---------------------------------------------------------------- the hand
+  /** how far a part reaches, in grid steps from its middle */
+  function box(c) {
+    const K = kin.get(c.id);
+    let f = K?.f,
+      rel = K?.rel;
+    if (!f)
+      try {
+        f = JSON.parse(c.props.f);
+        rel = f.rel;
+      } catch {
+        f = {};
+      }
+    const k = scaleAt(homeOf(c)),
+      l = f.list,
+      w = rel
+        ? Math.abs(rel[0])
+        : l
+          ? Math.max(...l.map((q) => Math.abs(q.x)))
+          : (f.R ?? (f.w ?? 0) / 2),
+      h = rel
+        ? Math.abs(rel[1])
+        : l
+          ? Math.max(...l.map((q) => Math.abs(q.y)))
+          : (f.R ?? (f.h ?? 0) / 2);
+    return [Math.max(0.6, w / k), Math.max(0.6, h / k)];
+  }
+  /** is a point on it; a screen that stands askew is as thin as any other */
+  function over(c, [x, y]) {
+    const [hx, hy] = box(c).map((v) => v * ckt.u),
+      dx = x - c.x,
+      dy = y - c.y;
+    if (Math.abs(dx) > hx || Math.abs(dy) > hy) return false;
+    // what reaches through the wall is not seen there
+    const home = homeOf(c);
+    if (home && !within(home, { x, y })) return false;
+    const K = kin.get(c.id);
+    if (!K?.rel) return !(K?.f.R > 0) || Math.hypot(dx, dy) < hx;
+    const k = ckt.u / scaleAt(home),
+      [a, b] = [k * K.rel[2], k * K.rel[3]];
+    return Math.abs(dx * b - dy * a) / (Math.hypot(a, b) || 1) < 0.6 * ckt.u;
+  }
   /** what can be pulled on the thing that is chosen: [name, x, y] */
   function handles(run) {
     const f = run.sel,
@@ -556,42 +858,26 @@ const Vacuum = (() => {
     if (f.R !== undefined) return [["R", f.x + f.R, f.y]];
     return [];
   }
-  const covers = (f, x, y) =>
-    f.w !== undefined
-      ? Math.abs(x - f.x) < f.w / 2 && Math.abs(y - f.y) < f.h / 2
-      : f.R !== undefined && Math.hypot(x - f.x, y - f.y) < f.R;
-  function grab(c, m) {
-    if (!has(c)) return null;
-    const run = of(c);
-    if (!run) return null;
-    const [x, y] = into(c, run, m),
+  /** a round handle of the chosen part under the pointer */
+  function grab(m) {
+    const c = ckt.sel.size === 1 && compBy([...ckt.sel][0]);
+    if (!c || !isPart(c) || ckt.path.length || !gather()) return null;
+    const home = homeOf(c),
+      run = of(home);
+    if (!run?.sel) return null;
+    const [x, y] = into(home, run, m),
       px = calcHost.clientWidth / (view[1] - view[0]),
-      s = (px * ckt.u) / perStep(run);
-    if (!inIt(c, m)) {
-      run.sel = null;
-      return null;
-    }
-    const h = handles(run).find((q) => Math.hypot(q[1] - x, q[2] - y) * s < 11);
-    if (h) return { kind: "vac", c, run, h: h[0], f: run.sel };
-    // a small thing first, then the region it stands in
-    const f =
-      run.pick(x, y, s) ??
-      run.things
-        .filter((q) => covers(q, x, y))
-        .sort((p, q) => (p.w ?? p.R) - (q.w ?? q.R))[0];
-    run.sel = f ?? null;
-    if (!f) return null;
-    const cx = f.x ?? (f.x1 + f.x2) / 2,
-      cy = f.y ?? (f.y1 + f.y2) / 2;
-    return { kind: "vac", c, run, f, off: [cx - x, cy - y] };
+      s = (px * ckt.u) / perStep(run),
+      h = handles(run).find((q) => Math.hypot(q[1] - x, q[2] - y) * s < 11);
+    return h ? { kind: "vac", c, run, home, h: h[0], K: kin.get(c.id) } : null;
   }
   function pull(d, m) {
     if (!d.held) {
       remember();
       d.held = true;
     }
-    const [x, y] = into(d.c, d.run, m),
-      f = d.f,
+    const [x, y] = into(d.home, d.run, m),
+      f = d.K.f,
       L = d.run.view;
     if (d.h === "a") [f.x1, f.y1] = [x, y];
     else if (d.h === "b") [f.x2, f.y2] = [x, y];
@@ -600,51 +886,49 @@ const Vacuum = (() => {
     else if (d.h === "size") {
       f.w = Math.max(L / 50, 2 * Math.abs(x - f.x));
       f.h = Math.max(L / 50, 2 * Math.abs(y - f.y));
-    } else d.run.move(f, x + d.off[0], y + d.off[1]);
-    return true;
-  }
-  function drop(d) {
-    if (d.held) kept(d.c, d.run);
-  }
-  /** Delete takes out what is chosen inside, before it takes the chamber */
-  function removeChosen() {
-    const c = ckt.sel.size === 1 && compBy([...ckt.sel][0]),
-      run = c && has(c) && of(c);
-    if (!run?.sel) return false;
-    remember();
-    run.remove(run.sel);
-    run.sel = null;
-    kept(c, run);
-    renderPanel();
+    }
+    back(d.c, d.K, d.home, d.run);
     return true;
   }
 
   // ---------------------------------------------------------------- the picture
+  /** the boxes themselves, behind all that is in them and beside them */
+  function boxes(m) {
+    if (ckt.path.length) return;
+    const o = octx,
+      k = ckt.u * m.scale;
+    for (const c of chambers()) {
+      const [X, Y] = m.px(c.x, c.y),
+        [hx, hy] = BOX.map((v) => v * k),
+        chosen = ckt.sel.has(c.id),
+        wall = Math.max(2, WIDE * k);
+      o.save();
+      // steel or glass all round, and nothing at all inside
+      o.fillStyle = glass(c) ? "#d5e9ee" : "#c3cad3";
+      o.beginPath();
+      o.roundRect(
+        X - hx - wall,
+        Y - hy - wall,
+        2 * (hx + wall),
+        2 * (hy + wall),
+        wall * 2
+      );
+      o.fill();
+      o.strokeStyle = chosen ? SEL : "#6b7683";
+      o.lineWidth = chosen ? 2 : 1;
+      o.stroke();
+      o.fillStyle = "#fff";
+      o.fillRect(X - hx, Y - hy + LID * k, 2 * hx, 2 * hy - LID * k);
+      o.restore();
+    }
+  }
   function draw(c, X, Y, k) {
     const o = octx,
       run = of(c),
       hx = BOX[0] * k,
       hy = BOX[1] * k,
-      lid = LID * k,
-      chosen = ckt.sel.has(c.id),
-      wall = Math.max(2, 0.32 * k);
+      lid = LID * k;
     o.save();
-    // steel all round, and nothing at all inside
-    o.fillStyle = glass(c) ? "#d5e9ee" : "#c3cad3";
-    o.beginPath();
-    o.roundRect(
-      X - hx - wall,
-      Y - hy - wall,
-      2 * (hx + wall),
-      2 * (hy + wall),
-      wall * 2
-    );
-    o.fill();
-    o.strokeStyle = chosen ? SEL : "#6b7683";
-    o.lineWidth = chosen ? 2 : 1;
-    o.stroke();
-    o.fillStyle = "#fff";
-    o.fillRect(X - hx, Y - hy + lid, 2 * hx, 2 * hy - lid);
     const name = c.props.name || "Vacuum chamber";
     let after = X - hx; // where the name ends
     if (k > 4 && layers.labels !== false) {
@@ -684,14 +968,19 @@ const Vacuum = (() => {
       o.fillText(S.si(p, "m"), X + hx - l / 2 - 8, Y - hy + lid * 0.42);
     }
     const W = 2 * hx,
-      H = 2 * hy - lid,
-      s = W / run.view,
-      S = SBnow(),
-      show = { ...S.show };
+      H = 2 * hy - lid;
     o.beginPath();
     o.rect(X - hx, Y - hy + lid, W, H);
     o.clip();
     o.translate(X - hx, Y - hy + lid);
+    paint(run, W, H, W / run.view, k);
+    o.restore();
+  }
+  /** all that flies and stands in one place; the middle of the engine's plane is at (W/2, H/2) */
+  function paint(run, W, H, s, k) {
+    const o = octx,
+      S = SBnow(),
+      show = { ...S.show };
     o.textBaseline = "alphabetic";
     Object.assign(S.show, {
       labels: layers.labels !== false && k > 7,
@@ -704,29 +993,90 @@ const Vacuum = (() => {
     } finally {
       Object.assign(S.show, show);
     }
-    if (chosen)
-      for (const [, x, y] of handles(run)) {
+    for (const [id, K] of kin) {
+      const f = K.f;
+      if (!ckt.sel.has(id) || runs.get(K.home) !== run) continue;
+      const x = W / 2 + (f.x ?? (f.x1 + f.x2) / 2) * s,
+        y = H / 2 - (f.y ?? (f.y1 + f.y2) / 2) * s;
+      o.strokeStyle = SEL;
+      o.lineWidth = 2;
+      if (f.k === "bunch" || (ckt.sel.size > 1 && f.w === undefined && !f.R)) {
         o.beginPath();
-        o.arc(W / 2 + x * s, H / 2 - y * s, 5, 0, 7);
-        o.fillStyle = "#fff";
-        o.fill();
-        o.strokeStyle = SEL;
-        o.lineWidth = 2;
+        o.arc(x, y, Math.max(8, 0.8 * k), 0, 7);
+        o.stroke();
+      } else if (ckt.sel.size > 1 && f.w !== undefined)
+        o.strokeRect(x - (f.w * s) / 2, y - (f.h * s) / 2, f.w * s, f.h * s);
+      else if (ckt.sel.size > 1) {
+        o.beginPath();
+        o.arc(x, y, f.R * s, 0, 7);
         o.stroke();
       }
-    o.restore();
+    }
+    for (const [, x, y] of handles(run)) {
+      o.beginPath();
+      o.arc(W / 2 + x * s, H / 2 - y * s, 5, 0, 7);
+      o.fillStyle = "#fff";
+      o.fill();
+      o.strokeStyle = SEL;
+      o.lineWidth = 2;
+      o.stroke();
+    }
+  }
+  /** the beams that stand on the open plane, once for each picture: with the first of their parts */
+  function drawOpen(m, c, k) {
+    const run = runs.get("");
+    if (!run || ckt.path.length || kin.get(c.id)?.f !== firstOpen()) return;
+    const [X, Y] = m.px(run.at.x, run.at.y),
+      S = SBnow(),
+      scr = S.scr;
+    octx.save();
+    S.scr = [calcHost.clientWidth, calcHost.clientHeight];
+    try {
+      paint(run, 2 * X, 2 * Y, k / perStep(run), k);
+    } finally {
+      S.scr = scr;
+      octx.restore();
+    }
+  }
+  const firstOpen = () => {
+    for (const c of ckt.comps) {
+      const K = isPart(c) && kin.get(c.id);
+      if (K && K.home === "") return K.f;
+    }
+    return null;
+  };
+  /** what of the machines stands in a beam's way, in the metres of its place */
+  function hitThings(p) {
+    Object.getPrototypeOf(this).hitThings.call(this, p);
+    if (p.dead) return;
+    for (const b of this.solids ?? []) {
+      const [d] = SBnow().segDist(b.x, b.y, p.ox, p.oy, p.x, p.y);
+      if (!(d < b.r)) continue;
+      // it was in it from the start: its source stands in a ball
+      p.dead = true;
+      b.J[0] += p.many * p.px;
+      b.J[1] += p.many * p.py;
+      return;
+    }
   }
   function step(dt) {
-    const all = chambers();
-    if (!all.length) return;
-    for (const id of runs.keys())
-      if (!all.some((c) => c.id === id)) runs.delete(id);
-    for (const c of all) {
-      const run = of(c);
-      if (!run) continue;
+    if (!gather()) return;
+    const all = [...runs];
+    for (const [id, run] of all) {
+      const c = id ? compBy(id, ckt) : null;
       run.ms = 7 / all.length;
       stand(c, run, dt);
+      const k = perStep(run) / ckt.u;
+      run.solids = Meet.balls()
+        .filter(
+          ({ at }) => at && (c ? within(c, { x: at[0], y: at[1] }) : true)
+        )
+        .map(({ b, at }) => {
+          const [x, y] = into(c, run, { x: at[0], y: at[1] });
+          return { b, x, y, r: b.r * k, J: [0, 0] };
+        });
       run.step(dt);
+      for (const s of run.solids) if (s.J[0] || s.J[1]) Meet.push(s.b, ...s.J);
     }
   }
   function reset() {
@@ -734,15 +1084,15 @@ const Vacuum = (() => {
   }
 
   // ---------------------------------------------------------------- the panel
-  /** a row from the engine: a slider, a choice, a tick or a button */
-  function control(c, run, s, o, box) {
+  /** a row from the engine: a slider, a choice, a tick or a button; `save` keeps what it has changed */
+  function control(save, s, o, box) {
     const get = s.get ?? (() => o[s.k]),
       set = s.set ?? ((v) => (o[s.k] = v)),
       S = SBnow(),
       line = document.createElement("label"),
       words = document.createElement("span");
     const done = (again) => {
-      kept(c, run);
+      save();
       if (again) renderPanel();
     };
     if (s.button) {
@@ -805,6 +1155,7 @@ const Vacuum = (() => {
         held = true;
         const v = toV(+el.value);
         set(v);
+        save();
         say(v);
       };
       el.onchange = () => {
@@ -821,31 +1172,60 @@ const Vacuum = (() => {
     box.append(h);
   };
   function panel(c, box, button) {
-    if (!has(c)) return;
-    const run = of(c);
-    if (!run) {
-      setTimeout(() => of(c) && renderPanel(), 300);
+    if (!has(c) && !isPart(c)) return;
+    if (!gather()) {
+      setTimeout(() => gather() && renderPanel(), 300);
       return;
     }
-    const pick = document.createElement("select");
+    const more = document.createElement("div"),
+      read = document.createElement("div");
+    more.className = "vac";
+    read.className = "vac";
+    read.id = "vacRead";
+    if (isPart(c)) ofPart(c, more);
+    else ofChamber(c, more, box, button);
+    box.append(more, read);
+    live(c);
+  }
+  function ofPart(c, more) {
+    const home = homeOf(c),
+      run = of(home),
+      K = kin.get(c.id);
+    if (!K) return;
+    for (const s of K.f.k === "bunch" ? [] : (run.props(K.f) ?? []))
+      control(() => back(c, K, home, run), s, K.f, more);
+    const p = document.createElement("p");
+    p.className = "note";
+    p.textContent = home
+      ? `It stands in: ${home.props.name || "Vacuum chamber"}.`
+      : Room.press() > 1
+        ? "It stands in the air of the room, where a beam is over at once. Drag it into a vacuum chamber to let it fly."
+        : "There is no air here: a beam flies without a chamber.";
+    more.append(p);
+  }
+  function ofChamber(c, more, box, button) {
+    const run = of(c),
+      pick = document.createElement("select");
     pick.append(new Option("choose…", ""));
     for (const n of EXAMPLES) pick.append(new Option(n, n));
     pick.onchange = () => {
       remember();
       c.props.want = pick.value;
       of(c);
+      fly(run);
+      gather();
       renderPanel();
     };
     button(box, "Start again", () => fly(run));
     button(box, "Empty it", () => {
       remember();
-      Object.assign(run, { things: [], parts: [], start: [], sel: null });
-      kept(c, run);
+      const out = new Set(contents(c));
+      ckt.comps = ckt.comps.filter((x) => !out.has(x));
+      run.parts = [];
+      gather();
       renderPanel();
     });
-    const more = document.createElement("div"),
-      first = document.createElement("label");
-    more.className = "vac";
+    const first = document.createElement("label");
     first.className = "vrow";
     first.append(
       Object.assign(document.createElement("span"), {
@@ -854,17 +1234,11 @@ const Vacuum = (() => {
       pick
     );
     more.append(first);
-    if (run.sel) {
-      head(more, `Chosen: ${nameOf(run.sel)}`);
-      for (const s of run.props(run.sel) ?? [])
-        control(c, run, s, run.sel, more);
-      const out = document.createElement("button");
-      out.textContent = "Take it out";
-      out.onclick = removeChosen;
-      more.append(out);
-      head(more, "The chamber");
-    }
-    const p = c.props;
+    const p = c.props,
+      save = () => {
+        settle(c, run);
+        run.key = p.inside;
+      };
     for (const s of [
       {
         label: "its walls",
@@ -885,46 +1259,80 @@ const Vacuum = (() => {
         f: (v) => SBnow().si(v, "Pa"),
       },
       {
+        label: "gas that the pump takes in a second",
+        min: 1,
+        max: 1000,
+        log: true,
+        get: () => p.S ?? PUMP,
+        set: (v) => (p.S = v),
+        f: (v) => `${v.toPrecision(3)} L`,
+      },
+      {
         label: "open to the air of the room",
         check: true,
         get: () => !!p.open,
         set: (v) => (p.open = v),
       },
     ])
-      control(c, run, s, p, more);
+      control(save, s, p, more);
     for (const s of run.env())
       control(
-        c,
-        run,
-        s.label === "view width" ? { ...s, label: "width of the chamber" } : s,
+        save,
+        s.label !== "view width"
+          ? s
+          : {
+              ...s,
+              label: "width of the chamber",
+              // no narrower than what stands in it
+              min: Math.max(s.min, narrowest(c, run)),
+              set(v) {
+                run.view = v;
+                for (const x of contents(c)) back(x, kin.get(x.id), c, run);
+              },
+            },
         run.o,
         more
       );
-    box.append(more);
-    const read = document.createElement("div");
-    read.className = "vac";
-    read.id = "vacRead";
-    box.append(read);
-    live(c);
   }
+  /** the width at which the outermost of its parts would touch the wall */
+  const narrowest = (c, run) =>
+    contents(c).reduce(
+      (m, x) =>
+        Math.max(
+          m,
+          (1.001 * run.view * Math.abs(x.x - c.x)) / (BOX[0] * ckt.u),
+          (1.001 * run.view * Math.abs(x.y - c.y + (LID / 2) * ckt.u)) /
+            ((size[1] / 2) * ckt.u)
+        ),
+      0
+    );
   const NAMES = Object.fromEntries(
     Object.values(ITEMS)
       .flat()
       .map((i) => [i[0], i[1]])
   );
-  const nameOf = (f) => SBnow().beam?.nameOf(f) ?? NAMES[f.k] ?? f.k;
+  const nameOf = (f) =>
+    f.k === "bunch"
+      ? f.list.length > 1
+        ? `${f.list.length} charges, let go at rest or moving`
+        : "Single charge"
+      : (SBnow().beam?.nameOf(f) ?? NAMES[f.k] ?? f.k);
   /** what its place is like, as rows of a table */
   function around(run) {
     const { si } = SBnow(),
       rows = [],
       p = run.parts.find((q) => !q.dead);
-    if (run.P !== undefined) rows.push(["pressure in it", si(run.P, "Pa")]);
+    if (run.P !== undefined) rows.push(["pressure", si(run.P, "Pa")]);
     if (p && run.gas)
       rows.push([
         "way between two hits on its gas",
         si(SBnow().more.gas.free(p, run.gas), "m"),
       ]);
-    if (run.T) rows.push(["its walls", `${(run.T - 273.15).toFixed(1)} °C`]);
+    if (run.T)
+      rows.push([
+        runs.get("") === run ? "temperature" : "its walls",
+        `${(run.T - 273.15).toFixed(1)} °C`,
+      ]);
     if (run.watts > 1e-12)
       rows.push(["heat from the beam", si(run.watts, "W")]);
     if (run.outside?.B)
@@ -945,16 +1353,27 @@ const Vacuum = (() => {
       .map(([a, b]) => `<tr><td>${a}</td><td class="num">${b}</td></tr>`)
       .join("")}</table>`;
   }
+  /** the engine of the place that a chamber is, or that a part stands in */
+  const runOf = (c) =>
+    has(c) ? of(c) : isPart(c) && gather() ? of(homeOf(c)) : null;
   /** its readings, set as mathematics */
   function live(c) {
     const el = document.getElementById("vacRead"),
-      run = has(c) && of(c);
+      run = runOf(c);
     if (el && run) el.innerHTML = SBnow().math(around(run) + run.readout());
   }
   function equations(c, box) {
-    const run = has(c) && of(c);
+    const run = runOf(c);
     if (!run) return;
-    for (const [t, tex] of run.eqs()) {
+    const tells = has(c)
+      ? [
+          [
+            "The air in it: what the pump takes, or what comes through its door",
+            String.raw`V\frac{dP}{dt}=-S\left(P-P_{\mathrm{pump}}\right)\qquad V\frac{dP}{dt}=C\left(P_{\mathrm{room}}-P\right)`,
+          ],
+        ]
+      : [];
+    for (const [t, tex] of [...tells, ...run.eqs()]) {
       const p = document.createElement("p"),
         d = document.createElement("div");
       p.className = "note";
@@ -967,11 +1386,12 @@ const Vacuum = (() => {
   /** a chamber for things that stood on the engine itself */
   function adopt(base) {
     const m = beamUser(),
-      c = addComp("vacuum", snap(m.x), snap(m.y + (BOX[1] + 5) * ckt.u)),
-      run = fresh(base);
-    Object.assign(run, { view: base.view, things: base.things });
-    Object.assign(run.o, base.o);
-    c.props.inside = text(run);
+      c = addComp("vacuum", snap(m.x), snap(m.y + (BOX[1] + 5) * ckt.u));
+    c.props.inside = JSON.stringify({
+      view: base.view,
+      o: base.o,
+      things: base.things,
+    });
   }
   const beamUser = () =>
     ckt.comps.find((c) => c.type === "bcoil" || c.type === "cup");
@@ -1149,6 +1569,22 @@ const Vacuum = (() => {
     BOX,
     sources,
     meets,
+    stops,
+    walls,
+    contents,
+    homeOf,
+    isPart,
+    box,
+    over,
+    open: () => (gather() ? (runs.get("") ?? null) : null),
+    drawOpen,
+    boxes,
+    glyphOf: (c) => kin.get(c.id)?.f.k,
+    /** what a part of a beam is called; null for all else */
+    called: (c) =>
+      isPart(c) && kin.has(c.id)
+        ? nameOf(kin.get(c.id).f).replace(/<[^>]*>/g, "")
+        : null,
     ITEMS,
     EXAMPLES,
     listed,
@@ -1162,7 +1598,12 @@ const Vacuum = (() => {
         .flat()
         .find((i) => i[0] === k)?.[3],
     has,
-    of,
+    /** the engine of a chamber, with all that stands in it now */
+    of: (c) => {
+      const run = of(c);
+      if (run) gather();
+      return run;
+    },
     put,
     add,
     kept,
@@ -1170,8 +1611,6 @@ const Vacuum = (() => {
     nearest,
     grab,
     pull,
-    drop,
-    removeChosen,
     draw,
     step,
     reset,
@@ -1189,6 +1628,13 @@ Circuit.PARTS.vacuum = {
   group: "Beams: chamber",
   props: {},
 };
+Circuit.PARTS.bm = {
+  name: "Part of a beam",
+  pins: [],
+  group: "Beams: chamber",
+  hidden: true,
+  props: {},
+};
 SYM.vacuum = (c) => {
   c.rect(-1.9, -1.2, 3.8, 2.4);
   c.rect(-1.65, -0.95, 3.3, 1.9);
@@ -1197,7 +1643,8 @@ SYM.vacuum = (c) => {
 };
 Object.assign(CKT_HELP, Vacuum.help, {
   vacuum:
-    "Ions fly in it, as slowly as you like. Put sources, fields and screens in it from the shelf. Click one to change it: drag its round handle to aim or stretch it. Take the chamber by its top edge.",
+    "A closed box with a pump. Put sources, fields and screens in it from the shelf: ions fly in it, as slowly as you like. What stands in it goes with it when you move, copy or delete it.",
+  bm: "It can stand anywhere, and can be moved, copied and deleted by itself. Drag its round handle to aim or stretch it.",
 });
 for (const n of Vacuum.EXAMPLES)
   CIRCUIT_PRESETS[n] = () => {

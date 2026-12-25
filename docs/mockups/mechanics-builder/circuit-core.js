@@ -1555,6 +1555,7 @@ const Circuit = (() => {
             "cloud",
             "spike",
             "vacuum",
+            "bm",
           ].includes(c.type) &&
           !HEAT.has(c.type) &&
           (c.type === "levservo" || !c.type.startsWith("lev"))

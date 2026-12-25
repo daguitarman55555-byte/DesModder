@@ -439,7 +439,7 @@ length, voltage, current, power, temperature, turning, and the energies of all m
 - One button by the levels (`../scale-levels/look.js`). Everything is drawn once, in ink on white; in dark the page turns it. A colour that has to be seen as it is goes through `Look.own`, a picture through `Look.picture`.
 - **Every property has a range** (`range.js`): its own, or that of its unit. A value outside is brought back and the page says so. Files are treated the same.
 - **The step follows the machine** (`stiff.ts`): small enough that the fastest swing in it loses at most a ten-thousandth of its energy a minute. Where that is more work than a picture has time for, the sheet's clock slows down and says so; where it is out of reach it stops and says why.
-- **Large builds** (`program.ts`): the distance of every pair of bodies is asked only now and then, and at each step only that of the pairs that could meet before the next time. Machines that do not hang together are solved apart. `node check-crowd.mjs` compares this with asking every pair, bit for bit.
+- **Large builds** (`program.ts`): the distance of every pair of bodies is asked only now and then, and at each step only that of the pairs that could meet before the next time. Machines that do not hang together are solved apart. `node check-crowd.mjs` compares this with asking every pair: no place differs by more than 10⁻⁹ m in the first quarter of its run.
 - The least bounce is 0.01: below that the damping of a hit has no end.
 
 ## Files
@@ -452,6 +452,12 @@ length, voltage, current, power, temperature, turning, and the energies of all m
   keeps the reflected inertia of its data sheet.
 - **By keyboard:** Tab to the shelf, arrows, Enter to place. A rope is tied by clicks, or by arrows and
   Space, then Enter; Esc lets go.
+- **Rods and springs are solid** (2026-12-25). A ball or a bob of another machine meets them along their
+  whole length: a rod is as wide as it is drawn, a coil too, and a coil's wire has no grip. Not yet: two
+  rods that cross, the corners of a cart, and parts that hang on one another. A pendulum still swings
+  through a cart.
+- **Pasting** puts things at the nearest place where they are clear of all others, or into a tub or a
+  chamber if that is where the pointer is and they fit. Robots are moved along their floor.
 - **Precise mode's “places”** are those on which two runs agree: strong evidence, not a proof. Typed values
   are exact decimals; the start is the live state's 16-digit numbers. `node check-precise.mjs` compares it
   with closed forms, a pendulum from 1 rad among them: 21 places right where it claims 19.
@@ -703,10 +709,28 @@ larger, but a centimetre in it counts as a centimetre from its middle on.
   out, glass lets them in, both let magnetic fields through. What the beam brings
   warms the wall, the wall the room, and a hot enough wall melts and lets air in.
 
-Limits: the chamber still has its own slow clock and its beam cannot leave it.
-Balls pass through it. Fields that lie in the page push a beam out of the page,
-which is only given as a reading. The beam does not push back on what bends it
-(about 10⁻¹⁰ N for a microampere).
+**Beams are parts** (2026-12-25, `check-vacuum.cjs`). A source, a magnet, a pair of
+plates or a screen is a part of the plane like a battery: chosen, moved, copied
+and deleted by itself, wherever it stands. The chamber is only a closed box with a
+pump, and a vacuum only a place where the pressure is low:
+
+- V dP/dt = −S (P − P_pump) while the pump runs, C (P_room − P) once it is open.
+  60 L/s empty 23.5 L from 101 kPa to 7.5 kPa in a second.
+- On the open plane the air is the room's, and a beam ends in it at once. Stand on
+  the Moon, and it flies with no chamber at all.
+- Its walls are solid for balls, bobs, bars and robots, from within and without.
+  In it nothing is lifted or slowed by air: a balloon that rises beside it falls in it.
+- A ball or a bob in the way of a beam stops it and is pushed by it.
+- What stands in a chamber goes with it when it is moved, copied or deleted. Files
+  from before open as parts.
+
+Limits: a beam has its own slow clock, one for each chamber and one for the open
+plane. It does not go from one of these into another. Bars, robots and parts of a
+circuit do not stop it, only balls, bobs and hanging blocks do. Wires go through
+the walls. Fields that lie in the page push a beam out of the page, which is only
+given as a reading. The beam does not push back on what bends it (about 10⁻¹⁰ N for
+a microampere). A chamber is 40 cm wide and drawn 16 times as large, so a ball in
+it is as large as it is drawn.
 
 ## Materials, breaking and short circuits (2026-12-22)
 

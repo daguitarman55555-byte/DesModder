@@ -1073,13 +1073,18 @@
       const m = a.m + b.m,
         unit = (G * m) / (C2 * C), // the time light takes past half a horizon
         end = 0.97 * (a.R + b.R);
+      const u0 = Math.min(1, d.t / (60 * unit));
       d.t += h;
       const u = Math.min(1, d.t / (60 * unit)),
         last = (Math.sign(d.rate) * 0.27) / unit,
         w = d.rate + (last - d.rate) * u * u,
         r = end + (d.r - end) * (1 - u * u),
         rate = u < 1 ? (-2 * (d.r - end) * u) / (60 * unit) : 0; // dr/dt of the same path
-      d.angle += w * h;
+      // the rate summed exactly, so that long steps turn them as far as short ones: u² until u = 1, then 1
+      d.angle +=
+        d.rate * h +
+        (last - d.rate) *
+          ((60 * unit * (u ** 3 - u0 ** 3)) / 3 + h - 60 * unit * (u - u0));
       // their centre of mass goes on as it went
       const [U, V] = d.go,
         X = (d.mid[0] += U * h),

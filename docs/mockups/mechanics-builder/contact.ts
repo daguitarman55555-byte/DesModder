@@ -59,6 +59,15 @@ export interface ContactSpec {
   along?: number;
   /** half the size of a box, in its own frame: R is then kept from its faces */
   box?: [number, number];
+  /**
+   * a bar or a coil of this length: it lies along its own −y from 0 to −long, and is met from both
+   * sides at R from that line. Its ends are bodies of their own.
+   */
+  long?: Expr;
+  /** nothing round stands at its ends: what comes in there is let through */
+  open?: boolean;
+  /** how long it is now (program.ts) */
+  span?: number;
   /** it stays within the lower half of the circle |d| = R */
   inside?: boolean;
   /** stiffer than the rest, rad/s: magnets pull harder than any fall presses */
@@ -236,6 +245,7 @@ const soon = (gap: number, closing: number) => {
 
 /** how far apart two bodies are (dx, dy are numbers): the gap that contactTerms finds, or less */
 export function gapOf(s: ContactSpec, dx: number, dy: number) {
+  if (s.long) dy = dy > 0 ? dy : Math.min(0, dy + s.span!);
   if (s.box) {
     dx = Math.sign(dx) * Math.max(0, Math.abs(dx) - s.box[0]);
     dy = Math.sign(dy) * Math.max(0, Math.abs(dy) - s.box[1]);
@@ -288,6 +298,13 @@ export function contactTerms<T>(
         continue;
       }
     }
+    let past = false; // beyond its ends
+    if (s.long) {
+      const y = A.n(dy);
+      past = y > 0 || y < -s.span!;
+      if (!past) dy = A.mul(dy, A.c(0));
+      else if (y < 0) dy = A.add(dy, A.c(s.span!));
+    }
     if (s.inside && A.n(dy) > 0) continue;
     if (s.n) {
       nx = A.c(s.n[0]);
@@ -295,8 +312,8 @@ export function contactTerms<T>(
       gap = A.sub(A.add(A.mul(nx, dx), A.mul(ny, dy)), A.c(s.R));
     } else {
       const d = A.sqrt(A.add(A.mul(dx, dx), A.mul(dy, dy)));
-      nx = A.div(dx, d);
-      ny = A.div(dy, d);
+      nx = A.n(d) ? A.div(dx, d) : A.c(1);
+      ny = A.n(d) ? A.div(dy, d) : A.c(0);
       gap = A.sub(d, A.c(s.R));
       if (s.inside) {
         nx = A.sub(A.c(0), nx);
@@ -322,8 +339,9 @@ export function contactTerms<T>(
     if (g > 0.25) continue;
     soon(g, A.n(vn));
     if (s.hard && g < 0.002) impact.firm = true;
-    if (g >= 0) {
-      s.armed = true;
+    if (g >= 0 || past) {
+      // what began inside the end of a bar has to come out before it is stopped by it
+      s.armed = g >= 0 || (!s.open && s.armed);
       if (w) s.v0 = Math.max(0, -A.n(vn));
       if (rest) s.hit = null;
       continue;
@@ -411,6 +429,12 @@ export function contactNumbers(
         continue;
       }
     }
+    let past = false;
+    if (s.long) {
+      past = dy > 0 || dy < -s.span!;
+      if (!past) dy = 0;
+      else if (dy < 0) dy += s.span!;
+    }
     if (s.inside && dy > 0) continue;
     let nx: number, ny: number, gap: number;
     if (s.n) {
@@ -419,8 +443,8 @@ export function contactNumbers(
       gap = nx * dx + ny * dy - s.R;
     } else {
       const d = Math.sqrt(dx * dx + dy * dy);
-      nx = dx / d;
-      ny = dy / d;
+      nx = d ? dx / d : 1; // right on a bar's own line
+      ny = d ? dy / d : 0;
       gap = d - s.R;
       if (s.inside) {
         nx = 0 - nx;
@@ -446,8 +470,8 @@ export function contactNumbers(
     if (gap > 0.25) continue;
     soon(gap, vn);
     if (s.hard && gap < 0.002) impact.firm = true;
-    if (gap >= 0) {
-      s.armed = true;
+    if (gap >= 0 || past) {
+      s.armed = gap >= 0 || (!s.open && s.armed);
       if (w) s.v0 = Math.max(0, -vn);
       if (rest) s.hit = null;
       continue;

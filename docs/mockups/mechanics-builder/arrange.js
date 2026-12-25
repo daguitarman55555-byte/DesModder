@@ -39,6 +39,86 @@ const Arrange = (() => {
       h = o.Rb > 0 ? o.Rb : p.type === "cart" ? o.h / 2 : (o.R ?? 0);
     return [x - w, x + w, y - h, y + h];
   }
+  /** all the room one machine part takes now, with what it hangs by; null for ground, ropes and the like */
+  function room(p) {
+    if (p.type === "ground" || p.path) return null;
+    if ("x0" in p.props) return boxOfMachine(p);
+    const at = [p.id, p.parent, p.other, `${p.id}:a`, `${p.id}:b`]
+        .map((id) => id && posOf(id))
+        .filter(Boolean),
+      own = posOf(p.id);
+    if (!at.length) return null;
+    const b = hull(at.map(([x, y]) => [x, x, y, y]));
+    // a wall that a spring is fixed to, at the height of its cart
+    if (Move.walled(p)) {
+      b[0] = Math.min(b[0], p.props.d);
+      b[1] = Math.max(b[1], p.props.d);
+    }
+    // a bob is drawn as large as it is heavy
+    const r = isBob(p) ? E.bobSize(p) : p.type === "pulley" ? 0.3 : 0.1,
+      all = [b.map((v, i) => v + (i % 2 ? r : -r))];
+    if (own && !isBob(p)) all.push(boxOfMachine(p));
+    return all.flat().every(Number.isFinite) ? hull(all) : null;
+  }
+  /**
+   * How far something with these boxes has to be moved from `from` to lie clear of all else: the
+   * nearest place there is. Such a place always touches some other box, or the one asked for is free.
+   * `grid`: only by whole steps of it.
+   */
+  function clear(ids, from = [0, 0], grid = 0) {
+    const mine = [],
+      others = [];
+    for (const p of parts) {
+      const b = room(p);
+      if (b) (ids.has(p.id) ? mine : others).push(b);
+      // nothing is put into the ground
+      if (p.type === "ground" && !ids.has(p.id))
+        others.push([-1e5, 1e5, p.props.y - 1e5, p.props.y]);
+    }
+    // a field is no thing in the way, and what fits into a tub or a chamber may lie in it
+    const hollow = [];
+    for (const c of sheet().comps)
+      (ids.has(c.id) ? mine : HOLLOW.has(c.type) ? hollow : others).push(
+        boxOf(c)
+      );
+    if (!mine.length) return from;
+    const gap = Math.max(0.12, grid),
+      me = hull(mine),
+      on = (dx, dy) => (o) =>
+        me[0] + dx < o[1] + 0.05 &&
+        me[1] + dx > o[0] - 0.05 &&
+        me[2] + dy < o[3] + 0.05 &&
+        me[3] + dy > o[2] - 0.05,
+      open = ([dx, dy]) =>
+        !others.some(on(dx, dy)) &&
+        !hollow.some(
+          (o) =>
+            on(dx, dy)(o) &&
+            !(
+              me[0] + dx >= o[0] &&
+              me[1] + dx <= o[1] &&
+              me[2] + dy >= o[2] &&
+              me[3] + dy <= o[3]
+            )
+        ),
+      out = (v, side) =>
+        grid ? (side > 0 ? Math.ceil : Math.floor)(v / grid - 1e-9) * grid : v,
+      X = [from[0]],
+      Y = [from[1]];
+    if (open(from)) return from;
+    for (const o of [...others, ...hollow]) {
+      X.push(out(o[1] + gap - me[0], 1), out(o[0] - gap - me[1], -1));
+      Y.push(out(o[3] + gap - me[2], 1), out(o[2] - gap - me[3], -1));
+    }
+    const far = (d) => Math.hypot(d[0] - from[0], d[1] - from[1]);
+    return (
+      [...new Set(X)]
+        .flatMap((x) => [...new Set(Y)].map((y) => [x, y]))
+        .filter((d) => far(d) < 1e4)
+        .sort((a, b) => far(a) - far(b))
+        .find(open) ?? from
+    );
+  }
   /** the chosen things: each with its box, and how to move it */
   function units() {
     const cs = Frames.withEnds(Many.comps()),
@@ -346,5 +426,16 @@ const Arrange = (() => {
       .arrange button:disabled{opacity:.35;cursor:default}`,
     })
   );
-  return { units, line, space, turn, mirror, lock, locked, lockButton, panel };
+  return {
+    units,
+    clear,
+    line,
+    space,
+    turn,
+    mirror,
+    lock,
+    locked,
+    lockButton,
+    panel,
+  };
 })();

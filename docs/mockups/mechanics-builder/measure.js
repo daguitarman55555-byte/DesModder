@@ -34,65 +34,122 @@ const Measure = (() => {
       }
     }
   }
-  /**
-   * The readings y at the times t (rising, none missing) as amplitudes over frequency. Their straight
-   * lines are averaged over N equal cells, as many as there are readings: fewer would let what is
-   * faster than the cells show up as something slow; what that takes from a tone, sin(πfh)/(πfh), and what the straight lines take, its
-   * square for the time between readings, is given back. A Hann window keeps
-   * a strong tone from covering weak ones far from it.
-   */
-  function spectrum(t, y, most = 131072, between = true) {
-    const m = t.length,
-      T = t[m - 1] - t[0];
-    if (m < 16 || !(T > 0)) return null;
-    let N = 16;
-    while (N < most && 2 * N <= m) N *= 2;
-    const h = T / N,
-      re = new Float64Array(N),
-      im = new Float64Array(N);
-    let i = 0,
-      mean = 0;
-    for (let k = 0; k < N; k++) {
-      // the integral of the straight lines over this cell
-      let a = t[0] + k * h,
-        sum = 0;
-      const b = k === N - 1 ? t[m - 1] : a + h,
-        from = a;
-      while (a < b) {
-        while (i < m - 2 && t[i + 1] <= a) i++;
-        const e = i >= m - 2 ? b : Math.min(b, t[i + 1]),
-          slope = (y[i + 1] - y[i]) / (t[i + 1] - t[i] || 1),
-          at = (x) => y[i] + slope * (x - t[i]);
-        sum += ((e - a) * (at(a) + at(e))) / 2;
-        a = e;
+  /** the same sum for any N, in place. Bluestein: kn = (k² + n² − (k − n)²)/2 makes it a convolution */
+  function dft(re, im) {
+    const N = re.length;
+    if (!(N & (N - 1))) return fft(re, im);
+    let L = 1;
+    while (L < 2 * N) L *= 2;
+    const [ar, ai, br, bi] = Array.from(
+        { length: 4 },
+        () => new Float64Array(L)
+      ),
+      // k² by its remainder: the angle of a large square would lose its digits
+      c = new Float64Array(N),
+      s = new Float64Array(N);
+    for (let k = 0, r = 0; k < N; r = (r + 2 * k + 1) % (2 * N), k++) {
+      c[k] = Math.cos((Math.PI * r) / N);
+      s[k] = Math.sin((Math.PI * r) / N);
+      ar[k] = re[k] * c[k] + im[k] * s[k];
+      ai[k] = im[k] * c[k] - re[k] * s[k];
+      br[k] = c[k];
+      bi[k] = s[k];
+      if (k) {
+        br[L - k] = c[k];
+        bi[L - k] = s[k];
       }
-      re[k] = sum / (b - from);
-      mean += re[k] / N;
     }
+    fft(ar, ai);
+    fft(br, bi);
+    // the way back is the way there with the parts exchanged
+    for (let k = 0; k < L; k++) {
+      const x = ar[k] * br[k] - ai[k] * bi[k];
+      ai[k] = ar[k] * bi[k] + ai[k] * br[k];
+      ar[k] = x;
+    }
+    fft(ai, ar);
+    for (let k = 0; k < N; k++) {
+      re[k] = (ar[k] * c[k] + ai[k] * s[k]) / L;
+      im[k] = (ai[k] * c[k] - ar[k] * s[k]) / L;
+    }
+  }
+  /**
+   * The readings y at the times t (rising, none missing) as amplitudes over frequency, up to half as
+   * many a second as there are readings: nothing faster can be told from something slow.
+   * Readings evenly apart are taken as they are. Others are joined by straight lines, which are averaged
+   * over at least twice as many equal cells, so that nothing folds back into the band shown; what that
+   * takes from a tone, sin(πfh)/(πfh), and what the lines take, its square for the time between
+   * readings, is given back. A Hann window keeps a strong tone from covering weak ones far from it.
+   * Of more than `most` readings the last are taken, all of them: leaving some out would fold.
+   */
+  function spectrum(t, y, most = 524288, between = true) {
+    if (t.length > most) {
+      t = t.slice(-most);
+      y = y.slice(-most);
+    }
+    const m = t.length,
+      long = t[m - 1] - t[0];
+    if (m < 16 || !(long > 0)) return null;
+    const dt = long / (m - 1);
+    let even = true;
+    for (let i = 1; even && i < m; i++)
+      even =
+        Math.abs(t[i] - t[0] - i * dt) < 1e-6 * dt + 1e-13 * Math.abs(t[i]);
+    let N = m;
+    if (!even) for (N = 32; N < 2 * m; ) N *= 2;
+    const T = even ? m * dt : long,
+      h = T / N,
+      x = new Float64Array(N);
+    let mean = 0;
+    if (even) for (let k = 0; k < N; k++) mean += (x[k] = y[k]) / N;
+    else
+      for (let k = 0, i = 0; k < N; k++) {
+        // the integral of the straight lines over this cell
+        let a = t[0] + k * h,
+          sum = 0;
+        const b = k === N - 1 ? t[m - 1] : a + h,
+          from = a;
+        while (a < b) {
+          while (i < m - 2 && t[i + 1] <= a) i++;
+          const e = i >= m - 2 ? b : Math.min(b, t[i + 1]),
+            slope = (y[i + 1] - y[i]) / (t[i + 1] - t[i] || 1),
+            at = (x) => y[i] + slope * (x - t[i]);
+          sum += ((e - a) * (at(a) + at(e))) / 2;
+          a = e;
+        }
+        x[k] = sum / (b - from);
+        mean += x[k] / N;
+      }
     for (let k = 0; k < N; k++)
-      re[k] = (re[k] - mean) * (1 - Math.cos((2 * Math.PI * (k + 0.5)) / N));
-    // a short recording has few lines: with zeros after it, the same transform is read in between
-    let fine = null;
-    if (between && N <= 32768) {
-      const r = new Float64Array(4 * N),
-        i = new Float64Array(4 * N);
-      r.set(re);
-      fft(r, i);
-      fine = Float64Array.from(
-        { length: 2 * N },
-        (_, k) => (2 / N) * Math.hypot(r[k], i[k])
-      );
-    }
-    fft(re, im);
-    const A = new Float64Array(N / 2);
-    for (let k = 1; k < N / 2; k++) {
-      const x = (Math.PI * k) / N,
-        r = (Math.PI * k) / (m - 1); // πf times what lies between two readings
-      A[k] =
-        (((2 / N) * Math.hypot(re[k], im[k]) * x) / Math.sin(x)) *
-        (r / Math.sin(r)) ** 2;
-    }
-    return { A, fine, df: 1 / T, mean, T };
+      x[k] =
+        (x[k] - mean) *
+        (1 - Math.cos((2 * Math.PI * (k + (even ? 0 : 0.5))) / N));
+    /** the amplitudes at every 1/(many T) Hz: with zeros after it, the transform is read in between */
+    const lines = (many) => {
+      const re = new Float64Array(many * N),
+        im = new Float64Array(many * N),
+        A = new Float64Array(Math.floor((many * m) / 2));
+      re.set(x);
+      dft(re, im);
+      for (let k = 1; k < A.length; k++) {
+        A[k] = (2 / N) * Math.hypot(re[k], im[k]);
+        if (even) continue;
+        const f = (Math.PI * k) / (many * T),
+          back = (d) => (f * d) / Math.sin(f * d);
+        A[k] *= back(h) * back(dt) ** 2;
+      }
+      return A;
+    };
+    return {
+      A: lines(1),
+      // a short recording has few lines
+      fine: between && m <= 32768 ? lines(4) : null,
+      df: 1 / T,
+      top: 1 / (2 * dt),
+      even,
+      mean,
+      T,
+    };
   }
   /**
    * The strongest lines: between the bins the shape of the window is known, so for a tone that stands
@@ -394,5 +451,5 @@ const Measure = (() => {
       text: `${middle(a) ? `${s(middle(a))}+` : ""}${s(unit * size)}*${kind === "damped" ? `exp(${s(-k / T)}*${since})*` : ""}${wave}`,
     };
   }
-  return { fft, spectrum, peaks, fit, KINDS };
+  return { fft, dft, spectrum, peaks, fit, KINDS };
 })();

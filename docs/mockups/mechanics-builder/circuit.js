@@ -133,6 +133,7 @@ function sizeOf(c) {
   if (c.type === "driver") return [2, 2];
   if (c.type.startsWith("lev")) return LEV_BOX;
   if (Vacuum.has(c)) return Vacuum.BOX;
+  if (Vacuum.isPart(c)) return Vacuum.box(c);
   if (c.type === "gascyl") return [5, 5.2];
   if (Hydro.has(c)) return hydroBox(c) ?? [1.4, 1];
   if (c.type === "windmill") return [1.6, 5];
@@ -162,6 +163,7 @@ const inside = (c, at) => {
   if (Optics.has(c)) return insideOptic(c, at);
   if (Frames.has(c)) return Frames.inside(c, at);
   if (Robots.has(c)) return Robots.inside(c, at);
+  if (Vacuum.isPart(c)) return Vacuum.over(c, at);
   const [hx, hy] = sizeOf(c),
     [a, b] = TURN[(c.r ?? 0) % 4],
     dx = (at[0] - c.x) / ckt.u,
@@ -929,12 +931,28 @@ function groupOf([id, k]) {
 }
 let cdrag = null;
 /** things are put into these, and are chosen before them */
-const HOLLOW = new Set(["tub", "wtank", "tunnel"]);
+const HOLLOW = new Set(["tub", "wtank", "tunnel", "vacuum"]);
+/** of a source and the field it stands in, the source */
+function smallest(l) {
+  const wide = (c) => {
+      const [a, b] = Vacuum.box(c);
+      return a * b;
+    },
+    mine = l.filter(Vacuum.isPart).sort((a, b) => wide(a) - wide(b));
+  // other parts that stand in a field are taken before the field
+  return l.some((c) => !HOLLOW.has(c.type) && !Vacuum.isPart(c))
+    ? null
+    : mine[0];
+}
 /** which of several parts under the pointer is meant: joints lie on their bars, and bars over what is wide */
 const meantOf = (l, first) =>
   first ??
   l.find((c) => c.type === "joint") ??
-  l.find((c) => !["jelly", "slope"].includes(c.type) && !HOLLOW.has(c.type)) ??
+  smallest(l) ??
+  l.find(
+    (c) => !["jelly", "slope", "bm"].includes(c.type) && !HOLLOW.has(c.type)
+  ) ??
+  l.find((c) => c.type === "bm") ??
   l.find((c) => HOLLOW.has(c.type)) ??
   l[0];
 function circuitDown(e) {
@@ -957,6 +975,8 @@ function circuitDown(e) {
       end = c && Robots.endAt(c, m);
     if (end) return take({ kind: "end", c, end });
   }
+  const handle = Vacuum.grab(m);
+  if (handle) return take(handle);
   const root = Frames.grabPlus(e);
   if (root) return take({ kind: "bar", root });
   const pin = pinNear(e);
@@ -971,8 +991,6 @@ function circuitDown(e) {
     if (!e.altKey && !e.shiftKey && PC16.touch(c, m))
       return take({ kind: "tap", c });
     if (grabLev(c, m)) return take({ kind: "lev", c });
-    const thing = Vacuum.grab(c, m);
-    if (thing) return take(thing);
     if (grabGas(c, m)) return take({ kind: "gas", c });
     if (grabOptic(c, m)) return take({ kind: "aim", c });
     return take({ kind: "part", c, shift: e.shiftKey });
@@ -1074,7 +1092,7 @@ function circuitMove(e) {
   if (d.at) {
     // several keep their places to each other, also those that are off the grid: one step for all
     const by =
-      d.at.every(([c]) => Robots.isPiece(c)) && !d.with
+      d.at.every(([c]) => Robots.isPiece(c) || Vacuum.isPart(c)) && !d.with
         ? Robots.fine
         : d.at.length > 1 || d.with
           ? snap
@@ -1098,7 +1116,6 @@ function circuitUp(e) {
     s = sheet();
   cdrag = null;
   if (d.kind === "lev") dropLev(d.c);
-  if (d.kind === "vac") Vacuum.drop(d);
   if (d.kind === "gas") gasState(d.c).hand = undefined;
   if (d.kind === "pull") return Frames.letGo(), true;
   if (d.kind === "bot") return Robots.letGo(), true;
@@ -1196,9 +1213,11 @@ function editedCircuit() {
 }
 function deleteChosen() {
   if (!ckt.sel.size && !ckt.selWire) return false;
-  if (Vacuum.removeChosen()) return true;
   remember();
   const s = sheet();
+  // a chamber goes with what stands in it
+  for (const c of s.comps.filter((c) => Vacuum.has(c) && ckt.sel.has(c.id)))
+    for (const x of Vacuum.contents(c)) ckt.sel.add(x.id);
   if (ckt.selWire) s.wires = s.wires.filter((W) => W !== ckt.selWire);
   s.comps = s.comps.filter(
     (c) => ![c.id, c.a, c.b].some((id) => id && ckt.sel.has(id))
@@ -2032,6 +2051,7 @@ const litPin = (c, k) => {
   return !!net && !!ckt.board?.lv[net];
 };
 function drawComp(m, c, k) {
+  if (Vacuum.isPart(c)) return Vacuum.drawOpen(m, c, k);
   const [X, Y] = m.px(c.x, c.y),
     [hx, hy] = sizeOf(c),
     far = Math.max(hx, hy) * k + 40;
@@ -2323,7 +2343,7 @@ function circuitPanel(section, para) {
         ? c.props.def.name
         : c.type === "label" && !c.props.name
           ? "Joint"
-          : spec.name
+          : (Vacuum.called(c) ?? spec.name)
     );
   if (c.type === "chip") button(box, "Look inside", () => openChip(c), true);
   button(box, "Turn", turnChosen);

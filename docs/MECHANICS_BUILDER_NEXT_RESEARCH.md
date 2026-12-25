@@ -128,12 +128,12 @@ What is left, the most useful first. The costs are estimates.
 | a blast under water                  | stiffened gas in the wave solver                                                            | twice a blast now          | Cole's pressure law        |
 | what stands in a flow tunnel         | lattice Boltzmann with moving walls                                                         | 1 ms, in its worker        | momentum lost = gained     |
 
-Two things are still worlds of their own, and need a larger step:
+One thing is still a world of its own, and needs a larger step. The other has been taken apart:
 
-- **The vacuum chamber.** Its walls would become ordinary solid parts. Any closed space would have a pressure,
-  $V\dot P=-S(P-P_p)+C(P_{out}-P)$, so a vacuum is only a place where $P$ is low. A 1 keV electron crosses
-  0.4 m in 21 ns, so for everything else the beam is a steady line: its path is traced once a frame, and it
-  brings current, heat and force by $I\,dt$. Traps and pulses keep a slow clock, shown on the part.
+- **The vacuum chamber**, done on 2026-12-25. Its walls are solid, its pressure follows
+  $V\dot P=-S(P-P_p)$ or $C(P_{out}-P)$, and what stood in it are ordinary parts that also work outside it.
+  What is left: a beam that goes from the open plane into a chamber, a hole that is a real hole, and any closed
+  space (a gas cylinder, a robot's body) with a pressure of its own.
 - **The cold gas at Micro.** One grid for the whole place would hold $T$, $p$, $\vec E$, $\vec B$, light and flow.
   Each engine reads it and gives back heat, charge and momentum. Cold and vacuum are then what the grid says
   at a spot, and a magnet or a tweezer beside the gas acts on it by itself.

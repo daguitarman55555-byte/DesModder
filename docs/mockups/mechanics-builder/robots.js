@@ -201,7 +201,15 @@ const Robots = (() => {
     sidesOf = { list: world.still, sides: out };
     return out;
   }
-  const STILL = new Set(["rfloor", "slope", "tile", "track", "tub", "wtank"]);
+  const STILL = new Set([
+    "rfloor",
+    "slope",
+    "tile",
+    "track",
+    "tub",
+    "wtank",
+    "vacuum",
+  ]);
   /** the ground of the machines, sloped blocks, tubs and floors: whatever stands still */
   function stillThings() {
     const out = [];

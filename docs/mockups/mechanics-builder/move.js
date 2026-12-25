@@ -480,11 +480,11 @@ window.Move = (() => {
     );
     return true;
   }
-  /** a second one, beside the first or where the pointer is */
-  function paste(at) {
+  /** a second one, where the pointer is or beside the first: at the nearest place that is free */
+  function paste(at, exactly) {
     if (!clip) return false;
-    const [dx, dy] = at ? [at[0] - clip.c[0], at[1] - clip.c[1]] : [0.6, 0.3],
-      as = new Map(),
+    let [dx, dy] = at ? [at[0] - clip.c[0], at[1] - clip.c[1]] : [0.6, 0.3];
+    const as = new Map(),
       re = (id) => id && String(id).replace(/^[^:]+/, (h) => as.get(h) ?? h);
     saveState();
     for (const c of JSON.parse(JSON.stringify(clip.parts))) {
@@ -505,6 +505,9 @@ window.Move = (() => {
     // one that hangs where the first one hangs is set beside it
     const fresh = [...as.values()].map(byId);
     rebuild({ equations: false });
+    // what stays on a cart or a pivot that was there before has its place given
+    if (!exactly && fresh.some((p) => !p.parent))
+      [dx, dy] = Arrange.clear(new Set(fresh.map((p) => p.id)), [dx, dy]);
     for (const p of fresh) {
       if (!p.parent || walled(p)) shift(p, dx, dy);
       else if (!fresh.some((f) => f.id === held(p.parent)) && isBob(p))

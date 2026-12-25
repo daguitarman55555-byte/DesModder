@@ -72,7 +72,7 @@ const Links = (() => {
   /** the beam that a device stands beside: the one in the nearest chamber */
   const beamOf = (c) => {
     const near = Vacuum.nearest(c);
-    return near && Vacuum.of(near);
+    return near ? Vacuum.of(near) : Vacuum.open();
   };
   /** the charge that has landed on its screens since the last look, and the seconds that took by its clock */
   function landed(beam) {

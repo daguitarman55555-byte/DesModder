@@ -1553,6 +1553,7 @@
         baseRate = stepRate;
         paceMaker();
       }
+      let owed = null; // the rest of a step that the machines have still to make: { P, h }
       let baseRate = 2880, // what a machine without anything stiff takes
         rateAt = 0; // when the rate was last worked out
       /**
@@ -1561,11 +1562,13 @@
        */
       function paceMaker() {
         rateAt = performance.now();
-        const need = Math.max(
-          // while bodies touch, each step is four of its own (program.ts)
-          (E.stepsFor(P, q, w) || 0) / (P.touching(q) ? 4 : 1),
-          ...sys.drives.map((d) => 100 * d.f) // a supply's own swing
-        );
+        const own = N.n ? E.stepsFor(P, q, w) : 0,
+          need = Math.max(
+            // while bodies touch, each step is cut to 11 520 a second (program.ts)
+            own <= 11520 && P.touching(q) ? 0 : own,
+            ...sys.drives.map((d) => 100 * d.f) // a supply's own swing
+          );
+        // where no acceleration can be found there is no step short enough (NaN)
         stepRate = Math.max(baseRate, need);
         return need;
       }
@@ -4658,10 +4661,21 @@
           : 1 / 60;
         if (playing) nudge = 0;
         // Step is playing until its time has gone: over several pictures, if something is behind
-        const going = playing || nudge > 0,
-          most = (dt) => (playing ? dt : Math.min(dt, nudge));
+        let going = playing || nudge > 0;
+        const most = (dt) => (playing ? dt : Math.min(dt, nudge));
         lastFrame = now;
         let went = 0; // seconds of the sheet's own time in this frame
+        if (going && N.n && !(stepRate <= 1e11)) {
+          // before anything is moved by such a step
+          nudge = 0;
+          going = playing = false;
+          syncPlay();
+          toast(
+            stepRate > 1e11
+              ? "Something here is so stiff, or so light, that a second of it would take hours. It is stopped: give it other values."
+              : "No acceleration can be found here: something that moves has no mass, or a value is not a number. It is stopped."
+          );
+        }
         if (going && Holes.takes(most(real * speed))) {
           // a black hole's own clock
           nudge = Math.max(0, nudge - real * speed);
@@ -4682,26 +4696,37 @@
           Meet.look();
           Scope.first(t);
           const began = performance.now();
-          for (let i = 0; i < steps; i++) {
-            if (ckt.board) stepCircuit(h);
+          let done = 0; // of span, by all
+          if (owed?.P !== P) owed = null;
+          for (let i = 0; i <= steps; i++) {
+            // all go through the same time. Where the machines were stopped in the middle of a step, all
+            // else has made that step already: only the machines make the rest of it
+            const late = owed?.h,
+              d = late ?? Math.min(h, span - done);
+            if (!(d > 0)) break;
+            if (!late && ckt.board) stepCircuit(d);
             if (N.n) {
-              Meet.step(h);
-              const r = P.rk4(q, w, h);
+              if (!late) Meet.step(d);
+              const r = P.rk4(q, w, d);
               Win += r[0];
               Wloss += r[1];
               // a pulley that lands or goes slack swaps q, w and P under us
-              if (sys.ideal.length) pulleyTrip(h);
+              if (sys.ideal.length) pulleyTrip(d);
               if (sys.fragile.length) breakCheck();
             }
             if (E.impact.left) {
-              // too many hits for one picture: the sheet's time stops where the machine's did
-              span = (i + 1) * h - E.impact.left;
+              // too many hits for one picture: the sheet's time stops where the machines' did
+              owed = { P, h: E.impact.left };
+              done += d - E.impact.left;
               E.impact.left = 0;
-              Pace.k += (span / (steps * h) - 1) / 20;
-              Scope.step(t + span);
+              Pace.k += (done / span - 1) / 20;
+              span = done;
               break;
             }
-            Scope.step(i === steps - 1 ? t + span : t + (i + 1) * h);
+            owed = null;
+            done += d;
+            if (Math.abs(span - done) < 1e-9 * h) done = span;
+            Scope.step(t + done);
             // a stiff machine takes very many, and one that spins fast against something splits
             // each: what does not fit in the frame is left out of it, and all else on the sheet
             // goes by the same shorter time
@@ -4711,22 +4736,15 @@
               (!stiff || i % 64 === 63) &&
               performance.now() - began > (stiff ? 14 : 40)
             ) {
-              Pace.k += ((i + 1) / steps - 1) / 20;
-              span = (i + 1) * h;
+              Pace.k += (done / span - 1) / 20;
+              span = done;
               break;
             }
           }
+          span = done;
           // what is stiff here may not have been so where it started. Contact and friction remember,
           // so only machines without them can be asked at any time
           if (N.n && P.smooth && began - rateAt > 400) paceMaker();
-          if (stepRate > 1e11) {
-            nudge = 0;
-            playing = false;
-            syncPlay();
-            toast(
-              "Something here is so stiff, or so light, that a second of it would take hours. It is stopped: give it other values."
-            );
-          }
           nudge = nudge - span > 1e-12 ? nudge - span : 0;
           went = span;
           // recoils that repeat on their own

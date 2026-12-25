@@ -260,7 +260,10 @@ const CircuitEqs = (() => {
         name,
         at,
         eqs,
-        title: c.props.name || c.props.def?.name || Circuit.PARTS[c.type].name,
+        title:
+          c.props.name ||
+          c.props.def?.name ||
+          (Vacuum.called(c) ?? Circuit.PARTS[c.type].name),
       });
     }
     const mine = picked && new Set(picked);

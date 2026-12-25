@@ -54,6 +54,16 @@ const go = (m, q, w, T, plane, rate = 960) => {
     slow
   );
 }
+// what goes far in one step crosses its plane too: only an angle can jump by a turn
+for (const speed of [9, 11, 400]) {
+  const cart = part("cart", { M: 1, m: 0, b: 0 }),
+    seen = go(machine([cart]), [-0.5], [speed], 1, { i: 0, at: 0 }, 8).cuts;
+  is(
+    `a cart at ${speed} m/s passes x = 0 once, at ${(0.5 / speed).toFixed(4)} s`,
+    seen.length === 1 && Math.abs(seen[0][0] - 0.5 / speed) < 1e-9,
+    seen
+  );
+}
 {
   const a = part("anchor", { x: 0, y: 0 }),
     rod = part("rod", { l: 1.5, m: 1 }, a.id),

@@ -43,8 +43,8 @@ const Mutual = (() => {
           up = c.props.flip ? -1 : 1;
         out.magnets.push({ r: [c.x, c.y], m: [m[0], up * m[2]], bench: c });
         if (m[1]) out.ends.push([c.x, c.y, -up * m[1]]);
-      } else if (c.type === "vacuum") {
-        const S = Vacuum.sources(c);
+      } else if (c.type === "bm") {
+        const S = Vacuum.sources(c, but);
         out.charges.push(...S.charges);
         out.ends.push(...S.ends);
       }

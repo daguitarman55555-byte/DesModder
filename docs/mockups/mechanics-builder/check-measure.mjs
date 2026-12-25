@@ -78,6 +78,42 @@ const flat = () => (seed = (seed * 16807) % 2147483647) / 2147483647,
     p
   );
 }
+// a tone of 1 at any number of readings a second, evenly read, and read at uneven times
+for (const n of [1900, 2048, 4096])
+  for (const f of [64, 256, 400, 700, 700.3]) {
+    const t = times(n + 1, 1),
+      S = Measure.spectrum(
+        t,
+        t.map((t) => Math.cos(2 * Math.PI * f * t))
+      ),
+      [p, more] = Measure.peaks(S),
+      top = S.fine.reduce((a, b) => Math.max(a, b), 0);
+    is(
+      `${f} Hz read ${n} times a second: there, 1 high, alone, on the curve too`,
+      near(p.f, f, 0.02) &&
+        near(p.a, 1, 2e-3) &&
+        !more &&
+        near(top, 1, 0.015) &&
+        near(S.top, n / 2, 1e-6),
+      [p, more, top, S.top]
+    );
+  }
+{
+  const t = times(1901, 1).map((t, i) =>
+      i && i < 1900 ? t + (0.1 * (flat() - 0.5)) / 1900 : t
+    ),
+    p = Measure.peaks(
+      Measure.spectrum(
+        t,
+        t.map((t) => Math.cos(2 * Math.PI * 700 * t))
+      )
+    );
+  is(
+    "700 Hz read at uneven times is not shown as 324 Hz",
+    near(p[0].f, 700, 0.1) && near(p[0].a, 1, 0.05) && !p[1],
+    p
+  );
+}
 is(
   "three readings make no spectrum",
   Measure.spectrum([0, 1, 2], [1, 2, 3]) === null

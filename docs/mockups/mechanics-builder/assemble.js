@@ -7,7 +7,9 @@
 window.Assemble = (() => {
   let run = null;
   const nameOf = (c) =>
-    c.type === "chip" ? c.props.def.name : Circuit.PARTS[c.type].name;
+    c.type === "chip"
+      ? c.props.def.name
+      : (Vacuum.called(c) ?? Circuit.PARTS[c.type].name);
 
   /** chips in the order they can be made: what a chip is made of comes before it */
   function chips() {

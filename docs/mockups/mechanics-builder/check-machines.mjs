@@ -669,5 +669,79 @@ for (const on of ["ground", "cart"]) {
   if (on === "cart") is("  the cart goes, m/s", w[at("x", base)], V, 1e-6);
   is("  with its energy accounted for, J", energy() + lost, E0, 2e-4);
 }
+// a stiff spring keeps its swing where something could touch it, and where something else does
+for (const second of [false, true]) {
+  const cart = part("cart", null, { M: 1, m: 0, b: 0, y: 0 }),
+    list = [cart, part("spring", cart, { k: 518400, s: 3, d: -3, c: 0 })];
+  if (second) list.push(part("cart", null, { M: 1, m: 0, y: 0 }));
+  const P = E.program(E.derive(list, g, { air: 0, wind: 0, collide: true })),
+    q = new Float64Array(P.n),
+    w = new Float64Array(P.n);
+  q[0] = 1;
+  if (second) q[1] = 50;
+  const N = Math.ceil(2 * Math.max(2880, E.stepsFor(P, q, w)));
+  for (let i = 0; i < N; i++) P.rk4(q, w, 2 / N);
+  is(
+    `a stiff spring ${second ? "beside" : "without"} another cart, its energy after 2 s`,
+    q[0] ** 2 + w[0] ** 2 / 518400,
+    1,
+    1e-5
+  );
+}
+// a ball thrown at the middle of a hanging bar, whose mass is all at its end: there it is worth m l²/s²
+for (const type of ["rod", "elastic"]) {
+  const top = part("anchor", null, { x: 0, y: 0 }),
+    bar =
+      type === "rod"
+        ? part("rod", top, { l: 2, m: 1, b: 0 })
+        : part("elastic", top, { l0: 2, m: 1, k: 1e5, c: 0 }),
+    ball = part("ball", null, { m: 0.5, R: 0.2 }),
+    sys = E.derive([top, bar, ball], 0, { air: 0, wind: 0, collide: true }),
+    P = E.program(sys),
+    n = sys.coords.length,
+    at = (p, slot) =>
+      sys.coords.findIndex((c) => c.slot === slot && c.part === p.id),
+    q = new Float64Array(n),
+    w = new Float64Array(n),
+    o = new Float64Array(3);
+  if (type === "elastic") q[at(bar, "r")] = 2;
+  q[at(ball, "x")] = -1;
+  q[at(ball, "y")] = -1;
+  w[at(ball, "x")] = 4;
+  let lost = 0;
+  P.aux(q, w, o);
+  const E0 = o[0];
+  for (let i = 0; i < 0.3 * 2880; i++) lost += P.rk4(q, w, 1 / 2880)[1];
+  P.aux(q, w, o);
+  // 0.5·4 = 0.5 v + 4 u at the middle, and u − v = ½·4
+  is(
+    `a ball thrown at a hanging ${type} comes back at, m/s`,
+    w[at(ball, "x")],
+    (2 - 8) / 4.5,
+    2e-3
+  );
+  is("  with its energy accounted for, J", o[0] + lost, E0, 1e-3);
+}
+// and one that falls on a spring between a wall and a cart lies there in the end
+{
+  const cart = part("cart", null, { M: 5, y: 0, w: 1, h: 0.5 }),
+    spring = part("spring", cart, { k: 50, s: 3, d: -3.5, c: 0 }),
+    ball = part("ball", null, { m: 0.5, R: 0.2 }),
+    sys = E.derive([cart, spring, ball], g, { air: 0, wind: 0, collide: true }),
+    P = E.program(sys),
+    at = (p, slot) =>
+      sys.coords.findIndex((c) => c.slot === slot && c.part === p.id),
+    q = new Float64Array(P.n),
+    w = new Float64Array(P.n);
+  q[at(ball, "x")] = -2;
+  q[at(ball, "y")] = 2;
+  for (let i = 0; i < 4 * 2880; i++) P.rk4(q, w, 1 / 2880);
+  is(
+    "a ball that falls on a level spring lies on it, m",
+    q[at(ball, "y")],
+    0.3,
+    1e-3
+  );
+}
 console.log(ok, "right,", bad, "wrong");
 process.exit(bad ? 1 : 0);

@@ -534,6 +534,7 @@ function drawOverlay(dtSim) {
   const seen = window.levelHidden?.() ?? true;
   try {
     Room.draw(m, dtSim);
+    Vacuum.boxes(m);
     if (seen) paintRows(m, liveRows);
     sampleFlow(dtSim);
     Rig.draw(m, dtSim);

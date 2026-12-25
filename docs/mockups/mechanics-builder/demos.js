@@ -388,6 +388,7 @@
         want: "Mass spectrometer: neon isotopes",
       });
       whenLevels(() => {
+        if (!ckt.comps.includes(tube)) return; // another sheet was opened meanwhile
         const B = Vacuum.of(tube);
         // in place of the long screen, a cup 3 mm wide where neon-20 lands at 0.5 T
         const s = B.things.find((f) => f.k === "screen");
