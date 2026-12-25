@@ -2419,7 +2419,11 @@ const Circuit = (() => {
         }
         for (const c of dyn) c.S.bar = c.S.sum / n;
         const each = (performance.now() - began) / 1000 / n;
-        this.cost = this.cost ? this.cost + (each - this.cost) / 30 : each;
+        // some browsers' clocks move in jumps of 1 ms: a step that seems to take no time is not free
+        this.cost = Math.max(
+          1e-6,
+          this.cost ? this.cost + (each - this.cost) / 30 : each || 2e-5
+        );
       }
       // a source needs its steps too, also where nothing is held that would show an error
       let beat = 0;

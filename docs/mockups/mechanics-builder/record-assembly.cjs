@@ -86,7 +86,7 @@ const FILMS = {
     await d.place("high", 0, 8.5);
     await d.turn(3);
     await d.place("ground", 0, -8.5);
-    await d.drag("Q", 0, 2.5);
+    await d.dragPin("Q", 0, 2.5);
     await d.say("Wire it: drag from pin to pin");
     await d.wire(["high", 0], ["resistor", 1]);
     await d.wire(["resistor", 0], ["nmos", 1]);
@@ -283,7 +283,7 @@ const FILMS = {
     await d.run(() => {
       Look.set(true);
       emptyPlane();
-      addPart("ground", { props: { e: 0.8 } });
+      addPart("ground", { props: { e: 0.93 } });
       const a = addPart("ball", { props: {} }),
         b = addPart("ball", { props: {} });
       state[a.id + ":x"] = { q: -0.6, w: 0.5 };
@@ -307,6 +307,10 @@ const FILMS = {
     await d.say("Each hit leaves a mark: what met what, and how fast");
     await d.hoverHit();
     await d.wait(2.5);
+    await d.run(() => {
+      playing = false;
+      syncPlay();
+    });
     await d.say("Turn the wheel to go in and out of time");
     await d.wheel(0.45, 0.4, -120, 14);
     await d.wait(1.5);
@@ -318,6 +322,7 @@ const FILMS = {
     await d.say("Turn it on the numbers to stretch the values");
     await d.wheel(0.03, 0.2, -120, 6);
     await d.wait(1.5);
+    await d.play();
     await d.say("Now: back to the latest, with all of it in sight");
     await d.press('#scope [data-do="live"]');
     await d.wait(2);
@@ -608,6 +613,63 @@ const FILMS = {
     await d.press(".eqbar button", "Copy as LaTeX");
     await d.wait(2);
   },
+  // friction that holds and lets go, parts put in order, how far ahead a motion can be known
+  async order(d) {
+    await d.run(() => {
+      Look.set(true);
+      loadPreset("A block that rides on a shaking cart");
+      playing = false;
+      syncPlay();
+    });
+    const block = await d.run(() =>
+      posOf(parts.find((p) => p.type === "slider").id)
+    );
+    await d.say("Only friction carries this block. Click it to see its forces");
+    await d.click(...(await d.on(block)));
+    await d.wait(1);
+    await d.play();
+    await d.wait(5);
+    await d.say("The lower cart swings farther: there the block slips");
+    await d.wait(6);
+
+    await d.run(() => {
+      emptyPlane();
+      const u = ckt.u;
+      for (const [t, x, y] of [
+        ["resistor", -6, 3],
+        ["lamp", -3, -1],
+        ["inductor", 2, 2],
+        ["capacitor", 7, -2],
+      ])
+        addComp(t, x * u, y * u, {});
+      rebuild();
+      Side.pick("part");
+      renderPanel();
+      fitBounds([-3, 3, -1.6, 1.6]);
+    });
+    await d.say("Ctrl+A chooses everything. Then put it in order");
+    await d.combo("Control", "a");
+    await d.wait(1.5);
+    await d.press("aside button", "middle");
+    await d.wait(1.2);
+    await d.press("aside button", "across");
+    await d.say("In one line, with even gaps");
+    await d.wait(1.8);
+    await d.press("aside button", "Mirror");
+    await d.say("Mirrored as one");
+    await d.wait(1.8);
+
+    await d.run(() => {
+      Many.none();
+      loadPreset("Double pendulum (chaotic)");
+      Side.pick("more");
+      renderPanel();
+    });
+    await d.play();
+    await d.say("How far ahead can this motion be known?");
+    await d.press("aside button", "Compare two starts");
+    await d.wait(8);
+  },
   // every example in the gallery, one after the other
   examples1: (d) => everyExample(d, 0),
   examples2: (d) => everyExample(d, 1),
@@ -721,6 +783,7 @@ async function film(browser, name) {
       #__cap{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;z-index:99998;pointer-events:none;
       background:#1a202c;color:#fff;border-radius:8px;padding:9px 14px;font:600 17px/1.3 system-ui,sans-serif}
       body:has(#sheetbar) #__cap{bottom:78px}
+      body:has(#scope:not([hidden])) #__cap{bottom:auto;top:128px}
       #__cap:empty{display:none}
       #toast{bottom:auto!important;top:76px!important}
       dialog #__dot,dialog #__cap{z-index:99999}`;
@@ -1176,7 +1239,7 @@ async function film(browser, name) {
       await d.wait(0.7);
     },
     /** moves a pin by some grid steps */
-    drag: async (who, x, y) => {
+    dragPin: async (who, x, y) => {
       const p = await d.pin([who, -1]),
         [a, b] = await d.at(0, 0),
         [e, f] = await d.at(x, y);

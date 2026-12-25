@@ -478,6 +478,7 @@ is("a constant has no frequency", numbers([0, 0.3, 2], [7, 7, 7]), {
       xy: [0, 1],
       list: [probe(x), probe(y)],
       room: () => [0, 1],
+      farthest: () => 0,
       ticks: () => [],
       labels: () => [[], 0, 0],
       short: String,

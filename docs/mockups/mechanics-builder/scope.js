@@ -603,6 +603,7 @@ const Scope = (() => {
       p.k = p.b = 0;
       p.t = null;
       p.m = p.r = p.beat = null;
+      p.most = 0;
       if (p.row) p.row.textContent = "no reading";
     }
   };
@@ -1971,13 +1972,24 @@ const Scope = (() => {
   }
   /** all its places */
   const far = (v) => sign(String(+v.toPrecision(12)));
-  const room = (lo, hi) => {
+  /** the values an axis shows; `far` is the largest ever read there: 10⁻¹² of it is rounding, not motion */
+  const room = (lo, hi, far = 0) => {
     const d = hi - lo,
-      least = 1e-6 * Math.max(Math.abs(lo), Math.abs(hi), 1e-9);
+      least = Math.max(
+        1e-6 * Math.max(Math.abs(lo), Math.abs(hi), 1e-9),
+        1e-12 * far
+      );
     return d > least
       ? [lo - 0.08 * d, hi + 0.08 * d]
-      : [lo - 0.5 * (Math.abs(lo) || 1), hi + 0.5 * (Math.abs(hi) || 1)];
+      : Math.max(Math.abs(lo), Math.abs(hi)) < 1e-12 * far
+        ? [-0.5 * far, 0.5 * far] // it came to rest: the line stays at 0, on the scale it moved on
+        : [lo - 0.5 * (Math.abs(lo) || 1), hi + 0.5 * (Math.abs(hi) || 1)];
   };
+  /** the largest that was seen of a probe since the clock began */
+  const farthest = (p) =>
+    p.r
+      ? (p.most = Math.max(p.most ?? 0, Math.abs(p.r.low), Math.abs(p.r.high)))
+      : 0;
   function size() {
     const W = cv.clientWidth,
       H = cv.clientHeight,
@@ -2406,7 +2418,8 @@ const Scope = (() => {
           axes.get(unit) ??
           room(
             Math.min(...ms.map((m) => m.low)),
-            Math.max(...ms.map((m) => m.high))
+            Math.max(...ms.map((m) => m.high)),
+            Math.max(...mine.map(farthest))
           ),
         Y = (v) => top + h - 3 - ((v - lo) / (hi - lo)) * (h - 6);
       const inLane = (v) => v >= lo && v <= hi;
@@ -2800,8 +2813,8 @@ const Scope = (() => {
       s = r.r;
     if (!m || !s) return;
     const [x0, x1, y0, y1] = flat ?? [
-        ...room(m.low, m.high),
-        ...room(s.low, s.high),
+        ...room(m.low, m.high, farthest(p)),
+        ...room(s.low, s.high, farthest(r)),
       ],
       X = (v) => L + ((v - x0) / (x1 - x0)) * (W - L - R),
       Y = (v) => H - 20 - ((v - y0) / (y1 - y0)) * (H - 26);

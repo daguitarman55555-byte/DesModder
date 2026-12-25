@@ -37,7 +37,17 @@ How: the distance of every pair is asked only now and then, and at each step onl
 
 ## Long runs
 
-LONGRUNS
+Three runs, one after the other, each alone on the computer, in Chrome with its window hidden. No page error in any.
+
+| Run                                                                           | Time  | Usual picture       | 99 of 100 within | Memory at 1 min and at the end | Energy balance off by |
+| ----------------------------------------------------------------------------- | ----- | ------------------- | ---------------- | ------------------------------ | --------------------- |
+| a large build with its graphs open and zoomed: pendulums, carts and a circuit | 666 s | 17.7 ms             | 26 ms            | 36 MB, 29.7 MB                 | 0.036 J               |
+| the exam cart with four graphs                                                | 664 s | 17.7 ms             | 20 ms            | 24.9 MB, 20.8 MB               | 1.4×10⁻⁷ J            |
+| every example one after the other, 153 openings                               | 723 s | 18.5 ms (95 of 100) |                  | 23 MB, 40.7 MB                 |                       |
+
+- **One pause of half a second to a second, two minutes after the browser starts.** It was caught three times with a trace, 120.3 to 120.6 s in. No code of the page runs in it: the browser's graphics process is busy asking the graphics card what it can do (`GetDawnInfo`), and does so once. The first run had one more pause, of 0.46 s before the second minute, which did not come back when it was traced.
+- The memory of the third run grows from 27 to 41 MB over 153 openings. It is not known yet what is kept.
+- The 0.036 J by which the first run is off is out of 16.7 J and stopped growing after eight minutes.
 
 ## Graphs
 
@@ -109,4 +119,8 @@ To leave a level now takes 3.5 times as much zoom as before.
 
 ## To run
 
-CHECKS
+From `mechanics-builder/`, with `docs/mockups` served on a port:
+
+- `for f in check-*.mjs; do node $f; done`: machines, circuits, light, matter, robots, graphs, measuring, the two computers. No browser needed.
+- `for f in check-*.cjs; do node $f http://localhost:8766/; done`: the same things on the page itself, with a mouse and keyboard (`check-select.cjs` also takes a folder for its pictures).
+- `../scale-levels/sandbox/check-*.mjs`, `../equations-world/check-world.mjs`, `../mechanics-3d/check-*.mjs`.
