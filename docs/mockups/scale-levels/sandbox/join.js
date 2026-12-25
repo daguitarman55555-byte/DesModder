@@ -173,7 +173,7 @@
         return e.E.place(k, x, y, dx, dy, dragged);
       },
       pick(x, y, s) {
-        own = null;
+        // where nothing is, what was chosen before stays chosen, and its engine with it
         // the smallest scale's things lie on top of the picture, so they come first
         for (const e of [...J.on].reverse()) {
           if (e.frame && !inFrame(e, x, y)) continue;

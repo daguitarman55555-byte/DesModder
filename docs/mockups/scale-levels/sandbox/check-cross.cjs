@@ -332,6 +332,22 @@ const TESTS = {
       ],
     ];
   },
+  "what is chosen can be taken away after a click beside it"() {
+    const J = fresh("nuclei"),
+      N = J.by.nucleus.E;
+    J.place("nucleus:He4", 0, 0, 0, 0);
+    J.sel = J.pick(0, 0, 1e16);
+    const found = J.sel === N.b[0];
+    const beside = J.pick(9e-14, 9e-14, 1e16);
+    const lines = J.props(J.sel).length;
+    J.remove(J.sel);
+    return [
+      ["it was found (1 yes)", +found, 1, 0],
+      ["nothing is found beside it (1 yes)", +!beside, 1, 0],
+      ["it still has its lines (1 yes)", +(lines > 0), 1, 0],
+      ["nuclei left", N.b.length, 0, 0],
+    ];
+  },
   "an electron made of the quark engine feels a nucleus"() {
     const J = fresh("nuclei"),
       { nucleus, quark } = J.by;
