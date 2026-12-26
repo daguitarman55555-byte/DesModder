@@ -609,7 +609,10 @@ function shafts() {
 /** each linked motor's rotor and bearing join the equations of what it turns */
 function linkMachines() {
   if (!P?.ext) return;
-  const x = P.ext;
+  ckt.linked = P;
+  const x = P.ext,
+    energy = () => (N?.n ? N.E(q, w, w, N.p) : 0),
+    before = energy();
   x.f.fill(0);
   x.m.fill(0);
   x.b.fill(0);
@@ -625,15 +628,13 @@ function linkMachines() {
     x.b[s.i] += c.props.b * c.at.n ** 2;
   }
   x.on = ckt.tied;
+  Win += energy() - before; // a shaft joined while it turns brings its flywheel up to speed
 }
 /** one step of the electricity, just before the machines take the same step */
 function stepCircuit(h) {
   const B = ckt.board;
   if (!B) return;
-  if (ckt.linked !== P) {
-    ckt.linked = P; // the machines were rebuilt
-    linkMachines();
-  }
+  if (ckt.linked !== P) linkMachines(); // the machines were rebuilt
   for (const c of ckt.machines) {
     if (c.at) c.S.om = c.at.n * w[c.at.i];
     if (c.at || c.turns) c.S.own = undefined;

@@ -1527,6 +1527,8 @@
         w = Float64Array.from(
           sys.coords.map((c) => state[`${c.part}:${c.slot}`]?.w ?? 0)
         );
+        // what a motor adds to a shaft counts from the first instant
+        if (typeof linkMachines === "function") linkMachines();
         resetEnergy();
         findIdeal();
         findFragile();

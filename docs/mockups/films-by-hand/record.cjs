@@ -24,7 +24,13 @@ const server = http.createServer((q, a) => {
   const browser = await puppeteer.launch({
       // the kind without any window: with the screen off, the other one films 5 pictures a second
       headless: "shell",
-      args: ["--use-angle=d3d11", "--autoplay-policy=no-user-gesture-required"],
+      // and it waits for the screen, which is slow when it is off: do not wait
+      args: [
+        "--use-angle=d3d11",
+        "--disable-gpu-vsync",
+        "--disable-frame-rate-limit",
+        "--autoplay-policy=no-user-gesture-required",
+      ],
       defaultViewport: { width: 1600, height: 900 },
     }),
     page = await browser.newPage(),

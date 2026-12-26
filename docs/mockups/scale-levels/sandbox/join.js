@@ -182,7 +182,7 @@
       },
       sizeOf(id) {
         const [e, k] = split(id);
-        return e.E.sizeOf?.(k);
+        return e?.E.sizeOf?.(k); // what is held may still be of the level just left
       },
       pick(x, y, s) {
         // where nothing is, what was chosen before stays chosen, and its engine with it

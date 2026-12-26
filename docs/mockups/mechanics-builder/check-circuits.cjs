@@ -394,6 +394,28 @@ const is = (name, right, ...seen) => {
       "a chosen coil says what it shares",
       /% of its flux with/.test(pair.told)
     );
+    // 1/2 J n^2 v^2 of the motor's own flywheel belongs to the shaft from the first instant, also when
+    // the sheet is built anew while it turns, and when it is taken off and put on again
+    const spun = await alone(
+      `addPart("pulley", {});
+      const p = parts.at(-1), m = addComp("motor", 3, 0, { J: 0.05, b: 0 });
+      m.link = p.id + ":s";
+      state[p.id + ":s"] = { q: 0, w: 3 };
+      rebuild();
+      saveState();
+      swapSystem();
+      m.link = "";
+      linkMachines();
+      m.link = p.id + ":s";
+      linkMachines();
+      return { tell: "[Math.abs(N.E(q, w, w, N.p) - E0 - Win + Wloss), P.ext.m[0]]" };`,
+      0.3
+    );
+    is(
+      "a motor's flywheel is in the books",
+      spun.told[0] < 1e-6 && spun.told[1] > 0.01,
+      spun.told
+    );
     is("a lamp lights a light sensor", (await lit("")).told > 0.01);
     is(
       "  not through a wall",
