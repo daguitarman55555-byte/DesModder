@@ -1213,6 +1213,7 @@ function frame(now) {
   }
   draw();
   drawGraph();
+  window.LabSound?.world(world, playing && !grab?.body, view);
   requestAnimationFrame(frame);
 }
 

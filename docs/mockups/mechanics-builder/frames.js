@@ -983,6 +983,9 @@ const Frames = (() => {
       r.was = speed(r);
       rows[k + 1].was = speed(rows[k + 1]);
       if (old && r.gap < 1e-3) [r.P, rows[k + 1].P] = old;
+      // a blow, for the sound of it (sounds.js only listens)
+      if (net.heard && !old && r.was < -0.1 && -r.was * h > r.gap)
+        net.heard(r, -r.was);
       // Not closer than touching at the end of the step, and never thrown back: at rest at most
       r.least = Math.min(0, (-2 * Math.max(0, r.gap)) / h - r.was);
     }

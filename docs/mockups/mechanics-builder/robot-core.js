@@ -844,6 +844,9 @@ const RobotCore = (() => {
         F.l = old?.[1] ?? 0;
         N.gap = gap;
         const c = { A, B, x, y, nx, ny, N, F };
+        // a blow, for the sound of it (sounds.js only listens)
+        if (this.heard && v0 < -0.1 && -v0 * h > gap && !old)
+          this.heard({ A, B, a, b, x, y, v: -v0, m: 1 / N.k });
         // the speeds as they met, for the heat
         N.v0 = v0;
         F.v0 = speed(B, x, y, -ny, nx) - speed(A, x, y, -ny, nx);

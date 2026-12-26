@@ -254,6 +254,15 @@ const Show = (() => {
       ink: 1,
     });
     Engine.gauges?.(state, i >= BUILD ? s : null, $);
+    // films are made picture by picture, and have no sound
+    if (!film)
+      window.LabSound?.drive(
+        state,
+        playing && dt > 0 && T < all0 - 1e-6,
+        typeof Electric !== "undefined",
+        i < BUILD ? i : -1,
+        s.rate ?? 1
+      );
     const bar = $("bar");
     if (bar && document.activeElement !== bar) bar.value = (T / all0) * 1000;
     return { i, t, name: s.name };

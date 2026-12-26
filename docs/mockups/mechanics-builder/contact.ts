@@ -218,6 +218,8 @@ export const impact = {
   most: Infinity,
   /** what has just hit, for whoever wants to know (the graphs); null: nobody does */
   log: null as ContactSpec[] | null,
+  /** the same for the sound of it (acoustics.js); it only listens */
+  heard: null as ((s: ContactSpec, v: number) => void) | null,
 };
 /**
  * How deep a hit may go. The usual spring lets a body in by v₀/ω, which past some speed is more than
@@ -362,7 +364,10 @@ export function contactTerms<T>(
         ? Math.round(1e3 * s.law(Math.max(v, V_REST))) / 1e3
         : s.e;
       s.hit = { v, e, n: [A.n(nx), A.n(ny)], p: 0 };
-      if (v > V_REST) impact.log?.push(s);
+      if (v > V_REST) {
+        impact.log?.push(s);
+        impact.heard?.(s, v);
+      }
     }
     if (rest) s.hit!.p = -g;
     const om = stiffness(s);
@@ -394,10 +399,17 @@ export function contactTerms<T>(
 export const pressed = {
   U: 0,
   lost: 0,
-  /** while set: told of every touch, its push (x, y) and its friction (x, y) */
+  /** while set: told of every touch, its push (x, y), its friction (x, y) and the heat of it, W */
   told: null as
     | null
-    | ((s: ContactSpec, x: number, y: number, fx: number, fy: number) => void),
+    | ((
+        s: ContactSpec,
+        x: number,
+        y: number,
+        fx: number,
+        fy: number,
+        W: number
+      ) => void),
 };
 /**
  * contactTerms for plain numbers. The same operations in the same order, so the same bits, but
@@ -488,7 +500,10 @@ export function contactNumbers(
         const v = s.v0 ?? 0,
           e = s.law ? Math.round(1e3 * s.law(Math.max(v, V_REST))) / 1e3 : s.e;
         s.hit = { v, e, n: [nx, ny], p: 0 };
-        if (v > V_REST) impact.log?.push(s);
+        if (v > V_REST) {
+          impact.log?.push(s);
+          impact.heard?.(s, v);
+        }
       }
       s.hit.p = -gap;
     }
@@ -507,7 +522,7 @@ export function contactNumbers(
       F = most * (vt / Math.sqrt(vt * vt + vs * vs));
     U += 0.5 * (spring * pen);
     lost += (spring - N) * vn + F * vt;
-    pressed.told?.(s, N * nx, N * ny, F * ny, -F * nx);
+    pressed.told?.(s, N * nx, N * ny, F * ny, -F * nx, F * vt);
     if (!rest) continue;
     const fx = N * nx + F * ny,
       fy = N * ny - F * nx;

@@ -923,3 +923,27 @@ Every part was placed, run and compared with paper, area by area. New since then
 - `../realistic-mode/`: materials that look like themselves, drawn by formula.
 
 **Known limits**: balls do not roll or spin in the machine engine. Block against block, and robots against blocks, still touch with a fixed stiffness. Motors joined to machines follow one step late. Precise mode is slow (about 30 s) when μₛ and μₖ differ.
+
+## Sound (2026-12-25)
+
+**Sound off** at the lower right turns it on; **Captions** says in words what is heard. GPT made a first version;
+this one asks each thing for its own numbers. `../acoustics-core.js` has the formulas, `../acoustics.js` plays,
+`sounds.js` reads this page. The workshop, the two engines and the world of equations use the same two files.
+
+- **A blow** rings at the tones of the body: a ball's (Lamb) from its size and stiffness, a bar's from its length
+  and thickness. How long the two touch (Hertz) decides which are woken, so a harder hit is brighter. A heavy
+  steel ball on concrete thuds more than it rings, as real ones do.
+- **What goes on**: rubbing by the watts it turns into heat, gears by the teeth that are drawn, motors by poles
+  and slots, water by its speed in the pipe or by how its drops move among themselves, eddies behind what flies.
+- **The way to the ear**, which is before the middle of the page: fainter as 1/r, late by r/c, shifted by Doppler,
+  less in thin air, nothing on the Moon. Each thing in a closed chamber is held back by its wall, and nothing outside is.
+- In slow motion machines sound as slow as they look; a struck part keeps its pitch.
+- What is slow and touches nothing is silent: a pendulum makes no sound.
+
+It only listens: the same machines give the same digits with it on and off. A picture costs about 0.1 ms more.
+`node ../check-acoustics.mjs` checks the formulas, `node ../check-sounds.cjs http://localhost:8766/` the pages.
+`../record-sound.cjs` films picture and sound together.
+
+Not measured, only plausible: how fast each material's ring dies, how loud one kind of sound is beside another
+(real ones differ a million times, so loudness goes as a fourth root), the poles of the builder's motors, and the
+gearing of robots' motors. Not yet: echoes, sound through the ground, a part's true shape, and the other levels.

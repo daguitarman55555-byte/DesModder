@@ -142,6 +142,8 @@ var MechEngine = (() => {
     most: Infinity,
     /** what has just hit, for whoever wants to know (the graphs); null: nobody does */
     log: null,
+    /** the same for the sound of it (acoustics.js); it only listens */
+    heard: null,
   };
   var deepest = (s) => {
     const size = s.R + (s.box ? Math.min(s.box[0], s.box[1]) : 0);
@@ -258,7 +260,10 @@ var MechEngine = (() => {
           ? Math.round(1e3 * s.law(Math.max(v, V_REST))) / 1e3
           : s.e;
         s.hit = { v, e, n: [A2.n(nx), A2.n(ny)], p: 0 };
-        if (v > V_REST) impact.log?.push(s);
+        if (v > V_REST) {
+          impact.log?.push(s);
+          impact.heard?.(s, v);
+        }
       }
       if (rest) s.hit.p = -g;
       const om = stiffness(s);
@@ -299,7 +304,7 @@ var MechEngine = (() => {
   var pressed = {
     U: 0,
     lost: 0,
-    /** while set: told of every touch, its push (x, y) and its friction (x, y) */
+    /** while set: told of every touch, its push (x, y), its friction (x, y) and the heat of it, W */
     told: null,
   };
   function contactNumbers(list, vals, w, rest, places, need2) {
@@ -381,7 +386,10 @@ var MechEngine = (() => {
               ? Math.round(1e3 * s.law(Math.max(v, V_REST))) / 1e3
               : s.e;
           s.hit = { v, e, n: [nx, ny], p: 0 };
-          if (v > V_REST) impact.log?.push(s);
+          if (v > V_REST) {
+            impact.log?.push(s);
+            impact.heard?.(s, v);
+          }
         }
         s.hit.p = -gap;
       }
@@ -399,7 +407,7 @@ var MechEngine = (() => {
         F2 = most * (vt / Math.sqrt(vt * vt + vs * vs));
       U += 0.5 * (spring * pen);
       lost += (spring - N) * vn + F2 * vt;
-      pressed.told?.(s, N * nx, N * ny, F2 * ny, -F2 * nx);
+      pressed.told?.(s, N * nx, N * ny, F2 * ny, -F2 * nx, F2 * vt);
       if (!rest) continue;
       const fx = N * nx + F2 * ny,
         fy = N * ny - F2 * nx;
@@ -8443,6 +8451,41 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
           N: s.load ? rubbed.F[k][2] : NaN,
           holds: !mode[k],
         }));
+      },
+      slides(q, w) {
+        const out = [],
+          { near: close, firm, most } = impact,
+          { U, lost } = pressed;
+        if (touch.length) {
+          pressed.told = (s, _x, _y, fx, fy, W) => {
+            const F2 = Math.hypot(fx, fy);
+            if (F2 > 0 && W > 0)
+              out.push({
+                part: s.part,
+                on: s.way?.on ?? s.other,
+                v: W / F2,
+                W,
+              });
+          };
+          const near = around(q);
+          for (const i of near.i) fill2(i, q);
+          contactNumbers(near.list, touchOut, w, null, near.at);
+          pressed.told = null;
+        }
+        if (dry.length) {
+          const was2 = mode.slice();
+          settle(q, w);
+          accel2(q, w, scratch);
+          dry.forEach((s, k) => {
+            const v = Math.abs(slip(FA, s, w)),
+              W = Math.abs(rubbed.F[k][0]) * v;
+            if (mode[k] && W > 0) out.push({ part: s.part, v, W });
+          });
+          was2.forEach((m2, k) => (mode[k] = m2));
+        }
+        Object.assign(impact, { near: close, firm, most });
+        Object.assign(pressed, { U, lost });
+        return out;
       },
       loosen: () => mode.fill(void 0),
       pushes(q, w) {

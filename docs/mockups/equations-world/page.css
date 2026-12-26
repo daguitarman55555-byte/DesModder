@@ -1,4 +1,5 @@
 :root {
+  --sound-up: 190px; /* the sound button stands above the graph */
   --ink: #1a1a1a;
   --quiet: #64748b;
   --line: #e2e8f0;

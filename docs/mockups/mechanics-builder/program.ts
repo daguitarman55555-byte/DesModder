@@ -260,6 +260,11 @@ export interface Program {
     q: Float64Array,
     w: Float64Array
   ): { part: string; F: number; most: number; N: number; holds: boolean }[];
+  /** every surface that slides now: how fast, m/s, and how much it turns into heat, W */
+  slides(
+    q: Float64Array,
+    w: Float64Array
+  ): { part: string; on?: string; v: number; W: number }[];
   /** what touches and air do to each body, on the page: for the arrows */
   pushes(
     q: Float64Array,
@@ -1809,6 +1814,37 @@ export function program(sys: System): Program {
         N: s.load ? rubbed.F[k][2] : NaN,
         holds: !mode[k],
       }));
+    },
+    slides(q, w) {
+      // to look must change nothing: the next step finds all as the last one left it
+      const out: ReturnType<Program["slides"]> = [],
+        { near: close, firm, most } = impact,
+        { U, lost } = pressed;
+      if (touch.length) {
+        pressed.told = (s, _x, _y, fx, fy, W) => {
+          const F = Math.hypot(fx, fy);
+          if (F > 0 && W > 0)
+            out.push({ part: s.part, on: s.way?.on ?? s.other, v: W / F, W });
+        };
+        const near = around(q);
+        for (const i of near.i) fill(i, q);
+        contactNumbers(near.list, touchOut, w, null, near.at);
+        pressed.told = null;
+      }
+      if (dry.length) {
+        const was = mode.slice();
+        settle(q, w);
+        accel(q, w, scratch);
+        dry.forEach((s, k) => {
+          const v = Math.abs(slip(FA, s, w)),
+            W = Math.abs(rubbed.F[k][0]) * v;
+          if (mode[k] && W > 0) out.push({ part: s.part, v, W });
+        });
+        was.forEach((m, k) => (mode[k] = m));
+      }
+      Object.assign(impact, { near: close, firm, most });
+      Object.assign(pressed, { U, lost });
+      return out;
     },
     loosen: () => mode.fill(undefined),
     pushes(q, w) {

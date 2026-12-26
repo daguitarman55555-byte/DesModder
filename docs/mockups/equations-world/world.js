@@ -1345,7 +1345,10 @@ const EquationWorld = (() => {
         c.pn = c.pt = 0;
         c.N = c.rate < -rest ? c.rate * (1 + c.e) : c.rate;
         c.T = c.slip;
-        if (c.rate < -rest) this.stats.hits++;
+        if (c.rate < -rest) {
+          this.stats.hits++;
+          this.heard?.(c, -c.rate); // for the sound of it (acoustics.js only listens)
+        }
       }
       for (const b of this.bodies) b.dv = [0, 0, 0];
       this.solve(list, (b) => b.dv, false);

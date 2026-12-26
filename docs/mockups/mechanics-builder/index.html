@@ -4779,6 +4779,7 @@
         window.Assemble?.step(real);
         drawFrame();
         drawOverlay(went);
+        window.Sounds?.frame(went, real);
         if (now - lastLive > 120 && N) {
           lastLive = now;
           const En = N.n ? N.E(q, w, w, N.p) : 0;
@@ -4953,5 +4954,8 @@
     <script src="ribbon.js"></script>
     <script src="equations.js"></script>
     <script src="circuit-equations.js"></script>
+    <script src="../acoustics-core.js"></script>
+    <script src="../acoustics.js"></script>
+    <script src="sounds.js"></script>
   </body>
 </html>

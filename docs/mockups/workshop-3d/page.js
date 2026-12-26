@@ -170,6 +170,7 @@ const Page = (() => {
       }
     doc = { ...doc, joints: [...rest, ...made] };
     if (made.length) {
+      window.LabSound?.click();
       const name = (j) => `${part(j.a)?.name} and ${part(j.b)?.name}`;
       toast(
         `${Machine.JOINTS[made[0].kind]}: ${name(made[0])}${made.length > 1 ? `, and ${made.length - 1} more` : ""}`
@@ -2102,6 +2103,8 @@ A joint: {kind:"weld"|"hinge"|"slide"|"both"|"ball"|"gears", a, b, o:[point], n:
   const film = new URLSearchParams(location.search).has("film");
   const tick = (t) => {
     frame(min(0.1, (t - was) / 1000));
+    if (!film)
+      window.LabSound?.workshop(W, doc, playing, 10 ** +$("speed").value);
     was = t;
     requestAnimationFrame(tick);
   };

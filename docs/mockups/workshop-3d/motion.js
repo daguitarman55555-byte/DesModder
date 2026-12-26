@@ -1305,6 +1305,8 @@ const Motion = (() => {
       run,
       energy,
       places,
+      /** how each body turns now, rad/s, in the order of `bodies` */
+      turning: () => pose(q, u).map((s) => s.w),
       freedoms,
       byHand,
       books,
