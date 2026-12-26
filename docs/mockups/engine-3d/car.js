@@ -197,7 +197,14 @@ const Car = (() => {
     add(
       along(
         Z.join(
-          Z.push(Z.gear(zp, m, { play: 0.1 }), Rr, Rr * 0.72, [], 0.72),
+          // teeth cut on a cone reach deeper than flat ones: the small wheel's are short
+          Z.push(
+            Z.gear(zp, m, { play: 0.25, tip: 0.4 }),
+            Rr,
+            Rr * 0.72,
+            [],
+            0.72
+          ),
           Z.rod(17, Rr, 288)
         ),
         REAR
@@ -211,7 +218,7 @@ const Car = (() => {
     // the ring wheel is on the right, so that the wheels go forward
     const crownWheel = Z.join(
       Z.push(
-        Z.gear(zr, m, { play: 0.2, tip: 0.7 }),
+        Z.gear(zr, m, { play: 0.25, tip: 0.5 }),
         Rp,
         Rp * 0.72,
         [Z.circle(64, 0, 0, 48)],
