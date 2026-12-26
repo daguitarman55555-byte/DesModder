@@ -1,19 +1,21 @@
 /*
- * What things sound like, from what they are: size, stiffness, density and how hard they meet.
- * Only formulas here, no sound card, so that Node can check them (check-acoustics.mjs).
+ * What things sound like, from what they are: shape, size, stiffness, density, inner loss, warmth, and
+ * how hard they meet. Only formulas here, no sound card, so that Node can check them (check-acoustics.mjs).
  *
- * - A solid rings at its own tones. A compact one is taken as a ball of its size: Lamb's tones of a
- *   sphere, f = s·c_t/(2πa), with c_t = √(G/ρ). A long one is a free bar that bends:
- *   f = (βL)²/(2πL²)·√(EI/ρA).
- * - How much of each tone is heard is set by how long the two touch: Hertz's contact time
+ * - A solid rings at its own tones, found by Rayleigh and Ritz from its shape (`ritz`); a long thin
+ *   one bends as a bar (`slender`).
+ * - How much of each tone is woken hangs on where it is hit and on how long the two touch: Hertz's
  *   τ = 2.87·(m²/(R·E*²·v))^⅕. Tones much faster than 1/τ are not woken. So a harder hit is brighter.
- * - The tones die away as e^(−πfηt), η being the material's loss factor.
+ * - The tones die as e^(−πfηt), η being what the material loses in itself, what holds it takes, and what
+ *   leaves as sound.
  * - Sound falls as 1/r, comes r/c late, and is shifted by c/(c+v) from what moves away at v.
  *   Thin air carries less: a source's pressure goes as the density of the air around it.
  * - A closed wall lets through 1/√(1+(ωm″/2ρ₀c)²) of the pressure, m″ its weight for each m².
  */
 const Acoustics = (() => {
-  const { PI, sqrt, abs, min, max, cos, cbrt } = Math,
+  const { PI, sqrt, abs, min, max, cos, cbrt, exp, hypot } = Math,
+    ROOM = 293.15,
+    PLASTIC = "Plastics and rubber",
     AIR = 101325,
     RHO = 1.204;
 
@@ -36,71 +38,392 @@ const Acoustics = (() => {
     unsaid: [3, 0.37, 1200],
   };
   /**
-   * The share of its energy that a tone loses in each radian. Handbooks give ranges of a factor of
-   * ten, and what holds a part takes more than the part itself: these are for loosely held things.
+   * The share of its energy that a tone loses in each radian, in units of 10⁻⁴, at 20 °C. Handbooks
+   * (Ashby's charts, Cremer & Heckl, Bucur for wood) give ranges of a factor of three to ten: these are
+   * middles. A plastic that is not named follows Ashby's line η = 0.04/E (GPa).
    */
-  function loss(name, m) {
-    if (/rubber|foam|gel|silicone|latex/i.test(name)) return 0.25;
-    if (/glass|quartz|ceramic|alumina|porcelain|diamond|sapphire/i.test(name))
-      return 1e-3;
-    if (/wood|oak|pine|balsa|bamboo|maple|birch|cork/i.test(name)) return 0.015;
-    if (/lead\b/i.test(name)) return 0.02;
-    if (/stone|granite|concrete|brick|marble|ice/i.test(name)) return 0.01;
-    if (m.metal ?? m.E > 40) return 5e-4;
-    return 0.04;
+  // prettier-ignore
+  const LOSS = {
+    glass: 9, tempered: 9, silica: 1, pyrex: 5, crystal: 6, porcelain: 25, alumina: 3, brick: 100, zirconia: 8,
+    sic: 3, si3n4: 3, b4c: 4, wc: 8, mgo: 6, batio: 60, ferrite: 15, ndfeb: 20, smco: 20, alnico: 15, hexa: 15,
+    magnetite: 60, graphite: 60, ice: 100, Si: 1, Ge: 1, gaas: 1, diamond: 1, quartz: 1, sapphire: 1, salt: 10,
+    fluorite: 5, calcite: 10, granite: 70, concrete: 100, marble: 30, limestone: 60, sandstone: 120, basalt: 40,
+    obsidian: 12, slate: 50, oak: 90, pine: 80, wood: 90, balsa: 160, ebony: 60, bamboo: 80, cork: 1500, bone: 200,
+    enamel: 60, wax: 1500, rubber: 1500, silicone: 1200, foam: 2500, epoxy: 200, kevlar: 170, cfrp: 40, unsaid: 200,
+    // metals whose own way of losing it is known: flakes, twins that shift, domains, creep
+    castiron: 80, nitinol: 120, bronze: 4, brass: 6, al6061: 2, dural: 2, ti64: 3, aluminium: 2, inox: 4, hard: 2,
+    maraging: 2, becu: 3, solder: 250, pewter: 120, inconel: 4, Mg: 40, Pb: 200, Sn: 60, Fe: 12, Ni: 25,
+  };
+  /** a metal loses more the nearer it is to melting: a rule of thumb through W, steel, Cu and Pb */
+  const warm = (T, Tm) => exp(15 * max(0, min(0.9, T / Tm) - 0.2));
+  function loss(key, m, T = ROOM) {
+    let eta = LOSS[key];
+    if (eta === undefined)
+      eta = m.metal ? 2 * warm(ROOM, m.Tm ?? 1500) : m.grp === PLASTIC ? 400 / m.E : 60; // prettier-ignore
+    if (m.metal && T !== ROOM)
+      eta *= warm(T, m.Tm ?? 1500) / warm(ROOM, m.Tm ?? 1500);
+    return max(1e-4, min(0.4, eta * 1e-4));
   }
-  /** what a material is for the ear, from a row of the big table, a name, or nothing */
-  function stuff(x) {
+  // how far apart the bumps of a surface as it is sold are, m
+  const grain = (key, m) =>
+    /glass|silica|pyrex|tempered|crystal|obsidian|diamond|sapphire|quartz|Si|Ge/.test(key) // prettier-ignore
+      ? 1.5e-4
+      : /concrete|brick|stone|granite|cork|basalt|slate/.test(key)
+        ? 2e-3
+        : /oak|pine|wood|balsa|ebony|bamboo|bone/.test(key)
+          ? 9e-4
+          : m.metal
+            ? 3e-4
+            : 6e-4;
+  /** what a material is for the ear: a row of the big table with its key, a name, or nothing; T in K */
+  function stuff(x, key = "", T = ROOM) {
     if (x && typeof x === "object") {
-      const kind = x.kind;
+      const { kind, name, rho } = x;
       if (kind === "gas" || kind === "liquid" || !(x.E > 0))
-        return { name: x.name ?? "gas", soft: true, E: 1e5, nu: 0.3, rho: x.rho ?? 1.2, eta: 1 }; // prettier-ignore
+        return { name: name ?? "gas", key, kind, soft: true, E: kind === "liquid" ? 2e6 : 1e5, nu: 0.3, rho: rho ?? 1.2, eta: 0.4, grain: 1e-3 }; // prettier-ignore
+      const metal = kind === "metal" || kind === "alloy",
+        Tm = x.Tm ?? 1500;
       return {
-        name: x.name,
-        E: x.E * 1e9,
+        name,
+        key,
+        metal,
+        // stiffness falls by about half on the way to melting
+        E: (x.E * 1e9 * (1 - 0.5 * min(1, T / Tm))) / (1 - 0.5 * min(1, ROOM / Tm)), // prettier-ignore
         nu: min(0.499, x.nu ?? 0.3),
-        rho: x.rho,
-        eta: loss(x.name ?? "", {
-          E: x.E,
-          metal: kind === "metal" || kind === "alloy",
-        }),
+        rho,
+        eta: loss(key, { E: x.E, metal, Tm, grp: x.grp }, T),
+        grain: grain(key, { metal }),
+        wood: /oak|pine|balsa|ebony|bamboo/.test(key),
       };
     }
-    const key = FEW[x] ? x : "unsaid",
-      [E, nu, rho] = FEW[key];
-    return { name: key, E: E * 1e9, nu, rho, eta: loss(key, { E }) };
+    key = FEW[x] ? x : "unsaid";
+    const [E, nu, rho] = FEW[key],
+      metal = E > 60 && key !== "glass";
+    return { name: key, key, metal, E: E * 1e9, nu, rho, eta: loss(key, { E, metal, Tm: 1500, grp: PLASTIC }), grain: grain(key, { metal }), wood: key === "wood" }; // prettier-ignore
   }
   /** the word for it: what the captions say */
   const word = (m) =>
     m.soft
-      ? "Thud"
-      : m.eta >= 0.2
-        ? "Rubber"
-        : /glass/i.test(m.name)
-          ? "Glass"
-          : m.eta === 0.015
-            ? "Wood"
-            : m.eta === 0.01
-              ? "Stone"
-              : m.E > 4e10
-                ? "Metal"
-                : "Knock";
+      ? m.kind === "liquid"
+        ? "Splash"
+        : "Puff"
+      : m.name[0].toUpperCase() + m.name.slice(1);
 
-  // ---------------------------------------------------------------- the tones
-  // ωa/c_t of a ball's lowest tones (Lamb), for ν near 0.3: twist 2, squash 2, twist 3, squash 3, 4
-  const BALL = [2.501, 2.65, 3.865, 3.95, 5.09],
-    BAR = [4.73004, 7.8532, 10.9956, 14.1372, 17.2788];
-  /** the tones of a body: its size a (m); or, for a bar, its length and thickness (m) */
-  function tones(m, { a = 0.1, long = 0, thick = 0 }) {
-    if (m.soft) return [];
-    if (long > 4 * thick && thick > 0) {
-      const c = sqrt(m.E / m.rho);
-      // √(I/A) of a round bar is a quarter of its thickness
-      return BAR.map((b) => (b * b * c * thick) / 4 / (2 * PI * long * long));
-    }
-    const ct = sqrt(m.E / (2 * (1 + m.nu)) / m.rho);
-    return BALL.map((s) => (s * ct) / (2 * PI * a));
+  // ---------------------------------------------------------------- the tones of a solid
+  /**
+   * How a free solid shakes, by Rayleigh and Ritz: its motion is written in powers of x, y, z, and the
+   * least energy for its motion gives the tones (Visscher 1991, as in resonant ultrasound). One method
+   * for a ball, a block and a cylinder, solid or hollow: only ∫xᵖyᑫzʳ over the body differs.
+   *
+   * kind: ball, block, rod (its axis along z); size: half of it along x, y, z; hollow: inner over outer.
+   * Gives { L, modes: [{ k: ωL/c_t, at: how much the surface moves, squared, where it is hit }] }.
+   */
+  const POWER = 8,
+    dfact = (n) => (n <= 0 ? 1 : n * dfact(n - 2)),
+    /** where a side is hit: on the face across x, y or z, at these parts of its half sizes */
+    SPOTS = [[0.13, 0.3], [-0.52, 0.61], [0.77, -0.2], [0.93, 0.85]]; // prettier-ignore
+  function moment(kind, h, p, q, r) {
+    if (p % 2 || q % 2 || r % 2) return 0;
+    if (kind === "ball")
+      return (4 * PI * dfact(p - 1) * dfact(q - 1) * dfact(r - 1) * (1 - h ** (p + q + r + 3))) / dfact(p + q + r + 3); // prettier-ignore
+    if (kind === "rod")
+      return (((2 * PI * dfact(p - 1) * dfact(q - 1)) / dfact(p + q + 2)) * (1 - h ** (p + q + 2)) * 2) / (r + 1); // prettier-ignore
+    return 8 / ((p + 1) * (q + 1) * (r + 1));
   }
+  /**
+   * The eigenvalues and vectors (in rows) of a symmetric matrix: Householder's mirrors to three
+   * diagonals, then QL with shifts (EISPACK's tred2 and tql2). It works on rows, which lie together.
+   */
+  function eigen(V, n) {
+    const d = Float64Array.from(V[n - 1]),
+      e = new Float64Array(n);
+    // V is symmetric: V[j][i] of the original is V[i][j] here, so that every inner loop runs along a row
+    for (let i = n - 1; i > 0; i--) {
+      let scale = 0,
+        h = 0;
+      for (let k = 0; k < i; k++) scale += abs(d[k]);
+      if (scale === 0) {
+        e[i] = d[i - 1];
+        for (let j = 0; j < i; j++) {
+          d[j] = V[j][i - 1];
+          V[j][i] = V[i][j] = 0;
+        }
+      } else {
+        for (let k = 0; k < i; k++) {
+          d[k] /= scale;
+          h += d[k] * d[k];
+        }
+        let f = d[i - 1],
+          g = f > 0 ? -sqrt(h) : sqrt(h);
+        e[i] = scale * g;
+        h -= f * g;
+        d[i - 1] = f - g;
+        for (let j = 0; j < i; j++) e[j] = 0;
+        for (let j = 0; j < i; j++) {
+          const R = V[j];
+          f = d[j];
+          V[i][j] = f;
+          g = e[j] + R[j] * f;
+          for (let k = j + 1; k < i; k++) {
+            g += R[k] * d[k];
+            e[k] += R[k] * f;
+          }
+          e[j] = g;
+        }
+        f = 0;
+        for (let j = 0; j < i; j++) {
+          e[j] /= h;
+          f += e[j] * d[j];
+        }
+        const hh = f / (h + h);
+        for (let j = 0; j < i; j++) e[j] -= hh * d[j];
+        for (let j = 0; j < i; j++) {
+          const R = V[j];
+          f = d[j];
+          g = e[j];
+          for (let k = j; k < i; k++) R[k] -= f * e[k] + g * d[k];
+          d[j] = R[i - 1];
+          R[i] = 0;
+        }
+      }
+      d[i] = h;
+    }
+    for (let i = 0; i < n - 1; i++) {
+      V[i][n - 1] = V[i][i];
+      V[i][i] = 1;
+      const h = d[i + 1],
+        U = V[i + 1];
+      if (h !== 0) {
+        for (let k = 0; k <= i; k++) d[k] = U[k] / h;
+        for (let j = 0; j <= i; j++) {
+          const R = V[j];
+          let g = 0;
+          for (let k = 0; k <= i; k++) g += U[k] * R[k];
+          for (let k = 0; k <= i; k++) R[k] -= g * d[k];
+        }
+      }
+      for (let k = 0; k <= i; k++) U[k] = 0;
+    }
+    for (let j = 0; j < n; j++) {
+      d[j] = V[j][n - 1];
+      V[j][n - 1] = 0;
+    }
+    V[n - 1][n - 1] = 1;
+    for (let i = 1; i < n; i++) e[i - 1] = e[i];
+    e[n - 1] = 0;
+    let f = 0,
+      top = 0;
+    for (let l = 0; l < n; l++) {
+      top = max(top, abs(d[l]) + abs(e[l]));
+      let m = l;
+      while (m < n - 1 && abs(e[m]) > 2.3e-16 * top) m++;
+      if (m > l)
+        for (let turn = 0; turn < 60; turn++) {
+          let g = d[l],
+            p = (d[l + 1] - g) / (2 * e[l]),
+            r = p < 0 ? -hypot(p, 1) : hypot(p, 1);
+          d[l] = e[l] / (p + r);
+          d[l + 1] = e[l] * (p + r);
+          const dl1 = d[l + 1];
+          let h = g - d[l];
+          for (let i = l + 2; i < n; i++) d[i] -= h;
+          f += h;
+          p = d[m];
+          let c = 1,
+            c2 = 1,
+            c3 = 1,
+            s = 0,
+            s2 = 0;
+          const el1 = e[l + 1];
+          for (let i = m - 1; i >= l; i--) {
+            c3 = c2;
+            c2 = c;
+            s2 = s;
+            g = c * e[i];
+            h = c * p;
+            r = hypot(p, e[i]);
+            e[i + 1] = s * r;
+            s = e[i] / r;
+            c = p / r;
+            p = c * d[i] - s * g;
+            d[i + 1] = h + s * (c * g + s * d[i]);
+            const A = V[i],
+              B = V[i + 1];
+            for (let k = 0; k < n; k++) {
+              const x = B[k];
+              B[k] = s * A[k] + c * x;
+              A[k] = c * A[k] - s * x;
+            }
+          }
+          p = (-s * s2 * c3 * el1 * e[l]) / dl1;
+          e[l] = s * p;
+          d[l] = c * p;
+          if (abs(e[l]) <= 2.3e-16 * top) break;
+        }
+      d[l] += f;
+      e[l] = 0;
+    }
+    return { val: [...d], vec: V };
+  }
+  function ritz({ kind, size, hollow = 0 }, nu, most = 28) {
+    const L = max(...size),
+      s = size.map((x) => x / L),
+      lam = (2 * nu) / (1 - 2 * nu),
+      W = 2 * POWER + 2,
+      // every integral that is asked for, once
+      all = Float64Array.from({ length: W ** 3 }, (_, i) =>
+        moment(
+          kind,
+          hollow,
+          i % W,
+          Math.floor(i / W) % W,
+          Math.floor(i / W / W)
+        )
+      ),
+      I = (p, q, r) => all[p + W * (q + W * r)],
+      V0 = I(0, 0, 0),
+      found = [];
+    // the powers fall into eight families by what is even and what is odd: each is solved by itself
+    for (let fam = 0; fam < 8; fam++) {
+      const f = [];
+      for (let i = 0; i < 3; i++) {
+        const odd = [0, 1, 2].map((a) => ((fam >> a) & 1) ^ +(a === i));
+        for (let l = odd[0]; l <= POWER; l += 2)
+          for (let m = odd[1]; l + m <= POWER; m += 2)
+            for (let n = odd[2]; l + m + n <= POWER; n += 2) f.push({ i, p: [l, m, n] }); // prettier-ignore
+      }
+      const n = f.length,
+        /** ∫ ∂ₐφ ∂_bφ′, or ∫ φφ′ without a and b */
+        inner = (x, y, a = -1, b = -1) => {
+          if (a < 0) return I(x[0] + y[0], x[1] + y[1], x[2] + y[2]);
+          const c = (x[a] / s[a]) * (y[b] / s[b]);
+          if (!c) return 0;
+          return c * I(x[0] + y[0] - (a === 0) - (b === 0), x[1] + y[1] - (a === 1) - (b === 1), x[2] + y[2] - (a === 2) - (b === 2)); // prettier-ignore
+        },
+        one = f.map((g) => 1 / sqrt(inner(g.p, g.p))),
+        M = [],
+        K = [];
+      for (let x = 0; x < n; x++) {
+        M.push(new Float64Array(n));
+        K.push(new Float64Array(n));
+        for (let y = 0; y <= x; y++) {
+          const { i, p } = f[x],
+            { i: k, p: q } = f[y],
+            c = one[x] * one[y];
+          if (i === k) M[x][y] = c * inner(p, q);
+          let e = lam * inner(p, q, i, k) + inner(p, q, k, i);
+          if (i === k) for (let l = 0; l < 3; l++) e += inner(p, q, l, l);
+          K[x][y] = c * e;
+        }
+      }
+      // M = LLᵀ, then the plain problem of L⁻¹KL⁻ᵀ
+      for (let j = 0; j < n; j++)
+        for (let i = j; i < n; i++) {
+          let v = M[i][j];
+          for (let k = 0; k < j; k++) v -= M[i][k] * M[j][k];
+          M[i][j] = i === j ? sqrt(max(1e-13, v)) : v / M[j][j];
+        }
+      for (let i = 0; i < n; i++) for (let j = 0; j < i; j++) K[j][i] = K[i][j];
+      const down = (v) => {
+        for (let i = 0; i < n; i++) {
+          for (let k = 0; k < i; k++) v[i] -= M[i][k] * v[k];
+          v[i] /= M[i][i];
+        }
+        return v;
+      };
+      const B = K.map((r) => down(r)); // rows: K L⁻ᵀ
+      const A = Array.from({ length: n }, (_, j) => down(Float64Array.from({ length: n }, (_, i) => B[i][j]))); // prettier-ignore
+      for (let i = 0; i < n; i++)
+        for (let j = 0; j < i; j++) A[i][j] = A[j][i] = (A[i][j] + A[j][i]) / 2;
+      const { val, vec } = eigen(A, n);
+      val.forEach((w2, m) => {
+        if (!(w2 > 1e-3)) return; // it only moves or turns
+        const c = vec[m];
+        for (let i = n - 1; i >= 0; i--) {
+          for (let k = i + 1; k < n; k++) c[i] -= M[k][i] * c[k];
+          c[i] /= M[i][i];
+        }
+        const at = [0, 1, 2].map((face) =>
+          SPOTS.map(([u, v]) => {
+            const X = [0, 0, 0];
+            X[face] = 1;
+            if (kind === "block") {
+              X[(face + 1) % 3] = u;
+              X[(face + 2) % 3] = v;
+            } else if (kind === "rod") {
+              if (face < 2) X[2] = v;
+              else X[0] = u;
+            }
+            let d = 0;
+            for (let j = 0; j < n; j++)
+              if (f[j].i === face) d += c[j] * one[j] * X[0] ** f[j].p[0] * X[1] ** f[j].p[1] * X[2] ** f[j].p[2]; // prettier-ignore
+            return d * d * V0;
+          })
+        );
+        found.push({ k: sqrt(w2), at });
+      });
+    }
+    found.sort((a, b) => a.k - b.k);
+    // those that only differ by how they are turned are one tone
+    const modes = [];
+    for (const m of found) {
+      const o = modes.at(-1);
+      if (o && m.k - o.k < 2e-3 * m.k)
+        o.at.forEach((r, i) => r.forEach((_, j) => (r[j] += m.at[i][j])));
+      else if (modes.length < most) modes.push(m);
+      else break;
+    }
+    return { L, modes };
+  }
+  const BAR = [4.73004, 7.8532, 10.9956, 14.1372, 17.2788, 20.4204, 23.5619];
+  /** a long thin one: Euler's bar that bends, with what shear and turning take off it (Timoshenko) */
+  function slender({ kind, size, hollow = 0 }, m) {
+    const long = max(...size),
+      along = size.indexOf(long),
+      E2 = 2 * (1 + m.nu),
+      modes = [];
+    for (let a = 0; a < 3; a++) {
+      if (a === along) continue;
+      const g = kind === "block" ? size[a] / sqrt(3) : (size[a] / 2) * sqrt(1 + hollow ** 2); // prettier-ignore
+      BAR.forEach((b, i) => {
+        const x = (b * g) / (2 * long),
+          k = ((b * b * g) / (4 * long)) * sqrt(E2) * (1 / sqrt(1 + x * x * (1 + 1.18 * E2))); // prettier-ignore
+        const at = [0, 1, 2].map(
+          (face) =>
+          SPOTS.map(([u, v]) => (face === a ? 2 * cos((b * (1 + (kind === "rod" ? v : u))) / 2) ** 2 + 0.1 : 0)) // prettier-ignore
+        );
+        modes.push({ k, at });
+      });
+      if (kind !== "block") break;
+    }
+    for (let i = 1; i < 4; i++)
+      modes.push({ k: (i * PI * sqrt(E2)) / 2, at: [0, 1, 2].map((f) => SPOTS.map(() => (f === along ? 2 : 0.02))) }); // prettier-ignore
+    return { bar: true, L: long, modes: modes.sort((a, b) => a.k - b.k) };
+  }
+  const known = new Map();
+  /** the tones of a body of this material: f = k·c_t/(2πL). Worked out once for each shape */
+  function body(form, m) {
+    const L = max(...form.size),
+      r = form.size.map((x) => max(0.004, +(x / L).toPrecision(2))),
+      nu = min(0.45, Math.round(20 * m.nu) / 20),
+      h = Math.round(20 * (form.hollow ?? 0)) / 20,
+      key = `${form.kind} ${r} ${h} ${nu}`;
+    let s = known.get(key);
+    if (!s) {
+      const thin = [...r].sort((a, b) => a - b);
+      s = thin[1] < 0.09 ? slender({ ...form, size: r, hollow: h }, { nu }) : ritz({ kind: form.kind, size: r.map((x) => max(0.03, x)), hollow: min(0.95, h) }, nu); // prettier-ignore
+      if (known.size > 300) known.clear();
+      known.set(key, s);
+    }
+    const ct = sqrt(m.E / (2 * (1 + (s.bar ? nu : m.nu))) / m.rho); // a bar bends by E alone
+    return s.modes.map((x) => ({ f: (x.k * ct) / (2 * PI * L), at: x.at }));
+  }
+  const volumeOf = ({ kind, size: [a, b, c], hollow: h = 0 }) =>
+    kind === "ball"
+      ? (4 / 3) * PI * a * b * c * (1 - h ** 3)
+      : kind === "rod"
+        ? 2 * PI * a * b * c * (1 - h * h)
+        : 8 * a * b * c;
   /** Hertz: how long two bodies touch, s. mass: the two together, 1/(1/m₁+1/m₂); R: of the curves */
   function touching(m1, m2, mass, R, v) {
     const Es = 1 / ((1 - m1.nu ** 2) / m1.E + (1 - m2.nu ** 2) / m2.E);
@@ -110,40 +433,81 @@ const Acoustics = (() => {
   function woken(f, tau) {
     const x = 2 * f * tau;
     if (abs(x - 1) < 1e-6) return PI / 4;
-    return abs(cos((PI * x) / 2) / (1 - x * x));
+    // past the first zero no real push has zeros: their middle is taken
+    return x > 2 ? 0.707 / (x * x) : abs(cos((PI * x) / 2) / (1 - x * x));
   }
   /**
-   * A hit: { tau, power, ring: [{f, amp, die}], thump: {f, amp, die} }. one: what rings; other: what
-   * it meets. The knock itself, air pushed aside by a body that stops short, has half a wave of τ.
+   * The tones of a body at how loud and how long each is heard. J: the push, N·s; spot: where it is hit;
+   * face: 0, 1, 2 for a push along x, y, z; held: what is lost each radian to what holds it.
+   * rough: no surface is smooth, so part of the push comes in ten times shorter jolts.
+   * p: pressure at 1 m, Pa: ρ₀c·a·v·x²/(1+x²) with x = ka, what a body that shakes to and fro sends out.
    */
-  function hit({ one, other, mass, v, a, long, thick }) {
-    const R = max(1e-4, long ? thick / 2 || 0.01 : a),
-      tau = min(0.05, touching(one, other, mass, R, v)),
-      energy = 0.5 * mass * v * v,
-      // What is heard goes as how fast the surface speeds up. A tone of speed v·woken has 2πf times that;
-      // the knock itself at most πv/2τ: so a tone is 4fτ·woken as loud as the knock, and lasts longer.
-      // Past twice 1/2τ the zeros of an exact half sine are smoothed over: no real push has them.
-      loud = (f) =>
-        4 *
-        f *
-        tau *
-        (2 * f * tau < 2 ? woken(f, tau) : 0.707 / (2 * f * tau) ** 2),
-      ring = tones(one, { a, long, thick })
-        .map((f) => ({
-          f,
-          amp: loud(f),
-          die: min(2.5, 1 / (PI * f * one.eta)),
-        }))
-        // past hearing, or dead before its first waves are over
-        .filter((t) => t.f > 25 && t.f < 16000 && t.amp > 0.01);
+  function ringing(
+    form,
+    m,
+    M,
+    { J, tau, face = 0, spot = 0, held = 0, T = 293, rough = 0.03 }
+  ) {
+    if (m.soft) return [];
+    const c = speed(T),
+      a = cbrt(volumeOf({ ...form, hollow: 0 }) / 4.19),
+      S = 4 * PI * a * a,
+      out = [];
+    for (const { f, at } of body(form, m)) {
+      if (f > 17000) break;
+      const v = ((J * at[face][spot % 4]) / M) * hypot(woken(f, tau), rough / (1 + (f * tau) ** 2 / 100)), // prettier-ignore
+        w = 2 * PI * f,
+        x = (w * a) / c,
+        rad = (x * x) / (1 + x * x),
+        // wood and plastics lose more at high tones; and the sound that leaves is lost as well
+        eta = m.eta * (m.wood ? 1 + f / 4000 : 1) + held + (RHO * c * S * rad) / (w * M), // prettier-ignore
+        p = 0.5 * RHO * c * a * v * rad;
+      if (f > 25) out.push({ f, p, die: min(6, 1 / (PI * f * eta)) });
+    }
+    return out;
+  }
+  /**
+   * A hit: { tau, energy, p: Pa at 1 m, ring: [{f, amp, die}], thump, grit }. one: what is heard, of the
+   * shape `form`; other: what it meets; mass: the two together; M: its own; e: how much it bounces.
+   * The knock itself is the air pushed by a body that stops short: ρ₀a³/(2c)·d²v/dt².
+   */
+  function hit({
+    one,
+    other,
+    mass,
+    M = mass,
+    v,
+    form,
+    a,
+    e = 0.5,
+    face = 0,
+    spot = 0,
+    held = 0,
+    T,
+  }) {
+    // prettier-ignore
+    form ??= { kind: "ball", size: [a, a, a] };
+    a ??= cbrt(volumeOf({ ...form, hollow: 0 }) / 4.19);
+    const c = speed(T),
+      tau = max(4e-5, min(0.05, touching(one, other, mass, max(1e-4, min(...form.size)), v))), // prettier-ignore
+      J = mass * v * (1 + e),
+      ring = ringing(form, one, M, { J, tau, face, spot, held, T }),
+      dv = J / M,
+      near = (a / (c * tau)) ** 2,
+      knock = (RHO * a ** 3 * PI * PI * dv) / (4 * c * tau * tau) / (1 + near),
+      all = max(knock, 1e-9) + ring.reduce((s, r) => s + r.p, 0);
     return {
       tau,
-      energy,
-      ring,
-      thump: { f: max(35, min(6000, 0.5 / tau)), die: max(0.012, 3 * tau) },
+      energy: 0.5 * mass * v * v,
+      p: all,
+      ring: ring.map(({ f, p, die }) => ({ f, amp: p / all, die })).filter((r) => r.amp > 1e-4), // prettier-ignore
+      thump: knock / all,
+      grit: min(0.5, 0.12 + 150 * max(one.grain, other.grain)),
     };
   }
-  /** loudness on a screen's speaker: real ones differ a million times, so it goes as a fourth root */
+  /** loudness on a screen's speaker: real pressures differ a million times, so it goes as a root of them */
+  const loud = (pascal) => min(1, (max(0, pascal) / 20) ** 0.25);
+  /** the same for what is known only by its joules */
   const level = (joules, k = 0.22) => min(1, k * max(0, joules) ** 0.25);
 
   // ---------------------------------------------------------------- the way to the ear
@@ -181,10 +545,10 @@ const Acoustics = (() => {
       gcd = (a, b) => (b ? gcd(b, a % b) : a);
     return { field: 2 * p * n, cogs: ((2 * p * Q) / gcd(2 * p, Q)) * n };
   }
-  /** rubbing: its watts, and the rate at which bumps about half a millimetre apart go by */
-  const rub = (v, W) => ({
-    f: max(120, min(7000, abs(v) / 5e-4)),
-    amp: min(0.2, 0.05 * max(0, W) ** 0.25),
+  /** rubbing: its watts, and the rate at which the bumps go by; the body's tones colour it */
+  const rub = (v, W, one = { grain: 6e-4 }, other = one) => ({
+    f: max(60, min(9000, abs(v) / max(one.grain, other.grain))),
+    amp: min(0.3, 0.07 * max(0, W) ** 0.25),
   });
   /** wind past a body d wide sheds eddies at 0.2 v/d (Strouhal), and is as loud as v³ (a dipole) */
   const wind = (v, d) => ({
@@ -196,10 +560,47 @@ const Acoustics = (() => {
     f: max(150, min(5000, (0.2 * abs(v)) / d + 250)),
     amp: min(0.2, 0.045 * abs(v) ** 0.75),
   });
+  /** a round bubble of air in water: Minnaert's tone, Hz, and how fast it dies, 1/s (r in m) */
+  const bubble = (r) => ({ f: 3.26 / r, d: 0.13 / r + 0.0072 * r ** -1.5 });
+  /**
+   * Thunder (Few): every bit of the channel, [x0, y0, x1, y1] in m, sends one push shaped like an N, whose
+   * length goes with the root of the joules in each metre. They come one after another, from near to far.
+   */
+  function thunder(bits, ear, joules, rate, c = speed()) {
+    const R0 = sqrt(joules / (PI * AIR)),
+      T = (2.6 * R0) / c,
+      way = (x, y) => sqrt((x - ear.x) ** 2 + (y - ear.y) ** 2 + ear.far ** 2),
+      list = bits.map(([x0, y0, x1, y1]) => {
+        const l = hypot(x1 - x0, y1 - y0),
+          r = way((x0 + x1) / 2, (y0 + y1) / 2);
+        // a straight bit is loudest across itself
+        const along = abs((x1 - x0) * (x0 - ear.x) + (y1 - y0) * (y0 - ear.y)) / (l * r || 1); // prettier-ignore
+        return { t: r / c, a: (l * sqrt(max(0.05, 1 - along ** 2))) / r, r };
+      }),
+      first = min(...list.map((b) => b.t)),
+      last = max(...list.map((b) => b.t)),
+      out = new Float32Array(Math.ceil((last - first + T + 0.02) * rate));
+    let top = 0;
+    for (const b of list) {
+      const i0 = (b.t - first) * rate,
+        n = T * rate;
+      for (let i = Math.ceil(i0); i < i0 + n; i++) out[i] += b.a * (1 - (2 * (i - i0)) / n); // prettier-ignore
+    }
+    // the air takes the highest tones on the way: one pole, lower the farther
+    const q = exp((-2 * PI * min(9000, 3e5 / max(20, first * c))) / rate);
+    let y = 0;
+    for (let i = 0; i < out.length; i++) {
+      y = q * y + (1 - q) * out[i];
+      out[i] = y;
+      top = max(top, abs(y));
+    }
+    if (top) for (let i = 0; i < out.length; i++) out[i] /= top;
+    return { wave: out, late: first };
+  }
   /** how long the push of a blast lasts at r (Sadovsky, W in kg of TNT), s */
   const push = (joules, r) =>
     1.2e-3 * (joules / 4.184e6) ** (1 / 6) * sqrt(max(0.1, r));
 
-  return { AIR, stuff, word, tones, touching, woken, hit, level, speed, path, through, firing, motor, rub, wind, water, push, cube: (V) => cbrt((3 * V) / (4 * PI)) }; // prettier-ignore
+  return { AIR, FEW, stuff, word, ritz, body, volumeOf, touching, woken, ringing, hit, loud, level, speed, path, through, firing, motor, rub, wind, water, bubble, thunder, push, cube: (V) => cbrt((3 * V) / (4 * PI)) }; // prettier-ignore
 })();
 if (typeof module !== "undefined") module.exports = Acoustics;

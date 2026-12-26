@@ -927,23 +927,36 @@ Every part was placed, run and compared with paper, area by area. New since then
 ## Sound (2026-12-25)
 
 **Sound off** at the lower right turns it on; **Captions** says in words what is heard. GPT made a first version;
-this one asks each thing for its own numbers. `../acoustics-core.js` has the formulas, `../acoustics.js` plays,
-`sounds.js` reads this page. The workshop, the two engines and the world of equations use the same two files.
+this is the third, in which every part, every material and every level has a sound of its own.
+`../acoustics-core.js` has the formulas, `../acoustics-voices.js` makes the waves in a sound thread,
+`../acoustics-takes.js` has the few recordings, `../acoustics.js` plays, and `sounds.js` reads this page.
 
-- **A blow** rings at the tones of the body: a ball's (Lamb) from its size and stiffness, a bar's from its length
-  and thickness. How long the two touch (Hertz) decides which are woken, so a harder hit is brighter. A heavy
-  steel ball on concrete thuds more than it rings, as real ones do.
-- **What goes on**: rubbing by the watts it turns into heat, gears by the teeth that are drawn, motors by poles
-  and slots, water by its speed in the pipe or by how its drops move among themselves, eddies behind what flies.
-- **The way to the ear**, which is before the middle of the page: fainter as 1/r, late by r/c, shifted by Doppler,
-  less in thin air, nothing on the Moon. Each thing in a closed chamber is held back by its wall, and nothing outside is.
-- In slow motion machines sound as slow as they look; a struck part keeps its pitch.
-- What is slow and touches nothing is silent: a pendulum makes no sound.
+- **A blow** rings at the tones of the body itself: Rayleigh and Ritz with powers of x, y, z, one method for a ball,
+  a block and a rod, solid or hollow. Size, shape, density, stiffness, Poisson's ratio, how lossy the material is,
+  its temperature, where it is hit and whether something holds it all count, and so does what hits it. How long the
+  two touch (Hertz) decides which tones are woken. A small ball of steel or glass only clicks: its tones lie above
+  what an ear hears.
+- **What is put down by hand**, or given another material, is struck once so that it can be heard: all 163 materials
+  and all parts of circuits, water, light and robots, also what is silent in use (a lens, a resistor).
+- **What goes on**: rubbing by its watts, wheels, hinges, springs, bars that creak, gears by the teeth that are drawn,
+  motors by poles and slots, coils at twice the mains, pumps, water by its speed and its bubbles (Minnaert), wind by
+  its eddies, flames, arcs, and thunder from the lightning's own path, each metre of it by its distance.
+- **Recordings** only where no formula of ours is good: glass, stones and wood that break, a splash, switches, a
+  relay, distant thunder. All are public domain (CC0); the file names each and where it is from.
+- **The way to the ear**, which is before the middle of the page: fainter as 1/r, late by r/c, Doppler, less in thin
+  air, nothing on the Moon, held back by the wall of a closed chamber.
+- **The other levels are a translation**, and their captions say so: no ear could hear an atom, and space is empty.
+  The heavier a thing the lower its tone, and the harder it is pushed the louder.
 
-It only listens: the same machines give the same digits with it on and off. A picture costs about 0.1 ms more.
-`node ../check-acoustics.mjs` checks the formulas, `node ../check-sounds.cjs http://localhost:8766/` the pages.
-`../record-sound.cjs` films picture and sound together.
+In slow motion machines sound as slow as they look; a struck part keeps its pitch. It only listens: the same machines
+give the same digits with it on and off. `node ../check-acoustics.mjs` checks the formulas (against Lamb, Leissa, Euler,
+Hertz, Minnaert) and the pitch of the waves; `node ../check-sounds.cjs http://localhost:8766/` the pages, every part and
+material. `../record-sound.cjs` films picture and sound together.
 
-Not measured, only plausible: how fast each material's ring dies, how loud one kind of sound is beside another
-(real ones differ a million times, so loudness goes as a fourth root), the poles of the builder's motors, and the
-gearing of robots' motors. Not yet: echoes, sound through the ground, a part's true shape, and the other levels.
+It costs 0.2 to 0.8 ms a picture. The tones of each new shape take 20 to 30 ms once, so a sheet full of new shapes can
+stop for a quarter of a second when it is first heard.
+
+Not measured, only plausible: how lossy most materials are, how loud one kind of sound is beside another (real ones
+differ a million times, so loudness goes as a root), the shape of a part that has none on the sheet (a resistor is a
+small block), the poles of the builder's motors, the gearing of robots' motors. Not yet: echoes from the scene, sound
+through the ground, the true outline of a part drawn in the workshop. Nobody has judged it by ear yet: it was checked by its spectrum.

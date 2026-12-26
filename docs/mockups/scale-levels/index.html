@@ -4072,6 +4072,12 @@
           delete ctx.fillText;
           ctx.restore();
         }
+        SB.sounds?.frame(
+          LEVELS[cur],
+          SBof(LEVELS[cur]),
+          !!SBof(LEVELS[cur]) && paused,
+          dt
+        );
         const Bc = SBof(LEVELS[cur]),
           wShown = Bc ? (widthM * Bc.view) / LEVELS[cur].width : widthM,
           p = Math.floor(Math.log10(wShown / 5)),
@@ -4130,6 +4136,7 @@
     <script src="sandbox/join.js"></script>
     <script src="sandbox/save-check.js"></script>
     <script src="sandbox/save.js"></script>
+    <script src="sandbox/sounds.js"></script>
     <script>
       // build mode starts with an example on every level, so there is always something to see
       // every example starts from the default settings, so a field or thermostat left on by the last one cannot leak in

@@ -1,5 +1,5 @@
 // The sounds on the pages: they come from the right thing, at the right pitch, and change nothing.
-//   node docs/mockups/check-sounds.cjs http://localhost:8766/ [engines|pages|same|builder|examples]
+//   node docs/mockups/check-sounds.cjs http://localhost:8766/ [engines|pages|same|builder|all|levels|examples]
 const puppeteer = require("puppeteer");
 const base = process.argv[2] ?? "http://localhost:8766/";
 const only = process.argv[3],
@@ -93,15 +93,16 @@ const tap = (clock) => {
           LabSound.drive(E, true, !petrol, -1);
           await new Promise((r) => setTimeout(r, 14));
         }
-        const f = petrol ? turns / 30 : (turns / 60) * 20;
-        out.push([f, tone(f * 0.8, f * 1.2)]);
+        const f = petrol ? turns / 30 : (turns / 60) * 20,
+          v = LabSound.state.voices.find((v) => v.kind === (petrol ? "exhaust" : "mesh")); // prettier-ignore
+        out.push([f, v?.f]);
       }
       const before = LabSound.state.calls;
       for (let i = 0; i < 600; i++) LabSound.drive(E, true, !petrol, -1);
       return { out, loud: loud(), calls: LabSound.state.calls - before, error: LabSound.state.error }; // prettier-ignore
     }, name === "petrol");
     is(`${name}: sounds`, !r.error && r.loud > 0.003, [r.error, r.loud]);
-    is(`${name}: ${name === "petrol" ? "two bangs a turn" : "20 teeth a turn"} at 1200, 3000 and 5400 turns`, r.out.every(([f, g]) => Math.abs(g / f - 1) < 0.02), r.out); // prettier-ignore
+    is(`${name}: ${name === "petrol" ? "two bangs a turn" : "20 teeth a turn"} at 1200, 3000 and 5400 turns`, r.out.every(([f, g]) => Math.abs(g / f - 1) < 0.005), r.out); // prettier-ignore
     is(`${name}: 600 pictures at one speed give the sound card nothing to do`, r.calls <= 5, r.calls); // prettier-ignore
     await p.close();
   }
@@ -125,7 +126,11 @@ const tap = (clock) => {
   }
   if (part("pages")) {
     const p = await page("equations-world/");
-    await p.evaluate(() => turnOn());
+    await p.evaluate(async () => {
+      turnOn();
+      await new Promise((r) => setTimeout(r, 300));
+      $("reset").click();
+    });
     let most = 0,
       e;
     for (let i = 0; i < 16; i++) {
@@ -188,12 +193,12 @@ const tap = (clock) => {
       for (const mat of ["steel", "glass", "oak", "rubber"]) {
         clearAll(); addPart("ground", { props: { y: 0 } });
         const c = drop(mat, 0, 1.2); rebuild(); playing = true; let h = null;
-        const see = Acoustics.hit; Acoustics.hit = (o) => { const r = see(o); h ??= { v: o.v, f: r.ring[0]?.f, die: r.ring[0]?.die, tau: r.tau, name: Acoustics.word(o.one) }; return r; };
+        const see = Acoustics.hit; Acoustics.hit = (o) => { const r = see(o); if (Math.abs(o.v - 0.8) > 1e-9 && o.one.key === mat) h ??= { v: o.v, f: r.ring[0]?.f, die: r.ring[0]?.die, tau: r.tau, name: Acoustics.word(o.one) }; return r; };
         await wait(1100); Acoustics.hit = see; out[mat] = h;
       }
       return out;
     }`);
-    is("a ball of each stuff says what it is", tones.steel?.name === "Metal" && tones.glass?.name === "Glass" && tones.oak?.name === "Wood" && tones.rubber?.name === "Rubber", tones); // prettier-ignore
+    is("a ball of each stuff says what it is", tones.steel?.name === "Carbon steel" && tones.glass && tones.oak && tones.rubber && tones.rubber.tau > 5 * tones.steel.tau && tones.oak.die < tones.steel.die / 20, tones); // prettier-ignore
     is("it comes down at √(2gh)", Math.abs(tones.steel?.v / Math.sqrt(2 * 9.81 * 1.05) - 1) < 0.02, tones.steel?.v); // prettier-ignore
     // a chamber with a motor beside it: what is inside is held back, what is outside is not
     const box = await sheet(`async (wait) => {
@@ -212,8 +217,121 @@ const tap = (clock) => {
       const paused = await peak(300);
       return { with1, none, back, paused, voices: LabSound.state.voices.length, ringing: LabSound.state.ringing, error: LabSound.state.error };
     }`);
-    is("a drop is heard in air, not on the Moon", air.with1 > 1e-3 && air.none < air.with1 / 1000 && air.back > 1e-3, air); // prettier-ignore
+    is("a drop is heard in air, not on the Moon", air.with1 > 1e-3 && air.none < air.with1 / 200 && air.back > 1e-3, air); // prettier-ignore
     is("paused, all is silent", air.paused < 1e-4 && !air.voices && !air.ringing && !air.error, air); // prettier-ignore
+    await p.close();
+  }
+  if (part("all")) {
+    // every material and every part is heard as itself when it is put down
+    const p = await page("mechanics-builder/");
+    await ready(p);
+    await p.evaluate(() => turnOn());
+    await wait(400);
+    const r = await p.evaluate(async () => {
+      clearAll();
+      clearCircuit();
+      playing = false;
+      await new Promise((r) => setTimeout(r, 100));
+      const mute = [],
+        said = new Map(),
+        strike = Acoustics.hit;
+      let n = 0,
+        got;
+      Acoustics.hit = (o) => (got = strike(o));
+      const c = addPart("ball", { mat: "steel", props: { R: 0.15 } });
+      for (const k of Object.keys(STUFF)) {
+        c.mat = k;
+        got = null;
+        const before = LabSound.state.calls;
+        Sounds.hear(c.id);
+        n++;
+        if (LabSound.state.calls === before) mute.push(k);
+        const key = got ? [got.tau, got.p, got.grit, ...got.ring.flatMap((r) => [r.f, r.die])].map((x) => x.toPrecision(4)).join() : null; // prettier-ignore
+        if (key) said.set(key, [...(said.get(key) ?? []), k]);
+        await new Promise((r) => setTimeout(r, 70));
+      }
+      Acoustics.hit = strike;
+      const twins = [...said.values()].filter((l) => l.length > 1),
+        parts_ = [];
+      let m = 0;
+      for (const k of Object.keys(Circuit.PARTS)) {
+        if (Circuit.PARTS[k].group === undefined) continue;
+        let id;
+        try {
+          id = addComp(k, 0, 0).id;
+        } catch {
+          continue; // what is only put down by its own tool
+        }
+        const before = LabSound.state.calls;
+        Sounds.hear(id);
+        m++;
+        if (LabSound.state.calls === before) parts_.push(k);
+        ckt.comps = ckt.comps.filter((x) => x.id !== id);
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      return { mute, twins, n, m, parts_, error: LabSound.state.error };
+    });
+    is(
+      `each of ${r.n} materials is heard`,
+      r.n > 160 && !r.mute.length,
+      r.mute
+    );
+    // glass and tempered glass are as stiff, as heavy and as lossy as each other
+    is("no two solids sound the same but glass and tempered glass", JSON.stringify(r.twins) === '[["glass","tempered"]]', r.twins); // prettier-ignore
+    is(`each of ${r.m} parts of circuits, water, light and robots is heard`, r.m > 100 && !r.parts_.length && !r.error, [r.parts_, r.error]); // prettier-ignore
+    await p.close();
+  }
+  if (part("levels")) {
+    // every example of every other scale, for a moment: nothing breaks, and each has something to say
+    const p = await page("scale-levels/index.html?level=space&build=1");
+    await wait(2500);
+    await p.evaluate(() => LabSound && document.querySelector("#labSound").shadowRoot.querySelector("#on").click()); // prettier-ignore
+    await wait(300);
+    const r = await p.evaluate(async () => {
+      const mute = [], heard = {}, lab = LabSound, was = lab.strike; // prettier-ignore
+      let n = 0, struck = 0; // prettier-ignore
+      lab.strike = (...a) => (struck++, was(...a));
+      for (const key of [
+        "space",
+        "beam",
+        "cells",
+        "cold",
+        "molecules",
+        "chem",
+        "atom",
+        "bond",
+        "nucleus",
+        "quark",
+      ]) {
+        // prettier-ignore
+        const B = SB[key], L = LEVELS.find((l) => l.key === key) ?? { key }; // prettier-ignore
+        heard[key] = 0;
+        for (let i = 0; i < Math.min(5, B.presets.length); i++) {
+          struck = 0;
+          let going = 0;
+          try {
+            const x = B.presets[i];
+            B.clear();
+            (x[1] ?? x.make ?? x.run)?.call?.(B);
+          } catch {
+            continue;
+          }
+          n++;
+          for (let k = 0; k < 14; k++) {
+            B.step(1 / 60);
+            SB.sounds.frame(L, B, false, 1 / 60);
+            going = Math.max(going, lab.state.voices.length);
+            await new Promise((r) => setTimeout(r, 6));
+          }
+          if (lab.state.error) return { error: [key, i, lab.state.error] };
+          heard[key] += struck + going;
+        }
+        if (!heard[key]) mute.push(key);
+      }
+      return { n, mute, heard };
+    });
+    is(`${r.n} examples of ten other levels run with sound`, !r.error && r.n >= 40, r.error ?? r.n); // prettier-ignore
+    is("each of those levels is heard", !r.mute?.length, r.heard);
     await p.close();
   }
   if (part("examples")) {

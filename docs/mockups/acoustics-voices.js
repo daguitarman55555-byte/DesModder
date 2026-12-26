@@ -1,0 +1,482 @@
+/*
+ * The generators of the sounds: numbers in, a wave out. They run on the sound card's own thread (an
+ * AudioWorklet), so the pictures never wait for them, and in Node for the checks. Nothing here knows of
+ * parts or pages; acoustics-core.js says with which numbers they are to run.
+ *
+ * - strike: the tones of the struck body as damped sines, the push of air by the blow, grains of the
+ *   surface; or a wave worked out before (thunder), or a recording (acoustics-takes.js).
+ * - exhaust: each cylinder's gas rushes out, goes through a pipe whose open end sends part of it back,
+ *   and through a muffler; valves tick; no two bangs are quite the same.
+ * - motor, mesh: the rates of poles, slots and teeth with their overtones, swinging once a turn, heard
+ *   through what they are fixed to.
+ * - water: thousands of round bubbles, each with Minnaert's tone and its decay (van den Doel).
+ * - rub: the bumps of two surfaces shake the bodies, which answer in their own tones.
+ * - wind: eddies leave at Strouhal's rate, never quite evenly. hum: a tone with overtones.
+ * - a small room gives a little back. In a vacuum there is none.
+ */
+function LabVoices(rate) {
+  const TAU = 2 * Math.PI,
+    N = 128,
+    MOST = 700; // tones of struck things at once
+  let seed = 7;
+  const rnd = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296, // prettier-ignore
+    white = () => 2 * rnd() - 1,
+    clamp = (v, a, b) => Math.max(a, Math.min(b, v)),
+    pole = (f) => Math.exp((-TAU * Math.min(f, 0.45 * rate)) / rate);
+  /** a wave that wanders about 0, of size 1, at about f a second */
+  const drift = (f) => {
+    let a = 0,
+      b = white();
+    let x = rnd();
+    return () => {
+      x += (f * N) / rate;
+      if (x >= 1) {
+        x -= 1;
+        a = b;
+        b = white();
+      }
+      const s = x * x * (3 - 2 * x);
+      return a + (b - a) * s;
+    };
+  };
+  /** a resonance: two poles; its peak is 1 */
+  class Ring {
+    y1 = 0;
+    y2 = 0;
+    set(f, q) {
+      const r = Math.exp((-Math.PI * f) / q / rate),
+        w = (TAU * f) / rate;
+      this.a = 2 * r * Math.cos(w);
+      this.b = -r * r;
+      this.g = (1 - r) * 2 * Math.sin(w);
+      return this;
+    }
+    step(x) {
+      const y = this.g * x + this.a * this.y1 + this.b * this.y2;
+      this.y2 = this.y1;
+      this.y1 = y;
+      return y;
+    }
+  }
+  /** noise goes in at one level whatever the band: this evens it out */
+  const even = (f) => Math.sqrt(rate / Math.max(20, f)) * 0.35;
+
+  // ---------------------------------------------------------------- what goes on
+  const KINDS = {
+    exhaust: class {
+      ph = 0;
+      n = 0;
+      pipe = new Float32Array(Math.ceil(rate / 25));
+      at = 0;
+      lp = 0;
+      m1 = 0;
+      m2 = 0;
+      last = 0;
+      u = 0;
+      amp = 1;
+      hiss = 0;
+      tick = 0;
+      tk = new Ring().set(3100, 9);
+      tk2 = new Ring().set(5200, 12);
+      late = 0;
+      fire() {
+        const k = this.n++ % (this.p.cyl ?? 4);
+        // cylinders differ, and so does each bang
+        this.amp = 1 + 0.09 * Math.sin(2.4 * k + 1) + 0.07 * white();
+        this.late = 0.02 * Math.sin(5.1 * k) + 0.008 * white();
+        this.u = 1;
+        this.tick = 1;
+      }
+      run(out, p) {
+        const f = p.f,
+          turns = f / ((p.cyl ?? 4) / 2),
+          load = p.load ?? 0.5,
+          // the valve lets it out over some 50° of the crank, but no faster than the gas can go
+          out1 = Math.exp(-1 / (rate * clamp(0.1 / Math.max(turns, 1), 0.0012, 0.005))), // prettier-ignore
+          inn = 1 - Math.exp(-1 / (rate * clamp(0.012 / Math.max(turns, 1), 0.00012, 0.0008))), // prettier-ignore
+          size = Math.min(this.pipe.length - 1, Math.round((2 * (p.pipe ?? 2)) / 480 * rate)), // prettier-ignore
+          wall = pole(1500),
+          box = pole(350 + 1300 * load),
+          mech = 0.05 * clamp(turns / 60, 0, 1.2) ** 1.2;
+        for (let i = 0; i < N; i++) {
+          if (!p.steps) {
+            this.ph += f / rate;
+            if (this.ph >= 1 + this.late) {
+              this.ph -= 1;
+              this.fire();
+            }
+          }
+          this.u *= out1;
+          const flow = this.u * this.amp * (0.35 + 0.65 * load);
+          this.lp += inn * (flow - this.lp);
+          // to the open end and back with its sign turned, the high tones less each time
+          const back = this.pipe[this.at],
+            tube = this.lp - 0.62 * back;
+          this.m2 = wall * this.m2 + (1 - wall) * tube;
+          this.pipe[this.at] = this.m2;
+          this.at = (this.at + 1) % size;
+          // what is heard is how the flow changes
+          const gas = tube * (1 + 0.5 * white() * Math.abs(this.lp));
+          this.m1 = box * this.m1 + (1 - box) * gas;
+          const d = this.m1 - this.last;
+          this.last = this.m1;
+          this.hiss = 0.86 * this.hiss + 0.14 * white();
+          this.tick *= 0.9965;
+          const t = this.tick * this.tick * white();
+          out[i] += 18 * d * (1.6 - 0.6 * load) + 0.2 * this.hiss * this.lp + 30 * mech * (this.tk.step(t) + 0.6 * this.tk2.step(t)) * 0.12; // prettier-ignore
+        }
+      }
+    },
+    motor: class {
+      ph = 0;
+      nz = 0;
+      wob = drift(3);
+      ball = new Ring().set(2300, 3);
+      run(out, p) {
+        const { turns = 1, field = 4, cogs = 24, load = 0.5, ring = 1100 } = p,
+          put = [[field, 1], [2 * field, 0.45], [3 * field, 0.3 * load], [cogs, 0.55], [2 * cogs, 0.18], [cogs - field, 0.2 * load], [cogs + field, 0.2 * load]], // prettier-ignore
+          // the housing answers best at its own tone
+          a = put.map(([k, v]) => {
+            const f = k * turns,
+              x = f / ring;
+            return f < 0.45 * rate && f > 25 ? v * Math.min(3, 1 / Math.hypot(1 - x * x, 0.35 * x)) * Math.min(1, f / 90) : 0; // prettier-ignore
+          }),
+          w = 1 + 0.0015 * this.wob(),
+          hiss = 0.7 * clamp(turns / 50, 0, 1);
+        for (let i = 0; i < N; i++) {
+          this.ph += (turns * w) / rate;
+          if (this.ph > 1e6) this.ph -= 1e6;
+          const th = TAU * this.ph,
+            swing = 1 + 0.12 * Math.cos(th) + 0.05 * Math.cos(2 * th);
+          let y = 0;
+          for (let k = 0; k < a.length; k++) if (a[k]) y += a[k] * Math.sin(put[k][0] * th + 1.3 * k); // prettier-ignore
+          // the balls of its bearings, some three and a half a turn
+          out[i] += 0.16 * y * swing + 0.8 * hiss * this.ball.step(white()) * (0.6 + 0.4 * Math.cos(3.57 * th)); // prettier-ignore
+        }
+      }
+    },
+    mesh: class {
+      ph = 0;
+      wob = drift(2);
+      lift = drift(23);
+      body = new Ring();
+      hit = 0;
+      run(out, p) {
+        const { f, z1 = 20, z2 = 40, load = 0.5, ring = 2500 } = p,
+          near = (k) => {
+            const x = (k * f) / ring;
+            return k * f < 0.45 * rate && k * f > 25 ? Math.min(3.5, 1 / Math.hypot(1 - x * x, 0.28 * x)) / k ** 1.15 : 0; // prettier-ignore
+          },
+          a = [1, 2, 3, 4, 5, 6].map(near),
+          w = 1 + 0.002 * this.wob(),
+          loose = (1 - load) * (0.5 + 0.5 * this.lift());
+        this.body.set(Math.min(ring, 0.4 * rate), 14);
+        for (let i = 0; i < N; i++) {
+          const was = this.ph;
+          this.ph += (f * w) / rate;
+          if (Math.floor(this.ph) !== Math.floor(was)) this.hit = 0.5 + 0.5 * rnd(); // prettier-ignore
+          if (this.ph > z1 * z2) this.ph -= z1 * z2;
+          const th = TAU * this.ph,
+            swing = 1 + 0.18 * Math.cos(th / z1) + 0.1 * Math.cos(th / z2 + 1);
+          let y = 0;
+          for (let k = 0; k < 6; k++) if (a[k]) y += a[k] * Math.sin((k + 1) * th + k); // prettier-ignore
+          this.hit *= 0.985;
+          // each pair of teeth slides and, with little load, rattles
+          const n = this.body.step(white() * this.hit);
+          out[i] += 0.2 * y * swing * (0.5 + 0.5 * load) + 3 * n * (0.35 + loose); // prettier-ignore
+        }
+      }
+    },
+    water: class {
+      list = [];
+      due = 0;
+      lp = 0;
+      lp2 = 0;
+      hp = 0;
+      wob = drift(5);
+      run(out, p) {
+        const { bubbles = 60, r = 2e-3, rush = 0, f = 600, slow = 0 } = p,
+          surge = Math.max(0.1, 1 + 0.6 * this.wob());
+        this.due += ((bubbles * N) / rate) * surge * (0.5 + rnd());
+        while (this.due > 1) {
+          this.due -= 1;
+          if (this.list.length > 46) continue;
+          // sizes spread around r, small ones far more often
+          const R = clamp(
+              r * Math.exp(0.75 * (white() + white())),
+              2.5e-4,
+              0.03
+            ),
+            w = (TAU * 3.26) / R,
+            d = 0.13 / R + 0.0072 * R ** -1.5;
+          this.list.push({ w: w / rate, up: (0.1 * d * (rnd() < 0.35 ? 1 : 0)) / rate, k: Math.exp(-d / rate), a: clamp((R / r) ** 1.1, 0.12, 1.8) * (0.15 + 0.85 * rnd() ** 3), ph: 0, at: Math.floor(rnd() * N), t: 0 }); // prettier-ignore
+        }
+        for (const b of this.list)
+          for (let i = b.at; i < N; i++) {
+            b.t++;
+            b.ph += b.w * (1 + Math.min(1.5, b.up * b.t));
+            b.a *= b.k;
+            out[i] += 0.55 * b.a * Math.sin(b.ph) * Math.min(1, b.t / 12);
+          }
+        this.list = this.list.filter((b) => ((b.at = 0), b.a > 2e-3));
+        if (rush > 0) {
+          const q = pole(f),
+            h = pole(Math.max(40, f / 6)),
+            g = even(f) * rush * (0.8 + 0.2 * this.wob()) * (slow ? surge : 1);
+          for (let i = 0; i < N; i++) {
+            this.lp = q * this.lp + (1 - q) * white();
+            this.lp2 = q * this.lp2 + (1 - q) * this.lp;
+            this.hp = h * this.hp + (1 - h) * this.lp2;
+            out[i] += 1.6 * g * (this.lp2 - this.hp);
+          }
+        }
+      }
+    },
+    rub: class {
+      lp = 0;
+      lp2 = 0;
+      hp = 0;
+      g = 0;
+      turn = 0;
+      ph = 0;
+      sq = 0;
+      wob = drift(9);
+      slow = drift(1.7);
+      rings = [];
+      run(out, p) {
+        const { f = 800, tones = [], squeak = 0, turns = 0 } = p;
+        // how it is set, not each frame: only if its tones are others
+        const key = tones.map((t) => t[0] | 0).join();
+        if (key !== this.key) {
+          this.key = key;
+          this.rings = tones.map(([f, , q]) => new Ring().set(f, q));
+        }
+        const q = pole(f),
+          h = pole(Math.max(30, f / 12)),
+          e = even(f) * (0.75 + 0.35 * this.wob()),
+          sing = squeak * Math.max(0, this.slow()) ** 1.5,
+          s1 = tones[0]?.[0] ?? 900;
+        for (let i = 0; i < N; i++) {
+          this.lp = q * this.lp + (1 - q) * white();
+          this.lp2 = q * this.lp2 + (1 - q) * this.lp;
+          this.hp = h * this.hp + (1 - h) * this.lp2;
+          let x = (this.lp2 - this.hp) * e;
+          if (turns) {
+            this.turn += turns / rate;
+            x *= 1 + 0.3 * Math.cos(TAU * this.turn);
+          }
+          // it sticks and lets go, at a tone of the body
+          this.ph += s1 / rate;
+          if (this.ph > 1) this.ph -= 1;
+          const saw = sing ? sing * (2 * this.ph - 1) : 0;
+          let y = 0.8 * x;
+          for (let k = 0; k < this.rings.length; k++) y += 3 * tones[k][1] * this.rings[k].step(3 * x + 0.5 * saw); // prettier-ignore
+          out[i] += y + 0.12 * saw;
+        }
+      }
+    },
+    wind: class {
+      a = new Ring();
+      b = new Ring();
+      lp = 0;
+      gust = drift(0.7);
+      sway = drift(4);
+      run(out, p) {
+        const f = p.f * (1 + 0.12 * this.sway()) * (1 + 0.15 * this.gust()),
+          g = 0.7 + 0.45 * this.gust(),
+          q = pole(3 * f + 200),
+          n = Math.sqrt(rate / Math.max(30, p.f));
+        this.a.set(clamp(f, 25, 0.4 * rate), p.q ?? 4);
+        this.b.set(clamp(2.7 * f, 25, 0.4 * rate), 1.5);
+        for (let i = 0; i < N; i++) {
+          const x = white();
+          this.lp = q * this.lp + (1 - q) * x;
+          out[i] += g * n * (0.3 * this.a.step(x) + 0.07 * this.b.step(x) + 0.02 * this.lp); // prettier-ignore
+        }
+      }
+    },
+    hum: class {
+      ph = 0;
+      lp = 0;
+      run(out, p) {
+        const { f, over = [1, 0.4, 0.2], noise = 0, beat = 0 } = p,
+          a = over.map((v, k) => ((k + 1) * f < 0.45 * rate ? v : 0));
+        for (let i = 0; i < N; i++) {
+          this.ph += f / rate;
+          if (this.ph > 1e5) this.ph -= 1e5;
+          const th = TAU * this.ph;
+          let y = 0;
+          for (let k = 0; k < a.length; k++) if (a[k]) y += a[k] * Math.sin((k + 1) * th + k * k); // prettier-ignore
+          if (noise) {
+            this.lp = 0.8 * this.lp + 0.2 * white();
+            y += noise * this.lp * (1 + beat * Math.sin(th));
+          }
+          out[i] += 0.28 * y;
+        }
+      }
+    },
+  };
+
+  // ---------------------------------------------------------------- the way to the ear, and the mix
+  const voices = new Map(),
+    takes = new Map(),
+    line = new Float32Array(N),
+    hall = [0.0297, 0.0371, 0.0411, 0.0437].map((t) => ({ b: new Float32Array(Math.round(t * rate)), i: 0, lp: 0 })); // prettier-ignore
+  let hits = [],
+    room = 1;
+  /** which part of a one-pole wall lets through */
+  const wallOf = (dull) => (dull && dull < 20000 ? pole(dull) : 0);
+  const send = (v, L, R, wet, q) => {
+    const pan = ((v.pan ?? 0) + 1) * (Math.PI / 4),
+      l = Math.cos(pan),
+      r = Math.sin(pan);
+    for (let i = 0; i < N; i++) {
+      let x = line[i];
+      if (q) x = v.w = q * (v.w ?? 0) + (1 - q) * x;
+      L[i] += l * x;
+      R[i] += r * x;
+      wet[i] += x;
+    }
+  };
+  const wet = new Float32Array(N);
+  function run(L, R) {
+    L.fill(0);
+    R.fill(0);
+    wet.fill(0);
+    for (const [key, v] of voices) {
+      line.fill(0);
+      v.gen.p = v.p;
+      v.gen.run(line, v.p);
+      const g0 = v.g,
+        // what begins and ends does so in a few hundredths of a second
+        k = 1 - Math.exp(-N / (rate * 0.03));
+      v.g += k * (v.amp - v.g);
+      for (let i = 0; i < N; i++) line[i] *= g0 + ((v.g - g0) * i) / N;
+      send(v, L, R, wet, wallOf(v.dull));
+      if (v.amp === 0 && v.g < 1e-4) voices.delete(key);
+    }
+    let tones = 0;
+    for (const h of hits) {
+      if (h.wait >= N) {
+        h.wait -= N;
+        continue;
+      }
+      line.fill(0);
+      const from = Math.max(0, h.wait);
+      h.wait = 0;
+      for (const m of h.modes) {
+        if (++tones > MOST) m.a = 0;
+        const { c } = m;
+        for (let i = from, t = h.t; i < N; i++, t++) {
+          // it is pushed while the two touch, so it does not begin at once
+          const y = m.s1 * (t < h.push ? t / h.push : 1);
+          line[i] += y;
+          const s = c * m.s1 - m.d * m.s0;
+          m.s0 = m.s1;
+          m.s1 = s;
+        }
+        m.a *= m.k;
+      }
+      h.modes = h.modes.filter((m) => m.a > 4e-5);
+      for (let i = from, t = h.t; i < N; i++, t++) {
+        if (t < h.long) {
+          const x = t / h.long,
+            s = Math.sin(Math.PI * x);
+          if (t < h.push) line[i] += h.thump * Math.sin((TAU * t) / h.push);
+          h.lp = h.gq * h.lp + (1 - h.gq) * white();
+          line[i] += h.grit * h.lp * (1 - x) * (x < 0.1 ? s * 3.2 : 1);
+        }
+        if (h.wave) {
+          const x = t * h.speed,
+            j = Math.floor(x);
+          if (j + 1 < h.wave.length)
+            line[i] += h.loud * (h.wave[j] + (x - j) * (h.wave[j + 1] - h.wave[j])); // prettier-ignore
+        }
+      }
+      h.t += N - from;
+      for (let i = 0; i < N; i++) line[i] *= h.gain;
+      send(h, L, R, wet, wallOf(h.dull));
+    }
+    hits = hits.filter((h) => h.wait > 0 || h.t < h.end || h.modes.length);
+    // the room: four echoes that feed one another
+    if (room > 0)
+      for (let i = 0; i < N; i++) {
+        const y = hall.map((d) => d.b[d.i]),
+          s = (y[0] + y[1] + y[2] + y[3]) / 2;
+        hall.forEach((d, k) => {
+          d.lp = 0.45 * d.lp + 0.55 * (y[k] - s);
+          d.b[d.i] = 0.16 * wet[i] * room + 0.72 * d.lp;
+          d.i = (d.i + 1) % d.b.length;
+        });
+        L[i] += y[0] - 0.7 * y[2];
+        R[i] += y[1] - 0.7 * y[3];
+      }
+  }
+  const DO = {
+    voice({ key, kind, p, amp, pan, dull }) {
+      let v = voices.get(key);
+      if (!v || v.kind !== kind) {
+        if (amp === 0) return;
+        v = { kind, gen: new KINDS[kind](), g: 0 };
+        voices.set(key, v);
+      }
+      Object.assign(v, { p: p ?? v.p, amp, pan: pan ?? v.pan, dull: dull ?? v.dull }); // prettier-ignore
+    },
+    /** one cylinder of an engine so slow that its bangs are told one by one */
+    fire: ({ key }) => voices.get(key)?.gen.fire?.(),
+    strike({
+      late = 0,
+      gain = 1,
+      pan = 0,
+      dull,
+      ring = [],
+      tau = 1e-3,
+      thump = 0,
+      grit = 0,
+      wave,
+      take,
+      speed = 1,
+      loud = 1,
+    }) {
+      // prettier-ignore
+      if (hits.length > 90) return;
+      const push = Math.max(3, tau * rate),
+        long = Math.max(push, 0.0022 * rate);
+      wave ??= takes.get(take);
+      hits.push({
+        wait: Math.round(late * rate),
+        t: 0,
+        gain,
+        pan,
+        dull,
+        push,
+        long,
+        thump,
+        grit: grit * Math.min(5, even(clamp(1.5 / tau, 300, 9000))),
+        gq: pole(clamp(1.5 / tau, 300, 9000)),
+        lp: 0,
+        wave,
+        speed,
+        loud,
+        end: Math.max(long, wave ? wave.length / speed : 0),
+        modes: ring
+          .filter((r) => r.f < 0.45 * rate)
+          .map(({ f, amp, die }) => {
+            const w = (TAU * f) / rate,
+              r = Math.exp(-1 / (die * rate));
+            // y = a·rᵗ·sin(wt)
+            return { c: 2 * r * Math.cos(w), d: r * r, s0: 0, s1: amp * r * Math.sin(w), a: amp, k: r ** N }; // prettier-ignore
+          }),
+      });
+    },
+    take: ({ name, wave }) => takes.set(name, wave),
+    room: ({ room: r }) => (room = r),
+    hush() {
+      for (const v of voices.values()) v.amp = 0;
+      hits = hits.filter((h) => h.wait <= 0);
+      for (const h of hits) h.gain *= 0.3;
+    },
+  };
+  return { run, tell: (m) => DO[m.do](m), N, busy: () => [voices.size, hits.length] }; // prettier-ignore
+}
+if (typeof module !== "undefined") module.exports = LabVoices;

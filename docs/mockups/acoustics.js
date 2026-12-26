@@ -1,21 +1,20 @@
 /*
- * The sound of the simulations. It only listens: nothing here is written to a simulation, no sound
- * file is loaded and nothing is sent anywhere. What a thing sounds like is worked out in
- * acoustics-core.js; here it is played, and the pages without much to say are read.
+ * The sound of the simulations. It only listens: nothing here is written to a simulation and nothing is
+ * sent anywhere. What a thing sounds like is worked out in acoustics-core.js, made into a wave by
+ * acoustics-voices.js, with a few recordings from acoustics-takes.js; here it is said what plays when,
+ * and the pages without much to say are read.
  *
  * Off until its button is pressed. Begun by GPT (2026-12-25), then put on the simulations' own numbers.
  * Machines are heard at the speed at which they are seen; the ring of a struck part keeps its pitch.
  */
 const LabSound = (() => {
   const A = Acoustics,
-    MOST = 18, // sounds that go on at once: the loudest are kept
-    HITS = 20;
+    MOST = 18; // sounds that go on at once: the loudest are kept
   const clamp = (v, a = 0, b = 1) =>
     Math.max(a, Math.min(b, Number.isFinite(v) ? v : 0));
   let ctx,
     bus,
-    noise,
-    pulse,
+    port,
     on = false,
     live = false,
     timer,
@@ -26,7 +25,7 @@ const LabSound = (() => {
     lastAt = -1;
   const voices = new Map(), // what goes on
     wanted = new Map(), // what should, by this frame
-    struck = new Set(), // what rings
+    struck = [], // until when what was struck rings
     marks = new Map();
 
   // ---------------------------------------------------------------- the button
@@ -64,31 +63,48 @@ const LabSound = (() => {
   host.addEventListener("keydown", (e) => e.stopPropagation()); // Space is Play on the pages
   host.addEventListener("pointerenter", shade);
 
-  function init() {
-    ctx = new AudioContext();
-    // one bang of an exhaust: a steep front and a tail
-    const real = new Float32Array(49),
-      imag = real.slice();
-    for (let i = 1; i < real.length; i++) {
-      real[i] = 1 / (1 + 0.043 * i * i);
-      imag[i] = 0.21 * i * real[i];
-    }
-    pulse = ctx.createPeriodicWave(real, imag);
-    bus = ctx.createGain();
+  async function init() {
+    const c = new AudioContext(),
+      // the generators run on the sound card's own thread; from a blob, so a folder will do
+      code = `${LabVoices};registerProcessor("lab-voices",class extends AudioWorkletProcessor{constructor(){super();this.v=LabVoices(sampleRate);this.port.onmessage=(e)=>{for(const m of e.data)this.v.tell(m)}}process(_,[[l,r]]){this.v.run(l,r);return true}})`,
+      url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+    await c.audioWorklet.addModule(url);
+    URL.revokeObjectURL(url);
+    const n = new AudioWorkletNode(c, "lab-voices", { numberOfInputs: 0, outputChannelCount: [2] }); // prettier-ignore
+    bus = c.createGain();
     bus.gain.value = 0;
-    const limit = ctx.createDynamicsCompressor();
-    limit.threshold.value = -14;
+    const limit = c.createDynamicsCompressor();
+    limit.threshold.value = -12;
     limit.ratio.value = 12;
     limit.attack.value = 0.002;
-    bus.connect(limit).connect(ctx.destination);
-    noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
-    const x = noise.getChannelData(0);
-    let seed = 42; // its own numbers: the simulations' dice are left alone
-    for (let i = 0; i < x.length; i++) {
-      seed = (1664525 * seed + 1013904223) >>> 0;
-      x[i] = seed / 2147483648 - 1;
-    }
+    limit.release.value = 0.12;
+    // a browser's limiter makes all louder by itself: that is taken back, so nothing is cut off
+    const rest = c.createGain();
+    rest.gain.value = 0.5;
+    n.connect(bus).connect(limit).connect(rest).connect(c.destination);
+    port = n.port;
+    ctx = c;
+    // the recordings come when they are ready: until then the formulas speak alone
+    for (const [name, text] of Object.entries(window.LabTakes ?? {}))
+      c.decodeAudioData(Uint8Array.from(atob(text), (x) => x.charCodeAt(0)).buffer)
+        .then((b) => {
+          const w = b.getChannelData(0).slice(),
+            top = w.reduce((m, x) => Math.max(m, Math.abs(x)), 1e-3);
+          for (let i = 0; i < w.length; i++) w[i] /= top;
+          port.postMessage([{ do: "take", name, wave: w }]);
+        })
+        .catch((e) => console.warn("Sound", name, e)); // prettier-ignore
   }
+  let post = [];
+  const tell = (m) => {
+    calls++;
+    post.push(m);
+  };
+  /** all of one picture goes over at once */
+  const flush = () => {
+    if (post.length && port) port.postMessage(post);
+    post = [];
+  };
   const aim = (param, v, soft) => {
     calls++;
     param.setTargetAtTime(v, ctx.currentTime, soft);
@@ -107,7 +123,7 @@ const LabSound = (() => {
   };
   toggle.onclick = async () => {
     try {
-      if (!ctx) init();
+      if (!ctx) await init();
       if (!on) await ctx.resume();
       on = !on;
       shade();
@@ -120,15 +136,18 @@ const LabSound = (() => {
       console.warn(e);
     }
   };
+  let lone = 0; // while a sound by itself rings on a page that stands still
   function silence() {
     if (!ctx) return;
     live = false;
+    lone = 0;
     volume();
     kept = {};
     caption.textContent = "";
-    for (const v of voices.values()) v.src.stop(ctx.currentTime + 0.08);
     // also what has been struck and is still on its way
-    for (const s of struck) s.stop(ctx.currentTime + 0.08);
+    tell({ do: "hush" });
+    flush();
+    struck.length = 0;
     voices.clear();
     wanted.clear();
     marks.clear();
@@ -145,163 +164,145 @@ const LabSound = (() => {
   }
 
   // ---------------------------------------------------------------- what is played
-  function node(shape, pan, dull = Infinity) {
-    const hiss = shape === "noise",
-      src = hiss ? ctx.createBufferSource() : ctx.createOscillator(),
-      g = ctx.createGain(),
-      p = ctx.createStereoPanner();
-    let freq,
-      out = src;
-    if (hiss) {
-      src.buffer = noise;
-      src.loop = true;
-      const band = ctx.createBiquadFilter();
-      band.type = "bandpass";
-      band.Q.value = 0.85;
-      out = src.connect(band);
-      freq = band.frequency;
-    } else {
-      if (shape === "pulse") src.setPeriodicWave(pulse);
-      else src.type = shape;
-      freq = src.frequency;
-    }
-    if (dull !== Infinity) {
-      const wall = ctx.createBiquadFilter();
-      wall.type = "lowpass";
-      wall.Q.value = 0;
-      wall.frequency.value = clamp(dull, 10, 20000);
-      out = out.connect(wall);
-    }
-    p.pan.value = clamp(pan, -1, 1);
-    g.gain.value = 0;
-    out.connect(g).connect(p).connect(bus);
-    return { src, g, p, freq };
-  }
   const HERE = { gain: 1, pan: 0, shift: 1, late: 0, dull: Infinity };
-  /** something that goes on: key tells it from all others, `name` is what the caption says */
-  function voice(key, name, f, amp, shape = "sine", way = HERE) {
-    f *= way.shift;
+  /**
+   * something that goes on: key tells it from all others, `name` is what the caption says, `kind` which
+   * generator of acoustics-voices.js, p its numbers: f, Hz, or turns a second
+   */
+  function voice(key, name, kind, p, amp, way = HERE) {
     amp *= way.gain;
-    // what a wall holds back is taken off here for one tone, and by a filter for a hiss
-    if (shape === "sine" || shape === "triangle") amp *= A.through(f, way.dull);
-    if (!(amp > 3e-4 && f > 15 && f < 14000)) return;
+    if (way.shift !== 1) {
+      p = { ...p };
+      for (const k of ["f", "turns"]) if (p[k]) p[k] *= way.shift;
+      if (p.r) p.r /= way.shift;
+    }
+    if (kind === "hum") amp *= A.through(p.f, way.dull);
+    if (!(amp > 6e-4) || (p.f !== undefined && !(p.f > 0 && p.f < 15000)))
+      return;
     const old = wanted.get(key);
     if (!old || amp > old.amp)
-      wanted.set(key, { name, f, amp, shape, pan: way.pan, dull: way.dull });
+      wanted.set(key, { name, kind, p, amp: Math.min(1, amp), pan: way.pan, dull: way.dull }); // prettier-ignore
+  }
+  /** a change nobody can hear is no work: 1/20 of a semitone, and 3 % of the rest */
+  function same(a, b) {
+    for (const k in b) {
+      const x = a[k],
+        y = b[k];
+      if (typeof y === "number") {
+        if (!(Math.abs(x - y) <= (k === "f" || k === "turns" ? 0.003 : 0.03) * Math.abs(y) + 1e-9)) return false; // prettier-ignore
+      } else if (y && typeof y === "object") {
+        if (!x || x.length !== y.length || Math.abs((x[0]?.[0] ?? 0) - (y[0]?.[0] ?? 0)) > 1) return false; // prettier-ignore
+      } else if (x !== y) return false;
+    }
+    return true;
   }
   function mix() {
     const list = [...wanted].sort((a, b) => b[1].amp - a[1].amp).slice(0, MOST),
       keep = new Set(list.map(([k]) => k));
-    for (const [k, v] of voices)
+    for (const [k] of voices)
       if (!keep.has(k)) {
-        aim(v.g.gain, 0, 0.025);
-        v.src.stop(ctx.currentTime + 0.16);
+        tell({ do: "voice", key: k, kind: voices.get(k).kind, amp: 0 });
         voices.delete(k);
       }
     for (const [k, v] of list) {
-      let n = voices.get(k);
-      if (!n) {
-        n = node(v.shape, v.pan, v.dull);
-        n.freq.value = v.f;
-        n.f = v.f;
-        n.src.start();
-        voices.set(k, n);
-      }
-      const amp = clamp(v.amp, 0, 0.27),
-        pan = clamp(v.pan, -1, 1);
-      // a change nobody can hear is no work for the sound card: 1/20 of a semitone, 0.2 dB
-      if (Math.abs(v.f - n.f) > 0.003 * n.f) {
-        aim(n.freq, v.f, 0.023);
-        n.f = v.f;
-      }
-      if (!(Math.abs(amp - n.a) <= 0.02 * n.a)) {
-        aim(n.g.gain, amp, 0.03);
-        n.a = amp;
-      }
-      if (!(Math.abs(pan - n.pan) <= 0.02)) {
-        aim(n.p.pan, pan, 0.04);
-        n.pan = pan;
-      }
+      const n = voices.get(k),
+        new_ = !n || n.kind !== v.kind || !same(n.p, v.p),
+        louder = !n || Math.abs(v.amp - n.amp) > 0.03 * n.amp,
+        moved = !n || Math.abs(v.pan - n.pan) > 0.02;
+      if (!new_ && !louder && !moved) continue;
+      const pan = clamp(v.pan, -1, 1);
+      tell({ do: "voice", key: k, kind: v.kind, p: v.p, amp: v.amp, pan, dull: Math.min(1e6, v.dull) }); // prettier-ignore
+      voices.set(k, { ...v, pan });
     }
     if (list.length && ctx.currentTime - lastAt > 0.45) say(list[0][1].name);
   }
-  /** a sound with an end: parts = [{f, amp, die, shape}] */
-  function strike(key, name, loud, parts, way = HERE) {
+  /**
+   * a sound with an end: { ring: [{f, amp, die}], tau, thump, grit } as acoustics-core.js finds it, or
+   * { wave } worked out before, or { take, speed } from a recording
+   */
+  function strike(key, name, loud, what, way = HERE) {
     loud *= way.gain;
     if (!on || !live || !(loud > 2e-3)) return false;
     const now = ctx.currentTime;
     // the same two things again so soon are one sound, unless it is much louder
     const old = marks.get(key);
-    if (old && now - old.at < 0.04 && loud < 1.5 * old.loud) return false;
-    if (struck.size >= 3 * HITS) return false;
+    if (old && now - old.at < 0.03 && loud < 1.5 * old.loud) return false;
+    while (struck.length && struck[0] < now) struck.shift();
+    if (struck.length >= 60) return false;
     if (marks.size > 400) marks.clear();
     marks.set(key, { at: now, loud });
-    const t = now + clamp(way.late, 0, 8);
     lastAt = now;
-    say(name);
-    for (const { f, amp, die, shape = "sine" } of parts) {
-      const at = f * way.shift,
-        a =
-          loud * amp * (shape === "noise" ? 1 : A.through(at, way.dull)) * 0.5;
-      if (!(a > 4e-4 && at > 15 && at < 18000)) continue;
-      const n = node(shape, way.pan, way.dull),
-        long = Math.min(4, die * Math.log(a / 1e-4));
-      n.freq.value = at;
-      n.g.gain.setValueAtTime(0, t);
-      n.g.gain.linearRampToValueAtTime(a, t + Math.min(0.002, die / 3));
-      n.g.gain.exponentialRampToValueAtTime(1e-4, t + 0.002 + long);
-      n.src.start(t);
-      n.src.stop(t + long + 0.01);
-      struck.add(n.src);
-      n.src.onended = () => struck.delete(n.src);
-    }
+    if (name) say(name);
+    struck.push(now + 0.4 + clamp(way.late, 0, 8));
+    struck.sort((a, b) => a - b);
+    const { ring, ...rest } = what;
+    tell({
+      do: "strike",
+      late: clamp(way.late, 0, 8),
+      gain: 0.85 * Math.min(1, loud),
+      pan: clamp(way.pan, -1, 1),
+      dull: Math.min(1e6, way.dull),
+      ...rest,
+      speed: (rest.speed ?? 1) * way.shift, // prettier-ignore
+      ring: (ring ?? []).slice(0, 24).map((r) => ({ f: r.f * way.shift, amp: r.amp, die: r.die })), // prettier-ignore
+    });
     return true;
   }
   /** a hit between two bodies, as acoustics-core.js finds it */
-  function knock(key, h, way, name) {
-    const loud = A.level(h.energy),
-      sum = h.ring.reduce((s, r) => s + r.amp, 0) || 1;
-    return strike(
-      key,
-      name,
-      loud,
-      [
-        ...h.ring.map((r) => ({ f: r.f, die: r.die, amp: (0.9 * r.amp) / Math.max(1, sum) })), // prettier-ignore
-        { f: h.thump.f, die: h.thump.die, amp: 1.1, shape: "noise" },
-        { f: Math.min(160, h.thump.f), die: 0.03, amp: 0.5 },
-      ],
-      way
-    );
-  }
-  const SOUND = {
-    Snap: [
-      { f: 1900, amp: 0.6, die: 0.012, shape: "noise" },
-      { f: 860, amp: 0.4, die: 0.02 },
-    ],
-    Switch: [
-      { f: 2600, amp: 0.8, die: 0.006, shape: "noise" },
-      { f: 1380, amp: 0.3, die: 0.012 },
-    ],
-    Spark: [{ f: 5200, amp: 1.6, die: 0.018, shape: "noise" }],
-    Crack: [
-      { f: 3400, amp: 1.5, die: 0.012, shape: "noise" },
-      { f: 900, amp: 0.8, die: 0.03, shape: "noise" },
-    ],
+  const knock = (key, h, way, name) =>
+    strike(key, name, A.loud(h.p), { ring: h.ring, tau: h.tau, thump: h.thump, grit: h.grit * h.thump }, way); // prettier-ignore
+  /** something small done to a thing: put down, picked, changed. It sounds as what it is */
+  const tap = (key, m, form, way = HERE, v = 0.8, name = A.word(m)) => {
+    if (m.soft)
+      return strike(key, name, 0.25, m.kind === "liquid" ? { take: "plop" } : { take: "puff", speed: 0.7 }, way); // prettier-ignore
+    const M = m.rho * A.volumeOf(form);
+    return knock(key, A.hit({ one: m, other: A.stuff("wood"), mass: M / (1 + M / 5), M, v, form, face: 1, spot: 1, held: 0.0008 }), way, name); // prettier-ignore
   };
-  /** one bang of a cylinder, for an engine so slow that each is heard alone */
-  const BANG = [
-    { f: 90, amp: 1.2, die: 0.05, shape: "noise" },
-    { f: 62, amp: 0.8, die: 0.06 },
-  ];
+  const SOUND = {
+    Snap: { take: "latch", tau: 6e-4, thump: 0.4, grit: 0.2, loud: 0.8 },
+    Switch: { take: "switch2" },
+    Button: { take: "switch" },
+    Relay: { take: "relay", speed: 1.1 },
+    /** a spark's own small thunder: it heats the air in some microseconds */
+    Spark: { tau: 9e-5, thump: 1, grit: 0.9, ring: [] },
+    Splash: { take: "splash" },
+  };
+  /**
+   * Something breaks: every piece is struck once or twice as it comes loose, and rings as what it is,
+   * by its own size; what cracks like glass, wood or stone has a recording of it below that.
+   */
+  function shatter(key, name, loud, m, sizes, way = HERE) {
+    const real = m.wood ? ["splinter", "splinter2"] : /glass|silica|pyrex|tempered|crystal|porcelain|ice|obsidian/.test(m.key) ? ["glass", "shards"] : m.metal ? ["tear"] : /poly|p[a-z]{1,3}$|abs|epoxy/.test(m.key) ? ["crack", "crack2"] : ["stones", "stones2"], // prettier-ignore
+      size = sizes[0] ?? 0.05;
+    turn++;
+    // a big thing breaks at lower tones than the small one that was recorded
+    if (!strike(key, name, loud, { take: real[turn % real.length], speed: clamp((0.06 / size) ** 0.3, 0.55, 1.7), tau: 3e-4, thump: 0.5, grit: 0.4 }, way)) return; // prettier-ignore
+    sizes.slice(0, 14).forEach((r, i) => {
+      const form = { kind: "block", size: [r, 0.7 * r, Math.max(0.002, 0.25 * r)] }, // prettier-ignore
+        M = m.rho * A.volumeOf(form),
+        h = A.hit({ one: m, other: m, mass: M / 2, M, v: 2 + (i % 5), form, spot: i % 4, face: i % 3 }), // prettier-ignore
+        late = way.late + 0.02 * i ** 1.35 * (1 + 0.5 * Math.sin(7 * i));
+      strike(`${key}${i}`, "", loud * 0.45 * 0.9 ** i, { ring: h.ring, tau: h.tau, thump: 0.4 * h.thump, grit: 0.1 }, { ...way, late }); // prettier-ignore
+    });
+  }
+  let turn = 0;
 
+  /** how much a room gives back: 1 indoors, 0 where there is no air */
+  let hall = 1;
+  const room = (r) => {
+    if (Math.abs(r - hall) < 0.02) return;
+    hall = r;
+    tell({ do: "room", room: r });
+  };
   /** every page's frame comes through here; read(kept) says what is heard now */
   function update(id, playing, read) {
     if (!on || document.hidden) return;
     try {
       if (!playing) {
-        if (live) silence();
+        if (live && !lone) silence();
         return;
       }
+      lone = 0;
       if (id !== scene) {
         silence();
         scene = id;
@@ -313,6 +314,7 @@ const LabSound = (() => {
       wanted.clear();
       read(kept);
       mix();
+      flush();
     } catch (e) {
       silence();
       if (!error) console.warn("Sound", e);
@@ -325,36 +327,86 @@ const LabSound = (() => {
    * cylinders at w rad/s: `load` 0 to 1 is how hard the gas still pushes when the exhaust opens;
    * `cycles`: how many bangs its crank's angle has come through, for those heard one by one
    */
-  function engine(p, key, w, cylinders, load, cycles, way = HERE) {
+  function engine(p, key, w, cylinders, load, cycles, way = HERE, litres = 2) {
     const f = A.firing(w, cylinders),
-      a = 0.25 + 0.75 * clamp(load);
-    if (f > 18) {
-      voice(key + "x", "Exhaust", f, 0.2 * a, "pulse", way);
-      voice(key + "i", "Intake", 180 + 2 * f, 0.1 * a, "noise", way);
-    } else if (
+      slow = f < 12,
+      a = 0.18 + 0.32 * clamp(load);
+    if (f > 0.05)
+      // a bigger engine has a longer pipe
+      voice(key + "x", "Engine", "exhaust", { f: Math.max(f, 0.1), cyl: cylinders, load: clamp(load), pipe: 2.4 * Math.cbrt(litres / 2), steps: slow ? 1 : 0 }, a, way); // prettier-ignore
+    if (
+      slow &&
       p[key] !== undefined &&
       Math.floor(cycles) !== Math.floor(p[key])
     )
-      strike(key, "One cylinder fires", 0.6 * a, BANG, way);
+      // prettier-ignore
+      tell({ do: "fire", key: key + "x" });
     p[key] = cycles;
-    // the valves: one closes in and one out for each bang
-    voice(key + "v", "Valves", 2 * f, clamp(f / 60) * 0.03, "triangle", way);
   }
-  /** a motor with p pairs of poles, Q teeth, and how hard it pulls, 0 to 1 */
-  function motor(key, w, pairs, Q, load, way = HERE) {
-    const m = A.motor(w, pairs, Q),
-      n = Math.abs(w) / (2 * Math.PI),
-      a = clamp(n / 8) * (0.3 + 0.7 * clamp(load));
-    voice(key + "f", "Motor", m.field, 0.07 * a, "triangle", way);
-    voice(key + "c", "Motor", m.cogs, 0.035 * a, "sine", way);
-    voice(key + "b", "Bearings", 300 + 8 * n, 0.02 * clamp(n / 30), "noise", way); // prettier-ignore
+  /** a motor with p pairs of poles, Q teeth, how hard it pulls, 0 to 1, and its radius, m */
+  function motor(key, w, pairs, Q, load, way = HERE, R = 0.05, name = "Motor") {
+    const m = A.motor(1, pairs, Q),
+      turns = Math.abs(w) / (2 * Math.PI),
+      a = clamp(turns / 6) ** 0.7 * (0.18 + 0.3 * clamp(load));
+    // its housing, a steel ring of that size, answers best at its egg-shaped tone
+    voice(key + "f", name, "motor", { turns, field: m.field * 2 * Math.PI, cogs: m.cogs * 2 * Math.PI, load: clamp(load), ring: clamp(70 / R, 200, 6000) }, a, way); // prettier-ignore
   }
-  /** teeth that meet: z on a wheel at w */
-  const mesh = (key, w, z, load = 0.5, way = HERE) => {
-    const f = (z * Math.abs(w)) / (2 * Math.PI);
-    voice(key + "g", "Gears", f, 0.05 * (0.3 + 0.7 * clamp(load)), "triangle", way); // prettier-ignore
-    voice(key + "h", "Gears", 2 * f, 0.02, "sine", way);
+  /** teeth that meet: z on a wheel at w, z2 on the other; R: the bigger wheel's radius, m; m: its stuff */
+  const mesh = (
+    key,
+    w,
+    z,
+    load = 0.5,
+    way = HERE,
+    z2 = 2 * z,
+    R = 0.1,
+    m = steel
+  ) => {
+    // prettier-ignore
+    const f = (z * Math.abs(w)) / (2 * Math.PI),
+      ring = A.body({ kind: "rod", size: [R, R, 0.15 * R] }, m)[0]?.f ?? 2500;
+    voice(key + "g", "Gears", "mesh", { f, z1: z, z2, load: clamp(load), ring: clamp(ring, 150, 9000) }, 0.3 * clamp(f / 40) ** 0.5 * (0.35 + 0.65 * clamp(load)), way); // prettier-ignore
   };
+  const steel = A.stuff("steel");
+  /** the tones that answer when a body is rubbed: held, so they die soon */
+  const answer = (form, m) =>
+    m.soft
+      ? []
+      : A.body(form, m)
+          .slice(0, 6)
+          .filter((t) => t.f < 9000)
+          .map((t, i) => [t.f, 0.5 / (1 + 0.4 * i), clamp(1 / (m.eta + 0.02), 2, 45)]); // prettier-ignore
+  /** two surfaces that slide, or roll with `turns` a second: v in m/s, W in watts */
+  function rub(key, name, v, W, one, other, form, way = HERE, turns = 0) {
+    const r = A.rub(v, W, one, other),
+      // stiff on stiff, or rubber, and slow: it sticks and lets go
+      squeak = turns ? 0 : v < 1.5 && (one.eta > 0.1 || other.eta > 0.1 ? one.eta < 0.3 : one.metal && other.metal) ? 0.5 * clamp(2 * v) * clamp(1.5 - v) : 0; // prettier-ignore
+    voice(key, name, "rub", { f: turns ? Math.max(60, v / 0.012) : r.f, tones: form ? answer(form, one) : [], squeak, turns }, r.amp, way); // prettier-ignore
+  }
+  /** water that moves: v in m/s, d the width of the stream, m; how: "pipe", "jet" or "slosh" */
+  function water(key, name, v, d, amp, way = HERE, how = "jet") {
+    const s = A.water(v, d),
+      p = how === "pipe" ? { bubbles: 6 * v, r: Math.max(6e-4, 0.12 * d), rush: 0.8, f: s.f } // prettier-ignore
+        : how === "slosh" ? { bubbles: Math.min(260, 90 * v), r: 3.2e-3, rush: 0.25, f: 300 + 260 * v, slow: 1 } // prettier-ignore
+          : { bubbles: Math.min(400, 60 + 120 * v), r: clamp(0.09 * d, 7e-4, 5e-3), rush: 0.3, f: s.f }; // prettier-ignore
+    voice(key, name, "water", p, (amp ?? s.amp) * 2.4, way);
+  }
+  /** air past a body d wide */
+  function wind(key, name, v, d, way = HERE, k = 1) {
+    const s = A.wind(v, d);
+    voice(key, name, "wind", { f: s.f, q: 4 }, 1.6 * k * s.amp, way);
+  }
+  /** what hums at twice the mains */
+  const hum = (
+    key,
+    name,
+    f,
+    amp,
+    way = HERE,
+    over = [1, 0.5, 0.28, 0.16],
+    noise = 0,
+    beat = 0 // prettier-ignore
+  ) => voice(key, name, "hum", { f, over, noise, beat }, amp, way);
 
   // ---------------------------------------------------------------- the pages with little to say
   const say3 = {
@@ -369,7 +421,7 @@ const LabSound = (() => {
               P = d ? (W.gas(d).p ?? 0) : 0;
             // the highest pressure of late says how hard it works
             p.top = Math.max((p.top ?? 0) * 0.99, P);
-            engine(p, "e" + j.id, r.v * rate, 1, p.top / 3e6, r.x / (4 * Math.PI)); // prettier-ignore
+            engine(p, "e" + j.id, r.v * rate, 1, p.top / 3e6, r.x / (4 * Math.PI), HERE, 0.4); // prettier-ignore
           }
           if (j.motor) motor("m" + j.id, W.read(j.id).v * rate, 2, 12, 0.6);
           if (j.kind === "gears") {
@@ -391,8 +443,8 @@ const LabSound = (() => {
         if (d > 1e-6) {
           const m = W.bodies.reduce((s, b) => s + b.m, 0);
           if (!p.was)
-            knock("floor", A.hit({ one: A.stuff("unsaid"), other: A.stuff("concrete"), mass: m, v: Math.sqrt((2 * d) / m), a: 0.03 }), HERE, "Step"); // prettier-ignore
-          else voice("scrape", "Scraping", 900, 0.04 * clamp(60 * d) ** 0.25, "noise"); // prettier-ignore
+            knock("floor", A.hit({ one: A.stuff("plastic"), other: A.stuff("concrete"), mass: m, v: Math.sqrt((2 * d) / m), form: BOX(0.05), face: 1, held: 0.02 }), HERE, "Step"); // prettier-ignore
+          else rub("scrape", "Scraping", 0.4, 60 * d, A.stuff("plastic"), A.stuff("concrete"), BOX(0.05)); // prettier-ignore
         }
         p.was = d > 1e-6;
       });
@@ -402,7 +454,7 @@ const LabSound = (() => {
       update(stage >= 0 ? drive : E, playing, (p) => {
         if (stage >= 0) {
           if (p.stage !== undefined && p.stage !== stage)
-            strike("snap", "A part goes on", 0.3, SOUND.Snap);
+            strike("snap", "A part goes on", 0.35, SOUND.Snap);
           p.stage = stage;
           return;
         }
@@ -417,9 +469,9 @@ const LabSound = (() => {
             mesh("m", E.wg * rate, Motor.TEETH.input[0], E.clutch * 0.5);
         }
         const v = Math.abs(E.v) * rate;
-        voice("tyres", "Tyres on the road", 500 + 12 * v, 0.12 * clamp(v / 30) ** 1.5, "noise"); // prettier-ignore
-        const air = A.wind(v, 0.15);
-        voice("air", "Wind", air.f, air.amp * 0.5, "noise");
+        // blocks of the tread meet the road some 2.5 cm apart, and its stones shake the tyre
+        voice("tyres", "Tyres on the road", "rub", { f: 350 + 14 * v, tones: [[clamp(v / 0.025, 60, 1600), 0.25, 5], [950, 0.3, 3]], turns: v / 2 }, 0.45 * clamp(v / 30) ** 1.2); // prettier-ignore
+        wind("air", "Wind", v, 0.15, HERE, 0.6);
       });
     },
     /** the world of equations: each blow with the speed it came at */
@@ -434,16 +486,32 @@ const LabSound = (() => {
               { x, y, far: half, half }
             ),
             oak = A.stuff("wood");
-          knock(b, A.hit({ one: oak, other: oak, mass, v, a: b.reach || 0.2 }), way, "Knock"); // prettier-ignore
+          knock(b, A.hit({ one: oak, other: oak, mass, v, form: BOX(b.reach || 0.2), face: 1, spot: W.bodies.indexOf(b) }), way, "Knock"); // prettier-ignore
         }
       });
       if (!playing) blows.length = 0;
     },
   };
-  const drive = {},
+  const BOX = (a) => ({ kind: "block", size: [a, 0.6 * a, 0.6 * a] }),
+    drive = {},
     blows = [],
     blow = (c, v) =>
       v > 0.05 && blows.length < 60 && blows.push({ b: c.a ?? c.b, v });
+  /** a sound by itself, also while nothing runs */
+  function alone(make) {
+    if (!on || document.hidden) return;
+    if (!live) {
+      live = true;
+      lone = 1;
+      volume();
+    }
+    make();
+    flush();
+    if (!lone) return;
+    // it rings out, then all is still again
+    clearTimeout(lone);
+    lone = setTimeout(() => lone && silence(), 3000);
+  }
   return {
     ...say3,
     update,
@@ -454,32 +522,24 @@ const LabSound = (() => {
     motor,
     mesh,
     SOUND,
-    BANG,
+    shatter,
+    tap,
+    rub,
+    water,
+    wind,
+    hum,
+    room,
     /** a click, for something done by hand while nothing runs */
-    click() {
-      if (!on || document.hidden) return;
-      const idle = !live;
-      if (idle) {
-        live = true;
-        volume();
-      }
-      strike("snap", "Joined", 0.35, SOUND.Snap);
-      if (idle)
-        setTimeout(() => {
-          if (live && !voices.size) {
-            live = false;
-            volume();
-          }
-        }, 150);
-    },
+    click: () => alone(() => strike("snap", "Joined", 0.4, SOUND.Snap)),
+    alone,
     get active() {
       return on && !document.hidden;
     },
     /** for the checks: what is heard now, and what it cost */
     get state() {
       return {
-        voices: [...voices].map(([key, v]) => ({ key, f: v.f, a: v.a, pan: v.pan })), // prettier-ignore
-        ringing: struck.size,
+        voices: [...voices].map(([key, v]) => ({ key, kind: v.kind, f: v.p.f ?? v.p.turns ?? v.p.bubbles, a: v.amp, pan: v.pan })), // prettier-ignore
+        ringing: struck.length,
         calls,
         error,
         live,

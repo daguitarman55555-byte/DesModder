@@ -14,7 +14,7 @@ const drop = (list, x0, dx, y) => `
   clearAll(); addPart("ground", { mat: "concrete", props: { y: 0 } });
   ${JSON.stringify(list)}.forEach((mat, i) => { const c = addPart("ball", { mat, props: { R: 0.12 } }); weigh(c);
     state[c.id + ":x"] = { q: ${x0} + ${dx} * i, w: 0 }; state[c.id + ":y"] = { q: ${y} + 0.9 * i, w: 0 }; });
-  rebuild(); view = [-2.6, 2.6, -0.4, 3.9]; playing = true;`;
+  rebuild(); view = [-2.6, 2.6, -0.4, 3.9]; playing = true; syncPlay();`;
 const B = "mechanics-builder/",
   preset = (re) =>
     `loadPreset(Object.keys(PRESETS).find((n) => ${re}.test(n))); playing = true;`;
@@ -22,10 +22,15 @@ const SCENES = [
   ["Petrol: two bangs for each turn", "engine-3d/", "Show.seek(Show.all - 12)", 9], // prettier-ignore
   ["Electric: the whine of magnets, coils and 20 teeth", "engine-3d/electric.html", "Show.seek(Show.all - 12)", 9], // prettier-ignore
   ["Steel, glass, oak and rubber, each from its size and stiffness", B, drop(["steel", "glass", "oak", "rubber"], -1.6, 1.05, 0.9), 6], // prettier-ignore
+  ["The same ball of twelve materials, struck the same way", B, `clearAll(); addPart("ground", { mat: "concrete", props: { y: 0 } });
+    const c = addPart("ball", { mat: "steel", props: { R: 0.2 } }); state[c.id + ":x"] = { q: 0, w: 0 }; state[c.id + ":y"] = { q: 0.2, w: 0 };
+    rebuild(); view = [-1.6, 1.6, -0.4, 1.7]; playing = false; syncPlay();
+    ["steel", "brass", "al6061", "Pb", "glass", "granite", "brick", "oak", "cork", "pmma", "rubber", "wax"].forEach((m, i) => setTimeout(() => { c.mat = m; weigh(c); rebuild(); }, 500 + 700 * i));`, 9], // prettier-ignore
   ["Water in pipes", B, preset("/Fast water/"), 5],
   ["Things that break", B, preset("/Things that break/"), 6],
   ["Lightning: thunder comes late from afar", B, preset("/Lightning/"), 8],
   ["Three balloons of hydrogen", B, preset("/Three balloons/"), 8],
+  ["Argon atoms, translated: heavier is lower, a harder push louder", "scale-levels/index.html?level=molecules&build=1", "void 0", 6], // prettier-ignore
 ];
 (async () => {
   const ffmpeg = execFileSync("python", ["-c", "import imageio_ffmpeg as f;print(f.get_ffmpeg_exe())"]).toString().trim(), // prettier-ignore
@@ -59,7 +64,7 @@ const SCENES = [
         Object.assign(document.createElement("div"), {
           textContent: title,
           style:
-            "position:fixed;left:50%;bottom:64px;transform:translateX(-50%);z-index:99;background:#1a202cee;color:#fff;font:600 22px system-ui;padding:10px 20px;border-radius:10px;white-space:nowrap",
+            "position:fixed;left:38%;top:150px;transform:translateX(-50%);z-index:99;background:#1a202cee;color:#fff;font:600 22px system-ui;padding:10px 20px;border-radius:10px;white-space:nowrap",
         })
       );
     }, title);

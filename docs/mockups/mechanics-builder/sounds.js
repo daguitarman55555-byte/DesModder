@@ -13,7 +13,7 @@ const Sounds = (() => {
     { PI, abs, min, max, hypot, sqrt } = Math;
   const hits = [],
     MOST = 80,
-    steelish = new Set(["rod","spring","elastic","gears","gearbox","pulley","idler","motor","magnet"]); // prettier-ignore
+    steelish = new Set(["rod","spring","elastic","gears","gearbox","pulley","idler","motor","magnet","anchor","slider","link"]); // prettier-ignore
   let walls = [],
     ear,
     air,
@@ -21,18 +21,116 @@ const Sounds = (() => {
     water = new WeakMap(),
     booms = new WeakSet(),
     cracks = 0,
+    pieces = 0,
     lastT = 0;
 
   // ---------------------------------------------------------------- things
   const bare = (id) => (id == null ? null : (`${id}`.split(":")[0] ?? null));
-  /** the material of a part, as its own list says; of what has none, what it is drawn as */
-  function stuffOf(p) {
-    if (!p) return A.stuff("concrete");
-    if (p.shell) return A.stuff(STUFF[p.shell.mat]);
-    if (p.mat) return A.stuff(STUFF[p.mat]);
-    return A.stuff(
-      p.type === "ground" ? "concrete" : steelish.has(p.type) ? "steel" : null
+  /** a material as it is now: its row of the table, and how warm it is there */
+  const made = (key, at) =>
+    A.stuff(
+      STUFF[key] ?? key,
+      key,
+      at ? Room.temp(at[0], at[1]) || 293 : undefined
     );
+  /** the material of a part, as its own list says; of what has none, what it is drawn as */
+  function stuffOf(p, at = p && posOf(p.id)) {
+    if (!p) return A.stuff("concrete");
+    const key = p.shell?.mat ?? p.mat;
+    if (key) return made(key, at);
+    if (p.type === "tank") return made("glass", at);
+    return made(
+      p.type === "ground"
+        ? "concrete"
+        : steelish.has(p.type)
+          ? "steel"
+          : p.type === "rope"
+            ? "pa"
+            : "unsaid",
+      at
+    );
+  }
+  const BLOCK = (x, y, z) => ({ kind: "block", size: [x, y, z] }),
+    ROD = (r, half, hollow = 0) => ({ kind: "rod", size: [r, r, half], hollow }); // prettier-ignore
+  /** the shape of a part, by the numbers it has: half sizes in m */
+  function formOf(p) {
+    const { props: o, type } = p;
+    if (type === "cart") return o.Rb ? ROD(o.Rb, 0.1, 0.9) : BLOCK(o.w / 2, o.h / 2, o.h / 2); // prettier-ignore
+    if (
+      type === "ball" ||
+      type === "bob" ||
+      type === "rod" ||
+      type === "elastic"
+    ) {
+      const R = max(0.004, o.R || E.bobSize(p));
+      return { kind: "ball", size: [R, R, R], hollow: p.shell ? max(0, 1 - p.shell.t / 1000 / R) : 0 }; // prettier-ignore
+    }
+    if (type === "gears" || type === "gearbox") return ROD(max(o.r1, o.r2), 0.12 * max(o.r1, o.r2)); // prettier-ignore
+    if (type === "pulley" || type === "idler") return ROD(o.R ?? o.r, 0.15 * (o.R ?? o.r), 0.5); // prettier-ignore
+    if (type === "motor") return ROD(o.rr || 0.1, o.rr || 0.1, 0.6);
+    if (type === "spring" || type === "rope") return ROD(0.006, 0.5);
+    if (type === "tank") return BLOCK((o.w ?? 1) / 2, (o.h ?? 1) / 2, 0.02);
+    const R = max(0.02, E.bobSize?.(p) || 0.1);
+    return BLOCK(R, R, R);
+  }
+  /**
+   * What a part of a circuit, a lens or a robot is made of and how big: [material, form]. Its own size and
+   * material where it has them, else what such a thing is in a shop.
+   */
+  const cm = 0.01,
+    BOX = BLOCK(1.5 * cm, cm, 0.6 * cm),
+    CASE = {
+      steel: ["battery", "spike", "rod", "bimetal", "motor", "pump", "turbine", "windmill", "fuse", "rmagnet", "hinge", "weld", "bolt", "hingemotor", "wheelmotor", "slidemotor", "jack", "valve", "checkv", "crank", "actuator", "slope", "track", "relay", "teg"], // prettier-ignore
+      Cu: ["inductor", "coil", "bcoil", "trapcoil", "pipe", "main", "intake", "nozzle", "tap", "venturi", "flowm", "burner"], // prettier-ignore
+      al6061: [
+        "dome",
+        "gascyl",
+        "link",
+        "joint",
+        "beam",
+        "solid",
+        "spinner",
+        "rbar",
+      ],
+      glass: ["lamp", "led", "gastube", "geiger", "thermo", "standpipe", "pgauge", "lens", "concave", "achromat", "thinlens", "ballens", "prism", "block", "guide", "mirror", "cmirror", "dish", "corner", "splitter", "polariser", "plate", "faraday", "filter", "grating", "etalon", "bulb", "tub", "wtank", "wavetank", "tunnel", "cup", "iris", "slits", "collim"], // prettier-ignore
+      Si: ["solar", "photodiode", "npn", "nmos", "diode", "ldr"],
+      porcelain: ["resistor", "capacitor", "piezo", "levsuper"],
+      ndfeb: ["levtop", "levdia", "levservo", "levsheet"],
+      rubber: ["rwheel", "rball"],
+      silicone: ["jelly", "soap"],
+      pa: ["cord"],
+      oak: ["crate"],
+      concrete: ["ground", "rfloor"],
+    },
+    caseOf = {};
+  for (const m in CASE) for (const k of CASE[m]) caseOf[k] ??= m;
+  function shopOf(c) {
+    const o = c.props,
+      key = STUFF[o.mat ?? c.mat]
+        ? (o.mat ?? c.mat)
+        : (caseOf[c.type] ?? "abs"),
+      k = c.type;
+    const form =
+      k === "crate" || k === "rbar" || k === "jelly" || k === "solid"
+        ? BLOCK((o.w ?? 0.1) / 2, (o.h ?? 0.1) / 2, (o.deep ?? min(o.w ?? 0.1, o.h ?? 0.1)) / 2) // prettier-ignore
+        : k === "rball"
+          ? { kind: "ball", size: [o.r, o.r, o.r], hollow: 0.8 }
+          : k === "rwheel"
+            ? ROD(o.R, o.wide / 2, 0.7)
+            : k === "link" || k === "beam" || k === "cord"
+              ? ROD(o.d / 2000, 0.5)
+              : k === "dome"
+                ? { kind: "ball", size: [o.Rs, o.Rs, o.Rs], hollow: 0.95 }
+                : k === "bar"
+                  ? ROD(sqrt((o.A ?? 20) * 1e-6 / PI), (o.L ?? 10) / 200) // prettier-ignore
+                  : k === "pipe"
+                    ? ROD(o.D / 2000 + 0.002, 0.5, 0.85)
+                    : caseOf[k] === "glass"
+                      ? ROD(2 * cm, 0.3 * cm)
+                      : ["battery", "motor", "pump", "turbine", "windmill"].includes(k) // prettier-ignore
+                        ? ROD(3 * cm, 4 * cm, 0.5)
+                        : BOX;
+    return [made(key, [c.x, c.y]), form];
   }
   const speedOf = (id) => {
     const K = kinematics(id);
@@ -78,8 +176,12 @@ const Sounds = (() => {
     Frames.net.heard = yes ? frame1 : null;
     if (!yes) hits.length = 0;
   }
-  const STONE = () => A.stuff("concrete");
+  const STONE = A.stuff("concrete");
+  let blows = 0; // each blow falls on another spot
+  const massOf = (p, m) => p?.props?.m ?? p?.props?.M ?? m,
+    faceOf = (n) => (n && abs(n[0]) > abs(n[1]) ? 0 : 1);
   function blow({ s, c, r, v }) {
+    blows++;
     if (s) {
       const id = bare(s.part),
         on = bare(s.way?.on ?? s.other),
@@ -88,79 +190,135 @@ const Sounds = (() => {
         at = posOf(id) ?? posOf(on);
       if (!at) return;
       const one = stuffOf(p),
-        other = on ? stuffOf(o) : STONE(),
-        a = s.box ? sqrt(s.box[0] * s.box[1]) : max(0.005, s.R),
-        name = A.word(one),
+        other = on ? stuffOf(o) : STONE,
         d = way(...at, ...speedOf(id)),
-        h = A.hit({ one, other, mass: s.m, v, a });
-      LabSound.knock(`${id}|${on}`, h, d, name);
+        a = s.box ? sqrt(s.box[0] * s.box[1]) : max(0.004, s.R),
+        of = (p, one, other, form, key) => {
+          const M = max(s.m, massOf(p, s.m));
+          if (one.soft && one.kind === "liquid")
+            return LabSound.strike(key, "Splash", A.loud(3 * M * v), { ...LabSound.SOUND.Splash, speed: min(1.8, max(0.5, (0.05 / a) ** 0.4)) }, d); // prettier-ignore
+          const h = A.hit({ one, other, mass: s.m, M, v, form, e: s.hit?.e ?? 0.5, face: faceOf(s.hit?.n ?? s.n), spot: blows, held: p?.type === "cart" ? 0.004 : p?.type === "rod" ? 0.002 : 0, T: air.T }); // prettier-ignore
+          LabSound.knock(key, h, d, A.word(one));
+        };
+      of(p, one, other, p ? formOf(p) : BLOCK(a, a, a), `${id}|${on}`);
       // the other one rings as well, if it is a body of its own
-      if (o && o.type !== "ground" && one.eta !== other.eta && !other.soft) {
-        const b = A.hit({ one: other, other: one, mass: s.m, v, a });
-        LabSound.knock(`${on}|${id}`, b, d, A.word(other));
-      }
+      if (o && o.type !== "ground" && !other.soft) of(o, other, one, formOf(o), `${on}|${id}`); // prettier-ignore
     } else if (c) {
-      const of = (B, k) =>
-          A.stuff(
-            STUFF[k?.mat ?? B.of?.props?.mat ?? B.tree?.comp?.props?.mat] ??
-              (B.still ? "concrete" : "unsaid")
-          ),
-        [one, other] = c.B.still ? [of(c.A, c.a), of(c.B, c.b)] : [of(c.B, c.b), of(c.A, c.a)], // prettier-ignore
-        // as big as a ball of its material that weighs so much
-        a = min(0.5, max(0.005, A.cube(c.m / (one.rho || 1000))));
-      LabSound.knock(`r${c.A.of?.id ?? c.A.tree?.comp?.id}|${c.B.of?.id ?? c.B.tree?.comp?.id}`, A.hit({ one, other, mass: c.m, v, a }), way(c.x, c.y), A.word(one)); // prettier-ignore
+      const side = (B, k, o) => {
+        if (B.still) return;
+        const key = k?.mat ?? B.of?.props?.mat ?? B.tree?.comp?.props?.mat,
+          comp = B.of?.props ? B.of : B.tree?.comp,
+          shop = comp?.type && comp.props ? shopOf(comp) : null,
+          one = key && STUFF[key] ? made(key) : (shop?.[0] ?? made("abs")),
+          M = max(c.m, B.m ?? c.m),
+          // as big as a ball of its material that weighs so much
+          a = min(0.5, max(0.005, A.cube(M / (one.rho || 1000)))),
+          form = shop?.[1] ?? BLOCK(a, 0.8 * a, 0.8 * a);
+        LabSound.knock(`r${comp?.id}|${o.of?.id}${B === c.A}`, A.hit({ one, other: STONE, mass: c.m, M, v, form, spot: blows, face: 1, held: 0.01, T: air.T }), way(c.x, c.y), A.word(one)); // prettier-ignore
+      };
+      side(c.A, c.a, c.B);
+      side(c.B, c.b, c.A);
     } else {
       const [B, i] = r.on[0],
         stick = B.sticks.find((k) => k.of && (k.a === i || k.b === i)),
         d = (stick?.of.props.d ?? 20) / 1000,
-        [x, y] = [B.x[2 * i], B.x[2 * i + 1]],
-        far = stick && [B.x[2 * stick.a] - B.x[2 * stick.b], B.x[2 * stick.a + 1] - B.x[2 * stick.b + 1]], // prettier-ignore
+        [x, y] = [B.x1[2 * i], B.x1[2 * i + 1]],
+        far = stick && [B.x1[2 * stick.a] - B.x1[2 * stick.b], B.x1[2 * stick.a + 1] - B.x1[2 * stick.b + 1]], // prettier-ignore
         long = far ? hypot(...far) : 0.3,
-        one = A.stuff(STUFF[stick?.of.props.mat ?? "steel"]);
-      LabSound.knock(`f${i}`, A.hit({ one, other: STONE(), mass: max(1e-3, (one.rho * long * d * d) / 2), v, a: d, long, thick: d }), way(x, y), A.word(one)); // prettier-ignore
+        key = stick?.of.props.mat ?? "steel",
+        one = made(STUFF[key] ? key : "steel", [x, y]),
+        M = max(1e-3, ((one.rho || 1000) * long * PI * d * d) / 4);
+      LabSound.knock(`f${i}`, A.hit({ one, other: STONE, mass: M / 2, M, v, form: ROD(d / 2, long / 2), face: 0, spot: 3, held: 0.004, T: air.T }), way(x, y), A.word(one)); // prettier-ignore
     }
   }
 
   // ---------------------------------------------------------------- what goes on
+  let last = null; // speeds of the coordinates at the last frame
+  const turnOf = (p, name) => {
+    const i = coordIndex(p.id, name);
+    return i < 0 ? 0 : w[i];
+  };
   function machines(rate) {
     if (!sys.coords.length) return;
+    const g = abs(env.g ?? 9.81) || 0;
     // each surface that slides, by the watts it turns into heat
     if (N.n)
       for (const s of P.slides(q, w)) {
-        const d = from(bare(s.part));
-        if (!d || !(s.v > 0.02) || !(s.W > 1e-3)) continue;
-        const r = A.rub(s.v * rate, s.W * rate);
-        LabSound.voice(`s${s.part}|${s.on}`, "Rubbing", r.f, r.amp, "noise", d);
+        const p = byId(bare(s.part)),
+          d = from(bare(s.part));
+        if (!d || !(s.v > 0.01) || !(s.W > 1e-4)) continue;
+        LabSound.rub(`s${s.part}|${s.on}`, "Rubbing", s.v * rate, s.W * rate, stuffOf(p), s.on ? stuffOf(byId(bare(s.on))) : STONE, p && formOf(p), d); // prettier-ignore
       }
+    const crowd = parts.length > 60;
     for (const p of parts) {
-      if (p.type === "gears" || p.type === "gearbox") {
-        const box = p.type === "gearbox",
-          i = coordIndex(p.id, box ? "ga" : "psi");
-        if (i < 0) continue;
+      const { type, props: o } = p;
+      if (type === "gears" || type === "gearbox") {
+        const box = type === "gearbox",
+          v = turnOf(p, box ? "ga" : "psi");
         // as many teeth as are drawn; ψ is the driven wheel's angle, γ the driving one's
-        const { r1, r2 } = p.props,
+        const { r1, r2 } = o,
           N2 = max(8, Math.round((2 * PI * r2) / 0.17)),
           N1 = max(6, Math.round((N2 * r1) / r2)),
-          d = from(box ? p.parent : p.id);
-        if (d) LabSound.mesh(`t${p.id}`, w[i] * rate, box ? N1 : N2, 0.5, d);
+          d = v && from(box ? p.parent : p.id);
+        if (d) LabSound.mesh(`t${p.id}`, v * rate, box ? N1 : N2, 0.5, d, box ? N2 : N1, max(r1, r2), stuffOf(p)); // prettier-ignore
+        continue;
       }
-      if (p.type === "motor") {
-        const i = coordIndex(p.id, "al"),
-          d = i >= 0 && from(p.parent ?? p.id);
-        if (d) LabSound.motor(`m${p.id}`, w[i] * rate, 2, 12, 0.6, d);
+      if (type === "motor") {
+        const v = turnOf(p, "al"),
+          d = v && from(p.parent ?? p.id);
+        if (d) LabSound.motor(`m${p.id}`, v * rate, 2, 12, 0.6, d, o.rr || 0.1);
+        continue;
+      }
+      if (crowd) continue;
+      if (type === "pulley") {
+        // the rope runs over it, and its axle turns in its bearing
+        const v = abs(turnOf(p, "s")) * rate,
+          d = v > 0.02 && from(p.id);
+        if (d) LabSound.rub(`p${p.id}`, "Rope over a pulley", v, 0.02 * g * ((o.m1 ?? 0) + (o.m2 ?? 0)) * v, stuffOf(p), A.stuff("nylon"), formOf(p), d, v / (2 * PI * o.R)); // prettier-ignore
+      } else if (type === "cart" && !o.fixed) {
+        // wheels on a floor: some hundredth of its weight goes into them, and a part of that is heard
+        const at = posOf(p.id),
+          v = at ? abs(speedOf(p.id)[0]) * rate : 0;
+        if (v > 0.03) LabSound.rub(`r${p.id}`, "Wheels rolling", v, 0.004 * g * (o.M ?? 1) * v, stuffOf(p, at), STONE, formOf(p), way(...at, ...speedOf(p.id)), v / (2 * PI * (o.rw || 0.1))); // prettier-ignore
+      } else if (type === "slider") {
+        const v = hypot(...speedOf(p.id)) * rate,
+          d = v > 0.03 && from(p.id);
+        if (d) LabSound.rub(`l${p.id}`, "Sliding on its rail", v, 0.003 * g * (o.m ?? 1) * v, stuffOf(p), steel, formOf(p), d); // prettier-ignore
+      } else if (type === "rod" || type === "elastic") {
+        // the pin at its top turns, dry: a hundredth of its load, on a pin of a centimetre
+        const v = abs(turnOf(p, "th")) * 0.01 * rate,
+          d = v > 3e-3 && from(p.id);
+        if (d) LabSound.rub(`h${p.id}`, "A hinge turns", v, 0.02 * g * (o.m ?? 1) * v, steel, steel, HINGE, d); // prettier-ignore
+      }
+      if (type === "elastic" || type === "spring") {
+        // its coils twist and slide on their seats as it changes its length
+        const a = type === "spring" ? (byId(p.parent) ? speedOf(p.parent) : [0, 0]) : [turnOf(p, "r"), 0], // prettier-ignore
+          b = type === "spring" && p.other ? speedOf(bare(p.other)) : [0, 0],
+          v = hypot(a[0] - b[0], a[1] - b[1]) * rate,
+          at = v > 0.05 && (posOf(p.id) ?? posOf(p.parent));
+        if (at) LabSound.rub(`k${p.id}`, "A spring works", 0.3 * v, 2e-4 * (o.k ?? 10) * v, steel, steel, ROD(0.05, 0.3, 0.9), way(...at)); // prettier-ignore
       }
     }
     // what flies through the air: eddies behind it. In a crowd nobody hears the one
-    if (air.P > 0 && parts.length < 80)
+    const wetAt = Meet.fluidAt();
+    if (!crowd)
       for (const p of parts) {
-        if (!["ball", "bob", "mass", "magnet"].includes(p.type) || !posOf(p.id)) continue; // prettier-ignore
+        if (!["ball","bob","mass","magnet","rod","elastic"].includes(p.type)) continue; // prettier-ignore
+        const at = posOf(p.id);
+        if (!at) continue;
         const [vx, vy] = speedOf(p.id),
           v = hypot(vx - (env.wind || 0), vy) * rate;
-        if (v < 4) continue;
-        const s = A.wind(v, 2 * E.bobSize(p));
-        LabSound.voice(`a${p.id}`, "Air rushing by", s.f, 0.6 * s.amp, "noise", way(...posOf(p.id), vx, vy)); // prettier-ignore
+        if (v > 1.2) LabSound.wind(`a${p.id}`, "Air rushing by", v, 2 * E.bobSize(p), way(...at, vx, vy)); // prettier-ignore
+        // into water, or out of it
+        const now = !!wetAt?.(...at)?.wet;
+        if (wetted.has(p) && wetted.get(p) !== now && hypot(vx, vy) > 0.15)
+          LabSound.strike(`w${p.id}`, "Splash", A.loud(4 * (p.props.m ?? 1) * hypot(vx, vy)) * (now ? 1 : 0.5), { take: now && v > 1 ? "splash" : "plop", speed: min(1.9, max(0.5, (0.05 / E.bobSize(p)) ** 0.45)) }, way(...at)); // prettier-ignore
+        wetted.set(p, now);
       }
   }
+  const steel = A.stuff("steel"),
+    HINGE = ROD(0.01, 0.05);
+  let wetted = new WeakMap();
   function wet(dt) {
     for (const p of parts) {
       const T = tanks.get(p.id);
@@ -169,7 +327,7 @@ const Sounds = (() => {
       if (!d) continue;
       const old = water.get(T);
       if (old?.pos === T.pos) {
-        if (old.sound) LabSound.voice(`w${p.id}`, "Sloshing", ...old.sound, "noise", d); // prettier-ignore
+        if (old.sound) LabSound.water(`w${p.id}`, "Sloshing", old.sound, 0.05, min(0.14, 0.06 * old.sound), d, "slosh"); // prettier-ignore
       } else {
         // how fast the drops move among themselves: water that goes along as one is silent
         let sound = null;
@@ -188,97 +346,299 @@ const Sounds = (() => {
             s += a * a + b * b;
           }
           const u = sqrt(max(0, s / k - (x / k) ** 2 - (y / k) ** 2)) / (t - old.t); // prettier-ignore
-          if (u > 0.05 && u < 50) sound = [350 + 250 * u, min(0.15, 0.06 * u)];
+          if (u > 0.05 && u < 50) sound = u;
         }
         water.set(T, { pos: T.pos, t, sound });
       }
       if (p.water?.jet > 0) {
-        const s = A.water(p.water.jet, p.water.hole ?? 0.05);
-        LabSound.voice(`j${p.id}`, "Water runs out", s.f, s.amp, "noise", d);
+        LabSound.water(`j${p.id}`, "Water runs out", p.water.jet, p.water.hole ?? 0.05, undefined, d); // prettier-ignore
       }
     }
   }
+  /** the frequency of what drives the board, Hz: 0 for batteries alone */
+  const mains = () => {
+    let f = 0;
+    for (const c of ckt.comps) if (c.type === "ac") f = max(f, c.props.f || 0);
+    return f;
+  };
   function circuits(rate) {
+    const f = 2 * mains(),
+      few = ckt.comps.length < 150,
+      amps = (c) => (few && c.n && ckt.board ? abs(ckt.board.current(c)) || 0 : 0); // prettier-ignore
     for (const c of ckt.comps) {
       const S = c.S ?? {},
         k = c.type,
-        d = way(c.x, c.y);
-      if (k === "dome" || k === "cloud") {
-        const n = S.hits ?? 0;
-        if (n > (seen.get(c) ?? n)) {
-          if (k === "dome") LabSound.strike(c.id, "A spark", 0.8, LabSound.SOUND.Spark, d); // prettier-ignore
-          // the channel is long: its near end is heard first and the far ones after it
-          else
-            LabSound.strike(c.id, "Thunder", 1, [{ f: 1800, amp: 1.2, die: 0.05, shape: "noise" }, { f: 220, amp: 1.6, die: 0.5, shape: "noise" }, { f: 70, amp: 2, die: 1.4, shape: "noise" }], d); // prettier-ignore
-        }
-        seen.set(c, n);
-      } else if (
-        ["switch", "relay", "button", "bimetal", "touch"].includes(k)
-      ) {
-        const now = !!(S.on ?? S.closed ?? c.closed);
-        if (seen.has(c) && seen.get(c) !== now)
-          LabSound.strike(c.id, "Click", 0.4, LabSound.SOUND.Switch, d);
-        seen.set(c, now);
-      } else if (["motor", "pump", "turbine", "windmill"].includes(k) && S.om)
-        LabSound.motor(`c${c.id}`, S.om * rate, 2, 12, 0.5, d);
+        o = c.props,
+        d = way(c.x, c.y),
+        // what it did at the last picture
+        was = seen.get(c) ?? {},
+        first = !seen.has(c),
+        now = { on: !!(S.on ?? S.closed ?? c.closed), blown: !!S.blown, hits: S.hits ?? 0, ticks: S.ticks ?? 0, tick: !!S.tick, key: S.key }; // prettier-ignore
+      seen.set(c, now);
+      const turned = (x) => !first && was[x] !== now[x];
+      if (k === "dome" && now.hits > (was.hits ?? now.hits))
+        LabSound.strike(c.id, "A spark", 0.9, LabSound.SOUND.Spark, d);
+      else if (["switch", "button", "touch", "bimetal", "keys", "finger"].includes(k)) {
+        if (turned("on") || turned("key"))
+          LabSound.strike(c.id, "Click", 0.45, k === "switch" ? LabSound.SOUND.Switch : LabSound.SOUND.Button, d); // prettier-ignore
+      } else if (k === "relay" && turned("on"))
+        LabSound.strike(c.id, "A relay", 0.4, LabSound.SOUND.Relay, d);
+      else if (k === "geiger" && now.tick && turned("tick"))
+        // the counter's own loudspeaker: one pulse of its tube
+        LabSound.strike(c.id, "A count", 0.5, { tau: 2.5e-4, thump: 1, grit: 0.2, ring: [{ f: 2700, amp: 0.4, die: 0.0025 }] }, d); // prettier-ignore
+      else if (k === "clock" && (turned("ticks") || turned("tick")) && (o.f ?? 2) < 12) // prettier-ignore
+        LabSound.strike(c.id, "The clock ticks", 0.12, { tau: 3e-4, thump: 0.6, grit: 0.1, ring: [{ f: 4100, amp: 0.3, die: 0.003 }] }, d); // prettier-ignore
+      if (turned("blown") && now.blown)
+        LabSound.strike(`${c.id}b`, "It burns out", 0.7, { ...LabSound.SOUND.Spark, take: "shards2", speed: 1.5, loud: 0.5 }, d); // prettier-ignore
+      if (S.arc)
+        LabSound.hum(`x${c.id}`, "An arc", f > 30 ? f : 90, 0.35, d, [0.6, 0.6, 0.5, 0.5, 0.4, 0.4], 1.6, 0.8); // prettier-ignore
+      if (["motor", "pump", "turbine", "windmill"].includes(k) && S.om) {
+        LabSound.motor(`c${c.id}`, S.om * rate, 2, 12, min(1, 0.2 + amps(c) / 5), d, o.rf ?? 0.05, k === "pump" ? "Pump" : k === "motor" ? "Motor" : "Generator"); // prettier-ignore
+        // blades through air, each edge at its own speed
+        if (k === "windmill" && air.P > 0) LabSound.wind(`e${c.id}`, "Blades", abs(S.om) * o.Rt * rate, 0.08, d); // prettier-ignore
+      }
+      // iron and coils give way twice in each swing of the current, a filament grows and shrinks
       if (
-        S.Q &&
-        ["pipe", "valve", "nozzle", "pump", "turbine", "venturi"].includes(k)
+        f > 24 &&
+        [
+          "inductor",
+          "coil",
+          "motor",
+          "ac",
+          "relay",
+          "bcoil",
+          "lamp",
+          "resistor",
+          "capacitor",
+        ].includes(k)
       ) {
         // prettier-ignore
-        const mm = c.props.D2 ?? (k === "pump" ? 20 : (c.props.D ?? 20)),
-          open = k === "valve" ? sqrt(max(0.01, c.props.open / 100)) : 1,
+        const i = amps(c),
+          much = k === "inductor" || k === "coil" || k === "ac" ? 0.16 : k === "lamp" ? 0.05 : 0.025; // prettier-ignore
+        if (i > 1e-3) LabSound.hum(`u${c.id}`, "Hum of the mains", f, much * min(1, i) ** 0.4, d); // prettier-ignore
+      }
+      const Q = S.w?.Q ?? 0; // how much water, m³/s
+      if (
+        Q &&
+        [
+          "pipe",
+          "valve",
+          "nozzle",
+          "pump",
+          "turbine",
+          "venturi",
+          "flowm",
+          "checkv",
+        ].includes(k)
+      ) {
+        // prettier-ignore
+        const mm = o.D2 ?? (k === "pump" ? 20 : (o.D ?? 20)),
+          open = k === "valve" ? sqrt(max(0.01, o.open / 100)) : 1,
           D = (mm / 1000) * open,
-          v = abs(S.Q) / ((PI * D * D) / 4),
-          s = A.water(v, D);
+          v = abs(Q) / ((PI * D * D) / 4),
+          jet = k === "nozzle";
         // inside a pipe it is heard through the pipe
-        if (v > 0.3) LabSound.voice(`q${c.id}`, "Water in a pipe", s.f, s.amp * (k === "nozzle" ? 1 : 0.4), "noise", d); // prettier-ignore
+        if (v > 0.15) LabSound.water(`q${c.id}`, jet ? "A jet of water" : "Water in a pipe", v, D, A.water(v, D).amp * (jet ? 1 : 0.5), d, jet ? "jet" : "pipe"); // prettier-ignore
       }
-      if (k === "tap" && c.props.flow > 0) {
-        const s = A.water(1 + c.props.flow / 5, 0.02);
-        LabSound.voice(`q${c.id}`, "Running water", s.f, s.amp, "noise", d);
+      if (k === "tap" && o.flow > 0)
+        LabSound.water(`q${c.id}`, "Running water", 1 + o.flow / 5, 0.02, undefined, d); // prettier-ignore
+      if (k === "burner" && o.P > 0 && air.P > 0)
+        // a flame is noise about a few hundred hertz, the louder the more it burns
+        LabSound.voice(`y${c.id}`, "A flame", "wind", { f: 260, q: 0.8 }, 0.12 * min(2, (o.P / 50) ** 0.5), d); // prettier-ignore
+      if (k === "tunnel" && o.U > 0)
+        LabSound.wind(`y${c.id}`, "Wind tunnel", max(2, o.U), max(0.005, o.d / 1000), d); // prettier-ignore
+      if (k === "tub" && S.T > (S.boils ?? 373) - 0.5)
+        LabSound.voice(`y${c.id}`, "Boiling", "water", { bubbles: 190, r: 4e-3, rush: 0.5, f: 420, slow: 1 }, 0.5, d); // prettier-ignore
+      if (k === "crank" || k === "actuator") {
+        const turns = k === "crank" ? o.rps : 8 * o.f;
+        if (turns > 0) LabSound.motor(`z${c.id}`, 2 * PI * turns * 6 * rate, 2, 12, 0.5, d, 0.04, k === "crank" ? "Crank's motor" : "Ram"); // prettier-ignore
       }
-      if (k === "vacuum" && !c.props.open && c.props.S > 0)
+      if (k === "levtop" || k === "spinner") {
+        const w3 = k === "spinner" ? hypot(...(S.w ?? [0])) : 2 * PI * (S.f || o.f || 0); // prettier-ignore
+        if (w3 > 1 && air.P > 0) LabSound.voice(`z${c.id}`, "It spins in the air", "wind", { f: max(60, (w3 / (2 * PI)) * 12), q: 3 }, min(0.2, 0.02 * sqrt(w3)), d); // prettier-ignore
+      }
+      if (k === "track")
+        for (const [i, run] of (S.runs ?? []).entries()) {
+          const v = abs(run.v ?? run.s?.[1] ?? 0) * rate;
+          if (v > 0.05) LabSound.rub(`z${c.id}${i}`, "Rolling on a track", v, 0.02 * v, steel, made("oak"), { kind: "ball", size: [o.r, o.r, o.r] }, d, v / (2 * PI * o.r)); // prettier-ignore
+        }
+      if (k === "wavetank" && S.cv && playing)
+        LabSound.water(`z${c.id}`, "Ripples", 0.25, 0.02, 0.025, d, "slosh");
+      if (k === "vacuum" && !o.open && (o.S ?? 1) > 0)
         // a pump with vanes, on a mains motor of 25 turns a second; it stands outside the box
-        LabSound.voice(`v${c.id}`, "Vacuum pump", 50, 0.03, "triangle", A.path(c, ear, air)); // prettier-ignore
+        LabSound.hum(`v${c.id}`, "Vacuum pump", 50, 0.09, A.path(c, ear, air), [1, 0.7, 0.4, 0.3, 0.15], 0.7, 0.6); // prettier-ignore
     }
     for (const T of Robots.world.trees) {
       if (!T.n) continue;
-      const b = T.bodies[0];
+      const b = T.bodies[0],
+        d = way(b.X, b.Y, b.vx, b.vy);
       let most = 0;
       for (const x of T.bodies)
         if (x.joint === "turn") most = max(most, abs(x.w - (x.parent?.w ?? 0)));
       // a small motor behind a gear train of about 1 to 50
-      if (most > 0.3 && T.comp?.type === "brain")
-        LabSound.voice(`b${T.comp.id}`, "Robot's motors", min(4000, (12 * 50 * most * rate) / (2 * PI)), 0.03 * min(1, most / 3), "triangle", way(b.X, b.Y, b.vx, b.vy)); // prettier-ignore
+      if (most > 0.05 && T.comp?.type === "brain") {
+        LabSound.motor(`b${T.comp.id}`, 50 * most * rate, 1, 3, 0.4, d, 0.012, "Robot's motors"); // prettier-ignore
+        LabSound.mesh(`b${T.comp.id}`, 50 * most * rate, 11, 0.25, d, 40, 0.012, NYLON); // prettier-ignore
+      }
     }
+    frames(rate);
+  }
+  const NYLON = A.stuff("nylon");
+  let moved = new WeakMap(); // each body of bars or jelly: how it moved at the last picture
+  /** a body as one thing: it rushes through the air, lands, and slides on what holds it up */
+  function whole(B, rate) {
+    let [m, vx, vy, x, y, top] = [0, 0, 0, 0, 0, 0];
+    for (let i = 0; i < B.mass.length; i++) {
+      const k = B.mass[i];
+      m += k;
+      vx += k * B.v[2 * i];
+      vy += k * B.v[2 * i + 1];
+      x += k * B.x1[2 * i];
+      y += k * B.x1[2 * i + 1];
+      top = max(top, hypot(B.v[2 * i], B.v[2 * i + 1]));
+    }
+    if (!(m > 0)) return;
+    [vx, vy, x, y] = [vx / m, vy / m, x / m, y / m];
+    const old = moved.get(B),
+      h = t - (old?.t ?? t);
+    moved.set(B, { vx, vy, t });
+    const d = way(x, y, vx, vy);
+    if (top * rate > 1.2) LabSound.wind(`o${B.nodes.length}${m}`, "Air rushing by", top * rate, 0.05, d); // prettier-ignore
+    if (!B.tris?.length || !(h > 0)) return;
+    // a soft block: what gravity does not explain is a push of what it touches
+    const g = abs(env.g ?? 9.81),
+      kick = hypot(vx - old.vx, vy - old.vy + g * h),
+      one = made(B.of?.props?.mat ?? "silicone"),
+      form = BLOCK(0.4, 0.3, 0.3);
+    if (kick > 0.25 + g * h)
+      LabSound.knock(`j${m}`, A.hit({ one, other: STONE, mass: m, v: kick, form, face: 1, held: 0.05, T: air.T }), d, "Something soft lands"); // prettier-ignore
+    else if (kick > 0.3 * g * h && hypot(vx, vy) * rate > 0.04)
+      LabSound.rub(`j${m}`, "Something soft slides", hypot(vx, vy) * rate, 0.2 * m * g * hypot(vx, vy) * rate, one, STONE, form, d); // prettier-ignore
+  }
+  /** bars, beams and ropes: what is stretched or bent quickly creaks in its own tones */
+  function frames(rate) {
+    const bodies = Frames.net.bodies ?? [];
+    let n = 0;
+    for (const B of bodies) if (B.x1) whole(B, rate);
+    for (const B of bodies)
+      for (const s of B.x1 ? B.sticks : []) {
+        if (!s.of || n++ > 80) continue;
+        const [i, j] = [2 * s.a, 2 * s.b],
+          x = B.x1[i] - B.x1[j],
+          y = B.x1[i + 1] - B.x1[j + 1],
+          L = hypot(x, y),
+          // how fast it is stretched, and how fast it turns on the pins at its ends
+          [vx, vy] = [B.v[i] - B.v[j], B.v[i + 1] - B.v[j + 1]];
+        if (!(L > 0)) continue;
+        const v = (abs(x * vx + y * vy) / L) * rate,
+          pin = (abs(x * vy - y * vx) / (L * L)) * 0.005 * rate;
+        const what = s.of.type;
+        if (pin > 2e-3 && (what === "link" || what === "beam"))
+          LabSound.rub(`i${s.of.id}`, what === "beam" ? "The beam bends" : "A joint turns", pin, 3 * pin, steel, steel, HINGE, way((B.x1[i] + B.x1[j]) / 2, (B.x1[i + 1] + B.x1[j + 1]) / 2)); // prettier-ignore
+        if (v < 2e-4) continue;
+        const { type, props: o } = s.of,
+          key = o.mat ?? (type === "cord" ? "pa" : "steel"),
+          one = made(STUFF[key] ? key : "steel"),
+          d = way((B.x1[i] + B.x1[j]) / 2, (B.x1[i + 1] + B.x1[j + 1]) / 2);
+        LabSound.rub(`f${s.of.id}`, type === "cord" ? "A rope under strain" : type === "fspring" ? "A spring works" : "It creaks", max(0.05, 4 * v), 0.02 * v * min(200, o.k ?? 100), one, one, ROD((o.d ?? 6) / 2000, L / 2), d); // prettier-ignore
+      }
   }
   function sudden() {
+    const B = ckt.bolt;
+    if (B?.main?.length > 1 && !booms.has(B) && air.P > 0) {
+      booms.add(B);
+      const at = (k) => [B.x0 + ((k % B.nx) + 0.5) * B.d, B.y0 + (Math.floor(k / B.nx) + 0.5) * B.d], // prettier-ignore
+        bits = [];
+      for (let i = 1; i < B.main.length; i++) {
+        const [p, r] = [at(B.main[i - 1]), at(B.main[i])];
+        // finer than the grid it grew on, a channel is as crooked again: it keeps some 16° at every scale
+        const mid = [(p[0] + r[0]) / 2 + 0.14 * (r[1] - p[1]) * (i % 2 ? 1 : -1), (p[1] + r[1]) / 2 - 0.14 * (r[0] - p[0]) * (i % 2 ? 1 : -1)]; // prettier-ignore
+        bits.push([...p, ...mid], [...mid, ...r]);
+      }
+      const cloud = B.from.type === "cloud",
+        // a stroke of a cloud leaves some 10⁵ J in each metre; a dome's spark what its charge held
+        J = cloud ? 1e5 : 30,
+        rateOf = LabSound.context?.sampleRate ?? 48000,
+        { wave, late } = A.thunder(bits, ear, J, rateOf, A.speed(air.T)),
+        [x, y] = at(B.main[B.main.length >> 1]),
+        d = way(x, y);
+      LabSound.strike(`bolt${t}`, cloud ? "Thunder" : "A spark", cloud ? 1 : 0.6, { wave, loud: 1.1 }, { ...d, late }); // prettier-ignore
+      // hills and clouds send it back for some seconds: that part is a recording
+      if (cloud) LabSound.strike(`roll${t}`, "Thunder", 0.8, { take: "thunder" }, { ...d, late: late + 0.05 }); // prettier-ignore
+    }
     for (const B of Blasts.live) {
       if (booms.has(B)) continue;
       booms.add(B);
       const d = way(B.x, B.y),
-        f = 0.5 / A.push(abs(B.E0) || 1, d.r);
-      LabSound.strike(`boom${t}`, "Bang", A.level(abs(B.E0), 0.12), [{ f: min(4000, 8 * f), amp: 1.6, die: 0.03, shape: "noise" }, { f: max(40, min(900, f)), amp: 2, die: 0.18, shape: "noise" }, { f: max(38, min(160, f / 3)), amp: 1, die: 0.25 }], d); // prettier-ignore
+        long = A.push(abs(B.E0) || 1, d.r),
+        fs = LabSound.context?.sampleRate ?? 48000,
+        // Friedlander: up at once, down past nothing, and back; then the ball of gas breathes
+        wave = new Float32Array(Math.ceil(fs * min(1.6, 14 * long + 0.25)));
+      let lp = 0,
+        seed = 11;
+      for (let i = 0; i < wave.length; i++) {
+        const s = i / fs / long;
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        lp +=
+          min(1, (2 * PI * 2.5) / (long * fs)) * (seed / 2147483648 - 1 - lp);
+        wave[i] = (1 - s) * Math.exp(-s) + 1.8 * lp * Math.exp(-s / 5) * min(1, s); // prettier-ignore
+      }
+      LabSound.strike(`boom${t}`, "Bang", A.level(abs(B.E0), 0.2), { wave, loud: 1 }, d); // prettier-ignore
     }
     if (debris.crack > cracks + 1e-9 && debris.list.length) {
-      const b = debris.list.at(-1);
-      LabSound.strike("crack", "Something breaks", A.level(debris.crack - cracks, 0.35), LabSound.SOUND.Crack, way(b.x ?? ear.x, b.y ?? ear.y)); // prettier-ignore
+      const born = debris.list.slice(-max(1, debris.born - pieces)),
+        b = born.at(-1);
+      LabSound.shatter("crack", "Something breaks", A.level(debris.crack - cracks, 0.5), made(b.mat, [b.x, b.y]), born.map((x) => x.r).sort((x, y) => y - x), way(b.x ?? ear.x, b.y ?? ear.y)); // prettier-ignore
     }
     cracks = debris.crack;
+    pieces = debris.born;
+  }
+
+  // ---------------------------------------------------------------- by hand
+  let had = null; // each part with its material, as it was at the last picture
+  /** what is put down or given another material is heard as what it is: every part and every material */
+  function hand() {
+    const now = new Map(),
+      fresh = [];
+    for (const p of parts) now.set(p.id, p.shell?.mat ?? p.mat ?? "");
+    for (const c of ckt.comps) now.set(c.id, c.props.mat ?? c.mat ?? "");
+    let gone = !had;
+    if (had) {
+      for (const [id, m] of now) if (had.get(id) !== m) fresh.push(id);
+      for (const id of had.keys()) gone ||= !now.has(id);
+    }
+    had = now;
+    // another sheet that comes in place of the last one is not put down by a hand
+    if (gone || !fresh.length || fresh.length > 3) return;
+    for (const id of fresh) hear(id);
+  }
+  /** one tap on a thing: `hear` in the part's own panel, and what `hand` plays */
+  function hear(id) {
+    const p = byId(id),
+      c = !p && ckt.comps.find((x) => x.id === id);
+    if (!p && !c) return false;
+    const [m, form] = p ? [stuffOf(p), formOf(p)] : shopOf(c),
+      gain = min(1, Room.press() / A.AIR);
+    LabSound.alone(() => LabSound.tap(`hand${id}`, m, form, { gain, pan: 0, shift: 1, late: 0, dull: Infinity })); // prettier-ignore
+    return true;
   }
 
   /** after each picture: `went` seconds of the sheet's time, in `real` seconds */
   function frame(went, real) {
+    // another level lies over the sheet: it is that one that is heard (sandbox/sounds.js)
+    if (document.body.classList.contains("away")) return;
     const yes = LabSound.active;
     if (!yes) {
       if (E.impact.heard) listen(false);
+      had = null;
       return;
     }
+    hand();
     if (!E.impact.heard) {
       listen(true);
       seen = new WeakMap();
       cracks = debris.crack;
+      pieces = debris.born;
       for (const B of Blasts.live) booms.add(B);
     }
     if (t < lastT) {
@@ -293,22 +653,28 @@ const Sounds = (() => {
       ear = { x: (view[0] + view[1]) / 2, y: (view[2] + view[3]) / 2, far: half, half }; // prettier-ignore
       air = { P: Room.press(), T: Room.temp(ear.x, ear.y) };
       walls = Vacuum.walls();
+      LabSound.room(min(1, air.P / A.AIR));
       const rate = real > 0 ? min(1.5, went / real) : 1;
       const now = hits.splice(0).sort((a, b) => b.v - a.v);
       if (air.P > 0) {
         for (const h of now.slice(0, 24)) blow(h);
         machines(rate);
         wet(went);
-        if (env.wind) {
-          const s = A.wind(env.wind * rate, 0.1);
-          LabSound.voice("wind", "Wind", s.f, s.amp, "noise");
-        }
+        if (env.wind) LabSound.wind("wind", "Wind", env.wind * rate, 0.1);
       }
       // called even without air: what a switch was is remembered
       circuits(rate);
       sudden();
     });
   }
-  return { frame, way: (x, y) => way(x, y) };
+  return {
+    frame,
+    way: (x, y) => way(x, y),
+    hear,
+    formOf,
+    stuffOf,
+    shopOf,
+    caseOf,
+  };
 })();
 window.Sounds = Sounds;
