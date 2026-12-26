@@ -8,11 +8,12 @@ const Scene = (() => {
   const COMMON = `#version 300 es
   precision highp float; precision highp int;`;
   const VS = `${COMMON}
-  in vec3 p, n; uniform mat4 body, eye, sun; out vec3 P, N; out vec4 S; out float D;
-  void main(){ vec4 w = body*vec4(p,1.); P = w.xyz; N = mat3(body)*n; S = sun*w;
+  in vec3 p, n; uniform mat4 body, eye, sun; out vec3 P, N, Q, M; out vec4 S; out float D;
+  void main(){ Q = p; M = n; vec4 w = body*vec4(p,1.); P = w.xyz; N = mat3(body)*n; S = sun*w;
     gl_Position = eye*w; D = gl_Position.w; }`;
   const FS = `${COMMON}
-  in vec3 P, N; in vec4 S; in float D;
+  in vec3 P, N, Q, M; in vec4 S; in float D;
+  uniform mat4 body; uniform float real; uniform int grain; uniform vec3 axis, mid;
   uniform vec3 at, light; uniform vec4 col; uniform vec2 mat; uniform float id, glow, alpha, saw, two, road, go; uniform vec3 across;
   uniform vec3 sky; uniform highp sampler2DShadow shade;
   layout(location=0) out vec4 C; layout(location=1) out vec4 G;
@@ -26,6 +27,75 @@ const Scene = (() => {
     float lamp = smoothstep(.35+w,.0, abs(r.z-.55))*smoothstep(.5+w,.0,abs(sin(atan(r.y,r.x)*2.+.6))-.1);
     return c + lamp*.75*(1.-rough*.6); }
   float hash(vec2 p){ return fract(sin(dot(p,vec2(12.98,78.23)))*43758.5); }
+  // ---- how a material looks close by: made from the place inside the part, so it has no seams and
+  // the inside shows the same grain when the part is cut. Lengths are millimetres.
+  float hash3(vec3 p){ uvec3 v = uvec3(ivec3(floor(p))+20000)*1664525u+1013904223u; // pcg3d, Jarzynski and Olano 2020
+    v.x+=v.y*v.z; v.y+=v.z*v.x; v.z+=v.x*v.y; v^=v>>16u; v.x+=v.y*v.z; return float(v.x)/4294967295.; }
+  // turned askew, so that the squares it is made on do not line up with the part's own faces
+  const mat3 ASKEW = mat3(0.,.8,.6, -.8,.36,-.48, -.6,-.48,.64);
+  float noise(vec3 p){ p=ASKEW*p; vec3 i=floor(p), f=p-i; f=f*f*(3.-2.*f); vec2 e=vec2(0,1);
+    return mix(mix(mix(hash3(i),hash3(i+e.yxx),f.x),mix(hash3(i+e.xyx),hash3(i+e.yyx),f.x),f.y),
+      mix(mix(hash3(i+e.xxy),hash3(i+e.yxy),f.x),mix(hash3(i+e.xyy),hash3(i+e.yyy),f.x),f.y),f.z); }
+  // detail smaller than a pixel is left out, or it glitters when a thing moves
+  float fine(vec3 p, float per){ return mix(.5, noise(p), smoothstep(1.3,.2,per)); }
+  float fbm(vec3 p, float per){ float s=0., a=.5; for(int i=0;i<4;i++){ s+=a*fine(p,per); p=ASKEW*p*2.03+17.; per*=2.03; a*=.5; } return s/.9375; }
+  /** the material at a place: colour, how rough, how much metal, and how its skin is tilted there */
+  void skin(vec3 q, vec3 m, float px, inout vec3 c, inout float ro, inout float me, out vec3 tilt, out float along){
+    tilt=vec3(0.); along=0.; vec2 e=vec2(.35,0.); q+=9.7;
+    if(grain==1){ // machined: rings round what was turned, straight lines on what was milled
+      vec3 g; vec3 r=q-9.7-mid; float h=dot(r,axis), d=length(r-axis*h);
+      if(dot(axis,axis)>.5) g=vec3(d*2.6,h*2.6,1.); else { vec3 a=abs(m); g = a.x>a.y&&a.x>a.z ? q*vec3(2.6,.03,2.6) : q*vec3(.03,2.6,2.6); }
+      along = fine(g,px*2.6)*.6+fine(g*2.7,px*7.)*.4-.5;
+      c*=1.+along*.20; ro+=along*.20+.05*(fbm(q*.05,px*.05)-.5);
+      c*=.93+.14*fbm(q*.06,px*.06);
+    } else if(grain==2){ // cast in sand
+      float a=fbm(q*.9,px*.9); tilt=vec3(a-fbm((q+e.xyy)*.9,px*.9),a-fbm((q+e.yxy)*.9,px*.9),a-fbm((q+e.yyx)*.9,px*.9))*1.7;
+      c*=.72+.5*a; ro+=.15*(a-.5);
+    } else if(grain==3){ // cut from a trunk: rings, bent by slow noise, and short pores along the grain
+      vec3 w=vec3(q.x*.06,q.y,q.z+38.)+4.*(vec3(0.,fbm(q*vec3(.006,.03,.03),0.),fbm(q*vec3(.006,.03,.03)+9.,0.))-.5);
+      float ring=fract(length(w.yz)*.21+w.x*.05); ring=smoothstep(0.,.75,ring)*(1.-smoothstep(.86,1.,ring));
+      ring=mix(.45,ring,clamp(1.6-px*.6,0.,1.));
+      float pore=fine(q*vec3(.09,2.4,2.4),px*2.4);
+      c*=mix(1.25,.6,ring)*(.80+.38*pore); ro+=.12*pore; tilt=vec3(0.,1.,1.)*(pore-.5)*.10;
+    } else if(grain==4){ // concrete
+      float a=fbm(q*.09,px*.09), b=fine(q*.6,px*.6), h=mix(.06,smoothstep(.76,.92,noise(q*.42)*.6+noise(q*1.1)*.4),smoothstep(2.,.5,px));
+      c*=(.82+.36*a)*(.94+.12*b)*(1.-.45*h); tilt=vec3(b-.5)*.10;
+    } else if(grain==5){ // brick with its mortar: courses along z
+      vec3 a=abs(m); vec2 u=(a.z>a.x&&a.z>a.y)?q.xy*vec2(1.,.6):vec2(a.x>a.y?q.y:q.x,q.z); vec2 z=vec2(30.,10.), b=u/z; b.x+=.5*mod(floor(b.y),2.);
+      vec2 f=abs(fract(b)-.5)*z; float j=max(smoothstep(13.9,14.4,f.x),smoothstep(4.,4.5,f.y)), v=fbm(q*.5,px*.5);
+      c*=(.7+.6*hash3(vec3(floor(b),3.)))*(.7+.6*v); c=mix(c,vec3(.42,.40,.37)*(.8+.4*v),j); tilt=vec3(v-.5)*.25;
+    } else if(grain==6){ c*=.75+.5*fbm(q*1.2,px*1.2); ro+=.1*(fine(q*2.,px*2.)-.5); }
+    else if(grain==7){ // iron that has rusted in patches
+      float a=fbm(q*.05,px*.05)+.35*fbm(q*.3,px*.3), k=smoothstep(.58,.74,a), v=fbm(q*.8,px*.8);
+      c=mix(c,mix(vec3(.34,.10,.025),vec3(.12,.035,.015),v),k); me*=1.-k; ro=mix(ro,.95,k); tilt=vec3(v-.5)*.35*k;
+    } else if(grain==8){ // paint, moulded plastic: a skin not quite even
+      float a=noise(q*.22), k=clamp(1.5-px*.5,0.,1.);
+      tilt=vec3(a-noise((q+e.xyy)*.22),a-noise((q+e.yxy)*.22),a-noise((q+e.yyx)*.22))*.07*k; } }
+  vec3 room(vec3 d, float ro){ // what stands round it: a grey room, a long window where the light is, one behind
+    float u=smoothstep(-.25-ro*.6,.25+ro*.6,d.z); vec3 c=mix(vec3(.17,.16,.15),vec3(.40,.43,.48),u);
+    vec3 l=normalize(light); float az=dot(d.xy/max(length(d.xy),.35),normalize(l.xy)), // straight up has no side
+       w=.10+ro*.55;
+    float a=smoothstep(.72-w,.80+w*.3,az)*smoothstep(-.02-w,.10+w,d.z)*(1.-smoothstep(.80,.92+w,d.z));
+    float b=smoothstep(.80-w,.90+w*.3,-az)*smoothstep(.05-w,.2+w,d.z)*(1.-smoothstep(.45,.6+w,d.z));
+    float top=smoothstep(.93-w,.97+w*.3,d.z);
+    return c+vec3(1.,.96,.90)*a*mix(2.4,.6,ro)+vec3(.80,.90,1.)*(b*mix(1.1,.3,ro)+top*mix(.55,.12,ro)); }
+  vec3 lifelike(vec3 v, vec3 n, float s){
+    float px=length(fwidth(Q)); vec3 c=col.rgb, tilt; float me=mat.x, ro=mat.y, along;
+    skin(Q,normalize(M),px,c,ro,me,tilt,along); ro=clamp(ro,.07,1.);
+    n=normalize(n+mat3(body)*tilt);
+    vec3 L=light, h=normalize(L+v), r=reflect(-v,n);
+    float nl=max(dot(n,L),0.), nv=max(dot(n,v),.04), nh=max(dot(n,h),0.), vh=max(dot(v,h),0.);
+    float a2=ro*ro*ro*ro, dd=a2/(3.14159*pow(nh*nh*(a2-1.)+1.,2.)), k=ro*ro/2., g=1./((nl*(1.-k)+k)*(nv*(1.-k)+k)*4.);
+    vec3 F0=mix(vec3(.04),c,me), F=F0+(1.-F0)*pow(1.-vh,5.), Fe=F0+(max(vec3(1.-ro),F0)-F0)*pow(1.-nv,5.);
+    vec3 o=(c*(1.-me)/3.14159*(1.-F)+min(dd*g,12.)*F)*nl*s*2.7;
+    // lines left by the tool smear the window across them: bright fans on a turned face
+    if(grain==1&&dot(axis,axis)>.5){ vec3 A=normalize(mat3(body)*axis), R=P-(body*vec4(mid,1.)).xyz; R-=A*dot(R,A);
+      float cap=smoothstep(.7,.95,abs(dot(n,A))), x=length(R)>1e-3?abs(dot(normalize(R),normalize(L+v-A*dot(L+v,A)+1e-4))):0.;
+      o+=c*cap*.42*pow(x,12.)*(1.+2.*along)*(.35+.65*s); }
+    o+=room(r,ro)*Fe*(.62+.38*s)+room(n,1.)*c*(1.-me)*.85;
+    return o; }
+  vec3 film(vec3 c){ c*=.60; c=c*(2.51*c+.03)/(c*(2.43*c+.59)+.14); c=clamp(c,0.,1.);
+    return mix(12.92*c,1.055*pow(max(c,0.),vec3(1./2.4))-.055,step(.0031308,c)); }
   void main(){
     if(dot(P,across)>saw) discard;
     vec3 v = normalize(at-P), n = normalize(N); bool cap=false;
@@ -51,7 +121,12 @@ const Scene = (() => {
     if(road>.5 && road<1.5) c = mix(c, sky, smoothstep(20000.,60000.,length(at-P)));
     c = c/(1.+max(0.,max(c.r,max(c.g,c.b))-.85)*.75);
     C = vec4(pow(c,vec3(1./1.12)), alpha);
+    if(real>.5&&road<.5&&glow<.01){ vec3 q = lifelike(v,n,s); if(cap) q = q*.55+vec3(.30,.09,.03)*(fract(dot(P,1.-across)/7.)<.16?.35:.8);
+      float f = pow(1.-nv,5.); C = vec4(film(q), alpha>=.999 ? 1. : clamp(alpha+.55*f+.35*max(max(q.r,q.g),q.b)*step(mat.y,.2),0.,.96)); }
     if(road>1.5) C = vec4(sky*(.78+.22*shadow(vec3(0,0,1))),1.);
+    if(road>1.5&&road<2.5&&real>.5){ vec3 q=vec3(P.xy+go,1.); float px=length(fwidth(P.xy)), away=smoothstep(1.,4.,length(at-P)/max(1.,length(at-mid)));
+      float a=fbm(q*.012,px*.012), b=fbm(q*.35,px*.35), sh=shadow(vec3(0,0,1)); vec3 c1=pow(sky,vec3(2.2))*(.80+.42*a)*(.90+.2*b);
+      vec3 w=reflect(-v,vec3(0,0,1)); c1=c1*(.42+.58*sh)+room(w,.75)*.02; C=vec4(mix(pow(c1,vec3(1./2.2)),sky,away),1.); }
     G = alpha<.999 ? vec4(0.) : vec4(n*.5+.5, id);
     if(road>2.5) C = vec4(base,1.);
     if(road>.5) G.a = 1.; }`;
@@ -259,6 +334,7 @@ const Scene = (() => {
         ink = 1,
         light = SUN,
         across = [0, 1, 0], // the way the saw's plane faces
+        real = 0, // 1: materials as they look, with their grain, in a room with a window
         nook = 0, // mm: how near things darken one another
         pen = [0.12, 0.45, 0.58],
       } = {}
@@ -334,12 +410,16 @@ const Scene = (() => {
       gl.uniform3fv(u.sky, sky);
       gl.uniform3fv(u.across, across);
       gl.uniform1f(u.go, go);
+      gl.uniform1f(u.real, real);
       const one = (o, i) => {
         const b = buffer(o.mesh),
           c = o.colour;
         gl.uniformMatrix4fv(u.body, false, o.m);
         gl.uniform4f(u.col, c[0], c[1], c[2], 1);
         gl.uniform2f(u.mat, c[3], c[4]);
+        gl.uniform1i(u.grain, o.grain ?? 0);
+        gl.uniform3fv(u.axis, o.axis ?? [0, 0, 0]);
+        gl.uniform3fv(u.mid, o.road ? cam.to : (o.mid ?? [0, 0, 0]));
         gl.uniform1f(u.id, o.chosen ? CHOSEN : (1 + ((i * 89) % 240)) / 255);
         gl.uniform1f(u.glow, o.glow ?? 0);
         gl.uniform1f(u.alpha, o.alpha ?? 1);

@@ -269,11 +269,16 @@ const Typing = (() => {
   );
   addEventListener("mousedown", (e) => taken && e.preventDefault(), true);
   addEventListener("focusin", (e) => open(e.target) && e.target.select());
-  addEventListener("focusout", (e) => {
-    const el = e.target;
-    if (!("num" in (el.dataset ?? {}))) return;
+  const close = (el) => {
+    if (!("num" in (el?.dataset ?? {}))) return;
     delete el.dataset.num;
     el.type = "number";
+  };
+  addEventListener("focusout", (e) => close(e.target));
+  // its kind changes while the mouse is on its way: changed by the press itself, the press is lost
+  addEventListener("pointerover", (e) => open(e.target));
+  addEventListener("pointerout", (e) => {
+    if (e.target !== document.activeElement) close(e.target);
   });
   addEventListener(
     "change",

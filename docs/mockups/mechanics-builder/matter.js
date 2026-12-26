@@ -710,7 +710,7 @@ function matterControls(p, section) {
     say(
       `On ${STUFF[under].name.toLowerCase()} it breaks above ${f(vc)} m/s, a fall of ${f((vc * vc) / 2 / Math.max(g, 1e-9))} m.`
     );
-  for (const [t, tex] of a.st ? HIT_EQS : [DENT_EQ]) {
+  for (const [t, tex] of a.kind === "gas" ? [] : a.st ? HIT_EQS : [DENT_EQ]) {
     say(t);
     section.append(eqBox(tex));
   }
@@ -1019,6 +1019,30 @@ function catchDrops() {
     .filter((c) => c.type === "tub")
     .map((c) => [c, tubOf(c)]);
   const spilt = [];
+  // what a drop can wet, and how far from its middle it reaches: most drops are nowhere near most parts
+  const dry = [];
+  for (const c of ckt.comps) {
+    if (
+      c.type === "tub" ||
+      c.type === "tap" ||
+      Hydro.has(c) ||
+      c.type === "turbine" ||
+      c.type === "label" ||
+      c.type.startsWith("lev") ||
+      Circuit.pinsOf(c).length < 2
+    )
+      continue;
+    const [hx, hy] = sizeOf(c),
+      most = 4 * hx * hy * ckt.u ** 2; // a millimetre of water stays on
+    if (c.wet?.kg >= most) continue;
+    const plain = !(
+      Optics.has(c) ||
+      Frames.has(c) ||
+      Robots.has(c) ||
+      Vacuum.isPart(c)
+    );
+    dry.push([c, most, plain ? Math.hypot(hx, hy) * ckt.u : Infinity]);
+  }
   const take = (list) => {
     if (!list?.length) return;
     for (const d of list) {
@@ -1065,22 +1089,15 @@ function catchDrops() {
         break;
       }
       if (d.dead) continue;
-      for (const c of ckt.comps) {
+      for (const [c, most, reach] of dry) {
         if (
-          c.type === "tub" ||
-          c.type === "tap" ||
-          Hydro.has(c) ||
-          c.type === "turbine" ||
-          c.type === "label" ||
-          c.type.startsWith("lev") ||
-          Circuit.pinsOf(c).length < 2 ||
+          Math.abs(d.x - c.x) > reach ||
+          Math.abs(d.y - c.y) > reach ||
           !inside(c, [d.x, d.y])
         )
           continue;
-        // up to a millimetre stays on, the rest runs off
-        const [hx, hy] = sizeOf(c),
-          most = 4 * hx * hy * ckt.u ** 2 * 1,
-          W = (c.wet ??= { kg: 0, of: d.of ?? "tap" });
+        // the rest runs off
+        const W = (c.wet ??= { kg: 0, of: d.of ?? "tap" });
         if (W.kg >= most) continue;
         W.kg += d.kg;
         W.of = STUFF[d.of ?? "tap"].re < STUFF[W.of].re ? d.of : W.of;

@@ -1427,7 +1427,7 @@ const Circuit = (() => {
 
   // ---------------------------------------------------------------- an island written out
   /** the parts whose stamps `written` knows; an island with any other goes the general way */
-  const WRITES = new Set(["battery","ac","resistor","rod","bcoil","flowcell","trapcoil","film","lamp","fuse","ammeter","voltmeter","switch","button","touch","bimetal","ldr","piezo","pockels","capacitor","inductor","coil","motor","pump","windmill","turbine","relay","diode","led","laserd","solar","photodiode","npn","nmos","ground"]); // prettier-ignore
+  const WRITES = new Set(["battery","ac","resistor","rod","bcoil","flowcell","trapcoil","film","lamp","fuse","ammeter","voltmeter","switch","button","touch","bimetal","ldr","piezo","pockels","capacitor","inductor","coil","motor","pump","windmill","turbine","relay","diode","led","laserd","solar","photodiode","npn","nmos","ground","bar","gastube","gascyl","cup","teg","spike","driver"]); // prettier-ignore
   const texts = new Map(); // the same circuit twice is written once
   /**
    * An island as one plain function: its stamps, its factoring and its solving, with every place in the
@@ -1580,6 +1580,44 @@ const s=i-gm*vG-gd*vd;if(vds>=0){${way(b, e, "")}}else{${way(e, b, "-")}}}`);
           keep.push(`${S}.vgs=${q("g")};${S}.vds=${q("d")};${S}.im=${q("im")};${S}.ic=${q("ic")};`); // prettier-ignore
           return;
         }
+        case "teg":
+          head.push(`const ${g}=1/${p}.r,${s}=-(${S}.E=${p}.S*(${S}.T-(${S}.air??300)))/${p}.r;`); // prettier-ignore
+          loop.push(G(a, b, g, s));
+          return;
+        case "spike":
+          head.push(`const ${s}=-(${S}.I??0);`);
+          loop.push(G(a, 0, "1e-9", s));
+          return;
+        case "driver": {
+          const [i1, i2, plus, minus, o1, o2] = c.n;
+          head.push(`const ${g}=1/${p}.R,${q("d")}=${S}.duty??0,${q("in")}=${g}*${q("d")}*${q("d")}+1e-6,${q("m")}=-${g}*${q("d")};`); // prettier-ignore
+          loop.push(
+            G(i1, 0, "1e-6", "0"),
+            G(i2, 0, "1e-6", "0"),
+            G(o1, o2, g, "0"),
+            G(plus, minus, q("in"), "0"),
+            G(o1, minus, "1e-6", "0"),
+            `if(${q("d")}){${GM(o1, o2, plus, minus, q("m"))}${GM(plus, minus, o1, o2, q("m"))}}` // prettier-ignore
+          );
+          return;
+        }
+        case "bar":
+          head.push(`const ${g}=B.conduct(${C}),${s}=${S}.broken?0:${g}*B.seebeck(${C});`); // prettier-ignore
+          loop.push(G(a, b, g, s));
+          return;
+        case "gastube":
+          head.push(`const ${q("k")}=${p}.G;let ${q("i")}=${S}.ij;`);
+          loop.push(`{const v=${v(a)}-${v(b)},u=Math.max(v,0),g=1.5*${q("k")}*Math.sqrt(u)+1e-9,i=${q("k")}*u**1.5+1e-9*v,s=i-g*v;${q("i")}=i;${G(a, b, "g", "s")}}`); // prettier-ignore
+          keep.push(`${S}.ij=${q("i")};`);
+          return;
+        case "gascyl":
+          head.push(`const ${g}=1/${p}.R,${q("h")}=${S}.shut===false?1e-9:1e3;`); // prettier-ignore
+          loop.push(G(a, b, g, "0"), G(e, c.n[3], q("h"), "0"));
+          return;
+        case "cup":
+          head.push(`const ${g}=1e-10,${s}=${S}.Ic??0;`);
+          loop.push(G(a, b, g, s));
+          return;
         default:
           head.push(`const ${g}=B.conduct(${C});`);
           loop.push(G(a, b, g, "0"));

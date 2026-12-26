@@ -169,8 +169,20 @@
           }
           return e.E.place(k, x - e.at[0], y - e.at[1], dx, dy, dragged) ?? msg;
         }
+        // the first thing here sets how near one stands: a wave is not looked for at the width of a gas
+        if (!J.on.length && FOLLOW.has(e.k))
+          J.glide = { v: clamp(1.7 * e.view0, ...range), x, y };
         J.use(e);
-        return e.E.place(k, x, y, dx, dy, dragged);
+        const at = dragged ? null : J.snap(id, x, y, J.dots);
+        return e.E.place(k, at?.x ?? x, at?.y ?? y, dx, dy, dragged);
+      },
+      snap(id, x, y, s) {
+        const [e, k] = split(id);
+        return J.on.includes(e) ? (e.E.meets?.(k, x, y, s) ?? null) : null;
+      },
+      sizeOf(id) {
+        const [e, k] = split(id);
+        return e.E.sizeOf?.(k);
       },
       pick(x, y, s) {
         // where nothing is, what was chosen before stays chosen, and its engine with it

@@ -506,18 +506,58 @@ const Cut = (() => {
       return { p, n, w: [...w, dot(w, p[0])], f: q.f };
     });
   }
-  /** where a ray first meets the solid: { t, q } */
+  // what a ray asks of every face, laid out once for a solid: its plane, a ball round it, its edges
+  const asked = new WeakMap();
+  function ready(S) {
+    let r = asked.get(S);
+    if (r) return r;
+    const face = new Float64Array(8 * S.length),
+      from = new Int32Array(S.length + 1),
+      edge = [];
+    S.forEach((q, i) => {
+      const c = middle(q);
+      let far = 0;
+      q.p.forEach((a, k) => {
+        const m = unit(cross(q.w, sub(q.p[(k + 1) % q.p.length], a)));
+        edge.push(m[0], m[1], m[2], dot(m, a) - 1e-6);
+        far = max(far, hypot(...sub(a, c)));
+      });
+      face.set([...q.w, ...c, (far + 1e-3) ** 2], 8 * i);
+      from[i + 1] = edge.length;
+    });
+    asked.set(S, (r = { face, from, edge: Float64Array.from(edge) }));
+    return r;
+  }
+  /** where a ray first meets the solid: { t, q, v } */
   function shot(S, from, way) {
-    let best = null;
-    for (const q of S) {
-      const down = dot(q.w, way);
+    const R = ready(S),
+      { face, edge } = R,
+      [x, y, z] = from,
+      [a, b, c] = way;
+    let best = Infinity,
+      hit = -1;
+    next: for (let i = 0, o = 0; i < S.length; i++, o += 8) {
+      const down = face[o] * a + face[o + 1] * b + face[o + 2] * c;
       if (abs(down) < 1e-12) continue;
-      const t = (q.w[3] - dot(q.w, from)) / down;
-      if (!(t > 1e-6) || (best && t >= best.t)) continue;
-      const v = from.map((x, k) => x + t * way[k]);
-      if (within(q, v, 1e-6)) best = { t, q, v };
+      const t =
+        (face[o + 3] - face[o] * x - face[o + 1] * y - face[o + 2] * z) / down;
+      if (!(t > 1e-6) || t >= best) continue;
+      const X = x + t * a,
+        Y = y + t * b,
+        Z = z + t * c,
+        dx = X - face[o + 4],
+        dy = Y - face[o + 5],
+        dz = Z - face[o + 6];
+      if (dx * dx + dy * dy + dz * dz > face[o + 7]) continue;
+      for (let e = R.from[i]; e < R.from[i + 1]; e += 4)
+        if (edge[e] * X + edge[e + 1] * Y + edge[e + 2] * Z < edge[e + 3])
+          continue next;
+      best = t;
+      hit = i;
     }
-    return best;
+    return hit < 0
+      ? null
+      : { t: best, q: S[hit], v: from.map((f, k) => f + best * way[k]) };
   }
   return {
     poly,

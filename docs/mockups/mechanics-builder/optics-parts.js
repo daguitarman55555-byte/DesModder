@@ -133,7 +133,7 @@
     splitter: part("Beam splitter", MIRROR, {
       h: h(0.75),
       R: n("turns back", "", 0.5, 0, 1),
-      deg,
+      deg: n("aimed", "°", -45),
     }),
     piezo: part(
       "Mirror on a crystal",

@@ -1566,8 +1566,7 @@
         rateAt = performance.now();
         const own = N.n ? E.stepsFor(P, q, w) : 0,
           need = Math.max(
-            // while bodies touch, each step is cut to 11 520 a second (program.ts)
-            own <= 11520 && P.touching(q) ? 0 : own,
+            own,
             ...sys.drives.map((d) => 100 * d.f) // a supply's own swing
           );
         // where no acceleration can be found there is no step short enough (NaN)
@@ -1578,6 +1577,20 @@
       // hanging chain), else the nearest: a swinging pendulum's nearest rest
       // state is the upright one, which only says "unstable".
       function findModes() {
+        // bodies remember whether they have been apart, and how they last met. Places that are only
+        // tried out here are none of that: two rods made one across the other would push at once
+        const touches = [...new Set([...sys.contacts, ...sys.fragile])],
+          kept = touches.map((c) => ({ ...c, ...(c.hit && { hit: { ...c.hit } }), ...(c.v0?.length && { v0: [...c.v0] }) })); // prettier-ignore
+        try {
+          return restModes();
+        } finally {
+          touches.forEach((c, i) => {
+            for (const k in c) if (!(k in kept[i])) delete c[k];
+            Object.assign(c, kept[i]);
+          });
+        }
+      }
+      function restModes() {
         const starts = [
           Float64Array.from(
             q.map((v, i) =>
@@ -1771,6 +1784,24 @@
         }
         return out;
       }
+      /** the ground has no end: it is drawn as far as one can see, and some way on */
+      let inkSpan = "";
+      const spanNow = () => {
+        const w = view[1] - view[0],
+          half = 60 * 2 ** Math.max(0, Math.ceil(Math.log2(w / 60)));
+        return [Math.round((view[0] + view[1]) / 2 / half) * half, half];
+      };
+      const endless = (y) => {
+        const [mid, half] = spanNow(),
+          k = half / 60;
+        return hatch(
+          [mid - half * 1.01, y],
+          [mid + half * 1.01, y],
+          [0, -1],
+          0.25 * k,
+          0.2 * k
+        );
+      };
       const shift = (seg, n, d) => seg.map((p) => add2(p, n, d));
 
       // ------------------------------------------------------------ static drawing
@@ -1878,12 +1909,9 @@
           }
           if (p.type === "cart" && !p.props.Rb && !p.props.fixed) {
             const yy = p.props.y - p.props.h / 2 - 2 * p.props.rw;
-            hatches.push(...hatch([-60, yy], [60, yy], [0, -1], 0.25, 0.2));
+            hatches.push(...endless(yy));
           }
-          if (p.type === "ground")
-            hatches.push(
-              ...hatch([-60, p.props.y], [60, p.props.y], [0, -1], 0.25, 0.2)
-            );
+          if (p.type === "ground") hatches.push(...endless(p.props.y));
           if (p.type === "cart" && p.props.Rb) {
             const { cx, cy, Rb } = p.props;
             const arc = [];
@@ -3378,6 +3406,12 @@
         else if (type === "cart") {
           const c = addPart("cart", { props: { y: +m.y.toFixed(2) } });
           state[`${c.id}:x`] = { q: m.x, w: 0 };
+          // near the ground it stands on the ground, not on a track of its own just above it
+          const floor = groundY(),
+            { h, rw } = c.props,
+            up = floor === undefined ? Infinity : m.y - h / 2 - 2 * rw - floor;
+          if (Math.abs(up) < 0.8)
+            c.props.y = +(floor + h / 2 + 2 * rw).toFixed(4);
         } else if (type === "ball") {
           const p = addPart("ball", { mat: "glass" });
           weigh(p);
@@ -4403,6 +4437,11 @@
       calc.observe("graphpaperBounds", () => {
         const m = calc.graphpaperBounds.mathCoordinates;
         view = [m.left, m.right, m.bottom, m.top];
+        const span = String(spanNow());
+        if (span === inkSpan) return;
+        inkSpan = span;
+        if (parts.some((p) => p.type === "ground" || p.type === "cart"))
+          requestAnimationFrame(drawStatic);
       });
       function clearAll() {
         parts = [];
@@ -4696,7 +4735,10 @@
           let span = Pace.next(
             most(real * speed * Blasts.pace() * Holes.pace())
           );
-          const steps = Math.max(1, Math.ceil(span * stepRate));
+          // what is stiff in the machines takes short steps of its own inside the sheet's: the
+          // circuit has no need of them, and its motors' torque is held for a step as always
+          const inner = Math.max(1, Math.ceil(stepRate / 2880 - 1e-9)),
+            steps = Math.max(1, Math.ceil((span * stepRate) / inner));
           const h = span / steps;
           Robots.mark();
           Meet.look();
@@ -4713,9 +4755,16 @@
             if (!late && ckt.board) stepCircuit(d);
             if (N.n) {
               if (!late) Meet.step(d);
-              const r = P.rk4(q, w, d);
-              Win += r[0];
-              Wloss += r[1];
+              for (let k = 0; k < inner; k++) {
+                const r = P.rk4(q, w, d / inner);
+                Win += r[0];
+                Wloss += r[1];
+                if (E.impact.left) {
+                  // with what is left of this step besides
+                  E.impact.left += (d / inner) * (inner - 1 - k);
+                  break;
+                }
+              }
               // a pulley that lands or goes slack swaps q, w and P under us
               if (sys.ideal.length) pulleyTrip(d);
               if (sys.fragile.length) breakCheck();
@@ -4739,8 +4788,8 @@
             const stiff = stepRate > 2880;
             if (
               i < steps - 1 &&
-              (!stiff || i % 64 === 63) &&
-              performance.now() - began > (stiff ? 14 : 40)
+              (!stiff || (i * inner) % 64 >= 64 - inner) &&
+              performance.now() - began > (stiff ? 14 : 20)
             ) {
               Pace.k += (done / span - 1) / 20;
               span = done;
@@ -4965,6 +5014,7 @@
     <script src="../acoustics-voices.js"></script>
     <script src="../acoustics-takes.js"></script>
     <script src="../acoustics.js"></script>
+    <script src="../pick-list.js"></script>
     <script src="marks.js"></script>
     <script src="sounds.js"></script>
   </body>

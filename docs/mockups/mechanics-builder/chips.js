@@ -287,17 +287,17 @@ window.Chips = (() => {
     (e) => {
       if (!calcHost.contains(e.target)) return;
       const m = toMath(e);
-      if (
-        show ||
-        (!ckt.path.length &&
-          !ckt.comps.some((c) => c.type === "chip" && inside(c, [m.x, m.y])))
-      )
-        return;
+      if (show) return;
+      // the open sheet zooms faster than the way into a chip, about the pointer and not the origin
+      const open =
+        !ckt.path.length &&
+        !ckt.comps.some((c) => c.type === "chip" && inside(c, [m.x, m.y]));
       e.preventDefault();
       e.stopPropagation();
       if (move) return;
+      if (open && e.deltaY > 0 && view[1] - view[0] > 4000) return;
       const d = e.deltaMode ? e.deltaY * 30 : e.deltaY,
-        k = Math.exp(clamp(d, -240, 240) * 0.0012),
+        k = Math.exp(clamp(d, -240, 240) * (open ? 0.0019 : 0.0012)),
         about = (x, o) => o + (x - o) * k;
       fitBounds([
         about(view[0], m.x),

@@ -743,5 +743,43 @@ for (const type of ["rod", "elastic"]) {
     1e-3
   );
 }
+// The wind's push is work from outside, and what rubs through the air is heat. Whatever the drag, a
+// ball taken along from rest to v by a wind U was given mvU, and m v U - m v^2 / 2 of it is heat.
+// m is the ball's and half that of the air it stands in the way of, which has to come along.
+{
+  const ball = part("ball", null, { m: 0.5, R: 0.2 }),
+    sys = E.derive([ball], 0, { air: 1.2, wind: 8, collide: true }),
+    P = E.program(sys),
+    x = sys.coords.findIndex((c) => c.slot === "x"),
+    q = new Float64Array(P.n),
+    w = new Float64Array(P.n);
+  const m = 0.5 + (1.2 * 4 * PI * 0.2 ** 3) / 3 / 2;
+  let put = 0,
+    heat = 0;
+  for (let i = 0; i < 2 * 2880; i++) {
+    const r = P.rk4(q, w, 1 / 2880);
+    put += r[0];
+    heat += r[1];
+  }
+  is("a wind puts in m v U, J", put, m * w[x] * 8, 1e-9);
+  is(
+    "  and what is rubbed is heat, J",
+    heat,
+    m * w[x] * 8 - (m * w[x] ** 2) / 2,
+    1e-9
+  );
+  const was = w[x],
+    D = P.ddAux(
+      Array.from(q, (v) => [v, 0]),
+      Array.from(w, (v) => [v, 0])
+    );
+  P.rk4(q, w, 1 / 2880);
+  is(
+    "  as in the precise sums: put in less heat is what speeds it up, W",
+    D.pin[0] - 2 * D.D[0],
+    0.5 * m * (w[x] ** 2 - was ** 2) * 2880,
+    1e-3
+  );
+}
 console.log(ok, "right,", bad, "wrong");
 process.exit(bad ? 1 : 0);

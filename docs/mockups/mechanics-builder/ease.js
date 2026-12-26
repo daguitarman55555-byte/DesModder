@@ -528,6 +528,10 @@ const Ease = (() => {
     };
     box.append(name);
     btn(box, "Save in this browser", save);
+    btn(box, "New: an empty sheet", () => {
+      fileBox.open = false;
+      emptyPlane();
+    });
     for (const n of Object.keys(list)) {
       const r = el("div", "saved");
       btn(r, n, () => {
@@ -622,8 +626,17 @@ const Ease = (() => {
     for (const [k, v] of Object.entries(E.PARTS))
       out.push([v.name, "machine", (m) => place(k, m), ALSO[k]]);
     for (const [k, v] of Object.entries(Circuit.PARTS))
-      if (v.group && v.name && !v.hidden && k !== "chip" && k !== "label")
-        out.push([v.name, v.group, (m) => placeCircuit(k, m), ALSO["c:" + k]]);
+      if (v.group && v.name && !v.hidden && k !== "chip")
+        out.push([
+          v.name,
+          v.group,
+          (m) => placeCircuit(k, m),
+          ALSO["c:" + k],
+          k,
+        ]);
+    for (const [g, list] of Vacuum.listed)
+      for (const [k, n, what] of list)
+        out.push([n, g, (m) => placeCircuit("bm:" + k, m), what]);
     for (const n of ckt.defs.keys())
       out.push([n, "your chips", (m) => placeCircuit("chip:" + n, m)]);
     for (const n of Object.keys(PRESETS))
@@ -631,17 +644,35 @@ const Ease = (() => {
     return out;
   }
   /** how well a name answers what was typed: all words, best at the start of a word */
+  const plain = (t) => t.toLowerCase().replace(/[‐-―−]/g, "-");
   function score(name, group, words) {
-    const n = name.toLowerCase();
+    const n = plain(name);
     let s = 0;
-    for (const w of words) {
+    for (const w of words.map(plain)) {
       const i = n.indexOf(w);
       if (i === 0) s += 4;
       else if (i > 0) s += /\W/.test(n[i - 1]) ? 3 : 1;
       else if (group.toLowerCase().includes(w)) s += 0.5;
       else return 0;
     }
-    return s - n.length / 1000 - (group === "example" ? 0.9 : 0);
+    // a robot's motor or lamp comes after the plain one, unless there is a robot to put it on
+    const apart = /^Robots/.test(group) && !sheet().comps.some(Robots.isPiece);
+    return s - n.length / 1000 - (group === "example" ? 0.9 : apart ? 0.3 : 0);
+  }
+  const TIMES = { G: 1e9, M: 1e6, k: 1e3, m: 1e-3, u: 1e-6, µ: 1e-6, n: 1e-9, p: 1e-12 }; // prettier-ignore
+  /** a part and its value typed together, “resistor 4.7k”: the words, and the number after them */
+  function withValue(text) {
+    const m = text.match(
+      /^(.*\D)\s+(-?\d*\.?\d+(?:e-?\d+)?)\s?([GMkmuµnp]?)[a-zA-ZΩ°/²]*\s*$/
+    );
+    return m ? [m[1], +(m[2] * (TIMES[m[3]] ?? 1)).toPrecision(12)] : null;
+  }
+  /** what a number typed after a part's name sets: its first value */
+  function mainOf(k) {
+    const p = Object.entries(Circuit.PARTS[k]?.props ?? {}).find(
+      ([, f]) => typeof f.def === "number"
+    );
+    return p && !Robots.has({ type: k }) ? p : null;
   }
   function add(x, y) {
     const r = calcHost.getBoundingClientRect(),
@@ -654,9 +685,9 @@ const Ease = (() => {
     b.append(inp, list);
     let at = 0,
       shown = [];
-    const draw = () => {
-      const words = inp.value.toLowerCase().split(/\s+/).filter(Boolean);
-      shown = words.length
+    const look = (text) => {
+      const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+      return words.length
         ? all
             .map((t) => [
               score(t[0], t[3] ? `${t[1]} ${t[3]}` : t[1], words),
@@ -673,9 +704,21 @@ const Ease = (() => {
               .map((n) => all.find((t) => t[0] === n))
               .filter(Boolean),
           ].slice(0, 9);
+    };
+    let value = null, // a number typed after the name
+      wire = null; // “=bus”: a wire of that name
+    const draw = () => {
+      value = null;
+      wire = inp.value.match(/^\s*=\s*(\S.*?)\s*$/)?.[1] ?? null;
+      shown = wire ? all.filter((t) => t[4] === "label") : look(inp.value);
+      const two = !shown.length && withValue(inp.value);
+      if (two) {
+        shown = look(two[0]).filter((t) => t[4] && mainOf(t[4]));
+        value = two[1];
+      }
       at = Math.min(at, Math.max(0, shown.length - 1));
       list.replaceChildren(
-        ...shown.map(([n, g], i) => {
+        ...shown.map(([n, g, , , k], i) => {
           const q = el("button", i === at ? "on" : ""),
             full = parts.length || sheet().comps.length;
           q.append(
@@ -683,11 +726,15 @@ const Ease = (() => {
             el(
               "i",
               "",
-              g === "example" && full
-                ? "example, in place of this"
-                : ["Sources", "Basic", "Control", "Electronics"].includes(g)
-                  ? `circuit: ${g.toLowerCase()}`
-                  : g
+              wire
+                ? `“${wire}”: joined to every wire of that name`
+                : value !== null
+                  ? `${mainOf(k)[1].label} ${short(value, mainOf(k)[1].unit)}`
+                  : g === "example" && full
+                    ? "example, in place of this"
+                    : ["Sources", "Basic", "Control", "Electronics"].includes(g)
+                      ? `circuit: ${g.toLowerCase()}`
+                      : g
             )
           );
           q.onclick = () => put(i);
@@ -708,6 +755,16 @@ const Ease = (() => {
         recent.length = Math.min(recent.length, 5);
       }
       t[2](m);
+      const c = sheet().comps.find((c) => ckt.sel.has(c.id) && c.type === t[4]);
+      if (c && (wire || value !== null)) {
+        if (wire) c.props.name = wire;
+        else {
+          const [key, f] = mainOf(t[4]);
+          c.props[key] = Math.max(f.min ?? -Infinity, Math.min(f.max ?? Infinity, value)); // prettier-ignore
+        }
+        editedCircuit();
+        renderPanel();
+      }
       later();
     };
     inp.oninput = () => ((at = 0), draw());
@@ -727,6 +784,21 @@ const Ease = (() => {
   window.addEventListener("pointermove", (e) => {
     mouse.x = e.clientX;
     mouse.y = e.clientY;
+  });
+  // what is chosen with the mouse is chosen: the keys go back to the sheet. Who came with Tab stays
+  let byHand = null;
+  window.addEventListener("pointerdown", (e) => (byHand = e.target), true);
+  const free = (e) => {
+    const t = e.target;
+    if (t === byHand && t.closest("#side, details.pop"))
+      requestAnimationFrame(() => t.blur());
+  };
+  window.addEventListener("change", (e) => {
+    if (e.target.matches('[type="checkbox"]')) free(e);
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && e.target.matches?.('input:not([type="checkbox"])'))
+      free(e);
   });
   /** the circuit's part under the pointer, the one that a press would take */
   function under(e) {
@@ -963,6 +1035,10 @@ const Ease = (() => {
   const KEYS = [
     ["Put things on the sheet"],
     ["Double-click, or /", "add a part where you point"],
+    [
+      "battery 12",
+      "typed there: a part and its value; <b>=bus</b> is a wire called bus",
+    ],
     ["Ctrl+K", "search all parts, examples and this sheet"],
     ["Right-click", "what you can do with it"],
     ["Choose"],
@@ -1074,7 +1150,8 @@ const Ease = (() => {
       else if (k === "f") fit();
       else if (k === "s") Many.tool(!Many.on);
       else if (k === "e") Eqs.open();
-      else if (k === "r" && Many.count()) Arrange.turn();
+      else if (k === "r" && Many.count())
+        for (let i = e.shiftKey ? 3 : 1; i--; ) Arrange.turn();
       else if (k === "m" && Many.count()) Arrange.mirror();
       else if (k === "l" && Many.count()) Arrange.lock();
       else if (k === "delete" || k === "backspace") {

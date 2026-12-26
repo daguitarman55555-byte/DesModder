@@ -1387,6 +1387,31 @@
       },
     ],
   ];
+  B.sizeOf = (k) => SYM.includes(k) && radius(SYM.indexOf(k) + 1) * BOHR;
+  /**
+   * Where an atom held at x, y is put down: near another (s: the glass's points to a metre) it goes to
+   * where a bond would hold it, a tenth further out, and slides to its rest from there.
+   */
+  B.meets = (k, x, y, s) => {
+    if (!SYM.includes(k)) return null;
+    let best = null;
+    for (const a of B.atoms) {
+      const [X, Y] = B.onScreen(a, B.molOf(a)),
+        d = Math.hypot(x - X, y - Y),
+        R = (radius(a.Z) + radius(SYM.indexOf(k) + 1)) * BOHR;
+      if (d < Math.max(1.9 * R, 30 / s) && !(best?.d < d))
+        best = { d, X, Y, R, name: a.k };
+    }
+    if (!best || best.d < 0.05 * best.R) return null;
+    const f =
+      Math.max(0.75, Math.min(1.1, best.d / best.R)) * (best.R / best.d);
+    return {
+      x: best.X + (x - best.X) * f,
+      y: best.Y + (y - best.Y) * f,
+      to: [best.X, best.Y],
+      say: `bonds to ${best.name}`,
+    };
+  };
   B.look = (k) => {
     const Z = SYM.indexOf(k) + 1;
     return Z ? [lighter(colour(Z)), colour(Z)] : null;

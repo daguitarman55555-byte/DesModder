@@ -809,6 +809,8 @@
       this.contacts(groups);
     },
     /** how far B must back away along (nx, ny) before nothing of it is inside A */
+    /** half as wide as it is seen: a red cell is a disc, wider than the ball that sinks as fast */
+    wide: (q) => q.draw ?? q.a,
     retreat(A, B, nx, ny) {
       let t = 0;
       for (let again = true, i = 0; again && i < 50; i++) {
@@ -817,7 +819,7 @@
           for (const q of B) {
             const x = q.x - p.x + nx * t,
               y = q.y - p.y + ny * t,
-              s = p.a + q.a,
+              s = this.wide(p) + this.wide(q),
               c = x * x + y * y - s * s;
             if (c >= -1e-9 * s * s) continue;
             const b = x * nx + y * ny;
@@ -861,7 +863,7 @@
       // sorted from left to right, only near neighbours need a look
       const P = this.p.filter((q) => q.a >= 20e-9).sort((a, b) => a.x - b.x);
       let amax = 0;
-      for (const q of P) amax = Math.max(amax, q.a);
+      for (const q of P) amax = Math.max(amax, this.wide(q));
       const now = new Set(),
         // pushed apart as we go, they may shift a little from that order
         spare = 0.2 * amax;
@@ -869,12 +871,12 @@
         for (let j = i + 1; j < P.length; j++) {
           let a = P[i],
             b = P[j];
-          if (b.x - a.x > a.a + amax + spare) break;
+          if (b.x - a.x > this.wide(a) + amax + spare) break;
           if (a.id > b.id) [a, b] = [b, a];
           const dx = b.x - a.x,
             dy = b.y - a.y,
             d = Math.hypot(dx, dy),
-            s = a.a + b.a;
+            s = this.wide(a) + this.wide(b);
           if (d >= s) continue;
           const ra = this.find(a),
             rb = this.find(b);
@@ -911,7 +913,7 @@
         let sx = 0,
           sy = 0;
         for (const q of m) {
-          const ra = Math.max(q.a, 0);
+          const ra = this.wide(q);
           if (q.x + sx < -bx + ra) sx = -bx + ra - q.x;
           if (q.x + sx > bx - ra) sx = bx - ra - q.x;
           if (q.y + sy < -by + ra) sy = -by + ra - q.y;
@@ -1816,5 +1818,6 @@
   ];
   /** a part's colour, for the list of parts */
   CE.look = (k) => TY[k]?.col;
+  CE.sizeOf = (k) => TY[k] && CE.wide(TY[k]);
   SB.cells = CE;
 })();

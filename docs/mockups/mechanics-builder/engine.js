@@ -810,7 +810,8 @@ var MechEngine = (() => {
   }
   function airTerms(A2, air, vals, w, rest) {
     const zero = A2.c(0);
-    let lost = zero;
+    let lost = zero,
+      given = zero;
     let at = 0;
     for (const s of air) {
       let vx = zero,
@@ -828,7 +829,11 @@ var MechEngine = (() => {
         k = A2.add(A2.c(on * s.lin), A2.mul(A2.c(on * s.quad), sp)),
         fx = A2.mul(k, rx),
         fy = A2.mul(k, ry);
-      lost = A2.add(lost, A2.add(A2.mul(fx, vx), A2.mul(fy, vy)));
+      lost = A2.add(lost, A2.add(A2.mul(fx, rx), A2.mul(fy, ry)));
+      given = A2.sub(
+        given,
+        A2.add(A2.mul(fx, A2.sub(vx, rx)), A2.mul(fy, A2.sub(vy, ry)))
+      );
       if (rest)
         s.deps.forEach((j, i) => {
           rest[j] = A2.add(
@@ -841,7 +846,7 @@ var MechEngine = (() => {
         });
       at += 2 * s.deps.length;
     }
-    return lost;
+    return [lost, given];
   }
 
   // matter.ts
@@ -7676,9 +7681,66 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       ids: [],
       q: new Float64Array(n).fill(NaN),
     };
+    const REST = 1e-3;
+    const calm = {
+      /** which body, or bodies that hang together, each coordinate is of */
+      of: [],
+      /** the bodies that can come to rest so, with their coordinates */
+      can: /* @__PURE__ */ new Map(),
+      /** the one body a contact is of; -1 where two that move meet */
+      one: [],
+      time: /* @__PURE__ */ new Map(),
+      /** the last of its motion, in J, that went when it was laid to rest */
+      lost: 0,
+      /** those asleep, with what pulled at them when they went */
+      down: /* @__PURE__ */ new Map(),
+      held: [],
+      p: new Float64Array(p.length),
+      M: new Float64Array(n * n),
+      r: new Float64Array(n),
+      ready: false,
+    };
+    const calmly = () => {
+      calm.ready = true;
+      const up = Array.from({ length: n }, (_, i) => i),
+        top = (i) => (up[i] === i ? i : (up[i] = top(up[i])));
+      for (const k of some) up[top(upIdx[k][0])] = top(upIdx[k][1]);
+      sys.coords.forEach((c, i) =>
+        sys.coords.forEach((d2, j) => {
+          if (j < i && c.part === d2.part) up[top(i)] = top(j);
+        })
+      );
+      calm.of = up.map((_, i) => top(i));
+      calm.one = touch.map((s) => {
+        const all = new Set(s.deps.map((i) => calm.of[i]));
+        return all.size === 1 ? [...all][0] : -1;
+      });
+      const never = /* @__PURE__ */ new Set();
+      for (const s of dry) for (const i of [s.i, ...s.minus]) never.add(top(i));
+      for (const i of sys.locked) never.add(top(i));
+      for (const s of winches)
+        sys.coords.forEach((c, i) => c.part === s.part && never.add(top(i)));
+      for (const b of new Set(calm.one))
+        if (b >= 0 && !never.has(b))
+          calm.can.set(
+            b,
+            calm.of.flatMap((c, i) => (c === b ? [i] : []))
+          );
+    };
+    const pulls = (q, w) => {
+      const was2 = quiet.on;
+      quiet.on = true;
+      dyn(q, w, calm.M, calm.r);
+      quiet.on = was2;
+      return calm.r;
+    };
     const wake = (q, w, h) => {
       awake = null;
-      if (touch.length < 4) return;
+      calm.held = [];
+      if (!touch.length) return;
+      if (!calm.ready) calmly();
+      if (touch.length < 4 && !calm.can.size) return;
+      let look = false;
       measure(q);
       let top = 0,
         moved = false;
@@ -7688,6 +7750,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         ahead[i] = q[i] + h * w[i];
       }
       if (moved || !(h <= scan.left) || top > 2 * scan.w + 0.1) {
+        look = true;
         scan.left = 8 * h;
         scan.w = top;
         whereFn(q, q, p, touchOut);
@@ -7710,14 +7773,78 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
           else scan.ids.push(i);
       }
       scan.left -= h;
-      const now = none();
+      const now = none(),
+        met = /* @__PURE__ */ new Set(),
+        on = /* @__PURE__ */ new Set();
+      if (look && calm.down.size) {
+        const r = pulls(q, w);
+        const other = p.some((x, i) => x !== calm.p[i]);
+        for (const [b, r0] of calm.down)
+          if (
+            other ||
+            calm.can
+              .get(b)
+              .some(
+                (i, k) =>
+                  scan.q[i] !== q[i] ||
+                  !(Math.abs(r[i] - r0[k]) <= 1e-4 * Math.abs(r0[k]) + 1e-7)
+              )
+          )
+            calm.down.delete(b);
+      }
+      for (const b of calm.down.keys())
+        if (calm.can.get(b).some((i) => w[i] !== 0)) calm.down.delete(b);
       for (const i of scan.ids) {
+        if (calm.down.has(calm.one[i])) continue;
         fill2(i, q);
         gaps[i] = gap(i);
         fill2(i, ahead);
         if (gaps[i] > NEAR + 4 * Math.abs(gap(i) - gaps[i])) apart(touch[i]);
-        else take(now, i);
+        else {
+          take(now, i);
+          if (calm.one[i] >= 0) on.add(calm.one[i]);
+          else for (const j of touch[i].deps) met.add(calm.of[j]);
+        }
       }
+      for (const b of met)
+        if (calm.down.delete(b)) {
+          for (const i of scan.ids)
+            if (calm.one[i] === b) {
+              fill2(i, q);
+              take(now, i);
+            }
+        }
+      for (const [b, mine] of calm.can) {
+        if (calm.down.has(b)) continue;
+        let fast = 0;
+        for (const i of mine)
+          fast = Math.max(
+            fast,
+            Math.abs(w[i]) * (sys.coords[i].angle ? 0.1 : 1)
+          );
+        if (!on.has(b) || met.has(b) || fast > REST) {
+          calm.time.set(b, 0);
+          continue;
+        }
+        const t = (calm.time.get(b) ?? 0) + h;
+        calm.time.set(b, t);
+        if (t < 0.25) continue;
+        const r = pulls(q, w);
+        for (const i of mine)
+          for (const j of mine)
+            calm.lost += (calm.M[i * n + j] * w[i] * w[j]) / 2;
+        calm.p.set(p);
+        calm.down.set(
+          b,
+          Float64Array.from(mine, (i) => r[i])
+        );
+        calm.time.set(b, 0);
+        for (const i of mine) w[i] = 0;
+        for (let k = now.i.length - 1; k >= 0; k--)
+          if (calm.one[now.i[k]] === b)
+            for (const l of [now.list, now.at, now.i]) l.splice(k, 1);
+      }
+      for (const b of calm.down.keys()) calm.held.push(...calm.can.get(b));
       awake = now;
     };
     const about = { q: new Float64Array(n).fill(NaN), pairs: none() };
@@ -7901,8 +8028,8 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
           sincos(mul(mulN(mul(PI, t), 2), fromDecimal(d2.f)))[1]
         );
     };
-    const lock = (M3, r) => {
-      for (const i of sys.locked) {
+    const lock = (M3, r, which = sys.locked) => {
+      for (const i of which) {
         for (let j = 0; j < n; j++)
           M3[i * n + j] = M3[j * n + i] = i === j ? 1 : 0;
         r[i] = 0;
@@ -7916,7 +8043,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       m: new Float64Array(n),
       b: new Float64Array(n),
     };
-    const quiet = { on: false };
+    const quiet = { on: false, touch: false };
     const dyn = (q, w, MM, r) => {
       MM.fill(0);
       dynFn(q, w, p, MM, r);
@@ -7928,7 +8055,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       if (mags.length) magnets(q, r);
       if (body.length) bodies(q, w, r);
       if (ropeList.length && !quiet.on) ropesF(q, w, r);
-      if (anyTouch && !quiet.on) touchF(q, w, r);
+      if (anyTouch && !quiet.on && !quiet.touch) touchF(q, w, r);
       if (anyResist) resistF(q, w, r);
     };
     let whole = false;
@@ -7940,6 +8067,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
     const accel2 = (q, w, z) => {
       dyn(q, w, M2, rest);
       if (sys.locked.length) lock(M2, rest);
+      if (awake && calm.held.length) lock(M2, rest, calm.held);
       whole = false;
       for (const t of triangles)
         if (!t.both(M2, rest, z, L)) {
@@ -8141,7 +8269,11 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         out[0] += U;
         out[1] += lost / 2;
       }
-      if (anyResist) out[1] += resistF(q, w, null) / 2;
+      if (anyResist) {
+        const [heat, wind] = resistF(q, w, null);
+        out[1] += heat / 2;
+        out[2] += wind;
+      }
       if (dry.length) out[1] += rubLoss(q, w) / 2;
     };
     const q0 = new Float64Array(n),
@@ -8170,6 +8302,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       impact.h = h;
       let gain = 0,
         loss = 0;
+      calm.lost = 0;
       impact.fast = false;
       for (let i = 0; i < n; i++) if (Math.abs(w[i]) > 60) impact.fast = true;
       if (impact.fast) {
@@ -8201,7 +8334,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       scan.q.set(q);
       impact.fast = false;
       held.may = held.on = false;
-      return [gain, loss];
+      return [gain, loss + calm.lost];
     };
     const smooth = !anyTouch && !anyResist && !dry.length && !ropeList.length;
     const end = {
@@ -8380,11 +8513,16 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         Ur = add(Ur, U);
         Dr = add(Dr, mulN(lost, 0.5));
       }
-      if (anyResist) Dr = add(Dr, mulN(resistD(q, w, null), 0.5));
+      let put2 = P2;
+      if (anyResist) {
+        const [heat, wind] = resistD(q, w, null);
+        Dr = add(Dr, mulN(heat, 0.5));
+        put2 = add(put2, wind);
+      }
       return {
         E: add(mags.length ? add(EE, ddMagnets(q, null)) : EE, Ur),
         D: add(DDv, Dr),
-        pin: P2,
+        pin: put2,
       };
     };
     let jacFn = null;
@@ -9031,8 +9169,10 @@ return true;`
     return J ? radius(J) : NaN;
   }
   function stepsFor(P2, q, w) {
+    P2.quiet.touch = !P2.smooth && P2.touching(q);
     const J = jacobian(P2, q, w),
       n = P2.n;
+    P2.quiet.touch = false;
     if (!J) return NaN;
     const lasting = (J2) => {
       const swing = Math.sqrt(radius(J2.slice(n).map((r) => r.slice(0, n))));

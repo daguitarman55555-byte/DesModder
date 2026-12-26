@@ -278,7 +278,7 @@ export interface Program {
   /** forgets which surfaces hold and which slide: they are looked at anew */
   loosen(): void;
   /** on: the accelerations as they would be without contacts, ropes and dry friction */
-  quiet: { on: boolean };
+  quiet: { on: boolean; touch: boolean };
   /** no contact, rope or friction in it: its forces hang on q, w and t alone */
   smooth: boolean;
   setTime(t: number): void;
@@ -962,9 +962,74 @@ export function program(sys: System): Program {
     ids: [] as number[],
     q: new Float64Array(n).fill(NaN),
   };
+  /**
+   * What lies still on something fixed is left alone until something about it changes. A ball on
+   * the floor would ask for the shortest steps there are for as long as it lies there, and all
+   * else in the machine would have to take them too.
+   */
+  // Everything real that rolls gives a little: a thousandth of its weight holds it back, which stops
+  // what goes slower than a millimetre a second, or gains no more than that in a quarter of one.
+  const REST = 1e-3;
+  const calm = {
+    /** which body, or bodies that hang together, each coordinate is of */
+    of: [] as number[],
+    /** the bodies that can come to rest so, with their coordinates */
+    can: new Map<number, number[]>(),
+    /** the one body a contact is of; -1 where two that move meet */
+    one: [] as number[],
+    time: new Map<number, number>(),
+    /** the last of its motion, in J, that went when it was laid to rest */
+    lost: 0,
+    /** those asleep, with what pulled at them when they went */
+    down: new Map<number, Float64Array>(),
+    held: [] as number[],
+    p: new Float64Array(p.length),
+    M: new Float64Array(n * n),
+    r: new Float64Array(n),
+    ready: false,
+  };
+  const calmly = () => {
+    calm.ready = true;
+    const up = Array.from({ length: n }, (_, i) => i),
+      top = (i: number): number => (up[i] === i ? i : (up[i] = top(up[i])));
+    for (const k of some) up[top(upIdx[k][0])] = top(upIdx[k][1]);
+    sys.coords.forEach((c, i) =>
+      sys.coords.forEach((d, j) => {
+        if (j < i && c.part === d.part) up[top(i)] = top(j);
+      })
+    );
+    calm.of = up.map((_, i) => top(i));
+    calm.one = touch.map((s) => {
+      const all = new Set(s.deps.map((i) => calm.of[i]));
+      return all.size === 1 ? [...all][0] : -1;
+    });
+    const never = new Set<number>();
+    for (const s of dry) for (const i of [s.i, ...s.minus]) never.add(top(i));
+    for (const i of sys.locked) never.add(top(i));
+    for (const s of winches)
+      sys.coords.forEach((c, i) => c.part === s.part && never.add(top(i)));
+    for (const b of new Set(calm.one))
+      if (b >= 0 && !never.has(b))
+        calm.can.set(
+          b,
+          calm.of.flatMap((c, i) => (c === b ? [i] : []))
+        );
+  };
+  /** what pulls at everything, but for contacts */
+  const pulls = (q: Float64Array, w: Float64Array) => {
+    const was = quiet.on;
+    quiet.on = true;
+    dyn(q, w, calm.M, calm.r);
+    quiet.on = was;
+    return calm.r;
+  };
   const wake = (q: Float64Array, w: Float64Array, h: number) => {
     awake = null;
-    if (touch.length < 4) return;
+    calm.held = [];
+    if (!touch.length) return;
+    if (!calm.ready) calmly();
+    if (touch.length < 4 && !calm.can.size) return;
+    let look = false;
     measure(q);
     let top = 0,
       moved = false;
@@ -974,6 +1039,7 @@ export function program(sys: System): Program {
       ahead[i] = q[i] + h * w[i];
     }
     if (moved || !(h <= scan.left) || top > 2 * scan.w + 0.1) {
+      look = true;
       scan.left = 8 * h;
       scan.w = top;
       whereFn(q, q, p, touchOut);
@@ -996,14 +1062,75 @@ export function program(sys: System): Program {
         else scan.ids.push(i);
     }
     scan.left -= h;
-    const now = none();
+    const now = none(),
+      met = new Set<number>(), // near something that moves
+      on = new Set<number>(); // near something that does not
+    if (look && calm.down.size) {
+      const r = pulls(q, w);
+      const other = p.some((x, i) => x !== calm.p[i]);
+      for (const [b, r0] of calm.down)
+        if (
+          other ||
+          calm.can
+            .get(b)!
+            .some(
+              (i, k) =>
+                scan.q[i] !== q[i] ||
+                !(Math.abs(r[i] - r0[k]) <= 1e-4 * Math.abs(r0[k]) + 1e-7)
+            )
+        )
+          calm.down.delete(b);
+    }
+    for (const b of calm.down.keys())
+      if (calm.can.get(b)!.some((i) => w[i] !== 0)) calm.down.delete(b);
     for (const i of scan.ids) {
+      if (calm.down.has(calm.one[i])) continue;
       fill(i, q);
       gaps[i] = gap(i);
       fill(i, ahead);
       if (gaps[i] > NEAR + 4 * Math.abs(gap(i) - gaps[i])) apart(touch[i]);
-      else take(now, i);
+      else {
+        take(now, i);
+        if (calm.one[i] >= 0) on.add(calm.one[i]);
+        else for (const j of touch[i].deps) met.add(calm.of[j]);
+      }
     }
+    for (const b of met)
+      if (calm.down.delete(b))
+        for (const i of scan.ids)
+          if (calm.one[i] === b) {
+            fill(i, q);
+            take(now, i);
+          }
+    for (const [b, mine] of calm.can) {
+      if (calm.down.has(b)) continue;
+      let fast = 0;
+      // (a turn, by the rim of something ten centimetres in size)
+      for (const i of mine)
+        fast = Math.max(fast, Math.abs(w[i]) * (sys.coords[i].angle ? 0.1 : 1));
+      if (!on.has(b) || met.has(b) || fast > REST) {
+        calm.time.set(b, 0);
+        continue;
+      }
+      const t = (calm.time.get(b) ?? 0) + h;
+      calm.time.set(b, t);
+      if (t < 0.25) continue;
+      const r = pulls(q, w);
+      for (const i of mine)
+        for (const j of mine)
+          calm.lost += (calm.M[i * n + j] * w[i] * w[j]) / 2;
+      calm.p.set(p);
+      calm.down.set(
+        b,
+        Float64Array.from(mine, (i) => r[i])
+      );
+      calm.time.set(b, 0);
+      for (const i of mine) w[i] = 0;
+      for (let k = now.i.length - 1; k >= 0; k--)
+        if (calm.one[now.i[k]] === b)
+          for (const l of [now.list, now.at, now.i]) l.splice(k, 1);
+    }
+    for (const b of calm.down.keys()) calm.held.push(...calm.can.get(b)!);
     awake = now;
   };
   /** the pairs near one another about q, when no step is being made */
@@ -1211,8 +1338,12 @@ export function program(sys: System): Program {
       );
   };
   /** an open switch: no current, so that row of M q̈ = −rest becomes q̈ = 0 */
-  const lock = (M: Float64Array, r: Float64Array) => {
-    for (const i of sys.locked) {
+  const lock = (
+    M: Float64Array,
+    r: Float64Array,
+    which: number[] = sys.locked
+  ) => {
+    for (const i of which) {
       for (let j = 0; j < n; j++) M[i * n + j] = M[j * n + i] = i === j ? 1 : 0;
       r[i] = 0;
     }
@@ -1229,7 +1360,7 @@ export function program(sys: System): Program {
     m: new Float64Array(n),
     b: new Float64Array(n),
   };
-  const quiet = { on: false };
+  const quiet = { on: false, touch: false };
   const dyn = (
     q: Float64Array,
     w: Float64Array,
@@ -1246,7 +1377,7 @@ export function program(sys: System): Program {
     if (mags.length) magnets(q, r);
     if (body.length) bodies(q, w, r);
     if (ropeList.length && !quiet.on) ropesF(q, w, r);
-    if (anyTouch && !quiet.on) touchF(q, w, r);
+    if (anyTouch && !quiet.on && !quiet.touch) touchF(q, w, r);
     if (anyResist) resistF(q, w, r);
   };
   // M z = −b with the M last factored: by its triangle, or whole where that could not be had
@@ -1259,6 +1390,7 @@ export function program(sys: System): Program {
   const accel = (q: Float64Array, w: Float64Array, z: Float64Array) => {
     dyn(q, w, M, rest);
     if (sys.locked.length) lock(M, rest);
+    if (awake && calm.held.length) lock(M, rest, calm.held);
     whole = false;
     for (const t of triangles)
       if (!t.both(M, rest, z, L)) {
@@ -1478,7 +1610,11 @@ export function program(sys: System): Program {
       out[0] += U;
       out[1] += lost / 2;
     }
-    if (anyResist) out[1] += resistF(q, w, null) / 2;
+    if (anyResist) {
+      const [heat, wind] = resistF(q, w, null);
+      out[1] += heat / 2;
+      out[2] += wind;
+    }
     if (dry.length) out[1] += rubLoss(q, w) / 2;
   };
 
@@ -1517,6 +1653,7 @@ export function program(sys: System): Program {
     impact.h = h;
     let gain = 0,
       loss = 0;
+    calm.lost = 0;
     impact.fast = false;
     for (let i = 0; i < n; i++) if (Math.abs(w[i]) > 60) impact.fast = true;
     if (impact.fast) {
@@ -1549,7 +1686,7 @@ export function program(sys: System): Program {
     scan.q.set(q);
     impact.fast = false;
     held.may = held.on = false;
-    return [gain, loss];
+    return [gain, loss + calm.lost];
   };
   // what the last step ended on. Contact, rope and friction forces can hold a
   // state of their own, so systems with those work it out anew
@@ -1744,11 +1881,16 @@ export function program(sys: System): Program {
       Ur = D.add(Ur, U);
       Dr = D.add(Dr, D.mulN(lost, 0.5));
     }
-    if (anyResist) Dr = D.add(Dr, D.mulN(resistD(q, w, null), 0.5));
+    let put = P;
+    if (anyResist) {
+      const [heat, wind] = resistD(q, w, null);
+      Dr = D.add(Dr, D.mulN(heat, 0.5));
+      put = D.add(put, wind);
+    }
     return {
       E: D.add(mags.length ? D.add(EE, ddMagnets(q, null)) : EE, Ur),
       D: D.add(DDv, Dr),
-      pin: P,
+      pin: put,
     };
   };
   // ∂rest/∂q at q̇ = 0, exactly for the normal form; magnets by Richardson

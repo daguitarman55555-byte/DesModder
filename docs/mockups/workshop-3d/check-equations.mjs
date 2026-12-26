@@ -13,7 +13,26 @@ const { Machine, Demos, Equations } = vm.runInThisContext(
   `${solids};${names.map((n) => fs.readFileSync(new URL(`${n}.js`, import.meta.url), "utf8")).join(";")};({ Machine, Demos, Equations })`
 );
 let bad = 0;
-for (const name of ["engine", "planets"]) {
+// a belt and a pair of gears between a crank and a weight out of true: the same again after four turns
+Demos.geared = {
+  parts: [
+    { id: "g1", ready: "gear", names: { Z: 12, M: 2, T: 8, B: 8 }, at: [0, 0, 0] }, // prettier-ignore
+    { id: "g2", ready: "gear", names: { Z: 48, M: 2, T: 8, B: 8 }, at: [60, 0, 0] }, // prettier-ignore
+    {
+      id: "w",
+      ready: "block",
+      names: { L: 30, W: 10, T: 10 },
+      at: [80, 0, 10],
+    },
+  ].map((p) => ({ ...p, turn: ["x", 90] })),
+  joints: [
+    { kind: "hinge", b: "g1", o: [0, 0, 0], n: [0, 1, 0] },
+    { kind: "hinge", b: "g2", o: [60, 0, 0], n: [0, 1, 0] },
+    { kind: "weld", a: "g2", b: "w", o: [80, 0, 10] },
+    { kind: "gears", a: "g1", b: "g2" },
+  ],
+};
+for (const name of ["engine", "planets", "geared"]) {
   const doc = Machine.read(structuredClone(Demos[name]));
   // nothing but weight and what turning adds
   doc.joints = doc.joints.map(

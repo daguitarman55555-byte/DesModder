@@ -1419,7 +1419,9 @@
       }
       if (this.o.live)
         for (const p of [...this.p]) if (this.t > p.dies) this.decay(p);
-      for (const p of [...this.p])
+      for (const p of [...this.p]) {
+        // while the next quark is in the hand, the ones put down wait for it
+        if (p.open && /^quark:q[a-z]$/.test(tool ?? "")) p.born = this.t;
         if (p.open && this.t - p.born > 3) {
           // nobody came: the tube finds it a partner
           this.p = this.p.filter((q) => q !== p);
@@ -1431,6 +1433,7 @@
           );
           this.E0 = this.energy();
         }
+      }
       if (this.pull) {
         const { p, at } = this.pull;
         const far = Math.max(...p.in.map((q) => Math.hypot(q.x, q.y)));
@@ -1501,13 +1504,18 @@
         if (p.in)
           p.in.forEach((q, i) => {
             const d = Math.hypot(p.x + q.x - X, p.y + q.y - Y);
-            if (d < 16 / S && d < bd) {
+            // the ball itself: far off, where three lie within a finger's width, the whole is held
+            if (
+              S > 34 &&
+              d < Math.max(9, Math.min(17, 0.15 * S)) / S &&
+              d < bd
+            ) {
               [best, bd] = [p, d];
               this.grab = i;
             }
           });
         const d = Math.hypot(p.x - X, p.y - Y);
-        if (d < Math.max(12 / S, p.in ? 0.6 : 0) && d < bd - 12 / S) {
+        if (d < Math.max(12 / S, p.in ? 0.75 : 0) && best !== p && d < bd) {
           [best, bd] = [p, d];
           this.grab = null;
         }

@@ -1609,5 +1609,6 @@
       },
     ],
   ];
+  NC.sizeOf = (k) => NU[k]?.R * 1e-15;
   SB.nucleus = NC;
 })();

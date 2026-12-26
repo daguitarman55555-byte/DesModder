@@ -314,10 +314,67 @@
         vertical-align: -1px;
         box-shadow: 0 0 0 1px rgba(45, 55, 72, 0.25);
       }
+      /* The buttons first, then the chosen thing, then the readings and the lists. The readings grow and
+         shrink as things come and go, so nothing that is clicked again and again stands under them. */
+      #panel {
+        display: flex;
+        flex-direction: column;
+      }
+      #controls {
+        display: contents;
+      }
+      #panel > *,
+      #controls > * {
+        flex: none;
+        order: 3;
+      }
+      #controls > .mode {
+        order: 0;
+      }
+      #controls > .bench {
+        order: 1;
+      }
+      #controls > .chosen {
+        order: 1;
+      }
+      #panel > #readout {
+        order: 2;
+      }
+      /* what a hand needs again and again stays in reach however far the list is scrolled */
+      .bench {
+        position: sticky;
+        top: -12px;
+        z-index: 3;
+        margin: 0 -16px;
+        padding: 6px 16px 4px;
+        background: #fff;
+        border-bottom: 1px solid #e2e8f0;
+      }
+      .bench .pal {
+        margin: 4px 0 2px;
+      }
+      .bench .pal kbd {
+        font:
+          10.5px ui-monospace,
+          monospace;
+        color: #a0aec0;
+        margin-left: 5px;
+      }
+      .bench .acts {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+      }
+      #about summary {
+        cursor: pointer;
+        margin: 14px 0 4px;
+        font: 650 13.5px system-ui;
+        color: #4a5568;
+      }
       .find {
         display: flex;
         gap: 6px;
-        margin: 8px 0 4px;
+        margin: 2px 0 4px;
       }
       .find input {
         flex: 1;
@@ -3051,8 +3108,9 @@
           // inside a place its own camera zooms first, about the pointer, as far as that scale goes
           const L = LEVELS[cur],
             B = settled(L) && SBof(L);
-          if (B?.joint) {
+          if (B?.zoom) {
             const [x, y] = toWorld(e, B, L);
+            if (B.joint) B.glide = null;
             if (B.zoom(10 ** (e.deltaY * 0.0011), x, y)) return;
           }
           z = Math.min(ZMAX, Math.max(ZMIN, z + (e.deltaY * 0.0022) / HOLD));
@@ -3296,6 +3354,12 @@
         } else if (k === " " && !t.matches?.("button, summary, input")) {
           paused = !paused;
           buildControls();
+        } else if (k === "/") document.querySelector(".find input")?.focus();
+        else if (k === "f" && B.fit) B.fit();
+        else if (/^[1-9]$/.test(k)) {
+          const b = document.querySelectorAll("[data-last]")[k - 1];
+          if (!b) return;
+          b.click();
         } else return;
         e.preventDefault();
       });
@@ -3553,6 +3617,8 @@
         const now = B.items.find((i) => i.k === tool),
           top = document.createElement("div");
         top.className = "find";
+        const bench = document.createElement("div");
+        bench.className = "bench";
         const sel = document.createElement("button");
         sel.textContent = "↖ Move";
         sel.title = "Select and move what is there";
@@ -3563,15 +3629,16 @@
         };
         const box = document.createElement("input");
         box.type = "search";
-        box.placeholder = `Search ${B.items.length} parts`;
+        box.placeholder = `Search ${B.items.length} parts  ( / )`;
         box.setAttribute("aria-label", "Search the parts");
         box.value = st.q;
         top.append(sel, box);
-        const say = document.createElement("p");
-        say.className = "placing";
-        say.textContent = now
+        const line = document.createElement("p");
+        line.className = "placing";
+        const words = now
           ? `Placing ${now.name}: tap the view. Drag to aim or throw.`
           : "Pick a part, then tap the view.";
+        line.textContent = words;
         const list = document.createElement("div");
         const chip = (it) => {
           const b = document.createElement("button"),
@@ -3588,12 +3655,19 @@
           b.className = tool === it.k ? "on" : "";
           b.onclick = () => {
             tool = tool === it.k ? null : it.k;
+            if (tool) lately(st, it.k);
             B.sel = null;
             buildControls();
           };
           return b;
         };
+        const last = (st.last ?? [])
+          .map((k) => B.items.find((i) => i.k === k))
+          .filter(Boolean);
+        // what Enter takes: a part whose own name begins so, then one that has the word in its name
+        let first = null;
         const fill = () => {
+          first = null;
           list.replaceChildren();
           const q = st.q.trim().toLowerCase(),
             hit = (it) =>
@@ -3651,14 +3725,60 @@
             list.append(row);
           }
           if (!any) list.textContent = "Nothing here has that name.";
+          if (q && any) {
+            const at = (it) => {
+              const n = it.name.toLowerCase(),
+                w = n.split(/[^\p{L}\p{N}⁺⁻]+/u);
+              return n === q ? 0 : w[0] === q ? 1 : n.startsWith(q) ? 2 : w.includes(q) ? 3 : n.includes(q) ? 4 : 5; // prettier-ignore
+            };
+            first = B.items.filter(hit).sort((a, b) => at(a) - at(b))[0];
+          }
+          line.textContent = first ? `Enter picks ${first.name}` : words;
         };
         box.oninput = () => {
           st.q = box.value;
           fill();
         };
+        box.onkeydown = (e) => {
+          if (e.key === "Escape") st.q = box.value = "";
+          else if (e.key === "Enter" && first) {
+            tool = first.k;
+            lately(st, tool);
+            st.q = "";
+          } else return;
+          B.sel = null;
+          e.preventDefault();
+          e.stopPropagation();
+          buildControls();
+        };
         fill();
-        controlsEl.append(top, say, list);
+        bench.append(top, line);
+        if (last.length) {
+          const row = document.createElement("div");
+          row.className = "pal";
+          last.forEach((it, i) => {
+            const b = chip(it);
+            b.dataset.last = it.k;
+            b.append(
+              Object.assign(document.createElement("kbd"), {
+                textContent: i + 1,
+              })
+            );
+            row.append(b);
+          });
+          bench.append(row);
+        }
+        controlsEl.append(bench);
+        return { bench, list };
       }
+      /** the parts used last, to have them back with one click or a number key; they keep their places */
+      function lately(st, k) {
+        const l = (st.last ??= []);
+        if (l.includes(k)) return;
+        l.push(k);
+        if (l.length > 9) l.shift();
+      }
+      let tallAt = -1; // the level whose readings have the height that is kept
       function buildControls() {
         const L = LEVELS[cur];
         controlsEl.innerHTML = "";
@@ -3689,16 +3809,17 @@
         }
         const B = SBof(L);
         if (B) {
-          buildPalette(B, L.key);
-          if (tool) {
+          const { bench, list } = buildPalette(B, L.key),
+            helps = tool && B.items.find((i) => i.k === tool)?.help;
+          if (helps) {
             const help = document.createElement("p");
             help.className = "note";
-            help.textContent = SB.plain(
-              B.items.find((i) => i.k === tool)?.help ?? ""
-            );
-            controlsEl.append(help);
+            help.style.margin = "2px 0";
+            help.textContent = SB.plain(helps);
+            bench.append(help);
           }
           const row = document.createElement("div");
+          row.className = "acts";
           const mk = (t, f) => {
             const b = document.createElement("button");
             b.className = "act";
@@ -3720,6 +3841,7 @@
           mk("Clear", () => {
             remember();
             B.clear();
+            readout.style.minHeight = "";
             B.sel = null;
             buildControls();
           });
@@ -3737,13 +3859,16 @@
                   false
                 );
             });
-          controlsEl.append(row);
+          // before the parts used last: those grow by a line now and then
+          bench.firstChild.after(row);
           undoLook();
           if (B.sel) {
             const h3 = document.createElement("h3");
             h3.textContent = `Selected: ${B.nameOf?.(B.sel) ?? B.sel.name ?? B.items.find((i) => i.k === (B.sel.k ?? B.sel.sp))?.name ?? B.sel.k ?? "part"}`;
+            h3.className = "chosen";
             controlsEl.append(h3);
             const box = document.createElement("div");
+            box.className = "chosen";
             for (const c of B.props(B.sel) ?? [])
               ctlRow(c, B.sel, (rebuild) => rebuild && buildControls(), box);
             if (B.canAgain?.(B.sel))
@@ -3764,6 +3889,7 @@
             box.append(del);
             controlsEl.append(box);
           }
+          controlsEl.append(list);
           const h4 = document.createElement("h3");
           h4.textContent = "Examples";
           controlsEl.append(h4);
@@ -3818,7 +3944,7 @@
                 (rebuild) => rebuild && buildControls(),
                 controlsEl
               );
-          foot.innerHTML = `<div id="eqs"></div><h3>The rule between levels</h3><p class="note">What you build here runs on this level's own equations and clock. Only quantities a limit makes valid cross between levels (g, η, T, P, a bond's k, a nucleus's Z and mass).</p>`;
+          foot.innerHTML = `<details id="about"><summary>How exact this is</summary><div></div></details><div id="eqs"></div><h3>The rule between levels</h3><p class="note">What you build here runs on this level's own equations and clock. Only quantities a limit makes valid cross between levels (g, η, T, P, a bond's k, a nucleus's Z and mass).</p>`;
           return;
         }
         const h = document.createElement("h3");
@@ -3874,9 +4000,61 @@
         if (!tool && drag.obj) {
           B.sel = drag.obj;
           buildControls();
+          // its values come into sight, wherever the list had been scrolled to
+          document.getElementById("panel").scrollTop = 0;
         }
       });
+      // where the hand is, so that what it holds is seen at its true size before it is put down
+      let over = null;
+      stage.addEventListener("pointerleave", () => (over = null));
+      function ghost(B, sb, W, H) {
+        const r = B.sizeOf?.(tool);
+        if (!over || drag || !(r > 0)) return;
+        const L = view.getBoundingClientRect(),
+          px = over[0] - L.left,
+          py = over[1] - L.top,
+          [mx, my] = B.mid ?? [0, 0],
+          x = mx + (px - W / 2) / sb,
+          y = my + (H / 2 - py) / sb,
+          at = B.snap?.(tool, x, y, sb),
+          P = (x, y) => [W / 2 + (x - mx) * sb, H / 2 - (y - my) * sb],
+          [gx, gy] = at ? P(at.x, at.y) : [px, py];
+        ctx.save();
+        ctx.globalAlpha = 0.75;
+        ctx.strokeStyle = at ? "#2f855a" : "#2b6cb0";
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.arc(gx, gy, Math.max(4, Math.min(r * sb, 4 * W)), 0, 7);
+        if (at) {
+          const [tx, ty] = P(...at.to);
+          ctx.moveTo(gx, gy);
+          ctx.lineTo(tx, ty);
+        }
+        ctx.stroke();
+        if (at) SB.text(ctx, at.say, gx + 14, gy - 12, "#276749", 12);
+        ctx.restore();
+      }
+      /** a picture glides to its new width instead of jumping there */
+      function glide(B, dt) {
+        const g = B.glide;
+        if (!g) return;
+        const v = g.v ?? g,
+          left = Math.log(v / B.view),
+          f =
+            Math.abs(left) < 0.01
+              ? v / B.view
+              : Math.exp(left * (1 - Math.exp(-9 * dt)));
+        if (g.v) {
+          const to = B.view * f;
+          if (!B.zoom(f, g.x, g.y) || to === v) B.glide = null;
+        } else {
+          B.view *= f;
+          if (B.view === v || Math.abs(left) < 0.01) B.glide = null;
+        }
+      }
       stage.addEventListener("pointermove", (e) => {
+        over = [e.clientX, e.clientY];
         if (!drag || drag.id !== e.pointerId) return;
         const L = LEVELS[cur],
           B = SBof(L);
@@ -4039,17 +4217,20 @@
           drawFrames(ctx, W, H, s, best < 0.6);
         for (const [L, a] of shown) {
           const B = SBof(L);
+          if (B) glide(B, dt);
           if (!(B && paused)) (B ?? L).step(dt);
           ctx.save();
           ctx.globalAlpha = a;
           if (!SB.show.labels) ctx.fillText = noText;
           if (B) {
             const sb = s * (L.width / B.view);
+            B.dots = sb;
             if (B.joint) B.paint(ctx, W, H, sb);
             else {
               SB.drawFields(B, ctx, W, H, sb);
               B.draw(ctx, W, H, sb);
             }
+            if (tool && L === LEVELS[cur]) ghost(B, sb, W, H);
             if (drag && L === LEVELS[cur] && tool && drag.moved) {
               const [mx, my] = B.mid ?? [0, 0],
                 P = (x, y) => [W / 2 + (x - mx) * sb, H / 2 - (y - my) * sb],
@@ -4106,6 +4287,19 @@
           readout.innerHTML =
             (said ? `<div class="pass">${said.text}</div>` : "") +
             mathIn((Bc ?? LEVELS[cur]).readout());
+          // the readings stay short while one builds: the long words on the method are at the foot
+          const about = document.querySelector("#about div");
+          if (Bc && about) {
+            const long = [...readout.querySelectorAll(".note")],
+              html = long.map((p) => p.outerHTML).join("");
+            for (const p of long) p.remove();
+            if (about.dataset.was !== html)
+              about.innerHTML = about.dataset.was = html;
+          }
+          // it may grow, and does not shrink again under the hand: the lists stand below it
+          if (tallAt !== cur) readout.style.minHeight = "";
+          tallAt = cur;
+          readout.style.minHeight = readout.offsetHeight + "px";
           showEquations();
         }
         if (target === null) setEquation();
@@ -4126,6 +4320,7 @@
     <script src="sandbox/dft-atom.js"></script>
     <script src="sandbox/dft-mol.js"></script>
     <script src="sandbox/elements.js"></script>
+    <script src="../pick-list.js"></script>
     <script src="sandbox/chem.js"></script>
     <script src="sandbox/atom.js"></script>
     <script src="sandbox/bond.js"></script>

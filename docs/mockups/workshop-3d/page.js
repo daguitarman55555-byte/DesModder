@@ -116,22 +116,43 @@ const Page = (() => {
     };
     const S = Machine.solid(q);
     if (place && S.box) {
-      const b = Machine.box(q);
+      const b = Machine.box(q),
+        x = -(b[0] + b[3]) / 2 + cam.to[0],
+        y = -(b[1] + b[4]) / 2 + cam.to[1],
+        // on the bed that is held still, where there is one under it: it is what one builds on
+        bed = doc.parts
+          .map((p) => [p, p.fixed && Machine.box(p)])
+          .filter(
+            ([, c]) =>
+              c &&
+              c[3] - c[0] > 2 * (b[3] - b[0]) &&
+              c[4] - c[1] > 2 * (b[4] - b[1]) &&
+              cam.to[0] > c[0] &&
+              cam.to[0] < c[3] &&
+              cam.to[1] > c[1] &&
+              cam.to[1] < c[4]
+          )
+          .sort(([, c], [, d]) => d[5] - c[5])[0];
       q.m = Mat.mul(
-        Mat.move(
-          -(b[0] + b[3]) / 2 + cam.to[0],
-          -(b[1] + b[4]) / 2 + cam.to[1],
-          (doc.floor ?? 0) - b[2]
-        ),
+        Mat.move(x, y, (bed ? bed[1][5] : (doc.floor ?? 0)) - b[2]),
         q.m
       );
-      q.m = Machine.free(q, doc.parts);
+      q.m = Machine.free(q, bed ? doc.parts.filter((p) => p !== bed[0]) : doc.parts); // prettier-ignore
     }
     commit({ ...doc, parts: [...doc.parts, q] });
+    if (!S.box) toast("With these sizes there is nothing left of it.");
     choose(q.id);
     return q;
   }
-  const joined = (id) => Machine.stuck(doc.joints, id);
+  const whole = (id) => Machine.stuck(doc.joints, id);
+  /** what goes along when this is moved: all that is fixed to it, but not the bed it stands on */
+  const joined = (id) =>
+    part(id)?.fixed
+      ? whole(id)
+      : Machine.stuck(
+          doc.joints.filter((j) => !part(j.a)?.fixed && !part(j.b)?.fixed),
+          id
+        );
   /** parts put elsewhere: joints to what stays are made anew from what fits now */
   function moved(ids, m, keep) {
     const s = new Set(ids),
@@ -143,6 +164,7 @@ const Page = (() => {
           ? {
               ...j,
               ...(j.o && { o: Mat.at(m, j.o) }),
+              ...(j.ob && { ob: Mat.at(m, j.ob) }),
               ...(j.n && { n: Mat.to(m, j.n) }),
               ...(j.t && { t: Mat.to(m, j.t) }),
             }
@@ -150,7 +172,8 @@ const Page = (() => {
       );
     commit({ ...doc, parts, joints }, keep);
   }
-  function rejoin(ids) {
+  /** `passing`: a number was typed or it was turned, so what it only happens to touch is not fixed to it */
+  function rejoin(ids, passing = false) {
     const s = new Set(ids),
       old = doc.joints.filter((j) => s.has(j.a) !== s.has(j.b)),
       rest = doc.joints.filter((j) => s.has(j.a) === s.has(j.b)),
@@ -158,15 +181,22 @@ const Page = (() => {
       made = [];
     for (const id of ids)
       for (const j of Machine.joints(part(id), stay, [...rest, ...made])) {
+        // a belt still runs: it only gets longer or shorter
         const was = old.find(
           (o) => (o.a === j.a && o.b === j.b) || (o.a === j.b && o.b === j.a)
         );
+        if (passing && !was && j.kind === "weld" && !part(j.a)?.fixed && !part(j.b)?.fixed) continue; // prettier-ignore
         // a joint that was there keeps its motor and its kind; only its place is new
         made.push(
           was && was.kind !== "weld" && j.kind !== "gears"
             ? { ...was, o: j.o, n: j.n, a: j.a, b: j.b }
             : { ...j, id: newId([...rest, ...made], "j") }
         );
+      }
+    for (const j of old)
+      if (j.kind === "belt") {
+        const b = Machine.belt(part(j.a), part(j.b));
+        if (b) made.push({ ...b, id: j.id });
       }
     doc = { ...doc, joints: [...rest, ...made] };
     if (made.length) {
@@ -178,6 +208,8 @@ const Page = (() => {
     }
     draw();
   }
+  const touched = new Map(); // by part: the face it was last chosen by
+  const touchedAt = new Map(); // and the place on it
   function choose(id, more) {
     face = null;
     step = null;
@@ -301,11 +333,23 @@ const Page = (() => {
     if (W) stop();
     const p = id && part(id),
       F = Shape.frame(at, p ? Machine.solid(p).faces : []),
-      m = p?.m ?? Mat.id();
+      // a new part is drawn on top of the chosen one, and stands there
+      under = !p && last() && Machine.box(last()),
+      m =
+        p?.m ??
+        (under
+          ? Mat.move(
+              round((under[0] + under[3]) / 2),
+              round((under[1] + under[4]) / 2),
+              under[5]
+            )
+          : Mat.id());
     face = hot = null;
     sketch = {
       at,
       id,
+      m,
+      on: !!under,
       draw: [],
       tool: "box",
       pts: null,
@@ -397,7 +441,8 @@ const Page = (() => {
       ),
       o =
         how === "turn"
-          ? { id, do: "turn", at: s.at, draw: s.draw }
+          ? // what is turned for itself stands on its foot
+            { id, do: "turn", at: p ? s.at : "front", draw: s.draw }
           : how === "cut"
             ? {
                 id,
@@ -416,8 +461,11 @@ const Page = (() => {
               };
     if (p) set(p.id, { steps: [...p.steps, o] });
     else {
-      const q = put({ name: "My part", steps: [o] }, { place: false });
-      q.name = "My part";
+      const q = put(
+        { name: "My part", steps: [o], m: s.m },
+        { place: !s.on && s.at === "top" }
+      );
+      if (s.on) rejoin([q.id]);
     }
     const now = last();
     step = id;
@@ -502,7 +550,15 @@ const Page = (() => {
   }
 
   // ---------------------------------------------------------------- the picture
-  const DARK = matchMedia("(prefers-color-scheme: dark)"),
+  const system = matchMedia("(prefers-color-scheme: dark)"),
+    kept = (k) => localStorage.getItem(`workshop-${k}`),
+    // light or dark: as the computer has it, until it is chosen here
+    DARK = {
+      theme: kept("theme"),
+      get matches() {
+        return this.theme ? this.theme === "dark" : system.matches;
+      },
+    },
     sky = () => (DARK.matches ? [0.105, 0.115, 0.14] : [0.95, 0.94, 0.91]),
     flat = (P) => ({ P, N: P.map(() => [0, 0, 1]), E: [] }),
     quad = (a, b, c, d, z = 0) => [
@@ -527,6 +583,7 @@ const Page = (() => {
       ])
     ),
     glowing = new Map(),
+    belts = new Map(),
     shown = new Map();
   function faceMesh(p, name) {
     const S = Machine.solid(p),
@@ -559,22 +616,35 @@ const Page = (() => {
       const S = Machine.solid(p),
         m = live?.get(p.id) ?? p.m,
         k = Machine.STUFF[p.stuff] ?? Machine.STUFF.steel,
-        c = p.colour ? [...p.colour, k.c[3] * 0.4, k.c[4]] : k.c,
+        R = seen.real && (Machine.REAL[p.stuff] ?? Machine.REAL.steel),
+        // paint covers the grain: what is seen is the paint
+        c = R
+          ? p.colour
+            ? [...p.colour.map((v) => v ** 2.2), 0, 0.28]
+            : R
+          : p.colour
+            ? [...p.colour, k.c[3] * 0.4, k.c[4]]
+            : k.c,
+        turned = R && !p.colour && R[5] === 1 ? Machine.lathe(S) : null,
         on = sel.includes(p.id) && !W;
       if (!S.mesh.P.length) continue;
       using.add(S.mesh);
       items.push({
         mesh: S.mesh,
         m,
-        colour: on
-          ? [
-              c[0] * 0.7 + 0.1,
-              c[1] * 0.7 + 0.24,
-              c[2] * 0.7 + 0.32,
-              c[3] * 0.5,
-              c[4],
-            ]
-          : c,
+        grain: R ? (p.colour ? 8 : R[5]) : 0,
+        axis: turned?.[0],
+        mid: turned?.[1],
+        colour:
+          on && !R
+            ? [
+                c[0] * 0.7 + 0.1,
+                c[1] * 0.7 + 0.24,
+                c[2] * 0.7 + 0.32,
+                c[3] * 0.5,
+                c[4],
+              ]
+            : c,
         alpha: faint(p) ? 0.12 : (k.alpha ?? 1),
         chosen: on,
         saw: saw?.at,
@@ -616,7 +686,8 @@ const Page = (() => {
           alpha: 0.32,
         });
       }
-    if (doc.floor !== null && !sketch) {
+    // from below one looks through the floor
+    if (doc.floor !== null && !sketch && eyes().at[2] > doc.floor) {
       const g = [50 * round(cam.to[0] / 50), 50 * round(cam.to[1] / 50)];
       items.push({
         mesh: ground,
@@ -645,6 +716,50 @@ const Page = (() => {
         road: 3,
       });
     }
+    for (const j of doc.joints) {
+      if (j.kind !== "belt" || !j.ob || !part(j.a) || !part(j.b)) continue;
+      // it hangs on the two axes, wherever they now are
+      const now = (id, v) =>
+          live?.get(id)
+            ? Mat.at(live.get(id), Mat.at(Mat.back(part(id).m), v))
+            : v,
+        o = now(j.a, j.o),
+        to = now(j.b, j.ob),
+        z = unit(sub(now(j.a, add(j.o, j.n)), o)),
+        x = unit(sub(to, o)),
+        y = cross(z, x),
+        d = hypot(...sub(to, o)),
+        key = `${j.ra} ${j.rb} ${j.w} ${d.toFixed(2)}`;
+      if (!belts.has(key)) {
+        const { pts } = Machine.band(j, d);
+        belts.set(
+          key,
+          Machine.solid({
+            stuff: "rubber",
+            names: {},
+            m: Mat.id(),
+            steps: [
+              {
+                id: "s",
+                do: "push",
+                mid: true,
+                draw: pts.map((p) => ({ pts: p })),
+                h: j.w,
+              },
+            ],
+          }).mesh
+        );
+      }
+      const mesh = belts.get(key);
+      using.add(mesh);
+      items.push({
+        mesh,
+        m: [...x, 0, ...y, 0, ...z, 0, ...o, 1],
+        colour: seen.real ? Machine.REAL.rubber : Machine.STUFF.rubber.c,
+        grain: seen.real ? 6 : 0,
+        saw: saw?.at,
+      });
+    }
     // what is no longer drawn gives its memory back
     for (const m of shown.keys())
       if (!using.has(m) && performance.now() - shown.get(m) > 8000)
@@ -658,6 +773,8 @@ const Page = (() => {
         sky: sky(),
         across: saw?.n,
         nook: cam.d * 0.045,
+        real: seen.real ? 1 : 0,
+        ink: seen.real ? 0 : 1,
         pen: DARK.matches ? [0.36, 0.78, 0.92] : [0.07, 0.42, 0.56],
       }
     );
@@ -936,7 +1053,7 @@ const Page = (() => {
       else hold = { turn: true, x, y, far: 0 };
       return;
     }
-    for (const h of handles()) {
+    for (const h of e.shiftKey ? [] : handles()) {
       const [a, b] = [to2d(h.a), to2d(h.b)];
       if (!a || !b) continue;
       const d = [b[0] - a[0], b[1] - a[1]],
@@ -949,7 +1066,7 @@ const Page = (() => {
           )
         );
       if (hypot(a[0] + t * d[0] - x, a[1] + t * d[1] - y) < 9) {
-        hold = { handle: h, from: along(h, x, y), x, y, doc, h0: h.s?.h };
+        hold = { handle: h, from: along(h, x, y), x, y, x0: x, y0: y, doc, h0: h.s?.h }; // prettier-ignore
         return;
       }
     }
@@ -984,6 +1101,8 @@ const Page = (() => {
       return;
     }
     if (hold.handle) {
+      // a hand that only trembles does not pull
+      if (!hold.did && hypot(x - hold.x0, y - hold.y0) < 4) return;
       const h = hold.handle,
         by = along(h, x, y) - hold.from;
       if (h.kind === "h") {
@@ -1068,9 +1187,15 @@ const Page = (() => {
     moved(ids, m, true);
   }
   view.addEventListener("pointerup", (e) => {
-    const h = hold;
+    let h = hold;
     hold = null;
     if (!h) return;
+    // an arrow that is clicked and not pulled is no more than in the way
+    if (h.handle && !h.did) {
+      const click = pick(h.x0, h.y0);
+      if (!click) return draw();
+      h = { turn: true, far: 0, click };
+    }
     if (h.sketch) {
       const l = sketch.now && loopFrom(sketch.from, sketch.now);
       sketch.from = null;
@@ -1085,13 +1210,19 @@ const Page = (() => {
       return draw();
     }
     if (h.drag) {
+      // a click on one of several chosen parts means that one
+      if (sel.length > 1) choose(h.drag.p.id);
       face = h.drag.f?.name ?? null;
+      touched.set(h.drag.p.id, face);
+      touchedAt.set(h.drag.p.id, h.drag.v);
       step = null;
       return draw();
     }
     if (h.turn && h.far <= 5 && !e.button) {
       if (!h.click) return choose(null);
       choose(h.click.p.id, h.more);
+      touched.set(h.click.p.id, h.click.f?.name);
+      touchedAt.set(h.click.p.id, h.click.v);
       if (!h.more) face = h.click.f?.name ?? null;
       draw();
     }
@@ -1349,6 +1480,16 @@ const Page = (() => {
   }
   const weight = (kg) =>
     kg < 1 ? `${+(kg * 1000).toPrecision(4)} g` : `${+kg.toPrecision(4)} kg`;
+  const PAINT = [
+    ["No paint", null],
+    ["Red", [0.76, 0.16, 0.13]],
+    ["Orange", [0.9, 0.45, 0.1]],
+    ["Yellow", [0.93, 0.74, 0.15]],
+    ["Green", [0.2, 0.5, 0.27]],
+    ["Blue", [0.13, 0.33, 0.62]],
+    ["White", [0.9, 0.9, 0.87]],
+    ["Black", [0.09, 0.095, 0.11]],
+  ];
   function partTab(P) {
     if (sel.length > 1) return pairTab(P);
     const p = last();
@@ -1392,6 +1533,23 @@ const Page = (() => {
       )
     );
     stuff.onchange = () => set(p.id, { stuff: stuff.value });
+    // paint over it, or none
+    const paints = el(
+      "div",
+      { className: "row paints" },
+      el("span", { textContent: "Paint" }),
+      ...PAINT.map(([name, c]) =>
+        btn("", () => set(p.id, { colour: c ?? undefined }), {
+          title: name,
+          ariaLabel: name,
+          className:
+            String(c ?? "") === String(p.colour ?? "") ? "paint on" : "paint",
+          style: c
+            ? `background:rgb(${c.map((v) => round(v * 255))})`
+            : "background:linear-gradient(135deg,transparent 46%,#c8372d 46% 54%,transparent 54%)",
+        })
+      )
+    );
     const fix = el("input", { type: "checkbox", checked: !!p.fixed });
     fix.onchange = () => set(p.id, { fixed: fix.checked });
     P.append(
@@ -1402,8 +1560,25 @@ const Page = (() => {
         el("span", { textContent: weight(S.mass) }),
         stuff
       ),
+      paints,
       el("label", {}, fix, "Held still")
     );
+    const ties = doc.joints.filter(
+      (j) => (j.a === p.id || j.b === p.id) && part(j.a) && part(j.b)
+    );
+    if (ties.length)
+      P.append(
+        el("h3", { textContent: "Joined to" }),
+        ...ties.map((j) => {
+          const name = part(j.a === p.id ? j.b : j.a).name;
+          return el(
+            "div",
+            { className: "row" },
+            el("span", { textContent: name }),
+            kindOf(j)
+          );
+        })
+      );
     const names = Object.entries(p.names ?? {});
     if (names.length) {
       P.append(el("h3", { textContent: "Sizes" }));
@@ -1487,7 +1662,7 @@ const Page = (() => {
                 ...[0, 1, 2].map((j) => (j === i ? +b.value - p.m[k] : 0))
               )
             ),
-            rejoin(joined(p.id)));
+            rejoin(joined(p.id), true));
           return b;
         }),
         el("i", { textContent: "mm" })
@@ -1504,7 +1679,7 @@ const Page = (() => {
                 joined(p.id),
                 Mat.turn(n, ((e.shiftKey ? 15 : 90) * PI) / 180, Mat.at(p.m, c))
               );
-              rejoin(joined(p.id));
+              rejoin(joined(p.id), true);
             },
             { title: "A quarter turn; with Shift 15°" }
           )
@@ -1523,8 +1698,97 @@ const Page = (() => {
       )
     );
   }
+  const SAY = { flat: "flat face", round: "round face", gear: "teeth", cone: "cone", ball: "ball" }; // prettier-ignore
+  /** the last two parts chosen, and the faces of them that go together */
+  function pair() {
+    const [p, q] = [part(sel.at(-2)), last()],
+      l = p && q ? Machine.pairOf(p, touched.get(p.id), q, touched.get(q.id)) : null; // prettier-ignore
+    const at = q && touchedAt.get(q.id);
+    if (l?.[1].wide && at) {
+      l[0].beside = true;
+      l[1].c = at.map(Math.round);
+      l[1].c = add(l[1].c, l[1].n, dot(sub(l[1].o, l[1].c), l[1].n));
+    }
+    return [
+      { p, f: l?.[0] },
+      { p: q, f: l?.[1] },
+    ];
+  }
+  /** the part chosen first goes to the other, face to face */
+  function together() {
+    let [a, b] = pair();
+    if (!a.p) return toast("Choose a part, then with Shift the face of another that it goes to."); // prettier-ignore
+    const fixed = (p) => whole(p.id).some((id) => part(id).fixed);
+    if ((fixed(a.p) && !fixed(b.p)) || (a.p.fixed && !b.p.fixed))
+      [a, b] = [b, a];
+    if (joined(a.p.id).includes(b.p.id))
+      return toast("These two are fixed to each other already.");
+    const m = a.f && b.f && Machine.meet(a.f, b.f);
+    if (!m)
+      return toast(
+        "These faces cannot meet. Choose two round faces, two flat ones, or the teeth of two gears."
+      );
+    const ids = joined(a.p.id),
+      held = doc.joints.some(
+        (j) => j.kind !== "weld" && ids.includes(j.a) !== ids.includes(j.b)
+      );
+    if (
+      doc.joints.some(
+        (j) =>
+          j.kind === "gears" &&
+          [j.a, j.b].includes(a.p.id) &&
+          [j.a, j.b].includes(b.p.id)
+      )
+    ) {
+      // they stand right already: only the teeth are put between the teeth
+      moved(ids, Mat.turn(a.f.n, Machine.phase(a.f, b.f), a.f.o));
+      toast("Their teeth are in mesh.");
+      return draw();
+    }
+    if (!held) {
+      moved(ids, m);
+      sel = [a.p.id]; // what comes next is to put it right along its axis
+      return rejoin(ids);
+    }
+    // it hangs on something already: all of that gives way together
+    const go = Machine.settle(doc, a.p.id, a.f, b.p.id, b.f);
+    if (!go)
+      return toast("They cannot reach each other the way they are joined.");
+    const to = (id) => go.get(id) ?? Mat.id();
+    commit({
+      ...doc,
+      parts: doc.parts.map((p) =>
+        go.has(p.id) ? { ...p, m: Mat.mul(go.get(p.id), p.m) } : p
+      ),
+      joints: doc.joints.map((j) => ({
+        ...j,
+        ...(j.o && { o: Mat.at(to(j.a), j.o) }),
+        ...(j.ob && { ob: Mat.at(to(j.b), j.ob) }),
+        ...(j.n && { n: Mat.to(to(j.a), j.n) }),
+        ...(j.t && { t: Mat.to(to(j.a), j.t) }),
+      })),
+    });
+    // where gears touch lies between their middles, whichever way they have turned
+    doc = {
+      ...doc,
+      joints: doc.joints.map((j) =>
+        j.kind === "gears" ? { ...j, ...Machine.touching(j, doc.parts) } : j
+      ),
+    };
+    sel = [a.p.id];
+    const j = Machine.joints(part(a.p.id), [part(b.p.id)], doc.joints)[0];
+    if (!j) return;
+    doc = {
+      ...doc,
+      joints: [...doc.joints, { ...j, id: newId(doc.joints, "j") }],
+    };
+    window.LabSound?.click();
+    toast(`${Machine.JOINTS[j.kind]}: ${a.p.name} and ${b.p.name}`);
+    draw();
+  }
   function pairTab(P) {
-    const [a, b] = [part(sel.at(-2)), last()];
+    const [a, b] = [part(sel.at(-2)), last()],
+      two = pair();
     P.append(
       el("p", {
         textContent:
@@ -1537,7 +1801,21 @@ const Page = (() => {
           !((j.a === a.id && j.b === b.id) || (j.a === b.id && j.b === a.id))
       );
       let j = Machine.joints(b, [a])[0];
-      if (!j || (kind !== "weld" && j.kind === "weld")) {
+      const f = Machine.faces(b).find((x) => x.name === touched.get(b.id)),
+        at = f?.kind === "flat" ? { ...f, c: Machine.middle(b, f) } : f;
+      if (kind === "ball" && at)
+        // it turns every way about the middle of the face that was chosen
+        // or, for a pin, about the end of it that is nearer to the other part
+        j = {
+          o:
+            at.kind === "flat"
+              ? at.c
+              : at.kind === "round" && at.out
+                ? nearer(a, at)
+                : add(at.o, at.n, (at.h ?? 0) / 2),
+          n: at.n ?? [0, 0, 1],
+        };
+      else if (!j || (kind !== "weld" && j.kind === "weld")) {
         const f = Machine.faces(b)
           .filter((x) => x.kind === "round")
           .sort(
@@ -1557,6 +1835,27 @@ const Page = (() => {
         ],
       });
       toast(`${Machine.JOINTS[kind]}: ${a.name} and ${b.name}`);
+    };
+    const nearer = (q, f) => {
+      const { skin } = Machine.solid(q),
+        far = (x) => {
+          const v = Mat.at(Mat.back(q.m), x);
+          return min(
+            ...skin.map((s) => {
+              const d = dot(s.w, v) - s.w[3],
+                y = add(v, s.w, -d),
+                over = [0, 1, 2].every(
+                  (k) =>
+                    y[k] > min(...s.p.map((c) => c[k])) - 0.01 &&
+                    y[k] < max(...s.p.map((c) => c[k])) + 0.01
+                );
+              return over
+                ? abs(d)
+                : min(...s.p.map((c) => hypot(...sub(c, v))));
+            })
+          );
+        };
+      return [f.o, add(f.o, f.n, f.h)].sort((x, y) => far(x) - far(y))[0];
     };
     const insideBox = (q, f) => {
       const c = Machine.box(q),
@@ -1584,6 +1883,16 @@ const Page = (() => {
             : doc.joints,
       });
     };
+    if (two[0].f && two[1].f)
+      P.append(
+        btn("Bring them together", together, {
+          className: "main",
+          title: "J",
+        }),
+        el("small", {
+          textContent: ` J: the ${SAY[two[0].f.kind] ?? "face"} of the first goes to the ${SAY[two[1].f.kind] ?? "face"} of the second`,
+        })
+      );
     P.append(
       el("h3", { textContent: "Join them" }),
       el(
@@ -1591,7 +1900,19 @@ const Page = (() => {
         { className: "row" },
         ...["weld", "hinge", "slide", "both", "ball"].map((k) =>
           btn(Machine.JOINTS[k], () => join(k))
-        )
+        ),
+        btn("Belt", () => {
+          const j = Machine.belt(a, b);
+          if (!j)
+            return toast(
+              "A belt needs two round rims side by side, in one plane."
+            );
+          commit({
+            ...doc,
+            joints: [...doc.joints, { ...j, id: newId(doc.joints, "j") }],
+          });
+          toast(`Belt: ${a.name} and ${b.name}`);
+        })
       ),
       el("h3", { textContent: "Shape" }),
       el(
@@ -1605,6 +1926,26 @@ const Page = (() => {
       el("div", { className: "row" }, btn("Delete", remove))
     );
   }
+  /** a list to choose from how a joint lets its two parts move */
+  function kindOf(j) {
+    const s = el(
+      "select",
+      {},
+      ...Object.entries(Machine.JOINTS)
+        .filter(([k]) => (k !== "gears" && k !== "belt") || k === j.kind)
+        .map(([k, n]) =>
+          el("option", { value: k, textContent: n, selected: k === j.kind })
+        )
+    );
+    s.onchange = () =>
+      commit({
+        ...doc,
+        joints: doc.joints.map((x) =>
+          x.id === j.id ? { ...x, kind: s.value } : x
+        ),
+      });
+    return s;
+  }
   function jointsTab(P) {
     P.append(
       el(
@@ -1616,30 +1957,32 @@ const Page = (() => {
             "Every pin in a hole turns, teeth that meet roll, flat faces that touch are fixed",
         })
       ),
-      doc.joints.length
-        ? null
-        : el("p", {
-            textContent:
-              "Nothing is joined yet. Joints are made when parts are dragged together, or choose two parts with Shift.",
-          })
+      ...(doc.joints.length
+        ? []
+        : [
+            el("p", {
+              textContent:
+                "Nothing is joined yet. Joints are made when parts are dragged together, or choose two parts with Shift.",
+            }),
+          ])
     );
-    for (const j of doc.joints) {
+    // those of what is chosen stand first
+    const mine = doc.joints.filter(
+        (j) => sel.includes(j.a) || sel.includes(j.b)
+      ),
+      others = doc.joints.filter((j) => !mine.includes(j));
+    for (const j of [...mine, ...others]) {
+      if (mine.length && j === mine[0])
+        P.append(el("h3", { textContent: "Of the chosen parts" }));
+      if (mine.length && j === others[0])
+        P.append(el("h3", { textContent: "The others" }));
       const d = el("details", { className: "step", open: jointOpen === j.id }),
         change = (o) =>
           commit({
             ...doc,
             joints: doc.joints.map((x) => (x.id === j.id ? { ...x, ...o } : x)),
           }),
-        kind = el(
-          "select",
-          {},
-          ...Object.entries(Machine.JOINTS)
-            .filter(([k]) => (k !== "gears" && k !== "belt") || k === j.kind)
-            .map(([k, n]) =>
-              el("option", { value: k, textContent: n, selected: k === j.kind })
-            )
-        );
-      kind.onchange = () => change({ kind: kind.value });
+        kind = kindOf(j);
       d.append(
         el(
           "summary",
@@ -1702,6 +2045,38 @@ const Page = (() => {
               ]
             : [])
         );
+      if (turns)
+        d.append(
+          box(
+            "Turns at the start",
+            ((doc.start?.[j.id] ?? 0) * 30) / PI,
+            (rpm) =>
+              commit({
+                ...doc,
+                start: { ...doc.start, [j.id]: (rpm * PI) / 30 },
+              }),
+            "rpm"
+          ),
+          box(
+            "Air holds back",
+            j.fan ?? 0,
+            (fan) => change({ fan: fan || undefined }),
+            "N·m·s²"
+          )
+        );
+      if (slides && !j.gas) {
+        const gas = burning(j);
+        if (gas)
+          d.append(
+            el(
+              "div",
+              { className: "row" },
+              btn("Burn petrol over it", () => change({ gas }), {
+                title: `Four strokes over a piston ${gas.bore} mm across`,
+              })
+            )
+          );
+      }
       if (turns || slides) {
         d.append(
           box(
@@ -1761,6 +2136,39 @@ const Page = (() => {
       P.append(d);
     }
   }
+  /** a piston in its bore that drives a crank by a rod: what petrol over it needs to know, or null */
+  function burning(j) {
+    const lump = (id) => new Set(whole(id)),
+      from = lump(j.b),
+      to = lump(j.a),
+      turning = doc.joints.filter((h) => h.kind === "hinge" && h.b != null);
+    let edge = [{ at: from, way: [] }];
+    // from the piston from hinge to hinge, back to what holds the bore: the last hinge is the crank's
+    for (let n = 0; n < 4; n++) {
+      const more = [];
+      for (const { at, way } of edge)
+        for (const h of turning) {
+          if (way.includes(h)) continue;
+          const other = at.has(h.a) ? h.b : at.has(h.b) ? h.a : null;
+          if (other == null) continue;
+          const l = lump(other);
+          if (l.has(to.values().next().value) && way.length > 1)
+            return crank(h.id);
+          more.push({ at: l, way: [...way, h] });
+        }
+      edge = more;
+    }
+    return null;
+    function crank(id) {
+      const f = [...from]
+        .flatMap((p) => Machine.faces(part(p)))
+        .filter(
+          (g) => g.kind === "round" && g.out && abs(dot(g.n, unit(j.n))) > 0.999
+        )
+        .sort((a, b) => b.r - a.r)[0];
+      return f && { bore: +(2 * round(f.r)).toFixed(1), squeeze: 9, crank: id };
+    }
+  }
   function findJoints() {
     const made = [];
     doc.parts.forEach((p, i) =>
@@ -1794,7 +2202,7 @@ const Page = (() => {
       ],
     });
     toast(
-      `${r.parts.length} holes. It is fixed in ${r.parts[0][0].name.toLowerCase()}${r.parts.length > 1 ? " and turns in the rest" : ""}.`
+      `${r.parts.length === 1 ? "One hole" : `${r.parts.length} holes`}. It is fixed in ${r.parts[0][0].name.toLowerCase()}${r.parts.length > 1 ? " and turns in the rest" : ""}.`
     );
   }
   const eqBox = (tex) => {
@@ -1804,30 +2212,33 @@ const Page = (() => {
     else d.textContent = tex;
     return d;
   };
-  function graph(read, S, name) {
+  function graph(read, S, name, turns = 1) {
     const c = el("canvas", { width: 576, height: 260 }),
       g = c.getContext("2d"),
+      lift = read[0][1] - Equations.at(S, 0), // V counts from where it stands now
       v = read.map(([, y]) => y),
       [lo, hi] = [min(0, ...v), max(...v) || 1],
-      X = (t) => 50 + (t / (2 * PI)) * 510,
+      end = 2 * PI * turns,
+      X = (t) => 50 + (t / end) * 510,
       Y = (y) => 225 - ((y - lo) / (hi - lo || 1)) * 190,
       ink = getComputedStyle(document.body).color;
     g.font = "20px system-ui";
     g.fillStyle = g.strokeStyle = ink;
     g.globalAlpha = 0.35;
-    for (const t of [0, PI, 2 * PI]) g.fillRect(X(t), 30, 1, 200);
+    for (const t of [0, end / 2, end]) g.fillRect(X(t), 30, 1, 200);
     g.fillRect(50, Y(0), 510, 1);
     g.globalAlpha = 1;
-    ["0", "π", "2π"].forEach((s, i) => g.fillText(s, X(i * PI) - 8, 252));
+    ["0", `${turns > 1 ? turns : ""}π`, `${2 * turns}π`].forEach((s, i) =>
+      g.fillText(s, X((i * end) / 2) - 8, 252)
+    );
     g.fillText(name, 56, 22);
     g.strokeStyle = "#58a6c8";
     g.lineWidth = 5;
     g.beginPath();
-    for (let i = 0; i <= 200; i++) {
-      const t = (2 * PI * i) / 200;
-      i
-        ? g.lineTo(X(t), Y(Equations.at(S, t)))
-        : g.moveTo(X(t), Y(Equations.at(S, t)));
+    for (let i = 0; i <= 510; i++) {
+      const t = (end * i) / 510,
+        y = Y(Equations.at(S, t) + lift);
+      i ? g.lineTo(X(t), y) : g.moveTo(X(t), y);
     }
     g.stroke();
     return c;
@@ -1861,16 +2272,18 @@ const Page = (() => {
         graph(
           one.read.map((r) => [r.th, r.I]),
           one.I,
-          "I(θ), kg·m²"
+          "I(θ), kg·m²",
+          one.turns
         ),
         eqBox(one.latex.V),
         graph(
           one.read.map((r) => [r.th, r.V - one.read[0].V]),
           one.V,
-          "V(θ), J"
+          "V(θ), J",
+          one.turns
         ),
         el("small", {
-          textContent: `θ is counted from where it stands now. The series follows I(θ) to ${(one.off * 100).toPrecision(1)} %.`,
+          textContent: `${one.turns > 1 ? `The gears bring it back to the same after ${one.turns} turns. ` : ""}θ is counted from where it stands now. The series follows I(θ) to ${(one.off * 100).toPrecision(1)} %.`,
         }),
         el(
           "div",
@@ -1891,6 +2304,9 @@ const Page = (() => {
         eqBox("\\mathbf{J}\\left(q\\right)u=0"),
         el("small", {
           textContent:
+            (eqs.never
+              ? "Its gears do not bring it back to the same within 24 turns, so no short equation holds for good. "
+              : "") +
             "M: how heavy each way of moving is. Q: weight, motors, springs and what turning adds. λ: the forces in the loops. For a machine with one way to move, its own equation is written out here.",
         })
       );
@@ -2042,6 +2458,7 @@ A joint: {kind:"weld"|"hinge"|"slide"|"both"|"ball"|"gears", a, b, o:[point], n:
           b: ids.get(j.b),
           ...(j.c && { c: ids.get(j.c) }),
           ...(j.o && { o: Mat.at(g, j.o) }),
+          ...(j.ob && { ob: Mat.at(g, j.ob) }),
           ...(j.n && { n: Mat.to(g, j.n) }),
           ...(j.t && { t: Mat.to(g, j.t) }),
         }));
@@ -2201,6 +2618,21 @@ A joint: {kind:"weld"|"hinge"|"slide"|"both"|"ball"|"gears", a, b, o:[point], n:
     $("cutat").hidden = seen.way === null;
   };
   $("cutat").oninput = (e) => (seen.at = +e.target.value);
+  $("real").checked = seen.real = kept("real") === "1";
+  $("real").onchange = (e) => {
+    seen.real = e.target.checked;
+    localStorage.setItem("workshop-real", seen.real ? "1" : "0");
+  };
+  const theme = () => {
+    document.documentElement.style.colorScheme = DARK.theme ?? "";
+    $("theme").textContent = DARK.matches ? "☀ Light" : "☾ Dark";
+  };
+  $("theme").onclick = () => {
+    DARK.theme = DARK.matches ? "light" : "dark";
+    localStorage.setItem("workshop-theme", DARK.theme);
+    theme();
+  };
+  theme();
   $("alone").onchange = (e) => (seen.alone = e.target.checked);
   $("draw").onclick = () => startSketch("top");
   $("demos").append(
@@ -2220,6 +2652,7 @@ A joint: {kind:"weld"|"hinge"|"slide"|"both"|"ball"|"gears", a, b, o:[point], n:
     const { id, ...q } = p;
     put(q);
     e.target.value = "";
+    e.target.blur(); // the keys work on the part now
   };
   for (const t of ["dragover", "drop"])
     addEventListener(t, (e) => {
@@ -2227,7 +2660,11 @@ A joint: {kind:"weld"|"hinge"|"slide"|"both"|"ball"|"gears", a, b, o:[point], n:
       if (t === "drop") openFiles([...e.dataTransfer.files]);
     });
   addEventListener("keydown", (e) => {
-    if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+    // boxes and sliders have no use for letters
+    const t = e.target,
+      ticks = t.type === "checkbox" || t.type === "range";
+    if (/INPUT|TEXTAREA|SELECT/.test(t.tagName) && !(ticks && e.key !== " "))
+      return;
     const k = e.key.toLowerCase(),
       c = e.ctrlKey || e.metaKey;
     if (c && k === "z") (e.shiftKey ? forth : back)();
@@ -2236,6 +2673,8 @@ A joint: {kind:"weld"|"hinge"|"slide"|"both"|"ball"|"gears", a, b, o:[point], n:
     else if (k === "delete" || k === "backspace") remove();
     else if (k === "escape") sketch ? endSketch() : choose(null);
     else if (k === " " && e.target.tagName !== "BUTTON") $("run").click();
+    else if (k === "/") $("type").focus();
+    else if (k === "j" && sel.length > 1) together();
     else if (k === "f") frameAll(sel.length ? sel : undefined);
     else return;
     e.preventDefault();
@@ -2300,5 +2739,6 @@ A joint: {kind:"weld"|"hinge"|"slide"|"both"|"ball"|"gears", a, b, o:[point], n:
     aim: (o) => (aim = { a: cam.a, e: cam.e, d: cam.d, to: cam.to, ...o }),
     tab: (t) => ((tab = t), draw()),
     to2d: (p) => to2d(p),
+    pick,
   };
 })();

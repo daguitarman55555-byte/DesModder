@@ -135,7 +135,12 @@ const is = (what, a, b, tol = 0) => {
         .join(", ");
     });
   const alone = `13 ${first.length}`;
-  is("its program is as it was", await code(), first);
+  // the copy is what is chosen now, so the first one's program was put away
+  is(
+    "its program is as it was",
+    await p.evaluate(() => Robots.codeOf(Robots.robots[0].main)),
+    first
+  );
   is("a copy is a second robot", await two(), `${alone}, ${alone}`);
   const apart = await p.evaluate(async () => {
     const X = () =>
@@ -159,6 +164,8 @@ const is = (what, a, b, tol = 0) => {
   is("undone, one is left", await two(), alone);
 
   // one line at a time: which line, and that the world waits meanwhile
+  await p.evaluate(() => RobotEdit.open(Robots.robots[0].main));
+  await z(200);
   await press("#rbEd header button", "Run again");
   await p.evaluate(() => {
     playing = false;

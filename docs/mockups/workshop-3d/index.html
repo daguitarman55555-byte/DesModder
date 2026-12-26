@@ -40,6 +40,7 @@
         /><output id="speedis">1</output></label
       >
       <label><input id="floor" type="checkbox" /> Floor</label>
+      <button id="theme"></button>
       <button id="run" class="main" title="Space">Run</button>
     </header>
     <main>
@@ -47,7 +48,8 @@
         <button id="draw" class="main">Draw a part</button>
         <input
           id="type"
-          placeholder="gear 40 teeth 10 thick"
+          placeholder="oak plate 200 long"
+          title="/ to type here: gear 40 teeth 10 thick"
           aria-label="Type a part"
         />
         <div id="shelf"></div>
@@ -79,6 +81,10 @@
           <label title="All but the chosen parts go faint"
             ><input id="alone" type="checkbox" /> Only the chosen</label
           >
+          <label
+            title="Materials with their own grain, in the light of a window"
+            ><input id="real" type="checkbox" /> Realistic</label
+          >
         </div>
         <div id="cap"></div>
         <div id="toast" role="status"></div>
@@ -103,6 +109,7 @@
     <script src="../engine-3d/solids.js"></script>
     <script src="../engine-3d/kit.js"></script>
     <script src="../engine-3d/scene.js"></script>
+    <script src="../pick-list.js"></script>
     <script src="mat.js"></script>
     <script src="cut.js"></script>
     <script src="shape.js"></script>

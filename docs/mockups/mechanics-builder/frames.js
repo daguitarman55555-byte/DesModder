@@ -1071,32 +1071,35 @@ const Frames = (() => {
       for (let k = 0; k < n; k++) top = Math.max(top, G[k * n + k]);
       if (!(top > 0)) break;
       const eps = 1e-9 * top;
+      // how each would go with the pushes as they stand: kept up to date as one of them changes
+      const go = Float64Array.from(now),
+        Q = Float64Array.from(P0);
       for (let it = 0; it < 200; it++) {
         let most = 0;
         for (let k = 0; k < n; k++) {
-          const r = rows[k];
-          let v = now[k] - G[k * n + k] * P0[k];
-          for (let j = 0; j < n; j++)
-            if (j !== k) v += G[k * n + j] * (rows[j].P - P0[j]);
+          const own = G[k * n + k],
+            v = go[k] - own * Q[k],
+            was = rows[k].was;
           // v is how it would go without this push. Rubbing brings it to rest, or no further
           // back than it came: so on the whole step it can only take energy
-          const cap = k & 1 ? 0.5 * rows[k - 1].P : Infinity,
+          const cap = k & 1 ? 0.5 * Q[k - 1] : Infinity,
             goal =
               k & 1
-                ? Math.max(
-                    Math.min(0, -r.was),
-                    Math.min(Math.max(0, -r.was), v)
-                  )
-                : r.least,
+                ? Math.max(Math.min(0, -was), Math.min(Math.max(0, -was), v))
+                : rows[k].least,
             P = Math.min(
               cap,
-              Math.max(k & 1 ? -cap : 0, (goal - v) / (G[k * n + k] + eps))
-            );
-          most = Math.max(most, Math.abs(P - r.P) * G[k * n + k]);
-          r.P = P;
+              Math.max(k & 1 ? -cap : 0, (goal - v) / (own + eps))
+            ),
+            more = P - Q[k];
+          if (!more) continue;
+          most = Math.max(most, Math.abs(more) * own);
+          Q[k] = P;
+          for (let j = 0, c = k; j < n; j++, c += n) go[j] += G[c] * more;
         }
         if (most < 1e-7) break;
       }
+      rows.forEach((r, k) => (r.P = Q[k]));
       if (rows.every((r, k) => Math.abs(r.P - P0[k]) * top < 3e-6)) break;
       for (const B of some) B.recall(before.get(B)[0]);
       load();
@@ -1470,7 +1473,8 @@ const Frames = (() => {
   /** a part from the list: sticks bring joints of their own, or take those they land on */
   function put(type, m) {
     if (!STICK.has(type)) return addComp(type, m.x, m.y);
-    kind = type;
+    // what is pulled out of its + next: another of its kind, but no second motor
+    kind = type === "crank" ? "link" : type;
     const half = 3 * ckt.u,
       J = (x, y) => jointNear([x, y], null, 18) ?? addComp("joint", x, y);
     const a = J(m.x - half, m.y);

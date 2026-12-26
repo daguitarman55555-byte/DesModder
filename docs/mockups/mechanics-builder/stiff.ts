@@ -16,11 +16,14 @@ export function fastest(P: Program, q: Float64Array, w: Float64Array) {
  * lose no more than one part in 10⁴ a minute follow. A speed that friction eats is gone long
  * before that matters: twelve steps in its time 1/ρ. The springs of ropes and contacts are damped
  * themselves, so where they act six steps in the time of the fastest do; the springs and swings that
- * are there besides are asked for on their own. NaN where no acceleration can be found.
+ * are there besides are asked for on their own. What touches here is left out: a step is cut to a
+ * contact's own size while it lasts (program.ts). NaN where no acceleration can be found.
  */
 export function stepsFor(P: Program, q: Float64Array, w: Float64Array) {
+  P.quiet.touch = !P.smooth && P.touching(q);
   const J = jacobian(P, q, w),
     n = P.n;
+  P.quiet.touch = false;
   if (!J) return NaN;
   const lasting = (J: Float64Array[]) => {
     const swing = Math.sqrt(radius(J.slice(n).map((r) => r.slice(0, n))));

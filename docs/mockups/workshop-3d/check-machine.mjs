@@ -184,5 +184,70 @@ if (X.Demos)
       2e-4
     );
   }
+// ---------------------------------------------------------------- faces brought together
+{
+  const face = (p, ok) => {
+      const f = Machine.faces(p).find(ok);
+      return f.kind === "flat" ? { ...f, c: Machine.middle(p, f) } : f;
+    },
+    put = (p, m) => ({ ...p, m: Mat.mul(m, p.m) }),
+    on = (f, g) => {
+      const d = Cut.sub(f.o, g.o),
+        k = Cut.dot(d, g.n);
+      return hypot(...d.map((x, i) => x - k * g.n[i]));
+    };
+  const shaft = part("shaft", "pin", Mat.turn([1, 2, 0.5], 1.1), { D: 10, L: 90 }), // prettier-ignore
+    wheel = part("wheel", "wheel", Mat.move(200, -40, 9), { B: 10 }),
+    hole = face(wheel, (f) => f.kind === "round" && !f.out && abs(f.r - 5) < 0.1), // prettier-ignore
+    pin = face(shaft, (f) => f.kind === "round" && f.out),
+    w2 = put(wheel, Machine.meet(hole, pin)),
+    h2 = Machine.faces(w2).find((f) => f.name === hole.name);
+  is("a wheel brought to a shaft is in line with it", on(h2, pin), 0, 1e-9);
+  is("a wheel brought to a shaft makes a joint that turns", +(Machine.joints(w2, [shaft])[0]?.kind === "hinge"), 1); // prettier-ignore
+  const a = part("a", "gear", Mat.id(), { Z: 20 }),
+    b = part("b", "gear", Mat.move(150, 31, 60), { Z: 44 }),
+    tooth = (p) => face(p, (f) => f.kind === "gear"),
+    b2 = put(b, Machine.meet(tooth(b), tooth(a)));
+  is("two gears brought together mesh", +(Machine.joints(b2, [a])[0]?.kind === "gears"), 1); // prettier-ignore
+  is("and stand level", b2.m[13], 0, 1e-9);
+  is("and no tooth is in another", Machine.clash(a, b2), 0, 0.5);
+  // a rod that hangs on a crank finds its piston, and the crank, the rod and the piston give way
+  const crank = part("crank", "crank", Mat.move(0, 0, 70)),
+    rod = part("rod", "rod", Mat.mul(Mat.move(0, 40, 95), Mat.turn([0, 1, 0], PI / 2))), // prettier-ignore
+    piston = part("piston", "piston", Mat.move(0, 0, 200)),
+    base = { ...part("base", "block", Mat.move(0, 0, -60)), fixed: true };
+  const eye = (p, r, z) => face(p, (f) => f.kind === "round" && !f.out && abs(f.r - r) < 0.1); // prettier-ignore
+  const d = {
+    parts: [base, crank, put(rod, Machine.meet(eye(rod, 8.05), face(crank, (f) => f.kind === "round" && f.out && f.r === 8))), piston], // prettier-ignore
+    joints: [
+      { id: "m", kind: "hinge", a: "base", b: "crank", o: [0, 0, 70], n: [1, 0, 0] }, // prettier-ignore
+      { id: "p", kind: "hinge", a: "crank", b: "rod", o: [0, 0, 95], n: [1, 0, 0] }, // prettier-ignore
+      { id: "s", kind: "slide", a: "base", b: "piston", o: [0, 0, 200], n: [0, 0, 1] }, // prettier-ignore
+    ],
+  };
+  const t = performance.now(),
+    go = Machine.settle(d, "rod", eye(d.parts[2], 5.05), "piston", eye(piston, 5.03)); // prettier-ignore
+  console.log(`settled in ${(performance.now() - t).toFixed(0)} ms`);
+  is("a rod on its crank reaches the piston", +!!go, 1);
+  if (go) {
+    const now = (id) =>
+        put(
+          d.parts.find((p) => p.id === id),
+          go.get(id)
+        ),
+      r = now("rod"),
+      p = now("piston"),
+      c = now("crank");
+    is("the rod's eye is on the piston's", on(eye(r, 5.05), eye(p, 5.03)), 0, 1e-5); // prettier-ignore
+    is("the rod is still on the crank's pin", on(eye(r, 8.05), face(c, (f) => f.kind === "round" && f.out && f.r === 8)), 0, 1e-5); // prettier-ignore
+    is("the piston has only slid", hypot(p.m[12], p.m[13]), 0, 1e-5);
+    is("the crank has only turned", hypot(c.m[12], c.m[13], c.m[14] - 70), 0, 1e-5); // prettier-ignore
+  }
+  const q = { ...part("q", "pulley", Mat.move(0, 0, 0)) },
+    s = { ...part("r", "pulley", Mat.move(160, 0, 0), { D: 90 }) },
+    belt = Machine.belt(q, s);
+  is("a belt runs on both rims", belt.ra / belt.rb, 28 / 48);
+}
+
 console.log(`${right} right, ${wrong} wrong`);
 process.exit(wrong ? 1 : 0);

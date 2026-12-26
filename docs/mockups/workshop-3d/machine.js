@@ -24,7 +24,56 @@ const Machine = (() => {
     acrylic: { rho: 1180, mu: 0.4, c: [0.62, 0.8, 0.88, 0, 0.08], alpha: 0.35 },
     wood: { rho: 650, mu: 0.5, c: [0.72, 0.52, 0.32, 0, 0.75] },
     rubber: { rho: 1150, mu: 0.95, c: [0.06, 0.06, 0.065, 0, 0.9] },
+    gold: { rho: 19300, mu: 0.4, c: [0.9, 0.72, 0.3, 0.95, 0.2] },
+    silver: { rho: 10490, mu: 0.4, c: [0.88, 0.88, 0.86, 0.95, 0.16] },
+    "rusty iron": { rho: 7200, mu: 0.6, c: [0.46, 0.27, 0.17, 0.3, 0.8] },
+    oak: { rho: 720, mu: 0.5, c: [0.6, 0.42, 0.26, 0, 0.7] },
+    pine: { rho: 510, mu: 0.5, c: [0.82, 0.66, 0.44, 0, 0.7] },
+    concrete: { rho: 2400, mu: 0.7, c: [0.63, 0.62, 0.6, 0, 0.9] },
+    brick: { rho: 1900, mu: 0.65, c: [0.62, 0.32, 0.24, 0, 0.9] },
+    glass: { rho: 2500, mu: 0.4, c: [0.75, 0.88, 0.86, 0, 0.05], alpha: 0.22 },
   };
+  /*
+   * The same materials as light meets them: [red, green, blue, metal, rough, grain]. The colour is
+   * linear light: for a metal what it mirrors head-on, for the rest what it scatters. The grains
+   * are made in scene.js: 1 machined, 2 cast, 3 wood, 4 concrete, 5 brick, 6 rubber, 7 rust, 8 moulded.
+   */
+  const REAL = {
+    steel: [0.56, 0.57, 0.58, 1, 0.3, 1],
+    iron: [0.3, 0.3, 0.31, 1, 0.6, 2],
+    aluminium: [0.91, 0.92, 0.92, 1, 0.36, 1],
+    brass: [0.89, 0.72, 0.38, 1, 0.27, 1],
+    bronze: [0.71, 0.45, 0.25, 1, 0.34, 1],
+    copper: [0.95, 0.64, 0.54, 1, 0.27, 1],
+    titanium: [0.54, 0.5, 0.45, 1, 0.4, 1],
+    plastic: [0.02, 0.12, 0.42, 0, 0.3, 8],
+    nylon: [0.78, 0.77, 0.71, 0, 0.42, 8],
+    acrylic: [0.4, 0.62, 0.72, 0, 0.07, 0],
+    wood: [0.45, 0.25, 0.11, 0, 0.6, 3],
+    rubber: [0.018, 0.018, 0.02, 0, 0.75, 6],
+    gold: [1, 0.77, 0.34, 1, 0.2, 1],
+    silver: [0.97, 0.96, 0.92, 1, 0.17, 1],
+    "rusty iron": [0.3, 0.3, 0.31, 1, 0.55, 7],
+    oak: [0.38, 0.2, 0.085, 0, 0.6, 3],
+    pine: [0.62, 0.41, 0.2, 0, 0.65, 3],
+    concrete: [0.36, 0.35, 0.33, 0, 0.9, 4],
+    brick: [0.38, 0.11, 0.06, 0, 0.9, 5],
+    glass: [0.55, 0.72, 0.68, 0, 0.05, 0],
+  };
+  const turned = new WeakMap();
+  /** the axis a part was turned about on a lathe, if its largest outside is round: [axis, a point on it] */
+  function lathe(S) {
+    if (!turned.has(S)) {
+      let best = null,
+        most = 0;
+      for (const f of S.faces ?? [])
+        if (f.kind === "round" && f.out && f.r * (f.h ?? 0) > most)
+          (most = f.r * f.h), (best = f);
+      const d = S.box ? hypot(...[0, 1, 2].map((k) => S.box[k + 3] - S.box[k])) : 1e9; // prettier-ignore
+      turned.set(S, best && best.r > 0.12 * d ? [best.n, best.o] : null);
+    }
+    return turned.get(S);
+  }
   const JOINTS = {
     weld: "Fixed",
     hinge: "Turns",
@@ -277,28 +326,357 @@ const Machine = (() => {
     }
     return best;
   }
+  /**
+   * How the part p moves so that its face f meets g of another part, wherever both are: a pin or a hole
+   * comes into line, middle on middle; flat faces lie flush; gears stand side by side with their teeth in mesh.
+   */
+  function meet(f, g) {
+    const mid = (h) => add(h.o, h.n, (h.h ?? 0) / 2),
+      s = dot(f.n, g.n) < 0 ? -1 : 1;
+    if (f.kind === "flat" && g.kind === "flat") {
+      // already face to face: only the gap closes, and what was lined up stays so
+      const l = dot(sub(f.o, g.o), g.n);
+      if (dot(f.n, g.n) < -0.9999 && !f.beside)
+        return Mat.move(...g.n.map((x) => -x * l));
+      const at = f.c ?? f.o,
+        to = g.c ?? g.o;
+      return Mat.mul(
+        Mat.move(...sub(to, at)),
+        Mat.bring(
+          f.n,
+          g.n.map((x) => -x),
+          at
+        )
+      );
+    }
+    if (!f.n || !g.n || f.kind === "flat" || g.kind === "flat") return null;
+    const T = Mat.bring(
+        f.n,
+        g.n.map((x) => x * s),
+        mid(f)
+      ),
+      a = Shape.moved([f], T)[0],
+      d = sub(mid(a), mid(g));
+    if (!mesh(f, g)) return Mat.mul(Mat.move(...d.map((x) => -x)), T);
+    // beside it, on the side where it is now
+    const h = dot(d, g.n),
+      flat = add(d, g.n, -h),
+      l = hypot(...flat),
+      u = beside(l > 1e-3 ? flat.map((x) => x / l) : Shape.across(g.n), g.n),
+      m = Mat.mul(Mat.move(...u.map((x, k) => x * apartBy(f, g) - d[k])), T),
+      b = Shape.moved([f], m)[0];
+    return Mat.mul(Mat.turn(b.n, phase(b, g), b.o), m);
+  }
+  /**
+   * Which face of p goes to which of q, when those that were touched (names, or undefined) do not say it by
+   * themselves. The one touched on q counts most: a hole asks for the pin of its size, teeth ask for teeth,
+   * and on a flat face p stands with the side that already looks that way, so that it need not be turned over.
+   */
+  function pairOf(p, touchedP, q, touchedQ) {
+    const F = faces(p),
+      G = faces(q),
+      f0 = F.find((x) => x.name === touchedP),
+      g0 = G.find((x) => x.name === touchedQ),
+      go = (f, g) => fits(f, g) || mesh(f, g),
+      long = (f, g) => min(f.h ?? 0, g.h ?? 0) + (f.r ?? 0),
+      // the longest and widest fit of a list
+      best = (l) => l.sort((a, b) => long(...b) - long(...a))[0],
+      flats = (r, l) => l.map((f) => ({ ...f, c: middle(r, f) })),
+      // two flat faces, and whether they lie beside each other: then their middles meet
+      two = (f, g) => {
+        const [a, b] = [flats(p, [f])[0], flats(q, [g])[0]];
+        a.beside = !over(p, f, q, g);
+        // on something much larger there is no telling where: it goes to the place that was touched
+        const x = Shape.across(g.n),
+          y = cross(g.n, x),
+          [s, l] = [reach(p, f, x, y), reach(q, g, x, y)];
+        b.wide = l[2] - l[0] > 2 * (s[2] - s[0]) && l[3] - l[1] > 2 * (s[3] - s[1]); // prettier-ignore
+        return [a, b];
+      };
+    if (f0 && g0 && go(f0, g0)) return [f0, g0];
+    if (g0 && g0.kind !== "flat") {
+      const l = best(F.filter((f) => go(f, g0)).map((f) => [f, g0]));
+      if (l) return l;
+    }
+    if (g0?.kind === "flat") {
+      if (f0?.kind === "flat" && dot(f0.n, g0.n) < -0.999) return two(f0, g0); // prettier-ignore
+      const l = F.filter((f) => f.kind === "flat" && dot(f.n, g0.n) < -0.999);
+      if (l.length) {
+        // the outermost of them
+        const o = l.sort((a, b) => dot(a.o, g0.n) - dot(b.o, g0.n))[0];
+        return two(o, g0);
+      }
+    }
+    if (f0 && f0.kind !== "flat") {
+      const l = best(G.filter((g) => go(f0, g)).map((g) => [f0, g]));
+      if (l) return l;
+    }
+    const any = best(
+      F.flatMap((f) => G.filter((g) => go(f, g)).map((g) => [f, g]))
+    );
+    if (any) return any;
+    if (f0 && g0) return [f0, g0].map((x, i) => (x.kind === "flat" ? flats(i ? q : p, [x])[0] : x)); // prettier-ignore
+    return null;
+  }
+  /** the way along x, y or z that is nearest to u and square to n: two gears stand level or over each other */
+  function beside(u, n) {
+    let best = u,
+      most = 0;
+    for (let i = 0; i < 6; i++) {
+      const w = [0, 0, 0];
+      w[i % 3] = i < 3 ? 1 : -1;
+      const c = dot(u, w);
+      if (abs(dot(w, n)) < 1e-6 && c > most) (most = c), (best = w);
+    }
+    return best;
+  }
+  /**
+   * Everything that hangs together moved, each thing as little as can be, until face f of one part meets
+   * g of another and every joint there was still holds. How each part moves, by id; null when it cannot be.
+   */
+  function settle(d, a, f, b, g) {
+    const flat = f.kind === "flat" && g.kind === "flat";
+    if (!flat && !(f.kind === "round" && g.kind === "round")) return null;
+    const lumps = [],
+      lump = new Map(),
+      of = (id) => {
+        if (id == null) return null;
+        if (lump.has(id)) return lump.get(id);
+        const ids = stuck(d.joints, id),
+          ps = ids.map((i) => d.parts.find((p) => p.id === i)),
+          c = [0, 0, 0];
+        ps.forEach((p) =>
+          Mat.at(p.m, solid(p).c).forEach((x, k) => (c[k] += x / ps.length))
+        );
+        const L = { ids, c, m: Mat.id(), still: ps.some((p) => p.fixed) };
+        for (const i of ids) lump.set(i, L);
+        lumps.push(L);
+        return L;
+      },
+      A = of(a),
+      B = of(b),
+      rows = [],
+      teethOf = new Map(),
+      used = new Set();
+    if (A === B) return null;
+    // all that is reached from the two by joints
+    for (let i = 0; i < lumps.length; i++) {
+      if (lumps[i].still) continue;
+      for (const j of d.joints)
+        if (
+          !used.has(j) &&
+          j.kind !== "weld" &&
+          !j.off &&
+          (lumps[i].ids.includes(j.a) || lumps[i].ids.includes(j.b))
+        )
+          used.add(j), of(j.a), of(j.b);
+    }
+    const free = lumps.filter((l) => !l.still),
+      N = 6 * free.length,
+      R = 50; // a turn by one radian counts as this many mm
+    if (!N) return null;
+    const p = (L, v) => (L ? Mat.at(L.m, v) : v),
+      w = (L, v) => (L ? Mat.to(L.m, v) : v),
+      // one line of the sum: how much each lump's going and turning changes it
+      put = (list, off) => {
+        const r = new Float64Array(N + 1);
+        for (const [L, go, turn] of list) {
+          const i = 6 * free.indexOf(L);
+          if (i < 0) continue;
+          for (let k = 0; k < 3; k++)
+            (r[i + k] += go[k]), (r[i + 3 + k] += turn[k] / R);
+        }
+        r[N] = -off;
+        rows.push(r);
+      },
+      at = (L, v) => (L ? sub(v, Mat.at(L.m, L.c)) : v),
+      // points of two lumps kept together along n
+      point = (L, v, M, u, n, k = 1) =>
+        put(
+          [
+            [L, n.map((x) => x * k), cross(at(L, v), n).map((x) => x * k)],
+            [M, n.map((x) => -x * k), cross(at(M, u), n).map((x) => -x * k)],
+          ],
+          dot(sub(v, u), n) * k
+        ),
+      // ways of two lumps kept parallel: what is left of it is x cross y
+      way = (L, x, M, y, all) => {
+        const c = cross(x, y);
+        for (const n of all) {
+          // d(x cross y).n for a turn of x, and of y
+          const t = cross(x, cross(y, n)),
+            s = cross(y, cross(n, x));
+          put(
+            [
+              [L, [0, 0, 0], t.map((v) => v * R)],
+              [M, [0, 0, 0], s.map((v) => v * R)],
+            ],
+            dot(c, n) * R
+          );
+        }
+      },
+      E = [
+        [1, 0, 0],
+        [0, 1, 0],
+        [0, 0, 1],
+      ],
+      mid = (h) => (h.kind === "flat" ? (h.c ?? h.o) : add(h.o, h.n, h.h / 2)),
+      same = dot(f.n, g.n) * (flat ? -1 : 1) < 0 ? -1 : 1;
+    let off = Infinity;
+    for (let turn = 0; turn < 160; turn++) {
+      rows.length = 0;
+      for (const j of used) {
+        const [L, M] = [of(j.a), of(j.b)];
+        if (j.kind === "gears") {
+          // the middles go along; the place between them does not turn with either
+          if (!teethOf.has(j))
+            teethOf.set(
+              j,
+              toothed(
+                d.parts.find((p) => p.id === j.a),
+                d.parts.find((p) => p.id === j.b)
+              )
+            );
+          const h = teethOf.get(j);
+          if (!h) continue;
+          const now = (L, f) => ({ ...f, o: p(L, f.o), n: w(L, f.n) }),
+            { o, t } = pitch(now(L, h.g), now(M, h.f));
+          put(
+            [
+              [L, t, cross(at(L, o), t)],
+              [M, t.map((v) => -v), cross(at(M, o), t).map((v) => -v)],
+            ],
+            0
+          );
+          continue;
+        }
+        const n0 = unit(j.n ?? [0, 0, 1]),
+          x = j.o && p(L, j.o),
+          y = j.o && p(M, j.o),
+          n = w(L, n0),
+          s = Shape.across(n),
+          q = [s, cross(n, s)];
+        if (j.kind === "belt") {
+          put(
+            [
+              [L, [0, 0, 0], n.map((v) => v * j.ra)],
+              [M, [0, 0, 0], n.map((v) => -v * j.rb)],
+            ],
+            0
+          );
+          continue;
+        }
+        const slides = j.kind === "slide" || j.kind === "both";
+        for (const k of slides ? q : E) point(L, x, M, y, k);
+        if (j.kind === "slide")
+          for (const k of [n0, ...[Shape.across(n0)]])
+            way(L, w(L, k), M, w(M, k), E);
+        else if (j.kind !== "ball") way(L, n, M, w(M, n0), q);
+      }
+      // the new fit
+      const x = p(A, mid(f)),
+        y = p(B, mid(g)),
+        n = w(B, g.n),
+        s = Shape.across(n),
+        q = [s, cross(n, s)];
+      if (flat) point(A, x, B, y, n);
+      else for (const k of q) point(A, x, B, y, k);
+      way(
+        A,
+        w(A, f.n).map((v) => v * same * (flat ? -1 : 1)),
+        B,
+        n,
+        q
+      );
+      off = max(...rows.map((r) => abs(r[N])));
+      // where along the pin: its middle, if nothing speaks against it
+      if (turn < 100) {
+        if (flat) for (const k of q) point(A, x, B, y, k, 0.02);
+        else point(A, x, B, y, n, 0.02);
+      } else if (off < 1e-7) break;
+      const H = Array.from({ length: N }, (_, i) => {
+        const h = new Float64Array(N + 1);
+        for (const r of rows)
+          if (r[i]) for (let k = 0; k <= N; k++) h[k] += r[i] * r[k];
+        h[i] += off > 1 ? 1e-3 : 1e-9;
+        return h;
+      });
+      for (let i = 0; i < N; i++)
+        for (let k = i + 1; k < N; k++) {
+          const c = H[k][i] / H[i][i];
+          if (c) for (let l = i; l <= N; l++) H[k][l] -= c * H[i][l];
+        }
+      const z = new Float64Array(N);
+      for (let i = N - 1; i >= 0; i--) {
+        let v = H[i][N];
+        for (let k = i + 1; k < N; k++) v -= H[i][k] * z[k];
+        z[i] = v / H[i][i];
+      }
+      // never far in one go
+      let big = 0;
+      for (let i = 0; i < N; i += 6)
+        big = max(big, hypot(z[i + 3], z[i + 4], z[i + 5]) / R);
+      const k = big > 0.25 ? 0.25 / big : 1;
+      free.forEach((L, i) => {
+        const v = [0, 1, 2].map((h) => k * z[6 * i + h]),
+          r = [3, 4, 5].map((h) => (k * z[6 * i + h]) / R),
+          a = hypot(...r);
+        if (a > 1e-14)
+          L.m = Mat.mul(
+            Mat.turn(
+              r.map((h) => h / a),
+              a,
+              Mat.at(L.m, L.c)
+            ),
+            L.m
+          );
+        L.m = Mat.mul(Mat.move(...v), L.m);
+      });
+    }
+    if (!(off < 1e-3)) return null;
+    return new Map(free.flatMap((L) => L.ids.map((id) => [id, L.m])));
+  }
+  /** the middle of a flat face, by area */
+  function middle(p, f) {
+    const S = solid(p),
+      i = S.faces.findIndex((h) => h.name === f.name),
+      c = [0, 0, 0];
+    let A = 0;
+    for (const w of S.skin) {
+      if (w.f !== i) continue;
+      const q = w.p.map((v) => Mat.at(p.m, v));
+      for (let k = 2; k < q.length; k++) {
+        const a = hypot(...cross(sub(q[k - 1], q[0]), sub(q[k], q[0])));
+        A += a;
+        for (let h = 0; h < 3; h++)
+          c[h] += (a * (q[0][h] + q[k - 1][h] + q[k][h])) / 3;
+      }
+    }
+    return A ? c.map((x) => x / A) : f.o;
+  }
+  /** how far a flat face reaches along two ways in its plane: [x0, y0, x1, y1] */
+  function reach(part, face, x, y) {
+    const S = solid(part),
+      i = S.faces.findIndex((h) => h.name === face.name),
+      b = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const w of S.skin)
+      if (w.f === i)
+        for (const v of w.p) {
+          const a = Mat.at(part.m, v),
+            u = [dot(a, x), dot(a, y)];
+          b[0] = min(b[0], u[0]);
+          b[1] = min(b[1], u[1]);
+          b[2] = max(b[2], u[0]);
+          b[3] = max(b[3], u[1]);
+        }
+    return b;
+  }
   /** do two flat faces lie over each other? judged by their corners' extents in the plane */
   function over(p, f, q, g) {
     const x = Shape.across(g.n),
       y = cross(g.n, x),
-      size = (part, face) => {
-        const S = solid(part),
-          i = S.faces.findIndex((h) => h.name === face.name),
-          b = [Infinity, Infinity, -Infinity, -Infinity];
-        for (const w of S.skin)
-          if (w.f === i)
-            for (const v of w.p) {
-              const a = Mat.at(part.m, v),
-                u = [dot(a, x), dot(a, y)];
-              b[0] = min(b[0], u[0]);
-              b[1] = min(b[1], u[1]);
-              b[2] = max(b[2], u[0]);
-              b[3] = max(b[3], u[1]);
-            }
-        return b;
-      },
-      a = size(p, f),
-      b = size(q, g);
+      a = reach(p, f, x, y),
+      b = reach(q, g, x, y);
     return (
       min(a[2], b[2]) - max(a[0], b[0]) > 0.5 &&
       min(a[3], b[3]) - max(a[1], b[1]) > 0.5
@@ -360,6 +738,53 @@ const Machine = (() => {
       }
     }
     return out;
+  }
+  /** what a belt over two parts runs on: the widest rims whose axes lie side by side, or null */
+  function belt(p, q) {
+    const rims = (r) => faces(r).filter((f) => f.kind === "round" && f.out),
+      list = rims(p).flatMap((f) =>
+        rims(q)
+          .filter(
+            (g) =>
+              abs(dot(f.n, g.n)) > 0.9999 &&
+              hypot(...line(f, g)) > f.r + g.r &&
+              abs(dot(sub(add(f.o, f.n, f.h / 2), add(g.o, g.n, g.h / 2)), g.n)) < 3 // prettier-ignore
+          )
+          .map((g) => ({ f, g }))
+      );
+    if (!list.length) return null;
+    const { f, g } = list.sort((a, b) => b.f.r + b.g.r - a.f.r - a.g.r)[0],
+      n = f.n;
+    return {
+      kind: "belt",
+      a: p.id,
+      b: q.id,
+      o: add(f.o, f.n, f.h / 2),
+      ob: add(g.o, g.n, g.h / 2),
+      n,
+      ra: f.r,
+      rb: g.r,
+      w: neat(min(f.h, g.h) * 0.8),
+    };
+  }
+  /** a belt's own solid, its first wheel at 0, the second at d along x, both turning about z */
+  function band({ ra, rb, w }, d) {
+    const t = max(0.8, w * 0.12),
+      loop = (e) => {
+        const [r, s] = [ra + e, rb + e],
+          a = acos((r - s) / d),
+          out = [];
+        for (let i = 0; i <= 24; i++) {
+          const u = -a + (2 * a * i) / 24;
+          out.push([d + s * Math.cos(u), s * Math.sin(u)]);
+        }
+        for (let i = 0; i <= 24; i++) {
+          const u = a + ((2 * PI - 2 * a) * i) / 24;
+          out.push([r * Math.cos(u), r * Math.sin(u)]);
+        }
+        return out;
+      };
+    return { t, pts: [loop(t), loop(0.05)] };
   }
   /** where two gears' pitch circles touch, and which way the teeth go there */
   function pitch(g, f) {
@@ -487,21 +912,31 @@ const Machine = (() => {
   }
   /** ["x", 90] or [["x", 90], ["z", 45]] */
   const turns = (t) => (!t ? [] : typeof t[1] === "number" ? [t] : t);
+  /** the teeth of a and b that are nearest to meshing, and how far off they are */
+  function toothed(a, b) {
+    return faces(a)
+      .flatMap((g) => faces(b).map((f) => [f, g]))
+      .filter(([f, g]) => mesh(f, g) && abs(par(f.n, g.n)) > 0.999)
+      .map(([f, g]) => ({
+        f,
+        g,
+        off: abs(hypot(...line(f, g)) - apartBy(f, g)) - min(0, lap(f, g)),
+      }))
+      .sort((x, y) => x.off - y.off)[0];
+  }
+  /** where two gears touch: between their middles, wherever those now are, and never carried round by either */
+  function touching(j, parts) {
+    const [a, b] = [j.a, j.b].map((id) => parts.find((p) => p.id === id)),
+      best = a && b && toothed(a, b);
+    return best && best.off < 0.3 ? pitch(best.g, best.f) : null;
+  }
   /** two gears of a recipe: b is turned until its teeth lie in a's gaps */
   function teeth(j, parts) {
     const [a, b] = [j.a, j.b].map((id) => parts.find((p) => p.id === id)),
-      pairs = faces(a)
-        .flatMap((g) => faces(b).map((f) => [f, g]))
-        .filter(([f, g]) => mesh(f, g) && abs(par(f.n, g.n)) > 0.999)
-        .map(([f, g]) => ({
-          f,
-          g,
-          off: abs(hypot(...line(f, g)) - apartBy(f, g)) - min(0, lap(f, g)),
-        }))
-        .sort((x, y) => x.off - y.off);
-    if (!pairs.length)
+      best = toothed(a, b);
+    if (!best)
       throw new Error(`${a.name} and ${b.name} have no teeth that fit`);
-    const { f, g, off } = pairs[0];
+    const { f, g, off } = best;
     if (off > 0.3)
       throw new Error(
         `${a.name} and ${b.name} are ${off.toFixed(1)} mm from meshing`
@@ -655,6 +1090,8 @@ const Machine = (() => {
         const k = sub(h.o, o);
         return abs(dot(unit(h.n), n)) > 0.9999 && hypot(...cross(k, n)) < 0.05;
       };
+    for (const j of js)
+      if (j.kind === "gears" && !j.off) Object.assign(j, touching(j, d.parts));
     for (const j of js) {
       if (
         (j.kind !== "gears" && j.kind !== "belt") ||
@@ -718,7 +1155,17 @@ const Machine = (() => {
     return [...s];
   }
   return {
+    meet,
+    pairOf,
+    settle,
+    middle,
+    belt,
+    band,
+    fits,
+    mesh,
     STUFF,
+    REAL,
+    lathe,
     JOINTS,
     solid,
     faces,
@@ -728,6 +1175,7 @@ const Machine = (() => {
     joints,
     free,
     phase,
+    touching,
     drill,
     clash,
     read,

@@ -2317,7 +2317,12 @@ function circuitPanel(section, para) {
     return true;
   }
   if (chosen.length > 1) {
-    const c = section(`${chosen.length} parts`);
+    // a robot stands on the sheet with all its pieces chosen: its program is what one wants next
+    const brain = chosen.find((o) => o.type === "brain"),
+      whole = brain && Robots.robotOf(brain)?.comps.length === chosen.length;
+    const c = section(whole ? "Robot" : `${chosen.length} parts`);
+    if (brain) button(c, "Program", () => RobotEdit.open(brain), true);
+    if (whole) c.append(document.createElement("br"));
     const name = document.createElement("input");
     name.type = "text";
     name.placeholder = "name of the chip";

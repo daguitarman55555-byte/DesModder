@@ -498,6 +498,28 @@
       this.b.push(p);
       return p;
     },
+    /**
+     * The first body sets the picture: a star with room for its planets, a planet with room for its moons,
+     * and a clock at which one round in the middle of it takes about a quarter of a minute.
+     */
+    suit(t) {
+      if (this.b.length || this.disks.length) return;
+      const v = t.kind === "star" ? 640 * t.R : Math.max(170 * t.R, 3e7);
+      this.glide = Math.max(1e4, v);
+      this.o.warp = 2 * (v / 1.1e9) ** 1.5 * Math.sqrt(5.97e24 / t.m);
+    },
+    /** the wheel: this place is as wide as the way between the stars, so it zooms by itself first */
+    zoom(f) {
+      const v = Math.max(3e7, Math.min(Math.max(3e13, this.view), (this.glide ?? this.view) * f)); // prettier-ignore
+      if (Math.abs(v / this.view - 1) < 1e-3) return false;
+      this.glide = null;
+      this.view = v;
+      return true;
+    },
+    fit() {
+      const far = Math.max(...this.b.map((p) => Math.max(Math.abs(p.x), 1.8 * Math.abs(p.y)) + p.R)); // prettier-ignore
+      if (far > 0 && isFinite(far)) this.glide = 2.4 * far;
+    },
     circular(p, A, sign = 1) {
       // a circular two-body orbit about A; A is nudged so the pair's momentum is unchanged
       if (!A) return;
@@ -539,6 +561,7 @@
         [vx, vy] = dragged ? this.dragVel(dx, dy) : [0, 0],
         base = A ? [A.vx, A.vy] : [0, 0];
       if (T[k]) {
+        this.suit(T[k]);
         const p = this.add(k, x, y, base[0] + vx, base[1] + vy);
         if (!dragged && this.o.auto) this.circular(p, A);
       } else if (k === "craft") {
@@ -2924,5 +2947,6 @@
   ];
   /** a part's colour, for the list of parts */
   SP.look = (k) => T[k]?.col;
+  SP.sizeOf = (k) => T[k]?.R;
   SB.space = SP;
 })();

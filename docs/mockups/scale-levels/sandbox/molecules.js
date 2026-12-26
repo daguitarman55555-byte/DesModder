@@ -2259,5 +2259,6 @@
   ];
   /** a part's colour, for the list of parts */
   MO.look = (k) => AT[MOL[k]?.at[0][0]]?.col;
+  MO.sizeOf = (k) => 0.5e-9 * AT[MOL[k]?.at[0][0]]?.s;
   SB.molecules = MO;
 })();

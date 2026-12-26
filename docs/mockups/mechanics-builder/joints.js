@@ -74,7 +74,9 @@ window.Joints = (() => {
         nearest(at, (p) => p.type === "gears" && ok(p), 70) ??
         nearest(at, (p) => HANGS.includes(p.type) && ok(p), 60) ??
         cartAt(at) ??
-        nearest(at, (p) => p.type === "cart", 140);
+        nearest(at, (p) => p.type === "cart", 140) ??
+        // where one points is where the bob goes, a rod's length away
+        nearest(at, (p) => HANGS.includes(p.type) && ok(p), 220);
       if (!host) return null;
       if (host.type === "cart") return mounted(host, onCart(host, at));
       if (host.type !== "gears") return mounted(host);

@@ -207,8 +207,31 @@ const RobotEdit = (() => {
     byLine = new Map(),
     slotted = null;
   const text = () => Robots.codeOf(of);
+  // Esc puts the program away, as every other menu; from a box one is typing in, first the box
+  addEventListener(
+    "keydown",
+    (e) => {
+      if (e.key !== "Escape" || !of || e.target.closest?.(".pick-list")) return;
+      e.stopImmediatePropagation();
+      if (e.target.closest?.("#rbEd input, #rbEd textarea")) e.target.blur();
+      else close();
+    },
+    true
+  );
+  /** something else was chosen on the sheet: its values are wanted, not this program */
+  let had = null; // the body that was chosen when the program was opened
+  const left = () => {
+    if (selected !== had) {
+      had = selected;
+      if (selected) return true;
+    }
+    if (!ckt.sel.size) return false;
+    const mine = Robots.robotOf(of)?.comps ?? [of];
+    return !mine.some((c) => ckt.sel.has(c.id));
+  };
   function open(c) {
     of = c;
+    had = selected;
     title.textContent =
       c.type === "mcu" ? "Small computer: program" : "Robot: program";
     home.style.display = c.type === "mcu" ? "none" : "";
@@ -1332,6 +1355,7 @@ const RobotEdit = (() => {
       if (!again) return close();
       of = again;
     }
+    if (left()) return close();
     const busy =
       ed.contains(document.activeElement) &&
       document.activeElement.matches("input,textarea,select");

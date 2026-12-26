@@ -1185,9 +1185,9 @@ const Motion = (() => {
     }
     /**
      * With one freedom, everything moves with one angle θ. If a unit push on it gives it 1/I(θ), then I(θ) is
-     * the inertia the whole machine shows there. Also V(θ), the height energy. Turned by hand once round.
+     * the inertia the whole machine shows there. Also V(θ), the height energy. Turned by hand, once round or `turns` times.
      */
-    function byHand(id, many = 96, what = "r", f) {
+    function byHand(id, many = 96, what = "r", f, turns = 1) {
       const a = axisOf.get(id),
         d = a?.[what];
       if (!d) return null;
@@ -1197,7 +1197,7 @@ const Motion = (() => {
         out = [];
       u.fill(0);
       for (let k = 0; k <= many; k++) {
-        const th = q0[d.q] + (2 * PI * k) / many;
+        const th = q0[d.q] + (2 * PI * turns * k) / many;
         // the crank is led there, the rest follows
         for (let t = 0; t < 40; t++) {
           const P = pose(q, u);
@@ -1298,6 +1298,18 @@ const Motion = (() => {
         g0.Vc = (g0.area * stroke) / ((g0.squeeze ?? 9) - 1);
         g0.start = reading(pose(q, u), q, g0.crank, "r").x;
         g0.th0 += g0.start;
+        // an engine on its own that is started while its piston rises begins with an open valve: squeezed
+        // at once, it would kick back. At the very top it begins with the fire
+        const before =
+          ((((g0.th0 - g0.start) * g0.dir) % (2 * PI)) + 2 * PI) % (2 * PI);
+        if (
+          g0.phase === 0 &&
+          jointOf.get(d.id).gas.phase === undefined &&
+          drives.filter((e) => e.kind === "gas").length === 1 &&
+          before > 1e-6 &&
+          before < PI
+        )
+          g0.th0 += 2 * PI;
       }
     return {
       q,

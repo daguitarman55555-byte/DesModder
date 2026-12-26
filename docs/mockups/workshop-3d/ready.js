@@ -659,19 +659,30 @@ const Ready = (() => {
       by = {};
     for (const k of keys)
       for (const w of (best.p[5][k] ?? "").split(" ")) by[w] = k;
-    const loose = [];
+    const loose = [],
+      num = (x) => /^[\d.]/.test(x ?? ""),
+      // "bore 20 high 69", where "20 bore 69 high" is said the other way round
+      first = t[t.findIndex(num) - 1],
+      own = `${best.id} ${best.p[1].toLowerCase()}`.split(/[^a-z]+/),
+      ahead = num(t.at(-1)) && by[first] && !own.includes(first);
     t.forEach((x, i) => {
-      if (!/^[\d.]/.test(x)) return;
+      if (!num(x)) return;
       // a number belongs to the word after it, or else to the one before
-      const k =
-        by[t[i + 1]] ??
-        (/^[\d.]/.test(t[i - 2] ?? "") ? undefined : by[t[i - 1]]);
+      const k = ahead
+        ? by[t[i - 1]]
+        : (by[t[i + 1]] ?? (num(t[i - 2]) ? undefined : by[t[i - 1]]));
       if (k && !(k in names)) names[k] = +x;
       else loose.push(+x);
     });
     for (const k of keys)
       if (!(k in names) && loose.length) names[k] = loose.shift();
-    return { id: best.id, ...make(best.id, names) };
+    // "oak plate 400 long": what it is made of may be said too
+    const list = typeof Machine === "undefined" ? {} : Machine.STUFF,
+      said = t.join(" "),
+      stuff = Object.keys(list)
+        .filter((k) => new RegExp(`(^| )${k}( |$)`).test(said))
+        .sort((a, b) => b.length - a.length)[0];
+    return { id: best.id, ...make(best.id, names), ...(stuff && { stuff }) };
   }
   return { make, words, NAMES, L };
 })();

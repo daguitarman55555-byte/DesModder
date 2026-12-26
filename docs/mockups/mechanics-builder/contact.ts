@@ -1033,16 +1033,17 @@ export function dryNumbers(
   return out;
 }
 
-/** Adds the air's drag to `rest`; returns the power it takes. */
+/** Adds the air's drag to `rest`; returns the power that turns to heat and the power the wind puts in. */
 export function airTerms<T>(
   A: Ar<T>,
   air: AirSpec[],
   vals: ArrayLike<T>,
   w: ArrayLike<T>,
   rest: T[] | null
-): T {
+): [T, T] {
   const zero = A.c(0);
-  let lost = zero;
+  let lost = zero,
+    given = zero;
   let at = 0;
   for (const s of air) {
     let vx = zero,
@@ -1058,8 +1059,9 @@ export function airTerms<T>(
       k = A.add(A.c(on * s.lin), A.mul(A.c(on * s.quad), sp)),
       fx = A.mul(k, rx),
       fy = A.mul(k, ry);
-    // against a wind this can be negative: the wind does work on the body
-    lost = A.add(lost, A.add(A.mul(fx, vx), A.mul(fy, vy)));
+    // what is rubbed through the air turns to heat; the work of the wind itself is put in from outside
+    lost = A.add(lost, A.add(A.mul(fx, rx), A.mul(fy, ry)));
+    given = A.sub(given, A.add(A.mul(fx, A.sub(vx, rx)), A.mul(fy, A.sub(vy, ry)))); // prettier-ignore
     if (rest)
       s.deps.forEach((j, i) => {
         rest[j] = A.add(
@@ -1069,5 +1071,5 @@ export function airTerms<T>(
       });
     at += 2 * s.deps.length;
   }
-  return lost;
+  return [lost, given];
 }
