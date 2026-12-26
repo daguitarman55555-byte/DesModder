@@ -22,7 +22,8 @@ const server = http.createServer((q, a) => {
 (async () => {
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const browser = await puppeteer.launch({
-      headless: true,
+      // the kind without any window: with the screen off, the other one films 5 pictures a second
+      headless: "shell",
       args: ["--use-angle=d3d11", "--autoplay-policy=no-user-gesture-required"],
       defaultViewport: { width: 1600, height: 900 },
     }),

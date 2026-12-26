@@ -314,15 +314,15 @@ async function film(page, out, { fps = 15, faster = 2, crf = 26 } = {}) {
   const ffmpeg = execFileSync("python", ["-c", "import imageio_ffmpeg as f;print(f.get_ffmpeg_exe())"]).toString().trim(), // prettier-ignore
     p = spawn(ffmpeg, ["-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", String(fps * faster), "-c:v", "mjpeg", "-i", "-", "-vf", "scale=1600:900:flags=lanczos", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", String(crf), "-preset", "veryfast", "-movflags", "+faststart", out], { stdio: ["pipe", "inherit", "inherit"] }), // prettier-ignore
     c = await page.createCDPSession();
-  let last = null,
+  // a page that stands still sends no picture of its own. Taken before the film begins: during it, the
+  // whole page would go slow from then on
+  let last = Buffer.from(await page.screenshot({ type: "jpeg", quality: 88 })),
     n = 0;
   c.on("Page.screencastFrame", ({ data, sessionId }) => {
     last = Buffer.from(data, "base64");
     c.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
   });
   await c.send("Page.startScreencast", { format: "jpeg", quality: 88, everyNthFrame: 2 }); // prettier-ignore
-  // a page that stands still sends no picture of its own
-  last ??= Buffer.from(await page.screenshot({ type: "jpeg", quality: 88 }));
   const t0 = Date.now(),
     beat = setInterval(() => {
       while (n < ((Date.now() - t0) / 1000) * fps) {
