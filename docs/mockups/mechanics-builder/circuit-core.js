@@ -1517,6 +1517,8 @@ const Circuit = (() => {
       for (const I of this.islands) {
         const n = I.nets.length;
         I.comps = [...I.comps];
+        // those that carry a current
+        I.felt = I.comps.filter((c) => c.type !== "label" && !HEAT.has(c.type));
         I.n = n;
         I.M = new Sparse(n);
         I.ready = false; // has M been factored, and could it be?
@@ -1930,54 +1932,56 @@ const Circuit = (() => {
         const n = I.n,
           M = I.M,
           x = I.x;
+        const V = this.V,
+          at = this.where,
+          { nets } = I;
+        let mats = true;
+        const G = (a, b, g, s) => {
+          // a branch from net a to net b carrying g(Va − Vb) + s
+          // a part can stand in two islands: only the pins in this one count here
+          const i = a && nets[at[a]] === a ? at[a] : -1,
+            j = b && nets[at[b]] === b ? at[b] : -1;
+          if (mats) {
+            if (i >= 0) M.a[i] += g;
+            if (j >= 0) M.a[j] += g;
+            if (i >= 0 && j >= 0) {
+              M.add(i, j, -g);
+              M.add(j, i, -g);
+            } else if (i >= 0) M.s[i] += g;
+            else if (j >= 0) M.s[j] += g;
+          }
+          if (i >= 0) x[i] -= s;
+          if (j >= 0) x[j] += s;
+        };
+        const here = (k) => k && nets[at[k]] === k,
+          /** what the voltage from c to d puts into the row of net r */
+          steer = (r, c, d, C, D, g) => {
+            if (!here(r)) return;
+            const k = at[r];
+            if (C) M.add(k, at[c], g);
+            if (D) M.add(k, at[d], -g);
+            // seen from both ends alike, a common voltage steers nothing
+            if (C !== D) M.s[k] += C ? g : -g;
+          },
+          // a current gm(Vc − Vd) from a to b
+          GM = (a, b, c, d, gm) => {
+            const C = here(c),
+              D = here(d);
+            steer(a, c, d, C, D, gm);
+            steer(b, c, d, C, D, -gm);
+          };
         for (let it = 0; it < 60; it++) {
           // a try squares what is left of the error, so one that has not come to rest after a few
           // only shakes in the last figures (a circuit tied to no ground does, by some nV)
           const near = it < 6 ? 1e-9 : 1e-7;
           work.tries++;
           x.fill(0);
-          const mats = I.dirty || I.live || I.tri || I.dh !== dh;
+          mats = I.dirty || I.live || I.tri || I.dh !== dh;
           if (mats) M.clear();
-          const V = this.V,
-            at = this.where;
-          const G = (a, b, g, s) => {
-            // a branch from net a to net b carrying g(Va − Vb) + s
-            // a part can stand in two islands: only the pins in this one count here
-            const i = a && I.nets[at[a]] === a ? at[a] : -1,
-              j = b && I.nets[at[b]] === b ? at[b] : -1;
-            if (mats) {
-              if (i >= 0) M.a[i] += g;
-              if (j >= 0) M.a[j] += g;
-              if (i >= 0 && j >= 0) {
-                M.add(i, j, -g);
-                M.add(j, i, -g);
-              } else if (i >= 0) M.s[i] += g;
-              else if (j >= 0) M.s[j] += g;
-            }
-            if (i >= 0) x[i] -= s;
-            if (j >= 0) x[j] += s;
-          };
-          // a current gm(Vc − Vd) from a to b
-          const here = (k) => k && I.nets[at[k]] === k,
-            GM = (a, b, c, d, gm) => {
-              const C = here(c),
-                D = here(d);
-              for (const [r, g] of [
-                [a, gm],
-                [b, -gm],
-              ]) {
-                if (!here(r)) continue;
-                if (C) M.add(at[r], at[c], g);
-                if (D) M.add(at[r], at[d], -g);
-                // seen from both ends alike, a common voltage steers nothing
-                if (C !== D) M.s[at[r]] += C ? g : -g;
-              }
-            };
           let still = true;
-          for (const c of I.comps) {
+          for (const c of I.felt) {
             const S = c.S,
               [a, b, e] = c.n;
-            if (c.type === "label" || HEAT.has(c.type)) continue;
             if (c.type === "spike") {
               G(a, 0, 1e-9, -(S.I ?? 0));
               continue;

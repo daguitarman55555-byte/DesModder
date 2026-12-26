@@ -232,25 +232,48 @@ const tap = (clock) => {
       clearCircuit();
       playing = false;
       await new Promise((r) => setTimeout(r, 100));
+      // the thread that finds the tones has started when it has found some
+      await new Promise((r) => {
+        const { Al } = STUFF;
+        if (Acoustics.ready({ kind: "ball", size: [1, 1, 1] }, Acoustics.stuff(Al, "Al"), r)) r(); // prettier-ignore
+      });
       const mute = [],
         said = new Map(),
         strike = Acoustics.hit;
       let n = 0,
         got;
-      Acoustics.hit = (o) => (got = strike(o));
+      let now;
+      // each sound counts for its own material only, however late it comes
+      Acoustics.hit = (o) => {
+        const h = strike(o);
+        if (o.one.key === now) got = h;
+        return h;
+      };
+      // the first tap on a new shape is heard when its tones are found, in another thread
+      const told = async (before) => {
+        const end = performance.now() + 1500;
+        while (
+          (LabSound.state.calls === before ||
+            (now && !got && !Sounds.stuffOf(c).soft)) &&
+          performance.now() < end
+        )
+          await new Promise((r) => setTimeout(r, 4));
+      };
       const c = addPart("ball", { mat: "steel", props: { R: 0.15 } });
       for (const k of Object.keys(STUFF)) {
-        c.mat = k;
+        c.mat = now = k;
         got = null;
         const before = LabSound.state.calls;
         Sounds.hear(c.id);
+        await told(before);
         n++;
-        if (LabSound.state.calls === before) mute.push(k);
+        if (LabSound.state.calls === before || (!got && !Sounds.stuffOf(c).soft)) mute.push(k); // prettier-ignore
         const key = got ? [got.tau, got.p, got.grit, ...got.ring.flatMap((r) => [r.f, r.die])].map((x) => x.toPrecision(4)).join() : null; // prettier-ignore
         if (key) said.set(key, [...(said.get(key) ?? []), k]);
         await new Promise((r) => setTimeout(r, 70));
       }
       Acoustics.hit = strike;
+      now = null;
       const twins = [...said.values()].filter((l) => l.length > 1),
         parts_ = [];
       let m = 0;
@@ -264,6 +287,7 @@ const tap = (clock) => {
         }
         const before = LabSound.state.calls;
         Sounds.hear(id);
+        await told(before);
         m++;
         if (LabSound.state.calls === before) parts_.push(k);
         ckt.comps = ckt.comps.filter((x) => x.id !== id);

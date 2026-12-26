@@ -303,6 +303,12 @@ var Burn = (() => {
 
   // ------------------------------------------------------------ the blast
   const CELLS = 240;
+  // of shell j, in units of the cell: its volume · 3/4π, and its inner face / 4π
+  const SHELL = Float64Array.from(
+      { length: CELLS },
+      (_, j) => (j + 1) ** 3 - j ** 3
+    ),
+    FACE = Float64Array.from({ length: CELLS + 1 }, (_, j) => j ** 2);
   /**
    * A ball of gas of radius a in air, as waves going out from its centre. The gas is either
    * already squeezed (P, T: a vessel that gave way) or it burns: a flame that eats its way at
@@ -410,7 +416,7 @@ var Burn = (() => {
           (this.E[i] +
             this.fuel[i] * this.q -
             this.air.P / (this.air.gam - 1)) *
-          ((i + 1) ** 3 - i ** 3);
+          SHELL[i];
       return ((s * 4) / 3) * Math.PI * this.dr ** 3;
     }
     step(most) {
@@ -441,52 +447,68 @@ var Burn = (() => {
         for (let i = 0, e = Math.min(n, m + 1); i < e; i++) {
           const l = i ? v[i] - v[i - 1] : k === 1 ? 2 * v[0] : 0,
             r = i < n - 1 ? v[i + 1] - v[i] : 0;
-          o[i] =
-            l * r > 0
-              ? Math.sign(l) *
-                Math.min(2 * Math.abs(l), 2 * Math.abs(r), Math.abs(l + r) / 2)
-              : 0;
+          if (l * r > 0) {
+            const mid = (l + r) / 2;
+            o[i] = l > 0 ? Math.min(2 * l, 2 * r, mid) : Math.max(2 * l, 2 * r, mid); // prettier-ignore
+          } else o[i] = 0;
         }
       }
-      const side = (i, s, o) => {
-        const h = (0.5 * dt) / dr,
-          R = rho[i],
+      const [sR, sU, sP, sK, sF] = sl,
+        h2 = (0.5 * dt) / dr,
+        half = 0.5 * dt;
+      /** both faces of cell i, half a step on: the inner one in `a`, the outer one in `z` */
+      const faces = (i, a, z) => {
+        const R = rho[i],
           U = u[i],
           P = p[i],
-          g = 1 + 1 / K[i],
-          a = sl[0][i],
-          b = sl[1][i],
-          c = sl[2][i],
-          d = sl[3][i],
-          f = sl[4][i],
-          geo = (2 * U) / ((i + 0.5) * dr);
-        o[0] = R + 0.5 * s * a - h * (U * a + R * b) - 0.5 * dt * R * geo;
-        o[1] = U + 0.5 * s * b - h * (U * b + c / R);
-        o[2] =
-          P + 0.5 * s * c - h * (U * c + g * P * b) - 0.5 * dt * g * P * geo;
-        o[3] = K[i] + 0.5 * s * d - h * U * d;
-        o[4] =
-          fuel[i] +
-          0.5 * s * f -
-          h * (U * f + fuel[i] * b) -
-          0.5 * dt * fuel[i] * geo;
-        if (!(o[0] > 1e-6) || !(o[2] > 1)) {
-          o[0] = R;
-          o[1] = U;
-          o[2] = P;
-          o[3] = K[i];
-          o[4] = fuel[i];
+          k = K[i],
+          f = fuel[i],
+          g = 1 + 1 / k,
+          dR = sR[i],
+          dU = sU[i],
+          dP = sP[i],
+          dK = sK[i],
+          dF = sF[i],
+          geo = (2 * U) / ((i + 0.5) * dr),
+          // what the half step takes off, the same at both faces
+          tR = h2 * (U * dR + R * dU),
+          gR = half * R * geo,
+          tU = h2 * (U * dU + dP / R),
+          tP = h2 * (U * dP + g * P * dU),
+          gP = half * g * P * geo,
+          tK = h2 * U * dK,
+          tF = h2 * (U * dF + f * dU),
+          gF = half * f * geo;
+        for (let q = 0; q < 2; q++) {
+          const o = q ? z : a,
+            s = q ? 0.5 : -0.5,
+            r = R + s * dR - tR - gR,
+            e = P + s * dP - tP - gP;
+          if (r > 1e-6 && e > 1) {
+            o[0] = r;
+            o[1] = U + s * dU - tU;
+            o[2] = e;
+            o[3] = k + s * dK - tK;
+            o[4] = Math.max(0, f + s * dF - tF - gF);
+          } else {
+            o[0] = R;
+            o[1] = U;
+            o[2] = P;
+            o[3] = k;
+            o[4] = Math.max(0, f);
+          }
         }
-        o[4] = Math.max(0, o[4]);
       };
-      const L = (this.L ??= new Float64Array(5)),
+      const none = (this.none ??= new Float64Array(5)),
         Rr = (this.R ??= new Float64Array(5)),
         [F0, F1, F2, F3, F4] = F;
       F[1][0] = p[0];
       F[0][0] = F[2][0] = F[4][0] = S[0] = 0;
+      let L = (this.L ??= new Float64Array(5)),
+        next = (this.N ??= new Float64Array(5));
+      faces(0, none, L);
       for (let i = 1; i <= m; i++) {
-        side(i - 1, 1, L);
-        if (i < n) side(i, -1, Rr);
+        if (i < n) faces(i, Rr, next);
         else for (let k = 0; k < 5; k++) Rr[k] = L[k];
         // the three waves that leave the seam (HLLC; Toro)
         const r1 = L[0],
@@ -535,11 +557,12 @@ var Burn = (() => {
         // 1/(γ − 1) rides with the gas, so a seam between two gases makes no false waves (Abgrall)
         F3[i] = extra ? (one ? k1 : k2) : U > 0 ? k1 : k2;
         S[i] = extra ? sm : U;
+        [L, next] = [next, L];
       }
       for (let i = 0; i < m; i++) {
-        const a = i ** 2,
-          b = (i + 1) ** 2,
-          v = ((i + 1) ** 3 - i ** 3) / 3,
+        const a = FACE[i],
+          b = FACE[i + 1],
+          v = SHELL[i] / 3,
           h = dt / dr / v;
         rho[i] = Math.max(1e-6, rho[i] - h * (b * F0[i + 1] - a * F0[i]));
         mom[i] += -h * (b * F1[i + 1] - a * F1[i]) + h * (b - a) * p[i];
@@ -579,7 +602,7 @@ var Burn = (() => {
             );
             fuel[j] -= burnt;
           }
-          left += fuel[j] * ((j + 1) ** 3 - j ** 3);
+          left += fuel[j] * SHELL[j];
         }
         if (left < 1e-9 * rho[0] * n) this.rf = Infinity;
       }

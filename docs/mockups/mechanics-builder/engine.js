@@ -7396,35 +7396,55 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         Gy[deps[m2]] += xy * dx + yy * dy;
       }
     };
-    const fieldAt = (i, q) => {
-      const o = bodyOut,
-        a2 = bodyAt[i];
-      let bx = 0,
-        by = 0;
-      Gx.fill(0);
-      Gy.fill(0);
+    const feels = body.map((b, i) =>
+        body.flatMap((s, j) =>
+          j === i || !s.mu || (s.paired && b.paired) ? [] : [j]
+        )
+      ),
+      cosAt = new Float64Array(body.length),
+      sinAt = new Float64Array(body.length);
+    const point = (q) => {
       for (let j = 0; j < body.length; j++) {
         const s = body[j];
-        if (j === i || !s.mu || (s.paired && body[i].paired)) continue;
+        if (!s.mu) continue;
         let th = 0;
         for (const k of s.ang) th += q[k];
-        const c = 1e-7 * s.mu,
-          mx = c * Math.cos(th),
-          my = c * Math.sin(th),
+        cosAt[j] = Math.cos(th);
+        sinAt[j] = Math.sin(th);
+      }
+    };
+    let fx = 0,
+      fy = 0;
+    const fieldAt = (i, slopes) => {
+      const o = bodyOut,
+        a2 = bodyAt[i],
+        mine = body[i].deps;
+      let bx = 0,
+        by = 0;
+      if (slopes) {
+        Gx.fill(0);
+        Gy.fill(0);
+      }
+      for (const j of feels[i]) {
+        const s = body[j],
+          c = 1e-7 * s.mu,
+          mx = c * cosAt[j],
+          my = c * sinAt[j],
           b = bodyAt[j],
           x = o[a2] - o[b],
           y = o[a2 + 1] - o[b + 1],
           r2 = x * x + y * y + 1e-8,
           r3 = r2 * Math.sqrt(r2),
           u = 3 / (r2 * r3),
-          md = mx * x + my * y,
-          k5 = (5 * md) / r2;
+          md = mx * x + my * y;
         bx += u * x * md - mx / r3;
         by += u * y * md - my / r3;
-        const xx = u * (md + 2 * x * mx - k5 * x * x),
+        if (!slopes) continue;
+        const k5 = (5 * md) / r2,
+          xx = u * (md + 2 * x * mx - k5 * x * x),
           xy = u * (x * my + y * mx - k5 * x * y),
           yy = u * (md + 2 * y * my - k5 * y * y);
-        move(a2, body[i].deps, xx, xy, yy);
+        move(a2, mine, xx, xy, yy);
         move(b, s.deps, -xx, -xy, -yy);
         const mt = my * x - mx * y;
         for (const k of s.ang) {
@@ -7432,21 +7452,24 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
           Gy[k] += -u * y * mt - mx / r3;
         }
       }
-      return [bx, by];
+      fx = bx;
+      fy = by;
     };
     const bodies = (q, w, g) => {
       let U = 0,
         lost = 0;
       bodyFn(q, q, p, bodyOut);
+      point(q);
       body.forEach((s, i) => {
-        const [bx, by] = fieldAt(i, q),
+        if (!s.mu && !s.alpha && !s.eddy) return;
+        fieldAt(i, !!g || !!(s.eddy && w));
+        const bx = fx,
+          by = fy,
           B = Math.hypot(bx, by);
         let full = false;
         if (s.mu) {
-          let th = 0;
-          for (const k of s.ang) th += q[k];
-          const mx = s.mu * Math.cos(th),
-            my = s.mu * Math.sin(th);
+          const mx = s.mu * cosAt[i],
+            my = s.mu * sinAt[i];
           U -= (mx * bx + my * by) / 2;
           if (g) {
             for (const k of touched[i]) g[k] -= (mx * Gx[k] + my * Gy[k]) / 2;
@@ -7481,17 +7504,18 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
     const moments = (q) => {
       if (!body.length) return [];
       bodyFn(q, q, p, bodyOut);
+      point(q);
       return body.map((s, i) => {
-        let th = 0;
-        for (const k of s.ang) th += q[k];
         const at = [bodyOut[bodyAt[i]], bodyOut[bodyAt[i] + 1]];
         if (s.mu)
           return {
             id: s.id,
             r: at,
-            m: [s.mu * Math.cos(th), s.mu * Math.sin(th)],
+            m: [s.mu * cosAt[i], s.mu * sinAt[i]],
           };
-        const [bx, by] = fieldAt(i, q),
+        fieldAt(i, false);
+        const bx = fx,
+          by = fy,
           B = Math.hypot(bx, by) || 1,
           m2 = Math.min(s.most, Math.abs(s.alpha) * B) * Math.sign(s.alpha);
         return { id: s.id, r: at, m: [(m2 * bx) / B, (m2 * by) / B], B };
@@ -8457,8 +8481,8 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
           { near: close, firm, most } = impact,
           { U, lost } = pressed;
         if (touch.length) {
-          pressed.told = (s, _x, _y, fx, fy, W) => {
-            const F2 = Math.hypot(fx, fy);
+          pressed.told = (s, _x, _y, fx2, fy2, W) => {
+            const F2 = Math.hypot(fx2, fy2);
             if (F2 > 0 && W > 0)
               out.push({
                 part: s.part,
@@ -8491,7 +8515,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       pushes(q, w) {
         const out = [];
         if (touch.length) {
-          pressed.told = (s, x, y, fx, fy) => {
+          pressed.told = (s, x, y, fx2, fy2) => {
             const { way = {} } = s,
               id = way.id ?? s.part,
               a2 =
@@ -8501,7 +8525,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
               k = way.sign ?? 1;
             for (const [kind, X, Y] of [
               ["touch", x, y],
-              ["grip", fx, fy],
+              ["grip", fx2, fy2],
             ]) {
               if (!X && !Y) continue;
               const F2 = [k * (co * X - si * Y), k * (si * X + co * Y)];

@@ -319,15 +319,19 @@ const Acoustics = (() => {
       // M = LLᵀ, then the plain problem of L⁻¹KL⁻ᵀ
       for (let j = 0; j < n; j++)
         for (let i = j; i < n; i++) {
-          let v = M[i][j];
-          for (let k = 0; k < j; k++) v -= M[i][k] * M[j][k];
+          const R = M[i],
+            Q = M[j];
+          let v = R[j];
+          for (let k = 0; k < j; k++) v -= R[k] * Q[k];
           M[i][j] = i === j ? sqrt(max(1e-13, v)) : v / M[j][j];
         }
       for (let i = 0; i < n; i++) for (let j = 0; j < i; j++) K[j][i] = K[i][j];
       const down = (v) => {
         for (let i = 0; i < n; i++) {
-          for (let k = 0; k < i; k++) v[i] -= M[i][k] * v[k];
-          v[i] /= M[i][i];
+          const R = M[i];
+          let x = v[i];
+          for (let k = 0; k < i; k++) x -= R[k] * v[k];
+          v[i] = x / R[i];
         }
         return v;
       };
@@ -335,15 +339,10 @@ const Acoustics = (() => {
       const A = Array.from({ length: n }, (_, j) => down(Float64Array.from({ length: n }, (_, i) => B[i][j]))); // prettier-ignore
       for (let i = 0; i < n; i++)
         for (let j = 0; j < i; j++) A[i][j] = A[j][i] = (A[i][j] + A[j][i]) / 2;
-      const { val, vec } = eigen(A, n);
-      val.forEach((w2, m) => {
-        if (!(w2 > 1e-3)) return; // it only moves or turns
-        const c = vec[m];
-        for (let i = n - 1; i >= 0; i--) {
-          for (let k = i + 1; k < n; k++) c[i] -= M[k][i] * c[k];
-          c[i] /= M[i][i];
-        }
-        const at = [0, 1, 2].map((face) =>
+      const { val, vec } = eigen(A, n),
+        // the columns of L, each in one piece, and every power at every spot, once
+        Lt = Array.from({ length: n }, (_, i) => Float64Array.from({ length: n }, (_, k) => M[k][i])), // prettier-ignore
+        there = [0, 1, 2].map((face) =>
           SPOTS.map(([u, v]) => {
             const X = [0, 0, 0];
             X[face] = 1;
@@ -354,9 +353,27 @@ const Acoustics = (() => {
               if (face < 2) X[2] = v;
               else X[0] = u;
             }
+            return Float64Array.from(f, (g) =>
+              g.i === face
+                ? X[0] ** g.p[0] * X[1] ** g.p[1] * X[2] ** g.p[2]
+                : 0
+            );
+          })
+        );
+      val.forEach((w2, m) => {
+        if (!(w2 > 1e-3)) return; // it only moves or turns
+        const c = vec[m];
+        for (let i = n - 1; i >= 0; i--) {
+          const R = Lt[i];
+          let v = c[i];
+          for (let k = i + 1; k < n; k++) v -= R[k] * c[k];
+          c[i] = v / R[i];
+        }
+        const at = there.map((spots, face) =>
+          spots.map((X) => {
             let d = 0;
             for (let j = 0; j < n; j++)
-              if (f[j].i === face) d += c[j] * one[j] * X[0] ** f[j].p[0] * X[1] ** f[j].p[1] * X[2] ** f[j].p[2]; // prettier-ignore
+              if (f[j].i === face) d += c[j] * one[j] * X[j];
             return d * d * V0;
           })
         );
@@ -401,20 +418,78 @@ const Acoustics = (() => {
     return { bar: true, L: long, modes: modes.sort((a, b) => a.k - b.k) };
   }
   const known = new Map();
-  /** the tones of a body of this material: f = k·c_t/(2πL). Worked out once for each shape */
-  function body(form, m) {
+  /** what is known of a shape goes by its proportions alone, and by ν */
+  function shapeOf(form, m) {
     const L = max(...form.size),
       r = form.size.map((x) => max(0.004, +(x / L).toPrecision(2))),
       nu = min(0.45, Math.round(20 * m.nu) / 20),
       h = Math.round(20 * (form.hollow ?? 0)) / 20,
-      key = `${form.kind} ${r} ${h} ${nu}`;
-    let s = known.get(key);
-    if (!s) {
-      const thin = [...r].sort((a, b) => a - b);
-      s = thin[1] < 0.09 ? slender({ ...form, size: r, hollow: h }, { nu }) : ritz({ kind: form.kind, size: r.map((x) => max(0.03, x)), hollow: min(0.95, h) }, nu); // prettier-ignore
-      if (known.size > 300) known.clear();
-      known.set(key, s);
+      thin = [...r].sort((a, b) => a - b)[1] < 0.09;
+    return { L, r, nu, h, thin, key: `${form.kind} ${r} ${h} ${nu}` };
+  }
+  const keep = (key, s) => {
+    if (known.size > 300) known.clear();
+    known.set(key, s);
+    return s;
+  };
+  const tones = ({ kind }, { r, nu, h }) => ritz({ kind, size: r.map((x) => max(0.03, x)), hollow: min(0.95, h) }, nu); // prettier-ignore
+  // A new shape takes 20 to 80 ms, and a cart that lands strikes five at once: too long for a picture.
+  // So a second thread works them out, where there is one: a page opened as a file has none.
+  const asked = new Map(), // each shape still to be worked out, and who waits for it: { ask, wait }
+    here = globalThis.document?.currentScript?.src;
+  let helper; // undefined: not tried yet; null: there is none
+  const alone = () => {
+    helper = null;
+    const all = [...asked.values()].flatMap((a) => a.wait);
+    asked.clear();
+    for (const f of all) f();
+  };
+  let busy = false;
+  /** gives the helper one shape at a time: first what has been struck, the last one before the others */
+  function next() {
+    if (busy || !helper || !asked.size) return;
+    const all = [...asked.values()],
+      a = all.findLast((x) => x.wait.length) ?? all[0];
+    busy = true;
+    helper.postMessage(a.ask);
+  }
+  function help() {
+    if (helper !== undefined) return helper;
+    helper = null;
+    if (!here || typeof Worker === "undefined") return null;
+    try {
+      helper = new Worker(here);
+      helper.onerror = alone;
+      helper.onmessage = ({ data: { key, s } }) => {
+        const all = asked.get(key)?.wait ?? [];
+        asked.delete(key);
+        keep(key, s);
+        busy = false;
+        next();
+        for (const f of all) f();
+      };
+    } catch {
+      // not allowed here: each is worked out when it is needed
     }
+    return helper;
+  }
+  /** whether `body` answers at once. If not, the shape is worked out aside, and then() called after */
+  function ready(form, m, then) {
+    if (m.soft) return true;
+    const s = shapeOf(form, m);
+    if (s.thin || known.has(s.key) || !s.r.every(Number.isFinite) || !help()) return true; // prettier-ignore
+    if (!asked.has(s.key))
+      asked.set(s.key, { ask: { key: s.key, form: { kind: form.kind }, of: s }, wait: [] }); // prettier-ignore
+    if (then) asked.get(s.key).wait.push(then);
+    next();
+    return false;
+  }
+  if (!globalThis.document && typeof importScripts === "function")
+    globalThis.onmessage = ({ data: { key, form, of } }) => postMessage({ key, s: tones(form, of) }); // prettier-ignore
+  /** the tones of a body of this material: f = k·c_t/(2πL). Worked out once for each shape */
+  function body(form, m) {
+    const { L, r, nu, h, thin, key } = shapeOf(form, m),
+      s = known.get(key) ?? keep(key, thin ? slender({ ...form, size: r, hollow: h }, { nu }) : tones(form, { r, nu, h })); // prettier-ignore
     const ct = sqrt(m.E / (2 * (1 + (s.bar ? nu : m.nu))) / m.rho); // a bar bends by E alone
     return s.modes.map((x) => ({ f: (x.k * ct) / (2 * PI * L), at: x.at }));
   }
@@ -601,6 +676,6 @@ const Acoustics = (() => {
   const push = (joules, r) =>
     1.2e-3 * (joules / 4.184e6) ** (1 / 6) * sqrt(max(0.1, r));
 
-  return { AIR, FEW, stuff, word, ritz, body, volumeOf, touching, woken, ringing, hit, loud, level, speed, path, through, firing, motor, rub, wind, water, bubble, thunder, push, cube: (V) => cbrt((3 * V) / (4 * PI)) }; // prettier-ignore
+  return { AIR, FEW, stuff, word, ritz, body, ready, volumeOf, touching, woken, ringing, hit, loud, level, speed, path, through, firing, motor, rub, wind, water, bubble, thunder, push, cube: (V) => cbrt((3 * V) / (4 * PI)) }; // prettier-ignore
 })();
 if (typeof module !== "undefined") module.exports = Acoustics;

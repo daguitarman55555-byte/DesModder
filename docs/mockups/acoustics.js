@@ -64,6 +64,8 @@ const LabSound = (() => {
   host.addEventListener("pointerenter", shade);
 
   async function init() {
+    // the thread that finds the tones of shapes is started, and has done one before the first is struck
+    A.ready({ kind: "ball", size: [1, 1, 1] }, A.stuff("steel"));
     const c = new AudioContext(),
       // the generators run on the sound card's own thread; from a blob, so a folder will do
       code = `${LabVoices};registerProcessor("lab-voices",class extends AudioWorkletProcessor{constructor(){super();this.v=LabVoices(sampleRate);this.port.onmessage=(e)=>{for(const m of e.data)this.v.tell(m)}}process(_,[[l,r]]){this.v.run(l,r);return true}})`,
@@ -294,6 +296,18 @@ const LabSound = (() => {
     hall = r;
     tell({ do: "room", room: r });
   };
+  const late = [];
+  /** make(), once the tones of these shapes are known: mostly now, else some pictures later */
+  function soon(shapes, make) {
+    let left = 1;
+    const at = performance.now(),
+      one = () => {
+        if (!--left && performance.now() - at < 600) late.push(make);
+      };
+    for (const [form, m] of shapes) if (!A.ready(form, m, one)) left++;
+    if (left === 1) make();
+    else one();
+  }
   /** every page's frame comes through here; read(kept) says what is heard now */
   function update(id, playing, read) {
     if (!on || document.hidden) return;
@@ -306,12 +320,14 @@ const LabSound = (() => {
       if (id !== scene) {
         silence();
         scene = id;
+        late.length = 0;
       }
       if (!live) {
         live = true;
         volume();
       }
       wanted.clear();
+      for (const make of late.splice(0)) make();
       read(kept);
       mix();
       flush();
@@ -363,8 +379,10 @@ const LabSound = (() => {
     m = steel
   ) => {
     // prettier-ignore
+    const form = { kind: "rod", size: [R, R, 0.15 * R] };
+    if (!A.ready(form, m)) return;
     const f = (z * Math.abs(w)) / (2 * Math.PI),
-      ring = A.body({ kind: "rod", size: [R, R, 0.15 * R] }, m)[0]?.f ?? 2500;
+      ring = A.body(form, m)[0]?.f ?? 2500;
     voice(key + "g", "Gears", "mesh", { f, z1: z, z2, load: clamp(load), ring: clamp(ring, 150, 9000) }, 0.3 * clamp(f / 40) ** 0.5 * (0.35 + 0.65 * clamp(load)), way); // prettier-ignore
   };
   const steel = A.stuff("steel");
@@ -378,6 +396,7 @@ const LabSound = (() => {
           .map((t, i) => [t.f, 0.5 / (1 + 0.4 * i), clamp(1 / (m.eta + 0.02), 2, 45)]); // prettier-ignore
   /** two surfaces that slide, or roll with `turns` a second: v in m/s, W in watts */
   function rub(key, name, v, W, one, other, form, way = HERE, turns = 0) {
+    if (form && !A.ready(form, one)) return;
     const r = A.rub(v, W, one, other),
       // stiff on stiff, or rubber, and slow: it sticks and lets go
       squeak = turns ? 0 : v < 1.5 && (one.eta > 0.1 || other.eta > 0.1 ? one.eta < 0.3 : one.metal && other.metal) ? 0.5 * clamp(2 * v) * clamp(1.5 - v) : 0; // prettier-ignore
@@ -486,7 +505,8 @@ const LabSound = (() => {
               { x, y, far: half, half }
             ),
             oak = A.stuff("wood");
-          knock(b, A.hit({ one: oak, other: oak, mass, v, form: BOX(b.reach || 0.2), face: 1, spot: W.bodies.indexOf(b) }), way, "Knock"); // prettier-ignore
+          const form = BOX(b.reach || 0.2);
+          soon([[form, oak]], () => knock(b, A.hit({ one: oak, other: oak, mass, v, form, face: 1, spot: W.bodies.indexOf(b) }), way, "Knock")); // prettier-ignore
         }
       });
       if (!playing) blows.length = 0;
@@ -532,6 +552,7 @@ const LabSound = (() => {
     /** a click, for something done by hand while nothing runs */
     click: () => alone(() => strike("snap", "Joined", 0.4, SOUND.Snap)),
     alone,
+    soon,
     get active() {
       return on && !document.hidden;
     },

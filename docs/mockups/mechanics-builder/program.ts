@@ -609,7 +609,7 @@ export function program(sys: System): Program {
       });
       return [...all];
     });
-  /** the field at body i of all the others, and how it changes with each q */
+  /** what a move of the body whose numbers start at `at` does to the field */
   const move = (
     at: number,
     deps: number[],
@@ -625,35 +625,57 @@ export function program(sys: System): Program {
       Gy[deps[m]] += xy * dx + yy * dy;
     }
   };
-  const fieldAt = (i: number, q: Float64Array): [number, number] => {
-    const o = bodyOut,
-      a = bodyAt[i];
-    let bx = 0,
-      by = 0;
-    Gx.fill(0);
-    Gy.fill(0);
+  // which magnets each body feels, and which way each magnet points now
+  const feels = body.map((b, i) =>
+      body.flatMap((s, j) =>
+        j === i || !s.mu || (s.paired && b.paired) ? [] : [j]
+      )
+    ),
+    cosAt = new Float64Array(body.length),
+    sinAt = new Float64Array(body.length);
+  const point = (q: Float64Array) => {
     for (let j = 0; j < body.length; j++) {
       const s = body[j];
-      if (j === i || !s.mu || (s.paired && body[i].paired)) continue;
+      if (!s.mu) continue;
       let th = 0;
       for (const k of s.ang) th += q[k];
-      const c = 1e-7 * s.mu,
-        mx = c * Math.cos(th),
-        my = c * Math.sin(th),
+      cosAt[j] = Math.cos(th);
+      sinAt[j] = Math.sin(th);
+    }
+  };
+  let fx = 0,
+    fy = 0;
+  /** leaves the field at body i in (fx, fy), and in Gx and Gy how it changes, if that is asked */
+  const fieldAt = (i: number, slopes: boolean) => {
+    const o = bodyOut,
+      a = bodyAt[i],
+      mine = body[i].deps;
+    let bx = 0,
+      by = 0;
+    if (slopes) {
+      Gx.fill(0);
+      Gy.fill(0);
+    }
+    for (const j of feels[i]) {
+      const s = body[j],
+        c = 1e-7 * s.mu,
+        mx = c * cosAt[j],
+        my = c * sinAt[j],
         b = bodyAt[j],
         x = o[a] - o[b],
         y = o[a + 1] - o[b + 1],
         r2 = x * x + y * y + 1e-8,
         r3 = r2 * Math.sqrt(r2),
         u = 3 / (r2 * r3),
-        md = mx * x + my * y,
-        k5 = (5 * md) / r2;
+        md = mx * x + my * y;
       bx += u * x * md - mx / r3;
       by += u * y * md - my / r3;
-      const xx = u * (md + 2 * x * mx - k5 * x * x),
+      if (!slopes) continue;
+      const k5 = (5 * md) / r2,
+        xx = u * (md + 2 * x * mx - k5 * x * x),
         xy = u * (x * my + y * mx - k5 * x * y),
         yy = u * (md + 2 * y * my - k5 * y * y);
-      move(a, body[i].deps, xx, xy, yy);
+      move(a, mine, xx, xy, yy);
       move(b, s.deps, -xx, -xy, -yy);
       const mt = my * x - mx * y; // the moment turned by a right angle: (−m_y, m_x)
       for (const k of s.ang) {
@@ -661,7 +683,8 @@ export function program(sys: System): Program {
         Gy[k] += -u * y * mt - mx / r3;
       }
     }
-    return [bx, by];
+    fx = bx;
+    fy = by;
   };
   /** adds the forces to g; returns the energy and the power lost to eddies */
   const bodies = (
@@ -672,15 +695,17 @@ export function program(sys: System): Program {
     let U = 0,
       lost = 0;
     bodyFn(q, q, p, bodyOut);
+    point(q);
     body.forEach((s, i) => {
-      const [bx, by] = fieldAt(i, q),
+      if (!s.mu && !s.alpha && !s.eddy) return; // it neither feels a field nor makes one
+      fieldAt(i, !!g || !!(s.eddy && w));
+      const bx = fx,
+        by = fy,
         B = Math.hypot(bx, by);
       let full = false;
       if (s.mu) {
-        let th = 0;
-        for (const k of s.ang) th += q[k];
-        const mx = s.mu * Math.cos(th),
-          my = s.mu * Math.sin(th);
+        const mx = s.mu * cosAt[i],
+          my = s.mu * sinAt[i];
         U -= (mx * bx + my * by) / 2;
         if (g) {
           for (const k of touched[i]) g[k] -= (mx * Gx[k] + my * Gy[k]) / 2;
@@ -716,17 +741,18 @@ export function program(sys: System): Program {
   const moments = (q: Float64Array) => {
     if (!body.length) return [];
     bodyFn(q, q, p, bodyOut);
+    point(q);
     return body.map((s, i) => {
-      let th = 0;
-      for (const k of s.ang) th += q[k];
       const at = [bodyOut[bodyAt[i]], bodyOut[bodyAt[i] + 1]];
       if (s.mu)
         return {
           id: s.id,
           r: at,
-          m: [s.mu * Math.cos(th), s.mu * Math.sin(th)],
+          m: [s.mu * cosAt[i], s.mu * sinAt[i]],
         };
-      const [bx, by] = fieldAt(i, q),
+      fieldAt(i, false);
+      const bx = fx,
+        by = fy,
         B = Math.hypot(bx, by) || 1,
         m = Math.min(s.most, Math.abs(s.alpha) * B) * Math.sign(s.alpha);
       return { id: s.id, r: at, m: [(m * bx) / B, (m * by) / B], B };

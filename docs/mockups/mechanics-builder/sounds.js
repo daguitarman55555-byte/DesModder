@@ -197,8 +197,9 @@ const Sounds = (() => {
           const M = max(s.m, massOf(p, s.m));
           if (one.soft && one.kind === "liquid")
             return LabSound.strike(key, "Splash", A.loud(3 * M * v), { ...LabSound.SOUND.Splash, speed: min(1.8, max(0.5, (0.05 / a) ** 0.4)) }, d); // prettier-ignore
-          const h = A.hit({ one, other, mass: s.m, M, v, form, e: s.hit?.e ?? 0.5, face: faceOf(s.hit?.n ?? s.n), spot: blows, held: p?.type === "cart" ? 0.004 : p?.type === "rod" ? 0.002 : 0, T: air.T }); // prettier-ignore
-          LabSound.knock(key, h, d, A.word(one));
+          const spot = blows,
+            T = air.T;
+          LabSound.soon([[form, one]], () => LabSound.knock(key, A.hit({ one, other, mass: s.m, M, v, form, e: s.hit?.e ?? 0.5, face: faceOf(s.hit?.n ?? s.n), spot, held: p?.type === "cart" ? 0.004 : p?.type === "rod" ? 0.002 : 0, T }), d, A.word(one))); // prettier-ignore
         };
       of(p, one, other, p ? formOf(p) : BLOCK(a, a, a), `${id}|${on}`);
       // the other one rings as well, if it is a body of its own
@@ -214,7 +215,9 @@ const Sounds = (() => {
           // as big as a ball of its material that weighs so much
           a = min(0.5, max(0.005, A.cube(M / (one.rho || 1000)))),
           form = shop?.[1] ?? BLOCK(a, 0.8 * a, 0.8 * a);
-        LabSound.knock(`r${comp?.id}|${o.of?.id}${B === c.A}`, A.hit({ one, other: STONE, mass: c.m, M, v, form, spot: blows, face: 1, held: 0.01, T: air.T }), way(c.x, c.y), A.word(one)); // prettier-ignore
+        const spot = blows,
+          at = way(c.x, c.y);
+        LabSound.soon([[form, one]], () => LabSound.knock(`r${comp?.id}|${o.of?.id}${B === c.A}`, A.hit({ one, other: STONE, mass: c.m, M, v, form, spot, face: 1, held: 0.01, T: air.T }), at, A.word(one))); // prettier-ignore
       };
       side(c.A, c.a, c.B);
       side(c.B, c.b, c.A);
@@ -607,19 +610,25 @@ const Sounds = (() => {
       for (const [id, m] of now) if (had.get(id) !== m) fresh.push(id);
       for (const id of had.keys()) gone ||= !now.has(id);
     }
+    // the tones of what is new, before anything strikes it
+    for (const [id, m] of now) if (had?.get(id) !== m) A.ready(...thing(id).reverse()); // prettier-ignore
     had = now;
     // another sheet that comes in place of the last one is not put down by a hand
     if (gone || !fresh.length || fresh.length > 3) return;
     for (const id of fresh) hear(id);
   }
+  /** the material and the shape of a part or a component */
+  const thing = (id) => {
+    const p = byId(id);
+    return p ? [stuffOf(p), formOf(p)] : shopOf(ckt.comps.find((x) => x.id === id)); // prettier-ignore
+  };
   /** one tap on a thing: `hear` in the part's own panel, and what `hand` plays */
   function hear(id) {
-    const p = byId(id),
-      c = !p && ckt.comps.find((x) => x.id === id);
-    if (!p && !c) return false;
-    const [m, form] = p ? [stuffOf(p), formOf(p)] : shopOf(c),
+    if (!byId(id) && !ckt.comps.some((x) => x.id === id)) return false;
+    const [m, form] = thing(id),
       gain = min(1, Room.press() / A.AIR);
-    LabSound.alone(() => LabSound.tap(`hand${id}`, m, form, { gain, pan: 0, shift: 1, late: 0, dull: Infinity })); // prettier-ignore
+    const play = () => LabSound.alone(() => LabSound.tap(`hand${id}|${m.key}`, m, form, { gain, pan: 0, shift: 1, late: 0, dull: Infinity })); // prettier-ignore
+    if (A.ready(form, m, play)) play();
     return true;
   }
 
