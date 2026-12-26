@@ -783,6 +783,8 @@ const Meet = (() => {
       return null;
     };
   }
+  /** the bodies of still water: { x0, W, y0, top } */
+  const still = () => (ready.on ? ready.all : []);
   /** the tub whose liquid a place is in */
   function tubAt(x, y) {
     for (const c of ckt.comps) {
@@ -794,6 +796,7 @@ const Meet = (() => {
   }
   return {
     fluidAt,
+    still,
     robots,
     pushes,
     hastens,

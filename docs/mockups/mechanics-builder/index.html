@@ -562,6 +562,8 @@
         display: grid;
         gap: 5px;
         width: max-content;
+        max-height: max(180px, calc(100vh - 275px));
+        overflow-y: auto;
         padding: 10px 12px;
         background: #fff;
         border: 1px solid var(--line);
@@ -4641,6 +4643,10 @@
       /** one frame; an error in it is told once, and does not stop the next one */
       function frame(now) {
         requestAnimationFrame(frame);
+        if (window.Marks?.idle(now, playing || nudge > 0 || show)) {
+          lastFrame = now;
+          return;
+        }
         try {
           oneFrame(now);
           faults = 0;
@@ -4778,7 +4784,8 @@
         Chips.step(real);
         window.Assemble?.step(real);
         drawFrame();
-        drawOverlay(went);
+        drawOverlay(went, real);
+        window.Marks?.follow();
         window.Sounds?.frame(went, real);
         if (now - lastLive > 120 && N) {
           lastLive = now;
@@ -4958,6 +4965,7 @@
     <script src="../acoustics-voices.js"></script>
     <script src="../acoustics-takes.js"></script>
     <script src="../acoustics.js"></script>
+    <script src="marks.js"></script>
     <script src="sounds.js"></script>
   </body>
 </html>

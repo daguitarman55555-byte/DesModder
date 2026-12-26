@@ -139,7 +139,10 @@ const LabSound = (() => {
     }
   };
   let lone = 0; // while a sound by itself rings on a page that stands still
+  let epoch = 0; // what was asked for before the last silence is not heard after it
   function silence() {
+    epoch++;
+    late.length = 0;
     if (!ctx) return;
     live = false;
     lone = 0;
@@ -253,12 +256,43 @@ const LabSound = (() => {
   /** a hit between two bodies, as acoustics-core.js finds it */
   const knock = (key, h, way, name) =>
     strike(key, name, A.loud(h.p), { ring: h.ring, tau: h.tau, thump: h.thump, grit: h.grit * h.thump }, way); // prettier-ignore
+  /**
+   * The same, whatever is known of its shape: o is what Acoustics.hit takes. The blow itself needs no
+   * tones, so it is heard now; those of a new shape join it when they are found, as far as they have
+   * swung and died by then. Nobody strikes twice.
+   */
+  function contact(key, o, way = HERE, name = A.word(o.one)) {
+    if (A.ready(o.form, o.one)) return knock(key, A.hit(o), way, name);
+    const { p, tau, grit } = A.blow(o),
+      did = strike(key, name, A.loud(p), { tau, thump: 1, grit }, way);
+    if (did) join(key, o, way, (h) => A.loud(h.p));
+    return did;
+  }
+  /** the tones alone, when they are known */
+  function join(key, o, way, loud) {
+    if (!ctx || waiting >= 40) return;
+    const at = ctx.currentTime;
+    waiting++;
+    soon(
+      [[o.form, o.one]],
+      () => {
+        const h = A.hit(o),
+          gone = Math.max(1e-4, ctx.currentTime - at),
+          ring = h.ring.filter((r) => gone < 7 * r.die); // the rest is a thousandth
+        if (ring.length)
+          strike(`${key}~`, "", loud(h), { ring, tau: h.tau, gone }, way);
+      },
+      3000,
+      () => waiting--
+    );
+  }
+  let waiting = 0;
   /** something small done to a thing: put down, picked, changed. It sounds as what it is */
   const tap = (key, m, form, way = HERE, v = 0.8, name = A.word(m)) => {
     if (m.soft)
       return strike(key, name, 0.25, m.kind === "liquid" ? { take: "plop" } : { take: "puff", speed: 0.7 }, way); // prettier-ignore
     const M = m.rho * A.volumeOf(form);
-    return knock(key, A.hit({ one: m, other: A.stuff("wood"), mass: M / (1 + M / 5), M, v, form, face: 1, spot: 1, held: 0.0008 }), way, name); // prettier-ignore
+    return contact(key, { one: m, other: A.stuff("wood"), mass: M / (1 + M / 5), M, v, form, face: 1, spot: 1, held: 0.0008 }, way, name); // prettier-ignore
   };
   const SOUND = {
     Snap: { take: "latch", tau: 6e-4, thump: 0.4, grit: 0.2, loud: 0.8 },
@@ -282,9 +316,13 @@ const LabSound = (() => {
     sizes.slice(0, 14).forEach((r, i) => {
       const form = { kind: "block", size: [r, 0.7 * r, Math.max(0.002, 0.25 * r)] }, // prettier-ignore
         M = m.rho * A.volumeOf(form),
-        h = A.hit({ one: m, other: m, mass: M / 2, M, v: 2 + (i % 5), form, spot: i % 4, face: i % 3 }), // prettier-ignore
+        o = { one: m, other: m, mass: M / 2, M, v: 2 + (i % 5), form, spot: i % 4, face: i % 3 }, // prettier-ignore
         late = way.late + 0.02 * i ** 1.35 * (1 + 0.5 * Math.sin(7 * i));
-      strike(`${key}${i}`, "", loud * 0.45 * 0.9 ** i, { ring: h.ring, tau: h.tau, thump: 0.4 * h.thump, grit: 0.1 }, { ...way, late }); // prettier-ignore
+      const at = { ...way, late },
+        part = loud * 0.45 * 0.9 ** i;
+      if (!A.ready(form, m)) return join(`${key}${i}`, o, at, () => part);
+      const h = A.hit(o);
+      strike(`${key}${i}`, "", part, { ring: h.ring, tau: h.tau, thump: 0.4 * h.thump, grit: 0.1 }, at); // prettier-ignore
     });
   }
   let turn = 0;
@@ -297,16 +335,24 @@ const LabSound = (() => {
     tell({ do: "room", room: r });
   };
   const late = [];
-  /** make(), once the tones of these shapes are known: mostly now, else some pictures later */
-  function soon(shapes, make) {
+  /**
+   * make(), once the tones of these shapes are known: mostly now, else some pictures later; never after
+   * `most` ms, nor after a silence, another scene or a pause. done(): it has come, or never will
+   */
+  function soon(shapes, make, most = 600, done) {
     let left = 1;
     const at = performance.now(),
+      asked = epoch,
+      valid = () => epoch === asked && performance.now() - at < most,
       one = () => {
-        if (!--left && performance.now() - at < 600) late.push(make);
+        if (--left) return;
+        done?.();
+        if (valid()) late.push(() => valid() && make());
       };
     for (const [form, m] of shapes) if (!A.ready(form, m, one)) left++;
-    if (left === 1) make();
-    else one();
+    if (left > 1) return one();
+    done?.();
+    make();
   }
   /** every page's frame comes through here; read(kept) says what is heard now */
   function update(id, playing, read) {
@@ -314,20 +360,23 @@ const LabSound = (() => {
     try {
       if (!playing) {
         if (live && !lone) silence();
+        else if (late.length) {
+          for (const make of late.splice(0, 8)) make();
+          flush();
+        }
         return;
       }
       lone = 0;
       if (id !== scene) {
         silence();
         scene = id;
-        late.length = 0;
       }
       if (!live) {
         live = true;
         volume();
       }
       wanted.clear();
-      for (const make of late.splice(0)) make();
+      for (const make of late.splice(0, 8)) make();
       read(kept);
       mix();
       flush();
@@ -462,7 +511,7 @@ const LabSound = (() => {
         if (d > 1e-6) {
           const m = W.bodies.reduce((s, b) => s + b.m, 0);
           if (!p.was)
-            knock("floor", A.hit({ one: A.stuff("plastic"), other: A.stuff("concrete"), mass: m, v: Math.sqrt((2 * d) / m), form: BOX(0.05), face: 1, held: 0.02 }), HERE, "Step"); // prettier-ignore
+            contact("floor", { one: A.stuff("plastic"), other: A.stuff("concrete"), mass: m, v: Math.sqrt((2 * d) / m), form: BOX(0.05), face: 1, held: 0.02 }, HERE, "Step"); // prettier-ignore
           else rub("scrape", "Scraping", 0.4, 60 * d, A.stuff("plastic"), A.stuff("concrete"), BOX(0.05)); // prettier-ignore
         }
         p.was = d > 1e-6;
@@ -506,7 +555,7 @@ const LabSound = (() => {
             ),
             oak = A.stuff("wood");
           const form = BOX(b.reach || 0.2);
-          soon([[form, oak]], () => knock(b, A.hit({ one: oak, other: oak, mass, v, form, face: 1, spot: W.bodies.indexOf(b) }), way, "Knock")); // prettier-ignore
+          contact(`b${W.bodies.indexOf(b)}`, { one: oak, other: oak, mass, v, form, face: 1, spot: W.bodies.indexOf(b) }, way, "Knock"); // prettier-ignore
         }
       });
       if (!playing) blows.length = 0;
@@ -538,6 +587,7 @@ const LabSound = (() => {
     voice,
     strike,
     knock,
+    contact,
     engine,
     motor,
     mesh,
@@ -552,7 +602,6 @@ const LabSound = (() => {
     /** a click, for something done by hand while nothing runs */
     click: () => alone(() => strike("snap", "Joined", 0.4, SOUND.Snap)),
     alone,
-    soon,
     get active() {
       return on && !document.hidden;
     },

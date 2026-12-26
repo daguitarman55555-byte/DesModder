@@ -367,7 +367,7 @@ function LabVoices(rate) {
       for (const m of h.modes) {
         if (++tones > MOST) m.a = 0;
         const { c } = m;
-        for (let i = from, t = h.t; i < N; i++, t++) {
+        for (let i = from, t = h.t - h.from; i < N; i++, t++) {
           // it is pushed while the two touch, so it does not begin at once
           const y = m.s1 * (t < h.push ? t / h.push : 1);
           line[i] += y;
@@ -437,15 +437,19 @@ function LabVoices(rate) {
       take,
       speed = 1,
       loud = 1,
+      gone = 0, // s since the blow: only what still rings of it, in the swing it has by now
     }) {
       // prettier-ignore
       if (hits.length > 90) return;
-      const push = Math.max(3, tau * rate),
+      const from = Math.round(Math.max(0, gone - late) * rate),
+        // tones that come after their blow swell in 4 ms: there is no second blow
+        push = Math.max(3, gone ? 0.004 * rate : tau * rate),
         long = Math.max(push, 0.0022 * rate);
       wave ??= takes.get(take);
       hits.push({
-        wait: Math.round(late * rate),
-        t: 0,
+        wait: Math.round(Math.max(0, late - gone) * rate),
+        t: from,
+        from,
         gain,
         pan,
         dull,
@@ -465,7 +469,8 @@ function LabVoices(rate) {
             const w = (TAU * f) / rate,
               r = Math.exp(-1 / (die * rate));
             // y = a·rᵗ·sin(wt)
-            return { c: 2 * r * Math.cos(w), d: r * r, s0: 0, s1: amp * r * Math.sin(w), a: amp, k: r ** N }; // prettier-ignore
+            const now = amp * r ** from;
+            return { c: 2 * r * Math.cos(w), d: r * r, s0: now * Math.sin(w * from), s1: now * r * Math.sin(w * (from + 1)), a: now, k: r ** N }; // prettier-ignore
           }),
       });
     },

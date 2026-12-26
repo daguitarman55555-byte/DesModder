@@ -218,8 +218,35 @@ const Page = (() => {
   };
   const mm = () => (2 * cam.d * tan(cam.fov / 2)) / (over.clientHeight || 1); // a pixel, at the middle
   /** what lies under the mouse: { p, f: face, v } */
+  // what is cut away, and what is left faint: only the picture knows of it
+  const seen = { way: null, at: 0.5, alone: false };
+  /** the saw's plane: [the way it faces, how far along], or null */
+  function sawn() {
+    if (seen.way === null || sketch || !doc.parts.length) return null;
+    const k = seen.way,
+      B = doc.parts.map(Machine.box).filter((b) => b.every(Number.isFinite));
+    if (!B.length) return null;
+    const lo = min(...B.map((b) => b[k])),
+      hi = max(...B.map((b) => b[k + 3])),
+      // never exactly in a face: what lies in the plane would flicker
+      at = lo + (hi - lo) * seen.at + 0.013;
+    return { n: [0, 1, 2].map((i) => +(i === k)), at };
+  }
+  /** a part of which only a hint is left */
+  const faint = (p) =>
+    p.hide || (seen.alone && !W && sel.length && !sel.includes(p.id));
   function pick(x, y) {
-    const r = ray(x, y);
+    const r = ray(x, y),
+      saw = sawn();
+    // nothing in front of the cut is there to be taken hold of
+    if (saw) {
+      const over = dot(r.from, saw.n) - saw.at,
+        by = dot(r.way, saw.n);
+      if (over > 0) {
+        if (by >= 0) return null;
+        r.from = add(r.from, r.way, -over / by);
+      }
+    }
     let best = null;
     for (const p of doc.parts) {
       const S = Machine.solid(p);
@@ -493,6 +520,12 @@ const Page = (() => {
         ...quad(-1000, x - 0.35, 1000, x + 0.35),
       ])
     ),
+    bold = flat(
+      [-1000, -750, -500, -250, 0, 250, 500, 750, 1000].flatMap((x) => [
+        ...quad(x - 0.6, -1000, x + 0.6, 1000),
+        ...quad(-1000, x - 0.6, 1000, x + 0.6),
+      ])
+    ),
     glowing = new Map(),
     shown = new Map();
   function faceMesh(p, name) {
@@ -518,8 +551,10 @@ const Page = (() => {
     if (!w || !h) return;
     if (view.width !== round(w) || view.height !== round(h))
       for (const c of [view, over]) (c.width = round(w)), (c.height = round(h));
+    if (still(w, h)) return;
     const items = [],
-      using = new Set();
+      using = new Set(),
+      saw = sawn();
     for (const p of doc.parts) {
       const S = Machine.solid(p),
         m = live?.get(p.id) ?? p.m,
@@ -540,7 +575,9 @@ const Page = (() => {
               c[4],
             ]
           : c,
-        alpha: p.hide ? 0.12 : (k.alpha ?? 1),
+        alpha: faint(p) ? 0.12 : (k.alpha ?? 1),
+        chosen: on,
+        saw: saw?.at,
       });
       if (on && face && p === last()) {
         const f = faceMesh(p, face);
@@ -565,6 +602,20 @@ const Page = (() => {
           });
       }
     }
+    // where the part in hand would go, were it let go a little nearer
+    if (hold?.ghost)
+      for (const id of hold.ghost.ids) {
+        const p = part(id),
+          S = p && Machine.solid(p);
+        if (!S?.mesh.P.length) continue;
+        using.add(S.mesh);
+        items.push({
+          mesh: S.mesh,
+          m: Mat.mul(hold.ghost.m, p.m),
+          colour: [0.2, 0.62, 0.78, 0, 0.6],
+          alpha: 0.32,
+        });
+      }
     if (doc.floor !== null && !sketch) {
       const g = [50 * round(cam.to[0] / 50), 50 * round(cam.to[1] / 50)];
       items.push({
@@ -581,6 +632,18 @@ const Page = (() => {
           : [0.83, 0.815, 0.77, 0, 1],
         road: 3,
       });
+      items.push({
+        mesh: bold,
+        m: Mat.move(
+          250 * round(cam.to[0] / 250),
+          250 * round(cam.to[1] / 250),
+          doc.floor - 0.3
+        ),
+        colour: DARK.matches
+          ? [0.3, 0.32, 0.37, 0, 1]
+          : [0.72, 0.705, 0.665, 0, 1],
+        road: 3,
+      });
     }
     // what is no longer drawn gives its memory back
     for (const m of shown.keys())
@@ -590,7 +653,13 @@ const Page = (() => {
     to2d = scene.draw(
       items,
       { ...cam, near: max(1, cam.d * 0.05) },
-      { reach: max(150, cam.d * 0.9), sky: sky() }
+      {
+        reach: max(150, cam.d * 0.9),
+        sky: sky(),
+        across: saw?.n,
+        nook: cam.d * 0.045,
+        pen: DARK.matches ? [0.36, 0.78, 0.92] : [0.07, 0.42, 0.56],
+      }
     );
     pen.setTransform(dpr, 0, 0, dpr, 0, 0);
     pen.clearRect(0, 0, w, h);
@@ -600,7 +669,48 @@ const Page = (() => {
       const a = to2d(hold.at);
       if (a) line2([a, [hold.x, hold.y]], "#d9541e", 2);
     }
+    if (!sketch && !film) paintAxes();
   }
+  /** which way is x, y and z, small in the corner */
+  function paintAxes() {
+    const { d, s, u } = eyes(),
+      o = [46, over.clientHeight - 74];
+    for (const [n, c, name] of AX.map((a, i) => [...a, "xyz"[i]]).sort(
+      (a, b) => dot(a[0], d) - dot(b[0], d)
+    )) {
+      const v = [dot(n, s), -dot(n, u)],
+        to = [o[0] + 26 * v[0], o[1] + 26 * v[1]];
+      line2([o, to], c, 2.4);
+      pen.font = "600 12px system-ui";
+      pen.textAlign = "center";
+      pen.textBaseline = "middle";
+      pen.lineWidth = 3;
+      pen.strokeStyle = DARK.matches ? "#1b1d22" : "#f2f0e8";
+      const at = [o[0] + 36 * v[0], o[1] + 36 * v[1]];
+      pen.strokeText(name, ...at);
+      pen.fillStyle = c;
+      pen.fillText(name, ...at);
+      pen.textAlign = "start";
+      pen.textBaseline = "alphabetic";
+    }
+  }
+  const film = new URLSearchParams(location.search).has("film");
+  let before = [];
+  /** whether the last picture is still right: nothing that it is made of has changed */
+  function still(w, h) {
+    const now =
+      [w, h, doc, live, W, face, hot?.p, hot?.f, tab, jointOpen, step, DARK.matches, sel.join()] // prettier-ignore
+        .concat(cam.a, cam.e, cam.d, cam.fov, cam.to, Object.values(seen));
+    const same =
+      !hold &&
+      !sketch &&
+      now.length === before.length &&
+      now.every((x, i) => x === before[i]);
+    before = hold || sketch ? [] : now;
+    return same;
+  }
+  /** the colour of what helps to place things, readable on either ground */
+  const TEAL = () => (DARK.matches ? "#58b8d6" : "#1f6f8b");
   const line2 = (P, c, w = 1.5, dash = []) => {
     pen.beginPath();
     P.forEach((p, i) => p && (i ? pen.lineTo(...p) : pen.moveTo(...p)));
@@ -632,13 +742,13 @@ const Page = (() => {
         line2([...V, V[0]].map(up), c, 2.5);
       };
     const R = max(60, cam.d * 0.28);
-    line2([up([0, -R]), up([0, R])], "#1f6f8b", 1.2, [7, 5]);
+    line2([up([0, -R]), up([0, R])], TEAL(), 1.2, [7, 5]);
     line2([up([-R, 0]), up([R, 0])], "#b9b3a5", 1);
     for (const l of D) show(l, "#d9541e");
     if (sketch.now && sketch.from) {
       const l = loopFrom(sketch.from, sketch.now);
       if (l) {
-        show(l, "#1f6f8b");
+        show(l, TEAL());
         const [a, b] = [sketch.from, sketch.now];
         label(
           up(b),
@@ -655,7 +765,7 @@ const Page = (() => {
     if (sketch.pts) {
       line2(
         [...sketch.pts, ...(sketch.now ? [sketch.now] : [])].map(up),
-        "#1f6f8b",
+        TEAL(),
         2.5
       );
       const q = sketch.pts.at(-1);
@@ -668,7 +778,7 @@ const Page = (() => {
     if (sketch.now) {
       const p = up(sketch.now);
       if (p)
-        (pen.fillStyle = "#1f6f8b"),
+        (pen.fillStyle = TEAL()),
           pen.beginPath(),
           pen.arc(...p, 3.5, 0, 7),
           pen.fill();
@@ -739,10 +849,10 @@ const Page = (() => {
             to2d(add(j.o, unit(j.n), -22 * mm())),
             to2d(add(j.o, unit(j.n), 22 * mm())),
           ],
-          on ? "#d9541e" : "#1f6f8b",
+          on ? "#d9541e" : TEAL(),
           on ? 3 : 1.6
         );
-      pen.fillStyle = on ? "#d9541e" : j.motor ? "#c8372d" : "#1f6f8b";
+      pen.fillStyle = on ? "#d9541e" : j.motor ? "#c8372d" : TEAL();
       pen.beginPath();
       pen.arc(...p, on ? 6 : 4, 0, 7);
       pen.fill();
@@ -763,11 +873,14 @@ const Page = (() => {
       pen.fill();
       if (h.kind === "h") label(b, `${h.s.h} mm`);
     }
+    if (hold?.along) line2(hold.along.map(to2d), TEAL(), 1.6, [9, 4, 2, 4]);
+    if (hold?.ghost && !hold.fit)
+      label([hold.x, hold.y], `${hold.ghost.far} mm away`, TEAL());
     if (hold?.fit)
       label(
         [hold.x, hold.y],
         { pin: "in line", flat: "flush", gear: "in mesh" }[hold.fit],
-        "#1f6f8b"
+        TEAL()
       );
   }
 
@@ -930,6 +1043,28 @@ const Page = (() => {
       }
     }
     hold.fit = fit?.kind;
+    hold.along = hold.ghost = null;
+    // still too far to jump there: show where it would go
+    const soon =
+      fit ??
+      Machine.snap(
+        trial,
+        doc.parts.filter((p) => !s.has(p.id)),
+        40 * mm()
+      );
+    if (soon && soon.g.kind !== "flat") {
+      // the line both turn about, or the one between the middles of two gears
+      const { o, n, h = 0 } = soon.g,
+        l = abs(h) / 2 + 45 * mm(),
+        mid = add(o, n, h / 2);
+      hold.along = [add(mid, n, -l), add(mid, n, l)];
+    }
+    if (soon && !fit)
+      hold.ghost = {
+        ids,
+        m: soon.m,
+        far: +hypot(...sub(Mat.at(soon.m, soon.f.o), soon.f.o)).toPrecision(2),
+      };
     moved(ids, m, true);
   }
   view.addEventListener("pointerup", (e) => {
@@ -2061,6 +2196,12 @@ A joint: {kind:"weld"|"hinge"|"slide"|"both"|"ball"|"gears", a, b, o:[point], n:
   };
   $("floor").onchange = (e) =>
     commit({ ...doc, floor: e.target.checked ? 0 : null });
+  $("cutway").onchange = (e) => {
+    seen.way = e.target.value === "" ? null : +e.target.value;
+    $("cutat").hidden = seen.way === null;
+  };
+  $("cutat").oninput = (e) => (seen.at = +e.target.value);
+  $("alone").onchange = (e) => (seen.alone = e.target.checked);
   $("draw").onclick = () => startSketch("top");
   $("demos").append(
     ...Object.entries(Demos).map(([k, d]) =>
@@ -2100,7 +2241,7 @@ A joint: {kind:"weld"|"hinge"|"slide"|"both"|"ball"|"gears", a, b, o:[point], n:
     e.preventDefault();
   });
   let was = 0;
-  const film = new URLSearchParams(location.search).has("film");
+  $("look").hidden = film;
   const tick = (t) => {
     frame(min(0.1, (t - was) / 1000));
     if (!film)
@@ -2148,6 +2289,13 @@ A joint: {kind:"weld"|"hinge"|"slide"|"both"|"ball"|"gears", a, b, o:[point], n:
     },
     get sketch() {
       return sketch;
+    },
+    seen,
+    get hot() {
+      return hot;
+    },
+    get held() {
+      return hold;
     },
     aim: (o) => (aim = { a: cam.a, e: cam.e, d: cam.d, to: cam.to, ...o }),
     tab: (t) => ((tab = t), draw()),

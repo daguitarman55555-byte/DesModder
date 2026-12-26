@@ -420,6 +420,20 @@ const Acoustics = (() => {
   const known = new Map();
   /** what is known of a shape goes by its proportions alone, and by ν */
   function shapeOf(form, m) {
+    // the same thing is asked about at every blow: its last few answers are kept with the material
+    const [a, b, c] = form.size,
+      hollow = form.hollow ?? 0;
+    let list = lately.get(m);
+    if (!list) lately.set(m, (list = []));
+    for (const e of list)
+      if (e.a === a && e.b === b && e.c === c && e.hollow === hollow && e.nu === m.nu && e.kind === form.kind) return e.s; // prettier-ignore
+    const s = shapeNew(form, m);
+    if (list.length >= 12) list.shift();
+    list.push({ a, b, c, hollow, nu: m.nu, kind: form.kind, s });
+    return s;
+  }
+  const lately = new WeakMap();
+  function shapeNew(form, m) {
     const L = max(...form.size),
       r = form.size.map((x) => max(0.004, +(x / L).toPrecision(2))),
       nu = min(0.45, Math.round(20 * m.nu) / 20),
@@ -542,42 +556,42 @@ const Acoustics = (() => {
     return out;
   }
   /**
-   * A hit: { tau, energy, p: Pa at 1 m, ring: [{f, amp, die}], thump, grit }. one: what is heard, of the
-   * shape `form`; other: what it meets; mass: the two together; M: its own; e: how much it bounces.
-   * The knock itself is the air pushed by a body that stops short: ρ₀a³/(2c)·d²v/dt².
+   * What the push alone gives, before the tones are known: { tau, energy, p: Pa at 1 m, thump: 1, grit }.
+   * The knock is the air pushed by a body that stops short: ρ₀a³/(2c)·d²v/dt².
    */
-  function hit({
-    one,
-    other,
-    mass,
-    M = mass,
-    v,
-    form,
-    a,
-    e = 0.5,
-    face = 0,
-    spot = 0,
-    held = 0,
-    T,
-  }) {
-    // prettier-ignore
+  function blow({ one, other, mass, M = mass, v, form, a, e = 0.5, T }) {
     form ??= { kind: "ball", size: [a, a, a] };
     a ??= cbrt(volumeOf({ ...form, hollow: 0 }) / 4.19);
     const c = speed(T),
       tau = max(4e-5, min(0.05, touching(one, other, mass, max(1e-4, min(...form.size)), v))), // prettier-ignore
       J = mass * v * (1 + e),
-      ring = ringing(form, one, M, { J, tau, face, spot, held, T }),
-      dv = J / M,
-      near = (a / (c * tau)) ** 2,
-      knock = (RHO * a ** 3 * PI * PI * dv) / (4 * c * tau * tau) / (1 + near),
-      all = max(knock, 1e-9) + ring.reduce((s, r) => s + r.p, 0);
+      near = (a / (c * tau)) ** 2;
     return {
       tau,
       energy: 0.5 * mass * v * v,
+      J,
+      p: max((RHO * a ** 3 * PI * PI * (J / M)) / (4 * c * tau * tau) / (1 + near), 1e-9), // prettier-ignore
+      thump: 1,
+      grit: min(0.5, 0.12 + 150 * max(one.grain, other.grain)),
+    };
+  }
+  /**
+   * A hit: { tau, energy, p: Pa at 1 m, ring: [{f, amp, die}], thump, grit }. one: what is heard, of the
+   * shape `form`; other: what it meets; mass: the two together; M: its own; e: how much it bounces.
+   */
+  function hit(o) {
+    const { one, mass, M = mass, a, face = 0, spot = 0, held = 0, T } = o,
+      form = o.form ?? { kind: "ball", size: [a, a, a] },
+      { tau, energy, J, p: knock, grit } = blow(o),
+      ring = ringing(form, one, M, { J, tau, face, spot, held, T }),
+      all = knock + ring.reduce((s, r) => s + r.p, 0);
+    return {
+      tau,
+      energy,
       p: all,
       ring: ring.map(({ f, p, die }) => ({ f, amp: p / all, die })).filter((r) => r.amp > 1e-4), // prettier-ignore
       thump: knock / all,
-      grit: min(0.5, 0.12 + 150 * max(one.grain, other.grain)),
+      grit,
     };
   }
   /** loudness on a screen's speaker: real pressures differ a million times, so it goes as a root of them */
@@ -676,6 +690,6 @@ const Acoustics = (() => {
   const push = (joules, r) =>
     1.2e-3 * (joules / 4.184e6) ** (1 / 6) * sqrt(max(0.1, r));
 
-  return { AIR, FEW, stuff, word, ritz, body, ready, volumeOf, touching, woken, ringing, hit, loud, level, speed, path, through, firing, motor, rub, wind, water, bubble, thunder, push, cube: (V) => cbrt((3 * V) / (4 * PI)) }; // prettier-ignore
+  return { AIR, FEW, stuff, word, ritz, body, ready, volumeOf, touching, woken, ringing, blow, hit, loud, level, speed, path, through, firing, motor, rub, wind, water, bubble, thunder, push, cube: (V) => cbrt((3 * V) / (4 * PI)) }; // prettier-ignore
 })();
 if (typeof module !== "undefined") module.exports = Acoustics;

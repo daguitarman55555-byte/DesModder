@@ -170,10 +170,12 @@ const Sounds = (() => {
   const machine = (s, v) => note({ s, v });
   const robot = (c) => c.v > 0.1 && note({ c, v: c.v });
   const frame1 = (r, v) => note({ r, v });
+  let listening = false;
   function listen(yes) {
-    E.impact.heard = yes ? machine : null;
-    Robots.world.heard = yes ? robot : null;
-    Frames.net.heard = yes ? frame1 : null;
+    listening = yes;
+    Marks.heard.machine = yes ? machine : null;
+    Marks.heard.robot = yes ? robot : null;
+    Marks.heard.bar = yes ? frame1 : null;
     if (!yes) hits.length = 0;
   }
   const STONE = A.stuff("concrete");
@@ -197,9 +199,7 @@ const Sounds = (() => {
           const M = max(s.m, massOf(p, s.m));
           if (one.soft && one.kind === "liquid")
             return LabSound.strike(key, "Splash", A.loud(3 * M * v), { ...LabSound.SOUND.Splash, speed: min(1.8, max(0.5, (0.05 / a) ** 0.4)) }, d); // prettier-ignore
-          const spot = blows,
-            T = air.T;
-          LabSound.soon([[form, one]], () => LabSound.knock(key, A.hit({ one, other, mass: s.m, M, v, form, e: s.hit?.e ?? 0.5, face: faceOf(s.hit?.n ?? s.n), spot, held: p?.type === "cart" ? 0.004 : p?.type === "rod" ? 0.002 : 0, T }), d, A.word(one))); // prettier-ignore
+          LabSound.contact(key, { one, other, mass: s.m, M, v, form, e: s.hit?.e ?? 0.5, face: faceOf(s.hit?.n ?? s.n), spot: blows, held: p?.type === "cart" ? 0.004 : p?.type === "rod" ? 0.002 : 0, T: air.T }, d); // prettier-ignore
         };
       of(p, one, other, p ? formOf(p) : BLOCK(a, a, a), `${id}|${on}`);
       // the other one rings as well, if it is a body of its own
@@ -215,9 +215,7 @@ const Sounds = (() => {
           // as big as a ball of its material that weighs so much
           a = min(0.5, max(0.005, A.cube(M / (one.rho || 1000)))),
           form = shop?.[1] ?? BLOCK(a, 0.8 * a, 0.8 * a);
-        const spot = blows,
-          at = way(c.x, c.y);
-        LabSound.soon([[form, one]], () => LabSound.knock(`r${comp?.id}|${o.of?.id}${B === c.A}`, A.hit({ one, other: STONE, mass: c.m, M, v, form, spot, face: 1, held: 0.01, T: air.T }), at, A.word(one))); // prettier-ignore
+        LabSound.contact(`r${comp?.id}|${o.of?.id}${B === c.A}`, { one, other: STONE, mass: c.m, M, v, form, spot: blows, face: 1, held: 0.01, T: air.T }, way(c.x, c.y)); // prettier-ignore
       };
       side(c.A, c.a, c.B);
       side(c.B, c.b, c.A);
@@ -231,7 +229,7 @@ const Sounds = (() => {
         key = stick?.of.props.mat ?? "steel",
         one = made(STUFF[key] ? key : "steel", [x, y]),
         M = max(1e-3, ((one.rho || 1000) * long * PI * d * d) / 4);
-      LabSound.knock(`f${i}`, A.hit({ one, other: STONE, mass: M / 2, M, v, form: ROD(d / 2, long / 2), face: 0, spot: 3, held: 0.004, T: air.T }), way(x, y), A.word(one)); // prettier-ignore
+      LabSound.contact(`f${i}`, { one, other: STONE, mass: M / 2, M, v, form: ROD(d / 2, long / 2), face: 0, spot: 3, held: 0.004, T: air.T }, way(x, y)); // prettier-ignore
     }
   }
 
@@ -514,7 +512,7 @@ const Sounds = (() => {
       one = made(B.of?.props?.mat ?? "silicone"),
       form = BLOCK(0.4, 0.3, 0.3);
     if (kick > 0.25 + g * h)
-      LabSound.knock(`j${m}`, A.hit({ one, other: STONE, mass: m, v: kick, form, face: 1, held: 0.05, T: air.T }), d, "Something soft lands"); // prettier-ignore
+      LabSound.contact(`j${m}`, { one, other: STONE, mass: m, v: kick, form, face: 1, held: 0.05, T: air.T }, d, "Something soft lands"); // prettier-ignore
     else if (kick > 0.3 * g * h && hypot(vx, vy) * rate > 0.04)
       LabSound.rub(`j${m}`, "Something soft slides", hypot(vx, vy) * rate, 0.2 * m * g * hypot(vx, vy) * rate, one, STONE, form, d); // prettier-ignore
   }
@@ -627,8 +625,7 @@ const Sounds = (() => {
     if (!byId(id) && !ckt.comps.some((x) => x.id === id)) return false;
     const [m, form] = thing(id),
       gain = min(1, Room.press() / A.AIR);
-    const play = () => LabSound.alone(() => LabSound.tap(`hand${id}|${m.key}`, m, form, { gain, pan: 0, shift: 1, late: 0, dull: Infinity })); // prettier-ignore
-    if (A.ready(form, m, play)) play();
+    LabSound.alone(() => LabSound.tap(`hand${id}|${m.key}`, m, form, { gain, pan: 0, shift: 1, late: 0, dull: Infinity })); // prettier-ignore
     return true;
   }
 
@@ -638,12 +635,12 @@ const Sounds = (() => {
     if (document.body.classList.contains("away")) return;
     const yes = LabSound.active;
     if (!yes) {
-      if (E.impact.heard) listen(false);
+      if (listening) listen(false);
       had = null;
       return;
     }
     hand();
-    if (!E.impact.heard) {
+    if (!listening) {
       listen(true);
       seen = new WeakMap();
       cracks = debris.crack;

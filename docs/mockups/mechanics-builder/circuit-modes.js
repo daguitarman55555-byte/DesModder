@@ -265,7 +265,9 @@ const CircuitModes = (() => {
         S.omBase = S.om - (H * (p.K * S.y + S.own.T - p.b * S.om)) / S.own.J;
     }
     for (const I of B.solved) I.dirty = true;
+    B.general = true; // its matrices are wanted after it
     B.stage(H, B.t, base);
+    B.general = false;
     const island = new Map(B.solved.flatMap((I) => I.nets.map((k) => [k, I])));
     /** the voltages that a current s from joint a to joint b makes */
     const push = (list) => {

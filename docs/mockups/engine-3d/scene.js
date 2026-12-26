@@ -13,7 +13,7 @@ const Scene = (() => {
     gl_Position = eye*w; D = gl_Position.w; }`;
   const FS = `${COMMON}
   in vec3 P, N; in vec4 S; in float D;
-  uniform vec3 at, light; uniform vec4 col; uniform vec2 mat; uniform float id, glow, alpha, saw, two, road, go;
+  uniform vec3 at, light; uniform vec4 col; uniform vec2 mat; uniform float id, glow, alpha, saw, two, road, go; uniform vec3 across;
   uniform vec3 sky; uniform highp sampler2DShadow shade;
   layout(location=0) out vec4 C; layout(location=1) out vec4 G;
   float shadow(vec3 n){ vec3 q = S.xyz/S.w*.5+.5; if(q.x<0.||q.y<0.||q.x>1.||q.y>1.||q.z>1.) return 1.;
@@ -27,12 +27,12 @@ const Scene = (() => {
     return c + lamp*.75*(1.-rough*.6); }
   float hash(vec2 p){ return fract(sin(dot(p,vec2(12.98,78.23)))*43758.5); }
   void main(){
-    if(P.y>saw) discard;
+    if(dot(P,across)>saw) discard;
     vec3 v = normalize(at-P), n = normalize(N); bool cap=false;
-    if(!gl_FrontFacing){ if(two>.5) n=-n; else if(saw<1e6){ n=vec3(0,1,0); cap=true; } else n=-n; }
+    if(!gl_FrontFacing){ if(two>.5) n=-n; else if(saw<1e6){ n=across; cap=true; } else n=-n; }
     vec3 base = col.rgb; float metal = mat.x, rough = mat.y;
     if(cap && glow<.01){ metal*=.2; rough=.8; base = mix(base, vec3(.95,.55,.32), .42);
-      float s = fract((P.x+P.z)/7.); base *= s<.16 ? .72 : 1.; }
+      float s = fract(dot(P,1.-across)/7.); base *= s<.16 ? .72 : 1.; }
     if(road>.5 && road<1.5){ vec2 q = vec2(P.x+go,P.y); float far = 1.-exp(-length(at-P)/14000.);
       base = vec3(.42,.43,.45)*(1.-.05*hash(floor(q/14.))*exp(-length(at-P)/2500.));
       float a = abs(q.y+1750.);
@@ -56,14 +56,24 @@ const Scene = (() => {
     if(road>2.5) C = vec4(base,1.);
     if(road>.5) G.a = 1.; }`;
   const VD = `${COMMON}
-  in vec3 p; uniform mat4 body, sun; out float Y; void main(){ vec4 w=body*vec4(p,1.); Y=w.y; gl_Position=sun*w; }`;
+  in vec3 p; uniform mat4 body, sun; out float Y; void main(){ vec4 w=body*vec4(p,1.); Y=w.y; gl_Position=sun*w; }`
+    .replace("uniform mat4", "uniform vec3 across; uniform mat4")
+    .replace("Y=w.y", "Y=dot(w.xyz,across)");
   const FD = `${COMMON}
   in float Y; uniform float saw; void main(){ if(Y>saw) discard; }`;
   const VQ = `${COMMON}
   out vec2 u; void main(){ u=vec2(gl_VertexID&1,gl_VertexID>>1)*2.; gl_Position=vec4(u*2.-1.,0,1); }`;
   const FQ = `${COMMON}
   in vec2 u; uniform sampler2D C,G,Z; uniform vec2 px; uniform vec2 nf; uniform float ink; out vec4 o;
+  uniform float mark, nook; uniform vec3 pen; uniform vec2 wide; uniform mat3 turn;
   float lin(vec2 q){ float z=texture(Z,q).r*2.-1.; return 2.*nf.x*nf.y/(nf.y+nf.x-z*(nf.y-nf.x)); }
+  vec3 spot(vec2 q, float z){ return turn*vec3((q*2.-1.)*wide*z,-z); }
+  // how much of the sky the things near a point hide from it: the dark where two things meet
+  float close(vec2 q, float z, vec3 n){ vec3 p=spot(q,z); float s=0.;
+    for(int i=0;i<12;i++){ float a=float(i)*2.39996, r=nook*sqrt((float(i)+.5)/12.);
+      vec2 w=q+vec2(cos(a),sin(a))*r/(z*wide*2.); vec3 d=spot(w,lin(w))-p; float l=length(d);
+      s+=max(0.,dot(n,d)/(l+1e-3)-.12)*max(0.,1.-l/(nook*1.6)); }
+    return clamp(s/12.*2.6,0.,.62); }
   void main(){ vec3 c=vec3(0.); for(int i=0;i<4;i++) c+=texture(C,u+px*(vec2(i&1,i>>1)-.5)).rgb/4.;
     vec4 g=texture(G,u); float z=lin(u), e=0.;
     for(int i=0;i<4;i++){ vec2 d = i==0?vec2(1,0):i==1?vec2(-1,0):i==2?vec2(0,1):vec2(0,-1); d*=px*1.25;
@@ -73,7 +83,12 @@ const Scene = (() => {
       e=max(e, smoothstep(.02,.05,jump));
       if(g.a<.997&&h.a<.997) e=max(e, .75*smoothstep(.35,.75,1.-dot(normalize(g.rgb*2.-1.+1e-4),normalize(h.rgb*2.-1.+1e-4)))); }
     if(g.a>.997) e=0.;
-    o=vec4(mix(c,vec3(.08,.09,.12),e*.8*ink*clamp(1.15-z/nf.y*3.,.0,1.)),1.); }`;
+    if(nook>0.&&z<nf.y*.97) c*=1.-close(u,z,normalize(g.rgb*2.-1.+1e-4));
+    o=vec4(mix(c,vec3(.08,.09,.12),e*.8*ink*clamp(1.15-z/nf.y*3.,.0,1.)),1.);
+    if(mark>0.&&abs(g.a-mark)>.001){ float m=0.; // a line round what is chosen, outside it
+      for(int i=0;i<16;i++){ float a=float(i)*.392699; vec2 d=vec2(cos(a),sin(a))*px*(i%2==0?5.:3.);
+        m+=step(abs(texture(G,u+d).a-mark),.001); }
+      o.rgb=mix(o.rgb,pen,min(1.,m/3.)); } }`;
 
   function make(canvas) {
     const gl = canvas.getContext("webgl2", {
@@ -228,6 +243,7 @@ const Scene = (() => {
           1,
         ];
       };
+    const CHOSEN = 246 / 255;
     const SUN = unit([0.45, 0.5, 0.95]);
     /**
      * one picture. cam: { a, e, d, to: [x, y, z], fov }, items: { mesh, m, colour, glow, alpha, saw,
@@ -242,6 +258,9 @@ const Scene = (() => {
         go = 0,
         ink = 1,
         light = SUN,
+        across = [0, 1, 0], // the way the saw's plane faces
+        nook = 0, // mm: how near things darken one another
+        pen = [0.12, 0.45, 0.58],
       } = {}
     ) {
       const B = size(),
@@ -288,6 +307,7 @@ const Scene = (() => {
       gl.clear(gl.DEPTH_BUFFER_BIT);
       gl.useProgram(deep.p);
       gl.uniformMatrix4fv(deep.u.sun, false, sun);
+      gl.uniform3fv(deep.u.across, across);
       for (const o of items) {
         if (o.road || (o.alpha ?? 1) < 0.7) continue;
         const b = buffer(o.mesh);
@@ -312,6 +332,7 @@ const Scene = (() => {
       gl.uniform3fv(u.at, at);
       gl.uniform3fv(u.light, light);
       gl.uniform3fv(u.sky, sky);
+      gl.uniform3fv(u.across, across);
       gl.uniform1f(u.go, go);
       const one = (o, i) => {
         const b = buffer(o.mesh),
@@ -319,7 +340,7 @@ const Scene = (() => {
         gl.uniformMatrix4fv(u.body, false, o.m);
         gl.uniform4f(u.col, c[0], c[1], c[2], 1);
         gl.uniform2f(u.mat, c[3], c[4]);
-        gl.uniform1f(u.id, (1 + ((i * 89) % 240)) / 255);
+        gl.uniform1f(u.id, o.chosen ? CHOSEN : (1 + ((i * 89) % 240)) / 255);
         gl.uniform1f(u.glow, o.glow ?? 0);
         gl.uniform1f(u.alpha, o.alpha ?? 1);
         gl.uniform1f(u.saw, o.saw ?? 1e9);
@@ -349,6 +370,15 @@ const Scene = (() => {
       gl.uniform2f(last.u.px, 1 / B.w, 1 / B.h);
       gl.uniform2f(last.u.nf, near, far);
       gl.uniform1f(last.u.ink, ink);
+      gl.uniform1f(last.u.mark, items.some((o) => o.chosen) ? CHOSEN : 0);
+      gl.uniform1f(last.u.nook, nook);
+      gl.uniform3fv(last.u.pen, pen);
+      gl.uniform2f(last.u.wide, asp / t, 1 / t);
+      {
+        const f = dir,
+          s = unit(cross([0, 0, 1], f));
+        gl.uniformMatrix3fv(last.u.turn, false, [...s, ...cross(f, s), ...f]);
+      }
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       /** where a point of the scene is on the page */
       return (p) => {

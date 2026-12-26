@@ -1414,8 +1414,9 @@ const Circuit = (() => {
     }
   }
   /** keeps Newton from overshooting an exponential (as SPICE does) */
-  const soft = (v, old, nvt, Is) => {
-    const vc = nvt * Math.log(nvt / (Math.SQRT2 * Is));
+  const over = (nvt, Is) => nvt * Math.log(nvt / (Math.SQRT2 * Is));
+  const soft = (v, old, nvt, Is) => softer(v, old, nvt, over(nvt, Is));
+  const softer = (v, old, nvt, vc) => {
     if (v > vc && Math.abs(v - old) > 2 * nvt)
       return old > 0
         ? old + nvt * Math.log(Math.max(1e-3, 1 + (v - old) / nvt))
@@ -1424,8 +1425,254 @@ const Circuit = (() => {
   };
   const expo = (x) => (x > 80 ? Math.exp(80) * (1 + x - 80) : Math.exp(x));
 
+  // ---------------------------------------------------------------- an island written out
+  /** the parts whose stamps `written` knows; an island with any other goes the general way */
+  const WRITES = new Set(["battery","ac","resistor","rod","bcoil","flowcell","trapcoil","film","lamp","fuse","ammeter","voltmeter","switch","button","touch","bimetal","ldr","piezo","pockels","capacitor","inductor","coil","motor","pump","windmill","turbine","relay","diode","led","laserd","solar","photodiode","npn","nmos","ground"]); // prettier-ignore
+  const texts = new Map(); // the same circuit twice is written once
+  /**
+   * An island as one plain function: its stamps, its factoring and its solving, with every place in the
+   * matrix found beforehand and every number in a variable of its own. It does what `stand`, `factor` and
+   * `solve` do, in their order, so it gives their digits. What it cannot do (a multiplier too large, a
+   * pivot of nothing) it hands back with nothing changed, and `stand` begins again. It returns its tries.
+   */
+  function written(I, at) {
+    const { M, nets, n, felt } = I,
+      { id, m, order } = M;
+    if (!order || n > 40 || M.Up[n] > 260) return null;
+    if (!felt.every((c) => WRITES.has(c.type) || DEV[c.type])) return null;
+    const head = [],
+      loop = [],
+      keep = [], // what the parts are left with
+      here = (k) => (k && nets[at[k]] === k ? at[k] : -1),
+      volts = new Map(),
+      v = (net) => {
+        const i = here(net);
+        if (i >= 0) return `v${i}`;
+        if (!volts.has(net)) {
+          volts.set(net, `o${net}`);
+          head.push(`const o${net}=V[${net}];`);
+        }
+        return volts.get(net);
+      };
+    let holds = true;
+    const place = (i, j) => {
+      const e = i === j ? i : id[i * n + j];
+      if (e < 0) holds = false;
+      return `a${e}`;
+    };
+    /** the matrix's part and the right side's part of a branch */
+    const G = (a, b, g, s) => {
+      const i = here(a),
+        j = here(b),
+        out = [];
+      if (i >= 0) out.push(`a${i}+=${g};`);
+      if (j >= 0) out.push(`a${j}+=${g};`);
+      if (i >= 0 && j >= 0)
+        out.push(`${place(i, j)}+=-${g};${place(j, i)}+=-${g};`);
+      else if (i >= 0) out.push(`s${i}+=${g};`);
+      else if (j >= 0) out.push(`s${j}+=${g};`);
+      if (s !== "0") {
+        if (i >= 0) out.push(`x${i}-=${s};`);
+        if (j >= 0) out.push(`x${j}+=${s};`);
+      }
+      return out.join("");
+    };
+    const steer = (r, c, d, g, less) => {
+      const k = here(r),
+        C = here(c),
+        D = here(d);
+      if (k < 0) return "";
+      let out = "";
+      if (C >= 0) out += `${place(k, C)}+=${less}${g};`;
+      if (D >= 0) out += `${place(k, D)}+=${less ? "" : "-"}${g};`;
+      if (C >= 0 !== D >= 0) out += `s${k}+=${C >= 0 === !less ? "" : "-"}${g};`; // prettier-ignore
+      return out;
+    };
+    const GM = (a, b, c, d, g) => steer(a, c, d, g, "") + steer(b, c, d, g, "-"); // prettier-ignore
+    felt.forEach((c, k) => {
+      const [a, b, e] = c.n,
+        C = `c${k}`,
+        S = `S${k}`,
+        g = `g${k}`,
+        s = `s_${k}`,
+        q = (x) => `${x}_${k}`;
+      if (c.type === "ground") return;
+      head.push(`const ${C}=F[${k}],${S}=${C}.S,p${k}=${C}.props;`);
+      const p = `p${k}`;
+      if (DEV[c.type]) {
+        c.n.forEach((net, j) => {
+          if (here(net) < 0) return;
+          if (j < c.ins) loop.push(G(net, 0, "1e-6", "0"));
+          else {
+            const o = q(`q${j}`);
+            head.push(`const ${o}=${S}.out[${j - c.ins}],${o}s=(-${VDD}*(${o}??0))/${ROUT};`); // prettier-ignore
+            loop.push(`if(${o}!==${LETGO}){${G(net, 0, `${1 / ROUT}`, `${o}s`)}}`); // prettier-ignore
+          }
+        });
+        return;
+      }
+      switch (c.type) {
+        case "battery":
+        case "ac":
+          head.push(`const ${g}=1/${p}.r,${s}=-B.emf(${C},t)/${p}.r;`);
+          loop.push(G(a, b, g, s));
+          return;
+        case "capacitor":
+          head.push(`const ${g}=${p}.C/dh,${s}=-${g}*base.get(${C});`);
+          loop.push(G(a, b, g, s));
+          return;
+        case "relay": {
+          head.push(`const ${q("k")}=1+(dh*${p}.R)/${p}.L,${g}=dh/${p}.L/${q("k")},${s}=base.get(${C})/${q("k")},${q("on")}=${S}.on;`); // prettier-ignore
+          const [on, off] = [c.n[3], c.n[4]];
+          loop.push(G(a, b, g, s));
+          loop.push(
+            `if(${q("on")}){${G(e, on, "1e3", "0")}${G(e, off, "1e-9", "0")}}else{${G(e, off, "1e3", "0")}${G(e, on, "1e-9", "0")}}`
+          );
+          return;
+        }
+        case "coil":
+        case "inductor":
+          head.push(`const ${q("k")}=1+(dh*${p}.r)/${p}.L,${g}=dh/${p}.L/${q("k")},${s}=B.pushed(${C},base.get(${C}),dh)/${q("k")};`); // prettier-ignore
+          loop.push(G(a, b, g, s));
+          return;
+        case "motor":
+        case "pump":
+        case "windmill":
+        case "turbine":
+          head.push(`const ${q("w")}=B.shaft(${C},dh),${q("k")}=1+(dh*(${p}.R+${p}.K*${p}.K*${q("w")}[1]))/${p}.L,${g}=dh/${p}.L/${q("k")},${s}=(base.get(${C})-(dh*${p}.K*${q("w")}[0])/${p}.L)/${q("k")};`); // prettier-ignore
+          loop.push(G(a, b, g, s));
+          return;
+        case "photodiode":
+        case "solar":
+        case "led":
+        case "laserd":
+        case "diode": {
+          const rs = c.type === "diode" ? "0.02" : c.type === "led" ? "5" : `${p}.r`; // prettier-ignore
+          head.push(`const ${q("nv")}=B.nvt(${C}),${q("Is")}=B.sat(${C}),${q("rs")}=${rs},${q("Il")}=${isCell(c) ? `B.photo(${C})` : "0"},${q("vc")}=over(${q("nv")},${q("Is")});let ${q("u")}=${S}.u??0,${q("i")}=${S}.ij;`); // prettier-ignore
+          loop.push(`{const v=${v(a)}-${v(b)},nv=${q("nv")},Is=${q("Is")},rs=${q("rs")},Il=${q("Il")};let u=${q("u")};
+for(let k=0;k<40;k++){const ex=expo(u/nv),f=u+rs*(Is*(ex-1)-Il)-v,fp=1+(rs*Is*ex)/nv,nu=softer(u-f/fp,u,nv,${q("vc")}),dd=Math.abs(nu-u);u=nu;if(dd<1e-13)break}
+const ex=expo(u/nv),gd=(Is*ex)/nv+1e-12,g=gd/(1+rs*gd),i=Is*(ex-1)-Il+1e-12*u;
+if(Math.abs(u-${q("u")})>near)still=false;${q("u")}=u;${q("i")}=i;const s=i-g*v;${G(a, b, "g", "s")}}`);
+          keep.push(`${S}.u=${q("u")};${S}.ij=${q("i")};`);
+          return;
+        }
+        case "npn":
+          head.push(`const ${q("be")}=${p}.beta,${q("Is")}=${p}.Is,${q("vc")}=over(${VT},${q("Is")});let ${q("e")}=${S}.be??0,${q("c")}=${S}.bc??0,${q("ic")}=${S}.ic,${q("ib")}=${S}.ib;`); // prettier-ignore
+          loop.push(`{const beta=${q("be")},Is=${q("Is")},vbe=softer(${v(a)}-${v(e)},${q("e")},${VT},${q("vc")}),vbc=softer(${v(a)}-${v(b)},${q("c")},${VT},${q("vc")});
+if(Math.abs(vbe-${q("e")})>near||Math.abs(vbc-${q("c")})>near)still=false;${q("e")}=vbe;${q("c")}=vbc;
+const f=expo(vbe/${VT}),r=expo(vbc/${VT}),gf=(Is*f)/${VT},gr=(Is*r)/${VT},ib1=(Is*(f-1))/beta,ib2=(Is*(r-1))/1,ic=Is*(f-r),
+g1=gf/beta+1e-12,h1=ib1-(gf/beta)*vbe,g2=gr/1+1e-12,h2=ib2-(gr/1)*vbc,h3=ic-gf*vbe+gr*vbc,gm=-gr;
+${G(a, e, "g1", "h1")}${G(a, b, "g2", "h2")}${GM(b, e, a, e, "gf")}${GM(b, e, a, b, "gm")}${G(b, e, "0", "h3")}
+${q("ic")}=ic-ib2;${q("ib")}=ib1+ib2;}`);
+          keep.push(`${S}.be=${q("e")};${S}.bc=${q("c")};${S}.ic=${q("ic")};${S}.ib=${q("ib")};`); // prettier-ignore
+          return;
+        case "nmos": {
+          const way = (dr, so, sign) =>
+            `${G(a, e, "1e-9", "0")}${GM(dr, so, a, so, "gm")}${G(dr, so, "gd", "s")}${q("ic")}=${sign}i;`;
+          head.push(`const ${q("Vt")}=${p}.Vt,${q("kk")}=${p}.k;let ${q("g")}=${S}.vgs??0,${q("d")}=${S}.vds??0,${q("im")}=${S}.im??0,${q("ic")}=${S}.ic;`); // prettier-ignore
+          loop.push(`{const Vt=${q("Vt")},k=${q("kk")},ve=${v(e)},g1=${v(a)}-ve,d1=${v(b)}-ve,d0=${q("d")},g0=${q("g")};let vgs,vds;
+if(d0>=0){vgs=fetGate(g1,g0,Vt);vds=fetDrain(vgs-(g1-d1),d0)}else{const vgd=fetGate(g1-d1,g0-d0,Vt);vds=-fetDrain(vgd-g1,-d0);vgs=vgd+vds}
+if(Math.abs(vgs-g1)+Math.abs(vds-d1)>near)still=false;${q("g")}=vgs;${q("d")}=vds;
+const vG=vds>=0?vgs:vgs-vds,vg=vG-Vt,vd=Math.abs(vds);let i=0,gm=0,gd=1e-12;
+if(vg>0&&vd<vg){i=k*(vg*vd-(vd*vd)/2);gm=k*vd;gd+=k*(vg-vd)}else if(vg>0){i=(k*vg*vg)/2;gm=k*vg}
+if(Math.abs(i-${q("im")})>1e-10+1e-9*Math.abs(i))still=false;${q("im")}=i;
+const s=i-gm*vG-gd*vd;if(vds>=0){${way(b, e, "")}}else{${way(e, b, "-")}}}`);
+          keep.push(`${S}.vgs=${q("g")};${S}.vds=${q("d")};${S}.im=${q("im")};${S}.ic=${q("ic")};`); // prettier-ignore
+          return;
+        }
+        default:
+          head.push(`const ${g}=B.conduct(${C});`);
+          loop.push(G(a, b, g, "0"));
+      }
+    });
+    if (!holds) return null;
+    // the elimination, as Sparse.factor and Sparse.solve do it
+    const { Up, Uj, Lp, Lj, Ap, Ae, Aj } = M,
+      lu = [];
+    for (let i = 0; i < n; i++) {
+      const o = order[i],
+        own = new Map();
+      for (let q = Ap[i]; q < Ap[i + 1]; q++) own.set(Aj[q], `a${Ae[q]}`);
+      const row = [];
+      for (let q = Lp[i]; q < Lp[i + 1]; q++) row.push(Lj[q]);
+      row.push(i);
+      for (let q = Up[i]; q < Up[i + 1]; q++) row.push(Uj[q]);
+      lu.push(`let ${row.map((j) => `w${i}_${j}=${own.get(j) ?? 0}`).join()},r${i}=s${o};`); // prettier-ignore
+      for (let q = Lp[i]; q < Lp[i + 1]; q++) {
+        const k = Lj[q],
+          f = `l${i}_${k}`;
+        lu.push(`const ${f}=w${i}_${k}/d${k};if(${f}!==0){if(!(Math.abs(${f})<=${LARGEST}))break;`); // prettier-ignore
+        for (let r = Up[k]; r < Up[k + 1]; r++)
+          lu.push(`w${i}_${Uj[r]}-=${f}*w${k}_${Uj[r]};`);
+        lu.push(`r${i}-=${f}*r${k};}`);
+      }
+      const up = row.slice(row.indexOf(i) + 1),
+        plain = [`r${i}>=0`, ...up.map((j) => `!(w${i}_${j}>0)`)].join("&&");
+      lu.push(`const d${i}=${plain}?r${i}${up.map((j) => `-w${i}_${j}`).join("")}:w${i}_${i};if(!(Math.abs(d${i})>1e-300))break;`); // prettier-ignore
+    }
+    for (let i = 0; i < n; i++)
+      lu.push(`const y${i}=x${order[i]}${Array.from(Lj.slice(Lp[i], Lp[i + 1]), (k) => `-l${i}_${k}*y${k}`).join("")};`); // prettier-ignore
+    for (let i = n - 1; i >= 0; i--)
+      lu.push(`const z${i}=(y${i}${Array.from(Uj.slice(Up[i], Up[i + 1]), (k) => `-w${i}_${k}*z${k}`).join("")})/d${i};`); // prettier-ignore
+    const rows = Array.from({ length: n }, (_, i) => i),
+      places = Array.from({ length: m }, (_, e) => e),
+      back = rows.map((i) => `V[N[${i}]]=v${i};`).join(""),
+      as = (l) => rows.map((i) => `${l}${i}=0`).join();
+    const text = `return function(B,V,dh,t,base){
+${rows.map((i) => `let v${i}=V[N[${i}]];`).join("")}
+${head.join("\n")}
+let it=0,ok=true;
+for(;it<60;it++){ok=false;const near=it<6?1e-9:1e-7;let still=true;
+let ${places.map((e) => `a${e}=0`).join()};let ${as("s")};let ${as("x")};
+${loop.join("\n")}
+${rows.map((i) => `a${i}+=1e-12;s${i}+=1e-12;`).join("")}
+${lu.join("\n")}
+ok=true;let move=0;
+${Array.from(order, (o, i) => [o, i])
+  .sort((p, q) => p[0] - q[0])
+  .map(([o, i]) => `move=Math.max(move,Math.abs(z${i}-v${o}));v${o}=z${i};`)
+  .join("")}
+${I.live ? "if(still&&move<near){it++;break}" : "it++;break;"}}
+if(!ok)return 0;
+${back}
+${keep.join("\n")}
+return it;}`;
+    let make = texts.get(text);
+    if (!make) {
+      if (texts.size > 200) texts.clear();
+      make = new Function("F", "N", "over", "softer", "expo", "fetGate", "fetDrain", text); // prettier-ignore
+      texts.set(text, make);
+    }
+    return Object.assign(make(felt, Int32Array.from(nets), over, softer, expo, fetGate, fetDrain), { m }); // prettier-ignore
+  }
+
   /** what a square of its state is worth, in half joules: C for a volt, L for an ampere */
   const worth = (c) => (c.type === "capacitor" ? c.props.C : c.props.L);
+
+  /** what `power` does with a part, as a number: comparing names costs more than the sum itself */
+  const COUNTED = { npn: 1, nmos: 1, driver: 2, battery: 3, ac: 3, teg: 4, solar: 5, photodiode: 5, capacitor: 6, inductor: 7, coil: 7, relay: 8, motor: 9, pump: 9, windmill: 9, turbine: 9, resistor: 10, diode: 11, led: 11, laserd: 11, gascyl: 12 }; // prettier-ignore
+  const turnOver = (S) => {
+      const y = S.y;
+      S.y = S.yn;
+      S.yn = y;
+    },
+    turnSpeed = (S) => {
+      const w = S.om;
+      S.om = S.omn;
+      S.omn = w;
+    };
+  /** a number for each part that holds something: what a stage starts from */
+  class Held {
+    constructor(list) {
+      this.at = new Float64Array(list.length);
+    }
+    get(c) {
+      return this.at[c.held];
+    }
+    set(c, x) {
+      this.at[c.held] = x;
+    }
+  }
 
   class Board {
     /**
@@ -1935,6 +2182,27 @@ const Circuit = (() => {
         const V = this.V,
           at = this.where,
           { nets } = I;
+        // its matrix is new at each try, and it has shown which places it takes: it is written out
+        if ((I.live || I.tri) && !Sparse.dense && !this.general) {
+          if (I.quick && I.quick.m !== M.m) I.quick = undefined;
+          if (I.quick === undefined && I.runs > 40) I.quick = written(I, at);
+          I.runs = (I.runs ?? 0) + 1;
+          if (I.quick) {
+            const k = I.quick(this, V, dh, t, base);
+            if (k) {
+              work.tries += k;
+              work.factor += k * M.m;
+              work.solve += k * (M.Lp[n] + M.Up[n]);
+              I.ready = true;
+              I.dirty = false;
+              I.dh = dh;
+              continue;
+            }
+            // one that is mostly handed back is better off without
+            if ((I.back = (I.back ?? 0) + 1) > 100 && 4 * I.back > I.runs)
+              I.quick = null;
+          }
+        }
         let mats = true;
         const G = (a, b, g, s) => {
           // a branch from net a to net b carrying g(Va − Vb) + s
@@ -2277,8 +2545,16 @@ const Circuit = (() => {
     sat(c) {
       if (isCell(c)) return 1e-12 * c.props.area;
       // an LED lights near the voltage of its photon, hc/eλ
-      if (c.type === "led" || c.type === "laserd")
-        return c.props.I * Math.exp(-(1239.84 / c.props.nm - 0.15) / (2 * VT));
+      if (c.type === "led" || c.type === "laserd") {
+        const { I, nm } = c.props,
+          k = (c.lights ??= { I: NaN, nm: NaN, Is: 0 });
+        if (k.I !== I || k.nm !== nm) {
+          k.I = I;
+          k.nm = nm;
+          k.Is = I * Math.exp(-(1239.84 / nm - 0.15) / (2 * VT));
+        }
+        return k.Is;
+      }
       return c.props.Is;
     }
     light(c) {
@@ -2522,7 +2798,7 @@ const Circuit = (() => {
      * sheet may cost: a swing too quick for that is followed as well as there is time for.
      */
     step(h) {
-      const dyn = (this.dyn ??= this.comps.filter((c) => c.S.y !== undefined));
+      const dyn = this.dyn ?? this.holders();
       this.cuts ??= 1;
       const n = this.cuts;
       this.off = this.lost = 0;
@@ -2575,6 +2851,13 @@ const Circuit = (() => {
         }
       } else this.calm = 0;
     }
+    /** the parts that hold a voltage, a current or a turning */
+    holders() {
+      this.dyn = this.comps.filter((c) => c.S.y !== undefined);
+      this.dyn.forEach((c, i) => (c.held = i));
+      this.base = new Held(this.dyn);
+      return this.dyn;
+    }
     one(h) {
       // logic is far quicker than the rest: up to 200 gate delays in a step
       // a clock quicker than the step ticks several times in it
@@ -2620,8 +2903,8 @@ const Circuit = (() => {
             this.changed();
           }
         }
-      const dyn = (this.dyn ??= this.comps.filter((c) => c.S.y !== undefined)),
-        base = (this.base ??= new Map());
+      const dyn = this.dyn ?? this.holders(),
+        base = this.base;
       const slow = (this.slow ??= this.comps.filter(
         (c) => c.type === "lamp" || c.type === "ldr" || c.type === "bar"
       ));
@@ -2719,14 +3002,14 @@ const Circuit = (() => {
         if (meters) {
           const t = this.t;
           this.t += GAMMA * h;
-          for (const { S } of dyn) [S.y, S.yn] = [S.yn, S.y];
-          for (const { S } of turning) if (S.own) [S.om, S.omn] = [S.omn, S.om];
+          for (const { S } of dyn) turnOver(S);
+          for (const { S } of turning) if (S.own) turnSpeed(S);
           this.Pm = this.power();
           this.book(B0 * h, this.Pm);
-          for (const { S } of dyn) [S.y, S.yn] = [S.yn, S.y];
+          for (const { S } of dyn) turnOver(S);
           for (const { S } of turning)
             if (S.own) {
-              [S.om, S.omn] = [S.omn, S.om];
+              turnSpeed(S);
               S.omm = S.omn;
             }
           this.t = t;
@@ -2930,54 +3213,88 @@ const Circuit = (() => {
       let src = 0,
         heat = 0,
         shaft = 0;
-      for (const c of this.rest) {
-        const p = c.props,
-          S = c.S,
+      const { rest, V } = this;
+      if (this.Q?.length !== rest.length || this.countedOf !== rest) {
+        this.countedOf = rest;
+        this.counted = Uint8Array.from(rest, (c) => COUNTED[c.type] ?? 0);
+        this.Q = new Float64Array(rest.length); // W in each part
+        this.EE = new Float64Array(rest.length); // J in it, in this step
+      }
+      const { counted, Q } = this;
+      for (let k = 0; k < rest.length; k++) {
+        const c = rest[k],
           was = heat;
-        S.q = 0;
-        if (c.type === "npn" || c.type === "nmos") {
-          const [a, b, e] = c.n,
-            V = this.V;
-          heat += (S.ic ?? 0) * (V[b] - V[e]) + (S.ib ?? 0) * (V[a] - V[e]);
-          S.q = heat - was;
-          continue;
+        switch (counted[k]) {
+          case 1: {
+            const S = c.S,
+              n = c.n,
+              e = V[n[2]];
+            heat += (S.ic ?? 0) * (V[n[1]] - e) + (S.ib ?? 0) * (V[n[0]] - e);
+            break;
+          }
+          case 2:
+            heat += c.props.R * this.driven(c) ** 2;
+            break;
+          case 3: {
+            const E = this.emf(c, this.t),
+              r = c.props.r,
+              i = (this.v(c) - E) / r;
+            src -= E * i;
+            heat += r * i * i;
+            break;
+          }
+          case 4: {
+            const i = this.current(c);
+            src -= (c.S.E ?? 0) * i;
+            heat += c.props.r * i * i;
+            break;
+          }
+          case 5:
+            src -= this.v(c) * (c.S.ij ?? 0);
+            break;
+          case 6:
+            break;
+          case 7: {
+            const S = c.S,
+              p = c.props,
+              i = S.y;
+            heat += (p.R ?? p.r) * i * i;
+            if (S.emf) shaft += S.emf * i;
+            break;
+          }
+          case 8: {
+            const S = c.S,
+              i = S.y;
+            heat += c.props.R * i * i;
+            heat += (S.on ? 1e3 : 1e-9) * this.v(c, 2, 3) ** 2;
+            heat += (S.on ? 1e-9 : 1e3) * this.v(c, 2, 4) ** 2;
+            break;
+          }
+          case 9: {
+            const S = c.S,
+              p = c.props,
+              i = S.y;
+            heat += (p.R ?? p.r) * i * i;
+            if (p.K) shaft += p.K * S.om * i;
+            else if (S.emf) shaft += S.emf * i;
+            break;
+          }
+          case 10: {
+            const v = this.v(c);
+            heat += v * ((1 / c.props.R) * v);
+            break;
+          }
+          case 11:
+            heat += this.v(c) * (c.S.ij ?? 0);
+            break;
+          case 12:
+            heat += this.v(c) * this.current(c);
+            heat += (c.S.shut === false ? 1e-9 : 1e3) * this.v(c, 2, 3) ** 2;
+            break;
+          default:
+            heat += this.v(c) * this.current(c);
         }
-        if (c.type === "driver") {
-          heat += p.R * this.driven(c) ** 2;
-          S.q = heat - was;
-          continue;
-        }
-        const i = this.current(c),
-          v = this.v(c);
-        if (c.type === "battery" || c.type === "ac") {
-          src -= this.emf(c, this.t) * i;
-          heat += p.r * i * i;
-        } else if (c.type === "teg") {
-          src -= (S.E ?? 0) * i;
-          heat += p.r * i * i;
-        } else if (isCell(c)) src -= v * i;
-        else if (c.type === "capacitor") continue;
-        else if (
-          c.type === "inductor" ||
-          c.type === "coil" ||
-          c.type === "relay" ||
-          SPINS.has(c.type)
-        ) {
-          heat += (p.R ?? p.r) * i * i;
-          if (p.K) shaft += p.K * S.om * i;
-          else if (S.emf) shaft += S.emf * i;
-          if (c.type === "relay")
-            for (const [k, g] of [
-              [3, S.on ? 1e3 : 1e-9],
-              [4, S.on ? 1e-9 : 1e3],
-            ])
-              heat += g * this.v(c, 2, k) ** 2;
-        } else {
-          heat += v * i;
-          if (c.type === "gascyl")
-            heat += (S.shut === false ? 1e-9 : 1e3) * this.v(c, 2, 3) ** 2;
-        }
-        S.q = heat - was;
+        Q[k] = heat - was;
       }
       // what lightning drives into a rod, against the rod's own voltage
       for (const c of this.rods) src += (c.S.I ?? 0) * this.V[c.n[0]];
@@ -3005,22 +3322,24 @@ const Circuit = (() => {
       const W = (this.W ??= [0, 0, 0]);
       if (!s || !P) return;
       for (let k = 0; k < 3; k++) W[k] += s * P[k];
-      for (const c of this.rest) c.S.e = (c.S.e ?? 0) + s * c.S.q;
+      const { Q, EE } = this;
+      for (let k = 0; k < Q.length; k++) EE[k] += s * Q[k];
     }
     /**
      * What swings faster than the steps dies out in the sum as it would in the resistances, and
      * its energy is heat there: shared out as the rest of this step's heat is.
      */
     settle() {
-      const { W, rush, slip } = this;
+      const { W, rush, slip, rest, EE } = this;
       let sum = 0;
-      for (const { S } of this.rest) sum += S.e ?? 0;
+      for (let k = 0; k < EE.length; k++) sum += EE[k];
       const all = sum > 0 ? Math.max(0, 1 + (rush + slip) / sum) : 1;
       W[1] += rush + slip;
       W[2] -= slip;
-      for (const { S } of this.rest) {
-        S.J = (S.J ?? 0) + (S.e ?? 0) * all;
-        S.e = 0;
+      for (let k = 0; k < EE.length; k++) {
+        const S = rest[k].S;
+        S.J = (S.J ?? 0) + EE[k] * all;
+        EE[k] = 0;
       }
     }
     /** energy held in capacitors and coils */

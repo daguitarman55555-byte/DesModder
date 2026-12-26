@@ -187,6 +187,27 @@ nav > input {
   color: var(--soft);
   pointer-events: none;
 }
+#look {
+  position: absolute;
+  right: 12px;
+  bottom: 10px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 4px 9px;
+}
+#look[hidden] {
+  display: none;
+}
+#look select {
+  padding: 1px 4px;
+}
+#look input[type="range"] {
+  width: 110px;
+}
 #cap {
   position: absolute;
   left: 22px;

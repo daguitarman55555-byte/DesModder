@@ -451,6 +451,7 @@ const layers = {
   ghosts: true,
   current: true,
   forces: true,
+  hits: true,
 };
 const LAYER_NAMES = {
   labels: "labels",
@@ -462,6 +463,7 @@ const LAYER_NAMES = {
   ghosts: "faint reflections",
   current: "current",
   forces: "free-body arrows",
+  hits: "marks where things strike",
 };
 const liveWaterOn = () => layers.water;
 
@@ -509,7 +511,7 @@ function mapper() {
   };
 }
 
-function drawOverlay(dtSim) {
+function drawOverlay(dtSim, real = 0) {
   ensureOverlay();
   const dpr = window.devicePixelRatio || 1;
   const W = calcHost.clientWidth,
@@ -557,6 +559,7 @@ function drawOverlay(dtSim) {
     Assemble.draw(m);
     Joints.draw(m);
     Scope.frame(m);
+    if (seen) window.Marks?.draw(m, dtSim, real);
   } catch (e) {
     console.warn("overlay:", e.stack ?? e);
   }

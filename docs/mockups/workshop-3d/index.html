@@ -56,6 +56,30 @@
         <canvas id="view"></canvas><canvas id="over"></canvas>
         <div id="tools" hidden></div>
         <div id="hint"></div>
+        <div id="look">
+          <label
+            >Cut open
+            <select id="cutway">
+              <option value="">no</option>
+              <option value="0">across x</option>
+              <option value="1">across y</option>
+              <option value="2">across z</option>
+            </select></label
+          >
+          <input
+            id="cutat"
+            type="range"
+            min="0"
+            max="1"
+            step="0.005"
+            value="0.5"
+            aria-label="Where it is cut"
+            hidden
+          />
+          <label title="All but the chosen parts go faint"
+            ><input id="alone" type="checkbox" /> Only the chosen</label
+          >
+        </div>
         <div id="cap"></div>
         <div id="toast" role="status"></div>
       </section>
