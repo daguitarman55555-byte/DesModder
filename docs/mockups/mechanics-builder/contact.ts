@@ -61,7 +61,7 @@ export interface ContactSpec {
   box?: [number, number];
   /**
    * a bar or a coil of this length: it lies along its own −y from 0 to −long, and is met from both
-   * sides at R from that line. Its ends are bodies of their own.
+   * sides at R from that line. It ends round, and what is fixed there is a body of its own.
    */
   long?: Expr;
   /** nothing round stands at its ends: what comes in there is let through */
@@ -341,9 +341,9 @@ export function contactTerms<T>(
     if (g > 0.25) continue;
     soon(g, A.n(vn));
     if (s.hard && g < 0.002) impact.firm = true;
-    if (g >= 0 || past) {
-      // what began inside the end of a bar has to come out before it is stopped by it
-      s.armed = g >= 0 || (!s.open && s.armed);
+    // a bar ends round: what slides over its end while pressed on it is let go bit by bit, not at once
+    if (g >= 0 || (past && s.open)) {
+      s.armed = g >= 0;
       if (w) s.v0 = Math.max(0, -A.n(vn));
       if (rest) s.hit = null;
       continue;
@@ -482,8 +482,8 @@ export function contactNumbers(
     if (gap > 0.25) continue;
     soon(gap, vn);
     if (s.hard && gap < 0.002) impact.firm = true;
-    if (gap >= 0 || past) {
-      s.armed = gap >= 0 || (!s.open && s.armed);
+    if (gap >= 0 || (past && s.open)) {
+      s.armed = gap >= 0;
       if (w) s.v0 = Math.max(0, -vn);
       if (rest) s.hit = null;
       continue;

@@ -30,6 +30,10 @@ const server = http.createServer((q, a) => {
     page = await browser.newPage(),
     errors = new Set();
   page.on("pageerror", (e) => errors.add(e.message + (e.stack ?? "").split("\n").slice(1, 4).join(" <"))); // prettier-ignore
+  // a computer that is set to dark; a light film changes that in the page, by hand
+  await page.emulateMediaFeatures([
+    { name: "prefers-color-scheme", value: "dark" },
+  ]);
   const h = await Hands.on(page),
     plan = require(`./${build}.cjs`);
   // what is saved in the film goes nowhere

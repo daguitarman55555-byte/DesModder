@@ -4554,6 +4554,9 @@
         if (!snapshot) return;
         nudge = 0;
         state = JSON.parse(JSON.stringify(snapshot));
+        // back at the start nobody has met or left anybody yet
+        for (const c of sys?.contacts ?? [])
+          for (const k of ["armed", "hit", "v0"]) delete c[k];
         const mended = mendAll(),
           threaded = threadPulleys();
         if (mended || threaded) rebuild();

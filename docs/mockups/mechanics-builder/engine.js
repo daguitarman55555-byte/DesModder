@@ -240,8 +240,8 @@ var MechEngine = (() => {
       if (g > 0.25) continue;
       soon(g, A2.n(vn));
       if (s.hard && g < 2e-3) impact.firm = true;
-      if (g >= 0 || past) {
-        s.armed = g >= 0 || (!s.open && s.armed);
+      if (g >= 0 || (past && s.open)) {
+        s.armed = g >= 0;
         if (w) s.v0 = Math.max(0, -A2.n(vn));
         if (rest) s.hit = null;
         continue;
@@ -366,8 +366,8 @@ var MechEngine = (() => {
       if (gap > 0.25) continue;
       soon(gap, vn);
       if (s.hard && gap < 2e-3) impact.firm = true;
-      if (gap >= 0 || past) {
-        s.armed = gap >= 0 || (!s.open && s.armed);
+      if (gap >= 0 || (past && s.open)) {
+        s.armed = gap >= 0;
         if (w) s.v0 = Math.max(0, -vn);
         if (rest) s.hit = null;
         continue;

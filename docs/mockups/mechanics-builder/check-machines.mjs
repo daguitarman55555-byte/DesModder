@@ -743,6 +743,39 @@ for (const type of ["rod", "elastic"]) {
     1e-3
   );
 }
+// a ball pressed into a hanging bar and slid past its free end: what was pressed in comes out again.
+// Let go at once, as it used to be, it took all of that with it.
+for (const [vx, vy, y] of [
+  [25, 15, -0.95],
+  [5, 40, -0.8],
+  [12, 40, -1.05],
+]) {
+  const top = part("anchor", null, { x: 0, y: 0 }),
+    bar = part("rod", top, { l: 1, m: 1, b: 0 }),
+    ball = part("ball", null, { m: 0.5, R: 0.2 }),
+    sys = E.derive([top, bar, ball], 0, { air: 0, wind: 0, collide: true }),
+    P = E.program(sys),
+    at = (slot) =>
+      sys.coords.findIndex((c) => c.slot === slot && c.part === ball.id),
+    q = new Float64Array(P.n),
+    w = new Float64Array(P.n),
+    o = new Float64Array(3);
+  q[at("x")] = -0.3;
+  q[at("y")] = y;
+  w[at("x")] = vx;
+  w[at("y")] = vy;
+  P.aux(q, w, o);
+  const E0 = o[0];
+  let lost = 0;
+  for (let i = 0; i < 1200; i++) lost += P.rk4(q, w, 1 / 14400)[1];
+  P.aux(q, w, o);
+  is(
+    `a ball at ${vx}, ${vy} m/s slides off a bar's end, share left`,
+    (o[0] + lost) / E0,
+    1,
+    1e-4
+  );
+}
 // The wind's push is work from outside, and what rubs through the air is heat. Whatever the drag, a
 // ball taken along from rest to v by a wind U was given mvU, and m v U - m v^2 / 2 of it is heat.
 // m is the ball's and half that of the air it stands in the way of, which has to come along.
