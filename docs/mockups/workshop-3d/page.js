@@ -285,7 +285,7 @@ const Page = (() => {
   }
   /** a part of which only a hint is left */
   const faint = (p) =>
-    p.hide || (seen.alone && !W && sel.length && !sel.includes(p.id));
+    p.hide || (seen.alone && sel.length && !sel.includes(p.id));
   function pick(x, y) {
     const r = ray(x, y),
       saw = sawn();

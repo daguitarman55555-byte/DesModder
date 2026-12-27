@@ -120,6 +120,39 @@ const is = (what, got, want = true) => {
     await wait(250);
     is(`at ${w} the page is not wider than the window`, await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); // prettier-ignore
   }
+
+  // "Only the chosen" holds while the machine runs, too: with one part chosen the others are only a hint
+  await p.setViewport({ width: 1500, height: 860 });
+  await p.evaluate(() => {
+    Page.load(Machine.read(structuredClone(Object.values(Demos)[0])));
+    document.getElementById("speed").value = -3; // nearly at rest: what changes is not the motion
+  });
+  await wait(700);
+  await p.evaluate(() => {
+    document.getElementById("run").click();
+    Page.choose(Page.doc.parts[0].id);
+  });
+  await wait(700);
+  const look = async () => {
+      const jpg = await p.screenshot({ encoding: "base64", clip: { x: 200, y: 200, width: 900, height: 600 } }); // prettier-ignore
+      return p.evaluate(async (d) => {
+        const im = new Image();
+        im.src = "data:image/png;base64," + d;
+        await im.decode();
+        const c = document.createElement("canvas"),
+          x = c.getContext("2d");
+        [c.width, c.height] = [90, 60];
+        x.drawImage(im, 0, 0, 90, 60);
+        return [...x.getImageData(0, 0, 90, 60).data];
+      }, jpg);
+    },
+    apart = (a, b) => a.reduce((n, v, i) => n + Math.abs(v - b[i]), 0) / a.length, // prettier-ignore
+    before = await look(),
+    still = apart(before, await look());
+  await p.evaluate(() => document.getElementById("alone").click());
+  await wait(400);
+  const now = apart(before, await look());
+  is("while it runs, all but the chosen part fades", now > 5 * still + 1 || [still, now]); // prettier-ignore
   is("no error", errors, []);
   await b.close();
   console.log(ok, "right,", bad, "wrong");
