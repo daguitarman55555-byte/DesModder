@@ -1311,6 +1311,11 @@
     <script src="links.js"></script>
     <script src="vacuum.js"></script>
     <script src="spaces.js"></script>
+    <script src="backdrop.js"></script>
+    <script src="phases-core.js"></script>
+    <script src="phases.js"></script>
+    <script src="phases-draw.js"></script>
+    <script src="pumps.js"></script>
     <script src="locking-core.js"></script>
     <script src="locking.js"></script>
     <script src="mutual.js"></script>
@@ -4529,6 +4534,7 @@
         env.lent = null;
         clearAll();
         tanks.clear();
+        Backdrop.show(name);
         const bounds = PRESETS[name]();
         rebuild();
         if (ckt.comps.length) {
@@ -4565,6 +4571,7 @@
         ["Circuits and computers", "Four ways to make power"],
         ["Levels, lightning, magnets", "Levels that work together"],
         ["Matter, water and wind", "Things that break"],
+        ["Heat, air and states of matter", "Solid, liquid, gas and plasma"],
         ["Light", "A prism splits sunlight"],
         ["Robots", "A rover that turns back"],
         ["Ion beams", "Mass spectrometer: neon isotopes"],
@@ -4589,6 +4596,7 @@
       }
       const emptyPlane = () => {
         clearAll();
+        Backdrop.show("");
         rebuild();
         takeSnapshot();
         fitBounds([-5, 5, -2, 4]);
@@ -4643,6 +4651,7 @@
         ckt.sun = Math.max(0, parseFloat(e.target.value) || 0);
       };
       circuitPalette();
+      Backdrop.menu();
       document.getElementById("collide").onclick = () =>
         setCollide(!env.collide);
       for (const k of ["air", "wind"])

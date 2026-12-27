@@ -105,8 +105,19 @@ const LabSound = (() => {
     limit.release.value = 0.2;
     // a browser's limiter makes all louder by itself: that is taken back, so nothing is cut off
     const rest = c.createGain();
-    rest.gain.value = 0.5;
-    n.connect(bus).connect(limit).connect(rest).connect(c.destination);
+    rest.gain.value = 0.62;
+    // the ear is keenest from 2 to 6 kHz, where bells, glass and latches are at their loudest: from as
+    // near as a microphone they cut; as one hears them across a room they do not
+    const ease = c.createBiquadFilter(),
+      air = c.createBiquadFilter();
+    ease.type = "peaking";
+    ease.frequency.value = 3200;
+    ease.Q.value = 0.8;
+    ease.gain.value = -4;
+    air.type = "highshelf";
+    air.frequency.value = 5200;
+    air.gain.value = -7;
+    n.connect(bus).connect(ease).connect(air).connect(limit).connect(rest).connect(c.destination); // prettier-ignore
     port = n.port;
     ctx = c;
     // the recordings come when they are ready: until then the formulas speak alone
@@ -289,7 +300,7 @@ const LabSound = (() => {
    * something that goes on: key tells it from all others, `name` is what the caption says, `kind` which
    * generator of acoustics-voices.js, p its numbers: f, Hz, or turns a second
    */
-  const KIND = { exhaust: "machines", motor: "machines", mesh: "machines", water: "flow", wind: "flow", rub: "rubs", hum: "tones" }; // prettier-ignore
+  const KIND = { exhaust: "machines", motor: "machines", mesh: "machines", water: "flow", wind: "flow", rub: "rubs", hum: "tones", hiss: "flow", crackle: "flow", pad: "tones" }; // prettier-ignore
   function voice(key, name, kind, p, amp, way = HERE) {
     amp *= way.gain * (share[KIND[kind]] ?? 1);
     if (way.shift !== 1) {
@@ -362,16 +373,20 @@ const LabSound = (() => {
     tell({
       do: "strike",
       late: clamp(way.late, 0, 8),
-      gain: 0.85 * Math.min(1, loud),
+      // a hard blow is louder, but not as much louder as it is harder
+      gain: 0.7 * Math.min(1, loud) ** 0.85,
       pan: clamp(way.pan, -1, 1),
       // a soft blow is a dull one
-      dull: Math.min(rest.gone ? 1e6 : 1800 + 16000 * loud, way.dull),
+      dull: Math.min(rest.gone ? 1e6 : (1600 + 7500 * loud) * (KEEN[rest.take] ?? 1), way.dull), // prettier-ignore
+      soft: 0.002 + 0.004 * (1 - Math.min(1, loud)),
       ...rest,
       speed: (rest.speed ?? 1) * way.shift, // prettier-ignore
       ring: (ring ?? []).slice(0, 24).map((r) => ({ f: r.f * way.shift, amp: r.amp, die: r.die })), // prettier-ignore
     });
     return true;
   }
+  /** recorded from very near: these are heard from further off */
+  const KEEN = { hbell: 0.45, puff: 0.5, splinter: 0.7, splinter2: 0.5, stones: 0.7, stones2: 0.55, shards: 0.6, shards2: 0.5, latch: 0.5, relay: 0.5, crack: 0.55, crack2: 0.55, hglass: 0.55, hglass2: 0.65, glass: 0.65, splash: 0.6, splash2: 0.6 }; // prettier-ignore
   /** blows that were recorded, by what was struck: [name, its loudest tone, Hz] */
   const BLOWS = {
     metal: [["hiron", 278], ["hsteel", 1844], ["hbell", 4031]],

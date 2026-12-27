@@ -548,6 +548,7 @@ function drawOverlay(dtSim, real = 0) {
   overlay.style.top = calcHost.offsetTop + "px";
   octx.setTransform(dpr, 0, 0, dpr, 0, 0);
   octx.clearRect(0, 0, W, H);
+  Backdrop.frame();
   if (!sys) return;
   const m = Chips.world(mapper());
   flowClock.t += dtSim;
@@ -564,6 +565,7 @@ function drawOverlay(dtSim, real = 0) {
     drawLeaks(m);
     if (seen) drawBalls(m);
     drawDebris(m);
+    PhasesDraw.dense(m);
     Blasts.draw(m);
     if (seen) {
       drawFields(m);
@@ -573,6 +575,7 @@ function drawOverlay(dtSim, real = 0) {
     if (layers.forces && seen) drawForces(m);
     drawGhost(m, dtSim);
     drawCircuit(m, dtSim);
+    PhasesDraw.gases(m, dtSim);
     drawBolt(m);
     Holes.draw(m);
     Assemble.draw(m);

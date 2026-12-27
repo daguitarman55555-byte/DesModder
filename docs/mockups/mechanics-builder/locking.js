@@ -199,8 +199,13 @@ const Locking = (() => {
       const { L } = X,
         size = X.S.r ?? hypot(X.S.w, X.S.h) / 2;
       // as cold or warm as its place, within a second or so: sooner than in life
-      const room = Vacuum.temp(X.at[0], X.at[1]);
-      L.T = L.T === null ? room : room + (L.T - room) * Math.exp(-dt / 0.6);
+      const kg = massOf(X) * (Phases.THIN / (X.S.d ?? X.S.r)), // the slice of it that the sheet shows
+        room = Vacuum.temp(X.at[0], X.at[1]);
+      L.T ??= room;
+      const [T, share] = Phases.touch({ x: X.at[0], y: X.at[1], a: X.at[2], w: X.S.w, h: X.S.h, r: X.S.r }, L.T, kg * (X.a.c ?? 500), dt); // prettier-ignore
+      // what has lain in something cold or hot takes longer to be as the air again
+      L.slow = max(share, (L.slow ?? 0) * Math.exp(-dt / 20));
+      L.T = room + (T - room) * Math.exp(-dt / (0.6 + 12 * L.slow));
       // what is too weak to matter is left out: under the field of the Earth
       const near = from.filter((s) => {
         if (s.id === X.id || !s.M) return false;
@@ -473,5 +478,16 @@ const Locking = (() => {
       out.push(`magnets  ${short(hypot(L.F[0], L.F[1]), "N")}`);
     return out;
   }
-  return { step, during, push, dips, reset, draw, tell, live, kindOf };
+  return {
+    step,
+    during,
+    push,
+    dips,
+    reset,
+    draw,
+    tell,
+    live,
+    kindOf,
+    poseOf: pose,
+  };
 })();

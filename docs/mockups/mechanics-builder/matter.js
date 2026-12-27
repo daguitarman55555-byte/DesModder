@@ -832,6 +832,7 @@ function tubOf(c) {
   // it stands higher by what is in it (meet.js)
   const level = Math.min(H, vol && (vol + (S.under ?? 0)) / (W * deep));
   return {
+    c,
     S,
     W,
     H,
@@ -867,6 +868,7 @@ function warmTub(B, J) {
   for (const k in S.kg) S.kg[k] *= 1 - gone / B.kg;
   B.kg -= gone;
   S.steam = (S.steam ?? 0) + gone;
+  Phases.steam(B.c, B.main, gone, B.x0, B.x0 + B.W, B.top);
 }
 const FIELDCACHE = new Map();
 /** bare pins under the surface of each tub, as grid points of its liquid */

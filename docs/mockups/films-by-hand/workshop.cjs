@@ -13,6 +13,19 @@ module.exports = ({ h, wait }) => {
       await s.button("Draw on this face");
       await wait(900);
     },
+    /** an empty drawing, from the tab Draw; the tools to draw with come with it */
+    sheet = async () => {
+      await h.click("Draw", { within: "#rtabs" });
+      await wait(300);
+      await h.click("css=.part[data-name='Rectangle']", { within: "#shelf" });
+    },
+    show = async (f) => {
+      await h.click("Show", { within: "header", exact: false });
+      await wait(250);
+      await f();
+      await wait(250);
+      if (await page.$eval("#look", (e) => e.parentElement.open)) await h.click("Show", { within: "header", exact: false }); // prettier-ignore
+    },
     done = async (how) => {
       await h.click(how, { within: "#tools" });
       await wait(800);
@@ -25,7 +38,7 @@ module.exports = ({ h, wait }) => {
     P,
     async start() {
       if (!(await page.evaluate(() => Page.seen.real)))
-        await h.click("Realistic", { within: "#look" });
+        await show(() => h.click("Realistic", { within: "#look" }));
       await wait(600);
       await h.key("/");
       P.base = await s.typed("concrete plate 700 long 560 wide 24 thick");
@@ -34,7 +47,7 @@ module.exports = ({ h, wait }) => {
     },
     /** a box drawn on the slab, hollow, with a window and a bearing cut through it */
     async crankcase() {
-      await h.click("Draw a part", { within: "nav" });
+      await sheet();
       await wait(900);
       await s.drawn("Rectangle", -40, -50, 40, 50);
       await done("Push out");
@@ -198,7 +211,7 @@ module.exports = ({ h, wait }) => {
       await s.join(P.spindle, pin(3), P.motor, hole(3.05));
       await s.place("z", 68);
       await h.key("Escape");
-      await h.click("Draw a part", { within: "nav" });
+      await sheet();
       await wait(900);
       await s.drawn("Circle", 0, 0, 14, 0);
       await done("Push out");
@@ -243,7 +256,7 @@ module.exports = ({ h, wait }) => {
     async swing() {
       await h.key("Escape");
       await s.all();
-      await h.click("Draw a part", { within: "nav" });
+      await sheet();
       await wait(900);
       await s.lines([[-40, 0], [40, 0], [40, 10], [10, 10], [10, 160], [90, 160], [90, 170], [-10, 170], [-10, 10], [-40, 10]]); // prettier-ignore
       await done("Push out");
@@ -304,7 +317,7 @@ module.exports = ({ h, wait }) => {
     /** a profile of straight lines turned round into a vase of glass, on top of the plate */
     async vase() {
       await s.near(P.plate, 100);
-      await h.click("Draw a part", { within: "nav" });
+      await sheet();
       await wait(900);
       await s.lines([[0, 0], [16, 0], [22, 20], [10, 45], [16, 60], [13, 60], [7, 45], [18, 20], [13, 4], [0, 4]]); // prettier-ignore
       await done("Turn round");
@@ -316,7 +329,7 @@ module.exports = ({ h, wait }) => {
     async plaque() {
       await h.key("Escape");
       await s.all();
-      await h.click("Draw a part", { within: "nav" });
+      await sheet();
       await wait(900);
       await s.drawn("Gear", 0, 0, 30, 0);
       await done("Push out");
@@ -335,7 +348,7 @@ module.exports = ({ h, wait }) => {
       await s.button("To my shelf");
       await s.place("x", -110);
       await s.place("y", -200);
-      P.rack2 = await s.made(() => h.click("My gear", { within: "nav" }));
+      P.rack2 = await s.shelf("My gear");
       await s.face(P.rack2, { kind: "gear" });
       await s.face(P.rack, { kind: "gear" }, { keys: ["Shift"] });
       await h.key("j");
@@ -437,6 +450,8 @@ module.exports = ({ h, wait }) => {
       await s.button("Crankcase");
       await s.all();
       await s.zoom(400);
+      await h.click("Show", { within: "header", exact: false });
+      await wait(300);
       await h.click("css=#cutway");
       await wait(300);
       await h.type("across x");
@@ -450,18 +465,25 @@ module.exports = ({ h, wait }) => {
       await wait(500);
       await h.drag(r[0] + r[2] * 0.3, r[1], r[0] + r[2] * 0.5, r[1], { size: 6, hold: 200 }); // prettier-ignore
       await wait(700);
+      await h.click("Show", { within: "header", exact: false });
     },
     /** running: cut open first, then whole; the throttle, slow and fast, and a hand that pulls */
     async run1() {
       await h.click("Run", { within: "header" });
       await wait(5000);
-      await h.click("css=#cutway");
-      await wait(300);
-      await h.type("no");
-      await h.key("Enter");
-      await h.click("Only the chosen", { within: "#look", exact: false });
+      await show(async () => {
+        await h.click("css=#cutway");
+        await wait(300);
+        await h.type("no");
+        await h.key("Enter");
+      });
+      await show(() =>
+        h.click("Only the chosen", { within: "#look", exact: false })
+      );
       await wait(3000);
-      await h.click("Only the chosen", { within: "#look", exact: false });
+      await show(() =>
+        h.click("Only the chosen", { within: "#look", exact: false })
+      );
       await h.key("Escape");
       await s.all();
       await wait(3000);
@@ -493,9 +515,9 @@ module.exports = ({ h, wait }) => {
       await wait(2500);
       await h.click("css=#theme");
       await wait(1200);
-      await h.click("Realistic", { within: "#look", exact: false });
+      await show(() => h.click("Realistic", { within: "#look", exact: false }));
       await wait(2000);
-      await h.click("Realistic", { within: "#look", exact: false });
+      await show(() => h.click("Realistic", { within: "#look", exact: false }));
       await wait(1500);
       await h.click("Pause", { within: "header" });
       await wait(700);

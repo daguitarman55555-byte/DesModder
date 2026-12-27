@@ -93,6 +93,17 @@ const ALSO = {
   "c:iris": "aperture diaphragm hole",
   "c:catcher": "screen detector",
   "c:bar": "rod metal conduct heat iron copper",
+  "c:blob":
+    "water ice steam liquid gas solid plasma nitrogen melt boil freeze phase state substance puddle iodine dry ice helium",
+  "c:compr":
+    "heat pump fridge freezer refrigerator cooling cold suck heat air conditioner coolant",
+  "c:exch":
+    "heat pump fridge radiator condenser evaporator fins cold side hot side",
+  "c:expan": "heat pump fridge throttle expansion capillary cold",
+  "c:vpump": "vacuum suck air pump evacuate empty box",
+  "c:mouth": "vacuum hose end nozzle inlet suction pipe",
+  "c:hob": "stove hot plate cooker heater freezer boil melt",
+  "c:torch": "plasma flame arc burner ionise",
   "c:bimetal": "thermostat thermal expansion breaker heat switch strip",
   "c:coil": "solenoid electromagnet winding inductor field",
   "c:burner": "flame heater fire heat",

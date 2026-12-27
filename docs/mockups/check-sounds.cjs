@@ -116,7 +116,8 @@ const tap = (clock) => {
     await p.click("#run");
     let most = 0,
       s;
-    for (let i = 0; i < 12; i++) {
+    // in slow motion the first bang takes a while, longer on a busy computer
+    for (let i = 0; i < 12 || (i < 60 && !s.error && most <= 1e-4); i++) {
       await wait(250);
       s = await p.evaluate(() => ({ ...LabSound.state, loud: loud() }));
       most = Math.max(most, s.loud);

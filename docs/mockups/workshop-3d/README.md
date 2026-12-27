@@ -8,7 +8,8 @@ Open `index.html` through any local server; `?demo=engine`, `cart`, `planets` or
 
 ## Making a part
 
-- **Take one** from the shelf, or type it: `gear 40 teeth 10 thick`. Every size can be changed afterwards.
+- **Take one** from the tabs along the top: drag it onto the floor, or click it and then the place. Or type it in the
+  search box: `gear 40 teeth 10 thick`. Every size can be changed afterwards.
 - **Draw one**: rectangle, circle, lines, long hole or gear, then push it out or turn it round the dashed line.
   Click a flat face and draw on it to add or cut there. Repeat a step in a ring or a line, or mirror it.
 - **Open a file**: STEP, STL, OBJ or 3MF, by the button or by dropping it on the page. STEP keeps its round and
@@ -32,12 +33,20 @@ write or change a machine, and takes the answer back.
 and loops, gears and belts are held by Lagrange multipliers. Runge and Kutta's fourth order with a step that follows
 its error; the floor pushes and rubs by impulses. The energy given, lost and left is summed and compared.
 
+## The page
+
+Laid out like the 2D builder: tabs of picture tiles (Draw, Parts, Machines, Joints, Materials, My parts, Examples),
+one search box for parts, examples and typed parts, groups that fold when the window is narrow. _World_ holds gravity,
+the floor and the background; _Show_ holds the cut, the grain and "only the chosen". `shelf.js` is the bar;
+the backgrounds are the builder's own (`../mechanics-builder/backdrop.js`), painted round the camera.
+
 ## Checks
 
     node check-shape.mjs
     node check-files.mjs
     node check-motion.mjs
     node check-equations.mjs
+    node check-shelf.cjs [address of docs/mockups]   (the page and its bar)
     node check-machine.mjs engine   # or cart, planets, walker
 
 A film of a machine being made and run, with this folder's parent served:

@@ -139,7 +139,7 @@ const Scene = (() => {
   const VQ = `${COMMON}
   out vec2 u; void main(){ u=vec2(gl_VertexID&1,gl_VertexID>>1)*2.; gl_Position=vec4(u*2.-1.,0,1); }`;
   const FQ = `${COMMON}
-  in vec2 u; uniform sampler2D C,G,Z; uniform vec2 px; uniform vec2 nf; uniform float ink; out vec4 o;
+  in vec2 u; uniform sampler2D C,G,Z,F; uniform float back; uniform vec2 px; uniform vec2 nf; uniform float ink; out vec4 o;
   uniform float mark, nook; uniform vec3 pen; uniform vec2 wide; uniform mat3 turn;
   float lin(vec2 q){ float z=texture(Z,q).r*2.-1.; return 2.*nf.x*nf.y/(nf.y+nf.x-z*(nf.y-nf.x)); }
   vec3 spot(vec2 q, float z){ return turn*vec3((q*2.-1.)*wide*z,-z); }
@@ -159,6 +159,7 @@ const Scene = (() => {
       if(g.a<.997&&h.a<.997) e=max(e, .75*smoothstep(.35,.75,1.-dot(normalize(g.rgb*2.-1.+1e-4),normalize(h.rgb*2.-1.+1e-4)))); }
     if(g.a>.997) e=0.;
     if(nook>0.&&z<nf.y*.97) c*=1.-close(u,z,normalize(g.rgb*2.-1.+1e-4));
+    if(back>.5){ float n=0.; for(int i=0;i<4;i++) n+=step(.999999,texture(Z,u+px*(vec2(i&1,i>>1)-.5)).r)/4.; c=mix(c,texture(F,vec2(u.x,1.-u.y)).rgb,n); }
     o=vec4(mix(c,vec3(.08,.09,.12),e*.8*ink*clamp(1.15-z/nf.y*3.,.0,1.)),1.);
     if(mark>0.&&abs(g.a-mark)>.001){ float m=0.; // a line round what is chosen, outside it
       for(int i=0;i<16;i++){ float a=float(i)*.392699; vec2 d=vec2(cos(a),sin(a))*px*(i%2==0?5.:3.);
@@ -277,7 +278,9 @@ const Scene = (() => {
       shade,
       0
     );
-    let big = null;
+    let big = null,
+      behind = null, // the texture of the picture behind all
+      sent;
     function size() {
       const k = 2, // drawn twice as large, then averaged
         w = canvas.width * k,
@@ -354,6 +357,7 @@ const Scene = (() => {
         real = 0, // 1: materials as they look, with their grain, in a room with a window
         nook = 0, // mm: how near things darken one another
         pen = [0.12, 0.45, 0.58],
+        back = null, // a picture that is seen where nothing stands
       } = {}
     ) {
       const B = size(),
@@ -464,6 +468,18 @@ const Scene = (() => {
         gl.bindTexture(gl.TEXTURE_2D, t);
         gl.uniform1i(last.u["CGZ"[i]], i);
       });
+      gl.uniform1f(last.u.back, back ? 1 : 0);
+      gl.activeTexture(gl.TEXTURE4);
+      gl.uniform1i(last.u.F, 4);
+      if (back) {
+        behind ??= gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, behind);
+        // sent again only when it is another picture
+        if (back.dataset.mark !== sent) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, back); // prettier-ignore
+        sent = back.dataset.mark;
+        for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v); // prettier-ignore
+      } else gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.activeTexture(gl.TEXTURE0);
       gl.uniform2f(last.u.px, 1 / B.w, 1 / B.h);
       gl.uniform2f(last.u.nf, near, far);
       gl.uniform1f(last.u.ink, ink);

@@ -14,17 +14,15 @@
   <body>
     <header>
       <b id="title">Workshop</b>
-      <button id="new">New</button>
+      <button id="new" title="An empty floor">New</button>
       <button id="open" title="STEP, STL, OBJ, 3MF, or a saved machine">
         Open a file
       </button>
       <button id="save">Save</button>
-      <select id="demos" aria-label="Examples">
-        <option value="">Examples</option>
-      </select>
       <button id="undo" title="Ctrl+Z">Undo</button
       ><button id="redo" title="Ctrl+Y">Redo</button>
       <span class="gap"></span>
+      <button id="run" class="main" title="Space">Run</button>
       <label id="gasbox" hidden
         >Throttle <input id="gas" type="range" min="0" max="1" step="0.01"
       /></label>
@@ -39,26 +37,30 @@
           value="0"
         /><output id="speedis">1</output></label
       >
-      <label><input id="floor" type="checkbox" /> Floor</label>
-      <button id="theme"></button>
-      <button id="run" class="main" title="Space">Run</button>
-    </header>
-    <main>
-      <nav>
-        <button id="draw" class="main">Draw a part</button>
-        <input
-          id="type"
-          placeholder="oak plate 200 long"
-          title="/ to type here: gear 40 teeth 10 thick"
-          aria-label="Type a part"
-        />
-        <div id="shelf"></div>
-      </nav>
-      <section id="stage">
-        <canvas id="view"></canvas><canvas id="over"></canvas>
-        <div id="tools" hidden></div>
-        <div id="hint"></div>
+      <details class="pop">
+        <summary>World</summary>
+        <div>
+          <label
+            ><span>gravity</span
+            ><input id="g" type="number" step="0.01" min="0" value="9.81" /><i
+              >m/s²</i
+            ></label
+          >
+          <label class="inline"
+            ><input id="floor" type="checkbox" /> a floor to stand on</label
+          >
+        </div>
+      </details>
+      <details class="pop">
+        <summary>Show</summary>
         <div id="look">
+          <label
+            title="Materials with their own grain, in the light of a window"
+            ><input id="real" type="checkbox" /> Realistic</label
+          >
+          <label title="All but the chosen parts go faint"
+            ><input id="alone" type="checkbox" /> Only the chosen</label
+          >
           <label
             >Cut open
             <select id="cutway">
@@ -78,14 +80,30 @@
             aria-label="Where it is cut"
             hidden
           />
-          <label title="All but the chosen parts go faint"
-            ><input id="alone" type="checkbox" /> Only the chosen</label
-          >
-          <label
-            title="Materials with their own grain, in the light of a window"
-            ><input id="real" type="checkbox" /> Realistic</label
-          >
         </div>
+      </details>
+      <button id="theme"></button>
+    </header>
+    <nav id="ribbon" aria-label="Parts and examples">
+      <div id="rtop">
+        <div id="rtabs" role="tablist"></div>
+        <input
+          id="type"
+          type="search"
+          placeholder="Search, or type a part: oak plate 200 long (Ctrl+K)"
+          title="/ to type here: gear 40 teeth 10 thick"
+          aria-label="Search parts and examples, or type a part with its sizes"
+        />
+        <button id="rfold" title="Fold the parts away">▴</button>
+      </div>
+      <div id="shelf"></div>
+      <div id="gallery" hidden></div>
+    </nav>
+    <main>
+      <section id="stage">
+        <canvas id="view"></canvas><canvas id="over"></canvas>
+        <div id="tools" hidden></div>
+        <div id="hint"></div>
         <div id="cap"></div>
         <div id="toast" role="status"></div>
       </section>
@@ -119,6 +137,8 @@
     <script src="machine.js"></script>
     <script src="demos.js"></script>
     <script src="equations.js"></script>
+    <script src="../mechanics-builder/backdrop.js"></script>
     <script src="page.js"></script>
+    <script src="shelf.js"></script>
   </body>
 </html>

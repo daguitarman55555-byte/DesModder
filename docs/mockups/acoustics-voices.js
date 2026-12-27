@@ -300,6 +300,78 @@ function LabVoices(rate) {
         }
       }
     },
+    /** steam or gas that rushes out: soft noise about f, that breathes */
+    hiss: class {
+      a = 0;
+      b = 0;
+      c = 0;
+      slow = drift(1.3);
+      fast = drift(11);
+      run(out, p) {
+        const { f = 1400, rough = 0.3 } = p,
+          q = pole(f * (1 + 0.12 * this.slow())),
+          h = pole(f / 5),
+          g = 1.7 * even(f) * (0.8 + 0.25 * this.slow() + rough * 0.4 * this.fast()); // prettier-ignore
+        for (let i = 0; i < N; i++) {
+          this.a = q * this.a + (1 - q) * white();
+          this.b = q * this.b + (1 - q) * this.a;
+          this.c = h * this.c + (1 - h) * this.b;
+          out[i] += g * (this.b - this.c);
+        }
+      }
+    },
+    /** many small snaps, each a short soft knock: drops on a hot plate, ice under strain */
+    crackle: class {
+      list = [];
+      due = 0;
+      lp = 0;
+      run(out, p) {
+        const { rate: n = 30, f = 1500, die = 0.006 } = p;
+        this.due += (n * N * 2 * rnd()) / rate;
+        while (this.due > 1) {
+          this.due -= 1;
+          if (this.list.length < 24)
+            this.list.push({ w: (TAU * f * 2 ** (1.3 * white())) / rate, ph: 0, a: 0.06 + 0.94 * rnd() ** 4, t: -Math.floor(rnd() * N), k: Math.exp(-1 / (die * (0.5 + rnd()) * rate)) }); // prettier-ignore
+        }
+        const up = 0.0012 * rate;
+        for (const o of this.list)
+          for (let i = 0; i < N; i++)
+            if (o.t++ >= 0) {
+              o.ph += o.w;
+              o.a *= o.k;
+              out[i] += o.a * Math.min(1, o.t / up) * (Math.sin(o.ph) + 0.4 * white()); // prettier-ignore
+            }
+        this.list = this.list.filter((o) => o.a > 1e-3);
+      }
+    },
+    /**
+     * for what no ear could hear (atoms, stars): a held chord that swells and fades, each tone two that
+     * are nearly alike, so that they drift against each other
+     */
+    pad: class {
+      ph = new Float64Array(12);
+      sway = [0.11, 0.17, 0.07, 0.13, 0.19, 0.09].map((f) => drift(f));
+      lp = 0;
+      air = 0;
+      run(out, p) {
+        const { f = 110, over = [1, 1.5, 2, 3], glow = 0.3 } = p,
+          q = pole(500 + 1400 * glow);
+        const a = over.map((_, k) => Math.max(0, 0.55 + 0.6 * this.sway[k % 6]()) / (1 + 0.55 * k)); // prettier-ignore
+        for (let i = 0; i < N; i++) {
+          let y = 0;
+          for (let k = 0; k < over.length && k < 6; k++) {
+            const w = (TAU * f * over[k]) / rate;
+            this.ph[2 * k] += w;
+            this.ph[2 * k + 1] += w * 1.0035;
+            y += a[k] * (Math.sin(this.ph[2 * k]) + Math.sin(this.ph[2 * k + 1])); // prettier-ignore
+          }
+          this.air = q * this.air + (1 - q) * white();
+          this.lp = q * this.lp + (1 - q) * (y + 0.5 * glow * this.air);
+          out[i] += 0.42 * this.lp;
+        }
+        for (let k = 0; k < 12; k++) if (this.ph[k] > 1e5) this.ph[k] %= TAU;
+      }
+    },
     hum: class {
       ph = 0;
       lp = 0;
@@ -368,7 +440,7 @@ function LabVoices(rate) {
     },
     wind: ({ f, how }) =>
       how === "burner"
-        ? [[["burner", 1, 1.3]], 0]
+        ? [[["burner", 0.8, 1.1]], 0]
         : how === "fan"
           ? [[["fan", pace((f / 400) ** 0.4, 0.5, 1.7), 0.8], ["gale", 1.1, 0.5]], 0.05] // prettier-ignore
           : [[["gale", pace((f / 330) ** 0.45, 0.5, 2.4), 1.2]], 0.1],
@@ -448,7 +520,10 @@ function LabVoices(rate) {
   const voices = new Map(),
     takes = new Map(),
     line = new Float32Array(N),
-    hall = [0.0297, 0.0371, 0.0411, 0.0437].map((t) => ({ b: new Float32Array(Math.round(t * rate)), i: 0, lp: 0 })); // prettier-ignore
+    // eight echoes of lengths that share no measure; before them two mirrors that spread each blow
+    hall = [0.0297, 0.0371, 0.0411, 0.0437, 0.0533, 0.0611, 0.0677, 0.0743].map((t) => ({ b: new Float32Array(Math.round(t * rate)), i: 0, lp: 0 })), // prettier-ignore
+    mirror = [0.0051, 0.0127, 0.0083].map((t) => ({ b: new Float32Array(Math.round(t * rate)), i: 0 })), // prettier-ignore
+    y = new Float32Array(8);
   let hits = [],
     room = 1;
   /** which part of a one-pole wall lets through */
@@ -459,7 +534,10 @@ function LabVoices(rate) {
       r = Math.sin(pan);
     for (let i = 0; i < N; i++) {
       let x = line[i];
-      if (q) x = v.w = q * (v.w ?? 0) + (1 - q) * x;
+      if (q) {
+        v.w = q * (v.w ?? 0) + (1 - q) * x;
+        x = v.w2 = q * (v.w2 ?? 0) + (1 - q) * v.w;
+      }
       L[i] += l * x;
       R[i] += r * x;
       wet[i] += x;
@@ -516,7 +594,7 @@ function LabVoices(rate) {
           const x = t * h.speed,
             j = Math.floor(x);
           if (j + 1 < h.wave.length)
-            line[i] += h.loud * (h.fade ? Math.exp(-t / (h.fade * rate)) : 1) * (h.wave[j] + (x - j) * (h.wave[j + 1] - h.wave[j])); // prettier-ignore
+            line[i] += h.loud * (t < h.soft ? 0.5 - 0.5 * Math.cos((Math.PI * t) / h.soft) : 1) * (h.fade ? Math.exp(-t / (h.fade * rate)) : 1) * (h.wave[j] + (x - j) * (h.wave[j + 1] - h.wave[j])); // prettier-ignore
         }
       }
       h.t += N - from;
@@ -527,15 +605,26 @@ function LabVoices(rate) {
     // the room: four echoes that feed one another
     if (room > 0)
       for (let i = 0; i < N; i++) {
-        const y = hall.map((d) => d.b[d.i]),
-          s = (y[0] + y[1] + y[2] + y[3]) / 2;
-        hall.forEach((d, k) => {
-          d.lp = 0.45 * d.lp + 0.55 * (y[k] - s);
-          d.b[d.i] = 0.16 * wet[i] * room + 0.72 * d.lp;
-          d.i = (d.i + 1) % d.b.length;
-        });
-        L[i] += y[0] - 0.7 * y[2];
-        R[i] += y[1] - 0.7 * y[3];
+        let x = wet[i] * room,
+          s = 0;
+        for (const m of mirror) {
+          const z = m.b[m.i],
+            v = x + 0.6 * z;
+          m.b[m.i] = v;
+          x = z - 0.6 * v;
+          m.i = m.i + 1 < m.b.length ? m.i + 1 : 0;
+        }
+        for (let k = 0; k < 8; k++) s += y[k] = hall[k].b[hall[k].i];
+        s /= 4;
+        for (let k = 0; k < 8; k++) {
+          const d = hall[k];
+          // walls and air take the high tones first
+          d.lp = 0.62 * d.lp + 0.38 * (y[k] - s);
+          d.b[d.i] = 0.13 * x + 0.8 * d.lp;
+          d.i = d.i + 1 < d.b.length ? d.i + 1 : 0;
+        }
+        L[i] += y[0] - y[2] + 0.7 * (y[4] - y[6]);
+        R[i] += y[1] - y[3] + 0.7 * (y[5] - y[7]);
       }
   }
   const DO = {
@@ -572,6 +661,7 @@ function LabVoices(rate) {
       speed = 1,
       loud = 1,
       fade = 0, // s: a recording that dies sooner than it did, as this body's own tones do
+      soft = 0.0035, // s: how long a recording takes to come up
       gone = 0, // s since the blow: only what still rings of it, in the swing it has by now
     }) {
       // prettier-ignore
@@ -598,6 +688,7 @@ function LabVoices(rate) {
         speed,
         loud,
         fade,
+        soft: Math.max(1, soft * rate),
         end: Math.max(long, wave ? wave.length / speed : 0),
         modes: ring
           .filter((r) => r.f < 0.45 * rate)

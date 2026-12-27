@@ -260,7 +260,8 @@ const Vacuum = (() => {
       steel: { name: "steel", melts: 1700 },
       glass: { name: "glass", melts: 1093 }, // K: it goes soft
     },
-    HOLDS = 1e4, // J/K: some 20 kg of it
+    FULL = 1e4, // J/K: some 20 kg of it
+    LIGHT = 900, // with a heat pump's coil in it: a lined box, whose walls hardly take part
     LOSES = [6, 0.6 * 0.3 * 5.670374419e-8]; // W/K to the air from 0.6 m², W/K⁴ as light
   // light and electric fields come in where all of it is glass; steel anywhere leads them away
   const glass = (c) => {
@@ -291,6 +292,7 @@ const Vacuum = (() => {
     if (dt > 0) {
       run.watts =
         (run.watts ?? 0) + (J / dt - (run.watts ?? 0)) * Math.min(1, dt / 0.5);
+      const HOLDS = run.pump?.cold ? LIGHT : FULL;
       run.T += J / HOLDS;
       const [k, r] = LOSES,
         T = Math.min(run.T, 1e4),
@@ -310,7 +312,7 @@ const Vacuum = (() => {
         Room.give(geo(c).x, roof, -d * HOLDS * 0.01);
       } else if (run.T < Room.temp(c.x, c.y))
         // left to itself it warms up through its walls: sooner than in life, as it was cooled
-        run.T += (Room.temp(c.x, c.y) - run.T) * Math.min(1, dt / 2.5);
+        run.T += (Room.temp(c.x, c.y) - run.T) * Math.min(1, dt / (run.pump?.cold ? 200 : 2.5)); // prettier-ignore
       if (run.T > wallOf(c).melts) {
         run.T = wallOf(c).melts;
         if (!run.hole)
@@ -319,11 +321,24 @@ const Vacuum = (() => {
       }
     }
     // V dP/dt = −S (P − P_pump), or C (P_room − P) when it is open and the pump is off
+    const own = run.pump, // hoses that end in it (pumps.js): then its size on the page counts
+      room3 = geo(c).A * DEEP;
+    if (own?.S > 0) run.tight = true;
     const to = open
         ? Room.press()
-        : Math.min(c.props.P ?? PUMPED, Room.press()),
-      rate = (open ? door(run) : (c.props.S ?? PUMP) * 1e-3) / holds(run);
-    run.P = to + ((run.P ?? to) - to) * Math.exp(-dt * rate);
+        : own?.S > 0
+          ? own.low
+          : run.tight
+            ? (run.dry ?? Room.press())
+            : Math.min(c.props.P ?? PUMPED, Room.press()),
+      rate = open
+        ? door(run) / holds(run)
+        : own?.S > 0
+          ? own.S / room3
+          : ((c.props.S ?? PUMP) * 1e-3) / holds(run);
+    run.dry = to + ((run.dry ?? to) - to) * Math.exp(-dt * rate);
+    // and what has boiled in it presses too
+    run.P = run.dry + Phases.pressure(c, room3);
     feels(c, run);
   }
   /** the gas and the fields at a place */
@@ -777,7 +792,7 @@ const Vacuum = (() => {
   function fly(run) {
     run.parts = [];
     run.warmth = run.watts = 0;
-    run.T = run.P = run.hole = undefined;
+    run.T = run.P = run.dry = run.tight = run.hole = undefined;
     run.t = run.decays = 0;
     for (const f of run.things) {
       if (f.k === "gun") f.acc = 0;
@@ -1719,6 +1734,14 @@ const Vacuum = (() => {
     glass,
     /** the parts that close a space round, or null while it leaks */
     wallsOf: (c) => (geo(c).leaks ? null : geo(c).on.filter((w) => w.props && w.type !== "ground")), // prettier-ignore
+    /** the closed space at a point, with its air: {id, c, run}, or null */
+    at: (x, y) => {
+      const c = chambers().find((c) => !geo(c).leaks && within(c, { x, y }));
+      if (!c) return null;
+      return { id: c.id, c, get run() { return runs.get(c.id); } }; // prettier-ignore
+    },
+    all: () => chambers().map((c) => ({ c, run: runs.get(c.id) })),
+    volume: (c) => geo(c).A * DEEP,
     /** how cold it is there: in a space its own, else the room's */
     temp: (x, y) => {
       const c = chambers().find((c) => within(c, { x, y }));

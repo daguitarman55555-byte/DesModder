@@ -85,7 +85,7 @@ window.Look = (() => {
   style.textContent = `
     html.dark, html.dark body, html.dark #graph { background: #000; }
     html.dark body > :not(#app, iframe, script, style),
-    html.dark #graph > :not(#scope),
+    html.dark #graph > :not(#scope, #backdrop),
     html.dark #side { filter: ${TURN}; }`;
   document.head.append(style);
   put(saved ? saved === "dark" : wants.matches);

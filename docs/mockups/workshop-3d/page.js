@@ -106,9 +106,9 @@ const Page = (() => {
     return name + i;
   };
   /** moved to where there is room, near the middle of the view or where it already is, and stood on what is there to build on */
-  function stand(q, { here = false } = {}) {
+  function stand(q, { here = false, at = null } = {}) {
     const b = Machine.box(q),
-      c = here ? [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2] : cam.to,
+      c = at ?? (here ? [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2] : cam.to),
       // the bed that is held still, where there is one under it: it is what one builds on
       bed = doc.parts
         .map((p) => [p, p.fixed && Machine.box(p)])
@@ -134,7 +134,7 @@ const Page = (() => {
     return Machine.free({ ...q, m }, bed ? doc.parts.filter((p) => p !== bed[0]) : doc.parts); // prettier-ignore
   }
   /** a new part, put where there is room and on the floor */
-  function put(p, { place = true, here = false } = {}) {
+  function put(p, { place = true, here = false, at = null } = {}) {
     const q = {
       id: newId(doc.parts, "p"),
       names: {},
@@ -143,7 +143,7 @@ const Page = (() => {
       ...p,
     };
     const S = Machine.solid(q);
-    if (place && S.box) q.m = stand(q, { here });
+    if (place && S.box) q.m = stand(q, { here, at });
     commit({ ...doc, parts: [...doc.parts, q] });
     if (!S.box) toast("With these sizes there is nothing left of it.");
     choose(q.id);
@@ -253,6 +253,15 @@ const Page = (() => {
     const t = dot(sub(o, r.from), n) / c;
     return t > 0 ? add(r.from, r.way, t) : null;
   };
+  /** the place on the floor, or on the bed one builds on, that lies under a place on the screen */
+  function floorAt(x, y) {
+    const r = ray(x, y),
+      hit = pick(x, y),
+      z = hit?.p?.fixed ? hit.v?.[2] : undefined,
+      v = onPlane(r, [0, 0, z ?? doc.floor ?? 0], [0, 0, 1]);
+    // near the horizon the floor is very far away: then it goes where one looks
+    return v && hypot(...sub(v, cam.to)) < 4 * cam.d ? v.slice(0, 2) : null;
+  }
   const mm = () => (2 * cam.d * tan(cam.fov / 2)) / (over.clientHeight || 1); // a pixel, at the middle
   /** what lies under the mouse: { p, f: face, v } */
   // what is cut away, and what is left faint: only the picture knows of it
@@ -350,7 +359,7 @@ const Page = (() => {
     });
     return Mat.move(round(m[12]), round(m[13]), m[14]);
   };
-  function startSketch(at, id) {
+  function startSketch(at, id, tool = "box") {
     if (W) stop();
     const p = id && part(id),
       F = Shape.frame(at, p ? Machine.solid(p).faces : []),
@@ -372,7 +381,7 @@ const Page = (() => {
       m,
       on: !!under,
       draw: [],
-      tool: "box",
+      tool,
       pts: null,
       F: {
         o: Mat.at(m, F.o),
@@ -786,12 +795,14 @@ const Page = (() => {
       if (!using.has(m) && performance.now() - shown.get(m) > 8000)
         scene.drop(m), shown.delete(m);
     for (const m of using) shown.set(m, performance.now());
+    const back = window.Backdrop?.round(w, h, { ...cam, lift: doc.floor === null ? 0.3 : 1 }, DARK.matches); // prettier-ignore
     to2d = scene.draw(
       items,
       { ...cam, near: max(1, cam.d * 0.05) },
       {
         reach: max(150, cam.d * 0.9),
-        sky: sky(),
+        sky: back?.ground ?? sky(),
+        back: back?.canvas,
         across: saw?.n,
         nook: cam.d * 0.045,
         real: seen.real ? 1 : 0,
@@ -837,7 +848,7 @@ const Page = (() => {
   /** whether the last picture is still right: nothing that it is made of has changed */
   function still(w, h) {
     const now =
-      [w, h, doc, live, W, face, hot?.p, hot?.f, tab, jointOpen, step, DARK.matches, sel.join()] // prettier-ignore
+      [w, h, doc, live, W, face, hot?.p, hot?.f, tab, jointOpen, step, DARK.matches, sel.join(), window.Backdrop?.key()] // prettier-ignore
         .concat(cam.a, cam.e, cam.d, cam.fov, cam.to, Object.values(seen));
     const same =
       !hold &&
@@ -1823,6 +1834,21 @@ const Page = (() => {
     toast(`${Machine.JOINTS[j.kind]}: ${a.p.name} and ${b.p.name}`);
     draw();
   }
+  let joiner = null; // joins the two chosen parts, as pairTab says
+  const joinAs = (kind) => {
+    if (sel.length < 2) return toast("Choose two parts first: click one, then the other with Shift."); // prettier-ignore
+    pairTab(el("div"));
+    joiner(kind);
+  };
+  /** the chosen parts are made of it */
+  function paintWith(stuff) {
+    if (!sel.length) return toast(`Choose a part first; then click ${stuff} to make it of that.`); // prettier-ignore
+    const s = new Set(sel);
+    commit({ ...doc, parts: doc.parts.map((p) => (s.has(p.id) ? { ...p, stuff, colour: undefined } : p)) }); // prettier-ignore
+    const p = last();
+    window.LabSound?.heard?.(p);
+    toast(`${sel.length > 1 ? `${sel.length} parts are` : `${p.name} is`} of ${stuff} now: ${weight(sel.reduce((m, id) => m + Machine.solid(part(id)).mass, 0))}.`); // prettier-ignore
+  }
   function pairTab(P) {
     const [a, b] = [part(sel.at(-2)), last()],
       two = pair();
@@ -1858,7 +1884,7 @@ const Page = (() => {
           .sort(
             (x, y) => (Machine.box(a) && !insideBox(a, x)) - !insideBox(a, y)
           )[0];
-        if (!f && kind !== "weld")
+        if (!f && kind !== "weld" && kind !== "ball")
           return toast("There is no round face to join them by.");
         j = f
           ? { o: add(f.o, f.n, f.h / 2), n: f.n }
@@ -1873,6 +1899,7 @@ const Page = (() => {
       });
       toast(`${Machine.JOINTS[kind]}: ${a.name} and ${b.name}`);
     };
+    joiner = join;
     const nearer = (q, f) => {
       const { skin } = Machine.solid(q),
         far = (x) => {
@@ -2399,6 +2426,7 @@ A joint: {kind:"weld"|"hinge"|"slide"|"both"|"ball"|"gears", a, b, o:[point], n:
     $("undo").disabled = !past.length;
     $("redo").disabled = !next.length;
     $("floor").checked = doc.floor !== null;
+    if (document.activeElement !== $("g")) $("g").value = doc.g ?? 9.81;
     $("gasbox").hidden = !doc.joints.some((j) => j.motor || j.gas);
   }
   function draw() {
@@ -2441,19 +2469,7 @@ A joint: {kind:"weld"|"hinge"|"slide"|"both"|"ball"|"gears", a, b, o:[point], n:
     shelf();
   }
   function shelf() {
-    const groups = Object.groupBy(Ready.NAMES, (r) => r.group);
-    $("shelf").replaceChildren(
-      ...(mine().length
-        ? [
-            el("h3", { textContent: "My parts" }),
-            ...mine().map((p) => btn(p.name, () => put(structuredClone(p)))),
-          ]
-        : []),
-      ...Object.entries(groups).flatMap(([g, l]) => [
-        el("h3", { textContent: g }),
-        ...l.map((r) => btn(r.name, () => put(Ready.make(r.id)))),
-      ])
-    );
+    Shelf.mine(mine());
   }
   function copy() {
     const l = sel.map(part).filter(Boolean),
@@ -2652,6 +2668,7 @@ A joint: {kind:"weld"|"hinge"|"slide"|"both"|"ball"|"gears", a, b, o:[point], n:
   };
   $("floor").onchange = (e) =>
     commit({ ...doc, floor: e.target.checked ? 0 : null });
+  $("g").onchange = (e) => commit({ ...doc, g: Math.max(0, +e.target.value || 0) }); // prettier-ignore
   $("cutway").onchange = (e) => {
     seen.way = e.target.value === "" ? null : +e.target.value;
     $("cutat").hidden = seen.way === null;
@@ -2673,25 +2690,13 @@ A joint: {kind:"weld"|"hinge"|"slide"|"both"|"ball"|"gears", a, b, o:[point], n:
   };
   theme();
   $("alone").onchange = (e) => (seen.alone = e.target.checked);
-  $("draw").onclick = () => startSketch("top");
-  $("demos").append(
-    ...Object.entries(Demos).map(([k, d]) =>
-      el("option", { value: k, textContent: d.name })
-    )
-  );
-  $("demos").onchange = (e) => {
-    if (e.target.value)
-      load(Machine.read(structuredClone(Demos[e.target.value])));
-    e.target.value = "";
-  };
   $("type").onkeydown = (e) => {
     if (e.key !== "Enter") return;
     const p = Ready.words(e.target.value);
     if (!p) return toast(`No ready part is called “${e.target.value}”.`);
     const { id, ...q } = p;
     put(q);
-    e.target.value = "";
-    e.target.blur(); // the keys work on the part now
+    Shelf.endFind(); // the keys work on the part now
   };
   for (const t of ["dragover", "drop"])
     addEventListener(t, (e) => {
@@ -2727,7 +2732,6 @@ A joint: {kind:"weld"|"hinge"|"slide"|"both"|"ball"|"gears", a, b, o:[point], n:
     was = t;
     requestAnimationFrame(tick);
   };
-  shelf();
   speed();
   const want = new URLSearchParams(location.search).get("demo");
   load(
@@ -2747,6 +2751,12 @@ A joint: {kind:"weld"|"hinge"|"slide"|"both"|"ball"|"gears", a, b, o:[point], n:
     start,
     stop,
     findJoints,
+    together,
+    joinAs,
+    paintWith,
+    kept: mine,
+    floorAt,
+    toast,
     drill,
     openFiles,
     frameAll,

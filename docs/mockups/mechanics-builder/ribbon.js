@@ -51,6 +51,7 @@ const Ribbon = (() => {
     ],
     [
       "Matter",
+      ["Heat, air and substances", null, "Substances, heat and air"],
       ["Materials", null, "Materials and heat"],
       ["Lightning", null],
       ["Between levels", null, "Beams and detectors"],
@@ -396,7 +397,10 @@ const Ribbon = (() => {
     img.src = `thumbs/${slug(name)}.webp`;
     b.append(img, el("span", "", name));
     b.classList.toggle("on", name === current);
-    b.onclick = () => loadPreset(name);
+    b.onclick = () => {
+      find.value = ""; // found
+      loadPreset(name);
+    };
     return b;
   }
   let set = kept.set ?? SETS[0][0];

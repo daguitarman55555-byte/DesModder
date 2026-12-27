@@ -305,8 +305,52 @@ const Room = (() => {
     }
     return out;
   }
+  let taps = []; // [cell, m/s over its sides]: where air is taken out or let in (pumps.js)
+  /** the sides of the cells that a wall, a floor or a bar lies across: no air goes through, nor its heat */
+  function screens() {
+    const { nx, ny, dx, x0, y0 } = G,
+      L = Spaces.lines().filter((l) => l[4].type !== "ground"),
+      key = L.map((l) => l.slice(0, 4).map((x) => Math.round(x * 50))).join();
+    if (G.shut?.key === key) return G.shut.any ? G.shut : null;
+    const U = new Uint8Array((nx + 1) * ny),
+      V = new Uint8Array(nx * (ny + 1));
+    let any = false;
+    for (const [ax, ay, bx, by] of L) {
+      // cells as it goes along: each time it passes from one middle to the next, the side between is shut
+      const a = (ax - x0) / dx - 0.5,
+        b = (ay - y0) / dx - 0.5,
+        c = (bx - x0) / dx - 0.5,
+        d = (by - y0) / dx - 0.5;
+      // it crosses the line from middle (i−1) to middle (i) of row j where that row's height is on it
+      for (
+        let j = max(0, ceil(min(b, d) - 0.5));
+        j <= min(ny - 1, max(b, d) + 0.5);
+        j++
+      ) {
+        // prettier-ignore
+        const s = abs(d - b) < 1e-9 ? NaN : (j - b) / (d - b);
+        if (!(s > -0.5 / max(1, abs(d - b)) && s < 1 + 0.5 / max(1, abs(d - b)))) continue; // prettier-ignore
+        const i = Math.floor(a + s * (c - a)) + 1;
+        if (i > 0 && i < nx && abs(d - b) > 0.4 * abs(c - a)) (U[i + (nx + 1) * j] = 1), (any = true); // prettier-ignore
+      }
+      for (
+        let i = max(0, ceil(min(a, c) - 0.5));
+        i <= min(nx - 1, max(a, c) + 0.5);
+        i++
+      ) {
+        // prettier-ignore
+        const s = abs(c - a) < 1e-9 ? NaN : (i - a) / (c - a);
+        if (!(s > -0.5 / max(1, abs(c - a)) && s < 1 + 0.5 / max(1, abs(c - a)))) continue; // prettier-ignore
+        const j = Math.floor(b + s * (d - b)) + 1;
+        if (j > 0 && j < ny && abs(c - a) > 0.4 * abs(d - b)) (V[i + nx * j] = 1), (any = true); // prettier-ignore
+      }
+    }
+    G.shut = { key, U, V, any };
+    return any ? G.shut : null;
+  }
   function move(dt) {
     const { nx, ny, dx, th, th2, u, v, u2, v2, p, nu } = G,
+      W = screens(),
       wind = closed ? 0 : env.wind,
       N = nx + 1;
     // warm air is lighter: g(ρ₀ − ρ)/ρ₀, with ρ ∝ 1/T
@@ -357,6 +401,10 @@ const Room = (() => {
         for (let i = i0; i <= i1; i++) u[i + N * j] = U;
         for (let i = i0; i < i1; i++) v[i + nx * j] = 0;
       }
+    if (W) {
+      for (let k = 0; k < u.length; k++) if (W.U[k]) u[k] = 0;
+      for (let k = 0; k < v.length; k++) if (W.V[k]) v[k] = 0;
+    }
     // no air piles up anywhere: the pressure that sees to it, from the last one on
     const open = !(closed || wind);
     // what flows out of each cell stays the same all along
@@ -366,7 +414,40 @@ const Room = (() => {
         const k = i + nx * j;
         out[k] = u[k + j + 1] - u[k + j] + v[k + nx] - v[k];
       }
-    for (let it = 0; it < 24; it++)
+    for (const [k, q] of taps) if (k < out.length) out[k] -= q;
+    if (W) {
+      // the same, with the sides that are shut left out
+      if (!W.n) {
+        W.n = new Uint8Array(nx * ny);
+        W.near = new Int32Array(4 * nx * ny).fill(-1);
+      }
+      for (let j = 0; j < ny; j++)
+        for (let i = 0; i < nx; i++) {
+          const k = i + nx * j;
+          let n = 0;
+          const to = (free, at, edge) => {
+            W.near[4 * k + (edge & 3)] = free && at >= 0 ? at : -1;
+            if (free) n++;
+          };
+          to(i > 0 ? !W.U[i + N * j] : open, i > 0 ? k - 1 : -1, 0);
+          to(i < nx - 1 ? !W.U[i + 1 + N * j] : open, i < nx - 1 ? k + 1 : -1, 1); // prettier-ignore
+          to(j > 0 && !W.V[k], j > 0 ? k - nx : -1, 2);
+          to(j < ny - 1 ? !W.V[k + nx] : !closed, j < ny - 1 ? k + nx : -1, 3);
+          W.n[k] = n;
+        }
+      for (let it = 0; it < 30; it++)
+        for (let red = 0; red < 2; red++)
+          for (let j = 0; j < ny; j++)
+            for (let i = (j + red) & 1; i < nx; i += 2) {
+              const k = i + nx * j,
+                n = W.n[k];
+              if (!n) continue;
+              let s = 0;
+              for (let e = 4 * k; e < 4 * k + 4; e++) if (W.near[e] >= 0) s += p[W.near[e]]; // prettier-ignore
+              p[k] += 1.7 * ((s - out[k]) / n - p[k]);
+            }
+    }
+    for (let it = 0; it < (W ? 0 : 24); it++)
       for (let red = 0; red < 2; red++)
         for (let j = 0; j < ny; j++) {
           const inner = j > 0 && j < ny - 1;
@@ -398,12 +479,14 @@ const Room = (() => {
     for (let j = 0; j < ny; j++)
       for (let i = 0; i <= nx; i++) {
         if ((i === 0 || i === nx) && !open) continue;
+        if (W?.U[i + N * j]) continue;
         u[i + N * j] -=
           (i < nx ? p[i + nx * j] : 0) - (i > 0 ? p[i - 1 + nx * j] : 0);
       }
     for (let j = 1; j <= ny; j++)
       for (let i = 0; i < nx; i++) {
         if (j === ny && closed) continue;
+        if (W?.V[i + nx * j]) continue;
         v[i + nx * j] -= (j < ny ? p[i + nx * j] : 0) - p[i + nx * (j - 1)];
       }
     // heat goes with the air: what leaves one cell enters the next, so none is lost
@@ -436,6 +519,7 @@ const Room = (() => {
           F *= f;
           if (i > 0 && i < nx)
             F += (still + (nu[k - 1] + nu[k]) / (1.7 * n)) * (L - Q);
+          if (W?.U[i + N * j]) continue;
           if (i > 0) th2[k - 1] -= F;
           if (i < nx) th2[k] += F;
           if (i === 0) taken -= F * C;
@@ -458,6 +542,7 @@ const Room = (() => {
               (j < ny - 1 ? 0.5 * (1 + f) * slope(Q - L, th[k + nx] - Q) : 0);
           F *= f;
           if (j < ny) F += (still + (nu[k - nx] + nu[k]) / (1.7 * n)) * (L - Q);
+          if (W?.V[k]) continue;
           th2[k - nx] -= F;
           if (j < ny) th2[k] += F;
           else taken += F * C;
@@ -528,6 +613,7 @@ const Room = (() => {
             S.T -= (out * V.L) / C;
             for (const k in S.kg) S.kg[k] *= 1 - out / t.kg;
             S.dried = (S.dried ?? 0) + out;
+            Phases.steam(c, t.main, out, t.x0, t.x0 + t.W, t.top);
             S.dry = [out / dt, V.p]; // for the panel
           } else S.dry = undefined;
           break;
@@ -615,7 +701,8 @@ const Room = (() => {
     Rays.step(dt, air, T0, max(0, sky));
     // what a tunnel blows out goes on into the room, and what it draws in comes from there
     fans = STUFF[env.fill]?.kind === "liquid" ? [] : jets();
-    if (fans.length) G.busy = true;
+    taps = Pumps.taps(G, depth);
+    if (fans.length || taps.length) G.busy = true;
     if (!G.busy || !(air.rho > 0)) return;
     let hot = 0;
     for (let k = 0; k < G.th.length; k++) {
@@ -625,7 +712,7 @@ const Room = (() => {
       if (G.th[k] !== was) taken += (was - G.th[k]) * C;
       hot = max(hot, abs(G.th[k]));
     }
-    if (hot < 0.002 && !fans.length && !stirred) {
+    if (hot < 0.002 && !fans.length && !taps.length && !stirred) {
       // calm again: nothing is left but the wind
       G.u.fill(blows);
       G.v.fill(0);
@@ -669,7 +756,7 @@ const Room = (() => {
         im.data[k] = t > 0 ? 226 : 66;
         im.data[k + 1] = t > 0 ? 106 - 40 * a : 133;
         im.data[k + 2] = t > 0 ? 44 : 214;
-        im.data[k + 3] = 130 * a;
+        im.data[k + 3] = (Phases.list.length ? 60 : 130) * a; // fainter where there is steam to see
       }
     c.putImageData(im, 0, 0);
     const [X, Y] = m.px(x0, y0 + ny * dx);

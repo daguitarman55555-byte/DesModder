@@ -14,6 +14,8 @@ const BASE = process.argv[2] || "http://localhost:8765/",
     }),
     page = await browser.newPage(),
     wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  // all in the light, however the computer is set
+  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }]); // prettier-ignore
   await page.goto(`${BASE}mechanics-builder/`, { waitUntil: "load" });
   await wait(2000);
   await page.addStyleTag({

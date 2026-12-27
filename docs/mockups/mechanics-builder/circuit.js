@@ -141,6 +141,7 @@ function sizeOf(c) {
   }
   if (Vacuum.isPart(c)) return Vacuum.box(c);
   if (c.type === "gascyl") return [5, 5.2];
+  if (Pumps.has(c)) return Pumps.box(c);
   if (Hydro.has(c)) return hydroBox(c) ?? [1.4, 1];
   if (c.type === "windmill") return [1.6, 5];
   if (c.type === "turbine") return [2, 1.2];
@@ -166,6 +167,7 @@ function sizeOf(c) {
   return [1.4, 1];
 }
 const inside = (c, at) => {
+  if (c.type === "blob") return Pumps.over(c, at);
   if (Optics.has(c)) return insideOptic(c, at);
   if (Frames.has(c)) return Frames.inside(c, at);
   if (Robots.has(c)) return Robots.inside(c, at);
@@ -682,6 +684,8 @@ function stepTaps(dt) {
   Mutual.step(dt);
   stepLevitation(dt);
   Vacuum.step(dt);
+  Pumps.step(dt);
+  Phases.step(dt);
   stepGas(dt);
   if (!Frames.net.motors) Frames.step(dt);
   Extra.step(dt);
@@ -773,6 +777,7 @@ function resetCircuit() {
   Frames.reset();
   resetLevitation();
   Vacuum.reset();
+  Phases.reset();
   Locking.reset();
   if (ckt.board) ckt.board.t = 0;
   if (ckt.board) ckt.board.W = undefined;
@@ -789,6 +794,7 @@ function clearCircuit() {
     board: null,
     sun: 1000,
   });
+  Phases.reset();
   show = null;
   ckt.bolt = null;
   ckt.sel.clear();
@@ -973,7 +979,7 @@ function freeSide(c) {
   );
 }
 /** things are put into these, and are chosen before them */
-const HOLLOW = new Set(["tub", "wtank", "tunnel"]);
+const HOLLOW = new Set(["tub", "wtank", "tunnel", "blob"]);
 /** of a source and the field it stands in, the source */
 function smallest(l) {
   const wide = (c) => {
@@ -1238,7 +1244,7 @@ function circuitUp(e) {
     for (let i = 0; i < Math.min(A.length, B.length); i++)
       if (mixed(A[i], B[i]))
         toast(
-          "Water goes through hoses, current through wires: they cannot be joined."
+          "Water, air and current each go through their own: these cannot be joined."
         );
       else if (
         !same(A[i], B[i]) &&
@@ -2316,6 +2322,7 @@ function shortValue(c, S) {
   const p = c.props,
     B = ckt.board,
     b = ckt.at?.get(prefix() + c.id);
+  if (Pumps.has(c)) return Pumps.word(c);
   if (Hydro.has(c)) return hydroWord(c);
   switch (c.type) {
     case "battery":
@@ -2478,6 +2485,7 @@ function circuitPanel(section, para) {
   gasPanel(c, box, button, row);
   opticPanel(c, box, button, row);
   windPanel(c, row);
+  Pumps.panel(c, box, button, row);
   if (Frames.has(c)) Frames.panel(c, box, button, row);
   if (Extra.has(c)) Extra.panel(c, box, button, row);
   Robots.panel(c, box, button, row);
@@ -2540,6 +2548,7 @@ function circuitLive() {
     if (c) opticLive(c, lines);
     if (c) hydroLive(c, lines);
     if (c) windLive(c, lines);
+    if (c) Pumps.live(c, lines);
     if (c) Frames.live(c, lines);
     if (c) Extra.live(c, lines);
     if (c) Robots.live(c, lines);

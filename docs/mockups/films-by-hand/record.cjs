@@ -28,7 +28,7 @@ const server = http.createServer((q, a) => {
       // the kind without any window: with the screen off, the other one films 5 pictures a second
       headless: "shell",
       args: [
-        "--use-angle=d3d11",
+        "--use-angle=gl", // through Direct3D this computer lost the 3D view every 20 s or so
         "--disable-gpu-watchdog", // it stops the card's work after a pause that is only slow
         // and it waits for the screen, which is slow when it is off: do not wait. Not for a view that
         // the graphics card draws: hundreds of those a second made it give up

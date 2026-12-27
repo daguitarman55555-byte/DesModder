@@ -224,7 +224,7 @@ const is = (name, x, want, tol = 1e-9) => {
       // the same with a chamber twice as wide: four times the room
       run.view = 0.8;
       Vacuum.kept(c, run);
-      run.P = 101325;
+      run.P = run.dry = 101325;
       for (let i = 0; i < 60; i++) Vacuum.step(1 / 60);
       out.wide = run.P;
       return out;

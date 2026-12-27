@@ -31,6 +31,9 @@ const is = (name, seen, answer, within = 0, size = Math.abs(answer) || 1) => {
     await p.waitForFunction(
       () => typeof Mutual !== "undefined" && typeof Scope !== "undefined"
     );
+    // beams are reckoned by the level of the atoms, which comes later than the sheet
+    await p.evaluate(() => window.levelSB?.(true));
+    await p.waitForFunction(() => levelsNow()?.beam?.o0);
     await p.evaluate(() => {
       window.fresh = (at = [-6, 6, -4, 4]) => {
         clearAll();

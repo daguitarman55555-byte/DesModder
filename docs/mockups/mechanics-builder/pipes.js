@@ -109,7 +109,8 @@ const Hydro = (() => {
   const WET = new Set(Object.keys(PARTS)),
     wet = (c) => WET.has(c.type);
   /** pins of a part that carry water */
-  const waterPin = (c, k) => has(c) && k >= (PARTS[c.type].wired ?? 0);
+  const waterPin = (c, k) =>
+    PARTS[c.type]?.air ?? (has(c) && k >= (PARTS[c.type].wired ?? 0)); // "air": hoses for gas (pumps.js)
   const net = {
     nodes: 0,
     of: new Map(),
@@ -122,7 +123,9 @@ const Hydro = (() => {
     net.of.clear();
     net.hoses.clear();
     net.links = [];
-    const comps = ckt.comps.filter(has);
+    for (const W of ckt.wires)
+      if (W.some(([id]) => PARTS[compBy(id, ckt)?.type]?.air)) net.hoses.add(W);
+    const comps = ckt.comps.filter((c) => has(c) && !PARTS[c.type].air);
     net.comps = comps;
     if (!comps.length) return;
     const up = new Map(),
@@ -574,6 +577,7 @@ const Hydro = (() => {
   }
   /** flow into a part at a pin, m³/s, for the markers in the hoses */
   function into(c, k) {
+    if (PARTS[c.type]?.air) return Pumps.into(c, k);
     const S = c.S?.w;
     if (!S) return 0;
     switch (c.type) {

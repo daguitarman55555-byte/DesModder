@@ -5,6 +5,9 @@
  *   a thing has a tone of its own, the heavier the lower, f ∝ m^(−1/6);
  *   a sudden change of its velocity strikes it, the louder the greater the change;
  *   what appears or vanishes strikes its own tone; light and what shoots out are high and short.
+ * And since it is made up anyway, it is made to be pleasant (Rafael, 2026-12-26: "take artistic liberties"):
+ * the tones are moved to the nearest of a five-note scale, which has no two that clash; blows are soft
+ * mallets with a long end; and under it each level holds a slow chord of its own.
  * It only looks at the lists each level keeps. Nothing is written to them.
  */
 SB.sounds = (() => {
@@ -59,13 +62,14 @@ SB.sounds = (() => {
     Molar = (t) => SOME[t] ?? SOME[`${t}`.match(/^[A-Z][a-z]?/)?.[0]] ?? 30;
   const tone = (m, ref) => min(5200, max(55, 440 * (m / ref) ** (-1 / 6)));
   /** a short ring at f with one overtone; `long` in s */
-  const bell = (f, long, over = 2.76) => ({
-    tau: 4e-4,
-    thump: 0.05,
-    grit: 0.05,
+  const bell = (f, long, over = 3) => ({
+    tau: 7e-3,
+    thump: 0.03,
+    grit: 0,
     ring: [
-      { f, amp: 0.7, die: long },
-      { f: over * f, amp: 0.2, die: long / 3 },
+      { f, amp: 0.7, die: 2.2 * long },
+      { f: 2.002 * f, amp: 0.14, die: long },
+      { f: over * f, amp: 0.06, die: long / 2 },
     ],
   });
   let turn = 0;
@@ -125,6 +129,7 @@ SB.sounds = (() => {
         old.vy = vy;
       }
     }
+    L.count = count;
     if (count) L.fast = L.fast ? 0.95 * L.fast + (0.05 * sum) / count : sum / count; // prettier-ignore
     // of many at once the loudest are heard; a gas is a patter, not a wall of noise
     events.sort((a, b) => b.loud - a.loud);
@@ -133,14 +138,37 @@ SB.sounds = (() => {
       if (e.loud < 0.3 && now - L.last < 0.03 * crowd) continue;
       L.last = now;
       L.tone = e.f;
-      lab.strike(`l${key}${turn++ % 12}`, `${e.name} ${HUSH}`, e.loud, bell(e.f, e.long), way((e.x - mid[0]) / half)); // prettier-ignore
+      lab.strike(`l${key}${turn++ % 12}`, `${e.name} ${HUSH}`, 0.7 * e.loud, bell(snap(e.f), e.long), way((e.x - mid[0]) / half)); // prettier-ignore
     }
     going(B, key, L);
   }
   const abs = Math.abs;
+  /** the nearest tone of the scale 1, 9/8, 5/4, 3/2, 5/3 over 110 Hz */
+  const FIVE = [1, 9 / 8, 5 / 4, 3 / 2, 5 / 3, 2],
+    snap = (f) => {
+      const o = 110 * 2 ** Math.floor(log10(f / 110) / log10(2));
+      return o * FIVE.reduce((a, b) => (abs(log10((o * b) / f)) < abs(log10((o * a) / f)) ? b : a)); // prettier-ignore
+    };
+  /** the chord each level holds: its lowest tone, the others over it, how bright, how loud */
+  const PADS = {
+    space: [55, [1, 1.5, 2, 3, 5], 0.25, 0.4],
+    cells: [146.8, [1, 1.25, 1.5, 2], 0.6, 0.2],
+    cold: [98, [1, 1.5, 2.25, 3], 0.2, 0.3],
+    beam: [82.5, [1, 1.5, 2, 2.5], 0.7, 0.28],
+    molecules: [130.8, [1, 1.25, 1.5, 2.25], 0.5, 0.24],
+    chem: [130.8, [1, 1.25, 1.5, 1.875], 0.5, 0.24],
+    atom: [110, [1, 1.5, 2, 2.5], 0.45, 0.28],
+    bond: [123.8, [1, 1.25, 1.5, 2], 0.4, 0.26],
+    nucleus: [73.4, [1, 1.5, 2, 3], 0.4, 0.34],
+    quark: [61.9, [1, 1.5, 2.25, 3], 0.8, 0.34],
+  };
   const way = (side = 0) => ({ gain: 1, pan: min(0.9, max(-0.9, side || 0)), shift: 1, late: 0, dull: Infinity }); // prettier-ignore
   /** what goes on without an end: each level's own number sets one quiet tone */
   function going(B, key, L) {
+    const [root, over_, glow, loud] = PADS[key] ?? PADS.atom,
+      // the busier it is, the brighter
+      busy = L.fast ? min(1, 0.2 * log10(1 + (L.count ?? 0))) : 0;
+    lab.voice("pad" + key, `A slow chord ${HUSH}`, "pad", { f: root, over: over_, glow: min(1, glow * (0.7 + busy)) }, loud, way()); // prettier-ignore
     const hum = (name, f, a, over = [1, 0.3], beat = 0) =>
       lab.hum(key, `${name} ${HUSH}`, min(1500, max(50, f)), a, way(), over, 0, beat); // prettier-ignore
     if (key === "cold")

@@ -27,8 +27,42 @@ class Shop {
       await this.page.evaluate(() => document.activeElement?.blur());
     });
   }
-  shelf(name) {
-    return this.made(() => this.h.click(name, { within: "nav", exact: true }));
+  /** as one does it: its tab, its group if that is folded, the part, and the place it goes to */
+  async shelf(name) {
+    const at = await this.page.evaluate((name) => {
+      const t = [...document.querySelectorAll("#shelf .part")].find((x) => x.dataset.name === name); // prettier-ignore
+      t.id = "wanted";
+      const g = t.closest(".rg"),
+        i = [...document.querySelectorAll("#shelf .rpage")].indexOf(t.closest(".rpage")); // prettier-ignore
+      return { tab: document.querySelectorAll("#rtabs button")[i].textContent, open: !t.closest(".rpage").hidden, folded: g.classList.contains("folded") }; // prettier-ignore
+    }, name);
+    if (!at.open) await this.h.click(at.tab, { within: "#rtabs", exact: true });
+    await wait(250);
+    if (
+      await this.page.$eval("#wanted", (t) =>
+        t.closest(".rg").classList.contains("folded")
+      )
+    ) {
+      // prettier-ignore
+      const f = await this.page.$eval("#wanted", (t) => {
+        const f = t.closest(".rg").querySelector(".fold");
+        f.id = "itsfold";
+        return 1;
+      });
+      if (f) await this.h.click("#itsfold");
+      await this.page.$eval("#itsfold", (f) => f.removeAttribute("id"));
+    }
+    await this.h.click("#wanted");
+    const id = await this.made(async () => {
+      const spot = await this.page.evaluate(() => {
+        const r = document.getElementById("view").getBoundingClientRect();
+        const a = Page.to2d(Page.cam.to) ?? [r.width / 2, r.height * 0.6];
+        return [r.x + Math.min(r.width - 80, Math.max(80, a[0])), r.y + Math.min(r.height - 90, Math.max(90, a[1]))]; // prettier-ignore
+      });
+      await this.h.tap(...spot);
+    });
+    await this.page.$eval("#wanted", (t) => t.removeAttribute("id"));
+    return id;
   }
   /** a place on the screen where one sees this face of this part: [x, y], or null */
   spot(id, want) {

@@ -960,3 +960,20 @@ Not measured, only plausible: how lossy most materials are, how loud one kind of
 differ a million times, so loudness goes as a root), the shape of a part that has none on the sheet (a resistor is a
 small block), the poles of the builder's motors, the gearing of robots' motors. Not yet: echoes from the scene, sound
 through the ground, the true outline of a part drawn in the workshop. Nobody has judged it by ear yet: it was checked by its spectrum.
+
+## Solid, liquid, gas and plasma, in the open
+
+`phases-core.js` holds 29 substances: heat contents, melting and boiling heats, vapour curves (Clausius and
+Clapeyron through measured points) and ions (Saha). `phases.js` moves loose lumps of them on the sheet; `phases-draw.js`
+draws liquid, crystals, frost, steam, fog and glow. Which state a lump is in is never set: it follows from its heat
+and from the pressure round it, so ice in an emptied box boils, and dry ice never melts.
+
+`pumps.js` adds the parts to move heat and air with: compressor, coil, narrow valve, air pump, hose end, hob and
+plasma torch. A heat pump is three kinds of them joined in a ring; which coil is cold follows from its place in it. A box
+of walls is emptied by a hose end that hangs in it.
+
+Simplified, and said on the page: a lump lies 1 mm deep into the page, so its changes take seconds instead of
+minutes; heat passes faster than in life; a heat pump reaches 45 % of Carnot. `node check-phases.mjs` checks the
+numbers, `node check-open.cjs` the page: melting, boiling, the two pumps, the books of mass and energy.
+
+`backdrop.js` paints the backgrounds (World). They are only seen: no scene changes what the air or the ground do.

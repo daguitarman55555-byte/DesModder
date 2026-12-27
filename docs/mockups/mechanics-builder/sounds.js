@@ -317,6 +317,45 @@ const Sounds = (() => {
         wetted.set(p, now);
       }
   }
+  /** what boils and hisses, and what pumps heat, air and gases about */
+  let boil = [0, 0];
+  function states(went, rate) {
+    const H = Phases.heard,
+      soft = (x) => clamp1(x) ** 0.6;
+    if (went > 0) {
+      const k = 1 - Math.exp(-went / 0.25);
+      boil[0] += k * (H.kg / went - boil[0]);
+      boil[1] += k * (H.hot / went - boil[1]);
+      if (H.kg) boil.at = [H.x / H.kg, H.y / H.kg];
+      H.kg = H.x = H.y = H.hot = 0;
+    }
+    const [much, hot] = boil;
+    if (much > 1e-5 && boil.at) {
+      const d = way(...boil.at),
+        a = soft(much / 0.03);
+      LabSound.voice("boil", "Boiling", "water", { how: "boil", bubbles: 30 + 200 * a, r: 5e-3 - 2e-3 * a, rush: 0.2, f: 500 }, 0.42 * a, d); // prettier-ignore
+      LabSound.voice("steam", "Steam", "hiss", { f: 900 + 500 * a, rough: 0.5 }, 0.12 * a, d); // prettier-ignore
+      if (hot > 0.15 * much) LabSound.voice("sizzle", "It sizzles", "crackle", { rate: 20 + 130 * a, f: 1100, die: 0.007 }, 0.16 * soft(hot / 0.03), d); // prettier-ignore
+    }
+    for (const c of ckt.comps) {
+      const S = c.S;
+      if (!S) continue;
+      const o = c.props;
+      if (c.type === "compr" && S.on && S.W > 0) {
+        const d = way(c.x, c.y);
+        LabSound.voice(`c${c.id}`, "The compressor", "motor", { turns: 24 * rate, field: 2, cogs: 4, load: clamp1(S.W / 5e4), ring: 240 }, 0.2, { ...d, dull: min(d.dull, 1500) }); // prettier-ignore
+      } else if (c.type === "vpump" && S.on) {
+        const d = way(c.x, c.y),
+          thick = clamp1((S.P ?? 101325) / 101325);
+        LabSound.voice(`v${c.id}`, "The air pump", "hum", { f: 50 * rate, how: "pump" }, 0.24, { ...d, dull: min(d.dull, 2200) }); // prettier-ignore
+        // it gasps while there is much to take, and purrs when there is nothing left
+        if (thick > 0.02) LabSound.voice(`a${c.id}`, "Air is drawn out", "hiss", { f: 500 + 500 * thick, rough: 0.8 }, 0.2 * thick ** 0.5, d); // prettier-ignore
+      } else if (c.type === "expan" && Pumps.into(c, 0)) LabSound.voice(`e${c.id}`, "The narrow valve", "hiss", { f: 1500, rough: 0.2 }, 0.035, way(c.x, c.y)); // prettier-ignore
+      else if (c.type === "torch" && o.P > 0) LabSound.voice(`t${c.id}`, "The torch", "wind", { f: 420, how: "burner" }, 0.3, way(c.x, c.y)); // prettier-ignore
+      else if (c.type === "blob" && o.pour > 0) LabSound.voice(`p${c.id}`, "It pours", "water", { how: "stream", r: 3e-3, bubbles: 80, rush: 0.2, f: 600 }, 0.16, way(c.x, c.y)); // prettier-ignore
+    }
+  }
+  const clamp1 = (x) => max(0, min(1, x || 0));
   const steel = A.stuff("steel"),
     HINGE = ROD(0.01, 0.05);
   let wetted = new WeakMap();
@@ -666,6 +705,7 @@ const Sounds = (() => {
         for (const h of now.slice(0, 24)) blow(h);
         machines(rate);
         wet(went);
+        states(went, rate);
         if (env.wind) LabSound.wind("wind", "Wind", env.wind * rate, 0.1);
       }
       // called even without air: what a switch was is remembered
