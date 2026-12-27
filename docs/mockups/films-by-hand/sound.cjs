@@ -25,7 +25,9 @@ function pageSound() {
   const node = (more) => ({ connect: (to) => to, disconnect() {}, ...more }),
     param = () => ({
       value: 0,
-      setTargetAtTime: (v) => window.__tape.push(text([{ do: "volume", v }])),
+      setTargetAtTime: (v) => {
+        window.__tape.push(text([{ do: "volume", v }]));
+      },
     });
   window.AudioContext = class {
     sampleRate = 48000;
@@ -46,6 +48,8 @@ function pageSound() {
           ])
         )
       );
+    createBiquadFilter = () =>
+      node({ frequency: param(), Q: param(), gain: param() });
     decodeAudioData = (b) => new Real(1, 1, 48000).decodeAudioData(b);
   };
   window.AudioWorkletNode = class {
@@ -53,6 +57,42 @@ function pageSound() {
     connect = (to) => to;
   };
 }
+
+/**
+ * What the page's two filters do (../acoustics.js, "ease" and "air"): the biquads of the Web Audio
+ * standard, as numbers [b0, b1, b2, a1, a2] over a0
+ */
+const FILTERS = (() => {
+  const turn = (f) => (2 * Math.PI * f) / RATE,
+    over = (l, a0) => l.map((v) => v / a0);
+  const bell = (f, Q, dB) => {
+    const A = 10 ** (dB / 40),
+      a = Math.sin(turn(f)) / (2 * Q),
+      c = -2 * Math.cos(turn(f));
+    return over([1 + a * A, c, 1 - a * A, c, 1 - a / A], 1 + a / A);
+  };
+  const shelf = (f, dB) => {
+    const A = 10 ** (dB / 40),
+      c = Math.cos(turn(f)),
+      r = 2 * Math.sqrt(A) * (Math.sin(turn(f)) / 2) * Math.SQRT2,
+      [p, m] = [A + 1, A - 1];
+    return over(
+      [A * (p + m * c + r), -2 * A * (m + p * c), A * (p + m * c - r), 2 * (m - p * c), p - m * c - r], // prettier-ignore
+      p - m * c + r
+    );
+  };
+  return [bell(3200, 0.8, -4), shelf(5200, -7)];
+})();
+/** one of them, for one ear */
+const filter = ([b0, b1, b2, a1, a2]) => {
+  let [s, t] = [0, 0];
+  return (x) => {
+    const y = b0 * x + s;
+    s = b1 * x - a1 * y + t;
+    t = b2 * x - a2 * y;
+    return y;
+  };
+};
 
 /**
  * tape: [seconds of the page, text of the messages][]; writes `s` seconds of film, in which the page went
@@ -69,6 +109,8 @@ function play(tape, s, file, faster = 1) {
     v?.wave64 === undefined
       ? v
       : new Float32Array(new Uint8Array(Buffer.from(v.wave64, "base64")).buffer); // prettier-ignore
+  const ears = [0, 1].map(() => FILTERS.map(filter)),
+    through = (ear, x) => ears[ear].reduce((v, f) => f(v), x);
   let at = 0,
     aim = 0,
     vol = 0,
@@ -86,8 +128,8 @@ function play(tape, s, file, faster = 1) {
     V.run(L, R);
     for (let i = 0; i < n; i++) {
       vol += (aim - vol) / (0.05 * RATE);
-      const l = L[i] * vol,
-        r = R[i] * vol,
+      const l = through(0, L[i] * vol),
+        r = through(1, R[i] * vol),
         a = Math.max(Math.abs(l), Math.abs(r));
       // what the page's own limiter does, gently, above -16 dB
       press += (a - press) / ((a > press ? 0.006 : 0.2) * RATE);

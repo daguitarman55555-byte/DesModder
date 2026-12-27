@@ -563,6 +563,10 @@ button.paint.on {
 .pop input[type="number"] {
   width: 74px;
 }
+#backdrops {
+  display: grid;
+  gap: 8px;
+}
 .pop select {
   max-width: 190px;
 }

@@ -509,6 +509,23 @@ module.exports = ({ h, wait }) => {
       await s.orbit(0.8, 0.42);
       await wait(2500);
     },
+    /** a place to stand in, behind it all, while it runs */
+    async place() {
+      await s.all();
+      await s.orbit(0.8, 0.1); // low, so that one sees far
+      for (const place of ["Mountains", "Workshop"]) {
+        await h.click("World", { within: "header", exact: false });
+        await wait(400);
+        await h.click("css=#scene");
+        await wait(200);
+        await h.type(place);
+        await h.key("Enter");
+        await wait(500);
+        await h.click("World", { within: "header", exact: false });
+        await wait(3500);
+      }
+      await s.orbit(0.8, 0.42);
+    },
     /** the same in the other light, and without the grain; then back to where it began */
     async end() {
       await h.click("css=#theme");
@@ -532,6 +549,6 @@ module.exports = ({ h, wait }) => {
 module.exports.page = "workshop-3d";
 module.exports.solid = true; // drawn by the graphics card
 module.exports.order =
-  "start crankcase crank piston fire belt gears ram sums fan swing bolts vase plaque shapes looks run1 end".split(
+  "start crankcase crank piston fire belt gears ram sums fan swing bolts vase plaque shapes looks run1 place end".split(
     " "
   );

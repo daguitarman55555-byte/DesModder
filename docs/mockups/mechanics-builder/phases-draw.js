@@ -269,19 +269,20 @@ const PhasesDraw = (() => {
       [vw, vh] = [o.canvas.width >> 1, o.canvas.height >> 1];
     if (veil.width !== vw || veil.height !== vh) [veil.width, veil.height] = [vw, vh]; // prettier-ignore
     let misty = false;
+    const lit = []; // on white paper: the lit side of a cloud, over all of its shade
     const M = o.getTransform(),
       shine = dark() ? "multiply" : "source-over";
     for (const p of Phases.list) {
       if (!p.gas) continue;
       const [x, y] = m.px(p.x, p.y),
-        R = max(9, 2.1 * p.r * m.scale);
+        R = max(15, 2.1 * p.r * m.scale);
       if (x < -R || y < -R || x > o.canvas.width + R || y > o.canvas.height + R)
         continue;
       p.spin ??= (Math.random() - 0.5) * 0.9;
       p.turn += p.spin * dt;
       const young = min(1, 0.25 + (p.age ?? 9) / 14),
         [i, j] = [cos(p.turn), sin(p.turn)],
-        put = (colour, n, a, r = R, on = o) => {
+        put = (colour, n, a, r = R, on = o, up = 0) => {
           if (a < 0.006) return;
           const k = on === o ? 1 : 0.5;
           if (on !== o && !misty) {
@@ -289,7 +290,7 @@ const PhasesDraw = (() => {
             on.setTransform(1, 0, 0, 1, 0, 0);
             on.clearRect(0, 0, vw, vh);
           }
-          on.setTransform(k * M.a * i, k * M.a * j, -k * M.a * j, k * M.a * i, k * (M.a * x + M.e), k * (M.a * y + M.f)); // prettier-ignore
+          on.setTransform(k * M.a * i, k * M.a * j, -k * M.a * j, k * M.a * i, k * (M.a * x + M.e), k * (M.a * (y + up) + M.f)); // prettier-ignore
           sprite(colour, n, 0, 0, r, a, on);
         },
         kind = (p.kind ??= (Math.random() * 3) | 0),
@@ -315,16 +316,19 @@ const PhasesDraw = (() => {
       // The droplets of what is cold are those of the damp in the room's air
       const mist = 1 - Math.exp((-300 * p.m * (p.s + p.l)) / p.V),
         cold = 1 - Math.exp(-300 * Phases.fogs(p));
-      const white = dark() ? own(226, 236, 246) : "120,140,162";
-      put(white, kind, 0.95 * young * max(mist, 0.8 * cold), R, V);
-      if (!dark() && max(mist, cold) > 0.05)
-        // on white paper a cloud has a white middle in a grey edge
-        put("255,255,255", (kind + 1) % 3, 1.1 * young * max(mist, 0.8 * cold), 0.78 * R, V); // prettier-ignore
+      const much = max(mist, 0.8 * cold);
+      if (dark()) put(own(226, 236, 246), kind, 0.95 * young * much, R, V);
+      else {
+        // on white paper a cloud is white too, and one sees it by its shade, which is soft and below
+        put("132,152,176", 0, 0.6 * young * much, 1.15 * R, V);
+        lit.push(() => put("255,255,255", (kind + 1) % 3, young * much, 0.92 * R, V, -0.2 * R)); // prettier-ignore
+      }
       put(dark() ? own(120, 160, 200) : "130,160,190", kind, 0.2 * young * thick * (1 - max(mist, cold))); // prettier-ignore
     }
+    for (const draw of lit) draw();
     if (misty) {
       o.setTransform(1, 0, 0, 1, 0, 0);
-      o.globalAlpha = THROUGH;
+      o.globalAlpha = dark() ? THROUGH : 0.85;
       o.drawImage(veil, 0, 0, o.canvas.width, o.canvas.height);
     }
     o.restore();

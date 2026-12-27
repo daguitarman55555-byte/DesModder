@@ -65,20 +65,20 @@ module.exports = ({ h, b, wait }) => {
         await matter(as + "0", "Hot or cold plate", x, 0.55, { "kept at": hot, "most heat": 60 }); // prettier-ignore
         await wall(as + "l", x - 0.85, 0.85, 0.7, true);
         await wall(as + "r", x + 0.85, 0.85, 0.7, true);
-        await matter(as, "Any substance", x, 0.9, { "made of": of, "temperature at the start": T, width: w }); // prettier-ignore
+        await matter(as, "Any substance", x, 0.9, { "made of": of, "temperature at the start": T, width: w, height: 0.6 }); // prettier-ignore
       };
-      await plate("ice", -3.6, "water", -15, 320);
+      await plate("ice", -3.6, "water", -15, 190);
       await plate("dry", 0, "carbon dioxide", -90, -60);
       await plate("metal", 3.6, "gallium", 20, 120);
       await matter("torch", "Plasma torch", 0, 3.2);
       await h.key("Escape");
       await h.key(" ");
-      await wait(5000);
+      await wait(4500);
       await b.pick(S.ice); // its map of states, with its own dots in it
-      await wait(4000);
+      await wait(2500);
       await b.pick(S.ice0);
       await b.set("kept at", -80); // and it freezes again
-      await wait(9000);
+      await wait(11000);
     },
     /** compressor, coil, narrow valve, coil: joined in a ring with hoses */
     async heat() {

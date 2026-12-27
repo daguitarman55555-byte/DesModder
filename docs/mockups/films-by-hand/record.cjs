@@ -86,6 +86,17 @@ const server = http.createServer((q, a) => {
   });
   if (at) await h.tap(...at);
   await wait(300);
+  // a film without sound is known now, and not after an hour
+  const plays = () =>
+    page.evaluate(() => !!labSound.shadowRoot.querySelector("#on[aria-pressed=true]")); // prettier-ignore
+  for (let i = 0; at && !(await plays()); i++) {
+    if (i > 20) {
+      console.log("FAILED the page plays no sound", [...errors].join("\n"));
+      await browser.close();
+      process.exit(1);
+    }
+    await wait(300);
+  }
   const times = [];
   for (const name of some.length ? some : plan.order) {
     const t = stamp();
