@@ -105,8 +105,36 @@ const Page = (() => {
     while (list.some((s) => s.id === name + i)) i++;
     return name + i;
   };
+  /** moved to where there is room, near the middle of the view or where it already is, and stood on what is there to build on */
+  function stand(q, { here = false } = {}) {
+    const b = Machine.box(q),
+      c = here ? [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2] : cam.to,
+      // the bed that is held still, where there is one under it: it is what one builds on
+      bed = doc.parts
+        .map((p) => [p, p.fixed && Machine.box(p)])
+        .filter(
+          ([, d]) =>
+            d &&
+            d[3] - d[0] > 2 * (b[3] - b[0]) &&
+            d[4] - d[1] > 2 * (b[4] - b[1]) &&
+            c[0] > d[0] &&
+            c[0] < d[3] &&
+            c[1] > d[1] &&
+            c[1] < d[4]
+        )
+        .sort(([, c], [, d]) => d[5] - c[5])[0],
+      m = Mat.mul(
+        Mat.move(
+          c[0] - (b[0] + b[3]) / 2,
+          c[1] - (b[1] + b[4]) / 2,
+          (bed ? bed[1][5] : (doc.floor ?? 0)) - b[2]
+        ),
+        q.m
+      );
+    return Machine.free({ ...q, m }, bed ? doc.parts.filter((p) => p !== bed[0]) : doc.parts); // prettier-ignore
+  }
   /** a new part, put where there is room and on the floor */
-  function put(p, { place = true } = {}) {
+  function put(p, { place = true, here = false } = {}) {
     const q = {
       id: newId(doc.parts, "p"),
       names: {},
@@ -115,30 +143,7 @@ const Page = (() => {
       ...p,
     };
     const S = Machine.solid(q);
-    if (place && S.box) {
-      const b = Machine.box(q),
-        x = -(b[0] + b[3]) / 2 + cam.to[0],
-        y = -(b[1] + b[4]) / 2 + cam.to[1],
-        // on the bed that is held still, where there is one under it: it is what one builds on
-        bed = doc.parts
-          .map((p) => [p, p.fixed && Machine.box(p)])
-          .filter(
-            ([, c]) =>
-              c &&
-              c[3] - c[0] > 2 * (b[3] - b[0]) &&
-              c[4] - c[1] > 2 * (b[4] - b[1]) &&
-              cam.to[0] > c[0] &&
-              cam.to[0] < c[3] &&
-              cam.to[1] > c[1] &&
-              cam.to[1] < c[4]
-          )
-          .sort(([, c], [, d]) => d[5] - c[5])[0];
-      q.m = Mat.mul(
-        Mat.move(x, y, (bed ? bed[1][5] : (doc.floor ?? 0)) - b[2]),
-        q.m
-      );
-      q.m = Machine.free(q, bed ? doc.parts.filter((p) => p !== bed[0]) : doc.parts); // prettier-ignore
-    }
+    if (place && S.box) q.m = stand(q, { here });
     commit({ ...doc, parts: [...doc.parts, q] });
     if (!S.box) toast("With these sizes there is nothing left of it.");
     choose(q.id);
@@ -254,7 +259,12 @@ const Page = (() => {
   const seen = { way: null, at: 0.5, alone: false };
   /** the saw's plane: [the way it faces, how far along], or null */
   function sawn() {
-    if (seen.way === null || sketch || !doc.parts.length) return null;
+    // while one draws on a face, what stands before it is out of the way
+    if (sketch)
+      return sketch.id || sketch.on
+        ? { n: sketch.F.z, at: dot(sketch.F.o, sketch.F.z) + 0.05 }
+        : null;
+    if (seen.way === null || !doc.parts.length) return null;
     const k = seen.way,
       B = doc.parts.map(Machine.box).filter((b) => b.every(Number.isFinite));
     if (!B.length) return null;
@@ -329,6 +339,17 @@ const Page = (() => {
     slot: "Long hole",
     gear: "Gear",
   };
+  /** a free place for what is about to be drawn, so that nothing is in the way of the drawing */
+  const room = () => {
+    const m = stand({
+      id: "",
+      names: {},
+      stuff: "steel",
+      m: Mat.id(),
+      steps: [{ id: "s", do: "push", at: "top", draw: [{ box: [-60, -60, 60, 60] }], h: 10 }], // prettier-ignore
+    });
+    return Mat.move(round(m[12]), round(m[13]), m[14]);
+  };
   function startSketch(at, id) {
     if (W) stop();
     const p = id && part(id),
@@ -343,7 +364,7 @@ const Page = (() => {
               round((under[1] + under[4]) / 2),
               under[5]
             )
-          : Mat.id());
+          : room());
     face = hot = null;
     sketch = {
       at,
@@ -463,7 +484,7 @@ const Page = (() => {
     else {
       const q = put(
         { name: "My part", steps: [o], m: s.m },
-        { place: !s.on && s.at === "top" }
+        { place: !s.on && s.at === "top", here: true }
       );
       if (s.on) rejoin([q.id]);
     }
@@ -647,7 +668,7 @@ const Page = (() => {
             : c,
         alpha: faint(p) ? 0.12 : (k.alpha ?? 1),
         chosen: on,
-        saw: saw?.at,
+        saw: sketch?.id === p.id ? undefined : saw?.at,
       });
       if (on && face && p === last()) {
         const f = faceMesh(p, face);

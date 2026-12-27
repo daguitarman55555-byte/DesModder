@@ -226,7 +226,8 @@ module.exports = ({ h, wait }) => {
       // beside the motor first, so that the hole and the pin are both in sight
       await s.place("x", -160);
       await s.place("y", 170);
-      await s.near(P.fan, 300);
+      await s.all();
+      await s.zoom(300);
       await s.join(P.fan, hole(3.02), P.spindle, pin(3));
       await s.place("z", 88);
       await s.set("Pin or shaft", "Fixed");
