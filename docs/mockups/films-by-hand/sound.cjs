@@ -144,9 +144,16 @@ function play(tape, s, file, faster = 1) {
     heard = new Float64Array(seconds);
   for (let i = 0; i < all * n; i++)
     heard[Math.floor(i / RATE)] += (whole[0][i] ** 2 + whole[1][i] ** 2) / 2 / RATE; // prettier-ignore
-  const loudest =
+  // and its very loudest to -16 dB: a film that is mostly building would make its one engine roar
+  const most = Math.max(...heard) ** 0.5,
+    loudest =
       Float64Array.from(heard).sort()[Math.floor(0.95 * (seconds - 1))] ** 0.5,
-    gain = Math.min(4, 0.09 / (loudest || 1), 1.6 / (top || 1)),
+    gain = Math.min(
+      4,
+      0.09 / (loudest || 1),
+      0.16 / (most || 1),
+      1.6 / (top || 1)
+    ),
     // soft above 0.6: a peak is rounded, not cut
     round = (x) => {
       const a = Math.abs(x);
