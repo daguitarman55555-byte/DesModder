@@ -121,15 +121,16 @@
       /* pulled sideways, the panel gets wider: long equations need room */
       #pgrip {
         position: absolute;
-        inset: 0 auto 0 -5px;
-        width: 10px;
+        /* all of it on the panel's side: what stands at the edge of the page can still be taken */
+        inset: 0 auto 0 -1px;
+        width: 8px;
         z-index: 7;
         cursor: ew-resize;
         touch-action: none;
       }
       #pgrip:hover,
       #pgrip:focus-visible {
-        background: linear-gradient(var(--blue), var(--blue)) center / 3px 100%
+        background: linear-gradient(var(--blue), var(--blue)) left / 3px 100%
           no-repeat;
         outline: 0;
       }
@@ -168,7 +169,7 @@
         min-height: 0;
         overflow-y: auto;
         scrollbar-width: thin;
-        padding: 4px 14px 14px;
+        padding: 4px 14px 56px; /* the volume stands over the foot of it */
       }
       #panel[data-show="about"]
         > [data-tab]:not([data-tab="about"], [data-tab="all"]),
@@ -313,6 +314,7 @@
         user-select: none;
       }
       .part:hover,
+      .part.held,
       .rg.open > .fold,
       .rg > .fold:hover {
         border-color: #bfd3fb;
@@ -321,6 +323,35 @@
       .part svg,
       .rg .fold svg {
         flex: none;
+      }
+      .few {
+        flex: none;
+        display: grid;
+        grid-template-columns: auto auto;
+        justify-items: center;
+        align-items: center;
+        gap: 1px 4px;
+        height: 29px;
+        zoom: 1;
+      }
+      .few > * {
+        zoom: 0.48;
+      }
+      /* what hangs on the pointer until the next click sets it down */
+      .inhand {
+        position: fixed;
+        left: 0;
+        top: 0;
+        z-index: 90;
+        pointer-events: none;
+        padding: 3px;
+        border-radius: 8px;
+        background: var(--tint);
+        box-shadow: 0 0 0 1.5px var(--blue);
+        opacity: 0.9;
+      }
+      .inhand.off {
+        opacity: 0.55;
       }
       .tn {
         flex: none;
@@ -1258,6 +1289,7 @@
     <script src="circuit-notes.js"></script>
     <script src="maker.js"></script>
     <script src="pc16-core.js"></script>
+    <script src="wiring.js"></script>
     <script src="circuit.js"></script>
     <script src="circuit-fields.js"></script>
     <script src="chips.js"></script>
@@ -1278,6 +1310,9 @@
     <script src="extra.js"></script>
     <script src="links.js"></script>
     <script src="vacuum.js"></script>
+    <script src="spaces.js"></script>
+    <script src="locking-core.js"></script>
+    <script src="locking.js"></script>
     <script src="mutual.js"></script>
     <script src="robot-lang.js"></script>
     <script src="robot-core.js"></script>
@@ -3908,6 +3943,7 @@
         true
       );
       let drag = null;
+      const m0Of = (d) => ({ x: d.m0.x, y: d.m0.y });
       calcHost.addEventListener(
         "pointerdown",
         (e) => {
@@ -3935,6 +3971,7 @@
           const m0 = toMath(e);
           drag = {
             part: p,
+            m0,
             slot: Move.grab(p, m0, hitSlot),
             psi0: p.type === "gears" ? q[coordIndex(p.id, "psi")] : 0,
             a0:
@@ -3974,9 +4011,20 @@
             drag.told = true;
             return;
           }
-          if (Move.to(m, e.altKey)) {
+          if (!drag.moved && !e.altKey)
+            drag.live = LiveDrag.start(p, m0Of(drag), drag.slot);
+          if (drag.live) {
+            // time runs on: it is pulled, and all else answers (live-drag.js)
             drag.moved = true;
-            playing = false;
+            LiveDrag.to(m);
+            return;
+          }
+          let ours = false;
+          if (playing) LiveDrag.quietly(() => (ours = Move.to(m, e.altKey)));
+          else ours = Move.to(m, e.altKey);
+          if (ours) {
+            drag.moved = true;
+            if (playing) return;
             w.fill(0);
             trails.clear();
             drawFrame();
@@ -4095,6 +4143,13 @@
           if (!d.moved) {
             renderPanel();
             drawFrame();
+            return;
+          }
+          if (d.live) LiveDrag.end();
+          if (d.live || (playing && d.was)) {
+            // it goes on; what Reset goes back to is still where all began
+            LiveDrag.quietly();
+            renderPanel();
             return;
           }
           playing = d.was;
@@ -4626,7 +4681,8 @@
         "keydown",
         (e) => {
           const open = document.querySelector(".pop[open]");
-          if (e.key !== "Escape" || !open) return;
+          if (e.key !== "Escape" || !open || document.querySelector(".inhand"))
+            return;
           const at = document.activeElement,
             head = open.querySelector("summary");
           if (at !== head && open.contains(at)) head.focus();
@@ -4760,6 +4816,8 @@
             if (!late && ckt.board) stepCircuit(d);
             if (N.n) {
               if (!late) Meet.step(d);
+              LiveDrag.step(d);
+              Locking.during(d);
               for (let k = 0; k < inner; k++) {
                 const r = P.rk4(q, w, d / inner);
                 Win += r[0];
@@ -4837,6 +4895,7 @@
         if (show) showAt(show.t + real);
         Chips.step(real);
         window.Assemble?.step(real);
+        LiveDrag.follow();
         drawFrame();
         drawOverlay(went, real);
         window.Marks?.follow();
@@ -5001,6 +5060,7 @@
     <script src="room.js"></script>
     <script src="joints.js"></script>
     <script src="move.js"></script>
+    <script src="live-drag.js"></script>
     <script src="arrange.js"></script>
     <script src="assemble.js"></script>
     <script src="../scale-levels/sandbox/save-check.js"></script>

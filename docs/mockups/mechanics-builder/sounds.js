@@ -396,7 +396,7 @@ const Sounds = (() => {
       if (["motor", "pump", "turbine", "windmill"].includes(k) && S.om) {
         LabSound.motor(`c${c.id}`, S.om * rate, 2, 12, min(1, 0.2 + amps(c) / 5), d, o.rf ?? 0.05, k === "pump" ? "Pump" : k === "motor" ? "Motor" : "Generator"); // prettier-ignore
         // blades through air, each edge at its own speed
-        if (k === "windmill" && air.P > 0) LabSound.wind(`e${c.id}`, "Blades", abs(S.om) * o.Rt * rate, 0.08, d); // prettier-ignore
+        if (k === "windmill" && air.P > 0) LabSound.wind(`e${c.id}`, "Blades", abs(S.om) * o.Rt * rate, 0.08, d, 1, "fan"); // prettier-ignore
       }
       // iron and coils give way twice in each swing of the current, a filament grows and shrinks
       if (
@@ -445,11 +445,11 @@ const Sounds = (() => {
         LabSound.water(`q${c.id}`, "Running water", 1 + o.flow / 5, 0.02, undefined, d); // prettier-ignore
       if (k === "burner" && o.P > 0 && air.P > 0)
         // a flame is noise about a few hundred hertz, the louder the more it burns
-        LabSound.voice(`y${c.id}`, "A flame", "wind", { f: 260, q: 0.8 }, 0.12 * min(2, (o.P / 50) ** 0.5), d); // prettier-ignore
+        LabSound.voice(`y${c.id}`, "A flame", "wind", { f: 260, q: 0.8, how: "burner" }, 0.12 * min(2, (o.P / 50) ** 0.5), d); // prettier-ignore
       if (k === "tunnel" && o.U > 0)
-        LabSound.wind(`y${c.id}`, "Wind tunnel", max(2, o.U), max(0.005, o.d / 1000), d); // prettier-ignore
+        LabSound.wind(`y${c.id}`, "Wind tunnel", max(2, o.U), max(0.005, o.d / 1000), d, 1, "fan"); // prettier-ignore
       if (k === "tub" && S.T > (S.boils ?? 373) - 0.5)
-        LabSound.voice(`y${c.id}`, "Boiling", "water", { bubbles: 190, r: 4e-3, rush: 0.5, f: 420, slow: 1 }, 0.5, d); // prettier-ignore
+        LabSound.voice(`y${c.id}`, "Boiling", "water", { bubbles: 190, r: 4e-3, rush: 0.5, f: 420, slow: 1, how: "boil" }, 0.5, d); // prettier-ignore
       if (k === "crank" || k === "actuator") {
         const turns = k === "crank" ? o.rps : 8 * o.f;
         if (turns > 0) LabSound.motor(`z${c.id}`, 2 * PI * turns * 6 * rate, 2, 12, 0.5, d, 0.04, k === "crank" ? "Crank's motor" : "Ram"); // prettier-ignore
@@ -465,9 +465,9 @@ const Sounds = (() => {
         }
       if (k === "wavetank" && S.cv && playing)
         LabSound.water(`z${c.id}`, "Ripples", 0.25, 0.02, 0.025, d, "slosh");
-      if (k === "vacuum" && !o.open && (o.S ?? 1) > 0)
+      if (k === "vacuum" && !o.open && (o.S ?? 1) > 0 && o.P < 1e5 && !Vacuum.geo(c).leaks)
         // a pump with vanes, on a mains motor of 25 turns a second; it stands outside the box
-        LabSound.hum(`v${c.id}`, "Vacuum pump", 50, 0.09, A.path(c, ear, air), [1, 0.7, 0.4, 0.3, 0.15], 0.7, 0.6); // prettier-ignore
+        LabSound.voice(`v${c.id}`, "Vacuum pump", "hum", { f: 50, over: [1, 0.7, 0.4, 0.3, 0.15], noise: 0.7, beat: 0.6, how: "pump" }, 0.09, A.path(c, ear, air)); // prettier-ignore
     }
     for (const T of Robots.world.trees) {
       if (!T.n) continue;

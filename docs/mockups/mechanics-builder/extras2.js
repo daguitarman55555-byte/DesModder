@@ -260,6 +260,25 @@ function drawNewPart(p, n, sel, b) {
         ...tint,
       })
     );
+    // both axles hang from one ceiling, as a pulley's does
+    const top = y + Math.max(r1, r2) + 0.4;
+    b.thick.push(
+      [
+        [x, y],
+        [x, top],
+      ],
+      [c2, [c2[0], top]],
+      [
+        [x - 0.3, top],
+        [c2[0] + 0.3, top],
+      ]
+    );
+    const many = Math.round((c2[0] - x + 0.5) / 0.16);
+    for (let i = 0; i < many; i++)
+      b.thin.push([
+        [x - 0.26 + i * 0.16, top],
+        [x - 0.14 + i * 0.16, top + 0.15],
+      ]);
     b.pins.push([x, y, 0.06], [...c2, 0.06]);
     // a spoke on each so their turning shows; the torsion spring as a spiral
     b.thin.push([
@@ -660,6 +679,8 @@ function fieldSources() {
   for (const b of P?.moments?.(q) ?? [])
     if (!seen.has(b.id) && byId(b.id) && Math.hypot(...b.m) > 1e-6)
       dip.push({ r: b.r, m: b.m, R: E.bobSize(byId(b.id)), soft: "B" in b });
+  // and blocks, balls and superconductors
+  dip.push(...Locking.dips());
   for (const p of parts) {
     if (p.type === "charge") {
       const r = posOf(p.parent);
@@ -683,8 +704,9 @@ function Efield(src, x, y) {
     ey += f * dy;
   }
   for (const u of src.unifE) {
-    ex += u.Ex;
-    ey += u.Ey;
+    const [a, b] = Fields.even(u, x, y);
+    ex += a;
+    ey += b;
   }
   return [ex, ey];
 }
@@ -704,201 +726,50 @@ function Bfield(src, x, y) {
   }
   return [bx, by];
 }
-function traceLine(field, src, x, y, dir, view, stopNear, maxLen) {
-  const pts = [[x, y, Math.hypot(...field(src, x, y))]];
-  const step = (view.right - view.left) / 260;
-  let len = 0;
-  for (let i = 0; i < 700 && len < maxLen; i++) {
-    // midpoint step along the unit field direction
-    let [fx, fy] = field(src, x, y);
-    let f = Math.hypot(fx, fy);
-    if (!(f > 0)) break;
-    const mx = x + (dir * step * fx) / f / 2,
-      my = y + (dir * step * fy) / f / 2;
-    [fx, fy] = field(src, mx, my);
-    f = Math.hypot(fx, fy);
-    if (!(f > 0)) break;
-    x += (dir * step * fx) / f;
-    y += (dir * step * fy) / f;
-    len += step;
-    pts.push([x, y, f]);
-    if (x < view.left || x > view.right || y < view.bottom || y > view.top)
-      break;
-    if (stopNear(x, y)) break;
-  }
-  // always listed the way the field points
-  return dir < 0 ? pts.reverse() : pts;
-}
-function strokeLine(m, pts, color, width, arrow) {
-  if (pts.length < 2) return;
-  octx.strokeStyle = color;
-  octx.lineWidth = width;
-  octx.beginPath();
-  pts.forEach(([x, y], i) => {
-    const [a, b] = m.px(x, y);
-    i ? octx.lineTo(a, b) : octx.moveTo(a, b);
+/** B of every magnet together. Full ink within some 0.6 m of the strongest one */
+function drawNearField(m) {
+  const src = fieldSources(),
+    whole = new Map(); // a plate or a block is many small magnets: their sum
+  src.dip.forEach((d, i) => {
+    const k = d.id ?? `n${i}`,
+      w = whole.get(k) ?? [0, 0];
+    whole.set(k, [w[0] + d.m[0], w[1] + d.m[1]]);
   });
-  octx.stroke();
-  if (arrow && pts.length > 8) {
-    const i = Math.floor(pts.length / 2);
-    const [a, b] = m.px(...pts[i]);
-    const [c, d] = m.px(...pts[i + 1]);
-    const ang = Math.atan2(d - b, c - a);
-    octx.fillStyle = color;
-    octx.beginPath();
-    octx.moveTo(a + 6 * Math.cos(ang), b + 6 * Math.sin(ang));
-    octx.lineTo(a - 4 * Math.cos(ang - 0.6), b - 4 * Math.sin(ang - 0.6));
-    octx.lineTo(a - 4 * Math.cos(ang + 0.6), b - 4 * Math.sin(ang + 0.6));
-    octx.fill();
-  }
-}
-/**
- * The field close to the magnets, dense and compact (Rafael, 2026-12-21). A
- * dipole's line is widest where it crosses the plane through the magnet's
- * middle, so starting there, at evenly spaced distances up to `reach`, picks
- * exactly the loops that stay near. They are still exact lines of the total field.
- */
-function drawNearField(m, reach = 0.8, perSide = 9) {
-  const src = fieldSources();
-  const step = 0.025;
-  octx.strokeStyle = "rgba(44,90,160,0.6)";
-  octx.fillStyle = "rgba(44,90,160,0.8)";
-  octx.lineWidth = 1;
-  octx.beginPath();
-  const heads = [],
-    glide = [];
-  for (const d of src.dip) {
-    const M = Math.hypot(...d.m) || 1,
-      n = [-d.m[1] / M, d.m[0] / M];
-    for (const side of [-1, 1])
-      for (let k = 0; k < perSide; k++) {
-        const s = side * (0.21 + ((reach - 0.21) * k) / (perSide - 1));
-        for (const dir of [-1, 1]) {
-          let x = d.r[0] + s * n[0],
-            y = d.r[1] + s * n[1];
-          const line = [[x, y, Math.hypot(...Bfield(src, x, y))]];
-          let head = null,
-            near = true;
-          for (let i = 0; i < 160; i++) {
-            let [fx, fy] = Bfield(src, x, y);
-            let f = Math.hypot(fx, fy) || 1;
-            [fx, fy] = Bfield(
-              src,
-              x + (dir * step * fx) / f / 2,
-              y + (dir * step * fy) / f / 2
-            );
-            f = Math.hypot(fx, fy) || 1;
-            x += (dir * step * fx) / f;
-            y += (dir * step * fy) / f;
-            line.push([x, y, f]);
-            if (i === 0 && dir === 1 && k % 2)
-              head = [x, y, Math.atan2(-fy, fx)];
-            let far = Infinity;
-            for (const o of src.dip)
-              far = Math.min(far, Math.hypot(x - o.r[0], y - o.r[1]));
-            // the two magnets together can send a line far off: leave it out
-            if (far > reach * 1.15) near = false;
-            if (far < 0.1 || !near) break;
-          }
-          if (!near) continue;
-          const px = [];
-          for (let i = 0; i < line.length; i++)
-            if (i % 3 === 0 || i === line.length - 1) {
-              const [a, b] = m.px(line[i][0], line[i][1]);
-              px.push([a, b, line[i][2]]);
-            }
-          px.forEach(([a, b], i) => octx[i ? "lineTo" : "moveTo"](a, b));
-          if (k % 4 === 2) glide.push(dir < 0 ? px.reverse() : px);
-          if (head) heads.push(head);
-        }
-      }
-  }
-  octx.stroke();
-  for (const [x, y, a] of heads) {
-    const [X, Y] = m.px(x, y);
-    octx.beginPath();
-    octx.moveTo(X + 4 * Math.cos(a), Y + 4 * Math.sin(a));
-    octx.lineTo(X - 4 * Math.cos(a - 0.5), Y - 4 * Math.sin(a - 0.5));
-    octx.lineTo(X - 4 * Math.cos(a + 0.5), Y - 4 * Math.sin(a + 0.5));
-    octx.fill();
-  }
-  flowDots(octx, glide, B_BLUE, 1.3, 26);
+  const most = Math.max(...[...whole.values()].map((v) => Math.hypot(...v)));
+  if (!(most > 0)) return;
+  arrowField(
+    octx,
+    m,
+    (x, y) => Bfield(src, x, y),
+    B_BLUE,
+    (1e-7 * most) / 0.6 ** 3,
+    (x, y) =>
+      src.dip.some((d) => Math.hypot(x - d.r[0], y - d.r[1]) < (d.R ?? 0.09))
+  );
 }
 /** every field on the board that is a total over all its sources */
 function drawFields(m) {
   const src = fieldSources(),
     board = Rig.fieldNear(src);
-  const view = m.M;
-  const px = (L) => L.map(([x, y, f]) => [...m.px(x, y), f]);
   // E of the charges and the plates together
   if (layers.E && (src.chg.length || src.unifE.length)) {
-    const near = (x, y) =>
-      src.chg.some((c) => Math.hypot(x - c.r[0], y - c.r[1]) < 0.1);
-    const lines = [];
-    const most = Math.max(1e-30, ...src.chg.map((c) => Math.abs(c.q)));
-    for (const c of src.chg) {
-      // lines in proportion to the charge, as Gauss's law has them
-      const n = Math.max(4, Math.round((14 * Math.abs(c.q)) / most));
-      for (let k = 0; k < n; k++) {
-        const a = (2 * Math.PI * (k + 0.5)) / n;
-        lines.push(
-          traceLine(
-            Efield,
-            src,
-            c.r[0] + 0.14 * Math.cos(a),
-            c.r[1] + 0.14 * Math.sin(a),
-            Math.sign(c.q) || 1,
-            view,
-            near,
-            30
-          )
-        );
-      }
-    }
-    // from the + plate to the other one, bent by any charge on the way
-    for (const u of src.unifE) {
-      const vertical = Math.abs(u.Ey) >= Math.abs(u.Ex);
-      const out = (x, y) =>
-        near(x, y) || x < u.x0 || x > u.x1 || y < u.y0 || y > u.y1;
-      for (let k = 0; k < 9; k++) {
-        const s = (k + 0.5) / 9,
-          e = 1e-3;
-        const [x, y] = vertical
-          ? [u.x0 + s * (u.x1 - u.x0), u.Ey >= 0 ? u.y0 + e : u.y1 - e]
-          : [u.Ex >= 0 ? u.x0 + e : u.x1 - e, u.y0 + s * (u.y1 - u.y0)];
-        lines.push(traceLine(Efield, src, x, y, 1, view, out, 30));
-      }
-    }
-    for (const L of lines) strokeLine(m, L, `rgba(${E_RED},0.5)`, 1, true);
-    flowDots(octx, lines.map(px), E_RED);
-  }
-  // B of every magnet together
-  if (layers.B && src.dip.length && !board) {
-    const near = (x, y) =>
-      src.dip.some(
-        (d) => Math.hypot(x - d.r[0], y - d.r[1]) < (d.R ?? 0.06) * 0.98
+    // full ink between the plates, and within some way of a charge that is alone
+    const most = Math.max(0, ...src.chg.map((c) => Math.abs(c.q))),
+      ref = Math.min(
+        ...src.unifE.map((u) => Math.hypot(u.Ex, u.Ey) || Infinity),
+        most ? (KE * most) / 0.6 ** 2 : Infinity
       );
-    const lines = [],
-      most = Math.max(...src.dip.map((d) => Math.hypot(...d.m)));
-    for (const d of src.dip.filter((d) => Math.hypot(...d.m) > most / 100))
-      for (let k = 0; k < 12; k++) {
-        const a = (2 * Math.PI * k) / 12;
-        lines.push(
-          traceLine(
-            Bfield,
-            src,
-            d.r[0] + (d.R ?? 0.1) * Math.cos(a),
-            d.r[1] + (d.R ?? 0.1) * Math.sin(a),
-            1,
-            view,
-            near,
-            6
-          )
-        );
-      }
-    for (const L of lines) strokeLine(m, L, `rgba(${B_BLUE},0.5)`, 1, true);
-    flowDots(octx, lines.map(px), B_BLUE);
+    if (ref < Infinity)
+      arrowField(
+        octx,
+        m,
+        (x, y) => Efield(src, x, y),
+        E_RED,
+        ref,
+        (x, y) => src.chg.some((c) => Math.hypot(x - c.r[0], y - c.r[1]) < 0.11)
+      );
   }
+  if (layers.B && src.dip.length && !board) drawNearField(m);
   if (!layers.B) return;
   // uniform B: dots (out of the page) or crosses (into it)
   for (const u of src.unifB) {

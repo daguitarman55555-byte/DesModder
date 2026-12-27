@@ -446,6 +446,11 @@ const Library = (() => {
     if (a.mur > 1.5) out.push(["relative permeability", f(a.mur)]);
     if (a.Bs) out.push(["saturates at", `${a.Bs} T`]);
     if (a.Tc) out.push(["loses its magnetism at", C(a.Tc)]);
+    if (a.Tsc)
+      out.push(
+        ["superconducts below", C(a.Tsc)],
+        ["  in fields up to", `${a.Bsc} T`]
+      );
     if (a.chi && !a.mur)
       out.push([
         "susceptibility",
@@ -642,6 +647,7 @@ const Library = (() => {
     "Metals",
     "Alloys",
     "Magnets",
+    "Superconductors",
     "Glass and ceramics",
     "Crystals and semiconductors",
     "Stone and earth",

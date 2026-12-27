@@ -552,6 +552,11 @@ export interface Part {
   tank?: string;
   /** what it is made of: a key of MATERIALS; none: ideal, and unbreakable */
   mat?: string;
+  /**
+   * anchor, gears, pulley: carried by a hand while time runs. Its place is then two coordinates, so that
+   * all that hangs on it feels how it is moved; let go, it is a fixed place again
+   */
+  carried?: boolean;
   /** pulley: its rope went slack or a block touched something: see contact.ts */
   loose?: { L0: number; fa: number; fb: number };
 }
@@ -569,6 +574,20 @@ export interface Param {
 export interface Piece {
   part: string;
   latex: string;
+}
+/**
+ * A charge and the plates or the coil whose even field it is in. Between them the field is the even one
+ * of the equations; what is added here is nothing there, and takes the field away outside.
+ */
+export interface Edge {
+  /** the charge's place, and what it depends on */
+  r: [Expr, Expr];
+  deps: number[];
+  q: number;
+  /** the even field, and the box that it fills */
+  E: [number, number];
+  B: number;
+  box: [number, number, number, number];
 }
 /** A potential outside the trig-polynomial normal form, done numerically. */
 export interface Opaque {
@@ -643,6 +662,7 @@ export interface System {
   /** per coordinate: terms of potentials kept as ∂U/∂q (magnets) */
   opaqueLatex: string[][];
   opaque: Opaque[];
+  edges: Edge[];
   M: Expr[][];
   rest: Expr[];
   H: Expr;
@@ -1585,6 +1605,16 @@ function build(
   const vel = (x: Expr) => dt(x, coords);
   const ke = (mass: Expr, at: [Expr, Expr]) =>
     mul(num(half), mass, add(sq(vel(at[0])), sq(vel(at[1]))));
+  /** where a part stands that is fastened to the page, or is just now carried */
+  const placeOf = (part: Part, mass: number): [Expr, Expr] => {
+    if (!part.carried) return [num(part.props.x), num(part.props.y)];
+    const at: [Expr, Expr] = [
+      sym(coord(part, "bx", "X", false, "carried, across").q),
+      sym(coord(part, "by", "Y", false, "carried, up").q),
+    ];
+    T.push(ke(num(mass), at));
+    return at;
+  };
   const gsym = sym("g");
   const angleOf = new Map<string, Coord>();
 
@@ -1670,7 +1700,7 @@ function build(
     const had = [T.length, V.length];
     switch (part.type) {
       case "anchor":
-        pos.set(part.id, [num(part.props.x), num(part.props.y)]);
+        pos.set(part.id, placeOf(part, 1));
         break;
       case "cart": {
         if (part.props.fixed) {
@@ -2163,17 +2193,17 @@ function build(
           break;
         }
         const sc = coord(part, "s", "s", false, "rope run (left side down)");
-        const { x, y } = part.props;
-        const R = part.props.R;
+        const R = part.props.R,
+          axle = placeOf(part, 1 + part.props.Mp);
         const left: [Expr, Expr] = [
-          num(x - R),
-          sub(sub(num(y), P(part, "l1")), sym(sc.q)),
+          sub(axle[0], num(R)),
+          sub(sub(axle[1], P(part, "l1")), sym(sc.q)),
         ];
         const right: [Expr, Expr] = [
-          num(x + R),
-          add(sub(num(y), P(part, "l2")), sym(sc.q)),
+          add(axle[0], num(R)),
+          add(sub(axle[1], P(part, "l2")), sym(sc.q)),
         ];
-        pos.set(part.id, [num(x), num(y)]);
+        pos.set(part.id, axle);
         pos.set(`${part.id}:a`, left);
         pos.set(`${part.id}:b`, right);
         const ma = P(part, "m1");
@@ -2201,7 +2231,8 @@ function build(
         // driving gear turns −(r_b/r_a)ψ. Inertia from geometry: ½ m r² each,
         // and ½(½ m_a r_a²)(r_b ψ̇/r_a)² + ½(½ m_b r_b²)ψ̇² = ¼(m_a + m_b) r_b² ψ̇²
         const ps = coord(part, "psi", "\\psi", true, "driven gear's angle");
-        const { x, y, r1, r2 } = part.props;
+        const { r1, r2 } = part.props,
+          axle = placeOf(part, 1 + part.props.m1 + part.props.m2);
         const rb = P(part, "r2");
         const ma = P(part, "m1");
         const mb = P(part, "m2");
@@ -2209,7 +2240,7 @@ function build(
         Tnotes.push(
           `\\frac{1}{2}\\left(\\frac{1}{2}m_{${k}a}r_{${k}a}^{2}\\right)\\left(\\frac{r_{${k}b}}{r_{${k}a}}${ps.w}\\right)^{2}+\\frac{1}{2}\\left(\\frac{1}{2}m_{${k}b}r_{${k}b}^{2}\\right)${ps.w}^{2}\\text{: the gears, disks}`
         );
-        const centre: [Expr, Expr] = [num(x + r1 + r2), num(y)];
+        const centre: [Expr, Expr] = [add(axle[0], num(r1 + r2)), axle[1]];
         pos.set(part.id, centre);
         frames.set(part.id, { r: centre, angle: [ps], carrier: null });
         if (part.props.k) {
@@ -2685,6 +2716,23 @@ function build(
       });
       Vpieces.push({ part: a.id, latex: `U_{E${na}${nb}}` });
     }
+  const edges: Edge[] = [];
+  for (const f of parts)
+    if (f.type === "efield" || f.type === "bfield")
+      for (const c of charges) {
+        const r = pos.get(c.parent!)!,
+          deps = depsOf([...r]),
+          { x0, x1, y0, y1, Ex = 0, Ey = 0, Bz = 0 } = f.props;
+        if (deps.length && (Ex || Ey || Bz))
+          edges.push({
+            r: [r[0], r[1]],
+            deps,
+            q: c.props.q,
+            E: f.type === "efield" ? [Ex, Ey] : [0, 0],
+            B: f.type === "bfield" ? Bz : 0,
+            box: [x0, x1, y0, y1],
+          });
+      }
   for (const f of parts.filter((p) => p.type === "efield"))
     for (const c of charges) {
       const r = pos.get(c.parent!)!;
@@ -3491,6 +3539,7 @@ function build(
     EL,
     opaqueLatex,
     opaque,
+    edges,
     M,
     rest,
     H,

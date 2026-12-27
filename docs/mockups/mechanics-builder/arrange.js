@@ -78,9 +78,12 @@ const Arrange = (() => {
     // a field is no thing in the way, and what fits into a tub or a chamber may lie in it
     const hollow = [];
     for (const c of sheet().comps)
-      (ids.has(c.id) ? mine : HOLLOW.has(c.type) ? hollow : others).push(
-        boxOf(c)
-      );
+      (ids.has(c.id)
+        ? mine
+        : HOLLOW.has(c.type) || Vacuum.has(c)
+          ? hollow
+          : others
+      ).push(boxOf(c));
     if (!mine.length) return from;
     const gap = Math.max(0.12, grid),
       me = hull(mine),
@@ -110,7 +113,13 @@ const Arrange = (() => {
       X.push(out(o[1] + gap - me[0], 1), out(o[0] - gap - me[1], -1));
       Y.push(out(o[3] + gap - me[2], 1), out(o[2] - gap - me[3], -1));
     }
-    const far = (d) => Math.hypot(d[0] - from[0], d[1] - from[1]);
+    // what stood in a space, tub or tank stays in it if it can
+    const held = (o, [dx, dy]) =>
+        me[0] + dx >= o[0] && me[1] + dx <= o[1] && me[2] + dy >= o[2] && me[3] + dy <= o[3], // prettier-ignore
+      home = hollow.find((o) => held(o, from)),
+      far = (d) =>
+        Math.hypot(d[0] - from[0], d[1] - from[1]) +
+        (home && !held(home, d) ? 1e3 : 0);
     return (
       [...new Set(X)]
         .flatMap((x) => [...new Set(Y)].map((y) => [x, y]))
@@ -164,7 +173,7 @@ const Arrange = (() => {
   function done(machines) {
     const cs = Many.comps();
     ckt.trees = null;
-    if (cs.some(Frames.has)) Frames.wire(cs.some((c) => c.type !== "slope"));
+    if (cs.some(Frames.has)) Frames.wire(cs.some((c) => !Frames.deck(c)));
     if (cs.some(Robots.isPiece)) for (const c of cs) Robots.lift(c);
     if (machines) {
       saveState();
@@ -292,12 +301,12 @@ const Arrange = (() => {
     let same = 0;
     for (const c of cs) {
       if (cs.length > 1) c.x = +(2 * X - c.x).toFixed(4);
-      const tilts = Optics.has(c) || c.type === "slope",
+      const tilts = Optics.has(c) || Frames.deck(c),
         r = tilts || c.type === "joint" ? null : mirrored(c);
       if (tilts) {
         // an angle a becomes 180° − a; for a slope, which is the same from both ends, −a
         const deg = c.props.deg ?? 0;
-        if (c.type === "slope") c.props.deg = -deg || 0;
+        if (Frames.deck(c)) c.props.deg = -deg || 0;
         else {
           const all = 180 - 90 * (c.r ?? 0) - deg;
           c.r = 0;

@@ -545,6 +545,17 @@ const FrameCore = (() => {
         x1[2 * i + 1] += q * dy;
         this.touched = true;
       }
+      // and one that is fastened to a floor that moves goes with it
+      for (let i = 0; i < nodes.length; i++) {
+        const { to, vel } = nodes[i];
+        if (!vel || to) continue;
+        // its speed goes evenly from one to the other: a jump would be a blow to the bars on it
+        const on = this.t + h / 2 - vel[4];
+        x1[2 * i] += h * (vel[0] + on * vel[2]);
+        x1[2 * i + 1] += h * (vel[1] + on * vel[3]);
+        this.touched = true;
+      }
+      this.late = world.late ?? 0;
       for (const s of this.sticks) {
         const dx = x0[2 * s.b] - x0[2 * s.a],
           dy = x0[2 * s.b + 1] - x0[2 * s.a + 1];
@@ -565,7 +576,7 @@ const FrameCore = (() => {
           s.py = mx / l;
         }
       }
-      const pull = world.pull?.body === this ? world.pull : null;
+      const pulls = (world.pull ?? []).filter((p) => p.body === this);
       let last = Infinity;
       // A soft body has a big matrix, which hardly changes from one step to the next. What must
       // vanish is worked out anew each round, so an old matrix gives the same answer; it only takes
@@ -578,6 +589,7 @@ const FrameCore = (() => {
         const mh = 2 / (h * h);
         if (!this.kept) for (let i = 0; i < A.length; i++) A[i] = mh * M[i];
         f.set(G);
+        for (const F of floors) if (F.own) F.fx = F.fy = F.fm = 0;
         for (const s of this.sticks) this.stick(s, h);
         for (const q of this.bends) this.bend(q, h);
         for (const q of this.tris)
@@ -591,10 +603,14 @@ const FrameCore = (() => {
           for (const F of floors) hit = this.floor(i, F, h) || hit;
           nodes[i].down = hit;
         }
-        if (pull) {
+        for (const pull of pulls) {
           const i = pull.i,
-            k = mass[i] * 900 + 40,
-            c = 2 * sqrt(k * mass[i]);
+            full = mass[i] * 900 + 40,
+            // strong enough to lift all of it, and not so strong as to smash it
+            most = 30 * (this.heavy ??= mass.reduce((a, b) => a + b, 0)) + 20,
+            far = hypot(x0[2 * i] - pull.x, x0[2 * i + 1] - pull.y),
+            k = full * min(1, most / (full * far + 1e-12)),
+            c = 2 * sqrt(full * mass[i]);
           for (const [q, to] of [
             [2 * i, pull.x],
             [2 * i + 1, pull.y],
@@ -681,7 +697,14 @@ const FrameCore = (() => {
       }
       for (let i = 0; i < nodes.length; i++)
         if (nodes[i].hold === 2) v[2 * i] = v[2 * i + 1] = 0;
-      this.books(h, pull);
+      // what lies on a floor that can be shifted pushes at it
+      for (const F of floors)
+        if (F.own) {
+          F.own.J[0] += F.fx * h;
+          F.own.J[1] += F.fy * h;
+          F.own.m += F.fm * h;
+        }
+      this.books(h, pulls.length);
       this.t += h;
       return true;
     }
@@ -990,8 +1013,10 @@ const FrameCore = (() => {
       const { x0, x1, f, mass, A } = this,
         R = this.nodes[i].R ?? 0,
         { nx, ny } = F,
-        g1 = nx * x1[2 * i] + ny * x1[2 * i + 1] - F.d - R,
-        g0 = nx * x0[2 * i] + ny * x0[2 * i + 1] - F.d - R;
+        // where a floor that moves is at the end of this step, and where it was at its start
+        d1 = F.d - (F.vn ?? 0) * this.late,
+        g1 = nx * x1[2 * i] + ny * x1[2 * i + 1] - d1 - R,
+        g0 = nx * x0[2 * i] + ny * x0[2 * i + 1] - d1 + (F.vn ?? 0) * h - R;
       if (g1 >= 0 && g0 >= 0) return false;
       const s = ny * x0[2 * i] - nx * x0[2 * i + 1];
       if (s < F.lo || s > F.hi || g0 < -(R + (F.thick ?? 1e9))) return false;
@@ -1019,7 +1044,7 @@ const FrameCore = (() => {
       if (N <= 0) return false;
       const ux = x1[2 * i] - x0[2 * i],
         uy = x1[2 * i + 1] - x0[2 * i + 1],
-        vt = (-ny * ux + nx * uy) / h,
+        vt = (-ny * ux + nx * uy) / h - (F.vt ?? 0),
         slip = hypot(vt, 2e-3),
         // rubbing μN against the slip, smooth through rest
         w = vt / slip,
@@ -1045,6 +1070,11 @@ const FrameCore = (() => {
       at[o + 2] = rise;
       f[2 * i] += N * (nx - s1 * tx);
       f[2 * i + 1] += N * (ny - s1 * ty);
+      if (F.own) {
+        F.fx -= N * (nx - s1 * tx);
+        F.fy -= N * (ny - s1 * ty);
+        F.fm += mass[i];
+      }
       this.addK(
         A,
         i,

@@ -1743,6 +1743,7 @@ const Extra = (() => {
       props: Extra.KINDS[k].props,
       pins: [],
       group: "Tracks, spin, waves, strain",
+      hidden: true, // each has a place of its own: only in examples
     };
   }
   const R = String.raw;

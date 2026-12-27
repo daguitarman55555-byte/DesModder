@@ -50,6 +50,12 @@ export interface Material {
   Hc?: number;
   /** no longer a ferromagnet above this, K */
   Tc?: number;
+  /** superconducts below, K, in fields up to `Bsc` T (near 0 K); `pins`: it holds the flux it had then */
+  Tsc?: number;
+  Bsc?: number;
+  pins?: boolean;
+  /** the current that the pinned flux can hold, A/m² */
+  Jc?: number;
   /** freezes and boils at, K; viscosity, Pa·s */
   Tf?: number;
   Tb?: number;

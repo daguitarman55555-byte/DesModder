@@ -39,17 +39,6 @@ const Meet = (() => {
       }
     return out;
   }
-  /** a chamber's wall has two faces, and a lid */
-  const shell = (B) =>
-    [0, B.thick].flatMap((t) => {
-      const [a, b, d, e] = [B.x0 - t, B.y0 - t, B.x0 + B.W + t, B.y0 + B.H + t];
-      return [
-        [a, b, d, b],
-        [d, b, d, e],
-        [d, e, a, e],
-        [a, e, a, b],
-      ];
-    });
   const box = (V) => [
     // its walls, from the rim down, along the floor and up again
     [V.x0, V.y0 + V.H, V.x0, V.y0],
@@ -61,7 +50,7 @@ const Meet = (() => {
     const out = [],
       side = (nx, ny, d, lo, hi) =>
         out.push({ nx, ny, d, lo, hi, mu: 0.4, thick });
-    let thick = 0.004;
+    const thick = 0.004;
     for (const c of ckt.comps) {
       if (c.type !== "tub" && c.type !== "wtank") continue;
       const u = ckt.u,
@@ -76,38 +65,10 @@ const Meet = (() => {
         side(-1, 0, -x, y0, y0 + H);
       }
     }
-    for (const B of Vacuum.walls()) {
-      thick = B.thick / 2;
-      const [a, b, d, e] = [B.x0, B.y0, B.x0 + B.W, B.y0 + B.H],
-        w = B.thick;
-      // from within
-      side(0, 1, b, a, d);
-      side(0, -1, -e, -d, -a);
-      side(1, 0, a, -e, -b);
-      side(-1, 0, -d, b, e);
-      // and from without
-      side(0, -1, w - b, -d - w, w - a);
-      side(0, 1, e + w, a - w, d + w);
-      side(-1, 0, w - a, b - w, e + w);
-      side(1, 0, d + w, -e - w, w - b);
-    }
     return out;
   }
   /** the same walls for robots: thin boxes */
   const slabs = () => [
-    ...Vacuum.walls().flatMap(({ x0, y0, W, H, thick: w }) =>
-      [
-        [x0 - w, y0 - w, x0 + W + w, y0],
-        [x0 - w, y0 + H, x0 + W + w, y0 + H + w],
-        [x0 - w, y0, x0, y0 + H],
-        [x0 + W, y0, x0 + W + w, y0 + H],
-      ].map(([a, b, d, e]) => [
-        [a, b],
-        [d, b],
-        [d, e],
-        [a, e],
-      ])
-    ),
     ...ckt.comps
       .filter((c) => c.type === "tub" || c.type === "wtank")
       .flatMap((c) => {
@@ -325,7 +286,7 @@ const Meet = (() => {
       )
         continue;
       const inside = x > V.x0 && x < V.x0 + V.W && y > V.y0;
-      if (V.air < 1 && inside && y < V.y0 + V.H) {
+      if (V.air < 1 && inside && y < V.y0 + V.H && Spaces.holds(V.P, x, y)) {
         // the air that is not there does not lift it, nor has it to be sped up with it (half of it is)
         thin = V.air;
         if (b.Va) {
@@ -339,7 +300,8 @@ const Meet = (() => {
         fluid(V.rho, V.eta, part, [0, 0], (J) => (V.heat = (V.heat ?? 0) + J));
       }
       if (!env.collide) continue;
-      for (const [ax, ay, bx, by] of V.air === undefined ? box(V) : shell(V)) {
+      // a space has walls of its own, which it meets as such
+      for (const [ax, ay, bx, by] of V.air === undefined ? box(V) : []) {
         const dx = bx - ax,
           dy = by - ay,
           t = max(

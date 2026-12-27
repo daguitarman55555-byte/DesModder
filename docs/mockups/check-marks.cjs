@@ -130,7 +130,7 @@ const is = (name, ok, said = "") => {
       });
     await q.goto(`${base}/mechanics-builder/`);
     await q.waitForFunction("window.Marks && window.Sounds");
-    await q.click("#labSound");
+    await (await q.evaluateHandle(() => labSound.shadowRoot.querySelector("#on"))).click(); // prettier-ignore
     const r = await q.evaluate(async () => {
       const wait = (t) => new Promise((r) => setTimeout(r, t)),
         go = () => LabSound.update("test", true, () => {}),

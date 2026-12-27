@@ -213,6 +213,12 @@ function ropeShape<T>(
 }
 
 export interface Program {
+  /** hands that hold bodies (their ids) or coordinates (their numbers), each with where it is to go */
+  hold: (
+    list: { on: string | number; to: number[] }[],
+    q: Float64Array,
+    w: Float64Array
+  ) => { to: number[]; out: Float64Array }[];
   n: number;
   np: number;
   /** M (n×n, row-major) and rest (n) at (q, w) */
@@ -580,6 +586,101 @@ export function program(sys: System): Program {
     if (!mags.length) return 0;
     magFn(q, q, p, magOut);
     return pairTerms(FA, magOut, magK, q, g as unknown as number[] | null);
+  };
+
+  // ---- the edges of an even field. Between the plates its potential is φ = −E·(r − m), m their middle.
+  // Outside it is the one at the nearest place of the box, less by g = 1/(1 + d²/L²), with d how far
+  // that is and L half the gap: so it goes on without a step, keeps its energy, and far off dies as the
+  // potential of a dipole does, 1/d², and its field as 1/d³. A coil's field dies as g^(3/2).
+  const edges = sys.edges,
+    edgeExprs = edges.flatMap((e) => [
+      ...e.r,
+      ...e.deps.flatMap((i) => e.r.map((x) => dExpr(x, sys.coords[i].q))),
+    ]),
+    edgeFn = compileMany(sys, edgeExprs, "q,w,p,out", (i) => `out[${i}]`),
+    edgeOut = new Float64Array(edgeExprs.length || 1);
+  /** adds what is missing outside: to ∂U/∂q in g, and with w the coil's part; gives U */
+  function edgeTerms<T>(
+    A: Ar<T>,
+    vals: ArrayLike<T>,
+    w: ArrayLike<T> | null,
+    g: T[] | null
+  ): T {
+    let U = A.c(0),
+      off = 0;
+    const zero = A.c(0),
+      one = A.c(1);
+    for (const e of edges) {
+      const at = off,
+        [x, y] = [vals[at], vals[at + 1]],
+        [x0, x1, y0, y1] = e.box;
+      off += 2 + 2 * e.deps.length;
+      const past = (v: T, a: number, b: number) =>
+          A.n(v) < a ? A.sub(v, A.c(a)) : A.n(v) > b ? A.sub(v, A.c(b)) : zero,
+        dx = past(x, x0, x1),
+        dy = past(y, y0, y1);
+      if (!A.n(dx) && !A.n(dy)) continue;
+      const L =
+          Math.abs(e.E[0]) > Math.abs(e.E[1]) ? (x1 - x0) / 2 : (y1 - y0) / 2,
+        L2 = A.c(L * L),
+        s = A.add(A.mul(dx, dx), A.mul(dy, dy)),
+        k = A.div(one, A.add(one, A.div(s, L2))),
+        q = A.c(e.q);
+      let gx = zero,
+        gy = zero;
+      if (e.B) {
+        // F = q v × δB, which does no work
+        if (!w || !g) continue;
+        const b = A.mul(q, A.mul(A.c(e.B), A.sub(A.mul(k, A.sqrt(k)), one)));
+        let vx = zero,
+          vy = zero;
+        e.deps.forEach((i, j) => {
+          vx = A.add(vx, A.mul(vals[at + 2 + 2 * j], w[i]));
+          vy = A.add(vy, A.mul(vals[at + 3 + 2 * j], w[i]));
+        });
+        gx = A.sub(zero, A.mul(b, vy));
+        gy = A.mul(b, vx);
+      } else {
+        const Ex = A.c(e.E[0]),
+          Ey = A.c(e.E[1]),
+          rx = A.sub(x, A.c((x0 + x1) / 2)),
+          ry = A.sub(y, A.c((y0 + y1) / 2)),
+          full = A.sub(zero, A.add(A.mul(Ex, rx), A.mul(Ey, ry))),
+          edge = A.add(full, A.add(A.mul(Ex, dx), A.mul(Ey, dy))),
+          // dk/ds, twice
+          dk = A.div(A.mul(A.c(-2), A.mul(k, k)), L2);
+        U = A.add(U, A.mul(q, A.sub(A.mul(edge, k), full)));
+        const slope = (E: T, d: T) =>
+          A.mul(
+            q,
+            A.add(
+              A.add(A.mul(A.mul(edge, dk), d), E),
+              A.n(d) ? zero : A.sub(zero, A.mul(E, k))
+            )
+          );
+        gx = slope(Ex, dx);
+        gy = slope(Ey, dy);
+      }
+      if (g)
+        e.deps.forEach((i, j) => {
+          g[i] = A.add(
+            g[i],
+            A.add(
+              A.mul(gx, vals[at + 2 + 2 * j]),
+              A.mul(gy, vals[at + 3 + 2 * j])
+            )
+          );
+        });
+    }
+    return U;
+  }
+  const edgesF = (
+    q: Float64Array,
+    w: Float64Array | null,
+    g: Float64Array | null
+  ) => {
+    edgeFn(q, q, p, edgeOut);
+    return edgeTerms(FA, edgeOut, w, g as unknown as number[] | null);
   };
 
   // ---- magnetism of bodies. Outside a round magnet the field is exactly a
@@ -1360,6 +1461,88 @@ export function program(sys: System): Program {
     m: new Float64Array(n),
     b: new Float64Array(n),
   };
+  /**
+   * Hands that hold bodies while time runs: a spring and a damper from the place each was taken at to
+   * the pointer, as stiff as that body's own weight in motion needs to follow in a thirtieth of a second.
+   */
+  type Hand = {
+    fn: (...a: never[]) => void;
+    out: Float64Array;
+    deps: number[];
+    to: number[];
+    k: number;
+    c: number;
+  };
+  let hands: Hand[] = [];
+  /** list: a body [id] taken at its middle, or a coordinate [index], and where it is to go */
+  const hold = (
+    list: { on: string | number; to: number[] }[],
+    q: Float64Array,
+    w: Float64Array
+  ) => {
+    hands = [];
+    if (!list.length) return hands;
+    const MM = new Float64Array(n * n || 1),
+      r = new Float64Array(n || 1);
+    dyn(q, w, MM, r);
+    for (const { on, to } of list) {
+      const at = typeof on === "number" ? [sym(sys.coords[on].q)] : [...(sys.pos.get(on) ?? [])], // prettier-ignore
+        deps = sys.coords
+          .map((_, i) => i)
+          .filter(
+            (i) =>
+              !sys.locked.includes(i) &&
+              at.some((x) => dExpr(x, sys.coords[i].q).terms.length)
+          );
+      if (!deps.length) continue;
+      const exprs = [
+          ...at,
+          ...deps.flatMap((i) => at.map((x) => dExpr(x, sys.coords[i].q))),
+        ],
+        h: Hand = {
+          fn: compileMany(sys, exprs, "q,w,p,out", (i) => `out[${i}]`) as Hand["fn"], // prettier-ignore
+          out: new Float64Array(exprs.length),
+          deps,
+          to,
+          k: 0,
+          c: 0,
+        };
+      (h.fn as unknown as (...a: Float64Array[]) => void)(q, w, p, h.out);
+      // how easily it can be moved along each axis: J M⁻¹ Jᵀ
+      let ease = 0;
+      at.forEach((_, a) => {
+        const J = new Float64Array(n),
+          z = new Float64Array(n);
+        deps.forEach((i, j) => (J[i] = -h.out[at.length * (1 + j) + a]));
+        if (gaussian(MM.slice(), J, z, n))
+          ease = Math.max(ease, -z.reduce((s, v, i) => s + v * J[i], 0));
+      });
+      if (!(ease > 0)) continue;
+      h.k = (30 * 30) / ease;
+      h.c = (2 * 30) / ease;
+      hands.push(h);
+    }
+    return hands;
+  };
+  /** adds what the hands do to r, as −Q; gives their power */
+  const handle = (q: Float64Array, w: Float64Array, r: Float64Array | null) => {
+    let power = 0;
+    for (const h of hands) {
+      const m = h.to.length;
+      (h.fn as unknown as (...a: Float64Array[]) => void)(q, w, p, h.out);
+      const far = Math.hypot(...h.to.map((x, a) => x - h.out[a])),
+        near = far > 0.2 ? 0.2 / far : 1;
+      for (let a = 0; a < m; a++) {
+        let v = 0;
+        h.deps.forEach((i, j) => (v += h.out[m * (1 + j) + a] * w[i]));
+        // a hand does not pull harder than its spring would at 20 cm, however far the pointer runs ahead
+        const F = h.k * (h.to[a] - h.out[a]) * near - h.c * v;
+        power += F * v;
+        if (r) h.deps.forEach((i, j) => (r[i] -= h.out[m * (1 + j) + a] * F));
+      }
+    }
+    return power;
+  };
   const quiet = { on: false, touch: false };
   const dyn = (
     q: Float64Array,
@@ -1375,6 +1558,8 @@ export function program(sys: System): Program {
         r[i] += ext.b[i] * w[i] - ext.f[i];
       }
     if (mags.length) magnets(q, r);
+    if (edges.length) edgesF(q, w, r);
+    if (hands.length) handle(q, w, r);
     if (body.length) bodies(q, w, r);
     if (ropeList.length && !quiet.on) ropesF(q, w, r);
     if (anyTouch && !quiet.on && !quiet.touch) touchF(q, w, r);
@@ -1594,7 +1779,9 @@ export function program(sys: System): Program {
         out[1] += (ext.b[i] * w[i] * w[i]) / 2;
         out[2] += ext.f[i] * w[i];
       }
+    if (hands.length) out[2] += handle(q, w, null);
     if (energy && mags.length) out[0] += magnets(q, null);
+    if (energy && edges.length) out[0] += edgesF(q, null, null);
     if (body.length) {
       const [U, lost] = bodies(q, w, null);
       out[0] += U;
@@ -1701,7 +1888,8 @@ export function program(sys: System): Program {
     p: new Float64Array(p.length),
   };
   const known = (q: Float64Array, w: Float64Array, t: number) => {
-    if (end.t !== t || ext.on || sys.locked.length) return false;
+    if (end.t !== t || ext.on || hands.length || sys.locked.length)
+      return false;
     for (let i = 0; i < n; i++)
       if (end.q[i] !== q[i] || end.w[i] !== w[i]) return false;
     for (let i = 0; i < p.length; i++) if (end.p[i] !== p[i]) return false;
@@ -1759,7 +1947,7 @@ export function program(sys: System): Program {
     const pin2 = auxOut[2],
       loss2 = 2 * auxOut[1];
     end.t = NaN;
-    if (smooth && !ext.on && !sys.locked.length) {
+    if (smooth && !ext.on && !hands.length && !sys.locked.length) {
       end.t = clock.t;
       end.q.set(q);
       end.w.set(w);
@@ -1792,6 +1980,7 @@ export function program(sys: System): Program {
   );
   const ddAuxFn = later(() => ddMany(sys, [E, sys.D, pin], pdd));
   const ddMagFn = later(() => ddMany(sys, magExprs, pdd));
+  const ddEdgeFn = later(() => ddMany(sys, edgeExprs, pdd));
   const ddRopeFn = later(() => ddMany(sys, ropeExprs, pdd));
   const ropesD = (q: DD[], w: DD[] | null, g: DD[] | null): [DD, DD] => {
     if (!ropeList.length) return [D.ZERO, D.ZERO];
@@ -1856,6 +2045,8 @@ export function program(sys: System): Program {
   );
   const ddMagnets = (q: DD[], g: DD[] | null): DD =>
     mags.length ? pairTerms(DA, ddMagFn(q, q), magKD, q, g) : D.ZERO;
+  const ddEdges = (q: DD[], w: DD[] | null, g: DD[] | null): DD =>
+    edges.length ? edgeTerms(DA, ddEdgeFn(q, q), w, g) : D.ZERO;
   const ddDyn = (q: DD[], w: DD[]) => {
     const out = ddDynFn(q, w);
     const MM: DD[][] = Array.from({ length: n }, () => new Array(n));
@@ -1863,6 +2054,7 @@ export function program(sys: System): Program {
     const r = out.slice(upper.length, upper.length + n);
     const force = out.slice(upper.length + n);
     if (mags.length) ddMagnets(q, r);
+    if (edges.length) ddEdges(q, w, r);
     if (ropeList.length) ropesD(q, w, r);
     if (anyTouch) touchD(q, w, r);
     if (anyResist) resistD(q, w, r);
@@ -1888,7 +2080,10 @@ export function program(sys: System): Program {
       put = D.add(put, wind);
     }
     return {
-      E: D.add(mags.length ? D.add(EE, ddMagnets(q, null)) : EE, Ur),
+      E: D.add(
+        D.add(mags.length ? D.add(EE, ddMagnets(q, null)) : EE, Ur),
+        ddEdges(q, null, null)
+      ),
       D: D.add(DDv, Dr),
       pin: put,
     };
@@ -1905,10 +2100,11 @@ export function program(sys: System): Program {
     const W = q.map(() => D.ZERO);
     const flat = jacFn(q, W);
     const J = Array.from({ length: n }, (_, i) => flat.slice(i * n, i * n + n));
-    if (mags.length || ropeList.length || anyTouch) {
+    if (mags.length || edges.length || ropeList.length || anyTouch) {
       const grad = (qq: DD[]) => {
         const g = qq.map(() => D.ZERO);
         if (mags.length) ddMagnets(qq, g);
+        if (edges.length) ddEdges(qq, null, g);
         if (ropeList.length) ropesD(qq, null, g);
         if (anyTouch) touchD(qq, null, g);
         return g;
@@ -1916,6 +2112,7 @@ export function program(sys: System): Program {
       const deps = new Set(
         [
           ...mags.flatMap((m) => [...m.o.deps, ...m.o.angA, ...m.o.angB]),
+          ...edges.flatMap((e) => e.deps),
           ...ropeList.flatMap((r) => r.o.deps),
           ...touch.flatMap((s) => s.deps),
           ...winches.flatMap((s) => [s.xa, s.ya, s.xb, s.yb, s.th]),
@@ -2071,6 +2268,7 @@ export function program(sys: System): Program {
     touching: (q) => touch.length > 0 && touchPress(q) > 0,
     clock,
     ext,
+    hold,
     setTime,
     quiet,
     smooth,

@@ -4,8 +4,8 @@
  * itself, and stands wherever it is put. How far a charge gets is a matter of the air at that place:
  *
  * - on the open plane that is the room's air, in which a beam is over at once. On the Moon it flies;
- * - a vacuum chamber is a closed box with a pump. Its walls are solid: balls, bars and robots stop at
- *   them, and in it nothing is blown along, slowed or lifted by air that is not there;
+ * - any closed box that is built of walls, floors or bars is a space (spaces.js), whose air can be pumped
+ *   out: in it nothing is blown along, slowed or lifted by air that is not there;
  * - its pressure follows V dP/dt = −S (P − P_pump), and C (P_room − P) once it is open;
  * - magnetic fields go through its walls, electric ones only if they are of glass: steel leads its
  *   charges to where they cancel them (Faraday's cage); light goes through glass and stops at steel;
@@ -13,15 +13,13 @@
  * - what stands in the way of a beam stops it and is pushed by it;
  * - a coil's current makes the field of its magnets (links.js), and what lands on its screens is a current.
  *
- * It is 40 cm wide (or as wide as it is set), only drawn larger: see mutual.js.
+ * A space five metres wide on the page is 40 cm in truth (or as wide as it is set): see mutual.js.
  *
  * The laws are those of the scale-levels page (sandbox/beam.js). Each place, a chamber or the open
  * plane, is one copy of that engine with the parts that stand in it.
  */
 const Vacuum = (() => {
-  const BOX = [16, 10], // half width and height, in grid steps
-    WIDE = 0.32, // its wall
-    LID = 1.6; // the strip at the top: its name, and where it is taken hold of
+  const BOX = [16, 9.2]; // half width and height of a box that is built ready made, in grid steps
   // [key, name, what it does, colour]: the engine's own list, needed before its page has loaded
   const ITEMS = {
     sources: [
@@ -195,8 +193,62 @@ const Vacuum = (() => {
   const runs = new Map(), // id of a chamber → its running engine; "" is the open plane
     kin = new Map(); // id of a part of a beam → {f: what the engine knows it as, text, rel, home}
   const has = (c) => c.type === "vacuum",
-    isPart = (c) => c.type === "bm",
-    size = [2 * BOX[0], 2 * BOX[1] - LID]; // of the space in it, in grid steps
+    isPart = (c) => c.type === "bm";
+  /**
+   * The space that a part of the sheet stands for: its outline and the box round that, m on the plane. Where
+   * its walls no longer close it keeps the last outline, and leaks. Null: the open plane.
+   */
+  const shapes = new Map();
+  function geo(c) {
+    const S = Spaces.round(c.x, c.y);
+    let G = shapes.get(c.id);
+    if (S) {
+      if (G?.S !== S) {
+        const X = S.P.map((p) => p[0]),
+          Y = S.P.map((p) => p[1]),
+          [x0, x1, y0, y1] = [Math.min(...X), Math.max(...X), Math.min(...Y), Math.max(...Y)]; // prettier-ignore
+        G = { S, P: S.P, on: S.on, x0, x1, y0, y1, x: (x0 + x1) / 2, y: (y0 + y1) / 2, A: S.A }; // prettier-ignore
+        shapes.set(c.id, G);
+        // it goes along with its walls
+        const m = Spaces.middle(S);
+        if (m && !cdrag) [c.x, c.y] = m;
+      }
+      G.leaks = false;
+    } else if (G) G.leaks = true;
+    else {
+      const [w, h] = BOX.map((v) => v * ckt.u);
+      G = {
+        P: [[c.x - w, c.y - h], [c.x + w, c.y - h], [c.x + w, c.y + h], [c.x - w, c.y + h]], // prettier-ignore
+        on: [],
+        x0: c.x - w,
+        x1: c.x + w,
+        y0: c.y - h,
+        y1: c.y + h,
+        x: c.x,
+        y: c.y,
+        A: 4 * w * h,
+        leaks: true, // prettier-ignore
+      };
+      shapes.set(c.id, G);
+    }
+    return G;
+  }
+  /** width and height in grid steps */
+  const size = (home) => {
+    if (!home) return [2 * BOX[0], 2 * BOX[1]];
+    const G = geo(home);
+    return [(G.x1 - G.x0) / ckt.u, (G.y1 - G.y0) / ckt.u];
+  };
+  /** files and examples from when a chamber was one part: it gets walls like any others */
+  function enclose() {
+    for (const c of ckt.comps.filter(has)) {
+      if (c.props.free) continue;
+      c.props.free = true;
+      c.y -= 0.8 * ckt.u;
+      const [w, h] = BOX.map((v) => 2 * v * ckt.u);
+      Spaces.box(c.x, c.y, w + 0.1, h + 0.1, c.props.wall ?? "steel");
+    }
+  }
   const engine = () => {
     const L = levelsNow() ?? window.levelSB?.(true);
     return L?.beam ?? null;
@@ -210,12 +262,16 @@ const Vacuum = (() => {
     },
     HOLDS = 1e4, // J/K: some 20 kg of it
     LOSES = [6, 0.6 * 0.3 * 5.670374419e-8]; // W/K to the air from 0.6 m², W/K⁴ as light
-  const wallOf = (c) => WALL[c.props.wall] ?? WALL.steel,
-    glass = (c) => wallOf(c) === WALL.glass;
+  // light and electric fields come in where all of it is glass; steel anywhere leads them away
+  const glass = (c) => {
+      const on = geo(c).on.filter((w) => w.type === "wall");
+      return on.length > 0 && on.every((w) => w.props.mat === "glass");
+    },
+    wallOf = (c) => (glass(c) ? WALL.glass : WALL.steel);
   const DEEP = 0.25, // m into the page
     PUMP = 60; // L/s
   /** m³ in it, and what flows through its open door for each Pa: 116 m/s for the air of a room */
-  const holds = (run) => (run.view ** 2 * size[1] * DEEP) / size[0],
+  const holds = (run) => run.k ** 2 * (geo(run.c).A / ckt.u ** 2) * DEEP,
     door = (run) => 116 * run.view * DEEP * 0.5;
   /** its pressure, temperature and heat go on by dt, and its beam is told what surrounds it */
   function stand(c, run, dt) {
@@ -229,7 +285,7 @@ const Vacuum = (() => {
       if (J > 0) Room.give(run.at.x, run.at.y, J);
       return feels(null, run);
     }
-    const open = c.props.open || run.hole;
+    const open = c.props.open || run.hole || geo(c).leaks;
     run.T ??= room;
     // the beam's heat, then what the wall gives the room
     if (dt > 0) {
@@ -243,13 +299,22 @@ const Vacuum = (() => {
           (k * (T - room) + r * (T ** 4 - room ** 4)) /
           (1 + (dt * (k + 4 * r * T ** 3)) / HOLDS);
       run.T -= (cool * dt) / HOLDS;
-      Room.give(c.x, c.y, cool * dt);
+      // the room is outside: over the roof, not in the middle of what is closed
+      const roof = geo(c).y1 + 0.25;
+      Room.give(geo(c).x, roof, cool * dt);
+      if (c.props.cool > 0) {
+        // a cooler keeps it at a temperature, and brings what it takes out to the room
+        const to = Math.min(run.T, c.props.cool) - run.T,
+          d = to * Math.min(1, dt / 0.8);
+        run.T += d;
+        Room.give(geo(c).x, roof, -d * HOLDS * 0.01);
+      } else if (run.T < Room.temp(c.x, c.y))
+        // left to itself it warms up through its walls: sooner than in life, as it was cooled
+        run.T += (Room.temp(c.x, c.y) - run.T) * Math.min(1, dt / 2.5);
       if (run.T > wallOf(c).melts) {
         run.T = wallOf(c).melts;
         if (!run.hole)
-          toast(
-            "The beam has melted the wall of its chamber: the air comes in."
-          );
+          toast("The beam has melted a wall round it: the air comes in.");
         run.hole = true;
       }
     }
@@ -272,7 +337,7 @@ const Vacuum = (() => {
       // around a chamber its true size counts; on the open plane a thing is where it stands
       k = c ? 1 : ckt.u / perStep(run);
     if (
-      S.even.some(Boolean) ||
+      S.boxes.length ||
       S.coils ||
       [S.charges, S.magnets, S.ends].some((l) => l.length)
     ) {
@@ -303,24 +368,11 @@ const Vacuum = (() => {
     if (!f || (f.k !== "charge" && f.k !== "dipole")) return out;
     const home = homeOf(c);
     if (home === but) return out;
-    const at = home ? [home.x + f.x, home.y + f.y] : [c.x, c.y];
+    const G = home && geo(home),
+      at = home ? [G.x + f.x, G.y + f.y] : [c.x, c.y];
     if (f.k === "dipole") out.ends.push([...at, f.mz]);
     else if (!home || glass(home)) out.charges.push([...at, f.Q]);
     return out;
-  }
-  /** what light meets: the walls of a chamber */
-  function meets(c) {
-    const [hx, hy] = BOX.map((x) => x * ckt.u),
-      w = WIDE * ckt.u;
-    return {
-      glass: glass(c),
-      panes: [
-        [-hx - w, -hy, -hx, hy],
-        [hx, -hy, hx + w, hy],
-        [-hx - w, hy, hx + w, hy + w],
-        [-hx - w, -hy - w, hx + w, -hy],
-      ],
-    };
   }
   /** and the screens, walls and foils, wherever they stand: pieces of a line from the part's middle */
   function stops(c) {
@@ -339,18 +391,20 @@ const Vacuum = (() => {
       [g * u, g * v, ...b],
     ];
   }
-  /** the walls for all that moves on the plane: {x0, y0, W, H} of the space in it, and how thick */
+  /** the spaces, for what moves or sounds in them: the box round each, its outline, and the air in it */
   const walls = () =>
     chambers().map((c) => {
       const run = runs.get(c.id),
+        G = geo(c),
         out = Room.press();
       return {
         c,
-        x0: c.x - BOX[0] * ckt.u,
-        y0: c.y - BOX[1] * ckt.u,
-        W: 2 * BOX[0] * ckt.u,
-        H: 2 * BOX[1] * ckt.u,
-        thick: WIDE * ckt.u,
+        P: G.P,
+        x0: G.x0,
+        y0: G.y0,
+        W: G.x1 - G.x0,
+        H: G.y1 - G.y0,
+        thick: 0.05,
         mat: glass(c) ? "glass" : "steel",
         // the air in it, of that around it
         air: out > 0 ? Math.min(1, (run?.P ?? c.props.P ?? PUMPED) / out) : 0,
@@ -368,7 +422,8 @@ const Vacuum = (() => {
       pace: 1,
       slice: 0,
       // it is a steel box: what reaches a wall stays there (in widths of the chamber)
-      walls: at ? [0.5, size[1] / size[0] / 2] : undefined,
+      c: at,
+      walls: at ? [0.5, 0.5] : undefined,
       at: at ?? { x: 0, y: 0 },
       hitThings,
       cost: 0,
@@ -442,21 +497,26 @@ const Vacuum = (() => {
   }
   /** the view and the clock of a chamber are kept in its part */
   const settle = (c, run) =>
-    (c.props.inside = JSON.stringify({ view: run.view, o: run.o }));
+    (c.props.inside = JSON.stringify({ view: run.view, k: run.k, o: run.o }));
 
   // ---------------------------------------------------------------- which place is it in
   const homes = () => (ckt.path.length ? [] : chambers());
-  const within = (c, m) =>
-    Math.abs(m.x - c.x) <= BOX[0] * ckt.u &&
-    m.y >= c.y - BOX[1] * ckt.u &&
-    m.y <= c.y + (BOX[1] - LID) * ckt.u;
+  const within = (c, m) => {
+    const G = geo(c);
+    return m.x > G.x0 && m.x < G.x1 && m.y > G.y0 && m.y < G.y1 && Spaces.holds(G.P, m.x, m.y); // prettier-ignore
+  };
   /** the chamber a part stands in; null: the open plane */
   const homeOf = (c) => chambers().find((x) => within(x, c)) ?? null;
   const contents = (c) => ckt.comps.filter((x) => isPart(x) && homeOf(x) === c);
   /** metres in a grid step of a place */
   const scaleAt = (home) => {
-    const v = home && (runs.get(home.id)?.view ?? dataOf(home).view);
-    return (v > 0 ? v : 0.4) / size[0];
+    if (!home) return 0.4 / size()[0];
+    return runs.get(home.id)?.k ?? scaleIn(home);
+  };
+  /** the same as the open plane's, unless it was given a width of its own */
+  const scaleIn = (home) => {
+    const d = dataOf(home);
+    return d.k > 0 ? d.k : d.view > 0 ? d.view / size(home)[0] : 0.4 / (2 * BOX[0]); // prettier-ignore
   };
   const partOf = (f, at, home) => {
     const k = scaleAt(home) / ckt.u,
@@ -466,7 +526,7 @@ const Vacuum = (() => {
         id: "c" + ckt.next++,
         type: "bm",
         x: at.x + x / k,
-        y: at.y + (y - (home ? (LID / 2) * scaleAt(home) : 0)) / k,
+        y: at.y + y / k,
         r: 0,
         props: { f: text(f) },
       };
@@ -494,16 +554,36 @@ const Vacuum = (() => {
           : [q.x1, q.y1, q.x2, q.y2].every(Number.isFinite))
     );
     if (d.start?.length) f.push(bunch(d.start));
-    for (const q of f) partOf(q, c, c);
+    for (const q of f) partOf(q, geo(c), c);
     return f.length === (d.things?.length ?? 0) + (d.start?.length ? 1 : 0);
   }
+  /** nothing that flies is in it, nor was asked for */
+  const plain = (c) => {
+    const d = dataOf(c);
+    return !c.props.want && !d.things && !d.start && !contents(c).length;
+  };
+  const plainly = (P) => P >= 1e3 ? `${+(P / 1e3).toPrecision(3)} kPa` : `${+P.toPrecision(2)} Pa`; // prettier-ignore
   /** the running engine of a chamber, or of the open plane (null); null while its page still loads */
-  function of(c) {
+  function of(c, whole) {
+    if (c && !c.props.free) enclose();
     const id = c?.id ?? "";
     let run = runs.get(id);
+    if (c && !run?.step && !whole && plain(c)) {
+      // a space with nothing that flies in it: only its air and its walls count
+      if (!run) runs.set(id, (run = { bare: true, warmth: 0, k: scaleIn(c), things: [], parts: [] })); // prettier-ignore
+      fit(c, run);
+      return run;
+    }
+    if (run?.bare) {
+      const { T, P } = run;
+      if (!engine()?.o0) return null;
+      runs.delete(id);
+      const next = of(c, true);
+      return next && Object.assign(next, { T, P });
+    }
     if (run && !c) return run;
     if (run && !c.props.want && run.key === c.props.inside) {
-      run.at = c;
+      fit(c, run);
       return run;
     }
     const base = engine();
@@ -513,7 +593,8 @@ const Vacuum = (() => {
       runs.set(id, run);
     }
     if (!c) return run;
-    run.at = c;
+    run.k ??= scaleIn(c);
+    fit(c, run);
     if (c.props.want) {
       const f = base.presets.find((p) => p[0] === c.props.want)?.[1];
       delete c.props.want;
@@ -521,14 +602,16 @@ const Vacuum = (() => {
         const old = new Set(contents(c)),
           m = made(base, run, f);
         ckt.comps = ckt.comps.filter((x) => !old.has(x));
-        run.view = m.view;
+        run.k = m.view / size(c)[0];
+        fit(c, run);
         run.parts = [];
         settle(c, run);
         unpack(c, { things: m.things, start: m.parts.map(lean) });
       }
     } else {
       const d = dataOf(c);
-      run.view = d.view > 0 ? d.view : 0.4;
+      run.k = scaleIn(c);
+      fit(c, run);
       for (const k in base.o)
         if (
           typeof d.o?.[k] === typeof base.o[k] &&
@@ -538,31 +621,51 @@ const Vacuum = (() => {
       if (d.things || d.start || (c.props.inside && !d.o)) {
         settle(c, run);
         if (!unpack(c, d) || !d.o)
-          toast(
-            "Something in this vacuum chamber was damaged and is left out."
-          );
+          toast("Something in this space was damaged and is left out.");
       }
     }
     settle(c, run);
     run.key = c.props.inside;
     return run;
   }
+  /** its engine is as wide as it is now, however its walls were moved */
+  function fit(c, run) {
+    const G = geo(c),
+      [w, h] = size(c);
+    run.c = c;
+    run.at = G;
+    run.view = run.k * w;
+    run.walls = [0.5, h / w / 2];
+  }
   /** every part of a beam is given to the engine of the place it stands in */
+  /** where every wall of a space has gone, it is the open plane again */
+  function forget() {
+    const gone = ckt.comps.filter((c) => {
+      if (!has(c) || cdrag) return false;
+      const G = geo(c);
+      return G.leaks && G.on.length && !G.on.some((w) => ckt.comps.includes(w) || parts.includes(w)); // prettier-ignore
+    });
+    if (!gone.length) return;
+    ckt.comps = ckt.comps.filter((c) => !gone.includes(c));
+    for (const c of gone) shapes.delete(c.id);
+  }
   function gather() {
-    const all = ckt.comps.filter(isPart),
-      cs = chambers(),
+    enclose();
+    forget();
+    const cs = chambers(),
       lists = new Map();
     for (const id of runs.keys())
       if (id && !cs.some((c) => c.id === id)) runs.delete(id);
     // chambers first: an old file or an example puts its parts on the plane
     for (const c of cs) if (!of(c)) return false;
+    const all = ckt.comps.filter(isPart);
     if (!all.length && !cs.length) {
       kin.clear();
       runs.clear();
       return false;
     }
-    const base = engine();
-    if (!base?.o0) return false;
+    const base = all.length ? engine() : null;
+    if (all.length && !base?.o0) return false;
     const here = new Set();
     for (const c of ckt.comps.filter(isPart)) {
       here.add(c.id);
@@ -685,6 +788,7 @@ const Vacuum = (() => {
   }
   /** what a program has changed in the list of a chamber's things becomes parts, too */
   function kept(c, run) {
+    run.k = run.view / size(c)[0];
     const list = new Set(run.things),
       mine = contents(c);
     for (const x of mine) {
@@ -694,7 +798,7 @@ const Vacuum = (() => {
       else back(x, K, c, run);
     }
     for (const f of list) {
-      const x = partOf(f, c, c),
+      const x = partOf(f, geo(c), c),
         { rel } = JSON.parse(x.props.f);
       kin.set(x.id, { f, rel, text: x.props.f, home: c.id });
     }
@@ -724,17 +828,15 @@ const Vacuum = (() => {
     );
 
   // ---------------------------------------------------------------- places
-  const perStep = (run) => run.view / size[0]; // its metres in a grid step
-  /** its own metres of a point on the plane; the middle of a chamber is a little under the part's */
+  const perStep = (run) => (run.c ? run.k : run.view / size()[0]); // its metres in a grid step
+  /** its own metres of a point on the plane */
   const into = (home, run, m) => {
-    const k = perStep(run) / ckt.u,
-      up = home ? (LID / 2) * perStep(run) : 0;
-    return [(m.x - run.at.x) * k, (m.y - run.at.y) * k + up];
+    const k = perStep(run) / ckt.u;
+    return [(m.x - run.at.x) * k, (m.y - run.at.y) * k];
   };
   const outOf = (home, run, x, y) => {
-    const k = perStep(run) / ckt.u,
-      up = home ? (LID / 2) * perStep(run) : 0;
-    return [run.at.x + x / k, run.at.y + (y - up) / k];
+    const k = perStep(run) / ckt.u;
+    return [run.at.x + x / k, run.at.y + y / k];
   };
   const seen = (c) =>
     c.x > view[0] && c.x < view[1] && c.y > view[2] && c.y < view[3];
@@ -761,7 +863,7 @@ const Vacuum = (() => {
       gather();
       if (!home && Room.press() > 1)
         toast(
-          "In the air a beam is over at once. Put it into a vacuum chamber to let it fly."
+          "In the air a beam is over at once. Build a box round it, click in the box, and take its air out."
         );
       Ease.mark();
       editedCircuit();
@@ -892,87 +994,96 @@ const Vacuum = (() => {
   }
 
   // ---------------------------------------------------------------- the picture
-  /** the boxes themselves, behind all that is in them and beside them */
+  const outline = (m, G) => {
+    octx.beginPath();
+    G.P.forEach((p, i) => octx[i ? "lineTo" : "moveTo"](...m.px(...p)));
+    octx.closePath();
+  };
+  /** the spaces that have air of their own, behind all that is in them: the less air, the deeper */
   function boxes(m) {
     if (ckt.path.length) return;
-    const o = octx,
-      k = ckt.u * m.scale;
+    const o = octx;
     for (const c of chambers()) {
-      const [X, Y] = m.px(c.x, c.y),
-        [hx, hy] = BOX.map((v) => v * k),
-        chosen = ckt.sel.has(c.id),
-        wall = Math.max(2, WIDE * k);
+      const G = geo(c),
+        run = runs.get(c.id),
+        out = Room.press(),
+        gone = out > 0 ? 1 - Math.min(1, (run?.P ?? c.props.P ?? PUMPED) / out) : 0, // prettier-ignore
+        cold = run?.T ? Math.max(0, Math.min(1, (Room.temp(G.x, G.y) - run.T) / 200)) : 0, // prettier-ignore
+        chosen = ckt.sel.has(c.id);
       o.save();
-      // steel or glass all round, and nothing at all inside
-      o.fillStyle = glass(c) ? "#d5e9ee" : "#c3cad3";
-      o.beginPath();
-      o.roundRect(
-        X - hx - wall,
-        Y - hy - wall,
-        2 * (hx + wall),
-        2 * (hy + wall),
-        wall * 2
-      );
-      o.fill();
-      o.strokeStyle = chosen ? SEL : "#6b7683";
-      o.lineWidth = chosen ? 2 : 1;
-      o.stroke();
-      o.fillStyle = "#fff";
-      o.fillRect(X - hx, Y - hy + LID * k, 2 * hx, 2 * hy - LID * k);
+      outline(m, G);
+      if (gone > 0.01) {
+        o.fillStyle = `rgba(93, 82, 190, ${0.13 * gone})`;
+        o.fill();
+      }
+      if (cold > 0.01) {
+        // frost, thickest at the walls
+        o.clip();
+        o.strokeStyle = `rgba(110, 190, 235, ${0.16 * cold})`;
+        for (const l of [10, 22, 38]) {
+          o.lineWidth = l;
+          o.stroke();
+        }
+      }
       o.restore();
+      if (chosen) {
+        outline(m, G);
+        o.strokeStyle = SEL;
+        o.lineWidth = 2;
+        o.setLineDash([6, 5]);
+        o.stroke();
+        o.setLineDash([]);
+      }
     }
   }
   function draw(c, X, Y, k) {
     const o = octx,
       run = of(c),
-      hx = BOX[0] * k,
-      hy = BOX[1] * k,
-      lid = LID * k;
+      G = geo(c),
+      k1 = k / ckt.u,
+      // of its box, on the page
+      [x0, y0] = [X + (G.x0 - c.x) * k1, Y - (G.y1 - c.y) * k1],
+      [W, H] = [(G.x1 - G.x0) * k1, (G.y1 - G.y0) * k1];
+    if (!run) return;
     o.save();
-    const name = c.props.name || "Vacuum chamber";
-    let after = X - hx; // where the name ends
-    if (k > 4 && layers.labels !== false) {
-      o.fillStyle = INK;
-      o.textBaseline = "middle";
-      o.textAlign = "left";
-      o.font = `600 ${Math.min(14, k * 0.95)}px system-ui`;
-      o.fillText(name, X - hx + 6, Y - hy + lid / 2);
-      after += 18 + o.measureText(name).width;
-    }
-    if (!run) {
-      o.fillStyle = INK;
-      o.textAlign = "center";
-      o.font = "13px system-ui";
-      o.fillText("pumping the air out…", X, Y);
-      o.restore();
-      return;
-    }
-    if (k > 4 && layers.labels !== false) {
-      // its own size and clock: not those of the plane around it
+    if (
+      W > 150 &&
+      layers.labels !== false &&
+      (ckt.sel.has(c.id) || contents(c).length || run.P < 5e4 || run.T < 250)
+    ) {
+      // prettier-ignore
       const S = SBnow(),
-        p = 10 ** Math.floor(Math.log10(run.view / 4)),
-        l = (p / run.view) * 2 * hx;
-      o.textAlign = "right";
-      o.font = `${Math.min(12, k * 0.85)}px system-ui`;
-      // the clock in as many words as there is room for beside the name
-      const end = X + hx - l - 18,
-        long = S.plain(run.clock()),
-        says = [
-          long,
-          long.replace(" (slowed to keep up)", ", slowed"),
-          long.replace(" on screen", "").split(" (")[0],
-        ].find((s) => o.measureText(s).width < end - after);
-      if (says) o.fillText(says, end, Y - hy + lid / 2);
-      o.fillRect(X + hx - l - 8, Y - hy + lid * 0.72, l, 2);
-      o.textAlign = "center";
-      o.fillText(S.si(p, "m"), X + hx - l / 2 - 8, Y - hy + lid * 0.42);
+        words = [c.props.name, geo(c).leaks ? "open to the air" : plainly(run.P ?? 101325)]; // prettier-ignore
+      if (Math.abs((run.T ?? 293) - Room.temp(G.x, G.y)) > 3) words.push(`${Math.round(run.T)} K`); // prettier-ignore
+      const rim = Vacuum.wallsOf(c)?.length ? 0.05 * k1 : 0; // the walls are 10 cm thick
+      o.fillStyle = INK;
+      o.globalAlpha = 0.75;
+      o.textBaseline = "top";
+      o.textAlign = "left";
+      o.font = "12px system-ui";
+      o.fillText(
+        words.filter(Boolean).join(" · "),
+        x0 + 12 + rim,
+        y0 + 10 + rim
+      );
+      if (contents(c).length) {
+        // its own size and clock: not those of the plane around it
+        const p = 10 ** Math.floor(Math.log10(run.view / 4)),
+          l = (p / run.view) * W;
+        o.textAlign = "right";
+        if (W > 360) o.fillText(S.plain(run.clock()).split(" (")[0], x0 + W - l - 24, y0 + 10); // prettier-ignore
+        o.fillRect(x0 + W - l - 12, y0 + 26, l, 2);
+        o.textAlign = "center";
+        o.fillText(S.si(p, "m"), x0 + W - l / 2 - 12, y0 + 10);
+      }
     }
-    const W = 2 * hx,
-      H = 2 * hy - lid;
+    o.globalAlpha = 1;
+    if (run.bare) return o.restore();
     o.beginPath();
-    o.rect(X - hx, Y - hy + lid, W, H);
+    G.P.forEach(([x, y], i) => o[i ? "lineTo" : "moveTo"](X + (x - c.x) * k1, Y - (y - c.y) * k1)); // prettier-ignore
+    o.closePath();
     o.clip();
-    o.translate(X - hx, Y - hy + lid);
+    o.translate(x0, y0);
     paint(run, W, H, W / run.view, k);
     o.restore();
   }
@@ -1049,6 +1160,21 @@ const Vacuum = (() => {
   function hitThings(p) {
     Object.getPrototypeOf(this).hitThings.call(this, p);
     if (p.dead) return;
+    if (this.c) {
+      // the walls that close it round
+      const k = this.k / ckt.u,
+        G = geo(this.c);
+      if (
+        G.P.length !== 4 ||
+        G.S?.on.length !== 4 ||
+        G.A < 0.999 * (G.x1 - G.x0) * (G.y1 - G.y0)
+      )
+        if (!Spaces.holds(G.P, G.x + p.x / k, G.y + p.y / k)) {
+          // prettier-ignore
+          p.dead = true;
+          return;
+        }
+    }
     for (const b of this.solids ?? []) {
       const [d] = SBnow().segDist(b.x, b.y, p.ox, p.oy, p.x, p.y);
       if (!(d < b.r)) continue;
@@ -1075,6 +1201,7 @@ const Vacuum = (() => {
           const [x, y] = into(c, run, { x: at[0], y: at[1] });
           return { b, x, y, r: b.r * k, J: [0, 0] };
         });
+      if (run.bare) continue;
       run.step(dt);
       for (const s of run.solids) if (s.J[0] || s.J[1]) Meet.push(s.b, ...s.J);
     }
@@ -1097,7 +1224,7 @@ const Vacuum = (() => {
     };
     if (s.button) {
       const b = document.createElement("button");
-      b.innerHTML = S.math(s.label);
+      b.innerHTML = (S?.math ?? ((x) => x))(s.label);
       b.onclick = () => {
         remember();
         s.button();
@@ -1106,7 +1233,7 @@ const Vacuum = (() => {
       return box.append(b);
     }
     line.className = "vrow";
-    words.innerHTML = S.math(s.label);
+    words.innerHTML = (S?.math ?? ((x) => x))(s.label);
     line.append(words);
     if (s.check) {
       const el = document.createElement("input");
@@ -1197,10 +1324,10 @@ const Vacuum = (() => {
     const p = document.createElement("p");
     p.className = "note";
     p.textContent = home
-      ? `It stands in: ${home.props.name || "Vacuum chamber"}.`
+      ? `It stands in ${home.props.name || "a closed space"}, where a click sets the air and the cold.`
       : Room.press() > 1
-        ? "It stands in the air of the room, where a beam is over at once. Drag it into a vacuum chamber to let it fly."
-        : "There is no air here: a beam flies without a chamber.";
+        ? "It stands in the air of the room, where a beam is over at once. Build a box of walls round it, click in the box, and take the air out."
+        : "There is no air here: a beam flies as it is.";
     more.append(p);
   }
   function ofChamber(c, more, box, button) {
@@ -1216,7 +1343,23 @@ const Vacuum = (() => {
       gather();
       renderPanel();
     };
-    button(box, "Start again", () => fly(run));
+    const set = (o) => () => {
+      remember();
+      Object.assign(c.props, o);
+      delete c.fresh;
+      renderPanel();
+    };
+    if ((c.props.P ?? PUMPED) > 1e4)
+      button(box, "Take the air out", set({ P: PUMPED, open: false }));
+    else button(box, "Let the air in", set({ P: 101325 }));
+    if (c.props.cool) button(box, "Stop cooling it", set({ cool: 0 }));
+    else button(box, "Cool it to 77 K", set({ cool: 77 }));
+    if (Vacuum.wallsOf(c)?.length)
+      button(box, "Choose the whole box", () => {
+        ckt.sel = new Set(Vacuum.wallsOf(c).map((w) => w.id).filter((id) => compBy(id))); // prettier-ignore
+        renderPanel();
+      });
+    if (!run.bare) button(box, "Start again", () => fly(run));
     button(box, "Empty it", () => {
       remember();
       const out = new Set(contents(c));
@@ -1241,22 +1384,22 @@ const Vacuum = (() => {
       };
     for (const s of [
       {
-        label: "its walls",
-        select: [
-          ["steel", "steel: no electric field or light comes in"],
-          ["glass", "glass: both come in"],
-        ],
-        get: () => (glass(c) ? "glass" : "steel"),
-        set: (v) => (p.wall = v),
-      },
-      {
         label: "pressure that the pump keeps",
         min: 1e-7,
         max: 101325,
         log: true,
         get: () => p.P ?? PUMPED,
         set: (v) => (p.P = v),
-        f: (v) => SBnow().si(v, "Pa"),
+        f: plainly,
+      },
+      {
+        label: "a cooler keeps it at",
+        min: 0.01,
+        max: 300,
+        log: true,
+        get: () => p.cool || 300,
+        set: (v) => (p.cool = v > 295 ? 0 : v),
+        f: (v) => (v > 295 ? "as warm as the room" : `${v.toPrecision(3)} K`),
       },
       {
         label: "gas that the pump takes in a second",
@@ -1275,18 +1418,19 @@ const Vacuum = (() => {
       },
     ])
       control(save, s, p, more);
-    for (const s of run.env())
+    for (const s of run.bare ? [] : run.env())
       control(
         save,
         s.label !== "view width"
           ? s
           : {
               ...s,
-              label: "width of the chamber",
+              label: "width of this space in truth",
               // no narrower than what stands in it
               min: Math.max(s.min, narrowest(c, run)),
               set(v) {
-                run.view = v;
+                run.k = v / size(c)[0];
+                fit(c, run);
                 for (const x of contents(c)) back(x, kin.get(x.id), c, run);
               },
             },
@@ -1300,9 +1444,8 @@ const Vacuum = (() => {
       (m, x) =>
         Math.max(
           m,
-          (1.001 * run.view * Math.abs(x.x - c.x)) / (BOX[0] * ckt.u),
-          (1.001 * run.view * Math.abs(x.y - c.y + (LID / 2) * ckt.u)) /
-            ((size[1] / 2) * ckt.u)
+          (2.002 * run.view * Math.abs(x.x - run.at.x)) / (size(c)[0] * ckt.u),
+          (2.002 * run.view * Math.abs(x.y - run.at.y)) / (size(c)[1] * ckt.u)
         ),
       0
     );
@@ -1360,7 +1503,10 @@ const Vacuum = (() => {
   function live(c) {
     const el = document.getElementById("vacRead"),
       run = runOf(c);
-    if (el && run) el.innerHTML = SBnow().math(around(run) + run.readout());
+    if (el && run?.bare)
+      el.innerHTML = `<h3>In it</h3><table><tr><td>pressure</td><td class="num">${plainly(run.P ?? 101325)}</td></tr><tr><td>temperature</td><td class="num">${(run.T ?? 293).toFixed(1)} K</td></tr></table>`; // prettier-ignore
+    else if (el && run)
+      el.innerHTML = SBnow().math(around(run) + run.readout());
   }
   function equations(c, box) {
     const run = runOf(c);
@@ -1373,7 +1519,7 @@ const Vacuum = (() => {
           ],
         ]
       : [];
-    for (const [t, tex] of [...tells, ...run.eqs()]) {
+    for (const [t, tex] of [...tells, ...(run.bare ? [] : run.eqs())]) {
       const p = document.createElement("p"),
         d = document.createElement("div");
       p.className = "note";
@@ -1568,7 +1714,16 @@ const Vacuum = (() => {
   return {
     BOX,
     sources,
-    meets,
+    geo,
+    within,
+    glass,
+    /** the parts that close a space round, or null while it leaks */
+    wallsOf: (c) => (geo(c).leaks ? null : geo(c).on.filter((w) => w.props && w.type !== "ground")), // prettier-ignore
+    /** how cold it is there: in a space its own, else the room's */
+    temp: (x, y) => {
+      const c = chambers().find((c) => within(c, { x, y }));
+      return (c && runs.get(c.id)?.T) || Room.temp(x, y);
+    },
     stops,
     walls,
     contents,
@@ -1600,9 +1755,9 @@ const Vacuum = (() => {
     has,
     /** the engine of a chamber, with all that stands in it now */
     of: (c) => {
-      const run = of(c);
+      const run = of(c, true);
       if (run) gather();
-      return run;
+      return runs.get(c.id) ?? run;
     },
     put,
     add,
@@ -1623,11 +1778,21 @@ const Vacuum = (() => {
   };
 })();
 Circuit.PARTS.vacuum = {
-  name: "Vacuum chamber",
+  name: "Closed space",
   pins: [],
   group: "Beams: chamber",
+  hidden: true,
   props: {},
 };
+Circuit.PARTS.wallbox = {
+  name: "Box of four walls",
+  pins: [],
+  group: "Bars, ropes and soft things",
+  props: {},
+};
+CKT_HELP.wallbox =
+  "Four walls at once. Move or stretch each as you like; click inside to take the air out or to cool it.";
+SYM.wallbox = (c) => c.rect(-1.5, -1.1, 3, 2.2);
 Circuit.PARTS.bm = {
   name: "Part of a beam",
   pins: [],
@@ -1643,7 +1808,7 @@ SYM.vacuum = (c) => {
 };
 Object.assign(CKT_HELP, Vacuum.help, {
   vacuum:
-    "A closed box with a pump. Put sources, fields and screens in it from the shelf: ions fly in it, as slowly as you like. What stands in it goes with it when you move, copy or delete it.",
+    "A space that walls, floors or bars close all round. Its air can be taken out, let in or cooled; sources, fields and screens in it make beams that fly.",
   bm: "It can stand anywhere, and can be moved, copied and deleted by itself. Drag its round handle to aim or stretch it.",
 });
 for (const n of Vacuum.EXAMPLES)
@@ -1653,7 +1818,7 @@ for (const n of Vacuum.EXAMPLES)
     ckt.sel = new Set([c.id]);
     presetNote = {
       title: n,
-      html: `Everything in the chamber can be changed: click a part of it, drag it, or pull its handle. Machines and circuits can stand right beside it.`,
+      html: `Everything in the box can be changed: click a part of it, drag it, or pull its handle. Machines and circuits can stand right beside it.`,
     };
     return [-4.8, 4.8, -2.9, 2.9];
   };

@@ -204,6 +204,7 @@ const Robots = (() => {
   const STILL = new Set([
     "rfloor",
     "slope",
+    "wall",
     "tile",
     "track",
     "tub",
@@ -216,18 +217,28 @@ const Robots = (() => {
     for (const c of ckt.comps)
       if (c.type === "rfloor") out.push(floorPiece(c));
       else if (c.type === "track") out.push(...railOf(c));
-      else if (c.type === "slope") {
+      else if (Frames.deck(c)) {
         const a = (c.props.deg * PI) / 180,
           w = c.props.w / 2,
           at = (x, y) => [
             c.x + cos(a) * x - sin(a) * y,
             c.y + sin(a) * x + cos(a) * y,
           ];
-        out.push(
-          Core.fixed([at(-w, -0.25), at(w, -0.25), at(w, 0), at(-w, 0)], {
+        const S = Core.fixed(
+          c.type === "wall"
+            ? [
+                at(-w, -c.props.thick / 200),
+                at(w, -c.props.thick / 200),
+                at(w, c.props.thick / 200),
+                at(-w, c.props.thick / 200),
+              ]
+            : [at(-w, -0.25), at(w, -0.25), at(w, 0), at(-w, 0)],
+          {
             mu: c.props.mu,
-          })
+          }
         );
+        Object.assign(S, { slope: c, off: [0, 0], base: S.world[0].pts.map((p) => [...p]), mid: [S.X, S.Y] }); // prettier-ignore
+        out.push(S);
       }
     // the machines and the bars meet these walls by themselves (meet.js)
     for (const s of Meet.slabs())
@@ -388,6 +399,21 @@ const Robots = (() => {
           PAINT[c.props.paint ?? "red"][0],
           floorUnder(c.x, c.y) ?? c.y,
         ]);
+    }
+    // floors that were pushed or carried elsewhere (frames.js)
+    for (const S of world.still) {
+      const F = S.slope?.S?.go;
+      if (!F) continue;
+      [S.vx, S.vy] = F.v[0] || F.v[1] ? F.v : [undefined, undefined];
+      if (S.off[0] === F.at[0] && S.off[1] === F.at[1]) continue;
+      S.off = [...F.at];
+      S.X = S.mid[0] + F.at[0];
+      S.Y = S.mid[1] + F.at[1];
+      S.span = undefined;
+      S.world[0].pts.forEach((p, i) => {
+        p[0] = S.base[i][0] + F.at[0];
+        p[1] = S.base[i][1] + F.at[1];
+      });
     }
     world.trees = world.trees.filter(
       (T) => T.comp && T.comp.S?.tree === T && ckt.comps.includes(T.comp)
@@ -644,6 +670,22 @@ const Robots = (() => {
         }
     return { m, at, weight: [0, -m * world.g], list };
   }
+  /** what machines and boxes push a floor with, on average in the last frame, and how heavy they are */
+  function pushOn(c) {
+    let fx = 0,
+      fy = 0;
+    if (pushes.k)
+      for (const p of pushes.values())
+        for (const [who, s] of [
+          [p.A, -1],
+          [p.B, 1],
+        ])
+          if (who.slope === c) {
+            fx += (s * (p.fn * p.nx - p.ft * p.ny)) / pushes.k;
+            fy += (s * (p.fn * p.ny + p.ft * p.nx)) / pushes.k;
+          }
+    return [fx, fy, Math.hypot(fx, fy) / Math.max(1, g)];
+  }
   function step(dt) {
     const mine = sync();
     // eyes see carts, bars and blocks too
@@ -690,6 +732,7 @@ const Robots = (() => {
       }
       nextBot = 0;
       Meet.robots(world.trees, H);
+      Locking.push(world.trees, H);
       world.step(H);
       for (const c of world.touch) {
         const p = pushes.get(c.key) ?? { n: 0, x: 0, y: 0, fn: 0, ft: 0 };
@@ -799,6 +842,13 @@ const Robots = (() => {
       abs(cos(a) * dx + sin(a) * dy) < c.props.w / 2 &&
       abs(cos(a) * dy - sin(a) * dx) < (c.props.h ?? 0.1) / 2
     );
+  }
+  /** loose things that are only near the finger give way to one that it is on */
+  function touched(list, at) {
+    const on = list.filter((c) => c.S?.tree && !isPiece(c) && under(c, at, 0));
+    return on.length
+      ? list.filter((c) => !c.S?.tree || isPiece(c) || on.includes(c))
+      : list;
   }
   const depth = (c) => ({ near: 1, far: -1 })[c.props.layer] ?? 0;
   /** of the pieces under the finger: joints first, then what is screwed on, then what is in front */
@@ -929,6 +979,7 @@ const Robots = (() => {
     motion,
     leansOn,
     sides,
+    pushOn,
     mark,
     PARTS,
     PIECES,
@@ -945,6 +996,7 @@ const Robots = (() => {
     poseOf,
     halfOf,
     topmost,
+    touched,
     settle,
     fine,
     depth,
@@ -1609,6 +1661,8 @@ const Robots = (() => {
       );
     }
     if (!Robots.has(c) && c.type !== "mcu") return;
+    if (c.type === "crate" || c.type === "rball")
+      out.push(...Locking.tell(c.id, STUFF[c.props.mat]));
     const S = c.S,
       A = Robots.robotOf(c),
       main = A ? A.main.S : S,

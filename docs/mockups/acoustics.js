@@ -1,7 +1,7 @@
 /*
  * The sound of the simulations. It only listens: nothing here is written to a simulation and nothing is
  * sent anywhere. What a thing sounds like is worked out in acoustics-core.js, made into a wave by
- * acoustics-voices.js, with a few recordings from acoustics-takes.js; here it is said what plays when,
+ * acoustics-voices.js out of the recordings of acoustics-takes.js; here it is said what plays when,
  * and the pages without much to say are read.
  *
  * Off until its button is pressed. Begun by GPT (2026-12-25), then put on the simulations' own numbers.
@@ -43,9 +43,31 @@ const LabSound = (() => {
     input{width:72px;accent-color:#0f766e}
     output{position:absolute;bottom:38px;right:0;background:#fffffff2;border:1px solid #cbd5e0;border-radius:8px;padding:4px 9px;white-space:nowrap;pointer-events:none}
     output:empty,[hidden]{display:none}
-    </style><section><button id="on" aria-pressed="false">Sound off</button><input hidden type="range" aria-label="Volume" min="0" max="100" value="45"><button id="cc" hidden aria-pressed="false" title="Say in words what is heard">Captions</button></section><output></output>`;
-  const [toggle, cc] = root.querySelectorAll("button"),
-    slider = root.querySelector("input"),
+    #vol{width:90px}label{display:grid;grid-template-columns:96px 100px;align-items:center;gap:8px;padding:2px 0}
+    #mix{position:absolute;bottom:38px;right:0;background:#fffffff7;border:1px solid #cbd5e0;border-radius:10px;padding:8px 12px;box-shadow:0 6px 20px #0002}
+    :host([dark]) #mix{background:#1b2430f7;border-color:#3b4a5c}#mix input{width:100px}#cc{padding:6px 0 2px}
+    #more{padding:5px 2px 5px 6px}
+    </style><section><button id="on" aria-pressed="false">Sound off</button><input id="vol" type="range" aria-label="Volume" title="Volume" min="0" max="100" value="40"><button id="more" aria-label="Volume of each kind of sound" aria-expanded="false" title="Volume of each kind">▴</button></section><div id="mix" hidden>${[
+      ["hits", "Hits"],
+      ["machines", "Machines"],
+      ["flow", "Water and wind"],
+      ["rubs", "Rubbing, rolling"],
+      ["tones", "Hums and tones"],
+    ]
+      .map(
+        ([k, name]) =>
+          `<label>${name}<input type="range" data-kind="${k}" min="0" max="100" value="70"></label>`
+      )
+      .join(
+        ""
+      )}<button id="cc" aria-pressed="false">Captions</button></div><output></output>`;
+  const toggle = root.getElementById("on"),
+    cc = root.getElementById("cc"),
+    more = root.getElementById("more"),
+    mixer = root.getElementById("mix"),
+    slider = root.getElementById("vol"),
+    /** how loud each kind is to be, 1 as it comes */
+    share = {},
     caption = root.querySelector("output"),
     /** the page's own light or dark, by its ink */
     shade = () => {
@@ -76,10 +98,11 @@ const LabSound = (() => {
     bus = c.createGain();
     bus.gain.value = 0;
     const limit = c.createDynamicsCompressor();
-    limit.threshold.value = -12;
-    limit.ratio.value = 12;
-    limit.attack.value = 0.002;
-    limit.release.value = 0.12;
+    limit.threshold.value = -16;
+    limit.knee.value = 14;
+    limit.ratio.value = 4;
+    limit.attack.value = 0.006;
+    limit.release.value = 0.2;
     // a browser's limiter makes all louder by itself: that is taken back, so nothing is cut off
     const rest = c.createGain();
     rest.gain.value = 0.5;
@@ -87,15 +110,74 @@ const LabSound = (() => {
     port = n.port;
     ctx = c;
     // the recordings come when they are ready: until then the formulas speak alone
-    for (const [name, text] of Object.entries(window.LabTakes ?? {}))
-      c.decodeAudioData(Uint8Array.from(atob(text), (x) => x.charCodeAt(0)).buffer)
-        .then((b) => {
-          const w = b.getChannelData(0).slice(),
-            top = w.reduce((m, x) => Math.max(m, Math.abs(x)), 1e-3);
-          for (let i = 0; i < w.length; i++) w[i] /= top;
-          port.postMessage([{ do: "take", name, wave: w }]);
-        })
-        .catch((e) => console.warn("Sound", name, e)); // prettier-ignore
+    learn(c);
+  }
+  /** one after another, with a breath between, so that no picture is held up; what is struck comes first */
+  async function learn(c) {
+    const loops = window.LabLoops ?? [],
+      all = Object.entries(window.LabTakes ?? {}).sort((a, b) => loops.includes(a[0]) - loops.includes(b[0])); // prettier-ignore
+    for (const [name, text] of all)
+      try {
+        await new Promise((r) => setTimeout(r));
+        const raw = atob(text),
+          bytes = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+        const b = await c.decodeAudioData(bytes.buffer);
+        let w = b.getChannelData(0).slice(),
+          top = 1e-3;
+        if (loops.includes(name)) {
+          w = round(w, c.sampleRate);
+          top = Math.sqrt(w.reduce((m, x) => m + x * x, 0) / w.length);
+        } else for (const x of w) top = Math.max(top, Math.abs(x));
+        for (let i = 0; i < w.length; i++) w[i] /= top;
+        port.postMessage([{ do: "take", name, wave: w }], [w.buffer]);
+      } catch (e) {
+        console.warn("Sound", name, e);
+      }
+  }
+  /**
+   * A stretch of a recording made to go round: its end is blended into its beginning, where the two are
+   * most alike, so that an engine does not stumble there
+   */
+  function round(w, rate) {
+    // what a small file has at its ends is not the thing
+    const a = Math.round(0.06 * rate),
+      over = Math.round(0.3 * rate),
+      last = w.length - a - over;
+    let best = -Infinity,
+      n = last - a;
+    const like = (k, step) => {
+      let s = 0,
+        p = 1e-9;
+      for (let i = 0; i < over; i += step) {
+        const x = w[a + k + i];
+        s += w[a + i] * x;
+        p += x * x;
+      }
+      return s / Math.sqrt(p);
+    };
+    // roughly first, then closely about the best
+    const from = last - a,
+      to = from - Math.round(0.12 * rate);
+    for (let k = from; k > to; k -= 8) {
+      const s = like(k, 37);
+      if (s > best) [best, n] = [s, k];
+    }
+    best = -Infinity;
+    for (
+      let k = Math.min(from, n + 8), end = Math.max(to, n - 8);
+      k >= end;
+      k--
+    ) {
+      const s = like(k, 9);
+      if (s > best) [best, n] = [s, k];
+    }
+    const out = w.slice(a, a + n);
+    for (let i = 0; i < over; i++) {
+      const x = (Math.PI / 2) * (i / over);
+      out[i] = Math.sin(x) ** 2 * w[a + i] + Math.cos(x) ** 2 * w[a + n + i];
+    }
+    return out;
   }
   let post = [];
   const tell = (m) => {
@@ -118,7 +200,41 @@ const LabSound = (() => {
       on && live && !document.hidden ? (slider.value / 100) ** 1.35 * 2 : 0,
       0.015
     );
-  slider.oninput = volume;
+  // the volume is remembered, and moving it off zero is a way of asking for sound
+  const MINE = "labSoundVolumes",
+    keepIt = () => {
+      try {
+        localStorage.setItem(MINE, JSON.stringify({ all: slider.value, ...Object.fromEntries(kinds.map((i) => [i.dataset.kind, i.value])) })); // prettier-ignore
+      } catch {
+        /* a page that may not keep anything */
+      }
+    },
+    kinds = [...mixer.querySelectorAll("input")],
+    shares = () => {
+      for (const i of kinds) share[i.dataset.kind] = (i.value / 70) ** 1.5;
+    };
+  try {
+    const was = JSON.parse(localStorage.getItem(MINE) ?? "{}");
+    if (was.all !== undefined) slider.value = was.all;
+    for (const i of kinds) if (was[i.dataset.kind] !== undefined) i.value = was[i.dataset.kind]; // prettier-ignore
+  } catch {
+    /* as above */
+  }
+  shares();
+  slider.oninput = () => {
+    volume();
+    if (!on && +slider.value) toggle.click();
+  };
+  slider.onchange = keepIt;
+  mixer.oninput = shares;
+  mixer.onchange = keepIt;
+  more.onclick = () => {
+    mixer.hidden = !mixer.hidden;
+    more.setAttribute("aria-expanded", !mixer.hidden);
+  };
+  addEventListener("pointerdown", (e) => {
+    if (e.target !== host && !mixer.hidden) more.click();
+  });
   cc.onclick = () => {
     cc.setAttribute("aria-pressed", cc.getAttribute("aria-pressed") !== "true");
     caption.textContent = "";
@@ -131,7 +247,6 @@ const LabSound = (() => {
       shade();
       toggle.textContent = on ? "Sound on" : "Sound off";
       toggle.setAttribute("aria-pressed", on);
-      slider.hidden = cc.hidden = !on;
       if (!on) silence();
     } catch (e) {
       toggle.textContent = "No sound here";
@@ -174,8 +289,9 @@ const LabSound = (() => {
    * something that goes on: key tells it from all others, `name` is what the caption says, `kind` which
    * generator of acoustics-voices.js, p its numbers: f, Hz, or turns a second
    */
+  const KIND = { exhaust: "machines", motor: "machines", mesh: "machines", water: "flow", wind: "flow", rub: "rubs", hum: "tones" }; // prettier-ignore
   function voice(key, name, kind, p, amp, way = HERE) {
-    amp *= way.gain;
+    amp *= way.gain * (share[KIND[kind]] ?? 1);
     if (way.shift !== 1) {
       p = { ...p };
       for (const k of ["f", "turns"]) if (p[k]) p[k] *= way.shift;
@@ -226,12 +342,14 @@ const LabSound = (() => {
    * { wave } worked out before, or { take, speed } from a recording
    */
   function strike(key, name, loud, what, way = HERE) {
-    loud *= way.gain;
+    loud *= way.gain * share.hits;
     if (!on || !live || !(loud > 2e-3)) return false;
     const now = ctx.currentTime;
     // the same two things again so soon are one sound, unless it is much louder
     const old = marks.get(key);
     if (old && now - old.at < 0.03 && loud < 1.5 * old.loud) return false;
+    // knocked again and again, it is heard less each time, as an ear gets used to it
+    if (old && now - old.at < 0.3) loud *= 0.45 + 1.8 * (now - old.at);
     while (struck.length && struck[0] < now) struck.shift();
     if (struck.length >= 60) return false;
     if (marks.size > 400) marks.clear();
@@ -246,25 +364,55 @@ const LabSound = (() => {
       late: clamp(way.late, 0, 8),
       gain: 0.85 * Math.min(1, loud),
       pan: clamp(way.pan, -1, 1),
-      dull: Math.min(1e6, way.dull),
+      // a soft blow is a dull one
+      dull: Math.min(rest.gone ? 1e6 : 1800 + 16000 * loud, way.dull),
       ...rest,
       speed: (rest.speed ?? 1) * way.shift, // prettier-ignore
       ring: (ring ?? []).slice(0, 24).map((r) => ({ f: r.f * way.shift, amp: r.amp, die: r.die })), // prettier-ignore
     });
     return true;
   }
-  /** a hit between two bodies, as acoustics-core.js finds it */
-  const knock = (key, h, way, name) =>
-    strike(key, name, A.loud(h.p), { ring: h.ring, tau: h.tau, thump: h.thump, grit: h.grit * h.thump }, way); // prettier-ignore
+  /** blows that were recorded, by what was struck: [name, its loudest tone, Hz] */
+  const BLOWS = {
+    metal: [["hiron", 278], ["hsteel", 1844], ["hbell", 4031]],
+    wood: [["hwood", 227], ["hplank", 1182], ["hwood2", 1246]],
+    glass: [["hglass2", 2793], ["hglass", 4281]],
+    stone: [["hstone2", 467], ["hstone", 2014]],
+    plastic: [["hplastic2", 270], ["hplastic", 541]],
+    soft: [["hsoft", 127], ["hsoft2", 812]],
+  }; // prettier-ignore
+  const GLASS = /glass|silica|pyrex|tempered|crystal|porcelain|ice|obsidian/,
+    STONY = /concrete|granite|brick|stone|marble|basalt|ceramic|alumina|slate|earth|sand|clay/, // prettier-ignore
+    classOf = (m) => m.soft || (m.eta > 0.08 && !m.wood) ? "soft" : m.metal ? "metal" : m.wood ? "wood" : GLASS.test(m.key) ? "glass" : STONY.test(m.key) ? "stone" : m.rho > 1900 ? "stone" : "plastic"; // prettier-ignore
+  /**
+   * The recording of such a blow that is nearest to this body, played so that its loudest tone is the
+   * body's own; it dies as soon as the body does. Its size stands for its tones while those are not known.
+   */
+  function real(m, ring, size = 0.1) {
+    const kind = classOf(m),
+      main = ring.reduce((a, r) => (r.amp * Math.sqrt(r.die) > (a ? a.amp * Math.sqrt(a.die) : 0) && r.f > 60 ? r : a), null), // prettier-ignore
+      f = main?.f ?? { metal: 160, wood: 90, glass: 210, stone: 110, plastic: 45, soft: 20 }[kind] / size, // prettier-ignore
+      [take, own] = BLOWS[kind].reduce((a, b) => (Math.abs(Math.log(b[1] / f)) < Math.abs(Math.log(a[1] / f)) ? b : a)), // prettier-ignore
+      long = Math.max(0, ...ring.map((r) => r.die));
+    return { take, speed: clamp(f / own, 0.45, 2.3), loud: 0.8, fade: ring.length ? clamp(2 * long, 0.06, 2) : 0, share: { metal: 0.4, glass: 0.4, wood: 0.3, stone: 0.25, plastic: 0.25, soft: 0.1 }[kind] }; // prettier-ignore
+  }
+  /** a hit between two bodies, as acoustics-core.js finds it: the recording, and a share of its exact tones */
+  function knock(key, h, way, name, m, size) {
+    if (!m) return strike(key, name, A.loud(h.p), { ring: h.ring, tau: h.tau, thump: h.thump, grit: h.grit * h.thump }, way); // prettier-ignore
+    const { share: k, ...r } = real(m, h.ring, size);
+    return strike(key, name, A.loud(h.p), { ...r, ring: h.ring.map((t) => ({ ...t, amp: k * t.amp })), tau: 1.5 * h.tau, thump: 0.25 * h.thump, grit: 0.1 * h.grit * h.thump }, way); // prettier-ignore
+  }
   /**
    * The same, whatever is known of its shape: o is what Acoustics.hit takes. The blow itself needs no
    * tones, so it is heard now; those of a new shape join it when they are found, as far as they have
    * swung and died by then. Nobody strikes twice.
    */
   function contact(key, o, way = HERE, name = A.word(o.one)) {
-    if (A.ready(o.form, o.one)) return knock(key, A.hit(o), way, name);
+    const size = o.form ? Math.max(...o.form.size) : o.a;
+    if (A.ready(o.form, o.one)) return knock(key, A.hit(o), way, name, o.one, size); // prettier-ignore
     const { p, tau, grit } = A.blow(o),
-      did = strike(key, name, A.loud(p), { tau, thump: 1, grit }, way);
+      { share: _, ...r } = real(o.one, [], size),
+      did = strike(key, name, A.loud(p), { ...r, tau: 1.5 * tau, thump: 0.25, grit: 0.1 * grit }, way); // prettier-ignore
     if (did) join(key, o, way, (h) => A.loud(h.p));
     return did;
   }
@@ -280,7 +428,17 @@ const LabSound = (() => {
           gone = Math.max(1e-4, ctx.currentTime - at),
           ring = h.ring.filter((r) => gone < 7 * r.die); // the rest is a thousandth
         if (ring.length)
-          strike(`${key}~`, "", loud(h), { ring, tau: h.tau, gone }, way);
+          strike(
+            `${key}~`,
+            "",
+            loud(h),
+            {
+              ring: ring.map((r) => ({ ...r, amp: 0.35 * r.amp })),
+              tau: h.tau,
+              gone,
+            },
+            way
+          );
       },
       3000,
       () => waiting--
@@ -449,7 +607,7 @@ const LabSound = (() => {
     const r = A.rub(v, W, one, other),
       // stiff on stiff, or rubber, and slow: it sticks and lets go
       squeak = turns ? 0 : v < 1.5 && (one.eta > 0.1 || other.eta > 0.1 ? one.eta < 0.3 : one.metal && other.metal) ? 0.5 * clamp(2 * v) * clamp(1.5 - v) : 0; // prettier-ignore
-    voice(key, name, "rub", { f: turns ? Math.max(60, v / 0.012) : r.f, tones: form ? answer(form, one) : [], squeak, turns }, r.amp, way); // prettier-ignore
+    voice(key, name, "rub", { f: turns ? Math.max(60, v / 0.012) : r.f, on: one.metal && other.metal ? "metal" : one.wood || other.wood ? "wood" : one.key === "nylon" || other.key === "nylon" ? "rope" : "stone", tones: form ? answer(form, one) : [], squeak, turns }, r.amp, way); // prettier-ignore
   }
   /** water that moves: v in m/s, d the width of the stream, m; how: "pipe", "jet" or "slosh" */
   function water(key, name, v, d, amp, way = HERE, how = "jet") {
@@ -457,12 +615,13 @@ const LabSound = (() => {
       p = how === "pipe" ? { bubbles: 6 * v, r: Math.max(6e-4, 0.12 * d), rush: 0.8, f: s.f } // prettier-ignore
         : how === "slosh" ? { bubbles: Math.min(260, 90 * v), r: 3.2e-3, rush: 0.25, f: 300 + 260 * v, slow: 1 } // prettier-ignore
           : { bubbles: Math.min(400, 60 + 120 * v), r: clamp(0.09 * d, 7e-4, 5e-3), rush: 0.3, f: s.f }; // prettier-ignore
+    p.how = how === "jet" && v > 4 ? "fast" : how;
     voice(key, name, "water", p, (amp ?? s.amp) * 2.4, way);
   }
   /** air past a body d wide */
-  function wind(key, name, v, d, way = HERE, k = 1) {
+  function wind(key, name, v, d, way = HERE, k = 1, how = "gale") {
     const s = A.wind(v, d);
-    voice(key, name, "wind", { f: s.f, q: 4 }, 1.6 * k * s.amp, way);
+    voice(key, name, "wind", { f: s.f, q: 4, how }, 1.6 * k * s.amp, way);
   }
   /** what hums at twice the mains */
   const hum = (

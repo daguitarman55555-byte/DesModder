@@ -165,7 +165,24 @@ const Scene = (() => {
         m+=step(abs(texture(G,u+d).a-mark),.001); }
       o.rgb=mix(o.rgb,pen,min(1.,m/3.)); } }`;
 
+  /**
+   * The graphics card may take everything back at any time (a driver that starts anew, too many other
+   * pages that draw): nothing is seen then until it gives a new start, and all is set up on it again.
+   */
   function make(canvas) {
+    let now = start(canvas);
+    canvas.addEventListener("webglcontextlost", (e) => e.preventDefault()); // that asks for it back
+    canvas.addEventListener(
+      "webglcontextrestored",
+      () => (now = start(canvas))
+    );
+    return {
+      gl: now.gl, // a canvas gives the same one every time
+      draw: (...a) => now.draw(...a),
+      drop: (mesh) => now.drop(mesh),
+    };
+  }
+  function start(canvas) {
     const gl = canvas.getContext("webgl2", {
         antialias: false,
         preserveDrawingBuffer: true,

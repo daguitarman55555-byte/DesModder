@@ -4,9 +4,12 @@
  * eyes would. Every move, click and word is timed, so that what takes long to build can be found.
  */
 const { spawn, execFileSync } = require("child_process");
+const fs = require("fs"),
+  Clock = require("./clock.cjs"),
+  Sound = require("./sound.cjs");
 // HAND_PACE=0.2 hurries them five times, to look for a fault; a film is made at 1
 const PACE = +(process.env.HAND_PACE ?? 1),
-  wait = (ms) => new Promise((r) => setTimeout(r, ms * PACE));
+  wait = (ms) => Clock.wait(ms * PACE);
 
 /** drawn over the page: the pointer, a ring where it presses, the keys that are pressed */
 function pointer() {
@@ -16,8 +19,8 @@ function pointer() {
     const box = document.createElement("div");
     box.style.cssText =
       "position:fixed;inset:0;z-index:2147483647;pointer-events:none;overflow:hidden";
-    box.innerHTML = `<div id="__ring" style="position:absolute;width:34px;height:34px;margin:-17px;border-radius:50%;background:rgba(255,190,40,.45);border:2px solid #ffb000;opacity:0"></div>
-      <svg id="__hand" width="26" height="34" viewBox="0 0 26 34" style="position:absolute;left:0;top:0;filter:drop-shadow(0 1px 2px #000a)"><path d="M2 2v24l6-6 4 10 4.6-1.9L12.6 18H21z" fill="#fff" stroke="#111" stroke-width="1.7" stroke-linejoin="round"/></svg>
+    box.innerHTML = `<div id="__ring" style="position:absolute;width:52px;height:52px;margin:-26px;border-radius:50%;background:rgba(255,190,40,.45);border:2px solid #ffb000;opacity:0"></div>
+      <svg id="__hand" width="42" height="55" viewBox="0 0 26 34" style="position:absolute;left:0;top:0;filter:drop-shadow(0 1px 2px #000a)"><path d="M2 2v24l6-6 4 10 4.6-1.9L12.6 18H21z" fill="#fff" stroke="#111" stroke-width="1.7" stroke-linejoin="round"/></svg>
       <div id="__key" style="position:absolute;left:50%;bottom:26px;transform:translateX(-50%);font:600 17px system-ui;background:#111d;color:#fff;border:1px solid #fff5;border-radius:9px;padding:6px 14px;opacity:0;transition:opacity .15s"></div>`;
     document.documentElement.append(box);
     const ring = box.querySelector("#__ring"),
@@ -66,9 +69,9 @@ class Hands {
     if (D < 0.5) return;
     const T = PACE * (130 + 105 * Math.log2(D / size + 1)),
       bend = ((D % 7) - 3) * 0.012 * D,
-      t0 = Date.now();
+      t0 = Clock.stamp();
     for (;;) {
-      const u = Math.min(1, (Date.now() - t0) / T),
+      const u = Math.min(1, (Clock.stamp() - t0) / T),
         e = u ** 3 * (10 - 15 * u + 6 * u * u),
         b = Math.sin(Math.PI * e) * bend;
       this.x = x0 + (x - x0) * e - ((y - y0) / D) * b;
@@ -309,35 +312,49 @@ class Hands {
   }
 }
 
-/** films a page as it runs: `fps` pictures a second of its own time, played back `faster` */
-async function film(page, out, { fps = 15, faster = 2, crf = 26 } = {}) {
-  const ffmpeg = execFileSync("python", ["-c", "import imageio_ffmpeg as f;print(f.get_ffmpeg_exe())"]).toString().trim(), // prettier-ignore
-    p = spawn(ffmpeg, ["-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", String(fps * faster), "-c:v", "mjpeg", "-i", "-", "-vf", "scale=1600:900:flags=lanczos", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", String(crf), "-preset", "veryfast", "-movflags", "+faststart", out], { stdio: ["pipe", "inherit", "inherit"] }), // prettier-ignore
+/**
+ * Films a page by its own clock (clock.cjs): `fps` pictures for every second of it, none left out, played
+ * back `faster`. The page has to have been given pageClock before it was opened.
+ */
+async function film(page, out, { fps = 30, faster = 2, crf = 27 } = {}) {
+  const seen = `${out}.seen.mp4`,
+    ffmpeg = execFileSync("python", ["-c", "import imageio_ffmpeg as f;print(f.get_ffmpeg_exe())"]).toString().trim(), // prettier-ignore
+    p = spawn(ffmpeg, ["-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", String(fps * faster), "-c:v", "mjpeg", "-i", "-", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", String(crf), "-preset", "veryfast", "-threads", "2", "-movflags", "+faststart", seen], { stdio: ["pipe", "inherit", "inherit"] }), // prettier-ignore
     c = await page.createCDPSession();
-  // a page that stands still sends no picture of its own. Taken before the film begins: during it, the
-  // whole page would go slow from then on
-  let last = Buffer.from(await page.screenshot({ type: "jpeg", quality: 88 })),
+  let last,
     n = 0;
-  c.on("Page.screencastFrame", ({ data, sessionId }) => {
-    last = Buffer.from(data, "base64");
-    c.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
-  });
-  await c.send("Page.startScreencast", { format: "jpeg", quality: 88, everyNthFrame: 2 }); // prettier-ignore
-  const t0 = Date.now(),
-    beat = setInterval(() => {
-      while (n < ((Date.now() - t0) / 1000) * fps) {
-        p.stdin.write(last);
-        n++;
+  const tape = [];
+
+  const stop = Clock.roll(page, fps, async (told) => {
+    for (const m of told) tape.push([n / fps, m]);
+    for (let tries = 0; ; tries++)
+      try {
+        const { data } = await c.send("Page.captureScreenshot", { format: "jpeg", quality: 90, optimizeForSpeed: true }); // prettier-ignore
+        last = Buffer.from(data, "base64");
+        break;
+      } catch (e) {
+        if (tries > 4) throw e;
+        await Clock.real(200);
       }
-    }, 25);
+    n++;
+    if (!p.stdin.write(last))
+      await new Promise((r) => p.stdin.once("drain", r));
+  });
   return {
-    t0,
+    /** the picture shown now, as the film has it */
+    now: () => last,
+    /** seconds of the page filmed so far */
+    s: () => n / fps,
     async stop() {
-      clearInterval(beat);
-      await c.send("Page.stopScreencast");
+      await stop();
       p.stdin.end();
       await new Promise((r) => p.on("close", r));
-      return n / fps;
+      // and what was heard, as much sooner as the pictures
+      const heard = Sound.play(tape, n / fps / faster, `${out}.wav`, faster);
+      execFileSync(ffmpeg, ["-y", "-loglevel", "error", "-i", seen, "-i", `${out}.wav`, "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", out]); // prettier-ignore
+      fs.unlinkSync(seen);
+      fs.unlinkSync(`${out}.wav`);
+      return { s: n / fps, faster, told: tape.length, ...heard };
     },
   };
 }

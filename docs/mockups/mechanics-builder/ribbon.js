@@ -22,11 +22,7 @@ const Ribbon = (() => {
       ["Wheels and drives", "pulley idler gears gearbox motor"],
       ["Charges and fields", "magnet charge efield bfield"],
     ],
-    [
-      "Structures",
-      ["Bars, ropes and soft things", null],
-      ["Tracks, spin, waves, strain", null],
-    ],
+    ["Structures", ["Bars, ropes and soft things", null]],
     [
       "Circuits",
       ["Sources", null],
@@ -56,7 +52,6 @@ const Ribbon = (() => {
     [
       "Matter",
       ["Materials", null, "Materials and heat"],
-      ["Levitation", null],
       ["Lightning", null],
       ["Between levels", null, "Beams and detectors"],
     ],
@@ -228,13 +223,17 @@ const Ribbon = (() => {
       ...back.filter((g) => size(g) === 2),
     ]) {
       if (P.page.scrollWidth <= P.page.clientWidth) break;
-      const first = g.tiles.querySelector(".part");
-      if (!first) continue;
-      const pic = first.firstElementChild,
-        copy = pic.cloneNode(true);
-      if (copy.tagName === "CANVAS") copy.getContext("2d").drawImage(pic, 0, 0);
+      if (!g.tiles.querySelector(".part")) continue;
+      // four of its pictures, small: one sees what is in it
+      const some = el("span", "few");
+      for (const t of [...g.tiles.querySelectorAll(".part")].slice(0, 4)) {
+        const pic = t.firstElementChild,
+          copy = pic.cloneNode(true);
+        if (copy.tagName === "CANVAS") copy.getContext("2d").drawImage(pic, 0, 0); // prettier-ignore
+        some.append(copy);
+      }
       g.more.replaceChildren(
-        copy,
+        some,
         el("span", "tn", `${g.tiles.querySelectorAll(".part").length} parts ▾`)
       );
       g.classList.add("folded");
@@ -658,6 +657,100 @@ const Ribbon = (() => {
     if (!gallery.hidden) endFind();
     if (folded()) show(false);
   });
+  // ---------------------------------------------------------------- a part in the hand
+  /*
+   * Clicked with the mouse, a part hangs on the pointer and the next click sets it down there; with
+   * Shift it stays in the hand for another. So nobody has to look for it in the middle of the sheet and
+   * carry it off, nor to keep a button pressed all the way. A double click still puts it in the middle,
+   * and so does the keyboard, which has no pointer.
+   */
+  let hand = null; // { t: its tile, pic: what hangs on the pointer, one: [type, is it a circuit's] }
+  function letGo() {
+    if (!hand) return;
+    hand.pic.remove();
+    hand.t.classList.remove("held");
+    Joints.hold(null);
+    hand = null;
+    bar.classList.remove("carry");
+  }
+  function take(t, e) {
+    letGo();
+    document.activeElement?.blur(); // the keys are for what is in the hand
+    const pic = el("div", "inhand");
+    pic.append(t.firstElementChild.cloneNode(true));
+    if (pic.firstChild.tagName === "CANVAS")
+      pic.firstChild.getContext("2d").drawImage(t.firstElementChild, 0, 0);
+    document.body.append(pic);
+    hand = { t, pic, one: [t.dataset.part, t.classList.contains("cpart")] };
+    t.classList.add("held");
+    shut();
+    if (!gallery.hidden) endFind();
+    if (folded()) show(false);
+    follow(e);
+    toast(`${t.dataset.name}: click where it goes. Shift keeps it in the hand, Esc puts it back.`); // prettier-ignore
+  }
+  function follow(e) {
+    hand.pic.style.transform = `translate(${e.clientX}px,${e.clientY}px) translate(-50%,-50%)`;
+    const [type, wired] = hand.one,
+      over = calcHost.contains(e.target);
+    hand.pic.classList.toggle("off", !over);
+    if (wired) return;
+    const m = toMath(e);
+    Joints.hold(type === "tank" ? "slider" : type, over ? [m.x, m.y] : null);
+  }
+  bar.addEventListener(
+    "click",
+    (e) => {
+      const t = e.target.closest?.(".part[data-part]");
+      // a key or a script has no place to point at; a rope asks for its places itself
+      if (!t || !e.isTrusted || !e.detail || t.dataset.part === "rope") return;
+      if (e.detail === 1) {
+        e.stopPropagation();
+        take(t, e);
+      } else letGo(); // the second click of two: to the middle, as the tile itself does it
+    },
+    true
+  );
+  addEventListener("pointermove", (e) => hand && follow(e), true);
+  let down = false; // the press that set it down, so that its release does nothing more
+  addEventListener(
+    "pointerdown",
+    (e) => {
+      down = false;
+      if (!hand || e.target.closest?.("#ribbon")) return;
+      if (e.button || !calcHost.contains(e.target)) return letGo();
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      down = true;
+      const [type, wired] = hand.one,
+        m = toMath(e);
+      if (!e.shiftKey) letGo();
+      if (wired) placeCircuit(type, m, true);
+      else place(type, m);
+    },
+    true
+  );
+  for (const k of ["mousedown", "pointerup", "mouseup", "click"])
+    addEventListener(
+      k,
+      (e) => {
+        if (!down) return;
+        if (k === "click") down = false;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      },
+      true
+    );
+  addEventListener(
+    "keydown",
+    (e) => {
+      if (e.key !== "Escape" || !hand) return;
+      letGo();
+      e.stopImmediatePropagation();
+    },
+    true
+  );
+
   // the shelf by keyboard: arrows go from tile to tile, Enter or Space takes one
   bar.addEventListener("keydown", (e) => {
     const t = e.target.closest?.(".part, .fold");

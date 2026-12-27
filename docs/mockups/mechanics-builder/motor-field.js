@@ -236,35 +236,11 @@ const B_BLUE = "44,90,160",
   B_COIL = "13,128,116",
   E_RED = "192,57,43";
 
-/** strokes polylines through `at`, with an arrowhead on every `every`-th */
-function fieldStrokes(c, lines, at, color, width, size, flip = 1, every = 1) {
-  c.strokeStyle = c.fillStyle = color;
-  c.lineWidth = width;
-  c.beginPath();
-  const P = lines.map((L) => L.map(([x, y, f]) => [...at(x, y), f]));
-  for (const L of P) L.forEach(([x, y], i) => c[i ? "lineTo" : "moveTo"](x, y));
-  c.stroke();
-  c.beginPath();
-  P.forEach((L, j) => {
-    if (j % every || L.length < 6) return;
-    const i = Math.floor(L.length * 0.5),
-      a = L[i - 1],
-      b = L[i + 1],
-      g = Math.atan2(b[1] - a[1], b[0] - a[0]) + (flip < 0 ? Math.PI : 0),
-      [x, y] = L[i];
-    c.moveTo(x + size * Math.cos(g), y + size * Math.sin(g));
-    c.lineTo(x - size * Math.cos(g - 0.6), y - size * Math.sin(g - 0.6));
-    c.lineTo(x - size * Math.cos(g + 0.6), y - size * Math.sin(g + 0.6));
-    c.closePath();
-  });
-  c.fill();
-  flowDots(
-    c,
-    flip < 0 ? P.map((L) => L.reverse()) : P,
-    color.match(/\d+,\d+,\d+/)[0],
-    Math.max(0.9, size * 0.36),
-    size * 7
-  );
+/** the short arrows of a machine's field: `at` takes the lines to the screen, `size` is half a head's length */
+function fieldStrokes(c, lines, at, color, size, flip = 1) {
+  const [, rgb, , a = 1] = color.match(/(\d+,\s*\d+,\s*\d+)(,\s*([\d.]+))?/),
+    P = lines.map((L) => L.map(([x, y, f]) => [...at(x, y), f]));
+  arrowsAlong(c, P, rgb, +a, Math.max(1.3, 0.5 * size), flip);
 }
 
 /**
@@ -278,7 +254,6 @@ function drawMotorField(c, at, u, { al, i, Lm, K, lift }) {
     MotorField.lines(al, i, Lm, K, lift),
     at,
     `rgba(${B_BLUE},.62)`,
-    u(1.3),
     u(4.5)
   );
   const s = Math.sign(i) * MotorField.comm(al),
@@ -292,7 +267,6 @@ function drawMotorField(c, at, u, { al, i, Lm, K, lift }) {
     MotorField.armLoops,
     turn,
     `rgba(${B_COIL},${0.25 + 0.7 * Math.sqrt(f)})`,
-    u(1.1 + 0.8 * f),
     u(4.5),
     s
   );
@@ -318,7 +292,6 @@ function drawInductorField(c, a, b, i, i0) {
       m[1] + k * (y * e[1] + x * e[0]),
     ],
     `rgba(${B_COIL},${0.25 + 0.65 * Math.sqrt(f)})`,
-    1.2 * k,
     4 * k,
     Math.sign(i)
   );
@@ -333,7 +306,6 @@ function drawCapacitorField(c, at, k, Q, Q0) {
     MotorField.capLines,
     at,
     `rgba(${E_RED},${0.15 + 0.7 * f})`,
-    1 * k,
     2 * k,
     Math.sign(Q)
   );

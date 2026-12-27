@@ -595,7 +595,7 @@ const Acoustics = (() => {
     };
   }
   /** loudness on a screen's speaker: real pressures differ a million times, so it goes as a root of them */
-  const loud = (pascal) => min(1, (max(0, pascal) / 20) ** 0.25);
+  const loud = (pascal) => min(1, (max(0, pascal) / 20) ** 0.33);
   /** the same for what is known only by its joules */
   const level = (joules, k = 0.22) => min(1, k * max(0, joules) ** 0.25);
 

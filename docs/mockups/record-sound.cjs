@@ -58,7 +58,7 @@ const SCENES = [
     await p.evaluate((title) => {
       const s = labSound.shadowRoot;
       s.querySelector("#on").click();
-      s.querySelector("input").value = 75;
+      s.querySelector("#vol").value = 75;
       s.querySelector("#cc").click();
       document.body.append(
         Object.assign(document.createElement("div"), {

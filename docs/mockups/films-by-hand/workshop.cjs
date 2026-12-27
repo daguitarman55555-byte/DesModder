@@ -223,6 +223,10 @@ module.exports = ({ h, wait }) => {
       await s.drawn("Circle", 0, 0, 4, 0);
       await done("Cut in");
       await s.set("Radius", 3.02);
+      // beside the motor first, so that the hole and the pin are both in sight
+      await s.place("x", -160);
+      await s.place("y", 170);
+      await s.near(P.fan, 300);
       await s.join(P.fan, hole(3.02), P.spindle, pin(3));
       await s.place("z", 88);
       await s.set("Pin or shaft", "Fixed");
@@ -503,6 +507,7 @@ module.exports = ({ h, wait }) => {
   };
 };
 module.exports.page = "workshop-3d";
+module.exports.solid = true; // drawn by the graphics card
 module.exports.order =
   "start crankcase crank piston fire belt gears ram sums fan swing bolts vase plaque shapes looks run1 end".split(
     " "

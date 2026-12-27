@@ -1752,8 +1752,24 @@ const Page = (() => {
     }
     // it hangs on something already: all of that gives way together
     const go = Machine.settle(doc, a.p.id, a.f, b.p.id, b.f);
-    if (!go)
-      return toast("They cannot reach each other the way they are joined.");
+    if (!go) {
+      // what only lies on something was fixed to it by itself: it is picked up from there
+      const its = (p) => doc.joints.filter((j) => [j.a, j.b].includes(p.id)),
+        lies = (p) => !p.fixed && its(p).every((j) => j.kind === "weld");
+      for (const [x, y] of [[a, b], [b, a]]) // prettier-ignore
+        if (lies(x.p) && its(x.p).length) {
+          moved([x.p.id], Machine.meet(x.f, y.f));
+          sel = [x.p.id];
+          return rejoin([x.p.id]);
+        }
+      const mine = its(a.p);
+      const holds = mine
+        .filter((j) => j.kind !== "weld")
+        .map((j) => `${part(j.a === a.p.id ? j.b : j.a).name} (${Machine.JOINTS[j.kind].toLowerCase()})`); // prettier-ignore
+      return toast(
+        `They cannot reach each other: ${a.p.name} is held by ${holds.join(", ") || "what it is fixed to"}.`
+      );
+    }
     const to = (id) => go.get(id) ?? Mat.id();
     commit({
       ...doc,
@@ -2374,6 +2390,8 @@ A joint: {kind:"weld"|"hinge"|"slide"|"both"|"ball"|"gears", a, b, o:[point], n:
     );
     const P = $("panel"),
       y = P.scrollTop;
+    // taken away while it is typed in, a field tells its value and all is drawn from within: first that
+    if (P.contains(document.activeElement)) document.activeElement.blur();
     P.replaceChildren();
     ({
       Part: partTab,
@@ -2696,6 +2714,7 @@ A joint: {kind:"weld"|"hinge"|"slide"|"both"|"ball"|"gears", a, b, o:[point], n:
   );
   past = [];
   draw();
+  view.addEventListener("webglcontextrestored", () => (before = [])); // drawn again
   if (!film) requestAnimationFrame(tick);
   return {
     pace: 1,

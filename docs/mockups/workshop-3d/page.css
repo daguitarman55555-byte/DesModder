@@ -75,7 +75,7 @@ aside {
 #panel {
   flex: 1;
   overflow: auto;
-  padding: 10px 12px 30px;
+  padding: 10px 12px 56px;
 }
 #tabs {
   display: flex;

@@ -803,8 +803,9 @@ const Ease = (() => {
   /** the circuit's part under the pointer, the one that a press would take */
   function under(e) {
     const m = toMath(e),
-      l = [...sheet().comps].reverse().filter((c) => inside(c, [m.x, m.y]));
-    return meantOf(l);
+      at = [m.x, m.y],
+      l = [...sheet().comps].reverse().filter((c) => inside(c, at));
+    return meantOf(Robots.touched(l, at));
   }
   calcHost.addEventListener(
     "dblclick",
@@ -1096,6 +1097,8 @@ const Ease = (() => {
   window.addEventListener(
     "keydown",
     (e) => {
+      // a part hangs on the pointer: Esc puts that back, and nothing else
+      if (e.key === "Escape" && document.querySelector(".inhand")) return;
       if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || ropeDraft) {
         // in a box where nothing was typed yet, Undo is still the page's
         const el = e.target,
@@ -1165,7 +1168,7 @@ const Ease = (() => {
           c.x = on(c.x + arrow[0] * s);
           c.y = on(c.y + arrow[1] * s);
         }
-        if (l.some(Frames.has)) Frames.wire(l.some((c) => c.type !== "slope"));
+        if (l.some(Frames.has)) Frames.wire(l.some((c) => !Frames.deck(c)));
         ckt.trees = null;
         if (Many.machines().length) Move.nudge(arrow[0] * s, arrow[1] * s);
       } else if (

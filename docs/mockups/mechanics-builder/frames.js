@@ -86,6 +86,19 @@ const Frames = (() => {
         w: num("length", "m", 4, 0.01),
         deg: num("tilt", "°", 0, -180),
         mu: num("friction", "", 0.4, 0, 10),
+        grip: num("push it takes to shift it", "kN", 10, 0, 1e6),
+        m: num("mass", "kg", 200, 1),
+      },
+    },
+    wall: {
+      name: "Wall",
+      props: {
+        w: num("length", "m", 3, 0.01),
+        deg: num("tilt", "°", 90, -180),
+        thick: num("thickness", "cm", 10, 0.1),
+        mu: num("friction", "", 0.4, 0, 10),
+        grip: num("push it takes to shift it", "kN", 10, 0, 1e6),
+        m: num("mass", "kg", 200, 1),
       },
     },
     jelly: {
@@ -111,6 +124,8 @@ const Frames = (() => {
     ]),
     STUFFED = new Set(["link", "beam", "cord", "actuator", "crank"]);
   const has = (c) => c.type in TYPES;
+  /** a floor has one side, a wall two; both hold still unless something shifts them */
+  const deck = (c) => c.type === "slope" || c.type === "wall";
   const solid = (c) => {
     const p = c.props,
       own = p.mat === "bond" && bondStuff();
@@ -138,7 +153,7 @@ const Frames = (() => {
 
   // ---------------------------------------------------------------- from drawing to bodies
   const net = { bodies: [], at: new Map(), of: new Map(), floors: [], ms: 0 };
-  let hand = null;
+  let hand = null; // what is held: [{ body, i, x, y, carry, floor, dx, dy }]
   const joints = () => ckt.comps.filter((c) => c.type === "joint");
   const ends = (c) => [byIdC(c.a), byIdC(c.b)];
   const byIdC = (id) => ckt.comps.find((c) => c.id === id);
@@ -170,6 +185,7 @@ const Frames = (() => {
       ckt.comps = ckt.comps.filter((c) => !gone.has(c));
     }
     net.floors = [];
+    net.decks = [];
     const nodes = [],
       sticks = [],
       bends = [],
@@ -415,21 +431,137 @@ const Frames = (() => {
     }
     net.motors = net.bodies.some((B) => B.sticks.some((s) => s.spin?.motor));
     for (const c of live)
-      if (c.type === "slope") {
-        const a = (c.props.deg * Math.PI) / 180,
-          [nx, ny] = [-Math.sin(a), Math.cos(a)],
-          s = Math.cos(a) * c.x + Math.sin(a) * c.y;
-        net.floors.push({
-          nx,
-          ny,
-          d: nx * c.x + ny * c.y,
-          mu: c.props.mu,
-          lo: s - c.props.w / 2,
-          hi: s + c.props.w / 2,
-          thick: 0.25,
-        });
+      if (deck(c)) {
+        const T = (c.S ??= {}),
+          // where it has got to, how fast, and what pushed it since
+          S = (T.go ??= {});
+        if (fresh || !S.at) Object.assign(S, { at: [0, 0], v: [0, 0], J: [0, 0], m: 0 }); // prettier-ignore
+        const D = { c, own: S, on: [], sides: [] },
+          face = (side, thick) => ({ own: S, c, side, thick, on: D.on });
+        if (c.type === "slope") D.sides.push(face(1, 0.25));
+        else for (const s of [1, -1]) D.sides.push(face(s, c.props.thick / 200)); // prettier-ignore
+        net.decks.push(D);
+        net.floors.push(...D.sides);
+        D.sides.forEach(lay);
+        const F = D.sides[0];
+        // a joint that is held, on a floor, is held by that floor
+        for (const j of live) {
+          if (j.type !== "joint" || j.props.hold !== "pin") continue;
+          const q = net.at.get(j.id),
+            [x, y] = place(j.id),
+            up = F.nx * x + F.ny * y - F.d,
+            along = F.ny * x - F.nx * y;
+          if (
+            up < 0.15 &&
+            up > -0.3 - (F.half ?? 0) &&
+            along > F.lo &&
+            along < F.hi
+          )
+            D.on.push(q);
+        }
       }
-    if (hand) hand = null;
+    // a hand keeps hold of what it has, also when something breaks meanwhile
+    hand = hand?.filter((o) => {
+      if (o.floor) return net.decks.some((F) => F.c === o.floor);
+      const q = net.at.get(o.key);
+      if (!q) return false;
+      const node = q.body.nodes[q.i];
+      Object.assign(o, q, { carry: node.hold === 2 ? node : null });
+      if (o.carry) node.to = [o.x, o.y];
+      return true;
+    });
+    if (!hand?.length) hand = null;
+  }
+  /** a floor where it has got to: from where it was put, by what has pushed it or carried it since */
+  const spot = (c) => [
+    c.x + (c.S?.go?.at[0] ?? 0),
+    c.y + (c.S?.go?.at[1] ?? 0),
+  ];
+  function lay(F) {
+    const { c, own: S } = F,
+      a = (c.props.deg * Math.PI) / 180 + (F.side < 0 ? Math.PI : 0),
+      [nx, ny] = [-Math.sin(a), Math.cos(a)],
+      [x, y] = spot(c),
+      s = ny * x - nx * y;
+    F.nx = nx;
+    F.ny = ny;
+    F.half = c.type === "wall" ? c.props.thick / 200 : 0;
+    F.d = nx * x + ny * y + F.half;
+    F.mu = c.props.mu;
+    F.lo = s - c.props.w / 2;
+    F.hi = s + c.props.w / 2;
+    F.vn = nx * S.v[0] + ny * S.v[1];
+    F.vt = -ny * S.v[0] + nx * S.v[1];
+  }
+  /**
+   * Floors that float hold still, as a clamp does: only what pushes harder than their grip shifts them, and
+   * then the grip rubs all the way. A hand moves them as it likes. What is fastened on goes along. The bars
+   * that push are stiff, so how far it gives in a step is found together with how much that relieves them.
+   */
+  function shift(dt) {
+    for (const F of net.decks) {
+      const { c, own: S } = F,
+        held = hand?.find((o) => o.floor === c),
+        M = c.props.m;
+      let [fx, fy] = [S.J[0] / dt, S.J[1] / dt],
+        more = M + S.m / dt,
+        k = 0;
+      S.J[0] = S.J[1] = S.m = 0;
+      const p = Robots.pushOn(c);
+      fx += p[0];
+      fy += p[1];
+      more += p[2];
+      for (const { body: B, i } of F.on) {
+        if (!B.t) continue;
+        const r = B.support(i, g);
+        fx -= r[0];
+        fy -= r[1];
+        // what else holds it does not give; what stands on this floor alone is only so much more to move
+        if (
+          B.nodes.some(
+            (n, j) => n.hold && !F.on.some((q) => q.body === B && q.i === j)
+          )
+        ) {
+          for (const s of B.sticks) if (s.a === i || s.b === i) k += s.k;
+        } else
+          more +=
+            B.mass.reduce((a, b) => a + b, 0) /
+            F.on.filter((q) => q.body === B).length;
+      }
+      S.push = [fx, fy];
+      const was = S.v;
+      if (held) {
+        const at = spot(c),
+          [X, Y] = [held.x - at[0], held.y - at[1]],
+          far = Math.hypot(X, Y) || 1e-9,
+          // no faster than it can be stopped again on the way, and never with a jerk
+          speed = Math.min(4, 14 * far, Math.sqrt(40 * far)),
+          [ax, ay] = [(X / far) * speed - was[0], (Y / far) * speed - was[1]],
+          q = Math.min(1, 25 * dt, (40 * dt) / (Math.hypot(ax, ay) || 1e-9));
+        S.v = [was[0] + q * ax, was[1] + q * ay];
+      } else {
+        const px = M * was[0] + dt * fx,
+          py = M * was[1] + dt * fy,
+          P = Math.hypot(px, py),
+          left = P - 1000 * c.props.grip * dt;
+        S.v = left > 0 && P > 0 ? [px, py].map((v) => ((v / P) * left) / (more + k * dt * dt)) : [0, 0]; // prettier-ignore
+      }
+      S.at = S.at.map((x, i) => x + (dt * (was[i] + S.v[i])) / 2);
+      lay(F);
+      const moves = S.v[0] || S.v[1];
+      for (const { body: B, i } of F.on) {
+        const node = B.nodes[i];
+        if (node.to) node.rel = null;
+        node.rel ??= [0, 1].map((q) => B.x1[2 * i + q] - S.at[q] + (dt * (was[q] + S.v[q])) / 2); // prettier-ignore
+        const T = (B.owe ?? 0) + dt,
+          mean = [0, 1].map((q) => (node.rel[q] + S.at[q] - B.x1[2 * i + q]) / T), // prettier-ignore
+          acc = [0, 1].map((q) => (S.v[q] - was[q]) / T);
+        node.vel = moves || node.vel ? [...mean.map((u, q) => u - (acc[q] * T) / 2), ...acc, B.t] : null; // prettier-ignore
+        if (moves) B.calm = 0;
+        else if (node.vel && Math.hypot(...mean, ...acc) < 1e-9)
+          node.vel = null;
+      }
+    }
   }
   /**
    * Where n links of length l hang at rest between A and B. Every link leans along the
@@ -613,7 +745,7 @@ const Frames = (() => {
       at: Meet.fluidAt(),
       floors,
       pools: Meet.vessels(),
-      pull: hand?.carry ? null : hand,
+      pull: hand?.filter((o) => o.body && !o.carry),
     };
   }
   /** how much each tub's liquid is pushed aside by bars and blocks, m³ (meet.js) */
@@ -628,6 +760,7 @@ const Frames = (() => {
   }
   function step(dt) {
     net.shared = []; // of a block that was deleted, too
+    if (net.decks.length && dt > 0) shift(dt);
     if (!net.bodies.length) return displace(Meet.vessels());
     const t0 = performance.now(),
       W = world();
@@ -648,7 +781,7 @@ const Frames = (() => {
     }
     const rests = (B) => {
       if ((B.driven ??= B.sticks.some((s) => s.beat || s.spin))) return false;
-      if (hand?.body === B || B.nodes.some((q) => q.to))
+      if (hand?.some((o) => o.body === B) || B.nodes.some((q) => q.to))
         return (B.calm = 0) > 0;
       // where something flows or is wet, it can be moved again at any time
       if (W.at && B.nodes.some((_, i) => W.at(B.x1[2 * i], B.x1[2 * i + 1])))
@@ -687,7 +820,7 @@ const Frames = (() => {
         n = Math.max(1, Math.ceil(due * 240 - 1e-9)),
         h = due / n;
       for (let i = 0; i < n && !cut && up.length; i++) {
-        due = Math.max(0, due - h);
+        W.late = due = Math.max(0, due - h);
         push(soft);
         for (const B of on) B.ext = null; // last step's pushes are not this one's
         lean(on, soft, up, h, W);
@@ -724,7 +857,7 @@ const Frames = (() => {
           cut = true;
           break;
         }
-        B.owe = Math.max(0, B.owe - due / n);
+        W.late = B.owe = Math.max(0, B.owe - due / n);
         if (!B.step(due / n, W)) B.bad = true;
         Scope.inner("frame", B.owe - ahead, B);
       }
@@ -1292,6 +1425,7 @@ const Frames = (() => {
   }
   function reset() {
     hand = null;
+    for (const c of ckt.comps) if (deck(c)) c.S = undefined;
     wire(true);
   }
   /** where a part is now */
@@ -1317,6 +1451,12 @@ const Frames = (() => {
   // ---------------------------------------------------------------- by hand
   function box(c) {
     if (c.type === "slope") return [c.props.w / 2 / ckt.u, 0.6];
+    if (c.type === "wall") {
+      const a = (c.props.deg * Math.PI) / 180,
+        [co, si] = [Math.abs(Math.cos(a)), Math.abs(Math.sin(a))],
+        [l, t] = [c.props.w / 2 / ckt.u, c.props.thick / 200 / ckt.u];
+      return [co * l + si * t, si * l + co * t].map((v) => Math.max(v, 0.6));
+    }
     if (c.type === "jelly")
       return [c.props.w / 2 / ckt.u, c.props.h / 2 / ckt.u];
     if (c.type === "joint") return [0.6, 0.6];
@@ -1346,11 +1486,13 @@ const Frames = (() => {
         Math.max(11 * tol, c.props.m > 0 ? ballR(c) : 0)
       );
     }
-    if (c.type === "slope") {
-      const a = (c.props.deg * Math.PI) / 180,
+    if (deck(c)) {
+      const [X, Y] = spot(c),
+        a = (c.props.deg * Math.PI) / 180,
         u = [(Math.cos(a) * c.props.w) / 2, (Math.sin(a) * c.props.w) / 2];
       return (
-        toSeg(at, [c.x - u[0], c.y - u[1]], [c.x + u[0], c.y + u[1]]) < 9 * tol
+        toSeg(at, [X - u[0], Y - u[1]], [X + u[0], Y + u[1]]) <
+        Math.max(9 * tol, (c.props.thick ?? 0) / 200)
       );
     }
     if (c.type === "jelly") {
@@ -1398,8 +1540,24 @@ const Frames = (() => {
     return Math.hypot(X - p[0], Y - p[1]) < 13 ? p[2] : null;
   }
   /** a pull while time runs: a spring from the pointer to the joint, or to the nearest speck */
-  function grab(c, m) {
-    if (c.type === "slope") return false;
+  function grab(c, m, list = [c]) {
+    const all = [];
+    for (const one of list) {
+      const o = take(one, m);
+      if (!o || all.some((p) => p.body && p.body === o.body && p.i === o.i))
+        continue;
+      // several keep their places to each other
+      const [x, y] = o.floor ? spot(one) : [o.body.x1[2 * o.i], o.body.x1[2 * o.i + 1]]; // prettier-ignore
+      [o.dx, o.dy] = o.floor || list.length > 1 ? [x - m.x, y - m.y] : [0, 0];
+      all.push(o);
+    }
+    if (!all.length) return false;
+    hand = all;
+    pull(m);
+    return true;
+  }
+  function take(c, m) {
+    if (deck(c)) return { floor: c };
     let o = net.at.get(c.id);
     if (c.type !== "joint") {
       let bd = Infinity;
@@ -1413,19 +1571,22 @@ const Frames = (() => {
         if (d < bd) [bd, o] = [d, q];
       }
     }
-    if (!o) return false;
+    if (!o) return null;
     const node = o.body.nodes[o.i];
-    hand = { body: o.body, i: o.i };
-    if (node.hold === 2) hand.carry = node;
-    pull(m);
-    return true;
+    const key = [...net.at].find(
+      ([, q]) => q.body === o.body && q.i === o.i
+    )[0];
+    return { key, body: o.body, i: o.i, carry: node.hold === 2 ? node : null };
   }
   function pull(m) {
-    if (hand?.carry) hand.carry.to = [m.x, m.y];
-    else if (hand) Object.assign(hand, { x: m.x, y: m.y });
+    for (const o of hand ?? []) {
+      o.x = m.x + o.dx;
+      o.y = m.y + o.dy;
+      if (o.carry) o.carry.to = [o.x, o.y];
+    }
   }
   function letGo() {
-    if (hand?.carry) hand.carry.to = null;
+    for (const o of hand ?? []) if (o.carry) o.carry.to = null;
     hand = null;
   }
   /** two joints become one */
@@ -1634,6 +1795,27 @@ const Frames = (() => {
     pts.push([a[0] + 0.88 * L * i, a[1] + 0.88 * L * j], b);
     lines(o, pts, colour, 1.8);
   }
+  /** which way a support stands off a joint: down, or where no bar runs through it */
+  function clearOf(c, m) {
+    const [X, Y] = m.px(...now(c)),
+      ways = [];
+    for (const s of ckt.comps)
+      if (STICK.has(s.type) && (s.a === c.id || s.b === c.id)) {
+        const l = path(s).map((q) => m.px(...q));
+        if (l.length < 2) continue;
+        const [x, y] = s.a === c.id ? l[1] : l.at(-2);
+        ways.push(Math.atan2(y - Y, x - X));
+      }
+    let best = 0,
+      most = -1;
+    // down, up, right, left: turned from down, as the canvas turns
+    for (const turn of [0, Math.PI, -Math.PI / 2, Math.PI / 2]) {
+      const d = Math.min(3, ...ways.map((a) => Math.abs(Math.atan2(Math.sin(a - turn - Math.PI / 2), Math.cos(a - turn - Math.PI / 2))))); // prettier-ignore
+      if (d > 0.9) return turn;
+      if (d > most + 0.05) [most, best] = [d, turn];
+    }
+    return best;
+  }
   function drawJoint(m, c) {
     const o = octx,
       [X, Y] = m.px(...now(c)),
@@ -1654,11 +1836,28 @@ const Frames = (() => {
       o.strokeStyle = on ? SEL : INK;
       o.lineWidth = 1.8;
     }
-    if (p.hold) {
+    const floor =
+      p.hold === "pin" &&
+      net.floors.find((F) => F.on.includes(net.at.get(c.id)));
+    if (floor) {
+      // bolted to a floor: its foot lies on it
+      o.save();
+      o.translate(X, Y);
+      o.rotate((-floor.c.props.deg * Math.PI) / 180);
+      o.fillStyle = "#fff";
+      for (const [x, y, w, h] of [
+        [-14, 0, 28, 5],
+        [-7, -9, 14, 9],
+      ]) {
+        o.fillRect(x, y - 2, w, h);
+        o.strokeRect(x, y - 2, w, h);
+      }
+      o.restore();
+    } else if (p.hold) {
       const slide = p.hold === "slide";
       o.save();
       o.translate(X, Y);
-      o.rotate(slide ? -((p.ang ?? 0) * Math.PI) / 180 : 0);
+      o.rotate(slide ? -((p.ang ?? 0) * Math.PI) / 180 : clearOf(c, m));
       o.fillStyle = "#fff";
       o.beginPath();
       o.moveTo(0, 0);
@@ -1747,12 +1946,38 @@ const Frames = (() => {
     o.lineWidth = 2;
     o.stroke();
   }
+  const WALLS = { steel: "#c3cad3", glass: "#d5e9ee", concrete: "#d3cfc6", oak: "#e2c9a3" }; // prettier-ignore
+  function drawWall(m, c) {
+    const o = octx,
+      [X, Y] = m.px(...spot(c)),
+      l = c.props.w * m.scale,
+      t = Math.max(3, (c.props.thick / 100) * m.scale);
+    o.save();
+    o.translate(X, Y);
+    o.rotate((-c.props.deg * Math.PI) / 180);
+    o.fillStyle = WALLS[c.props.mat] ?? WALLS.steel;
+    o.strokeStyle = ckt.sel.has(c.id) ? SEL : "#6b7683";
+    o.lineWidth = ckt.sel.has(c.id) ? 2 : 1.2;
+    o.beginPath();
+    o.roundRect(-l / 2, -t / 2, l, t, Math.min(3, t / 3));
+    o.fill();
+    o.stroke();
+    if (c.props.mat === "glass" && t > 5) {
+      o.strokeStyle = "rgba(255,255,255,0.8)";
+      o.beginPath();
+      o.moveTo(-l / 2 + 4, -t / 4);
+      o.lineTo(l / 2 - 4, -t / 4);
+      o.stroke();
+    }
+    o.restore();
+  }
   function drawSlope(m, c) {
     const o = octx,
       a = (c.props.deg * Math.PI) / 180,
       h = c.props.w / 2,
-      A = m.px(c.x - h * Math.cos(a), c.y - h * Math.sin(a)),
-      B = m.px(c.x + h * Math.cos(a), c.y + h * Math.sin(a)),
+      [x, y] = spot(c),
+      A = m.px(x - h * Math.cos(a), y - h * Math.sin(a)),
+      B = m.px(x + h * Math.cos(a), y + h * Math.sin(a)),
       L = Math.hypot(B[0] - A[0], B[1] - A[1]),
       [i, j] = [(B[0] - A[0]) / L, (B[1] - A[1]) / L];
     o.strokeStyle = ckt.sel.has(c.id) ? SEL : INK;
@@ -1866,19 +2091,15 @@ const Frames = (() => {
     drawSwing(m);
     if (ckt.path.length) return;
     for (const c of ckt.comps) if (c.type === "slope") drawSlope(m, c);
+    for (const c of ckt.comps) if (c.type === "wall") drawWall(m, c);
     for (const c of ckt.comps) if (c.type === "jelly") drawJelly(m, c);
     for (const c of ckt.comps) if (STICK.has(c.type)) drawStick(m, c);
     for (const c of ckt.comps) if (c.type === "joint") drawJoint(m, c);
     if (layers.forces) drawSupports(m);
-    if (hand && !hand.carry) {
-      const { body: B, i } = hand;
+    for (const { body: B, i, carry, x, y } of hand ?? []) {
+      if (!B || carry) continue;
       octx.setLineDash([4, 4]);
-      lines(
-        octx,
-        [m.px(B.x1[2 * i], B.x1[2 * i + 1]), m.px(hand.x, hand.y)],
-        SEL,
-        1.6
-      );
+      lines(octx, [m.px(B.x1[2 * i], B.x1[2 * i + 1]), m.px(x, y)], SEL, 1.6);
       octx.setLineDash([]);
     }
     const p = plusAt();
@@ -1976,7 +2197,27 @@ const Frames = (() => {
       tick("can break", "safe", true);
     }
     if (c.type === "jelly") tick("top edge held", "held");
-    if (c.type === "slope") return;
+    if (c.type === "wall") {
+      const line = document.createElement("label"),
+        pick = document.createElement("select");
+      line.className = "vrow";
+      for (const [k, t] of [
+        ["steel", "steel: no light or electric field comes through"],
+        ["glass", "glass: both come through"],
+        ["concrete", "concrete"],
+        ["oak", "wood"],
+      ])
+        pick.append(new Option(t, k));
+      pick.value = c.props.mat ?? "steel";
+      pick.onchange = () => {
+        remember();
+        c.props.mat = pick.value;
+        renderPanel();
+      };
+      line.append("made of ", pick);
+      box.append(line);
+    }
+    if (deck(c)) return;
     button(box, "Its own tones", () => {
       const B = bodyOf(c);
       if (!B) return;
@@ -2088,7 +2329,7 @@ const Frames = (() => {
     if (!has(c)) return;
     const S = c.S ?? {},
       B = bodyOf(c);
-    if (c.type === "slope") return;
+    if (deck(c)) return;
     if (c.type === "joint" && B) {
       const { i } = net.at.get(c.id),
         v = Math.hypot(B.v[2 * i], B.v[2 * i + 1]);
@@ -2190,7 +2431,21 @@ const Frames = (() => {
       if (STICK.has(c.type)) for (const e of ends(c)) if (e) all.add(e);
     // what stands in a vacuum chamber goes with it
     for (const c of list)
-      if (Vacuum.has(c)) for (const x of Vacuum.contents(c)) all.add(x);
+      if (Vacuum.has(c)) {
+        for (const x of Vacuum.contents(c)) all.add(x);
+        for (const x of Vacuum.wallsOf(c) ?? [])
+          if (ckt.comps.includes(x)) all.add(x);
+      }
+    // and so does the space, when all of its walls go
+    for (const c of ckt.comps)
+      if (
+        Vacuum.has(c) &&
+        !all.has(c) &&
+        Vacuum.wallsOf(c)?.every((x) => all.has(x))
+      ) {
+        all.add(c);
+        for (const x of Vacuum.contents(c)) all.add(x);
+      }
     return [...all].filter((c) => !STICK.has(c.type));
   };
   const cranks = () =>
@@ -2201,6 +2456,9 @@ const Frames = (() => {
     motion,
     bodyOf,
     TYPES,
+    deck,
+    spot,
+    path,
     STICK,
     STOCK,
     net,
@@ -2303,6 +2561,7 @@ for (const [k, v] of Object.entries(Frames.TYPES)) {
     fspring: [
       ["Hooke's law, with damping", R`N=k\left(\ell-L\right)+c\dot{\ell}`],
     ],
+    wall: [],
     slope: [
       ["Contact and friction (Coulomb)", R`N\ge0,\qquad\left|F\right|\le\mu N`],
     ],
@@ -2328,6 +2587,7 @@ Object.assign(CKT_HELP, {
   actuator: "Its length goes to and fro by itself, as strongly as it must.",
   crank:
     "The motor at its held joint turns it. A motor of a circuit can turn it instead: choose this crank there.",
+  wall: "Solid on both sides. Walls, floors and bars that close all round make a space: click in it to take its air out, or to cool it.",
   slope: "Joints and soft blocks rest on it, slide and rub.",
   jelly: "Rubber-like: squeeze it, drop it, hang it by its top edge.",
 });
@@ -2369,6 +2629,9 @@ Object.assign(SYM, {
     line(c, 0, 0, 0.65, 0.65);
     c.moveTo(0.2, 0);
     c.arc(0, 0, 0.2, 0, 7);
+  },
+  wall(c) {
+    c.rect(-0.3, -1.3, 0.6, 2.6);
   },
   slope(c) {
     line(c, -1.5, -0.7, 1.5, 0.6);

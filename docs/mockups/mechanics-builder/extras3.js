@@ -90,8 +90,10 @@ function fieldForces(b, r, v, list) {
     };
     const [ex, ey] = Efield(others, r[0], r[1]);
     let F = [c.props.q * ex, c.props.q * ey];
-    for (const u of src.unifB)
-      F = [F[0] + c.props.q * v[1] * u.Bz, F[1] - c.props.q * v[0] * u.Bz];
+    for (const u of src.unifB) {
+      const Bz = Fields.even(u, r[0], r[1])[2];
+      F = [F[0] + c.props.q * v[1] * Bz, F[1] - c.props.q * v[0] * Bz];
+    }
     list.push({
       kind: "field",
       label: `q${sub(sys.number.get(c.id))}(E + v×B)`,

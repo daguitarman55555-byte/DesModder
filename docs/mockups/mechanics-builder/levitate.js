@@ -433,13 +433,7 @@ function drawLev(c, X, Y, k) {
   }
   if (layers.B) {
     const px = B.lines.map((L) => L.map(([x, z, f]) => [...at(x, z), f]));
-    o.strokeStyle = "rgba(44,90,160,0.45)";
-    o.lineWidth = 1;
-    o.beginPath();
-    for (const L of px)
-      L.forEach((p, i) => o[i ? "lineTo" : "moveTo"](p[0], p[1]));
-    o.stroke();
-    flowDots(o, px, "44,90,160", 1.5, 34);
+    arrowsAlong(o, px, "44,90,160", 0.9, 2.2);
   }
   drawFloater(o, B, c, at(s[0], s[2]), q, up);
   if (W.hand) {
@@ -822,29 +816,26 @@ Object.assign(SYM, {
 });
 
 // ---------------------------------------------------------------- presets
-CIRCUIT_PRESETS["Every kind of magnetic levitation"] = () => {
+CIRCUIT_PRESETS["Four ways to hold a magnet up"] = () => {
   drawing(
     [
-      ["a", "levsuper", -15, 6.5, {}],
-      ["b", "levsuper", 0, 6.5, { flip: 1 }],
-      ["c", "levdia", 15, 6.5, {}],
-      ["d", "levsheet", -15, -6.5, {}],
-      ["e", "levservo", 0, -6.5, {}],
-      ["f", "levtop", 15, -6.5, {}],
+      ["c", "levdia", -8, 6.5, {}],
+      ["d", "levsheet", 8, 6.5, {}],
+      ["e", "levservo", -8, -6.5, {}],
+      ["f", "levtop", 8, -6.5, {}],
     ],
     []
   );
   presetNote = {
-    title: "Every kind of magnetic levitation",
-    html: `Fixed magnets alone cannot hold a magnet still in the air (Earnshaw, 1842). These are the ways round that. Pull any of the magnets and let go.
-      <ul><li><b>Quantum locking:</b> flux lines pinned in a superconductor hold the magnet in place, above or below.</li>
-      <li><b>Diamagnetic:</b> graphite pushes any field away, a little.</li>
+    title: "Four ways to hold a magnet up",
+    html: `Fixed magnets alone cannot hold a magnet still in the air (Earnshaw, 1842). These are four ways round that; the fifth, a superconductor, is the example Quantum locking. Pull any of the magnets and let go.
+      <ul><li><b>Diamagnetic:</b> graphite pushes any field away, a little.</li>
       <li><b>Eddy currents:</b> copper moving under a magnet pushes it up and drags it along. Maglev trains use this.</li>
       <li><b>Servo:</b> a coil corrects its current all the time.</li>
       <li><b>Spin:</b> a top keeps upright, between about 18 and 40 turns a second.</li></ul>
       Each bench is a few centimetres wide, drawn larger. Click one for its equations.`,
   };
-  return [-5.8, 5.8, -3.3, 3.3];
+  return [-4.4, 4.4, -3.3, 3.3];
 };
 CIRCUIT_PRESETS["A circuit that holds a magnet up"] = () => {
   drawing(
@@ -876,17 +867,21 @@ CIRCUIT_PRESETS["A circuit that holds a magnet up"] = () => {
   return [-5.2, 4.4, -2.2, 3.4];
 };
 CIRCUIT_PRESETS["Quantum locking"] = () => {
-  drawing(
-    [
-      ["a", "levsuper", -7.5, 0, { pin: 0 }],
-      ["b", "levsuper", 7.5, 0, {}],
-    ],
-    []
-  );
+  // nothing but blocks: walls make the room, its cold makes the ceramic superconduct
+  Spaces.box(0, 0.8, 2.8, 1.6);
+  addComp("crate", 0, 0.1, { w: 0.7, h: 0.1, deep: 0.7, mat: "ybco" });
+  addComp("crate", 0, 0.21, { w: 0.1, h: 0.12, deep: 0.1, mat: "oak" }); // prettier-ignore
+  addComp("crate", 0, 0.305, { w: 0.2, h: 0.07, deep: 0.2, mat: "ndfeb" });
+  addComp("vacuum", 0, 1.2, { P: 101325, free: true, cool: 77 });
+  Frames.wire();
+  layers.B = true;
   presetNote = {
     title: "Quantum locking",
-    html: `Left, a superconductor that lets no field in: it pushes the magnet up but does not hold it, so it stays wherever you slide it. Right, one that was cooled with the magnet in place: the flux that ran through it is caught, and the magnet stays where it was.
-      Click the right bench, raise its temperature above 92 K, move the magnet, and lower it again: it locks at the new place.`,
+    html: `A closed room at 77 K. In it: a plate of YBCO ceramic, a block of wood, and a neodymium magnet on top. Nothing here is told to float.
+      <ul><li>Wait until the plate frosts over: below 92 K it superconducts, and the magnet's field is caught where it runs through it.</li>
+      <li>Click the block of wood and press Delete. The magnet stays where it is.</li>
+      <li>Drag the plate, or tilt it: the magnet comes along.</li>
+      <li>Click the empty room and stop cooling it. Above 92 K the plate lets go, and the magnet falls.</li></ul>`,
   };
-  return [-4, 4, -2.2, 2.2];
+  return [-1.7, 1.7, -0.25, 1.8];
 };

@@ -7,18 +7,52 @@ const Fields = (() => {
   const KE = 8.9875517923e9, // N·m²/C², as in program.ts
     CORE2 = 0.05 ** 2; // m²: a source is not a point, here or in the motion
   /**
+   * [Ex, Ey, Bz] of plates or a coil, u: {x0, x1, y0, y1, Ex, Ey, Bz}. Even in the box; outside, the
+   * potential is that at the nearest edge, less by 1/(1 + d²/L²), d away and L half the gap: far off
+   * E dies as 1/d³, as a dipole's does. The same as edgeTerms in program.ts.
+   */
+  function even({ x0, x1, y0, y1, Ex = 0, Ey = 0, Bz = 0 }, x, y) {
+    const past = (v, a, b) => (v < a ? v - a : v > b ? v - b : 0),
+      dx = past(x, x0, x1),
+      dy = past(y, y0, y1);
+    if (!dx && !dy) return [Ex, Ey, Bz];
+    const L = Math.abs(Ex) > Math.abs(Ey) ? (x1 - x0) / 2 : (y1 - y0) / 2,
+      k = 1 / (1 + (dx * dx + dy * dy) / (L * L)),
+      phi = -Ex * (x - dx - (x0 + x1) / 2) - Ey * (y - dy - (y0 + y1) / 2),
+      dk = (-2 * k * k) / (L * L);
+    return [
+      (dx ? 0 : Ex * k) - phi * dk * dx,
+      (dy ? 0 : Ey * k) - phi * dk * dy,
+      Bz * k * Math.sqrt(k),
+    ];
+  }
+  /**
    * charges: [x, y, q] · magnets: {r: [x, y], m: [mx, my]} · even: [Ex, Ey, Bz], the same everywhere.
+   * boxes: plates and coils whose even field fills a box and dies outside it.
    * coils: a function that gives their [Bx, By] at a place; ends: [x, y, m], magnets that stand upright
    * in the page, seen end-on.
    * Gives [Ex, Ey, Bx, By, Bz]; magnets and coils lie in the plane, so theirs has no part out of it.
    */
   function sum(
-    { charges = [], magnets = [], ends = [], even = [0, 0, 0], coils },
+    {
+      charges = [],
+      magnets = [],
+      ends = [],
+      even: same = [0, 0, 0],
+      boxes = [],
+      coils,
+    },
     x,
     y
   ) {
-    let [Ex, Ey, Bz] = even,
+    let [Ex, Ey, Bz] = same,
       [Bx, By] = coils?.(x, y) ?? [0, 0];
+    for (const u of boxes) {
+      const [a, b, c] = even(u, x, y);
+      Ex += a;
+      Ey += b;
+      Bz += c;
+    }
     for (const [a, b, c] of charges) {
       const dx = x - a,
         dy = y - b,
@@ -44,18 +78,15 @@ const Fields = (() => {
   }
   /** bobs that are magnets by themselves, magnet pairs, and what they make of iron */
   const magnetsNow = () =>
-      N.n ? fieldSources().dip.map(({ r, m }) => ({ r, m })) : [],
+      (N.n ? fieldSources().dip : Locking.dips()).map(({ r, m }) => ({ r, m })),
     coilsNow = () =>
       CoilFields.coils.some((K) => K.c.S.y) ? CoilFields.at : null;
   /** what there is on the sheet now to make a field; `but`: a part that is left out, for what it feels itself */
   function sources(but) {
-    const even = [0, 0, 0],
+    const boxes = [],
       charges = [];
     for (const p of parts)
-      if (p.type === "efield") {
-        even[0] += p.props.Ex;
-        even[1] += p.props.Ey;
-      } else if (p.type === "bfield") even[2] += p.props.Bz;
+      if (p.type === "efield" || p.type === "bfield") boxes.push(p.props);
       else if (p.type === "charge") {
         const r = posOf(p.parent);
         if (r) charges.push([...r, p.props.q]);
@@ -65,7 +96,7 @@ const Fields = (() => {
     const more = Mutual.sources(but);
     return {
       charges: [...charges, ...more.charges, ...more.domes],
-      even,
+      boxes,
       magnets: [...magnetsNow(), ...more.magnets],
       ends: more.ends,
       coils: coilsNow(),
@@ -105,14 +136,15 @@ const Fields = (() => {
         ],
         ["dw", "depth under the surface", "m", () => depth(tank, y)]
       );
-    if (S.charges.length || S.even[0] || S.even[1])
+    if (S.charges.length || S.boxes.some((u) => u.Ex || u.Ey))
       out.push(
         ["E", "electric field", "V/m", at((v) => Math.hypot(v[0], v[1]))],
         ["Ex", "electric field x", "V/m", at((v) => v[0])],
         ["Ey", "electric field y", "V/m", at((v) => v[1])]
       );
     const lying = S.magnets.length || CoilFields.coils.length;
-    if (lying || S.even[2] || S.ends.length)
+    const upright = S.ends.length || S.boxes.some((u) => u.Bz);
+    if (lying || upright)
       out.push([
         "B",
         "magnetic field",
@@ -124,7 +156,7 @@ const Fields = (() => {
         ["Bx", "magnetic field x", "T", at((v) => v[2])],
         ["By", "magnetic field y", "T", at((v) => v[3])]
       );
-    if (S.even[2] || S.ends.length)
+    if (upright)
       out.push(["Bz", "magnetic field out of the page", "T", at((v) => v[4])]);
     const wind = () => {
       const [u, v] = Room.flow(x, y);
@@ -145,6 +177,6 @@ const Fields = (() => {
       [Bx, By, "#2c5aa0"],
     ].filter(([a, b]) => Math.hypot(a, b) > 0);
   }
-  return { sum, sources, offers, arrows };
+  return { sum, even, sources, offers, arrows };
 })();
 if (typeof module !== "undefined") module.exports = Fields;

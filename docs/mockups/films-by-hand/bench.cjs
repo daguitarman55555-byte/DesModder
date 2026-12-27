@@ -8,6 +8,7 @@ class Bench {
     this.h = h;
     this.page = h.page;
     this.said = [];
+    this.chose = []; // what was typed for, and what was taken
   }
   /** a place of the sheet, in metres, on the glass */
   async at(x, y) {
@@ -56,15 +57,61 @@ class Bench {
       k
     );
   }
+  /** is this place on the paper, with nothing in front of it? */
+  free([x, y]) {
+    return this.page.evaluate((x, y) => {
+      const e = document.elementFromPoint(x, y);
+      return !!e && calcHost.contains(e);
+    }, x, y); // prettier-ignore
+  }
   async wire(a, i, b, j) {
-    const p = await this.pin(a, i),
-      q = await this.pin(b, j);
-    await this.h.drag(...p, ...q, { size: 14, hold: 40 });
+    const count = () => this.page.evaluate(() => sheet().wires.length),
+      before = await count();
+    for (let tries = 0; ; tries++) {
+      const p = await this.pin(a, i),
+        q = await this.pin(b, j);
+      if (!(await this.free(p)) || !(await this.free(q)))
+        throw new Error(`a pin of ${a} or ${b} is out of sight`);
+      await this.h.drag(...p, ...q, { size: 14, hold: 40 });
+      if ((await count()) > before) return;
+      this.said.push(`no wire from ${a}.${i} to ${b}.${j}`);
+      if (tries) throw new Error(`no wire from ${a}.${i} to ${b}.${j}`);
+    }
+  }
+  /** takes a part from the shelf: its tab, its group if that is folded, the part, and the place it goes to */
+  async take(tab, name, x, y) {
+    const before = await this.ids(),
+      on = await this.page.evaluate((tab) => {
+        const b = [...document.querySelectorAll("#rtabs button")].find((b) => b.innerText.trim() === tab); // prettier-ignore
+        return b?.classList.contains("on") || b?.getAttribute("aria-selected") === "true"; // prettier-ignore
+      }, tab);
+    if (!on) await this.h.click(tab, { within: "#rtabs" });
+    for (let i = 0; i < 3; i++) {
+      const seen = await this.page.evaluate((name) => {
+        for (const e of document.querySelectorAll("[data-hand]"))
+          delete e.dataset.hand;
+        const all = [...document.querySelectorAll("#ribbon .part")].filter((t) => t.dataset.name === name || t.innerText.trim() === name), // prettier-ignore
+          there = all.find((t) => t.offsetWidth && t.getBoundingClientRect().width > 4), // prettier-ignore
+          e = there ?? all.map((t) => t.closest(".rg")?.querySelector(".fold")).find((f) => f?.offsetWidth); // prettier-ignore
+        if (!e) return null;
+        e.dataset.hand = "1";
+        return there ? "part" : "group";
+      }, name);
+      if (!seen) throw new Error(`${name} is not under ${tab}`);
+      await this.h.click('css=[data-hand="1"]');
+      await wait(120);
+      if (seen === "part") break;
+    }
+    await this.h.tap(...(await this.at(x, y)), { size: 20 });
+    await wait(150);
+    const now = await this.ids();
+    return now.filter((i) => !before.includes(i));
   }
   where(id) {
     return this.page.evaluate((id) => {
       const c = sheet().comps.find((c) => c.id === id),
-        q = c ? [c.x, c.y] : posOf(id),
+        b = c?.S?.tree?.bodies[0], // a loose thing is where it has got to
+        q = b ? [b.X, b.Y] : c ? [c.x, c.y] : posOf(id),
         r = calcHost.getBoundingClientRect(),
         p = calc.mathToPixels({ x: q[0], y: q[1] });
       return [p.x + r.left, p.y + r.top];
@@ -133,6 +180,9 @@ class Bench {
       if (!(await this.page.$(".pick-list")))
         throw new Error(`the list of ${label} stays shut`);
       await this.h.type(v);
+      const got = await this.page.evaluate(() => document.querySelector(".pick-list .on")?.textContent); // prettier-ignore
+      if (!got) throw new Error(`${v} is not in the list of ${label}`);
+      this.chose.push(`${v}: ${got}`);
     } else {
       await this.h.key("Control+a");
       await this.h.type(v);

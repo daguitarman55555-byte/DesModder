@@ -1,4 +1,4 @@
-// The vacuum chamber as an ordinary box, and beams as ordinary parts: walls that stop things, air
+// Closed spaces, built of ordinary walls, whose air can be taken out, and beams as ordinary parts: walls that stop things, air
 // that is pumped out, sources and magnets that are moved, copied and deleted like all else.
 //   node docs/mockups/mechanics-builder/check-vacuum.cjs http://localhost:8766/ [folder for pictures]
 const puppeteer = require("puppeteer");
@@ -115,7 +115,7 @@ const is = (name, x, want, tol = 1e-9) => {
         out.hits = run.things[1].hits.length > 10;
         const [g, s] = Vacuum.contents(c);
         // a gun moved up by hand lands higher
-        const k = run.view / 32 / ckt.u;
+        const k = run.k / ckt.u;
         run.things[1].hits.length = 0;
         run.parts = [];
         g.y += 0.4;
@@ -150,8 +150,9 @@ const is = (name, x, want, tol = 1e-9) => {
         out.gun = Vacuum.contents(c).length;
         deleteChosen();
         out.gone = Vacuum.contents(c).length;
-        ckt.sel = new Set([two.id]);
+        ckt.sel = new Set(Vacuum.wallsOf(two).map((w) => w.id));
         deleteChosen();
+        Vacuum.step(1 / 60);
         out.both = ckt.comps.length;
         return out;
       })
@@ -166,11 +167,15 @@ const is = (name, x, want, tol = 1e-9) => {
     );
     is("  a bob in its way stops it", one.shut, 0);
     is("  and lets it go when it is gone", one.free, true);
-    is("a copied chamber has all that stands in it", one.copy, "6,2");
+    is("a copied chamber has all that stands in it", one.copy, "14,2");
     is("  and its beam flies", one.runs, true);
     is("a source is copied by itself, into the chamber", one.gun, 3);
     is("  and deleted by itself", one.gone, 2);
-    is("a chamber is deleted with what is in it", one.both, 3);
+    is(
+      "a space without its walls is gone, and what stood in it stays",
+      one.both,
+      9
+    );
     const air = await p.evaluate(() => {
       fresh();
       const out = {},
@@ -224,12 +229,12 @@ const is = (name, x, want, tol = 1e-9) => {
       out.wide = run.P;
       return out;
     });
-    const V = 0.4 * ((0.4 * 18.4) / 32) * 0.25;
+    const V = 0.4 * ((0.4 * (18.4 * 0.25 + 0.1)) / (32 * 0.25 + 0.1)) * 0.25;
     is("open, it fills, Pa", seen.full, 101325, 0.01);
     is(
       "  60 L/s take the air out, Pa",
       seen.after,
-      1e-3 + 101325 * Math.exp(-0.06 / V),
+      1e-3 + 101325 * Math.exp(-0.06 / (V * (8.1 / 8) ** 2)),
       1e-3
     );
     is(
@@ -268,15 +273,16 @@ const is = (name, x, want, tol = 1e-9) => {
       playing = false;
       out.in = posOf(a.id)[1];
       out.on = posOf(b1.id)[1];
-      out.u = ckt.u;
+      const y = Vacuum.wallsOf(c).map((w) => w.y);
+      out.floor = Math.min(...y) + 0.05;
+      out.lid = Math.max(...y) + 0.05;
       return out;
     });
-    const u = fall.u;
-    is("a ball in it lies on its floor, m", fall.in, -10 * u + 0.2, 0.02);
+    is("a ball in it lies on its floor, m", fall.in, fall.floor + 0.2, 0.02);
     is(
       "one that falls on it lies on its lid, m",
       fall.on,
-      10.32 * u + 0.2,
+      fall.lid + 0.2,
       0.01
     );
     is("a balloon rises in the air of the room", fall.rises, true);
@@ -303,10 +309,10 @@ const is = (name, x, want, tol = 1e-9) => {
       out.bar = Math.min(Frames.now(a)[1], Frames.now(b)[1]);
       return out;
     });
-    is("a crate lies on the lid, m", more.box, 10.32 * u, 5e-3);
-    is("a robot's ball too, m", more.ball, 10.32 * u, 5e-3);
-    is("a crate let go in it lies on its floor, m", more.low, -10 * u, 5e-3);
-    is("a bar lies on the lid, m", more.bar, 10.32 * u, 0.02);
+    is("a crate lies on the lid, m", more.box, fall.lid, 5e-3);
+    is("a robot's ball too, m", more.ball, fall.lid, 5e-3);
+    is("a crate let go in it lies on its floor, m", more.low, fall.floor, 5e-3);
+    is("a bar lies on the lid, m", more.bar, fall.lid, 0.02);
     await p.close();
   };
   const hand = async () => {
@@ -355,13 +361,18 @@ const is = (name, x, want, tol = 1e-9) => {
       "  and the mouse moves it alone",
       await p.evaluate(() => {
         const c = compBy(g0[0]);
-        return Math.hypot(c.x - g0[1], c.y - g0[2]) > 0.1 && c0.x === 0;
+        return (
+          Math.hypot(c.x - g0[1], c.y - g0[2]) > 0.1 && Math.abs(c0.x) < 1e-9
+        );
       }),
       true
     );
     if (pics) await p.screenshot({ path: `${pics}/chosen.png` });
-    // the chamber by its lid, with all in it
-    const lid = await spot(() => [0, 9.2 * ckt.u]);
+    // the whole box by one of its walls, with all in it
+    const lid = await spot(() => {
+      ckt.sel = new Set(Vacuum.wallsOf(c0).map((w) => w.id));
+      return [0, Math.max(...Vacuum.wallsOf(c0).map((w) => w.y))];
+    });
     const was = await p.evaluate(() => {
       Vacuum.step(0);
       return JSON.stringify(
@@ -381,7 +392,7 @@ const is = (name, x, want, tol = 1e-9) => {
         ),
       ];
     });
-    is("the chamber is moved by its lid", now[0], true);
+    is("the box is moved by its lid", now[0], true);
     is("  and all in it goes with it", now[1], was);
     // an old file
     const old = await p.evaluate(() => {

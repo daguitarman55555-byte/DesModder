@@ -725,9 +725,11 @@ const RobotCore = (() => {
       }
       // speeds before, for bounces
       const speed = (b, x, y, nx, ny) =>
-        b.still || b.joint === "fixed"
-          ? 0
-          : (b.vx - b.w * (y - b.Y)) * nx + (b.vy + b.w * (x - b.X)) * ny;
+        b.still
+          ? (b.vx ?? 0) * nx + (b.vy ?? 0) * ny
+          : b.joint === "fixed"
+            ? 0
+            : (b.vx - b.w * (y - b.Y)) * nx + (b.vy + b.w * (x - b.X)) * ny;
       // a guest's own way through the step, which the pushes come on top of
       const drift = (A, B, x, y, nx, ny, twist) => {
         let s = 0;
@@ -738,7 +740,8 @@ const RobotCore = (() => {
           if (b.guest) {
             const u = b.drift(x, y);
             s += k * (twist ? u[2] : u[0] * nx + u[1] * ny);
-          }
+          } else if (b.vx !== undefined && b.still && !twist)
+            s += k * (b.vx * nx + b.vy * ny); // a floor that is being moved
         return s;
       };
       const found = [],
@@ -966,7 +969,8 @@ const RobotCore = (() => {
       const us = new Map(
           this.trees.map((T) => [T.v, [T, new Float64Array(T.n)]])
         ),
-        // where no robot is part of it, the machine is what goes out of the way
+        // a machine goes out of the way as well: were only the block under it to give way, the two would
+        // sink into the floor together
         guests = new Map(
           this.guests
             .filter((T) => T.machines)
@@ -977,12 +981,11 @@ const RobotCore = (() => {
         if (R.gap === undefined) continue;
         let v = 0,
           k = 0;
-        const p = [],
-          own = !R.p.some((s) => us.has(s.v));
+        const p = [];
         for (const s of R.p) {
           for (let i = 0; i < s.n; i++) v += s.J[i] * s.v[i];
-          const u = us.get(s.v) ?? (own && guests.get(s.v));
-          if (!u) continue; // a machine or a bar has its own way
+          const u = us.get(s.v) ?? guests.get(s.v);
+          if (!u) continue; // a bar has its own way
           for (let i = 0; i < s.n; i++) k += s.J[i] * s.W[i];
           p.push({ ...s, v: u[1] });
         }

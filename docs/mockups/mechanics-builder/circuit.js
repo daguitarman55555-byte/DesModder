@@ -99,7 +99,10 @@ function route(a, b, wa, wb, f = 0.5) {
   }
   return wa === 1 ? [a, [x1, y0], b] : [a, [x0, y1], b];
 }
-const wirePath = (W, s = sheet()) => {
+/** the way of a wire: round what stands there (wiring.js), or straight() */
+const wirePath = (W, s = sheet()) => Wiring.way(W, s) ?? straight(W, s);
+/** as if nothing were in its way */
+const straight = (W, s = sheet()) => {
   const [a, b, f] = W,
     A = compBy(a[0], s),
     B = compBy(b[0], s);
@@ -132,7 +135,10 @@ function sizeOf(c) {
   if (c.type === "mcu") return [3, 4.2];
   if (c.type === "driver") return [2, 2];
   if (c.type.startsWith("lev")) return LEV_BOX;
-  if (Vacuum.has(c)) return Vacuum.BOX;
+  if (Vacuum.has(c)) {
+    const G = Vacuum.geo(c);
+    return [(G.x1 - G.x0) / 2 / ckt.u, (G.y1 - G.y0) / 2 / ckt.u];
+  }
   if (Vacuum.isPart(c)) return Vacuum.box(c);
   if (c.type === "gascyl") return [5, 5.2];
   if (Hydro.has(c)) return hydroBox(c) ?? [1.4, 1];
@@ -164,6 +170,7 @@ const inside = (c, at) => {
   if (Frames.has(c)) return Frames.inside(c, at);
   if (Robots.has(c)) return Robots.inside(c, at);
   if (Vacuum.isPart(c)) return Vacuum.over(c, at);
+  if (Vacuum.has(c)) return false; // a space is chosen by a click in it: spaces.js
   const [hx, hy] = sizeOf(c),
     [a, b] = TURN[(c.r ?? 0) % 4],
     dx = (at[0] - c.x) / ckt.u,
@@ -679,6 +686,7 @@ function stepTaps(dt) {
   if (!Frames.net.motors) Frames.step(dt);
   Extra.step(dt);
   Robots.step(dt);
+  Locking.step(dt);
   Links.step(dt);
   if (Hydro.net.comps?.length) {
     const n = Math.max(1, Math.ceil(dt / 0.004));
@@ -765,6 +773,7 @@ function resetCircuit() {
   Frames.reset();
   resetLevitation();
   Vacuum.reset();
+  Locking.reset();
   if (ckt.board) ckt.board.t = 0;
   if (ckt.board) ckt.board.W = undefined;
   rewire();
@@ -838,6 +847,16 @@ function placeCircuit(type, m, dropped) {
   } else {
     if (Robots.has({ type }) && ckt.path.length) {
       toast("Robots do not fit in a chip: go back to the main sheet first.");
+      return;
+    }
+    if (type === "wallbox") {
+      // four walls, each a piece of its own
+      const four = Spaces.box(m.x, m.y, 24 * ckt.u, 16 * ckt.u);
+      ckt.sel = new Set(four.map((w) => w.id));
+      ckt.selWire = null;
+      selected = null;
+      editedCircuit();
+      renderPanel();
       return;
     }
     c = Frames.has({ type })
@@ -931,8 +950,30 @@ function groupOf([id, k]) {
   return out;
 }
 let cdrag = null;
+/** the side of a named point where its word stands: the one it is turned to, or else one with no wire on it */
+function freeSide(c) {
+  const s = sheet(),
+    own = TURN[(c.r ?? 0) % 4];
+  if (s.wires.length > 400) return own;
+  const taken = [];
+  for (const W of s.wires) {
+    const end = W[0][0] === c.id ? 0 : W[1][0] === c.id ? 1 : -1,
+      way = end < 0 ? null : wirePath(W, s);
+    if (!way || way.length < 2) continue;
+    const [p, q] = end ? [way.at(-1), way.at(-2)] : way,
+      dx = q[0] - p[0],
+      dy = q[1] - p[1];
+    taken.push(Math.abs(dx) > Math.abs(dy) ? [Math.sign(dx), 0] : [0, Math.sign(dy)]); // prettier-ignore
+  }
+  const [x, y] = own;
+  return (
+    [own, [-x, -y], [-y, x], [y, -x]].find(
+      ([a, b]) => !taken.some((t) => t[0] === a && t[1] === b)
+    ) ?? own
+  );
+}
 /** things are put into these, and are chosen before them */
-const HOLLOW = new Set(["tub", "wtank", "tunnel", "vacuum"]);
+const HOLLOW = new Set(["tub", "wtank", "tunnel"]);
 /** of a source and the field it stands in, the source */
 function smallest(l) {
   const wide = (c) => {
@@ -951,8 +992,10 @@ const meantOf = (l, first) =>
   l.find((c) => c.type === "joint") ??
   smallest(l) ??
   l.find(
-    (c) => !["jelly", "slope", "bm"].includes(c.type) && !HOLLOW.has(c.type)
+    (c) =>
+      !["jelly", "slope", "wall", "bm"].includes(c.type) && !HOLLOW.has(c.type)
   ) ??
+  l.find((c) => c.type === "wall") ??
   l.find((c) => c.type === "bm") ??
   l.find((c) => HOLLOW.has(c.type)) ??
   l[0];
@@ -984,7 +1027,11 @@ function circuitDown(e) {
   const joint = pin && compBy(pin[0]).type === "label";
   if (pin && !(joint && e.altKey))
     return take({ kind: "wire", from: pin, shift: e.shiftKey });
-  const under = [...s.comps].reverse().filter((c) => inside(c, [m.x, m.y]));
+  const at = [m.x, m.y],
+    under = Robots.touched(
+      [...s.comps].reverse().filter((c) => inside(c, at)),
+      at
+    );
   const c = meantOf(under, Robots.topmost(under));
   // a ball in a tub is taken, and not the tub
   if (c && !(HOLLOW.has(c.type) && !ckt.path.length && hit(e))) {
@@ -1023,6 +1070,19 @@ function circuitMove(e) {
   if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 4) return true;
   if (!d.moved) {
     d.moved = true;
+    // several at once while time runs: they are pulled, and all else answers (live-drag.js)
+    const some =
+      ckt.sel.size + Many.machines().length > 1 && ckt.sel.has(d.c?.id);
+    if (
+      d.kind === "part" &&
+      playing &&
+      !e.altKey &&
+      some &&
+      !d.c.lock &&
+      !sheet().comps.some((c) => ckt.sel.has(c.id) && Robots.isPiece(c)) &&
+      LiveDrag.start(Many.machines()[0] ?? null, d.m0)
+    )
+      d.kind = "all";
     if (
       d.kind === "part" &&
       Frames.has(d.c) &&
@@ -1077,6 +1137,7 @@ function circuitMove(e) {
   if (d.kind === "lev") return moveLev(d.c, m);
   if (d.kind === "vac") return Vacuum.pull(d, m);
   if (d.kind === "gas") return moveGas(d.c, m);
+  if (d.kind === "all") return LiveDrag.to(m), true;
   if (d.kind === "pull") return Frames.pull(m), true;
   if (d.kind === "bot") return Robots.pull(m), true;
   if (d.kind === "aim") return moveOptic(d.c, m, e.shiftKey);
@@ -1106,7 +1167,7 @@ function circuitMove(e) {
   }
   d.onto = d.at?.length === 1 && !d.with ? CircuitNotes.onto(d.at[0][0]) : null;
   if (d.at?.some(([c]) => Frames.has(c)))
-    Frames.wire(d.at.some(([c]) => c.type !== "slope"));
+    Frames.wire(d.at.some(([c]) => !Frames.deck(c)));
   if (d.kind === "wire") d.over = pinNear(e, 14);
   return true;
 }
@@ -1118,6 +1179,7 @@ function circuitUp(e) {
   cdrag = null;
   if (d.kind === "lev") dropLev(d.c);
   if (d.kind === "gas") gasState(d.c).hand = undefined;
+  if (d.kind === "all") return LiveDrag.end(), renderPanel(), true;
   if (d.kind === "pull") return Frames.letGo(), true;
   if (d.kind === "bot") return Robots.letGo(), true;
   if (d.kind === "part" && d.c.type === "button") press(d.c, false);
@@ -1216,9 +1278,6 @@ function deleteChosen() {
   if (!ckt.sel.size && !ckt.selWire) return false;
   remember();
   const s = sheet();
-  // a chamber goes with what stands in it
-  for (const c of s.comps.filter((c) => Vacuum.has(c) && ckt.sel.has(c.id)))
-    for (const x of Vacuum.contents(c)) ckt.sel.add(x.id);
   if (ckt.selWire) s.wires = s.wires.filter((W) => W !== ckt.selWire);
   s.comps = s.comps.filter(
     (c) => ![c.id, c.a, c.b].some((id) => id && ckt.sel.has(id))
@@ -1364,6 +1423,7 @@ function netOf([id, k]) {
   return deep && ckt.at.get(deep[0])?.n?.[deep[1]];
 }
 function drawCircuit(m, dt) {
+  Wiring.next();
   const s = sheet();
   if (ckt.path.length) {
     m = mapper();
@@ -1385,7 +1445,9 @@ function drawCircuit(m, dt) {
   octx.lineJoin = octx.lineCap = "round";
   Extra.drawAll(m, dt);
   Robots.drawAll(m);
+  Locking.draw(m);
   Frames.drawAll(m);
+  LiveDrag.draw(m);
   // wires, in one path a colour
   const T =
     (B || Hydro.net.hoses.size) && k > 3 && !show ? wireCurrents() : null;
@@ -2126,7 +2188,7 @@ function words(m, c, S, X, Y, k, hx, hy) {
     say((S?.show ?? 0).toString(16).toUpperCase(), X, Y, 3);
   else if (c.type === "label" && c.props.name) {
     // turning it moves the word round the dot
-    const [dx, dy] = TURN[(c.r ?? 0) % 4];
+    const [dx, dy] = freeSide(c);
     octx.textAlign = dx > 0 ? "left" : dx < 0 ? "right" : "center";
     say(c.props.name, X + 0.45 * dx * k, Y - 0.8 * dy * k, 0.7);
     octx.textAlign = "center";

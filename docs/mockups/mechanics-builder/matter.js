@@ -1336,7 +1336,7 @@ function coilLines(ratio) {
     const one = (dir) => {
       let x = 0,
         y = y0 * R;
-      const L = [[x, y]];
+      const L = [[x, y, Math.hypot(...field(x, y))]];
       for (let i = 0; i < 400; i++) {
         const a = field(x, y),
           s = Math.hypot(...a),
@@ -1346,7 +1346,7 @@ function coilLines(ratio) {
           t = Math.hypot(...b);
         x += (dir * 0.06 * b[0]) / t;
         y += (dir * 0.06 * b[1]) / t;
-        L.push([x, y]);
+        L.push([x, y, t]);
         if (Math.abs(x) > 3 || Math.abs(y) > 2.4) break;
         if (i > 20 && Math.abs(x) < 0.05 && Math.abs(y) > R) break;
       }
@@ -1370,6 +1370,21 @@ function drawPartFields(m, k) {
       [a, d] = TURN[(c.r ?? 0) % 4];
     octx.save();
     octx.transform(a * k, -d * k, -d * k, -a * k, X, Y);
+    // the field's short arrows, at the size they have on the glass
+    const small = (lines, rgb, alpha, way) => {
+      const M = octx.getTransform(),
+        z = Math.hypot(M.a, M.b) / k;
+      octx.setTransform(z, 0, 0, z, 0, 0);
+      const px = lines.map((L) =>
+        L.map(([x, y, f]) => [
+          (M.a * x + M.c * y + M.e) / z,
+          (M.b * x + M.d * y + M.f) / z,
+          f,
+        ])
+      );
+      arrowsAlong(octx, px, rgb, alpha, Math.max(1, Math.min(3, 0.1 * k)), way);
+      octx.setTransform(M);
+    };
     if (isCoil && layers.B) {
       const i = b.S.y ?? 0,
         // how strong, against a field most coils reach
@@ -1377,39 +1392,29 @@ function drawPartFields(m, k) {
       if (s > 0.02) {
         if (c.type === "relay") octx.translate(-1, 0);
         const ratio = c.type === "coil" ? c.props.d / c.props.l : 0.33;
-        octx.strokeStyle = `rgba(44,90,160,${0.15 + 0.6 * s})`;
-        octx.lineWidth = 1 / k;
-        octx.beginPath();
-        for (const L of coilLines(Math.max(0.15, Math.min(1.2, ratio))))
-          L.forEach(([x, y], j) =>
-            octx[j ? "lineTo" : "moveTo"](1.2 * x, 1.2 * y)
-          );
-        octx.stroke();
-        // which way it points inside
-        const e = Math.sign(i) * 0.28;
-        octx.beginPath();
-        octx.moveTo(-e, 0.16);
-        octx.lineTo(e, 0);
-        octx.lineTo(-e, -0.16);
-        octx.stroke();
+        small(
+          coilLines(Math.max(0.15, Math.min(1.2, ratio))).map((L) =>
+            L.map(([x, y, f]) => [1.2 * x, 1.2 * y, f])
+          ),
+          B_BLUE,
+          0.25 + 0.7 * s,
+          Math.sign(i)
+        );
       }
     }
     if (c.type === "capacitor" && layers.E) {
       const v = ckt.board.v(b),
         s = Math.min(1, Math.abs(v) / 5);
       if (s > 0.02) {
-        octx.strokeStyle = `rgba(192,57,43,${0.2 + 0.7 * s})`;
-        octx.lineWidth = 1.2 / k;
-        octx.beginPath();
-        const e = Math.sign(v) * 0.16;
-        for (const y of [-0.55, -0.18, 0.18, 0.55]) {
-          octx.moveTo(-e, y);
-          octx.lineTo(e, y);
-          octx.moveTo(e * 0.2, y + 0.09);
-          octx.lineTo(e, y);
-          octx.lineTo(e * 0.2, y - 0.09);
-        }
-        octx.stroke();
+        small(
+          [-0.55, -0.18, 0.18, 0.55].map((y) => [
+            [-0.2, y],
+            [0.2, y],
+          ]),
+          E_RED,
+          0.25 + 0.7 * s,
+          Math.sign(v)
+        );
       }
     }
     octx.restore();

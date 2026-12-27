@@ -195,7 +195,7 @@ function machine(parts, start = [], env = {}) {
   const a = part("anchor", null, { x: 0, y: 0 }),
     b = part("ball", null, { m: 0.02, R: 0.02 }),
     c = part("charge", b, { q: 2e-5 }),
-    f = part("bfield", null, { Bz: 5000 }),
+    f = part("bfield", null, { Bz: 5000, x0: -9, x1: 9, y0: -9, y1: 9 }),
     m = machine(
       [a, b, c, f],
       [
@@ -249,6 +249,48 @@ function machine(parts, start = [], env = {}) {
     1e-12
   );
   is("  y", ((z[m.at(b, "y")] + g) * 0.5) / 2e-6, Ey, 1e-12);
+  // the same outside the plates and the coil, where their fields die away
+  for (const [x, y] of [
+    [0.5, 4.2],
+    [3.1, 0.4],
+    [-3.5, -2.6],
+  ]) {
+    const u = part("efield", null, { Ex: 3e4, Ey: -9e4 }),
+      B = part("bfield", null, { Bz: 5000 }),
+      v = [2, -3],
+      m = machine(
+        [a, b, c, u, B],
+        [
+          [b, "x", x, v[0]],
+          [b, "y", y, v[1]],
+        ]
+      ),
+      z = m.accel(),
+      [Ex, Ey] = Fields.even(u.props, x, y),
+      Bz = Fields.even(B.props, x, y)[2],
+      E0 = m.energy();
+    const F = [Ex + v[1] * Bz, Ey - v[0] * Bz],
+      big = hypot(...F);
+    is(
+      `outside, at ${x}, ${y}: x`,
+      (z[m.at(b, "x")] * 0.5) / 2e-6,
+      F[0],
+      1e-9,
+      big
+    );
+    is("  y", ((z[m.at(b, "y")] + g) * 0.5) / 2e-6, F[1], 1e-9, big);
+    m.run(0.4);
+    is("  energy after it has moved, J", m.energy(), E0, 1e-4, 1); // it goes through a plate, where E jumps
+    // along the open side there is no step, and far off the field is gone as 1/d³
+    const [, near] = Fields.even(u.props, 2 + 1e-9, 1);
+    is("  just past the open side", near, -9e4, 1e-6);
+    is(
+      "  ten times farther, a thousand times less",
+      Fields.even(u.props, 0, 2003)[1] / Fields.even(u.props, 0, 203)[1],
+      1e-3,
+      0.01
+    );
+  }
   // and Coulomb's law far from the core
   const [far] = Fields.sum({ charges: [[0, 0, 1e-6]] }, 100, 0);
   is("  Coulomb at 100 m, V/m", far, 8.9875517923e9 * 1e-6 * 1e-4, 1e-6);

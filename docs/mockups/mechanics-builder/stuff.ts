@@ -199,7 +199,14 @@ export const MORE: Record<string, Record<string, Material>> = {
     mgo: brittle(["Magnesia", 3580, 290, 0.18, 100, 2, 1e12, 45, 930, 3125, "#efefe8"], { chi: -11 }),
     batio: brittle(["Barium titanate", 6020, 110, 0.3, 50, 1, 1e10, 4, 430, 1898, "#e5dcc6"], {}),
   },
+  Superconductors: {
+    ybco: brittle(["YBCO superconductor", 6300, 150, 0.3, 30, 1.5, 1e-5, 5, 400, 1290, "#26282c"], { chi: 10, Tsc: 92, Bsc: 25, pins: true, Jc: 2e7, e0: 0.7 }),
+    bscco: brittle(["BSCCO superconductor", 6500, 100, 0.25, 30, 1.2, 1e-5, 2, 400, 1160, "#2e2b2b"], { chi: 10, Tsc: 108, Bsc: 8, pins: true, Jc: 2e7, e0: 0.7 }),
+    mgb2: brittle(["Magnesium diboride", 2570, 150, 0.18, 60, 2, 1e-7, 40, 700, 1100, "#33363c"], { chi: 5, Tsc: 39, Bsc: 14, pins: true, Jc: 1e9, e0: 0.8 }),
+    nbti: a(["Niobium–titanium", 6000, 82, 0.33, 480, 60, 0.6, 8, 420, 2100, 200, "#8b8f98"], { chi: 150, Tsc: 9.5, Bsc: 14, pins: true, Jc: 1e9 }),
+  },
   "Crystals and semiconductors": {
+    pyro: brittle(["Pyrolytic graphite", 2200, 25, 0.2, 60, 1, 4e-6, 400, 710, 3900, "#33353a"], { chi: -400, e0: 0.7, mu: 0.15 }),
     Si: brittle(["Silicon", 2329, 160, 0.27, 120, 0.9, 2300, 149, 712, 1687, "#6d7682"], { Lf: 1.79e6, chi: -4, e0: 0.95 }),
     Ge: brittle(["Germanium", 5323, 103, 0.26, 90, 0.6, 0.46, 60, 320, 1211, "#7f8288"], { Lf: 5.09e5, chi: -7, e0: 0.95 }),
     gaas: brittle(["Gallium arsenide", 5317, 86, 0.31, 65, 0.46, 3.3e6, 50, 330, 1511, "#5c5b63"], { chi: -16 }),
@@ -285,9 +292,9 @@ export const MORE: Record<string, Record<string, Material>> = {
 /** the first list: groups, magnetism (volume susceptibility in 10⁻⁶), Curie points */
 /* prettier-ignore */
 const OLD: Record<string, [string, More?]> = {
-  Al: ["Metals", { chi: 20.7 }], Cu: ["Metals", { chi: -9.6 }], Ag: ["Metals", { chi: -24 }], Au: ["Metals", { chi: -34 }],
+  Al: ["Metals", { chi: 20.7, Tsc: 1.18, Bsc: 0.0105 }], Cu: ["Metals", { chi: -9.6 }], Ag: ["Metals", { chi: -24 }], Au: ["Metals", { chi: -34 }],
   Fe: ["Metals", { Tc: 1043 }], Ni: ["Metals", { Tc: 627 }], Co: ["Metals", { Tc: 1388 }], Ti: ["Metals", { chi: 181 }],
-  W: ["Metals", { chi: 78 }], Pt: ["Metals", { chi: 279 }], Pb: ["Metals", { chi: -16 }], Sn: ["Metals", { chi: 2.4 }],
+  W: ["Metals", { chi: 78 }], Pt: ["Metals", { chi: 279 }], Pb: ["Metals", { chi: -16, Tsc: 7.2, Bsc: 0.0803 }], Sn: ["Metals", { chi: 2.4, Tsc: 3.72, Bsc: 0.0305 }],
   Zn: ["Metals", { chi: -16 }], Mg: ["Metals", { chi: 12 }],
   steel: ["Alloys", { Tc: 1043 }], hard: ["Alloys", { Tc: 1033 }], inox: ["Alloys"], sife: ["Alloys", { Tc: 1010 }],
   brass: ["Alloys", { chi: -8 }], bronze: ["Alloys", { chi: -8 }], nichrome: ["Alloys", { chi: 400 }],

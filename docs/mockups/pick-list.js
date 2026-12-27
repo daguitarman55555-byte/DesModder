@@ -17,6 +17,20 @@
     .pick-list div.off{opacity:.45;cursor:default}
     .pick-list b{display:block;padding:7px 9px 3px;font-size:11px;opacity:.6}`;
   document.head.append(style);
+  /** other words that people look for, by the start of what stands in the list */
+  const ALSO = [
+    ["ybco", "yttrium barium copper oxide ceramic levitation"],
+    ["bscco", "bismuth strontium calcium copper oxide levitation"],
+    ["magnesium diboride", "superconductor mgb2"],
+    ["niobium–titanium", "superconductor nbti niobium-titanium"],
+    ["neodymium magnet", "ndfeb permanent rare earth"],
+    ["samarium", "smco samarium-cobalt permanent rare earth"],
+    ["fridge magnet", "ceramic permanent"],
+    ["carbon steel", "iron"],
+    ["tempered glass", "toughened safety"],
+    ["fused silica", "quartz glass"],
+    ["borosilicate", "pyrex"],
+  ];
   const shut = () => {
     open?.box.remove();
     open = null;
@@ -70,7 +84,7 @@
     const fill = () => {
       const words = find.value.toLowerCase().split(/\s+/).filter(Boolean),
         fits = (o) => {
-          const t = ` ${o.text.toLowerCase()} ${o.parentElement.label?.toLowerCase() ?? ""}`;
+          const t = ` ${o.text.toLowerCase()} ${o.parentElement.label?.toLowerCase() ?? ""} ${ALSO.find(([a]) => o.text.toLowerCase().startsWith(a))?.[1] ?? ""}`;
           return words.every((w) => t.includes(w));
         },
         early = (o) => (words[0] && o.text.toLowerCase().startsWith(words[0]) ? 0 : 1); // prettier-ignore

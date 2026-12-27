@@ -739,20 +739,15 @@ const Optics = (() => {
           co = Math.cos(th),
           si = Math.sin(th);
         for (const s of K.make(c.props, c)) add(s, c, co, si);
-      } else if (c.type === "vacuum") {
-        const V = Vacuum.meets(c);
-        // four panes of glass, or steel
-        V.panes.forEach(([a, b, d, e], i) => {
-          const box = [
-              [a, b],
-              [d, b],
-              [d, e],
-              [a, e],
-            ],
-            of = V.glass && { id: `${c.id}/${i}` };
-          for (const s of poly(box, V.glass ? { glass: "BK7" } : { stop: 1 }))
-            add(of ? { ...s, of } : s, c, 1, 0);
-        });
+      } else if (c.type === "wall") {
+        // a pane of glass, or something light does not come through
+        const [x, y] = Frames.spot(c),
+          a = (c.props.deg * Math.PI) / 180,
+          [w, h] = [c.props.w / 2, c.props.thick / 200],
+          clear = c.props.mat === "glass",
+          at = { ...c, x, y };
+        for (const s of poly([[-w, -h], [w, -h], [w, h], [-w, h]], clear ? { glass: "BK7" } : { stop: 1 })) // prettier-ignore
+          add(s, at, Math.cos(a), Math.sin(a));
       } else if (c.type === "bm") {
         // a screen or a foil stops light, wherever it stands
         for (const l of Vacuum.stops(c)) add(seg(...l, { stop: 1 }), c, 1, 0);
@@ -1387,9 +1382,9 @@ const Optics = (() => {
         if (has(c)) for (const q in c.props) k += "," + c.props[q];
         if (c.type === "piezo" || c.type === "pockels")
           k += volts(c).toFixed(4);
-      } else if (c.type === "vacuum") {
-        const V = Vacuum.meets(c);
-        k += `v${c.x},${c.y},${V.glass}`;
+      } else if (c.type === "wall") {
+        const { w, deg, thick, mat } = c.props;
+        k += `v${Frames.spot(c)},${w},${deg},${thick},${mat}`;
       } else if (c.type === "bm") {
         const l = Vacuum.stops(c);
         if (l.length) k += `w${c.x},${c.y},${l.join()}`;

@@ -256,7 +256,7 @@ window.Move = (() => {
         c.y = to(y0 + by[1]);
       }
       if (d.comps.some(([c]) => Frames.has(c)))
-        Frames.wire(d.comps.some(([c]) => c.type !== "slope"));
+        Frames.wire(d.comps.some(([c]) => !Frames.deck(c)));
       ckt.trees = null;
       return true;
     }
@@ -523,6 +523,7 @@ window.Move = (() => {
   return {
     hit,
     grab,
+    roots,
     start,
     slide,
     done,

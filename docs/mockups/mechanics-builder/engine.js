@@ -1865,7 +1865,90 @@ var MechEngine = (() => {
         {}
       ),
     },
+    Superconductors: {
+      ybco: brittle(
+        [
+          "YBCO superconductor",
+          6300,
+          150,
+          0.3,
+          30,
+          1.5,
+          1e-5,
+          5,
+          400,
+          1290,
+          "#26282c",
+        ],
+        { chi: 10, Tsc: 92, Bsc: 25, pins: true, Jc: 2e7, e0: 0.7 }
+      ),
+      bscco: brittle(
+        [
+          "BSCCO superconductor",
+          6500,
+          100,
+          0.25,
+          30,
+          1.2,
+          1e-5,
+          2,
+          400,
+          1160,
+          "#2e2b2b",
+        ],
+        { chi: 10, Tsc: 108, Bsc: 8, pins: true, Jc: 2e7, e0: 0.7 }
+      ),
+      mgb2: brittle(
+        [
+          "Magnesium diboride",
+          2570,
+          150,
+          0.18,
+          60,
+          2,
+          1e-7,
+          40,
+          700,
+          1100,
+          "#33363c",
+        ],
+        { chi: 5, Tsc: 39, Bsc: 14, pins: true, Jc: 1e9, e0: 0.8 }
+      ),
+      nbti: a(
+        [
+          "Niobium\u2013titanium",
+          6e3,
+          82,
+          0.33,
+          480,
+          60,
+          0.6,
+          8,
+          420,
+          2100,
+          200,
+          "#8b8f98",
+        ],
+        { chi: 150, Tsc: 9.5, Bsc: 14, pins: true, Jc: 1e9 }
+      ),
+    },
     "Crystals and semiconductors": {
+      pyro: brittle(
+        [
+          "Pyrolytic graphite",
+          2200,
+          25,
+          0.2,
+          60,
+          1,
+          4e-6,
+          400,
+          710,
+          3900,
+          "#33353a",
+        ],
+        { chi: -400, e0: 0.7, mu: 0.15 }
+      ),
       Si: brittle(
         ["Silicon", 2329, 160, 0.27, 120, 0.9, 2300, 149, 712, 1687, "#6d7682"],
         { Lf: 179e4, chi: -4, e0: 0.95 }
@@ -2433,7 +2516,7 @@ var MechEngine = (() => {
     },
   };
   var OLD = {
-    Al: ["Metals", { chi: 20.7 }],
+    Al: ["Metals", { chi: 20.7, Tsc: 1.18, Bsc: 0.0105 }],
     Cu: ["Metals", { chi: -9.6 }],
     Ag: ["Metals", { chi: -24 }],
     Au: ["Metals", { chi: -34 }],
@@ -2443,8 +2526,8 @@ var MechEngine = (() => {
     Ti: ["Metals", { chi: 181 }],
     W: ["Metals", { chi: 78 }],
     Pt: ["Metals", { chi: 279 }],
-    Pb: ["Metals", { chi: -16 }],
-    Sn: ["Metals", { chi: 2.4 }],
+    Pb: ["Metals", { chi: -16, Tsc: 7.2, Bsc: 0.0803 }],
+    Sn: ["Metals", { chi: 2.4, Tsc: 3.72, Bsc: 0.0305 }],
     Zn: ["Metals", { chi: -16 }],
     Mg: ["Metals", { chi: 12 }],
     steel: ["Alloys", { Tc: 1043 }],
@@ -4911,6 +4994,15 @@ var MechEngine = (() => {
     const vel = (x) => dt(x, coords);
     const ke = (mass, at) =>
       mul2(num(half), mass, add2(sq(vel(at[0])), sq(vel(at[1]))));
+    const placeOf = (part, mass) => {
+      if (!part.carried) return [num(part.props.x), num(part.props.y)];
+      const at = [
+        sym(coord(part, "bx", "X", false, "carried, across").q),
+        sym(coord(part, "by", "Y", false, "carried, up").q),
+      ];
+      T.push(ke(num(mass), at));
+      return at;
+    };
     const gsym = sym("g");
     const angleOf = /* @__PURE__ */ new Map();
     const immerse = (part, at) => {
@@ -4983,7 +5075,7 @@ var MechEngine = (() => {
       const had = [T.length, V.length];
       switch (part.type) {
         case "anchor":
-          pos.set(part.id, [num(part.props.x), num(part.props.y)]);
+          pos.set(part.id, placeOf(part, 1));
           break;
         case "cart": {
           if (part.props.fixed) {
@@ -5397,7 +5489,7 @@ var MechEngine = (() => {
         }
         case "pulley": {
           if (part.loose) {
-            const { x: x2, y: y2, R: R2, Mp, m1, m2 } = part.props;
+            const { x, y, R: R2, Mp, m1, m2 } = part.props;
             const c5 = [
               coord(part, "xa", "x", false, "left block, across"),
               coord(part, "ya", "y", false, "left block, up"),
@@ -5410,7 +5502,7 @@ var MechEngine = (() => {
             });
             const A2 = [sym(c5[0].q), sym(c5[1].q)],
               B = [sym(c5[2].q), sym(c5[3].q)];
-            pos.set(part.id, [num(x2), num(y2)]);
+            pos.set(part.id, [num(x), num(y)]);
             pos.set(`${part.id}:a`, A2);
             pos.set(`${part.id}:b`, B);
             const ma2 = P2(part, "m1"),
@@ -5442,8 +5534,8 @@ var MechEngine = (() => {
             }
             winches.push({
               part: part.id,
-              X: x2,
-              Y: y2,
+              X: x,
+              Y: y,
               R: R2,
               xa: coords.indexOf(c5[0]),
               ya: coords.indexOf(c5[1]),
@@ -5463,17 +5555,17 @@ var MechEngine = (() => {
             break;
           }
           const sc = coord(part, "s", "s", false, "rope run (left side down)");
-          const { x, y } = part.props;
-          const R = part.props.R;
+          const R = part.props.R,
+            axle = placeOf(part, 1 + part.props.Mp);
           const left = [
-            num(x - R),
-            sub2(sub2(num(y), P2(part, "l1")), sym(sc.q)),
+            sub2(axle[0], num(R)),
+            sub2(sub2(axle[1], P2(part, "l1")), sym(sc.q)),
           ];
           const right = [
-            num(x + R),
-            add2(sub2(num(y), P2(part, "l2")), sym(sc.q)),
+            add2(axle[0], num(R)),
+            add2(sub2(axle[1], P2(part, "l2")), sym(sc.q)),
           ];
-          pos.set(part.id, [num(x), num(y)]);
+          pos.set(part.id, axle);
           pos.set(`${part.id}:a`, left);
           pos.set(`${part.id}:b`, right);
           const ma = P2(part, "m1");
@@ -5498,7 +5590,8 @@ var MechEngine = (() => {
         }
         case "gears": {
           const ps = coord(part, "psi", "\\psi", true, "driven gear's angle");
-          const { x, y, r1, r2 } = part.props;
+          const { r1, r2 } = part.props,
+            axle = placeOf(part, 1 + part.props.m1 + part.props.m2);
           const rb = P2(part, "r2");
           const ma = P2(part, "m1");
           const mb = P2(part, "m2");
@@ -5506,7 +5599,7 @@ var MechEngine = (() => {
           Tnotes.push(
             `\\frac{1}{2}\\left(\\frac{1}{2}m_{${k}a}r_{${k}a}^{2}\\right)\\left(\\frac{r_{${k}b}}{r_{${k}a}}${ps.w}\\right)^{2}+\\frac{1}{2}\\left(\\frac{1}{2}m_{${k}b}r_{${k}b}^{2}\\right)${ps.w}^{2}\\text{: the gears, disks}`
           );
-          const centre = [num(x + r1 + r2), num(y)];
+          const centre = [add2(axle[0], num(r1 + r2)), axle[1]];
           pos.set(part.id, centre);
           frames.set(part.id, { r: centre, angle: [ps], carrier: null });
           if (part.props.k) {
@@ -5969,6 +6062,23 @@ var MechEngine = (() => {
         });
         Vpieces.push({ part: a2.id, latex: `U_{E${na}${nb}}` });
       }
+    const edges = [];
+    for (const f of parts)
+      if (f.type === "efield" || f.type === "bfield")
+        for (const c of charges) {
+          const r = pos.get(c.parent),
+            deps = depsOf([...r]),
+            { x0, x1, y0, y1, Ex = 0, Ey = 0, Bz = 0 } = f.props;
+          if (deps.length && (Ex || Ey || Bz))
+            edges.push({
+              r: [r[0], r[1]],
+              deps,
+              q: c.props.q,
+              E: f.type === "efield" ? [Ex, Ey] : [0, 0],
+              B: f.type === "bfield" ? Bz : 0,
+              box: [x0, x1, y0, y1],
+            });
+        }
     for (const f of parts.filter((p2) => p2.type === "efield"))
       for (const c of charges) {
         const r = pos.get(c.parent);
@@ -6743,6 +6853,7 @@ var MechEngine = (() => {
       EL,
       opaqueLatex,
       opaque,
+      edges,
       M: M2,
       rest,
       H,
@@ -7369,6 +7480,91 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       if (!mags.length) return 0;
       magFn(q, q, p, magOut);
       return pairTerms(FA, magOut, magK, q, g);
+    };
+    const edges = sys.edges,
+      edgeExprs = edges.flatMap((e) => [
+        ...e.r,
+        ...e.deps.flatMap((i) => e.r.map((x) => d(x, sys.coords[i].q))),
+      ]),
+      edgeFn = compileMany(sys, edgeExprs, "q,w,p,out", (i) => `out[${i}]`),
+      edgeOut = new Float64Array(edgeExprs.length || 1);
+    function edgeTerms(A2, vals, w, g) {
+      let U = A2.c(0),
+        off = 0;
+      const zero = A2.c(0),
+        one = A2.c(1);
+      for (const e of edges) {
+        const at = off,
+          [x, y] = [vals[at], vals[at + 1]],
+          [x0, x1, y0, y1] = e.box;
+        off += 2 + 2 * e.deps.length;
+        const past = (v, a2, b) =>
+            A2.n(v) < a2
+              ? A2.sub(v, A2.c(a2))
+              : A2.n(v) > b
+                ? A2.sub(v, A2.c(b))
+                : zero,
+          dx = past(x, x0, x1),
+          dy = past(y, y0, y1);
+        if (!A2.n(dx) && !A2.n(dy)) continue;
+        const L2 =
+            Math.abs(e.E[0]) > Math.abs(e.E[1]) ? (x1 - x0) / 2 : (y1 - y0) / 2,
+          L22 = A2.c(L2 * L2),
+          s = A2.add(A2.mul(dx, dx), A2.mul(dy, dy)),
+          k = A2.div(one, A2.add(one, A2.div(s, L22))),
+          q = A2.c(e.q);
+        let gx = zero,
+          gy = zero;
+        if (e.B) {
+          if (!w || !g) continue;
+          const b = A2.mul(
+            q,
+            A2.mul(A2.c(e.B), A2.sub(A2.mul(k, A2.sqrt(k)), one))
+          );
+          let vx = zero,
+            vy = zero;
+          e.deps.forEach((i, j) => {
+            vx = A2.add(vx, A2.mul(vals[at + 2 + 2 * j], w[i]));
+            vy = A2.add(vy, A2.mul(vals[at + 3 + 2 * j], w[i]));
+          });
+          gx = A2.sub(zero, A2.mul(b, vy));
+          gy = A2.mul(b, vx);
+        } else {
+          const Ex = A2.c(e.E[0]),
+            Ey = A2.c(e.E[1]),
+            rx = A2.sub(x, A2.c((x0 + x1) / 2)),
+            ry = A2.sub(y, A2.c((y0 + y1) / 2)),
+            full = A2.sub(zero, A2.add(A2.mul(Ex, rx), A2.mul(Ey, ry))),
+            edge = A2.add(full, A2.add(A2.mul(Ex, dx), A2.mul(Ey, dy))),
+            dk = A2.div(A2.mul(A2.c(-2), A2.mul(k, k)), L22);
+          U = A2.add(U, A2.mul(q, A2.sub(A2.mul(edge, k), full)));
+          const slope = (E2, d2) =>
+            A2.mul(
+              q,
+              A2.add(
+                A2.add(A2.mul(A2.mul(edge, dk), d2), E2),
+                A2.n(d2) ? zero : A2.sub(zero, A2.mul(E2, k))
+              )
+            );
+          gx = slope(Ex, dx);
+          gy = slope(Ey, dy);
+        }
+        if (g)
+          e.deps.forEach((i, j) => {
+            g[i] = A2.add(
+              g[i],
+              A2.add(
+                A2.mul(gx, vals[at + 2 + 2 * j]),
+                A2.mul(gy, vals[at + 3 + 2 * j])
+              )
+            );
+          });
+      }
+      return U;
+    }
+    const edgesF = (q, w, g) => {
+      edgeFn(q, q, p, edgeOut);
+      return edgeTerms(FA, edgeOut, w, g);
     };
     const body = sys.magnetic,
       bodyExprs = body.flatMap((b) => {
@@ -8043,6 +8239,73 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       m: new Float64Array(n),
       b: new Float64Array(n),
     };
+    let hands = [];
+    const hold = (list, q, w) => {
+      hands = [];
+      if (!list.length) return hands;
+      const MM = new Float64Array(n * n || 1),
+        r = new Float64Array(n || 1);
+      dyn(q, w, MM, r);
+      for (const { on, to } of list) {
+        const at =
+            typeof on === "number"
+              ? [sym(sys.coords[on].q)]
+              : [...(sys.pos.get(on) ?? [])],
+          deps = sys.coords
+            .map((_, i) => i)
+            .filter(
+              (i) =>
+                !sys.locked.includes(i) &&
+                at.some((x) => d(x, sys.coords[i].q).terms.length)
+            );
+        if (!deps.length) continue;
+        const exprs = [
+            ...at,
+            ...deps.flatMap((i) => at.map((x) => d(x, sys.coords[i].q))),
+          ],
+          h = {
+            fn: compileMany(sys, exprs, "q,w,p,out", (i) => `out[${i}]`),
+            // prettier-ignore
+            out: new Float64Array(exprs.length),
+            deps,
+            to,
+            k: 0,
+            c: 0,
+          };
+        h.fn(q, w, p, h.out);
+        let ease = 0;
+        at.forEach((_, a2) => {
+          const J = new Float64Array(n),
+            z = new Float64Array(n);
+          deps.forEach((i, j) => (J[i] = -h.out[at.length * (1 + j) + a2]));
+          if (gaussian(MM.slice(), J, z, n))
+            ease = Math.max(ease, -z.reduce((s, v, i) => s + v * J[i], 0));
+        });
+        if (!(ease > 0)) continue;
+        h.k = (30 * 30) / ease;
+        h.c = (2 * 30) / ease;
+        hands.push(h);
+      }
+      return hands;
+    };
+    const handle = (q, w, r) => {
+      let power = 0;
+      for (const h of hands) {
+        const m2 = h.to.length;
+        h.fn(q, w, p, h.out);
+        const far = Math.hypot(...h.to.map((x, a2) => x - h.out[a2])),
+          near = far > 0.2 ? 0.2 / far : 1;
+        for (let a2 = 0; a2 < m2; a2++) {
+          let v = 0;
+          h.deps.forEach((i, j) => (v += h.out[m2 * (1 + j) + a2] * w[i]));
+          const F2 = h.k * (h.to[a2] - h.out[a2]) * near - h.c * v;
+          power += F2 * v;
+          if (r)
+            h.deps.forEach((i, j) => (r[i] -= h.out[m2 * (1 + j) + a2] * F2));
+        }
+      }
+      return power;
+    };
     const quiet = { on: false, touch: false };
     const dyn = (q, w, MM, r) => {
       MM.fill(0);
@@ -8053,6 +8316,8 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
           r[i] += ext.b[i] * w[i] - ext.f[i];
         }
       if (mags.length) magnets(q, r);
+      if (edges.length) edgesF(q, w, r);
+      if (hands.length) handle(q, w, r);
       if (body.length) bodies(q, w, r);
       if (ropeList.length && !quiet.on) ropesF(q, w, r);
       if (anyTouch && !quiet.on && !quiet.touch) touchF(q, w, r);
@@ -8253,7 +8518,9 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
           out[1] += (ext.b[i] * w[i] * w[i]) / 2;
           out[2] += ext.f[i] * w[i];
         }
+      if (hands.length) out[2] += handle(q, w, null);
       if (energy && mags.length) out[0] += magnets(q, null);
+      if (energy && edges.length) out[0] += edgesF(q, null, null);
       if (body.length) {
         const [U, lost] = bodies(q, w, null);
         out[0] += U;
@@ -8347,7 +8614,8 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       p: new Float64Array(p.length),
     };
     const known = (q, w, t) => {
-      if (end.t !== t || ext.on || sys.locked.length) return false;
+      if (end.t !== t || ext.on || hands.length || sys.locked.length)
+        return false;
       for (let i = 0; i < n; i++)
         if (end.q[i] !== q[i] || end.w[i] !== w[i]) return false;
       for (let i = 0; i < p.length; i++) if (end.p[i] !== p[i]) return false;
@@ -8397,7 +8665,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       const pin2 = auxOut[2],
         loss2 = 2 * auxOut[1];
       end.t = NaN;
-      if (smooth && !ext.on && !sys.locked.length) {
+      if (smooth && !ext.on && !hands.length && !sys.locked.length) {
         end.t = clock.t;
         end.q.set(q);
         end.w.set(w);
@@ -8427,6 +8695,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
     );
     const ddAuxFn = later(() => ddMany(sys, [E, sys.D, pin], pdd));
     const ddMagFn = later(() => ddMany(sys, magExprs, pdd));
+    const ddEdgeFn = later(() => ddMany(sys, edgeExprs, pdd));
     const ddRopeFn = later(() => ddMany(sys, ropeExprs, pdd));
     const ropesD = (q, w, g) => {
       if (!ropeList.length) return [ZERO, ZERO];
@@ -8489,6 +8758,8 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
     );
     const ddMagnets = (q, g) =>
       mags.length ? pairTerms(DA, ddMagFn(q, q), magKD, q, g) : ZERO;
+    const ddEdges = (q, w, g) =>
+      edges.length ? edgeTerms(DA, ddEdgeFn(q, q), w, g) : ZERO;
     const ddDyn = (q, w) => {
       const out = ddDynFn(q, w);
       const MM = Array.from({ length: n }, () => new Array(n));
@@ -8496,6 +8767,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       const r = out.slice(upper.length, upper.length + n);
       const force = out.slice(upper.length + n);
       if (mags.length) ddMagnets(q, r);
+      if (edges.length) ddEdges(q, w, r);
       if (ropeList.length) ropesD(q, w, r);
       if (anyTouch) touchD(q, w, r);
       if (anyResist) resistD(q, w, r);
@@ -8520,7 +8792,10 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         put2 = add(put2, wind);
       }
       return {
-        E: add(mags.length ? add(EE, ddMagnets(q, null)) : EE, Ur),
+        E: add(
+          add(mags.length ? add(EE, ddMagnets(q, null)) : EE, Ur),
+          ddEdges(q, null, null)
+        ),
         D: add(DDv, Dr),
         pin: put2,
       };
@@ -8538,10 +8813,11 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       const J = Array.from({ length: n }, (_, i) =>
         flat.slice(i * n, i * n + n)
       );
-      if (mags.length || ropeList.length || anyTouch) {
+      if (mags.length || edges.length || ropeList.length || anyTouch) {
         const grad = (qq) => {
           const g = qq.map(() => ZERO);
           if (mags.length) ddMagnets(qq, g);
+          if (edges.length) ddEdges(qq, null, g);
           if (ropeList.length) ropesD(qq, null, g);
           if (anyTouch) touchD(qq, null, g);
           return g;
@@ -8549,6 +8825,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         const deps = new Set(
           [
             ...mags.flatMap((m2) => [...m2.o.deps, ...m2.o.angA, ...m2.o.angB]),
+            ...edges.flatMap((e) => e.deps),
             ...ropeList.flatMap((r) => r.o.deps),
             ...touch.flatMap((s) => s.deps),
             ...winches.flatMap((s) => [s.xa, s.ya, s.xb, s.yb, s.th]),
@@ -8703,6 +8980,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       touching: (q) => touch.length > 0 && touchPress(q) > 0,
       clock,
       ext,
+      hold,
       setTime,
       quiet,
       smooth,

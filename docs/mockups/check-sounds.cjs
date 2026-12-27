@@ -186,6 +186,8 @@ const tap = (clock) => {
     const p = await page("mechanics-builder/");
     await ready(p);
     await p.evaluate(() => turnOn());
+    await p.waitForFunction(() => LabSound.active);
+    await wait(700); // and the recordings are there
     const sheet = (f) => p.evaluate(`(async()=>{clearAll();rebuild();view=[-5,5,-2,4];const wait=(ms)=>new Promise(r=>setTimeout(r,ms)),peak=async(ms)=>{let m=0;for(let e=performance.now()+ms;performance.now()<e;){m=Math.max(m,loud());await wait(20)}return m};return (${f})(wait,peak)})()`); // prettier-ignore
     const drop = `(mat, x = 0, y = 2) => { const c = addPart("ball", { mat, props: { R: 0.15 } }); weigh(c); state[c.id + ":x"] = { q: x, w: 0 }; state[c.id + ":y"] = { q: y, w: 0 }; return c; }`; // prettier-ignore
     const tones = await sheet(`async (wait) => {

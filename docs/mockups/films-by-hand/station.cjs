@@ -8,6 +8,12 @@ module.exports = ({ h, b, wait }) => {
     S[as] = (await b.add(name, x, y)).at(-1);
     if (turns) await h.key(turns > 0 ? "r" : "Shift+R", Math.abs(turns));
   };
+  /** the same from the shelf, as one does who does not know the name */
+  const pick = async (as, tab, name, x, y, turns = 0) => {
+    S[as] = (await b.take(tab, name, x, y)).at(-1);
+    if (!S[as]) throw new Error(`${name} was not set down`);
+    if (turns) await h.key(turns > 0 ? "r" : "Shift+R", Math.abs(turns));
+  };
   const wire = (p, i, q, j) => b.wire(S[p], i, S[q], j);
   /** a motor that drives a machine, on the wires called bus and gnd */
   const motor = async (as, x, y, turns) => {
@@ -20,9 +26,13 @@ module.exports = ({ h, b, wait }) => {
   };
   /** the wheel, turned over a place until the sheet shows so many metres across */
   const across = async (w, px, py) => {
-    const v = await b.view(),
-      n = Math.round(Math.log(w / (v[1] - v[0])) / 0.2375);
-    if (n) await h.wheel(100 * n, px, py);
+    // a long way of the wheel can stop short: one looks, and turns on
+    for (let i = 0; i < 4; i++) {
+      const v = await b.view(),
+        n = Math.round(Math.log(w / (v[1] - v[0])) / 0.2375);
+      if (!n) break;
+      await h.wheel(100 * n, px, py);
+    }
   };
   /**
    * To a place of the sheet. One far off is brought into sight with the wheel first, out and then in
@@ -62,6 +72,8 @@ module.exports = ({ h, b, wait }) => {
       await wait(1200);
     }
     if (n !== 1 && clear) await h.click("Clear", { frame: inside() });
+    // time goes on there, if it was stopped
+    if (n !== 1) await h.click("▶ Run", { frame: inside(), soft: true });
   };
   const hold = async (name) => {
     await h.key("/");
@@ -84,16 +96,16 @@ module.exports = ({ h, b, wait }) => {
       await add("floor", "ground", 0, 0);
     },
     async power() {
-      await look(5, 3, 14);
-      await add("sun", "solar cell", 0, 1.5, 1);
+      await look(6, 3, 17);
+      await pick("sun", "Circuits", "Solar cell", 0, 1.5, 1);
       await add("d", "diode", 1.25, 2.5);
-      await add("teg", "nuclear", 2.5, 1.5, 1);
-      await add("bat", "battery", 4, 1.5, 1);
-      await add("cap", "capacitor", 5.5, 1.5, 1);
+      await pick("teg", "Circuits", "Nuclear heat", 2.5, 1.5, 1);
+      await pick("bat", "Circuits", "Battery", 4, 1.5, 1);
+      await pick("cap", "Circuits", "Capacitor", 5.5, 1.5, 1);
       await add("volt", "voltmeter", 7, 1.5, 1);
       await add("fuse", "fuse", 8.25, 2.5);
-      await add("sw", "switch", 9.75, 2.5);
-      await add("lamp", "lamp", 11, 1.5, 1);
+      await pick("sw", "Circuits", "Switch", 9.75, 2.5);
+      await pick("lamp", "Circuits", "Lamp", 11, 1.5, 1);
       await add("amp", "ammeter", 9.75, 0.5);
       await wire("sun", 0, "d", 0);
       await wire("d", 1, "teg", 0);
@@ -118,15 +130,15 @@ module.exports = ({ h, b, wait }) => {
     },
     async water() {
       await look(20, 3.5, 14);
-      await add("tub", "tub", 23.6, 0.9);
-      await add("intake", "intake", 22.4, 0.75);
-      await add("pump", "gear pump", 17.75, 2.5, 1);
-      await add("cell", "battery", 16, 2.5, 1);
-      await add("tank", "water tank", 18.75, 6.25);
-      await add("valve", "valve", 19.75, 4.5);
-      await add("noz", "nozzle", 21.15, 4.5);
+      await add("tub", "tub", 25.2, 0.9);
+      await pick("intake", "Water", "Intake", 24, 0.75);
+      await pick("pump", "Water", "Gear pump", 17.75, 2.5, 1);
+      await add("cell", "battery", 16, 2.5, -1);
+      await pick("tank", "Water", "Water tank", 18.75, 6.25);
+      await pick("valve", "Water", "Valve", 19.75, 4.5);
+      await pick("noz", "Water", "Nozzle", 21.15, 4.5);
       await add("tur", "water turbine", 23.4, 3.7);
-      await add("glow", "lamp", 25.75, 3, 1);
+      await add("glow", "lamp", 23.4, 5.6);
       await wire("intake", 0, "pump", 3);
       await wire("cell", 0, "pump", 1);
       await wire("cell", 1, "pump", 0);
@@ -140,35 +152,36 @@ module.exports = ({ h, b, wait }) => {
       await look(36, 3.2, 14);
       await h.key(" ");
       // two pendulums that feel each other's magnets, one of them double
-      await add("p1", "pivot", 30.5, 6);
-      await add("rod1", "rod", 30.2, 5);
-      await add("rod2", "rod", 29.9, 4);
-      await add("p2", "pivot", 32, 6);
-      await add("rod3", "rod", 32.4, 5);
-      await add("mag", "magnet", 31.3, 5);
+      await pick("p1", "Machines", "Pivot", 30.5, 6);
+      await pick("rod1", "Machines", "Rod + bob", 30.2, 5);
+      await pick("rod2", "Machines", "Rod + bob", 29.9, 4);
+      await pick("p2", "Machines", "Pivot", 32.6, 6);
+      await pick("rod3", "Machines", "Rod + bob", 33, 5);
+      await pick("mag", "Machines", "Magnet pair", 31.6, 5);
       // a sprung cart with a sprung load, and a bob on a spring under it
-      await add("cart", "cart", 33, 0.75);
-      await add("load", "sliding mass", 33, 0.8);
+      await pick("cart", "Machines", "Cart", 33, 0.75);
+      await pick("load", "Machines", "Sliding mass", 33, 0.8);
       await add("spr", "spring-damper", 31, 0.75);
-      await add("sp2", "spring + bob", 34.2, 1.8);
+      await pick("p4", "Machines", "Pivot", 34.4, 5);
+      await pick("sp2", "Machines", "Spring + bob", 34.4, 4);
       // a charged bob between two plates
       await add("plates", "capacitor plates", 40.5, 2.3);
-      await add("p3", "pivot", 40.5, 3.75);
-      await add("rod4", "rod", 40.7, 2.6);
-      await add("q", "point charge", 40.7, 2.6);
+      await pick("p3", "Machines", "Pivot", 40.5, 3.75);
+      await pick("rod4", "Machines", "Rod + bob", 40.7, 2.6);
+      await pick("q", "Machines", "Point charge", 40.7, 2.6);
       // a hoist and gears, turned by motors of the circuit
-      await add("hoist", "pulley + rope", 36.75, 6);
-      await motor("m1", 37.25, 4, "pulley");
-      await add("gears", "gear pair", 41.4, 5.75);
+      await pick("hoist", "Machines", "Pulley + rope", 36.75, 6);
+      await motor("m1", 34.8, 6.7, "pulley");
+      await pick("gears", "Machines", "Gear pair", 41.4, 5.75);
       await motor("m2", 38.75, 6.75, "gear");
       await h.key(" ");
-      await add("ball", "ball", 35, 5);
+      await add("ball", "ball", 35.5, 5);
     },
     async frames() {
-      await look(66, 3.2, 14);
+      await look(66, 3.2, 15);
       await h.key(" ");
       // a bridge: two ends that are held, and triangles
-      await add("deck", "bar", 61.5, 3);
+      await pick("deck", "Structures", "Bar", 61.5, 3);
       await b.pick((await b.ends(S.deck))[0]);
       await b.set("is", "held");
       const [, right] = await b.ends(S.deck);
@@ -179,29 +192,33 @@ module.exports = ({ h, b, wait }) => {
       await b.pull(63, 1.75);
       await b.pickAt(62.25, 3);
       await b.pull(63.75, 3);
-      await add("jelly", "soft block", 62.25, 3.45);
-      await add("crank", "crank", 66.5, 3);
+      await pick("jelly", "Structures", "Soft block", 62.25, 3.45);
+      await pick("crank", "Structures", "Crank", 66.5, 3);
       await b.pick((await b.ends(S.crank))[1]);
       await b.pull(69, 3);
-      await add("beam", "beam that bends", 66.5, 5.5);
+      await pick("beam", "Structures", "Bending beam", 66.5, 5.5);
       await b.pick((await b.ends(S.beam))[0]);
       await b.set("is", "held");
       await b.box("welded");
-      await add("cord", "rope or string", 70, 5.5);
+      await pick("cord", "Structures", "Rope or string", 70, 5.5);
       await b.pick((await b.ends(S.cord))[0]);
       await b.set("is", "held");
-      await add("sprg", "coil spring", 71.5, 5.5);
+      await pick("sprg", "Structures", "Coil spring", 71.5, 5.5);
       await b.pick((await b.ends(S.sprg))[0]);
       await b.set("is", "held");
-      await add("slope", "floor or slope", 66.5, 1);
       await h.key(" ");
     },
     async beams() {
       await look(82, 4, 14);
-      await add("box", "vacuum chamber", 82, 4);
-      await add("gun", "particle source", 79.5, 4);
+      // four walls; then the room between them is clicked, and its air taken out
+      await pick("box", "Structures", "Box of four walls", 82, 4);
+      await b.pickAt(80.6, 5.2);
+      await wait(400);
+      await h.click("Take the air out", { within: "#side" });
+      await wait(1500);
+      await pick("gun", "Beams", "Particle source", 79.8, 4);
       await add("Bf", "magnetic field region", 82, 4);
-      await add("scr", "detector screen", 84.8, 4);
+      await pick("scr", "Beams", "Detector screen", 83.7, 4);
       await add("coil", "beam magnet", 82, 7);
       await add("cup", "faraday", 86.5, 4);
       await add("coil+", "=bus", 81, 7);
@@ -211,8 +228,8 @@ module.exports = ({ h, b, wait }) => {
     },
     async robots() {
       await look(96, 1, 4.5);
-      await add("rob", "rover with an arm", 95, 0.4);
-      await add("cr1", "loose box", 96.5, 0.2);
+      await pick("rob", "Robots", "Rover, arm", 95, 0.4);
+      await pick("cr1", "Robots", "Loose box", 96.5, 0.2);
       await add("cr2", "loose ball", 97, 0.2);
       await add("bal", "balancing", 94.3, 0.4);
       // its program: faster, and told what to do in blocks or in text
@@ -287,7 +304,7 @@ module.exports = ({ h, b, wait }) => {
     },
     async chips() {
       await look(108, 3.5, 14);
-      await add("clk", "clock", 102.5, 4);
+      await pick("clk", "Chips", "Clock", 102.5, 4);
       for (let i = 0; i < 4; i++) await add("b" + i, "memory bit", 104.5 + 1.75 * i, 4); // prettier-ignore
       await add("hex", "digit display", 112, 6);
       await wire("clk", 0, "b0", 1);
@@ -299,19 +316,18 @@ module.exports = ({ h, b, wait }) => {
     },
     async matter() {
       await look(122, 3.5, 14);
-      await add("lev", "superconductor", 117, 3);
-      await add("dome", "charged dome", 121, 3);
+      await pick("dome", "Matter", "Charged dome", 119, 3);
       await add("rod2", "lightning rod", 123, 3);
       await add("gas", "gas cylinder", 126, 3);
       await add("wind", "wind turbine", 128, 5);
     },
     async light() {
       await look(52, 3.6, 14);
-      await add("laser", "laser", 46.5, 6);
-      await add("pol", "polariser", 48, 6);
-      await add("split", "beam splitter", 49.5, 6);
+      await pick("laser", "Light", "Laser", 46.5, 6);
+      await pick("pol", "Light", "Polariser", 48, 6);
+      await pick("split", "Light", "Beam splitter", 49.5, 6);
       await add("mir", "mirror", 49.5, 7, 1);
-      await add("lens", "lens", 51.5, 6);
+      await pick("lens", "Light", "Lens", 51.5, 6);
       await add("scr", "screen for light", 54, 6);
       // what the splitter turns down switches a lamp
       await add("ldr", "light sensor", 49.5, 3.75);
@@ -332,13 +348,13 @@ module.exports = ({ h, b, wait }) => {
       // sunlight taken apart
       await add("slit", "sunlight", 53.25, 2);
       await b.set("aimed", "30");
-      await add("prism", "prism", 56.5, 3);
-      await add("scr2", "screen for light", 58.75, 0.9);
-      await b.set("aimed", "-30");
+      await add("prism", "prism", 56.5, 3.9);
+      await add("scr2", "screen for light", 58.4, 3.5);
+      await b.set("aimed", "-10");
     },
     async heat() {
       await look(138, 3.5, 14);
-      await add("fl", "burner", 133, 2);
+      await pick("fl", "Matter", "Burner", 133, 2);
       await add("ch", "bar of a", 134, 4);
       await b.set("made of", "chromel");
       await add("cn", "bar of a", 134, 3);
@@ -363,12 +379,113 @@ module.exports = ({ h, b, wait }) => {
       await add("wound", "wound coil", 141, 2);
       await add("sea", "tub", 143, 1);
     },
-    async waves() {
-      await look(152, 3.5, 14);
-      await add("track", "track with", 148, 4);
-      await add("spin", "spinning body", 151, 4);
-      await add("tank2", "wave tank", 154.5, 4);
-      await add("solid", "loaded solid", 158, 4);
+    /**
+     * A cold room, built wall by wall. In it a ceramic plate, a block of wood and a magnet. Nobody says that
+     * anything should float: below 92 K the plate holds the field that runs through it.
+     */
+    async cold() {
+      await look(152, 1.6, 6.4);
+      const wall = async (as, x, y, long, turned) => {
+        await pick(as, "Structures", "Wall", x, y);
+        await b.set("length", long);
+        if (!turned) await b.set("tilt", 0);
+      };
+      await wall("low", 152, 0.5, 3.1);
+      await wall("left", 150.5, 1.5, 2, true);
+      await wall("right", 153.5, 1.5, 2, true);
+      const block = async (as, x, y, w, high, deep, mat) => {
+        await pick(as, "Robots", "Loose box", x, y);
+        await b.set("made of", mat);
+        await b.set("width", w);
+        await b.set("height", high);
+        await b.set("depth", deep);
+      };
+      await h.key(" ");
+      await block("plate", 152, 0.63, 0.8, 0.12, 0.8, "ybco");
+      await block("wood", 152, 0.77, 0.12, 0.14, 0.12, "oak");
+      await block("magnet", 152, 0.9, 0.24, 0.09, 0.24, "neodymium magnet");
+      await h.key(" ");
+      await wall("high", 152, 2.5, 3.1);
+      await b.pickAt(151, 2);
+      await wait(400);
+      await h.click("Cool it to 77 K", { within: "#side" });
+      await wait(4500);
+      // the wood goes, the magnet stays
+      await b.pick(S.wood);
+      await h.key("Delete");
+      await wait(2500);
+      // and it comes along with the plate
+      const [x, y] = await b.where(S.plate);
+      await h.go(x, y, 14);
+      await h.press();
+      let [u, v] = [0, 0];
+      for (const [dx, dy] of [
+        [0, -70],
+        [-90, -80],
+        [80, -60],
+        [0, -4],
+      ]) {
+        // slowly: it carries a heavy magnet that nothing touches
+        const n = Math.ceil(Math.hypot(dx - u, dy - v) / 9);
+        for (let k = 1; k <= n; k++) {
+          await h.go(
+            x + u + ((dx - u) * k) / n,
+            y + v + ((dy - v) * k) / n,
+            60
+          );
+          await wait(25);
+        }
+        [u, v] = [dx, dy];
+        await wait(350);
+      }
+      await h.let();
+      await wait(1500);
+      // warmer again, and it lets go
+      await b.pickAt(151, 2.2);
+      await wait(300);
+      await h.click("Stop cooling it", { within: "#side" });
+      await wait(5000);
+    },
+    /** one thing dragged, many, and the floor under them, while all goes on, and while it is stopped */
+    async drag() {
+      await look(214, 2, 9);
+      await pick("shelf", "Structures", "Floor or slope", 214, 1.4);
+      for (const [i, x] of [213.2, 213.9, 214.6].entries())
+        await pick("n" + i, "Robots", "Loose box", x, 1.9);
+      await pick("n3", "Robots", "Loose ball", 214.2, 2.6);
+      await wait(1200);
+      const pull = async (id, ...way) => {
+        const [x, y] = await b.where(id);
+        await h.go(x, y, 14);
+        await h.press();
+        for (const [dx, dy] of way) {
+          await h.go(x + dx, y + dy, 50);
+          await wait(350);
+        }
+        await h.let();
+        await wait(900);
+      };
+      // one of them, thrown about among the others
+      await pull(S.n0, [30, -150], [190, -120], [120, -40]);
+      // all of them, by one
+      await h.key("s");
+      await h.drag(...(await b.at(212, 3.4)), ...(await b.at(216.2, 1.5)), {});
+      await h.key("s");
+      await pull(S.n1, [0, -130], [-60, -160], [0, -30]);
+      await h.key("Escape");
+      // the floor itself, with all that is on it
+      const [x, y] = await b.at(212.9, 1.4);
+      await h.go(x, y, 12);
+      await h.press();
+      for (const [dx, dy] of [[0, -90], [70, -60], [-40, 20]]) await h.go(x + dx, y + dy, 60); // prettier-ignore
+      await h.let();
+      await wait(1200);
+      // stopped, nothing answers until it goes on
+      await h.key(" ");
+      await pull(S.n2, [-30, -170]);
+      await pull(S.n0, [40, -190]);
+      await h.key(" ");
+      await wait(2000);
     },
     async links() {
       await look(166, 3.5, 14);
@@ -400,6 +517,7 @@ module.exports = ({ h, b, wait }) => {
         [62, 3.5, 30],
         [90, 3.5, 34],
         [122, 3.5, 34],
+        [152, 3.5, 30],
       ]) {
         await look(x, y, w);
         await wait(2500);
@@ -436,7 +554,8 @@ module.exports = ({ h, b, wait }) => {
       await h.tap(at[0] + off.x, at[1] + off.y);
       await wait(300);
       await h.click("Stand on it", { frame: inside(), exact: false });
-      await wait(1500);
+      await wait(600);
+      await level(1);
     },
     async micro() {
       await level(2);
@@ -501,6 +620,6 @@ module.exports = ({ h, b, wait }) => {
 };
 module.exports.page = "mechanics-builder";
 module.exports.order =
-  "start space world power water machines frames beams robots chips matter light heat waves links blast tools micro atoms nucleus end".split(
+  "start space world power water machines frames beams robots chips matter light heat cold links drag blast tools micro atoms nucleus end".split(
     " "
   );

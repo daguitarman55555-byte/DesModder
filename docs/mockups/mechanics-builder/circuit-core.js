@@ -574,11 +574,13 @@ const Circuit = (() => {
       group: "Lightning",
       props: {},
     },
-    // not electrical: benches a few centimetres wide (levitate.js runs them)
+    // not electrical: benches a few centimetres wide (levitate.js runs them). Each has a place of its own, so
+    // they are off the shelf and only in examples: with plain blocks locking.js does the same on the plane
     levsuper: {
       name: "Superconductor",
       pins: [],
       group: "Levitation",
+      hidden: true,
       props: {
         Br: num("magnet's remanence", "T", 1.3, 0.05),
         R: num("magnet's radius", "mm", 5, 1),
@@ -593,6 +595,7 @@ const Circuit = (() => {
       name: "Between graphite",
       pins: [],
       group: "Levitation",
+      hidden: true,
       props: {
         Br: num("magnet's remanence", "T", 1.3, 0.05),
         R: num("magnet's radius", "mm", 2, 0.5),
@@ -606,6 +609,7 @@ const Circuit = (() => {
       name: "Moving copper",
       pins: [],
       group: "Levitation",
+      hidden: true,
       props: {
         Br: num("magnet's remanence", "T", 1.3, 0.05),
         R: num("magnet's radius", "mm", 5, 1),
@@ -622,6 +626,7 @@ const Circuit = (() => {
         [-8, -1],
       ],
       group: "Levitation",
+      hidden: true,
       props: {
         aim: num("height to hold", "mm", 30, 5),
         Br: num("magnet's remanence", "T", 1.3, 0.05),
@@ -637,6 +642,7 @@ const Circuit = (() => {
       name: "Spinning top",
       pins: [],
       group: "Levitation",
+      hidden: true,
       props: {
         f: num("spin", "turns/s", 27),
         mass: num("mass", "g", 32.1, 1),
@@ -1688,7 +1694,7 @@ return it;}`;
   const worth = (c) => (c.type === "capacitor" ? c.props.C : c.props.L);
 
   /** what `power` does with a part, as a number: comparing names costs more than the sum itself */
-  const COUNTED = { npn: 1, nmos: 1, driver: 2, battery: 3, ac: 3, teg: 4, solar: 5, photodiode: 5, capacitor: 6, inductor: 7, coil: 7, relay: 8, motor: 9, pump: 9, windmill: 9, turbine: 9, resistor: 10, diode: 11, led: 11, laserd: 11, gascyl: 12 }; // prettier-ignore
+  const COUNTED = { npn: 1, nmos: 1, driver: 2, battery: 3, ac: 3, teg: 4, solar: 5, photodiode: 5, capacitor: 6, inductor: 7, coil: 7, relay: 8, motor: 9, pump: 9, windmill: 9, turbine: 9, resistor: 10, diode: 11, led: 11, laserd: 11, gascyl: 12, cup: 13 }; // prettier-ignore
   const turnOver = (S) => {
       const y = S.y;
       S.y = S.yn;
@@ -3329,6 +3335,13 @@ return it;}`;
             heat += this.v(c) * this.current(c);
             heat += (c.S.shut === false ? 1e-9 : 1e3) * this.v(c, 2, 3) ** 2;
             break;
+          case 13: {
+            // what the beam brings is its own work; what leaks past is heat
+            const v = this.v(c);
+            src -= v * (c.S.Ic ?? 0);
+            heat += 1e-10 * v * v;
+            break;
+          }
           default:
             heat += this.v(c) * this.current(c);
         }
