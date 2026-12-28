@@ -271,6 +271,20 @@ fluidTest(
         ),
       { timeout: 5000 }
     );
+    // Writing asks for full precision, which rebuilds the lattice and measures
+    // again. The last value stays for a moment, then 0/0 until the new one.
+    for (const pattern of ["=0/0$", "=[\\d.]+$"])
+      await driver.waitForFunction(
+        (source: string) =>
+          Calc.getState().expressions.list.some(
+            (item) =>
+              item.id === "vector_tools_fluid_st_1" &&
+              item.type === "expression" &&
+              new RegExp(source).test(item.latex ?? "")
+          ),
+        { timeout: 60000, polling: 50 },
+        pattern
+      );
     // Desmos evaluates what was written, and it is what the tab measured.
     const written = await driver.evaluate(async () => {
       const { fluid } = DSM.enabledPlugins["vector-tools"] as any;
