@@ -218,6 +218,30 @@ function leftEnd(s: string, i: number): number {
   return -1;
 }
 
+/**
+ * The call that opens at `i`: what is inside, and the index just past it.
+ * Typed rows have \left( \right); pasted ones and Calc.setExpression may
+ * have plain brackets, which Desmos reads the same way.
+ */
+function readCall(
+  s: string,
+  i: number
+): { inner: string; end: number } | undefined {
+  if (s.startsWith("\\left(", i)) {
+    const end = leftEnd(s, i);
+    return end > 0 ? { inner: s.slice(i + 6, end - 7), end } : undefined;
+  }
+  if (s[i] !== "(") return undefined;
+  // A \left( … \right) inside counts once at each end, so it balances.
+  let depth = 0;
+  for (let j = i; j < s.length; j++) {
+    if (s[j] === "(") depth++;
+    else if (s[j] === ")" && --depth === 0)
+      return { inner: s.slice(i + 1, j), end: j + 1 };
+  }
+  return undefined;
+}
+
 /** Top-level arguments of `a,b,c` (commas outside any bracket). */
 function splitArgs(s: string): string[] {
   const out: string[] = [];
@@ -226,8 +250,8 @@ function splitArgs(s: string): string[] {
   for (let j = 0; j < s.length; j++) {
     if (s.startsWith("\\left", j)) depth++;
     else if (s.startsWith("\\right", j)) depth--;
-    else if (s[j] === "{") depth++;
-    else if (s[j] === "}") depth--;
+    else if (s[j] === "{" || s[j] === "(") depth++;
+    else if (s[j] === "}" || s[j] === ")") depth--;
     else if (s[j] === "," && depth === 0) {
       out.push(s.slice(start, j));
       start = j + 1;
@@ -240,14 +264,19 @@ function splitArgs(s: string): string[] {
 /** The row's defined name, as written: `a_{0}`, `f`, `\Delta_{T}`. */
 function definedName(latex: string): string | undefined {
   const m =
-    /^\s*((?:\\operatorname\{[a-zA-Z]+\}|\\[a-zA-Z]+|[a-zA-Z])(?:_\{[a-zA-Z0-9]+\}|_[a-zA-Z0-9])?)(?:\\left\(|=)/.exec(
+    /^\s*((?:\\operatorname\{[a-zA-Z]+\}|\\[a-zA-Z]+|[a-zA-Z])(?:_\{[a-zA-Z0-9]+\}|_[a-zA-Z0-9])?)(?:\\left\(|\(|=)/.exec(
       latex
     );
   if (!m) return undefined;
   const name = m[1].replace(/_([a-zA-Z0-9])$/, "_{$1}");
-  // \left( must be a definition f(x) = …, not a product y = …
+  // A bracket must be a definition f(x) = …, not a product y = …
   if (!latex.includes("=")) return undefined;
   return name;
+}
+
+/** Whether a row defines a function, f(x) = … or f_n(x) = …, by its bracket. */
+function definesFunction(latex: string): boolean {
+  return /^[^=]*\(/.test(latex);
 }
 
 /** Letters standing alone (not in a command, not a subscript). */
@@ -275,7 +304,8 @@ export function contextOf(rows: readonly string[]): SubscriptContext {
   const sequences = new Map<string, { index: string; given: number[] }>();
   for (const { name, latex } of definitions) {
     const m = /^(.*)_\{([a-zA-Z])\}$/.exec(name);
-    if (!m) continue;
+    // f_n(x) = x^n is a function named f_n, with n a slider, as in Desmos.
+    if (!m || definesFunction(latex)) continue;
     const [, base, index] = m;
     // a_n works beside a slider n: a(n) = … shadows it, and a_n anywhere
     // else is a(n) at the slider's value, the same number as before.
@@ -455,12 +485,10 @@ function afterName(
   const callAt = sup === undefined ? i : afterSup;
   let args: string[] | undefined;
   let afterCall = callAt;
-  if (s.startsWith("\\left(", callAt)) {
-    const close = leftEnd(s, callAt);
-    if (close > 0) {
-      args = splitArgs(s.slice(callAt + 6, close - 7));
-      afterCall = close;
-    }
+  const called = readCall(s, callAt);
+  if (called) {
+    args = splitArgs(called.inner);
+    afterCall = called.end;
   }
   const r = (x: string) => rewrite(x, context);
   const call = (f: string, ...xs: string[]) =>

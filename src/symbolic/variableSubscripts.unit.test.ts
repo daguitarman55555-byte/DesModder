@@ -52,6 +52,29 @@ describe("sequences, lists and names", () => {
   });
   test("a name the graph defines wins over a family", () =>
     expect(t("T_{1}\\left(x\\right)")).toBe("T_{1}\\left(x\\right)"));
+  // Pasted rows and Calc.setExpression keep plain brackets, which Desmos
+  // reads as it reads \left( \right).
+  test.each([
+    ["F_{a}(x)=x^{2}", "F_{a}"],
+    ["E_{x}\\left(x\\right)=x^{2}", "E_{x}"],
+    ["H_{2}(x)=x^{2}", "H_{2}"],
+  ])("a function the graph defines keeps its name: %s", (row, name) => {
+    const own = contextOf([row]);
+    expect(own.names.has(name)).toBe(true);
+    expect(translateRow(row, own)).toBe(row);
+    expect(translateRow(`${name}(3)`, own)).toBe(`${name}(3)`);
+  });
+  test.each(["f_{n}\\left(x\\right)=x^{n}", "f_{n}(x)=x^{n}"])(
+    "a function whose subscript is a slider is no sequence: %s",
+    (row) => {
+      const own = contextOf([row, "n=2"]);
+      expect(own.sequences.has("f")).toBe(false);
+      expect(translateRow(row, own)).toBe(row);
+      expect(translateRow("f_{n}\\left(3\\right)", own)).toBe(
+        "f_{n}\\left(3\\right)"
+      );
+    }
+  );
 });
 
 describe("families", () => {
@@ -107,6 +130,17 @@ describe("families", () => {
       "\\operatorname{BesselJ}\\left(n+1,\\operatorname{BesselJ}\\left(0,x\\right)\\right)",
     ],
   ])("%s", (row, want) => expect(t(row)).toBe(want));
+});
+
+describe("families called with plain brackets", () => {
+  test.each([
+    ["y=J_{2}(x)", "y=\\operatorname{BesselJ}\\left(2,x\\right)"],
+    ["E_{2}(x)", "\\operatorname{ExpIntE}\\left(2,x\\right)"],
+    [
+      "H_{3}((x+1)^{2})+1",
+      "\\operatorname{HermiteH}\\left(3,(x+1)^{2}\\right)+1",
+    ],
+  ])("%s", (row, want) => expect(translateRow(row, contextOf([]))).toBe(want));
 });
 
 describe("ΔT as one name", () => {
