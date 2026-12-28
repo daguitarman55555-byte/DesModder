@@ -65,7 +65,7 @@ is("the bubble of a dripping tap, Hz", A.bubble(0.355e-3).f, 8660, 0.1);
   is("as high as can be, and no higher", top, 1, 1e-6);
   for (const [n, liq] of [["honey", honey], ["mercury", A.liquid({ rho: 13534, eta: 1.55e-3 }, "Hg")], ["hot thin air", L(353, 2000)]]) // prettier-ignore
     is(`numbers, in ${n}`, +A.splash(stone, liq).wave.every(Number.isFinite), 1, 0); // prettier-ignore
-  // a recorded splash has little below 300 Hz: the hole is felt in it, but it does not drown the rest
+  // deep, by Rafael's ear, but with more in it than the one boom
   const low = (w, k = Math.exp((-2 * Math.PI * 300) / 48000)) => {
     let [y, z, a, b] = [0, 0, 0, 0];
     for (const x of w) {
@@ -76,7 +76,8 @@ is("the bubble of a dripping tap, Hz", A.bubble(0.355e-3).f, 8660, 0.1);
     }
     return a / b;
   };
-  is("no more than half of a splash is boom", +(low(a) < 0.4 && low(A.splash({ d: 0.3, v: 3, M: 36, grain: 2e-3 }).wave) < 0.5), 1, 0); // prettier-ignore
+  const big = low(A.splash({ d: 0.3, v: 3, M: 36, grain: 2e-3 }).wave);
+  is("a splash is deep, and not a boom alone", +(low(a) > 0.3 && low(a) < 0.9 && big > low(a) && big < 0.95), 1, 0); // prettier-ignore
   const t = performance.now();
   for (let i = 0; i < 20; i++) A.splash({ ...stone, v: 8, seed: i });
   is("a splash is made within a picture, ms", +((performance.now() - t) / 20 < 12), 1, 0); // prettier-ignore

@@ -684,15 +684,16 @@ const LabSound = (() => {
       e = A.entry(what, liquid),
       loud = A.loud(4 * M * v) * (out ? 0.5 : 1),
       // the recordings are of things about 5 cm wide, in water at the pressure of a room
-      speed = clamp((0.05 / d) ** 0.45 * Math.sqrt((liquid.P * 998) / (101325 * liquid.rho)), 0.5, 1.9), // prettier-ignore
-      real = { take: !out && e.share > 0.4 ? "splash" : "plop", speed },
+      speed = clamp(0.62 * (0.05 / d) ** 0.45 * Math.sqrt((liquid.P * 998) / (101325 * liquid.rho)), 0.4, 1.2), // prettier-ignore
+      // and they hiss: only their lower part is let through
+      real = { take: !out && e.share > 0.4 ? "splash" : "plop", speed, dull: Math.min(way.dull, clamp(1500 * (0.05 / d) ** 0.3, 700, 2000)) }, // prettier-ignore
       now = ctx.currentTime;
     // each costs some milliseconds: in a shower of them only the recording is heard
     if (out || now - splashed < 0.12) return strike(key, "Splash", loud, real, way); // prettier-ignore
     const { wave } = A.splash(what, liquid, ctx.sampleRate, ++splashes);
     if (!strike(key, "Splash", loud, { wave, loud: 0.9 }, way)) return false;
     splashed = now;
-    strike(`${key}+`, "", loud, { ...real, loud: 0.45 }, way);
+    strike(`${key}+`, "", loud, { ...real, loud: 0.7 }, way);
     return true;
   }
   function water(key, name, v, d, amp, way = HERE, how = "jet") {

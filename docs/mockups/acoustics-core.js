@@ -704,7 +704,7 @@ const Acoustics = (() => {
    * The sound of it, as { wave, late: 0, ...entry }: a slap; the hole that shuts, with a cloud of small
    * bubbles; then the drops that were thrown up and fall back, each of which may trap a bubble of its own
    * (Phillips and others, 2018). When and how big the small ones are is chance: their numbers are chosen
-   * to come near the balance of a recorded splash, not measured one by one. No two are alike, but `seed` gives the same one again.
+   * by ear (Rafael: deeper than the recordings, which have next to nothing below 600 Hz). No two are alike, but `seed` gives the same one again.
    */
   function splash(o, L = PLAIN, rate = 48000, seed = 1) {
     const e = entry(o, L),
@@ -729,28 +729,32 @@ const Acoustics = (() => {
       };
     // the slap: the water beside it is pushed off in about d/2v, the duller the wider it is
     const slap = min(0.03, max(0.0015, d / (2 * v))),
-      q = exp((-2 * PI * min(5000, max(250, 1.5 / slap))) / rate);
+      q = exp((-2 * PI * min(5000, max(180, 0.9 / slap))) / rate);
     for (let i = 0, y = 0, z = 0; i < 5 * slap * rate && i < out.length; i++) {
       const x = i / (slap * rate);
       y = q * y + (1 - q) * (2 * rnd() - 1);
       z = q * z + (1 - q) * y;
       out[i] += (2.2 / sqrt(1 - q)) * z * 0.3 * min(1, 3 * x) * exp(-1.5 * x);
     }
-    if (r > 2e-4) put(shuts, r, 0.16 * share, 0.5 * e.long);
+    if (r > 2e-4) {
+      put(shuts, r, 0.3 * share, 0.5 * e.long);
+      // it does not stay whole: the pieces give a splash its body, between the boom and the fizz
+      for (let i = 0; i < 9; i++) put(shuts * (0.9 + 0.2 * rnd()) + 0.22 * rnd() ** 1.5, min(0.032, r * (0.2 + 0.4 * rnd())), (0.16 + 0.2 * rnd()) * share, 0.3 * e.long * rnd(), 0.12 * rnd()); // prettier-ignore
+    }
     // thick liquids tear into fewer and bigger bubbles
     const thin = min(1, (e.Re / 2e4) ** 0.5),
       cloud = Math.round(share * thin * min(110, 14 * (max(1, e.We) / 100) ** 0.45)), // prettier-ignore
-      big = min(6e-3, max(1.2e-3, 0.3 * r));
+      big = min(0.012, max(1.5e-3, 0.4 * r));
     for (let i = 0; i < cloud; i++) {
       const s = 3.5e-4 * (big / 3.5e-4) ** (rnd() ** 1.6);
-      put(shuts * (0.75 + 0.25 * rnd()) - (0.14 + shuts) * 0.5 * Math.log(1 - 0.98 * rnd()), s, 0.06 + 0.24 * rnd() ** 3, 0.3 * rnd() * e.long, rnd() < 0.35 ? 0.25 : 0); // prettier-ignore
+      put(shuts * (0.75 + 0.25 * rnd()) - (0.14 + shuts) * 0.5 * Math.log(1 - 0.98 * rnd()), s, (0.08 + 0.34 * rnd() ** 3) * (s / big) ** 0.4, 0.3 * rnd() * e.long, rnd() < 0.35 ? 0.25 : 0); // prettier-ignore
     }
     // a gentle entry still shuts in a bubble or two under the lip of the liquid
     if (share < 0.5)
-      for (let i = 0; i < 2; i++) put(shuts * (0.5 + 0.5 * rnd()), min(0.006, 0.05 * d) * (0.6 + 0.6 * rnd()), 0.22 * (1 - share) * min(1, v), 0.2 * d, 0.2); // prettier-ignore
+      for (let i = 0; i < 2; i++) put(shuts * (0.5 + 0.5 * rnd()), min(0.012, 0.11 * d) * (0.6 + 0.6 * rnd()), 0.22 * (1 - share) * min(1, v), 0.2 * d, 0.2); // prettier-ignore
     const drops = Math.round(cloud * 0.5);
     for (let i = 0; i < drops; i++)
-      if (rnd() < 0.6) put(0.3 * shuts + ((2 * up) / 9.81) * (0.35 + 0.65 * rnd()), 3e-4 + 1.1e-3 * rnd() ** 2, 0.03 + 0.1 * rnd() ** 2, 0.004); // prettier-ignore
+      if (rnd() < 0.6) put(0.3 * shuts + ((2 * up) / 9.81) * (0.35 + 0.65 * rnd()), 6e-4 + 2e-3 * rnd() ** 2, 0.015 + 0.05 * rnd() ** 2, 0.004); // prettier-ignore
     let top = 1e-9;
     for (const x of out) top = max(top, abs(x));
     const fade = 0.05 * rate;
