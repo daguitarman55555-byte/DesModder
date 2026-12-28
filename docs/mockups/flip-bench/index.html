@@ -308,7 +308,8 @@
       <canvas id="gl" aria-label="The water tank"></canvas>
     </div>
     <div class="tabs" id="views" role="group" aria-label="View">
-      <button data-view="water" aria-pressed="true">Water</button>
+      <button data-view="water" aria-pressed="false">Water</button>
+      <button data-view="real" aria-pressed="true">Real water</button>
       <button data-view="particles" aria-pressed="false">Particles</button>
       <button data-view="pressure" aria-pressed="false">Pressure</button>
     </div>
@@ -459,6 +460,7 @@
 
 <script src="flip.js"></script>
 <script src="gpu-flip.js"></script>
+<script src="water-look.js"></script>
 <script src="scenes.js"></script>
 <script src="engine.js"></script>
 <script>
@@ -469,7 +471,7 @@
   // ---------------------------------------------------------------- state
   const state = {
     scene: "dam",
-    view: "water",
+    view: "real",
     cell: 0.01,
     cfl: 1,
     flip: 0.9,
@@ -885,6 +887,7 @@ void main() {
     gl.getExtension("EXT_color_buffer_float") ??
     gl.getExtension("EXT_color_buffer_half_float");
   const splatter = floats && program(VS_SPLAT, FS_SPLAT);
+  const realWater = makeWaterLook(gl);
   const emptyVao = gl.createVertexArray();
   const pointsVao = gl.createVertexArray();
   const posBuf = gl.createBuffer(),
@@ -1094,7 +1097,11 @@ void main() {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
-    if (state.view === "water") {
+    if (state.view === "real" && realWater) {
+      realWater.draw(f, canvas);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    } else if (state.view === "water" || state.view === "real") {
       // Droplets too small for the surface still show as particles underneath.
       drawPoints(0, Math.max(2, 2 * f.r * pxPerM * 0.8));
       const sp = splat();
@@ -1539,26 +1546,32 @@ void main() {
     cell = state.cell,
     cfl = state.cfl,
     seconds = 2,
+    view = state.view,
+    picture = false,
+    onFrame = null, // called with each frame drawn, to film it
+    rate = 60,
   } = {}) {
-    Object.assign(state, { scene: name, cell, cfl });
+    Object.assign(state, { scene: name, cell, cfl, view });
     restart();
     local.measureVolume();
-    const frames = Math.round(seconds * 60),
+    const frames = Math.round(seconds * rate),
       s = [],
       d = [];
     let steps = 0;
     for (let i = 0; i < frames; i++) {
       const t0 = performance.now();
-      const r = local.simulate(1 / 60);
+      const r = local.simulate(1 / rate);
       const t1 = performance.now();
       snap = local.snapshot(false);
       data = local.data;
       render();
       gl.finish();
+      if (onFrame) onFrame(canvas, i);
       s.push(t1 - t0);
       d.push(performance.now() - t1);
       steps += r.steps;
     }
+    render(); // so `picture` finds the canvas filled
     const total = s.reduce((a, b) => a + b, 0) + d.reduce((a, b) => a + b, 0);
     return {
       scene: name,
@@ -1570,6 +1583,7 @@ void main() {
       grid: `${snap.fNumX}x${snap.fNumY}`,
       solverP50: +percentile(s, 0.5).toFixed(2),
       solverP95: +percentile(s, 0.95).toFixed(2),
+      picture: picture ? canvas.toDataURL() : undefined,
       drawP50: +percentile(d, 0.5).toFixed(2),
       stepsPerFrame: +(steps / frames).toFixed(1),
       simSecondsPerSecond: +(seconds / (total / 1000)).toFixed(2),

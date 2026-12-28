@@ -158,6 +158,19 @@ and back walls, which a 2D tank has not. There is no surface tension, so
 drops do not round off, and no air, so no bubbles. Carrying APIC's gradient
 into the extrapolated faces was tried and dropped: splashes ran away.
 
+## Real water, to look at (2026-12-28)
+
+`water-look.js` is the page's opening view; Water, Particles and Pressure
+stay. Clear water with the grid behind bent at its edge, tinted by a 30 cm
+tank's breadth; light refracted at the surface and drawn as strips between
+neighbouring rays, as bright as they are narrow, which makes the caustics;
+foam on particles at the surface whose speed changes much faster than gravity
+can change it, fading over about a second. A thin stream is drawn from the
+fullest cell beside each particle: it used to fade out half way down although
+180 cm² a second passed every height, as at the tap.
+
+The foam is a sign of where air would be beaten in, not simulated bubbles.
+
 ## Speed
 
 Through the worker in the browser pane (`benchWorker`), solver only; the page
