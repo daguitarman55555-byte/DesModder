@@ -8,7 +8,9 @@
  * while time runs: a gap lets the air in at once, and the shape follows its walls.
  */
 window.Spaces = (() => {
-  const { hypot, abs, min, max, atan2, PI } = Math;
+  const { sqrt, abs, min, max, atan2, PI } = Math;
+  /** √(a² + b² + c²): Math.hypot guards against numbers there are none of here, and takes seven times as long */
+  const hypot = (a, b, c = 0) => sqrt(a * a + b * b + c * c);
   /** every line that air does not get through: [ax, ay, bx, by, part] */
   function lines() {
     const out = [];

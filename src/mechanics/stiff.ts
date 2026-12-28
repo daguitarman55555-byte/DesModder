@@ -21,8 +21,8 @@ export function fastest(P: Program, q: Float64Array, w: Float64Array) {
  */
 export function stepsFor(P: Program, q: Float64Array, w: Float64Array) {
   P.quiet.touch = !P.smooth && P.touching(q);
-  const J = jacobian(P, q, w),
-    n = P.n;
+  const J = jacobian(P, q, w);
+  const { n } = P;
   P.quiet.touch = false;
   if (!J) return NaN;
   const lasting = (J: Float64Array[]) => {
@@ -37,22 +37,22 @@ export function stepsFor(P: Program, q: Float64Array, w: Float64Array) {
 }
 
 function jacobian(P: Program, q: Float64Array, w: Float64Array) {
-  const n = P.n,
-    m = 2 * n;
+  const { n } = P;
+  const m = 2 * n;
   const A = Array.from({ length: m }, () => new Float64Array(m));
   for (let i = 0; i < n; i++) A[i][n + i] = 1;
-  const up = new Float64Array(n),
-    down = new Float64Array(n),
-    h = 1e-6;
+  const up = new Float64Array(n);
+  const down = new Float64Array(n);
+  const h = 1e-6;
   for (let j = 0; j < m; j++) {
-    const x = [q.slice(), w.slice()],
-      at = x[j < n ? 0 : 1],
-      k = j % n,
-      v = at[k];
+    const x = [q.slice(), w.slice()];
+    const at = x[j < n ? 0 : 1];
+    const k = j % n;
+    const v = at[k];
     // a step that the number can hold: far from the origin 1e-6 would round away
-    const d = Math.max(h, 64 * Number.EPSILON * Math.abs(v)),
-      hi = v + d,
-      lo = v - d;
+    const d = Math.max(h, 64 * Number.EPSILON * Math.abs(v));
+    const hi = v + d;
+    const lo = v - d;
     at[k] = hi;
     if (!P.accel(x[0], x[1], up)) return null;
     at[k] = lo;

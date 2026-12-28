@@ -539,9 +539,17 @@ const RUNS = [
       );
       Scope.show(true);
       Scope.first(0);
+      const { frame } = Scope;
+      let seen = () => {};
+      Scope.frame = (m) => {
+        frame(m);
+        seen();
+      };
+      const drawn = () => new Promise((r) => (seen = r));
       for (let i = 1; i <= 2880 * 900; i++) {
         Scope.step(i / 2880);
-        if (i % 57600 === 0) await new Promise((r) => setTimeout(r, 25));
+        // what is old is folded together when a picture is drawn, which a page at rest seldom does
+        if (i % 57600 === 0) await drawn();
       }
       const s = document.querySelector("[data-do=span]");
       s.value = [...s.options].find((o) => /whole run/.test(o.text)).value;

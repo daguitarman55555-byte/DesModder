@@ -9,7 +9,9 @@
  * both sides agree on, and what the robot gains the guest gives.
  */
 const RobotTouch = (() => {
-  const { min, max, hypot, cos, sin, ceil } = Math;
+  const { min, max, sqrt, cos, sin, ceil } = Math;
+  /** √(a² + b² + c²): Math.hypot guards against numbers there are none of here, and takes seven times as long */
+  const hypot = (a, b, c = 0) => sqrt(a * a + b * b + c * c);
   let before = null, // the machines at the start of the frame
     boxes = [], // and the room each of them may need in it
     serial = 1e6;

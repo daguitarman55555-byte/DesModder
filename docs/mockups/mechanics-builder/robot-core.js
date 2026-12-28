@@ -12,7 +12,9 @@
  * Runs in the page and in node.
  */
 const RobotCore = (() => {
-  const { sin, cos, abs, min, max, hypot, sqrt, PI, sign } = Math;
+  const { sin, cos, abs, min, max, sqrt, PI, sign } = Math;
+  /** √(a² + b² + c²): Math.hypot guards against numbers there are none of here, and takes seven times as long */
+  const hypot = (a, b, c = 0) => sqrt(a * a + b * b + c * c);
   const DEG = PI / 180;
 
   // ---------------------------------------------------------------- shapes

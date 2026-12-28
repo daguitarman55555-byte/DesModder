@@ -1,3 +1,6 @@
+// Compiles a machine into JavaScript: the text is our own printer's, never a user's. `||` is meant where
+// it stands: 0 is to give way as well.
+/* eslint-disable @typescript-eslint/no-implied-eval, no-new-func, @typescript-eslint/prefer-nullish-coalescing, @typescript-eslint/prefer-destructuring, no-sequences, no-return-assign, @typescript-eslint/consistent-type-assertions */
 /**
  * Fast and precise evaluation of a derived system.
  *
@@ -27,6 +30,7 @@ import {
   sub as subExpr,
   mul as mulExpr,
   sym,
+  MAG_CORE,
 } from "./engine";
 import {
   type Ar,
@@ -47,15 +51,14 @@ import {
 import * as D from "./dd";
 import type { DD } from "./dd";
 
-type Term = {
+interface Term {
   c: readonly [number, number];
   m: Readonly<Record<string, number>>;
   k: "1" | "c" | "s";
   f: Readonly<Record<string, number>>;
-};
+}
 const termsOf = (e: Expr) => e.terms as unknown as Term[];
 
-const MAG_CORE = 0.05;
 /** Coulomb's constant 1/4πε0, CODATA 2018 (N·m²/C²) */
 const KE = 8.9875517923e9;
 
@@ -113,19 +116,19 @@ function ropeShape<T>(
   const TWO_PI = A.add(A.c(Math.PI), A.c(Math.PI));
   const twoPi =
     A === (DA as unknown) ? (D.mulN(D.PI, 2) as unknown as T) : TWO_PI;
-  const ux: T[] = [],
-    uy: T[] = [],
-    nx: T[] = [],
-    ny: T[] = [];
+  const ux: T[] = [];
+  const uy: T[] = [];
+  const nx: T[] = [];
+  const ny: T[] = [];
   let L = A.c(0);
   for (let i = 0; i < m - 1; i++) {
-    const a = nodes[i],
-      b = nodes[i + 1];
-    const dx = A.sub(b.x, a.x),
-      dy = A.sub(b.y, a.y);
+    const a = nodes[i];
+    const b = nodes[i + 1];
+    const dx = A.sub(b.x, a.x);
+    const dy = A.sub(b.y, a.y);
     const Dl = A.sqrt(A.add(A.mul(dx, dx), A.mul(dy, dy)));
-    const ex = A.div(dx, Dl),
-      ey = A.div(dy, Dl);
+    const ex = A.div(dx, Dl);
+    const ey = A.div(dy, Dl);
     const cc = A.div(A.c(a.rho - b.rho), Dl);
     const h2 = A.sub(A.c(1), A.mul(cc, cc));
     const h = A.n(h2) > 0 ? A.sqrt(h2) : A.c(0);
@@ -137,8 +140,8 @@ function ropeShape<T>(
     uy.push(A.sub(A.c(0), vx));
     L = A.add(L, A.mul(Dl, h));
     if (draw) {
-      const VX = A.n(vx),
-        VY = A.n(vy);
+      const VX = A.n(vx);
+      const VY = A.n(vy);
       draw.segs.push([
         [A.n(a.x) + a.rho * VX, A.n(a.y) + a.rho * VY],
         [A.n(b.x) + b.rho * VX, A.n(b.y) + b.rho * VY],
@@ -159,8 +162,8 @@ function ropeShape<T>(
     const nd = nodes[i];
     if (!nd.rho) continue;
     const s = Math.sign(nd.rho);
-    const bin = A.atan2(ny[i - 1], nx[i - 1]),
-      bout = A.atan2(ny[i], nx[i]);
+    const bin = A.atan2(ny[i - 1], nx[i - 1]);
+    const bout = A.atan2(ny[i], nx[i]);
     const w = wrapOf(s, bin, bout);
     L = A.add(L, A.mul(A.c(Math.abs(nd.rho)), w));
     if (draw) {
@@ -175,11 +178,11 @@ function ropeShape<T>(
     }
   }
   // gradient on each stop's centre
-  const gx: T[] = [],
-    gy: T[] = [];
+  const gx: T[] = [];
+  const gy: T[] = [];
   for (let i = 0; i < m; i++) {
-    let x = A.c(0),
-      y = A.c(0);
+    let x = A.c(0);
+    let y = A.c(0);
     if (i > 0) {
       x = A.add(x, ux[i - 1]);
       y = A.add(y, uy[i - 1]);
@@ -222,35 +225,35 @@ export interface Program {
   n: number;
   np: number;
   /** M (n×n, row-major) and rest (n) at (q, w) */
-  dyn(
+  dyn: (
     q: Float64Array,
     w: Float64Array,
     M: Float64Array,
     rest: Float64Array
-  ): void;
+  ) => void;
   /** [E, D, power in] at (q, w) */
-  aux(q: Float64Array, w: Float64Array, out: Float64Array): void;
+  aux: (q: Float64Array, w: Float64Array, out: Float64Array) => void;
   /** kinetic and potential energy of each part in sys.shares, two numbers for each */
-  shares(q: Float64Array, w: Float64Array): Float64Array;
+  shares: (q: Float64Array, w: Float64Array) => Float64Array;
   /** generalized forces at (q, w) */
-  forces(q: Float64Array, w: Float64Array, out: Float64Array): void;
+  forces: (q: Float64Array, w: Float64Array, out: Float64Array) => void;
   /** each rope's path, length and tension, for drawing */
-  ropes(q: Float64Array, w: Float64Array): RopeDrawing[];
+  ropes: (q: Float64Array, w: Float64Array) => RopeDrawing[];
   /** each freed pulley: its rope's tension, slack and where it leaves the disk */
-  winches(q: Float64Array, w: Float64Array): WinchView[];
+  winches: (q: Float64Array, w: Float64Array) => WinchView[];
   /** magnet energy alone, for display */
-  magnetU(q: Float64Array): number;
+  magnetU: (q: Float64Array) => number;
   /** every magnet's moment, and what they make of iron and the rest */
-  moments(
+  moments: (
     q: Float64Array
-  ): { id: string; r: number[]; m: number[]; B?: number }[];
+  ) => { id: string; r: number[]; m: number[]; B?: number }[];
   /** q̈ into z; returns false when M is singular */
-  accel(q: Float64Array, w: Float64Array, z: Float64Array): boolean;
+  accel: (q: Float64Array, w: Float64Array, z: Float64Array) => boolean;
   /** one RK4 step in place; returns [work in, work lost] */
-  rk4(q: Float64Array, w: Float64Array, h: number): [number, number];
+  rk4: (q: Float64Array, w: Float64Array, h: number) => [number, number];
   p: Float64Array;
   /** whether two bodies press on each other here */
-  touching(q: Float64Array): boolean;
+  touching: (q: Float64Array) => boolean;
   /** the time alternating supplies read; rk4 moves it on */
   clock: { t: number };
   /** torque, inertia and friction a circuit adds to each coordinate */
@@ -262,52 +265,52 @@ export interface Program {
     b: Float64Array;
   };
   /** what each surface with dry friction does here: the friction against its slip, the most it can be, the load */
-  rubs(
+  rubs: (
     q: Float64Array,
     w: Float64Array
-  ): { part: string; F: number; most: number; N: number; holds: boolean }[];
+  ) => { part: string; F: number; most: number; N: number; holds: boolean }[];
   /** every surface that slides now: how fast, m/s, and how much it turns into heat, W */
-  slides(
+  slides: (
     q: Float64Array,
     w: Float64Array
-  ): { part: string; on?: string; v: number; W: number }[];
+  ) => { part: string; on?: string; v: number; W: number }[];
   /** what touches and air do to each body, on the page: for the arrows */
-  pushes(
+  pushes: (
     q: Float64Array,
     w: Float64Array
-  ): {
+  ) => {
     id: string;
     kind: "touch" | "grip" | "air";
     with?: string;
     F: [number, number];
   }[];
   /** forgets which surfaces hold and which slide: they are looked at anew */
-  loosen(): void;
+  loosen: () => void;
   /** on: the accelerations as they would be without contacts, ropes and dry friction */
   quiet: { on: boolean; touch: boolean };
   /** no contact, rope or friction in it: its forces hang on q, w and t alone */
   smooth: boolean;
-  setTime(t: number): void;
-  ddSetTime(t: DD): void;
+  setTime: (t: number) => void;
+  ddSetTime: (t: DD) => void;
   pdd: DD[];
   sys: System;
   /** double-double versions */
-  ddDyn(q: DD[], w: DD[]): { M: DD[][]; rest: DD[]; force: DD[] };
-  ddAux(q: DD[], w: DD[]): { E: DD; D: DD; pin: DD };
+  ddDyn: (q: DD[], w: DD[]) => { M: DD[][]; rest: DD[]; force: DD[] };
+  ddAux: (q: DD[], w: DD[]) => { E: DD; D: DD; pin: DD };
   ddDry: DryPrecise;
-  ddRestJac(q: DD[]): DD[][];
+  ddRestJac: (q: DD[]) => DD[][];
 }
 
 /** dry friction for the precise integrator: which surfaces hold does not change within a step */
 export interface DryPrecise {
   any: boolean;
-  settle(q: Float64Array, w: Float64Array): void;
+  settle: (q: Float64Array, w: Float64Array) => void;
   /** the true accelerations from z = −M⁻¹rest, and the power lost */
-  act(q: DD[], w: DD[], z: DD[], solve: (b: DD[]) => DD[]): DD;
+  act: (q: DD[], w: DD[], z: DD[], solve: (b: DD[]) => DD[]) => DD;
   /** for each surface what turns negative when it stops, or lets go */
-  room(q: DD[], w: DD[], z: DD[], solve: (b: DD[]) => DD[]): DD[];
+  room: (q: DD[], w: DD[], z: DD[], solve: (b: DD[]) => DD[]) => DD[];
   /** brings surface k to rest exactly, or lets it go */
-  turn(k: number, w: DD[]): void;
+  turn: (k: number, w: DD[]) => void;
 }
 
 /** Lays out symbols, harmonics and terms once; both evaluators read this. */
@@ -408,8 +411,8 @@ function compileMany(
     // function that long is never made fast. It goes on where it stopped, term after term in the
     // same order, so not one bit of it changes.
     const so = to.split("=").pop()!;
-    let part = "",
-      begun = false;
+    let part = "";
+    let begun = false;
     const put = () => {
       if (part) lines.push(`${to}=${begun ? `${so}+` : ""}${part};`);
       begun = true;
@@ -438,7 +441,7 @@ function compileMany(
     `const H=new Float64Array(${harmonics.length});
 ${pieces.map((c, i) => `function f${i}(${args}){${c}}`).join("\n")}
 return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
-  )() as any;
+  )();
 }
 
 /** A double-double evaluator over the same layout. */
@@ -513,8 +516,8 @@ export function program(sys: System): Program {
     let off = 0;
     const core2 = A.mul(A.c(MAG_CORE), A.c(MAG_CORE));
     mags.forEach((m, mi) => {
-      const dx = vals[off],
-        dy = vals[off + 1];
+      const dx = vals[off];
+      const dy = vals[off + 1];
       const s = A.add(A.add(A.mul(dx, dx), A.mul(dy, dy)), core2);
       const rs = A.sqrt(s);
       let gx: T, gy: T;
@@ -527,10 +530,10 @@ export function program(sys: System): Program {
       } else {
         const tilt = (list: number[]) =>
           A.sincos(list.reduce((t, i) => A.add(t, q[i]), A.c(0)));
-        const [ay, ax] = tilt(m.o.angA),
-          [by, bx] = tilt(m.o.angB);
-        const da = A.add(A.mul(ax, dx), A.mul(ay, dy)),
-          db = A.add(A.mul(bx, dx), A.mul(by, dy));
+        const [ay, ax] = tilt(m.o.angA);
+        const [by, bx] = tilt(m.o.angB);
+        const da = A.add(A.mul(ax, dx), A.mul(ay, dy));
+        const db = A.add(A.mul(bx, dx), A.mul(by, dy));
         const cab = A.add(A.mul(ax, bx), A.mul(ay, by));
         const sab = A.sub(A.mul(ax, by), A.mul(ay, bx)); // sin(b − a)
         const three = A.c(3);
@@ -553,8 +556,8 @@ export function program(sys: System): Program {
         gy = grad(dy, ay, by);
         if (g) {
           // turning a: û_a' = (−a_y, a_x)
-          const ap = A.sub(A.mul(ax, dy), A.mul(ay, dx)),
-            bp = A.sub(A.mul(bx, dy), A.mul(by, dx));
+          const ap = A.sub(A.mul(ax, dy), A.mul(ay, dx));
+          const bp = A.sub(A.mul(bx, dy), A.mul(by, dx));
           const ga = A.mul(
             c1,
             A.sub(A.mul(sab, s), A.mul(three, A.mul(ap, db)))
@@ -592,13 +595,13 @@ export function program(sys: System): Program {
   // Outside it is the one at the nearest place of the box, less by g = 1/(1 + d²/L²), with d how far
   // that is and L half the gap: so it goes on without a step, keeps its energy, and far off dies as the
   // potential of a dipole does, 1/d², and its field as 1/d³. A coil's field dies as g^(3/2).
-  const edges = sys.edges,
-    edgeExprs = edges.flatMap((e) => [
-      ...e.r,
-      ...e.deps.flatMap((i) => e.r.map((x) => dExpr(x, sys.coords[i].q))),
-    ]),
-    edgeFn = compileMany(sys, edgeExprs, "q,w,p,out", (i) => `out[${i}]`),
-    edgeOut = new Float64Array(edgeExprs.length || 1);
+  const { edges } = sys;
+  const edgeExprs = edges.flatMap((e) => [
+    ...e.r,
+    ...e.deps.flatMap((i) => e.r.map((x) => dExpr(x, sys.coords[i].q))),
+  ]);
+  const edgeFn = compileMany(sys, edgeExprs, "q,w,p,out", (i) => `out[${i}]`);
+  const edgeOut = new Float64Array(edgeExprs.length || 1);
   /** adds what is missing outside: to ∂U/∂q in g, and with w the coil's part; gives U */
   function edgeTerms<T>(
     A: Ar<T>,
@@ -606,34 +609,34 @@ export function program(sys: System): Program {
     w: ArrayLike<T> | null,
     g: T[] | null
   ): T {
-    let U = A.c(0),
-      off = 0;
-    const zero = A.c(0),
-      one = A.c(1);
+    let U = A.c(0);
+    let off = 0;
+    const zero = A.c(0);
+    const one = A.c(1);
     for (const e of edges) {
-      const at = off,
-        [x, y] = [vals[at], vals[at + 1]],
-        [x0, x1, y0, y1] = e.box;
+      const at = off;
+      const [x, y] = [vals[at], vals[at + 1]];
+      const [x0, x1, y0, y1] = e.box;
       off += 2 + 2 * e.deps.length;
       const past = (v: T, a: number, b: number) =>
-          A.n(v) < a ? A.sub(v, A.c(a)) : A.n(v) > b ? A.sub(v, A.c(b)) : zero,
-        dx = past(x, x0, x1),
-        dy = past(y, y0, y1);
+        A.n(v) < a ? A.sub(v, A.c(a)) : A.n(v) > b ? A.sub(v, A.c(b)) : zero;
+      const dx = past(x, x0, x1);
+      const dy = past(y, y0, y1);
       if (!A.n(dx) && !A.n(dy)) continue;
       const L =
-          Math.abs(e.E[0]) > Math.abs(e.E[1]) ? (x1 - x0) / 2 : (y1 - y0) / 2,
-        L2 = A.c(L * L),
-        s = A.add(A.mul(dx, dx), A.mul(dy, dy)),
-        k = A.div(one, A.add(one, A.div(s, L2))),
-        q = A.c(e.q);
-      let gx = zero,
-        gy = zero;
+        Math.abs(e.E[0]) > Math.abs(e.E[1]) ? (x1 - x0) / 2 : (y1 - y0) / 2;
+      const L2 = A.c(L * L);
+      const s = A.add(A.mul(dx, dx), A.mul(dy, dy));
+      const k = A.div(one, A.add(one, A.div(s, L2)));
+      const q = A.c(e.q);
+      let gx = zero;
+      let gy = zero;
       if (e.B) {
         // F = q v × δB, which does no work
         if (!w || !g) continue;
         const b = A.mul(q, A.mul(A.c(e.B), A.sub(A.mul(k, A.sqrt(k)), one)));
-        let vx = zero,
-          vy = zero;
+        let vx = zero;
+        let vy = zero;
         e.deps.forEach((i, j) => {
           vx = A.add(vx, A.mul(vals[at + 2 + 2 * j], w[i]));
           vy = A.add(vy, A.mul(vals[at + 3 + 2 * j], w[i]));
@@ -641,14 +644,14 @@ export function program(sys: System): Program {
         gx = A.sub(zero, A.mul(b, vy));
         gy = A.mul(b, vx);
       } else {
-        const Ex = A.c(e.E[0]),
-          Ey = A.c(e.E[1]),
-          rx = A.sub(x, A.c((x0 + x1) / 2)),
-          ry = A.sub(y, A.c((y0 + y1) / 2)),
-          full = A.sub(zero, A.add(A.mul(Ex, rx), A.mul(Ey, ry))),
-          edge = A.add(full, A.add(A.mul(Ex, dx), A.mul(Ey, dy))),
-          // dk/ds, twice
-          dk = A.div(A.mul(A.c(-2), A.mul(k, k)), L2);
+        const Ex = A.c(e.E[0]);
+        const Ey = A.c(e.E[1]);
+        const rx = A.sub(x, A.c((x0 + x1) / 2));
+        const ry = A.sub(y, A.c((y0 + y1) / 2));
+        const full = A.sub(zero, A.add(A.mul(Ex, rx), A.mul(Ey, ry)));
+        const edge = A.add(full, A.add(A.mul(Ex, dx), A.mul(Ey, dy)));
+        // dk/ds, twice
+        const dk = A.div(A.mul(A.c(-2), A.mul(k, k)), L2);
         U = A.add(U, A.mul(q, A.sub(A.mul(edge, k), full)));
         const slope = (E: T, d: T) =>
           A.mul(
@@ -687,29 +690,29 @@ export function program(sys: System): Program {
   // dipole's. A round body in it is magnetised as in a uniform field, up to its
   // saturation, and a conductor is slowed by the currents a changing field
   // drives round in it. Iron does not magnetise other iron here.
-  const body = sys.magnetic,
-    bodyExprs = body.flatMap((b) => {
-      const e = sys.pos.get(b.id)!;
-      return [
-        ...e,
-        ...b.deps.flatMap((i) => e.map((x) => dExpr(x, sys.coords[i].q))),
-      ];
-    }),
-    bodyFn = compileMany(sys, bodyExprs, "q,w,p,out", (i) => `out[${i}]`),
-    bodyOut = new Float64Array(bodyExprs.length || 1),
-    bodyAt: number[] = [];
+  const body = sys.magnetic;
+  const bodyExprs = body.flatMap((b) => {
+    const e = sys.pos.get(b.id)!;
+    return [
+      ...e,
+      ...b.deps.flatMap((i) => e.map((x) => dExpr(x, sys.coords[i].q))),
+    ];
+  });
+  const bodyFn = compileMany(sys, bodyExprs, "q,w,p,out", (i) => `out[${i}]`);
+  const bodyOut = new Float64Array(bodyExprs.length || 1);
+  const bodyAt: number[] = [];
   body.reduce((s, b) => (bodyAt.push(s), s + 2 + 2 * b.deps.length), 0);
-  const Gx = new Float64Array(n),
-    Gy = new Float64Array(n),
-    // what the field at each body depends on: where it is, and every magnet
-    touched = body.map((b, i) => {
-      const all = new Set(b.deps);
-      body.forEach((s, j) => {
-        if (s.mu && !(j !== i && s.paired && b.paired))
-          for (const k of [...s.deps, ...s.ang]) all.add(k);
-      });
-      return [...all];
+  const Gx = new Float64Array(n);
+  const Gy = new Float64Array(n);
+  // what the field at each body depends on: where it is, and every magnet
+  const touched = body.map((b, i) => {
+    const all = new Set(b.deps);
+    body.forEach((s, j) => {
+      if (s.mu && !(j !== i && s.paired && b.paired))
+        for (const k of [...s.deps, ...s.ang]) all.add(k);
     });
+    return [...all];
+  });
   /** what a move of the body whose numbers start at `at` does to the field */
   const move = (
     at: number,
@@ -720,20 +723,20 @@ export function program(sys: System): Program {
   ) => {
     const o = bodyOut;
     for (let m = 0; m < deps.length; m++) {
-      const dx = o[at + 2 + 2 * m],
-        dy = o[at + 3 + 2 * m];
+      const dx = o[at + 2 + 2 * m];
+      const dy = o[at + 3 + 2 * m];
       Gx[deps[m]] += xx * dx + xy * dy;
       Gy[deps[m]] += xy * dx + yy * dy;
     }
   };
   // which magnets each body feels, and which way each magnet points now
   const feels = body.map((b, i) =>
-      body.flatMap((s, j) =>
-        j === i || !s.mu || (s.paired && b.paired) ? [] : [j]
-      )
-    ),
-    cosAt = new Float64Array(body.length),
-    sinAt = new Float64Array(body.length);
+    body.flatMap((s, j) =>
+      j === i || !s.mu || (s.paired && b.paired) ? [] : [j]
+    )
+  );
+  const cosAt = new Float64Array(body.length);
+  const sinAt = new Float64Array(body.length);
   const point = (q: Float64Array) => {
     for (let j = 0; j < body.length; j++) {
       const s = body[j];
@@ -744,38 +747,38 @@ export function program(sys: System): Program {
       sinAt[j] = Math.sin(th);
     }
   };
-  let fx = 0,
-    fy = 0;
+  let fx = 0;
+  let fy = 0;
   /** leaves the field at body i in (fx, fy), and in Gx and Gy how it changes, if that is asked */
   const fieldAt = (i: number, slopes: boolean) => {
-    const o = bodyOut,
-      a = bodyAt[i],
-      mine = body[i].deps;
-    let bx = 0,
-      by = 0;
+    const o = bodyOut;
+    const a = bodyAt[i];
+    const mine = body[i].deps;
+    let bx = 0;
+    let by = 0;
     if (slopes) {
       Gx.fill(0);
       Gy.fill(0);
     }
     for (const j of feels[i]) {
-      const s = body[j],
-        c = 1e-7 * s.mu,
-        mx = c * cosAt[j],
-        my = c * sinAt[j],
-        b = bodyAt[j],
-        x = o[a] - o[b],
-        y = o[a + 1] - o[b + 1],
-        r2 = x * x + y * y + 1e-8,
-        r3 = r2 * Math.sqrt(r2),
-        u = 3 / (r2 * r3),
-        md = mx * x + my * y;
+      const s = body[j];
+      const c = 1e-7 * s.mu;
+      const mx = c * cosAt[j];
+      const my = c * sinAt[j];
+      const b = bodyAt[j];
+      const x = o[a] - o[b];
+      const y = o[a + 1] - o[b + 1];
+      const r2 = x * x + y * y + 1e-8;
+      const r3 = r2 * Math.sqrt(r2);
+      const u = 3 / (r2 * r3);
+      const md = mx * x + my * y;
       bx += u * x * md - mx / r3;
       by += u * y * md - my / r3;
       if (!slopes) continue;
-      const k5 = (5 * md) / r2,
-        xx = u * (md + 2 * x * mx - k5 * x * x),
-        xy = u * (x * my + y * mx - k5 * x * y),
-        yy = u * (md + 2 * y * my - k5 * y * y);
+      const k5 = (5 * md) / r2;
+      const xx = u * (md + 2 * x * mx - k5 * x * x);
+      const xy = u * (x * my + y * mx - k5 * x * y);
+      const yy = u * (md + 2 * y * my - k5 * y * y);
       move(a, mine, xx, xy, yy);
       move(b, s.deps, -xx, -xy, -yy);
       const mt = my * x - mx * y; // the moment turned by a right angle: (−m_y, m_x)
@@ -793,20 +796,20 @@ export function program(sys: System): Program {
     w: Float64Array | null,
     g: Float64Array | null
   ): [number, number] => {
-    let U = 0,
-      lost = 0;
+    let U = 0;
+    let lost = 0;
     bodyFn(q, q, p, bodyOut);
     point(q);
     body.forEach((s, i) => {
       if (!s.mu && !s.alpha && !s.eddy) return; // it neither feels a field nor makes one
       fieldAt(i, !!g || !!(s.eddy && w));
-      const bx = fx,
-        by = fy,
-        B = Math.hypot(bx, by);
+      const bx = fx;
+      const by = fy;
+      const B = Math.hypot(bx, by);
       let full = false;
       if (s.mu) {
-        const mx = s.mu * cosAt[i],
-          my = s.mu * sinAt[i];
+        const mx = s.mu * cosAt[i];
+        const my = s.mu * sinAt[i];
         U -= (mx * bx + my * by) / 2;
         if (g) {
           for (const k of touched[i]) g[k] -= (mx * Gx[k] + my * Gy[k]) / 2;
@@ -826,8 +829,8 @@ export function program(sys: System): Program {
         Gx[k] += by;
         Gy[k] -= bx;
       }
-      let vx = 0,
-        vy = 0;
+      let vx = 0;
+      let vy = 0;
       for (const k of touched[i]) {
         vx += Gx[k] * w[k];
         vy += Gy[k] * w[k];
@@ -852,10 +855,10 @@ export function program(sys: System): Program {
           m: [s.mu * cosAt[i], s.mu * sinAt[i]],
         };
       fieldAt(i, false);
-      const bx = fx,
-        by = fy,
-        B = Math.hypot(bx, by) || 1,
-        m = Math.min(s.most, Math.abs(s.alpha) * B) * Math.sign(s.alpha);
+      const bx = fx;
+      const by = fy;
+      const B = Math.hypot(bx, by) || 1;
+      const m = Math.min(s.most, Math.abs(s.alpha) * B) * Math.sign(s.alpha);
       return { id: s.id, r: at, m: [(m * bx) / B, (m * by) / B], B };
     });
   };
@@ -889,8 +892,8 @@ export function program(sys: System): Program {
     g: T[] | Float64Array | null,
     draw: RopeDrawing[] | null
   ): [T, T] {
-    let U = A.c(0),
-      Dr = A.c(0);
+    let U = A.c(0);
+    let Dr = A.c(0);
     let off = 0;
     for (const r of ropeList) {
       const m = r.R.nodes.length;
@@ -974,9 +977,9 @@ export function program(sys: System): Program {
   };
 
   // ---- contacts and freed pulleys
-  const touch = sys.contacts,
-    winches = sys.winches,
-    anyTouch = touch.length + winches.length > 0;
+  const touch = sys.contacts;
+  const { winches } = sys;
+  const anyTouch = touch.length + winches.length > 0;
   const touchOf = (s: ContactSpec) => [
     s.dx,
     s.dy,
@@ -1015,7 +1018,11 @@ export function program(sys: System): Program {
       "q,w,p,out",
       (k) => `out[${places[i] + k}]`
     ))(q, q, p, touchOut);
-  type Pairs = { list: ContactSpec[]; at: number[]; i: number[] };
+  interface Pairs {
+    list: ContactSpec[];
+    at: number[];
+    i: number[];
+  }
   const none = (): Pairs => ({ list: [], at: [], i: [] });
   const take = (a: Pairs, i: number) => {
     a.list.push(touch[i]);
@@ -1028,14 +1035,14 @@ export function program(sys: System): Program {
     s.hit = null;
   };
   // the bars and coils among them, and how long each is
-  const longs = touch.filter((s) => s.long),
-    longOut = new Float64Array(longs.length || 1),
-    longFn = compileMany(
-      sys,
-      longs.map((s) => s.long!),
-      "q,w,p,out",
-      (i) => `out[${i}]`
-    );
+  const longs = touch.filter((s) => s.long);
+  const longOut = new Float64Array(longs.length || 1);
+  const longFn = compileMany(
+    sys,
+    longs.map((s) => s.long!),
+    "q,w,p,out",
+    (i) => `out[${i}]`
+  );
   const measure = (q: Float64Array) => {
     if (!longs.length) return;
     longFn(q, q, p, longOut);
@@ -1043,8 +1050,8 @@ export function program(sys: System): Program {
   };
   const gap = (i: number) =>
     gapOf(touch[i], touchOut[places[i]], touchOut[places[i] + 1]);
-  const gaps = new Float64Array(touch.length),
-    wasAt = new Float64Array(2 * touch.length);
+  const gaps = new Float64Array(touch.length);
+  const wasAt = new Float64Array(2 * touch.length);
   /** the pairs that can come near within the step that is being made; null: any instant */
   let awake: Pairs | null = null;
   // What contactTerms does for a pair that is apart is to note the speed it closes at, for the
@@ -1091,8 +1098,8 @@ export function program(sys: System): Program {
   };
   const calmly = () => {
     calm.ready = true;
-    const up = Array.from({ length: n }, (_, i) => i),
-      top = (i: number): number => (up[i] === i ? i : (up[i] = top(up[i])));
+    const up = Array.from({ length: n }, (_, i) => i);
+    const top = (i: number): number => (up[i] === i ? i : (up[i] = top(up[i])));
     for (const k of some) up[top(upIdx[k][0])] = top(upIdx[k][1]);
     sys.coords.forEach((c, i) =>
       sys.coords.forEach((d, j) => {
@@ -1132,8 +1139,8 @@ export function program(sys: System): Program {
     if (touch.length < 4 && !calm.can.size) return;
     let look = false;
     measure(q);
-    let top = 0,
-      moved = false;
+    let top = 0;
+    let moved = false;
     for (let i = 0; i < n; i++) {
       top = Math.max(top, Math.abs(w[i]));
       if (scan.q[i] !== q[i]) moved = true;
@@ -1152,8 +1159,8 @@ export function program(sys: System): Program {
       whereFn(ahead, ahead, p, touchOut);
       let far = 0;
       for (let i = 0; i < touch.length; i++) {
-        const x = touchOut[places[i]] - wasAt[2 * i],
-          y = touchOut[places[i] + 1] - wasAt[2 * i + 1];
+        const x = touchOut[places[i]] - wasAt[2 * i];
+        const y = touchOut[places[i] + 1] - wasAt[2 * i + 1];
         far = Math.max(far, x * x + y * y);
       }
       const reach = 2 * NEAR + 8 * 4 * Math.sqrt(far);
@@ -1163,9 +1170,9 @@ export function program(sys: System): Program {
         else scan.ids.push(i);
     }
     scan.left -= h;
-    const now = none(),
-      met = new Set<number>(), // near something that moves
-      on = new Set<number>(); // near something that does not
+    const now = none();
+    const met = new Set<number>(); // near something that moves
+    const on = new Set<number>(); // near something that does not
     if (look && calm.down.size) {
       const r = pulls(q, w);
       const other = p.some((x, i) => x !== calm.p[i]);
@@ -1265,16 +1272,16 @@ export function program(sys: System): Program {
     return [U, lost];
   }
   // ---- dry friction and air
-  const anyResist = sys.air.length > 0,
-    dry = sys.dry,
-    mode: (number | undefined)[] = dry.map(() => undefined), // 0 holds, ±1 slides that way
-    loadAt = dry.map(() => 0);
+  const anyResist = sys.air.length > 0;
+  const { dry } = sys;
+  const mode: (number | undefined)[] = dry.map(() => undefined); // 0 holds, ±1 slides that way
+  const loadAt = dry.map(() => 0);
   const loadExprs = dry.flatMap((s, k) => {
     loadAt[k] = k ? loadAt[k - 1] + (dry[k - 1].load ? n + 1 : 0) : 0;
     return s.load ? [s.load.rest, ...s.load.row] : [];
   });
-  const loadFn = compileMany(sys, loadExprs, "q,w,p,out", (i) => `out[${i}]`),
-    loadOut = new Float64Array(loadExprs.length || 1);
+  const loadFn = compileMany(sys, loadExprs, "q,w,p,out", (i) => `out[${i}]`);
+  const loadOut = new Float64Array(loadExprs.length || 1);
   const loadsOf = <T>(vals: ArrayLike<T>): T[][] =>
     dry.map((s, k) =>
       s.load ? Array.from({ length: n + 1 }, (_, j) => vals[loadAt[k] + j]) : []
@@ -1465,14 +1472,14 @@ export function program(sys: System): Program {
    * Hands that hold bodies while time runs: a spring and a damper from the place each was taken at to
    * the pointer, as stiff as that body's own weight in motion needs to follow in a thirtieth of a second.
    */
-  type Hand = {
+  interface Hand {
     fn: (...a: never[]) => void;
     out: Float64Array;
     deps: number[];
     to: number[];
     k: number;
     c: number;
-  };
+  }
   let hands: Hand[] = [];
   /** list: a body [id] taken at its middle, or a coordinate [index], and where it is to go */
   const hold = (
@@ -1482,37 +1489,37 @@ export function program(sys: System): Program {
   ) => {
     hands = [];
     if (!list.length) return hands;
-    const MM = new Float64Array(n * n || 1),
-      r = new Float64Array(n || 1);
+    const MM = new Float64Array(n * n || 1);
+    const r = new Float64Array(n || 1);
     dyn(q, w, MM, r);
     for (const { on, to } of list) {
-      const at = typeof on === "number" ? [sym(sys.coords[on].q)] : [...(sys.pos.get(on) ?? [])], // prettier-ignore
-        deps = sys.coords
-          .map((_, i) => i)
-          .filter(
-            (i) =>
-              !sys.locked.includes(i) &&
-              at.some((x) => dExpr(x, sys.coords[i].q).terms.length)
-          );
+      const at = typeof on === "number" ? [sym(sys.coords[on].q)] : [...(sys.pos.get(on) ?? [])]; // prettier-ignore
+      const deps = sys.coords
+        .map((_, i) => i)
+        .filter(
+          (i) =>
+            !sys.locked.includes(i) &&
+            at.some((x) => dExpr(x, sys.coords[i].q).terms.length)
+        );
       if (!deps.length) continue;
       const exprs = [
-          ...at,
-          ...deps.flatMap((i) => at.map((x) => dExpr(x, sys.coords[i].q))),
-        ],
-        h: Hand = {
-          fn: compileMany(sys, exprs, "q,w,p,out", (i) => `out[${i}]`) as Hand["fn"], // prettier-ignore
-          out: new Float64Array(exprs.length),
-          deps,
-          to,
-          k: 0,
-          c: 0,
-        };
+        ...at,
+        ...deps.flatMap((i) => at.map((x) => dExpr(x, sys.coords[i].q))),
+      ];
+      const h: Hand = {
+        fn: compileMany(sys, exprs, "q,w,p,out", (i) => `out[${i}]`) as Hand["fn"], // prettier-ignore
+        out: new Float64Array(exprs.length),
+        deps,
+        to,
+        k: 0,
+        c: 0,
+      };
       (h.fn as unknown as (...a: Float64Array[]) => void)(q, w, p, h.out);
       // how easily it can be moved along each axis: J M⁻¹ Jᵀ
       let ease = 0;
       at.forEach((_, a) => {
-        const J = new Float64Array(n),
-          z = new Float64Array(n);
+        const J = new Float64Array(n);
+        const z = new Float64Array(n);
         deps.forEach((i, j) => (J[i] = -h.out[at.length * (1 + j) + a]));
         if (gaussian(MM.slice(), J, z, n))
           ease = Math.max(ease, -z.reduce((s, v, i) => s + v * J[i], 0));
@@ -1530,8 +1537,8 @@ export function program(sys: System): Program {
     for (const h of hands) {
       const m = h.to.length;
       (h.fn as unknown as (...a: Float64Array[]) => void)(q, w, p, h.out);
-      const far = Math.hypot(...h.to.map((x, a) => x - h.out[a])),
-        near = far > 0.2 ? 0.2 / far : 1;
+      const far = Math.hypot(...h.to.map((x, a) => x - h.out[a]));
+      const near = far > 0.2 ? 0.2 / far : 1;
       for (let a = 0; a < m; a++) {
         let v = 0;
         h.deps.forEach((i, j) => (v += h.out[m * (1 + j) + a] * w[i]));
@@ -1608,8 +1615,8 @@ export function program(sys: System): Program {
     mode[k] ?? restOr(slip(FA, dry[k], w), 1e-7);
   const restOr = (v: number, still: number) =>
     Math.abs(v) <= still ? 0 : Math.sign(v);
-  const dryScratch = dryRoom(dry.length),
-    modes = new Float64Array(dry.length);
+  const dryScratch = dryRoom(dry.length);
+  const modes = new Float64Array(dry.length);
   const rub = (q: Float64Array, w: Float64Array, z: Float64Array) => {
     dry.forEach((_, k) => solveFor(ways[k], swept[k]));
     loadFn(q, w, p, loadOut);
@@ -1637,8 +1644,8 @@ export function program(sys: System): Program {
   /** which surfaces hold and which slide, from how things move and what is asked of them */
   const settle = (q: Float64Array, w: Float64Array) => {
     dry.forEach((s, k) => {
-      const v = slip(FA, s, w),
-        m = mode[k];
+      const v = slip(FA, s, w);
+      const m = mode[k];
       // a kick sets it going; what is left of a speed below that is nothing
       if (m === undefined) mode[k] = restOr(v, 1e-7);
       else if (m === 0 || m * v < -1e-5) mode[k] = restOr(v, 1e-5);
@@ -1646,8 +1653,8 @@ export function program(sys: System): Program {
     const tried = new Set<number>();
     for (let go = 0; go < 2 * dry.length + 2; go++) {
       if (!accel(q, w, scratch)) return;
-      let worst = -1,
-        over = 1e-10;
+      let worst = -1;
+      let over = 1e-10;
       rubbed.F.forEach(([F, most], k) => {
         if (mode[k] || !(Math.abs(F) - most > over * (most + 1e-9))) return;
         over = (Math.abs(F) - most) / (most + 1e-9);
@@ -1663,7 +1670,7 @@ export function program(sys: System): Program {
           mode[k] &&
           !tried.has(k) &&
           Math.abs(slip(FA, s, w)) < 1e-9 &&
-          mode[k]! * slip(FA, s, scratch) < -1e-9
+          mode[k] * slip(FA, s, scratch) < -1e-9
       );
       if (back < 0) return;
       tried.add(back);
@@ -1687,9 +1694,9 @@ export function program(sys: System): Program {
     h: number
   ): [number, number] => {
     if (!dry.length) return step(q, w, h);
-    let left = h,
-      gain = 0,
-      lost = 0;
+    let left = h;
+    let gain = 0;
+    let lost = 0;
     for (let cut = 0; left > 1e-9 * h; cut++) {
       settle(q, w);
       mode.forEach((m, k) => m === 0 && stop(k, w));
@@ -1702,14 +1709,14 @@ export function program(sys: System): Program {
         clock.t = t0;
         return step(q, w, d);
       };
-      let [a, b] = step(q, w, left),
-        first = -1,
-        when = left;
+      let [a, b] = step(q, w, left);
+      let first = -1;
+      let when = left;
       dry.forEach((s, k) => {
         const m = mode[k];
         if (!m) return;
-        const v0 = m * slip(FA, s, was.w),
-          v1 = m * slip(FA, s, w);
+        const v0 = m * slip(FA, s, was.w);
+        const v1 = m * slip(FA, s, w);
         if (v1 >= 0) return;
         const at = v0 > 0 ? (left * v0) / (v0 - v1) : 0;
         if (first < 0 || at < when) {
@@ -1718,13 +1725,13 @@ export function program(sys: System): Program {
         }
       });
       if (first < 0 || cut > 40) return [gain + a, lost + b];
-      const s = dry[first],
-        m = mode[first]!,
-        speed = () => m * slip(FA, s, w);
-      let lo = 0,
-        hi = left,
-        flo = m * slip(FA, s, was.w),
-        fhi = speed();
+      const s = dry[first];
+      const m = mode[first]!;
+      const speed = () => m * slip(FA, s, w);
+      let lo = 0;
+      let hi = left;
+      let flo = m * slip(FA, s, was.w);
+      let fhi = speed();
       if (flo > 1e-9) {
         // false position, with Illinois's cure for an end that never moves
         for (let i = 0; i < 40; i++) {
@@ -1806,16 +1813,16 @@ export function program(sys: System): Program {
   };
 
   // RK4 scratch
-  const q0 = new Float64Array(n),
-    k1q = new Float64Array(n),
-    k1w = new Float64Array(n);
-  const k2q = new Float64Array(n),
-    k2w = new Float64Array(n);
-  const k3q = new Float64Array(n),
-    k3w = new Float64Array(n);
+  const q0 = new Float64Array(n);
+  const k1q = new Float64Array(n);
+  const k1w = new Float64Array(n);
+  const k2q = new Float64Array(n);
+  const k2w = new Float64Array(n);
+  const k3q = new Float64Array(n);
+  const k3w = new Float64Array(n);
   const k4w = new Float64Array(n);
-  const tq = new Float64Array(n),
-    tw = new Float64Array(n);
+  const tq = new Float64Array(n);
+  const tw = new Float64Array(n);
   /** a hit lasts some milliseconds: 34 560 steps a second while one is near */
   const rk4 = (
     q: Float64Array,
@@ -1838,8 +1845,8 @@ export function program(sys: System): Program {
     );
     impact.near = impact.firm = false;
     impact.h = h;
-    let gain = 0,
-      loss = 0;
+    let gain = 0;
+    let loss = 0;
     calm.lost = 0;
     impact.fast = false;
     for (let i = 0; i < n; i++) if (Math.abs(w[i]) > 60) impact.fast = true;
@@ -1849,6 +1856,7 @@ export function program(sys: System): Program {
     }
     // a body that fast is followed from afar
     if (!impact.fast) wake(q, w, h);
+    else scan.left = 0; // and who is near is looked up anew once it has slowed down
     held.on = false;
     held.may = true;
     if (impact.most === Infinity)
@@ -1914,8 +1922,8 @@ export function program(sys: System): Program {
       end.pin = auxOut[2];
       end.loss = 2 * auxOut[1];
     }
-    const pin1 = end.pin,
-      loss1 = end.loss;
+    const pin1 = end.pin;
+    const loss1 = end.loss;
     for (let i = 0; i < n; i++) {
       tq[i] = q[i] + (h / 2) * w[i];
       tw[i] = w[i] + (h / 2) * k1w[i];
@@ -1944,8 +1952,8 @@ export function program(sys: System): Program {
     // cubic through both ends, so the energy balance is as sharp as the motion
     accel(q, w, k4w);
     aux(q, w, auxOut, false);
-    const pin2 = auxOut[2],
-      loss2 = 2 * auxOut[1];
+    const pin2 = auxOut[2];
+    const loss2 = 2 * auxOut[1];
     end.t = NaN;
     if (smooth && !ext.on && !hands.length && !sys.locked.length) {
       end.t = clock.t;
@@ -2011,7 +2019,7 @@ export function program(sys: System): Program {
       ),
     room: (q, w, z, solve) =>
       ddRub(q, w, z, solve).map(([F, most], k) =>
-        mode[k] ? D.mulN(slip(DA, dry[k], w), mode[k]!) : D.sub(most, D.abs(F))
+        mode[k] ? D.mulN(slip(DA, dry[k], w), mode[k]) : D.sub(most, D.abs(F))
       ),
     turn(k, w) {
       if (!mode[k]) {
@@ -2121,18 +2129,18 @@ export function program(sys: System): Program {
       for (const j of deps) {
         // Richardson on central differences: h, h/2, h/4 → error h⁶
         const cd = (h: number) => {
-          const a = q.slice(),
-            b = q.slice();
+          const a = q.slice();
+          const b = q.slice();
           a[j] = D.add(a[j], [h, 0]);
           b[j] = D.sub(b[j], [h, 0]);
-          const ga = grad(a),
-            gb = grad(b);
+          const ga = grad(a);
+          const gb = grad(b);
           return ga.map((v, i) => D.div(D.sub(v, gb[i]), [2 * h, 0]));
         };
         const h = 1e-4;
-        const A = cd(h),
-          B = cd(h / 2),
-          C = cd(h / 4);
+        const A = cd(h);
+        const B = cd(h / 2);
+        const C = cd(h / 4);
         for (let i = 0; i < n; i++) {
           const R1 = D.div(D.sub(D.mulN(B[i], 4), A[i]), [3, 0]);
           const R2 = D.div(D.sub(D.mulN(C[i], 4), B[i]), [3, 0]);
@@ -2182,9 +2190,9 @@ export function program(sys: System): Program {
     },
     slides(q, w) {
       // to look must change nothing: the next step finds all as the last one left it
-      const out: ReturnType<Program["slides"]> = [],
-        { near: close, firm, most } = impact,
-        { U, lost } = pressed;
+      const out: ReturnType<Program["slides"]> = [];
+      const { near: close, firm, most } = impact;
+      const { U, lost } = pressed;
       if (touch.length) {
         pressed.told = (s, _x, _y, fx, fy, W) => {
           const F = Math.hypot(fx, fy);
@@ -2201,8 +2209,8 @@ export function program(sys: System): Program {
         settle(q, w);
         accel(q, w, scratch);
         dry.forEach((s, k) => {
-          const v = Math.abs(slip(FA, s, w)),
-            W = Math.abs(rubbed.F[k][0]) * v;
+          const v = Math.abs(slip(FA, s, w));
+          const W = Math.abs(rubbed.F[k][0]) * v;
           if (mode[k] && W > 0) out.push({ part: s.part, v, W });
         });
         was.forEach((m, k) => (mode[k] = m));
@@ -2216,13 +2224,13 @@ export function program(sys: System): Program {
       const out: ReturnType<Program["pushes"]> = [];
       if (touch.length) {
         pressed.told = (s, x, y, fx, fy) => {
-          const { way = {} } = s,
-            id = way.id ?? s.part,
-            a =
-              (way.turn ?? []).reduce((t, i) => t + q[i], 0) +
-              ((way.quarter ?? 0) * Math.PI) / 2,
-            [si, co] = [Math.sin(a), Math.cos(a)],
-            k = way.sign ?? 1;
+          const { way = {} } = s;
+          const id = way.id ?? s.part;
+          const a =
+            (way.turn ?? []).reduce((t, i) => t + q[i], 0) +
+            ((way.quarter ?? 0) * Math.PI) / 2;
+          const [si, co] = [Math.sin(a), Math.cos(a)];
+          const k = way.sign ?? 1;
           for (const [kind, X, Y] of [
             ["touch", x, y],
             ["grip", fx, fy],
@@ -2246,8 +2254,8 @@ export function program(sys: System): Program {
         airFn(q, q, p, airOut);
         let at = 0;
         for (const s of sys.air) {
-          let vx = 0,
-            vy = 0;
+          let vx = 0;
+          let vy = 0;
           s.deps.forEach((j, k) => {
             vx += airOut[at + 2 * k] * w[j];
             vy += airOut[at + 2 * k + 1] * w[j];
@@ -2313,26 +2321,23 @@ export function triangular(
     near[a].add(b);
     near[b].add(a);
   }
-  const seen = new Set<number>(),
-    out: Triangle[] = [];
-  let made: string[][] = [],
+  const seen = new Set<number>();
+  const out: Triangle[] = [];
+  let made: string[][] = [];
+  let long = 0;
+  const args = ["M", "b", "z", "L"];
+  const flush = () => {
+    if (!made.length) return;
+    const [both, solve] = [0, 1].map((k) =>
+      made.map((m) => `{${m[k]}}`).join("\n")
+    );
+    out.push({
+      both: new Function(...args, `${both}\nreturn true;`) as Triangle["both"],
+      solve: new Function(...args, solve) as Triangle["solve"],
+    });
+    made = [];
     long = 0;
-  const args = ["M", "b", "z", "L"],
-    flush = () => {
-      if (!made.length) return;
-      const [both, solve] = [0, 1].map((k) =>
-        made.map((m) => `{${m[k]}}`).join("\n")
-      );
-      out.push({
-        both: new Function(
-          ...args,
-          `${both}\nreturn true;`
-        ) as Triangle["both"],
-        solve: new Function(...args, solve) as Triangle["solve"],
-      });
-      made = [];
-      long = 0;
-    };
+  };
   for (let i = 0; i < n; i++) {
     if (seen.has(i)) continue;
     const mine = [i];
@@ -2366,9 +2371,9 @@ function writtenOut(
   near: Set<number>[],
   keep: boolean
 ): string[] {
-  const m = of.length,
-    // the places of L that can be other than nothing: those of M, and what the elimination fills
-    full = of.map((a) => of.map((b) => near[a].has(b)));
+  const m = of.length;
+  // the places of L that can be other than nothing: those of M, and what the elimination fills
+  const full = of.map((a) => of.map((b) => near[a].has(b)));
   for (let k = 0; k < m; k++)
     for (let i = k + 1; i < m; i++)
       if (full[i][k])
@@ -2426,8 +2431,8 @@ function writtenOut(
 
 /** the same by loops, for a machine of very many coordinates */
 function looped(n: number, of: number[]): Triangle {
-  const m = of.length,
-    y = new Float64Array(m);
+  const m = of.length;
+  const y = new Float64Array(m);
   const solve: Triangle["solve"] = (_M, b, z, L) => {
     for (let i = 0; i < m; i++) {
       let s = -b[of[i]];
@@ -2528,16 +2533,16 @@ function ddFactor(A: DD[][]): ((b: DD[]) => DD[]) | null {
 
 /** y = [q, q̇, work in, work lost]; y' in double-double. */
 function ddField(P: Program) {
-  const n = P.n;
+  const { n } = P;
   return (y: DD[]): DD[] => {
-    const q = y.slice(0, n),
-      w = y.slice(n, 2 * n);
+    const q = y.slice(0, n);
+    const w = y.slice(n, 2 * n);
     // [q, w, work in, work lost, t]: the clock is a state, so a supply that
     // alternates is exact inside the extrapolation too
     if (y.length > 2 * n + 2) P.ddSetTime(y[2 * n + 2]);
     const { M, rest } = P.ddDyn(q, w);
-    const solve = ddFactor(M),
-      z = solve?.(rest.map(D.neg));
+    const solve = ddFactor(M);
+    const z = solve?.(rest.map(D.neg));
     // no acceleration can be named here: saying "zero" would be a made-up answer
     if (!z)
       throw new Error(
@@ -2578,8 +2583,8 @@ export function ddGBS(
   let t: DD = D.ZERO;
   const TT: DD = [T, 0];
   let H = Math.min(H0, T);
-  let steps = 0,
-    evals = 0;
+  let steps = 0;
+  let evals = 0;
   const m = y.length;
   /** one large step from y, and how far its two best columns are apart */
   const large = (Hdd: DD) => {
@@ -2616,8 +2621,8 @@ export function ddGBS(
       }
       tab.push(row);
     }
-    const a = tab[K][K],
-      b = tab[K][K - 1];
+    const a = tab[K][K];
+    const b = tab[K][K - 1];
     let err = 0;
     for (let i = 0; i < m; i++) {
       const scale = Math.max(1, Math.abs(a[i][0]));
@@ -2626,43 +2631,43 @@ export function ddGBS(
     return { a, err };
   };
   // ---- dry friction: the surfaces that hold and those that slide
-  const n = P.n,
-    dry = P.ddDry,
-    parted = (y: DD[]) => [y.slice(0, n), y.slice(n, 2 * n)] as const,
-    room = (y: DD[]) => {
-      const [q, w] = parted(y),
-        { M, rest } = P.ddDyn(q, w),
-        solve = ddFactor(M)!;
-      return dry.room(q, w, solve(rest.map(D.neg)), solve);
-    },
-    settle = () => {
-      const [q, w] = parted(y);
-      dry.settle(
-        Float64Array.from(q, D.toNumber),
-        Float64Array.from(w, D.toNumber)
-      );
-    };
+  const { n } = P;
+  const dry = P.ddDry;
+  const parted = (y: DD[]) => [y.slice(0, n), y.slice(n, 2 * n)] as const;
+  const room = (y: DD[]) => {
+    const [q, w] = parted(y);
+    const { M, rest } = P.ddDyn(q, w);
+    const solve = ddFactor(M)!;
+    return dry.room(q, w, solve(rest.map(D.neg)), solve);
+  };
+  const settle = () => {
+    const [q, w] = parted(y);
+    dry.settle(
+      Float64Array.from(q, D.toNumber),
+      Float64Array.from(w, D.toNumber)
+    );
+  };
   if (dry.any) {
     P.loosen();
     settle();
   }
   /** the step at which the first surface stops or lets go, if one does before Hdd: [step, state, which] */
   const corner = (Hdd: DD, end: DD[]): [DD, DD[], number] | null => {
-    const r0 = room(y).map(D.toNumber),
-      r1 = room(end).map(D.toNumber);
-    let k = -1,
-      soonest = Infinity;
+    const r0 = room(y).map(D.toNumber);
+    const r1 = room(end).map(D.toNumber);
+    let k = -1;
+    let soonest = Infinity;
     r1.forEach((v, i) => {
       const at = Math.max(0, r0[i]) / (Math.max(0, r0[i]) - v);
       if (v < -1e-24 && at < soonest) [k, soonest] = [i, at];
     });
     if (k < 0) return null;
-    let lo: DD = D.ZERO,
-      hi = Hdd,
-      flo = room(y)[k],
-      fhi = room(end)[k],
-      at = Hdd,
-      s = end;
+    let lo: DD = D.ZERO;
+    let hi = Hdd;
+    let flo = room(y)[k];
+    let fhi = room(end)[k];
+    let at = Hdd;
+    let s = end;
     if (!(flo[0] > 1e-24)) return null; // it starts there: what settle chose stands
     for (let i = 0; i < 60; i++) {
       at = D.div(D.sub(D.mul(lo, fhi), D.mul(hi, flo)), D.sub(fhi, flo));
@@ -2724,7 +2729,7 @@ export function ddRest(
   P: Program,
   q0: Float64Array
 ): { q: DD[]; residual: number } | null {
-  const n = P.n;
+  const { n } = P;
   let q: DD[] = Array.from(q0, (v) => [v, 0] as DD);
   const W = q.map(() => D.ZERO);
   let residual = Infinity;
@@ -2755,7 +2760,7 @@ export function ddRest(
 
 /** ω² of M⁻¹K at a rest state, in double-double (Cholesky + Jacobi). */
 export function ddModes(P: Program, q: DD[]): DD[] | null {
-  const n = P.n;
+  const { n } = P;
   const W = q.map(() => D.ZERO);
   const { M } = P.ddDyn(q, W);
   const K = P.ddRestJac(q);
@@ -2803,14 +2808,14 @@ export function ddModes(P: Program, q: DD[]): DD[] | null {
         const c = D.div(D.ONE, D.sqrt(D.add(D.mul(t, t), D.ONE)));
         const s = D.mul(t, c);
         for (let k = 0; k < n; k++) {
-          const x = S[k][a],
-            y = S[k][b];
+          const x = S[k][a];
+          const y = S[k][b];
           S[k][a] = D.sub(D.mul(c, x), D.mul(s, y));
           S[k][b] = D.add(D.mul(s, x), D.mul(c, y));
         }
         for (let k = 0; k < n; k++) {
-          const x = S[a][k],
-            y = S[b][k];
+          const x = S[a][k];
+          const y = S[b][k];
           S[a][k] = D.sub(D.mul(c, x), D.mul(s, y));
           S[b][k] = D.add(D.mul(s, x), D.mul(c, y));
         }

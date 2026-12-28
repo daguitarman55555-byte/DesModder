@@ -13,7 +13,9 @@
  * harder than rubber.
  */
 const FrameCore = (() => {
-  const { max, min, sqrt, abs, hypot } = Math;
+  const { max, min, sqrt, abs } = Math;
+  /** √(a² + b² + c²): Math.hypot guards against numbers there are none of here, and takes seven times as long */
+  const hypot = (a, b, c = 0) => sqrt(a * a + b * b + c * c);
   /** nodes {x, y, vx, vy, m, hold: 0 free | 1 slides along `ang` | 2 fixed, ang, R} */
   /** F, how a triangle {n: three nodes, G: their slopes at rest} is stretched and turned */
   const grow = ({ n, G }, X) => {

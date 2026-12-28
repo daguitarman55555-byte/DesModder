@@ -130,8 +130,8 @@ const gas = (r: R, more: More = {}): Material => {
     ...more,
   };
 };
-const m = (r: R, more?: More) => metal("metal", r, more),
-  a = (r: R, more?: More) => metal("alloy", r, more);
+const m = (r: R, more?: More) => metal("metal", r, more);
+const a = (r: R, more?: More) => metal("alloy", r, more);
 
 /* prettier-ignore */
 export const MORE: Record<string, Record<string, Material>> = {
@@ -366,7 +366,7 @@ export const pull = (a: Material, r: number) => {
  * m = tanh(m T_c/T), against its value at 20 °C.
  */
 export function stillMagnetic(a: Material, T: number): number {
-  if (!a.Tc) return a.Br || a.Bs ? 1 : 0;
+  if (!a.Tc) return a.Br || a.Bs ? 1 : 0; // eslint-disable-line @typescript-eslint/prefer-nullish-coalescing
   const at = (t: number) => {
     if (t >= a.Tc!) return 0;
     let m = 1;

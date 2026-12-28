@@ -1,3 +1,7 @@
+// The equations of a machine are compiled into JavaScript here: the text is our own printer's, never a
+// user's, and it runs some hundred times as fast as walking the tree. `||` is meant where it stands:
+// a length or a mass of 0 is to give way as well as a missing one.
+/* eslint-disable @typescript-eslint/no-implied-eval, no-new-func, @typescript-eslint/no-dynamic-delete, @typescript-eslint/prefer-nullish-coalescing, no-void */
 /**
  * The mechanics builder mock-up's engine (Rafael, 2026-12-21: "build and
  * simulate physical systems interactively … get useful equations from these
@@ -104,8 +108,8 @@ const inOrder = (s: string) => {
   return w;
 };
 const byName = (a: string, b: string) => {
-  const x = inOrder(a),
-    y = inOrder(b);
+  const x = inOrder(a);
+  const y = inOrder(b);
   return x < y ? -1 : x > y ? 1 : 0;
 };
 
@@ -258,6 +262,8 @@ export function d(e: Expr, s: string): Expr {
   return out;
 }
 
+/** d, where a point is called that */
+const dq = d;
 export interface Coord {
   /** LaTeX of q, q̇ and q̈ — also the symbol keys. */
   q: string;
@@ -300,15 +306,8 @@ function withoutSymbols(e: Expr, names: ReadonlySet<string>): Expr {
 
 export interface Printer {
   /** 0 parameter, 1 coordinate, 2 velocity, 3 acceleration */
-  rank(s: string): number;
-  order(s: string): number;
-}
-
-function fracLatex(c: Frac, bare: boolean): string {
-  const [n, dd] = c;
-  if (dd === 1)
-    return bare && Math.abs(n) === 1 ? (n < 0 ? "-" : "") : String(n);
-  return `${n < 0 ? "-" : ""}\\frac{${Math.abs(n)}}{${dd}}`;
+  rank: (s: string) => number;
+  order: (s: string) => number;
 }
 
 function sortSyms(ss: string[], P: Printer) {
@@ -683,7 +682,7 @@ export interface System {
   printer: Printer;
 }
 
-type Spec = {
+interface Spec {
   label: string;
   unit: string;
   sym: (n: number) => string;
@@ -694,7 +693,7 @@ type Spec = {
   max?: number;
   draw?: boolean;
   hidden?: boolean;
-};
+}
 const geo = (label: string, def: number, min?: number): Spec => ({
   label,
   unit: "m",
@@ -1624,14 +1623,14 @@ function build(
    */
   const immerse = (part: Part, at: [Expr, Expr]) => {
     if (!(env.air > 0)) return;
-    const k = number.get(part.id)!,
-      mf = derived(
-        part,
-        `m_{f${k}}`,
-        env.air * (4 / 3) * Math.PI * bobSize(part) ** 3,
-        "mass of air it pushes aside",
-        "$\\frac{4}{3}\\pi\\rho_{\\mathrm{air}}R^{3}$"
-      );
+    const k = number.get(part.id)!;
+    const mf = derived(
+      part,
+      `m_{f${k}}`,
+      env.air * (4 / 3) * Math.PI * bobSize(part) ** 3,
+      "mass of air it pushes aside",
+      "$\\frac{4}{3}\\pi\\rho_{\\mathrm{air}}R^{3}$"
+    );
     V.push(neg(mul(mf, gsym, at[1])));
     Vpieces.push({
       part: part.id,
@@ -1649,8 +1648,8 @@ function build(
     const base = f?.r ?? pos.get(parentId)!;
     if (!f) return base;
     if (!f.angle.length) return [add(base[0], ox), add(base[1], oy)];
-    const c = trigSum("c", f.angle),
-      s = trigSum("s", f.angle);
+    const c = trigSum("c", f.angle);
+    const s = trigSum("s", f.angle);
     return [
       add(base[0], mul(ox, c), neg(mul(oy, s))),
       add(base[1], mul(ox, s), mul(oy, c)),
@@ -1725,7 +1724,7 @@ function build(
           const hh = coord(part, "h", "h", false, "suspension height");
           const ps = coord(part, "psi", "\\psi", true, "chassis pitch");
           const d2 = P(part, "wb");
-          const wb = part.props.wb;
+          const { wb } = part.props;
           const a = derived(
             part,
             `a_{${k}}`,
@@ -1971,8 +1970,8 @@ function build(
         V.push(mul(m, gsym, at[1]));
         Vg.push(mul(m, gsym, at[1]));
         immerse(part, at);
-        const magnet = part.mat && need(part.mat).Br,
-          solid = !part.mat || need(part.mat).kind !== "gas";
+        const magnet = part.mat && need(part.mat).Br;
+        const solid = !part.mat || need(part.mat).kind !== "gas";
         if (magnet || (env.collide && solid)) {
           // it rolls where it touches; a round magnet also turns to follow the field
           const ph = coord(
@@ -2148,13 +2147,13 @@ function build(
             for (const key of ["q", "w", "z"] as const)
               c[key] = c[key].replace(`{${k}}`, `{${k}${i < 2 ? "a" : "b"}}`);
           });
-          const A: [Expr, Expr] = [sym(c5[0].q), sym(c5[1].q)],
-            B: [Expr, Expr] = [sym(c5[2].q), sym(c5[3].q)];
+          const A: [Expr, Expr] = [sym(c5[0].q), sym(c5[1].q)];
+          const B: [Expr, Expr] = [sym(c5[2].q), sym(c5[3].q)];
           pos.set(part.id, [num(x), num(y)]);
           pos.set(`${part.id}:a`, A);
           pos.set(`${part.id}:b`, B);
-          const ma = P(part, "m1"),
-            mb = P(part, "m2");
+          const ma = P(part, "m1");
+          const mb = P(part, "m2");
           T.push(ke(ma, A), ke(mb, B));
           V.push(mul(ma, gsym, A[1]), mul(mb, gsym, B[1]));
           Vg.push(mul(ma, gsym, A[1]), mul(mb, gsym, B[1]));
@@ -2193,8 +2192,8 @@ function build(
           break;
         }
         const sc = coord(part, "s", "s", false, "rope run (left side down)");
-        const R = part.props.R,
-          axle = placeOf(part, 1 + part.props.Mp);
+        const { R } = part.props;
+        const axle = placeOf(part, 1 + part.props.Mp);
         const left: [Expr, Expr] = [
           sub(axle[0], num(R)),
           sub(sub(axle[1], P(part, "l1")), sym(sc.q)),
@@ -2231,8 +2230,8 @@ function build(
         // driving gear turns −(r_b/r_a)ψ. Inertia from geometry: ½ m r² each,
         // and ½(½ m_a r_a²)(r_b ψ̇/r_a)² + ½(½ m_b r_b²)ψ̇² = ¼(m_a + m_b) r_b² ψ̇²
         const ps = coord(part, "psi", "\\psi", true, "driven gear's angle");
-        const { r1, r2 } = part.props,
-          axle = placeOf(part, 1 + part.props.m1 + part.props.m2);
+        const { r1, r2 } = part.props;
+        const axle = placeOf(part, 1 + part.props.m1 + part.props.m2);
         const rb = P(part, "r2");
         const ma = P(part, "m1");
         const mb = P(part, "m2");
@@ -2262,8 +2261,8 @@ function build(
       case "link": {
         const at = (id: string | null | undefined) =>
           coords.find((c) => c.part === id && c.slot === "u");
-        const a = at(part.parent),
-          b = at(part.other);
+        const a = at(part.parent);
+        const b = at(part.other);
         if (!a || !b) break;
         const e = sub(sym(b.q), sym(a.q));
         V.push(mul(num(half), P(part, "k"), sq(e)));
@@ -2377,8 +2376,8 @@ function build(
         // free to turn: each bar has its own angle ζ on top of the chassis tilt
         const own = (slot: string, tag: string, r: string, on: string) => {
           // the magnet is the body it stands on: a disk of that mass and its own radius
-          const R = part.props[r] ?? 0,
-            m = parts.find((p) => p.id === on)?.props.m ?? 0;
+          const R = part.props[r] ?? 0;
+          const m = parts.find((p) => p.id === on)?.props.m ?? 0;
           if (!(R > 0 && m > 0)) return [];
           const I = disk(
             part,
@@ -2395,8 +2394,8 @@ function build(
             Dp.push(mul(num(half), P(part, "bz"), sq(sym(zc.w))));
           return [zc];
         };
-        const angA = [...ang, ...own("z1", "a", "r1", part.parent!)],
-          angB = [...ang, ...own("z2", "b", "r2", part.other)];
+        const angA = [...ang, ...own("z1", "a", "r1", part.parent!)];
+        const angB = [...ang, ...own("z2", "b", "r2", part.other)];
         if (angA.length + angB.length > 2 * ang.length) {
           Tnotes.push(
             `\\frac{1}{2}I_{${k}a}\\left(\\dot{\\chi}+\\dot{\\zeta}_{${k}a}\\right)^{2}+\\frac{1}{2}I_{${k}b}\\left(\\dot{\\chi}+\\dot{\\zeta}_{${k}b}\\right)^{2}\\text{: the magnets turning}`
@@ -2538,13 +2537,13 @@ function build(
 
   if (lifted) {
     // d/dt ∂𝓛/∂δ̇ − ∂𝓛/∂δ + ∂D/∂δ̇, with δ held at 0
-    const Lg = add(...T, neg(add(...V)), ...extra),
-      row = add(
-        dt(d(Lg, LIFT.w), coords),
-        neg(d(Lg, LIFT.q)),
-        d(add(...Dp), LIFT.w)
-      ),
-      flat = withoutSymbols(row, new Set([LIFT.q, LIFT.w, LIFT.z]));
+    const Lg = add(...T, neg(add(...V)), ...extra);
+    const row = add(
+      dt(d(Lg, LIFT.w), coords),
+      neg(d(Lg, LIFT.q)),
+      d(add(...Dp), LIFT.w)
+    );
+    const flat = withoutSymbols(row, new Set([LIFT.q, LIFT.w, LIFT.z]));
     return {
       row: (cs) => cs.map((c) => d(flat, c.z)),
       rest: withoutSymbols(flat, new Set(coords.map((c) => c.z))),
@@ -2585,8 +2584,8 @@ function build(
       for (let j = i + 1; j < ids.length; j++) {
         const [a, b] = [ids[i], ids[j]];
         if (met.has([a, b].sort().join("|"))) continue;
-        const A = mags.get(a)!,
-          B = mags.get(b)!;
+        const A = mags.get(a)!;
+        const B = mags.get(b)!;
         const names = new Set<string>();
         for (const e of [...pos.get(a)!, ...pos.get(b)!])
           for (const t of e.terms)
@@ -2597,8 +2596,8 @@ function build(
           .map((c, k) => (names.has(c.q) ? k : -1))
           .filter((k) => k >= 0);
         if (!deps.length) continue;
-        const na = number.get(a) ?? 0,
-          nb = number.get(b) ?? 0;
+        const na = number.get(a) ?? 0;
+        const nb = number.get(b) ?? 0;
         opaque.push({
           part: first!.part,
           kind: "dipole",
@@ -2642,10 +2641,10 @@ function build(
       if (!p.mat || !(p.props.m > 0) || !pos.has(p.id)) continue;
       if (p.type !== "ball" && p.type !== "rod" && p.type !== "elastic")
         continue;
-      const a = need(p.mat),
-        R = bobSize(p),
-        mu = moment(a, R),
-        { alpha, most, inside } = pull(a, R);
+      const a = need(p.mat);
+      const R = bobSize(p);
+      const mu = moment(a, R);
+      const { alpha, most, inside } = pull(a, R);
       if (!mu && Math.abs(mur(a) - 1) < 1e-7 && a.re > 1) continue;
       magnetic.push({
         id: p.id,
@@ -2697,12 +2696,12 @@ function build(
   for (const c of charges) P(c, "q");
   for (let i = 0; i < charges.length; i++)
     for (let j = i + 1; j < charges.length; j++) {
-      const a = charges[i],
-        b = charges[j];
+      const a = charges[i];
+      const b = charges[j];
       const deps = depsOf([...pos.get(a.parent!)!, ...pos.get(b.parent!)!]);
       if (!deps.length) continue;
-      const na = number.get(a.id),
-        nb = number.get(b.id);
+      const na = number.get(a.id);
+      const nb = number.get(b.id);
       opaque.push({
         part: a.id,
         kind: "coulomb",
@@ -2720,9 +2719,9 @@ function build(
   for (const f of parts)
     if (f.type === "efield" || f.type === "bfield")
       for (const c of charges) {
-        const r = pos.get(c.parent!)!,
-          deps = depsOf([...r]),
-          { x0, x1, y0, y1, Ex = 0, Ey = 0, Bz = 0 } = f.props;
+        const r = pos.get(c.parent!)!;
+        const deps = depsOf([...r]);
+        const { x0, x1, y0, y1, Ex = 0, Ey = 0, Bz = 0 } = f.props;
         if (deps.length && (Ex || Ey || Bz))
           edges.push({
             r: [r[0], r[1]],
@@ -2736,8 +2735,8 @@ function build(
   for (const f of parts.filter((p) => p.type === "efield"))
     for (const c of charges) {
       const r = pos.get(c.parent!)!;
-      const nc = number.get(c.id),
-        nf = number.get(f.id);
+      const nc = number.get(c.id);
+      const nf = number.get(f.id);
       const terms: Expr[] = [];
       if (f.props.Ex) terms.push(mul(P(f, "Ex"), r[0]));
       if (f.props.Ey) terms.push(mul(P(f, "Ey"), r[1]));
@@ -2752,8 +2751,8 @@ function build(
     for (const c of charges) {
       if (!f.props.Bz) continue;
       const r = pos.get(c.parent!)!;
-      const nc = number.get(c.id),
-        nf = number.get(f.id);
+      const nc = number.get(c.id);
+      const nf = number.get(f.id);
       extra.push(
         mul(
           num(half),
@@ -2785,8 +2784,8 @@ function build(
       const last = i === stops.length - 1;
       if (st.rim !== undefined && R && (i === 0 || !last || !st.s)) {
         // a point on the rim: centre + R(cos(φ+γ₀), sin(φ+γ₀))
-        const cg = Math.cos(st.rim),
-          sg = Math.sin(st.rim);
+        const cg = Math.cos(st.rim);
+        const sg = Math.sin(st.rim);
         const c = phi >= 0 ? cos(coords[phi].q) : num(1);
         const s2 = phi >= 0 ? sin(coords[phi].q) : num(0);
         nodes.push({
@@ -2852,7 +2851,7 @@ function build(
       e: number,
       more: Partial<ContactSpec> = {}
     ) => {
-      const deps = depsOf(d);
+      const deps = depsOf(more.long ? [...d, more.long] : d);
       if (!env.collide || !deps.length || !(m > 0)) return;
       const spec: ContactSpec = {
         part,
@@ -2866,37 +2865,48 @@ function build(
         deps,
         ...more,
       };
+      // its far end goes along as it stretches, and is pushed back by what lands there
+      if (spec.long)
+        spec.ends = deps.flatMap((j, i): [number, number][] => {
+          const c = dq(spec.long!, coords[j].q).terms[0]?.c;
+          return c ? [[i, c[0] / c[1]]] : [];
+        });
       // known materials set the bounce, at the speed of each hit, and the grip
-      const one = parts.find((p) => p.id === part)?.mat,
-        two = parts.find((p) => p.id === spec.other)?.mat;
+      const one = parts.find((p) => p.id === part)?.mat;
+      const two = parts.find((p) => p.id === spec.other)?.mat;
       if (one && two && !spec.long) {
-        const r = size.get(part) ?? 0,
-          r2 = size.get(spec.other!) ?? 0,
-          law = meeting(one, two, m, r && r2 ? (r * r2) / (r + r2) : r || r2);
+        const r = size.get(part) ?? 0;
+        const r2 = size.get(spec.other!) ?? 0;
+        const law = meeting(
+          one,
+          two,
+          m,
+          r && r2 ? (r * r2) / (r + r2) : r || r2
+        );
         spec.mu = law.mu;
         spec.law = law.e;
         // two of them drawn together sink in by less than 1/250 of the way
-        const A = need(one),
-          B = need(two),
-          pullOn = (a: typeof A, b: typeof A, ra: number, rb: number) => {
-            const mu = moment(a, ra),
-              F = (2e-7 * mu) / R ** 3,
-              { alpha, most } = pull(b, rb);
-            return (
-              ((3 * F) / R) *
-              (moment(b, rb) || Math.min(most, Math.abs(alpha) * F))
-            );
-          },
-          F = Math.max(pullOn(A, B, r, r2), pullOn(B, A, r2, r)),
-          hard = Math.sqrt((250 * F) / (R * m));
+        const A = need(one);
+        const B = need(two);
+        const pullOn = (a: typeof A, b: typeof A, ra: number, rb: number) => {
+          const mu = moment(a, ra);
+          const F = (2e-7 * mu) / R ** 3;
+          const { alpha, most } = pull(b, rb);
+          return (
+            ((3 * F) / R) *
+            (moment(b, rb) || Math.min(most, Math.abs(alpha) * F))
+          );
+        };
+        const F = Math.max(pullOn(A, B, r, r2), pullOn(B, A, r2, r));
+        const hard = Math.sqrt((250 * F) / (R * m));
         if (r && r2 && hard > 600) spec.hard = Math.min(4000, hard);
       }
       // a ball rolls: ½ · ⅖mR² φ̇² is its energy of turning
       const rolls: [number, number][] = [];
       let give = 1 / m;
       for (const id of [part, spec.other]) {
-        const b = parts.find((p) => p.id === id),
-          j = coords.findIndex((c) => c.part === id && c.slot === "turn");
+        const b = parts.find((p) => p.id === id);
+        const j = coords.findIndex((c) => c.part === id && c.slot === "turn");
         if (j < 0 || (b?.type !== "ball" && b?.type !== "pulley")) continue;
         rolls.push([j, b.props.R]);
         give +=
@@ -3003,33 +3013,33 @@ function build(
     // and the bars and coils that are between two others, from one end to the other
     for (const o of parts) {
       let from: [Expr, Expr] | undefined, long: Expr | undefined;
-      let turn: number[] = [],
-        quarter = 0,
-        c: Expr,
-        s: Expr;
+      let turn: number[] = [];
+      let quarter = 0;
+      let c: Expr;
+      let s: Expr;
       // half as wide as it is drawn
       const wide = o.type === "rod" ? 0.02 : o.props.c ? 0.19 : 0.1;
       if (o.type === "rod" || o.type === "elastic") {
-        const th = angleOf.get(o.id)!,
-          stretch = coords.find((x) => x.part === o.id && x.slot === "r");
+        const th = angleOf.get(o.id)!;
+        const stretch = coords.find((x) => x.part === o.id && x.slot === "r");
         from = mountOf(o);
         long = stretch ? sym(stretch.q) : P(o, "l");
         turn = [coords.indexOf(th)];
         [c, s] = [cos(th.q), sin(th.q)];
       } else if (o.type === "spring") {
-        const A = parts.find((p) => p.id === o.parent),
-          B = parts.find((p) => p.id === o.other),
-          a = A && pos.get(A.id);
+        const A = parts.find((p) => p.id === o.parent);
+        const B = parts.find((p) => p.id === o.other);
+        const a = A && pos.get(A.id);
         if (!a || A.type !== "cart" || (o.other && !B)) continue;
         // between two edges, level
-        const half = (p: Part) => num(p.props.w / 2),
-          right = B || o.props.side === 1,
-          x0 = right ? add(a[0], half(A)) : num(o.props.d),
-          x1 = B
-            ? sub(pos.get(B.id)![0], half(B))
-            : right
-              ? num(o.props.d)
-              : sub(a[0], half(A));
+        const half = (p: Part) => num(p.props.w / 2);
+        const right = B || o.props.side === 1;
+        const x0 = right ? add(a[0], half(A)) : num(o.props.d);
+        const x1 = B
+          ? sub(pos.get(B.id)![0], half(B))
+          : right
+            ? num(o.props.d)
+            : sub(a[0], half(A));
         from = [x0, a[1]];
         long = sub(x1, x0);
         quarter = 1;
@@ -3037,11 +3047,11 @@ function build(
       } else continue;
       for (const b of bobs) {
         if (b.id === o.id || under(b.id, o.id) || under(o.id, b.id)) continue;
-        const [dx, dy] = less(pos.get(b.id)!, from),
-          mo = o.props.m || o.props.mr,
-          m = mo > 0 ? (b.m * mo) / (b.m + mo) : b.m,
-          grip = o.type === "rod" ? 0.3 : 0, // a ball slides along the wire of a coil
-          more = { other: o.id };
+        const [dx, dy] = less(pos.get(b.id)!, from);
+        const mo = o.props.m || o.props.mr;
+        const m = mo > 0 ? (b.m * mo) / (b.m + mo) : b.m;
+        const grip = o.type === "rod" ? 0.3 : 0; // a ball slides along the wire of a coil
+        const more = { other: o.id };
         touch(
           b.id,
           [add(mul(dx, c), mul(dy, s)), sub(mul(dy, c), mul(dx, s))],
@@ -3101,15 +3111,15 @@ function build(
           }
         }
         if (!f || (o.type !== "cart" && o.type !== "slider")) continue;
-        const M = o.type === "cart" ? o.props.M : o.props.m,
-          m = o.props.fixed ? b.m : (b.m * M) / (b.m + M);
-        const [dx, dy] = less(here, f.r),
-          c = f.angle.length ? trigSum("c", f.angle) : num(1),
-          s = f.angle.length ? trigSum("s", f.angle) : num(0),
-          own: [Expr, Expr] = [
-            add(mul(dx, c), mul(dy, s)),
-            sub(mul(dy, c), mul(dx, s)),
-          ];
+        const M = o.type === "cart" ? o.props.M : o.props.m;
+        const m = o.props.fixed ? b.m : (b.m * M) / (b.m + M);
+        const [dx, dy] = less(here, f.r);
+        const c = f.angle.length ? trigSum("c", f.angle) : num(1);
+        const s = f.angle.length ? trigSum("s", f.angle) : num(0);
+        const own: [Expr, Expr] = [
+          add(mul(dx, c), mul(dy, s)),
+          sub(mul(dy, c), mul(dx, s)),
+        ];
         let hw: number, hh: number;
         if (o.type === "cart") {
           hw = o.props.w / 2;
@@ -3145,14 +3155,14 @@ function build(
       const tank = parts.find((t) => t.id === wet && t.type === "slider");
       const f = tank && frames.get(tank.id);
       if (!tank || !f) continue;
-      const [dx, dy] = less(pos.get(b.id)!, f.r),
-        c = f.angle.length ? trigSum("c", f.angle) : num(1),
-        s = f.angle.length ? trigSum("s", f.angle) : num(0),
-        own: [Expr, Expr] = [
-          add(mul(dx, c), mul(dy, s)),
-          sub(mul(dy, c), mul(dx, s)),
-        ],
-        { bw, bh } = tank.props;
+      const [dx, dy] = less(pos.get(b.id)!, f.r);
+      const c = f.angle.length ? trigSum("c", f.angle) : num(1);
+      const s = f.angle.length ? trigSum("s", f.angle) : num(0);
+      const own: [Expr, Expr] = [
+        add(mul(dx, c), mul(dy, s)),
+        sub(mul(dy, c), mul(dx, s)),
+      ];
+      const { bw, bh } = tank.props;
       for (const [n, R] of [
         [[1, 0], -bw + 0.1 + b.r],
         [[-1, 0], -bw + 0.1 + b.r],
@@ -3231,12 +3241,26 @@ function build(
           0.6
         );
       }
+    /** what a push between a mass and what it rides on or hangs from has to move, when that moves too */
+    const against = (m: number, id: string | undefined) => {
+      const o = parts.find((p) => p.id === id?.split(":")[0]);
+      if (!o || o.props.fixed) return m;
+      const M =
+        o.type === "cart"
+          ? o.props.M
+          : o.type === "pulley"
+            ? id!.endsWith(":b")
+              ? o.props.m2
+              : o.props.m1
+            : o.props.m || (o.props.mr ?? 0) / 3;
+      return M > 0 ? (m * M) / (m + M) : m;
+    };
     // sliding masses: a channel's ends, the mass they ride on, a cart's ends
     for (const s of parts) {
       if (s.type !== "slider" || s.props.dir === 2 || !pos.has(s.id)) continue;
-      const size = 0.22 + 0.08 * Math.sqrt(s.props.m),
-        bw = s.props.bw ?? size,
-        bh = s.props.bh ?? size * 0.75;
+      const size = 0.22 + 0.08 * Math.sqrt(s.props.m);
+      const bw = s.props.bw ?? size;
+      const bh = s.props.bh ?? size * 0.75;
       const host = parts.find((p) => p.id === s.parent);
       const uc = coords.find((c) => c.part === s.id && c.slot === "u");
       if (!host || !uc) continue;
@@ -3250,7 +3274,7 @@ function build(
           [mul(num(n), own), num(0)],
           n * limit,
           [1, 0],
-          s.props.m,
+          against(s.props.m, host.id),
           0,
           0.4,
           {
@@ -3268,8 +3292,8 @@ function build(
         const ch = parts.find((p) => p.id === host.parent);
         const uh = coords.find((c) => c.part === host.id && c.slot === "u");
         if (ch?.props.fixed && ch.props.channel && uh && !host.props.dir) {
-          const both = add(own, sym(uh.q), num(host.props.ox ?? 0)),
-            room = ch.props.w / 2 - bw;
+          const both = add(own, sym(uh.q), num(host.props.ox ?? 0));
+          const room = ch.props.w / 2 - bw;
           for (const n of [1, -1])
             touch(
               s.id,
@@ -3288,8 +3312,9 @@ function build(
         continue;
       }
       if (host.type !== "cart") continue;
-      const along = s.props.dir === 1,
-        room = (along ? host.props.h : host.props.w) / 2 - (along ? bh : bw);
+      const along = s.props.dir === 1;
+      const room =
+        (along ? host.props.h : host.props.w) / 2 - (along ? bh : bw);
       if (room > 0.01 && (host.props.fixed ? host.props.channel : true)) {
         stop(1, -room);
         stop(-1, room);
@@ -3311,7 +3336,7 @@ function build(
                 .map((b) => b.r + bobSize(e))
             ),
             [1, 0],
-            e.props.m,
+            against(e.props.m, e.parent),
             0,
             0.4,
             {
@@ -3330,8 +3355,8 @@ function build(
         [st[0], st[1]],
         [st[st.length - 1], st[st.length - 2]],
       ]) {
-        const host = parts.find((p) => p.id === end?.id),
-          wheel = parts.find((p) => p.id === next?.id);
+        const host = parts.find((p) => p.id === end?.id);
+        const wheel = parts.find((p) => p.id === next?.id);
         if (!host || wheel?.type !== "idler" || end.rim !== undefined) continue;
         const r =
           end.ox || end.oy
@@ -3411,9 +3436,9 @@ function build(
           `\\mu_{k${kp}}\\left|N_{${kp}}\\right|\\left|\\dot{u}_{${kp}}\\right|`
         );
       if (p.props.Tc > 0) {
-        const pulley = p.type === "pulley",
-          own = pulley ? [] : holds(p),
-          i = at(p.id, pulley ? (p.loose ? "turn" : "s") : "th");
+        const pulley = p.type === "pulley";
+        const own = pulley ? [] : holds(p);
+        const i = at(p.id, pulley ? (p.loose ? "turn" : "s") : "th");
         if (i < 0) continue;
         add1(
           i,
@@ -3560,6 +3585,8 @@ function build(
 
 // ---------------------------------------------------------------- numerics
 
+/** the radius inside which two magnets are softened, m */
+export const MAG_CORE = 0.05;
 export interface Numeric {
   n: number;
   M: Fn[][];
@@ -3608,15 +3635,16 @@ export function numeric(sys: System): Numeric {
       const [bx, by] = pos.get(o.b)!;
       const dx = bx(q, W0, W0, p) - ax(q, W0, W0, p);
       const dy = by(q, W0, W0, p) - ay(q, W0, W0, p);
-      const dd = Math.max(Math.hypot(dx, dy), 0.05);
+      // the same soft core as in program.ts, or the two would not be one system
+      const s = dx * dx + dy * dy + MAG_CORE * MAG_CORE;
       const tilt = (list: number[]) => list.reduce((s, i) => s + q[i], 0);
-      const ta = tilt(o.angA),
-        tb = tilt(o.angB);
-      const da = (Math.cos(ta) * dx + Math.sin(ta) * dy) / dd,
-        db = (Math.cos(tb) * dx + Math.sin(tb) * dy) / dd;
+      const ta = tilt(o.angA);
+      const tb = tilt(o.angB);
+      const da = Math.cos(ta) * dx + Math.sin(ta) * dy;
+      const db = Math.cos(tb) * dx + Math.sin(tb) * dy;
       total +=
-        (1e-7 * o.mu[0] * o.mu[1] * (Math.cos(ta - tb) - 3 * da * db)) /
-        (dd * dd * dd);
+        (1e-7 * o.mu[0] * o.mu[1] * (Math.cos(ta - tb) * s - 3 * da * db)) /
+        s ** 2.5;
     }
     return total;
   };
@@ -3706,7 +3734,7 @@ export function accel(
 
 /** One classical RK4 step; returns the work done by sources and lost to D. */
 export function rk4(N: Numeric, q: Float64Array, w: Float64Array, h: number) {
-  const n = N.n;
+  const { n } = N;
   const k = (qq: Float64Array, ww: Float64Array) => ({
     dq: Float64Array.from(ww),
     dw: accel(N, qq, ww),
@@ -3743,7 +3771,7 @@ export function modes(
   N: Numeric,
   q0: Float64Array
 ): { ok: boolean; q?: Float64Array; omega2?: number[]; why?: string } {
-  const n = N.n;
+  const { n } = N;
   if (!n) return { ok: false, why: "nothing moves" };
   const q = Float64Array.from(q0);
   const W = new Float64Array(n);
@@ -3763,9 +3791,9 @@ export function modes(
     }
     return { base, J };
   };
-  let res = Infinity,
-    best = Infinity,
-    since = 0;
+  let res = Infinity;
+  let best = Infinity;
+  let since = 0;
   for (let it = 0; it < 60; it++) {
     const { base, J } = jac(q);
     res = Math.max(...base.map(Math.abs));

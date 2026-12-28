@@ -348,6 +348,20 @@ const Room = (() => {
     G.shut = { key, U, V, any };
     return any ? G.shut : null;
   }
+  /** f, given at the points of a w × h grid, at (a, b) between them */
+  function pick(f, w, h, a, b) {
+    a = a > 0 ? (a < w - 1.0001 ? a : w - 1.0001) : 0;
+    b = b > 0 ? (b < h - 1.0001 ? b : h - 1.0001) : 0;
+    const i = a | 0,
+      j = b | 0,
+      s = a - i,
+      t = b - j,
+      k = i + w * j;
+    return (
+      (1 - t) * ((1 - s) * f[k] + s * f[k + 1]) +
+      t * ((1 - s) * f[k + w] + s * f[k + w + 1])
+    );
+  }
   function move(dt) {
     const { nx, ny, dx, th, th2, u, v, u2, v2, p, nu } = G,
       W = screens(),
@@ -361,19 +375,6 @@ const Room = (() => {
           dt * g * (air.beta ? air.beta * t : t / max(20, T0 + t));
       }
     // the flow carries itself along: each point takes the speed it had upstream
-    const pick = (f, w, h, a, b) => {
-      a = max(0, min(w - 1.0001, a));
-      b = max(0, min(h - 1.0001, b));
-      const i = a | 0,
-        j = b | 0,
-        s = a - i,
-        t = b - j,
-        k = i + w * j;
-      return (
-        (1 - t) * ((1 - s) * f[k] + s * f[k + 1]) +
-        t * ((1 - s) * f[k + w] + s * f[k + w + 1])
-      );
-    };
     const c = dt / dx;
     for (let j = 0; j < ny; j++)
       for (let i = 0; i <= nx; i++) {

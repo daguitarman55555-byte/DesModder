@@ -107,8 +107,8 @@ const metal = (
   mur,
   Bs,
 });
-const M = (r: Row) => metal("metal", r),
-  A = (r: Row) => metal("alloy", r);
+const M = (r: Row) => metal("metal", r);
+const A = (r: Row) => metal("alloy", r);
 // Y is what a dent needs: the yield strength of a metal, and a third of the
 // indentation hardness of a rock (its crushing strength is far lower, but under
 // a ball the rock around holds it together)
@@ -167,9 +167,9 @@ export const contactModulus = (a: Material, b: Material) =>
 
 /** Hertz's impact: greatest squeeze δ and force F, and how long it lasts */
 export function hertz(m: number, R: number, Es: number, v: number) {
-  const k = (4 / 3) * Es * Math.sqrt(R),
-    U = 0.5 * m * v * v,
-    depth = ((5 * U) / (2 * k)) ** 0.4;
+  const k = (4 / 3) * Es * Math.sqrt(R);
+  const U = 0.5 * m * v * v;
+  const depth = ((5 * U) / (2 * k)) ** 0.4;
   return { k, depth, F: k * depth ** 1.5, time: v ? (2.94 * depth) / v : 0 };
 }
 /** ½ m V_Y² = 53 R³Y⁵/E*⁴: slower hits leave no dent (Johnson) */
@@ -183,8 +183,8 @@ export function restitution(
   R: number,
   v: number
 ): number {
-  const top = Math.min(a.e0, b.e0),
-    Y = Math.min(a.Y ?? Infinity, b.Y ?? Infinity);
+  const top = Math.min(a.e0, b.e0);
+  const Y = Math.min(a.Y ?? Infinity, b.Y ?? Infinity);
   if (!Number.isFinite(Y) || !(v > 0)) return top;
   const r = yieldSpeed(m, R, contactModulus(a, b), Y) / v;
   if (r >= 1) return top;
@@ -213,9 +213,9 @@ export function breakSpeed(
   R: number
 ): number {
   if (!a.st) return Infinity;
-  const { k } = hertz(m, R, contactModulus(a, b), 1),
-    F = (strength(a, d) * Math.PI * d * d) / 2.8,
-    U = ((2 * k) / 5) * (F / k) ** (5 / 3);
+  const { k } = hertz(m, R, contactModulus(a, b), 1);
+  const F = (strength(a, d) * Math.PI * d * d) / 2.8;
+  const U = ((2 * k) / 5) * (F / k) ** (5 / 3);
   return Math.sqrt((2 * U) / m);
 }
 /** energy to open a square metre of crack: G = K²(1 − ν²)/E */
@@ -223,8 +223,9 @@ export const crackEnergy = (a: Material) =>
   (((a.K ?? 0) * 1e6) ** 2 * (1 - a.nu ** 2)) / (a.E * 1e9);
 /** Grady: pieces of size (√20 K/(ρ c ε̇))^{2/3}, with ε̇ = v/d */
 export function pieceSize(a: Material, d: number, v: number): number {
-  const c = Math.sqrt((a.E * 1e9) / a.rho),
-    s = ((Math.sqrt(20) * (a.K ?? 1) * 1e6) / ((a.rho * c * v) / d)) ** (2 / 3);
+  const c = Math.sqrt((a.E * 1e9) / a.rho);
+  const s =
+    ((Math.sqrt(20) * (a.K ?? 1) * 1e6) / ((a.rho * c * v) / d)) ** (2 / 3);
   return Math.min(d / 1.6, s);
 }
 /** crack area when a ball of diameter d falls into pieces of size s */
@@ -278,16 +279,16 @@ const VAPOUR: Record<string, number[]> = {
 export function evaporation(id: string, T: number, P: number, h: number) {
   const V = VAPOUR[id];
   if (!V || !(P > 0) || !(T > 0)) return undefined;
-  const a = MATERIALS[id],
-    [M, cv, D] = V,
-    dc = a.c - cv,
-    A = a.Lf! + dc * a.Tm,
-    p =
-      101325 *
-      Math.exp(
-        (-M / 8.314463) * (A * (1 / T - 1 / a.Tm) + dc * Math.log(T / a.Tm))
-      ),
-    share = Math.min(0.99, p / P);
+  const a = MATERIALS[id];
+  const [M, cv, D] = V;
+  const dc = a.c - cv;
+  const A = a.Lf! + dc * a.Tm;
+  const p =
+    101325 *
+    Math.exp(
+      (-M / 8.314463) * (A * (1 / T - 1 / a.Tm) + dc * Math.log(T / a.Tm))
+    );
+  const share = Math.min(0.99, p / P);
   return {
     p,
     L: A - dc * T,
@@ -299,8 +300,8 @@ export function evaporation(id: string, T: number, P: number, h: number) {
  * Never below its freezing point; as its table says where the vapour is not known.
  */
 export function boiling(id: string, P: number): [number, number] {
-  const a = MATERIALS[id],
-    ice = a.Tf ?? 273.15;
+  const a = MATERIALS[id];
+  const ice = a.Tf ?? 273.15;
   if (!VAPOUR[id]) return [a.Tm, a.Lf ?? Infinity];
   let [lo, hi] = [ice, Math.max(1.6 * a.Tm, ice)];
   for (let i = 0; i < 50; i++) {
@@ -320,8 +321,8 @@ export const resistivity = (a: Material, T: number) =>
  * one that grows less.
  */
 export function bimetal(a: Material, b: Material, L: number, h: number) {
-  const n = a.E / b.E,
-    bend = 24 / (h * (12 + (1 + n) * (1 + 1 / n)));
+  const n = a.E / b.E;
+  const bend = 24 / (h * (12 + (1 + n) * (1 + 1 / n)));
   return (((a.ex ?? 0) - (b.ex ?? 0)) * bend * L * L) / 2;
 }
 /**
@@ -331,20 +332,20 @@ export function bimetal(a: Material, b: Material, L: number, h: number) {
  * is turned by, or null if it falls in.
  */
 export function lightPast(b: number, step = 0.01) {
-  const side = Math.sign(b) || 1,
-    way: [number, number][] = [],
-    bend = (u: number) => 1.5 * u * u - u;
-  let u = 0,
-    v = 1 / Math.max(Math.abs(b), 1e-9),
-    turn: number | null = null;
+  const side = Math.sign(b) || 1;
+  const way: [number, number][] = [];
+  const bend = (u: number) => 1.5 * u * u - u;
+  let u = 0;
+  let v = 1 / Math.max(Math.abs(b), 1e-9);
+  let turn: number | null = null;
   for (let k = 0; k * step < 60; k++) {
-    const h = step,
-      [a1, b1] = [v, bend(u)],
-      [a2, b2] = [v + (h / 2) * b1, bend(u + (h / 2) * a1)],
-      [a3, b3] = [v + (h / 2) * b2, bend(u + (h / 2) * a2)],
-      [a4, b4] = [v + h * b3, bend(u + h * a3)],
-      w = u + (h / 6) * (a1 + 2 * a2 + 2 * a3 + a4),
-      f = (k + 1) * h;
+    const h = step;
+    const [a1, b1] = [v, bend(u)];
+    const [a2, b2] = [v + (h / 2) * b1, bend(u + (h / 2) * a1)];
+    const [a3, b3] = [v + (h / 2) * b2, bend(u + (h / 2) * a2)];
+    const [a4, b4] = [v + h * b3, bend(u + h * a3)];
+    const w = u + (h / 6) * (a1 + 2 * a2 + 2 * a3 + a4);
+    const f = (k + 1) * h;
     if (w <= 0) {
       // out again: where u is 0, by the slope
       turn = k * h - u / v - Math.PI;
@@ -381,10 +382,10 @@ export function windCoil(
   wire: Material,
   core: Material | null
 ) {
-  const mur = core?.mur ?? 1,
-    mu = mur / (1 + demagnetising(l, d) * (mur - 1)),
-    area = (Math.PI * d * d) / 4,
-    L = (4e-7 * Math.PI * N * N * area * mu) / (l + 0.45 * d);
+  const mur = core?.mur ?? 1;
+  const mu = mur / (1 + demagnetising(l, d) * (mur - 1));
+  const area = (Math.PI * d * d) / 4;
+  const L = (4e-7 * Math.PI * N * N * area * mu) / (l + 0.45 * d);
   return {
     mu,
     L,
@@ -408,17 +409,17 @@ export function bath(
   pins: [number, number][],
   a: number
 ): { g: number[][]; maps: Float64Array[] } {
-  const n = pins.length,
-    size = nx * ny,
-    at = pins.map(([i, j]) => j * nx + i),
-    maps: Float64Array[] = [];
+  const n = pins.length;
+  const size = nx * ny;
+  const at = pins.map(([i, j]) => j * nx + i);
+  const maps: Float64Array[] = [];
   const apply = (x: Float64Array, y: Float64Array) => {
     for (let j = 0; j < ny; j++)
       for (let i = 0; i < nx; i++) {
-        const p = j * nx + i,
-          // links along an edge are half as wide
-          wx = j === 0 || j === ny - 1 ? 0.5 : 1,
-          wy = i === 0 || i === nx - 1 ? 0.5 : 1;
+        const p = j * nx + i;
+        // links along an edge are half as wide
+        const wx = j === 0 || j === ny - 1 ? 0.5 : 1;
+        const wy = i === 0 || i === nx - 1 ? 0.5 : 1;
         let s = 0;
         if (i > 0) s += wx * (x[p] - x[p - 1]);
         if (i < nx - 1) s += wx * (x[p] - x[p + 1]);
@@ -429,9 +430,9 @@ export function bath(
   };
   // current in at wire k, out at wire 0
   for (let k = 1; k < n; k++) {
-    const x = new Float64Array(size),
-      r = new Float64Array(size),
-      y = new Float64Array(size);
+    const x = new Float64Array(size);
+    const r = new Float64Array(size);
+    const y = new Float64Array(size);
     r[at[k]] += 1;
     r[at[0]] -= 1;
     const p = r.slice();
@@ -454,15 +455,15 @@ export function bath(
     }
     maps.push(x);
   }
-  const well = Math.log((0.2079 * h) / a) / (2 * Math.PI),
-    m = n - 1,
-    Z = Array.from({ length: m }, (_, i) =>
-      Array.from(
-        { length: m },
-        (_, j) =>
-          maps[i][at[j + 1]] - maps[i][at[0]] + well + (i === j ? well : 0)
-      )
-    );
+  const well = Math.log((0.2079 * h) / a) / (2 * Math.PI);
+  const m = n - 1;
+  const Z = Array.from({ length: m }, (_, i) =>
+    Array.from(
+      { length: m },
+      (_, j) =>
+        maps[i][at[j + 1]] - maps[i][at[0]] + well + (i === j ? well : 0)
+    )
+  );
   // G = Z⁻¹ by Gauss and Jordan
   const G = Z.map((row, i) => [...row, ...row.map((_, j) => +(i === j))]);
   for (let c = 0; c < m; c++) {

@@ -1,3 +1,5 @@
+// Plain loops: nearly all the time of a heap of balls goes into them.
+/* eslint-disable @typescript-eslint/prefer-destructuring, @typescript-eslint/prefer-for-of */
 /**
  * Contact: bodies that meet the ground, a wall, each other or a pulley's rim,
  * and a pulley whose rope can go slack (Rafael, 2026-12-21: a block fell
@@ -13,15 +15,15 @@
 import type { Expr } from "./engine";
 
 export interface Ar<T> {
-  add(a: T, b: T): T;
-  sub(a: T, b: T): T;
-  mul(a: T, b: T): T;
-  div(a: T, b: T): T;
-  sqrt(a: T): T;
-  atan2(y: T, x: T): T;
-  sincos(a: T): [T, T];
-  c(x: number): T;
-  n(a: T): number;
+  add: (a: T, b: T) => T;
+  sub: (a: T, b: T) => T;
+  mul: (a: T, b: T) => T;
+  div: (a: T, b: T) => T;
+  sqrt: (a: T) => T;
+  atan2: (y: T, x: T) => T;
+  sincos: (a: T) => [T, T];
+  c: (x: number) => T;
+  n: (a: T) => number;
 }
 
 /** Keeps d = (dx, dy) at least R away along n, or outside the circle |d| = R. */
@@ -68,6 +70,8 @@ export interface ContactSpec {
   open?: boolean;
   /** how long it is now (program.ts) */
   span?: number;
+  /** how that hangs on the coordinates, evenly: [which of `deps`, ∂long/∂q] */
+  ends?: [number, number][];
   /** it stays within the lower half of the circle |d| = R */
   inside?: boolean;
   /** stiffer than the rest, rad/s: magnets pull harder than any fall presses */
@@ -134,8 +138,8 @@ export const ROPE_K = 6e4;
  */
 const solved = new Map<number, number>();
 // a heap is of one stuff or two: most asks are for what was asked just before
-let asked = NaN,
-  told = 0;
+let asked = NaN;
+let told = 0;
 export function hitDamping(e: number): number {
   return e === asked ? told : (told = findDamping((asked = e)));
 }
@@ -145,8 +149,8 @@ function findDamping(e: number): number {
   e = Math.max(0.01, e);
   let a = solved.get(e);
   if (a !== undefined) return a;
-  let lo = 1e-9,
-    hi = 1 / e - 1e-12;
+  let lo = 1e-9;
+  let hi = 1 / e - 1e-12;
   for (let i = 0; i < 100; i++) {
     a = (lo + hi) / 2;
     const f = a - Math.log1p(a) + e * a + Math.log1p(-e * a);
@@ -181,8 +185,8 @@ function normal<T>(
   v0: number,
   omega = OMEGA
 ): [T, T, T] {
-  const pen = A.sub(A.c(0), gap),
-    spring = A.mul(A.c(m * omega * omega), pen);
+  const pen = A.sub(A.c(0), gap);
+  const spring = A.mul(A.c(m * omega * omega), pen);
   let N = A.mul(
     spring,
     A.sub(A.c(1), A.mul(A.c(dampOf(e, v0, A.n(pen), omega)), rate))
@@ -200,8 +204,8 @@ function normal<T>(
  * body at rest on a slope then creeps by about μg/STICK = 2 mm/s.
  */
 const rub = <T>(A: Ar<T>, mu: number, N: T, v: T, m: number) => {
-  const F = A.mul(A.c(mu), N),
-    vs = A.add(A.div(F, A.c(m * STICK)), A.c(1e-6));
+  const F = A.mul(A.c(mu), N);
+  const vs = A.add(A.div(F, A.c(m * STICK)), A.c(1e-6));
   return A.mul(F, A.div(v, A.sqrt(A.add(A.mul(v, v), A.mul(vs, vs)))));
 };
 
@@ -273,15 +277,15 @@ export function contactTerms<T>(
   places?: ArrayLike<number>,
   need?: (i: number) => void
 ): [T, T] {
-  let U = A.c(0),
-    lost = A.c(0),
-    off = 0;
+  let U = A.c(0);
+  let lost = A.c(0);
+  let off = 0;
   for (let k = 0; k < list.length; k++) {
-    const s = list[k],
-      at = places ? places[k] : off;
+    const s = list[k];
+    const at = places ? places[k] : off;
     off += 2 + 2 * s.deps.length;
-    let dx = vals[at],
-      dy = vals[at + 1];
+    let dx = vals[at];
+    let dy = vals[at + 1];
     let nx: T, ny: T, gap: T;
     if (s.box) {
       // from the nearest point of the box; its centre is no way out
@@ -301,11 +305,15 @@ export function contactTerms<T>(
       }
     }
     let past = false; // beyond its ends
+    let far: ContactSpec["ends"]; // beyond the one that goes along as it stretches
     if (s.long) {
       const y = A.n(dy);
       past = y > 0 || y < -s.span!;
       if (!past) dy = A.mul(dy, A.c(0));
-      else if (y < 0) dy = A.add(dy, A.c(s.span!));
+      else if (y < 0) {
+        dy = A.add(dy, A.c(s.span!));
+        far = s.ends;
+      }
     }
     if (s.inside && A.n(dy) > 0) continue;
     if (s.n) {
@@ -329,20 +337,23 @@ export function contactTerms<T>(
       if (!impact.fast) continue;
     }
     need?.(k);
-    let vx = A.c(0),
-      vy = A.c(0);
+    let vx = A.c(0);
+    let vy = A.c(0);
     if (w)
       s.deps.forEach((j, i) => {
         vx = A.add(vx, A.mul(vals[at + 2 + 2 * i], w[j]));
         vy = A.add(vy, A.mul(vals[at + 3 + 2 * i], w[j]));
       });
+    if (w && far)
+      for (const [i, c] of far) vy = A.add(vy, A.mul(A.c(c), w[s.deps[i]]));
     const vn = A.add(A.mul(nx, vx), A.mul(ny, vy));
     approach(s, g, -A.n(vn));
     if (g > 0.25) continue;
     soon(g, A.n(vn));
     if (s.hard && g < 0.002) impact.firm = true;
-    // a bar ends round: what slides over its end while pressed on it is let go bit by bit, not at once
-    if (g >= 0 || (past && s.open)) {
+    // a bar ends round: what slides over its end while pressed on it is let go bit by bit, not at
+    // once; so does an open one for what was on it already
+    if (g >= 0 || (past && s.open && !s.hit)) {
       s.armed = g >= 0;
       if (w) s.v0 = Math.max(0, -A.n(vn));
       if (rest) s.hit = null;
@@ -381,14 +392,17 @@ export function contactTerms<T>(
     U = A.add(U, u);
     lost = A.add(lost, A.add(l, A.mul(F, vt)));
     if (!rest) continue;
-    const fx = A.add(A.mul(N, nx), A.mul(F, ny)),
-      fy = A.sub(A.mul(N, ny), A.mul(F, nx));
+    const fx = A.add(A.mul(N, nx), A.mul(F, ny));
+    const fy = A.sub(A.mul(N, ny), A.mul(F, nx));
     s.deps.forEach((j, i) => {
       rest[j] = A.sub(
         rest[j],
         A.add(A.mul(fx, vals[at + 2 + 2 * i]), A.mul(fy, vals[at + 3 + 2 * i]))
       );
     });
+    if (far)
+      for (const [i, c] of far)
+        rest[s.deps[i]] = A.sub(rest[s.deps[i]], A.mul(fy, A.c(c)));
     if (s.rolls)
       for (const [j, R] of s.rolls) rest[j] = A.sub(rest[j], A.mul(F, A.c(R)));
   }
@@ -424,14 +438,14 @@ export function contactNumbers(
   places: ArrayLike<number>,
   need?: (i: number) => void
 ) {
-  let U = 0,
-    lost = 0;
+  let U = 0;
+  let lost = 0;
   for (let k = 0; k < list.length; k++) {
-    const s = list[k],
-      at = places[k],
-      deps = s.deps;
-    let dx = vals[at],
-      dy = vals[at + 1];
+    const s = list[k];
+    const at = places[k];
+    const { deps } = s;
+    let dx = vals[at];
+    let dy = vals[at + 1];
     if (s.box) {
       const [a, b] = s.box;
       dx = dx > a ? dx - a : dx < -a ? dx + a : dx * 0;
@@ -442,10 +456,14 @@ export function contactNumbers(
       }
     }
     let past = false;
+    let far: ContactSpec["ends"];
     if (s.long) {
       past = dy > 0 || dy < -s.span!;
       if (!past) dy = 0;
-      else if (dy < 0) dy += s.span!;
+      else if (dy < 0) {
+        dy += s.span!;
+        far = s.ends;
+      }
     }
     if (s.inside && dy > 0) continue;
     let nx: number, ny: number, gap: number;
@@ -469,20 +487,21 @@ export function contactNumbers(
       if (!impact.fast) continue;
     }
     need?.(k);
-    let vx = 0,
-      vy = 0;
+    let vx = 0;
+    let vy = 0;
     if (w)
       for (let i = 0; i < deps.length; i++) {
         const v = w[deps[i]];
         vx += vals[at + 2 + 2 * i] * v;
         vy += vals[at + 3 + 2 * i] * v;
       }
+    if (w && far) for (const [i, c] of far) vy += c * w[deps[i]];
     const vn = nx * vx + ny * vy;
     approach(s, gap, -vn);
     if (gap > 0.25) continue;
     soon(gap, vn);
     if (s.hard && gap < 0.002) impact.firm = true;
-    if (gap >= 0 || (past && s.open)) {
+    if (gap >= 0 || (past && s.open && !s.hit)) {
       s.armed = gap >= 0;
       if (w) s.v0 = Math.max(0, -vn);
       if (rest) s.hit = null;
@@ -497,8 +516,10 @@ export function contactNumbers(
     if (w && s.rolls) for (const [j, R] of s.rolls) vt -= R * w[j];
     if (rest) {
       if (!s.hit) {
-        const v = s.v0 ?? 0,
-          e = s.law ? Math.round(1e3 * s.law(Math.max(v, V_REST))) / 1e3 : s.e;
+        const v = s.v0 ?? 0;
+        const e = s.law
+          ? Math.round(1e3 * s.law(Math.max(v, V_REST))) / 1e3
+          : s.e;
         s.hit = { v, e, n: [nx, ny], p: 0 };
         if (v > V_REST) {
           impact.log?.push(s);
@@ -513,21 +534,22 @@ export function contactNumbers(
       if (rest && Math.abs(vn) < V_REST && -gap * om * om < 50) s.v0 = 0;
     }
     // as in normal() and rub()
-    const pen = 0 - gap,
-      spring = s.m * om * om * pen;
+    const pen = 0 - gap;
+    const spring = s.m * om * om * pen;
     let N = spring * (1 - dampOf(s.hit?.e ?? s.e, s.v0 ?? 0, pen, om) * vn);
     if (N < 0) N = 0;
-    const most = s.mu * N,
-      vs = most / ((s.along ?? s.m) * STICK) + 1e-6,
-      F = most * (vt / Math.sqrt(vt * vt + vs * vs));
+    const most = s.mu * N;
+    const vs = most / ((s.along ?? s.m) * STICK) + 1e-6;
+    const F = most * (vt / Math.sqrt(vt * vt + vs * vs));
     U += 0.5 * (spring * pen);
     lost += (spring - N) * vn + F * vt;
     pressed.told?.(s, N * nx, N * ny, F * ny, -F * nx, F * vt);
     if (!rest) continue;
-    const fx = N * nx + F * ny,
-      fy = N * ny - F * nx;
+    const fx = N * nx + F * ny;
+    const fy = N * ny - F * nx;
     for (let i = 0; i < deps.length; i++)
       rest[deps[i]] -= fx * vals[at + 2 + 2 * i] + fy * vals[at + 3 + 2 * i];
+    if (far) for (const [i, c] of far) rest[deps[i]] -= fy * c;
     if (s.rolls) for (const [j, R] of s.rolls) rest[j] -= F * R;
   }
   pressed.U = U;
@@ -538,8 +560,8 @@ export function contactNumbers(
 function tanh<T>(A: Ar<T>, x: T): T {
   if (A.n(x) > 30) return A.c(1);
   const y = A.div(x, A.c(512)); // e^{2x} = (e^{x/512})^{1024}
-  let term = A.c(1),
-    e = A.c(1);
+  let term = A.c(1);
+  let e = A.c(1);
   for (let i = 1; i < 16; i++) {
     term = A.div(A.mul(term, y), A.c(i));
     e = A.add(e, term);
@@ -564,22 +586,22 @@ export function winchTerms<T>(
   rest: T[] | null,
   view: WinchView | null
 ): [T, T] {
-  const zero = A.c(0),
-    neg = (x: T) => A.sub(zero, x),
-    V = (i: number) => (w && i >= 0 ? w[i] : zero);
+  const zero = A.c(0);
+  const neg = (x: T) => A.sub(zero, x);
+  const V = (i: number) => (w && i >= 0 ? w[i] : zero);
   const push = (i: number, f: T) => {
     if (rest) rest[i] = A.sub(rest[i], f);
   };
-  const R = A.c(s.R),
-    om = V(s.th);
-  let U = zero,
-    lost = zero;
+  const R = A.c(s.R);
+  const om = V(s.th);
+  let U = zero;
+  let lost = zero;
   // each block as seen from the axle; its angle is followed round, not cut
   const side = (ix: number, iy: number, key: "fa" | "fb") => {
-    const x = A.sub(q[ix], A.c(s.X)),
-      y = A.sub(q[iy], A.c(s.Y)),
-      d2 = A.add(A.mul(x, x), A.mul(y, y)),
-      d = A.sqrt(d2);
+    const x = A.sub(q[ix], A.c(s.X));
+    const y = A.sub(q[iy], A.c(s.Y));
+    const d2 = A.add(A.mul(x, x), A.mul(y, y));
+    const d = A.sqrt(d2);
     let f = A.atan2(y, x);
     const turns = Math.round((s.loose[key] - A.n(f)) / (2 * Math.PI));
     if (turns) {
@@ -588,49 +610,49 @@ export function winchTerms<T>(
       f = A.add(f, A.mul(A.c(4 * turns), right));
     }
     if (rest) s.loose[key] = A.n(f);
-    const t2 = A.sub(d2, A.mul(R, R)),
-      l = A.n(t2) > 0 ? A.sqrt(t2) : zero;
+    const t2 = A.sub(d2, A.mul(R, R));
+    const l = A.n(t2) > 0 ? A.sqrt(t2) : zero;
     return { x, y, d, f, l, a: A.atan2(l, R) };
   };
-  const a = side(s.xa, s.ya, "fa"),
-    b = side(s.xb, s.yb, "fb");
+  const a = side(s.xa, s.ya, "fa");
+  const b = side(s.xb, s.yb, "fb");
   const wrap = A.sub(A.sub(A.sub(a.f, b.f), a.a), b.a);
   const on = A.n(wrap) > 0;
   // unit vectors along the rope, away from the disk (or from the other block)
   let ax: T, ay: T, bx: T, by: T, L: T;
-  const ta = A.sub(a.f, a.a),
-    tb = A.add(b.f, b.a);
+  const ta = A.sub(a.f, a.a);
+  const tb = A.add(b.f, b.a);
   if (on) {
-    const [sa, ca] = A.sincos(ta),
-      [sb, cb] = A.sincos(tb);
+    const [sa, ca] = A.sincos(ta);
+    const [sb, cb] = A.sincos(tb);
     ax = neg(sa);
     ay = ca;
     bx = sb;
     by = neg(cb);
     L = A.add(A.add(a.l, b.l), A.mul(R, wrap));
   } else {
-    const dx = A.sub(a.x, b.x),
-      dy = A.sub(a.y, b.y);
+    const dx = A.sub(a.x, b.x);
+    const dy = A.sub(a.y, b.y);
     L = A.sqrt(A.add(A.mul(dx, dx), A.mul(dy, dy)));
     ax = A.div(dx, L);
     ay = A.div(dy, L);
     bx = neg(ax);
     by = neg(ay);
   }
-  const va = A.add(A.mul(ax, V(s.xa)), A.mul(ay, V(s.ya))),
-    vb = A.add(A.mul(bx, V(s.xb)), A.mul(by, V(s.yb))),
-    Ld = A.add(va, vb),
-    st = A.sub(L, A.c(s.loose.L0));
+  const va = A.add(A.mul(ax, V(s.xa)), A.mul(ay, V(s.ya)));
+  const vb = A.add(A.mul(bx, V(s.xb)), A.mul(by, V(s.yb)));
+  const Ld = A.add(va, vb);
+  const st = A.sub(L, A.c(s.loose.L0));
   soon(Math.abs(A.n(st)), A.n(Ld));
   let Te = zero;
   if (A.n(st) > 0) {
     // the rope's own damping: a jerk dies out within a few cycles
-    const me = (s.ma * s.mb) / (s.ma + s.mb),
-      c = A.div(
-        A.mul(A.c(2 * 0.3 * Math.sqrt(ROPE_K * me)), st),
-        A.add(st, A.c(P0))
-      ),
-      el = A.mul(A.c(ROPE_K), st);
+    const me = (s.ma * s.mb) / (s.ma + s.mb);
+    const c = A.div(
+      A.mul(A.c(2 * 0.3 * Math.sqrt(ROPE_K * me)), st),
+      A.add(st, A.c(P0))
+    );
+    const el = A.mul(A.c(ROPE_K), st);
     Te = A.add(el, A.mul(c, Ld));
     if (A.n(Te) < 0) Te = zero;
     U = A.mul(A.c(0.5), A.mul(el, st));
@@ -638,29 +660,32 @@ export function winchTerms<T>(
     // the disk's grip
     let half = zero;
     if (on && s.Mp > 0) {
-      const slip = A.sub(A.mul(A.c(0.5), A.sub(va, vb)), A.mul(R, om)),
-        most = A.mul(A.mul(A.c(2), Te), tanh(A, A.mul(A.c(s.mu / 2), wrap)));
+      const slip = A.sub(A.mul(A.c(0.5), A.sub(va, vb)), A.mul(R, om));
+      const most = A.mul(
+        A.mul(A.c(2), Te),
+        tanh(A, A.mul(A.c(s.mu / 2), wrap))
+      );
       if (A.n(most) > 0) {
         const x = A.div(
-            A.mul(A.c(450 * Math.min(s.Mp, 2 * s.ma, 2 * s.mb)), slip),
-            most
-          ),
-          f = A.div(A.mul(most, x), A.sqrt(A.add(A.c(1), A.mul(x, x))));
+          A.mul(A.c(450 * Math.min(s.Mp, 2 * s.ma, 2 * s.mb)), slip),
+          most
+        );
+        const f = A.div(A.mul(most, x), A.sqrt(A.add(A.c(1), A.mul(x, x))));
         half = A.mul(A.c(0.5), f);
         push(s.th, A.mul(f, R));
         lost = A.add(lost, A.mul(f, slip));
       }
     }
-    const Ta = A.add(Te, half),
-      Tb = A.sub(Te, half);
+    const Ta = A.add(Te, half);
+    const Tb = A.sub(Te, half);
     push(s.xa, neg(A.mul(Ta, ax)));
     push(s.ya, neg(A.mul(Ta, ay)));
     push(s.xb, neg(A.mul(Tb, bx)));
     push(s.yb, neg(A.mul(Tb, by)));
   }
   // the blocks against the turning rim, then against each other
-  const v0 = (s.v0 ??= [0, 0, 0]),
-    off = (s.off ??= [true, true, true]);
+  const v0 = (s.v0 ??= [0, 0, 0]);
+  const off = (s.off ??= [true, true, true]);
   for (const [o, r, m, ix, iy, hit] of [
     [a, s.ra, s.ma, s.xa, s.ya, 0],
     [b, s.rb, s.mb, s.xb, s.yb, 1],
@@ -669,17 +694,17 @@ export function winchTerms<T>(
     if (!s.collide) break;
     if (A.n(gap) >= -1e-3) off[hit] = false;
     if (off[hit] || A.n(gap) > 0.25) continue;
-    const nx = A.div(o.x, o.d),
-      ny = A.div(o.y, o.d),
-      vn = A.add(A.mul(nx, V(ix)), A.mul(ny, V(iy))),
-      vt = A.sub(A.sub(A.mul(nx, V(iy)), A.mul(ny, V(ix))), A.mul(R, om));
+    const nx = A.div(o.x, o.d);
+    const ny = A.div(o.y, o.d);
+    const vn = A.add(A.mul(nx, V(ix)), A.mul(ny, V(iy)));
+    const vt = A.sub(A.sub(A.mul(nx, V(iy)), A.mul(ny, V(ix))), A.mul(R, om));
     soon(A.n(gap), A.n(vn));
     if (A.n(gap) >= 0) {
       if (w) v0[hit] = Math.max(0, -A.n(vn));
       continue;
     }
-    const [N, u, l] = normal(A, gap, vn, m, s.e, v0[hit]),
-      F = rub(A, s.mu, N, vt, m);
+    const [N, u, l] = normal(A, gap, vn, m, s.e, v0[hit]);
+    const F = rub(A, s.mu, N, vt, m);
     U = A.add(U, u);
     lost = A.add(lost, A.add(l, A.mul(F, vt)));
     push(ix, A.add(A.mul(N, nx), A.mul(F, ny)));
@@ -687,29 +712,29 @@ export function winchTerms<T>(
     if (s.Mp > 0) push(s.th, A.mul(F, R));
   }
   {
-    const dx = A.sub(a.x, b.x),
-      dy = A.sub(a.y, b.y),
-      d = A.sqrt(A.add(A.mul(dx, dx), A.mul(dy, dy))),
-      gap = A.sub(d, A.c(s.ra + s.rb));
+    const dx = A.sub(a.x, b.x);
+    const dy = A.sub(a.y, b.y);
+    const d = A.sqrt(A.add(A.mul(dx, dx), A.mul(dy, dy)));
+    const gap = A.sub(d, A.c(s.ra + s.rb));
     if (A.n(gap) >= -1e-3) off[2] = false;
     if (s.collide && !off[2] && A.n(gap) < 0.25) {
-      const nx = A.div(dx, d),
-        ny = A.div(dy, d),
-        ux = A.sub(V(s.xa), V(s.xb)),
-        uy = A.sub(V(s.ya), V(s.yb)),
-        vn = A.add(A.mul(nx, ux), A.mul(ny, uy)),
-        vt = A.sub(A.mul(nx, uy), A.mul(ny, ux));
+      const nx = A.div(dx, d);
+      const ny = A.div(dy, d);
+      const ux = A.sub(V(s.xa), V(s.xb));
+      const uy = A.sub(V(s.ya), V(s.yb));
+      const vn = A.add(A.mul(nx, ux), A.mul(ny, uy));
+      const vt = A.sub(A.mul(nx, uy), A.mul(ny, ux));
       soon(A.n(gap), A.n(vn));
       if (A.n(gap) >= 0) {
         if (w) v0[2] = Math.max(0, -A.n(vn));
       } else {
-        const m = (s.ma * s.mb) / (s.ma + s.mb),
-          [N, u, l] = normal(A, gap, vn, m, s.e, v0[2]),
-          F = rub(A, s.mu, N, vt, m);
+        const m = (s.ma * s.mb) / (s.ma + s.mb);
+        const [N, u, l] = normal(A, gap, vn, m, s.e, v0[2]);
+        const F = rub(A, s.mu, N, vt, m);
         U = A.add(U, u);
         lost = A.add(lost, A.add(l, A.mul(F, vt)));
-        const fx = A.add(A.mul(N, nx), A.mul(F, ny)),
-          fy = A.sub(A.mul(N, ny), A.mul(F, nx));
+        const fx = A.add(A.mul(N, nx), A.mul(F, ny));
+        const fy = A.sub(A.mul(N, ny), A.mul(F, nx));
         push(s.xa, fx);
         push(s.ya, fy);
         push(s.xb, neg(fx));
@@ -799,10 +824,10 @@ const gripAt = <T>(A: Ar<T>, s: DrySpec, v: T): T => {
 
 /** A small system of equations by elimination; a row that says nothing leaves its unknown 0 */
 function small<T>(A: Ar<T>, M: T[][], b: T[]): T[] {
-  const n = b.length,
-    x: T[] = new Array(n).fill(A.c(0)),
-    dead: boolean[] = [],
-    size = Math.max(...M.map((r, i) => Math.abs(A.n(r[i]))));
+  const n = b.length;
+  const x: T[] = new Array(n).fill(A.c(0));
+  const dead: boolean[] = [];
+  const size = Math.max(...M.map((r, i) => Math.abs(A.n(r[i]))));
   for (let i = 0; i < n; i++) {
     let p = i;
     for (let r = i + 1; r < n; r++)
@@ -843,42 +868,44 @@ export function dryForces<T>(
   z: T[] | Float64Array,
   w: ArrayLike<T>
 ): [T, T, T][] {
-  const zero = A.c(0),
-    along = (s: DrySpec, x: ArrayLike<T>) => slip(A, s, x),
-    press = (k: number, x: ArrayLike<T>) => {
-      let N = zero;
-      for (let j = 1; j < loads[k].length; j++)
-        N = A.add(N, A.mul(loads[k][j], x[j - 1]));
-      return N;
-    },
-    mu = dry.map((s, k) => gripAt(A, s, mode[k] ? slip(A, s, w) : zero)),
-    N0 = dry.map((s, k) =>
-      s.torque ? A.c(s.torque) : A.add(loads[k][0], press(k, z as ArrayLike<T>))
-    ),
-    share = dry.map((s, k) => Y.map((y) => (s.torque ? zero : press(k, y)))),
-    // which side of a guide is pressed: found by trying, it settles in a round or two
-    side = N0.map((N) => (A.n(N) < 0 ? -1 : 1));
-  let F: T[] = [],
-    N: T[] = [];
+  const zero = A.c(0);
+  const along = (s: DrySpec, x: ArrayLike<T>) => slip(A, s, x);
+  const press = (k: number, x: ArrayLike<T>) => {
+    let N = zero;
+    for (let j = 1; j < loads[k].length; j++)
+      N = A.add(N, A.mul(loads[k][j], x[j - 1]));
+    return N;
+  };
+  const mu = dry.map((s, k) => gripAt(A, s, mode[k] ? slip(A, s, w) : zero));
+  const N0 = dry.map((s, k) =>
+    s.torque ? A.c(s.torque) : A.add(loads[k][0], press(k, z as ArrayLike<T>))
+  );
+  const share = dry.map((s, k) =>
+    Y.map((y) => (s.torque ? zero : press(k, y)))
+  );
+  // which side of a guide is pressed: found by trying, it settles in a round or two
+  const side = N0.map((N) => (A.n(N) < 0 ? -1 : 1));
+  let F: T[] = [];
+  let N: T[] = [];
   for (let go = 0; go < 8; go++) {
     const M = dry.map((s, k) =>
-        Y.map((y, l) => {
-          if (!mode[k]) return along(s, y);
-          const own = A.c(k === l ? 1 : 0);
-          if (side[k] < 0 && !dry[k].both) return own;
-          return A.add(
-            own,
-            A.mul(A.mul(A.c(mode[k] * side[k]), mu[k]), share[k][l])
-          );
-        })
-      ),
-      b = dry.map((s, k) =>
-        !mode[k]
-          ? along(s, z as ArrayLike<T>)
-          : side[k] < 0 && !s.both
-            ? zero
-            : A.mul(A.mul(A.c(mode[k] * side[k]), mu[k]), N0[k])
-      );
+      Y.map((y, l) => {
+        if (!mode[k]) return along(s, y);
+        const own = A.c(k === l ? 1 : 0);
+        if (side[k] < 0 && !dry[k].both) return own;
+        return A.add(
+          own,
+          A.mul(A.mul(A.c(mode[k] * side[k]), mu[k]), share[k][l])
+        );
+      })
+    );
+    const b = dry.map((s, k) =>
+      !mode[k]
+        ? along(s, z as ArrayLike<T>)
+        : side[k] < 0 && !s.both
+          ? zero
+          : A.mul(A.mul(A.c(mode[k] * side[k]), mu[k]), N0[k])
+    );
     F = small(A, M, b);
     N = N0.map((x, k) =>
       F.reduce((s, f, l) => A.sub(s, A.mul(share[k][l], f)), x)
@@ -928,12 +955,12 @@ export function dryNumbers(
   w: ArrayLike<number>,
   room: ReturnType<typeof dryRoom>
 ): [number, number, number][] {
-  const K = dry.length,
-    n = z.length,
-    { mu, N0, share, side, M, b, F, N, dead } = room;
+  const K = dry.length;
+  const n = z.length;
+  const { mu, N0, share, side, M, b, F, N, dead } = room;
   for (let k = 0; k < K; k++) {
-    const s = dry[k],
-      o = at[k] + 1;
+    const s = dry[k];
+    const o = at[k] + 1;
     let v = 0;
     if (mode[k]) {
       v = w[s.i];
@@ -971,8 +998,8 @@ export function dryNumbers(
           else b[k] = v;
         }
       } else {
-        const off = side[k] < 0 && !s.both,
-          c = mode[k] * side[k] * mu[k];
+        const off = side[k] < 0 && !s.both;
+        const c = mode[k] * side[k] * mu[k];
         for (let l = 0; l < K; l++)
           M[k * K + l] = (k === l ? 1 : 0) + (off ? 0 : c * share[k * K + l]);
         b[k] = off ? 0 : c * N0[k];
@@ -1042,23 +1069,23 @@ export function airTerms<T>(
   rest: T[] | null
 ): [T, T] {
   const zero = A.c(0);
-  let lost = zero,
-    given = zero;
+  let lost = zero;
+  let given = zero;
   let at = 0;
   for (const s of air) {
-    let vx = zero,
-      vy = zero;
+    let vx = zero;
+    let vy = zero;
     s.deps.forEach((j, k) => {
       vx = A.add(vx, A.mul(vals[at + 2 * k], w[j]));
       vy = A.add(vy, A.mul(vals[at + 2 * k + 1], w[j]));
     });
-    const rx = A.sub(vx, A.c(s.wind + (s.gust?.[0] ?? 0))),
-      ry = A.sub(vy, A.c(s.gust?.[1] ?? 0)),
-      sp = A.sqrt(A.add(A.add(A.mul(rx, rx), A.mul(ry, ry)), A.c(1e-30))),
-      on = s.share ?? 1,
-      k = A.add(A.c(on * s.lin), A.mul(A.c(on * s.quad), sp)),
-      fx = A.mul(k, rx),
-      fy = A.mul(k, ry);
+    const rx = A.sub(vx, A.c(s.wind + (s.gust?.[0] ?? 0)));
+    const ry = A.sub(vy, A.c(s.gust?.[1] ?? 0));
+    const sp = A.sqrt(A.add(A.add(A.mul(rx, rx), A.mul(ry, ry)), A.c(1e-30)));
+    const on = s.share ?? 1;
+    const k = A.add(A.c(on * s.lin), A.mul(A.c(on * s.quad), sp));
+    const fx = A.mul(k, rx);
+    const fy = A.mul(k, ry);
     // what is rubbed through the air turns to heat; the work of the wind itself is put in from outside
     lost = A.add(lost, A.add(A.mul(fx, rx), A.mul(fy, ry)));
     given = A.sub(given, A.add(A.mul(fx, A.sub(vx, rx)), A.mul(fy, A.sub(vy, ry)))); // prettier-ignore

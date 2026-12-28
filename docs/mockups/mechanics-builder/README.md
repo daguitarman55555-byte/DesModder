@@ -2,7 +2,7 @@
 
 Rafael asked for this on 2026-12-21: build physical systems by dragging parts onto the plane, edit them, simulate them, and get the Euler–Lagrange equations and everything else that can be derived. The spec is `docs/MECHANICS_BUILDER_SPEC.md`.
 
-Open it with the `mockups` server in `.claude/launch.json`, at `http://localhost:8765/mechanics-builder/`. If you change `engine.ts`, rebuild with `node docs/mockups/mechanics-builder/build.mjs`.
+Open it with the `mockups` server in `.claude/launch.json`, at `http://localhost:8765/mechanics-builder/`. The engine is `src/mechanics`, which the extension uses too. If you change it, rebuild with `node docs/mockups/mechanics-builder/build.mjs`.
 
 ## What it does
 
@@ -855,7 +855,7 @@ Other words for parts, for the search only, are in `also.js`.
 
 Every part was placed, run and compared with paper, area by area. New since then:
 
-**Machines** (`contact.ts`, `engine.ts`, `program.ts`; `check-machines.mjs`, `check-machines-page.cjs`)
+**Machines** (`contact.ts`, `engine.ts`, `program.ts` in `src/mechanics`; `check-machines.mjs`, `check-random.mjs`, `check-machines-page.cjs`)
 
 - Dry friction holds exactly until what is asked of it passes μₛN, and the step is cut at the instant something stops or lets go. Its load N is Lagrange's equation for lifting the part straight off its surface, so it follows what swings on top. Example: **A block that rides on a shaking cart**.
 - Every force on a chosen part is an arrow with its name, and together they make m·a (to 10⁻¹⁵ on 11 examples; bodies in water are left out).

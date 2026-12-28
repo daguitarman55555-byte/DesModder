@@ -16,7 +16,9 @@
  * page grows as it does in truth: water a thousandfold.
  */
 const Phases = (() => {
-  const { abs, min, max, hypot, sqrt, exp, PI, atan2, cos, sin, random, floor } = Math; // prettier-ignore
+  const { abs, min, max, sqrt, exp, PI, atan2, cos, sin, random, floor } = Math;
+  /** √(a² + b² + c²): Math.hypot guards against numbers there are none of here, and takes seven times as long */
+  const hypot = (a, b, c = 0) => sqrt(a * a + b * b + c * c);
   const C = PhaseCore,
     THIN = 1e-3, // m into the page
     MOST = 1500,

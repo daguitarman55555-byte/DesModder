@@ -747,7 +747,9 @@ function drawNearField(m) {
     B_BLUE,
     (1e-7 * most) / 0.6 ** 3,
     (x, y) =>
-      src.dip.some((d) => Math.hypot(x - d.r[0], y - d.r[1]) < (d.R ?? 0.09))
+      src.dip.some(
+        (d) => (x - d.r[0]) ** 2 + (y - d.r[1]) ** 2 < (d.R ?? 0.09) ** 2
+      )
   );
 }
 /** every field on the board that is a total over all its sources */

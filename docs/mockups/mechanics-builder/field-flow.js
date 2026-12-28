@@ -74,7 +74,7 @@ class Quiver {
       n = P.length - 1,
       [x, y] = P[n],
       [a, b] = P[n - 1],
-      d = Math.hypot(x - a, y - b) || 1,
+      d = Math.sqrt((x - a) ** 2 + (y - b) ** 2) || 1,
       // a weak arrow has a smaller head as well
       r = head * (0.55 + 0.45 * Math.min(1, s)),
       ex = ((x - a) / d) * r,
@@ -143,7 +143,7 @@ function arrowField(c, m, F, rgb, ref, off = () => false, alpha = 1) {
       let x = (i + 0.5 * (j & 1) + 0.3 * (spotDice(i, j, 1) - 0.5)) * g,
         y = (j + 0.3 * (spotDice(i, j, 2) - 0.5)) * g,
         [a, b] = F(x, y),
-        f = Math.hypot(a, b);
+        f = Math.sqrt(a * a + b * b);
       const s = f / ref;
       if (!(s > 0.05) || off(x, y)) continue;
       const long = Quiver.long(s, full),
@@ -159,7 +159,7 @@ function arrowField(c, m, F, rgb, ref, off = () => false, alpha = 1) {
       P.push(m.px(x, y));
       for (let k = 0; k < STEPS; k++) {
         [a, b] = F(x, y);
-        f = Math.hypot(a, b);
+        f = Math.sqrt(a * a + b * b);
         if (!(f > 0)) break;
         x += (h * a) / f;
         y += (h * b) / f;

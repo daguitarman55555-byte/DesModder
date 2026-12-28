@@ -15,7 +15,8 @@
  */
 const Magnetism = (() => {
   const MU0 = 4e-7 * Math.PI,
-    { abs, sqrt, atan, asinh, log, max, min, round, cbrt, hypot, PI } = Math;
+    { abs, sqrt, atan, asinh, log, max, min, round, cbrt, PI } = Math,
+    hypot = (a, b, c = 0) => sqrt(a * a + b * b + c * c); // seven times as fast as Math's
 
   // ---------------------------------------------------------------- one box in the field of another
   const as = (a, b) => (b > 0 ? asinh(a / b) : 0),
