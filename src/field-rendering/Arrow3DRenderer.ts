@@ -16,6 +16,7 @@
  * Ported from the step-1 mock-up, where every choice here was settled against
  * a picture: `docs/mockups/vector-3d-arrows/README.md` has the measurements.
  */
+import { RIDE_SPACINGS, RideClock, rideGLSL } from "./arrowMotion";
 import { multiplyMat4, projectToScreen, type Camera3D } from "./camera3d";
 import {
   field3dFunctions,
@@ -103,6 +104,8 @@ export interface Arrow3DOptions {
   occlusion: Occlusion3D;
   /** Cells a side of each surface's depth copy, or Auto. */
   surfaceResolution: number | "auto";
+  /** How fast the arrows ride along the field, 1 being normal; 0 or absent for still. */
+  moveSpeed?: number;
 }
 
 export type Occlusion3D = "hide" | "fade" | "over";
@@ -139,10 +142,10 @@ export const SIDES = 10;
 export function verticesPerArrow3D(shape: ArrowShape3D) {
   if (shape === "lines") return 6;
   if (shape === "flat") return 9;
-  // A cylinder (two triangles a side), a cone (one a side) and the disc that
-  // closes the cone's base (one a side). The shaft's tail is left open: it is
-  // a few pixels across and never faces the camera for long.
-  return 12 * SIDES;
+  // A cylinder (two triangles a side), a cone (one a side), the disc that
+  // closes the cone's base and the dome that closes the tail (one a side
+  // each). Left open, a tail pointing at the camera was a dark ring.
+  return 15 * SIDES;
 }
 
 /** Arrows asked for: per axis cubed in a volume, squared on a slice or surface. */
@@ -233,6 +236,7 @@ ${CUT_GLSL}
 ${PALETTE_GLSL}
 ${onSurface === undefined ? "vec3 vtSurfacePoint(vec2 ab) { return vec3(vtUndefined()); }" : surfacePointSource(onSurface, field)}
 ${SAMPLE_GLSL}
+${rideGLSL(3)}
 
 const ivec2 QUAD[6] = ivec2[6](
   ivec2(0, 0), ivec2(1, 0), ivec2(1, 1), ivec2(0, 0), ivec2(1, 1), ivec2(0, 1)
@@ -251,6 +255,8 @@ void vtHide() {
 void main() {
   vec3 pos;
   if (!vtSample(gl_InstanceID, pos)) { vtHide(); return; }
+  float shown = vtRide(pos, vtHash3(uint(gl_InstanceID) ^ 0x5bd1e995u).x);
+  if (shown <= 0.02) { vtHide(); return; }
   vec3 v = vtField(pos);
   float m = length(v);
   vec3 half_ = 0.5 * (u_boxMax - u_boxMin);
@@ -267,7 +273,9 @@ void main() {
   // However the length was chosen, nothing is drawn longer than an eighth of
   // the box's diagonal: past that an arrow leaves the box before its
   // direction reads, which is the 2D overlay's 0.12-of-the-viewport rule.
-  len = min(len, u_cap);
+  // One starting or ending its ride grows or shrinks: arrows that hide each
+  // other cannot be half there.
+  len = min(len, u_cap) * shown;
   // Direction from the vector, never from the capped one (briefing §6.4).
   vec3 tipMath = pos + (w / wl) * len * half_;
 
@@ -322,7 +330,7 @@ void main() {
       v_edge = vec4(0.0, BARY[k]);
     }
   } else {
-    // Solid: cylinder, cone, and the disc under the cone.
+    // Solid: cylinder, cone, the disc under the cone and the tail's dome.
     vec3 U = normalize(cross(D, abs(D.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
     vec3 V = cross(D, U);
     float step_ = 6.2831853 / float(${SIDES});
@@ -339,13 +347,20 @@ void main() {
       vec3 radial = cos(ang) * U + sin(ang) * V;
       local = corner == 2 ? b : a + D * shaftEnd + radial * headHalf;
       normal = normalize(radial * headLen + D * headHalf);
-    } else {
+    } else if (vid < ${12 * SIDES}) {
       int k = vid - ${9 * SIDES};
       int corner = k % 3;
       float ang = float(k / 3 + (corner == 2 ? 1 : 0)) * step_;
       vec3 radial = cos(ang) * U + sin(ang) * V;
       local = a + D * shaftEnd + (corner == 0 ? vec3(0.0) : radial * headHalf);
       normal = -D;
+    } else {
+      int k = vid - ${12 * SIDES};
+      int corner = k % 3;
+      float ang = float(k / 3 + (corner == 2 ? 1 : 0)) * step_;
+      vec3 radial = cos(ang) * U + sin(ang) * V;
+      local = a + (corner == 0 ? -0.7 * D : radial) * halfWidth;
+      normal = corner == 0 ? -D : radial;
     }
   }
 
@@ -390,9 +405,19 @@ void main() {
   if (dot(n, V) < 0.0) n = -n;
   if (u_shading == 1 && u_shape == 2) {
     vec3 L = normalize(vec3(-0.35, 0.55, 0.75));
-    float diffuse = max(dot(n, L), 0.0);
+    // Light that wraps past the edge of the lit side and a sky above: the
+    // far side keeps its colour, where it used to go to brown and black and
+    // the palette could not be read off it. The rim is a little darker, which
+    // is what parts one arrow from the next.
+    float diffuse = max((dot(n, L) + 0.35) / 1.35, 0.0);
     float spec = pow(max(dot(n, normalize(L + V)), 0.0), 40.0);
-    c = c * (0.38 + 0.68 * diffuse) + 0.22 * spec;
+    float rim = 1.0 - max(dot(n, V), 0.0);
+    c = c * (0.52 + 0.1 * n.y + 0.55 * diffuse) * (1.0 - 0.35 * rim * rim * rim) + 0.16 * spec;
+  } else if (u_shading == 1 && u_shape == 1) {
+    // Flat ones are drawn where there are thousands. A darker rim keeps them
+    // arrows where they overlap instead of one mass of colour.
+    float inside = min(1.0 - abs(v_edge.x), 3.0 * min(v_edge.y, min(v_edge.z, v_edge.w)));
+    c *= mix(0.62, 1.04, smoothstep(0.0, 0.55, inside));
   }
   if (u_outline == 1) {
     bool edge = u_shape == 2
@@ -449,8 +474,15 @@ export class Arrow3DRenderer implements Overlay3DRenderer {
     return this.gl.isContextLost();
   }
 
-  /** Arrows are a still picture; the plugin's clock redraws a field with t. */
-  readonly animating = false;
+  private readonly rides = new RideClock();
+
+  /**
+   * Still arrows are a still picture, and the plugin's clock redraws a field
+   * with t; ones riding along the field want every frame.
+   */
+  get animating() {
+    return (this.options.moveSpeed ?? 0) > 0;
+  }
 
   /** Builds the shaders if the field changed; a no-op otherwise. */
   setField(field: Field3D) {
@@ -512,7 +544,7 @@ export class Arrow3DRenderer implements Overlay3DRenderer {
     if (this.canvas.height !== h) this.canvas.height = h;
   }
 
-  draw(camera: Camera3D, box: Box3D) {
+  draw(camera: Camera3D, box: Box3D, clock = 0) {
     const { gl, options: o } = this;
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.clearColor(0, 0, 0, 0);
@@ -571,6 +603,16 @@ export class Arrow3DRenderer implements Overlay3DRenderer {
     gl.uniform1i(u.u_sliceAxis, o.sliceAxis);
     gl.uniform1f(u.u_slicePos, o.slicePosition);
     gl.uniform1i(u.u_shape, SHAPE_INDEX[shape]);
+    gl.uniform1i(u.u_moving, this.animating ? 1 : 0);
+    if (this.animating) {
+      gl.uniform1f(u.u_rides, this.rides.advance(clock, o.moveSpeed ?? 0));
+      gl.uniform3fv(
+        u.u_rideUnit,
+        [0, 1, 2].map((i) => (box.max[i] - box.min[i]) / 2)
+      );
+      gl.uniform1f(u.u_rideLength, (RIDE_SPACINGS * 2) / count);
+      gl.uniform1f(u.u_rideScale, Math.max(1e-9, speedScale));
+    }
     gl.uniform1i(u.u_lengthMode, LENGTH_INDEX[o.lengthMode]);
     // The spacing is two box half-widths over the count.
     gl.uniform1f(u.u_length, (o.lengthMultiple * 2) / count);

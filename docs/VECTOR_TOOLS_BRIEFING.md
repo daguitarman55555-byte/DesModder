@@ -228,8 +228,18 @@ more; the 2D flow still does.
 - **`Volume3DRenderer`**: streamlines traced on the GPU into a history
   texture array (RK4, unit speed in box units, every other line backwards),
   kept until the field, box, settings or a slider change, and optionally
-  animated with 3dstreamlines' moving lit stretch; and the glow cloud, points
-  kept with a probability rising with |F|, by strength or by direction.
+  animated with 3dstreamlines' moving lit stretch, drawn as lit ribbons of
+  only that stretch; and the glow cloud, by strength or by direction.
+- **`CloudVolume`**: the cloud on Auto (2026-12-28). The field is baked into a
+  64³ texture when something it depends on changes, and light is marched
+  through it at half resolution (full where a surface or the cutaway puts an
+  edge in it), with a faint shell each time |F| doubles and a pale core where
+  it runs far past the colours. Dots, by a probability rising with |F|, are
+  still there with "Smooth smoke" unticked.
+- **`arrowMotion`** (2D and 3D): "Move along the flow". Each arrow rides the
+  field through its own sample point and starts again, a few steps of it in
+  the vertex shader from the clock alone: nothing stored, and the arrows stay
+  as evenly spread as the still ones. Off by default; only the live arrows.
 - **`FieldScale3D`**: the colour scale's Auto rule is the field's median |F|
   ÷ ln 2, read back from the GPU's own evaluation. The 2D rule (a third of
   the width) left 97% of a point charge's arrows in the first tenth of the

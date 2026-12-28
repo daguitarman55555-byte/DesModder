@@ -349,7 +349,8 @@ export class ArrowOverlay {
   /**
    * Draws once on the next frame.
    *
-   * Arrows do not animate, so this coalesces a burst of changes — a drag across
+   * Unless they are riding along the field (`moveSpeed`), when each frame asks
+   * for the next, arrows do not animate, so this coalesces a burst of changes — a drag across
    * the graph paper reports bounds on every pointermove — into one redraw
    * rather than starting a loop that would keep running once the drag stopped.
    */
@@ -368,6 +369,7 @@ export class ArrowOverlay {
         // which draws the field offset from the paper under it.
         this.syncBounds();
         this.renderer.frame();
+        if (this.renderer.animating) this.requestFrame();
       } catch (error) {
         // A context lost mid-frame is not a failure to report and tear down;
         // its own handler has already said so and is waiting for it back.

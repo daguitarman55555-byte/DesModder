@@ -17,6 +17,7 @@
  * Nothing here animates. Arrows are redrawn when the view, the field or the
  * settings change, and sit still otherwise.
  */
+import { RIDE_SPACINGS, RideClock, rideGLSL } from "./arrowMotion";
 import {
   fieldFunctions,
   uploadFieldParameters,
@@ -76,6 +77,8 @@ export interface ArrowOptions {
   rangeMode: ColorRangeMode;
   rangeMinimum: number;
   rangeMaximum: number;
+  /** How fast the arrows ride along the field, 1 being normal; 0 or absent for still. */
+  moveSpeed?: number;
   /**
    * A colour to clear to before the arrows, as the flow's backdrop does
    * (`FlowOptions.backdrop`), for when the arrows are drawn without the flow.
@@ -157,13 +160,14 @@ const CULL_MARGIN_FRACTION = 0.15;
  * kind of thing a picture makes look like a rendering bug.
  */
 export function visibleGridSpan(
-  options: Pick<ArrowOptions, "columns" | "rows" | "domain">,
+  options: Pick<ArrowOptions, "columns" | "rows" | "domain" | "moveSpeed">,
   bounds: FlowBounds
 ) {
   const columns = Math.max(0, Math.floor(options.columns));
   const rows = Math.max(0, Math.floor(options.rows));
   const width = Math.abs(bounds.xMax - bounds.xMin);
-  const margin = CULL_MARGIN_FRACTION * width;
+  // One riding along the field is up to half a ride from its grid point.
+  const margin = CULL_MARGIN_FRACTION * width + 0.5 * rideLength(options);
   const x = axisSpan(
     options.domain.xMin,
     options.domain.xMax,
@@ -184,6 +188,25 @@ export function visibleGridSpan(
     columns: x.span,
     rows: y.span,
   };
+}
+
+/** How far the arrows ride, in graph units; 0 if they are still. */
+function rideLength({
+  columns,
+  rows,
+  domain,
+  moveSpeed,
+}: Pick<ArrowOptions, "columns" | "rows" | "domain" | "moveSpeed">) {
+  if (moveSpeed === undefined || moveSpeed <= 0) return 0;
+  const across = (a: number, b: number, n: number) =>
+    Math.abs(b - a) / Math.max(1, n - 1);
+  return (
+    RIDE_SPACINGS *
+    Math.min(
+      across(domain.xMin, domain.xMax, columns),
+      across(domain.yMin, domain.yMax, rows)
+    )
+  );
 }
 
 /**
@@ -256,6 +279,7 @@ export class ArrowRenderer {
   private parameters: ReadonlyMap<string, number> = new Map();
   /** Seconds on the animation clock, uploaded as `u_time` when the field reads it. */
   private time = 0;
+  private readonly rides = new RideClock();
   /** How many instances the last frame actually drew, after culling. */
   drawnArrowCount = 0;
 
@@ -317,6 +341,11 @@ export class ArrowRenderer {
     this.program = this.createProgram(field);
     this.linkedField = field;
     this.fieldSource = key;
+  }
+
+  /** Whether the arrows are moving, and so want frames of their own. */
+  get animating() {
+    return (this.options.moveSpeed ?? 0) > 0;
   }
 
   /** Whether the GPU has taken the context away underneath this renderer. */
@@ -410,6 +439,17 @@ export class ArrowRenderer {
       options.domain.xMax,
       options.domain.yMax
     );
+    const ride = rideLength(options);
+    gl.uniform1i(uniforms.u_moving, ride > 0 ? 1 : 0);
+    if (ride > 0) {
+      gl.uniform1f(
+        uniforms.u_rides,
+        this.rides.advance(performance.now() / 1000, options.moveSpeed ?? 0)
+      );
+      gl.uniform2f(uniforms.u_rideUnit, 1, 1);
+      gl.uniform1f(uniforms.u_rideLength, ride);
+      gl.uniform1f(uniforms.u_rideScale, Math.max(1e-6, (xMax - xMin) / 3));
+    }
     gl.uniform1i(uniforms.u_lengthMode, LENGTH_MODE_INDEX[options.lengthMode]);
     gl.uniform1f(uniforms.u_targetLength, options.targetLength);
     gl.uniform1f(uniforms.u_scale, options.scale);
@@ -558,6 +598,7 @@ uniform int u_manualRange;
 out vec4 v_color;
 
 ${fieldFunctions(field)}
+${rideGLSL(2)}
 ${PALETTE_GLSL}
 
 const vec2 SHAFT[6] = vec2[6](
@@ -627,6 +668,10 @@ void main() {
   vec2 step = (u_domain.zw - u_domain.xy) / counts;
   vec2 base = u_domain.xy + vec2(float(column), float(row)) * step;
 
+  // Neighbours at unrelated points of their rides (Roberts' R2 sequence), or
+  // whole rows would blink together.
+  float shown_ = vtRide(base, fract(0.7548777 * float(column) + 0.5698403 * float(row)));
+
   vec2 v = vtField(base);
   float magnitude = length(v);
   vec2 shown = v * vtLengthFactor(magnitude);
@@ -692,7 +737,7 @@ void main() {
   vec2 normalized = (world - u_min) / (u_max - u_min);
   gl_Position = vec4(2.0 * normalized - 1.0, 0.0, 1.0);
 
-  float alpha = clamp(u_opacity, 0.0, 1.0);
+  float alpha = clamp(u_opacity, 0.0, 1.0) * shown_;
   v_color = vec4(vtArrowColor(base, v, magnitude) * alpha, alpha);
 }
 `;

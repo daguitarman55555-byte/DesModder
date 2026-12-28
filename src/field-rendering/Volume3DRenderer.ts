@@ -20,6 +20,7 @@
  * Ported from the step-1 mock-up (`docs/mockups/vector-3d-arrows/looks.ts`).
  */
 import { multiplyMat4, type Camera3D } from "./camera3d";
+import { CLOUD_GRID, CloudVolume } from "./CloudVolume";
 import {
   field3dFunctions,
   sameField3D,
@@ -62,7 +63,7 @@ export interface Volume3DOptions {
   flowSpeed: number;
   /** How much of a line is lit at once. */
   flowWindow: number;
-  /** Points tried for the cloud, or Auto. */
+  /** Dots tried for the cloud, or Auto: no dots, but smooth smoke. */
   points: number | "auto";
   pointPx: number;
   cloudOpacity: number;
@@ -130,7 +131,7 @@ export function autoPoints3D(boxPx: number) {
 
 export interface Volume3DFrame {
   look: VolumeLook3D;
-  /** Lines traced, or points tried. */
+  /** Lines traced, points tried, or samples of the field in the smoke. */
   count: number;
   vertices: number;
   speedScale: number;
@@ -242,10 +243,14 @@ ${COMMON_UNIFORMS}
 uniform highp sampler2DArray u_history;
 uniform int u_width;
 uniform int u_steps;
+uniform int u_points;
 uniform int u_animate;
 uniform float u_clock;
 uniform float u_flowSpeed;
 uniform float u_window;
+uniform float u_linePx;
+uniform vec2 u_viewportPx;
+uniform int u_dark;
 out vec4 v_color;
 out vec3 v_view;
 out vec3 v_math;
@@ -253,35 +258,83 @@ out float v_fog;
 ${HASH_GLSL}
 ${PALETTE_GLSL}
 ${COLOR_GLSL}
+/**
+ * How bright a thread running along \`along\` is: a thin shiny one is
+ * brightest across the light and dark towards it, which is how the eye tells
+ * which way a line runs in depth. Diffuse, then the highlight.
+ */
+vec2 vtThread(vec3 along) {
+  float l = length(along);
+  if (l < 1.0e-9) return vec2(1.0, 0.0);
+  float c = dot(along / l, vec3(-0.41, 0.68, 0.61));
+  float across = sqrt(max(1.0 - c * c, 0.0));
+  float half_ = dot(along / l, normalize(vec3(-0.41, 0.68, 1.61)));
+  return vec2(across, pow(max(1.0 - half_ * half_, 0.0), 24.0));
+}
 void main() {
   int id = gl_InstanceID;
-  vec4 h = texelFetch(u_history, ivec3(id % u_width, id / u_width, gl_VertexID), 0);
-  vec3 view = (u_mathToView * vec4(h.xyz, 1.0)).xyz;
-  v_view = view;
-  v_math = h.xyz;
-  v_fog = vtFogFor(view);
-  gl_Position = u_projection * vec4(view, 1.0);
-  // How far along the flow this vertex is, 0 at the upstream end. A line
-  // traced backwards was stored downstream-first, so it counts the other way.
-  float k = float(gl_VertexID);
-  float along = (id % 2 == 0 ? k : float(u_steps - 1) - k) / float(max(u_steps - 1, 1));
+  // How far from its tail end this point of the drawn stretch is.
+  float k = float(gl_VertexID / 2) / float(u_points - 1);
+  // How far along the flow it is, 0 at the upstream end.
+  float along = k;
   float taper;
   if (u_animate == 1) {
+    // Only the lit stretch is drawn, and its ends are put between the stored
+    // points: it slides, where lighting whole stored steps made it hop.
     float period = 1.0 + u_window;
     float phase = vtHash3(uint(id) * 747796405u + 11u).x * period;
     float head = mod(u_clock * u_flowSpeed + phase, period);
-    float behind = head - along;
-    float c = 1.0 - behind / u_window;
-    taper = behind < 0.0 || behind > u_window ? 0.0 : exp(1.0 - 1.0 / max(c * c, 1.0e-3));
+    along = clamp(head - u_window * (1.0 - k), 0.0, 1.0);
+    float c = 1.0 - (head - along) / u_window;
+    taper = c < 0.0 ? 0.0 : exp(1.0 - 1.0 / max(c * c, 1.0e-3));
+    // A soft nose, and no line that stops dead where its trace ends.
+    taper *= smoothstep(1.0, 0.94, c) * smoothstep(1.0, 0.93, along);
   } else {
     // Each line fades in from one end and out towards the other, so lines
     // read as threads rather than as hard-ended sticks.
     taper = smoothstep(0.0, 0.12, along) * (1.0 - smoothstep(0.75, 1.0, along));
   }
-  float a = h.w < 0.0 ? 0.0 : u_opacity * taper;
-  v_color = vec4(vtColorFor(h.w) * a, a);
+  // A line traced backwards was stored downstream-first.
+  float at = (id % 2 == 0 ? along : 1.0 - along) * float(u_steps - 1);
+  int i = clamp(int(at), 0, u_steps - 2);
+  ivec2 line = ivec2(id % u_width, id / u_width);
+  vec4 h0 = texelFetch(u_history, ivec3(line, i), 0);
+  vec4 h1 = texelFetch(u_history, ivec3(line, i + 1), 0);
+  vec3 math = mix(h0.xyz, h1.xyz, at - float(i));
+  vec3 view = (u_mathToView * vec4(math, 1.0)).xyz;
+  vec3 run = mat3(u_mathToView) * (h1.xyz - h0.xyz);
+  v_view = view;
+  v_math = math;
+  v_fog = vtFogFor(view);
+  gl_Position = u_projection * vec4(view, 1.0);
+  vec4 ahead = u_projection * vec4(view + run, 1.0);
+  vec2 way = (ahead.xy / ahead.w - gl_Position.xy / gl_Position.w) * u_viewportPx;
+  float l = length(way);
+  vec2 side = l > 1.0e-6 ? vec2(-way.y, way.x) / l : vec2(0.0);
+  float px = u_linePx * mix(0.55, 1.0, taper);
+  gl_Position.xy += side * (gl_VertexID % 2 == 0 ? px : -px) / u_viewportPx * gl_Position.w;
+  float m = mix(h0.w, h1.w, at - float(i));
+  float a = h0.w < 0.0 || h1.w < 0.0 ? 0.0 : u_opacity * taper;
+  vec2 lit = vtThread(run);
+  vec3 rgb = vtColorFor(m);
+  rgb = u_dark == 1
+    ? rgb * (0.45 + 0.65 * lit.x) + 0.35 * lit.y * rgb
+    : rgb * (0.6 + 0.4 * lit.x);
+  v_color = vec4(min(rgb, 1.0) * a, a);
 }
 `;
+
+/**
+ * Points along the drawn stretch of a line. Seven for every ten stored: they
+ * are read between the stored ones, and a line traced finely enough to be
+ * right is finer than it need be drawn.
+ */
+function pointsDrawn(steps: number, share: number) {
+  return Math.max(2, Math.ceil(0.7 * steps * Math.min(1, share)));
+}
+
+/** A streamline's width at its brightest, in CSS pixels. */
+const LINE_PX = 1.5;
 
 function cloudVertexSource(field: Field3D) {
   return `#version 300 es
@@ -368,6 +421,8 @@ export class Volume3DRenderer implements Overlay3DRenderer {
   private traceUniforms: Uniforms = {};
   private cloudProgram?: WebGLProgram;
   private cloudUniforms: Uniforms = {};
+  /** The cloud as smoke, built the first time it is drawn. */
+  private cloud?: CloudVolume;
   private readonly surfaceDepth: SurfaceDepth;
   private readonly scale: FieldScale3D;
   private readonly canTrace: boolean;
@@ -510,7 +565,7 @@ export class Volume3DRenderer implements Overlay3DRenderer {
 
     const cut = cutUniforms(mathToView, box, o.cut);
     const occluding = o.occlusion !== "over" && this.surfaceDepth.count > 0;
-    if (occluding) {
+    const drawSurfaces = () =>
       this.surfaceDepth.draw(
         mathToView,
         camera.projection,
@@ -521,7 +576,63 @@ export class Volume3DRenderer implements Overlay3DRenderer {
         this.parameters,
         this.time
       );
+    const uploadColours = (u: Uniforms) => {
+      gl.uniform1f(u.u_speedScale, Math.max(1e-9, speedScale));
+      gl.uniform1i(u.u_colorMode, o.colorMode === "fixed" ? 1 : 0);
+      gl.uniform3fv(u.u_fixedColor, hexToUnitRGB(o.fixedColor));
+      const palette = paletteUniforms(o.palette);
+      gl.uniform1fv(u.u_paletteAt, palette.positions);
+      gl.uniform3fv(u.u_paletteRGB, palette.colors);
+      gl.uniform1i(u.u_paletteCount, palette.count);
+      gl.uniform1i(u.u_paletteIsHue, o.palette === "direction-hue" ? 1 : 0);
+      gl.uniform1f(u.u_saturation, o.saturation);
+      gl.uniform1f(u.u_contrast, o.contrast);
+    };
+    if (o.look === "cloud" && o.points === "auto" && this.canTrace) {
+      this.cloud ??= new CloudVolume(gl);
+      this.cloud.draw(this.canvas.width, this.canvas.height, {
+        field,
+        bakeKey: JSON.stringify([
+          speedScale,
+          o.cloudByDirection,
+          o.colorMode,
+          o.palette,
+          o.fixedColor,
+          o.saturation,
+          o.contrast,
+        ]),
+        uploadLook: (u) => {
+          uploadColours(u);
+          gl.uniform1i(u.u_byDirection, o.cloudByDirection ? 1 : 0);
+        },
+        box,
+        mathToView,
+        projection: camera.projection,
+        opacity: o.cloudOpacity,
+        contrast: o.cloudContrast,
+        fog: o.fog,
+        depthRange: depthRange(mathToView, box),
+        sharp: occluding || o.cut.cutaway !== "off",
+        occlusion: !occluding ? 0 : o.occlusion === "fade" ? 2 : 1,
+        drawSurfaces,
+        uploadCut: (u) => uploadCut(gl, u, cut),
+        parameters: this.parameters,
+        time: this.time,
+      });
+      gl.bindVertexArray(null);
+      this.last = {
+        look: o.look,
+        count: CLOUD_GRID ** 3,
+        vertices: 0,
+        speedScale,
+        scaleSource,
+        boxPx,
+        cameraAzimuth: cut.facing,
+        hidingSurfaces: occluding ? this.surfaceDepth.count : 0,
+      };
+      return;
     }
+    if (occluding) drawSurfaces();
 
     const streamlines = o.look === "streamlines";
     const program = streamlines ? this.lineProgram : this.cloudProgram;
@@ -531,23 +642,19 @@ export class Volume3DRenderer implements Overlay3DRenderer {
     gl.uniformMatrix4fv(u.u_projection, false, camera.projection);
     gl.uniform3fv(u.u_boxMin, box.min);
     gl.uniform3fv(u.u_boxMax, box.max);
-    gl.uniform1f(u.u_speedScale, Math.max(1e-9, speedScale));
-    gl.uniform1i(u.u_colorMode, o.colorMode === "fixed" ? 1 : 0);
-    gl.uniform3fv(u.u_fixedColor, hexToUnitRGB(o.fixedColor));
+    uploadColours(u);
     gl.uniform2fv(u.u_depthRange, depthRange(mathToView, box));
     gl.uniform1i(u.u_clip, o.clip ? 1 : 0);
     gl.uniform1f(u.u_fog, o.fog ? 1 : 0);
     gl.uniform1f(u.u_alpha, 1);
     uploadCut(gl, u, cut);
-    const palette = paletteUniforms(o.palette);
-    gl.uniform1fv(u.u_paletteAt, palette.positions);
-    gl.uniform3fv(u.u_paletteRGB, palette.colors);
-    gl.uniform1i(u.u_paletteCount, palette.count);
-    gl.uniform1i(u.u_paletteIsHue, o.palette === "direction-hue" ? 1 : 0);
-    gl.uniform1f(u.u_saturation, o.saturation);
-    gl.uniform1f(u.u_contrast, o.contrast);
     let draw: () => void;
+    const drawnPoints = pointsDrawn(o.steps, o.animate ? o.flowWindow : 1);
     if (streamlines) {
+      gl.uniform1i(u.u_points, drawnPoints);
+      gl.uniform1f(u.u_linePx, LINE_PX * this.pixelRatio);
+      gl.uniform2f(u.u_viewportPx, this.canvas.width, this.canvas.height);
+      gl.uniform1i(u.u_dark, ba > 0 ? 1 : 0);
       gl.uniform1f(u.u_opacity, o.lineOpacity);
       gl.uniform1i(u.u_round, 0);
       gl.uniform1i(u.u_width, this.traceWidth);
@@ -559,7 +666,8 @@ export class Volume3DRenderer implements Overlay3DRenderer {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.history ?? null);
       gl.uniform1i(u.u_history, 0);
-      draw = () => gl.drawArraysInstanced(gl.LINE_STRIP, 0, o.steps, lines);
+      draw = () =>
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 2 * drawnPoints, lines);
     } else {
       uploadField3DParameters(gl, u, field, this.parameters, this.time);
       gl.uniform1f(u.u_opacity, o.cloudOpacity);
@@ -591,7 +699,7 @@ export class Volume3DRenderer implements Overlay3DRenderer {
     this.last = {
       look: o.look,
       count: streamlines ? lines : points,
-      vertices: streamlines ? lines * o.steps : points,
+      vertices: streamlines ? lines * 2 * drawnPoints : points,
       speedScale,
       scaleSource,
       boxPx,
@@ -700,6 +808,7 @@ export class Volume3DRenderer implements Overlay3DRenderer {
     if (this.traceProgram !== undefined) gl.deleteProgram(this.traceProgram);
     gl.deleteProgram(this.lineProgram);
     gl.deleteFramebuffer(this.framebuffer);
+    this.cloud?.dispose();
     this.surfaceDepth.dispose();
     this.scale.dispose();
     gl.deleteVertexArray(this.vao);
