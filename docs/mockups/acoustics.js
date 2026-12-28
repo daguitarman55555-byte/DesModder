@@ -415,7 +415,8 @@ const LabSound = (() => {
       f = main?.f ?? { metal: 160, wood: 90, glass: 210, stone: 110, plastic: 45, soft: 20 }[kind] / size, // prettier-ignore
       [take, own] = BLOWS[kind].reduce((a, b) => (Math.abs(Math.log(b[1] / f)) < Math.abs(Math.log(a[1] / f)) ? b : a)), // prettier-ignore
       long = Math.max(0, ...ring.map((r) => r.die));
-    return { take, speed: clamp(f / own, 0.45, 2.3), loud: 0.8, fade: ring.length ? clamp(2 * long, 0.06, 2) : 0, share: { metal: 0.4, glass: 0.4, wood: 0.3, stone: 0.25, plastic: 0.25, soft: 0.1 }[kind] }; // prettier-ignore
+    // slowed too much, a blow on metal or glass turns into one on a box
+    return { take, speed: clamp(f / own, kind === "metal" || kind === "glass" ? 0.8 : 0.45, 2.3), loud: 0.8, fade: ring.length ? clamp(2 * long, 0.06, 2) : 0, share: { metal: 0.4, glass: 0.4, wood: 0.3, stone: 0.25, plastic: 0.25, soft: 0.1 }[kind] }; // prettier-ignore
   }
   /** a hit between two bodies, as acoustics-core.js finds it: the recording, and a share of its exact tones */
   function knock(key, h, way, name, m, size) {
@@ -429,6 +430,8 @@ const LabSound = (() => {
    * swung and died by then. Nobody strikes twice.
    */
   function contact(key, o, way = HERE, name = A.word(o.one)) {
+    // what falls down springs up again and lies between: real hits last as if it lay a third of the time
+    o = { rest: lands(o.one), ...o };
     const size = o.form ? Math.max(...o.form.size) : o.a;
     if (A.ready(o.form, o.one)) return knock(key, A.hit(o), way, name, o.one, size); // prettier-ignore
     const { p, tau, grit } = A.blow(o),
@@ -466,6 +469,7 @@ const LabSound = (() => {
     );
   }
   let waiting = 0;
+  const lands = (m) => (m.wood ? 0.15 : 0.35); // boards and doors are mostly struck where they hang or stand
   /** something small done to a thing: put down, picked, changed. It sounds as what it is */
   const tap = (key, m, form, way = HERE, v = 0.8, name = A.word(m)) => {
     if (m.soft)
@@ -474,7 +478,7 @@ const LabSound = (() => {
     // a hand sets things down: it holds them back, so nothing begins at once
     const by = { soft: 0.01, ...way, dull: Math.min(way.dull, 5000) };
     if (m.metal || A.stuff("glass").E < 2 * m.E) bench(key, M, 0.3, by);
-    return contact(key, { one: m, other: A.stuff("wood"), mass: M / (1 + M / 5), M, v, form, face: 1, spot: 1, held: 0.0025 }, by, name); // prettier-ignore
+    return contact(key, { one: m, other: A.stuff("wood"), mass: M / (1 + M / 5), M, v, form, face: 1, spot: 1, held: 0.0025, rest: 1 }, by, name); // prettier-ignore
   };
   /**
    * The wooden bench under it. What is stiff and small rings so high that a hand's touch hardly wakes it:
@@ -497,13 +501,15 @@ const LabSound = (() => {
   function touch(key, name, { stuff, size, mass }, loud = 1, late = 0) {
     const m = A.stuff(LIKE[stuff] ?? stuff),
       form = { kind: "block", size: size.map((x) => clamp(x, 0.002, 2)) },
-      o = { one: m, other: A.stuff("wood"), mass: mass / (1 + mass / 5), M: mass, v: 0.3, form, face: 1, spot: 1, held: 0.003 }, // prettier-ignore
+      o = { one: m, other: A.stuff("wood"), mass: mass / (1 + mass / 5), M: mass, v: 0.3, form, face: 1, spot: 1, held: 0.003, rest: 1 }, // prettier-ignore
       ring = A.ready(form, m) ? A.hit(o).ring : [],
       { share: k, ...r } = real(m, ring, Math.max(...form.size)),
       by = { ...HERE, soft: 0.014, late };
-    bench(key, mass, 0.24 * loud, by);
+    // of metal or glass more is heard than the bench under it, of wood the bench is half of it
+    const own = m.metal || classOf(m) === "glass" ? 0.3 : 0.13;
+    bench(key, mass, (own > 0.2 ? 0.17 : 0.24) * loud, by);
     // a real part of it is no higher than it was recorded, or it squeaks
-    return strike(key, name, 0.13 * loud, { ...r, speed: vary() * Math.min(r.speed, 1.1), fade: Math.max(r.fade, 0.1), ring: ring.map((t) => ({ ...t, amp: 0.6 * k * t.amp })), tau: 0.003 }, { ...by, dull: 4500 - 2000 * heavy(mass) }); // prettier-ignore
+    return strike(key, name, own * loud, { ...r, speed: vary() * Math.min(r.speed, 1.1), fade: Math.max(r.fade, 0.1), ring: ring.map((t) => ({ ...t, amp: 0.6 * k * t.amp })), tau: 0.003 }, { ...by, dull: 4500 - 2000 * heavy(mass) }); // prettier-ignore
   }
   const SOUND = {
     Snap: {
@@ -534,7 +540,7 @@ const LabSound = (() => {
     sizes.slice(0, 14).forEach((r, i) => {
       const form = { kind: "block", size: [r, 0.7 * r, Math.max(0.002, 0.25 * r)] }, // prettier-ignore
         M = m.rho * A.volumeOf(form),
-        o = { one: m, other: m, mass: M / 2, M, v: 2 + (i % 5), form, spot: i % 4, face: i % 3 }, // prettier-ignore
+        o = { one: m, other: m, mass: M / 2, M, v: 2 + (i % 5), form, spot: i % 4, face: i % 3, rest: lands(m) }, // prettier-ignore
         late = way.late + 0.02 * i ** 1.35 * (1 + 0.5 * Math.sin(7 * i));
       const at = { ...way, late },
         part = loud * 0.45 * 0.9 ** i;

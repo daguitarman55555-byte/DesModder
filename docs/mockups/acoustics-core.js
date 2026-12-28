@@ -526,32 +526,60 @@ const Acoustics = (() => {
     return x > 2 ? 0.707 / (x * x) : abs(cos((PI * x) / 2) / (1 - x * x));
   }
   /**
+   * How fast what a thing lies on stills it, 1/s. Measured in 1500 recordings of 411 everyday things that lay on
+   * a support (Agarwal, Traer, Schwartz and McDermott, MIT 2026): a tone of 1 kHz of one 20 cm long is 60 dB
+   * down after some 75 ms, a higher one a little sooner, and of metal, glass or wood it is nearly the same.
+   * What a stuff loses by itself (LOSS) is only heard where a thing hangs free.
+   */
+  const stilled = (f, size) => 6.908 / (0.076 * (1000 / f) ** 0.2 * (max(0.02, min(2, size)) / 0.2) ** 0.2); // prettier-ignore
+  /**
    * The tones of a body at how loud and how long each is heard. J: the push, N·s; spot: where it is hit;
    * face: 0, 1, 2 for a push along x, y, z; held: what is lost each radian to what holds it.
-   * rough: no surface is smooth, so part of the push comes in ten times shorter jolts.
+   * rest: how much of the time it lies on something: 1 set down, 0 hung on a thread.
+   * rough: no surface is smooth, so part of the push comes in ten times shorter jolts; more of it where
+   * the stuff is hard. 0.06 brings the balance of metal and glass near that of recorded blows.
    * p: pressure at 1 m, Pa: ρ₀c·a·v·x²/(1+x²) with x = ka, what a body that shakes to and fro sends out.
    */
   function ringing(
     form,
     m,
     M,
-    { J, tau, face = 0, spot = 0, held = 0, T = 293, rough = 0.03 }
+    {
+      J,
+      tau,
+      face = 0,
+      spot = 0,
+      held = 0,
+      rest = 0,
+      T = 293,
+      rough = m.metal || (m.E > 4e10 && m.eta < 0.005) ? 0.06 : 0.03,
+    }
   ) {
     if (m.soft) return [];
     const c = speed(T),
       a = cbrt(volumeOf({ ...form, hollow: 0 }) / 4.19),
       S = 4 * PI * a * a,
+      long = 2 * max(...form.size),
       out = [];
     for (const { f, at } of body(form, m)) {
       if (f > 17000) break;
-      const v = ((J * at[face][spot % 4]) / M) * hypot(woken(f, tau), rough / (1 + (f * tau) ** 2 / 100)), // prettier-ignore
+      // what lands on something meets it at more places than one, so no single tone is left out or alone
+      const here = at[face][spot % 4],
+        all = at[face].reduce((s, x) => s + x * x, 0) / at[face].length,
+        way = rest > 0 ? sqrt(0.3 * here * here + 0.7 * all) : here;
+      const v = ((J * way) / M) * hypot(woken(f, tau), rough / (1 + (f * tau) ** 2 / 100)), // prettier-ignore
         w = 2 * PI * f,
         x = (w * a) / c,
         rad = (x * x) / (1 + x * x),
         // wood and plastics lose more at high tones; and the sound that leaves is lost as well
         eta = m.eta * (m.wood ? 1 + f / 4000 : 1) + held + (RHO * c * S * rad) / (w * M), // prettier-ignore
         p = 0.5 * RHO * c * a * v * rad;
-      if (f > 25) out.push({ f, p, die: min(6, 1 / (PI * f * eta)) });
+      if (f > 25)
+        out.push({
+          f,
+          p,
+          die: min(6, 1 / (PI * f * eta + rest * stilled(f, long))),
+        });
     }
     return out;
   }
@@ -580,10 +608,20 @@ const Acoustics = (() => {
    * shape `form`; other: what it meets; mass: the two together; M: its own; e: how much it bounces.
    */
   function hit(o) {
-    const { one, mass, M = mass, a, face = 0, spot = 0, held = 0, T } = o,
+    const {
+        one,
+        mass,
+        M = mass,
+        a,
+        face = 0,
+        spot = 0,
+        held = 0,
+        rest = 0,
+        T,
+      } = o,
       form = o.form ?? { kind: "ball", size: [a, a, a] },
       { tau, energy, J, p: knock, grit } = blow(o),
-      ring = ringing(form, one, M, { J, tau, face, spot, held, T }),
+      ring = ringing(form, one, M, { J, tau, face, spot, held, rest, T }),
       all = knock + ring.reduce((s, r) => s + r.p, 0);
     return {
       tau,
@@ -801,6 +839,6 @@ const Acoustics = (() => {
   const push = (joules, r) =>
     1.2e-3 * (joules / 4.184e6) ** (1 / 6) * sqrt(max(0.1, r));
 
-  return { AIR, FEW, stuff, word, ritz, body, ready, volumeOf, touching, woken, ringing, blow, hit, loud, level, speed, path, through, firing, motor, rub, wind, water, liquid, bubble, angleOf, entry, splash, thunder, push, cube: (V) => cbrt((3 * V) / (4 * PI)) }; // prettier-ignore
+  return { AIR, FEW, stuff, word, ritz, body, ready, volumeOf, touching, woken, ringing, blow, hit, loud, level, speed, path, through, firing, motor, rub, wind, water, liquid, bubble, angleOf, stilled, entry, splash, thunder, push, cube: (V) => cbrt((3 * V) / (4 * PI)) }; // prettier-ignore
 })();
 if (typeof module !== "undefined") module.exports = Acoustics;

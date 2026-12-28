@@ -201,7 +201,7 @@ const tap = (clock) => {
       }
       return out;
     }`);
-    is("a ball of each stuff says what it is", tones.steel?.name === "Carbon steel" && tones.glass && tones.oak && tones.rubber && tones.rubber.tau > 5 * tones.steel.tau && tones.oak.die < tones.steel.die / 20, tones); // prettier-ignore
+    is("a ball of each stuff says what it is", tones.steel?.name === "Carbon steel" && tones.glass && tones.oak && tones.rubber && tones.rubber.tau > 5 * tones.steel.tau && tones.oak.die < tones.steel.die && tones.steel.die < 0.1, tones); // prettier-ignore
     is("it comes down at √(2gh)", Math.abs(tones.steel?.v / Math.sqrt(2 * 9.81 * 1.05) - 1) < 0.02, tones.steel?.v); // prettier-ignore
     // a stone into a tub: the splash is of that ball, that liquid and that air
     const pond = await sheet(`async (wait, peak) => {

@@ -199,7 +199,7 @@ const Sounds = (() => {
           const M = max(s.m, massOf(p, s.m));
           if (one.soft && one.kind === "liquid")
             return LabSound.strike(key, "Splash", A.loud(3 * M * v), { ...LabSound.SOUND.Splash, speed: min(1.8, max(0.5, (0.05 / a) ** 0.4)) }, d); // prettier-ignore
-          LabSound.contact(key, { one, other, mass: s.m, M, v, form, e: s.hit?.e ?? 0.5, face: faceOf(s.hit?.n ?? s.n), spot: blows, held: p?.type === "cart" ? 0.004 : p?.type === "rod" ? 0.002 : 0, T: air.T }, d); // prettier-ignore
+          LabSound.contact(key, { one, other, mass: s.m, M, v, form, e: s.hit?.e ?? 0.5, face: faceOf(s.hit?.n ?? s.n), spot: blows, held: p?.type === "cart" ? 0.004 : p?.type === "rod" ? 0.002 : 0, ...(p?.type === "bob" ? { rest: 0.03 } : {}), T: air.T }, d); // prettier-ignore
         };
       of(p, one, other, p ? formOf(p) : BLOCK(a, a, a), `${id}|${on}`);
       // the other one rings as well, if it is a body of its own

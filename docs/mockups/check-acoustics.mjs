@@ -82,6 +82,19 @@ is("the bubble of a dripping tap, Hz", A.bubble(0.355e-3).f, 8660, 0.1);
   for (let i = 0; i < 20; i++) A.splash({ ...stone, v: 8, seed: i });
   is("a splash is made within a picture, ms", +((performance.now() - t) / 20 < 12), 1, 0); // prettier-ignore
 }
+// what a thing lies on stills it, whatever it is made of (measured: metal 76 ms, glass 64 ms, wood 64 ms)
+{
+  const form = { kind: "block", size: [0.1, 0.005, 0.075] },
+    last = (m, rest) => {
+      const M = m.rho * A.volumeOf(form),
+        r = A.hit({ one: m, other: steel, mass: M, v: 1, form, face: 1, spot: 1, rest }).ring[0]; // prettier-ignore
+      return 6908 * r.die;
+    };
+  is("a steel plate that lies, ms to 60 dB", last(steel, 1), 75, 0.05);
+  is("a glass one", last(glass, 1), 70, 0.08);
+  is("on a thread steel outlasts wood by far, on the floor it does not", +(last(steel, 0) > 20 * last(A.stuff("wood"), 0) && last(steel, 1) < 2 * last(A.stuff("wood"), 1)), 1, 0); // prettier-ignore
+  is("a steel plate on a thread rings for seconds", +(last(steel, 0) > 2000), 1, 0); // prettier-ignore
+}
 // Hertz: a steel ball of 1 cm on a steel plate at 1 m/s, against m ẍ = −(4/3)E*√R x^1.5 step by step
 {
   const m = (4 / 3) * Math.PI * 0.005 ** 3 * 7850,
