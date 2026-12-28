@@ -536,6 +536,11 @@ export interface RopeStop {
   /** a point on a cart or slider, in its frame */
   ox?: number;
   oy?: number;
+  /**
+   * how far round this stop the rope lies at the start, rad; below 0 it has come off. Where it is not
+   * given, between −90° and 270°
+   */
+  wrap?: number;
 }
 export interface Part {
   id: string;
@@ -614,11 +619,23 @@ export interface Opaque {
       angle: number;
       gamma0: number;
       end: boolean;
+      /** how far round it the rope lies now, whole turns and all, and where it starts */
+      turn?: number;
+      wrap?: number;
     }[];
     EA: number;
     c: number;
     L0: number;
   };
+}
+
+/** the same machine put together anew in the middle of its motion: ropes stay wound as they are */
+export function keepWound(from: System, to: System) {
+  for (const { part, rope } of to.opaque) {
+    const old = from.opaque.find((o) => o.part === part)?.rope;
+    if (!rope || old?.nodes.length !== rope.nodes.length) continue;
+    rope.nodes.forEach((nd, i) => (nd.turn = old.nodes[i].turn));
+  }
 }
 
 export interface MagneticSpec {
@@ -1438,7 +1455,7 @@ export const PARTS: Record<
       },
       c: {
         label: "rope damping",
-        unit: "N·s",
+        unit: "N·s/m",
         sym: (n) => `c_{S${n}}`,
         def: 20,
         min: 0,
@@ -2809,6 +2826,7 @@ function build(
         angle: last && st.rim !== undefined ? phi : -1,
         gamma0: st.rim ?? 0,
         end: last && st.rim !== undefined,
+        ...(st.wrap !== undefined && { turn: st.wrap, wrap: st.wrap }),
       });
     });
     if (!ok || nodes.length < 2) continue;
@@ -3078,6 +3096,17 @@ function build(
       const here = pos.get(b.id)!;
       for (const o of parts) {
         const f = frames.get(o.id);
+        if (o.type === "idler" && pos.has(o.id))
+          touch(
+            b.id,
+            less(here, pos.get(o.id)!),
+            o.props.r + b.r,
+            null,
+            b.m,
+            0.3,
+            0.3,
+            { other: o.id, way: { on: o.id } }
+          );
         if (o.type === "pulley") {
           touch(
             b.id,
@@ -3348,16 +3377,19 @@ function build(
             }
           );
       }
-    // a rope's end is drawn up to a guide pulley and no further
+    // a rope's end is drawn up to its guide pulleys and no further
     for (const rp of parts.filter((p) => p.type === "rope" && p.path?.length)) {
       const st = rp.path!;
-      for (const [end, next] of [
-        [st[0], st[1]],
-        [st[st.length - 1], st[st.length - 2]],
-      ]) {
+      const wheels = parts.filter(
+        (p) => p.type === "idler" && st.some((x) => x.id === p.id)
+      );
+      for (const [end, wheel] of [st[0], st[st.length - 1]].flatMap((end) =>
+        wheels.map((wheel) => [end, wheel] as const)
+      )) {
         const host = parts.find((p) => p.id === end?.id);
-        const wheel = parts.find((p) => p.id === next?.id);
-        if (!host || wheel?.type !== "idler" || end.rim !== undefined) continue;
+        // a ball is stopped by its own size
+        if (!host || end.rim !== undefined || host.type === "ball") continue;
+        if (host === wheel) continue;
         const r =
           end.ox || end.oy
             ? attach(end.id, num(end.ox ?? 0), num(end.oy ?? 0))

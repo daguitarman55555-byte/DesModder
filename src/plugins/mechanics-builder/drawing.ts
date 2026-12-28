@@ -6,8 +6,8 @@
  *
  * Lines of one style are gathered in one path and stroked once.
  */
-import { bobSize, type Part } from "../../mechanics";
-import { isBob, type Point } from "./model";
+import { blockSize, bobSize, type Part } from "../../mechanics";
+import { isBob, isGuide, type Point } from "./model";
 import type { Simulation } from "./Simulation";
 
 const INK = "#1a1a1a";
@@ -31,7 +31,7 @@ export interface Look {
   /** the last places of each bob, oldest first */
   trails: ReadonlyMap<string, readonly Point[]>;
   /** the pointer, while a tool is in hand */
-  ghost?: { from?: Point; to: Point };
+  ghost?: { from: readonly Point[]; to: Point };
 }
 
 const LOW = "₀₁₂₃₄₅₆₇₈₉";
@@ -45,6 +45,16 @@ export const sliderSize = (p: Part): Point => {
 };
 export const trackOf = (cart: Part) =>
   cart.props.y - cart.props.h / 2 - 2 * cart.props.rw;
+
+/** the middles of a pair of gears: the driving one, and the driven one beside it */
+const axlesOf = (p: Part): [Point, Point] => {
+  const { x, y, r1, r2 } = p.props;
+  return [
+    [x, y],
+    [x + r1 + r2, y],
+  ];
+};
+export const BLOCKS = ["a", "b"] as const;
 
 /** the two ends of a spring between carts, or from a wall to one */
 export function springEnds(sim: Simulation, p: Part): [Point, Point] {
@@ -175,6 +185,66 @@ function hatch(pen: Pen, a: Point, b: Point, out: Point, gap: number) {
   }
 }
 
+/** the outline of a gear with so many teeth */
+function teeth(pen: Pen, [x, y]: Point, r: number, count: number, a: number) {
+  const step = (2 * Math.PI) / count;
+  const t = Math.min(0.07, r * 0.12);
+  const points: Point[] = [];
+  for (let i = 0; i <= count; i++)
+    for (const [turn, far] of [
+      [-0.5, r - t],
+      [-0.22, r + t],
+      [0.22, r + t],
+      [0.5, r - t],
+    ]) {
+      const b = a + (i + turn) * step;
+      points.push([x + far * Math.cos(b), y + far * Math.sin(b)]);
+    }
+  pen.line(...points);
+}
+
+/** a stretch of rope with some length to spare hangs in a bow */
+function bow(from: Point, to: Point, spare: number, side: number): Point[] {
+  const { length, go } = along(from, to);
+  const deep = Math.min(0.6, (2 * Math.sqrt(spare * length)) / Math.PI);
+  return Array.from({ length: 17 }, (_, i) =>
+    go((length * i) / 16, side * deep * Math.sin((Math.PI * i) / 16))
+  );
+}
+/** the rope and the blocks of a pulley that has been let go */
+function freeRope(sim: Simulation, p: Part, ground: number): Point[] {
+  const v = sim.winch(p.id)!;
+  const { x, y, R, m1, m2 } = p.props;
+  const [A, B] = BLOCKS.map((s) => sim.posOf(`${p.id}:${s}`)!);
+  const on = (a: number): Point => [x + R * Math.cos(a), y + R * Math.sin(a)];
+  /** where the rope leaves a block that hangs toward `to` */
+  const edge = (c: Point, m: number, to: Point) => {
+    const { length, go } = along(c, to);
+    return go(Math.min(length, blockSize(m) / 2), 0);
+  };
+  let rope: Point[];
+  if (v.on) {
+    const [a, b] = [on(v.ta), on(v.tb)];
+    const arc = Array.from({ length: 25 }, (_, i) =>
+      on(v.ta + ((v.tb - v.ta) * i) / 24)
+    );
+    rope = [
+      ...bow(edge(A, m1, a), a, v.slack / 2, 1),
+      ...arc,
+      ...bow(b, edge(B, m2, b), v.slack / 2, 1),
+    ];
+  } else
+    rope = bow(
+      edge(A, m1, B),
+      edge(B, m2, A),
+      v.slack,
+      // it hangs down, whichever of the two is on the left
+      A[0] < B[0] ? -1 : 1
+    );
+  // what is over lies on the ground
+  return rope.map(([a, b]) => [a, Math.max(b, ground)]);
+}
+
 export function draw(
   c: CanvasRenderingContext2D,
   sim: Simulation,
@@ -196,6 +266,8 @@ export function draw(
     chosen: new Pen(px),
     spring: new Pen(px),
     pins: new Pen(px),
+    rope: new Pen(px),
+    slack: new Pen(px),
     trail: new Pen(px),
   };
   const words: [Point, string, number][] = [];
@@ -231,6 +303,12 @@ export function draw(
     hatch(pens.hatch, [from, y], [right + gap, y], [0, -1], gap);
   };
 
+  /** a ceiling with something hanging from it */
+  const ceiling = (x0: number, x1: number, y: number) =>
+    hatch(pens.hatch, [x0, y], [x1, y], [0, 1], 0.17);
+  const ropes = sim.ropes();
+  const ground = parts.find((p) => p.type === "ground")?.props.y ?? -Infinity;
+
   c.lineJoin = c.lineCap = "round";
   const floors = new Set<number>();
   for (const p of parts) {
@@ -244,19 +322,41 @@ export function draw(
         break;
       case "anchor": {
         const { x, y } = p.props;
-        hatch(
-          pens.hatch,
-          [x - 0.45, y + 0.3],
-          [x + 0.45, y + 0.3],
-          [0, 1],
-          0.17
-        );
-        (picked ? pens.chosen : pens.thick).line([x, y + 0.3], [x, y + 0.08]);
+        const pen = picked ? pens.chosen : pens.thick;
+        if (p.props.side === 1) {
+          hatch(
+            pens.hatch,
+            [x - 0.34, y - 0.3],
+            [x - 0.34, y + 0.3],
+            [-1, 0],
+            0.15
+          );
+          pen.line([x - 0.34, y - 0.2], [x, y], [x - 0.34, y + 0.2]);
+        } else {
+          ceiling(x - 0.45, x + 0.45, y + 0.3);
+          pen.line([x, y + 0.3], [x, y + 0.08]);
+        }
         pens.pins.ring([x, y], 0.08);
         break;
       }
       case "cart": {
         const { w, h, rw } = p.props;
+        if (isGuide(p)) {
+          // the walls of a channel, the upper one only where it is closed
+          const [x, y] = sim.posOf(p.id)!;
+          const [l, r, b, t] = [x - w / 2, x + w / 2, y - h / 2, y + h / 2];
+          const walls: [Point, Point, Point][] = [
+            [[l, b], [l, t], [-1, 0]], // prettier-ignore
+            [[r, b], [r, t], [1, 0]], // prettier-ignore
+            [[l, b], [r, b], [0, -1]], // prettier-ignore
+          ];
+          if (p.props.channel === 1) walls.push([[l, t], [r, t], [0, 1]]); // prettier-ignore
+          for (const [from, to, out] of walls) {
+            hatch(pens.hatch, from, to, out, 0.16);
+            (picked ? pens.chosen : pens.thick).line(from, to);
+          }
+          break;
+        }
         floors.add(trackOf(p));
         fill(box(p.id, w / 2, h / 2), picked, 0.45);
         const roll = -sim.q[sim.index(p.id, "x")] / rw;
@@ -287,7 +387,7 @@ export function draw(
       case "slider": {
         const [w, h] = sliderSize(p);
         const upright = p.props.dir === 1;
-        const reach = upright ? 0.9 : 0.95;
+        const reach = p.props.hx ?? (upright ? 0.9 : 0.95);
         const { ox, oy } = p.props;
         const home: Point = upright ? [ox, oy - reach] : [ox - reach, oy];
         if (p.props.k) {
@@ -341,6 +441,148 @@ export function draw(
         }
         break;
       }
+      case "pulley": {
+        const { x, y, R, m1, m2 } = p.props;
+        const top = y + R + 0.55;
+        ceiling(x - 0.45, x + 0.45, top);
+        pens.thick.line([x, y], [x, top]);
+        (picked ? pens.chosen : pens.thick).ring([x, y], R);
+        pens.pins.ring([x, y], 0.05);
+        // the left side going down turns it counterclockwise
+        const free = sim.isLoose(p.id);
+        const a = free
+          ? (sim.q[sim.index(p.id, "turn")] ?? 0)
+          : sim.q[sim.index(p.id, "s")] / R;
+        const ux = 0.9 * R * Math.cos(a);
+        const uy = 0.9 * R * Math.sin(a);
+        pens.thin.line([x - ux, y - uy], [x + ux, y + uy]);
+        const [A, B] = BLOCKS.map((s) => sim.posOf(`${p.id}:${s}`)!);
+        if (free) pens.rope.line(...freeRope(sim, p, ground + 1.5 / sy));
+        else
+          pens.rope.line(
+            [A[0], A[1] + blockSize(m1) / 2],
+            ...Array.from({ length: 21 }, (_, i): Point => {
+              const t = Math.PI * (1 - i / 20);
+              return [x + R * Math.cos(t), y + R * Math.sin(t)];
+            }),
+            [B[0], B[1] + blockSize(m2) / 2]
+          );
+        for (const [slot, m, at, way] of [
+          ["a", m1, A, -1],
+          ["b", m2, B, 1],
+        ] as const) {
+          const h = blockSize(m) / 2;
+          fill(
+            [
+              [at[0] - h, at[1] - h],
+              [at[0] + h, at[1] - h],
+              [at[0] + h, at[1] + h],
+              [at[0] - h, at[1] + h],
+            ],
+            picked,
+            0.55
+          );
+          say([at[0] + way * (h + 0.22), at[1]], `m${n}${slot}`, 13);
+        }
+        break;
+      }
+      case "gears": {
+        const { r1, r2 } = p.props;
+        const [a, b] = axlesOf(p);
+        const psi = sim.q[sim.index(p.id, "psi")];
+        const pen = picked ? pens.chosen : pens.spring;
+        const many = Math.max(8, Math.round((2 * Math.PI * r2) / 0.17));
+        const few = Math.max(6, Math.round((many * r1) / r2));
+        teeth(pen, b, r2, many, psi + Math.PI + Math.PI / many);
+        teeth(pen, a, r1, few, (-r2 / r1) * psi);
+        // both axles hang from one ceiling, as a pulley's does
+        const top = a[1] + Math.max(r1, r2) + 0.4;
+        ceiling(a[0] - 0.3, b[0] + 0.3, top);
+        for (const [at, r, turn] of [
+          [a, r1, (-r2 / r1) * psi],
+          [b, r2, psi],
+        ] as const) {
+          pens.thick.line(at, [at[0], top]);
+          pens.pins.ring(at, 0.06);
+          // a spoke, so that it can be seen to turn
+          pens.thin.line(at, [
+            at[0] + r * 0.8 * Math.cos(turn),
+            at[1] + r * 0.8 * Math.sin(turn),
+          ]);
+        }
+        // the torsion spring
+        if (p.props.k)
+          pens.thin.line(
+            ...Array.from({ length: 61 }, (_, i): Point => {
+              const t = (i / 60) * 4 * Math.PI;
+              const r = 0.06 + (0.22 * i) / 60;
+              return [
+                b[0] + r * Math.cos(t + psi),
+                b[1] + r * Math.sin(t + psi),
+              ];
+            })
+          );
+        say([a[0], a[1] - r1 - 0.25], `r${n}a`, 13);
+        say([b[0], b[1] - r2 - 0.25], `r${n}b, m${n}b`, 13);
+        break;
+      }
+      case "idler": {
+        const at = sim.posOf(p.id)!;
+        const { r } = p.props;
+        const pen = picked ? pens.chosen : pens.spring;
+        pen.ring(at, r);
+        pen.ring(at, r * 0.55);
+        pens.pins.ring(at, Math.max(0.03, r * 0.18));
+        const host = sim.part(p.parent)!;
+        if (host.type === "anchor") {
+          // its fork, up to the ceiling
+          if (host.props.side !== 1)
+            for (const side of [-0.6, 0.6])
+              pens.thin.line(at, [at[0] + side * r, at[1] + 0.3]);
+        } else {
+          const foot = at[1] - 2.2 * r;
+          for (const side of [-0.8, 0.8])
+            pens.thin.line(at, [at[0] + side * r, foot]);
+          pens.thin.line([at[0] - 1.1 * r, foot], [at[0] + 1.1 * r, foot]);
+        }
+        break;
+      }
+      case "rope": {
+        const way = ropes.get(p.id);
+        if (!way) break;
+        // drawn taut until it really hangs loose, by a millimetre
+        const spare = p.props.L0 - way.length;
+        const pen = picked
+          ? pens.chosen
+          : spare > 1e-3
+            ? pens.slack
+            : pens.rope;
+        for (const s of way.segs) pen.line(...s);
+        // it lies on the rim, so it is drawn just outside it
+        for (const a of way.arcs)
+          pen.line(
+            ...Array.from({ length: 25 }, (_, i): Point => {
+              const t = a.a0 + ((a.a1 - a.a0) * i) / 24;
+              return [
+                a.cx + (a.r + 0.025) * Math.cos(t),
+                a.cy + (a.r + 0.025) * Math.sin(t),
+              ];
+            })
+          );
+        const knots = [way.segs[0][0], way.segs[way.segs.length - 1][1]];
+        for (const k of knots) pens.pins.ring(k, 0.045);
+        if (picked) {
+          const [a, b] = way.segs[Math.floor(way.segs.length / 2)];
+          say(
+            [(a[0] + b[0]) / 2 + 40 / sx, (a[1] + b[1]) / 2],
+            spare > 1e-3
+              ? `S${n} slack`
+              : `S${n} = ${way.tension.toFixed(1)} N`,
+            12
+          );
+        }
+        break;
+      }
       case "spring": {
         const ends = springEnds(sim, p);
         // its rest length is told from middle to middle of what it holds
@@ -382,6 +624,9 @@ export function draw(
   stroke(pens.hatch, INK, 1.5);
   stroke(pens.thin, INK, 1.6);
   stroke(pens.spring, INK, 2);
+  stroke(pens.rope, INK, 2.4);
+  stroke(pens.slack, METAL, 2.4, [6, 5]);
+  c.setLineDash([]);
   stroke(pens.thick, INK, 3);
   stroke(pens.chosen, CHOSEN, 3.2);
   c.setLineDash([]);
@@ -433,7 +678,7 @@ export function draw(
 
   // a hand's spring, from what it holds to the pointer
   const grip = sim.held;
-  if (grip) {
+  if (grip && !grip.turn) {
     const pull = new Pen(px);
     const at = sim.posOf(grip.on);
     if (at) pull.line(at, [grip.to[0], grip.to[1]]);
@@ -442,7 +687,7 @@ export function draw(
   if (look.ghost) {
     const { from, to } = look.ghost;
     const pen = new Pen(px);
-    if (from) pen.line(from, to);
+    if (from.length) pen.line(...from, to);
     const [x, y] = px(to);
     pen.path.moveTo(x + 7, y);
     pen.path.arc(x, y, 7, 0, 7);
@@ -463,8 +708,15 @@ export function draw(
   }
 }
 
+/** what is under the pointer: a part, and which piece of it where that matters */
+export interface Hit {
+  part: Part;
+  /** pulley: "a" or "b", its blocks. gears: "rim1" or "rim2", the driving and the driven one */
+  slot?: string;
+}
+
 /** what is under a place on the paper, nearest and smallest first */
-export function hit(sim: Simulation, view: View, at: Point): Part | undefined {
+export function hit(sim: Simulation, view: View, at: Point): Hit | undefined {
   const { parts } = sim.machine;
   const scale = view.width / (view.right - view.left);
   const far = (a: Point) => Math.hypot(a[0] - at[0], a[1] - at[1]) * scale;
@@ -496,22 +748,77 @@ export function hit(sim: Simulation, view: View, at: Point): Part | undefined {
       p.type === "cart" ? [p.props.w / 2, p.props.h / 2] : sliderSize(p);
     return Math.abs(x) <= w && Math.abs(y) <= h;
   };
+  const block = (): Hit | undefined => {
+    for (const part of parts)
+      if (part.type === "pulley")
+        for (const slot of BLOCKS) {
+          const [x, y] = sim.posOf(`${part.id}:${slot}`)!;
+          const m = slot === "a" ? part.props.m1 : part.props.m2;
+          const h = Math.max(12 / scale, blockSize(m) / 2);
+          if (Math.abs(x - at[0]) <= h && Math.abs(y - at[1]) <= h)
+            return { part, slot };
+        }
+    return undefined;
+  };
+  const wheel = (): Hit | undefined => {
+    for (const part of parts) {
+      if (part.type === "pulley")
+        if (far([part.props.x, part.props.y]) <= part.props.R * scale)
+          return { part };
+      if (part.type !== "gears") continue;
+      const axles = axlesOf(part);
+      const sizes = [part.props.r1, part.props.r2];
+      for (const i of [1, 0]) {
+        const d = far(axles[i]);
+        if (d > sizes[i] * scale) continue;
+        // by the axle it is carried, by the rest of it turned
+        const hub = Math.min(12, (sizes[i] * scale) / 3);
+        return d < hub ? { part } : { part, slot: `rim${i + 1}` };
+      }
+    }
+    return undefined;
+  };
+  const rope = () => {
+    const ropes = sim.ropes();
+    return parts.find((p) =>
+      ropes.get(p.id)?.segs.some(([a, b]) => fromLine(a, b) < 7)
+    );
+  };
+  const one = (part: Part | undefined) => part && { part };
   return (
-    near(round, (p) => Math.max(14, bobSize(p) * scale + 3)) ??
-    near(
-      (p) => p.type === "anchor",
-      () => 14
+    one(near(round, (p) => Math.max(14, bobSize(p) * scale + 3))) ??
+    block() ??
+    one(
+      near(
+        (p) => p.type === "idler",
+        (p) => Math.max(12, p.props.r * scale + 2)
+      )
     ) ??
-    parts.find((p) => p.type === "slider" && inside(p)) ??
-    parts.find(
-      (p) => isBob(p) && fromLine(sim.mountOf(p), sim.posOf(p.id)!) < 7
+    one(
+      near(
+        (p) => p.type === "anchor",
+        () => 14
+      )
     ) ??
-    parts.find((p) => p.type === "cart" && inside(p)) ??
-    parts.find(
-      (p) => p.type === "spring" && fromLine(...springEnds(sim, p)) < 9
+    // what rides on another block lies on top of it
+    one([...parts].reverse().find((p) => p.type === "slider" && inside(p))) ??
+    one(
+      parts.find(
+        (p) => isBob(p) && fromLine(sim.mountOf(p), sim.posOf(p.id)!) < 7
+      )
     ) ??
-    parts.find(
-      (p) => p.type === "ground" && Math.abs(at[1] - p.props.y) * scale < 7
+    wheel() ??
+    one(rope()) ??
+    one(parts.find((p) => p.type === "cart" && inside(p))) ??
+    one(
+      parts.find(
+        (p) => p.type === "spring" && fromLine(...springEnds(sim, p)) < 9
+      )
+    ) ??
+    one(
+      parts.find(
+        (p) => p.type === "ground" && Math.abs(at[1] - p.props.y) * scale < 7
+      )
     )
   );
 }

@@ -1531,7 +1531,9 @@
       // ------------------------------------------------------------ derive
       let stepRate = 2880; // integration steps per second of motion
       function rebuild({ equations = true } = {}) {
+        const before = sys;
         sys = E.derive(parts, g, env);
+        if (before && !equations) E.keepWound(before, sys); // it goes on as it hangs
         // the fast evaluator steps the motion; N stays for positions and
         // the mass matrix, with its energy and rest forces taken from P so
         // both agree on the magnets
@@ -4626,6 +4628,7 @@
         const mended = mendAll(),
           threaded = threadPulleys();
         if (mended || threaded) rebuild();
+        else P.loosen(); // nor has a rope wound on or come off
         q = Float64Array.from(
           sys.coords.map((c) => state[`${c.part}:${c.slot}`]?.q ?? 0)
         );
@@ -4839,7 +4842,7 @@
                 }
               }
               // a pulley that lands or goes slack swaps q, w and P under us
-              if (sys.ideal.length) pulleyTrip(d);
+              if (sys.ideal.any) pulleyTrip(d - E.impact.left);
               if (sys.fragile.length) breakCheck();
             }
             if (E.impact.left) {

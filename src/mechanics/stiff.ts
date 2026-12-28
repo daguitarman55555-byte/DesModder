@@ -20,6 +20,36 @@ export function fastest(P: Program, q: Float64Array, w: Float64Array) {
  * contact's own size while it lasts (program.ts). NaN where no acceleration can be found.
  */
 export function stepsFor(P: Program, q: Float64Array, w: Float64Array) {
+  const slack = tighten(P, q, w);
+  const steps = stepsHere(P, q, w);
+  slack();
+  return steps;
+}
+/** a rope that hangs loose is as stiff as any once it is taut: it is asked as if it just were */
+function tighten(P: Program, q: Float64Array, w: Float64Array) {
+  const undo: (() => void)[] = [];
+  const ropes = P.sys.opaque.flatMap((o) => (o.rope ? [o.rope] : []));
+  if (ropes.length)
+    P.ropes(q, w).forEach(({ length }, i) => {
+      const r = ropes[i];
+      const { L0, EA } = r;
+      if (!(length > 0) || length > L0 + 1e-5) return;
+      r.L0 = length * (1 - 1e-5) - 1e-5;
+      if (!(r.L0 > 0)) r.L0 = L0;
+      else r.EA = (EA * r.L0) / L0;
+      undo.push(() => Object.assign(r, { L0, EA }));
+    });
+  if (P.sys.winches.length)
+    P.winches(q, w).forEach(({ slack }, i) => {
+      const { loose } = P.sys.winches[i];
+      const { L0 } = loose;
+      if (!(slack > 0)) return;
+      loose.L0 = L0 - slack - 1e-5;
+      undo.push(() => (loose.L0 = L0));
+    });
+  return () => undo.forEach((f) => f());
+}
+function stepsHere(P: Program, q: Float64Array, w: Float64Array) {
   P.quiet.touch = !P.smooth && P.touching(q);
   const J = jacobian(P, q, w);
   const { n } = P;

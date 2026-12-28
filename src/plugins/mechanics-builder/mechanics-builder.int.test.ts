@@ -93,6 +93,10 @@ describe("Mechanics Builder in Desmos", () => {
       ["Coupled carts", "coupled"],
       ["Balls falling", "balls"],
       ["Double pendulum", "double"],
+      ["Atwood machine", "atwood"],
+      ["Gear train", "gears"],
+      ["Swinging Atwood", "swinging"],
+      ["Rope, pulleys", "exam"],
     ]) {
       await open(driver, name);
       await press(driver, "Play");
@@ -209,6 +213,169 @@ describe("Mechanics Builder in Desmos", () => {
       expect(await view()).not.toBe(before);
     }
   );
+
+  builderTest("pulleys, ropes and gears by hand", async (driver) => {
+    const box = await driver.page.evaluate(() => {
+      const r = document
+        .querySelector("canvas.dcg-graph-inner")!
+        .getBoundingClientRect();
+      return { x: r.left, y: r.top, w: r.width, h: r.height };
+    });
+    const { mouse } = driver.page;
+    const click = async (x: number, y: number) => {
+      await mouse.move(x, y);
+      await mouse.click(x, y);
+    };
+    const drag = async (x: number, y: number, dx: number, dy: number) => {
+      await mouse.move(x, y);
+      await mouse.down();
+      await mouse.move(x + dx, y + dy, { steps: 8 });
+      await wait(60);
+      await mouse.up();
+    };
+    const look = async () =>
+      await driver.evaluate(() => {
+        const s = (DSM.enabledPlugins["mechanics-builder"] as MechanicsBuilder)
+          .session;
+        const { sim } = s;
+        return {
+          types: s.machine.parts.map((p) => p.type),
+          q: [...sim.q],
+          told: s.told,
+          undos: (s as any).undos.length as number,
+          ropes: [...sim.ropes().values()].map((r) => ({
+            length: r.length,
+            arcs: r.arcs.length,
+          })),
+          L0: s.machine.parts.map((p) => p.props.L0).filter(Boolean),
+          paths: s.machine.parts.flatMap((p) => (p.path ? [p.path] : [])),
+        };
+      });
+    const at = async (id: string) =>
+      await driver.page.evaluate((part) => {
+        const s = (DSM.enabledPlugins["mechanics-builder"] as MechanicsBuilder)
+          .session;
+        const [x, y] = s.sim.posOf(part)!;
+        const p = Calc.mathToPixels({ x, y });
+        const r = document
+          .querySelector("canvas.dcg-graph-inner")!
+          .getBoundingClientRect();
+        return { x: p.x, y: r.top + p.y };
+      }, id);
+    const X = box.x + box.w * 0.25;
+    const Y = box.y + box.h * 0.3;
+
+    // a pulley brings its rope, its blocks and a ground; the left block pulled down lifts the other
+    await press(driver, "Pulley and blocks");
+    await click(X, Y);
+    expect((await look()).types).toEqual(["ground", "pulley"]);
+    const left = await at("p2:a");
+    const right = await at("p2:b");
+    await drag(left.x, left.y, 0, 20);
+    expect((await at("p2:a")).y - left.y).toBeCloseTo(20, 0);
+    expect((await at("p2:b")).y - right.y).toBeCloseTo(-20, 0);
+    // a rod hangs from its block
+    await press(driver, "Rod and bob");
+    const block = await at("p2:b");
+    await click(block.x, block.y);
+    await click(block.x + 40, block.y + 50);
+    expect((await look()).types).toEqual(["ground", "pulley", "rod"]);
+    await shot(driver, "pulley-by-hand");
+
+    // a rope over two guide pulleys, with a ball on each end
+    await press(driver, "Clear");
+    for (const x of [X, X + 120]) {
+      await press(driver, "Guide pulley");
+      await click(x, Y);
+    }
+    for (const [x, y] of [
+      [X - 40, Y + 130],
+      [X + 160, Y + 100],
+    ]) {
+      await press(driver, "Ball");
+      await click(x, y);
+    }
+    await press(driver, "Rope");
+    await click(X - 40, Y + 130);
+    await click(X, Y);
+    await click(X + 120, Y);
+    await click(X + 160, Y + 100);
+    const laid = await look();
+    expect(laid.types.filter((t) => t === "rope")).toHaveLength(1);
+    // it goes over the top of both, as long as it is drawn
+    expect(laid.paths[0].map((st: any) => st.s)).toEqual([
+      undefined,
+      1,
+      1,
+      undefined,
+    ]);
+    expect(laid.ropes[0].arcs).toBe(2);
+    expect(laid.L0[0]).toBeCloseTo(laid.ropes[0].length, 3);
+    await shot(driver, "rope-by-hand");
+    // Escape gives up the next one, and leaves nothing to undo
+    await press(driver, "Rope");
+    await click(X, Y);
+    await driver.page.keyboard.press("Escape");
+    const after = await look();
+    expect(after.types).toEqual(laid.types);
+    expect(after.undos).toBe(laid.undos);
+
+    // gears are turned by the rim
+    await press(driver, "Clear");
+    await press(driver, "Pair of gears");
+    await click(X + 60, Y + 60);
+    const gears = await look();
+    expect(gears.types).toEqual(["gears"]);
+    const hub = await at("p1");
+    await drag(hub.x + 25, hub.y, 0, -25);
+    expect((await look()).q[0] - gears.q[0]).toBeCloseTo(Math.PI / 4, 1);
+  });
+
+  builderTest("a pulley and gears run as plain rows", async (driver) => {
+    await press(driver, "Show");
+    for (const name of ["Atwood machine", "Gear train"]) {
+      await open(driver, name);
+      await press(driver, "Send to graph");
+      await driver.waitForSync();
+      const told = await driver.evaluate(async () => {
+        const s = (DSM.enabledPlugins["mechanics-builder"] as MechanicsBuilder)
+          .session;
+        const { list } = Calc.getState().expressions;
+        const analysis = Calc.expressionAnalysis;
+        const wrong = list
+          .filter((i) => analysis[i.id]?.isError)
+          .map((i) => ["latex" in i ? i.latex : "", analysis[i.id]]);
+        const [last] = list.slice(-1);
+        const read = async (latex: string) => {
+          const h = Calc.HelperExpression({ latex });
+          return await new Promise<number>((resolve) => {
+            const poll = () =>
+              Number.isFinite(h.numericValue)
+                ? resolve(h.numericValue)
+                : setTimeout(poll, 20);
+            setTimeout(poll, 60);
+          });
+        };
+        for (let i = 0; i < 100; i++)
+          Calc.controller.dispatch({ type: "action-single-step", id: last.id });
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        const t = await read("t_{ime}");
+        const rows: number[] = [];
+        for (const c of s.sim.sys.coords)
+          rows.push(await read((c.q as any).latex ?? c.q));
+        s.reset();
+        s.sim.advance(t);
+        return { wrong, t, rows, mine: [...s.sim.q] };
+      });
+      expect(told.wrong).toEqual([]);
+      expect(told.t).toBeGreaterThan(0.05);
+      told.rows.forEach((x, i) => {
+        expect(Math.abs(x - told.mine[i])).toBeLessThan(1e-4);
+      });
+      await shot(driver, name.startsWith("A") ? "atwood-rows" : "gears-rows");
+      await driver.setBlank();
+    }
+  });
 
   builderTest("equations are shown, and run as plain rows", async (driver) => {
     await open(driver, "Double pendulum");

@@ -99,13 +99,19 @@ interface RopeNode<T> {
   rho: number;
   /** wound end: the rim angle γ of the attachment */
   gamma?: T;
+  /** how far round it the rope lay when last asked, whole turns and all: below 0 it is off the wheel */
+  mem: { turn?: number };
 }
 /**
- * The belt length through the stops: tangent segments plus wrapped arcs.
- * Returns L, ∂L/∂(each stop's centre) and ∂L/∂γ of a wound end. A stop the
- * rope turns round at radius ρ meets tangent lines whose left normal ν
- * satisfies ν·(b − a) = ρa − ρb; the derivatives follow from the envelope
- * theorem (the force on a pulley is T(u_out − u_in)).
+ * The rope's length through its stops: tangent segments plus wrapped arcs. Returns L, ∂L/∂(each stop's
+ * centre) and ∂L/∂γ of a wound end. A stop the rope turns round at radius ρ meets tangent lines whose
+ * left normal ν satisfies ν·(b − a) = ρa − ρb; the derivatives follow from the envelope theorem (the
+ * force on a pulley is T(u_out − u_in)).
+ *
+ * A rope leaves a wheel where it no longer lies round it, at a wrap of 0, and goes on straight past it.
+ * There the two ways through have one tangent, so L and its slopes run on without a jump. Going the
+ * other way it winds on, more than once if need be: each wheel remembers its wrap, because the
+ * directions alone cannot tell −90° from 270°.
  */
 function ropeShape<T>(
   A: Ar<T>,
@@ -113,105 +119,145 @@ function ropeShape<T>(
   draw: RopeDrawing | null
 ) {
   const m = nodes.length;
-  const TWO_PI = A.add(A.c(Math.PI), A.c(Math.PI));
+  const end = nodes[m - 1];
   const twoPi =
-    A === (DA as unknown) ? (D.mulN(D.PI, 2) as unknown as T) : TWO_PI;
-  const ux: T[] = [];
-  const uy: T[] = [];
-  const nx: T[] = [];
-  const ny: T[] = [];
-  let L = A.c(0);
-  for (let i = 0; i < m - 1; i++) {
-    const a = nodes[i];
-    const b = nodes[i + 1];
+    A === (DA as unknown)
+      ? (D.mulN(D.PI, 2) as unknown as T)
+      : A.c(2 * Math.PI);
+  /** the tangent from a to b: along it, its left normal, how long it is */
+  const tangent = (a: RopeNode<T>, b: RopeNode<T>) => {
     const dx = A.sub(b.x, a.x);
     const dy = A.sub(b.y, a.y);
-    const Dl = A.sqrt(A.add(A.mul(dx, dx), A.mul(dy, dy)));
-    const ex = A.div(dx, Dl);
-    const ey = A.div(dy, Dl);
-    const cc = A.div(A.c(a.rho - b.rho), Dl);
-    const h2 = A.sub(A.c(1), A.mul(cc, cc));
+    const far = A.sqrt(A.add(A.mul(dx, dx), A.mul(dy, dy)));
+    const ex = A.div(dx, far);
+    const ey = A.div(dy, far);
+    const c = A.div(A.c(a.rho - b.rho), far);
+    const h2 = A.sub(A.c(1), A.mul(c, c));
     const h = A.n(h2) > 0 ? A.sqrt(h2) : A.c(0);
-    const vx = A.sub(A.mul(cc, ex), A.mul(h, ey));
-    const vy = A.add(A.mul(cc, ey), A.mul(h, ex));
-    nx.push(vx);
-    ny.push(vy);
-    ux.push(vy);
-    uy.push(A.sub(A.c(0), vx));
-    L = A.add(L, A.mul(Dl, h));
-    if (draw) {
-      const VX = A.n(vx);
-      const VY = A.n(vy);
-      draw.segs.push([
-        [A.n(a.x) + a.rho * VX, A.n(a.y) + a.rho * VY],
-        [A.n(b.x) + b.rho * VX, A.n(b.y) + b.rho * VY],
-      ]);
-    }
-  }
-  /**
-   * s·(β_in − β_out), brought into [−π/4, 7π/4): a rope wraps up to most of
-   * a turn; a slightly negative wrap is a rope about to lift off
-   */
-  const wrapOf = (s: number, bin: T, bout: T) => {
-    let w = s > 0 ? A.sub(bin, bout) : A.sub(bout, bin);
-    const k = Math.floor((A.n(w) + Math.PI / 4) / (2 * Math.PI));
-    if (k) w = A.sub(w, A.mul(A.c(k), twoPi));
-    return w;
+    const nx = A.sub(A.mul(c, ex), A.mul(h, ey));
+    const ny = A.add(A.mul(c, ey), A.mul(h, ex));
+    return { nx, ny, length: A.mul(far, h) };
   };
-  for (let i = 1; i < m - 1; i++) {
-    const nd = nodes[i];
-    if (!nd.rho) continue;
-    const s = Math.sign(nd.rho);
-    const bin = A.atan2(ny[i - 1], nx[i - 1]);
-    const bout = A.atan2(ny[i], nx[i]);
-    const w = wrapOf(s, bin, bout);
+  type Line = ReturnType<typeof tangent>;
+  /** how far round a stop the rope lies, following on from when it was last asked */
+  const wrapOf = (nd: RopeNode<T>, bin: T, bout: T) => {
+    const w = nd.rho > 0 ? A.sub(bin, bout) : A.sub(bout, bin);
+    const n = A.n(w);
+    const { turn } = nd.mem;
+    const k =
+      turn === undefined
+        ? Math.floor((n + Math.PI / 2) / (2 * Math.PI))
+        : Math.round((n - turn) / (2 * Math.PI));
+    nd.mem.turn = n - 2 * Math.PI * k;
+    return k ? A.sub(w, A.mul(A.c(k), twoPi)) : w;
+  };
+  const angle = (l: Line) => A.atan2(l.ny, l.nx);
+  /** from the centre to where the rope meets a wheel that it is wound on */
+  const landing = (l: Line) => {
+    const s = A.c(Math.sign(end.rho));
+    return A.atan2(A.mul(s, l.ny), A.mul(s, l.nx));
+  };
+  const wound = end.gamma !== undefined && end.rho !== 0;
+  // where the rope is tied, once it has come off the wheel that it was wound on
+  let knot = end;
+  let sg = A.c(0);
+  let cg = A.c(0);
+  if (wound) {
+    [sg, cg] = A.sincos(end.gamma!);
+    const R = A.c(Math.abs(end.rho));
+    knot = {
+      x: A.add(end.x, A.mul(R, cg)),
+      y: A.add(end.y, A.mul(R, sg)),
+      rho: 0,
+      mem: {},
+    };
+  }
+  const off = nodes.map((nd) => nd.rho !== 0 && (nd.mem.turn ?? 0) < 0);
+  off[0] = false;
+  if (!wound) off[m - 1] = false;
+  const left = new Set<number>();
+  let on: number[] = [];
+  let lines: Line[] = [];
+  let wraps: (T | null)[] = [];
+  const at = (i: number) => (i === m - 1 && off[i] ? knot : nodes[i]);
+  for (let again = true; again; ) {
+    again = false;
+    on = nodes.flatMap((_, i) => (off[i] && i < m - 1 ? [] : [i]));
+    lines = on.slice(1).map((i, k) => tangent(at(on[k]), at(i)));
+    wraps = on.map((i, k) => {
+      const nd = nodes[i];
+      if (!k || !nd.rho || off[i]) return null;
+      if (i < m - 1) return wrapOf(nd, angle(lines[k - 1]), angle(lines[k]));
+      return wound ? wrapOf(nd, landing(lines[k - 1]), end.gamma!) : null;
+    });
+    // one that the rope no longer lies round is left out, the first of them first
+    const k = wraps.findIndex((x) => x !== null && A.n(x) < 0);
+    if (k >= 0) {
+      off[on[k]] = again = true;
+      left.add(on[k]);
+      continue;
+    }
+    // and one that it was off is asked how it would lie there
+    for (let i = 1; i < m && !again; i++) {
+      if (!off[i] || left.has(i)) continue;
+      const before = at(on.filter((j) => j < i).pop()!);
+      const into = tangent(before, nodes[i]);
+      const w =
+        i === m - 1
+          ? wrapOf(end, landing(into), end.gamma!)
+          : wrapOf(
+              nodes[i],
+              angle(into),
+              angle(tangent(nodes[i], at(on.find((j) => j > i)!)))
+            );
+      if (A.n(w) >= 0) {
+        off[i] = false;
+        left.add(i);
+        again = true;
+      }
+    }
+  }
+  let L = A.c(0);
+  const gx: T[] = nodes.map(() => A.c(0));
+  const gy: T[] = nodes.map(() => A.c(0));
+  lines.forEach((l, k) => {
+    const [i, j] = [on[k], on[k + 1]];
+    L = A.add(L, l.length);
+    // along the line: (ny, −nx)
+    gx[i] = A.sub(gx[i], l.ny);
+    gy[i] = A.add(gy[i], l.nx);
+    gx[j] = A.add(gx[j], l.ny);
+    gy[j] = A.sub(gy[j], l.nx);
+    if (!draw) return;
+    const [a, b] = [at(i), at(j)];
+    const [X, Y] = [A.n(l.nx), A.n(l.ny)];
+    draw.segs.push([
+      [A.n(a.x) + a.rho * X, A.n(a.y) + a.rho * Y],
+      [A.n(b.x) + b.rho * X, A.n(b.y) + b.rho * Y],
+    ]);
+  });
+  wraps.forEach((w, k) => {
+    if (w === null) return;
+    const nd = nodes[on[k]];
     L = A.add(L, A.mul(A.c(Math.abs(nd.rho)), w));
-    if (draw) {
-      const off = nd.rho > 0 ? 0 : Math.PI;
-      draw.arcs.push({
-        cx: A.n(nd.x),
-        cy: A.n(nd.y),
-        r: Math.abs(nd.rho),
-        a0: A.n(bin) + off,
-        a1: A.n(bin) + off - s * A.n(w),
-      });
-    }
-  }
-  // gradient on each stop's centre
-  const gx: T[] = [];
-  const gy: T[] = [];
-  for (let i = 0; i < m; i++) {
-    let x = A.c(0);
-    let y = A.c(0);
-    if (i > 0) {
-      x = A.add(x, ux[i - 1]);
-      y = A.add(y, uy[i - 1]);
-    }
-    if (i < m - 1) {
-      x = A.sub(x, ux[i]);
-      y = A.sub(y, uy[i]);
-    }
-    gx.push(x);
-    gy.push(y);
-  }
+    if (!draw) return;
+    const a0 = A.n(angle(lines[k - 1])) + (nd.rho > 0 ? 0 : Math.PI);
+    draw.arcs.push({
+      cx: A.n(nd.x),
+      cy: A.n(nd.y),
+      r: Math.abs(nd.rho),
+      a0,
+      a1: a0 - Math.sign(nd.rho) * A.n(w),
+    });
+  });
   let dGamma = A.c(0);
-  const last = nodes[m - 1];
-  if (last.gamma !== undefined && last.rho) {
-    const s = Math.sign(last.rho);
-    // direction of the tangent point from the centre
-    const bin = A.atan2(A.mul(A.c(s), ny[m - 2]), A.mul(A.c(s), nx[m - 2]));
-    const w = wrapOf(s, bin, last.gamma);
-    L = A.add(L, A.mul(A.c(Math.abs(last.rho)), w));
-    dGamma = A.c(-last.rho);
-    if (draw)
-      draw.arcs.push({
-        cx: A.n(last.x),
-        cy: A.n(last.y),
-        r: Math.abs(last.rho),
-        a0: A.n(bin),
-        a1: A.n(bin) - s * A.n(w),
-      });
-  }
+  if (wound)
+    dGamma = off[m - 1]
+      ? A.mul(
+          A.c(Math.abs(end.rho)),
+          A.sub(A.mul(cg, gy[m - 1]), A.mul(sg, gx[m - 1]))
+        )
+      : A.c(-end.rho);
   return { L, gx, gy, dGamma };
 }
 
@@ -222,6 +268,11 @@ export interface Program {
     q: Float64Array,
     w: Float64Array
   ) => { to: number[]; out: Float64Array }[];
+  /** how hard each hand pulls at what it holds, along x and y or against the coordinate */
+  grips: (
+    q: Float64Array,
+    w: Float64Array
+  ) => { on: string | number; F: number[] }[];
   n: number;
   np: number;
   /** M (n×n, row-major) and rest (n) at (q, w) */
@@ -284,7 +335,7 @@ export interface Program {
     with?: string;
     F: [number, number];
   }[];
-  /** forgets which surfaces hold and which slide: they are looked at anew */
+  /** forgets which surfaces hold and which slide, and how far round its wheels a rope has wound */
   loosen: () => void;
   /** on: the accelerations as they would be without contacts, ropes and dry friction */
   quiet: { on: boolean; touch: boolean };
@@ -882,7 +933,7 @@ export function program(sys: System): Program {
   const ropeOut = new Float64Array(ropeExprs.length || 1);
   /**
    * Adds the ropes' generalized forces into g (if given): stiffness
-   * EA/L₀·⟨L − L₀⟩₊ and damping c·L̇ while taut. Returns [U, D].
+   * EA/L₀·⟨L − L₀⟩₊ and damping c·L̇ while taut, never less than nothing. Returns [U, D].
    */
   function ropeTerms<T>(
     A: Ar<T>,
@@ -901,6 +952,7 @@ export function program(sys: System): Program {
         x: vals[off + 2 * i],
         y: vals[off + 2 * i + 1],
         rho: nd.rho,
+        mem: nd,
         gamma: nd.end
           ? nd.angle >= 0
             ? A.add(q[nd.angle] as T, A.c(nd.gamma0))
@@ -939,9 +991,11 @@ export function program(sys: System): Program {
           r.o.deps.forEach(
             (j, jj) => (Ld = A.add(Ld, A.mul(dL[jj], w[j] as T)))
           );
-          const cc = A.c(r.R.c);
-          Dr = A.add(Dr, A.mul(A.c(0.5), A.mul(cc, A.mul(Ld, Ld))));
-          T = A.add(T, A.mul(cc, Ld));
+          const el = T;
+          T = A.add(T, A.mul(A.c(r.R.c), Ld));
+          // a rope does not push: one that shortens fast only stops pulling
+          if (A.n(T) < 0) T = A.c(0);
+          Dr = A.add(Dr, A.mul(A.c(0.5), A.mul(A.sub(T, el), Ld)));
         }
         if (g)
           r.o.deps.forEach((j, jj) => {
@@ -1473,6 +1527,7 @@ export function program(sys: System): Program {
    * the pointer, as stiff as that body's own weight in motion needs to follow in a thirtieth of a second.
    */
   interface Hand {
+    on: string | number;
     fn: (...a: never[]) => void;
     out: Float64Array;
     deps: number[];
@@ -1507,6 +1562,7 @@ export function program(sys: System): Program {
         ...deps.flatMap((i) => at.map((x) => dExpr(x, sys.coords[i].q))),
       ];
       const h: Hand = {
+        on,
         fn: compileMany(sys, exprs, "q,w,p,out", (i) => `out[${i}]`) as Hand["fn"], // prettier-ignore
         out: new Float64Array(exprs.length),
         deps,
@@ -1532,7 +1588,12 @@ export function program(sys: System): Program {
     return hands;
   };
   /** adds what the hands do to r, as −Q; gives their power */
-  const handle = (q: Float64Array, w: Float64Array, r: Float64Array | null) => {
+  const handle = (
+    q: Float64Array,
+    w: Float64Array,
+    r: Float64Array | null,
+    tell?: (h: Hand, a: number, F: number) => void
+  ) => {
     let power = 0;
     for (const h of hands) {
       const m = h.to.length;
@@ -1545,6 +1606,7 @@ export function program(sys: System): Program {
         // a hand does not pull harder than its spring would at 20 cm, however far the pointer runs ahead
         const F = h.k * (h.to[a] - h.out[a]) * near - h.c * v;
         power += F * v;
+        tell?.(h, a, F);
         if (r) h.deps.forEach((i, j) => (r[i] -= h.out[m * (1 + j) + a] * F));
       }
     }
@@ -2219,7 +2281,10 @@ export function program(sys: System): Program {
       Object.assign(pressed, { U, lost });
       return out;
     },
-    loosen: () => mode.fill(undefined),
+    loosen() {
+      mode.fill(undefined);
+      for (const r of ropeList) for (const nd of r.R.nodes) nd.turn = nd.wrap;
+    },
     pushes(q, w) {
       const out: ReturnType<Program["pushes"]> = [];
       if (touch.length) {
@@ -2277,6 +2342,12 @@ export function program(sys: System): Program {
     clock,
     ext,
     hold,
+    grips(q, w) {
+      if (!hands.length) return [];
+      const out = hands.map((h) => ({ on: h.on, F: h.to.map(() => 0) }));
+      handle(q, w, null, (h, a, F) => (out[hands.indexOf(h)].F[a] = F));
+      return out;
+    },
     setTime,
     quiet,
     smooth,

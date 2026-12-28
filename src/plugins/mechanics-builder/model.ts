@@ -2,7 +2,7 @@
  * What the builder keeps: the parts, where each coordinate starts, and what acts on the whole sheet.
  * Plain data, so that it can be saved, undone and compared. Everything that moves is in Simulation.ts.
  */
-import { PARTS, type Part } from "../../mechanics";
+import { PARTS, type Part, type RopeStop } from "../../mechanics";
 
 /** the parts that can be placed and drawn so far; the engine knows more (docs/MECHANICS_BUILDER_SPEC.md) */
 export const SHELF = [
@@ -13,6 +13,10 @@ export const SHELF = [
   "slider",
   "spring",
   "ball",
+  "pulley",
+  "idler",
+  "rope",
+  "gears",
   "ground",
 ] as const;
 export type ShelfType = (typeof SHELF)[number];
@@ -47,11 +51,23 @@ export const emptyMachine = (): Machine => ({
 
 export const isBody = (p?: Part) => p?.type === "cart" || p?.type === "slider";
 export const isBob = (p?: Part) => p?.type === "rod" || p?.type === "elastic";
+/** a cart that cannot move: the channel or guide that something slides in */
+export const isGuide = (p?: Part) => p?.type === "cart" && p.props.fixed > 0;
+
+/** "p3:a" is the left block of the pulley p3: the part, and which piece of it */
+export const partOf = (id: string) => id.split(":")[0];
 
 /** what the engine reads besides the values that it lists: a place, and which wall a spring is on */
 const PLACES: Partial<Record<ShelfType, Record<string, number>>> = {
-  anchor: { x: 0, y: 0 },
+  // side 1: held by a wall on its left instead of a ceiling
+  anchor: { x: 0, y: 0, side: 0 },
   spring: { side: 0 },
+  // fixed at (fx, fy); channel 1 is closed all round, 2 is open above
+  cart: { fixed: 0, fx: 0, fy: 0, channel: 0 },
+};
+/** and what it takes from others where it is not given: half the size of a block, how far its spring's end is */
+const OPTIONAL: Partial<Record<ShelfType, readonly string[]>> = {
+  slider: ["bw", "bh", "hx"],
 };
 
 export const defaultsOf = (type: ShelfType): Record<string, number> => ({
@@ -93,8 +109,9 @@ export function removePart(machine: Machine, id: string) {
     for (const p of machine.parts)
       if (
         !gone.has(p.id) &&
-        ((p.parent !== undefined && gone.has(p.parent)) ||
-          (typeof p.other === "string" && gone.has(p.other)))
+        ((p.parent !== undefined && gone.has(partOf(p.parent))) ||
+          (typeof p.other === "string" && gone.has(p.other)) ||
+          p.path?.some((stop) => gone.has(stop.id)))
       ) {
         gone.add(p.id);
         grew = true;
@@ -135,6 +152,8 @@ export function readMachine(text: string): Machine {
     for (const [key, value] of Object.entries(record(p.props)))
       if (key in props && finite(value))
         props[key] = Math.max(specs[key]?.min ?? -Infinity, value);
+      else if (OPTIONAL[p.type]?.includes(key) && finite(value) && value > 0)
+        props[key] = value;
     machine.parts.push({
       id: p.id,
       type: p.type,
@@ -143,6 +162,7 @@ export function readMachine(text: string): Machine {
       ...((typeof p.other === "string" || p.other === null) && {
         other: p.other,
       }),
+      ...(p.type === "rope" && { path: readPath(p.path) }),
     });
   }
   // what hangs from nothing cannot be put together
@@ -174,32 +194,74 @@ export function readMachine(text: string): Machine {
   return machine;
 }
 
-/** whether a part is on something it can be on */
-function holds({ parts }: Machine, p: Part) {
-  const on = parts.find((x) => x.id === p.parent);
-  if (p.type === "rod" || p.type === "elastic")
-    // a chain that ends in itself hangs from nothing
-    return on !== undefined && on !== p && canCarry(on) && !loops(parts, p);
-  if (p.type === "slider") return on?.type === "cart";
-  if (p.type === "spring")
-    return (
-      on?.type === "cart" &&
-      (p.other == null ||
-        (p.other !== p.parent &&
-          parts.find((x) => x.id === p.other)?.type === "cart"))
-    );
-  return p.parent === undefined;
+/** the stops of a rope, each with no more than belongs to it */
+function readPath(raw: unknown): RopeStop[] {
+  return (Array.isArray(raw) ? raw.map(record) : []).flatMap((st) => {
+    if (typeof st.id !== "string") return [];
+    return [
+      {
+        id: st.id,
+        ...(finite(st.s) && { s: st.s < 0 ? -1 : 1 }),
+        ...(finite(st.rim) && { rim: st.rim }),
+        ...(finite(st.ox) && { ox: st.ox }),
+        ...(finite(st.oy) && { oy: st.oy }),
+        ...(finite(st.wrap) && { wrap: st.wrap }),
+      },
+    ];
+  });
 }
-const loops = (parts: readonly Part[], p: Part) => {
-  const seen = new Set<string>();
-  for (let at: Part | undefined = p; at; ) {
-    if (seen.has(at.id)) return true;
-    seen.add(at.id);
-    const parent: string | undefined = at.parent;
-    at = parts.find((x) => x.id === parent);
+
+/** whether a part is on something it can be on. What it is on comes before it, so no chain ends in itself */
+function holds({ parts }: Machine, p: Part) {
+  const before = parts.slice(0, parts.indexOf(p));
+  const find = (id?: string | null) => before.find((x) => x.id === id);
+  if (p.type === "rope") {
+    const path = p.path ?? [];
+    return (
+      path.length > 1 &&
+      path.every((st, i) => {
+        const on = find(st.id);
+        return on && canTie(on) && !(i && sameStop(path[i - 1], st));
+      })
+    );
   }
-  return false;
-};
-/** what a rod or a spring can hang from */
+  if (p.parent === undefined)
+    return !["rod", "elastic", "slider", "spring", "idler"].includes(p.type);
+  const on = find(partOf(p.parent));
+  if (!on) return false;
+  const piece = p.parent.slice(on.id.length + 1);
+  switch (p.type) {
+    case "rod":
+    case "elastic":
+      return on.type === "pulley"
+        ? piece === "a" || piece === "b"
+        : !piece && canCarry(on);
+    case "idler":
+      return !piece && (on.type === "anchor" || isBody(on));
+    case "slider":
+      return !piece && isBody(on);
+    case "spring": {
+      const other = find(p.other);
+      return (
+        !piece &&
+        canSpring(on) &&
+        (p.other == null || (p.other !== p.parent && canSpring(other)))
+      );
+    }
+    default:
+      return false;
+  }
+}
+const canSpring = (p?: Part) => p?.type === "cart" && !isGuide(p);
+export const sameStop = (a: RopeStop, b: RopeStop) =>
+  a.id === b.id && a.rim === b.rim && a.ox === b.ox && a.oy === b.oy;
+/** what a rod or a spring can hang from, besides a pulley's blocks */
 export const canCarry = (p: Part) =>
-  p.type === "anchor" || isBody(p) || isBob(p);
+  p.type === "anchor" || p.type === "gears" || isBody(p) || isBob(p);
+/** what a rope can be tied to or run over */
+export const canTie = (p: Part) =>
+  p.type === "anchor" ||
+  p.type === "idler" ||
+  p.type === "ball" ||
+  isBody(p) ||
+  isBob(p);

@@ -70,9 +70,11 @@ export function sendToGraph(calc: Calc, sim: Simulation): string {
       playing: false,
     };
   calc.setState(state, { allowUndo: true });
-  const hits = sim.sys.contacts.length
-    ? " Hits are not in them: there, things go through each other."
-    : "";
+  const hits =
+    sim.sys.contacts.length ||
+    sim.machine.parts.some((p) => p.type === "pulley")
+      ? " Hits are not in them: there, things go through each other."
+      : "";
   return mine
     ? `${rows.list.length} rows are in the folder “Mechanics”. The play button of the ticker, on top of the list, runs them in slow motion.${hits}`
     : `${rows.list.length} rows are in the folder “Mechanics”. Your graph has a ticker of its own, so press the arrow on the last row to go on.${hits}`;

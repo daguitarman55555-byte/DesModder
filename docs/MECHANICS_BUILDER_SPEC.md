@@ -106,9 +106,12 @@ How the reference sheets map onto the tiers:
    - It shows live Euler–Lagrange equations, energy balance and modes, and parts can be dragged.
 1. Panel plugin with the trig-polynomial engine in `src/`, with unit tests against hand-derived equations.
    - **Begun 2026-12-28.** The engine is `src/mechanics`; the mock-up is built from the same files. The plugin is `src/plugins/mechanics-builder`.
-   - In it: pivot, rod and bob, spring and bob, cart, sliding block, spring–damper, ball, ground, with hits and friction between them; six examples; play, reset, undo; dragging; every value of a part; energy books; Lagrange's equations; rows for the graph. A machine is kept in the plugin's settings, not in the saved graph.
-   - Tested by hand-derived equations for the double pendulum, the cart with a pendulum and the elastic pendulum, and live in Desmos.
-   - Still in the mock-up only, to be carried over group by group: motors and circuits, pulleys, gears and ropes, materials and breaking, water, wind and other fields, heat and phases, magnets and charges, bars and joints, robots, sounds, the graphs over time, and the other levels.
+   - In it: pivot, rod and bob, spring and bob, cart, sliding block, spring–damper, ball, ground, and since the second group pulley with blocks, guide pulley, rope and pair of gears, with hits and friction between them; ten examples; play, reset, undo; dragging; every value of a part; energy books; Lagrange's equations; rows for the graph. A machine is kept in the plugin's settings, not in the saved graph.
+   - A pulley's rope is one coordinate until a block lands or the rope goes slack (`src/mechanics/pulley.ts`); from there both blocks fly, tied by a rope that can only pull, until Reset.
+   - A rope laid by hand winds onto a wheel and lifts off it without a jump in its length, and remembers how many turns it has made. Rows for the graph cannot hold such a rope, and the plugin says so.
+   - Not possible yet: a rope tied to a pulley's own block or to a gear.
+   - Tested by hand-derived equations for the double pendulum, the cart with a pendulum, the elastic pendulum, the Atwood machine with a heavy pulley and the gear pair, and live in Desmos.
+   - Still in the mock-up only, to be carried over group by group: motors and circuits, materials and breaking, water, wind and other fields, heat and phases, magnets and charges, bars and joints, robots, sounds, the graphs over time, and the other levels.
 2. Closed loops and multipliers: four-bar linkage, piston, pulleys and ropes.
 3. Contacts, friction and events: impacts, slack ropes, rolling, stick–slip.
 4. Bodies from imported 2D geometry, and inclines and bowls drawn as curves.

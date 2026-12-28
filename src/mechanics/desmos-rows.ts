@@ -429,13 +429,59 @@ export function desmosRows({
   };
   const where = new Map<string, string>();
   const draw: string[] = [];
+  /** a circle round a point that has a name */
+  const ring = (at: string, r: number) =>
+    `\\left(x-${at}.x\\right)^{2}+\\left(y-${at}.y\\right)^{2}=${number(r)}^{2}`;
+  /** the joint of what hangs beside the middle of a body: that place turns with the body */
+  const mount = (p: Part) => {
+    const { ox = 0, oy = 0 } = p.props;
+    const turn = S.frameAngle.get(p.parent ?? "");
+    const at = where.get(p.parent ?? "") ?? spot(p.parent ?? "");
+    if (!turn || !at || !(ox || oy)) return undefined;
+    if (!turn.length) return `${at}+\\left(${number(ox)},${number(oy)}\\right)`;
+    const a = turn.map((i) => named(S.coords[i].q)).join("+");
+    return `${at}+${number(ox)}\\left(\\cos\\left(${a}\\right),\\sin\\left(${a}\\right)\\right)+${number(oy)}\\left(-\\sin\\left(${a}\\right),\\cos\\left(${a}\\right)\\right)`;
+  };
   for (const p of parts) {
     const s = spot(p.id);
     if (!s || p.type === "anchor" || p.props.fixed) continue;
     const name = fresh("P", `${S.number.get(p.id) ?? 0}`);
     where.set(p.id, name);
     draw.push(`${name}=${s}`);
-    const up = where.get(p.parent ?? "") ?? spot(p.parent ?? "");
+    if (p.type === "pulley") {
+      // its rim, and each block on its side of the rope
+      const { R } = p.props;
+      draw.push(ring(name, R));
+      for (const [slot, side] of [
+        ["a", "-"],
+        ["b", "+"],
+      ]) {
+        const block = fresh("P", `${S.number.get(p.id)}${slot}`);
+        where.set(`${p.id}:${slot}`, block);
+        draw.push(
+          `${block}=${spot(`${p.id}:${slot}`)}`,
+          `\\operatorname{polygon}\\left(${name}${side}\\left(${number(R)},0\\right),${block}\\right)`
+        );
+      }
+      continue;
+    }
+    if (p.type === "gears") {
+      // both rims, and a spoke on each, so that they are seen to turn
+      const { r1, r2 } = p.props;
+      const psi = named(S.coords[S.frameAngle.get(p.id)![0]].q);
+      const spoke = (at: string, r: number, angle: string) =>
+        `\\operatorname{polygon}\\left(${at},${at}+${number(r)}\\left(\\cos\\left(${angle}\\right),\\sin\\left(${angle}\\right)\\right)\\right)`;
+      const first = fresh("P", `${S.number.get(p.id)}a`);
+      draw.push(
+        `${first}=${name}-\\left(${number(+(r1 + r2).toPrecision(12))},0\\right)`,
+        ring(name, r2),
+        ring(first, r1),
+        spoke(name, r2, psi),
+        spoke(first, r1, `-\\frac{${number(r2)}}{${number(r1)}}${psi}`)
+      );
+      continue;
+    }
+    const up = mount(p) ?? where.get(p.parent ?? "") ?? spot(p.parent ?? "");
     if ((p.type === "rod" || p.type === "elastic") && up)
       draw.push(`\\operatorname{polygon}\\left(${up},${name}\\right)`);
   }

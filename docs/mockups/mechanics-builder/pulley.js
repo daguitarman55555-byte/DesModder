@@ -9,80 +9,34 @@
  * (contact.ts). Reset, or dragging a block, threads the rope again.
  */
 const groundY = () => parts.find((p) => p.type === "ground")?.props.y;
-/** the shortest rope a block of radius r can hang by: there it meets the rim */
-const nearRim = (R, r) => Math.sqrt((R + r) ** 2 - R * R);
 /** the run s the ground and the rim leave to an ideal pulley */
-function pulleyRange(p) {
-  const { y, R, l1, l2, m1, m2 } = p.props,
-    ra = E.blockSize(m1) / 2,
-    rb = E.blockSize(m2) / 2,
-    G = groundY() ?? -Infinity;
-  return [
-    Math.max(nearRim(R, ra) - l1, G + rb - y + l2), // left up, right down
-    Math.min(l2 - nearRim(R, rb), y - l1 - ra - G),
-  ];
-}
-let pulleyWas = new Map(); // id → speed one step ago
-/** after each step of h: a pulley that must stop being ideal, if there is one */
+const pulleyRange = (p) => E.pulleyRange(p, groundY());
+/**
+ * After each step of h: a pulley that must stop being ideal, if there is one. The law is the engine's
+ * (src/mechanics/pulley.ts), one for this page and for the extension.
+ */
 function pulleyTrip(h) {
-  for (const p of sys.ideal) {
-    const i = p.at,
-      s = q[i],
-      v = w[i],
-      [lo, hi] = p.range,
-      near = 2 * Math.abs(v) * h + 1e-5;
-    const was = pulleyWas.get(p.id);
-    pulleyWas.set(p.id, v);
-    if (env.collide && s >= hi - near && v > 0) return freePulley(p, "hit");
-    if (env.collide && s <= lo + near && v < 0) return freePulley(p, "hit");
-    if (was === undefined) continue;
-    const { m1, m2, Mp, b } = p.part.props,
-      a = (v - was) / h,
-      drag = (Mp / 2) * a + b * v; // T_left − T_right turns the disk
-    let Ta, Tb;
-    if (p.bareA) (Ta = m1 * (g - a)), (Tb = Ta - drag);
-    else if (p.bareB) (Tb = m2 * (g + a)), (Ta = Tb + drag);
-    else continue;
-    p.T = (Ta + Tb) / 2;
-    if (Ta < 0 || Tb < 0) return freePulley(p, "slack");
-  }
-  return false;
+  const free = sys.ideal.step(q, w, h);
+  return free ? freePulley(free) : false;
 }
 /** which pulleys are ideal now, looked up once per rebuild */
 function findIdeal() {
-  pulleyWas.clear();
-  const bare = (id) =>
-    !parts.some((x) => x.parent === id || x.other === id || x.type === "rope");
-  sys.ideal = parts
-    .filter((p) => p.type === "pulley" && !p.loose)
-    .map((p) => ({
-      id: p.id,
-      part: p,
-      at: coordIndex(p.id, "s"),
-      range: pulleyRange(p),
-      bareA: bare(`${p.id}:a`),
-      bareB: bare(`${p.id}:b`),
-      T: 0,
-    }));
+  sys.ideal = new E.PulleyWatch(sys, parts, P, N, groundY(), {
+    g,
+    collide: env.collide,
+  });
 }
 /** the same instant, described by free blocks instead of the run s */
-function freePulley(info, why) {
-  const p = info.part,
-    { x, y, R, l1, l2 } = p.props,
-    s = q[info.at],
-    v = w[info.at];
+function freePulley({ part: p, why, start, loose, axle }) {
   saveState();
-  const set = (slot, qq, ww) => (state[`${p.id}:${slot}`] = { q: qq, w: ww });
-  set("xa", x - R, 0);
-  set("ya", y - l1 - s, -v);
-  set("xb", x + R, 0);
-  set("yb", y - l2 + s, v);
-  set("turn", s / R, v / R);
-  p.loose = {
-    L0: l1 + l2 + Math.PI * R - Math.max(0, info.T) / E.ROPE_K,
-    fa: Math.PI,
-    fb: 0,
-  };
+  for (const slot in start) state[`${p.id}:${slot}`] = start[slot];
+  p.loose = loose;
+  if (p.carried) {
+    // the hand goes on carrying the axle as fast as it did (live-drag.js)
+    p.props.x = axle.x;
+    p.props.y = axle.y;
+    p.going = [axle.vx, axle.vy];
+  }
   swapSystem();
   toast(
     why === "slack"

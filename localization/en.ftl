@@ -404,7 +404,7 @@ audio-lab-desc = Play or capture audio, inspect its live waveform and spectrum, 
 
 ## Mechanics Builder
 mechanics-builder-name = Mechanics Builder
-mechanics-builder-desc = Build machines from pivots, rods, springs, carts and balls on the graph paper. They move by their Lagrange equations, which the panel shows.
+mechanics-builder-desc = Build machines from pivots, rods, springs, carts, balls, pulleys, ropes and gears on the graph paper. They move by their Lagrange equations, which the panel shows.
 
 ## Physics Lab
 physics-lab-name = Physics Lab

@@ -33,6 +33,7 @@ var MechEngine = (() => {
     Matter: () => matter_exports,
     OMEGA: () => OMEGA,
     PARTS: () => PARTS,
+    PulleyWatch: () => PulleyWatch,
     ROPE_K: () => ROPE_K,
     STILL: () => STILL,
     accel: () => accel,
@@ -62,6 +63,7 @@ var MechEngine = (() => {
     hitDamping: () => hitDamping,
     impact: () => impact,
     impulse: () => impulse,
+    keepWound: () => keepWound,
     latex: () => latex,
     modes: () => modes,
     mul: () => mul2,
@@ -70,6 +72,7 @@ var MechEngine = (() => {
     numeric: () => numeric,
     pressed: () => pressed,
     program: () => program,
+    pulleyRange: () => pulleyRange,
     rk4: () => rk4,
     scale: () => scale,
     sin: () => sin,
@@ -4151,6 +4154,13 @@ var MechEngine = (() => {
       .join("+");
     return new Function("q", "w", "z", "p", `return ${code || "0"};`);
   }
+  function keepWound(from, to) {
+    for (const { part, rope } of to.opaque) {
+      const old = from.opaque.find((o) => o.part === part)?.rope;
+      if (!rope || old?.nodes.length !== rope.nodes.length) continue;
+      rope.nodes.forEach((nd, i) => (nd.turn = old.nodes[i].turn));
+    }
+  }
   var geo = (label, def, min) => ({
     label,
     unit: "m",
@@ -4899,7 +4909,7 @@ var MechEngine = (() => {
         },
         c: {
           label: "rope damping",
-          unit: "N\xB7s",
+          unit: "N\xB7s/m",
           sym: (n) => `c_{S${n}}`,
           def: 20,
           min: 0,
@@ -6187,6 +6197,7 @@ var MechEngine = (() => {
           angle: last && st.rim !== void 0 ? phi : -1,
           gamma0: st.rim ?? 0,
           end: last && st.rim !== void 0,
+          ...(st.wrap !== void 0 && { turn: st.wrap, wrap: st.wrap }),
         });
       });
       if (!ok || nodes.length < 2) continue;
@@ -6430,6 +6441,17 @@ var MechEngine = (() => {
         const here = pos.get(b.id);
         for (const o of parts) {
           const f = frames.get(o.id);
+          if (o.type === "idler" && pos.has(o.id))
+            touch(
+              b.id,
+              less(here, pos.get(o.id)),
+              o.props.r + b.r,
+              null,
+              b.m,
+              0.3,
+              0.3,
+              { other: o.id, way: { on: o.id } }
+            );
           if (o.type === "pulley") {
             touch(
               b.id,
@@ -6698,13 +6720,15 @@ var MechEngine = (() => {
         (p2) => p2.type === "rope" && p2.path?.length
       )) {
         const st = rp.path;
-        for (const [end, next] of [
-          [st[0], st[1]],
-          [st[st.length - 1], st[st.length - 2]],
-        ]) {
+        const wheels = parts.filter(
+          (p2) => p2.type === "idler" && st.some((x) => x.id === p2.id)
+        );
+        for (const [end, wheel] of [st[0], st[st.length - 1]].flatMap((end2) =>
+          wheels.map((wheel2) => [end2, wheel2])
+        )) {
           const host = parts.find((p2) => p2.id === end?.id);
-          const wheel = parts.find((p2) => p2.id === next?.id);
-          if (!host || wheel?.type !== "idler" || end.rim !== void 0) continue;
+          if (!host || end.rim !== void 0 || host.type === "ball") continue;
+          if (host === wheel) continue;
           const r =
             end.ox || end.oy
               ? attach(end.id, num(end.ox ?? 0), num(end.oy ?? 0))
@@ -7189,101 +7213,135 @@ var MechEngine = (() => {
   };
   function ropeShape(A2, nodes, draw) {
     const m2 = nodes.length;
-    const TWO_PI = A2.add(A2.c(Math.PI), A2.c(Math.PI));
-    const twoPi = A2 === DA ? mulN(PI, 2) : TWO_PI;
-    const ux = [];
-    const uy = [];
-    const nx = [];
-    const ny = [];
-    let L = A2.c(0);
-    for (let i = 0; i < m2 - 1; i++) {
-      const a2 = nodes[i];
-      const b = nodes[i + 1];
+    const end = nodes[m2 - 1];
+    const twoPi = A2 === DA ? mulN(PI, 2) : A2.c(2 * Math.PI);
+    const tangent = (a2, b) => {
       const dx = A2.sub(b.x, a2.x);
       const dy = A2.sub(b.y, a2.y);
-      const Dl = A2.sqrt(A2.add(A2.mul(dx, dx), A2.mul(dy, dy)));
-      const ex = A2.div(dx, Dl);
-      const ey = A2.div(dy, Dl);
-      const cc = A2.div(A2.c(a2.rho - b.rho), Dl);
-      const h2 = A2.sub(A2.c(1), A2.mul(cc, cc));
+      const far = A2.sqrt(A2.add(A2.mul(dx, dx), A2.mul(dy, dy)));
+      const ex = A2.div(dx, far);
+      const ey = A2.div(dy, far);
+      const c = A2.div(A2.c(a2.rho - b.rho), far);
+      const h2 = A2.sub(A2.c(1), A2.mul(c, c));
       const h = A2.n(h2) > 0 ? A2.sqrt(h2) : A2.c(0);
-      const vx = A2.sub(A2.mul(cc, ex), A2.mul(h, ey));
-      const vy = A2.add(A2.mul(cc, ey), A2.mul(h, ex));
-      nx.push(vx);
-      ny.push(vy);
-      ux.push(vy);
-      uy.push(A2.sub(A2.c(0), vx));
-      L = A2.add(L, A2.mul(Dl, h));
-      if (draw) {
-        const VX = A2.n(vx);
-        const VY = A2.n(vy);
-        draw.segs.push([
-          [A2.n(a2.x) + a2.rho * VX, A2.n(a2.y) + a2.rho * VY],
-          [A2.n(b.x) + b.rho * VX, A2.n(b.y) + b.rho * VY],
-        ]);
-      }
-    }
-    const wrapOf = (s, bin, bout) => {
-      let w = s > 0 ? A2.sub(bin, bout) : A2.sub(bout, bin);
-      const k = Math.floor((A2.n(w) + Math.PI / 4) / (2 * Math.PI));
-      if (k) w = A2.sub(w, A2.mul(A2.c(k), twoPi));
-      return w;
+      const nx = A2.sub(A2.mul(c, ex), A2.mul(h, ey));
+      const ny = A2.add(A2.mul(c, ey), A2.mul(h, ex));
+      return { nx, ny, length: A2.mul(far, h) };
     };
-    for (let i = 1; i < m2 - 1; i++) {
-      const nd = nodes[i];
-      if (!nd.rho) continue;
-      const s = Math.sign(nd.rho);
-      const bin = A2.atan2(ny[i - 1], nx[i - 1]);
-      const bout = A2.atan2(ny[i], nx[i]);
-      const w = wrapOf(s, bin, bout);
+    const wrapOf = (nd, bin, bout) => {
+      const w = nd.rho > 0 ? A2.sub(bin, bout) : A2.sub(bout, bin);
+      const n = A2.n(w);
+      const { turn } = nd.mem;
+      const k =
+        turn === void 0
+          ? Math.floor((n + Math.PI / 2) / (2 * Math.PI))
+          : Math.round((n - turn) / (2 * Math.PI));
+      nd.mem.turn = n - 2 * Math.PI * k;
+      return k ? A2.sub(w, A2.mul(A2.c(k), twoPi)) : w;
+    };
+    const angle2 = (l) => A2.atan2(l.ny, l.nx);
+    const landing = (l) => {
+      const s = A2.c(Math.sign(end.rho));
+      return A2.atan2(A2.mul(s, l.ny), A2.mul(s, l.nx));
+    };
+    const wound = end.gamma !== void 0 && end.rho !== 0;
+    let knot = end;
+    let sg = A2.c(0);
+    let cg = A2.c(0);
+    if (wound) {
+      [sg, cg] = A2.sincos(end.gamma);
+      const R = A2.c(Math.abs(end.rho));
+      knot = {
+        x: A2.add(end.x, A2.mul(R, cg)),
+        y: A2.add(end.y, A2.mul(R, sg)),
+        rho: 0,
+        mem: {},
+      };
+    }
+    const off = nodes.map((nd) => nd.rho !== 0 && (nd.mem.turn ?? 0) < 0);
+    off[0] = false;
+    if (!wound) off[m2 - 1] = false;
+    const left = /* @__PURE__ */ new Set();
+    let on = [];
+    let lines = [];
+    let wraps = [];
+    const at = (i) => (i === m2 - 1 && off[i] ? knot : nodes[i]);
+    for (let again = true; again; ) {
+      again = false;
+      on = nodes.flatMap((_, i) => (off[i] && i < m2 - 1 ? [] : [i]));
+      lines = on.slice(1).map((i, k2) => tangent(at(on[k2]), at(i)));
+      wraps = on.map((i, k2) => {
+        const nd = nodes[i];
+        if (!k2 || !nd.rho || off[i]) return null;
+        if (i < m2 - 1)
+          return wrapOf(nd, angle2(lines[k2 - 1]), angle2(lines[k2]));
+        return wound ? wrapOf(nd, landing(lines[k2 - 1]), end.gamma) : null;
+      });
+      const k = wraps.findIndex((x) => x !== null && A2.n(x) < 0);
+      if (k >= 0) {
+        off[on[k]] = again = true;
+        left.add(on[k]);
+        continue;
+      }
+      for (let i = 1; i < m2 && !again; i++) {
+        if (!off[i] || left.has(i)) continue;
+        const before = at(on.filter((j) => j < i).pop());
+        const into = tangent(before, nodes[i]);
+        const w =
+          i === m2 - 1
+            ? wrapOf(end, landing(into), end.gamma)
+            : wrapOf(
+                nodes[i],
+                angle2(into),
+                angle2(tangent(nodes[i], at(on.find((j) => j > i))))
+              );
+        if (A2.n(w) >= 0) {
+          off[i] = false;
+          left.add(i);
+          again = true;
+        }
+      }
+    }
+    let L = A2.c(0);
+    const gx = nodes.map(() => A2.c(0));
+    const gy = nodes.map(() => A2.c(0));
+    lines.forEach((l, k) => {
+      const [i, j] = [on[k], on[k + 1]];
+      L = A2.add(L, l.length);
+      gx[i] = A2.sub(gx[i], l.ny);
+      gy[i] = A2.add(gy[i], l.nx);
+      gx[j] = A2.add(gx[j], l.ny);
+      gy[j] = A2.sub(gy[j], l.nx);
+      if (!draw) return;
+      const [a2, b] = [at(i), at(j)];
+      const [X, Y] = [A2.n(l.nx), A2.n(l.ny)];
+      draw.segs.push([
+        [A2.n(a2.x) + a2.rho * X, A2.n(a2.y) + a2.rho * Y],
+        [A2.n(b.x) + b.rho * X, A2.n(b.y) + b.rho * Y],
+      ]);
+    });
+    wraps.forEach((w, k) => {
+      if (w === null) return;
+      const nd = nodes[on[k]];
       L = A2.add(L, A2.mul(A2.c(Math.abs(nd.rho)), w));
-      if (draw) {
-        const off = nd.rho > 0 ? 0 : Math.PI;
-        draw.arcs.push({
-          cx: A2.n(nd.x),
-          cy: A2.n(nd.y),
-          r: Math.abs(nd.rho),
-          a0: A2.n(bin) + off,
-          a1: A2.n(bin) + off - s * A2.n(w),
-        });
-      }
-    }
-    const gx = [];
-    const gy = [];
-    for (let i = 0; i < m2; i++) {
-      let x = A2.c(0);
-      let y = A2.c(0);
-      if (i > 0) {
-        x = A2.add(x, ux[i - 1]);
-        y = A2.add(y, uy[i - 1]);
-      }
-      if (i < m2 - 1) {
-        x = A2.sub(x, ux[i]);
-        y = A2.sub(y, uy[i]);
-      }
-      gx.push(x);
-      gy.push(y);
-    }
+      if (!draw) return;
+      const a0 = A2.n(angle2(lines[k - 1])) + (nd.rho > 0 ? 0 : Math.PI);
+      draw.arcs.push({
+        cx: A2.n(nd.x),
+        cy: A2.n(nd.y),
+        r: Math.abs(nd.rho),
+        a0,
+        a1: a0 - Math.sign(nd.rho) * A2.n(w),
+      });
+    });
     let dGamma = A2.c(0);
-    const last = nodes[m2 - 1];
-    if (last.gamma !== void 0 && last.rho) {
-      const s = Math.sign(last.rho);
-      const bin = A2.atan2(
-        A2.mul(A2.c(s), ny[m2 - 2]),
-        A2.mul(A2.c(s), nx[m2 - 2])
-      );
-      const w = wrapOf(s, bin, last.gamma);
-      L = A2.add(L, A2.mul(A2.c(Math.abs(last.rho)), w));
-      dGamma = A2.c(-last.rho);
-      if (draw)
-        draw.arcs.push({
-          cx: A2.n(last.x),
-          cy: A2.n(last.y),
-          r: Math.abs(last.rho),
-          a0: A2.n(bin),
-          a1: A2.n(bin) - s * A2.n(w),
-        });
-    }
+    if (wound)
+      dGamma = off[m2 - 1]
+        ? A2.mul(
+            A2.c(Math.abs(end.rho)),
+            A2.sub(A2.mul(cg, gy[m2 - 1]), A2.mul(sg, gx[m2 - 1]))
+          )
+        : A2.c(-end.rho);
     return { L, gx, gy, dGamma };
   }
   function layout(sys, exprs) {
@@ -7790,6 +7848,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
           x: vals[off + 2 * i],
           y: vals[off + 2 * i + 1],
           rho: nd.rho,
+          mem: nd,
           gamma: nd.end
             ? nd.angle >= 0
               ? A2.add(q[nd.angle], A2.c(nd.gamma0))
@@ -7827,9 +7886,10 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
             r.o.deps.forEach(
               (j, jj) => (Ld = A2.add(Ld, A2.mul(dL[jj], w[j])))
             );
-            const cc = A2.c(r.R.c);
-            Dr = A2.add(Dr, A2.mul(A2.c(0.5), A2.mul(cc, A2.mul(Ld, Ld))));
-            T = A2.add(T, A2.mul(cc, Ld));
+            const el = T;
+            T = A2.add(T, A2.mul(A2.c(r.R.c), Ld));
+            if (A2.n(T) < 0) T = A2.c(0);
+            Dr = A2.add(Dr, A2.mul(A2.c(0.5), A2.mul(A2.sub(T, el), Ld)));
           }
           if (g)
             r.o.deps.forEach((j, jj) => {
@@ -7922,7 +7982,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       ids: [],
       q: new Float64Array(n).fill(NaN),
     };
-    const REST = 1e-3;
+    const REST2 = 1e-3;
     const calm = {
       /** which body, or bodies that hang together, each coordinate is of */
       of: [],
@@ -8063,7 +8123,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
             fast,
             Math.abs(w[i]) * (sys.coords[i].angle ? 0.1 : 1)
           );
-        if (!on.has(b) || met.has(b) || fast > REST) {
+        if (!on.has(b) || met.has(b) || fast > REST2) {
           calm.time.set(b, 0);
           continue;
         }
@@ -8309,6 +8369,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
           ...deps.flatMap((i) => at.map((x) => d(x, sys.coords[i].q))),
         ];
         const h = {
+          on,
           fn: compileMany(sys, exprs, "q,w,p,out", (i) => `out[${i}]`),
           // prettier-ignore
           out: new Float64Array(exprs.length),
@@ -8333,7 +8394,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       }
       return hands;
     };
-    const handle = (q, w, r) => {
+    const handle = (q, w, r, tell) => {
       let power = 0;
       for (const h of hands) {
         const m2 = h.to.length;
@@ -8345,6 +8406,7 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
           h.deps.forEach((i, j) => (v += h.out[m2 * (1 + j) + a2] * w[i]));
           const F2 = h.k * (h.to[a2] - h.out[a2]) * near - h.c * v;
           power += F2 * v;
+          tell?.(h, a2, F2);
           if (r)
             h.deps.forEach((i, j) => (r[i] -= h.out[m2 * (1 + j) + a2] * F2));
         }
@@ -8972,7 +9034,10 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
         Object.assign(pressed, { U, lost });
         return out;
       },
-      loosen: () => mode.fill(void 0),
+      loosen() {
+        mode.fill(void 0);
+        for (const r of ropeList) for (const nd of r.R.nodes) nd.turn = nd.wrap;
+      },
       pushes(q, w) {
         const out = [];
         if (touch.length) {
@@ -9027,6 +9092,12 @@ return (${args})=>{${pieces.map((_, i) => `f${i}(${args});`).join("")}};`
       clock,
       ext,
       hold,
+      grips(q, w) {
+        if (!hands.length) return [];
+        const out = hands.map((h) => ({ on: h.on, F: h.to.map(() => 0) }));
+        handle(q, w, null, (h, a2, F2) => (out[hands.indexOf(h)].F[a2] = F2));
+        return out;
+      },
       setTime,
       quiet,
       smooth,
@@ -9493,6 +9564,35 @@ return true;`
     return J ? radius(J) : NaN;
   }
   function stepsFor(P2, q, w) {
+    const slack = tighten(P2, q, w);
+    const steps = stepsHere(P2, q, w);
+    slack();
+    return steps;
+  }
+  function tighten(P2, q, w) {
+    const undo = [];
+    const ropes = P2.sys.opaque.flatMap((o) => (o.rope ? [o.rope] : []));
+    if (ropes.length)
+      P2.ropes(q, w).forEach(({ length }, i) => {
+        const r = ropes[i];
+        const { L0, EA } = r;
+        if (!(length > 0) || length > L0 + 1e-5) return;
+        r.L0 = length * (1 - 1e-5) - 1e-5;
+        if (!(r.L0 > 0)) r.L0 = L0;
+        else r.EA = (EA * r.L0) / L0;
+        undo.push(() => Object.assign(r, { L0, EA }));
+      });
+    if (P2.sys.winches.length)
+      P2.winches(q, w).forEach(({ slack }, i) => {
+        const { loose } = P2.sys.winches[i];
+        const { L0 } = loose;
+        if (!(slack > 0)) return;
+        loose.L0 = L0 - slack - 1e-5;
+        undo.push(() => (loose.L0 = L0));
+      });
+    return () => undo.forEach((f) => f());
+  }
+  function stepsHere(P2, q, w) {
     P2.quiet.touch = !P2.smooth && P2.touching(q);
     const J = jacobian(P2, q, w);
     const { n } = P2;
@@ -9553,6 +9653,175 @@ return true;`
       });
     }
   }
+
+  // src/mechanics/pulley.ts
+  var nearRim = (R, r) => Math.sqrt((R + r) ** 2 - R * R);
+  function pulleyRange(p, ground, y = p.props.y) {
+    const { R, l1, l2, m1, m2 } = p.props;
+    const ra = blockSize(m1) / 2;
+    const rb = blockSize(m2) / 2;
+    const G = ground ?? -Infinity;
+    return [
+      Math.max(nearRim(R, ra) - l1, G + rb - y + l2),
+      // left up, right down
+      Math.min(l2 - nearRim(R, rb), y - l1 - ra - G),
+    ];
+  }
+  var REST = new Float64Array(0);
+  var PulleyWatch = class {
+    constructor(sys, parts, P2, N, ground, env) {
+      this.sys = sys;
+      this.parts = parts;
+      this.P = P2;
+      this.N = N;
+      this.ground = ground;
+      this.env = env;
+      this.seen = false;
+      const index = (id, slot) =>
+        sys.coords.findIndex((c) => c.part === id && c.slot === slot);
+      this.list = parts
+        .filter((p) => p.type === "pulley" && !p.loose)
+        .map((part) => ({
+          part,
+          at: index(part.id, "s"),
+          carried: part.carried
+            ? [index(part.id, "bx"), index(part.id, "by")]
+            : null,
+          sides: [this.side(part, "a"), this.side(part, "b")],
+          was: 0,
+          T: 0,
+        }));
+    }
+    get any() {
+      return this.list.length > 0;
+    }
+    /** how hard the left and the right side of this pulley's rope pull */
+    tension(id) {
+      return this.list.find((p) => p.part.id === id)?.ends;
+    }
+    /** null where something hangs on it whose pull is not known here */
+    side(p, slot) {
+      const block = `${p.id}:${slot}`;
+      const ids = /* @__PURE__ */ new Set([block]);
+      const m2 = slot === "a" ? p.props.m1 : p.props.m2;
+      const masses = [[m2, block]];
+      let weight = m2 * this.env.g;
+      for (let grew = true; grew; ) {
+        grew = false;
+        for (const x of this.parts) {
+          if (ids.has(x.id) || !ids.has(x.parent ?? "")) continue;
+          const { m: own = 0, mr = 0, beta, mA } = x.props;
+          const plain = x.type === "rod" || x.type === "elastic";
+          if (!plain || beta || mA || x.tank) return null;
+          ids.add(x.id);
+          masses.push([own + mr / 2, x.id], [mr / 2, x.parent]);
+          weight += (own + mr) * this.env.g;
+          grew = true;
+        }
+      }
+      const tied = this.parts.some(
+        (x) =>
+          ids.has(x.other ?? "") || (x.path ?? []).some((st) => ids.has(st.id))
+      );
+      if (tied || this.sys.magnetic.some((x) => ids.has(x.id))) return null;
+      const met =
+        this.sys.air.some((s) => ids.has(s.part)) ||
+        this.sys.contacts.some(
+          (c) => ids.has(c.part) || ids.has(c.other ?? "")
+        );
+      return { ids, masses, weight, met, py: 0, F: 0 };
+    }
+    /** what pushes it up from outside; `pushes` are those of the contacts and the air */
+    pushed(side, pushes, q, w) {
+      let F2 = 0;
+      for (const x of pushes) if (side.ids.has(x.id)) F2 += x.F[1];
+      for (const x of this.P.grips(q, w))
+        if (typeof x.on === "string" && side.ids.has(x.on)) F2 += x.F[1];
+      return F2;
+    }
+    step(q, w, h) {
+      const { P: P2, N } = this;
+      let pushes;
+      let out = null;
+      for (const p of this.list) {
+        const s = q[p.at];
+        const v = w[p.at];
+        const { Mp, b, R, Tc = 0 } = p.part.props;
+        const T = p.sides.map((side) => {
+          if (!side) return void 0;
+          let py = 0;
+          for (const [m2, id] of side.masses)
+            if (m2) py += m2 * N.vel.get(id)[1](q, w, REST, N.p);
+          if (side.met) pushes ??= P2.pushes(q, w);
+          const F2 = this.pushed(side, side.met ? pushes : [], q, w);
+          const pull2 = (py - side.py) / h + side.weight - (F2 + side.F) / 2;
+          const clear =
+            Math.abs(F2 - side.F) <=
+            0.2 * Math.max(Math.abs(F2), Math.abs(side.F)) + 1e-3 * side.weight;
+          side.py = py;
+          side.F = F2;
+          return this.seen && clear ? pull2 : void 0;
+        });
+        const a2 = (v - p.was) / h;
+        p.was = v;
+        const turn = (Mp / 2) * a2 + b * v + (Tc / R) * Math.sign(v);
+        const Ta = T[0] ?? (T[1] === void 0 ? void 0 : T[1] + turn);
+        const Tb = T[1] ?? (T[0] === void 0 ? void 0 : T[0] - turn);
+        if (Ta !== void 0 && Tb !== void 0) {
+          p.T = (Ta + Tb) / 2;
+          p.ends = [Ta, Tb];
+        }
+        if (out) continue;
+        const near = 2 * Math.abs(v) * h + 1e-5;
+        const y = p.carried ? q[p.carried[1]] : p.part.props.y;
+        const [lo, hi] = pulleyRange(p.part, this.ground, y);
+        const hit =
+          this.env.collide &&
+          ((s >= hi - near && v > 0) || (s <= lo + near && v < 0));
+        if (hit) out = this.letGo(p, "hit", q, w);
+        else if (
+          Math.min(Ta ?? 0, Tb ?? 0) <
+          -1e-9 * (1 + p.part.props.m1 + p.part.props.m2)
+        )
+          out = this.letGo(p, "slack", q, w);
+      }
+      this.seen = true;
+      return out;
+    }
+    /** the same instant, told by free blocks instead of the run s */
+    letGo({ part, at, carried, T }, why, q, w) {
+      const { R, l1, l2 } = part.props;
+      const s = q[at];
+      const v = w[at];
+      const axle = carried
+        ? {
+            x: q[carried[0]],
+            y: q[carried[1]],
+            vx: w[carried[0]],
+            vy: w[carried[1]],
+          }
+        : { x: part.props.x, y: part.props.y, vx: 0, vy: 0 };
+      const { x, y, vx, vy } = axle;
+      return {
+        part,
+        why,
+        axle,
+        start: {
+          xa: { q: x - R, w: vx },
+          ya: { q: y - l1 - s, w: vy - v },
+          xb: { q: x + R, w: vx },
+          yb: { q: y - l2 + s, w: vy + v },
+          turn: { q: s / R, w: v / R },
+        },
+        // stretched as far as it pulled just now
+        loose: {
+          L0: l1 + l2 + Math.PI * R - Math.max(0, T) / ROPE_K,
+          fa: Math.PI,
+          fb: 0,
+        },
+      };
+    }
+  };
 
   // src/mechanics/desmos-rows.ts
   function beyondDesmos(S) {
@@ -9924,13 +10193,56 @@ return true;`
     };
     const where = /* @__PURE__ */ new Map();
     const draw = [];
+    const ring = (at, r) =>
+      `\\left(x-${at}.x\\right)^{2}+\\left(y-${at}.y\\right)^{2}=${number(r)}^{2}`;
+    const mount2 = (p) => {
+      const { ox = 0, oy = 0 } = p.props;
+      const turn = S.frameAngle.get(p.parent ?? "");
+      const at = where.get(p.parent ?? "") ?? spot(p.parent ?? "");
+      if (!turn || !at || !(ox || oy)) return void 0;
+      if (!turn.length)
+        return `${at}+\\left(${number(ox)},${number(oy)}\\right)`;
+      const a2 = turn.map((i) => named(S.coords[i].q)).join("+");
+      return `${at}+${number(ox)}\\left(\\cos\\left(${a2}\\right),\\sin\\left(${a2}\\right)\\right)+${number(oy)}\\left(-\\sin\\left(${a2}\\right),\\cos\\left(${a2}\\right)\\right)`;
+    };
     for (const p of parts) {
       const s = spot(p.id);
       if (!s || p.type === "anchor" || p.props.fixed) continue;
       const name = fresh("P", `${S.number.get(p.id) ?? 0}`);
       where.set(p.id, name);
       draw.push(`${name}=${s}`);
-      const up = where.get(p.parent ?? "") ?? spot(p.parent ?? "");
+      if (p.type === "pulley") {
+        const { R } = p.props;
+        draw.push(ring(name, R));
+        for (const [slot, side] of [
+          ["a", "-"],
+          ["b", "+"],
+        ]) {
+          const block = fresh("P", `${S.number.get(p.id)}${slot}`);
+          where.set(`${p.id}:${slot}`, block);
+          draw.push(
+            `${block}=${spot(`${p.id}:${slot}`)}`,
+            `\\operatorname{polygon}\\left(${name}${side}\\left(${number(R)},0\\right),${block}\\right)`
+          );
+        }
+        continue;
+      }
+      if (p.type === "gears") {
+        const { r1, r2 } = p.props;
+        const psi = named(S.coords[S.frameAngle.get(p.id)[0]].q);
+        const spoke = (at, r, angle2) =>
+          `\\operatorname{polygon}\\left(${at},${at}+${number(r)}\\left(\\cos\\left(${angle2}\\right),\\sin\\left(${angle2}\\right)\\right)\\right)`;
+        const first = fresh("P", `${S.number.get(p.id)}a`);
+        draw.push(
+          `${first}=${name}-\\left(${number(+(r1 + r2).toPrecision(12))},0\\right)`,
+          ring(name, r2),
+          ring(first, r1),
+          spoke(name, r2, psi),
+          spoke(first, r1, `-\\frac{${number(r2)}}{${number(r1)}}${psi}`)
+        );
+        continue;
+      }
+      const up = mount2(p) ?? where.get(p.parent ?? "") ?? spot(p.parent ?? "");
       if ((p.type === "rod" || p.type === "elastic") && up)
         draw.push(`\\operatorname{polygon}\\left(${up},${name}\\right)`);
     }

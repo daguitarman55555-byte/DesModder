@@ -5,7 +5,7 @@
 import { DStaticMathquillView } from "#components";
 import { mountToNode, unmountFromNode } from "#DCGView";
 import { PARTS, latex } from "../../mechanics";
-import { SHELF, isBody, type ShelfType } from "./model";
+import { SHELF, isBody, isGuide, type ShelfType } from "./model";
 import { PRESETS } from "./presets";
 import type { Session } from "./Session";
 
@@ -17,6 +17,10 @@ const NAMES: Record<ShelfType, string> = {
   slider: "Sliding block",
   spring: "Spring",
   ball: "Ball",
+  pulley: "Pulley and blocks",
+  idler: "Guide pulley",
+  rope: "Rope",
+  gears: "Pair of gears",
   ground: "Ground",
 };
 /** for parts that are not on the shelf's paper yet: water, bowls */
@@ -237,6 +241,18 @@ export class PanelView {
     if (this.session.playing && sim.pace < 0.97)
       rows.push(["Going at", `${Math.round(100 * sim.pace)} % of its speed`]);
     const { chosen } = this.session;
+    const rope = chosen === null ? undefined : sim.ropes().get(chosen);
+    if (rope)
+      rows.push(
+        ["Pull in the rope", `${rope.tension.toFixed(1)} N`],
+        ["Its length now", `${rope.length.toFixed(3)} m`]
+      );
+    const pull = chosen === null ? undefined : sim.pullOf(chosen);
+    if (pull)
+      rows.push([
+        "Pull in the rope, left and right",
+        pull.map((x) => `${Math.max(0, x).toFixed(1)} N`).join(", "),
+      ]);
     sim.sys.coords.forEach((c, i) => {
       if (c.part !== chosen) return;
       const unit = c.angle ? "rad" : "m";
@@ -268,11 +284,15 @@ export class PanelView {
       if (spec.hidden === true || LATER.has(key)) continue;
       // where on a cart it hangs says nothing for what hangs from a pivot
       const onBody = ["ox", "oy"].includes(key);
-      if (onBody && !isBody(host)) continue;
+      if (onBody && !isBody(host) && host?.type !== "gears") continue;
+      if (isGuide(p) && key !== "w" && key !== "h") continue;
       if (key === "d" && p.other != null) continue;
       if ((key === "ky" || key === "cy") && p.props.dir !== 2) continue;
       const field = this.field(
-        spec.label.replace(/\s*[(:].*$/, "").replace(/\$[^$]*\$/g, ""),
+        spec.label
+          .replace(/\s*[(:].*$/, "")
+          .replace(/\$[^$]*\$/g, "")
+          .replace("the cart", host?.type === "gears" ? "the gear" : "$&"),
         spec.unit,
         () => session.sim.part(p.id)?.props[key] ?? 0,
         (v) =>
@@ -291,11 +311,17 @@ export class PanelView {
       el(
         "h3",
         "",
-        `${NAMES[p.type as ShelfType]}${n === undefined ? "" : ` ${n}`}`
+        `${isGuide(p) ? "Channel" : NAMES[p.type as ShelfType]}${n === undefined ? "" : ` ${n}`}`
       ),
       button("Remove", () => session.remove())
     );
     this.part.replaceChildren(head, fields);
+    if (p.type === "rope") {
+      const fit = button("Make it as long as drawn", () => session.fitRope());
+      const row = el("div", "dsm-mechanics-row");
+      row.append(fit);
+      this.part.append(row);
+    }
     if (rest.childElementCount) this.part.append(more);
   }
 
@@ -371,6 +397,11 @@ export class PanelView {
     const join = (terms: string[]) =>
       terms.filter(Boolean).join("+").replace(/\+-/g, "-") || "0";
 
+    const { sim } = this.session;
+    if (sim.sys.winches.length)
+      say(
+        "A pulley's rope hangs free, so its two blocks move in x and y by themselves. The rope's pull and the touches are not in these equations; Reset brings back the pulley's own."
+      );
     title("Energies");
     this.equations.append(this.tex(`T=${L(sys.T)}`));
     this.equations.append(
