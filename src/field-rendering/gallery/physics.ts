@@ -1,3 +1,4 @@
+import { TEACHING_PHYSICS } from "./physics-teaching";
 /**
  * Physics: the fields of the problems a physics course sets, each written in
  * its own variables — charges, currents, masses, distances — which a preset
@@ -539,7 +540,7 @@ const t = (name: string, value: 0 | 1, label: string): GalleryVariable => ({
   toggle: label,
 });
 
-export const PHYSICS: readonly GalleryPreset[] = [
+const LEGACY_PHYSICS: readonly GalleryPreset[] = [
   {
     id: "charges",
     name: "Electric charges",
@@ -754,4 +755,9 @@ export const PHYSICS: readonly GalleryPreset[] = [
       look: { ...LINES_3D, palette: "starfield", backdrop: "#02030a" },
     },
   },
+];
+
+export const PHYSICS: readonly GalleryPreset[] = [
+  LEGACY_PHYSICS[0],
+  ...TEACHING_PHYSICS,
 ];

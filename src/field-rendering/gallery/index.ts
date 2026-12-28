@@ -52,7 +52,7 @@ export const FIELD_GALLERY: readonly GalleryPreset[] = [
   ...SPACE,
   ...FLUIDS,
   ...CHAOS,
-  ...FIELDS,
+  ...FIELDS.filter((p) => p.id !== "dipole"),
   ...PHYSICS,
 ];
 
