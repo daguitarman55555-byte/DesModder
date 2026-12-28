@@ -100,6 +100,7 @@ import {
   fold as simplifyTree,
   freshName,
   identifiersIn,
+  logBarsForDesmos,
   normsToAbs,
   id,
   numericDerivative,
@@ -1716,7 +1717,9 @@ export default class PhysicsLabSession {
     const factored =
       this.config.derivative.form === "factored" && found.factoredLatex !== "";
     this.plugin.calc.setExpression({
-      latex: factored ? found.factoredLatex : found.resultLatex,
+      latex: logBarsForDesmos(
+        factored ? found.factoredLatex : found.resultLatex
+      ),
       color: "#c74440",
     });
   }
@@ -2233,7 +2236,7 @@ export default class PhysicsLabSession {
     const found = this.integral;
     if (found?.ok !== false || found.series === undefined) return;
     this.plugin.calc.setExpression({
-      latex: found.series.sumLatex,
+      latex: logBarsForDesmos(found.series.sumLatex),
       color: "#388c46",
     });
   }
@@ -2678,7 +2681,7 @@ export default class PhysicsLabSession {
     const found = this.limit;
     if (found?.status !== "value" || !found.finite) return;
     this.plugin.calc.setExpression({
-      latex: found.valueLatex,
+      latex: logBarsForDesmos(found.valueLatex),
       color: "#388c46",
     });
   }
@@ -2704,18 +2707,23 @@ export default class PhysicsLabSession {
     const at = this.readBound(pointLatex);
     if (at === undefined) return;
     const { calc } = this.plugin;
-    calc.setExpression({ latex: `y=${graphed}`, color: "#2d70b3" });
+    calc.setExpression({
+      latex: logBarsForDesmos(`y=${graphed}`),
+      color: "#2d70b3",
+    });
     const point = pointLatex.trim();
     if (found.status === "value") {
       if (at.kind === "infinite" && found.finite) {
         calc.setExpression({
-          latex: `y=${found.valueLatex}`,
+          latex: logBarsForDesmos(`y=${found.valueLatex}`),
           color: "#c74440",
           lineStyle: "DASHED",
         });
       } else if (at.kind === "finite" && found.finite) {
         calc.setExpression({
-          latex: `\\left(${point},${found.valueLatex}\\right)`,
+          latex: logBarsForDesmos(
+            `\\left(${point},${found.valueLatex}\\right)`
+          ),
           color: "#c74440",
           pointStyle: "OPEN",
         });
@@ -2732,7 +2740,7 @@ export default class PhysicsLabSession {
       for (const { valueLatex: value } of found.sides) {
         if (value.includes("\\infty")) continue;
         calc.setExpression({
-          latex: `\\left(${point},${value}\\right)`,
+          latex: logBarsForDesmos(`\\left(${point},${value}\\right)`),
           color: "#c74440",
           pointStyle: "OPEN",
         });

@@ -8,12 +8,13 @@ declare let DSM: Window["DSM"];
  * Γ, Ei and the rest are switched on by whichever plugin uses them
  * (src/symbolic/graphInstall.ts), not by Physics Lab alone: a Vector Tools
  * field can be written in them with Physics Lab off. And the install is
- * counted, so disabling one plugin leaves them working for the other.
+ * counted, so disabling one plugin leaves them working for the other. The
+ * definitions go straight to the evaluator (hiddenDefinitions.ts), so neither
+ * the expression list nor a saved graph ever holds them.
  */
 
 const VECTOR_BUTTON = ".dsm-action-menu .dsm-icon-compass2";
 const GENERATE = ".dsm-vector-tools-generate";
-const FOLDER = "dsm-special-functions";
 
 const pause = async (ms: number) =>
   await new Promise((resolve) => setTimeout(resolve, ms));
@@ -31,12 +32,10 @@ testWithPage(
     await driver.waitForSync();
 
     const read = async () =>
-      await driver.evaluate((folderId: string) => {
+      await driver.evaluate(() => {
         const list = Calc.getState().expressions.list as {
           id: string;
           latex?: string;
-          folderId?: string;
-          secret?: boolean;
         }[];
         const typed = list.find(
           (e) => e.latex?.startsWith("\\Gamma\\left(0") === true
@@ -50,27 +49,29 @@ testWithPage(
         return {
           latex: typed?.latex,
           value: analysis?.evaluation?.value,
-          folder: list.find((e) => e.id === folderId)?.secret,
-          definitions: list.filter((e) => e.folderId === folderId).length,
+          // Γ(x) = … or any other definition of ours that leaked into a row.
+          leaked: list.filter(
+            (e) =>
+              e.id.startsWith("dsm-s") ||
+              /^\\(Gamma|operatorname\{(Ei|erf|Li)\}).*=/.test(e.latex ?? "")
+          ).length,
         };
-      }, FOLDER);
+      });
 
     const typed = await read();
     expect(typed.latex).toBe(String.raw`\Gamma\left(0.5\right)`);
     expect(typed.value).toBeCloseTo(Math.sqrt(Math.PI), 10);
-    expect(typed.folder).toBe(true);
-    expect(typed.definitions).toBeGreaterThanOrEqual(20);
+    expect(typed.leaked).toBe(0);
 
     // Generating a field rebuilds the whole list through setState; the
-    // locked folder and its definitions must come through it.
+    // hidden definitions must still be there afterwards, and still hidden.
     await driver.click(VECTOR_BUTTON);
     await driver.click(GENERATE);
     await driver.waitForSync();
     await pause(800);
     const afterField = await read();
     expect(afterField.value).toBeCloseTo(Math.sqrt(Math.PI), 10);
-    expect(afterField.folder).toBe(true);
-    expect(afterField.definitions).toBe(typed.definitions);
+    expect(afterField.leaked).toBe(0);
 
     // Physics Lab on and off again: Vector Tools still holds the names, so
     // Ei typed by hand is still one name.

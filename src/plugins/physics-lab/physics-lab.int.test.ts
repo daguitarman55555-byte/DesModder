@@ -1265,16 +1265,57 @@ testWithPage(
     await driver.assertSelectorEventually(INTEGRAL);
     expect(await note()).toContain("not checked");
 
-    // And the check samples one side of zero on purpose. This is the standard
-    // answer, and it differentiates to the integrand for x > 1 and to minus it
-    // for x < -1 — a question about which branch it is on rather than about
-    // whether it is right. Sampling both signs would hide it as wrong.
+    // arcsec|x| is right on both sides of the gap, where arccos(1/x) is minus
+    // the answer for x < -1.
     await openIntegralTab(driver, "\\frac{1}{x\\sqrt{x^{2}-1}}");
     await driver.assertSelectorEventually(INTEGRAL);
     expect(
       await driver.$eval(INTEGRAL, (el) => el.getAttribute("data-latex") ?? "")
-    ).toBe("\\operatorname{arccos}\\left(\\frac{1}{x}\\right)+C");
+    ).toBe("\\operatorname{arcsec}\\left|x\\right|+C");
     expect(await note()).toContain("differentiates back");
+
+    // Desmos refuses a function whose argument is in bars alone, so the row
+    // the button adds needs parentheses the panel does not show. Checked on
+    // the row itself, on both sides of zero.
+    for (const [integrand, name, at] of [
+      ["\\frac{1}{x\\sqrt{x^{2}-1}}", "arcsec", 1.7],
+      ["\\frac{1}{x}", "ln", 2],
+    ] as const) {
+      await openIntegralTab(driver, integrand);
+      await driver.assertSelectorEventually(INTEGRAL);
+      await driver.click(ADD_INTEGRAL);
+      await driver.waitForSync();
+      const row = (await driver.getState()).expressions.list
+        .flatMap((item) =>
+          item.type === "expression" ? [item.latex ?? ""] : []
+        )
+        .find((latex) =>
+          new RegExp(`^\\\\(operatorname\\{)?${name}`).test(latex)
+        );
+      expect(row).toBeDefined();
+      await driver.evaluate(
+        (curve: string, slope: string) => {
+          Calc.setExpression({
+            id: "A",
+            latex: `A_{d}\\left(x\\right)=${curve}`,
+          });
+          Calc.setExpression({
+            id: "I",
+            latex: `I_{n}\\left(x\\right)=${slope}`,
+          });
+        },
+        row!.replace(/\+C(_\{\d+\})?$/, ""),
+        integrand
+      );
+      await driver.waitForSync();
+      for (const x of [at, -at])
+        expect(
+          await desmosValue(
+            driver,
+            `A_{d}'\\left(${x}\\right)-I_{n}\\left(${x}\\right)`
+          )
+        ).toBeCloseTo(0, 6);
+    }
 
     await driver.setBlank();
     await driver.disablePlugin("physics-lab");
@@ -1825,7 +1866,7 @@ testWithPage(
 );
 
 testWithPage(
-  "special functions typed letter by letter work, and their definitions stay locked away",
+  "special functions typed letter by letter work, and their definitions stay out of the graph",
   async (driver) => {
     await driver.enablePlugin("physics-lab");
     await driver.setBlank();
@@ -1863,16 +1904,7 @@ testWithPage(
         id: string;
         type: string;
         latex?: string;
-        folderId?: string;
-        secret?: boolean;
-        readonly?: boolean;
-        hidden?: boolean;
-        collapsed?: boolean;
       }[];
-      const folder = list.find((e) => e.id === "dsm-special-functions");
-      const definitions = list.filter(
-        (e) => e.folderId === "dsm-special-functions"
-      );
       const typed = list.find(
         (e) => e.latex === String.raw`\Gamma\left(0.5\right)`
       )!;
@@ -1883,13 +1915,9 @@ testWithPage(
         >
       )[typed.id];
       return {
-        folderFirst: list[0]?.id === "dsm-special-functions",
-        folder: folder && {
-          secret: folder.secret,
-          collapsed: folder.collapsed,
-        },
-        definitions: definitions.length,
-        allLocked: definitions.every((d) => d.secret && d.readonly && d.hidden),
+        // What is saved: the typed line, and none of the definitions.
+        rows: list.flatMap((e) => (e.latex ? [e.latex] : [])),
+        folders: list.filter((e) => e.type === "folder").length,
         value: analysis?.evaluation?.value,
         error: analysis?.isError,
         // Only the typed line and the blank one after it are listed.
@@ -1898,10 +1926,8 @@ testWithPage(
         ).length,
       };
     });
-    expect(after.folderFirst).toBe(true);
-    expect(after.folder).toEqual({ secret: true, collapsed: true });
-    expect(after.definitions).toBeGreaterThanOrEqual(20);
-    expect(after.allLocked).toBe(true);
+    expect(after.rows).toEqual([String.raw`\Gamma\left(0.5\right)`]);
+    expect(after.folders).toBe(0);
     expect(after.error).toBeFalsy();
     expect(after.value).toBeCloseTo(Math.sqrt(Math.PI), 10);
     expect(after.listed).toBe(1);

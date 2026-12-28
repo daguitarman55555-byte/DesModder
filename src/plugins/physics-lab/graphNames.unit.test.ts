@@ -88,4 +88,19 @@ describe("placeAnswer", () => {
       "y=\\operatorname{Ci}\\left(x\\right)+\\tan x+C_{1}",
     ]);
   });
+
+  test("a function on bars gets the parentheses Desmos asks for", () => {
+    const row = String.raw`\ln\left(\left|x\right|\right)+C`;
+    const shown = String.raw`\ln\left|x\right|+C`;
+    expect(placeAnswer([shown], []).items).toEqual([row]);
+    expect(placeAnswer([row], []).items).toEqual([row]);
+  });
+
+  test("a definition added before, with its parentheses, is not added twice", () => {
+    const shown = String.raw`k=\ln\left|a\right|`;
+    const row = String.raw`k=\ln\left(\left|a\right|\right)`;
+    const placed = placeAnswer(["y=kx"], [row], { definitions: [shown] });
+    expect(placed.definitions).toEqual([]);
+    expect(placed.items).toEqual(["y=kx"]);
+  });
 });

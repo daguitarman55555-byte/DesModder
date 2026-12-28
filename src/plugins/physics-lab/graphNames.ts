@@ -14,6 +14,9 @@
  * Definitions are the other half: a definition already in the graph, letter
  * for letter, is not added twice; one whose name the graph already uses for
  * something else is renamed rather than overwriting it.
+ *
+ * Every line also leaves here as Desmos accepts it: the panel shows ln|x|,
+ * which Desmos refuses in a row without parentheses.
  */
 import {
   canonicalIdentifier,
@@ -21,6 +24,7 @@ import {
   identifierNames,
   renameIdentifier,
 } from "../../field-rendering/identifiers";
+import { logBarsForDesmos } from "../../symbolic/latex";
 
 /**
  * The constants the engine introduces: C, and K or D when the integrand
@@ -121,7 +125,9 @@ export function placeAnswer(
 
   const definitions: string[] = [];
   const existingSet = new Set(existing.map((latex) => latex.trim()));
-  for (const definition of options.definitions ?? []) {
+  for (const shown of options.definitions ?? []) {
+    // As a row holds it, so one added before is recognised.
+    const definition = logBarsForDesmos(shown);
     if (existingSet.has(definition.trim())) continue;
     const name = definedName(definition);
     if (name === undefined) {
@@ -144,7 +150,7 @@ export function placeAnswer(
   }
 
   const apply = (latex: string) => {
-    let out = latex;
+    let out = logBarsForDesmos(latex);
     for (const [from, to] of renamed) out = rename(out, from, to);
     return out;
   };
