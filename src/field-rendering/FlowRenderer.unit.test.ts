@@ -1,6 +1,7 @@
 import { fakeCanvas, fakeGL } from "./glTestDouble";
 import {
   DEFAULT_FLOW_OPTIONS,
+  denseInk,
   FlowRenderer,
   hexToUnitRGB,
   particleCapacityFor,
@@ -259,4 +260,13 @@ it("links one program for a new field, since drawing reads no field", () => {
   renderer.setField({ kind: "components", p: "p.y", q: "p.x" });
   expect(gl.counts.linkProgram).toBe(before + 1);
   renderer.destroy();
+});
+
+it("a crowd puts down less ink the larger it is, and up to a point none less", () => {
+  expect(denseInk(400_000, 400_000, 100_000)).toBe(1);
+  // No jump where it starts.
+  expect(denseInk(400_001, 400_000, 100_000)).toBeCloseTo(1, 4);
+  const ink = (n: number) => n * denseInk(n, 400_000, 100_000);
+  expect(ink(1_000_000)).toBeCloseTo(160_000, 3);
+  expect(ink(4_000_000)).toBeCloseTo(100_000, 3);
 });

@@ -4,6 +4,8 @@
 //   node scripts/perf/flow-passes.mjs                  # the working tree
 //   node scripts/perf/flow-passes.mjs HEAD .           # a commit against it
 //   node scripts/perf/flow-passes.mjs HEAD C:/a/tree . # any other checkout
+//   --million: a million particles and up. --best: the fastest sample of each
+//   rather than the median, for when something else is using the GPU.
 //   --quick: only 100,000 particles in 2D.   --json=FILE: raw numbers.
 // Prints the median nanoseconds of GPU time per pass, and per particle. Every
 // query covers many repeats of a pass, since Chrome rounds timers.
@@ -17,6 +19,8 @@ import path from "path";
 
 const args = process.argv.slice(2);
 const quick = args.includes("--quick");
+const million = args.includes("--million");
+const best = args.includes("--best");
 const jsonFile = args.find((a) => a.startsWith("--json="))?.slice(7);
 const versions = args.filter((a) => !a.startsWith("--"));
 if (versions.length === 0) versions.push(".");
@@ -61,12 +65,14 @@ async function bundle(version) {
 }
 
 /** Runs in the page. */
-async function measure({ counts, passesOf }) {
+async function measure({ counts, passesOf, best, only }) {
   const { FlowRenderer, DEFAULT_FLOW_OPTIONS } = window.bench;
   // The same particles in every version.
   let s = 1;
   Math.random = () => (s = (s * 16807) % 2147483647) / 2147483647;
-  const median = (a) => a.sort((x, y) => x - y)[a.length >> 1];
+  const median = (a) => a.sort((x, y) => x - y)[best ? 0 : a.length >> 1];
+  // Queries short enough to fit between another program's turns.
+  const share = best ? 10 : 1;
   const charges = Array.from({ length: 60 }, (_, i) => {
     const x = (6 * Math.cos(i * 2.4)).toFixed(3);
     const y = (4 * Math.sin(i * 1.7)).toFixed(3);
@@ -108,6 +114,7 @@ async function measure({ counts, passesOf }) {
   const rows = [];
   const pictures = {};
   for (const [name, field] of Object.entries(fields)) {
+    if (only !== undefined && !only.includes(name)) continue;
     for (const particleCount of counts) {
       const canvas = document.createElement("canvas");
       canvas.style.cssText = "position:absolute;width:1920px;height:1080px";
@@ -123,6 +130,7 @@ async function measure({ counts, passesOf }) {
       r.setField(field);
       gl.finish();
       const compile = performance.now() - compiling;
+      r.needsInit = false;
       s = 1;
       // The same start whatever a version draws random numbers for.
       const side = r.particleResolution;
@@ -179,11 +187,13 @@ async function measure({ counts, passesOf }) {
       }
       // Long enough for the GPU to leave its idle clock.
       const until = performance.now() + 700;
-      while (performance.now() < until) await timed(50, () => r.frame());
+      while (performance.now() < until)
+        await timed(50 / share, () => r.frame());
       const ns = {};
       for (const pass of passesOf) {
         const out = [];
-        for (let i = 0; i < 15; i++) out.push(await timed(40, () => r[pass]()));
+        for (let i = 0; i < (best ? 60 : 15); i++)
+          out.push(await timed(40 / share, () => r[pass]()));
         ns[pass] = median(out);
       }
       const cpu = [];
@@ -203,9 +213,11 @@ async function measure({ counts, passesOf }) {
 }
 
 /** Runs in the page: the 3D flow, whole and with its step alone. */
-async function measure3D() {
+async function measure3D({ counts, best }) {
   const { Flow3DRenderer, DEFAULT_FLOW_3D_OPTIONS, cameras } = window.bench;
-  const median = (a) => a.sort((x, y) => x - y)[a.length >> 1];
+  const median = (a) => a.sort((x, y) => x - y)[best ? 0 : a.length >> 1];
+  // Queries short enough to fit between another program's turns.
+  const share = best ? 10 : 1;
   const { camera, screen } = cameras.DRAWN_FRAMES.perspective.redrawResult;
   const view = {
     world: camera.worldMatrixWorld,
@@ -229,7 +241,7 @@ async function measure3D() {
   const pictures = {};
   const real = performance.now.bind(performance);
   const rows = [];
-  for (const particles of [16000, 40000, 100000, 200000]) {
+  for (const particles of counts) {
     const canvas = document.createElement("canvas");
     document.body.append(canvas);
     const r = new Flow3DRenderer(canvas);
@@ -286,11 +298,12 @@ async function measure3D() {
         pictures[`3D ${name}`] = btoa(bin);
       }
     const until = real() + 400;
-    while (real() < until) await timed(20, runs.still);
+    while (real() < until) await timed(20 / share, runs.still);
     const ns = {};
     for (const [name, run] of Object.entries(runs)) {
       const out = [];
-      for (let i = 0; i < 11; i++) out.push(await timed(20, run));
+      for (let i = 0; i < (best ? 60 : 11); i++)
+        out.push(await timed(20 / share, run));
       ns[name] = median(out);
     }
     rows.push({ field: "Lorenz 3D", particles: r.last.particles, ns });
@@ -335,8 +348,14 @@ try {
         })
       );
     const got = await page.evaluate(measure, {
-      counts: quick ? [100000] : [16000, 100000, 400000],
+      counts: million
+        ? [1000000, 4000000]
+        : quick
+          ? [100000]
+          : [16000, 100000, 400000],
       passesOf,
+      best,
+      only: million ? ["waves", "ten charges"] : undefined,
     });
     results[version] = got.rows;
     console.log(
@@ -355,8 +374,15 @@ try {
         `cpu ${Math.round(ns.cpu)}`.padStart(12),
         `new field ${compile.toFixed(0)} ms`.padStart(18)
       );
-    const { rows: rows3D, pictures: pictures3D } =
-      await page.evaluate(measure3D);
+    const { rows: rows3D, pictures: pictures3D } = await page.evaluate(
+      measure3D,
+      {
+        counts: million
+          ? [200000, 1000000, 2000000]
+          : [16000, 40000, 100000, 200000],
+        best,
+      }
+    );
     Object.assign(got.pictures, pictures3D);
     results[version].push(...rows3D);
     for (const { field, particles, ns } of rows3D)

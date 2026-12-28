@@ -34,6 +34,7 @@ import type {
   ArrowShape3D,
   ScaleRule3D,
 } from "../../field-rendering/Arrow3DRenderer";
+import { MAX_FLOW_PARTICLES_3D } from "../../field-rendering/Flow3DRenderer";
 import type { Cutaway3D, Placement3D } from "../../field-rendering/glsl3d";
 export type {
   VectorLengthMode,
@@ -278,7 +279,7 @@ export interface FlowConfig {
 }
 
 export const FLOW_PARTICLE_MINIMUM = 500;
-export const FLOW_PARTICLE_MAXIMUM = 400_000;
+export const FLOW_PARTICLE_MAXIMUM = 4_000_000;
 /** Above this, a mid-range GPU starts dropping frames on a large viewport. */
 export const FLOW_PARTICLE_HEAVY = 120_000;
 
@@ -453,8 +454,8 @@ export type Look3D = "arrows" | "cloud";
  */
 export type FlowLook3D = "particles" | "traced";
 
-/** How many particles, or traced lines, the 3D flow may draw at most. */
-export const MAX_FLOW_COUNT_3D = 200_000;
+/** How many traced lines the 3D flow may draw at most. */
+export const MAX_FLOW_LINES_3D = 200_000;
 export type Occlusion3D = "hide" | "fade" | "over";
 
 /** Auto's arrow length, as a multiple of the spacing; see the plan's §5. */
@@ -1644,7 +1645,7 @@ function normalizeSpace3D(
         ? turn
         : fallback.cutTurn,
     linesAuto: flag("linesAuto"),
-    lines: Math.round(num("lines", 1, MAX_FLOW_COUNT_3D)),
+    lines: Math.round(num("lines", 1, MAX_FLOW_LINES_3D)),
     lineLength: num("lineLength", 0.02, 4),
     lineOpacity: num("lineOpacity", 0.01, 1),
     animate: flag("animate"),
@@ -1658,7 +1659,7 @@ function normalizeSpace3D(
     cloudByDirection: flag("cloudByDirection"),
     flowLook: oneOf("flowLook", ["particles", "traced"]),
     particlesAuto: flag("particlesAuto"),
-    particles: Math.round(num("particles", 1, MAX_FLOW_COUNT_3D)),
+    particles: Math.round(num("particles", 1, MAX_FLOW_PARTICLES_3D)),
     particleSpeed: num("particleSpeed", 0.01, 5),
     particleNormalize: flag("particleNormalize"),
     particleTrail: Math.round(num("particleTrail", 2, 64)),

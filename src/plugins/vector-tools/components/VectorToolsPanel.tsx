@@ -50,7 +50,6 @@ import {
   Occlusion3D,
   Space3DConfig,
   type FlowLook3D,
-  MAX_FLOW_COUNT_3D,
   savedFields,
   type FlowQuality,
 } from "../model";
@@ -67,6 +66,7 @@ import {
   paletteCSSGradient,
   type ColorAdjust,
 } from "../../../field-rendering/palettes";
+import { MAX_FLOW_PARTICLES_3D } from "../../../field-rendering/Flow3DRenderer";
 import {
   CLOSURE_REYNOLDS,
   MEASUREMENT_CELLS,
@@ -1713,7 +1713,7 @@ function flow3dTab(vectorTools: VectorTools, config: ConfigGetter) {
             <div class="dsm-vector-tools-number-grid">
               {numberControl(
                 "dsm-vector-tools-3d-particles",
-                "Particles (up to 200,000)",
+                `Particles (up to ${MAX_FLOW_PARTICLES_3D.toLocaleString()})`,
                 () =>
                   s().particlesAuto
                     ? (particleCount() ?? s().particles)
@@ -1721,7 +1721,7 @@ function flow3dTab(vectorTools: VectorTools, config: ConfigGetter) {
                 (v) =>
                   set(
                     "particles",
-                    Math.min(MAX_FLOW_COUNT_3D, Math.max(1, Math.round(v)))
+                    Math.min(MAX_FLOW_PARTICLES_3D, Math.max(1, Math.round(v)))
                   ),
                 () => s().particlesAuto
               )}

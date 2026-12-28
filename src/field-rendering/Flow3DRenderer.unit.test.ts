@@ -5,6 +5,7 @@ import {
   DEFAULT_FLOW_3D_OPTIONS,
   Flow3DRenderer,
   MAX_FLOW_PARTICLES_3D,
+  trailSpacing,
 } from "./Flow3DRenderer";
 import { fakeCanvas, fakeGL } from "./glTestDouble";
 
@@ -42,7 +43,7 @@ describe("the 3D flow", () => {
     expect(autoFlowParticles3D(5000)).toBe(40_000);
   });
 
-  test("draws one trail and one head per particle, and never more than 200,000", () => {
+  test("draws one trail and one head per particle, and never more than the most there is storage for", () => {
     const gl = fakeGL();
     const renderer = new Flow3DRenderer(fakeCanvas(gl));
     renderer.setField(swirl);
@@ -56,7 +57,7 @@ describe("the 3D flow", () => {
     expect(gl.counts.instancesDrawn).toBe(5000);
     // 5,000 heads, and the colour scale's 1,000-sample measurement.
     expect(gl.counts.pointsDrawn).toBe(5000 + 1000);
-    renderer.setOptions({ ...DEFAULT_FLOW_3D_OPTIONS, particles: 999_999 });
+    renderer.setOptions({ ...DEFAULT_FLOW_3D_OPTIONS, particles: 9_999_999 });
     renderer.draw(flat, box);
     expect(renderer.last?.particles).toBe(MAX_FLOW_PARTICLES_3D);
   });
@@ -134,6 +135,83 @@ describe("the 3D flow", () => {
     });
     renderer.draw(flat, box);
     expect(gl.counts.createTexture).toBeGreaterThan(textures);
+  });
+});
+
+describe("a million particles", () => {
+  /** Every texture's bytes, from the storage calls the renderer makes. */
+  function bytesOf(particles: number) {
+    let bytes = 0;
+    const gl = fakeGL();
+    const size = (format: number) => (format === gl.RGBA32F ? 16 : 8);
+    const spied = new Proxy(gl, {
+      get(target, name) {
+        if (name === "texStorage2D")
+          return (_t: number, _l: number, f: number, w: number, h: number) =>
+            (bytes += size(f) * w * h);
+        if (name === "texStorage3D")
+          return (...a: number[]) => (bytes += size(a[2]) * a[3] * a[4] * a[5]);
+        return target[name as string];
+      },
+    });
+    const renderer = new Flow3DRenderer(fakeCanvas(spied));
+    renderer.setField(swirl);
+    renderer.setOptions({ ...DEFAULT_FLOW_3D_OPTIONS, particles, margin: 0 });
+    renderer.draw(flat, box);
+    return bytes;
+  }
+
+  test("keeps every fourth step of a trail, so two million fit in 400 MB", () => {
+    expect(trailSpacing(200_000)).toBe(1);
+    expect(trailSpacing(1_000_000)).toBe(4);
+    expect(bytesOf(1_000_000)).toBeLessThan(200e6);
+    expect(bytesOf(MAX_FLOW_PARTICLES_3D)).toBeLessThan(400e6);
+  });
+
+  test("moves only the rows with particles in them", () => {
+    const gl = fakeGL();
+    const renderer = new Flow3DRenderer(fakeCanvas(gl));
+    renderer.setField(swirl);
+    renderer.setOptions({
+      ...DEFAULT_FLOW_3D_OPTIONS,
+      particles: 600_000,
+      margin: 0,
+    });
+    renderer.draw(flat, box);
+    // 1024 across, so 586 rows of the 1024 allocated.
+    expect(gl.counts.viewports).toContainEqual([0, 0, 1024, 586]);
+  });
+});
+
+describe("turning the view", () => {
+  test("draws a quarter of each trail's points, then all once it settles", () => {
+    const strips: number[] = [];
+    const gl = fakeGL();
+    const spied = new Proxy(gl, {
+      get: (target, name) =>
+        name === "drawArraysInstanced"
+          ? (_mode: number, _first: number, vertices: number) =>
+              strips.push(vertices)
+          : target[name as string],
+    });
+    const renderer = new Flow3DRenderer(fakeCanvas(spied));
+    renderer.setField(swirl);
+    renderer.setOptions({ ...DEFAULT_FLOW_3D_OPTIONS, particles: 1000 });
+    let now = 1000;
+    jest.spyOn(performance, "now").mockImplementation(() => now);
+    const draw = (camera: Camera3D) => {
+      now += 16;
+      renderer.draw(camera, box);
+    };
+    draw(flat);
+    expect(strips).toEqual([25]);
+    const turned = { ...flat, view: [...identity] };
+    turned.view[12] = 0.1;
+    draw(turned);
+    expect(strips).toEqual([25, 7]);
+    for (let i = 0; i < 20; i++) draw(turned);
+    // Once, and not again: a still view only adds to its picture.
+    expect(strips).toEqual([25, 7, 25]);
   });
 });
 

@@ -31,7 +31,7 @@ import {
   type Field3D,
 } from "./field3d";
 import { FieldScale3D, type ScaleRule3D } from "./FieldScale3D";
-import { FlowRendererError } from "./FlowRenderer";
+import { denseInk, FlowRendererError } from "./FlowRenderer";
 import {
   CLIP_GLSL,
   CUT_GLSL,
@@ -122,6 +122,12 @@ export interface Flow3DOptions {
    */
   trailStride: number;
   /**
+   * The same while the view is being turned, when every trail is drawn whole
+   * each frame and no eye can follow one: a quarter of the usual points, which
+   * Rafael chose from a side-by-side (2026-12-27).
+   */
+  turningStride: number;
+  /**
    * While the view is still, keep the trails as a picture that fades a
    * little each step and add only each particle's newest segment, instead of
    * drawing every trail whole each frame; any change of view redraws them
@@ -137,7 +143,8 @@ export interface Flow3DOptions {
   margin: number;
 }
 
-export const MAX_FLOW_PARTICLES_3D = 200_000;
+/** What the largest storage holds, about 350 MB of it with trails. */
+export const MAX_FLOW_PARTICLES_3D = 2_000_000;
 const MAX_FLOW_TRAIL_3D = 64;
 
 export const DEFAULT_FLOW_3D_OPTIONS: Flow3DOptions = {
@@ -167,9 +174,34 @@ export const DEFAULT_FLOW_3D_OPTIONS: Flow3DOptions = {
   horizon: 0.45,
   beaming: true,
   trailStride: 2,
+  turningStride: 8,
   incremental: true,
   margin: 0.08,
 };
+
+/**
+ * Up to here each particle is drawn at the opacity asked for, head and all.
+ * Past it the flow is dense: see `denseInk`.
+ */
+const DENSE_FLOW_3D = 200_000;
+/** The count whose light a very dense flow is held to. */
+const DENSE_LIGHT_3D = 50_000;
+
+/**
+ * How many steps apart a trail's stored points are. Every step is 384 bytes a
+ * particle at 48 steps, 800 MB at two million; every fourth is a quarter of
+ * that. The newest point is always the particle's own place (see `step`), so
+ * a sparse trail still ends exactly at its particle.
+ */
+export function trailSpacing(particles: number) {
+  return particles <= 320_000 ? 1 : 4;
+}
+
+/** Steps kept in full beside a sparse trail, for the still view's segments. */
+const RECENT_STEPS = 4;
+
+/** Still steps before a turned view's trails are drawn in full again. */
+const SETTLE_STEPS = 8;
 
 /**
  * Where particles live: the box and a margin past each face. A particle is
@@ -254,8 +286,7 @@ function stepFragment(field: Field3D) {
 precision highp float;
 precision highp int;
 uniform highp sampler2D u_state;
-uniform int u_init;
-uniform int u_count;
+uniform int u_fresh;
 uniform float u_frame;
 uniform float u_dt;
 uniform float u_speed;
@@ -271,6 +302,7 @@ uniform highp sampler2D u_pool;
 uniform int u_pooled;
 layout(location = 0) out vec4 o_state;
 layout(location = 1) out vec4 o_trail;
+layout(location = 2) out vec4 o_recent;
 ${field3dFunctions(field)}
 ${HASH_GLSL}
 ${CLIP_GLSL}
@@ -319,7 +351,8 @@ void main() {
   // lifetimes are spread out — the flow never blinks as one generation ends
   // — and their mean is the lifetime in seconds at any frame rate. r is new
   // every step, because the seed is.
-  bool respawn = u_init == 1 || r.x < u_dt / max(u_lifetime, 1.0e-3);
+  // From u_fresh on, particles this flow has not had yet.
+  bool respawn = id >= u_fresh || r.x < u_dt / max(u_lifetime, 1.0e-3);
   // The field's strength where the particle ends this step, for its trail's
   // colour: measured once, and used by the sink test too.
   float here = 0.0;
@@ -348,11 +381,11 @@ void main() {
     s = vec4(born, vtOutsideSpawn(born) ? -1.0e9 : u_frame);
     here = length(vtField(born));
   }
-  if (id >= u_count) s.w = -1.0e9;
   o_state = s;
   // Coloured by the field's tint, the trail carries that instead of the
   // strength: the draw has no field functions, only what each point stored.
   o_trail = vec4(s.xyz, u_tinted == 1 ? vtTint(s.xyz) : here);
+  o_recent = o_trail;
 }
 `;
 }
@@ -542,6 +575,10 @@ precision highp float;
 precision highp int;
 ${DRAW_UNIFORMS}
 uniform int u_perTrail;
+// Steps between stored points, and from the newest to the one before it.
+uniform int u_every;
+uniform int u_phase;
+uniform float u_fadeSteps;
 out vec4 v_color;
 out vec3 v_view;
 out vec3 v_math;
@@ -549,6 +586,9 @@ out float v_fog;
 ${PALETTE_GLSL}
 ${DRAW_COLOR}
 ${LENS_GLSL}
+int vtStepsBack(int back) {
+  return back == 0 ? 0 : u_phase + (back - 1) * u_every;
+}
 vec4 vtTrailAt(ivec2 q, int back) {
   int layer = (u_newest - back + u_layers * 4) % u_layers;
   return texelFetch(u_trail, ivec3(q, layer), 0);
@@ -565,8 +605,9 @@ void main() {
   // collapse them onto its oldest real point, invisibly, so the strip has no
   // segment jumping from where it died to where it was reborn — and, being
   // zero length, no fragments either.
-  bool real = back <= age && s.w > -1.0e8;
-  vec4 t = vtTrailAt(q, real ? back : max(min(age, u_layers - 1), 0));
+  bool real = vtStepsBack(back) <= age && s.w > -1.0e8;
+  int oldest = age < u_phase ? 0 : min(1 + (age - u_phase) / u_every, u_layers - 1);
+  vec4 t = vtTrailAt(q, real ? back : oldest);
   // The direction along the trail is only read by the direction colours and
   // by beaming; a uniform branch, so the fetch is skipped when neither is on.
   vec4 ahead = u_needsAlong == 1 ? vtTrailAt(q, max(back - u_stride, 0)) : t;
@@ -577,7 +618,7 @@ void main() {
   gl_Position = u_projection * vec4(vtLens(view), 1.0);
   // Bright at the head, fading to nothing at the tail, as a streak behind a
   // moving particle does.
-  float f = 1.0 - float(back) / float(max(u_layers - 1, 1));
+  float f = 1.0 - float(vtStepsBack(back)) / u_fadeSteps;
   float a = real ? u_opacity * f * f * vtSide(view) : 0.0;
   vec3 along = ahead.xyz - t.xyz;
   along = length(along) > 0.0 ? normalize(along) : vec3(0.0, 0.0, 1.0);
@@ -762,9 +803,20 @@ export class Flow3DRenderer implements Overlay3DRenderer {
   private readonly scale: FieldScale3D;
   private state: WebGLTexture[] = [];
   private trail?: WebGLTexture;
-  /** Texels a side of the state texture; particles ≤ side². */
+  /** The last few steps in full, beside a sparse trail. */
+  private recent?: WebGLTexture;
+  /** Texels across the state texture, and down it: all of that, or half. */
   private side = 0;
+  private rows = 0;
+  /** Points kept of each trail, and how many steps apart. */
   private layers = 0;
+  private every = 1;
+  /** Particles the last step moved. */
+  private stepped = 0;
+  private cameraKey = "";
+  private turnedAt = -SETTLE_STEPS;
+  /** Whether the kept picture was drawn with a turning view's few points. */
+  private coarse = false;
   private read = 0;
   private frame = 0;
   private newest = 0;
@@ -880,22 +932,32 @@ export class Flow3DRenderer implements Overlay3DRenderer {
 
   /**
    * State and trail storage big enough for this many particles and this long
-   * a trail. The state side grows in powers of two, so dragging the count
-   * slider does not reallocate on every move; a different trail length is a
-   * different ring, so it starts the trails again.
+   * a trail. It grows by doubling, so dragging the count slider does not
+   * reallocate on every move and at most half is idle; a different trail
+   * length is a different ring, so it starts the trails again.
    */
   private allocate(particles: number, trail: number) {
     const { gl } = this;
     const side =
       2 ** Math.ceil(Math.log2(Math.max(16, Math.ceil(Math.sqrt(particles)))));
-    if (side === this.side && trail === this.layers && this.trail !== undefined)
+    const rows = particles <= (side * side) / 2 ? side / 2 : side;
+    const every = trailSpacing(particles);
+    const layers = every === 1 ? trail : Math.ceil(trail / every) + 1;
+    if (
+      side === this.side &&
+      rows === this.rows &&
+      layers === this.layers &&
+      every === this.every &&
+      this.trail !== undefined
+    )
       return;
     for (const t of this.state) gl.deleteTexture(t);
     if (this.trail !== undefined) gl.deleteTexture(this.trail);
+    if (this.recent !== undefined) gl.deleteTexture(this.recent);
     const make2D = () => {
       const t = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, t);
-      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, side, side);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, side, rows);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
       return t;
@@ -904,13 +966,20 @@ export class Flow3DRenderer implements Overlay3DRenderer {
     // Half floats for the trail: positions to about one part in two
     // thousand of the box, which no screen resolves, at half the memory —
     // which is what lets 200,000 particles keep a trail on an integrated GPU.
-    this.trail = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.trail);
-    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA16F, side, side, trail);
-    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    const makeRing = (depth: number) => {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, t);
+      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA16F, side, rows, depth);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      return t;
+    };
+    this.trail = makeRing(layers);
+    this.recent = every === 1 ? undefined : makeRing(RECENT_STEPS);
     this.side = side;
-    this.layers = trail;
+    this.rows = rows;
+    this.layers = layers;
+    this.every = every;
     this.needsInit = true;
   }
 
@@ -943,7 +1012,9 @@ export class Flow3DRenderer implements Overlay3DRenderer {
     this.frame++;
     // A whole pool before the first births, a quarter of it each step after.
     const pooled = this.refreshPool(box, this.needsInit);
-    this.newest = this.frame % this.layers;
+    // A sparse trail's newest layer is written over until its turn is up, so
+    // it always holds where the particle is now.
+    this.newest = Math.floor(this.frame / this.every) % this.layers;
     const write = 1 - this.read;
     const u = this.stepUniforms;
     gl.useProgram(this.stepProgram);
@@ -965,8 +1036,20 @@ export class Flow3DRenderer implements Overlay3DRenderer {
       0,
       this.newest
     );
-    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
-    gl.viewport(0, 0, this.side, this.side);
+    gl.framebufferTextureLayer(
+      gl.FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT2,
+      this.recent ?? null,
+      0,
+      this.recent === undefined ? 0 : this.frame % RECENT_STEPS
+    );
+    gl.drawBuffers([
+      gl.COLOR_ATTACHMENT0,
+      gl.COLOR_ATTACHMENT1,
+      this.recent === undefined ? gl.NONE : gl.COLOR_ATTACHMENT2,
+    ]);
+    // Only the rows with particles in them.
+    gl.viewport(0, 0, this.side, Math.ceil(particles / this.side));
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.state[this.read]);
     gl.uniform1i(u.u_state, 0);
@@ -974,8 +1057,8 @@ export class Flow3DRenderer implements Overlay3DRenderer {
     gl.uniform3fv(u.u_boxMin, box.min);
     gl.uniform3fv(u.u_boxMax, box.max);
     gl.uniform1f(u.u_margin, this.margin);
-    gl.uniform1i(u.u_init, this.needsInit ? 1 : 0);
-    gl.uniform1i(u.u_count, particles);
+    gl.uniform1i(u.u_fresh, this.needsInit ? 0 : this.stepped);
+    this.stepped = particles;
     gl.uniform1f(u.u_frame, this.frame);
     gl.uniform1f(u.u_dt, dt);
     gl.uniform1f(u.u_speed, o.speed);
@@ -1192,6 +1275,13 @@ export class Flow3DRenderer implements Overlay3DRenderer {
       null,
       0
     );
+    gl.framebufferTexture2D(
+      gl.FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT2,
+      gl.TEXTURE_2D,
+      null,
+      0
+    );
     gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
     uploadField3DParameters(gl, u, field, this.parameters, this.time);
     gl.uniform3fv(u.u_boxMin, box.min);
@@ -1213,15 +1303,16 @@ export class Flow3DRenderer implements Overlay3DRenderer {
     const boxPx = this.steadyBoxPx(boxDiagonalPx(camera, box));
     this.margin = o.clip ? Math.max(0, o.margin) : 0;
     // As many more as the margin's volume holds, so the box is as dense.
+    const asked =
+      o.particles === "auto"
+        ? autoFlowParticles3D(boxPx)
+        : Math.max(1, Math.round(o.particles));
     const particles = Math.min(
       MAX_FLOW_PARTICLES_3D,
-      Math.round(
-        (o.particles === "auto"
-          ? autoFlowParticles3D(boxPx)
-          : Math.max(1, Math.round(o.particles))) *
-          (1 + 2 * this.margin) ** 3
-      )
+      Math.round(asked * (1 + 2 * this.margin) ** 3)
     );
+    const dense = asked > DENSE_FLOW_3D;
+    const opacity = o.opacity * denseInk(asked, DENSE_FLOW_3D, DENSE_LIGHT_3D);
     const trail = Math.round(clamp(o.trail, 2, MAX_FLOW_TRAIL_3D));
     this.allocate(particles, trail);
     const { speedScale, scaleSource } = this.scale.resolve(
@@ -1284,7 +1375,21 @@ export class Flow3DRenderer implements Overlay3DRenderer {
     const palette = paletteUniforms(o.palette);
     this.updateLUT(o);
     const hole = lensFrame(camera, mathToView, o, box);
-    const stride = Math.max(1, Math.min(8, Math.round(o.trailStride)));
+    const cameraKey = JSON.stringify([mathToView, camera.projection]);
+    if (this.cameraKey !== "" && this.cameraKey !== cameraKey)
+      this.turnedAt = this.frame;
+    this.cameraKey = cameraKey;
+    // Until it has been still a moment: a slow drag stands still between two
+    // moves of the pointer, and the trails would flicker between the two.
+    const turning = this.frame - this.turnedAt < SETTLE_STEPS;
+    const stepsApart = turning
+      ? Math.max(o.trailStride, o.turningStride)
+      : o.trailStride;
+    // In stored points, which are `every` steps apart.
+    const stride = Math.max(
+      1,
+      Math.round(Math.min(8, Math.max(1, stepsApart)) / this.every)
+    );
     // Points drawn per trail: every stride-th, and the oldest.
     const strip = Math.ceil((this.layers - 1) / stride) + 1;
     const common = (u: Uniforms) => {
@@ -1302,6 +1407,9 @@ export class Flow3DRenderer implements Overlay3DRenderer {
       gl.uniform1i(u.u_width, this.side);
       gl.uniform1i(u.u_layers, this.layers);
       gl.uniform1i(u.u_newest, this.newest);
+      gl.uniform1i(u.u_every, this.every);
+      gl.uniform1i(u.u_phase, (this.frame % this.every) + 1);
+      gl.uniform1f(u.u_fadeSteps, Math.max(1, (this.layers - 1) * this.every));
       gl.uniform1f(u.u_frame, this.frame);
       gl.uniform1f(u.u_speedScale, Math.max(1e-9, speedScale));
       gl.uniform1i(
@@ -1368,16 +1476,26 @@ export class Flow3DRenderer implements Overlay3DRenderer {
       image: number,
       vertices: number,
       step: number,
-      dim = 1
+      dim = 1,
+      recent = false
     ) => {
       gl.useProgram(this.trailProgram);
       const tu = this.trailUniforms;
       common(tu);
+      if (recent && this.recent !== undefined) {
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.recent);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.uniform1i(tu.u_layers, RECENT_STEPS);
+        gl.uniform1i(tu.u_newest, this.frame % RECENT_STEPS);
+        gl.uniform1i(tu.u_every, 1);
+        gl.uniform1i(tu.u_phase, 1);
+      }
       gl.uniform1i(tu.u_side, side);
       gl.uniform1f(tu.u_image, image);
       gl.uniform1i(tu.u_stride, step);
       gl.uniform1i(tu.u_density, density);
-      gl.uniform1f(tu.u_opacity, o.opacity * dim);
+      gl.uniform1f(tu.u_opacity, opacity * dim);
       gl.uniform1i(tu.u_round, 0);
       passes((alpha) => {
         gl.uniform1f(tu.u_alpha, alpha);
@@ -1385,7 +1503,8 @@ export class Flow3DRenderer implements Overlay3DRenderer {
       });
     };
     const heads = (side: number, image: number) => {
-      if (o.glow <= 0) return;
+      // Among a million trails a head is a pixel among its neighbours'.
+      if (o.glow <= 0 || dense) return;
       gl.useProgram(this.headProgram);
       const hu = this.headUniforms;
       common(hu);
@@ -1433,7 +1552,6 @@ export class Flow3DRenderer implements Overlay3DRenderer {
       o.lens,
       o.horizon,
       o.beaming,
-      stride,
       this.lutKey,
       this.layers,
       this.side,
@@ -1445,11 +1563,15 @@ export class Flow3DRenderer implements Overlay3DRenderer {
     ]);
     const surfacesMove = this.surfaceDepth.moving;
     const keep = o.incremental && !surfacesMove;
-    if (!keep) {
+    // A dense flow's marks are too faint for the canvas's eight bits, so it is
+    // always drawn into the picture, which has sixteen.
+    if (!keep && !dense) {
       for (const [side, image] of images) strips(side, image, strip, stride);
       this.lastRedrewTrails = true;
     } else {
       const redraw =
+        !keep ||
+        (this.coarse && !turning) ||
         this.accum === undefined ||
         this.accumKey !== viewKey ||
         this.needsTrailRedraw;
@@ -1487,17 +1609,19 @@ export class Flow3DRenderer implements Overlay3DRenderer {
           // same at half the cost of a pass over the whole picture.
           this.fadeDebt += this.frame - Math.max(this.accumFrame, 0);
           if (this.fadeDebt >= 2) {
-            this.fadeAccum(this.layers, ba > 0, this.fadeDebt);
+            this.fadeAccum(trail, ba > 0, this.fadeDebt);
             this.fadeDebt = 0;
           }
           // A particle moves about a pixel a step, and a line a pixel long
           // often lights no pixel at all; so each step's segment reaches back
           // three steps, covering every pixel of the trail about three times,
           // at a third of the opacity.
-          for (const [side, image] of images) strips(side, image, 2, 3, 1 / 3);
+          for (const [side, image] of images)
+            strips(side, image, 2, 3, 1 / 3, true);
         }
         density = 0;
       });
+      if (redraw) this.coarse = turning;
       this.accumKey = viewKey;
       this.accumFrame = this.frame;
       this.needsTrailRedraw = false;
@@ -1510,7 +1634,7 @@ export class Flow3DRenderer implements Overlay3DRenderer {
     gl.bindVertexArray(null);
     this.last = {
       particles,
-      trail: this.layers,
+      trail,
       speedScale,
       scaleSource,
       cameraAzimuth: cut.facing,
@@ -1611,6 +1735,7 @@ export class Flow3DRenderer implements Overlay3DRenderer {
     const { gl } = this;
     for (const t of this.state) gl.deleteTexture(t);
     if (this.trail !== undefined) gl.deleteTexture(this.trail);
+    if (this.recent !== undefined) gl.deleteTexture(this.recent);
     if (this.stepProgram !== undefined) gl.deleteProgram(this.stepProgram);
     if (this.poolProgram !== undefined) gl.deleteProgram(this.poolProgram);
     if (this.pool !== undefined) gl.deleteTexture(this.pool);

@@ -30,7 +30,7 @@ new field shortly after you stop typing. Panning or zooming the graph
 re-registers the flow and clears the trails, because trails are stored in screen
 space.
 
-- **Particles** is any count from 500 to 400,000 — type an exact number or drag
+- **Particles** is any count from 500 to 4,000,000 — type an exact number or drag
   the slider, which is logarithmic so the useful low end is not crushed into the
   first centimetre of the track. 16,000 is the default; above 120,000 the panel
   warns that an integrated GPU may drop frames. Particle state lives in a square

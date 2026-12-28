@@ -196,7 +196,8 @@ which cover the viewport evenly and read as a texture with direction in it).
 Both looks only preset `trailPersistence` and `dropRate`; every value stays
 adjustable afterwards.
 
-Particle count 500 – 400,000; above ~120,000 a mid-range GPU starts dropping
+Particle count 500 – 4,000,000 (past 400,000 each is drawn fainter, so the
+lines stay readable); above ~120,000 a mid-range GPU starts dropping
 frames on a large viewport. Capacity is separated from count, because the count
 slider fires per pointermove and count-owns-allocation meant deleting and
 rebuilding two float textures once a frame for the length of a drag.
@@ -251,7 +252,7 @@ more; the 2D flow still does.
   drawn as a fading trail with the current camera so rotation never smears
   it. On a dark backdrop by default, screen-blended so crowded trails glow
   without clipping to white; sinks absorb particles that reach a pole's core
-  (a checkbox) rather than collecting them into one knot. Up to 200,000
+  (a checkbox) rather than collecting them into one knot. Up to 2,000,000
   particles; Auto is about one per 30 square pixels of the box. The traced
   streamlines moved here from the Arrows tab, their cap raised to 200,000 on
   half-float history. A canvas of its own under the arrows', as in 2D.

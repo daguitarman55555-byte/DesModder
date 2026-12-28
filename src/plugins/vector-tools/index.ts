@@ -2067,6 +2067,8 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
       horizon: s.lensHorizon,
       beaming: s.beaming,
       trailStride: trailStrideFor(s.particleDetail),
+      // Every point asked for is every point, turning or not.
+      turningStride: s.particleDetail === "full" ? 1 : 8,
       incremental: s.particleRedraw === "auto",
       margin: config.flow.edges === "auto" ? 0.08 : 0,
     };
