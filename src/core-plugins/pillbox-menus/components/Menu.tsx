@@ -46,6 +46,7 @@ const categoryPlugins: Record<string, PluginID[]> = {
     "performance-info",
     "vector-tools",
     "audio-lab",
+    "mechanics-builder",
     "physics-lab",
     "ode-fields",
     "vector-rows",

@@ -1,0 +1,198 @@
+.dcg-container .dsm-pillbox-popover.dsm-mechanics-popover {
+  max-width: none;
+  width: auto;
+}
+
+.dsm-icon-mechanics::before {
+  // a pendulum, in the colour of the other icons
+  content: "";
+  display: inline-block;
+  height: 18px;
+  width: 18px;
+  vertical-align: middle;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M3 2h12M9 2l3.6 8.4'/%3E%3Ccircle cx='13.6' cy='13' r='2.7' fill='%23000'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+
+// the measures of the Vector Tools and Audio Lab panels, a click away in the same column
+.dsm-mechanics-menu {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  // a press that begins on the paper must not mark its words
+  user-select: none;
+  resize: both;
+  height: min(640px, 82vh);
+  width: min(390px, 88vw);
+  min-width: 290px;
+  max-width: min(720px, 92vw);
+  min-height: 240px;
+  max-height: min(900px, 86vh);
+
+  .dcg-popover-title {
+    flex: none;
+  }
+
+  .dsm-mechanics-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden auto;
+    padding-right: 4px;
+    font-size: 13px;
+  }
+
+  h3 {
+    flex: 1;
+    font-size: 13px;
+    font-weight: bold;
+    margin: 12px 0 4px;
+  }
+
+  h4 {
+    font-size: 12px;
+    font-weight: bold;
+    margin: 10px 0 2px;
+  }
+
+  .dsm-mechanics-examples {
+    width: 100%;
+    height: 30px;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+    background: #fff;
+    color: inherit;
+    font-size: 13px;
+  }
+
+  .dsm-mechanics-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+  }
+
+  .dsm-mechanics-row h3 {
+    margin: 0;
+  }
+
+  .dsm-mechanics-button {
+    border: 1px solid #ccc;
+    border-radius: 4px;
+    background: #fff;
+    color: #333;
+    cursor: pointer;
+    font-size: 12px;
+    line-height: 1.2;
+    padding: 6px 10px;
+
+    &:hover:enabled {
+      background: #f2f2f2;
+    }
+
+    &:disabled {
+      cursor: default;
+      opacity: 0.45;
+    }
+
+    &[aria-pressed="true"],
+    &.main:enabled {
+      background: #2f72dc;
+      border-color: #2f72dc;
+      color: #fff;
+    }
+
+    &.main {
+      min-width: 64px;
+    }
+
+    &.small {
+      flex: none;
+      font-size: 11px;
+      padding: 3px 6px;
+    }
+  }
+
+  .dsm-mechanics-shelf {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(105px, 1fr));
+    gap: 6px;
+  }
+
+  .dsm-mechanics-told {
+    margin: 8px 0;
+
+    &:empty {
+      display: none;
+    }
+  }
+
+  .dsm-mechanics-fields {
+    display: grid;
+    gap: 4px;
+    margin-top: 6px;
+  }
+
+  .dsm-mechanics-field {
+    display: grid;
+    grid-template-columns: 1fr 76px 72px;
+    align-items: center;
+    gap: 6px;
+
+    input {
+      box-sizing: border-box;
+      width: 100%;
+      border: 1px solid #ccc;
+      border-radius: 3px;
+      background: #fff;
+      color: inherit;
+      font-size: 13px;
+      padding: 3px 5px;
+      text-align: right;
+    }
+
+    small {
+      color: #666;
+    }
+  }
+
+  .dsm-mechanics-check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+  }
+
+  .dsm-mechanics-numbers {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 2px 10px;
+    margin: 10px 0;
+    font-variant-numeric: tabular-nums;
+
+    dd {
+      margin: 0;
+      text-align: right;
+    }
+  }
+
+  .dsm-mechanics-note {
+    color: #555;
+    margin: 6px 0 0;
+  }
+
+  .dsm-mechanics-math {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+
+    > div {
+      flex: 1;
+      min-width: 0;
+      overflow: auto hidden;
+      padding: 4px 0;
+      font-size: 14px;
+    }
+  }
+}

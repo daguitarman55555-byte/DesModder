@@ -402,6 +402,10 @@ vector-tools-desc = Build editable 2D vector fields, and animate them as flowing
 audio-lab-name = Audio Lab
 audio-lab-desc = Play or capture audio, inspect its live waveform and spectrum, and send snapshots to the graph.
 
+## Mechanics Builder
+mechanics-builder-name = Mechanics Builder
+mechanics-builder-desc = Build machines from pivots, rods, springs, carts and balls on the graph paper. They move by their Lagrange equations, which the panel shows.
+
 ## Physics Lab
 physics-lab-name = Physics Lab
 physics-lab-desc = Tools for AP Physics 1 and 2 and AP Calculus AB and BC: exact constants, slope fields, and differential equations.

@@ -1,0 +1,517 @@
+/**
+ * The machine as ink on a canvas over the graph paper.
+ *
+ * Painted, not written as Desmos rows: a row that changes is parsed and compiled again, and one cart of
+ * rows took 60 ms a picture in the mock-up, where this takes a fraction of one. The look is the mock-up's.
+ *
+ * Lines of one style are gathered in one path and stroked once.
+ */
+import { bobSize, type Part } from "../../mechanics";
+import { isBob, type Point } from "./model";
+import type { Simulation } from "./Simulation";
+
+const INK = "#1a1a1a";
+const METAL = "#8a8a8a";
+const CHOSEN = "#d53f8c";
+const TRAIL = "#6b6b6b";
+const FONT = "system-ui, sans-serif";
+
+export interface View {
+  left: number;
+  right: number;
+  bottom: number;
+  top: number;
+  /** of the paper on the screen, CSS pixels */
+  width: number;
+  height: number;
+}
+export interface Look {
+  chosen: string | null;
+  angles: boolean;
+  /** the last places of each bob, oldest first */
+  trails: ReadonlyMap<string, readonly Point[]>;
+  /** the pointer, while a tool is in hand */
+  ghost?: { from?: Point; to: Point };
+}
+
+const LOW = "₀₁₂₃₄₅₆₇₈₉";
+const sub = (n = 0) =>
+  String(n).replace(/\d/g, (digit) => LOW[Number(digit)] ?? "");
+
+/** half the width and height of a sliding mass */
+export const sliderSize = (p: Part): Point => {
+  const s = 0.22 + 0.08 * Math.sqrt(p.props.m);
+  return [p.props.bw ?? s, p.props.bh ?? s * 0.75];
+};
+export const trackOf = (cart: Part) =>
+  cart.props.y - cart.props.h / 2 - 2 * cart.props.rw;
+
+/** the two ends of a spring between carts, or from a wall to one */
+export function springEnds(sim: Simulation, p: Part): [Point, Point] {
+  const a = sim.part(p.parent)!;
+  const [x, y] = sim.posOf(a.id)!;
+  const half = a.props.w / 2;
+  const b = sim.part(p.other);
+  if (b) {
+    const [bx, by] = sim.posOf(b.id)!;
+    return x <= bx
+      ? [
+          [x + half, y],
+          [bx - b.props.w / 2, by],
+        ]
+      : [
+          [bx + b.props.w / 2, by],
+          [x - half, y],
+        ];
+  }
+  return p.props.side === 1
+    ? [
+        [x + half, y],
+        [p.props.d, y],
+      ]
+    : [
+        [p.props.d, y],
+        [x - half, y],
+      ];
+}
+
+/** everything of one style, stroked together */
+class Pen {
+  readonly path = new Path2D();
+  constructor(private readonly at: (p: Point) => Point) {}
+  line(...points: Point[]) {
+    points.forEach((p, i) => {
+      const [x, y] = this.at(p);
+      if (i) this.path.lineTo(x, y);
+      else this.path.moveTo(x, y);
+    });
+  }
+  ring([x, y]: Point, r: number) {
+    const [cx, cy] = this.at([x, y]);
+    const [ex] = this.at([x + r, y]);
+    this.path.moveTo(ex, cy);
+    this.path.arc(cx, cy, Math.abs(ex - cx), 0, 7);
+  }
+}
+
+/** from a to b: how far, the way along and the way across */
+function along(a: Point, b: Point) {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const length = Math.sqrt(dx * dx + dy * dy) || 1e-9;
+  const u: Point = [dx / length, dy / length];
+  const go = (s: number, side: number): Point => [
+    a[0] + s * u[0] - side * u[1],
+    a[1] + s * u[1] + side * u[0],
+  ];
+  return { length, go };
+}
+
+/** a coil as the sheets draw one: loops that overlap */
+function coil(pen: Pen, a: Point, b: Point, loops: number, r: number, off = 0) {
+  const { length, go } = along(a, b);
+  const lead = Math.min(0.14, length * 0.15);
+  const pitch = Math.max(length - 2 * lead, 1e-3) / (2 * Math.PI * loops);
+  const points = [go(0, off), go(lead, off)];
+  const steps = loops * 18;
+  for (let i = 0; i <= steps; i++) {
+    const turn = (2 * Math.PI * loops * i) / steps;
+    const s = lead + pitch * turn - r * 0.85 * Math.sin(turn);
+    points.push(
+      go(Math.min(Math.max(s, lead), length - lead), off - r * Math.cos(turn))
+    );
+  }
+  pen.line(...points, go(length - lead, off), go(length, off));
+}
+
+function dashpot(pen: Pen, a: Point, b: Point, off: number, r = 0.08) {
+  const { length, go } = along(a, b);
+  const back = length * 0.35;
+  const front = length * 0.72;
+  const piston = length * 0.55;
+  pen.line(go(0, off), go(back, off));
+  pen.line(
+    go(front, off - r),
+    go(back, off - r),
+    go(back, off + r),
+    go(front, off + r)
+  );
+  pen.line(go(piston, off - r * 0.75), go(piston, off + r * 0.75));
+  pen.line(go(piston, off), go(length, off));
+}
+
+/** as many loops as fill it at rest: a spring that stretches keeps its loops */
+const loopsOf = (rest: number) =>
+  Math.max(5, Math.min(24, Math.round(rest / 0.17)));
+
+/** a coil, and beside it a dashpot where there is damping */
+function link(
+  spring: Pen,
+  thin: Pen,
+  [a, b]: [Point, Point],
+  damped: boolean,
+  loops: number
+) {
+  if (!damped) {
+    coil(spring, a, b, loops, 0.1);
+    return;
+  }
+  coil(spring, a, b, loops, 0.08, 0.115);
+  dashpot(thin, a, b, -0.115);
+  const { length, go } = along(a, b);
+  thin.line(go(0, -0.115), go(0, 0.115));
+  thin.line(go(length, -0.115), go(length, 0.115));
+}
+
+/** a support: a line with ticks on the side that `out` points to */
+function hatch(pen: Pen, a: Point, b: Point, out: Point, gap: number) {
+  const { length, go } = along(a, b);
+  pen.line(a, b);
+  const count = Math.min(400, Math.floor(length / gap));
+  for (let i = 0; i < count; i++) {
+    const p = go((i + 0.5) * gap, 0);
+    const q = go((i - 0.4) * gap, 0);
+    pen.line(p, [q[0] + out[0] * gap * 0.9, q[1] + out[1] * gap * 0.9]);
+  }
+}
+
+export function draw(
+  c: CanvasRenderingContext2D,
+  sim: Simulation,
+  view: View,
+  look: Look
+) {
+  const { parts } = sim.machine;
+  const sx = view.width / (view.right - view.left);
+  const sy = view.height / (view.top - view.bottom);
+  const px = ([x, y]: Point): Point => [
+    (x - view.left) * sx,
+    (view.top - y) * sy,
+  ];
+  const pens = {
+    hatch: new Pen(px),
+    thin: new Pen(px),
+    thick: new Pen(px),
+    dashed: new Pen(px),
+    chosen: new Pen(px),
+    spring: new Pen(px),
+    pins: new Pen(px),
+    trail: new Pen(px),
+  };
+  const words: [Point, string, number][] = [];
+  const say = (at: Point, text: string, size = 15) =>
+    words.push([at, text, size]);
+  const stroke = (pen: Pen, color: string, width: number, dash?: number[]) => {
+    c.strokeStyle = color;
+    c.lineWidth = width;
+    c.setLineDash(dash ?? []);
+    c.stroke(pen.path);
+  };
+  const fill = (corners: Point[], picked: boolean, opacity: number) => {
+    const pen = new Pen(px);
+    pen.line(...corners);
+    pen.path.closePath();
+    c.globalAlpha = opacity;
+    c.fillStyle = picked ? CHOSEN : METAL;
+    c.fill(pen.path);
+    c.globalAlpha = 1;
+    stroke(pen, picked ? CHOSEN : INK, 2);
+  };
+  const box = (id: string, w: number, h: number): Point[] => [
+    sim.local(id, -w, -h),
+    sim.local(id, w, -h),
+    sim.local(id, w, h),
+    sim.local(id, -w, h),
+  ];
+  const { left, right } = view;
+  /** a floor has no end; its ticks stay as far apart on the screen at every zoom */
+  const floor = (y: number) => {
+    const gap = 2 ** Math.round(Math.log2(15 / sx));
+    const from = Math.floor(left / gap) * gap;
+    hatch(pens.hatch, [from, y], [right + gap, y], [0, -1], gap);
+  };
+
+  c.lineJoin = c.lineCap = "round";
+  const floors = new Set<number>();
+  for (const p of parts) {
+    const n = sub(sim.sys.number.get(p.id));
+    const picked = look.chosen === p.id;
+    const spring = picked ? pens.chosen : pens.spring;
+    switch (p.type) {
+      case "ground":
+        floors.add(p.props.y);
+        if (picked) pens.chosen.line([left, p.props.y], [right, p.props.y]);
+        break;
+      case "anchor": {
+        const { x, y } = p.props;
+        hatch(
+          pens.hatch,
+          [x - 0.45, y + 0.3],
+          [x + 0.45, y + 0.3],
+          [0, 1],
+          0.17
+        );
+        (picked ? pens.chosen : pens.thick).line([x, y + 0.3], [x, y + 0.08]);
+        pens.pins.ring([x, y], 0.08);
+        break;
+      }
+      case "cart": {
+        const { w, h, rw } = p.props;
+        floors.add(trackOf(p));
+        fill(box(p.id, w / 2, h / 2), picked, 0.45);
+        const roll = -sim.q[sim.index(p.id, "x")] / rw;
+        for (const side of [-0.32, 0.32]) {
+          const hub = sim.local(p.id, side * w, -h / 2 - rw);
+          pens.thick.ring(hub, rw);
+          pens.pins.ring(hub, rw * 0.18);
+          for (let k = 0; k < 3; k++) {
+            const a = roll + (k * Math.PI) / 3;
+            const ux = Math.cos(a) * rw * 0.92;
+            const uy = Math.sin(a) * rw * 0.92;
+            pens.thin.line(
+              [hub[0] - ux, hub[1] - uy],
+              [hub[0] + ux, hub[1] + uy]
+            );
+          }
+        }
+        // over its corner where a joint or a block fills the middle
+        const full = parts.some(
+          (x) => x.parent === p.id && x.type !== "spring"
+        );
+        say(
+          sim.local(p.id, full ? 0.1 - w / 2 : 0, full ? h / 2 + 0.17 : 0),
+          `M${n}`
+        );
+        break;
+      }
+      case "slider": {
+        const [w, h] = sliderSize(p);
+        const upright = p.props.dir === 1;
+        const reach = upright ? 0.9 : 0.95;
+        const { ox, oy } = p.props;
+        const home: Point = upright ? [ox, oy - reach] : [ox - reach, oy];
+        if (p.props.k) {
+          const from = sim.local(p.parent!, ...home);
+          const to = sim.local(p.id, upright ? 0 : -w, upright ? -h : 0);
+          link(spring, pens.thin, [from, to], p.props.c > 0, 6);
+          pens.thick.line(
+            sim.local(
+              p.parent!,
+              home[0] - (upright ? 0.2 : 0),
+              home[1] - (upright ? 0 : 0.2)
+            ),
+            sim.local(
+              p.parent!,
+              home[0] + (upright ? 0.2 : 0),
+              home[1] + (upright ? 0 : 0.2)
+            )
+          );
+        }
+        fill(box(p.id, w, h), picked, 0.75);
+        say(sim.posOf(p.id)!, `m${n}`);
+        break;
+      }
+      case "rod":
+      case "elastic": {
+        const a = sim.mountOf(p);
+        const b = sim.posOf(p.id)!;
+        const { length, go } = along(a, b);
+        pens.pins.ring(a, 0.05);
+        if (p.type === "rod") (picked ? pens.chosen : pens.thick).line(a, b);
+        else {
+          link(spring, pens.thin, [a, b], p.props.c > 0, loopsOf(p.props.l0));
+          say(go(length / 2, 0.34), `k${n}${p.props.c ? `, c${n}` : ""}`, 12);
+        }
+        const trail = look.trails.get(p.id);
+        if (trail) pens.trail.line(...trail);
+        if (look.angles) {
+          pens.dashed.line(a, [a[0], a[1] - Math.max(0.5, length * 0.6)]);
+          // after whole turns the arc shows only what is left over
+          const turned = sim.q[sim.index(p.id, "th")];
+          const angle = turned - 2 * Math.PI * Math.round(turned / 2 / Math.PI);
+          const r = Math.min(0.45, length * 0.4);
+          const on = (s: number, far: number): Point => [
+            a[0] + far * Math.sin(s),
+            a[1] - far * Math.cos(s),
+          ];
+          pens.thin.line(
+            ...Array.from({ length: 25 }, (_, i) => on((angle * i) / 24, r))
+          );
+          say(on(angle / 2, r + 0.2), `θ${n}`, 13);
+        }
+        break;
+      }
+      case "spring": {
+        const ends = springEnds(sim, p);
+        // its rest length is told from middle to middle of what it holds
+        const inside = [p.parent, p.other].reduce(
+          (sum, id) => sum + (sim.part(id)?.props.w ?? 0) / 2,
+          0
+        );
+        link(
+          spring,
+          pens.thin,
+          ends,
+          p.props.c > 0,
+          loopsOf(p.props.s - inside)
+        );
+        if (p.other == null) {
+          const host = sim.part(p.parent)!;
+          const { d, side } = p.props;
+          hatch(
+            pens.hatch,
+            [d, trackOf(host)],
+            [d, host.props.y + host.props.h],
+            [side === 1 ? 1 : -1, 0],
+            0.17
+          );
+        }
+        say(
+          [(ends[0][0] + ends[1][0]) / 2, ends[0][1] + 0.42],
+          `k${n}${p.props.c ? `, c${n}` : ""}`,
+          12
+        );
+        break;
+      }
+    }
+  }
+  for (const y of floors) floor(y);
+
+  stroke(pens.trail, TRAIL, 1, [4, 4]);
+  stroke(pens.dashed, "#555", 1.2, [5, 4]);
+  stroke(pens.hatch, INK, 1.5);
+  stroke(pens.thin, INK, 1.6);
+  stroke(pens.spring, INK, 2);
+  stroke(pens.thick, INK, 3);
+  stroke(pens.chosen, CHOSEN, 3.2);
+  c.setLineDash([]);
+  c.fillStyle = "#fff";
+  c.fill(pens.pins.path);
+  stroke(pens.pins, INK, 2);
+
+  // what is round lies on top
+  for (const p of parts) {
+    if (p.type !== "ball" && !isBob(p)) continue;
+    if (!(p.props.m > 0)) continue;
+    const at = sim.posOf(p.id)!;
+    const [x, y] = px(at);
+    const r = bobSize(p) * sx;
+    const picked = look.chosen === p.id;
+    c.beginPath();
+    c.arc(x, y, r, 0, 7);
+    c.fillStyle = METAL;
+    c.fill();
+    c.strokeStyle = picked ? CHOSEN : INK;
+    c.lineWidth = picked ? 3 : 1.8;
+    c.stroke();
+    // a line across what turns, so that it can be seen
+    const spin = p.type === "ball" ? "turn" : p.props.R ? "phi" : "";
+    const i = spin ? sim.index(p.id, spin) : -1;
+    if (i >= 0 && r > 5) {
+      const ux = 0.72 * r * Math.cos(sim.q[i]);
+      const uy = -0.72 * r * Math.sin(sim.q[i]);
+      c.globalAlpha = 0.55;
+      c.lineWidth = 1.4;
+      c.beginPath();
+      c.moveTo(x - ux, y - uy);
+      c.lineTo(x + ux, y + uy);
+      c.stroke();
+      c.globalAlpha = 1;
+    }
+    c.beginPath();
+    c.arc(x - r * 0.3, y - r * 0.3, r * 0.42, 3.3, 4.6);
+    c.strokeStyle = "rgba(255,255,255,0.75)";
+    c.lineWidth = 1.5;
+    c.stroke();
+    if (isBob(p))
+      say(
+        [at[0] + (r + 14) / sx, at[1]],
+        `m${sub(sim.sys.number.get(p.id))}`,
+        14
+      );
+  }
+
+  // a hand's spring, from what it holds to the pointer
+  const grip = sim.held;
+  if (grip) {
+    const pull = new Pen(px);
+    const at = sim.posOf(grip.on);
+    if (at) pull.line(at, [grip.to[0], grip.to[1]]);
+    stroke(pull, CHOSEN, 1.6, [4, 4]);
+  }
+  if (look.ghost) {
+    const { from, to } = look.ghost;
+    const pen = new Pen(px);
+    if (from) pen.line(from, to);
+    const [x, y] = px(to);
+    pen.path.moveTo(x + 7, y);
+    pen.path.arc(x, y, 7, 0, 7);
+    stroke(pen, CHOSEN, 1.6, [4, 4]);
+  }
+  c.setLineDash([]);
+
+  c.textAlign = "center";
+  c.textBaseline = "middle";
+  c.lineWidth = 3;
+  c.strokeStyle = "rgba(255,255,255,0.85)";
+  c.fillStyle = INK;
+  for (const [at, text, size] of words) {
+    const [x, y] = px(at);
+    c.font = `${size}px ${FONT}`;
+    c.strokeText(text, x, y);
+    c.fillText(text, x, y);
+  }
+}
+
+/** what is under a place on the paper, nearest and smallest first */
+export function hit(sim: Simulation, view: View, at: Point): Part | undefined {
+  const { parts } = sim.machine;
+  const scale = view.width / (view.right - view.left);
+  const far = (a: Point) => Math.hypot(a[0] - at[0], a[1] - at[1]) * scale;
+  const fromLine = (a: Point, b: Point) => {
+    const vx = b[0] - a[0];
+    const vy = b[1] - a[1];
+    const s =
+      ((at[0] - a[0]) * vx + (at[1] - a[1]) * vy) / (vx * vx + vy * vy || 1);
+    const k = Math.min(1, Math.max(0, s));
+    return far([a[0] + k * vx, a[1] + k * vy]);
+  };
+  const near = (is: (p: Part) => boolean, reach: (p: Part) => number) => {
+    let best: Part | undefined;
+    let least = Infinity;
+    for (const p of parts) {
+      const r = is(p) ? sim.posOf(p.id) : undefined;
+      const d = r ? far(r) : Infinity;
+      if (d < least && d < reach(p)) {
+        least = d;
+        best = p;
+      }
+    }
+    return best;
+  };
+  const round = (p: Part) => p.type === "ball" || isBob(p);
+  const inside = (p: Part) => {
+    const [x, y] = sim.toLocal(p.id, at);
+    const [w, h] =
+      p.type === "cart" ? [p.props.w / 2, p.props.h / 2] : sliderSize(p);
+    return Math.abs(x) <= w && Math.abs(y) <= h;
+  };
+  return (
+    near(round, (p) => Math.max(14, bobSize(p) * scale + 3)) ??
+    near(
+      (p) => p.type === "anchor",
+      () => 14
+    ) ??
+    parts.find((p) => p.type === "slider" && inside(p)) ??
+    parts.find(
+      (p) => isBob(p) && fromLine(sim.mountOf(p), sim.posOf(p.id)!) < 7
+    ) ??
+    parts.find((p) => p.type === "cart" && inside(p)) ??
+    parts.find(
+      (p) => p.type === "spring" && fromLine(...springEnds(sim, p)) < 9
+    ) ??
+    parts.find(
+      (p) => p.type === "ground" && Math.abs(at[1] - p.props.y) * scale < 7
+    )
+  );
+}

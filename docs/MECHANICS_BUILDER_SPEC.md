@@ -89,12 +89,14 @@ How the reference sheets map onto the tiers:
 
 ## How it is drawn
 
-- **Drawing:** the panel owns the model and the solver. Desmos draws: each frame it pushes lists for the bodies, rods, spring zigzags and traces.
-- **Equations:** they show in the panel. "Send to graph" turns any equation or quantity into a row.
+- **Drawing:** the panel owns the model and the solver, and the parts are painted on a canvas over Desmos's graph paper.
+  - The first plan was that Desmos draws, from lists pushed to it each frame. The mock-up tried it: one cart of rows took 60 ms a picture. The canvas takes about 0.1 ms.
+  - What stays Desmos's own: the paper and its axes, the equations in the panel, and whatever is sent to the graph.
+- **Equations:** they show in the panel. "Send to graph" writes the whole machine as rows in a folder, which run in plain Desmos for anyone, without the extension. Single equations are copied as LaTeX; a single quantity as a row is still to come.
 - **Dragging:**
   - a part follows the pointer through its own coordinates (inverse kinematics), so dragging a bob sets θ;
-  - the simulation pauses while you drag;
-  - letting go starts it from that state.
+  - while time runs, the pointer pulls it like a hand, by a spring with a damper, and all that hangs on it answers (Rafael, 2026-12-26);
+  - while time stands still it is only put elsewhere, and starts from there.
 
 ## Gates
 
@@ -102,7 +104,11 @@ How the reference sheets map onto the tiers:
    - Parts: pivot, cart (flat or in a bowl), sliding mass, rod and elastic pendulum (with water: buoyancy, added mass, drag), spring–damper, magnet pair, DC motor with RLC, and a recoil impulse.
    - Presets include the reduced exam-board cart.
    - It shows live Euler–Lagrange equations, energy balance and modes, and parts can be dragged.
-1. Panel plugin with the trig-polynomial engine in `src/`, with unit tests against hand-derived equations (double pendulum, cart–pendulum, elastic pendulum, Rafael's motor/RLC coupling).
+1. Panel plugin with the trig-polynomial engine in `src/`, with unit tests against hand-derived equations.
+   - **Begun 2026-12-28.** The engine is `src/mechanics`; the mock-up is built from the same files. The plugin is `src/plugins/mechanics-builder`.
+   - In it: pivot, rod and bob, spring and bob, cart, sliding block, spring–damper, ball, ground, with hits and friction between them; six examples; play, reset, undo; dragging; every value of a part; energy books; Lagrange's equations; rows for the graph. A machine is kept in the plugin's settings, not in the saved graph.
+   - Tested by hand-derived equations for the double pendulum, the cart with a pendulum and the elastic pendulum, and live in Desmos.
+   - Still in the mock-up only, to be carried over group by group: motors and circuits, pulleys, gears and ropes, materials and breaking, water, wind and other fields, heat and phases, magnets and charges, bars and joints, robots, sounds, the graphs over time, and the other levels.
 2. Closed loops and multipliers: four-bar linkage, piston, pulleys and ropes.
 3. Contacts, friction and events: impacts, slack ropes, rolling, stick–slip.
 4. Bodies from imported 2D geometry, and inclines and bowls drawn as curves.
@@ -114,4 +120,4 @@ How the reference sheets map onto the tiers:
 
 - **Name:** "Mechanics builder" is a working title. The scope is wider than mechanics.
 - **Default integrator:** a symplectic one (energy stays bounded; better for chaos and long runs) or an adaptive RK45 (more accurate for short runs, with dissipation). Both will exist; the question is which one is on by default.
-- **Running without the plugin:** should a built system also be exportable as plain Desmos rows (a ticker with RK4), so a shared graph runs without the extension? This costs speed and limits size. It needs measuring first.
+- **Running without the plugin:** built (`src/mechanics/desmos-rows.ts`). It goes in slow motion, about 2 ms a step at a tick a picture, and without hits.
