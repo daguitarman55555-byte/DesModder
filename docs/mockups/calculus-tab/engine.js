@@ -3220,12 +3220,12 @@ var CalcEngine = (() => {
     return found;
   }
   function identifiersIn(node) {
-    const names = [];
+    const names2 = [];
     visit(node, (child) => {
-      if (child.type === "Identifier" && !names.includes(child.symbol))
-        names.push(child.symbol);
+      if (child.type === "Identifier" && !names2.includes(child.symbol))
+        names2.push(child.symbol);
     });
-    return names;
+    return names2;
   }
   function sameTree(a, b) {
     return deepEqual(a, b);
@@ -5051,6 +5051,13 @@ var CalcEngine = (() => {
   function zeta(s) {
     if (s === 1)
       return NaN;
+    if (s < 0.5) {
+      if (s < 0 && Number.isInteger(s) && s % 2 === 0)
+        return 0;
+      if (s === 0)
+        return -0.5;
+      return 2 ** s * Math.PI ** (s - 1) * Math.sin(Math.PI * s / 2) * gamma(1 - s) * zeta(1 - s);
+    }
     const N = 10;
     let total = 0;
     for (let n = 1; n < N; n += 1)
@@ -5069,7 +5076,19 @@ var CalcEngine = (() => {
       return Math.sign(x);
     return 2 / Math.sqrt(Math.PI) * integrate((t) => Math.exp(-t * t), 0, x, 0.25);
   }
-  var erfc = (x) => 1 - erf(x);
+  function erfc(x) {
+    if (x < -0.5)
+      return 2 - erfc(-x);
+    if (x < 0.5)
+      return 1 - erf(x);
+    if (x > 27)
+      return 0;
+    const depth2 = x > 3 ? 60 : 400;
+    let f = 0;
+    for (let n = depth2; n >= 1; n -= 1)
+      f = n / 2 / (x + f);
+    return Math.exp(-x * x) / (Math.sqrt(Math.PI) * (x + f));
+  }
   var erfi = (x) => 2 / Math.sqrt(Math.PI) * integrate((t) => Math.exp(t * t), 0, x, 0.25);
   var Si = (x) => integrate((t) => t === 0 ? 1 : Math.sin(t) / t, 0, x);
   var Ci = (x) => x <= 0 ? NaN : EULER + Math.log(x) + integrate(removable(Math.cos, 0), 0, x);
@@ -5098,11 +5117,74 @@ var CalcEngine = (() => {
     }
     return total;
   }
-  var fresnelS = (x) => integrate((t) => Math.sin(Math.PI * t * t / 2), 0, x, 0.25);
-  var fresnelC = (x) => integrate((t) => Math.cos(Math.PI * t * t / 2), 0, x, 0.25);
+  function fresnel(x) {
+    const t = Math.abs(x);
+    const sign4 = Math.sign(x);
+    if (t < 1.5) {
+      const p = Math.PI / 2 * t * t;
+      let c2 = 0;
+      let s = 0;
+      let term2 = t;
+      for (let k = 0; k < 80; k += 1) {
+        if (k > 0)
+          term2 *= p / k;
+        const add8 = term2 / (2 * k + 1);
+        const sgn = k % 4 < 2 ? 1 : -1;
+        if (k % 2 === 0)
+          c2 += sgn * add8;
+        else
+          s += sgn * add8;
+        if (add8 < 1e-17)
+          break;
+      }
+      return [sign4 * c2, sign4 * s];
+    }
+    const mul3 = (a, b2) => [
+      a[0] * b2[0] - a[1] * b2[1],
+      a[0] * b2[1] + a[1] * b2[0]
+    ];
+    const inv = (b2) => {
+      const d2 = b2[0] * b2[0] + b2[1] * b2[1];
+      return [b2[0] / d2, -b2[1] / d2];
+    };
+    const pt2 = Math.PI * t * t;
+    let b = [1, -pt2];
+    let c = [1e300, 0];
+    let d = inv(b);
+    let h = d;
+    let n = -1;
+    for (let k = 2; k < 200; k += 1) {
+      n += 2;
+      const a = -n * (n + 1);
+      b = [b[0] + 4, b[1]];
+      d = inv([a * d[0] + b[0], a * d[1] + b[1]]);
+      const ic = inv(c);
+      c = [b[0] + a * ic[0], b[1] + a * ic[1]];
+      const del = mul3(c, d);
+      h = mul3(h, del);
+      if (Math.abs(del[0] - 1) + Math.abs(del[1]) < 1e-16)
+        break;
+    }
+    h = mul3([t, -t], h);
+    const r = t * t % 4;
+    const e = [Math.cos(Math.PI / 2 * r), Math.sin(Math.PI / 2 * r)];
+    const eh = mul3(e, h);
+    const cs = mul3([0.5, 0.5], [1 - eh[0], -eh[1]]);
+    return [sign4 * cs[0], sign4 * cs[1]];
+  }
+  var fresnelS = (x) => fresnel(x)[1];
+  var fresnelC = (x) => fresnel(x)[0];
   function besselJ(nu, x) {
-    if (Number.isInteger(nu))
-      return integrate((u) => Math.cos(nu * u - x * Math.sin(u)), 0, Math.PI, 0.1) / Math.PI;
+    if (x === 0)
+      return nu === 0 ? 1 : Number.isInteger(nu) || nu > 0 ? 0 : NaN;
+    if (Number.isInteger(nu)) {
+      const N = Math.ceil((Math.abs(nu) + Math.abs(x)) / 2) + 40;
+      const h = Math.PI / N;
+      let total2 = 0.5 * (1 + Math.cos(nu * Math.PI));
+      for (let i = 1; i < N; i += 1)
+        total2 += Math.cos(nu * i * h - x * Math.sin(i * h));
+      return total2 * h / Math.PI;
+    }
     let total = 0;
     for (let k = 0; k < 120; k += 1) {
       const term2 = (-1) ** k * (x / 2) ** (2 * k + nu) / (gamma(k + 1) * gamma(k + nu + 1));
@@ -5183,11 +5265,28 @@ var CalcEngine = (() => {
     }
     return sum3;
   }
+  function lnGammaPositive(x) {
+    let shift = 0;
+    while (x < 15) {
+      shift -= Math.log(x);
+      x += 1;
+    }
+    return shift + (x - 0.5) * Math.log(x) - x + 0.9189385332046728 + 1 / (12 * x) - 1 / (360 * x ** 3) + 1 / (1260 * x ** 5);
+  }
   function mittagLefflerSeries(a, b, z) {
+    const lz = Math.log(Math.abs(z));
     let sum3 = 0;
     let quiet = 0;
-    for (let k = 0; k < 600; k += 1) {
-      const term2 = z === 0 && k > 0 ? 0 : z ** k * reciprocalGamma(a * k + b);
+    for (let k = 0; k < 2e3; k += 1) {
+      const arg = a * k + b;
+      let term2;
+      if (k > 0 && z === 0)
+        term2 = 0;
+      else if (arg > 30) {
+        const sgn = z < 0 && k % 2 === 1 ? -1 : 1;
+        term2 = sgn * Math.exp(k * lz - lnGammaPositive(arg));
+      } else
+        term2 = z ** k * reciprocalGamma(arg);
       sum3 += term2;
       if (Math.abs(term2) <= 1e-17 * Math.max(1, Math.abs(sum3))) {
         quiet += 1;
@@ -5398,7 +5497,9 @@ var CalcEngine = (() => {
       arity: 2,
       evaluate: besselJ,
       definitions: [
-        `\\operatorname{BesselJ}${L("n,z")}=\\frac{1}{\\pi}\\int_{0}^{\\pi}\\cos${L(`n${U}-z\\sin${L(U)}`)}d${U}`
+        // Bessel's integral is J_n for whole n only, so any other order is
+        // undefined rather than a finite wrong value (2026-11-24 review).
+        `\\operatorname{BesselJ}${L("n,z")}=\\left\\{\\operatorname{mod}${L("n,1")}=0:\\frac{1}{\\pi}\\int_{0}^{\\pi}\\cos${L(`n${U}-z\\sin${L(U)}`)}d${U}\\right\\}`
       ],
       needs: [],
       domain: "whole orders n (Bessel's integral); BesselJ(n, z) is J_n(z)"
@@ -5485,9 +5586,9 @@ var CalcEngine = (() => {
   ];
   var DESMOS_AUTO_COMMANDS = ["Gamma", "psi", "zeta", "gamma"];
   function withSpecialFunctionNames(config2) {
-    const extend = (list2, names) => {
+    const extend = (list2, names2) => {
       const have = new Set((list2 ?? "").split(/\s+/).filter(Boolean));
-      const missing = names.filter((n) => !have.has(n));
+      const missing = names2.filter((n) => !have.has(n));
       return missing.length === 0 ? list2 : `${list2 ?? ""} ${missing.join(" ")}`.trim();
     };
     config2.autoOperatorNames = extend(
@@ -8493,19 +8594,19 @@ var CalcEngine = (() => {
       "step",
       "Derivative of a step function",
       () => number3(0),
-      "\u230Au\u230B is flat between its steps, so it differentiates to 0, undefined where u is a whole number"
+      "\u230Au\u230B is flat between its steps, so it differentiates to 0, except where u crosses a whole number: there it jumps and has no derivative. Where u only touches one, as x\xB2 touches 0, it does not jump and the derivative is 0"
     ),
     ceil: rule(
       "step",
       "Derivative of a step function",
       () => number3(0),
-      "\u2308u\u2309 is flat between its steps, so it differentiates to 0, undefined where u is a whole number"
+      "\u2308u\u2309 is flat between its steps, so it differentiates to 0, except where u crosses a whole number: there it jumps and has no derivative. Where u only touches one, it does not jump and the derivative is 0"
     ),
     sign: rule(
       "step",
       "Derivative of a step function",
       () => number3(0),
-      "sign(u) is flat on each side of 0, so it differentiates to 0, undefined where u is 0"
+      "sign(u) is flat on each side of 0, so it differentiates to 0, except where u changes sign: there it jumps and has no derivative"
     )
   };
   function rule(name, title, derivative4, says) {
@@ -11595,7 +11696,7 @@ var CalcEngine = (() => {
         return named("power tower");
       }
     }
-    return exponentialOverLinear(factors, variable) ?? waveOverLinear(factors, variable) ?? reciprocalLogarithm(factors, variable) ?? gaussian(factors, variable) ?? fresnel(factors, variable) ?? dilogarithm(factors, variable) ?? binomialDifferential(factors, variable);
+    return exponentialOverLinear(factors, variable) ?? waveOverLinear(factors, variable) ?? reciprocalLogarithm(factors, variable) ?? gaussian(factors, variable) ?? fresnel2(factors, variable) ?? dilogarithm(factors, variable) ?? binomialDifferential(factors, variable);
   }
   function exponentialOverLinear(factors, variable) {
     if (factors.length !== 2)
@@ -11676,7 +11777,7 @@ var CalcEngine = (() => {
       return void 0;
     return named(sign4 < 0 ? "erf" : "erfi");
   }
-  function fresnel(factors, variable) {
+  function fresnel2(factors, variable) {
     let found = false;
     for (const factor of factors) {
       if (!factor.inNumerator)
@@ -19328,7 +19429,7 @@ var CalcEngine = (() => {
     };
   }
   function describeLimitMethod(method) {
-    const names = {
+    const names2 = {
       substitution: "Direct substitution",
       "leading-terms": "Leading terms",
       "exp-log": "Rewritten as an exponential of a logarithm",
@@ -19344,7 +19445,7 @@ var CalcEngine = (() => {
     );
     const substantial = distinct.filter((t) => t !== "substitution");
     const listed = (substantial.length > 0 ? substantial : distinct).map(
-      (t) => names[t]
+      (t) => names2[t]
     );
     const rounds = method.lhopital.length;
     if (rounds > 0) {
@@ -19496,14 +19597,14 @@ var CalcEngine = (() => {
     };
   }
   function parametricScope(found, emit2) {
-    const names = found.parameters.join(", ");
+    const names2 = found.parameters.join(", ");
     const parts = [];
     if (found.everyValue && found.condition === void 0)
-      return `It holds for every value of ${names}.`;
+      return `It holds for every value of ${names2}.`;
     if (found.everyValue)
       return `It holds wherever ${emit2(found.condition)} \u2260 0.`;
     parts.push(
-      `It holds for the values of ${names} where the expression is defined near the point${found.condition === void 0 ? "" : ` and ${emit2(found.condition)} \u2260 0`}.`
+      `It holds for the values of ${names2} where the expression is defined near the point${found.condition === void 0 ? "" : ` and ${emit2(found.condition)} \u2260 0`}.`
     );
     if (found.noApproachAt.length > 0) {
       const shown = found.noApproachAt.slice(0, 3).map(
@@ -20065,15 +20166,15 @@ var CalcEngine = (() => {
     out.push({ node, inNumerator });
   }
   function parameterBindings(nodes, exclude) {
-    const names = [];
+    const names2 = [];
     for (const node of nodes) {
       visit(node, (child) => {
-        if (child.type === "Identifier" && !exclude.includes(child.symbol) && child.symbol !== "pi" && child.symbol !== "e" && !names.includes(child.symbol))
-          names.push(child.symbol);
+        if (child.type === "Identifier" && !exclude.includes(child.symbol) && child.symbol !== "pi" && child.symbol !== "e" && !names2.includes(child.symbol))
+          names2.push(child.symbol);
       });
     }
     const bindings = {};
-    names.forEach((name, index) => {
+    names2.forEach((name, index) => {
       bindings[name] = [1.3, 0.7, 2.1, 0.4, 1.9][index % 5];
     });
     return bindings;
@@ -21239,25 +21340,49 @@ var CalcEngine = (() => {
 
   // src/plugins/physics-lab/graphNames.ts
   var CONSTANT2 = /^[CKD](?:_[0-9]+)?$/;
-  function definedName(latex) {
-    const match = /^\s*([A-Za-z](?:_(?:\{[A-Za-z0-9]*\}|[A-Za-z0-9]))?)\s*(?:=|\\left\(|\()/.exec(
-      latex
+  var GREEK = "alpha|beta|gamma|delta|epsilon|varepsilon|zeta|eta|theta|vartheta|iota|kappa|lambda|mu|nu|xi|rho|sigma|tau|upsilon|phi|varphi|chi|psi|omega|Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|Upsilon|Phi|Psi|Omega";
+  var SUBSCRIPT = String.raw`(?:_(?:\{[A-Za-z0-9]*\}|[A-Za-z0-9]))?`;
+  var GREEK_NAME = new RegExp(
+    String.raw`\\(?:${GREEK})(?![A-Za-z])${SUBSCRIPT}`,
+    "g"
+  );
+  function greekNames(latex) {
+    const out = /* @__PURE__ */ new Set();
+    for (const match of latex.matchAll(GREEK_NAME))
+      out.add(canonicalIdentifier(match[0]));
+    return out;
+  }
+  function names(latex) {
+    return /* @__PURE__ */ new Set([...identifierNames(latex), ...greekNames(latex)]);
+  }
+  var isGreek = (name) => name.startsWith("\\");
+  function rename(latex, from, to) {
+    if (!isGreek(from))
+      return renameIdentifier(latex, from, to);
+    return latex.replace(
+      GREEK_NAME,
+      (found) => canonicalIdentifier(found) === from ? to : found
     );
-    return match === null ? void 0 : canonicalIdentifier(match[1]);
+  }
+  function definedName(latex) {
+    const head = new RegExp(
+      String.raw`^\s*([A-Za-z]${SUBSCRIPT}|\\(?:${GREEK})(?![A-Za-z])${SUBSCRIPT})\s*(?:\\left\([^=]*\\right\)|\([^=]*\))?\s*=`
+    ).exec(latex);
+    return head === null ? void 0 : canonicalIdentifier(head[1]);
   }
   function placeAnswer(items, existing, options = {}) {
     const taken = /* @__PURE__ */ new Set();
     for (const latex of existing)
-      for (const name of identifierNames(latex))
+      for (const name of names(latex))
         taken.add(name);
-    const inInput = identifierNames(options.input ?? "");
+    const inInput = names(options.input ?? "");
     const inAnswer = /* @__PURE__ */ new Set();
     for (const latex of [...items, ...options.definitions ?? []])
-      for (const name of identifierNames(latex))
+      for (const name of names(latex))
         inAnswer.add(name);
     const renamed = /* @__PURE__ */ new Map();
     const fresh = (name) => {
-      const [base2] = name;
+      const base2 = name.replace(/_[A-Za-z0-9]+$/, "");
       for (let k = 1; ; k++) {
         const candidate = `${base2}_${k}`;
         if (!taken.has(candidate) && !inAnswer.has(candidate)) {
@@ -21292,7 +21417,7 @@ var CalcEngine = (() => {
     const apply = (latex) => {
       let out = latex;
       for (const [from, to] of renamed)
-        out = renameIdentifier(out, from, to);
+        out = rename(out, from, to);
       return out;
     };
     return {
@@ -21562,7 +21687,7 @@ var CalcEngine = (() => {
     return { operation: "none", bodyLatex: s };
   }
   var SPECIAL = /* @__PURE__ */ new Set(["pi", "e", "tau", "infty"]);
-  var GREEK = new Set(
+  var GREEK2 = new Set(
     "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega varphi vartheta".split(
       " "
     )
@@ -21570,7 +21695,7 @@ var CalcEngine = (() => {
   function latexOfName(name) {
     const at2 = name.indexOf("_");
     const base2 = at2 < 0 ? name : name.slice(0, at2);
-    const head = GREEK.has(base2) ? `\\${base2}` : base2;
+    const head = GREEK2.has(base2) ? `\\${base2}` : base2;
     return at2 < 0 ? head : `${head}_{${name.slice(at2 + 1)}}`;
   }
   function readBound(latex) {
@@ -22144,14 +22269,14 @@ var CalcEngine = (() => {
   function rewrittenLimit(node, variable, at2, side) {
     const parametric = parametricLimit(node, variable, at2, side);
     if (parametric !== void 0) {
-      const names = parametric.parameters.map(latexOfName).join(", ");
+      const names2 = parametric.parameters.map(latexOfName).join(", ");
       const checked = parametric.checkedAt.map(
         (b) => Object.entries(b).map(([k, v]) => `${latexOfName(k)} = ${v}`).join(", ")
       ).join("; ");
       return {
         latex: emit(parametric.value),
         verdict: "Proved",
-        method: `L'H\xF4pital's rule ${parametric.applications === 1 ? "once" : `${parametric.applications} times`}, with ${names} left as ${parametric.parameters.length > 1 ? "letters" : "a letter"}: numerator and denominator are both 0 at the point ${parametric.everyValue ? `whatever the value${parametric.parameters.length > 1 ? "s" : ""} of ${names}` : `for every ${names} where the expression is defined`}.`,
+        method: `L'H\xF4pital's rule ${parametric.applications === 1 ? "once" : `${parametric.applications} times`}, with ${names2} left as ${parametric.parameters.length > 1 ? "letters" : "a letter"}: numerator and denominator are both 0 at the point ${parametric.everyValue ? `whatever the value${parametric.parameters.length > 1 ? "s" : ""} of ${names2}` : `for every ${names2} where the expression is defined`}.`,
         notes: [
           parametricScope(parametric, emit),
           `Checked against the limit proved with numbers in place of the letters, at ${parametric.checkedAt.length} sets of values (whole numbers and halves from \u221210 to 10), e.g. ${checked.split("; ").slice(0, 2).join("; ")}.`
