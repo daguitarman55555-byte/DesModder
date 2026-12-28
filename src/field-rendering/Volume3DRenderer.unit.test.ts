@@ -62,6 +62,36 @@ describe("Volume3DRenderer", () => {
     });
   });
 
+  test("whole lines with lights on them: only the lights are drawn again while the view rests", () => {
+    const gl = fakeGL();
+    const renderer = new Volume3DRenderer(fakeCanvas(gl));
+    renderer.setField(field);
+    renderer.setOptions({
+      ...DEFAULT_VOLUME_3D_OPTIONS,
+      lines: 600,
+      rest: 0.5,
+    });
+    renderer.resize(800, 600, 1);
+    const drawn = (camera: Camera3D, clock: number) => {
+      const before = gl.counts.instancesDrawn;
+      renderer.draw(camera, box, clock);
+      return gl.counts.instancesDrawn - before;
+    };
+    const lights = 600 / 3;
+    expect(drawn(flat, 0)).toBe(600 + lights);
+    expect(drawn(flat, 0.1)).toBe(600 + lights);
+    expect(drawn(flat, 0.2)).toBe(lights);
+    // Turned: half the lines, until it has been let go of for a moment.
+    const turned = {
+      ...flat,
+      view: [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    };
+    expect(drawn(turned, 0.3)).toBe(300 + lights);
+    expect(drawn(turned, 0.35)).toBe(300 + lights);
+    expect(drawn(turned, 0.6)).toBe(600 + lights);
+    expect(drawn(turned, 0.7)).toBe(lights);
+  });
+
   test("animated streamlines ask for frames between Desmos's redraws; still ones do not", () => {
     const renderer = new Volume3DRenderer(fakeCanvas(fakeGL()));
     renderer.setOptions({ ...DEFAULT_VOLUME_3D_OPTIONS, animate: true });

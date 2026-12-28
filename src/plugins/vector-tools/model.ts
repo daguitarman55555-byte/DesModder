@@ -383,6 +383,8 @@ export interface Space3DConfig {
   animate: boolean;
   flowSpeed: number;
   flowWindow: number;
+  /** How much of a moving line shows where no light passes, 0 to 1. */
+  lineRest: number;
   pointsAuto: boolean;
   points: number;
   pointPx: number;
@@ -493,10 +495,11 @@ const DEFAULT_SPACE_3D: Space3DConfig = {
   lines: 2500,
   lineLength: 0.6,
   lineOpacity: 0.4,
-  lineFocus: 0,
+  lineFocus: 0.7,
   animate: true,
   flowSpeed: 0.25,
-  flowWindow: 0.4,
+  flowWindow: 0.18,
+  lineRest: 0.5,
   pointsAuto: true,
   points: 150_000,
   pointPx: 2,
@@ -1666,6 +1669,7 @@ function normalizeSpace3D(
     animate: flag("animate"),
     flowSpeed: num("flowSpeed", 0.01, 4),
     flowWindow: num("flowWindow", 0.02, 1),
+    lineRest: num("lineRest", 0, 1),
     pointsAuto: flag("pointsAuto"),
     points: Math.round(num("points", 1, 2_000_000)),
     pointPx: num("pointPx", 0.5, 12),

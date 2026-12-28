@@ -16,9 +16,10 @@
  * Ported from the step-1 mock-up, where every choice here was settled against
  * a picture: `docs/mockups/vector-3d-arrows/README.md` has the measurements.
  */
+import { OUTLINE, SteadyBoxSize } from "./boxSize";
 import { Bake, ITEM_GLSL, PACK_GLSL, UNPACK_GLSL } from "./Bake";
 import { ArrowStream, streamReadGLSL } from "./arrowMotion";
-import { multiplyMat4, projectToScreen, type Camera3D } from "./camera3d";
+import { multiplyMat4, type Camera3D } from "./camera3d";
 import {
   field3dFunctions,
   sameField3D,
@@ -574,6 +575,7 @@ export class Arrow3DRenderer implements Overlay3DRenderer {
   private parameters: ReadonlyMap<string, number> = new Map();
   private time = 0;
   private cssHeight = 1;
+  private readonly boxSize = new SteadyBoxSize();
   last?: Arrow3DFrame;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
@@ -729,7 +731,7 @@ export class Arrow3DRenderer implements Overlay3DRenderer {
     }
 
     const mathToView = multiplyMat4(camera.view, camera.world);
-    const boxPx = boxScreenSize(camera, box);
+    const boxPx = OUTLINE * this.boxSize.of(camera, box);
     const count =
       o.count === "auto"
         ? autoArrowCount3D(o.placement, boxPx)
@@ -965,28 +967,6 @@ export class Arrow3DRenderer implements Overlay3DRenderer {
     this.scale.dispose();
     gl.deleteVertexArray(this.vao);
   }
-}
-
-/** The box's size on screen, in CSS pixels: the diagonal of its outline. */
-export function boxScreenSize(camera: Camera3D, box: Box3D) {
-  let x0 = Infinity;
-  let x1 = -Infinity;
-  let y0 = Infinity;
-  let y1 = -Infinity;
-  for (let i = 0; i < 8; i++) {
-    const p = projectToScreen(
-      camera,
-      i & 1 ? box.max[0] : box.min[0],
-      i & 2 ? box.max[1] : box.min[1],
-      i & 4 ? box.max[2] : box.min[2]
-    );
-    if (p === undefined) continue;
-    x0 = Math.min(x0, p.x);
-    x1 = Math.max(x1, p.x);
-    y0 = Math.min(y0, p.y);
-    y1 = Math.max(y1, p.y);
-  }
-  return Number.isFinite(x0) ? Math.hypot(x1 - x0, y1 - y0) : 0;
 }
 
 function clamp(v: number, lo: number, hi: number) {

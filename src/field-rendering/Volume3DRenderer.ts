@@ -34,6 +34,7 @@ import {
   type Field3D,
 } from "./field3d";
 import { FieldScale3D, type ScaleRule3D } from "./FieldScale3D";
+import { boxRect } from "./Flow3DRenderer";
 import { FlowRendererError } from "./FlowRenderer";
 import {
   CLIP_GLSL,
@@ -50,7 +51,8 @@ import { PALETTE_GLSL, paletteUniforms, type PaletteID } from "./palettes";
 import { linkProgram3D, uniformsOf, type Uniforms } from "./program3d";
 import { AUTO_SURFACE_RESOLUTION, SurfaceDepth } from "./SurfaceDepth";
 import type { Surface3D } from "./surfaces3d";
-import { boxScreenSize, type Occlusion3D } from "./Arrow3DRenderer";
+import type { Occlusion3D } from "./Arrow3DRenderer";
+import { OUTLINE, SteadyBoxSize } from "./boxSize";
 
 type VolumeLook3D = "streamlines" | "cloud";
 
@@ -75,6 +77,12 @@ export interface Volume3DOptions {
   flowSpeed: number;
   /** How much of a line is lit at once. */
   flowWindow: number;
+  /**
+   * How much of a still line's strength stays where no light is passing, 0 to
+   * 1. Above 0 the whole picture is there at once, as it is when still, and
+   * the light running along it says which way and that it flows.
+   */
+  rest: number;
   /** Points tried for the cloud, or Auto. */
   points: number | "auto";
   pointPx: number;
@@ -112,6 +120,7 @@ export const DEFAULT_VOLUME_3D_OPTIONS: Volume3DOptions = {
   animate: true,
   flowSpeed: 0.25,
   flowWindow: 0.4,
+  rest: 0,
   points: "auto",
   pointPx: 2,
   cloudOpacity: 0.35,
@@ -295,6 +304,7 @@ uniform int u_animate;
 uniform float u_clock;
 uniform float u_flowSpeed;
 uniform float u_window;
+uniform float u_rest;
 uniform float u_linePx;
 uniform vec2 u_viewportPx;
 uniform int u_dark;
@@ -337,6 +347,7 @@ void main() {
   // How far along the flow it is, 0 at the upstream end.
   float along = k;
   float taper;
+  float swell = 0.0;
   if (u_animate == 1) {
     // Only the lit stretch is drawn, and its ends are put between the stored
     // points: it slides, where lighting whole stored steps made it hop.
@@ -348,10 +359,13 @@ void main() {
     taper = c < 0.0 ? 0.0 : exp(1.0 - 1.0 / max(c * c, 1.0e-3));
     // A soft nose, and no line that stops dead where its trace ends.
     taper *= smoothstep(1.0, 0.94, c) * smoothstep(1.0, 0.93, along);
+    // Over its own line, a light is wider than it, or it would be lost there.
+    if (u_rest > 0.0) swell = taper;
   } else {
     // Each line fades in from one end and out towards the other, so lines
     // read as threads rather than as hard-ended sticks.
     taper = smoothstep(0.0, 0.12, along) * (1.0 - smoothstep(0.75, 1.0, along));
+    if (u_rest > 0.0) taper *= u_rest;
   }
   // A line traced backwards was stored downstream-first.
   float at = (id % 2 == 0 ? along : 1.0 - along) * float(u_steps - 1);
@@ -369,36 +383,72 @@ void main() {
   vec2 way = (ahead.xy / ahead.w - gl_Position.xy / gl_Position.w) * u_viewportPx;
   float l = length(way);
   vec2 side = l > 1.0e-6 ? vec2(-way.y, way.x) / l : vec2(0.0);
-  float px = u_linePx * mix(0.55, 1.0, taper);
+  float px = u_linePx * (mix(0.55, 1.0, min(taper, 1.0)) + 1.1 * swell);
   // Half a pixel wider each side, which the fragments fade out: a smooth edge
   // for a fraction of what sampling every pixel four times over costs.
   float edge = 0.5 * px + 0.5;
   v_across = vec2(gl_VertexID % 2 == 0 ? edge : -edge, edge);
   gl_Position.xy += side * 2.0 * v_across.x / u_viewportPx * gl_Position.w;
   float m = mix(h0.w, h1.w, at - float(i));
-  float a = h0.w < 0.0 || h1.w < 0.0 ? 0.0 : min(1.0, u_opacity * shown) * taper;
+  float a = h0.w < 0.0 || h1.w < 0.0 ? 0.0 : min(1.0, u_opacity * shown * (1.0 + 2.0 * swell)) * taper;
   vec2 lit = vtThread(run);
   vec3 rgb = vtColorFor(m);
   rgb = u_dark == 1
     ? rgb * (0.45 + 0.65 * lit.x) + 0.35 * lit.y * rgb
     : rgb * (0.6 + 0.4 * lit.x);
+  // A light stands out from the lines under it: darker on paper, and brighter
+  // on the backdrop, where they build up towards white.
+  rgb *= u_dark == 1 ? 1.0 + 0.6 * swell : 1.0 - 0.3 * swell;
   v_color = vec4(min(rgb, 1.0) * a, a);
 }
 `;
 
 /**
- * Points along the drawn stretch of a line: one to every ten pixels of it, at
- * which a curve round a circle of fifty pixels is a quarter of a pixel off,
+ * Points along the drawn stretch of a line: one to every `spacing` pixels of
+ * it, at ten of which a curve round a circle of fifty pixels is a quarter of a pixel off,
  * and never more than seven to every ten stored.
  */
-function pointsDrawn(steps: number, share: number, linePx: number) {
+function pointsDrawn(
+  steps: number,
+  share: number,
+  linePx: number,
+  spacing: number
+) {
   const lit = Math.min(1, share);
   return clamp(
-    Math.ceil((lit * linePx) / 10) + 1,
+    Math.ceil((lit * linePx) / spacing) + 1,
     6,
     Math.ceil(0.7 * steps * lit)
   );
 }
+
+/** Puts the kept picture of the still lines on the canvas. */
+const KEPT_FRAGMENT = `#version 300 es
+precision highp float;
+uniform highp sampler2D u_kept;
+out vec4 outColor;
+void main() { outColor = texelFetch(u_kept, ivec2(gl_FragCoord.xy), 0); }
+`;
+
+/** The settings a still line's look follows, besides where it runs. */
+const LINE_LOOK = [
+  "lineOpacity",
+  "focus",
+  "animate",
+  "rest",
+  "colorMode",
+  "palette",
+  "fixedColor",
+  "saturation",
+  "contrast",
+  "fog",
+  "clip",
+  "backdrop",
+  "backdropOpacity",
+] as const;
+
+/** Seconds without a change after which the view has been let go of. */
+const SETTLE = 0.15;
 
 /** A streamline's width at its brightest, in CSS pixels. */
 const LINE_PX = 1.5;
@@ -520,6 +570,19 @@ export class Volume3DRenderer implements Overlay3DRenderer {
   private readonly canTrace: boolean;
   private state: WebGLTexture[] = [];
   private history?: WebGLTexture;
+  private readonly boxSize = new SteadyBoxSize();
+  /**
+   * The still lines as they were last drawn, for as long as nothing they
+   * depend on changes: with light running along them, or Desmos redrawing for
+   * its own reasons, only what moved is drawn again.
+   */
+  private kept?: { texture: WebGLTexture; width: number; height: number };
+  private keptKey = "";
+  private lastKey = "";
+  /** When that last changed, in seconds. */
+  private changedAt = -Infinity;
+  private readonly keptProgram: WebGLProgram;
+  private readonly keptUniforms: Uniforms;
   private traceKey = "";
   private traceWidth = 0;
   private traceHeight = 0;
@@ -558,6 +621,8 @@ export class Volume3DRenderer implements Overlay3DRenderer {
     this.lineUniforms = uniformsOf(gl, this.lineProgram);
     this.worthProgram = linkProgram3D(gl, FULLSCREEN_VERTEX, WORTH);
     this.worthUniforms = uniformsOf(gl, this.worthProgram);
+    this.keptProgram = linkProgram3D(gl, FULLSCREEN_VERTEX, KEPT_FRAGMENT);
+    this.keptUniforms = uniformsOf(gl, this.keptProgram);
     this.cloudProgram = linkProgram3D(gl, CLOUD_VERTEX, CLOUD_FRAGMENT);
     this.cloudUniforms = uniformsOf(gl, this.cloudProgram);
     this.surfaceDepth = new SurfaceDepth(gl);
@@ -640,7 +705,7 @@ export class Volume3DRenderer implements Overlay3DRenderer {
     }
 
     const mathToView = multiplyMat4(camera.view, camera.world);
-    const boxPx = boxScreenSize(camera, box);
+    const boxPx = OUTLINE * this.boxSize.of(camera, box);
     const { speedScale, scaleSource } = this.scale.resolve(
       o.scale,
       box,
@@ -670,40 +735,26 @@ export class Volume3DRenderer implements Overlay3DRenderer {
     };
     if (o.look === "streamlines") this.trace(box, lines, o.steps, o.lineLength);
     else this.bakeCloud(box, points, speedScale, uploadColours);
-    // Not before the passes above: leaving a cleared canvas for another
-    // target and coming back costs as much again.
-    clear();
-    gl.bindVertexArray(this.vao);
-    gl.enable(gl.BLEND);
-    // On the backdrop, screen blending, as the particle flow: crossings
-    // brighten towards white without passing it.
-    if (ba > 0) {
-      gl.blendFuncSeparate(
-        gl.ONE,
-        gl.ONE_MINUS_SRC_COLOR,
-        gl.ONE,
-        gl.ONE_MINUS_SRC_ALPHA
-      );
-    } else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-
     const cut = cutUniforms(mathToView, box, o.cut);
     const occluding = o.occlusion !== "over" && this.surfaceDepth.count > 0;
-    const drawSurfaces = () =>
-      this.surfaceDepth.draw(
-        mathToView,
-        camera.projection,
-        box,
-        o.surfaceResolution === "auto"
-          ? AUTO_SURFACE_RESOLUTION
-          : o.surfaceResolution,
-        this.parameters,
-        this.time
-      );
-    if (occluding) drawSurfaces();
+    const blend = () => {
+      gl.enable(gl.BLEND);
+      // On the backdrop, screen blending, as the particle flow: crossings
+      // brighten towards white without passing it.
+      if (ba > 0) {
+        gl.blendFuncSeparate(
+          gl.ONE,
+          gl.ONE_MINUS_SRC_COLOR,
+          gl.ONE,
+          gl.ONE_MINUS_SRC_ALPHA
+        );
+      } else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    };
 
     const streamlines = o.look === "streamlines";
     const program = streamlines ? this.lineProgram : this.cloudProgram;
     const u = streamlines ? this.lineUniforms : this.cloudUniforms;
+    gl.bindVertexArray(this.vao);
     gl.useProgram(program);
     gl.uniformMatrix4fv(u.u_mathToView, false, mathToView);
     gl.uniformMatrix4fv(u.u_projection, false, camera.projection);
@@ -715,24 +766,64 @@ export class Volume3DRenderer implements Overlay3DRenderer {
     gl.uniform1f(u.u_fog, o.fog ? 1 : 0);
     gl.uniform1f(u.u_alpha, 1);
     uploadCut(gl, u, cut);
+    // Everything the still lines are drawn from: the same as last time, and
+    // they are only put back.
+    const same = [
+      camera.view,
+      camera.world,
+      camera.projection,
+      this.canvas.width,
+      this.canvas.height,
+      this.traceKey,
+      speedScale,
+      LINE_LOOK.map((name) => o[name]),
+      o.cut.cutaway,
+      o.cut.angle,
+      o.cut.turn,
+    ].join();
+    const lights = streamlines && o.animate;
+    const wholeLines = streamlines && (!o.animate || o.rest > 0);
+    const unchanged = same === this.lastKey;
+    if (!unchanged && this.lastKey !== "") this.changedAt = clock;
+    this.lastKey = same;
+    // A drag has frames in which nothing moved, so a moving picture waits a
+    // moment before it calls the view still. A still one gets no more frames.
+    const turning = lights && Math.abs(clock - this.changedAt) < SETTLE;
+    const keeping = wholeLines && !occluding && unchanged && !turning;
+    const linePx = o.lineLength * boxPx;
+    let vertices = 0;
+    const drawLines = (moving: boolean) => {
+      // While the view is turned no eye can follow a line: half of them, a
+      // little stronger, with fewer points along each.
+      const thinned = turning && !moving;
+      const spacing = thinned ? 18 : 10;
+      const n = pointsDrawn(
+        o.steps,
+        moving ? o.flowWindow : 1,
+        linePx,
+        spacing
+      );
+      gl.uniform1i(u.u_animate, moving ? 1 : 0);
+      gl.uniform1i(u.u_points, n);
+      // Over whole lines, a light on every third: more only fill the picture.
+      const drawn = Math.ceil(
+        lines / (moving && o.rest > 0 ? 3 : thinned ? 2 : 1)
+      );
+      gl.uniform1f(u.u_opacity, o.lineOpacity * (thinned ? 1.4 : 1));
+      vertices += drawn * 2 * n;
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 2 * n, drawn);
+    };
     let draw: () => void;
-    const drawnPoints = pointsDrawn(
-      o.steps,
-      o.animate ? o.flowWindow : 1,
-      o.lineLength * boxPx
-    );
     if (streamlines) {
-      gl.uniform1i(u.u_points, drawnPoints);
       gl.uniform1f(u.u_linePx, LINE_PX * this.pixelRatio);
       gl.uniform2f(u.u_viewportPx, this.canvas.width, this.canvas.height);
       gl.uniform1i(u.u_dark, ba > 0 ? 1 : 0);
-      gl.uniform1f(u.u_opacity, o.lineOpacity);
       gl.uniform1i(u.u_width, this.traceWidth);
       gl.uniform1i(u.u_steps, o.steps);
-      gl.uniform1i(u.u_animate, o.animate ? 1 : 0);
       gl.uniform1f(u.u_clock, clock);
       gl.uniform1f(u.u_flowSpeed, o.flowSpeed);
       gl.uniform1f(u.u_window, o.flowWindow);
+      gl.uniform1f(u.u_rest, o.animate ? clamp(o.rest, 0, 1) : 0);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.history ?? null);
       gl.uniform1i(u.u_history, 0);
@@ -740,8 +831,18 @@ export class Volume3DRenderer implements Overlay3DRenderer {
       gl.bindTexture(gl.TEXTURE_2D, this.worth ?? null);
       gl.uniform1i(u.u_worth, 1);
       gl.uniform1f(u.u_focus, clamp(o.focus, 0, 1));
-      draw = () =>
-        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 2 * drawnPoints, lines);
+      if (keeping && this.keptKey !== same) {
+        this.bindKept();
+        gl.disable(gl.DEPTH_TEST);
+        blend();
+        drawLines(false);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        this.keptKey = same;
+      }
+      draw = () => {
+        if (wholeLines && !keeping) drawLines(false);
+        if (lights) drawLines(true);
+      };
     } else {
       gl.uniform1i(u.u_cloud, 0);
       gl.uniform1f(u.u_opacity, o.cloudOpacity);
@@ -750,7 +851,29 @@ export class Volume3DRenderer implements Overlay3DRenderer {
       const kept = field.usesTime ? points : this.cloud!.packed();
       this.cloud!.bind(0, 0);
       draw = () => gl.drawArrays(gl.TRIANGLES, 0, 3 * kept);
+      vertices = points;
     }
+    // Not before the passes above: leaving a cleared canvas for another
+    // target and coming back costs as much again.
+    clear();
+    blend();
+    if (occluding) {
+      this.surfaceDepth.draw(
+        mathToView,
+        camera.projection,
+        box,
+        o.surfaceResolution === "auto"
+          ? AUTO_SURFACE_RESOLUTION
+          : o.surfaceResolution,
+        this.parameters,
+        this.time
+      );
+      gl.useProgram(program);
+      gl.bindVertexArray(this.vao);
+    }
+    if (keeping)
+      this.putKept(boxRect(camera, box, this.kept!.width, this.kept!.height));
+    gl.useProgram(program);
     // Thin, faint marks never write depth, so the near ones never hide the
     // far ones; the surfaces' copies still hide what they cover.
     gl.depthMask(false);
@@ -773,13 +896,57 @@ export class Volume3DRenderer implements Overlay3DRenderer {
     this.last = {
       look: o.look,
       count: streamlines ? lines : points,
-      vertices: streamlines ? lines * 2 * drawnPoints : points,
+      vertices,
       speedScale,
       scaleSource,
       boxPx,
       cameraAzimuth: cut.facing,
       hidingSurfaces: occluding ? this.surfaceDepth.count : 0,
     };
+  }
+
+  /** Makes the kept picture the target, the canvas's size and empty. */
+  private bindKept() {
+    const { gl } = this;
+    const { width, height } = this.canvas;
+    if (this.kept?.width !== width || this.kept.height !== height) {
+      if (this.kept !== undefined) gl.deleteTexture(this.kept.texture);
+      const texture = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, width, height);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      this.kept = { texture, width, height };
+      gl.bindTexture(gl.TEXTURE_2D, this.worth ?? null);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
+    gl.framebufferTexture2D(
+      gl.FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT0,
+      gl.TEXTURE_2D,
+      this.kept.texture,
+      0
+    );
+    gl.viewport(0, 0, width, height);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+  }
+
+  /** Puts the kept picture on the canvas, over the part the box is in. */
+  private putKept(rect: ReturnType<typeof boxRect>) {
+    const { gl } = this;
+    gl.useProgram(this.keptProgram);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.kept!.texture);
+    gl.uniform1i(this.keptUniforms.u_kept, 2);
+    gl.disable(gl.DEPTH_TEST);
+    if (rect !== undefined) {
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(...rect);
+    }
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.activeTexture(gl.TEXTURE0);
   }
 
   /** Works the cloud's points out again, if anything they depend on changed. */
@@ -939,6 +1106,8 @@ export class Volume3DRenderer implements Overlay3DRenderer {
     if (this.history !== undefined) gl.deleteTexture(this.history);
     if (this.worth !== undefined) gl.deleteTexture(this.worth);
     gl.deleteProgram(this.worthProgram);
+    if (this.kept !== undefined) gl.deleteTexture(this.kept.texture);
+    gl.deleteProgram(this.keptProgram);
     this.cloud?.dispose();
     if (this.traceProgram !== undefined) gl.deleteProgram(this.traceProgram);
     gl.deleteProgram(this.cloudProgram);

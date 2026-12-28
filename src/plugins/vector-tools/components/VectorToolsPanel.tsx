@@ -1674,6 +1674,13 @@ function tracedSection(vectorTools: VectorTools, config: ConfigGetter) {
               { minimum: 0.05, maximum: 1, step: 0.05, decimals: 2 },
               (v) => set("flowWindow", v)
             )}
+            {sliderControl(
+              "dsm-vector-tools-3d-line-rest",
+              "Rest of the line",
+              () => s().lineRest,
+              { minimum: 0, maximum: 1, step: 0.05, decimals: 2 },
+              (v) => set("lineRest", v)
+            )}
           </div>
         )}
       </If>

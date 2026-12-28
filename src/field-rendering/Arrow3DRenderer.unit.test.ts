@@ -4,11 +4,11 @@ import {
   autoArrowCount3D,
   autoArrowShape3D,
   boxScale3D,
-  boxScreenSize,
   DEFAULT_ARROW_3D_OPTIONS,
   arrowIndices3D,
   verticesPerArrow3D,
 } from "./Arrow3DRenderer";
+import { boxDiagonalPx, SteadyBoxSize } from "./boxSize";
 import type { Camera3D } from "./camera3d";
 import type { Field3D } from "./field3d";
 import { fakeCanvas, fakeGL } from "./glTestDouble";
@@ -75,10 +75,27 @@ describe("Auto rules for 3D arrows", () => {
     );
   });
 
-  test("the box's size on screen is its outline's diagonal", () => {
+  test("the box is as big on screen whichever way it is turned", () => {
     const half = { min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] } as const;
-    // x −0.5..0.5 is 200..600 px of 800; y is 150..450 of 600.
-    expect(boxScreenSize(flat, half)).toBeCloseTo(Math.hypot(400, 300));
+    const square = { ...flat, width: 600, height: 600 };
+    // A side is 300 px.
+    const size = 300 * Math.sqrt(3);
+    expect(boxDiagonalPx(square, half)).toBeCloseTo(size);
+    const steady = new SteadyBoxSize();
+    for (const a of [0.3, 0.8, 2]) {
+      const [c, s] = [Math.cos(a), Math.sin(a)];
+      const view = [c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1];
+      expect(boxDiagonalPx({ ...square, view }, half)).toBeCloseTo(size);
+      expect(steady.of({ ...square, view }, half)).toBeCloseTo(size);
+    }
+    // A little nearer changes nothing; a lot does.
+    const nearer = (by: number) => ({
+      ...square,
+      width: 600 * by,
+      height: 600 * by,
+    });
+    expect(steady.of(nearer(1.1), half)).toBeCloseTo(size);
+    expect(steady.of(nearer(1.3), half)).toBeCloseTo(1.3 * size);
   });
 });
 

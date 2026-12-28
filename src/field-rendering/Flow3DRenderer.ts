@@ -53,7 +53,8 @@ import {
 import { linkProgram3D, uniformsOf, type Uniforms } from "./program3d";
 import { AUTO_SURFACE_RESOLUTION, SurfaceDepth } from "./SurfaceDepth";
 import type { Surface3D } from "./surfaces3d";
-import { boxScreenSize, type Occlusion3D } from "./Arrow3DRenderer";
+import type { Occlusion3D } from "./Arrow3DRenderer";
+import { SteadyBoxSize } from "./boxSize";
 
 export interface Flow3DOptions {
   /** Particles, or Auto from the box's size on screen. Up to 200,000. */
@@ -242,36 +243,6 @@ bool vtOutsideSpawn(vec3 m) {
  * filled with an even fuzz in which no structure showed, where a simulation
  * picture reads through fewer, longer lines.
  */
-/**
- * How big the box is on screen, in a way turning the view does not change:
- * the length its diagonal would have seen square-on. Auto's particle count
- * follows it.
- *
- * It used to follow the diagonal of the box's outline, which turning the
- * view changes by up to one and a half times with nothing having got bigger
- * (14,000 to 31,000 particles, rotate-restart.cjs); a count crossing a power
- * of two reallocates the particles, and every particle starts again, so the
- * flow restarted now and then while being dragged round. Each half-edge
- * from the centre, projected: the sum of their squared lengths on screen is
- * twice the square of the box's displayed half-side, whichever way it faces.
- */
-function boxDiagonalPx(camera: Camera3D, box: Box3D) {
-  const clip = mathToClip(camera);
-  const c = [0, 1, 2].map((i) => (box.min[i] + box.max[i]) / 2);
-  const centre = projectToScreen(camera, c[0], c[1], c[2], clip);
-  if (centre === undefined) return boxScreenSize(camera, box);
-  let sum = 0;
-  for (let i = 0; i < 3; i++) {
-    const p = [...c];
-    p[i] = box.max[i];
-    const edge = projectToScreen(camera, p[0], p[1], p[2], clip);
-    if (edge === undefined) return boxScreenSize(camera, box);
-    sum += (edge.x - centre.x) ** 2 + (edge.y - centre.y) ** 2;
-  }
-  // sum = 2h² for a displayed half-side h; the diagonal is 2h√3.
-  return Math.sqrt(6 * sum);
-}
-
 /** Pixels round the box a trail's edge, its smoothing or a jitter can reach. */
 const RECT_PAD = 4;
 
@@ -936,7 +907,7 @@ export class Flow3DRenderer implements Overlay3DRenderer {
   private frame = 0;
   private newest = 0;
   private needsInit = true;
-  private heldBoxPx?: number;
+  private readonly boxSize = new SteadyBoxSize();
   private margin = 0;
   /** Set when the particles start again, so a kept picture of trails goes. */
   private needsTrailRedraw = true;
@@ -1097,18 +1068,6 @@ export class Flow3DRenderer implements Overlay3DRenderer {
     this.layers = layers;
     this.every = every;
     this.needsInit = true;
-  }
-
-  /**
-   * The box's size on screen (see boxDiagonalPx), held while it changes by
-   * less than 15%, so the small wobble perspective gives it as the view
-   * turns does not count either.
-   */
-  private steadyBoxPx(measured: number) {
-    const held = this.heldBoxPx;
-    if (held === undefined || measured > held * 1.15 || measured < held / 1.15)
-      this.heldBoxPx = measured;
-    return this.heldBoxPx!;
   }
 
   /** Advances every particle by the real time since the last step. */
@@ -1480,7 +1439,7 @@ export class Flow3DRenderer implements Overlay3DRenderer {
   draw(camera: Camera3D, box: Box3D) {
     const { gl, options: o, field } = this;
     if (field === undefined) return;
-    const boxPx = this.steadyBoxPx(boxDiagonalPx(camera, box));
+    const boxPx = this.boxSize.of(camera, box);
     this.margin = o.clip ? Math.max(0, o.margin) : 0;
     // As many more as the margin's volume holds, so the box is as dense.
     const asked =

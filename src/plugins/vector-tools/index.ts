@@ -2122,6 +2122,7 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
       animate: s.animate,
       flowSpeed: s.flowSpeed,
       flowWindow: s.flowWindow,
+      rest: s.lineRest,
       points: s.pointsAuto ? "auto" : s.points,
       pointPx: s.pointPx,
       cloudOpacity: s.cloudOpacity,
