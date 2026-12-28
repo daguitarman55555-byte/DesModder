@@ -1,7 +1,8 @@
 import { fakeCanvas, fakeGL } from "./glTestDouble";
 import {
   DEFAULT_FLOW_OPTIONS,
-  denseInk,
+  lineInk,
+  linesOnly,
   FlowRenderer,
   hexToUnitRGB,
   particleCapacityFor,
@@ -262,11 +263,44 @@ it("links one program for a new field, since drawing reads no field", () => {
   renderer.destroy();
 });
 
-it("a crowd puts down less ink the larger it is, and up to a point none less", () => {
-  expect(denseInk(400_000, 400_000, 100_000)).toBe(1);
-  // No jump where it starts.
-  expect(denseInk(400_001, 400_000, 100_000)).toBeCloseTo(1, 4);
-  const ink = (n: number) => n * denseInk(n, 400_000, 100_000);
-  expect(ink(1_000_000)).toBeCloseTo(160_000, 3);
-  expect(ink(4_000_000)).toBeCloseTo(100_000, 3);
+describe("a crowded flow", () => {
+  it("is drawn by its lines alone, whose ink does not grow with it", () => {
+    expect(linesOnly(optionsWithCount(16_000))).toBe(false);
+    expect(linesOnly(optionsWithCount(100_000))).toBe(true);
+    expect(100_000 * lineInk(100_000)).toBeCloseTo(4_000_000 * lineInk(4e6));
+  });
+
+  it("keeps its dots a while longer when they were made bigger or to glow", () => {
+    const big = { ...optionsWithCount(100_000), pointSize: 4 };
+    expect(linesOnly(big)).toBe(false);
+    expect(linesOnly({ ...big, particleCount: 1_000_000 })).toBe(true);
+  });
+});
+
+it("finds which way the flow goes again only when the field or view changes", () => {
+  const gl = fakeGL();
+  const sizes: number[] = [];
+  const watched = new Proxy(gl, {
+    get(target, property) {
+      if (property === "viewport")
+        return (_x: number, _y: number, width: number) => sizes.push(width);
+      return Reflect.get(target, property);
+    },
+  });
+  const renderer = new FlowRenderer(fakeCanvas(watched));
+  renderer.setField({ kind: "components", p: "p.x", q: "p.y" });
+  renderer.resize(400, 300, 1);
+  const found = () => {
+    sizes.length = 0;
+    renderer.frame();
+    return sizes.filter((width) => width === 100).length;
+  };
+  expect(found()).toBe(1);
+  expect(found()).toBe(0);
+  renderer.setParameters(new Map([["a", 1]]));
+  expect(found()).toBe(1);
+  renderer.setParameters(new Map([["a", 1]]));
+  expect(found()).toBe(0);
+  renderer.setBounds({ xMin: -1, xMax: 1, yMin: -1, yMax: 1 });
+  expect(found()).toBe(1);
 });

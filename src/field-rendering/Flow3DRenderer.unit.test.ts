@@ -183,6 +183,63 @@ describe("a million particles", () => {
   });
 });
 
+describe("a dense flow", () => {
+  test("turning, draws no more trails for two million than for half that", () => {
+    const drawn = (particles: number) => {
+      let trails = 0;
+      const gl = fakeGL();
+      const spied = new Proxy(gl, {
+        get: (target, name) =>
+          name === "drawArraysInstanced"
+            ? (_m: number, _f: number, _v: number, n: number) => (trails += n)
+            : target[name as string],
+      });
+      const renderer = new Flow3DRenderer(fakeCanvas(spied));
+      renderer.setField(swirl);
+      renderer.setOptions({
+        ...DEFAULT_FLOW_3D_OPTIONS,
+        particles,
+        margin: 0,
+        incremental: false,
+      });
+      renderer.draw(flat, box);
+      return trails;
+    };
+    expect(drawn(1000)).toBe(1000);
+    expect(drawn(2_000_000)).toBe(drawn(1_000_000));
+    expect(drawn(2_000_000)).toBeLessThan(400_000);
+  });
+
+  test("still, adds every strand and half the haze each step, in turn", () => {
+    const lines: number[] = [];
+    const gl = fakeGL();
+    const spied = new Proxy(gl, {
+      get: (target, name) =>
+        name === "drawArrays"
+          ? (mode: number, _first: number, n: number) =>
+              mode === gl.LINES && lines.push(n / 2)
+          : target[name as string],
+    });
+    const renderer = new Flow3DRenderer(fakeCanvas(spied));
+    renderer.setField(swirl);
+    renderer.setOptions({
+      ...DEFAULT_FLOW_3D_OPTIONS,
+      particles: 1_000_000,
+      margin: 0,
+    });
+    let now = 1000;
+    jest.spyOn(performance, "now").mockImplementation(() => now);
+    for (let i = 0; i < 3; i++) {
+      now += 16;
+      renderer.draw(flat, box);
+    }
+    const sum = lines.reduce((a, b) => a + b, 0);
+    const strands = Math.min(...lines);
+    // Two steps: the strands twice, and each half of the haze once.
+    expect(sum).toBe(1_000_000 + strands);
+  });
+});
+
 describe("turning the view", () => {
   test("draws a quarter of each trail's points, then all once it settles", () => {
     const strips: number[] = [];

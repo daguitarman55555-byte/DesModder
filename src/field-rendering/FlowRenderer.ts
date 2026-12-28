@@ -23,6 +23,7 @@ import {
 } from "./palettes";
 import {
   fieldFunctions,
+  fieldMoves,
   uploadFieldDisturbances,
   uploadFieldParameters,
   FlowRendererError,
@@ -211,21 +212,32 @@ export function particleResolutionFor(capacity: number) {
 }
 
 /**
- * How much of its opacity each particle keeps in a crowd of `count`.
- *
- * Particles drawn over each other saturate: past a few hundred thousand the
- * flow is a flat wash with no lines in it, and more of them only make it
- * flatter. So past `full` each is fainter by enough that all of them together
- * put down less and less ink, until it is what `light` of them would: the
- * count then buys smoothness rather than ink. Up to `full` nothing changes.
+ * Up to here a flow is drawn with a dot on every particle; past it by the
+ * lines they leave alone, with the ink of `LINE_INK` of them however many
+ * there are. Dots drawn over each other fill the picture in, a flat wash with
+ * no lines in it, and were most of the cost. At constant ink, more particles
+ * make the lines finer and steadier rather than the picture darker.
  */
-export function denseInk(count: number, full: number, light: number) {
-  return count <= full ? 1 : Math.max(light, full ** 2 / count) / count;
+const LINES_ONLY = 60_000;
+const LINE_INK = 160_000;
+/** Past here lines alone whatever size of dot was asked for. */
+const DOTS_AT_MOST = 400_000;
+
+/** Whether this many particles are drawn as lines alone. */
+export function linesOnly(
+  o: Pick<FlowOptions, "particleCount" | "pointSize" | "glow">
+) {
+  // Someone who made the dots bigger, or glow more, is asking to see them.
+  const askedForDots =
+    o.pointSize > DEFAULT_FLOW_OPTIONS.pointSize ||
+    o.glow > DEFAULT_FLOW_OPTIONS.glow;
+  return o.particleCount > (askedForDots ? DOTS_AT_MOST : LINES_ONLY);
 }
 
-/** Up to here a 2D flow is drawn as asked; past it, dense. */
-const DENSE_FLOW = 400_000;
-const DENSE_LIGHT = 100_000;
+/** What to multiply the opacity of a flow of lines alone by. */
+export function lineInk(count: number) {
+  return LINE_INK / Math.max(count, 1);
+}
 
 /** Where in the old trail texture each texel of the new view came from. */
 export interface TrailReprojection {
@@ -281,8 +293,14 @@ export class FlowRenderer {
 
   private trailFront?: WebGLTexture;
   private trailBack?: WebGLTexture;
-  /** Whether the trails are half floats, as a dense flow's faint marks need. */
-  private deepTrails = false;
+  /** The way the flow goes, in pixels, a quarter of the picture's size. */
+  private along?: WebGLTexture;
+  private alongWidth = 0;
+  private alongHeight = 0;
+  /** The field or the view has changed since it was worked out. */
+  private alongStale = true;
+  /** A step's fade the kept trails are still owed; see `frame`. */
+  private fadeOwed = false;
   private trailWidth = 0;
   private trailHeight = 0;
 
@@ -373,6 +391,9 @@ export class FlowRenderer {
    * every frame of that drag.
    */
   setParameters(values: ReadonlyMap<string, number>) {
+    this.alongStale ||=
+      values.size !== this.parameters.size ||
+      [...values].some(([name, v]) => this.parameters.get(name) !== v);
     this.parameters = values;
   }
 
@@ -413,6 +434,7 @@ export class FlowRenderer {
     this.updateProgram = updateProgram;
     this.linkedField = field;
     this.fieldSource = key;
+    this.alongStale = true;
     this.seedParticles();
   }
 
@@ -430,6 +452,7 @@ export class FlowRenderer {
   setBounds(bounds: FlowBounds) {
     const previous = this.bounds;
     this.bounds = bounds;
+    this.alongStale = true;
     if (this.trailFront === undefined || this.trailBack === undefined) return;
     this.reprojectTrails(previous, bounds);
   }
@@ -437,6 +460,7 @@ export class FlowRenderer {
   /** Moves the view without carrying anything over, e.g. when starting. */
   resetBounds(bounds: FlowBounds) {
     this.bounds = bounds;
+    this.alongStale = true;
     this.clearTrails();
   }
 
@@ -469,10 +493,6 @@ export class FlowRenderer {
     this.setParticleCount(
       options.particleCount * (1 + 2 * (options.margin ?? 0)) ** 2
     );
-    if (this.deepTrails !== this.dense) {
-      this.deepTrails = this.dense;
-      if (this.trailWidth > 0) this.reallocateTrails(true);
-    }
   }
 
   /**
@@ -483,10 +503,6 @@ export class FlowRenderer {
     return this.options.normalizeSpeed
       ? 0.004 * this.options.speed * Math.max(this.trailWidth, this.trailHeight)
       : 0;
-  }
-
-  private get dense() {
-    return this.options.particleCount > DENSE_FLOW;
   }
 
   /**
@@ -539,7 +555,6 @@ export class FlowRenderer {
     gl.bindTexture(gl.TEXTURE_2D, from);
     gl.uniform1i(program.uniforms.u_screen, 0);
     gl.uniform1f(program.uniforms.u_fade, 1);
-    gl.uniform1i(program.uniforms.u_deep, this.deepTrails ? 1 : 0);
     for (const target of [this.trailFront!, this.trailBack!]) {
       this.bindTrailTarget(target);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
@@ -579,10 +594,22 @@ export class FlowRenderer {
     }
     this.frameSeed = (this.frameSeed * 16807) % 2147483647;
     this.stepParticles();
-    this.fadeTrails();
-    this.drawParticles();
-    this.blitToCanvas();
-    [this.trailFront, this.trailBack] = [this.trailBack, this.trailFront];
+    // The trails are faded every second frame, by two frames' worth: a pass
+    // over the whole picture is most of what a light flow costs. In between,
+    // this frame's marks go straight onto the last picture, darker by the
+    // fade they will be given with it, and it is shown as if faded.
+    const keep = this.options.trailPersistence;
+    if (this.fadeOwed || keep < 0.5) {
+      this.fadeTrails(this.fadeOwed ? keep * keep : keep);
+      this.drawParticles(this.trailFront, 1);
+      this.blitToCanvas(this.trailFront, 1);
+      [this.trailFront, this.trailBack] = [this.trailBack, this.trailFront];
+      this.fadeOwed = false;
+    } else {
+      this.drawParticles(this.trailBack, 1 / keep);
+      this.blitToCanvas(this.trailBack, keep);
+      this.fadeOwed = true;
+    }
   }
 
   destroy() {
@@ -599,6 +626,7 @@ export class FlowRenderer {
       this.particleWrite,
       this.trailFront,
       this.trailBack,
+      this.along,
     ]) {
       if (texture !== undefined) gl.deleteTexture(texture);
     }
@@ -689,6 +717,9 @@ export class FlowRenderer {
     // them would be work nobody sees.
     gl.viewport(0, 0, this.particleResolution, this.liveParticleRows);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+    if (this.alongStale || fieldMoves(this.linkedField))
+      this.findAlong(program);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
     [this.particleRead, this.particleWrite] = [
@@ -697,7 +728,27 @@ export class FlowRenderer {
     ];
   }
 
-  private fadeTrails() {
+  /**
+   * The same step, from a grid of places rather than from the particles, is
+   * which way the flow goes there: what the picture is smoothed along.
+   */
+  private findAlong(program: ProgramInfo) {
+    const { gl } = this;
+    gl.uniform1i(program.uniforms.u_init, 2);
+    gl.uniform2f(program.uniforms.u_grid, this.alongWidth, this.alongHeight);
+    gl.framebufferTexture2D(
+      gl.FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT0,
+      gl.TEXTURE_2D,
+      this.along!,
+      0
+    );
+    gl.viewport(0, 0, this.alongWidth, this.alongHeight);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+    this.alongStale = false;
+  }
+
+  private fadeTrails(fade = this.options.trailPersistence) {
     const { gl } = this;
     const program = this.fadeProgram;
     gl.useProgram(program.program);
@@ -706,18 +757,18 @@ export class FlowRenderer {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.trailBack!);
     gl.uniform1i(program.uniforms.u_screen, 0);
-    gl.uniform1f(program.uniforms.u_fade, this.options.trailPersistence);
-    gl.uniform1i(program.uniforms.u_deep, this.deepTrails ? 1 : 0);
+    gl.uniform1f(program.uniforms.u_fade, fade);
     this.bindTrailTarget(this.trailFront!);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
-  private drawParticles() {
-    const { gl, dense } = this;
+  private drawParticles(target = this.trailFront!, ink = 1) {
+    const { gl } = this;
+    const lines = linesOnly(this.options);
     const program = this.drawProgram;
     gl.useProgram(program.program);
-    this.bindTrailTarget(this.trailFront!);
+    this.bindTrailTarget(target);
     gl.enable(gl.BLEND);
     // Colors leave the shader premultiplied, which keeps repeated blending
     // into the trail texture from washing out toward white.
@@ -747,16 +798,17 @@ export class FlowRenderer {
       program.uniforms.u_pointSize,
       Math.max(
         1,
-        (dense ? 1 : this.options.pointSize) *
+        (lines ? 1 : this.options.pointSize) *
           (this.canvas.width / Math.max(1, this.canvas.clientWidth))
       )
     );
     gl.uniform1f(
       program.uniforms.u_opacity,
-      this.options.opacity *
-        denseInk(this.options.particleCount, DENSE_FLOW, DENSE_LIGHT)
+      ink *
+        this.options.opacity *
+        (lines ? lineInk(this.options.particleCount) : 1)
     );
-    gl.uniform1f(program.uniforms.u_glow, dense ? 0 : this.options.glow);
+    gl.uniform1f(program.uniforms.u_glow, lines ? 0 : this.options.glow);
     gl.uniform1i(
       program.uniforms.u_colorMode,
       colorModeIndex(this.options.colorMode)
@@ -793,9 +845,9 @@ export class FlowRenderer {
     gl.bindVertexArray(this.particleArray);
     gl.uniform1i(program.uniforms.u_lineMode, 1);
     gl.drawArrays(gl.LINES, 0, 2 * this.particleCount);
-    // A dense flow's dot is one pixel, which a segment a few pixels long has
-    // already drawn: only where particles creep is there a dot to add.
-    if (!dense || this.stepPixels < 2) {
+    // Without its glow a dot is one pixel, which a segment a few pixels long
+    // has already drawn: only where particles creep is there a dot to add.
+    if (!lines || this.stepPixels < 2) {
       gl.uniform1i(program.uniforms.u_lineMode, 0);
       gl.drawArrays(gl.POINTS, 0, this.particleCount);
     }
@@ -803,7 +855,7 @@ export class FlowRenderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
-  private blitToCanvas() {
+  private blitToCanvas(trails = this.trailFront!, fade = 1) {
     const { gl } = this;
     const program = this.blitProgram;
     gl.useProgram(program.program);
@@ -811,8 +863,13 @@ export class FlowRenderer {
     gl.viewport(0, 0, this.trailWidth, this.trailHeight);
     gl.bindVertexArray(this.quadArray);
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.trailFront!);
+    gl.bindTexture(gl.TEXTURE_2D, trails);
     gl.uniform1i(program.uniforms.u_screen, 0);
+    gl.uniform1f(program.uniforms.u_fade, fade);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.along!);
+    gl.uniform1i(program.uniforms.u_along, 1);
+    gl.activeTexture(gl.TEXTURE0);
     const { xMin, xMax, yMin, yMax } = this.bounds;
     const horizon =
       this.options.lens === true ? (this.options.lensHorizon ?? 0) : 0;
@@ -956,6 +1013,15 @@ export class FlowRenderer {
       this.trailHeight
     );
     this.trailBack = this.createTrailTexture(this.trailWidth, this.trailHeight);
+    if (this.along !== undefined) gl.deleteTexture(this.along);
+    this.alongWidth = Math.max(1, Math.ceil(this.trailWidth / 4));
+    this.alongHeight = Math.max(1, Math.ceil(this.trailHeight / 4));
+    this.along = this.createTrailTexture(
+      this.alongWidth,
+      this.alongHeight,
+      gl.RG16F
+    );
+    this.alongStale = true;
     this.clearTrails();
   }
 
@@ -989,7 +1055,13 @@ export class FlowRenderer {
    * passes read it one-to-one, where linear filtering lands on texel centres
    * and returns exactly what nearest would.
    */
-  private createTrailTexture(width: number, height: number) {
+  private createTrailTexture(
+    width: number,
+    height: number,
+    // Sixteen bits a channel: eight cannot hold a faint mark, nor fade one
+    // smoothly to nothing.
+    format: number = this.gl.RGBA16F
+  ) {
     const { gl } = this;
     const texture = gl.createTexture();
     if (texture === null)
@@ -999,13 +1071,7 @@ export class FlowRenderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texStorage2D(
-      gl.TEXTURE_2D,
-      1,
-      this.deepTrails ? gl.RGBA16F : gl.RGBA8,
-      width,
-      height
-    );
+    gl.texStorage2D(gl.TEXTURE_2D, 1, format, width, height);
     return texture;
   }
 
@@ -1115,14 +1181,10 @@ const FADE_FRAGMENT_SHADER = `#version 300 es
 precision highp float;
 uniform sampler2D u_screen;
 uniform float u_fade;
-uniform int u_deep;
 in vec2 v_uv;
 out vec4 outColor;
 void main() {
-  // Quantising down keeps the trail from stalling on a non-zero byte value
-  // and leaving permanent smudges.
-  vec4 color = texture(u_screen, v_uv) * u_fade;
-  outColor = u_deep == 1 ? color : floor(color * 255.0) / 255.0;
+  outColor = texture(u_screen, v_uv) * u_fade;
 }
 `;
 
@@ -1140,10 +1202,39 @@ uniform vec2 u_max;
 uniform float u_shadow;
 uniform float u_ringWidth;
 uniform vec3 u_ringColor;
+uniform sampler2D u_along;
+uniform float u_fade;
 in vec2 v_uv;
 out vec4 outColor;
+/**
+ * The trails, smoothed along the flow and sharpened across it.
+ *
+ * A line is drawn as a staircase of pixels, and a trail as a string of dots.
+ * Every trail runs along the flow, so averaging a few pixels that way joins
+ * both into smooth lines without blurring one line into the next, for the
+ * same small cost however many particles there are.
+ */
+vec4 vtAlong() {
+  vec4 here = texture(u_screen, v_uv);
+  vec2 way = texture(u_along, v_uv).xy;
+  float far = length(way);
+  // Where neighbours disagree, at a sink or a centre, there is no one way.
+  if (far < 0.5) return here;
+  vec2 px = 1.0 / vec2(textureSize(u_screen, 0));
+  way = way / far * px;
+  vec4 line = 0.22 * here
+    + 0.19 * (texture(u_screen, v_uv + way) + texture(u_screen, v_uv - way))
+    + 0.13 * (texture(u_screen, v_uv + 2.0 * way) + texture(u_screen, v_uv - 2.0 * way))
+    + 0.07 * (texture(u_screen, v_uv + 3.0 * way) + texture(u_screen, v_uv - 3.0 * way));
+  vec2 side = 1.5 * vec2(-way.y / px.y * px.x, way.x / px.x * px.y);
+  vec4 beside = 0.5 * (texture(u_screen, v_uv + side) + texture(u_screen, v_uv - side));
+  vec4 c = max(line + 0.35 * (line - beside), 0.0);
+  c.a = min(c.a, 1.0);
+  c.rgb = min(c.rgb, c.a);
+  return c;
+}
 void main() {
-  outColor = texture(u_screen, v_uv);
+  outColor = u_fade * vtAlong();
   if (u_shadow <= 0.0) return;
   float r = length(mix(u_min, u_max, v_uv)) / u_shadow;
   float hole = 1.0 - smoothstep(0.97, 1.0, r);
@@ -1203,6 +1294,7 @@ uniform float u_dropRate;
 uniform float u_normalize;
 uniform int u_colorMode;
 uniform int u_init;
+uniform vec2 u_grid;
 out vec4 outState;
 
 ${fieldFunctions(field)}
@@ -1276,7 +1368,9 @@ void main() {
     return;
   }
   vec4 state = texelFetch(u_particles, texel, 0);
-  vec2 pos = state.xy;
+  vec2 pos = u_init == 2
+    ? mix(u_min, u_max, gl_FragCoord.xy / u_grid)
+    : state.xy;
   float age = state.z;
 
   vec2 span = u_max - u_min;
@@ -1284,6 +1378,12 @@ void main() {
   ${field.seed === undefined ? "vec2 respawn = vtBirth(seed, span);" : ""}
 
   vec2 delta = vtStep(pos);
+  if (u_init == 2) {
+    vec2 way = delta / (u_max - u_min) * u_grid;
+    float far = length(way);
+    outState = vec4(far > 1e-9 && far < 1e9 ? way / far : vec2(0.0), 0.0, 0.0);
+    return;
+  }
   vec2 next = pos + delta;
 
   bool escaped = any(lessThan(next, u_min - (u_margin + 0.05) * span)) ||

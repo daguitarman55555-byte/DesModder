@@ -31,7 +31,7 @@ import {
   type Field3D,
 } from "./field3d";
 import { FieldScale3D, type ScaleRule3D } from "./FieldScale3D";
-import { denseInk, FlowRendererError } from "./FlowRenderer";
+import { FlowRendererError } from "./FlowRenderer";
 import {
   CLIP_GLSL,
   CUT_GLSL,
@@ -180,12 +180,20 @@ export const DEFAULT_FLOW_3D_OPTIONS: Flow3DOptions = {
 };
 
 /**
- * Up to here each particle is drawn at the opacity asked for, head and all.
- * Past it the flow is dense: see `denseInk`.
+ * A dense flow is drawn as strands in a haze: this many times the auto count
+ * at the opacity asked for, head and all, and every particle past them
+ * sharing the light of `HAZE_LIGHT` times the auto count. Drawn all alike, a
+ * hundred thousand bleached the box white, and a million faint enough not to
+ * averaged into a fog with no lines in it.
  */
-const DENSE_FLOW_3D = 200_000;
-/** The count whose light a very dense flow is held to. */
-const DENSE_LIGHT_3D = 50_000;
+const STRANDS = 1.5;
+const HAZE_LIGHT = 0.5;
+/**
+ * The haze's trails when they are drawn whole, which is every frame of a
+ * turning view: this many, with the light of all of them. Which particles are
+ * in the haze is random, so fewer only make it a little grainier.
+ */
+const HAZE_TRAILS = 150_000;
 
 /**
  * How many steps apart a trail's stored points are. Every step is 384 bytes a
@@ -199,6 +207,13 @@ export function trailSpacing(particles: number) {
 
 /** Steps kept in full beside a sparse trail, for the still view's segments. */
 const RECENT_STEPS = 4;
+
+/** Where in the pixel each step's segments are drawn, in pixels. */
+const JITTER = [
+  [-0.25, -0.125],
+  [0.25, -0.25],
+  [0, 0.375],
+];
 
 /** Still steps before a turned view's trails are drawn in full again. */
 const SETTLE_STEPS = 8;
@@ -463,6 +478,10 @@ uniform int u_side;
 uniform int u_beaming;
 uniform int u_stride;
 uniform int u_needsAlong;
+uniform int u_strands;
+uniform float u_haze;
+uniform int u_shade;
+uniform vec2 u_jitter;
 `;
 
 /**
@@ -562,6 +581,26 @@ vec4 vtLit(vec3 c, float a, float g) {
   float gain = g * g * g;
   return vec4(min(c * a * gain, vec3(1.0)), min(a * gain, 1.0));
 }
+/**
+ * How much of a lamp above and to the left a strand turns back: a thread
+ * shows it most lying square to the light, and glints where it is angled
+ * between the lamp and the eye (Zöckler, Stalling and Hege, 1996). It is what
+ * lets the eye tell which way a strand runs in depth.
+ */
+vec2 vtShade(vec3 along) {
+  const vec3 LAMP = vec3(-0.41, 0.74, 0.53);
+  vec3 T = mat3(u_mathToView) * along;
+  float far = length(T);
+  if (u_shade == 0 || far <= 0.0) return vec2(1.0, 0.0);
+  T /= far;
+  float tl = dot(T, LAMP);
+  float tv = T.z;
+  float square = sqrt(max(1.0 - tl * tl, 0.0));
+  float glint = max(square * sqrt(max(1.0 - tv * tv, 0.0)) - tl * tv, 0.0);
+  // On paper a shaded strand is a greyer one, and a glint is lost: less of it.
+  if (u_shade == 2) return vec2(0.7 + 0.3 * square * square, 0.0);
+  return vec2(0.3 + 0.85 * square * square, 0.3 * pow(glint, 24.0));
+}
 float vtFogFor(vec3 view) {
   return clamp((-view.z - u_depthRange.x) / max(u_depthRange.y - u_depthRange.x, 1.0e-6), 0.0, 1.0);
 }
@@ -575,6 +614,7 @@ precision highp float;
 precision highp int;
 ${DRAW_UNIFORMS}
 uniform int u_perTrail;
+uniform int u_first;
 // Steps between stored points, and from the newest to the one before it.
 uniform int u_every;
 uniform int u_phase;
@@ -595,7 +635,7 @@ vec4 vtTrailAt(ivec2 q, int back) {
 }
 void main() {
   // One of the two terms is always zero: see drawTrails.
-  int id = gl_InstanceID + gl_VertexID / u_perTrail;
+  int id = u_first + gl_InstanceID + gl_VertexID / u_perTrail;
   ivec2 q = ivec2(id % u_width, id / u_width);
   vec4 s = texelFetch(u_state, q, 0);
   int age = int(u_frame - s.w);
@@ -608,22 +648,30 @@ void main() {
   bool real = vtStepsBack(back) <= age && s.w > -1.0e8;
   int oldest = age < u_phase ? 0 : min(1 + (age - u_phase) / u_every, u_layers - 1);
   vec4 t = vtTrailAt(q, real ? back : oldest);
-  // The direction along the trail is only read by the direction colours and
-  // by beaming; a uniform branch, so the fetch is skipped when neither is on.
-  vec4 ahead = u_needsAlong == 1 ? vtTrailAt(q, max(back - u_stride, 0)) : t;
+  // The direction along the trail is read by the light on a strand, the
+  // direction colours and beaming; the fetch is skipped when none is on.
+  // Nor is it in the haze, too faint for its light to be seen strand by strand.
+  bool strand = id < u_strands;
+  vec4 ahead = u_needsAlong == 1 || (u_shade > 0 && strand)
+    ? vtTrailAt(q, back == 0 ? min(u_stride, oldest) : back - u_stride)
+    : t;
   vec3 view = (u_mathToView * vec4(t.xyz, 1.0)).xyz;
   v_view = view;
   v_math = t.xyz;
   v_fog = vtFogFor(view);
   gl_Position = u_projection * vec4(vtLens(view), 1.0);
+  gl_Position.xy += u_jitter * gl_Position.w;
   // Bright at the head, fading to nothing at the tail, as a streak behind a
   // moving particle does.
   float f = 1.0 - float(vtStepsBack(back)) / u_fadeSteps;
   float a = real ? u_opacity * f * f * vtSide(view) : 0.0;
-  vec3 along = ahead.xyz - t.xyz;
+  if (!strand) a *= u_haze;
+  vec3 along = back == 0 ? t.xyz - ahead.xyz : ahead.xyz - t.xyz;
   along = length(along) > 0.0 ? normalize(along) : vec3(0.0, 0.0, 1.0);
   float g = vtShift(t.xyz, along, view);
-  v_color = vtLit(vtFlowColor(t.w, along, g), a, g);
+  // The haze has the light strands lying every way average.
+  vec2 shade = strand ? vtShade(along) : vec2(u_shade > 0 ? 0.87 : 1.0, 0.0);
+  v_color = vtLit(vtFlowColor(t.w, along, g) * shade.x + shade.y, a, g);
 }
 `;
 
@@ -753,10 +801,39 @@ const COMPOSITE_FRAGMENT = `#version 300 es
 precision highp float;
 uniform highp sampler2D u_accum;
 uniform int u_density;
+uniform int u_soften;
 out vec4 outColor;
 void main() {
   vec4 c = texelFetch(u_accum, ivec2(gl_FragCoord.xy), 0);
-  outColor = u_density == 1 ? 1.0 - exp(-c) : c;
+  if (u_soften == 1) {
+    // Lines drawn without multisampling are staircases, and overlapping ones a
+    // checkerboard. Four readings between pixels are the 3x3 binomial filter,
+    // which a checkerboard averages out of entirely; the line itself is kept
+    // from softening with it by taking back some of what a wider one removes.
+    vec2 px = 1.0 / vec2(textureSize(u_accum, 0));
+    vec2 at = gl_FragCoord.xy * px;
+    vec2 h = 0.5 * px;
+    vec4 soft = 0.25 * (texture(u_accum, at + h) + texture(u_accum, at - h)
+      + texture(u_accum, at + vec2(h.x, -h.y)) + texture(u_accum, at + vec2(-h.x, h.y)));
+    vec4 wide = 0.25 * (texture(u_accum, at + vec2(2.0 * px.x, 0.0)) + texture(u_accum, at - vec2(2.0 * px.x, 0.0))
+      + texture(u_accum, at + vec2(0.0, 2.0 * px.y)) + texture(u_accum, at - vec2(0.0, 2.0 * px.y)));
+    c = max(soft + 0.5 * (soft - wide), 0.0);
+    if (u_density == 0) {
+      c.a = min(c.a, 1.0);
+      c.rgb = min(c.rgb, c.a);
+    }
+  }
+  if (u_density == 0) {
+    outColor = c;
+    return;
+  }
+  // By the strongest channel, keeping the others in proportion: each on its
+  // own would reach the top in turn, and any crowded colour end up white.
+  // Only the very brightest goes a little that way, as a light does.
+  float most = max(max(c.r, c.g), max(c.b, 1.0e-6));
+  float light = 1.0 - exp(-most);
+  outColor.rgb = light * mix(c.rgb / most, vec3(1.0), 0.2 * pow(light, 8.0));
+  outColor.a = 1.0 - exp(-c.a);
 }
 `;
 
@@ -790,6 +867,8 @@ export class Flow3DRenderer implements Overlay3DRenderer {
     texture: WebGLTexture;
     depth: WebGLRenderbuffer;
     framebuffer: WebGLFramebuffer;
+    /** With smooth lines, what is drawn into; `texture` is its average. */
+    samples?: { color: WebGLRenderbuffer; framebuffer: WebGLFramebuffer };
     width: number;
     height: number;
   };
@@ -834,16 +913,17 @@ export class Flow3DRenderer implements Overlay3DRenderer {
   last?: Flow3DFrame;
 
   /**
-   * `smoothLines` multisamples the canvas: smoother trails at two to three and
-   * a half times the cost of drawing them (measured on this machine's GPU);
-   * fixed for the canvas's life, since WebGL decides it at creation.
+   * `smoothLines` multisamples the picture the trails are kept in; fixed for
+   * the renderer's life.
    */
   constructor(
     private readonly canvas: HTMLCanvasElement,
     readonly smoothLines = false
   ) {
     const gl = canvas.getContext("webgl2", {
-      antialias: smoothLines,
+      // Only heads and rings are drawn on the canvas itself, soft already;
+      // the trails are smoothed in the kept picture.
+      antialias: false,
       premultipliedAlpha: true,
       alpha: true,
       depth: true,
@@ -1097,18 +1177,20 @@ export class Flow3DRenderer implements Overlay3DRenderer {
       this.accum.width !== width ||
       this.accum.height !== height
     ) {
-      if (this.accum !== undefined) {
-        gl.deleteTexture(this.accum.texture);
-        gl.deleteRenderbuffer(this.accum.depth);
-        gl.deleteFramebuffer(this.accum.framebuffer);
-      }
+      this.deleteAccum();
       const texture = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, texture);
       gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA16F, width, height);
+      for (const filter of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER])
+        gl.texParameteri(gl.TEXTURE_2D, filter, gl.LINEAR);
+      for (const wrap of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T])
+        gl.texParameteri(gl.TEXTURE_2D, wrap, gl.CLAMP_TO_EDGE);
       const depth = gl.createRenderbuffer();
       gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
-      gl.renderbufferStorage(
+      const count = this.smoothLines ? 4 : 0;
+      gl.renderbufferStorageMultisample(
         gl.RENDERBUFFER,
+        count,
         gl.DEPTH_COMPONENT24,
         width,
         height
@@ -1122,16 +1204,37 @@ export class Flow3DRenderer implements Overlay3DRenderer {
         texture,
         0
       );
+      let samples;
+      if (this.smoothLines) {
+        const color = gl.createRenderbuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, color);
+        gl.renderbufferStorageMultisample(
+          gl.RENDERBUFFER,
+          count,
+          gl.RGBA16F,
+          width,
+          height
+        );
+        samples = { color, framebuffer: gl.createFramebuffer() };
+        gl.bindFramebuffer(gl.FRAMEBUFFER, samples.framebuffer);
+        gl.framebufferRenderbuffer(
+          gl.FRAMEBUFFER,
+          gl.COLOR_ATTACHMENT0,
+          gl.RENDERBUFFER,
+          color
+        );
+      }
       gl.framebufferRenderbuffer(
         gl.FRAMEBUFFER,
         gl.DEPTH_ATTACHMENT,
         gl.RENDERBUFFER,
         depth
       );
-      this.accum = { texture, depth, framebuffer, width, height };
+      this.accum = { texture, depth, framebuffer, samples, width, height };
       clear = true;
     }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.accum.framebuffer);
+    const { samples, framebuffer } = this.accum;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, samples?.framebuffer ?? framebuffer);
     gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
     gl.viewport(0, 0, width, height);
     if (clear) {
@@ -1142,8 +1245,37 @@ export class Flow3DRenderer implements Overlay3DRenderer {
       gl.depthMask(false);
     }
     paint();
+    if (samples !== undefined) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, samples.framebuffer);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, framebuffer);
+      gl.blitFramebuffer(
+        0,
+        0,
+        width,
+        height,
+        0,
+        0,
+        width,
+        height,
+        gl.COLOR_BUFFER_BIT,
+        gl.NEAREST
+      );
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, width, height);
+  }
+
+  private deleteAccum() {
+    const { gl, accum } = this;
+    if (accum === undefined) return;
+    gl.deleteTexture(accum.texture);
+    gl.deleteRenderbuffer(accum.depth);
+    gl.deleteFramebuffer(accum.framebuffer);
+    if (accum.samples !== undefined) {
+      gl.deleteRenderbuffer(accum.samples.color);
+      gl.deleteFramebuffer(accum.samples.framebuffer);
+    }
+    this.accum = undefined;
   }
 
   /**
@@ -1190,6 +1322,7 @@ export class Flow3DRenderer implements Overlay3DRenderer {
     gl.bindTexture(gl.TEXTURE_2D, this.accum!.texture);
     gl.uniform1i(this.compositeUniforms.u_accum, 4);
     gl.uniform1i(this.compositeUniforms.u_density, dark ? 1 : 0);
+    gl.uniform1i(this.compositeUniforms.u_soften, this.smoothLines ? 0 : 1);
     gl.activeTexture(gl.TEXTURE0);
     gl.enable(gl.BLEND);
     this.restoreTrailBlend(dark);
@@ -1311,8 +1444,8 @@ export class Flow3DRenderer implements Overlay3DRenderer {
       MAX_FLOW_PARTICLES_3D,
       Math.round(asked * (1 + 2 * this.margin) ** 3)
     );
-    const dense = asked > DENSE_FLOW_3D;
-    const opacity = o.opacity * denseInk(asked, DENSE_FLOW_3D, DENSE_LIGHT_3D);
+    const auto = autoFlowParticles3D(boxPx) * (1 + 2 * this.margin) ** 3;
+    const strands = Math.min(particles, Math.round(STRANDS * auto));
     const trail = Math.round(clamp(o.trail, 2, MAX_FLOW_TRAIL_3D));
     this.allocate(particles, trail);
     const { speedScale, scaleSource } = this.scale.resolve(
@@ -1449,6 +1582,8 @@ export class Flow3DRenderer implements Overlay3DRenderer {
         u.u_needsAlong,
         o.colorMode === "direction" || (hole !== undefined && o.beaming) ? 1 : 0
       );
+      // Direction colours are read off as they are.
+      gl.uniform1i(u.u_shade, o.colorMode === "direction" ? 0 : ba > 0 ? 1 : 2);
     };
     const passes = (draw: (alpha: number) => void) => {
       if (occluding && o.occlusion === "fade") {
@@ -1476,6 +1611,8 @@ export class Flow3DRenderer implements Overlay3DRenderer {
       image: number,
       vertices: number,
       step: number,
+      hazeFrom: number,
+      hazeTo: number,
       dim = 1,
       recent = false
     ) => {
@@ -1495,16 +1632,35 @@ export class Flow3DRenderer implements Overlay3DRenderer {
       gl.uniform1f(tu.u_image, image);
       gl.uniform1i(tu.u_stride, step);
       gl.uniform1i(tu.u_density, density);
-      gl.uniform1f(tu.u_opacity, opacity * dim);
+      gl.uniform1f(tu.u_opacity, o.opacity * dim);
+      gl.uniform1i(tu.u_strands, strands);
+      gl.uniform1f(
+        tu.u_haze,
+        Math.min(1, (HAZE_LIGHT * auto) / Math.max(1, hazeTo - hazeFrom))
+      );
+      // Each step's segments a different part of a pixel over: three steps
+      // cover each other, which smooths a line's edge for nothing.
+      const [jx, jy] =
+        recent && !this.smoothLines
+          ? JITTER[this.frame % JITTER.length]
+          : [0, 0];
+      gl.uniform2f(
+        tu.u_jitter,
+        (2 * jx) / this.canvas.width,
+        (2 * jy) / this.canvas.height
+      );
       gl.uniform1i(tu.u_round, 0);
       passes((alpha) => {
         gl.uniform1f(tu.u_alpha, alpha);
-        this.drawTrails(vertices, particles);
+        if (hazeFrom === strands) this.drawTrails(vertices, 0, hazeTo);
+        else {
+          this.drawTrails(vertices, 0, strands);
+          this.drawTrails(vertices, hazeFrom, hazeTo - hazeFrom);
+        }
       });
     };
     const heads = (side: number, image: number) => {
-      // Among a million trails a head is a pixel among its neighbours'.
-      if (o.glow <= 0 || dense) return;
+      if (o.glow <= 0) return;
       gl.useProgram(this.headProgram);
       const hu = this.headUniforms;
       common(hu);
@@ -1518,7 +1674,7 @@ export class Flow3DRenderer implements Overlay3DRenderer {
       );
       passes((alpha) => {
         gl.uniform1f(hu.u_alpha, alpha);
-        gl.drawArrays(gl.POINTS, 0, particles);
+        gl.drawArrays(gl.POINTS, 0, strands);
       });
     };
     // The shadow first, into the depth buffer as well as the colour, so
@@ -1534,8 +1690,8 @@ export class Flow3DRenderer implements Overlay3DRenderer {
             [1, -1],
           ];
 
-    // The trails: whole, into the canvas, for a view that is moving or when
-    // asked to; otherwise into the kept picture, only the newest segments.
+    // The trails, into the kept picture: whole for a view that is moving or
+    // when asked to, otherwise only the newest segments.
     const viewKey = JSON.stringify([
       mathToView,
       camera.projection,
@@ -1563,12 +1719,7 @@ export class Flow3DRenderer implements Overlay3DRenderer {
     ]);
     const surfacesMove = this.surfaceDepth.moving;
     const keep = o.incremental && !surfacesMove;
-    // A dense flow's marks are too faint for the canvas's eight bits, so it is
-    // always drawn into the picture, which has sixteen.
-    if (!keep && !dense) {
-      for (const [side, image] of images) strips(side, image, strip, stride);
-      this.lastRedrewTrails = true;
-    } else {
+    {
       const redraw =
         !keep ||
         (this.coarse && !turning) ||
@@ -1600,8 +1751,9 @@ export class Flow3DRenderer implements Overlay3DRenderer {
             this.drawShadowDisc(hole, camera, ba > 0);
             gl.colorMask(true, true, true, true);
           }
+          const whole = Math.min(particles, strands + HAZE_TRAILS);
           for (const [side, image] of images)
-            strips(side, image, strip, stride);
+            strips(side, image, strip, stride, strands, whole);
         } else if (this.accumFrame !== this.frame) {
           // A step has been taken since: fade the picture by one step's
           // worth, and add each particle's newest segment.
@@ -1616,8 +1768,13 @@ export class Flow3DRenderer implements Overlay3DRenderer {
           // often lights no pixel at all; so each step's segment reaches back
           // three steps, covering every pixel of the trail about three times,
           // at a third of the opacity.
+          // The haze takes turns, half of it a step: its segments still cover
+          // each other, and it is most of the particles.
+          const half = strands + ((particles - strands) >> 1);
+          const [from, to] =
+            this.frame % 2 === 0 ? [strands, half] : [half, particles];
           for (const [side, image] of images)
-            strips(side, image, 2, 3, 1 / 3, true);
+            strips(side, image, 2, 3, from, to, 1 / 3, true);
         }
         density = 0;
       });
@@ -1653,8 +1810,10 @@ export class Flow3DRenderer implements Overlay3DRenderer {
    * whole trails, with restart indices, gained nothing (RTX 5080, 2026-12-27,
    * scripts/perf/flow-passes.mjs).
    */
-  private drawTrails(vertices: number, particles: number) {
+  private drawTrails(vertices: number, first: number, particles: number) {
+    if (particles <= 0) return;
     const { gl } = this;
+    gl.uniform1i(this.trailUniforms.u_first, first);
     gl.uniform1i(this.trailUniforms.u_perTrail, vertices);
     if (vertices === 2) gl.drawArrays(gl.LINES, 0, 2 * particles);
     else gl.drawArraysInstanced(gl.LINE_STRIP, 0, vertices, particles);
@@ -1745,11 +1904,7 @@ export class Flow3DRenderer implements Overlay3DRenderer {
     gl.deleteProgram(this.shadowProgram);
     gl.deleteProgram(this.flatProgram);
     gl.deleteProgram(this.compositeProgram);
-    if (this.accum !== undefined) {
-      gl.deleteTexture(this.accum.texture);
-      gl.deleteRenderbuffer(this.accum.depth);
-      gl.deleteFramebuffer(this.accum.framebuffer);
-    }
+    this.deleteAccum();
     gl.deleteFramebuffer(this.framebuffer);
     this.surfaceDepth.dispose();
     this.scale.dispose();

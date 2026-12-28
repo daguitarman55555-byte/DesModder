@@ -302,6 +302,11 @@ function fieldReadsTime(field: FlowField) {
   return field.usesTime === true || (field.disturbances?.ripples ?? 0) > 0;
 }
 
+/** Whether the field may differ from one frame to the next by itself. */
+export function fieldMoves(field: FlowField | undefined) {
+  return field?.usesTime === true || field?.disturbances !== undefined;
+}
+
 /**
  * Uploads this frame's ripples and pointer.
  *

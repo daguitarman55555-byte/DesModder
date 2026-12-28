@@ -1801,7 +1801,7 @@ function flow3dTab(vectorTools: VectorTools, config: ConfigGetter) {
               (v) => set("particleGlow", v)
             )}
             {chipGroup(
-              "Smooth lines (multisampling: 2–3½× the drawing cost)",
+              "Extra-smooth lines (multisampling: about 2× the drawing cost)",
               () => s().particleSmooth,
               [
                 { value: "auto", label: "Auto" },

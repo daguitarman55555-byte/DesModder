@@ -6,6 +6,7 @@
 //   node scripts/perf/flow-passes.mjs HEAD C:/a/tree . # any other checkout
 //   --million: a million particles and up. --best: the fastest sample of each
 //   rather than the median, for when something else is using the GPU.
+//   --smooth: the 3D flow with its lines multisampled.
 //   --quick: only 100,000 particles in 2D.   --json=FILE: raw numbers.
 // Prints the median nanoseconds of GPU time per pass, and per particle. Every
 // query covers many repeats of a pass, since Chrome rounds timers.
@@ -21,6 +22,7 @@ const args = process.argv.slice(2);
 const quick = args.includes("--quick");
 const million = args.includes("--million");
 const best = args.includes("--best");
+const smooth = args.includes("--smooth");
 const jsonFile = args.find((a) => a.startsWith("--json="))?.slice(7);
 const versions = args.filter((a) => !a.startsWith("--"));
 if (versions.length === 0) versions.push(".");
@@ -213,7 +215,7 @@ async function measure({ counts, passesOf, best, only }) {
 }
 
 /** Runs in the page: the 3D flow, whole and with its step alone. */
-async function measure3D({ counts, best }) {
+async function measure3D({ counts, best, smooth }) {
   const { Flow3DRenderer, DEFAULT_FLOW_3D_OPTIONS, cameras } = window.bench;
   const median = (a) => a.sort((x, y) => x - y)[best ? 0 : a.length >> 1];
   // Queries short enough to fit between another program's turns.
@@ -244,7 +246,7 @@ async function measure3D({ counts, best }) {
   for (const particles of counts) {
     const canvas = document.createElement("canvas");
     document.body.append(canvas);
-    const r = new Flow3DRenderer(canvas);
+    const r = new Flow3DRenderer(canvas, smooth);
     const { gl } = r;
     const ext = gl.getExtension("EXT_disjoint_timer_query_webgl2");
     r.resize(1200, 1080, 1);
@@ -381,6 +383,7 @@ try {
           ? [200000, 1000000, 2000000]
           : [16000, 40000, 100000, 200000],
         best,
+        smooth,
       }
     );
     Object.assign(got.pictures, pictures3D);

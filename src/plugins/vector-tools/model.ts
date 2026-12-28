@@ -423,8 +423,8 @@ export interface Space3DConfig {
    */
   surfaceId: string;
   /**
-   * Multisampled trails: smoother, at two to three and a half times the cost
-   * of drawing them. Auto smooths only a light flow, where it is cheap.
+   * Multisampled trails, at about twice the cost of drawing them, over the
+   * smoothing every flow has. Auto does it only for a light flow.
    */
   particleSmooth: "auto" | "on" | "off";
   /** How many of each trail's points are drawn; Auto draws half. */
@@ -442,7 +442,7 @@ export interface Space3DConfig {
 /**
  * Auto smooths trails only when there are at most this many trail points to
  * draw: below it multisampling costs under a millisecond on an integrated
- * GPU; above it, two to three and a half times the whole drawing.
+ * GPU; above it, about twice the whole drawing.
  */
 export const AUTO_SMOOTH_TRAIL_POINTS = 300_000;
 
