@@ -174,12 +174,8 @@ interface ProgramInfo {
 const QUAD = new Float32Array([0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1]);
 
 /**
- * The per-vertex attribute slot every program uses.
- *
- * Each program has exactly one vertex attribute — the screen quad's `a_pos` or
- * the draw pass's `a_index` — and both are bound here before linking. Pinning
- * the slot is what lets one vertex array object per buffer be shared by every
- * program that reads it, instead of re-pointing the attribute each frame.
+ * The screen quad's vertex attribute slot, shared by all screen passes.
+ * Particle passes obtain their indices from gl_VertexID, without a buffer.
  */
 const VERTEX_ATTRIBUTE_SLOT = 0;
 
@@ -251,19 +247,17 @@ export class FlowRenderer {
   private readonly framebuffer: WebGLFramebuffer;
 
   private updateProgram?: ProgramInfo;
-  private drawProgram?: ProgramInfo;
+  private readonly drawProgram: ProgramInfo;
   private readonly fadeProgram: ProgramInfo;
   private readonly blitProgram: ProgramInfo;
   private readonly reprojectProgram: ProgramInfo;
 
   private readonly quadArray: WebGLVertexArrayObject;
-  private indexArray?: WebGLVertexArrayObject;
 
-  /** No attributes: the line pass reads gl_VertexID. */
-  private readonly lineArray?: WebGLVertexArrayObject;
+  /** No attributes: both particle passes read gl_VertexID. */
+  private readonly particleArray: WebGLVertexArrayObject;
   private particleRead?: WebGLTexture;
   private particleWrite?: WebGLTexture;
-  private indexBuffer?: WebGLBuffer;
   private particleResolution = 0;
   private particleCapacity = 0;
   private particleCount = 0;
@@ -284,6 +278,11 @@ export class FlowRenderer {
   /** Seconds on the animation clock, uploaded as `u_time` when the field reads it. */
   private time = 0;
   private frameSeed = 1;
+  /**
+   * The colour mode the particles' stored colour values were measured for, or
+   * undefined while they hold none (just seeded). See `updateFragmentShader`.
+   */
+  private coloredFor?: FlowColorMode;
   private destroyed = false;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
@@ -316,8 +315,15 @@ export class FlowRenderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
     gl.bufferData(gl.ARRAY_BUFFER, QUAD, gl.STATIC_DRAW);
     this.quadArray = this.createVertexArray(quadBuffer, 2);
-    this.lineArray = gl.createVertexArray() ?? undefined;
+    const particleArray = gl.createVertexArray();
+    if (particleArray === null)
+      throw new FlowRendererError("Could not allocate particle vertex array.");
+    this.particleArray = particleArray;
 
+    this.drawProgram = this.createProgram(
+      DRAW_VERTEX_SHADER,
+      DRAW_FRAGMENT_SHADER
+    );
     this.fadeProgram = this.createProgram(
       SCREEN_VERTEX_SHADER,
       FADE_FRAGMENT_SHADER
@@ -374,19 +380,16 @@ export class FlowRenderer {
     // and comparing that is free where serialising it is not.
     if (this.linkedField === field) return;
     const key = JSON.stringify(field);
-    if (this.fieldSource === key) return;
+    if (this.fieldSource === key) {
+      this.linkedField = field;
+      return;
+    }
     const updateProgram = this.createProgram(
       QUAD_VERTEX_SHADER,
       updateFragmentShader(field)
     );
-    const drawProgram = this.createProgram(
-      drawVertexShader(field),
-      DRAW_FRAGMENT_SHADER
-    );
     this.deleteProgram(this.updateProgram);
-    this.deleteProgram(this.drawProgram);
     this.updateProgram = updateProgram;
-    this.drawProgram = drawProgram;
     this.linkedField = field;
     this.fieldSource = key;
     this.seedParticles();
@@ -523,7 +526,6 @@ export class FlowRenderer {
     if (
       this.destroyed ||
       this.updateProgram === undefined ||
-      this.drawProgram === undefined ||
       this.particleRead === undefined ||
       this.trailFront === undefined ||
       this.trailBack === undefined
@@ -555,10 +557,8 @@ export class FlowRenderer {
     ]) {
       if (texture !== undefined) gl.deleteTexture(texture);
     }
-    if (this.indexBuffer !== undefined) gl.deleteBuffer(this.indexBuffer);
-    if (this.indexArray !== undefined) gl.deleteVertexArray(this.indexArray);
     gl.deleteVertexArray(this.quadArray);
-    if (this.lineArray !== undefined) gl.deleteVertexArray(this.lineArray);
+    gl.deleteVertexArray(this.particleArray);
     gl.deleteBuffer(this.quadBuffer);
     gl.deleteFramebuffer(this.framebuffer);
     gl.getExtension("WEBGL_lose_context")?.loseContext();
@@ -624,6 +624,10 @@ export class FlowRenderer {
     );
     gl.uniform1f(program.uniforms.u_seed, this.frameSeed / 2147483647);
     gl.uniform1f(program.uniforms.u_margin, this.options.margin ?? 0);
+    gl.uniform1i(
+      program.uniforms.u_colorMode,
+      colorModeIndex(this.options.colorMode)
+    );
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
     gl.framebufferTexture2D(
@@ -663,21 +667,8 @@ export class FlowRenderer {
 
   private drawParticles() {
     const { gl } = this;
-    const program = this.drawProgram!;
+    const program = this.drawProgram;
     gl.useProgram(program.program);
-    uploadFieldParameters(
-      gl,
-      program.uniforms,
-      this.linkedField,
-      this.parameters,
-      this.time
-    );
-    uploadFieldDisturbances(
-      gl,
-      program.uniforms,
-      this.linkedField,
-      this.disturbances
-    );
     this.bindTrailTarget(this.trailFront!);
     gl.enable(gl.BLEND);
     // Colors leave the shader premultiplied, which keeps repeated blending
@@ -693,6 +684,13 @@ export class FlowRenderer {
     gl.bindTexture(gl.TEXTURE_2D, this.particleWrite!);
     gl.uniform1i(program.uniforms.u_previous, 1);
     gl.uniform1i(program.uniforms.u_resolution, this.particleResolution);
+    // Just seeded, or the mode just changed: the step before last measured
+    // something else, or nothing, so a segment takes its end's colour whole.
+    gl.uniform1i(
+      program.uniforms.u_previousColored,
+      this.coloredFor === this.options.colorMode ? 1 : 0
+    );
+    this.coloredFor = this.options.colorMode;
 
     const { xMin, xMax, yMin, yMax } = this.bounds;
     gl.uniform2f(program.uniforms.u_min, xMin, yMin);
@@ -740,12 +738,9 @@ export class FlowRenderer {
     // end. A particle moves several pixels a frame, so its points alone left
     // a dotted trail (Rafael, 2026-11-08: "the flow quality is bad"); the
     // segments join the dots into the streamline the particle is on.
-    if (this.lineArray !== undefined) {
-      gl.bindVertexArray(this.lineArray);
-      gl.uniform1i(program.uniforms.u_lineMode, 1);
-      gl.drawArrays(gl.LINES, 0, 2 * this.particleCount);
-    }
-    gl.bindVertexArray(this.indexArray!);
+    gl.bindVertexArray(this.particleArray);
+    gl.uniform1i(program.uniforms.u_lineMode, 1);
+    gl.drawArrays(gl.LINES, 0, 2 * this.particleCount);
     gl.uniform1i(program.uniforms.u_lineMode, 0);
     gl.drawArrays(gl.POINTS, 0, this.particleCount);
     gl.disable(gl.BLEND);
@@ -875,23 +870,11 @@ export class FlowRenderer {
     const { gl } = this;
     if (this.particleRead !== undefined) gl.deleteTexture(this.particleRead);
     if (this.particleWrite !== undefined) gl.deleteTexture(this.particleWrite);
-    if (this.indexBuffer !== undefined) gl.deleteBuffer(this.indexBuffer);
-    if (this.indexArray !== undefined) gl.deleteVertexArray(this.indexArray);
     const capacity = particleCapacityFor(count);
     const resolution = particleResolutionFor(capacity);
     this.particleCapacity = capacity;
     this.particleResolution = resolution;
     this.particleCount = count;
-
-    const indices = new Float32Array(capacity);
-    for (let i = 0; i < capacity; i++) indices[i] = i;
-    const indexBuffer = gl.createBuffer();
-    if (indexBuffer === null)
-      throw new FlowRendererError("Could not allocate particles.");
-    gl.bindBuffer(gl.ARRAY_BUFFER, indexBuffer);
-    gl.bufferData(gl.ARRAY_BUFFER, indices, gl.STATIC_DRAW);
-    this.indexBuffer = indexBuffer;
-    this.indexArray = this.createVertexArray(indexBuffer, 1);
 
     this.particleRead = this.createFloatTexture(resolution);
     this.particleWrite = this.createFloatTexture(resolution);
@@ -902,6 +885,7 @@ export class FlowRenderer {
     const { gl } = this;
     if (this.particleRead === undefined || this.particleResolution === 0)
       return;
+    this.coloredFor = undefined;
     const resolution = this.particleResolution;
     const data = new Float32Array(resolution * resolution * 4);
     const { xMin, xMax, yMin, yMax } = this.bounds;
@@ -916,7 +900,6 @@ export class FlowRenderer {
       data[i * 4 + 1] = seeded ? far : yMin + Math.random() * (yMax - yMin);
       // Stagger initial ages so the whole field does not respawn in lockstep.
       data[i * 4 + 2] = Math.random() * MAX_PARTICLE_AGE;
-      data[i * 4 + 3] = Math.random();
     }
     for (const texture of [this.particleRead, this.particleWrite]) {
       gl.bindTexture(gl.TEXTURE_2D, texture!);
@@ -1009,10 +992,7 @@ export class FlowRenderer {
       throw new FlowRendererError("Could not create a shader program.");
     gl.attachShader(program, vertex);
     gl.attachShader(program, fragment);
-    // Naming a slot for both attributes is harmless in a program that declares
-    // only one of them, and it is what makes the shared vertex arrays valid.
     gl.bindAttribLocation(program, VERTEX_ATTRIBUTE_SLOT, "a_pos");
-    gl.bindAttribLocation(program, VERTEX_ATTRIBUTE_SLOT, "a_index");
     gl.linkProgram(program);
     gl.deleteShader(vertex);
     gl.deleteShader(fragment);
@@ -1167,7 +1147,21 @@ void main() {
 }
 `;
 
+/**
+ * One step for every particle: x and y where it is, z its age, w the number
+ * its colour comes from — the field's strength, direction or tint there.
+ *
+ * The colour is measured here, once a particle, where the draw pass would
+ * measure it three times (both ends of a segment, and the dot). What that buys
+ * is not frame time, which on a fast GPU is spent filling pixels, but that the
+ * draw reads no field, so it is one program for every field: a new field links
+ * one program rather than two, and is drawing in 44 ms rather than 95 (a short
+ * one, RTX 5080, 2026-12-27; frame times from scripts/perf/flow-passes.mjs).
+ */
 function updateFragmentShader(field: FlowField) {
+  // A nonuniform seed may require 48 rejection samples. Do that only for
+  // particles that die. Uniform seeding normally succeeds on its first try;
+  // retain the original eager path there to avoid extra SIMD divergence.
   return `#version 300 es
 precision highp float;
 uniform sampler2D u_particles;
@@ -1177,6 +1171,7 @@ uniform float u_h;
 uniform float u_seed;
 uniform float u_dropRate;
 uniform float u_normalize;
+uniform int u_colorMode;
 out vec4 outState;
 
 ${fieldFunctions(field)}
@@ -1219,6 +1214,17 @@ vec2 vtStep(vec2 p) {
   return (k1 + 2.0 * k2 + 2.0 * k3 + k4) * u_h / 6.0;
 }
 
+float vtColorValue(vec2 p) {
+  if (u_colorMode == 0) return 0.0;
+  if (u_colorMode == 3) return vtTint(p);
+  // Written once for both modes: the compiler copies the whole field in
+  // wherever it is called, which for a long one is what linking waits on.
+  vec2 v = vtField(p);
+  return u_colorMode == 1
+    ? length(v)
+    : fract(atan(v.y, v.x) / 6.2831853 + 1.0);
+}
+
 void main() {
   ivec2 texel = ivec2(gl_FragCoord.xy);
   vec4 state = texelFetch(u_particles, texel, 0);
@@ -1227,7 +1233,7 @@ void main() {
 
   vec2 span = u_max - u_min;
   vec2 seed = (pos + gl_FragCoord.xy) * (u_seed + 0.31);
-  vec2 respawn = vtBirth(seed, span);
+  ${field.seed === undefined ? "vec2 respawn = vtBirth(seed, span);" : ""}
 
   vec2 delta = vtStep(pos);
   vec2 next = pos + delta;
@@ -1241,91 +1247,12 @@ void main() {
   bool fell = length(next) < u_horizon;
 
   if (escaped || stalled || expired || broken || fell) {
-    next = respawn;
+    next = ${field.seed === undefined ? "respawn" : "vtBirth(seed, span)"};
     age = 0.0;
   } else {
     age += 1.0;
   }
-  outState = vec4(next, age, state.w);
-}
-`;
-}
-
-function drawVertexShader(field: FlowField) {
-  return `#version 300 es
-precision highp float;
-in float a_index;
-uniform sampler2D u_particles;
-uniform sampler2D u_previous;
-uniform int u_lineMode;
-uniform int u_resolution;
-uniform vec2 u_min;
-uniform vec2 u_max;
-uniform float u_pointSize;
-uniform float u_glow;
-uniform float u_opacity;
-uniform int u_colorMode;
-uniform vec3 u_fixedColor;
-uniform float u_speedScale;
-uniform float u_tintScale;
-out vec4 v_color;
-// Whether this is the line pass, for the fragment shader: a varying, since
-// an int uniform shared by both stages differs in default precision and the
-// program will not link.
-out float v_line;
-
-${fieldFunctions(field)}
-${PALETTE_GLSL}
-
-void main() {
-  // Points: one vertex a particle, by its index. Lines: two, by vertex id,
-  // the even one where the particle was a step ago.
-  int index = u_lineMode == 1 ? gl_VertexID / 2 : int(a_index);
-  ivec2 texel = ivec2(index % u_resolution, index / u_resolution);
-  vec4 state = texelFetch(u_particles, texel, 0);
-  if (u_lineMode == 1 && gl_VertexID % 2 == 0) {
-    vec4 before = texelFetch(u_previous, texel, 0);
-    // A particle born this step has no segment: it would streak across the
-    // picture from where it died. Nor does one that jumped further than a
-    // step goes, which is the same thing seen another way.
-    vec2 jump = (before.xy - state.xy) / (u_max - u_min);
-    if (state.z >= 1.0 && dot(jump, jump) < 0.0025) state.xy = before.xy;
-  }
-
-  vec2 normalized = (state.xy - u_min) / (u_max - u_min);
-  gl_Position = vec4(2.0 * normalized - 1.0, 0.0, 1.0);
-  // The sprite grows so the halo has somewhere to go. The core keeps its own
-  // size by shrinking in sprite coordinates, so raising the glow softens a
-  // particle without also making it look bigger.
-  gl_PointSize = u_pointSize * (1.0 + ${glslFloat(GLOW_SPREAD)} * u_glow);
-
-  vec2 v = vtField(state.xy);
-  // vtPalette adjusts its own stops; the other two branches are colours that
-  // never went through a ramp, so they are adjusted here.
-  vec3 rgb = vtAdjust(u_fixedColor);
-  if (u_colorMode == 1) {
-    // A ramp that saturates rather than one stretched between two measured
-    // ends. Nothing has to be reduced to find the field's range — and, which
-    // matters more, nothing can take the range over. A field with a pole in it
-    // reaches magnitudes larger than the rest of it put together, and a ramp
-    // spread to one of those leaves every ordinary particle at the bottom of
-    // it. This one gives the ordinary values most of the ramp and lets the
-    // poles run into its end.
-    rgb = vtPalette(1.0 - exp(-length(v) / u_speedScale));
-  } else if (u_colorMode == 2) {
-    rgb = vtAdjust(vtHueRamp(fract(atan(v.y, v.x) / 6.2831853 + 1.0)));
-  } else if (u_colorMode == 3) {
-    rgb = vtPalette(0.5 + 0.5 * tanh(vtTint(state.xy) / u_tintScale));
-  }
-
-  // Ease particles in and out so respawns do not pop.
-  float fade = min(1.0, state.z / 10.0) *
-               min(1.0, (${MAX_PARTICLE_AGE}.0 - state.z) / 40.0);
-  float alpha = clamp(u_opacity * fade, 0.0, 1.0);
-  // A segment is the thinner mark, a pixel wide, so it carries less ink.
-  if (u_lineMode == 1) alpha *= 0.7;
-  v_color = vec4(rgb * alpha, alpha);
-  v_line = float(u_lineMode);
+  outState = vec4(next, age, vtColorValue(next));
 }
 `;
 }
@@ -1351,6 +1278,86 @@ const GLOW_SPREAD = 1.5;
 function glslFloat(value: number) {
   return Number.isInteger(value) ? `${value}.0` : String(value);
 }
+
+const DRAW_VERTEX_SHADER = `#version 300 es
+precision highp float;
+uniform sampler2D u_particles;
+uniform sampler2D u_previous;
+uniform int u_lineMode;
+uniform int u_resolution;
+uniform vec2 u_min;
+uniform vec2 u_max;
+uniform float u_pointSize;
+uniform float u_glow;
+uniform float u_opacity;
+uniform int u_colorMode;
+uniform vec3 u_fixedColor;
+uniform float u_speedScale;
+uniform float u_tintScale;
+out vec4 v_color;
+// Whether this is the line pass, for the fragment shader: a varying, since
+// an int uniform shared by both stages differs in default precision and the
+// program will not link.
+out float v_line;
+uniform int u_previousColored;
+
+${PALETTE_GLSL}
+
+void main() {
+  // Points: one vertex a particle, by its index. Lines: two, by vertex id,
+  // the even one where the particle was a step ago.
+  int index = u_lineMode == 1 ? gl_VertexID / 2 : gl_VertexID;
+  ivec2 texel = ivec2(index % u_resolution, index / u_resolution);
+  vec4 state = texelFetch(u_particles, texel, 0);
+  if (u_lineMode == 1 && gl_VertexID % 2 == 0) {
+    vec4 before = texelFetch(u_previous, texel, 0);
+    // A particle born this step has no segment: it would streak across the
+    // picture from where it died. Nor does one that jumped further than a
+    // step goes, which is the same thing seen another way.
+    vec2 jump = (before.xy - state.xy) / (u_max - u_min);
+    if (state.z >= 1.0 && dot(jump, jump) < 0.0025) {
+      state.xy = before.xy;
+      if (u_previousColored == 1) state.w = before.w;
+    }
+  }
+
+  vec2 normalized = (state.xy - u_min) / (u_max - u_min);
+  gl_Position = vec4(2.0 * normalized - 1.0, 0.0, 1.0);
+  // The sprite grows so the halo has somewhere to go. The core keeps its own
+  // size by shrinking in sprite coordinates, so raising the glow softens a
+  // particle without also making it look bigger.
+  gl_PointSize = u_pointSize * (1.0 + ${glslFloat(GLOW_SPREAD)} * u_glow);
+
+  // vtPalette adjusts its own stops; the other two branches are colours that
+  // never went through a ramp, so they are adjusted here.
+  vec3 rgb;
+  if (u_colorMode == 1) {
+    // A ramp that saturates rather than one stretched between two measured
+    // ends. Nothing has to be reduced to find the field's range — and, which
+    // matters more, nothing can take the range over. A field with a pole in it
+    // reaches magnitudes larger than the rest of it put together, and a ramp
+    // spread to one of those leaves every ordinary particle at the bottom of
+    // it. This one gives the ordinary values most of the ramp and lets the
+    // poles run into its end.
+    rgb = vtPalette(1.0 - exp(-state.w / u_speedScale));
+  } else if (u_colorMode == 2) {
+    rgb = vtAdjust(vtHueRamp(state.w));
+  } else if (u_colorMode == 3) {
+    rgb = vtPalette(0.5 + 0.5 * tanh(state.w / u_tintScale));
+  } else {
+    rgb = vtAdjust(u_fixedColor);
+  }
+
+  // Ease particles in and out so respawns do not pop.
+  float fade = min(1.0, state.z / 10.0) *
+               min(1.0, (${MAX_PARTICLE_AGE}.0 - state.z) / 40.0);
+  float alpha = clamp(u_opacity * fade, 0.0, 1.0);
+  // A segment is the thinner mark, a pixel wide, so it carries less ink.
+  if (u_lineMode == 1) alpha *= 0.7;
+  v_color = vec4(rgb * alpha, alpha);
+  v_line = float(u_lineMode);
+}
+`;
 
 const DRAW_FRAGMENT_SHADER = `#version 300 es
 precision highp float;

@@ -309,7 +309,10 @@ export class ArrowRenderer {
     // including every helper's GLSL — once per settings change.
     if (this.linkedField === field && this.program !== undefined) return;
     const key = JSON.stringify(field);
-    if (this.fieldSource === key && this.program !== undefined) return;
+    if (this.fieldSource === key && this.program !== undefined) {
+      this.linkedField = field;
+      return;
+    }
     if (this.program !== undefined) gl.deleteProgram(this.program.program);
     this.program = this.createProgram(field);
     this.linkedField = field;

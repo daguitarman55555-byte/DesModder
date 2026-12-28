@@ -4,6 +4,7 @@
  * Split out from `FlowRenderer` because the range probe reads a field too, and
  * the renderer reads the probe — a cycle if either owned these.
  */
+import { uploadParameterList, uploadClock } from "./parameterUniforms";
 import { GLSL_PRELUDE, glslParamName } from "./latexToGLSL";
 import type { CompiledHelper } from "./latexToGLSL";
 
@@ -282,19 +283,10 @@ export function uploadFieldParameters(
   values: ReadonlyMap<string, number>,
   time = 0
 ) {
-  const upload = (uniformName: string, value: number | undefined) => {
-    const location = uniforms[uniformName];
-    // Null when the linker found the uniform unused, which is not an error.
-    if (location === null || location === undefined) return;
-    gl.uniform1f(location, value === undefined || !isFinite(value) ? 0 : value);
-  };
-  for (const name of field?.params ?? []) {
-    upload(glslParamName(name), values.get(name));
-  }
+  uploadParameterList(gl, uniforms, field?.params, values);
   if (field?.kind === "sampled") uploadSample(gl, uniforms, field.source);
-  // The clock is a uniform like any other name the field reads. It differs only
-  // in where the number comes from.
-  if (field !== undefined && fieldReadsTime(field)) upload("u_time", time);
+  if (field !== undefined && fieldReadsTime(field))
+    uploadClock(gl, uniforms, time);
 }
 
 /**

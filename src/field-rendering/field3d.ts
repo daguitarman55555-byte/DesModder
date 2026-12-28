@@ -7,6 +7,7 @@
  * two-component field over `vec2 p`, and a third component threaded through
  * them would be a third component they all have to ignore.
  */
+import { uploadParameterList, uploadClock } from "./parameterUniforms";
 import {
   glslParamName,
   GLSL_PRELUDE,
@@ -35,17 +36,30 @@ export interface Field3D {
 
 /** Whether two compiled fields would build the same shader. */
 export function sameField3D(a: Field3D | undefined, b: Field3D | undefined) {
-  if (a === undefined || b === undefined) return a === b;
-  return (
-    a.p === b.p &&
-    a.q === b.q &&
-    a.r === b.r &&
-    a.seed === b.seed &&
-    a.tint === b.tint &&
-    a.usesTime === b.usesTime &&
-    a.params.join() === b.params.join() &&
-    a.helpers.map((h) => h.glsl).join() === b.helpers.map((h) => h.glsl).join()
-  );
+  if (a === b) return true;
+  if (a === undefined || b === undefined) return false;
+  if (
+    a.p !== b.p ||
+    a.q !== b.q ||
+    a.r !== b.r ||
+    a.seed !== b.seed ||
+    a.tint !== b.tint ||
+    a.usesTime !== b.usesTime ||
+    a.params.length !== b.params.length ||
+    a.helpers.length !== b.helpers.length
+  )
+    return false;
+  if (a.params !== b.params) {
+    for (let i = 0; i < a.params.length; i++) {
+      if (a.params[i] !== b.params[i]) return false;
+    }
+  }
+  if (a.helpers !== b.helpers) {
+    for (let i = 0; i < a.helpers.length; i++) {
+      if (a.helpers[i].glsl !== b.helpers[i].glsl) return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -93,12 +107,6 @@ export function uploadField3DParameters(
   values: ReadonlyMap<string, number>,
   time: number
 ) {
-  const upload = (name: string, value: number | undefined) => {
-    const location = uniforms[name];
-    if (location === null || location === undefined) return;
-    gl.uniform1f(location, value === undefined || !isFinite(value) ? 0 : value);
-  };
-  for (const name of field.params)
-    upload(glslParamName(name), values.get(name));
-  if (field.usesTime) upload("u_time", time);
+  uploadParameterList(gl, uniforms, field.params, values);
+  if (field.usesTime) uploadClock(gl, uniforms, time);
 }

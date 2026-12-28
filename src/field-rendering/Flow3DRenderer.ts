@@ -534,11 +534,14 @@ float vtFogFor(vec3 view) {
 }
 `;
 
-/** Each particle's trail, newest point first, as one line strip. */
+/**
+ * Each particle's trail, newest point first, `u_perTrail` points to each.
+ */
 const TRAIL_VERTEX = `#version 300 es
 precision highp float;
 precision highp int;
 ${DRAW_UNIFORMS}
+uniform int u_perTrail;
 out vec4 v_color;
 out vec3 v_view;
 out vec3 v_math;
@@ -551,11 +554,13 @@ vec4 vtTrailAt(ivec2 q, int back) {
   return texelFetch(u_trail, ivec3(q, layer), 0);
 }
 void main() {
-  ivec2 q = ivec2(gl_InstanceID % u_width, gl_InstanceID / u_width);
+  // One of the two terms is always zero: see drawTrails.
+  int id = gl_InstanceID + gl_VertexID / u_perTrail;
+  ivec2 q = ivec2(id % u_width, id / u_width);
   vec4 s = texelFetch(u_state, q, 0);
   int age = int(u_frame - s.w);
   // Every u_stride-th point of the ring, and always its oldest.
-  int back = min(gl_VertexID * u_stride, u_layers - 1);
+  int back = min(gl_VertexID % u_perTrail * u_stride, u_layers - 1);
   // Points from before this particle's current life are not its trail:
   // collapse them onto its oldest real point, invisibly, so the strip has no
   // segment jumping from where it died to where it was reborn — and, being
@@ -1376,7 +1381,7 @@ export class Flow3DRenderer implements Overlay3DRenderer {
       gl.uniform1i(tu.u_round, 0);
       passes((alpha) => {
         gl.uniform1f(tu.u_alpha, alpha);
-        gl.drawArraysInstanced(gl.LINE_STRIP, 0, vertices, particles);
+        this.drawTrails(vertices, particles);
       });
     };
     const heads = (side: number, image: number) => {
@@ -1512,6 +1517,23 @@ export class Flow3DRenderer implements Overlay3DRenderer {
       hidingSurfaces: occluding ? this.surfaceDepth.count : 0,
       steps: this.frame,
     };
+  }
+
+  /**
+   * Every particle's trail, `vertices` points each.
+   *
+   * Whole trails are an instance each. A single segment is not: a GPU starts a
+   * fresh batch of vertices for each instance, and one of two points leaves
+   * nearly all of the batch empty, so those are drawn as one run of lines. It
+   * took a quarter off a still view at 200,000 particles; doing the same for
+   * whole trails, with restart indices, gained nothing (RTX 5080, 2026-12-27,
+   * scripts/perf/flow-passes.mjs).
+   */
+  private drawTrails(vertices: number, particles: number) {
+    const { gl } = this;
+    gl.uniform1i(this.trailUniforms.u_perTrail, vertices);
+    if (vertices === 2) gl.drawArrays(gl.LINES, 0, 2 * particles);
+    else gl.drawArraysInstanced(gl.LINE_STRIP, 0, vertices, particles);
   }
 
   /** The hole's shadow: black, opaque, and written into the depth buffer. */

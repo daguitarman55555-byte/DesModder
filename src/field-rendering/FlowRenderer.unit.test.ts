@@ -42,7 +42,7 @@ describe("Vector Tools flow renderer allocation", () => {
   /**
    * Dragging the count slider fires one `setOptions` per pointermove. Before
    * capacity was split from count, each of those deleted and recreated both
-   * float textures and the index buffer — a multi-megabyte reallocation per
+   * float textures — a multi-megabyte reallocation per
    * frame at the top of the range.
    */
   it("does not reallocate while the count sweeps its whole range", () => {
@@ -232,4 +232,31 @@ describe("Vector Tools flow trail reprojection", () => {
       trailReprojection(view(0, Number.NaN, 0, 10), view(0, 10, 0, 10))
     ).toBeUndefined();
   });
+});
+
+it("uses vertex IDs rather than allocating a particle index buffer", () => {
+  const original = fakeGL();
+  const uploads: number[] = [];
+  const gl = new Proxy(original, {
+    get(target, name) {
+      if (name === "bufferData")
+        return (_target: number, data: Float32Array) =>
+          uploads.push(data.length);
+      return target[name as string];
+    },
+  });
+  const renderer = new FlowRenderer(fakeCanvas(gl));
+  renderer.setOptions({ ...DEFAULT_FLOW_OPTIONS, particleCount: 400_000 });
+  expect(uploads).toEqual([12]); // only the six 2D screen-quad vertices
+  renderer.destroy();
+});
+
+it("links one program for a new field, since drawing reads no field", () => {
+  const gl = fakeGL();
+  const renderer = new FlowRenderer(fakeCanvas(gl));
+  renderer.setField({ kind: "components", p: "p.x", q: "p.y" });
+  const before = gl.counts.linkProgram;
+  renderer.setField({ kind: "components", p: "p.y", q: "p.x" });
+  expect(gl.counts.linkProgram).toBe(before + 1);
+  renderer.destroy();
 });
