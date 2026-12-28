@@ -73,6 +73,23 @@ void main() {
   gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
+/** Rectangles of cells, x0 y0 x1 y1 to a texel, for the full step. */
+const EDGE_VERTEX = `#version 300 es
+precision highp int;
+uniform highp usampler2D u_edges;
+uniform ivec2 u_size;
+void main() {
+  int id = gl_VertexID / 6;
+  int w = textureSize(u_edges, 0).x;
+  uvec4 r = texelFetch(u_edges, ivec2(id % w, id / w), 0);
+  int corner = gl_VertexID % 6;
+  uvec2 at = uvec2(
+    corner == 1 || corner == 2 || corner == 4 ? r.z : r.x,
+    corner == 2 || corner == 4 || corner == 5 ? r.w : r.y
+  );
+  gl_Position = vec4(2.0 * vec2(at) / vec2(u_size) - 1.0, 0.0, 1.0);
+}`;
+
 const glslFloat = (value: number) => {
   const text = String(value);
   return /[.e]/.test(text) ? text : `${text}.0`;
@@ -93,11 +110,29 @@ const FRAME_VECTORS = (["left", "right"] as const).flatMap((side) => {
   return [...f.n, ...f.t];
 });
 
+/** `cx·x + cy·y` for direction i, without the zeros. */
+const along = (i: number, x: string, y: string) => {
+  const term = (c: number, v: string) =>
+    c === 0 ? [] : [c > 0 ? `+ ${v}` : `- ${v}`];
+  const sum = [...term(CX[i], x), ...term(CY[i], y)].join(" ");
+  return sum === "" ? "0.0" : sum.replace(/^\+ /, "").replace(/^- /, "-");
+};
+const DIRECTIONS = Array.from({ length: Q }, (_, i) => i);
+/** GLSL for each direction, written out: a loop is indexed at every turn. */
+const each = (line: (i: number) => string) => DIRECTIONS.map(line).join("\n");
+
 /**
  * Pull streaming, boundaries, collision and sponge. Each block follows the
  * CPU function named beside it; keep the two in step.
+ *
+ * It is linked twice. With OPEN_ONLY it knows nothing of edges and solids, and
+ * is drawn over the whole lattice; without, it is drawn over the few cells
+ * that have one beside them. One program for both took half as long again: a
+ * GPU gives every cell the registers the longest path needs, so nearly all of
+ * them were paying for walls they are nowhere near.
  */
 const STEP = `#version 300 es
+#define OPEN_ONLY __OPEN_ONLY__
 precision highp float;
 precision highp int;
 precision highp sampler2D;
@@ -109,14 +144,9 @@ precision highp sampler2D;
 // population every step and decayed a Taylor-Green vortex 84% too fast.
 vec4 halfGrid(vec4 x) {
   if (POP_SCALE == 1.0) return x;
-  vec4 r;
-  for (int c = 0; c < 4; c++) {
-    int e = ((floatBitsToInt(x[c]) >> 23) & 0xff) - 127;
-    e = max(e, -14);
-    float ulp = intBitsToFloat((e - 10 + 127) << 23);
-    r[c] = floor(x[c] / ulp + 0.5) * ulp;
-  }
-  return r;
+  ivec4 e = max(((floatBitsToInt(x) >> 23) & 0xff) - 127, -14);
+  vec4 ulp = intBitsToFloat((e - 10 + 127) << 23);
+  return floor(x / ulp + 0.5) * ulp;
 }
 uniform sampler2D u_g0;
 uniform sampler2D u_g1;
@@ -169,23 +199,9 @@ ${intArray(
 ${intArray("FRAME", FRAMES)}
 ${floatArray("FRAME_VECTOR", FRAME_VECTORS)}
 
-float post(int i, ivec2 p) {
-  if (i < 4) return texelFetch(u_g0, p, 0)[i] / POP_SCALE;
-  if (i < 8) return texelFetch(u_g1, p, 0)[i - 4] / POP_SCALE;
-  return texelFetch(u_g2, p, 0).x;
-}
-
-// The body number at p, 0 for fluid. Stored as a byte in a normalized texture.
-int bodyAt(ivec2 p) {
-  return u_hasSolid ? int(texelFetch(u_solid, p, 0).r * 255.0 + 0.5) : 0;
-}
-
-bool solidAt(ivec2 p) { return bodyAt(p) > 0; }
-
-// Where the wall cuts link i of cell p; halfway without link fractions.
-float linkQ(int i, ivec2 p) {
-  if (!u_hasLinks) return 0.5;
-  return i <= 4 ? texelFetch(u_links0, p, 0)[i - 1] : texelFetch(u_links1, p, 0)[i - 5];
+/** Population i of a cell, from its three texels. */
+float population(int i, vec4 a, vec4 b, float last) {
+  return i < 4 ? a[i] / POP_SCALE : i < 8 ? b[i - 4] / POP_SCALE : last;
 }
 
 // reconstructOpen in boundaries.ts. side is 0 for left, 1 for right.
@@ -231,95 +247,141 @@ void reconstruct(inout float g[9], int side, vec2 prescribed, vec2 force) {
     float xx = 0.0;
     float xy = 0.0;
     float yy = 0.0;
-    for (int i = 0; i < 9; i++) {
-      float cx = float(CXS[i]);
-      float cy = float(CYS[i]);
+${each(
+  (i) => `    {
+      float cx = float(CXS[${i}]);
+      float cy = float(CYS[${i}]);
       float cu = cx * ux + cy * uy;
-      eq[i] = WS[i] * (rd + rho * ((3.0 * cu + (4.5 * cu) * cu) - usq));
-      float ne = g[i] - eq[i];
+      eq[${i}] = WS[${i}] * (rd + rho * ((3.0 * cu + (4.5 * cu) * cu) - usq));
+      float ne = g[${i}] - eq[${i}];
       xx = xx + (cx * cx) * ne;
       xy = xy + (cx * cy) * ne;
       yy = yy + (cy * cy) * ne;
+    }`
+)}
+${each(
+  (i) => `    {
+      float cx = float(CXS[${i}]);
+      float cy = float(CYS[${i}]);
+      g[${i}] = eq[${i}] + (4.5 * WS[${i}]) * ((((cx * cx - 1.0 / 3.0) * xx) + ((2.0 * cx * cy) * xy)) + ((cy * cy - 1.0 / 3.0) * yy));
+    }`
+)}
+  }
+}
+
+/**
+ * Where a cell by an edge or a solid finds the population arriving along i:
+ * which cell, which of its populations, and how far that is all there is to it
+ * (OPEN_FLUID may still turn out to be solid, MOVING adds the wall's motion).
+ */
+const int PLAIN = 0;
+const int OPEN_FLUID = 1;
+const int MOVING = 2;
+void source(int i, ivec2 c, ivec2 n, out ivec2 from, out int which, out int how) {
+  ivec2 s = c - ivec2(CXS[i], CYS[i]);
+  int wall = -1;
+  bool open = false;
+  if (s.x < 0 || s.x >= n.x) {
+    int side = s.x < 0 ? 0 : 1;
+    int kind = u_kind[side];
+    if (kind == 0) s.x = s.x < 0 ? s.x + n.x : s.x - n.x;
+    else if (kind <= 2) wall = side;
+    else open = true;
+  }
+  if (s.y < 0 || s.y >= n.y) {
+    int side = s.y < 0 ? 2 : 3;
+    if (u_kind[side] == 0) s.y = s.y < 0 ? s.y + n.y : s.y - n.y;
+    else wall = side;
+  }
+  from = c;
+  which = i;
+  how = PLAIN;
+  if (wall >= 0) {
+    if (u_kind[wall] == 2) {
+      from = ivec2(
+        NORMALS[wall * 2] != 0 ? c.x : clamp(s.x, 0, n.x - 1),
+        NORMALS[wall * 2 + 1] != 0 ? c.y : clamp(s.y, 0, n.y - 1)
+      );
+      which = MIRROR[wall * 9 + i];
+    } else {
+      which = OPP[i];
+      how = MOVING + wall;
     }
-    for (int i = 0; i < 9; i++) {
-      float cx = float(CXS[i]);
-      float cy = float(CYS[i]);
-      g[i] = eq[i] + (4.5 * WS[i]) * ((((cx * cx - 1.0 / 3.0) * xx) + ((2.0 * cx * cy) * xy)) + ((cy * cy - 1.0 / 3.0) * yy));
-    }
+  } else if (!open) {
+    from = s;
+    how = OPEN_FLUID;
   }
 }
 
 void main() {
   ivec2 c = ivec2(gl_FragCoord.xy);
   ivec2 n = u_size;
-  if (solidAt(c)) {
+#if OPEN_ONLY == 0
+  if (u_hasSolid && texelFetch(u_solid, c, 0).r > 0.0) {
     o0 = texelFetch(u_g0, c, 0);
     o1 = texelFetch(u_g1, c, 0);
     o2 = vec4(texelFetch(u_g2, c, 0).x, 0.0, 0.0, 0.0);
     o3 = vec4(0.0);
     return;
   }
-  float rhoOld = 1.0 + texelFetch(u_g2, c, 0).y;
+#endif
   float g[9];
   float linkFx = 0.0;
   float linkFy = 0.0;
   int linkBody = 0;
-  for (int i = 0; i < 9; i++) {
-    ivec2 s = c - ivec2(CXS[i], CYS[i]);
-    int wall = -1;
-    bool open = false;
-    if (s.x < 0 || s.x >= n.x) {
-      int side = s.x < 0 ? 0 : 1;
-      int kind = u_kind[side];
-      if (kind == 0) s.x = (s.x + n.x) % n.x;
-      else if (kind <= 2) wall = side;
-      else open = true;
+#if OPEN_ONLY == 1
+${each(
+  (i) =>
+    `  g[${i}] = texelFetch(u_g${i >> 2}, c - ivec2(${CX[i]}, ${CY[i]}), 0)[${i & 3}]${i < 8 ? " / POP_SCALE" : ""};`
+)}
+#else
+    // Everything it may need is read at once and sorted out afterwards: these
+    // cells are few, but a step is over only when its slowest cell is.
+    ivec2 from[9];
+    int which[9];
+    int how[9];
+${each((i) => `    source(${i}, c, n, from[${i}], which[${i}], how[${i}]);`)}
+    vec4 mine0 = texelFetch(u_g0, c, 0);
+    vec4 mine1 = texelFetch(u_g1, c, 0);
+    vec4 mine2 = texelFetch(u_g2, c, 0);
+    vec4 cut0 = texelFetch(u_links0, c, 0);
+    vec4 cut1 = texelFetch(u_links1, c, 0);
+    float rhoOld = 1.0 + mine2.y;
+    float pulled[9];
+    int body[9];
+${each(
+  (
+    i
+  ) => `    pulled[${i}] = population(which[${i}], texelFetch(u_g0, from[${i}], 0), texelFetch(u_g1, from[${i}], 0), texelFetch(u_g2, from[${i}], 0).x);
+    // Stored as a byte in a normalized texture.
+    body[${i}] = how[${i}] == OPEN_FLUID && u_hasSolid ? int(texelFetch(u_solid, from[${i}], 0).r * 255.0 + 0.5) : 0;`
+)}
+${each((i) => {
+  const o = OPPOSITE[i];
+  if (i === 0) return "    g[0] = pulled[0];";
+  return `    g[${i}] = pulled[${i}];
+    if (how[${i}] >= MOVING) {
+      vec2 wv = u_wallVelocity[how[${i}] - MOVING];
+      g[${i}] += (6.0 * WS[${i}]) * (rhoOld * (float(CXS[${i}]) * wv.x + float(CYS[${i}]) * wv.y));
     }
-    if (s.y < 0 || s.y >= n.y) {
-      int side = s.y < 0 ? 2 : 3;
-      if (u_kind[side] == 0) s.y = (s.y + n.y) % n.y;
-      else wall = side;
-    }
-    if (wall >= 0) {
-      if (u_kind[wall] == 2) {
-        ivec2 normal = ivec2(NORMALS[wall * 2], NORMALS[wall * 2 + 1]);
-        ivec2 from = ivec2(
-          normal.x != 0 ? c.x : clamp(s.x, 0, n.x - 1),
-          normal.y != 0 ? c.y : clamp(s.y, 0, n.y - 1)
-        );
-        g[i] = post(MIRROR[wall * 9 + i], from);
-      } else {
-        vec2 wv = u_wallVelocity[wall];
-        g[i] = post(OPP[i], c) + (6.0 * WS[i]) * (rhoOld * (float(CXS[i]) * wv.x + float(CYS[i]) * wv.y));
-      }
-    } else if (open) {
-      g[i] = post(i, c);
-    } else {
-      int body = bodyAt(s);
-      if (body == 0) {
-        g[i] = post(i, s);
-      } else {
-        // Interpolated bounce-back, as in CpuD2Q9.step.
-        float outgoing = post(OPP[i], c);
-        float q = linkQ(i, c);
-        float twoQ = 2.0 * q;
-        float incoming;
-        if (q < 0.5) {
-          ivec2 k = c + ivec2(CXS[i], CYS[i]);
-          bool inside = k.x >= 0 && k.x < n.x && k.y >= 0 && k.y < n.y;
-          incoming = inside && !solidAt(k)
-            ? twoQ * outgoing + (1.0 - twoQ) * post(OPP[i], k)
-            : outgoing;
-        } else {
-          incoming = outgoing / twoQ + ((twoQ - 1.0) / twoQ) * post(i, c);
-        }
-        g[i] = incoming;
-        linkFx -= float(CXS[i]) * (outgoing + incoming);
-        linkFy -= float(CYS[i]) * (outgoing + incoming);
-        linkBody = body;
-      }
-    }
-  }
+    if (body[${i}] > 0) {
+      // Interpolated bounce-back, as in CpuD2Q9.step. Where the wall cuts the
+      // link: halfway without link fractions. The cell beyond this one is the
+      // one the opposite population is pulled from.
+      float outgoing = population(${o}, mine0, mine1, mine2.x);
+      float twoQ = 2.0 * (u_hasLinks ? cut${i <= 4 ? 0 : 1}[${(i - 1) & 3}] : 0.5);
+      ivec2 k = c + ivec2(CXS[${i}], CYS[${i}]);
+      bool beyond = k.x >= 0 && k.x < n.x && k.y >= 0 && k.y < n.y && body[${o}] == 0;
+      float incoming = twoQ < 1.0
+        ? (beyond ? twoQ * outgoing + (1.0 - twoQ) * pulled[${o}] : outgoing)
+        : outgoing / twoQ + ((twoQ - 1.0) / twoQ) * population(${i}, mine0, mine1, mine2.x);
+      g[${i}] = incoming;
+      linkFx -= float(CXS[${i}]) * (outgoing + incoming);
+      linkFy -= float(CYS[${i}]) * (outgoing + incoming);
+      linkBody = body[${i}];
+    }`;
+})}
+#endif
 
   // The uniform force plus this cell's share of a force field.
   vec2 force = u_hasForceField ? u_force + u_forceScale * texelFetch(u_forceField, c, 0).xy : u_force;
@@ -329,22 +391,26 @@ void main() {
   vec4 psm = u_hasPsm ? texelFetch(u_psm, c, 0) : vec4(0.0);
   // openPrescribed in boundaries.ts: an inlet blows only into the fluid part
   // of a cell, and moves the solid part at the solid's own speed.
-  vec2 inflow = texelFetch(u_inlet, ivec2(c.y, 0), 0).xy * u_inletScale;
   // InletLayer in boundaries.ts: each velocity side's row keeps a slow mean
   // of its δρ, in the force target's last channel from one step to the next.
-  int openSide = c.x == 0 ? 0 : (c.x == n.x - 1 ? 1 : -1);
   float inletMean = 0.0;
+#if OPEN_ONLY == 0
+  int openSide = c.x == 0 ? 0 : (c.x == n.x - 1 ? 1 : -1);
   if (openSide >= 0 && u_kind[openSide] == 3 && u_layerWidth > 0.0) {
     float mean = texelFetch(u_g3, c, 0).w;
     inletMean = mean + u_layerMeanRate * (texelFetch(u_g2, c, 0).y - mean);
   }
-  vec2 prescribed = psm.x > 0.0 ? (1.0 - psm.x) * inflow + psm.x * psm.zw : inflow;
-  if (c.x == 0 && u_kind[0] >= 3) {
-    reconstruct(g, 0, prescribed, force);
+  if (openSide >= 0) {
+    vec2 inflow = texelFetch(u_inlet, ivec2(c.y, 0), 0).xy * u_inletScale;
+    vec2 prescribed = psm.x > 0.0 ? (1.0 - psm.x) * inflow + psm.x * psm.zw : inflow;
+    if (c.x == 0 && u_kind[0] >= 3) {
+      reconstruct(g, 0, prescribed, force);
+    }
+    if (c.x == n.x - 1 && u_kind[1] >= 3) {
+      reconstruct(g, 1, prescribed, force);
+    }
   }
-  if (c.x == n.x - 1 && u_kind[1] >= 3) {
-    reconstruct(g, 1, prescribed, force);
-  }
+#endif
 
   // collideCell in d2q9.ts.
   float fx = force.x;
@@ -357,11 +423,12 @@ void main() {
   float ux = (jx + 0.5 * fx) / rho;
   float uy = (jy + 0.5 * fy) / rho;
   float usq = 1.5 * (ux * ux + uy * uy);
+  float cu[9];
   float eq[9];
-  for (int i = 0; i < 9; i++) {
-    float cu = float(CXS[i]) * ux + float(CYS[i]) * uy;
-    eq[i] = WS[i] * (dr + rho * ((3.0 * cu + (4.5 * cu) * cu) - usq));
-  }
+${each(
+  (i) => `  cu[${i}] = ${along(i, "ux", "uy")};
+  eq[${i}] = WS[${i}] * (dr + rho * ((3.0 * cu[${i}] + (4.5 * cu[${i}]) * cu[${i}]) - usq));`
+)}
   if (u_smagorinsky > 0.0) {
     // The closure in collideCell: |Π| of the non-equilibrium stress with
     // Guo's force correction, then this cell's own relaxation time.
@@ -384,15 +451,13 @@ void main() {
   }
   float keep = 1.0 - omega;
   float source = 1.0 - 0.5 * omega;
-  float pre[9];
-  for (int i = 0; i < 9; i++) pre[i] = g[i];
-  for (int i = 0; i < 9; i++) {
-    float cx = float(CXS[i]);
-    float cy = float(CYS[i]);
-    float cu = cx * ux + cy * uy;
-    float cf = cx * fx + cy * fy;
-    float s = WS[i] * (3.0 * ((cx - ux) * fx + (cy - uy) * fy) + (9.0 * cu) * cf);
-    g[i] = (keep * g[i] + omega * eq[i]) + source * s;
+  float pre[9] = g;
+${each((i) => `  g[${i}] = keep * g[${i}] + omega * eq[${i}];`)}
+  if (fx != 0.0 || fy != 0.0) {
+${each(
+  (i) =>
+    `    g[${i}] += source * (WS[${i}] * (3.0 * ((${glslFloat(CX[i])} - ux) * fx + (${glslFloat(CY[i])} - uy) * fy) + (9.0 * cu[${i}]) * (${along(i, "fx", "fy")})));`
+)}
   }
 
   // partiallySaturated in d2q9.ts: M2 and B2, at the base relaxation time.
@@ -404,15 +469,17 @@ void main() {
     float B = (eps * halfTau) / ((1.0 - eps) + halfTau);
     float keepBase = 1.0 - u_omega;
     float usqWall = 1.5 * (wu * wu + wv * wv);
-    for (int i = 0; i < 9; i++) {
-      float cuW = float(CXS[i]) * wu + float(CYS[i]) * wv;
-      float eqW = WS[i] * (dr + rho * ((3.0 * cuW + (4.5 * cuW) * cuW) - usqWall));
-      float omegaS = (eqW - pre[i]) + keepBase * (pre[i] - eq[i]);
+${each(
+  (i) => `    {
+      float cuW = float(CXS[${i}]) * wu + float(CYS[${i}]) * wv;
+      float eqW = WS[${i}] * (dr + rho * ((3.0 * cuW + (4.5 * cuW) * cuW) - usqWall));
+      float omegaS = (eqW - pre[${i}]) + keepBase * (pre[${i}] - eq[${i}]);
       float delta = B * omegaS;
-      g[i] = (pre[i] + (1.0 - B) * (g[i] - pre[i])) + delta;
-      linkFx -= float(CXS[i]) * delta;
-      linkFy -= float(CYS[i]) * delta;
-    }
+      g[${i}] = (pre[${i}] + (1.0 - B) * (g[${i}] - pre[${i}])) + delta;
+      linkFx -= float(CXS[${i}]) * delta;
+      linkFy -= float(CYS[${i}]) * delta;
+    }`
+)}
     linkBody = int(psm.y + 0.5);
   }
 
@@ -430,11 +497,13 @@ void main() {
       vec2 target = texelFetch(u_inlet, ivec2(c.y, 0), 0).xy * u_inletScale;
       float rhoT = 1.0 + mean;
       float usqT = 1.5 * (target.x * target.x + target.y * target.y);
-      for (int i = 0; i < 9; i++) {
-        float cu = float(CXS[i]) * target.x + float(CYS[i]) * target.y;
-        float eqT = WS[i] * (mean + rhoT * ((3.0 * cu + (4.5 * cu) * cu) - usqT));
-        g[i] = (1.0 - strength) * g[i] + strength * eqT;
-      }
+${each(
+  (i) => `      {
+        float cu = float(CXS[${i}]) * target.x + float(CYS[${i}]) * target.y;
+        float eqT = WS[${i}] * (mean + rhoT * ((3.0 * cu + (4.5 * cu) * cu) - usqT));
+        g[${i}] = (1.0 - strength) * g[${i}] + strength * eqT;
+      }`
+)}
     }
   }
 
@@ -443,9 +512,11 @@ void main() {
   if (u_spongeWidth > 0.0 && float(c.x) >= start) {
     float a = (float(c.x) - start) / u_spongeWidth;
     float strength = u_spongeMax * a * a;
-    for (int i = 0; i < 9; i++) {
-      g[i] = (1.0 - strength) * g[i] + strength * u_spongeEq[i];
-    }
+${each(
+  (i) => `    {
+      g[${i}] = (1.0 - strength) * g[${i}] + strength * u_spongeEq[${i}];
+    }`
+)}
   }
 
   o0 = halfGrid(vec4(g[0], g[1], g[2], g[3]) * POP_SCALE);
@@ -467,14 +538,9 @@ precision highp sampler2D;
 // population every step and decayed a Taylor-Green vortex 84% too fast.
 vec4 halfGrid(vec4 x) {
   if (POP_SCALE == 1.0) return x;
-  vec4 r;
-  for (int c = 0; c < 4; c++) {
-    int e = ((floatBitsToInt(x[c]) >> 23) & 0xff) - 127;
-    e = max(e, -14);
-    float ulp = intBitsToFloat((e - 10 + 127) << 23);
-    r[c] = floor(x[c] / ulp + 0.5) * ulp;
-  }
-  return r;
+  ivec4 e = max(((floatBitsToInt(x) >> 23) & 0xff) - 127, -14);
+  vec4 ulp = intBitsToFloat((e - 10 + 127) << 23);
+  return floor(x / ulp + 0.5) * ulp;
 }
 uniform sampler2D u_g0;
 uniform sampler2D u_g1;
@@ -590,6 +656,44 @@ export interface Sponge {
   reference: readonly [number, number];
 }
 
+/** What a step reads from each texture unit. */
+const STEP_UNITS = [
+  "u_g0",
+  "u_g1",
+  "u_g2",
+  "u_g3",
+  "u_solid",
+  "u_inlet",
+  "u_links0",
+  "u_links1",
+  "u_forceField",
+  "u_psm",
+  "u_edges",
+];
+
+/** One of the step's two programs, and where its uniforms are. */
+interface Pass {
+  program: WebGLProgram;
+  at: (name: string) => WebGLUniformLocation | null;
+}
+
+/** Rectangles to a row of the texture that lists them. */
+const EDGE_ROW = 256;
+
+/** 1 for each cell that is a solid's, or has one among its eight neighbours. */
+export function nearSolid(solid: Uint8Array, nx: number, ny: number) {
+  const near = new Uint8Array(nx * ny);
+  for (let y = 0; y < ny; y++)
+    for (let x = 0; x < nx; x++) {
+      if (solid[y * nx + x] === 0) continue;
+      const from = Math.max(0, x - 1);
+      const to = Math.min(nx, x + 2);
+      for (let j = Math.max(0, y - 1); j <= Math.min(ny - 1, y + 1); j++)
+        near.fill(1, j * nx + from, j * nx + to);
+    }
+  return near;
+}
+
 export class GpuD2Q9 {
   readonly nx: number;
   readonly ny: number;
@@ -607,7 +711,10 @@ export class GpuD2Q9 {
   private boundaries: Boundaries = PERIODIC;
   private sponge: Sponge | undefined;
   private hasSolid = false;
-  private readonly program: WebGLProgram;
+  /** For open fluid, and for cells beside an edge or a solid. See `STEP`. */
+  private readonly passes: readonly [Pass, Pass];
+  private readonly edgeTexture: WebGLTexture;
+  private edgeCount = 0;
   private rescaleProgram?: WebGLProgram;
   private readonly sets: [TextureSet, TextureSet];
   private readonly solidTexture: WebGLTexture;
@@ -620,7 +727,6 @@ export class GpuD2Q9 {
   private hasPsm = false;
   /** Which set holds the current populations. */
   private current = 0;
-  private readonly location: (name: string) => WebGLUniformLocation | null;
 
   constructor(
     private readonly gl: WebGL2RenderingContext,
@@ -634,13 +740,20 @@ export class GpuD2Q9 {
     this.tau = options.tau;
     this.force = options.force ?? [0, 0];
     this.storage = options.storage ?? "fp32";
-    this.program = link(gl, VERTEX, this.withScale(STEP));
-    const cache = new Map<string, WebGLUniformLocation | null>();
-    this.location = (name) => {
-      if (!cache.has(name))
-        cache.set(name, gl.getUniformLocation(this.program, name));
-      return cache.get(name)!;
+    const step = (vertex: string, openOnly: number): Pass => {
+      const source = STEP.replace("__OPEN_ONLY__", String(openOnly));
+      const program = link(gl, vertex, this.withScale(source));
+      const cache = new Map<string, WebGLUniformLocation | null>();
+      const at = (name: string) => {
+        if (!cache.has(name))
+          cache.set(name, gl.getUniformLocation(program, name));
+        return cache.get(name)!;
+      };
+      gl.useProgram(program);
+      STEP_UNITS.forEach((name, unit) => gl.uniform1i(at(name), unit));
+      return { program, at };
     };
+    this.passes = [step(VERTEX, 1), step(EDGE_VERTEX, 0)];
     this.sets = [this.createSet(), this.createSet()];
     this.solidTexture = this.createTexture(gl.R8, this.nx, this.ny);
     this.inletTexture = this.createTexture(gl.RGBA32F, Math.max(1, this.ny), 1);
@@ -649,6 +762,50 @@ export class GpuD2Q9 {
     );
     this.forceTexture = this.createTexture(gl.RG32F, this.nx, this.ny);
     this.psmTexture = this.createTexture(gl.RGBA32F, this.nx, this.ny);
+    // Room for the four edges and, in every row, a run in each three cells.
+    this.edgeTexture = this.createTexture(
+      gl.RGBA16UI,
+      EDGE_ROW,
+      Math.ceil((4 + this.ny * Math.ceil(this.nx / 3 + 1)) / EDGE_ROW)
+    );
+    this.setEdges(undefined);
+  }
+
+  /** Lists the cells beside an edge or a solid, as rectangles. */
+  private setEdges(solid: Uint8Array | undefined) {
+    const { gl, nx, ny } = this;
+    const edges = [
+      ...[0, 0, nx, 1],
+      ...[0, ny - 1, nx, ny],
+      ...[0, 0, 1, ny],
+      ...[nx - 1, 0, nx, ny],
+    ];
+    if (solid) {
+      const near = nearSolid(solid, nx, ny);
+      for (let y = 0; y < ny; y++)
+        for (let x = 0; x < nx; x++) {
+          if (near[y * nx + x] === 0) continue;
+          const from = x;
+          while (x < nx && near[y * nx + x] !== 0) x++;
+          edges.push(from, y, x, y + 1);
+        }
+    }
+    this.edgeCount = edges.length / 4;
+    const rows = Math.ceil(this.edgeCount / EDGE_ROW);
+    const texel = new Uint16Array(4 * EDGE_ROW * rows);
+    texel.set(edges);
+    gl.bindTexture(gl.TEXTURE_2D, this.edgeTexture);
+    gl.texSubImage2D(
+      gl.TEXTURE_2D,
+      0,
+      0,
+      0,
+      EDGE_ROW,
+      rows,
+      gl.RGBA_INTEGER,
+      gl.UNSIGNED_SHORT,
+      texel
+    );
   }
 
   private createTexture(format: number, width: number, height: number) {
@@ -722,7 +879,8 @@ export class GpuD2Q9 {
     const { gl } = this;
     this.hasSolid = solid?.some((v) => v !== 0) === true;
     const bytes = new Uint8Array(this.nx * this.ny);
-    if (solid) for (let k = 0; k < bytes.length; k++) bytes[k] = solid[k];
+    if (solid) bytes.set(solid.subarray(0, bytes.length));
+    this.setEdges(this.hasSolid ? bytes : undefined);
     gl.bindTexture(gl.TEXTURE_2D, this.solidTexture);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     gl.texSubImage2D(
@@ -906,14 +1064,10 @@ export class GpuD2Q9 {
     this.steps = 0;
   }
 
-  step(count = 1) {
+  /** Gives a program everything it reads that is the same for every step. */
+  private prepare({ program, at }: Pass) {
     const { gl } = this;
-    const at = this.location;
-    gl.useProgram(this.program);
-    gl.viewport(0, 0, this.nx, this.ny);
-    gl.disable(gl.BLEND);
-    gl.disable(gl.DEPTH_TEST);
-    gl.disable(gl.SCISSOR_TEST);
+    gl.useProgram(program);
     gl.uniform2i(at("u_size"), this.nx, this.ny);
     gl.uniform1f(at("u_omega"), 1 / this.tau);
     gl.uniform1f(at("u_tau"), this.tau);
@@ -951,24 +1105,40 @@ export class GpuD2Q9 {
       at("u_spongeEq"),
       shiftedEquilibrium(0, ...(this.sponge?.reference ?? [0, 0]))
     );
-    const bind = (unit: number, texture: WebGLTexture, name: string) => {
+  }
+
+  step(count = 1) {
+    if (count < 1) return;
+    const { gl } = this;
+    const [open, edge] = this.passes;
+    gl.viewport(0, 0, this.nx, this.ny);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.disable(gl.CULL_FACE);
+    this.prepare(open);
+    this.prepare(edge);
+    const bind = (unit: number, texture: WebGLTexture) => {
       gl.activeTexture(gl.TEXTURE0 + unit);
       gl.bindTexture(gl.TEXTURE_2D, texture);
-      gl.uniform1i(at(name), unit);
     };
-    bind(3, this.solidTexture, "u_solid");
-    bind(4, this.inletTexture, "u_inlet");
-    bind(5, this.linkTextures[0], "u_links0");
-    bind(6, this.linkTextures[1], "u_links1");
-    bind(7, this.forceTexture, "u_forceField");
-    bind(8, this.psmTexture, "u_psm");
+    [
+      this.solidTexture,
+      this.inletTexture,
+      ...this.linkTextures,
+      this.forceTexture,
+      this.psmTexture,
+      this.edgeTexture,
+    ].forEach((texture, i) => bind(4 + i, texture));
     for (let n = 0; n < count; n++) {
       const from = this.sets[this.current];
       const to = this.sets[1 - this.current];
-      for (let t = 0; t < 3; t++) bind(t, from.textures[t], `u_g${t}`);
-      bind(9, from.textures[3], "u_g3");
+      from.textures.forEach((texture, t) => bind(t, texture));
       gl.bindFramebuffer(gl.FRAMEBUFFER, to.framebuffer);
+      gl.useProgram(open.program);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.useProgram(edge.program);
+      gl.drawArrays(gl.TRIANGLES, 0, 6 * this.edgeCount);
       this.current = 1 - this.current;
       this.steps++;
     }
@@ -1228,7 +1398,8 @@ export class GpuD2Q9 {
     for (const texture of this.linkTextures) gl.deleteTexture(texture);
     gl.deleteTexture(this.forceTexture);
     gl.deleteTexture(this.psmTexture);
-    gl.deleteProgram(this.program);
+    gl.deleteTexture(this.edgeTexture);
+    for (const { program } of this.passes) gl.deleteProgram(program);
     if (this.rescaleProgram) gl.deleteProgram(this.rescaleProgram);
   }
 }
