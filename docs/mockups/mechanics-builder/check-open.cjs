@@ -11,7 +11,7 @@ const is = (what, good, got = "") => {
   console.log(good ? "ok " : "BAD", what, typeof got === "string" ? got : JSON.stringify(got)); // prettier-ignore
 };
 (async () => {
-  const b = await puppeteer.launch({ headless: "shell", args: ["--use-angle=gl", "--disable-gpu-vsync", "--disable-frame-rate-limit"], defaultViewport: { width: 1280, height: 800 } }); // prettier-ignore
+  const b = await puppeteer.launch({ headless: require("../films-by-hand/shell.cjs"), args: ["--use-angle=gl", "--disable-gpu-vsync", "--disable-frame-rate-limit"], defaultViewport: { width: 1280, height: 800 } }); // prettier-ignore
   /** the example, and what is so in it at each of the times */
   const run = async (name, times, see) => {
     const p = await b.newPage(),

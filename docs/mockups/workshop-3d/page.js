@@ -133,6 +133,16 @@ const Page = (() => {
       );
     return Machine.free({ ...q, m }, bed ? doc.parts.filter((p) => p !== bed[0]) : doc.parts); // prettier-ignore
   }
+  /** what a hand feels of a part, for its sound: half its size in m, its mass in kg */
+  const felt = (p) => {
+    const { box: b, mass } = Machine.solid(p);
+    return b && { stuff: p.stuff, mass, size: [0, 1, 2].map((k) => (b[k + 3] - b[k]) / 2000) }; // prettier-ignore
+  };
+  /** two parts are heard as they meet */
+  function meet({ a, b, kind }) {
+    const [p, q] = [a, b].map((id) => part(id)).map((x) => x && felt(x));
+    if (p || q) window.LabSound?.join(p ?? q, q ?? p, kind === "weld");
+  }
   /** a new part, put where there is room and on the floor */
   function put(p, { place = true, here = false, at = null } = {}) {
     const q = {
@@ -146,6 +156,7 @@ const Page = (() => {
     if (place && S.box) q.m = stand(q, { here, at });
     commit({ ...doc, parts: [...doc.parts, q] });
     if (!S.box) toast("With these sizes there is nothing left of it.");
+    else window.LabSound?.set(felt(q));
     choose(q.id);
     return q;
   }
@@ -205,7 +216,7 @@ const Page = (() => {
       }
     doc = { ...doc, joints: [...rest, ...made] };
     if (made.length) {
-      window.LabSound?.click();
+      meet(made[0]);
       const name = (j) => `${part(j.a)?.name} and ${part(j.b)?.name}`;
       toast(
         `${Machine.JOINTS[made[0].kind]}: ${name(made[0])}${made.length > 1 ? `, and ${made.length - 1} more` : ""}`
@@ -1830,7 +1841,7 @@ const Page = (() => {
       ...doc,
       joints: [...doc.joints, { ...j, id: newId(doc.joints, "j") }],
     };
-    window.LabSound?.click();
+    meet(j);
     toast(`${Machine.JOINTS[j.kind]}: ${a.p.name} and ${b.p.name}`);
     draw();
   }
@@ -2526,7 +2537,9 @@ A joint: {kind:"weld"|"hinge"|"slide"|"both"|"ball"|"gears", a, b, o:[point], n:
     draw();
   }
   function remove() {
-    const s = new Set(sel);
+    const s = new Set(sel),
+      its = sel.length && part(sel[0]) && felt(part(sel[0]));
+    if (its) window.LabSound?.set(its, 0.7);
     commit({
       ...doc,
       parts: doc.parts.filter((p) => !s.has(p.id)),

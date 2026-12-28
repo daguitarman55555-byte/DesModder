@@ -220,8 +220,17 @@ const is = (name, right, ...seen) => {
           renderPanel();
           playing = true;
           syncPlay();
-          const t1 = ckt.board.t + T,
-            peak = {};
+          const B = ckt.board,
+            t1 = B.t + T,
+            peak = {},
+            step = B.step;
+          // at every step: a look at each picture meets 50 Hz at the same few places, never at its top
+          B.step = function (...a) {
+            const r = step.apply(this, a);
+            for (const [n, id] of Object.entries(pick.see ?? {}))
+              peak[n] = Math.max(peak[n] ?? 0, Math.abs(B.v(ckt.at.get(id))));
+            return r;
+          };
           for (let k = 0; k < 600 && ckt.board.t < t1; k++) {
             await new Promise((r) => setTimeout(r, 20));
             for (const [n, id] of Object.entries(pick.see ?? {}))

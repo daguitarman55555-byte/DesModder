@@ -573,7 +573,7 @@ function LabVoices(rate) {
         const { c } = m;
         for (let i = from, t = h.t - h.from; i < N; i++, t++) {
           // it is pushed while the two touch, so it does not begin at once
-          const y = m.s1 * (t < h.push ? t / h.push : 1);
+          const y = m.s1 * (t < h.rise ? t / h.rise : 1);
           line[i] += y;
           const s = c * m.s1 - m.d * m.s0;
           m.s0 = m.s1;
@@ -662,6 +662,7 @@ function LabVoices(rate) {
       loud = 1,
       fade = 0, // s: a recording that dies sooner than it did, as this body's own tones do
       soft = 0.0035, // s: how long a recording takes to come up
+      ease = 0, // s: how long its own tones take, where a hand holds it back
       gone = 0, // s since the blow: only what still rings of it, in the swing it has by now
     }) {
       // prettier-ignore
@@ -671,6 +672,17 @@ function LabVoices(rate) {
         push = Math.max(3, gone ? 0.004 * rate : tau * rate),
         long = Math.max(push, 0.0022 * rate);
       wave ??= takes.get(take);
+      // a blow that comes up slowly has lost its loudest instant: what is left of it is half that loud,
+      // whichever recording it is
+      if (ease && wave) {
+        let top = 0;
+        const n = Math.min(wave.length, 6 * soft * rate * speed);
+        for (let j = 0; j < n; j++) {
+          const t = j / (speed * soft * rate);
+          top = Math.max(top, Math.abs(wave[j]) * (t < 1 ? 0.5 - 0.5 * Math.cos(Math.PI * t) : 1)); // prettier-ignore
+        }
+        loud *= Math.min(8, 0.5 / Math.max(top, 0.01));
+      }
       hits.push({
         wait: Math.round(Math.max(0, late - gone) * rate),
         t: from,
@@ -679,9 +691,12 @@ function LabVoices(rate) {
         pan,
         dull,
         push,
+        rise: Math.max(push, ease * rate),
         long,
-        thump,
-        grit: grit * Math.min(5, even(clamp(1.5 / tau, 300, 9000))),
+        // what a hand sets down has no blow of its own, only what answers it
+        thump: ease ? 0 : thump,
+        grit:
+          (ease ? 0 : grit) * Math.min(5, even(clamp(1.5 / tau, 300, 9000))),
         gq: pole(clamp(1.5 / tau, 300, 9000)),
         lp: 0,
         wave,

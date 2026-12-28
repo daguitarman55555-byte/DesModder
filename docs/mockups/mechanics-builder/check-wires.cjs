@@ -31,7 +31,7 @@ const COUNT = () => {
 };
 (async () => {
   const [url, shots] = [2, 3].map((i) => process.argv[i]),
-    browser = await puppeteer.launch({ headless: "shell", args: ["--allow-file-access-from-files"] }), // prettier-ignore
+    browser = await puppeteer.launch({ headless: require("../films-by-hand/shell.cjs"), args: ["--allow-file-access-from-files"] }), // prettier-ignore
     page = await browser.newPage();
   let bad = 0;
   const say = (ok, what) => {

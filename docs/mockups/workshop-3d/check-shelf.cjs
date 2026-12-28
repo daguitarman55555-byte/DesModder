@@ -12,7 +12,7 @@ const is = (what, got, want = true) => {
   console.log(good ? "ok " : "BAD", what, good ? "" : JSON.stringify(got));
 };
 (async () => {
-  const b = await puppeteer.launch({ headless: "shell", args: ["--use-angle=gl", "--disable-gpu-watchdog"], defaultViewport: { width: 1500, height: 860 } }), // prettier-ignore
+  const b = await puppeteer.launch({ headless: require("../films-by-hand/shell.cjs"), args: ["--use-angle=gl", "--disable-gpu-watchdog"], defaultViewport: { width: 1500, height: 860 } }), // prettier-ignore
     p = await b.newPage(),
     errors = [],
     wait = (ms) => new Promise((r) => setTimeout(r, ms));

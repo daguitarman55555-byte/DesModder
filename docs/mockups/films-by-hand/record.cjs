@@ -26,7 +26,7 @@ const server = http.createServer((q, a) => {
   const plan = require(`./${build}.cjs`);
   const browser = await puppeteer.launch({
       // the kind without any window: with the screen off, the other one films 5 pictures a second
-      headless: "shell",
+      headless: require("./shell.cjs"),
       args: [
         "--use-angle=gl", // through Direct3D this computer lost the 3D view every 20 s or so
         "--disable-gpu-watchdog", // it stops the card's work after a pause that is only slow

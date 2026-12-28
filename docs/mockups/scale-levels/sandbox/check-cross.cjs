@@ -415,7 +415,8 @@ const TESTS = {
     C.o.P = 0.01;
     const was = C.Nall,
       t0 = C.t;
-    for (let i = 0; i < 120; i++) {
+    // a fast computer empties the trap in that time: a third of the atoms is enough to count by
+    for (let i = 0; i < 120 && C.Nall > was / 3; i++) {
       SB.slice = 1e9;
       C.step(1 / 60);
     }

@@ -139,7 +139,12 @@ const LabSound = (() => {
         if (loops.includes(name)) {
           w = round(w, c.sampleRate);
           top = Math.sqrt(w.reduce((m, x) => m + x * x, 0) / w.length);
-        } else for (const x of w) top = Math.max(top, Math.abs(x));
+        } else {
+          for (const x of w) top = Math.max(top, Math.abs(x));
+          // a small file begins with some 30 ms of nothing: the blow was heard alone before it, as a click
+          const first = w.findIndex((x) => Math.abs(x) > 0.03 * top);
+          w = w.slice(Math.max(0, first - Math.round(5e-4 * c.sampleRate)));
+        }
         for (let i = 0; i < w.length; i++) w[i] /= top;
         port.postMessage([{ do: "take", name, wave: w }], [w.buffer]);
       } catch (e) {
@@ -378,7 +383,8 @@ const LabSound = (() => {
       pan: clamp(way.pan, -1, 1),
       // a soft blow is a dull one
       dull: Math.min(rest.gone ? 1e6 : (1600 + 7500 * loud) * (KEEN[rest.take] ?? 1), way.dull), // prettier-ignore
-      soft: 0.002 + 0.004 * (1 - Math.min(1, loud)),
+      soft: way.soft ?? 0.002 + 0.004 * (1 - Math.min(1, loud)),
+      ease: way.soft ?? 0,
       ...rest,
       speed: (rest.speed ?? 1) * way.shift, // prettier-ignore
       ring: (ring ?? []).slice(0, 24).map((r) => ({ f: r.f * way.shift, amp: r.amp, die: r.die })), // prettier-ignore
@@ -465,10 +471,49 @@ const LabSound = (() => {
     if (m.soft)
       return strike(key, name, 0.25, m.kind === "liquid" ? { take: "plop" } : { take: "puff", speed: 0.7 }, way); // prettier-ignore
     const M = m.rho * A.volumeOf(form);
-    return contact(key, { one: m, other: A.stuff("wood"), mass: M / (1 + M / 5), M, v, form, face: 1, spot: 1, held: 0.0008 }, way, name); // prettier-ignore
+    // a hand sets things down: it holds them back, so nothing begins at once
+    const by = { soft: 0.01, ...way, dull: Math.min(way.dull, 5000) };
+    if (m.metal || A.stuff("glass").E < 2 * m.E) bench(key, M, 0.3, by);
+    return contact(key, { one: m, other: A.stuff("wood"), mass: M / (1 + M / 5), M, v, form, face: 1, spot: 1, held: 0.0025 }, by, name); // prettier-ignore
   };
+  /**
+   * The wooden bench under it. What is stiff and small rings so high that a hand's touch hardly wakes it:
+   * of a steel pin set down one hears the bench, deeper and louder the heavier it is
+   */
+  let puts = 0;
+  /** no two touches of a hand are quite alike */
+  const vary = () => 1 + 0.05 * Math.sin(2.4 * ++puts),
+    heavy = (mass) => clamp((Math.log10(Math.max(mass, 1e-3)) + 3) / 5), // a gram 0, 100 kg 1
+    bench = (key, mass, loud, way) => {
+      const w = heavy(mass);
+      return strike(`${key}_`, "", loud * (0.55 + 0.45 * w), { take: w > 0.55 ? "hwood" : "hwood2", speed: vary() * (w > 0.55 ? 1.35 - 0.6 * w : 0.95 - 0.6 * w), loud: 0.8, fade: 0.09 + 0.12 * w, tau: 0.003 }, { ...way, dull: Math.min(way.dull, 2600 - 1300 * w) }); // prettier-ignore
+    };
+  /** the workshop's materials that acoustics-core.js has no numbers of, by what is nearest to them */
+  const LIKE = { gold: "bronze", silver: "copper", "rusty iron": "iron", oak: "wood", pine: "wood", brick: "concrete" }; // prettier-ignore
+  /**
+   * A part under a careful hand: { stuff, size: half of it along x, y, z in m, mass: kg }. It sounds as
+   * what it is, the heavier the deeper and the louder, but comes up slowly and has no edge.
+   */
+  function touch(key, name, { stuff, size, mass }, loud = 1, late = 0) {
+    const m = A.stuff(LIKE[stuff] ?? stuff),
+      form = { kind: "block", size: size.map((x) => clamp(x, 0.002, 2)) },
+      o = { one: m, other: A.stuff("wood"), mass: mass / (1 + mass / 5), M: mass, v: 0.3, form, face: 1, spot: 1, held: 0.003 }, // prettier-ignore
+      ring = A.ready(form, m) ? A.hit(o).ring : [],
+      { share: k, ...r } = real(m, ring, Math.max(...form.size)),
+      by = { ...HERE, soft: 0.014, late };
+    bench(key, mass, 0.24 * loud, by);
+    // a real part of it is no higher than it was recorded, or it squeaks
+    return strike(key, name, 0.13 * loud, { ...r, speed: vary() * Math.min(r.speed, 1.1), fade: Math.max(r.fade, 0.1), ring: ring.map((t) => ({ ...t, amp: 0.6 * k * t.amp })), tau: 0.003 }, { ...by, dull: 4500 - 2000 * heavy(mass) }); // prettier-ignore
+  }
   const SOUND = {
-    Snap: { take: "latch", tau: 6e-4, thump: 0.4, grit: 0.2, loud: 0.8 },
+    Snap: {
+      take: "latch",
+      speed: 0.85,
+      tau: 2e-3,
+      thump: 0.15,
+      loud: 0.6,
+      soft: 0.01,
+    },
     Switch: { take: "switch2" },
     Button: { take: "switch" },
     Relay: { take: "relay", speed: 1.1 },
@@ -773,8 +818,17 @@ const LabSound = (() => {
     wind,
     hum,
     room,
-    /** a click, for something done by hand while nothing runs */
-    click: () => alone(() => strike("snap", "Joined", 0.4, SOUND.Snap)),
+    /** a part is put down by hand, or taken away: as `touch` has it, while nothing runs */
+    set: (part, loud = 1) => alone(() => touch("set", "Put down", part, loud)),
+    /** two parts are joined: the lighter one meets the heavier, which answers; what is fixed also closes */
+    join: (a, b, fixed) =>
+      alone(() => {
+        const [light, heavy] = [a, b].sort((p, q) => p.mass - q.mass),
+          size = Math.max(...light.size);
+        touch("join", "Joined", light);
+        touch("join2", "", heavy, 0.7, 0.045);
+        if (fixed) strike("snap", "", 0.13, { take: "latch", speed: clamp((0.03 / size) ** 0.25, 0.6, 1.25), tau: 2e-3 }, { ...HERE, soft: 0.012, late: 0.06, dull: 2400 }); // prettier-ignore
+      }),
     alone,
     get active() {
       return on && !document.hidden;
