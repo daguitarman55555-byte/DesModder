@@ -164,6 +164,9 @@ function LabVoices(rate) {
       u = 0;
       amp = 1;
       hiss = 0;
+      breath = new Float32Array(N);
+      b1 = 0;
+      b2 = 0;
       tick = 0;
       tk = new Ring().set(3100, 9);
       tk2 = new Ring().set(5200, 12);
@@ -186,7 +189,11 @@ function LabVoices(rate) {
           size = Math.min(this.pipe.length - 1, Math.round((2 * (p.pipe ?? 2)) / 480 * rate)), // prettier-ignore
           wall = pole(1500),
           box = pole(350 + 1300 * load),
-          mech = 0.05 * clamp(turns / 60, 0.45, 1.2) ** 1.2; // idling it ticks as well
+          mech = 0.05 * clamp(turns / 60, 0, 1.2) ** 1.2,
+          // the recording that idles has next to nothing above 300 Hz: air drawn in and let out has no tone
+          airy = 0.2 * clamp(1.6 - f / 60, 0, 1),
+          aTop = pole(2600),
+          aLow = pole(350);
         for (let i = 0; i < N; i++) {
           if (!p.steps) {
             this.ph += f / rate;
@@ -210,6 +217,9 @@ function LabVoices(rate) {
           const d = this.m1 - this.last;
           this.last = this.m1;
           this.hiss = 0.86 * this.hiss + 0.14 * white();
+          this.b1 = aTop * this.b1 + (1 - aTop) * white();
+          this.b2 = aLow * this.b2 + (1 - aLow) * this.b1;
+          this.breath[i] = airy * (this.b1 - this.b2) * (0.45 + 1.6 * this.u);
           this.tick *= 0.9965;
           const t = this.tick * this.tick * white();
           out[i] += 18 * d * (1.6 - 0.6 * load) + 0.2 * this.hiss * this.lp + 30 * mech * (this.tk.step(t) + 0.6 * this.tk2.step(t)) * 0.12; // prettier-ignore
@@ -404,28 +414,46 @@ function LabVoices(rate) {
         }
       }
     },
-    /** many small snaps, each a short soft knock: drops on a hot plate, ice under strain */
+    /**
+     * Drops on a hot plate: each bit of steam that bursts is a snap too short to have a tone, a millisecond
+     * or two of noise; so many that the smallest are one hiss. A tone in them, and they beep.
+     */
     crackle: class {
       list = [];
       due = 0;
-      lp = 0;
+      a = 0;
+      b = 0;
+      c = 0;
+      slow = drift(1.6);
+      fast = drift(13);
       run(out, p) {
-        const { rate: n = 30, f = 1500, die = 0.006 } = p;
+        const { rate: n = 30, f = 2400, die = 0.0015 } = p,
+          top = pole(1.6 * f),
+          low = pole(0.45 * f),
+          // heard from a step away
+          far = pole(1.5 * f),
+          g = 0.5 * clamp(n / 100, 0.2, 1.3) * (0.8 + 0.25 * this.slow() + 0.2 * this.fast()); // prettier-ignore
+        for (let i = 0; i < N; i++) {
+          this.a = top * this.a + (1 - top) * white();
+          this.b = low * this.b + (1 - low) * this.a;
+          this.c = far * this.c + (1 - far) * (this.a - this.b);
+          out[i] += 1.4 * g * this.c;
+        }
         this.due += (n * N * 2 * rnd()) / rate;
         while (this.due > 1) {
           this.due -= 1;
           if (this.list.length < 24)
-            this.list.push({ w: (TAU * f * 2 ** (1.3 * white())) / rate, ph: 0, n: 0, a: 0.06 + 0.94 * rnd() ** 4, t: -Math.floor(rnd() * N), k: Math.exp(-1 / (die * (0.5 + rnd()) * rate)) }); // prettier-ignore
+            this.list.push({ q: pole(f * 2 ** (0.9 * white())), h: pole(0.3 * f), x: 0, y: 0, z: 0, a: 0.15 + 2.6 * rnd() ** 5, t: -Math.floor(rnd() * N), k: Math.exp(-1 / (die * (0.4 + 1.4 * rnd()) * rate)) }); // prettier-ignore
         }
-        const up = 0.0012 * rate;
+        const up = 2.5e-4 * rate;
         for (const o of this.list)
           for (let i = 0; i < N; i++)
             if (o.t++ >= 0) {
-              o.ph += o.w;
               o.a *= o.k;
-              // a snap is a burst of noise about its tone, more than the tone
-              o.n = 0.55 * o.n + 0.45 * white();
-              out[i] += o.a * Math.min(1, o.t / up) * (0.45 * Math.sin(o.ph) + 1.3 * o.n); // prettier-ignore
+              o.x = o.q * o.x + (1 - o.q) * white();
+              o.y = o.h * o.y + (1 - o.h) * o.x;
+              o.z = far * o.z + (1 - far) * (o.x - o.y);
+              out[i] += 2.2 * o.a * Math.min(1, o.t / up) * o.z;
             }
         this.list = this.list.filter((o) => o.a > 1e-3);
       }
@@ -493,16 +521,16 @@ function LabVoices(rate) {
       const all = [["idle", 23.6], ["revs", 58.5], ["high", 80.8]], // prettier-ignore
         i = p.f < 58.5 ? 0 : 1,
         // between two recordings both are heard, each at the right rate
-        x = clamp(Math.log(p.f / all[i][1]) / Math.log(all[i + 1][1] / all[i][1]), 0, 1), // prettier-ignore
-        // the recording that idles has next to nothing above 300 Hz: the other one gives it, at the same rate
+        u = clamp(Math.log(p.f / all[i][1]) / Math.log(all[i + 1][1] / all[i][1]), 0, 1), // prettier-ignore
+        // the faster engine, slowed to an idle, whistles: it comes in late
+        x = i ? u : clamp(1.6 * u - 0.6, 0, 1),
         g = 0.75 + 0.5 * (p.load ?? 0.5);
       return [
         [
           [all[i][0], pace(p.f / all[i][1], 0.45, 2.4), g * Math.cos(x * 1.5708)], // prettier-ignore
-          [all[i + 1][0], pace(p.f / all[i + 1][1], 0.45, 2.4), g * Math.max(i ? 0 : 0.7, Math.sin(x * 1.5708))], // prettier-ignore
+          [all[i + 1][0], pace(p.f / all[i + 1][1], 0.45, 2.4), g * Math.sin(x * 1.5708)], // prettier-ignore
         ],
-        // idling, the valves and the belt are heard beside the bangs
-        0.1 + 0.6 * clamp(1.4 - p.f / 40, 0, 1),
+        0.1,
       ];
     },
     motor: ({ turns = 1, load = 0.5, ring = 1400 }) => [
@@ -527,7 +555,7 @@ function LabVoices(rate) {
       const [name, base] = turns ? (on === "wood" ? ["rollwood", 60] : ["rollwheel", 160]) : on === "metal" ? ["slidemetal", 1500] : on === "wood" ? ["slidewood", 900] : on === "rope" ? ["ropecreak", 400] : ["slidestone", 700], // prettier-ignore
         all = [[name, pace((f / base) ** 0.35, 0.55, 1.6), 1]];
       if (squeak > 0.15) all.push(["ropecreak", 0.8, 0.5 * squeak]);
-      return [all, 0.12];
+      return [all, on === "rope" && !turns ? 0 : 0.12];
     },
     wind: ({ f, how }) =>
       how === "burner"
@@ -554,11 +582,10 @@ function LabVoices(rate) {
       g0 = o.g;
     o.g += k * (gain - o.g);
     o.s += k * (speed - o.s);
-    // what is only noise is read at a second place as well, so that nothing comes back in time
-    const two = v.kind !== "exhaust" && v.kind !== "motor" && v.kind !== "mesh" && v.kind !== "hum", // prettier-ignore
-      // a creak is made of what it does and does not do: a second one in its pauses would fill them
-      less = name === "ropecreak" ? 0.25 : 1,
-      c = two ? (less < 1 ? 0.95 : 0.72) : 1;
+    // What is only noise is read at a second place as well, so that nothing comes back in time. Not a creak: a
+    // second one would fill its pauses
+    const two = v.kind !== "exhaust" && v.kind !== "motor" && v.kind !== "mesh" && v.kind !== "hum" && name !== "ropecreak", // prettier-ignore
+      c = two ? 0.72 : 1;
     o.b ??= (o.at + 0.43 * n) % n;
     for (let i = 0; i < N; i++) {
       const g = (g0 + ((o.g - g0) * i) / N) * c;
@@ -570,7 +597,7 @@ function LabVoices(rate) {
       if (two) {
         j = Math.floor(o.b);
         x = o.b - j;
-        y += less * (wave[j] + x * (wave[(j + 1) % n] - wave[j]));
+        y += wave[j] + x * (wave[(j + 1) % n] - wave[j]);
         o.b += o.s * 0.93;
         if (o.b >= n) o.b -= n;
       }
@@ -589,6 +616,8 @@ function LabVoices(rate) {
     v.gen.run(line, v.p);
     v.left = (v.left ?? left) + 0.05 * (left - (v.left ?? left));
     for (let i = 0; i < N; i++) line[i] *= v.left;
+    const breath = v.gen.breath;
+    if (breath && list.length) for (let i = 0; i < N; i++) line[i] += breath[i];
     const level = LEVEL[v.kind] ?? 0.2;
     // no water runs evenly: it comes in lumps, some a second, and what sloshes also to and fro
     let lump = 1;
@@ -724,7 +753,7 @@ function LabVoices(rate) {
           const d = hall[k];
           // walls and air take the high tones first
           d.lp = 0.62 * d.lp + 0.38 * (y[k] - s);
-          d.b[d.i] = 0.13 * x + 0.8 * d.lp;
+          d.b[d.i] = 0.075 * x + 0.74 * d.lp;
           d.i = d.i + 1 < d.b.length ? d.i + 1 : 0;
         }
         L[i] += y[0] - y[2] + 0.7 * (y[4] - y[6]);

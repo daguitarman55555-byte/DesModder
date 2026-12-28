@@ -375,7 +375,7 @@ const Sounds = (() => {
         a = soft(much / 0.03);
       LabSound.voice("boil", "Boiling", "water", { how: "boil", bubbles: 30 + 200 * a, r: 5e-3 - 2e-3 * a, rush: 0.2, f: 500 }, 0.42 * a, d); // prettier-ignore
       LabSound.voice("steam", "Steam", "hiss", { f: 900 + 500 * a, rough: 0.5 }, 0.12 * a, d); // prettier-ignore
-      if (hot > 0.15 * much) LabSound.voice("sizzle", "It sizzles", "crackle", { rate: 20 + 130 * a, f: 1100, die: 0.007 }, 0.16 * soft(hot / 0.03), d); // prettier-ignore
+      if (hot > 0.15 * much) LabSound.voice("sizzle", "It sizzles", "crackle", { rate: 20 + 130 * a, f: 2400, die: 0.0015 }, 0.16 * soft(hot / 0.03), d); // prettier-ignore
     }
     for (const c of ckt.comps) {
       const S = c.S;
