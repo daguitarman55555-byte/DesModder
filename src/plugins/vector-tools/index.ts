@@ -1722,6 +1722,7 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
   }
 
   afterDisable() {
+    this.restoreDemoAxes();
     if (this.flowRefreshTimer !== undefined)
       clearTimeout(this.flowRefreshTimer);
     if (this.environmentTimer !== undefined)
@@ -2409,7 +2410,40 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
   }
 
   /** A preset's look in the current demo mode, whole or colours only. */
+  private demoAxes?: Record<string, boolean>;
+
+  private restoreDemoAxes() {
+    if (this.demoAxes === undefined) return;
+    const axes = this.demoAxes;
+    this.demoAxes = undefined;
+    this.cc.dispatch({ type: "set-graph-settings", ...axes });
+  }
+
+  /** AP Majestic scenes contain no axis text; restore the teacher's view afterward. */
+  private syncDemoAxes(preset: GalleryPreset) {
+    if (this.demoMode !== "majestic" || !preset.id.startsWith("ap-")) {
+      this.restoreDemoAxes();
+      return;
+    }
+    if (this.demoAxes !== undefined) return;
+    const graph = this.calc.getState().graph as unknown as Record<
+      string,
+      unknown
+    >;
+    const keys = this.is3d
+      ? ["showAxis3D"]
+      : ["showXAxis", "showYAxis", "showGrid"];
+    this.demoAxes = Object.fromEntries(
+      keys.map((key) => [key, graph[key] !== false])
+    );
+    this.cc.dispatch({
+      type: "set-graph-settings",
+      ...Object.fromEntries(keys.map((key) => [key, false])),
+    });
+  }
+
   private applyPresetLook(preset: GalleryPreset, withLook: boolean) {
+    this.syncDemoAxes(preset);
     const shown = presetForMode(preset, this.demoMode);
     this.updateConfig((config) => {
       const dimensions = this.is3d ? 3 : 2;
