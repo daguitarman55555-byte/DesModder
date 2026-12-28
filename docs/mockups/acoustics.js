@@ -392,7 +392,7 @@ const LabSound = (() => {
     return true;
   }
   /** recorded from very near: these are heard from further off */
-  const KEEN = { hbell: 0.45, puff: 0.5, splinter: 0.7, splinter2: 0.5, stones: 0.7, stones2: 0.55, shards: 0.6, shards2: 0.5, latch: 0.5, relay: 0.5, crack: 0.55, crack2: 0.55, hglass: 0.55, hglass2: 0.65, glass: 0.65, splash: 0.6, splash2: 0.6 }; // prettier-ignore
+  const KEEN = { hbell: 0.45, puff: 0.5, splinter: 0.7, splinter2: 0.5, stones: 0.7, stones2: 0.55, shards: 0.6, shards2: 0.5, latch: 0.85, relay: 2.6, crack: 0.55, crack2: 0.55, hglass: 0.55, hglass2: 0.65, glass: 0.65, splash: 0.6, splash2: 0.6 }; // prettier-ignore
   /** blows that were recorded, by what was struck: [name, its loudest tone, Hz] */
   const BLOWS = {
     metal: [["hiron", 278], ["hsteel", 1844], ["hbell", 4031]],
@@ -413,13 +413,14 @@ const LabSound = (() => {
     const kind = classOf(m),
       main = ring.reduce((a, r) => (r.amp * Math.sqrt(r.die) > (a ? a.amp * Math.sqrt(a.die) : 0) && r.f > 60 ? r : a), null), // prettier-ignore
       f = main?.f ?? { metal: 160, wood: 90, glass: 210, stone: 110, plastic: 45, soft: 20 }[kind] / size, // prettier-ignore
-      [take, own] = BLOWS[kind].reduce((a, b) => (Math.abs(Math.log(b[1] / f)) < Math.abs(Math.log(a[1] / f)) ? b : a)), // prettier-ignore
+      // above 1.5 kHz only the plank has more than one tone: the other, played faster, is a tick
+      [take, own] = kind === "wood" && f > 1500 ? BLOWS.wood[1] : BLOWS[kind].reduce((a, b) => (Math.abs(Math.log(b[1] / f)) < Math.abs(Math.log(a[1] / f)) ? b : a)), // prettier-ignore
       long = Math.max(0, ...ring.map((r) => r.die));
     // Metal and glass are heard by their own tones, and the recording is only their edge: slowed, it would be
     // a blow on a box, and longer than the body's own tones it would be another body
     if (kind === "metal" || kind === "glass")
       return { take, speed: clamp(f / own, 1.15, 1.4), loud: ring.length ? (kind === "glass" ? 0.2 : 0.35) : 0.5, fade: ring.length ? clamp((kind === "glass" ? 1.8 : 1) * long, 0.03, 2) : 0.06, share: kind === "glass" ? 1.5 : 1 }; // prettier-ignore
-    return { take, speed: clamp(f / own, 0.45, 2.3), loud: 0.8, fade: ring.length ? clamp(2 * long, 0.06, 2) : 0, share: { wood: 0.3, stone: 0.25, plastic: 0.25, soft: 0.1 }[kind] }; // prettier-ignore
+    return { take, speed: clamp(f / own, 0.45, kind === "wood" ? 1.5 : 2.3), loud: 0.8, fade: ring.length ? clamp(2 * long, 0.06, 2) : 0, share: { wood: 0.3, stone: 0.25, plastic: 0.25, soft: 0.1 }[kind] }; // prettier-ignore
   }
   /**
    * The balance of metal and glass at the blow: half of what recorded ones give in their first 20 ms lies
@@ -567,15 +568,15 @@ const LabSound = (() => {
   const SOUND = {
     Snap: {
       take: "latch",
-      speed: 0.85,
+      speed: 0.9,
       tau: 2e-3,
-      thump: 0.15,
+      thump: 0.06,
       loud: 0.6,
-      soft: 0.01,
+      soft: 0.004,
     },
     Switch: { take: "switch2" },
     Button: { take: "switch" },
-    Relay: { take: "relay", speed: 1.1 },
+    Relay: { take: "relay", speed: 1.25, soft: 0.002 },
     /** a spark's own small thunder: it heats the air in some microseconds */
     Spark: { tau: 9e-5, thump: 1, grit: 0.9, ring: [] },
     Splash: { take: "splash" },
@@ -589,7 +590,7 @@ const LabSound = (() => {
       size = sizes[0] ?? 0.05;
     turn++;
     // a big thing breaks at lower tones than the small one that was recorded
-    if (!strike(key, name, loud, { take: real[turn % real.length], speed: clamp((0.06 / size) ** 0.3, 0.55, 1.7), tau: 3e-4, thump: 0.5, grit: 0.4 }, way)) return; // prettier-ignore
+    if (!strike(key, name, loud, { take: real[turn % real.length], speed: clamp((0.06 / size) ** 0.3, 0.55, 1.7), tau: 3e-4, thump: 0.5, grit: 0.4, fade: m.wood ? 0.11 : 0 }, way)) return; // prettier-ignore
     sizes.slice(0, 14).forEach((r, i) => {
       const form = { kind: "block", size: [r, 0.7 * r, Math.max(0.002, 0.25 * r)] }, // prettier-ignore
         M = m.rho * A.volumeOf(form),

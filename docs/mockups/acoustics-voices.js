@@ -186,7 +186,7 @@ function LabVoices(rate) {
           size = Math.min(this.pipe.length - 1, Math.round((2 * (p.pipe ?? 2)) / 480 * rate)), // prettier-ignore
           wall = pole(1500),
           box = pole(350 + 1300 * load),
-          mech = 0.05 * clamp(turns / 60, 0, 1.2) ** 1.2;
+          mech = 0.05 * clamp(turns / 60, 0.45, 1.2) ** 1.2; // idling it ticks as well
         for (let i = 0; i < N; i++) {
           if (!p.steps) {
             this.ph += f / rate;
@@ -415,7 +415,7 @@ function LabVoices(rate) {
         while (this.due > 1) {
           this.due -= 1;
           if (this.list.length < 24)
-            this.list.push({ w: (TAU * f * 2 ** (1.3 * white())) / rate, ph: 0, a: 0.06 + 0.94 * rnd() ** 4, t: -Math.floor(rnd() * N), k: Math.exp(-1 / (die * (0.5 + rnd()) * rate)) }); // prettier-ignore
+            this.list.push({ w: (TAU * f * 2 ** (1.3 * white())) / rate, ph: 0, n: 0, a: 0.06 + 0.94 * rnd() ** 4, t: -Math.floor(rnd() * N), k: Math.exp(-1 / (die * (0.5 + rnd()) * rate)) }); // prettier-ignore
         }
         const up = 0.0012 * rate;
         for (const o of this.list)
@@ -423,7 +423,9 @@ function LabVoices(rate) {
             if (o.t++ >= 0) {
               o.ph += o.w;
               o.a *= o.k;
-              out[i] += o.a * Math.min(1, o.t / up) * (Math.sin(o.ph) + 0.4 * white()); // prettier-ignore
+              // a snap is a burst of noise about its tone, more than the tone
+              o.n = 0.55 * o.n + 0.45 * white();
+              out[i] += o.a * Math.min(1, o.t / up) * (0.45 * Math.sin(o.ph) + 1.3 * o.n); // prettier-ignore
             }
         this.list = this.list.filter((o) => o.a > 1e-3);
       }
@@ -492,13 +494,15 @@ function LabVoices(rate) {
         i = p.f < 58.5 ? 0 : 1,
         // between two recordings both are heard, each at the right rate
         x = clamp(Math.log(p.f / all[i][1]) / Math.log(all[i + 1][1] / all[i][1]), 0, 1), // prettier-ignore
+        // the recording that idles has next to nothing above 300 Hz: the other one gives it, at the same rate
         g = 0.75 + 0.5 * (p.load ?? 0.5);
       return [
         [
           [all[i][0], pace(p.f / all[i][1], 0.45, 2.4), g * Math.cos(x * 1.5708)], // prettier-ignore
-          [all[i + 1][0], pace(p.f / all[i + 1][1], 0.45, 2.4), g * Math.sin(x * 1.5708)], // prettier-ignore
+          [all[i + 1][0], pace(p.f / all[i + 1][1], 0.45, 2.4), g * Math.max(i ? 0 : 0.7, Math.sin(x * 1.5708))], // prettier-ignore
         ],
-        0.1,
+        // idling, the valves and the belt are heard beside the bangs
+        0.1 + 0.6 * clamp(1.4 - p.f / 40, 0, 1),
       ];
     },
     motor: ({ turns = 1, load = 0.5, ring = 1400 }) => [
@@ -514,7 +518,10 @@ function LabVoices(rate) {
       how ??= slow ? "slosh" : rush > 0.6 ? "pipe" : bubbles > 200 ? "jet" : "tap"; // prettier-ignore
       // big bubbles are low; each recording has its own usual size of them
       const [name, size] = { pipe: ["pipe", 3e-3], jet: ["tap", 2.6e-3], fast: ["jet", 2e-3], slosh: ["slosh", 3.2e-3], stream: ["stream", 2e-3], boil: ["boil", 4e-3] }[how] ?? ["tap", 2.6e-3]; // prettier-ignore
-      return [[[name, pace((size / r) ** 0.35, 0.7, 1.45), 1]], 0.1];
+      const at = pace((size / r) ** 0.35, 0.7, 1.45),
+        // what falls or runs also breaks up into fine spray: without it a tap is one dark tone
+        spray = { pipe: ["stream", 0.7, 0.8], jet: ["stream", 1, 0.75], slosh: ["stream", 0.85, 0.45] }[how]; // prettier-ignore
+      return [[[name, at, spray ? 0.8 : 1], ...(spray ? [spray] : [])], 0.1];
     },
     rub({ f = 800, on = "stone", turns = 0, squeak = 0 }) {
       const [name, base] = turns ? (on === "wood" ? ["rollwood", 60] : ["rollwheel", 160]) : on === "metal" ? ["slidemetal", 1500] : on === "wood" ? ["slidewood", 900] : on === "rope" ? ["ropecreak", 400] : ["slidestone", 700], // prettier-ignore
@@ -549,7 +556,9 @@ function LabVoices(rate) {
     o.s += k * (speed - o.s);
     // what is only noise is read at a second place as well, so that nothing comes back in time
     const two = v.kind !== "exhaust" && v.kind !== "motor" && v.kind !== "mesh" && v.kind !== "hum", // prettier-ignore
-      c = two ? 0.72 : 1;
+      // a creak is made of what it does and does not do: a second one in its pauses would fill them
+      less = name === "ropecreak" ? 0.25 : 1,
+      c = two ? (less < 1 ? 0.95 : 0.72) : 1;
     o.b ??= (o.at + 0.43 * n) % n;
     for (let i = 0; i < N; i++) {
       const g = (g0 + ((o.g - g0) * i) / N) * c;
@@ -561,7 +570,7 @@ function LabVoices(rate) {
       if (two) {
         j = Math.floor(o.b);
         x = o.b - j;
-        y += wave[j] + x * (wave[(j + 1) % n] - wave[j]);
+        y += less * (wave[j] + x * (wave[(j + 1) % n] - wave[j]));
         o.b += o.s * 0.93;
         if (o.b >= n) o.b -= n;
       }
@@ -581,11 +590,17 @@ function LabVoices(rate) {
     v.left = (v.left ?? left) + 0.05 * (left - (v.left ?? left));
     for (let i = 0; i < N; i++) line[i] *= v.left;
     const level = LEVEL[v.kind] ?? 0.2;
+    // no water runs evenly: it comes in lumps, some a second, and what sloshes also to and fro
+    let lump = 1;
+    if (v.kind === "water") {
+      v.lump ??= [drift(7), drift(2.2)];
+      lump = 10 ** ((2.2 * v.lump[0]() + (v.p.how === "slosh" || v.p.slow ? 6 : 1.5) * v.lump[1]()) / 20); // prettier-ignore
+    }
     for (const name of v.loops?.keys() ?? [])
       if (!list.some((l) => l[0] === name) && takes.has(name))
         loop(v, name, takes.get(name), v.loops.get(name).s, 0);
     for (const [name, speed, gain] of list)
-      loop(v, name, takes.get(name), speed, gain * level);
+      loop(v, name, takes.get(name), speed, gain * level * lump);
     // single bangs, cut from the engine that idles
     if (v.bangs?.length) {
       const w = takes.get("idle");
