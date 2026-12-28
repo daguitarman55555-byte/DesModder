@@ -16,7 +16,7 @@
  * Ported from the step-1 mock-up, where every choice here was settled against
  * a picture: `docs/mockups/vector-3d-arrows/README.md` has the measurements.
  */
-import { RIDE_SPACINGS, RideClock, rideGLSL } from "./arrowMotion";
+import { ArrowStream, streamReadGLSL } from "./arrowMotion";
 import { multiplyMat4, projectToScreen, type Camera3D } from "./camera3d";
 import {
   field3dFunctions,
@@ -104,7 +104,7 @@ export interface Arrow3DOptions {
   occlusion: Occlusion3D;
   /** Cells a side of each surface's depth copy, or Auto. */
   surfaceResolution: number | "auto";
-  /** How fast the arrows ride along the field, 1 being normal; 0 or absent for still. */
+  /** How fast the arrows stream along the field, 1 being normal; 0 or absent for still. */
   moveSpeed?: number;
 }
 
@@ -236,7 +236,8 @@ ${CUT_GLSL}
 ${PALETTE_GLSL}
 ${onSurface === undefined ? "vec3 vtSurfacePoint(vec2 ab) { return vec3(vtUndefined()); }" : surfacePointSource(onSurface, field)}
 ${SAMPLE_GLSL}
-${rideGLSL(3)}
+uniform int u_streaming;
+${streamReadGLSL(3)}
 
 const ivec2 QUAD[6] = ivec2[6](
   ivec2(0, 0), ivec2(1, 0), ivec2(1, 1), ivec2(0, 0), ivec2(1, 1), ivec2(0, 1)
@@ -254,9 +255,10 @@ void vtHide() {
 
 void main() {
   vec3 pos;
-  if (!vtSample(gl_InstanceID, pos)) { vtHide(); return; }
-  float shown = vtRide(pos, vtHash3(uint(gl_InstanceID) ^ 0x5bd1e995u).x);
-  if (shown <= 0.02) { vtHide(); return; }
+  float present = 1.0;
+  if (u_streaming == 1) present = vtStreamed(gl_InstanceID, pos);
+  else if (!vtSample(gl_InstanceID, pos)) present = 0.0;
+  if (present <= 0.02) { vtHide(); return; }
   vec3 v = vtField(pos);
   float m = length(v);
   vec3 half_ = 0.5 * (u_boxMax - u_boxMin);
@@ -273,9 +275,9 @@ void main() {
   // However the length was chosen, nothing is drawn longer than an eighth of
   // the box's diagonal: past that an arrow leaves the box before its
   // direction reads, which is the 2D overlay's 0.12-of-the-viewport rule.
-  // One starting or ending its ride grows or shrinks: arrows that hide each
+  // One appearing or going grows or shrinks: arrows that hide each
   // other cannot be half there.
-  len = min(len, u_cap) * shown;
+  len = min(len, u_cap) * present;
   // Direction from the vector, never from the capped one (briefing §6.4).
   vec3 tipMath = pos + (w / wl) * len * half_;
 
@@ -379,6 +381,43 @@ void main() {
 `;
 }
 
+/**
+ * Where the 3D arrows live: at the placement's sample points, and out of the
+ * picture outside the box. Ones on a slice stay on it, following what of the
+ * field lies along it; ones let go from a surface leave it, and its points
+ * fill again once they have gone a spacing.
+ */
+function boxPlaces(field: Field3D, onSurface?: Surface3D) {
+  return `
+${field3dFunctions(field)}
+${HASH_GLSL}
+${CLIP_GLSL}
+${onSurface === undefined ? "vec3 vtSurfacePoint(vec2 ab) { return vec3(vtUndefined()); }" : surfacePointSource(onSurface, field)}
+${SAMPLE_GLSL}
+vec3 vtUnit() { return 0.5 * (u_boxMax - u_boxMin); }
+vec3 vtAllowed(vec3 F) {
+  if (u_sampling == 2) F[u_sliceAxis] = 0.0;
+  return F;
+}
+bool vtPoint(int id, out vec3 p) { return vtSample(id, p); }
+bool vtGone(vec3 p) { return vtOutsideBox(p); }
+int vtPointNear(vec3 p, int home) {
+  if (vtOutsideBox(p)) return -1;
+  if (u_sampling == 3) {
+    vec3 from;
+    if (!vtSample(home, from)) return -1;
+    return length((p - from) / vtUnit()) < 2.0 / float(u_count) ? home : -1;
+  }
+  ivec3 c = clamp(ivec3((p - u_boxMin) / (u_boxMax - u_boxMin) * float(u_count)), ivec3(0), ivec3(u_count - 1));
+  if (u_sampling == 2) {
+    ivec2 q = u_sliceAxis == 0 ? c.yz : u_sliceAxis == 1 ? c.xz : c.xy;
+    return q.y * u_count + q.x;
+  }
+  return (c.z * u_count + c.y) * u_count + c.x;
+}
+`;
+}
+
 const ARROW_FRAGMENT = `#version 300 es
 precision highp float;
 precision highp int;
@@ -474,11 +513,12 @@ export class Arrow3DRenderer implements Overlay3DRenderer {
     return this.gl.isContextLost();
   }
 
-  private readonly rides = new RideClock();
+  /** The arrows on the move, made the first time they are. */
+  private stream?: ArrowStream;
 
   /**
    * Still arrows are a still picture, and the plugin's clock redraws a field
-   * with t; ones riding along the field want every frame.
+   * with t; ones streaming along the field want every frame.
    */
   get animating() {
     return (this.options.moveSpeed ?? 0) > 0;
@@ -507,6 +547,8 @@ export class Arrow3DRenderer implements Overlay3DRenderer {
       ARROW_FRAGMENT
     );
     if (this.program !== undefined) gl.deleteProgram(this.program);
+    this.stream?.dispose();
+    this.stream = undefined;
     this.program = program;
     this.uniforms = uniformsOf(gl, program);
   }
@@ -569,50 +611,62 @@ export class Arrow3DRenderer implements Overlay3DRenderer {
     const cut = cutUniforms(mathToView, box, o.cut);
 
     gl.bindVertexArray(this.vao);
+    /** The field, the box and where its sample points are. */
+    const uploadPlaces = (u: Uniforms) => {
+      uploadField3DParameters(gl, u, field, this.parameters, this.time);
+      gl.uniform3fv(u.u_boxMin, box.min);
+      gl.uniform3fv(u.u_boxMax, box.max);
+      // On a surface with none to stand on, there are no arrows to draw.
+      gl.uniform1i(
+        u.u_sampling,
+        o.placement === "surface" && this.onSurface === undefined
+          ? PLACEMENT_INDEX.jitter
+          : PLACEMENT_INDEX[o.placement]
+      );
+      if (this.onSurface !== undefined) {
+        const d = surfaceDomain(this.onSurface, box);
+        gl.uniform2fv(u.u_surfFrom, d.from);
+        gl.uniform2fv(u.u_surfTo, d.to);
+        uploadField3DParameters(
+          gl,
+          u,
+          this.onSurface,
+          this.parameters,
+          this.time
+        );
+      }
+      gl.uniform1i(u.u_count, count);
+      gl.uniform1i(u.u_sliceAxis, o.sliceAxis);
+      gl.uniform1f(u.u_slicePos, o.slicePosition);
+    };
+    if (this.animating) {
+      this.stream ??= new ArrowStream(gl, {
+        dimension: 3,
+        glsl: boxPlaces(field, this.onSurface),
+      });
+      this.stream.step({
+        points: instances,
+        spacing: 2 / count,
+        speed: o.moveSpeed ?? 0,
+        scale: Math.max(1e-9, speedScale),
+        seconds: clock,
+        upload: uploadPlaces,
+      });
+      gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    }
+    const drawn = this.animating ? this.stream!.arrows : instances;
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     const u = this.uniforms;
     gl.useProgram(program);
-    uploadField3DParameters(gl, u, field, this.parameters, this.time);
+    uploadPlaces(u);
     gl.uniformMatrix4fv(u.u_mathToView, false, mathToView);
     gl.uniformMatrix4fv(u.u_projection, false, camera.projection);
     gl.uniform1i(u.u_ortho, camera.orthographic ? 1 : 0);
     gl.uniform1f(u.u_viewportH, this.cssHeight);
-    gl.uniform3fv(u.u_boxMin, box.min);
-    gl.uniform3fv(u.u_boxMax, box.max);
-    // On a surface with none to stand on, there are no arrows to draw.
-    gl.uniform1i(
-      u.u_sampling,
-      o.placement === "surface" && this.onSurface === undefined
-        ? PLACEMENT_INDEX.jitter
-        : PLACEMENT_INDEX[o.placement]
-    );
-    if (this.onSurface !== undefined) {
-      const d = surfaceDomain(this.onSurface, box);
-      gl.uniform2fv(u.u_surfFrom, d.from);
-      gl.uniform2fv(u.u_surfTo, d.to);
-      uploadField3DParameters(
-        gl,
-        u,
-        this.onSurface,
-        this.parameters,
-        this.time
-      );
-    }
-    gl.uniform1i(u.u_count, count);
-    gl.uniform1i(u.u_sliceAxis, o.sliceAxis);
-    gl.uniform1f(u.u_slicePos, o.slicePosition);
     gl.uniform1i(u.u_shape, SHAPE_INDEX[shape]);
-    gl.uniform1i(u.u_moving, this.animating ? 1 : 0);
-    if (this.animating) {
-      gl.uniform1f(u.u_rides, this.rides.advance(clock, o.moveSpeed ?? 0));
-      gl.uniform3fv(
-        u.u_rideUnit,
-        [0, 1, 2].map((i) => (box.max[i] - box.min[i]) / 2)
-      );
-      gl.uniform1f(u.u_rideLength, (RIDE_SPACINGS * 2) / count);
-      gl.uniform1f(u.u_rideScale, Math.max(1e-9, speedScale));
-    }
+    gl.uniform1i(u.u_streaming, this.animating ? 1 : 0);
+    if (this.animating) this.stream!.bind(u);
     gl.uniform1i(u.u_lengthMode, LENGTH_INDEX[o.lengthMode]);
     // The spacing is two box half-widths over the count.
     gl.uniform1f(u.u_length, (o.lengthMultiple * 2) / count);
@@ -641,7 +695,7 @@ export class Arrow3DRenderer implements Overlay3DRenderer {
         shape === "lines" ? gl.LINES : gl.TRIANGLES,
         0,
         verticesPerArrow3D(shape),
-        instances
+        drawn
       );
     // The user's surfaces, depth only, first: Desmos's own depth is in
     // another context, and this copy is the only way an arrow can know it is
@@ -727,6 +781,8 @@ export class Arrow3DRenderer implements Overlay3DRenderer {
   destroy() {
     const { gl } = this;
     if (this.program !== undefined) gl.deleteProgram(this.program);
+    this.stream?.dispose();
+    this.stream = undefined;
     this.surfaceDepth.dispose();
     this.scale.dispose();
     gl.deleteVertexArray(this.vao);

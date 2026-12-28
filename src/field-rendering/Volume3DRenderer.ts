@@ -20,7 +20,6 @@
  * Ported from the step-1 mock-up (`docs/mockups/vector-3d-arrows/looks.ts`).
  */
 import { multiplyMat4, type Camera3D } from "./camera3d";
-import { CLOUD_GRID, CloudVolume } from "./CloudVolume";
 import {
   field3dFunctions,
   sameField3D,
@@ -63,7 +62,7 @@ export interface Volume3DOptions {
   flowSpeed: number;
   /** How much of a line is lit at once. */
   flowWindow: number;
-  /** Dots tried for the cloud, or Auto: no dots, but smooth smoke. */
+  /** Points tried for the cloud, or Auto. */
   points: number | "auto";
   pointPx: number;
   cloudOpacity: number;
@@ -131,7 +130,7 @@ export function autoPoints3D(boxPx: number) {
 
 export interface Volume3DFrame {
   look: VolumeLook3D;
-  /** Lines traced, points tried, or samples of the field in the smoke. */
+  /** Lines traced, or points tried. */
   count: number;
   vertices: number;
   speedScale: number;
@@ -421,8 +420,6 @@ export class Volume3DRenderer implements Overlay3DRenderer {
   private traceUniforms: Uniforms = {};
   private cloudProgram?: WebGLProgram;
   private cloudUniforms: Uniforms = {};
-  /** The cloud as smoke, built the first time it is drawn. */
-  private cloud?: CloudVolume;
   private readonly surfaceDepth: SurfaceDepth;
   private readonly scale: FieldScale3D;
   private readonly canTrace: boolean;
@@ -588,50 +585,6 @@ export class Volume3DRenderer implements Overlay3DRenderer {
       gl.uniform1f(u.u_saturation, o.saturation);
       gl.uniform1f(u.u_contrast, o.contrast);
     };
-    if (o.look === "cloud" && o.points === "auto" && this.canTrace) {
-      this.cloud ??= new CloudVolume(gl);
-      this.cloud.draw(this.canvas.width, this.canvas.height, {
-        field,
-        bakeKey: JSON.stringify([
-          speedScale,
-          o.cloudByDirection,
-          o.colorMode,
-          o.palette,
-          o.fixedColor,
-          o.saturation,
-          o.contrast,
-        ]),
-        uploadLook: (u) => {
-          uploadColours(u);
-          gl.uniform1i(u.u_byDirection, o.cloudByDirection ? 1 : 0);
-        },
-        box,
-        mathToView,
-        projection: camera.projection,
-        opacity: o.cloudOpacity,
-        contrast: o.cloudContrast,
-        fog: o.fog,
-        depthRange: depthRange(mathToView, box),
-        sharp: occluding || o.cut.cutaway !== "off",
-        occlusion: !occluding ? 0 : o.occlusion === "fade" ? 2 : 1,
-        drawSurfaces,
-        uploadCut: (u) => uploadCut(gl, u, cut),
-        parameters: this.parameters,
-        time: this.time,
-      });
-      gl.bindVertexArray(null);
-      this.last = {
-        look: o.look,
-        count: CLOUD_GRID ** 3,
-        vertices: 0,
-        speedScale,
-        scaleSource,
-        boxPx,
-        cameraAzimuth: cut.facing,
-        hidingSurfaces: occluding ? this.surfaceDepth.count : 0,
-      };
-      return;
-    }
     if (occluding) drawSurfaces();
 
     const streamlines = o.look === "streamlines";
@@ -808,7 +761,6 @@ export class Volume3DRenderer implements Overlay3DRenderer {
     if (this.traceProgram !== undefined) gl.deleteProgram(this.traceProgram);
     gl.deleteProgram(this.lineProgram);
     gl.deleteFramebuffer(this.framebuffer);
-    this.cloud?.dispose();
     this.surfaceDepth.dispose();
     this.scale.dispose();
     gl.deleteVertexArray(this.vao);

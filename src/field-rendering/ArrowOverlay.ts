@@ -349,7 +349,7 @@ export class ArrowOverlay {
   /**
    * Draws once on the next frame.
    *
-   * Unless they are riding along the field (`moveSpeed`), when each frame asks
+   * Unless they are streaming along the field (`moveSpeed`), when each frame asks
    * for the next, arrows do not animate, so this coalesces a burst of changes — a drag across
    * the graph paper reports bounds on every pointermove — into one redraw
    * rather than starting a loop that would keep running once the drag stopped.

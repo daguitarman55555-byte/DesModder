@@ -1781,9 +1781,7 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
         arrows !== undefined
           ? `Drawing ${arrows.instances} arrows live in 3D.`
           : volume !== undefined
-            ? this.volume3dOptions.points === "auto"
-              ? "Drawing the field's strength as smoke, with a shell each time it doubles."
-              : `Drawing a cloud from ${volume.count} points in 3D.`
+            ? `Drawing a cloud from ${volume.count} points in 3D.`
             : "";
       if (drawing === "") return "";
       // Say which surfaces the arrows show through despite Hidden, rather than
