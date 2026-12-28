@@ -5,6 +5,8 @@
  *
  * - strike: the tones of the struck body as damped sines, the push of air by the blow, grains of the
  *   surface; or a wave worked out before (thunder), or a recording (acoustics-takes.js).
+ *   Two surfaces meet at many small points, one after another: these grains shake the body's own tones a
+ *   little and are heard a little themselves, for 40 ms. What is struck hard is bent a little as well.
  * - exhaust: each cylinder's gas rushes out, goes through a pipe whose open end sends part of it back,
  *   and through a muffler; valves tick; no two bangs are quite the same.
  * - motor, mesh: the rates of poles, slots and teeth with their overtones, swinging once a turn, heard
@@ -61,6 +63,88 @@ function LabVoices(rate) {
       this.y2 = this.y1;
       this.y1 = y;
       return y;
+    }
+  }
+  /**
+   * The grains of one blow: { amp, stir, bend, lo, hi, die, per, seed }. `per` of them come each second, fewer
+   * and fewer (die, s); heard between lo and hi, Hz, `amp` loud; stir: the part by which they change
+   * each tone of the body; bend: how far the blow is driven out of the straight. Its own seed makes it the
+   * same whatever else is heard.
+   */
+  const GRAINS = 0.04; // s, and then there is nothing left of them
+  class Skin {
+    t = 0;
+    h = 0;
+    a = 0;
+    b = 0;
+    x1 = 0;
+    F1 = 0;
+    raw = new Float32Array(N);
+    constructor(
+      {
+        amp = 0,
+        stir = 0,
+        bend = 0,
+        lo = 800,
+        hi = 5000,
+        die = 0.006,
+        per = 4000,
+        seed = 1,
+      },
+      top
+    ) {
+      // prettier-ignore
+      this.seed = seed >>> 0 || 1;
+      this.top = Math.max(0.05, top); // about as loud as the blow gets without them
+      this.die = die * rate;
+      this.p = Math.min(1, per / rate);
+      this.unit = Math.sqrt(3 / this.p); // so that grains, dense or rare, are of size 1
+      this.amp =
+        amp * this.top * Math.sqrt(rate / Math.max(200, hi - lo)) * 0.8;
+      this.stir = stir / Math.sqrt(this.die / 2);
+      this.kh = 1 - pole(lo);
+      this.kl = 1 - pole(hi);
+      this.bend = bend;
+    }
+    rnd() {
+      return (this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0) / 4294967296; // prettier-ignore
+    }
+    /** the grains of these samples are put into raw, and what is heard of them into line */
+    fall(line, from) {
+      const { raw } = this,
+        rise = 6.5e-4 * rate,
+        end = GRAINS * rate;
+      raw.fill(0);
+      for (let i = from, t = this.t; i < N && t < end; i++, t++) {
+        const s = t < rise ? Math.sin((Math.PI / 2) * (t / rise)) ** 2 : 1,
+          e = s * Math.exp(-t / this.die) * Math.min(1, (end - t) / (0.2 * end)); // prettier-ignore
+        const one = this.rnd() < this.p ? (2 * this.rnd() - 1) * this.unit : 0; // prettier-ignore
+        raw[i] = one * e;
+        this.h += this.kh * (one - this.h);
+        this.a += this.kl * (one - this.h - this.a);
+        this.b += this.kl * (this.a - this.b);
+        line[i] += this.amp * this.b * e;
+      }
+    }
+    /**
+     * A blow that is louder than its body stays straight for: tanh, of which only the difference is mixed in,
+     * and none after 22 ms. The mean over each sample (from the integral of tanh) keeps out false tones.
+     */
+    warp(line, from) {
+      const k = this.bend / this.top,
+        end = 0.022 * rate,
+        F = (x) => Math.abs(x) + Math.log1p(Math.exp(-2 * Math.abs(x))) - Math.LN2; // prettier-ignore
+      if (k > 0.02 / this.top)
+        for (let i = from, t = this.t; i < N && t < end; i++, t++) {
+          const x = k * line[i],
+            f = F(x),
+            d = x - this.x1,
+            y = Math.abs(d) > 1e-4 ? (f - this.F1) / d : Math.tanh((x + this.x1) / 2); // prettier-ignore
+          line[i] += (0.6 * Math.min(1, (end - t) / (0.7 * end)) * (y - (x + this.x1) / 2)) / k; // prettier-ignore
+          this.x1 = x;
+          this.F1 = f;
+        }
+      this.t += N - from;
     }
   }
   /** noise goes in at one level whatever the band: this evens it out */
@@ -568,8 +652,12 @@ function LabVoices(rate) {
       line.fill(0);
       const from = Math.max(0, h.wait);
       h.wait = 0;
+      const skin = h.skin?.t < GRAINS * rate ? h.skin : null,
+        raw = skin?.raw;
+      skin?.fall(line, from);
       for (const m of h.modes) {
         if (++tones > MOST) m.a = 0;
+        const stir = skin ? skin.stir * m.b : 0;
         const { c } = m;
         for (let i = from, t = h.t - h.from; i < N; i++, t++) {
           // it is pushed while the two touch, so it does not begin at once
@@ -577,7 +665,7 @@ function LabVoices(rate) {
           line[i] += y;
           const s = c * m.s1 - m.d * m.s0;
           m.s0 = m.s1;
-          m.s1 = s;
+          m.s1 = stir ? s + stir * raw[i] : s;
         }
         m.a *= m.k;
       }
@@ -597,6 +685,7 @@ function LabVoices(rate) {
             line[i] += h.loud * (t < h.soft ? 0.5 - 0.5 * Math.cos((Math.PI * t) / h.soft) : 1) * (h.fade ? Math.exp(-t / (h.fade * rate)) : 1) * (h.wave[j] + (x - j) * (h.wave[j + 1] - h.wave[j])); // prettier-ignore
         }
       }
+      skin?.warp(line, from);
       h.t += N - from;
       for (let i = 0; i < N; i++) line[i] *= h.gain;
       send(h, L, R, wet, wallOf(h.dull));
@@ -663,6 +752,7 @@ function LabVoices(rate) {
       fade = 0, // s: a recording that dies sooner than it did, as this body's own tones do
       soft = 0.0035, // s: how long a recording takes to come up
       ease = 0, // s: how long its own tones take, where a hand holds it back
+      rough, // the grains of the blow: see Skin
       gone = 0, // s since the blow: only what still rings of it, in the swing it has by now
     }) {
       // prettier-ignore
@@ -704,6 +794,8 @@ function LabVoices(rate) {
         loud,
         fade,
         soft: Math.max(1, soft * rate),
+        // what comes after its blow has had its grains
+        skin: rough && !gone ? new Skin(rough, 0.8 * loud * !!wave + 0.5 * ring.reduce((s, r) => s + r.amp, 0)) : null, // prettier-ignore
         end: Math.max(long, wave ? wave.length / speed : 0),
         modes: ring
           .filter((r) => r.f < 0.45 * rate)
@@ -712,7 +804,7 @@ function LabVoices(rate) {
               r = Math.exp(-1 / (die * rate));
             // y = a·rᵗ·sin(wt)
             const now = amp * r ** from;
-            return { c: 2 * r * Math.cos(w), d: r * r, s0: now * Math.sin(w * from), s1: now * r * Math.sin(w * (from + 1)), a: now, k: r ** N }; // prettier-ignore
+            return { c: 2 * r * Math.cos(w), d: r * r, s0: now * Math.sin(w * from), s1: now * r * Math.sin(w * (from + 1)), a: now, b: amp * Math.sin(w), k: r ** N }; // prettier-ignore
           }),
       });
     },

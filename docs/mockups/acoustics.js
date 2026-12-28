@@ -418,7 +418,7 @@ const LabSound = (() => {
     // Metal and glass are heard by their own tones, and the recording is only their edge: slowed, it would be
     // a blow on a box, and longer than the body's own tones it would be another body
     if (kind === "metal" || kind === "glass")
-      return { take, speed: clamp(f / own, 1.15, 1.4), loud: ring.length ? 0.35 : 0.5, fade: ring.length ? clamp((kind === "glass" ? 1.8 : 1) * long, 0.03, 2) : 0.06, share: 1 }; // prettier-ignore
+      return { take, speed: clamp(f / own, 1.15, 1.4), loud: ring.length ? (kind === "glass" ? 0.2 : 0.35) : 0.5, fade: ring.length ? clamp((kind === "glass" ? 1.8 : 1) * long, 0.03, 2) : 0.06, share: kind === "glass" ? 1.5 : 1 }; // prettier-ignore
     return { take, speed: clamp(f / own, 0.45, 2.3), loud: 0.8, fade: ring.length ? clamp(2 * long, 0.06, 2) : 0, share: { wood: 0.3, stone: 0.25, plastic: 0.25, soft: 0.1 }[kind] }; // prettier-ignore
   }
   /**
@@ -433,11 +433,45 @@ const LabSound = (() => {
       k = ring.reduce((s, r) => s + r.amp, 0) / up.reduce((s, r) => s + r.amp, 0); // prettier-ignore
     return up.map((r) => ({ ...r, amp: k * r.amp }));
   }
+  /**
+   * What makes no two blows alike: the grains of the two surfaces as they meet (Skin, in acoustics-voices.js),
+   * by what is struck. amp, stir and bend are set by ear and so that metal and glass come nearer to how
+   * noisy recorded blows are in their first 30 ms; bands after a proposal of GPT's, 2026-12-28.
+   */
+  const SKIN = {
+    metal: { amp: 0.2, stir: 0.55, bend: 1.8, lo: 1300, hi: 7200, die: 0.007, per: 3500 }, // prettier-ignore
+    glass: { amp: 0.15, stir: 0.55, bend: 1.3, lo: 2500, hi: 8500, die: 0.005, per: 3000 }, // prettier-ignore
+    wood: { amp: 0.12, stir: 0.45, bend: 1.8, lo: 350, hi: 3200, die: 0.009, per: 2200 }, // prettier-ignore
+    stone: { amp: 0.06, stir: 0.5, bend: 1, lo: 500, hi: 6000, die: 0.01, per: 1800 }, // prettier-ignore
+    plastic: { amp: 0.09, stir: 0.5, bend: 1, lo: 400, hi: 4000, die: 0.006, per: 2500 }, // prettier-ignore
+  };
+  /** how often each pair has met: its next blow is another one, whatever else goes on */
+  const met = new Map();
+  let grains = true;
+  function skin(key, { one, other }, loud, way) {
+    const by = SKIN[classOf(one)];
+    // what is soft hugs the other without a grain, and a careful hand lets nothing rattle
+    if (!grains || !by || way.soft || (other && classOf(other) === "soft")) return null; // prettier-ignore
+    if (met.size > 400) met.clear();
+    const n = (met.get(key) ?? 0) + 1;
+    met.set(key, n);
+    let seed = 2166136261;
+    for (const c of `${key}#${n}`) seed = Math.imul(seed ^ c.charCodeAt(0), 16777619); // prettier-ignore
+    seed = (seed ^ (seed >>> 15)) >>> 0;
+    const l = Math.min(1, loud),
+      // polished things have little of it, concrete all; and a hard blow bends more than a soft one
+      rough = clamp((Math.max(one.grain, other?.grain ?? 0) / 2e-3) ** 0.25, 0.5, 1), // prettier-ignore
+      turn = ((seed % 1000) / 500 - 1) * 0.08;
+    return { ...by, amp: by.amp * rough * (0.6 + 0.4 * l), stir: by.stir * rough, bend: by.bend * l, lo: by.lo * (1 + turn), hi: by.hi * (1 + turn) * (0.8 + 0.2 * l), seed }; // prettier-ignore
+  }
   /** a hit between two bodies, as acoustics-core.js finds it: the recording, and a share of its exact tones */
-  function knock(key, h, way, name, m, size) {
+  function knock(key, h, way, name, m, size, other) {
     if (!m) return strike(key, name, A.loud(h.p), { ring: h.ring, tau: h.tau, thump: h.thump, grit: h.grit * h.thump }, way); // prettier-ignore
-    const { share: k, ...r } = real(m, h.ring, size);
-    const did = strike(key, name, A.loud(h.p), { ...r, ring: bright(m, h.ring).map((t) => ({ ...t, amp: k * t.amp })), tau: 1.5 * h.tau, thump: 0.25 * h.thump, grit: 0.1 * h.grit * h.thump }, way); // prettier-ignore
+    const { share: k, ...r } = real(m, h.ring, size),
+      rough = skin(key, { one: m, other }, A.loud(h.p), way);
+    // the recording is not twice the same either; the body's own tones stay where they are
+    if (rough) r.speed *= 1 + 0.02 * ((rough.seed % 997) / 498 - 1);
+    const did = strike(key, name, A.loud(h.p), { ...r, ring: bright(m, h.ring).map((t) => ({ ...t, amp: k * t.amp })), tau: 1.5 * h.tau, thump: 0.25 * h.thump, grit: 0.1 * h.grit * h.thump, rough }, way); // prettier-ignore
     // where hard things meet, the first instant is brighter than all that follows; a hand prevents that
     if (did && hard(m) && !way.soft) strike(`${key}^`, "", A.loud(h.p), { take: m.metal ? "hbell" : "hglass", speed: 1.15, loud: m.metal ? 0.25 : 0.12, fade: 0.02 }, way); // prettier-ignore
     return did;
@@ -451,10 +485,10 @@ const LabSound = (() => {
     // who does not say how it lies or where it was hit, has let it fall flat
     o = { rest: A.lying(o.v, o.e, o.g), spread: 0.7, ...o };
     const size = o.form ? Math.max(...o.form.size) : o.a;
-    if (A.ready(o.form, o.one)) return knock(key, A.hit(o), way, name, o.one, size); // prettier-ignore
+    if (A.ready(o.form, o.one)) return knock(key, A.hit(o), way, name, o.one, size, o.other); // prettier-ignore
     const { p, tau, grit } = A.blow(o),
       { share: _, ...r } = real(o.one, [], size),
-      did = strike(key, name, A.loud(p), { ...r, tau: 1.5 * tau, thump: 0.25, grit: 0.1 * grit }, way); // prettier-ignore
+      did = strike(key, name, A.loud(p), { ...r, tau: 1.5 * tau, thump: 0.25, grit: 0.1 * grit, rough: skin(key, o, A.loud(p), way) }, way); // prettier-ignore
     if (did) join(key, o, way, (h) => A.loud(h.p));
     return did;
   }
@@ -854,6 +888,8 @@ const LabSound = (() => {
   return {
     ...say3,
     update,
+    /** without the grains of the blows, to compare */
+    grains: (yes) => (grains = yes),
     voice,
     strike,
     knock,

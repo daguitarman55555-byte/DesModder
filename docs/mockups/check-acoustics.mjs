@@ -212,6 +212,21 @@ is("wire of 2 mm in wind of 10 m/s sings, Hz", A.wind(10, 0.002).f, 1000, 1e-12)
   }
   const g = play(going("mesh", { f: 700, z1: 20, z2: 60, load: 0.7 }), 2);
   is("teeth at 700 a second have that tone", +(at(g, 700) > 5 * Math.max(at(g, 640), at(g, 770))), 1, 0); // prettier-ignore
+  // the grains of a blow: gone after 40 ms, the same for the same seed, and no tone is moved or dies otherwise
+  {
+    const rough = { amp: 0.18, stir: 0.8, bend: 1.8, lo: 1300, hi: 7200, die: 0.007, per: 3500, seed: 5 }, // prettier-ignore
+      blow = (rough, ring = [], more) => play({ do: "strike", tau: 1e-3, thump: 0.2, ring, rough, ...more }, 0.6), // prettier-ignore
+      rms = (x, a, b) => Math.sqrt(x.slice(a * R, b * R).reduce((s, v) => s + v * v, 0) / ((b - a) * R)), // prettier-ignore
+      ring = [{ f: 1000, amp: 0.5, die: 0.1 }, { f: 2700, amp: 0.3, die: 0.05 }], // prettier-ignore
+      [dry, one, same, next] = [blow(null, ring), blow(rough, ring), blow({ ...rough }, ring), blow({ ...rough, seed: 6 }, ring)]; // prettier-ignore
+    is("grains are heard at the blow", +(rms(blow(rough), 0, 0.02) > 3e-3), 1, 0); // prettier-ignore
+    is("and nothing of them after 40 ms", rms(blow(rough), 0.043, 0.3), 0, 1e-9); // prettier-ignore
+    is("the same seed, the same blow", +one.every((v, i) => v === same[i]), 1, 0); // prettier-ignore
+    is("another seed, another blow", +one.some((v, i) => Math.abs(v - next[i]) > 0.01), 1, 0); // prettier-ignore
+    is("a tone dies as fast with them", at(one, 1000, 0.05) / at(one, 1000, 0.25), at(dry, 1000, 0.05) / at(dry, 1000, 0.25), 5e-3); // prettier-ignore
+    is("and stays where it is", +(at(one, 1000, 0.05) > 8 * Math.max(at(one, 970, 0.05), at(one, 1030, 0.05))), 1, 0); // prettier-ignore
+    is("tones that come after their blow have none", +(String(blow(rough, ring, { gone: 0.02 })) === String(blow(null, ring, { gone: 0.02 }))), 1, 0); // prettier-ignore
+  }
   // a struck tone dies as it should: e^(−t/die)
   const h = play({ do: "strike", tau: 1e-4, ring: [{ f: 1000, amp: 0.5, die: 0.2 }] }, 1), // prettier-ignore
     top = (t) => Math.max(...h.slice(t * R, t * R + 480));
