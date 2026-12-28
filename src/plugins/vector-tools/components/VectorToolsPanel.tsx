@@ -1645,6 +1645,13 @@ function tracedSection(vectorTools: VectorTools, config: ConfigGetter) {
         { minimum: 0.05, maximum: 1, step: 0.05, decimals: 2 },
         (v) => set("lineOpacity", v)
       )}
+      {sliderControl(
+        "dsm-vector-tools-3d-line-focus",
+        "Fade lines that only pass through",
+        () => s().lineFocus,
+        { minimum: 0, maximum: 1, step: 0.05, decimals: 2 },
+        (v) => set("lineFocus", v)
+      )}
       {checkboxControl(
         "Animate along the flow",
         () => s().animate,

@@ -56,8 +56,8 @@ export interface PartialSolids {
   /** Wall velocity, lattice units (cells per step), `2k` and `2k + 1`. */
   velocity: Float32Array;
   body: Uint8Array;
-  /** Each row's signed function at every cell centre, for the next update. */
-  signed: Float32Array[];
+  /** Each row's samples, for the next update to measure the motion from. */
+  samples: ObstacleSamples[];
   /** Each body's covered cells, ε summed: its area in cells. */
   area: Map<number, number>;
   /** Each body's cells with any coverage: `[x0, y0, x1, y1]`. */
@@ -73,15 +73,45 @@ export interface PartialSolids {
 }
 
 /**
- * One row's signed function at every cell centre, NaN where undefined, and
- * its gradient by central differences over half a cell, in graph units, at
- * least wherever a wall is near (`nearWall`); NaN where it was not taken or
- * a neighbour is undefined. The CPU takes the gradient only where it is
- * needed; the GPU sampler takes it everywhere, which costs it nothing.
+ * One row at every cell centre, four numbers to a cell: its signed function,
+ * its gradient by central differences over half a cell in graph units, and
+ * the sum of what holds of them (`DEFINED`, `SLOPED`, `NEAR`). A number
+ * without its flag means nothing. The gradient is taken at least wherever a
+ * wall is near; the CPU takes it only there, and the GPU sampler everywhere,
+ * which costs it nothing. This is how the GPU hands them over, so that what
+ * comes back is used as it is.
  */
-export interface ObstacleSamples {
-  signed: Float32Array;
-  gradient: Float32Array;
+export type ObstacleSamples = Float32Array;
+
+/** The signed function is defined there. */
+export const DEFINED = 1;
+/** And so is its gradient. */
+export const SLOPED = 2;
+/** A wall may cross the cell (`nearWall`). */
+export const NEAR = 4;
+
+/** Samples from a signed function and gradient that are NaN where undefined. */
+export function packSamples(
+  signed: ArrayLike<number>,
+  gradient: ArrayLike<number>,
+  nx: number,
+  ny: number
+): ObstacleSamples {
+  const samples = new Float32Array(4 * nx * ny);
+  for (let k = 0; k < nx * ny; k++) {
+    if (!Number.isFinite(signed[k])) continue;
+    const gx = gradient[2 * k];
+    const gy = gradient[2 * k + 1];
+    const sloped = !Number.isNaN(gx) && !Number.isNaN(gy);
+    samples[4 * k] = signed[k];
+    samples[4 * k + 1] = sloped ? gx : 0;
+    samples[4 * k + 2] = sloped ? gy : 0;
+    samples[4 * k + 3] =
+      DEFINED +
+      (sloped ? SLOPED : 0) +
+      (nearWall(signed, nx, ny, k) ? NEAR : 0);
+  }
+  return samples;
 }
 
 /** Cells per step a moving wall may go. */
@@ -101,7 +131,7 @@ export function partialSolids(
   scope: { time: number; params: ReadonlyMap<string, number> },
   /** A row with no previous signed function starts at rest. */
   previous?: {
-    signed: readonly (Float32Array | undefined)[];
+    samples: readonly (ObstacleSamples | undefined)[];
     elapsedSteps: number;
   },
   /**
@@ -142,7 +172,12 @@ export const gradientStep = (grid: MovingSolidsGrid) =>
  * the tank's edge are always checked, since their neighbour across the wall
  * may lie outside the grid.
  */
-function nearWall(values: Float32Array, nx: number, ny: number, k: number) {
+function nearWall(
+  values: ArrayLike<number>,
+  nx: number,
+  ny: number,
+  k: number
+) {
   const i = k % nx;
   const j = (k - i) / nx;
   if (i === 0 || j === 0 || i === nx - 1 || j === ny - 1) return true;
@@ -187,7 +222,39 @@ export function sampleObstacle(
     gradient[2 * k] = (F(x + h, y) - F(x - h, y)) / (2 * h);
     gradient[2 * k + 1] = (F(x, y + h) - F(x, y - h)) / (2 * h);
   }
-  return { signed, gradient };
+  return packSamples(signed, gradient, nx, ny);
+}
+
+type Box = readonly [number, number, number, number];
+
+/** The box round all of them; one with nothing in it for none. */
+export function unionBox(boxes: Iterable<Box>): Box {
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const box of boxes) {
+    x0 = Math.min(x0, box[0]);
+    y0 = Math.min(y0, box[1]);
+    x1 = Math.max(x1, box[2]);
+    y1 = Math.max(y1, box[3]);
+  }
+  return [x0, y0, x1, y1];
+}
+
+let working = {
+  normal: new Float32Array(0),
+  normalSpeed: new Float32Array(0),
+};
+
+/**
+ * Two arrays an update needs only while it runs, kept from one to the next:
+ * a cell's entries are always written before they are read.
+ */
+function workingArrays(cells: number) {
+  if (working.normalSpeed.length !== cells)
+    working = {
+      normal: new Float32Array(2 * cells),
+      normalSpeed: new Float32Array(cells),
+    };
+  return working;
 }
 
 /** {@link partialSolids}, from each row's samples however they were taken. */
@@ -195,7 +262,7 @@ export function partialSolidsFromSamples(
   rows: readonly { body: number; samples: ObstacleSamples }[],
   grid: MovingSolidsGrid,
   previous?: {
-    signed: readonly (Float32Array | undefined)[];
+    samples: readonly (ObstacleSamples | undefined)[];
     elapsedSteps: number;
   },
   smooth?: (
@@ -213,18 +280,15 @@ export function partialSolidsFromSamples(
   const body = new Uint8Array(cells);
   const area = new Map<number, number>();
   const boxes = new Map<number, [number, number, number, number]>();
-  const signed = rows.map((row) => row.samples.signed);
   // Per cell, for the velocity pass: the wall's normal (unit, in cells) and
   // its normal speed in cells per step, or NaN where the level set says
   // nothing.
-  const normal = new Float32Array(2 * cells);
-  const normalSpeed = new Float32Array(cells).fill(NaN);
+  const { normal, normalSpeed } = workingArrays(cells);
   const steps = previous?.elapsedSteps ?? 0;
 
   rows.forEach((row, r) => {
-    const before = previous?.signed[r];
-    const values = row.samples.signed;
-    const slopes = row.samples.gradient;
+    const before = previous?.samples[r];
+    const { samples } = row;
     // This row's area and box, gathered here and stored once: a lookup per
     // covered cell was most of this loop's time.
     let rowArea = 0;
@@ -235,16 +299,18 @@ export function partialSolidsFromSamples(
     for (let j = 0; j < ny; j++) {
       for (let i = 0; i < nx; i++) {
         const k = j * nx + i;
-        const f = values[k];
-        if (!Number.isFinite(f)) continue;
-        const near = nearWall(values, nx, ny, k);
+        const flags = samples[4 * k + 3];
+        if (flags === 0) continue;
+        const f = samples[4 * k];
+        const near = flags >= NEAR;
+        // Nearly every cell of the tank ends here.
         if (f > 0 && !near) continue;
         let gx = 0;
         let gy = 0;
         let g2 = 0;
-        if (near) {
-          gx = slopes[2 * k];
-          gy = slopes[2 * k + 1];
+        if (near && (flags & SLOPED) !== 0) {
+          gx = samples[4 * k + 1];
+          gy = samples[4 * k + 2];
           g2 = gx * gx + gy * gy;
         }
         const gradient = g2 > 0 && Number.isFinite(g2);
@@ -267,8 +333,8 @@ export function partialSolidsFromSamples(
         // Only a wall cell has a normal speed: inside, ∇F can vanish.
         if (eps >= 1 || !gradient || before === undefined || steps <= 0)
           continue;
-        const previousF = before[k];
-        if (!Number.isFinite(previousF)) continue;
+        if (before[4 * k + 3] === 0) continue;
+        const previousF = before[4 * k];
         // The outward normal in cell units, and −F_t/|∇F| along it.
         const nxc = gx * dx;
         const nyc = gy * dy;
@@ -291,13 +357,22 @@ export function partialSolidsFromSamples(
     }
   });
 
+  // Every covered cell is in some body's box; the rest of the tank has nothing
+  // more to say.
+  const [left, bottom, right, top] = unionBox(boxes.values());
+  const covered = function (visit: (k: number) => void) {
+    for (let j = bottom; j <= top; j++)
+      for (let k = j * nx + left; k <= j * nx + right; k++)
+        if (body[k] !== 0) visit(k);
+  };
+
   // Each body's translation: the U whose normal part best matches every wall
   // cell's normal speed, Σ (n·U − v_n)² least. A slide fits it exactly; a
   // solid growing evenly fits U = 0.
   const fits = new Map<number, number[]>();
-  for (let k = 0; k < cells; k++) {
+  covered((k) => {
     const vn = normalSpeed[k];
-    if (!Number.isFinite(vn)) continue;
+    if (!Number.isFinite(vn)) return;
     const ex = normal[2 * k];
     const ey = normal[2 * k + 1];
     const fit = fits.get(body[k]) ?? [0, 0, 0, 0, 0];
@@ -307,7 +382,7 @@ export function partialSolidsFromSamples(
     fit[3] += ex * vn;
     fit[4] += ey * vn;
     fits.set(body[k], fit);
-  }
+  });
   const translation = new Map<number, [number, number]>();
   // Bodies that jumped further than they could have swept.
   const jumped = new Set<number>();
@@ -320,9 +395,9 @@ export function partialSolidsFromSamples(
     if (Math.hypot(ux, uy) * steps > TELEPORT_CELLS) jumped.add(b);
     else translation.set(b, [ux, uy]);
   }
-  for (let k = 0; k < cells; k++) {
+  covered((k) => {
     if (Math.abs(normalSpeed[k]) * steps > TELEPORT_CELLS) jumped.add(body[k]);
-  }
+  });
   // The translation each body moves with, which the caller may smooth over
   // several updates (`smooth`); the raw one stays the reference for the
   // walls' own normal speed.
@@ -348,11 +423,11 @@ export function partialSolidsFromSamples(
     rawY[b] = y;
   }
   let fastest = 0;
-  for (let k = 0; k < cells; k++) {
+  covered((k) => {
     const b = body[k];
     // A jump moves every cell of the body at once: none of it swept, so none
     // of it moves.
-    if (b === 0 || still[b] === 1) continue;
+    if (still[b] === 1) return;
     let vx = appliedX[b];
     let vy = appliedY[b];
     const vn = normalSpeed[k];
@@ -376,14 +451,14 @@ export function partialSolidsFromSamples(
     }
     velocity[2 * k] = vx;
     velocity[2 * k + 1] = vy;
-  }
+  });
   const moved = new Set<number>(jumped);
   for (let b = 1; b < 256; b++) if (movedBody[b] === 1) moved.add(b);
   return {
     coverage,
     velocity,
     body,
-    signed,
+    samples: rows.map((row) => row.samples),
     area,
     boxes,
     fastest,

@@ -182,6 +182,41 @@ describe("the time budget", () => {
     expect(plan.realTimeFactor).toBeLessThan(1);
   });
 
+  test("a machine that cannot keep up stays smooth, without stuttering", () => {
+    // 60 Hz, and a GPU with time for 20 steps a frame: a frame that runs more
+    // misses the next refresh, and twice as many the one after.
+    const scheduler = new StepScheduler({ stepSeconds: 1 / 6000 });
+    scheduler.play();
+    let now = 0;
+    let plan = scheduler.frame(now);
+    const intervals: number[] = [];
+    while (now < 20_000) {
+      const interval =
+        (1000 / 60) * Math.max(1, Math.ceil((0.8 * plan.steps) / 16));
+      now += interval;
+      if (now > 10_000) intervals.push(interval);
+      plan = scheduler.frame(now);
+    }
+    const missed = intervals.filter((ms) => ms > 17).length;
+    expect(missed / intervals.length).toBeLessThan(0.15);
+    // And it is not idling: most of what there is time for gets done.
+    expect(scheduler.stepCap).toBeGreaterThanOrEqual(12);
+  });
+
+  test("frames slow for some other reason keep their steps", () => {
+    // Desmos taking 100 ms over each frame of a drag, whatever the fluid does.
+    const scheduler = new StepScheduler({ stepSeconds: 1 / 450 });
+    scheduler.play();
+    let now = 0;
+    let simulated = 0;
+    for (; now < 40_000; now += 100) {
+      const plan = scheduler.frame(now);
+      if (now >= 10_000 && simulated === 0) simulated = plan.simulatedSeconds;
+    }
+    const { simulatedSeconds } = scheduler.frame(now);
+    expect((simulatedSeconds - simulated) / 30).toBeGreaterThan(0.75);
+  });
+
   test("a 30 Hz display with a fast GPU keeps every step", () => {
     const scheduler = new StepScheduler({ stepSeconds: 1 / 600 });
     scheduler.play();

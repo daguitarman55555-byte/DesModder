@@ -15,9 +15,12 @@
  * The rules are Audio Lab's (`DesmosAudioAdapter.ts`):
  * - **Creating the set is one `setState`**: atomic, undoable, and in one
  *   folder.
- * - **Every update after that is a throttled `setExpressions`**, with
- *   unchanged values dropped, because a `setState` per update would
- *   serialise the user's whole graph several times a second.
+ * - **Every update after that is a `setExpression`**, with unchanged values
+ *   dropped, because a `setState` per update would serialise the user's whole
+ *   graph several times a second. One row at a time: Desmos redraws its whole
+ *   page for each row it is given, even in one `setExpressions`, so eight
+ *   solids' 24 rows at once were half a second's stall on a slow machine.
+ *   They are spread over frames and held to a share of the time (`Paced`).
  * - **Removal is by exact id.**
  * - **A name the graph already defines** is refused with a reason, not
  *   overwritten. Two definitions of one name would break the user's
@@ -27,6 +30,7 @@
 import type { Calc } from "#globals";
 import type { ExpressionState, ItemState } from "graph-state/state";
 import type { BodyMeasurement } from "./FluidSession";
+import { Paced } from "./Paced";
 import { canonicalIdentifier } from "../../../field-rendering/identifiers";
 
 const FOLDER_ID = "vector_tools_fluid_folder";
@@ -71,6 +75,9 @@ export class FluidGraphWriter {
   private installed: Variable[] = [];
   private readonly written = new Map<string, string>();
   private lastWrite = 0;
+  /** Rows whose value has changed since they were written, oldest first. */
+  private readonly due = new Map<string, string>();
+  private readonly pace = new Paced(0);
   /** Why the variables could not be written, or "" if they were. */
   problem = "";
 
@@ -82,19 +89,23 @@ export class FluidGraphWriter {
 
   /**
    * Publishes the measurements, installing or reinstalling the set when the
-   * number of solids changes. Called every frame; writes four times a second.
+   * number of solids changes. Called every frame; measures four times a second
+   * at most, since working the averages out reads every sample kept.
    */
   update(
-    measurements: readonly BodyMeasurement[],
-    definedNames: ReadonlySet<string>,
+    measure: () => readonly BodyMeasurement[],
+    namesDefined: () => ReadonlySet<string>,
     now: number
   ) {
+    this.writeNext();
     if (now - this.lastWrite < WRITE_INTERVAL_MS) return;
     this.lastWrite = now;
+    const measurements = measure();
     const wanted = measurements.flatMap((_, i) => variablesFor(i));
     if (wanted.length !== this.installed.length) {
       // Compared in canonical spelling, as the graph's scan stores names:
       // C_{D1} and C_D1 are one name to Desmos.
+      const definedNames = namesDefined();
       const taken = wanted.find((v) =>
         definedNames.has(canonicalIdentifier(v.name))
       );
@@ -106,16 +117,27 @@ export class FluidGraphWriter {
       this.install(wanted, measurements);
       return;
     }
-    const changes: { id: string; latex: string }[] = [];
     measurements.forEach((m, i) => {
       for (const variable of variablesFor(i)) {
         const latex = `${variable.name}=${valueLatex(variable.value(m))}`;
-        if (this.written.get(variable.id) === latex) continue;
-        this.written.set(variable.id, latex);
-        changes.push({ id: variable.id, latex });
+        // A row already waiting keeps its place and takes the newer value.
+        if (this.written.get(variable.id) === latex)
+          this.due.delete(variable.id);
+        else this.due.set(variable.id, latex);
       }
     });
-    if (changes.length > 0) this.calc.setExpressions(changes);
+  }
+
+  /** Writes the row that has waited longest, if there is time for one. */
+  private writeNext() {
+    const [next] = this.due;
+    if (next === undefined) return;
+    this.pace.run(() => {
+      const [id, latex] = next;
+      this.due.delete(id);
+      this.written.set(id, latex);
+      this.calc.setExpression({ id, latex });
+    });
   }
 
   private install(
@@ -127,6 +149,7 @@ export class FluidGraphWriter {
       (item) => item.id !== FOLDER_ID && !item.id.startsWith(PREFIX)
     );
     this.written.clear();
+    this.due.clear();
     const items: ItemState[] = [];
     if (variables.length > 0) {
       items.push({
@@ -166,6 +189,7 @@ export class FluidGraphWriter {
     this.calc.setState(state, { allowUndo: true });
     this.installed = [];
     this.written.clear();
+    this.due.clear();
   }
 
   /** The ids this writes under, so the solid list can ignore its own rows. */

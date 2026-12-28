@@ -70,11 +70,15 @@ import {
   type Sample,
 } from "../../../field-rendering/sim/measure";
 import { fluidLatticeSize, fluidLatticeTank, type FluidConfig } from "../model";
+import { Paced } from "./Paced";
 import { FluidGraphWriter } from "./FluidGraphWriter";
 import {
   WALL_SPEED_LIMIT,
   partialSolidsFromSamples,
+  unionBox,
+  NEAR,
   sampleObstacle,
+  SLOPED,
   type MovingSolidsGrid,
   type ObstacleSamples,
   type PartialSolids,
@@ -165,7 +169,7 @@ interface MovingSamples {
 /** Moving cells, built, and as the lattice takes them. */
 interface MovingCells {
   solids: PartialSolids;
-  psm: { coverage: Float32Array; velocity: Float32Array; body: Uint8Array };
+  psm: NonNullable<LatticeSpec["psm"]>;
 }
 
 export interface FluidHost {
@@ -184,6 +188,13 @@ export interface FluidHost {
   helper: (latex: string) => ValueHelper | undefined;
   /** Asks the panel to draw again. */
   changed: () => void;
+  /**
+   * Whether anyone is looking at the panel's readouts. Asking for them to be
+   * redrawn has Desmos redraw its whole page.
+   */
+  readoutShown: () => boolean;
+  /** Whether the particles or arrows are drawing the flow. */
+  flowDrawn: () => boolean;
   /** Prefix of rows Vector Tools writes itself, which are never obstacles. */
   ownedPrefix: () => string;
   /**
@@ -200,6 +211,14 @@ const CHECK_INTERVAL_MS = 100;
 
 /** How often the panel's readouts redraw, in milliseconds. */
 const READOUT_INTERVAL_MS = 250;
+/**
+ * The most cells across that the flow is read back at, for the particles and
+ * arrows, and for the Mach check alone. A finer tank is averaged down on the
+ * GPU first: at 1024 cells, copying every one of them each frame was two
+ * thirds of the page's whole time.
+ */
+const DRAWN_CELLS = 384;
+const CHECKED_CELLS = 128;
 /**
  * How often the stirred box's strength is regulated, in seconds of flow, and
  * how quickly the applied strength follows (easeForce).
@@ -257,7 +276,7 @@ export class FluidSession {
   private readonly scheduler: StepScheduler;
   private lastPlan: FramePlan | undefined;
   private frameHandle: number | undefined;
-  private lastReadout = 0;
+  private readonly readoutPace = new Paced(READOUT_INTERVAL_MS);
   private lastGeometry = 0;
   private gusting = false;
 
@@ -488,7 +507,8 @@ export class FluidSession {
       // next geometry check rather than rebuilding on every event.
       helper.observe("numericValue", () => {
         this.maskCache = undefined;
-        this.host.changed();
+        // While the flow runs, the readouts are on their way anyway.
+        if (!this.isRunning) this.host.changed();
       });
       this.valueHelpers.set(name, helper);
     }
@@ -595,7 +615,11 @@ export class FluidSession {
       return;
     }
     if (!this.overlay.isRunning) return;
-    this.writer.update(this.measurements, this.namesDefinedElsewhere(), now);
+    this.writer.update(
+      () => this.measurements,
+      () => this.namesDefinedElsewhere(),
+      now
+    );
   }
 
   /** Names the graph defines in rows the writer did not put there. */
@@ -704,12 +728,22 @@ export class FluidSession {
     while ((gpu = sampler.finish(read)) === undefined)
       await new Promise((resolve) => requestAnimationFrame(resolve));
     const cpu = sampleObstacle(row.obstacle!, grid, scope);
-    const plain = (samples: ObstacleSamples) => ({
-      signed: Array.from(samples.signed, (v) => (Number.isNaN(v) ? null : v)),
-      gradient: Array.from(samples.gradient, (v) =>
-        Number.isNaN(v) ? null : v
-      ),
-    });
+    const plain = (samples: ObstacleSamples) => {
+      const signed: (number | null)[] = [];
+      const gradient: (number | null)[] = [];
+      const near: boolean[] = [];
+      for (let k = 0; k < samples.length; k += 4) {
+        const flags = samples[k + 3];
+        const sloped = (flags & SLOPED) !== 0;
+        signed.push(flags === 0 ? null : samples[k]);
+        gradient.push(
+          sloped ? samples[k + 1] : null,
+          sloped ? samples[k + 2] : null
+        );
+        near.push(flags >= NEAR);
+      }
+      return { signed, gradient, near };
+    };
     return { grid, gpu: plain(gpu), cpu: plain(cpu) };
   }
 
@@ -1500,20 +1534,20 @@ export class FluidSession {
     // fresh start.
     const last = fresh ? undefined : this.moving;
     if (fresh) this.translations.clear();
-    const previousSigned = fresh
+    const previous = fresh
       ? undefined
       : rows.map(({ row }, r) => {
           const index = last ? last.rowIds.indexOf(row.id) : -1;
-          if (index >= 0) return last!.solids.signed[index];
-          return samples.seeds[r]?.signed;
+          if (index >= 0) return last!.solids.samples[index];
+          return samples.seeds[r];
         });
     const elapsed = last ? request.step - last.step : request.sinceFrame;
     const rowOf = new Map(rows.map(({ row, body }) => [body, row.id]));
     const solids = partialSolidsFromSamples(
       rows.map(({ body }, r) => ({ body, samples: samples.rows[r] })),
       request.grid,
-      previousSigned?.some((signed) => signed !== undefined)
-        ? { signed: previousSigned, elapsedSteps: elapsed }
+      previous?.some((row) => row !== undefined)
+        ? { samples: previous, elapsedSteps: elapsed }
         : undefined,
       (body, raw, steps) =>
         this.smoothedTranslation(rowOf.get(body) ?? "", raw, steps, time)
@@ -1526,6 +1560,7 @@ export class FluidSession {
         coverage: solids.coverage,
         velocity: solids.velocity,
         body: solids.body,
+        box: unionBox(solids.boxes.values()),
       },
     };
   }
@@ -1908,12 +1943,12 @@ export class FluidSession {
       this.syncLattice();
     }
     this.syncWriteback(now);
-    if (now - this.lastReadout >= READOUT_INTERVAL_MS) {
-      this.lastReadout = now;
-      if (this.activeObstacles.some((o) => o.usesTime))
-        this.maskCache = undefined;
-      this.host.changed();
-    }
+    if (this.host.readoutShown())
+      this.readoutPace.run(() => {
+        if (this.activeObstacles.some((o) => o.usesTime))
+          this.maskCache = undefined;
+        this.host.changed();
+      });
   }
 
   /** Runs `count` steps, with the eased start and the gust while they last. */
@@ -1952,7 +1987,7 @@ export class FluidSession {
     | {
         lattice: GpuD2Q9;
         forces: Map<number, PendingRead>;
-        macro: PendingRead | undefined;
+        view: (PendingRead & { block: number; drawn: boolean }) | undefined;
       }
     | undefined;
 
@@ -1966,7 +2001,7 @@ export class FluidSession {
   private collectReads(lattice: GpuD2Q9, now: number, stepped: boolean) {
     if (this.reads?.lattice !== lattice) {
       this.releaseReads();
-      this.reads = { lattice, forces: new Map(), macro: undefined };
+      this.reads = { lattice, forces: new Map(), view: undefined };
     }
     const { reads } = this;
     for (const [body, pending] of reads.forces) {
@@ -1985,11 +2020,14 @@ export class FluidSession {
           reads.forces.set(body, lattice.beginRead("forces", ...record.region));
       }
     }
-    if (reads.macro !== undefined) {
-      const texel = lattice.finishRead(reads.macro);
+    if (reads.view !== undefined) {
+      const texel = lattice.finishRead(reads.view, this.viewTexel);
       if (texel !== undefined) {
-        reads.macro = undefined;
-        this.publishVelocity(texel);
+        const { width, height } = reads.view;
+        const { block, drawn } = reads.view;
+        reads.view = undefined;
+        this.viewTexel = texel;
+        if (drawn) this.publishVelocity(texel, width, height, block);
         // Mach, validity and the stirring strength, ten times a second. This
         // may restart or stop the lattice.
         if (now - this.lastChecked >= CHECK_INTERVAL_MS) {
@@ -1998,19 +2036,29 @@ export class FluidSession {
         }
       }
     }
-    // The next read as soon as the last has landed: the particles and arrows
-    // follow the flow at the frame rate, not in steps.
-    if (this.overlay.current === lattice && reads.macro === undefined)
-      reads.macro = lattice.beginRead("macro", 0, 0, lattice.nx, lattice.ny);
+    if (this.overlay.current !== lattice || reads.view !== undefined) return;
+    // The next read as soon as the last has landed, while the particles or
+    // arrows follow the flow: at the frame rate, not in steps. With neither
+    // on, only as often as the flow is checked.
+    const drawn = this.host.flowDrawn();
+    if (!drawn && now - this.lastChecked < CHECK_INTERVAL_MS - 20) return;
+    const block = Math.ceil(lattice.nx / (drawn ? DRAWN_CELLS : CHECKED_CELLS));
+    // A lattice velocity of 1 is a cell per step: dx/dt graph units per
+    // second, which is the inflow speed over the lattice speed.
+    const unit = this.host.config().inflowSpeed / this.latticeSpeed;
+    reads.view = { ...lattice.beginView(block, unit), block, drawn };
   }
+
+  /** The last view read back, whose array the next one is read into. */
+  private viewTexel: Float32Array | undefined;
 
   /** Lets go of every read in flight, as a new lattice or new bodies do. */
   private releaseReads() {
     this.cancelSamples();
     if (this.reads === undefined) return;
-    const { lattice, forces, macro } = this.reads;
+    const { lattice, forces, view } = this.reads;
     for (const read of forces.values()) lattice.cancelRead(read);
-    if (macro !== undefined) lattice.cancelRead(macro);
+    if (view !== undefined) lattice.cancelRead(view);
     this.reads = undefined;
   }
 
@@ -2022,7 +2070,8 @@ export class FluidSession {
   ) {
     record.drag.push({ step, value: force[0] + record.rest[0] });
     record.lift.push({ step, value: force[1] + record.rest[1] });
-    if (record.drag.length > SAMPLE_LIMIT) {
+    // Trimmed now and then, not one by one: each trim moves every sample.
+    if (record.drag.length > 1.1 * SAMPLE_LIMIT) {
       record.drag.splice(0, record.drag.length - SAMPLE_LIMIT);
       record.lift.splice(0, record.lift.length - SAMPLE_LIMIT);
     }
@@ -2030,7 +2079,7 @@ export class FluidSession {
 
   /**
    * Hands the flow's velocity to the particles and arrows, in graph units per
-   * second, from the macroscopic target's texels (`g8 δρ ux uy`). They live
+   * second, from the lattice's view of itself (`GpuD2Q9.beginView`). They live
    * in other WebGL contexts, which cannot read this one's textures, so the
    * velocity crosses as numbers.
    *
@@ -2039,30 +2088,28 @@ export class FluidSession {
    * that jumped about ten cells between updates, and the flow looked as if it
    * lagged.
    */
-  private publishVelocity(texel: Float32Array) {
+  private publishVelocity(
+    data: Float32Array,
+    width: number,
+    height: number,
+    block: number
+  ) {
     const lattice = this.overlay.current;
-    if (!lattice || !this.spec) return;
-    const config = this.host.config();
-    // A lattice velocity of 1 is a cell per step: dx/dt graph units per
-    // second, which is the inflow speed over the lattice speed.
-    const scale = config.inflowSpeed / this.latticeSpeed;
-    const cells = texel.length / 4;
-    const data = new Float32Array(2 * cells);
-    // A moving solid is fluid to the lattice, moving with the solid. Its
-    // inside reads as no flow too, so particles there respawn rather than
-    // drift through it.
-    const { solid } = this.spec;
-    const coverage = this.spec.psm?.coverage;
-    for (let k = 0; k < cells; k++) {
-      if (solid[k] || (coverage !== undefined && coverage[k] >= 0.5)) continue;
-      data[2 * k] = texel[4 * k + 2] * scale;
-      data[2 * k + 1] = texel[4 * k + 3] * scale;
-    }
+    if (!lattice) return;
+    const { xMin, xMax, yMin, yMax } = this.latticeTank;
+    // The last blocks may reach past the tank, where it is no whole number
+    // of them across.
     publishVelocitySample(FLUID_SAMPLE_SOURCE, {
-      width: lattice.nx,
-      height: lattice.ny,
+      width,
+      height,
       data,
-      bounds: this.latticeTank,
+      channels: 4,
+      bounds: {
+        xMin,
+        xMax: xMin + ((xMax - xMin) * width * block) / lattice.nx,
+        yMin,
+        yMax: yMin + ((yMax - yMin) * height * block) / lattice.ny,
+      },
     });
   }
 
@@ -2074,21 +2121,14 @@ export class FluidSession {
   private check(texel: Float32Array) {
     const lattice = this.overlay.current;
     if (!lattice || !this.spec) return;
-    const { solid } = this.spec;
     let peakSquared = 0;
     let valid = true;
-    for (let k = 0; k < texel.length / 4; k++) {
-      if (solid[k]) continue;
-      const deltaRho = texel[4 * k + 1];
-      if (!Number.isFinite(deltaRho) || !(1 + deltaRho > 0)) {
-        valid = false;
-        break;
-      }
-      const ux = texel[4 * k + 2];
-      const uy = texel[4 * k + 3];
-      const squared = ux * ux + uy * uy;
-      if (squared > peakSquared) peakSquared = squared;
+    for (let k = 0; k < texel.length; k += 4) {
+      // Each block's fastest cell and lowest density.
+      if (texel[k + 2] > peakSquared) peakSquared = texel[k + 2];
+      if (!(texel[k + 3] > 0)) valid = false;
     }
+    valid &&= Number.isFinite(peakSquared);
     const peak = Math.sqrt(peakSquared);
     this.peakMach = valid ? peak * Math.sqrt(3) : Infinity;
     if (valid) this.regulateForce(peak);

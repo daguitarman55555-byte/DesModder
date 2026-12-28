@@ -3,7 +3,7 @@
 // longer, memory piling up, and a flow drifting away from its own answer.
 //
 //   node docs/mockups/fluid-stress/long-soak.mjs [--dist=dist] [--out=folder]
-//     [--minutes=10] [--slow=6] [--jobs=4] [--only=name,name]
+//     [--profile] [--minutes=10] [--slow=6] [--jobs=4] [--only=name,name]
 //
 // `--slow` divides the main thread's speed, to stand in for an old laptop.
 // The machine's GPU is shared by the jobs, so compare a row with its own first
@@ -22,6 +22,7 @@ const out = resolve(flag("out", "docs/assets/fluid-stress/soak"));
 const minutes = Number(flag("minutes", 10));
 const slow = Number(flag("slow", 6));
 const jobs = Number(flag("jobs", 4));
+const profiled = process.argv.includes("--profile");
 const only = flag("only")?.split(",");
 mkdirSync(out, { recursive: true });
 
@@ -216,6 +217,40 @@ async function sample(page, client, window) {
   };
 }
 
+/** The functions a profile spent longest in, themselves and with what they call. */
+function whoTakes({ nodes, samples, timeDeltas }) {
+  const byId = new Map(nodes.map((n) => [n.id, { ...n, self: 0 }]));
+  samples.forEach((id, i) => (byId.get(id).self += timeDeltas[i] / 1000));
+  const totals = new Map();
+  const walk = (node, above) => {
+    const f = node.callFrame;
+    const key = `${f.functionName || "(anonymous)"} ${f.url.split("/").pop().slice(0, 24)}:${f.lineNumber + 1}`;
+    const seen = above.has(key);
+    const inside = new Set(above).add(key);
+    let all = node.self;
+    for (const child of node.children ?? [])
+      all += walk(byId.get(child), inside);
+    const t = totals.get(key) ?? { "self ms": 0, "all ms": 0 };
+    t["self ms"] += node.self;
+    if (!seen) t["all ms"] += all;
+    totals.set(key, t);
+    return all;
+  };
+  walk(byId.get(nodes[0].id), new Set());
+  return Object.fromEntries(
+    [...totals]
+      .sort((a, b) => b[1]["all ms"] - a[1]["all ms"])
+      .slice(0, 45)
+      .map(([k, t]) => [
+        k,
+        {
+          "self ms": Math.round(t["self ms"]),
+          "all ms": Math.round(t["all ms"]),
+        },
+      ])
+  );
+}
+
 async function run(name, port) {
   const c = CASES[name];
   const browser = await puppeteer.launch({
@@ -298,6 +333,16 @@ async function run(name, port) {
       await client.send("Emulation.setCPUThrottlingRate", { rate: slow });
     const start = Date.now();
     const elapsed = () => (Date.now() - start) / 60000;
+    if (profiled) {
+      await client.send("Profiler.enable");
+      await new Promise((r) => setTimeout(r, 1000 * 60 * minutes));
+      await client.send("Profiler.start");
+      await new Promise((r) => setTimeout(r, 8000));
+      const { profile } = await client.send("Profiler.stop");
+      console.log(name);
+      console.table(whoTakes(profile));
+      return { name, errors: [...errors], rows };
+    }
     // The first minute closely, and then twice a minute.
     const marks = [10, 20, 30, 45];
     for (let s = 60; s <= minutes * 60; s += 30) marks.push(s);

@@ -19,7 +19,10 @@ import { glslParamName } from "../latexToGLSL";
 import { STRICT_GLSL_PRELUDE } from "./strictGLSL";
 import { link, VERTEX } from "./lbm/GpuD2Q9";
 import {
+  DEFINED,
   gradientStep,
+  NEAR,
+  SLOPED,
   type MovingSolidsGrid,
   type ObstacleSamples,
 } from "./movingSolids";
@@ -78,6 +81,7 @@ export class ObstacleSampler {
       (tank.xMax - tank.xMin) / nx,
       (tank.yMax - tank.yMin) / ny
     );
+    gl.uniform2i(uniforms.get("u_grid")!, nx, ny);
     gl.uniform1f(uniforms.get("u_h")!, gradientStep(grid));
     gl.uniform1f(uniforms.get("u_time")!, scope.time);
     for (const name of obstacle.params) {
@@ -115,19 +119,7 @@ export class ObstacleSampler {
     gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, texel);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     this.cancel(pending);
-    // F, ∂F/∂x, ∂F/∂y and flags: 1 where F is defined, plus 2 where all four
-    // of the gradient's points are.
-    const signed = new Float32Array(cells);
-    const gradient = new Float32Array(2 * cells);
-    for (let k = 0; k < cells; k++) {
-      const flags = texel[4 * k + 3];
-      const defined = flags === 1 || flags === 3;
-      signed[k] = defined ? texel[4 * k] : NaN;
-      const sloped = flags >= 2;
-      gradient[2 * k] = sloped ? texel[4 * k + 1] : NaN;
-      gradient[2 * k + 1] = sloped ? texel[4 * k + 2] : NaN;
-    }
-    return { signed, gradient };
+    return texel;
   }
 
   cancel(pending: PendingSample) {
@@ -161,6 +153,7 @@ uniform float u_time;
 ${params.map((uniform) => `uniform float ${uniform};`).join("\n")}
 uniform vec2 u_min;
 uniform vec2 u_cell;
+uniform ivec2 u_grid;
 uniform float u_h;
 out vec4 outColor;
 ${STRICT_GLSL_PRELUDE}
@@ -179,17 +172,37 @@ void main() {
   float left = ${name}(p - vec2(u_h, 0.0), b);
   float up = ${name}(p + vec2(0.0, u_h), c);
   float down = ${name}(p - vec2(0.0, u_h), d);
-  bool sloped = a && b && c && d;
+  bool sloped = ok && a && b && c && d;
+  // Whether a wall is near, as nearWall in movingSolids.ts decides it: a
+  // neighbour across it, or undefined, or the tank's own edge.
+  ivec2 at = ivec2(gl_FragCoord.xy);
+  bool near = at.x == 0 || at.y == 0 || at.x == u_grid.x - 1 || at.y == u_grid.y - 1;
+  if (ok && !near) {
+    bool inside = f <= 0.0;
+    for (int i = 0; i < 4 && !near; i++) {
+      ivec2 to = ivec2(i == 0 ? 1 : i == 1 ? -1 : 0, i == 2 ? 1 : i == 3 ? -1 : 0);
+      bool there;
+      float beside = ${name}(u_min + (gl_FragCoord.xy + vec2(to)) * u_cell, there);
+      near = !there || (beside <= 0.0) != inside;
+    }
+  }
   outColor = vec4(
     ok ? f : 0.0,
     sloped ? (right - left) / (2.0 * u_h) : 0.0,
     sloped ? (up - down) / (2.0 * u_h) : 0.0,
-    (ok ? 1.0 : 0.0) + (sloped ? 2.0 : 0.0)
+    ok ? float(${DEFINED} + (sloped ? ${SLOPED} : 0) + (near ? ${NEAR} : 0)) : 0.0
   );
 }`;
     const program = link(this.gl, VERTEX, source);
     const uniforms = new Map<string, WebGLUniformLocation | null>();
-    for (const uniform of ["u_min", "u_cell", "u_h", "u_time", ...params])
+    for (const uniform of [
+      "u_min",
+      "u_cell",
+      "u_grid",
+      "u_h",
+      "u_time",
+      ...params,
+    ])
       uniforms.set(uniform, this.gl.getUniformLocation(program, uniform));
     const entry = { program, uniforms };
     this.programs.set(key, entry);

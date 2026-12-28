@@ -63,6 +63,12 @@ export interface Volume3DOptions {
   /** Each line's length, as a fraction of the box's diagonal. */
   lineLength: number;
   lineOpacity: number;
+  /**
+   * How far a streamline that shows nothing gives way to those that do, 0 to
+   * 1: at 1, only lines that wind, loop or are caught are drawn in full, and
+   * one passing straight through fades to nearly nothing (`WORTH`).
+   */
+  focus: number;
   /** Send a lit stretch along each streamline, with the flow. */
   animate: boolean;
   /** Line lengths travelled per second. */
@@ -102,6 +108,7 @@ export const DEFAULT_VOLUME_3D_OPTIONS: Volume3DOptions = {
   steps: 96,
   lineLength: 0.6,
   lineOpacity: 0.4,
+  focus: 0,
   animate: true,
   flowSpeed: 0.25,
   flowWindow: 0.4,
@@ -218,6 +225,43 @@ void main() {
 `;
 }
 
+/**
+ * How much each line has to show, 0 to 1, from how far it turns in all: half a
+ * turn or more says swirl, loop, or a line caught at a sink or a pole, where
+ * it doubles back on itself step after step; one that only crosses the box
+ * says nothing its neighbours do not. In box half-widths, as it was traced, so
+ * a long thin box does not make its lines look straight.
+ */
+const WORTH = `#version 300 es
+precision highp float;
+precision highp int;
+uniform highp sampler2DArray u_history;
+uniform int u_steps;
+uniform vec3 u_half;
+layout(location = 0) out float o_worth;
+void main() {
+  ivec2 line = ivec2(gl_FragCoord.xy);
+  vec3 before = texelFetch(u_history, ivec3(line, 0), 0).xyz;
+  vec3 way = vec3(0.0);
+  float turned = 0.0;
+  // Every third point: enough to follow a turn, and past what a half float's
+  // rounding would add to one.
+  for (int k = 3; k < u_steps; k += 3) {
+    vec4 h = texelFetch(u_history, ivec3(line, k), 0);
+    if (h.w < 0.0) break;
+    vec3 run = (h.xyz - before) / u_half;
+    before = h.xyz;
+    float l = length(run);
+    // Went nowhere in three steps: caught.
+    if (l < 1.0e-3) { turned += 1.0; continue; }
+    run /= l;
+    if (way != vec3(0.0)) turned += acos(clamp(dot(way, run), -1.0, 1.0));
+    way = run;
+  }
+  o_worth = smoothstep(0.7, 4.0, turned);
+}
+`;
+
 const COMMON_UNIFORMS = `
 uniform mat4 u_mathToView;
 uniform mat4 u_projection;
@@ -242,6 +286,8 @@ precision highp float;
 precision highp int;
 ${COMMON_UNIFORMS}
 uniform highp sampler2DArray u_history;
+uniform highp sampler2D u_worth;
+uniform float u_focus;
 uniform int u_width;
 uniform int u_steps;
 uniform int u_points;
@@ -275,6 +321,17 @@ vec2 vtThread(vec3 along) {
 }
 void main() {
   int id = gl_InstanceID;
+  ivec2 line = ivec2(id % u_width, id / u_width);
+  float shown = 1.0;
+  if (u_focus > 0.0) {
+    float worth = texelFetch(u_worth, line, 0).r;
+    shown = mix(1.0, 0.04 + 1.36 * worth, u_focus);
+  }
+  // Too faint to see: not drawn at all.
+  if (shown * u_opacity < 0.02) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
   // How far from its tail end this point of the drawn stretch is.
   float k = float(gl_VertexID / 2) / float(u_points - 1);
   // How far along the flow it is, 0 at the upstream end.
@@ -299,7 +356,6 @@ void main() {
   // A line traced backwards was stored downstream-first.
   float at = (id % 2 == 0 ? along : 1.0 - along) * float(u_steps - 1);
   int i = clamp(int(at), 0, u_steps - 2);
-  ivec2 line = ivec2(id % u_width, id / u_width);
   vec4 h0 = texelFetch(u_history, ivec3(line, i), 0);
   vec4 h1 = texelFetch(u_history, ivec3(line, i + 1), 0);
   vec3 math = mix(h0.xyz, h1.xyz, at - float(i));
@@ -320,7 +376,7 @@ void main() {
   v_across = vec2(gl_VertexID % 2 == 0 ? edge : -edge, edge);
   gl_Position.xy += side * 2.0 * v_across.x / u_viewportPx * gl_Position.w;
   float m = mix(h0.w, h1.w, at - float(i));
-  float a = h0.w < 0.0 || h1.w < 0.0 ? 0.0 : u_opacity * taper;
+  float a = h0.w < 0.0 || h1.w < 0.0 ? 0.0 : min(1.0, u_opacity * shown) * taper;
   vec2 lit = vtThread(run);
   vec3 rgb = vtColorFor(m);
   rgb = u_dark == 1
@@ -466,6 +522,11 @@ export class Volume3DRenderer implements Overlay3DRenderer {
   private history?: WebGLTexture;
   private traceKey = "";
   private traceWidth = 0;
+  private traceHeight = 0;
+  /** What each line has to show (`WORTH`), worked out as they are traced. */
+  private worth?: WebGLTexture;
+  private readonly worthProgram: WebGLProgram;
+  private readonly worthUniforms: Uniforms;
   private historySteps = 0;
   private field?: Field3D;
   private fieldVersion = 0;
@@ -495,6 +556,8 @@ export class Volume3DRenderer implements Overlay3DRenderer {
     this.canTrace = gl.getExtension("EXT_color_buffer_float") !== null;
     this.lineProgram = linkProgram3D(gl, LINE_VERTEX, GLOW_FRAGMENT);
     this.lineUniforms = uniformsOf(gl, this.lineProgram);
+    this.worthProgram = linkProgram3D(gl, FULLSCREEN_VERTEX, WORTH);
+    this.worthUniforms = uniformsOf(gl, this.worthProgram);
     this.cloudProgram = linkProgram3D(gl, CLOUD_VERTEX, CLOUD_FRAGMENT);
     this.cloudUniforms = uniformsOf(gl, this.cloudProgram);
     this.surfaceDepth = new SurfaceDepth(gl);
@@ -673,6 +736,10 @@ export class Volume3DRenderer implements Overlay3DRenderer {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.history ?? null);
       gl.uniform1i(u.u_history, 0);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.worth ?? null);
+      gl.uniform1i(u.u_worth, 1);
+      gl.uniform1f(u.u_focus, clamp(o.focus, 0, 1));
       draw = () =>
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 2 * drawnPoints, lines);
     } else {
@@ -771,19 +838,24 @@ export class Volume3DRenderer implements Overlay3DRenderer {
     this.traceKey = key;
     const width = Math.ceil(Math.sqrt(lines));
     const height = Math.ceil(lines / width);
-    const sizeChanged = width !== this.traceWidth || this.history === undefined;
+    const sizeChanged =
+      width !== this.traceWidth ||
+      height !== this.traceHeight ||
+      this.history === undefined;
     if (sizeChanged || this.historySteps !== steps) {
       for (const t of this.state) gl.deleteTexture(t);
       if (this.history !== undefined) gl.deleteTexture(this.history);
-      const make2D = () => {
+      if (this.worth !== undefined) gl.deleteTexture(this.worth);
+      const make2D = (format: number = gl.RGBA32F) => {
         const t = gl.createTexture();
         gl.bindTexture(gl.TEXTURE_2D, t);
-        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, width, height);
+        gl.texStorage2D(gl.TEXTURE_2D, 1, format, width, height);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
         return t;
       };
       this.state = [make2D(), make2D()];
+      this.worth = make2D(gl.R16F);
       this.history = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.history);
       // Half floats, as for the 3D flow's trails: to about one part in two
@@ -793,6 +865,7 @@ export class Volume3DRenderer implements Overlay3DRenderer {
       gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
       this.traceWidth = width;
+      this.traceHeight = height;
       this.historySteps = steps;
     }
     const u = this.traceUniforms;
@@ -837,6 +910,24 @@ export class Volume3DRenderer implements Overlay3DRenderer {
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       read = write;
     }
+    const { TEXTURE_2D, FRAMEBUFFER } = gl;
+    gl.framebufferTextureLayer(FRAMEBUFFER, gl.COLOR_ATTACHMENT1, null, 0, 0);
+    gl.framebufferTexture2D(
+      FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT0,
+      TEXTURE_2D,
+      this.worth!,
+      0
+    );
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    const w = this.worthUniforms;
+    gl.useProgram(this.worthProgram);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.history!);
+    gl.uniform1i(w.u_history, 0);
+    gl.uniform1i(w.u_steps, steps);
+    const half = box.max.map((high, i) => (high - box.min[i]) / 2);
+    gl.uniform3f(w.u_half, half[0], half[1], half[2]);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.drawBuffers([gl.BACK]);
     gl.enable(gl.BLEND);
@@ -846,6 +937,8 @@ export class Volume3DRenderer implements Overlay3DRenderer {
     const { gl } = this;
     for (const t of this.state) gl.deleteTexture(t);
     if (this.history !== undefined) gl.deleteTexture(this.history);
+    if (this.worth !== undefined) gl.deleteTexture(this.worth);
+    gl.deleteProgram(this.worthProgram);
     this.cloud?.dispose();
     if (this.traceProgram !== undefined) gl.deleteProgram(this.traceProgram);
     gl.deleteProgram(this.cloudProgram);

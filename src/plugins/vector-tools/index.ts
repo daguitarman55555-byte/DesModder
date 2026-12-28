@@ -952,6 +952,10 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
         ? undefined
         : (this.calc.HelperExpression({ latex }) as unknown as ValueHelper),
     changed: () => this.util.tick(),
+    readoutShown: () =>
+      this.panelElement !== undefined &&
+      this.getLibrary().panel.tab === "fluid",
+    flowDrawn: () => this.isFlowRunning || this.arrowMode === "live",
     ownedPrefix: () => namespaceForField(this.getConfig()),
     // The particles and arrows draw the flow while it runs, and the field's
     // formula again when it stops (brief §8.0).
@@ -2114,6 +2118,7 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
       steps: 96,
       lineLength: s.lineLength,
       lineOpacity: s.lineOpacity,
+      focus: s.lineFocus,
       animate: s.animate,
       flowSpeed: s.flowSpeed,
       flowWindow: s.flowWindow,

@@ -33,7 +33,7 @@ describe("moving solids as partially saturated cells", () => {
     const first = partialSolids(disc(), grid, at(0));
     // 0.02 graph units over 10 steps: 0.2 cells in 10 steps, 0.02 per step.
     const second = partialSolids(disc(), grid, at(0.02), {
-      signed: first.signed,
+      samples: first.samples,
       elapsedSteps: 10,
     });
     // The leading edge, on the x axis at x ≈ 1: moving at +0.02 cells/step.
@@ -65,7 +65,7 @@ describe("moving solids as partially saturated cells", () => {
       disc(),
       grid,
       at(0.02),
-      { signed: first.signed, elapsedSteps: 10 },
+      { samples: first.samples, elapsedSteps: 10 },
       (_body, raw) => {
         seen.push(raw[0]);
         return [0.015, 0];
@@ -90,7 +90,7 @@ describe("moving solids as partially saturated cells", () => {
     const first = partialSolids(radius(1), grid, at(0));
     // 0.01 units in 10 steps: 0.01 cells a step outward.
     const second = partialSolids(radius(1.01), grid, at(0), {
-      signed: first.signed,
+      samples: first.samples,
       elapsedSteps: 10,
     });
     const right = 20 * grid.nx + 50; // centre (1.05, 0.05)
@@ -105,7 +105,7 @@ describe("moving solids as partially saturated cells", () => {
     const first = partialSolids(disc(), grid, at(0));
     // 1.5 cells in 5 steps: 0.3 cells a step.
     const jump = partialSolids(disc(), grid, at(0.15), {
-      signed: first.signed,
+      samples: first.samples,
       elapsedSteps: 5,
     });
     expect(jump.fastest).toBeGreaterThan(WALL_SPEED_LIMIT);
@@ -124,7 +124,7 @@ describe("moving solids as partially saturated cells", () => {
     const first = partialSolids(disc(), grid, at(0));
     // 5 cells in one update: it did not sweep the cells between.
     const jump = partialSolids(disc(), grid, at(0.5), {
-      signed: first.signed,
+      samples: first.samples,
       elapsedSteps: 5,
     });
     expect(jump.teleported).toBe(true);

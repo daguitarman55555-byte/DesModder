@@ -29,22 +29,54 @@
  * - **A time budget** (docs/VECTOR_TOOLS_AIRFLOW_PLAN.md, step 1). The step
  *   cap was a count, 64, whatever a step cost: a 1024-cell tank ran 183 ms
  *   frames, 6 fps. The cap now follows the frames: while the smoothed frame
- *   interval runs past 40 ms after frames of several steps, it is cut by
- *   30%; while it is under 25 ms and steps are owed, it grows by one. A 30
- *   Hz display (33 ms) or a jittery one averaging under 40 ms never moves
- *   it, so at any ordinary frame rate the physics is exactly as before.
+ *   interval runs well past the display's own rhythm after frames of several
+ *   steps, it is cut by 30%; while it keeps that rhythm and steps are owed, it
+ *   grows. The rhythm is learnt from the quickest frames, so a 30 Hz display
+ *   is not mistaken for a slow 60 Hz one, and at any ordinary frame rate the
+ *   physics is exactly as before.
+ *
+ *   It used to act only past 40 ms, which left a machine that could not keep
+ *   up at 25 fps, and to climb back a step a frame, so it was over the edge
+ *   again a fraction of a second after each cut: a stutter three times a
+ *   second for as long as it ran. It now climbs slowly near where it last
+ *   failed.
+ *
+ *   A cut is a trial, not a verdict. A long frame is often the page's own
+ *   doing, such as Desmos working through a slider drag, and then fewer steps
+ *   make it no shorter: they only leave the fluid at a thirtieth of real time
+ *   with a solid outrunning it. The frames before and after a cut say what a
+ *   step costs and what a frame costs without any; where that alone is too
+ *   slow, the steps are given a quarter of it and left alone for a while.
  */
 
 /**
- * The time budget's thresholds, on the smoothed frame interval: past 40 ms
- * (under 25 fps, slower than any display's own rhythm, 30 Hz included) the
- * step cap is cut; under 25 ms it may grow.
+ * The time budget's thresholds, on the smoothed frame interval, as multiples
+ * of the display's rhythm: past the first the step cap is cut, under the second
+ * it may grow. The bounds, in milliseconds, keep a 30 Hz display's rhythm
+ * from being called slow, and one uneven frame in a quick run from counting.
  */
-const SLOW_FRAME_MS = 40;
-const SMOOTH_FRAME_MS = 25;
+const SLOW_RHYTHMS = 1.5;
+const SMOOTH_RHYTHMS = 1.2;
+const SLOW_BOUNDS_MS = [26, 50] as const;
+const SMOOTH_BOUNDS_MS = [20, 40] as const;
+/** Frames between decisions, or fewer once they have taken this long. */
+const WINDOW_FRAMES = 8;
+const WINDOW_MS = 500;
+/**
+ * Close to a cap that was too much, windows to wait before each step more: at
+ * first, and at most, doubling each time the same cap proves too much again.
+ */
+const CAREFUL_WINDOWS = [4, 64] as const;
+/** What the steps may add to a frame that is slow without them. */
+const SHARE_OF_SLOW_FRAME = 0.25;
+/** How long steps found not to be the cause are left alone. */
+const INNOCENT_MS = 5000;
 
 /** What a frame after a stall is credited with, in milliseconds. */
 const STALL_CREDIT_MS = 1000 / 30;
+
+const within = ([low, high]: readonly [number, number], value: number) =>
+  Math.min(high, Math.max(low, value));
 
 export interface StepSchedulerOptions {
   /** Simulated seconds that one step advances. */
@@ -94,8 +126,18 @@ export class StepScheduler {
   private stalls = 0;
   /** The step cap the time budget has settled on; see the file comment. */
   private cap: number;
-  /** The frame interval, smoothed: one long frame is jitter, many are load. */
-  private intervalEMA = 1000 / 60;
+  /** Frames since the last decision: how many, how long, how many steps. */
+  private window = { frames: 0, ms: 0, steps: 0 };
+  /** The display's frame interval, learnt from its quickest frames. */
+  private rhythm = 1000 / 30;
+  /** The cap that last proved too much, and windows since it last grew. */
+  private tooMuch = Infinity;
+  private sinceGrown = 0;
+  private patience: number = CAREFUL_WINDOWS[0];
+  /** What a run of cuts began from, while it is not known if they help. */
+  private trial: { steps: number; interval: number } | undefined;
+  /** Time left in which slow frames are known not to be the steps' doing. */
+  private innocentMs = 0;
   private lastSteps = 0;
 
   constructor(options: StepSchedulerOptions) {
@@ -121,14 +163,70 @@ export class StepScheduler {
    * frames keep the rhythm while steps are owed.
    */
   private budget(interval: number, wasBehind: boolean) {
-    this.intervalEMA += 0.15 * (interval - this.intervalEMA);
-    if (this.intervalEMA > SLOW_FRAME_MS && this.lastSteps > 1) {
-      this.cap = Math.max(1, Math.floor(this.cap * 0.7));
-      // Judged afresh at the new cap, not against frames run at the old one.
-      this.intervalEMA = SMOOTH_FRAME_MS;
-    } else if (this.intervalEMA < SMOOTH_FRAME_MS && wasBehind) {
-      this.cap = Math.min(this.maxStepsPerFrame, this.cap + 1);
+    this.rhythm +=
+      (interval < this.rhythm ? 0.1 : 0.002) * (interval - this.rhythm);
+    this.innocentMs -= interval;
+    const { window } = this;
+    window.frames++;
+    window.ms += interval;
+    window.steps += this.lastSteps;
+    if (window.frames < WINDOW_FRAMES && window.ms < WINDOW_MS) return;
+    const mean = window.ms / window.frames;
+    const steps = window.steps / window.frames;
+    this.window = { frames: 0, ms: 0, steps: 0 };
+
+    const slowMs = within(SLOW_BOUNDS_MS, SLOW_RHYTHMS * this.rhythm);
+    const smoothMs = within(SMOOTH_BOUNDS_MS, SMOOTH_RHYTHMS * this.rhythm);
+    this.sinceGrown++;
+    if (this.innocentMs > 0) return;
+    // A machine too slow from its first frame has only shown slow ones, which
+    // look like a slow display's. Falling behind is reason to find out.
+    const slow = mean > slowMs || (wasBehind && mean > SLOW_BOUNDS_MS[0]);
+    if (!slow) {
+      if (this.trial !== undefined) this.tooMuch = this.trial.steps;
+      this.trial = undefined;
+      if (!wasBehind || mean > smoothMs) return;
+      const careful = this.cap >= 0.8 * this.tooMuch;
+      if (careful && this.sinceGrown < this.patience) return;
+      this.cap = careful
+        ? this.cap + 1
+        : Math.min(
+            this.cap + Math.min(8, Math.ceil(this.cap / 2)),
+            Math.ceil(0.8 * this.tooMuch)
+          );
+      this.cap = Math.min(this.maxStepsPerFrame, this.cap);
+      this.sinceGrown = 0;
+      return;
     }
+    const { trial } = this;
+    if (trial === undefined) {
+      if (steps <= 1) return;
+      this.trial = { steps, interval: mean };
+      // Over an edge already found, a small step back is enough.
+      const again = steps < 1.3 * this.tooMuch && steps > 0.7 * this.tooMuch;
+      this.patience = again
+        ? Math.min(CAREFUL_WINDOWS[1], 2 * this.patience)
+        : CAREFUL_WINDOWS[0];
+      this.cap = Math.max(1, Math.floor((again ? 0.8 : 0.5) * steps));
+      return;
+    }
+    // Milliseconds a step, and a frame with no steps at all.
+    const each = Math.max(
+      0,
+      (trial.interval - mean) / Math.max(1, trial.steps - steps)
+    );
+    const without = mean - each * steps;
+    if (without > slowMs) {
+      this.cap =
+        each * this.maxStepsPerFrame <= SHARE_OF_SLOW_FRAME * without
+          ? this.maxStepsPerFrame
+          : Math.max(1, Math.floor((SHARE_OF_SLOW_FRAME * without) / each));
+      this.trial = undefined;
+      this.innocentMs = INNOCENT_MS;
+      return;
+    }
+    const room = each > 0 ? (smoothMs - without) / each : 0;
+    this.cap = Math.max(1, Math.floor(Math.min(0.7 * steps, room)));
   }
 
   /** Starts or resumes. Time spent paused is never caught up. */

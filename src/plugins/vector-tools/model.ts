@@ -378,6 +378,8 @@ export interface Space3DConfig {
   lines: number;
   lineLength: number;
   lineOpacity: number;
+  /** How far lines that only pass through fade, 0 to 1. */
+  lineFocus: number;
   animate: boolean;
   flowSpeed: number;
   flowWindow: number;
@@ -491,6 +493,7 @@ const DEFAULT_SPACE_3D: Space3DConfig = {
   lines: 2500,
   lineLength: 0.6,
   lineOpacity: 0.4,
+  lineFocus: 0,
   animate: true,
   flowSpeed: 0.25,
   flowWindow: 0.4,
@@ -1659,6 +1662,7 @@ function normalizeSpace3D(
     lines: Math.round(num("lines", 1, MAX_FLOW_LINES_3D)),
     lineLength: num("lineLength", 0.02, 4),
     lineOpacity: num("lineOpacity", 0.01, 1),
+    lineFocus: num("lineFocus", 0, 1),
     animate: flag("animate"),
     flowSpeed: num("flowSpeed", 0.01, 4),
     flowWindow: num("flowWindow", 0.02, 1),

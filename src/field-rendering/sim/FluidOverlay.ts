@@ -46,7 +46,12 @@ export interface LatticeSpec {
   forceField: Float32Array | undefined;
   /** Moving solids as partially saturated cells, or undefined for none. */
   psm:
-    | { coverage: Float32Array; velocity: Float32Array; body: Uint8Array }
+    | {
+        coverage: Float32Array;
+        velocity: Float32Array;
+        body: Uint8Array;
+        box?: readonly [number, number, number, number];
+      }
     | undefined;
 }
 

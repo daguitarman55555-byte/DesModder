@@ -826,7 +826,7 @@ fluidTest(
       },
       { timeout: 20000 }
     );
-    const { partialSolidsFromSamples } = await import(
+    const { packSamples, partialSolidsFromSamples } = await import(
       "../../../field-rendering/sim/movingSolids"
     );
     for (const rowId of ["disc", "root", "restricted"]) {
@@ -849,6 +849,9 @@ fluidTest(
         gradient: back(result.cpu.gradient),
       };
       let definedness = 0;
+      const nearOff = result.gpu.near.filter(
+        (near: boolean, k: number) => near !== result.cpu.near[k]
+      ).length;
       let worstSigned = 0;
       let worstSlope = 0;
       for (let k = 0; k < cpu.signed.length; k++) {
@@ -875,7 +878,20 @@ fluidTest(
         }
       }
       const build = (samples: typeof cpu) =>
-        partialSolidsFromSamples([{ body: 1, samples }], grid);
+        partialSolidsFromSamples(
+          [
+            {
+              body: 1,
+              samples: packSamples(
+                samples.signed,
+                samples.gradient,
+                grid.nx,
+                grid.ny
+              ),
+            },
+          ],
+          grid
+        );
       const fromCpu = build(cpu);
       const fromGpu = build(gpu);
       let worstCoverage = 0;
@@ -886,9 +902,10 @@ fluidTest(
         );
       const areaCpu = fromCpu.area.get(1) ?? 0;
       const areaGpu = fromGpu.area.get(1) ?? 0;
-      expect({ rowId, definednessOff: definedness <= 2 }).toEqual({
+      expect({ rowId, off: definedness > 2, nearOff: nearOff > 4 }).toEqual({
         rowId,
-        definednessOff: true,
+        off: false,
+        nearOff: false,
       });
       expect(worstSigned).toBeLessThan(1e-5);
       expect(worstSlope).toBeLessThan(1e-3);

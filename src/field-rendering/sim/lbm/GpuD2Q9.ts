@@ -656,6 +656,49 @@ export interface Sponge {
   reference: readonly [number, number];
 }
 
+/**
+ * The flow as whoever looks at it needs it, worked out before it is read back:
+ * the mean velocity of each block of cells, in the reader's units and zero in
+ * a solid, and the block's fastest cell and lowest density, where a density
+ * that is no number, or not positive, comes back as -1.
+ */
+const VIEW = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+uniform sampler2D u_macro;
+uniform sampler2D u_solid;
+uniform sampler2D u_psm;
+uniform bool u_hasSolid;
+uniform bool u_hasPsm;
+uniform ivec2 u_size;
+uniform int u_block;
+uniform float u_unit;
+out vec4 outView;
+void main() {
+  ivec2 from = ivec2(gl_FragCoord.xy) * u_block;
+  ivec2 to = min(from + u_block, u_size);
+  vec2 sum = vec2(0.0);
+  float peak = 0.0;
+  float low = 1.0;
+  for (int y = from.y; y < to.y; y++)
+    for (int x = from.x; x < to.x; x++) {
+      ivec2 c = ivec2(x, y);
+      if (u_hasSolid && texelFetch(u_solid, c, 0).r > 0.0) continue;
+      vec4 m = texelFetch(u_macro, c, 0);
+      peak = max(peak, dot(m.zw, m.zw));
+      float rho = 1.0 + m.y;
+      low = rho > 0.0 && rho < 1.0e6 ? min(low, rho) : -1.0;
+      // A moving solid is fluid to the lattice, moving with the solid. Its
+      // inside reads as no flow too, so particles there respawn rather than
+      // drift through it.
+      if (u_hasPsm && texelFetch(u_psm, c, 0).r >= 0.5) continue;
+      sum += m.zw;
+    }
+  ivec2 cells = to - from;
+  outView = vec4(sum * u_unit / float(cells.x * cells.y), peak, low);
+}`;
+
 /** What a step reads from each texture unit. */
 const STEP_UNITS = [
   "u_g0",
@@ -676,6 +719,9 @@ interface Pass {
   program: WebGLProgram;
   at: (name: string) => WebGLUniformLocation | null;
 }
+
+/** Pixel buffers kept for reads to come. */
+const SPARE_BUFFERS = 12;
 
 /** Rectangles to a row of the texture that lists them. */
 const EDGE_ROW = 256;
@@ -769,6 +815,7 @@ export class GpuD2Q9 {
       Math.ceil((4 + this.ny * Math.ceil(this.nx / 3 + 1)) / EDGE_ROW)
     );
     this.setEdges(undefined);
+    this.psmBox = [0, 0, this.nx - 1, this.ny - 1];
   }
 
   /** Lists the cells beside an edge or a solid, as rectangles. */
@@ -960,23 +1007,53 @@ export class GpuD2Q9 {
           coverage: ArrayLike<number>;
           velocity: ArrayLike<number>;
           body: ArrayLike<number>;
+          /** The cells with any coverage, `[x0, y0, x1, y1]`, if known. */
+          box?: readonly [number, number, number, number];
         }
       | undefined
   ) {
     const { gl, nx, ny } = this;
     this.hasPsm = psm !== undefined;
     if (psm === undefined) return;
-    const cells = nx * ny;
-    const texel = new Float32Array(4 * cells);
-    for (let k = 0; k < cells; k++) {
-      texel[4 * k] = psm.coverage[k];
-      texel[4 * k + 1] = psm.body[k];
-      texel[4 * k + 2] = psm.velocity[2 * k];
-      texel[4 * k + 3] = psm.velocity[2 * k + 1];
-    }
+    // Only the solids, and where they were: the rest of the tank is clear
+    // already, and sending all of it for a solid on a hundredth of it was
+    // most of what a moving one cost.
+    const box = psm.box ?? [0, 0, nx - 1, ny - 1];
+    const was = this.psmBox;
+    this.psmBox = box;
+    const x0 = Math.min(box[0], was[0]);
+    const y0 = Math.min(box[1], was[1]);
+    const width = Math.max(box[2], was[2]) - x0 + 1;
+    const height = Math.max(box[3], was[3]) - y0 + 1;
+    if (!(width > 0 && height > 0)) return;
+    if (this.psmTexel.length < 4 * width * height)
+      this.psmTexel = new Float32Array(4 * width * height);
+    const texel = this.psmTexel;
+    let t = 0;
+    for (let y = y0; y < y0 + height; y++)
+      for (let k = y * nx + x0; k < y * nx + x0 + width; k++) {
+        texel[t++] = psm.coverage[k];
+        texel[t++] = psm.body[k];
+        texel[t++] = psm.velocity[2 * k];
+        texel[t++] = psm.velocity[2 * k + 1];
+      }
     gl.bindTexture(gl.TEXTURE_2D, this.psmTexture);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, nx, ny, gl.RGBA, gl.FLOAT, texel);
+    gl.texSubImage2D(
+      gl.TEXTURE_2D,
+      0,
+      x0,
+      y0,
+      width,
+      height,
+      gl.RGBA,
+      gl.FLOAT,
+      texel
+    );
   }
+
+  /** Where the solids were last written; at first, everywhere. */
+  private psmBox: readonly [number, number, number, number];
+  private psmTexel = new Float32Array(0);
 
   /** An open velocity side's profile, one value per row. */
   setInlet(ux: ArrayLike<number>, uy: ArrayLike<number>) {
@@ -1242,18 +1319,26 @@ export class GpuD2Q9 {
     height: number
   ): PendingRead {
     const { gl } = this;
-    const buffer = gl.createBuffer();
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
-    gl.bufferData(gl.PIXEL_PACK_BUFFER, 16 * width * height, gl.STREAM_READ);
     gl.bindFramebuffer(
       gl.READ_FRAMEBUFFER,
       this.sets[this.current].framebuffer
     );
-    gl.readBuffer(
-      target === "forces" ? gl.COLOR_ATTACHMENT3 : gl.COLOR_ATTACHMENT2
+    return this.beginPack(
+      target === "forces" ? gl.COLOR_ATTACHMENT3 : gl.COLOR_ATTACHMENT2,
+      [x, y, width, height]
     );
+  }
+
+  /** Begins reading a rectangle of the framebuffer bound for reading. */
+  private beginPack(
+    attachment: number,
+    [x, y, width, height]: readonly [number, number, number, number]
+  ): PendingRead {
+    const { gl } = this;
+    const buffer = this.takeBuffer(16 * width * height);
+    gl.readBuffer(attachment);
     gl.readPixels(x, y, width, height, gl.RGBA, gl.FLOAT, 0);
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)!;
     gl.flush();
@@ -1261,15 +1346,98 @@ export class GpuD2Q9 {
   }
 
   /**
+   * Begins reading the flow a block of cells at a time (`VIEW`), `block` cells
+   * across, with velocities times `unit`. Collected like any other read.
+   */
+  beginView(block: number, unit: number): PendingRead {
+    const { gl } = this;
+    this.viewPass ??= this.createViewPass();
+    const { program, at, texture, framebuffer } = this.viewPass;
+    const width = Math.ceil(this.nx / block);
+    const height = Math.ceil(this.ny / block);
+    const bind = (unit: number, source: WebGLTexture) => {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, source);
+    };
+    bind(0, this.sets[this.current].textures[2]);
+    bind(1, this.solidTexture);
+    bind(2, this.psmTexture);
+    gl.useProgram(program);
+    gl.uniform1i(at("u_hasSolid"), this.hasSolid ? 1 : 0);
+    gl.uniform1i(at("u_hasPsm"), this.hasPsm ? 1 : 0);
+    gl.uniform2i(at("u_size"), this.nx, this.ny);
+    gl.uniform1i(at("u_block"), block);
+    gl.uniform1f(at("u_unit"), unit);
+    if (this.viewPass.width !== width || this.viewPass.height !== height) {
+      this.viewPass.width = width;
+      this.viewPass.height = height;
+      bind(3, texture);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA32F,
+        width,
+        height,
+        0,
+        gl.RGBA,
+        gl.FLOAT,
+        null
+      );
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.viewport(0, 0, width, height);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    return this.beginPack(gl.COLOR_ATTACHMENT0, [0, 0, width, height]);
+  }
+
+  private viewPass?: Pass & {
+    texture: WebGLTexture;
+    framebuffer: WebGLFramebuffer;
+    width: number;
+    height: number;
+  };
+
+  private createViewPass() {
+    const { gl } = this;
+    const program = link(gl, VERTEX, VIEW);
+    const at = (name: string) => gl.getUniformLocation(program, name);
+    gl.useProgram(program);
+    ["u_macro", "u_solid", "u_psm"].forEach((name, unit) =>
+      gl.uniform1i(at(name), unit)
+    );
+    const texture = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    const framebuffer = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.framebufferTexture2D(
+      gl.FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT0,
+      gl.TEXTURE_2D,
+      texture,
+      0
+    );
+    return { program, at, texture, framebuffer, width: 0, height: 0 };
+  }
+
+  /**
    * A read's texels if the GPU has finished it, or undefined if it has not
    * yet. A finished read is released; call this until it returns texels, or
-   * `cancelRead`.
+   * `cancelRead`. They go into `into` if it is the right length: a read every
+   * frame that made its own array gave the collector a megabyte a frame.
    */
-  finishRead(read: PendingRead): Float32Array | undefined {
+  finishRead(read: PendingRead, into?: Float32Array): Float32Array | undefined {
     const { gl } = this;
     if (gl.clientWaitSync(read.sync, 0, 0) === gl.TIMEOUT_EXPIRED)
       return undefined;
-    const texel = new Float32Array(4 * read.width * read.height);
+    const length = 4 * read.width * read.height;
+    const texel = into?.length === length ? into : new Float32Array(length);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, read.buffer);
     gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, texel);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
@@ -1279,7 +1447,28 @@ export class GpuD2Q9 {
 
   cancelRead(read: PendingRead) {
     this.gl.deleteSync(read.sync);
-    this.gl.deleteBuffer(read.buffer);
+    const bytes = 16 * read.width * read.height;
+    // Kept for the next read of its size, which is nearly always the next.
+    if (this.spareBuffers.length < SPARE_BUFFERS)
+      this.spareBuffers.push({ buffer: read.buffer, bytes });
+    else this.gl.deleteBuffer(read.buffer);
+  }
+
+  private readonly spareBuffers: { buffer: WebGLBuffer; bytes: number }[] = [];
+
+  /** A pixel buffer of a size, bound: one read before if there is one. */
+  private takeBuffer(bytes: number): WebGLBuffer {
+    const { gl } = this;
+    const at = this.spareBuffers.findIndex((spare) => spare.bytes === bytes);
+    if (at >= 0) {
+      const [{ buffer }] = this.spareBuffers.splice(at, 1);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+      return buffer;
+    }
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, bytes, gl.STREAM_READ);
+    return buffer;
   }
 
   /**
@@ -1399,6 +1588,14 @@ export class GpuD2Q9 {
     gl.deleteTexture(this.forceTexture);
     gl.deleteTexture(this.psmTexture);
     gl.deleteTexture(this.edgeTexture);
+    for (const { buffer } of this.spareBuffers) gl.deleteBuffer(buffer);
+    this.spareBuffers.length = 0;
+    if (this.viewPass !== undefined) {
+      gl.deleteTexture(this.viewPass.texture);
+      gl.deleteFramebuffer(this.viewPass.framebuffer);
+      gl.deleteProgram(this.viewPass.program);
+      this.viewPass = undefined;
+    }
     for (const { program } of this.passes) gl.deleteProgram(program);
     if (this.rescaleProgram) gl.deleteProgram(this.rescaleProgram);
   }

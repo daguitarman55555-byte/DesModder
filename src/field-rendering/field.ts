@@ -159,14 +159,16 @@ export type FlowField =
   | ({ kind: "sampled"; source: string } & FieldDependencies);
 
 /**
- * One published velocity grid: `width × height` samples, x and y
- * interleaved, row 0 at the bottom, in graph units per second, covering
- * `bounds` cell for cell.
+ * One published velocity grid: `width × height` samples, x and y the first two
+ * of each sample's `channels` numbers, row 0 at the bottom, in graph units per
+ * second, covering `bounds` cell for cell. The publisher may write the next
+ * sample into the same array.
  */
 export interface VelocitySample {
   width: number;
   height: number;
   data: Float32Array;
+  channels: 2 | 4;
   bounds: FlowBounds;
 }
 
@@ -194,7 +196,10 @@ const sampleTextures = new WeakMap<
   WebGL2RenderingContext,
   Map<
     string,
-    { texture: WebGLTexture; version: number; width: number; height: number }
+    Pick<VelocitySample, "width" | "height" | "channels"> & {
+      texture: WebGLTexture;
+      version: number;
+    }
   >
 >();
 
@@ -223,14 +228,21 @@ function uploadSample(
   if (
     entry === undefined ||
     entry.width !== sample.width ||
-    entry.height !== sample.height
+    entry.height !== sample.height ||
+    entry.channels !== sample.channels
   ) {
     if (entry) gl.deleteTexture(entry.texture);
     const texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, texture);
     // Half floats, because they filter in WebGL2 without an extension, and a
     // velocity in graph units per second needs nothing like float32's range.
-    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RG16F, sample.width, sample.height);
+    gl.texStorage2D(
+      gl.TEXTURE_2D,
+      1,
+      sample.channels === 4 ? gl.RGBA16F : gl.RG16F,
+      sample.width,
+      sample.height
+    );
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -240,6 +252,7 @@ function uploadSample(
       version: -1,
       width: sample.width,
       height: sample.height,
+      channels: sample.channels,
     };
     perContext.set(source, entry);
   }
@@ -253,7 +266,7 @@ function uploadSample(
       0,
       sample.width,
       sample.height,
-      gl.RG,
+      sample.channels === 4 ? gl.RGBA : gl.RG,
       gl.FLOAT,
       sample.data
     );
