@@ -824,6 +824,30 @@ void main() {
   o = vec4(c, 1.0);
 }`;
 
+  // Each particle's share of the surface's field, added up on the graphics
+  // card (see splat).
+  const VS_SPLAT = `#version 300 es
+in vec2 aPos; in vec2 aVel;
+uniform vec2 uGrid; uniform float uS; uniform float uR;
+flat out vec2 vAt; flat out float vSpeed;
+void main() {
+  vAt = aPos / uS;
+  vSpeed = length(aVel);
+  gl_Position = vec4(vAt / uGrid * 2.0 - 1.0, 0.0, 1.0);
+  gl_PointSize = 2.0 * ceil(uR / uS) + 2.0;
+}`;
+  const FS_SPLAT = `#version 300 es
+precision highp float;
+flat in vec2 vAt; flat in float vSpeed; out vec4 o;
+uniform float uS; uniform float uR;
+void main() {
+  vec2 d = (gl_FragCoord.xy - vAt) * uS / uR;
+  float q = dot(d, d);
+  if (q >= 1.0) discard;
+  float w = (1.0 - q) * (1.0 - q);
+  o = vec4(w, w * vSpeed, 0.0, 0.0);
+}`;
+
   function program(vs, fs) {
     const p = gl.createProgram();
     for (const [type, src] of [
@@ -855,6 +879,12 @@ void main() {
     obstacle: program(VS_FULL, FS_OBSTACLE),
     points: program(VS_POINTS, FS_POINTS),
   };
+  // Adding up in 16-bit floats needs one of these; without either, the page's
+  // own thread does it.
+  const floats =
+    gl.getExtension("EXT_color_buffer_float") ??
+    gl.getExtension("EXT_color_buffer_half_float");
+  const splatter = floats && program(VS_SPLAT, FS_SPLAT);
   const emptyVao = gl.createVertexArray();
   const pointsVao = gl.createVertexArray();
   const posBuf = gl.createBuffer(),
@@ -893,12 +923,34 @@ void main() {
   }
   const fieldTex = texture(gl.LINEAR),
     cellTex = texture(gl.NEAREST);
+  const splatVao = gl.createVertexArray(),
+    velBuf = gl.createBuffer(),
+    fieldTarget = gl.createFramebuffer();
+  let fieldSize = "";
+  if (splatter) {
+    gl.bindVertexArray(splatVao);
+    for (const [name, buffer] of [
+      ["aPos", posBuf],
+      ["aVel", velBuf],
+    ]) {
+      const at = gl.getAttribLocation(splatter.p, name);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      gl.enableVertexAttribArray(at);
+      gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
+    }
+    gl.bindVertexArray(null);
+  }
   let field = null,
     speeds = null,
     cellData = null;
 
   // The water surface: particles splatted on a grid of half cells with a smooth
   // kernel; a full interior reads 1 after uNorm, the surface is drawn at 0.5.
+  //
+  // On the page's thread this was two thirds of its time, and on a slow
+  // processor the liquid's lag: some thirty cells for each particle, every
+  // frame. The card adds them up as points instead. The positions are the ones
+  // drawPoints has just sent it.
   function splat() {
     const f = snap,
       s = f.h / 2,
@@ -906,6 +958,50 @@ void main() {
       R2 = R * R;
     const gx = Math.ceil(f.width / s),
       gy = Math.ceil(f.height / s);
+    const norm = (3 * f.seedDx * f.seedDy) / (Math.PI * R2);
+    if (splatter) {
+      const n = f.numParticles;
+      gl.bindTexture(gl.TEXTURE_2D, fieldTex);
+      if (fieldSize !== `${gx} ${gy}`) {
+        fieldSize = `${gx} ${gy}`;
+        gl.texImage2D(
+          gl.TEXTURE_2D,
+          0,
+          gl.RG16F,
+          gx,
+          gy,
+          0,
+          gl.RG,
+          gl.HALF_FLOAT,
+          null
+        );
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER, velBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, f.vel.subarray(0, 2 * n), gl.DYNAMIC_DRAW);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fieldTarget);
+      gl.framebufferTexture2D(
+        gl.FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT0,
+        gl.TEXTURE_2D,
+        fieldTex,
+        0
+      );
+      gl.viewport(0, 0, gx, gy);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      gl.useProgram(splatter.p);
+      gl.uniform2f(splatter.u.uGrid, gx, gy);
+      gl.uniform1f(splatter.u.uS, s);
+      gl.uniform1f(splatter.u.uR, R);
+      gl.bindVertexArray(splatVao);
+      gl.drawArrays(gl.POINTS, 0, n);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      return { gx, gy, s, norm };
+    }
     if (!field || field.length !== gx * gy * 2)
       field = new Float32Array(gx * gy * 2);
     field.fill(0);
@@ -949,8 +1045,7 @@ void main() {
       gl.FLOAT,
       field
     );
-    const interior = (Math.PI * R2) / 3 / (f.seedDx * f.seedDy);
-    return { gx, gy, s, norm: 1 / interior };
+    return { gx, gy, s, norm };
   }
 
   function common(prog) {
