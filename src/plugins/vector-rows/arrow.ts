@@ -265,5 +265,11 @@ export function watchArrows(): () => void {
     if (frame !== undefined) cancelAnimationFrame(frame);
     unfitHats();
     document.documentElement.classList.remove("dsm-vector-rows");
+    const root = document.documentElement;
+    for (const name of ["mid", "ink", "head", "lead", "shaft"])
+      root.style.removeProperty(`--dsm-vr-${name}`);
+    if (!root.getAttribute("style")) root.removeAttribute("style");
+    // measured again by whoever starts next
+    measured = undefined;
   };
 }
