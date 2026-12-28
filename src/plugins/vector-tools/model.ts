@@ -875,6 +875,10 @@ export interface VectorFieldConfig {
   zeroVectorMode: ZeroVectorMode;
   /** Whether the extension draws the arrows itself. */
   arrowMode: ArrowMode;
+  /** Whether the live arrows ride along the field, in 2D and 3D. */
+  arrowsMove: boolean;
+  /** How fast they do, 1 being normal. */
+  arrowMoveSpeed: number;
   /**
    * Whether the overlays are drawn over Desmos's graph or under it.
    *
@@ -1068,6 +1072,8 @@ const DEFAULT_VECTOR_FIELD_CONFIG: VectorFieldConfig = {
   },
   zeroVectorMode: "hide",
   arrowMode: "live",
+  arrowsMove: false,
+  arrowMoveSpeed: 1,
   // Under the graph, so a plotted function reads at full contrast on top of
   // the field rather than being covered by it. The arrows lose a little
   // against the grid lines for it, which is the trade `OverlayLayer` sets out.
@@ -1571,6 +1577,11 @@ export function normalizeVectorFieldConfig(value: unknown): VectorFieldConfig {
       value.arrowMode === "desmos" || value.arrowMode === "off"
         ? value.arrowMode
         : "live",
+    arrowsMove: value.arrowsMove === true,
+    arrowMoveSpeed: Math.min(
+      4,
+      Math.max(0.1, finiteOr(value.arrowMoveSpeed, fallback.arrowMoveSpeed))
+    ),
     arrowDensityLimit: value.arrowDensityLimit !== false,
     // A field saved before this setting existed takes the default, which is
     // under the graph — the same as a new one, so there is not a version of

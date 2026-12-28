@@ -56,7 +56,7 @@ describe("Auto rules for 3D arrows", () => {
   test("each shape's vertex cost", () => {
     expect(verticesPerArrow3D("lines")).toBe(6);
     expect(verticesPerArrow3D("flat")).toBe(9);
-    expect(verticesPerArrow3D("solid")).toBe(120);
+    expect(verticesPerArrow3D("solid")).toBe(150);
   });
 
   test("the box rule is a third of the mean width, as 2D's is of the view", () => {

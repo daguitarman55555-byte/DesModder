@@ -69,7 +69,10 @@ void main() {
  * ∂v/∂x − ∂u/∂y by central differences, speed is |u|, pressure is δρ. The
  * second runs per screen pixel and only samples that texture, with the
  * hardware's bilinear filter (half floats filter in WebGL2 without an
- * extension). Computing vorticity per pixel instead read twenty texels for
+ * extension), four taps placed to make a cubic of it: a cell is several
+ * pixels wide, and straight lines between cells show as facets. A solid's
+ * cells take the mean of the fluid beside them, so nothing of what is stored
+ * inside it leaks out along its edge. Computing vorticity per pixel instead read twenty texels for
  * each, and on a software renderer (SwiftShader) that alone made every
  * frame a stall.
  */
@@ -78,6 +81,7 @@ precision highp float;
 precision highp int;
 precision highp sampler2D;
 uniform sampler2D u_macro;
+uniform sampler2D u_solid;
 uniform ivec2 u_size;
 uniform int u_show;
 uniform float u_scale;
@@ -87,17 +91,32 @@ vec4 macroAt(ivec2 p) {
   return texelFetch(u_macro, clamp(p, ivec2(0), u_size - 1), 0);
 }
 
+float valueAt(ivec2 c) {
+  if (u_show == 0) {
+    return (macroAt(c + ivec2(1, 0)).w - macroAt(c - ivec2(1, 0)).w) * 0.5
+      - (macroAt(c + ivec2(0, 1)).z - macroAt(c - ivec2(0, 1)).z) * 0.5;
+  }
+  vec4 m = macroAt(c);
+  return u_show == 1 ? length(m.zw) : m.y;
+}
+
 void main() {
   ivec2 c = ivec2(gl_FragCoord.xy);
-  vec4 m = macroAt(c);
-  float v;
-  if (u_show == 0) {
-    v = (macroAt(c + ivec2(1, 0)).w - macroAt(c - ivec2(1, 0)).w) * 0.5
-      - (macroAt(c + ivec2(0, 1)).z - macroAt(c - ivec2(0, 1)).z) * 0.5;
-  } else if (u_show == 1) {
-    v = length(m.zw);
+  float v = 0.0;
+  // Speed is honestly zero in a solid, and falls to it at the wall.
+  if (u_show == 1 || texelFetch(u_solid, c, 0).r == 0.0) {
+    v = valueAt(c);
   } else {
-    v = m.y;
+    float n = 0.0;
+    for (int j = -1; j <= 1; j++)
+      for (int i = -1; i <= 1; i++) {
+        ivec2 q = c + ivec2(i, j);
+        if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, u_size))) continue;
+        if (texelFetch(u_solid, q, 0).r > 0.0) continue;
+        v += valueAt(q);
+        n += 1.0;
+      }
+    v /= max(n, 1.0);
   }
   outColor = vec4(v / u_scale, 0.0, 0.0, 1.0);
 }`;
@@ -116,12 +135,15 @@ uniform int u_show;
 uniform float u_opacity;
 out vec4 outColor;
 
-// A diverging ramp for signed fields: blue, white, red.
+// A diverging ramp for signed fields: blue, white, red. Past the scale it goes
+// on darkening rather than stopping, so the core of a vortex is seen inside it
+// where it used to be a flat patch.
 vec3 diverging(float v) {
-  v = clamp(v, -1.0, 1.0);
-  vec3 cold = vec3(0.16, 0.38, 0.85);
-  vec3 hot = vec3(0.84, 0.19, 0.17);
-  return v < 0.0 ? mix(vec3(1.0), cold, -v) : mix(vec3(1.0), hot, v);
+  float a = abs(v);
+  vec3 full = v < 0.0 ? vec3(0.16, 0.38, 0.85) : vec3(0.84, 0.19, 0.17);
+  vec3 deep = v < 0.0 ? vec3(0.05, 0.09, 0.36) : vec3(0.36, 0.02, 0.10);
+  vec3 c = mix(vec3(1.0), full, a / pow(1.0 + a * a * a, 1.0 / 3.0));
+  return mix(c, deep, 1.0 - exp(-0.45 * max(a - 0.8, 0.0)));
 }
 // A sequential ramp for speed: deep blue to yellow.
 vec3 sequential(float v) {
@@ -132,6 +154,24 @@ vec3 sequential(float v) {
   return v < 0.5 ? mix(a, b, v * 2.0) : mix(b, c, v * 2.0 - 1.0);
 }
 
+// A cubic B-spline through a texture, in four of the hardware's bilinear taps.
+float smoothly(sampler2D map, vec2 uv) {
+  vec2 size = vec2(u_size);
+  vec2 at = uv * size - 0.5;
+  vec2 f = fract(at);
+  vec2 g = 1.0 - f;
+  vec2 w0 = g * g * g / 6.0;
+  vec2 w1 = 2.0 / 3.0 - 0.5 * f * f * (2.0 - f);
+  vec2 w3 = f * f * f / 6.0;
+  vec2 w2 = 1.0 - w0 - w1 - w3;
+  vec2 lo = w0 + w1;
+  vec2 hi = w2 + w3;
+  vec2 a = (floor(at) - 0.5 + w1 / lo) / size;
+  vec2 b = (floor(at) + 1.5 + w3 / hi) / size;
+  return lo.y * (lo.x * texture(map, a).r + hi.x * texture(map, vec2(b.x, a.y)).r)
+    + hi.y * (lo.x * texture(map, vec2(a.x, b.y)).r + hi.x * texture(map, b).r);
+}
+
 void main() {
   vec2 screen = vec2(gl_FragCoord.x, u_canvas.y - gl_FragCoord.y) / u_canvas;
   vec2 graph = vec2(
@@ -140,11 +180,23 @@ void main() {
   );
   vec2 uv = (graph - u_tank.xz) / (u_tank.yw - u_tank.xz);
   if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) discard;
-  ivec2 cell = clamp(ivec2(uv * vec2(u_size)), ivec2(0), u_size - 1);
-  if (texelFetch(u_solid, cell, 0).r > 0.0) discard;
-  float v = texture(u_value, uv).r;
+  // The mask is one or nothing per cell (one of 255, as stored); smoothed, its half-way line is a
+  // solid's outline without the cells' corners.
+  float solid = 255.0 * smoothly(u_solid, uv);
+  float edge = max(fwidth(solid), 1.0e-4);
+  float open = 1.0 - smoothstep(0.5 - edge, 0.5 + edge, solid);
+  if (open <= 0.0) discard;
+  float v = smoothly(u_value, uv);
   vec3 colour = u_show == 1 ? sequential(v) : diverging(v);
-  outColor = vec4(colour * u_opacity, u_opacity);
+  // Lit from above and to the left as if the value were a height, so what is
+  // turning reads as a shape. Faint, and it levels off: the colour is what
+  // says how much.
+  vec2 cells = vec2(u_size) * (u_view.yw - u_view.xz) / (u_tank.yw - u_tank.xz) / u_canvas;
+  vec2 rise = vec2(dFdx(v), dFdy(v)) / max(cells, vec2(1.0e-6));
+  float lean = dot(rise * (u_show == 1 ? 1.0 : sign(v)), vec2(0.6, -0.8));
+  colour *= 1.0 + 0.16 * (u_show == 1 ? 1.0 : smoothstep(0.05, 0.4, abs(v))) * lean / (0.06 + abs(lean));
+  float alpha = u_opacity * open;
+  outColor = vec4(min(colour, 1.0) * alpha, alpha);
 }`;
 
 export class FluidOverlay {
@@ -304,6 +356,9 @@ export class FluidOverlay {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, lattice.textures[2]);
     gl.uniform1i(v("u_macro"), 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.solidTexture!);
+    gl.uniform1i(v("u_solid"), 1);
     gl.uniform2i(v("u_size"), lattice.nx, lattice.ny);
     gl.uniform1i(v("u_show"), showCode);
     gl.uniform1f(v("u_scale"), scale);
@@ -420,8 +475,10 @@ export class FluidOverlay {
     const texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R8, spec.nx, spec.ny);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     gl.texSubImage2D(
       gl.TEXTURE_2D,

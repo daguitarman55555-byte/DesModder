@@ -1781,7 +1781,9 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
         arrows !== undefined
           ? `Drawing ${arrows.instances} arrows live in 3D.`
           : volume !== undefined
-            ? `Drawing a cloud from ${volume.count} points in 3D.`
+            ? this.volume3dOptions.points === "auto"
+              ? "Drawing the field's strength as smoke, with a shell each time it doubles."
+              : `Drawing a cloud from ${volume.count} points in 3D.`
             : "";
       if (drawing === "") return "";
       // Say which surfaces the arrows show through despite Hidden, rather than
@@ -1808,6 +1810,18 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
   setArrowDensityLimit(limit: boolean) {
     this.updateConfig((config) => {
       config.arrowDensityLimit = limit;
+    });
+  }
+
+  setArrowsMove(move: boolean) {
+    this.updateConfig((config) => {
+      config.arrowsMove = move;
+    });
+  }
+
+  setArrowMoveSpeed(speed: number) {
+    this.updateConfig((config) => {
+      config.arrowMoveSpeed = speed;
     });
   }
 
@@ -2157,6 +2171,7 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
       fog: s.fog,
       outline: s.outline,
       selfDepth: s.selfDepth,
+      moveSpeed: config.arrowsMove ? config.arrowMoveSpeed : 0,
       clip: s.clip,
       cut: {
         cutaway: s.cutaway,
@@ -2255,6 +2270,7 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
       headSize: config.arrowhead.size,
       headAngle: config.arrowhead.angleRadians,
       shaftWidth: 2.4,
+      moveSpeed: config.arrowsMove ? config.arrowMoveSpeed : 0,
       colorMode: config.color.mode,
       tintScale: config.flow.tintScale,
       palette: config.color.palette,

@@ -33,6 +33,9 @@ The liquid comes next (brief §8.0).
 - **What is shown:** vorticity, speed or pressure, on a canvas under Desmos's
   own. The existing particles and arrows draw the flow while it runs, and the
   field's formula again when it stops.
+  Colours go on darkening past the scale, the picture is read with a cubic
+  filter and faintly lit, and a solid's edge is the smoothed mask's half-way
+  line rather than its cells.
 - **Measurements:** each solid's `C_D`, `C_L` and, once its lift repeats
   steadily, its Strouhal number, with forces averaged over the last cycle.
   Before that the tab says why there is no number yet. Ticking "Write

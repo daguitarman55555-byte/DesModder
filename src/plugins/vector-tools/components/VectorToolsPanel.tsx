@@ -610,6 +610,34 @@ function arrowsTab(vectorTools: VectorTools, config: ConfigGetter) {
                 : "No arrows are drawn. The flow visualizer and Generate still work."
           }
         </div>
+        <If
+          predicate={() =>
+            vectorTools.arrowMode === "live" &&
+            (!vectorTools.is3d || config().space3d.look === "arrows")
+          }
+        >
+          {() => (
+            <div>
+              {checkboxControl(
+                "Move along the flow",
+                () => config().arrowsMove,
+                (checked) => vectorTools.setArrowsMove(checked),
+                "dsm-vector-tools-arrows-move"
+              )}
+              <If predicate={() => config().arrowsMove}>
+                {() =>
+                  sliderControl(
+                    "dsm-vector-tools-arrow-move-speed",
+                    "Speed",
+                    () => config().arrowMoveSpeed,
+                    { minimum: 0.1, maximum: 4, step: 0.1, decimals: 1 },
+                    (value) => vectorTools.setArrowMoveSpeed(value)
+                  )
+                }
+              </If>
+            </div>
+          )}
+        </If>
         {/* The 2D grid's thinning; in 3D the count is the box's own control. */}
         <If
           predicate={() =>
@@ -933,27 +961,31 @@ function space3dSections(vectorTools: VectorTools, config: ConfigGetter) {
         {() => (
           <section class="dsm-vector-tools-section">
             {checkboxControl(
-              "Auto number of points",
+              "Smooth smoke (untick for dots)",
               () => s().pointsAuto,
               (v) => set("pointsAuto", v)
             )}
-            <div class="dsm-vector-tools-number-grid">
-              {numberControl(
-                "dsm-vector-tools-3d-points",
-                "Points tried",
-                () =>
-                  s().pointsAuto ? (volume()?.count ?? s().points) : s().points,
-                (v) => set("points", Math.max(1, Math.round(v))),
-                () => s().pointsAuto
+            <If predicate={() => !s().pointsAuto}>
+              {() => (
+                <div>
+                  <div class="dsm-vector-tools-number-grid">
+                    {numberControl(
+                      "dsm-vector-tools-3d-points",
+                      "Points tried",
+                      () => s().points,
+                      (v) => set("points", Math.max(1, Math.round(v)))
+                    )}
+                  </div>
+                  {sliderControl(
+                    "dsm-vector-tools-3d-point-size",
+                    "Dot size (px)",
+                    () => s().pointPx,
+                    { minimum: 1, maximum: 6, step: 0.5, decimals: 1 },
+                    (v) => set("pointPx", v)
+                  )}
+                </div>
               )}
-            </div>
-            {sliderControl(
-              "dsm-vector-tools-3d-point-size",
-              "Dot size (px)",
-              () => s().pointPx,
-              { minimum: 1, maximum: 6, step: 0.5, decimals: 1 },
-              (v) => set("pointPx", v)
-            )}
+            </If>
             {sliderControl(
               "dsm-vector-tools-3d-cloud-opacity",
               "Opacity",
