@@ -179,11 +179,14 @@ const Sounds = (() => {
     if (!yes) hits.length = 0;
   }
   const STONE = A.stuff("concrete");
-  let blows = 0; // each blow falls on another spot
+  /** what a machine's part hangs on or stands on: how much it is stilled, or null where it flies freely */
+  const restOf = (p) =>
+      ({ ball: null, bob: 0.03, elastic: 0.03, rod: 0.1 })[p?.type] ??
+      (p && p.type !== "ball" ? 1 : null),
+    gOf = () => abs(env.g ?? 9.81);
   const massOf = (p, m) => p?.props?.m ?? p?.props?.M ?? m,
     faceOf = (n) => (n && abs(n[0]) > abs(n[1]) ? 0 : 1);
   function blow({ s, c, r, v }) {
-    blows++;
     if (s) {
       const id = bare(s.part),
         on = bare(s.way?.on ?? s.other),
@@ -195,15 +198,30 @@ const Sounds = (() => {
         other = on ? stuffOf(o) : STONE,
         d = way(...at, ...speedOf(id)),
         a = s.box ? sqrt(s.box[0] * s.box[1]) : max(0.004, s.R),
-        of = (p, one, other, form, key) => {
+        of = (p, one, other, form, key, by, round) => {
           const M = max(s.m, massOf(p, s.m));
           if (one.soft && one.kind === "liquid")
             return LabSound.strike(key, "Splash", A.loud(3 * M * v), { ...LabSound.SOUND.Splash, speed: min(1.8, max(0.5, (0.05 / a) ** 0.4)) }, d); // prettier-ignore
-          LabSound.contact(key, { one, other, mass: s.m, M, v, form, e: s.hit?.e ?? 0.5, face: faceOf(s.hit?.n ?? s.n), spot: blows, held: p?.type === "cart" ? 0.004 : p?.type === "rod" ? 0.002 : 0, ...(p?.type === "bob" ? { rest: 0.03 } : {}), T: air.T }, d); // prettier-ignore
+          // Where it was hit: at the side that is turned to the other one. The tilt of a cart on a slope is
+          // left out, and how deep into the picture is not known.
+          const e = s.hit?.e ?? 0.5,
+            face = faceOf(s.hit?.n ?? s.n),
+            me = p && posOf(p.id),
+            there = me && by && posOf(by.id),
+            spot = A.spotAt(face, there ? [(there[0] - me[0]) / form.size[0], (there[1] - me[1]) / form.size[1]] : []); // prettier-ignore
+          LabSound.contact(key, { one, other, mass: s.m, M, v, form, e, face, spot, spread: round ? 0 : 0.7, rest: restOf(p) ?? A.lying(v, e, gOf()), T: air.T }, d); // prettier-ignore
         };
-      of(p, one, other, p ? formOf(p) : BLOCK(a, a, a), `${id}|${on}`);
+      of(
+        p,
+        one,
+        other,
+        p ? formOf(p) : BLOCK(a, a, a),
+        `${id}|${on}`,
+        o,
+        false
+      );
       // the other one rings as well, if it is a body of its own
-      if (o && o.type !== "ground" && !other.soft) of(o, other, one, formOf(o), `${on}|${id}`); // prettier-ignore
+      if (o && o.type !== "ground" && !other.soft) of(o, other, one, formOf(o), `${on}|${id}`, p, !!p && formOf(p).kind === "ball"); // prettier-ignore
     } else if (c) {
       const side = (B, k, o) => {
         if (B.still) return;
@@ -215,7 +233,29 @@ const Sounds = (() => {
           // as big as a ball of its material that weighs so much
           a = min(0.5, max(0.005, A.cube(M / (one.rho || 1000)))),
           form = shop?.[1] ?? BLOCK(a, 0.8 * a, 0.8 * a);
-        LabSound.contact(`r${comp?.id}|${o.of?.id}${B === c.A}`, { one, other: STONE, mass: c.m, M, v, form, spot: blows, face: 1, held: 0.01, T: air.T }, way(c.x, c.y)); // prettier-ignore
+        // the point and the push, as the part itself sees them; its length lies along a rod's own axis
+        // (Robots.poseOf keeps to the drawing for loose pieces, so the body itself is asked)
+        const own = shop && B.G && Number.isFinite(B.a),
+          tilt = own
+            ? (((comp.props.deg ?? 0) + 90 * (comp.r ?? 0)) * PI) / 180
+            : 0,
+          [gx, gy] = own ? [comp.x - B.G.X, comp.y - B.G.Y] : [0, 0],
+          turn = tilt + (B.a ?? 0),
+          X = B.X + Math.cos(B.a ?? 0) * gx - Math.sin(B.a ?? 0) * gy,
+          Y = B.Y + Math.sin(B.a ?? 0) * gx + Math.cos(B.a ?? 0) * gy,
+          [C, S] = [Math.cos(turn), Math.sin(turn)],
+          [dx, dy] = [c.x - X, c.y - Y],
+          // a wheel's axis goes into the picture and it is hit on its rim; a rod lies along its own
+          wheel = comp?.type === "rwheel",
+          rod = form.kind === "rod" && !wheel,
+          [x, y] = [C * dx + S * dy, C * dy - S * dx],
+          along = !wheel && abs(C * c.nx + S * c.ny) > 0.71,
+          face = along ? (rod ? 2 : 0) : 1,
+          at = !shop || wheel ? [] : rod ? [y / form.size[0], undefined, x / form.size[2]] : [x / form.size[0], y / form.size[1]], // prettier-ignore
+          e = c.e ?? 0.5,
+          // what is joined to others is stilled by them as a table is: only a single piece flies freely
+          rest = B.tree?.bodies?.length > 1 ? 1 : A.lying(v, e, gOf());
+        LabSound.contact(`r${comp?.id}|${o.of?.id}${B === c.A}`, { one, other: STONE, mass: c.m, M, v, e, form, spot: A.spotAt(face, at), face, rest, spread: 0.3, T: air.T }, way(c.x, c.y)); // prettier-ignore
       };
       side(c.A, c.a, c.B);
       side(c.B, c.b, c.A);
@@ -229,7 +269,7 @@ const Sounds = (() => {
         key = stick?.of.props.mat ?? "steel",
         one = made(STUFF[key] ? key : "steel", [x, y]),
         M = max(1e-3, ((one.rho || 1000) * long * PI * d * d) / 4);
-      LabSound.contact(`f${i}`, { one, other: STONE, mass: M / 2, M, v, form: ROD(d / 2, long / 2), face: 0, spot: 3, held: 0.004, T: air.T }, way(x, y)); // prettier-ignore
+      LabSound.contact(`f${i}`, { one, other: STONE, mass: M / 2, M, v, form: ROD(d / 2, long / 2), face: 0, spot: 3, spread: 0, rest: B.sticks.length > 1 ? 1 : A.lying(v, 0, gOf()), T: air.T }, way(x, y)); // prettier-ignore
     }
   }
 

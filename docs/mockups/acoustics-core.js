@@ -533,9 +533,30 @@ const Acoustics = (() => {
    */
   const stilled = (f, size) => 6.908 / (0.076 * (1000 / f) ** 0.2 * (max(0.02, min(2, size)) / 0.2) ** 0.2); // prettier-ignore
   /**
+   * How much of the next tenth of a second a thing lies that has just landed at v: thrown up again it is in
+   * the air for 2ev/g and rings freely; what does not bounce lies at once, and without weight nothing does.
+   */
+  const lying = (v, e = 0.5, g = 9.81) => g / (g + 20 * max(0, e * v));
+  /**
+   * The spot (of SPOTS) nearest to where a side is hit. at: x, y, z over the half sizes, undefined where
+   * that is not known. Each tone is even or odd across the middle, so that both halves are alike.
+   */
+  function spotAt(face, at) {
+    const off = [at[(face + 1) % 3], at[(face + 2) % 3]].map((x) => (Number.isFinite(x) ? min(1, abs(x)) : null)); // prettier-ignore
+    let best = 1,
+      least = Infinity;
+    if (off[0] !== null || off[1] !== null)
+      SPOTS.forEach((s, i) => {
+        const d = off.reduce((a, x, k) => a + (x === null ? 0 : (x - abs(s[k])) ** 2), 0); // prettier-ignore
+        if (d < least) (least = d), (best = i);
+      });
+    return best;
+  }
+  /**
    * The tones of a body at how loud and how long each is heard. J: the push, N·s; spot: where it is hit;
    * face: 0, 1, 2 for a push along x, y, z; held: what is lost each radian to what holds it.
    * rest: how much of the time it lies on something: 1 set down, 0 hung on a thread.
+   * spread: 0 struck at one point, 1 all over its face; a broad landing leaves no tone out or alone.
    * rough: no surface is smooth, so part of the push comes in ten times shorter jolts; more of it where
    * the stuff is hard. 0.06 brings the balance of metal and glass near that of recorded blows.
    * p: pressure at 1 m, Pa: ρ₀c·a·v·x²/(1+x²) with x = ka, what a body that shakes to and fro sends out.
@@ -551,6 +572,7 @@ const Acoustics = (() => {
       spot = 0,
       held = 0,
       rest = 0,
+      spread = 0,
       T = 293,
       rough = m.metal || (m.E > 4e10 && m.eta < 0.005) ? 0.06 : 0.03,
     }
@@ -563,10 +585,9 @@ const Acoustics = (() => {
       out = [];
     for (const { f, at } of body(form, m)) {
       if (f > 17000) break;
-      // what lands on something meets it at more places than one, so no single tone is left out or alone
       const here = at[face][spot % 4],
         all = at[face].reduce((s, x) => s + x * x, 0) / at[face].length,
-        way = rest > 0 ? sqrt(0.3 * here * here + 0.7 * all) : here;
+        way = sqrt((1 - spread) * here ** 2 + spread * all);
       const v = ((J * way) / M) * hypot(woken(f, tau), rough / (1 + (f * tau) ** 2 / 100)), // prettier-ignore
         w = 2 * PI * f,
         x = (w * a) / c,
@@ -617,11 +638,21 @@ const Acoustics = (() => {
         spot = 0,
         held = 0,
         rest = 0,
+        spread = 0,
         T,
       } = o,
       form = o.form ?? { kind: "ball", size: [a, a, a] },
       { tau, energy, J, p: knock, grit } = blow(o),
-      ring = ringing(form, one, M, { J, tau, face, spot, held, rest, T }),
+      ring = ringing(form, one, M, {
+        J,
+        tau,
+        face,
+        spot,
+        held,
+        rest,
+        spread,
+        T,
+      }),
       all = knock + ring.reduce((s, r) => s + r.p, 0);
     return {
       tau,
@@ -839,6 +870,6 @@ const Acoustics = (() => {
   const push = (joules, r) =>
     1.2e-3 * (joules / 4.184e6) ** (1 / 6) * sqrt(max(0.1, r));
 
-  return { AIR, FEW, stuff, word, ritz, body, ready, volumeOf, touching, woken, ringing, blow, hit, loud, level, speed, path, through, firing, motor, rub, wind, water, liquid, bubble, angleOf, stilled, entry, splash, thunder, push, cube: (V) => cbrt((3 * V) / (4 * PI)) }; // prettier-ignore
+  return { AIR, FEW, stuff, word, ritz, body, ready, volumeOf, touching, woken, ringing, blow, hit, loud, level, speed, path, through, firing, motor, rub, wind, water, liquid, bubble, angleOf, stilled, lying, spotAt, entry, splash, thunder, push, cube: (V) => cbrt((3 * V) / (4 * PI)) }; // prettier-ignore
 })();
 if (typeof module !== "undefined") module.exports = Acoustics;

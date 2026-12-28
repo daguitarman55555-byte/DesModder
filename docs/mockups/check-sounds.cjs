@@ -203,6 +203,29 @@ const tap = (clock) => {
     }`);
     is("a ball of each stuff says what it is", tones.steel?.name === "Carbon steel" && tones.glass && tones.oak && tones.rubber && tones.rubber.tau > 5 * tones.steel.tau && tones.oak.die < tones.steel.die && tones.steel.die < 0.1, tones); // prettier-ignore
     is("it comes down at √(2gh)", Math.abs(tones.steel?.v / Math.sqrt(2 * 9.81 * 1.05) - 1) < 0.02, tones.steel?.v); // prettier-ignore
+    // where a thing is struck is heard, and what else fell before is not
+    const where = await sheet(`async (wait) => {
+      const drop = ${drop}, old = LabSound.contact, out = {}; let log = [];
+      LabSound.contact = (key, o, ...more) => { log.push(o); return old(key, o, ...more); };
+      const on = async (x, before) => {
+        clearAll(); addPart("ground", { props: { y: 0 } });
+        const c = addPart("cart", { props: { w: 2 } }); weigh(c); state[c.id + ":x"] = { q: 0, w: 0 };
+        if (before) drop("oak", 3.5, 0.5);
+        drop("steel", x, 2.2); rebuild(); playing = true; log = []; await wait(900);
+        const h = log.find((o) => o.form.kind !== "ball" && o.other.key === "steel");
+        return h && { spot: h.spot, face: h.face, spread: h.spread, rest: h.rest, all: log.length };
+      };
+      out.middle = await on(0); out.end = await on(0.9); out.again = await on(0, true);
+      clearAll(); addComp("rfloor", 0, 0); log = []; addComp("crate", 0, 1.5); rebuild(); playing = true; await wait(1300);
+      out.crate = log.map((h) => ({ spot: h.spot, face: h.face, rest: +h.rest.toFixed(2), v: +h.v.toFixed(1), one: h.one.key })).slice(0, 3); out.n = log.length;
+      // the same as it slides: its own corner, not a place on the sheet
+      clearAll(); addComp("rfloor", 0, 0); log = []; addComp("crate", -1, 0.6); rebuild(); playing = true; await wait(60);
+      const B = Robots.world.trees[0]?.bodies[0], at = []; const kept = Acoustics.spotAt; Acoustics.spotAt = (f, l) => { at.push(l.map((x) => x === undefined ? null : +x.toFixed(2))); return kept(f, l); };
+      const T = B?.tree; if (T) T.v[0] = 1.5; await wait(900); Acoustics.spotAt = kept; out.slid = { x: B && +(B.X + 1).toFixed(2), at: at.slice(0, 2) };
+      LabSound.contact = old; out.error = LabSound.state.error; return out;
+    }`);
+    is("a cart is struck where the ball falls, whatever fell before", where.middle && where.end && where.middle.spot !== where.end.spot && where.again?.spot === where.middle.spot && where.middle.rest === 1 && where.middle.spread === 0, where); // prettier-ignore
+    is("a loose box is heard as it lands, on its corner, and only then", where.crate?.[0]?.spot === 3 && where.crate[0].face === 1 && Math.abs(where.crate[0].v - Math.sqrt(2 * 9.81 * 1.35)) < 0.2 && where.crate[0].rest > 0.1 && where.crate[0].rest < 0.9 && where.n < 12 && !where.error && where.slid.x > 0.3 && where.slid.at.length === 2 && where.slid.at.every(([x, y]) => Math.abs(Math.abs(x) - 1) < 0.1 && y < -0.9 && y > -1.2), where); // prettier-ignore
     // a stone into a tub: the splash is of that ball, that liquid and that air
     const pond = await sheet(`async (wait, peak) => {
       const drop = ${drop}, out = [], old = LabSound.splash; let got = null;
