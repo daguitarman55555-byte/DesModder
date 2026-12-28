@@ -12,9 +12,14 @@
  * many the odd one ends early, which gives an empty place somewhere else its
  * new arrow.
  *
- * All of it is on the GPU: two float textures of arrows, one step a frame in
- * a fragment shader, and a third texture holding the count at each point.
+ * All of it is on the GPU: two float textures of arrows, stepped by a fragment
+ * shader, and a texture holding the count at each point. Having
+ * the GPU leave off drawing for a side job costs as much as drawing all the
+ * arrows, however small the job. So a step covers a tenth of a second and is
+ * worked out ahead of time, the arrows glide between the last step and the
+ * next, and the jobs a step takes are done in different frames.
  */
+import { Bake, ITEM_GLSL } from "./Bake";
 import { FlowRendererError } from "./FlowRenderer";
 import { linkProgram3D, uniformsOf, type Uniforms } from "./program3d";
 
@@ -31,13 +36,11 @@ const FADE_SECONDS = 0.5;
  */
 const ARROWS_PER_POINT = 1.15;
 
+/** The time one step covers, in seconds. */
+const STEP_SECONDS = 0.1;
+
 /** Well clear of the units a sampled field binds its texture to. */
 const UNIT = 8;
-
-const FULLSCREEN = `#version 300 es
-const vec2 P[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
-void main() { gl_Position = vec4(P[gl_VertexID], 0.0, 1.0); }
-`;
 
 const RANDOM = `
 uint vtMix(uint v) {
@@ -49,22 +52,34 @@ float vtRandom(uint a, uint b) { return float(vtMix(a ^ vtMix(b))) / 4294967295.
 `;
 
 /**
- * Reads arrow `gl_InstanceID` in the renderer's vertex shader: puts it in
- * `p` and returns how much of it shows, 0 for one that is not there.
+ * Reads arrow `id` in the renderer's shader, from the textures `bind` leaves
+ * bound: puts in `p` where it is, `between` 0 at the last step and 1 at the
+ * next, and returns how much of it shows, 0 for one that is not there.
  */
 export function streamReadGLSL(dimension: 2 | 3) {
+  const at = dimension === 2 ? "xy" : "xyz";
   return `
 uniform highp sampler2D u_streamPlace;
 uniform highp sampler2D u_streamLife;
-float vtStreamed(int id, out vec${dimension} p) {
+uniform highp sampler2D u_streamNextPlace;
+uniform highp sampler2D u_streamNextLife;
+float vtStreamed(int id, float between, out vec${dimension} p) {
   int w = textureSize(u_streamPlace, 0).x;
   ivec2 q = ivec2(id % w, id / w);
-  vec4 place = texelFetch(u_streamPlace, q, 0);
   vec4 life = texelFetch(u_streamLife, q, 0);
-  p = place.${dimension === 2 ? "xy" : "xyz"};
+  p = texelFetch(u_streamPlace, q, 0).${at};
+  if (life.x >= life.y) return 0.0;
+  vec4 next = texelFetch(u_streamNextLife, q, 0);
+  float span = life.y;
+  // The next step may have given its slot to a new arrow somewhere else.
+  if (next.x >= life.x) {
+    p = mix(p, texelFetch(u_streamNextPlace, q, 0).${at}, between);
+    span = next.y;
+  }
+  float age = life.x + between * ${STEP_SECONDS};
   // One that was there from the start does not appear: it is the still arrow.
-  float arriving = life.z > 0.5 ? 1.0 : smoothstep(0.0, ${FADE_SECONDS}, life.x);
-  return life.x >= life.y ? 0.0 : arriving * smoothstep(0.0, ${FADE_SECONDS}, life.y - life.x);
+  float arriving = life.z > 0.5 ? 1.0 : smoothstep(0.0, ${FADE_SECONDS}, age);
+  return arriving * smoothstep(0.0, ${FADE_SECONDS}, span - age);
 }
 `;
 }
@@ -97,11 +112,11 @@ uniform highp sampler2D u_streamCount;
 uniform int u_points;
 uniform int u_init;
 uniform int u_frame;
-uniform float u_dt;
 uniform float u_travel;
 uniform float u_streamScale;
 layout(location = 0) out vec4 o_place;
 layout(location = 1) out vec4 o_life;
+${ITEM_GLSL}
 ${glsl}
 ${RANDOM}
 /**
@@ -120,8 +135,7 @@ ${vec} vtGo(${vec} p) {
   return w / l * vtUnit() * (0.35 + 0.65 * (1.0 - exp(-s))) * min(50.0 * s, 1.0);
 }
 void main() {
-  ivec2 q = ivec2(gl_FragCoord.xy);
-  int id = q.y * textureSize(u_streamPlace, 0).x + q.x;
+  int id = vtItem();
   float chance = vtRandom(uint(id), uint(u_frame));
   float span = mix(${SHORTEST_LIFE.toFixed(1)}, ${LONGEST_LIFE.toFixed(1)}, vtRandom(uint(id) ^ 0x9e3779b9u, uint(u_frame)));
   ${vec} p = ${vec}(0.0);
@@ -131,25 +145,26 @@ void main() {
     o_life = vec4(0.0, real ? span : -1.0, 1.0, 0.0);
     return;
   }
-  vec4 place = texelFetch(u_streamPlace, q, 0);
-  vec4 life = texelFetch(u_streamLife, q, 0);
+  vec4 place = texelFetch(u_streamPlace, ivec2(gl_FragCoord.xy), 0);
+  vec4 life = texelFetch(u_streamLife, ivec2(gl_FragCoord.xy), 0);
   if (life.x >= life.y) {
-    // Not there: look at one sample point a frame, a different one for every
-    // arrow so no two take the same, and appear if it is empty.
-    int at = (id + int(vtMix(uint(u_frame)) % uint(u_points))) % u_points;
+    // Not there: look at a few sample points, different ones for every arrow
+    // so no two take the same, and appear at the first that is empty.
+    o_place = place;
+    o_life = life;
     int w = textureSize(u_streamCount, 0).x;
-    bool empty = texelFetch(u_streamCount, ivec2(at % w, at / w), 0).r < 0.5;
-    if (id < 2 * u_points && empty && vtPoint(at, p)) {
-      o_place = vec4(p, ${dimension === 2 ? "0.0, " : ""}float(at));
-      o_life = vec4(0.0, span, 0.0, 0.0);
-    } else {
-      o_place = place;
-      o_life = life;
+    for (int k = 0; k < 3; k++) {
+      int at = (id + int(vtMix(uint(u_frame + k * 7919)) % uint(u_points))) % u_points;
+      if (texelFetch(u_streamCount, ivec2(at % w, at / w), 0).r < 0.5 && vtPoint(at, p)) {
+        o_place = vec4(p, ${dimension === 2 ? "0.0, " : ""}float(at));
+        o_life = vec4(0.0, span, 0.0, 0.0);
+        return;
+      }
     }
     return;
   }
   p = place.${xyz};
-  life.x += u_dt;
+  life.x += ${STEP_SECONDS};
   // Still for a moment, then off, gathering speed.
   float h = u_travel * smoothstep(0.3, 1.3, life.x);
   ${vec} k = vtGo(p);
@@ -169,7 +184,7 @@ void main() {
   // Before its five seconds are up only a real heap ends one early; after
   // them, the ones in company go first.
   float room = life.x < ${SHORTEST_LIFE.toFixed(1)} ? 4.0 : 2.0;
-  if (ended || vtGone(p) || (life.x > 1.0 && chance < 1.2 * u_dt * (crowd - room)))
+  if (ended || vtGone(p) || (life.x > 1.0 && chance < 1.2 * ${STEP_SECONDS} * (crowd - room)))
     life.y = min(life.y, life.x + ${FADE_SECONDS});
   o_place = vec4(p, ${dimension === 2 ? "0.0, " : ""}place.w);
   o_life = life;
@@ -206,20 +221,46 @@ out vec4 outColor;
 void main() { outColor = vec4(1.0); }
 `;
 
+/** What the caller knows of a frame. */
+interface StreamFrame {
+  points: number;
+  /** Between sample points, in the places' units. */
+  spacing: number;
+  speed: number;
+  scale: number;
+  /** Any clock that only runs forwards. */
+  seconds: number;
+  /** Gives a program what the places' GLSL reads. */
+  upload: (u: Uniforms) => void;
+  /**
+   * For what the caller works out for each step: called in a frame of its own
+   * with the step after the last, to `bind` and work out before its turn.
+   */
+  ahead?: (at: number) => void;
+}
+
+/** The last step, the next, and room for the one after it. */
+const SHEETS = 3;
+
 export class ArrowStream {
-  private readonly update: { program: WebGLProgram; uniforms: Uniforms };
-  private readonly tally: { program: WebGLProgram; uniforms: Uniforms };
+  private readonly states: Bake;
+  private readonly tally: WebGLProgram;
+  private readonly tallyUniforms: Uniforms;
   private readonly framebuffer: WebGLFramebuffer;
-  private states: { place: WebGLTexture; life: WebGLTexture }[] = [];
   private count?: WebGLTexture;
   private countSize: [number, number] = [1, 1];
-  private stateSize: [number, number] = [1, 1];
   private points = 0;
-  private read = 0;
+  /** Which sheet is the last step. */
+  private at = 0;
+  /** What is still to do for the step after the next. */
+  private todo: ((now: StreamFrame) => void)[] = [];
+  private elapsed = 0;
   private frame = 0;
-  private last?: number;
+  private last = 0;
   /** Arrows there is room for; not all are there at any moment. */
   arrows = 0;
+  /** Steps gone by, to know one from another. */
+  steps = 0;
 
   constructor(
     private readonly gl: WebGL2RenderingContext,
@@ -229,179 +270,150 @@ export class ArrowStream {
       throw new FlowRendererError(
         "Moving arrows need float render targets, which this browser does not offer. Still arrows work."
       );
-    const build = (vertex: string, fragment: string) => {
-      const program = linkProgram3D(gl, vertex, fragment);
-      return { program, uniforms: uniformsOf(gl, program) };
-    };
-    this.update = build(FULLSCREEN, update(places));
-    this.tally = build(countVertex(places), COUNT_FRAGMENT);
+    this.states = new Bake(gl, update(places), 2, SHEETS);
+    this.tally = linkProgram3D(gl, countVertex(places), COUNT_FRAGMENT);
+    this.tallyUniforms = uniformsOf(gl, this.tally);
     this.framebuffer = gl.createFramebuffer();
   }
 
+  /** How far the arrows are from the last step to the next, 0 to 1. */
+  get between() {
+    return Math.min(1, this.elapsed / STEP_SECONDS);
+  }
+
   /**
-   * One frame's step. The caller has a vertex array bound, and sets its own
-   * viewport, blending and textures afterwards.
-   *
-   * `spacing` is between sample points, in the places' units; `seconds` any
-   * clock that only runs forwards; `upload` gives a program what the places'
-   * GLSL reads.
+   * One frame. Needs a vertex array without attributes bound; the caller sets
+   * its own viewport and blending afterwards.
    */
-  step(now: {
-    points: number;
-    spacing: number;
-    speed: number;
-    scale: number;
-    seconds: number;
-    upload: (u: Uniforms) => void;
-  }) {
-    const { gl } = this;
+  step(now: StreamFrame) {
     const starting = now.points !== this.points;
-    if (starting) this.resize(now.points);
-    // Capped: back from a hidden tab, they go on from where they were.
-    const dt = Math.min(
-      0.05,
-      Math.max(0, now.seconds - (this.last ?? now.seconds))
-    );
+    if (starting) {
+      this.resize(now.points);
+      this.elapsed = 0;
+      // The still picture, and the first step from it.
+      this.advance(now, 2, 0, true);
+      this.countAt(now, 0);
+      this.advance(now, 0, 1, false);
+      this.plan();
+    } else {
+      // Capped: back from a hidden tab, they go on from where they were.
+      this.elapsed += Math.min(0.05, Math.max(0, now.seconds - this.last));
+    }
     this.last = now.seconds;
-    this.frame = (this.frame + 1) % 0x40000000;
-    gl.disable(gl.DEPTH_TEST);
-    gl.disable(gl.BLEND);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
-
-    if (!starting) this.tallyPlaces(now.upload);
-
-    const { program, uniforms: u } = this.update;
-    const write = 1 - this.read;
-    gl.framebufferTexture2D(
-      gl.FRAMEBUFFER,
-      gl.COLOR_ATTACHMENT0,
-      gl.TEXTURE_2D,
-      this.states[write].place,
-      0
-    );
-    gl.framebufferTexture2D(
-      gl.FRAMEBUFFER,
-      gl.COLOR_ATTACHMENT1,
-      gl.TEXTURE_2D,
-      this.states[write].life,
-      0
-    );
-    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
-    gl.viewport(0, 0, ...this.stateSize);
-    gl.useProgram(program);
-    now.upload(u);
-    this.bind(u);
-    gl.activeTexture(gl.TEXTURE0 + UNIT + 2);
-    gl.bindTexture(gl.TEXTURE_2D, starting ? null : this.count!);
-    gl.uniform1i(u.u_streamCount, UNIT + 2);
-    gl.uniform1i(u.u_points, now.points);
-    gl.uniform1i(u.u_init, starting ? 1 : 0);
-    gl.uniform1i(u.u_frame, this.frame);
-    gl.uniform1f(u.u_dt, dt);
-    gl.uniform1f(
-      u.u_travel,
-      dt * now.speed * SPACINGS_PER_SECOND * now.spacing
-    );
-    gl.uniform1f(u.u_streamScale, now.scale);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-    this.read = write;
-    gl.framebufferTexture2D(
-      gl.FRAMEBUFFER,
-      gl.COLOR_ATTACHMENT1,
-      gl.TEXTURE_2D,
-      null,
-      0
-    );
-    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.activeTexture(gl.TEXTURE0);
+    if (this.elapsed >= STEP_SECONDS) {
+      // Late, in a slow picture: whatever is left of it now.
+      while (this.todo.length > 0) this.todo.shift()!(now);
+      this.elapsed -= STEP_SECONDS;
+      this.at = (this.at + 1) % SHEETS;
+      this.steps++;
+      this.plan();
+    } else if (!starting) this.todo.shift()?.(now);
   }
 
-  /** Binds the arrows as they are now, for `streamReadGLSL`. */
-  bind(u: Uniforms) {
+  /** Lines up the jobs for the step after the next, one to a frame. */
+  private plan() {
+    const next = (this.at + 1) % SHEETS;
+    const after = (this.at + 2) % SHEETS;
+    this.todo = [
+      (now) => this.countAt(now, next),
+      (now) => this.advance(now, next, after, false),
+      (now) => now.ahead?.(next),
+    ];
+  }
+
+  /** Steps the arrows of one sheet into another. */
+  private advance(
+    now: StreamFrame,
+    from: number,
+    into: number,
+    starting: boolean
+  ) {
     const { gl } = this;
-    const { place, life } = this.states[this.read];
-    gl.activeTexture(gl.TEXTURE0 + UNIT);
-    gl.bindTexture(gl.TEXTURE_2D, place);
-    gl.uniform1i(u.u_streamPlace, UNIT);
-    gl.activeTexture(gl.TEXTURE0 + UNIT + 1);
-    gl.bindTexture(gl.TEXTURE_2D, life);
-    gl.uniform1i(u.u_streamLife, UNIT + 1);
-    gl.activeTexture(gl.TEXTURE0);
+    this.frame = (this.frame + 1) % 0x3fffffff;
+    const upload = (u: Uniforms) => {
+      now.upload(u);
+      this.states.bind(from, UNIT);
+      gl.uniform1i(u.u_streamPlace, UNIT);
+      gl.uniform1i(u.u_streamLife, UNIT + 1);
+      gl.activeTexture(gl.TEXTURE0 + UNIT + 2);
+      gl.bindTexture(gl.TEXTURE_2D, this.count!);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.uniform1i(u.u_streamCount, UNIT + 2);
+      gl.uniform1i(u.u_points, now.points);
+      gl.uniform1i(u.u_init, starting ? 1 : 0);
+      gl.uniform1i(u.u_frame, this.frame);
+      gl.uniform1f(
+        u.u_travel,
+        STEP_SECONDS * now.speed * SPACINGS_PER_SECOND * now.spacing
+      );
+      gl.uniform1f(u.u_streamScale, now.scale);
+    };
+    this.states.run(this.arrows, String(this.frame), upload, into);
   }
 
-  /** Starts again from the still picture. */
-  restart() {
-    this.points = 0;
+  /** Binds step `at` and the one after it, for `streamReadGLSL`. */
+  bind(u: Uniforms, at = this.at) {
+    const { gl } = this;
+    this.states.bind(at, UNIT);
+    this.states.bind((at + 1) % SHEETS, UNIT + 2);
+    gl.uniform1i(u.u_streamPlace, UNIT);
+    gl.uniform1i(u.u_streamLife, UNIT + 1);
+    gl.uniform1i(u.u_streamNextPlace, UNIT + 2);
+    gl.uniform1i(u.u_streamNextLife, UNIT + 3);
   }
 
   /** How many arrows are round each sample point, each arrow adding one. */
-  private tallyPlaces(upload: (u: Uniforms) => void) {
-    const { gl } = this;
-    const { program, uniforms: u } = this.tally;
-    gl.framebufferTexture2D(
-      gl.FRAMEBUFFER,
-      gl.COLOR_ATTACHMENT0,
-      gl.TEXTURE_2D,
-      this.count!,
-      0
-    );
+  private countAt({ upload }: StreamFrame, of: number) {
+    const { gl, tallyUniforms: u } = this;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
     gl.viewport(0, 0, ...this.countSize);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.useProgram(program);
+    gl.useProgram(this.tally);
     upload(u);
-    this.bind(u);
+    this.states.bind(of, UNIT);
+    gl.uniform1i(u.u_streamPlace, UNIT);
+    gl.uniform1i(u.u_streamLife, UNIT + 1);
     gl.uniform2i(u.u_countSize, ...this.countSize);
+    gl.disable(gl.DEPTH_TEST);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE);
     gl.drawArrays(gl.POINTS, 0, this.arrows);
     gl.disable(gl.BLEND);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
   private resize(points: number) {
     const { gl } = this;
-    this.deleteTextures();
-    const square = (n: number): [number, number] => {
-      const w = Math.max(1, Math.ceil(Math.sqrt(n)));
-      return [w, Math.max(1, Math.ceil(n / w))];
-    };
-    const make = (format: number, [w, h]: [number, number]) => {
-      const t = gl.createTexture();
-      gl.activeTexture(gl.TEXTURE0 + UNIT);
-      gl.bindTexture(gl.TEXTURE_2D, t);
-      gl.texStorage2D(gl.TEXTURE_2D, 1, format, w, h);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-      return t;
-    };
-    this.points = points;
-    this.stateSize = square(Math.ceil(points * ARROWS_PER_POINT));
-    this.arrows = this.stateSize[0] * this.stateSize[1];
-    this.countSize = square(points);
-    this.states = [0, 1].map(() => ({
-      place: make(gl.RGBA32F, this.stateSize),
-      life: make(gl.RGBA32F, this.stateSize),
-    }));
-    this.count = make(gl.R16F, this.countSize);
-    this.read = 0;
-  }
-
-  private deleteTextures() {
-    const { gl } = this;
-    for (const { place, life } of this.states) {
-      gl.deleteTexture(place);
-      gl.deleteTexture(life);
-    }
-    this.states = [];
     if (this.count !== undefined) gl.deleteTexture(this.count);
-    this.count = undefined;
+    this.points = points;
+    this.arrows = Math.ceil(points * ARROWS_PER_POINT);
+    const w = Math.max(1, Math.ceil(Math.sqrt(points)));
+    this.countSize = [w, Math.max(1, Math.ceil(points / w))];
+    this.count = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.count);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R16F, ...this.countSize);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
+    gl.framebufferTexture2D(
+      gl.FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT0,
+      gl.TEXTURE_2D,
+      this.count,
+      0
+    );
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.at = 0;
+    this.todo = [];
   }
 
   dispose() {
-    this.deleteTextures();
-    this.gl.deleteProgram(this.update.program);
-    this.gl.deleteProgram(this.tally.program);
-    this.gl.deleteFramebuffer(this.framebuffer);
+    const { gl } = this;
+    this.states.dispose();
+    if (this.count !== undefined) gl.deleteTexture(this.count);
+    gl.deleteProgram(this.tally);
+    gl.deleteFramebuffer(this.framebuffer);
   }
 }

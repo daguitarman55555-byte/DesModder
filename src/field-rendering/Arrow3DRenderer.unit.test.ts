@@ -6,6 +6,7 @@ import {
   boxScale3D,
   boxScreenSize,
   DEFAULT_ARROW_3D_OPTIONS,
+  arrowIndices3D,
   verticesPerArrow3D,
 } from "./Arrow3DRenderer";
 import type { Camera3D } from "./camera3d";
@@ -56,7 +57,16 @@ describe("Auto rules for 3D arrows", () => {
   test("each shape's vertex cost", () => {
     expect(verticesPerArrow3D("lines")).toBe(6);
     expect(verticesPerArrow3D("flat")).toBe(9);
-    expect(verticesPerArrow3D("solid")).toBe(150);
+    expect(verticesPerArrow3D("solid")).toBe(72);
+  });
+
+  test("corners that are the same are shared, and all are real ones", () => {
+    for (const shape of ["lines", "flat", "solid"] as const) {
+      const indices = [...arrowIndices3D(shape)];
+      expect(indices).toHaveLength(verticesPerArrow3D(shape));
+      expect(Math.max(...indices)).toBeLessThan(verticesPerArrow3D(shape));
+    }
+    expect(new Set(arrowIndices3D("solid")).size).toBeLessThan(40);
   });
 
   test("the box rule is a third of the mean width, as 2D's is of the view", () => {

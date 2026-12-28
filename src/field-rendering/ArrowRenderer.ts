@@ -441,7 +441,10 @@ export class ArrowRenderer {
       options.domain.yMax
     );
     gl.uniform1i(uniforms.u_streaming, stream === undefined ? 0 : 1);
-    if (stream !== undefined) stream.bind(uniforms);
+    if (stream !== undefined) {
+      gl.uniform1f(uniforms.u_between, stream.between);
+      stream.bind(uniforms);
+    }
     gl.uniform1i(uniforms.u_lengthMode, LENGTH_MODE_INDEX[options.lengthMode]);
     gl.uniform1f(uniforms.u_targetLength, options.targetLength);
     gl.uniform1f(uniforms.u_scale, options.scale);
@@ -651,6 +654,7 @@ out vec4 v_color;
 
 ${fieldFunctions(field)}
 uniform int u_streaming;
+uniform float u_between;
 ${streamReadGLSL(2)}
 ${PALETTE_GLSL}
 
@@ -722,7 +726,7 @@ void main() {
   vec2 base = u_domain.xy + vec2(float(column), float(row)) * step;
 
   float present = 1.0;
-  if (u_streaming == 1) present = vtStreamed(gl_InstanceID, base);
+  if (u_streaming == 1) present = vtStreamed(gl_InstanceID, u_between, base);
 
   vec2 v = vtField(base);
   float magnitude = length(v);

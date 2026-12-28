@@ -301,6 +301,8 @@ export class FlowRenderer {
   private alongStale = true;
   /** A step's fade the kept trails are still owed; see `frame`. */
   private fadeOwed = false;
+  /** Whether the trails have sixteen bits a channel; see `faint`. */
+  private trailsFine = false;
   private trailWidth = 0;
   private trailHeight = 0;
 
@@ -493,6 +495,8 @@ export class FlowRenderer {
     this.setParticleCount(
       options.particleCount * (1 + 2 * (options.margin ?? 0)) ** 2
     );
+    if (this.trailBack !== undefined && this.faint !== this.trailsFine)
+      this.reallocateTrails(true);
   }
 
   /**
@@ -530,6 +534,21 @@ export class FlowRenderer {
     return true;
   }
 
+  /**
+   * Whether the marks are too faint for trails of eight bits a channel, as
+   * those of a great many particles are: a mark is then a few parts in 255,
+   * and rounding would add up. The rest are written at twice the speed, and
+   * fade to nothing all the same (`FADE_FRAGMENT_SHADER`).
+   */
+  private get faint() {
+    const { options } = this;
+    return (
+      options.opacity *
+        (linesOnly(options) ? lineInk(options.particleCount) : 1) <
+      0.15
+    );
+  }
+
   /** New trail textures, with what the old ones showed drawn in if `keep`. */
   private reallocateTrails(keep: boolean) {
     // Between frames the newest trail is the back texture (the swap at the
@@ -555,6 +574,7 @@ export class FlowRenderer {
     gl.bindTexture(gl.TEXTURE_2D, from);
     gl.uniform1i(program.uniforms.u_screen, 0);
     gl.uniform1f(program.uniforms.u_fade, 1);
+    gl.uniform1f(program.uniforms.u_roll, -1);
     for (const target of [this.trailFront!, this.trailBack!]) {
       this.bindTrailTarget(target);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
@@ -758,6 +778,10 @@ export class FlowRenderer {
     gl.bindTexture(gl.TEXTURE_2D, this.trailBack!);
     gl.uniform1i(program.uniforms.u_screen, 0);
     gl.uniform1f(program.uniforms.u_fade, fade);
+    gl.uniform1f(
+      program.uniforms.u_roll,
+      this.trailsFine ? -1 : this.frameSeed % 64
+    );
     this.bindTrailTarget(this.trailFront!);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -808,6 +832,11 @@ export class FlowRenderer {
         this.options.opacity *
         (lines ? lineInk(this.options.particleCount) : 1)
     );
+    gl.uniform2f(
+      program.uniforms.u_viewportPx,
+      this.trailWidth,
+      this.trailHeight
+    );
     gl.uniform1f(program.uniforms.u_glow, lines ? 0 : this.options.glow);
     gl.uniform1i(
       program.uniforms.u_colorMode,
@@ -849,7 +878,7 @@ export class FlowRenderer {
     // has already drawn: only where particles creep is there a dot to add.
     if (!lines || this.stepPixels < 2) {
       gl.uniform1i(program.uniforms.u_lineMode, 0);
-      gl.drawArrays(gl.POINTS, 0, this.particleCount);
+      gl.drawArrays(gl.TRIANGLES, 0, 3 * this.particleCount);
     }
     gl.disable(gl.BLEND);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -907,6 +936,11 @@ export class FlowRenderer {
       gl.clearColor(r * a, g * a, b * a, a);
     }
     gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.uniform2f(
+      program.uniforms.u_texel,
+      1 / this.trailWidth,
+      1 / this.trailHeight
+    );
     gl.drawArrays(gl.TRIANGLES, 0, 6);
     gl.disable(gl.BLEND);
   }
@@ -1006,6 +1040,7 @@ export class FlowRenderer {
 
   private allocateTrails() {
     const { gl } = this;
+    this.trailsFine = this.faint;
     if (this.trailFront !== undefined) gl.deleteTexture(this.trailFront);
     if (this.trailBack !== undefined) gl.deleteTexture(this.trailBack);
     this.trailFront = this.createTrailTexture(
@@ -1058,9 +1093,7 @@ export class FlowRenderer {
   private createTrailTexture(
     width: number,
     height: number,
-    // Sixteen bits a channel: eight cannot hold a faint mark, nor fade one
-    // smoothly to nothing.
-    format: number = this.gl.RGBA16F
+    format: number = this.trailsFine ? this.gl.RGBA16F : this.gl.RGBA8
   ) {
     const { gl } = this;
     const texture = gl.createTexture();
@@ -1181,10 +1214,19 @@ const FADE_FRAGMENT_SHADER = `#version 300 es
 precision highp float;
 uniform sampler2D u_screen;
 uniform float u_fade;
+/** Which picture this is, for a new roll in each; negative not to round. */
+uniform float u_roll;
 in vec2 v_uv;
 out vec4 outColor;
 void main() {
   outColor = texture(u_screen, v_uv) * u_fade;
+  if (u_roll < 0.0) return;
+  // Into eight bits, up or down by chance, as often as is right on average.
+  // Rounded to the nearest, a mark below ten parts in 255 would never fade.
+  // One roll for all four channels keeps colour and coverage in step.
+  vec2 q = gl_FragCoord.xy + 5.588238 * u_roll;
+  float roll = fract(52.9829189 * fract(dot(q, vec2(0.06711056, 0.00583715))));
+  outColor = floor(outColor * 255.0 + roll) / 255.0;
 }
 `;
 
@@ -1202,8 +1244,9 @@ uniform vec2 u_max;
 uniform float u_shadow;
 uniform float u_ringWidth;
 uniform vec3 u_ringColor;
-uniform sampler2D u_along;
 uniform float u_fade;
+uniform sampler2D u_along;
+uniform vec2 u_texel;
 in vec2 v_uv;
 out vec4 outColor;
 /**
@@ -1212,26 +1255,26 @@ out vec4 outColor;
  * A line is drawn as a staircase of pixels, and a trail as a string of dots.
  * Every trail runs along the flow, so averaging a few pixels that way joins
  * both into smooth lines without blurring one line into the next, for the
- * same small cost however many particles there are.
+ * same small cost however many particles there are. Taking away a little of
+ * what lies to either side then lifts each strand off its neighbours.
+ *
+ * Six reads, the four along the flow each between two pixels, so that they
+ * cover what seven did. With only two of them the lines come out dotted.
  */
 vec4 vtAlong() {
-  vec4 here = texture(u_screen, v_uv);
   vec2 way = texture(u_along, v_uv).xy;
   float far = length(way);
   // Where neighbours disagree, at a sink or a centre, there is no one way.
-  if (far < 0.5) return here;
-  vec2 px = 1.0 / vec2(textureSize(u_screen, 0));
-  way = way / far * px;
-  vec4 line = 0.22 * here
-    + 0.19 * (texture(u_screen, v_uv + way) + texture(u_screen, v_uv - way))
-    + 0.13 * (texture(u_screen, v_uv + 2.0 * way) + texture(u_screen, v_uv - 2.0 * way))
-    + 0.07 * (texture(u_screen, v_uv + 3.0 * way) + texture(u_screen, v_uv - 3.0 * way));
-  vec2 side = 1.5 * vec2(-way.y / px.y * px.x, way.x / px.x * px.y);
-  vec4 beside = 0.5 * (texture(u_screen, v_uv + side) + texture(u_screen, v_uv - side));
-  vec4 c = max(line + 0.35 * (line - beside), 0.0);
-  c.a = min(c.a, 1.0);
-  c.rgb = min(c.rgb, c.a);
-  return c;
+  if (far < 0.5) return texture(u_screen, v_uv);
+  way /= far;
+  vec2 on = way * u_texel;
+  vec2 side = 1.5 * vec2(-way.y, way.x) * u_texel;
+  vec4 line = 0.31 * (texture(u_screen, v_uv + 0.65 * on) + texture(u_screen, v_uv - 0.65 * on))
+    + 0.19 * (texture(u_screen, v_uv + 2.35 * on) + texture(u_screen, v_uv - 2.35 * on));
+  vec4 beside = texture(u_screen, v_uv + side) + texture(u_screen, v_uv - side);
+  vec4 c = 1.4 * line - 0.2 * beside;
+  c.a = clamp(c.a, 0.0, 1.0);
+  return vec4(clamp(c.rgb, 0.0, c.a), c.a);
 }
 void main() {
   outColor = u_fade * vtAlong();
@@ -1448,13 +1491,18 @@ out vec4 v_color;
 // program will not link.
 out float v_line;
 uniform int u_previousColored;
+uniform vec2 u_viewportPx;
+// From the middle of a dot, 1 at its edge.
+out vec2 v_at;
+const vec2 ROUND[3] = vec2[3](vec2(0.0, 2.0), vec2(-1.7320508, -1.0), vec2(1.7320508, -1.0));
 
 ${PALETTE_GLSL}
 
 void main() {
-  // Points: one vertex a particle, by its index. Lines: two, by vertex id,
-  // the even one where the particle was a step ago.
-  int index = u_lineMode == 1 ? gl_VertexID / 2 : gl_VertexID;
+  // Dots: a triangle round each, which a GPU draws faster than the points it
+  // would make two of. Lines: two vertices, the even one where the particle
+  // was a step ago.
+  int index = gl_VertexID / (u_lineMode == 1 ? 2 : 3);
   ivec2 texel = ivec2(index % u_resolution, index / u_resolution);
   vec4 state = texelFetch(u_particles, texel, 0);
   if (u_lineMode == 1 && gl_VertexID % 2 == 0) {
@@ -1474,7 +1522,10 @@ void main() {
   // The sprite grows so the halo has somewhere to go. The core keeps its own
   // size by shrinking in sprite coordinates, so raising the glow softens a
   // particle without also making it look bigger.
-  gl_PointSize = u_pointSize * (1.0 + ${glslFloat(GLOW_SPREAD)} * u_glow);
+  if (u_lineMode == 0) {
+    v_at = ROUND[gl_VertexID % 3];
+    gl_Position.xy += v_at * u_pointSize * (1.0 + ${glslFloat(GLOW_SPREAD)} * u_glow) / u_viewportPx;
+  }
 
   // vtPalette adjusts its own stops; the other two branches are colours that
   // never went through a ramp, so they are adjusted here.
@@ -1511,6 +1562,7 @@ const DRAW_FRAGMENT_SHADER = `#version 300 es
 precision highp float;
 in vec4 v_color;
 in float v_line;
+in vec2 v_at;
 uniform float u_glow;
 out vec4 outColor;
 void main() {
@@ -1519,7 +1571,8 @@ void main() {
     return;
   }
   // Distance from the sprite's centre, 0 at the middle and 1 at its edge.
-  float d = length(gl_PointCoord - vec2(0.5)) * 2.0;
+  float d = length(v_at);
+  if (d > 1.0) discard;
   float spread = 1.0 + ${glslFloat(GLOW_SPREAD)} * u_glow;
   // The core is the particle as it has always been drawn, kept the same size
   // on screen while the sprite around it grows.

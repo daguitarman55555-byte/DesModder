@@ -22,7 +22,9 @@ export interface FakeGL {
     createTexture: number;
     deleteTexture: number;
     pointsDrawn: number;
-    /** Instances asked for by `drawArraysInstanced`, which is one per arrow. */
+    /** How many vertices each draw of plain triangles asked for. */
+    triangleRuns: number[];
+    /** Instances asked for by the instanced draws, which is one per arrow. */
     instancesDrawn: number;
     linkProgram: number;
     viewports: number[][];
@@ -41,6 +43,7 @@ export function fakeGL(): FakeGL {
     createTexture: 0,
     deleteTexture: 0,
     pointsDrawn: 0,
+    triangleRuns: [] as number[],
     instancesDrawn: 0,
     linkProgram: 0,
     viewports: [] as number[][],
@@ -49,6 +52,7 @@ export function fakeGL(): FakeGL {
   let nextConstant = 1000;
   const constants = new Map<string, number>();
   const POINTS = 100;
+  const TRIANGLES = 101;
   const noop = () => {};
 
   const methods: Record<string, (...args: any[]) => any> = {
@@ -76,6 +80,7 @@ export function fakeGL(): FakeGL {
     viewport: (...box: number[]) => counts.viewports.push(box),
     drawArrays: (mode: number, _first: number, count: number) => {
       if (mode === POINTS) counts.pointsDrawn += count;
+      if (mode === TRIANGLES) counts.triangleRuns.push(count);
     },
     drawArraysInstanced: (
       _mode: number,
@@ -87,6 +92,16 @@ export function fakeGL(): FakeGL {
     },
   };
 
+  methods.drawElementsInstanced = (
+    _mode: number,
+    _count: number,
+    _type: number,
+    _offset: number,
+    instances: number
+  ) => {
+    counts.instancesDrawn += instances;
+  };
+
   const context: FakeGL = { counts };
   return new Proxy(context, {
     get(target, property) {
@@ -96,9 +111,10 @@ export function fakeGL(): FakeGL {
       // GL constants are the SHOUTING names; anything else is a method whose
       // return value the renderer does not look at, so a no-op will do.
       if (!/^[A-Z0-9_]+$/.test(property)) return noop;
-      // POINTS has to keep the value drawArrays is checked against; every other
+      // These have to keep the values drawArrays is checked against; every other
       // name only needs to be distinct.
       if (property === "POINTS") return POINTS;
+      if (property === "TRIANGLES") return TRIANGLES;
       if (!constants.has(property)) constants.set(property, ++nextConstant);
       return constants.get(property);
     },

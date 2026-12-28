@@ -2,6 +2,7 @@ import type { Camera3D } from "./camera3d";
 import type { Field3D } from "./field3d";
 import {
   autoFlowParticles3D,
+  boxRect,
   DEFAULT_FLOW_3D_OPTIONS,
   Flow3DRenderer,
   MAX_FLOW_PARTICLES_3D,
@@ -35,6 +36,26 @@ function advance(ms: number) {
 }
 
 afterEach(() => jest.restoreAllMocks());
+
+describe("the part of the picture the box is in", () => {
+  const small = { min: [-0.5, -0.5, -0.5], max: [0.5, 0.25, 0.5] } as const;
+
+  test("is measured from the bottom left, in the picture's own pixels", () => {
+    // Half the width, and three eighths of the height from a quarter up.
+    expect(boxRect(flat, small, 1600, 1200)).toEqual([396, 296, 808, 458]);
+  });
+
+  test("stops at the picture's edges", () => {
+    expect(boxRect(flat, box, 800, 600)).toEqual([0, 0, 800, 600]);
+  });
+
+  test("is all of it when the box reaches behind the camera", () => {
+    const behind = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -1, 0, 0, 0, 0];
+    expect(
+      boxRect({ ...flat, projection: behind }, box, 800, 600)
+    ).toBeUndefined();
+  });
+});
 
 describe("the 3D flow", () => {
   test("Auto fills the box by its size on screen, within bounds", () => {

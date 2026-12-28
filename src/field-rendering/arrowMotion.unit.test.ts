@@ -3,9 +3,9 @@ import { ArrowStream, streamReadGLSL } from "./arrowMotion";
 
 test("each renderer reads the stream in its own dimension", () => {
   expect(streamReadGLSL(2)).toContain("out vec2 p");
-  expect(streamReadGLSL(2)).toContain("place.xy;");
+  expect(streamReadGLSL(2)).toContain("0).xy;");
   expect(streamReadGLSL(3)).toContain("out vec3 p");
-  expect(streamReadGLSL(3)).toContain("place.xyz;");
+  expect(streamReadGLSL(3)).toContain("0).xyz;");
 });
 
 test("without float targets it says that still arrows work", () => {

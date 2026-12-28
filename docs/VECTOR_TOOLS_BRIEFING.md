@@ -220,24 +220,32 @@ more; the 2D flow still does.
 - **`Overlay3D`** lays one canvas straight after `grapher3d.webglCanvas` and
   draws inside Desmos's `onRedraw3dResults`, from the camera in that call's
   argument (§5.5). One overlay, one WebGL context, whatever the look.
-- **`Arrow3DRenderer`**: the 2D model (field in the vertex shader, glyph from
-  `gl_VertexID`/`gl_InstanceID`, one draw call), with tips placed in math
-  coordinates so they land on `start + F` in any box and bodies built in
-  camera space so they stay round. Shaded 3D glyphs up to 3,000 arrows, flat
-  past that, by Auto.
+- **`Bake`** (2026-12-28): what the field gives each arrow or cloud point,
+  worked out once by a fragment shader, a pixel each, and kept until something
+  it depends on changes. A turn of the view then reads it back rather than
+  working the field out again at every corner of every arrow.
+- **`Arrow3DRenderer`**: one instanced draw call of shared corners, reading
+  the bake; a solid shaft is one strip facing the camera, lit as the cylinder
+  it stands for. Tips are placed in math coordinates so they land on
+  `start + F` in any box, and bodies built in camera space so they stay round.
+  Shaded 3D glyphs up to 3,000 arrows, flat past that, by Auto.
 - **`Volume3DRenderer`**: streamlines traced on the GPU into a history
   texture array (RK4, unit speed in box units, every other line backwards),
   kept until the field, box, settings or a slider change, and optionally
   animated with 3dstreamlines' moving lit stretch, drawn as lit ribbons of
   only that stretch; and the glow cloud, points kept with a probability
-  rising with |F|, by strength or by direction. A smoke version of the cloud
+  rising with |F|, by strength or by direction, those not kept dropped from
+  the draw once the GPU has handed the list back. Neither look multisamples:
+  ribbons and dots soften their own edges. A smoke version of the cloud
   was built and taken out again (2026-12-28): Rafael prefers the dots.
 - **`ArrowStream`** (2D and 3D): "Move along the flow". The arrows start as
   the still picture, then each follows the field for five to ten seconds. One
   whose time is up goes to a sample point with no arrow near it and starts
-  from there. A frame is one step of two float textures and a count of the
-  arrows round each point, which also ends the odd arrow where they heap up
-  (a sink). Off by default; only the live arrows.
+  from there. A step covers a tenth of a second and is worked out ahead: two
+  float textures and a count of the arrows round each point, which also ends
+  the odd arrow where they heap up (a sink). The frames between glide from one
+  step to the next, and its jobs are spread over them, because leaving the
+  canvas for any side job costs a GPU as much as drawing all the arrows. Off by default; only the live arrows.
 - **`FieldScale3D`**: the colour scale's Auto rule is the field's median |F|
   ÷ ln 2, read back from the GPU's own evaluation. The 2D rule (a third of
   the width) left 97% of a point charge's arrows in the first tenth of the

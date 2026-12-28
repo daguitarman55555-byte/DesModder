@@ -272,6 +272,39 @@ function boxDiagonalPx(camera: Camera3D, box: Box3D) {
   return Math.sqrt(6 * sum);
 }
 
+/** Pixels round the box a trail's edge, its smoothing or a jitter can reach. */
+const RECT_PAD = 4;
+
+/**
+ * The part of a `width` by `height` picture the box is in: x and y of its
+ * bottom left corner, then its size. Every trail is in the box, so a pass over
+ * the whole picture need only cover this. Undefined, for all of it, when part
+ * of the box is behind the camera.
+ */
+export function boxRect(
+  camera: Camera3D,
+  box: Box3D,
+  width: number,
+  height: number
+): [number, number, number, number] | undefined {
+  const clip = mathToClip(camera);
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (const x of [box.min[0], box.max[0]])
+    for (const y of [box.min[1], box.max[1]])
+      for (const z of [box.min[2], box.max[2]]) {
+        const at = projectToScreen(camera, x, y, z, clip);
+        if (at === undefined) return undefined;
+        xs.push((at.x / camera.width) * width);
+        ys.push((1 - at.y / camera.height) * height);
+      }
+  const left = clamp(Math.floor(Math.min(...xs)) - RECT_PAD, 0, width);
+  const right = clamp(Math.ceil(Math.max(...xs)) + RECT_PAD, 0, width);
+  const low = clamp(Math.floor(Math.min(...ys)) - RECT_PAD, 0, height);
+  const high = clamp(Math.ceil(Math.max(...ys)) + RECT_PAD, 0, height);
+  return [left, low, right - left, high - low];
+}
+
 export function autoFlowParticles3D(boxPx: number) {
   return clamp(Math.round(boxPx ** 2 / 30), 4_000, 40_000);
 }
@@ -804,8 +837,9 @@ uniform int u_density;
 uniform int u_soften;
 out vec4 outColor;
 void main() {
-  vec4 c = texelFetch(u_accum, ivec2(gl_FragCoord.xy), 0);
-  if (u_soften == 1) {
+  vec4 c;
+  if (u_soften == 0) c = texelFetch(u_accum, ivec2(gl_FragCoord.xy), 0);
+  else {
     // Lines drawn without multisampling are staircases, and overlapping ones a
     // checkerboard. Four readings between pixels are the 3x3 binomial filter,
     // which a checkerboard averages out of entirely; the line itself is kept
@@ -873,6 +907,8 @@ export class Flow3DRenderer implements Overlay3DRenderer {
     height: number;
   };
   private accumKey = "";
+  /** Where in the picture there can be trails; undefined for anywhere. */
+  private rect?: [number, number, number, number];
   private accumFrame = -1;
   /** Steps whose fade is still owed to the kept picture. */
   private fadeDebt = 0;
@@ -1299,7 +1335,7 @@ export class Flow3DRenderer implements Overlay3DRenderer {
     gl.enable(gl.BLEND);
     gl.blendColor(0, 0, 0, keep);
     gl.blendFunc(gl.ZERO, gl.CONSTANT_ALPHA);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    this.overTrails();
     this.accumBlend(dark);
   }
 
@@ -1326,7 +1362,18 @@ export class Flow3DRenderer implements Overlay3DRenderer {
     gl.activeTexture(gl.TEXTURE0);
     gl.enable(gl.BLEND);
     this.restoreTrailBlend(dark);
+    this.overTrails();
+  }
+
+  /** Draws over all of the picture that trails can be in. */
+  private overTrails() {
+    const { gl, rect } = this;
+    if (rect !== undefined) {
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(...rect);
+    }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (rect !== undefined) gl.disable(gl.SCISSOR_TEST);
   }
 
   private restoreTrailBlend(dark: boolean) {
@@ -1508,6 +1555,11 @@ export class Flow3DRenderer implements Overlay3DRenderer {
     const palette = paletteUniforms(o.palette);
     this.updateLUT(o);
     const hole = lensFrame(camera, mathToView, o, box);
+    // A black hole bends trails to anywhere.
+    this.rect =
+      hole === undefined
+        ? boxRect(camera, box, this.canvas.width, this.canvas.height)
+        : undefined;
     const cameraKey = JSON.stringify([mathToView, camera.projection]);
     if (this.cameraKey !== "" && this.cameraKey !== cameraKey)
       this.turnedAt = this.frame;

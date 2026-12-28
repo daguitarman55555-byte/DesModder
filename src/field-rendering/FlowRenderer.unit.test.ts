@@ -100,9 +100,10 @@ describe("Vector Tools flow renderer allocation", () => {
 
     for (const count of [500, 1_000, 16_000, 120_000, 400_000, 2_000]) {
       renderer.setOptions(optionsWithCount(count));
-      gl.counts.pointsDrawn = 0;
+      gl.counts.triangleRuns = [];
       renderer.frame();
-      expect(gl.counts.pointsDrawn).toBe(count);
+      // A triangle round each dot.
+      expect(gl.counts.triangleRuns).toContain(3 * count);
     }
   });
 

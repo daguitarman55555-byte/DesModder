@@ -1,10 +1,10 @@
 /**
  * Live arrows for a field on Desmos 3D, drawn on `Overlay3D`'s canvas.
  *
- * The 2D `ArrowRenderer` model carried over: the field is evaluated in the
- * vertex shader, the glyph exists only in that shader, addressed by
- * `gl_VertexID` and `gl_InstanceID`, and the whole field is one draw call with
- * no vertex buffer.
+ * The field is evaluated once for each arrow (`Bake`), into where the arrow
+ * starts and ends and its colour, and again only when one of those changes:
+ * turning the view costs no field at all. The glyph exists only in the vertex
+ * shader, addressed by `gl_VertexID`, and all the arrows are one draw call.
  *
  * What is new is where the glyph is built. The arrow's two ends are placed in
  * math coordinates, so its tip lands on `start + F` the way Desmos's own
@@ -16,6 +16,7 @@
  * Ported from the step-1 mock-up, where every choice here was settled against
  * a picture: `docs/mockups/vector-3d-arrows/README.md` has the measurements.
  */
+import { Bake, ITEM_GLSL, PACK_GLSL, UNPACK_GLSL } from "./Bake";
 import { ArrowStream, streamReadGLSL } from "./arrowMotion";
 import { multiplyMat4, projectToScreen, type Camera3D } from "./camera3d";
 import {
@@ -135,17 +136,45 @@ export const DEFAULT_ARROW_3D_OPTIONS: Arrow3DOptions = {
   surfaceResolution: "auto",
 };
 
-/** Sides of the shaded glyph's cylinder and cone. */
-export const SIDES = 10;
+/** Sides of the shaded glyph's cone, and of the dome that closes its tail. */
+export const SIDES = 8;
+const TAIL_SIDES = 6;
 
-/** How many vertices one arrow costs, per shape. */
+/** How many corners of triangles one arrow costs, per shape. */
 export function verticesPerArrow3D(shape: ArrowShape3D) {
   if (shape === "lines") return 6;
   if (shape === "flat") return 9;
-  // A cylinder (two triangles a side), a cone (one a side), the disc that
-  // closes the cone's base and the dome that closes the tail (one a side
-  // each). Left open, a tail pointing at the camera was a dark ring.
-  return 15 * SIDES;
+  // The shaft is one strip turned to the camera and lit as a cylinder, which
+  // is rounder than sides would be. A cone (a triangle a side), the disc that
+  // closes its base and the dome that closes the tail are real. Left open, a
+  // tail pointing at the camera was a dark ring.
+  return 6 + 6 * SIDES + 3 * TAIL_SIDES;
+}
+
+/**
+ * The corners by `gl_VertexID`, with the ones that triangles share standing
+ * for each other, so each is worked out once.
+ */
+export function arrowIndices3D(shape: ArrowShape3D): Uint8Array {
+  const strip = [0, 1, 2, 0, 2, 5];
+  const n = verticesPerArrow3D(shape);
+  return Uint8Array.from({ length: n }, (_, id) => {
+    if (shape === "lines") return id;
+    if (id < 6) return strip[id];
+    if (shape === "flat") return id;
+    const cone = 6;
+    const disc = cone + 3 * SIDES;
+    const tail = disc + 3 * SIDES;
+    const start = id < disc ? cone : id < tail ? disc : tail;
+    const sides = id < tail ? SIDES : TAIL_SIDES;
+    const side = Math.floor((id - start) / 3);
+    const corner = (id - start) % 3;
+    // Corner 0 is the point of the cone or the middle of the disc; corner 2
+    // of one side is corner 1 of the next. Each side of the cone keeps a
+    // point of its own, which is lit its own way.
+    if (corner === 2) return start + 3 * ((side + 1) % sides) + 1;
+    return corner === 0 && start !== cone ? start : id;
+  });
 }
 
 /** Arrows asked for: per axis cubed in a volume, squared on a slice or surface. */
@@ -205,67 +234,53 @@ const LENGTH_INDEX: Record<ArrowLength3D, number> = {
 /** However long Auto would make it, no arrow is longer than this, in box half-widths: an eighth of the diagonal. */
 const LENGTH_CAP = 0.125 * 2 * Math.sqrt(3);
 
-function arrowVertexSource(field: Field3D, onSurface?: Surface3D) {
+/** One arrow to each pixel: where it starts and ends in math, and its colour. */
+function arrowBakeSource(field: Field3D, onSurface?: Surface3D) {
   return `#version 300 es
 precision highp float;
 precision highp int;
-uniform mat4 u_mathToView;
-uniform mat4 u_projection;
-uniform int u_ortho;
-uniform float u_viewportH;
-uniform int u_shape;
 uniform int u_lengthMode;
 uniform float u_length;
 uniform float u_cap;
-uniform float u_widthPx;
 uniform int u_colorMode;
 uniform vec3 u_fixedColor;
 uniform float u_speedScale;
-uniform vec2 u_depthRange;
-out vec4 v_color;
-out vec3 v_normal;
-out vec3 v_view;
-out vec3 v_math;
-out vec4 v_edge;
-out float v_fog;
+uniform int u_streaming;
+/** Where it starts, and its colour; where its tip is; both at the next step. */
+layout(location = 0) out vec4 b_start;
+layout(location = 1) out vec4 b_tip;
+layout(location = 2) out vec4 b_nextStart;
+layout(location = 3) out vec4 b_nextTip;
+${ITEM_GLSL}
 
 ${field3dFunctions(field)}
 ${HASH_GLSL}
 ${CLIP_GLSL}
-${CUT_GLSL}
 ${PALETTE_GLSL}
+${PACK_GLSL}
 ${onSurface === undefined ? "vec3 vtSurfacePoint(vec2 ab) { return vec3(vtUndefined()); }" : surfacePointSource(onSurface, field)}
 ${SAMPLE_GLSL}
-uniform int u_streaming;
 ${streamReadGLSL(3)}
 
-const ivec2 QUAD[6] = ivec2[6](
-  ivec2(0, 0), ivec2(1, 0), ivec2(1, 1), ivec2(0, 0), ivec2(1, 1), ivec2(0, 1)
-);
-const vec2 SHAFT[6] = vec2[6](
-  vec2(0.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0),
-  vec2(0.0, -1.0), vec2(1.0, 1.0), vec2(0.0, 1.0)
-);
-const vec3 BARY[3] = vec3[3](vec3(1, 0, 0), vec3(0, 1, 0), vec3(0, 0, 1));
-
-void vtHide() {
-  gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-  v_color = vec4(0.0);
-}
-
-void main() {
+/**
+ * The arrow as it is at the last step of a stream or at the next, and at any
+ * time when still. Without a colour there is none.
+ */
+void vtArrow(float between, out vec3 start, out vec3 tip, out float packed_) {
+  start = tip = vec3(0.0);
+  packed_ = -1.0;
   vec3 pos;
   float present = 1.0;
-  if (u_streaming == 1) present = vtStreamed(gl_InstanceID, pos);
-  else if (!vtSample(gl_InstanceID, pos)) present = 0.0;
-  if (present <= 0.02) { vtHide(); return; }
+  if (u_streaming == 1) present = vtStreamed(vtItem(), between, pos);
+  else if (!vtSample(vtItem(), pos)) present = 0.0;
+  if (present <= 0.02) return;
   vec3 v = vtField(pos);
   float m = length(v);
   vec3 half_ = 0.5 * (u_boxMax - u_boxMin);
   // The vector in box half-widths: what it looks like drawn in this box.
   vec3 w = v / half_;
   float wl = length(w);
-  if (m <= 1.0e-9 || wl <= 1.0e-12) { vtHide(); return; }
+  if (m <= 1.0e-9 || wl <= 1.0e-12) return;
 
   float len;
   if (u_lengthMode == 0) len = u_length;
@@ -279,7 +294,92 @@ void main() {
   // other cannot be half there.
   len = min(len, u_cap) * present;
   // Direction from the vector, never from the capped one (briefing §6.4).
-  vec3 tipMath = pos + (w / wl) * len * half_;
+  start = pos;
+  tip = pos + (w / wl) * len * half_;
+  vec3 color = u_colorMode == 1
+    ? vtAdjust(u_fixedColor)
+    // The 2D overlay's saturating ramp (briefing §6.1), unchanged.
+    : vtPalette(1.0 - exp(-m / u_speedScale));
+  packed_ = vtPack(color);
+}
+void main() {
+  vec3 start, tip, nextStart, nextTip;
+  float color, nextColor;
+  vtArrow(0.0, start, tip, color);
+  nextStart = start;
+  nextTip = tip;
+  nextColor = color;
+  if (u_streaming == 1) {
+    vtArrow(1.0, nextStart, nextTip, nextColor);
+    if (nextColor < 0.0) {
+      // Gone by then: it closes up on where it is, rather than on nothing.
+      nextStart = nextTip = start;
+      nextColor = color;
+    } else if (color < 0.0) {
+      start = tip = nextStart;
+      color = nextColor;
+    }
+  }
+  b_start = vec4(start, color);
+  b_tip = vec4(tip, 0.0);
+  b_nextStart = vec4(nextStart, nextColor);
+  b_nextTip = vec4(nextTip, 0.0);
+}
+`;
+}
+/** Textures those four take, and the first unit they are read from. */
+const BAKED_NAMES = ["b_start", "b_tip", "b_nextStart", "b_nextTip"];
+const BAKED_UNIT = 8;
+
+const ARROW_VERTEX = `#version 300 es
+precision highp float;
+precision highp int;
+uniform highp sampler2D b_start;
+uniform highp sampler2D b_tip;
+uniform highp sampler2D b_nextStart;
+uniform highp sampler2D b_nextTip;
+uniform float u_between;
+${UNPACK_GLSL}
+uniform mat4 u_mathToView;
+uniform mat4 u_projection;
+uniform int u_ortho;
+uniform float u_viewportH;
+uniform int u_shape;
+uniform float u_widthPx;
+uniform vec2 u_depthRange;
+out vec4 v_color;
+out vec3 v_normal;
+out vec3 v_view;
+out vec3 v_math;
+out vec4 v_edge;
+out float v_fog;
+${CUT_GLSL}
+
+const vec2 SHAFT[6] = vec2[6](
+  vec2(0.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0),
+  vec2(0.0, -1.0), vec2(1.0, 1.0), vec2(0.0, 1.0)
+);
+const vec3 BARY[3] = vec3[3](vec3(1, 0, 0), vec3(0, 1, 0), vec3(0, 0, 1));
+
+void vtHide() {
+  gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+  v_color = vec4(0.0);
+}
+
+void main() {
+  int across = textureSize(b_start, 0).x;
+  ivec2 item = ivec2(gl_InstanceID % across, gl_InstanceID / across);
+  vec4 start = texelFetch(b_start, item, 0);
+  vec4 color = vtUnpack(start.w);
+  if (color.a == 0.0) { vtHide(); return; }
+  vec3 pos = start.xyz;
+  vec3 tipMath = texelFetch(b_tip, item, 0).xyz;
+  if (u_between > 0.0) {
+    vec4 next = texelFetch(b_nextStart, item, 0);
+    pos = mix(pos, next.xyz, u_between);
+    tipMath = mix(tipMath, texelFetch(b_nextTip, item, 0).xyz, u_between);
+    color = mix(color, vtUnpack(next.w), u_between);
+  }
 
   vec3 a = (u_mathToView * vec4(pos, 1.0)).xyz;
   // The cutaway takes whole arrows: one that starts inside the cut is not
@@ -332,37 +432,32 @@ void main() {
       v_edge = vec4(0.0, BARY[k]);
     }
   } else {
-    // Solid: cylinder, cone, the disc under the cone and the tail's dome.
-    vec3 U = normalize(cross(D, abs(D.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
-    vec3 V = cross(D, U);
-    float step_ = 6.2831853 / float(${SIDES});
-    if (vid < ${6 * SIDES}) {
-      ivec2 c = QUAD[vid % 6];
-      float ang = float(vid / 6 + c.x) * step_;
-      vec3 radial = cos(ang) * U + sin(ang) * V;
-      local = a + D * (float(c.y) * shaftEnd) + radial * halfWidth;
-      normal = radial;
-    } else if (vid < ${9 * SIDES}) {
-      int k = vid - ${6 * SIDES};
-      int corner = k % 3;
-      float ang = (float(k / 3) + (corner == 2 ? 0.5 : float(corner))) * step_;
-      vec3 radial = cos(ang) * U + sin(ang) * V;
-      local = corner == 2 ? b : a + D * shaftEnd + radial * headHalf;
-      normal = normalize(radial * headLen + D * headHalf);
-    } else if (vid < ${12 * SIDES}) {
-      int k = vid - ${9 * SIDES};
-      int corner = k % 3;
-      float ang = float(k / 3 + (corner == 2 ? 1 : 0)) * step_;
-      vec3 radial = cos(ang) * U + sin(ang) * V;
-      local = a + D * shaftEnd + (corner == 0 ? vec3(0.0) : radial * headHalf);
-      normal = -D;
+    // Solid: the shaft's strip, the cone, the disc under it and the dome.
+    if (vid < 6) {
+      vec2 c = SHAFT[vid];
+      local = a + D * (c.x * shaftEnd) + E * (c.y * halfWidth);
+      v_edge.x = c.y;
+      normal = E;
     } else {
-      int k = vid - ${12 * SIDES};
+      vec3 U = normalize(cross(D, abs(D.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+      vec3 V = cross(D, U);
+      int part = vid < ${6 + 3 * SIDES} ? 0 : vid < ${6 + 6 * SIDES} ? 1 : 2;
+      int k = vid - (part == 0 ? 6 : part == 1 ? ${6 + 3 * SIDES} : ${6 + 6 * SIDES});
       int corner = k % 3;
-      float ang = float(k / 3 + (corner == 2 ? 1 : 0)) * step_;
+      float ang = (float(k / 3) + (corner == 0 ? 0.5 : float(corner - 1)))
+        * 6.2831853 / (part == 2 ? ${TAIL_SIDES}.0 : ${SIDES}.0);
       vec3 radial = cos(ang) * U + sin(ang) * V;
-      local = a + (corner == 0 ? -0.7 * D : radial) * halfWidth;
-      normal = corner == 0 ? -D : radial;
+      if (part == 0) {
+        local = corner == 0 ? b : a + D * shaftEnd + radial * headHalf;
+        normal = normalize(radial * headLen + D * headHalf);
+      } else if (part == 1) {
+        local = a + D * shaftEnd + (corner == 0 ? vec3(0.0) : radial * headHalf);
+        normal = -D;
+      } else {
+        local = a + (corner == 0 ? -0.7 * D : radial) * halfWidth;
+        normal = corner == 0 ? -D : radial;
+      }
+      v_edge.x = 2.0;
     }
   }
 
@@ -371,15 +466,9 @@ void main() {
   v_math = mix(pos, tipMath, clamp(dot(local - a, D) / L, 0.0, 1.0));
   v_fog = clamp((-local.z - u_depthRange.x) / max(u_depthRange.y - u_depthRange.x, 1.0e-6), 0.0, 1.0);
   gl_Position = u_projection * vec4(local, 1.0);
-
-  vec3 color = u_colorMode == 1
-    ? vtAdjust(u_fixedColor)
-    // The 2D overlay's saturating ramp (briefing §6.1), unchanged.
-    : vtPalette(1.0 - exp(-m / u_speedScale));
-  v_color = vec4(color, 1.0);
+  v_color = color;
 }
 `;
-}
 
 /**
  * Where the 3D arrows live: at the placement's sample points, and out of the
@@ -441,6 +530,8 @@ void main() {
   vec3 c = v_color.rgb;
   vec3 n = normalize(v_normal);
   vec3 V = u_ortho == 1 ? vec3(0.0, 0.0, 1.0) : normalize(-v_view);
+  // Across the shaft's strip the normal turns as a cylinder's does.
+  if (u_shape == 2 && abs(v_edge.x) <= 1.0) n = n * v_edge.x + normalize(V - n * dot(n, V)) * sqrt(1.0 - v_edge.x * v_edge.x);
   if (dot(n, V) < 0.0) n = -n;
   if (u_shading == 1 && u_shape == 2) {
     vec3 L = normalize(vec3(-0.35, 0.55, 0.75));
@@ -474,8 +565,8 @@ void main() {
 export class Arrow3DRenderer implements Overlay3DRenderer {
   private readonly gl: WebGL2RenderingContext;
   private readonly vao: WebGLVertexArrayObject;
-  private program?: WebGLProgram;
-  private uniforms: Uniforms = {};
+  private readonly program: WebGLProgram;
+  private readonly uniforms: Uniforms;
   private readonly surfaceDepth: SurfaceDepth;
   private readonly scale: FieldScale3D;
   private field?: Field3D;
@@ -499,6 +590,8 @@ export class Arrow3DRenderer implements Overlay3DRenderer {
     }
     this.gl = gl;
     this.vao = gl.createVertexArray()!;
+    this.program = linkProgram3D(gl, ARROW_VERTEX, ARROW_FRAGMENT);
+    this.uniforms = uniformsOf(gl, this.program);
     this.surfaceDepth = new SurfaceDepth(gl);
     this.scale = new FieldScale3D(gl, this.vao);
   }
@@ -526,7 +619,7 @@ export class Arrow3DRenderer implements Overlay3DRenderer {
 
   /** Builds the shaders if the field changed; a no-op otherwise. */
   setField(field: Field3D) {
-    if (sameField3D(this.field, field) && this.program !== undefined) return;
+    if (sameField3D(this.field, field) && this.bake !== undefined) return;
     this.field = field;
     this.scale.setField(field);
     this.link();
@@ -537,20 +630,49 @@ export class Arrow3DRenderer implements Overlay3DRenderer {
    * `setSurfaces` was given; undefined for none.
    */
   private onSurface?: Surface3D;
+  /** Where each arrow starts and ends, and its colour. */
+  private bake?: Bake;
+  /** Which field and surface that is for. */
+  private bakeVersion = 0;
+  /** Which of its two sheets is being drawn. */
+  private front = 0;
+  private readonly arrays = new Map<ArrowShape3D, WebGLVertexArrayObject>();
+  private readonly indices: WebGLBuffer[] = [];
 
   private link() {
     const { gl, field } = this;
     if (field === undefined) return;
-    const program = linkProgram3D(
+    const bake = new Bake(
       gl,
-      arrowVertexSource(field, this.onSurface),
-      ARROW_FRAGMENT
+      arrowBakeSource(field, this.onSurface),
+      BAKED_NAMES.length,
+      2
     );
-    if (this.program !== undefined) gl.deleteProgram(this.program);
+    this.front = 0;
+    this.bake?.dispose();
     this.stream?.dispose();
     this.stream = undefined;
-    this.program = program;
-    this.uniforms = uniformsOf(gl, program);
+    this.bake = bake;
+    this.bakeVersion++;
+  }
+
+  /** The corners of one arrow, to draw. */
+  private arrayFor(shape: ArrowShape3D) {
+    const { gl } = this;
+    const ready = this.arrays.get(shape);
+    if (ready !== undefined) return ready;
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const indices = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indices);
+    gl.bufferData(
+      gl.ELEMENT_ARRAY_BUFFER,
+      new Uint16Array(arrowIndices3D(shape)),
+      gl.STATIC_DRAW
+    );
+    this.indices.push(indices);
+    this.arrays.set(shape, vao);
+    return vao;
   }
 
   /** Relinks only when the surface the arrows stand on has changed. */
@@ -586,18 +708,25 @@ export class Arrow3DRenderer implements Overlay3DRenderer {
     if (this.canvas.height !== h) this.canvas.height = h;
   }
 
-  draw(camera: Camera3D, box: Box3D, clock = 0) {
-    const { gl, options: o } = this;
+  private clear() {
+    const { gl } = this;
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.clearColor(0, 0, 0, 0);
     gl.clearDepth(1);
     gl.depthMask(true);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  }
+
+  draw(camera: Camera3D, box: Box3D, clock = 0) {
+    const { gl, options: o } = this;
     this.chooseSurface(
       o.placement === "surface" ? (o.surfaceId ?? "") : undefined
     );
-    const { field, program } = this;
-    if (field === undefined || program === undefined) return;
+    const { field, program, bake } = this;
+    if (field === undefined || bake === undefined) {
+      this.clear();
+      return;
+    }
 
     const mathToView = multiplyMat4(camera.view, camera.world);
     const boxPx = boxScreenSize(camera, box);
@@ -639,42 +768,91 @@ export class Arrow3DRenderer implements Overlay3DRenderer {
       gl.uniform1i(u.u_sliceAxis, o.sliceAxis);
       gl.uniform1f(u.u_slicePos, o.slicePosition);
     };
-    if (this.animating) {
-      this.stream ??= new ArrowStream(gl, {
+    // The spacing is two box half-widths over the count.
+    const length = (o.lengthMultiple * 2) / count;
+    const moving = this.animating;
+    const key = [
+      this.bakeVersion,
+      box.min,
+      box.max,
+      count,
+      o.placement,
+      o.sliceAxis,
+      o.slicePosition,
+      o.lengthMode,
+      length,
+      o.colorMode,
+      o.palette,
+      o.fixedColor,
+      o.saturation,
+      o.contrast,
+      speedScale,
+      ...this.parameters,
+      field.usesTime || this.onSurface?.usesTime === true ? this.time : 0,
+    ].join("|");
+    const upload = (step?: number) => (u: Uniforms) => {
+      uploadPlaces(u);
+      gl.uniform1i(u.u_streaming, moving ? 1 : 0);
+      if (moving) this.stream!.bind(u, step);
+      gl.uniform1i(u.u_lengthMode, LENGTH_INDEX[o.lengthMode]);
+      gl.uniform1f(u.u_length, length);
+      gl.uniform1f(u.u_cap, LENGTH_CAP);
+      gl.uniform1i(u.u_colorMode, o.colorMode === "fixed" ? 1 : 0);
+      gl.uniform3fv(u.u_fixedColor, hexToUnitRGB(o.fixedColor));
+      gl.uniform1f(u.u_speedScale, Math.max(1e-9, speedScale));
+      const palette = paletteUniforms(o.palette);
+      gl.uniform1fv(u.u_paletteAt, palette.positions);
+      gl.uniform3fv(u.u_paletteRGB, palette.colors);
+      gl.uniform1i(u.u_paletteCount, palette.count);
+      gl.uniform1i(u.u_paletteIsHue, o.palette === "direction-hue" ? 1 : 0);
+      gl.uniform1f(u.u_saturation, o.saturation);
+      gl.uniform1f(u.u_contrast, o.contrast);
+    };
+    let drawn = instances;
+    let step = "still";
+    if (moving) {
+      const stream = (this.stream ??= new ArrowStream(gl, {
         dimension: 3,
         glsl: boxPlaces(field, this.onSurface),
-      });
-      this.stream.step({
+      }));
+      stream.step({
         points: instances,
         spacing: 2 / count,
         speed: o.moveSpeed ?? 0,
         scale: Math.max(1e-9, speedScale),
         seconds: clock,
         upload: uploadPlaces,
+        ahead: (at) => {
+          const next = `${key}|${stream.steps + 1}`;
+          bake.run(stream.arrows, next, upload(at), 1 - this.front);
+        },
       });
-      gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+      drawn = stream.arrows;
+      step = String(stream.steps);
+    } else {
+      this.stream?.dispose();
+      this.stream = undefined;
     }
-    const drawn = this.animating ? this.stream!.arrows : instances;
+    this.front = bake.holding(`${key}|${step}`) ?? this.front;
+    bake.run(drawn, `${key}|${step}`, upload(), this.front);
+    // Not before the passes above: a canvas cleared and then left for another
+    // target costs as much again as drawing the arrows.
+    this.clear();
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     const u = this.uniforms;
     gl.useProgram(program);
-    uploadPlaces(u);
+    gl.uniform3fv(u.u_boxMin, box.min);
+    gl.uniform3fv(u.u_boxMax, box.max);
     gl.uniformMatrix4fv(u.u_mathToView, false, mathToView);
     gl.uniformMatrix4fv(u.u_projection, false, camera.projection);
     gl.uniform1i(u.u_ortho, camera.orthographic ? 1 : 0);
     gl.uniform1f(u.u_viewportH, this.cssHeight);
     gl.uniform1i(u.u_shape, SHAPE_INDEX[shape]);
-    gl.uniform1i(u.u_streaming, this.animating ? 1 : 0);
-    if (this.animating) this.stream!.bind(u);
-    gl.uniform1i(u.u_lengthMode, LENGTH_INDEX[o.lengthMode]);
-    // The spacing is two box half-widths over the count.
-    gl.uniform1f(u.u_length, (o.lengthMultiple * 2) / count);
-    gl.uniform1f(u.u_cap, LENGTH_CAP);
+    bake.bind(this.front, BAKED_UNIT);
+    BAKED_NAMES.forEach((name, i) => gl.uniform1i(u[name], BAKED_UNIT + i));
+    gl.uniform1f(u.u_between, moving ? this.stream!.between : 0);
     gl.uniform1f(u.u_widthPx, o.widthPx);
-    gl.uniform1i(u.u_colorMode, o.colorMode === "fixed" ? 1 : 0);
-    gl.uniform3fv(u.u_fixedColor, hexToUnitRGB(o.fixedColor));
-    gl.uniform1f(u.u_speedScale, Math.max(1e-9, speedScale));
     gl.uniform2fv(u.u_depthRange, depthRange(mathToView, box));
     gl.uniform1i(u.u_clip, o.clip ? 1 : 0);
     gl.uniform1i(u.u_shading, o.shading ? 1 : 0);
@@ -682,21 +860,17 @@ export class Arrow3DRenderer implements Overlay3DRenderer {
     gl.uniform1f(u.u_fog, o.fog ? 1 : 0);
     gl.uniform1f(u.u_alpha, 1);
     uploadCut(gl, u, cut);
-    const palette = paletteUniforms(o.palette);
-    gl.uniform1fv(u.u_paletteAt, palette.positions);
-    gl.uniform3fv(u.u_paletteRGB, palette.colors);
-    gl.uniform1i(u.u_paletteCount, palette.count);
-    gl.uniform1i(u.u_paletteIsHue, o.palette === "direction-hue" ? 1 : 0);
-    gl.uniform1f(u.u_saturation, o.saturation);
-    gl.uniform1f(u.u_contrast, o.contrast);
 
-    const drawArrows = () =>
-      gl.drawArraysInstanced(
+    const drawArrows = () => {
+      gl.bindVertexArray(this.arrayFor(shape));
+      gl.drawElementsInstanced(
         shape === "lines" ? gl.LINES : gl.TRIANGLES,
-        0,
         verticesPerArrow3D(shape),
+        gl.UNSIGNED_SHORT,
+        0,
         drawn
       );
+    };
     // The user's surfaces, depth only, first: Desmos's own depth is in
     // another context, and this copy is the only way an arrow can know it is
     // behind one.
@@ -780,13 +954,16 @@ export class Arrow3DRenderer implements Overlay3DRenderer {
 
   destroy() {
     const { gl } = this;
-    if (this.program !== undefined) gl.deleteProgram(this.program);
+    gl.deleteProgram(this.program);
+    this.bake?.dispose();
+    this.bake = undefined;
+    for (const b of this.indices) gl.deleteBuffer(b);
+    for (const a of this.arrays.values()) gl.deleteVertexArray(a);
     this.stream?.dispose();
     this.stream = undefined;
     this.surfaceDepth.dispose();
     this.scale.dispose();
     gl.deleteVertexArray(this.vao);
-    this.program = undefined;
   }
 }
 

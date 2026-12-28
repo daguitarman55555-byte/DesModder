@@ -72,7 +72,7 @@ describe("Volume3DRenderer", () => {
     expect(renderer.animating).toBe(false);
   });
 
-  test("the cloud draws one point per point tried", () => {
+  test("the cloud draws one dot per point tried, until it knows which are kept", () => {
     const gl = fakeGL();
     const renderer = new Volume3DRenderer(fakeCanvas(gl));
     renderer.setField(field);
@@ -83,7 +83,7 @@ describe("Volume3DRenderer", () => {
     });
     renderer.resize(800, 600, 1);
     renderer.draw(flat, box, 0);
-    expect(gl.counts.pointsDrawn).toBeGreaterThanOrEqual(12_345);
+    expect(gl.counts.triangleRuns).toContain(3 * 12_345);
     expect(renderer.last).toMatchObject({ look: "cloud", count: 12_345 });
   });
 
