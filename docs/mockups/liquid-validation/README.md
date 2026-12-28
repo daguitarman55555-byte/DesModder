@@ -24,6 +24,12 @@ What they showed (6 mm cells unless stated):
   as free fall (a 3 cm slab 74%). A slip wall with log-law friction
   (Malaspinas & Sagaut's idea, κ 0.41, B 5.2) gives 80% and 93%. In open air the
   same slabs fall 89% and 98%.
+- **Wall friction, one step late, blew up** (2026-12-28): the lattice has a
+  ripple that turns over every step, and friction worked out from the step
+  before pushed it. The page's dam break went unstable after about four
+  minutes, and still water (120 x 72, tau 0.502) after 24,000 steps. The
+  friction is now solved together with the speed it leaves; the same tank is
+  calm past 300,000 steps.
 - **Air pockets**: held at one atmosphere, a 6 cm pocket under 30 cm of water
   imploded in 0.14 s and stirred the water at 0.3–0.5 m/s for seconds.
 - **Ideal-gas bubbles** (Thürey, Körner, Anderl: each enclosed region keeps p·V,

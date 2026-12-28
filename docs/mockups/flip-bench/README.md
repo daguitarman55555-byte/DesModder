@@ -121,6 +121,43 @@ settles 30 mm too high, spread out. A dead band of 20% (`driftBand`) keeps
 still water still but the splashed water 6 mm high and still water sinks
 0.6 mm in 8 s. The default has no band.
 
+## Like real water (2026-12-28)
+
+`water.cjs` runs every check at once with the page's own settings
+(`GPU=1` for the GPU solver). `slosh.cjs`, `rest.cjs` and `energy.cjs` set
+fewer options than the page does, so their numbers are for Müller's method.
+
+Two defects set how the water differed from the experiments:
+
+- **The surface was a cell too coarse.** The pressure solve put zero pressure
+  at the centre of the nearest air cell, wherever the water really ended. It
+  now sits where the density passes half (the ghost-fluid method: Gibou et
+  al. 2002; Enright et al. 2003), and a cell the surface only dips into is
+  air to the solve. Only over two wet cells, so thin jets keep their pressure.
+- **Water beside a wall read as thin.** Half of such a cell's weight fell in
+  the wall, so the drift correction drew water in: still water sank and
+  roughened. Walls and the obstacle now give that share back.
+
+| Check                    | Before, 1 cm | Now, 1 cm | Before, 5 mm | Now, 5 mm | Real             |
+| ------------------------ | ------------ | --------- | ------------ | --------- | ---------------- |
+| Slosh frequency          | 7.41         | 7.74      | 7.65         | 7.76      | 7.80 (7.86)      |
+| Slosh damping            | 0.39 /s      | 0.036 /s  | 0.057 /s     | 0 /s      | 0.065 ± 0.015 /s |
+| Short wave frequency     | 11.90        | 13.35     | 12.91        | 13.46     | 13.60            |
+| Short wave damping       | 1.39 /s      | 0.29 /s   | 0.65 /s      | 0.061 /s  | under 0.1 /s     |
+| Still surface, roughness | 2.4 mm       | 0.3 mm    | 1.4 mm       | 0.3 mm    | 0                |
+| Still level, 6 s         | −2.7 mm      | −0.7 mm   | −1.4 mm      | −0.4 mm   | 0                |
+| Run-up, H 20 cm          | 1.70 H       | 1.40 H    | 2.01 H       | 1.76 H    | 2.03 H           |
+| Run-up, H 25 cm          | 1.88 H       | 1.65 H    | 2.25 H       | 2.08 H    | 2.09 H           |
+| Run-up, H 30 cm          | 2.27 H       | 2.01 H    | 2.60 H       | 2.43 H    | 2.35 H           |
+| Dam-break front          | 7.5%         | 8.3%      | 9.6%         | 10.3%     | Martin & Moyce   |
+
+Not better everywhere: the run-up at 1 cm is lower (the jet is about a cell
+thick there), as is the 20 cm one at 5 mm, and still water creeps at 3–4 mm/s
+(median) where it crept at 0.3. The measured damping includes the tank's front
+and back walls, which a 2D tank has not. There is no surface tension, so
+drops do not round off, and no air, so no bubbles. Carrying APIC's gradient
+into the extrapolated faces was tried and dropped: splashes ran away.
+
 ## Speed
 
 Through the worker in the browser pane (`benchWorker`), solver only; the page

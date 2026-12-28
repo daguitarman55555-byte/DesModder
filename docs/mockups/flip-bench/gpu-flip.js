@@ -45,6 +45,7 @@ uniform float h;
 uniform float r;
 uniform vec4 obs;   // x, y, radius, active
 uniform vec2 obsV;
+uniform float rest, cut; // particles in a full cell; solve to the cut surface
 const float FLUID = 0., AIR = 1., SOLID = 2.;
 const ivec2 E1 = ivec2(1, 0), E2 = ivec2(0, 1);
 bool inGrid(ivec2 c) { return c.x >= 0 && c.y >= 0 && c.x < N.x && c.y < N.y; }
@@ -63,6 +64,16 @@ bool solidCell(ivec2 c) {
 uniform sampler2D cellT;
 float typeAt(ivec2 c) { return inGrid(c) ? texelFetch(cellT, c, 0).r : SOLID; }
 float sAt(ivec2 c) { return typeAt(c) == SOLID ? 0. : 1.; }
+// The matrix's diagonal: open sides, or with the surface cut what \`mark\` left.
+// Coarse grids have one channel, so theirs is always the open sides.
+float diagOf(ivec2 c) {
+  float b = texelFetch(cellT, c, 0).b;
+  return cut > 0. && b > 0. ? b : sAt(c + E1) + sAt(c - E1) + sAt(c + E2) + sAt(c - E2);
+}
+// flip.js surfaceCut, from the densities of a liquid cell and an air cell.
+float surfaceCut(float dc, float da) {
+  return dc <= 0.5 * rest ? 1. : clamp((dc - 0.5 * rest) / (dc - da), 0.1, 1.);
+}
 `;
 
   const FULL_VS = `#version 300 es
@@ -178,7 +189,54 @@ void main() {
   if (sc || solidCell(c - E1)) u = obsCell(c) || obsCell(c - E1) ? obsV.x : 0.;
   if (sc || solidCell(c - E2)) v = obsCell(c) || obsCell(c - E2) ? obsV.y : 0.;
   oVel = vec4(u, v, 0., 0.);
-  oCell = vec4(sc ? SOLID : ac.g > 0. ? FLUID : AIR, ac.r, 0., 0.);
+  // flip.js foldDensity: what particles beside a wall gave the wall's cells
+  // belongs to the cell beside it, and the obstacle takes a share of its
+  // neighbours'.
+  float dens = 0.;
+  if (!(c.x < 1 || c.y < 1 || c.x > N.x - 2 || c.y > N.y - 2)) {
+    int x0 = c.x == 1 ? -1 : 0, x1 = c.x == N.x - 2 ? 1 : 0;
+    int y0 = c.y == 1 ? -1 : 0, y1 = c.y == N.y - 2 ? 1 : 0;
+    for (int i = x0; i <= x1; i++)
+      for (int j = y0; j <= y1; j++) dens += texelFetch(accC, c + ivec2(i, j), 0).r;
+    vec2 d = (vec2(c) + 0.5) * h - obs.xy;
+    float dist = length(d);
+    if (obs.w > 0. && dist <= obs.z + 1.5 * h && dist >= obs.z) {
+      float open = 0.;
+      for (int a = 0; a < 64; a++) {
+        vec2 x = (vec2(a & 7, a >> 3) - 3.5) / 4., q = d + x * h;
+        if (dot(q, q) > obs.z * obs.z) open += (1. - abs(x.x)) * (1. - abs(x.y));
+      }
+      dens /= max(open / 16., 0.3);
+    }
+  }
+  oCell = vec4(sc ? SOLID : ac.g > 0. ? FLUID : AIR, dens, 0., 0.);
+}`,
+    },
+
+    // flip.js markSurface, and the pressure matrix's diagonal with the
+    // surface where it cuts between a liquid and an air cell.
+    mark: {
+      fs: `${COMMON}${CELL}
+out vec4 o;
+float dAt(ivec2 c) { return inGrid(c) ? texelFetch(cellT, c, 0).g : 0.; }
+bool wet(ivec2 c) { return typeAt(c) != SOLID && dAt(c) > 0.5 * rest; }
+float marked(ivec2 c) {
+  float t = typeAt(c);
+  if (t != FLUID || dAt(c) > 0.5 * rest) return t;
+  return (wet(c + E1) && wet(c + 2 * E1)) || (wet(c - E1) && wet(c - 2 * E1)) ||
+         (wet(c + E2) && wet(c + 2 * E2)) || (wet(c - E2) && wet(c - 2 * E2)) ? AIR : FLUID;
+}
+void main() {
+  ivec2 c = ivec2(gl_FragCoord.xy);
+  float t = marked(c), dc = dAt(c), sum = 0.;
+  if (t == FLUID) {
+    ivec2 e[4] = ivec2[4](E1, -E1, E2, -E2);
+    for (int i = 0; i < 4; i++) {
+      float a = marked(c + e[i]);
+      sum += a == SOLID ? 0. : a == AIR ? 1. / surfaceCut(dc, dAt(c + e[i])) : 1.;
+    }
+  }
+  o = vec4(t, dc, sum, 0.);
 }`,
     },
 
@@ -186,7 +244,7 @@ void main() {
     rhs: {
       fs: `${COMMON}${CELL}
 uniform sampler2D vel0;
-uniform float rest, band, driftScale, driftSurface;
+uniform float band, driftScale, driftSurface;
 out vec4 o;
 bool deepInside(ivec2 c) {
   for (int di = -2; di <= 2; di++)
@@ -225,7 +283,7 @@ float nb(ivec2 c) { return typeAt(c) == FLUID ? texelFetch(qT, c, 0).r * qScale 
 void main() {
   ivec2 c = ivec2(gl_FragCoord.xy);
   float q = texelFetch(qT, c, 0).r * qScale;
-  float ss = sAt(c + E1) + sAt(c - E1) + sAt(c + E2) + sAt(c - E2);
+  float ss = diagOf(c);
   if (typeAt(c) != FLUID || ss == 0.) { o = vec4(0.); return; }
   if (((c.x + c.y) & 1) != parity) { o = vec4(q); return; }
   float b = texelFetch(rhsT, c, 0)[chan];
@@ -246,7 +304,7 @@ layout(location = 1) out vec4 oR;
 float nq(ivec2 c) { return typeAt(c) == FLUID ? texelFetch(qT, c, 0).r * qScale : 0.; }
 void main() {
   ivec2 c = ivec2(gl_FragCoord.xy);
-  float ss = sAt(c + E1) + sAt(c - E1) + sAt(c + E2) + sAt(c - E2);
+  float ss = diagOf(c);
   if (typeAt(c) != FLUID || ss == 0.) { oQ = vec4(0.); oR = vec4(0.); return; }
   float q = nq(c);
   float Aq = ss * q - nq(c + E1) - nq(c - E1) - nq(c + E2) - nq(c - E2);
@@ -263,7 +321,7 @@ out vec4 o;
 float nd(ivec2 c) { return typeAt(c) == FLUID ? texelFetch(dT, c, 0).r : 0.; }
 void main() {
   ivec2 c = ivec2(gl_FragCoord.xy);
-  float ss = sAt(c + E1) + sAt(c - E1) + sAt(c + E2) + sAt(c - E2);
+  float ss = diagOf(c);
   if (typeAt(c) != FLUID || ss == 0.) { o = vec4(0.); return; }
   float d = nd(c);
   float Ad = ss * d - nd(c + E1) - nd(c - E1) - nd(c + E2) - nd(c - E2);
@@ -360,7 +418,8 @@ void main() {
   for (int i = 0; i < 4; i++) {
     ivec2 c = C * 2 + ivec2(i & 1, i >> 1);
     if (fType(c) != FLUID) continue;
-    float ss = fs_(c + E1) + fs_(c - E1) + fs_(c + E2) + fs_(c - E2);
+    float b = texelFetch(fineT, c, 0).b;
+    float ss = cut > 0. && b > 0. ? b : fs_(c + E1) + fs_(c - E1) + fs_(c + E2) + fs_(c - E2);
     if (ss == 0.) continue;
     float Aq = ss * fq(c) - fq(c + E1) - fq(c - E1) - fq(c + E2) - fq(c - E2);
     sum += texelFetch(rhsF, c, 0)[chan] - Aq;
@@ -377,7 +436,7 @@ out vec4 o;
 void main() {
   ivec2 c = ivec2(gl_FragCoord.xy);
   float q = texelFetch(qT, c, 0).r;
-  float ss = sAt(c + E1) + sAt(c - E1) + sAt(c + E2) + sAt(c - E2);
+  float ss = diagOf(c);
   if (typeAt(c) == FLUID && ss > 0.) q += texelFetch(qC, c / 2, 0).r;
   o = vec4(q);
 }`,
@@ -396,7 +455,7 @@ float nq(ivec2 c) {
 }
 void main() {
   ivec2 c = ivec2(gl_FragCoord.xy);
-  float ss = sAt(c + E1) + sAt(c - E1) + sAt(c + E2) + sAt(c - E2);
+  float ss = diagOf(c);
   if (typeAt(c) != FLUID || ss == 0.) { o = vec4(0.); return; }
   float q = nq(c);
   if (((c.x + c.y) & 1) != parity) { o = vec4(q); return; }
@@ -414,7 +473,7 @@ out vec4 o;
 float nq(ivec2 c) { return typeAt(c) == FLUID ? texelFetch(qT, c, 0).r : 0.; }
 void main() {
   ivec2 c = ivec2(gl_FragCoord.xy);
-  float ss = sAt(c + E1) + sAt(c - E1) + sAt(c + E2) + sAt(c - E2);
+  float ss = diagOf(c);
   if (typeAt(c) != FLUID || ss == 0.) { o = vec4(0.); return; }
   float b = texelFetch(rhsT, c, 0)[chan];
   float Aq = ss * nq(c) - nq(c + E1) - nq(c - E1) - nq(c + E2) - nq(c - E2);
@@ -428,13 +487,21 @@ void main() {
 uniform sampler2D vel0, qT;
 out vec4 o;
 float Q(ivec2 c) { return inGrid(c) ? texelFetch(qT, c, 0).r : 0.; }
+float across(ivec2 c, ivec2 a) {
+  float push = Q(a) - Q(c);
+  if (cut <= 0.) return push;
+  vec4 C = texelFetch(cellT, c, 0), A = texelFetch(cellT, a, 0);
+  if (C.r == FLUID && A.r == AIR) return push / surfaceCut(C.g, A.g);
+  if (A.r == FLUID && C.r == AIR) return push / surfaceCut(A.g, C.g);
+  return push;
+}
 void main() {
   ivec2 c = ivec2(gl_FragCoord.xy);
   vec4 v0 = texelFetch(vel0, c, 0);
   float q = Q(c), s = sAt(c), t = typeAt(c);
   float u = v0.x, v = v0.y;
-  if (s > 0. && sAt(c - E1) > 0.) u += Q(c - E1) - q;
-  if (s > 0. && sAt(c - E2) > 0.) v += Q(c - E2) - q;
+  if (s > 0. && sAt(c - E1) > 0.) u += across(c, c - E1);
+  if (s > 0. && sAt(c - E2) > 0.) v += across(c, c - E2);
   o = vec4(u, v, t != AIR || typeAt(c - E1) != AIR ? 1. : 0., t != AIR || typeAt(c - E2) != AIR ? 1. : 0.);
 }`,
     },
@@ -845,6 +912,8 @@ void main() {
       this.accC = tex(nx, ny, RG32F);
       this.vel0 = tex(nx, ny, RGBA32F);
       this.cell = tex(nx, ny, RGBA32F);
+      this.cell0 = tex(nx, ny, RGBA32F); // before `mark`
+      this.cutNow = false; // whether the solve running now meets the cut surface
       this.rhs = tex(nx, ny, RG32F);
       this.q = pair(nx, ny, R32F);
       this.qd = pair(nx, ny, R32F);
@@ -946,6 +1015,8 @@ void main() {
         obs: [o.x, o.y, o.r, o.active ? 1 : 0],
         obsV: [o.vx, o.vy],
         np: this.numParticles,
+        rest: this.restDensity,
+        cut: this.cutNow ? 1 : 0,
         ...uniforms,
       };
       let unit = 0;
@@ -1096,6 +1167,7 @@ void main() {
         for (let i = 0; i < nx; i++)
           for (let j = 0; j < ny; j++)
             m.density[i * ny + j] = d[(j * nx + i) * 4];
+        this.foldDensity(m.density);
       }
       m[key + "V"] = this.version;
     }
@@ -1312,11 +1384,13 @@ void main() {
     /** Largest |b - A q| over the largest |b|, for the main or drift solve. */
     residual(drift = false) {
       const pair = drift ? this.qd : this.q;
+      this.cutNow = !drift && this.lastCut;
       this.run(
         "residual",
         { qT: pair.a, rhsT: this.rhs, cellT: this.cell, chan: drift ? 1 : 0 },
         [this.resT]
       );
+      this.cutNow = false;
       const d = this.read(this.resT, this.fNumY);
       let r = 0;
       let b = 0;
@@ -1391,8 +1465,14 @@ void main() {
       this.scatter(apic);
       this.run("prep", { accU: this.accU, accV: this.accV, accC: this.accC }, [
         this.vel0,
-        this.cell,
+        this.cell0,
       ]);
+      const cutSurface = o.cutSurface !== false;
+      if (cutSurface) this.run("mark", { cellT: this.cell0 }, [this.cell]);
+      else {
+        [this.cell, this.cell0] = [this.cell0, this.cell];
+        this.levels[0].type = this.cell;
+      }
       for (let l = 1; l < this.levels.length; l++) {
         const lv = this.levels[l];
         const fine = this.levels[l - 1];
@@ -1405,7 +1485,6 @@ void main() {
         {
           cellT: this.cell,
           vel0: this.vel0,
-          rest: this.restDensity,
           band: (o.driftBand ?? 0) * this.restDensity,
           driftScale: drift ? (driftK * this.h) / (dt * this.restDensity) : 0,
           driftSurface: o.driftSurface === false ? 0 : 1,
@@ -1417,12 +1496,14 @@ void main() {
       const warm = o.warmStart !== false;
       const scaleMain =
         warm && this.dtPrev.main > 0 ? dt / this.dtPrev.main : 0;
+      this.cutNow = this.lastCut = cutSurface;
       this.solve(this.q, 0, cgIters, scaleMain);
       this.dtPrev.main = dt;
       this.lastPcgIters = cgIters;
       this.run("project", { vel0: this.vel0, qT: this.q.a, cellT: this.cell }, [
         this.velX.b,
       ]);
+      this.cutNow = false;
       this.velX.swap();
       if (gridAdvect)
         for (let k = 0; k < 2; k++) {
@@ -1544,7 +1625,14 @@ void main() {
   const F =
     root.FlipFluid ||
     (typeof require !== "undefined" ? require("./flip.js").FlipFluid : null);
-  for (const m of ["nextDt", "advance", "volume", "front", "surfaceAt"])
+  for (const m of [
+    "nextDt",
+    "advance",
+    "volume",
+    "front",
+    "surfaceAt",
+    "foldDensity",
+  ])
     GpuFlip.prototype[m] = F.prototype[m];
   GpuFlip.FLUID = FLUID;
   GpuFlip.AIR = AIR;

@@ -486,6 +486,88 @@
         if (x1 < fNumX && y1 < fNumY) d[x1 * n + y1] += tx * ty;
         if (x0 < fNumX && y1 < fNumY) d[x0 * n + y1] += sx * ty;
       }
+      if (this.wallDensity) this.foldDensity(d);
+    }
+
+    /**
+     * What a particle beside a wall gives the wall's cell belongs to the
+     * liquid cell beside it. Left in the wall, a full cell read 7/8 full on a
+     * wall and 49/64 in a corner, and the drift correction drew water in to
+     * make it up: still water sank 3 mm and its surface roughened.
+     */
+    foldDensity(d) {
+      const { fNumX, fNumY } = this;
+      const n = fNumY;
+      const last = (fNumX - 1) * n;
+      for (let j = 0; j < n; j++) {
+        d[n + j] += d[j];
+        d[last - n + j] += d[last + j];
+        d[j] = d[last + j] = 0;
+      }
+      for (let i = 0; i < fNumX; i++) {
+        const c = i * n;
+        d[c + 1] += d[c];
+        d[c + n - 2] += d[c + n - 1];
+        d[c] = d[c + n - 1] = 0;
+      }
+      // The obstacle takes its share of the cells around it too.
+      const o = this.obstacle;
+      if (!o.active) return;
+      const { h } = this;
+      const reach = o.r + 1.5 * h;
+      const i0 = Math.max(1, Math.floor((o.x - reach) / h));
+      const i1 = Math.min(fNumX - 2, Math.ceil((o.x + reach) / h));
+      const j0 = Math.max(1, Math.floor((o.y - reach) / h));
+      const j1 = Math.min(fNumY - 2, Math.ceil((o.y + reach) / h));
+      for (let i = i0; i <= i1; i++)
+        for (let j = j0; j <= j1; j++) {
+          const dx = (i + 0.5) * h - o.x;
+          const dy = (j + 0.5) * h - o.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > reach || dist < o.r) continue;
+          // The share of the cell's tent-shaped weight outside the disc.
+          let open = 0;
+          for (let a = 0; a < 8; a++)
+            for (let b = 0; b < 8; b++) {
+              const x = (a - 3.5) / 4;
+              const y = (b - 3.5) / 4;
+              if ((dx + x * h) ** 2 + (dy + y * h) ** 2 > o.r * o.r)
+                open += (1 - Math.abs(x)) * (1 - Math.abs(y));
+            }
+          d[i * n + j] /= Math.max(open / 16, 0.3);
+        }
+    }
+
+    /**
+     * Where the surface cuts the line from a liquid cell's centre to an air
+     * cell's, as a share of the way: where the density passes half.
+     */
+    surfaceCut(c, a) {
+      const half = 0.5 * this.restDensity;
+      const dc = this.particleDensity[c];
+      const da = this.particleDensity[a];
+      if (dc <= half) return 1; // a film or drop thinner than a cell
+      return Math.min(1, Math.max(0.1, (dc - half) / (dc - da)));
+    }
+
+    /**
+     * A cell the surface only dips into, its centre in the air, is air to the
+     * pressure solve: the water below it reaches up to the surface by
+     * surfaceCut. Only over two wet cells: a thinner jet or film stays liquid.
+     */
+    markSurface() {
+      const { cellType, particleDensity: d, fNumX, fNumY } = this;
+      const n = fNumY;
+      const half = 0.5 * this.restDensity;
+      const wet = (c) => cellType[c] !== SOLID && d[c] > half;
+      const deep = (c, e) => wet(c + e) && wet(c + 2 * e);
+      for (let i = 1; i < fNumX - 1; i++)
+        for (let j = 1; j < fNumY - 1; j++) {
+          const c = i * n + j;
+          if (cellType[c] !== FLUID || d[c] > half) continue;
+          if (deep(c, -n) || deep(c, n) || deep(c, -1) || deep(c, 1))
+            cellType[c] = AIR;
+        }
     }
 
     /** Gauss-Seidel pressure projection of (u, v): no divergence in liquid cells. */
@@ -600,6 +682,7 @@
       const list = ws.cells;
       let count = 0;
       const rest = this.restDensity;
+      const cut = this.cutSurface && key === "main";
       q.fill(0);
       r.fill(0);
       d.fill(0);
@@ -615,6 +698,9 @@
           if (ss === 0) continue;
           list[count++] = c;
           diag[c] = ss;
+          if (cut)
+            for (const a of [c - n, c + n, c - 1, c + 1])
+              if (cellType[a] === AIR) diag[c] += 1 / this.surfaceCut(c, a) - 1;
           if (cellType[c + n] === FLUID) ai[c] = -1;
           if (cellType[c + 1] === FLUID) aj[c] = -1;
           let div = u[c + n] - u[c] + v[c + 1] - v[c];
@@ -760,8 +846,19 @@
       for (let i = 1; i < fNumX; i++)
         for (let j = 1; j < fNumY; j++) {
           const c = i * n + j;
-          if (s[c] > 0 && s[c - n] > 0) u[c] += q[c - n] - q[c];
-          if (s[c] > 0 && s[c - 1] > 0) v[c] += q[c - 1] - q[c];
+          // Air holds no pressure at the surface, which may be nearer than
+          // the air cell's centre: a steeper push.
+          const across = (a) => {
+            const step = q[a] - q[c];
+            if (!cut) return step;
+            if (cellType[c] === FLUID && cellType[a] === AIR)
+              return step / this.surfaceCut(c, a);
+            if (cellType[a] === FLUID && cellType[c] === AIR)
+              return step / this.surfaceCut(a, c);
+            return step;
+          };
+          if (s[c] > 0 && s[c - n] > 0) u[c] += across(c - n);
+          if (s[c] > 0 && s[c - 1] > 0) v[c] += across(c - 1);
         }
       const cp = (this.density * this.h) / dt;
       for (let c = 0; c < N; c++) p[c] = cp * q[c];
@@ -982,6 +1079,8 @@
       this.pcgTol = o.pcgTol ?? 1e-4;
       this.driftSurface = o.driftSurface ?? true;
       this.driftBand = o.driftBand ?? 0;
+      this.wallDensity = o.wallDensity !== false;
+      this.cutSurface = o.cutSurface !== false && this.solver === "pcg";
       this.updateSolids();
       const gridAdvect = o.advect === "grid";
       if (gridAdvect) this.advectThroughGrid(dt);
@@ -992,6 +1091,7 @@
       const apic = o.transfer === "apic";
       this.transferVelocities(true, 0, apic);
       this.updateParticleDensity();
+      if (this.cutSurface) this.markSurface();
       this.solveIncompressibility(iters, dt, omega);
       if (gridAdvect) this.extrapolateVelocity();
       this.transferVelocities(false, o.flipRatio ?? 0.9, apic);

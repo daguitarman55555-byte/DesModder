@@ -640,7 +640,7 @@ class Liquid {
   }
 
   /** Wall friction from the log law at the first cell's centre, half a cell out. */
-  wallStress(k, ux, uy) {
+  wallStress(k, ux, uy, rho) {
     const { N, nb, type: t } = this,
       out = this.stressOut;
     out[0] = 0;
@@ -650,14 +650,19 @@ class Liquid {
         const j = nb[d * N + k];
         return j < 0 || t[j] === SOLID;
       };
-    if (wall(1) || wall(3)) {
-      const u = frictionVelocity(Math.abs(uy), 0.5, nu);
-      out[1] -= Math.sign(uy) * u * u * this.wallSlip;
-    }
-    if (wall(2) || wall(4)) {
-      const u = frictionVelocity(Math.abs(ux), 0.5, nu);
-      out[0] -= Math.sign(ux) * u * u * this.wallSlip;
-    }
+    // The force that leaves the speed it is worked out from: solved, not taken
+    // from the step before. The lattice has a ripple that turns over at every
+    // step, and friction one step late pushes it: still water blew up after
+    // three minutes.
+    const drag = (v) => {
+      const U = Math.abs(v);
+      if (U === 0) return 0;
+      const u = frictionVelocity(U, 0.5, nu),
+        a = (u * u * this.wallSlip) / U;
+      return (-a * v) / (1 + (0.5 * a) / rho);
+    };
+    if (wall(1) || wall(3)) out[1] = drag(uy);
+    if (wall(2) || wall(4)) out[0] = drag(ux);
     return out;
   }
 
@@ -808,7 +813,22 @@ class Liquid {
       let fx = 0,
         fy = -this.gravity * rho[k];
       if (slip) {
-        const w = this.wallStress(k, uxk, uyk);
+        // The speed this step, friction left out: see wallStress.
+        let dr = 0,
+          jx = 0,
+          jy = 0;
+        for (let i = 0; i < 9; i++) {
+          dr += g[i];
+          jx += CX[i] * g[i];
+          jy += CY[i] * g[i];
+        }
+        const density = 1 + dr;
+        const w = this.wallStress(
+          k,
+          (jx + 0.5 * fx) / density,
+          (jy + 0.5 * fy) / density,
+          density
+        );
         fx += w[0];
         fy += w[1];
       }
