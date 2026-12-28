@@ -649,8 +649,115 @@ const Acoustics = (() => {
     f: max(150, min(5000, (0.2 * abs(v)) / d + 250)),
     amp: min(0.2, 0.045 * abs(v) ** 0.75),
   });
-  /** a round bubble of air in water: Minnaert's tone, Hz, and how fast it dies, 1/s (r in m) */
-  const bubble = (r) => ({ f: 3.26 / r, d: 0.13 / r + 0.0072 * r ** -1.5 });
+  // water at 0, 10 ... 80 °C: kg/m³, mPa·s, mN/m. The table is of a review of this page's sounds by GPT
+  const WATER = [[999.84, 1.792, 75.64], [999.7, 1.306, 74.22], [998.2, 1.002, 72.75], [995.65, 0.797, 71.18], [992.22, 0.653, 69.56], [988.04, 0.547, 67.91], [983.2, 0.466, 66.18], [977.77, 0.404, 64.4], [971.8, 0.354, 62.6]], // prettier-ignore
+    // how strongly a liquid's surface pulls, mN/m near 20 °C or where it is liquid
+    SKIN = { sea: 73.5, oil: 31, Hg: 486, ethanol: 22.3, methanol: 22.6, acetone: 23.7, glycerol: 63.4, benzene: 28.9, hexane: 18.4, ccl4: 27, petrol: 22, olive: 32, honey: 55, acid: 55, bromine: 41, galinstan: 535, ln2: 8.9, lox: 13.2, lhe: 0.12 }; // prettier-ignore
+  /** a liquid for the ear, in SI: its row of the big table and its key, or water; T in K, P in Pa */
+  function liquid(x, key = "pure", T = ROOM, P = AIR) {
+    if (x && key !== "pure" && key !== "tap" && x.eta > 0)
+      return { rho: x.rho, eta: x.eta, sigma: (SKIN[key] ?? 30) / 1000, P };
+    const t = max(0, min(79.99, T - 273.15)) / 10,
+      i = Math.floor(t),
+      [rho, eta, sigma] = WATER[i].map((v, k) => v + (t - i) * (WATER[i + 1][k] - v)); // prettier-ignore
+    return { rho, eta: eta / 1000, sigma: sigma / 1000, P };
+  }
+  const PLAIN = liquid();
+  /**
+   * A round bubble of air, r in m, z under the surface: its tone, Hz, by Minnaert with the pull of the
+   * surface, and how fast it dies, 1/s: by the sound it sends off, by heat, and by what is viscous.
+   */
+  function bubble(r, { rho, eta, sigma, P } = PLAIN, z = 0) {
+    const f = sqrt((4.2 * (P + rho * 9.81 * z) + (6.4 * sigma) / r) / rho) / (2 * PI * r), // prettier-ignore
+      k = (f * r) / 3.26;
+    return { f, d: (0.13 * k * k) / r + 0.0072 * r ** -1.5 * sqrt(k) + (2 * eta) / (rho * r * r) }; // prettier-ignore
+  }
+  /**
+   * What a thing d wide does that goes into a liquid at v. M: its kg; angle: what a drop of it makes
+   * with it, °; grain: how rough it is, m; deep: of the liquid, m.
+   *
+   * - A smooth thing takes no air along unless it is faster than `least` (Duez and others, Nature Physics
+   *   3, 180, 2007): 0.1·σ/η where it is wetted, some 7 m/s in water, less where it is not.
+   *   They measured smooth balls only. That a rough one needs less, as (0.3 mm/grain)^½, is a guess.
+   * - The hole behind it closes after `shuts` = 2.06·√(d/2g) (Duclaux and others, 2007), whatever its speed.
+   *   What is shut in sounds as one bubble of its volume (Grumstrup and others, 2007).
+   *   How much of the hole that is, SHUT, is set by the 360 Hz measured behind a steel rod 10 mm thick
+   *   at 2.5 m/s (arXiv 2602.22761); at 3 m/s it then gives what they measured within a tenth.
+   */
+  /** the angle that a drop of water makes with a clean thing: plastics, wax and rubber let it run off */
+  const angleOf = (m) => (/wax|ptfe|teflon/i.test(m.key) ? 110 : /rubber|silicone|poly|^pp$|^pe$|hdpe|ldpe/i.test(m.key) ? 95 : 60); // prettier-ignore
+  const SHUT = 0.36;
+  function entry({ d, v, M, angle = 60, grain = 3e-4, deep = 10 }, L = PLAIN) {
+    const cap = L.sigma / L.eta,
+      wet = 0.1 * cap,
+      dry = 0.026 * cap * ((180 - angle) * (PI / 180)) ** 3,
+      least = (angle < 90 ? wet : min(wet, dry)) * min(1, sqrt(3e-4 / grain)),
+      share = v > 0 ? 1 / (1 + (least / v) ** 4) : 0,
+      shuts = 2.06 * sqrt(d / 19.62),
+      // it is slowed on its way by what it pushes aside
+      far = M / (0.15 * L.rho * (PI / 4) * d * d),
+      long = min(deep, far * Math.log(1 + (v * shuts) / far)),
+      r = cbrt((3 * SHUT * (PI / 4) * d * d * long * share) / (4 * PI));
+    return { least, share, shuts, long, r, We: (L.rho * v * v * d) / L.sigma, Re: (L.rho * v * d) / L.eta }; // prettier-ignore
+  }
+  /**
+   * The sound of it, as { wave, late: 0, ...entry }: a slap; the hole that shuts, with a cloud of small
+   * bubbles; then the drops that were thrown up and fall back, each of which may trap a bubble of its own
+   * (Phillips and others, 2018). When and how big the small ones are is chance: their numbers are chosen
+   * to come near the balance of a recorded splash, not measured one by one. No two are alike, but `seed` gives the same one again.
+   */
+  function splash(o, L = PLAIN, rate = 48000, seed = 1) {
+    const e = entry(o, L),
+      { d, v } = o,
+      { share, shuts, r } = e,
+      rnd = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32, // prettier-ignore
+      up = min(3, 0.35 * v * sqrt(share)), // m/s, of the drops
+      out = new Float32Array(Math.ceil((shuts + 0.75 + (2 * up) / 9.81) * rate)), // prettier-ignore
+      put = (t, r, amp, z, rise = 0) => {
+        const { f, d: dies } = bubble(r, L, z);
+        if (f > 16000 || f < 25 || !(amp > 0)) return;
+        const at = Math.floor(t * rate),
+          w = (2 * PI * f) / rate,
+          k = exp(-max(4, dies) / rate),
+          soft = max(8, (0.3 * rate) / f),
+          n = min(out.length - at, Math.ceil(6 / -Math.log(k)));
+        for (let i = 0, a = amp, ph = 0; i < n; i++) {
+          ph += w * (1 + rise * min(1, (i * max(4, dies)) / rate / 6));
+          out[at + i] += a * Math.sin(ph) * min(1, i / soft);
+          a *= k;
+        }
+      };
+    // the slap: the water beside it is pushed off in about d/2v, the duller the wider it is
+    const slap = min(0.03, max(0.0015, d / (2 * v))),
+      q = exp((-2 * PI * min(5000, max(250, 1.5 / slap))) / rate);
+    for (let i = 0, y = 0, z = 0; i < 5 * slap * rate && i < out.length; i++) {
+      const x = i / (slap * rate);
+      y = q * y + (1 - q) * (2 * rnd() - 1);
+      z = q * z + (1 - q) * y;
+      out[i] += (2.2 / sqrt(1 - q)) * z * 0.3 * min(1, 3 * x) * exp(-1.5 * x);
+    }
+    if (r > 2e-4) put(shuts, r, 0.16 * share, 0.5 * e.long);
+    // thick liquids tear into fewer and bigger bubbles
+    const thin = min(1, (e.Re / 2e4) ** 0.5),
+      cloud = Math.round(share * thin * min(110, 14 * (max(1, e.We) / 100) ** 0.45)), // prettier-ignore
+      big = min(6e-3, max(1.2e-3, 0.3 * r));
+    for (let i = 0; i < cloud; i++) {
+      const s = 3.5e-4 * (big / 3.5e-4) ** (rnd() ** 1.6);
+      put(shuts * (0.75 + 0.25 * rnd()) - (0.14 + shuts) * 0.5 * Math.log(1 - 0.98 * rnd()), s, 0.06 + 0.24 * rnd() ** 3, 0.3 * rnd() * e.long, rnd() < 0.35 ? 0.25 : 0); // prettier-ignore
+    }
+    // a gentle entry still shuts in a bubble or two under the lip of the liquid
+    if (share < 0.5)
+      for (let i = 0; i < 2; i++) put(shuts * (0.5 + 0.5 * rnd()), min(0.006, 0.05 * d) * (0.6 + 0.6 * rnd()), 0.22 * (1 - share) * min(1, v), 0.2 * d, 0.2); // prettier-ignore
+    const drops = Math.round(cloud * 0.5);
+    for (let i = 0; i < drops; i++)
+      if (rnd() < 0.6) put(0.3 * shuts + ((2 * up) / 9.81) * (0.35 + 0.65 * rnd()), 3e-4 + 1.1e-3 * rnd() ** 2, 0.03 + 0.1 * rnd() ** 2, 0.004); // prettier-ignore
+    let top = 1e-9;
+    for (const x of out) top = max(top, abs(x));
+    const fade = 0.05 * rate;
+    for (let i = 0; i < out.length; i++)
+      out[i] *= min(1, (out.length - i) / fade) / top;
+    return { wave: out, ...e };
+  }
   /**
    * Thunder (Few): every bit of the channel, [x0, y0, x1, y1] in m, sends one push shaped like an N, whose
    * length goes with the root of the joules in each metre. They come one after another, from near to far.
@@ -690,6 +797,6 @@ const Acoustics = (() => {
   const push = (joules, r) =>
     1.2e-3 * (joules / 4.184e6) ** (1 / 6) * sqrt(max(0.1, r));
 
-  return { AIR, FEW, stuff, word, ritz, body, ready, volumeOf, touching, woken, ringing, blow, hit, loud, level, speed, path, through, firing, motor, rub, wind, water, bubble, thunder, push, cube: (V) => cbrt((3 * V) / (4 * PI)) }; // prettier-ignore
+  return { AIR, FEW, stuff, word, ritz, body, ready, volumeOf, touching, woken, ringing, blow, hit, loud, level, speed, path, through, firing, motor, rub, wind, water, liquid, bubble, angleOf, entry, splash, thunder, push, cube: (V) => cbrt((3 * V) / (4 * PI)) }; // prettier-ignore
 })();
 if (typeof module !== "undefined") module.exports = Acoustics;

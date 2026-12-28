@@ -313,7 +313,7 @@ const Sounds = (() => {
         // into water, or out of it
         const now = !!wetAt?.(...at)?.wet;
         if (wetted.has(p) && wetted.get(p) !== now && hypot(vx, vy) > 0.15)
-          LabSound.strike(`w${p.id}`, "Splash", A.loud(4 * (p.props.m ?? 1) * hypot(vx, vy)) * (now ? 1 : 0.5), { take: now && v > 1 ? "splash" : "plop", speed: min(1.9, max(0.5, (0.05 / E.bobSize(p)) ** 0.45)) }, way(...at)); // prettier-ignore
+          LabSound.splash(`w${p.id}`, { one: stuffOf(p), d: 2 * E.bobSize(p), M: p.props.m ?? 1, v: hypot(vx, vy), out: !now, ...pool(at[0]) }, way(...at)); // prettier-ignore
         wetted.set(p, now);
       }
   }
@@ -359,6 +359,13 @@ const Sounds = (() => {
   const steel = A.stuff("steel"),
     HINGE = ROD(0.01, 0.05);
   let wetted = new WeakMap();
+  /** the liquid that stands at x: which, how warm, and under what air; and how deep */
+  function pool(x) {
+    const V = Meet.still().find((V) => x > V.x0 && x < V.x0 + V.W);
+    if (!V) return {};
+    const k = V.tub?.main;
+    return { liquid: A.liquid(k && STUFF[k], k, V.c.S?.T ?? 293.15, air.P), deep: max(0.01, V.top - V.y0) }; // prettier-ignore
+  }
   function wet(dt) {
     for (const p of parts) {
       const T = tanks.get(p.id);

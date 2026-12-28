@@ -670,6 +670,31 @@ const LabSound = (() => {
     voice(key, name, "rub", { f: turns ? Math.max(60, v / 0.012) : r.f, on: one.metal && other.metal ? "metal" : one.wood || other.wood ? "wood" : one.key === "nylon" || other.key === "nylon" ? "rope" : "stone", tones: form ? answer(form, one) : [], squeak, turns }, r.amp, way); // prettier-ignore
   }
   /** water that moves: v in m/s, d the width of the stream, m; how: "pipe", "jet" or "slosh" */
+  /**
+   * Something goes into a liquid, or comes out of it. o: what, one: its stuff, d: how wide, M: kg, v: m/s,
+   * deep: of the liquid, liquid: as Acoustics.liquid has it, out: it leaves. The splash is worked out from
+   * these; a recording lies quietly on it, for the many small sounds that nothing works out.
+   */
+  let splashes = 0,
+    splashed = -1;
+  function splash(key, o, way = HERE) {
+    if (!on || !live) return false;
+    const { d, v, M, one, liquid = A.liquid(), deep, out } = o,
+      what = { d, v, M, deep, angle: A.angleOf(one), grain: one.grain },
+      e = A.entry(what, liquid),
+      loud = A.loud(4 * M * v) * (out ? 0.5 : 1),
+      // the recordings are of things about 5 cm wide, in water at the pressure of a room
+      speed = clamp((0.05 / d) ** 0.45 * Math.sqrt((liquid.P * 998) / (101325 * liquid.rho)), 0.5, 1.9), // prettier-ignore
+      real = { take: !out && e.share > 0.4 ? "splash" : "plop", speed },
+      now = ctx.currentTime;
+    // each costs some milliseconds: in a shower of them only the recording is heard
+    if (out || now - splashed < 0.12) return strike(key, "Splash", loud, real, way); // prettier-ignore
+    const { wave } = A.splash(what, liquid, ctx.sampleRate, ++splashes);
+    if (!strike(key, "Splash", loud, { wave, loud: 0.9 }, way)) return false;
+    splashed = now;
+    strike(`${key}+`, "", loud, { ...real, loud: 0.45 }, way);
+    return true;
+  }
   function water(key, name, v, d, amp, way = HERE, how = "jet") {
     const s = A.water(v, d),
       p = how === "pipe" ? { bubbles: 6 * v, r: Math.max(6e-4, 0.12 * d), rush: 0.8, f: s.f } // prettier-ignore
@@ -815,6 +840,7 @@ const LabSound = (() => {
     tap,
     rub,
     water,
+    splash,
     wind,
     hum,
     room,

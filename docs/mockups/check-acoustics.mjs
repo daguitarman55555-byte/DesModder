@@ -39,7 +39,48 @@ const ks = (form, nu) => A.ritz(form, nu).modes.map((m) => m.k);
 }
 is("twice as big rings an octave lower", A.body({ kind: "ball", size: [0.1, 0.1, 0.1] }, glass)[1].f / A.body({ kind: "ball", size: [0.2, 0.2, 0.2] }, glass)[1].f, 2, 1e-12); // prettier-ignore
 is("hot steel rings lower", +(A.stuff({ name: "s", kind: "alloy", rho: 7850, E: 200, nu: 0.3, Tm: 1700 }, "steel", 900).E < 0.9 * steel.E), 1, 0); // prettier-ignore
-is("Minnaert: a bubble of 1 mm, Hz", A.bubble(1e-3).f, 3260, 1e-3);
+is("Minnaert: a bubble of 1 mm, Hz", A.bubble(1e-3).f, Math.sqrt((4.2 * 101325 + 6.4 * 72.75) / 998.2) / (2 * Math.PI * 1e-3), 1e-9); // prettier-ignore
+// Phillips, Agarwal and Jordan 2018: a bubble 0.71 mm wide was heard at 8.66 kHz; they are off by up to 10 %
+is("the bubble of a dripping tap, Hz", A.bubble(0.355e-3).f, 8660, 0.1);
+{
+  const L = (T, P) => A.liquid(null, "pure", T, P),
+    honey = A.liquid({ rho: 1420, eta: 10 }, "honey"),
+    stone = { d: 0.06, v: 3, M: 0.3, grain: 2e-3 };
+  is("half the pressure, √½ of the tone", A.bubble(0.01, L(293.15, 50662.5)).f / A.bubble(0.01).f, Math.SQRT1_2, 1e-3); // prettier-ignore
+  is("a bubble in honey is dead at once", +(A.bubble(1e-3, honey).d > 10 * A.bubble(1e-3).d), 1, 0); // prettier-ignore
+  is("a clean ball needs 7 m/s to take air into water", A.entry({ d: 0.02, v: 1, M: 0.03 }).least, 7.26, 1e-3); // prettier-ignore
+  is("warm water is thinner: it needs more", +(A.entry({ d: 0.02, v: 1, M: 0.03 }, L(333.15)).least > 13), 1, 0); // prettier-ignore
+  is("one that water runs off needs less, m/s", A.entry({ d: 0.02, v: 1, M: 0.03, angle: 110 }).least, 3.43, 0.01); // prettier-ignore
+  // a steel rod 10 mm thick, 21.5 g (arXiv 2602.22761): the first sets our constant, the others test it
+  const rod = (v) => A.entry({ d: 0.01, v, M: 0.0215, angle: 180 });
+  is("the hole behind a rod at 2.5 m/s, Hz", A.bubble(rod(2.506).r).f, 360, 0.05); // prettier-ignore
+  is("and at 3 m/s, Hz", A.bubble(rod(3.007).r).f, 312, 0.12);
+  is("it closes after, s", rod(2.6).shuts, 0.0546, 0.16);
+  const heavy = A.entry({ d: 0.16, v: 3, M: 5, grain: 2e-3 });
+  is("a bigger stone sounds lower", +(A.bubble(heavy.r).f < 0.6 * A.bubble(A.entry(stone).r).f), 1, 0); // prettier-ignore
+  const [a, b, c] = [7, 7, 8].map((seed) => A.splash(stone, L(), 48000, seed).wave), // prettier-ignore
+    top = a.reduce((m, x) => Math.max(m, Math.abs(x)), 0);
+  is("the same seed, the same splash", +a.every((x, i) => x === b[i]), 1, 0);
+  is("another seed, another", +a.some((x, i) => x !== c[i]), 1, 0);
+  is("as high as can be, and no higher", top, 1, 1e-6);
+  for (const [n, liq] of [["honey", honey], ["mercury", A.liquid({ rho: 13534, eta: 1.55e-3 }, "Hg")], ["hot thin air", L(353, 2000)]]) // prettier-ignore
+    is(`numbers, in ${n}`, +A.splash(stone, liq).wave.every(Number.isFinite), 1, 0); // prettier-ignore
+  // a recorded splash has little below 300 Hz: the hole is felt in it, but it does not drown the rest
+  const low = (w, k = Math.exp((-2 * Math.PI * 300) / 48000)) => {
+    let [y, z, a, b] = [0, 0, 0, 0];
+    for (const x of w) {
+      y = k * y + (1 - k) * x;
+      z = k * z + (1 - k) * y;
+      a += z * z;
+      b += x * x;
+    }
+    return a / b;
+  };
+  is("no more than half of a splash is boom", +(low(a) < 0.4 && low(A.splash({ d: 0.3, v: 3, M: 36, grain: 2e-3 }).wave) < 0.5), 1, 0); // prettier-ignore
+  const t = performance.now();
+  for (let i = 0; i < 20; i++) A.splash({ ...stone, v: 8, seed: i });
+  is("a splash is made within a picture, ms", +((performance.now() - t) / 20 < 12), 1, 0); // prettier-ignore
+}
 // Hertz: a steel ball of 1 cm on a steel plate at 1 m/s, against m ẍ = −(4/3)E*√R x^1.5 step by step
 {
   const m = (4 / 3) * Math.PI * 0.005 ** 3 * 7850,

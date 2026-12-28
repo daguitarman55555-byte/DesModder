@@ -203,6 +203,17 @@ const tap = (clock) => {
     }`);
     is("a ball of each stuff says what it is", tones.steel?.name === "Carbon steel" && tones.glass && tones.oak && tones.rubber && tones.rubber.tau > 5 * tones.steel.tau && tones.oak.die < tones.steel.die / 20, tones); // prettier-ignore
     is("it comes down at √(2gh)", Math.abs(tones.steel?.v / Math.sqrt(2 * 9.81 * 1.05) - 1) < 0.02, tones.steel?.v); // prettier-ignore
+    // a stone into a tub: the splash is of that ball, that liquid and that air
+    const pond = await sheet(`async (wait, peak) => {
+      const drop = ${drop}, out = [], old = LabSound.splash; let got = null;
+      LabSound.splash = (key, o, way) => { const did = old(key, o, way); if (!o.out) got ??= { did, v: o.v, d: o.d, M: o.M, rho: o.liquid?.rho, eta: o.liquid?.eta, P: o.liquid?.P, deep: o.deep }; return did; };
+      for (const liquid of ["tap", "glycerol"]) {
+        clearAll(); got = null; ckt.comps.push({ id: "t" + liquid, type: "tub", x: 0, y: 0, turn: 0, props: { w: 4, h: 3, full: 60, deep: 50, liquid } });
+        drop("granite", 0, 3); rebuild(); playing = true; const loud = await peak(1500); out.push({ ...got, loud, full: 0.6 * 3 * ckt.u });
+      }
+      LabSound.splash = old; return out;
+    }`);
+    is("a ball into a tub of water, then of glycerol: heard, and each as what it is", pond.every((o) => o.did && o.loud > 1e-3 && o.v > 1 && Math.abs(o.d - 0.3) < 1e-9 && o.deep >= 0.999 * o.full && o.deep < 1.3 * o.full && Math.abs(o.P - 101325) < 2000) && Math.abs(pond[0].rho - 998) < 2 && Math.abs(pond[1].rho - 1261) < 2 && pond[1].eta > 1, pond); // prettier-ignore
     // a chamber with a motor beside it: what is inside is held back, what is outside is not
     const box = await sheet(`async (wait) => {
       const c = { id: "vac1", type: "vacuum", x: -2, y: 1, turn: 0, props: {} };
