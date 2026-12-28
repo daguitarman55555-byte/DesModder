@@ -961,31 +961,27 @@ function space3dSections(vectorTools: VectorTools, config: ConfigGetter) {
         {() => (
           <section class="dsm-vector-tools-section">
             {checkboxControl(
-              "Smooth smoke (untick for dots)",
+              "Auto number of points",
               () => s().pointsAuto,
               (v) => set("pointsAuto", v)
             )}
-            <If predicate={() => !s().pointsAuto}>
-              {() => (
-                <div>
-                  <div class="dsm-vector-tools-number-grid">
-                    {numberControl(
-                      "dsm-vector-tools-3d-points",
-                      "Points tried",
-                      () => s().points,
-                      (v) => set("points", Math.max(1, Math.round(v)))
-                    )}
-                  </div>
-                  {sliderControl(
-                    "dsm-vector-tools-3d-point-size",
-                    "Dot size (px)",
-                    () => s().pointPx,
-                    { minimum: 1, maximum: 6, step: 0.5, decimals: 1 },
-                    (v) => set("pointPx", v)
-                  )}
-                </div>
+            <div class="dsm-vector-tools-number-grid">
+              {numberControl(
+                "dsm-vector-tools-3d-points",
+                "Points tried",
+                () =>
+                  s().pointsAuto ? (volume()?.count ?? s().points) : s().points,
+                (v) => set("points", Math.max(1, Math.round(v))),
+                () => s().pointsAuto
               )}
-            </If>
+            </div>
+            {sliderControl(
+              "dsm-vector-tools-3d-point-size",
+              "Dot size (px)",
+              () => s().pointPx,
+              { minimum: 1, maximum: 6, step: 0.5, decimals: 1 },
+              (v) => set("pointPx", v)
+            )}
             {sliderControl(
               "dsm-vector-tools-3d-cloud-opacity",
               "Opacity",

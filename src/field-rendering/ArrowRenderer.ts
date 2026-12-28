@@ -14,10 +14,11 @@
  * vector field's do. The head also shrinks on a short arrow rather than
  * swallowing it.
  *
- * Nothing here animates. Arrows are redrawn when the view, the field or the
- * settings change, and sit still otherwise.
+ * Arrows are redrawn when the view, the field or the settings change, and sit
+ * still otherwise, unless they are asked to stream along the field
+ * (`moveSpeed`, and `arrowMotion.ts`).
  */
-import { RIDE_SPACINGS, RideClock, rideGLSL } from "./arrowMotion";
+import { ArrowStream, streamReadGLSL } from "./arrowMotion";
 import {
   fieldFunctions,
   uploadFieldParameters,
@@ -77,7 +78,7 @@ export interface ArrowOptions {
   rangeMode: ColorRangeMode;
   rangeMinimum: number;
   rangeMaximum: number;
-  /** How fast the arrows ride along the field, 1 being normal; 0 or absent for still. */
+  /** How fast the arrows stream along the field, 1 being normal; 0 or absent for still. */
   moveSpeed?: number;
   /**
    * A colour to clear to before the arrows, as the flow's backdrop does
@@ -160,14 +161,13 @@ const CULL_MARGIN_FRACTION = 0.15;
  * kind of thing a picture makes look like a rendering bug.
  */
 export function visibleGridSpan(
-  options: Pick<ArrowOptions, "columns" | "rows" | "domain" | "moveSpeed">,
+  options: Pick<ArrowOptions, "columns" | "rows" | "domain">,
   bounds: FlowBounds
 ) {
   const columns = Math.max(0, Math.floor(options.columns));
   const rows = Math.max(0, Math.floor(options.rows));
   const width = Math.abs(bounds.xMax - bounds.xMin);
-  // One riding along the field is up to half a ride from its grid point.
-  const margin = CULL_MARGIN_FRACTION * width + 0.5 * rideLength(options);
+  const margin = CULL_MARGIN_FRACTION * width;
   const x = axisSpan(
     options.domain.xMin,
     options.domain.xMax,
@@ -190,23 +190,19 @@ export function visibleGridSpan(
   };
 }
 
-/** How far the arrows ride, in graph units; 0 if they are still. */
-function rideLength({
+/** The closer together of the grid's rows and columns, in graph units. */
+function gridSpacing({
   columns,
   rows,
   domain,
-  moveSpeed,
-}: Pick<ArrowOptions, "columns" | "rows" | "domain" | "moveSpeed">) {
-  if (moveSpeed === undefined || moveSpeed <= 0) return 0;
+}: Pick<ArrowOptions, "columns" | "rows" | "domain">) {
   const across = (a: number, b: number, n: number) =>
-    Math.abs(b - a) / Math.max(1, n - 1);
-  return (
-    RIDE_SPACINGS *
-    Math.min(
-      across(domain.xMin, domain.xMax, columns),
-      across(domain.yMin, domain.yMax, rows)
-    )
+    n > 1 ? Math.abs(b - a) / (n - 1) : Infinity;
+  const spacing = Math.min(
+    across(domain.xMin, domain.xMax, columns),
+    across(domain.yMin, domain.yMax, rows)
   );
+  return Number.isFinite(spacing) && spacing > 0 ? spacing : 1;
 }
 
 /**
@@ -279,7 +275,8 @@ export class ArrowRenderer {
   private parameters: ReadonlyMap<string, number> = new Map();
   /** Seconds on the animation clock, uploaded as `u_time` when the field reads it. */
   private time = 0;
-  private readonly rides = new RideClock();
+  /** The arrows on the move, made the first time they are. */
+  private stream?: ArrowStream;
   /** How many instances the last frame actually drew, after culling. */
   drawnArrowCount = 0;
 
@@ -338,6 +335,8 @@ export class ArrowRenderer {
       return;
     }
     if (this.program !== undefined) gl.deleteProgram(this.program.program);
+    this.stream?.dispose();
+    this.stream = undefined;
     this.program = this.createProgram(field);
     this.linkedField = field;
     this.fieldSource = key;
@@ -383,7 +382,9 @@ export class ArrowRenderer {
     const { gl } = this;
     if (this.destroyed || this.program === undefined) return;
     const span = visibleGridSpan(this.options, this.bounds);
-    const count = span.columns * span.rows;
+    // Streaming ones are anywhere, so all of them are drawn.
+    const stream = this.animating ? this.stepStream() : undefined;
+    const count = stream?.arrows ?? span.columns * span.rows;
     this.drawnArrowCount = count;
     if (count === 0) {
       gl.viewport(0, 0, this.canvas.width, this.canvas.height);
@@ -439,17 +440,8 @@ export class ArrowRenderer {
       options.domain.xMax,
       options.domain.yMax
     );
-    const ride = rideLength(options);
-    gl.uniform1i(uniforms.u_moving, ride > 0 ? 1 : 0);
-    if (ride > 0) {
-      gl.uniform1f(
-        uniforms.u_rides,
-        this.rides.advance(performance.now() / 1000, options.moveSpeed ?? 0)
-      );
-      gl.uniform2f(uniforms.u_rideUnit, 1, 1);
-      gl.uniform1f(uniforms.u_rideLength, ride);
-      gl.uniform1f(uniforms.u_rideScale, Math.max(1e-6, (xMax - xMin) / 3));
-    }
+    gl.uniform1i(uniforms.u_streaming, stream === undefined ? 0 : 1);
+    if (stream !== undefined) stream.bind(uniforms);
     gl.uniform1i(uniforms.u_lengthMode, LENGTH_MODE_INDEX[options.lengthMode]);
     gl.uniform1f(uniforms.u_targetLength, options.targetLength);
     gl.uniform1f(uniforms.u_scale, options.scale);
@@ -489,10 +481,45 @@ export class ArrowRenderer {
     gl.disable(gl.BLEND);
   }
 
+  /** Moves the streaming arrows on by a frame. */
+  private stepStream() {
+    const { gl, linkedField: field, options } = this;
+    const { domain } = options;
+    const columns = Math.floor(options.columns);
+    const rows = Math.floor(options.rows);
+    if (field === undefined || columns < 1 || rows < 1) return undefined;
+    this.stream ??= new ArrowStream(gl, {
+      dimension: 2,
+      glsl: gridPlaces(field),
+    });
+    gl.bindVertexArray(this.emptyArray);
+    this.stream.step({
+      points: columns * rows,
+      spacing: gridSpacing(options),
+      speed: options.moveSpeed ?? 0,
+      scale: Math.max(1e-6, (this.bounds.xMax - this.bounds.xMin) / 3),
+      seconds: performance.now() / 1000,
+      upload: (u) => {
+        uploadFieldParameters(gl, u, field, this.parameters, this.time);
+        gl.uniform2i(u.u_grid, columns, rows);
+        gl.uniform4f(
+          u.u_domain,
+          domain.xMin,
+          domain.yMin,
+          domain.xMax,
+          domain.yMax
+        );
+      },
+    });
+    return this.stream;
+  }
+
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
     const { gl } = this;
+    this.stream?.dispose();
+    this.stream = undefined;
     if (this.program !== undefined) gl.deleteProgram(this.program.program);
     gl.deleteVertexArray(this.emptyArray);
     this.program = undefined;
@@ -560,6 +587,31 @@ export class ArrowRenderer {
   }
 }
 
+/** Where the 2D arrows live: on the grid, and out of the picture past its edge. */
+function gridPlaces(field: FlowField) {
+  return `
+uniform ivec2 u_grid;
+uniform vec4 u_domain;
+${fieldFunctions(field)}
+vec2 vtSpacing() { return (u_domain.zw - u_domain.xy) / max(vec2(u_grid) - 1.0, vec2(1.0)); }
+vec2 vtUnit() { return vec2(1.0); }
+vec2 vtAllowed(vec2 F) { return F; }
+bool vtPoint(int id, out vec2 p) {
+  p = u_domain.xy + vec2(id % u_grid.x, id / u_grid.x) * vtSpacing();
+  return true;
+}
+bool vtGone(vec2 p) {
+  vec2 q = (p - u_domain.xy) / vtSpacing();
+  return any(lessThan(q, vec2(-0.6))) || any(greaterThan(q, vec2(u_grid) - 0.4));
+}
+int vtPointNear(vec2 p, int home) {
+  ivec2 q = ivec2(floor((p - u_domain.xy) / vtSpacing() + 0.5));
+  if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, u_grid))) return -1;
+  return q.y * u_grid.x + q.x;
+}
+`;
+}
+
 /**
  * One arrow per instance, nine vertices each, and no vertex buffer.
  *
@@ -598,7 +650,8 @@ uniform int u_manualRange;
 out vec4 v_color;
 
 ${fieldFunctions(field)}
-${rideGLSL(2)}
+uniform int u_streaming;
+${streamReadGLSL(2)}
 ${PALETTE_GLSL}
 
 const vec2 SHAFT[6] = vec2[6](
@@ -668,9 +721,8 @@ void main() {
   vec2 step = (u_domain.zw - u_domain.xy) / counts;
   vec2 base = u_domain.xy + vec2(float(column), float(row)) * step;
 
-  // Neighbours at unrelated points of their rides (Roberts' R2 sequence), or
-  // whole rows would blink together.
-  float shown_ = vtRide(base, fract(0.7548777 * float(column) + 0.5698403 * float(row)));
+  float present = 1.0;
+  if (u_streaming == 1) present = vtStreamed(gl_InstanceID, base);
 
   vec2 v = vtField(base);
   float magnitude = length(v);
@@ -679,7 +731,7 @@ void main() {
 
   // A zero vector has no direction to draw, and a degenerate triangle would
   // still be rasterized. Send it outside the clip volume instead.
-  if (magnitude <= 1.0e-9 || drawn <= 0.0) {
+  if (present <= 0.0 || magnitude <= 1.0e-9 || drawn <= 0.0) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     v_color = vec4(0.0);
     return;
@@ -737,7 +789,7 @@ void main() {
   vec2 normalized = (world - u_min) / (u_max - u_min);
   gl_Position = vec4(2.0 * normalized - 1.0, 0.0, 1.0);
 
-  float alpha = clamp(u_opacity, 0.0, 1.0) * shown_;
+  float alpha = clamp(u_opacity, 0.0, 1.0) * present;
   v_color = vec4(vtArrowColor(base, v, magnitude) * alpha, alpha);
 }
 `;

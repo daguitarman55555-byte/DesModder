@@ -1,29 +1,21 @@
-import { RideClock } from "./arrowMotion";
-import { DEFAULT_ARROW_OPTIONS, visibleGridSpan } from "./ArrowRenderer";
+import { ArrowRenderer, DEFAULT_ARROW_OPTIONS } from "./ArrowRenderer";
+import { ArrowStream, streamReadGLSL } from "./arrowMotion";
 
-describe("arrows riding along the field", () => {
-  test("a ride takes three seconds, and a change of speed moves nothing", () => {
-    const clock = new RideClock();
-    expect(clock.advance(10, 1)).toBe(0);
-    let at = 0;
-    for (let k = 1; k <= 90; k++) at = clock.advance(10 + k / 60, 1);
-    expect(at).toBeCloseTo(0.5, 6);
-    expect(clock.advance(11.5, 4)).toBeCloseTo(at, 6);
-  });
+test("each renderer reads the stream in its own dimension", () => {
+  expect(streamReadGLSL(2)).toContain("out vec2 p");
+  expect(streamReadGLSL(2)).toContain("place.xy;");
+  expect(streamReadGLSL(3)).toContain("out vec3 p");
+  expect(streamReadGLSL(3)).toContain("place.xyz;");
+});
 
-  test("a hidden tab does not make them jump", () => {
-    const clock = new RideClock();
-    clock.advance(0, 1);
-    expect(clock.advance(1000, 1)).toBeLessThan(0.04);
-  });
+test("without float targets it says that still arrows work", () => {
+  const gl = { getExtension: () => null } as unknown as WebGL2RenderingContext;
+  expect(() => new ArrowStream(gl, { dimension: 2, glsl: "" })).toThrow(
+    "Still arrows work"
+  );
+});
 
-  test("ones that ride into view from outside are drawn", () => {
-    const view = { xMin: -1, xMax: 1, yMin: -1, yMax: 1 };
-    const still = visibleGridSpan(DEFAULT_ARROW_OPTIONS, view);
-    const moving = visibleGridSpan(
-      { ...DEFAULT_ARROW_OPTIONS, moveSpeed: 1 },
-      view
-    );
-    expect(moving.columns).toBeGreaterThan(still.columns);
-  });
+test("arrows are still unless asked to move", () => {
+  expect(DEFAULT_ARROW_OPTIONS.moveSpeed ?? 0).toBe(0);
+  expect(ArrowRenderer).toBeDefined();
 });

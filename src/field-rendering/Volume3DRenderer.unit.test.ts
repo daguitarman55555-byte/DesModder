@@ -87,33 +87,6 @@ describe("Volume3DRenderer", () => {
     expect(renderer.last).toMatchObject({ look: "cloud", count: 12_345 });
   });
 
-  test("on Auto the cloud is smoke: no dots, and the field is evaluated again only when it changes", () => {
-    const gl = fakeGL();
-    const renderer = new Volume3DRenderer(fakeCanvas(gl));
-    renderer.setField(field);
-    renderer.setOptions({
-      ...DEFAULT_VOLUME_3D_OPTIONS,
-      look: "cloud",
-      scale: 1,
-    });
-    renderer.resize(800, 600, 1);
-    const layers = () =>
-      gl.counts.viewports.filter(([, , w, h]) => w === 64 && h === 64).length;
-    renderer.draw(flat, box, 0);
-    expect(gl.counts.pointsDrawn).toBe(0);
-    expect(layers()).toBe(1);
-    renderer.draw({ ...flat, projection: [...identity] }, box, 1);
-    expect(layers()).toBe(1);
-    renderer.setOptions({
-      ...DEFAULT_VOLUME_3D_OPTIONS,
-      look: "cloud",
-      scale: 1,
-      palette: "direction-hue",
-    });
-    renderer.draw(flat, box, 2);
-    expect(layers()).toBe(2);
-  });
-
   test("links once per field", () => {
     const gl = fakeGL();
     const renderer = new Volume3DRenderer(fakeCanvas(gl));
