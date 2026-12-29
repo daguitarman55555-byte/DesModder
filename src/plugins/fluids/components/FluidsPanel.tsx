@@ -1,8 +1,24 @@
 import type Fluids from "..";
 import { TABS } from "..";
 import { Component, jsx } from "#DCGView";
-import { Button, If, IfElse, SegmentedControl, SwitchUnion } from "#components";
+import {
+  Button,
+  For,
+  If,
+  IfElse,
+  SegmentedControl,
+  SwitchUnion,
+} from "#components";
 import { format } from "#i18n";
+import {
+  chosenLiquid,
+  GRAVITIES,
+  LIQUIDS,
+  within,
+  type Liquid,
+  type Measure,
+} from "../liquids";
+import { TANK_SCENES, TANK_SPEEDS } from "../tank/TankSession";
 import { SPEEDS } from "../water/Player";
 import { SCENES, sceneOf } from "../water/scenes";
 import type { Detail } from "../water/WaterSession";
@@ -77,12 +93,7 @@ function airTab(fluids: Fluids, mode: "windTunnel" | "stirredBox") {
 
 function waterTab(fluids: Fluids) {
   const { water } = fluids;
-  if (fluids.cc.is3dProduct())
-    return (
-      <p class="dsm-fluids-hint">
-        This runs on the 2D graphing calculator and on geometry, not in 3D yet.
-      </p>
-    );
+  if (fluids.cc.is3dProduct()) return tankTab(fluids);
   const config = () => water.config;
   return (
     <div class="dsm-fluids-water">
@@ -139,6 +150,7 @@ function waterTab(fluids: Fluids) {
           </div>
         )}
       </If>
+      {liquidPart(fluids)}
       {chips(
         "Graphs in the tank",
         () => (config().solid ? "solid" : "ghost"),
@@ -177,10 +189,239 @@ function waterTab(fluids: Fluids) {
       )}
       <p class="dsm-fluids-hint">
         Fine follows thinner jets and smaller drops, in cells of 5 mm instead of
-        1 cm. It begins the scene again.
+        1 cm. It begins the scene again. Liquids thicker than milk take far
+        longer there, and are shown slower.
       </p>
     </div>
   );
+}
+
+/** The same in 3D, where the graph's own box is the tank. */
+function tankTab(fluids: Fluids) {
+  const { tank } = fluids;
+  const config = () => tank.config;
+  const about = () =>
+    TANK_SCENES.find(({ id }) => id === config().scene)!.about;
+  return (
+    <div class="dsm-fluids-water">
+      {chips(
+        "Scene",
+        () => (tank.running ? config().scene : undefined),
+        TANK_SCENES.map(({ id, label }) => ({ value: id, label })),
+        (scene) => tank.start(scene)
+      )}
+      <p class="dsm-fluids-hint dsm-fluids-about">
+        {() =>
+          tank.running
+            ? about()
+            : "Pick a scene to fill the graph's box, which is a tank a metre wide."
+        }
+      </p>
+      <If predicate={() => tank.message !== ""}>
+        {() => <p class="dsm-fluids-message">{() => tank.message}</p>}
+      </If>
+      <If predicate={() => tank.running}>
+        {() => (
+          <div>
+            <div class="dsm-fluids-buttons">
+              <Button
+                color="blue"
+                class="dsm-fluids-play"
+                onTap={() => tank.setPlaying(!tank.playing)}
+              >
+                {() => (tank.playing ? "Pause" : "Play")}
+              </Button>
+              <Button
+                color="light-gray"
+                class="dsm-fluids-restart"
+                onTap={() => tank.start()}
+              >
+                Restart
+              </Button>
+              <Button
+                color="light-gray"
+                class="dsm-fluids-stop"
+                onTap={() => tank.stop()}
+              >
+                Empty the tank
+              </Button>
+            </div>
+            <p class="dsm-fluids-readout">{() => tankReadout(fluids)}</p>
+          </div>
+        )}
+      </If>
+      {liquidPart(fluids)}
+      {chips(
+        "Surfaces in the tank",
+        () => (config().solid ? "solid" : "ghost"),
+        [
+          { value: "solid", label: "Solid" },
+          { value: "ghost", label: "Goes through" },
+        ],
+        (value) => tank.setSolid(value === "solid")
+      )}
+      <p class="dsm-fluids-hint">
+        z = f(x, y) is solid below, and x² + y² + z² = 4 inside. Give them a
+        slider, as in z = sin(x + k), and they push as they move.
+      </p>
+      {chips(
+        "Speed",
+        () => String(config().speed),
+        TANK_SPEEDS.map((speed, i) => ({
+          value: String(speed),
+          label: SPEED_NAMES[i],
+        })),
+        (speed) => tank.setSpeed(Number(speed))
+      )}
+      {chips(
+        "Detail",
+        () => config().detail,
+        DETAILS,
+        (detail) => tank.setDetail(detail)
+      )}
+      <p class="dsm-fluids-hint">
+        Normal has cells of 16 mm, Fine of 10 mm. It begins the scene again.
+      </p>
+    </div>
+  );
+}
+
+function tankReadout({ tank }: Fluids) {
+  if (tank.starting) return "Filling the tank…";
+  const pace =
+    tank.pace > 0.93
+      ? "in real time"
+      : `at ${Math.round(100 * tank.pace)}% of real speed`;
+  return `${tank.time.toFixed(2)} s, ${pace}. ${tank.frameCost.toFixed(1)} ms of the page a frame.`;
+}
+
+const MEASURES: readonly { key: Measure; label: string; step: number }[] = [
+  { key: "viscosity", label: "Viscosity, mPa·s (water is 1)", step: 1 },
+  { key: "density", label: "Density, kg/m³ (water is 998)", step: 10 },
+  { key: "clarity", label: "Clarity, 0 to 1", step: 0.05 },
+  { key: "bend", label: "Refractive index (water is 1.333)", step: 0.01 },
+];
+
+function liquidPart(fluids: Fluids) {
+  const liquid = () => chosenLiquid(fluids.liquids);
+  const own = () => fluids.liquids.custom.some(({ id }) => id === liquid().id);
+  return (
+    <div class="dsm-fluids-liquid">
+      {chips(
+        "Liquid",
+        () => liquid().id,
+        LIQUIDS.map(({ id, name }) => ({ value: id, label: name })),
+        (chosen) => fluids.setLiquids({ chosen })
+      )}
+      <div class="dsm-fluids-chip-row dsm-fluids-own">
+        <For each={() => fluids.liquids.custom} key={({ id }: Liquid) => id}>
+          {(getOwn: () => Liquid) => (
+            <span
+              role="button"
+              tabIndex={0}
+              data-value={() => getOwn().id}
+              class={() => ({
+                "dsm-fluids-chip": true,
+                "dsm-fluids-chip-selected": liquid().id === getOwn().id,
+              })}
+              onTap={() => fluids.setLiquids({ chosen: getOwn().id })}
+            >
+              {() => getOwn().name}
+            </span>
+          )}
+        </For>
+        <span
+          role="button"
+          tabIndex={0}
+          class="dsm-fluids-chip dsm-fluids-new-liquid"
+          onTap={() => fluids.newLiquid()}
+        >
+          + New liquid
+        </span>
+      </div>
+      <p class="dsm-fluids-hint">{() => aboutLiquid(liquid())}</p>
+      <If predicate={own}>
+        {() => (
+          <div class="dsm-fluids-editor">
+            <label>
+              Name
+              <input
+                type="text"
+                maxlength="40"
+                data-key="name"
+                value={() => liquid().name}
+                onChange={(e: Event) =>
+                  fluids.changeLiquid(liquid().id, {
+                    name:
+                      (e.target as HTMLInputElement).value.trim() ||
+                      liquid().name,
+                  })
+                }
+              />
+            </label>
+            <label>
+              Colour
+              <input
+                type="color"
+                data-key="colour"
+                value={() => liquid().colour}
+                onInput={(e: Event) =>
+                  fluids.changeLiquid(liquid().id, {
+                    colour: (e.target as HTMLInputElement).value,
+                  })
+                }
+              />
+            </label>
+            {MEASURES.map(({ key, label, step }) => (
+              <label>
+                {label}
+                <input
+                  type="number"
+                  min="0"
+                  step={String(step)}
+                  data-key={key}
+                  value={() => String(liquid()[key])}
+                  onChange={(e: Event) => {
+                    const input = e.target as HTMLInputElement;
+                    const typed = parseFloat(input.value);
+                    const value = Number.isFinite(typed)
+                      ? within(key, typed)
+                      : liquid()[key];
+                    input.value = String(value);
+                    fluids.changeLiquid(liquid().id, { [key]: value });
+                  }}
+                />
+              </label>
+            ))}
+            <Button
+              color="light-gray"
+              class="dsm-fluids-drop-liquid"
+              onTap={() => fluids.dropLiquid(liquid().id)}
+            >
+              Delete this liquid
+            </Button>
+          </div>
+        )}
+      </If>
+      {chips(
+        "Gravity",
+        () => fluids.liquids.gravity,
+        GRAVITIES.map(({ id, label }) => ({ value: id, label })),
+        (gravity) => fluids.setLiquids({ gravity })
+      )}
+    </div>
+  );
+}
+
+function aboutLiquid({ viscosity, density }: Liquid) {
+  const times = viscosity / 1.002;
+  const thick =
+    times > 1.5
+      ? `${Number(times.toPrecision(2)).toLocaleString("en")} times as thick as water`
+      : times < 0.67
+        ? "Thinner than water"
+        : "As thin as water";
+  return `${thick}, and ${(density / 998).toFixed(2)} times as heavy. How it moves goes by the one over the other.`;
 }
 
 function readout({ water }: Fluids) {

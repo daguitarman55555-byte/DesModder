@@ -2,8 +2,9 @@
 
 A button of its own in the calculator (2026-12-28), with three sections:
 
-- **Water**: a tank of water standing on the graph paper. Seven scenes, and
-  anything can be pushed through it with the pointer.
+- **Liquids**: a tank of water, or any other liquid, standing on the graph
+  paper. Seven scenes, and anything can be pushed through it with the pointer.
+  In the 3D calculator the graph's own box is the tank.
 - **Wind tunnel** and **Stirred box**: moved here from Vector Tools
   (`FLUID_TAB.md`). They need Vector Tools switched on, and the section says so
   and offers to do it when it is off.
@@ -42,8 +43,8 @@ If the worker fails or the graphics card drops it, the scene begins again by
 itself, twice at most, and the panel says so.
 
 The two solver files are the liquid bench's (`docs/mockups/flip-bench`), where
-`water.cjs` scores them against experiments; a change to one belongs in both, except what stands in the water: the bench
-knows only a disc.
+`water.cjs` scores them against experiments; a change to one belongs in both, except what stands in the water and how thick
+it is: the bench knows only water and a disc.
 
 ## Graphs in the water
 
@@ -115,6 +116,75 @@ A step with a still shape costs 10% more than one without at 1 cm. At 5 mm the
 pressure takes a third longer beside a graph: the coarser grids cannot see a
 thin wall, and too short a solve let go jets of 5 m/s.
 
+## Liquids
+
+`liquids.ts` holds eight (water, milk, olive oil, maple syrup, glycerine, honey,
+mercury, lava) and any the user makes, with a name, colour, viscosity, density,
+clarity and refractive index. They are kept with the plugin's settings. Gravity
+is the Earth's, the Moon's, Mars's, Jupiter's or none. All of it can be changed
+while the tank runs.
+
+- How a liquid moves goes by its viscosity over its density, and by gravity. So
+  mercury, 13.6 times as heavy as water, runs like water. That is not a
+  shortcut: the density cancels where the only other thing about is air.
+- Thickness is the full viscous stress, solved for the end of each step by
+  conjugate gradients, after the pressure and before a second one. Only so does
+  a thick liquid keep turning as one body, cling to walls and pile up.
+- Rubbing that would spread less than 0.02 of a cell a step is left out: the
+  grid blurs more than that. Water, milk and mercury fall there.
+- What is thicker than milk is solved on the processor in 2D. At Fine that is
+  slow: honey runs there at a small part of real speed.
+
+| Check                                             | Ours over exact |
+| ------------------------------------------------- | --------------- |
+| 2D, swirl dying in a box, 0.001 m²/s, cells 2 cm  | 0.99            |
+| the same, 0.01 m²/s, cells 2 cm and 1 cm          | 0.95 0.96       |
+| the same, 0.1 m²/s, cells 2 cm                    | 0.93            |
+| 3D, swirl dying in a pipe, 0.0001 m²/s, two cells | 0.90 0.96       |
+| the same, 0.001 m²/s                              | 0.74 0.83       |
+| the same, 0.01 m²/s                               | 0.88 0.92       |
+| the same, 0.1 m²/s                                | 0.90 0.91       |
+| 3D, turning kept by a free blob in 1 s, water     | 0.998           |
+| the same, 0.01 and 1 m²/s                         | 0.976 0.94      |
+
+(3D cells of 15.6 and 10.4 mm.)
+
+## In 3D
+
+| Part            | Where                 | What it does                                               |
+| --------------- | --------------------- | ---------------------------------------------------------- |
+| The solver      | `tank/solver.js`      | particles and a grid, all on the graphics card (WebGPU)    |
+| The surfaces    | `tank/surfaces.ts`    | Desmos's own compiled functions and meshes, as distances   |
+| In the solver   | `tank/drawn.js`       | those distances at two moments, and the way between them   |
+| The drawing     | `tank/look.js`        | the liquid over Desmos's picture, bent through its surface |
+| What joins them | `tank/TankSession.ts` | the clock, the camera, the canvas, the saved settings      |
+
+The mock-up it grew from (`docs/mockups/water-3d`) runs on the same solver, and
+its `check.mjs` holds the numbers.
+
+- `z = f(x, y)` is solid below, likewise `x` and `y`; a sphere or `F = 0` where
+  `F` is less than nought; an inequality where it holds; a parametric surface is
+  a plate one and a half cells thick.
+- Nothing is drawn over the graph. The liquid is a canvas on top, clear where
+  there is none, and what is seen through it is looked up in Desmos's picture of
+  the same frame. While a surface moves the water steps only when Desmos has
+  drawn it anew, and goes with it through the same span of time.
+- A moving `z = f(x, y)` costs the page 0.9 ms a frame at Normal and 1.1 at
+  Fine: two numbers a column are sent, and the graphics card does the rest.
+  Sending every corner of the grid cost 2.4 and 6.9.
+
+What four steps, a sixtieth of a second, cost an RTX 5080 (505,000 and
+1,765,000 particles, the tank half full):
+
+|           | Normal  | Fine    | Speed at Fine |
+| --------- | ------- | ------- | ------------- |
+| Water     | 4.9 ms  | 16 ms   | real time     |
+| Olive oil | 9.2 ms  | 32.5 ms | about half    |
+| Honey     | 10.4 ms | 36.6 ms | 0.44          |
+| Lava      | 12 ms   | 46.3 ms | 0.36          |
+
+All run in real time at Normal over a surface that is still.
+
 ## How long it holds
 
 Fourteen modes ran 30 minutes each by the clock in a browser, six and then
@@ -131,8 +201,12 @@ open for 24 hours.
 
 ## Not built
 
-- Surface tension, and air trapped under water.
-- Points as solids, floating things that the water moves, and shapes in 3D.
+- Surface tension, and air trapped under water: drops and bubbles smaller than
+  a cell are not to be trusted. Liquids do not mix, freeze or thin when sheared.
+- Points as solids, and floating things that the water moves.
+- In 3D: a disc to pull through it with the pointer, the wind tunnel and stirred
+  box, restrictions this cannot read (the panel says so, and the liquid goes
+  through that surface), and a way without WebGPU.
 
 ## Slow computers, busy computers
 

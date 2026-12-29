@@ -1,11 +1,23 @@
 import type { ConfigItem } from "..";
 import { PluginController } from "../PluginController";
 import { FluidsPanelFunc } from "./components/FluidsPanel";
+import {
+  chosenLiquid,
+  gravityOf,
+  readLiquidConfig,
+  type Liquid,
+  type LiquidConfig,
+} from "./liquids";
+import { TankSession } from "./tank/TankSession";
 import { WaterSession } from "./water/WaterSession";
 
 interface Settings {
   /** The water's scene, detail, speed and place, as JSON; empty: the defaults. */
   water: string;
+  /** The same of the tank in 3D. */
+  tank: string;
+  /** What is in them: the liquid, those made by the user, and gravity. */
+  liquid: string;
   /** The section last looked at. */
   tab: string;
 }
@@ -14,7 +26,7 @@ const BUTTON = "dsm-fluids-menu";
 const POPOVER = "dsm-fluids-popover";
 
 export const TABS = [
-  { id: "water", label: "Water" },
+  { id: "water", label: "Liquids" },
   { id: "windTunnel", label: "Wind tunnel" },
   { id: "stirredBox", label: "Stirred box" },
 ] as const;
@@ -40,6 +52,20 @@ export default class Fluids extends PluginController<Settings> {
     {
       type: "string",
       variant: "text",
+      default: "",
+      key: "tank",
+      shouldShow: () => false,
+    },
+    {
+      type: "string",
+      variant: "text",
+      default: "",
+      key: "liquid",
+      shouldShow: () => false,
+    },
+    {
+      type: "string",
+      variant: "text",
       default: "water",
       key: "tab",
       shouldShow: () => false,
@@ -59,6 +85,8 @@ export default class Fluids extends PluginController<Settings> {
       changed: () => {
         if (this.panel) this.util.tick();
       },
+      liquid: () => chosenLiquid(this.liquids),
+      gravity: () => gravityOf(this.liquids),
       flat: () => !this.cc.is3dProduct(),
       // One fluid on the paper at a time.
       starting: () => {
@@ -74,6 +102,65 @@ export default class Fluids extends PluginController<Settings> {
       inverted: () => this.cc.graphSettings?.config?.invertedColors ?? false,
     });
     return this.current;
+  }
+
+  private deep?: TankSession;
+  /** The tank in 3D, likewise. */
+  get tank() {
+    this.deep ??= new TankSession({
+      calc: this.calc,
+      controller: this.cc,
+      grapher: () => this.cc.grapher3d,
+      load: () => this.settings.tank,
+      save: (text) => this.dsm.setPluginSetting("fluids", "tank", text),
+      liquid: () => chosenLiquid(this.liquids),
+      gravity: () => gravityOf(this.liquids),
+      changed: () => {
+        if (this.panel) this.util.tick();
+      },
+      inverted: () => this.cc.graphSettings?.config?.invertedColors ?? false,
+    });
+    return this.deep;
+  }
+
+  private read?: { text: string; config: LiquidConfig };
+  get liquids() {
+    const text = this.settings.liquid;
+    if (this.read?.text !== text)
+      this.read = { text, config: readLiquidConfig(text) };
+    return this.read.config;
+  }
+  setLiquids(changes: Partial<LiquidConfig>) {
+    this.dsm.setPluginSetting(
+      "fluids",
+      "liquid",
+      JSON.stringify({ ...this.liquids, ...changes })
+    );
+    this.current?.pour();
+    this.deep?.pour();
+    this.util.tick();
+  }
+  /** A liquid of the user's own, which begins as the one there now. */
+  newLiquid() {
+    const { custom } = this.liquids;
+    const from = chosenLiquid(this.liquids);
+    const numbers = custom.map(({ id }) => Number(id.slice(3)) || 0);
+    const n = Math.max(0, ...numbers) + 1;
+    const liquid = { ...from, id: `own${n}`, name: `My liquid ${n}` };
+    this.setLiquids({ custom: [...custom, liquid], chosen: liquid.id });
+  }
+  changeLiquid(id: string, changes: Partial<Liquid>) {
+    this.setLiquids({
+      custom: this.liquids.custom.map((liquid) =>
+        liquid.id === id ? { ...liquid, ...changes } : liquid
+      ),
+    });
+  }
+  dropLiquid(id: string) {
+    this.setLiquids({
+      custom: this.liquids.custom.filter((liquid) => liquid.id !== id),
+      chosen: "water",
+    });
   }
 
   emptyTank() {
@@ -105,6 +192,8 @@ export default class Fluids extends PluginController<Settings> {
     this.detachPanel();
     this.current?.dispose();
     this.current = undefined;
+    this.deep?.dispose();
+    this.deep = undefined;
     this.dsm.pillboxMenus?.removePillboxButton(BUTTON);
   }
 

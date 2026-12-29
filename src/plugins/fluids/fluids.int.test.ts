@@ -1,4 +1,8 @@
-import { testWithPage, type Driver } from "../../tests/puppeteer-utils";
+import {
+  testWithPage,
+  testWithPageAndOpts,
+  type Driver,
+} from "../../tests/puppeteer-utils";
 import type { Calc as CalcType } from "#globals";
 
 declare let Calc: CalcType;
@@ -296,4 +300,120 @@ testWithPage(
     await driver.setBlank();
   },
   60000
+);
+
+testWithPage(
+  "Fluids: lava creeps where water runs, and a liquid can be made",
+  async (driver) => {
+    await driver.page.setViewport({ width: 1280, height: 800 });
+    await driver.enablePlugin("fluids");
+    await driver.assertSelectorEventually(BUTTON);
+    await driver.click(BUTTON);
+    /** How far the falling column has come by a quarter of a second. */
+    const reach = async (liquid: string) => {
+      await driver.click(chip(liquid));
+      await driver.click(chip("dam"));
+      await driver.waitForFunction(() => DSM.fluids!.water.time < 0.1);
+      await waterReaches(driver, 0.25);
+      return await driver.evaluate(() => {
+        const { to } = (DSM.fluids!.water as any).player.shown;
+        const across = Array.from(to.pos as Float32Array).filter(
+          (_, i) => i % 2 === 0
+        );
+        across.sort((a, b) => a - b);
+        return across[Math.floor(0.98 * across.length)];
+      });
+    };
+    const water = await reach("water");
+    const lava = await reach("lava");
+    expect(lava).toBeLessThan(0.9 * water);
+
+    await driver.click(".dsm-fluids-new-liquid");
+    await driver.assertSelectorEventually(".dsm-fluids-editor");
+    const own = await driver.evaluate(() => {
+      const fluids = DSM.fluids!;
+      fluids.changeLiquid(fluids.liquids.chosen, { viscosity: 7 });
+      return fluids.liquids;
+    });
+    expect(own.chosen).toBe("own1");
+    expect(own.custom[0].viscosity).toBe(7);
+    await driver.click(".dsm-fluids-drop-liquid");
+    await driver.assertSelectorNot(".dsm-fluids-editor");
+    await driver.click(chip("water"));
+    await driver.evaluate(() => DSM.fluids!.water.stop());
+    await driver.disablePlugin("fluids");
+    await driver.setBlank();
+  },
+  60000
+);
+
+testWithPageAndOpts(
+  "Fluids: in 3D a surface holds the water and pushes it",
+  { path: "/3d", timeout: 60000 },
+  async (driver) => {
+    await driver.enablePlugin("fluids");
+    const able = await driver.evaluate(async () =>
+      Boolean(await (navigator as any).gpu?.requestAdapter())
+    );
+    await driver.evaluate(() =>
+      Calc.setExpressions([
+        { id: "floor", latex: "z=\\sin(x+k)-2.5" },
+        { id: "k", latex: "k=0" },
+      ])
+    );
+    await driver.waitForFunction(
+      () => (Calc.controller as any).grapher3d.graphSketches.floor
+    );
+    await driver.evaluate(() => {
+      DSM.fluids!.tank.start("still");
+    });
+    if (!able) {
+      // No graphics card to run it on: it says so, and nothing breaks.
+      await driver.waitForFunction(() => DSM.fluids!.tank.message !== "");
+      await driver.evaluate(() => DSM.fluids!.tank.stop());
+      return;
+    }
+    const reaches = async (t: number) =>
+      await driver.waitForFunction(
+        (t) => DSM.fluids!.tank.time > t,
+        { timeout: 30000 },
+        t
+      );
+    await reaches(0.2);
+    // Under the floor's crest it is solid, and over its trough it is not.
+    const off = async () =>
+      await driver.evaluate(() => {
+        const { solid } = (DSM.fluids!.tank as any).tank;
+        const at = (x: number, z: number) =>
+          solid.at((x + 5) / 10, (z + 5) / 10, 0.5) as number;
+        return [at(Math.PI / 2, -2), at(-Math.PI / 2, -2)];
+      });
+    const [crest, trough] = await off();
+    expect(crest).toBeLessThan(0);
+    expect(trough).toBeGreaterThan(0);
+
+    for (let k = 0.1; k < 1.5; k += 0.1)
+      await driver.evaluate(async (k) => {
+        Calc.setExpression({ id: "k", latex: `k=${k.toFixed(1)}` });
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      }, k);
+    await driver.evaluate(() => {
+      DSM.fluids!.setLiquids({ chosen: "honey", gravity: "moon" });
+    });
+    const now = await driver.evaluate(() => DSM.fluids!.tank.time);
+    await reaches(now + 0.3);
+    const { message, count } = await driver.evaluate(() => {
+      const { tank } = DSM.fluids! as any;
+      return { message: tank.message, count: tank.tank.water.count };
+    });
+    expect(message).toBe("");
+    expect(count).toBeGreaterThan(100000);
+    const left = await driver.evaluate(() => {
+      DSM.fluids!.setLiquids({ chosen: "water", gravity: "earth" });
+      DSM.fluids!.tank.stop();
+      return document.querySelectorAll("canvas[id^=dsm-fluids]").length;
+    });
+    expect(left).toBe(0);
+    await driver.disablePlugin("fluids");
+  }
 );

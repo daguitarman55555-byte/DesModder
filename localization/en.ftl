@@ -404,7 +404,7 @@ audio-lab-desc = Play or capture audio, inspect its live waveform and spectrum, 
 
 ## Fluids
 fluids-name = Fluids
-fluids-desc = Water in a tank on the graph paper that your graphs stand in, a wind tunnel round the shapes on your graph, and a box of fluid stirred by a vector field.
+fluids-desc = Water, honey, lava or a liquid of your own in a tank that your graphs stand in, in 2D and in 3D; a wind tunnel round the shapes on your graph, and a box of fluid stirred by a vector field.
 
 ## Mechanics Builder
 mechanics-builder-name = Mechanics Builder

@@ -5,7 +5,14 @@
  */
 import { FlipFluid } from "./flip.js";
 import { GpuFlip } from "./gpu-flip.js";
-import type { Drag, FromSolver, Shapes, ToSolver } from "./messages";
+import {
+  THICK,
+  type Drag,
+  type FromSolver,
+  type Runs,
+  type Shapes,
+  type ToSolver,
+} from "./messages";
 import { DISC_RADIUS, sceneOf } from "./scenes";
 import { SMOOTH } from "./solids.js";
 import { Spray } from "./Spray";
@@ -22,6 +29,7 @@ const OPTIONS = {
   advect: "grid",
   gx: 0,
   gy: -9.81,
+  viscosity: 1e-6,
   maxDt: 1 / 60,
 };
 /** At 1 cm the CPU is as fast as the GPU; below it the GPU is far faster. */
@@ -44,10 +52,17 @@ let paddle = false;
 let shapes: Shapes[] = [];
 let drawn = -1;
 
+function pour({ viscosity, gravity }: Runs) {
+  OPTIONS.viscosity = viscosity;
+  OPTIONS.gy = -gravity;
+}
+
 function start(m: Extract<ToSolver, { type: "start" }>) {
   const scene = sceneOf(m.scene);
   const h = m.cell;
-  const gpu = h < GPU_BELOW && GpuFlip.available();
+  pour(m.liquid);
+  const thin = m.liquid.viscosity < THICK;
+  const gpu = h < GPU_BELOW && thin && GpuFlip.available();
   fluid?.dispose?.();
   const Solver: any = gpu ? GpuFlip : FlipFluid;
   engine = gpu ? "gpu" : "cpu";
@@ -172,6 +187,7 @@ function send(steps = 0, stepMs = 0, since = performance.now()) {
 self.onmessage = (event: MessageEvent<ToSolver>) => {
   const m = event.data;
   if (m.type === "drag") ({ drag } = m);
+  else if (m.type === "liquid") pour(m.liquid);
   else if (m.type === "shapes") shapes.push(m.shapes);
   else if (m.type === "start") {
     start(m);

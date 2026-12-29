@@ -1,0 +1,206 @@
+/**
+ * What is in the tank. A liquid moves by its viscosity over its density alone
+ * (and by gravity), so mercury runs like water however heavy it is, and honey
+ * creeps. Surface tension is not solved for: in a tank a metre wide it only
+ * matters to drops smaller than a cell.
+ */
+export interface Liquid {
+  id: string;
+  name: string;
+  /** kg/m^3 */
+  density: number;
+  /** mPa s, which is 1 for water. */
+  viscosity: number;
+  /** As in CSS, "#rrggbb": what is seen in a depth of it. */
+  colour: string;
+  /** 0 to 1: nothing is seen through it, or it is clear as water. */
+  clarity: number;
+  /** How it bends light, as a refractive index. */
+  bend: number;
+  metal?: boolean;
+}
+
+/** At 20 C, and for lava as it runs; honey and syrup differ jar by jar. */
+export const LIQUIDS: readonly Liquid[] = [
+  {
+    id: "water",
+    name: "Water",
+    density: 998,
+    viscosity: 1,
+    colour: "#1a6b85",
+    clarity: 1,
+    bend: 1.333,
+  },
+  {
+    id: "milk",
+    name: "Milk",
+    density: 1030,
+    viscosity: 2,
+    colour: "#f7f3e8",
+    clarity: 0,
+    bend: 1.35,
+  },
+  {
+    id: "oliveOil",
+    name: "Olive oil",
+    density: 911,
+    viscosity: 84,
+    colour: "#b9a01c",
+    clarity: 0.8,
+    bend: 1.47,
+  },
+  {
+    id: "syrup",
+    name: "Maple syrup",
+    density: 1330,
+    viscosity: 170,
+    colour: "#8a3a08",
+    clarity: 0.55,
+    bend: 1.46,
+  },
+  {
+    id: "glycerine",
+    name: "Glycerine",
+    density: 1261,
+    viscosity: 1410,
+    colour: "#d5e6e4",
+    clarity: 1,
+    bend: 1.473,
+  },
+  {
+    id: "honey",
+    name: "Honey",
+    density: 1420,
+    viscosity: 10000,
+    colour: "#e08a0c",
+    clarity: 0.5,
+    bend: 1.49,
+  },
+  {
+    id: "mercury",
+    name: "Mercury",
+    density: 13546,
+    viscosity: 1.53,
+    colour: "#dfe2e6",
+    clarity: 0,
+    bend: 1.6,
+    metal: true,
+  },
+  {
+    id: "lava",
+    name: "Lava",
+    density: 2700,
+    viscosity: 100000,
+    colour: "#ff5a0a",
+    clarity: 0,
+    bend: 1.6,
+  },
+];
+
+export const GRAVITIES = [
+  { id: "earth", label: "Earth", g: 9.81 },
+  { id: "moon", label: "Moon", g: 1.62 },
+  { id: "mars", label: "Mars", g: 3.71 },
+  { id: "jupiter", label: "Jupiter", g: 24.8 },
+  { id: "none", label: "None", g: 0 },
+] as const;
+export type GravityId = (typeof GRAVITIES)[number]["id"];
+
+export interface LiquidConfig {
+  chosen: string;
+  custom: Liquid[];
+  gravity: GravityId;
+}
+
+/** What a custom liquid may be, least and most. */
+export const LIMITS = {
+  density: [100, 25000],
+  viscosity: [0, 1e6],
+  clarity: [0, 1],
+  bend: [1, 2.5],
+} as const;
+export type Measure = keyof typeof LIMITS;
+
+export function within(measure: Measure, value: number) {
+  const [least, most] = LIMITS[measure];
+  return Math.min(most, Math.max(least, value));
+}
+
+function readLiquid(saved: unknown): Liquid | undefined {
+  const { id, name, colour, metal, ...rest } = (saved ?? {}) as Partial<Liquid>;
+  if (typeof id !== "string" || typeof name !== "string") return undefined;
+  if (typeof colour !== "string" || !/^#[\da-f]{6}$/i.test(colour))
+    return undefined;
+  const measures = Object.keys(LIMITS) as Measure[];
+  if (!measures.every((m) => Number.isFinite(rest[m]))) return undefined;
+  const [density, viscosity, clarity, bend] = measures.map((m) =>
+    within(m, rest[m]!)
+  );
+  return {
+    id,
+    name: name.slice(0, 40),
+    colour,
+    density,
+    viscosity,
+    clarity,
+    bend,
+    ...(metal === true && { metal }),
+  };
+}
+
+export function readLiquidConfig(text: string): LiquidConfig {
+  let saved: Partial<LiquidConfig> = {};
+  try {
+    saved = JSON.parse(text) ?? {};
+  } catch {}
+  const custom = (Array.isArray(saved.custom) ? saved.custom : [])
+    .map(readLiquid)
+    .filter((liquid) => liquid !== undefined);
+  const known = [...LIQUIDS, ...custom].some(({ id }) => id === saved.chosen);
+  return {
+    custom,
+    chosen: known ? saved.chosen! : "water",
+    gravity: GRAVITIES.some(({ id }) => id === saved.gravity)
+      ? saved.gravity!
+      : "earth",
+  };
+}
+
+export function chosenLiquid({ chosen, custom }: LiquidConfig) {
+  return [...LIQUIDS, ...custom].find(({ id }) => id === chosen) ?? LIQUIDS[0];
+}
+
+export const gravityOf = (config: LiquidConfig) =>
+  GRAVITIES.find(({ id }) => id === config.gravity)!.g;
+
+/** Viscosity over density, m^2/s. Past the most, nothing is seen to change. */
+export const kinematic = ({ viscosity, density }: Liquid) =>
+  Math.min(viscosity / 1000 / density, 1);
+
+/** What the picture needs of a liquid (tank/look.js). */
+export interface LiquidLook {
+  drink: number[];
+  glow: number[];
+  bend: number;
+  froth: number;
+  metal: boolean;
+}
+
+export function lookOf(liquid: Liquid): LiquidLook {
+  const channels = [1, 3, 5].map(
+    (at) => parseInt(liquid.colour.slice(at, at + 2), 16) / 255
+  );
+  // Clear: metres deep before it hides what is behind. Not clear: a skin.
+  const strength = 1.3 * 60 ** (1 - liquid.clarity);
+  return {
+    // Its colour is what it leaves of the light, so it takes the rest.
+    drink: channels.map(
+      (c) => strength * (0.25 + 0.9 * -Math.log(Math.max(c, 0.05)))
+    ),
+    glow: channels,
+    bend: liquid.bend,
+    // What is thick lets no bubbles in, nor out.
+    froth: liquid.metal ? 0 : Math.exp(-kinematic(liquid) / 2e-5),
+    metal: liquid.metal === true,
+  };
+}

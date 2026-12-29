@@ -33,6 +33,10 @@ struct V {
   room: vec4<f32>, // the tank's size, and a cell
   ball: vec4<f32>,
   sun: vec4<f32>, // w: the time
+  drink: vec4<f32>, // what a metre of the liquid takes of the light; how it bends
+  glow: vec4<f32>, // the colour it has of its own; w: whether a metal
+  also: vec4<f32>, // how it froths, whether the tank's edges show
+  back: mat4x4<f32>, on: mat4x4<f32>, // over a graph: from the screen, and to it
 };
 ${SURFACE(solid)}
 const GRAPH = ${Boolean(solid)};     // a graph stands in the water
@@ -107,7 +111,7 @@ const LIGHT = (solid) => /* wgsl */ `${SCENE(solid)}
   if (t > 2e-4 && wet(e).x > 0.5) {
     let n = select(vec3<f32>(0.0, 0.0, -sign(d.z)), vec3<f32>(-sign(d.x), 0.0, 0.0), q0.x > q0.z);
     p = e;
-    d = refract(d, n, 1.0 / 1.333);
+    d = refract(d, n, 1.0 / v.drink.w);
     if (meet(p, d) < 1e8) { return; }
     t = 1e9;
   }
@@ -118,7 +122,7 @@ const LIGHT = (solid) => /* wgsl */ `${SCENE(solid)}
       var lo = t - step; var hi = t;
       for (var k = 0; k < 5; k++) { let m = 0.5 * (lo + hi); if (wet(p + d * m).x > 0.5) { hi = m; } else { lo = m; } }
       p += d * hi;
-      d = refract(d, normal(p), 1.0 / 1.333);
+      d = refract(d, normal(p), 1.0 / v.drink.w);
       strength = 0.97 * (1.0 - 0.6 * clamp(wet(p).y * 3.0, 0.0, 1.0));
       if (dot(d, d) < 0.5 || meet(p, d) < 1e8) { return; }
       break;
@@ -163,7 +167,20 @@ const LIGHT = (solid) => /* wgsl */ `${SCENE(solid)}
   textureStore(floor_, c, vec4<f32>(sum / all_ / 1024.0 / 9.0, 0.0, 0.0, 1.0));
 }`;
 
-const VIEW = (solid) => /* wgsl */ `${SCENE(solid)}
+// Over a graph all that is seen through the water is the graph's own picture,
+// looked up where the bent ray ends: nothing of the graph is drawn again.
+const VIEW = (solid, over) => /* wgsl */ `${SCENE(solid)}
+const OVER = ${Boolean(over)};
+${
+  over
+    ? `@group(0) @binding(4) var picture: texture_2d<f32>;
+fn seenAt(p: vec3<f32>) -> vec3<f32> {
+  let c = v.on * vec4<f32>(p, 1.0);
+  let q = textureSampleLevel(picture, soft, vec2<f32>(0.5, -0.5) * c.xy / c.w + 0.5, 0.0);
+  return q.rgb + (1.0 - q.a) * paper();
+}`
+    : "fn seenAt(p: vec3<f32>) -> vec3<f32> { return paper(); }"
+}
 @group(0) @binding(3) var lit: texture_2d<f32>;
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
   return vec4<f32>(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0);
@@ -184,6 +201,10 @@ fn ruled(p: vec2<f32>, wide: f32) -> f32 {
 }
 fn ground(p: vec3<f32>, slant: f32, far: f32) -> vec3<f32> {
   let inside = p.x > 0.0 && p.z > 0.0 && p.x < v.room.x && p.z < v.room.z;
+  if (OVER) {
+    let light = textureSampleLevel(lit, soft, p.xz / v.room.xz, 0.0).x;
+    return seenAt(p) * (0.70 + 0.30 * min(light, 2.2));
+  }
   let wide = far * v.up.w * v.right.w / max(slant, 0.15) + 1e-5;
   var c = paper();
   let line = mix(vec3<f32>(0.80), vec3<f32>(0.30), v.ahead.w);
@@ -199,6 +220,7 @@ fn ground(p: vec3<f32>, slant: f32, far: f32) -> vec3<f32> {
   return c;
 }
 fn around(o: vec3<f32>, d: vec3<f32>, far: f32) -> vec3<f32> {
+  if (OVER) { return seenAt(o); }
   if (d.y < -1e-3) { let t = -o.y / d.y; return ground(o + d * t, -d.y, far + t); }
   return paper();
 }
@@ -215,6 +237,10 @@ fn metal(p: vec3<f32>, d: vec3<f32>, under: bool) -> vec3<f32> {
 // The graph: its colour, the lines of its paper drawn on it, and the light.
 const ROCK = vec3<f32>(0.70, 0.55, 0.95);
 fn rock(p: vec3<f32>, d: vec3<f32>, far: f32) -> vec3<f32> {
+  if (OVER) {
+    let light = textureSampleLevel(lit, soft, p.xz / v.room.xz, 0.0).x;
+    return seenAt(p) * (0.78 + 0.22 * min(light, 2.2));
+  }
   let n = surface(p, v.sun.w).xyz;
   let l = -normalize(v.sun.xyz);
   let wide = far * v.up.w * v.right.w / max(abs(dot(n, d)), 0.2) + 1e-5;
@@ -227,7 +253,23 @@ fn rock(p: vec3<f32>, d: vec3<f32>, far: f32) -> vec3<f32> {
   let bright = 0.34 + 0.10 * n.y + 0.62 * light * max(dot(n, l), 0.0);
   return base * bright * mix(1.0, 0.85, v.ahead.w);
 }
-fn fresnel(c: f32) -> f32 { return 0.02 + 0.98 * pow(1.0 - clamp(c, 0.0, 1.0), 5.0); }
+// A liquid nothing is seen through shows how it lies by its light.
+fn shaded(n: vec3<f32>, d: vec3<f32>) -> vec3<f32> {
+  let l = -normalize(v.sun.xyz);
+  let dense = smoothstep(8.0, 40.0, min(v.drink.x, min(v.drink.y, v.drink.z)));
+  return v.glow.rgb * mix(1.0, 0.62 + 0.42 * max(dot(n, l), 0.0) + 0.08 * n.y, dense);
+}
+fn mirror(n: vec3<f32>, d: vec3<f32>) -> vec3<f32> {
+  let r = reflect(d, n);
+  let up = smoothstep(-0.35, 0.45, r.y);
+  let far = mix(vec3<f32>(0.20, 0.21, 0.23), vec3<f32>(0.93, 0.95, 0.98), up) * mix(1.0, 0.6, v.ahead.w);
+  let s = pow(max(dot(r, -normalize(v.sun.xyz)), 0.0), 80.0);
+  return v.glow.rgb * far + 0.8 * s;
+}
+fn fresnel(c: f32) -> f32 {
+  let k = (v.drink.w - 1.0) / (v.drink.w + 1.0);
+  return k * k + (1.0 - k * k) * pow(1.0 - clamp(c, 0.0, 1.0), 5.0);
+}
 fn edge(p: vec3<f32>, wide: f32) -> f32 {
   // Near two walls at once: an edge of the tank.
   let a = min(p, v.room.xyz - p);
@@ -245,37 +287,48 @@ fn leave(o: vec3<f32>, d: vec3<f32>) -> f32 {
   let s = vec2<f32>(at.x * px - v.eye.w, 1.0 - at.y * px) * v.right.w;
   var d = normalize(v.ahead.xyz + s.x * v.right.xyz + s.y * v.up.xyz);
   var o = v.eye.xyz;
+  if (OVER) {
+    let c = vec2<f32>(at.xy * px) * vec2<f32>(1.0 / v.eye.w, -1.0) + vec2<f32>(-1.0, 1.0);
+    let p0 = v.back * vec4<f32>(c, -1.0, 1.0);
+    let p1 = v.back * vec4<f32>(c, 1.0, 1.0);
+    o = p0.xyz / p0.w;
+    d = normalize(p1.xyz / p1.w - o);
+  }
   d = select(d, vec3<f32>(1e-6), abs(d) < vec3<f32>(1e-6));
   let a = (vec3<f32>(0.0) - o) / d;
   let b = (v.room.xyz - o) / d;
   let lo = min(a, b);
   let near = max(max(lo.x, lo.y), max(lo.z, 0.0));
   let hi = max(a, b);
-  if (near >= min(hi.x, min(hi.y, hi.z))) { return vec4<f32>(around(o, d, 0.0), 1.0); }
+  if (near >= min(hi.x, min(hi.y, hi.z))) { if (OVER) { return vec4<f32>(0.0); } return vec4<f32>(around(o, d, 0.0), 1.0); }
   let frame = mix(vec3<f32>(0.45, 0.50, 0.54), vec3<f32>(0.55, 0.62, 0.68), v.ahead.w);
   var far = near;
   let wide = far * px * v.right.w;
   o += d * (near + 1e-5);
   var seen = vec3<f32>(0.0);
   var clear_ = vec3<f32>(1.0);
-  let front = 0.75 * edge(o, wide);
+  let front = 0.75 * edge(o, wide) * v.also.y;
   seen += front * frame; clear_ *= 1.0 - front;
   let ds = 0.5 * v.room.w;
   // The graph cut by the glass.
   if (inRock(o)) {
+    if (OVER) { return vec4<f32>(seen, front); }
     let rim = 1.0 - smoothstep(0.0, 2.0 * wide, -surface(o, v.sun.w).w);
     return vec4<f32>(seen + clear_ * ROCK * mix(0.50, 0.85, rim) * mix(1.0, 0.8, v.ahead.w), 1.0);
   }
   var inside = wet(o).x > 0.5;
+  var met = inside;
+  var colour = v.glow.rgb;
   if (inside) { // through the glass, straight into water
     let n = -vec3<f32>(vec3<bool>(near == lo.x, near == lo.y, near == lo.z)) * sign(d);
+    if (v.glow.w > 0.5) { return vec4<f32>(seen + clear_ * mirror(n, d), 1.0); }
+    colour = shaded(n, d);
     let f = fresnel(-dot(d, n));
     seen += clear_ * f * sky(reflect(d, n));
     clear_ *= 1.0 - f;
-    d = refract(d, n, 1.0 / 1.333);
+    d = refract(d, n, 1.0 / v.drink.w);
   }
-  let drink = vec3<f32>(2.6, 0.62, 0.36);
-  let glow = mix(vec3<f32>(0.10, 0.42, 0.52), vec3<f32>(0.02, 0.15, 0.21), v.ahead.w);
+  let drink = v.drink.xyz;
   var budget = 420;
   for (var turn = 0; turn < 7; turn++) {
     let out = leave(o, d);
@@ -305,19 +358,20 @@ fn leave(o: vec3<f32>, d: vec3<f32>) -> f32 {
       if (next >= end) { break; }
     }
     if (inside) {
-      let white = 1.0 - exp(-froth * 55.0);
+      let white = 1.0 - exp(-froth * 55.0 * v.also.x);
       let keep = exp(-drink * t);
-      seen += clear_ * (1.0 - keep) * glow;
+      seen += clear_ * (1.0 - keep) * colour;
       clear_ *= keep;
       seen += clear_ * white * mix(0.93, 0.62, v.ahead.w);
       clear_ *= 1.0 - white;
     }
     far += t;
     o += d * t;
+    if (OVER && !met && !crossed) { return vec4<f32>(seen, front); }
     if (struck) { seen += clear_ * rock(o, d, far); break; }
     if (!crossed || max(clear_.x, max(clear_.y, clear_.z)) < 0.01) {
       if (ball <= out) { seen += clear_ * metal(o, d, inside); break; }
-      let rim = 0.6 * edge(o, far * px * v.right.w);
+      let rim = 0.6 * edge(o, far * px * v.right.w) * v.also.y;
       seen += clear_ * rim * frame; clear_ *= 1.0 - rim;
       if (o.y < 1e-3) { seen += clear_ * ground(vec3<f32>(clamp(o.x, 1e-4, v.room.x - 1e-4), 0.0, clamp(o.z, 1e-4, v.room.z - 1e-4)), abs(d.y), far); break; }
       if (!inside) { seen += clear_ * around(o, d, far); break; }
@@ -325,23 +379,28 @@ fn leave(o: vec3<f32>, d: vec3<f32>) -> f32 {
       let a2 = min(o, v.room.xyz - o);
       let m = min(a2.x, min(a2.y, a2.z));
       let n = -vec3<f32>(vec3<bool>(a2.x == m, a2.y == m, a2.z == m)) * sign(d);
-      let r = refract(d, n, 1.333);
+      let r = refract(d, n, v.drink.w);
       if (dot(r, r) < 0.5) { d = reflect(d, n); o += d * 1e-4 + n * 1e-4; continue; }
       seen += clear_ * around(o, r, far);
       break;
     }
     var n = normal(o);
-    let foam = clamp(wet(o).y * 2.2 - 0.12, 0.0, 0.92);
+    met = true;
+    if (!inside) {
+      if (v.glow.w > 0.5) { seen += clear_ * mirror(n, d); break; }
+      colour = shaded(n, d);
+    }
+    let foam = clamp(wet(o).y * 2.2 - 0.12, 0.0, 0.92) * v.also.x;
     let l = 0.80 + 0.20 * max(dot(n, -normalize(v.sun.xyz)), 0.0);
     seen += clear_ * foam * l * mix(1.0, 0.7, v.ahead.w);
     clear_ *= 1.0 - foam;
     if (inside) { n = -n; }
     n = select(n, normalize(n - d * (dot(n, d) + 0.02)), dot(n, d) > 0.0);
-    let r = refract(d, n, select(1.0 / 1.333, 1.333, inside));
+    let r = refract(d, n, select(1.0 / v.drink.w, v.drink.w, inside));
     if (dot(r, r) < 0.5) { d = reflect(d, n); o += d * 0.3 * ds; continue; }
     // Schlick on the side with air, where the angle is the wider one.
     let f = fresnel(select(-dot(d, n), -dot(r, n), inside));
-    seen += clear_ * f * select(sky(reflect(d, n)), glow, inside);
+    seen += clear_ * f * select(sky(reflect(d, n)), colour, inside);
     clear_ *= 1.0 - f;
     d = r;
     inside = !inside;
@@ -350,10 +409,23 @@ fn leave(o: vec3<f32>, d: vec3<f32>) -> f32 {
   return vec4<f32>(seen, 1.0);
 }`;
 
+/** How a liquid looks: what a metre of it takes of red, green and blue. */
+export const WATER = {
+  drink: [2.6, 0.62, 0.36],
+  glow: [0.1, 0.42, 0.52],
+  bend: 1.333,
+  froth: 1,
+  metal: false,
+};
+
 export class WaterLook {
-  constructor(device, water, format) {
-    Object.assign(this, { device, water });
+  /** `over`: laid over a graph, whose picture is then this.picture. */
+  constructor(device, water, format, over) {
+    Object.assign(this, { device, water, format, over });
     const { size, cell } = water;
+    this.liquid = WATER;
+    const drawn = (layout) =>
+      water.solid?.drawn ? [layout, water.solid.layout] : [layout];
     this.room = size.map((n) => n * cell);
     const fine = size.map((n) => 2 * n);
     this.groups = fine.map((n) => Math.ceil(n / 4));
@@ -390,7 +462,9 @@ export class WaterLook {
       });
     const compute = (module, entryPoint, layout, constants) =>
       device.createComputePipeline({
-        layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+        layout: device.createPipelineLayout({
+          bindGroupLayouts: drawn(layout),
+        }),
         compute: { module, entryPoint, constants },
       });
     const blur = [0, 1, 2].map((AXIS) =>
@@ -403,7 +477,7 @@ export class WaterLook {
       this.field.push([blur[k % 3], k % 2 ? group(a, b) : group(b, a)]);
 
     this.uniform = device.createBuffer({
-      size: 112,
+      size: 288,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     const sampler = device.createSampler({
@@ -481,48 +555,76 @@ export class WaterLook {
         { binding: 4, resource: lit.createView() },
       ],
     });
-    const viewLayout = device.createBindGroupLayout({
-      entries: [...shared(2), { binding: 3, visibility: 2, texture: {} }],
+    this.viewLayout = device.createBindGroupLayout({
+      entries: [
+        ...shared(2),
+        { binding: 3, visibility: 2, texture: {} },
+        ...(over ? [{ binding: 4, visibility: 2, texture: {} }] : []),
+      ],
     });
-    const view = device.createShaderModule({ code: VIEW(solid) });
+    const view = device.createShaderModule({ code: VIEW(solid, over) });
     this.view = device.createRenderPipeline({
-      layout: device.createPipelineLayout({ bindGroupLayouts: [viewLayout] }),
+      layout: device.createPipelineLayout({
+        bindGroupLayouts: drawn(this.viewLayout),
+      }),
       vertex: { module: view, entryPoint: "vs" },
       fragment: { module: view, entryPoint: "fs", targets: [{ format }] },
     });
-    this.viewGroup = device.createBindGroup({
-      layout: viewLayout,
-      entries: [...resources, { binding: 3, resource: lit.createView() }],
-    });
+    this.seen = [...resources, { binding: 3, resource: lit.createView() }];
+    if (!over) this.show();
     this.owned = [...this.textures, lit, hits, this.uniform];
+  }
+
+  /** What the graph drew of itself, as a texture. */
+  show(picture) {
+    this.viewGroup = this.device.createBindGroup({
+      layout: this.viewLayout,
+      entries: picture
+        ? [...this.seen, { binding: 4, resource: picture.createView() }]
+        : this.seen,
+    });
   }
 
   /** Draws into `target`, seen from `camera` { eye, right, up, ahead, zoom }. */
   draw(encoder, target, [width, height], camera, dark = false, stamps) {
-    const { water, device } = this;
+    const { water, device, liquid, over } = this;
+    const none = [0, 0, 0];
+    const { eye = none, right = none, up = none, ahead = none } = camera;
     const sun = [-0.38, -1, -0.28];
     const down = 2 / height;
     device.queue.writeBuffer(
       this.uniform,
       0,
       new Float32Array([
-        ...camera.eye,
+        ...eye,
         width / height,
-        ...camera.right,
-        camera.zoom,
-        ...camera.up,
+        ...right,
+        camera.zoom ?? 0,
+        ...up,
         down,
-        ...camera.ahead,
+        ...ahead,
         dark ? 1 : 0,
         ...this.room,
         water.cell,
         ...water.ball,
         ...sun,
-        water.time,
+        water.time - water.since,
+        ...liquid.drink,
+        liquid.bend,
+        // Seen against black it glows less.
+        ...liquid.glow.map((c) => (dark && !over ? 0.38 * c : c)),
+        liquid.metal ? 1 : 0,
+        liquid.froth,
+        camera.edges === false ? 0 : 1,
+        0,
+        0,
+        ...(camera.back ?? new Array(16).fill(0)),
+        ...(camera.on ?? new Array(16).fill(0)),
       ])
     );
     water.field(encoder);
     let pass = encoder.beginComputePass();
+    if (water.solid?.drawn) pass.setBindGroup(1, water.solid.group);
     for (const [pipe, group] of this.field) {
       pass.setPipeline(pipe);
       pass.setBindGroup(0, group);
@@ -553,13 +655,14 @@ export class WaterLook {
           view: target,
           loadOp: "clear",
           storeOp: "store",
-          clearValue: [1, 1, 1, 1],
+          clearValue: over ? [0, 0, 0, 0] : [1, 1, 1, 1],
         },
       ],
       ...(stamps && { timestampWrites: stamps }),
     });
     pass.setPipeline(this.view);
     pass.setBindGroup(0, this.viewGroup);
+    if (water.solid?.drawn) pass.setBindGroup(1, water.solid.group);
     pass.draw(3);
     pass.end();
   }

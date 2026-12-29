@@ -84,6 +84,8 @@ export function solidOf(text) {
   const right = sum();
   if (at < tokens.length) throw new Error(`${tokens[at]} is one too many`);
   const code = `(${left}) - (${right})`;
+  // A name not known was refused above, so this is arithmetic and no more.
+  // eslint-disable-next-line @typescript-eslint/no-implied-eval, no-new-func
   const make = new Function(
     "p",
     "t",
@@ -97,19 +99,32 @@ export function solidOf(text) {
   };
 }
 
+// What was read of the graph (drawn.js): how far off it is at the corners of
+// the cells, at two moments, and in between them on its way.
+const DRAWN = /* wgsl */ `
+@group(1) @binding(0) var shape_from: texture_3d<f32>;
+@group(1) @binding(1) var shape_to: texture_3d<f32>;
+@group(1) @binding(2) var shape_soft: sampler;
+@group(1) @binding(3) var<uniform> shape: vec4<f32>; // a cell, how long it takes
+fn level(p: vec3<f32>, t: f32) -> f32 {
+  let at = (p / shape.x + 0.5) / vec3<f32>(textureDimensions(shape_from));
+  let way = clamp(t / shape.y, 0.0, 1.0);
+  return mix(textureSampleLevel(shape_from, shape_soft, at, 0.0).x, textureSampleLevel(shape_to, shape_soft, at, 0.0).x, way);
+}`;
+
 /** The same for both programs on the card: how far off, and which way out. */
 export const SURFACE = (solid) => /* wgsl */ `
-fn level(p: vec3<f32>, t: f32) -> f32 { return ${solid?.code ?? "1e3"}; }
+${solid?.drawn ? DRAWN : `fn level(p: vec3<f32>, t: f32) -> f32 { return ${solid?.code ?? "1e3"}; }`}
 // The way out of the solid, and how far off its surface is. To first order,
 // which is what is asked of it: it is used within a cell of the surface.
 fn surface(p: vec3<f32>, t: f32) -> vec4<f32> {
   ${
     solid
-      ? `let e = vec2<f32>(0.002, 0.0);
+      ? `let e = vec2<f32>(${solid.drawn ? "0.5 * shape.x" : "0.002"}, 0.0);
   let g = vec3<f32>(
     level(p + e.xyy, t) - level(p - e.xyy, t),
     level(p + e.yxy, t) - level(p - e.yxy, t),
-    level(p + e.yyx, t) - level(p - e.yyx, t)) / 0.004;
+    level(p + e.yyx, t) - level(p - e.yyx, t)) / (2.0 * e.x);
   let l = max(length(g), 1e-3);
   return vec4<f32>(g / l, level(p, t) / l);`
       : "return vec4<f32>(0.0, 1.0, 0.0, 1e3);"

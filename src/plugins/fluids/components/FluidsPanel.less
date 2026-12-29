@@ -115,6 +115,50 @@
     }
   }
 
+  .dsm-fluids-own {
+    margin-top: 4px;
+  }
+
+  .dsm-fluids-new-liquid {
+    border-style: dashed;
+  }
+
+  .dsm-fluids-editor {
+    border: 1px solid #ddd;
+    border-radius: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+
+    label {
+      align-items: center;
+      display: flex;
+      font-size: 12px;
+      gap: 8px;
+      justify-content: space-between;
+    }
+
+    input {
+      border: 1px solid #cfcfcf;
+      border-radius: 4px;
+      box-sizing: border-box;
+      font-size: 12px;
+      height: 24px;
+      padding: 2px 6px;
+      user-select: text;
+      width: 120px;
+    }
+
+    input[type="color"] {
+      padding: 1px;
+    }
+
+    .dsm-fluids-drop-liquid {
+      align-self: flex-end;
+    }
+  }
+
   .dsm-fluids-chip-selected,
   .dsm-fluids-chip-selected:hover {
     background: #2f72dc;

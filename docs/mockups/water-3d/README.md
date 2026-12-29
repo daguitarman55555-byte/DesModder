@@ -1,20 +1,22 @@
 # Water in 3D, mock-up
 
 A tank you can turn, with a ball to pull through the water and any surface
-standing in it, still or moving. It is the first
-step of the 3D version of Fluids: it really simulates, but it is a page of its
-own and not in Desmos yet.
+standing in it, still or moving. The Fluids section in
+Desmos's 3D calculator grew from it and runs on the same solver
+(`docs/FLUIDS.md`); this page is where it is checked by numbers.
 
-Serve the folder (`npx http-server docs/mockups/water-3d`) and open it in a
+Serve the repository (`npx http-server .`) and open `docs/mockups/water-3d/` in a
 browser with WebGPU (Chrome and Edge have it on Windows and Mac).
 
-| File          | What it holds                                                                   |
-| ------------- | ------------------------------------------------------------------------------- |
-| `solver.js`   | the water: particles and a staggered grid, all on the graphics card             |
-| `equation.js` | an equation as a solid, for the graphics card and the page                      |
-| `look.js`     | the picture: refraction, froth, light thrown on the floor                       |
-| `index.html`  | scenes, solids, the ball, speed, detail, paper                                  |
-| `check.mjs`   | the numbers below: `node check.mjs [rest dam slosh still floor mass ball cost]` |
+| File            | What it holds                                                                         |
+| --------------- | ------------------------------------------------------------------------------------- |
+| `solver.js`\*   | the water: particles and a staggered grid, all on the graphics card                   |
+| `equation.js`\* | an equation as a solid, for the graphics card and the page                            |
+| `look.js`\*     | the picture: refraction, froth, light thrown on the floor                             |
+| `index.html`    | scenes, solids, the ball, speed, detail, paper                                        |
+| `check.mjs`     | the numbers below: `node check.mjs [rest dam slosh still floor mass ball thick cost]` |
+
+\* in `src/plugins/fluids/tank/`.
 
 ## Surfaces in the water
 
@@ -74,6 +76,6 @@ Where the card cannot keep up the water slows down; pictures never queue.
 
 ## Not built
 
-In Desmos's own 3D view, with its camera; the
+The
 air (wind tunnel and stirred box) in 3D; a way without WebGPU; surface
 tension; a ball that floats. Still water creeps where its edge lies on a slope.

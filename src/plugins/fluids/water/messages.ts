@@ -14,6 +14,16 @@ export interface Shapes {
   seen?: [number, number, number, number];
 }
 
+/** What fills the tank, as far as it matters to how it moves. */
+export interface Runs {
+  /** Viscosity over density, m^2/s. */
+  viscosity: number;
+  /** m/s^2 */
+  gravity: number;
+}
+/** Thicker than this it is solved for its viscosity, m^2/s: the CPU does it. */
+export const THICK = 3e-6;
+
 /** Where the pointer's disc is wanted, in metres. */
 export interface Drag {
   active: boolean;
@@ -22,7 +32,15 @@ export interface Drag {
 }
 
 export type ToSolver =
-  | { type: "start"; run: number; scene: SceneId; cell: number; shapes: Shapes }
+  | {
+      type: "start";
+      run: number;
+      scene: SceneId;
+      cell: number;
+      shapes: Shapes;
+      liquid: Runs;
+    }
+  | { type: "liquid"; liquid: Runs }
   | { type: "shapes"; shapes: Shapes }
   /** Solve this much more time, in seconds, and send the picture. */
   | { type: "solve"; duration: number }

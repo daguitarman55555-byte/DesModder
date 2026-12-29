@@ -4,7 +4,16 @@
  */
 import type { Calc } from "#globals";
 import { GraphShapes, type Paper } from "./graphShapes";
-import type { FromSolver, Key, Shapes, Tank, ToSolver } from "./messages";
+import { kinematic, lookOf, type Liquid, type LiquidLook } from "../liquids";
+import {
+  THICK,
+  type FromSolver,
+  type Key,
+  type Runs,
+  type Shapes,
+  type Tank,
+  type ToSolver,
+} from "./messages";
 import { HeldCurves } from "./HeldCurves";
 import { Player } from "./Player";
 import { SCENES, sceneOf, type SceneId } from "./scenes";
@@ -82,6 +91,9 @@ export interface WaterHost {
   paper: Paper & Ticking;
   load: () => string;
   save: (text: string) => void;
+  /** What is in the tank, and how hard it is pulled down, m/s^2. */
+  liquid: () => Liquid;
+  gravity: () => number;
   /** The panel has something new to show. */
   changed: () => void;
   /** Told before water comes onto the paper. */
@@ -126,6 +138,7 @@ export class WaterSession {
   private movedAt = -Infinity;
   private shapedAt = -Infinity;
   private solid: Key["solid"];
+  private look?: { of: Liquid; paint?: LiquidLook };
   /** Whether anything of the graph was sent to stand in the tank. */
   private standing = false;
 
@@ -192,8 +205,10 @@ export class WaterSession {
     this.curves.release();
     this.stand(shapes);
     this.solid = undefined;
+    this.runs = this.runsNow();
     this.tell({
       type: "start",
+      liquid: this.runs,
       run: this.run,
       scene,
       cell: CELL[detail],
@@ -222,6 +237,23 @@ export class WaterSession {
     this.stop();
     this.sliders.detach();
     this.curves.detach();
+  }
+
+  private runs: Runs = { viscosity: 1e-6, gravity: 9.81 };
+  private runsNow(): Runs {
+    const { liquid, gravity } = this.host;
+    return { viscosity: kinematic(liquid()), gravity: gravity() };
+  }
+  /** Another liquid or gravity, in the tank as it is where that can be. */
+  pour() {
+    if (!this.running) return;
+    const was = this.runs.viscosity < THICK;
+    this.runs = this.runsNow();
+    // The two are solved in different places where the cells are small.
+    const other = was !== this.runs.viscosity < THICK;
+    if (other && this.config.detail === "fine") this.start();
+    else this.tell({ type: "liquid", liquid: this.runs });
+    this.request();
   }
 
   setPlaying(playing: boolean) {
@@ -415,7 +447,14 @@ export class WaterSession {
       }
       const inverted = this.host.inverted();
       canvas.style.filter = inverted ? "invert(1)" : "";
-      view.draw(shown, tank, this.place(tank), inverted);
+      const liquid = this.host.liquid();
+      if (liquid !== this.look?.of)
+        this.look = {
+          of: liquid,
+          // Water has a way of its own of being drawn.
+          paint: liquid.id === "water" ? undefined : lookOf(liquid),
+        };
+      view.draw(shown, tank, this.place(tank), inverted, this.look.paint);
     }
     this.frameCost += 0.05 * (performance.now() - begun - this.frameCost);
     if (now - this.toldAt > READOUT) {

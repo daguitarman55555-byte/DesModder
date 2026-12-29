@@ -15,6 +15,7 @@
  * between two of them the card works out, so a frame costs this thread a few
  * draw calls however many particles there are.
  */
+import type { LiquidLook } from "../liquids";
 import type { Shown } from "./Player";
 import type { Key, Tank } from "./messages";
 
@@ -156,6 +157,9 @@ uniform sampler2D uPaper; // Desmos's canvas
 uniform vec4 uPlace;      // the tank on it: a corner, and its size a metre
 uniform float uInvert;
 uniform vec2 uSun;
+uniform vec4 uDrink; // what a metre of it takes of the light; w: not water
+uniform vec4 uGlow;  // the colour it has of its own; w: a metal
+uniform vec2 uKind;  // how it bends light, and how it froths
 // The graph behind the tank: the paper is white, or black where the user has
 // inverted it, and Desmos's own canvas lies on it.
 vec3 behind(vec2 p) {
@@ -217,12 +221,13 @@ vec4 look(vec2 p) {
   // How far inside the surface, in cells: flat faces read 0.5 at the surface.
   float deep = clamp((w - 0.5) / max(length(s) * uH, 0.15), 0., 4.);
   float bend = exp(-1.4 * deep);
-  vec3 back = behind(seen + still * s * uH * 0.055 * bend);
+  vec3 back = behind(seen + still * s * uH * 0.165 * (uKind.x - 1.) * bend);
   // Light taken up over the tank's breadth (30 cm) and the depth above it.
   float above = 0.;
   for (int k = 1; k <= 12; k++) above += smoothstep(0.3, 0.7, level(p + vec2(0., 0.035 * float(k)))) * 0.035;
   float path = 0.32 + 0.9 * above;
-  vec3 c = back * exp(-vec3(0.95, 0.30, 0.20) * path);
+  vec3 keep = exp(-(uDrink.w > 0. ? uDrink.rgb : vec3(0.95, 0.30, 0.20)) * path);
+  vec3 c = back * keep;
   // Clear water hardly shows a beam from the side: only the floor gets it whole.
   float sun = mix(1., min(texture(uLight, uv).r, 3.), 0.045);
   if (uObstacle.w > 0.) { // the disc's shadow
@@ -241,10 +246,14 @@ vec4 look(vec2 p) {
     sun *= mix(0.88, 1., clear);
   }
   c *= 0.74 + 0.30 * min(sun, 3.);
-  c += vec3(0.006, 0.030, 0.040) * (0.5 + 0.5 * min(sun, 2.5));
+  if (uGlow.w > 0.) { // a metal shows the room before it, brighter above
+    float up = 0.5 + 0.5 * sin(5. * uv.y + 2.2 * uv.x + 0.4 * sin(7. * uv.x));
+    c = uGlow.rgb * mix(0.62, 1., up);
+  } else if (uDrink.w > 0.) c += uGlow.rgb * (1. - keep) * (0.86 + 0.1 * min(sun, 2.5)) * mix(1., 0.75, uInvert);
+  else c += vec3(0.006, 0.030, 0.040) * (0.5 + 0.5 * min(sun, 2.5));
   // On black paper there is nothing behind for the water to take light from:
   // what is seen is the light it scatters itself, more of it near the top.
-  c += uInvert * vec3(0.015, 0.150, 0.215) * (0.55 + 0.45 * exp(-3. * above)) * min(sun, 1.5);
+  c += (1. - uDrink.w) * uInvert * vec3(0.015, 0.150, 0.215) * (0.55 + 0.45 * exp(-3. * above)) * min(sun, 1.5);
   // The meniscus: a dark line where light is bent away, a bright one above.
   vec2 n = length(s) > 1e-3 ? -normalize(s) : vec2(0., 1.);
   float up = 0.5 + 0.5 * n.y;
@@ -255,6 +264,7 @@ vec4 look(vec2 p) {
   float glint = pow(max(dot(n, normalize(vec2(-0.55, 0.83))), 0.), 24.) * exp(-pow((deep - 0.25) / 0.25, 2.));
   c += 0.35 * glint;
   float thick = clamp(f.b / max(f.r, 0.15), 0., 1.);
+  thick *= uKind.y;
   float white = froth(p, thick) * smoothstep(0.03, 0.3, thick);
   white = max(white, 0.75 * smoothstep(0.35, 1., thick));
   c = mix(c, vec3(0.95, 0.975, 0.985) * (0.86 + 0.1 * min(sun, 1.4)), 0.92 * white);
@@ -372,7 +382,13 @@ export class WaterView {
     gl.clear(gl.COLOR_BUFFER_BIT);
   }
 
-  draw(shown: Shown, tank: Tank, place: Place, inverted: boolean) {
+  draw(
+    shown: Shown,
+    tank: Tank,
+    place: Place,
+    inverted: boolean,
+    liquid?: LiquidLook
+  ) {
     const { gl } = this;
     this.send(shown);
     const { from, to, mix } = shown;
@@ -471,6 +487,9 @@ export class WaterView {
         place.height / h / tank.height,
       ],
       uInvert: [inverted ? 1 : 0],
+      uDrink: liquid ? [...liquid.drink, 1] : [0, 0, 0, 0],
+      uGlow: liquid ? [...liquid.glow, liquid.metal ? 1 : 0] : [0, 0, 0, 0],
+      uKind: liquid ? [liquid.bend, liquid.froth] : [1.333, 1],
     });
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.activeTexture(gl.TEXTURE0);

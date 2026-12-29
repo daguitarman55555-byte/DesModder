@@ -3,7 +3,7 @@ import puppeteer from "../../../node_modules/puppeteer/lib/esm/puppeteer/puppete
 import { readFileSync } from "fs";
 import { createServer } from "http";
 
-const here = new URL(".", import.meta.url);
+const here = new URL("../../../src/plugins/fluids/tank/", import.meta.url);
 const server = createServer((q, r) => {
   const name = q.url.slice(1).replace(/\?.*/, "");
   if (!name)
@@ -289,6 +289,83 @@ const jobs = {
         }
       return rows;
     }, H);
+  },
+  // Thick liquid: a swirl in a pipe dies away at nu (3.8317 / R)^2, and a ball
+  // of liquid turning in free fall is not braked at all.
+  async thick() {
+    return page.evaluate(async () => {
+      const rows = [];
+      const j1 = (x) => {
+        let term = x / 2;
+        let sum = term;
+        for (let k = 1; k < 20; k++)
+          sum += term *= (-x * x) / 4 / (k * (k + 1));
+        return sum;
+      };
+      const turning = async (w) => {
+        const p = await w.read(1);
+        let e = 0;
+        let l = 0;
+        for (let i = 0; i < w.count; i++) {
+          const [x, y, z, , vx, vy, vz] = p.subarray(20 * i);
+          e += vx * vx + vy * vy + vz * vz;
+          l += (x - 0.25) * vz - (z - 0.25) * vx;
+        }
+        return [e, l];
+      };
+      for (const h of [1 / 64, 1 / 96])
+        for (const nu of tweak.nus ?? [1e-4, 1e-3, 1e-2, 0.1]) {
+          const n = Math.round(0.5 / h);
+          const R = 0.2;
+          const rate = nu * (3.8317 / R) ** 2;
+          const w = await make({
+            size: [n, Math.round(n / 2), n],
+            cell: h,
+            viscosity: nu,
+            fill: (x, y) => y > 0.05 && y < 0.2,
+            solid: solidOf(`${R * R} = (x - 0.25)^2 + (y - 0.25)^2`),
+            velocity: (x, y, z) => {
+              const r = Math.hypot(x - 0.25, z - 0.25) + 1e-9;
+              const v =
+                ((tweak.fast ?? 0.02) * j1((3.8317 * r) / R)) / 0.58 / r;
+              return [-(z - 0.25) * v, 0, (x - 0.25) * v];
+            },
+          });
+          w.gravity = 0;
+          await advance(w, 8);
+          const [, l0] = await turning(w);
+          const time = Math.min(1, 1 / rate);
+          const steps = 4 * Math.max(1, Math.round((time * 240) / 4));
+          await advance(w, steps);
+          const [, l1] = await turning(w);
+          rows.push({
+            swirl: nu,
+            "cell mm": +(1000 * h).toFixed(1),
+            "per s": +(-Math.log(l1 / l0) / (steps * w.dt)).toFixed(4),
+            exact: +rate.toFixed(4),
+          });
+          w.destroy();
+        }
+      for (const nu of [1e-6, 1e-2, 1]) {
+        const w = await make({
+          size: [32, 32, 32],
+          cell: 1 / 64,
+          viscosity: nu,
+          fill: (x, y, z) => Math.hypot(x - 0.25, y - 0.25, z - 0.25) < 0.15,
+          velocity: (x, y, z) => [-(z - 0.25), 0, x - 0.25],
+        });
+        w.gravity = 0;
+        const [, l0] = await turning(w);
+        await advance(w, 240);
+        const [, l1] = await turning(w);
+        rows.push({
+          blob: nu,
+          "turning kept after 1 s": +(l1 / l0).toFixed(3),
+        });
+        w.destroy();
+      }
+      return rows;
+    });
   },
   // A ball stirred through it for 20 s: nothing lost, nothing inside it.
   async ball() {

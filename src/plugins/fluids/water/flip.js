@@ -45,6 +45,8 @@ export const WARMEST = 4;
  * and no graph moves faster than 3.
  */
 export const SPURT = 6;
+/** Rubbing that spreads less than this a step, in cells squared, is left out. */
+const THIN = 3e-4;
 
 export class FlipFluid {
   constructor({ width, height, h, maxParticles, density = 1000 }) {
@@ -276,6 +278,156 @@ export class FlipFluid {
         }
       }
     }
+  }
+
+  /**
+   * Thick liquids: the stress 2 nu D over the liquid only, solved as it will be
+   * at the end of the step, and what touches a solid goes with it. After the
+   * pressure, or the walls would shear gravity itself; and the pressure once
+   * more after it. The 3D tank does the same (../tank/solver.js). Returns how
+   * far a step's rubbing spreads, in cells squared: 0 where it is too little
+   * to solve for, as in water, whose walls rub by their own rule.
+   */
+  stir(dt, nu) {
+    const k = (nu * dt) / (this.h * this.h);
+    if (!(k > THIN)) return 0;
+    const { u, v, cellType, solids, wallS, h, fNumY: n, fNumCells: N } = this;
+    const { wu, wv, su, sv, active } = solids;
+    const floats = () => new Float32Array(2 * N + 1);
+    this.stirring ??= {
+      row: new Int32Array(2 * N),
+      face: new Int32Array(2 * N),
+      to: new Int32Array(16 * N),
+      by: new Float32Array(16 * N),
+      all: floats(),
+      mass: floats(),
+      rest: floats(),
+      go: floats(),
+      does: floats(),
+      off: floats(),
+      p: new Float32Array(N),
+      corner: new Float32Array(N + this.fNumY + 1),
+    };
+    const { row, face, to, by, all, mass, rest, go, does, off, corner } =
+      this.stirring;
+    const wet = (c) => cellType[c] === FLUID;
+    // How much liquid is about each cell's lower left corner. A solid's part
+    // counts as full: it is the liquid touching it that it shears.
+    corner.fill(0);
+    for (let c = n + 1; c < N; c++) {
+      const a = cellType[c];
+      const b = cellType[c - 1];
+      const d = cellType[c - n];
+      const e = cellType[c - n - 1];
+      if (a !== FLUID && b !== FLUID && d !== FLUID && e !== FLUID) continue;
+      corner[c] = ((a !== AIR) + (b !== AIR) + (d !== AIR) + (e !== AIR)) / 4;
+    }
+    // How far each face is from the graph's solids, in cells, and those shut
+    // by a solid at its speed.
+    const way = [0, 0];
+    for (let a = 0; a < 2; a++) {
+      const back = a === 0 ? n : 1;
+      const side = a === 0 ? 1 : n;
+      const [open, own, now] = a === 0 ? [wu, su, u] : [wv, sv, v];
+      for (let c = 0; c < N; c++) {
+        const f = c + a * N;
+        row[f] = -1;
+        off[f] = 1;
+        if (c < back || wallS[c] === 0 || wallS[c - back] === 0) now[c] = 0;
+        else if (active && (corner[c] > 0 || corner[c + side] > 0)) {
+          const x = Math.floor(c / n) + 0.5 * a;
+          const y = (c % n) + 0.5 * (1 - a);
+          off[f] = solids.at(x * h, y * h, way) / h;
+          if (open[c] > 0 && off[f] > 0) continue;
+          off[f] = Math.min(off[f], 0);
+          now[c] = own[c];
+        }
+      }
+    }
+    let rows = 0;
+    for (let a = 0; a < 2; a++) {
+      const back = a === 0 ? n : 1;
+      const side = a === 0 ? 1 : n;
+      const other = a === 0 ? N : 0;
+      for (let c = back; c < N; c++) {
+        const f = c + a * N;
+        if (wallS[c] === 0 || wallS[c - back] === 0 || off[f] <= 0) continue;
+        // Every cell with liquid in it has it about all its corners.
+        if (corner[c] === 0 && corner[c + side] === 0) continue;
+        const nearer = (g) =>
+          off[g] <= 0 ? 1 / Math.max(off[f] / (off[f] - off[g]), 0.1) : 1;
+        const start = 8 * rows;
+        let e = start;
+        let sum = 0;
+        const put = (g, w) => {
+          to[e] = g;
+          by[e++] = w;
+        };
+        for (const d of [-back, back]) {
+          const w = wet(d > 0 ? c : c - back) ? 2 * k * nearer(f + d) : 0;
+          sum += w;
+          put(f + d, w);
+        }
+        for (const d of [-side, side]) {
+          const w = k * corner[d > 0 ? c + side : c];
+          // The tank's own walls are half a cell off the faces along them.
+          const close = w * (wallS[c + d] === 0 ? 2 : nearer(f + d));
+          sum += close;
+          put(f + d, close);
+          const g = other + (d > 0 ? c + side : c);
+          put(g, d > 0 ? w : -w);
+          put(g - back, d > 0 ? -w : w);
+        }
+        mass[rows] = 0.5 * ((wet(c) ? 1 : 0) + (wet(c - back) ? 1 : 0));
+        all[rows] = mass[rows] + sum;
+        if (all[rows] < 1e-6) continue;
+        face[rows] = f;
+        row[f] = rows++;
+      }
+    }
+    // Conjugate gradients, for what is to be added to the speeds there are.
+    const speed = (f) => (f < N ? u[f] : v[f - N]);
+    let left = 0;
+    for (let r = 0; r < rows; r++) {
+      let sum = (mass[r] - all[r]) * speed(face[r]);
+      for (let e = 8 * r; e < 8 * r + 8; e++) sum += by[e] * speed(to[e]);
+      rest[r] = sum;
+      go[r] = sum / all[r];
+      left += sum * go[r];
+    }
+    // From here on by row, and all that is held to a speed by one that adds none.
+    go[rows] = 0;
+    for (let e = 0; e < 8 * rows; e++) {
+      const at = row[to[e]];
+      to[e] = at < 0 ? rows : at;
+    }
+    const enough = 1e-8 * left;
+    for (let round = 0; round < 150 && left > enough; round++) {
+      let work = 0;
+      for (let r = 0; r < rows; r++) {
+        let sum = all[r] * go[r];
+        for (let e = 8 * r; e < 8 * r + 8; e++) {
+          sum -= by[e] * go[to[e]];
+        }
+        does[r] = sum;
+        work += sum * go[r];
+      }
+      if (!(work > 0)) break;
+      const far = left / work;
+      let next = 0;
+      for (let r = 0; r < rows; r++) {
+        const f = face[r];
+        if (f < N) u[f] += far * go[r];
+        else v[f - N] += far * go[r];
+        rest[r] -= far * does[r];
+        next += (rest[r] * rest[r]) / all[r];
+      }
+      for (let r = 0; r < rows; r++)
+        go[r] = rest[r] / all[r] + (next / left) * go[r];
+      left = next;
+    }
+    this.projectPcg(u, v, this.stirring.p, dt, 0, 200, this.pcgTol, "after");
+    return k;
   }
 
   rub(i, dist, tx, ty, wallSpeed, dt, nu) {
@@ -732,8 +884,8 @@ export class FlipFluid {
     const list = ws.cells;
     let count = 0;
     const rest = this.restDensity;
-    const cut = this.cutSurface && key === "main";
-    const give = solids.active ? (key === "main" ? GIVE : DRIFT_GIVE) : 0;
+    const cut = this.cutSurface && key !== "drift";
+    const give = solids.active ? (key !== "drift" ? GIVE : DRIFT_GIVE) : 0;
     q.fill(0);
     r.fill(0);
     d.fill(0);
@@ -1236,10 +1388,16 @@ export class FlipFluid {
       for (const face of [this.u, this.v])
         for (let c = 0; c < face.length; c++)
           face[c] = clamp(face[c], -SPURT, SPURT);
+    const thick = this.stir(dt, o.viscosity ?? 1e-6);
     this.markGood();
     if (gridAdvect) this.extrapolateVelocity();
-    this.transferVelocities(false, o.flipRatio ?? 0.9, apic);
-    if (o.wallFriction !== false) this.applyWallFriction(dt);
+    this.transferVelocities(
+      false,
+      (o.flipRatio ?? 0.9) * Math.exp(-20 * thick),
+      apic
+    );
+    if (o.wallFriction !== false && thick === 0)
+      this.applyWallFriction(dt, o.viscosity);
     // Drift correction every `driftEvery` steps, at that many times the
     // strength (capped at all the excess), since drift builds up slowly.
     this.stepCount = (this.stepCount || 0) + 1;
