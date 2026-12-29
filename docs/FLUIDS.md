@@ -99,12 +99,12 @@ Fourteen modes ran 30 minutes each by the clock in a browser, six and then
 eight at a time: no broken cell, half of all frames in the screen's own time
 (16.7 or 17.9 ms), 99% within 20.7 ms, and no more memory at the end than at
 the start but for a moving solid in the tunnel (63 to 72 MB; its sped-up run
-stays under 90). Six of the nine water runs kept real time. The paddle ran at
+swings between 58 and 98 MB and does not climb). Six of the nine water runs kept real time. The paddle ran at
 a quarter, Fine at two thirds, and water that is pulled about without end at a
 seventh of it, on a computer busy with seven other browsers.
 
 Sped up, the tunnel and the box ran a full 24 hours of flow with no broken
-cell. That shows the numbers do not drift apart. It does not show a browser
+cell, a solid moving through the tunnel included. That shows the numbers do not drift apart. It does not show a browser
 open for 24 hours.
 
 ## Not built
