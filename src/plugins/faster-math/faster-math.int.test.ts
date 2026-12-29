@@ -290,3 +290,70 @@ testWithPageAndOpts(
     return clean;
   }
 );
+
+testWithPage(
+  "Ordinary curves lie on their formulas, with their zeros and turns",
+  async (driver) => {
+    await values(driver, [
+      "a=2",
+      "y=\\sin\\left(ax\\right)",
+      "y=\\frac{1}{x-a}",
+      "r=\\sin\\left(3\\theta\\right)a",
+      "\\left(a\\cos\\left(6.283t\\right),\\sin\\left(6.283t\\right)\\right)",
+      "y=\\int_{0}^{x}\\sin\\left(\\left[1...50\\right]t\\right)dt",
+    ]);
+    const got = await driver.evaluate(() => {
+      const { graphSketches } = (window as any).Calc.controller.grapher2d;
+      const off: Record<string, (x: number, y: number) => number> = {
+        r1: (x, y) => y - Math.sin(2 * x),
+        r2: (x, y) => y * (x - 2) - 1,
+        // Desmos keeps a polar curve as θ and r.
+        r3: (x, y) => y - 2 * Math.sin(3 * x),
+        r4: (x, y) => (x / 2) ** 2 + y ** 2 - 1,
+      };
+      const flat = (branch: any): number[] =>
+        branch.segments.flatMap((s: number[]) => [...s]);
+      const worst = Object.entries(off).map(([id, f]) => {
+        const p = graphSketches[id].branches.flatMap(flat);
+        let most = p.length > 40 ? 0 : Infinity;
+        for (let i = 0; i < p.length; i += 2)
+          most = Math.max(most, Math.abs(f(p[i], p[i + 1])));
+        return most;
+      });
+      const wave = graphSketches.r1.branches[0].poi;
+      const xs = (kind: any) =>
+        Array.from(kind?.x ?? kind ?? []).map((v: any) => v?.x ?? v);
+      const lists = graphSketches.r5.branches.map((branch: any, k: number) => {
+        const p = flat(branch);
+        let most = p.length > 4 ? 0 : Infinity;
+        for (let i = 0; i < p.length; i += 2) {
+          const x = p[i];
+          const want = (1 - Math.cos(x * (k + 1))) / (k + 1);
+          most = Math.max(most, Math.abs(p[i + 1] - want));
+        }
+        return most;
+      });
+      return {
+        worst,
+        parts: graphSketches.r2.branches[0].segments.length,
+        zeros: xs(wave.zeros) as number[],
+        extrema: xs(wave.extrema) as number[],
+        lists,
+      };
+    });
+    for (const w of got.worst) expect(w).toBeLessThan(1e-9);
+    // The two sides of 1/(x − 2) are not joined.
+    expect(got.parts).toBe(2);
+    expect(got.zeros.length).toBeGreaterThan(5);
+    for (const x of got.zeros)
+      expect(Math.abs(Math.sin(2 * x))).toBeLessThan(1e-14);
+    expect(got.extrema.length).toBeGreaterThan(5);
+    for (const x of got.extrema)
+      expect(Math.abs(Math.cos(2 * x))).toBeLessThan(1e-6);
+    expect(got.lists).toHaveLength(50);
+    for (const w of got.lists) expect(w).toBeLessThan(1e-9);
+
+    await driver.clean();
+    return clean;
+  }
+);

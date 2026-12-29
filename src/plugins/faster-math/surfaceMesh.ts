@@ -265,7 +265,24 @@ abstract class Grid {
     this.give(a);
     this.give(b);
     this.give(c);
+    this.tell(a, b, ab);
+    this.tell(b, c, bc);
+    this.tell(c, a, ca);
     s.pushTriangles(a, b, c);
+  }
+
+  /** Lets Desmos's own code know what was found on an edge it will ask for. */
+  private tell(a: number, b: number, e: number) {
+    const { s } = this;
+    const [low, high] = a < b ? [a, b] : [b, a];
+    const key = high * high + low;
+    if (this.jumps[e] === NOTHING && !s.edgeVertices.has(key))
+      s.edgeVertices.set(key, null);
+    if (this.bends[e] === POINT && !s.edgeNormalVertices.has(key)) {
+      const pos = this.extras[e];
+      this.give(pos);
+      s.edgeNormalVertices.set(key, { type: "high-curvature", pos });
+    }
   }
 
   /** The way Desmos cuts a triangle with extra points on its edges. */
@@ -347,9 +364,8 @@ abstract class Grid {
     const key = high * high + low;
     const none = this.smooth(low, high);
     this.jumps[e] = none ? NOTHING : OTHER;
-    if (none) s.edgeVertices.set(key, null);
     // Next to where f ends, Desmos's own code searches again.
-    else if (this.jump1 > 0 && !s.edgeVertices.has(key)) {
+    if (!none && this.jump1 > 0 && !s.edgeVertices.has(key)) {
       const { jump0, jump1 } = this;
       s.edgeVertices.set(key, [
         this.addBetween(low, high, between(jump0, 0, 1e-5)),
@@ -385,7 +401,8 @@ abstract class Grid {
       const { U, V, s } = this;
       const key = high * high + low;
       // Desmos's own code may have been here, for a triangle next to this.
-      const known = s.edgeNormalVertices.get(key);
+      const all = s.edgeNormalVertices;
+      const known = all.size === 0 ? undefined : all.get(key);
       const at = known === undefined ? this.bentAt(low, high) : -1;
       if (at > 0) {
         found = POINT;
@@ -394,12 +411,6 @@ abstract class Grid {
           between(V[low], V[high], at)
         );
         this.extras[e] = pos;
-        s.edgeNormalVertices.set(key, {
-          type: "high-curvature",
-          pos,
-        });
-        // Desmos's own code may ask for it by way of a neighbour.
-        this.give(pos);
       } else if (at === CREASE) {
         found = OTHER;
         s.edgeNormalVertices.set(key, {

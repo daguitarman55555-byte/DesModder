@@ -9,7 +9,7 @@
 type Point = number[];
 type Place = (p: Point) => Point;
 
-interface Placed {
+export interface Placed {
   point: Point;
   at: Point;
 }

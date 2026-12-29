@@ -661,3 +661,87 @@ fullLoopOverUnitCubes() {
   if (dsmMesh) return dsmMesh;
   this.positions = [],
 ```
+
+## Draw y = f(x) with less work
+
+`curveRun.ts` takes in the places where nothing happens, many at a time. Desmos
+still handles any place next to a jump, a zero, a high or a low.
+
+*Description* `Draw ordinary curves with less work`
+
+*worker_only*
+
+*Find* => `curve`
+
+```js
+let $n = new $Draw($e, $t, $r), {mathToPixels: $o, mappedFn: $i} = $n, $s = $t.nInitialSamples, [$a, $c, $u] = $at($e, $o, $t.min, 0);
+isFinite($u) && $n.accumulator.addPoint([$a, $c]);
+for (let $l = 1; $l < $s; $l++) {
+  let $p = $o.interpolateX($t.min, $t.max, $l / ($s - 1)), __body__
+}
+return $n.accumulator.finish()
+```
+
+*Replace* `curve` with
+
+```js
+if (self.dsm_faster) $e = self.dsm_faster.knownValues($e);
+let $n = new $Draw($e, $t, $r), {mathToPixels: $o, mappedFn: $i} = $n, $s = $t.nInitialSamples, [$a, $c, $u] = $at($e, $o, $t.min, 0);
+isFinite($u) && $n.accumulator.addPoint([$a, $c]);
+let dsmRun = self.dsm_faster?.curveRun($n.fn, $t, $n.accumulator);
+for (let $l = 1; $l < $s; $l++) {
+  if (dsmRun) {
+    let dsmNext = dsmRun.from($l, $a, $u);
+    if (dsmNext > $l && ($a = dsmRun.x, $u = dsmRun.y, $l = dsmNext) >= $s) break;
+  }
+  let $p = $o.interpolateX($t.min, $t.max, $l / ($s - 1)), __body__
+}
+dsmRun?.done();
+return $n.accumulator.finish()
+```
+
+*Description* `Find zeros, highs and lows in fewer steps`
+
+*worker_only*
+
+*Find* => `search`
+
+```js
+function $zero($e, $t, $r, $n, $o) {
+  if (!(isNaN($t) || isNaN($n) || $t < 0 == $n < 0))
+```
+
+*Replace* `search` with
+
+```js
+function $zero($e, $t, $r, $n, $o) {
+  let dsmZero = self.dsm_faster?.zeroBetween($e, $t, $r, $n, $o);
+  if (dsmZero !== undefined) return dsmZero ?? undefined;
+  if (!(isNaN($t) || isNaN($n) || $t < 0 == $n < 0))
+```
+
+## Draw parametric and polar curves with less work
+
+*Description* `Draw parametric and polar curves with less work`
+
+*worker_only*
+
+*Find* => `points`
+
+```js
+function $draw($e, $t) {
+  if ($t.max < $t.min) return {segments: [], resolved: !0};
+  __start__$
+  let {xtolerance: $r, ytolerance: $n, ztolerance: $o, map: $i} = $t, $s = new $bu({xtolerance: $r, ytolerance: $n, ztolerance: $o, map: $i}), $a = 10,
+```
+
+*Replace* `points` with
+
+```js
+function $draw($e, $t) {
+  if ($t.max < $t.min) return {segments: [], resolved: !0};
+  __start__$
+  let {xtolerance: $r, ytolerance: $n, ztolerance: $o, map: $i} = $t, $s = new $bu({xtolerance: $r, ytolerance: $n, ztolerance: $o, map: $i});
+if (self.dsm_faster?.parametricRun($e, $t, $s)) return $s.finish();
+let $a = 10,
+```

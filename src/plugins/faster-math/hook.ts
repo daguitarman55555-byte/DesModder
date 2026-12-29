@@ -1,11 +1,14 @@
 import { certainSignOf, compileOnce } from "./compileOnce";
 import { eachCurve } from "./curveLists";
 import { addPoint, calmPoint, rememberLast } from "./curvePoints";
+import { curveRun, knownValues } from "./curveRun";
 import { drawRest } from "./drawRun";
 import type { Compiled } from "./desmosChunk";
 import { packGraphs, unpackGraphs } from "./packBranches";
 import { type Domain, implicitCurve, startChange } from "./implicitCurves";
-import { keepIntegral } from "./keptIntegral";
+import { sharedIntegral } from "./keptIntegral";
+import { parametricRun } from "./parametricRun";
+import { zeroBetween } from "./zeroBetween";
 import { surfaceMesh } from "./surfaceMesh";
 import { implicitSurface } from "./implicitSurface";
 import type { CertainSign3 } from "./certainSign";
@@ -45,8 +48,12 @@ export const faster = {
   addPoint,
   calmPoint,
   rememberLast,
+  curveRun,
+  knownValues,
+  zeroBetween,
+  parametricRun,
   startChange,
-  keepIntegral,
+  sharedIntegral,
   surfaceMesh,
   implicitSurface: (s: Parameters<typeof implicitSurface>[0]) =>
     implicitSurface(s, certainSignOf<CertainSign3>(s.f)),

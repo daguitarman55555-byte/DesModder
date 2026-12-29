@@ -180,6 +180,8 @@ class Tracer {
     const [ex, ey, ez] = [this.s.x, this.s.y, this.s.z].map(
       (r) => e * (Math.abs(r.min) + Math.abs(r.max))
     );
+    let asked = 0;
+    let proven = 0;
     const look = (
       i0: number,
       i1: number,
@@ -188,18 +190,25 @@ class Tracer {
       k0: number,
       k1: number
     ) => {
-      const sign = certain(
-        x0 + i0 * sx - ex,
-        x0 + i1 * sx + ex,
-        y0 + j0 * sy - ey,
-        y0 + j1 * sy + ey,
-        z0 + k0 * sz - ez,
-        z0 + k1 * sz + ez
-      );
-      if (sign !== 0) return;
+      // Where hardly any block is proven empty, asking on costs only time.
+      const pays = ++asked < 400 || 12 * proven > asked;
+      const sign = !pays
+        ? 0
+        : certain(
+            x0 + i0 * sx - ex,
+            x0 + i1 * sx + ex,
+            y0 + j0 * sy - ey,
+            y0 + j1 * sy + ey,
+            z0 + k0 * sz - ez,
+            z0 + k1 * sz + ez
+          );
+      if (sign !== 0) {
+        proven++;
+        return;
+      }
       const [a, b, c] = [i1 - i0, j1 - j0, k1 - k0];
       const most = Math.max(a, b, c);
-      if (most <= SMALLEST) {
+      if (most <= SMALLEST || !pays) {
         for (let k = k0; k < k1; k++)
           for (let j = j0; j < j1; j++) {
             const row = (k * n + j) * n;

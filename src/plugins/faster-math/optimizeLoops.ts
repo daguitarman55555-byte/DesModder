@@ -36,6 +36,7 @@ export interface Optimized {
   source: string;
 }
 
+const LONG = 20_000;
 const MAX_PIECES = 6;
 const MAX_SIZE = 400;
 
@@ -206,7 +207,14 @@ function shortcutFor(desmos: Loop, tag: string) {
       : `Number.isInteger(hi)&&hi-lo<${2 ** 52}`;
     // A sum is only ever infinite here where that has been made sure of, and
     // answers with that itself. Undefined means that it is surely undefined.
-    outside += `${made.outside}function _f${tag}_${n}(${["lo", "hi", ...params].join(",")}){"use strict";if(!(Number.isInteger(lo)&&${last}))return NaN;let S=${made.start},Z=0;${made.body}S+=Z;return S-S===0?S:NaN;}\n`;
+    const f = `_f${tag}_${n}`;
+    const all = ["lo", "hi", ...params].join(",");
+    const inner = made.endless ? f : `${f}i`;
+    outside += `${made.outside}function ${inner}(${all}){"use strict";if(!(Number.isInteger(lo)&&${last}))return NaN;let S=${made.start},Z=0;${made.body}S+=Z;return S-S===0?S:NaN;}\n`;
+    // Where it keeps failing, as when every total is too large for a number,
+    // it is only tried now and then. Never when the loop would take long.
+    if (!made.endless)
+      outside += `let ${f}n=0;function ${f}(${all}){if(${f}n>7&&++${f}n&15&&hi-lo<${LONG})return NaN;const S=${inner}(${all});${f}n=S===S?0:${f}n+1;return S;}\n`;
     const args = [loop.loSrc, loop.hiSrc, ...params.map(outer)];
     const call = `${into}=_f${tag}_${n}(${args.join(",")})`;
     tests.push(

@@ -11,7 +11,8 @@ accurate, what it covers, and what comes next. Asked for by Rafael on
   number. Saved equations are never changed.
 - Huge numbers (to 10^(300!)) in rows first, not on the axes, shown like
   `3.1415926536×10^{300^{300}}`.
-- Order after sums: lists, implicit equations, 3D, ordinary curves.
+- Order after sums: lists, implicit equations, 3D, ordinary curves (all built),
+  then huge numbers in rows.
 - His aim is under a nanosecond a process and 10,000× everywhere. That is not
   reachable as such: a nanosecond is about four steps of a processor, less than
   one sine. It is reached, and passed, only where the work itself can be
@@ -288,6 +289,42 @@ across a pole, as 1/t from −1 to 1, is undefined here; Desmos shows 0.
 
 ![Three integrals](assets/faster-math-integrals.png)
 
+**Lists of integrals.** A list such as `∫₀ᴸ sin(at) dt` with L = [1...300] was
+slower with the plugin than without until late on 2026-12-29: every value made
+its own table of areas. Now all of them share one, and a single integral starts
+with eight times wider cells. Milliseconds for one slider step, in Node, 300
+values:
+
+| Integral, L = [1...300] | Desmos | Before | Now |
+| ----------------------- | ------ | ------ | --- |
+| `sin(at)` from 0 to L   | 43     | 78     | 2.6 |
+| `e^(−at)` from 0 to L   | 8      | 58     | 2.1 |
+| `t²` from 0 to L        | 4.7    | 40     | 1.8 |
+| `a/t` from L to 301     | 4.0    | 44     | 1.7 |
+| `floor(at)` from 0 to L | 24     | 741    | 7.1 |
+
+In Chrome, 300 integrals answer 144 steps a second instead of 19. Long lists of
+short sums had a like fault, since each text with another whole number in it
+was compiled on its own (`liftWhole.ts`): 2,000 sums of 30 terms take 35 ms a
+step (Desmos 58, before 97).
+
+A list _inside_ the integral, or as its start in a graph, missed the shortcut
+altogether, because one function then serves all the curves. It now keeps areas
+for each curve in turn:
+
+| Graph, one slider step in ms    | Desmos | Now |
+| ------------------------------- | ------ | --- |
+| ∫₀ˣ `sin([1...30]at)`           | 6,425  | 48  |
+| ∫₀ˣ `e^(−[1...30]at²)`          | 25,600 | 47  |
+| ∫ from [1...30] to x, `cos(at)` | 952    | 43  |
+| ∫₀ˣ∫₀ᵗ `cos([1...5]s + a)`      | 21,700 | 98  |
+
+Jumps are now looked for directly, with about 55 values of f in place of 1,800.
+That takes the graphs of `floor(at)` and `mod(at, 3)` above from 4.4 and 3.7 ms
+to about 0.9.
+
+![Lists, a polar curve and a list of integrals](assets/faster-math-curves.png)
+
 ## 3D surfaces
 
 The time goes into the worker that builds the triangles, not into the graphics
@@ -329,6 +366,52 @@ is right.
 ![An equation in x, y and z](assets/faster-math-3d.png)
 ![An inequality](assets/faster-math-3d-inequality.png)
 
+## Ordinary curves
+
+Desmos looks at f in four places for every pixel and half way between each two,
+and makes about fifteen small arrays for each. What each file does:
+
+- `curveRun.ts`: works f out for all the places in one loop and takes in runs of
+  calm ones with Desmos's own arithmetic on plain numbers. At a jump, a zero, a
+  turn or an edge, Desmos's own code goes on.
+- `zeroBetween.ts`: finds zeros, highs and lows to the same last digit in about
+  8 looks at f instead of 53.
+- `parametricRun.ts`: for polar curves and points of t, places each point on the
+  screen once instead of up to four times.
+
+Milliseconds for one slider step, in Node:
+
+| Curve                 | Desmos | Now  |
+| --------------------- | ------ | ---- |
+| `sin(ax)`             | 0.93   | 0.40 |
+| `ax²`                 | 0.57   | 0.21 |
+| `sin(20ax)`           | 1.64   | 0.90 |
+| `sin(200ax)`          | 8.4    | 6.8  |
+| `1/(x − a)`           | 0.53   | 0.16 |
+| `floor(ax)`           | 0.59   | 0.52 |
+| `r = sin(5aθ)`        | 1.78   | 0.93 |
+| `(cos 6at, sin 4t)`   | 0.62   | 0.29 |
+| `sin(ax + [1...100])` | 60.5   | 9.5  |
+
+Steps answered a second in Chrome:
+
+| Graph                | Plugin off | On  |
+| -------------------- | ---------- | --- |
+| A list of 100 curves | 11         | 60  |
+| A list of 300 curves | 4          | 26  |
+| 50 separate rows     | 20         | 68  |
+| 100 separate rows    | 10         | 41  |
+| 20 polar curves      | 20         | 37  |
+
+A single simple curve is the exception: 175 to 200 answers a second without the
+plugin and 110 to 134 with it. Page and worker are both mostly idle and use less
+time with it on, so this looks like how the two take turns, but that is not
+proven. The screen shows about 57 frames a second either way.
+
+Against untouched Desmos, about 77,000 random curves: over 98% are the same to
+the last digit. Nearly all others wave faster than the places looked at, where
+another turn is picked and neither picture is right.
+
 ## Tested with random formulas
 
 Formulas put together at random (sums, products, integrals, conditions, lists,
@@ -355,5 +438,14 @@ the way, or loses digits.
 - Huge numbers: nothing yet.
 - 3D surfaces that bend more than their grid can show, such as `sin(x + 20y)`:
   90 values a corner go into looking for the bends, and that detail is real.
-  Surfaces full of jumps, such as `floor(ax)`, are no quicker.
+  It is about a fifth quicker than at first (35 to 29 ms a step), no more.
+  Surfaces full of jumps, such as `floor(ax)`, gained a tenth.
 - With 100 or more separate curves, half the time is the page redrawing rows.
+- A list of integrals with x inside, such as `∫₀^[1...50] sin(xt) dt`, takes over
+  8 s to draw with or without the plugin.
+- Lists of 100 or more plain integrals between fixed ends can still cost more
+  than in Desmos, by a few ms: 7.9 against 6.5 for `t^([1...300] + a)`, 6.6
+  against 4.5 for `1/(t + [1...300]a)`. With hundreds of jumps in each, as
+  ∫₀⁵ `floor([1...100]at)`, it is 43 against 6.
+- A sum with mod(i, x) and a power in it, drawn against x, can be about 17%
+  slower than in Desmos (1.24 s and 1.46 s a step for 5,000 terms).

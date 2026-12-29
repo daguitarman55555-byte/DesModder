@@ -1,5 +1,6 @@
 import { type CertainSign, certainSignCode } from "./certainSign";
 import { keepIntegrals } from "./keptIntegral";
+import { liftWhole } from "./liftWhole";
 import { optimizeLoops } from "./optimizeLoops";
 
 /**
@@ -24,12 +25,14 @@ type Factory = (
 /** The oldest used goes first when there are too many. */
 const factories = new Map<string, Factory>();
 
+/** A text in quotes could hold something that only looks like a number. */
+const hasQuotes = (source: string) =>
+  /["'`]/.test(source.replace('"use strict"', ""));
+
 /** `source` with its numbers taken out, and those numbers. */
 export function liftNumbers(source: string, first: number) {
   const numbers: number[] = [];
-  // A text in quotes could hold something that only looks like a number.
-  if (/["'`]/.test(source.replace('"use strict"', "")))
-    return { source, numbers };
+  if (hasQuotes(source)) return { source, numbers };
   const places = new Map<string, number>();
   const lifted = source.replace(NUMBER, (_, digits: string) => {
     let k = places.get(digits);
@@ -40,6 +43,21 @@ export function liftNumbers(source: string, first: number) {
     return `(_C[${first + k}])`;
   });
   return { source: lifted, numbers };
+}
+
+/**
+ * Puts beside a function of one variable another that works it out for many
+ * numbers in one loop (curveRun.ts). Written into the same text, so that the
+ * browser can make one piece of code of the two.
+ */
+function withMany(text: string) {
+  const [, x, rest] =
+    /^var fn = \(function\((\w+)((?:,dsm_\w+)*)\)/m.exec(text) ?? [];
+  if (!x) return text;
+  return text.replace(
+    /return fn;\s*$/,
+    `fn.dsmMany=function(X,N,O${rest}){for(let k=0;k<N;k++)O[k]=fn(X[k]${rest});};\n$&`
+  );
 }
 
 function build(source: string, first: number, count: number): Factory {
@@ -57,6 +75,7 @@ function build(source: string, first: number, count: number): Factory {
     names += `const _L${k}=_C[${k}];`;
     text = text.split(`_C[${k}]`).join(`_L${k}`);
   }
+  text = withMany(text);
   // eslint-disable-next-line no-new-func, @typescript-eslint/no-implied-eval
   return new Function(
     "BuiltIn",
@@ -105,6 +124,14 @@ export function compileOnce(
 ) {
   const first = constants.length;
   const lifted = liftNumbers(source, first);
+  const whole =
+    /\bfor\(|quad\(/.test(lifted.source) && !hasQuotes(source)
+      ? liftWhole(lifted.source, first + lifted.numbers.length)
+      : undefined;
+  if (whole) {
+    lifted.source = whole.source;
+    lifted.numbers.push(...whole.numbers);
+  }
   const key = `${first} ${lifted.source}`;
   let factory = factories.get(key);
   if (factory) factories.delete(key);

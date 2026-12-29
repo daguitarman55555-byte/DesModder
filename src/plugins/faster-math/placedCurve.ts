@@ -77,7 +77,21 @@ export class PlacedCurve {
     return this.made;
   }
 
-  private bind(f: Compiled["fn"]): Compiled["fn"] {
+  /** The same for many numbers in one loop, where `compileOnce` made one. */
+  private bind(f: Compiled["fn"] & { dsmMany?: any }): Compiled["fn"] {
+    const own = this.bindOne(f);
+    const { fixed, width } = this.body;
+    const at = this.index * width;
+    const numbers = [this.index + 1, ...fixed.subarray(at, at + width)];
+    if (f.dsmMany)
+      Object.assign(own, {
+        dsmMany: (xs: Float64Array, n: number, out: Float64Array) =>
+          f.dsmMany(xs, n, out, ...numbers),
+      });
+    return own;
+  }
+
+  private bindOne(f: Compiled["fn"]): Compiled["fn"] {
     const { fixed, width } = this.body;
     const i = this.index + 1;
     const at = this.index * width;

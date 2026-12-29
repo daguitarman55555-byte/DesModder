@@ -45,6 +45,8 @@ const AT_END = (() => {
 const FIRST = 2 ** -4;
 /** Cells from one power of two to the next. */
 const SPLIT = 32;
+/** The same where both ends stay: one value needs no table for a curve. */
+const SPLIT_ONCE = 4;
 const FURTHEST = 2 ** 40;
 /** Values of f for one cell, and for all of them, before giving up. */
 const CELL_MOST = 300_000;
@@ -52,6 +54,12 @@ const MOST = 4_000_000;
 const DEEPEST = 64;
 /** Where f is looked at in place of the end itself, where it may jump. */
 const INSIDE = 2 ** -44;
+
+/** The place just inside a…b next to a, past where rounding gives a itself. */
+function inside(a: number, b: number) {
+  const p = a + (b - a) * INSIDE;
+  return p === a ? a + Math.sign(b - a) * Math.abs(a) * 1.5 * 2 ** -53 : p;
+}
 
 /** A cell: where its stretches start, and the total up to there. */
 interface Cell {
@@ -67,6 +75,11 @@ class Side {
   private readonly cells: Cell[] = [];
   /** f at the 15 points. Its own, as f may hold another integral. */
   private readonly at15 = new Float64Array(15);
+  /** And next to both ends. */
+  private atA = 0;
+  private atB = 0;
+  /** Searches in a row that cost something and met no jump. */
+  private noJumps = 0;
   private high = 0;
   private low = 0;
   /** ∫|f| so far: what small errors are measured against. */
@@ -86,8 +99,22 @@ class Side {
     private readonly f: Fn,
     private readonly quad: Quad,
     private readonly from: number,
-    private readonly way: 1 | -1
+    private readonly way: 1 | -1,
+    private readonly split: number
   ) {}
+
+  /** ∫|f| up to `nearest`, as far as is known, where nothing before it is asked. */
+  private expected = 0;
+  nearest = 0;
+  expect(x: number) {
+    this.rule(this.from, x, true);
+    this.nearest = Math.abs(x - this.from);
+    let { abs } = this;
+    // All of it is at one end, as with t^1000 up to 1, and was missed.
+    if (this.off > 10 * abs)
+      abs = Math.max(abs, Math.abs(this.quad(this.f, this.from, x)));
+    if (Number.isFinite(abs)) this.expected = abs;
+  }
 
   /** From `from` to x, or undefined if it is better left to Desmos. */
   to(x: number): number | undefined {
@@ -97,15 +124,18 @@ class Side {
     if (far >= FIRST) {
       let k = Math.floor(Math.log2(far / FIRST));
       if (FIRST * 2 ** k > far) k--;
-      const part = Math.floor((far / (FIRST * 2 ** k) - 1) * SPLIT);
-      n = 1 + k * SPLIT + Math.min(part, SPLIT - 1);
+      const part = Math.floor((far / (FIRST * 2 ** k) - 1) * this.split);
+      n = 1 + k * this.split + Math.min(part, this.split - 1);
     }
-    while (this.cells.length <= n) {
+    // Where a cell starts, f past x has no say: it may be huge there.
+    const least = x === this.edge(n) ? n : n + 1;
+    while (this.cells.length < least) {
       // Once undefined, it is so all the way on.
       if (Number.isNaN(this.high)) return NaN;
       this.addCell();
       if (this.given) return undefined;
     }
+    if (this.cells.length === n) return this.high + this.low;
     const { edges, high, low, hard } = this.cells[n];
     if (hard) return high[0] + (low[0] + this.quad(this.f, edges[0], x));
     // A cell ends early where the integral stops being defined.
@@ -126,9 +156,9 @@ class Side {
 
   private edge(n: number) {
     if (n === 0) return this.from;
-    const k = Math.floor((n - 1) / SPLIT);
-    const part = (n - 1) % SPLIT;
-    return this.from + this.way * FIRST * 2 ** k * (1 + part / SPLIT);
+    const k = Math.floor((n - 1) / this.split);
+    const part = (n - 1) % this.split;
+    return this.from + this.way * FIRST * 2 ** k * (1 + part / this.split);
   }
 
   private add(value: number) {
@@ -177,16 +207,21 @@ class Side {
     const { value, abs, usual, off, undefinedAt } = this;
     if (undefinedAt === 17) return this.keep(b, NaN, cell);
     // Functions with rounding noise of their own never do better than that.
-    if (off <= (depth < 12 ? 1e-11 : 1e-8) * usual) {
+    // Nor does it matter how well a stretch next to nothing is known.
+    if (
+      off <= (depth < 12 ? 1e-11 : 1e-8) * usual ||
+      off <= 1e-15 * Math.max(this.scale, this.expected)
+    ) {
       this.scale += abs;
       return this.keep(b, value, cell);
     }
     const m = a + (b - a) / 2;
     const smallest = m === a || m === b || depth >= DEEPEST;
-    if (abs <= 1e-17 * this.scale || smallest) {
+    const all = Math.max(this.scale, this.expected);
+    if (abs <= 1e-17 * all || smallest) {
       // A single point where f is undefined takes nothing away.
       if (undefinedAt > 0) return this.keep(b, 0, cell);
-      if (abs <= 1e-15 * this.scale) return this.keep(b, value, cell);
+      if (abs <= 1e-15 * all) return this.keep(b, value, cell);
       const growth = this.growth(a, b);
       // Only a jump: what is left of it is too thin to matter.
       if (growth < 1.05 && Number.isFinite(value))
@@ -195,7 +230,59 @@ class Side {
       if (growth > 1.95) return this.keep(b, NaN, cell);
       return false;
     }
+    const jump = undefinedAt > 0 ? NaN : this.jump(a, b);
+    // Cut there, both parts are smooth, or hold one jump less.
+    if (!Number.isNaN(jump))
+      return this.cut(a, jump, depth, cell) && this.cut(jump, b, depth, cell);
     return this.cut(a, m, depth + 1, cell) && this.cut(m, b, depth + 1, cell);
+  }
+
+  /**
+   * Where f jumps between the two of the 15 points it differs most at, or NaN
+   * if it does not. Looking for the place takes one value of f for each
+   * halving, against 34 for halving the stretch itself. Whether the parts are
+   * right is checked as always, so a wrong guess costs only time.
+   */
+  private jump(a: number, b: number) {
+    if (this.noJumps > 8) return NaN;
+    const { f, at15: v } = this;
+    let at = -1;
+    let gap = Math.abs(v[0] - this.atA);
+    for (let i = 0; i < 15; i++) {
+      const d = Math.abs((i < 14 ? v[i + 1] : this.atB) - v[i]);
+      if (d > gap) {
+        gap = d;
+        at = i;
+      }
+    }
+    if (!(gap > 0) || !Number.isFinite(gap)) return NaN;
+    const c = a + (b - a) / 2;
+    const h = (b - a) / 2;
+    const place = (i: number) => c + h * (i < 7 ? -NODES[i] : NODES[14 - i]);
+    let lo = at < 0 ? inside(a, b) : place(at);
+    let hi = at === 14 ? inside(b, a) : place(at + 1);
+    let atLo = at < 0 ? this.atA : v[at];
+    let atHi = at === 14 ? this.atB : v[at + 1];
+    for (let k = 0; k < 70; k++) {
+      const m = lo + (hi - lo) / 2;
+      if (m === lo || m === hi) break;
+      const y = f(m);
+      this.cellUsed++;
+      if (Math.abs(y - atLo) <= Math.abs(atHi - y)) {
+        lo = m;
+        atLo = y;
+      } else {
+        hi = m;
+        atHi = y;
+      }
+      // A smooth f, or a bend, comes together at once.
+      if (!(Math.abs(atHi - atLo) > 0.3 * gap)) {
+        if (k > 5) this.noJumps++;
+        return NaN;
+      }
+    }
+    this.noJumps = 0;
+    return hi === a || hi === b ? NaN : hi;
   }
 
   /** How many times larger f gets as the distance to a…b is halved. */
@@ -247,8 +334,8 @@ class Side {
       size += one + two;
       largest = Math.max(largest, one, two);
     }
-    const first = f(a + (b - a) * INSIDE);
-    const last = f(b - (b - a) * INSIDE);
+    const first = (this.atA = f(inside(a, b)));
+    const last = (this.atB = f(inside(b, a)));
     if (Number.isNaN(first)) missing++;
     if (Number.isNaN(last)) missing++;
     this.cellUsed += 17;
@@ -270,29 +357,87 @@ class Side {
   }
 }
 
+type Kept = (lo: number, hi: number, fixed: Fixed) => number;
+/** Which end stays where it is: 0 the first, 1 the last, 2 both. */
+type Fixed = 0 | 1 | 2;
+/** How many starting places each function keeps its areas from. */
+const STARTS = 6;
+
 /**
  * What takes the place of BuiltIn.quad(f, lo, hi) for an f that depends on
- * nothing but t. Kept with the compiled function, so gone when a slider moves.
+ * nothing but t.
  */
-export function keepIntegral(f: Fn, quad: Quad) {
-  let from = NaN;
-  let sides: [Side, Side] | undefined;
-  const kept = (a: number, x: number) => {
-    if (a !== from) {
-      from = a;
-      sides = undefined;
+export function keepIntegral(f: Fn, quad: Quad): Kept {
+  const starts = new Map<number, [Side, Side]>();
+  let latest: [Side, Side] | undefined;
+  let latestFrom = NaN;
+  let before = [NaN, NaN];
+  const kept = (a: number, x: number, split: number) => {
+    if (a !== latestFrom || !latest) {
+      latestFrom = a;
+      latest = starts.get(a);
+      if (!latest) {
+        latest = [
+          new Side(f, quad, a, 1, split),
+          new Side(f, quad, a, -1, split),
+        ];
+        if (starts.size >= STARTS) starts.delete(starts.keys().next().value!);
+        starts.set(a, latest);
+      }
     }
-    sides ??= [new Side(f, quad, a, 1), new Side(f, quad, a, -1)];
-    return sides[x >= a ? 0 : 1].to(x);
+    const way = x >= a ? 0 : 1;
+    if (split === SPLIT_ONCE) {
+      const { nearest } = latest[way];
+      if (nearest === 0) latest[way].expect(x);
+      else if (Math.abs(x - a) < nearest) {
+        latest[way] = new Side(f, quad, a, way === 0 ? 1 : -1, split);
+        latest[way].nearest = Number.MIN_VALUE;
+      }
+    }
+    return latest[way].to(x);
   };
-  /** `fixed` is the end that stays where it is. */
-  return (lo: number, hi: number, fixed: 0 | 1) => {
+  return (lo, hi, fixed) => {
     if (Number.isFinite(lo) && Number.isFinite(hi)) {
-      const out = fixed === 0 ? kept(lo, hi) : kept(hi, lo);
-      if (out !== undefined) return fixed === 0 ? out : -out;
+      let end = fixed;
+      if (end === 2) {
+        // In a list such as ∫ from [1...300] to 9, it is the 9 that stays.
+        end = !starts.has(lo) && (starts.has(hi) || hi === before[1]) ? 1 : 0;
+        before = [lo, hi];
+      }
+      const split = fixed === 2 ? SPLIT_ONCE : SPLIT;
+      const out = end === 0 ? kept(lo, hi, split) : kept(hi, lo, split);
+      if (out !== undefined) return end === 0 ? out : -out;
     }
     return quad(f, lo, hi);
   };
+}
+
+/**
+ * A list of 300 integrals is 300 compiled functions, often of the same f.
+ * They share one table of areas: the key is the text of f with the numbers in
+ * it. As a slider moves the numbers change, and the oldest are let go.
+ */
+const shared = new Map<string, Kept>();
+const MOST_SHARED = 64;
+
+export function sharedIntegral(
+  f: Fn,
+  quad: Quad,
+  text: string,
+  constants: unknown[]
+): Kept {
+  let key = text;
+  for (const c of constants) {
+    if (typeof c !== "number") return keepIntegral(f, quad);
+    key += c === 0 ? `|${1 / c}` : `|${c}`;
+  }
+  let kept = shared.get(key);
+  if (!kept) {
+    kept = keepIntegral(f, quad);
+    if (shared.size >= MOST_SHARED) shared.delete(shared.keys().next().value!);
+    shared.set(key, kept);
+  }
+  return kept;
 }
 
 const START = /BuiltIn\.quad\(function\((_\d+)\) \{/g;
@@ -316,7 +461,7 @@ function isSettled(s: string, own: string[]) {
   // Names after a dot are functions of Math and BuiltIn.
   for (const [name] of s.matchAll(/(?<![\w.$])[A-Za-z_$][\w$]*/g)) {
     if (known.has(name)) continue;
-    if (!SETTLED.has(name) && !/^_Q\d+$/.test(name)) return false;
+    if (!SETTLED.has(name) && !/^(_Q\d+|dsm_\w+)$/.test(name)) return false;
   }
   return !s.includes("random");
 }
@@ -327,6 +472,12 @@ const SETTLED = new Set(
 );
 
 /**
+ * What a list gives a function of its own for each curve: its place in the
+ * list, as `(_C[0])[dsm_h0-1]`, or a number, as `dsm_h0`.
+ */
+const GIVEN = /\(_C\[\d+\]\)\[dsm_\w+-1\]|_C\[\d+\]|\bdsm_\w+/g;
+
+/**
  * Takes integrals from a fixed place out of the text of a compiled function,
  * the inner ones first.
  */
@@ -335,6 +486,8 @@ export function keepIntegrals(source: string) {
   if (!source.includes("BuiltIn.quad(")) return { outside, source };
   let text = source;
   let count = 0;
+  /** For each `_Q`, its text with the inner ones and the numbers it uses. */
+  const keys: { text: string; constants: string[] }[] = [];
   const starts = [...source.matchAll(START)].reverse();
   for (const { index: at, 1: name } of starts) {
     const open = text.indexOf("{", at);
@@ -346,9 +499,28 @@ export function keepIntegrals(source: string) {
     if (!bounds || !isSettled(f, [name])) continue;
     const fixed = bounds.map((b) => isSettled(b, []));
     if (!fixed[0] && !fixed[1]) continue;
+    const which = fixed[0] && fixed[1] ? 2 : fixed[0] ? 0 : 1;
     const q = `_Q${count++}`;
-    outside += `const ${q}=self.dsm_faster.keepIntegral(${f},BuiltIn.quad);\n`;
-    text = `${text.slice(0, at)}${q}(${bounds.join(",")},${fixed[0] ? 0 : 1})${text.slice(end + 1)}`;
+    const constants: string[] = [];
+    const key = f
+      .replace(GIVEN, (c) => `#${constants.push(c)}`)
+      .replace(/_Q(\d+)/g, (_, n: string) => {
+        constants.push(...keys[+n].constants);
+        return `{${keys[+n].text}}`;
+      });
+    keys.push({ text: key, constants });
+    const make = `self.dsm_faster.sharedIntegral(${f},BuiltIn.quad,${JSON.stringify(key)},[${constants.join(",")}])`;
+    const given = [...new Set(f.match(/\bdsm_\w+/g) ?? [])];
+    const more = given.map((name) => `,${name}`).join("");
+    if (given.length === 0) outside += `const ${q}=${make};\n`;
+    else {
+      // One for the curve being drawn, and another for the next.
+      const last = given.map((_, i) => `${q}l${i}`);
+      const other = given.map((name, i) => `${name}!==${last[i]}`).join("||");
+      const keep = given.map((name, i) => `${last[i]}=${name};`).join("");
+      outside += `let ${q}k,${last.join(",")};const ${q}=function(_a,_b,_w${more}){if(${other}){${keep}${q}k=${make};}return ${q}k(_a,_b,_w);};\n`;
+    }
+    text = `${text.slice(0, at)}${q}(${bounds.join(",")},${which}${more})${text.slice(end + 1)}`;
   }
   return { outside, source: text };
 }

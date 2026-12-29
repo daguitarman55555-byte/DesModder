@@ -1,4 +1,4 @@
-import { keepIntegral, keepIntegrals } from "./keptIntegral";
+import { keepIntegral, keepIntegrals, sharedIntegral } from "./keptIntegral";
 
 /** Stands for Desmos's own: it must hardly be needed. */
 let asked = 0;
@@ -96,14 +96,90 @@ describe("integrals up to x", () => {
   });
 });
 
+describe("integrals with two fixed ends", () => {
+  test("hundreds of jumps are each found directly", () => {
+    for (const k of [140, -140]) {
+      let count = 0;
+      const F = keepIntegral((t) => {
+        count++;
+        return Math.floor(k * t);
+      }, quad);
+      // floor(u) from 0 to n is n(n − 1)/2, and from −n to 0 −n(n + 1)/2.
+      const want = k > 0 ? (700 * 699) / 2 / 140 : -(700 * 701) / 2 / 140;
+      expect(abs(F(0, 5, 2) / want - 1)).toBeLessThan(1e-13);
+      expect(count).toBeLessThan(120_000);
+    }
+  });
+  test("one place of the two is enough to share", () => {
+    let count = 0;
+    const f = (t: number) => {
+      count++;
+      return sin(t);
+    };
+    const make = () => sharedIntegral(f, quad, "sin t", []);
+    for (let i = 1; i <= 300; i++)
+      expect(abs(make()(0, i, 2) - (1 - cos(i)))).toBeLessThan(1e-13);
+    // One table for all: the first alone takes over a thousand.
+    expect(count).toBeLessThan(20_000);
+    for (let i = 1; i <= 299; i++)
+      expect(abs(make()(i, 300, 2) - (cos(i) - cos(300)))).toBeLessThan(1e-13);
+    expect(count).toBeLessThan(60_000);
+  });
+  test("other numbers in f get a table of their own", () => {
+    const at = (a: number) =>
+      sharedIntegral((t) => a * t, quad, "#1 t", [a])(0, 2, 2);
+    expect([at(1), at(3), at(1)]).toEqual([2, 6, 2]);
+  });
+  test("a nearer end asked for later is as exact", () => {
+    const F = keepIntegral(exp, quad);
+    expect(F(0, 300, 2) / Math.expm1(300)).toBeCloseTo(1, 13);
+    expect(F(0, 1e-3, 2) / Math.expm1(1e-3)).toBeCloseTo(1, 13);
+  });
+  test("what lies past the end has no say", () => {
+    const F = keepIntegral((t) => t ** 10001, quad);
+    expect(F(0, 1, 2) * 10002).toBeCloseTo(1, 12);
+  });
+});
+
 describe("the text of a compiled function", () => {
+  test("a function that serves each curve of a list keeps areas for each", () => {
+    const { outside, source } = keepIntegrals(
+      `return BuiltIn.quad(function(_8) {
+return (BuiltIn.sin((((_C[0])[dsm_h0-1])*_8)));
+},(0),x);`
+    );
+    expect(source).toBe("return _Q0((0),x,0,dsm_h0);");
+    const texts: string[] = [];
+    let count = 0;
+    const g = {
+      dsm_faster: {
+        sharedIntegral: (f: any, q: any, text: string, c: number[]) => {
+          texts.push(c.join());
+          return sharedIntegral(f, q, text, c);
+        },
+      },
+    };
+    const builtIn = { quad, sin: (x: number) => (++count > 0 ? sin(x) : 0) };
+    // eslint-disable-next-line no-new-func, @typescript-eslint/no-implied-eval
+    const f = new Function(
+      "self,BuiltIn,_C",
+      `${outside}return function(x,dsm_h0){${source}}`
+    )(g, builtIn, [[2, 3, 5]]);
+    for (const k of [1, 2, 3])
+      for (let x = -5; x < 5; x += 0.01) {
+        const a = [2, 3, 5][k - 1];
+        expect(abs(f(x, k) - (1 - cos(a * x)) / a)).toBeLessThan(1e-14);
+      }
+    expect(texts).toEqual(["2", "3", "5"]);
+    expect(count).toBeLessThan(120_000);
+  });
   const body = (f: string, bounds: string) =>
     `var fn = (function(x){"use strict"; return BuiltIn.quad(function(_8) {\nreturn ${f};\n},${bounds});});`;
   test("an integral from a number is kept", () => {
     const { outside, source } = keepIntegrals(
       body("(BuiltIn.sin((_L0*_8)))", "(0),x").replace("_L0", "_C[0]")
     );
-    expect(outside).toContain("keepIntegral(function(_8)");
+    expect(outside).toContain("sharedIntegral(function(_8)");
     expect(source).toContain("_Q0((0),x,0)");
   });
   test("so is one between two numbers", () => {
