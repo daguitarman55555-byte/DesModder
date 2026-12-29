@@ -65,6 +65,12 @@ drawn something anew and at no other time.
 - **Slivers.** The open corner of a cell beside a solid often holds no
   particle. Counted as air it had no pressure, and still water streamed into
   it at 20 cm/s; it counts as water where most of its opening is to water.
+- **Pockets without air.** Water shut in between solids has nowhere to go, so
+  the correction that keeps its volume had no solution there and threw
+  particles five cells, through the wall. A run of hours showed it, not the
+  short checks. It now gives way a little and moves none by over a quarter of
+  a cell: of 4707 particles under a bowl, all 4707 are there after 8 s, where
+  1300 more had come through.
 - **Motion.** A new outline is moved to over a frame, never jumped to, and how
   fast the distance falls is how fast the surface pushes. Two places of a thin
   wall half mixed are neither, so the wall is thickened by what the mixing

@@ -25,6 +25,18 @@ import { Solids } from "./solids.js";
 const FLUID = 0;
 const AIR = 1;
 const SOLID = 2;
+/**
+ * Water shut in between solids with no air has nowhere to go: where it is to
+ * spread out, or a wall comes in, its pressure has no solution. It is let give
+ * this little, and the drift correction, which only shifts particles, more.
+ */
+const GIVE = 1e-6;
+const DRIFT_GIVE = 1e-2;
+/**
+ * The furthest the drift correction moves a particle, in cells. In a sealed
+ * pocket it threw some five cells, through a curve's wall of two.
+ */
+export const DRIFT_REACH = 0.25;
 
 export class FlipFluid {
   constructor({ width, height, h, maxParticles, density = 1000 }) {
@@ -685,7 +697,8 @@ export class FlipFluid {
     warm = false
   ) {
     const { fNumX, fNumY, cellType } = this;
-    const { wu, wv } = this.solids;
+    const { solids } = this;
+    const { wu, wv } = solids;
     const n = fNumY;
     const N = this.fNumCells;
     if (!this.pcgWs) this.pcgWs = {};
@@ -712,6 +725,7 @@ export class FlipFluid {
     let count = 0;
     const rest = this.restDensity;
     const cut = this.cutSurface && key === "main";
+    const give = solids.active ? (key === "main" ? GIVE : DRIFT_GIVE) : 0;
     q.fill(0);
     r.fill(0);
     d.fill(0);
@@ -726,7 +740,7 @@ export class FlipFluid {
         const ss = wu[c] + wu[c + n] + wv[c] + wv[c + 1];
         if (ss === 0) continue;
         list[count++] = c;
-        diag[c] = ss;
+        diag[c] = ss + give;
         if (cut) {
           const more = (a, w) => {
             if (w > 0 && cellType[a] === AIR)
@@ -938,8 +952,13 @@ export class FlipFluid {
     for (let i = 0; i < this.numParticles; i++) {
       const x = pos[2 * i];
       const y = pos[2 * i + 1];
-      pos[2 * i] += dt * this.sampleFace(cu, 0, x, y);
-      pos[2 * i + 1] += dt * this.sampleFace(cv, 1, x, y);
+      const mx = dt * this.sampleFace(cu, 0, x, y);
+      const my = dt * this.sampleFace(cv, 1, x, y);
+      const k = this.solids.active
+        ? Math.min(1, (DRIFT_REACH * this.h) / (Math.hypot(mx, my) + 1e-12))
+        : 1;
+      pos[2 * i] += k * mx;
+      pos[2 * i + 1] += k * my;
     }
     this.handleParticleCollisions();
   }

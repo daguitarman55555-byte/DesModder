@@ -27,7 +27,7 @@
  * Needs flip.js first (it borrows nextDt, advance, volume, front and
  * surfaceAt). Works on the page and in a worker (OffscreenCanvas).
  */
-import { FlipFluid } from "./flip.js";
+import { DRIFT_REACH, FlipFluid } from "./flip.js";
 import { Solids } from "./solids.js";
 
 const PW = 512; // particle texture width
@@ -896,7 +896,11 @@ float sampleFace(int k, vec2 p) {
 void main() {
   vec4 p = texelFetch(P0, ivec2(gl_FragCoord.xy), 0);
   if (pid() >= np) { o = p; return; }
-  vec2 x = p.xy + dt * vec2(sampleFace(0, p.xy), sampleFace(1, p.xy));
+  vec2 move = dt * vec2(sampleFace(0, p.xy), sampleFace(1, p.xy));
+#ifdef SHAPES // flip.js DRIFT_REACH
+  move *= min(1., ${DRIFT_REACH} * h / (length(move) + 1e-12));
+#endif
+  vec2 x = p.xy + move;
   vec2 v = p.zw;
   collide(x, v, false);
   o = vec4(x, v);

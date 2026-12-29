@@ -114,3 +114,25 @@ test("no water passes a thin wall pushed through it", () => {
   }
   expect(left()).toBe(before);
 });
+
+test("water shut in under a curve stays there, and lies still", () => {
+  // No air on the left below the curve: its volume correction had nowhere to
+  // send what was too much, and threw particles through the wall.
+  const f = tank(1, 0.6);
+  const bowl = (x: number) => 0.08 + 1.2 * (x - 0.3) ** 2;
+  const curve = Array.from({ length: 227 }, (_, k) => {
+    const x = k * 0.0053 - 0.1;
+    return [x, bowl(x)];
+  }).flat();
+  f.fill(H, H, 1 + H, 0.25);
+  f.setShapes({ fills: [], walls: [new Float32Array(curve)] }, true);
+  const under = () => {
+    let count = 0;
+    for (let i = 0; i < f.numParticles; i++)
+      if (f.pos[2 * i + 1] < bowl(f.pos[2 * i])) count++;
+    return count;
+  };
+  const before = under();
+  run(f, 2);
+  expect(under()).toBe(before);
+});
