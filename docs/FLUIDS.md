@@ -282,6 +282,12 @@ frame that took more than 25 ms, in some 8 s; speed is that of real time.
 | 3D: `x ≤ a`, which Desmos draws as part of the plane             | stopped                    | runs                  |
 | 2D: 40 moving solids, 7 liquids, zooming, gravity changing, Fine |                            | none late, speed 0.25 |
 | 3D: 8 moving solids, 7 liquids, gravity changing, Fine           |                            | none late, speed 0.07 |
+| 2D: circles on a playing slider while the graph is zoomed        | holes 51 px off the circle | 0.7 px                |
+
+That last one no number of frames showed, only a film: the shapes went to the
+water once the view lay still, and Desmos drew on meanwhile. Two gaps are left. A
+value changed by something other than a slider while the view moves is 7 px off,
+and the fastest of 40 solids in seven liquids at a quarter speed 2 to 5.
 
 What gives where a scene is too much is speed: slow motion, never a late frame.
 The page itself held up for 40 ms by something else costs that one frame and

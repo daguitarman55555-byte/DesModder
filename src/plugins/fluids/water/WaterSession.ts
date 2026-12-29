@@ -31,7 +31,7 @@ const PAPER_AGE = 1000;
 const READOUT = 250;
 /** Cells across a metre, by detail. */
 const CELL = { normal: 0.01, fine: 0.005 } as const;
-/** How long the view must lie still before the graph is read, milliseconds. */
+/** How long after it last moved the view counts as moving, milliseconds. */
 const VIEW_RESTS = 120;
 /** A shape counts as moving for this long after it last did, milliseconds. */
 const STILL_MOVING = 500;
@@ -146,6 +146,7 @@ export class WaterSession {
   private sent = 0;
   private movedAt = -Infinity;
   private shapedAt = -Infinity;
+  private wentAt = -Infinity;
   private solid: Key["solid"];
   private readonly contents = new Contents();
   private pours?: number;
@@ -450,9 +451,26 @@ export class WaterSession {
     this.standing = shapes.fills.length + shapes.walls.length > 0;
   }
 
+  /**
+   * Whether the graph moves by itself, or did a moment ago. Then its curves are
+   * held to the water's while the view moves too, or they come apart.
+   */
+  private goes(now: number) {
+    const { controller } = this.host.calc;
+    if (
+      controller.getPlayingSliders().length > 0 ||
+      controller.getTickerPlaying?.() === true
+    )
+      this.wentAt = now;
+    return now - this.wentAt < STILL_MOVING;
+  }
+
   private draw(now: number) {
     const begun = performance.now();
-    if (this.playing && this.tank && begun - this.movedAt > VIEW_RESTS) {
+    // Curves are drawn only as far as they are seen: while the view alone moves
+    // those from before would end short of its edge.
+    const free = !this.goes(begun) && begun - this.movedAt < VIEW_RESTS;
+    if (this.playing && this.tank) {
       const shapes = this.shapes();
       if (shapes) {
         shapes.due = this.player.due(begun - this.shapedAt < STILL_MOVING);
@@ -474,7 +492,7 @@ export class WaterSession {
       const { from, to, mix } = shown;
       const number =
         (from.shapes ?? 0) + mix * ((to.shapes ?? 0) - (from.shapes ?? 0));
-      const moved = this.playing && this.curves.show(number);
+      const moved = this.playing && this.curves.show(free ? undefined : number);
       if ((moved || now - this.paperAt > PAPER_AGE) && this.paper) {
         this.paperAt = now;
         view.setPaper(this.paper);
@@ -558,8 +576,6 @@ export class WaterSession {
     };
     this.host.calc.observe(BOUNDS, () => {
       this.movedAt = performance.now();
-      // Curves are drawn only as far as they are seen, so none from before.
-      this.curves.release();
       stale();
     });
     this.host.calc.observeEvent(CHANGED, stale);
