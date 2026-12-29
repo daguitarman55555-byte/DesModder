@@ -249,7 +249,11 @@ test("products whose factors do not change are kept", () => {
     })
   );
   expect(outside).toContain("k.push");
-  for (const x of [5, 1000, 3, 0, 70000]) expect(fast(x)).toBe(plain(x));
+  for (const x of [5, 1000, 3, 0]) expect(fast(x)).toBe(plain(x));
+  // sinh(π)/π less what the factors past 70,000 would still add. Desmos's
+  // own loop is 1e-14 away.
+  const all = (Math.sinh(Math.PI) / Math.PI) * Math.exp(-1 / 70000.5);
+  expect(relative(fast(70000), all)).toBeLessThan(1e-15);
 });
 
 test("a graph's own variables cannot meet the names used inside", () => {
@@ -263,8 +267,8 @@ describe("left exactly as Desmos wrote them", () => {
   const untouched = (src: string) => {
     expect(optimizeLoops(src)).toEqual({ outside: "", source: src });
   };
-  test("a condition in the term", () => {
-    untouched(sum("(_14>x)?(1):(0)"));
+  test("a condition that never settles", () => {
+    untouched(sum("(BuiltIn.sin(_14)>x)?(1):(0)"));
   });
   test("compile-time arithmetic and lists", () => {
     untouched(sum("BuiltIn.MR.mul(x,_14)"));

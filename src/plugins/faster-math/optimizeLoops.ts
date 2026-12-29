@@ -12,17 +12,23 @@
 import {
   type Node,
   bin,
+  call,
   id,
   mentions,
   names,
+  neg,
   num,
   outer,
   parse,
   print,
+  replaceParts,
   size,
 } from "./ast";
 import { emitPiece, emitProduct, HELPERS } from "./emitSum";
 import { addends, hasShortcut, isFixed, sortFactors } from "./pieces";
+import { mayCancel } from "./precise";
+import { asNode, emitSmooth, FEWEST, fraction } from "./smoothSum";
+import { byRemainder, unmixWaves } from "./splitSum";
 
 export interface Optimized {
   /** Goes beside the compiled function: what is kept between its calls. */
@@ -52,15 +58,43 @@ export function optimizeLoops(source: string): Optimized {
   let count = 0;
   for (let i = 0; i < lines.length; i++) {
     const loop = readLoop(lines, i);
+    const endless = lines[i].includes("<=(Infinity);");
+    // Desmos takes a loop with no end for an empty one.
+    if (endless) endlessStart(lines, i, loop);
     if (!loop) continue;
     const tag = `${loop.index}_${count++}`;
     const shortcut = shortcutFor(loop, tag);
-    if (!shortcut) continue;
+    if (!shortcut) {
+      if (endless) lines[loop.elseLine] = undefinedInstead(loop);
+      continue;
+    }
     outside += shortcut.outside;
-    lines[loop.elseLine] = `}else if(${shortcut.test}){\n}else{`;
+    lines[loop.elseLine] = endless
+      ? `}else if(${shortcut.test}){\n${undefinedInstead(loop)}`
+      : `}else if(${shortcut.test}){\n}else{`;
   }
-  if (outside === "") return { outside, source };
+  if (outside === "") return { outside, source: lines.join("\n") };
   return { outside: HELPERS + outside, source: lines.join("\n") };
+}
+
+/** Desmos's own loop would never come back, so it is stepped over. */
+const undefinedInstead = (loop: Loop) =>
+  `}else if(true){\n${loop.results.map((r) => `${r.into}=NaN;`).join("")}\n}else{`;
+
+/**
+ * `if(lo>hi||!isFinite(hi−lo)){ …=(0); }else{` is what comes before a loop. A
+ * sum with no last term is not empty, so the second test goes, and where the
+ * loop cannot be understood its results are undefined, not 0.
+ */
+function endlessStart(lines: string[], at: number, loop: Loop | undefined) {
+  let k = at - 1;
+  while (k >= 0 && !(lines[k].startsWith("if(") && lines[k].endsWith("){")))
+    k--;
+  if (k < 0) return;
+  if (loop) lines[k] = lines[k].replace(/\|\|!isFinite\(.*\)\{$/, "){");
+  else
+    for (let j = k + 1; lines[j] !== "}else{" && j < at; j++)
+      lines[j] = lines[j].replace(/=\([^=]*\);$/, "=NaN;");
 }
 
 const FOR = /^for\((_\d+)=(.+);\1<=(.+);\1\+\+\) \{$/;
@@ -166,12 +200,24 @@ function shortcutFor(loop: Loop, tag: string) {
     free.delete(loop.index);
     for (const c of loop.carried) free.delete(c.name);
     const params = [...free].filter((f) => !f.startsWith("_C["));
-    outside += `${made.outside}function _f${tag}_${n}(${["lo", "hi", ...params].join(",")}){"use strict";if(!(Number.isInteger(lo)&&Number.isInteger(hi)&&hi-lo<${2 ** 52}))return NaN;let S=${made.start},Z=0;${made.body}return S+Z;}\n`;
+    const last = made.endless
+      ? "hi===Infinity"
+      : `Number.isInteger(hi)&&hi-lo<${2 ** 52}`;
+    // A sum is only ever infinite here where that has been made sure of, and
+    // answers with that itself. Undefined means that it is surely undefined.
+    outside += `${made.outside}function _f${tag}_${n}(${["lo", "hi", ...params].join(",")}){"use strict";if(!(Number.isInteger(lo)&&${last}))return NaN;let S=${made.start},Z=0;${made.body}S+=Z;return S-S===0?S:NaN;}\n`;
     const args = [loop.loSrc, loop.hiSrc, ...params.map(outer)];
-    tests.push(`isFinite(${into}=_f${tag}_${n}(${args.join(",")}))`);
+    const call = `${into}=_f${tag}_${n}(${args.join(",")})`;
+    tests.push(
+      made.endless
+        ? `(((${call})),true)`
+        : `((${call})===${into}&&(${into}=+${into},true))`
+    );
   }
   return worthIt ? { outside, test: tests.join("&&") } : undefined;
 }
+
+const isEndless = (loop: Loop) => /^\(Infinity\)$/.test(loop.hiSrc);
 
 type Carried = Loop["carried"][number];
 
@@ -185,29 +231,114 @@ function sumCode(loop: Loop, own: Carried, tag: string) {
   if (terms.length === 0 || terms.length > MAX_PIECES) return undefined;
   if (terms.some(([n]) => loop.carried.some((c) => mentions(n, c.name))))
     return undefined;
+  const endless = isEndless(loop);
   let outside = "";
   let body = "";
-  let worthIt = false;
-  terms.forEach(([term, sign], j) => {
+  let worthIt = endless;
+  /** Something here is quicker however few the terms are. */
+  let always = endless;
+  let count = 0;
+  /** Code for one term over lo…hi, both whole numbers. */
+  const emit = (term: Node, sign: 1 | -1, lo: Node): string => {
     const piece = sortFactors(term, sign, index);
-    worthIt ||= hasShortcut(piece, index);
+    always ||= hasShortcut(piece, index);
     // A total that can be kept is worth it however plain its terms are.
-    worthIt ||= loop.lo.t === "num" && isFixed(piece.direct, index);
-    const made = emitPiece(piece, index, loop.lo, `${tag}_${j}`);
-    worthIt ||= made.byBlocks === true;
-    outside += made.outside;
-    body += made.body;
-  });
-  return { outside, body, worthIt, start: 0 };
+    always ||= lo.t === "num" && isFixed(piece.direct, index);
+    const one = (p: typeof piece) => {
+      const made = emitPiece(p, index, lo, `${tag}_${count++}`, endless);
+      worthIt ||= made.byBlocks === true;
+      outside += made.outside;
+      return made.body;
+    };
+    const apart = unmixWaves(piece, index);
+    if (!apart) return one(piece);
+    worthIt = true;
+    const all = apart.map((p) => `${one(p)}B+=Math.abs(S+Z-A);A=S+Z;`).join("");
+    // The parts can cancel where the whole is small, as sin² does near 0.
+    const test = endless ? "true" : `Math.abs(S+Z)>=B*${2 ** -10}`;
+    const whole = `{let A=0,B=0;const S0=S,Z0=Z;S=0;Z=0;${all}if(${test}){const t=S+Z,T=S0+t,U=T-S0;Z=Z0+(S0-(T-U))+(t-U);S=T;}else{S=S0;Z=Z0;d=true;}}`;
+    return endless
+      ? whole
+      : `{let d=hi-lo<${FEWEST};if(!d)${whole}if(d)${one(piece)}}`;
+  };
+  // √(i² + 1) and −i are huge apart and small together.
+  const joined = terms.length > 1 && inOne(terms, index);
+  const sums: typeof terms = joined ? [[joined, 1]] : terms;
+  for (const [term, sign] of sums) {
+    if (sums.length > 1) body += "{const A=S+Z;";
+    const split = byRemainder(term, index);
+    if (!split) {
+      body += emit(term, sign, loop.lo);
+      if (sums.length > 1) body += "B+=Math.abs(S+Z-A);}";
+      continue;
+    }
+    // Every M-th term is a sum of its own, with no remainder in it.
+    const M = split.length;
+    split.forEach((part, r) => {
+      const { lo } = loop;
+      const first = lo.t === "num" ? num(Math.ceil((lo.v - r) / M)) : lo;
+      const inner = emit(part, sign, first.t === "num" ? first : id("lo"));
+      body += `{const l=Math.ceil((lo-${r})/${M}),h=Math.floor((hi-${r})/${M});if(l<=h){let lo=l,hi=h;${inner}}}`;
+    });
+    if (sums.length > 1) body += "B+=Math.abs(S+Z-A);}";
+    worthIt = true;
+  }
+  const hi = parse(loop.hiSrc);
+  if (!always && loop.lo.t === "num" && hi?.t === "num")
+    if (hi.v - loop.lo.v < FEWEST) return undefined;
+  // Where they cancel all the same, their digits have to cancel term by term.
+  if (sums.length > 1)
+    body = `let B=0;${body}if(!(Math.abs(S+Z)>=B*${2 ** -10}))return NaN;`;
+  // A short sum is best left to Desmos's own loop.
+  const few = always ? "" : `if(!(hi-lo>=${FEWEST}))return NaN;`;
+  return {
+    outside,
+    body: few + body,
+    worthIt: worthIt || always,
+    start: 0,
+    endless,
+  };
+}
+
+/** Several terms as one, where that is a term blocks can take. */
+function inOne(terms: [Node, 1 | -1][], index: string): Node | undefined {
+  const all = replaceParts(
+    terms.reduce((sum, [n, sign]) => bin(sign > 0 ? "+" : "-", sum, n), num(0)),
+    withoutCancelling
+  );
+  if (terms.length === 2 && !mayCancel(all, index)) return all;
+  if (!mayCancel(all, index)) return undefined;
+  const parts = fraction(all, index);
+  if (parts) return bin("/", asNode(parts[0], index), asNode(parts[1], index));
+  const smooth = emitSmooth(sortFactors(all, 1, index), index, "", "q");
+  return smooth ? all : undefined;
+}
+
+/** e^u − 1 and 1 − cos u, where the two would cancel for a small u. */
+function withoutCancelling(n: Node): Node | undefined {
+  if (n.t !== "bin" || n.op !== "-") return undefined;
+  const isOne = (m: Node) => m.t === "num" && m.v === 1;
+  const [f, flip] = isOne(n.b) ? [n.a, 1] : isOne(n.a) ? [n.b, -1] : [n.a, 0];
+  if (flip === 0 || f.t !== "call") return undefined;
+  const [u] = f.args;
+  if (f.f === "Math.exp") {
+    const out = call("Math.expm1", u);
+    return flip > 0 ? out : neg(out);
+  }
+  if (f.f !== "BuiltIn.cos") return undefined;
+  const half = call("BuiltIn.sin", bin("/", u, num(2)));
+  return bin("*", num(-2 * flip), bin("**", half, num(2)));
 }
 
 function productCode(loop: Loop, own: Carried, tag: string) {
   const { index } = loop;
   if (!(own.first.t === "num" && own.first.v === 1)) return undefined;
   const factor = without(own.next, own.name);
-  if (!factor || !isFixed(factor, index)) return undefined;
-  const made = emitProduct(factor, index, loop.lo, tag);
-  return made && { ...made, worthIt: true, start: 1 };
+  if (!factor || loop.carried.some((c) => mentions(factor, c.name)))
+    return undefined;
+  const endless = isEndless(loop);
+  const made = emitProduct(factor, index, loop.lo, tag, endless);
+  return made && { ...made, worthIt: true, start: 1, endless };
 }
 
 /** What `name` is multiplied by in `n`, if it is one factor of it. */

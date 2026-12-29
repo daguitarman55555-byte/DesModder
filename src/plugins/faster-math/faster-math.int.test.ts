@@ -71,6 +71,42 @@ testWithPage("Long sums without a formula are right", async (driver) => {
   return clean;
 });
 
+testWithPage("Sums and products run to infinity", async (driver) => {
+  const got = await values(driver, [
+    "f(x)=\\sum_{n=0}^{\\infty}\\frac{x^{n}}{n!}",
+    "f(3)-e^{3}",
+    "g(x)=\\sum_{n=1}^{\\infty}\\frac{\\sin\\left(nx\\right)}{n}",
+    "g(1)",
+    "g(7)",
+    "\\prod_{n=1}^{\\infty}\\left(1+\\frac{1}{n^{2}}\\right)",
+    "h(x)=\\sum_{n=1}^{\\infty}\\frac{1}{n^{x}}",
+    "h(1.5)",
+    "h(1)",
+    "\\sum_{n=1}^{\\infty}\\frac{1}{n^{2}+\\sqrt{n}}",
+  ]);
+  expect(Math.abs(got[1])).toBeLessThan(1e-14);
+  expect(got[3]).toBeCloseTo((Math.PI - 1) / 2, 14);
+  expect(got[4]).toBeCloseTo((3 * Math.PI - 7) / 2, 14);
+  expect(got[5]).toBeCloseTo(Math.sinh(Math.PI) / Math.PI, 14);
+  expect(got[7]).toBeCloseTo(2.612375348685488, 14);
+  // 1 + 1/2 + 1/3 + … has no total.
+  expect(got[8]).toBeNull();
+  await driver.clean();
+  return clean;
+});
+
+testWithPage("A limit can define a function", async (driver) => {
+  const got = await values(
+    driver,
+    ["f(x)=x^{3}+2x", "g(x)=\\lim_{h\\to0}\\frac{f(x+h)-f(x)}{h}", "g(2)"].map(
+      (s) => s.replace(/\(/g, "\\left(").replace(/\)/g, "\\right)")
+    )
+  );
+  expect(got[2]).toBe(14);
+  await driver.clean();
+  return clean;
+});
+
 testWithPage("Lists go past 10,000 and stop at a million", async (driver) => {
   const got = await values(driver, [
     "\\operatorname{length}\\left(\\left[1...20000\\right]\\right)",

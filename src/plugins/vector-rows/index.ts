@@ -62,6 +62,7 @@ import {
   rememberByText,
 } from "../../symbolic/remember";
 import {
+  definedLetters,
   definitionsOf as functionDefinitions,
   readCalculusRow,
   workOutCalculus,
@@ -921,7 +922,14 @@ export default class VectorRows extends PluginController<RowsConfig> {
         calculus.kind === "derivativeAt" ||
         calculus.kind === "derivativeOf"
           ? latexes
-          : null,
+          : calculus.kind === "limit"
+            ? [
+                definedLetters(latexes),
+                ...[...definitions].filter(([f]) => calculus.body.includes(f)),
+              ]
+            : calculus.kind === "sum"
+              ? definedLetters(latexes)
+              : null,
       ]);
       const result =
         this.calculusCache.get(key) ??

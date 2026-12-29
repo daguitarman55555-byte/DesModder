@@ -489,3 +489,59 @@ let $least = Math.min.apply(null, $c), $most = Math.max.apply(null, $c),
 ```js
 let $least = $c.reduce((dsm_a, dsm_b) => Math.min(dsm_a, dsm_b), 1 / 0), $most = $c.reduce((dsm_a, dsm_b) => Math.max(dsm_a, dsm_b), -1 / 0),
 ```
+
+## Let sums and products run to infinity
+
+Desmos refuses ∞ as a bound. The loop it would compile is never run: see
+optimizeLoops.ts, which finds the total or answers that it is undefined.
+
+### Accept ∞ as the last value
+
+*Description* `Accept sums and products to infinity`
+
+*worker_only*
+
+*Find* => `refuse`
+
+```js
+if ($end.type === 1 && $end.valueType === $number && !isFinite($float($end.value)))
+  throw $isSum ? $a() : $b();
+let $index = $chunk.SymbolicVar($number, $name), $scope = $outer.childScope();
+```
+
+*Replace* `refuse` with
+
+```js
+let dsmEndless = !!self.dsm_faster && $end.type === 1 && $end.valueType === $number && $float($end.value) === 1 / 0;
+if (!dsmEndless && $end.type === 1 && $end.valueType === $number && !isFinite($float($end.value)))
+  throw $isSum ? $a() : $b();
+let $index = $chunk.SymbolicVar($number, $name), $scope = $outer.childScope();
+```
+
+### Do not call the total undefined for having no last term
+
+*Description* `Find the totals of endless sums and products`
+
+*worker_only*
+
+Desmos wraps each loop in a test that its length is finite.
+
+*Find* => `wrap`
+
+```js
+$out = $chunk.Piecewise([
+  $chunk.Less([$chunk.Subtract([$hi, $lo]), $chunk.ColdConstant(1 / 0)]),
+  $total,
+  $nan
+])
+```
+
+*Replace* `wrap` with
+
+```js
+$out = dsmEndless ? $total : $chunk.Piecewise([
+  $chunk.Less([$chunk.Subtract([$hi, $lo]), $chunk.ColdConstant(1 / 0)]),
+  $total,
+  $nan
+])
+```

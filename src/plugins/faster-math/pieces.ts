@@ -8,7 +8,6 @@ import {
   neg,
   num,
   print,
-  size,
 } from "./ast";
 
 /** base^(slope·i + offset); no base means e, as Desmos writes Math.exp. */
@@ -27,6 +26,8 @@ export interface Wave {
   f: string;
   slope: Node;
   offset: Node;
+  /** What rounding took off the slope, where it is a sum of two. */
+  low?: Node;
 }
 /** (slope·i + offset)^power, with plain numbers. */
 export interface Power {
@@ -233,6 +234,8 @@ const SPLITS = new Set([
   "Math.exp",
   "BuiltIn.factorial",
   "BuiltIn.nCr",
+  "BuiltIn.sin",
+  "BuiltIn.cos",
 ]);
 
 const mayVary = (slope: Node) => !(slope.t === "num" && slope.v === 0);
@@ -256,8 +259,11 @@ export function hasShortcut(p: Piece, index: string): boolean {
     p.rest.some((r) => hasSteadyPart(r, index))
   );
 }
-/** Enough work that doing it once instead of every term is worth a rewrite. */
-const costs = (n: Node) => size(n) > 3 || hasCall(n);
+/**
+ * Work worth doing once instead of every term, however few they are. Plain
+ * arithmetic is not: carrying the rounding along costs more than it saves.
+ */
+const costs = (n: Node) => hasCall(n);
 function hasCall(n: Node): boolean {
   if (n.t === "neg") return hasCall(n.a);
   if (n.t === "bin") return hasCall(n.a) || hasCall(n.b);

@@ -244,10 +244,10 @@ test("a million million terms take a few hundred", () => {
 
 describe("not summed by blocks", () => {
   test.each([
-    ["remainders", "(BuiltIn.mod(_14,(7)))*x"],
+    ["remainders by many", "(BuiltIn.mod(_14,(70)))*x"],
     ["an exponential of the index", "(BuiltIn.pow((_14),_14))/x"],
     ["a break inside a break", "(1)/((1)+(Math.sqrt((_14+x))))"],
-    ["steps", "(Math.floor((_14/(3))))*x"],
+    ["steps of no whole length", "(Math.floor((_14/x)))*x"],
     ["a sine inside a break", "(1)/((2)+(BuiltIn.sin((x/_14))))"],
   ])("%s", (_, term) => {
     expect(optimizeLoops(source(term)).source).not.toContain("_gsum(");

@@ -1,6 +1,31 @@
-import { type Node, bin, mentions, num, print } from "./ast";
-import { isFixedPiece, type Piece, Printer } from "./pieces";
-import { emitSmooth, emitWaves, SMOOTH_HELPERS } from "./smoothSum";
+import {
+  type Node,
+  bin,
+  call,
+  CHOICES,
+  mentions,
+  neg,
+  num,
+  print,
+} from "./ast";
+import {
+  addends,
+  isFixed,
+  isFixedPiece,
+  type Piece,
+  Printer,
+  sortFactors,
+} from "./pieces";
+import {
+  asNode,
+  blockTest,
+  type Breaks,
+  breaksOf,
+  emitSmooth,
+  emitWaves,
+  fraction,
+  SMOOTH_HELPERS,
+} from "./smoothSum";
 
 /**
  * Helpers the generated code calls. Kept as text because the code is compiled
@@ -10,6 +35,7 @@ import { emitSmooth, emitWaves, SMOOTH_HELPERS } from "./smoothSum";
  * _ta  the rounding error of a·b + c, worked out as p = a·b and s = p + c.
  * _geo 1 + r + … + r^(k−1) for r = p + e, given rk = r^k. Near r = 1 both
  *      1 − r^k and 1 − r lose their digits, so the top goes through expm1.
+ * _se  the rounding error of a + b.
  * _geoL the same for r = exp(L).
  * _ld  h·2^(512·k), for running products kept in range by their exponent.
  */
@@ -26,12 +52,15 @@ const L=k*(Math.abs(n)<0.5?Math.log1p(n):Math.log(m));
 return(Math.abs(L)<1?Math.expm1(L):rk-1)/d}
 function _geoL(L,k){return L===0?k:Math.expm1(k*L)/Math.expm1(L)}
 function _ld(h,k){if(k<-4)return 0;for(;k<0;k++)h*=${2 ** -512};for(;k>0;k--)h*=${2 ** 512};return h}
-${SMOOTH_HELPERS}`;
+function _se(a,b){const s=a+b,u=s-a;return(a-(s-u))+(b-u)}
+${CHOICES}${SMOOTH_HELPERS}`;
 
 /** Entries of a running total kept between calls: 8 MB at the most. */
 const KEPT = 2 ** 20;
 /** Fixed terms are kept up to here, and summed by blocks beyond. */
 const KEEP_BELOW = 2 ** 16;
+/** An endless sum that has not settled after this many terms is given up. */
+const MOST_ALONE = 10_000;
 /** Terms between fresh evaluations of a rotating sine or a real power. */
 const REFRESH = 16;
 
@@ -88,7 +117,8 @@ export function emitPiece(
   p: Piece,
   index: string,
   lowerBound: Node,
-  tag: string
+  tag: string,
+  endless = false
 ): Out {
   const printer = new Printer(index, tag);
   const scale = printer.steady(p.scale);
@@ -101,22 +131,26 @@ export function emitPiece(
     p.powers.length + p.rest.length === 0;
   if (onlyGeometric) {
     const { check, ratio, at, real } = geometricParts(p, printer);
+    const past = endless ? "" : overflow(p, printer);
     // With one real exponent, every power goes through its logarithm.
     if (real.length > 0) {
       const { check, logs } = logParts(p, printer);
       return {
         outside: "",
-        body: `{${wrap(printer, check)}const v=${at("lo")}*_geoL(${logs},hi-lo+1);${addTo("S", "Z", `v*${scale}`)}}`,
+        body: `{${wrap(printer, check)}const L=${logs};${endless ? "if(!(L<0))return NaN;" : past}const v=${at("lo")}*_geoL(L,hi-lo+1);${addTo("S", "Z", `v*${scale}`)}}`,
       };
     }
-    const rk = p.geometrics
-      .map(
-        (g) => `Math.pow(${printer.steady(g.base!)},${wholeSlope(g.slope)!}*k)`
-      )
-      .join("*");
+    const rk = endless
+      ? "0"
+      : p.geometrics
+          .map(
+            (g) =>
+              `Math.pow(${printer.steady(g.base!)},${wholeSlope(g.slope)!}*k)`
+          )
+          .join("*");
     return {
       outside: "",
-      body: `{${wrap(printer, check)}${ratio}const k=hi-lo+1,A=${at("lo")};if(A===0&&g!==0)return NaN;const v=A*_geo(g,gl,k,${rk});${addTo("S", "Z", `v*${scale}`)}}`,
+      body: `{${wrap(printer, check)}${ratio}${endless ? "if(!(Math.abs(g)<1))return NaN;" : past}const k=hi-lo+1,A=${at("lo")};if(A===0&&g!==0)return NaN;const v=A*_geo(g,gl,k,${rk});${addTo("S", "Z", `v*${scale}`)}}`,
     };
   }
 
@@ -125,12 +159,13 @@ export function emitPiece(
   if (
     isFixedPiece(p, index) &&
     lowerBound.t === "num" &&
+    !endless &&
     !(settles && shrinks && p.waves.length === 0)
   ) {
-    const blocks = emitSmooth(p, index, tag, "q", KEEP_BELOW);
+    const blocks = emitSmooth(p, index, tag, "q", false, KEEP_BELOW);
     const kept = `_k${tag}(hi)`;
     const outside = emitKept(`_k${tag}`, p.direct, index, lowerBound.v, "sum");
-    const ends = emitWaves(p, index, tag, "q", KEEP_BELOW);
+    const ends = emitWaves(p, index, tag, "q", false, KEEP_BELOW);
     if (ends)
       return {
         outside,
@@ -144,13 +179,20 @@ export function emitPiece(
     };
   }
 
-  const blocks = emitSmooth(p, index, tag, "q");
-  const running = emitRunning(p, index, printer, scale, settles);
-  const ends = emitWaves(p, index, tag, "q");
+  const blocks = emitSmooth(p, index, tag, "q", endless);
+  const running = emitRunning(p, index, printer, scale, settles, endless);
+  if (endless && blocks)
+    return {
+      outside: "",
+      body: `{let q=NaN;${blocks}if(q!==q)${blocks.includes("_gsmall") ? running : "return NaN;"}else${addTo("S", "Z", `q*(${print(p.scale)})`)}}`,
+      byBlocks: true,
+    };
+  const ends = emitWaves(p, index, tag, "q", endless);
   if (ends)
     return {
       outside: "",
       body: `{const all=hi;let q=0;${ends}${running}hi=all;${addTo("S", "Z", `q*${print(p.scale)}`)}}`,
+      byBlocks: true,
     };
   return {
     outside: "",
@@ -159,6 +201,23 @@ export function emitPiece(
       : running,
     byBlocks: blocks !== undefined,
   };
+}
+
+/**
+ * A power that has passed the largest number by the last term. Desmos adds
+ * every term to find out that the total is infinite, or undefined.
+ */
+function overflow(p: Piece, printer: Printer): string {
+  const E = p.geometrics.map((g) => {
+    const e = `(${printer.steady(g.slope)}*hi+${printer.steady(g.offset)})`;
+    return g.base
+      ? `Math.pow(${printer.steady(g.base)},${e})`
+      : `Math.exp(${e})`;
+  });
+  const sure = p.geometrics.length === 1;
+  if (!sure) return "";
+  const scale = printer.steady(p.scale);
+  return `{const e=${E[0]};if((e===Infinity||e===-Infinity)&&${scale}-${scale}===0&&${scale}!==0)return ${p.geometrics[0].base ? `${printer.steady(p.geometrics[0].base)}<0?undefined:` : ""}${scale}*Infinity;}`;
 }
 
 const wrap = (printer: Printer, check: string) =>
@@ -197,13 +256,15 @@ function geometricParts(p: Piece, printer: Printer) {
 }
 type Geometric = Piece["geometrics"][number];
 
-function logParts(p: Piece, printer: Printer) {
+/** ln of the ratio between terms, of |the ratio| if `size` is all it is for. */
+function logParts(p: Piece, printer: Printer, size = false) {
   let check = "";
   const logs = p.geometrics
     .map((g) => {
       const slope = printer.steady(g.slope);
       if (!g.base) return slope;
       const b = printer.steady(g.base);
+      if (size) return `${slope}*Math.log(Math.abs(${b}))`;
       check += `if(!(${b}>0))return NaN;`;
       return `${slope}*Math.log(${b})`;
     })
@@ -228,7 +289,8 @@ function emitRunning(
   index: string,
   printer: Printer,
   scale: string,
-  settles: boolean
+  settles: boolean,
+  endless: boolean
 ): string {
   const i = index;
   const { check, ratio, at, whole, real } = geometricParts(p, printer);
@@ -349,20 +411,175 @@ function emitRunning(
     stop = `{const a=Math.abs(m),b=Math.abs(s)*${2 ** -56};if(a<=b${positive}){const Q=Math.abs(${q});if(Q<1&&a*Q<=b*(1-Q))break;}}`;
   }
 
-  const total = `for(let ${i}=lo;;){${refresh}${inside}const m=${size};${addTo("s", "z", swing ? `m*${swing}` : "m")}if(s-s!==0)return NaN;${below}if(${i}>=hi)break;${stop}${step}${i}++;}`;
+  // With no last term, and nothing known about the terms, the largest ratio
+  // of the last few stands in for Q. Asking a·i to be small as well covers a
+  // part that dies away like a power of i, hidden so far under this one.
+  let watch = "";
+  let settled = "";
+  if (endless) {
+    watch = "let P=0,Q=Infinity,N=0;";
+    const m = swing ? `m*${swing}` : "m";
+    settled = `{const a=Math.abs(${m}),r=a===0?0:a/P;Q=N<8?(N<2?0:Math.max(Q,r)):Math.max(r,Q*0.8);P=a;if(N++>7&&s!==0&&Q<0.999){const b=Math.abs(s)*${2 ** -56};if(a*Math.max(1,Math.abs(${i}))<=b&&a*Q<=b*(1-Q))break;}if(N>${MOST_ALONE})return NaN;}`;
+  }
+
+  const total = `${watch}for(let ${i}=lo;;){${refresh}${inside}const m=${size};${addTo("s", "z", swing ? `m*${swing}` : "m")}if(s-s!==0)return NaN;${below}if(${i}>=hi)break;${stop}${settled}${step}${i}++;}`;
   return `{${printer.before.join("")}${start}let s=0,z=0;${total}${addTo("S", "Z", `s*${scale}`)}${addTo("S", "Z", `z*${scale}`)}}`;
 }
 
-/** The kept total of a product whose factors never change. */
+/**
+ * A product, which is e to the total of its factors' logarithms where that
+ * can be taken by blocks. Each factor is written 1 + r with r worked out on
+ * its own, since 1 + r would lose the digits of a small r that the many
+ * factors like it add back up.
+ */
 export function emitProduct(
   factor: Node,
   index: string,
   lowerBound: Node,
-  tag: string
+  tag: string,
+  endless = false
 ): Out | undefined {
-  if (lowerBound.t !== "num" || !mentions(factor, index)) return undefined;
+  if (!mentions(factor, index)) return undefined;
+  const kept =
+    !endless && lowerBound.t === "num" && isFixed(factor, index)
+      ? emitKept(`_k${tag}`, factor, index, lowerBound.v, "product")
+      : undefined;
+  const blocks =
+    emitVanishing(factor, index, tag, endless) ??
+    emitLogs(factor, index, tag, endless, kept ? KEEP_BELOW : 1024);
+  if (kept)
+    return {
+      outside: kept,
+      body: `{let q=NaN;${blocks ?? ""}S=q===q?q:_k${tag}(hi);}`,
+    };
+  if (!blocks && !endless) return undefined;
+  const none = endless
+    ? // Factors that close in on 1 at a steady rate until they are 1.
+      `q=1;for(let ${index}=lo,P=0,Q=0,N=0;;${index}++){const v=${print(factor)},d=Math.abs(v-1);q*=v;if(d>1e-12){Q=N<3?0:Math.max(d/P,Q*0.8);P=d;}else if(N>3&&d<1.2e-16&&Q<0.9)break;if(q-q!==0||++N>${MOST_ALONE})return NaN;}`
+    : "return NaN;";
   return {
-    outside: emitKept(`_k${tag}`, factor, index, lowerBound.v, "product"),
-    body: `S=_k${tag}(hi);`,
+    outside: "",
+    body: `{let q=NaN;${blocks ?? ""}if(q!==q){${none}}S=q;}`,
+    byBlocks: true,
   };
 }
+
+/** 1 + c·ρ^i and the like: past some i, no factor changes the total. */
+function emitVanishing(
+  factor: Node,
+  index: string,
+  tag: string,
+  endless: boolean
+): string | undefined {
+  const parts = addends(factor);
+  const steady = parts.filter(([n]) => !mentions(n, index));
+  const moving = parts.filter(([n]) => mentions(n, index));
+  if (steady.length !== 1 || moving.length === 0) return undefined;
+  const [[one, sign]] = steady;
+  if (!(one.t === "num" && one.v === 1 && sign === 1)) return undefined;
+  const printer = new Printer(index, `${tag}v`);
+  let last = "";
+  for (const [n, sign] of moving) {
+    const p = sortFactors(n, sign, index);
+    if (p.powers.length + p.rest.length + p.waves.length > 0) return undefined;
+    if (p.factorials.length + p.chooses.length > 0) return undefined;
+    const { check, logs } = logParts(p, printer, true);
+    const { at } = geometricParts(p, printer);
+    last += check;
+    last += `{const L=${logs};if(!(L<0))e=Infinity;else e=Math.max(e,lo+Math.ceil(Math.max(0,(Math.log(Math.abs(${printer.steady(p.scale)}*${at("lo")})/-Math.expm1(L))+42)/-L)));}`;
+  }
+  const most = endless ? 1e6 : "hi";
+  const only =
+    moving.length === 1 && sortFactors(moving[0][0], moving[0][1], index);
+  if (!only || only.geometrics.length !== 1 || endless) {
+    const term = printer.changing(factor);
+    return `{${printer.before.join("")}let e=lo;${last}if(e<=${most}){let s=1;for(let ${index}=lo;${index}<=e;${index}++){${printer.takeInside()}s*=${term};}q=s-s===0?s:NaN;}}`;
+  }
+  // With one power it can be carried along. Where it grows, the product goes
+  // past the largest number, and from there only its sign still changes.
+  const { at } = geometricParts(only, printer);
+  const c = printer.steady(only.scale);
+  const start = `const r=(${at("lo+1")})/(${at("lo")});`;
+  return `{${printer.before.join("")}let e=lo;${last}e=Math.min(e,hi);${start}let s=1,E=0;for(let ${index}=lo;${index}<=e;${index}++){if(((${index}-lo)&${REFRESH - 1})===0)E=${at(index)};const v=${c}*E;s*=1+v;E*=r;if((s===Infinity||s===-Infinity)&&Math.abs(v)>2&&Math.abs(r)>1){const k=hi-${index},a=v*r<0&&Math.ceil(k/2)%2!==0,b=v<0&&Math.floor(k/2)%2!==0;return a===b?s:-s;}}q=s-s===0?s:NaN;}`;
+}
+
+/** The factors of a product, each with what it is raised to. */
+function factorsOf(
+  n: Node,
+  power: Node,
+  out: [Node, Node][] = []
+): [Node, Node][] {
+  if (n.t === "neg") {
+    out.push([num(-1), power]);
+    return factorsOf(n.a, power, out);
+  }
+  if (n.t === "bin" && (n.op === "*" || n.op === "/")) {
+    factorsOf(n.a, power, out);
+    return factorsOf(n.b, n.op === "*" ? power : neg(power), out);
+  }
+  out.push([n, power]);
+  return out;
+}
+
+function emitLogs(
+  factor: Node,
+  index: string,
+  tag: string,
+  endless: boolean,
+  fewest: number
+): string | undefined {
+  const printer = new Printer(index, `${tag}p`);
+  const logs: string[] = [];
+  const breaks: Breaks = {
+    code: [],
+    order: 0,
+    exponents: [],
+    small: [],
+    cuts: [],
+  };
+  const small: string[] = [];
+  let steady: Node = num(1);
+  // All of it as one fraction where it is one: 4i²/(4i² − 1) is close to 1,
+  // and its factors are not.
+  const all: [Node, Node][] = fraction(factor, index)
+    ? [[factor, num(1)]]
+    : factorsOf(factor, num(1));
+  for (const [n, power] of all) {
+    if (!mentions(n, index)) {
+      steady = bin(power.t === "num" && power.v === 1 ? "*" : "/", steady, n);
+      continue;
+    }
+    // Only ±1 so far, from × and ÷.
+    const k = power.t === "num" ? power.v : 1;
+    let r: Node;
+    let found: Breaks | undefined;
+    const parts = fraction(n, index);
+    if (parts) {
+      const [top, under] = parts;
+      r = bin("/", asNode(minus(top, under), index), asNode(under, index));
+      found = breaksOf(call("BuiltIn.log", n), index, printer);
+    } else if (n.t === "call" && n.f === "BuiltIn.cos") {
+      const half = call("BuiltIn.sin", bin("/", n.args[0], num(2)));
+      r = bin("*", num(-2), bin("*", half, half));
+      found = breaksOf(n.args[0], index, printer);
+      found?.small.push({ of: n.args[0], most: 0.08, whole: true });
+    } else return undefined;
+    if (!found) return undefined;
+    breaks.code.push(...found.code);
+    small.push(...found.small.map((t) => blockTest(t, index, printer)));
+    logs.push(`${k < 0 ? "-" : "+"}_l1(${printer.changing(r)})`);
+  }
+  if (logs.length === 0) return undefined;
+  const inside = printer.takeInside();
+  const whole = printer.changing(factor);
+  const alone = printer.takeInside();
+  const c = printer.steady(steady);
+  if (endless && !(steady.t === "num" && steady.v === 1)) return undefined;
+  const test = small.length > 0 ? `(c,h)=>${small.join("&&")}` : "undefined";
+  return `if(hi-lo>=${endless ? 0 : fewest}){${printer.before.join("")}const z=[];${breaks.code.join("")}q=_gprod(${index}=>{${alone}return ${whole}},${index}=>{${inside}return ${logs.join("")}},${steady.t === "num" && steady.v === 1 ? 0 : `Math.log(Math.abs(${c}))`},lo,hi,z,${test});}`;
+}
+
+const minus = (a: Node[], b: Node[]) =>
+  Array.from({ length: Math.max(a.length, b.length) }, (_, k) =>
+    bin("-", a[k] ?? num(0), b[k] ?? num(0))
+  );

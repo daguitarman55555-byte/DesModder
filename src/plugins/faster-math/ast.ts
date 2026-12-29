@@ -1,7 +1,8 @@
 /**
  * The small language Desmos's compiler writes loop bodies in: arithmetic on
- * numbers, and calls to its built-in functions. Anything else (a condition, a
- * list, a string) is refused with `undefined`, so the caller leaves that loop
+ * numbers, calls to its built-in functions, and conditions, which are read as
+ * calls to the helpers named in CHOICES. Anything else (a list, a string) is
+ * refused with `undefined`, so the caller leaves that loop
  * as Desmos wrote it.
  */
 export type Node =
@@ -52,7 +53,7 @@ export function bin(op: BinOp, a: Node, b: Node): Node {
 }
 
 const TOKEN =
-  /\s*(?:((?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)|([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*(?:\[\d+\])?)|(\*\*|[-+*/(),]))/y;
+  /\s*(?:((?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)|([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*(?:\[\d+\])?)|(\*\*|===|!==|>=|<=|&&|\|\||[-+*/(),<>?:]))/y;
 
 function tokenize(src: string): string[] | undefined {
   const out: string[] = [];
@@ -71,6 +72,27 @@ function tokenize(src: string): string[] | undefined {
 /** Names that stand for a value fixed for the whole compiled function. */
 const isName = (s: string) => /^[A-Za-z_$][\w$]*$/.test(s);
 const isConstantSlot = (s: string) => /^_C\[\d+\]$/.test(s);
+const COMPARE: Record<string, string> = {
+  ">": "_gt",
+  ">=": "_ge",
+  "<": "_lt",
+  "<=": "_le",
+  "===": "_eq",
+  "!==": "_ne",
+};
+/** a > b and the like, as calls, so every other step can treat them as one. */
+export const COMPARISONS = new Set(Object.values(COMPARE));
+export const CHOICES = `
+function _gt(a,b){return a>b}
+function _ge(a,b){return a>=b}
+function _lt(a,b){return a<b}
+function _le(a,b){return a<=b}
+function _eq(a,b){return a===b}
+function _ne(a,b){return a!==b}
+function _and(a,b){return a&&b}
+function _or(a,b){return a||b}
+function _if(c,a,b){return c?a:b}
+`;
 const isPureCall = (s: string) => /^(BuiltIn|Math)\.[A-Za-z_]\w*$/.test(s);
 
 class Refused extends Error {}
@@ -94,6 +116,37 @@ export function parse(
   const eat = (s: string) => {
     if (toks[p++] !== s) throw new Refused();
   };
+  function choice(): Node {
+    const c = either();
+    if (toks[p] !== "?") return c;
+    p++;
+    const a = choice();
+    eat(":");
+    return call("_if", c, a, choice());
+  }
+  function either(): Node {
+    let a = both();
+    while (toks[p] === "||") {
+      p++;
+      a = call("_or", a, both());
+    }
+    return a;
+  }
+  function both(): Node {
+    let a = comparison();
+    while (toks[p] === "&&") {
+      p++;
+      a = call("_and", a, comparison());
+    }
+    return a;
+  }
+  function comparison(): Node {
+    const a = sum();
+    const f = COMPARE[toks[p]];
+    if (!f) return a;
+    p++;
+    return call(f, a, sum());
+  }
   function sum(): Node {
     let a = product();
     while (toks[p] === "+" || toks[p] === "-") {
@@ -126,7 +179,7 @@ export function parse(
     const s = toks[p++];
     if (s === undefined) throw new Refused();
     if (s === "(") {
-      const a = sum();
+      const a = choice();
       eat(")");
       return a;
     }
@@ -136,10 +189,10 @@ export function parse(
       p++;
       const args: Node[] = [];
       if (toks[p] !== ")") {
-        args.push(sum());
+        args.push(choice());
         while (toks[p] === ",") {
           p++;
-          args.push(sum());
+          args.push(choice());
         }
       }
       eat(")");
@@ -151,7 +204,7 @@ export function parse(
     return env.get(s) ?? id(inner(s));
   }
   try {
-    const out = sum();
+    const out = choice();
     return p === toks.length ? out : undefined;
   } catch (e) {
     if (e instanceof Refused) return undefined;
@@ -250,3 +303,23 @@ export function linear(
 const isZero = (n: Node) => n.t === "num" && n.v === 0;
 const times = (a: Node, k: Node) => (isZero(a) ? num(0) : bin("*", a, k));
 const over = (a: Node, k: Node) => (isZero(a) ? num(0) : bin("/", a, k));
+
+/** `n` with every part that `swap` answers for put in its place. */
+export function replaceParts(
+  n: Node,
+  swap: (part: Node) => Node | undefined
+): Node {
+  const other = swap(n);
+  if (other) return other;
+  switch (n.t) {
+    case "num":
+    case "id":
+      return n;
+    case "neg":
+      return neg(replaceParts(n.a, swap));
+    case "bin":
+      return bin(n.op, replaceParts(n.a, swap), replaceParts(n.b, swap));
+    case "call":
+      return call(n.f, ...n.args.map((a) => replaceParts(a, swap)));
+  }
+}

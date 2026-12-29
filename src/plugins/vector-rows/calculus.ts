@@ -172,6 +172,8 @@ export type CalculusRow =
       to: string;
       side: "both" | "left" | "right";
       body: string;
+      /** f(x)= or y= in front: the limit as a function of its other letters. */
+      defines?: string;
     }
   /** Σ_{n=a}^{∞} …, or Σ_{k=a}^{N} … with a letter in N. */
   | { kind: "sum"; latex: string };
@@ -295,11 +297,18 @@ function readDefinedIntegral(latex: string): CalculusRow | undefined {
   return { ...read, defines: { fn: m[1], variable: m[2] } };
 }
 
+/** y = or f(x) =, in front of a limit. */
+const LIMIT_DEFINES = new RegExp(
+  String.raw`^(?:y|${FN}(?:\\left\((?:${FN})(?:,(?:${FN}))*\\right\))?)\s*=\s*(?=\\lim|\\operatorname\{lim\})`
+);
+
 /** lim typed as a name (li then m), or pasted as \lim. */
 const LIM = /^(?:\\lim|\\operatorname\{lim\})\s*_/;
 
 /** lim_{x→a} f: the letter, where it goes, from which side, and f. */
-function readLimit(latex: string): CalculusRow | undefined {
+function readLimit(typed: string): CalculusRow | undefined {
+  const defines = LIMIT_DEFINES.exec(typed)?.[0];
+  const latex = typed.slice(defines?.length ?? 0);
   const m = LIM.exec(latex);
   if (!m) return undefined;
   const sub = script(latex, m[0].length);
@@ -318,7 +327,8 @@ function readLimit(latex: string): CalculusRow | undefined {
   }
   const body = latex.slice(sub.end).trim();
   if (!to || !body) return undefined;
-  return { kind: "limit", variable: head[1], to, side, body };
+  const row = { kind: "limit" as const, variable: head[1], to, side, body };
+  return defines === undefined ? row : { ...row, defines };
 }
 
 /**
@@ -995,8 +1005,9 @@ export function workOutCalculus(
       return { label: "Numerical", note: messageOf(error), plot };
     }
   }
-  if (row.kind === "limit") return limitRow(row, cfg);
-  if (row.kind === "sum") return sumRow(row.latex, cfg);
+  if (row.kind === "limit") return limitRow(row, cfg, definitions, rows);
+  if (row.kind === "sum")
+    return numericSum(row.latex, sumRow(row.latex, cfg), rows, cfg);
   const result = integral(row.body, row.layers, cfg, dims);
   // I(t) = ∫…: Desmos evaluates the definition itself; the row only shows.
   if (row.defines) delete result.plot;
@@ -1073,8 +1084,19 @@ function underTheSignRow(
  */
 function limitRow(
   row: Extract<CalculusRow, { kind: "limit" }>,
-  cfg: Config
+  cfg: Config,
+  definitions: Definitions,
+  rows: readonly string[]
 ): CalculusResult {
+  const defined = new Set(definedLetters(rows));
+  /** What Desmos draws: a number, or a curve where only x is left open. */
+  const drawn = (latex: string, letters: string[]) =>
+    row.defines !== undefined
+      ? row.defines + forDesmos(latex)
+      : letters.every((l) => l === "x" || defined.has(l))
+        ? forDesmos(latex)
+        : STAND_IN;
+  let { variable } = row;
   const undecided = (note: string): CalculusResult => ({
     label: "Undecided",
     note,
@@ -1091,7 +1113,11 @@ function limitRow(
       .replace(/\\left\\lceil/g, String.raw`\operatorname{ceil}\left(`)
       .replace(/\\right\\rceil/g, String.raw`\right)`);
     original = normsToAbs(
-      implicitProducts(parseLatex(cfg, typed), row.variable)
+      inlineDefinitions(
+        cfg,
+        implicitProducts(parseLatex(cfg, typed), variable),
+        definitions
+      )
     );
     body = original;
     const infinity = /^([+-])?\\infty$/.exec(row.to);
@@ -1099,11 +1125,23 @@ function limitRow(
     else {
       const node = parseLatex(cfg, row.to);
       const value = safeEvaluate(node, {});
-      if (!Number.isFinite(value))
-        return undecided(`Where ${row.variable} goes needs to be a number.`);
-      at = { kind: "finite", node, value };
+      if (Number.isFinite(value)) at = { kind: "finite", node, value };
+      else if (identifiersIn(node).includes(variable))
+        return undecided(
+          `${variable} cannot go to something with ${variable}.`
+        );
+      else {
+        // To a letter, as in lim_{h→x}: measured from there, it goes to 0.
+        const from = ["t", "s", "u", "v", "w"].find(
+          (l) => !identifiersIn(body).includes(l) && l !== variable
+        )!;
+        original = replaceIdentifier(original, variable, add(node, id(from)));
+        body = original;
+        variable = from;
+        at = { kind: "finite", node: number(0), value: 0 };
+      }
     }
-    body = prepareForLimit(body, row.variable, at);
+    body = prepareForLimit(body, variable, at);
   } catch (error) {
     return undecided(messageOf(error));
   }
@@ -1112,7 +1150,7 @@ function limitRow(
     // The general method: expand in powers of the distance to the limit
     // point and its logarithm, read the leading term. Exact by construction,
     // letters kept as letters.
-    const found = limitByExpansionOn(body, row.variable, at, row.side);
+    const found = limitByExpansionOn(body, variable, at, row.side);
     if (!found)
       return undecided("Not decided: none of the limit methods settles it.");
     if (found.kind === "infinite")
@@ -1130,7 +1168,7 @@ function limitRow(
     // original at a large n, so a wrong closed form cannot pass silently.
     if (body !== original && at.kind === "infinite") {
       const want = safeEvaluate(found.node, {});
-      const got = safeEvaluate(original, { [row.variable]: 4000 * at.sign });
+      const got = safeEvaluate(original, { [variable]: 4000 * at.sign });
       if (
         Number.isFinite(got) &&
         Math.abs(got - want) > 1e-2 * Math.max(1, Math.abs(want))
@@ -1143,12 +1181,12 @@ function limitRow(
       label: letters.length ? "Symbolic" : "Exact",
       latex,
       note: EXPANSION_NOTE,
-      plot: letters.length ? STAND_IN : forDesmos(latex),
+      plot: drawn(latex, letters),
     };
   };
   let answer;
   try {
-    ({ answer } = findLimit(body, row.variable, at, row.side));
+    ({ answer } = findLimit(body, variable, at, row.side));
   } catch {
     return fallback();
   }
@@ -1159,7 +1197,9 @@ function limitRow(
         : String.raw`-\infty`
       : toLatex(cfg, exactNode(limit.value));
   const plotOf = (limit: Limit) =>
-    limit.kind === "finite" ? forDesmos(shown(limit)) : STAND_IN;
+    limit.kind === "finite"
+      ? (row.defines ?? "") + forDesmos(shown(limit))
+      : STAND_IN;
   switch (answer.kind) {
     case "value": {
       const result: CalculusResult = {
@@ -1199,7 +1239,54 @@ function limitRow(
   }
 }
 
+/** The letters given a value in a row of their own: a = 2. */
+export const definedLetters = (rows: readonly string[]) =>
+  rows.flatMap((latex) => {
+    const m = LETTER_ROW.exec(latex.trim());
+    return m ? [m[1]] : [];
+  });
+const LETTER_ROW = new RegExp(String.raw`^(${FN})\s*=`);
+
 // ---- sums ---------------------------------------------------------------
+
+/**
+ * A Σ no method has a formula for is left to Desmos, where every letter in it
+ * has a value. An endless one only Faster Math teaches it to work out
+ * (plugins/faster-math); without that it could only show an error.
+ */
+function numericSum(
+  latex: string,
+  result: CalculusResult,
+  rows: readonly string[],
+  cfg: Config
+): CalculusResult {
+  if (result.label !== "Undecided") return result;
+  const endless = latex.includes("\\infty");
+  if (endless && !("dsm_faster" in globalThis)) return result;
+  const defined = new Set(["x", ...definedLetters(rows)]);
+  try {
+    const tree = parseLatex(cfg, latex);
+    if (tree.type !== "RepeatedOperator") return result;
+    // Not the names of functions, as in √n.
+    const known = new Set([tree.index.symbol, ...CONSTANTS]);
+    visit(tree, (n) => {
+      if (n.type === "FunctionCall") known.add(n.callee.symbol);
+    });
+    const letters = [tree.start, tree.end, tree.expression]
+      .flatMap((n) => identifiersIn(n))
+      .filter((l) => !known.has(l));
+    if (!letters.every((l) => defined.has(l))) return result;
+  } catch {
+    return result;
+  }
+  return {
+    label: "Numerical",
+    note: endless
+      ? "No formula found, so the total itself is worked out. It is undefined where the sum does not settle."
+      : "No formula found, so Desmos adds the terms.",
+    plot: latex,
+  };
+}
 
 /**
  * Σ in closed form by the summation engine (src/calculus/summation.ts), which
@@ -2306,6 +2393,7 @@ function sympyQuestion(
     };
   }
   if (row.kind === "limit") {
+    if (row.defines !== undefined) return undefined;
     const typed = row.body
       .replace(/\\left\\lfloor/g, String.raw`\operatorname{floor}\left(`)
       .replace(/\\right\\rfloor/g, String.raw`\right)`)

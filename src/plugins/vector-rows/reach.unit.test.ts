@@ -126,3 +126,47 @@ describe("a vector needs no name", () => {
     ["x<1,y>2", "x<1,y>2"],
   ])("%s", (typed, want) => expect(rewriteTyped(typed)).toBe(want));
 });
+
+describe("limits as functions, and sums with no formula", () => {
+  const among = (latex: string, rows: string[]) =>
+    workOutCalculus(readCalculusRow(latex)!, definitionsOf(rows), cfg, 2, rows);
+
+  test("g(x) = lim is the derivative of f, and is drawn", () => {
+    expect(
+      among(
+        L`g\left(x\right)=\lim_{h\to0}\frac{f\left(x+h\right)-f\left(x\right)}{h}`,
+        [L`f\left(x\right)=x^{3}+2x`]
+      )
+    ).toMatchObject({
+      label: "Symbolic",
+      latex: L`3x^{2}+2`,
+      plot: L`g\left(x\right)=3x^{2}+2`,
+    });
+  });
+
+  test("a limit to a letter", () => {
+    const row = L`\lim_{x\to a}\frac{x^{2}-a^{2}}{x-a}`;
+    expect(among(row, []).latex).toBe("2a");
+    expect(among(row, ["a=3"]).plot).toBe("2a");
+  });
+
+  test("a sum with no formula is left to Desmos only if it can take it", () => {
+    const finite = L`\sum_{n=1}^{a}\frac{1}{n^{2}+\sqrt{n}}`;
+    expect(among(finite, ["a=3"])).toMatchObject({
+      label: "Numerical",
+      plot: finite,
+    });
+    expect(among(finite, []).label).toBe("Undecided");
+    const endless = L`\sum_{n=1}^{\infty}\frac{1}{n^{2}+\sqrt{n}}`;
+    expect(among(endless, []).label).toBe("Undecided");
+    (globalThis as any).dsm_faster = {};
+    try {
+      expect(among(endless, [])).toMatchObject({
+        label: "Numerical",
+        plot: endless,
+      });
+    } finally {
+      delete (globalThis as any).dsm_faster;
+    }
+  });
+});

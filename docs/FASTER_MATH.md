@@ -56,6 +56,40 @@ Covered: + − × ÷, powers with an exponent free of i, roots, logarithms, and
 sin, cos, tan, exp, sinh, cosh, tanh, arctan, arcsin and arccos where what is
 inside them settles, as in sin(x/i).
 
+Also taken, by turning them into the above (`splitSum.ts`):
+
+- sin²(ix), and two or three waves multiplied: a sum of single waves.
+- mod(i, m), floor(i/m) and ceil(i/m) for whole m to 12: m sums, one for each
+  remainder.
+- |x − i|, max, min, sign and conditions such as {i > x}: the sum is cut where
+  the answer switches.
+- Products with smooth factors: the sum of the logarithms, with each factor
+  written 1 + r so that nothing is lost when r is small.
+
+Where a term is a difference that nearly cancels, such as √(i²+x²) − i, the 16
+terms are worked out with 32 digits (`precise.ts`). Sums under 256 terms with
+no better way are left to Desmos.
+
+### Infinity as the last value
+
+`\sum_{n=1}^{\infty}` and `\prod_{n=1}^{\infty}` work wherever a number does,
+with x, sliders and functions. Desmos refuses ∞ there; without the extension
+such a row shows its message. Blocks grow until what is left is provably below
+the last digit. Desmos's own loop is never run, as it would not end.
+
+A total is given only when the sum settles. Σ 1/n, Σ (−1)^n and Π (1 + 1/n)
+are undefined, and so is a sum no method takes, such as Σ sin(n²)/n.
+
+Of 41 endless sums and products with a known answer, 34 have a value, all
+within 1.1·10^-15 of it, and 7 are rightly undefined. A single value takes 1
+to 13 ms the first time.
+
+### Limits
+
+`f(x) = \lim_{h→0} …` defines a function, a limit may go to a letter
+(`h → x`), and it may use functions and sliders from other rows. A sum with no
+formula now shows its value instead of "Undecided".
+
 ## Measured
 
 One evaluation in Node, in µs, 2026-12-29:
@@ -81,6 +115,21 @@ rounds each angle.
 Three such sums of 100,000 terms on one graph, in Chrome: 10.4 s to appear
 without it and 0.62 s with it. Moving their slider gave no updates at all in
 2.5 s without it, and 8.4 a second with it.
+
+One step of a slider, 10,000 terms unless it says otherwise, whole curve
+worked out in Node, in ms:
+
+| Sum or product                    | Without | With |
+| --------------------------------- | ------- | ---- |
+| sin(nx)²/(n²+a)                   | 864     | 20   |
+| sin(nx) arctan(ax/n)              | 1,056   | 37   |
+| xⁿ/(n+a)                          | 1,019   | 7.3  |
+| sin(nx) cos(anx)/n                | 2,420   | 240  |
+| abs(x−n)/(n²+a)                   | 36      | 9    |
+| 1/(1+e^{ax}n)                     | 32      | 4.4  |
+| Π(1−x²a/n²)                       | 61      | 35   |
+| Π(1−xⁿa), 1,000 factors           | 110     | 19   |
+| 100 × 100, one sum inside another | 35      | 31   |
 
 Drawing y = Σ sin^i(x) cos^i(x), i = 1 to x, over 0…1000 in Desmos: over 5 s
 (stopped there) without it, 0.26 s with it, where y = x took 0.20 s in the
@@ -143,9 +192,10 @@ must read `self.dsm_faster` once and keep it.
 
 ## Not covered yet
 
-- Terms that need every one of them: cos(i²x), x^(i²), remainders and steps,
-  a condition in a term. sin²(ix) and a wave times arctan(x/i) could take the
-  shortcuts but do not yet.
+- Terms that need every one of them: cos(i²x), x^(i²), mod(i, m) for m over
+  12 or not whole.
 - A sum inside a sum: the inner one is improved, the outer one is not.
+- ∫ of a wave over millions of turns: 93 s for y = ∫ sin(at) dt with x to
+  3 million, with or without this.
 - Integrals, implicit equations, 3D and huge numbers: nothing yet.
 - With 100 or more separate curves, half the time is the page redrawing rows.
