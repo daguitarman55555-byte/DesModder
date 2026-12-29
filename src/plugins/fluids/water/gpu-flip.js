@@ -27,7 +27,7 @@
  * Needs flip.js first (it borrows nextDt, advance, volume, front and
  * surfaceAt). Works on the page and in a worker (OffscreenCanvas).
  */
-import { DRIFT_REACH, FlipFluid } from "./flip.js";
+import { DRIFT_REACH, FlipFluid, SPURT } from "./flip.js";
 import { Solids } from "./solids.js";
 
 const PW = 512; // particle texture width
@@ -596,6 +596,8 @@ void main() {
   vec2 w = wAt(c);
   if (w.x > 0.) u += across(c, c - E1);
   if (w.y > 0.) v += across(c, c - E2);
+  u = clamp(u, -${SPURT.toFixed(1)}, ${SPURT.toFixed(1)});
+  v = clamp(v, -${SPURT.toFixed(1)}, ${SPURT.toFixed(1)});
   bvec2 good = bvec2(w.x > 0. && (t == FLUID || typeAt(c - E1) == FLUID), w.y > 0. && (t == FLUID || typeAt(c - E2) == FLUID));
   o = vec4(u, v, good.x || !inTank(c) || !inTank(c - E1) ? 1. : 0., good.y || !inTank(c) || !inTank(c - E2) ? 1. : 0.);
   return;

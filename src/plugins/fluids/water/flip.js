@@ -37,6 +37,12 @@ const DRIFT_GIVE = 1e-2;
  * pocket it threw some five cells, through a curve's wall of two.
  */
 export const DRIFT_REACH = 0.25;
+/**
+ * The fastest water goes between graphs, m/s: a curve that closes on water
+ * with no way out drove some of it to 36. It falls the tank's height at 3.4,
+ * and no graph moves faster than 2.
+ */
+export const SPURT = 6;
 
 export class FlipFluid {
   constructor({ width, height, h, maxParticles, density = 1000 }) {
@@ -1221,6 +1227,10 @@ export class FlipFluid {
     if (this.cutSurface) this.markSurface();
     if (this.solids.active) this.fillSlivers();
     this.solveIncompressibility(iters, dt, omega);
+    if (this.solids.active)
+      for (const face of [this.u, this.v])
+        for (let c = 0; c < face.length; c++)
+          face[c] = clamp(face[c], -SPURT, SPURT);
     this.markGood();
     if (gridAdvect) this.extrapolateVelocity();
     this.transferVelocities(false, o.flipRatio ?? 0.9, apic);

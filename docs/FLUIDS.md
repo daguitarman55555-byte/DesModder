@@ -71,6 +71,9 @@ drawn something anew and at no other time.
   short checks. It now gives way a little and moves none by over a quarter of
   a cell: of 4707 particles under a bowl, all 4707 are there after 8 s, where
   1300 more had come through.
+- **A curve that closes on water** with no way out asks for the impossible, and
+  drove some of it to 30 m/s. With graphs in the tank no face of the grid
+  passes 6 m/s; falling the tank's height gives 3.4.
 - **Motion.** A new outline is moved to over a frame, never jumped to, and how
   fast the distance falls is how fast the surface pushes. Two places of a thin
   wall half mixed are neither, so the wall is thickened by what the mixing
