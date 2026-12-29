@@ -472,6 +472,8 @@ export class TankSession {
     this.pace = 1;
     this.owed = 0;
     this.able = 1;
+    // Till it is measured, as large as it is likely to be.
+    this.stepCost = 5 * (n / 96) ** 3;
     this.before = 0;
     this.waiting = 0;
     this.movedAt = -Infinity;
@@ -884,8 +886,9 @@ export class TankSession {
     const asks = (this.config.speed * this.frameLasts) / longest;
     const fits =
       (BUSY * 1000 * this.frameLasts) / Math.max(this.stepCost, 0.1) - PICTURE;
-    this.able +=
-      EASES * (Math.max(SLOWEST, Math.min(1, fits / asks)) - this.able);
+    // Slower at once, before a picture is late; faster again little by little.
+    const may = Math.max(SLOWEST, Math.min(1, fits / asks));
+    this.able += (may < this.able ? 0.5 : EASES) * (may - this.able);
     if (this.waiting > 2) this.able *= YIELDS;
     if (passed > 0.004 && passed < 0.05)
       this.frameLasts += EASES * (passed - this.frameLasts);

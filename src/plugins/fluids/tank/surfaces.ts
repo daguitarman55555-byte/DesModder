@@ -15,7 +15,8 @@ import { atPoint, onCard, onLattice, type OnCard } from "./lattice";
 export interface Branch3D {
   branchMode: number;
   compiled?: { args: string[]; source: string };
-  restrictionShader?: { source: string };
+  /** Its numbers that sliders move are apart: _DCG_SC_0 is the first of them. */
+  restrictionShader?: { source: string; shaderUniforms?: readonly unknown[] };
   meshData?: {
     positions: ArrayLike<number>;
     normals: ArrayLike<number>;
@@ -74,6 +75,13 @@ Object.assign(SAID, {
   dcg_ln: "BuiltIn.log",
   dcg_mod: "BuiltIn.mod",
 });
+/** A restriction with its numbers in their places. */
+const whole = (shader: Branch3D["restrictionShader"]) =>
+  shader?.source.replace(/\b_DCG_SC_(\d+)\b/g, (name, k) =>
+    typeof shader.shaderUniforms?.[k] === "number"
+      ? `(${shader.shaderUniforms[k]})`
+      : name
+  ) ?? "";
 const POWERS = new Set([
   "pow",
   "dcg_oddpow",
@@ -101,8 +109,10 @@ export function restriction(shader: string): string | undefined {
   const PAIRS: Record<string, (a: string, b: string) => string> = {
     dcg_greater: (a, b) => less(b, a),
     dcg_greater_equal: (a, b) => less(b, a),
+    dcg_greaterEqual: (a, b) => less(b, a),
     dcg_less: less,
     dcg_less_equal: less,
+    dcg_lessEqual: less,
     dcg_and: both,
     dcg_or: either,
   };
@@ -203,11 +213,22 @@ const FAR = 0.25;
 
 const EQUATIONS = new Set([IMPLICIT, INEQUALITY, ELLIPSOID]);
 
-/** Desmos's code for it, or for a sphere what that would be. */
-function codeOf({ branchMode, compiled, position: c, radius: r }: Branch3D) {
+/**
+ * Desmos's code for it, or for a sphere what that would be. A part of the plane,
+ * as x < 1 is in 3D, has none, but only a flat mesh and a restriction.
+ */
+function codeOf(branch: Branch3D) {
+  const { branchMode, compiled, position: c, radius: r, meshData } = branch;
+  const axis = HEIGHT_AXIS[branchMode] as number | undefined;
+  if (!compiled && meshData && axis !== undefined) {
+    const { positions: p } = meshData;
+    for (let i = axis; i < p.length; i += 3)
+      if (p[i] !== p[axis]) return undefined;
+    return p.length > 0 ? `return (${p[axis]});` : undefined;
+  }
   if (branchMode !== ELLIPSOID)
-    return compiled!.args.every((name) => "xyz".includes(name))
-      ? compiled!.source
+    return compiled?.args.every((name) => "xyz".includes(name))
+      ? compiled.source
       : undefined;
   const parts = [..."xyz"].map((x, k) => `(((${x}-(${c![k]}))/(${r![k]}))**2)`);
   return `return ${parts.join("+")}-(1);`;
@@ -279,7 +300,7 @@ export function equationOf(
   const above = mode === INEQUALITY;
   const card = onCard(source, axes, lines, HEAD);
   if (!card || !restrictionShader || above) return card && { ...card, above };
-  const held = restriction(restrictionShader.source);
+  const held = restriction(whole(restrictionShader));
   // Its own numbers and tables come after.
   const limit = held && onCard(held, axes, lines, card.tab.length);
   if (!limit) return undefined;
@@ -336,7 +357,7 @@ export function addSolid(
   let limit: Float32Array | undefined;
   if (mode !== INEQUALITY && restrictionShader)
     try {
-      const held = restriction(restrictionShader.source);
+      const held = restriction(whole(restrictionShader));
       if (!held) return false;
       limit = onLattice(held, ["y", "z", "x"], [ys, zs, xs]);
     } catch {
@@ -549,7 +570,7 @@ export function plateOf(
   if (p.length > 3 * most) return undefined;
   let holds: ((at: readonly number[]) => number) | undefined;
   if (restrictionShader) {
-    const limit = restriction(restrictionShader.source);
+    const limit = restriction(whole(restrictionShader));
     if (!limit) return undefined;
     try {
       holds = atPoint(limit, ["x", "y", "z", "u", "v"]);
@@ -629,7 +650,7 @@ function plate(
 export function sameSolid(a: Branch3D, b: Branch3D) {
   if (a === b) return true;
   if (a.branchMode !== b.branchMode) return false;
-  if (a.restrictionShader?.source !== b.restrictionShader?.source) return false;
+  if (whole(a.restrictionShader) !== whole(b.restrictionShader)) return false;
   if (a.branchMode === PARAMETRIC) return a.meshData === b.meshData;
   return (
     a.compiled?.source === b.compiled?.source &&

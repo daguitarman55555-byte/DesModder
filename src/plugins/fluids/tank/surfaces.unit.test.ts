@@ -114,6 +114,39 @@ test("a parametric surface stands as a plate", () => {
   expect(at(0, 0, 5)).toBeGreaterThan(0);
 });
 
+test("a part of the plane, which has no code, is a sheet", () => {
+  const { known, at } = read({
+    branchMode: 106,
+    meshData: {
+      positions: [-5, -5, 0, 5, -5, 0, 5, 5, 0, -5, 5, 0],
+      normals: [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1],
+      faces: [0, 1, 2, 0, 2, 3],
+    },
+    restrictionShader: {
+      source: "return (dcg_greaterEqual((((-1.0)-x)),(0.0)));",
+    },
+  });
+  expect(known).toBe(true);
+  expect(at(-2.5, 0, 0)).toBeLessThan(0);
+  expect(at(-2.5, 0, 2.5)).toBeGreaterThan(0);
+  expect(at(2.5, 0, 0)).toBeGreaterThan(0);
+});
+
+test("a restriction moves with its slider", () => {
+  const cut = (a: number) => ({
+    branchMode: 106,
+    compiled: code("xy", "0"),
+    restrictionShader: {
+      source: "return (dcg_greaterEqual(((x-(_DCG_SC_0))),(0.0)));",
+      shaderUniforms: [a],
+    },
+  });
+  expect(read(cut(1)).at(0, 0, 0)).toBeGreaterThan(0);
+  expect(read(cut(-1)).at(0, 0, 0)).toBeLessThan(0);
+  expect(sameSolid(cut(1), cut(1))).toBe(true);
+  expect(sameSolid(cut(1), cut(-1))).toBe(false);
+});
+
 test("a parametric surface ends where its restriction does", () => {
   const positions: number[] = [];
   const normals: number[] = [];

@@ -195,9 +195,9 @@ were up to 22 and one of 450 ms. What it took:
   after ten, for part of every step, and chose half speed where whole would do.
 - In 3D thickness is solved only near liquid thick enough to show it: 4.8 ms a
   step for 7.2 with lava in the water.
-- Where the card falls behind in 3D the water slows by 3% a picture until it
-  keeps up. Before, steps were saved up for the next picture, which made that
-  one later still.
+- In 3D the tank knows what a step costs and takes as many as fit in three
+  quarters of a frame, so the water slows before a picture is late. Before,
+  steps were saved up for the next picture, which made that one later still.
 
 Left alone for minutes, still water over mercury used to stir itself to 2 cm/s
 and stay there: a calm tank takes long steps, and the smallest ripple between
@@ -233,7 +233,8 @@ its `check.mjs` holds the numbers.
 
 - `z = f(x, y)` is solid below, likewise `x` and `y`; a sphere or `F = 0` where
   `F` is less than nought; an inequality where it holds; a parametric surface is
-  a plate one and a half cells thick.
+  a plate one and a half cells thick. So is any surface with a restriction: cut
+  off, it is open, and `x² + y² + z² = 9 {z < 0}` is a bowl that holds water.
 - Nothing is drawn over the graph. The liquid is a canvas on top, clear where
   there is none, and what is seen through it is looked up in Desmos's picture of
   the same frame. While a surface moves the water steps only when Desmos has
@@ -252,7 +253,40 @@ What four steps, a sixtieth of a second, cost an RTX 5080 (505,000 and
 | Honey     | 10.4 ms | 36.6 ms | 0.44          |
 | Lava      | 12 ms   | 46.3 ms | 0.36          |
 
-All run in real time at Normal over a surface that is still.
+All run in real time at Normal over a surface that is still. That was with steps
+of 1/240 s. They are now as long as the water's speed allows, up to 1/60 s.
+
+What a step costs goes with the particles, not the cells. 96 cells a side, the
+Fine tank, is about 1.8 million of them; 128 would take 8 ms a step, too long for
+real time, and 1000 a side would need some 100 GB, which no card has. A tank
+that _stands for_ one 10, 100 or 1000 m wide costs nothing more: gravity goes down
+by that much and thickness by its square, and the same cells solve it.
+
+## Stress
+
+Five rounds in the browser on an RTX 5080, each worse than the last. Late is a
+frame that took more than 25 ms, in some 8 s; speed is that of real time.
+
+| Scene                                                            | Was                        | Is                    |
+| ---------------------------------------------------------------- | -------------------------- | --------------------- |
+| 2D: osmium at 25 times water's weight on "feathers"              | crashed                    | speed 1               |
+| 2D: a block closing on the water                                 | speed 0.21                 | 1                     |
+| 2D: ten rings of solids and honey on Jupiter                     | speed 0.14                 | 0.5                   |
+| 3D: six spheres rising and falling                               | 41 a second                | 60                    |
+| 3D: a cut sheet and a cylinder, moving                           | 8 late                     | none                  |
+| 3D: a scene begun anew, Normal and Fine                          | stood 0.3 and 0.9 s        | none late             |
+| 3D: three liquids at Fine                                        | 15 to 44 late              | none late, speed 0.1  |
+| 3D: surfaces typed over one another                              | water at 69,000 m/s        | 14 at most            |
+| 3D: gravity changed while a second liquid pours                  | stopped                    | runs                  |
+| 3D: a torus with a restriction, moving                           | 5.8 ms of the page a frame | 1.0                   |
+| 3D: `x ≤ a`, which Desmos draws as part of the plane             | stopped                    | runs                  |
+| 2D: 40 moving solids, 7 liquids, zooming, gravity changing, Fine |                            | none late, speed 0.25 |
+| 3D: 8 moving solids, 7 liquids, gravity changing, Fine           |                            | none late, speed 0.07 |
+
+What gives where a scene is too much is speed: slow motion, never a late frame.
+The page itself held up for 40 ms by something else costs that one frame and
+none after it. One frame in 8 s is late with `ln(x² + y²) sin(5z + a) = 1` and two
+more like it, and is late without any water too.
 
 ## How long it holds
 
