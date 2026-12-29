@@ -255,8 +255,19 @@ fn seenAt(p: vec3<f32>) -> vec3<f32> {
   let c = v.on * vec4<f32>(p, 1.0);
   let q = textureSampleLevel(picture, soft, vec2<f32>(0.5, -0.5) * c.xy / c.w + 0.5, 0.0);
   return q.rgb + (1.0 - q.a) * paper();
+}
+// A sheet stands in the water as a plate, thicker than the graph draws it: past
+// its rim nothing is seen, and there a ray goes on through. Whether this is
+// such a place: no deeper than a plate is, and bare paper, as the corner is.
+fn bare(p: vec3<f32>) -> bool {
+  if (away(p) < -0.85 * v.room.w) { return false; }
+  let c = v.on * vec4<f32>(p, 1.0);
+  let q = textureSampleLevel(picture, soft, vec2<f32>(0.5, -0.5) * c.xy / c.w + 0.5, 0.0);
+  let off = abs(q - textureLoad(picture, vec2<i32>(1), 0));
+  return max(off.x, max(off.y, off.z)) < 0.006;
 }`
-    : "fn seenAt(p: vec3<f32>) -> vec3<f32> { return paper(); }"
+    : `fn seenAt(p: vec3<f32>) -> vec3<f32> { return paper(); }
+fn bare(p: vec3<f32>) -> bool { return false; }`
 }
 @group(0) @binding(3) var lit: texture_2d<f32>;
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -406,12 +417,13 @@ fn told(p: vec3<f32>) -> vec2<f32> {
   seen += front * frame; clear_ *= 1.0 - front;
   let ds = 0.5 * v.room.w;
   // The graph cut by the glass.
-  if (inRock(o)) {
+  let rim_ = inRock(o);
+  if (rim_ && !bare(o)) {
     if (OVER) { return vec4<f32>(seen, front); }
     let rim = 1.0 - smoothstep(0.0, 2.0 * wide, -surface(o, v.sun.w).w);
     return vec4<f32>(seen + clear_ * ROCK * mix(0.50, 0.85, rim) * mix(1.0, 0.8, v.ahead.w), 1.0);
   }
-  var inside = wet(o).x > 0.5;
+  var inside = !rim_ && wet(o).x > 0.5;
   var met = inside;
   var colour = glow_.rgb;
   var faces = vec3<f32>(0.0, 1.0, 0.0);
@@ -458,7 +470,9 @@ fn told(p: vec3<f32>) -> vec2<f32> {
         seen += clear_ * (1.0 - keep) * shaded(faces, d);
         clear_ *= keep;
       }
-      if (inRock(o + d * next)) {
+      let rock_ = inRock(o + d * next);
+      if (rock_ && next < end && bare(o + d * next)) { t = next; continue; }
+      if (rock_) {
         var x = t; var y = next;
         for (var k = 0; k < 7; k++) { let m = 0.5 * (x + y); if (inRock(o + d * m)) { y = m; } else { x = m; } }
         if (inside) { froth += wet(o + d * x).y * (x - t); }

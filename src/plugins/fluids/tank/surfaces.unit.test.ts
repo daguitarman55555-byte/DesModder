@@ -82,9 +82,11 @@ test("a restriction cuts the solid off, and one not known is refused", () => {
     compiled: code("xy", "0"),
     restrictionShader: { source: "return (dcg_greater(x,(0.0)));" },
   };
+  // Cut off, it is a sheet, and water gets under it.
   const { at } = read(cut);
-  expect(at(2.5, 0, -2.5)).toBeLessThan(0);
-  expect(at(-1.25, 0, -2.5)).toBeCloseTo(0.125, 5);
+  expect(at(2.5, 0, 0)).toBeCloseTo(-0.75 * cell, 5);
+  expect(at(2.5, 0, -2.5)).toBeGreaterThan(0);
+  expect(at(-1.25, 0, 0)).toBeCloseTo(0.125, 5);
   expect(restriction("return dcg_unheard(x);")).toBeUndefined();
   const either = restriction(
     "return (((dcg_ln(x))<(2.0))||(((max(x,y))<=(dcg_oddpow(y,(3.0))))));"
@@ -110,6 +112,27 @@ test("a parametric surface stands as a plate", () => {
   expect(at(0, 0, 0)).toBeCloseTo(-0.75 * cell, 5);
   expect(at(0, 0, 0.625)).toBeCloseTo(1.25 * cell, 5);
   expect(at(0, 0, 5)).toBeGreaterThan(0);
+});
+
+test("a parametric surface ends where its restriction does", () => {
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  for (let u = -5; u <= 5; u += 0.15)
+    for (let v = -5; v <= 5; v += 0.15) {
+      positions.push(u, v, 0);
+      normals.push(0, 0, 1);
+      uvs.push(u, v);
+    }
+  const { known, at } = read({
+    branchMode: 103,
+    meshData: { positions, normals, uvs, faces: [] },
+    restrictionShader: { source: "return ((u<(1.0))&&(x>(-3.0)));" },
+  });
+  expect(known).toBe(true);
+  expect(at(0, 0, 0)).toBeLessThan(0);
+  expect(at(3, 0, 0)).toBeGreaterThan(0);
+  expect(at(-4, 0, 0)).toBeGreaterThan(0);
 });
 
 test("a solid is another when its numbers are", () => {

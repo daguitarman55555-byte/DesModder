@@ -111,9 +111,10 @@ fn ${name}_off(g: vec3<u32>) -> f32 {
 }`;
 /**
  * One equation, worked out where it is wanted: the nearer of it and what is in
- * `near` already. Where it is cut off, it is as far as the further of the two.
+ * `near` already. Where it is cut off, it is as far as the further of the two;
+ * `thin`, it is a plate.
  */
-const EQUATION = ({ code, limit }, n, cell) => /* wgsl */ `
+const EQUATION = ({ code, limit, thin }, n, cell) => /* wgsl */ `
 @group(0) @binding(0) var<storage, read_write> near: array<f32>;
 @group(0) @binding(1) var<storage, read> tab: array<f32>;
 const N = vec3<u32>(${n.map((k) => `${k}u`).join()});
@@ -124,6 +125,7 @@ ${limit ? `fn limit(g: vec3<u32>) -> f32 { return ${limit}; }${OFF("limit", cell
 @compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) g: vec3<u32>) {
   if (any(g >= N)) { return; }
   var d = level_off(g);
+  ${thin ? `d = abs(d) - 0.75 * ${cell};` : ""}
   ${limit ? "d = max(d, limit_off(g));" : ""}
   let i = g.x + N.x * (g.y + N.y * g.z);
   near[i] = select(min(near[i], d), d, tab[0] > 0.0);
@@ -313,8 +315,8 @@ export class DrawnSolid {
     return programs.get(code) !== undefined;
   }
 
-  named({ code, limit }) {
-    return [this.nodes, code, limit].join("|");
+  named({ code, limit, thin }) {
+    return [this.nodes, code, limit, thin].join("|");
   }
   destroy() {
     const { uniform, full, flat, said, best, tabs, says, textures } = this;

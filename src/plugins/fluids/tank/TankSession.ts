@@ -263,6 +263,8 @@ export class TankSession {
   private movedAt = -Infinity;
   private toldAt = 0;
   private seen: Branch3D[] = [];
+  /** What the surfaces' rows said when last they changed. */
+  private written = "";
   private unhook?: () => void;
   private readonly sliders: SliderClock;
   private readonly contents = new Contents();
@@ -392,6 +394,12 @@ export class TankSession {
     const format = (navigator as any).gpu.getPreferredCanvasFormat();
     const made = await WaterLook.prepare(device, water, format, true, false);
     this.practised = [water.pipes, made];
+    // And for several liquids, once the first may begin.
+    if (this.open) {
+      const more = [water.prepare()];
+      more.push(WaterLook.prepare(device, water, format, true));
+      this.practised = [this.practised, water, await Promise.all(more)];
+    }
     water.destroy();
     solid.destroy();
   }
@@ -417,6 +425,7 @@ export class TankSession {
     };
     const solid = new DrawnSolid(device, size, cell);
     this.seen = this.branches();
+    this.written = this.writes();
     solid.put(this.solidOf(solid, place, true));
     const water = await Water3D.create(device, {
       size,
@@ -579,6 +588,12 @@ export class TankSession {
     const { list } = this.contents;
     water.gravity = this.host.gravity();
     water.times = this.host.times();
+    if (list.length > 1 && !water.mixing) {
+      // A second liquid is on its way in, and what solves for two still made.
+      const again = () => this.tank === tank && this.refill();
+      water.prepare().then(again, () => {});
+      return;
+    }
     const [several, thin] = [water.mixed, water.thick === 0];
     water.setLiquids(list.map((l) => stuffOf(l, water.times)));
     // What it will cost is not known yet, but how much more it may.
@@ -759,6 +774,21 @@ export class TankSession {
     return found;
   }
 
+  /** The rows that draw surfaces: a slider changes what they draw, not them. */
+  private writes() {
+    const { graphSketches = {} } = (this.host.grapher() ?? {}) as {
+      graphSketches?: Record<string, unknown>;
+    };
+    return Object.keys(graphSketches)
+      .map((id) => {
+        const item = this.host.controller.getItemModel(id) as
+          | { latex?: string }
+          | undefined;
+        return `${id} ${item?.latex}`;
+      })
+      .join("\n");
+  }
+
   /** `whole`: every corner's, for the page to ask, and not sheets apart. */
   private solidOf(solid: DrawnSolid, place: Place3D, whole = false): Shape {
     const { nodes, cell } = solid;
@@ -835,12 +865,16 @@ export class TankSession {
         branches.length === seen.length &&
         branches.every((branch, i) => sameSolid(branch, seen[i]));
       if (!same) {
-        // What was there before is on its way; what was not is simply there.
+        // What was there before is on its way; what was not is simply there,
+        // and so is one that was typed anew.
+        const written = this.writes();
         moves =
           this.playing &&
+          written === this.written &&
           branches.length === seen.length &&
           branches.every((b, i) => b.branchMode === seen[i].branchMode);
         this.seen = branches;
+        this.written = written;
         shape = this.solidOf(tank.solid, tank.place);
         if (moves) this.movedAt = now;
       }

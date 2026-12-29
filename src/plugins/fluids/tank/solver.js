@@ -70,6 +70,10 @@ struct P { x: vec4<f32>, v: vec4<f32>, a: vec4<f32>, b: vec4<f32>, c: vec4<f32> 
 @group(0) @binding(8) var<storage, read_write> fine: array<atomic<i32>>;
 
 const FIX = 524288.0;
+// No water of the tank's comes to this, even falling its whole height on Jupiter.
+// Squeezed between two solids that shut it in, it has nowhere to go, and no
+// pressure is enough.
+const SPURT = 8.0;
 const PER = 8.0; // particles in a full cell
 fn id(c: vec3<i32>) -> u32 { let s = u.n + 1; return u32(c.x + s.x * (c.y + s.y * c.z)); }
 fn corner(k: i32) -> vec3<i32> { return vec3<i32>(k & 1, (k >> 1) & 1, k >> 2); }
@@ -339,7 +343,7 @@ override ROUND: u32 = 1u;
       var slope = pres[i] - pres[m];
       if (here && !there) { slope = pres[i] / reach(cell[i].y, cell[m].y); }
       if (there && !here) { slope = -pres[m] / reach(cell[m].y, cell[i].y); }
-      vel[i][a] -= u.dt / u.h * slope * gives(i, a);
+      vel[i][a] = clamp(vel[i][a] - u.dt / u.h * slope * gives(i, a), -SPURT, SPURT);
     }
   }
 }
@@ -713,6 +717,7 @@ fn carried(at_: u32) -> f32 {
     v -= min(dot(v - moves(x, s), s.xyz), 0.0) * s.xyz;
   }
   x = clamp(x, vec3<f32>(edge), top - edge);
+  v = clamp(v, vec3<f32>(-SPURT), vec3<f32>(SPURT));
   // Froth: fast water with air about it. It lasts a second or so.
   let c = clamp(vec3<i32>(x / u.h), vec3<i32>(0), u.n - 1);
   let thin = 1.0 - smoothstep(0.35, 0.95, cell[id(c)].y);
@@ -1127,6 +1132,7 @@ export class Water3D {
     pass.setBindGroup(0, this.group);
     if (this.solid?.drawn) pass.setBindGroup(1, this.solid.group);
     work((name, ...groups) => {
+      if (groups[0] === 0) return;
       pass.setPipeline(this.pipes[name]);
       pass.dispatchWorkgroups(...groups);
     });

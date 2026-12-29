@@ -9,7 +9,7 @@
  * inside: it stands as a plate.
  */
 
-import { onCard, onLattice, type OnCard } from "./lattice";
+import { atPoint, onCard, onLattice, type OnCard } from "./lattice";
 
 /** The parts read of Desmos's sketch of an expression (grapher3d). */
 export interface Branch3D {
@@ -20,6 +20,7 @@ export interface Branch3D {
     positions: ArrayLike<number>;
     normals: ArrayLike<number>;
     faces: ArrayLike<number>;
+    uvs?: ArrayLike<number>;
     isDomainCube?: boolean;
   };
   position?: readonly number[];
@@ -114,7 +115,7 @@ export function restriction(shader: string): string | undefined {
       return inner;
     }
     if (/^[\d.]/.test(t)) return `(${Number(t)})`;
-    if (/^[xyz]$/.test(t)) return t;
+    if (/^[xyzuv]$/.test(t)) return t;
     want("(");
     const parts = [any()];
     while (tokens[i] === ",") {
@@ -252,6 +253,8 @@ export interface Equation extends OnCard {
   above: boolean;
   /** Where it is there at all: where this is less than nought. */
   limit?: string;
+  /** A sheet: cut off, a surface is open, and water gets at both its sides. */
+  thin?: boolean;
 }
 /** Of what is before the numbers of an equation: see drawn.js. */
 const HEAD = 2;
@@ -281,7 +284,13 @@ export function equationOf(
   const limit = held && onCard(held, axes, lines, card.tab.length);
   if (!limit) return undefined;
   limit.tab.set(card.tab);
-  return { code: card.code, tab: limit.tab, above, limit: limit.code };
+  return {
+    code: card.code,
+    tab: limit.tab,
+    above,
+    limit: limit.code,
+    thin: true,
+  };
 }
 
 /**
@@ -322,9 +331,7 @@ export function addSolid(
   const { min, metre } = place;
   const [xs, ys, zs] = linesOf(place, { nodes, cell });
   if (mode === PARAMETRIC)
-    return (
-      meshData !== undefined && plate(out, meshData, place, { nodes, cell })
-    );
+    return meshData !== undefined && plate(out, branch, place, { nodes, cell });
 
   let limit: Float32Array | undefined;
   if (mode !== INEQUALITY && restrictionShader)
@@ -387,7 +394,9 @@ export function addSolid(
   const far = distances(level, nodes, cell);
   if (limit) {
     const off = distances(limit, nodes, cell);
-    for (let i = 0; i < far.length; i++) far[i] = Math.max(far[i], off[i]);
+    // Cut off, it is open: a sheet, with no inside.
+    for (let i = 0; i < far.length; i++)
+      far[i] = Math.max(Math.abs(far[i]) - THICK * cell, off[i]);
   }
   for (let i = 0; i < out.length; i++) if (far[i] < out[i]) out[i] = far[i];
   return true;
@@ -524,18 +533,30 @@ function distances(
 
 /** A plate's points and which way each faces, in cells of the solver. */
 export type Plate = Float32Array;
+/** Half of how thick a sheet is that has no inside, in cells. */
+const THICK = 0.75;
 /** As many points as a plate may have for the card to do it. */
 const MOST_POINTS = 65535;
 /** A parametric surface for the graphics card: six numbers a point. */
 export function plateOf(
   { branchMode, meshData, restrictionShader }: Branch3D,
   { min, metre }: Place3D,
-  { cell }: Lattice
+  { cell }: Lattice,
+  most = MOST_POINTS
 ): Plate | undefined {
-  if (branchMode !== PARAMETRIC || !meshData || restrictionShader)
-    return undefined;
-  const { positions: p, normals } = meshData;
-  if (p.length > 3 * MOST_POINTS) return undefined;
+  if (branchMode !== PARAMETRIC || !meshData) return undefined;
+  const { positions: p, normals, uvs = [] } = meshData;
+  if (p.length > 3 * most) return undefined;
+  let holds: ((at: readonly number[]) => number) | undefined;
+  if (restrictionShader) {
+    const limit = restriction(restrictionShader.source);
+    if (!limit) return undefined;
+    try {
+      holds = atPoint(limit, ["x", "y", "z", "u", "v"]);
+    } catch {
+      return undefined;
+    }
+  }
   const out = new Float32Array(2 * p.length);
   let to = 0;
   for (let q = 0; q + 2 < p.length; q += 3) {
@@ -543,6 +564,11 @@ export function plateOf(
       (k) => (p[q + k] - min[k]) / metre[k] / cell
     );
     if (!Number.isFinite(x + y + z)) continue;
+    if (holds) {
+      const uv = (2 * q) / 3;
+      const at = [p[q], p[q + 1], p[q + 2], uvs[uv], uvs[uv + 1]];
+      if (!(holds(at) <= 0)) continue;
+    }
     const [a, b, c] = [0, 2, 1].map((k) => normals[q + k] * metre[k]);
     const size = Math.hypot(a, b, c) || 1;
     out.set([x, y, z, a / size, b / size, c / size], to);
@@ -554,27 +580,18 @@ export function plateOf(
 /** A sheet with no inside, as a plate a cell and a half thick. */
 function plate(
   out: Float32Array,
-  { positions: p, normals }: NonNullable<Branch3D["meshData"]>,
-  { min, metre }: Place3D,
+  branch: Branch3D,
+  place: Place3D,
   { nodes, cell }: Lattice
 ) {
   const [nx, ny, nz] = nodes;
+  const points = plateOf(branch, place, { nodes, cell }, Infinity);
+  if (!points) return false;
   const nearest = new Float32Array(out.length).fill(Infinity);
   const off = new Float32Array(out.length);
   const reach = 3;
-  for (let q = 0; q + 2 < p.length; q += 3) {
-    // In cells, and in the solver's order: x, z, y.
-    const x = (p[q] - min[0]) / metre[0] / cell;
-    const y = (p[q + 2] - min[2]) / metre[2] / cell;
-    const z = (p[q + 1] - min[1]) / metre[1] / cell;
-    if (!Number.isFinite(x + y + z)) continue;
-    let [a, b, c] = [
-      normals[q] * metre[0],
-      normals[q + 2] * metre[2],
-      normals[q + 1] * metre[1],
-    ];
-    const size = Math.hypot(a, b, c) || 1;
-    [a, b, c] = [a / size, b / size, c / size];
+  for (let q = 0; q < points.length; q += 6) {
+    const [x, y, z, a, b, c] = points.subarray(q, q + 6);
     const [x0, x1] = [
       Math.max(0, Math.ceil(x - reach)),
       Math.min(nx - 1, x + reach),
@@ -602,7 +619,7 @@ function plate(
         }
   }
   for (let i = 0; i < out.length; i++) {
-    const d = nearest[i] < Infinity ? (off[i] - 0.75) * cell : reach * cell;
+    const d = nearest[i] < Infinity ? (off[i] - THICK) * cell : reach * cell;
     if (d < out[i]) out[i] = d;
   }
   return true;

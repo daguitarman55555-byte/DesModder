@@ -218,6 +218,30 @@ export function onLattice(
   return out;
 }
 
+type Whole = (at: readonly number[], numbers: readonly number[]) => number;
+const wholes = new Map<string, Whole>();
+/** `source` as a function of a point, for where there is no lattice. */
+export function atPoint(source: string, axes: readonly string[]) {
+  const numbers: number[] = [];
+  const text = source.replace(NUMBER, (all, power, number) =>
+    power ? all : `(N[${numbers.push(Number(number)) - 1}])`
+  );
+  const key = `${axes.join()}:${text}`;
+  let made = wholes.get(key);
+  if (!made) {
+    const functions: Record<string, unknown> = {};
+    for (const [, name] of text.matchAll(/BuiltIn\.(\w+)/g))
+      functions[name] = known(name);
+    // eslint-disable-next-line @typescript-eslint/no-implied-eval, no-new-func
+    const run = new Function(`[${axes.join()}]`, "N", "BuiltIn", text);
+    made = (at, n) => run(at, n, functions);
+    if (wholes.size >= MOST_KEPT) wholes.delete(wholes.keys().next().value!);
+    wholes.set(key, made);
+  }
+  const whole = made;
+  return (at: readonly number[]) => whole(at, numbers);
+}
+
 /** An equation for the graphics card (drawn.js). */
 export interface OnCard {
   /** What it is at the corner `g`, in its language, of what is in `tab`. */
