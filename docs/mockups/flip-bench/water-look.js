@@ -182,10 +182,11 @@ void main() {
   for (int k = 1; k <= 12; k++) above += smoothstep(0.3, 0.7, level(p + vec2(0., 0.035 * float(k)))) * 0.035;
   float path = 0.32 + 0.9 * above;
   vec3 c = back * exp(-vec3(0.95, 0.30, 0.20) * path);
-  float sun = texture(uLight, uv).r;
+  // Clear water hardly shows a beam from the side: only the floor gets it whole.
+  float sun = mix(1., min(texture(uLight, uv).r, 3.), 0.045);
   if (uObstacle.w > 0.) { // the disc's shadow
     vec2 d = refract(normalize(uSun), vec2(0., 1.), 1. / 1.333), q = p - uObstacle.xy;
-    if (dot(q, d) > 0.) sun *= mix(0.12, 1., smoothstep(-0.7 * uH, 0.7 * uH, abs(q.x * d.y - q.y * d.x) - uObstacle.z));
+    if (dot(q, d) > 0.) sun *= mix(0.88, 1., smoothstep(-0.7 * uH, 0.7 * uH, abs(q.x * d.y - q.y * d.x) - uObstacle.z));
   }
   c *= 0.74 + 0.30 * min(sun, 3.);
   c += vec3(0.006, 0.030, 0.040) * (0.5 + 0.5 * min(sun, 2.5));

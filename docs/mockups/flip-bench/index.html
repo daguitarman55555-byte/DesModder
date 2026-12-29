@@ -1560,7 +1560,10 @@ void main() {
     let steps = 0;
     for (let i = 0; i < frames; i++) {
       const t0 = performance.now();
-      const r = local.simulate(1 / rate);
+      // A film needs every frame's whole slice of time, however long it takes.
+      const r = onFrame
+        ? local.simulateExact(1 / rate)
+        : local.simulate(1 / rate);
       const t1 = performance.now();
       snap = local.snapshot(false);
       data = local.data;
