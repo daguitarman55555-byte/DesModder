@@ -214,7 +214,7 @@ export class WaterSession {
     this.curves.release();
     this.stand(shapes);
     this.solid = undefined;
-    this.contents.fill(this.host.liquid());
+    this.contents.begin(this.host, scene === "empty");
     this.tell({
       type: "start",
       liquid: this.runs,
@@ -223,10 +223,27 @@ export class WaterSession {
       cell: CELL[detail],
       shapes,
     });
-    this.ready();
+    this.tell({ type: "ready" });
     this.before = 0;
     this.request();
     this.host.changed();
+  }
+
+  /**
+   * What the graphics card needs is compiled when the panel opens, or the first
+   * second of water stumbled while it was.
+   */
+  warm() {
+    if (this.worker) return;
+    if (!this.host.flat()) return;
+    this.worker = this.hire();
+    this.tell({ type: "ready" });
+  }
+  /** The panel closed with nothing begun. */
+  cool() {
+    if (this.running) return;
+    this.worker?.terminate();
+    this.worker = undefined;
   }
 
   stop() {
@@ -259,17 +276,10 @@ export class WaterSession {
   pour() {
     if (!this.running) return;
     const { contents, host } = this;
-    const liquid = host.liquid();
-    const whole = liquid.id !== contents.list[0]?.id;
-    if (whole) contents.fill(liquid);
+    const whole = contents.fill(host.liquid());
     contents.renew(host.find);
     this.tell({ type: "liquid", liquid: this.runs, whole });
-    this.ready();
     this.request();
-  }
-  /** What several liquids need takes a second: begun as soon as one may come. */
-  private ready() {
-    if (this.host.placing()) this.tell({ type: "ready" });
   }
 
   setPlaying(playing: boolean) {
@@ -382,6 +392,8 @@ export class WaterSession {
   private again(why: string) {
     this.worker?.terminate();
     this.worker = undefined;
+    // It was only getting ready.
+    if (!this.running) return;
     if (this.tries++ >= TRIES) {
       this.playing = false;
       this.message = `${why} It has stopped; Restart tries again.`;

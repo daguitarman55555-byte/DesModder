@@ -9,7 +9,7 @@
  * inside: it stands as a plate.
  */
 
-import { onLattice } from "./lattice";
+import { onCard, onLattice, type OnCard } from "./lattice";
 
 /** The parts read of Desmos's sketch of an expression (grapher3d). */
 export interface Branch3D {
@@ -59,37 +59,105 @@ export interface Lattice {
   cell: number;
 }
 
-type Level = (x: number, y: number, z: number) => number;
+/** What Desmos's shaders call, as its compiled code says it. */
+const SAID: Record<string, string> = Object.fromEntries(
+  ["sin", "cos", "tan", "exp", "log", "sqrt", "atan", "tanh"].map((name) => [
+    name,
+    `BuiltIn.${name}`,
+  ])
+);
+Object.assign(SAID, {
+  abs: "Math.abs",
+  max: "Math.max",
+  min: "Math.min",
+  dcg_ln: "BuiltIn.log",
+  dcg_mod: "BuiltIn.mod",
+});
+const POWERS = new Set([
+  "pow",
+  "dcg_oddpow",
+  "dcg_evenpow",
+  "dcg_powNaNForNegative",
+]);
 
-/** A restriction such as {x > 0}, less than nought where it holds. */
-export function restriction(shader: string): Level | undefined {
-  const names: Record<string, string> = {
-    dcg_greater: "(a, b) => b - a",
-    dcg_greater_equal: "(a, b) => b - a",
-    dcg_less: "(a, b) => a - b",
-    dcg_less_equal: "(a, b) => a - b",
-    dcg_and: "Math.max",
-    dcg_or: "Math.min",
-    dcg_square: "(a) => a * a",
+/**
+ * A restriction such as {x > 0}, from the shader Desmos has of it, as compiled
+ * code that is less than nought where it holds: one side less the other, the
+ * greater of two where both must hold, and the less where either may.
+ */
+export function restriction(shader: string): string | undefined {
+  const [, text] = /^\s*return([^;]*);\s*$/.exec(shader) ?? [];
+  const tokens =
+    text?.match(/\d*\.?\d+(?:e[+-]?\d+)?|\w+|&&|\|\||[<>]=?|\S/g) ?? [];
+  let i = 0;
+  const fail = () => {
+    throw new Error("Not read");
   };
-  const words = new Set(shader.match(/[a-z_]\w*/gi));
-  const math = ["sin", "cos", "tan", "abs", "sqrt", "exp", "log", "pow"];
-  for (const word of words)
-    if (
-      !(word in names) &&
-      !math.includes(word) &&
-      !/^([xyz]|return)$/.test(word)
-    )
-      return undefined;
-  if (/[&|?]/.test(shader)) return undefined;
-  const lines = Object.entries(names).map(([n, f]) => `const ${n} = ${f};`);
-  // eslint-disable-next-line @typescript-eslint/no-implied-eval, no-new-func
-  return new Function(
-    "x",
-    "y",
-    "z",
-    `const { ${math.join(", ")} } = Math; ${lines.join(" ")} ${shader}`
-  ) as Level;
+  const want = (t: string) => (tokens[i++] === t ? t : fail());
+  const less = (a: string, b: string) => `((${a})-(${b}))`;
+  const both = (a: string, b: string) => `(Math.max(${a},${b}))`;
+  const either = (a: string, b: string) => `(Math.min(${a},${b}))`;
+  const PAIRS: Record<string, (a: string, b: string) => string> = {
+    dcg_greater: (a, b) => less(b, a),
+    dcg_greater_equal: (a, b) => less(b, a),
+    dcg_less: less,
+    dcg_less_equal: less,
+    dcg_and: both,
+    dcg_or: either,
+  };
+  function atom(): string {
+    const t = tokens[i++] ?? fail();
+    if (t === "-") return `(-${atom()})`;
+    if (t === "(") {
+      const inner = any();
+      want(")");
+      return inner;
+    }
+    if (/^[\d.]/.test(t)) return `(${Number(t)})`;
+    if (/^[xyz]$/.test(t)) return t;
+    want("(");
+    const parts = [any()];
+    while (tokens[i] === ",") {
+      i++;
+      parts.push(any());
+    }
+    want(")");
+    if (t in PAIRS && parts.length === 2) return PAIRS[t](parts[0], parts[1]);
+    if (t === "dcg_square") return `((${parts[0]})**2)`;
+    if (POWERS.has(t) && parts.length === 2)
+      return `((${parts[0]})**${/^\([\d.]+\)$/.test(parts[1]) ? parts[1] : `(${parts[1]})`})`;
+    // Of two numbers it is the angle to them both; of one, that to it and 1.
+    if (t === "dcg_arctan" && parts[1] === "(1)")
+      return `(BuiltIn.atan(${parts[0]}))`;
+    return t in SAID ? `(${SAID[t]}(${parts.join()}))` : fail();
+  }
+  const level =
+    (signs: string[], next: () => string, make: typeof less) => () => {
+      let out = next();
+      while (signs.includes(tokens[i])) out = make(out, (i++, next()));
+      return out;
+    };
+  const chain = (signs: string[], next: () => string) => () => {
+    let out = next();
+    while (signs.includes(tokens[i])) out = `(${out}${tokens[i++]}${next()})`;
+    return out;
+  };
+  const sum = chain(["+", "-"], chain(["*", "/"], atom));
+  function compared(): string {
+    const a = sum();
+    if (!/^[<>]=?$/.test(tokens[i] ?? "")) return a;
+    return tokens[i++].startsWith("<") ? less(a, sum()) : less(sum(), a);
+  }
+  const all = level(["&&"], compared, both);
+  const any: () => string = level(["||"], () => all(), either);
+  try {
+    const out = any();
+    return i === tokens.length && tokens.length > 0
+      ? `return ${out};`
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** A sheet's height on the lattice of its two other axes, from its mesh. */
@@ -134,21 +202,24 @@ const FAR = 0.25;
 
 const EQUATIONS = new Set([IMPLICIT, INEQUALITY, ELLIPSOID]);
 
+/** Desmos's code for it, or for a sphere what that would be. */
+function codeOf({ branchMode, compiled, position: c, radius: r }: Branch3D) {
+  if (branchMode !== ELLIPSOID)
+    return compiled!.args.every((name) => "xyz".includes(name))
+      ? compiled!.source
+      : undefined;
+  const parts = [..."xyz"].map((x, k) => `(((${x}-(${c![k]}))/(${r![k]}))**2)`);
+  return `return ${parts.join("+")}-(1);`;
+}
+
 /** What is less than nought inside, at every corner in the solver's order. */
 function levelOf(
-  { branchMode: mode, compiled, position: c, radius: r }: Branch3D,
+  branch: Branch3D,
   [xs, ys, zs]: readonly ArrayLike<number>[]
 ): Float32Array | undefined {
-  let source: string;
-  if (mode === ELLIPSOID) {
-    const parts = [..."xyz"].map(
-      (x, k) => `(((${x}-(${c![k]}))/(${r![k]}))**2)`
-    );
-    source = `return ${parts.join("+")}-(1);`;
-  } else {
-    ({ source } = compiled!);
-    if (!compiled!.args.every((name) => "xyz".includes(name))) return undefined;
-  }
+  const { branchMode: mode } = branch;
+  const source = codeOf(branch);
+  if (source === undefined) return undefined;
   try {
     const level = onLattice(source, ["y", "z", "x"], [ys, zs, xs]);
     if (mode === INEQUALITY)
@@ -174,6 +245,44 @@ const isOnlySeen = ({ branchMode, compiled, meshData }: Branch3D) =>
   SURFACES.has(branchMode) &&
   !compiled &&
   (branchMode === INEQUALITY || meshData?.isDomainCube === true);
+
+/** An equation the graphics card works out by itself. */
+export interface Equation extends OnCard {
+  /** Whether it is solid where this is more than nought, not less. */
+  above: boolean;
+  /** Where it is there at all: where this is less than nought. */
+  limit?: string;
+}
+/** Of what is before the numbers of an equation: see drawn.js. */
+const HEAD = 2;
+export function equationOf(
+  branch: Branch3D,
+  place: Place3D,
+  lattice: Lattice
+): Equation | undefined {
+  const { branchMode: mode, restrictionShader } = branch;
+  if (isOnlySeen(branch) || mode === PARAMETRIC) return undefined;
+  const axis = HEIGHT_AXIS[mode] as number | undefined;
+  let source = codeOf(branch);
+  if (source === undefined) return undefined;
+  if (axis !== undefined) {
+    // Solid from it down, as a sheet is.
+    const [, height] = /^return ([^;]*);\s*$/.exec(source) ?? [];
+    if (!height) return undefined;
+    source = `return (${"xyz"[axis]})-(${height});`;
+  }
+  const lines = linesOf(place, lattice);
+  const axes = [..."xyz"];
+  const above = mode === INEQUALITY;
+  const card = onCard(source, axes, lines, HEAD);
+  if (!card || !restrictionShader || above) return card && { ...card, above };
+  const held = restriction(restrictionShader.source);
+  // Its own numbers and tables come after.
+  const limit = held && onCard(held, axes, lines, card.tab.length);
+  if (!limit) return undefined;
+  limit.tab.set(card.tab);
+  return { code: card.code, tab: limit.tab, above, limit: limit.code };
+}
 
 /**
  * Where all that stands beside sheets is one equation, its level alone: the
@@ -217,11 +326,15 @@ export function addSolid(
       meshData !== undefined && plate(out, meshData, place, { nodes, cell })
     );
 
-  let limit: Level | undefined;
-  if (mode !== INEQUALITY && restrictionShader) {
-    limit = restriction(restrictionShader.source);
-    if (!limit) return false;
-  }
+  let limit: Float32Array | undefined;
+  if (mode !== INEQUALITY && restrictionShader)
+    try {
+      const held = restriction(restrictionShader.source);
+      if (!held) return false;
+      limit = onLattice(held, ["y", "z", "x"], [ys, zs, xs]);
+    } catch {
+      return false;
+    }
   // Made when asked for: a plain sheet needs none.
   let level = new Float32Array(0);
   const axis = HEIGHT_AXIS[mode] as number | undefined;
@@ -273,11 +386,7 @@ export function addSolid(
   }
   const far = distances(level, nodes, cell);
   if (limit) {
-    const edge = new Float32Array(level.length);
-    for (let k = 0, i = 0; k < nz; k++)
-      for (let j = 0; j < ny; j++)
-        for (let x = 0; x < nx; x++) edge[i++] = limit(xs[x], ys[k], zs[j]);
-    const off = distances(edge, nodes, cell);
+    const off = distances(limit, nodes, cell);
     for (let i = 0; i < far.length; i++) far[i] = Math.max(far[i], off[i]);
   }
   for (let i = 0; i < out.length; i++) if (far[i] < out[i]) out[i] = far[i];
@@ -337,6 +446,10 @@ function sheetOf(
 /** Whether a branch may be read as a sheet alone. */
 export const isSheet = (branch: Branch3D) =>
   branch.branchMode in HEIGHT_AXIS && !branch.restrictionShader;
+
+/** Whether it asks for no distances of its own. */
+export const isNothing = (branch: Branch3D) =>
+  isSheet(branch) || isOnlySeen(branch);
 
 function addSheet(
   out: Float32Array,
@@ -407,6 +520,35 @@ function distances(
     }
   }
   return out;
+}
+
+/** A plate's points and which way each faces, in cells of the solver. */
+export type Plate = Float32Array;
+/** As many points as a plate may have for the card to do it. */
+const MOST_POINTS = 65535;
+/** A parametric surface for the graphics card: six numbers a point. */
+export function plateOf(
+  { branchMode, meshData, restrictionShader }: Branch3D,
+  { min, metre }: Place3D,
+  { cell }: Lattice
+): Plate | undefined {
+  if (branchMode !== PARAMETRIC || !meshData || restrictionShader)
+    return undefined;
+  const { positions: p, normals } = meshData;
+  if (p.length > 3 * MOST_POINTS) return undefined;
+  const out = new Float32Array(2 * p.length);
+  let to = 0;
+  for (let q = 0; q + 2 < p.length; q += 3) {
+    const [x, y, z] = [0, 2, 1].map(
+      (k) => (p[q + k] - min[k]) / metre[k] / cell
+    );
+    if (!Number.isFinite(x + y + z)) continue;
+    const [a, b, c] = [0, 2, 1].map((k) => normals[q + k] * metre[k]);
+    const size = Math.hypot(a, b, c) || 1;
+    out.set([x, y, z, a / size, b / size, c / size], to);
+    to += 6;
+  }
+  return out.subarray(0, to);
 }
 
 /** A sheet with no inside, as a plate a cell and a half thick. */

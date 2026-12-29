@@ -635,6 +635,55 @@ const jobs = {
       return rows;
     }, H);
   },
+  /** How large a tank the card can take, its water a quarter of it, sloshing. */
+  async large() {
+    return page.evaluate(async () => {
+      const adapter = await navigator.gpu.requestAdapter({
+        powerPreference: "high-performance",
+      });
+      const { maxBufferSize, maxStorageBufferBindingSize } = adapter.limits;
+      const { Water3D } = await import("/solver.js");
+      const rows = [{ maxBufferSize, maxStorageBufferBindingSize }];
+      for (const n of [64, 96, 128, 160, 192, 256]) {
+        const device = await adapter.requestDevice({
+          requiredLimits: { maxBufferSize, maxStorageBufferBindingSize },
+        });
+        let wrong;
+        device.addEventListener("uncapturederror", (e) => {
+          wrong ??= e.error.message.slice(0, 200);
+        });
+        try {
+          const w = await Water3D.create(device, {
+            size: [n, n, n],
+            cell: 1 / n,
+            fill: (x, y) => y < 0.25 + 0.1 * Math.cos(Math.PI * x),
+          });
+          const time = async (steps) => {
+            await device.queue.onSubmittedWorkDone();
+            const t = performance.now();
+            for (let k = 0; k < steps; k++)
+              device.queue.submit([w.step(1).finish()]);
+            await device.queue.onSubmittedWorkDone();
+            return (performance.now() - t) / steps;
+          };
+          await time(4);
+          const ms = await time(24);
+          rows.push({
+            n,
+            cells: n ** 3,
+            particles: w.count,
+            most: w.most,
+            "ms a step": +ms.toFixed(2),
+            wrong,
+          });
+        } catch (error) {
+          rows.push({ n, wrong: wrong ?? String(error).slice(0, 200) });
+        }
+        device.destroy();
+      }
+      return rows;
+    });
+  },
   async cost() {
     return page.evaluate(async () => {
       const rows = [];

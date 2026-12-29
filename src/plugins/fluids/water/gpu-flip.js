@@ -1229,7 +1229,7 @@ void main() {
 };
 
 // ------------------------------------------------------------ context
-let practised = false;
+let practised = null;
 let shared = null;
 
 function context() {
@@ -1297,6 +1297,64 @@ function program(ctx, name, shapes, mixed) {
   return (ctx.programs[key] = { p, uniforms: Object.entries(uniforms) });
 }
 
+/** Steps the fastest particle may be known by its speed of before. */
+const MOST_READS = 10;
+
+const PLAIN = { density: 1000, viscosity: 1e-6 };
+/** Kinds of tank: whether something stands in it, and what is in it. */
+const PRACTICE = [
+  [false, [PLAIN]],
+  [true, [PLAIN]],
+  [true, [PLAIN, { ...PLAIN, viscosity: 0.01, apart: true }]],
+];
+/** Steps that are timed. */
+const TIMED = 12;
+
+async function practise(ctx) {
+  const { gl } = ctx;
+  const { COMPLETION_STATUS_KHR: DONE } =
+    gl.getExtension("KHR_parallel_shader_compile") ?? {};
+  const rest = (ms) => new Promise((then) => setTimeout(then, ms));
+  const h = 0.01;
+  const make = (width, height) =>
+    new GpuFlip({ width, height, h, maxParticles: 3.3 * width * height * 1e4 });
+  const options = {
+    transfer: "apic",
+    advect: "grid",
+    viscosity: PLAIN.viscosity,
+    gx: 0,
+    gy: -9.81,
+  };
+  for (const [stands, liquids] of PRACTICE) {
+    const mixed = liquids.length > 1;
+    const all = Object.keys(PROGRAMS).map((n) => begin(ctx, n, stands, mixed));
+    gl.flush();
+    // Asked too early how one went, it waits for them all.
+    while (DONE && all.some((p) => !gl.getProgramParameter(p, DONE)))
+      await rest(30);
+    const tank = make(0.3, 0.3);
+    tank.fill(h, h, 0.2, 0.2);
+    tank.setLiquids(liquids);
+    const wall = new Float32Array([0.05, 0.1, 0.25, 0.1]);
+    if (stands) tank.setShapes({ fills: [], walls: [wall] }, true);
+    const thick = mixed ? { ...options, viscosity: 0.01 } : options;
+    for (let k = 0; k < 4; k++) tank.step(1e-3, thick);
+    tank.finish();
+    tank.dispose();
+    await rest(0);
+  }
+  const tank = make(1, 0.6);
+  tank.fill(h, h, 1 - h, 0.3);
+  for (let k = 0; k < 2; k++) tank.step(1e-3, options);
+  tank.finish();
+  const begun = performance.now();
+  for (let k = 0; k < TIMED; k++) tank.step(1e-3, options);
+  tank.finish();
+  const each = (performance.now() - begun) / TIMED;
+  tank.dispose();
+  return each;
+}
+
 export class GpuFlip {
   static available() {
     try {
@@ -1306,37 +1364,14 @@ export class GpuFlip {
     }
   }
 
-  /** Has what several liquids need compiled, before the first is poured. */
+  /**
+   * Has all its programs compiled in the background, and takes a few steps with
+   * each where nobody sees it, since the card has more to make at the first.
+   * Comes to what a step of water costs here, in milliseconds.
+   */
   static ready() {
-    if (!GpuFlip.available() || practised) return;
-    practised = true;
-    const ctx = context();
-    const { gl } = ctx;
-    const all = Object.keys(PROGRAMS).map((n) => begin(ctx, n, true, true));
-    gl.flush();
-    const { COMPLETION_STATUS_KHR: DONE } =
-      gl.getExtension("KHR_parallel_shader_compile") ?? {};
-    // Asked too early, it waits for them all. Then the card has more to make at
-    // the first step, so one is taken where nobody sees it.
-    const wait = () => {
-      if (DONE && all.some((p) => !gl.getProgramParameter(p, DONE)))
-        return void setTimeout(wait, 30);
-      const h = 0.02;
-      const tank = new GpuFlip({
-        width: 0.4,
-        height: 0.4,
-        h,
-        maxParticles: 999,
-      });
-      tank.fill(h, h, 0.2, 0.2);
-      const plain = { density: 1000, viscosity: 1e-6 };
-      tank.setLiquids([plain, { ...plain, viscosity: 0.01, apart: true }]);
-      const options = { viscosity: 0.01, gx: 0, gy: -9.81 };
-      for (let k = 0; k < 4; k++) tank.step(1e-3, options);
-      tank.finish();
-      tank.dispose();
-    };
-    wait();
+    if (!GpuFlip.available()) return Promise.resolve(Infinity);
+    return (practised ??= practise(context()));
   }
 
   constructor({ width, height, h, maxParticles, density = 1000 }) {
@@ -1470,7 +1505,8 @@ export class GpuFlip {
       gl.deleteSync(r.sync);
       gl.deleteBuffer(r.buf);
     }
-    for (const b of this.freeBuffers || []) gl.deleteBuffer(b);
+    for (const b of [...(this.freeBuffers ?? []), ...(this.spare ?? [])])
+      gl.deleteBuffer(b);
     this.speedReads = [];
     for (const t of this.textures) {
       for (const [key, fbo] of this.ctx.fbos)
@@ -1698,6 +1734,78 @@ export class GpuFlip {
   }
 
   // The CPU's arrays, read back once per step at most.
+  /**
+   * Asks for the particles and cells as they are now, without waiting: the
+   * next steps can be sent off while the card is still at these.
+   */
+  capture() {
+    this.flush();
+    const { gl } = this;
+    const ask = (t, rows) => {
+      const buffer = (this.spare ??= []).pop() ?? gl.createBuffer();
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, 16 * t._w * rows, gl.STREAM_READ);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo([t]));
+      gl.readBuffer(gl.COLOR_ATTACHMENT0);
+      gl.readPixels(0, 0, t._w, rows, gl.RGBA, gl.FLOAT, 0);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      return { buffer, long: 4 * t._w * rows };
+    };
+    const particles = ask(this.P0.a, this.rows());
+    const cells = ask(this.cell, this.fNumY);
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    return {
+      particles,
+      cells,
+      sync,
+      count: this.numParticles,
+      time: this.time,
+    };
+  }
+  /** Whether they have come. */
+  arrived({ sync }) {
+    const { gl } = this;
+    const state = gl.clientWaitSync(sync, 0, 0);
+    return state === gl.ALREADY_SIGNALED || state === gl.CONDITION_SATISFIED;
+  }
+  /** Not wanted any more. */
+  forgo({ particles, cells, sync }) {
+    this.gl.deleteSync(sync);
+    this.spare.push(particles.buffer, cells.buffer);
+  }
+  /** What was asked for, as Spray wants it; waits for it if it must. */
+  collect({ particles, cells, sync, count, time }) {
+    const { gl, fNumX, fNumY, h, seedDx, seedDy } = this;
+    const get = ({ buffer, long }) => {
+      if (!(this.raw?.length >= long)) this.raw = new Float32Array(long);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.raw, 0, long);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      this.spare.push(buffer);
+      return this.raw;
+    };
+    gl.deleteSync(sync);
+    let raw = get(particles);
+    const pos = new Float32Array(2 * count);
+    if (!(this.lastVel?.length >= 2 * count))
+      this.lastVel = new Float32Array(2 * this.maxParticles);
+    const vel = this.lastVel;
+    for (let i = 0; i < count; i++) {
+      pos[2 * i] = raw[4 * i];
+      pos[2 * i + 1] = raw[4 * i + 1];
+      vel[2 * i] = raw[4 * i + 2];
+      vel[2 * i + 1] = raw[4 * i + 3];
+    }
+    raw = get(cells);
+    const cellType = (this.lastCells ??= new Int32Array(this.fNumCells));
+    for (let i = 0; i < fNumX; i++)
+      for (let j = 0; j < fNumY; j++)
+        cellType[i * fNumY + j] = raw[4 * (j * fNumX + i)];
+    const size = { fNumX, fNumY, h, seedDx, seedDy };
+    return { ...size, pos, vel, cellType, numParticles: count, time };
+  }
+
   sync(key) {
     const m = this.mirror;
     if (m[key + "V"] === this.version) return;
@@ -2154,9 +2262,11 @@ export class GpuFlip {
     const apic = o.transfer === "apic" ? 1 : 0;
     const gridAdvect = o.advect === "grid";
     // The coarser grids cannot see a curve's thin wall, so with one the solve
-    // comes on slowly: 6 left a tenth of the error, and jets of 5 m/s.
+    // comes on slowly, and gets two sweeps a grid for one. Round shapes that are
+    // filled then need no more than 5 for a hundredth of the error.
     const graph = this.solids.hasShape;
-    const cgIters = o.cgIters ?? (graph ? 8 : 6);
+    const filled = graph && !(this.solids.shapes?.walls.length > 0);
+    const cgIters = o.cgIters ?? (filled ? 5 : 6);
     const every = o.driftEvery ?? 4;
     this.stepCount++;
     const drift = o.compensateDrift !== false && this.stepCount % every === 0;
@@ -2363,7 +2473,9 @@ export class GpuFlip {
       const state = gl.clientWaitSync(r.sync, 0, 0);
       const ready =
         state === gl.ALREADY_SIGNALED || state === gl.CONDITION_SATISFIED;
-      if (!ready && !(force || this.speedReads.length > 3)) break;
+      // Within one solve none ever is: the browser tells between them. Waited
+      // for at every step past the third, it cost as much as the step.
+      if (!ready && !(force || this.speedReads.length > MOST_READS)) break;
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, r.buf);
       gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, px);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);

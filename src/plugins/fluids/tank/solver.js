@@ -802,7 +802,8 @@ export class Water3D {
     this.drift = [0, 0, 0];
     this.nodes = (size[0] + 1) * (size[1] + 1) * (size[2] + 1);
     const h = cell;
-    const list = [];
+    let list = new Float32Array(0);
+    let count = 0;
     let seed = 7;
     const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     for (let k = 0; k < 2 * size[2]; k++)
@@ -820,26 +821,20 @@ export class Water3D {
             solid?.at(...at) <= 0
           )
             continue;
-          list.push(
-            ...at,
-            0,
-            ...(velocity?.(...at) ?? [0, 0, 0]),
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0
-          );
+          // Twenty numbers a particle: where it is, how fast, and none yet of
+          // how that changes about it.
+          if (count === list.length / 20) {
+            const more = new Float32Array(
+              Math.max(2 * list.length, 20 * 65536)
+            );
+            more.set(list);
+            list = more;
+          }
+          list.set(at, 20 * count);
+          if (velocity) list.set(velocity(...at), 20 * count + 4);
+          count++;
         }
-    this.count = list.length / 20;
+    this.count = count;
     const storage =
       GPUBufferUsage.STORAGE |
       GPUBufferUsage.COPY_SRC |
@@ -853,7 +848,8 @@ export class Water3D {
     );
     this.room = Math.max(this.count, 1);
     this.particles = buffer(this.room * PARTICLE);
-    device.queue.writeBuffer(this.particles, 0, new Float32Array(list));
+    if (count > 0)
+      device.queue.writeBuffer(this.particles, 0, list, 0, 20 * count);
     this.fineCount = 8 * size[0] * size[1] * size[2];
     this.buffers = [
       this.uniform,
@@ -1128,6 +1124,8 @@ export class Water3D {
     pass.setBindGroup(0, this.group);
     if (this.solid?.drawn) pass.setBindGroup(1, this.solid.group);
     const run = (name, ...groups) => {
+      // An empty tank has no particles to move.
+      if (groups[0] === 0) return;
       pass.setPipeline(this.pipes[name]);
       pass.dispatchWorkgroups(...groups);
     };
@@ -1210,7 +1208,7 @@ export class Water3D {
       pass.dispatchWorkgroups(this.wiping);
     }
     pass.setPipeline(this.pipes.draw);
-    pass.dispatchWorkgroups(Math.ceil(this.count / 64));
+    if (this.count > 0) pass.dispatchWorkgroups(Math.ceil(this.count / 64));
     pass.end();
   }
 

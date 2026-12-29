@@ -9,6 +9,7 @@ import {
   THICK,
   type Drag,
   type FromSolver,
+  type Key,
   type Runs,
   type Shapes,
   type ToSolver,
@@ -34,13 +35,15 @@ const OPTIONS = {
   viscosity: 1e-6,
   maxDt: 1 / 60,
 };
-/**
- * At 1 cm the CPU is as fast as the GPU with water; below that, and with what is
- * thick, the GPU is far faster.
- */
+/** Finer than this, or thick, and no CPU keeps up: metres. */
 const GPU_BELOW = 0.01 - 1e-9;
+/** A GPU step may cost this many CPU steps: the CPU's cost far more as soon as
+ * something moves in the water, or a second liquid comes. */
+const WORTH = 1.5;
 /** The disc moves no faster than this, in metres a second. */
 const FASTEST_DISC = 3;
+/** What a step costs on a good CPU, for before one was timed, ms. */
+const CPU_STEP = 1.2;
 /** Shorter than any step may be, seconds. */
 const SLIVER = 0.001;
 /** How soon it is where the pointer is, in seconds of water. */
@@ -65,6 +68,9 @@ const WAIT = 2.5;
 
 let liquids: Stuff[] = [];
 let refused: FromSolver["refused"];
+/** What a step of water costs, ms: on the GPU once that is known, and here. */
+let there = Infinity;
+let here = 0;
 
 function pour({ liquids: all, gravity }: Runs) {
   liquids = all;
@@ -87,6 +93,8 @@ function calm(h: number) {
   );
   OPTIONS.maxDt = Math.min(1 / 60, RIPPLE / Math.max(beat, 1e-9));
 }
+/** Whether plain water too had better run on the graphics card. */
+const worthIt = () => there < WORTH * (here || CPU_STEP);
 const thick = () => OPTIONS.viscosity >= THICK;
 
 /** What there is goes on, from where it is, on the graphics card. */
@@ -108,7 +116,7 @@ function start(m: Extract<ToSolver, { type: "start" }>) {
   scene = sceneOf(m.scene);
   const h = m.cell;
   pour(m.liquid);
-  const gpu = (h < GPU_BELOW || thick()) && GpuFlip.available();
+  const gpu = (h < GPU_BELOW || thick() || worthIt()) && GpuFlip.available();
   fluid?.dispose?.();
   const Solver: any = gpu ? GpuFlip : FlipFluid;
   engine = gpu ? "gpu" : "cpu";
@@ -204,76 +212,150 @@ function solve(duration: number) {
     fluid.step(dt, OPTIONS);
     steps++;
   }
-  // The GPU's steps are only queued until something waits for them. The wait is
-  // as long after one step as after ten, unless the card itself is behind.
-  const queued = performance.now();
-  fluid.finish?.();
-  const waited = Math.min(performance.now() - queued, WAIT);
-  const stepped = performance.now() - waited;
-  send(steps, stepped - begun, stepped);
-}
-
-function send(steps = 0, stepMs = 0, since = performance.now()) {
-  const count: number = fluid.numParticles;
-  const pos: Float32Array<ArrayBuffer> = fluid.pos.slice(0, 2 * count);
-  let sum = 0;
-  for (const x of pos) sum += x;
-  const lost = fluid.gl?.isContextLost?.() === true;
-  const broken = lost
-    ? "The browser took the graphics card away from the water."
-    : Number.isFinite(sum)
-      ? undefined
-      : "The water went unstable.";
   const { solids } = fluid;
   const news = solids.drawn !== drawn;
   ({ drawn } = solids);
-  const message: FromSolver = {
-    run,
-    engine,
-    broken,
+  const picture: Picture = {
+    begun,
+    steps,
     refused,
-    tank: {
-      width: fluid.width,
-      height: fluid.height,
-      h: fluid.h,
-      seedDx: fluid.seedDx,
-      seedDy: fluid.seedDy,
-    },
     key: {
       time: fluid.time,
-      count,
-      pos,
-      spray: spray.of(fluid),
-      ...(fluid.mixed && { kinds: fluid.kinds.slice(0, count) }),
+      ...(fluid.mixed && {
+        kinds: fluid.kinds.slice(0, fluid.numParticles),
+      }),
       disc: { ...fluid.obstacle },
       ...(news && { solid: solids.hasShape ? solids.both() : null }),
       shapes: solids.reached,
     },
-    cost: {
-      step: steps > 0 ? stepMs / steps : 0,
-      rest: 0,
-      longest: fluid.nextDt(Infinity, OPTIONS),
-    },
+    longest: steps > 0 ? fluid.nextDt(Infinity, OPTIONS) : 1 / 60,
   };
-  message.cost.rest = performance.now() - since;
-  (self as any).postMessage(message, [pos.buffer, message.key.spray.buffer]);
+  if (engine === "gpu") pictures.push({ ...picture, asked: fluid.capture() });
+  else {
+    const each = (performance.now() - begun) / Math.max(steps, 1);
+    if (steps > 0) here = here ? here + 0.1 * (each - here) : each;
+    send(picture, {
+      ...ofCpu(),
+      pos: fluid.pos.slice(0, 2 * fluid.numParticles),
+    });
+  }
 }
+/** The fields Spray reads, which a class's own getters would not be copied. */
+function ofCpu() {
+  const { h, seedDx, seedDy, fNumX, fNumY, vel, cellType } = fluid;
+  const { numParticles, time } = fluid;
+  return { h, seedDx, seedDy, fNumX, fNumY, vel, cellType, numParticles, time };
+}
+
+interface Picture {
+  /** When its first step was begun, by this thread's clock. */
+  begun: number;
+  steps: number;
+  refused: FromSolver["refused"];
+  key: Omit<Key, "count" | "pos" | "spray">;
+  longest: number;
+  /** What the graphics card is still to answer. */
+  asked?: any;
+}
+/** Pictures the card is at work on, the oldest first. */
+let pictures: Picture[] = [];
+/** As many as it is given at once: one to do, and one to go on with. */
+const AT_ONCE = 2;
+/** How long each solve still to be begun is to be. */
+let todo: number[] = [];
+/** When the card was last seen to be done with one. */
+let doneAt = 0;
+
+/** Sends what has come, begins what there is room for, and looks in again. */
+function work() {
+  const lost = fluid?.gl?.isContextLost?.() === true;
+  if (lost) {
+    const why = "The browser took the graphics card away from the water.";
+    // The lost card's answers are gone with it.
+    pictures = [];
+    todo = [];
+    post({ run, broken: why });
+    return;
+  }
+  while (pictures.length > 0 && fluid.arrived(pictures[0].asked)) {
+    const picture = pictures.shift()!;
+    send(picture, fluid.collect(picture.asked));
+  }
+  if (todo.length > 0 && pictures.length < AT_ONCE) solve(todo.shift()!);
+  if (todo.length > 0 || pictures.length > 0) again();
+}
+/** Sooner than a timer would, and after any message that waits. */
+let soon: MessageChannel | undefined;
+let called = false;
+function again() {
+  if (called) return;
+  called = true;
+  if (!soon) {
+    soon = new MessageChannel();
+    soon.port1.onmessage = () => {
+      called = false;
+      work();
+    };
+  }
+  soon.port2.postMessage(0);
+}
+
+function send(picture: Picture, water: any) {
+  const { begun, steps, key, longest, asked } = picture;
+  const now = performance.now();
+  // While it is busy with the one before, this one does not cost it anything;
+  // where it had nothing to do, some of the time was only the answer's way.
+  const idle = begun >= doneAt;
+  const took = now - Math.max(begun, doneAt);
+  const worked = asked && idle ? took - Math.min(WAIT, 0.5 * took) : took;
+  if (asked) doneAt = now;
+  const { pos, numParticles: count } = water;
+  let sum = 0;
+  for (const x of pos) sum += x;
+  const { width, height, h, seedDx, seedDy } = fluid;
+  const message: FromSolver = {
+    run,
+    engine,
+    broken: Number.isFinite(sum) ? undefined : "The water went unstable.",
+    refused: picture.refused,
+    tank: { width, height, h, seedDx, seedDy },
+    key: { ...key, count, pos, spray: spray.of(water) },
+    cost: { step: steps > 0 ? worked / steps : 0, rest: 0, longest },
+  };
+  message.cost.rest = performance.now() - now;
+  post(message, [pos.buffer, message.key.spray.buffer]);
+}
+const post = (message: Partial<FromSolver>, moved: Transferable[] = []) =>
+  (self as any).postMessage(message, moved);
 
 self.onmessage = (event: MessageEvent<ToSolver>) => {
   const m = event.data;
   if (m.type === "drag") {
     ({ drag } = m);
     draw(drag);
-  } else if (m.type === "ready") GpuFlip.ready();
+  } else if (m.type === "ready")
+    void GpuFlip.ready()
+      .catch(() => Infinity)
+      .then((each: number) => {
+        there = each;
+        if (fluid && worthIt()) toGpu();
+      });
   else if (m.type === "liquid") {
     pour(m.liquid);
-    if (fluid && (thick() || liquids.length > 1)) toGpu();
+    if (fluid && (thick() || liquids.length > 1 || worthIt())) toGpu();
     if (m.whole) fluid?.kinds?.fill(0);
     fluid?.setLiquids?.(liquids);
     if (fluid) calm(fluid.h);
   } else if (m.type === "shapes") shapes.push(m.shapes);
   else if (m.type === "start") {
+    for (const { asked } of pictures) fluid.forgo(asked);
+    pictures = [];
+    todo = [];
     start(m);
-    send();
-  } else if (fluid) solve(m.duration);
+    solve(0);
+    work();
+  } else if (fluid) {
+    todo.push(m.duration);
+    work();
+  }
 };

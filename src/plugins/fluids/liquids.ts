@@ -190,9 +190,12 @@ export const placedLiquid = (config: LiquidConfig) =>
 export const gravityOf = (config: LiquidConfig) =>
   GRAVITIES.find(({ id }) => id === config.gravity)!.g;
 
-/** Viscosity over density, m^2/s. Past the most, nothing is seen to change. */
+/**
+ * Viscosity over density, m^2/s. Past the most, nothing is seen to change, and
+ * with none at all the rubbing at a wall would be nought over nought.
+ */
 export const kinematic = ({ viscosity, density }: Liquid) =>
-  Math.min(viscosity / 1000 / density, 1);
+  Math.min(Math.max(viscosity / 1000 / density, 1e-8), 1);
 
 /** What a solver needs of a liquid. */
 export interface Stuff {
@@ -218,8 +221,22 @@ export const MOST_KINDS = 8;
 export class Contents {
   list: Liquid[] = [];
 
+  private filled?: string;
+  /** Fills it all with this one, unless that is what it was filled with. */
   fill(liquid: Liquid) {
-    this.list = [liquid];
+    const another = liquid.id !== this.filled;
+    if (another) this.list = [liquid];
+    this.filled = liquid.id;
+    return another;
+  }
+  /** A tank as it begins. An empty one has only what is placed in it. */
+  begin(
+    from: { liquid: () => Liquid; placing: () => Liquid | undefined },
+    empty: boolean
+  ) {
+    const liquid = from.liquid();
+    this.list = [(empty ? from.placing() : undefined) ?? liquid];
+    this.filled = liquid.id;
   }
   /** The number of a liquid that is to be placed; none where there is no room. */
   add(liquid: Liquid): number | undefined {

@@ -105,13 +105,13 @@ function waterTab(fluids: Fluids) {
         "Scene",
         () => (water.running ? config().scene : undefined),
         SCENES.map(({ id, label }) => ({ value: id, label })),
-        (scene) => water.start(scene)
+        (scene) => fluids.begin(scene)
       )}
       <p class="dsm-fluids-hint dsm-fluids-about">
         {() =>
           water.running
             ? sceneOf(config().scene).about
-            : "Pick a scene to fill the tank. It stands on your graph, and the water bends what is behind it."
+            : "Pick a scene to fill the tank, or choose Place a liquid below and pour your own. It stands on your graph, and the water bends what is behind it."
         }
       </p>
       <If predicate={() => water.message !== ""}>
@@ -211,13 +211,13 @@ function tankTab(fluids: Fluids) {
         "Scene",
         () => (tank.running ? config().scene : undefined),
         TANK_SCENES.map(({ id, label }) => ({ value: id, label })),
-        (scene) => tank.start(scene)
+        (scene) => fluids.begin(scene)
       )}
       <p class="dsm-fluids-hint dsm-fluids-about">
         {() =>
           tank.running
             ? about()
-            : "Pick a scene to fill the graph's box, which is a tank a metre wide."
+            : "Pick a scene to fill the graph's box, which is a tank a metre wide, or choose Place a liquid below and pour your own."
         }
       </p>
       <If predicate={() => tank.message !== ""}>

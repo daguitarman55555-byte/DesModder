@@ -48,6 +48,7 @@ export interface Scene {
 }
 
 export type SceneId =
+  | "empty"
   | "dam"
   | "runup"
   | "slosh"
@@ -60,6 +61,15 @@ export type SceneId =
 export const DISC_RADIUS = 0.05;
 
 export const SCENES: readonly Scene[] = [
+  {
+    id: "empty",
+    label: "Empty tank",
+    width: 1.2,
+    height: 0.8,
+    about:
+      "Nothing is in it. Choose a liquid below, and drag in the tank to pour it.",
+    setup: () => {},
+  },
   {
     id: "dam",
     label: "Dam break",

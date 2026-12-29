@@ -446,6 +446,64 @@ testWithPage(
   60000
 );
 
+testWithPage(
+  "Fluids: a liquid is placed without a scene, in a tank that begins empty",
+  async (driver) => {
+    await driver.page.setViewport({ width: 1280, height: 800 });
+    await driver.enablePlugin("fluids");
+    await driver.assertSelectorEventually(BUTTON);
+    await driver.click(BUTTON);
+    await driver.evaluate(() => {
+      DSM.fluids!.water.stop();
+      (DSM.fluids!.water as any).set({ place: undefined });
+    });
+    await driver.click(chip("push"));
+    await driver.click(chip("place"));
+    await driver.click(chip("honey"));
+    await waterReaches(driver, 0.05);
+    expect((await water(driver)).count).toBe(0);
+    const [x, y] = await driver.evaluate(() => {
+      const { place } = DSM.fluids!.water.config;
+      const { left, right, bottom, top } =
+        Calc.graphpaperBounds.mathCoordinates;
+      const box = document
+        .querySelector("#dsm-fluids-water-canvas")!
+        .getBoundingClientRect();
+      const [x, y] = [
+        place!.x + 0.5 * place!.metre,
+        place!.y + 0.4 * place!.metre,
+      ];
+      return [
+        box.left + ((x - left) / (right - left)) * box.width,
+        box.top + ((top - y) / (top - bottom)) * box.height,
+      ];
+    });
+    const { mouse } = driver.page;
+    await mouse.move(x, y);
+    await mouse.down();
+    await mouse.move(x + 60, y, { steps: 10 });
+    await mouse.up();
+    await driver.waitForFunction(
+      () => (DSM.fluids!.water as any).player.shown.to.count > 200
+    );
+    const { time } = await water(driver);
+    await waterReaches(driver, time + 0.5);
+    const after = await water(driver);
+    expect(after.finite).toBe(true);
+    expect(after.message).toBe("");
+    // A scene still begins where one is picked, and that is not empty.
+    await driver.click(chip("rest"));
+    await driver.waitForFunction(
+      () => (DSM.fluids!.water as any).player.shown?.to.count > 5000
+    );
+    await driver.click(chip("push"));
+    await driver.click(".dsm-fluids-stop");
+    await driver.disablePlugin("fluids");
+    await driver.setBlank();
+  },
+  60000
+);
+
 testWithPageAndOpts(
   "Fluids: in 3D a drag places a liquid, and beside the tank it turns the graph",
   { path: "/3d", timeout: 60000 },

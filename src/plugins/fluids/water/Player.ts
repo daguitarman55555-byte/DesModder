@@ -39,8 +39,13 @@ const SURE = 4;
 const QUITE_SURE = 2;
 /** Solved pictures come at most this many sixtieths of a second apart. */
 const WIDEST_GAP = 6;
-/** The part of the solver's time a plan may fill. */
-const BUSY = 0.7;
+/**
+ * The part of the solver's time a plan may fill. Pictures are solved well ahead,
+ * so what counts is what most of them cost, not the worst: planned by the worst
+ * step, the worst rest and the shortest stride at once, it went half as fast as
+ * it could.
+ */
+const BUSY = 0.78;
 /** Costs remembered, and how many a plan needs. */
 const REMEMBERED = 60;
 const ENOUGH = 8;
@@ -219,15 +224,15 @@ export class Player {
     const cost: Costs = {
       step: near(
         this.costs.map((c) => c.step),
-        0.9
+        0.6
       ),
       rest: near(
         this.costs.map((c) => c.rest),
-        0.9
+        0.6
       ),
       longest: near(
         this.costs.map((c) => c.longest),
-        0.1
+        0.3
       ),
     };
     if (this.wanted === "auto") {

@@ -1,4 +1,4 @@
-import { onLattice } from "./lattice";
+import { onCard, onLattice } from "./lattice";
 
 const line = (n: number, from: number, step: number) =>
   Float64Array.from({ length: n }, (_, i) => from + i * step);
@@ -52,4 +52,48 @@ test("a slider's next number is not answered with its last", () => {
 
 test("what is not known here is refused", () => {
   expect(() => onLattice("return BuiltIn.unheard(x);", ["x"], [xs])).toThrow();
+});
+
+/** The card's code run here: it is arithmetic, and reads the same. */
+function carded(source: string) {
+  const { code, tab } = onCard(source, ["x", "y", "z"], [xs, ys, zs])!;
+  const js = code.replace(/(\d)u/g, "$1");
+  // eslint-disable-next-line @typescript-eslint/no-implied-eval, no-new-func
+  const f = new Function(
+    "tab",
+    "g",
+    `const at=(i)=>tab[i],over=(a,b)=>a/b,ln_=Math.log,sqrt_=Math.sqrt,sin_=Math.sin,exp_=Math.exp;return ${js};`
+  );
+  const out: number[] = [];
+  // The solver's second axis is the graph's z.
+  for (let z = 0; z < ys.length; z++)
+    for (let y = 0; y < zs.length; y++)
+      for (let x = 0; x < xs.length; x++) out.push(f(tab, { x, y, z }));
+  return out;
+}
+
+test.each([
+  "return ((((x)**(2))+(((y-(1.5)))**2))+(((z+(BuiltIn.sin((0.7)))))**(2)))-(4);",
+  "return ((0.2)-(((BuiltIn.sin(((3)*x)))*(BuiltIn.cos(((3)*y))))+(BuiltIn.cos((z+(0.3))))));",
+  "return (-(((x*y)/(3))**(3)))+(((-2)*z)*(1e-1));",
+  "return ((z)**(2))-(BuiltIn.log((((x)**(2))+((y)**(2)))));",
+  "return (BuiltIn.sin((x*y)))-z;",
+  "return ((((x)**(2))+((y)**(2)))/(10))-(5)-(z);",
+  "return (BuiltIn.log(((((x)**(2))+((y)**(2)))+((z)**(2)))))-(BuiltIn.sin(((x*y)*z)));",
+])("the card's equation comes to the same: %s", (source) => {
+  const right = plainly(source);
+  carded(source).forEach((got, i) => expect(got).toBeCloseTo(right[i], 4));
+});
+
+test.each(["return ((x>y)?(z):(1));", "return BuiltIn.sign(((x*y)*z));"])(
+  "what the card cannot do for sure is left to the page: %s",
+  (source) => {
+    expect(onCard(source, ["x", "y", "z"], [xs, ys, zs])).toBeUndefined();
+  }
+);
+
+test("another number is another table, not another program", () => {
+  const at = (a: number) =>
+    onCard(`return ((x)**(2))+(z)-(${a});`, ["x", "y", "z"], [xs, ys, zs])!;
+  expect(at(3).code).toBe(at(-0.25).code);
 });

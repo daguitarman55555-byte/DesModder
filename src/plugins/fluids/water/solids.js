@@ -39,6 +39,8 @@ const SHUT = 0.01;
  * half cell where a corner grid cannot tell its sides: at 0.8 it leaked at 5 mm.
  */
 export const WALL_STEP = 0.5;
+/** And a filled shape at least twice as thick, which nothing passes through. */
+const FILL_STEP = 1;
 
 export class Solids {
   constructor(fNumX, fNumY, h) {
@@ -65,6 +67,8 @@ export class Solids {
     /** Counts the shapes' changes, for whoever draws them. */
     this.drawn = 0;
     this.far = { fill: 0, wall: 0 };
+    /** The most a filled shape goes in a step, in cells. */
+    this.stride = WALL_STEP;
     this.speed = field();
     this.hasShape = false;
     this.moving = false;
@@ -129,6 +133,8 @@ export class Solids {
     }
     this.to = to;
     this.over = Math.max(over, SMOOTH);
+    const thick = shapes.fills.every((p) => thickness(p) > 2 * FILL_STEP * h);
+    this.stride = thick ? FILL_STEP : WALL_STEP;
     this.shapes = shapes;
     const apart = Math.max(this.far.fill, this.far.wall);
     this.morph =
@@ -166,13 +172,23 @@ export class Solids {
     return Math.max((1 - this.gone) * this.over, 1e-5);
   }
 
-  /** How fast they go, metres a second. */
+  /**
+   * How fast they go, metres a second, for the longest step: as fast as a wall
+   * that has to be watched as closely.
+   */
   get pace() {
     if (this.gone >= 1) return 0;
-    return Math.min(
-      Math.max(this.far.fill, this.far.wall) / this.over,
-      FASTEST
-    );
+    const { most, way } = this;
+    return Math.min(most / this.over, (FASTEST * most) / way);
+  }
+  /** The furthest anything still goes, metres. */
+  get way() {
+    return Math.max(this.far.fill, this.far.wall, 1e-9);
+  }
+  /** The same, as far as a wall that takes as many steps. */
+  get most() {
+    const { fill, wall } = this.far;
+    return Math.max((fill * WALL_STEP) / this.stride, wall, 1e-9);
   }
 
   /** The number of the shapes now, and between two on the way from one. */
@@ -218,44 +234,31 @@ export class Solids {
 
   /** Takes the shapes a step nearer to where they are going. */
   advance(dt) {
-    const { h, shape, speed, from, to, now, far } = this;
+    const { h, shape, speed, from, to, now, far, way } = this;
     this.moving = this.gone < 1;
-    const way = Math.max(far.fill, far.wall, 1e-9);
     // Less than a wall's half a step (nextDt sees to it that this is enough),
     // or it passes over particles.
-    const step = Math.min(WALL_STEP * h, FASTEST * dt) / way;
+    const step = Math.min((WALL_STEP * h) / this.most, (FASTEST * dt) / way);
     this.gone = Math.min(1, this.gone + Math.min(dt / this.over, step));
     if (this.gone > 1 - 1e-6) this.gone = 1;
-    const { gone, still } = this;
+    const { gone } = this;
     const near = NEAR * h;
     let least = Infinity;
     let thin = 0;
-    let a0 = to.fill;
-    let b0 = to.wall;
+    let a = from;
+    let b = to;
     let mix = gone;
-    if (this.morph && gone < 1) {
-      const moved = rasterize(
-        { ...this.morph.at(gone), seen: this.shapes.seen },
-        this
-      );
-      a0 = moved.fill;
-      b0 = moved.wall;
-      if (still)
-        for (let c = 0; c < a0.length; c++) {
-          a0[c] = Math.min(a0[c], still.fill[c]);
-          b0[c] = Math.min(b0[c], still.wall[c]);
-        }
-      mix = 1;
-    } else if (far.wall < WHOLE * h)
+    if (this.morph && gone < 1) ({ a, b, mix } = this.between(way));
+    else if (far.wall < WHOLE * h)
       // Half way between two places a thin wall is in neither: what the two
       // leave of it there is made up for.
       thin = Math.min(gone, 1 - gone) * far.wall;
     for (let c = 0; c < shape.length; c++) {
-      const a = from.fill[c] + mix * (a0[c] - from.fill[c]);
-      const b = from.wall[c] + mix * (b0[c] - from.wall[c]) - thin;
-      now.fill[c] = a;
-      now.wall[c] = b;
-      const d = Math.min(a, b);
+      const fill = a.fill[c] + mix * (b.fill[c] - a.fill[c]);
+      const wall = a.wall[c] + mix * (b.wall[c] - a.wall[c]) - thin;
+      now.fill[c] = fill;
+      now.wall[c] = wall;
+      const d = Math.min(fill, wall);
       // What was not there before did not come from anywhere: it has no speed.
       const came = this.morph || from.fill[c] < near || from.wall[c] < near;
       speed[c] = came ? (shape[c] - d) / dt : 0;
@@ -264,6 +267,39 @@ export class Solids {
     }
     this.hasShape = least < 0;
     this.drawn++;
+  }
+
+  /**
+   * The distances just before and after where a morph is now. Its outlines are
+   * drawn only a cell of travel apart: between two so near, their distances
+   * half mixed have their edge where the outline has, walls' too, being a cell
+   * to either side. Drawn at every step it was most of what a step cost.
+   */
+  between(way) {
+    const { from, to, gone, morph, still, h } = this;
+    const count = Math.ceil(way / h - 1e-6);
+    const at = (k) => {
+      if (k === 0) return from;
+      if (k >= count) return to;
+      const seen = this.shapes.seen;
+      const drawn = rasterize({ ...morph.at(k / count), seen }, this);
+      if (still)
+        for (let c = 0; c < drawn.fill.length; c++) {
+          drawn.fill[c] = Math.min(drawn.fill[c], still.fill[c]);
+          drawn.wall[c] = Math.min(drawn.wall[c], still.wall[c]);
+        }
+      return drawn;
+    };
+    const k = Math.min(count - 1, Math.floor(gone * count));
+    const had = this.stage?.morph === morph ? this.stage : undefined;
+    if (had?.k !== k)
+      this.stage = {
+        morph,
+        k,
+        a: had?.k === k - 1 ? had.b : at(k),
+        b: at(k + 1),
+      };
+    return { ...this.stage, mix: gone * count - k };
   }
 
   compose(disc) {
@@ -435,6 +471,20 @@ function ends(p) {
     else next[k] = first;
   }
   return next;
+}
+
+/** Twice the area over the rim: a strip's thickness, and a disc's radius. */
+function thickness(p) {
+  const next = ends(p);
+  let area = 0;
+  let rim = 0;
+  for (let k = 0; k < next.length; k++) {
+    const l = next[k];
+    if (l < 0) continue;
+    area += p[2 * k] * p[2 * l + 1] - p[2 * l] * p[2 * k + 1];
+    rim += Math.hypot(p[2 * l] - p[2 * k], p[2 * l + 1] - p[2 * k + 1]);
+  }
+  return rim > 0 ? Math.abs(area) / rim : 0;
 }
 
 /** Which points of a fine grid lie in any of some closed outlines. */

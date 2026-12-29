@@ -12,6 +12,7 @@ import {
 } from "./liquids";
 import { TankSession } from "./tank/TankSession";
 import { WaterSession } from "./water/WaterSession";
+import type { SceneId } from "./water/scenes";
 
 interface Settings {
   /** The water's scene, detail, speed and place, as JSON; empty: the defaults. */
@@ -144,7 +145,21 @@ export default class Fluids extends PluginController<Settings> {
     );
     this.current?.pour();
     this.deep?.pour();
+    // To place one there must be a tank, and it need not be a scene's.
+    if (changes.drag === "place" || changes.placed !== undefined) {
+      const session = this.cc.is3dProduct() ? this.tank : this.water;
+      if (!session.running) session.start("empty");
+    }
     this.util.tick();
+  }
+  /** Begins a scene. An empty tank is there to place something in. */
+  begin(scene: string) {
+    if (scene === "empty" && !this.placing) {
+      const session = this.cc.is3dProduct() ? this.tank : this.water;
+      if (session.running) session.stop();
+      this.setLiquids({ drag: "place" });
+    } else if (this.cc.is3dProduct()) this.tank.start(scene);
+    else this.water.start(scene as SceneId);
   }
   /** What dragging in the tank places; nothing where it pushes. */
   get placing() {
@@ -221,12 +236,14 @@ export default class Fluids extends PluginController<Settings> {
 
   attachPanel(element: HTMLElement) {
     this.panel = element;
+    if (this.tab === "water") this.water.warm();
     window.addEventListener("pointerdown", this.onPress, true);
     element.closest(".dsm-pillbox-popover")?.classList.add(POPOVER);
   }
   detachPanel() {
     this.panel?.closest(`.${POPOVER}`)?.classList.remove(POPOVER);
     this.panel = undefined;
+    this.current?.cool();
     window.removeEventListener("pointerdown", this.onPress, true);
   }
 

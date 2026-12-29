@@ -86,6 +86,12 @@ test("a restriction cuts the solid off, and one not known is refused", () => {
   expect(at(2.5, 0, -2.5)).toBeLessThan(0);
   expect(at(-1.25, 0, -2.5)).toBeCloseTo(0.125, 5);
   expect(restriction("return dcg_unheard(x);")).toBeUndefined();
+  const either = restriction(
+    "return (((dcg_ln(x))<(2.0))||(((max(x,y))<=(dcg_oddpow(y,(3.0))))));"
+  );
+  expect(either).toBe(
+    "return (Math.min((((BuiltIn.log(x)))-((2))),(((Math.max(x,y)))-(((y)**(3))))));"
+  );
 });
 
 test("a parametric surface stands as a plate", () => {

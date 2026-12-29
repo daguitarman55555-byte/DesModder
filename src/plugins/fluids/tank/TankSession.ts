@@ -22,11 +22,16 @@ import { WaterLook, WATER } from "./look";
 import { Water3D } from "./solver";
 import {
   addSolid,
+  plateOf,
+  type Plate,
+  equationOf,
+  isNothing,
   isSheet,
   loneLevel,
   sameSolid,
   SURFACES,
   type Branch3D,
+  type Equation,
   type Place3D,
   type Sheet,
 } from "./surfaces";
@@ -53,6 +58,8 @@ const SLOWEST = 0.05;
 const STILL_MOVING = 150;
 const READOUT = 250;
 const NOTHING = new Float32Array(0);
+/** As many parametric surfaces as the graphics card is given at once. */
+const MOST_PLATES = 8;
 /** How wide the brush is that places a liquid, metres. */
 const BRUSH = 0.07;
 /** The most points of a stroke the solver takes at once. */
@@ -77,6 +84,14 @@ export interface TankScene {
 }
 
 export const TANK_SCENES: readonly TankScene[] = [
+  {
+    id: "empty",
+    label: "Empty tank",
+    about:
+      "Nothing is in it. Choose a liquid below, and drag in the tank to pour it.",
+    where: () => false,
+    amount: 0,
+  },
   {
     id: "still",
     label: "Still water",
@@ -160,6 +175,8 @@ interface Shape {
   values?: Float32Array;
   level?: Float32Array;
   sheets?: Sheet[];
+  equations?: Equation[];
+  plates?: Plate[];
 }
 
 interface Tank {
@@ -334,7 +351,7 @@ export class TankSession {
       device.destroy();
       return;
     }
-    if (water.count === 0) {
+    if (water.count === 0 && this.config.scene !== "empty") {
       device.destroy();
       throw new Error("Solids fill the whole tank, and leave no room for it.");
     }
@@ -343,7 +360,7 @@ export class TankSession {
     const look = new WaterLook(device, water, format, true);
     this.tank = { device, water, look, solid, place };
     this.starting = false;
-    this.contents.fill(this.host.liquid());
+    this.contents.begin(this.host, this.config.scene === "empty");
     this.refill();
     this.camera = readCamera3D(grapher);
     this.fresh = true;
@@ -451,9 +468,7 @@ export class TankSession {
   pour() {
     const { tank, host, contents } = this;
     if (!tank) return;
-    const liquid = host.liquid();
-    if (liquid.id !== contents.list[0]?.id) {
-      contents.fill(liquid);
+    if (contents.fill(host.liquid())) {
       tank.water.repaint();
       this.stroke = undefined;
     }
@@ -651,13 +666,32 @@ export class TankSession {
       whole || this.seen.filter(isSheet).length > DrawnSolid.MOST_SHEETS
         ? undefined
         : [];
-    const level = sheets && loneLevel(this.seen, place, { nodes, cell });
+    const equations: Equation[] = [];
+    const plates: Plate[] = [];
+    // Those the card can do by itself, and what is left for here.
+    const left = this.seen.filter((branch) => {
+      if (isSheet(branch)) return true;
+      const plate =
+        solid.plates && !whole && plateOf(branch, place, { nodes, cell });
+      if (plate && plates.length < MOST_PLATES) {
+        plates.push(plate);
+        return false;
+      }
+      const equation = equationOf(branch, place, { nodes, cell });
+      if (!equation || !solid.knows(equation) || whole) return true;
+      return equations.push(equation) > DrawnSolid.MOST_EQUATIONS;
+    });
+    equations.splice(DrawnSolid.MOST_EQUATIONS);
+    const level =
+      sheets && equations.length + plates.length === 0
+        ? loneLevel(left, place, { nodes, cell })
+        : undefined;
     const values =
-      (level ?? (sheets && this.seen.every(isSheet)))
+      (level ?? (sheets && left.every(isNothing)))
         ? undefined
         : new Float32Array(nodes[0] * nodes[1] * nodes[2]).fill(0.25);
     let missed = 0;
-    for (const branch of this.seen)
+    for (const branch of left)
       if (
         !(level && !isSheet(branch)) &&
         !addSolid(
@@ -673,7 +707,7 @@ export class TankSession {
       missed > 0
         ? "One of the surfaces cannot be read, and the water goes through it."
         : "";
-    return { values, level, sheets };
+    return { values, level, sheets, equations, plates };
   }
 
   // ---- a frame -------------------------------------------------------------
