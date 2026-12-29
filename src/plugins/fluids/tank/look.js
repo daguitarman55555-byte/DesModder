@@ -532,6 +532,32 @@ export const WATER = {
 };
 
 export class WaterLook {
+  /**
+   * Has what draws several liquids compiled beside the graph's own drawing,
+   * which it held up for half a second. The browser gives the same programs
+   * back when the look is made, for as long as these are kept.
+   */
+  static async prepare(device, water, format, over) {
+    const soon = [];
+    const later = {
+      createComputePipeline: (d) =>
+        soon.push(device.createComputePipelineAsync(d)),
+      createRenderPipeline: (d) =>
+        soon.push(device.createRenderPipelineAsync(d)),
+    };
+    const stand = new Proxy(device, {
+      get(of, name) {
+        const it = later[name] ?? of[name];
+        return typeof it === "function" && !later[name] ? it.bind(of) : it;
+      },
+    });
+    const { size, cell, solid, fine } = water;
+    const like = { size, cell, solid, fine, shares: fine, mixed: true };
+    new WaterLook(stand, like, format, over).destroy();
+    const made = await Promise.all(soon);
+    return made;
+  }
+
   /** `over`: laid over a graph, whose picture is then this.picture. */
   constructor(device, water, format, over) {
     Object.assign(this, { device, water, format, over });

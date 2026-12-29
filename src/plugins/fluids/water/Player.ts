@@ -8,7 +8,17 @@
 import type { FromSolver, Key } from "./messages";
 
 /** Playback speeds Auto chooses from. */
-export const SPEEDS = [1, 1 / 2, 1 / 4, 1 / 8, 1 / 16, 1 / 32, 1 / 64] as const;
+export const SPEEDS = [
+  1,
+  3 / 4,
+  1 / 2,
+  3 / 8,
+  1 / 4,
+  1 / 8,
+  1 / 16,
+  1 / 32,
+  1 / 64,
+] as const;
 /**
  * How long the solved pictures ahead must last, in seconds. A solver that is
  * fast enough still answers late now and then, by 50 to 130 ms on a busy

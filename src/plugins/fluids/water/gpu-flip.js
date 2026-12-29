@@ -156,6 +156,35 @@ float mass(ivec2 c, float pull) { return float(pull > 0.); }
 `;
 
 // ------------------------------------------------------------ programs
+/**
+ * A whole red-black sweep in one draw: a cell of the second colour works its
+ * neighbours of the first out itself. The same sums as in two draws, and it is
+ * the draws that take time here, not the sums.
+ */
+const sweep = (more, q, chan, omega) => `${COMMON}${CELL}
+uniform sampler2D qT, rhsT;
+uniform int parity;
+${more}
+out vec4 o;
+float was(ivec2 c) { return typeAt(c) == FLUID ? ${q} : 0.; }
+float first(ivec2 c) {
+  if (typeAt(c) != FLUID) return 0.;
+  float ss = diagOf(c);
+  if (ss == 0.) return 0.;
+  float q = was(c);
+  float gs = (texelFetch(rhsT, c, 0)[${chan}] + SHARED(was, c)) / ss;
+  return q + ${omega} * (gs - q);
+}
+void main() {
+  ivec2 c = ivec2(gl_FragCoord.xy);
+  if (((c.x + c.y) & 1) == parity) { o = vec4(first(c)); return; }
+  float ss = diagOf(c);
+  if (typeAt(c) != FLUID || ss == 0.) { o = vec4(0.); return; }
+  float q = was(c);
+  float gs = (texelFetch(rhsT, c, 0)[${chan}] + SHARED(first, c)) / ss;
+  o = vec4(q + ${omega} * (gs - q));
+}`;
+
 const PROGRAMS = {
   // Particle to grid: one 3x3 point per particle, additive. Outputs the
   // weighted u and its weight, the same for v, and density with occupancy.
@@ -444,22 +473,12 @@ void main() {
 
   // One half-sweep of red-black SOR on A q = b, A as in projectPcg.
   sor: {
-    fs: `${COMMON}${CELL}
-uniform sampler2D qT, rhsT;
-uniform int parity, chan;
-uniform float omega, qScale;
-out vec4 o;
-float nb(ivec2 c) { return typeAt(c) == FLUID ? texelFetch(qT, c, 0).r * qScale : 0.; }
-void main() {
-  ivec2 c = ivec2(gl_FragCoord.xy);
-  float q = texelFetch(qT, c, 0).r * qScale;
-  float ss = diagOf(c);
-  if (typeAt(c) != FLUID || ss == 0.) { o = vec4(0.); return; }
-  if (((c.x + c.y) & 1) != parity) { o = vec4(q); return; }
-  float b = texelFetch(rhsT, c, 0)[chan];
-  float gs = (b + SHARED(nb, c)) / ss;
-  o = vec4(q + omega * (gs - q));
-}`,
+    fs: sweep(
+      "uniform int chan;\nuniform float omega, qScale;",
+      "texelFetch(qT, c, 0).r * qScale",
+      "chan",
+      "omega"
+    ),
   },
 
   // Conjugate gradient, as projectPcg but every scalar a 1x1 texture.
@@ -528,7 +547,7 @@ void main() {
 }`,
   },
 
-  // Sum over 8x8 blocks: of X.r Y.r (mode 0), X.g (1), X.r (2) or X.b (3).
+  // Sum over 16x16 blocks: of X.r Y.r (mode 0), X.g (1), X.r (2) or X.b (3).
   sum: {
     fs: `${COMMON}
 uniform sampler2D X, Y;
@@ -536,10 +555,10 @@ uniform ivec2 size;
 uniform int mode;
 out vec4 o;
 void main() {
-  ivec2 b = ivec2(gl_FragCoord.xy) * 8;
+  ivec2 b = ivec2(gl_FragCoord.xy) * 16;
   float s = 0.;
-  for (int i = 0; i < 8; i++)
-    for (int j = 0; j < 8; j++) {
+  for (int i = 0; i < 16; i++)
+    for (int j = 0; j < 16; j++) {
       ivec2 c = b + ivec2(i, j);
       if (c.x >= size.x || c.y >= size.y) continue;
       vec4 t = texelFetch(X, c, 0);
@@ -624,22 +643,12 @@ void main() {
   // level. A liquid neighbour always has a non-solid side (this cell), so
   // it takes the correction too.
   prolongSor: {
-    fs: `${COMMON}${CELL}
-uniform sampler2D qT, qC, rhsT;
-uniform int parity;
-out vec4 o;
-float nq(ivec2 c) {
-  return typeAt(c) == FLUID ? texelFetch(qT, c, 0).r + texelFetch(qC, c / 2, 0).r : 0.;
-}
-void main() {
-  ivec2 c = ivec2(gl_FragCoord.xy);
-  float ss = diagOf(c);
-  if (typeAt(c) != FLUID || ss == 0.) { o = vec4(0.); return; }
-  float q = nq(c);
-  if (((c.x + c.y) & 1) != parity) { o = vec4(q); return; }
-  float b = texelFetch(rhsT, c, 0).r;
-  o = vec4((b + SHARED(nq, c)) / ss);
-}`,
+    fs: sweep(
+      "uniform sampler2D qC;",
+      "texelFetch(qT, c, 0).r + texelFetch(qC, c / 2, 0).r",
+      "0",
+      "1."
+    ),
   },
 
   // Largest |b - A q| and |b| over the liquid, for checking convergence.
@@ -1220,6 +1229,7 @@ void main() {
 };
 
 // ------------------------------------------------------------ context
+let practised = false;
 let shared = null;
 
 function context() {
@@ -1284,7 +1294,7 @@ function program(ctx, name, shapes, mixed) {
       type: info.type,
     };
   }
-  return (ctx.programs[key] = { p, uniforms });
+  return (ctx.programs[key] = { p, uniforms: Object.entries(uniforms) });
 }
 
 export class GpuFlip {
@@ -1298,10 +1308,35 @@ export class GpuFlip {
 
   /** Has what several liquids need compiled, before the first is poured. */
   static ready() {
-    if (!GpuFlip.available()) return;
+    if (!GpuFlip.available() || practised) return;
+    practised = true;
     const ctx = context();
-    for (const name in PROGRAMS) begin(ctx, name, true, true);
-    ctx.gl.flush();
+    const { gl } = ctx;
+    const all = Object.keys(PROGRAMS).map((n) => begin(ctx, n, true, true));
+    gl.flush();
+    const { COMPLETION_STATUS_KHR: DONE } =
+      gl.getExtension("KHR_parallel_shader_compile") ?? {};
+    // Asked too early, it waits for them all. Then the card has more to make at
+    // the first step, so one is taken where nobody sees it.
+    const wait = () => {
+      if (DONE && all.some((p) => !gl.getProgramParameter(p, DONE)))
+        return void setTimeout(wait, 30);
+      const h = 0.02;
+      const tank = new GpuFlip({
+        width: 0.4,
+        height: 0.4,
+        h,
+        maxParticles: 999,
+      });
+      tank.fill(h, h, 0.2, 0.2);
+      const plain = { density: 1000, viscosity: 1e-6 };
+      tank.setLiquids([plain, { ...plain, viscosity: 0.01, apart: true }]);
+      const options = { viscosity: 0.01, gx: 0, gy: -9.81 };
+      for (let k = 0; k < 4; k++) tank.step(1e-3, options);
+      tank.finish();
+      tank.dispose();
+    };
+    wait();
   }
 
   constructor({ width, height, h, maxParticles, density = 1000 }) {
@@ -1415,8 +1450,8 @@ export class GpuFlip {
     };
     this.gridChain = [];
     for (let w = nx, hh = ny; w > 1 || hh > 1; ) {
-      w = Math.ceil(w / 8);
-      hh = Math.ceil(hh / 8);
+      w = Math.ceil(w / 16);
+      hh = Math.ceil(hh / 16);
       this.gridChain.push(tex(w, hh, R32F));
     }
     this.chain = [];
@@ -1490,15 +1525,26 @@ export class GpuFlip {
       ...uniforms,
     };
     let unit = 0;
-    for (const [name2, u] of Object.entries(prog.uniforms)) {
+    for (const [name2, u] of prog.uniforms) {
       const val = all[name2];
       if (val === undefined) throw new Error(`${name}: no ${name2}`);
+      if (u.type === gl.SAMPLER_2D) {
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, val);
+        if (u.is !== unit) gl.uniform1i(u.loc, (u.is = unit));
+        unit++;
+        continue;
+      }
+      // A program keeps what it was told.
+      const { is } = u;
+      if (
+        typeof val === "number"
+          ? is === val
+          : is && is.every((x, i) => x === val[i])
+      )
+        continue;
+      u.is = typeof val === "number" ? val : [...val];
       switch (u.type) {
-        case gl.SAMPLER_2D:
-          gl.activeTexture(gl.TEXTURE0 + unit);
-          gl.bindTexture(gl.TEXTURE_2D, val);
-          gl.uniform1i(u.loc, unit++);
-          break;
         case gl.FLOAT:
           gl.uniform1f(u.loc, val);
           break;
@@ -1675,21 +1721,22 @@ export class GpuFlip {
       }
       m.pos = pos;
       m.vel = vel;
-    } else if (key === "grid") {
+    } else if (key === "cells") {
       const nx = this.fNumX;
       const ny = this.fNumY;
       const cell = this.read(this.cell, ny);
+      m.cellType = m.cellType || new Int32Array(this.fNumCells);
+      for (let i = 0; i < nx; i++)
+        for (let j = 0; j < ny; j++)
+          m.cellType[i * ny + j] = cell[4 * (j * nx + i)];
+    } else if (key === "grid") {
+      const nx = this.fNumX;
+      const ny = this.fNumY;
       const q = this.read(this.q.a, ny);
-      const N = this.fNumCells;
-      m.cellType = m.cellType || new Int32Array(N);
-      m.p = m.p || new Float32Array(N);
+      m.p = m.p || new Float32Array(this.fNumCells);
       const cp = (this.density * this.h) / (this.dtPrev.main || 1 / 60);
       for (let i = 0; i < nx; i++)
-        for (let j = 0; j < ny; j++) {
-          const t = (j * nx + i) * 4;
-          m.cellType[i * ny + j] = cell[t];
-          m.p[i * ny + j] = cp * q[t];
-        }
+        for (let j = 0; j < ny; j++) m.p[i * ny + j] = cp * q[4 * (j * nx + i)];
     } else if (key === "density") {
       // From the particles as they are now, as updateParticleDensity.
       this.scatter();
@@ -1718,7 +1765,7 @@ export class GpuFlip {
     return this.mirror.density;
   }
   get cellType() {
-    this.sync("grid");
+    this.sync("cells");
     return this.mirror.cellType;
   }
   get p() {
@@ -1809,26 +1856,24 @@ export class GpuFlip {
 
   /** Red-black sweeps on one multigrid level; `scale` multiplies q first. */
   smooth(lv, pair, chan, iters, scale = 1, order = 0, omega = 1) {
-    for (let k = 0; k < iters; k++)
-      for (let half = 0; half < 2; half++) {
-        const parity = half ^ order;
-        this.run(
-          "sor",
-          {
-            N: lv.N,
-            faceT: lv.face,
-            qT: pair.a,
-            cellT: lv.type,
-            rhsT: lv.rhs,
-            parity,
-            chan,
-            omega,
-            qScale: k === 0 && half === 0 ? scale : 1,
-          },
-          [pair.b]
-        );
-        pair.swap();
-      }
+    for (let k = 0; k < iters; k++) {
+      this.run(
+        "sor",
+        {
+          N: lv.N,
+          faceT: lv.face,
+          qT: pair.a,
+          cellT: lv.type,
+          rhsT: lv.rhs,
+          parity: order,
+          chan,
+          omega,
+          qScale: k === 0 ? scale : 1,
+        },
+        [pair.b]
+      );
+      pair.swap();
+    }
   }
 
   /**
@@ -1869,7 +1914,7 @@ export class GpuFlip {
     this.smooth(lvs[last], qs[last], 0, 2, 1, 1);
     for (let l = last - 1; l >= 0; l--) {
       const lv = lvs[l];
-      // Black-red on the way up: prolong with the black half, then red.
+      // Black-red on the way up.
       this.run(
         "prolongSor",
         {
@@ -1880,22 +1925,6 @@ export class GpuFlip {
           cellT: lv.type,
           rhsT: lv.rhs,
           parity: 1,
-        },
-        [qs[l].b]
-      );
-      qs[l].swap();
-      this.run(
-        "sor",
-        {
-          N: lv.N,
-          faceT: lv.face,
-          qT: qs[l].a,
-          cellT: lv.type,
-          rhsT: lv.rhs,
-          parity: 0,
-          chan: 0,
-          omega: 1,
-          qScale: 1,
         },
         [qs[l].b]
       );

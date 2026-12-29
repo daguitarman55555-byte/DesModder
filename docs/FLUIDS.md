@@ -177,9 +177,40 @@ they part again as drops 3 mm wide would. This runs on the graphics card only.
 | In 3D: poured, over the brush's own volume          | 1.001                      |
 
 Run `node docs/mockups/water-3d/check.mjs layers pour` for those in 3D. Several
-liquids cost more than one: at Normal, water with oil and lava ran at three
-quarters of real time, with mercury and milk in real time; at Fine, water with
-honey at 0.28.
+liquids cost more than one: at Normal, water with oil and lava runs at about
+0.85 of real time, with mercury in real time.
+
+### No stutter
+
+On an RTX 5080 with nothing else running, frames later than 25 ms while two or
+three liquids were poured and splashed: none in 2D and none in 3D, where there
+were up to 22 and one of 450 ms. What it took:
+
+- What a second liquid needs is compiled in the background when Place is
+  chosen, and used once where nobody sees it.
+- In 2D the time went into asking the graphics card, 5 µs for each of 329 draws
+  a step, not into its work. A red-black sweep is one draw now, with the same
+  sums: 217 draws, 1.08 ms for 1.41.
+- The clock took the wait for the card's answer, as long after one step as
+  after ten, for part of every step, and chose half speed where whole would do.
+- In 3D thickness is solved only near liquid thick enough to show it: 4.8 ms a
+  step for 7.2 with lava in the water.
+- Where the card falls behind in 3D the water slows by 3% a picture until it
+  keeps up. Before, steps were saved up for the next picture, which made that
+  one later still.
+
+### Surfaces that move
+
+What a playing slider costs the page a picture, in 3D at Normal, borrowed from
+Faster Math's way with lists (`tank/lattice.ts`): the function is compiled once
+and given the slider's number, and what follows one axis alone, or one axis and
+a sum's term, is worked out once and looked up. The answers are Desmos's to the
+last digit.
+
+| Surface                          | Was    | Is     |
+| -------------------------------- | ------ | ------ |
+| z = a sum of 40 terms in x and y | 5.2 ms | 0.2 ms |
+| x² + y² + (z + 2)² = 1 + a       | 8.2 ms | 1.2 ms |
 
 ## In 3D
 

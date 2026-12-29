@@ -23,7 +23,12 @@ import { SCENES, sceneOf } from "../water/scenes";
 import type { Detail } from "../water/WaterSession";
 import "./FluidsPanel.less";
 
-const SPEED_NAMES = ["Real time", "1/2", "1/4", "1/8", "1/16", "1/32", "1/64"];
+/** 3/4 and so on; the first is as fast as real water. */
+const speedName = (speed: number) => {
+  if (speed === 1) return "Real time";
+  const under = [2, 4, 8, 16, 32, 64].find((n) => (speed * n) % 1 === 0)!;
+  return `${speed * under}/${under}`;
+};
 const DETAILS: readonly { value: Detail; label: string }[] = [
   { value: "normal", label: "Normal" },
   { value: "fine", label: "Fine" },
@@ -169,9 +174,9 @@ function waterTab(fluids: Fluids) {
         () => String(config().speed),
         [
           { value: "auto", label: "Auto" },
-          ...SPEEDS.map((speed, i) => ({
+          ...SPEEDS.map((speed) => ({
             value: String(speed),
-            label: SPEED_NAMES[i],
+            label: speedName(speed),
           })),
         ],
         (speed) => water.setSpeed(speed === "auto" ? speed : Number(speed))
@@ -265,9 +270,9 @@ function tankTab(fluids: Fluids) {
       {chips(
         "Speed",
         () => String(config().speed),
-        TANK_SPEEDS.map((speed, i) => ({
+        TANK_SPEEDS.map((speed) => ({
           value: String(speed),
-          label: SPEED_NAMES[i],
+          label: speedName(speed),
         })),
         (speed) => tank.setSpeed(Number(speed))
       )}

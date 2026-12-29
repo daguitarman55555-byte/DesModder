@@ -20,6 +20,9 @@ import { SURFACE } from "./equation.js";
 /** The most liquids at once, and the most points of a stroke that pours one. */
 export const KINDS = 8;
 const POINTS = 8;
+/** Spreading less than this, in cells squared a step, a liquid rubs less than
+ * the grid itself does. */
+const THIN = 3e-4;
 /** Numbers a node has in `acc`: with several liquids, what a cell holds too. */
 export const STRIDE = { plain: 7, mixed: 16 };
 /** Liquids that do not mix part in drops this wide, metres. */
@@ -354,11 +357,12 @@ override ROUND: u32 = 1u;
   atomicStore(&acc[STRIDE * i + 3u], bitcast<i32>(pres[i]));
   pres[i] = 0.0;
   old[i].w = 0.0;
-  // Whether any liquid is about: where there is none, there is nothing to do.
+  // Whether any liquid is about that is thick enough to matter: beside lava
+  // most of a tank of water has nothing to do here.
   var near = 0.0;
   for (var k = 0; k < 27; k++) {
     let q = c + vec3<i32>(k % 3, (k / 3) % 3, k / 9) - 1;
-    if (within(q)) { near = max(near, cell[id(q)].z); }
+    if (within(q)) { let m = id(q); if (!MIXED || viscous(m) > ${THIN} * heavy(m)) { near = max(near, cell[m].z); } }
   }
   cell[i].w = near;
   if (within(c)) { old[i].w = max(cell[i].z, f32(solid((vec3<f32>(c) + 0.5) * u.h, 0.0).w < 0.0)); }
@@ -989,8 +993,7 @@ export class Water3D {
   }
   spreads(viscosity) {
     const thick = (viscosity * this.dt) / this.cell ** 2;
-    // Thinner than this the grid itself rubs more than the liquid does.
-    return thick > 3e-4 ? thick : 0;
+    return thick > THIN ? thick : 0;
   }
 
   /** The most particles there may be. */

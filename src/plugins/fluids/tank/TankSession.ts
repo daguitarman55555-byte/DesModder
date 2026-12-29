@@ -23,6 +23,7 @@ import { Water3D } from "./solver";
 import {
   addSolid,
   isSheet,
+  loneLevel,
   sameSolid,
   SURFACES,
   type Branch3D,
@@ -34,10 +35,20 @@ const CANVAS_ID = "dsm-fluids-tank-canvas";
 const HOOK = "dsm-fluids-tank";
 /** Cells along each side of the tank, which is a metre. */
 const CELLS = { normal: 64, fine: 96 } as const;
-/** The longest step, seconds. */
+/** The longest step, seconds, or a little more: frames are not quite even. */
 const STEP = 1 / 240;
-/** The most water solved for one picture, seconds. */
-const MOST = 0.05;
+/** The most water solved for one picture, seconds, and where Desmos takes long
+ * over each picture of a surface that moves. */
+const MOST = 1 / 30;
+const MOST_MOVING = 0.12;
+/**
+ * Where the graphics card falls behind, water slows a little at every picture
+ * till it keeps up, and then slowly comes back. Steps saved up for the next
+ * picture made that one later still, till there were 15 a second.
+ */
+const EASES = 0.97;
+const RECOVERS = 1.002;
+const SLOWEST = 0.05;
 /** A shape counts as moving for this long after it last did, milliseconds. */
 const STILL_MOVING = 150;
 const READOUT = 250;
@@ -147,6 +158,7 @@ export interface TankHost {
 type Point = [number, number, number];
 interface Shape {
   values?: Float32Array;
+  level?: Float32Array;
   sheets?: Sheet[];
 }
 
@@ -154,6 +166,8 @@ interface Tank {
   device: any;
   water: any;
   look: any;
+  /** What several liquids need, once it was asked for. */
+  ready?: Promise<unknown>;
   solid: DrawnSolid;
   place: Place3D;
 }
@@ -209,6 +223,8 @@ export class TankSession {
   private frame?: number;
   private before = 0;
   private owed = 0;
+  /** The part of its speed the graphics card can keep up with. */
+  private able = 1;
   private waiting = 0;
   private movedAt = -Infinity;
   private toldAt = 0;
@@ -347,6 +363,7 @@ export class TankSession {
     this.playing = true;
     this.pace = 1;
     this.owed = 0;
+    this.able = 1;
     this.before = 0;
     this.waiting = 0;
     this.movedAt = -Infinity;
@@ -469,8 +486,13 @@ export class TankSession {
   }
   /** The solver for several liquids is made as soon as one may be placed. */
   private ready() {
-    if (this.tank && this.host.placing())
-      this.tank.water.prepare().catch(() => {});
+    const { tank } = this;
+    if (!tank || !this.host.placing()) return;
+    const { device, water, look } = tank;
+    tank.ready ??= Promise.all([
+      water.prepare(),
+      WaterLook.prepare(device, water, look.format, true),
+    ]).catch(() => {});
   }
 
   // ---- the pointer ---------------------------------------------------------
@@ -576,7 +598,8 @@ export class TankSession {
     this.pouring = true;
     try {
       const { water } = tank;
-      if (this.contents.list.length > 1) await water.prepare();
+      if (this.contents.list.length > 1)
+        await Promise.all([water.prepare(), tank.ready]);
       if (this.tank !== tank || this.stroke !== stroke) return;
       if (water.liquids.length !== this.contents.list.length) this.refill();
       const { line } = stroke;
@@ -628,13 +651,15 @@ export class TankSession {
       whole || this.seen.filter(isSheet).length > DrawnSolid.MOST_SHEETS
         ? undefined
         : [];
+    const level = sheets && loneLevel(this.seen, place, { nodes, cell });
     const values =
-      sheets && this.seen.every(isSheet)
+      (level ?? (sheets && this.seen.every(isSheet)))
         ? undefined
         : new Float32Array(nodes[0] * nodes[1] * nodes[2]).fill(0.25);
     let missed = 0;
     for (const branch of this.seen)
       if (
+        !(level && !isSheet(branch)) &&
         !addSolid(
           values ?? NOTHING,
           branch,
@@ -648,7 +673,7 @@ export class TankSession {
       missed > 0
         ? "One of the surfaces cannot be read, and the water goes through it."
         : "";
-    return { values, sheets };
+    return { values, level, sheets };
   }
 
   // ---- a frame -------------------------------------------------------------
@@ -686,11 +711,20 @@ export class TankSession {
         if (moves) this.movedAt = now;
       }
     }
+    this.able =
+      this.waiting > 2
+        ? Math.max(SLOWEST, this.able * EASES)
+        : Math.min(1, this.able * RECOVERS);
+    const moving = moves || now - this.movedAt < STILL_MOVING;
     if (this.playing)
-      this.owed = Math.min(this.owed + passed * this.config.speed, MOST);
+      this.owed = Math.min(
+        this.owed + passed * this.config.speed * this.able,
+        moving ? MOST_MOVING : MOST
+      );
     // Water waits for the picture of what moves, and for the graphics card.
     const waits =
-      (!fresh && now - this.movedAt < STILL_MOVING) || this.waiting > 1;
+      (!fresh && now - this.movedAt < STILL_MOVING) ||
+      this.waiting > (moving ? 2 : 3);
     let solved = 0;
     if (shape && (!moves || waits || this.owed <= 0)) {
       tank.solid.put(shape);
@@ -703,7 +737,7 @@ export class TankSession {
         tank.solid.move(shape, this.owed);
         water.since = water.time;
       }
-      const steps = Math.max(1, Math.ceil(this.owed / STEP - 0.05));
+      const steps = Math.max(1, Math.ceil(this.owed / STEP - 0.3));
       water.dt = this.owed / steps;
       for (let k = 0; k < steps; k++)
         tank.device.queue.submit([water.step(1).finish()]);

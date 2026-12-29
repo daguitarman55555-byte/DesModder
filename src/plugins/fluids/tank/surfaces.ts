@@ -9,6 +9,8 @@
  * inside: it stands as a plate.
  */
 
+import { onLattice } from "./lattice";
+
 /** The parts read of Desmos's sketch of an expression (grapher3d). */
 export interface Branch3D {
   branchMode: number;
@@ -58,38 +60,6 @@ export interface Lattice {
 }
 
 type Level = (x: number, y: number, z: number) => number;
-
-/** The functions Desmos's compiled code calls beside Math's own. */
-const EXTRA: Record<string, (...x: number[]) => number> = {
-  log: Math.log,
-  ln: Math.log,
-  common_log: Math.log10,
-  logbase: (x, b) => Math.log(x) / Math.log(b),
-  mod: (x, m) => x - m * Math.floor(x / m),
-  cot: (x) => 1 / Math.tan(x),
-  sec: (x) => 1 / Math.cos(x),
-  csc: (x) => 1 / Math.sin(x),
-  nthroot: (x, n) => (x < 0 && n % 2 === 1 ? -((-x) ** (1 / n)) : x ** (1 / n)),
-  square: (x) => x * x,
-};
-const builtIn = new Proxy(EXTRA, {
-  get(extra, name: string) {
-    const known =
-      extra[name] ?? (Math as unknown as Record<string, unknown>)[name];
-    if (typeof known !== "function") throw new Error(`No ${name} here`);
-    return known;
-  },
-});
-
-/** Desmos's compiled code as a function of the arguments named. */
-export function compile(source: string, args: readonly string[]) {
-  // eslint-disable-next-line @typescript-eslint/no-implied-eval, no-new-func
-  const make = new Function(
-    "BuiltIn",
-    `return function (${args.join(",")}) { ${source} };`
-  );
-  return make(builtIn) as (...x: number[]) => number;
-}
 
 /** A restriction such as {x > 0}, less than nought where it holds. */
 export function restriction(shader: string): Level | undefined {
@@ -162,6 +132,71 @@ function heights(
 /** Further than this from a solid it is not asked how far, metres. */
 const FAR = 0.25;
 
+const EQUATIONS = new Set([IMPLICIT, INEQUALITY, ELLIPSOID]);
+
+/** What is less than nought inside, at every corner in the solver's order. */
+function levelOf(
+  { branchMode: mode, compiled, position: c, radius: r }: Branch3D,
+  [xs, ys, zs]: readonly ArrayLike<number>[]
+): Float32Array | undefined {
+  let source: string;
+  if (mode === ELLIPSOID) {
+    const parts = [..."xyz"].map(
+      (x, k) => `(((${x}-(${c![k]}))/(${r![k]}))**2)`
+    );
+    source = `return ${parts.join("+")}-(1);`;
+  } else {
+    ({ source } = compiled!);
+    if (!compiled!.args.every((name) => "xyz".includes(name))) return undefined;
+  }
+  try {
+    const level = onLattice(source, ["y", "z", "x"], [ys, zs, xs]);
+    if (mode === INEQUALITY)
+      for (let i = 0; i < level.length; i++) level[i] = -level[i];
+    return level;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Where the corners are along the graph's x, y and z. */
+function linesOf({ min, metre }: Place3D, { nodes, cell }: Lattice) {
+  return [nodes[0], nodes[2], nodes[1]].map((n, axis) =>
+    Float64Array.from(
+      { length: n },
+      (_, i) => min[axis] + i * cell * metre[axis]
+    )
+  );
+}
+
+/** An inequality is a clipped box to look at, and beside it its boundary. */
+const isOnlySeen = ({ branchMode, compiled, meshData }: Branch3D) =>
+  SURFACES.has(branchMode) &&
+  !compiled &&
+  (branchMode === INEQUALITY || meshData?.isDomainCube === true);
+
+/**
+ * Where all that stands beside sheets is one equation, its level alone: the
+ * graphics card makes distances of it (drawn.js).
+ */
+export function loneLevel(
+  branches: readonly Branch3D[],
+  place: Place3D,
+  lattice: Lattice
+): Float32Array | undefined {
+  const others = branches.filter((b) => !isSheet(b) && !isOnlySeen(b));
+  const [only] = others;
+  if (others.length !== 1 || !EQUATIONS.has(only.branchMode)) return undefined;
+  if (only.restrictionShader && only.branchMode !== INEQUALITY)
+    return undefined;
+  const level = levelOf(only, linesOf(place, lattice));
+  // The card may take what is not a number for any. It asks for less than this.
+  if (level)
+    for (let i = 0; i < level.length; i++)
+      if (!(Math.abs(level[i]) < 1e30)) level[i] = level[i] < 0 ? -1e29 : 1e31;
+  return level;
+}
+
 /** Fills `out` with how far each corner is from the solid, where nearer. */
 export function addSolid(
   out: Float32Array,
@@ -173,17 +208,10 @@ export function addSolid(
 ): boolean {
   const { branchMode: mode, compiled, meshData, restrictionShader } = branch;
   if (!SURFACES.has(mode)) return false;
-  // An inequality is a clipped box to look at, and beside it its boundary.
-  if (mode === INEQUALITY && !compiled) return true;
-  if (meshData?.isDomainCube && !compiled) return true;
+  if (isOnlySeen(branch)) return true;
   const [nx, ny, nz] = nodes;
   const { min, metre } = place;
-  const line = (n: number, axis: number) =>
-    Float64Array.from(
-      { length: n },
-      (_, i) => min[axis] + i * cell * metre[axis]
-    );
-  const [xs, ys, zs] = [line(nx, 0), line(nz, 1), line(ny, 2)];
+  const [xs, ys, zs] = linesOf(place, { nodes, cell });
   if (mode === PARAMETRIC)
     return (
       meshData !== undefined && plate(out, meshData, place, { nodes, cell })
@@ -203,16 +231,9 @@ export function addSolid(
     const [as, bs] = [lines[a], lines[b]];
     let height: Float32Array | undefined;
     try {
-      const f = compile(compiled!.source, compiled!.args);
-      // The arguments come in the axes' order.
-      if (
-        compiled!.args.join() ===
-        ["x", "y", "z"].filter((_, k) => k !== axis).join()
-      ) {
-        height = new Float32Array(as.length * bs.length);
-        let i = 0;
-        for (const b of bs) for (const a of as) height[i++] = f(a, b);
-      }
+      const axes = [b, a].map((k) => "xyz"[k]);
+      if (compiled!.args.every((name) => axes.includes(name)))
+        height = onLattice(compiled!.source, axes, [bs, as]);
     } catch {
       height = undefined;
     }
@@ -246,33 +267,9 @@ export function addSolid(
           level[i] = Number.isFinite(h) ? here - h : NaN;
         }
   } else {
-    let f: Level;
-    if (mode === ELLIPSOID) {
-      const [c, r] = [branch.position!, branch.radius!];
-      f = (x, y, z) =>
-        ((x - c[0]) / r[0]) ** 2 +
-        ((y - c[1]) / r[1]) ** 2 +
-        ((z - c[2]) / r[2]) ** 2 -
-        1;
-    } else {
-      try {
-        const raw = compile(compiled!.source, compiled!.args);
-        const pick = compiled!.args.map((name) => "xyz".indexOf(name));
-        if (pick.includes(-1)) return false;
-        const sign = mode === INEQUALITY ? -1 : 1;
-        f =
-          pick.join() === "0,1,2"
-            ? (x, y, z) => sign * raw(x, y, z)
-            : (...p) => sign * raw(...pick.map((k) => p[k]));
-        f(xs[0], ys[0], zs[0]);
-      } catch {
-        return false;
-      }
-    }
-    level = new Float32Array(nx * ny * nz);
-    for (let k = 0, i = 0; k < nz; k++)
-      for (let j = 0; j < ny; j++)
-        for (let x = 0; x < nx; x++) level[i++] = f(xs[x], ys[k], zs[j]);
+    const found = levelOf(branch, [xs, ys, zs]);
+    if (!found) return false;
+    level = found;
   }
   const far = distances(level, nodes, cell);
   if (limit) {
@@ -369,10 +366,27 @@ function distances(
   const [nx, ny, nz] = nodes;
   const out = new Float32Array(level.length);
   const steps = [1, nx, nx * ny];
-  for (let k = 0, i = 0; k < nz; k++)
-    for (let j = 0; j < ny; j++)
+  const [one, two] = [1 / cell, 1 / (2 * cell)];
+  for (let k = 0, i = 0; k < nz; k++) {
+    const [zl, zh] = [k > 0 ? -steps[2] : 0, k < nz - 1 ? steps[2] : 0];
+    const zs = zl && zh ? two : one;
+    for (let j = 0; j < ny; j++) {
+      const [yl, yh] = [j > 0 ? -nx : 0, j < ny - 1 ? nx : 0];
+      const ys = yl && yh ? two : one;
       for (let x = 0; x < nx; x++, i++) {
         const v = level[i];
+        const xl = x > 0 ? -1 : 0;
+        const xh = x < nx - 1 ? 1 : 0;
+        const a = (level[i + xh] - level[i + xl]) * (xl && xh ? two : one);
+        const b = (level[i + yh] - level[i + yl]) * ys;
+        const c = (level[i + zh] - level[i + zl]) * zs;
+        const all = a * a + b * b + c * c;
+        if (all < Infinity) {
+          const d = v / Math.max(Math.sqrt(all), 1e-9);
+          out[i] = d < -FAR ? -FAR : d > FAR ? FAR : d;
+          continue;
+        }
+        // Beside where it is not defined.
         if (!(v < Infinity)) {
           out[i] = FAR;
           continue;
@@ -390,6 +404,8 @@ function distances(
         const d = v / Math.max(Math.sqrt(steep), 1e-9);
         out[i] = Math.max(-FAR, Math.min(FAR, d));
       }
+    }
+  }
   return out;
 }
 

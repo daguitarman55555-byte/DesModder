@@ -10,10 +10,33 @@ struct F { n: vec3<u32>, cell: f32, sheets: u32, full: u32, a: u32, b: u32, axes
 @group(0) @binding(1) var<storage, read> full: array<f32>;
 @group(0) @binding(2) var<storage, read> flat_: array<vec2<f32>>;
 @group(0) @binding(3) var to: texture_storage_3d<rgba16float, write>;
+fn whole(x: f32) -> bool { return abs(x) < 1e30; }
+// surfaces.ts distances(): a level over how steep it is.
+fn off(g: vec3<u32>) -> f32 {
+  let i = g.x + f.n.x * (g.y + f.n.y * g.z);
+  let v = full[i];
+  // Where it is not defined nothing stands.
+  if (!(v < 1e30)) { return 0.25; }
+  let steps = vec3<u32>(1u, f.n.x, f.n.x * f.n.y);
+  var steep = 0.0;
+  for (var a = 0; a < 3; a++) {
+    var lo = v;
+    var hi = v;
+    var wide = 2.0;
+    if (g[a] > 0u) { lo = full[i - steps[a]]; } else { wide = 1.0; }
+    if (g[a] + 1u < f.n[a]) { hi = full[i + steps[a]]; } else { wide = 1.0; }
+    if (!whole(lo)) { lo = v; wide = 1.0; }
+    if (!whole(hi)) { hi = v; wide = 1.0; }
+    let s = (hi - lo) / (wide * f.cell);
+    steep += s * s;
+  }
+  return clamp(v / max(sqrt(steep), 1e-9), -0.25, 0.25);
+}
 @compute @workgroup_size(4, 4, 4) fn fill(@builtin(global_invocation_id) g: vec3<u32>) {
   if (any(g >= f.n)) { return; }
   var d = 0.25;
   if (f.full == 1u) { d = full[g.x + f.n.x * (g.y + f.n.y * g.z)]; }
+  if (f.full == 2u) { d = off(g); }
   for (var k = 0u; k < f.sheets; k++) {
     let axis = f.axes[k / 4u][k % 4u];
     var at = vec2<u32>(g.y, g.z);
@@ -109,7 +132,8 @@ export class DrawnSolid {
 
   /**
    * From where it is now to `shape`, over the next `seconds` of water. A shape
-   * has how far off each corner is, as `values`, or sheets, or both.
+   * has how far off each corner is, as `values`, or sheets, or both; or for
+   * the first, one equation's `level` there.
    */
   move(shape, seconds) {
     this.from = 1 - this.from;
@@ -130,19 +154,22 @@ export class DrawnSolid {
     );
   }
 
-  write({ values, sheets = [] }, which) {
+  write({ values, level, sheets = [] }, which) {
     const { queue } = this.device;
     if (values) {
       this.values = values;
       queue.writeBuffer(this.full, 0, values);
     }
+    if (level)
+      // The card may take a NaN for any number: nothing stands there.
+      queue.writeBuffer(this.full, 0, level);
     sheets.forEach(({ columns }, k) =>
       queue.writeBuffer(this.flat, 8 * k * this.long * this.long, columns)
     );
     const said = new Uint32Array(16);
     said.set(this.nodes);
     new Float32Array(said.buffer)[3] = this.cell;
-    said.set([sheets.length, values ? 1 : 0], 4);
+    said.set([sheets.length, level ? 2 : values ? 1 : 0], 4);
     said.set(
       sheets.map(({ axis }) => axis),
       8

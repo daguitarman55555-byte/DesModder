@@ -58,6 +58,9 @@ let paddle = false;
 let shapes: Shapes[] = [];
 let drawn = -1;
 
+/** The most of a wait for the graphics card that is not its work, ms. */
+const WAIT = 2.5;
+
 let liquids: Stuff[] = [];
 let refused: FromSolver["refused"];
 
@@ -185,9 +188,12 @@ function solve(duration: number) {
     fluid.step(dt, OPTIONS);
     steps++;
   }
-  // The GPU's steps are only queued until something waits for them.
+  // The GPU's steps are only queued until something waits for them. The wait is
+  // as long after one step as after ten, unless the card itself is behind.
+  const queued = performance.now();
   fluid.finish?.();
-  const stepped = performance.now();
+  const waited = Math.min(performance.now() - queued, WAIT);
+  const stepped = performance.now() - waited;
   send(steps, stepped - begun, stepped);
 }
 
