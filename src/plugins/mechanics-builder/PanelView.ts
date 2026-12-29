@@ -4,7 +4,21 @@
  */
 import { DStaticMathquillView } from "#components";
 import { mountToNode, unmountFromNode } from "#DCGView";
-import { COMPS, PARTS, halfSize, latex, type Part } from "../../mechanics";
+import {
+  BARS,
+  COMPS,
+  JOINT_PROPS,
+  PARTS,
+  STOCK,
+  halfSize,
+  isHold,
+  isStock,
+  isStuffed,
+  latex,
+  type FrameProp,
+  type Hold,
+  type Part,
+} from "../../mechanics";
 import {
   CIRCUIT_KINDS,
   CIRCUIT_NAMES,
@@ -15,6 +29,17 @@ import {
 } from "./circuitKinds";
 import { circuitEquations } from "./circuitEquations";
 import { centreOf, draw } from "./drawing";
+import {
+  FRAME_KINDS,
+  FRAME_NAMES,
+  FRAME_SHELF,
+  frameSample,
+  type FrameKind,
+  type FrameShelf,
+} from "./frameKinds";
+import { letterOf } from "./frameDrawing";
+import { frameEquations } from "./frameEquations";
+import { canCrank, isFrameId, jointNames } from "./frameModel";
 import { KINDS, frameOf, sample, type Kind } from "./kinds";
 import {
   FOREVER,
@@ -89,7 +114,17 @@ const tiny = (x: number) => {
  * second derivative goes in as a dot over a dot, and the two become one pair of dots.
  */
 const forDesmos = (text: string) =>
-  text.replace(/\\ddot\{((?:[^{}]|\{[^{}]*\})*)\}/g, "\\dot{\\dot{$1}}");
+  text
+    .replace(/\\ddot\{((?:[^{}]|\{[^{}]*\})*)\}/g, "\\dot{\\dot{$1}}")
+    // these leave the whole line blank, and \\, comes out as a comma
+    .replace(/\\text\{([^{}]*)\}/g, (_, words: string) =>
+      words.replace(/[a-zA-Z]+/g, "\\mathrm{$&}").replace(/ /g, "\\ ")
+    )
+    .replace(/\\ell(?![a-zA-Z])/g, "ℓ")
+    .replace(/\\partial(?![a-zA-Z])/g, "∂")
+    .replace(/\^\{\\circ\}/g, "°")
+    .replace(/\\quad(?![a-zA-Z])/g, "\\ \\ \\ ")
+    .replace(/\\,/g, "\\ ");
 function pairDots(box: HTMLElement) {
   for (const outer of box.querySelectorAll(DOT)) {
     const inner = outer.parentElement?.querySelectorAll(DOT)[1];
@@ -102,8 +137,9 @@ const DOT = ".dcg-mq-dot-recurring";
 
 /** the small pictures of the kinds, CSS pixels. Each is drawn once, when it is first looked for */
 const PICTURE = { width: 104, height: 72 };
-const pictures = new Map<Kind | CircuitKind, HTMLCanvasElement>();
-function pictureOf(kind: Kind | CircuitKind) {
+type AnyKind = Kind | CircuitKind | FrameKind;
+const pictures = new Map<AnyKind, HTMLCanvasElement>();
+function pictureOf(kind: AnyKind) {
   let canvas = pictures.get(kind);
   if (canvas) return canvas;
   canvas = el("canvas");
@@ -117,11 +153,22 @@ function pictureOf(kind: Kind | CircuitKind) {
   // drawn twice as large and made smaller, so that its lines are half as wide
   const k = 2;
   c.scale(fine / k, fine / k);
-  const [x, y, across] = "comp" in kind ? [0, 0, 1.35] : frameOf(kind);
+  const [x, y, across] =
+    "comp" in kind
+      ? [0, 0, 1.35]
+      : "frame" in kind
+        ? [0, 0, 1.75]
+        : frameOf(kind);
+  const machine =
+    "comp" in kind
+      ? circuitSample(kind)
+      : "frame" in kind
+        ? frameSample(kind)
+        : sample(kind);
   const up = (across * height) / width;
   draw(
     c,
-    new Simulation("comp" in kind ? circuitSample(kind) : sample(kind)),
+    new Simulation(machine),
     {
       left: x - across / 2,
       right: x + across / 2,
@@ -135,11 +182,21 @@ function pictureOf(kind: Kind | CircuitKind) {
   return canvas;
 }
 
-type Shelved = ShelfType | CircuitShelf;
+type Shelved = ShelfType | CircuitShelf | FrameShelf;
+const HOLDS: Record<Hold, string> = {
+  free: "free",
+  pin: "held fast",
+  slide: "on a rail",
+};
+const isFrame = (type: Shelved): type is FrameShelf => type in FRAME_KINDS;
 const isCircuit = (type: Shelved): type is CircuitShelf =>
   type in CIRCUIT_KINDS;
 const nameOf = (type: Shelved) =>
-  isCircuit(type) ? CIRCUIT_NAMES[type] : NAMES[type];
+  isCircuit(type)
+    ? CIRCUIT_NAMES[type]
+    : isFrame(type)
+      ? FRAME_NAMES[type]
+      : NAMES[type];
 
 export class PanelView {
   private readonly play = button("Play", () => this.session.toggle(), "main");
@@ -226,6 +283,8 @@ export class PanelView {
     const parts = el("div", "dsm-mechanics-parts");
     parts.append(
       shelfOf(SHELF),
+      el("h3", "", "Bars and joints"),
+      shelfOf(FRAME_SHELF),
       el("h3", "", "Circuits and motors"),
       shelfOf(CIRCUIT_SHELF),
       this.choice
@@ -281,7 +340,9 @@ export class PanelView {
     this.offer(null);
   };
   private inHand(type: Shelved) {
-    const { kind, electric } = this.session;
+    const { kind, electric, framing } = this.session;
+    if (isFrame(type))
+      return framing !== null && FRAME_KINDS[type].includes(framing);
     return isCircuit(type)
       ? electric !== null && CIRCUIT_KINDS[type].includes(electric)
       : kind !== null && KINDS[type].includes(kind);
@@ -289,6 +350,7 @@ export class PanelView {
   private putDown() {
     if (this.session.kind) this.session.take(null);
     if (this.session.electric) this.session.takeElectric(null);
+    if (this.session.framing) this.session.takeFrame(null);
   }
   /** shows every kind of a part with its picture, below the button; null: none */
   private offer(type: Shelved | null) {
@@ -301,15 +363,18 @@ export class PanelView {
       return;
     }
     this.putDown();
-    const kinds: readonly (Kind | CircuitKind)[] = isCircuit(type)
+    const kinds: readonly AnyKind[] = isCircuit(type)
       ? CIRCUIT_KINDS[type]
-      : KINDS[type];
+      : isFrame(type)
+        ? FRAME_KINDS[type]
+        : KINDS[type];
     const cards = kinds.map((kind) => {
       const card = button(
         "",
         () => {
           this.offer(null);
           if ("comp" in kind) this.session.takeElectric(kind);
+          else if ("frame" in kind) this.session.takeFrame(kind);
           else this.session.take(kind);
         },
         "card"
@@ -426,7 +491,7 @@ export class PanelView {
         `${sim.q[i].toFixed(3)} ${unit}, ${sim.w[i].toFixed(3)} ${unit}/s`,
       ]);
     });
-    rows.push(...this.electricNumbers());
+    rows.push(...this.electricNumbers(), ...this.frameNumbers());
     this.numbers.replaceChildren(
       ...rows.flatMap(([a, b]) => [el("dt", "", a), el("dd", "", b)])
     );
@@ -485,6 +550,68 @@ export class PanelView {
     return `${COMPS[c.type].name}${n === undefined ? "" : ` ${n}`}`;
   }
 
+  /** a joint by its letter, a bar by those of its two ends */
+  private nameOfFrame(id: string) {
+    const { sim } = this.session;
+    const names = jointNames(sim.machine.joints);
+    const letter = (j: string) => letterOf(names.get(j)!);
+    const bar = sim.bar(id);
+    return bar
+      ? `${BARS[bar.type].name} ${letter(bar.a)}${letter(bar.b)}`
+      : `Joint ${letter(id)}`;
+  }
+  private frameNumbers(): [string, string][] {
+    const { sim, chosen } = this.session;
+    if (chosen === null || !isFrameId(chosen)) return [];
+    const { frames } = sim;
+    const rows: [string, string][] = [];
+    const joint = sim.joint(chosen);
+    const bar = sim.bar(chosen);
+    if (joint) {
+      const [vx, vy] = frames.speedOf(joint.id)!;
+      if (joint.hold !== "free") {
+        const [x, y, turn] = frames.supportOf(joint.id, sim.machine.g)!;
+        const size = Math.hypot(x, y);
+        const way = Math.round((Math.atan2(y, x) * 180) / Math.PI);
+        rows.push(["Held with", `${amount(size, "N")}${size > 1e-9 ? ` at ${way}°` : ""}`]); // prettier-ignore
+        if (Math.abs(turn) > 1e-9)
+          rows.push(["and turned with", `${short(turn)} N·m`]);
+      }
+      if (joint.hold !== "pin")
+        rows.push(["Speed", `${Math.hypot(vx, vy).toFixed(3)} m/s`]);
+    }
+    if (bar) {
+      const N = frames.forceIn(bar.id);
+      const way = frames.wayOf(bar);
+      const long = way.reduce((s, p, i) => (i ? s + Math.hypot(p[0] - way[i - 1][0], p[1] - way[i - 1][1]) : 0), 0); // prettier-ignore
+      rows.push(
+        [N < 0 ? "Pushed with" : "Pulled with", amount(Math.abs(N), "N")],
+        ["Its length now", `${long.toFixed(4)} m`]
+      );
+      if (isStuffed(bar)) {
+        const load = 100 * frames.strain(bar);
+        rows.push(
+          ["Its mass", amount(1000 * frames.massOf(bar), "g")],
+          [
+            "Of what it bears",
+            load < 0.01 ? "below 0.01 %" : `${short(Number(load.toPrecision(3)))} %`,
+          ]
+        ); // prettier-ignore
+      }
+      if (canCrank(sim.machine, bar))
+        rows.push(["Turns at", `${frames.speedAt(bar.id).toFixed(3)} rad/s`]);
+    }
+    const body = frames.bodyOf(chosen);
+    if (body && body.n < 160) {
+      const { ways } = body.freedom();
+      rows.push([
+        "The frame can move in",
+        ways ? `${ways} way${ways === 1 ? "" : "s"}` : "no way: it is rigid",
+      ]);
+    }
+    return rows;
+  }
+
   /** where the middle of the chosen part is, above the equations */
   private writePlace() {
     const { sim, chosen } = this.session;
@@ -512,7 +639,15 @@ export class PanelView {
     }
     const c = sim.comp(chosen);
     if (c) text = `Centre: ${at([c.x, c.y])}`;
-    const name = p ? this.nameOf(p) : c && this.nameOfComp(c.id);
+    const bar = sim.bar(chosen);
+    const joint = sim.joint(chosen);
+    if (bar) text = `Centre: ${at(sim.middleOf(bar))}`;
+    if (joint) text = `Centre: ${at(sim.frames.posOf(joint.id)!)}`;
+    const name = p
+      ? this.nameOf(p)
+      : c
+        ? this.nameOfComp(c.id)
+        : (bar ?? joint) && this.nameOfFrame((bar ?? joint)!.id);
     this.place.replaceChildren(
       ...(name && text ? [el("b", "", name), ` ${text}`] : [])
     );
@@ -528,7 +663,12 @@ export class PanelView {
     this.refresh.length = 3;
     const p = session.sim.part(session.chosen);
     if (!p) {
-      this.part.replaceChildren(...this.electricPart());
+      const { chosen } = session;
+      this.part.replaceChildren(
+        ...(chosen !== null && isFrameId(chosen)
+          ? this.framePart(chosen)
+          : this.electricPart())
+      );
       return;
     }
     const fields = el("div", "dsm-mechanics-fields");
@@ -597,7 +737,8 @@ export class PanelView {
       this.part.append(row);
     }
     if (rest.childElementCount) this.part.append(more);
-    if (tracers(session.sim, p).length) this.part.append(this.trailOf(p));
+    if (tracers(session.sim, p).length)
+      this.part.append(this.trailOf(p.id, () => trailOf(session.machine, p)));
   }
   /** the values of the chosen part of the circuit, and what can be done with it */
   private electricPart(): HTMLElement[] {
@@ -638,6 +779,90 @@ export class PanelView {
       );
     return [head, fields];
   }
+  private select<T extends string>(
+    label: string,
+    options: readonly (readonly [T, string])[],
+    now: T,
+    set: (value: string) => void
+  ) {
+    const row = el("label", "dsm-mechanics-field wide");
+    const select = el("select");
+    for (const [value, text] of options) select.append(new Option(text, value));
+    select.value = now;
+    select.addEventListener("change", () => set(select.value));
+    row.append(el("span", "", label), select);
+    return row;
+  }
+  /** the values of the chosen joint or bar */
+  private framePart(id: string): HTMLElement[] {
+    const { session } = this;
+    const { sim } = session;
+    const joint = sim.joint(id);
+    const bar = sim.bar(id);
+    if (!joint && !bar) return [];
+    const head = el("div", "dsm-mechanics-row");
+    const remove = button("Remove", () => session.remove());
+    remove.title = "Backspace";
+    head.append(el("h3", "", this.nameOfFrame(id)), remove);
+    const fields = el("div", "dsm-mechanics-fields");
+    const values = (specs: Record<string, FrameProp>, not: string[] = []) => {
+      for (const [key, { label, unit, min, max }] of Object.entries(specs)) {
+        if (not.includes(key)) continue;
+        fields.append(
+          this.field(
+            label,
+            unit,
+            () => (sim.joint(id) ?? sim.bar(id))?.props[key] ?? 0,
+            (v) => session.setFrame(id, key, Math.min(max, Math.max(min, v)))
+          )
+        );
+      }
+    };
+    if (bar) {
+      const own = sim.machine.comps.some((c) => c.drives === id);
+      if (isStuffed(bar))
+        fields.append(
+          this.select(
+            "Made of",
+            Object.entries(STOCK).map(([k, s]) => [k, s.name] as const),
+            bar.stock,
+            (v) => {
+              if (isStock(v)) session.edit(() => (bar.stock = v));
+            }
+          )
+        );
+      values(BARS[bar.type].props, own ? ["rps", "T"] : []);
+      if (own)
+        fields.append(
+          el("p", "dsm-mechanics-note", "A motor of the circuit turns it.")
+        );
+      return [head, fields];
+    }
+    if (!joint) return [];
+    fields.append(
+      this.select(
+        "Is",
+        (["free", "pin", "slide"] as const).map((h) => [h, HOLDS[h]] as const),
+        joint.hold,
+        (v) => {
+          if (isHold(v)) session.setHold(id, v);
+        }
+      )
+    );
+    values(JOINT_PROPS, joint.hold === "slide" ? [] : ["ang"]);
+    fields.append(
+      this.check(
+        "Stiff: its bars keep their angles",
+        joint.stiff === true,
+        (on) => session.setStiff(id, on)
+      )
+    );
+    return [
+      head,
+      fields,
+      this.trailOf(id, () => session.machine.trails[id] ?? 0),
+    ];
+  }
   private drivesOf(id: string) {
     const { session } = this;
     const row = el("label", "dsm-mechanics-field wide");
@@ -645,6 +870,9 @@ export class PanelView {
     select.append(new Option("a flywheel of its own", ""));
     for (const p of session.machine.parts)
       if (canTurn(p)) select.append(new Option(this.nameOf(p), p.id));
+    for (const b of session.machine.bars)
+      if (canCrank(session.machine, b))
+        select.append(new Option(this.nameOfFrame(b.id), b.id));
     select.value = session.sim.comp(id)?.drives ?? "";
     select.addEventListener("change", () =>
       session.setDrives(id, select.value || undefined)
@@ -653,28 +881,25 @@ export class PanelView {
     return row;
   }
   /** whether it leaves a trail, and how long that is seen */
-  private trailOf(p: Part) {
+  private trailOf(id: string, read: () => number) {
     const { session } = this;
-    const lasts = trailOf(session.machine, p);
+    const lasts = read();
     const box = el("div", "dsm-mechanics-fields dsm-mechanics-trail");
     box.append(
       this.check("Leaves a trail", lasts !== 0, (on) =>
-        session.setTrail(p.id, on ? SEEN : 0)
+        session.setTrail(id, on ? SEEN : 0)
       )
     );
     if (!lasts) return box;
     if (lasts !== FOREVER)
       box.append(
-        this.field(
-          "Trail disappears after",
-          "s",
-          () => trailOf(session.machine, p),
-          (v) => session.setTrail(p.id, Math.max(0.1, v))
+        this.field("Trail disappears after", "s", read, (v) =>
+          session.setTrail(id, Math.max(0.1, v))
         )
       );
     box.append(
       this.check("Trail never disappears", lasts === FOREVER, (on) =>
-        session.setTrail(p.id, on ? FOREVER : SEEN)
+        session.setTrail(id, on ? FOREVER : SEEN)
       )
     );
     return box;
@@ -728,7 +953,7 @@ export class PanelView {
     if (!this.open) return undefined;
     const { sim } = this.session;
     // what a switch or a fuse opens changes them too
-    const now = circuitEquations(sim).join("\n");
+    const now = [...frameEquations(sim), ...circuitEquations(sim)].join("\n");
     if (this.seen?.sys !== sim.sys || this.seen.now !== now)
       this.seen = { sys: sim.sys, now };
     return this.seen;
@@ -759,7 +984,7 @@ export class PanelView {
       );
       return;
     }
-    this.writeCircuit();
+    this.writeLines();
     if (!sys.coords.length) return;
     const L = (
       ...[e, o]: [Parameters<typeof latex>[0], Parameters<typeof latex>[2]?]
@@ -824,8 +1049,9 @@ export class PanelView {
       );
   }
 
-  private writeCircuit() {
-    const lines = circuitEquations(this.session.sim);
+  private writeLines() {
+    const { sim } = this.session;
+    const lines = [...frameEquations(sim), ...circuitEquations(sim)];
     if (!lines.length) return;
     for (const line of lines)
       this.equations.append(

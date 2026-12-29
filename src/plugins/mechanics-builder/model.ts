@@ -9,11 +9,14 @@ import {
   joiner,
   type Comp,
   type CompType,
+  type FrameBar,
+  type FrameJoint,
   type Part,
   type Pin,
   type RopeStop,
   type Wire,
 } from "../../mechanics";
+import { canCrank, isBarId, readFrames, unhook } from "./frameModel";
 
 /** the parts that can be placed and drawn so far; the engine knows more (docs/MECHANICS_BUILDER_SPEC.md) */
 export const SHELF = [
@@ -43,7 +46,7 @@ export interface Placed extends Comp {
   x: number;
   y: number;
   turn: number;
-  /** motor: the part that it turns; without one it has its own flywheel */
+  /** motor: the part or the bar that it turns; without one it has its own flywheel */
   drives?: string;
 }
 export interface Machine {
@@ -51,6 +54,9 @@ export interface Machine {
   /** what is electric; its ids are c1, c2… and those of its wires w1, w2… */
   comps: Placed[];
   wires: Wire[];
+  /** what may close loops: its ids are j1, j2… and b1, b2… */
+  joints: FrameJoint[];
+  bars: FrameBar[];
   start: Start;
   /** gravity, m/s² */
   g: number;
@@ -72,6 +78,8 @@ export const emptyMachine = (): Machine => ({
   parts: [],
   comps: [],
   wires: [],
+  joints: [],
+  bars: [],
   start: {},
   g: 9.81,
   air: 0,
@@ -268,6 +276,14 @@ export const canTurn = (p?: Part) =>
   p?.type === "pulley" ||
   p?.type === "rod" ||
   (p?.type === "cart" && !isGuide(p));
+/** whether there is something under this name that a motor can turn */
+export const turnsWith = (machine: Machine, id: string) =>
+  isBarId(id)
+    ? canCrank(
+        machine,
+        machine.bars.find((b) => b.id === id)
+      )
+    : canTurn(machine.parts.find((p) => p.id === id));
 /** R₁, C₂: each kind of part is counted by itself. By id: the letter and the number */
 export function namesOf(comps: readonly Comp[]): Map<string, [string, number]> {
   const count = new Map<string, number>();
@@ -383,7 +399,9 @@ export function readMachine(text: string): Machine {
     again = lost !== undefined;
     if (lost) removePart(machine, lost.id);
   }
+  readFrames(machine, raw);
   readCircuit(machine, raw);
+  unhook(machine);
   for (const [key, value] of Object.entries(record(raw.start))) {
     const { q, w } = record(value);
     if (
@@ -394,7 +412,10 @@ export function readMachine(text: string): Machine {
       machine.start[key] = { q, w };
   }
   for (const [id, lasts] of Object.entries(record(raw.trails)))
-    if (finite(lasts) && machine.parts.some((p) => p.id === id))
+    if (
+      finite(lasts) &&
+      [...machine.parts, ...machine.joints].some((p) => p.id === id)
+    )
       machine.trails[id] = lasts < 0 ? FOREVER : lasts;
   if (finite(raw.g)) machine.g = raw.g;
   if (finite(raw.air)) machine.air = Math.max(0, raw.air);
@@ -413,7 +434,7 @@ export function readMachine(text: string): Machine {
 /** more than this many are not read */
 const MOST_COMPS = 400;
 function readCircuit(machine: Machine, raw: Record<string, unknown>) {
-  const { comps, parts } = machine;
+  const { comps } = machine;
   const list = (x: unknown) => (Array.isArray(x) ? x.map(record) : []);
   for (const c of list(raw.comps).slice(0, MOST_COMPS)) {
     if (typeof c.id !== "string" || !/^c\d+$/.test(c.id)) continue;
@@ -433,9 +454,8 @@ function readCircuit(machine: Machine, raw: Record<string, unknown>) {
       turn: finite(c.turn) ? ((Math.round(c.turn) % 4) + 4) % 4 : 0,
       ...(c.closed === true && { closed: true }),
       ...(c.type === "motor" &&
-        canTurn(parts.find((p) => p.id === c.drives)) && {
-          drives: c.drives as string,
-        }),
+        typeof c.drives === "string" &&
+        turnsWith(machine, c.drives) && { drives: c.drives }),
     });
   }
   const readPin = (x: unknown): Pin | undefined => {

@@ -1,5 +1,6 @@
 /** The examples: the mock-up's own that are made of the parts there are so far, with its numbers. */
-import type { CompType } from "../../mechanics";
+import type { BarType, CompType, FrameBar } from "../../mechanics";
+import { addBar, addJoint } from "./frameModel";
 import {
   addComp,
   addPart,
@@ -7,6 +8,7 @@ import {
   emptyMachine,
   type Machine,
   type Placed,
+  type Point,
 } from "./model";
 import { Simulation } from "./Simulation";
 
@@ -42,6 +44,33 @@ function wire(m: Machine, list: Listed[], wires: string) {
     addWire(m, [ids[a[0] - 1], a[1]], [ids[b[0] - 1], b[1]]);
   }
 }
+
+/** a bar by the letters of its ends */
+const join = (
+  m: Machine,
+  type: BarType,
+  ends: string,
+  on: Record<string, string>,
+  extra: Partial<Pick<FrameBar, "props" | "stock">> = {}
+) => {
+  for (const pair of ends.split(" "))
+    addBar(m, type, on[pair[0]], on[pair[1]], extra);
+};
+/** where a bar of length a from p meets one of length b from q; `side`: left of the way from p to q, or right */
+const meet = (
+  p: Point,
+  a: number,
+  q: Point,
+  b: number,
+  side: 1 | -1
+): Point => {
+  const [x, y] = [q[0] - p[0], q[1] - p[1]];
+  const d = Math.hypot(x, y);
+  const u = (a * a - b * b + d * d) / (2 * d);
+  const v = side * Math.sqrt(a * a - u * u);
+  return [p[0] + (u * x - v * y) / d, p[1] + (u * y + v * x) / d];
+};
+const PIN = { hold: "pin" } as const;
 
 export const PRESETS: { name: string; make: () => Machine }[] = [
   {
@@ -437,6 +466,141 @@ export const PRESETS: { name: string; make: () => Machine }[] = [
         ],
         "1.0 2.0, 1.1 2.1"
       );
+    },
+  },
+  {
+    name: "Four-bar linkage with a crank",
+    view: [-2.6, 2.6, -0.6, 3],
+    build: (m: Machine) => {
+      const [a, d]: Point[] = [[-0.8, 0.6], [0.8, 0.6]]; // prettier-ignore
+      const b: Point = [a[0], a[1] + 0.5];
+      const c = meet(b, 1.7, d, 1.2, 1);
+      const [A, B, C, D] = [
+        addJoint(m, a, PIN),
+        addJoint(m, b),
+        addJoint(m, c),
+        addJoint(m, d, PIN),
+      ].map((j) => j.id);
+      const E = addJoint(m, meet(b, 1.1, c, 1.1, 1)).id;
+      join(m, "crank", "AB", { A, B }, { props: { rps: 0.5 } });
+      join(m, "link", "BC CD BE EC", { B, C, D, E });
+      m.trails[E] = 4;
+    },
+  },
+  {
+    name: "Engine: crank, rod and piston",
+    view: [-2.6, 2.6, -0.4, 3.2],
+    build: (m: Machine) => {
+      const b: Point = [0.4 * Math.cos(0.8), 0.7 + 0.4 * Math.sin(0.8)];
+      const c: Point = [0, b[1] + Math.sqrt(1.2 ** 2 - b[0] ** 2)];
+      const A = addJoint(m, [0, 0.7], PIN).id;
+      const B = addJoint(m, b).id;
+      const C = addJoint(m, c, { hold: "slide", props: { ang: 90, m: 2 } }).id;
+      join(m, "crank", "AB", { A, B }, { props: { rps: 1, T: 200 } });
+      join(m, "link", "BC", { B, C });
+    },
+  },
+  {
+    name: "Battery motor that drives a piston",
+    view: [-3, 3.2, -0.6, 3.6],
+    build: (m: Machine) => {
+      const A = addJoint(m, [0.6, 1], PIN).id;
+      const B = addJoint(m, [0.9, 1]).id;
+      const C = addJoint(m, [2.1, 1], { hold: "slide", props: { m: 2 } }).id; // prettier-ignore
+      join(m, "link", "AB BC", { A, B, C });
+      wire(
+        m,
+        [
+          ["battery", -2, 1.75, 3, { props: { eps: 12 } }],
+          ["switch", -1.25, 2.5, 0, { closed: true }],
+          ["motor", -0.5, 1.75, 3, { drives: m.bars[0].id, props: { K: 0.3, ratio: 10 } }], // prettier-ignore
+        ],
+        "1.0 2.0, 2.1 3.0, 3.1 1.1"
+      );
+    },
+  },
+  {
+    // Theo Jansen's lengths, a twentieth of a metre each
+    name: "Walking leg (Theo Jansen)",
+    view: [-6.5, 2.5, -5.4, 2.6],
+    build: (m: Machine) => {
+      const l = (x: number) => x / 20;
+      const o: Point = [0, 0];
+      const b: Point = [-l(38), -l(7.8)];
+      const a: Point = [0, l(15)];
+      const c = meet(b, l(41.5), a, l(50), 1);
+      const d = meet(b, l(40.1), c, l(55.8), 1);
+      const e = meet(b, l(39.3), a, l(61.9), -1);
+      const f = meet(d, l(39.4), e, l(36.7), -1);
+      const g = meet(f, l(65.7), e, l(49), -1);
+      const on: Record<string, string> = {};
+      Object.entries({ O: o, A: a, B: b, C: c, D: d, E: e, F: f, G: g }).forEach(
+        ([name, at]) => (on[name] = addJoint(m, at, name === "O" || name === "B" ? PIN : {}).id)
+      ); // prettier-ignore
+      join(m, "crank", "OA", on, { props: { rps: 0.4, T: 3000, d: 40 } });
+      join(m, "link", "AC BC BD CD AE BE DF EF EG FG", on, {
+        props: { d: 26 },
+      });
+      m.trails[on.G] = 4;
+    },
+  },
+  {
+    name: "Straight line from bars alone (Peaucellier)",
+    view: [-2.8, 2.8, -0.4, 3.6],
+    build: (m: Machine) => {
+      // |OA| |OC| stays 2² − 1²; A goes round a circle through O, so C goes along a line
+      const phi = 0.42;
+      const from = (r: number, off = 0): Point => [
+        r * Math.sin(phi) + off * Math.cos(phi),
+        3 - r * Math.cos(phi) + off * Math.sin(phi),
+      ];
+      const oa = 1.2 * Math.cos(phi);
+      const middle = (3 + oa * oa) / (2 * oa);
+      const off = Math.sqrt(4 - middle * middle);
+      const on = {
+        O: addJoint(m, [0, 3], PIN).id,
+        M: addJoint(m, [0, 2.4], PIN).id,
+        A: addJoint(m, from(oa)).id,
+        B: addJoint(m, from(middle, off)).id,
+        D: addJoint(m, from(middle, -off)).id,
+        C: addJoint(m, from(3 / oa), { props: { m: 1 } }).id,
+      };
+      join(m, "link", "MA OB OD AB AD CB CD", on);
+      m.trails[on.C] = -1;
+    },
+  },
+  {
+    name: "Truss bridge with a load",
+    view: [-3, 3, -0.8, 3],
+    build: (m: Machine) => {
+      const low = [-2, -1, 0, 1, 2].map((x) =>
+        addJoint(m, [x, 0.6], {
+          hold: x === -2 ? "pin" : x === 2 ? "slide" : "free",
+          props: { m: x === 0 ? 1000 : 0 },
+        })
+      );
+      const high = [-1.5, -0.5, 0.5, 1.5].map((x) => addJoint(m, [x, 1.5]));
+      const put = (a: { id: string }, b: { id: string }) =>
+        addBar(m, "link", a.id, b.id);
+      for (let i = 0; i < 4; i++) {
+        put(low[i], low[i + 1]);
+        put(low[i], high[i]);
+        put(high[i], low[i + 1]);
+        if (i) put(high[i - 1], high[i]);
+      }
+    },
+  },
+  {
+    name: "Springy beam and a swinging rope",
+    view: [-3, 3, -0.4, 3.4],
+    build: (m: Machine) => {
+      const wall = addJoint(m, [-2.2, 1.4], { ...PIN, stiff: true });
+      const end = addJoint(m, [-0.2, 1.4], { props: { m: 3 } });
+      addBar(m, "beam", wall.id, end.id, { props: { d: 16 } });
+      const a = addJoint(m, [1.2, 2.9], PIN);
+      const b = addJoint(m, [2.4, 2.4], { props: { m: 1 } });
+      addBar(m, "cord", a.id, b.id, { stock: "nylon", props: { L: 1.5 } });
+      m.trails[b.id] = 2;
     },
   },
 ].map(({ name, view, build }) => ({

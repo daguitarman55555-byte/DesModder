@@ -13,6 +13,7 @@ import {
 } from "./engine";
 import type { Board } from "./circuit";
 import { circuitStep } from "./circuit-rows";
+import { frameRows, type FrameSheet } from "./frame-rows";
 import type { DrySpec } from "./contact";
 import { program, type Program } from "./program";
 
@@ -25,6 +26,7 @@ export interface Running {
   parts: readonly Part[];
   /** names the graph has already */
   taken?: Iterable<string>;
+  frame?: FrameSheet;
   circuit?: {
     board: Board;
     /** what its parts go by: a letter and a number */
@@ -161,6 +163,7 @@ export function desmosRows({
   parts,
   taken: others = [],
   circuit,
+  frame,
 }: Running): DesmosRows | null {
   const n = S.coords.length;
   const taken = new Set<string>(others);
@@ -560,6 +563,10 @@ export function desmosRows({
     `${names.get(c.q)}=${number(+qs[i].toPrecision(12))}`,
     `${names.get(c.w)}=${number(+ws[i].toPrecision(12))}`,
   ]);
+  // a supply that alternates goes on where it is now
+  const started = S.drives.length || circuit ? +(circuit ? circuit.board.t : clock).toPrecision(12) : 0; // prettier-ignore
+  const linked = frame && frameRows(frame, { fresh, number, t, now: started });
+  if (linked === null) return null;
   /** the circuit: the rows of what it holds, and how a step changes that */
   function electric(
     { board, names: called, lines, rings }: NonNullable<Running["circuit"]>,
@@ -582,6 +589,8 @@ export function desmosRows({
           return `\\${s.of}\\left(2\\pi\\cdot${number(s.f)}${t}\\right)`;
         case "shaft":
         case "gain": {
+          const bar = linked?.shafts.get(s.id);
+          if (bar) return s.of === "shaft" ? bar.speed : bar.gain;
           const { gains } = rotors.get(s.id)!;
           const sum = gains
             .map(([k, x]) => {
@@ -598,6 +607,8 @@ export function desmosRows({
           rows.push(`${name}=${number(+s.now.toPrecision(12))}`);
           const r = s.of === "amps" && rotors.get(s.id);
           if (r) driven.set(r.current, name);
+          const bar = s.of === "amps" && linked?.shafts.get(s.id);
+          if (bar) rows.push(bar.torque(name));
           return name;
         }
       }
@@ -628,7 +639,8 @@ export function desmosRows({
   }
   const every = plain1(
     Math.min(
-      n ? 0.002 : 0.01,
+      n || linked?.free.length ? 0.002 : 0.01,
+      linked?.beat ?? 1,
       0.1 / Math.max(1, fastest(smooth, qs, ws)),
       ...S.drives.map((d) => 0.02 / d.f),
       ...(circuit ? beats(circuit.board) : [])
@@ -636,7 +648,13 @@ export function desmosRows({
   );
   const wired = circuit && electric(circuit, every);
   if (wired === null) return null;
+  const later = linked?.free.map(({ z }) => fresh("b", z.slice(3, -1))) ?? [];
   const step = [
+    ...(linked?.free.flatMap(({ q, w, z }, i) => [
+      `${w}\\to ${w}+\\frac{${h}}{2}\\left(3${z}-${later[i]}\\right)`,
+      `${q}\\to ${q}+${h}${w}+\\frac{${h}^{2}}{6}\\left(4${z}-${later[i]}\\right)`,
+      `${later[i]}\\to ${z}`,
+    ]) ?? []),
     ...(wired?.steps ?? []),
     ...S.coords.flatMap((c, i) => {
       const [a, b, d] = [c.q, c.w, c.z].map((s) => names.get(s)!);
@@ -667,14 +685,22 @@ export function desmosRows({
     list: [
       ...values,
       `${h}=${number(every)}`,
-      // a supply that alternates goes on where it is now
-      `${t}=${S.drives.length || circuit ? number(+(circuit ? circuit.board.t : clock).toPrecision(12)) : 0}`,
+      `${t}=${number(started)}`,
       ...now,
+      ...(linked?.free.flatMap(({ q, w, at, speed }) => [
+        `${q}=${number(+at.toPrecision(12))}`,
+        `${w}=${number(+speed.toPrecision(12))}`,
+      ]) ?? []),
       ...(wired?.rows ?? []),
       ...prev.map((s, i) => `${s}=${number(+before[i].toPrecision(12))}`),
+      ...(linked?.free.map(
+        ({ gain }, i) => `${later[i]}=${number(+gain.toPrecision(12))}`
+      ) ?? []),
       ...lag.map(([old, , now]) => `${old}=${number(+now.toPrecision(12))}`),
       ...work,
+      ...(linked?.work ?? []),
       ...draw,
+      ...(linked?.draw ?? []),
       `${fresh("S", "tep")}=${step}`,
     ],
     names,

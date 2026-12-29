@@ -27,12 +27,16 @@ var MechEngine = (() => {
   var mechanics_builder_exports = {};
   __export(mechanics_builder_exports, {
     Atoms: () => atoms_exports,
+    BARS: () => BARS,
     Board: () => Board,
     COMPS: () => COMPS,
     DD: () => dd_exports,
     Element: () => Element,
     Expr: () => Expr,
     FAR: () => FAR,
+    FrameBody: () => FrameBody,
+    Frames: () => Frames,
+    JOINT_PROPS: () => JOINT_PROPS,
     MAG_CORE: () => MAG_CORE,
     MESH: () => MESH,
     Matter: () => matter_exports,
@@ -41,10 +45,14 @@ var MechEngine = (() => {
     PulleyWatch: () => PulleyWatch,
     ROPE_K: () => ROPE_K,
     STILL: () => STILL,
+    STOCK: () => STOCK,
     accel: () => accel,
     add: () => add2,
     airTerms: () => airTerms,
+    axleEnd: () => axleEnd,
+    ballOf: () => ballOf,
     beyondDesmos: () => beyondDesmos,
+    beyondFrames: () => beyondFrames,
     beyondLinear: () => beyondLinear,
     blockSize: () => blockSize,
     bobSize: () => bobSize,
@@ -70,25 +78,34 @@ var MechEngine = (() => {
     fastest: () => fastest,
     fitStroke: () => fitStroke,
     fr: () => fr,
+    frameRows: () => frameRows,
     gapOf: () => gapOf,
     gearTrains: () => gearTrains,
     halfSize: () => halfSize,
+    hang: () => hang,
     heading: () => heading,
     heightAt: () => heightAt,
     hitDamping: () => hitDamping,
     impact: () => impact,
     impulse: () => impulse,
+    independent: () => independent,
+    isBarType: () => isBarType,
     isCompType: () => isCompType,
+    isHold: () => isHold,
+    isStock: () => isStock,
+    isStuffed: () => isStuffed,
     joiner: () => joiner,
     junction: () => junction,
     keepWound: () => keepWound,
     latex: () => latex,
+    lossFor: () => lossFor,
     modes: () => modes,
     mul: () => mul2,
     near: () => near,
     neg: () => neg2,
     num: () => num,
     numeric: () => numeric,
+    piecesOf: () => piecesOf,
     pressed: () => pressed,
     program: () => program,
     pulleyRange: () => pulleyRange,
@@ -99,6 +116,7 @@ var MechEngine = (() => {
     seatGear: () => seatGear,
     sin: () => sin,
     slip: () => slip,
+    solidOf: () => solidOf,
     solve: () => solve,
     sq: () => sq,
     stepsFor: () => stepsFor,
@@ -4416,9 +4434,9 @@ var MechEngine = (() => {
   function atan2(y, x) {
     const t0 = [Math.atan2(toNumber(y), toNumber(x)), 0];
     const [s, c] = sincos(t0);
-    const num3 = sub(mul(y, c), mul(x, s));
+    const num4 = sub(mul(y, c), mul(x, s));
     const den = add(mul(x, c), mul(y, s));
-    return add(t0, div(num3, den));
+    return add(t0, div(num4, den));
   }
 
   // src/mechanics/engine.ts
@@ -4800,12 +4818,12 @@ var MechEngine = (() => {
       rope.nodes.forEach((nd, i) => (nd.turn = old.nodes[i].turn));
     }
   }
-  var geo = (label, def, min) => ({
+  var geo = (label, def, min3) => ({
     label,
     unit: "m",
     sym: () => "",
     def,
-    min,
+    min: min3,
     draw: true,
   });
   var mount = {
@@ -11115,11 +11133,11 @@ return true;`
   var BREAKS = 3e3;
   var ARC = 25;
   var DIES = 0.05;
-  var num2 = (label, unit2, def, min = 0) => ({
+  var num2 = (label, unit2, def, min3 = 0) => ({
     label,
     unit: unit2,
     def,
-    min,
+    min: min3,
   });
   var TWO = [
     [-2, 0],
@@ -12130,6 +12148,2059 @@ return true;`
     };
   }
 
+  // src/mechanics/frame.ts
+  var { max, min, sqrt: sqrt2, abs: abs2 } = Math;
+  var hypot = (a2, b) => sqrt2(a2 * a2 + b * b);
+  var LEAST = 0.1;
+  function lossFor(e) {
+    if (e >= 1) return 0;
+    const s = max(e, LEAST);
+    let [lo, hi] = [0, 1 / s];
+    for (let i = 0; i < 60; i++) {
+      const d2 = (lo + hi) / 2;
+      if (Math.log(1 + d2) - Math.log(1 - d2 * s) < d2 * (1 + s)) lo = d2;
+      else hi = d2;
+    }
+    return lo;
+  }
+  var FIRM = 25e4;
+  var GENTLE = 0.05;
+  var REACH = 0.02;
+  var THROUGH = 0.3;
+  var FrameBody = class {
+    constructor(nodes, sticks, bends) {
+      this.nodes = nodes;
+      this.bends = bends;
+      this.t = 0;
+      /** joules that motors and hands put in, and that friction and the air took out */
+      this.given = 0;
+      this.lost = 0;
+      this.keep = [];
+      // prettier-ignore
+      this.touches = [];
+      this.known = /* @__PURE__ */ new Map();
+      /** how far each place still has to go before it can meet each ground */
+      this.room = new Float64Array(0);
+      this.seen = [];
+      this.round = 0;
+      /** the step that the matrix was last solved for, s */
+      this.solved = 0;
+      /** what the ground stores now, J */
+      this.pressed = 0;
+      const n = nodes.length;
+      this.sticks = sticks.map((s) => ({
+        ...s,
+        ...{ N: 0, l0: s.L, L0: s.L, L1: s.L, lp: s.L, ex: 1, ey: 0 },
+        ...{ px: 0, py: 1, om0: 0, way: 0, less: 0, rise: 0 },
+      }));
+      const next = nodes.map(() => /* @__PURE__ */ new Set());
+      const tie = (l) => {
+        for (const i of l) for (const j of l) if (i !== j) next[i].add(j);
+      };
+      for (const s of sticks) tie([s.a, s.b]);
+      for (const b2 of bends) tie(b2.w.map(([i]) => i));
+      const order = numbering(next);
+      this.d = new Int32Array(2 * n).fill(-1);
+      this.e = new Float64Array(4 * n);
+      let k = 0;
+      for (const i of order) {
+        const p = nodes[i];
+        const a2 = p.hold === 1 ? p.ang : 0;
+        const [c, s] = [Math.cos(a2), Math.sin(a2)];
+        this.e.set([c, s, -s, c], 4 * i);
+        if (p.hold !== 2) this.d[2 * i] = k++;
+        if (!p.hold) this.d[2 * i + 1] = k++;
+      }
+      this.n = k;
+      this.far = Int32Array.from({ length: k }, (_, i) => i);
+      let b = 1;
+      nodes.forEach((_, i) => {
+        for (const j of [i, ...next[i]])
+          for (const p of [2 * i, 2 * i + 1])
+            for (const q of [2 * j, 2 * j + 1]) {
+              const [I2, J] = [this.d[p], this.d[q]];
+              if (I2 < 0 || J < 0) continue;
+              b = max(b, abs2(I2 - J));
+              this.far[I2] = max(this.far[I2], J);
+            }
+      });
+      for (let i = 0; i < k; i++)
+        for (let j = i + 1; j <= this.far[i]; j++)
+          this.far[j] = max(this.far[j], this.far[i]);
+      this.b = b;
+      this.w = 2 * b + 1;
+      this.A = new Float64Array(k * this.w);
+      this.M = new Float64Array(k * this.w);
+      this.r = new Float64Array(k);
+      this.u = new Float64Array(k);
+      const all = () => new Float64Array(2 * n);
+      [this.x0, this.x, this.v, this.acc] = [all(), all(), all(), all()];
+      [this.f, this.steady, this.wind] = [all(), all(), all()];
+      this.mass = Float64Array.from(nodes, (p) => p.m);
+      nodes.forEach((p, i) => {
+        const m2 = p.m + (p.extra ?? 0);
+        this.addK(this.M, i, i, m2, 0, 0, m2);
+      });
+      for (const s of sticks) {
+        const m2 = s.m / 3;
+        this.addK(this.M, s.a, s.a, m2, 0, 0, m2);
+        this.addK(this.M, s.b, s.b, m2, 0, 0, m2);
+        this.addK(this.M, s.a, s.b, m2 / 2, 0, 0, m2 / 2);
+        this.addK(this.M, s.b, s.a, m2 / 2, 0, 0, m2 / 2);
+        this.mass[s.a] += s.m / 2;
+        this.mass[s.b] += s.m / 2;
+      }
+      this.heavy = this.mass.reduce((x, y) => x + y, 0);
+      let wide2 = 0;
+      for (let i = 0; i < k; i++)
+        for (let c = 0; c < this.w; c++)
+          if (this.M[i * this.w + c]) wide2 = max(wide2, abs2(c - b));
+      this.wideM = wide2;
+      nodes.forEach((p, i) => {
+        this.x.set([p.x, p.y], 2 * i);
+        if (p.hold === 2) return;
+        const [vx, vy] = [p.vx ?? 0, p.vy ?? 0];
+        if (p.hold === 0) this.v.set([vx, vy], 2 * i);
+        else {
+          const [c, s] = [this.e[4 * i], this.e[4 * i + 1]];
+          const along = c * vx + s * vy;
+          this.v.set([c * along, s * along], 2 * i);
+        }
+      });
+    }
+    // ---------------------------------------------------------------- the matrix
+    /** a 2×2 block, turned into the two places' free directions */
+    addK(A2, i, j, xx, xy, yx, yy) {
+      const { d: d2, e, w, b } = this;
+      if (e[4 * i] === 1 && e[4 * j] === 1) {
+        const I2 = d2[2 * i];
+        const J = d2[2 * j];
+        const I22 = d2[2 * i + 1];
+        const J2 = d2[2 * j + 1];
+        if (I2 >= 0) {
+          const at2 = I2 * w + b - I2;
+          if (J >= 0) A2[at2 + J] += xx;
+          if (J2 >= 0) A2[at2 + J2] += xy;
+        }
+        if (I22 >= 0) {
+          const at2 = I22 * w + b - I22;
+          if (J >= 0) A2[at2 + J] += yx;
+          if (J2 >= 0) A2[at2 + J2] += yy;
+        }
+        return;
+      }
+      for (let p = 0; p < 2; p++) {
+        const I2 = d2[2 * i + p];
+        if (I2 < 0) continue;
+        const a2 = e[4 * i + 2 * p];
+        const c = e[4 * i + 2 * p + 1];
+        const u = a2 * xx + c * yx;
+        const v = a2 * xy + c * yy;
+        for (let q = 0; q < 2; q++) {
+          const J = d2[2 * j + q];
+          if (J >= 0)
+            A2[I2 * w + J - I2 + b] +=
+              u * e[4 * j + 2 * q] + v * e[4 * j + 2 * q + 1];
+        }
+      }
+    }
+    /** a pair of ends pulled apart: +K on the diagonal, −K beside it */
+    addPair(a2, b, xx, xy, yx, yy) {
+      const { A: A2 } = this;
+      this.addK(A2, a2, a2, xx, xy, yx, yy);
+      this.addK(A2, b, b, xx, xy, yx, yy);
+      this.addK(A2, a2, b, -xx, -xy, -yx, -yy);
+      this.addK(A2, b, a2, -xx, -xy, -yx, -yy);
+    }
+    /** solves A x = r in place, by elimination inside the band; what it divides by is kept in A */
+    solve() {
+      const { A: A2, r, n, w, b, far } = this;
+      for (let i = 0; i < n; i++) {
+        const row = i * w + b;
+        const p = 1 / A2[row];
+        const top = far[i] + 1;
+        const wide2 = top - i;
+        for (let j = i + 1; j < top; j++) {
+          const at2 = j * w + i - j + b;
+          let f = A2[at2];
+          if (f === 0) continue;
+          f *= p;
+          A2[at2] = f;
+          for (let c = 1; c < wide2; c++) A2[at2 + c] -= f * A2[row + c];
+          r[j] -= f * r[i];
+        }
+      }
+      this.back();
+    }
+    /** the same with a matrix that `solve` has worked through already */
+    again() {
+      const { A: A2, r, n, w, b, far } = this;
+      for (let i = 0; i < n; i++)
+        for (let j = i + 1; j <= far[i]; j++)
+          r[j] -= A2[j * w + i - j + b] * r[i];
+      this.back();
+    }
+    back() {
+      const { A: A2, r, n, w, b, far } = this;
+      for (let i = n - 1; i >= 0; i--) {
+        const row = i * w + b;
+        let s = r[i];
+        for (let c = 1, e = far[i] - i; c <= e; c++)
+          s -= A2[row + c] * r[i + c];
+        r[i] = s / A2[row];
+      }
+    }
+    /** a force on every place, as one on every free direction */
+    inward(f) {
+      const { d: d2, e, r } = this;
+      for (let k = 0; k < d2.length; k++)
+        if (d2[k] >= 0) {
+          const i = k >> 1;
+          r[d2[k]] = e[2 * k] * f[2 * i] + e[2 * k + 1] * f[2 * i + 1];
+        }
+    }
+    /** how far the answer moves place i */
+    outward(i, k) {
+      const { d: d2, e, r } = this;
+      let s = 0;
+      for (let p = 0; p < 2; p++) {
+        const I2 = d2[2 * i + p];
+        if (I2 >= 0) s += e[4 * i + 2 * p + k] * r[I2];
+      }
+      return s;
+    }
+    // ---------------------------------------------------------------- what pushes
+    /** its own weight, and the air that its bars and balls move through */
+    loads({ g, air }, h) {
+      const { steady: G, wind: W, mass, v, x: X, nodes } = this;
+      for (let i = 0; i < mass.length; i++) {
+        G[2 * i] = 0;
+        G[2 * i + 1] = -mass[i] * g;
+      }
+      if (!(air > 0)) return;
+      W.fill(0);
+      for (const s of this.sticks) {
+        if (!s.wide) continue;
+        const dx = X[2 * s.b] - X[2 * s.a];
+        const dy = X[2 * s.b + 1] - X[2 * s.a + 1];
+        const l = hypot(dx, dy) || 1;
+        for (const i of [s.a, s.b]) {
+          const un = (v[2 * i] * dy - v[2 * i + 1] * dx) / l;
+          const c = 0.5 * air * 1.1 * s.wide * 0.5 * l * abs2(un);
+          const F2 = (c * un) / (1 + (c * h) / mass[i]);
+          W[2 * i] -= (F2 * dy) / l;
+          W[2 * i + 1] += (F2 * dx) / l;
+        }
+      }
+      nodes.forEach(({ R }, i) => {
+        if (!R) return;
+        const c =
+          0.5 * air * 0.47 * Math.PI * R * R * hypot(v[2 * i], v[2 * i + 1]);
+        const k = c / (1 + (c * h) / mass[i]);
+        W[2 * i] -= k * v[2 * i];
+        W[2 * i + 1] -= k * v[2 * i + 1];
+      });
+      for (let q = 0; q < G.length; q++) G[q] += W[q];
+    }
+    /** N as the stretch at mid-step asks for, and how it grows with l₁ */
+    law(s, l1, h) {
+      const { k, l0 } = s;
+      const L = (s.L0 + s.L1) / 2;
+      if (s.slack && (l0 < s.L0 || l1 < s.L1)) {
+        const a2 = max(0, l0 - s.L0);
+        const c = max(0, l1 - s.L1);
+        const D2 = l1 - l0;
+        if (!a2 && !c) return [0, 0];
+        let N2 = k * ((a2 + c) / 2);
+        let K = k / 2;
+        if (abs2(D2) > 1e-9 * s.L) {
+          N2 = (0.5 * k * (c * c - a2 * a2)) / D2;
+          K = (k * c - N2) / D2;
+        }
+        const F2 = (s.c * (c - a2)) / h;
+        return N2 + F2 > 0 ? [N2 + F2, c ? K + s.c / h : K] : [0, 0];
+      }
+      const N = k * ((l0 + l1) / 2 - L) + (s.c * (l1 - s.L1 - (l0 - s.L0))) / h;
+      return s.slack && N < 0 ? [0, 0] : [N, k / 2 + s.c / h];
+    }
+    stick(s, h) {
+      const { x0, x: x1, f } = this;
+      const { a: a2, b } = s;
+      const rx = x1[2 * b] - x1[2 * a2];
+      const ry = x1[2 * b + 1] - x1[2 * a2 + 1];
+      const l1 = hypot(rx, ry) || 1e-12;
+      const sum = s.l0 + l1;
+      const ux = (rx + x0[2 * b] - x0[2 * a2]) / sum;
+      const uy = (ry + x0[2 * b + 1] - x0[2 * a2 + 1]) / sum;
+      const ex = rx / l1;
+      const ey = ry / l1;
+      const [want, K] = this.law(s, l1, h);
+      const N = s.slack ? want : s.N;
+      s.ex = ex;
+      s.ey = ey;
+      s.lp = l1;
+      f[2 * a2] += want * ux;
+      f[2 * a2 + 1] += want * uy;
+      f[2 * b] -= want * ux;
+      f[2 * b + 1] -= want * uy;
+      const t = N / sum;
+      this.addPair(
+        a2,
+        b,
+        K * ux * ex + t * (1 - ux * ex),
+        K * ux * ey - t * ux * ey,
+        K * uy * ex - t * uy * ex,
+        K * uy * ey + t * (1 - uy * ey)
+      );
+      if (!s.spin) return;
+      const vx = (rx - x0[2 * b] + x0[2 * a2]) / h;
+      const vy = (ry - x0[2 * b + 1] + x0[2 * a2 + 1]) / h;
+      const om = (vx * s.px + vy * s.py) / s.l0;
+      const S = s.spin;
+      let T = S.T - S.b * om;
+      let D2 = S.b;
+      if (S.om !== void 0) {
+        const most = S.max ?? 0;
+        const less = S.om - (2 * om - s.om0);
+        const size = hypot(less, 0.02 * abs2(S.om) + 0.02);
+        const w = less / size;
+        const dual = this.round
+          ? max(-1, min(1, s.way + s.rise * (less - s.less)))
+          : 0;
+        s.way = w;
+        s.less = less;
+        s.rise = max(0, 1 - dual * w) / size;
+        T = most * w;
+        D2 = 2 * most * s.rise;
+      }
+      S.now = T;
+      S.is = om;
+      const F2 = T / s.l0;
+      f[2 * b] += F2 * s.px;
+      f[2 * b + 1] += F2 * s.py;
+      f[2 * a2] -= F2 * s.px;
+      f[2 * a2 + 1] -= F2 * s.py;
+      const q = D2 / (s.l0 * s.l0 * h);
+      if (q)
+        this.addPair(
+          a2,
+          b,
+          q * s.px * s.px,
+          q * s.px * s.py,
+          q * s.px * s.py,
+          q * s.py * s.py
+        );
+    }
+    /** the bar's force after the places have moved: a straight-line guess from the last */
+    tension(s, h) {
+      const { x } = this;
+      const rx = x[2 * s.b] - x[2 * s.a];
+      const ry = x[2 * s.b + 1] - x[2 * s.a + 1];
+      if (s.slack) {
+        [s.N] = this.law(s, hypot(rx, ry), h);
+        return;
+      }
+      const [N, K] = this.law(s, s.lp, h);
+      s.N = N + K * ((rx - s.lp * s.ex) * s.ex + (ry - s.lp * s.ey) * s.ey);
+    }
+    bend({ c, tau, tx, ty, w }, h) {
+      const { x0, x: x1, f, A: A2 } = this;
+      const D2 = (c * tau) / h;
+      let [X, Y, U, V] = [-tx, -ty, 0, 0];
+      for (const [i, a2, b] of w) {
+        const mx = (x0[2 * i] + x1[2 * i]) / 2;
+        const my = (x0[2 * i + 1] + x1[2 * i + 1]) / 2;
+        const dx = x1[2 * i] - x0[2 * i];
+        const dy = x1[2 * i + 1] - x0[2 * i + 1];
+        X += a2 * mx - b * my;
+        Y += b * mx + a2 * my;
+        U += a2 * dx - b * dy;
+        V += b * dx + a2 * dy;
+      }
+      const Fx = c * X + D2 * U;
+      const Fy = c * Y + D2 * V;
+      const K = c / 2 + D2;
+      for (const [i, a2, b] of w) {
+        f[2 * i] -= a2 * Fx + b * Fy;
+        f[2 * i + 1] -= a2 * Fy - b * Fx;
+        for (const [j, p, s] of w) {
+          const u = K * (a2 * p + b * s);
+          const z = K * (b * p - a2 * s);
+          this.addK(A2, i, j, u, z, -z, u);
+        }
+      }
+    }
+    // ---------------------------------------------------------------- the ground
+    /** which places can meet the ground in this step, and what the ground is like there */
+    look(grounds, h) {
+      const { nodes, x, v, known: known2 } = this;
+      const G = grounds.length;
+      if (grounds !== this.seen) {
+        this.seen = grounds;
+        this.room = new Float64Array(G * nodes.length);
+        known2.clear();
+        this.pressed = 0;
+      }
+      this.touches = [];
+      if (!G) return;
+      const { room } = this;
+      nodes.forEach((p, i) => {
+        if (p.hold === 2) return;
+        const [px, py] = [x[2 * i], x[2 * i + 1]];
+        const go = 1.5 * h * hypot(v[2 * i], v[2 * i + 1]) + 1e-4;
+        grounds.forEach(({ curve, mu, e }, k) => {
+          const at2 = k * nodes.length + i;
+          room[at2] -= go;
+          if (room[at2] > 0) return;
+          const { d: d2 } = closest(curve, px, py);
+          const free = d2 - p.R - REACH - go;
+          const was = known2.get(at2);
+          if (free > 0) {
+            room[at2] = free;
+            known2.delete(at2);
+            return;
+          }
+          room[at2] = 0;
+          const away = hypot(px - near.x, py - near.y);
+          const s = near.inside ? -1 : 1;
+          let [nx, ny] = near.wall
+            ? [near.x, near.y]
+            : away > 1e-12
+              ? [(s * (px - near.x)) / away, (s * (py - near.y)) / away]
+              : [0, 1];
+          const gone = was
+            ? nx * was.nx + ny * was.ny < 0
+            : d2 < 1e-6 && ny < 0;
+          if (gone && d2 > THROUGH) known2.delete(at2);
+          const back = gone && d2 <= THROUGH;
+          if (back) [nx, ny] = [-nx, -ny];
+          const tip = !near.wall && !near.r;
+          const T = (d2 <= THROUGH ? was : void 0) ?? {
+            i,
+            mu,
+            ...{ loss: lossOf(e), way: 0, slip: 0, rise: 0, on: false },
+            k: FIRM * max(this.mass[i], this.heavy / 8),
+            ...{ nx, ny, round: false, o: 0, cx: 0, cy: 0, r: 0, side: 1 },
+            ...{ fx: 0, fy: 0, U: 0, U0: 0, fresh: true },
+          };
+          known2.set(at2, T);
+          T.nx = nx;
+          T.ny = ny;
+          T.round = !near.wall && !(tip && back);
+          if (T.round) {
+            T.cx = near.x;
+            T.cy = near.y;
+            T.r = near.r;
+            T.side = back ? -s : s;
+          } else
+            T.o = near.wall
+              ? back
+                ? -near.o
+                : near.o
+              : nx * near.x + ny * near.y;
+          if (!T.on)
+            T.loss =
+              lossOf(e) / max(GENTLE, -(nx * v[2 * i] + ny * v[2 * i + 1]));
+          T.fresh = true;
+          this.touches.push(T);
+        });
+      });
+    }
+    floor(T, h) {
+      const { x0, x: x1, f, A: A2, nodes } = this;
+      const { i, k, mu } = T;
+      const { R } = nodes[i];
+      const [ax, ay] = [x0[2 * i], x0[2 * i + 1]];
+      const [bx, by] = [x1[2 * i], x1[2 * i + 1]];
+      let ux = T.nx;
+      let uy = T.ny;
+      let g0 = 0;
+      let g1 = 0;
+      let [ex, ey] = [ux, uy];
+      if (T.round) {
+        const [px, py] = [ax - T.cx, ay - T.cy];
+        const [qx, qy] = [bx - T.cx, by - T.cy];
+        const l0 = hypot(px, py);
+        const l1 = hypot(qx, qy) || 1e-12;
+        g0 = T.side * (l0 - T.r) - R;
+        g1 = T.side * (l1 - T.r) - R;
+        ux = (T.side * (px + qx)) / (l0 + l1);
+        uy = (T.side * (py + qy)) / (l0 + l1);
+        ex = (T.side * qx) / l1;
+        ey = (T.side * qy) / l1;
+      } else {
+        g0 = ux * ax + uy * ay - T.o - R;
+        g1 = ux * bx + uy * by - T.o - R;
+      }
+      const a2 = max(0, -g0);
+      const z = max(0, -g1);
+      T.U0 = 0.5 * k * a2 * a2;
+      T.U = 0.5 * k * z * z;
+      T.on = false;
+      T.fx = T.fy = 0;
+      if (!a2 && !z) return;
+      const D2 = g1 - g0;
+      let N = (k * (a2 + z)) / 2;
+      let K = k / 2;
+      if (abs2(D2) > 1e-12) {
+        N = (-0.5 * k * (z * z - a2 * a2)) / D2;
+        K = (N - k * z) / D2;
+      }
+      const more = 1 - (T.loss * D2) / h;
+      K = K * more + (T.loss * N) / h;
+      N *= more;
+      T.on = true;
+      if (N <= 0) return;
+      const vt = (-uy * (bx - ax) + ux * (by - ay)) / h;
+      const slip2 = hypot(vt, 2e-3);
+      const w = vt / slip2;
+      const s1 = mu * w;
+      const dual =
+        this.round && !T.fresh
+          ? max(-1, min(1, T.way + T.rise * (vt - T.slip)))
+          : 0;
+      const rise2 = max(0, 1 - dual * w) / slip2;
+      const Q = (mu * N * rise2) / h;
+      const tx = -uy;
+      const ty = ux;
+      T.way = w;
+      T.slip = vt;
+      T.rise = rise2;
+      T.fresh = false;
+      T.fx = N * (ux - s1 * tx);
+      T.fy = N * (uy - s1 * ty);
+      f[2 * i] += T.fx;
+      f[2 * i + 1] += T.fy;
+      this.addK(
+        A2,
+        i,
+        i,
+        K * (ux - s1 * tx) * ex + Q * tx * tx,
+        K * (ux - s1 * tx) * ey + Q * tx * ty,
+        K * (uy - s1 * ty) * ex + Q * ty * tx,
+        K * (uy - s1 * ty) * ey + Q * ty * ty
+      );
+    }
+    // ---------------------------------------------------------------- one step
+    /** goes on by h; false where it cannot be followed, however short the steps */
+    step(h, world, deep = 0) {
+      const { x, v, sticks } = this;
+      const K = (this.keep[deep] ??= {
+        x: new Float64Array(x.length),
+        v: new Float64Array(x.length),
+        s: new Float64Array(2 * sticks.length),
+      });
+      K.x.set(x);
+      K.v.set(v);
+      sticks.forEach((s, i) => {
+        K.s[2 * i] = s.L1;
+        K.s[2 * i + 1] = s.N;
+      });
+      if (this.once(h, world)) return true;
+      x.set(K.x);
+      v.set(K.v);
+      sticks.forEach((s, i) => {
+        s.L1 = K.s[2 * i];
+        s.N = K.s[2 * i + 1];
+      });
+      return (
+        deep < 6 &&
+        this.step(h / 2, world, deep + 1) &&
+        this.step(h / 2, world, deep + 1)
+      );
+    }
+    once(h, world) {
+      const { x0, x: x1, v, f, A: A2, M: M2, nodes } = this;
+      const carried = nodes.some((p) => p.to);
+      const before = carried
+        ? this.energy(world.g) - this.given + this.lost
+        : 0;
+      this.loads(world, h);
+      x0.set(x1);
+      if (this.n) this.look(world.grounds, h);
+      nodes.forEach((p, i) => {
+        if (p.hold !== 2) {
+          x1[2 * i] += h * v[2 * i];
+          x1[2 * i + 1] += h * v[2 * i + 1];
+        } else if (p.to) {
+          const dx = p.to[0] - x0[2 * i];
+          const dy = p.to[1] - x0[2 * i + 1];
+          const q = min(1, (3 * h) / (hypot(dx, dy) || 1));
+          x1[2 * i] += q * dx;
+          x1[2 * i + 1] += q * dy;
+        }
+      });
+      for (const s of this.sticks) {
+        const dx = x0[2 * s.b] - x0[2 * s.a];
+        const dy = x0[2 * s.b + 1] - x0[2 * s.a + 1];
+        s.l0 = hypot(dx, dy) || 1e-12;
+        s.L0 = s.L1;
+        s.L1 = lengthAt(s, this.t + h);
+        if (!s.spin) continue;
+        const mx = dx + (h / 2) * (v[2 * s.b] - v[2 * s.a]);
+        const my = dy + (h / 2) * (v[2 * s.b + 1] - v[2 * s.a + 1]);
+        const l = hypot(mx, my) || 1;
+        s.px = -my / l;
+        s.py = mx / l;
+        s.om0 =
+          (-dy * (v[2 * s.b] - v[2 * s.a]) +
+            dx * (v[2 * s.b + 1] - v[2 * s.a + 1])) /
+          (s.l0 * s.l0);
+      }
+      const mh = 2 / (h * h);
+      let last = Infinity;
+      for (let it = 0; it < 14 && last > 0; it++) {
+        this.round = it;
+        for (let i = 0; i < A2.length; i++) A2[i] = mh * M2[i];
+        f.set(this.steady);
+        for (const s of this.sticks) this.stick(s, h);
+        for (const q of this.bends) this.bend(q, h);
+        for (const T of this.touches) this.floor(T, h);
+        this.hand(h);
+        this.inward(f);
+        this.inertia(h);
+        this.solve();
+        let big = 0;
+        for (let i = 0; i < nodes.length; i++) {
+          const dx = this.outward(i, 0);
+          const dy = this.outward(i, 1);
+          x1[2 * i] += dx;
+          x1[2 * i + 1] += dy;
+          big = max(big, abs2(dx), abs2(dy));
+        }
+        if (!(big < 1e6)) return false;
+        for (const s of this.sticks) this.tension(s, h);
+        last = big < 1e-11 || (big < 1e-9 && big > last / 4) ? 0 : big;
+      }
+      if (last > 1e-7) return false;
+      this.solved = h;
+      for (let i = 0; i < v.length; i++) {
+        const is =
+          nodes[i >> 1].hold === 2 ? 0 : (2 * (x1[i] - x0[i])) / h - v[i];
+        this.acc[i] = (is - v[i]) / h;
+        v[i] = is;
+      }
+      this.books(h, world.air > 0);
+      this.t += h;
+      if (carried)
+        this.given += this.energy(world.g) - this.given + this.lost - before;
+      return true;
+    }
+    /** r −= M (2/h²)(x₁ − x₀ − h v₀), row by row of the band */
+    inertia(h) {
+      const { M: M2, r, n, w, b, d: d2, e, x0, x: x1, v, u, wideM: m2 } = this;
+      const q = 2 / (h * h);
+      for (let k = 0; k < d2.length; k++) {
+        if (d2[k] < 0) continue;
+        const i = k >> 1;
+        const dx = x1[2 * i] - x0[2 * i] - h * v[2 * i];
+        const dy = x1[2 * i + 1] - x0[2 * i + 1] - h * v[2 * i + 1];
+        u[d2[k]] = q * (e[2 * k] * dx + e[2 * k + 1] * dy);
+      }
+      for (let i = 0; i < n; i++) {
+        let s = 0;
+        for (let j = max(0, i - m2), t = min(n - 1, i + m2); j <= t; j++)
+          s += M2[i * w + j - i + b] * u[j];
+        r[i] -= s;
+      }
+    }
+    /** strong enough to lift all of it, and not so strong as to smash it */
+    grip({ i, x, y }) {
+      const { x0, mass, heavy } = this;
+      const full = mass[i] * 900 + 40;
+      const most = 30 * heavy + 20;
+      const far = hypot(x0[2 * i] - x, x0[2 * i + 1] - y);
+      return {
+        k: full * min(1, most / (full * far + 1e-12)),
+        c: 2 * sqrt2(full * mass[i]),
+      };
+    }
+    /** what the hand pulls with along x or y */
+    drawn(q, to, k, c, h) {
+      const { x0, x: x1 } = this;
+      return -k * ((x0[q] + x1[q]) / 2 - to) - (c * (x1[q] - x0[q])) / h;
+    }
+    hand(h) {
+      const { pull: pull2, f } = this;
+      if (!pull2) return;
+      const { i, x, y } = pull2;
+      const { k, c } = this.grip(pull2);
+      f[2 * i] += this.drawn(2 * i, x, k, c, h);
+      f[2 * i + 1] += this.drawn(2 * i + 1, y, k, c, h);
+      const kk = k / 2 + c / h;
+      this.addK(this.A, i, i, kk, 0, 0, kk);
+    }
+    /** what drives put in, what damping takes out */
+    books(h, windy) {
+      const { x0, x: x1, wind, pull: pull2 } = this;
+      const moved = (q) => x1[q] - x0[q];
+      if (windy)
+        for (let q = 0; q < x1.length; q++) this.lost -= wind[q] * moved(q);
+      if (pull2) {
+        const { i, x, y } = pull2;
+        const { k, c } = this.grip(pull2);
+        this.given +=
+          this.drawn(2 * i, x, k, c, h) * moved(2 * i) +
+          this.drawn(2 * i + 1, y, k, c, h) * moved(2 * i + 1);
+      }
+      for (const s of this.sticks) {
+        if (s.beat) this.given -= s.N * (s.L1 - s.L0);
+        if (s.slack && s.c) {
+          const was2 = max(0, s.l0 - s.L0);
+          const is = max(0, s.lp - s.L1);
+          this.lost +=
+            s.N * (s.lp - s.l0) - (s.k * (is * is - was2 * was2)) / 2;
+        } else if (s.c)
+          this.lost += (s.c * (s.lp - s.L1 - (s.l0 - s.L0)) ** 2) / h;
+        if (!s.spin) continue;
+        const { spin } = s;
+        if (spin.om !== void 0) this.given += spin.now * spin.is * h;
+        else this.lost += spin.b * spin.is ** 2 * h;
+      }
+      for (const { c, tau, w } of this.bends) {
+        if (!tau) continue;
+        let [U, V] = [0, 0];
+        for (const [i, a2, b] of w) {
+          U += a2 * moved(2 * i) - b * moved(2 * i + 1);
+          V += b * moved(2 * i) + a2 * moved(2 * i + 1);
+        }
+        this.lost += (c * tau * (U * U + V * V)) / h;
+      }
+      let held = 0;
+      let was = 0;
+      for (const { i, fx, fy, U, U0 } of this.touches) {
+        this.lost -= fx * moved(2 * i) + fy * moved(2 * i + 1) + U - U0;
+        held += U;
+        was += U0;
+      }
+      this.lost += this.pressed - was;
+      this.pressed = held;
+    }
+    // ---------------------------------------------------------------- reading it
+    energy(g) {
+      const { x: X, v, nodes, mass } = this;
+      let E = this.pressed;
+      nodes.forEach((p, i) => {
+        const m2 = p.m + (p.extra ?? 0);
+        E += 0.5 * m2 * (v[2 * i] ** 2 + v[2 * i + 1] ** 2);
+        E += mass[i] * g * X[2 * i + 1];
+      });
+      for (const s of this.sticks) {
+        for (const q of [0, 1]) {
+          const p = v[2 * s.a + q];
+          const r = v[2 * s.b + q];
+          E += (s.m / 6) * (p * p + p * r + r * r);
+        }
+        const x = this.lengthOf(s) - s.L1;
+        E += 0.5 * s.k * (s.slack ? max(0, x) : x) ** 2;
+      }
+      for (const { c, tx, ty, w } of this.bends) {
+        let [x, y] = [-tx, -ty];
+        for (const [i, a2, b] of w) {
+          x += a2 * X[2 * i] - b * X[2 * i + 1];
+          y += b * X[2 * i] + a2 * X[2 * i + 1];
+        }
+        E += 0.5 * c * (x * x + y * y);
+      }
+      return E;
+    }
+    lengthOf({ a: a2, b }) {
+      const { x } = this;
+      return hypot(x[2 * b] - x[2 * a2], x[2 * b + 1] - x[2 * a2 + 1]);
+    }
+    /** how fast a stick turns now, rad/s */
+    turning({ a: a2, b }) {
+      const { x, v } = this;
+      const dx = x[2 * b] - x[2 * a2];
+      const dy = x[2 * b + 1] - x[2 * a2 + 1];
+      const u = v[2 * b] - v[2 * a2];
+      const w = v[2 * b + 1] - v[2 * a2 + 1];
+      return (dx * w - dy * u) / max(dx * dx + dy * dy, 1e-24);
+    }
+    /**
+     * The inertia that a motor on this stick feels, kg·m²: the last step solved A δx = F, A = 2M/h² + K, and
+     * makes δv = 2 δx/h of it. The bars that hang on it are in A, so it is that of the whole mechanism.
+     */
+    inertiaAt(s, world) {
+      if (!this.solved) this.rehearse(world);
+      const { f, x, solved: h } = this;
+      if (!h) return 1;
+      const dx = x[2 * s.b] - x[2 * s.a];
+      const dy = x[2 * s.b + 1] - x[2 * s.a + 1];
+      const l2 = max(dx * dx + dy * dy, 1e-24);
+      f.fill(0);
+      f.set([dy / l2, -dx / l2], 2 * s.a);
+      f.set([-dy / l2, dx / l2], 2 * s.b);
+      this.inward(f);
+      this.again();
+      const u = this.outward(s.b, 0) - this.outward(s.a, 0);
+      const w = this.outward(s.b, 1) - this.outward(s.a, 1);
+      const turns = (dx * w - dy * u) / l2;
+      return turns > 0 ? (h * h) / (2 * turns) : 1;
+    }
+    /** a step that is taken back: it leaves only its matrix */
+    rehearse(world) {
+      const { t, given, lost, pressed: pressed2 } = this;
+      const x = this.x.slice();
+      const v = this.v.slice();
+      const acc = this.acc.slice();
+      const s = this.sticks.map(({ N, L1, spin }) => ({
+        N,
+        L1,
+        spin: spin && { ...spin },
+      }));
+      this.once(1e-3, { ...world, grounds: [] });
+      this.x.set(x);
+      this.v.set(v);
+      this.acc.set(acc);
+      this.sticks.forEach((q, i) => Object.assign(q, s[i]));
+      Object.assign(this, { t, given, lost, pressed: pressed2 });
+      this.seen = [];
+    }
+    /**
+     * What holds a place there: the force of a pin or a rail on it, and how hard a clamp turns it, from
+     * Newton's law for that place. All that pulls on it counts.
+     */
+    support(i, g) {
+      const { x: X, nodes, acc } = this;
+      const k = 2 * i;
+      const G = this.t > 0 ? this.steady : [];
+      let x = -(G[k] ?? 0);
+      let y = -(G[k + 1] ?? -this.mass[i] * g);
+      let turn = 0;
+      x += nodes[i].m * acc[k];
+      y += nodes[i].m * acc[k + 1];
+      for (const s of this.sticks) {
+        if (s.a !== i && s.b !== i) continue;
+        const o = 2 * (s.a === i ? s.b : s.a);
+        const dx = X[o] - X[k];
+        const dy = X[o + 1] - X[k + 1];
+        const l = hypot(dx, dy) || 1;
+        x -= (s.N * dx) / l;
+        y -= (s.N * dy) / l;
+        x += s.m * (acc[k] / 3 + acc[o] / 6);
+        y += s.m * (acc[k + 1] / 3 + acc[o + 1] / 6);
+        if (!s.spin) continue;
+        const F2 = ((s.a === i ? 1 : -1) * s.spin.now) / l;
+        x += F2 * s.px;
+        y += F2 * s.py;
+      }
+      for (const q of this.bends) {
+        const at2 = q.w.find(([j]) => j === i);
+        if (!at2) continue;
+        let [bx, by] = [-q.tx, -q.ty];
+        for (const [j, a2, b] of q.w) {
+          bx += a2 * X[2 * j] - b * X[2 * j + 1];
+          by += b * X[2 * j] + a2 * X[2 * j + 1];
+        }
+        x += q.c * (at2[1] * bx + at2[2] * by);
+        y += q.c * (at2[1] * by - at2[2] * bx);
+        if (q.w.length === 2 && q.w[0][0] === i)
+          turn += q.c * ((bx + q.tx) * q.ty - (by + q.ty) * q.tx);
+      }
+      if (nodes[i].hold === 1) {
+        const [nx, ny] = this.e.subarray(4 * i + 2, 4 * i + 4);
+        const N = x * nx + y * ny;
+        [x, y] = [N * nx, N * ny];
+      }
+      const least = 1e-7 * (abs2(x) + abs2(y));
+      return [abs2(x) < least ? 0 : x, abs2(y) < least ? 0 : y, turn];
+    }
+    /** it lets itself down to where it rests: Newton on the forces, no motion. False where it cannot */
+    settle(world) {
+      const { x: x1, x0, A: A2, n, nodes, f } = this;
+      const kept = x1.slice();
+      this.v.fill(0);
+      this.loads({ g: world.g, air: 0 }, 1);
+      const slow = 1e30;
+      for (let it = 0; it < 60; it++) {
+        A2.fill(0);
+        f.set(this.steady);
+        x0.set(x1);
+        for (const s of this.sticks) {
+          s.l0 = this.lengthOf(s) || 1e-12;
+          s.L0 = s.L1 = lengthAt(s, 0);
+          [s.N] = this.law(s, s.l0, slow);
+          this.stick(s, slow);
+        }
+        for (const q2 of this.bends) this.bend(q2, slow);
+        for (let i = 0; i < A2.length; i++) A2[i] *= 2;
+        this.inward(f);
+        this.solve();
+        let big = 0;
+        for (let i = 0; i < n; i++) big = max(big, abs2(this.r[i]));
+        if (!(big < 1e3)) break;
+        const q = min(1, 0.05 / big);
+        nodes.forEach((_, i) => {
+          x1[2 * i] += q * this.outward(i, 0);
+          x1[2 * i + 1] += q * this.outward(i, 1);
+        });
+        if (big < 1e-10) return true;
+      }
+      x1.set(kept);
+      for (const s of this.sticks) s.N = 0;
+      return false;
+    }
+    /**
+     * How many ways it can move with every bar as long as it is and every angle that is kept as it is, and
+     * how many of those conditions the others already hold: that many bars could go.
+     */
+    freedom() {
+      const rows = [];
+      const { d: d2, e, x: X, n } = this;
+      const row = (l) => {
+        const R = new Float64Array(n);
+        for (const [i, x, y] of l)
+          for (let p = 0; p < 2; p++) {
+            const I2 = d2[2 * i + p];
+            if (I2 >= 0)
+              R[I2] += e[4 * i + 2 * p] * x + e[4 * i + 2 * p + 1] * y;
+          }
+        rows.push(R);
+      };
+      const way = (i, j) => {
+        const x = X[2 * j] - X[2 * i];
+        const y = X[2 * j + 1] - X[2 * i + 1];
+        const l = hypot(x, y) || 1;
+        return [x / l, y / l];
+      };
+      for (const s of this.sticks) {
+        if (s.slack === true || s.soft === true) continue;
+        const [x, y] = way(s.a, s.b);
+        row([
+          [s.a, -x, -y],
+          [s.b, x, y],
+        ]);
+      }
+      for (const { w } of this.bends) {
+        const [x, y] = way(w[0][0], w[w.length - 1][0]);
+        row(w.map(([k, a2, b]) => [k, b * x - a2 * y, a2 * x + b * y]));
+      }
+      const rank = independent(rows).length;
+      return { ways: n - rank, spare: rows.length - rank };
+    }
+  };
+  function independent(rows) {
+    const kept = [];
+    const out = [];
+    rows.forEach((R, i) => {
+      for (const { row, at: at3 } of kept) {
+        const f = R[at3] / row[at3];
+        if (f) for (let j = 0; j < R.length; j++) R[j] -= f * row[j];
+      }
+      let at2 = 0;
+      for (let j = 1; j < R.length; j++) if (abs2(R[j]) > abs2(R[at2])) at2 = j;
+      if (!(abs2(R[at2]) > 1e-7)) return;
+      kept.push({ row: R, at: at2 });
+      out.push(i);
+    });
+    return out;
+  }
+  var lengthAt = ({ L, beat }, t) =>
+    beat ? L * (1 + beat.A * Math.sin(2 * Math.PI * beat.f * t + beat.ph)) : L;
+  var losses = /* @__PURE__ */ new Map();
+  function lossOf(e) {
+    let d2 = losses.get(e);
+    if (d2 === void 0) losses.set(e, (d2 = lossFor(e)));
+    return d2;
+  }
+  function numbering(next) {
+    const order = [];
+    const seen = /* @__PURE__ */ new Set();
+    const spread = (from) => {
+      const list = [from];
+      const mark = new Set(list);
+      for (const i of list)
+        for (const j of [...next[i]].sort(
+          (a2, b) => next[a2].size - next[b].size
+        ))
+          if (!mark.has(j)) {
+            mark.add(j);
+            list.push(j);
+          }
+      return list;
+    };
+    next.forEach((_, i) => {
+      if (seen.has(i)) return;
+      const there = spread(i);
+      for (const j of spread(there[there.length - 1])) {
+        seen.add(j);
+        order.push(j);
+      }
+    });
+    return order;
+  }
+
+  // src/mechanics/frames.ts
+  var stock = (name, E, rho, pull2, push = pull2) => ({
+    name,
+    E,
+    rho,
+    pull: pull2,
+    push,
+  });
+  var STOCK = {
+    steel: stock("steel", 2e11, 7850, 4e8),
+    alu: stock("aluminium", 69e9, 2700, 27e7),
+    ti: stock("titanium", 114e9, 4430, 88e7),
+    oak: stock("oak, along the grain", 12e9, 720, 9e7, 5e7),
+    concrete: stock("concrete", 3e10, 2400, 3e6, 3e7),
+    cfrp: stock("carbon fibre", 135e9, 1600, 15e8, 12e8),
+    nylon: stock("nylon", 3e9, 1140, 75e6),
+    rubber: stock("rubber", 5e6, 1100, 15e6),
+  };
+  var isStock = (name) =>
+    typeof name === "string" &&
+    Object.prototype.hasOwnProperty.call(STOCK, name);
+  var num3 = (label, unit2, def, min3 = 0, max3 = 1e6) => ({
+    label,
+    unit: unit2,
+    def,
+    min: min3,
+    max: max3,
+  });
+  var isHold = (x) => x === "free" || x === "pin" || x === "slide";
+  var JOINT_PROPS = {
+    m: num3("extra mass on it", "kg", 0),
+    ang: num3("tilt of the rail", "\xB0", 0, -180, 180),
+  };
+  var ballOf = ({ props: { m: m2 } }) =>
+    m2 > 0 ? min2(0.25, max2(0.06, 0.075 * Math.cbrt(m2))) : 0;
+  var thick = (def) => num3("thickness", "mm", def, 0.1, 1e3);
+  var BARS = {
+    link: { name: "Bar", props: { d: thick(20) } },
+    beam: { name: "Beam", props: { d: thick(20) } },
+    cord: {
+      name: "Hanging rope",
+      props: { d: thick(6), L: num3("length", "m", 1, 0.01, 1e4) },
+    },
+    coil: {
+      name: "Coil spring",
+      props: {
+        k: num3("stiffness", "N/m", 400),
+        c: num3("damping", "N\xB7s/m", 0.5),
+        L: num3("length at rest", "m", 1, 0.01, 1e4),
+      },
+    },
+    ram: {
+      name: "Ram",
+      props: {
+        d: thick(20),
+        A: num3("stroke, each way", "% of its length", 15, 0, 90),
+        f: num3("strokes a second", "Hz", 0.5, 0, 100),
+        ph: num3("starts at", "\xB0", 0, -360, 360),
+      },
+    },
+    crank: {
+      name: "Crank",
+      props: {
+        d: thick(20),
+        rps: num3("turns a second (\u2212 is clockwise)", "", 0.5, -100, 100),
+        T: num3("most torque", "N\xB7m", 200),
+      },
+    },
+  };
+  var isBarType = (type) =>
+    typeof type === "string" &&
+    Object.prototype.hasOwnProperty.call(BARS, type);
+  var isStuffed = ({ type }) => type !== "coil";
+  var { max: max2, min: min2, PI: PI2 } = Math;
+  function solidOf({ props, stock: stock2 }) {
+    const s = STOCK[stock2];
+    const r = props.d / 2e3;
+    return { ...s, r, A: PI2 * r * r, I: (PI2 * r ** 4) / 4 };
+  }
+  var PIECES = { beam: 12, cord: 16 };
+  var piecesOf = ({ type }) => PIECES[type] ?? 1;
+  var PIN = 5e-3;
+  var LATE = 2e-4;
+  var QUIET = 0.03;
+  function axleEnd(bar, joints) {
+    const held = [bar.a, bar.b].map(
+      (id) => joints.find((j) => j.id === id)?.hold === "pin"
+    );
+    return held[0] === held[1] ? -1 : held[0] ? 0 : 1;
+  }
+  var Frames = class _Frames {
+    /** `was`: those that these come from; what is still there goes on as it was, but for `not` */
+    constructor(drawn, was, not) {
+      this.drawn = drawn;
+      this.bodies = [];
+      /** where each place is: joints by their id, and the places within a bar as "b3#5" */
+      this.spots = /* @__PURE__ */ new Map();
+      /** the sticks of each bar, from its first end to its second */
+      this.sticks = /* @__PURE__ */ new Map();
+      /** what each body is owed, s */
+      this.owed = /* @__PURE__ */ new Map();
+      /** how long each has lain still, s */
+      this.calm = /* @__PURE__ */ new Map();
+      this.build((key) =>
+        not?.has(key.split("#")[0]) ? void 0 : was?.spots.get(key)
+      );
+    }
+    get empty() {
+      return !this.bodies.length;
+    }
+    // ---------------------------------------------------------------- putting it together
+    build(was) {
+      const { joints, bars, rotors = [], g } = this.drawn;
+      const nodes = [];
+      const keys = [];
+      const sticks = [];
+      const owner = [];
+      const bends = [];
+      const index = /* @__PURE__ */ new Map();
+      const node = (key, p) => {
+        const old = was(key);
+        if (old) {
+          const { x, v } = old.body;
+          const k = 2 * old.i;
+          [p.x, p.y, p.vx, p.vy] = [x[k], x[k + 1], v[k], v[k + 1]];
+        }
+        index.set(key, nodes.length);
+        keys.push(key);
+        return nodes.push(p) - 1;
+      };
+      const HOLDS = { free: 0, slide: 1, pin: 2 };
+      for (const j of joints)
+        node(j.id, {
+          ...{ x: j.x, y: j.y, m: j.props.m, hold: HOLDS[j.hold] },
+          ang: (j.props.ang * PI2) / 180,
+          R: ballOf(j),
+        });
+      const byId = new Map(joints.map((j) => [j.id, j]));
+      const meets = /* @__PURE__ */ new Map();
+      for (const c of bars) {
+        const [A2, B] = [byId.get(c.a), byId.get(c.b)];
+        const { props: p, type } = c;
+        const n = piecesOf(c);
+        const D2 = max2(1e-6, Math.hypot(B.x - A2.x, B.y - A2.y));
+        const L = p.L ?? D2;
+        const l = L / n;
+        const q = isStuffed(c) ? solidOf(c) : null;
+        const list = [index.get(c.a)];
+        const sag =
+          type === "cord" && L > D2 * (1 + 1e-9)
+            ? hang([A2.x, A2.y], [B.x, B.y], n, l)
+            : null;
+        for (let i = 1; i < n; i++) {
+          const [x, y] = sag?.[i] ?? [
+            A2.x + (i / n) * (B.x - A2.x),
+            A2.y + (i / n) * (B.y - A2.y),
+          ];
+          list.push(
+            node(`${c.id}#${i}`, { x, y, m: 0, hold: 0, ang: 0, R: q?.r ?? 0 })
+          );
+        }
+        list.push(index.get(c.b));
+        const m2 = q ? q.rho * q.A * l : 0;
+        const k = q ? (q.E * q.A) / l : p.k;
+        for (let i = 0; i < n; i++) {
+          const s = {
+            ...{ a: list[i], b: list[i + 1], L: l, m: m2, k },
+            c: q ? 2 * QUIET * Math.sqrt(k * m2) : p.c,
+            slack: type === "cord",
+            soft: type === "coil",
+            wide: q ? 2 * q.r : 0,
+          };
+          if (type === "ram") {
+            const [amp, ph] = [p.A / 100, (p.ph * PI2) / 180];
+            s.beat = { A: amp, f: p.f, ph };
+            s.L = l / (1 + amp * Math.sin(ph));
+          }
+          sticks.push(s);
+          owner.push(c.id);
+        }
+        const rotor = rotors.find((r) => r.bar === c.id);
+        const stick = sticks[sticks.length - 1];
+        if (rotor) {
+          if (axleEnd(c, joints) === 1) [stick.a, stick.b] = [stick.b, stick.a];
+          const spin = { T: 0, b: rotor.b, now: 0, is: 0 };
+          stick.spin = spin;
+          const at2 = nodes[stick.b];
+          at2.extra = (at2.extra ?? 0) + rotor.J / D2 ** 2;
+        } else if (type === "crank")
+          stick.spin = {
+            ...{ om: 2 * PI2 * p.rps, max: p.T },
+            ...{ T: 0, b: 0, now: 0, is: 0 },
+          };
+        if (type === "beam" && q) {
+          const w = 1 / l;
+          for (let i = 1; i < n; i++)
+            bends.push({
+              ...{ c: (q.E * q.I) / l, tau: LATE, tx: 0, ty: 0 },
+              w: [
+                [list[i - 1], w, 0],
+                [list[i], -2 * w, 0],
+                [list[i + 1], w, 0],
+              ],
+            });
+        }
+        if (!q || type === "cord") continue;
+        const firm = ((type === "beam" ? 2 : 3) * q.E * q.I) / l;
+        for (const [J, i, j, far] of [
+          [A2, list[0], list[1], B],
+          [B, list[n], list[n - 1], A2],
+        ]) {
+          if (!J.stiff) continue;
+          const [x, y] = [(far.x - J.x) / D2, (far.y - J.y) / D2];
+          meets.set(J, [...(meets.get(J) ?? []), { i, j, x, y, l, k: firm }]);
+        }
+      }
+      for (const [J, list] of meets)
+        bends.push(...welds(list, J.hold === "pin"));
+      this.lighten(nodes, sticks);
+      const up = nodes.map((_, i) => i);
+      const root = (i) => (up[i] === i ? i : (up[i] = root(up[i])));
+      for (const s of sticks) up[root(s.a)] = root(s.b);
+      for (const { w } of bends)
+        for (const [i] of w) up[root(i)] = root(w[0][0]);
+      const sets = /* @__PURE__ */ new Map();
+      const place = nodes.map((_, i) => {
+        const r = root(i);
+        const set = sets.get(r) ?? { n: [], s: [], b: [] };
+        sets.set(r, set);
+        return set.n.push(i) - 1;
+      });
+      sticks.forEach((s, i) => sets.get(root(s.a)).s.push(i));
+      for (const b of bends) sets.get(root(b.w[0][0])).b.push(b);
+      for (const { n, s, b } of sets.values()) {
+        const body = new FrameBody(
+          n.map((i) => nodes[i]),
+          s.map((i) => ({
+            ...sticks[i],
+            a: place[sticks[i].a],
+            b: place[sticks[i].b],
+          })),
+          b.map((q) => ({
+            ...q,
+            w: q.w.map(([i, x, y]) => [place[i], x, y]),
+          }))
+        );
+        this.bodies.push(body);
+        n.forEach((i, k) => this.spots.set(keys[i], { body, i: k }));
+        s.forEach((i, k) => {
+          const list = this.sticks.get(owner[i]) ?? [];
+          list.push({ body, stick: body.sticks[k] });
+          this.sticks.set(owner[i], list);
+        });
+        const old = n.map((i) => was(keys[i])?.body).find(Boolean);
+        if (old) body.t = old.t;
+        const still =
+          !old &&
+          body.n > 0 &&
+          body.n < 120 &&
+          !body.sticks.some((q) => q.slack ?? false) &&
+          !body.sticks.some((q) => q.beat ?? q.spin) &&
+          !s.some(
+            (i) => bars.find((c) => c.id === owner[i])?.type === "beam"
+          ) &&
+          body.freedom().ways === 0;
+        if (still) body.settle({ g });
+      }
+    }
+    /** what would weigh nothing gets the pin that it has */
+    lighten(nodes, sticks) {
+      const heavy = new Set(sticks.flatMap((s) => (s.m ? [s.a, s.b] : [])));
+      nodes.forEach((p, i) => {
+        if (!heavy.has(i) && !(p.m > 0) && !p.extra) p.m = PIN;
+      });
+    }
+    static {
+      // ---------------------------------------------------------------- moving
+      /** how long a step of it may be, s: a small frame is worked out finer, as it costs nothing */
+      this.fine = ({ n }) => 1 / (n > 150 ? 240 : n > 40 ? 480 : 960);
+    }
+    /** the longest step that no body here has to divide */
+    get span() {
+      return (
+        this.bodies.reduce((h, B) => max2(h, _Frames.fine(B)), 0) || 1 / 960
+      );
+    }
+    /**
+     * All go on by h. What is due may wait until it is worth a step; `now`: nothing waits. False where a bar
+     * is pulled harder than can be followed.
+     */
+    step(h, world, now) {
+      for (const B of this.bodies) {
+        if (!B.n && !B.nodes.some((p) => p.to)) continue;
+        if (this.rests(B, h)) continue;
+        const due = (this.owed.get(B) ?? 0) + h;
+        const most = _Frames.fine(B) * (1 + 1e-9);
+        if (!now && due < most / (1 + 1e-6)) {
+          this.owed.set(B, due);
+          continue;
+        }
+        this.owed.set(B, 0);
+        const n = Math.ceil(due / most - 1e-9);
+        for (let i = 0; i < n; i++) if (!B.step(due / n, world)) return false;
+      }
+      return true;
+    }
+    /** what has come to rest is left alone until something about it changes */
+    rests(B, h) {
+      if (B.pull ?? B.nodes.some((p) => p.to))
+        return this.calm.delete(B) && false;
+      if (B.sticks.some((s) => s.beat ?? s.spin)) return false;
+      const since = this.calm.get(B) ?? 0;
+      if (since > 0.3) return true;
+      let top = 0;
+      for (const x of B.v) top = max2(top, Math.abs(x));
+      this.calm.set(B, top < 2e-5 ? since + h : 0);
+      return false;
+    }
+    /** something about the world is different: nothing rests */
+    wake() {
+      this.calm.clear();
+    }
+    // ---------------------------------------------------------------- reading it
+    energy(g) {
+      return this.bodies.reduce((s, B) => s + B.energy(g), 0);
+    }
+    get given() {
+      return this.bodies.reduce((s, B) => s + B.given, 0);
+    }
+    get lost() {
+      return this.bodies.reduce((s, B) => s + B.lost, 0);
+    }
+    forget() {
+      for (const B of this.bodies) B.given = B.lost = 0;
+    }
+    read(key, of) {
+      const spot = this.spots.get(key);
+      if (!spot) return void 0;
+      const list = spot.body[of];
+      return [list[2 * spot.i], list[2 * spot.i + 1]];
+    }
+    posOf(key) {
+      return this.read(key, "x");
+    }
+    speedOf(key) {
+      return this.read(key, "v");
+    }
+    /** the places along a bar, from its first joint to its second */
+    wayOf(bar) {
+      const keys = [bar.a];
+      for (let i = 1; i < piecesOf(bar); i++) keys.push(`${bar.id}#${i}`);
+      return [...keys, bar.b].map((k) => this.posOf(k));
+    }
+    /** what pulls along a bar in its middle, N; below 0 it is pushed */
+    forceIn(id) {
+      const list = this.sticks.get(id) ?? [];
+      const q = list[list.length >> 1];
+      return q ? q.stick.N : 0;
+    }
+    /**
+     * How near a bar is to giving way, 0…1: the stress from the pull along it, and from its bending at the
+     * worst place, over what its stock bears
+     */
+    strain(bar) {
+      if (!isStuffed(bar)) return 0;
+      const { A: A2, E, r, pull: pull2, push } = solidOf(bar);
+      const N = this.forceIn(bar.id);
+      let bent = 0;
+      if (bar.type === "beam") {
+        const way = this.wayOf(bar);
+        const l = Math.hypot(way[1][0] - way[0][0], way[1][1] - way[0][1]);
+        for (let i = 1; i < way.length - 1; i++) {
+          const [a2, b, c] = [way[i - 1], way[i], way[i + 1]];
+          const k = Math.hypot(
+            a2[0] - 2 * b[0] + c[0],
+            a2[1] - 2 * b[1] + c[1]
+          );
+          bent = max2(bent, (E * r * k) / (l * l));
+        }
+      }
+      return (Math.abs(N) / A2 + bent) / (N < 0 ? push : pull2);
+    }
+    massOf(bar) {
+      return (this.sticks.get(bar.id) ?? []).reduce((s, q) => s + q.stick.m, 0);
+    }
+    /** what holds a joint there: across, up and turning */
+    supportOf(id, g) {
+      const spot = this.spots.get(id);
+      return spot?.body.support(spot.i, g);
+    }
+    /** every joint and bar that hangs together with this one */
+    bodyOf(id) {
+      return this.spots.get(id)?.body ?? this.sticks.get(id)?.[0]?.body;
+    }
+    // ---------------------------------------------------------------- by hand
+    /** takes hold of the place of this joint or bar that is nearest to `at` */
+    grab(id, at2) {
+      const keys = [...this.spots.keys()].filter(
+        (k) => k === id || k.startsWith(`${id}#`)
+      );
+      const bar = this.drawn.bars.find((c) => c.id === id);
+      if (bar) keys.push(bar.a, bar.b);
+      const far = (k) => {
+        const [x2, y2] = this.posOf(k);
+        return Math.hypot(x2 - at2[0], y2 - at2[1]);
+      };
+      if (!keys.length) return false;
+      const key = keys.reduce((a2, b) => (far(b) < far(a2) ? b : a2));
+      const [x, y] = this.posOf(key);
+      this.grip = { key, off: [x - at2[0], y - at2[1]] };
+      this.pull(at2);
+      return true;
+    }
+    pull(at2) {
+      if (!this.grip) return;
+      const { key, off: off2 } = this.grip;
+      const { body, i } = this.spots.get(key);
+      const to = [at2[0] + off2[0], at2[1] + off2[1]];
+      if (body.nodes[i].hold === 2) body.nodes[i].to = to;
+      else body.pull = { i, x: to[0], y: to[1] };
+    }
+    letGo() {
+      if (!this.grip) return;
+      const { body, i } = this.spots.get(this.grip.key);
+      delete body.nodes[i].to;
+      body.pull = void 0;
+      this.grip = void 0;
+    }
+    /** what a hand has hold of, and where it pulls to */
+    get held() {
+      if (!this.grip) return void 0;
+      const { body, i } = this.spots.get(this.grip.key);
+      const { pull: pull2 } = body;
+      const at2 = this.posOf(this.grip.key);
+      return {
+        at: at2,
+        to: pull2 ? [pull2.x, pull2.y] : (body.nodes[i].to ?? at2),
+      };
+    }
+    // ---------------------------------------------------------------- motors of the circuit
+    turned(bar) {
+      return this.sticks.get(bar)?.[0];
+    }
+    speedAt(bar) {
+      const q = this.turned(bar);
+      return q ? q.body.turning(q.stick) : 0;
+    }
+    inertiaAt(bar, world) {
+      const q = this.turned(bar);
+      return q ? q.body.inertiaAt(q.stick, world) : 1;
+    }
+    torqueAt(bar) {
+      return this.turned(bar)?.stick.spin?.T ?? 0;
+    }
+    setTorque(bar, T) {
+      const spin = this.turned(bar)?.stick.spin;
+      if (spin) spin.T = T;
+    }
+    /** the work that the torque of the motor on this bar did in the last step of h, J */
+    workAt(bar, h) {
+      const spin = this.turned(bar)?.stick.spin;
+      return spin ? spin.T * spin.is * h : 0;
+    }
+  };
+  function welds(list, clamped) {
+    if (clamped)
+      return list.map(({ i, j, x, y, l, k }) => ({
+        ...{ c: k, tau: LATE, tx: x, ty: y },
+        w: [
+          [i, -1 / l, 0],
+          [j, 1 / l, 0],
+        ],
+      }));
+    const [one] = list;
+    return list.slice(1).map((two) => {
+      const co = one.x * two.x + one.y * two.y;
+      const si = one.x * two.y - one.y * two.x;
+      return {
+        ...{ c: 1 / (1 / one.k + 1 / two.k), tau: LATE, tx: 0, ty: 0 },
+        w: [
+          [one.i, co / one.l - 1 / two.l, si / one.l],
+          [one.j, -co / one.l, -si / one.l],
+          [two.j, 1 / two.l, 0],
+        ],
+      };
+    });
+  }
+  function hang(A2, B, n, l) {
+    const X = B[0] - A2[0];
+    const Y = B[1] - A2[1];
+    const f = X < 0 ? -1 : 1;
+    let H = 0.3 * n;
+    let V = -n / 2;
+    const off2 = (h, v) => {
+      let [x, y, a2, b, c] = [-X * f, -Y, 0, 0, 0];
+      for (let i = 0; i < n; i++) {
+        const w = v + i + 0.5;
+        const r = Math.hypot(h, w);
+        x += (l * h) / r;
+        y += (l * w) / r;
+        a2 += (l * w * w) / r ** 3;
+        b -= (l * h * w) / r ** 3;
+        c += (l * h * h) / r ** 3;
+      }
+      return [x, y, a2, b, c];
+    };
+    const miss = (h, v) => {
+      const [x, y] = off2(h, v);
+      return Math.hypot(x, y);
+    };
+    for (let k = 0; k < 80; k++) {
+      const [x, y, a2, b, c] = off2(H, V);
+      if (Math.hypot(x, y) < 1e-13) break;
+      const d2 = a2 * c - b * b;
+      const p = (c * x - b * y) / d2;
+      const q = (a2 * y - b * x) / d2;
+      let s = 1;
+      while (
+        s > 1e-6 &&
+        (H - s * p <= 0 || miss(H - s * p, V - s * q) > Math.hypot(x, y))
+      )
+        s /= 2;
+      H -= s * p;
+      V -= s * q;
+    }
+    const out = [A2];
+    for (let i = 0; i < n; i++) {
+      const w = V + i + 0.5;
+      const r = Math.hypot(H, w);
+      const [x, y] = out[i];
+      out.push([x + (f * l * H) / r, y + (l * w) / r]);
+    }
+    return out;
+  }
+
+  // src/mechanics/frame-rows.ts
+  var SOFT = 1e8;
+  var BACK = 40;
+  var soleAxle = (bar, joints) =>
+    joints.find((j) => j.id === bar.a)?.hold === "pin"
+      ? 0
+      : joints.find((j) => j.id === bar.b)?.hold === "pin"
+        ? 1
+        : -1;
+  function beyondFrames({ joints, bars, air, frames }) {
+    const out = /* @__PURE__ */ new Set();
+    const place = (id) => frames.posOf(id);
+    for (const c of bars) {
+      if (c.type === "cord") out.add("a rope that can go slack");
+      if (c.type === "beam") out.add("a beam that bends");
+      if (isStuffed(c) && c.type !== "cord" && STOCK[c.stock].E < SOFT)
+        out.add("a bar of rubber: it stretches");
+      if (c.type === "crank") {
+        const end = soleAxle(c, joints);
+        const far = joints.find((j) => j.id === (end ? c.a : c.b));
+        if (end < 0 || far?.hold !== "free" || far.stiff)
+          out.add("a crank whose axle is not held fast");
+      }
+    }
+    for (const j of joints) {
+      if (!j.stiff || j.hold === "pin") continue;
+      const ways2 = bars
+        .filter((c) => isStuffed(c) && (c.a === j.id || c.b === j.id))
+        .map((c) => {
+          const [x, y] = place(c.a === j.id ? c.b : c.a);
+          const [a2, b] = place(j.id);
+          return Math.atan2(y - b, x - a2);
+        });
+      if (ways2.slice(1).some((a2) => Math.abs(Math.sin(a2 - ways2[0])) < 0.1))
+        out.add("a stiff joint between two bars in one line");
+    }
+    if (air > 0 && bars.length) out.add("the air that bars push aside");
+    return [...out];
+  }
+  function frameRows(sheet, tools) {
+    const { frames, joints, bars, g, names, motors } = sheet;
+    const { fresh, number: number2, t, now } = tools;
+    const work = [];
+    const draw = [];
+    const free = [];
+    const n6 = (x) => number2(+x.toPrecision(12));
+    const sum = (terms) =>
+      terms.filter(Boolean).join("+").replace(/\+-/g, "-") || "0";
+    const single = (text) => /^\\?[a-zA-Z]+_\{\w+\}$/.test(text);
+    const by = (k, text, size = 1) => {
+      if (Math.abs(k) < 1e-13 * size || text === "0") return "";
+      const factor = n6(k).replace(/^(-?)1$/, "$1");
+      return factor + (single(text) ? text : `\\left(${text}\\right)`);
+    };
+    const minus2 = (a2, b) => {
+      if (b === "0") return a2;
+      const less = single(b) ? `-${b}` : `-\\left(${b}\\right)`;
+      return a2 === "0" ? less : a2 + less;
+    };
+    const row = (letter, below, text) => {
+      const s = fresh(letter, below);
+      work.push(`${s}=${text}`);
+      return s;
+    };
+    const passed = `\\left(${t}-${n6(now)}\\right)`;
+    const clamped = new Set(
+      joints.flatMap((j) =>
+        j.stiff && j.hold === "pin"
+          ? bars
+              .filter((c) => isStuffed(c) && (c.a === j.id || c.b === j.id))
+              .map((c) => (c.a === j.id ? c.b : c.a))
+          : []
+      )
+    );
+    for (const j of joints) {
+      if (clamped.has(j.id)) continue;
+      const body = frames.bodyOf(j.id);
+      const mine = joints.filter((o) => frames.bodyOf(o.id) === body);
+      const led = bars.some(
+        (c) =>
+          (c.type === "ram" || c.type === "crank") &&
+          frames.bodyOf(c.a) === body
+      );
+      const stands = body && !led && body.freedom().ways === 0;
+      for (const o of mine) if (stands) clamped.add(o.id);
+    }
+    const driven = /* @__PURE__ */ new Map();
+    for (const c of bars)
+      if (c.type === "crank" && !motors.some((m3) => m3.bar === c.id)) {
+        const first = soleAxle(c, joints) === 0;
+        driven.set(first ? c.b : c.a, { bar: c, axle: first ? c.a : c.b });
+      }
+    const spots = /* @__PURE__ */ new Map();
+    const quick = [];
+    for (const j of joints) {
+      const name = names.get(j.id);
+      const at2 = [...frames.posOf(j.id)];
+      const v = [...frames.speedOf(j.id)];
+      const still = { v: [0, 0], a: [0, 0], by: [] };
+      const none = {
+        speed: ["0", "0"],
+        gain: ["0", "0"],
+      };
+      if (j.hold === "pin" || clamped.has(j.id)) {
+        spots.set(j.id, {
+          text: [n6(at2[0]), n6(at2[1])],
+          ...none,
+          at: at2,
+          ...still,
+        });
+        continue;
+      }
+      const crank = driven.get(j.id);
+      if (crank) {
+        const [cx, cy] = frames.posOf(crank.axle);
+        const [dx, dy] = [at2[0] - cx, at2[1] - cy];
+        const L = Math.hypot(dx, dy);
+        const om = 2 * Math.PI * crank.bar.props.rps;
+        quick.push(Math.abs(om));
+        const a2 = row(
+          "\\theta",
+          name,
+          sum([n6(Math.atan2(dy, dx)), by(om, passed)])
+        );
+        const [X, Y] = [
+          `${n6(L)}\\cos\\left(${a2}\\right)`,
+          `${n6(L)}\\sin\\left(${a2}\\right)`,
+        ];
+        spots.set(j.id, {
+          text: [`${n6(cx)}+${X}`, `${n6(cy)}+${Y}`],
+          speed: [
+            `-${n6(om)}\\cdot ${Y}`.replace("--", ""),
+            `${n6(om)}\\cdot ${X}`,
+          ],
+          // prettier-ignore
+          gain: [`-${n6(om * om)}\\cdot ${X}`, `-${n6(om * om)}\\cdot ${Y}`],
+          at: at2,
+          v: [-om * dy, om * dx],
+          a: [-om * om * dx, -om * om * dy],
+          by: [],
+        });
+        continue;
+      }
+      const add3 = (letter, q0, w0) => {
+        const below = `${letter}${name}`;
+        const f3 = {
+          q: fresh(letter, name),
+          w: fresh("v", below),
+          z: fresh("a", below),
+          at: q0,
+          speed: w0,
+          gain: 0,
+        };
+        return free.push(f3) - 1;
+      };
+      if (j.hold === "free") {
+        const [i2, k] = [add3("x", at2[0], v[0]), add3("y", at2[1], v[1])];
+        spots.set(j.id, {
+          text: [free[i2].q, free[k].q],
+          speed: [free[i2].w, free[k].w],
+          gain: [free[i2].z, free[k].z],
+          ...{ at: at2, v, a: [0, 0] },
+          by: [
+            [i2, 1, 0],
+            [k, 0, 1],
+          ],
+        });
+        continue;
+      }
+      const tilt = (j.props.ang * Math.PI) / 180;
+      const [c, s] = [Math.cos(tilt), Math.sin(tilt)].map(
+        (x) => +x.toFixed(12)
+      );
+      const i = add3("s", 0, c * v[0] + s * v[1]);
+      const f2 = free[i];
+      spots.set(j.id, {
+        text: [sum([n6(at2[0]), by(c, f2.q)]), sum([n6(at2[1]), by(s, f2.q)])],
+        speed: [sum([by(c, f2.w)]), sum([by(s, f2.w)])],
+        gain: [sum([by(c, f2.z)]), sum([by(s, f2.z)])],
+        ...{ at: at2, v, a: [0, 0], by: [[i, c, s]] },
+      });
+    }
+    const n = free.length;
+    const M2 = Array.from({ length: n }, () => new Array(n).fill(0));
+    const steady = new Array(n).fill(0);
+    const moving = [];
+    const weigh = (a2, b, m3) => {
+      for (const [i, x, y] of a2.by) {
+        for (const [k, u, v] of b.by) M2[i][k] += m3 * (x * u + y * v);
+        if (!b.by.length && (b.a[0] || b.a[1]))
+          [x, y].forEach((e, c) => {
+            if (!e) return;
+            const k = free.map((_, r) => (r === i ? -m3 * e : 0));
+            moving.push({ k, text: b.gain[c], now: b.a[c] });
+          });
+      }
+    };
+    const load = (p, X, Y) => {
+      for (const [i, x, y] of p.by) steady[i] += x * X + y * Y;
+    };
+    const push = (p, c, sign, text, now2) => {
+      const k = new Array(n).fill(0);
+      for (const [i, ...e] of p.by) k[i] += sign * e[c];
+      if (k.some(Boolean)) moving.push({ k, text, now: now2 });
+    };
+    for (const j of joints) {
+      const p = spots.get(j.id);
+      const stuffed = bars.some(
+        (c) => isStuffed(c) && (c.a === j.id || c.b === j.id)
+      );
+      const m3 = j.props.m || (stuffed ? 0 : 5e-3);
+      weigh(p, p, m3);
+      load(p, 0, -m3 * g);
+    }
+    const ties = [];
+    const apart = (a2, b, below) => {
+      const d2 = [0, 1].map((c) =>
+        row("XY"[c], below, minus2(b.text[c], a2.text[c]))
+      );
+      return { d: d2, dn: [0, 1].map((c) => b.at[c] - a2.at[c]) };
+    };
+    const rigid = { more: "", moren: 0, rate: "", raten: 0 };
+    const shafts = /* @__PURE__ */ new Map();
+    for (const c of bars) {
+      const [a2, b] = [spots.get(c.a), spots.get(c.b)];
+      const below = names.get(c.a) + names.get(c.b);
+      const m3 = frames.massOf(c);
+      if (m3) {
+        for (const p of [a2, b]) {
+          weigh(p, p, m3 / 3);
+          load(p, 0, (-m3 * g) / 2);
+        }
+        weigh(a2, b, m3 / 6);
+        weigh(b, a2, m3 / 6);
+      }
+      if (!a2.by.length && !b.by.length) continue;
+      const { d: d2, dn } = apart(a2, b, below);
+      const L = Math.hypot(dn[0], dn[1]);
+      if (c.type === "coil") {
+        const { k, c: loss, L: rest2 } = c.props;
+        const D2 = row("D", below, `\\sqrt{${d2[0]}^{2}+${d2[1]}^{2}}`);
+        const dv = [0, 1].map((i) => minus2(b.speed[i], a2.speed[i]));
+        const rate = `\\frac{${n6(loss)}}{${D2}}\\left(${d2[0]}\\left(${dv[0]}\\right)+${d2[1]}\\left(${dv[1]}\\right)\\right)`;
+        const K2 = row(
+          "K",
+          below,
+          `\\frac{${n6(k)}\\left(${D2}-${n6(rest2)}\\right)${loss ? `+${rate}` : ""}}{${D2}}`
+        );
+        const run =
+          (dn[0] * (b.v[0] - a2.v[0]) + dn[1] * (b.v[1] - a2.v[1])) / L;
+        const Kn = (k * (L - rest2) + loss * run) / L;
+        for (const i of [0, 1]) {
+          push(a2, i, 1, `${K2}${d2[i]}`, Kn * dn[i]);
+          push(b, i, -1, `${K2}${d2[i]}`, Kn * dn[i]);
+        }
+        const light = Math.min(
+          ...[a2, b].flatMap((p) => p.by.map(([i]) => M2[i][i] || 5e-3))
+        );
+        quick.push(Math.sqrt(k / light), loss / light);
+        continue;
+      }
+      const half2 = (L * L) / 2;
+      if (c.type === "ram") {
+        const { A: A2, f: f2, ph } = c.props;
+        const amp = A2 / 100;
+        const w = 2 * Math.PI * f2;
+        const own = frames.bodyOf(c.id).t;
+        const p0 = (ph * Math.PI) / 180 + w * own;
+        const mid = L / (1 + amp * Math.sin(p0));
+        const angle2 = `\\left(${n6(p0)}+${n6(w)}${passed}\\right)`;
+        const l = row(
+          "L",
+          below,
+          `${n6(mid)}\\left(1+${n6(amp)}\\sin${angle2}\\right)`
+        );
+        const l1 = row("L", `${below}d`, `${n6(mid * amp * w)}\\cos${angle2}`);
+        const [r1, r2] = [
+          mid * amp * w * Math.cos(p0),
+          -mid * amp * w * w * Math.sin(p0),
+        ];
+        quick.push(w);
+        ties.push({
+          ...{ a: a2, b, d: d2, dn, L: `\\frac{${l}^{2}}{2}`, Ln: half2 },
+          more: `${l1}^{2}-${n6(w * w)}${l}\\left(${l}-${n6(mid)}\\right)`,
+          moren: r1 * r1 + L * r2,
+          rate: `${l}${l1}`,
+          raten: L * r1,
+        });
+        continue;
+      }
+      ties.push({
+        ...{ a: a2, b, d: d2, dn, L: n6(half2), Ln: half2 },
+        ...rigid,
+      });
+      const motor = motors.find((q) => q.bar === c.id);
+      if (!motor) continue;
+      const s = soleAxle(c, joints) === 0 ? 1 : -1;
+      const end = s > 0 ? b : a2;
+      weigh(end, end, motor.J / (L * L));
+      const T = fresh("T", motor.name);
+      const L2 = L * L;
+      const turn = (of) =>
+        row(
+          of === "speed" ? "\\omega" : "\\alpha",
+          `${motor.name}b`,
+          `\\frac{${n6(motor.ratio)}\\left(${d2[0]}\\left(${b[of][1]}-\\left(${a2[of][1]}\\right)\\right)-${d2[1]}\\left(${b[of][0]}-\\left(${a2[of][0]}\\right)\\right)\\right)}{${n6(L2)}}`
+        );
+      const [speed, gain] = [turn("speed"), turn("gain")];
+      const om = (dn[0] * (b.v[1] - a2.v[1]) - dn[1] * (b.v[0] - a2.v[0])) / L2;
+      const { K, ratio } = motor;
+      const current = frames.torqueAt(c.id) / (ratio * K || 1);
+      const Tn = ratio * K * current - motor.b * om;
+      const drag = motor.b
+        ? `-\\frac{${n6(motor.b)}}{${n6(ratio)}}${speed}`
+        : "";
+      shafts.set(motor.id, {
+        speed,
+        gain,
+        torque: (I2) => `${T}=${n6(ratio * K)}${I2}${drag}`,
+      });
+      push(end, 0, -s, `\\frac{${T}${d2[1]}}{${n6(L2)}}`, (Tn * dn[1]) / L2);
+      push(end, 1, s, `\\frac{${T}${d2[0]}}{${n6(L2)}}`, (Tn * dn[0]) / L2);
+    }
+    for (const j of joints) {
+      if (!j.stiff || j.hold === "pin") continue;
+      const ends = bars
+        .filter((c) => isStuffed(c) && (c.a === j.id || c.b === j.id))
+        .map((c) => (c.a === j.id ? c.b : c.a));
+      for (const o of ends.slice(1)) {
+        const [a2, b] = [spots.get(ends[0]), spots.get(o)];
+        if (!a2.by.length && !b.by.length) continue;
+        const { d: d2, dn } = apart(
+          a2,
+          b,
+          `${names.get(ends[0])}${names.get(o)}k`
+        );
+        const half2 = (dn[0] ** 2 + dn[1] ** 2) / 2;
+        ties.push({
+          ...{ a: a2, b, d: d2, dn, L: n6(half2), Ln: half2 },
+          ...rigid,
+        });
+      }
+    }
+    const leverOf = ({ a: a2, b }) => {
+      const J = [new Array(n).fill(0), new Array(n).fill(0)];
+      for (const [p, s] of [
+        [a2, -1],
+        [b, 1],
+      ])
+        for (const [i, x, y] of p.by) {
+          J[0][i] += s * x;
+          J[1][i] += s * y;
+        }
+      return J;
+    };
+    const kept = independent(
+      ties.map((q) => {
+        const [X, Y] = leverOf(q);
+        return Float64Array.from(
+          X,
+          (x, i) => (x * q.dn[0] + Y[i] * q.dn[1]) / Math.sqrt(2 * q.Ln)
+        );
+      })
+    ).map((i) => ties[i]);
+    const m2 = kept.length;
+    if (m2 > 16) return null;
+    const invert = (right2) =>
+      solve(
+        M2.map((r) => [...r]),
+        [...right2]
+      );
+    const levers = kept.map(leverOf);
+    const gives = levers.map((J) => J.map(invert));
+    const rest = invert(steady);
+    const pushes = moving.map((p) => ({ ...p, w: invert(p.k) }));
+    if (
+      !rest ||
+      pushes.some((p) => !p.w) ||
+      gives.some((p) => p.some((q) => !q))
+    )
+      return null;
+    const loose = free.map((f2, i) =>
+      row(
+        "U",
+        f2.z.replace(/^a_\{(.*)\}$/, "$1"),
+        sum([
+          Math.abs(rest[i]) > 1e-13 ? n6(rest[i]) : "",
+          ...pushes.map((p) => by(p.w[i], p.text)),
+        ])
+      )
+    );
+    const loosen = free.map(
+      (_, i) => rest[i] + pushes.reduce((s, p) => s + p.w[i] * p.now, 0)
+    );
+    const dotted = (k, l) =>
+      [0, 1].map((x) =>
+        [0, 1].map((y) =>
+          levers[k][x].reduce((s, e, i) => s + e * gives[l][y][i], 0)
+        )
+      );
+    const S = [];
+    const Sn = [];
+    kept.forEach((p, k) => {
+      S.push([]);
+      Sn.push([]);
+      kept.forEach((q, l) => {
+        const C = dotted(k, l);
+        const size = Math.max(...C.flat().map(Math.abs));
+        Sn[k][l] = C.reduce(
+          (s, r, x) => s + r.reduce((u, c, y) => u + c * p.dn[x] * q.dn[y], 0),
+          0
+        );
+        if (l < k || size < 1e-13) {
+          S[k][l] = null;
+          return;
+        }
+        const same =
+          Math.abs(C[0][0] - C[1][1]) < 1e-12 * size &&
+          Math.abs(C[0][1]) + Math.abs(C[1][0]) < 1e-12 * size;
+        const [X, Y] = p.d;
+        const [U, V] = q.d;
+        const text = same
+          ? by(C[0][0], `${X}${U}+${Y}${V}`)
+          : sum([
+              by(C[0][0], `${X}${U}`, size),
+              by(C[0][1], `${X}${V}`, size),
+              by(C[1][0], `${Y}${U}`, size),
+              by(C[1][1], `${Y}${V}`, size),
+            ]);
+        S[k][l] = row("A", `s${k + 1}k${l + 1}`, text);
+      });
+    });
+    const right = kept.map((p, k) => {
+      const dv = [0, 1].map((c) =>
+        row("VW"[c], `s${k + 1}`, minus2(p.b.speed[c], p.a.speed[c]))
+      );
+      const dvn = [0, 1].map((c) => p.b.v[c] - p.a.v[c]);
+      const gain = [0, 1].map((c) =>
+        sum([
+          ...levers[k][c].map((e, i) => by(e, loose[i])),
+          ...[[p.a, -1], [p.b, 1]].map(([o, s]) => o.by.length ? "" : by(s, o.gain[c])),
+          // prettier-ignore
+        ])
+      );
+      const gainn = [0, 1].map(
+        (c) =>
+          levers[k][c].reduce((s, e, i) => s + e * loosen[i], 0) +
+          (p.b.by.length ? 0 : p.b.a[c]) -
+          (p.a.by.length ? 0 : p.a.a[c])
+      );
+      const [X, Y] = p.d;
+      const [x, y] = p.dn;
+      const off2 = `${2 * BACK}\\left(${X}${dv[0]}+${Y}${dv[1]}${p.rate && `-${p.rate}`}\\right)+${BACK ** 2}\\left(\\frac{${X}^{2}+${Y}^{2}}{2}-${p.L}\\right)`;
+      const text = row(
+        "B",
+        `s${k + 1}`,
+        `-\\left(${X}\\left(${gain[0]}\\right)+${Y}\\left(${gain[1]}\\right)+${dv[0]}^{2}+${dv[1]}^{2}${p.more && `-\\left(${p.more}\\right)`}+${off2}\\right)`
+      );
+      const run = x * dvn[0] + y * dvn[1] - p.raten;
+      return {
+        text,
+        now: -(x * gainn[0] + y * gainn[1] + dvn[0] ** 2 + dvn[1] ** 2 - p.moren + 2 * BACK * run),
+        // prettier-ignore
+      };
+    });
+    const f = right.map((r) => r.text);
+    for (let k = 0; k < m2; k++)
+      for (let i = k + 1; i < m2; i++) {
+        const top = S[k][i];
+        if (!top) continue;
+        const l = row("C", `s${i + 1}k${k + 1}`, `\\frac{${top}}{${S[k][k]}}`);
+        for (let j = i; j < m2; j++)
+          if (S[k][j])
+            S[i][j] = row(
+              "A",
+              `s${i + 1}k${j + 1}`,
+              `${S[i][j] ?? ""}-${l}${S[k][j]}`
+            );
+        f[i] = row("B", `s${i + 1}`, `${f[i]}-${l}${f[k]}`);
+        if (work.length > 400) return null;
+      }
+    const force = new Array(m2);
+    for (let k = m2 - 1; k >= 0; k--) {
+      const later = force.map((s, j) =>
+        j > k && S[k][j] ? `-${S[k][j]}${s}` : ""
+      );
+      force[k] = row(
+        "G",
+        `s${k + 1}`,
+        `\\frac{${f[k]}${later.join("")}}{${S[k][k]}}`
+      );
+    }
+    const forces = m2
+      ? solve(
+          Sn.map((r) => [...r]),
+          right.map((r) => r.now)
+        )
+      : [];
+    if (!forces) return null;
+    free.forEach((o, i) => {
+      const size = Math.max(...gives.flat().map((w) => Math.abs(w[i])), 1e-300);
+      work.push(
+        `${o.z}=${sum([
+          loose[i],
+          ...kept.map((p, k) => {
+            const inner = sum(
+              [0, 1].map((c) => by(gives[k][c][i], p.d[c], size))
+            );
+            return inner === "0" ? "" : `${force[k]}\\left(${inner}\\right)`;
+          }),
+        ])}`
+      );
+      o.gain =
+        loosen[i] +
+        kept.reduce(
+          (s, p, k) =>
+            s +
+            forces[k] * (gives[k][0][i] * p.dn[0] + gives[k][1][i] * p.dn[1]),
+          0
+        );
+    });
+    const point = /* @__PURE__ */ new Map();
+    for (const j of joints) {
+      const s = fresh("P", names.get(j.id));
+      const [x, y] = spots.get(j.id).text;
+      draw.push(`${s}=\\left(${x},${y}\\right)`);
+      point.set(j.id, s);
+    }
+    for (const c of bars)
+      draw.push(
+        `\\operatorname{polygon}\\left(${point.get(c.a)},${point.get(c.b)}\\right)`
+      );
+    return { free, work, draw, shafts, beat: 0.1 / Math.max(1, ...quick) };
+  }
+
   // src/mechanics/circuit-rows.ts
   var CURVED = {
     lamp: "a lamp: its filament's resistance goes with its heat",
@@ -12401,6 +14472,7 @@ return true;`
     parts,
     taken: others = [],
     circuit,
+    frame,
   }) {
     const n = S.coords.length;
     const taken = new Set(others);
@@ -12779,6 +14851,13 @@ return true;`
       `${names.get(c.q)}=${number(+qs[i].toPrecision(12))}`,
       `${names.get(c.w)}=${number(+ws[i].toPrecision(12))}`,
     ]);
+    const started =
+      S.drives.length || circuit
+        ? +(circuit ? circuit.board.t : clock).toPrecision(12)
+        : 0;
+    const linked =
+      frame && frameRows(frame, { fresh, number, t, now: started });
+    if (linked === null) return null;
     function electric({ board, names: called, lines, rings }, span) {
       const made = circuitStep(board, span);
       if (!made || made.next.length > 40) return null;
@@ -12797,6 +14876,8 @@ return true;`
             return `\\${s.of}\\left(2\\pi\\cdot${number(s.f)}${t}\\right)`;
           case "shaft":
           case "gain": {
+            const bar = linked?.shafts.get(s.id);
+            if (bar) return s.of === "shaft" ? bar.speed : bar.gain;
             const { gains } = rotors.get(s.id);
             const sum = gains
               .map(([k, x]) => {
@@ -12813,6 +14894,8 @@ return true;`
             rows.push(`${name}=${number(+s.now.toPrecision(12))}`);
             const r = s.of === "amps" && rotors.get(s.id);
             if (r) driven.set(r.current, name);
+            const bar = s.of === "amps" && linked?.shafts.get(s.id);
+            if (bar) rows.push(bar.torque(name));
             return name;
           }
         }
@@ -12842,7 +14925,8 @@ return true;`
     }
     const every = plain1(
       Math.min(
-        n ? 2e-3 : 0.01,
+        n || linked?.free.length ? 2e-3 : 0.01,
+        linked?.beat ?? 1,
         0.1 / Math.max(1, fastest2(smooth, qs, ws)),
         ...S.drives.map((d2) => 0.02 / d2.f),
         ...(circuit ? beats(circuit.board) : [])
@@ -12850,7 +14934,14 @@ return true;`
     );
     const wired = circuit && electric(circuit, every);
     if (wired === null) return null;
+    const later =
+      linked?.free.map(({ z: z2 }) => fresh("b", z2.slice(3, -1))) ?? [];
     const step = [
+      ...(linked?.free.flatMap(({ q, w, z: z2 }, i) => [
+        `${w}\\to ${w}+\\frac{${h}}{2}\\left(3${z2}-${later[i]}\\right)`,
+        `${q}\\to ${q}+${h}${w}+\\frac{${h}^{2}}{6}\\left(4${z2}-${later[i]}\\right)`,
+        `${later[i]}\\to ${z2}`,
+      ]) ?? []),
       ...(wired?.steps ?? []),
       ...S.coords.flatMap((c, i) => {
         const [a2, b, d2] = [c.q, c.w, c.z].map((s) => names.get(s));
@@ -12877,16 +14968,24 @@ return true;`
       list: [
         ...values,
         `${h}=${number(every)}`,
-        // a supply that alternates goes on where it is now
-        `${t}=${S.drives.length || circuit ? number(+(circuit ? circuit.board.t : clock).toPrecision(12)) : 0}`,
+        `${t}=${number(started)}`,
         ...now,
+        ...(linked?.free.flatMap(({ q, w, at: at2, speed }) => [
+          `${q}=${number(+at2.toPrecision(12))}`,
+          `${w}=${number(+speed.toPrecision(12))}`,
+        ]) ?? []),
         ...(wired?.rows ?? []),
         ...prev.map((s, i) => `${s}=${number(+before[i].toPrecision(12))}`),
+        ...(linked?.free.map(
+          ({ gain }, i) => `${later[i]}=${number(+gain.toPrecision(12))}`
+        ) ?? []),
         ...lag.map(
           ([old, , now2]) => `${old}=${number(+now2.toPrecision(12))}`
         ),
         ...work,
+        ...(linked?.work ?? []),
         ...draw,
+        ...(linked?.draw ?? []),
         `${fresh("S", "tep")}=${step}`,
       ],
       names,
@@ -13098,12 +15197,12 @@ return true;`
     for (const op of ops.split(";")) {
       const p = op.split(",").map((e) => {
         let s = 0;
-        for (const [, sign, num3, v] of e.matchAll(
+        for (const [, sign, num4, v] of e.matchAll(
           /([+-]?)(\d+\/\d+)?([xyz])?/g
         )) {
-          if (!num3 && !v) continue;
+          if (!num4 && !v) continue;
           const k = sign === "-" ? -1 : 1;
-          if (num3) s += (k * +num3.split("/")[0]) / +num3.split("/")[1];
+          if (num4) s += (k * +num4.split("/")[0]) / +num4.split("/")[1];
           else s += k * at2["xyz".indexOf(v)];
         }
         return s;

@@ -2,9 +2,17 @@
  * A machine as ordinary rows of the graph, in a folder of their own: they run in plain Desmos, for
  * anyone, without this extension.
  */
-import { beyondDesmos, beyondLinear, desmosRows } from "../../mechanics";
+import {
+  beyondDesmos,
+  beyondFrames,
+  beyondLinear,
+  desmosRows,
+  rotorInertia,
+  type FrameSheet,
+} from "../../mechanics";
 import type { Calc } from "#globals";
 import type { ItemState } from "graph-state/state";
+import { isBarId, jointNames } from "./frameModel";
 import { namesOf } from "./model";
 import { outlineOf } from "./symbols";
 import type { Simulation } from "./Simulation";
@@ -27,10 +35,37 @@ export function namesIn(items: readonly ItemState[]): Set<string> {
   return names;
 }
 
+/** the bars and joints, and the motors of the circuit that turn them */
+export function sheetOf(sim: Simulation): FrameSheet | undefined {
+  const { joints, bars, comps, g, air } = sim.machine;
+  if (!joints.length) return undefined;
+  const names = namesOf(comps);
+  return {
+    ...{ frames: sim.frames, joints, bars, g, air },
+    names: new Map(
+      [...jointNames(joints)].map(([id, [a, n]]) => [id, a + (n || "")])
+    ),
+    motors: comps.flatMap((c) => {
+      const { drives: bar } = c;
+      if (bar === undefined || !isBarId(bar)) return [];
+      const { ratio, K, b } = c.props;
+      const [J, name] = [rotorInertia(c), names.get(c.id)!.join("")];
+      return [
+        { id: c.id, name, bar, ratio, K, J: J * ratio ** 2, b: b * ratio ** 2 },
+      ];
+    }),
+  };
+}
+
 /** Puts them there, in place of those it put there before. Returns what to tell */
 export function sendToGraph(calc: Calc, sim: Simulation): string {
   if (sim.still) return "Nothing moves yet, so there is nothing to send.";
-  const beyond = [...beyondDesmos(sim.sys), ...beyondLinear(sim.board)];
+  const frame = sheetOf(sim);
+  const beyond = [
+    ...beyondDesmos(sim.sys),
+    ...beyondLinear(sim.board),
+    ...(frame ? beyondFrames(frame) : []),
+  ];
   if (beyond.length) return `Desmos rows cannot hold ${beyond.join("; ")}.`;
   const state = calc.getState();
   const others = state.expressions.list.filter(
@@ -44,6 +79,7 @@ export function sendToGraph(calc: Calc, sim: Simulation): string {
     w: sim.w,
     parts: sim.machine.parts,
     taken: namesIn(others),
+    frame,
     ...(!sim.board.empty && {
       circuit: {
         board: sim.board,
@@ -80,9 +116,14 @@ export function sendToGraph(calc: Calc, sim: Simulation): string {
   calc.setState(state, { allowUndo: true });
   const hits =
     sim.sys.contacts.length ||
+    (frame !== undefined &&
+      sim.machine.parts.some((p) => p.type === "ground")) ||
     sim.machine.parts.some((p) => p.type === "pulley")
       ? " Hits are not in them: there, things go through each other."
       : "";
+  const steady = sim.machine.bars.some((b) => b.type === "crank")
+    ? " A crank goes round evenly in them, however hard that is."
+    : "";
   const fixed = sim.board.empty
     ? ""
     : " The circuit's values are worked into its numbers, with switches as they are now.";
@@ -90,5 +131,5 @@ export function sendToGraph(calc: Calc, sim: Simulation): string {
     mine
       ? `${rows.list.length} rows are in the folder “Mechanics”. The play button of the ticker, on top of the list, runs them in slow motion.${hits}`
       : `${rows.list.length} rows are in the folder “Mechanics”. Your graph has a ticker of its own, so press the arrow on the last row to go on.${hits}`
-  }${fixed}`;
+  }${steady}${fixed}`;
 }

@@ -7,6 +7,7 @@ import {
   COMPS,
   fitStroke,
   type CompType,
+  type Hold,
   type Part,
   type Pin,
   type RopeStop,
@@ -19,7 +20,7 @@ import {
   addWire,
   canCarry,
   canTie,
-  canTurn,
+  turnsWith,
   defaultsOf,
   emptyMachine,
   isBob,
@@ -38,6 +39,18 @@ import {
   isRail,
   WHEEL,
 } from "./model";
+import { hitFrame } from "./frameDrawing";
+import { HELD, ONWARD, SECOND, askOfFrame, type FrameKind } from "./frameKinds";
+import {
+  addBar,
+  addJoint,
+  barsAt,
+  isFrameId,
+  isJointId,
+  isTwin,
+  removeFrame,
+  unhook,
+} from "./frameModel";
 import { WIRE_ASKS, WIRE_GOES, askOf, type CircuitKind } from "./circuitKinds";
 import { KINDS, type Kind } from "./kinds";
 import { Overlay } from "./Overlay";
@@ -110,6 +123,9 @@ export class Session {
   kind: Kind | null = null;
   /** the part of a circuit in hand, and how it is turned */
   electric: CircuitKind | null = null;
+  /** the bar or joint in hand, and the joint that a bar is begun from */
+  framing: FrameKind | null = null;
+  private spanFrom: string | null = null;
   private turned = 0;
   /** the pin that a wire is being led from, and whether it is by a drag */
   private wireFrom: Pin | null = null;
@@ -154,18 +170,25 @@ export class Session {
           ghost:
             this.wireFrom && this.pointer
               ? { from: [this.pinPlace(this.wireFrom)], to: this.pointer }
-              : this.tool && this.pointer
+              : this.framing && this.pointer
                 ? {
-                    from: this.stroke
-                      ? this.stroke
-                      : this.from
-                        ? [this.fromPlace(this.from)]
-                        : this.begun
-                          ? [this.begun]
-                          : this.laid.map((st) => st.at),
+                    from: this.spanFrom
+                      ? [this.sim.frames.posOf(this.spanFrom)!]
+                      : [],
                     to: this.pointer,
                   }
-                : undefined,
+                : this.tool && this.pointer
+                  ? {
+                      from: this.stroke
+                        ? this.stroke
+                        : this.from
+                          ? [this.fromPlace(this.from)]
+                          : this.begun
+                            ? [this.begun]
+                            : this.laid.map((st) => st.at),
+                      to: this.pointer,
+                    }
+                  : undefined,
         }),
       {
         press: (at) => this.press(at),
@@ -186,7 +209,8 @@ export class Session {
     return this.sim.machine;
   }
   get isEmpty() {
-    return !this.machine.parts.length && !this.machine.comps.length;
+    const { parts, comps, joints } = this.machine;
+    return !parts.length && !comps.length && !joints.length;
   }
   private get view(): View {
     return this.overlay.view;
@@ -286,6 +310,7 @@ export class Session {
     this.sim = new Simulation(machine);
     this.chosen = this.from = this.dragging = null;
     this.kind = this.electric = this.wireFrom = this.carrying = null;
+    this.framing = this.spanFrom = null;
     this.laid = [];
     this.told = "";
     this.trails.clear();
@@ -366,10 +391,47 @@ export class Session {
       this.sim.change(() => {
         removePart(this.machine, id);
       });
+    } else if (isFrameId(id)) {
+      this.sim.letGo();
+      this.sim.change(() => removeFrame(this.machine, id));
     } else this.sim.rewire(() => removeElectric(this.machine, id));
     this.chosen = null;
     this.trails.note(this.sim, 0);
     this.changed(true);
+  }
+  /** a value of a joint or a bar */
+  setFrame(id: string, key: string, value: number) {
+    const o = this.sim.joint(id) ?? this.sim.bar(id);
+    if (!o || !Number.isFinite(value) || o.props[key] === value) return;
+    this.edit(() => {
+      o.props[key] = value;
+    });
+  }
+  /** something about joints or bars that is not a number */
+  edit(what: () => void) {
+    this.snapshot();
+    this.told = "";
+    this.sim.change(() => {
+      what();
+      unhook(this.machine);
+    });
+    if (this.sim.t === 0) this.sim.settle();
+    this.changed(true);
+  }
+  setHold(id: string, hold: Hold) {
+    const joint = this.sim.joint(id);
+    if (joint && joint.hold !== hold) this.edit(() => (joint.hold = hold));
+  }
+  /** the bars at this joint keep the angles that they have now, or let go of them */
+  setStiff(id: string, on: boolean) {
+    const joint = this.sim.joint(id);
+    if (!joint) return;
+    this.snapshot();
+    this.sim.drawAnew([id]);
+    this.edit(() => {
+      if (on) joint.stiff = true;
+      else delete joint.stiff;
+    });
   }
   /** a value of a part of the circuit */
   setComp(id: string, key: string, value: number) {
@@ -460,6 +522,7 @@ export class Session {
     const kind = typeof what === "string" ? KINDS[what][0] : what;
     this.electric = null;
     this.dropWire();
+    if (this.framing) this.takeFrame(null);
     // what was begun and led to nothing is nothing to undo
     if (this.from !== null || this.laid.length > 0) this.dropSame();
     this.stroke = this.begun = null;
@@ -474,10 +537,124 @@ export class Session {
       : "";
     this.changed(true, false);
   }
+  /** a kind of joint or bar to place; again, or null: none */
+  takeFrame(kind: FrameKind | null) {
+    const same = this.framing === kind;
+    if (this.kind) this.take(null);
+    if (this.electric ?? this.wireFrom) this.takeElectric(null);
+    this.dropSpan();
+    this.framing = same ? null : kind;
+    this.pointer = undefined;
+    this.told = this.framing ? askOfFrame(this.framing) : "";
+    this.changed(true, false);
+  }
+  /** a bar that was begun and led nowhere leaves no joint behind */
+  private dropSpan() {
+    const from = this.spanFrom;
+    this.spanFrom = null;
+    if (from === null) return;
+    if (this.begunJoint && !barsAt(this.machine, from).length)
+      this.sim.change(() => {
+        const { joints } = this.machine;
+        this.machine.joints = joints.filter((j) => j.id !== from);
+      });
+    this.begunJoint = false;
+    this.dropSame();
+  }
+  private begunJoint = false;
+  /** a click with a joint or a bar in hand */
+  private putFrame(kind: FrameKind, at: Point) {
+    const { left, right, width } = this.view;
+    const found = hitFrame(this.sim, width / (right - left), at, "joint");
+    // a pivot of the machine is a place to pin something to
+    const on = found ? undefined : hit(this.sim, this.view, at)?.part;
+    const place: Point =
+      on?.type === "anchor" ? [on.props.x, on.props.y] : [round(at[0]), round(at[1])]; // prettier-ignore
+    const { frame, props, stock, hold = "free", stiff } = kind;
+    if (frame === "joint") {
+      this.snapshot();
+      let id = found?.id;
+      this.sim.change(() => {
+        const old = this.sim.joint(id);
+        if (old) {
+          old.hold = hold;
+          Object.assign(old.props, props);
+          if (stiff) old.stiff = true;
+          else delete old.stiff;
+          unhook(this.machine);
+        } else ({ id } = addJoint(this.machine, place, { hold, props, ...(stiff && { stiff }) })); // prettier-ignore
+      });
+      this.framed(id!);
+      return;
+    }
+    const from = this.spanFrom;
+    if (from === null) {
+      this.snapshot();
+      this.begunJoint = !found;
+      this.spanFrom = found?.id ?? null;
+      if (!found)
+        this.sim.change(() => {
+          const pinned = HELD.has(frame) || on?.type === "anchor";
+          this.spanFrom = addJoint(this.machine, place, { hold: pinned ? "pin" : "free" }).id; // prettier-ignore
+        });
+      this.told = SECOND;
+      this.changed(true);
+      return;
+    }
+    if (found?.id === from) {
+      if (barsAt(this.machine, from).length) this.framed(from);
+      return;
+    }
+    const start = this.sim.frames.posOf(from)!;
+    const end = found ? this.sim.frames.posOf(found.id)! : place;
+    const far = Math.hypot(end[0] - start[0], end[1] - start[1]);
+    if (far < 0.02) return;
+    const twin = { a: from, b: found?.id ?? "", type: frame } as const;
+    if (
+      this.machine.bars.some((b) =>
+        isTwin(b, { ...twin, id: "", stock: "steel", props: {} })
+      )
+    ) {
+      // prettier-ignore
+      this.say("There is one between these two already.");
+      return;
+    }
+    if (!this.begunJoint) this.snapshot();
+    this.begunJoint = false;
+    let made = "";
+    let to = found?.id;
+    // the bar is as long as it lies now, also where the frame has moved since it was drawn
+    this.sim.drawAnew([from, ...(to === undefined ? [] : [to])]);
+    this.sim.change(() => {
+      to ??= addJoint(this.machine, place, { hold: on?.type === "anchor" ? "pin" : "free" }).id; // prettier-ignore
+      const bar = addBar(this.machine, frame, from, to, { stock, props });
+      if (kind.long !== undefined) bar.props.L = +(far * kind.long).toFixed(4);
+      made = bar.id;
+    });
+    this.sim.settle();
+    // bars follow one another; of the others one is enough
+    if (frame !== "link" && frame !== "beam") {
+      this.framed(made);
+      return;
+    }
+    this.spanFrom = to!;
+    this.chosen = made;
+    this.told = ONWARD;
+    this.changed(true);
+  }
+  private framed(id: string) {
+    this.spanFrom = this.framing = null;
+    this.begunJoint = false;
+    this.told = "";
+    this.chosen = id;
+    this.sim.settle();
+    this.changed(true);
+  }
   /** a kind of part of a circuit to place; again, or null: none */
   takeElectric(kind: CircuitKind | null) {
     const same = this.electric === kind;
     if (this.kind) this.take(null);
+    if (this.framing) this.takeFrame(null);
     this.dropWire();
     this.electric = same ? null : kind;
     this.turned = kind?.comp === "npn" || kind?.comp === "nmos" ? 0 : this.turned; // prettier-ignore
@@ -534,9 +711,13 @@ export class Session {
   }
   /** a click with a part of a circuit in hand */
   private putElectric(kind: CircuitKind, type: CompType, at: Point) {
-    const on =
-      type === "motor" ? hit(this.sim, this.view, at)?.part : undefined;
-    const drives = canTurn(on) ? on!.id : undefined;
+    const { left, right, width } = this.view;
+    const turned = [
+      hitFrame(this.sim, width / (right - left), at)?.id,
+      hit(this.sim, this.view, at)?.part.id,
+    ].find((id) => id !== undefined && turnsWith(this.machine, id));
+    const drives = type === "motor" ? turned : undefined;
+    const on = this.sim.part(drives);
     let place: Point = [snap(at[0]), snap(at[1])];
     if (type === "joint" && under(this.sim, this.view, at)?.what === "wire") {
       this.snapshot();
@@ -555,8 +736,8 @@ export class Session {
     if (drives !== undefined) {
       // beside what it turns, where there is room
       const [x, y] = this.sim.axleOf(drives)!;
-      const { r, R, rw } = on!.props;
-      const far = 0.9 + (on!.type === "gear" ? r : on!.type === "pulley" ? R : (rw ?? 0)); // prettier-ignore
+      const { r, R, rw } = on?.props ?? {};
+      const far = 0.9 + (on?.type === "gear" ? r : on?.type === "pulley" ? R : (rw ?? 0)); // prettier-ignore
       const spots = [
         [0, -1],
         [1.4, 0],
@@ -755,7 +936,7 @@ export class Session {
   private readonly onKey = (e: KeyboardEvent) => {
     if (e.key === "Backspace" || e.key === "Delete") {
       if (!e.repeat) this.erased = false;
-      const busy = this.tool ?? this.electric ?? this.wireFrom;
+      const busy = this.tool ?? this.electric ?? this.wireFrom ?? this.framing;
       const erase = !e.repeat && this.chosen !== null && !busy;
       if (e.ctrlKey || e.altKey || e.metaKey || isTyping(e.target)) return;
       if (erase) {
@@ -773,8 +954,10 @@ export class Session {
       const turns = this.electric ?? this.sim.comp(this.chosen);
       const r = e.key.toLowerCase() === "r" && Boolean(turns);
       const stop =
-        e.key === "Escape" && Boolean(this.electric ?? this.wireFrom);
+        e.key === "Escape" &&
+        Boolean(this.electric ?? this.wireFrom ?? this.framing);
       if (r) this.turn();
+      else if (stop && this.framing) this.takeFrame(null);
       else if (stop) this.takeElectric(null);
       if (r || stop) {
         e.preventDefault();
@@ -1192,15 +1375,36 @@ export class Session {
       this.overlay.request();
       return true;
     }
-    if (this.electric ?? this.wireFrom) {
+    if (this.electric ?? this.wireFrom ?? this.framing) {
       this.pointer = at;
       this.overlay.request();
       return true;
     }
     return (
+      this.frameAt(at) !== undefined ||
       under(this.sim, this.view, at) !== undefined ||
       hit(this.sim, this.view, at) !== undefined
     );
+  }
+  private frameAt(at: Point, what: "joint" | "any" = "any") {
+    const { left, right, width } = this.view;
+    return hitFrame(this.sim, width / (right - left), at, what);
+  }
+  /** a press on a joint or a bar: it is chosen, and taken along */
+  private pressFrame(at: Point, what: "joint" | "any"): boolean {
+    const found = this.frameAt(at, what);
+    if (!found) return false;
+    this.pressed = at;
+    this.choose(found.id);
+    this.toPaper();
+    const [x, y] = this.sim.handle(found.id)!;
+    this.grabbed = [x - at[0], y - at[1]];
+    if (this.playing) this.sim.grab(found.id, at);
+    else {
+      this.snapshot();
+      this.dragging = found.id;
+    }
+    return true;
   }
   private press(at: Point): boolean {
     if (this.kind?.how === "drawn") {
@@ -1212,7 +1416,16 @@ export class Session {
       this.use(this.tool, at);
       return true;
     }
+    if (this.framing) {
+      this.pointer = at;
+      this.putFrame(this.framing, at);
+      return true;
+    }
+    // small things first: a joint, then what lies on the bars, then those
+    const free = !this.electric && !this.wireFrom;
+    if (free && this.pressFrame(at, "joint")) return true;
     if (this.pressElectric(at)) return true;
+    if (this.pressFrame(at, "any")) return true;
     const found = hit(this.sim, this.view, at);
     this.choose(found?.part.id ?? null);
     if (!found) return false;
@@ -1241,6 +1454,9 @@ export class Session {
     }
     if (this.sim.held) this.sim.pull(at);
     else if (this.dragging !== null) {
+      // a click with an unsteady hand is no other linkage
+      if (isFrameId(this.dragging) && this.pressed && this.near(at)) return;
+      this.pressed = null;
       // one place for each picture, however often the mouse reports
       const waiting = this.next !== undefined;
       this.next = [at[0] + this.grabbed[0], at[1] + this.grabbed[1]];
@@ -1267,6 +1483,13 @@ export class Session {
     }
     if (this.dragging === null) return;
     this.putNext();
+    const { left, right, width } = this.view;
+    const moved = this.pressed === null;
+    if (isJointId(this.dragging) && moved) {
+      const into = this.sim.mergeAt(this.dragging, (12 * (right - left)) / width); // prettier-ignore
+      if (into !== undefined) this.chosen = into;
+    }
+    this.pressed = null;
     this.dragging = null;
     this.sim.settle();
     // a press that moved nothing is nothing to undo

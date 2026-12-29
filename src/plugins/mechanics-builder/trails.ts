@@ -60,6 +60,16 @@ export class Trails {
         if (lasts > 0) forget(trail.at, t - lasts);
       }
     }
+    for (const { id } of machine.joints) {
+      const lasts = machine.trails[id] ?? 0;
+      if (!lasts) continue;
+      seen.add(id);
+      const trail = this.all.get(id) ?? { part: id, at: [], lasts };
+      this.all.set(id, trail);
+      trail.lasts = lasts;
+      put(trail.at, ...sim.frames.posOf(id)!, t, fine);
+      if (lasts > 0) forget(trail.at, t - lasts);
+    }
     for (const key of this.all.keys()) if (!seen.has(key)) this.all.delete(key);
   }
 }

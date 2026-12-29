@@ -24,6 +24,7 @@ import {
   type Placed,
   type Point,
 } from "./model";
+import { paintFrames } from "./frameDrawing";
 import { shapeOf, type Simulation } from "./Simulation";
 import { paintCircuit, paintHeld, type Paper } from "./symbols";
 import { strength, type Trail } from "./trails";
@@ -46,7 +47,7 @@ export interface View {
 export interface Look {
   chosen: string | null;
   angles: boolean;
-  /** the last places of each bob, oldest first */
+  /** the last places of each bob and joint, oldest first */
   trails: ReadonlyMap<string, Trail>;
   /** the pointer, while a tool is in hand */
   ghost?: { from: readonly Point[]; to: Point };
@@ -292,6 +293,11 @@ function wake(
   c.globalAlpha = 1;
 }
 /** the calculator's own colours, so that two trails are told apart */
+/** which of its kind it is, from 0 */
+const countOf = (sim: Simulation, id: string) => {
+  const k = sim.machine.joints.findIndex((j) => j.id === id);
+  return k < 0 ? (sim.sys.number.get(id) ?? 1) - 1 : k;
+};
 const TRAILS = ["#2d70b3", "#c74440", "#388c46", "#6042a6", "#fa7e19"];
 
 /** the outline of a gear, with a tooth in the direction a */
@@ -433,7 +439,7 @@ export function draw(
       c,
       { part, ...trail },
       sim.t,
-      TRAILS[((sim.sys.number.get(part) ?? 1) - 1) % TRAILS.length],
+      TRAILS[countOf(sim, part) % TRAILS.length],
       px
     );
   for (const p of parts) {
@@ -809,15 +815,15 @@ export function draw(
   }
 
   const paper: Paper = { px, scale: sx, ink: INK, marked: CHOSEN, font: FONT };
+  paintFrames(c, sim, paper, look);
   paintCircuit(c, sim, paper, look);
   if (look.held) paintHeld(c, paper, look.held);
 
   // a hand's spring, from what it holds to the pointer
   const grip = sim.held;
-  if (grip && !grip.turn) {
+  if (grip) {
     const pull = new Pen(px);
-    const at = sim.posOf(grip.on);
-    if (at) pull.line(at, [grip.to[0], grip.to[1]]);
+    pull.line(grip.at, grip.to);
     stroke(pull, CHOSEN, 1.6, [4, 4]);
   }
   if (look.ghost) {

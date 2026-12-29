@@ -1,6 +1,14 @@
 /** Circuits as ink: the symbols of the textbooks, the wires, and the charge that goes through them. */
 import { COMPS } from "../../mechanics";
-import { STEP, namesOf, pinAt, placed, type Placed, type Point } from "./model";
+import {
+  STEP,
+  namesOf,
+  pinAt,
+  placed,
+  turnsWith,
+  type Placed,
+  type Point,
+} from "./model";
 import { waysOf, type Flow } from "./wiring";
 import type { Simulation } from "./Simulation";
 
@@ -373,7 +381,7 @@ export function paintCircuit(
   paper: Paper,
   { chosen, plain, flow }: Shown
 ) {
-  const { comps, wires, parts } = sim.machine;
+  const { comps, wires } = sim.machine;
   if (!comps.length) return;
   const { px, scale, ink, marked, font } = paper;
   const step = STEP * scale;
@@ -401,7 +409,7 @@ export function paintCircuit(
   c.lineWidth = 1.6;
   for (const m of comps) {
     const to =
-      m.drives !== undefined && parts.some((p) => p.id === m.drives)
+      m.drives !== undefined && turnsWith(sim.machine, m.drives)
         ? sim.axleOf(m.drives)
         : undefined;
     if (!to) continue;

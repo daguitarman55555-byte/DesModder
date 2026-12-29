@@ -9,6 +9,8 @@
  */
 import {
   Board,
+  Frames,
+  axleEnd,
   curveOf,
   derive,
   gearTrains,
@@ -22,6 +24,7 @@ import {
   pulleyRange,
   PulleyWatch,
   regear,
+  rotorInertia,
   seatGear,
   solve,
   stepsFor,
@@ -32,11 +35,20 @@ import {
   type Program,
   type RopeDrawing,
   type Element,
+  type FrameWorld,
+  type BarRotor,
   type RopeStop,
   type System,
   type Train,
   type WinchView,
 } from "../../mechanics";
+import {
+  barsAt,
+  isBarId,
+  isFrameId,
+  isJointId,
+  mergeJoints,
+} from "./frameModel";
 import {
   isBody,
   isFree,
@@ -68,15 +80,22 @@ interface Grip {
   turn?: Turn;
 }
 /** a motor of the circuit that turns something in the machine */
-interface Geared {
+interface Shafted {
   e: Element;
+  /** its speed and what that gained a second, a step ago */
+  was: number;
+  rate: number;
+}
+interface Geared extends Shafted {
   /** how fast it turns: Σ gain · q̇ₖ */
   gains: [k: number, gain: number][];
   /** where the program keeps its current */
   at: number;
-  /** its speed and what that gained a second, a step ago */
-  was: number;
-  rate: number;
+}
+/** and one that turns a bar about the joint that holds it */
+interface Cranked extends Shafted {
+  bar: string;
+  ratio: number;
 }
 /** a rope that has come off being ideal, and how long its pulley said it was then */
 interface Loose {
@@ -144,6 +163,10 @@ export class Simulation {
   /** the circuit, and those of its motors that turn something */
   board!: Board;
   private geared: Geared[] = [];
+  private cranked: Cranked[] = [];
+  /** joints and bars, and what they move in */
+  frames!: Frames;
+  private world!: FrameWorld;
   /** how far the circuit is ahead of the machine, s */
   private ahead = 0;
 
@@ -172,7 +195,7 @@ export class Simulation {
     });
     const names = namesOf(this.machine.comps);
     const rotors = this.machine.comps.flatMap((c) => {
-      if (c.type !== "motor" || c.drives === undefined) return [];
+      if (c.type !== "motor" || c.drives === undefined || isBarId(c.drives)) return []; // prettier-ignore
       const { K, ratio, mf: m, rf: r, b } = c.props;
       const name = names.get(c.id)!.join("");
       return [{ id: c.id, name, on: c.drives, K, ratio, m, r, b }];
@@ -198,9 +221,42 @@ export class Simulation {
     impact.left = 0;
     impact.near = impact.firm = false;
     this.stuck = undefined;
+    this.frameUp(before && this.t > 0 ? this.frames : undefined);
     // what has not run yet starts as it is written
     this.plugIn(this.ran);
     this.askRate();
+  }
+  /** joints and bars put together. `was`: those that go on as they were, but for `not` */
+  private frameUp(was?: Frames, not?: ReadonlySet<string>) {
+    const { joints, bars, comps, parts, g, air } = this.machine;
+    // what they gave and lost so far stays in the books
+    const old = this.frames as Frames | undefined;
+    if (old) {
+      this.workIn += old.given;
+      this.lost += old.lost;
+    }
+    const rotors = comps.flatMap((c): BarRotor[] => {
+      if (c.type !== "motor" || !c.drives || !isBarId(c.drives)) return [];
+      const k = c.props.ratio ** 2;
+      return [{ bar: c.drives, J: rotorInertia(c) * k, b: c.props.b * k }];
+    });
+    this.frames = new Frames({ joints, bars, g, rotors }, was, not);
+    const grounds = parts.flatMap((p) => {
+      if (p.type !== "ground") return [];
+      const { mu, e, y } = p.props;
+      const level: Point[] = [[-1, y], [1, y]]; // prettier-ignore
+      return [{ mu, e, curve: shapeOf(p) ?? curveOf(level, true, true) }];
+    });
+    this.world = { g, air, grounds };
+  }
+  /** only joints or bars are changed: the machine's own equations stay as they are */
+  reframe(edit: () => void, not?: ReadonlySet<string>) {
+    const off = this.balance;
+    edit();
+    this.stuck = undefined;
+    this.frameUp(this.t > 0 ? this.frames : undefined, not);
+    this.feelShafts();
+    this.E0 = this.readEnergy() - this.gained + this.spent - off;
   }
   /** the circuit, once it has run. By its own clock: the sheet's stands still within a picture */
   private get ran(): Board | undefined {
@@ -221,6 +277,15 @@ export class Simulation {
       g.was = e.om = this.speedAt(g);
       return g;
     });
+    this.cranked = comps.flatMap(({ id, drives, props }): Cranked[] => {
+      if (drives === undefined || !isBarId(drives)) return [];
+      const e = this.board.byId.get(id);
+      if (!e) return [];
+      e.shaft = { J: 1, T: 0, b: 0 };
+      const { ratio } = props;
+      e.om = ratio * this.frames.speedAt(drives);
+      return [{ e, bar: drives, ratio, was: e.om, rate: 0 }];
+    });
     this.feelShafts();
   }
   private angleAt({ gains }: Geared) {
@@ -236,6 +301,7 @@ export class Simulation {
    */
   private feelShafts() {
     const { geared, P } = this;
+    this.feelBars();
     if (!geared.length) return;
     const { n } = P;
     const M = new Float64Array(n * n);
@@ -262,19 +328,26 @@ export class Simulation {
       e.shaft!.J = gives > 0 ? 1 / gives : 1;
     }
   }
+  private feelBars() {
+    const { cranked, frames } = this;
+    const on = cranked.map((g) => frames.bodyOf(g.bar));
+    cranked.forEach(({ e, bar, ratio }, k) => {
+      const J = frames.inertiaAt(bar, this.world) / (ratio ** 2 || 1e-12);
+      e.shaft!.J = J / on.filter((B) => B === on[k]).length;
+    });
+  }
   /**
    * The circuit goes on by h, just before the machine does. A motor's current makes its torque and the
    * shaft's speed makes its voltage, both within the step: the shaft is taken to go on speeding up as
    * it did, and to answer to the current on top of that.
    */
   private stepBoard(h: number) {
-    const { board, geared, P } = this;
+    const { board, geared, cranked, frames, P } = this;
     const d = h - this.ahead;
     this.ahead = Math.max(0, -d);
     if (!(d > 0)) return;
-    for (const g of geared) {
+    const follow = (g: Shafted, now: number) => {
       const { e } = g;
-      const now = this.speedAt(g);
       const rate = (now - g.was) / h;
       // a hit is over and does not go on: the smaller of the last two, and nothing where they differ
       const a = rate * g.rate > 0 ? Math.sign(rate) * Math.min(Math.abs(rate), Math.abs(g.rate)) : 0; // prettier-ignore
@@ -282,8 +355,12 @@ export class Simulation {
       g.rate = rate;
       e.om = now;
       e.shaft!.T = e.shaft!.J * a - e.c.props.K * e.mean;
-    }
+    };
+    for (const g of geared) follow(g, this.speedAt(g));
+    for (const g of cranked) follow(g, g.ratio * frames.speedAt(g.bar));
     board.step(d);
+    for (const { e, bar, ratio } of cranked)
+      frames.setTorque(bar, ratio * e.c.props.K * e.mean);
     for (const { e, at } of geared) P.p[at] = e.mean;
   }
   /** work that the circuit's motors did on the machine while it went from where `at` was read, J */
@@ -338,7 +415,7 @@ export class Simulation {
         "No acceleration can be found here: something that moves has no mass, or is far too stiff.";
   }
   private readEnergy() {
-    const held = this.board.stored;
+    const held = this.board.stored + this.frames.energy(this.machine.g);
     if (!this.P.n) return held;
     this.P.aux(this.q, this.w, this.aux);
     return this.aux[0] + held;
@@ -379,6 +456,7 @@ export class Simulation {
     this.t = this.P.clock.t = 0;
     this.P.setTime(0);
     this.stuck = undefined;
+    this.frameUp();
     this.plugIn();
     this.askRate();
     this.resetBooks();
@@ -387,6 +465,7 @@ export class Simulation {
     this.E0 = this.readEnergy();
     this.workIn = this.lost = 0;
     this.board.given = this.board.heat = 0;
+    this.frames.forget();
   }
   /** put elsewhere by hand while it stood still: before it has run, that is where it starts */
   settle() {
@@ -464,7 +543,10 @@ export class Simulation {
     const began = this.now();
     const whole = this.fuses();
     this.feelShafts();
-    const steps = Math.max(1, Math.ceil(span * this.rate - 1e-9));
+    const { frames, cranked } = this;
+    // without a machine nothing asks for finer steps than the frames do
+    const rate = this.P.n || frames.empty ? this.rate : 1 / (cranked.length ? 1 / 960 : frames.span); // prettier-ignore
+    const steps = Math.max(1, Math.ceil(span * rate - 1e-9));
     let h = span / steps;
     let done = 0;
     for (let i = 1; span - done > 1e-9 * h; i++) {
@@ -473,6 +555,7 @@ export class Simulation {
       // a rope that comes off puts another circuit in place of this one, with the same in it
       if (!this.board.empty) this.stepBoard(d);
       if (!this.P.n) {
+        if (!this.stepFrames(d, cranked.length > 0)) return 0;
         done += d;
         if (this.now() - began > BUDGET) break;
         continue;
@@ -498,9 +581,12 @@ export class Simulation {
           h = Math.min(h, 1 / this.rate);
         }
       }
-      const ask = left > 0 || i % 32 === 0 || !this.board.empty;
+      if (!this.stepFrames(d - left, cranked.length > 0)) return 0;
+      const ask = left > 0 || i % 32 === 0 || !this.board.empty || !frames.empty; // prettier-ignore
       if (ask && this.now() - began > BUDGET) break;
     }
+    // what the frames still owe, so that all of the picture is of one time
+    if (!this.stepFrames(0, true)) return 0;
     this.t += done;
     this.pace += (done / span - this.pace) / 20;
     const { P, q, w } = this;
@@ -520,6 +606,12 @@ export class Simulation {
     if (P.smooth && began - this.asked > ASK) this.askRate();
     this.follow();
     return done;
+  }
+  private stepFrames(h: number, now: boolean) {
+    if (this.frames.empty || this.frames.step(h, this.world, now)) return true;
+    this.stuck =
+      "A bar is pulled harder than this can follow. Reset, or give it other values.";
+    return false;
   }
   /** a block landed or its rope went slack: from now on both blocks fly, tied by a rope that can only pull */
   private free({ part, why, start, loose, axle }: LetGo) {
@@ -559,15 +651,17 @@ export class Simulation {
     return this.readEnergy() - this.E0 - this.gained + this.spent;
   }
   get spent() {
-    return this.lost + this.board.heat;
+    return this.lost + this.board.heat + this.frames.lost;
   }
   /** what came in from outside: by hands and wind, and from the sources of the circuit */
   private get gained() {
-    return this.workIn + this.board.given;
+    return this.workIn + this.board.given + this.frames.given;
   }
   /** nothing here can move, and no current can flow */
   get still() {
-    return !this.P.n && this.board.empty;
+    return (
+      !this.P.n && this.board.empty && !this.frames.bodies.some((B) => B.n)
+    );
   }
   private fuses() {
     return this.board.parts.filter((e) => e.c.type === "fuse" && !e.blown)
@@ -593,12 +687,23 @@ export class Simulation {
   }
   /** the middle of what a motor turns there */
   axleOf(id: string): Point | undefined {
+    const bar = this.bar(id);
+    if (bar) {
+      const { joints } = this.machine;
+      return this.frames.posOf(axleEnd(bar, joints) === 1 ? bar.b : bar.a);
+    }
     const p = this.part(id);
     if (!p) return undefined;
     if (p.type === "cart")
       return this.local(id, 0, -p.props.h / 2 - p.props.rw);
     if (p.type === "rod") return this.mountOf(p);
     return [p.props.x, p.props.y];
+  }
+  joint(id: string | null | undefined) {
+    return this.machine.joints.find((j) => j.id === id);
+  }
+  bar(id: string | null | undefined) {
+    return this.machine.bars.find((b) => b.id === id);
   }
   comp(id: string | null | undefined) {
     return this.machine.comps.find((c) => c.id === id);
@@ -792,8 +897,15 @@ export class Simulation {
     const p = this.part(id);
     return p?.type === "idler" ? this.part(p.parent) : p;
   }
+  middleOf({ a, b }: { a: string; b: string }): Point {
+    const [p, q] = [a, b].map((id) => this.frames.posOf(id)!);
+    return [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+  }
   /** where the piece is that a drag moves; nothing where it only turns */
   handle(id: string, slot?: string): Point | undefined {
+    const bar = this.bar(id);
+    if (bar) return this.middleOf(bar);
+    if (isJointId(id)) return this.frames.posOf(id);
     const p = this.part(id);
     if (!p || this.turns(p, slot)) return undefined;
     if (p.type === "pulley" && slot) return this.posOf(`${id}:${slot}`);
@@ -813,6 +925,7 @@ export class Simulation {
    * carried.
    */
   grab(id: string, at: Point, slot?: string): boolean {
+    if (isFrameId(id)) return this.stuck === undefined && this.frames.grab(id, at); // prettier-ignore
     const p = this.holder(id);
     if (p === undefined || this.grip !== undefined) return false;
     if (this.stuck !== undefined || isGuide(p) || p.type === "rope")
@@ -858,6 +971,7 @@ export class Simulation {
     this.P.hold([{ on, to: grip.to }], this.q, this.w);
   }
   pull(at: Point) {
+    this.frames.pull(at);
     if (!this.grip) return;
     const { to, off, turn } = this.grip;
     if (turn) {
@@ -896,8 +1010,13 @@ export class Simulation {
     return [x, y];
   }
   /** what a hand pulls along, and where to */
-  get held() {
-    return this.grip;
+  get held(): { at: Point; to: Point } | undefined {
+    const { grip } = this;
+    if (!grip) return this.frames.held;
+    const to: Point = [grip.to[0], grip.to[1]];
+    // what is turned by its rim has no spring to be seen
+    const at = grip.turn ? undefined : this.posOf(grip.on);
+    return { at: at ?? to, to };
   }
   /** the axle of a pulley whose rope hangs free is carried by itself; the work that takes is counted */
   private moveAxle(h: number) {
@@ -928,6 +1047,7 @@ export class Simulation {
     }
   }
   letGo() {
+    this.frames.letGo();
     if (!this.grip) return;
     this.grip = undefined;
     this.P.hold([], this.q, this.w);
@@ -962,6 +1082,7 @@ export class Simulation {
    * it did not go there, if there is something to tell
    */
   put(id: string, at: Point, slot?: string): string | undefined {
+    if (isFrameId(id)) return this.putFrame(id, at);
     const p = this.part(id);
     if (!p) return undefined;
     if (p.type === "idler" && this.part(p.parent)?.type === "anchor")
@@ -1036,6 +1157,85 @@ export class Simulation {
     return longer
       ? "A rope is at its full length there. To make it longer, click it and change its length."
       : undefined;
+  }
+  /**
+   * A joint or a bar is put elsewhere. The bars become as long as they are drawn then: another linkage,
+   * which starts from here
+   */
+  private putFrame(id: string, at: Point): string | undefined {
+    const { machine, frames } = this;
+    const bar = this.bar(id);
+    const [x, y] = this.handle(id) ?? at;
+    const moved = bar ? [bar.a, bar.b] : [id];
+    const own = frames.bodyOf(id);
+    const all = machine.joints.filter((j) => frames.bodyOf(j.id) === own);
+    const place = new Map(
+      all.map((j): [string, Point] => {
+        const p = frames.posOf(j.id)!;
+        // before it has run, where it is drawn and not where its weight has let it down to
+        const [a, b] = this.t > 0 ? p : [j.x, j.y];
+        return [
+          j.id,
+          moved.includes(j.id)
+            ? [+(p[0] + at[0] - x).toFixed(6), +(p[1] + at[1] - y).toFixed(6)]
+            : [a, b],
+        ];
+      })
+    );
+    const ends = machine.bars.filter((c) => place.has(c.a));
+    const gap = (c: { a: string; b: string }) => {
+      const [p, q] = [place.get(c.a)!, place.get(c.b)!];
+      return Math.hypot(q[0] - p[0], q[1] - p[1]);
+    };
+    const mine = ends.filter((c) => moved.includes(c.a) || moved.includes(c.b));
+    if (mine.some((c) => gap(c) < 0.01)) return undefined;
+    if (mine.some((c) => c.type === "cord" && gap(c) > c.props.L))
+      return "A rope is at its full length there. To make it longer, click it and change its length.";
+    this.reframe(
+      () => {
+        for (const j of all) [j.x, j.y] = place.get(j.id)!;
+      },
+      new Set([...place.keys(), ...ends.map((c) => c.id)])
+    );
+    return undefined;
+  }
+  /**
+   * What hangs together with these joints is from now on as it lies: it starts from here, and new bars
+   * fit in between
+   */
+  drawAnew(ids: readonly string[]) {
+    if (!(this.t > 0)) return;
+    const { frames, machine } = this;
+    const own = new Set(ids.map((id) => frames.bodyOf(id)));
+    const all = machine.joints.filter((j) => own.has(frames.bodyOf(j.id)));
+    const bars = machine.bars.filter((c) => own.has(frames.bodyOf(c.a)));
+    this.reframe(
+      () => {
+        for (const j of all) [j.x, j.y] = frames.posOf(j.id)!;
+      },
+      new Set([...all, ...bars].map((o) => o.id))
+    );
+  }
+  /** a joint that was let go on another becomes one with it. Returns the one that is left */
+  mergeAt(id: string, reach: number): string | undefined {
+    const at = this.frames.posOf(id);
+    if (!at) return undefined;
+    const { joints } = this.machine;
+    const far = (o: string) => {
+      const [x, y] = this.frames.posOf(o)!;
+      return Math.hypot(x - at[0], y - at[1]);
+    };
+    const into = joints
+      .filter((j) => j.id !== id && far(j.id) < reach)
+      .sort((a, b) => far(a.id) - far(b.id))
+      // not two ends of one short bar, which would be gone
+      .find(
+        (j) =>
+          !barsAt(this.machine, id).some((c) => c.a === j.id || c.b === j.id)
+      );
+    if (!into) return undefined;
+    this.change(() => mergeJoints(this.machine, id, into.id));
+    return into.id;
   }
   /** no block starts below the ground or on the rim of its pulley */
   fitPulleys() {
