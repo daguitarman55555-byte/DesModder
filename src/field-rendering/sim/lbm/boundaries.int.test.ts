@@ -95,8 +95,14 @@ testWithPage(
   "Fluid gate 2: walls, open sides, solids and the sponge step as on the CPU",
   async (driver) => {
     await driver.enablePlugin("vector-tools");
-    for (const scene of SCENES) {
-      const { nx, ny } = scene;
+    // Every scene both ways: the oracle's BGK, and what the tab runs, central
+    // moments and a sponge that follows the flow.
+    const runs = SCENES.flatMap((scene) => [
+      { ...scene, collision: "bgk" as const, follow: undefined },
+      { ...scene, collision: "central" as const, follow: 0.9 },
+    ]);
+    for (const scene of runs) {
+      const { nx, ny, collision, follow } = scene;
       const solid = new Uint8Array(nx * ny);
       for (let y = 6; y < 11; y++)
         for (let x = 12; x < 16; x++) solid[y * nx + x] = 1;
@@ -104,7 +110,12 @@ testWithPage(
         scene.inlet ? 0.04 * Math.sin((Math.PI * (y + 0.5)) / ny) : 0
       );
       const sponge = scene.sponge
-        ? { width: 12, max: 0.12, reference: [0.03, 0] as [number, number] }
+        ? {
+            width: 12,
+            max: 0.12,
+            reference: [0.03, 0] as [number, number],
+            follow,
+          }
         : undefined;
       const cpu = new CpuD2Q9({ ...scene, arithmetic: "float32" });
       cpu.setBoundaries(scene.boundaries);
@@ -114,7 +125,7 @@ testWithPage(
       cpu.initialize((x, y) => ({ ux: solid[y * nx + x] ? 0 : 0.03, uy: 0 }));
       const [one, hundred] = await runOnGpu(
         driver,
-        { nx, ny, tau: scene.tau, force: scene.force },
+        { nx, ny, tau: scene.tau, force: scene.force, collision },
         Float32Array.from(cpu.populations),
         [1, 100],
         {
@@ -139,12 +150,12 @@ testWithPage(
       );
       const velocity = worstExcess(hundred.ux, cpu.ux, 2e-6, 0);
       expect({
-        scene: scene.name,
+        scene: `${scene.name}, ${collision}`,
         oneStep: oneStep <= 0,
         hundredSteps: hundredSteps <= 0,
         velocity: velocity <= 0,
       }).toEqual({
-        scene: scene.name,
+        scene: `${scene.name}, ${collision}`,
         oneStep: true,
         hundredSteps: true,
         velocity: true,

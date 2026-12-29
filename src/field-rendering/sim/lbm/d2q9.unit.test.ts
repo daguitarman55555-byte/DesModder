@@ -112,6 +112,104 @@ describe("the D2Q9 reference", () => {
   });
 });
 
+describe("the central-moment collision", () => {
+  /** Moments about (u, v) of the true populations, `[a][b]` for c_x^a c_y^b. */
+  const centralMoments = (g: readonly number[], u: number, v: number) =>
+    [0, 1, 2].map((a) =>
+      [0, 1, 2].map((b) =>
+        g.reduce(
+          (s, value, i) =>
+            s + (value + W[i]) * (CX[i] - u) ** a * (CY[i] - v) ** b,
+          0
+        )
+      )
+    );
+
+  test("relaxes the shear stress at ω and everything else at once", () => {
+    const g = [
+      0.01, -0.002, 0.003, 0.001, -0.004, 0.0005, 0.0002, -0.001, 0.002,
+    ];
+    const before = [...g];
+    const omega = 1 / 0.52;
+    const fx = 1e-3;
+    const fy = -2e-3;
+    const [dr, u, v] = collideCell(
+      g,
+      { omega, fx, fy, collision: "central" },
+      "float64"
+    );
+    const rho = 1 + dr;
+    const pre = centralMoments(before, u, v);
+    const post = centralMoments(g, u, v);
+    expect(post[0][0]).toBeCloseTo(rho, 14);
+    // Half the force before the collision is missing, half after is extra.
+    expect(pre[1][0]).toBeCloseTo(-fx / 2, 14);
+    expect(post[1][0]).toBeCloseTo(fx / 2, 14);
+    expect(post[0][1]).toBeCloseTo(fy / 2, 14);
+    expect(post[1][1]).toBeCloseTo((1 - omega) * pre[1][1], 14);
+    expect(post[2][0] - post[0][2]).toBeCloseTo(
+      (1 - omega) * (pre[2][0] - pre[0][2]),
+      14
+    );
+    expect(post[2][0] + post[0][2]).toBeCloseTo((2 * rho) / 3, 14);
+    expect(post[2][1]).toBeCloseTo(fy / 6, 14);
+    expect(post[1][2]).toBeCloseTo(fx / 6, 14);
+    expect(post[2][2]).toBeCloseTo(rho / 9, 14);
+  });
+
+  test("a Taylor–Green vortex decays at the rate ν sets, carried along or not", () => {
+    const n = 64;
+    const tau = 0.56;
+    const nu = (tau - 0.5) / 3;
+    const u0 = 0.01;
+    const k = (2 * Math.PI) / n;
+    const lattice = new CpuD2Q9({ nx: n, ny: n, tau, collision: "central" });
+    lattice.initialize(taylorGreen(n, u0));
+    lattice.step(1);
+    const a1 = amplitude(lattice);
+    lattice.step(1500);
+    const measured = -Math.log(amplitude(lattice) / a1) / 1500;
+    const exact = 2 * nu * k * k;
+    expect(Math.abs(measured - exact) / exact).toBeLessThan(0.005);
+    expect(Math.abs(lattice.massIncrement())).toBeLessThan(1e-12);
+  });
+
+  test("damps a checkerboard of sound that BGK keeps", () => {
+    const n = 16;
+    const left = (collision: "bgk" | "central") => {
+      const lattice = new CpuD2Q9({ nx: n, ny: n, tau: 0.502, collision });
+      lattice.initialize((x, y) => ({
+        deltaRho: (x + y) % 2 === 0 ? 1e-3 : -1e-3,
+        ux: 0,
+        uy: 0,
+      }));
+      lattice.step(200);
+      return Math.sqrt(lattice.deltaRho.reduce((s, d) => s + d * d, 0)) / n;
+    };
+    expect(left("bgk")).toBeGreaterThan(1e-5);
+    expect(left("central")).toBeLessThan(1e-9);
+  });
+});
+
+describe("half-precision storage", () => {
+  test("makes and loses no mass, however long it runs", () => {
+    const n = 16;
+    const lattice = new CpuD2Q9({
+      nx: n,
+      ny: n,
+      tau: 0.51,
+      arithmetic: "float32",
+      storage: "fp16s",
+      collision: "central",
+    });
+    lattice.initialize(taylorGreen(n, 0.05));
+    const before = lattice.massIncrement();
+    lattice.step(2000);
+    // Without the rounding kept it drifts by some 1e-4 over this run.
+    expect(Math.abs(lattice.massIncrement() - before)).toBeLessThan(2e-6);
+  });
+});
+
 /**
  * Auto slows a flow that runs too fast by rescaling it, not restarting it:
  * half the lattice speed, a quarter of δρ, and the non-equilibrium part

@@ -65,7 +65,12 @@ export interface CollisionParameters {
   smagorinsky?: number;
   /** τ itself, which the closure needs; defaults to 1/omega. */
   tau?: number;
+  /** Which collision; see `collideCentral`. */
+  collision?: Collision;
 }
+
+/** "bgk" is the oracle's; "central" is what the tab runs. */
+export type Collision = "bgk" | "central";
 
 const { SQRT2 } = Math;
 
@@ -76,10 +81,13 @@ const { SQRT2 } = Math;
  */
 export function collideCell(
   g: Float64Array | number[],
-  { omega: baseOmega, fx, fy, smagorinsky = 0, tau }: CollisionParameters,
+  parameters: CollisionParameters,
   arithmetic: Arithmetic,
   out: [number, number, number] = [0, 0, 0]
 ): [number, number, number] {
+  if (parameters.collision === "central")
+    return collideCentral(g, parameters, arithmetic, out);
+  const { omega: baseOmega, fx, fy, smagorinsky = 0, tau } = parameters;
   let omega = baseOmega;
   const r = arithmetic === "float32" ? Math.fround : identity;
   const [g0, g1, g2, g3, g4, g5, g6, g7, g8] = g;
@@ -145,6 +153,116 @@ export function collideCell(
   out[0] = dr;
   out[1] = ux;
   out[2] = uy;
+  return out;
+}
+
+/**
+ * One cell's collision in central moments, in place on `g`: the moments of
+ * the populations about the flow's own velocity, each relaxed for what it is.
+ *
+ * BGK relaxes all nine at the viscosity's rate. Near τ = ½, where a tunnel
+ * above Re 100 or so runs, that rate is almost 2, so what is not the flow
+ * (the trace of the stress, which is sound, and the third and fourth moments,
+ * which are nothing physical) flips its sign every step and hardly decays. It
+ * filled the pressure picture with diagonal stripes a few cells apart. Here
+ * the shear stress alone relaxes at the viscosity's rate, and the rest goes
+ * to equilibrium at once (Geier's cascaded collision, with every free rate
+ * 1). Viscosity is the same; sound a few cells long dies out.
+ *
+ * With a = F/2 the force's first central moment, u and v the velocity, and k
+ * the stress left after relaxing, the moments after the collision are
+ *
+ *   j    = ρu + a
+ *   Pxx  = ρ/3 + ρu² + 2u·a_x + kxx            (and Pyy, Pxy alike)
+ *   Qxxy = (u² + ⅓) j_y + 2uv·a_x + v·kxx + 2u·kxy
+ *   R    = ρ/9 + ρu²v² + v²(ρ/3 + kxx) + u²(ρ/3 + kyy) + 4uv·kxy
+ *          + 2u·a_x (v² + ⅓) + 2v·a_y (u² + ⅓)
+ *
+ * and nine populations follow from nine moments by sums and differences,
+ * which is less arithmetic than BGK's nine equilibria. In shifted populations
+ * ρ/3 and ρ/9 become δρ/3 and δρ/9.
+ */
+export function collideCentral(
+  g: Float64Array | number[],
+  { omega: baseOmega, fx, fy, smagorinsky = 0, tau }: CollisionParameters,
+  arithmetic: Arithmetic,
+  out: [number, number, number] = [0, 0, 0]
+): [number, number, number] {
+  const r = arithmetic === "float32" ? Math.fround : identity;
+  const [g0, g1, g2, g3, g4, g5, g6, g7, g8] = g;
+  const dr = r(r(r(r(r(r(r(r(g0 + g1) + g2) + g3) + g4) + g5) + g6) + g7) + g8);
+  const rho = r(1 + dr);
+  const jx = r(r(r(r(r(g1 - g3) + g5) - g6) - g7) + g8);
+  const jy = r(r(r(r(r(g2 - g4) + g5) + g6) - g7) - g8);
+  const ax = r(0.5 * fx);
+  const ay = r(0.5 * fy);
+  const u = r(r(jx + ax) / rho);
+  const v = r(r(jy + ay) / rho);
+  const diagonal = r(r(r(g5 + g6) + g7) + g8);
+  const uu = r(u * u);
+  const vv = r(v * v);
+  const uv = r(u * v);
+  const third = r(dr / 3);
+  // The equilibrium's stress, with the force's share.
+  const exx = r(r(third + r(rho * uu)) + r(r(2 * u) * ax));
+  const eyy = r(r(third + r(rho * vv)) + r(r(2 * v) * ay));
+  const exy = r(r(rho * uv) + r(r(u * ay) + r(v * ax)));
+  // Out of equilibrium, before the collision: Guo's correction is the same
+  // force share, twice, less the one in e.
+  const nxx = r(r(r(g1 + g3) + diagonal) - r(exx - r(r(4 * u) * ax)));
+  const nyy = r(r(r(g2 + g4) + diagonal) - r(eyy - r(r(4 * v) * ay)));
+  const nxy = r(
+    r(r(r(g5 - g6) + g7) - g8) - r(exy - r(2 * r(r(u * ay) + r(v * ax))))
+  );
+  let omega = baseOmega;
+  if (smagorinsky > 0) {
+    const stress = r(
+      Math.sqrt(r(r(r(nxx * nxx) + r(nyy * nyy)) + r(2 * r(nxy * nxy))))
+    );
+    const t = tau ?? 1 / baseOmega;
+    const c2 = r(smagorinsky * smagorinsky);
+    const inner = r(r(t * t) + r(r(r(r(18 * SQRT2) * c2) * stress) / rho));
+    omega = r(1 / r(0.5 * r(t + r(Math.sqrt(inner)))));
+  }
+  const keep = r(1 - omega);
+  const kxx = r(r(0.5 * keep) * r(nxx - nyy));
+  const kxy = r(keep * nxy);
+  const pxx = r(exx + kxx);
+  const pyy = r(eyy - kxx);
+  const pxy = r(exy + kxy);
+  const mx = r(r(rho * u) + ax);
+  const my = r(r(rho * v) + ay);
+  const cx = r(uu + r(1 / 3));
+  const cy = r(vv + r(1 / 3));
+  const xxy = r(
+    r(r(cx * my) + r(r(2 * uv) * ax)) + r(r(v * kxx) + r(r(2 * u) * kxy))
+  );
+  const xyy = r(
+    r(r(cy * mx) + r(r(2 * uv) * ay)) + r(r(r(2 * v) * kxy) - r(u * kxx))
+  );
+  const rho3 = r(rho / 3);
+  const xxyy = r(
+    r(
+      r(
+        r(r(dr / 9) + r(r(rho * uu) * vv)) +
+          r(r(vv * r(rho3 + kxx)) + r(uu * r(rho3 - kxx)))
+      ) + r(r(4 * uv) * kxy)
+    ) + r(2 * r(r(r(u * ax) * cy) + r(r(v * ay) * cx)))
+  );
+  g[0] = r(r(r(dr - pxx) - pyy) + xxyy);
+  const east = r(pxx - xxyy);
+  const north = r(pyy - xxyy);
+  g[1] = r(0.5 * r(east + r(mx - xyy)));
+  g[2] = r(0.5 * r(north + r(my - xxy)));
+  g[3] = r(0.5 * r(east - r(mx - xyy)));
+  g[4] = r(0.5 * r(north - r(my - xxy)));
+  g[5] = r(0.25 * r(r(xxyy + pxy) + r(xxy + xyy)));
+  g[6] = r(0.25 * r(r(xxyy - pxy) + r(xxy - xyy)));
+  g[7] = r(0.25 * r(r(xxyy + pxy) - r(xxy + xyy)));
+  g[8] = r(0.25 * r(r(xxyy - pxy) - r(xxy - xyy)));
+  out[0] = dr;
+  out[1] = u;
+  out[2] = v;
   return out;
 }
 
@@ -227,6 +345,27 @@ export function shiftedEquilibrium(
 }
 
 /**
+ * What a sponge that follows the flow blends toward: rest density at a
+ * velocity between the sponge's reference and the cell's own, in the shader's
+ * operation order.
+ */
+function followedEquilibrium(
+  sponge: { reference: readonly [number, number]; follow?: number },
+  [, ux, uy]: readonly [number, number, number],
+  r: (value: number) => number
+): number[] {
+  const follow = r(sponge.follow ?? 0);
+  const [rx, ry] = sponge.reference.map(r);
+  const u = r(rx + r(follow * r(ux - rx)));
+  const v = r(ry + r(follow * r(uy - ry)));
+  const usq = r(1.5 * r(r(u * u) + r(v * v)));
+  return Array.from({ length: Q }, (_, i) => {
+    const cu = r(r(CX[i] * u) + r(CY[i] * v));
+    return r(r(W[i]) * r(r(r(3 * cu) + r(r(4.5 * cu) * cu)) - usq));
+  });
+}
+
+/**
  * How a flow's non-equilibrium part scales when the lattice speed is
  * multiplied by `scale` and the relaxation time goes from `tau` to `tauNew`,
  * at the same grid and Reynolds number.
@@ -269,11 +408,13 @@ export interface LatticeOptions {
   force?: readonly [number, number];
   arithmetic?: Arithmetic;
   /**
-   * `GpuLatticeOptions.storage`: "fp16s" rounds g0..g7 to the half grid of
+   * `GpuLatticeOptions.storage`: "fp16s" rounds g1..g8 to the half grid of
    * 32768·g after every write, as the GPU's RGBA16F textures hold them.
    * Meaningful with float32 arithmetic.
    */
   storage?: "fp32" | "fp16s";
+  /** Defaults to the oracle's BGK. */
+  collision?: Collision;
 }
 
 /**
@@ -292,8 +433,9 @@ export class CpuD2Q9 {
   readonly ux: Float64Array;
   readonly uy: Float64Array;
   readonly arithmetic: Arithmetic;
-  /** Whether g0..g7 are held as FP16S (`LatticeOptions.storage`). */
+  /** Whether g1..g8 are held as FP16S (`LatticeOptions.storage`). */
   readonly half: boolean;
+  readonly collision: Collision;
   tau: number;
   force: readonly [number, number];
   steps = 0;
@@ -306,6 +448,7 @@ export class CpuD2Q9 {
     this.force = options.force ?? [0, 0];
     this.arithmetic = options.arithmetic ?? "float64";
     this.half = options.storage === "fp16s";
+    this.collision = options.collision ?? "bgk";
     const Storage = this.arithmetic === "float32" ? Float32Array : Float64Array;
     this.populations = new Storage(Q * this.cells);
     this.next = new Storage(Q * this.cells);
@@ -329,7 +472,7 @@ export class CpuD2Q9 {
         shiftedEquilibrium(deltaRho, ux, uy, eq);
         for (let i = 0; i < Q; i++)
           this.populations[i * this.cells + k] =
-            this.half && i < 8 ? fp16sStored(eq[i]) : eq[i];
+            this.half && i > 0 ? fp16sStored(eq[i]) : eq[i];
         this.deltaRho[k] = deltaRho;
         this.ux[k] = ux;
         this.uy[k] = uy;
@@ -385,7 +528,12 @@ export class CpuD2Q9 {
    */
   forceScale = 1;
   sponge:
-    | { width: number; max: number; reference: [number, number] }
+    | {
+        width: number;
+        max: number;
+        reference: [number, number];
+        follow?: number;
+      }
     | undefined;
 
   setBoundaries(boundaries: Boundaries) {
@@ -405,6 +553,7 @@ export class CpuD2Q9 {
       fy: r(this.force[1]),
       smagorinsky: r(this.smagorinsky),
       tau: r(this.tau),
+      collision: this.collision,
     };
     const forceScale = r(this.forceScale);
     const uniformFx = parameters.fx;
@@ -611,12 +760,34 @@ export class CpuD2Q9 {
               spongeStrength(x, nx, this.sponge.width, this.sponge.max)
             );
             if (s > 0) {
+              const target = this.sponge.follow
+                ? followedEquilibrium(this.sponge, macro, r)
+                : spongeEq;
               for (let i = 0; i < Q; i++)
-                g[i] = r(r(r(1 - s) * g[i]) + r(s * spongeEq[i]));
+                g[i] = r(r(r(1 - s) * g[i]) + r(s * target[i]));
             }
           }
-          for (let i = 0; i < Q; i++)
-            to[i * cells + k] = this.half && i < 8 ? fp16sStored(g[i]) : g[i];
+          if (this.half) {
+            // The shader's order: what rounding drops goes to g0.
+            const lost = new Array<number>(4).fill(0);
+            for (let i = 0; i < 4; i++) {
+              const first = i === 0 ? 8 : i;
+              const a = r(g[first] * 32768);
+              const b = r(g[i + 4] * 32768);
+              const storedA = fp16sStored(g[first]);
+              const storedB = fp16sStored(g[i + 4]);
+              lost[i] = r(
+                r(a - r(storedA * 32768)) + r(b - r(storedB * 32768))
+              );
+              to[first * cells + k] = storedA;
+              to[(i + 4) * cells + k] = storedB;
+            }
+            to[k] = r(
+              g[0] + r(r(r(lost[0] + lost[1]) + r(lost[2] + lost[3])) / 32768)
+            );
+          } else {
+            for (let i = 0; i < Q; i++) to[i * cells + k] = g[i];
+          }
           [this.deltaRho[k], this.ux[k], this.uy[k]] = macro;
         }
       }
@@ -676,7 +847,7 @@ export class CpuD2Q9 {
             r(dr2 + r(rho2 * r(r(r(3 * cu2) + r(r(4.5 * cu2) * cu2)) - usq2)))
         );
         const value = r(eq2 + r(neqScale * r(g[i] - eq)));
-        pops[i * cells + k] = this.half && i < 8 ? fp16sStored(value) : value;
+        pops[i * cells + k] = this.half && i > 0 ? fp16sStored(value) : value;
       }
       this.deltaRho[k] = dr2;
       this.ux[k] = ux2;

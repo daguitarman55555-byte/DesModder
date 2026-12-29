@@ -929,11 +929,8 @@ fluidTest(
     await driver.enablePlugin("vector-tools");
     await driver.assertSelectorEventually(BUTTON);
     await driver.evaluate(() => {
-      // Half the tunnel's height blocked: the gap runs at about twice the
-      // inflow, past Mach 0.3 at Auto's starting speed.
-      Calc.setExpressions([
-        { id: "disc", latex: String.raw`\left(x+5\right)^{2}+y^{2}\le4` },
-      ]);
+      // Empty, so that Auto starts fast: with a solid it starts slow.
+      Calc.setBlank();
       const plugin = DSM.enabledPlugins["vector-tools"] as any;
       plugin.setArrowMode("off");
       plugin.setFluid("speedMode", "auto");
@@ -946,7 +943,14 @@ fluidTest(
     const before = await driver.evaluate(() => {
       const { fluid } = DSM.enabledPlugins["vector-tools"] as any;
       (window as any).firstLattice = fluid.overlay.current;
-      return { speed: fluid.latticeSpeed };
+      const speed = fluid.latticeSpeed;
+      // Half the tunnel's height blocked: the gap runs at about twice the
+      // inflow, past Mach 0.3 at Auto's starting speed.
+      Calc.setExpression({
+        id: "disc",
+        latex: String.raw`\left(x+5\right)^{2}+y^{2}\le4`,
+      });
+      return { speed };
     });
     await driver.waitForFunction(
       () =>
@@ -1067,12 +1071,13 @@ fluidTest(
 );
 
 /**
- * Precision, Rafael's Auto with an override: half precision unless Full is
- * chosen, or Auto sees measurements written into the graph or Accurate speed;
- * the running lattice is rebuilt with the storage chosen, with its flow.
+ * Precision, Rafael's Auto with an override: in full unless Fast is chosen or
+ * this computer falls behind, and in full whatever it does while measurements
+ * are written into the graph or Accurate speed is chosen. The running lattice
+ * is rebuilt with the storage chosen, with its flow.
  */
 fluidTest(
-  "Fluid tab: precision is half by default, full where Auto or the user says",
+  "Fluid tab: precision is full by default, half where this computer is slow or the user says",
   async (driver) => {
     await driver.enablePlugin("vector-tools");
     await driver.assertSelectorEventually(BUTTON);
@@ -1102,6 +1107,14 @@ fluidTest(
       () => (DSM.enabledPlugins["vector-tools"] as any).fluid.isSimulating,
       { timeout: 20000 }
     );
+    expect(await storage()).toEqual(["fp32", "fp32"]);
+    // Too slow for full: five seconds well behind real time.
+    await driver.evaluate(() => {
+      const { fluid } = DSM.enabledPlugins["vector-tools"] as any;
+      const now = performance.now();
+      const plan = { behind: true, realTimeFactor: 0.4 };
+      for (const at of [0, 3000, 6000]) fluid.watchPace(now + at, plan);
+    });
     expect(await storage()).toEqual(["fp16s", "fp16s"]);
     // Switching carries the flow over: the step count and the stream go on.
     const flow = async () =>
@@ -1122,10 +1135,12 @@ fluidTest(
     expect(await storage()).toEqual(["fp32", "fp32"]);
     await set("precision", "fast");
     expect(await storage()).toEqual(["fp16s", "fp16s"]);
+    // A new speed starts the flow afresh, and Auto in full again.
     await set("speedMode", "auto");
     await set("precision", "full");
     expect(await storage()).toEqual(["fp32", "fp32"]);
     await set("precision", "auto");
+    expect(await storage()).toEqual(["fp32", "fp32"]);
   },
   60000
 );

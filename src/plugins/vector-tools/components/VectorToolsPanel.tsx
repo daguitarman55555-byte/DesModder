@@ -2519,16 +2519,14 @@ function fluidPrecisionText(
 ) {
   const now =
     storage === "fp16s"
-      ? "Half precision: about twice as fast, within 0.5% of full precision on the benchmarks."
-      : "Full precision.";
+      ? "Half precision: up to twice as fast, but rougher, with faint stripes in the pressure."
+      : "Full precision, and the most accurate solver.";
   const why =
     fluid.precision !== "auto"
       ? ""
       : storage === "fp32"
-        ? fluid.writeback
-          ? " Auto uses it while measurements are written into the graph."
-          : " Auto uses it with Accurate speed."
-        : " Auto switches to full precision for Accurate speed or for writing measurements into the graph.";
+        ? " Auto uses it as long as this computer keeps up."
+        : " Auto fell back to it because this computer could not keep up in full; Restart tries full again.";
   return now + why;
 }
 

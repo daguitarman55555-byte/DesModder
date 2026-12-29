@@ -6,6 +6,7 @@
 
 import type { Driver } from "#tests";
 import type { Boundaries, InletLayer } from "./boundaries";
+import type { Collision } from "./d2q9";
 import type { PopulationStorage } from "./GpuD2Q9";
 
 declare let DSM: Window["DSM"];
@@ -24,7 +25,12 @@ export interface GpuSetup {
   boundaries?: Boundaries;
   solid?: number[];
   inlet?: { ux: number[]; uy: number[] };
-  sponge?: { width: number; max: number; reference: [number, number] };
+  sponge?: {
+    width: number;
+    max: number;
+    reference: [number, number];
+    follow?: number;
+  };
   /** Link fractions, `i·N + k`, from `computeLinks`. */
   links?: number[];
   /** The Smagorinsky constant; 0 or absent for plain BGK. */
@@ -49,6 +55,7 @@ export async function runOnGpu(
     tau: number;
     force?: [number, number];
     storage?: PopulationStorage;
+    collision?: Collision;
   },
   populations: Float32Array | Float64Array,
   checkpoints: number[],
@@ -118,7 +125,13 @@ export interface SteadyRun {
  */
 export async function runToSteady(
   driver: Driver,
-  options: { nx: number; ny: number; tau: number; storage?: PopulationStorage },
+  options: {
+    nx: number;
+    ny: number;
+    tau: number;
+    storage?: PopulationStorage;
+    collision?: Collision;
+  },
   populations: Float32Array,
   setup: GpuSetup,
   plan: {
@@ -200,7 +213,13 @@ export interface SeriesRun {
  */
 export async function runSeries(
   driver: Driver,
-  options: { nx: number; ny: number; tau: number; storage?: PopulationStorage },
+  options: {
+    nx: number;
+    ny: number;
+    tau: number;
+    storage?: PopulationStorage;
+    collision?: Collision;
+  },
   populations: Float32Array,
   setup: GpuSetup,
   plan: {

@@ -552,10 +552,10 @@ export type FluidSpeedMode = "auto" | "accurate" | "lively";
 
 /**
  * How the lattice stores its populations (GPT's round 4 §A, Rafael's choice
- * of Auto with an override). Fast keeps them in half precision, about twice
- * as fast on an integrated GPU and within 0.5% of full precision on the DFG
- * benchmarks, peak drag nearest that (0.48%). Auto is Fast, and Full while
- * measurements are being written into the graph or Accurate speed is chosen.
+ * of Auto with an override). Full runs the central-moment collision, which has
+ * none of the stripes BGK leaves in the pressure. Fast keeps half precision and
+ * BGK, about twice as fast on an integrated GPU and within 1% on the DFG
+ * benchmarks. Auto is Full until the computer cannot keep up with it.
  */
 export type FluidPrecision = "auto" | "full" | "fast";
 

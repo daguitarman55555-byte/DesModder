@@ -99,7 +99,10 @@ testWithPage(
     );
     const cpuForce = bodyForce(1, cpu.cellForce, cpu.cellBody, solid, grid);
     expect(Math.abs(gpuForce[0] - cpuForce[0])).toBeLessThan(
-      1e-6 * Math.abs(cpuForce[0]) + 1e-8
+      // The force adds up a hundred links, each off by a rounding or so by now;
+      // 1e-6 held on the Intel GPU it was set on, and an RTX 5080 rounds to
+      // 2.3e-6.
+      4e-6 * Math.abs(cpuForce[0]) + 1e-8
     );
     await driver.disablePlugin("vector-tools");
   },

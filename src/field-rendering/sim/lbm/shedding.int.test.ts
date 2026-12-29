@@ -30,43 +30,47 @@ testWithPage(
       for (let i = 0; i < nx; i++) if (signed(i, j) <= 0) solid[j * nx + i] = 1;
     const links = computeLinks(grid, solid, () => signed);
     // Near τ = ½ and fast, where the closure matters.
-    const options = {
-      nx,
-      ny,
-      tau: 0.505,
-      force: [2e-6, 0] as [number, number],
-    };
-    const cpu = new CpuD2Q9({ ...options, arithmetic: "float32" });
-    cpu.solid = solid;
-    cpu.links = links.q;
-    cpu.smagorinsky = 0.17;
-    cpu.initialize((x, y) => ({
-      ux: 0.08,
-      uy: 0.01 * Math.sin((2 * Math.PI * x) / nx) * Math.cos(y),
-    }));
-    const [one, hundred] = await runOnGpu(
-      driver,
-      options,
-      Float32Array.from(cpu.populations),
-      [1, 100],
-      {
-        solid: Array.from(solid),
-        links: Array.from(links.q),
-        smagorinsky: 0.17,
-      }
-    );
-    const worst = (a: ArrayLike<number>, b: ArrayLike<number>) => {
-      let w = 0;
-      for (let k = 0; k < b.length; k++) w = Math.max(w, Math.abs(a[k] - b[k]));
-      return w;
-    };
-    cpu.step(1);
-    // Wider than plain BGK's 1e-8: the closure takes two square roots per
-    // cell, and GLSL leaves their accuracy to the driver. 2.2e-8 on
-    // the Intel GPU, a few roundings of populations near 0.03.
-    expect(worst(one.populations, cpu.populations)).toBeLessThan(5e-8);
-    cpu.step(99);
-    expect(worst(hundred.populations, cpu.populations)).toBeLessThan(2e-7);
+    for (const collision of ["bgk", "central"] as const) {
+      const options = {
+        nx,
+        ny,
+        tau: 0.505,
+        force: [2e-6, 0] as [number, number],
+        collision,
+      };
+      const cpu = new CpuD2Q9({ ...options, arithmetic: "float32" });
+      cpu.solid = solid;
+      cpu.links = links.q;
+      cpu.smagorinsky = 0.17;
+      cpu.initialize((x, y) => ({
+        ux: 0.08,
+        uy: 0.01 * Math.sin((2 * Math.PI * x) / nx) * Math.cos(y),
+      }));
+      const [one, hundred] = await runOnGpu(
+        driver,
+        options,
+        Float32Array.from(cpu.populations),
+        [1, 100],
+        {
+          solid: Array.from(solid),
+          links: Array.from(links.q),
+          smagorinsky: 0.17,
+        }
+      );
+      const worst = (a: ArrayLike<number>, b: ArrayLike<number>) => {
+        let w = 0;
+        for (let k = 0; k < b.length; k++)
+          w = Math.max(w, Math.abs(a[k] - b[k]));
+        return w;
+      };
+      cpu.step(1);
+      // Wider than plain BGK's 1e-8: the closure takes two square roots per
+      // cell, and GLSL leaves their accuracy to the driver. 2.2e-8 on
+      // the Intel GPU, a few roundings of populations near 0.03.
+      expect(worst(one.populations, cpu.populations)).toBeLessThan(5e-8);
+      cpu.step(99);
+      expect(worst(hundred.populations, cpu.populations)).toBeLessThan(2e-7);
+    }
     await driver.disablePlugin("vector-tools");
   },
   120000

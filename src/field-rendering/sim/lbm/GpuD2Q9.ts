@@ -12,9 +12,13 @@
  * The shifted populations live in three RGBA32F textures, written at once
  * through three draw buffers:
  *
- *   texture 0: g0 g1 g2 g3
+ *   texture 0: g8 g1 g2 g3
  *   texture 1: g4 g5 g6 g7
- *   texture 2: g8 δρ ux uy
+ *   texture 2: g0 δρ ux uy
+ *
+ * g0 and g8 have changed places (`slot`), because texture 2 is always stored
+ * in full: g0, fluid at rest, is the largest and carries no momentum, so it
+ * can hold what the others lose to rounding without pushing the flow.
  *
  * The last three channels are the macroscopic fields at collision time. Moving
  * walls read δρ from there, and anything that draws the flow reads all three.
@@ -25,7 +29,7 @@
  * other, and nothing is read and written in the same pass.
  */
 
-import { Q, rescaleFactors, shiftedEquilibrium } from "./d2q9";
+import { Q, rescaleFactors, shiftedEquilibrium, type Collision } from "./d2q9";
 import { CX, CY, OPPOSITE, W } from "./lattice";
 import {
   MIRROR,
@@ -46,15 +50,20 @@ export interface GpuLatticeOptions {
   tau: number;
   force?: readonly [number, number];
   /**
-   * How populations g0..g7 are stored: float32, or `fp16s`, IEEE half of
-   * 32768·g in RGBA16F (Lehmann et al. 2022; GPT's round 4, §A). g8, the
+   * How populations g1..g8 are stored: float32, or `fp16s`, IEEE half of
+   * 32768·g in RGBA16F (Lehmann et al. 2022; GPT's round 4, §A). g0, the
    * macroscopic fields and the force target stay float32 either way, and the
    * arithmetic is float32 throughout.
    */
   storage?: PopulationStorage;
+  /** `LatticeOptions.collision`: the oracle's BGK if absent. */
+  collision?: Collision;
 }
 
 export type PopulationStorage = "fp32" | "fp16s";
+
+/** Which place population i is stored in, and the other way round. */
+const slot = (i: number) => (i === 0 ? 8 : i === 8 ? 0 : i);
 
 /** FP16S's scale: half(32768·g) is stored, and read back over 32768. */
 const FP16S_SCALE = 32768;
@@ -133,6 +142,7 @@ const each = (line: (i: number) => string) => DIRECTIONS.map(line).join("\n");
  */
 const STEP = `#version 300 es
 #define OPEN_ONLY __OPEN_ONLY__
+#define CENTRAL __CENTRAL__
 precision highp float;
 precision highp int;
 precision highp sampler2D;
@@ -179,6 +189,8 @@ uniform sampler2D u_g3;
 uniform float u_spongeWidth;
 uniform float u_spongeMax;
 uniform float u_spongeEq[9];
+uniform float u_spongeFollow;
+uniform vec2 u_spongeReference;
 layout(location = 0) out vec4 o0;
 layout(location = 1) out vec4 o1;
 layout(location = 2) out vec4 o2;
@@ -200,8 +212,10 @@ ${intArray("FRAME", FRAMES)}
 ${floatArray("FRAME_VECTOR", FRAME_VECTORS)}
 
 /** Population i of a cell, from its three texels. */
-float population(int i, vec4 a, vec4 b, float last) {
-  return i < 4 ? a[i] / POP_SCALE : i < 8 ? b[i - 4] / POP_SCALE : last;
+float population(int i, vec4 a, vec4 b, float rest) {
+  if (i == 0) return rest;
+  if (i == 8) return a.x / POP_SCALE;
+  return i < 4 ? a[i] / POP_SCALE : b[i - 4] / POP_SCALE;
 }
 
 // reconstructOpen in boundaries.ts. side is 0 for left, 1 for right.
@@ -332,7 +346,7 @@ void main() {
 #if OPEN_ONLY == 1
 ${each(
   (i) =>
-    `  g[${i}] = texelFetch(u_g${i >> 2}, c - ivec2(${CX[i]}, ${CY[i]}), 0)[${i & 3}]${i < 8 ? " / POP_SCALE" : ""};`
+    `  g[${i}] = texelFetch(u_g${slot(i) >> 2}, c - ivec2(${CX[i]}, ${CY[i]}), 0)[${slot(i) & 3}]${i > 0 ? " / POP_SCALE" : ""};`
 )}
 #else
     // Everything it may need is read at once and sorted out afterwards: these
@@ -422,6 +436,54 @@ ${each((i) => {
   float jy = ((((g[2] - g[4]) + g[5]) + g[6]) - g[7]) - g[8];
   float ux = (jx + 0.5 * fx) / rho;
   float uy = (jy + 0.5 * fy) / rho;
+#if CENTRAL == 1
+  // collideCentral in d2q9.ts.
+  float pre[9] = g;
+  float ax = 0.5 * fx;
+  float ay = 0.5 * fy;
+  float diagonal = ((g[5] + g[6]) + g[7]) + g[8];
+  float uu = ux * ux;
+  float vv = uy * uy;
+  float uv = ux * uy;
+  float third = dr / 3.0;
+  float exx = (third + rho * uu) + (2.0 * ux) * ax;
+  float eyy = (third + rho * vv) + (2.0 * uy) * ay;
+  float exy = rho * uv + (ux * ay + uy * ax);
+  float nxx = ((g[1] + g[3]) + diagonal) - (exx - (4.0 * ux) * ax);
+  float nyy = ((g[2] + g[4]) + diagonal) - (eyy - (4.0 * uy) * ay);
+  float nxy = (((g[5] - g[6]) + g[7]) - g[8]) - (exy - 2.0 * (ux * ay + uy * ax));
+  if (u_smagorinsky > 0.0) {
+    float stress = sqrt((nxx * nxx + nyy * nyy) + 2.0 * (nxy * nxy));
+    float c2 = u_smagorinsky * u_smagorinsky;
+    float inner = u_tau * u_tau + (((18.0 * 1.4142135623730951) * c2) * stress) / rho;
+    omega = 1.0 / (0.5 * (u_tau + sqrt(inner)));
+  }
+  float keep = 1.0 - omega;
+  float kxx = (0.5 * keep) * (nxx - nyy);
+  float kxy = keep * nxy;
+  float pxx = exx + kxx;
+  float pyy = eyy - kxx;
+  float pxy = exy + kxy;
+  float mx = rho * ux + ax;
+  float my = rho * uy + ay;
+  float momentXX = uu + 1.0 / 3.0;
+  float momentYY = vv + 1.0 / 3.0;
+  float xxy = (momentXX * my + (2.0 * uv) * ax) + (uy * kxx + (2.0 * ux) * kxy);
+  float xyy = (momentYY * mx + (2.0 * uv) * ay) + ((2.0 * uy) * kxy - ux * kxx);
+  float rho3 = rho / 3.0;
+  float xxyy = (((dr / 9.0 + (rho * uu) * vv) + (vv * (rho3 + kxx) + uu * (rho3 - kxx))) + (4.0 * uv) * kxy) + 2.0 * ((ux * ax) * momentYY + (uy * ay) * momentXX);
+  g[0] = ((dr - pxx) - pyy) + xxyy;
+  float east = pxx - xxyy;
+  float north = pyy - xxyy;
+  g[1] = 0.5 * (east + (mx - xyy));
+  g[2] = 0.5 * (north + (my - xxy));
+  g[3] = 0.5 * (east - (mx - xyy));
+  g[4] = 0.5 * (north - (my - xxy));
+  g[5] = 0.25 * ((xxyy + pxy) + (xxy + xyy));
+  g[6] = 0.25 * ((xxyy - pxy) + (xxy - xyy));
+  g[7] = 0.25 * ((xxyy + pxy) - (xxy + xyy));
+  g[8] = 0.25 * ((xxyy - pxy) - (xxy - xyy));
+#else
   float usq = 1.5 * (ux * ux + uy * uy);
   float cu[9];
   float eq[9];
@@ -459,6 +521,7 @@ ${each(
     `    g[${i}] += source * (WS[${i}] * (3.0 * ((${glslFloat(CX[i])} - ux) * fx + (${glslFloat(CY[i])} - uy) * fy) + (9.0 * cu[${i}]) * (${along(i, "fx", "fy")})));`
 )}
   }
+#endif
 
   // partiallySaturated in d2q9.ts: M2 and B2, at the base relaxation time.
   if (psm.x > 0.0) {
@@ -469,11 +532,14 @@ ${each(
     float B = (eps * halfTau) / ((1.0 - eps) + halfTau);
     float keepBase = 1.0 - u_omega;
     float usqWall = 1.5 * (wu * wu + wv * wv);
+    float usqFluid = 1.5 * (ux * ux + uy * uy);
 ${each(
   (i) => `    {
       float cuW = float(CXS[${i}]) * wu + float(CYS[${i}]) * wv;
       float eqW = WS[${i}] * (dr + rho * ((3.0 * cuW + (4.5 * cuW) * cuW) - usqWall));
-      float omegaS = (eqW - pre[${i}]) + keepBase * (pre[${i}] - eq[${i}]);
+      float cuF = float(CXS[${i}]) * ux + float(CYS[${i}]) * uy;
+      float eqF = WS[${i}] * (dr + rho * ((3.0 * cuF + (4.5 * cuF) * cuF) - usqFluid));
+      float omegaS = (eqW - pre[${i}]) + keepBase * (pre[${i}] - eqF);
       float delta = B * omegaS;
       g[${i}] = (pre[${i}] + (1.0 - B) * (g[${i}] - pre[${i}])) + delta;
       linkFx -= float(CXS[${i}]) * delta;
@@ -512,16 +578,30 @@ ${each(
   if (u_spongeWidth > 0.0 && float(c.x) >= start) {
     float a = (float(c.x) - start) / u_spongeWidth;
     float strength = u_spongeMax * a * a;
+    // followedEquilibrium in d2q9.ts.
+    vec2 us = u_spongeReference + u_spongeFollow * (vec2(ux, uy) - u_spongeReference);
+    float usqS = 1.5 * (us.x * us.x + us.y * us.y);
 ${each(
   (i) => `    {
-      g[${i}] = (1.0 - strength) * g[${i}] + strength * u_spongeEq[${i}];
+      float cuS = float(CXS[${i}]) * us.x + float(CYS[${i}]) * us.y;
+      float eqS = u_spongeFollow > 0.0 ? WS[${i}] * ((3.0 * cuS + (4.5 * cuS) * cuS) - usqS) : u_spongeEq[${i}];
+      g[${i}] = (1.0 - strength) * g[${i}] + strength * eqS;
     }`
 )}
   }
 
-  o0 = halfGrid(vec4(g[0], g[1], g[2], g[3]) * POP_SCALE);
-  o1 = halfGrid(vec4(g[4], g[5], g[6], g[7]) * POP_SCALE);
-  o2 = vec4(g[8], dr, ux, uy);
+  vec4 a = vec4(g[8], g[1], g[2], g[3]) * POP_SCALE;
+  vec4 b = vec4(g[4], g[5], g[6], g[7]) * POP_SCALE;
+  o0 = halfGrid(a);
+  o1 = halfGrid(b);
+  if (POP_SCALE != 1.0) {
+    // What the rounding dropped, kept in the population stored in full, so
+    // that no mass is made or lost: a closed box gained it a grain at a time,
+    // and its pressure rose by a sixth of rho U^2 an hour of flow.
+    vec4 lost = (a - o0) + (b - o1);
+    g[0] += ((lost.x + lost.y) + (lost.z + lost.w)) / POP_SCALE;
+  }
+  o2 = vec4(g[0], dr, ux, uy);
   o3 = vec4(linkFx, linkFy, float(linkBody), inletMean);
 }`;
 
@@ -574,7 +654,7 @@ void main() {
   }
   a = a / POP_SCALE;
   b = b / POP_SCALE;
-  float g[9] = float[9](a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w, m.x);
+  float g[9] = float[9](m.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w, a.x);
   float dr = (((((((g[0] + g[1]) + g[2]) + g[3]) + g[4]) + g[5]) + g[6]) + g[7]) + g[8];
   float rho = 1.0 + dr;
   float jx = ((((g[1] - g[3]) + g[5]) - g[6]) - g[7]) + g[8];
@@ -596,9 +676,9 @@ void main() {
     float eq2 = WS[i] * (dr2 + rho2 * ((3.0 * cu2 + (4.5 * cu2) * cu2) - usq2));
     h[i] = eq2 + u_neqScale * (g[i] - eq);
   }
-  o0 = halfGrid(vec4(h[0], h[1], h[2], h[3]) * POP_SCALE);
+  o0 = halfGrid(vec4(h[8], h[1], h[2], h[3]) * POP_SCALE);
   o1 = halfGrid(vec4(h[4], h[5], h[6], h[7]) * POP_SCALE);
-  o2 = vec4(h[8], dr2, ux2, uy2);
+  o2 = vec4(h[0], dr2, ux2, uy2);
 }`;
 
 interface TextureSet {
@@ -654,6 +734,13 @@ export interface Sponge {
   width: number;
   max: number;
   reference: readonly [number, number];
+  /**
+   * How far the blend keeps each cell's own velocity, 0 to 1: 0 if absent, a
+   * blend toward the reference flow. That stops an eddy dead at the sponge
+   * and rolls up a false one of the other sign in front of it. Near 1 only
+   * pressure is damped, so eddies leave as they came.
+   */
+  follow?: number;
 }
 
 /**
@@ -787,7 +874,10 @@ export class GpuD2Q9 {
     this.force = options.force ?? [0, 0];
     this.storage = options.storage ?? "fp32";
     const step = (vertex: string, openOnly: number): Pass => {
-      const source = STEP.replace("__OPEN_ONLY__", String(openOnly));
+      const source = STEP.replace("__OPEN_ONLY__", String(openOnly)).replace(
+        "__CENTRAL__",
+        options.collision === "central" ? "1" : "0"
+      );
       const program = link(gl, vertex, this.withScale(source));
       const cache = new Map<string, WebGLUniformLocation | null>();
       const at = (name: string) => {
@@ -866,7 +956,7 @@ export class GpuD2Q9 {
     return texture;
   }
 
-  /** g0..g7's storage; see `GpuLatticeOptions.storage`. */
+  /** g1..g8's storage; see `GpuLatticeOptions.storage`. */
   readonly storage: PopulationStorage;
 
   /** What populations are multiplied by in their textures. */
@@ -1112,10 +1202,11 @@ export class GpuD2Q9 {
       const texel = new Float32Array(4 * cells);
       for (let k = 0; k < cells; k++) {
         for (let c = 0; c < 4; c++) {
-          const i = t * 4 + c;
+          const at = t * 4 + c;
           texel[k * 4 + c] =
-            i < Q
-              ? populations[i * cells + k] * (i < 8 ? this.populationScale : 1)
+            at < Q
+              ? populations[slot(at) * cells + k] *
+                (at < 8 ? this.populationScale : 1)
               : 0;
         }
         if (t === 2) {
@@ -1178,6 +1269,11 @@ export class GpuD2Q9 {
     );
     gl.uniform1f(at("u_spongeWidth"), this.sponge?.width ?? 0);
     gl.uniform1f(at("u_spongeMax"), this.sponge?.max ?? 0);
+    gl.uniform1f(at("u_spongeFollow"), this.sponge?.follow ?? 0);
+    gl.uniform2f(
+      at("u_spongeReference"),
+      ...(this.sponge?.reference ?? ([0, 0] as const))
+    );
     gl.uniform1fv(
       at("u_spongeEq"),
       shiftedEquilibrium(0, ...(this.sponge?.reference ?? [0, 0]))
@@ -1560,10 +1656,10 @@ export class GpuD2Q9 {
       gl.readPixels(0, 0, nx, ny, gl.RGBA, gl.FLOAT, texel);
       for (let k = 0; k < cells; k++) {
         for (let c = 0; c < 4; c++) {
-          const i = t * 4 + c;
-          if (i < Q)
-            populations[i * cells + k] =
-              texel[k * 4 + c] / (i < 8 ? this.populationScale : 1);
+          const at = t * 4 + c;
+          if (at < Q)
+            populations[slot(at) * cells + k] =
+              texel[k * 4 + c] / (at < 8 ? this.populationScale : 1);
         }
         if (t === 2) {
           deltaRho[k] = texel[k * 4 + 1];

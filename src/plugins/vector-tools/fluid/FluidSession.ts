@@ -208,6 +208,15 @@ export interface FluidHost {
 export const FLUID_SAMPLE_SOURCE = "vector-tools-fluid";
 /** How often the flow is checked for its Mach number and validity. */
 const CHECK_INTERVAL_MS = 100;
+/**
+ * How far the outlet's sponge follows the flow (`Sponge.follow`). At 1 the
+ * very edge rolls up a thin glitch of its own; at 0.9 it does not, and eddies
+ * still leave whole.
+ */
+const SPONGE_FOLLOW = 0.9;
+
+/** How long the flow may run behind in full precision before Auto drops it. */
+const TOO_SLOW_MS = 5000;
 
 /** How often the panel's readouts redraw, in milliseconds. */
 const READOUT_INTERVAL_MS = 250;
@@ -685,6 +694,8 @@ export class FluidSession {
   restart() {
     this.latticeKey = "";
     this.notice = "";
+    this.tooSlow = false;
+    this.keptUp = undefined;
     const config = this.host.config();
     this.latticeSpeed = initialLatticeSpeed(config.speedMode);
     this.scheduler.reset();
@@ -755,8 +766,12 @@ export class FluidSession {
    */
   private syncLattice() {
     const config = this.host.config();
-    const { units } = this;
     const { nx, ny } = fluidLatticeSize(config);
+    if (this.startsTooFast(nx, ny)) {
+      this.latticeSpeed = ACCURATE_LATTICE_SPEED;
+      this.scheduler.setStepSeconds(this.units.dt);
+    }
+    const { units } = this;
     const latticeKey = this.latticeKeyFor(nx, ny);
     // Only the storage changed: carried over, not restarted.
     if (
@@ -852,6 +867,24 @@ export class FluidSession {
     }
   }
 
+  /**
+   * Whether a tunnel about to start would soon have to be slowed. Air speeds
+   * up to twice the inflow round anything blunt, more in a narrow tunnel,
+   * which at the fast lattice speed is past Mach 0.3 however small the solid.
+   * Auto used to find that out a few seconds in, every time, and warn of it.
+   */
+  private startsTooFast(nx: number, ny: number) {
+    const { mode, speedMode } = this.host.config();
+    return (
+      mode === "windTunnel" &&
+      speedMode === "auto" &&
+      this.latticeSpeed > ACCURATE_LATTICE_SPEED &&
+      this.solidRows.length > 0 &&
+      (!this.overlay.isRunning ||
+        this.latticeKeyFor(nx, ny) !== this.latticeKey)
+    );
+  }
+
   /** What the lattice is built from, cheap to compare. */
   private latticeKeyFor(nx: number, ny: number) {
     const config = this.host.config();
@@ -875,17 +908,41 @@ export class FluidSession {
   }
 
   /**
-   * How the populations are stored (`FluidPrecision`): half precision unless
-   * Full is chosen, or Auto sees measurements being written into the graph
-   * or Accurate speed chosen. Changing it restarts the lattice.
+   * How the populations are stored (`FluidPrecision`): in full unless Fast is
+   * chosen, or Auto has seen this computer fall behind in full. Then never for
+   * numbers written into the graph, for Accurate speed, or for a stirred box:
+   * a tunnel blows its rounding noise out at the end, but a closed box keeps
+   * it, and grew two and a half times grainier over an hour of flow, where in
+   * full it did not change.
    */
   get storage(): PopulationStorage {
     const config = this.host.config();
     if (config.precision === "full") return "fp32";
     if (config.precision === "fast") return "fp16s";
-    return config.writeback || config.speedMode === "accurate"
-      ? "fp32"
-      : "fp16s";
+    const exact =
+      config.writeback ||
+      config.speedMode === "accurate" ||
+      config.mode === "stirredBox";
+    return this.tooSlow && !exact ? "fp16s" : "fp32";
+  }
+
+  /** Whether Auto has found this computer too slow for full precision. */
+  private tooSlow = false;
+  /** When the flow last kept up, or was last too young to tell. */
+  private keptUp: number | undefined;
+
+  /**
+   * Drops Auto to half precision once the flow has run well behind real time
+   * for a while. A drag or a busy page passes; a slow GPU does not.
+   */
+  private watchPace(now: number, plan: FramePlan) {
+    if (this.tooSlow || this.storage !== "fp32") return;
+    if (!plan.behind || plan.realTimeFactor > 0.85 || this.keptUp === undefined)
+      this.keptUp = now;
+    if (now - this.keptUp < TOO_SLOW_MS) return;
+    this.tooSlow = true;
+    this.keptUp = undefined;
+    this.sync();
   }
 
   /**
@@ -1109,6 +1166,7 @@ export class FluidSession {
         width: Math.min(32, Math.round(nx / 8)),
         max: 0.12,
         reference: [u, 0],
+        follow: SPONGE_FOLLOW,
       },
       // Sound is absorbed beside the inlet rather than ringing between it
       // and the outlet (`InletLayer`); the mean pressure there follows over
@@ -1918,6 +1976,7 @@ export class FluidSession {
 
   private runFrame(now: number) {
     this.lastPlan = this.scheduler.frame(now);
+    this.watchPace(now, this.lastPlan);
     const lattice = this.overlay.current;
     if (lattice) {
       const frameStart = lattice.steps;
@@ -1959,13 +2018,9 @@ export class FluidSession {
     let remaining = count;
     while (remaining > 0) {
       const step = lattice.steps;
-      if (step >= gustEnd && step >= this.rampSteps) {
-        if (lattice.inletScale !== 1) lattice.inletScale = 1;
-        lattice.step(remaining);
-        return;
-      }
-      lattice.inletScale = this.easedAt(step);
       const gusting = step >= gustStart && step < gustEnd;
+      // Before the return below: the step that ends the start ends the gust
+      // too, and returning first left it blowing for the rest of the run.
       if (gusting !== this.gusting) {
         this.gusting = gusting;
         const { ny } = lattice;
@@ -1974,6 +2029,12 @@ export class FluidSession {
           new Array<number>(ny).fill(gusting ? 0.15 * this.latticeSpeed : 0)
         );
       }
+      if (step >= gustEnd && step >= this.rampSteps) {
+        if (lattice.inletScale !== 1) lattice.inletScale = 1;
+        lattice.step(remaining);
+        return;
+      }
+      lattice.inletScale = this.easedAt(step);
       lattice.step(1);
       remaining--;
     }

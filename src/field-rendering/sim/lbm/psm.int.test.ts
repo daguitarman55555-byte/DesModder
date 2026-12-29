@@ -40,32 +40,41 @@ testWithPage(
     await driver.enablePlugin("vector-tools");
     const nx = 40;
     const ny = 28;
-    const options = { nx, ny, tau: 0.62, force: [1e-6, 0] as [number, number] };
     const psm = disc(nx, ny, 14.3, 13.6, 5.2, [-0.02, 0.01]);
-    const cpu = new CpuD2Q9({ ...options, arithmetic: "float32" });
-    cpu.psm = {
-      coverage: Float32Array.from(psm.coverage),
-      velocity: Float32Array.from(psm.velocity),
-      body: Uint8Array.from(psm.body),
-    };
-    cpu.initialize((x) => ({ ux: 0.03, uy: 0.005 * Math.sin(x) }));
-    const [one, hundred] = await runOnGpu(
-      driver,
-      options,
-      Float32Array.from(cpu.populations),
-      [1, 100],
-      { psm }
-    );
-    const worst = (a: ArrayLike<number>, b: ArrayLike<number>) => {
-      let w = 0;
-      for (let k = 0; k < b.length; k++) w = Math.max(w, Math.abs(a[k] - b[k]));
-      return w;
-    };
-    cpu.step(1);
-    expect(worst(one.populations, cpu.populations)).toBeLessThan(1e-8);
-    expect(worst(one.cellForce, cpu.cellForce)).toBeLessThan(1e-7);
-    cpu.step(99);
-    expect(worst(hundred.populations, cpu.populations)).toBeLessThan(2e-7);
+    for (const collision of ["bgk", "central"] as const) {
+      const options = {
+        nx,
+        ny,
+        tau: 0.62,
+        force: [1e-6, 0] as [number, number],
+        collision,
+      };
+      const cpu = new CpuD2Q9({ ...options, arithmetic: "float32" });
+      cpu.psm = {
+        coverage: Float32Array.from(psm.coverage),
+        velocity: Float32Array.from(psm.velocity),
+        body: Uint8Array.from(psm.body),
+      };
+      cpu.initialize((x) => ({ ux: 0.03, uy: 0.005 * Math.sin(x) }));
+      const [one, hundred] = await runOnGpu(
+        driver,
+        options,
+        Float32Array.from(cpu.populations),
+        [1, 100],
+        { psm }
+      );
+      const worst = (a: ArrayLike<number>, b: ArrayLike<number>) => {
+        let w = 0;
+        for (let k = 0; k < b.length; k++)
+          w = Math.max(w, Math.abs(a[k] - b[k]));
+        return w;
+      };
+      cpu.step(1);
+      expect(worst(one.populations, cpu.populations)).toBeLessThan(1e-8);
+      expect(worst(one.cellForce, cpu.cellForce)).toBeLessThan(1e-7);
+      cpu.step(99);
+      expect(worst(hundred.populations, cpu.populations)).toBeLessThan(2e-7);
+    }
     await driver.disablePlugin("vector-tools");
   },
   120000

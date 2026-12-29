@@ -64,8 +64,10 @@ The liquid comes next (brief §8.0).
     (`openPrescribed`); blowing into the solid filled it until the fluid
     burst out of its sides and the lattice went unstable.
 - **Rafael's guards (brief §8.1):**
-  - Lattice speed: Auto, Accurate or Lively. Auto halves the lattice speed if
-    the flow anywhere passes Mach 0.3. The wind tunnel is rescaled in place
+  - Lattice speed: Auto, Accurate or Lively. Auto starts a tunnel with a solid
+    in it at half speed, since air round anything blunt reaches twice the
+    inflow, and halves the lattice speed if the flow anywhere else passes
+    Mach 0.3. The wind tunnel is rescaled in place
     and runs on with the flow it had (`rescale`, below); the stirred box, and
     a flow that has gone unstable, restart. Lively keeps its speed and
     says "speed limit exceeded" while the flow is past Mach 0.3, and nothing
@@ -81,6 +83,24 @@ The liquid comes next (brief §8.0).
     solid's forces are marked provisional until it has been still for ten
     passes.
   - Writeback is opt-in.
+- **One solver, picked by itself (2026-12-28).** Full precision and
+  central-moment collision (`collideCentral`): the shear stress relaxes at the
+  viscosity's rate and everything else at once, where BGK's one rate, almost 2
+  at a tunnel's viscosity, kept what is not flow flipping its sign and striped
+  the pressure. If the flow runs behind real time for five seconds, Auto falls
+  back to half precision with BGK. The two go together: in half precision
+  central moments swing a cylinder's lift 17% too little.
+- **The start-up gust ends.** The 15% cross-wind that tips a symmetric wake over
+  was meant for four passes and was never switched off, because the step that
+  ended the start returned first. Every tunnel ran in it for good, with dark
+  corners at the inlet, a band of vorticity along both walls, and at Re 1000 no
+  steady shedding to measure.
+- **Eddies leave through the outlet.** Its sponge follows the flow by nine tenths
+  (`Sponge.follow`) and damps only the pressure. Held to the inflow it stopped
+  each eddy dead and rolled up a false one in front of it.
+- **Half precision keeps its mass.** What rounding drops from eight populations
+  goes to the ninth, fluid at rest, which is stored in full. Without it a closed
+  box gained mass, and its pressure rose by a sixth of rho U^2 an hour of flow.
 - **The clock** steps a fixed dt; frames only decide how many steps to run. A
   slow machine runs slower than real time and says so, and never changes the
   physics.
@@ -104,21 +124,21 @@ The liquid comes next (brief §8.0).
 
 ## How it works
 
-| Piece                   | Where                                                    | What it is                                                                                                                                          |
-| ----------------------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Strict geometry         | `src/field-rendering/sim/strict*.ts`                     | LaTeX to a tree, to a CPU evaluator with Desmos's measured rules, and to GLSL with a validity flag beside every value                               |
-| Obstacles               | `sim/obstacles.ts`                                       | an inequality as `contains`, a signed function whose zero is the wall, and a tank rasterizer                                                        |
-| Lattice, CPU reference  | `sim/lbm/d2q9.ts`, `boundaries.ts`                       | D2Q9, BGK with Guo forcing and an optional Smagorinsky closure, shifted float32 populations, walls, Zou–He open sides, solids, sponge, force fields |
-| Lattice, GPU            | `sim/lbm/GpuD2Q9.ts`                                     | the same, one fragment pass per step, four RGBA32F targets; tables generated from the TypeScript so the two cannot drift                            |
-| Walls and forces        | `sim/lbm/links.ts`                                       | interpolated bounce-back from the signed function (16 samples, 24 bisections), momentum-exchange force, compensated sums                            |
-| Benchmarks              | `sim/lbm/dfg.ts`                                         | the DFG cylinder channels, set up from Desmos LaTeX                                                                                                 |
-| Shedding                | `sim/measure.ts`                                         | GPT's acceptance rule: three cycles, a real swing, periods within 2%                                                                                |
-| Scheduler, units, probe | `StepScheduler.ts`, `latticeUnits.ts`, `capabilities.ts` | fixed steps; graph units to lattice units; a GPU check that renders and reads back                                                                  |
-| Display                 | `sim/FluidOverlay.ts`                                    | the lattice's context, and a two-pass display: a value per cell, then a filtered screen pass                                                        |
-| Moving solids           | `sim/movingSolids.ts`                                    | coverage from the signed function, and a wall velocity: the level set's normal speed at walls, and a least-squares translation everywhere           |
-| Moving-solid sampler    | `sim/obstacleSampler.ts`                                 | the signed function and its gradient at every cell centre, drawn on the lattice's context and read back asynchronously                              |
-| Speed change            | `CpuD2Q9.rescale`, `GpuD2Q9.rescale`                     | the flow at a new lattice speed: equilibrium at s·u and s²·δρ, non-equilibrium times s(τ′ − 1)/(τ − 1)                                              |
-| The tab                 | `plugins/vector-tools/fluid/`                            | `FluidSession` (lattice, clock, measurements, guards), `FluidGraphWriter` (writeback)                                                               |
+| Piece                   | Where                                                    | What it is                                                                                                                                                         |
+| ----------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Strict geometry         | `src/field-rendering/sim/strict*.ts`                     | LaTeX to a tree, to a CPU evaluator with Desmos's measured rules, and to GLSL with a validity flag beside every value                                              |
+| Obstacles               | `sim/obstacles.ts`                                       | an inequality as `contains`, a signed function whose zero is the wall, and a tank rasterizer                                                                       |
+| Lattice, CPU reference  | `sim/lbm/d2q9.ts`, `boundaries.ts`                       | D2Q9, BGK or central moments, Guo forcing and an optional Smagorinsky closure, shifted float32 populations, walls, Zou–He open sides, solids, sponge, force fields |
+| Lattice, GPU            | `sim/lbm/GpuD2Q9.ts`                                     | the same, one fragment pass per step, four RGBA32F targets; tables generated from the TypeScript so the two cannot drift                                           |
+| Walls and forces        | `sim/lbm/links.ts`                                       | interpolated bounce-back from the signed function (16 samples, 24 bisections), momentum-exchange force, compensated sums                                           |
+| Benchmarks              | `sim/lbm/dfg.ts`                                         | the DFG cylinder channels, set up from Desmos LaTeX                                                                                                                |
+| Shedding                | `sim/measure.ts`                                         | GPT's acceptance rule: three cycles, a real swing, periods within 2%                                                                                               |
+| Scheduler, units, probe | `StepScheduler.ts`, `latticeUnits.ts`, `capabilities.ts` | fixed steps; graph units to lattice units; a GPU check that renders and reads back                                                                                 |
+| Display                 | `sim/FluidOverlay.ts`                                    | the lattice's context, and a two-pass display: a value per cell, then a filtered screen pass                                                                       |
+| Moving solids           | `sim/movingSolids.ts`                                    | coverage from the signed function, and a wall velocity: the level set's normal speed at walls, and a least-squares translation everywhere                          |
+| Moving-solid sampler    | `sim/obstacleSampler.ts`                                 | the signed function and its gradient at every cell centre, drawn on the lattice's context and read back asynchronously                                             |
+| Speed change            | `CpuD2Q9.rescale`, `GpuD2Q9.rescale`                     | the flow at a new lattice speed: equilibrium at s·u and s²·δρ, non-equilibrium times s(τ′ − 1)/(τ − 1)                                                             |
+| The tab                 | `plugins/vector-tools/fluid/`                            | `FluidSession` (lattice, clock, measurements, guards), `FluidGraphWriter` (writeback)                                                                              |
 
 ## How it was verified
 
@@ -141,6 +161,7 @@ CPU oracle.
 | Channel from rest, velocity inlet and pressure outlet      | parabola within 0.83% of the peak; interior flux within 0.014%           |
 | DFG 2D-1, Re 20, 32 cells across                           | C_D 1.45%, Δp 1.10% from the benchmark; within 0.02% of GPT's oracle     |
 | DFG 2D-2, Re 100, 32 cells across                          | peak C_D 0.95%, lift range −0.09%, St 0.17%; equal to the oracle to 4 dp |
+| The same with central moments, as the tab runs             | peak C_D 1.00%, lift range 0.10%, St 0.14%                               |
 | Stirred box, curl against gradient of the same strength    | the gradient moves the fluid at under 5% of the curl                     |
 | Moving cylinder against a held one (GPT's Galilean pair)   | GPU within 10⁻³ of GPT's 2.013008 and 2.016551                           |
 | A disc slid by a slider at 2 units/s, live                 | fluid inside moves at 0.02793 cells/step against its walls' 0.02771      |
@@ -169,8 +190,8 @@ Evidence pictures: `assets/fluid-gate1-taylor-green.png`,
 - **Parking and unparking rebuild the mask on the CPU**, 9 to 19 ms once at
   the start of a drag and half a second after it.
 - **The solver is memory-bandwidth bound.** 300 × 167 cells cost 0.10 ms a
-  step on Iris Xe, 600 × 334 cost 1.22 ms. Half-precision storage is round 4's
-  question A (`VECTOR_TOOLS_FLUID_RESEARCH_FOLLOWUPS.md`, round 4).
+  step on Iris Xe, 600 × 334 cost 1.22 ms. Half-precision storage, about twice
+  as fast there, is what Auto falls back to.
 - **While the tank's mean pressure settles after a start**, the absorbing
   inlet's mean lags it and the inflow runs up to 2% short for some seconds.
 - **While a solid moves, its walls are partially saturated cells**, a blend
@@ -183,13 +204,6 @@ Evidence pictures: `assets/fluid-gate1-taylor-green.png`,
 - **The reconstructed outlet bends the flow in its last two columns**, where
   a cell-centre ρu stops being the flux (0.5–0.6%). The sponge keeps this
   from reflecting, and nothing measures there.
-- **Inlet corners.** The inlet holds the flow exactly uniform. With a solid
-  close to it, the flow there wants to speed up along the walls to get round
-  the solid, and the mismatch sheds weak vorticity from the inlet's two
-  corners; the wind-tunnel picture's cylinder blocks a quarter of the tank
-  only two diameters downstream. An empty tunnel shows none, on the CPU or on
-  the GPU, which agree there step for step. Placing solids further from the
-  inlet removes it.
 - **The stirred box's strength is regulated, not taken literally.** The field
   gives the push its shape. The strength eases toward the typical speed,
   because a push shaped like a rotation spins a closed box up without

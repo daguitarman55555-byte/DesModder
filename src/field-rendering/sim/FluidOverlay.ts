@@ -282,6 +282,10 @@ export class FluidOverlay {
         ny: spec.ny,
         tau: spec.tau,
         storage: spec.storage,
+        // In half precision central moments swing a cylinder's lift 17% too
+        // little, and BGK does not. In full precision both have it right and
+        // central moments leave no stripes.
+        collision: spec.storage === "fp16s" ? "bgk" : "central",
       });
       lattice.smagorinsky = spec.smagorinsky;
       lattice.setBoundaries(spec.boundaries);
