@@ -120,6 +120,49 @@ describe("Vector Tools arrow culling", () => {
     expect(span).toEqual({ column: 0, row: 0, columns: 21, rows: 13 });
   });
 
+  it("draws the old field until the new one is compiled", () => {
+    const gl = fakeGL();
+    let ready = true;
+    let deleted = 0;
+    const status = gl.getProgramParameter;
+    // The double hands its methods out by name, so it is wrapped, not changed.
+    const slow = new Proxy(gl, {
+      get: (target, name) =>
+        name === "getProgramParameter"
+          ? (program: unknown, what: number) =>
+              what === 37297 ? ready : status(program, what)
+          : name === "deleteProgram"
+            ? () => deleted++
+            : target[name as string],
+    });
+    const renderer = new ArrowRenderer(fakeCanvas(slow));
+    renderer.resize(400, 300, 1);
+    renderer.setBounds(view(-5, 5, -5, 5));
+    renderer.setField(FIELD);
+    expect(renderer.isLinking).toBe(false);
+
+    ready = false;
+    renderer.setField({ ...FIELD, p: "p.y + 1.0" });
+    expect(renderer.isLinking).toBe(true);
+    gl.counts.instancesDrawn = 0;
+    renderer.frame();
+    expect(gl.counts.instancesDrawn).toBeGreaterThan(0);
+    expect(deleted).toBe(0);
+
+    ready = true;
+    renderer.frame();
+    expect(renderer.isLinking).toBe(false);
+    expect(deleted).toBe(1);
+
+    // One asked for and then no longer wanted is let go of.
+    ready = false;
+    renderer.setField({ ...FIELD, p: "p.y + 2.0" });
+    renderer.setField({ ...FIELD, p: "p.y + 3.0" });
+    expect(deleted).toBe(2);
+    renderer.destroy();
+    expect(deleted).toBe(4);
+  });
+
   it("instances only what it decided was visible", () => {
     const gl = fakeGL();
     const renderer = new ArrowRenderer(fakeCanvas(gl));

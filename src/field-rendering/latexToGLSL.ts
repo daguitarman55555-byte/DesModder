@@ -11,10 +11,15 @@
  */
 
 import {
+  currentContext,
   expandFixedOrders,
   translateRow,
 } from "../symbolic/variableSubscripts";
-import { canonicalIdentifier, IDENTIFIER_SOURCE } from "./identifiers";
+import {
+  canonicalIdentifier,
+  IDENTIFIER_SOURCE,
+  identifierLatex,
+} from "./identifiers";
 import {
   SPECIAL_GLSL,
   SPECIAL_GLSL_FUNCTIONS,
@@ -129,6 +134,8 @@ export const glslParamName = (name: string) => `u_vp_${glslIdentifier(name)}`;
 const glslFunctionName = (name: string) => `vtu_${glslIdentifier(name)}`;
 const glslLocalName = (name: string) => `vl_${glslIdentifier(name)}`;
 
+const E_GLSL = "2.7182818284590452";
+
 /** Emitted once per shader; every compiled expression may reference these. */
 export const GLSL_PRELUDE = `
 float vtPow(float base, float power) {
@@ -140,6 +147,12 @@ float vtPow(float base, float power) {
   float magnitude = exp(power * log(-base));
   return mod(abs(rounded), 2.0) < 0.5 ? magnitude : -magnitude;
 }
+// Plain powers of something long, written once. The general one above is
+// several branches, and a field with hundreds of squares spent the driver's
+// time on them: 43 s to compile, against 2 s with these.
+float vtPow2(float x) { return x * x; }
+float vtPow3(float x) { return x * x * x; }
+float vtPow4(float x) { float s = x * x; return s * s; }
 float vtDiv(float a, float b) { return a / (abs(b) < 1e-12 ? (b < 0.0 ? -1e-12 : 1e-12) : b); }
 float vtCot(float a) { return cos(a) / (abs(sin(a)) < 1e-12 ? 1e-12 : sin(a)); }
 float vtSec(float a) { return 1.0 / (abs(cos(a)) < 1e-12 ? 1e-12 : cos(a)); }
@@ -470,7 +483,11 @@ export function compileFieldComponentToGLSL(
 ): CompileResult {
   try {
     const context = new CompileContext(env);
-    const parser = new Parser(tokenize(latex), context, new Map());
+    const parser = new Parser(
+      tokenize(latex, context.names),
+      context,
+      new Map()
+    );
     const glsl = parser.parseExpression();
     parser.expectEnd();
     return {
@@ -510,13 +527,19 @@ export class CompileError extends Error {}
  */
 class CompileContext {
   readonly params = new Set<string>();
+  /** The names this field may read, as LaTeX writes them. */
+  readonly names: ReadonlySet<string>;
   /** Set by `variableToGLSL` when anything, at any depth, read the clock. */
   usesTime = false;
   readonly helpers: CompiledHelper[] = [];
   private readonly compiled = new Map<string, string>();
   private readonly expanding: string[] = [];
 
-  constructor(readonly env: FieldEnvironment) {}
+  constructor(readonly env: FieldEnvironment) {
+    this.names = new Set(
+      [...env.scalars, ...env.functions.keys()].map(identifierLatex)
+    );
+  }
 
   /** The GLSL function for a definition, compiling it the first time it is used. */
   declare(name: string, definition: FunctionDefinition): string {
@@ -536,7 +559,11 @@ class CompileContext {
     const scope = new Map(
       definition.params.map((param) => [param, glslLocalName(param)] as const)
     );
-    const parser = new Parser(tokenize(definition.latex), this, scope);
+    const parser = new Parser(
+      tokenize(definition.latex, this.names),
+      this,
+      scope
+    );
     const body = parser.parseExpression();
     parser.expectEnd();
     this.expanding.pop();
@@ -783,10 +810,21 @@ export function bareArgumentEnd(
  *   `30^{\circ}` and `\operatorname{gamma}` (measured 2026-11-07), so this
  *   does too.
  */
-export function rewriteLatexSugar(latex: string): string {
+export function rewriteLatexSugar(
+  latex: string,
+  names?: ReadonlySet<string>
+): string {
   // J_2(x), P_n(x), H_5 and the other subscripted families read as the
   // graph reads them (variable subscripts), whole orders written out.
-  const families = expandFixedOrders(translateRow(latex));
+  // A name the field was given is that name: F_{c} was read as the Fibonacci
+  // numbers' F, and the three-body crash, which moves by an F_{c} of its own,
+  // was refused (2026-12-28).
+  const context = currentContext();
+  const known =
+    names === undefined || names.size === 0
+      ? context
+      : { ...context, names: new Set([...context.names, ...names]) };
+  const families = expandFixedOrders(translateRow(latex, known));
   // The space after the last \cdot keeps it from running into a letter
   // after it, which would read as one command, `\cdotx`.
   let out = families.replace(
@@ -837,8 +875,8 @@ function specialSubscript(latex: string, at: number, name: string) {
   return { name, length: 0 };
 }
 
-export function tokenize(source: string): Token[] {
-  const latex = rewriteLatexSugar(source);
+export function tokenize(source: string, names?: ReadonlySet<string>): Token[] {
+  const latex = rewriteLatexSugar(source, names);
   const tokens: Token[] = [];
   let i = 0;
   const pushBar = () => tokens.push({ kind: "bar" });
@@ -1251,7 +1289,7 @@ class Parser {
       case "y":
         return "p.y";
       case "e":
-        return "2.7182818284590452";
+        return E_GLSL;
       default:
         break;
     }
@@ -1793,26 +1831,24 @@ class Parser {
 
 /**
  * `x^2 + y^2` is by far the most common thing a field component does, and
- * `vtPow` costs an exp/log pair. Small integer powers become plain products.
+ * `vtPow` costs an exp/log pair. Small whole powers become plain products, and
+ * a power of e is `exp`.
  */
 function powerGLSL(base: string, exponent: string) {
   const literal = /^\(?-?\d+\.\d+\)?$/.test(exponent)
     ? Number(exponent.replace(/[()]/g, ""))
     : NaN;
   if (literal === 0) return "1.0";
-  // Only inline short bases; repeating a long subexpression would cost more
-  // than the exp/log pair it saves.
-  if (
-    Number.isInteger(literal) &&
-    literal >= -4 &&
-    literal <= 4 &&
-    base.length <= 24
-  ) {
+  if (base === E_GLSL) return `exp(${exponent})`;
+  if (Number.isInteger(literal) && literal >= -4 && literal <= 4) {
     const positive = Math.abs(literal);
+    // A long base goes through a function, to be worked out once.
     const product =
       positive === 1
         ? base
-        : `(${Array.from({ length: positive }, () => base).join(" * ")})`;
+        : base.length <= 24
+          ? `(${Array.from({ length: positive }, () => base).join(" * ")})`
+          : `vtPow${positive}(${base})`;
     return literal > 0 ? product : `vtDiv(1.0, ${product})`;
   }
   return `vtPow(${base}, ${exponent})`;

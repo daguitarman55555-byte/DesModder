@@ -18,6 +18,7 @@
  * still otherwise, unless they are asked to stream along the field
  * (`moveSpeed`, and `arrowMotion.ts`).
  */
+import { startLink, type ProgramLink } from "./programLink";
 import { ArrowStream, streamReadGLSL } from "./arrowMotion";
 import {
   fieldFunctions,
@@ -272,6 +273,8 @@ export class ArrowRenderer {
   private fieldSource?: string;
   /** The field currently linked, so its parameter names are to hand each frame. */
   private linkedField?: FlowField;
+  /** A field still being compiled; the one before it is drawn until it is. */
+  private linking?: { link: ProgramLink; field: FlowField; key: string };
   private parameters: ReadonlyMap<string, number> = new Map();
   /** Seconds on the animation clock, uploaded as `u_time` when the field reads it. */
   private time = 0;
@@ -324,20 +327,59 @@ export class ArrowRenderer {
   }
 
   setField(field: FlowField) {
-    const { gl } = this;
     // The compilation is cached upstream, so an unchanged field arrives as the
     // same object. Checking that first avoids serialising the whole thing —
     // including every helper's GLSL — once per settings change.
-    if (this.linkedField === field && this.program !== undefined) return;
+    if (this.linkedField === field && this.program !== undefined) {
+      this.stopLinking();
+      return;
+    }
+    if (this.linking?.field === field) return;
     const key = JSON.stringify(field);
     if (this.fieldSource === key && this.program !== undefined) {
       this.linkedField = field;
+      this.stopLinking();
       return;
     }
+    if (this.linking?.key === key) {
+      this.linking.field = field;
+      return;
+    }
+    this.stopLinking();
+    const link = startLink(
+      this.gl,
+      arrowVertexShader(field),
+      ARROW_FRAGMENT_SHADER,
+      (log) =>
+        new FlowRendererError(
+          `The field could not be drawn as arrows. ${log}`.trim()
+        )
+    );
+    this.linking = { link, field, key };
+    this.takeLinked();
+  }
+
+  /** Whether a new field is on its way, and so wants frames to arrive in. */
+  get isLinking() {
+    return this.linking !== undefined;
+  }
+
+  private stopLinking() {
+    this.linking?.link.cancel();
+    this.linking = undefined;
+  }
+
+  /** Changes over to the new field, once it is compiled. */
+  private takeLinked() {
+    if (this.linking?.link.done !== true) return;
+    const { gl } = this;
+    const { link, field, key } = this.linking;
+    this.linking = undefined;
+    const program = this.programInfo(link.take());
     if (this.program !== undefined) gl.deleteProgram(this.program.program);
     this.stream?.dispose();
     this.stream = undefined;
-    this.program = this.createProgram(field);
+    this.program = program;
     this.linkedField = field;
     this.fieldSource = key;
   }
@@ -380,7 +422,9 @@ export class ArrowRenderer {
 
   frame() {
     const { gl } = this;
-    if (this.destroyed || this.program === undefined) return;
+    if (this.destroyed) return;
+    this.takeLinked();
+    if (this.program === undefined) return;
     const span = visibleGridSpan(this.options, this.bounds);
     // Streaming ones are anywhere, so all of them are drawn.
     const stream = this.animating ? this.stepStream() : undefined;
@@ -520,6 +564,7 @@ export class ArrowRenderer {
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.stopLinking();
     const { gl } = this;
     this.stream?.dispose();
     this.stream = undefined;
@@ -529,37 +574,8 @@ export class ArrowRenderer {
     this.fieldSource = undefined;
   }
 
-  private createProgram(field: FlowField) {
-    return this.linkProgram(
-      arrowVertexShader(field),
-      ARROW_FRAGMENT_SHADER,
-      "arrow"
-    );
-  }
-
-  private linkProgram(
-    vertexSource: string,
-    fragmentSource: string,
-    name: string
-  ) {
+  private programInfo(program: WebGLProgram) {
     const { gl } = this;
-    const vertex = this.compileShader(gl.VERTEX_SHADER, vertexSource);
-    const fragment = this.compileShader(gl.FRAGMENT_SHADER, fragmentSource);
-    const program = gl.createProgram();
-    if (program === null)
-      throw new FlowRendererError(`Could not create the ${name} program.`);
-    gl.attachShader(program, vertex);
-    gl.attachShader(program, fragment);
-    gl.linkProgram(program);
-    gl.deleteShader(vertex);
-    gl.deleteShader(fragment);
-    if (gl.getProgramParameter(program, gl.LINK_STATUS) !== true) {
-      const log = gl.getProgramInfoLog(program) ?? "";
-      gl.deleteProgram(program);
-      throw new FlowRendererError(
-        `Could not link the ${name} shader. ${log}`.trim()
-      );
-    }
     const uniforms: Record<string, WebGLUniformLocation | null> = {};
     const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS) as number;
     for (let i = 0; i < count; i++) {
@@ -570,23 +586,6 @@ export class ArrowRenderer {
       if (array !== null) uniforms[array[1]] = uniforms[info.name];
     }
     return { program, uniforms };
-  }
-
-  private compileShader(type: number, source: string) {
-    const { gl } = this;
-    const shader = gl.createShader(type);
-    if (shader === null)
-      throw new FlowRendererError("Could not create an arrow shader.");
-    gl.shaderSource(shader, source);
-    gl.compileShader(shader);
-    if (gl.getShaderParameter(shader, gl.COMPILE_STATUS) !== true) {
-      const log = gl.getShaderInfoLog(shader) ?? "";
-      gl.deleteShader(shader);
-      throw new FlowRendererError(
-        `The field could not be drawn as arrows. ${log}`.trim()
-      );
-    }
-    return shader;
   }
 }
 

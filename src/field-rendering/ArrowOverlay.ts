@@ -369,7 +369,8 @@ export class ArrowOverlay {
         // which draws the field offset from the paper under it.
         this.syncBounds();
         this.renderer.frame();
-        if (this.renderer.animating) this.requestFrame();
+        if (this.renderer.animating || this.renderer.isLinking)
+          this.requestFrame();
       } catch (error) {
         // A context lost mid-frame is not a failure to report and tear down;
         // its own handler has already said so and is waiting for it back.

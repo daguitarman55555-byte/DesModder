@@ -33,7 +33,11 @@ testWithPage(
 
     await driver.click(BUTTON);
     await driver.assertSelector(PANEL, GENERATE, REMOVE);
-    await driver.assertSelectorNot(TEST_LAB);
+    // `npm run dev` builds the lab in, and `dist` is often one of those here:
+    // failing on it left the plugin on, and failed the tests after it too.
+    if (await driver.evaluate(() => DSM.vectorTools!.isTestLabVisible))
+      await driver.assertSelector(TEST_LAB);
+    else await driver.assertSelectorNot(TEST_LAB);
     await driver.click(GENERATE);
     await driver.waitForSync();
 
@@ -329,6 +333,8 @@ testWithPage(
     await driver.enablePlugin("vector-tools");
     await driver.assertSelectorEventually(BUTTON);
     await driver.click(BUTTON);
+    // The panel opens where it was left, and a test before this left it.
+    await openTab(driver, "field");
 
     await driver.click(".dsm-vector-tools-link-components");
     await driver.waitForSync();
@@ -739,8 +745,11 @@ testWithPage(
   "Vector Tools flow visualizer paints, scales, and survives a drag",
   async (driver) => {
     await driver.enablePlugin("vector-tools");
+    // A flow left on, or a field left broken, comes back with the plugin.
+    await resetLibrary(driver);
     await driver.evaluate(() => {
-      (DSM.enabledPlugins["vector-tools"] as any).toggleFlow();
+      const plugin = DSM.enabledPlugins["vector-tools"] as any;
+      if (!plugin.isFlowRunning) plugin.toggleFlow();
     });
     await driver.assertSelectorEventually(FLOW_CANVAS);
     await new Promise((resolve) => setTimeout(resolve, 1200));

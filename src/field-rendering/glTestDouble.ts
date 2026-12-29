@@ -57,7 +57,11 @@ export function fakeGL(): FakeGL {
 
   const methods: Record<string, (...args: any[]) => any> = {
     getExtension: (name: string) =>
-      name === "WEBGL_lose_context" ? { loseContext: () => {} } : {},
+      name === "WEBGL_lose_context"
+        ? { loseContext: () => {} }
+        : name === "KHR_parallel_shader_compile"
+          ? { COMPLETION_STATUS_KHR: 37297 }
+          : {},
     createBuffer: () => ({}),
     createVertexArray: () => ({}),
     isContextLost: () => false,

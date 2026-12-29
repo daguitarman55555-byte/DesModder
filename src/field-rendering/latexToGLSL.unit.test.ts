@@ -13,6 +13,7 @@ function evaluate(glsl: string, x: number, y: number): number {
     .replace(/\bp\.y\b/g, "(__y)")
     .replace(/\bvtDiv\(/g, "__div(")
     .replace(/\bvtPow\(/g, "__pow(")
+    .replace(/\bvtPow([234])\(/g, "__pow$1(")
     .replace(/\bvtCot\(/g, "__cot(")
     .replace(/\bvtSec\(/g, "__sec(")
     .replace(/\bvtCsc\(/g, "__csc(")
@@ -26,6 +27,9 @@ function evaluate(glsl: string, x: number, y: number): number {
     __div: (a: number, b: number) =>
       a / (Math.abs(b) < 1e-12 ? (b < 0 ? -1e-12 : 1e-12) : b),
     __pow: (a: number, b: number) => Math.pow(a, b),
+    __pow2: (a: number) => a * a,
+    __pow3: (a: number) => a * a * a,
+    __pow4: (a: number) => a * a * a * a,
     __cot: (a: number) => Math.cos(a) / Math.sin(a),
     __sec: (a: number) => 1 / Math.cos(a),
     __csc: (a: number) => 1 / Math.sin(a),
@@ -99,6 +103,41 @@ describe("LaTeX to GLSL field compiler", () => {
       (x, y) => -y / (1 + x * x + y * y)
     );
     expectMatches("10x", (x) => 10 * x);
+  });
+
+  test("a name the graph defines is not one of the built-in families", () => {
+    const names = ["F_c", "H_a", "L_x", "E_1"];
+    const env = {
+      functions: new Map(),
+      scalars: new Set(names),
+    };
+    for (const latex of ["4F_{c}e^{x}", "H_{a}x", "yL_{x}", "E_{1}"])
+      expect(compileFieldComponentToGLSL(latex, env)).toMatchObject({
+        ok: true,
+      });
+    const read = compileFieldComponentToGLSL("4F_{c}e^{x}", env);
+    expect(read.ok && read.params).toEqual(["F_c"]);
+  });
+
+  test("small powers and powers of e cost no general power", () => {
+    // The general one is several branches; with hundreds of them the driver
+    // took 28 to 55 seconds to compile the vortex lattice.
+    const long = "x-0.8\\cos\\left(0.3y\\right)";
+    const base = (x: number, y: number) => x - 0.8 * Math.cos(0.3 * y);
+    for (const n of [2, 3, 4])
+      expectMatches(`\\left(${long}\\right)^{${n}}`, (x, y) =>
+        Math.pow(base(x, y), n)
+      );
+    expectMatches(`\\left(${long}\\right)^{-2}`, (x, y) =>
+      Math.pow(base(x, y), -2)
+    );
+    expectMatches(`e^{-\\left(${long}\\right)^{2}}`, (x, y) =>
+      Math.exp(-Math.pow(base(x, y), 2))
+    );
+    const gaussian = compileFieldComponentToGLSL(
+      `e^{-\\frac{\\left(${long}\\right)^{2}}{0.1225}}`
+    );
+    expect(JSON.stringify(gaussian)).not.toContain("vtPow(");
   });
 
   test("respects precedence, implicit multiplication, and unary minus", () => {

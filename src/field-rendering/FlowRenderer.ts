@@ -15,6 +15,7 @@
  *  - It renders onto a transparent canvas layered over the Desmos graph
  *    instead of owning the whole screen.
  */
+import { startLink, type ProgramLink } from "./programLink";
 import {
   PALETTE_GLSL,
   paletteUniforms,
@@ -311,6 +312,8 @@ export class FlowRenderer {
   private fieldSource?: string;
   /** The field currently linked, so its parameter names are to hand each frame. */
   private linkedField?: FlowField;
+  /** A field still being compiled; the one before it flows until it is. */
+  private linking?: { link: ProgramLink; field: FlowField; key: string };
   private parameters: ReadonlyMap<string, number> = new Map();
   /** This frame's ripples and pointer. Uploaded, never part of the identity. */
   private disturbances: DisturbanceState = NO_DISTURBANCES;
@@ -422,16 +425,41 @@ export class FlowRenderer {
   setField(field: FlowField) {
     // Same reasoning as ArrowRenderer: an unchanged field is the same object,
     // and comparing that is free where serialising it is not.
-    if (this.linkedField === field) return;
+    if (this.linkedField === field) {
+      this.stopLinking();
+      return;
+    }
+    if (this.linking?.field === field) return;
     const key = JSON.stringify(field);
     if (this.fieldSource === key) {
       this.linkedField = field;
+      this.stopLinking();
       return;
     }
-    const updateProgram = this.createProgram(
+    if (this.linking?.key === key) {
+      this.linking.field = field;
+      return;
+    }
+    this.stopLinking();
+    const link = this.startLink(
       QUAD_VERTEX_SHADER,
       updateFragmentShader(field)
     );
+    this.linking = { link, field, key };
+    this.takeLinked();
+  }
+
+  private stopLinking() {
+    this.linking?.link.cancel();
+    this.linking = undefined;
+  }
+
+  /** Changes over to the new field, once it is compiled. */
+  private takeLinked() {
+    if (this.linking?.link.done !== true) return;
+    const { link, field, key } = this.linking;
+    this.linking = undefined;
+    const updateProgram = this.programInfo(link.take());
     this.deleteProgram(this.updateProgram);
     this.updateProgram = updateProgram;
     this.linkedField = field;
@@ -603,8 +631,9 @@ export class FlowRenderer {
   }
 
   frame() {
+    if (this.destroyed) return;
+    this.takeLinked();
     if (
-      this.destroyed ||
       this.updateProgram === undefined ||
       this.particleRead === undefined ||
       this.trailFront === undefined ||
@@ -635,6 +664,7 @@ export class FlowRenderer {
   destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.stopLinking();
     const { gl } = this;
     this.deleteProgram(this.updateProgram);
     this.deleteProgram(this.drawProgram);
@@ -1112,25 +1142,27 @@ export class FlowRenderer {
     vertexSource: string,
     fragmentSource: string
   ): ProgramInfo {
+    return this.programInfo(
+      this.startLink(vertexSource, fragmentSource).take()
+    );
+  }
+
+  private startLink(vertexSource: string, fragmentSource: string) {
     const { gl } = this;
-    const vertex = this.compileShader(gl.VERTEX_SHADER, vertexSource);
-    const fragment = this.compileShader(gl.FRAGMENT_SHADER, fragmentSource);
-    const program = gl.createProgram();
-    if (program === null)
-      throw new FlowRendererError("Could not create a shader program.");
-    gl.attachShader(program, vertex);
-    gl.attachShader(program, fragment);
-    gl.bindAttribLocation(program, VERTEX_ATTRIBUTE_SLOT, "a_pos");
-    gl.linkProgram(program);
-    gl.deleteShader(vertex);
-    gl.deleteShader(fragment);
-    if (gl.getProgramParameter(program, gl.LINK_STATUS) !== true) {
-      const log = gl.getProgramInfoLog(program) ?? "";
-      gl.deleteProgram(program);
-      throw new FlowRendererError(
-        `Could not link the flow shader. ${log}`.trim()
-      );
-    }
+    return startLink(
+      gl,
+      vertexSource,
+      fragmentSource,
+      (log) =>
+        new FlowRendererError(`The field could not be compiled. ${log}`.trim()),
+      (program) => {
+        gl.bindAttribLocation(program, VERTEX_ATTRIBUTE_SLOT, "a_pos");
+      }
+    );
+  }
+
+  private programInfo(program: WebGLProgram): ProgramInfo {
+    const { gl } = this;
     const uniforms: Record<string, WebGLUniformLocation | null> = {};
     const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS) as number;
     for (let i = 0; i < count; i++) {
@@ -1143,23 +1175,6 @@ export class FlowRenderer {
       if (array !== null) uniforms[array[1]] = uniforms[info.name];
     }
     return { program, uniforms };
-  }
-
-  private compileShader(type: number, source: string) {
-    const { gl } = this;
-    const shader = gl.createShader(type);
-    if (shader === null)
-      throw new FlowRendererError("Could not create a shader.");
-    gl.shaderSource(shader, source);
-    gl.compileShader(shader);
-    if (gl.getShaderParameter(shader, gl.COMPILE_STATUS) !== true) {
-      const log = gl.getShaderInfoLog(shader) ?? "";
-      gl.deleteShader(shader);
-      throw new FlowRendererError(
-        `This field could not be compiled for the GPU. ${log}`.trim()
-      );
-    }
-    return shader;
   }
 
   private deleteProgram(program: ProgramInfo | undefined) {
@@ -1373,11 +1388,16 @@ vec2 vtVelocity(vec2 p) {
 }
 
 vec2 vtStep(vec2 p) {
-  vec2 k1 = vtVelocity(p);
-  vec2 k2 = vtVelocity(p + k1 * u_h * 0.5);
-  vec2 k3 = vtVelocity(p + k2 * u_h * 0.5);
-  vec2 k4 = vtVelocity(p + k3 * u_h);
-  return (k1 + 2.0 * k2 + 2.0 * k3 + k4) * u_h / 6.0;
+  // Runge and Kutta's four slopes in a loop, because the compiler copies the
+  // whole field in wherever it is called: once here, not four times.
+  vec2 k = vec2(0.0);
+  vec2 sum = vec2(0.0);
+  for (int i = 0; i < 4; i++) {
+    bool outer = i == 0 || i == 3;
+    k = vtVelocity(p + k * u_h * (outer ? 1.0 : 0.5));
+    sum += outer ? k : 2.0 * k;
+  }
+  return sum * u_h / 6.0;
 }
 
 float vtColorValue(vec2 p) {
