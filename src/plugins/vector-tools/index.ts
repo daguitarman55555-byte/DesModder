@@ -132,6 +132,7 @@ import {
   type Config,
 } from "../../../text-mode-core";
 import { FlowOverlay } from "../../field-rendering/FlowOverlay";
+import { CalmList } from "./fluid/CalmList";
 import { FLUID_SAMPLE_SOURCE, FluidSession } from "./fluid/FluidSession";
 import { importPastedField } from "./pastedField";
 import { MatrixSession } from "./matrix/MatrixSession";
@@ -968,6 +969,26 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
     },
   });
 
+  /** Lets a dragged solid keep up with the mouse (see `CalmList`). */
+  private readonly calmList = new CalmList({
+    view: () =>
+      (this.calc as unknown as { _calc?: { view?: never } })._calc?.view,
+    dragging: () => {
+      if (!this.fluid.isSimulating) return undefined;
+      const { grapher2d } = this.cc as unknown as {
+        grapher2d?: { movablePointsLayer?: { isMovingPoint?: () => boolean } };
+      };
+      if (grapher2d?.movablePointsLayer?.isMovingPoint?.() === true)
+        return "point";
+      const items = this.cc.getAllItemModels() as {
+        sliderDragging?: boolean;
+      }[];
+      return items.some((item) => item.sliderDragging === true)
+        ? "slider"
+        : undefined;
+    },
+  });
+
   /**
    * The Matrix tab: a map applied to the whole graph, drawn exactly through
    * its inverse by Desmos or by redrawing what Desmos drew (see `matrix/`).
@@ -1012,6 +1033,7 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
   };
 
   afterEnable() {
+    this.calmList.attach();
     // Γ, Ei, Li₂ and the rest, typeable and defined, so a field can use
     // them (src/symbolic/graphInstall.ts, field-rendering/specialGLSL.ts).
     useSpecialFunctions("vector-tools", this.calc);
@@ -2328,6 +2350,7 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
   }
 
   afterDisable() {
+    this.calmList.detach();
     this.nativeSwitch?.stop();
     this.nativeSwitch = undefined;
     // After this dispatch, as below: a write inside one throws.
