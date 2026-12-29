@@ -21,7 +21,7 @@ export interface Runs {
   /** m/s^2 */
   gravity: number;
 }
-/** Thicker than this it is solved for its viscosity, m^2/s: the CPU does it. */
+/** Thicker than this it is solved for its viscosity, m^2/s. */
 export const THICK = 3e-6;
 
 /** Where the pointer's disc is wanted, in metres. */

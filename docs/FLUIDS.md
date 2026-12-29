@@ -36,8 +36,8 @@ The worker's code reaches the browser as text, because an extension's script
 in a page cannot load a second file. `loaders/esbuild-plugin-inline.mjs` turns
 every `*.inline.ts` file into that text.
 
-Cells are 1 cm (Normal, on the processor) or 5 mm (Fine, on the graphics
-card). The user picks neither solver.
+Cells are 1 cm (Normal, on the processor unless the liquid is thick) or 5 mm
+(Fine, on the graphics card). The user picks neither solver.
 
 If the worker fails or the graphics card drops it, the scene begins again by
 itself, twice at most, and the panel says so.
@@ -132,14 +132,16 @@ while the tank runs.
   a thick liquid keep turning as one body, cling to walls and pile up.
 - Rubbing that would spread less than 0.02 of a cell a step is left out: the
   grid blurs more than that. Water, milk and mercury fall there.
-- What is thicker than milk is solved on the processor in 2D. At Fine that is
-  slow: honey runs there at a small part of real speed.
+- What is thicker than milk is always solved on the graphics card in 2D, where
+  there is one: honey takes 2.4 ms a step at Fine, which took the processor 22.
+  A tank of water that becomes honey as it runs moves over as it is.
 
 | Check                                             | Ours over exact |
 | ------------------------------------------------- | --------------- |
 | 2D, swirl dying in a box, 0.001 m²/s, cells 2 cm  | 0.99            |
 | the same, 0.01 m²/s, cells 2 cm and 1 cm          | 0.95 0.96       |
 | the same, 0.1 m²/s, cells 2 cm                    | 0.93            |
+| on the graphics card, 0.001 to 0.1 m²/s           | 0.95 to 1.00    |
 | 3D, swirl dying in a pipe, 0.0001 m²/s, two cells | 0.90 0.96       |
 | the same, 0.001 m²/s                              | 0.74 0.83       |
 | the same, 0.01 m²/s                               | 0.88 0.92       |

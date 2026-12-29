@@ -46,7 +46,7 @@ export const WARMEST = 4;
  */
 export const SPURT = 6;
 /** Rubbing that spreads less than this a step, in cells squared, is left out. */
-const THIN = 3e-4;
+export const THIN = 3e-4;
 
 export class FlipFluid {
   constructor({ width, height, h, maxParticles, density = 1000 }) {

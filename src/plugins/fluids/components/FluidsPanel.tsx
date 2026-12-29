@@ -189,8 +189,7 @@ function waterTab(fluids: Fluids) {
       )}
       <p class="dsm-fluids-hint">
         Fine follows thinner jets and smaller drops, in cells of 5 mm instead of
-        1 cm. It begins the scene again. Liquids thicker than milk take far
-        longer there, and are shown slower.
+        1 cm. It begins the scene again.
       </p>
     </div>
   );

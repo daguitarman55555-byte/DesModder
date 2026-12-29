@@ -13,7 +13,7 @@ import {
   type Shapes,
   type ToSolver,
 } from "./messages";
-import { DISC_RADIUS, sceneOf } from "./scenes";
+import { DISC_RADIUS, sceneOf, type Scene } from "./scenes";
 import { SMOOTH } from "./solids.js";
 import { Spray } from "./Spray";
 
@@ -32,7 +32,10 @@ const OPTIONS = {
   viscosity: 1e-6,
   maxDt: 1 / 60,
 };
-/** At 1 cm the CPU is as fast as the GPU; below it the GPU is far faster. */
+/**
+ * At 1 cm the CPU is as fast as the GPU with water; below that, and with what is
+ * thick, the GPU is far faster.
+ */
 const GPU_BELOW = 0.01 - 1e-9;
 /** The disc moves no faster than this, in metres a second. */
 const FASTEST_DISC = 3;
@@ -44,6 +47,7 @@ const CATCH_UP = 0.02;
 let run = 0;
 let fluid: any;
 let engine: "gpu" | "cpu" = "cpu";
+let scene: Scene;
 let drive: ((dt: number, dragging: boolean) => void) | undefined;
 let spray = new Spray();
 let drag: Drag = { active: false, x: 0, y: 0 };
@@ -56,13 +60,27 @@ function pour({ viscosity, gravity }: Runs) {
   OPTIONS.viscosity = viscosity;
   OPTIONS.gy = -gravity;
 }
+const thick = () => OPTIONS.viscosity >= THICK;
+
+/** What there is goes on, from where it is, on the graphics card. */
+function toGpu() {
+  if (engine === "gpu" || !GpuFlip.available()) return;
+  const { width, height, h, maxParticles, numParticles, pos, vel } = fluid;
+  const next: any = new GpuFlip({ width, height, h, maxParticles });
+  for (let i = 0; i < numParticles; i++)
+    next.addParticle(pos[2 * i], pos[2 * i + 1], vel[2 * i], vel[2 * i + 1]);
+  const { solids, obstacle, time } = fluid;
+  Object.assign(next, { solids, obstacle, time });
+  fluid = next;
+  engine = "gpu";
+  drive = scene.driver?.(fluid);
+}
 
 function start(m: Extract<ToSolver, { type: "start" }>) {
-  const scene = sceneOf(m.scene);
+  scene = sceneOf(m.scene);
   const h = m.cell;
   pour(m.liquid);
-  const thin = m.liquid.viscosity < THICK;
-  const gpu = h < GPU_BELOW && thin && GpuFlip.available();
+  const gpu = (h < GPU_BELOW || thick()) && GpuFlip.available();
   fluid?.dispose?.();
   const Solver: any = gpu ? GpuFlip : FlipFluid;
   engine = gpu ? "gpu" : "cpu";
@@ -187,8 +205,10 @@ function send(steps = 0, stepMs = 0, since = performance.now()) {
 self.onmessage = (event: MessageEvent<ToSolver>) => {
   const m = event.data;
   if (m.type === "drag") ({ drag } = m);
-  else if (m.type === "liquid") pour(m.liquid);
-  else if (m.type === "shapes") shapes.push(m.shapes);
+  else if (m.type === "liquid") {
+    pour(m.liquid);
+    if (fluid && thick()) toGpu();
+  } else if (m.type === "shapes") shapes.push(m.shapes);
   else if (m.type === "start") {
     start(m);
     send();

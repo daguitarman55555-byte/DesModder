@@ -5,15 +5,7 @@
 import type { Calc } from "#globals";
 import { GraphShapes, type Paper } from "./graphShapes";
 import { kinematic, lookOf, type Liquid, type LiquidLook } from "../liquids";
-import {
-  THICK,
-  type FromSolver,
-  type Key,
-  type Runs,
-  type Shapes,
-  type Tank,
-  type ToSolver,
-} from "./messages";
+import type { FromSolver, Key, Runs, Shapes, Tank, ToSolver } from "./messages";
 import { HeldCurves } from "./HeldCurves";
 import { Player } from "./Player";
 import { SCENES, sceneOf, type SceneId } from "./scenes";
@@ -205,7 +197,6 @@ export class WaterSession {
     this.curves.release();
     this.stand(shapes);
     this.solid = undefined;
-    this.runs = this.runsNow();
     this.tell({
       type: "start",
       liquid: this.runs,
@@ -239,20 +230,14 @@ export class WaterSession {
     this.curves.detach();
   }
 
-  private runs: Runs = { viscosity: 1e-6, gravity: 9.81 };
-  private runsNow(): Runs {
+  private get runs(): Runs {
     const { liquid, gravity } = this.host;
     return { viscosity: kinematic(liquid()), gravity: gravity() };
   }
-  /** Another liquid or gravity, in the tank as it is where that can be. */
+  /** Another liquid or gravity, in the tank as it is. */
   pour() {
     if (!this.running) return;
-    const was = this.runs.viscosity < THICK;
-    this.runs = this.runsNow();
-    // The two are solved in different places where the cells are small.
-    const other = was !== this.runs.viscosity < THICK;
-    if (other && this.config.detail === "fine") this.start();
-    else this.tell({ type: "liquid", liquid: this.runs });
+    this.tell({ type: "liquid", liquid: this.runs });
     this.request();
   }
 

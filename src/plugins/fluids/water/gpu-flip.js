@@ -27,7 +27,7 @@
  * Needs flip.js first (it borrows nextDt, advance, volume, front and
  * surfaceAt). Works on the page and in a worker (OffscreenCanvas).
  */
-import { DRIFT_REACH, FlipFluid, SPURT, WARMEST } from "./flip.js";
+import { DRIFT_REACH, FlipFluid, SPURT, THIN, WARMEST } from "./flip.js";
 import { Solids } from "./solids.js";
 
 const PW = 512; // particle texture width
@@ -35,6 +35,7 @@ const SPREAD = 64; // interleaving of the particle draws
 const FLUID = 0;
 const AIR = 1;
 const SOLID = 2;
+const MOST_ROUNDS = 40;
 
 const COMMON = `#version 300 es
 precision highp float;
@@ -130,6 +131,17 @@ void collide(inout vec2 p, inout vec2 v, bool flying) {
 const PARTICLE = `
 uniform int np;
 int pid() { ivec2 t = ivec2(gl_FragCoord.xy); return t.y * ${PW} + t.x; }
+`;
+
+// How much harder a speed pulls on one it is nearer to than a cell's breadth:
+// one shut by a solid, or the tank's wall, half a cell off the faces along it.
+const STIR = `
+uniform sampler2D X; // the speeds, and how far off a solid they are
+float nearer(float here, ivec2 c, int a) {
+  float there = texelFetch(X, c, 0)[2 + a];
+  return there <= 0. ? 1. / max(here / (here - there), 0.1) : 1.;
+}
+float beside(float here, ivec2 c, int a) { return inTank(c) ? nearer(here, c, a) : 2.; }
 `;
 
 // ------------------------------------------------------------ programs
@@ -440,7 +452,7 @@ void main() {
 }`,
   },
 
-  // Sum over 8x8 blocks: of X.r Y.r (mode 0), X.g (1) or X.r (2).
+  // Sum over 8x8 blocks: of X.r Y.r (mode 0), X.g (1), X.r (2) or X.b (3).
   sum: {
     fs: `${COMMON}
 uniform sampler2D X, Y;
@@ -455,7 +467,7 @@ void main() {
       ivec2 c = b + ivec2(i, j);
       if (c.x >= size.x || c.y >= size.y) continue;
       vec4 t = texelFetch(X, c, 0);
-      s += mode == 0 ? t.r * texelFetch(Y, c, 0).r : mode == 1 ? t.g : t.r;
+      s += mode == 0 ? t.r * texelFetch(Y, c, 0).r : mode == 1 ? t.g : mode == 3 ? t.b : t.r;
     }
   o = vec4(s);
 }`,
@@ -605,6 +617,145 @@ void main() {
   if (s > 0. && sAt(c - E1) > 0.) u += across(c, c - E1);
   if (s > 0. && sAt(c - E2) > 0.) v += across(c, c - E2);
   o = vec4(u, v, t != AIR || typeAt(c - E1) != AIR ? 1. : 0., t != AIR || typeAt(c - E2) != AIR ? 1. : 0.);
+}`,
+  },
+
+  // Thick liquids, flip.js `stir`, for both faces of a cell at once. First the
+  // speeds with those a solid shuts at the solid's own, and how far each face
+  // is from it in cells: nought or less where it is shut.
+  stirOff: {
+    fs: `${COMMON}${SOLIDS}
+uniform sampler2D X;
+out vec4 o;
+void main() {
+  ivec2 c = ivec2(gl_FragCoord.xy);
+  o = vec4(texelFetch(X, c, 0).xy, 1., 1.);
+  bvec2 open = bvec2(inTank(c) && inTank(c - E1), inTank(c) && inTank(c - E2));
+  if (!open.x) o.x = 0.;
+  if (!open.y) o.y = 0.;
+#ifdef SHAPES
+  vec4 w = texelFetch(faceT, c, 0);
+  vec2 n;
+  if (open.x) {
+    o.z = solidAt((vec2(c) + vec2(0., 0.5)) * h, n) / h;
+    if (w.x == 0. || o.z <= 0.) { o.z = min(o.z, 0.); o.x = w.z; }
+  }
+  if (open.y) {
+    o.w = solidAt((vec2(c) + vec2(0.5, 0.)) * h, n) / h;
+    if (w.y == 0. || o.w <= 0.) { o.w = min(o.w, 0.); o.y = w.w; }
+  }
+#endif
+}`,
+  },
+
+  // The matrix: the pull across a cell, that round its lower left corner, and
+  // the diagonals of u and v, nought where the speed is not to be found.
+  stirAll: {
+    fs: `${COMMON}${CELL}${STIR}
+uniform float k;
+out vec4 o;
+float across(ivec2 c) { return typeAt(c) == FLUID ? 2. * k : 0.; }
+float round_(ivec2 c) {
+  vec4 t = vec4(typeAt(c), typeAt(c - E1), typeAt(c - E2), typeAt(c - E1 - E2));
+  if (all(notEqual(t, vec4(FLUID)))) return 0.;
+  return k * (4. - dot(vec4(equal(t, vec4(AIR))), vec4(1.))) / 4.;
+}
+void main() {
+  ivec2 c = ivec2(gl_FragCoord.xy);
+  o = vec4(across(c), round_(c), 0., 0.);
+  if (!inTank(c)) return;
+  vec2 all_ = vec2(0.); // an output takes no index that is worked out
+  for (int a = 0; a < 2; a++) {
+    ivec2 back = a == 0 ? E1 : E2, side = a == 0 ? E2 : E1;
+    float here = texelFetch(X, c, 0)[2 + a];
+    if (!inTank(c - back) || here <= 0.) continue;
+    vec2 w = vec2(o.x, across(c - back)), s = vec2(o.y, round_(c + side));
+    if (s.x + s.y == 0.) continue;
+    all_[a] = 0.5 * (float(w.x > 0.) + float(w.y > 0.))
+      + w.x * nearer(here, c + back, a) + w.y * nearer(here, c - back, a)
+      + s.x * beside(here, c - side, a) + s.y * beside(here, c + side, a);
+  }
+  o.zw = all_;
+}`,
+  },
+
+  // What the speeds there are leave over: r, and r . r / diagonal to sum.
+  stirRest: {
+    fs: `${COMMON}${STIR}
+uniform sampler2D W;
+out vec4 o;
+void main() {
+  ivec2 c = ivec2(gl_FragCoord.xy);
+  vec3 left = vec3(0.);
+  vec4 w = texelFetch(W, c, 0);
+  for (int a = 0; a < 2; a++) {
+    if (w[2 + a] == 0.) continue;
+    ivec2 back = a == 0 ? E1 : E2, side = a == 0 ? E2 : E1;
+    vec4 x = texelFetch(X, c, 0);
+    float here = x[2 + a], wb = texelFetch(W, c - back, 0).x, st = texelFetch(W, c + side, 0).y;
+    float mass = 0.5 * (float(w.x > 0.) + float(wb > 0.));
+    #define AT(q, b) texelFetch(X, q, 0)[b]
+    left[a] = (mass - w[2 + a]) * x[a]
+      + w.x * nearer(here, c + back, a) * AT(c + back, a)
+      + wb * nearer(here, c - back, a) * AT(c - back, a)
+      + w.y * (beside(here, c - side, a) * AT(c - side, a) - x[1 - a] + AT(c - back, 1 - a))
+      + st * (beside(here, c + side, a) * AT(c + side, a) + AT(c + side, 1 - a) - AT(c + side - back, 1 - a));
+    left.z += left[a] * left[a] / w[2 + a];
+  }
+  o = vec4(left, 0.);
+}`,
+  },
+
+  // The matrix times a way to go, and the two multiplied to sum.
+  stirDoes: {
+    fs: `${COMMON}
+uniform sampler2D W, dT;
+out vec4 o;
+#define D(q) texelFetch(dT, q, 0).xy
+void main() {
+  ivec2 c = ivec2(gl_FragCoord.xy);
+  o = vec4(0.);
+  vec4 w = texelFetch(W, c, 0);
+  if (w.z + w.w == 0.) return;
+  float l = texelFetch(W, c - E1, 0).x, b = texelFetch(W, c - E2, 0).x;
+  float t = texelFetch(W, c + E2, 0).y, r = texelFetch(W, c + E1, 0).y;
+  vec2 d = D(c), L = D(c - E1), R = D(c + E1), B = D(c - E2), T = D(c + E2);
+  float TL = D(c + E2 - E1).y, RB = D(c + E1 - E2).x;
+  if (w.z > 0.) o.x = w.z * d.x - w.x * R.x - l * L.x - w.y * (B.x - d.y + L.y) - t * (T.x + T.y - TL);
+  if (w.w > 0.) o.y = w.w * d.y - w.x * T.y - b * B.y - w.y * (L.y - d.x + B.x) - r * (R.y + R.x - RB);
+  o.z = dot(o.xy, d);
+}`,
+  },
+
+  // Conjugate gradients as pcgUpdate and pcgDir, over the diagonal alone. Once
+  // hardly anything is left it stands still: what is left is rounding.
+  stirGo: {
+    fs: `${COMMON}
+uniform sampler2D W, X, rT, dT, adT, sigT, dAdT, begunT;
+layout(location = 0) out vec4 oX;
+layout(location = 1) out vec4 oR;
+void main() {
+  ivec2 c = ivec2(gl_FragCoord.xy);
+  float dAd = texelFetch(dAdT, ivec2(0), 0).r, sig = texelFetch(sigT, ivec2(0), 0).r;
+  float far = dAd > 0. && sig > 1e-9 * texelFetch(begunT, ivec2(0), 0).r ? sig / dAd : 0.;
+  vec2 all_ = texelFetch(W, c, 0).zw;
+  oX = texelFetch(X, c, 0);
+  oX.xy += far * texelFetch(dT, c, 0).xy;
+  vec2 r = texelFetch(rT, c, 0).xy - far * texelFetch(adT, c, 0).xy;
+  oR = vec4(r, dot(r * r, vec2(all_.x > 0. ? 1. / all_.x : 0., all_.y > 0. ? 1. / all_.y : 0.)), 0.);
+}`,
+  },
+  stirTurn: {
+    fs: `${COMMON}
+uniform sampler2D W, rT, dT, newT, oldT;
+uniform float first;
+out vec4 o;
+void main() {
+  ivec2 c = ivec2(gl_FragCoord.xy);
+  float old = texelFetch(oldT, ivec2(0), 0).r;
+  float beta = first > 0. || old == 0. ? 0. : texelFetch(newT, ivec2(0), 0).r / old;
+  vec2 all_ = texelFetch(W, c, 0).zw, r = texelFetch(rT, c, 0).xy;
+  o = vec4(vec2(all_.x > 0. ? r.x / all_.x : 0., all_.y > 0. ? r.y / all_.y : 0.) + beta * texelFetch(dT, c, 0).xy, 0., 0.);
 }`,
   },
 
@@ -773,7 +924,7 @@ void main() {
   g2p: {
     fs: `${COMMON}${CELL}${PARTICLE}${SOLIDS}
 uniform sampler2D P0, P1, F, velX, vel0;
-uniform float flipRatio, apic, friction, dt;
+uniform float flipRatio, apic, friction, dt, nu;
 layout(location = 0) out vec4 oP;
 layout(location = 1) out vec4 oA;
 layout(location = 2) out vec4 oF;
@@ -819,7 +970,6 @@ vec2 gather(int k, vec2 p, float pvel, inout vec2 grad) {
   return vec2((1. - flipRatio) * pic + flipRatio * (pvel + corr), w);
 }
 vec2 rub(vec2 v, float dist, vec2 tg, float wallSpeed) {
-  const float nu = 1e-6;
   float y = min(max(dist, 0.1 * h), h);
   float ut = dot(v, tg) - wallSpeed;
   float u = abs(ut);
@@ -1024,6 +1174,7 @@ export class GpuFlip {
     this.dtPrev = { main: 0, drift: 0 };
     this.pending = []; // particles added since the last upload
     this.pendingStart = 0;
+    this.sent = -1; // the version of the solids last uploaded
     this.mirror = {}; // read-back arrays and the step they belong to
     this.version = 0;
 
@@ -1031,7 +1182,7 @@ export class GpuFlip {
     const nx = this.fNumX;
     const ny = this.fNumY;
     this.PH = Math.max(1, Math.ceil(maxParticles / PW));
-    const tex = (w, hgt, fmt) => {
+    const tex = (this.tex = (w, hgt, fmt) => {
       const t = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, t);
       gl.texStorage2D(gl.TEXTURE_2D, 1, fmt, w, hgt);
@@ -1042,12 +1193,12 @@ export class GpuFlip {
       t._h = hgt;
       this.textures.push(t);
       return t;
-    };
-    const pair = (w, hgt, fmt) => {
+    });
+    const pair = (this.pair = (w, hgt, fmt) => {
       const p = { a: tex(w, hgt, fmt), b: tex(w, hgt, fmt) };
       p.swap = () => ([p.a, p.b] = [p.b, p.a]);
       return p;
-    };
+    });
     this.textures = [];
     const { RGBA32F, RG32F, R32F } = gl;
     this.P0 = pair(PW, this.PH, RGBA32F);
@@ -1376,9 +1527,9 @@ export class GpuFlip {
 
   updateSolids(dt) {
     const { solids, fNumX: nx, fNumY: ny, gl } = this;
-    const { version } = solids;
     solids.update(dt, this.obstacle);
-    if (solids.version === version || !solids.active) return;
+    if (solids.version === this.sent || !solids.active) return;
+    this.sent = solids.version;
     this.upload ??= new Float32Array(4 * nx * ny);
     const { upload } = this;
     const send = (tex, ...parts) => {
@@ -1542,11 +1693,11 @@ export class GpuFlip {
    * second. V-cycles alone cut the residual only 25% a cycle, since the
    * coarse grids see the free surface coarsely.
    */
-  solve(q, chan, iters, scale, smoothing = 1) {
+  solve(q, chan, iters, scale, { smoothing = 1, rhs = this.rhs } = {}) {
     const { r, z, d, adT, sig, dAd } = this.cg;
     this.run(
       "pcgInit",
-      { qT: q.a, rhsT: this.rhs, cellT: this.cell, chan, qScale: scale },
+      { qT: q.a, rhsT: rhs, cellT: this.cell, chan, qScale: scale },
       [q.b, r.b]
     );
     q.swap();
@@ -1580,6 +1731,99 @@ export class GpuFlip {
       d.swap();
       sig.swap();
     }
+  }
+
+  /**
+   * flip.js `stir`: the stress of a thick liquid, by conjugate gradients over
+   * the diagonal, and the pressure once more. `k` is how far a step's rubbing
+   * spreads, in cells squared, which is what the rounds it needs go by.
+   */
+  stir(k, dt, o) {
+    const { W, x, r, d, ad, sig, dAd, begun, rhs, q } = (this.stirring ??=
+      this.stirrer());
+    const { velX, cell: cellT } = this;
+    this.run("stirOff", { X: velX.a }, [x.a]);
+    this.run("stirAll", { X: x.a, cellT, k }, [W]);
+    this.run("stirRest", { X: x.a, W }, [r.a]);
+    this.sum(r.a, r.a, 3, sig.a);
+    this.sum(r.a, r.a, 3, begun);
+    const turn = (first) => {
+      this.run(
+        "stirTurn",
+        {
+          W,
+          rT: r.a,
+          dT: d.a,
+          newT: first ? sig.a : sig.b,
+          oldT: sig.a,
+          first: first ? 1 : 0,
+        },
+        [d.b]
+      );
+      d.swap();
+      if (!first) sig.swap();
+    };
+    turn(true);
+    const rounds =
+      o.stirRounds ?? Math.min(Math.ceil(3 + 10 * Math.sqrt(k)), MOST_ROUNDS);
+    for (let n = 0; n < rounds; n++) {
+      this.run("stirDoes", { W, dT: d.a }, [ad]);
+      this.sum(ad, ad, 3, dAd);
+      this.run(
+        "stirGo",
+        {
+          W,
+          X: x.a,
+          rT: r.a,
+          dT: d.a,
+          adT: ad,
+          sigT: sig.a,
+          dAdT: dAd,
+          begunT: begun,
+        },
+        [x.b, r.b]
+      );
+      x.swap();
+      r.swap();
+      if (n === rounds - 1) break;
+      this.sum(r.a, r.a, 3, sig.b);
+      turn(false);
+    }
+    this.run(
+      "rhs",
+      { cellT, vel0: x.a, band: 0, driftScale: 0, driftSurface: 0 },
+      [rhs]
+    );
+    const last = this.dtPrev.after;
+    this.solve(
+      q,
+      0,
+      o.afterCgIters ?? 3,
+      last ? Math.min(WARMEST, dt / last) : 0,
+      {
+        rhs,
+      }
+    );
+    this.dtPrev.after = dt;
+    this.run("project", { vel0: x.a, qT: q.a, cellT }, [velX.b]);
+    velX.swap();
+  }
+
+  stirrer() {
+    const { gl, fNumX: nx, fNumY: ny } = this;
+    const { RGBA32F, RG32F, R32F } = gl;
+    return {
+      W: this.tex(nx, ny, RGBA32F),
+      x: this.pair(nx, ny, RGBA32F),
+      r: this.pair(nx, ny, RGBA32F),
+      d: this.pair(nx, ny, RG32F),
+      ad: this.tex(nx, ny, RGBA32F),
+      sig: this.pair(1, 1, R32F),
+      dAd: this.tex(1, 1, R32F),
+      begun: this.tex(1, 1, R32F),
+      rhs: this.tex(nx, ny, RG32F),
+      q: this.pair(nx, ny, R32F),
+    };
   }
 
   clear(t) {
@@ -1720,14 +1964,18 @@ export class GpuFlip {
         ? Math.min(WARMEST, dt / this.dtPrev.main)
         : 0;
     this.cutNow = this.lastCut = cutSurface;
-    this.solve(this.q, 0, cgIters, scaleMain, o.smoothing ?? (graph ? 2 : 1));
+    const smoothing = o.smoothing ?? (graph ? 2 : 1);
+    this.solve(this.q, 0, cgIters, scaleMain, { smoothing });
     this.dtPrev.main = dt;
     this.lastPcgIters = cgIters;
     this.run("project", { vel0: this.vel0, qT: this.q.a, cellT: this.cell }, [
       this.velX.b,
     ]);
-    this.cutNow = false;
     this.velX.swap();
+    const nu = o.viscosity ?? 1e-6;
+    const k = (nu * dt) / (this.h * this.h);
+    if (k > THIN) this.stir(k, dt, o);
+    this.cutNow = false;
     if (gridAdvect)
       for (let k = 0; k < 2; k++) {
         this.run("extrapolate", { X: this.velX.a }, [this.velX.b]);
@@ -1751,7 +1999,8 @@ export class GpuFlip {
         cellT: this.cell,
         flipRatio: o.flipRatio ?? 0.9,
         apic,
-        friction: o.wallFriction === false ? 0 : 1,
+        friction: o.wallFriction === false || k > THIN ? 0 : 1,
+        nu,
         dt,
       },
       [this.P0.b, this.P1.b, this.F.b],
