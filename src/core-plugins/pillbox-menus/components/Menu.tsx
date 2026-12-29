@@ -44,6 +44,7 @@ const categoryPlugins: Record<string, PluginID[]> = {
     "pin-expressions",
     "find-and-replace",
     "performance-info",
+    "faster-math",
     "vector-tools",
     "audio-lab",
     "fluids",

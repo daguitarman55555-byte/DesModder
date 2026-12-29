@@ -1,0 +1,27 @@
+# Replacements for Faster Math
+
+*plugin* `faster-math`
+
+## Rewrite loops as functions are compiled
+
+*Description* `Find long sums and products by exact shortcuts`
+
+*worker_only*
+
+*Find* => `compile`
+
+```js
+return new Function("BuiltIn", "ErrorMsg", "_C", "__meta", $source)(__values__)
+```
+
+*Replace* `compile` with
+
+```js
+const dsmFaster = self.dsm_fasterLoops?.($source);
+if (dsmFaster !== undefined) {
+  try {
+    return new Function("BuiltIn", "ErrorMsg", "_C", "__meta", dsmFaster)(__values__);
+  } catch {}
+}
+return new Function("BuiltIn", "ErrorMsg", "_C", "__meta", $source)(__values__)
+```

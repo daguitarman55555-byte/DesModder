@@ -11,6 +11,7 @@ import { replacements, workerAppend } from "./moduleReplacements";
 import { insertElement, replaceElement } from "./replaceElement";
 import { fullReplacementCached } from "./cacheReplacement";
 import { format } from "../../localization/i18n-core";
+import { fasterLoops } from "../plugins/faster-math/hook";
 import { drawGLesmosSketchToCtx } from "../plugins/GLesmos/drawGLesmosSketchToCtx";
 
 /* This script is loaded at document_start, before the page's scripts */
@@ -93,7 +94,13 @@ async function load(pluginsForceDisabled: Set<string>) {
   );
   // tryRunDesModder polls until the following eval'd code is done.
   tryRunDesModder();
-  (window as any).dsm_workerAppend = workerAppend;
+  // Desmos compiles functions in its worker and again in the page. Turning
+  // Faster Math on or off therefore takes a reload.
+  const faster = window.DesModderPreload?.pluginsEnabled["faster-math"] ?? true;
+  if (faster) (window as any).dsm_fasterLoops = fasterLoops;
+  (window as any).dsm_workerAppend = faster
+    ? workerAppend
+    : `${workerAppend};self.dsm_fasterLoops=undefined;`;
   // eslint-disable-next-line no-eval
   (0, eval)(newCode);
   delete (window as any).dsm_workerAppend;

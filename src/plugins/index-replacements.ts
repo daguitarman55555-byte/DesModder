@@ -3,6 +3,7 @@ import betterEvaluationView from "#plugins/better-evaluation-view/better-evaluat
 import codeGolf from "#plugins/code-golf/code-golf.replacements";
 import extraExpressionButtons from "#plugins/../core-plugins/expr-action-buttons/expr-action-buttons.replacements";
 import colorInput from "#plugins/color-input/color-input.replacements";
+import fasterMath from "#plugins/faster-math/faster-math.replacements";
 import findReplace from "#plugins/find-replace/find-replace.replacements";
 import hideErrors from "#plugins/hide-errors/hide-errors.replacements";
 import metadata from "#plugins/../core-plugins/manage-metadata/manage-metadata.replacements";
@@ -22,6 +23,7 @@ export default [
   pillbox,
   betterEvaluationView,
   colorInput,
+  fasterMath,
   findReplace,
   glesmos,
   hideErrors,

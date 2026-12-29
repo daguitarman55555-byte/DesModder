@@ -10,6 +10,7 @@ import DuplicateHotkey from "./duplicate-hotkey";
 import ExprActionButtons, {
   ActionButton,
 } from "../core-plugins/expr-action-buttons";
+import FasterMath from "./faster-math";
 import FindReplace from "./find-replace";
 import FolderTools from "./folder-tools";
 import HideErrors from "./hide-errors";
@@ -160,6 +161,7 @@ export const keyToPlugin = {
   odeFields: ODEFields,
   vectorRows: VectorRows,
   wakatime: Wakatime,
+  fasterMath: FasterMath,
   findReplace: FindReplace,
   showTips: ShowTips,
   customMathQuillConfig: CustomMathQuillConfig,
@@ -226,6 +228,7 @@ export class TransparentPlugins implements KeyToPluginInstance {
   get odeFields () { return this.ep["ode-fields"]; }
   get vectorRows () { return this.ep["vector-rows"]; }
   get wakatime () { return this.ep["wakatime"]; }
+  get fasterMath () { return this.ep["faster-math"]; }
   get findReplace () { return this.ep["find-and-replace"]; }
   get showTips () { return this.ep["show-tips"]; }
   get customMathQuillConfig () { return this.ep["custom-mathquill-config"]; }

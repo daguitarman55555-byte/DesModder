@@ -1,0 +1,333 @@
+import {
+  type Node,
+  bin,
+  call,
+  linear,
+  mentions,
+  names,
+  neg,
+  num,
+  print,
+  size,
+} from "./ast";
+
+/** base^(slope·i + offset); no base means e, as Desmos writes Math.exp. */
+export interface Geometric {
+  base?: Node;
+  slope: Node;
+  offset: Node;
+}
+/** (slope·i + offset)!, multiplied in or divided out. */
+export interface Factorial {
+  slope: number;
+  offset: number;
+  power: 1 | -1;
+}
+export interface Wave {
+  f: string;
+  slope: Node;
+  offset: Node;
+}
+/** (slope·i + offset)^power, with plain numbers. */
+export interface Power {
+  slope: number;
+  offset: number;
+  power: number;
+  value: Node;
+}
+
+/**
+ * One product inside the sum, sorted by how each factor changes from a term
+ * to the next. `direct` is the same product as Desmos wrote it, less `scale`.
+ */
+export interface Piece {
+  /** Everything that is the same in every term. */
+  scale: Node;
+  geometrics: Geometric[];
+  factorials: Factorial[];
+  /** n choose i, by n. */
+  chooses: Node[];
+  waves: Wave[];
+  powers: Power[];
+  /** Factors with no known shortcut, worked out afresh for each term. */
+  rest: Node[];
+  direct: Node;
+}
+
+/** The value depends on nothing that changes between calls. */
+export function isFixed(n: Node, index: string) {
+  for (const name of names(n))
+    if (name !== index && !name.startsWith("_C[")) return false;
+  return true;
+}
+
+/** Splits a + b − c into signed parts, and (a + b)·k where k is one factor. */
+export function addends(n: Node, sign: 1 | -1 = 1): [Node, 1 | -1][] {
+  const flip = -sign as 1 | -1;
+  if (n.t === "neg") return addends(n.a, flip);
+  if (n.t === "bin" && (n.op === "+" || n.op === "-"))
+    return [...addends(n.a, sign), ...addends(n.b, n.op === "+" ? sign : flip)];
+  return [[n, sign]];
+}
+
+type Call = Extract<Node, { t: "call" }>;
+const isPow = (n: Node): n is Call =>
+  n.t === "call" && (n.f === "BuiltIn.pow" || n.f === "Math.pow");
+
+export function sortFactors(term: Node, sign: 1 | -1, index: string): Piece {
+  const piece: Piece = {
+    scale: num(sign),
+    geometrics: [],
+    factorials: [],
+    chooses: [],
+    waves: [],
+    powers: [],
+    rest: [],
+    direct: num(1),
+  };
+  const place = (n: Node, power: 1 | -1) => {
+    piece.direct = bin(power === 1 ? "*" : "/", piece.direct, n);
+  };
+  const rest = (n: Node, power: 1 | -1) => {
+    place(n, power);
+    piece.rest.push(power === 1 ? n : bin("/", num(1), n));
+  };
+  function walk(n: Node, power: 1 | -1) {
+    if (!mentions(n, index)) {
+      piece.scale = bin(power === 1 ? "*" : "/", piece.scale, n);
+      return;
+    }
+    if (n.t === "neg") {
+      piece.scale = neg(piece.scale);
+      walk(n.a, power);
+      return;
+    }
+    if (n.t === "bin" && n.op === "*") {
+      walk(n.a, power);
+      walk(n.b, power);
+      return;
+    }
+    if (n.t === "bin" && n.op === "/") {
+      walk(n.a, power);
+      walk(n.b, -power as 1 | -1);
+      return;
+    }
+    const raised = asPower(n);
+    if (raised) {
+      const { base, exponent } = raised;
+      if (!mentions(base, index)) {
+        const e = linear(exponent, index);
+        if (e && mayVary(e.slope)) {
+          place(n, power);
+          piece.geometrics.push({
+            base,
+            slope: power === 1 ? e.slope : neg(e.slope),
+            offset: power === 1 ? e.offset : neg(e.offset),
+          });
+          return;
+        }
+      } else if (exponent.t === "num" && Number.isInteger(exponent.v)) {
+        if (asLine(base)) {
+          placeLine(base, power * exponent.v, n, power);
+          return;
+        }
+        // (x^i)^2 is x^i twice. Sums inside stay whole.
+        const k = exponent.v;
+        if (k >= 1 && k <= 4 && splits(base)) {
+          for (let j = 0; j < k; j++) walk(base, power);
+          return;
+        }
+      }
+      rest(n, power);
+      return;
+    }
+    if (asLine(n)) {
+      placeLine(n, power, n, power);
+      return;
+    }
+    if (n.t !== "call") {
+      rest(n, power);
+      return;
+    }
+    if (n.f === "Math.exp" || n.f === "BuiltIn.exp") {
+      const e = linear(n.args[0], index);
+      if (!e || !mayVary(e.slope)) {
+        rest(n, power);
+        return;
+      }
+      place(n, power);
+      piece.geometrics.push({
+        slope: power === 1 ? e.slope : neg(e.slope),
+        offset: power === 1 ? e.offset : neg(e.offset),
+      });
+      return;
+    }
+    if (n.f === "BuiltIn.factorial") {
+      const l = asLine(n.args[0]);
+      if (!l || l.slope < 1 || l.slope > 6) {
+        rest(n, power);
+        return;
+      }
+      if (!Number.isInteger(l.slope) || !Number.isInteger(l.offset)) {
+        rest(n, power);
+        return;
+      }
+      place(n, power);
+      piece.factorials.push({ ...l, power });
+      return;
+    }
+    if (n.f === "BuiltIn.nCr" && power === 1) {
+      const [top, bottom] = n.args;
+      if (
+        mentions(top, index) ||
+        bottom.t !== "id" ||
+        piece.chooses.length > 0
+      ) {
+        rest(n, power);
+        return;
+      }
+      place(n, power);
+      piece.chooses.push(top);
+      return;
+    }
+    if ((n.f === "BuiltIn.sin" || n.f === "BuiltIn.cos") && power === 1) {
+      const e = linear(n.args[0], index);
+      if (!e || !mayVary(e.slope)) {
+        rest(n, power);
+        return;
+      }
+      place(n, power);
+      piece.waves.push({ f: n.f, ...e });
+      return;
+    }
+    rest(n, power);
+  }
+  function asLine(n: Node) {
+    const l = linear(n, index);
+    if (!l || l.slope.t !== "num" || l.offset.t !== "num") return undefined;
+    if (l.slope.v === 0) return undefined;
+    return { slope: l.slope.v, offset: l.offset.v };
+  }
+  function placeLine(line: Node, k: number, whole: Node, power: 1 | -1) {
+    const l = asLine(line)!;
+    place(whole, power);
+    piece.powers.push({
+      ...l,
+      power: k,
+      value: power === 1 ? whole : bin("/", num(1), whole),
+    });
+  }
+  function splits(n: Node): boolean {
+    if (n.t === "neg") return true;
+    if (n.t === "bin") return n.op === "*" || n.op === "/";
+    return n.t === "call" && SPLITS.has(n.f);
+  }
+  walk(term, 1);
+  return piece;
+}
+
+/** Calls that are products of a known kind, so their powers are too. */
+const SPLITS = new Set([
+  "BuiltIn.pow",
+  "Math.pow",
+  "Math.exp",
+  "BuiltIn.factorial",
+  "BuiltIn.nCr",
+]);
+
+const mayVary = (slope: Node) => !(slope.t === "num" && slope.v === 0);
+
+function asPower(n: Node) {
+  if (n.t === "bin" && n.op === "**") return { base: n.a, exponent: n.b };
+  if (isPow(n)) return { base: n.args[0], exponent: n.args[1] };
+  return undefined;
+}
+
+/** Everything but the scale is the same on every call. */
+export const isFixedPiece = (p: Piece, index: string) =>
+  isFixed(p.direct, index);
+
+/** Whether a piece has work that need not be redone for every term. */
+export function hasShortcut(p: Piece, index: string): boolean {
+  return (
+    p.geometrics.length + p.factorials.length > 0 ||
+    p.chooses.length + p.waves.length > 0 ||
+    costs(p.scale) ||
+    p.rest.some((r) => hasSteadyPart(r, index))
+  );
+}
+/** Enough work that doing it once instead of every term is worth a rewrite. */
+const costs = (n: Node) => size(n) > 3 || hasCall(n);
+function hasCall(n: Node): boolean {
+  if (n.t === "neg") return hasCall(n.a);
+  if (n.t === "bin") return hasCall(n.a) || hasCall(n.b);
+  return n.t === "call";
+}
+function hasSteadyPart(n: Node, index: string): boolean {
+  if (!mentions(n, index)) return costs(n);
+  if (n.t === "neg") return hasSteadyPart(n.a, index);
+  if (n.t === "bin")
+    return hasSteadyPart(n.a, index) || hasSteadyPart(n.b, index);
+  if (n.t === "call") return n.args.some((a) => hasSteadyPart(a, index));
+  return false;
+}
+
+/**
+ * Prints expressions for the inside of a loop. A part that does not change is
+ * worked out once, before the loop, and a function call used twice is worked
+ * out once a term.
+ */
+export class Printer {
+  readonly before: string[] = [];
+  private inside: string[] = [];
+  private readonly known = new Map<string, string>();
+  private readonly knownInside = new Map<string, string>();
+
+  constructor(
+    private readonly index: string,
+    private readonly prefix: string
+  ) {}
+
+  steady(n: Node): string {
+    if (n.t === "num" || n.t === "id") return print(n);
+    const src = print(n);
+    let name = this.known.get(src);
+    if (!name) {
+      name = `${this.prefix}h${this.known.size}`;
+      this.known.set(src, name);
+      this.before.push(`const ${name}=${src};`);
+    }
+    return name;
+  }
+
+  changing(n: Node): string {
+    if (!mentions(n, this.index)) return this.steady(n);
+    switch (n.t) {
+      case "num":
+      case "id":
+        return print(n);
+      case "neg":
+        return `(-${this.changing(n.a)})`;
+      case "bin":
+        return `(${this.changing(n.a)}${n.op}${this.changing(n.b)})`;
+      case "call": {
+        const src = print(call(n.f, ...n.args));
+        let name = this.knownInside.get(src);
+        if (!name) {
+          const args = n.args.map((a) => this.changing(a)).join(",");
+          name = `${this.prefix}t${this.knownInside.size}`;
+          this.knownInside.set(src, name);
+          this.inside.push(`const ${name}=${n.f}(${args});`);
+        }
+        return name;
+      }
+    }
+  }
+
+  /** The statements `changing` needs, in order. */
+  takeInside() {
+    const out = this.inside.join("");
+    this.inside = [];
+    return out;
+  }
+}

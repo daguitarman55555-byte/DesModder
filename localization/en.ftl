@@ -17,6 +17,10 @@ category-utility-name = Utility
 category-visual-name = Visual
 category-integrations-name = Integrations
 
+## Faster Math
+faster-math-name = Faster Math
+faster-math-desc = Finds long sums and products by exact shortcuts instead of adding every term from scratch. Reload the page after turning this on or off.
+
 ## GLesmos
 GLesmos-name = GLesmos
 GLesmos-desc = Render implicits on the GPU. Can cause the UI to slow down or freeze in rare cases; reload the page if you have issues.

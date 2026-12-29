@@ -18,6 +18,7 @@ const pluginNames = [
   "pin-expressions",
   "video-creator",
   "wakatime",
+  "faster-math",
   "find-and-replace",
   "show-tips",
   "right-click-tray",
