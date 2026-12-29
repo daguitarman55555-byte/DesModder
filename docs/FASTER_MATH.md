@@ -243,12 +243,74 @@ for `tan(xy) = a`.
 Not helped: 3D surfaces and logarithmic axes, which go to Desmos's own code.
 `tan(xy) = a` and others that jump still use up all their squares on the jumps.
 
+## Integrals
+
+`y = ∫₀ˣ f(t) dt`. For every x, Desmos starts again from 0, and gives up
+after cutting the way there into 32 pieces. Where f jumps, that leaves errors
+large enough for the curve to shake, and the drawing then looks for detail
+that is not there.
+
+`keptIntegral.ts` cuts the t line into fixed cells and keeps the area up to each
+edge. The value at x is the area up to the last edge before it, plus one short
+piece. Each piece has 15 points and a check on its own error; a piece that
+fails is halved, down to the width of a jump. Past a pole such as 1/t at 0 the
+value is undefined, as there is no area.
+
+Milliseconds of work for one slider step, one curve, in Node:
+
+| ∫ from 0 to x (unless said) | Desmos      | Now  |
+| --------------------------- | ----------- | ---- |
+| `sin(at)`                   | 16.6        | 3.2  |
+| `mod(at, 3)`                | 86          | 3.7  |
+| `e^(−at²)`                  | 633         | 2.4  |
+| `a/t`, from 1               | 8.8         | 1.3  |
+| `floor(at)`                 | 57          | 4.4  |
+| `tan(at)`                   | 42.7        | 22.6 |
+| `sin(a/t)`                  | over 25,000 | 188  |
+| ∫∫ `cos(as²)`               | over 25,000 | 31   |
+
+Updates a second in Chrome while a moves (about 53 to 60 is the most here):
+
+| Graph                                        | Plugin off | On   |
+| -------------------------------------------- | ---------- | ---- |
+| ∫ `sin(at)`                                  | 53.0       | 53.2 |
+| ∫ `mod(at, 3)`                               | 19.6       | 53.4 |
+| ∫ `e^(−at²)`                                 | 2.0        | 53.2 |
+| ∫ `sin(at)/t`                                | 47.6       | 53.2 |
+| ∫ `cos(at²)`, `sign(sin 3at)`, `abs(sin at)` | 4.2        | 59.6 |
+
+Against 22 integrals with a known formula, 20 are within 3·10⁻¹⁴. The other
+two, 1/√t and a like one, start where f is infinite and are Desmos's own, right
+to about 10⁻⁸. Desmos's largest errors in the same test: 1.3 for ∫₂ˣ cos(100t),
+0.36 for sign(sin 9t), 0.16 for mod(t, 1). A single value
+is worked out the same way: ∫ cos(100t) from 0 to 20 is 0.0093004, where Desmos
+shows −0.0220766. One across a pole, as 1/t from −1 to 1, is undefined here;
+Desmos shows 0.
+
+![Three integrals](assets/faster-math-integrals.png)
+
+## Tested with random formulas
+
+Formulas put together at random (sums, products, integrals, conditions, lists,
+polar, implicit, one inside another) go through untouched Desmos and through
+this, and every value is compared. It found faults that had been committed:
+
+- **Wrong products.** Where the factor's exponent did not go up by exactly 1,
+  as in Π(1 + e^(−2i+1)) or Π(1 + 3^(−i)), the total could be far off. Any such
+  product before this fix should be looked at again.
+- Endless products that stopped at a factor of exactly 1, as with mod(i, 3).
+- Many endless sums that settle fast, with |cos i| or i^2.2 in them, were
+  undefined and now have a value.
+
+After the fixes the differences left are ones where Desmos meets ∞ − ∞ or ∞·0 on
+the way, or loses digits.
+
 ## Not covered yet
 
 - Terms that need every one of them: cos(i²x), x^(i²), mod(i, m) for m over
   12 or not whole.
 - A sum inside a sum: the inner one is improved, the outer one is not.
-- ∫ of a wave over millions of turns: 93 s for y = ∫ sin(at) dt with x to
-  3 million, with or without this.
-- Integrals, 3D and huge numbers: nothing yet.
+- Integrals with ∞ as an end, with x inside the integrand (∫ sin(xt) dt), or
+  with an end where the integrand is infinite, as 1/√t from 0: Desmos's own way.
+- 3D and huge numbers: nothing yet.
 - With 100 or more separate curves, half the time is the page redrawing rows.

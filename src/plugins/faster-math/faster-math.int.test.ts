@@ -213,3 +213,39 @@ testWithPage("A dense implicit curve fills in at rest", async (driver) => {
   await driver.clean();
   return clean;
 });
+
+testWithPage("Integrals up to x stay exact, jumps and all", async (driver) => {
+  const got = await values(driver, [
+    "a=100",
+    "F\\left(x\\right)=\\int_{2}^{x}\\cos\\left(at\\right)dt",
+    "G\\left(x\\right)=\\int_{0}^{x}\\operatorname{mod}\\left(t,1\\right)dt",
+    "F\\left(9.3\\right)",
+    "G\\left(7.3\\right)",
+    "\\prod_{i=5}^{30}\\left(1+e^{-2i+1}\\right)",
+    "y=F\\left(x\\right)",
+    "y=G\\left(x\\right)",
+  ]);
+  expect(got[3]).toBeCloseTo((Math.sin(930) - Math.sin(200)) / 100, 13);
+  expect(got[4]).toBeCloseTo(3.545, 12);
+  expect(got[5]).toBeCloseTo(1.0001427280439554, 13);
+  const worst = await driver.evaluate(() => {
+    const { graphSketches } = (window as any).Calc.controller.grapher2d;
+    const truth: Record<string, (x: number) => number> = {
+      r6: (x) => (Math.sin(100 * x) - Math.sin(200)) / 100,
+      r7: (x) => Math.floor(x) / 2 + (x - Math.floor(x)) ** 2 / 2,
+    };
+    return Object.entries(truth).map(([id, f]) => {
+      const points = graphSketches[id].branches
+        .flatMap((b: any) => b.segments)
+        .flatMap((s: number[]) => [...s]) as number[];
+      let most = points.length > 100 ? 0 : Infinity;
+      for (let i = 0; i < points.length; i += 2)
+        most = Math.max(most, Math.abs(points[i + 1] - f(points[i])));
+      return most;
+    });
+  });
+  for (const w of worst) expect(w).toBeLessThan(1e-9);
+
+  await driver.clean();
+  return clean;
+});

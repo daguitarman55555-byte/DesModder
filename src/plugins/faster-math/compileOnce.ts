@@ -1,4 +1,5 @@
 import { type CertainSign, certainSignCode } from "./certainSign";
+import { keepIntegrals } from "./keptIntegral";
 import { optimizeLoops } from "./optimizeLoops";
 
 /**
@@ -49,6 +50,8 @@ function build(source: string, first: number, count: number): Factory {
   } catch {
     // Desmos's own loop is always right, so a fault here costs only speed.
   }
+  const kept = keepIntegrals(text);
+  text = kept.outside + kept.source;
   let names = "";
   for (let k = first; k < first + count; k++) {
     names += `const _L${k}=_C[${k}];`;

@@ -7,6 +7,7 @@ import {
   neg,
   num,
   print,
+  replaceParts,
 } from "./ast";
 import {
   addends,
@@ -53,6 +54,17 @@ return(Math.abs(L)<1?Math.expm1(L):rk-1)/d}
 function _geoL(L,k){return L===0?k:Math.expm1(k*L)/Math.expm1(L)}
 function _ld(h,k){if(k<-4)return 0;for(;k<0;k++)h*=${2 ** -512};for(;k>0;k--)h*=${2 ** 512};return h}
 function _se(a,b){const s=a+b,u=s-a;return(a-(s-u))+(b-u)}
+// Tells when the terms of an endless sum no longer matter: 1. −1 when they
+// die away too slowly for that ever to come.
+function _done(run,most,noise){
+let n=0,M=0,L=0,R=1,z=0;
+return(a,b,i)=>{
+if(a!==a)return z>3&&R<=0.5?1:-1;
+if(a>M)M=a;
+z=a*Math.max(1,Math.abs(i))<=b?z+1:0;
+if(++n%16===0){if(L>noise)R=M/L;else if(M===0)R=0;L=M;M=0;}
+if(z>=run&&R<=most&&16*L*R<=Math.max(b,noise*1e-4)*(1-R))return 1;
+return n>1024&&R>0.9?-1:0}}
 ${CHOICES}${SMOOTH_HELPERS}`;
 
 /** Entries of a running total kept between calls: 8 MB at the most. */
@@ -94,6 +106,27 @@ return s+z;}
 `;
 }
 
+/**
+ * How many negligible terms in a row it takes to believe that the rest are
+ * too. Undefined for terms that can wake up later, as with a condition on i.
+ */
+function quietRun(n: Node, index: string): number | undefined {
+  let run: number | undefined = 64;
+  replaceParts(n, (part) => {
+    if (run === undefined || part.t !== "call" || !mentions(part, index))
+      return undefined;
+    if (part.f === "BuiltIn.mod") {
+      const [, by] = part.args;
+      if (by.t === "num" && Math.abs(by.v) <= 256)
+        run = Math.max(run, 2 * Math.ceil(Math.abs(by.v)));
+      else run = undefined;
+    } else if (part.f.startsWith("_") || /floor|ceil|round|sign/.test(part.f))
+      run = undefined;
+    return undefined;
+  });
+  return run;
+}
+
 /** 1, −1, 2, … when the slope is a small whole number. */
 function wholeSlope(slope: Node): number | undefined {
   if (slope.t !== "num" || !Number.isInteger(slope.v)) return undefined;
@@ -130,14 +163,19 @@ export function emitPiece(
     p.factorials.length + p.chooses.length + p.waves.length === 0 &&
     p.powers.length + p.rest.length === 0;
   if (onlyGeometric) {
-    const { check, ratio, at, real } = geometricParts(p, printer);
+    const { check, ratio, at, whole, real } = geometricParts(p, printer);
     const past = endless ? "" : overflow(p, printer);
     // With one real exponent, every power goes through its logarithm.
     if (real.length > 0) {
-      const { check, logs } = logParts(p, printer);
+      const { logs } = logParts(p, printer, true);
+      const turns = whole
+        .filter((g) => wholeSlope(g.slope)! % 2 !== 0)
+        .map((g) => `(${printer.steady(g.base!)}<0?-1:1)`);
+      // Terms that take turns in sign: the sum is (1 − rᵏ)/(1 − r), r < 0.
+      const sum = `(${turns.join("*") || "1"}<0?(1${endless ? "" : "-(k%2===0?1:-1)*Math.exp(k*L)"})/(1+Math.exp(L)):_geoL(L,k))`;
       return {
         outside: "",
-        body: `{${wrap(printer, check)}const L=${logs};${endless ? "if(!(L<0))return NaN;" : past}const v=${at("lo")}*_geoL(L,hi-lo+1);${addTo("S", "Z", `v*${scale}`)}}`,
+        body: `{${wrap(printer, check)}const L=${logs},k=hi-lo+1;${endless ? "if(!(L<0))return NaN;" : past}const v=${at("lo")}*${sum};${addTo("S", "Z", `v*${scale}`)}}`,
       };
     }
     const rk = endless
@@ -184,7 +222,7 @@ export function emitPiece(
   if (endless && blocks)
     return {
       outside: "",
-      body: `{let q=NaN;${blocks}if(q!==q)${blocks.includes("_gsmall") ? running : "return NaN;"}else${addTo("S", "Z", `q*(${print(p.scale)})`)}}`,
+      body: `{let q=NaN;${blocks}if(q!==q)${running}else${addTo("S", "Z", `q*(${print(p.scale)})`)}}`,
       byBlocks: true,
     };
   const ends = emitWaves(p, index, tag, "q", endless);
@@ -411,18 +449,22 @@ function emitRunning(
     stop = `{const a=Math.abs(m),b=Math.abs(s)*${2 ** -56};if(a<=b${positive}){const Q=Math.abs(${q});if(Q<1&&a*Q<=b*(1-Q))break;}}`;
   }
 
-  // With no last term, and nothing known about the terms, the largest ratio
-  // of the last few stands in for Q. Asking a·i to be small as well covers a
-  // part that dies away like a power of i, hidden so far under this one.
+  // With no last term, and nothing known about the terms, `_done` watches
+  // how they die away.
   let watch = "";
   let settled = "";
+  /** Past the largest number, ∞/∞ stands where next to nothing should. */
+  let odd = "";
   if (endless) {
-    watch = "let P=0,Q=Infinity,N=0;";
+    const run = quietRun(p.direct, i);
+    if (run === undefined) return "return NaN;";
+    watch = `const W=_done(${run},0.98,0);let N=0;`;
     const m = swing ? `m*${swing}` : "m";
-    settled = `{const a=Math.abs(${m}),r=a===0?0:a/P;Q=N<8?(N<2?0:Math.max(Q,r)):Math.max(r,Q*0.8);P=a;if(N++>7&&s!==0&&Q<0.999){const b=Math.abs(s)*${2 ** -56};if(a*Math.max(1,Math.abs(${i}))<=b&&a*Q<=b*(1-Q))break;}if(N>${MOST_ALONE})return NaN;}`;
+    odd = `if(${m}!==${m}&&W(NaN,0,0)>0)break;`;
+    settled = `{const w=W(Math.abs(${m}),Math.abs(s)*${2 ** -56},${i});if(w>0&&s!==0)break;if(w<0||++N>${MOST_ALONE})return NaN;}`;
   }
 
-  const total = `${watch}for(let ${i}=lo;;){${refresh}${inside}const m=${size};${addTo("s", "z", swing ? `m*${swing}` : "m")}if(s-s!==0)return NaN;${below}if(${i}>=hi)break;${stop}${settled}${step}${i}++;}`;
+  const total = `${watch}for(let ${i}=lo;;){${refresh}${inside}const m=${size};${odd}${addTo("s", "z", swing ? `m*${swing}` : "m")}if(s-s!==0)return NaN;${below}if(${i}>=hi)break;${stop}${settled}${step}${i}++;}`;
   return `{${printer.before.join("")}${start}let s=0,z=0;${total}${addTo("S", "Z", `s*${scale}`)}${addTo("S", "Z", `z*${scale}`)}}`;
 }
 
@@ -453,10 +495,13 @@ export function emitProduct(
       body: `{let q=NaN;${blocks ?? ""}S=q===q?q:_k${tag}(hi);}`,
     };
   if (!blocks && !endless) return undefined;
-  const none = endless
-    ? // Factors that close in on 1 at a steady rate until they are 1.
-      `q=1;for(let ${index}=lo,P=0,Q=0,N=0;;${index}++){const v=${print(factor)},d=Math.abs(v-1);q*=v;if(d>1e-12){Q=N<3?0:Math.max(d/P,Q*0.8);P=d;}else if(N>3&&d<1.2e-16&&Q<0.9)break;if(q-q!==0||++N>${MOST_ALONE})return NaN;}`
-    : "return NaN;";
+  const run = quietRun(factor, index);
+  if (endless && !blocks && run === undefined) return undefined;
+  const none =
+    endless && run !== undefined
+      ? // Factors that close in on 1 at a steady rate until they are 1.
+        `q=1;const W=_done(${run},0.5,1e-12);for(let ${index}=lo,N=0;;${index}++){const v=${print(factor)};if(v!==v&&W(v,0,0)>0)break;q*=v;const w=W(Math.abs(v-1),1.2e-16,0);if(w>0)break;if(w<0||q-q!==0||++N>${MOST_ALONE})return NaN;}`
+      : "return NaN;";
   return {
     outside: "",
     body: `{let q=NaN;${blocks ?? ""}if(q!==q){${none}}S=q;}`,
@@ -499,7 +544,7 @@ function emitVanishing(
   // past the largest number, and from there only its sign still changes.
   const { at } = geometricParts(only, printer);
   const c = printer.steady(only.scale);
-  const start = `const r=(${at("lo+1")})/(${at("lo")});`;
+  const start = `const r=(${at("(lo+1)")})/(${at("lo")});`;
   return `{${printer.before.join("")}let e=lo;${last}e=Math.min(e,hi);${start}let s=1,E=0;for(let ${index}=lo;${index}<=e;${index}++){if(((${index}-lo)&${REFRESH - 1})===0)E=${at(index)};const v=${c}*E;s*=1+v;E*=r;if((s===Infinity||s===-Infinity)&&Math.abs(v)>2&&Math.abs(r)>1){const k=hi-${index},a=v*r<0&&Math.ceil(k/2)%2!==0,b=v<0&&Math.floor(k/2)%2!==0;return a===b?s:-s;}}q=s-s===0?s:NaN;}`;
 }
 

@@ -182,8 +182,9 @@ function assignment(s: string) {
   return m ? { name: m[1], value: m[2] } : undefined;
 }
 
-function shortcutFor(loop: Loop, tag: string) {
-  if (loop.results.length === 0) return undefined;
+function shortcutFor(desmos: Loop, tag: string) {
+  if (desmos.results.length === 0) return undefined;
+  const loop = fromOneUp(desmos);
   let outside = "";
   const tests: string[] = [];
   let worthIt = false;
@@ -217,6 +218,35 @@ function shortcutFor(loop: Loop, tag: string) {
   return worthIt ? { outside, test: tests.join("&&") } : undefined;
 }
 
+/**
+ * Desmos writes i^2.2 as sign(i)·|i|^2.2. With i from 1 up, sign(i) is 1 and
+ * |i| is i.
+ */
+function fromOneUp(loop: Loop): Loop {
+  const { index, lo } = loop;
+  if (!(lo.t === "num" && lo.v >= 1)) return loop;
+  const simple = (n: Node): Node =>
+    replaceParts(n, (part) => {
+      if (part.t === "bin" && part.op === "*")
+        if (isSign(part.a)) return simple(part.b);
+        else if (isSign(part.b)) return simple(part.a);
+      if (part.t !== "call" || part.args[0].t !== "id") return undefined;
+      if (part.args[0].name !== index) return undefined;
+      if (part.f === "BuiltIn.sign") return num(1);
+      return part.f === "Math.abs" ? id(index) : undefined;
+    });
+  const isSign = (n: Node) =>
+    n.t === "call" &&
+    n.f === "BuiltIn.sign" &&
+    n.args[0].t === "id" &&
+    n.args[0].name === index;
+  return {
+    ...loop,
+    results: loop.results.map((r) => ({ ...r, value: simple(r.value) })),
+    carried: loop.carried.map((c) => ({ ...c, next: simple(c.next) })),
+  };
+}
+
 const isEndless = (loop: Loop) => /^\(Infinity\)$/.test(loop.hiSrc);
 
 type Carried = Loop["carried"][number];
@@ -238,6 +268,8 @@ function sumCode(loop: Loop, own: Carried, tag: string) {
   /** Something here is quicker however few the terms are. */
   let always = endless;
   let count = 0;
+  /** Fewer terms than this are not worth taking apart. */
+  let apartFrom = 0;
   /** Code for one term over lo…hi, both whole numbers. */
   const emit = (term: Node, sign: 1 | -1, lo: Node): string => {
     const piece = sortFactors(term, sign, index);
@@ -274,6 +306,7 @@ function sumCode(loop: Loop, own: Carried, tag: string) {
     }
     // Every M-th term is a sum of its own, with no remainder in it.
     const M = split.length;
+    if (!endless) apartFrom = Math.max(apartFrom, 8 * M);
     split.forEach((part, r) => {
       const { lo } = loop;
       const first = lo.t === "num" ? num(Math.ceil((lo.v - r) / M)) : lo;
@@ -284,13 +317,14 @@ function sumCode(loop: Loop, own: Carried, tag: string) {
     worthIt = true;
   }
   const hi = parse(loop.hiSrc);
-  if (!always && loop.lo.t === "num" && hi?.t === "num")
-    if (hi.v - loop.lo.v < FEWEST) return undefined;
+  const fewest = Math.max(always ? 0 : FEWEST, apartFrom);
+  if (loop.lo.t === "num" && hi?.t === "num")
+    if (hi.v - loop.lo.v < fewest) return undefined;
   // Where they cancel all the same, their digits have to cancel term by term.
   if (sums.length > 1)
     body = `let B=0;${body}if(!(Math.abs(S+Z)>=B*${2 ** -10}))return NaN;`;
   // A short sum is best left to Desmos's own loop.
-  const few = always ? "" : `if(!(hi-lo>=${FEWEST}))return NaN;`;
+  const few = fewest ? `if(!(hi-lo>=${fewest}))return NaN;` : "";
   return {
     outside,
     body: few + body,

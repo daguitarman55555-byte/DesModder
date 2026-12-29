@@ -207,3 +207,63 @@ test("sums of 32 digits", () => {
     expect(relative(f(i), 2 * s * s)).toBeLessThan(1e-15);
   }
 });
+
+/** All of these were found wrong, or missing, by random formulas. */
+describe("found by random formulas", () => {
+  const { abs, cos } = Math;
+  const total = (f: (i: number) => number, start: 0 | 1, n = 300) => {
+    let out: number = start;
+    for (let i = 1; i <= n; i++) out = start ? out * f(i) : out + f(i);
+    return out;
+  };
+  test.each<[string, string, (i: number) => number]>([
+    [
+      "1+e^(−2i+1)",
+      "(1)+(Math.exp((((-2)*_14)+(1))))",
+      (i) => 1 + exp(1 - 2 * i),
+    ],
+    ["1+3^(−i)", "(1)+(BuiltIn.pow((3),(-_14)))", (i) => 1 + 3 ** -i],
+    [
+      "1+2·3^(4−3i)",
+      "(1)+((2)*(BuiltIn.pow((3),((4)-((3)*_14)))))",
+      (i) => 1 + 2 * 3 ** (4 - 3 * i),
+    ],
+  ])("a product with a slope that is not 1: %s", (_, term, f) => {
+    const { fast } = build(term, 1, 1, "(1500)");
+    expect(relative(fast(0), total(f, 1))).toBeLessThan(1e-13);
+  });
+  test.each<[string, string, (i: number) => number, 0 | 1]>([
+    [
+      "factors that are 1 now and then",
+      "(1)+((BuiltIn.mod(_14,(3)))/(BuiltIn.factorial(_14)))",
+      (i) => (i > 150 ? 1 : 1 + (i % 3) / BuiltIn.factorial(i)),
+      1,
+    ],
+    [
+      "(−1)^i e^(−i)",
+      "(BuiltIn.pow((-1),_14))*(Math.exp((-_14)))",
+      (i) => (-1) ** i * exp(-i),
+      0,
+    ],
+    [
+      "|cos i|/2^i",
+      "(Math.abs(BuiltIn.cos(_14)))/(BuiltIn.pow((2),_14))",
+      (i) => abs(cos(i)) / 2 ** i,
+      0,
+    ],
+    [
+      "e^(−i^2.2), as Desmos writes it",
+      "Math.exp((-((BuiltIn.sign(_14))*(Math.pow((Math.abs(_14)),(2.2))))))",
+      (i) => exp(-(i ** 2.2)),
+      0,
+    ],
+  ])("endless: %s", (_, term, f, start) => {
+    expect(relative(build(term, start).fast(0), total(f, start))).toBeLessThan(
+      1e-14
+    );
+  });
+  test("a condition that may come true later is not trusted", () => {
+    const late = "((_14>(200))?((1)/((_14)**2)):((1)/(BuiltIn.pow((2),_14))))";
+    expect(build(late, 0).fast(0)).toBeNaN();
+  });
+});

@@ -5,6 +5,7 @@ import { drawRest } from "./drawRun";
 import type { Compiled } from "./desmosChunk";
 import { packGraphs, unpackGraphs } from "./packBranches";
 import { type Domain, implicitCurve, startChange } from "./implicitCurves";
+import { keepIntegral } from "./keptIntegral";
 import { PlacedCurve } from "./placedCurve";
 
 /** Give `curve` a function that is compiled the first time it is read. */
@@ -42,6 +43,7 @@ export const faster = {
   calmPoint,
   rememberLast,
   startChange,
+  keepIntegral,
   implicitCurve: (f: Parameters<typeof implicitCurve>[0], domain: Domain) =>
     implicitCurve(f, domain, certainSignOf(f)),
   /** Whether each list holds a fraction. Desmos never changes a list. */
