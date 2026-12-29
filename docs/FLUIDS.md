@@ -199,6 +199,12 @@ were up to 22 and one of 450 ms. What it took:
   keeps up. Before, steps were saved up for the next picture, which made that
   one later still.
 
+Left alone for minutes, still water over mercury used to stir itself to 2 cm/s
+and stay there: a calm tank takes long steps, and the smallest ripple between
+the two beats too fast for them. A step is now at most a fifth of a radian of
+that beat, and it stays below 0.3 cm/s for the first minute and a half and
+below 0.6 after.
+
 ### Surfaces that move
 
 What a playing slider costs the page a picture, in 3D at Normal, borrowed from

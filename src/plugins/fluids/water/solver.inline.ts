@@ -58,6 +58,8 @@ let paddle = false;
 let shapes: Shapes[] = [];
 let drawn = -1;
 
+/** How far through a ripple's beat a step may go, radians. */
+const RIPPLE = 0.2;
 /** The most of a wait for the graphics card that is not its work, ms. */
 const WAIT = 2.5;
 
@@ -71,6 +73,19 @@ function pour({ liquids: all, gravity }: Runs) {
   // Several cost more, and half again as long a step changes nothing in how a
   // lava pour splashes, nor in a mercury one more than chance does.
   OPTIONS.cfl = liquids.length > 1 ? 1.5 : 1;
+}
+/**
+ * Between two liquids at rest the smallest ripple there can be beats with
+ * sqrt(pi g / h) times a root that is less the more alike they are. In steps
+ * long beside that, still water over mercury stirred itself to 2 cm/s.
+ */
+function calm(h: number) {
+  const weights = liquids.map(({ density }) => density);
+  const [least, most] = [Math.min(...weights), Math.max(...weights)];
+  const beat = Math.sqrt(
+    ((Math.PI * Math.abs(OPTIONS.gy)) / h) * ((most - least) / (most + least))
+  );
+  OPTIONS.maxDt = Math.min(1 / 60, RIPPLE / Math.max(beat, 1e-9));
 }
 const thick = () => OPTIONS.viscosity >= THICK;
 
@@ -104,6 +119,7 @@ function start(m: Extract<ToSolver, { type: "start" }>) {
     maxParticles: Math.ceil(((scene.width * scene.height) / (h * h)) * 3.3),
   });
   fluid.setLiquids?.(liquids.slice(0, 1));
+  calm(h);
   refused = undefined;
   strokes = [];
   scene.setup(fluid);
@@ -254,6 +270,7 @@ self.onmessage = (event: MessageEvent<ToSolver>) => {
     if (fluid && (thick() || liquids.length > 1)) toGpu();
     if (m.whole) fluid?.kinds?.fill(0);
     fluid?.setLiquids?.(liquids);
+    if (fluid) calm(fluid.h);
   } else if (m.type === "shapes") shapes.push(m.shapes);
   else if (m.type === "start") {
     start(m);
