@@ -4,12 +4,22 @@
  */
 import { DStaticMathquillView } from "#components";
 import { mountToNode, unmountFromNode } from "#DCGView";
-import { PARTS, latex, type Part } from "../../mechanics";
+import { PARTS, halfSize, latex, type Part } from "../../mechanics";
 import { centreOf, draw } from "./drawing";
 import { KINDS, frameOf, sample, type Kind } from "./kinds";
-import { SHELF, isBody, isGuide, type ShelfType } from "./model";
+import {
+  FOREVER,
+  SEEN,
+  SHELF,
+  isBody,
+  isFree,
+  isGuide,
+  trailOf,
+  type ShelfType,
+} from "./model";
 import { PRESETS } from "./presets";
 import { LOCKED, Simulation } from "./Simulation";
+import { tracers } from "./trails";
 import type { Session } from "./Session";
 
 const NAMES: Record<ShelfType, string> = {
@@ -28,6 +38,8 @@ const NAMES: Record<ShelfType, string> = {
 };
 /** for parts that are not on the shelf's paper yet: water, bowls */
 const LATER = new Set(["beta", "mA", "bf", "Rb", "ka", "ba", "h0", "wb", "p"]);
+/** what a block has no use for that is on nothing */
+const MOUNTED = new Set(["k", "c", "dir", "mus", "muk", "ox", "oy"]);
 /** longer equations than this are not typeset: MathQuill would take seconds */
 const LONG = 6000;
 
@@ -215,12 +227,9 @@ export class PanelView {
         (v) => session.setWorld("speed", Math.min(4, Math.max(0.05, v)))
       )
     );
-    const angles = el("label", "dsm-mechanics-check");
-    const box = el("input");
-    box.type = "checkbox";
-    box.checked = session.angles;
-    box.addEventListener("change", () => session.setAngles(box.checked));
-    angles.append(box, "Show angles");
+    const angles = this.check("Show angles", session.angles, (on) =>
+      session.setAngles(on)
+    );
 
     this.root.append(
       examples,
@@ -399,7 +408,9 @@ export class PanelView {
         )
         .join(", ")}) m`;
     let text = "";
-    if (p?.type === "ground") text = `Height: y = ${short(p.props.y)} m`;
+    if (p?.line)
+      text = `From ${at(p.line[0])} to ${at(p.line[p.line.length - 1])}`;
+    else if (p?.type === "ground") text = `Height: y = ${short(p.props.y)} m`;
     else if (p?.type === "rope") {
       const segs = sim.ropes().get(p.id)?.segs;
       if (segs)
@@ -438,7 +449,10 @@ export class PanelView {
       const onBody = ["ox", "oy"].includes(key);
       if (onBody && !isBody(host) && host?.type !== "gear") continue;
       if (isGuide(p) && key !== "w" && key !== "h") continue;
-      if (key === "d" && p.other != null) continue;
+      if (key === "d" && (p.other != null || p.path)) continue;
+      if (p.line && key === "y") continue;
+      if (p.type === "cart" && key === (isFree(p) ? "crr" : "mw")) continue;
+      if (p.type === "slider" && isFree(p) && MOUNTED.has(key)) continue;
       if ((key === "ky" || key === "cy") && p.props.dir !== 2) continue;
       const field = this.field(
         spec.label
@@ -457,6 +471,27 @@ export class PanelView {
       field.title = spec.label;
       (fields.childElementCount < 4 ? fields : rest).append(field);
     }
+    if (p.type === "slider" && isFree(p))
+      ["width", "height"].forEach((name, i) =>
+        fields.append(
+          this.field(
+            name,
+            "m",
+            () => +(2 * halfSize(session.sim.part(p.id) ?? p)[i]).toFixed(4),
+            (v) => session.setProp(p.id, i ? "bh" : "bw", Math.max(0.04, v / 2))
+          )
+        )
+      );
+    if (p.line)
+      for (const [key, name] of [
+        ["before", "Goes on for ever from its start"],
+        ["after", "Goes on for ever from its end"],
+      ])
+        fields.append(
+          this.check(name, p.props[key] > 0, (on) =>
+            session.setProp(p.id, key, on ? 1 : 0)
+          )
+        );
     const head = el("div", "dsm-mechanics-row");
     const remove = button("Remove", () => session.remove());
     remove.title = "Backspace";
@@ -469,6 +504,43 @@ export class PanelView {
       this.part.append(row);
     }
     if (rest.childElementCount) this.part.append(more);
+    if (tracers(session.sim, p).length) this.part.append(this.trailOf(p));
+  }
+  /** whether it leaves a trail, and how long that is seen */
+  private trailOf(p: Part) {
+    const { session } = this;
+    const lasts = trailOf(session.machine, p);
+    const box = el("div", "dsm-mechanics-fields dsm-mechanics-trail");
+    box.append(
+      this.check("Leaves a trail", lasts !== 0, (on) =>
+        session.setTrail(p.id, on ? SEEN : 0)
+      )
+    );
+    if (!lasts) return box;
+    if (lasts !== FOREVER)
+      box.append(
+        this.field(
+          "Trail disappears after",
+          "s",
+          () => trailOf(session.machine, p),
+          (v) => session.setTrail(p.id, Math.max(0.1, v))
+        )
+      );
+    box.append(
+      this.check("Trail never disappears", lasts === FOREVER, (on) =>
+        session.setTrail(p.id, on ? FOREVER : SEEN)
+      )
+    );
+    return box;
+  }
+  private check(name: string, on: boolean, set: (on: boolean) => void) {
+    const row = el("label", "dsm-mechanics-check");
+    const box = el("input");
+    box.type = "checkbox";
+    box.checked = on;
+    box.addEventListener("change", () => set(box.checked));
+    row.append(box, name);
+    return row;
   }
 
   // ---------------------------------------------------------------- equations
@@ -529,7 +601,7 @@ export class PanelView {
         el(
           "p",
           "dsm-mechanics-note",
-          "Hang a rod from a pivot, or add a cart, and its equations appear here."
+          "Add something that moves, and its equations appear here."
         )
       );
       return;
@@ -589,6 +661,8 @@ export class PanelView {
       say("Nothing is lost, so the energy stays the same.");
     else if (steady) say("The energy stays the same between hits.");
     else say("Energy is lost to friction, damping or the air.");
+    if (sys.cyclic.length && sys.contacts.length)
+      say("While nothing touches it:");
     for (const i of sys.cyclic)
       this.equations.append(
         this.tex(`p_{${sys.coords[i].q}}=${L(sys.p[i])}=\\text{constant}`)

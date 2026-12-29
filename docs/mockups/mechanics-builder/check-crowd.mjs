@@ -19,7 +19,7 @@ const swap = (s, a, b) => {
 const E = load(src),
   // the same engine, asking all the pairs at every instant
   All = load(
-    swap(swap(src, "touch.length < 4", "true"), "gap(i) > 0.05", "false")
+    swap(swap(src, "touch.length < 4", "true"), "gap2(i) > 0.05", "false")
   );
 let seed = 7;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647,

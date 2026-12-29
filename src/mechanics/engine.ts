@@ -31,6 +31,7 @@ import {
   type WinchSpec,
   STILL,
 } from "./contact";
+import { curveOf, stretches, type Arc, type Place } from "./curve";
 import { gearTrains, trainOf } from "./gears";
 import { meeting, moment, mur, need, pull } from "./matter";
 import * as DDm from "./dd";
@@ -584,8 +585,10 @@ export interface Part {
   /** spring: second cart, or null for a wall at props.d. magnet: second bob. */
   other?: string | null;
   props: Record<string, number>;
-  /** rope: its stops, first to last */
+  /** rope: its stops, first to last. A spring with two of them holds any two things */
   path?: RopeStop[];
+  /** ground of any shape: the places it goes through; one that is there twice is a corner (curve.ts) */
+  line?: Place[];
   /** bob: the tank (a slider holding water) it hangs in, when that is not its cart */
   tank?: string;
   /** what it is made of: a key of MATERIALS; none: ideal, and unbreakable */
@@ -660,6 +663,8 @@ export interface Opaque {
     EA: number;
     c: number;
     L0: number;
+    /** a spring's own stiffness: it pushes too */
+    k?: number;
   };
 }
 
@@ -867,6 +872,8 @@ export const PARTS: Record<
         min: 0,
       },
       y: { ...geo("track height", 0), hidden: true },
+      // 1: it is on no rail, and goes where its wheels and its weight take it
+      free: { ...geo("free", 0), structural: true, hidden: true },
       cx: { ...geo("bowl centre x", 0), hidden: true },
       cy: { ...geo("bowl centre y", 0), hidden: true },
       wx0: { ...geo("water", 0), hidden: true },
@@ -1485,6 +1492,9 @@ export const PARTS: Record<
     name: "Ground",
     props: {
       y: geo("height", 0),
+      // a line of its own: whether it goes on for ever where it begins, and where it ends
+      before: { ...geo("goes on where it begins", 0), hidden: true },
+      after: { ...geo("goes on where it ends", 0), hidden: true },
       mu: {
         label: "friction μ",
         unit: "",
@@ -1545,6 +1555,12 @@ const half = fr(1, 2);
 export const blockSize = (m: number) => 0.22 + 0.12 * Math.sqrt(m);
 export const bobSize = (p: Part) =>
   p.props.R || 0.06 + 0.035 * Math.sqrt(Math.max(p.props.m, 0.05));
+
+/** half the width and height of a sliding mass */
+export const halfSize = (p: Part): [number, number] => {
+  const s = 0.22 + 0.08 * Math.sqrt(p.props.m);
+  return [p.props.bw ?? s, p.props.bh ?? s * 0.75];
+};
 
 interface Frame {
   r: [Expr, Expr];
@@ -1788,6 +1804,37 @@ function build(
     return p ? carrierOf(p.parent) : null;
   };
 
+  /** the axles of free carts, and which coordinate turns each wheel */
+  const hubs: { part: string; at: [Expr, Expr]; i: number }[] = [];
+  /** a box that is on nothing: it goes anywhere and tilts as it is pushed */
+  const loosely = (part: Part, m: Expr, w: number, h: number, name: string) => {
+    const k = number.get(part.id)!;
+    const at: [Expr, Expr] = [
+      sym(coord(part, "x", "x", false, `${name}, across`).q),
+      sym(coord(part, "y", "y", false, `${name}, up`).q),
+    ];
+    const th = coord(part, "th", "\\theta", true, `${name} tilted`);
+    pos.set(part.id, at);
+    frames.set(part.id, { r: at, angle: [th], carrier: part.id });
+    const mass = part.type === "cart" ? part.props.M : part.props.m;
+    const I = derived(
+      part,
+      `I_{${k}}`,
+      (mass * (w * w + h * h)) / 12,
+      `${name}'s moment of inertia`,
+      "$\\frac{1}{12}m\\left(w^{2}+h^{2}\\right)$, from its outline",
+      () => {
+        const x = (v: number) => DDm.fromDecimal(v);
+        const s = DDm.add(DDm.mul(x(w), x(w)), DDm.mul(x(h), x(h)));
+        return DDm.div(DDm.mul(x(mass), s), [12, 0]);
+      }
+    );
+    T.push(ke(m, at), mul(num(half), I, sq(sym(th.w))));
+    V.push(mul(m, gsym, at[1]));
+    Vg.push(mul(m, gsym, at[1]));
+    return th;
+  };
+
   for (const part of parts) {
     const k = number.get(part.id);
     const had = [T.length, V.length];
@@ -1977,6 +2024,66 @@ function build(
               latex: `\\frac{1}{2}b_{${k}}{${ph.w}}^{2}`,
             });
           }
+        } else if (part.props.free) {
+          const { mw, b } = part.props;
+          const th = loosely(part, M, W, Hh, "cart");
+          // two wheels, each a disk that turns by itself
+          const wheel = {
+            x: derived(
+              part,
+              `a_{${k}}`,
+              0.32 * W,
+              "middle to each wheel, along",
+              "$0.32w$",
+              () => DDm.mul(DDm.fromDecimal(W), DDm.fromDecimal(0.32))
+            ),
+            y: derived(
+              part,
+              `e_{${k}}`,
+              Hh / 2 + rw,
+              "middle down to the axles",
+              "$\\frac{h}{2}+r_{w}$",
+              () =>
+                DDm.add(DDm.mulN(DDm.fromDecimal(Hh), 0.5), DDm.fromDecimal(rw))
+            ),
+          };
+          const J = disk(part, `J_{${k}}`, mw, rw, "each wheel's inertia");
+          const c = b
+            ? derived(
+                part,
+                `c_{${k}}`,
+                (b * rw * rw) / 2,
+                "friction in each wheel's bearing",
+                "$\\frac{1}{2}br_{w}^{2}$",
+                () => {
+                  const r = DDm.fromDecimal(rw);
+                  return DDm.mulN(
+                    DDm.mul(DDm.fromDecimal(b), DDm.mul(r, r)),
+                    0.5
+                  );
+                }
+              )
+            : null;
+          for (const [slot, side] of [
+            ["wa", -1],
+            ["wb", 1],
+          ] as const) {
+            const hub = attach(part.id, mul(num(side), wheel.x), neg(wheel.y));
+            const ph = coord(part, slot, "\\varphi", true, "wheel turned");
+            for (const key of ["q", "w", "z"] as const)
+              ph[key] = ph[key].replace(`{${k}}`, `{${k}${slot[1]}}`);
+            const m = P(part, "mw");
+            T.push(ke(m, hub), mul(num(half), J, sq(sym(ph.w))));
+            V.push(mul(m, gsym, hub[1]));
+            Vg.push(mul(m, gsym, hub[1]));
+            hubs.push({ part: part.id, at: hub, i: coords.indexOf(ph) });
+            if (!c) continue;
+            Dp.push(mul(num(half), c, sq(sub(sym(ph.w), sym(th.w)))));
+            Dpieces.push({
+              part: part.id,
+              latex: `\\frac{1}{2}c_{${k}}\\left(${ph.w}-${th.w}\\right)^{2}`,
+            });
+          }
         } else {
           const x = coord(part, "x", "x", false, "cart position");
           const at: [Expr, Expr] = [
@@ -1998,7 +2105,12 @@ function build(
         break;
       }
       case "slider": {
-        const host = frames.get(part.parent!);
+        if (part.parent === undefined) {
+          const [bw, bh] = halfSize(part);
+          loosely(part, P(part, "m"), 2 * bw, 2 * bh, "block");
+          break;
+        }
+        const host = frames.get(part.parent);
         if (!host) break;
         const u = coord(part, "u", "u", false, "slide on its mount");
         const along = part.props.dir === 1;
@@ -2011,7 +2123,7 @@ function build(
           offset(part, "oy"),
           along ? sym(u.q) : v ? sym(v.q) : lift(part)
         );
-        const at = attach(part.parent!, ox, oy);
+        const at = attach(part.parent, ox, oy);
         pos.set(part.id, at);
         frames.set(part.id, {
           r: at,
@@ -2969,7 +3081,11 @@ function build(
   // ---- ropes: an elastic cable (EA) through guide pulleys and onto disks.
   // Its length is the true belt length (tangents + wrapped arcs), outside the
   // normal form, so it is kept as U_S = ½(EA/L₀)(L − L₀)² while taut.
-  for (const r of parts.filter((p) => p.type === "rope" && p.path?.length)) {
+  // A spring that holds any two things is the same with no wheels and no slack.
+  for (const r of parts.filter(
+    (p) => (p.type === "rope" || p.type === "spring") && p.path?.length
+  )) {
+    const spring = r.type === "spring";
     const kR = number.get(r.id)!;
     const stops = r.path!;
     const nodes: NonNullable<Opaque["rope"]>["nodes"] = [];
@@ -3028,8 +3144,12 @@ function build(
       angB: [],
       mu: [0, 0],
       deps,
-      latex: `U_{S${kR}}=\\frac{1}{2}\\frac{EA_{${kR}}}{L_{${kR}}}\\left\\langle \\ell_{${kR}}\\left(\\vec{q}\\right)-L_{${kR}}\\right\\rangle_{+}^{2}`,
-      rope: { nodes, EA: r.props.EA, c: r.props.c, L0: r.props.L0 },
+      latex: spring
+        ? `U_{S${kR}}=\\frac{1}{2}k_{${kR}}\\left(\\ell_{${kR}}\\left(\\vec{q}\\right)-s_{${kR}}\\right)^{2}`
+        : `U_{S${kR}}=\\frac{1}{2}\\frac{EA_{${kR}}}{L_{${kR}}}\\left\\langle \\ell_{${kR}}\\left(\\vec{q}\\right)-L_{${kR}}\\right\\rangle_{+}^{2}`,
+      rope: spring
+        ? { nodes, EA: 0, c: r.props.c, L0: r.props.s, k: r.props.k }
+        : { nodes, EA: r.props.EA, c: r.props.c, L0: r.props.L0 },
     });
     Vpieces.push({ part: r.id, latex: `U_{S${kR}}` });
     if (r.props.c)
@@ -3049,7 +3169,15 @@ function build(
       m: number,
       mu: number,
       e: number,
-      more: Partial<ContactSpec> = {}
+      {
+        spin = [],
+        light = 0,
+        ...more
+      }: Partial<ContactSpec> & {
+        /** what turns its surface, as `rolls`, and what that adds to 1/m along it */
+        spin?: [number, number][];
+        light?: number;
+      } = {}
     ) => {
       const deps = depsOf(more.long ? [...d, more.long] : d);
       if (!env.collide || !deps.length || !(m > 0)) return;
@@ -3102,8 +3230,8 @@ function build(
         if (r && r2 && hard > 600) spec.hard = Math.min(4000, hard);
       }
       // a ball rolls: ½ · ⅖mR² φ̇² is its energy of turning
-      const rolls: [number, number][] = [];
-      let give = 1 / m;
+      const rolls = [...spin];
+      let give = 1 / m + light;
       for (const id of [part, spec.other]) {
         const b = parts.find((p) => p.id === id);
         const j = coords.findIndex((c) => c.part === id && c.slot === "turn");
@@ -3123,10 +3251,11 @@ function build(
         ]);
         give += 2 / train.gears.reduce((s, x) => s + x.props.m, 0);
       }
+      // against a box the speeds are those seen from it, and it turns too: what stands still goes
+      // round there. For the ground, an arc of many metres, that is most of what there is
+      if (spec.box || spec.long)
+        for (const j of spec.way?.turn ?? []) rolls.push([j, -R]);
       if (rolls.length) {
-        // against a box the speeds are those seen from it, and it turns too
-        if (spec.box || spec.long)
-          for (const j of spec.way?.turn ?? []) rolls.push([j, -R]);
         spec.rolls = rolls;
         spec.along = 1 / give;
       }
@@ -3155,24 +3284,45 @@ function build(
         ] as const)
           loose.push({ id: `${b.id}:${s}`, r: blockSize(m) / 2, m });
     }
-    for (const f of parts.filter((p) => p.type === "ground"))
+    const grounds = parts.filter((p) => p.type === "ground");
+    const curves = new Map(
+      grounds.flatMap((f) =>
+        f.line
+          ? [[f.id, curveOf(f.line, !!f.props.before, !!f.props.after)]]
+          : []
+      )
+    );
+    /** the ground against something round about `r`, wherever it is touched */
+    const onGround = (
+      f: Part,
+      id: string,
+      r: [Expr, Expr],
+      R: number,
+      m: number,
+      more: Parameters<typeof touch>[7] = {}
+    ) => {
+      const { mu = 0.5, e = 0.2 } = f.props;
+      const curve = curves.get(f.id);
+      const all = { ...more, other: f.id };
+      if (!curve)
+        touch(id, less(r, at(0, f.props.y)), R, [0, 1], m, mu, e, all); // prettier-ignore
+      else
+        stretches(curve, R).forEach((run, i) =>
+          touch(id, r, R, null, m, mu, e, {
+            ...all,
+            run,
+            tag: `${more.tag ?? ""}/${i}`,
+          })
+        );
+    };
+    for (const f of grounds)
       for (const b of loose) {
         const r = pos.get(b.id);
         // on an ideal pulley the builder frees the blocks before they land
         const ideal = parts.some(
           (p) => p.type === "pulley" && !p.loose && b.id.startsWith(`${p.id}:`)
         );
-        if (r && !ideal)
-          touch(
-            b.id,
-            less(r, at(0, f.props.y)),
-            b.r,
-            [0, 1],
-            b.m,
-            f.props.mu ?? 0.5,
-            f.props.e ?? 0.2,
-            { other: f.id }
-          );
+        if (r && !ideal) onGround(f, b.id, r, b.r, b.m);
       }
     // what hangs from a pulley's block can swing into the disk
     for (const pu of parts.filter((p) => p.type === "pulley"))
@@ -3370,6 +3520,177 @@ function build(
           );
       }
     }
+    // ---- what is free and not round: blocks, and carts that are on no rail
+    const boxes = parts.flatMap((p) => {
+      const f = frames.get(p.id);
+      if (!f || p.props.fixed || (p.type !== "cart" && p.type !== "slider"))
+        return [];
+      const cart = p.type === "cart";
+      const [hw, hh] = cart ? [p.props.w / 2, p.props.h / 2] : halfSize(p);
+      const free = cart ? !!p.props.free : p.parent === undefined;
+      const mw = cart && free ? p.props.mw : 0;
+      const m = cart ? p.props.M : p.props.m;
+      return [{ p, f, hw, hh, free, m: m + 2 * mw, mw }];
+    });
+    type Boxy = (typeof boxes)[number];
+    const indexed = (f: Frame) => f.angle.map((x) => coords.indexOf(x));
+    /** a place as the box has it that this frame turns with */
+    const seen = (f: Frame, r: [Expr, Expr]): [Expr, Expr] => {
+      const [dx, dy] = less(r, f.r);
+      if (!f.angle.length) return [dx, dy];
+      const [c, s] = [trigSum("c", f.angle), trigSum("s", f.angle)];
+      return [add(mul(dx, c), mul(dy, s)), sub(mul(dy, c), mul(dx, s))];
+    };
+    /** its corners, a little round, and its wheels; m: what a push there has to move */
+    const probes = (o: Boxy) => {
+      const e = Math.min(0.02, 0.2 * o.hh);
+      const spin = indexed(o.f).map((j): [number, number] => [j, e]);
+      const corner = [
+        [-1, -1],
+        [1, -1],
+        [1, 1],
+        [-1, 1],
+      ].map(([x, y], i) => ({
+        r: attach(o.p.id, num(x * (o.hw - e)), num(y * (o.hh - e))),
+        R: e,
+        // ¼ of a box of m(w² + h²)/12
+        m: o.free ? o.m / 4 : o.m,
+        more: { spin, tag: `c${i}`, flat: !o.mw },
+      }));
+      const { rw } = o.p.props;
+      const I = (o.m * (4 * o.hw ** 2 + 4 * o.hh ** 2)) / 12;
+      const arm = (0.64 * o.hw) ** 2 + (o.hh + rw) ** 2;
+      const wheels = hubs
+        .filter((h) => h.part === o.p.id)
+        .map((h, i) => ({
+          r: h.at,
+          R: rw,
+          m: 1 / (1 / o.m + arm / I),
+          more: {
+            spin: [[h.i, rw]] as [number, number][],
+            light: 2 / o.mw,
+            tag: `w${i}`,
+            flat: false,
+          },
+        }));
+      return [...corner, ...wheels];
+    };
+    const both = (a: number, b: number) => (a * b) / (a + b);
+    /** something round, in the way of a box */
+    const meets = (
+      o: Boxy,
+      id: string,
+      r: [Expr, Expr],
+      R: number,
+      m: number,
+      more: Parameters<typeof touch>[7] = {},
+      [mu, e] = [0.4, 0.3]
+    ) =>
+      touch(id, seen(o.f, r), R, null, m, mu, e, {
+        ...more,
+        other: o.p.id,
+        box: [o.hw, o.hh],
+        solid: true,
+        way: { turn: indexed(o.f), on: o.p.id },
+      });
+    for (const o of boxes.filter((b) => b.free)) {
+      const { id } = o.p;
+      const mine = probes(o);
+      for (const f of grounds) {
+        for (const x of mine) onGround(f, id, x.r, x.R, x.m, x.more);
+        // and where the ground stands out it meets the flat of the box
+        const { mu = 0.5, e = 0.2 } = f.props;
+        const bump = (r: Place, R: number, more: Partial<ContactSpec>) =>
+          meets(o, f.id, at(...r), R, o.m / 2, { flat: !o.mw, ...more }, [
+            mu,
+            e,
+          ]);
+        const curve = curves.get(f.id) ?? [];
+        const turn = add(...o.f.angle.map((x) => sym(x.q)));
+        const joint = { g: 0, at: -9, sunk: 0 };
+        // flatter than this under the whole box, its corners do
+        const bent = (s?: Arc) =>
+          s?.r && (o.hw + o.hh) ** 2 / (2 * s.r) > 5e-4 ? Math.sign(s.turn) : 0;
+        curve.forEach((s, i) => {
+          if (!i || s.corner) bump(s.a, 0.002, { tag: `p${i}` });
+          if (i === curve.length - 1) bump(s.b, 0.002, { tag: "end" });
+          const way = bent(s);
+          const next = curve[i + 1];
+          if (way)
+            bump(s.c, s.r, {
+              tag: `r${i}`,
+              sector: {
+                turn,
+                from: s.from,
+                sweep: s.turn,
+                open: [
+                  !!s.corner || bent(curve[i - 1]) !== way,
+                  !!next?.corner || bent(next) !== way,
+                ],
+              },
+              joint,
+            });
+        });
+      }
+      for (const a of boxes) {
+        if (a === o || under(a.p.id, id) || under(id, a.p.id)) continue;
+        for (const x of mine)
+          meets(a, id, x.r, x.R, both(x.m, a.free ? a.m / 2 : a.m), x.more);
+        if (!a.free)
+          for (const x of probes(a))
+            meets(o, a.p.id, x.r, x.R, both(o.m / 2, x.m), x.more);
+      }
+      for (const b of bobs)
+        if (
+          parts.find((p) => p.id === b.id)?.type !== "ball" &&
+          !under(b.id, id)
+        )
+          meets(o, b.id, pos.get(b.id)!, b.r, both(b.m, o.m / 2));
+      // wheels that stand somewhere, and what hangs from a pulley
+      const round = (
+        w: string,
+        R: number,
+        m: number,
+        more: Parameters<typeof touch>[7] = {}
+      ) => {
+        const r = pos.get(w);
+        if (!r || under(w.split(":")[0], id)) return;
+        meets(o, w, r, R, m, more);
+        for (const x of mine)
+          if (x.more.tag.startsWith("w"))
+            touch(id, less(x.r, r), x.R + R, null, both(x.m, 2 * m), 0.4, 0.3, {
+              ...x.more,
+              other: w,
+            });
+      };
+      for (const w of parts)
+        if (w.type === "gear") {
+          const train = trainOf(trains, w.id)!;
+          const [lead] = train.gears;
+          const i = coords.findIndex(
+            (c) => c.part === lead.id && c.slot === "psi"
+          );
+          round(
+            w.id,
+            w.props.r,
+            o.m / 2,
+            i < 0
+              ? {}
+              : {
+                  spin: [[i, train.way.get(w.id)! * lead.props.r]],
+                  light: 2 / train.gears.reduce((s, x) => s + x.props.m, 0),
+                }
+          );
+        } else if (w.type === "idler") round(w.id, w.props.r, o.m / 2);
+        else if (w.type === "pulley") {
+          round(w.id, w.props.R, o.m / 2);
+          for (const [s, m] of [
+            ["a", w.props.m1],
+            ["b", w.props.m2],
+          ] as const)
+            round(`${w.id}:${s}`, blockSize(m) / 2, both(m, o.m / 2));
+        }
+    }
     // what hangs in a tank stays between its walls, in the tank's own frame
     for (const b of bobs) {
       const wet = parts.find((p) => p.id === b.id)?.tank;
@@ -3397,6 +3718,7 @@ function build(
     const riders = parts.filter(
       (p) =>
         p.type === "slider" &&
+        p.parent !== undefined &&
         !p.props.dir &&
         coords.some((c) => c.part === p.id)
     );
@@ -3427,7 +3749,10 @@ function build(
           );
     // flat carts: into each other, and into the wall a spring ties them to
     const flat = parts.filter(
-      (p) => p.type === "cart" && !p.props.Rb && !p.props.fixed && pos.has(p.id)
+      (p) =>
+        p.type === "cart" &&
+        !(p.props.Rb || p.props.fixed || p.props.free) &&
+        pos.has(p.id)
     );
     for (const a of flat)
       for (const b of flat)
@@ -3630,7 +3955,11 @@ function build(
         });
         Dpieces.push({ part: p.id, latex });
       };
-      if (p.type === "cart" && p.props.crr > 0 && !p.props.fixed) {
+      if (
+        p.type === "cart" &&
+        p.props.crr > 0 &&
+        !(p.props.fixed || p.props.free)
+      ) {
         const c = { mus: p.props.crr, muk: p.props.crr };
         if (p.props.Rb > 0)
           add1(
@@ -3647,6 +3976,7 @@ function build(
       }
       if (
         p.type === "slider" &&
+        p.parent !== undefined &&
         p.props.dir !== 2 &&
         (p.props.mus > 0 || p.props.muk > 0)
       )
@@ -3720,6 +4050,8 @@ function build(
         // a cart as deep into the page as it is high
         if (p.type === "cart" && !p.props.fixed)
           blow(p.id, 1.05, p.props.h ** 2, 0);
+        if (p.type === "slider" && p.parent === undefined)
+          blow(p.id, 1.05, 4 * halfSize(p)[1] ** 2, 0);
       }
       if (air.length)
         Dpieces.push({

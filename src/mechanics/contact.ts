@@ -12,6 +12,7 @@
  *
  * Written once over an arithmetic `Ar`, for float64 and double-double alike.
  */
+import { closest, near as found, within, type Arc } from "./curve";
 import type { Expr } from "./engine";
 
 export interface Ar<T> {
@@ -26,6 +27,14 @@ export interface Ar<T> {
   n: (a: T) => number;
 }
 
+/** the last touch of one ground's arcs with one box: which, how deep, `sunk` of that, and in which round */
+export interface Joint {
+  by?: ContactSpec;
+  g: number;
+  sunk: number;
+  at: number;
+  hit?: ContactSpec["hit"];
+}
 /** Keeps d = (dx, dy) at least R away along n, or outside the circle |d| = R. */
 export interface ContactSpec {
   part: string;
@@ -74,6 +83,30 @@ export interface ContactSpec {
   ends?: [number, number][];
   /** it stays within the lower half of the circle |d| = R */
   inside?: boolean;
+  /** a stretch of ground of any shape: d is the place itself, and it is met from both sides */
+  run?: readonly Arc[];
+  /** a box that what is in it is driven out of, by the nearest face */
+  solid?: boolean;
+  /**
+   * the round thing is only this much of a circle, seen on the page; `turn`: how far the box's frame is
+   * turned, and `tilt` how far now (program.ts)
+   */
+  sector?: {
+    turn: Expr;
+    from: number;
+    sweep: number;
+    /** whether no arc goes on, bent the same way, before it and after it */
+    open?: [boolean, boolean];
+  };
+  tilt?: number;
+  /** how deep the box was already when it came to face it (below 0): that pushes nothing */
+  sunk?: number;
+  /** shared by the arcs of one ground under one box: the hit goes on from each to the next */
+  joint?: Joint;
+  /** tells apart what is alike in all else: the corners of one block */
+  tag?: string;
+  /** it stands on a corner or an edge, and does not roll away */
+  flat?: boolean;
   /** stiffer than the rest, rad/s: magnets pull harder than any fall presses */
   hard?: number;
   /** the share kept, by the speed of the hit, when both materials are known */
@@ -169,6 +202,55 @@ const dampOf = (e: number, v0: number, pen: number, omega: number) =>
   Math.min(hitDamping(e) / Math.max(V_REST, v0), 8 / (omega * pen));
 /** a body this little inside another as the page opens lies on it: it was saved at rest, or put there */
 const LYING = 1e-3;
+/** the same where a round part of the ground begins under a block that is sliding on to it */
+const lying = (s: ContactSpec) => (s.sector ? 0.04 : LYING);
+/** how many times the contacts have been gone through */
+let round = 0;
+/**
+ * A box comes to face this arc, `gap` deep in it (below 0). Where it was pressed on the arc before it
+ * a moment ago that goes on as it was; any other depth it has at once pushes nothing.
+ */
+function enter(s: ContactSpec, gap: number, closing: number | null) {
+  s.armed = true;
+  s.sunk = gap;
+  const { joint } = s;
+  const { by } = joint ?? {};
+  if (closing !== null) s.v0 = Math.max(0, closing);
+  if (!by || by === s || round - joint!.at > 1) return;
+  // two instants apart, so not quite as deep: but the ground goes on smoothly there
+  if (Math.abs(gap - joint!.g) > 0.01) return;
+  s.sunk = joint!.sunk;
+  s.v0 = by.v0;
+  s.hit = joint!.hit && { ...joint!.hit };
+}
+function note(s: ContactSpec, joint: Joint, gap: number) {
+  joint.by = s;
+  joint.sunk = s.sunk ?? 0;
+  joint.g = gap + joint.sunk;
+  joint.at = round;
+  joint.hit = s.hit;
+}
+/** what it was sunk in by counts for no more once it has come out by that much */
+const rise = (s: ContactSpec, gap: number) =>
+  (s.sunk = Math.min(0, Math.max(s.sunk!, gap)));
+/** whether the box is where that much of the circle is; (x, y): from the box to the circle's middle */
+const faces = (s: ContactSpec, x: number, y: number) =>
+  within(s.sector!.from, s.sector!.sweep, Math.atan2(-y, -x) + (s.tilt ?? 0));
+/**
+ * Whether a box goes on being pressed past the end of an arc: in a hit, which is over in a few
+ * thousandths of a second, and where no other arc takes it over. What only lies there is let go.
+ */
+const HIT = 3e-4;
+function pastEnd(s: ContactSpec, x: number, y: number, gap: number) {
+  const { from, sweep, open } = s.sector!;
+  if (!open || !s.hit || gap - (s.sunk ?? 0) > -HIT) return false;
+  const a = Math.atan2(-y, -x) + (s.tilt ?? 0);
+  let d = sweep > 0 ? a - from : from - a;
+  d -= 2 * Math.PI * Math.floor(d / (2 * Math.PI));
+  const over = d - Math.abs(sweep);
+  const under = 2 * Math.PI - d;
+  return Math.min(over, under) < 0.3 && open[under < over ? 0 : 1];
+}
 /** below this speed a touch is resting, not a hit */
 const V_REST = 0.05;
 
@@ -250,7 +332,21 @@ const soon = (gap: number, closing: number) => {
 };
 
 /** how far apart two bodies are (dx, dy are numbers): the gap that contactTerms finds, or less */
-export function gapOf(s: ContactSpec, dx: number, dy: number) {
+export function gapOf(s: ContactSpec, dx: number, dy: number, tilt = s.tilt) {
+  if (s.run) return closest(s.run, dx, dy).d - s.R;
+  if (s.sector) {
+    // from the middle of the box to that much of the circle, not to all of it
+    const { from, sweep } = s.sector;
+    const l = Math.hypot(dx, dy);
+    const a = Math.atan2(-dy, -dx) + (tilt ?? 0);
+    const end = (b: number) =>
+      Math.sqrt(Math.max(0, l * l + s.R * s.R - 2 * l * s.R * Math.cos(a - b)));
+    return (
+      (within(from, sweep, a)
+        ? Math.abs(l - s.R)
+        : Math.min(end(from), end(from + sweep))) - Math.hypot(...s.box!)
+    );
+  }
   if (s.long) dy = dy > 0 ? dy : Math.min(0, dy + s.span!);
   if (s.box) {
     dx = Math.sign(dx) * Math.max(0, Math.abs(dx) - s.box[0]);
@@ -277,6 +373,7 @@ export function contactTerms<T>(
   places?: ArrayLike<number>,
   need?: (i: number) => void
 ): [T, T] {
+  round++;
   let U = A.c(0);
   let lost = A.c(0);
   let off = 0;
@@ -287,7 +384,33 @@ export function contactTerms<T>(
     let dx = vals[at];
     let dy = vals[at + 1];
     let nx: T, ny: T, gap: T;
-    if (s.box) {
+    /** the surface it meets is flat here: its normal, and how far along that it is */
+    let wall = s.n;
+    let { R } = s;
+    let { inside } = s;
+    if (s.run) {
+      const f = closest(s.run, A.n(dx), A.n(dy));
+      if (f.wall) {
+        wall = [f.x, f.y];
+        R += f.o;
+      } else {
+        dx = A.sub(dx, A.c(f.x));
+        dy = A.sub(dy, A.c(f.y));
+        ({ inside } = f);
+        R = f.inside ? f.r - R : f.r + R;
+      }
+    }
+    const outside = !s.sector || A.n(dx) ** 2 + A.n(dy) ** 2 > R * R;
+    if (s.solid) {
+      const [x, y] = [A.n(dx), A.n(dy)];
+      const [a, b] = s.box!;
+      const [u, v] = [a - Math.abs(x), b - Math.abs(y)];
+      if (u >= 0 && v >= 0) {
+        wall = u < v ? [x < 0 ? -1 : 1, 0] : [0, y < 0 ? -1 : 1];
+        R += u < v ? a : b;
+      }
+    }
+    if (s.box && !wall) {
       // from the nearest point of the box; its centre is no way out
       const near = (x: T, h: number) => {
         const v = A.n(x);
@@ -316,21 +439,32 @@ export function contactTerms<T>(
       }
     }
     if (s.inside && A.n(dy) > 0) continue;
-    if (s.n) {
-      nx = A.c(s.n[0]);
-      ny = A.c(s.n[1]);
-      gap = A.sub(A.add(A.mul(nx, dx), A.mul(ny, dy)), A.c(s.R));
+    if (wall) {
+      nx = A.c(wall[0]);
+      ny = A.c(wall[1]);
+      gap = A.sub(A.add(A.mul(nx, dx), A.mul(ny, dy)), A.c(R));
     } else {
       const d = A.sqrt(A.add(A.mul(dx, dx), A.mul(dy, dy)));
       nx = A.n(d) ? A.div(dx, d) : A.c(1);
       ny = A.n(d) ? A.div(dy, d) : A.c(0);
-      gap = A.sub(d, A.c(s.R));
-      if (s.inside) {
+      gap = A.sub(d, A.c(R));
+      if (inside) {
         nx = A.sub(A.c(0), nx);
         ny = A.sub(A.c(0), ny);
         gap = A.sub(A.c(0), gap);
       }
     }
+    if (
+      s.sector &&
+      !faces(s, A.n(nx), A.n(ny)) &&
+      !pastEnd(s, A.n(nx), A.n(ny), A.n(gap))
+    ) {
+      s.armed = undefined;
+      s.sunk = 0;
+      if (rest) s.hit = null;
+      continue;
+    }
+    if (s.sunk) gap = A.sub(gap, A.c(rise(s, A.n(gap))));
     const g = A.n(gap);
     if (g > 0.25) {
       s.armed = true;
@@ -360,7 +494,14 @@ export function contactTerms<T>(
       continue;
     }
     // placed inside one another by hand: they part before they can touch
-    if (s.armed === undefined && g > -LYING) s.armed = true;
+    if (s.armed === undefined && g > -lying(s) && outside) {
+      s.armed = true;
+      if (s.sector) {
+        enter(s, g, w && -A.n(vn));
+        if (s.sunk) gap = A.sub(gap, A.c(s.sunk));
+        if (A.n(gap) >= 0) continue;
+      }
+    }
     if (!s.armed || g < -0.12) {
       s.armed = false;
       continue;
@@ -380,12 +521,14 @@ export function contactTerms<T>(
         impact.heard?.(s, v);
       }
     }
-    if (rest) s.hit!.p = -g;
+    if (rest) s.hit!.p = -A.n(gap);
+    if (s.joint) note(s, s.joint, A.n(gap));
     const om = stiffness(s);
     if (om > OMEGA) {
       impact.most = Math.min(impact.most, 0.05 / om);
       // come to rest on it, it needs no stiffer spring than any other
-      if (rest && Math.abs(A.n(vn)) < V_REST && -g * om * om < 50) s.v0 = 0;
+      if (rest && Math.abs(A.n(vn)) < V_REST && -A.n(gap) * om * om < 50)
+        s.v0 = 0;
     }
     const [N, u, l] = normal(A, gap, vn, s.m, s.hit?.e ?? s.e, s.v0 ?? 0, om);
     const F = rub(A, s.mu, N, vt, s.along ?? s.m);
@@ -438,6 +581,7 @@ export function contactNumbers(
   places: ArrayLike<number>,
   need?: (i: number) => void
 ) {
+  round++;
   let U = 0;
   let lost = 0;
   for (let k = 0; k < list.length; k++) {
@@ -446,7 +590,32 @@ export function contactNumbers(
     const { deps } = s;
     let dx = vals[at];
     let dy = vals[at + 1];
-    if (s.box) {
+    let wall = s.n;
+    let { R } = s;
+    let { inside } = s;
+    if (s.run) {
+      closest(s.run, dx, dy);
+      if (found.wall) {
+        wall = [found.x, found.y];
+        R += found.o;
+      } else {
+        dx -= found.x;
+        dy -= found.y;
+        ({ inside } = found);
+        R = inside ? found.r - R : found.r + R;
+      }
+    }
+    const outside = !s.sector || dx * dx + dy * dy > R * R;
+    if (s.solid) {
+      const [a, b] = s.box!;
+      const u = a - Math.abs(dx);
+      const v = b - Math.abs(dy);
+      if (u >= 0 && v >= 0) {
+        wall = u < v ? [dx < 0 ? -1 : 1, 0] : [0, dy < 0 ? -1 : 1];
+        R += u < v ? a : b;
+      }
+    }
+    if (s.box && !wall) {
       const [a, b] = s.box;
       dx = dx > a ? dx - a : dx < -a ? dx + a : dx * 0;
       dy = dy > b ? dy - b : dy < -b ? dy + b : dy * 0;
@@ -467,21 +636,28 @@ export function contactNumbers(
     }
     if (s.inside && dy > 0) continue;
     let nx: number, ny: number, gap: number;
-    if (s.n) {
-      nx = s.n[0];
-      ny = s.n[1];
-      gap = nx * dx + ny * dy - s.R;
+    if (wall) {
+      nx = wall[0];
+      ny = wall[1];
+      gap = nx * dx + ny * dy - R;
     } else {
       const d = Math.sqrt(dx * dx + dy * dy);
       nx = d ? dx / d : 1; // right on a bar's own line
       ny = d ? dy / d : 0;
-      gap = d - s.R;
-      if (s.inside) {
+      gap = d - R;
+      if (inside) {
         nx = 0 - nx;
         ny = 0 - ny;
         gap = 0 - gap;
       }
     }
+    if (s.sector && !faces(s, nx, ny) && !pastEnd(s, nx, ny, gap)) {
+      s.armed = undefined;
+      s.sunk = 0;
+      if (rest) s.hit = null;
+      continue;
+    }
+    if (s.sunk) gap -= rise(s, gap);
     if (gap > 0.25) {
       s.armed = true;
       if (!impact.fast) continue;
@@ -507,7 +683,14 @@ export function contactNumbers(
       if (rest) s.hit = null;
       continue;
     }
-    if (s.armed === undefined && gap > -LYING) s.armed = true;
+    if (s.armed === undefined && gap > -lying(s) && outside) {
+      s.armed = true;
+      if (s.sector) {
+        enter(s, gap, w && -vn);
+        gap -= s.sunk!;
+        if (gap >= 0) continue;
+      }
+    }
     if (!s.armed || gap < -0.12) {
       s.armed = false;
       continue;
@@ -528,6 +711,7 @@ export function contactNumbers(
       }
       s.hit.p = -gap;
     }
+    if (s.joint) note(s, s.joint, gap);
     const om = stiffness(s);
     if (om > OMEGA) {
       impact.most = Math.min(impact.most, 0.05 / om);

@@ -7,19 +7,22 @@
  * Lines of one style are gathered in one path and stroked once.
  */
 import {
+  closest,
+  halfSize,
+  trace,
   blockSize,
   bobSize,
   teethOf,
   toothAngles,
   type Part,
 } from "../../mechanics";
-import { isBob, isGuide, type Point } from "./model";
-import type { Simulation } from "./Simulation";
+import { isFree, isRail, isBob, isGuide, type Point } from "./model";
+import { shapeOf, type Simulation } from "./Simulation";
+import { strength, type Trail } from "./trails";
 
 const INK = "#1a1a1a";
 const METAL = "#8a8a8a";
 const CHOSEN = "#d53f8c";
-const TRAIL = "#6b6b6b";
 const FONT = "system-ui, sans-serif";
 
 export interface View {
@@ -35,7 +38,7 @@ export interface Look {
   chosen: string | null;
   angles: boolean;
   /** the last places of each bob, oldest first */
-  trails: ReadonlyMap<string, readonly Point[]>;
+  trails: ReadonlyMap<string, Trail>;
   /** the pointer, while a tool is in hand */
   ghost?: { from: readonly Point[]; to: Point };
   /** without names and values: for the small pictures in the panel */
@@ -46,11 +49,6 @@ const LOW = "₀₁₂₃₄₅₆₇₈₉";
 const sub = (n = 0) =>
   String(n).replace(/\d/g, (digit) => LOW[Number(digit)] ?? "");
 
-/** half the width and height of a sliding mass */
-export const sliderSize = (p: Part): Point => {
-  const s = 0.22 + 0.08 * Math.sqrt(p.props.m);
-  return [p.props.bw ?? s, p.props.bh ?? s * 0.75];
-};
 export const trackOf = (cart: Part) =>
   cart.props.y - cart.props.h / 2 - 2 * cart.props.rw;
 
@@ -58,6 +56,7 @@ export const BLOCKS = ["a", "b"] as const;
 
 /** the two ends of a spring between carts, or from a wall to one */
 export function springEnds(sim: Simulation, p: Part): [Point, Point] {
+  if (p.path) return [sim.tie(p.path[0]), sim.tie(p.path[1])];
   const a = sim.part(p.parent)!;
   const [x, y] = sim.posOf(a.id)!;
   const half = a.props.w / 2;
@@ -195,6 +194,93 @@ function hatch(pen: Pen, a: Point, b: Point, out: Point, gap: number) {
   }
 }
 
+/**
+ * Ground of any shape, with its ticks on the side where the earth is: inside what is closed, and below
+ * the rest. Only what is on the page is drawn.
+ */
+function terrain(
+  line: Pen,
+  ticks: Pen,
+  p: Part,
+  { left, right, bottom, top }: View,
+  gap: number
+) {
+  const own = p.line!;
+  const end = own[own.length - 1];
+  const closed = own[0][0] === end[0] && own[0][1] === end[1];
+  let area = 0;
+  own.forEach(([x, y], i) => {
+    const [a, b] = own[(i + 1) % own.length];
+    area += x * b - y * a;
+  });
+  const side = closed ? Math.sign(area) || 1 : end[0] < own[0][0] ? 1 : -1;
+  const far = 2 * gap;
+  for (const way of trace(shapeOf(p)!)) {
+    let gone = 0;
+    way.slice(1).forEach((b, i) => {
+      const a = way[i];
+      const { length, go } = along(a, b);
+      // the part of it that is on the page
+      let [from, to] = [0, length];
+      for (const [at, u, lo, hi] of [
+        [a[0], (b[0] - a[0]) / length, left - far, right + far],
+        [a[1], (b[1] - a[1]) / length, bottom - far, top + far],
+      ]) {
+        if (Math.abs(u) < 1e-12) {
+          if (at < lo || at > hi) to = -1;
+          continue;
+        }
+        const [s, t] = [(lo - at) / u, (hi - at) / u];
+        from = Math.max(from, Math.min(s, t));
+        to = Math.min(to, Math.max(s, t));
+      }
+      if (to > from) {
+        line.line(go(from, 0), go(to, 0));
+        const first = Math.ceil((gone + from) / gap);
+        const last = Math.min(first + 600, Math.floor((gone + to) / gap));
+        for (let k = first; k <= last; k++) {
+          const s = k * gap - gone;
+          ticks.line(go(s, 0), go(s - 0.9 * gap, side * 0.9 * gap));
+        }
+      }
+      gone += length;
+    });
+  }
+}
+
+/** one trail, fainter the longer ago it was there */
+function wake(
+  c: CanvasRenderingContext2D,
+  { at, lasts }: Trail,
+  now: number,
+  color: string,
+  px: (p: Point) => Point
+) {
+  c.strokeStyle = color;
+  c.lineWidth = 1.8;
+  c.setLineDash([]);
+  const n = at.length / 3;
+  const LEVELS = 16;
+  let level = -1;
+  for (let i = 1; i < n; i++) {
+    const own = Math.ceil(
+      LEVELS * strength(now - (at[3 * i - 1] + at[3 * i + 2]) / 2, lasts)
+    );
+    if (own !== level) {
+      if (level > 0) c.stroke();
+      level = own;
+      c.globalAlpha = (0.85 * level) / LEVELS;
+      c.beginPath();
+      if (level) c.moveTo(...px([at[3 * i - 3], at[3 * i - 2]]));
+    }
+    if (level) c.lineTo(...px([at[3 * i], at[3 * i + 1]]));
+  }
+  if (level > 0) c.stroke();
+  c.globalAlpha = 1;
+}
+/** the calculator's own colours, so that two trails are told apart */
+const TRAILS = ["#2d70b3", "#c74440", "#388c46", "#6042a6", "#fa7e19"];
+
 /** the outline of a gear, with a tooth in the direction a */
 function teeth([x, y]: Point, r: number, a: number) {
   const count = teethOf(r);
@@ -224,7 +310,7 @@ function bow(from: Point, to: Point, spare: number, side: number): Point[] {
   );
 }
 /** the rope and the blocks of a pulley that has been let go */
-function freeRope(sim: Simulation, p: Part, ground: number): Point[] {
+function freeRope(sim: Simulation, p: Part, above: number): Point[] {
   const v = sim.winch(p.id)!;
   const { x, y, R, m1, m2 } = p.props;
   const [A, B] = BLOCKS.map((s) => sim.posOf(`${p.id}:${s}`)!);
@@ -254,7 +340,10 @@ function freeRope(sim: Simulation, p: Part, ground: number): Point[] {
       A[0] < B[0] ? -1 : 1
     );
   // what is over lies on the ground
-  return rope.map(([a, b]) => [a, Math.max(b, ground)]);
+  return rope.map(([a, b]) => [
+    a,
+    Math.max(b, sim.below(a, p.props.y) + above),
+  ]);
 }
 
 export function draw(
@@ -280,7 +369,6 @@ export function draw(
     pins: new Pen(px),
     rope: new Pen(px),
     slack: new Pen(px),
-    trail: new Pen(px),
   };
   const words: [Point, string, number][] = [];
   const say = (at: Point, text: string, size = 15) =>
@@ -310,7 +398,6 @@ export function draw(
   const { left, right } = view;
   /** a floor has no end; its ticks stay as far apart on the screen at every zoom */
   const floor = (y: number) => {
-    const gap = 2 ** Math.round(Math.log2(15 / sx));
     const from = Math.floor(left / gap) * gap;
     hatch(pens.hatch, [from, y], [right + gap, y], [0, -1], gap);
   };
@@ -324,16 +411,28 @@ export function draw(
       ...toothAngles(t, sim.gearOf(t.gears[0].id).angle),
     ])
   );
-  const ground = parts.find((p) => p.type === "ground")?.props.y ?? -Infinity;
 
   c.lineJoin = c.lineCap = "round";
+  const gap = 2 ** Math.round(Math.log2(15 / sx));
   const floors = new Set<number>();
+  for (const { part, ...trail } of look.trails.values())
+    wake(
+      c,
+      { part, ...trail },
+      sim.t,
+      TRAILS[((sim.sys.number.get(part) ?? 1) - 1) % TRAILS.length],
+      px
+    );
   for (const p of parts) {
     const n = sub(sim.sys.number.get(p.id));
     const picked = look.chosen === p.id;
     const spring = picked ? pens.chosen : pens.spring;
     switch (p.type) {
       case "ground":
+        if (p.line) {
+          terrain(picked ? pens.chosen : pens.thick, pens.hatch, p, view, gap);
+          break;
+        }
         floors.add(p.props.y);
         if (picked) pens.chosen.line([left, p.props.y], [right, p.props.y]);
         break;
@@ -374,10 +473,13 @@ export function draw(
           }
           break;
         }
-        floors.add(trackOf(p));
+        const rail = isRail(p);
+        if (rail) pens.thin.line([left, trackOf(p)], [right, trackOf(p)]);
         fill(box(p.id, w / 2, h / 2), picked, 0.45);
-        const roll = -sim.q[sim.index(p.id, "x")] / rw;
         for (const side of [-0.32, 0.32]) {
+          const roll = rail
+            ? -sim.q[sim.index(p.id, "x")] / rw
+            : sim.q[sim.index(p.id, side < 0 ? "wa" : "wb")];
           const hub = sim.local(p.id, side * w, -h / 2 - rw);
           pens.thick.ring(hub, rw);
           pens.pins.ring(hub, rw * 0.18);
@@ -402,7 +504,12 @@ export function draw(
         break;
       }
       case "slider": {
-        const [w, h] = sliderSize(p);
+        const [w, h] = halfSize(p);
+        if (isFree(p)) {
+          fill(box(p.id, w, h), picked, 0.75);
+          say(sim.posOf(p.id)!, `m${n}`);
+          break;
+        }
         const upright = p.props.dir === 1;
         const reach = p.props.hx ?? (upright ? 0.9 : 0.95);
         const { ox, oy } = p.props;
@@ -439,8 +546,6 @@ export function draw(
           link(spring, pens.thin, [a, b], p.props.c > 0, loopsOf(p.props.l0));
           say(go(length / 2, 0.34), `k${n}${p.props.c ? `, c${n}` : ""}`, 12);
         }
-        const trail = look.trails.get(p.id);
-        if (trail) pens.trail.line(...trail);
         if (look.angles) {
           pens.dashed.line(a, [a[0], a[1] - Math.max(0.5, length * 0.6)]);
           // after whole turns the arc shows only what is left over
@@ -474,7 +579,7 @@ export function draw(
         const uy = 0.9 * R * Math.sin(a);
         pens.thin.line([x - ux, y - uy], [x + ux, y + uy]);
         const [A, B] = BLOCKS.map((s) => sim.posOf(`${p.id}:${s}`)!);
-        if (free) pens.rope.line(...freeRope(sim, p, ground + 1.5 / sy));
+        if (free) pens.rope.line(...freeRope(sim, p, 1.5 / sy));
         else
           pens.rope.line(
             [A[0], A[1] + blockSize(m1) / 2],
@@ -598,7 +703,7 @@ export function draw(
       case "spring": {
         const ends = springEnds(sim, p);
         // its rest length is told from middle to middle of what it holds
-        const inside = [p.parent, p.other].reduce(
+        const inside = [p.parent, p.other].reduce<number>(
           (sum, id) => sum + (sim.part(id)?.props.w ?? 0) / 2,
           0
         );
@@ -609,7 +714,8 @@ export function draw(
           p.props.c > 0,
           loopsOf(p.props.s - inside)
         );
-        if (p.other == null) {
+        if (p.path) for (const at of ends) pens.pins.ring(at, 0.045);
+        else if (p.other == null) {
           const host = sim.part(p.parent)!;
           const { d, side } = p.props;
           hatch(
@@ -621,7 +727,9 @@ export function draw(
           );
         }
         say(
-          [(ends[0][0] + ends[1][0]) / 2, ends[0][1] + 0.42],
+          p.path
+            ? along(...ends).go(along(...ends).length / 2, 0.34)
+            : [(ends[0][0] + ends[1][0]) / 2, ends[0][1] + 0.42],
           `k${n}${p.props.c ? `, c${n}` : ""}`,
           12
         );
@@ -631,7 +739,6 @@ export function draw(
   }
   for (const y of floors) floor(y);
 
-  stroke(pens.trail, TRAIL, 1, [4, 4]);
   stroke(pens.dashed, "#555", 1.2, [5, 4]);
   stroke(pens.hatch, INK, 1.5);
   stroke(pens.thin, INK, 1.6);
@@ -757,7 +864,7 @@ export function hit(sim: Simulation, view: View, at: Point): Hit | undefined {
   const inside = (p: Part) => {
     const [x, y] = sim.toLocal(p.id, at);
     const [w, h] =
-      p.type === "cart" ? [p.props.w / 2, p.props.h / 2] : sliderSize(p);
+      p.type === "cart" ? [p.props.w / 2, p.props.h / 2] : halfSize(p);
     return Math.abs(x) <= w && Math.abs(y) <= h;
   };
   const block = (): Hit | undefined => {
@@ -825,7 +932,13 @@ export function hit(sim: Simulation, view: View, at: Point): Hit | undefined {
     ) ??
     one(
       parts.find(
-        (p) => p.type === "ground" && Math.abs(at[1] - p.props.y) * scale < 7
+        (p) =>
+          p.type === "ground" &&
+          (p.line
+            ? closest(shapeOf(p)!, at[0], at[1]).d
+            : Math.abs(at[1] - p.props.y)) *
+            scale <
+            8
       )
     )
   );

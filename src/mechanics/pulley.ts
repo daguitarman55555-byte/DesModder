@@ -13,19 +13,24 @@ import type { Program } from "./program";
 /** the shortest rope a block of radius r can hang by: there it meets the rim */
 const nearRim = (R: number, r: number) => Math.sqrt((R + r) ** 2 - R * R);
 
+/** how high the ground is: everywhere the same, or at x, the highest below y */
+export type Below = number | undefined | ((x: number, y: number) => number);
+
 /** the runs s that the ground and the rim leave to an ideal pulley, least and most */
 export function pulleyRange(
   p: Part,
-  ground: number | undefined,
-  y = p.props.y
+  ground: Below,
+  y = p.props.y,
+  x = p.props.x
 ): [number, number] {
   const { R, l1, l2, m1, m2 } = p.props;
   const ra = blockSize(m1) / 2;
   const rb = blockSize(m2) / 2;
-  const G = ground ?? -Infinity;
+  const under = (side: number) =>
+    typeof ground === "function" ? ground(x + side, y) : (ground ?? -Infinity);
   return [
-    Math.max(nearRim(R, ra) - l1, G + rb - y + l2), // left up, right down
-    Math.min(l2 - nearRim(R, rb), y - l1 - ra - G),
+    Math.max(nearRim(R, ra) - l1, under(R) + rb - y + l2), // left up, right down
+    Math.min(l2 - nearRim(R, rb), y - l1 - ra - under(-R)),
   ];
 }
 
@@ -79,7 +84,7 @@ export class PulleyWatch {
     private readonly parts: readonly Part[],
     private readonly P: Program,
     private readonly N: Numeric,
-    private readonly ground: number | undefined,
+    private readonly ground: Below,
     private readonly env: { g: number; collide: boolean }
   ) {
     const index = (id: string, slot: string) =>
@@ -188,7 +193,8 @@ export class PulleyWatch {
       if (out) continue;
       const near = 2 * Math.abs(v) * h + 1e-5;
       const y = p.carried ? q[p.carried[1]] : p.part.props.y;
-      const [lo, hi] = pulleyRange(p.part, this.ground, y);
+      const x = p.carried ? q[p.carried[0]] : p.part.props.x;
+      const [lo, hi] = pulleyRange(p.part, this.ground, y, x);
       const hit =
         this.env.collide &&
         ((s >= hi - near && v > 0) || (s <= lo + near && v < 0));

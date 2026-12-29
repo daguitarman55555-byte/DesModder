@@ -2,7 +2,15 @@
  * A machine as rows that run in plain Desmos, with nothing installed: whoever opens the graph can press
  * play. What the engine works out is written there as definitions, and one action makes a step in time.
  */
-import { d, latex, solve, type Expr, type Part, type System } from "./engine";
+import {
+  d,
+  halfSize,
+  latex,
+  solve,
+  type Expr,
+  type Part,
+  type System,
+} from "./engine";
 import type { DrySpec } from "./contact";
 import { program, type Program } from "./program";
 
@@ -27,7 +35,7 @@ export interface DesmosRows {
 /** what rows cannot hold, in words; empty where they hold it all but the hits */
 export function beyondDesmos(S: System): string[] {
   const out: string[] = [];
-  if (S.opaque.some((o) => o.kind === "rope"))
+  if (S.opaque.some((o) => o.rope && o.rope.k === undefined))
     out.push("a rope that can go slack: its length runs round wheels");
   if (S.winches.length) out.push("a rope that has come off its pulley");
   if (
@@ -503,13 +511,35 @@ export function desmosRows({
       );
       continue;
     }
+    const tilt = S.frameAngle.get(p.id) ?? [];
+    if ((p.type === "cart" || p.type === "slider") && tilt.length) {
+      // its outline, turned as it is
+      const [a, b] =
+        p.type === "cart" ? [p.props.w / 2, p.props.h / 2] : halfSize(p);
+      const th = tilt.map((i) => named(S.coords[i].q)).join("+");
+      const corner = ([x, y]: number[]) =>
+        `${name}+\\left(${number(x)}\\cos\\left(${th}\\right)-\\left(${number(y)}\\right)\\sin\\left(${th}\\right),${number(x)}\\sin\\left(${th}\\right)+\\left(${number(y)}\\right)\\cos\\left(${th}\\right)\\right)`;
+      const at = [
+        [-a, -b],
+        [a, -b],
+        [a, b],
+        [-a, b],
+      ].map((c) => corner(c.map((v) => +v.toPrecision(12))));
+      draw.push(`\\operatorname{polygon}\\left(${at.join(",")}\\right)`);
+      continue;
+    }
     const up = mount(p) ?? where.get(p.parent ?? "") ?? spot(p.parent ?? "");
     if ((p.type === "rod" || p.type === "elastic") && up)
       draw.push(`\\operatorname{polygon}\\left(${up},${name}\\right)`);
   }
   // what stands still and acts from there
   for (const o of S.opaque)
-    for (const id of [o.a, o.b])
+    if (o.rope)
+      draw.push(
+        `\\operatorname{polygon}\\left(${o.rope.nodes.map((nd) => `\\left(${say(nd.x)},${say(nd.y)}\\right)`).join(",")}\\right)`
+      );
+  for (const o of S.opaque)
+    for (const id of o.rope ? [] : [o.a, o.b])
       if (!where.has(id) && spot(id)) {
         const name = fresh("P", `${S.number.get(id) ?? 0}`);
         where.set(id, name);
@@ -605,8 +635,39 @@ function acting(
     }
   };
   S.opaque.forEach((o, m) => {
-    if (o.kind === "rope") return;
     const no = `${m + 1}`;
+    if (o.rope) {
+      if (o.rope.k === undefined) return;
+      // a spring: k(ℓ − s) and its damper c dℓ/dt, along the line between its ends
+      const [a, b] = o.rope.nodes;
+      const apart = [
+        [a.x, b.x],
+        [a.y, b.y],
+      ];
+      const [X, Y] = apart.map(([a, b], k) =>
+        row("XY"[k], no, `${say(b)}-\\left(${say(a)}\\right)`)
+      );
+      const D = row("D", no, `\\sqrt{${X}^{2}+${Y}^{2}}`);
+      const { k, c, L0 } = o.rope;
+      const rate = o.deps.flatMap((i) => {
+        const both = [
+          [X, slope(apart[0], i)],
+          [Y, slope(apart[1], i)],
+        ].filter((p) => p[1]);
+        return both.length
+          ? [
+              `${named(S.coords[i].w)}\\left(${both.map(([F, d]) => `${F}\\left(${d}\\right)`).join("+")}\\right)`,
+            ]
+          : [];
+      });
+      const pull = row(
+        "K",
+        no,
+        `\\frac{${number(k)}\\left(${D}-${number(L0)}\\right)${c && rate.length ? `+\\frac{${number(c)}}{${D}}\\left(${rate.join("+")}\\right)` : ""}}{${D}}`
+      );
+      push(o.deps, apart, X, Y, pull);
+      return;
+    }
     const A = S.pos.get(o.a)!;
     const B = S.pos.get(o.b)!;
     const apart = [0, 1].map((k) => [A[k], B[k]]);

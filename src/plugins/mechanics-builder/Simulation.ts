@@ -8,8 +8,11 @@
  * worked out any worse.
  */
 import {
+  curveOf,
   derive,
   gearTrains,
+  halfSize,
+  heightAt,
   impact,
   keepWound,
   MESH,
@@ -26,11 +29,12 @@ import {
   type Part,
   type Program,
   type RopeDrawing,
+  type RopeStop,
   type System,
   type Train,
   type WinchView,
 } from "../../mechanics";
-import { isBody, isGuide, type Machine, type Point } from "./model";
+import { isBody, isFree, isGuide, type Machine, type Point } from "./model";
 
 /** a gear put this near to another one goes against its rim, m */
 const SNAP = 0.12;
@@ -59,6 +63,10 @@ interface Loose {
   length: number;
 }
 const threaded = ({ l1, l2, R }: Part["props"]) => l1 + l2 + Math.PI * R;
+
+/** the line of a ground that is not just a level */
+export const shapeOf = ({ line, props }: Part) =>
+  line && curveOf(line, props.before > 0, props.after > 0);
 
 /** the pointer going round an axle: how far that turns what the coordinate is of */
 class Turn {
@@ -140,7 +148,7 @@ export class Simulation {
     if (before) keepWound(before, this.sys);
     this.P = program(this.sys);
     this.N = numeric(this.sys);
-    this.watch = new PulleyWatch(this.sys, parts, this.P, this.N, this.ground, {
+    this.watch = new PulleyWatch(this.sys, parts, this.P, this.N, this.below, {
       g,
       collide: true,
     });
@@ -212,9 +220,17 @@ export class Simulation {
     return this.aux[0];
   }
 
-  private get ground() {
-    return this.machine.parts.find((p) => p.type === "ground")?.props.y;
-  }
+  /** how high the ground is at x, the highest that is not above y; −∞ where there is none */
+  readonly below = (x: number, y: number) => {
+    let best = -Infinity;
+    for (const p of this.machine.parts) {
+      if (p.type !== "ground") continue;
+      const curve = shapeOf(p);
+      const h = curve ? heightAt(curve, x, y) : p.props.y;
+      if (h <= y) best = Math.max(best, h);
+    }
+    return best;
+  };
 
   /** back to where it starts */
   restart() {
@@ -294,7 +310,7 @@ export class Simulation {
     edit();
     // touches that are going on carry on: forgotten, what stands on the ground would sink into it
     const name = (c: System["contacts"][number]) =>
-      `${c.part}|${c.other}|${c.R}|${c.long === undefined}`;
+      `${c.part}|${c.other}|${c.R}|${c.long === undefined}|${c.tag}`;
     const going = new Map(this.sys.contacts.map((c) => [name(c), c]));
     const old = this.sys;
     this.build(old);
@@ -523,7 +539,52 @@ export class Simulation {
       : (this.posOf(host.id) ?? [0, 0]);
   }
 
+  /** where the end of a spring is that holds any two things */
+  tie(st: RopeStop): Point {
+    const p = this.part(st.id);
+    const at = this.posOf(st.id) ?? [0, 0];
+    if (!p) return at;
+    if (st.rim !== undefined) {
+      const a = st.rim + (this.q[this.index(p.id, "phi")] ?? 0);
+      return [at[0] + p.props.R * Math.cos(a), at[1] + p.props.R * Math.sin(a)];
+    }
+    return isBody(p) || p.type === "gear"
+      ? this.local(p.id, st.ox ?? 0, st.oy ?? 0)
+      : at;
+  }
+
   // ---------------------------------------------------------------- by hand
+  /** a free cart or block that is put near the ground is stood on it, level or as the ground slopes */
+  stand(p: Part, reach: number) {
+    const at = (slot: string) => this.index(p.id, slot);
+    const [ix, iy, it] = [at("x"), at("y"), at("th")];
+    if (!isFree(p) || iy < 0) return;
+    const cart = p.type === "cart";
+    const [w, h] = cart ? [p.props.w / 2, p.props.h / 2] : halfSize(p);
+    const { rw } = p.props;
+    const side = cart ? 0.64 * w : w;
+    const down = cart ? h + 2 * rw : h;
+    const x = this.q[ix];
+    const y = this.q[iy];
+    const from = y - down + reach;
+    const [a, b] = [-side, side].map((d) => this.below(x + d, from));
+    if (Math.max(a, b) < y - down - reach) return;
+    // one of them over an edge: it is let down level
+    const both = Math.abs(a - b) < 2 * side;
+    const tilt = both ? Math.atan2(b - a, 2 * side) : 0;
+    this.q[it] = tilt;
+    this.q[iy] =
+      (both ? (a + b) / 2 : Math.max(a, b)) + down / Math.cos(tilt) + 0.01;
+    // from just above it is let down until something touches
+    for (let i = 0; i < 40 && this.P.touching(this.q); i++) this.q[iy] += 0.01;
+    let step = 0.02;
+    for (let i = 0; i < 24; i++) {
+      this.q[iy] -= step;
+      if (!this.P.touching(this.q)) continue;
+      this.q[iy] += step;
+      step /= 2;
+    }
+  }
   /** what goes along when a part is taken hold of: a guide pulley sits on something, a joint may not */
   private holder(id: string): Part | undefined {
     const p = this.part(id);
@@ -535,6 +596,7 @@ export class Simulation {
     if (!p || this.turns(p, slot)) return undefined;
     if (p.type === "pulley" && slot) return this.posOf(`${id}:${slot}`);
     if (p.type === "gear") return [p.props.x, p.props.y];
+    if (p.line) return p.line[0];
     return this.posOf(id) ?? [p.props.x ?? 0, p.props.y ?? 0];
   }
   private turner(p: Part, at: Point) {
@@ -688,7 +750,9 @@ export class Simulation {
   private strain() {
     const all = this.ropes();
     return this.machine.parts.map((p) =>
-      Math.max(0, (all.get(p.id)?.length ?? 0) - (p.props.L0 ?? 0))
+      p.type === "rope"
+        ? Math.max(0, (all.get(p.id)?.length ?? 0) - p.props.L0)
+        : 0
     );
   }
   /**
@@ -714,13 +778,17 @@ export class Simulation {
     if (this.loose.delete(id)) this.change(() => {});
     const before = this.q.slice();
     const was = { ...p.props };
+    const { line } = p;
     const pressed = this.P.touching(this.q);
     const tight = this.strain();
     const { props } = p;
     const shift = (edit: () => void) => this.change(edit);
     let seat = true;
     if (p.type === "anchor") shift(() => ([props.x, props.y] = at));
-    else if (p.type === "ground") shift(() => ([, props.y] = at));
+    else if (line) {
+      const [dx, dy] = [at[0] - line[0][0], at[1] - line[0][1]];
+      shift(() => (p.line = line.map(([x, y]) => [x + dx, y + dy])));
+    } else if (p.type === "ground") shift(() => ([, props.y] = at));
     else if (isGuide(p)) shift(() => ([props.fx, props.fy] = at));
     else if (p.type === "idler") {
       const [x, y] = this.toLocal(p.parent!, at);
@@ -737,11 +805,11 @@ export class Simulation {
         "s",
         slot === "a" ? props.y - props.l1 - at[1] : at[1] - props.y + props.l2
       );
-    else if (p.type === "cart" && !isGuide(p)) set("x", at[0]);
-    else if (p.type === "ball") {
+    else if (p.type === "ball" || isFree(p)) {
       set("x", at[0]);
       set("y", at[1]);
-    } else if (p.type === "slider" && p.parent !== undefined) {
+    } else if (p.type === "cart" && !isGuide(p)) set("x", at[0]);
+    else if (p.type === "slider" && p.parent !== undefined) {
       const [x, y] = this.toLocal(p.parent, at);
       set("u", props.dir === 1 ? y - props.oy : x - props.ox);
       if (props.dir === 2) set("v", y - props.oy);
@@ -756,7 +824,11 @@ export class Simulation {
     const inside = this.P.touching(this.q) && !(seat && pressed);
     const longer = this.strain().some((x, i) => x > tight[i] + 1e-6);
     if (!inside && !longer) return undefined;
-    if (seat) shift(() => Object.assign(props, was));
+    if (seat)
+      shift(() => {
+        Object.assign(props, was);
+        if (line) p.line = line;
+      });
     this.q.set(before);
     this.w.fill(0);
     return longer
@@ -768,7 +840,7 @@ export class Simulation {
     for (const p of this.machine.parts) {
       if (p.type !== "pulley" || this.loose.has(p.id)) continue;
       const i = this.index(p.id, "s");
-      const [lo, hi] = pulleyRange(p, this.ground);
+      const [lo, hi] = pulleyRange(p, this.below);
       this.q[i] =
         lo > hi ? (lo + hi) / 2 : Math.min(hi, Math.max(lo, this.q[i]));
     }

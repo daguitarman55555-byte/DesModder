@@ -37,7 +37,12 @@ export interface Machine {
   /** the sheet's time over the clock's */
   speed: number;
   view?: [number, number, number, number];
+  /** how long the trail of each part is seen, s; 0: it has none, FOREVER: it stays */
+  trails: Record<string, number>;
 }
+export const FOREVER = -1;
+/** as long as the trail of a bob is seen that nobody has asked about, s */
+export const SEEN = 6;
 
 export type Point = [number, number];
 
@@ -47,12 +52,28 @@ export const emptyMachine = (): Machine => ({
   g: 9.81,
   air: 0,
   speed: 1,
+  trails: {},
 });
 
 export const isBody = (p?: Part) => p?.type === "cart" || p?.type === "slider";
 export const isBob = (p?: Part) => p?.type === "rod" || p?.type === "elastic";
 /** a cart that cannot move: the channel or guide that something slides in */
 export const isGuide = (p?: Part) => p?.type === "cart" && p.props.fixed > 0;
+/** a cart or a block that is on nothing: it falls, tilts, and stands on what is there */
+export const isFree = (p?: Part) =>
+  (p?.type === "cart" && p.props.free > 0 && !isGuide(p)) ||
+  (p?.type === "slider" && p.parent === undefined);
+/** a cart that only goes to and fro, on a level rail of its own */
+export const isRail = (p?: Part) =>
+  p?.type === "cart" && !isGuide(p) && !isFree(p);
+
+/** how long this part's trail is seen: a bob that nothing hangs from has one until it is switched off */
+export function trailOf({ parts, trails }: Machine, p: Part): number {
+  if (p.id in trails) return trails[p.id];
+  return isBob(p) && !parts.some((x) => x.parent === p.id && isBob(x))
+    ? SEEN
+    : 0;
+}
 
 /** "p3:a" is the left block of the pulley p3: the part, and which piece of it */
 export const partOf = (id: string) => id.split(":")[0];
@@ -83,6 +104,13 @@ function freshId(parts: readonly Part[]) {
   return `p${n}`;
 }
 
+/** the wheels of a free cart turn by themselves, so they weigh something */
+export const WHEEL = { mw: 0.1, least: 0.01 };
+function sound(p: Part) {
+  if (p.type === "cart" && isFree(p) && !(p.props.mw >= WHEEL.least))
+    p.props.mw = p.props.mw > 0 ? WHEEL.least : WHEEL.mw;
+}
+
 export function addPart(
   machine: Machine,
   type: ShelfType,
@@ -95,6 +123,7 @@ export function addPart(
     type,
     props: { ...defaultsOf(type), ...extra.props },
   };
+  sound(part);
   machine.parts.push(part);
   for (const [slot, q] of Object.entries(start))
     machine.start[`${part.id}:${slot}`] = { q, w: 0 };
@@ -118,6 +147,7 @@ export function removePart(machine: Machine, id: string) {
       }
   }
   machine.parts = machine.parts.filter((p) => !gone.has(p.id));
+  for (const id of gone) Reflect.deleteProperty(machine.trails, id);
   machine.start = Object.fromEntries(
     Object.entries(machine.start).filter(
       ([key]) => !gone.has(key.split(":")[0])
@@ -164,8 +194,13 @@ export function readMachine(text: string): Machine {
       ...((typeof p.other === "string" || p.other === null) && {
         other: p.other,
       }),
-      ...(p.type === "rope" && { path: readPath(p.path) }),
+      ...((p.type === "rope" ||
+        (p.type === "spring" && p.parent === undefined)) && {
+        path: readPath(p.path),
+      }),
+      ...(p.type === "ground" && readLine(p.line)),
     });
+    sound(machine.parts[machine.parts.length - 1]);
   }
   // what hangs from nothing cannot be put together
   for (let again = true; again; ) {
@@ -182,6 +217,9 @@ export function readMachine(text: string): Machine {
     )
       machine.start[key] = { q, w };
   }
+  for (const [id, lasts] of Object.entries(record(raw.trails)))
+    if (finite(lasts) && machine.parts.some((p) => p.id === id))
+      machine.trails[id] = lasts < 0 ? FOREVER : lasts;
   if (finite(raw.g)) machine.g = raw.g;
   if (finite(raw.air)) machine.air = Math.max(0, raw.air);
   if (finite(raw.speed)) machine.speed = Math.min(4, Math.max(0.05, raw.speed));
@@ -223,6 +261,18 @@ function singleGears(list: Record<string, unknown>[]) {
   });
 }
 
+/** the line of a ground that has one of its own; more places than a hand draws are not read */
+function readLine(raw: unknown): { line?: Point[] } {
+  if (!Array.isArray(raw)) return {};
+  const line = raw
+    .slice(0, 2000)
+    .flatMap((p): Point[] =>
+      Array.isArray(p) && finite(p[0]) && finite(p[1]) ? [[p[0], p[1]]] : []
+    );
+  const [a] = line;
+  return line.some((p) => p[0] !== a[0] || p[1] !== a[1]) ? { line } : {};
+}
+
 /** the stops of a rope, each with no more than belongs to it */
 function readPath(raw: unknown): RopeStop[] {
   return (Array.isArray(raw) ? raw.map(record) : []).flatMap((st) => {
@@ -244,18 +294,19 @@ function readPath(raw: unknown): RopeStop[] {
 function holds({ parts }: Machine, p: Part) {
   const before = parts.slice(0, parts.indexOf(p));
   const find = (id?: string | null) => before.find((x) => x.id === id);
-  if (p.type === "rope") {
-    const path = p.path ?? [];
+  if (p.path) {
+    const { path } = p;
+    const can = p.type === "spring" ? canHold : canTie;
     return (
-      path.length > 1 &&
+      (p.type === "spring" ? path.length === 2 : path.length > 1) &&
       path.every((st, i) => {
         const on = find(st.id);
-        return on && canTie(on) && !(i && sameStop(path[i - 1], st));
+        return on && can(on) && !(i && sameStop(path[i - 1], st));
       })
     );
   }
   if (p.parent === undefined)
-    return !["rod", "elastic", "slider", "spring", "idler"].includes(p.type);
+    return !["rod", "elastic", "spring", "idler"].includes(p.type);
   const on = find(partOf(p.parent));
   if (!on) return false;
   const piece = p.parent.slice(on.id.length + 1);
@@ -281,12 +332,14 @@ function holds({ parts }: Machine, p: Part) {
       return false;
   }
 }
-const canSpring = (p?: Part) => p?.type === "cart" && !isGuide(p);
+const canSpring = (p?: Part) => isRail(p);
 export const sameStop = (a: RopeStop, b: RopeStop) =>
   a.id === b.id && a.rim === b.rim && a.ox === b.ox && a.oy === b.oy;
 /** what a rod or a spring can hang from, besides a pulley's blocks */
 export const canCarry = (p: Part) =>
   p.type === "anchor" || p.type === "gear" || isBody(p) || isBob(p);
+/** what a spring can hold */
+export const canHold = (p: Part) => canTie(p) || p.type === "gear";
 /** what a rope can be tied to or run over */
 export const canTie = (p: Part) =>
   p.type === "anchor" ||

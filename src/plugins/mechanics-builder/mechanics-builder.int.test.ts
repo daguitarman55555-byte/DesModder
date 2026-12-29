@@ -1,3 +1,4 @@
+import { addPart, emptyMachine } from "./model";
 import { testWithPage, type Driver } from "../../tests/puppeteer-utils";
 import type { Calc as CalcType } from "#globals";
 import type MechanicsBuilder from ".";
@@ -99,6 +100,38 @@ const shot = async (driver: Driver, name: string) =>
   await driver.page.screenshot({
     path: `${SHOTS}-${name}.png` as `${string}.png`,
   });
+
+function onSprings() {
+  const m = emptyMachine();
+  const gear = addPart(m, "gear", { props: { x: 0, y: 3, r: 0.6 } });
+  const cart = addPart(
+    m,
+    "cart",
+    { props: { free: 1, mw: 0.2 } },
+    { x: 0.5, y: 1.4, th: 0.3, wa: 0, wb: 0 }
+  );
+  const block = addPart(
+    m,
+    "slider",
+    { props: { m: 1.5 } },
+    { x: -1, y: 0.8, th: -0.4 }
+  );
+  addPart(m, "spring", {
+    path: [
+      { id: gear.id, ox: 0.3, oy: 0 },
+      { id: cart.id, ox: 0.4, oy: 0.1 },
+    ],
+    props: { k: 40, c: 1.5, s: 1 },
+  });
+  addPart(m, "spring", {
+    path: [
+      { id: cart.id, ox: -0.4, oy: 0 },
+      { id: block.id, ox: 0.1, oy: 0.1 },
+    ],
+    props: { k: 25, s: 0.8 },
+  });
+  return m;
+}
 
 describe("Mechanics Builder in Desmos", () => {
   builderTest("an example opens, runs and is drawn in time", async (driver) => {
@@ -280,21 +313,21 @@ describe("Mechanics Builder in Desmos", () => {
     const X = box.x + box.w * 0.25;
     const Y = box.y + box.h * 0.3;
 
-    // a pulley brings its rope, its blocks and a ground; the left block pulled down lifts the other
+    // a pulley brings its rope and its blocks, and nothing else; the left block pulled down lifts the other
     await take(driver, "Pulley and blocks");
     await click(X, Y);
-    expect((await look()).types).toEqual(["ground", "pulley"]);
-    const left = await at("p2:a");
-    const right = await at("p2:b");
+    expect((await look()).types).toEqual(["pulley"]);
+    const left = await at("p1:a");
+    const right = await at("p1:b");
     await drag(left.x, left.y, 0, 20);
-    expect((await at("p2:a")).y - left.y).toBeCloseTo(20, 0);
-    expect((await at("p2:b")).y - right.y).toBeCloseTo(-20, 0);
+    expect((await at("p1:a")).y - left.y).toBeCloseTo(20, 0);
+    expect((await at("p1:b")).y - right.y).toBeCloseTo(-20, 0);
     // a rod hangs from its block
     await take(driver, "Rod and bob");
-    const block = await at("p2:b");
+    const block = await at("p1:b");
     await click(block.x, block.y);
     await click(block.x + 40, block.y + 50);
-    expect((await look()).types).toEqual(["ground", "pulley", "rod"]);
+    expect((await look()).types).toEqual(["pulley", "rod"]);
     await shot(driver, "pulley-by-hand");
 
     // a rope over two guide pulleys, with a ball on each end
@@ -381,7 +414,7 @@ describe("Mechanics Builder in Desmos", () => {
         })
       );
     for (const [part, file] of [
-      ["Pivot", ""],
+      ["Pivot", "pivot"],
       ["Rod and bob", "rod"],
       ["Spring and bob", "elastic"],
       ["Cart", "cart"],
@@ -482,10 +515,109 @@ describe("Mechanics Builder in Desmos", () => {
     }
   );
 
+  builderTest(
+    "ground is drawn by hand, and a cart comes with none of it",
+    async (driver) => {
+      const { page } = driver;
+      const { mouse } = page;
+      const box = await page.evaluate(() => {
+        const r = document
+          .querySelector("canvas.dcg-graph-inner")!
+          .getBoundingClientRect();
+        return { x: r.left, y: r.top, w: r.width, h: r.height };
+      });
+      const [X, Y] = [box.x + 20, box.y + box.h * 0.45];
+      const state = async () =>
+        await driver.evaluate(() => {
+          const s = (
+            DSM.enabledPlugins["mechanics-builder"] as MechanicsBuilder
+          ).session;
+          return {
+            types: s.machine.parts.map((p) => p.type),
+            lines: s.machine.parts.map((p) => p.line?.length ?? 0),
+            chosen: s.chosen,
+            trails: s.machine.trails,
+            told: s.told,
+          };
+        });
+      await take(driver, "Cart");
+      await mouse.click(X + 150, Y - 60);
+      expect((await state()).types).toEqual(["cart"]);
+      // it falls, for there is nothing under it
+      const from = await onPage(driver, 0);
+      await press(driver, "Play");
+      await wait(500);
+      await press(driver, "Pause");
+      expect((await onPage(driver, 0)).y).toBeGreaterThan(from.y + 10);
+      await press(driver, "Reset");
+      // a hill and a valley, drawn
+      await take(driver, "Ground", "Draw its shape");
+      await mouse.move(X, Y);
+      await mouse.down();
+      for (let i = 0; i <= 60; i++)
+        await mouse.move(X + 6 * i, Y + 70 * Math.sin(i / 14) + 0.7 * i);
+      await mouse.up();
+      const drawn = await state();
+      expect(drawn.types).toEqual(["cart", "ground"]);
+      expect(drawn.lines[1]).toBeGreaterThan(3);
+      // each has a trail of its own, and one that stays
+      const label = async (text: string) =>
+        await page.evaluate((t) => {
+          const l = [
+            ...document.querySelectorAll<HTMLElement>(".dsm-mechanics-check"),
+          ].find((x) => x.textContent === t);
+          if (!l) throw new Error(`no ${t}`);
+          l.querySelector("input")!.click();
+        }, text);
+      await mouse.click(from.x, from.y);
+      expect((await state()).chosen).toBe("p1");
+      await label("Leaves a trail");
+      await label("Trail never disappears");
+      expect((await state()).trails).toEqual({ p1: -1 });
+      await take(driver, "Ball", "Heavy ball");
+      await mouse.click(X + 60, Y - 90);
+      await label("Leaves a trail");
+      await take(driver, "Sliding block", "Loose block");
+      await mouse.click(X + 260, Y - 150);
+      await press(driver, "Play");
+      await wait(1500);
+      await shot(driver, "drawn-ground");
+      await press(driver, "Pause");
+      // a cart, a ball and a block fell on it: nothing is won or lost that is not in the books
+      const off = await driver.evaluate(
+        () =>
+          (DSM.enabledPlugins["mechanics-builder"] as MechanicsBuilder).session
+            .sim.balance
+      );
+      expect(Math.abs(off)).toBeLessThan(0.05);
+      await press(driver, "Reset");
+      // one way for ever, and a spring from the cart to nothing but a place
+      await take(driver, "Ground", "For ever one way");
+      await mouse.click(X + 40, Y + 190);
+      await mouse.click(X + 140, Y + 192);
+      await take(driver, "Spring");
+      await mouse.click(from.x, from.y);
+      await mouse.click(from.x + 20, from.y - 120);
+      const all = await state();
+      expect(all.types.slice(-3)).toEqual(["ground", "anchor", "spring"]);
+      await mouse.click(X + 300, Y + 190);
+      await shot(driver, "ground-one-way");
+      expect((await state()).chosen).not.toBeNull();
+    }
+  );
+
   builderTest("a pulley and gears run as plain rows", async (driver) => {
     await press(driver, "Show");
-    for (const name of ["Atwood machine", "Gear train", "turned"]) {
-      await open(driver, name === "turned" ? "Gear train" : name);
+    for (const name of ["Atwood machine", "Gear train", "turned", "springs"]) {
+      const own = name === "turned" || name === "springs";
+      await open(driver, own ? "Gear train" : name);
+      if (name === "springs")
+        // a cart and a block that are on nothing, held to a gear and to each other
+        await driver.page.evaluate((m) => {
+          (
+            DSM.enabledPlugins["mechanics-builder"] as MechanicsBuilder
+          ).session.open(m);
+        }, onSprings());
       if (name === "turned")
         // the other gear first: the rod then hangs from one that is turned by it, with a dry hinge
         await driver.evaluate(() => {
@@ -512,8 +644,9 @@ describe("Mechanics Builder in Desmos", () => {
         const read = async (latex: string) => {
           const h = Calc.HelperExpression({ latex });
           return await new Promise<number>((resolve) => {
+            let tries = 0;
             const poll = () =>
-              Number.isFinite(h.numericValue)
+              Number.isFinite(h.numericValue) || ++tries > 100
                 ? resolve(h.numericValue)
                 : setTimeout(poll, 20);
             setTimeout(poll, 60);
@@ -521,27 +654,38 @@ describe("Mechanics Builder in Desmos", () => {
         };
         for (let i = 0; i < 100; i++)
           Calc.controller.dispatch({ type: "action-single-step", id: last.id });
-        await new Promise((resolve) => setTimeout(resolve, 400));
-        const t = await read("t_{ime}");
+        // the steps are done one by one, and this is read only when all of them are
+        const end = 100 * (await read("h_{step}"));
+        let t = 0;
+        for (let k = 0; k < 60 && !(Math.abs(t - end) < 1e-9); k++) {
+          await new Promise((resolve) => setTimeout(resolve, 150));
+          t = await read("t_{ime}");
+        }
         const rows: number[] = [];
+        // the rows write φ as Desmos types it
         for (const c of s.sim.sys.coords)
-          rows.push(await read((c.q as any).latex ?? c.q));
+          rows.push(await read(c.q.replace("\\varphi", "\\phi")));
         s.reset();
-        s.sim.advance(t);
-        return { wrong, t, rows, mine: [...s.sim.q] };
+        // one call goes no further than there is time for in a picture
+        for (let k = 0; k < 500 && s.sim.t < t - 1e-12; k++)
+          s.sim.advance(Math.min(1 / 60, t - s.sim.t));
+        return { wrong, t, end, rows, mine: [...s.sim.q] };
       });
       expect(told.wrong).toEqual([]);
       expect(told.t).toBeGreaterThan(0.05);
-      told.rows.forEach((x, i) => {
-        expect(Math.abs(x - told.mine[i])).toBeLessThan(1e-4);
-      });
+      expect(told.t).toBeCloseTo(told.end, 9);
+      // which of them is off, where one is
+      const off = told.rows.flatMap((x, i) =>
+        Math.abs(x - told.mine[i]) < 1e-4 ? [] : [[name, i, x, told.mine[i]]]
+      );
+      expect(off).toEqual([]);
       await shot(
         driver,
         name.startsWith("A")
           ? "atwood-rows"
           : name.startsWith("G")
             ? "gears-rows"
-            : "gears-turned-rows"
+            : `${name === "turned" ? "gears-turned" : name}-rows`
       );
       await driver.setBlank();
     }

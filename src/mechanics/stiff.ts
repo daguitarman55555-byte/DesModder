@@ -33,7 +33,7 @@ function tighten(P: Program, q: Float64Array, w: Float64Array) {
     P.ropes(q, w).forEach(({ length }, i) => {
       const r = ropes[i];
       const { L0, EA } = r;
-      if (!(length > 0) || length > L0 + 1e-5) return;
+      if (r.k !== undefined || !(length > 0) || length > L0 + 1e-5) return;
       r.L0 = length * (1 - 1e-5) - 1e-5;
       if (!(r.L0 > 0)) r.L0 = L0;
       else r.EA = (EA * r.L0) / L0;

@@ -991,10 +991,12 @@ export function program(sys: System): Program {
         return s;
       });
       const L0 = A.c(r.R.L0);
-      const k = A.div(A.c(r.R.EA), L0);
+      // a spring pushes as well, and has a stiffness of its own
+      const spring = r.R.k !== undefined;
+      const k = spring ? A.c(r.R.k!) : A.div(A.c(r.R.EA), L0);
       const e = A.sub(L, L0);
       let T = A.c(0);
-      if (A.n(e) > 0) {
+      if (spring || A.n(e) > 0) {
         U = A.add(U, A.mul(A.c(0.5), A.mul(k, A.mul(e, e))));
         T = A.mul(k, e);
         if (w && r.R.c) {
@@ -1005,7 +1007,7 @@ export function program(sys: System): Program {
           const el = T;
           T = A.add(T, A.mul(A.c(r.R.c), Ld));
           // a rope does not push: one that shortens fast only stops pulling
-          if (A.n(T) < 0) T = A.c(0);
+          if (!spring && A.n(T) < 0) T = A.c(0);
           Dr = A.add(Dr, A.mul(A.c(0.5), A.mul(A.sub(T, el), Ld)));
         }
         if (g)
@@ -1096,25 +1098,34 @@ export function program(sys: System): Program {
   };
   /** what contactTerms notes for a pair that is far apart */
   const apart = (s: ContactSpec) => {
-    s.armed = true;
+    // which side of an arc a box is on is only seen when it comes to face it
+    s.armed = s.sector ? undefined : true;
+    s.sunk = 0;
     s.hit = null;
   };
   // the bars and coils among them, and how long each is
-  const longs = touch.filter((s) => s.long);
+  // and the blocks over a round piece of ground, and how far each is turned
+  const longs = touch.filter((s) => s.long ?? s.sector);
   const longOut = new Float64Array(longs.length || 1);
   const longFn = compileMany(
     sys,
-    longs.map((s) => s.long!),
+    longs.map((s) => s.long ?? s.sector!.turn),
     "q,w,p,out",
     (i) => `out[${i}]`
   );
   const measure = (q: Float64Array) => {
     if (!longs.length) return;
     longFn(q, q, p, longOut);
-    longs.forEach((s, i) => (s.span = longOut[i]));
+    longs.forEach((s, i) => {
+      if (s.long) s.span = longOut[i];
+      else s.tilt = longOut[i];
+    });
   };
-  const gap = (i: number) =>
-    gapOf(touch[i], touchOut[places[i]], touchOut[places[i] + 1]);
+  const gap = (i: number, tilt = touch[i].tilt) =>
+    gapOf(touch[i], touchOut[places[i]], touchOut[places[i] + 1], tilt);
+  /** the same at the end of the step, for those over a round piece of ground */
+  const sectors = touch.flatMap((s, i) => (s.sector ? [i] : []));
+  const tilts = new Float64Array(touch.length);
   const gaps = new Float64Array(touch.length);
   const wasAt = new Float64Array(2 * touch.length);
   /** the pairs that can come near within the step that is being made; null: any instant */
@@ -1143,6 +1154,8 @@ export function program(sys: System): Program {
   // Everything real that rolls gives a little: a thousandth of its weight holds it back, which stops
   // what goes slower than a millimetre a second, or gains no more than that in a quarter of one.
   const REST = 1e-3;
+  // What stands on a slope creeps by up to μg/2000 against its friction (rub in contact.ts)
+  const CREEP = 5e-3;
   const calm = {
     /** which body, or bodies that hang together, each coordinate is of */
     of: [] as number[],
@@ -1151,6 +1164,8 @@ export function program(sys: System): Program {
     /** the one body a contact is of; -1 where two that move meet */
     one: [] as number[],
     time: new Map<number, number>(),
+    /** the bodies that stand and do not roll */
+    flat: new Set<number>(),
     /** the last of its motion, in J, that went when it was laid to rest */
     lost: 0,
     /** those asleep, with what pulled at them when they went */
@@ -1182,6 +1197,9 @@ export function program(sys: System): Program {
     for (const s of winches)
       sys.coords.forEach((c, i) => c.part === s.part && never.add(top(i)));
     for (const b of new Set(calm.one))
+      if (touch.every((s, i) => calm.one[i] !== b || (s.flat && s.mu > 0)))
+        calm.flat.add(b);
+    for (const b of new Set(calm.one))
       if (b >= 0 && !never.has(b))
         calm.can.set(
           b,
@@ -1203,7 +1221,6 @@ export function program(sys: System): Program {
     if (!calm.ready) calmly();
     if (touch.length < 4 && !calm.can.size) return;
     let look = false;
-    measure(q);
     let top = 0;
     let moved = false;
     for (let i = 0; i < n; i++) {
@@ -1211,6 +1228,11 @@ export function program(sys: System): Program {
       if (scan.q[i] !== q[i]) moved = true;
       ahead[i] = q[i] + h * w[i];
     }
+    if (sectors.length) {
+      measure(ahead);
+      for (const i of sectors) tilts[i] = touch[i].tilt!;
+    }
+    measure(q);
     if (moved || !(h <= scan.left) || top > 2 * scan.w + 0.1) {
       look = true;
       scan.left = 8 * h;
@@ -1226,7 +1248,20 @@ export function program(sys: System): Program {
       for (let i = 0; i < touch.length; i++) {
         const x = touchOut[places[i]] - wasAt[2 * i];
         const y = touchOut[places[i] + 1] - wasAt[2 * i + 1];
-        far = Math.max(far, x * x + y * y);
+        if (!touch[i].sector) far = Math.max(far, x * x + y * y);
+      }
+      // seen from a block that turns, the middle of an arc many metres wide goes round fast: how far
+      // it goes on the page counts, and how far the block's own corners do
+      for (const i of sectors) {
+        const { tilt, box } = touch[i];
+        const [c, s] = [Math.cos(tilt!), Math.sin(tilt!)];
+        const [c2, s2] = [Math.cos(tilts[i]), Math.sin(tilts[i])];
+        const [x, y] = [wasAt[2 * i], wasAt[2 * i + 1]];
+        const [x2, y2] = [touchOut[places[i]], touchOut[places[i] + 1]];
+        const d =
+          Math.hypot(c2 * x2 - s2 * y2 - c * x + s * y, s2 * x2 + c2 * y2 - s * x - c * y) + // prettier-ignore
+          Math.abs(tilts[i] - tilt!) * Math.hypot(...box!);
+        far = Math.max(far, d * d);
       }
       const reach = 2 * NEAR + 8 * 4 * Math.sqrt(far);
       scan.ids = [];
@@ -1261,7 +1296,8 @@ export function program(sys: System): Program {
       fill(i, q);
       gaps[i] = gap(i);
       fill(i, ahead);
-      if (gaps[i] > NEAR + 4 * Math.abs(gap(i) - gaps[i])) apart(touch[i]);
+      const then = touch[i].sector ? gap(i, tilts[i]) : gap(i);
+      if (gaps[i] > NEAR + 4 * Math.abs(then - gaps[i])) apart(touch[i]);
       else {
         take(now, i);
         if (calm.one[i] >= 0) on.add(calm.one[i]);
@@ -1281,7 +1317,8 @@ export function program(sys: System): Program {
       // (a turn, by the rim of something ten centimetres in size)
       for (const i of mine)
         fast = Math.max(fast, Math.abs(w[i]) * (sys.coords[i].angle ? 0.1 : 1));
-      if (!on.has(b) || met.has(b) || fast > REST) {
+      const slow = calm.flat.has(b) ? CREEP : REST;
+      if (!on.has(b) || met.has(b) || fast > slow) {
         calm.time.set(b, 0);
         continue;
       }
