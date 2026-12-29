@@ -34,6 +34,7 @@ await page.goto(origin);
 await page.evaluate(
   async (tweak) => {
     const { Water3D } = await import("/solver.js");
+    window.solidOf = (await import("/equation.js")).solidOf;
     const adapter = await navigator.gpu.requestAdapter({
       powerPreference: "high-performance",
     });
@@ -243,6 +244,52 @@ const jobs = {
       };
     }, H);
   },
+  // A ball set moving in water at rest gives it a quarter of rho V U^2, and a
+  // little more in a tank. As the ball, and as an equation; two cell sizes.
+  async mass() {
+    return page.evaluate(async (h0) => {
+      const rows = [];
+      const [r, U, T, c] = [0.08, 0.5, 0.04, 0.3125];
+      for (const equation of [false, true])
+        for (const finer of [1, 1.4]) {
+          const h = h0 / finer;
+          const n = Math.round(40 * finer);
+          const w = await make({
+            size: [n, n, n],
+            cell: h,
+            fill: (x, y, z) => Math.hypot(x - c, y - c, z - c) > r,
+            solid: equation
+              ? solidOf(
+                  `(x - ${c} - ${U / (2 * T)}t^2)^2 + (y - ${c})^2 + (z - ${c})^2 = ${(r * r).toFixed(6)}`
+                )
+              : undefined,
+          });
+          w.gravity = 0;
+          for (let k = 1; k <= Math.round(T / w.dt); k++) {
+            const t = k * w.dt;
+            if (!equation) {
+              w.ball = [c + (U * t * t) / (2 * T), c, c, r];
+              w.drift = [(U * t) / T, 0, 0];
+            }
+            w.device.queue.submit([w.step(1).finish()]);
+          }
+          const p = await w.read(1);
+          let e = 0;
+          for (let i = 0; i < w.count; i++)
+            e +=
+              (p[20 * i + 4] ** 2 + p[20 * i + 5] ** 2 + p[20 * i + 6] ** 2) /
+              2;
+          const volume = (4 / 3) * Math.PI * r ** 3;
+          rows.push({
+            as: equation ? "equation" : "ball",
+            "cell mm": +(1000 * h).toFixed(1),
+            share: +((e * h ** 3) / 8 / (0.25 * volume * U * U)).toFixed(3),
+          });
+          w.destroy();
+        }
+      return rows;
+    }, H);
+  },
   // A ball stirred through it for 20 s: nothing lost, nothing inside it.
   async ball() {
     return page.evaluate(async (h) => {
@@ -284,17 +331,95 @@ const jobs = {
       return rows;
     }, H);
   },
+  // Still water over solids that lie still: it should not move.
+  async still() {
+    return page.evaluate(async (h) => {
+      const rows = [];
+      for (const text of [
+        "z = 0.12",
+        "z = 0.05 + 0.4x",
+        "z = 0.1 + 0.05 sin(9x) cos(9y)",
+        "(x - 0.5)^2 + (y - 0.25)^2 + (z - 0.12)^2 = 0.01",
+      ]) {
+        const w = await make({
+          size: [64, 40, 32],
+          cell: h,
+          fill: (x, y) => y < 16.5 * h,
+          solid: solidOf(text),
+        });
+        await advance(w, 1440);
+        const p = await w.read(1);
+        const speeds = [];
+        let inside = 0;
+        for (let i = 0; i < w.count; i++) {
+          const o = 20 * i;
+          speeds.push(Math.hypot(p[o + 4], p[o + 5], p[o + 6]));
+          inside += w.solid.at(p[o], p[o + 1], p[o + 2], w.time) < -0.1 * h;
+        }
+        speeds.sort((a, b) => a - b);
+        rows.push({
+          text,
+          "typical cm/s": +(100 * speeds[w.count >> 1]).toFixed(2),
+          "1% cm/s": +(100 * speeds[Math.floor(0.99 * w.count)]).toFixed(2),
+          inside,
+          full: (await look(w)).full,
+        });
+        w.destroy();
+      }
+      return rows;
+    }, H);
+  },
+  // Floors on the move, 8 s: nothing in them, nothing lost, none thrown.
+  async floor() {
+    return page.evaluate(async (h) => {
+      const rows = [];
+      for (const text of [
+        "z = 0.1 + 0.05 sin(9x - 5t)",
+        "z = 0.1 + 0.05 sin(9x) cos(9y) cos(4t)",
+        "z = 0.12 + 0.05 sin(3t)",
+      ]) {
+        const w = await make({
+          size: [64, 40, 32],
+          cell: h,
+          fill: (x, y) => y < 18.5 * h,
+          solid: solidOf(text),
+        });
+        const took = [];
+        let inside = 0;
+        let fastest = 0;
+        for (let k = 0; k < 8; k++) {
+          for (let n = 0; n < 240; n++)
+            w.device.queue.submit([w.step(1).finish()]);
+          await w.device.queue.onSubmittedWorkDone();
+          const p = await w.read(1);
+          for (let i = 0; i < w.count; i++) {
+            const o = 20 * i;
+            inside += w.solid.at(p[o], p[o + 1], p[o + 2], w.time) < -0.1 * h;
+          }
+          const seen = await look(w);
+          ({ fastest } = seen.fastest > fastest ? seen : { fastest });
+          took.push(seen.full);
+        }
+        rows.push({ text, inside, fastest, full: took.join(" ") });
+        w.destroy();
+      }
+      return rows;
+    }, H);
+  },
   async cost() {
     return page.evaluate(async () => {
       const rows = [];
-      for (const [size, h] of [
+      for (const [size, h, text] of [
         [[64, 40, 32], 1 / 64],
+        [[64, 40, 32], 1 / 64, "z = 0.1 + 0.05 sin(9x - 4t)"],
         [[96, 60, 48], 1 / 96],
+        [[96, 60, 48], 1 / 96, "z = 0.1 + 0.05 sin(9x - 4t)"],
         [[128, 80, 64], 1 / 128],
       ]) {
         const w = await make({
           size,
           cell: h,
+          solid: text && solidOf(text),
           fill: (x, y) => x < 0.4 && y < 0.45,
         });
         const d = w.device;
@@ -325,6 +450,7 @@ const jobs = {
         took.sort((x, y) => x - y);
         rows.push({
           size,
+          text,
           particles: w.count,
           "ms for 4 steps": [took[3], took[30], took[56]].map(
             (x) => +x.toFixed(2)

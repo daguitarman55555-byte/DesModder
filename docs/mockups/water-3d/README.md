@@ -1,28 +1,50 @@
 # Water in 3D, mock-up
 
-A tank you can turn, with a ball to pull through the water. It is the first
+A tank you can turn, with a ball to pull through the water and any surface
+standing in it, still or moving. It is the first
 step of the 3D version of Fluids: it really simulates, but it is a page of its
 own and not in Desmos yet.
 
 Serve the folder (`npx http-server docs/mockups/water-3d`) and open it in a
 browser with WebGPU (Chrome and Edge have it on Windows and Mac).
 
-| File         | What it holds                                                       |
-| ------------ | ------------------------------------------------------------------- |
-| `solver.js`  | the water: particles and a staggered grid, all on the graphics card |
-| `look.js`    | the picture: refraction, froth, light thrown on the floor           |
-| `index.html` | scenes, the ball, speed, detail, paper                              |
-| `check.mjs`  | the numbers below: `node check.mjs [rest dam slosh ball cost]`      |
+| File          | What it holds                                                                   |
+| ------------- | ------------------------------------------------------------------------------- |
+| `solver.js`   | the water: particles and a staggered grid, all on the graphics card             |
+| `equation.js` | an equation as a solid, for the graphics card and the page                      |
+| `look.js`     | the picture: refraction, froth, light thrown on the floor                       |
+| `index.html`  | scenes, solids, the ball, speed, detail, paper                                  |
+| `check.mjs`   | the numbers below: `node check.mjs [rest dam slosh still floor mass ball cost]` |
+
+## Surfaces in the water
+
+The box takes an equation in x, y, z and t, z up as in Desmos: `z = f(x, y, t)`
+is solid below, a surface such as `x^2 + y^2 + z^2 = 1` inside. Nothing else is
+told to the solver. How far off the surface is, which way it faces and how fast
+it moves come from the equation, to first order, in every cell and every step.
+
+- Faces are open in part, by the area a plane cuts from them.
+- What a moving surface sweeps of a cell, the water has to leave. Its speed is
+  taken once a cell: once a face, a ball written as an equation pushed the
+  water with 0.63 of what it should.
+- Water beside a surface goes along it. Without that the smallest openings let
+  go drops at 11 m/s.
+- The picture draws the water up to the surface, and throws the light on it.
 
 ## How it compares (cells of 1.56 cm)
 
-| Check                                 | Ours                     | Should be      |
-| ------------------------------------- | ------------------------ | -------------- |
-| Period of the first wave in a box     | 1.405 s                  | 1.398 s        |
-| Height lost each half swing           | about 1 %                | under that     |
-| Still water after 10 s, typical speed | 4 mm/s                   | 0              |
-| Dam break, the front's place          | 8 to 22 % ahead          | Martin & Moyce |
-| A ball stirred for 20 s               | nothing lost, none in it | the same       |
+| Check                                  | Ours                     | Should be         |
+| -------------------------------------- | ------------------------ | ----------------- |
+| Period of the first wave in a box      | 1.405 s                  | 1.398 s           |
+| Height lost each half swing            | about 1 %                | under that        |
+| Still water after 10 s, typical speed  | 4 mm/s                   | 0                 |
+| Dam break, the front's place           | 8 to 22 % ahead          | Martin & Moyce    |
+| A ball stirred for 20 s                | nothing lost, none in it | the same          |
+| A ball set moving, over ρVU²/4         | 1.10 to 1.12             | 1, more in a tank |
+| The same ball as an equation           | 1.02 to 1.06             | the same          |
+| Moving floors for 8 s                  | none in them, none lost  | the same          |
+| Still water over a level floor, a ball | 0.2 and 0.4 mm/s         | 0                 |
+| Still water over a slope, a bumpy one  | 14 and 8 mm/s            | 0                 |
 
 The dam break's front runs ahead by about the same time throughout, as the 2D
 bench's does by 8 %: the experiment's gate took time to open and its floor
@@ -52,6 +74,6 @@ Where the card cannot keep up the water slows down; pictures never queue.
 
 ## Not built
 
-In Desmos's own 3D view, with its camera; the graph's surfaces as solids; the
+In Desmos's own 3D view, with its camera; the
 air (wind tunnel and stirred box) in 3D; a way without WebGPU; surface
-tension; a ball that floats.
+tension; a ball that floats. Still water creeps where its edge lies on a slope.

@@ -2,6 +2,8 @@
 // bent at the surface, tinted by the water it crosses, and bent again on the
 // way out. The light on the floor is thrown there ray by ray as well.
 
+import { SURFACE } from "./equation.js";
+
 const FIELD = /* wgsl */ `
 @group(0) @binding(0) var<storage, read> fine: array<i32>;
 @group(0) @binding(1) var source: texture_3d<f32>;
@@ -25,13 +27,17 @@ override AXIS: i32 = 0;
   textureStore(to, c, v);
 }`;
 
-const SCENE = /* wgsl */ `
+const SCENE = (solid) => /* wgsl */ `
 struct V {
   eye: vec4<f32>, right: vec4<f32>, up: vec4<f32>, ahead: vec4<f32>, // w: aspect, zoom, pixel, dark
   room: vec4<f32>, // the tank's size, and a cell
   ball: vec4<f32>,
-  sun: vec4<f32>,
+  sun: vec4<f32>, // w: the time
 };
+${SURFACE(solid)}
+const GRAPH = ${Boolean(solid)};     // a graph stands in the water
+const FLOOR = ${Boolean(solid?.graph)}; // and is a floor
+fn inRock(p: vec3<f32>) -> bool { return GRAPH && level(p, v.sun.w) < 0.0; }
 @group(0) @binding(0) var<uniform> v: V;
 @group(0) @binding(1) var field: texture_3d<f32>;
 @group(0) @binding(2) var soft: sampler;
@@ -52,7 +58,27 @@ fn meet(o: vec3<f32>, d: vec3<f32>) -> f32 { // the ball
   return select(1e9, t, t > 1e-4);
 }`;
 
-const LIGHT = /* wgsl */ `${SCENE}
+// Beside a solid the blur takes water for less than it is. Here it is given
+// back, and carried on a little into the solid, so the two meet flush.
+const MEND = (solid) => /* wgsl */ `${SCENE(solid)}
+@group(0) @binding(3) var mended: texture_storage_3d<rgba16float, write>;
+@compute @workgroup_size(4, 4, 4) fn mend(@builtin(global_invocation_id) g: vec3<u32>) {
+  let s = textureDimensions(mended);
+  if (any(g >= s)) { return; }
+  let h = v.room.w;
+  let p = (vec3<f32>(g) + 0.5) * 0.5 * h;
+  var near = surface(p, v.sun.w);
+  if (v.ball.w > 0.0) {
+    let q = p - v.ball.xyz;
+    let r = max(length(q), 1e-6);
+    if (r - v.ball.w < near.w) { near = vec4<f32>(q / r, r - v.ball.w); }
+  }
+  let off = max(near.w, 0.8 * h);
+  let seen = textureSampleLevel(field, soft, (p + (off - near.w) * near.xyz) / v.room.xyz, 0.0);
+  textureStore(mended, g, seen / (0.5 + 0.5 * tanh(1.1 * off / h)));
+}`;
+
+const LIGHT = (solid) => /* wgsl */ `${SCENE(solid)}
 @group(0) @binding(3) var<storage, read_write> hits: array<atomic<i32>>;
 @group(0) @binding(4) var floor_: texture_storage_2d<rgba16float, write>;
 @compute @workgroup_size(64) fn clear(@builtin(global_invocation_id) g: vec3<u32>) {
@@ -87,6 +113,7 @@ const LIGHT = /* wgsl */ `${SCENE}
   }
   while (t < far) {
     t += step;
+    if (inRock(p + d * t)) { p += d * t; d = vec3<f32>(0.0); break; }
     if (wet(p + d * t).x > 0.5) {
       var lo = t - step; var hi = t;
       for (var k = 0; k < 5; k++) { let m = 0.5 * (lo + hi); if (wet(p + d * m).x > 0.5) { hi = m; } else { lo = m; } }
@@ -95,6 +122,17 @@ const LIGHT = /* wgsl */ `${SCENE}
       strength = 0.97 * (1.0 - 0.6 * clamp(wet(p).y * 3.0, 0.0, 1.0));
       if (dot(d, d) < 0.5 || meet(p, d) < 1e8) { return; }
       break;
+    }
+  }
+  if (GRAPH) {
+    // Down to the graph. A floor is lit where the ray lands, all else shades.
+    for (var k = 0; k < 400 && d.y < -0.05 && p.y > 0.0; k++) {
+      if (inRock(vec3<f32>(v.room.x - abs(v.room.x - abs(p.x)), p.y, v.room.z - abs(v.room.z - abs(p.z))))) { d = vec3<f32>(0.0); break; }
+      p += d * step;
+    }
+    if (d.y == 0.0) {
+      if (!FLOOR) { return; }
+      d = vec3<f32>(0.0, -1.0, 0.0);
     }
   }
   if (d.y > -0.05) { return; }
@@ -125,7 +163,7 @@ const LIGHT = /* wgsl */ `${SCENE}
   textureStore(floor_, c, vec4<f32>(sum / all_ / 1024.0 / 9.0, 0.0, 0.0, 1.0));
 }`;
 
-const VIEW = /* wgsl */ `${SCENE}
+const VIEW = (solid) => /* wgsl */ `${SCENE(solid)}
 @group(0) @binding(3) var lit: texture_2d<f32>;
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
   return vec4<f32>(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0);
@@ -174,6 +212,21 @@ fn metal(p: vec3<f32>, d: vec3<f32>, under: bool) -> vec3<f32> {
   c += 0.10 * sky(r) * (0.3 + 0.7 * pow(1.0 + dot(n, d), 3.0));
   return c + select(0.7, 0.25, under) * shine;
 }
+// The graph: its colour, the lines of its paper drawn on it, and the light.
+const ROCK = vec3<f32>(0.70, 0.55, 0.95);
+fn rock(p: vec3<f32>, d: vec3<f32>, far: f32) -> vec3<f32> {
+  let n = surface(p, v.sun.w).xyz;
+  let l = -normalize(v.sun.xyz);
+  let wide = far * v.up.w * v.right.w / max(abs(dot(n, d)), 0.2) + 1e-5;
+  let q = abs(fract(p * 10.0 - 0.5) - 0.5) / 10.0 / max(sqrt(1.0 - n * n), vec3<f32>(0.05));
+  let least = min(q.x, min(q.z, select(q.y, 1.0, FLOOR)));
+  let line = clamp(0.02 / wide - 0.15, 0.0, 1.0) * (1.0 - smoothstep(0.4 * wide, 1.4 * wide, least));
+  var light = 0.95;
+  if (FLOOR) { light = min(textureSampleLevel(lit, soft, p.xz / v.room.xz, 0.0).x, 3.0); }
+  let base = mix(ROCK, ROCK * 0.45, 0.75 * line);
+  let bright = 0.34 + 0.10 * n.y + 0.62 * light * max(dot(n, l), 0.0);
+  return base * bright * mix(1.0, 0.85, v.ahead.w);
+}
 fn fresnel(c: f32) -> f32 { return 0.02 + 0.98 * pow(1.0 - clamp(c, 0.0, 1.0), 5.0); }
 fn edge(p: vec3<f32>, wide: f32) -> f32 {
   // Near two walls at once: an edge of the tank.
@@ -208,6 +261,11 @@ fn leave(o: vec3<f32>, d: vec3<f32>) -> f32 {
   let front = 0.75 * edge(o, wide);
   seen += front * frame; clear_ *= 1.0 - front;
   let ds = 0.5 * v.room.w;
+  // The graph cut by the glass.
+  if (inRock(o)) {
+    let rim = 1.0 - smoothstep(0.0, 2.0 * wide, -surface(o, v.sun.w).w);
+    return vec4<f32>(seen + clear_ * ROCK * mix(0.50, 0.85, rim) * mix(1.0, 0.8, v.ahead.w), 1.0);
+  }
   var inside = wet(o).x > 0.5;
   if (inside) { // through the glass, straight into water
     let n = -vec3<f32>(vec3<bool>(near == lo.x, near == lo.y, near == lo.z)) * sign(d);
@@ -218,17 +276,24 @@ fn leave(o: vec3<f32>, d: vec3<f32>) -> f32 {
   }
   let drink = vec3<f32>(2.6, 0.62, 0.36);
   let glow = mix(vec3<f32>(0.10, 0.42, 0.52), vec3<f32>(0.02, 0.15, 0.21), v.ahead.w);
-  var budget = 340;
+  var budget = 420;
   for (var turn = 0; turn < 7; turn++) {
     let out = leave(o, d);
     let ball = meet(o, d);
     let end = min(out, ball);
     var t = 0.0;
     var crossed = false;
+    var struck = false;
     var froth = 0.0;
     while (t < end && budget > 0) {
       budget--;
       let next = min(t + ds, end);
+      if (inRock(o + d * next)) {
+        var x = t; var y = next;
+        for (var k = 0; k < 7; k++) { let m = 0.5 * (x + y); if (inRock(o + d * m)) { y = m; } else { x = m; } }
+        if (inside) { froth += wet(o + d * x).y * (x - t); }
+        t = x; struck = true; break;
+      }
       let w = wet(o + d * next);
       if (inside) { froth += w.y * (next - t); }
       if ((w.x > 0.5) != inside) {
@@ -249,6 +314,7 @@ fn leave(o: vec3<f32>, d: vec3<f32>) -> f32 {
     }
     far += t;
     o += d * t;
+    if (struck) { seen += clear_ * rock(o, d, far); break; }
     if (!crossed || max(clear_.x, max(clear_.y, clear_.z)) < 0.01) {
       if (ball <= out) { seen += clear_ * metal(o, d, inside); break; }
       let rim = 0.6 * edge(o, far * px * v.right.w);
@@ -330,7 +396,8 @@ export class WaterLook {
     const blur = [0, 1, 2].map((AXIS) =>
       compute(module, "blur", layout, { AXIS })
     );
-    // Load into b; then b, a, b, a ... twice over each axis ends in b.
+    // Load into b; then b, a, b, a ... twice over each axis ends in b, and a
+    // is what it is mended into.
     this.field = [[compute(module, "load", layout), group(a, b)]];
     for (let k = 0; k < 6; k++)
       this.field.push([blur[k % 3], k % 2 ? group(a, b) : group(b, a)]);
@@ -361,9 +428,36 @@ export class WaterLook {
     ];
     const resources = [
       { binding: 0, resource: { buffer: this.uniform } },
-      { binding: 1, resource: b },
+      { binding: 1, resource: a },
       { binding: 2, resource: sampler },
     ];
+    const { solid } = water;
+    const mendLayout = device.createBindGroupLayout({
+      entries: [
+        ...shared(4),
+        {
+          binding: 3,
+          visibility: 4,
+          storageTexture: { viewDimension: "3d", format: "rgba16float" },
+        },
+      ],
+    });
+    this.field.push([
+      compute(
+        device.createShaderModule({ code: MEND(solid) }),
+        "mend",
+        mendLayout
+      ),
+      device.createBindGroup({
+        layout: mendLayout,
+        entries: [
+          resources[0],
+          { binding: 1, resource: b },
+          resources[2],
+          { binding: 3, resource: a },
+        ],
+      }),
+    ]);
     const lightLayout = device.createBindGroupLayout({
       entries: [
         ...shared(4),
@@ -375,7 +469,7 @@ export class WaterLook {
         },
       ],
     });
-    const light = device.createShaderModule({ code: LIGHT });
+    const light = device.createShaderModule({ code: LIGHT(solid) });
     this.light = ["clear", "throw_", "gather"].map((n) =>
       compute(light, n, lightLayout)
     );
@@ -390,7 +484,7 @@ export class WaterLook {
     const viewLayout = device.createBindGroupLayout({
       entries: [...shared(2), { binding: 3, visibility: 2, texture: {} }],
     });
-    const view = device.createShaderModule({ code: VIEW });
+    const view = device.createShaderModule({ code: VIEW(solid) });
     this.view = device.createRenderPipeline({
       layout: device.createPipelineLayout({ bindGroupLayouts: [viewLayout] }),
       vertex: { module: view, entryPoint: "vs" },
@@ -424,7 +518,7 @@ export class WaterLook {
         water.cell,
         ...water.ball,
         ...sun,
-        0,
+        water.time,
       ])
     );
     water.field(encoder);

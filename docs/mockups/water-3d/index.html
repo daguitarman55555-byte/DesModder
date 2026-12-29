@@ -71,6 +71,19 @@
     border-color: #2d70b3;
     color: #fff;
   }
+  #equation {
+    box-sizing: border-box;
+    width: 100%;
+    margin-top: 6px;
+    padding: 5px 7px;
+    font:
+      13px ui-monospace,
+      monospace;
+    border: 1px solid #bbb;
+    border-radius: 4px;
+    background: transparent;
+    color: inherit;
+  }
   #says {
     font-size: 12px;
     opacity: 0.8;
@@ -82,6 +95,13 @@
 <div id="panel">
   <h1>Water in 3D</h1>
   <div class="row" id="scene"></div>
+  <p>What stands in it</p>
+  <div class="row" id="solid"></div>
+  <input
+    id="equation"
+    spellcheck="false"
+    placeholder="an equation in x, y, z, t"
+  />
   <p>Ball</p>
   <div class="row" id="ball"></div>
   <p>Speed</p>
@@ -93,6 +113,7 @@
   <div id="says"></div>
 </div>
 <script type="module">
+  import { solidOf } from "./equation.js";
   import { Water3D } from "./solver.js";
   import { WaterLook } from "./look.js";
 
@@ -131,9 +152,25 @@
     },
     Still: { fill: (x, y) => y < 0.26 },
   };
+  // Solid below z = f(x, y, t), and inside a surface; the tank is 1 by 0.5.
+  const turned = "((x-0.5)cos(2t)+(y-0.25)sin(2t))^2";
+  const across = "((y-0.25)cos(2t)-(x-0.5)sin(2t))^2";
+  const SOLIDS = {
+    Nothing: "",
+    "Rolling floor": "z = 0.1 + 0.05 sin(9x - 4t)",
+    "Egg box": "z = 0.12 + 0.07 sin(9x) sin(12y) sin(5t)",
+    "Moving hill":
+      "z = 0.03 + 0.26 exp(-45((x-0.5-0.27sin(2.5t))^2 + (y-0.25)^2))",
+    Beach: "z = max(0.55(x-0.42), 0.17exp(-60x^2)(1+sin(5.5t)))",
+    Ring: `(sqrt(${turned}+(z-0.2)^2)-0.13)^2+${across} = 0.0016`,
+    Sponge:
+      "max(sin(20x)cos(20y)+sin(20y)cos(20z)+sin(20z)cos(20x), 6(0.42-x)) = -0.2",
+  };
   const state = {
-    scene: "Dam",
-    ball: "On",
+    scene: "Still",
+    solid: "Rolling floor",
+    equation: SOLIDS["Rolling floor"],
+    ball: "Off",
     speed: "1",
     detail: "Normal",
     paper: "White",
@@ -156,10 +193,19 @@
   let making = 0;
   async function begin() {
     const turn = ++making;
+    let solid;
+    says.dataset.wrong = "";
+    try {
+      solid = state.equation.trim() ? solidOf(state.equation) : undefined;
+    } catch (e) {
+      says.dataset.wrong = says.textContent = e.message + ".";
+      return;
+    }
     const n = CELLS[state.detail];
     const next = await Water3D.create(device, {
       size: ROOM.map((l) => Math.round(l * n)),
       cell: 1 / n,
+      solid,
       dt: n > 100 ? 1 / 480 : 1 / 240,
       sweeps: Math.round((30 * n) / 64),
       fill: (x, y, z) =>
@@ -196,6 +242,16 @@
   };
   const same = (list) => list.map((n) => [n, n]);
   chips("scene", same(Object.keys(SCENES)), begin);
+  const field = document.querySelector("#equation");
+  field.value = state.equation;
+  chips("solid", same(Object.keys(SOLIDS)), () => {
+    field.value = state.equation = SOLIDS[state.solid];
+    begin();
+  });
+  field.onchange = () => {
+    state.equation = field.value;
+    begin();
+  };
   chips("ball", same(["On", "Off"]));
   chips("speed", [
     ["1", "Real"],
@@ -378,7 +434,8 @@
       then = water.time;
       frames = 0;
       since = now;
-      says.textContent = `${water.count.toLocaleString("en")} particles, ${rate.toFixed(0)} pictures a second, ${pace < 0.97 * state.speed ? `slowed to ${pace.toFixed(2)} of real speed` : "in time"}. Drag the ball, or drag beside it to turn the tank.`;
+      if (!says.dataset.wrong)
+        says.textContent = `${water.count.toLocaleString("en")} particles, ${rate.toFixed(0)} pictures a second, ${pace < 0.97 * state.speed ? `slowed to ${pace.toFixed(2)} of real speed` : "in time"}. Drag the ball, or drag beside it to turn the tank.`;
     }
   }
   await begin();

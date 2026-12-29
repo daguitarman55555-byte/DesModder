@@ -10,7 +10,9 @@
 // surface itself, found between two cell centres from how full they are, and
 // not at the nearest cell centre, or still water would show the grid's steps.
 
-const WGSL = /* wgsl */ `
+import { SURFACE } from "./equation.js";
+
+const WGSL = (solid) => /* wgsl */ `
 struct U {
   n: vec3<i32>, count: u32,
   h: f32, dt: f32, g: f32, flip: f32,
@@ -38,7 +40,39 @@ fn shift(a: i32) -> vec3<f32> { return vec3<f32>(0.5) - 0.5 * vec3<f32>(axis(a))
 fn within(c: vec3<i32>) -> bool { return all(c >= vec3<i32>(0)) && all(c < u.n); }
 fn node(c: vec3<i32>, a: i32) -> vec3<i32> { return clamp(c, vec3<i32>(0), u.n - 1 + axis(a)); }
 fn share(f: vec3<f32>, o: vec3<i32>) -> vec3<f32> { return select(1.0 - f, f, o == vec3<i32>(1)); }
-fn gap(x: vec3<f32>) -> f32 { return select(1e3, distance(x, u.ball.xyz) - u.ball.w, u.ball.w > 0.0); }
+${SURFACE(solid)}
+// What is nearest, the ball or the graph, \`ago\` seconds before this step ends.
+fn solid(x: vec3<f32>, ago: f32) -> vec4<f32> {
+  let s = surface(x, u.time - ago);
+  if (u.ball.w <= 0.0) { return s; }
+  let q = x - u.ball.xyz + ago * u.drift.xyz;
+  let r = max(length(q), 1e-6);
+  if (r - u.ball.w > s.w) { return s; }
+  return vec4<f32>(q / r, r - u.ball.w);
+}
+// How fast the solid nearest to here moves. A graph's points only go up and
+// down; of other surfaces only the way out is known.
+fn moves(x: vec3<f32>, s: vec4<f32>) -> vec3<f32> {
+  if (u.ball.w > 0.0 && distance(x, u.ball.xyz) - u.ball.w <= s.w + 1e-6) { return u.drift.xyz; }
+  let rate = (level(x, u.time - u.dt) - level(x, u.time)) / u.dt;
+  ${solid?.graph ? "return vec3<f32>(0.0, rate, 0.0);" : "return clamp(rate * s.w / select(level(x, u.time), 1e-9, abs(level(x, u.time)) < 1e-9), -3.0, 3.0) * s.xyz;"}
+}
+// The open part of a face a plane cuts, with the plane's lean along its sides.
+fn cut(d: f32, one: f32, two: f32) -> f32 {
+  let a = max(max(abs(one), abs(two)), 1e-4);
+  let b = max(min(abs(one), abs(two)), 1e-5);
+  let q = d / u.h;
+  let top = 0.5 * (a + b);
+  if (abs(q) >= top) { return f32(q > 0.0); }
+  if (abs(q) <= 0.5 * (a - b)) { return 0.5 + q / a; }
+  let tail = (top - abs(q)) * (top - abs(q)) / (2.0 * a * b);
+  return select(tail, 1.0 - tail, q > 0.0);
+}
+// The part a cell's particles can come from: they count from a cell away.
+fn within1(s: vec4<f32>) -> f32 {
+  let q = clamp(s.w / u.h, -1.0, 1.0);
+  return select(1.0 - 0.5 * (1.0 - q) * (1.0 - q), 0.5 * (1.0 + q) * (1.0 + q), q < 0.0);
+}
 
 @compute @workgroup_size(256) fn wipe(@builtin(global_invocation_id) g: vec3<u32>) {
   let i = g.x + g.y * 65535u * 256u;
@@ -90,21 +124,51 @@ fn gap(x: vec3<f32>) -> f32 { return select(1e3, distance(x, u.ball.xyz) - u.bal
     let w = f32(atomicLoad(&acc[7u * i + 3u + u32(a)]));
     if (w > 0.0) { v[a] = f32(atomicLoad(&acc[7u * i + u32(a)])) / w; known |= 1u << u32(2 * a); }
     if (c[a] > 0 && c[a] < u.n[a]) {
-      open[a] = clamp(0.5 + gap((vec3<f32>(c) + shift(a)) * u.h) / u.h, 0.0, 1.0);
+      let s = solid((vec3<f32>(c) + shift(a)) * u.h, 0.0);
+      open[a] = cut(s.w, s[(a + 1) % 3], s[(a + 2) % 3]);
       if (open[a] < 0.02) { open[a] = 0.0; }
     }
   }
   old[i] = vec4<f32>(v, 0.0);
   v.y -= u.g * u.dt;
-  for (var a = 0; a < 3; a++) { if (c[a] == 0 || c[a] == u.n[a]) { v[a] = 0.0; known |= 1u << u32(2 * a); } }
+  for (var a = 0; a < 3; a++) { if (c[a] == 0 || c[a] == u.n[a]) { v[a] = 0.0; known |= 1u << u32(2 * a); }
+    // Nothing flows through a shut face; it takes after the water beside it.
+    else if (open[a] == 0.0) { known &= ~(3u << u32(2 * a)); } }
   vel[i] = vec4<f32>(v, f32(known));
   face[i] = vec4<f32>(open, 0.0);
   var full = 0.0;
   if (within(c)) {
-    let room = clamp(0.5 + gap((vec3<f32>(c) + 0.5) * u.h) / u.h, 0.0, 1.0);
-    if (room > 0.0) { full = f32(atomicLoad(&acc[7u * i + 6u])) / (FIX * PER * max(room, 0.25)); }
+    let s = solid((vec3<f32>(c) + 0.5) * u.h, 0.0);
+    if (s.w > -0.9 * u.h) { full = f32(atomicLoad(&acc[7u * i + 6u])) / (FIX * PER * max(within1(s), 0.3)); }
   }
   cell[i] = vec4<f32>(0.0, full, f32(full > 0.5), 0.0);
+}
+
+// The open corner of a cell beside a solid often holds no particle. As air it
+// would have no pressure, and still water would stream into it: it is water
+// where most of its opening is to water.
+@compute @workgroup_size(4, 4, 4) fn corners(@builtin(global_invocation_id) g: vec3<u32>) {
+  let c = vec3<i32>(g);
+  if (!within(c)) { return; }
+  let i = id(c);
+  if (cell[i].z > 0.5 || solid((vec3<f32>(c) + 0.5) * u.h, 0.0).w > 0.0) { return; }
+  var all_ = 0.0;
+  var wet = 0.0;
+  for (var a = 0; a < 3; a++) {
+    for (var s = 0; s < 2; s++) {
+      let w = face[id(c + s * axis(a))][a];
+      if (w <= 0.0) { continue; }
+      all_ += w;
+      wet += w * cell[id(c + (2 * s - 1) * axis(a))].z;
+    }
+  }
+  if (all_ > 0.0 && wet > 0.5 * all_) { cell[i].w = 1.0; }
+}
+@compute @workgroup_size(4, 4, 4) fn fillCorners(@builtin(global_invocation_id) g: vec3<u32>) {
+  let c = vec3<i32>(g);
+  if (!within(c)) { return; }
+  let i = id(c);
+  if (cell[i].w > 0.5) { cell[i] = vec4<f32>(0.0, 1.0, 1.0, 0.0); }
 }
 
 // How far from a water cell to the surface, as a part of the way to the next.
@@ -121,18 +185,26 @@ fn reach(wet: f32, dry: f32) -> f32 { return clamp(min(wet, 1.0) + dry - 0.5, 0.
   var diagonal = 0.0;
   var out = 0.0;
   var surface = false;
+  // The solid's skin in the cell, from what it shuts of the faces: what it
+  // sweeps as it moves, the water has to leave.
+  var skin = vec3<f32>(0.0);
   for (var a = 0; a < 3; a++) {
     let e = axis(a);
     for (var s = 0; s < 2; s++) {
       let f = id(c + s * e);
       let w = face[f][a];
       let away = f32(2 * s - 1);
-      out += away * (w * vel[f][a] + (1.0 - w) * select(0.0, u.drift[a], u.ball.w > 0.0 && c[a] + s > 0 && c[a] + s < u.n[a]));
+      out += away * w * vel[f][a];
+      if (c[a] + s > 0 && c[a] + s < u.n[a]) { skin[a] += away * (1.0 - w); }
       if (w > 0.0) {
         let m = id(c + (2 * s - 1) * e);
         if (cell[m].z > 0.5) { diagonal += w; } else { diagonal += w / reach(cell[i].y, cell[m].y); surface = true; }
       }
     }
+  }
+  if (any(skin != vec3<f32>(0.0))) {
+    let x = (vec3<f32>(c) + 0.5) * u.h;
+    out += dot(skin, moves(x, solid(x, 0.0)));
   }
   cell[i].x = -(u.h / u.dt) * out;
   cell[i].w = u.even * clamp(cell[i].y - 1.0, select(-0.5, 0.0, surface), 0.5);
@@ -174,7 +246,6 @@ override SHADE: i32 = 0;
       if (there && !here) { slope = -pres[m] / reach(cell[m].y, cell[i].y); }
       vel[i][a] -= u.dt / u.h * slope;
     }
-    if (w < 1.0) { vel[i][a] = mix(u.drift[a], vel[i][a], w); }
   }
 }
 
@@ -257,6 +328,30 @@ fn flow(x: vec3<f32>) -> vec3<f32> {
   return v;
 }
 
+// Beside a solid water goes along it: the more shut a face is, the less its
+// water comes or goes by the solid's way out.
+@compute @workgroup_size(4, 4, 4) fn slide(@builtin(global_invocation_id) g: vec3<u32>) {
+  let c = vec3<i32>(g);
+  if (any(c > u.n)) { return; }
+  let i = id(c);
+  for (var a = 0; a < 3; a++) {
+    var v = vel[i][a];
+    let w = face[i][a];
+    if (w < 1.0 && c[a] > 0 && c[a] < u.n[a] && all(c < u.n + axis(a))) {
+      let x = (vec3<f32>(c) + shift(a)) * u.h;
+      let s = solid(x, 0.0);
+      if (s.w > -2.0 * u.h) { v -= (1.0 - w) * dot(flow(x) - moves(x, s), s.xyz) * s[a]; }
+    }
+    atomicStore(&acc[7u * i + 3u + u32(a)], bitcast<i32>(v));
+  }
+}
+@compute @workgroup_size(4, 4, 4) fn slid(@builtin(global_invocation_id) g: vec3<u32>) {
+  let c = vec3<i32>(g);
+  if (any(c > u.n)) { return; }
+  let i = id(c);
+  for (var a = 0; a < 3; a++) { vel[i][a] = bitcast<f32>(atomicLoad(&acc[7u * i + 3u + u32(a)])); }
+}
+
 @compute @workgroup_size(64) fn toParticles(@builtin(global_invocation_id) g: vec3<u32>) {
   if (g.x >= u.count) { return; }
   var q = part[g.x];
@@ -285,14 +380,11 @@ fn flow(x: vec3<f32>) -> vec3<f32> {
   let top = vec3<f32>(u.n) * u.h;
   let edge = 0.02 * u.h;
   var x = q.x.xyz + u.dt * flow(clamp(half_, vec3<f32>(edge), top - edge)) + ease * u.h;
-  if (u.ball.w > 0.0) {
-    let d = x - u.ball.xyz;
-    let r = length(d);
-    if (r < u.ball.w + edge) {
-      let n = d / max(r, 1e-6);
-      x = u.ball.xyz + n * (u.ball.w + edge);
-      v -= min(dot(v - u.drift.xyz, n), 0.0) * n;
-    }
+  for (var k = 0; k < 2; k++) {
+    let s = solid(x, 0.0);
+    if (s.w >= edge) { break; }
+    x += s.xyz * (edge - s.w);
+    v -= min(dot(v - moves(x, s), s.xyz), 0.0) * s.xyz;
   }
   x = clamp(x, vec3<f32>(edge), top - edge);
   // Froth: fast water with air about it. It lasts a second or so.
@@ -337,9 +429,9 @@ export class Water3D {
   /** `size` in cells, `cell` in metres, `fill(x, y, z)` whether water starts there. */
   constructor(
     device,
-    { size, cell, fill, velocity, dt = 1 / 240, sweeps = 30 }
+    { size, cell, fill, velocity, solid, dt = 1 / 240, sweeps = 30 }
   ) {
-    Object.assign(this, { device, size, cell, dt, sweeps });
+    Object.assign(this, { device, size, cell, solid, dt, sweeps });
     this.time = 0;
     this.steps = 0;
     this.gravity = 9.81;
@@ -360,7 +452,12 @@ export class Water3D {
             (c) => (c + 0.5 + 0.35 * (random() - 0.5)) * h * 0.5
           );
           if (
-            !fill((i + 0.5) * h * 0.5, (j + 0.5) * h * 0.5, (k + 0.5) * h * 0.5)
+            !fill(
+              (i + 0.5) * h * 0.5,
+              (j + 0.5) * h * 0.5,
+              (k + 0.5) * h * 0.5
+            ) ||
+            solid?.at(...at) <= 0
           )
             continue;
           list.push(
@@ -409,7 +506,7 @@ export class Water3D {
 
   async build() {
     const { device } = this;
-    const module = device.createShaderModule({ code: WGSL });
+    const module = device.createShaderModule({ code: WGSL(this.solid) });
     const bindGroupLayout = device.createBindGroupLayout({
       entries: this.buffers.map((_, binding) => ({
         binding,
@@ -437,9 +534,13 @@ export class Water3D {
       "wipeFine",
       "toGrid",
       "grid",
+      "corners",
+      "fillCorners",
       "balance",
       "project",
       "shifts",
+      "slide",
+      "slid",
       "toParticles",
       "draw",
     ];
@@ -474,13 +575,13 @@ export class Water3D {
       // The best over-relaxation for a box this size, a little under it.
       this.omega ?? 2 / (1 + Math.sin(Math.PI / Math.max(...this.size))) - 0.06,
       this.even,
-      this.time,
+      this.time + this.dt,
       0,
     ]);
     this.device.queue.writeBuffer(this.uniform, 0, data);
   }
 
-  /** `steps` steps of `dt`; the settings hold for all of them. */
+  /** `steps` steps of `dt`; what stands in the water moves once in all. */
   step(steps = 1, encoder = this.device.createCommandEncoder(), stamps) {
     this.settings();
     const [nx, ny, nz] = this.size;
@@ -499,6 +600,8 @@ export class Water3D {
       run("wipe", Math.ceil((this.nodes * 7) / 256));
       run("toGrid", many);
       run("grid", ...all);
+      run("corners", ...all);
+      run("fillCorners", ...all);
       run("balance", ...all);
       for (let s = 0; s < this.sweeps; s++) {
         run("red", ...half);
@@ -512,6 +615,10 @@ export class Water3D {
       run("shifts", ...all);
       run("spread1", ...all);
       run("spread2", ...all);
+      if (this.solid || this.ball[3] > 0) {
+        run("slide", ...all);
+        run("slid", ...all);
+      }
       run("toParticles", many);
     }
     pass.end();
