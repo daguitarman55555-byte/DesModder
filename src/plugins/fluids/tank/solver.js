@@ -9,10 +9,27 @@
 // (a drop, a splash) falls freely, as it should. The pressure is nought at the
 // surface itself, found between two cell centres from how full they are, and
 // not at the nearest cell centre, or still water would show the grid's steps.
+//
+// There can be several liquids: a particle bears the number of its own, a cell
+// has the density and the thickness of what is in it, and a face gives way to
+// a push by one over the density there. Those that do not mix part again, as
+// drops would. (As in ../water/gpu-flip.js, where it is told in full.)
 
 import { SURFACE } from "./equation.js";
 
-const WGSL = (solid) => /* wgsl */ `
+/** The most liquids at once, and the most points of a stroke that pours one. */
+export const KINDS = 8;
+const POINTS = 8;
+/** Numbers a node has in `acc`: with several liquids, what a cell holds too. */
+export const STRIDE = { plain: 7, mixed: 16 };
+/** Liquids that do not mix part in drops this wide, metres. */
+const DROP = 0.003;
+/** The part of the tank that can be filled: past this nothing could move. */
+const MOST = 0.85;
+
+const WGSL = (solid, mixed) => /* wgsl */ `
+const MIXED = ${mixed};
+const STRIDE = ${mixed ? STRIDE.mixed : STRIDE.plain}u;
 struct U {
   n: vec3<i32>, count: u32,
   h: f32, dt: f32, g: f32, flip: f32,
@@ -20,6 +37,11 @@ struct U {
   drift: vec4<f32>,         // its velocity
   omega: f32, even: f32, time: f32,
   thick: f32,               // viscosity / density x dt / h^2
+  brush: vec4<f32>,         // how wide, which liquid, points; the most particles
+  line: array<vec4<f32>, ${POINTS}>, // where it goes
+  // A liquid's density over water's, the logarithm of its viscosity x dt / h^2
+  // over water's density, its sort, and thick as above.
+  kinds: array<vec4<f32>, ${KINDS}>,
 };
 struct P { x: vec4<f32>, v: vec4<f32>, a: vec4<f32>, b: vec4<f32>, c: vec4<f32> };
 @group(0) @binding(0) var<uniform> u: U;
@@ -40,6 +62,14 @@ fn axis(a: i32) -> vec3<i32> { return vec3<i32>(i32(a == 0), i32(a == 1), i32(a 
 fn shift(a: i32) -> vec3<f32> { return vec3<f32>(0.5) - 0.5 * vec3<f32>(axis(a)); }
 fn within(c: vec3<i32>) -> bool { return all(c >= vec3<i32>(0)) && all(c < u.n); }
 fn node(c: vec3<i32>, a: i32) -> vec3<i32> { return clamp(c, vec3<i32>(0), u.n - 1 + axis(a)); }
+// Of several liquids, in acc: a cell's density, viscosity and sort in 10 to 12,
+// and in 13 to 15 one over the density at its three lower faces, by which the
+// openings in face are multiplied already.
+fn more(i: u32, k: u32) -> f32 { return bitcast<f32>(atomicLoad(&acc[STRIDE * i + k])); }
+fn gives(i: u32, a: i32) -> f32 { if (!MIXED) { return 1.0; } return more(i, 13u + u32(a)); }
+fn open_(i: u32, a: i32) -> f32 { return face[i][a] / gives(i, a); }
+fn heavy(i: u32) -> f32 { if (!MIXED) { return 1.0; } return more(i, 10u); }
+fn viscous(i: u32) -> f32 { if (!MIXED) { return u.thick; } return more(i, 11u); }
 fn share(f: vec3<f32>, o: vec3<i32>) -> vec3<f32> { return select(1.0 - f, f, o == vec3<i32>(1)); }
 ${SURFACE(solid)}
 // What is nearest, the ball or the graph, \`ago\` seconds before this step ends.
@@ -88,6 +118,9 @@ fn within1(s: vec4<f32>) -> f32 {
   if (g.x >= u.count) { return; }
   let q = part[g.x];
   let x = q.x.xyz / u.h;
+  // What goes to the grid is momentum over mass.
+  let kind = u.kinds[u32(q.v.w)];
+  let weighs = select(1.0, kind.x, MIXED);
   for (var a = 0; a < 3; a++) {
     let at = x - shift(a);
     let b = vec3<i32>(floor(at));
@@ -97,8 +130,8 @@ fn within1(s: vec4<f32>) -> f32 {
     for (var k = 0; k < 8; k++) {
       let o = corner(k);
       let s = share(f, o);
-      let w = s.x * s.y * s.z;
-      let i = 7u * id(node(b + o, a));
+      let w = s.x * s.y * s.z * weighs;
+      let i = STRIDE * id(node(b + o, a));
       let m = q.v[a] + dot(lean, (vec3<f32>(o) - f) * u.h);
       atomicAdd(&acc[i + u32(a)], i32(round(w * m * FIX)));
       atomicAdd(&acc[i + 3u + u32(a)], i32(round(w * FIX)));
@@ -110,7 +143,10 @@ fn within1(s: vec4<f32>) -> f32 {
   for (var k = 0; k < 8; k++) {
     let o = corner(k);
     let s = share(f, o);
-    atomicAdd(&acc[7u * id(clamp(b + o, vec3<i32>(0), u.n - 1)) + 6u], i32(round(s.x * s.y * s.z * FIX)));
+    let i = STRIDE * id(clamp(b + o, vec3<i32>(0), u.n - 1));
+    let w = s.x * s.y * s.z * FIX;
+    atomicAdd(&acc[i + 6u], i32(round(w)));
+    if (MIXED) { for (var m = 0; m < 3; m++) { atomicAdd(&acc[i + 7u + u32(m)], i32(round(w * kind[m]))); } }
   }
 }
 
@@ -122,8 +158,8 @@ fn within1(s: vec4<f32>) -> f32 {
   var known = 0u;
   var open = vec3<f32>(0.0);
   for (var a = 0; a < 3; a++) {
-    let w = f32(atomicLoad(&acc[7u * i + 3u + u32(a)]));
-    if (w > 0.0) { v[a] = f32(atomicLoad(&acc[7u * i + u32(a)])) / w; known |= 1u << u32(2 * a); }
+    let w = f32(atomicLoad(&acc[STRIDE * i + 3u + u32(a)]));
+    if (w > 0.0) { v[a] = f32(atomicLoad(&acc[STRIDE * i + u32(a)])) / w; known |= 1u << u32(2 * a); }
     if (c[a] > 0 && c[a] < u.n[a]) {
       let s = solid((vec3<f32>(c) + shift(a)) * u.h, 0.0);
       open[a] = cut(s.w, s[(a + 1) % 3], s[(a + 2) % 3]);
@@ -140,7 +176,7 @@ fn within1(s: vec4<f32>) -> f32 {
   var full = 0.0;
   if (within(c)) {
     let s = solid((vec3<f32>(c) + 0.5) * u.h, 0.0);
-    if (s.w > -0.9 * u.h) { full = f32(atomicLoad(&acc[7u * i + 6u])) / (FIX * PER * max(within1(s), 0.3)); }
+    if (s.w > -0.9 * u.h) { full = f32(atomicLoad(&acc[STRIDE * i + 6u])) / (FIX * PER * max(within1(s), 0.3)); }
   }
   cell[i] = vec4<f32>(0.0, full, f32(full > 0.5), 0.0);
 }
@@ -172,6 +208,47 @@ fn within1(s: vec4<f32>) -> f32 {
   if (cell[i].w > 0.5) { cell[i] = vec4<f32>(0.0, 1.0, 1.0, 0.0); }
 }
 
+// Several liquids: what a cell holds of them. Thicknesses mix by their
+// logarithms. A cell with next to nothing in it asks round it.
+fn holds(c: vec3<i32>) -> vec4<f32> {
+  if (!within(c)) { return vec4<f32>(0.0); }
+  let i = STRIDE * id(c) + 6u;
+  return vec4<f32>(f32(atomicLoad(&acc[i])), f32(atomicLoad(&acc[i + 1u])), f32(atomicLoad(&acc[i + 2u])), f32(atomicLoad(&acc[i + 3u])));
+}
+@compute @workgroup_size(4, 4, 4) fn blend(@builtin(global_invocation_id) g: vec3<u32>) {
+  let c = vec3<i32>(g);
+  if (any(c > u.n)) { return; }
+  var m = holds(c);
+  if (m.x < 0.05 * FIX) {
+    for (var k = 0; k < 27; k++) { m += holds(c + vec3<i32>(k % 3, (k / 3) % 3, k / 9) - 1); }
+  }
+  let q = select(vec3<f32>(1.0, -14.0, 1.0), m.yzw / max(m.x, 1.0), m.x > 0.0);
+  let i = STRIDE * id(c);
+  atomicStore(&acc[i + 10u], bitcast<i32>(q.x));
+  atomicStore(&acc[i + 11u], bitcast<i32>(exp(q.y)));
+  atomicStore(&acc[i + 12u], bitcast<i32>(q.z));
+}
+// How far a push moves what is at a face: one over what it weighs there, the
+// mean of the two sides, or that of the one with liquid.
+@compute @workgroup_size(4, 4, 4) fn weigh(@builtin(global_invocation_id) g: vec3<u32>) {
+  let c = vec3<i32>(g);
+  if (any(c > u.n)) { return; }
+  let i = id(c);
+  for (var a = 0; a < 3; a++) {
+    var push = 1.0;
+    if (all(c < u.n + axis(a)) && c[a] > 0) {
+      let m = id(c - axis(a));
+      let here = c[a] < u.n[a] && cell[i].z > 0.5;
+      let there = cell[m].z > 0.5;
+      if (here && there) { push = 2.0 / (heavy(i) + heavy(m)); }
+      else if (here) { push = 1.0 / heavy(i); }
+      else if (there) { push = 1.0 / heavy(m); }
+    }
+    atomicStore(&acc[STRIDE * i + 13u + u32(a)], bitcast<i32>(push));
+    face[i][a] *= push;
+  }
+}
+
 // How far from a water cell to the surface, as a part of the way to the next.
 // Under a flat surface x above the wet centre the two read 1 - (1 - x)^2 / 2
 // and x^2 / 2, so together they give x itself; a line drawn between them would
@@ -195,8 +272,9 @@ fn reach(wet: f32, dry: f32) -> f32 { return clamp(min(wet, 1.0) + dry - 0.5, 0.
       let f = id(c + s * e);
       let w = face[f][a];
       let away = f32(2 * s - 1);
-      out += away * w * vel[f][a];
-      if (c[a] + s > 0 && c[a] + s < u.n[a]) { skin[a] += away * (1.0 - w); }
+      let free_ = open_(f, a);
+      out += away * free_ * vel[f][a];
+      if (c[a] + s > 0 && c[a] + s < u.n[a]) { skin[a] += away * (1.0 - free_); }
       if (w > 0.0) {
         let m = id(c + (2 * s - 1) * e);
         if (cell[m].z > 0.5) { diagonal += w; } else { diagonal += w / reach(cell[i].y, cell[m].y); surface = true; }
@@ -246,7 +324,7 @@ override ROUND: u32 = 1u;
       var slope = pres[i] - pres[m];
       if (here && !there) { slope = pres[i] / reach(cell[i].y, cell[m].y); }
       if (there && !here) { slope = -pres[m] / reach(cell[m].y, cell[i].y); }
-      vel[i][a] -= u.dt / u.h * slope;
+      vel[i][a] -= u.dt / u.h * slope * gives(i, a);
     }
   }
 }
@@ -270,10 +348,10 @@ override ROUND: u32 = 1u;
     if (s.w <= 0.0 && c[a] > 0 && c[a] < u.n[a] && all(c < u.n + axis(a))) { 
       vel[i][a] = moves(x, s)[a];
     }
-    atomicStore(&acc[7u * i + 4u + u32(a)], bitcast<i32>(s.w));
-    atomicStore(&acc[7u * i + u32(a)], bitcast<i32>(vel[i][a]));
+    atomicStore(&acc[STRIDE * i + 4u + u32(a)], bitcast<i32>(s.w));
+    atomicStore(&acc[STRIDE * i + u32(a)], bitcast<i32>(vel[i][a]));
   }
-  atomicStore(&acc[7u * i + 3u], bitcast<i32>(pres[i]));
+  atomicStore(&acc[STRIDE * i + 3u], bitcast<i32>(pres[i]));
   pres[i] = 0.0;
   old[i].w = 0.0;
   // Whether any liquid is about: where there is none, there is nothing to do.
@@ -289,9 +367,9 @@ override ROUND: u32 = 1u;
   let c = vec3<i32>(g);
   if (any(c > u.n)) { return; }
   let i = id(c);
-  pres[i] += bitcast<f32>(atomicLoad(&acc[7u * i + 3u]));
+  pres[i] += bitcast<f32>(atomicLoad(&acc[STRIDE * i + 3u]));
 }
-fn off(i: u32, a: i32) -> f32 { return bitcast<f32>(atomicLoad(&acc[7u * i + 4u + u32(a)])); }
+fn off(i: u32, a: i32) -> f32 { return bitcast<f32>(atomicLoad(&acc[STRIDE * i + 4u + u32(a)])); }
 // A face's neighbour in a solid stands for the solid's skin on the way there.
 fn nearer(d: f32, i: u32, a: i32) -> f32 {
   let there = off(i, a);
@@ -310,25 +388,34 @@ fn speed(i: u32, a: i32, search: bool) -> f32 {
 fn free(c: vec3<i32>, a: i32) -> bool {
   return c[a] > 0 && all(c < u.n) && cell[id(c)].w > 0.0 && off(id(c), a) > 0.0;
 }
+fn weighs(i: u32, m: u32) -> f32 { return 0.5 * (cell[i].z * heavy(i) + cell[m].z * heavy(m)); }
+// Four cells about an edge. Liquids slide on each other as the thinnest lets them.
+fn round_(c: vec3<i32>, d: vec3<i32>, e: vec3<i32>) -> f32 {
+  let there = vec4<f32>(counts(c), counts(c - e), counts(d), counts(d - e));
+  let many = dot(there, vec4<f32>(1.0));
+  if (!MIXED || many == 0.0) { return 0.25 * u.thick * many; }
+  let thin = 1.0 / vec4<f32>(viscous(id(c)), viscous(id(c - e)), viscous(id(d)), viscous(id(d - e)));
+  return 0.25 * many * many / dot(there, thin);
+}
 fn row(c: vec3<i32>, a: i32, search: bool) -> vec2<f32> {
   let e = axis(a);
   let i = id(c);
   let m = id(c - e);
   let d = off(i, a);
-  let mass = 0.5 * (cell[i].z + cell[m].z);
-  let ahead = 2.0 * u.thick * counts(c) * nearer(d, id(c + e), a);
-  let behind = 2.0 * u.thick * counts(c - e) * nearer(d, m, a);
+  let ahead = 2.0 * viscous(i) * counts(c) * nearer(d, id(c + e), a);
+  let behind = 2.0 * viscous(m) * counts(c - e) * nearer(d, m, a);
+  let mass = weighs(i, m);
   var all_ = mass + ahead + behind;
   var sum = ahead * speed(id(c + e), a, search) + behind * speed(m, a, search);
-  let own = counts(c) + counts(c - e);
+  let own = viscous(i) * counts(c) + viscous(m) * counts(c - e);
   for (var b = 0; b < 3; b++) {
     if (b == a) { continue; }
     let f = axis(b);
     for (var s = 0; s < 2; s++) {
       let way = f32(2 * s - 1);
       let next = c + (2 * s - 1) * f;
-      if (next[b] < 0 || next[b] >= u.n[b]) { all_ += u.thick * own; continue; } // the glass, half a cell off
-      let w = 0.25 * u.thick * (own + counts(next) + counts(next - e));
+      if (next[b] < 0 || next[b] >= u.n[b]) { all_ += own; continue; } // the glass, half a cell off
+      let w = round_(c, next, e);
       let close = nearer(d, id(next), a);
       let k = c + s * f;
       all_ += w * close;
@@ -363,7 +450,7 @@ fn gather(w: vec3<u32>, l: u32) {
       var by = 0.0;
       if (free(c, a)) {
         let q = row(c, a, false);
-        let mass = 0.5 * (cell[i].z + cell[id(c - axis(a))].z);
+        let mass = weighs(i, id(c - axis(a)));
         if (q.x > 1e-6) { by = 1.0 / q.x; rest = mass * vel[i][a] - q.y; go = rest * by; }
       }
       hold(i, u32(a), rest);
@@ -475,8 +562,9 @@ var<workgroup> whole_: array<f32, 256>;
       if (here && !there) { d = -old[i].w / reach(cell[i].y, cell[m].y); }
       if (there && !here) { d = old[m].w / reach(cell[m].y, cell[i].y); }
       if (!here && !there) { d = 0.0; }
+      d *= gives(i, a);
     }
-    atomicStore(&acc[7u * i + u32(a)], bitcast<i32>(clamp(d, -0.25, 0.25)));
+    atomicStore(&acc[STRIDE * i + u32(a)], bitcast<i32>(clamp(d, -0.25, 0.25)));
   }
 }
 
@@ -526,20 +614,37 @@ fn flow(x: vec3<f32>) -> vec3<f32> {
   let i = id(c);
   for (var a = 0; a < 3; a++) {
     var v = vel[i][a];
-    let w = face[i][a];
-    if (w < 1.0 && c[a] > 0 && c[a] < u.n[a] && all(c < u.n + axis(a))) {
+    let w = open_(i, a);
+    if (w < 0.9999 && c[a] > 0 && c[a] < u.n[a] && all(c < u.n + axis(a))) {
       let x = (vec3<f32>(c) + shift(a)) * u.h;
       let s = solid(x, 0.0);
       if (s.w > -2.0 * u.h) { v -= (1.0 - w) * dot(flow(x) - moves(x, s), s.xyz) * s[a]; }
     }
-    atomicStore(&acc[7u * i + 3u + u32(a)], bitcast<i32>(v));
+    atomicStore(&acc[STRIDE * i + 3u + u32(a)], bitcast<i32>(v));
   }
 }
 @compute @workgroup_size(4, 4, 4) fn slid(@builtin(global_invocation_id) g: vec3<u32>) {
   let c = vec3<i32>(g);
   if (any(c > u.n)) { return; }
   let i = id(c);
-  for (var a = 0; a < 3; a++) { vel[i][a] = bitcast<f32>(atomicLoad(&acc[7u * i + 3u + u32(a)])); }
+  for (var a = 0; a < 3; a++) { vel[i][a] = bitcast<f32>(atomicLoad(&acc[STRIDE * i + 3u + u32(a)])); }
+}
+
+// Stirred up, liquids that do not mix part again: a particle goes through the
+// rest as a drop would, by how much heavier than all about it its sort is. Not
+// where they lie in order.
+fn parts(x: vec3<f32>, sort: f32) -> f32 {
+  let c = clamp(vec3<i32>(x / u.h), vec3<i32>(0), u.n - 1);
+  let i = id(c);
+  let about = more(i, 12u);
+  let over = sort - about;
+  if (u.g <= 0.0 || abs(over) < 0.01 * about) { return 0.0; }
+  let below = more(id(max(c - axis(1), vec3<i32>(0))), 12u);
+  let above = more(id(min(c + axis(1), u.n - 1)), 12u);
+  let pull = u.g * abs(over) / heavy(i);
+  let slow = pull * ${DROP} * ${DROP} / (18.0 * viscous(i) / heavy(i) * u.h * u.h / u.dt);
+  let fast = sqrt(2.7 * pull * ${DROP});
+  return -sign(over) * slow * fast / (slow + fast) * (1.0 - smoothstep(0.1, 0.7, (below - above) / abs(over)));
 }
 
 @compute @workgroup_size(64) fn toParticles(@builtin(global_invocation_id) g: vec3<u32>) {
@@ -561,11 +666,17 @@ fn flow(x: vec3<f32>) -> vec3<f32> {
       let w = s.x * s.y * s.z;
       now[a] += w * vel[i][a];
       before[a] += w * old[i][a];
-      ease[a] += w * bitcast<f32>(atomicLoad(&acc[7u * i + u32(a)]));
+      ease[a] += w * bitcast<f32>(atomicLoad(&acc[STRIDE * i + u32(a)]));
       lean[a] += vec3<f32>(up.x * s.y * s.z, s.x * up.y * s.z, s.x * s.y * up.z) * vel[i][a];
     }
   }
-  var v = now + u.flip * (q.v.xyz - before);
+  var keeps = u.flip;
+  if (MIXED) {
+    let kind = u.kinds[u32(q.v.w)];
+    keeps *= exp(-20.0 * kind.w);
+    ease.y += u.dt / u.h * parts(q.x.xyz, kind.z);
+  }
+  var v = now + keeps * (q.v.xyz - before);
   let half_ = q.x.xyz + 0.5 * u.dt * now;
   let top = vec3<f32>(u.n) * u.h;
   let edge = 0.02 * u.h;
@@ -584,7 +695,7 @@ fn flow(x: vec3<f32>) -> vec3<f32> {
   let swirl = smoothstep(18.0, 70.0, length(vec3<f32>(lean[2].y - lean[1].z, lean[0].z - lean[2].x, lean[1].x - lean[0].y)));
   let born = u.dt * 9.0 * thin * max(rough * 0.6, swirl);
   let foam = clamp(q.x.w + born * (1.0 - q.x.w) - u.dt * 0.9 * q.x.w, 0.0, 1.0);
-  part[g.x] = P(vec4<f32>(x, foam), vec4<f32>(v, 0.0), vec4<f32>(lean[0], 0.0), vec4<f32>(lean[1], 0.0), vec4<f32>(lean[2], 0.0));
+  part[g.x] = P(vec4<f32>(x, foam), vec4<f32>(v, q.v.w), vec4<f32>(lean[0], 0.0), vec4<f32>(lean[1], 0.0), vec4<f32>(lean[2], 0.0));
 }
 
 // How full space is, twice as finely, for drawing.
@@ -604,10 +715,52 @@ fn flow(x: vec3<f32>) -> vec3<f32> {
     atomicAdd(&fine[i], i32(w * FIX));
     atomicAdd(&fine[i + 1u], i32(w * q.w * FIX));
   }
+  if (!MIXED) { return; }
+  // How much of each liquid is in a cell, for its colour.
+  let kind = u32(part[g.x].v.w);
+  let at2 = q.xyz / u.h - 0.5;
+  let b2 = vec3<i32>(floor(at2));
+  for (var k = 0; k < 8; k++) {
+    let o = corner(k);
+    let w = share(fract(at2), o);
+    atomicAdd(&acc[STRIDE * id(clamp(b2 + o, vec3<i32>(0), u.n - 1)) + kind], i32(w.x * w.y * w.z * FIX));
+  }
+}
+
+// Pouring. What liquid is under the brush becomes the one poured: put in
+// between, it would have no room. What air there is gets a particle in every
+// eighth of a cell that has none.
+fn brushed(x: vec3<f32>) -> bool {
+  var least = distance(x, u.line[0].xyz);
+  for (var k = 1; k < i32(u.brush.z); k++) {
+    let a = u.line[k - 1].xyz;
+    let d = u.line[k].xyz - a;
+    least = min(least, distance(x, a + d * clamp(dot(x - a, d) / max(dot(d, d), 1e-12), 0.0, 1.0)));
+  }
+  return least < u.brush.x;
+}
+fn eighth(c: vec3<i32>) -> u32 { let s = 2 * u.n; return 2u * u32(c.x + s.x * (c.y + s.y * c.z)); }
+@compute @workgroup_size(64) fn mark(@builtin(global_invocation_id) g: vec3<u32>) {
+  if (g.x >= u.count) { return; }
+  let x = part[g.x].x.xyz;
+  if (brushed(x)) { part[g.x].v.w = u.brush.y; }
+  atomicAdd(&fine[eighth(clamp(vec3<i32>(x * 2.0 / u.h), vec3<i32>(0), 2 * u.n - 1))], 1);
+}
+@compute @workgroup_size(4, 4, 4) fn pour(@builtin(global_invocation_id) g: vec3<u32>) {
+  let c = vec3<i32>(g);
+  if (any(c >= 2 * u.n)) { return; }
+  let off = fract(vec3<f32>(0.754878, 0.569840, 0.438579) * f32(g.x + 7u * g.y + 31u * g.z)) - 0.5;
+  let x = (vec3<f32>(c) + 0.5 + 0.35 * off) * 0.5 * u.h;
+  if (!brushed(x) || atomicLoad(&fine[eighth(c)]) > 0 || solid(x, 0.0).w < 0.1 * u.h) { return; }
+  // Counted in a place no mark is made in.
+  let i = u.count + u32(atomicAdd(&fine[1], 1));
+  if (f32(i) >= u.brush.w) { return; }
+  part[i] = P(vec4<f32>(x, 0.0), vec4<f32>(0.0, 0.0, 0.0, u.brush.y), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
 }
 `;
 
 const PARTICLE = 80; // bytes
+const UNIFORM = 80 + 16 * (1 + POINTS + KINDS);
 
 export class Water3D {
   static async create(device, options) {
@@ -630,7 +783,9 @@ export class Water3D {
       sweeps = 30,
     }
   ) {
-    Object.assign(this, { device, size, cell, solid, viscosity, dt, sweeps });
+    Object.assign(this, { device, size, cell, solid, dt, sweeps });
+    this.liquids = [{ density: 1000, viscosity }];
+    this.mixed = false;
     this.time = 0;
     // What moves by itself counts its time from here.
     this.since = 0;
@@ -687,14 +842,19 @@ export class Water3D {
       GPUBufferUsage.COPY_DST;
     const buffer = (bytes, usage = storage) =>
       device.createBuffer({ size: bytes, usage });
-    this.uniform = buffer(80, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
-    this.particles = buffer(Math.max(this.count, 1) * PARTICLE);
+    this.buffer = buffer;
+    this.uniform = buffer(
+      UNIFORM,
+      GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+    );
+    this.room = Math.max(this.count, 1);
+    this.particles = buffer(this.room * PARTICLE);
     device.queue.writeBuffer(this.particles, 0, new Float32Array(list));
     this.fineCount = 8 * size[0] * size[1] * size[2];
     this.buffers = [
       this.uniform,
       this.particles,
-      buffer(this.nodes * 28), // acc
+      buffer(this.nodes * 4 * STRIDE.plain), // acc
       buffer(this.nodes * 16), // vel
       buffer(this.nodes * 16), // old
       buffer(this.nodes * 16), // face
@@ -707,7 +867,6 @@ export class Water3D {
 
   async build() {
     const { device } = this;
-    const module = device.createShaderModule({ code: WGSL(this.solid) });
     const bindGroupLayout = device.createBindGroupLayout({
       entries: this.buffers.map((_, binding) => ({
         binding,
@@ -715,17 +874,32 @@ export class Water3D {
         buffer: { type: binding === 0 ? "uniform" : "storage" },
       })),
     });
-    this.group = device.createBindGroup({
-      layout: bindGroupLayout,
+    this.groupLayout = bindGroupLayout;
+    this.bind();
+    const layout = device.createPipelineLayout({
+      bindGroupLayouts: this.solid?.drawn
+        ? [bindGroupLayout, this.solid.layout]
+        : [bindGroupLayout],
+    });
+    this.layout = layout;
+    this.plain = await this.compile(false);
+    this.pipes = this.plain;
+  }
+
+  bind() {
+    this.group = this.device.createBindGroup({
+      layout: this.groupLayout,
       entries: this.buffers.map((buffer, binding) => ({
         binding,
         resource: { buffer },
       })),
     });
-    const layout = device.createPipelineLayout({
-      bindGroupLayouts: this.solid?.drawn
-        ? [bindGroupLayout, this.solid.layout]
-        : [bindGroupLayout],
+  }
+
+  async compile(mixed) {
+    const { device, layout } = this;
+    const module = device.createShaderModule({
+      code: WGSL(this.solid, mixed),
     });
     const make = (entryPoint, constants) =>
       device.createComputePipelineAsync({
@@ -752,6 +926,9 @@ export class Water3D {
       "slid",
       "toParticles",
       "draw",
+      "mark",
+      "pour",
+      ...(mixed ? ["blend", "weigh"] : []),
     ];
     const made = await Promise.all([
       ...names.map((n) => make(n)),
@@ -763,7 +940,7 @@ export class Water3D {
       make("spread", { ROUND: 2 }),
       ...[0, 1, 2].map((ROUND) => make("total", { ROUND })),
     ]);
-    this.pipes = Object.fromEntries(
+    return Object.fromEntries(
       [
         ...names,
         ...["red", "black", "ease1", "ease2", "spread1", "spread2"],
@@ -772,21 +949,140 @@ export class Water3D {
     );
   }
 
+  /** Makes ready for more than one liquid; till then there can be only one. */
+  prepare() {
+    this.prepared ??= this.compile(true).then((pipes) => {
+      this.mixing = pipes;
+    });
+    return this.prepared;
+  }
+
+  /**
+   * The liquids there are, by the numbers particles bear: what each weighs,
+   * kg/m^3, how thick it is, m^2/s, and whether it keeps `apart` or mixes.
+   */
+  setLiquids(liquids) {
+    this.liquids = liquids;
+    const mixed = liquids.length > 1;
+    if (mixed === this.mixed) return;
+    if (mixed && !this.mixing) throw new Error("prepare() comes first");
+    this.mixed = mixed;
+    this.pipes = mixed ? this.mixing : this.plain;
+    this.buffers[2].destroy();
+    this.buffers[2] = this.buffer(
+      this.nodes * 4 * (mixed ? STRIDE.mixed : STRIDE.plain)
+    );
+    this.bind();
+  }
+  /** That of the thickest there is. */
+  get viscosity() {
+    return Math.max(...this.liquids.map(({ viscosity }) => viscosity));
+  }
+
+  set viscosity(viscosity) {
+    this.setLiquids([{ density: 1000, viscosity }]);
+  }
+
   /** What a step's rubbing spreads over, in cells squared. */
   get thick() {
-    const thick = (this.viscosity * this.dt) / this.cell ** 2;
+    return this.spreads(this.viscosity);
+  }
+  spreads(viscosity) {
+    const thick = (viscosity * this.dt) / this.cell ** 2;
     // Thinner than this the grid itself rubs more than the liquid does.
     return thick > 3e-4 ? thick : 0;
   }
-  settings() {
+
+  /** The most particles there may be. */
+  get most() {
     const [nx, ny, nz] = this.size;
-    const data = new ArrayBuffer(80);
+    const { maxStorageBufferBindingSize, maxBufferSize } = this.device.limits;
+    return Math.floor(
+      Math.min(
+        MOST * 8 * nx * ny * nz,
+        64 * 65535,
+        maxStorageBufferBindingSize / PARTICLE,
+        maxBufferSize / PARTICLE
+      )
+    );
+  }
+
+  /**
+   * Pours a liquid along a line of points, in metres, `wide` its radius. What
+   * comes in is known a little later: true, or false where the tank is full.
+   */
+  async pour(line, wide, kind) {
+    const points = line.slice(0, POINTS);
+    let long = 0;
+    for (let k = 1; k < points.length; k++)
+      long += Math.hypot(...points[k].map((x, a) => x - points[k - 1][a]));
+    const volume = Math.PI * wide ** 2 * (long + (4 / 3) * wide);
+    const { device, count } = this;
+    const encoder = device.createCommandEncoder();
+    this.reserve(count + Math.ceil((8.8 * volume) / this.cell ** 3), encoder);
+    this.settings({ points, wide, kind });
+    this.marked(encoder, (run) => {
+      run("wipeFine", Math.ceil((this.fineCount * 2) / 256));
+      run("mark", Math.ceil(count / 64));
+      run("pour", ...this.size.map((n) => Math.ceil(n / 2)));
+    });
+    const told = device.createBuffer({
+      size: 4,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    encoder.copyBufferToBuffer(this.fine, 4, told, 0, 4);
+    device.queue.submit([encoder.finish()]);
+    await told.mapAsync(GPUMapMode.READ);
+    const [came] = new Int32Array(told.getMappedRange().slice(0));
+    told.destroy();
+    this.count = Math.min(count + came, this.room);
+    return count + came <= this.room;
+  }
+  /** All there is becomes the first of the liquids. */
+  repaint() {
+    const encoder = this.device.createCommandEncoder();
+    this.settings({ points: [[0, 0, 0]], wide: 1e6, kind: 0 });
+    this.marked(encoder, (run) => run("mark", Math.ceil(this.count / 64)));
+    this.device.queue.submit([encoder.finish()]);
+  }
+  marked(encoder, work) {
+    const pass = encoder.beginComputePass();
+    pass.setBindGroup(0, this.group);
+    if (this.solid?.drawn) pass.setBindGroup(1, this.solid.group);
+    work((name, ...groups) => {
+      pass.setPipeline(this.pipes[name]);
+      pass.dispatchWorkgroups(...groups);
+    });
+    pass.end();
+  }
+  /** Room for so many particles, or for as many as there may be. */
+  reserve(wanted, encoder) {
+    const { most, particles, count } = this;
+    if (wanted <= this.room || this.room >= most) return;
+    this.room = Math.min(most, Math.ceil(1.3 * wanted));
+    this.particles = this.buffer(this.room * PARTICLE);
+    encoder.copyBufferToBuffer(
+      particles,
+      0,
+      this.particles,
+      0,
+      count * PARTICLE
+    );
+    this.buffers[1] = this.particles;
+    this.bind();
+    // What is under way may still be reading the old one.
+    this.device.queue.onSubmittedWorkDone().then(() => particles.destroy());
+  }
+
+  settings(brush) {
+    const [nx, ny, nz] = this.size;
+    const data = new ArrayBuffer(UNIFORM);
     new Int32Array(data, 0, 4).set([nx, ny, nz, this.count]);
     new Float32Array(data, 16).set([
       this.cell,
       this.dt,
       this.gravity,
-      this.flip * Math.exp(-20 * this.thick),
+      this.flip * (this.mixed ? 1 : Math.exp(-20 * this.thick)),
       ...this.ball,
       ...this.drift,
       0,
@@ -796,6 +1092,26 @@ export class Water3D {
       this.time - this.since + this.dt,
       this.thick,
     ]);
+    const more = new Float32Array(data, 80);
+    if (brush) {
+      const { points, wide, kind } = brush;
+      more.set([wide, kind, points.length, this.room]);
+      points.forEach((x, k) => more.set(x, 4 + 4 * k));
+    }
+    this.liquids.forEach(({ density, viscosity, apart }, k) => {
+      const heavy = density / 1000;
+      const spread = (Math.max(viscosity, 1e-7) * this.dt) / this.cell ** 2;
+      more.set(
+        [
+          heavy,
+          Math.log(spread * heavy),
+          // By sort they part: all that mix with water are of one.
+          apart ? heavy : 1,
+          this.spreads(viscosity),
+        ],
+        4 * (1 + POINTS + k)
+      );
+    });
     this.device.queue.writeBuffer(this.uniform, 0, data);
   }
 
@@ -827,12 +1143,16 @@ export class Water3D {
       run("project", ...all);
     };
     for (let k = 0; k < steps; k++) {
-      run("wipe", Math.ceil((this.nodes * 7) / 256));
+      run("wipe", this.wiping);
       run("toGrid", many);
       run("grid", ...all);
       run("corners", ...all);
       run("fillCorners", ...all);
-      press(this.sweeps);
+      if (this.mixed) {
+        run("blend", ...all);
+        run("weigh", ...all);
+      }
+      press(this.mixed ? Math.ceil(1.5 * this.sweeps) : this.sweeps);
       if (thick > 0) {
         run("keep", ...all);
         run("begin", ...all);
@@ -866,6 +1186,15 @@ export class Water3D {
     return encoder;
   }
 
+  /** So many groups empty acc. */
+  get wiping() {
+    return Math.ceil(this.buffers[2].size / 4 / 256);
+  }
+  /** How much of each liquid cells hold, once `field` has filled it. */
+  get shares() {
+    return this.buffers[2];
+  }
+
   /** Fills the finer grid the picture is drawn from. */
   field(encoder) {
     const pass = encoder.beginComputePass();
@@ -873,6 +1202,10 @@ export class Water3D {
     if (this.solid?.drawn) pass.setBindGroup(1, this.solid.group);
     pass.setPipeline(this.pipes.wipeFine);
     pass.dispatchWorkgroups(Math.ceil((this.fineCount * 2) / 256));
+    if (this.mixed) {
+      pass.setPipeline(this.pipes.wipe);
+      pass.dispatchWorkgroups(this.wiping);
+    }
     pass.setPipeline(this.pipes.draw);
     pass.dispatchWorkgroups(Math.ceil(this.count / 64));
     pass.end();

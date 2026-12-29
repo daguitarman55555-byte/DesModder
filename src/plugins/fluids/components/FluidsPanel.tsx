@@ -309,7 +309,10 @@ function liquidPart(fluids: Fluids) {
         "Drag in the tank to",
         () => fluids.liquids.drag,
         [
-          { value: "push", label: "Push" },
+          {
+            value: "push",
+            label: fluids.cc.is3dProduct() ? "Turn the graph" : "Push",
+          },
           { value: "place", label: "Place a liquid" },
         ],
         (drag) => fluids.setLiquids({ drag })
@@ -317,7 +320,7 @@ function liquidPart(fluids: Fluids) {
       <p class="dsm-fluids-hint">
         {() =>
           fluids.placing
-            ? "Drag in the tank to pour this one in beside what is there. Heavy ones sink and light ones float. Oil, mercury and lava keep apart from water; the others mix."
+            ? "Drag in the tank to pour this one in beside what is there; hold still to go on pouring. Heavy ones sink and light ones float. Oil, mercury and lava keep apart from water; the others mix."
             : "This one fills the whole tank."
         }
       </p>

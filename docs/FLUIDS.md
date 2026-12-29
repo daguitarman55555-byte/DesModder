@@ -156,7 +156,9 @@ while the tank runs.
 With _Place a liquid_ chosen, a drag in the tank pours the chosen liquid
 (`water/brush.ts`): air under the brush fills with it, and liquid that is there
 becomes it. Held still it goes on pouring. A tank takes eight liquids, and
-fills to 93%.
+fills to 93%. The tank in 3D
+takes them too (to 85%): the pointer is on the upright sheet through its middle
+that faces you, and a drag beside the tank still turns the graph.
 
 Each particle bears the number of its liquid. What goes to the grid is momentum
 over mass, a push moves a face by one over the density there, and thicknesses
@@ -170,6 +172,14 @@ they part again as drops 3 mm wide would. This runs on the graphics card only.
 | Wave between two layers, period over the exact one  | 1.03 to 1.04 (1 cm cells)  |
 | The same at 5 mm cells                              | 1.02                       |
 | Heavy on top of light, five pairs                   | all turn over              |
+| In 3D: wave between two layers, at 1.6 cm cells     | 1.01, 1.04, 1.03           |
+| In 3D: still layers, and four pairs upside down     | stay; all turn over        |
+| In 3D: poured, over the brush's own volume          | 1.001                      |
+
+Run `node docs/mockups/water-3d/check.mjs layers pour` for those in 3D. Several
+liquids cost more than one: at Normal, water with oil and lava ran at three
+quarters of real time, with mercury and milk in real time; at Fine, water with
+honey at 0.28.
 
 ## In 3D
 

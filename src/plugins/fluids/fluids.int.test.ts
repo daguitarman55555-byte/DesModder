@@ -447,6 +447,80 @@ testWithPage(
 );
 
 testWithPageAndOpts(
+  "Fluids: in 3D a drag places a liquid, and beside the tank it turns the graph",
+  { path: "/3d", timeout: 60000 },
+  async (driver) => {
+    await driver.enablePlugin("fluids");
+    const able = await driver.evaluate(async () =>
+      Boolean(await (navigator as any).gpu?.requestAdapter())
+    );
+    if (!able) return;
+    await driver.evaluate(() => {
+      const fluids = DSM.fluids!;
+      fluids.setLiquids({ chosen: "water", drag: "place", placed: "mercury" });
+      fluids.tank.start("still");
+    });
+    await driver.waitForFunction(() => DSM.fluids!.tank.time > 0.05, {
+      timeout: 30000,
+    });
+    const tank = async () =>
+      await driver.evaluate(() => {
+        const { tank, camera, contents } = DSM.fluids!.tank as any;
+        return {
+          count: tank.water.count as number,
+          mixed: tank.water.mixed as boolean,
+          camera: JSON.stringify(camera),
+          list: contents.list.map(({ id }: { id: string }) => id),
+        };
+      });
+    const before = await tank();
+    // From the middle of the tank, seen on the screen.
+    const box = await driver.evaluate(() => {
+      const { left, top, width, height } = document
+        .querySelector("#dsm-fluids-tank-canvas")!
+        .getBoundingClientRect();
+      return { left, top, width, height };
+    });
+    const { mouse } = driver.page;
+    const drag = async (x: number, y: number) => {
+      const [px, py] = [box.left + x * box.width, box.top + y * box.height];
+      await mouse.move(px, py);
+      await mouse.down();
+      await mouse.move(px + 40, py, { steps: 10 });
+      await mouse.up();
+    };
+    await drag(0.5, 0.4);
+    await driver.waitForFunction(
+      (n) => (DSM.fluids!.tank as any).tank.water.count > n + 1000,
+      { timeout: 30000 },
+      before.count
+    );
+    const after = await tank();
+    expect(after.list).toEqual(["water", "mercury"]);
+    expect(after.mixed).toBe(true);
+    expect(after.camera).toBe(before.camera);
+
+    await drag(0.02, 0.98);
+    await driver.waitForFunction(
+      (was) => JSON.stringify((DSM.fluids!.tank as any).camera) !== was,
+      {},
+      before.camera
+    );
+
+    // Filled with another, it holds only that.
+    await driver.evaluate(() =>
+      DSM.fluids!.setLiquids({ drag: "push", chosen: "oliveOil" })
+    );
+    expect(await tank()).toMatchObject({ mixed: false, list: ["oliveOil"] });
+    await driver.evaluate(() => {
+      DSM.fluids!.setLiquids({ chosen: "water" });
+      DSM.fluids!.tank.stop();
+    });
+    await driver.disablePlugin("fluids");
+  }
+);
+
+testWithPageAndOpts(
   "Fluids: in 3D a surface holds the water and pushes it",
   { path: "/3d", timeout: 60000 },
   async (driver) => {

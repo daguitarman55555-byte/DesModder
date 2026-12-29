@@ -483,6 +483,158 @@ const jobs = {
       return rows;
     }, H);
   },
+  // Two liquids: layers lie still, turned over they turn back, and the wave
+  // between them has the period theory gives it.
+  async layers() {
+    return page.evaluate(async (h) => {
+      const L = {
+        water: { density: 998, viscosity: 1e-6 },
+        oil: { density: 911, viscosity: 9.2e-5, apart: true },
+        mercury: { density: 13546, viscosity: 1.1e-7, apart: true },
+        honey: { density: 1420, viscosity: 0.007 },
+        lava: { density: 2700, viscosity: 0.037, apart: true },
+      };
+      const two = async (size, up, low, top, where) => {
+        const w = await make({ size, cell: h, fill: (x, y) => y < up });
+        await w.prepare();
+        const p = await w.read(1);
+        for (let i = 0; i < w.count; i++)
+          p[20 * i + 7] = where(p[20 * i], p[20 * i + 1]) ? 0 : 1;
+        w.device.queue.writeBuffer(w.particles, 0, p);
+        w.setLiquids([low, top]);
+        return w;
+      };
+      const kinds = async (w) => {
+        const p = await w.read(1);
+        const all = [0, 1].map(() => ({ n: 0, y: 0 }));
+        let [s2, bad] = [0, 0];
+        for (let i = 0; i < w.count; i++) {
+          const o = 20 * i;
+          const kind = all[p[o + 7]];
+          kind.n++;
+          kind.y += p[o + 1];
+          s2 += p[o + 4] ** 2 + p[o + 5] ** 2 + p[o + 6] ** 2;
+          if (!(Math.abs(p[o]) < 10)) bad++;
+        }
+        return {
+          heights: all.map(({ n, y }) => +(y / n).toFixed(4)).join(" / "),
+          "typical cm/s": +(100 * Math.sqrt(s2 / w.count)).toFixed(2),
+          bad,
+          full: (await look(w)).full,
+        };
+      };
+      const rows = [];
+      for (const [low, top] of [
+        ["water", "oil"],
+        ["mercury", "water"],
+        ["honey", "oil"],
+        ["water", "mercury"],
+        ["oil", "water"],
+        ["water", "honey"],
+        ["oil", "lava"],
+      ]) {
+        const w = await two(
+          [32, 32, 24],
+          20 * h,
+          L[low],
+          L[top],
+          (_, y) => y < 10 * h
+        );
+        const was = (await kinds(w)).heights;
+        await advance(w, 720);
+        rows.push({ low, top, was, ...(await kinds(w)) });
+        w.destroy();
+      }
+      for (const ratio of [0.1, 0.5, 0.9]) {
+        const [W, H] = [48 * h, 16 * h];
+        const k = Math.PI / W;
+        const w = await two(
+          [48, 40, 8],
+          2 * H,
+          { density: 1000, viscosity: 1e-6 },
+          { density: 1000 * ratio, viscosity: 1e-6, apart: true },
+          (x, y) => y < H + 0.012 * Math.cos(k * x)
+        );
+        const c = 1 / Math.tanh(k * H);
+        const [a, b] = [c * c + ratio, 2 * 9.81 * k * c];
+        const d = (1 - ratio) * (9.81 * k) ** 2;
+        const period =
+          (2 * Math.PI) /
+          Math.sqrt((b - Math.sqrt(b * b - 4 * a * d)) / (2 * a));
+        const seen = [];
+        while (w.time < 2.2 * period) {
+          await advance(w, 8);
+          const p = await w.read(1);
+          let s = 0;
+          for (let i = 0; i < w.count; i++)
+            if (p[20 * i + 7] === 0) s += Math.cos(k * p[20 * i]);
+          seen.push([w.time, s]);
+        }
+        const cross = [];
+        for (let i = 1; i < seen.length; i++) {
+          const [[t0, s0], [t1, s1]] = [seen[i - 1], seen[i]];
+          if (s0 * s1 < 0) cross.push(t0 + ((t1 - t0) * s0) / (s0 - s1));
+        }
+        rows.push({
+          ratio,
+          theory: +period.toFixed(3),
+          over: +(
+            (2 * (cross.at(-1) - cross[0])) /
+            (cross.length - 1) /
+            period
+          ).toFixed(3),
+        });
+        w.destroy();
+      }
+      return rows;
+    }, H);
+  },
+  // Poured in through the air and through water: how much, and how evenly.
+  async pour() {
+    return page.evaluate(async (h) => {
+      const w = await make({
+        size: [48, 48, 48],
+        cell: h,
+        fill: (x, y) => y < 12 * h,
+      });
+      await w.prepare();
+      const water = { density: 998, viscosity: 1e-6 };
+      const oil = { density: 911, viscosity: 9.2e-5, apart: true };
+      w.setLiquids([water, oil]);
+      const before = w.count;
+      const line = [
+        [0.2, 0.4, 0.3],
+        [0.5, 0.4, 0.3],
+      ];
+      const ok = await w.pour(line, 0.06, 1);
+      const came = w.count - before;
+      await w.pour(line, 0.06, 1);
+      const volume = Math.PI * 0.06 ** 2 * (0.3 + 0.08);
+      const rows = [
+        {
+          ok,
+          share: +((came * h ** 3) / 8 / volume).toFixed(3),
+          again: w.count - before - came,
+        },
+      ];
+      await advance(w, 960);
+      const p = await w.read(1);
+      const y = [[], []];
+      for (let i = 0; i < w.count; i++) y[p[20 * i + 7]].push(p[20 * i + 1]);
+      rows.push({
+        heights: y.map(
+          (l) => +(l.reduce((a, b) => a + b, 0) / l.length).toFixed(4)
+        ),
+        ...(({ bad, full }) => ({ bad, full }))(await look(w)),
+      });
+      w.repaint();
+      const q = await w.read(1);
+      let other = 0;
+      for (let i = 0; i < w.count; i++) other += q[20 * i + 7] !== 0;
+      rows.push({ "other than the first": other });
+      return rows;
+    }, H);
+  },
   async cost() {
     return page.evaluate(async () => {
       const rows = [];

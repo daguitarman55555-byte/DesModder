@@ -119,6 +119,8 @@ export default class Fluids extends PluginController<Settings> {
       save: (text) => this.dsm.setPluginSetting("fluids", "tank", text),
       liquid: () => chosenLiquid(this.liquids),
       gravity: () => gravityOf(this.liquids),
+      find: (id) => findLiquid(this.liquids, id),
+      placing: () => this.placing,
       changed: () => {
         if (this.panel) this.util.tick();
       },

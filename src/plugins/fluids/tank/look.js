@@ -3,6 +3,7 @@
 // way out. The light on the floor is thrown there ray by ray as well.
 
 import { SURFACE } from "./equation.js";
+import { KINDS, STRIDE } from "./solver.js";
 
 const FIELD = /* wgsl */ `
 @group(0) @binding(0) var<storage, read> fine: array<i32>;
@@ -27,7 +28,42 @@ override AXIS: i32 = 0;
   textureStore(to, c, v);
 }`;
 
-const SCENE = (solid) => /* wgsl */ `
+/** Several liquids: each cell's colours, by how much it holds of each. */
+const TINT = /* wgsl */ `
+@group(0) @binding(0) var<storage, read> held: array<i32>;
+@group(0) @binding(1) var<uniform> inks: array<vec4<f32>, ${3 * KINDS}>;
+@group(0) @binding(2) var a_: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(3) var b_: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(4) var c_: texture_storage_3d<rgba16float, write>;
+@compute @workgroup_size(4, 4, 4) fn tint(@builtin(global_invocation_id) g: vec3<u32>) {
+  let s = textureDimensions(a_);
+  if (any(g >= s)) { return; }
+  let i = ${STRIDE.mixed}u * (g.x + (s.x + 1u) * (g.y + (s.y + 1u) * g.z));
+  var a = vec4<f32>(0.0); var b = a; var c = a;
+  var all_ = 1e-6;
+  for (var k = 0u; k < ${KINDS}u; k++) { all_ += f32(held[i + k]) / 524288.0; }
+  for (var k = 0u; k < ${KINDS}u; k++) {
+    var w = f32(held[i + k]) / 524288.0;
+    // What does not mix is there in drops, and stains nothing round them.
+    if (inks[3u * k + 2u].w > 0.5) { w *= w / all_; }
+    a += w * inks[3u * k]; b += w * inks[3u * k + 1u]; c += w * inks[3u * k + 2u];
+  }
+  textureStore(a_, g, a); textureStore(b_, g, b); textureStore(c_, g, c);
+}`;
+/** A liquid as three lots of four, which add up by how much there is of each. */
+const inked = ({ drink, glow, bend, froth, metal, apart }) => [
+  ...drink,
+  1,
+  // What a metre of it gives back: so the stronger colour shows in a mixture.
+  ...glow.map((c, i) => c * drink[i]),
+  metal ? 1 : 0,
+  bend,
+  froth,
+  0,
+  apart ? 1 : 0,
+];
+
+const SCENE = (solid, mixed) => /* wgsl */ `
 struct V {
   eye: vec4<f32>, right: vec4<f32>, up: vec4<f32>, ahead: vec4<f32>, // w: aspect, zoom, pixel, dark
   room: vec4<f32>, // the tank's size, and a cell
@@ -45,6 +81,34 @@ fn inRock(p: vec3<f32>) -> bool { return GRAPH && level(p, v.sun.w) < 0.0; }
 @group(0) @binding(0) var<uniform> v: V;
 @group(0) @binding(1) var field: texture_3d<f32>;
 @group(0) @binding(2) var soft: sampler;
+// The liquid the ray is at, as in V.
+const MIXED = ${Boolean(mixed)};
+var<private> drink_: vec4<f32>;
+var<private> glow_: vec4<f32>;
+var<private> froth_: f32;
+${
+  mixed
+    ? `@group(0) @binding(5) var tintA: texture_3d<f32>;
+@group(0) @binding(6) var tintB: texture_3d<f32>;
+@group(0) @binding(7) var tintC: texture_3d<f32>;`
+    : ""
+}
+fn ink(p: vec3<f32>) {
+  drink_ = v.drink; glow_ = v.glow; froth_ = v.also.x;
+  ${
+    mixed
+      ? `if (p.x < -0.5) { return; }
+  let at = p / v.room.xyz;
+  let a = textureSampleLevel(tintA, soft, at, 0.0);
+  if (a.w < 1e-3) { return; }
+  let b = textureSampleLevel(tintB, soft, at, 0.0);
+  let c = textureSampleLevel(tintC, soft, at, 0.0) / a.w;
+  drink_ = vec4<f32>(a.xyz / a.w, c.x);
+  glow_ = vec4<f32>(b.xyz / max(a.xyz, vec3<f32>(1e-5)), b.w / a.w);
+  froth_ = c.y;`
+      : ""
+  }
+}
 fn wet(p: vec3<f32>) -> vec2<f32> { return textureSampleLevel(field, soft, p / v.room.xyz, 0.0).xy; }
 fn normal(p: vec3<f32>) -> vec3<f32> {
   let e = 0.7 * v.room.w;
@@ -82,7 +146,7 @@ const MEND = (solid) => /* wgsl */ `${SCENE(solid)}
   textureStore(mended, g, seen / (0.5 + 0.5 * tanh(1.1 * off / h)));
 }`;
 
-const LIGHT = (solid) => /* wgsl */ `${SCENE(solid)}
+const LIGHT = (solid, mixed) => /* wgsl */ `${SCENE(solid, mixed)}
 @group(0) @binding(3) var<storage, read_write> hits: array<atomic<i32>>;
 @group(0) @binding(4) var floor_: texture_storage_2d<rgba16float, write>;
 @compute @workgroup_size(64) fn clear(@builtin(global_invocation_id) g: vec3<u32>) {
@@ -90,6 +154,7 @@ const LIGHT = (solid) => /* wgsl */ `${SCENE(solid)}
 }
 // Three by three rays for each point of the floor.
 @compute @workgroup_size(8, 8) fn throw_(@builtin(global_invocation_id) g: vec3<u32>) {
+  ink(vec3<f32>(-1.0));
   let s = vec2<f32>(textureDimensions(floor_));
   let down = normalize(v.sun.xyz);
   let top = v.room.y - 0.5 * v.room.w;
@@ -111,7 +176,8 @@ const LIGHT = (solid) => /* wgsl */ `${SCENE(solid)}
   if (t > 2e-4 && wet(e).x > 0.5) {
     let n = select(vec3<f32>(0.0, 0.0, -sign(d.z)), vec3<f32>(-sign(d.x), 0.0, 0.0), q0.x > q0.z);
     p = e;
-    d = refract(d, n, 1.0 / v.drink.w);
+    ink(p + 0.02 * d);
+    d = refract(d, n, 1.0 / drink_.w);
     if (meet(p, d) < 1e8) { return; }
     t = 1e9;
   }
@@ -122,7 +188,8 @@ const LIGHT = (solid) => /* wgsl */ `${SCENE(solid)}
       var lo = t - step; var hi = t;
       for (var k = 0; k < 5; k++) { let m = 0.5 * (lo + hi); if (wet(p + d * m).x > 0.5) { hi = m; } else { lo = m; } }
       p += d * hi;
-      d = refract(d, normal(p), 1.0 / v.drink.w);
+      ink(p + v.room.w * d);
+      d = refract(d, normal(p), 1.0 / drink_.w);
       strength = 0.97 * (1.0 - 0.6 * clamp(wet(p).y * 3.0, 0.0, 1.0));
       if (dot(d, d) < 0.5 || meet(p, d) < 1e8) { return; }
       break;
@@ -169,7 +236,7 @@ const LIGHT = (solid) => /* wgsl */ `${SCENE(solid)}
 
 // Over a graph all that is seen through the water is the graph's own picture,
 // looked up where the bent ray ends: nothing of the graph is drawn again.
-const VIEW = (solid, over) => /* wgsl */ `${SCENE(solid)}
+const VIEW = (solid, over, mixed) => /* wgsl */ `${SCENE(solid, mixed)}
 const OVER = ${Boolean(over)};
 ${
   over
@@ -256,18 +323,18 @@ fn rock(p: vec3<f32>, d: vec3<f32>, far: f32) -> vec3<f32> {
 // A liquid nothing is seen through shows how it lies by its light.
 fn shaded(n: vec3<f32>, d: vec3<f32>) -> vec3<f32> {
   let l = -normalize(v.sun.xyz);
-  let dense = smoothstep(8.0, 40.0, min(v.drink.x, min(v.drink.y, v.drink.z)));
-  return v.glow.rgb * mix(1.0, 0.62 + 0.42 * max(dot(n, l), 0.0) + 0.08 * n.y, dense);
+  let dense = smoothstep(8.0, 40.0, min(drink_.x, min(drink_.y, drink_.z)));
+  return glow_.rgb * mix(1.0, 0.62 + 0.42 * max(dot(n, l), 0.0) + 0.08 * n.y, dense);
 }
 fn mirror(n: vec3<f32>, d: vec3<f32>) -> vec3<f32> {
   let r = reflect(d, n);
   let up = smoothstep(-0.35, 0.45, r.y);
   let far = mix(vec3<f32>(0.20, 0.21, 0.23), vec3<f32>(0.93, 0.95, 0.98), up) * mix(1.0, 0.6, v.ahead.w);
   let s = pow(max(dot(r, -normalize(v.sun.xyz)), 0.0), 80.0);
-  return v.glow.rgb * far + 0.8 * s;
+  return glow_.rgb * far + 0.8 * s;
 }
 fn fresnel(c: f32) -> f32 {
-  let k = (v.drink.w - 1.0) / (v.drink.w + 1.0);
+  let k = (drink_.w - 1.0) / (drink_.w + 1.0);
   return k * k + (1.0 - k * k) * pow(1.0 - clamp(c, 0.0, 1.0), 5.0);
 }
 fn edge(p: vec3<f32>, wide: f32) -> f32 {
@@ -282,7 +349,25 @@ fn leave(o: vec3<f32>, d: vec3<f32>) -> f32 {
   let t = (select(vec3<f32>(0.0), v.room.xyz, d > vec3<f32>(0.0)) - o) / d;
   return min(t.x, min(t.y, t.z));
 }
+// Which way the k-th thing told of the liquid here grows less: how a cloud of milk or
+// a drop of mercury in the water lies.
+fn lies(p: vec3<f32>, k: i32) -> vec3<f32> {
+  let e = 0.8 * v.room.w;
+  var g = vec3<f32>(0.0);
+  for (var a = 0; a < 3; a++) {
+    var way = vec3<f32>(0.0);
+    way[a] = e;
+    g[a] = told(p - way)[k] - told(p + way)[k];
+  }
+  return g / max(length(g), 1e-5);
+}
+// How little is seen through it, and how far it is a metal.
+fn told(p: vec3<f32>) -> vec2<f32> {
+  ink(p);
+  return vec2<f32>(min(min(drink_.x, min(drink_.y, drink_.z)), 40.0), glow_.w);
+}
 @fragment fn fs(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+  ink(vec3<f32>(-1.0));
   let px = v.up.w;
   let s = vec2<f32>(at.x * px - v.eye.w, 1.0 - at.y * px) * v.right.w;
   var d = normalize(v.ahead.xyz + s.x * v.right.xyz + s.y * v.up.xyz);
@@ -318,17 +403,21 @@ fn leave(o: vec3<f32>, d: vec3<f32>) -> f32 {
   }
   var inside = wet(o).x > 0.5;
   var met = inside;
-  var colour = v.glow.rgb;
+  var colour = glow_.rgb;
+  var faces = vec3<f32>(0.0, 1.0, 0.0);
+  var dense = 0.0;
   if (inside) { // through the glass, straight into water
+    ink(o + v.room.w * d);
     let n = -vec3<f32>(vec3<bool>(near == lo.x, near == lo.y, near == lo.z)) * sign(d);
-    if (v.glow.w > 0.5) { return vec4<f32>(seen + clear_ * mirror(n, d), 1.0); }
+    if (glow_.w > 0.5) { return vec4<f32>(seen + clear_ * mirror(n, d), 1.0); }
     colour = shaded(n, d);
+    faces = n;
+    dense = drink_.x;
     let f = fresnel(-dot(d, n));
     seen += clear_ * f * sky(reflect(d, n));
     clear_ *= 1.0 - f;
-    d = refract(d, n, 1.0 / v.drink.w);
+    d = refract(d, n, 1.0 / drink_.w);
   }
-  let drink = v.drink.xyz;
   var budget = 420;
   for (var turn = 0; turn < 7; turn++) {
     let out = leave(o, d);
@@ -338,9 +427,27 @@ fn leave(o: vec3<f32>, d: vec3<f32>) -> f32 {
     var crossed = false;
     var struck = false;
     var froth = 0.0;
+    var shut = false;
     while (t < end && budget > 0) {
       budget--;
       let next = min(t + ds, end);
+      if (MIXED && inside) {
+        let here = o + d * 0.5 * (t + next);
+        ink(here);
+        if (glow_.w > 0.5) {
+          let n = lies(here, 1);
+          ink(here + 0.5 * v.room.w * d);
+          seen += clear_ * mirror(n, d);
+          shut = true;
+          break;
+        }
+        let least = min(drink_.x, min(drink_.y, drink_.z));
+        if (least > 6.0 && dense <= 6.0) { faces = lies(here, 0); ink(here); }
+        dense = least;
+        let keep = exp(-drink_.xyz * (next - t));
+        seen += clear_ * (1.0 - keep) * shaded(faces, d);
+        clear_ *= keep;
+      }
       if (inRock(o + d * next)) {
         var x = t; var y = next;
         for (var k = 0; k < 7; k++) { let m = 0.5 * (x + y); if (inRock(o + d * m)) { y = m; } else { x = m; } }
@@ -357,11 +464,14 @@ fn leave(o: vec3<f32>, d: vec3<f32>) -> f32 {
       t = next;
       if (next >= end) { break; }
     }
+    if (shut) { break; }
     if (inside) {
-      let white = 1.0 - exp(-froth * 55.0 * v.also.x);
-      let keep = exp(-drink * t);
-      seen += clear_ * (1.0 - keep) * colour;
-      clear_ *= keep;
+      let white = 1.0 - exp(-froth * 55.0 * froth_);
+      if (!MIXED) {
+        let keep = exp(-drink_.xyz * t);
+        seen += clear_ * (1.0 - keep) * colour;
+        clear_ *= keep;
+      }
       seen += clear_ * white * mix(0.93, 0.62, v.ahead.w);
       clear_ *= 1.0 - white;
     }
@@ -379,24 +489,27 @@ fn leave(o: vec3<f32>, d: vec3<f32>) -> f32 {
       let a2 = min(o, v.room.xyz - o);
       let m = min(a2.x, min(a2.y, a2.z));
       let n = -vec3<f32>(vec3<bool>(a2.x == m, a2.y == m, a2.z == m)) * sign(d);
-      let r = refract(d, n, v.drink.w);
+      let r = refract(d, n, drink_.w);
       if (dot(r, r) < 0.5) { d = reflect(d, n); o += d * 1e-4 + n * 1e-4; continue; }
       seen += clear_ * around(o, r, far);
       break;
     }
     var n = normal(o);
     met = true;
+    ink(o + select(1.0, -1.0, inside) * 0.8 * v.room.w * d);
     if (!inside) {
-      if (v.glow.w > 0.5) { seen += clear_ * mirror(n, d); break; }
+      if (glow_.w > 0.5) { seen += clear_ * mirror(n, d); break; }
       colour = shaded(n, d);
+      faces = n;
+      dense = drink_.x;
     }
-    let foam = clamp(wet(o).y * 2.2 - 0.12, 0.0, 0.92) * v.also.x;
+    let foam = clamp(wet(o).y * 2.2 - 0.12, 0.0, 0.92) * froth_;
     let l = 0.80 + 0.20 * max(dot(n, -normalize(v.sun.xyz)), 0.0);
     seen += clear_ * foam * l * mix(1.0, 0.7, v.ahead.w);
     clear_ *= 1.0 - foam;
     if (inside) { n = -n; }
     n = select(n, normalize(n - d * (dot(n, d) + 0.02)), dot(n, d) > 0.0);
-    let r = refract(d, n, select(1.0 / v.drink.w, v.drink.w, inside));
+    let r = refract(d, n, select(1.0 / drink_.w, drink_.w, inside));
     if (dot(r, r) < 0.5) { d = reflect(d, n); o += d * 0.3 * ds; continue; }
     // Schlick on the side with air, where the angle is the wider one.
     let f = fresnel(select(-dot(d, n), -dot(r, n), inside));
@@ -424,6 +537,10 @@ export class WaterLook {
     Object.assign(this, { device, water, format, over });
     const { size, cell } = water;
     this.liquid = WATER;
+    /** All of them, by the numbers the particles bear, where there are several. */
+    this.liquids = [WATER];
+    const { mixed } = water;
+    this.mixed = mixed;
     const drawn = (layout) =>
       water.solid?.drawn ? [layout, water.solid.layout] : [layout];
     this.room = size.map((n) => n * cell);
@@ -532,9 +649,21 @@ export class WaterLook {
         ],
       }),
     ]);
+    const tints = mixed ? this.tinting(compute) : [];
+    const tinted = tints.map((t, i) => ({
+      binding: 5 + i,
+      resource: t.createView(),
+    }));
+    const tintedAt = (stage) =>
+      tints.map((_, i) => ({
+        binding: 5 + i,
+        visibility: stage,
+        texture: { viewDimension: "3d" },
+      }));
     const lightLayout = device.createBindGroupLayout({
       entries: [
         ...shared(4),
+        ...tintedAt(4),
         { binding: 3, visibility: 4, buffer: { type: "storage" } },
         {
           binding: 4,
@@ -543,7 +672,9 @@ export class WaterLook {
         },
       ],
     });
-    const light = device.createShaderModule({ code: LIGHT(solid) });
+    const light = device.createShaderModule({
+      code: LIGHT(solid, mixed),
+    });
     this.light = ["clear", "throw_", "gather"].map((n) =>
       compute(light, n, lightLayout)
     );
@@ -551,6 +682,7 @@ export class WaterLook {
       layout: lightLayout,
       entries: [
         ...resources,
+        ...tinted,
         { binding: 3, resource: { buffer: hits } },
         { binding: 4, resource: lit.createView() },
       ],
@@ -558,11 +690,14 @@ export class WaterLook {
     this.viewLayout = device.createBindGroupLayout({
       entries: [
         ...shared(2),
+        ...tintedAt(2),
         { binding: 3, visibility: 2, texture: {} },
         ...(over ? [{ binding: 4, visibility: 2, texture: {} }] : []),
       ],
     });
-    const view = device.createShaderModule({ code: VIEW(solid, over) });
+    const view = device.createShaderModule({
+      code: VIEW(solid, over, mixed),
+    });
     this.view = device.createRenderPipeline({
       layout: device.createPipelineLayout({
         bindGroupLayouts: drawn(this.viewLayout),
@@ -570,9 +705,64 @@ export class WaterLook {
       vertex: { module: view, entryPoint: "vs" },
       fragment: { module: view, entryPoint: "fs", targets: [{ format }] },
     });
-    this.seen = [...resources, { binding: 3, resource: lit.createView() }];
+    this.seen = [
+      ...resources,
+      ...tinted,
+      { binding: 3, resource: lit.createView() },
+    ];
     if (!over) this.show();
-    this.owned = [...this.textures, lit, hits, this.uniform];
+    this.owned = [...this.textures, ...tints, lit, hits, this.uniform];
+    if (mixed) this.owned.push(this.inks);
+  }
+
+  /** Makes what works out the colour of each cell, and where it is kept. */
+  tinting(compute) {
+    const { device, water } = this;
+    const tints = [0, 1, 2].map(() =>
+      device.createTexture({
+        size: water.size,
+        dimension: "3d",
+        format: "rgba16float",
+        usage:
+          GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+      })
+    );
+    this.inks = device.createBuffer({
+      size: 48 * KINDS,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    const layout = device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: 4, buffer: { type: "read-only-storage" } },
+        { binding: 1, visibility: 4, buffer: {} },
+        ...tints.map((_, i) => ({
+          binding: 2 + i,
+          visibility: 4,
+          storageTexture: { viewDimension: "3d", format: "rgba16float" },
+        })),
+      ],
+    });
+    // Beside a graph's solid, which this has no use for.
+    const pipe = compute(
+      device.createShaderModule({ code: TINT }),
+      "tint",
+      layout
+    );
+    this.tint = [
+      pipe,
+      device.createBindGroup({
+        layout,
+        entries: [
+          { binding: 0, resource: { buffer: water.shares } },
+          { binding: 1, resource: { buffer: this.inks } },
+          ...tints.map((t, i) => ({
+            binding: 2 + i,
+            resource: t.createView(),
+          })),
+        ],
+      }),
+    ];
+    return tints;
   }
 
   /** What the graph drew of itself, as a texture. */
@@ -625,6 +815,14 @@ export class WaterLook {
     water.field(encoder);
     let pass = encoder.beginComputePass();
     if (water.solid?.drawn) pass.setBindGroup(1, water.solid.group);
+    if (this.mixed) {
+      const inks = this.liquids.slice(0, KINDS).flatMap(inked);
+      device.queue.writeBuffer(this.inks, 0, new Float32Array(inks));
+      const [pipe, group] = this.tint;
+      pass.setPipeline(pipe);
+      pass.setBindGroup(0, group);
+      pass.dispatchWorkgroups(...water.size.map((n) => Math.ceil(n / 4)));
+    }
     for (const [pipe, group] of this.field) {
       pass.setPipeline(pipe);
       pass.setBindGroup(0, group);

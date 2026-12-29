@@ -15,8 +15,7 @@ import {
   readCamera3D,
   type Camera3D,
 } from "../../../field-rendering/camera3d";
-import type { Liquid } from "../liquids";
-import { kinematic, lookOf } from "../liquids";
+import { Contents, lookOf, MOST_KINDS, stuffOf, type Liquid } from "../liquids";
 import { SliderClock, type Ticking } from "../water/SliderClock";
 import { DrawnSolid } from "./drawn";
 import { WaterLook, WATER } from "./look";
@@ -43,6 +42,11 @@ const MOST = 0.05;
 const STILL_MOVING = 150;
 const READOUT = 250;
 const NOTHING = new Float32Array(0);
+/** How wide the brush is that places a liquid, metres. */
+const BRUSH = 0.07;
+/** The most points of a stroke the solver takes at once. */
+const POINTS = 8;
+const FULL = "The tank is full.";
 
 export type TankDetail = keyof typeof CELLS;
 export const TANK_SPEEDS = [1, 1 / 2, 1 / 4, 1 / 8] as const;
@@ -133,10 +137,14 @@ export interface TankHost {
   save: (text: string) => void;
   liquid: () => Liquid;
   gravity: () => number;
+  find: (id: string) => Liquid | undefined;
+  /** The liquid a drag places, where it is not to turn the graph. */
+  placing: () => Liquid | undefined;
   changed: () => void;
   inverted: () => boolean;
 }
 
+type Point = [number, number, number];
 interface Shape {
   values?: Float32Array;
   sheets?: Sheet[];
@@ -173,6 +181,14 @@ function inverse(m: readonly number[]) {
   return Array.from({ length: 16 }, (_, i) => a[i % 4][4 + (i >> 2)]);
 }
 
+/** A point through a matrix, as it is seen. */
+function apply(m: readonly number[], p: readonly number[]) {
+  const [x, y, z, w] = [0, 1, 2, 3].map(
+    (i) => m[i] * p[0] + m[4 + i] * p[1] + m[8 + i] * p[2] + m[12 + i]
+  );
+  return [x / w, y / w, z / w];
+}
+
 export class TankSession {
   playing = false;
   starting = false;
@@ -199,6 +215,12 @@ export class TankSession {
   private seen: Branch3D[] = [];
   private unhook?: () => void;
   private readonly sliders: SliderClock;
+  private readonly contents = new Contents();
+  private parent?: HTMLElement;
+  private pointer?: number;
+  /** What the brush places, where it has been since last asked, and is on. */
+  private stroke?: { kind: number; line: Point[]; on: boolean };
+  private pouring = false;
 
   constructor(private readonly host: TankHost) {
     this.sliders = new SliderClock(host.controller, () =>
@@ -290,7 +312,6 @@ export class TankSession {
       cell,
       solid,
       fill: this.filled(solid, n),
-      viscosity: kinematic(this.host.liquid()),
       dt: STEP,
     });
     if (run !== this.run) {
@@ -306,7 +327,8 @@ export class TankSession {
     const look = new WaterLook(device, water, format, true);
     this.tank = { device, water, look, solid, place };
     this.starting = false;
-    this.pour();
+    this.contents.fill(this.host.liquid());
+    this.refill();
     this.camera = readCamera3D(grapher);
     this.fresh = true;
     this.unhook ??= hookIntoFunction(
@@ -320,6 +342,7 @@ export class TankSession {
         this.request();
       }
     );
+    this.ready();
     this.sliders.attach();
     this.playing = true;
     this.pace = 1;
@@ -371,8 +394,8 @@ export class TankSession {
     this.unhook = undefined;
     const { tank } = this;
     this.tank = undefined;
-    this.canvas?.remove();
-    this.canvas = undefined;
+    this.stroke = undefined;
+    this.unmount();
     this.context?.unconfigure();
     this.context = undefined;
     this.picture = undefined;
@@ -409,13 +432,175 @@ export class TankSession {
 
   /** The liquid or the gravity is another now: it goes on from where it is. */
   pour() {
-    const { tank, host } = this;
+    const { tank, host, contents } = this;
     if (!tank) return;
     const liquid = host.liquid();
-    tank.water.viscosity = kinematic(liquid);
-    tank.water.gravity = host.gravity();
-    tank.look.liquid = liquid.id === "water" ? WATER : lookOf(liquid);
+    if (liquid.id !== contents.list[0]?.id) {
+      contents.fill(liquid);
+      tank.water.repaint();
+      this.stroke = undefined;
+    }
+    contents.renew(host.find);
+    this.refill();
+    this.ready();
+  }
+  /** Tells the solver and the picture what is in the tank. */
+  private refill() {
+    const { tank, picture } = this;
+    if (!tank) return;
+    const { water, device } = tank;
+    const { list } = this.contents;
+    water.gravity = this.host.gravity();
+    water.setLiquids(list.map(stuffOf));
+    if (tank.look.mixed !== water.mixed) {
+      const { look } = tank;
+      tank.look = new WaterLook(device, water, look.format, true);
+      if (picture) tank.look.show(picture);
+      device.queue.onSubmittedWorkDone().then(() => look.destroy());
+    }
+    const paints = list.map((l) => ({
+      ...(l.id === "water" ? WATER : lookOf(l)),
+      apart: l.apart,
+    }));
+    tank.look.liquids = paints;
+    [tank.look.liquid] = paints;
+    this.fresh = true;
     this.request();
+  }
+  /** The solver for several liquids is made as soon as one may be placed. */
+  private ready() {
+    if (this.tank && this.host.placing())
+      this.tank.water.prepare().catch(() => {});
+  }
+
+  // ---- the pointer ---------------------------------------------------------
+
+  /**
+   * Where the pointer is in the tank, in the solver's metres: on the upright
+   * sheet through its middle that faces the eye. Nothing where it is beside
+   * the tank, so that there a drag turns the graph as ever.
+   */
+  private at(e: PointerEvent): Point | undefined {
+    const { tank, camera, canvas } = this;
+    if (!tank || !camera || !canvas) return undefined;
+    const box = canvas.getBoundingClientRect();
+    const on = this.standing(tank, camera);
+    const back = inverse(on);
+    const under = (x: number, y: number) => {
+      const [from, to] = [-1, 1].map((z) => apply(back, [x, y, z]));
+      return { from, way: to.map((q, k) => q - from[k]) };
+    };
+    const [mx, my] = apply(on, [0.5, 0.5, 0.5]);
+    const { way: ahead } = under(mx, my);
+    const { from, way } = under(
+      (2 * (e.clientX - box.left)) / box.width - 1,
+      1 - (2 * (e.clientY - box.top)) / box.height
+    );
+    let [near, far] = [-Infinity, Infinity];
+    for (let k = 0; k < 3; k++) {
+      const ends = [-from[k] / way[k], (1 - from[k]) / way[k]];
+      near = Math.max(near, Math.min(...ends));
+      far = Math.min(far, Math.max(...ends));
+    }
+    if (!(near < far)) return undefined;
+    const dot = (a: number[], b: number[]) =>
+      a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const t = dot(
+      ahead,
+      from.map((q) => 0.5 - q)
+    );
+    const s = Math.min(far, Math.max(near, t / dot(ahead, way)));
+    return from.map((q, k) =>
+      Math.min(0.98, Math.max(0.02, q + s * way[k]))
+    ) as Point;
+  }
+
+  private readonly onDown = (e: PointerEvent) => {
+    const liquid = this.host.placing();
+    if (!liquid || e.button !== 0 || this.pointer !== undefined) return;
+    // Buttons and labels of Desmos over the paper are its own.
+    if (!(e.target instanceof HTMLCanvasElement)) return;
+    const at = this.at(e);
+    if (!at) return;
+    e.stopPropagation();
+    e.preventDefault();
+    this.pointer = e.pointerId;
+    window.addEventListener("pointermove", this.onMove, true);
+    window.addEventListener("pointerup", this.onUp, true);
+    window.addEventListener("pointercancel", this.onUp, true);
+    const kind = this.contents.add(liquid);
+    if (kind === undefined) {
+      this.message = `A tank holds ${MOST_KINDS} liquids at once. Restart to begin with others.`;
+      this.host.changed();
+      return;
+    }
+    this.stroke = { kind, line: [at], on: true };
+    this.request();
+  };
+  /** The mouse and touch events that follow a press of ours. */
+  private readonly onOther = (e: Event) => {
+    if (this.pointer === undefined) return;
+    e.stopPropagation();
+    if (e.cancelable) e.preventDefault();
+  };
+  private readonly onMove = (e: PointerEvent) => {
+    if (e.pointerId !== this.pointer) return;
+    e.stopPropagation();
+    const at = this.at(e);
+    if (at && this.stroke?.on) this.stroke.line.push(at);
+    this.request();
+  };
+  private readonly onUp = (e: PointerEvent) => {
+    if (e.pointerId !== this.pointer) return;
+    e.stopPropagation();
+    this.release();
+  };
+  private release() {
+    if (this.pointer === undefined) return;
+    this.pointer = undefined;
+    if (this.stroke) this.stroke.on = false;
+    window.removeEventListener("pointermove", this.onMove, true);
+    window.removeEventListener("pointerup", this.onUp, true);
+    window.removeEventListener("pointercancel", this.onUp, true);
+  }
+  private readonly onHover = (e: PointerEvent) => {
+    if (this.pointer !== undefined || !this.parent) return;
+    const over = this.host.placing() && this.at(e);
+    this.parent.style.cursor = over ? "copy" : "";
+  };
+
+  /** Pours in what the brush has passed; held still, it goes on pouring. */
+  private async place(tank: Tank) {
+    const { stroke } = this;
+    if (!stroke || this.pouring) return;
+    this.pouring = true;
+    try {
+      const { water } = tank;
+      if (this.contents.list.length > 1) await water.prepare();
+      if (this.tank !== tank || this.stroke !== stroke) return;
+      if (water.liquids.length !== this.contents.list.length) this.refill();
+      const { line } = stroke;
+      const every = Math.max(1, (line.length - 1) / (POINTS - 1));
+      const points = line.filter(
+        (_, i) =>
+          i === line.length - 1 ||
+          Math.floor(i / every) !== Math.floor((i - 1) / every)
+      );
+      stroke.line = line.slice(-1);
+      if (!stroke.on) this.stroke = undefined;
+      const room = await water.pour(points.slice(-POINTS), BRUSH, stroke.kind);
+      if (this.tank !== tank) return;
+      if (!room) this.message = FULL;
+      else if (this.message === FULL) this.message = "";
+      this.fresh = true;
+      this.request();
+    } catch (error) {
+      // The card was given back meanwhile, or could not do it, and says so.
+      if (this.tank === tank) Console.warn(error);
+      this.stroke = undefined;
+    } finally {
+      this.pouring = false;
+    }
   }
 
   // ---- what is on the graph ------------------------------------------------
@@ -477,6 +662,7 @@ export class TankSession {
     const { tank } = this;
     if (!tank) return;
     const began = performance.now();
+    void this.place(tank);
     const { fresh } = this;
     this.fresh = false;
     const passed = this.before ? (now - this.before) / 1000 : 0;
@@ -573,15 +759,19 @@ export class TankSession {
     );
   }
 
+  /** From the solver's metres to the screen: its second axis is the graph's z. */
+  private standing({ place }: Tank, camera: Camera3D) {
+    const [x, y, z] = place.min;
+    const [a, b, c] = place.metre;
+    const stand = [a, 0, 0, 0, 0, 0, c, 0, 0, b, 0, 0, x, y, z, 1];
+    return multiplyMat4(mathToClip(camera), stand);
+  }
+
   private draw() {
     const { tank, camera, context, picture, canvas } = this;
     if (!tank || !camera || !context || !picture || !canvas) return;
     const { device, look, place } = tank;
-    const [x, y, z] = place.min;
-    const [a, b, c] = place.metre;
-    // The solver's metres on the graph: its second axis is the graph's z.
-    const stand = [a, 0, 0, 0, 0, 0, c, 0, 0, b, 0, 0, x, y, z, 1];
-    const on = multiplyMat4(mathToClip(camera), stand);
+    const on = this.standing(tank, camera);
     const box = boxOf(this.host.grapher());
     const edges =
       box !== undefined &&
@@ -615,6 +805,27 @@ export class TankSession {
     this.context = canvas.getContext("webgpu" as any);
     this.context.configure({ device, format, alphaMode: "premultiplied" });
     this.settle(over);
+    const parent = over.closest<HTMLElement>(".dcg-grapher") ?? canvas;
+    this.parent = parent;
+    // Before Desmos hears of it, or placing a liquid turns the graph.
+    parent.addEventListener("pointerdown", this.onDown, true);
+    parent.addEventListener("mousedown", this.onOther, true);
+    parent.addEventListener("touchstart", this.onOther, true);
+    parent.addEventListener("pointermove", this.onHover);
+  }
+  private unmount() {
+    this.release();
+    const { parent } = this;
+    if (parent) {
+      parent.removeEventListener("pointerdown", this.onDown, true);
+      parent.removeEventListener("mousedown", this.onOther, true);
+      parent.removeEventListener("touchstart", this.onOther, true);
+      parent.removeEventListener("pointermove", this.onHover);
+      parent.style.cursor = "";
+    }
+    this.parent = undefined;
+    this.canvas?.remove();
+    this.canvas = undefined;
   }
 
   /** By where it is seen: its offsets count from another ancestor. */
