@@ -51,8 +51,44 @@ Drawing y = Σ sin^i(x) cos^i(x), i = 1 to x, over 0…1000 in Desmos: over 5 s
 (stopped there) without it, 0.26 s with it, where y = x took 0.20 s in the
 same test.
 
+## Lists
+
+A list of curves was worked out, sent to the page and drawn one curve at a
+time, with a fresh function compiled for each. Now:
+
+1. The formula is compiled once, with the place in the list as an argument.
+   Whatever depends only on the place is worked out once for each curve.
+2. A curve that is a straight line is recognised from its formula, so only
+   its two ends are worked out. The first two are still drawn by Desmos's own
+   code, and the rest are made directly only if ours match those exactly.
+3. The worker sends all the numbers as single blocks, not an object a curve.
+4. The page compiles a curve's function only if it is traced, and draws
+   opaque lines 64 to a stroke. See-through lines still go one at a time,
+   since they must darken where they cross.
+5. Building any curve point by point remembers where the last points lie on
+   the screen instead of working it out up to five times.
+
+The limit is 1,000,000 numbers a list, up from 10,000. Past that Desmos's own
+message shows. A graph with a longer list shows that message to someone
+without the extension.
+
+A field of arrows drawn by Desmos itself, `(X+12tU/n, Y+12tV/n)`, moving its
+slider without stopping, in headless Chrome on an RTX 5080:
+
+| Arrows | Updates a second before | After                                 |
+| ------ | ----------------------- | ------------------------------------- |
+| 900    | 13                      | 46                                    |
+| 10,000 | 1.0                     | 22 to 24                              |
+| 40,000 | not allowed             | 6.5 to 8.5, page still at 60 a second |
+
+Checked against untouched Desmos on 600 lists (60 formulas, five styles,
+degrees and radians): 588 are the same to the last digit, 12 differ in the
+16th digit, in sums that take a shortcut.
+
 ## Not covered yet
 
 - Terms that need every one of them: 1/(i+x²), x^(i²), a condition in a term.
 - A sum inside a sum: the inner one is improved, the outer one is not.
-- Lists, integrals, implicit equations, 3D and huge numbers: nothing yet.
+- Integrals, implicit equations, 3D and huge numbers: nothing yet.
+- Lists of curves that are not straight lines gain much less: 300 sines went
+  from 294 to 238 ms a step.

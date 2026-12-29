@@ -48,3 +48,63 @@ testWithPage("Long sums and products keep their values", async (driver) => {
   await driver.clean();
   return clean;
 });
+
+testWithPage("Lists go past 10,000 and stop at a million", async (driver) => {
+  const got = await values(driver, [
+    "\\operatorname{length}\\left(\\left[1...20000\\right]\\right)",
+    "\\operatorname{total}\\left(\\left[1...300000\\right]^{2}\\right)",
+    "\\operatorname{length}\\left(\\left[1...10000000\\right]\\right)",
+    "A=\\left[1...300000\\right]",
+    "\\operatorname{length}\\left(\\operatorname{join}\\left(A,A\\right)\\right)",
+  ]);
+  expect(got[0]).toBe(20000);
+  expect(got[1]).toBe((300000 * 300001 * 600001) / 6);
+  expect(got[2]).toBeNull();
+  expect(got[4]).toBe(600000);
+  const message = await driver.evaluate(
+    () => (window as any).Calc.expressionAnalysis.r2.errorMessage
+  );
+  expect(message).toBeTruthy();
+
+  await driver.clean();
+  return clean;
+});
+
+testWithPage("A field of arrows drawn as one list is right", async (driver) => {
+  await values(driver, [
+    "a=1",
+    "X=\\left[1...12000\\right]",
+    "\\left(\\frac{X}{1000}+t\\cos\\left(aX\\right),\\frac{X}{2000}+t\\sin\\left(aX\\right)\\right)",
+  ]);
+  // Moving the slider is what goes through the shortcuts again.
+  await driver.evaluate(() => {
+    (window as any).Calc.setExpression({ id: "r0", latex: "a=1.5" });
+  });
+  await driver.waitForSync();
+  const drawn = await driver.evaluate(() => {
+    const { branches } = (window as any).Calc.controller.grapher2d.graphSketches
+      .r2;
+    const at = [0, 1, 2, 500, 11999];
+    return {
+      count: branches.length as number,
+      segments: at.map((i) => branches[i].segments as number[][]),
+      middle: at.map((i) => branches[i].compiled.fn(0.5) as number[]),
+    };
+  });
+  expect(drawn.count).toBe(12000);
+  [0, 1, 2, 500, 11999].forEach((i, k) => {
+    const X = i + 1;
+    const [cos, sin] = [Math.cos(1.5 * X), Math.sin(1.5 * X)];
+    const [line] = drawn.segments[k];
+    expect(line).toHaveLength(4);
+    expect(line[0]).toBeCloseTo(X / 1000, 13);
+    expect(line[1]).toBeCloseTo(X / 2000, 13);
+    expect(line[2]).toBeCloseTo(X / 1000 + cos, 13);
+    expect(line[3]).toBeCloseTo(X / 2000 + sin, 13);
+    expect(drawn.middle[k][0]).toBeCloseTo(X / 1000 + cos / 2, 13);
+    expect(drawn.middle[k][1]).toBeCloseTo(X / 2000 + sin / 2, 13);
+  });
+
+  await driver.clean();
+  return clean;
+});

@@ -17,11 +17,456 @@ return new Function("BuiltIn", "ErrorMsg", "_C", "__meta", $source)(__values__)
 *Replace* `compile` with
 
 ```js
-const dsmFaster = self.dsm_fasterLoops?.($source);
+const dsmFaster = self.dsm_faster?.loops($source);
 if (dsmFaster !== undefined) {
   try {
     return new Function("BuiltIn", "ErrorMsg", "_C", "__meta", dsmFaster)(__values__);
   } catch {}
 }
 return new Function("BuiltIn", "ErrorMsg", "_C", "__meta", $source)(__values__)
+```
+
+## Compile a drawn curve's function only when something asks for it
+
+*Description* `Skip compiling functions nobody reads`
+
+*worker_only*
+
+The page rebuilds the function of every curve it is sent, though only tracing a
+curve with the pointer ever calls it. With a list of thousands of curves that
+was most of the page's work.
+
+*Find* => `rebuild`
+
+```js
+function $remake($c) {
+  $c.fn = $compile($c)
+}
+```
+
+*Replace* `rebuild` with
+
+```js
+function $remake($c) {
+  if (self.dsm_faster) self.dsm_faster.lazyFunction($c, $compile);
+  else $c.fn = $compile($c);
+}
+```
+
+## Share one compiled function between the curves of a list
+
+*Description* `Compile lists of curves once`
+
+*worker_only*
+
+*Find* => `each`
+
+```js
+let $most = $least($meta, Object.keys($e).map($q => $names[$q]), $how), $out = [];
+return $wrap.wrap($list).eachElement(($p, $d) => {
+  if ($d >= $most) return;
+  __rest__
+}), $out
+```
+
+*Replace* `each` with
+
+```js
+let $most = $least($meta, Object.keys($e).map($q => $names[$q]), $how), $out = [];
+return (self.dsm_faster?.eachCurve ?? ((list, each) => list.eachElement(each)))($wrap.wrap($list), ($p, $d) => {
+  if ($d >= $most) return;
+  __rest__
+}, $out, $meta), $out
+```
+
+## Know the straight lines of a list without looking at each
+
+*Description* `Compile lists of curves once`
+
+*worker_only*
+
+*Find* => `linear`
+
+```js
+function $line($e) {
+  switch ($e.valueType) {
+    case $number:
+      return $slope($e);
+    __cases__
+  }
+}
+```
+
+*Replace* `linear` with
+
+```js
+function $line($e) {
+  if ($e.dsmIndex !== undefined && $e.dsmLine) return $e.dsmLine;
+  switch ($e.valueType) {
+    case $number:
+      return $slope($e);
+    __cases__
+  }
+}
+```
+
+## Remember where a point lies on the screen
+
+*Description* `Build curves with less work`
+
+*worker_only*
+
+*Find* => `place`
+
+```js
+this.ztolerance = $t.ztolerance || $t.tolerance || 0, this.map = $t.map,
+```
+
+*Replace* `place` with
+
+```js
+this.ztolerance = $t.ztolerance || $t.tolerance || 0, this.map = self.dsm_faster ? self.dsm_faster.rememberLast($t.map) : $t.map,
+```
+
+## Add points to a curve with less work
+
+*Description* `Build curves with less work`
+
+*worker_only*
+
+*Find* => `add`
+
+```js
+addPoint($t) {
+  if (this.dimensions = $t.length,
+```
+
+*Replace* `add` with
+
+```js
+addPoint($t) {
+  if (self.dsm_faster && $t.length === 2) return self.dsm_faster.addPoint(this, $t);
+  if (this.dimensions = $t.length,
+```
+
+## Send lists of curves from the worker in one block
+
+*Description* `Send lists of curves in one block`
+
+*worker_only*
+
+*Find* => `send`
+
+```js
+let $result = this.context.processChangeSet($e);
+this.sendMessage("changeSetResult", $result)
+```
+
+*Replace* `send` with
+
+```js
+let $result = this.context.processChangeSet($e);
+this.sendMessage("changeSetResult", self.dsm_faster?.packGraphs($result) ?? $result)
+```
+
+## Open the block again in the page
+
+*Description* `Send lists of curves in one block`
+
+*Find* => `receive`
+
+```js
+changeSetResult($e) {
+  this.clearProgressUpdates();
+```
+
+*Replace* `receive` with
+
+```js
+changeSetResult($e) {
+  this.clearProgressUpdates();
+  self.dsm_faster?.unpackGraphs($e.graphChanges);
+```
+
+## Remember how a curve was stroked
+
+*Description* `Draw lists of lines together`
+
+*Find* => `start`
+
+```js
+static drawGraphStrokeToCtx($e, $t, $o, $how) {
+```
+
+*Replace* `start` with
+
+```js
+static drawGraphStrokeToCtx($e, $t, $o, $how) {
+  if (self.dsm_faster) self.dsm_faster.lastStroke = $how;
+```
+
+## Draw the rest of a list with the pen of the first
+
+*Description* `Draw lists of lines together`
+
+*Find*
+
+```js
+drawSketchToCtx({
+  sketch: $sketch, drawContext: $context, poiLabelsLayer: $labels, clickableObjectsLayer: $click, geometryContext: $geo
+}) {__body__}
+```
+
+*Find* inside `__body__` => `loop`
+
+```js
+// allow-ids: of
+for (let $branch of $sketch.branches) {
+  if (__skip__) continue;
+  let $C = 1;
+  __rest__
+}
+```
+
+*Replace* `loop` with
+
+```js
+// allow-ids: of
+for (let $branch of $sketch.branches) {
+  if (__skip__) continue;
+  let $C = 1;
+  __rest__
+  if (self.dsm_faster?.drawRest($sketch, $branch, $context, $click, (segment) =>
+    this.drawGraphStrokeToCtx($context.ctx, $context.projection, segment, self.dsm_faster.lastStroke)
+  )) break;
+}
+```
+
+## Look through a list for fractions once
+
+*Description* `Look through a list for fractions once`
+
+Every time the panel redraws, the button for each list looks at every number
+in it. A list is never changed after it is made, so one look is enough.
+
+*Find* => `look`
+
+```js
+$list = $e.value;
+for (let $s = 0; $s < $list.length; $s++)
+  if (__test__) return !0;
+return !1;
+```
+
+*Replace* `look` with
+
+```js
+$list = $e.value;
+const known = self.dsm_faster?.knownFractions;
+if (known?.has($list)) return known.get($list);
+for (let $s = 0; $s < $list.length; $s++)
+  if (__test__) return known?.set($list, !0), !0;
+return known?.set($list, !1), !1;
+```
+
+## Prepare braille only when it is shown
+
+*Description* `Prepare braille only when it is shown`
+
+With braille off, Desmos still gathers every function name for each row on
+every redraw, and then throws the result away.
+
+*Find* => `braille`
+
+```js
+getBrailleFromLatex($latex, $o = !1) {
+```
+
+*Replace* `braille` with
+
+```js
+getBrailleFromLatex($latex, $o = !1) {
+  if (self.dsm_faster && !this.shouldShowBraille()) return "";
+```
+
+## Let lists be longer than 10,000
+
+Desmos checks the length in seven places: the message, both kinds of repeat,
+the loop it writes for a list, and three ways of building one.
+
+### The message
+
+*Description* `Allow lists longer than 10,000`
+
+*worker_only*
+
+*Find* => `limit`
+
+```js
+{ maxListSize: 1e4.toLocaleString() }
+```
+
+*Replace* `limit` with
+
+```js
+{ maxListSize: (self.dsm_faster?.maxList ?? 1e4).toLocaleString() }
+```
+
+### Repeating one value
+
+*Description* `Allow lists longer than 10,000`
+
+*worker_only*
+
+*Find* => `limit`
+
+```js
+if ($n < 0 || !Number.isInteger($n)) throw $bad("repeat");
+if ($n > 1e4) throw $long()
+```
+
+*Replace* `limit` with
+
+```js
+if ($n < 0 || !Number.isInteger($n)) throw $bad("repeat");
+if ($n > (self.dsm_faster?.maxList ?? 1e4)) throw $long()
+```
+
+### Repeating by counts
+
+*Description* `Allow lists longer than 10,000`
+
+*worker_only*
+
+*Find* => `limit`
+
+```js
+if ($n < 0 || !Number.isInteger($n)) throw $bad("repeat");
+if ($total($e) > 1e4) throw $long()
+```
+
+*Replace* `limit` with
+
+```js
+if ($n < 0 || !Number.isInteger($n)) throw $bad("repeat");
+if ($total($e) > (self.dsm_faster?.maxList ?? 1e4)) throw $long()
+```
+
+### The loop written for a list
+
+*Description* `Allow lists longer than 10,000`
+
+*worker_only*
+
+*Find* => `limit`
+
+```js
+`if(${$c}>${1e4}) throw ErrorMsg.maxListSize();
+`
+```
+
+*Replace* `limit` with
+
+```js
+`if(${$c}>${self.dsm_faster?.maxList ?? 1e4}) throw ErrorMsg.maxListSize();
+`
+```
+
+### A list of values
+
+*Description* `Allow lists longer than 10,000`
+
+*worker_only*
+
+*Find* => `limit`
+
+```js
+$value.length > 1e4) throw $long();
+return this.pushLeafInstruction(
+```
+
+*Replace* `limit` with
+
+```js
+$value.length > (self.dsm_faster?.maxList ?? 1e4)) throw $long();
+return this.pushLeafInstruction(
+```
+
+### A list of expressions
+
+*Description* `Allow lists longer than 10,000`
+
+*worker_only*
+
+*Find* => `limit`
+
+```js
+if ($args.length > 1e4) throw $long();
+return this.pushInstruction(
+```
+
+*Replace* `limit` with
+
+```js
+if ($args.length > (self.dsm_faster?.maxList ?? 1e4)) throw $long();
+return this.pushInstruction(
+```
+
+### A loop over a known length
+
+*Description* `Allow lists longer than 10,000`
+
+*worker_only*
+
+*Find* => `limit`
+
+```js
+if ($known($step) && $length(this, $t[0]) > 1e4) throw $long();
+```
+
+*Replace* `limit` with
+
+```js
+if ($known($step) && $length(this, $t[0]) > (self.dsm_faster?.maxList ?? 1e4)) throw $long();
+```
+
+### Joining long lists
+
+Desmos hands a list's numbers to `push` all at once, which fails with an error
+past about 120,000 of them.
+
+*Description* `Allow lists longer than 10,000`
+
+*worker_only*
+
+*Find* => `join`
+
+```js
+$x.isList ? $y.push(...$b.value) : $y.push($b.value)
+```
+
+*Replace* `join` with
+
+```js
+$x.isList ? $b.value.forEach((dsm_v) => $y.push(dsm_v)) : $y.push($b.value)
+```
+
+### Box plots of long lists
+
+The same limit, in the smallest and largest of the numbers.
+
+*Description* `Allow lists longer than 10,000`
+
+*worker_only*
+
+*Find* => `ends`
+
+```js
+let $least = Math.min.apply(null, $c), $most = Math.max.apply(null, $c),
+```
+
+*Replace* `ends` with
+
+```js
+let $least = $c.reduce((dsm_a, dsm_b) => Math.min(dsm_a, dsm_b), 1 / 0), $most = $c.reduce((dsm_a, dsm_b) => Math.max(dsm_a, dsm_b), -1 / 0),
 ```

@@ -19,7 +19,7 @@ category-integrations-name = Integrations
 
 ## Faster Math
 faster-math-name = Faster Math
-faster-math-desc = Finds long sums and products by exact shortcuts instead of adding every term from scratch. Reload the page after turning this on or off.
+faster-math-desc = Finds long sums and products by exact shortcuts, and handles lists of up to a million numbers. Reload the page after turning this on or off.
 
 ## GLesmos
 GLesmos-name = GLesmos
