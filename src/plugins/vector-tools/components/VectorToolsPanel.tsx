@@ -179,8 +179,8 @@ export class VectorToolsPanel extends Component<{
     const vectorTools = this.props.vectorTools();
     const config: ConfigGetter = () => vectorTools.getConfig();
     const validation = () => vectorTools.validation;
-    // The 3D calculator has no Fluid or Matrix tab. A tab saved on 2D that 3D
-    // lacks shows Draw there, without overwriting the saved choice.
+    // The 3D calculator has no Matrix tab. A tab saved on 2D that 3D lacks
+    // shows Draw there, without overwriting the saved choice.
     const tabs = () => panelTabsFor(vectorTools.is3d);
     const shownTab = (): PanelTab => {
       const saved = vectorTools.getLibrary().panel.tab;
@@ -215,7 +215,6 @@ export class VectorToolsPanel extends Component<{
             field: () => fieldTab(vectorTools, config, validation),
             draw: () => drawTab(vectorTools, config),
             color: () => colorTab(vectorTools, config),
-            fluid: () => fluidTab(vectorTools, config),
             matrix: () => matrixTab(vectorTools),
           })}
           <If predicate={() => vectorTools.isTestLabVisible}>
@@ -2117,12 +2116,6 @@ function flowTab2D(vectorTools: VectorTools, config: ConfigGetter) {
 
 // Off last, as in Draw as and the Matrix tab: every tab that draws is
 // switched off from the same place.
-const FLUID_MODES: readonly Choice<FluidMode>[] = [
-  { value: "windTunnel", label: "Wind tunnel" },
-  { value: "stirredBox", label: "Stirred box" },
-  { value: "off", label: "Off" },
-];
-
 const FLUID_SPEED_MODES: readonly Choice<FluidSpeedMode>[] = [
   { value: "auto", label: "Auto" },
   { value: "accurate", label: "Accurate" },
@@ -2147,28 +2140,63 @@ const FLUID_SHOWS: readonly Choice<FluidShow>[] = [
 ];
 
 /**
- * The Fluid tab, at gate 0: everything the solver will read, shown before
- * there is a solver to read it. The obstacles are compiled exactly as Desmos
+ * The wind tunnel or the stirred box, for Fluids to show. The obstacles are compiled exactly as Desmos
  * shades them and drawn at lattice resolution, so a solid can be checked by
  * eye against the graph. The clock is the step scheduler that will drive the
  * lattice, and the GPU card is a measurement, not a list of extension names.
  */
-function fluidTab(vectorTools: VectorTools, config: ConfigGetter) {
-  const fluid = () => config().fluid;
+export function fluidPanel(
+  vectorTools: VectorTools,
+  mode: Exclude<FluidMode, "off">,
+  started: () => void
+) {
+  const fluid = () => vectorTools.getConfig().fluid;
   const session = vectorTools.fluid;
+  const on = () => fluid().mode === mode;
   return (
-    <div class="dsm-vector-tools-fluid">
+    <div
+      class="dsm-vector-tools-embedded dsm-vector-tools-fluid"
+      didMount={() => vectorTools.showFluidPanel(true)}
+      willUnmount={() => vectorTools.showFluidPanel(false)}
+    >
       <section class="dsm-vector-tools-section">
-        {chipGroup(
-          "Simulate",
-          () => fluid().mode,
-          FLUID_MODES,
-          (value) => vectorTools.setFluid("mode", value),
-          "dsm-vector-tools-fluid-mode"
-        )}
+        <div class="dsm-vector-tools-inline">
+          <Button
+            color={() => (on() ? "light-gray" : "blue")}
+            class="dsm-vector-tools-fluid-start"
+            onTap={() => {
+              if (!on()) started();
+              vectorTools.setFluid("mode", on() ? "off" : mode);
+            }}
+          >
+            {() => (on() ? "Stop" : "Start")}
+          </Button>
+          <If predicate={on}>
+            {() => (
+              <Button
+                color="light-gray"
+                class="dsm-vector-tools-fluid-play"
+                onTap={() => vectorTools.setFluid("playing", !fluid().playing)}
+              >
+                {() => (fluid().playing ? "Pause" : "Play")}
+              </Button>
+            )}
+          </If>
+          <If predicate={on}>
+            {() => (
+              <Button
+                color="light-gray"
+                class="dsm-vector-tools-fluid-restart"
+                onTap={() => session.restart()}
+              >
+                Restart
+              </Button>
+            )}
+          </If>
+        </div>
         <div class="dsm-vector-tools-hint">
           {() =>
-            fluid().mode === "stirredBox"
+            mode === "stirredBox"
               ? `The field's P and Q push a closed box of fluid: the field gives the push its shape, scaled so the flow reaches about the typical speed. The fluid keeps the part of the push that curls, and answers the part that spreads with pressure, so a gradient field barely moves it: Helmholtz and Hodge's split, made visible.${
                   session.undefinedForceCells > 0
                     ? ` The field is undefined at ${session.undefinedForceCells.toLocaleString()} cells, and pushes nothing there.`
@@ -2177,6 +2205,9 @@ function fluidTab(vectorTools: VectorTools, config: ConfigGetter) {
               : "Air flows in from the left of the tank and out at the right, round every region the graph shades. Hide a row to let the fluid through it."
           }
         </div>
+        <If predicate={() => mode === "stirredBox"}>
+          {() => fieldInputs(vectorTools)}
+        </If>
         {chipGroup(
           "Show",
           () => fluid().show,
@@ -2194,42 +2225,37 @@ function fluidTab(vectorTools: VectorTools, config: ConfigGetter) {
       </section>
 
       <section class="dsm-vector-tools-section">
-        <div class="dsm-vector-tools-section-head">
-          <div class="dsm-vector-tools-label">Tank</div>
-          <Button
-            color="light-gray"
-            class="dsm-vector-tools-fluid-fit"
-            onTap={() => vectorTools.fitFluidTankToView()}
-          >
-            Fit to view
-          </Button>
-        </div>
+        {fluidReynoldsControl(vectorTools, fluid)}
         <div class="dsm-vector-tools-number-grid">
-          {fluidTankNumber(vectorTools, fluid, "xMin", "x minimum")}
-          {fluidTankNumber(vectorTools, fluid, "xMax", "x maximum")}
-          {fluidTankNumber(vectorTools, fluid, "yMin", "y minimum")}
-          {fluidTankNumber(vectorTools, fluid, "yMax", "y maximum")}
           {numberControl(
-            "dsm-vector-tools-fluid-cells",
-            "Cells across",
-            () => fluid().cellsAcross,
-            (value) =>
-              vectorTools.setFluid(
-                "cellsAcross",
-                Math.round(
-                  Math.min(
-                    FLUID_CELLS_MAXIMUM,
-                    Math.max(FLUID_CELLS_MINIMUM, value)
-                  )
-                )
-              )
+            "dsm-vector-tools-fluid-inflow",
+            mode === "stirredBox" ? "Typical speed" : "Inflow speed",
+            () => fluid().inflowSpeed,
+            (value) => {
+              if (value > 0) vectorTools.setFluid("inflowSpeed", value);
+            }
+          )}
+          {numberControl(
+            "dsm-vector-tools-fluid-length",
+            "Length for Re",
+            () => fluid().referenceLength,
+            (value) => {
+              if (value > 0) vectorTools.setFluid("referenceLength", value);
+            }
           )}
         </div>
-        <div class="dsm-vector-tools-hint dsm-vector-tools-fluid-lattice">
-          {() => {
-            const { nx, ny } = fluidLatticeSize(fluid());
-            return `${nx} × ${ny} cells, each ${formatNumber(session.units.dx)} across. The tank stays put when you pan; Fit to view moves it and restarts.`;
-          }}
+        {checkboxControl(
+          "Write measurements into the graph",
+          () => fluid().writeback,
+          (checked) => vectorTools.setFluid("writeback", checked),
+          "dsm-vector-tools-fluid-writeback"
+        )}
+        <div class="dsm-vector-tools-hint dsm-vector-tools-fluid-writeback-note">
+          {() =>
+            session.writebackProblem !== ""
+              ? session.writebackProblem
+              : "Each solid, numbered from the top of the list, gets C_{D1}, C_{L1} and S_{t1} (then 2, 3, …) in a folder of their own. A value still settling reads as undefined, so nothing built on it uses a start-up transient."
+          }
         </div>
       </section>
 
@@ -2297,26 +2323,47 @@ function fluidTab(vectorTools: VectorTools, config: ConfigGetter) {
       </section>
 
       <section class="dsm-vector-tools-section">
-        {fluidReynoldsControl(vectorTools, fluid)}
+        <div class="dsm-vector-tools-section-head">
+          <div class="dsm-vector-tools-label">Tank</div>
+          <Button
+            color="light-gray"
+            class="dsm-vector-tools-fluid-fit"
+            onTap={() => vectorTools.fitFluidTankToView()}
+          >
+            Fit to view
+          </Button>
+        </div>
         <div class="dsm-vector-tools-number-grid">
+          {fluidTankNumber(vectorTools, fluid, "xMin", "x minimum")}
+          {fluidTankNumber(vectorTools, fluid, "xMax", "x maximum")}
+          {fluidTankNumber(vectorTools, fluid, "yMin", "y minimum")}
+          {fluidTankNumber(vectorTools, fluid, "yMax", "y maximum")}
           {numberControl(
-            "dsm-vector-tools-fluid-inflow",
-            () =>
-              fluid().mode === "stirredBox" ? "Typical speed" : "Inflow speed",
-            () => fluid().inflowSpeed,
-            (value) => {
-              if (value > 0) vectorTools.setFluid("inflowSpeed", value);
-            }
-          )}
-          {numberControl(
-            "dsm-vector-tools-fluid-length",
-            "Length for Re",
-            () => fluid().referenceLength,
-            (value) => {
-              if (value > 0) vectorTools.setFluid("referenceLength", value);
-            }
+            "dsm-vector-tools-fluid-cells",
+            "Cells across",
+            () => fluid().cellsAcross,
+            (value) =>
+              vectorTools.setFluid(
+                "cellsAcross",
+                Math.round(
+                  Math.min(
+                    FLUID_CELLS_MAXIMUM,
+                    Math.max(FLUID_CELLS_MINIMUM, value)
+                  )
+                )
+              )
           )}
         </div>
+        <div class="dsm-vector-tools-hint dsm-vector-tools-fluid-lattice">
+          {() => {
+            const { nx, ny } = fluidLatticeSize(fluid());
+            return `${nx} × ${ny} cells, each ${formatNumber(session.units.dx)} across. The tank stays put when you pan; Fit to view moves it and restarts.`;
+          }}
+        </div>
+      </section>
+
+      <details class="dsm-vector-tools-more dsm-vector-tools-fluid-solver">
+        <summary>Solver, set by itself</summary>
         {chipGroup(
           "Lattice speed",
           () => fluid().speedMode,
@@ -2360,41 +2407,10 @@ function fluidTab(vectorTools: VectorTools, config: ConfigGetter) {
           Auto allows it, without force numbers for the moving solid. Strict
           runs the flow at Re 200 while any solid reads a slider or t.
         </div>
-        {checkboxControl(
-          "Write measurements into the graph",
-          () => fluid().writeback,
-          (checked) => vectorTools.setFluid("writeback", checked),
-          "dsm-vector-tools-fluid-writeback"
-        )}
-        <div class="dsm-vector-tools-hint dsm-vector-tools-fluid-writeback-note">
-          {() =>
-            session.writebackProblem !== ""
-              ? session.writebackProblem
-              : "Each solid, numbered from the top of the list, gets C_{D1}, C_{L1} and S_{t1} (then 2, 3, …) in a folder of their own. A value still settling reads as undefined, so nothing built on it uses a start-up transient."
-          }
-        </div>
-      </section>
+      </details>
 
       <section class="dsm-vector-tools-section">
-        <div class="dsm-vector-tools-section-head">
-          <div class="dsm-vector-tools-label">Clock</div>
-          <div class="dsm-vector-tools-inline">
-            <Button
-              color="light-gray"
-              class="dsm-vector-tools-fluid-play"
-              onTap={() => vectorTools.setFluid("playing", !fluid().playing)}
-            >
-              {() => (fluid().playing ? "Pause" : "Play")}
-            </Button>
-            <Button
-              color="light-gray"
-              class="dsm-vector-tools-fluid-restart"
-              onTap={() => session.restart()}
-            >
-              Restart
-            </Button>
-          </div>
-        </div>
+        <div class="dsm-vector-tools-label">Clock</div>
         <div class="dsm-vector-tools-fluid-clock">
           {() => fluidClockText(vectorTools)}
         </div>
@@ -2414,6 +2430,21 @@ function fluidTab(vectorTools: VectorTools, config: ConfigGetter) {
       </section>
     </div>
   );
+}
+
+/** The field that stirs the box: P and Q, or the f they are the gradient of. */
+function fieldInputs(vectorTools: VectorTools) {
+  const input = (slot: ComponentSlot) =>
+    componentInput(vectorTools, () => vectorTools.validation, slot);
+  return IfElse(() => vectorTools.getConfig().source === "components", {
+    true: () => (
+      <div>
+        {input("p")}
+        {input("q")}
+      </div>
+    ),
+    false: () => input("f"),
+  });
 }
 
 /**

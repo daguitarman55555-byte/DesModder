@@ -4,8 +4,14 @@ _Built 2026-10-03 on `feature/vector-tools-foundation`, from the plan in
 `VECTOR_TOOLS_FLUID_RESEARCH_BRIEF.md` and GPT's three research replies. Every
 number below comes from a test in the repository that checks it on each run._
 
-The sixth Vector Tools tab simulates a fluid on the GPU, round whatever the
-graph shades. It has two fluids:
+Since 2026-12-28 this is two of the three sections of **Fluids**, a button of
+its own beside Vector Tools; the third is water (`FLUIDS.md`). The solver and
+its controls still live in Vector Tools, whose field stirs the box and whose
+particles and arrows follow the flow, so both plugins have to be on. Where the
+text below says "the tab", it means these sections.
+
+It simulates a fluid on the GPU, round whatever the graph shades. It has two
+fluids:
 
 - **Wind tunnel.** Air enters on the left of a fixed tank and leaves on the
   right, flowing round every inequality in the expression list. Each solid's
@@ -13,8 +19,6 @@ graph shades. It has two fluids:
 - **Stirred box.** The field's own P and Q push a closed box of fluid. The
   fluid keeps the part of the push that curls and answers the part that
   spreads with pressure.
-
-The liquid comes next (brief §8.0).
 
 | Wind tunnel                                                    | Stirred box                                  |
 | -------------------------------------------------------------- | -------------------------------------------- |

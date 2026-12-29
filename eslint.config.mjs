@@ -25,6 +25,8 @@ export default tseslint.config(
       ".claude",
       // SymPy's worker: plain JS copied as it is, outside every tsconfig.
       "public/cas/*.js",
+      // The liquid solver, plain JS as the liquid bench measured it.
+      "src/plugins/fluids/water/*.js",
       "vendor",
       // Opt-out instead of opt-in to avoid forgetting to include some js file.
       "**/*.md",

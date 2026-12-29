@@ -28,6 +28,7 @@ import TextMode from "./text-mode";
 import VideoCreator from "./video-creator";
 import VectorTools from "./vector-tools";
 import AudioLab from "./audio-lab";
+import Fluids from "./fluids";
 import MechanicsBuilder from "./mechanics-builder";
 import PhysicsLab from "./physics-lab";
 import ODEFields from "./ode-fields";
@@ -153,6 +154,7 @@ export const keyToPlugin = {
   videoCreator: VideoCreator,
   vectorTools: VectorTools,
   audioLab: AudioLab,
+  fluids: Fluids,
   mechanicsBuilder: MechanicsBuilder,
   physicsLab: PhysicsLab,
   odeFields: ODEFields,
@@ -218,6 +220,7 @@ export class TransparentPlugins implements KeyToPluginInstance {
   get videoCreator () { return this.ep["video-creator"]; }
   get vectorTools () { return this.ep["vector-tools"]; }
   get audioLab () { return this.ep["audio-lab"]; }
+  get fluids () { return this.ep["fluids"]; }
   get mechanicsBuilder () { return this.ep["mechanics-builder"]; }
   get physicsLab () { return this.ep["physics-lab"]; }
   get odeFields () { return this.ep["ode-fields"]; }

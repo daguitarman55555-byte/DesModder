@@ -487,7 +487,7 @@ export class FlowOverlay {
 
 /**
  * The bottom of the stack, above anything marked `data-dsm-floor`: a layer
- * that belongs under everything else, as the Fluid tab's colour field does, so
+ * that belongs under everything else, as the wind tunnel's colour field does, so
  * that particles and arrows draw over the flow they follow.
  */
 function aboveFloor(parent: Element): ChildNode | null {

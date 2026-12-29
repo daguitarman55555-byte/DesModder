@@ -641,30 +641,29 @@ export interface PresetWindowConfig {
 /**
  * The panel's tabs since the 2026-11-07 reorganisation: Arrows and Flow
  * became one Draw tab (both are how the field is drawn), and the curve,
- * one checkbox and its formula, moved onto Field. Fluid and Matrix exist
- * only on the 2D calculator, so the 3D one does not offer them.
+ * one checkbox and its formula, moved onto Field. Matrix exists only on the
+ * 2D calculator, so the 3D one does not offer it.
  */
-export type PanelTab = "field" | "draw" | "color" | "fluid" | "matrix";
+export type PanelTab = "field" | "draw" | "color" | "matrix";
 
 /** Where a tab saved before the reorganisation now lives. */
 const MOVED_TABS: Readonly<Record<string, PanelTab>> = {
   arrows: "draw",
   flow: "draw",
   curve: "field",
+  // Into Fluids' own panel, 2026-12-28.
+  fluid: "draw",
 };
 
 /** The tabs the 2D or the 3D calculator offers. */
 export function panelTabsFor(is3d: boolean) {
-  return PANEL_TABS.filter(
-    (tab) => !is3d || (tab.id !== "fluid" && tab.id !== "matrix")
-  );
+  return PANEL_TABS.filter((tab) => !is3d || tab.id !== "matrix");
 }
 
 export const PANEL_TABS: readonly { id: PanelTab; label: string }[] = [
   { id: "field", label: "Field" },
   { id: "draw", label: "Draw" },
   { id: "color", label: "Color" },
-  { id: "fluid", label: "Fluid" },
   { id: "matrix", label: "Matrix" },
 ];
 

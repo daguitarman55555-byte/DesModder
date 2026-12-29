@@ -8,7 +8,10 @@ import {
 } from "../../symbolic/graphInstall";
 import { releaseNotation, useNotation } from "../../symbolic/notationInstall";
 import { PluginController } from "../PluginController";
-import { VectorToolsPanelFunc } from "./components/VectorToolsPanel";
+import {
+  VectorToolsPanelFunc,
+  fluidPanel,
+} from "./components/VectorToolsPanel";
 import { PresetWindow } from "./components/PresetWindow";
 import { mountToNode, unmountFromNode, type MountedComponent } from "#DCGView";
 import {
@@ -930,7 +933,7 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
   /** The names whose values the field, or the presets window, is given. */
   private parameterNames: readonly string[] = [];
 
-  /** The Fluid tab's state: obstacles, capabilities and the step clock. */
+  /** The wind tunnel's and the stirred box's state, shown in Fluids. */
   readonly fluid = new FluidSession({
     calc: this.calc,
     field: () => {
@@ -953,9 +956,7 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
         ? undefined
         : (this.calc.HelperExpression({ latex }) as unknown as ValueHelper),
     changed: () => this.util.tick(),
-    readoutShown: () =>
-      this.panelElement !== undefined &&
-      this.getLibrary().panel.tab === "fluid",
+    readoutShown: () => this.fluidPanelShown,
     flowDrawn: () => this.isFlowRunning || this.arrowMode === "live",
     ownedPrefix: () => namespaceForField(this.getConfig()),
     // The particles and arrows draw the flow while it runs, and the field's
@@ -2512,7 +2513,22 @@ export default class VectorTools extends PluginController<VectorToolsSettings> {
     this.scene3d.set(names, probes);
   }
 
-  // ---- the Fluid tab -------------------------------------------------------
+  // ---- the wind tunnel and the stirred box ---------------------------------
+
+  private fluidPanelShown = false;
+  /** Told by the panel itself: the readouts are worked out only for eyes. */
+  showFluidPanel(shown: boolean) {
+    this.fluidPanelShown = shown;
+  }
+
+  /**
+   * The controls of the tunnel or the box, for Fluids' panel. They stay here
+   * with the field that stirs the box and the arrows that follow the flow.
+   * `started` is told before one begins.
+   */
+  fluidPanel(mode: "windTunnel" | "stirredBox", started: () => void) {
+    return fluidPanel(this, mode, started);
+  }
 
   /**
    * Changes one fluid setting. Anything that changes what the lattice is,

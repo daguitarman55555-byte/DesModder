@@ -1,5 +1,5 @@
 /**
- * The Fluid tab's live state: the graph's solids, the lattice that flows round
+ * The live state of the wind tunnel and the stirred box: the graph's solids, the lattice that flows round
  * them, the clock it steps on, and what is measured.
  *
  * - **Solids.** These are the graph's inequality rows, compiled strictly so
@@ -493,7 +493,7 @@ export class FluidSession {
    *
    * The panel reads values while it draws, which is inside a Desmos dispatch.
    * A helper cannot be made there: the throw used to abort every redraw of the
-   * Fluid tab, so the panel never opened again once a solid read a new slider.
+   * fluid panel, so the panel never opened again once a solid read a new slider.
    * The value reads as undefined until a helper made just after is ready.
    */
   private helperValue(name: string): number {

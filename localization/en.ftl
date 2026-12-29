@@ -402,6 +402,10 @@ vector-tools-desc = Build editable 2D vector fields, and animate them as flowing
 audio-lab-name = Audio Lab
 audio-lab-desc = Play or capture audio, inspect its live waveform and spectrum, and send snapshots to the graph.
 
+## Fluids
+fluids-name = Fluids
+fluids-desc = Water in a tank on the graph paper, a wind tunnel round the shapes on your graph, and a box of fluid stirred by a vector field.
+
 ## Mechanics Builder
 mechanics-builder-name = Mechanics Builder
 mechanics-builder-desc = Build machines from pivots, rods, springs, carts, balls, pulleys, ropes and gears on the graph paper. They move by their Lagrange equations, which the panel shows.

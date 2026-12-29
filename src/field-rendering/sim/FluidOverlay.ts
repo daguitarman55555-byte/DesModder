@@ -534,7 +534,7 @@ export class FluidOverlay {
       // Its programs and buffers went with the context.
       this.obstacleSampler = undefined;
       this.onError(
-        "The browser took the graphics context away from the fluid. Restart it from the Fluid tab."
+        "The browser took the graphics context away from the fluid. Restart it from Fluids."
       );
     });
     this.canvas = canvas;

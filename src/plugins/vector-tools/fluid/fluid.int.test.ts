@@ -1,14 +1,15 @@
 import { testWithPage, type Driver } from "../../../tests/puppeteer-utils";
 import type { Calc as CalcType } from "#globals";
-import { PANEL_TABS } from "../model";
 
 declare let Calc: CalcType;
 declare let DSM: Window["DSM"];
 
-const BUTTON = ".dsm-action-menu .dsm-icon-compass2";
+const BUTTON = ".dsm-action-menu .dsm-icon-fluids";
+/** The Wind tunnel section of the Fluids panel. */
+const TUNNEL = ".dsm-fluids-tabs .dcg-segmented-control-btn:nth-child(2)";
 
 /**
- * A Fluid tab test that leaves Vector Tools' stored settings as other tests
+ * A test of the tunnel or the box that leaves Vector Tools' stored settings as other tests
  * expect them, whether it passes or fails. Settings outlive the page: a fluid
  * test that failed before its own cleanup once left the arrows off and the box
  * stirring, and so failed two tests in another file that never touch the
@@ -23,6 +24,7 @@ function fluidTest(
     name,
     async (driver) => {
       try {
+        await driver.enablePlugin("fluids");
         await body(driver);
       } finally {
         await driver.evaluate(() => {
@@ -32,10 +34,12 @@ function fluidTest(
           if (plugin.flowOverlay.isRunning) plugin.toggleFlow();
           plugin.resetConfig();
           plugin.setPanelTab("field");
+          DSM.fluids?.setTab("water");
         });
         // Settings are written back to the extension after a delay; a page
         // that closes first loses the write, and the next test inherits it.
         await driver.page.waitForFunction(() => !DSM.delaySetPluginSettings);
+        await driver.disablePlugin("fluids");
         await driver.disablePlugin("vector-tools");
         await driver.setBlank();
       }
@@ -45,12 +49,12 @@ function fluidTest(
 }
 
 /**
- * Gate 0 end to end, in real Desmos: the Fluid tab reads the graph's
+ * Gate 0 end to end, in real Desmos: the tunnel reads the graph's
  * inequalities, says which are solids and why the others are not, draws the
  * tank as the fluid will see it, runs its clock, and measures the GPU.
  */
 fluidTest(
-  "Fluid tab: solids, mask, clock and GPU check in a real graph",
+  "Fluids: solids, mask, clock and GPU check in a real graph",
   async (driver) => {
     await driver.enablePlugin("vector-tools");
     await driver.assertSelectorEventually(BUTTON);
@@ -65,10 +69,7 @@ fluidTest(
     });
     await driver.waitForSync();
     await driver.click(BUTTON);
-    const index = PANEL_TABS.findIndex((tab) => tab.id === "fluid");
-    await driver.click(
-      `.dsm-vector-tools-tabs .dcg-segmented-control-btn:nth-child(${index + 1})`
-    );
+    await driver.click(TUNNEL);
     await driver.waitForSelector(".dsm-vector-tools-fluid-mask");
 
     // Every comparing row is listed with its verdict; the equation is not a
@@ -120,9 +121,7 @@ fluidTest(
     );
 
     // Switching a fluid on starts the clock and measures the GPU.
-    await driver.click(
-      '#dsm-vector-tools-fluid-mode [data-value="windTunnel"]'
-    );
+    await driver.click(".dsm-vector-tools-fluid-start");
     await new Promise((resolve) => setTimeout(resolve, 1200));
     const clock = await driver.evaluate(() => {
       const plugin = DSM.enabledPlugins["vector-tools"] as any;
@@ -157,7 +156,7 @@ fluidTest(
     await new Promise((resolve) => setTimeout(resolve, 300));
     await driver.page.screenshot({ path: "docs/assets/fluid-gate0-tab.png" });
 
-    await driver.click('#dsm-vector-tools-fluid-mode [data-value="off"]');
+    await driver.click(".dsm-vector-tools-fluid-start");
   },
   90000
 );
@@ -170,7 +169,7 @@ fluidTest(
  * measured St 0.197 at a sixth.
  */
 fluidTest(
-  "Fluid tab: a cylinder in the wind tunnel sheds, and is measured",
+  "Fluids: a cylinder in the wind tunnel sheds, and is measured",
   async (driver) => {
     await driver.enablePlugin("vector-tools");
     await driver.assertSelectorEventually(BUTTON);
@@ -192,10 +191,7 @@ fluidTest(
       plugin.setFluid("mode", "windTunnel");
     });
     await driver.click(BUTTON);
-    const index = PANEL_TABS.findIndex((tab) => tab.id === "fluid");
-    await driver.click(
-      `.dsm-vector-tools-tabs .dcg-segmented-control-btn:nth-child(${index + 1})`
-    );
+    await driver.click(TUNNEL);
     await driver.waitForFunction(
       () => {
         const { fluid } = DSM.enabledPlugins["vector-tools"] as any;
@@ -329,7 +325,7 @@ fluidTest(
         .querySelector(".dsm-vector-tools-fluid-row")
         ?.scrollIntoView({ block: "start" })
     );
-    const panel = await driver.page.$(".dsm-vector-tools-menu");
+    const panel = await driver.page.$(".dsm-fluids-menu");
     await panel!.screenshot({
       path: "docs/assets/fluid-wind-tunnel-panel.png",
     });
@@ -347,7 +343,7 @@ fluidTest(
  * is Helmholtz and Hodge's decomposition, measured.
  */
 fluidTest(
-  "Fluid tab: the stirred box keeps a field's curl and answers its gradient with pressure",
+  "Fluids: the stirred box keeps a field's curl and answers its gradient with pressure",
   async (driver) => {
     await driver.enablePlugin("vector-tools");
     await driver.assertSelectorEventually(BUTTON);
@@ -407,7 +403,7 @@ fluidTest(
  * itself hidden and stopped drawing for good.
  */
 fluidTest(
-  "Fluid tab: the particles and arrows follow the flow, and give it back",
+  "Fluids: the particles and arrows follow the flow, and give it back",
   async (driver) => {
     await driver.enablePlugin("vector-tools");
     await driver.assertSelectorEventually(BUTTON);
@@ -472,23 +468,20 @@ fluidTest(
 );
 
 /**
- * The Fluid tab reads a slider's value while Desmos redraws it, and reading
+ * The tunnel reads a slider's value while Desmos redraws it, and reading
  * one the first time means making a helper, which dispatches. Desmos throws on
  * a dispatch inside a dispatch, so typing a solid that read a new slider broke
  * every later redraw, and Vector Tools would not open again.
  */
 fluidTest(
-  "Fluid tab: a solid reading a new slider leaves the panel working",
+  "Fluids: a solid reading a new slider leaves the panel working",
   async (driver) => {
     const errors: string[] = [];
     driver.page.on("pageerror", (error) => errors.push(String(error)));
     await driver.enablePlugin("vector-tools");
     await driver.assertSelectorEventually(BUTTON);
     await driver.click(BUTTON);
-    const index = PANEL_TABS.findIndex((tab) => tab.id === "fluid");
-    await driver.click(
-      `.dsm-vector-tools-tabs .dcg-segmented-control-btn:nth-child(${index + 1})`
-    );
+    await driver.click(TUNNEL);
     await driver.waitForSelector(".dsm-vector-tools-fluid-mask");
     await driver.evaluate(() => {
       Calc.setExpressions([
@@ -507,7 +500,7 @@ fluidTest(
     await driver.evaluate(() => Calc.setExpression({ id: "a", latex: "a=-6" }));
     await driver.waitForSync();
     await driver.click(BUTTON);
-    await driver.assertSelectorNot(".dsm-vector-tools-menu");
+    await driver.assertSelectorNot(".dsm-fluids-menu");
     await driver.click(BUTTON);
     await driver.waitForSelector(".dsm-vector-tools-fluid-mask");
     const status = await driver.evaluate(
@@ -529,7 +522,7 @@ fluidTest(
  * restarted the lattice, and then gave up. Particles also drifted inside it.
  */
 fluidTest(
-  "Fluid tab: a moving solid across the inlet takes no fluid in",
+  "Fluids: a moving solid across the inlet takes no fluid in",
   async (driver) => {
     await driver.enablePlugin("vector-tools");
     await driver.assertSelectorEventually(BUTTON);
@@ -621,7 +614,7 @@ fluidTest(
  * marked provisional while it does.
  */
 fluidTest(
-  "Fluid tab: a disc a slider moves carries the fluid with it",
+  "Fluids: a disc a slider moves carries the fluid with it",
   async (driver) => {
     await driver.enablePlugin("vector-tools");
     await driver.assertSelectorEventually(BUTTON);
@@ -794,7 +787,7 @@ fluidTest(
  * takes one, and the same cells built from either.
  */
 fluidTest(
-  "Fluid tab: moving solids sampled on the GPU match the CPU",
+  "Fluids: moving solids sampled on the GPU match the CPU",
   async (driver) => {
     await driver.enablePlugin("vector-tools");
     await driver.assertSelectorEventually(BUTTON);
@@ -924,7 +917,7 @@ fluidTest(
  * crashing and starting over.
  */
 fluidTest(
-  "Fluid tab: Auto slows a fast flow without restarting it",
+  "Fluids: Auto slows a fast flow without restarting it",
   async (driver) => {
     await driver.enablePlugin("vector-tools");
     await driver.assertSelectorEventually(BUTTON);
@@ -1004,7 +997,7 @@ fluidTest(
  * 8.9·10⁻³ to 9.7·10⁻⁴ in δρ and the pulsing to 0.7%.
  */
 fluidTest(
-  "Fluid tab: the inlet lets the tunnel's sound out instead of ringing",
+  "Fluids: the inlet lets the tunnel's sound out instead of ringing",
   async (driver) => {
     await driver.enablePlugin("vector-tools");
     await driver.assertSelectorEventually(BUTTON);
@@ -1077,7 +1070,7 @@ fluidTest(
  * is rebuilt with the storage chosen, with its flow.
  */
 fluidTest(
-  "Fluid tab: precision is full by default, half where this computer is slow or the user says",
+  "Fluids: precision is full by default, half where this computer is slow or the user says",
   async (driver) => {
     await driver.enablePlugin("vector-tools");
     await driver.assertSelectorEventually(BUTTON);

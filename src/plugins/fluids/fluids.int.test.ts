@@ -1,0 +1,183 @@
+import { testWithPage, type Driver } from "../../tests/puppeteer-utils";
+import type { Calc as CalcType } from "#globals";
+
+declare let Calc: CalcType;
+declare let DSM: Window["DSM"];
+
+const BUTTON = ".dsm-action-menu .dsm-icon-fluids";
+const chip = (value: string) => `.dsm-fluids-chip[data-value="${value}"]`;
+
+const tab = (n: number) =>
+  `.dsm-fluids-tabs .dcg-segmented-control-btn:nth-child(${n})`;
+
+const water = async (driver: Driver) =>
+  await driver.evaluate(() => {
+    const { water } = DSM.fluids!;
+    const { shown } = (water as any).player;
+    const pos: number[] = Array.from(shown?.to.pos ?? []);
+    return {
+      time: water.time,
+      message: water.message,
+      count: shown?.to.count as number,
+      disc: shown?.to.disc as { active: boolean; x: number } | undefined,
+      finite: pos.every(Number.isFinite),
+      middle: pos.filter((_, i) => i % 2 === 0).reduce((a, b) => a + b, 0),
+    };
+  });
+const waterReaches = async (driver: Driver, seconds: number) =>
+  await driver.waitForFunction(
+    (t) => DSM.fluids!.water.time > t,
+    { timeout: 30000 },
+    seconds
+  );
+
+/** The colour of the water's canvas at a point of the graph. */
+const colourAt = async (driver: Driver, x: number, y: number) =>
+  await driver.evaluate(
+    async (x, y) => {
+      // Read in the frame it is drawn in, before the browser clears it.
+      const session = DSM.fluids!.water as any;
+      const { left, right, bottom, top } =
+        Calc.graphpaperBounds.mathCoordinates;
+      return await new Promise<number[]>((resolve) =>
+        requestAnimationFrame((now) => {
+          session.draw(now);
+          const canvas: HTMLCanvasElement = session.canvas;
+          const gl = canvas.getContext("webgl2")!;
+          const out = new Uint8Array(4);
+          gl.readPixels(
+            Math.round(((x - left) / (right - left)) * canvas.width),
+            Math.round(((y - bottom) / (top - bottom)) * canvas.height),
+            1,
+            1,
+            gl.RGBA,
+            gl.UNSIGNED_BYTE,
+            out
+          );
+          resolve([...out]);
+        })
+      );
+    },
+    x,
+    y
+  );
+
+testWithPage(
+  "Fluids: water stands on the graph, runs, and is pushed by the pointer",
+  async (driver) => {
+    // Wide enough for a tank between the expression list and the panel.
+    await driver.page.setViewport({ width: 1280, height: 800 });
+    await driver.enablePlugin("fluids");
+    await driver.assertSelectorEventually(BUTTON);
+    await driver.click(BUTTON);
+    await driver.click(chip("rest"));
+    await waterReaches(driver, 0.1);
+    const before = await water(driver);
+    expect(before.message).toBe("");
+    expect(before.finite).toBe(true);
+    expect(before.count).toBeGreaterThan(5000);
+
+    // Water at the bottom of the tank, and nothing over it: the graph shows.
+    const place = await driver.evaluate(() => DSM.fluids!.water.config.place!);
+    const at = (x: number, y: number) =>
+      [place.x + x * place.metre, place.y + y * place.metre] as const;
+    const wet = await colourAt(driver, ...at(0.8, 0.15));
+    const dry = await colourAt(driver, ...at(0.8, 0.5));
+    expect(wet[3]).toBe(255);
+    expect(wet[2]).toBeGreaterThan(wet[0]);
+    expect(dry[3]).toBe(0);
+
+    // A pull through it: the disc comes, and neither paper nor panel goes.
+    const pixels = await driver.evaluate(
+      (points) => {
+        const box = document
+          .querySelector("#dsm-fluids-water-canvas")!
+          .getBoundingClientRect();
+        const { left, right, bottom, top } =
+          Calc.graphpaperBounds.mathCoordinates;
+        return points.map(([x, y]) => [
+          box.left + ((x - left) / (right - left)) * box.width,
+          box.top + ((top - y) / (top - bottom)) * box.height,
+        ]);
+      },
+      [at(0.3, 0.2), at(0.6, 0.2)]
+    );
+    const bounds = async () =>
+      await driver.evaluate(() => Calc.graphpaperBounds.mathCoordinates.left);
+    const left = await bounds();
+    const { mouse } = driver.page;
+    await mouse.move(pixels[0][0], pixels[0][1]);
+    await mouse.down();
+    await mouse.move(pixels[1][0], pixels[1][1], { steps: 20 });
+    await driver.waitForFunction(() => {
+      const { shown } = (DSM.fluids!.water as any).player;
+      return shown.to.disc.active && Math.abs(shown.to.disc.x - 0.6) < 0.03;
+    });
+    await mouse.up();
+    await driver.waitForFunction(
+      () => !(DSM.fluids!.water as any).player.shown.to.disc.active
+    );
+    expect(await bounds()).toBe(left);
+    await driver.waitForSelector(".dsm-fluids-menu");
+    const after = await water(driver);
+    expect(after.count).toBe(before.count);
+    expect(after.finite).toBe(true);
+
+    // Paused, the time stands; emptied, nothing is left on the paper.
+    await driver.click(".dsm-fluids-play");
+    const { time } = await water(driver);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect((await water(driver)).time).toBe(time);
+    await driver.click(".dsm-fluids-stop");
+    await driver.assertSelectorNot("#dsm-fluids-water-canvas");
+
+    // The tunnel is Vector Tools', and the panel can switch that on. One
+    // fluid at a time: the tunnel empties the tank, and water stops the wind.
+    await driver.disablePlugin("vector-tools");
+    await driver.click(chip("dam"));
+    await driver.click(tab(2));
+    await driver.click(".dsm-fluids-vector-tools");
+    await driver.assertSelectorEventually(".dsm-vector-tools-fluid-start");
+    await driver.click(".dsm-vector-tools-fluid-start");
+    await driver.assertSelectorNot("#dsm-fluids-water-canvas");
+    const wind = async () =>
+      await driver.evaluate(() => DSM.vectorTools!.getConfig().fluid.mode);
+    expect(await wind()).toBe("windTunnel");
+    await driver.click(tab(1));
+    await driver.click(chip("dam"));
+    expect(await wind()).toBe("off");
+    await driver.click(".dsm-fluids-stop");
+    await driver.disablePlugin("vector-tools");
+
+    await driver.disablePlugin("fluids");
+    await driver.setBlank();
+  },
+  60000
+);
+
+testWithPage(
+  "Fluids: the fine water runs, and a lost solver begins again",
+  async (driver) => {
+    await driver.enablePlugin("fluids");
+    await driver.assertSelectorEventually(BUTTON);
+    await driver.click(BUTTON);
+    await driver.click(chip("fine"));
+    await driver.click(chip("slosh"));
+    await waterReaches(driver, 0.02);
+    const fine = await water(driver);
+    expect(fine.finite).toBe(true);
+    expect(fine.count).toBeGreaterThan(20000);
+    await driver.click(chip("normal"));
+    await waterReaches(driver, 0.05);
+    await driver.evaluate(() => {
+      const session = DSM.fluids!.water as any;
+      session.worker.onerror({ message: "stopped by the test" });
+    });
+    await waterReaches(driver, 0.1);
+    expect((await water(driver)).message).toContain("began again");
+    await driver.click(".dsm-fluids-stop");
+    await driver.disablePlugin("fluids");
+    await driver.setBlank();
+  },
+  60000
+);
