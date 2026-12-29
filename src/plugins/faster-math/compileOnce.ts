@@ -1,0 +1,88 @@
+import { optimizeLoops } from "./optimizeLoops";
+
+/**
+ * Desmos writes a slider's value into the text of every function that uses
+ * it, so each step of the slider made new text, which the browser compiled
+ * from nothing and ran in its slowest mode, never reaching its fastest. Here
+ * the numbers are taken out of the text and handed over beside it. The text
+ * then stays the same from step to step, and so does the compiled code.
+ */
+
+/** A number in brackets, as Desmos prints constants. Whole ones stay: x**2. */
+const NUMBER = /\((-?(?:\d+\.\d+(?:e[-+]?\d+)?|\d+e-\d+))\)/g;
+const MOST_KEPT = 500;
+
+type Factory = (
+  builtIn: unknown,
+  errorMsg: unknown,
+  constants: unknown[],
+  meta: unknown
+) => (...args: any[]) => any;
+
+/** The oldest used goes first when there are too many. */
+const factories = new Map<string, Factory>();
+
+/** `source` with its numbers taken out, and those numbers. */
+export function liftNumbers(source: string, first: number) {
+  const numbers: number[] = [];
+  // A text in quotes could hold something that only looks like a number.
+  if (/["'`]/.test(source.replace('"use strict"', "")))
+    return { source, numbers };
+  const places = new Map<string, number>();
+  const lifted = source.replace(NUMBER, (_, digits: string) => {
+    let k = places.get(digits);
+    if (k === undefined) {
+      k = numbers.push(Number(digits)) - 1;
+      places.set(digits, k);
+    }
+    return `(_C[${first + k}])`;
+  });
+  return { source: lifted, numbers };
+}
+
+function build(source: string, first: number, count: number): Factory {
+  let text = source;
+  try {
+    const { outside, source: inner } = optimizeLoops(source);
+    text = outside + inner;
+  } catch {
+    // Desmos's own loop is always right, so a fault here costs only speed.
+  }
+  let names = "";
+  for (let k = first; k < first + count; k++) {
+    names += `const _L${k}=_C[${k}];`;
+    text = text.split(`_C[${k}]`).join(`_L${k}`);
+  }
+  // eslint-disable-next-line no-new-func, @typescript-eslint/no-implied-eval
+  return new Function(
+    "BuiltIn",
+    "ErrorMsg",
+    "_C",
+    "__meta",
+    names + text
+  ) as Factory;
+}
+
+/** What `new Function(…, source)(…)` in Desmos gives, compiled once. */
+export function compileOnce(
+  source: string,
+  builtIn: unknown,
+  errorMsg: unknown,
+  constants: unknown[],
+  meta: unknown
+) {
+  const first = constants.length;
+  const lifted = liftNumbers(source, first);
+  const key = `${first} ${lifted.source}`;
+  let factory = factories.get(key);
+  if (factory) factories.delete(key);
+  else {
+    factory = build(lifted.source, first, lifted.numbers.length);
+    if (factories.size >= MOST_KEPT)
+      factories.delete(factories.keys().next().value!);
+  }
+  factories.set(key, factory);
+  const all =
+    lifted.numbers.length > 0 ? [...constants, ...lifted.numbers] : constants;
+  return factory(builtIn, errorMsg, all, meta);
+}

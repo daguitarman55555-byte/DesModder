@@ -17,10 +17,9 @@ return new Function("BuiltIn", "ErrorMsg", "_C", "__meta", $source)(__values__)
 *Replace* `compile` with
 
 ```js
-const dsmFaster = self.dsm_faster?.loops($source);
-if (dsmFaster !== undefined) {
+if (self.dsm_faster) {
   try {
-    return new Function("BuiltIn", "ErrorMsg", "_C", "__meta", dsmFaster)(__values__);
+    return self.dsm_faster.compileOnce($source, __values__);
   } catch {}
 }
 return new Function("BuiltIn", "ErrorMsg", "_C", "__meta", $source)(__values__)
@@ -112,6 +111,8 @@ function $line($e) {
 
 ## Remember where a point lies on the screen
 
+In a worker `self` is slow to read, so each curve reads it once, here.
+
 *Description* `Build curves with less work`
 
 *worker_only*
@@ -125,7 +126,7 @@ this.ztolerance = $t.ztolerance || $t.tolerance || 0, this.map = $t.map,
 *Replace* `place` with
 
 ```js
-this.ztolerance = $t.ztolerance || $t.tolerance || 0, this.map = self.dsm_faster ? self.dsm_faster.rememberLast($t.map) : $t.map,
+this.ztolerance = $t.ztolerance || $t.tolerance || 0, this.dsm = self.dsm_faster, this.map = this.dsm ? this.dsm.rememberLast($t.map) : $t.map,
 ```
 
 ## Add points to a curve with less work
@@ -145,8 +146,26 @@ addPoint($t) {
 
 ```js
 addPoint($t) {
-  if (self.dsm_faster && $t.length === 2) return self.dsm_faster.addPoint(this, $t);
+  if (this.dsm && $t.length === 2) return this.dsm.addPoint(this, $t);
   if (this.dimensions = $t.length,
+```
+
+## Look for zeros and turns only where there may be one
+
+*Description* `Build curves with less work`
+
+*worker_only*
+
+*Find* => `watch`
+
+```js
+this.updateZeroBuffer($t), this.updateExtremumBuffer($t), super.addPoint($t)
+```
+
+*Replace* `watch` with
+
+```js
+this.dsm?.calmPoint(this, $t) || (this.updateZeroBuffer($t), this.updateExtremumBuffer($t)), super.addPoint($t)
 ```
 
 ## Send lists of curves from the worker in one block

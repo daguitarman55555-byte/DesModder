@@ -194,6 +194,7 @@ function sumCode(loop: Loop, own: Carried, tag: string) {
     // A total that can be kept is worth it however plain its terms are.
     worthIt ||= loop.lo.t === "num" && isFixed(piece.direct, index);
     const made = emitPiece(piece, index, loop.lo, `${tag}_${j}`);
+    worthIt ||= made.byBlocks === true;
     outside += made.outside;
     body += made.body;
   });

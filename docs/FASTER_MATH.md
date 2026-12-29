@@ -34,18 +34,53 @@ not answer with a finite number. Any loop not understood is left alone.
 | sin(ai+b), cos(ai+b)              | a rotation, set right every 16 terms        |
 | nothing but i (Σ 1/i², Π(1−1/i²)) | a running total kept between calls          |
 | a part that does not change       | worked out once, before the loop            |
+| smooth terms, 256 or more of them | 16 well-chosen terms for each long block    |
+| a smooth part times a wave or ±1  | the two ends of the sum                     |
+
+### Sums without a formula
+
+`smoothSum.ts`. Over m whole numbers in a row there are 16 places and weights
+that give the exact total of any polynomial up to degree 31. A term such as
+1/(i+x²) is not a polynomial, but how close it is to one is decided by where
+it breaks down in the complex plane, here at i = −x². The code finds those
+points from the formula, and uses a block only where they are far enough for
+the error to be below ordinary rounding. Near one, terms are added one by one.
+So this is a proven bound, not a guess from a few samples: a term whose
+breaks cannot be listed is refused, since a spike between the places would be
+missed.
+
+A smooth part times sin, cos or (−1)^i is summed by parts, which leaves only
+its two ends. Near a multiple of 2π, where the wave is slow, blocks are used.
+
+Covered: + − × ÷, powers with an exponent free of i, roots, logarithms, and
+sin, cos, tan, exp, sinh, cosh, tanh, arctan, arcsin and arccos where what is
+inside them settles, as in sin(x/i).
 
 ## Measured
 
-One evaluation, in Node, 2026-12-29:
+One evaluation in Node, in µs, 2026-12-29:
 
-| Sum               | 1,000 terms    | 100,000 terms   |
-| ----------------- | -------------- | --------------- |
-| sin^i(x) cos^i(x) | 21.9 µs → 0.12 | 1,706 µs → 0.09 |
-| 1/i²              | 0.82 µs → 0.05 | 79.5 µs → 0.05  |
-| x^i/i³            | 20.7 µs → 1.5  | 1,627 µs → 1.9  |
-| sin(ix)/i         | 8.6 µs → 3.1   | 828 µs → 307    |
-| 1/(i+x²)          | no shortcut    | no shortcut     |
+| Sum               | 1,000 terms | 100,000 terms |
+| ----------------- | ----------- | ------------- |
+| sin^i(x) cos^i(x) | 21.9 → 0.12 | 1,706 → 0.09  |
+| 1/i²              | 0.82 → 0.05 | 79.5 → 0.05   |
+| x^i/i³            | 20.7 → 1.5  | 1,627 → 1.9   |
+| 1/(i+x²)          | 0.74 → 0.18 | 73 → 0.77     |
+| 1/(i²+x²)         | 0.76 → 0.60 | 74 → 1.4      |
+| √(i+x²)/(i+1)     | 2.2 → 0.92  | 215 → 1.7     |
+| 1/i^x             | 11.5 → 3.1  | 1,136 → 4.7   |
+| ln(i+x²)/i²       | 5.6 → 1.9   | 545 → 3.5     |
+| arctan(x/i)       | 3.8 → 1.4   | 388 → 2.3     |
+| sin(ix)/i         | 9.3 → 2.0   | 936 → 2.1     |
+| (−1)^i/(i+x²)     | 9.7 → 0.52  | 986 → 0.52    |
+
+Tested to 3·10^-15 of the terms' total size, against sums that keep every
+rounding error. For sin(ix)/i that is closer than Desmos's own loop, which
+rounds each angle.
+
+Three such sums of 100,000 terms on one graph, in Chrome: 10.4 s to appear
+without it and 0.62 s with it. Moving their slider gave no updates at all in
+2.5 s without it, and 8.4 a second with it.
 
 Drawing y = Σ sin^i(x) cos^i(x), i = 1 to x, over 0…1000 in Desmos: over 5 s
 (stopped there) without it, 0.26 s with it, where y = x took 0.20 s in the
@@ -85,10 +120,32 @@ Checked against untouched Desmos on 600 lists (60 formulas, five styles,
 degrees and radians): 588 are the same to the last digit, 12 differ in the
 16th digit, in sums that take a shortcut.
 
+## Functions that follow a slider
+
+Desmos writes a slider's value into the text of each function, so every step
+was new code that the browser ran in its slowest mode. `compileOnce.ts` takes
+the numbers out of the text and hands them over beside it, so one compiled
+function serves every step. Collecting a curve's points skips the square
+roots and the search for zeros and turns wherever the answer is clear.
+
+Updates a second in Chrome while a slider moves:
+
+| Graph                         | Without | With |
+| ----------------------------- | ------- | ---- |
+| 100 curves, sin(ax + 0…99)    | 7.2     | 12.8 |
+| one list of 300 sines with ax | 2.8     | 6.4  |
+
+220 graphs (37 formulas, three views) are the same as untouched Desmos's to
+the last digit.
+
+In a worker, reading `self.anything` is slow. Hooks that run for every point
+must read `self.dsm_faster` once and keep it.
+
 ## Not covered yet
 
-- Terms that need every one of them: 1/(i+x²), x^(i²), a condition in a term.
+- Terms that need every one of them: cos(i²x), x^(i²), remainders and steps,
+  a condition in a term. sin²(ix) and a wave times arctan(x/i) could take the
+  shortcuts but do not yet.
 - A sum inside a sum: the inner one is improved, the outer one is not.
 - Integrals, implicit equations, 3D and huge numbers: nothing yet.
-- Lists of curves that are not straight lines gain much less: 300 sines went
-  from 294 to 238 ms a step.
+- With 100 or more separate curves, half the time is the page redrawing rows.

@@ -1,4 +1,9 @@
-import { addPoint, rememberLast, type Accumulator } from "./curvePoints";
+import {
+  addPoint,
+  calmPoint,
+  rememberLast,
+  type Accumulator,
+} from "./curvePoints";
 
 type Point = number[];
 
@@ -85,6 +90,7 @@ const sample = (f: (t: number) => Point | "break") =>
 test.each([
   ["a wave", sample((x) => [x, Math.sin(3 * x)])],
   ["a line", sample((x) => [x, 2 * x + 1])],
+  ["a curve far off the screen", sample((x) => [x, 1e-9 ** (x / 3)])],
   ["a circle", sample((t) => [Math.cos(t), Math.sin(t)])],
   ["back and forth", sample((t) => [Math.sin(5 * t), 0])],
   ["repeated points", sample((t) => [Math.floor(t), Math.floor(t)])],
@@ -96,4 +102,52 @@ test.each([
   const own = collect(points, false);
   expect(own.length).toBeGreaterThan(0);
   expect(collect(points, true)).toEqual(own);
+});
+
+/** Desmos's search for zeros and turns, down to when it finds one. */
+function watch(points: Point[], quick: boolean) {
+  const found: string[] = [];
+  const acc = {
+    map: toScreen,
+    zeroBuffer: [] as Point[],
+    extremumBuffer: [] as Point[],
+  };
+  const zero = (t: Point) => {
+    const z = acc.zeroBuffer;
+    if (z.length === 1 && t[1] > 0 !== z[0][1] > 0) found.push(`zero ${t[0]}`);
+    z.length = 0;
+    z.push(t);
+  };
+  const turn = (t: Point) => {
+    const e = acc.extremumBuffer;
+    if (e.length === 2) {
+      if (t[1] > e[1][1] !== e[1][1] > e[0][1]) found.push(`turn ${t[0]}`);
+      e.shift();
+    }
+    e.push(t);
+  };
+  for (const t of points)
+    if (!(quick && calmPoint(acc, t))) {
+      zero(t);
+      turn(t);
+    }
+  return { found, ...acc };
+}
+
+test("zeros and turns are found at the same points", () => {
+  const wave = sample((x) => [x, Math.sin(3 * x) + 0.2]) as Point[];
+  const own = watch(wave, false);
+  expect(own.found.length).toBeGreaterThan(20);
+  expect(watch(wave, true)).toEqual(own);
+});
+
+test("the points kept are the same however close the choice", () => {
+  // Steps at, just inside and just outside the tolerance of 0.2 pixels.
+  for (const off of [0.2, 0.2 - 1e-15, 0.2 + 1e-15, 0.1999999, 0.2000001]) {
+    const points = sample((x) => [
+      x,
+      Math.round(x * 100) % 7 === 0 ? off / 40 : 0,
+    ]);
+    expect(collect(points, true)).toEqual(collect(points, false));
+  }
 });

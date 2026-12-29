@@ -1,11 +1,13 @@
 import { type Node, bin, mentions, num, print } from "./ast";
 import { isFixedPiece, type Piece, Printer } from "./pieces";
+import { emitSmooth, emitWaves, SMOOTH_HELPERS } from "./smoothSum";
 
 /**
  * Helpers the generated code calls. Kept as text because the code is compiled
  * by Desmos, in its worker and in the page, with nothing of ours in scope.
  *
  * _tp  the rounding error of p = a·b, exactly (Dekker's product).
+ * _ta  the rounding error of a·b + c, worked out as p = a·b and s = p + c.
  * _geo 1 + r + … + r^(k−1) for r = p + e, given rk = r^k. Near r = 1 both
  *      1 − r^k and 1 − r lose their digits, so the top goes through expm1.
  * _geoL the same for r = exp(L).
@@ -13,6 +15,7 @@ import { isFixedPiece, type Piece, Printer } from "./pieces";
  */
 export const HELPERS = `
 function _tp(a,b,p){const c=134217729*a,x=c-(c-a),y=a-x,d=134217729*b,u=d-(d-b),v=b-u;return((x*u-p)+x*v+y*u)+y*v}
+function _ta(a,b,p,c,s){const e=_tp(a,b,p),u=s-p;return e===e?e+((p-(s-u))+(c-u)):0}
 function _geo(p,e,k,rk){
 if(p===0)return 1;
 const d=(p-1)+e;
@@ -23,10 +26,12 @@ const L=k*(Math.abs(n)<0.5?Math.log1p(n):Math.log(m));
 return(Math.abs(L)<1?Math.expm1(L):rk-1)/d}
 function _geoL(L,k){return L===0?k:Math.expm1(k*L)/Math.expm1(L)}
 function _ld(h,k){if(k<-4)return 0;for(;k<0;k++)h*=${2 ** -512};for(;k>0;k--)h*=${2 ** 512};return h}
-`;
+${SMOOTH_HELPERS}`;
 
 /** Entries of a running total kept between calls: 8 MB at the most. */
 const KEPT = 2 ** 20;
+/** Fixed terms are kept up to here, and summed by blocks beyond. */
+const KEEP_BELOW = 2 ** 16;
 /** Terms between fresh evaluations of a rotating sine or a real power. */
 const REFRESH = 16;
 
@@ -71,6 +76,8 @@ interface Out {
   outside: string;
   /** Statements that add the piece's total to S, or return NaN to give up. */
   body: string;
+  /** Long totals come from a few terms, which nothing else would save. */
+  byBlocks?: boolean;
 }
 
 /**
@@ -119,13 +126,39 @@ export function emitPiece(
     isFixedPiece(p, index) &&
     lowerBound.t === "num" &&
     !(settles && shrinks && p.waves.length === 0)
-  )
+  ) {
+    const blocks = emitSmooth(p, index, tag, "q", KEEP_BELOW);
+    const kept = `_k${tag}(hi)`;
+    const outside = emitKept(`_k${tag}`, p.direct, index, lowerBound.v, "sum");
+    const ends = emitWaves(p, index, tag, "q", KEEP_BELOW);
+    if (ends)
+      return {
+        outside,
+        body: `{${printer.before.join("")}const all=hi;let q=0;${ends}${addTo("S", "Z", `${kept}*${scale}`)}${addTo("S", "Z", `q*${scale}`)}hi=all;}`,
+      };
     return {
-      outside: emitKept(`_k${tag}`, p.direct, index, lowerBound.v, "sum"),
-      body: `{${finish(`_k${tag}(hi)`)}}`,
+      outside,
+      body: blocks
+        ? `{${printer.before.join("")}let q=NaN;${blocks}if(q!==q)q=${kept};${addTo("S", "Z", `q*${scale}`)}}`
+        : `{${finish(kept)}}`,
     };
+  }
 
-  return { outside: "", body: emitRunning(p, index, printer, scale, settles) };
+  const blocks = emitSmooth(p, index, tag, "q");
+  const running = emitRunning(p, index, printer, scale, settles);
+  const ends = emitWaves(p, index, tag, "q");
+  if (ends)
+    return {
+      outside: "",
+      body: `{const all=hi;let q=0;${ends}${running}hi=all;${addTo("S", "Z", `q*${print(p.scale)}`)}}`,
+    };
+  return {
+    outside: "",
+    body: blocks
+      ? `{let q=NaN;${blocks}if(q===q){${addTo("S", "Z", `q*${print(p.scale)}`)}}else${running}}`
+      : running,
+    byBlocks: blocks !== undefined,
+  };
 }
 
 const wrap = (printer: Printer, check: string) =>
@@ -246,9 +279,10 @@ function emitRunning(
   p.waves.forEach((w, j) => {
     const slope = printer.steady(w.slope);
     const offset = printer.steady(w.offset);
-    const angle = `(${slope}*${i}+${offset})`;
     start += `const cd${j}=Math.cos(${slope}),sd${j}=Math.sin(${slope});let c${j}=0,s${j}=0;`;
-    fresh += `c${j}=BuiltIn.cos(${angle});s${j}=BuiltIn.sin(${angle});`;
+    // The digits lost in the angle would be lost again in all 16 terms that
+    // turn from here. A sine that is exactly zero stays so.
+    fresh += `{const p=${slope}*${i},a=p+${offset},e=_ta(${slope},${i},p,${offset},a),C=BuiltIn.cos(a),D=BuiltIn.sin(a);c${j}=C===0?0:C-D*e;s${j}=D===0?0:D+C*e;}`;
     turn += `{const q=c${j}*cd${j}-s${j}*sd${j};s${j}=s${j}*cd${j}+c${j}*sd${j};c${j}=q;}`;
   });
   const refresh = fresh ? `if(((${i}-lo)&${REFRESH - 1})===0){${fresh}}` : "";
@@ -315,7 +349,7 @@ function emitRunning(
     stop = `{const a=Math.abs(m),b=Math.abs(s)*${2 ** -56};if(a<=b${positive}){const Q=Math.abs(${q});if(Q<1&&a*Q<=b*(1-Q))break;}}`;
   }
 
-  const total = `for(let ${i}=lo;;){${refresh}${inside}const m=${size};${addTo("s", "z", swing ? `m*${swing}` : "m")}${below}if(${i}>=hi)break;${stop}${step}${i}++;}`;
+  const total = `for(let ${i}=lo;;){${refresh}${inside}const m=${size};${addTo("s", "z", swing ? `m*${swing}` : "m")}if(s-s!==0)return NaN;${below}if(${i}>=hi)break;${stop}${step}${i}++;}`;
   return `{${printer.before.join("")}${start}let s=0,z=0;${total}${addTo("S", "Z", `s*${scale}`)}${addTo("S", "Z", `z*${scale}`)}}`;
 }
 

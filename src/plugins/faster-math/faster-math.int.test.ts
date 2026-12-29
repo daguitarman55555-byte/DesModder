@@ -49,6 +49,28 @@ testWithPage("Long sums and products keep their values", async (driver) => {
   return clean;
 });
 
+testWithPage("Long sums without a formula are right", async (driver) => {
+  const got = await values(driver, [
+    "g(x)=\\sum_{n=1}^{1000000000}\\frac{1}{n+x^{2}}",
+    "g(0)-\\ln\\left(10^{9}\\right)",
+    "\\sum_{n=1}^{10^{12}}\\frac{\\sin\\left(n\\right)}{n}",
+    "\\sum_{n=1}^{10^{12}}\\frac{\\left(-1\\right)^{n+1}}{n}",
+    "h(x)=\\sum_{n=1}^{10^{12}}\\arctan\\left(\\frac{x}{n^{2}}\\right)",
+    "h(1)",
+  ]);
+  // The second stops with a last wave of 10^−12 left.
+  // Euler's constant, (π − 1)/2, ln 2, and π/4 − arctan(tanh(π/√2)/tan(π/√2)).
+  expect(got[1]).toBeCloseTo(0.5772156649015329 + 5e-10, 13);
+  expect(got[2]).toBeCloseTo((Math.PI - 1) / 2, 11);
+  expect(got[3]).toBeCloseTo(Math.LN2, 12);
+  const q = Math.PI / Math.SQRT2;
+  const s = Math.PI / 4 - Math.atan(Math.tanh(q) / Math.tan(q)) - 1e-12;
+  expect(got[5]).toBeCloseTo(s, 13);
+
+  await driver.clean();
+  return clean;
+});
+
 testWithPage("Lists go past 10,000 and stop at a million", async (driver) => {
   const got = await values(driver, [
     "\\operatorname{length}\\left(\\left[1...20000\\right]\\right)",

@@ -324,10 +324,11 @@ export class Printer {
     }
   }
 
-  /** The statements `changing` needs, in order. */
+  /** The statements `changing` has needed since the last time, in order. */
   takeInside() {
     const out = this.inside.join("");
     this.inside = [];
+    this.knownInside.clear();
     return out;
   }
 }
