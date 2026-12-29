@@ -174,18 +174,20 @@ const REACH = 3.0;
   near[i] = select(min(near[i], d), d, say.y == 1u);
 }`;
 
-const named = ({ code, limit }) => `${code}|${limit ?? ""}`;
+const compiled = new WeakMap();
 
 export class DrawnSolid {
   drawn = true;
-  /** The programs of equations by their code, and what each is handed. */
-  programs = new Map();
+  /** What each equation is handed. */
   tabs = [];
   says = [];
 
   constructor(device, size, cell) {
     this.device = device;
     this.cell = cell;
+    /** The programs of equations by their code: the next tank's too. */
+    if (!compiled.has(device)) compiled.set(device, new Map());
+    this.programs = compiled.get(device);
     this.nodes = size.map((n) => n + 1);
     const [nx, ny, nz] = this.nodes;
     this.long = Math.max(nx, ny, nz);
@@ -276,6 +278,7 @@ export class DrawnSolid {
       )
     ).then(
       ([splat, lay]) => {
+        if (this.gone) return;
         this.best = buffer(4 * nx * ny * nz, GPUBufferUsage.STORAGE);
         const none = new Uint32Array(nx * ny * nz).fill(0xffffffff);
         device.queue.writeBuffer(this.best, 0, none);
@@ -291,7 +294,7 @@ export class DrawnSolid {
    */
   knows(equation) {
     const { programs, device } = this;
-    const code = named(equation);
+    const code = this.named(equation);
     if (!programs.has(code)) {
       programs.set(code, undefined);
       const module = device.createShaderModule({
@@ -308,6 +311,17 @@ export class DrawnSolid {
         );
     }
     return programs.get(code) !== undefined;
+  }
+
+  named({ code, limit }) {
+    return [this.nodes, code, limit].join("|");
+  }
+  destroy() {
+    const { uniform, full, flat, said, best, tabs, says, textures } = this;
+    for (const o of [uniform, full, flat, said, best, ...tabs, ...says])
+      o?.destroy();
+    for (const t of textures) t.destroy();
+    this.gone = true;
   }
 
   /** The buffer the k-th equation's numbers go in. */
@@ -381,7 +395,7 @@ export class DrawnSolid {
       tab[1] = above ? -1 : 1;
       const buffer = this.tabFor(k, tab.byteLength);
       queue.writeBuffer(buffer, 0, tab);
-      const program = this.programs.get(named(equation));
+      const program = this.programs.get(this.named(equation));
       pass.setPipeline(program);
       pass.setBindGroup(
         0,
@@ -433,7 +447,10 @@ export class DrawnSolid {
   /** How far off here is, from the nearest corner, as last sent in full. */
   at(x, y, z) {
     const [nx, ny] = this.nodes;
-    const [i, j, k] = [x, y, z].map((c) => Math.round(c / this.cell));
+    const { cell } = this;
+    const i = Math.round(x / cell);
+    const j = Math.round(y / cell);
+    const k = Math.round(z / cell);
     return this.values[i + nx * (j + ny * k)];
   }
 }

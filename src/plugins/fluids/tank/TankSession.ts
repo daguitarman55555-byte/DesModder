@@ -51,8 +51,12 @@ const MOST_MOVING = 0.12;
  * till it keeps up, and then slowly comes back. Steps saved up for the next
  * picture made that one later still, till there were 15 a second.
  */
-const EASES = 0.97;
-const RECOVERS = 1.002;
+const EASES = 0.05;
+const YIELDS = 0.97;
+/** The part of a frame the graphics card may be busy with water. */
+const BUSY = 0.75;
+/** What the picture costs beside the water in it, in steps. */
+const PICTURE = 0.7;
 const SLOWEST = 0.05;
 /** A shape counts as moving for this long after it last did, milliseconds. */
 const STILL_MOVING = 150;
@@ -67,7 +71,7 @@ const POINTS = 8;
 const FULL = "The tank is full.";
 
 export type TankDetail = keyof typeof CELLS;
-export const TANK_SPEEDS = [1, 1 / 2, 1 / 4, 1 / 8] as const;
+export const TANK_SPEEDS = [4, 1, 1 / 2, 1 / 4, 1 / 8] as const;
 
 export interface TankScene {
   id: string;
@@ -163,6 +167,8 @@ export interface TankHost {
   save: (text: string) => void;
   liquid: () => Liquid;
   gravity: () => number;
+  /** How large the tank stands for (liquids.ts SIZES). */
+  times: () => number;
   find: (id: string) => Liquid | undefined;
   /** The liquid a drag places, where it is not to turn the graph. */
   placing: () => Liquid | undefined;
@@ -230,6 +236,10 @@ export class TankSession {
   frameCost = 0;
 
   private tank?: Tank;
+  private device?: Promise<any>;
+  /** Kept so that the browser keeps what it compiled. */
+  practised: unknown;
+  private open = false;
   private run = 0;
   private canvas?: HTMLCanvasElement;
   private context?: any;
@@ -243,6 +253,13 @@ export class TankSession {
   /** The part of its speed the graphics card can keep up with. */
   private able = 1;
   private waiting = 0;
+  /** Milliseconds of the graphics card's time a step takes. */
+  private stepCost = 1;
+  /** Steps in the picture being made, and when the one before was done. */
+  private steps = 0;
+  private doneAt = 0;
+  /** Seconds between the browser's frames. */
+  private frameLasts = 1 / 60;
   private movedAt = -Infinity;
   private toldAt = 0;
   private seen: Branch3D[] = [];
@@ -290,16 +307,29 @@ export class TankSession {
     });
   }
 
-  private async begin() {
-    const run = ++this.run;
-    this.clear();
-    this.starting = true;
-    this.host.changed();
-    const grapher = this.host.grapher();
-    const box = boxOf(grapher);
-    const over = webglCanvasOf(grapher);
-    if (!grapher || !box || !over)
-      throw new Error("The tank needs the 3D graph to stand in.");
+  /**
+   * The graphics card, asked for once and kept while the panel is open: what is
+   * compiled for it goes with it, and to begin again took a quarter of a second
+   * in which nothing was drawn, Desmos neither.
+   */
+  private async card() {
+    const had = this.device;
+    if (had) return await had;
+    const wanted = this.ask();
+    this.device = wanted;
+    const forget = () => {
+      if (this.device === wanted) this.device = undefined;
+    };
+    try {
+      const device = await wanted;
+      device.lost.then(forget);
+      return device;
+    } catch (error) {
+      forget();
+      throw error;
+    }
+  }
+  private async ask() {
     const { gpu } = navigator as any;
     const adapter = await gpu?.requestAdapter({
       powerPreference: "high-performance",
@@ -313,10 +343,6 @@ export class TankSession {
     const device = await adapter.requestDevice({
       requiredLimits: { maxBufferSize, maxStorageBufferBindingSize },
     });
-    if (run !== this.run) {
-      device.destroy();
-      return;
-    }
     device.addEventListener("uncapturederror", (e: any) => {
       if (this.tank?.device !== device) return;
       Console.warn(e.error.message);
@@ -330,6 +356,58 @@ export class TankSession {
       this.message = "The graphics card dropped the tank. Start it again.";
       this.host.changed();
     });
+    return device;
+  }
+  private leave() {
+    const { device } = this;
+    this.device = this.practised = undefined;
+    device?.then(
+      (d) => d.destroy(),
+      () => {}
+    );
+  }
+
+  /** The panel is open: what a tank asks of the card is made meanwhile. */
+  warm() {
+    this.open = true;
+    if (!this.running && !this.device) this.practise().catch(() => {});
+  }
+  /** It is shut; what goes on is left be. */
+  cool() {
+    this.open = false;
+    if (!this.running) this.leave();
+  }
+  private async practise() {
+    const device = await this.card();
+    const n = CELLS[this.config.detail];
+    const [size, cell] = [[n, n, n], 1 / n];
+    const solid = new DrawnSolid(device, size, cell);
+    const water = await Water3D.create(device, {
+      size,
+      cell,
+      solid,
+      fill: () => false,
+      dt: STEP,
+    });
+    const format = (navigator as any).gpu.getPreferredCanvasFormat();
+    const made = await WaterLook.prepare(device, water, format, true, false);
+    this.practised = [water.pipes, made];
+    water.destroy();
+    solid.destroy();
+  }
+
+  private async begin() {
+    const run = ++this.run;
+    this.clear();
+    this.starting = true;
+    this.host.changed();
+    const grapher = this.host.grapher();
+    const box = boxOf(grapher);
+    const over = webglCanvasOf(grapher);
+    if (!grapher || !box || !over)
+      throw new Error("The tank needs the 3D graph to stand in.");
+    const device = await this.card();
+    if (run !== this.run) return;
     const n = CELLS[this.config.detail];
     const size = [n, n, n];
     const cell = 1 / n;
@@ -344,18 +422,22 @@ export class TankSession {
       size,
       cell,
       solid,
-      fill: this.filled(solid, n),
+      ...this.filled(solid, n),
       dt: STEP,
     });
+    const undo = () => {
+      water.destroy();
+      solid.destroy();
+    };
     if (run !== this.run) {
-      device.destroy();
+      undo();
       return;
     }
     if (water.count === 0 && this.config.scene !== "empty") {
-      device.destroy();
+      undo();
       throw new Error("Solids fill the whole tank, and leave no room for it.");
     }
-    const format = gpu.getPreferredCanvasFormat();
+    const format = (navigator as any).gpu.getPreferredCanvasFormat();
     this.mount(over, device, format);
     const look = new WaterLook(device, water, format, true);
     this.tank = { device, water, look, solid, place };
@@ -392,6 +474,9 @@ export class TankSession {
   private filled(solid: DrawnSolid, n: number) {
     const scene = TANK_SCENES.find(({ id }) => id === this.config.scene)!;
     const { where, tilt = () => 0, ball } = scene;
+    const holds = Array.from({ length: n * n }, (_, i) =>
+      where(((i % n) + 0.5) / n, (Math.floor(i / n) + 0.5) / n)
+    );
     // From the bottom up, layer by layer, till there is as much as asked.
     const cell = 1 / n;
     let level = 0;
@@ -401,22 +486,28 @@ export class TankSession {
       for (let k = 0; k < n; k++)
         for (let i = 0; i < n; i++) {
           const [x, z] = [(i + 0.5) * cell, (k + 0.5) * cell];
-          if (where(x, z) && solid.at(x, level + cell / 2, z) > 0) open++;
+          if (holds[i + n * k] && solid.at(x, level + cell / 2, z) > 0) open++;
         }
       const layer = open * cell ** 3;
       level += cell * (layer > left ? left / layer : 1);
       left -= layer;
     }
     level = Math.min(level, 0.98);
-    return (x: number, y: number, z: number) =>
-      (where(x, z) && y < level + tilt(x, z)) ||
-      (ball !== undefined &&
-        Math.hypot(x - ball[0], z - ball[1], y - ball[2]) < ball[3]);
+    const wide = 2 * n;
+    const tops = new Float32Array(wide * wide);
+    for (let k = 0, i = 0; k < wide; k++)
+      for (let j = 0; j < wide; j++, i++) {
+        const [x, z] = [(j + 0.5) / wide, (k + 0.5) / wide];
+        tops[i] = where(x, z) && level > 0 ? level + tilt(x, z) : -1;
+      }
+    // The solver's second axis is up.
+    return { tops, ball: ball && [ball[0], ball[2], ball[1], ball[3]] };
   }
 
   stop() {
     this.run++;
     this.clear();
+    if (!this.open) this.leave();
     this.host.changed();
   }
   private clear() {
@@ -432,11 +523,15 @@ export class TankSession {
     this.unmount();
     this.context?.unconfigure();
     this.context = undefined;
+    this.picture?.destroy();
     this.picture = undefined;
     this.seen = [];
-    tank?.device.destroy();
+    tank?.look.destroy();
+    tank?.water.destroy();
+    tank?.solid.destroy();
   }
   dispose() {
+    this.open = false;
     this.stop();
     this.sliders.detach();
   }
@@ -483,7 +578,12 @@ export class TankSession {
     const { water, device } = tank;
     const { list } = this.contents;
     water.gravity = this.host.gravity();
-    water.setLiquids(list.map(stuffOf));
+    water.times = this.host.times();
+    const [several, thin] = [water.mixed, water.thick === 0];
+    water.setLiquids(list.map((l) => stuffOf(l, water.times)));
+    // What it will cost is not known yet, but how much more it may.
+    if (water.mixed && !several) this.stepCost *= 2;
+    if (water.thick > 0 && thin) this.stepCost *= 3;
     if (tank.look.mixed !== water.mixed) {
       const { look } = tank;
       tank.look = new WaterLook(device, water, look.format, true);
@@ -745,15 +845,21 @@ export class TankSession {
         if (moves) this.movedAt = now;
       }
     }
-    this.able =
-      this.waiting > 2
-        ? Math.max(SLOWEST, this.able * EASES)
-        : Math.min(1, this.able * RECOVERS);
+    // As fast as there is time for, where the graph is to be drawn beside it.
+    const longest = moves ? STEP : tank.water.stride(STEP);
+    const asks = (this.config.speed * this.frameLasts) / longest;
+    const fits =
+      (BUSY * 1000 * this.frameLasts) / Math.max(this.stepCost, 0.1) - PICTURE;
+    this.able +=
+      EASES * (Math.max(SLOWEST, Math.min(1, fits / asks)) - this.able);
+    if (this.waiting > 2) this.able *= YIELDS;
+    if (passed > 0.004 && passed < 0.05)
+      this.frameLasts += EASES * (passed - this.frameLasts);
     const moving = moves || now - this.movedAt < STILL_MOVING;
     if (this.playing)
       this.owed = Math.min(
         this.owed + passed * this.config.speed * this.able,
-        moving ? MOST_MOVING : MOST
+        (moving ? MOST_MOVING : MOST) * Math.max(1, this.config.speed)
       );
     // Water waits for the picture of what moves, and for the graphics card.
     const waits =
@@ -765,16 +871,24 @@ export class TankSession {
       tank.water.since = tank.water.time;
       shape = undefined;
     }
-    if (this.playing && !waits && this.owed > 0) {
+    // A step longer than a frame is not taken in every frame.
+    const tooSoon =
+      fits < 1 && !shape && (this.waiting > 0 || this.owed < 0.7 * longest);
+    if (this.playing && !waits && !tooSoon && this.owed > 0) {
       const { water } = tank;
       if (shape) {
         tank.solid.move(shape, this.owed);
         water.since = water.time;
       }
-      const steps = Math.max(1, Math.ceil(this.owed / STEP - 0.3));
+      const steps = Math.max(1, Math.ceil(this.owed / longest - 0.3));
       water.dt = this.owed / steps;
-      for (let k = 0; k < steps; k++)
-        tank.device.queue.submit([water.step(1).finish()]);
+      for (let k = 0; k < steps; k++) {
+        const encoder = water.step(1);
+        const told = k === steps - 1 ? water.ask(encoder) : undefined;
+        tank.device.queue.submit([encoder.finish()]);
+        told?.();
+      }
+      this.steps = steps;
       solved = this.owed;
       this.owed = 0;
     }
@@ -859,8 +973,18 @@ export class TankSession {
     );
     device.queue.submit([encoder.finish()]);
     this.waiting++;
+    const [sent, { steps }] = [performance.now(), this];
+    this.steps = 0;
     device.queue.onSubmittedWorkDone().then(() => {
-      if (this.tank === tank) this.waiting--;
+      if (this.tank !== tank) return;
+      this.waiting--;
+      // Its work began when it was sent, or when that before it was done.
+      const now = performance.now();
+      const each = (now - Math.max(sent, this.doneAt)) / (steps + PICTURE);
+      this.doneAt = now;
+      // What costs more all at once is believed sooner than what costs less.
+      const share = each > this.stepCost ? 0.5 : 0.1;
+      if (steps > 0) this.stepCost += share * (each - this.stepCost);
     });
   }
 

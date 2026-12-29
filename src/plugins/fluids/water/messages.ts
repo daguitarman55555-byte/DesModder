@@ -21,6 +21,8 @@ export interface Runs {
   liquids: Stuff[];
   /** m/s^2 */
   gravity: number;
+  /** How large it stands for (liquids.ts SIZES). */
+  times: number;
 }
 /** Thicker than this it is solved for its viscosity, m^2/s. */
 export const THICK = 3e-6;

@@ -98,6 +98,8 @@ export interface WaterHost {
   /** What is in the tank, and how hard it is pulled down, m/s^2. */
   liquid: () => Liquid;
   gravity: () => number;
+  /** How large the tank stands for (liquids.ts SIZES). */
+  times: () => number;
   find: (id: string) => Liquid | undefined;
   /** The liquid a drag places, where it is not to push. */
   placing: () => Liquid | undefined;
@@ -267,8 +269,10 @@ export class WaterSession {
   }
 
   private get runs(): Runs {
+    const times = this.host.times();
     return {
-      liquids: this.contents.list.map(stuffOf),
+      times,
+      liquids: this.contents.list.map((l) => stuffOf(l, times)),
       gravity: this.host.gravity(),
     };
   }

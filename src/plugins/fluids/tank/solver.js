@@ -27,6 +27,18 @@ const THIN = 3e-4;
 export const STRIDE = { plain: 7, mixed: 16 };
 /** Liquids that do not mix part in drops this wide, metres. */
 const DROP = 0.003;
+/**
+ * The longest step, by g dt^2 over a cell: at twice it, waves slowly grew. And
+ * how many cells the fastest water may go in one.
+ */
+const LONGEST = 0.0436;
+const CELLS_A_STEP = 1.2;
+/** A tank of more corners than this has its steps sent off in parts, and so many
+ * rounds of rubbing in one. */
+const LARGE = 500000;
+const ROUNDS = 6;
+/** What it may gain on the last word of how fast it is, seconds of falling. */
+const SINCE = 0.05;
 /** The part of the tank that can be filled: past this nothing could move. */
 const MOST = 0.85;
 
@@ -37,7 +49,7 @@ struct U {
   n: vec3<i32>, count: u32,
   h: f32, dt: f32, g: f32, flip: f32,
   ball: vec4<f32>,          // centre and radius; radius 0 for none
-  drift: vec4<f32>,         // its velocity
+  drift: vec4<f32>,         // its velocity; the root of how large the tank stands for
   omega: f32, even: f32, time: f32,
   thick: f32,               // viscosity / density x dt / h^2
   brush: vec4<f32>,         // how wide, which liquid, points; the most particles
@@ -570,6 +582,7 @@ var<workgroup> whole_: array<f32, 256>;
     }
     atomicStore(&acc[STRIDE * i + u32(a)], bitcast<i32>(clamp(d, -0.25, 0.25)));
   }
+  if (i == 0u) { atomicStore(&acc[3], 0); }
 }
 
 // Faces no particle reached get their neighbours' mean, two cells out.
@@ -646,14 +659,22 @@ fn parts(x: vec3<f32>, sort: f32) -> f32 {
   let below = more(id(max(c - axis(1), vec3<i32>(0))), 12u);
   let above = more(id(min(c + axis(1), u.n - 1)), 12u);
   let pull = u.g * abs(over) / heavy(i);
-  let slow = pull * ${DROP} * ${DROP} / (18.0 * viscous(i) / heavy(i) * u.h * u.h / u.dt);
-  let fast = sqrt(2.7 * pull * ${DROP});
+  let drop = ${DROP} / (u.drift.w * u.drift.w);
+  let slow = pull * drop * drop / (18.0 * viscous(i) / heavy(i) * u.h * u.h / u.dt);
+  let fast = sqrt(2.7 * pull * drop);
   return -sign(over) * slow * fast / (slow + fast) * (1.0 - smoothstep(0.1, 0.7, (below - above) / abs(over)));
 }
 
-@compute @workgroup_size(64) fn toParticles(@builtin(global_invocation_id) g: vec3<u32>) {
-  if (g.x >= u.count) { return; }
-  var q = part[g.x];
+// How fast the fastest goes is told of a group at a time, in acc where the
+// tank's first corner has nothing to say.
+var<workgroup> quickest: atomic<i32>;
+@compute @workgroup_size(64) fn toParticles(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_index) l: u32) {
+  if (g.x < u.count) { atomicMax(&quickest, bitcast<i32>(carried(g.x))); }
+  workgroupBarrier();
+  if (l == 0u) { atomicMax(&acc[3], atomicLoad(&quickest)); }
+}
+fn carried(at_: u32) -> f32 {
+  var q = part[at_];
   var now = vec3<f32>(0.0);
   var before = vec3<f32>(0.0);
   var lean = array<vec3<f32>, 3>();
@@ -695,11 +716,14 @@ fn parts(x: vec3<f32>, sort: f32) -> f32 {
   // Froth: fast water with air about it. It lasts a second or so.
   let c = clamp(vec3<i32>(x / u.h), vec3<i32>(0), u.n - 1);
   let thin = 1.0 - smoothstep(0.35, 0.95, cell[id(c)].y);
-  let rough = smoothstep(0.7, 2.2, length(v));
-  let swirl = smoothstep(18.0, 70.0, length(vec3<f32>(lean[2].y - lean[1].z, lean[0].z - lean[2].x, lean[1].x - lean[0].y)));
-  let born = u.dt * 9.0 * thin * max(rough * 0.6, swirl);
-  let foam = clamp(q.x.w + born * (1.0 - q.x.w) - u.dt * 0.9 * q.x.w, 0.0, 1.0);
-  part[g.x] = P(vec4<f32>(x, foam), vec4<f32>(v, q.v.w), vec4<f32>(lean[0], 0.0), vec4<f32>(lean[1], 0.0), vec4<f32>(lean[2], 0.0));
+  // As the waves of a larger tank go, slower for their length.
+  let rough = smoothstep(0.7, 2.2, u.drift.w * length(v));
+  let swirl = smoothstep(18.0, 70.0, u.drift.w * length(vec3<f32>(lean[2].y - lean[1].z, lean[0].z - lean[2].x, lean[1].x - lean[0].y)));
+  let since = u.dt / u.drift.w;
+  let born = since * 9.0 * thin * max(rough * 0.6, swirl);
+  let foam = clamp(q.x.w + born * (1.0 - q.x.w) - since * 0.9 * q.x.w, 0.0, 1.0);
+  part[at_] = P(vec4<f32>(x, foam), vec4<f32>(v, q.v.w), vec4<f32>(lean[0], 0.0), vec4<f32>(lean[1], 0.0), vec4<f32>(lean[2], 0.0));
+  return dot(v, v);
 }
 
 // How full space is, twice as finely, for drawing.
@@ -743,6 +767,23 @@ fn brushed(x: vec3<f32>) -> bool {
   }
   return least < u.brush.x;
 }
+// A tank as it begins, by the height of the water in every column, which lies
+// in acc, and with a ball of it besides. On the page half a million of them held
+// everything up for a third of a second.
+@compute @workgroup_size(4, 4, 4) fn seed(@builtin(global_invocation_id) g: vec3<u32>) {
+  let c = vec3<i32>(g);
+  let s = 2 * u.n;
+  if (any(c >= s)) { return; }
+  let middle = (vec3<f32>(c) + 0.5) * 0.5 * u.h;
+  let top = bitcast<f32>(atomicLoad(&acc[c.x + s.x * c.z]));
+  if (middle.y >= top && distance(middle, u.line[0].xyz) >= u.brush.x) { return; }
+  let off = fract(vec3<f32>(0.754878, 0.569840, 0.438579) * f32(g.x + 7u * g.y + 31u * g.z)) - 0.5;
+  let x = middle + 0.35 * off * 0.5 * u.h;
+  if (solid(x, 0.0).w <= 0.0) { return; }
+  let i = u32(atomicAdd(&fine[1], 1));
+  if (f32(i) >= u.brush.w) { return; }
+  part[i] = P(vec4<f32>(x, 0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+}
 fn eighth(c: vec3<i32>) -> u32 { let s = 2 * u.n; return 2u * u32(c.x + s.x * (c.y + s.y * c.z)); }
 @compute @workgroup_size(64) fn mark(@builtin(global_invocation_id) g: vec3<u32>) {
   if (g.x >= u.count) { return; }
@@ -780,6 +821,10 @@ export class Water3D {
       size,
       cell,
       fill,
+      // For the card to fill: how high water stands in each column half a cell
+      // wide, along x and then z, and a ball of it, its middle and radius.
+      tops,
+      ball,
       velocity,
       solid,
       viscosity = 1e-6,
@@ -795,6 +840,11 @@ export class Water3D {
     this.since = 0;
     this.steps = 0;
     this.gravity = 9.81;
+    /** How large the tank stands for: it is solved a metre wide. */
+    this.times = 1;
+    /** The fastest particle, m/s, as last heard. */
+    this.fastest = Infinity;
+    this.answers = [];
     this.flip = 0.96;
     this.even = 0.5; // how much of a crowd each step lets out
     this.easing = 8;
@@ -806,7 +856,8 @@ export class Water3D {
     let count = 0;
     let seed = 7;
     const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    for (let k = 0; k < 2 * size[2]; k++)
+    const layers = fill ? 2 * size[2] : 0;
+    for (let k = 0; k < layers; k++)
       for (let j = 0; j < 2 * size[1]; j++)
         for (let i = 0; i < 2 * size[0]; i++) {
           const at = [i, j, k].map(
@@ -846,7 +897,14 @@ export class Water3D {
       UNIFORM,
       GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
     );
-    this.room = Math.max(this.count, 1);
+    let room = this.count;
+    if (tops) {
+      const wide = 2 / cell;
+      for (const top of tops) room += Math.max(0, Math.ceil(top * wide));
+      if (ball) room += Math.ceil(4.4 * (ball[3] * wide + 1) ** 3);
+      this.begins = { tops, ball };
+    }
+    this.room = Math.max(Math.min(room, this.most), 1);
     this.particles = buffer(this.room * PARTICLE);
     if (count > 0)
       device.queue.writeBuffer(this.particles, 0, list, 0, 20 * count);
@@ -884,6 +942,33 @@ export class Water3D {
     this.layout = layout;
     this.plain = await this.compile(false);
     this.pipes = this.plain;
+    if (this.begins) await this.seed(this.begins);
+  }
+
+  async seed({ tops, ball }) {
+    const { device } = this;
+    device.queue.writeBuffer(this.buffers[2], 0, tops);
+    const [x = 0, y = 0, z = 0, wide = 0] = ball ?? [];
+    this.settings({ points: [[x, y, z]], wide, kind: 0 });
+    const encoder = device.createCommandEncoder();
+    this.marked(encoder, (run) =>
+      run("seed", ...this.size.map((n) => Math.ceil(n / 2)))
+    );
+    this.count = Math.min(await this.counted(encoder), this.room);
+  }
+  /** How many particles what `encoder` has came to: it is told in fine. */
+  async counted(encoder) {
+    const { device } = this;
+    const told = device.createBuffer({
+      size: 4,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    encoder.copyBufferToBuffer(this.fine, 4, told, 0, 4);
+    device.queue.submit([encoder.finish()]);
+    await told.mapAsync(GPUMapMode.READ);
+    const [came] = new Int32Array(told.getMappedRange().slice(0));
+    told.destroy();
+    return came;
   }
 
   bind() {
@@ -928,6 +1013,7 @@ export class Water3D {
       "draw",
       "mark",
       "pour",
+      "seed",
       ...(mixed ? ["blend", "weigh"] : []),
     ];
     const made = await Promise.all([
@@ -1025,15 +1111,7 @@ export class Water3D {
       run("mark", Math.ceil(count / 64));
       run("pour", ...this.size.map((n) => Math.ceil(n / 2)));
     });
-    const told = device.createBuffer({
-      size: 4,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
-    encoder.copyBufferToBuffer(this.fine, 4, told, 0, 4);
-    device.queue.submit([encoder.finish()]);
-    await told.mapAsync(GPUMapMode.READ);
-    const [came] = new Int32Array(told.getMappedRange().slice(0));
-    told.destroy();
+    const came = await this.counted(encoder);
     this.count = Math.min(count + came, this.room);
     return count + came <= this.room;
   }
@@ -1084,7 +1162,7 @@ export class Water3D {
       this.flip * (this.mixed ? 1 : Math.exp(-20 * this.thick)),
       ...this.ball,
       ...this.drift,
-      0,
+      Math.sqrt(this.times),
       // The best over-relaxation for a box this size, a little under it.
       this.omega ?? 2 / (1 + Math.sin(Math.PI / Math.max(...this.size))) - 0.06,
       this.even,
@@ -1114,15 +1192,33 @@ export class Water3D {
     this.device.queue.writeBuffer(this.uniform, 0, data);
   }
 
-  /** `steps` steps of `dt`; what stands in the water moves once in all. */
-  step(steps = 1, encoder = this.device.createCommandEncoder(), stamps) {
+  /**
+   * `steps` steps of `dt`; what stands in the water moves once in all. With no
+   * encoder given a long step is sent off in parts: the browser draws between
+   * two parts, but not in the middle of one.
+   */
+  step(steps = 1, given, stamps) {
+    let encoder = given ?? this.device.createCommandEncoder();
     this.settings();
     const [nx, ny, nz] = this.size;
-    const pass = encoder.beginComputePass(
-      stamps ? { timestampWrites: stamps } : undefined
-    );
-    pass.setBindGroup(0, this.group);
-    if (this.solid?.drawn) pass.setBindGroup(1, this.solid.group);
+    let pass;
+    const open = () => {
+      pass = encoder.beginComputePass(
+        stamps ? { timestampWrites: stamps } : undefined
+      );
+      pass.setBindGroup(0, this.group);
+      if (this.solid?.drawn) pass.setBindGroup(1, this.solid.group);
+    };
+    open();
+    // Of a small tank a step is a part itself.
+    const cuts = !given && this.nodes > LARGE;
+    const cut = () => {
+      if (!cuts) return;
+      pass.end();
+      this.device.queue.submit([encoder.finish()]);
+      encoder = this.device.createCommandEncoder();
+      open();
+    };
     const run = (name, ...groups) => {
       // An empty tank has no particles to move.
       if (groups[0] === 0) return;
@@ -1146,6 +1242,7 @@ export class Water3D {
     for (let k = 0; k < steps; k++) {
       run("wipe", this.wiping);
       run("toGrid", many);
+      cut();
       run("grid", ...all);
       run("corners", ...all);
       run("fillCorners", ...all);
@@ -1154,6 +1251,7 @@ export class Water3D {
         run("weigh", ...all);
       }
       press(this.mixed ? Math.ceil(1.5 * this.sweeps) : this.sweeps);
+      cut();
       if (thick > 0) {
         run("keep", ...all);
         run("begin", ...all);
@@ -1164,9 +1262,11 @@ export class Water3D {
           run("stride", ...all);
           run("total2", 1);
           run("turn", ...all);
+          if (s % ROUNDS === ROUNDS - 1) cut();
         }
         press(this.after ?? 12);
         run("restore", ...all);
+        cut();
       }
       for (let s = 0; s < this.easing; s++) {
         run("ease1", ...half);
@@ -1179,12 +1279,54 @@ export class Water3D {
         run("slide", ...all);
         run("slid", ...all);
       }
+      cut();
       run("toParticles", many);
     }
     pass.end();
     this.time += steps * this.dt;
     this.steps += steps;
     return encoder;
+  }
+
+  /** How long a step may be, seconds; not less than `least`. */
+  stride(least) {
+    const { gravity: g, cell, fastest } = this;
+    // Between two liquids there are quicker ripples.
+    const longer = this.mixed ? LONGEST / 4 : LONGEST;
+    const longest = Math.min(
+      Math.sqrt((longer * cell) / Math.max(g, 1e-9)),
+      0.1
+    );
+    const goes = (CELLS_A_STEP * cell) / (fastest + g * SINCE);
+    return Math.max(least, Math.min(longest, goes));
+  }
+  /**
+   * Asks how fast the fastest is after what `encoder` has. What it gives back
+   * is to be called once that is sent; the answer is heard some pictures later.
+   */
+  ask(encoder) {
+    // Two on their way are enough.
+    if (this.asked >= 2 || this.count === 0) return undefined;
+    const { device } = this;
+    const told =
+      this.answers.pop() ??
+      device.createBuffer({
+        size: 4,
+        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+      });
+    encoder.copyBufferToBuffer(this.buffers[2], 12, told, 0, 4);
+    this.asked = (this.asked ?? 0) + 1;
+    return () =>
+      told.mapAsync(GPUMapMode.READ).then(
+        () => {
+          const [squared] = new Float32Array(told.getMappedRange());
+          this.fastest = Math.sqrt(squared);
+          told.unmap();
+          this.answers.push(told);
+          this.asked--;
+        },
+        () => {}
+      );
   }
 
   /** So many groups empty acc. */
@@ -1229,6 +1371,6 @@ export class Water3D {
   }
 
   destroy() {
-    for (const b of this.buffers) b.destroy();
+    for (const b of [...this.buffers, ...this.answers]) b.destroy();
   }
 }

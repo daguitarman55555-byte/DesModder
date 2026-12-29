@@ -90,6 +90,7 @@ export default class Fluids extends PluginController<Settings> {
       },
       liquid: () => chosenLiquid(this.liquids),
       gravity: () => gravityOf(this.liquids),
+      times: () => this.liquids.times,
       find: (id) => findLiquid(this.liquids, id),
       placing: () => this.placing,
       flat: () => !this.cc.is3dProduct(),
@@ -120,6 +121,7 @@ export default class Fluids extends PluginController<Settings> {
       save: (text) => this.dsm.setPluginSetting("fluids", "tank", text),
       liquid: () => chosenLiquid(this.liquids),
       gravity: () => gravityOf(this.liquids),
+      times: () => this.liquids.times,
       find: (id) => findLiquid(this.liquids, id),
       placing: () => this.placing,
       changed: () => {
@@ -236,7 +238,8 @@ export default class Fluids extends PluginController<Settings> {
 
   attachPanel(element: HTMLElement) {
     this.panel = element;
-    if (this.tab === "water") this.water.warm();
+    if (this.tab === "water")
+      (this.cc.is3dProduct() ? this.tank : this.water).warm();
     window.addEventListener("pointerdown", this.onPress, true);
     element.closest(".dsm-pillbox-popover")?.classList.add(POPOVER);
   }
@@ -244,6 +247,7 @@ export default class Fluids extends PluginController<Settings> {
     this.panel?.closest(`.${POPOVER}`)?.classList.remove(POPOVER);
     this.panel = undefined;
     this.current?.cool();
+    this.deep?.cool();
     window.removeEventListener("pointerdown", this.onPress, true);
   }
 

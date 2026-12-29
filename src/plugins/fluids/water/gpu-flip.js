@@ -927,6 +927,7 @@ uniform vec2 g;
 out vec4 o;
 #ifdef MIXED
 uniform sampler2D kindT, mixT;
+uniform float drop;
 // Stirred up, liquids that do not mix part again: a particle goes through the
 // rest as a drop would, by how much heavier than all about it its sort is. The
 // slips of a cell's particles add up to nought. Not where they lie in order.
@@ -941,7 +942,7 @@ vec2 part(vec2 p) {
   vec2 down = g / pull;
   ivec2 e = ivec2(round(down * 1.4 / max(abs(down.x) + abs(down.y), 1.)));
   float order = texelFetch(mixT, clamp(c + e, ivec2(1), N - 2), 0).z - texelFetch(mixT, clamp(c - e, ivec2(1), N - 2), 0).z;
-  float a = pull * abs(over) / m.x, d = ${DROP};
+  float a = pull * abs(over) / m.x, d = drop;
   float slow = a * d * d / (18. * m.y / m.x), fast = sqrt(2.7 * a * d);
   return sign(over) * down * slow * fast / (slow + fast) * (1. - smoothstep(0.1, 0.7, order / abs(over)));
 }
@@ -1556,6 +1557,7 @@ export class GpuFlip {
       mixT: this.mixT,
       heavyT: this.heavyT,
       np: this.numParticles,
+      drop: this.drop ?? DROP,
       rest: this.restDensity,
       cut: this.cutNow ? 1 : 0,
       ...uniforms,

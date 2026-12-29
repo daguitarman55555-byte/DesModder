@@ -1,5 +1,7 @@
 import {
   chosenLiquid,
+  findLiquid,
+  stuffOf,
   Contents,
   gravityOf,
   kinematic,
@@ -82,4 +84,13 @@ test("a tank numbers its liquids, and holds only so many", () => {
   contents.renew((id) => (id === thinner.id ? thinner : undefined));
   expect(contents.list[1].viscosity).toBe(0.5);
   expect(contents.list[2].id).toBe("own2");
+});
+
+test("a tank that stands for a larger one has its gravity and its rubbing", () => {
+  const config = readLiquidConfig(JSON.stringify({ times: 100 }));
+  expect(gravityOf(config)).toBeCloseTo(0.0981, 10);
+  const honey = findLiquid(config, "honey")!;
+  const [here, there] = [1, 100].map((n) => stuffOf(honey, n).viscosity);
+  expect(there / here).toBeCloseTo(1e-4, 12);
+  expect(readLiquidConfig(JSON.stringify({ times: 7 })).times).toBe(1);
 });

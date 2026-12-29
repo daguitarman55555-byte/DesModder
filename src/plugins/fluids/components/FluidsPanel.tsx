@@ -13,6 +13,7 @@ import { format } from "#i18n";
 import {
   GRAVITIES,
   LIQUIDS,
+  SIZES,
   within,
   type Liquid,
   type Measure,
@@ -26,6 +27,7 @@ import "./FluidsPanel.less";
 /** 3/4 and so on; the first is as fast as real water. */
 const speedName = (speed: number) => {
   if (speed === 1) return "Real time";
+  if (speed > 1) return `${speed} times as fast`;
   const under = [2, 4, 8, 16, 32, 64].find((n) => (speed * n) % 1 === 0)!;
   return `${speed * under}/${under}`;
 };
@@ -292,7 +294,7 @@ function tankTab(fluids: Fluids) {
 function tankReadout({ tank }: Fluids) {
   if (tank.starting) return "Filling the tank…";
   const pace =
-    tank.pace > 0.93
+    tank.pace > 0.93 && tank.pace < 1.07
       ? "in real time"
       : `at ${Math.round(100 * tank.pace)}% of real speed`;
   return `${tank.time.toFixed(2)} s, ${pace}. ${tank.frameCost.toFixed(1)} ms of the page a frame.`;
@@ -444,6 +446,16 @@ function liquidPart(fluids: Fluids) {
         GRAVITIES.map(({ id, label }) => ({ value: id, label })),
         (gravity) => fluids.setLiquids({ gravity })
       )}
+      {chips(
+        "The tank stands for one this wide",
+        () => String(fluids.liquids.times),
+        SIZES.map(({ times, label }) => ({ value: String(times), label })),
+        (times) => fluids.setLiquids({ times: Number(times) })
+      )}
+      <p class="dsm-fluids-hint">
+        So much water moves as slowly as it truly would: a wave takes ten times
+        as long to cross a tank a hundred times as wide. It costs no more.
+      </p>
     </div>
   );
 }

@@ -111,6 +111,18 @@ export const GRAVITIES = [
 ] as const;
 export type GravityId = (typeof GRAVITIES)[number]["id"];
 
+/**
+ * How large a tank stands for, over the size it is solved at, which is about a
+ * metre. Lengths a hundred times as long are gravity a hundredth as strong, and
+ * rubbing a ten-thousandth: the same work, and the waves of so much water.
+ */
+export const SIZES = [
+  { times: 1, label: "1 m" },
+  { times: 10, label: "10 m" },
+  { times: 100, label: "100 m" },
+  { times: 1000, label: "1 km" },
+] as const;
+
 export interface LiquidConfig {
   /** What the tank is filled with. */
   chosen: string;
@@ -119,6 +131,8 @@ export interface LiquidConfig {
   placed: string;
   custom: Liquid[];
   gravity: GravityId;
+  /** One of SIZES. */
+  times: number;
 }
 
 /** What a custom liquid may be, least and most. */
@@ -177,6 +191,7 @@ export function readLiquidConfig(text: string): LiquidConfig {
     gravity: GRAVITIES.some(({ id }) => id === saved.gravity)
       ? saved.gravity!
       : "earth",
+    times: SIZES.find(({ times }) => times === saved.times)?.times ?? 1,
   };
 }
 
@@ -187,8 +202,9 @@ export const chosenLiquid = (config: LiquidConfig) =>
 export const placedLiquid = (config: LiquidConfig) =>
   findLiquid(config, config.placed) ?? LIQUIDS[0];
 
+/** As it is where the tank is solved. */
 export const gravityOf = (config: LiquidConfig) =>
-  GRAVITIES.find(({ id }) => id === config.gravity)!.g;
+  GRAVITIES.find(({ id }) => id === config.gravity)!.g / config.times;
 
 /**
  * Viscosity over density, m^2/s. Past the most, nothing is seen to change, and
@@ -205,9 +221,9 @@ export interface Stuff {
   viscosity: number;
   apart: boolean;
 }
-export const stuffOf = (liquid: Liquid): Stuff => ({
+export const stuffOf = (liquid: Liquid, times: number): Stuff => ({
   density: liquid.density,
-  viscosity: kinematic(liquid),
+  viscosity: kinematic(liquid) / times ** 2,
   apart: liquid.apart === true,
 });
 

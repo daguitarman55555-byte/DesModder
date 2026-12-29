@@ -78,6 +78,7 @@ ${SURFACE(solid)}
 const GRAPH = ${Boolean(solid)};     // a graph stands in the water
 const FLOOR = ${Boolean(solid?.graph)}; // and is a floor
 fn inRock(p: vec3<f32>) -> bool { return GRAPH && level(p, v.sun.w) < 0.0; }
+${solid?.drawn ? "fn away(p: vec3<f32>) -> f32 { return level(p, v.sun.w); }" : "fn away(p: vec3<f32>) -> f32 { return surface(p, v.sun.w).w; }"}
 @group(0) @binding(0) var<uniform> v: V;
 @group(0) @binding(1) var field: texture_3d<f32>;
 @group(0) @binding(2) var soft: sampler;
@@ -181,11 +182,18 @@ const LIGHT = (solid, mixed) => /* wgsl */ `${SCENE(solid, mixed)}
     if (meet(p, d) < 1e8) { return; }
     t = 1e9;
   }
+  // Where there is no water at all the blur has none for two cells about, so a
+  // ray may go on by one and a half.
+  var stride = step;
   while (t < far) {
-    t += step;
-    if (inRock(p + d * t)) { p += d * t; d = vec3<f32>(0.0); break; }
-    if (wet(p + d * t).x > 0.5) {
-      var lo = t - step; var hi = t;
+    t += stride;
+    var near = 1e9;
+    if (GRAPH) { near = away(p + d * t); }
+    if (near < 0.0) { p += d * t; d = vec3<f32>(0.0); break; }
+    let here = wet(p + d * t).x;
+    if (here <= 0.5) { stride = select(step, clamp(0.8 * near, step, 3.0 * step), here < 1e-4); }
+    if (here > 0.5) {
+      var lo = t - stride; var hi = t;
       for (var k = 0; k < 5; k++) { let m = 0.5 * (lo + hi); if (wet(p + d * m).x > 0.5) { hi = m; } else { lo = m; } }
       p += d * hi;
       ink(p + v.room.w * d);
@@ -197,9 +205,11 @@ const LIGHT = (solid, mixed) => /* wgsl */ `${SCENE(solid, mixed)}
   }
   if (GRAPH) {
     // Down to the graph. A floor is lit where the ray lands, all else shades.
+    // Nothing is nearer than the nearest is: so far it goes at once.
     for (var k = 0; k < 400 && d.y < -0.05 && p.y > 0.0; k++) {
-      if (inRock(vec3<f32>(v.room.x - abs(v.room.x - abs(p.x)), p.y, v.room.z - abs(v.room.z - abs(p.z))))) { d = vec3<f32>(0.0); break; }
-      p += d * step;
+      let near = away(vec3<f32>(v.room.x - abs(v.room.x - abs(p.x)), p.y, v.room.z - abs(v.room.z - abs(p.z))));
+      if (near < 0.0) { d = vec3<f32>(0.0); break; }
+      p += d * max(step, 0.8 * near);
     }
     if (d.y == 0.0) {
       if (!FLOOR) { return; }
@@ -531,13 +541,16 @@ export const WATER = {
   metal: false,
 };
 
+/** The most cells of a tank's floor that have places of their own for light. */
+const LIT = 64;
+
 export class WaterLook {
   /**
    * Has what draws several liquids compiled beside the graph's own drawing,
    * which it held up for half a second. The browser gives the same programs
    * back when the look is made, for as long as these are kept.
    */
-  static async prepare(device, water, format, over) {
+  static async prepare(device, water, format, over, mixed = true) {
     const soon = [];
     const later = {
       createComputePipeline: (d) =>
@@ -552,7 +565,7 @@ export class WaterLook {
       },
     });
     const { size, cell, solid, fine } = water;
-    const like = { size, cell, solid, fine, shares: fine, mixed: true };
+    const like = { size, cell, solid, fine, shares: fine, mixed };
     new WaterLook(stand, like, format, over).destroy();
     const made = await Promise.all(soon);
     return made;
@@ -627,7 +640,8 @@ export class WaterLook {
       magFilter: "linear",
       minFilter: "linear",
     });
-    const spots = [4 * size[0], 4 * size[2]];
+    // Finer than this no more is seen of it, and it is most of a picture's work.
+    const spots = [size[0], size[2]].map((n) => 4 * Math.min(n, LIT));
     this.spots = spots;
     const lit = device.createTexture({
       size: spots,

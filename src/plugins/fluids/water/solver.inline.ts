@@ -72,8 +72,12 @@ let refused: FromSolver["refused"];
 let there = Infinity;
 let here = 0;
 
-function pour({ liquids: all, gravity }: Runs) {
+/** Liquids that do not mix part in drops this wide, metres. */
+const DROP = 0.003;
+let drop = DROP;
+function pour({ liquids: all, gravity, times }: Runs) {
   liquids = all;
+  drop = DROP / times;
   OPTIONS.viscosity = liquids[0].viscosity;
   OPTIONS.gy = -gravity;
   // Several cost more, and half again as long a step changes nothing in how a
@@ -184,6 +188,7 @@ function place() {
 }
 
 function solve(duration: number) {
+  fluid.drop = drop;
   const begun = performance.now();
   place();
   // Through every place Desmos drew the shapes in, each when it is due.
