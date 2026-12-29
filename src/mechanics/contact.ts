@@ -779,6 +779,8 @@ export interface DrySpec {
   part: string;
   i: number;
   minus: number[];
+  /** how much of those q̇ⱼ its other side turns by: 1 unless that is a gear which others turn */
+  share?: number;
   reach: number;
   mus: number;
   muk: number;
@@ -810,7 +812,8 @@ export interface AirSpec {
 /** the speed of one surface on the other */
 export function slip<T>(A: Ar<T>, s: DrySpec, w: ArrayLike<T>): T {
   let v = w[s.i];
-  for (const j of s.minus) v = A.sub(v, w[j]);
+  for (const j of s.minus)
+    v = A.sub(v, s.share === undefined ? w[j] : A.mul(A.c(s.share), w[j]));
   return A.mul(A.c(s.reach), v);
 }
 /** μ at that speed */
@@ -964,7 +967,8 @@ export function dryNumbers(
     let v = 0;
     if (mode[k]) {
       v = w[s.i];
-      for (let i = 0; i < s.minus.length; i++) v -= w[s.minus[i]];
+      for (let i = 0; i < s.minus.length; i++)
+        v -= (s.share ?? 1) * w[s.minus[i]];
       v *= s.reach;
     }
     v *= 20;
@@ -992,7 +996,8 @@ export function dryNumbers(
         for (let l = 0; l <= K; l++) {
           const x = l < K ? Y[l] : z;
           let v = x[s.i];
-          for (let i = 0; i < s.minus.length; i++) v -= x[s.minus[i]];
+          for (let i = 0; i < s.minus.length; i++)
+            v -= (s.share ?? 1) * x[s.minus[i]];
           v *= s.reach;
           if (l < K) M[k * K + l] = v;
           else b[k] = v;

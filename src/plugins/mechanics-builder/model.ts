@@ -16,7 +16,7 @@ export const SHELF = [
   "pulley",
   "idler",
   "rope",
-  "gears",
+  "gear",
   "ground",
 ] as const;
 export type ShelfType = (typeof SHELF)[number];
@@ -142,7 +142,9 @@ export function readMachine(text: string): Machine {
   } catch {
     return machine;
   }
-  const list = Array.isArray(raw.parts) ? raw.parts.map(record) : [];
+  const list = singleGears(
+    Array.isArray(raw.parts) ? raw.parts.map(record) : []
+  );
   for (const p of list) {
     if (typeof p.id !== "string" || typeof p.type !== "string") continue;
     if (!isShelfType(p.type) || !/^p\d+$/.test(p.id)) continue;
@@ -192,6 +194,33 @@ export function readMachine(text: string): Machine {
   )
     machine.view = raw.view as Machine["view"];
   return machine;
+}
+
+/**
+ * Gears came in pairs at first. A saved pair opens as the two gears that it was, in mesh: the driven one
+ * keeps the name, so what hung on it still does, and its angle.
+ */
+function singleGears(list: Record<string, unknown>[]) {
+  const ids = list.map((p) => p.id);
+  let n = 1;
+  return list.flatMap((p) => {
+    if (p.type !== "gears") return [p];
+    while (ids.includes(`p${n}`)) n++;
+    const id = `p${n}`;
+    ids.push(id);
+    const { x, y, r1, r2, m1, m2, k, b }: Record<string, number> = {
+      ...{ x: 0, y: 2, r1: 0.5, r2: 0.8, m1: 1, m2: 2, k: 6, b: 0 },
+      ...record(p.props),
+    };
+    return [
+      {
+        ...p,
+        type: "gear",
+        props: { x: x + r1 + r2, y, r: r2, m: m2, k, b },
+      },
+      { id, type: "gear", props: { x, y, r: r1, m: m1 } },
+    ];
+  });
 }
 
 /** the stops of a rope, each with no more than belongs to it */
@@ -257,7 +286,7 @@ export const sameStop = (a: RopeStop, b: RopeStop) =>
   a.id === b.id && a.rim === b.rim && a.ox === b.ox && a.oy === b.oy;
 /** what a rod or a spring can hang from, besides a pulley's blocks */
 export const canCarry = (p: Part) =>
-  p.type === "anchor" || p.type === "gears" || isBody(p) || isBob(p);
+  p.type === "anchor" || p.type === "gear" || isBody(p) || isBob(p);
 /** what a rope can be tied to or run over */
 export const canTie = (p: Part) =>
   p.type === "anchor" ||

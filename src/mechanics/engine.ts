@@ -31,6 +31,7 @@ import {
   type WinchSpec,
   STILL,
 } from "./contact";
+import { gearTrains, trainOf } from "./gears";
 import { meeting, moment, mur, need, pull } from "./matter";
 import * as DDm from "./dd";
 import type { DD } from "./dd";
@@ -262,8 +263,6 @@ export function d(e: Expr, s: string): Expr {
   return out;
 }
 
-/** d, where a point is called that */
-const dq = d;
 export interface Coord {
   /** LaTeX of q, q̇ and q̈ — also the symbol keys. */
   q: string;
@@ -273,13 +272,38 @@ export interface Coord {
   part: string;
   slot: string;
   label: string;
+  /** the angles of the gears that turn with this one */
+  geared?: Geared[];
 }
+/**
+ * The angle of a gear that others turn: ψ₂ = −(r₁/r₂) ψ₁ + β₂. It is a letter of its own in every cosine,
+ * so that the algebra stays exact whatever the ratio is, and its slope along ψ₁ is that ratio.
+ */
+export interface Geared extends Coord {
+  /** whose coordinate turns it; null: the gears are locked and none turns */
+  lead: Coord | null;
+  ratio: Expr;
+  /** the whole of it, and as numbers: gain · lead + at */
+  law: Expr;
+  gain: number;
+  at: number;
+  exact: () => DD;
+}
+
+/** the slope along a coordinate, with all that turns with it */
+export const dq = (e: Expr, c: Coord): Expr =>
+  c.geared?.length
+    ? add(d(e, c.q), ...c.geared.map((g) => mul(d(e, g.q), g.ratio)))
+    : d(e, c.q);
+/** whether any of these letters goes with the coordinate */
+const goesWith = (names: ReadonlySet<string>, c: Coord) =>
+  names.has(c.q) || (c.geared?.some((g) => names.has(g.q)) ?? false);
 
 /** d/dt along the motion: Σ ∂e/∂q · q̇ + ∂e/∂q̇ · q̈. */
 export function dt(e: Expr, coords: readonly Coord[]): Expr {
   const parts: Expr[] = [];
   for (const c of coords) {
-    parts.push(mul(d(e, c.q), sym(c.w)));
+    parts.push(mul(dq(e, c), sym(c.w)));
     parts.push(mul(d(e, c.w), sym(c.z)));
   }
   return add(...parts);
@@ -473,7 +497,11 @@ export type Fn = (
 
 export function compile(
   e: Expr,
-  sys: { coords: readonly Coord[]; params: readonly Param[] }
+  sys: {
+    coords: readonly Coord[];
+    params: readonly Param[];
+    geared?: readonly Geared[];
+  }
 ): Fn {
   const where = new Map<string, string>();
   sys.coords.forEach((c, i) => {
@@ -482,6 +510,11 @@ export function compile(
     where.set(c.z, `z[${i}]`);
   });
   sys.params.forEach((p, i) => where.set(p.key, `p[${i}]`));
+  for (const g of sys.geared ?? [])
+    where.set(
+      g.q,
+      `(${g.lead ? `${g.gain}*${where.get(g.lead.q)!}` : 0}+${g.at})`
+    );
   const at = (s: string) => {
     const v = where.get(s);
     if (!v) throw new Error(`unbound symbol ${s}`);
@@ -518,6 +551,7 @@ export type PartType =
   | "motor"
   | "pulley"
   | "gears"
+  | "gear"
   | "charge"
   | "efield"
   | "bfield"
@@ -557,7 +591,7 @@ export interface Part {
   /** what it is made of: a key of MATERIALS; none: ideal, and unbreakable */
   mat?: string;
   /**
-   * anchor, gears, pulley: carried by a hand while time runs. Its place is then two coordinates, so that
+   * anchor, gears, gear, pulley: carried by a hand while time runs. Its place is then two coordinates, so that
    * all that hangs on it feels how it is moved; let go, it is a fixed place again
    */
   carried?: boolean;
@@ -687,6 +721,8 @@ export interface System {
   pos: Map<string, [Expr, Expr]>;
   /** the angle coordinates whose sum is the tilt of each cart or slider */
   frameAngle: Map<string, number[]>;
+  /** the gears that others turn, and those that are locked */
+  geared: Geared[];
   /** supplies that alternate: ε(t) = ε cos(2πft); and circuits whose switch is open */
   drives: { key: string; amp: number; f: number }[];
   contacts: ContactSpec[];
@@ -1281,6 +1317,39 @@ export const PARTS: Record<
       y: { ...geo("y", 2), hidden: true },
     },
   },
+  gear: {
+    name: "Gear",
+    props: {
+      r: { ...geo("radius", 0.5, 0.1), sym: (n) => `r_{${n}}` },
+      m: {
+        label: "mass (a disk: $I=\\frac{1}{2}mr^{2}$)",
+        unit: "kg",
+        sym: (n) => `m_{${n}}`,
+        def: 1,
+        min: 0.01,
+      },
+      k: {
+        label: "torsion spring on its axle",
+        unit: "N·m/rad",
+        sym: (n) => `\\kappa_{${n}}`,
+        def: 0,
+        min: 0,
+        structural: true,
+      },
+      b: {
+        label: "bearing friction",
+        unit: "N·m·s",
+        sym: (n) => `b_{${n}}`,
+        def: 0,
+        min: 0,
+        structural: true,
+      },
+      x: { ...geo("x", 0), hidden: true },
+      y: { ...geo("y", 2), hidden: true },
+      // how far each gear of a train was turned at one and the same time: how their teeth are engaged
+      a: { ...geo("turned", 0), unit: "rad", hidden: true },
+    },
+  },
   link: {
     name: "Spring between two masses on a cart",
     props: {
@@ -1494,7 +1563,13 @@ const trigSum = (k: "c" | "s", angles: readonly Coord[]): Expr => {
 };
 /** its rate */
 const rateSum = (angles: readonly Coord[]): Expr =>
-  add(...angles.map((a) => sym(a.w)));
+  add(
+    ...angles.map((a) => {
+      if (!("ratio" in a)) return sym(a.w);
+      const { ratio, lead } = a as Geared;
+      return lead ? mul(ratio, sym(lead.w)) : num(0);
+    })
+  );
 
 /** Everything derivable from the parts, in one pass. */
 export function derive(
@@ -1542,6 +1617,8 @@ function build(
   const opaque: Opaque[] = [];
   const drives: System["drives"] = [];
   const locked: number[] = [];
+  const geared: Geared[] = [];
+  const trains = gearTrains(parts);
   const contacts: ContactSpec[] = [];
   const winches: WinchSpec[] = [];
   const dry: DrySpec[] = [];
@@ -1694,7 +1771,7 @@ function build(
   const mountOf = (part: Part) => {
     const host = parts.find((p) => p.id === part.parent);
     const onBody = host && (host.type === "cart" || host.type === "slider");
-    return onBody || host?.type === "gears"
+    return onBody || host?.type === "gears" || host?.type === "gear"
       ? attach(part.parent!, offset(part, "ox"), offset(part, "oy"))
       : attach(part.parent!, num(0), num(0));
   };
@@ -2275,6 +2352,107 @@ function build(
         }
         break;
       }
+      case "gear": {
+        // all that mesh are put together at the first of them, whose angle ψ is the coordinate. The
+        // rims go equally fast, r₁ψ̇₁ = −r₂ψ̇₂, so every disk's ½(½mr²)ψ̇² is ¼m(r₁ψ̇₁)²
+        const train = trainOf(trains, part.id)!;
+        const { gears } = train;
+        if (gears[0] !== part) break;
+        const held = gears.find((x) => x.carried);
+        const hub =
+          held && placeOf(held, 1 + gears.reduce((s, x) => s + x.props.m, 0));
+        const lead = train.locked
+          ? null
+          : coord(part, "psi", "\\psi", true, "angle");
+        const r1 = P(part, "r");
+        if (lead)
+          T.push(
+            mul(
+              num(fr(1, 4)),
+              add(...gears.map((x) => P(x, "m"))),
+              sq(r1),
+              sq(sym(lead.w))
+            )
+          );
+        for (const x of gears) {
+          const no = number.get(x.id)!;
+          let own: Coord | undefined = x === part && lead ? lead : undefined;
+          let turned = sym(`\\psi_{${no}}`);
+          if (!own) {
+            const way = train.way.get(x.id)!;
+            const gain = lead ? (way * part.props.r) / x.props.r : 0;
+            const ratio = lead
+              ? mul(num(way), r1, sym(`r_{${no}}`, -1))
+              : num(0);
+            P(x, "r");
+            const past = (x.props.a ?? 0) - gain * (part.props.a ?? 0);
+            const at = Math.abs(past) < 1e-9 ? 0 : past;
+            turned = add(
+              lead ? mul(ratio, sym(lead.q)) : num(0),
+              at
+                ? derived(
+                    x,
+                    `\\beta_{${no}}`,
+                    at,
+                    "its angle where the first gear's is 0",
+                    "how the teeth are engaged"
+                  )
+                : num(0)
+            );
+            const g: Geared = {
+              q: `\\psi_{${no}}`,
+              w: `\\dot{\\psi}_{${no}}`,
+              z: `\\ddot{\\psi}_{${no}}`,
+              angle: true,
+              part: x.id,
+              slot: "psi",
+              label: "angle",
+              lead,
+              ratio,
+              law: turned,
+              gain,
+              at,
+              exact: () =>
+                lead
+                  ? DDm.mulN(
+                      DDm.div(
+                        DDm.fromDecimal(part.props.r),
+                        DDm.fromDecimal(x.props.r)
+                      ),
+                      way
+                    )
+                  : [0, 0],
+            };
+            geared.push(g);
+            if (lead) (lead.geared ??= []).push(g);
+            own = g;
+          }
+          const at: [Expr, Expr] = hub
+            ? [
+                add(hub[0], num(x.props.x - held.props.x)),
+                add(hub[1], num(x.props.y - held.props.y)),
+              ]
+            : [num(x.props.x), num(x.props.y)];
+          pos.set(x.id, at);
+          frames.set(x.id, { r: at, angle: [own], carrier: null });
+          if (!lead) continue;
+          if (x.props.k) {
+            V.push(mul(num(half), P(x, "k"), sq(turned)));
+            Vpieces.push({
+              part: x.id,
+              latex: `\\frac{1}{2}\\kappa_{${no}}${own.q}^{2}`,
+            });
+          }
+          if (x.props.b) {
+            Dp.push(mul(num(half), P(x, "b"), sq(rateSum([own]))));
+            Dpieces.push({
+              part: x.id,
+              latex: `\\frac{1}{2}b_{${no}}{${own.w}}^{2}`,
+            });
+          }
+        }
+        break;
+      }
       case "link": {
         const at = (id: string | null | undefined) =>
           coords.find((c) => c.part === id && c.slot === "u");
@@ -2430,7 +2608,7 @@ function build(
               names.add(s);
         for (const c of [...angA, ...angB]) names.add(c.q);
         const deps = coords
-          .map((c, i) => (names.has(c.q) ? i : -1))
+          .map((c, i) => (goesWith(names, c) ? i : -1))
           .filter((i) => i >= 0);
         const na = number.get(part.parent!);
         const nb = number.get(part.other);
@@ -2579,6 +2757,10 @@ function build(
     rank.set(c.z, 3);
     for (const s of [c.q, c.w, c.z]) order.set(s, i);
   });
+  geared.forEach((g, i) => {
+    rank.set(g.q, 1);
+    order.set(g.q, coords.length + i);
+  });
   const printer: Printer = {
     rank: (s) => rank.get(s) ?? 0,
     order: (s) => order.get(s) ?? 99,
@@ -2610,7 +2792,7 @@ function build(
               names.add(s);
         for (const k of [...A.ang, ...B.ang]) names.add(coords[k].q);
         const deps = coords
-          .map((c, k) => (names.has(c.q) ? k : -1))
+          .map((c, k) => (goesWith(names, c) ? k : -1))
           .filter((k) => k >= 0);
         if (!deps.length) continue;
         const na = number.get(a) ?? 0;
@@ -2684,7 +2866,7 @@ function build(
           for (const s of [...Object.keys(t.m), ...Object.keys(t.f)])
             names.add(s);
       b.deps = coords
-        .map((c, k) => (names.has(c.q) ? k : -1))
+        .map((c, k) => (goesWith(names, c) ? k : -1))
         .filter((k) => k >= 0);
     }
     if (magnetic.length)
@@ -2707,7 +2889,7 @@ function build(
         for (const s2 of [...Object.keys(t.m), ...Object.keys(t.f)])
           names.add(s2);
     return coords
-      .map((c, i) => (names.has(c.q) ? i : -1))
+      .map((c, i) => (goesWith(names, c) ? i : -1))
       .filter((i) => i >= 0);
   };
   for (const c of charges) P(c, "q");
@@ -2886,7 +3068,7 @@ function build(
       // its far end goes along as it stretches, and is pushed back by what lands there
       if (spec.long)
         spec.ends = deps.flatMap((j, i): [number, number][] => {
-          const c = dq(spec.long!, coords[j].q).terms[0]?.c;
+          const c = dq(spec.long!, coords[j]).terms[0]?.c;
           return c ? [[i, c[0] / c[1]]] : [];
         });
       // known materials set the bounce, at the speed of each hit, and the grip
@@ -2930,6 +3112,16 @@ function build(
         give +=
           (b.type === "ball" ? 5 / 2 : 2) /
           (b.type === "ball" ? b.props.m : b.props.Mp);
+      }
+      // a gear's rim goes along, and with it all that it is in mesh with: I/r² is ½Σm of the train
+      const train = trainOf(trains, spec.other ?? "");
+      if (train && !train.locked) {
+        const [lead] = train.gears;
+        rolls.push([
+          coords.findIndex((c) => c.part === lead.id && c.slot === "psi"),
+          train.way.get(spec.other!)! * lead.props.r,
+        ]);
+        give += 2 / train.gears.reduce((s, x) => s + x.props.m, 0);
       }
       if (rolls.length) {
         // against a box the speeds are those seen from it, and it turns too
@@ -3096,7 +3288,7 @@ function build(
       const here = pos.get(b.id)!;
       for (const o of parts) {
         const f = frames.get(o.id);
-        if (o.type === "idler" && pos.has(o.id))
+        if ((o.type === "idler" || o.type === "gear") && pos.has(o.id))
           touch(
             b.id,
             less(here, pos.get(o.id)!),
@@ -3480,7 +3672,14 @@ function build(
             mus: 1.25,
             muk: 1,
             reach: pulley && !p.loose ? 1 / p.props.R : 1,
-            minus: own.map((c) => coords.indexOf(c)),
+            ...(own.some((c) => "ratio" in c)
+              ? {
+                  minus: (own as Geared[]).flatMap((c) =>
+                    c.lead ? [coords.indexOf(c.lead)] : []
+                  ),
+                  share: (own as Geared[])[0].gain,
+                }
+              : { minus: own.map((c) => coords.indexOf(c)) }),
           },
           `T_{c${kp}}\\left|${[coords[i], ...own].map((c) => c.w).join("-")}\\right|`
         );
@@ -3539,7 +3738,7 @@ function build(
   const forceLatex = coords.map((c) => forces.get(c.q)?.latex ?? "0");
   const p = coords.map((c) => d(Le, c.w));
   const EL = coords.map((c, i) =>
-    add(dt(p[i], coords), neg(d(Le, c.q)), d(De, c.w))
+    add(dt(p[i], coords), neg(dq(Le, c)), d(De, c.w))
   );
   const opaqueLatex = coords.map((c, i) =>
     opaque
@@ -3561,7 +3760,7 @@ function build(
   const Hmatches = sub(H, add(Te, Ve)).isZero();
   const cyclic = coords
     .map((c, i) =>
-      d(Le, c.q).isZero() &&
+      dq(Le, c).isZero() &&
       d(De, c.w).isZero() &&
       force[i].isZero() &&
       !opaqueLatex[i].length
@@ -3573,7 +3772,7 @@ function build(
   for (const [id, f] of frames)
     frameAngle.set(
       id,
-      f.angle.map((c) => coords.indexOf(c))
+      f.angle.map((c) => coords.indexOf(c)).filter((i) => i >= 0)
     );
 
   return {
@@ -3604,6 +3803,7 @@ function build(
     cyclic,
     pos,
     frameAngle,
+    geared,
     drives,
     locked,
     contacts,

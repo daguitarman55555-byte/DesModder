@@ -106,6 +106,9 @@ function fastest(P: Program, qs: Float64Array, ws: Float64Array) {
   }
   return Math.exp(log);
 }
+/** what the other side of a hinge turns by, before its velocity */
+const byGear = (s: DrySpec) =>
+  s.share === undefined ? "" : `\\left(${number(s.share)}\\right)\\cdot `;
 /** an expression as a number, with `at` for the letters in it */
 const valueOf = (e: Expr, at: ReadonlyMap<string, number>) =>
   e.terms.reduce((sum, t) => {
@@ -164,7 +167,8 @@ export function desmosRows({
     ];
   };
   for (const p of S.params) names.set(p.key, fresh(...parse(p.key)));
-  for (const c of S.coords) names.set(c.q, fresh(...parse(c.q)));
+  for (const c of [...S.coords, ...S.geared])
+    names.set(c.q, fresh(...parse(c.q)));
   S.coords.forEach((c) => {
     const [a, b] = parse(c.q);
     const below = `${a.replace("\\", "")}${b}`;
@@ -194,6 +198,8 @@ export function desmosRows({
     work.push(`${s}=${text}`);
     return s;
   };
+  // the angles of the gears that others turn
+  for (const g of S.geared) work.push(`${names.get(g.q)}=${say(g.law)}`);
   const A = S.M.map((r, i) =>
     r.map((e, j) =>
       j < i || e.isZero() ? null : row("A", `${i + 1}k${j + 1}`, say(e))
@@ -261,6 +267,7 @@ export function desmosRows({
       [c.w, ws[i]],
     ]),
   ]);
+  for (const g of S.geared) known.set(g.q, valueOf(g.law, known));
   /** an expression as a number, now */
   const worth = (x: Expr) => valueOf(x, known);
   /** what a unit push along two surfaces does to every velocity, now */
@@ -270,7 +277,7 @@ export function desmosRows({
     const a = S.coords.map(() => 0);
     smooth.dyn(Float64Array.from(qs), Float64Array.from(ws), M, r);
     a[s.i] = s.reach;
-    for (const j of s.minus) a[j] -= s.reach;
+    for (const j of s.minus) a[j] -= s.reach * (s.share ?? 1);
     for (const i of S.locked)
       for (let j = 0; j < n; j++) M[i * n + j] = M[j * n + i] = +(i === j);
     return solve(
@@ -286,7 +293,7 @@ export function desmosRows({
   const turns = S.M.some((r) =>
     r.some((x) =>
       x.terms.some((t) =>
-        [t.m, t.f].some((o) => S.coords.some((c) => c.q in o))
+        [t.m, t.f].some((o) => [...S.coords, ...S.geared].some((c) => c.q in o))
       )
     )
   );
@@ -294,13 +301,13 @@ export function desmosRows({
     const no = `${s.i + 1}`;
     /** how fast one surface moves on the other, from what the coordinates do */
     const along = (of: (i: number) => string) =>
-      `\\left(${of(s.i)}${s.minus.map((j) => `-${of(j)}`).join("")}\\right)${s.reach === 1 ? "" : `\\cdot ${number(s.reach)}`}`;
+      `\\left(${of(s.i)}${s.minus.map((j) => `-${byGear(s)}${of(j)}`).join("")}\\right)${s.reach === 1 ? "" : `\\cdot ${number(s.reach)}`}`;
     // what a unit push along the surfaces does to every velocity: M⁻¹ of that push
     const e = S.coords.map((_, i) =>
       i === s.i
         ? row("E", `${no}k${i + 1}`, number(s.reach))
         : s.minus.includes(i)
-          ? row("E", `${no}k${i + 1}`, `-${number(s.reach)}`)
+          ? row("E", `${no}k${i + 1}`, `-${byGear(s)}${number(s.reach)}`)
           : null
     );
     for (let k = 0; k < n; k++)
@@ -435,11 +442,15 @@ export function desmosRows({
   /** the joint of what hangs beside the middle of a body: that place turns with the body */
   const mount = (p: Part) => {
     const { ox = 0, oy = 0 } = p.props;
+    const gear = S.geared.find((g) => g.part === p.parent);
     const turn = S.frameAngle.get(p.parent ?? "");
     const at = where.get(p.parent ?? "") ?? spot(p.parent ?? "");
     if (!turn || !at || !(ox || oy)) return undefined;
-    if (!turn.length) return `${at}+\\left(${number(ox)},${number(oy)}\\right)`;
-    const a = turn.map((i) => named(S.coords[i].q)).join("+");
+    if (!turn.length && !gear)
+      return `${at}+\\left(${number(ox)},${number(oy)}\\right)`;
+    const a = gear
+      ? named(gear.q)
+      : turn.map((i) => named(S.coords[i].q)).join("+");
     return `${at}+${number(ox)}\\left(\\cos\\left(${a}\\right),\\sin\\left(${a}\\right)\\right)+${number(oy)}\\left(-\\sin\\left(${a}\\right),\\cos\\left(${a}\\right)\\right)`;
   };
   for (const p of parts) {
@@ -463,6 +474,17 @@ export function desmosRows({
           `\\operatorname{polygon}\\left(${name}${side}\\left(${number(R)},0\\right),${block}\\right)`
         );
       }
+      continue;
+    }
+    if (p.type === "gear") {
+      // its rim, and a spoke, so that it is seen to turn
+      const { r } = p.props;
+      const turned = S.geared.find((g) => g.part === p.id);
+      const psi = named(turned?.q ?? S.coords[S.frameAngle.get(p.id)![0]].q);
+      draw.push(
+        ring(name, r),
+        `\\operatorname{polygon}\\left(${name},${name}+${number(r)}\\left(\\cos\\left(${psi}\\right),\\sin\\left(${psi}\\right)\\right)\\right)`
+      );
       continue;
     }
     if (p.type === "gears") {

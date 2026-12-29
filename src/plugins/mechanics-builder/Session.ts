@@ -9,6 +9,7 @@ import {
   addPart,
   canCarry,
   canTie,
+  defaultsOf,
   emptyMachine,
   isBob,
   isBody,
@@ -19,8 +20,9 @@ import {
   type Point,
   type ShelfType,
 } from "./model";
+import { KINDS, type Kind } from "./kinds";
 import { Overlay } from "./Overlay";
-import { Simulation } from "./Simulation";
+import { LOCKED, Simulation } from "./Simulation";
 import { sendToGraph } from "./toGraph";
 
 const TRAIL = 400;
@@ -50,7 +52,7 @@ const ASKS: Record<ShelfType, string> = {
   idler:
     "Click a pivot, a cart or a block, or an empty place, for the guide pulley.",
   rope: "Click where the rope starts: a pivot, a bob, a ball, a cart, a block or an empty place.",
-  gears: "Click where the pair of gears goes.",
+  gear: "Click where the gear goes. Close to another gear it goes against it, and they mesh.",
   ground: "Click how high the ground is.",
 };
 const NEXT_STOP =
@@ -64,6 +66,11 @@ interface From {
   /** a place on the face of a gear, in its own frame */
   on?: Point;
 }
+/** whether a key goes into a field or a row of the graph, and is not for the machine */
+const isTyping = (target: EventTarget | null) =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable || target.matches("input, textarea, select"));
+
 /** a stop of the rope that is being laid, and where it is on the page */
 type Laid = RopeStop & { at: Point };
 
@@ -72,7 +79,8 @@ export class Session {
   playing = false;
   chosen: string | null = null;
   angles = true;
-  tool: ShelfType | null = null;
+  /** the kind of part in hand */
+  kind: Kind | null = null;
   /** what to tell, below the shelf */
   told = "";
   private from: From | null = null;
@@ -121,6 +129,10 @@ export class Session {
     this.show();
   }
 
+  /** the type of the part in hand */
+  get tool(): ShelfType | null {
+    return this.kind?.type ?? null;
+  }
   get machine(): Machine {
     return this.sim.machine;
   }
@@ -227,7 +239,7 @@ export class Session {
     this.sim.letGo();
     this.sim = new Simulation(machine);
     this.chosen = this.from = this.dragging = null;
-    this.tool = null;
+    this.kind = null;
     this.laid = [];
     this.told = "";
     this.trails.clear();
@@ -259,9 +271,16 @@ export class Session {
     const p = this.sim.part(id);
     if (!p || !Number.isFinite(value) || p.props[key] === value) return;
     this.snapshot();
-    this.sim.change(() => {
-      p.props[key] = value;
-    });
+    this.told = "";
+    if (p.type === "gear" && key === "r") {
+      if (!this.sim.resizeGear(p, value)) {
+        this.undos.pop();
+        this.told = "There is no room for a gear of that size here.";
+      }
+    } else
+      this.sim.change(() => {
+        p.props[key] = value;
+      });
     this.fit();
     this.changed(true);
   }
@@ -291,6 +310,8 @@ export class Session {
     const id = this.chosen;
     if (id === null) return;
     this.snapshot();
+    this.dragging = null;
+    this.told = "";
     this.sim.letGo();
     this.sim.change(() => {
       for (const gone of removePart(this.machine, id)) this.trails.delete(gone);
@@ -313,6 +334,8 @@ export class Session {
   }
   private changed(shape: boolean, save = true) {
     if (this.sim.stuck !== undefined) this.told = this.sim.stuck;
+    else if (!this.told && this.chosen && this.sim.isLocked(this.chosen))
+      this.told = LOCKED;
     this.overlay.request();
     this.listener?.(shape);
     if (!save) return;
@@ -325,17 +348,35 @@ export class Session {
   }
 
   // ---------------------------------------------------------------- the shelf
-  take(tool: ShelfType | null) {
+  /** a kind of part to place, or its first kind where only the type is told; again, or null: none */
+  take(what: Kind | ShelfType | null) {
+    const kind = typeof what === "string" ? KINDS[what][0] : what;
     // what was begun and led to nothing is nothing to undo
     if (this.from !== null || this.laid.length > 0) this.dropSame();
-    this.tool = this.tool === tool ? null : tool;
+    this.kind = this.kind === kind ? null : kind;
     this.from = null;
     this.laid = [];
     this.pointer = undefined;
     this.told = this.tool ? ASKS[this.tool] : "";
     this.changed(true, false);
   }
+  /** the key that took the last part away is still down */
+  private erased = false;
   private readonly onKey = (e: KeyboardEvent) => {
+    if (e.key === "Backspace" || e.key === "Delete") {
+      if (!e.repeat) this.erased = false;
+      const erase = !e.repeat && this.chosen !== null && !this.tool;
+      if (e.ctrlKey || e.altKey || e.metaKey || isTyping(e.target)) return;
+      if (erase) {
+        this.remove();
+        this.erased = true;
+      }
+      // held down, it is not to go on to the rows of the graph
+      if (!this.erased) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
     if (!this.tool) return;
     const typing =
       e.target instanceof HTMLInputElement &&
@@ -372,12 +413,10 @@ export class Session {
       return on.slot
         ? { part: p, slot: on.slot }
         : "Hang it from one of the pulley's blocks.";
-    if (p.type === "gears") {
+    if (p.type === "gear") {
       const [x, y] = this.sim.toLocal(p.id, at);
       const far = Math.hypot(x, y);
-      if (far > p.props.r2)
-        return "Hang it on the second gear, the one that is driven.";
-      const k = Math.min(1, (0.9 * p.props.r2) / Math.max(far, 1e-9));
+      const k = Math.min(1, (0.9 * p.props.r) / Math.max(far, 1e-9));
       return { part: p, on: [round(x * k), round(y * k)] };
     }
     if (p.type === "idler") {
@@ -403,6 +442,7 @@ export class Session {
     const y = round(at[1]);
     const found = hit(this.sim, this.view, at);
     const on = found?.part;
+    const own = this.kind?.props;
     let made: Part | undefined;
     if (tool === "rope") {
       this.layRope(found, at);
@@ -423,7 +463,7 @@ export class Session {
       }
       const { part: host, slot, on: face } = this.from;
       const [ox, oy] = face ?? [0, 0];
-      const riding = isBody(host) || host.type === "gears";
+      const riding = isBody(host) || host.type === "gear";
       const [ax, ay] = this.fromPlace(this.from);
       const l = round(Math.max(0.1, Math.hypot(x - ax, y - ay)));
       const th = Math.atan2(x - ax, ay - y);
@@ -432,6 +472,7 @@ export class Session {
         {
           parent: slot ? `${host.id}:${slot}` : host.id,
           props: {
+            ...own,
             ...(tool === "rod" ? { l } : { l0: l }),
             ...(riding && { ox, oy }),
           },
@@ -462,7 +503,7 @@ export class Session {
         parent: first.id,
         other: cart ? cart.id : null,
         props: {
-          k: 15,
+          ...own,
           s: round(Math.max(0.1, cart ? Math.abs(d - ax) : gap + half)),
           ...(!cart && { d, side: d > ax ? 1 : 0 }),
         },
@@ -474,41 +515,44 @@ export class Session {
         return;
       }
       this.snapshot();
-      made = this.add("slider", { parent: on.id }, { u: 0 });
+      made = this.add("slider", { parent: on.id, props: own }, { u: 0 });
     } else if (tool === "idler") {
       this.snapshot();
       if (on && isBody(on)) {
         const [ox, oy] = this.sim.toLocal(on.id, at);
         made = this.add("idler", {
           parent: on.id,
-          props: { ox: round(ox), oy: round(oy) },
+          props: { ...own, ox: round(ox), oy: round(oy) },
         });
       } else {
         const pivot =
           on?.type === "anchor" ? on : this.add("anchor", { props: { x, y } });
-        made = this.add("idler", { parent: pivot.id });
+        made = this.add("idler", { parent: pivot.id, props: own });
       }
     } else if (tool === "pulley") {
       this.snapshot();
       // its blocks need something to land on
       if (!this.machine.parts.some((p) => p.type === "ground"))
         this.add("ground", { props: { y: y > 2.4 ? 0 : round(y - 2.6) } });
-      made = this.add("pulley", { props: { x, y } }, { s: 0 });
-    } else if (tool === "gears") {
+      made = this.add("pulley", { props: { ...own, x, y } }, { s: 0 });
+    } else if (tool === "gear") {
+      const free = this.sim.seat(own?.r ?? defaultsOf(tool).r, [x, y]);
+      if (!free) {
+        this.say("There is no room for the gear there. Click another place.");
+        return;
+      }
       this.snapshot();
-      made = this.add("gears", { props: { y } }, { psi: 0 });
-      const gears = made;
-      // the click is the middle of the pair
-      this.sim.change(() => {
-        gears.props.x = round(x - (gears.props.r1 + gears.props.r2) / 2);
-      });
+      made = this.add(tool, { props: { ...own, x: free[0], y: free[1] } });
+    } else if (tool === "cart" && own?.fixed) {
+      this.snapshot();
+      made = this.add(tool, { props: { ...own, fx: x, fy: y } });
     } else {
       this.snapshot();
       if (tool === "cart") {
         // near the ground it stands on it
         const floor = this.machine.parts.find((p) => p.type === "ground")?.props
           .y;
-        made = this.add("cart", { props: { y } }, { x });
+        made = this.add("cart", { props: { ...own, y } }, { x });
         const up = floor === undefined ? Infinity : trackOf(made) - floor;
         if (Math.abs(up) < 0.8) {
           const cart = made;
@@ -517,16 +561,18 @@ export class Session {
           });
         }
       } else if (tool === "ball")
-        made = this.add("ball", {}, { x, y, turn: 0 });
+        made = this.add("ball", { props: own }, { x, y, turn: 0 });
       else
-        made = this.add(tool, { props: tool === "anchor" ? { x, y } : { y } });
+        made = this.add(tool, {
+          props: { ...own, ...(tool === "anchor" ? { x, y } : { y }) },
+        });
     }
     this.finish(made);
   }
   private finish(made: Part) {
     this.from = null;
     this.laid = [];
-    this.tool = null;
+    this.kind = null;
     this.told = "";
     this.chosen = made.id;
     this.fit();
@@ -541,8 +587,8 @@ export class Session {
     if (p.type === "pulley")
       return "This pulley has a rope of its own. For a rope that you lay, use guide pulleys.";
     if (!canTie(p))
-      return p.type === "gears"
-        ? "A rope cannot be tied to gears."
+      return p.type === "gear"
+        ? "A rope cannot be tied to a gear yet."
         : "Tie it to a pivot, a bob, a ball, a cart or a block.";
     const c = this.place(p);
     if (isBody(p)) {
@@ -602,7 +648,10 @@ export class Session {
       return { id: stop.id, s: left ? -1 : 1 };
     });
     // far too long until it is measured: so it pulls at nothing
-    const rope = this.add("rope", { path, props: { L0: 1e4 } });
+    const rope = this.add("rope", {
+      path,
+      props: { ...this.kind?.props, L0: 1e4 },
+    });
     const length = () => this.sim.ropes().get(rope.id)?.length ?? NaN;
     const end = laid[laid.length - 1];
     if (disk(end)) {
@@ -651,6 +700,11 @@ export class Session {
     const found = hit(this.sim, this.view, at);
     this.choose(found?.part.id ?? null);
     if (!found) return false;
+    // the keys are for the part from here on, and not for the row of the graph that had them
+    if (isTyping(document.activeElement))
+      (document.activeElement as HTMLElement).blur();
+    // a row that stays chosen would be deleted by a second Backspace
+    this.host.calc.controller.dispatch({ type: "set-none-selected" });
     const { part: p, slot } = found;
     const r = this.sim.handle(p.id, slot) ?? at;
     this.grabbed = [r[0] - at[0], r[1] - at[1]];

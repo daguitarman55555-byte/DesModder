@@ -25,7 +25,7 @@
 import {
   Expr,
   System,
-  d as dExpr,
+  dq,
   add as addExpr,
   sub as subExpr,
   mul as mulExpr,
@@ -379,21 +379,31 @@ function layout(sys: System, exprs: Expr[]) {
     if (v === undefined) throw new Error(`unbound symbol ${s}`);
     return v;
   };
+  const geared = new Map(sys.geared.map((g) => [g.q, g]));
   const harmonics: {
     kind: "c" | "s";
-    combo: [number, number][];
+    /** which coordinate, how many times, and the ratio of the gears between, exactly */
+    combo: [number, number, DD?][];
+    /** how far on it is where they are all 0 */
+    past: number;
     key: string;
   }[] = [];
   const hIndex = new Map<string, number>();
   const harm = (k: "c" | "s", f: Record<string, number>) => {
+    let past = 0;
     const combo = Object.keys(f)
-      .map((s) => [at(s), f[s]] as [number, number])
+      .flatMap((s): [number, number, DD?][] => {
+        const g = geared.get(s);
+        if (!g) return [[at(s), f[s]]];
+        past += f[s] * g.at;
+        return g.lead ? [[at(g.lead.q), f[s] * g.gain, g.exact()]] : [];
+      })
       .sort((a, b) => a[0] - b[0]);
-    const key = `${k}:${combo.map((x) => x.join("*")).join("+")}`;
+    const key = `${k}:${combo.map(([i, x]) => `${i}*${x}`).join("+")}+${past}`;
     let i = hIndex.get(key);
     if (i === undefined) {
       i = harmonics.length;
-      harmonics.push({ kind: k, combo, key });
+      harmonics.push({ kind: k, combo, past, key });
       hIndex.set(key, i);
     }
     return i;
@@ -449,6 +459,7 @@ function compileMany(
     (h, i) =>
       `const h${i}=Math.${h.kind === "c" ? "cos" : "sin"}(${h.combo
         .map(([s, k]) => (k === 1 ? name(s) : `${k}*${name(s)}`))
+        .concat(h.past || !h.combo.length ? [String(h.past)] : [])
         .join("+")});`
   );
   const sums = lists.map((l) => source(l, name));
@@ -504,8 +515,14 @@ function ddMany(sys: System, exprs: Expr[], pdd: DD[]) {
     const val = (i: number): DD =>
       i < n ? q[i] : i < 2 * n ? w[i - n] : i < 3 * n ? D.ZERO : pdd[i - 3 * n];
     const hv = harmonics.map((h) => {
-      let arg: DD = D.ZERO;
-      for (const [s, k] of h.combo) arg = D.add(arg, D.mulN(val(s), k));
+      let arg: DD = h.past ? D.fromDecimal(h.past) : D.ZERO;
+      for (const [s, k, ratio] of h.combo)
+        arg = D.add(
+          arg,
+          ratio
+            ? D.mul(D.mulN(val(s), Math.round(k / ratio[0])), ratio)
+            : D.mulN(val(s), k)
+        );
       const [s, c] = D.sincos(arg);
       return h.kind === "c" ? c : s;
     });
@@ -541,8 +558,8 @@ export function program(sys: System): Program {
           dx,
           dy,
           ...o.deps.flatMap((i) => [
-            dExpr(dx, sys.coords[i].q),
-            dExpr(dy, sys.coords[i].q),
+            dq(dx, sys.coords[i]),
+            dq(dy, sys.coords[i]),
           ]),
         ],
         k: (o.kind === "coulomb" ? KE : 1e-7) * o.mu[0] * o.mu[1],
@@ -649,7 +666,7 @@ export function program(sys: System): Program {
   const { edges } = sys;
   const edgeExprs = edges.flatMap((e) => [
     ...e.r,
-    ...e.deps.flatMap((i) => e.r.map((x) => dExpr(x, sys.coords[i].q))),
+    ...e.deps.flatMap((i) => e.r.map((x) => dq(x, sys.coords[i]))),
   ]);
   const edgeFn = compileMany(sys, edgeExprs, "q,w,p,out", (i) => `out[${i}]`);
   const edgeOut = new Float64Array(edgeExprs.length || 1);
@@ -744,10 +761,7 @@ export function program(sys: System): Program {
   const body = sys.magnetic;
   const bodyExprs = body.flatMap((b) => {
     const e = sys.pos.get(b.id)!;
-    return [
-      ...e,
-      ...b.deps.flatMap((i) => e.map((x) => dExpr(x, sys.coords[i].q))),
-    ];
+    return [...e, ...b.deps.flatMap((i) => e.map((x) => dq(x, sys.coords[i])))];
   });
   const bodyFn = compileMany(sys, bodyExprs, "q,w,p,out", (i) => `out[${i}]`);
   const bodyOut = new Float64Array(bodyExprs.length || 1);
@@ -922,10 +936,7 @@ export function program(sys: System): Program {
       const exprs: Expr[] = R.nodes.flatMap((nd) => [nd.x, nd.y]);
       for (const i of o.deps)
         for (const nd of R.nodes)
-          exprs.push(
-            dExpr(nd.x, sys.coords[i].q),
-            dExpr(nd.y, sys.coords[i].q)
-          );
+          exprs.push(dq(nd.x, sys.coords[i]), dq(nd.y, sys.coords[i]));
       return { o, R, exprs };
     });
   const ropeExprs = ropeList.flatMap((r) => r.exprs);
@@ -1038,8 +1049,8 @@ export function program(sys: System): Program {
     s.dx,
     s.dy,
     ...s.deps.flatMap((i) => [
-      dExpr(s.dx, sys.coords[i].q),
-      dExpr(s.dy, sys.coords[i].q),
+      dq(s.dx, sys.coords[i]),
+      dq(s.dy, sys.coords[i]),
     ]),
   ];
   // Of many bodies nearly every pair is far apart. How far is worked out for all of them at once;
@@ -1341,10 +1352,7 @@ export function program(sys: System): Program {
       s.load ? Array.from({ length: n + 1 }, (_, j) => vals[loadAt[k] + j]) : []
     );
   const airExprs = sys.air.flatMap((s) =>
-    s.deps.flatMap((i) => [
-      dExpr(s.dx, sys.coords[i].q),
-      dExpr(s.dy, sys.coords[i].q),
-    ])
+    s.deps.flatMap((i) => [dq(s.dx, sys.coords[i]), dq(s.dy, sys.coords[i])])
   );
   const airFn = compileMany(sys, airExprs, "q,w,p,out", (i) => `out[${i}]`);
   const airOut = new Float64Array(airExprs.length || 1);
@@ -1554,12 +1562,12 @@ export function program(sys: System): Program {
         .filter(
           (i) =>
             !sys.locked.includes(i) &&
-            at.some((x) => dExpr(x, sys.coords[i].q).terms.length)
+            at.some((x) => dq(x, sys.coords[i]).terms.length)
         );
       if (!deps.length) continue;
       const exprs = [
         ...at,
-        ...deps.flatMap((i) => at.map((x) => dExpr(x, sys.coords[i].q))),
+        ...deps.flatMap((i) => at.map((x) => dq(x, sys.coords[i]))),
       ];
       const h: Hand = {
         on,
@@ -1668,7 +1676,7 @@ export function program(sys: System): Program {
   const ways = dry.map((s) => {
     const a = new Float64Array(n); // −a, as solveFor takes the negative
     a[s.i] -= s.reach;
-    for (const j of s.minus) a[j] += s.reach;
+    for (const j of s.minus) a[j] += s.reach * (s.share ?? 1);
     for (const i of sys.locked) a[i] = 0;
     return a;
   });
@@ -2091,7 +2099,10 @@ export function program(sys: System): Program {
       }
       mode[k] = 0;
       const s = dry[k];
-      w[s.i] = s.minus.reduce((v, j) => D.add(v, w[j]), D.ZERO);
+      w[s.i] = s.minus.reduce(
+        (v, j) => D.add(v, D.mul(D.fromDecimal(s.share ?? 1), w[j])),
+        D.ZERO
+      );
     },
   };
   const touchD = (q: DD[], w: DD[] | null, g: DD[] | null) => {
@@ -2164,7 +2175,7 @@ export function program(sys: System): Program {
     if (!jacFn)
       jacFn = ddMany(
         sys,
-        sys.rest.flatMap((r) => sys.coords.map((c) => dExpr(r, c.q))),
+        sys.rest.flatMap((r) => sys.coords.map((c) => dq(r, c))),
         pdd
       );
     const W = q.map(() => D.ZERO);

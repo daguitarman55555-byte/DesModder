@@ -140,27 +140,18 @@ export const PRESETS: { name: string; make: () => Machine }[] = [
     name: "Gear train driving a pendulum",
     view: [-3.2, 3.2, -0.4, 4.4],
     build: (m: Machine) => {
-      const gears = addPart(
+      // the driven one comes first: its angle is then the coordinate
+      const big = addPart(
         m,
-        "gears",
-        {
-          props: {
-            x: -1.3,
-            y: 2.6,
-            r1: 0.45,
-            r2: 0.9,
-            m1: 0.8,
-            m2: 2,
-            k: 4,
-            b: 0.05,
-          },
-        },
+        "gear",
+        { props: { x: 0.05, y: 2.6, r: 0.9, m: 2, k: 4, b: 0.05 } },
         { psi: 0.4 }
       );
+      addPart(m, "gear", { props: { x: -1.3, y: 2.6, r: 0.45, m: 0.8 } });
       addPart(
         m,
         "rod",
-        { parent: gears.id, props: { l: 1.3, m: 0.8, ox: 0.6, oy: 0 } },
+        { parent: big.id, props: { l: 1.3, m: 0.8, ox: 0.6, oy: 0 } },
         { th: -0.3 }
       );
     },

@@ -1,4 +1,5 @@
-import { beyondDesmos, desmosRows } from "../../mechanics";
+import { beyondDesmos, derive, desmosRows, program } from "../../mechanics";
+import { KINDS, sample } from "./kinds";
 import { addPart, emptyMachine, readMachine, removePart } from "./model";
 import { PRESETS } from "./presets";
 import { Simulation } from "./Simulation";
@@ -111,16 +112,101 @@ describe("pulleys, ropes and gears against those derived by hand", () => {
     expect(right).toBeCloseTo(m2 * (G + a), 6);
   });
 
-  test("a pair of gears on a torsion spring", () => {
+  test("two gears in mesh, one on a torsion spring", () => {
     const [r1, r2, m1, m2, k, b] = [0.45, 0.9, 0.8, 2, 4, 0.3];
     const [psi, u] = [0.7, -1.1];
     const sim = simulate((m) => {
-      const p = addPart(m, "gears", { props: { r1, r2, m1, m2, k, b } });
+      const p = addPart(m, "gear", { props: { r: r2, m: m2, k, b } });
+      addPart(m, "gear", { props: { x: r1 + r2, r: r1, m: m1 } });
       m.start[`${p.id}:psi`] = { q: psi, w: u };
     });
     // the small gear's ½m₁r₁² counts (r₂/r₁)² times
     const inertia = 0.5 * m2 * r2 ** 2 + 0.5 * m1 * r1 ** 2 * (r2 / r1) ** 2;
+    expect(accelerations(sim)).toHaveLength(1);
     expect(accelerations(sim)[0]).toBeCloseTo((-k * psi - b * u) / inertia, 10);
+    expect(sim.gearOf("p2").speed).toBeCloseTo((-u * r2) / r1, 12);
+  });
+
+  /** a rod with a dry hinge on each of three gears in a row. `first`: whose angle is the coordinate */
+  const train = (first: number, turned = 0) =>
+    simulate((m) => {
+      const [r, x] = [
+        [0.45, 0.9, 0.3],
+        [0, 1.35, 2.55],
+      ];
+      const ways = r.map((v, i) => ((i % 2 ? -1 : 1) * r[0]) / v);
+      const order = [first, ...[0, 1, 2].filter((i) => i !== first)];
+      const ids: string[] = [];
+      for (const i of order) {
+        const a = ways[i] * 0.4 + (i === 2 ? turned : 0);
+        const p = addPart(m, "gear", {
+          props: { r: r[i], x: x[i], y: 0, m: 1 + i, k: i === 2 ? 3 : 0, a },
+        });
+        m.start[`${p.id}:psi`] = { q: a, w: ways[i] * 1.5 };
+        ids[i] = p.id;
+      }
+      for (const i of [0, 1, 2]) {
+        const p = addPart(m, "rod", {
+          parent: ids[i],
+          props: { l: 0.7, m: 0.5, ox: 0.2, oy: 0.1, b: 0.02, Tc: 0.05 },
+        });
+        m.start[`${p.id}:th`] = { q: 0.3 * i, w: 0.4 };
+      }
+    });
+  test("a train moves the same whichever gear its equations are written for", () => {
+    for (const turned of [0, 0.7]) {
+      const sims = [0, 1, 2].map((i) => train(i, turned));
+      const at = (sim: Simulation) =>
+        sim.machine.parts
+          .filter((p) => p.type === "rod")
+          .flatMap((p) => sim.posOf(p.id)!);
+      sims.forEach((sim) => run(sim, 1.5));
+      const [a, b, c] = sims.map(at);
+      a.forEach((x, i) => {
+        expect(b[i]).toBeCloseTo(x, 7);
+        expect(c[i]).toBeCloseTo(x, 7);
+      });
+      for (const sim of sims) expect(Math.abs(sim.balance)).toBeLessThan(1e-6);
+    }
+  });
+  test("a gear in mesh is what the driven one of the old pair was", () => {
+    const rod = { l: 1.3, m: 0.8, ox: 0.6, oy: 0.1 };
+    const z = new Float64Array(2);
+    // here the small gear leads, and the rod hangs from the one that it turns
+    const sim = simulate((m) => {
+      const a = addPart(m, "gear", { props: { x: 0, y: 0, r: 0.8, m: 1 } });
+      const b = addPart(m, "gear", {
+        props: { x: 1.3, y: 0, r: 0.5, m: 2, k: 6, b: 0.1 },
+      });
+      m.start[`${a.id}:psi`] = { q: 0.35, w: 1 };
+      m.start[`${b.id}:psi`] = { q: -0.56, w: -1.6 };
+      const p = addPart(m, "rod", { parent: b.id, props: rod });
+      m.start[`${p.id}:th`] = { q: 0.9, w: 2 };
+    });
+    const was = derive(
+      [
+        {
+          id: "p1",
+          type: "gears",
+          props: { x: 0, y: 0, r1: 0.8, r2: 0.5, m1: 1, m2: 2, k: 6, b: 0.1 },
+        },
+        {
+          id: "p2",
+          type: "rod",
+          parent: "p1",
+          props: { mr: 0, b: 0, R: 0, ...rod },
+        },
+      ],
+      G
+    );
+    program(was).accel(
+      Float64Array.of(-0.56, 0.9),
+      Float64Array.of(-1.6, 2),
+      z
+    );
+    const [psi, th] = accelerations(sim);
+    expect(-1.6 * psi).toBeCloseTo(z[0], 9);
+    expect(th).toBeCloseTo(z[1], 9);
   });
 
   /** two balls on one rope over a guide pulley, straight down on both sides */
@@ -397,32 +483,178 @@ describe("in motion", () => {
     }
   });
 
-  test("a gear is turned by its rim, and the small one turns the other way", () => {
-    const sim = simulate((m) => {
-      addPart(m, "gears", { props: { r1: 0.5, r2: 1, k: 0 } }, { psi: 0 });
+  const twoGears = (more = {}) =>
+    simulate((m) => {
+      addPart(m, "gear", { props: { x: 1.5, y: 0, r: 1 } });
+      addPart(m, "gear", { props: { x: 0, y: 0, r: 0.5, ...more } });
     });
-    const [p] = sim.machine.parts;
-    const [x, y] = sim.posOf(p.id)!;
+  test("a gear is turned by its rim, and the other one turns the other way", () => {
+    const sim = twoGears();
     const at = (cx: number, a: number): [number, number] => [
       cx + 0.4 * Math.cos(a),
-      y + 0.4 * Math.sin(a),
+      0.4 * Math.sin(a),
     ];
+    const angles = () => ["p1", "p2"].map((id) => sim.gearOf(id).angle);
     // at rest it follows at once, past a whole turn as well
-    sim.take(p.id, at(x, 0), "rim2");
-    for (let a = 0.1; a < 7.05; a += 0.1) sim.put(p.id, at(x, a), "rim2");
-    expect(sim.q[0]).toBeCloseTo(7, 6);
-    sim.take(p.id, at(0, 0), "rim1");
-    for (let a = 0.1; a < 2.05; a += 0.1) sim.put(p.id, at(0, a), "rim1");
-    expect(sim.q[0]).toBeCloseTo(6, 6);
+    sim.take("p1", at(1.5, 0), "rim");
+    for (let a = 0.1; a < 7.05; a += 0.1) sim.put("p1", at(1.5, a), "rim");
+    expect(angles()[0]).toBeCloseTo(7, 6);
+    expect(angles()[1]).toBeCloseTo(-14, 6);
+    sim.take("p2", at(0, 0), "rim");
+    for (let a = 0.1; a < 2.05; a += 0.1) sim.put("p2", at(0, a), "rim");
+    expect(angles()[0]).toBeCloseTo(6, 6);
     // in motion it is pulled round
-    sim.grab(p.id, at(x, 0), "rim2");
+    sim.grab("p2", at(0, 0), "rim");
     for (let a = 0; a < 1.005; a += 0.01) {
-      sim.pull(at(x, a));
+      sim.pull(at(0, a));
       sim.advance(1 / 60);
     }
     run(sim, 0.5);
-    expect(sim.q[0]).toBeCloseTo(7, 2);
+    expect(angles()[1]).toBeCloseTo(-11, 2);
     sim.letGo();
+  });
+
+  test("a gear goes against the rim of another, and apart again as it was turned", () => {
+    const sim = twoGears({ k: 2 });
+    sim.settle();
+    expect(sim.sys.coords).toHaveLength(1);
+    sim.put("p2", [-1, 0]);
+    expect(sim.sys.coords).toHaveLength(2);
+    sim.take("p1", [2, 0], "rim");
+    sim.put("p1", [1.5, 0.5], "rim");
+    // near it: against it. Its spring stays as it is wound, and the teeth hold from there on
+    sim.put("p2", [0.05, 0.02]);
+    expect(sim.sys.coords).toHaveLength(1);
+    const { x, y } = sim.part("p2")!.props;
+    expect(Math.hypot(x - 1.5, y)).toBeCloseTo(1.5, 9);
+    expect(sim.gearOf("p1").angle).toBeCloseTo(Math.PI / 2, 9);
+    expect(sim.gearOf("p2").angle).toBeCloseTo(0, 9);
+    // right on top of it, it still stands beside it
+    sim.put("p2", [1.4, 0.2]);
+    const on = sim.part("p2")!.props;
+    expect(Math.hypot(on.x - 1.5, on.y)).toBeCloseTo(1.5, 9);
+    expect(sim.put("p2", [-1, -1])).toBeUndefined();
+    expect(sim.gearOf("p1").angle).toBeCloseTo(Math.PI / 2, 9);
+  });
+
+  test("three in a ring lock, and four turn", () => {
+    const ring = (n: number) =>
+      simulate((m) => {
+        const far = 0.5 / Math.sin(Math.PI / n);
+        for (let i = 0; i < n; i++)
+          addPart(m, "gear", {
+            props: {
+              x: far * Math.cos((2 * Math.PI * i) / n),
+              y: far * Math.sin((2 * Math.PI * i) / n),
+              r: 0.5,
+              a: 0.2,
+            },
+          });
+      });
+    const [three, four] = [ring(3), ring(4)];
+    expect(three.sys.coords).toHaveLength(0);
+    expect(three.isLocked("p2")).toBe(true);
+    expect(three.gearOf("p2").angle).toBe(0.2);
+    three.take("p1", [1, 0], "rim");
+    expect(three.put("p1", [1, 1], "rim")).toMatch(/locked/);
+    expect(three.grab("p1", [1, 0], "rim")).toBe(false);
+    expect(four.sys.coords).toHaveLength(1);
+    expect(four.isLocked("p2")).toBe(false);
+    // a rod on a locked gear hangs where that is turned to
+    const rod = simulate((m) => {
+      m.parts = three.machine.parts.map((p) => ({ ...p }));
+      addPart(m, "rod", { parent: "p2", props: { ox: 0.3 } }, { th: 0.5 });
+    });
+    const p = rod.part("p4")!;
+    const [a, b] = [rod.mountOf(p), rod.posOf("p4")!];
+    expect(Math.hypot(a[0] - b[0], a[1] - b[1])).toBeCloseTo(1.5, 2);
+    run(rod, 1);
+    expect(Math.abs(rod.balance)).toBeLessThan(1e-6);
+  });
+
+  test("a gear of another size keeps the train in mesh, where there is room", () => {
+    const sim = simulate((m) => {
+      for (const x of [0, 1, 2]) addPart(m, "gear", { props: { x, y: 0 } });
+    });
+    expect(sim.resizeGear(sim.part("p2")!, 0.3)).toBe(true);
+    expect(sim.sys.coords).toHaveLength(1);
+    expect(sim.part("p1")!.props.x).toBeCloseTo(0.2, 12);
+    expect(sim.part("p3")!.props.x).toBeCloseTo(1.8, 12);
+    sim.change(() => {
+      addPart(sim.machine, "gear", { props: { x: 2.9, y: 0 } });
+    });
+    const before = sim.machine.parts.map((p) => ({ ...p.props }));
+    expect(sim.resizeGear(sim.part("p1")!, 0.7)).toBe(false);
+    expect(sim.machine.parts.map((p) => p.props)).toEqual(before);
+  });
+
+  test("the first gear of a train taken away in motion leaves the others turning", () => {
+    const sim = simulate((m) => {
+      for (const x of [0, 1, 2]) addPart(m, "gear", { props: { x, y: 0 } });
+      m.start["p1:psi"] = { q: 0, w: 2 };
+      m.start["p2:psi"] = { q: 0, w: -2 };
+      m.start["p3:psi"] = { q: 0, w: 2 };
+    });
+    run(sim, 0.5);
+    const { angle } = sim.gearOf("p2");
+    sim.change(() => removePart(sim.machine, "p1"));
+    expect(sim.gearOf("p2").angle).toBeCloseTo(angle, 12);
+    expect(sim.gearOf("p2").speed).toBeCloseTo(-2, 12);
+    expect(sim.gearOf("p3").speed).toBeCloseTo(2, 12);
+    // and one at rest that comes into mesh shares the turning: two of three equal disks turned
+    sim.change(() => {
+      addPart(sim.machine, "gear", { props: { x: 0, y: 0 } }, { psi: 0 });
+    });
+    expect(sim.gearOf("p2").speed).toBeCloseTo(-4 / 3, 12);
+  });
+
+  test("gears that are carried take their train along, and stop at others", () => {
+    const sim = simulate((m) => {
+      for (const x of [0, 1, 4]) addPart(m, "gear", { props: { x, y: 0 } });
+    });
+    sim.grab("p1", [0, 0]);
+    for (let i = 0; i < 90; i++) {
+      sim.pull([6, 0]);
+      sim.advance(1 / 60);
+    }
+    sim.letGo();
+    const [a, b, c] = sim.machine.parts.map((p) => p.props.x);
+    expect(b - a).toBeCloseTo(1, 9);
+    expect(c - b).toBeGreaterThan(1);
+    expect(c - b).toBeLessThan(1.03);
+    expect(sim.sys.coords).toHaveLength(2);
+  });
+
+  test("a ball bounces off a gear and turns it", () => {
+    const sim = simulate((m) => {
+      addPart(m, "gear", { props: { x: 0, y: 0, r: 0.5 } });
+      addPart(m, "gear", { props: { x: -1, y: 0, r: 0.5 } });
+      addPart(m, "ball", {}, { x: 0.25, y: 1.5, turn: 0 });
+    });
+    let least = Infinity;
+    for (let t = 0; t < 1.5; t += 1 / 120) {
+      sim.advance(1 / 120);
+      least = Math.min(least, Math.hypot(...sim.posOf("p3")!));
+    }
+    expect(least).toBeGreaterThan(0.59);
+    // it comes down on the right side, and takes the rim down there with it
+    expect(sim.gearOf("p1").speed).toBeLessThan(-0.01);
+    expect(sim.gearOf("p2").speed).toBeCloseTo(-sim.gearOf("p1").speed, 12);
+    expect(Math.abs(sim.balance)).toBeLessThan(0.02);
+  });
+
+  test("every kind on the shelf can be shown, and moves", () => {
+    const names = Object.values(KINDS).flat();
+    for (const kind of names) {
+      const sim = new Simulation(sample(kind), still);
+      expect([kind.name, sim.machine.parts.some((p) => p.type === kind.type)]).toEqual([kind.name, true]); // prettier-ignore
+      for (const key of Object.keys(kind.props ?? {}))
+        expect(sample(kind).parts.find((p) => p.type === kind.type)!.props).toHaveProperty(key); // prettier-ignore
+      run(sim, 0.5);
+      expect([kind.name, sim.stuck]).toEqual([kind.name, undefined]);
+    }
+    for (const list of Object.values(KINDS))
+      expect(new Set(list.map((k) => k.name)).size).toBe(list.length);
   });
 
   test("no rope is drawn out by hand, and what it runs over takes it along", () => {
@@ -464,7 +696,7 @@ describe("in motion", () => {
       sim.put(rod.id, [a[0] + 5, a[1]]);
       expect(sim.posOf(rod.id)![0]).toBeCloseTo(a[0] + l, 9);
     }
-    const [, rod] = gears.machine.parts;
+    const rod = gears.machine.parts.find((p) => p.type === "rod")!;
     const [cx, cy] = gears.posOf("p1")!;
     const [mx, my] = gears.mountOf(rod);
     expect(Math.hypot(mx - cx, my - cy)).toBeCloseTo(0.6, 9);
@@ -487,6 +719,30 @@ describe("what was saved", () => {
       const m = make();
       expect(readMachine(JSON.stringify(m))).toEqual(m);
     }
+  });
+  test("a pair of gears opens as two gears in mesh", () => {
+    const m = readMachine(
+      JSON.stringify({
+        parts: [
+          {
+            id: "p1",
+            type: "gears",
+            props: { x: -1, y: 2, r1: 0.4, r2: 0.8, m1: 1, m2: 3, k: 5, b: 0 },
+          },
+          { id: "p2", type: "rod", parent: "p1", props: { ox: 0.3 } },
+        ],
+        start: { "p1:psi": { q: 0.4, w: 0 }, "p2:th": { q: 1, w: 0 } },
+      })
+    );
+    expect(m.parts.map((p) => [p.id, p.type])).toEqual([
+      ["p1", "gear"],
+      ["p3", "gear"],
+      ["p2", "rod"],
+    ]);
+    const sim = new Simulation(m, still);
+    expect(sim.sys.coords.map((c) => c.part)).toEqual(["p1", "p2"]);
+    expect(sim.part("p1")!.props).toMatchObject({ r: 0.8, m: 3, k: 5 });
+    expect(sim.gearOf("p3").angle).toBeCloseTo(-0.8, 12);
   });
   test("broken saves open as far as they are right", () => {
     expect(readMachine("")).toEqual(emptyMachine());

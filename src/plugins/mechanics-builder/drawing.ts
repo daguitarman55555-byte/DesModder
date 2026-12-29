@@ -6,7 +6,13 @@
  *
  * Lines of one style are gathered in one path and stroked once.
  */
-import { blockSize, bobSize, type Part } from "../../mechanics";
+import {
+  blockSize,
+  bobSize,
+  teethOf,
+  toothAngles,
+  type Part,
+} from "../../mechanics";
 import { isBob, isGuide, type Point } from "./model";
 import type { Simulation } from "./Simulation";
 
@@ -32,6 +38,8 @@ export interface Look {
   trails: ReadonlyMap<string, readonly Point[]>;
   /** the pointer, while a tool is in hand */
   ghost?: { from: readonly Point[]; to: Point };
+  /** without names and values: for the small pictures in the panel */
+  plain?: boolean;
 }
 
 const LOW = "₀₁₂₃₄₅₆₇₈₉";
@@ -46,14 +54,6 @@ export const sliderSize = (p: Part): Point => {
 export const trackOf = (cart: Part) =>
   cart.props.y - cart.props.h / 2 - 2 * cart.props.rw;
 
-/** the middles of a pair of gears: the driving one, and the driven one beside it */
-const axlesOf = (p: Part): [Point, Point] => {
-  const { x, y, r1, r2 } = p.props;
-  return [
-    [x, y],
-    [x + r1 + r2, y],
-  ];
-};
 export const BLOCKS = ["a", "b"] as const;
 
 /** the two ends of a spring between carts, or from a wall to one */
@@ -83,6 +83,16 @@ export function springEnds(sim: Simulation, p: Part): [Point, Point] {
         [p.props.d, y],
         [x - half, y],
       ];
+}
+
+/** where the middle of a part is: of a rod or a spring with a bob, the bob's. A rope and the ground have none */
+export function centreOf(sim: Simulation, p: Part): Point | undefined {
+  if (p.type === "rope" || p.type === "ground") return undefined;
+  // the axle of a gear is kept finer than the equations have it
+  if (p.type === "gear") return [p.props.x, p.props.y];
+  if (p.type !== "spring") return sim.posOf(p.id);
+  const [a, b] = springEnds(sim, p);
+  return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 }
 
 /** everything of one style, stroked together */
@@ -185,10 +195,12 @@ function hatch(pen: Pen, a: Point, b: Point, out: Point, gap: number) {
   }
 }
 
-/** the outline of a gear with so many teeth */
-function teeth(pen: Pen, [x, y]: Point, r: number, count: number, a: number) {
+/** the outline of a gear, with a tooth in the direction a */
+function teeth([x, y]: Point, r: number, a: number) {
+  const count = teethOf(r);
   const step = (2 * Math.PI) / count;
-  const t = Math.min(0.07, r * 0.12);
+  // two gears touch halfway up their teeth, whatever their sizes are
+  const t = 0.022;
   const points: Point[] = [];
   for (let i = 0; i <= count; i++)
     for (const [turn, far] of [
@@ -200,7 +212,7 @@ function teeth(pen: Pen, [x, y]: Point, r: number, count: number, a: number) {
       const b = a + (i + turn) * step;
       points.push([x + far * Math.cos(b), y + far * Math.sin(b)]);
     }
-  pen.line(...points);
+  return points;
 }
 
 /** a stretch of rope with some length to spare hangs in a bow */
@@ -307,6 +319,11 @@ export function draw(
   const ceiling = (x0: number, x1: number, y: number) =>
     hatch(pens.hatch, [x0, y], [x1, y], [0, 1], 0.17);
   const ropes = sim.ropes();
+  const tooth = new Map(
+    sim.trains.flatMap((t) => [
+      ...toothAngles(t, sim.gearOf(t.gears[0].id).angle),
+    ])
+  );
   const ground = parts.find((p) => p.type === "ground")?.props.y ?? -Infinity;
 
   c.lineJoin = c.lineCap = "round";
@@ -486,44 +503,39 @@ export function draw(
         }
         break;
       }
-      case "gears": {
-        const { r1, r2 } = p.props;
-        const [a, b] = axlesOf(p);
-        const psi = sim.q[sim.index(p.id, "psi")];
-        const pen = picked ? pens.chosen : pens.spring;
-        const many = Math.max(8, Math.round((2 * Math.PI * r2) / 0.17));
-        const few = Math.max(6, Math.round((many * r1) / r2));
-        teeth(pen, b, r2, many, psi + Math.PI + Math.PI / many);
-        teeth(pen, a, r1, few, (-r2 / r1) * psi);
-        // both axles hang from one ceiling, as a pulley's does
-        const top = a[1] + Math.max(r1, r2) + 0.4;
-        ceiling(a[0] - 0.3, b[0] + 0.3, top);
-        for (const [at, r, turn] of [
-          [a, r1, (-r2 / r1) * psi],
-          [b, r2, psi],
-        ] as const) {
-          pens.thick.line(at, [at[0], top]);
-          pens.pins.ring(at, 0.06);
-          // a spoke, so that it can be seen to turn
-          pens.thin.line(at, [
-            at[0] + r * 0.8 * Math.cos(turn),
-            at[1] + r * 0.8 * Math.sin(turn),
-          ]);
+      case "gear": {
+        const { x, y, r, k } = p.props;
+        const at: Point = [x, y];
+        const { angle } = sim.gearOf(p.id);
+        fill(teeth(at, r, tooth.get(p.id)!), picked, 0.22);
+        const rim = r > 0.18 ? 0.8 * r : 0;
+        if (rim) pens.thin.ring(at, rim);
+        const hub = Math.min(0.06, 0.3 * r);
+        for (let i = 0; i < 4; i++) {
+          const [ux, uy] = [
+            Math.cos(angle + (i * Math.PI) / 2),
+            Math.sin(angle + (i * Math.PI) / 2),
+          ];
+          const to = rim || 0.7 * r;
+          pens.thin.line(
+            [x + hub * ux, y + hub * uy],
+            [x + to * ux, y + to * uy]
+          );
+          // a hole on the first spoke tells how far it has turned
+          if (!i && rim)
+            pens.pins.ring([x + 0.6 * r * ux, y + 0.6 * r * uy], 0.07 * r);
         }
+        pens.pins.ring(at, hub);
         // the torsion spring
-        if (p.props.k)
+        if (k)
           pens.thin.line(
             ...Array.from({ length: 61 }, (_, i): Point => {
-              const t = (i / 60) * 4 * Math.PI;
-              const r = 0.06 + (0.22 * i) / 60;
-              return [
-                b[0] + r * Math.cos(t + psi),
-                b[1] + r * Math.sin(t + psi),
-              ];
+              const t = (i / 60) * 4 * Math.PI + angle;
+              const out = hub + ((0.45 * r - hub) * i) / 60;
+              return [x + out * Math.cos(t), y + out * Math.sin(t)];
             })
           );
-        say([a[0], a[1] - r1 - 0.25], `r${n}a`, 13);
-        say([b[0], b[1] - r2 - 0.25], `r${n}b, m${n}b`, 13);
+        say([x, y - 0.42 * r], `m${n}`, 13);
         break;
       }
       case "idler": {
@@ -700,7 +712,7 @@ export function draw(
   c.lineWidth = 3;
   c.strokeStyle = "rgba(255,255,255,0.85)";
   c.fillStyle = INK;
-  for (const [at, text, size] of words) {
+  for (const [at, text, size] of look.plain ? [] : words) {
     const [x, y] = px(at);
     c.font = `${size}px ${FONT}`;
     c.strokeText(text, x, y);
@@ -711,7 +723,7 @@ export function draw(
 /** what is under the pointer: a part, and which piece of it where that matters */
 export interface Hit {
   part: Part;
-  /** pulley: "a" or "b", its blocks. gears: "rim1" or "rim2", the driving and the driven one */
+  /** pulley: "a" or "b", its blocks. gear: "rim", all of it but the axle */
   slot?: string;
 }
 
@@ -765,16 +777,12 @@ export function hit(sim: Simulation, view: View, at: Point): Hit | undefined {
       if (part.type === "pulley")
         if (far([part.props.x, part.props.y]) <= part.props.R * scale)
           return { part };
-      if (part.type !== "gears") continue;
-      const axles = axlesOf(part);
-      const sizes = [part.props.r1, part.props.r2];
-      for (const i of [1, 0]) {
-        const d = far(axles[i]);
-        if (d > sizes[i] * scale) continue;
-        // by the axle it is carried, by the rest of it turned
-        const hub = Math.min(12, (sizes[i] * scale) / 3);
-        return d < hub ? { part } : { part, slot: `rim${i + 1}` };
-      }
+      if (part.type !== "gear") continue;
+      const d = far([part.props.x, part.props.y]);
+      const size = part.props.r * scale;
+      if (d > size) continue;
+      // by the axle it is carried, by the rest of it turned
+      return d < Math.min(14, size / 2.5) ? { part } : { part, slot: "rim" };
     }
     return undefined;
   };

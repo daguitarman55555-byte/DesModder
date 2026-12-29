@@ -60,6 +60,20 @@ const press = async (driver: Driver, text: string) =>
     if (!b) throw new Error(`no button ${t}`);
     b.click();
   }, text);
+/** a part from the shelf: its button, and then one of its kinds, the first where none is named */
+const take = async (driver: Driver, part: string, kind = "") => {
+  await press(driver, part);
+  await driver.page.evaluate((name) => {
+    const cards = [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        ".dsm-mechanics-choice .card"
+      ),
+    ];
+    const card = cards.find((c) => !name || c.textContent === name);
+    if (!card) throw new Error(`no kind ${name}`);
+    card.click();
+  }, kind);
+};
 const session = () =>
   (DSM.enabledPlugins["mechanics-builder"] as MechanicsBuilder).session;
 /** where a part is, on the page */
@@ -147,10 +161,11 @@ describe("Mechanics Builder in Desmos", () => {
       const view = async () =>
         await driver.evaluate(() => JSON.stringify(Calc.graphpaperBounds));
       const before = await view();
-      await press(driver, "Rod and bob");
+      await press(driver, "Clear");
+      await take(driver, "Rod and bob");
       await driver.page.mouse.click(x0, y0);
       await driver.page.mouse.click(x0 + 90, y0 + 60);
-      await press(driver, "Spring and bob");
+      await take(driver, "Spring and bob");
       await driver.page.mouse.click(x0 + 90, y0 + 60);
       await driver.page.mouse.click(x0 + 130, y0 + 150);
       const types = async () =>
@@ -266,7 +281,7 @@ describe("Mechanics Builder in Desmos", () => {
     const Y = box.y + box.h * 0.3;
 
     // a pulley brings its rope, its blocks and a ground; the left block pulled down lifts the other
-    await press(driver, "Pulley and blocks");
+    await take(driver, "Pulley and blocks");
     await click(X, Y);
     expect((await look()).types).toEqual(["ground", "pulley"]);
     const left = await at("p2:a");
@@ -275,7 +290,7 @@ describe("Mechanics Builder in Desmos", () => {
     expect((await at("p2:a")).y - left.y).toBeCloseTo(20, 0);
     expect((await at("p2:b")).y - right.y).toBeCloseTo(-20, 0);
     // a rod hangs from its block
-    await press(driver, "Rod and bob");
+    await take(driver, "Rod and bob");
     const block = await at("p2:b");
     await click(block.x, block.y);
     await click(block.x + 40, block.y + 50);
@@ -285,17 +300,17 @@ describe("Mechanics Builder in Desmos", () => {
     // a rope over two guide pulleys, with a ball on each end
     await press(driver, "Clear");
     for (const x of [X, X + 120]) {
-      await press(driver, "Guide pulley");
+      await take(driver, "Guide pulley");
       await click(x, Y);
     }
     for (const [x, y] of [
       [X - 40, Y + 130],
       [X + 160, Y + 100],
     ]) {
-      await press(driver, "Ball");
+      await take(driver, "Ball");
       await click(x, y);
     }
-    await press(driver, "Rope");
+    await take(driver, "Rope");
     await click(X - 40, Y + 130);
     await click(X, Y);
     await click(X + 120, Y);
@@ -313,28 +328,176 @@ describe("Mechanics Builder in Desmos", () => {
     expect(laid.L0[0]).toBeCloseTo(laid.ropes[0].length, 3);
     await shot(driver, "rope-by-hand");
     // Escape gives up the next one, and leaves nothing to undo
-    await press(driver, "Rope");
+    await take(driver, "Rope");
     await click(X, Y);
     await driver.page.keyboard.press("Escape");
     const after = await look();
     expect(after.types).toEqual(laid.types);
     expect(after.undos).toBe(laid.undos);
 
-    // gears are turned by the rim
+    // a gear that is put beside another goes against it; the rim turns both
     await press(driver, "Clear");
-    await press(driver, "Pair of gears");
+    await take(driver, "Gear", "Large gear");
     await click(X + 60, Y + 60);
-    const gears = await look();
-    expect(gears.types).toEqual(["gears"]);
     const hub = await at("p1");
-    await drag(hub.x + 25, hub.y, 0, -25);
-    expect((await look()).q[0] - gears.q[0]).toBeCloseTo(Math.PI / 4, 1);
+    const scale = await driver.evaluate(() => {
+      const { pixelCoordinates, mathCoordinates } = Calc.graphpaperBounds;
+      return pixelCoordinates.width / mathCoordinates.width;
+    });
+    await take(driver, "Gear", "Small gear");
+    await click(hub.x + 1.1 * scale, hub.y);
+    const gears = await look();
+    expect(gears.types).toEqual(["gear", "gear"]);
+    expect(gears.q).toHaveLength(1);
+    const read = async () =>
+      await driver.evaluate(() => {
+        const { sim } = (
+          DSM.enabledPlugins["mechanics-builder"] as MechanicsBuilder
+        ).session;
+        return ["p1", "p2"].map((id) => sim.gearOf(id).angle);
+      });
+    await drag(hub.x + 0.5 * scale, hub.y, 0, -0.5 * scale);
+    const [big, small] = await read();
+    expect(big).toBeCloseTo(Math.PI / 4, 1);
+    expect(small).toBeCloseTo((-big * 0.8) / 0.25, 9);
+    await shot(driver, "gears-by-hand");
   });
+
+  builderTest("the shelf shows every kind with its picture", async (driver) => {
+    const shown = async () =>
+      await driver.page.evaluate(() =>
+        [
+          ...document.querySelectorAll<HTMLElement>(
+            ".dsm-mechanics-choice:not([hidden]) .card"
+          ),
+        ].map((card) => {
+          const canvas = card.querySelector("canvas")!;
+          const { data } = canvas
+            .getContext("2d")!
+            .getImageData(0, 0, canvas.width, canvas.height);
+          let ink = 0;
+          for (let i = 3; i < data.length; i += 4) if (data[i]) ink++;
+          return { name: card.textContent, ink };
+        })
+      );
+    for (const [part, file] of [
+      ["Pivot", ""],
+      ["Rod and bob", "rod"],
+      ["Spring and bob", "elastic"],
+      ["Cart", "cart"],
+      ["Sliding block", "slider"],
+      ["Spring", "spring"],
+      ["Ball", "ball"],
+      ["Pulley and blocks", "pulley"],
+      ["Guide pulley", ""],
+      ["Rope", "rope"],
+      ["Gear", "gear"],
+      ["Ground", "ground"],
+    ]) {
+      await press(driver, part);
+      const cards = await shown();
+      expect(cards.length).toBeGreaterThan(1);
+      for (const c of cards) expect([c.name, c.ink > 60]).toEqual([c.name, true]); // prettier-ignore
+      if (file) await shot(driver, `kinds-${file}`);
+    }
+    // Escape closes it, and so does a press beside it
+    await driver.page.keyboard.press("Escape");
+    expect(await shown()).toEqual([]);
+    await press(driver, "Gear");
+    await driver.page.mouse.click(300, 500);
+    expect(await shown()).toEqual([]);
+  });
+
+  builderTest(
+    "the chosen part has its centre told, and Backspace takes it away",
+    async (driver) => {
+      const { page } = driver;
+      const paper = await page.evaluate(() => {
+        const r = document
+          .querySelector("canvas.dcg-graph-inner")!
+          .getBoundingClientRect();
+        return { x: r.left + r.width * 0.3, y: r.top + r.height * 0.4 };
+      });
+      const told = async () =>
+        await page.evaluate(
+          () => document.querySelector(".dsm-mechanics-place")!.textContent
+        );
+      const types = async () =>
+        await driver.evaluate(() =>
+          (
+            DSM.enabledPlugins["mechanics-builder"] as MechanicsBuilder
+          ).session.machine.parts.map((p) => p.type)
+        );
+      expect(await told()).toBe("");
+      await take(driver, "Gear");
+      await page.mouse.click(paper.x, paper.y);
+      const where = await onPage(driver, 0);
+      const text = (v: number) => v.toFixed(3).replace("-", "−");
+      expect(await told()).toBe(
+        `Gear 1 Centre: (${text(where.math[0])}, ${text(where.math[1])}) m`
+      );
+      // it stands right above the equations
+      expect(
+        await page.evaluate(
+          () =>
+            document.querySelector(".dsm-mechanics-place")!.nextElementSibling!
+              .textContent
+        )
+      ).toMatch(/^Equations/);
+      // a row of the graph has the keys until the part is pressed again
+      await driver.evaluate(() => {
+        Calc.setExpression({ id: "mine", latex: "y=123" });
+        Calc.controller.dispatch({
+          type: "set-focus-location",
+          location: { type: "expression", id: "mine" },
+        } as any);
+      });
+      await wait(200);
+      await page.keyboard.press("End");
+      await page.keyboard.press("Backspace");
+      const mine = async () =>
+        await driver.evaluate(() => {
+          const row = Calc.getState().expressions.list.find(
+            (i) => i.id === "mine"
+          );
+          return row && "latex" in row ? row.latex : null;
+        });
+      expect(await mine()).toBe("y=12");
+      expect(await types()).toEqual(["gear"]);
+      await page.mouse.click(paper.x, paper.y);
+      await shot(driver, "centre");
+      await page.keyboard.press("Backspace");
+      expect(await types()).toEqual([]);
+      expect(await told()).toBe("");
+      // the row is as it was, however often the key comes down
+      await page.keyboard.press("Backspace");
+      expect(await mine()).toBe("y=12");
+      await press(driver, "Undo");
+      expect(await types()).toEqual(["gear"]);
+      // in a field of the panel it takes a figure, not the part
+      await page.mouse.click(paper.x, paper.y);
+      await page.focus(".dsm-mechanics-field input");
+      await page.keyboard.press("Backspace");
+      expect(await types()).toEqual(["gear"]);
+    }
+  );
 
   builderTest("a pulley and gears run as plain rows", async (driver) => {
     await press(driver, "Show");
-    for (const name of ["Atwood machine", "Gear train"]) {
-      await open(driver, name);
+    for (const name of ["Atwood machine", "Gear train", "turned"]) {
+      await open(driver, name === "turned" ? "Gear train" : name);
+      if (name === "turned")
+        // the other gear first: the rod then hangs from one that is turned by it, with a dry hinge
+        await driver.evaluate(() => {
+          const s = (
+            DSM.enabledPlugins["mechanics-builder"] as MechanicsBuilder
+          ).session;
+          const m = s.machine;
+          const [big, small, rod] = m.parts;
+          rod.props.Tc = 0.3;
+          m.parts = [small, big, rod];
+          s.open(m);
+        });
       await press(driver, "Send to graph");
       await driver.waitForSync();
       const told = await driver.evaluate(async () => {
@@ -372,7 +535,14 @@ describe("Mechanics Builder in Desmos", () => {
       told.rows.forEach((x, i) => {
         expect(Math.abs(x - told.mine[i])).toBeLessThan(1e-4);
       });
-      await shot(driver, name.startsWith("A") ? "atwood-rows" : "gears-rows");
+      await shot(
+        driver,
+        name.startsWith("A")
+          ? "atwood-rows"
+          : name.startsWith("G")
+            ? "gears-rows"
+            : "gears-turned-rows"
+      );
       await driver.setBlank();
     }
   });

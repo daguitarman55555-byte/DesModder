@@ -4,9 +4,12 @@
  */
 import { DStaticMathquillView } from "#components";
 import { mountToNode, unmountFromNode } from "#DCGView";
-import { PARTS, latex } from "../../mechanics";
+import { PARTS, latex, type Part } from "../../mechanics";
+import { centreOf, draw } from "./drawing";
+import { KINDS, frameOf, sample, type Kind } from "./kinds";
 import { SHELF, isBody, isGuide, type ShelfType } from "./model";
 import { PRESETS } from "./presets";
+import { LOCKED, Simulation } from "./Simulation";
 import type { Session } from "./Session";
 
 const NAMES: Record<ShelfType, string> = {
@@ -20,7 +23,7 @@ const NAMES: Record<ShelfType, string> = {
   pulley: "Pulley and blocks",
   idler: "Guide pulley",
   rope: "Rope",
-  gears: "Pair of gears",
+  gear: "Gear",
   ground: "Ground",
 };
 /** for parts that are not on the shelf's paper yet: water, bowls */
@@ -73,6 +76,41 @@ function pairDots(box: HTMLElement) {
 }
 const DOT = ".dcg-mq-dot-recurring";
 
+/** the small pictures of the kinds, CSS pixels. Each is drawn once, when it is first looked for */
+const PICTURE = { width: 104, height: 72 };
+const pictures = new Map<Kind, HTMLCanvasElement>();
+function pictureOf(kind: Kind) {
+  let canvas = pictures.get(kind);
+  if (canvas) return canvas;
+  canvas = el("canvas");
+  pictures.set(kind, canvas);
+  const { width, height } = PICTURE;
+  const fine = Math.max(2, window.devicePixelRatio || 1);
+  canvas.width = width * fine;
+  canvas.height = height * fine;
+  const c = canvas.getContext("2d");
+  if (!c) return canvas;
+  // drawn twice as large and made smaller, so that its lines are half as wide
+  const k = 2;
+  c.scale(fine / k, fine / k);
+  const [x, y, across] = frameOf(kind);
+  const up = (across * height) / width;
+  draw(
+    c,
+    new Simulation(sample(kind)),
+    {
+      left: x - across / 2,
+      right: x + across / 2,
+      bottom: y - up / 2,
+      top: y + up / 2,
+      width: width * k,
+      height: height * k,
+    },
+    { chosen: null, angles: false, trails: new Map(), plain: true }
+  );
+  return canvas;
+}
+
 export class PanelView {
   private readonly play = button("Play", () => this.session.toggle(), "main");
   private readonly undo = button("Undo", () => this.session.undo());
@@ -80,6 +118,10 @@ export class PanelView {
   private readonly shelf = new Map<ShelfType, HTMLButtonElement>();
   private readonly numbers = el("dl", "dsm-mechanics-numbers");
   private readonly part = el("section");
+  private readonly place = el("p", "dsm-mechanics-place");
+  private readonly choice = el("div", "dsm-mechanics-choice");
+  /** the button whose kinds are shown */
+  private showing: ShelfType | null = null;
   private readonly equations = el("section");
   private readonly math = new Set<HTMLElement>();
   private open = false;
@@ -99,6 +141,7 @@ export class PanelView {
 
   destroy() {
     this.session.listener = undefined;
+    window.removeEventListener("pointerdown", this.onOutside, true);
     this.session.take(null);
     this.forgetMath();
     this.root.replaceChildren();
@@ -126,11 +169,29 @@ export class PanelView {
 
     const shelf = el("div", "dsm-mechanics-shelf");
     for (const type of SHELF) {
-      const b = button(NAMES[type], () => session.take(type));
+      const b = button(NAMES[type], () => {
+        // the button of what is in hand puts it down
+        if (KINDS[type].includes(session.kind!)) session.take(null);
+        else this.offer(this.showing === type ? null : type);
+      });
       b.setAttribute("aria-pressed", "false");
+      b.setAttribute("aria-haspopup", "dialog");
+      b.setAttribute("aria-expanded", "false");
       this.shelf.set(type, b);
       shelf.append(b);
     }
+    this.choice.setAttribute("role", "dialog");
+    this.choice.hidden = true;
+    this.choice.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      const from = this.showing && this.shelf.get(this.showing);
+      this.offer(null);
+      if (from) from.focus();
+    });
+    window.addEventListener("pointerdown", this.onOutside, true);
+    const parts = el("div", "dsm-mechanics-parts");
+    parts.append(shelf, this.choice);
     this.told.setAttribute("role", "status");
 
     const world = el("section", "dsm-mechanics-fields");
@@ -165,14 +226,60 @@ export class PanelView {
       examples,
       run,
       el("h3", "", "Add a part"),
-      shelf,
+      parts,
       this.told,
       this.part,
       this.numbers,
       world,
       angles,
+      this.place,
       this.equations
     );
+  }
+
+  // ---------------------------------------------------------------- the kinds of each part
+  private readonly onOutside = (e: PointerEvent) => {
+    if (!this.showing || !(e.target instanceof Node)) return;
+    if (this.choice.contains(e.target)) return;
+    // the button of the shelf closes it by itself
+    if (this.shelf.get(this.showing)?.contains(e.target)) return;
+    this.offer(null);
+  };
+  /** shows every kind of a part with its picture, below the button; null: none */
+  private offer(type: ShelfType | null) {
+    this.showing = type;
+    for (const [t, b] of this.shelf)
+      b.setAttribute("aria-expanded", String(t === type));
+    this.choice.hidden = type === null;
+    if (type === null) {
+      this.choice.replaceChildren();
+      return;
+    }
+    if (this.session.kind) this.session.take(null);
+    const cards = KINDS[type].map((kind) => {
+      const card = button(
+        "",
+        () => {
+          this.offer(null);
+          this.session.take(kind);
+        },
+        "card"
+      );
+      const picture = pictureOf(kind);
+      Object.assign(picture.style, {
+        width: `${PICTURE.width}px`,
+        height: `${PICTURE.height}px`,
+      });
+      picture.setAttribute("aria-hidden", "true");
+      card.append(picture, el("span", "", kind.name));
+      return card;
+    });
+    this.choice.setAttribute("aria-label", NAMES[type]);
+    this.choice.replaceChildren(...cards);
+    const from = this.shelf.get(type)!;
+    this.choice.style.top = `${from.offsetTop + from.offsetHeight + 4}px`;
+    this.choice.scrollIntoView({ block: "nearest" });
+    cards[0].focus({ preventScroll: true });
   }
 
   private readonly refresh: (() => void)[] = [];
@@ -216,12 +323,16 @@ export class PanelView {
     if (this.told.textContent !== session.told)
       this.told.textContent = session.told;
     for (const [type, b] of this.shelf)
-      b.setAttribute("aria-pressed", String(session.tool === type));
+      b.setAttribute(
+        "aria-pressed",
+        String(session.kind !== null && KINDS[type].includes(session.kind))
+      );
     // numbers that change faster than ten times a second cannot be read
     const now = performance.now();
     if (shape || !session.playing || now - this.lastNumbers > 100) {
       this.lastNumbers = now;
       this.writeNumbers();
+      this.writePlace();
     }
     if (shape) this.writePart();
     if (shape || !session.playing) for (const show of this.refresh) show();
@@ -253,8 +364,16 @@ export class PanelView {
         "Pull in the rope, left and right",
         pull.map((x) => `${Math.max(0, x).toFixed(1)} N`).join(", "),
       ]);
+    const gear = sim.part(chosen)?.type === "gear";
+    if (gear && !sim.isLocked(chosen!)) {
+      const { angle, speed } = sim.gearOf(chosen!);
+      rows.push([
+        "angle",
+        `${angle.toFixed(3)} rad, ${speed.toFixed(3)} rad/s`,
+      ]);
+    }
     sim.sys.coords.forEach((c, i) => {
-      if (c.part !== chosen) return;
+      if (c.part !== chosen || c.slot === "psi") return;
       const unit = c.angle ? "rad" : "m";
       rows.push([
         c.label,
@@ -264,6 +383,39 @@ export class PanelView {
     this.numbers.replaceChildren(
       ...rows.flatMap(([a, b]) => [el("dt", "", a), el("dd", "", b)])
     );
+  }
+
+  /** where the middle of the chosen part is, above the equations */
+  private writePlace() {
+    const { sim, chosen } = this.session;
+    const p = sim.part(chosen);
+    const at = ([x, y]: readonly number[]) =>
+      `(${[x, y]
+        .map((v) =>
+          v
+            .toFixed(3)
+            .replace(/^-(0\.0+)$/, "$1")
+            .replace("-", "−")
+        )
+        .join(", ")}) m`;
+    let text = "";
+    if (p?.type === "ground") text = `Height: y = ${short(p.props.y)} m`;
+    else if (p?.type === "rope") {
+      const segs = sim.ropes().get(p.id)?.segs;
+      if (segs)
+        text = `Ends: ${at(segs[0][0])} and ${at(segs[segs.length - 1][1])}`;
+    } else if (p) {
+      const centre = centreOf(sim, p);
+      if (centre) text = `Centre: ${at(centre)}`;
+    }
+    const name = p && this.nameOf(p);
+    this.place.replaceChildren(
+      ...(name && text ? [el("b", "", name), ` ${text}`] : [])
+    );
+  }
+  private nameOf(p: Part) {
+    const n = this.session.sim.sys.number.get(p.id);
+    return `${isGuide(p) ? "Channel" : NAMES[p.type as ShelfType]}${n === undefined ? "" : ` ${n}`}`;
   }
 
   private writePart() {
@@ -284,7 +436,7 @@ export class PanelView {
       if (spec.hidden === true || LATER.has(key)) continue;
       // where on a cart it hangs says nothing for what hangs from a pivot
       const onBody = ["ox", "oy"].includes(key);
-      if (onBody && !isBody(host) && host?.type !== "gears") continue;
+      if (onBody && !isBody(host) && host?.type !== "gear") continue;
       if (isGuide(p) && key !== "w" && key !== "h") continue;
       if (key === "d" && p.other != null) continue;
       if ((key === "ky" || key === "cy") && p.props.dir !== 2) continue;
@@ -292,7 +444,7 @@ export class PanelView {
         spec.label
           .replace(/\s*[(:].*$/, "")
           .replace(/\$[^$]*\$/g, "")
-          .replace("the cart", host?.type === "gears" ? "the gear" : "$&"),
+          .replace("the cart", host?.type === "gear" ? "the gear" : "$&"),
         spec.unit,
         () => session.sim.part(p.id)?.props[key] ?? 0,
         (v) =>
@@ -306,15 +458,9 @@ export class PanelView {
       (fields.childElementCount < 4 ? fields : rest).append(field);
     }
     const head = el("div", "dsm-mechanics-row");
-    const n = session.sim.sys.number.get(p.id);
-    head.append(
-      el(
-        "h3",
-        "",
-        `${isGuide(p) ? "Channel" : NAMES[p.type as ShelfType]}${n === undefined ? "" : ` ${n}`}`
-      ),
-      button("Remove", () => session.remove())
-    );
+    const remove = button("Remove", () => session.remove());
+    remove.title = "Backspace";
+    head.append(el("h3", "", this.nameOf(p)), remove);
     this.part.replaceChildren(head, fields);
     if (p.type === "rope") {
       const fit = button("Make it as long as drawn", () => session.fitRope());
@@ -402,6 +548,13 @@ export class PanelView {
       say(
         "A pulley's rope hangs free, so its two blocks move in x and y by themselves. The rope's pull and the touches are not in these equations; Reset brings back the pulley's own."
       );
+    if (sys.geared.length) {
+      title("Gears in mesh");
+      const locked = sys.geared.filter((g) => !g.lead);
+      for (const g of sys.geared)
+        if (g.lead) this.equations.append(this.tex(`${g.q}=${L(g.law)}`));
+      if (locked.length) say(LOCKED);
+    }
     title("Energies");
     this.equations.append(this.tex(`T=${L(sys.T)}`));
     this.equations.append(

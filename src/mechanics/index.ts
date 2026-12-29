@@ -11,5 +11,6 @@ export * as DD from "./dd";
 export * from "./contact";
 export * from "./stiff";
 export * from "./pulley";
+export * from "./gears";
 export * as Matter from "./matter";
 export * from "./desmos-rows";

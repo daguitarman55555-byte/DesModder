@@ -9,23 +9,31 @@
  */
 import {
   derive,
+  gearTrains,
   impact,
   keepWound,
+  MESH,
   numeric,
   program,
   pulleyRange,
   PulleyWatch,
+  regear,
+  seatGear,
   stepsFor,
+  trainOf,
   type LetGo,
   type Numeric,
   type Part,
   type Program,
   type RopeDrawing,
   type System,
+  type Train,
   type WinchView,
 } from "../../mechanics";
 import { isBody, isGuide, type Machine, type Point } from "./model";
 
+/** a gear put this near to another one goes against its rim, m */
+const SNAP = 0.12;
 /** steps a second for a small machine, and for one of many coordinates, before it asks for more */
 const FINE = 2880;
 const COARSE = 960;
@@ -33,6 +41,8 @@ const COARSE = 960;
 const BUDGET = 12;
 /** how often a machine without contacts is asked again how stiff it is, ms */
 const ASK = 400;
+export const LOCKED =
+  "These gears are locked: in a ring of three or five, each would have to turn both ways at once. Move one away.";
 const NO_ACC = new Float64Array(64);
 
 /** what is held by the pointer while time runs */
@@ -50,7 +60,7 @@ interface Loose {
 }
 const threaded = ({ l1, l2, R }: Part["props"]) => l1 + l2 + Math.PI * R;
 
-/** the pointer going round an axle: how far that turns the driven gear */
+/** the pointer going round an axle: how far that turns what the coordinate is of */
 class Turn {
   private last: number;
   constructor(
@@ -92,6 +102,8 @@ export class Simulation {
   private asked = -Infinity;
   private grip: Grip | undefined;
   private carried: Part | undefined;
+  /** the gears, by which of them are in mesh */
+  trains: Train[] = [];
   /** pulleys whose rope hangs free, and the watch on those where it does not */
   private readonly loose = new Map<string, Loose>();
   private watch!: PulleyWatch;
@@ -113,6 +125,8 @@ export class Simulation {
   /** derives the equations anew. Where things are comes from the machine's start */
   private build(before?: System) {
     const { start, g, air } = this.machine;
+    this.trains = gearTrains(this.machine.parts);
+    for (const t of this.trains) this.engage(t);
     const parts = this.machine.parts.map((p) => {
       const free = this.loose.get(p.id);
       if (!free) return p;
@@ -135,18 +149,51 @@ export class Simulation {
       coords,
       (c) => start[`${c.part}:${c.slot}`]?.q ?? this.at0(c.part, c.slot)
     );
-    this.w = Float64Array.from(
-      coords,
-      (c) => start[`${c.part}:${c.slot}`]?.w ?? 0
-    );
+    this.w = Float64Array.from(coords, (c) => {
+      const w = start[`${c.part}:${c.slot}`]?.w ?? 0;
+      const train = c.slot === "psi" && trainOf(this.trains, c.part);
+      return train ? this.speedOf(train, w) : w;
+    });
     impact.left = 0;
     impact.near = impact.firm = false;
     this.stuck = undefined;
     this.askRate();
   }
+  /**
+   * How the teeth of a train are engaged. A gear with nothing on it is turned to where the first one's
+   * angle says, so that the equations need no angle in between; one that carries something, or has a
+   * spring, stays as it is turned.
+   */
+  private engage({ gears, way, locked }: Train) {
+    const [first] = gears;
+    if (locked) return;
+    for (const g of gears.slice(1))
+      if (!g.props.k && !this.machine.parts.some((p) => p.parent === g.id))
+        g.props.a =
+          ((way.get(g.id)! * first.props.r) / g.props.r) * first.props.a;
+  }
+  /**
+   * How fast the first gear of a train goes when gears of other speeds have come into mesh: the push of
+   * teeth on teeth takes the speeds together and leaves Σ I ω r₁/r, as in any hit where two then go on
+   * as one.
+   */
+  private speedOf({ gears, way }: Train, w: number) {
+    const [first] = gears;
+    let [push, inertia, same] = [0, 0, true];
+    for (const g of gears) {
+      const gain = (way.get(g.id)! * first.props.r) / g.props.r;
+      const own = this.machine.start[`${g.id}:psi`]?.w ?? gain * w;
+      const I = g.props.m * g.props.r ** 2;
+      push += I * gain * own;
+      inertia += I * gain * gain;
+      same &&= Math.abs(own - gain * w) < 1e-9 * (1 + Math.abs(own));
+    }
+    return same ? w : push / inertia;
+  }
   /** where a coordinate begins that nobody has set */
   private at0(id: string, slot: string) {
     const p = this.part(id);
+    if (slot === "psi") return p?.props.a ?? 0;
     return slot === "r" ? (p?.props.l0 ?? 1) : 0;
   }
   private askRate() {
@@ -224,6 +271,12 @@ export class Simulation {
     this.sys.coords.forEach((c, i) => {
       start[`${c.part}:${c.slot}`] = { q: this.q[i], w: this.w[i] };
     });
+    // every gear's own, whichever of its train the coordinate is of: they may be taken apart
+    for (const { gears } of this.trains)
+      for (const g of gears) {
+        const { angle, speed } = this.gearOf(g.id);
+        start[`${g.id}:psi`] = { q: angle, w: speed };
+      }
   }
   /**
    * Something about the parts is changed while it moves: the equations are put together again, and
@@ -235,6 +288,8 @@ export class Simulation {
     const { t } = this;
     const off = this.balance;
     this.remember(start);
+    for (const { gears } of this.trains)
+      for (const g of gears) g.props.a = this.gearOf(g.id).angle;
     const mine = { ...start };
     edit();
     // touches that are going on carry on: forgotten, what stands on the ground would sink into it
@@ -343,6 +398,68 @@ export class Simulation {
   index(part: string, slot: string) {
     return this.sys.coords.findIndex((c) => c.part === part && c.slot === slot);
   }
+  /** which coordinate turns a gear (below 0: none, it is locked), how many times, its angle and speed */
+  gearOf(id: string) {
+    const by = this.sys.geared.find((g) => g.part === id);
+    const i = this.index(by ? (by.lead?.part ?? "") : id, "psi");
+    const { gain, at } = by ?? { gain: 1, at: 0 };
+    return i < 0
+      ? { i, gain, angle: at, speed: 0 }
+      : { i, gain, angle: gain * this.q[i] + at, speed: gain * this.w[i] };
+  }
+  isLocked(id: string) {
+    return trainOf(this.trains, id)?.locked ?? false;
+  }
+  /** whether the pointer turns this piece round its axle, rather than taking it along */
+  private turns(p: Part | undefined, slot?: string) {
+    return p?.type === "gear" && slot === "rim";
+  }
+  private gearsBut(gone: readonly Part[]) {
+    return this.machine.parts.filter(
+      (p) => p.type === "gear" && !gone.includes(p)
+    );
+  }
+  /** where a gear of this size would go that is put here; nothing where there is no room */
+  seat(r: number, at: Point, own?: Part) {
+    return seatGear(this.gearsBut(own ? [own] : []), r, at, SNAP);
+  }
+  /** a gear of another size: those in mesh with it make room. False where they cannot */
+  resizeGear(p: Part, r: number): boolean {
+    const { parts } = this.machine;
+    const gears = this.gearsBut([]);
+    const was = gears.map((g) => ({ ...g.props }));
+    const { trains } = this;
+    this.change(() => {
+      const k = r / p.props.r;
+      p.props.r = r;
+      // what hangs on its face stays on it
+      for (const x of parts)
+        if (x.parent === p.id && k < 1) {
+          x.props.ox *= k;
+          x.props.oy *= k;
+        }
+      regear(trains, p.id);
+    });
+    const fits = gears.every((g) =>
+      gears.every(
+        (o) =>
+          o === g ||
+          Math.hypot(g.props.x - o.props.x, g.props.y - o.props.y) >
+            g.props.r + o.props.r - MESH
+      )
+    );
+    if (fits) return true;
+    this.change(() => {
+      gears.forEach((g, i) => Object.assign(g.props, was[i]));
+      const k = p.props.r / r;
+      for (const x of parts)
+        if (x.parent === p.id && k > 1) {
+          x.props.ox *= k;
+          x.props.oy *= k;
+        }
+    });
+    return false;
+  }
   /** whether the rope of this pulley hangs free */
   isLoose(id: string) {
     return this.loose.has(id);
@@ -391,6 +508,7 @@ export class Simulation {
     return [c * (x - a) + s * (y - b), -s * (x - a) + c * (y - b)];
   }
   private tilt(id: string) {
+    if (this.part(id)?.type === "gear") return this.gearOf(id).angle;
     let a = 0;
     for (const i of this.sys.frameAngle.get(id) ?? []) a += this.q[i];
     return a;
@@ -400,7 +518,7 @@ export class Simulation {
     const host = this.part(p.parent);
     // a pulley's block
     if (!host) return this.posOf(p.parent ?? "") ?? [0, 0];
-    return isBody(host) || host.type === "gears"
+    return isBody(host) || host.type === "gear"
       ? this.local(host.id, p.props.ox ?? 0, p.props.oy ?? 0)
       : (this.posOf(host.id) ?? [0, 0]);
   }
@@ -414,16 +532,16 @@ export class Simulation {
   /** where the piece is that a drag moves; nothing where it only turns */
   handle(id: string, slot?: string): Point | undefined {
     const p = this.part(id);
-    if (!p || slot?.startsWith("rim")) return undefined;
+    if (!p || this.turns(p, slot)) return undefined;
     if (p.type === "pulley" && slot) return this.posOf(`${id}:${slot}`);
-    if (p.type === "gears") return [p.props.x, p.props.y];
+    if (p.type === "gear") return [p.props.x, p.props.y];
     return this.posOf(id) ?? [p.props.x ?? 0, p.props.y ?? 0];
   }
-  private turner(p: Part, slot: string, at: Point) {
-    const { r1, r2 } = p.props;
-    return slot === "rim1"
-      ? new Turn(() => [p.props.x, p.props.y], -r1 / r2, at)
-      : new Turn(() => this.posOf(p.id)!, 1, at);
+  private turner(p: Part, at: Point) {
+    const { i, gain } = this.gearOf(p.id);
+    return i < 0
+      ? undefined
+      : new Turn(() => [p.props.x, p.props.y], 1 / gain, at);
   }
   /**
    * While time runs, what is dragged is pulled as a hand would pull it, by a spring with a damper: all
@@ -435,18 +553,23 @@ export class Simulation {
     if (p === undefined || this.grip !== undefined) return false;
     if (this.stuck !== undefined || isGuide(p) || p.type === "rope")
       return false;
-    if (p.type === "gears" && slot?.startsWith("rim")) {
+    if (this.turns(p, slot)) {
+      const turn = this.turner(p, at);
+      if (!turn) {
+        this.news = LOCKED;
+        return false;
+      }
       this.grip = {
         on: p.id,
-        to: [this.q[this.index(p.id, "psi")]],
+        to: [this.q[this.gearOf(p.id).i]],
         off: [0, 0],
-        turn: this.turner(p, slot, at),
+        turn,
       };
       this.grasp();
       return true;
     }
     const block = p.type === "pulley" && (slot === "a" || slot === "b");
-    if (["anchor", "gears", "pulley"].includes(p.type) && !block) {
+    if (["anchor", "gear", "pulley"].includes(p.type) && !block) {
       this.carried = p;
       this.going = [0, 0];
       this.change(() => {
@@ -467,7 +590,7 @@ export class Simulation {
   private grasp() {
     const { grip } = this;
     if (!grip) return;
-    const on = grip.turn ? this.index(grip.on, "psi") : grip.on;
+    const on = grip.turn ? this.gearOf(grip.on).i : grip.on;
     this.P.hold([{ on, to: grip.to }], this.q, this.w);
   }
   pull(at: Point) {
@@ -477,8 +600,36 @@ export class Simulation {
       to[0] += turn.to(at);
       return;
     }
-    to[0] = at[0] + off[0];
-    to[1] = at[1] + off[1];
+    [to[0], to[1]] = this.clearOfGears([at[0] + off[0], at[1] + off[1]]);
+  }
+  /** gears that are carried while time runs come up to others, and neither into them nor into mesh */
+  private clearOfGears(to: Point): Point {
+    const p = this.carried;
+    const train = p && trainOf(this.trains, p.id);
+    if (!train) return to;
+    const others = this.gearsBut(train.gears);
+    if (!others.length) return to;
+    // from where they are now, a little at a time: so they go round the others, and not through them
+    let { x, y } = p.props;
+    const far = Math.hypot(to[0] - x, to[1] - y);
+    const step = Math.max(0.05, far / 200);
+    for (let gone = 0; gone < far; gone += step) {
+      const left = Math.hypot(to[0] - x, to[1] - y);
+      const k = Math.min(1, step / (left || 1));
+      x += k * (to[0] - x);
+      y += k * (to[1] - y);
+      for (const g of train.gears)
+        for (const o of others) {
+          const dx = x + g.props.x - p.props.x - o.props.x;
+          const dy = y + g.props.y - p.props.y - o.props.y;
+          const d = Math.hypot(dx, dy) || 1e-9;
+          const over = g.props.r + o.props.r + 0.01 - d;
+          if (over <= 0) continue;
+          x += (over * dx) / d;
+          y += (over * dy) / d;
+        }
+    }
+    return [x, y];
   }
   /** what a hand pulls along, and where to */
   get held() {
@@ -504,8 +655,13 @@ export class Simulation {
     if (!p) return;
     const i = this.index(p.id, "bx");
     if (i < 0) return;
-    p.props.x = this.q[i];
-    p.props.y = this.q[i + 1];
+    const dx = this.q[i] - p.props.x;
+    const dy = this.q[i + 1] - p.props.y;
+    // gears in mesh go together
+    for (const g of trainOf(this.trains, p.id)?.gears ?? [p]) {
+      g.props.x += dx;
+      g.props.y += dy;
+    }
   }
   letGo() {
     if (!this.grip) return;
@@ -526,10 +682,7 @@ export class Simulation {
   /** a drag begins while time stands still */
   take(id: string, at: Point, slot?: string) {
     const p = this.part(id);
-    this.turning =
-      p?.type === "gears" && slot?.startsWith("rim")
-        ? this.turner(p, slot, at)
-        : undefined;
+    this.turning = p && this.turns(p, slot) ? this.turner(p, at) : undefined;
   }
   /** by how much each rope is stretched beyond its own length */
   private strain() {
@@ -547,6 +700,12 @@ export class Simulation {
     if (!p) return undefined;
     if (p.type === "idler" && this.part(p.parent)?.type === "anchor")
       return this.put(p.parent!, at);
+    if (this.turns(p, slot)) {
+      if (!this.turning) return LOCKED;
+      this.q[this.gearOf(id).i] += this.turning.to(at);
+      this.w.fill(0);
+      return undefined;
+    }
     const set = (name: string, v: number) => {
       const i = this.index(id, name);
       if (i >= 0) this.q[i] = v;
@@ -566,14 +725,14 @@ export class Simulation {
     else if (p.type === "idler") {
       const [x, y] = this.toLocal(p.parent!, at);
       shift(() => ([props.ox, props.oy] = [x, y]));
-    } else if (p.type === "gears" && !this.turning)
-      shift(() => ([props.x, props.y] = at));
-    else if (p.type === "pulley" && !slot)
+    } else if (p.type === "gear") {
+      const free = this.seat(props.r, at, p);
+      if (!free) return "There is no room for the gear there.";
+      shift(() => ([props.x, props.y] = free));
+    } else if (p.type === "pulley" && !slot)
       shift(() => ([props.x, props.y] = at));
     else seat = false;
-    if (p.type === "gears" && this.turning)
-      set("psi", this.q[this.index(id, "psi")] + this.turning.to(at));
-    else if (p.type === "pulley" && slot)
+    if (p.type === "pulley" && slot)
       set(
         "s",
         slot === "a" ? props.y - props.l1 - at[1] : at[1] - props.y + props.l2
