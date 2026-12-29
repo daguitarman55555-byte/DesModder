@@ -540,14 +540,19 @@
 
     /**
      * Where the surface cuts the line from a liquid cell's centre to an air
-     * cell's, as a share of the way: where the density passes half.
+     * cell's, as a share of the way. Under a flat surface x above the full
+     * cell's centre the two densities are 1 - (1 - x)^2 / 2 and x^2 / 2 of a
+     * full one, so their sum gives x itself. A line drawn between the two is
+     * up to 0.07 of a cell out and its slope a quarter, which kept still water
+     * moving and damped short waves.
      */
     surfaceCut(c, a) {
       const half = 0.5 * this.restDensity;
       const dc = this.particleDensity[c];
       const da = this.particleDensity[a];
       if (dc <= half) return 1; // a film or drop thinner than a cell
-      return Math.min(1, Math.max(0.1, (dc - half) / (dc - da)));
+      const both = (Math.min(dc, 2 * half) + da) / (2 * half);
+      return Math.min(1, Math.max(0.1, both - 0.5));
     }
 
     /**

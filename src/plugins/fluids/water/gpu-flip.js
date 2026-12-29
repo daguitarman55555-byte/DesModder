@@ -71,7 +71,7 @@ float diagOf(ivec2 c) {
 }
 // flip.js surfaceCut, from the densities of a liquid cell and an air cell.
 float surfaceCut(float dc, float da) {
-  return dc <= 0.5 * rest ? 1. : clamp((dc - 0.5 * rest) / (dc - da), 0.1, 1.);
+  return dc <= 0.5 * rest ? 1. : clamp((min(dc, rest) + da) / rest - 0.5, 0.1, 1.);
 }
 `;
 

@@ -1,0 +1,553 @@
+// Water in a box, in three dimensions, on the graphics card (WebGPU).
+//
+// Particles carry the water and a staggered grid makes it incompressible
+// (FLIP with affine particles). In a step: particles to grid, gravity, the
+// pressure that leaves no cell gaining or losing water, grid back to
+// particles, particles move. Metres, seconds; y is up.
+//
+// A cell is water where it is more than half full. What is thinner than that
+// (a drop, a splash) falls freely, as it should. The pressure is nought at the
+// surface itself, found between two cell centres from how full they are, and
+// not at the nearest cell centre, or still water would show the grid's steps.
+
+const WGSL = /* wgsl */ `
+struct U {
+  n: vec3<i32>, count: u32,
+  h: f32, dt: f32, g: f32, flip: f32,
+  ball: vec4<f32>,          // centre and radius; radius 0 for none
+  drift: vec4<f32>,         // its velocity
+  omega: f32, even: f32, time: f32, spare: f32,
+};
+struct P { x: vec4<f32>, v: vec4<f32>, a: vec4<f32>, b: vec4<f32>, c: vec4<f32> };
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<storage, read_write> part: array<P>;
+@group(0) @binding(2) var<storage, read_write> acc: array<atomic<i32>>;
+@group(0) @binding(3) var<storage, read_write> vel: array<vec4<f32>>; // w: how each came to be known
+@group(0) @binding(4) var<storage, read_write> old: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read_write> face: array<vec4<f32>>; // how open the three lower faces are; 1 / diagonal
+@group(0) @binding(6) var<storage, read_write> cell: array<vec4<f32>>; // right side, how full, whether water
+@group(0) @binding(7) var<storage, read_write> pres: array<f32>;
+@group(0) @binding(8) var<storage, read_write> fine: array<atomic<i32>>;
+
+const FIX = 524288.0;
+const PER = 8.0; // particles in a full cell
+fn id(c: vec3<i32>) -> u32 { let s = u.n + 1; return u32(c.x + s.x * (c.y + s.y * c.z)); }
+fn corner(k: i32) -> vec3<i32> { return vec3<i32>(k & 1, (k >> 1) & 1, k >> 2); }
+fn axis(a: i32) -> vec3<i32> { return vec3<i32>(i32(a == 0), i32(a == 1), i32(a == 2)); }
+fn shift(a: i32) -> vec3<f32> { return vec3<f32>(0.5) - 0.5 * vec3<f32>(axis(a)); }
+fn within(c: vec3<i32>) -> bool { return all(c >= vec3<i32>(0)) && all(c < u.n); }
+fn node(c: vec3<i32>, a: i32) -> vec3<i32> { return clamp(c, vec3<i32>(0), u.n - 1 + axis(a)); }
+fn share(f: vec3<f32>, o: vec3<i32>) -> vec3<f32> { return select(1.0 - f, f, o == vec3<i32>(1)); }
+fn gap(x: vec3<f32>) -> f32 { return select(1e3, distance(x, u.ball.xyz) - u.ball.w, u.ball.w > 0.0); }
+
+@compute @workgroup_size(256) fn wipe(@builtin(global_invocation_id) g: vec3<u32>) {
+  let i = g.x + g.y * 65535u * 256u;
+  if (i < arrayLength(&acc)) { atomicStore(&acc[i], 0); }
+}
+@compute @workgroup_size(256) fn wipeFine(@builtin(global_invocation_id) g: vec3<u32>) {
+  let i = g.x + g.y * 65535u * 256u;
+  if (i < arrayLength(&fine)) { atomicStore(&fine[i], 0); }
+}
+
+@compute @workgroup_size(64) fn toGrid(@builtin(global_invocation_id) g: vec3<u32>) {
+  if (g.x >= u.count) { return; }
+  let q = part[g.x];
+  let x = q.x.xyz / u.h;
+  for (var a = 0; a < 3; a++) {
+    let at = x - shift(a);
+    let b = vec3<i32>(floor(at));
+    let f = fract(at);
+    var lean = q.a.xyz;
+    if (a == 1) { lean = q.b.xyz; } else if (a == 2) { lean = q.c.xyz; }
+    for (var k = 0; k < 8; k++) {
+      let o = corner(k);
+      let s = share(f, o);
+      let w = s.x * s.y * s.z;
+      let i = 7u * id(node(b + o, a));
+      let m = q.v[a] + dot(lean, (vec3<f32>(o) - f) * u.h);
+      atomicAdd(&acc[i + u32(a)], i32(round(w * m * FIX)));
+      atomicAdd(&acc[i + 3u + u32(a)], i32(round(w * FIX)));
+    }
+  }
+  let at = x - 0.5;
+  let b = vec3<i32>(floor(at));
+  let f = fract(at);
+  for (var k = 0; k < 8; k++) {
+    let o = corner(k);
+    let s = share(f, o);
+    atomicAdd(&acc[7u * id(clamp(b + o, vec3<i32>(0), u.n - 1)) + 6u], i32(round(s.x * s.y * s.z * FIX)));
+  }
+}
+
+@compute @workgroup_size(4, 4, 4) fn grid(@builtin(global_invocation_id) g: vec3<u32>) {
+  let c = vec3<i32>(g);
+  if (any(c > u.n)) { return; }
+  let i = id(c);
+  var v = vec3<f32>(0.0);
+  var known = 0u;
+  var open = vec3<f32>(0.0);
+  for (var a = 0; a < 3; a++) {
+    let w = f32(atomicLoad(&acc[7u * i + 3u + u32(a)]));
+    if (w > 0.0) { v[a] = f32(atomicLoad(&acc[7u * i + u32(a)])) / w; known |= 1u << u32(2 * a); }
+    if (c[a] > 0 && c[a] < u.n[a]) {
+      open[a] = clamp(0.5 + gap((vec3<f32>(c) + shift(a)) * u.h) / u.h, 0.0, 1.0);
+      if (open[a] < 0.02) { open[a] = 0.0; }
+    }
+  }
+  old[i] = vec4<f32>(v, 0.0);
+  v.y -= u.g * u.dt;
+  for (var a = 0; a < 3; a++) { if (c[a] == 0 || c[a] == u.n[a]) { v[a] = 0.0; known |= 1u << u32(2 * a); } }
+  vel[i] = vec4<f32>(v, f32(known));
+  face[i] = vec4<f32>(open, 0.0);
+  var full = 0.0;
+  if (within(c)) {
+    let room = clamp(0.5 + gap((vec3<f32>(c) + 0.5) * u.h) / u.h, 0.0, 1.0);
+    if (room > 0.0) { full = f32(atomicLoad(&acc[7u * i + 6u])) / (FIX * PER * max(room, 0.25)); }
+  }
+  cell[i] = vec4<f32>(0.0, full, f32(full > 0.5), 0.0);
+}
+
+// How far from a water cell to the surface, as a part of the way to the next.
+// Under a flat surface x above the wet centre the two read 1 - (1 - x)^2 / 2
+// and x^2 / 2, so together they give x itself; a line drawn between them would
+// be a quarter out, one way low in a cell and the other way high in it.
+fn reach(wet: f32, dry: f32) -> f32 { return clamp(min(wet, 1.0) + dry - 0.5, 0.1, 1.0); }
+
+@compute @workgroup_size(4, 4, 4) fn balance(@builtin(global_invocation_id) g: vec3<u32>) {
+  let c = vec3<i32>(g);
+  if (!within(c)) { return; }
+  let i = id(c);
+  if (cell[i].z < 0.5) { pres[i] = 0.0; return; }
+  var diagonal = 0.0;
+  var out = 0.0;
+  var surface = false;
+  for (var a = 0; a < 3; a++) {
+    let e = axis(a);
+    for (var s = 0; s < 2; s++) {
+      let f = id(c + s * e);
+      let w = face[f][a];
+      let away = f32(2 * s - 1);
+      out += away * (w * vel[f][a] + (1.0 - w) * select(0.0, u.drift[a], u.ball.w > 0.0 && c[a] + s > 0 && c[a] + s < u.n[a]));
+      if (w > 0.0) {
+        let m = id(c + (2 * s - 1) * e);
+        if (cell[m].z > 0.5) { diagonal += w; } else { diagonal += w / reach(cell[i].y, cell[m].y); surface = true; }
+      }
+    }
+  }
+  cell[i].x = -(u.h / u.dt) * out;
+  cell[i].w = u.even * clamp(cell[i].y - 1.0, select(-0.5, 0.0, surface), 0.5);
+  old[i].w = 0.0;
+  face[i].w = select(0.0, 1.0 / diagonal, diagonal > 1e-4);
+}
+
+override SHADE: i32 = 0;
+@compute @workgroup_size(8, 8, 4) fn press(@builtin(global_invocation_id) g: vec3<u32>) {
+  var c = vec3<i32>(i32(g.x) * 2, i32(g.y), i32(g.z));
+  c.x += (c.y + c.z + SHADE) & 1;
+  if (!within(c)) { return; }
+  let i = id(c);
+  if (cell[i].z < 0.5) { return; }
+  let s = u.n + 1;
+  let r = i + 1u; let t = i + u32(s.x); let k = i + u32(s.x * s.y);
+  var sum = cell[i].x;
+  let lo = face[i].xyz;
+  if (lo.x > 0.0) { sum += lo.x * pres[i - 1u]; }
+  if (lo.y > 0.0) { sum += lo.y * pres[i - u32(s.x)]; }
+  if (lo.z > 0.0) { sum += lo.z * pres[i - u32(s.x * s.y)]; }
+  sum += face[r].x * pres[r] + face[t].y * pres[t] + face[k].z * pres[k];
+  pres[i] = mix(pres[i], sum * face[i].w, u.omega);
+}
+
+@compute @workgroup_size(4, 4, 4) fn project(@builtin(global_invocation_id) g: vec3<u32>) {
+  let c = vec3<i32>(g);
+  if (any(c > u.n)) { return; }
+  let i = id(c);
+  for (var a = 0; a < 3; a++) {
+    if (c[a] == 0 || c[a] == u.n[a] || any(c >= u.n + axis(a))) { continue; }
+    let w = face[i][a];
+    let m = id(c - axis(a));
+    let here = cell[i].z > 0.5;
+    let there = cell[m].z > 0.5;
+    if (w > 0.0 && (here || there)) {
+      var slope = pres[i] - pres[m];
+      if (here && !there) { slope = pres[i] / reach(cell[i].y, cell[m].y); }
+      if (there && !here) { slope = -pres[m] / reach(cell[m].y, cell[i].y); }
+      vel[i][a] -= u.dt / u.h * slope;
+    }
+    if (w < 1.0) { vel[i][a] = mix(u.drift[a], vel[i][a], w); }
+  }
+}
+
+// Particles bunch up and thin out slowly, because a step is not exact. The same
+// kind of solve finds the smallest shift that evens them out, and only moves
+// them by it: a velocity that did the same stirred still water (Kugelstadt,
+// Longva, Thuerey and Bender 2019). Its unknown lives in old.w.
+@compute @workgroup_size(8, 8, 4) fn ease(@builtin(global_invocation_id) g: vec3<u32>) {
+  var c = vec3<i32>(i32(g.x) * 2, i32(g.y), i32(g.z));
+  c.x += (c.y + c.z + SHADE) & 1;
+  if (!within(c)) { return; }
+  let i = id(c);
+  if (cell[i].z < 0.5) { return; }
+  let s = u.n + 1;
+  let r = i + 1u; let t = i + u32(s.x); let k = i + u32(s.x * s.y);
+  var sum = cell[i].w;
+  let lo = face[i].xyz;
+  if (lo.x > 0.0) { sum += lo.x * old[i - 1u].w; }
+  if (lo.y > 0.0) { sum += lo.y * old[i - u32(s.x)].w; }
+  if (lo.z > 0.0) { sum += lo.z * old[i - u32(s.x * s.y)].w; }
+  sum += face[r].x * old[r].w + face[t].y * old[t].w + face[k].z * old[k].w;
+  old[i].w = mix(old[i].w, sum * face[i].w, 1.6);
+}
+// The shift at each face, in cells, kept where the sums of this step were.
+@compute @workgroup_size(4, 4, 4) fn shifts(@builtin(global_invocation_id) g: vec3<u32>) {
+  let c = vec3<i32>(g);
+  if (any(c > u.n)) { return; }
+  let i = id(c);
+  for (var a = 0; a < 3; a++) {
+    var d = 0.0;
+    if (face[i][a] > 0.0 && all(c < u.n + axis(a))) {
+      let m = id(c - axis(a));
+      let here = cell[i].z > 0.5;
+      let there = cell[m].z > 0.5;
+      d = old[m].w - old[i].w;
+      if (here && !there) { d = -old[i].w / reach(cell[i].y, cell[m].y); }
+      if (there && !here) { d = old[m].w / reach(cell[m].y, cell[i].y); }
+      if (!here && !there) { d = 0.0; }
+    }
+    atomicStore(&acc[7u * i + u32(a)], bitcast<i32>(clamp(d, -0.25, 0.25)));
+  }
+}
+
+// Faces no particle reached get their neighbours' mean, two cells out.
+override ROUND: u32 = 1u;
+@compute @workgroup_size(4, 4, 4) fn spread(@builtin(global_invocation_id) g: vec3<u32>) {
+  let c = vec3<i32>(g);
+  if (any(c > u.n)) { return; }
+  let i = id(c);
+  var known = u32(vel[i].w);
+  let was = known;
+  for (var a = 0; a < 3; a++) {
+    if (((was >> u32(2 * a)) & 3u) != 0u) { continue; }
+    var sum = 0.0;
+    var many = 0.0;
+    for (var k = 0; k < 6; k++) {
+      let d = c + (2 * (k & 1) - 1) * axis(k >> 1);
+      if (any(d < vec3<i32>(0)) || any(d > u.n - 1 + axis(a))) { continue; }
+      let j = id(d);
+      let level = (u32(vel[j].w) >> u32(2 * a)) & 3u;
+      if (level > 0u && level <= ROUND) { sum += vel[j][a]; many += 1.0; }
+    }
+    if (many > 0.0) { vel[i][a] = sum / many; known |= (ROUND + 1u) << u32(2 * a); }
+  }
+  vel[i].w = f32(known);
+}
+
+fn flow(x: vec3<f32>) -> vec3<f32> {
+  var v = vec3<f32>(0.0);
+  for (var a = 0; a < 3; a++) {
+    let at = x / u.h - shift(a);
+    let b = vec3<i32>(floor(at));
+    let f = fract(at);
+    for (var k = 0; k < 8; k++) {
+      let o = corner(k);
+      let s = share(f, o);
+      v[a] += s.x * s.y * s.z * vel[id(node(b + o, a))][a];
+    }
+  }
+  return v;
+}
+
+@compute @workgroup_size(64) fn toParticles(@builtin(global_invocation_id) g: vec3<u32>) {
+  if (g.x >= u.count) { return; }
+  var q = part[g.x];
+  var now = vec3<f32>(0.0);
+  var before = vec3<f32>(0.0);
+  var lean = array<vec3<f32>, 3>();
+  var ease = vec3<f32>(0.0);
+  for (var a = 0; a < 3; a++) {
+    let at = q.x.xyz / u.h - shift(a);
+    let b = vec3<i32>(floor(at));
+    let f = fract(at);
+    for (var k = 0; k < 8; k++) {
+      let o = corner(k);
+      let s = share(f, o);
+      let i = id(node(b + o, a));
+      let up = select(vec3<f32>(-1.0), vec3<f32>(1.0), o == vec3<i32>(1)) / u.h;
+      let w = s.x * s.y * s.z;
+      now[a] += w * vel[i][a];
+      before[a] += w * old[i][a];
+      ease[a] += w * bitcast<f32>(atomicLoad(&acc[7u * i + u32(a)]));
+      lean[a] += vec3<f32>(up.x * s.y * s.z, s.x * up.y * s.z, s.x * s.y * up.z) * vel[i][a];
+    }
+  }
+  var v = now + u.flip * (q.v.xyz - before);
+  let half_ = q.x.xyz + 0.5 * u.dt * now;
+  let top = vec3<f32>(u.n) * u.h;
+  let edge = 0.02 * u.h;
+  var x = q.x.xyz + u.dt * flow(clamp(half_, vec3<f32>(edge), top - edge)) + ease * u.h;
+  if (u.ball.w > 0.0) {
+    let d = x - u.ball.xyz;
+    let r = length(d);
+    if (r < u.ball.w + edge) {
+      let n = d / max(r, 1e-6);
+      x = u.ball.xyz + n * (u.ball.w + edge);
+      v -= min(dot(v - u.drift.xyz, n), 0.0) * n;
+    }
+  }
+  x = clamp(x, vec3<f32>(edge), top - edge);
+  // Froth: fast water with air about it. It lasts a second or so.
+  let c = clamp(vec3<i32>(x / u.h), vec3<i32>(0), u.n - 1);
+  let thin = 1.0 - smoothstep(0.35, 0.95, cell[id(c)].y);
+  let rough = smoothstep(0.7, 2.2, length(v));
+  let swirl = smoothstep(18.0, 70.0, length(vec3<f32>(lean[2].y - lean[1].z, lean[0].z - lean[2].x, lean[1].x - lean[0].y)));
+  let born = u.dt * 9.0 * thin * max(rough * 0.6, swirl);
+  let foam = clamp(q.x.w + born * (1.0 - q.x.w) - u.dt * 0.9 * q.x.w, 0.0, 1.0);
+  part[g.x] = P(vec4<f32>(x, foam), vec4<f32>(v, 0.0), vec4<f32>(lean[0], 0.0), vec4<f32>(lean[1], 0.0), vec4<f32>(lean[2], 0.0));
+}
+
+// How full space is, twice as finely, for drawing.
+@compute @workgroup_size(64) fn draw(@builtin(global_invocation_id) g: vec3<u32>) {
+  if (g.x >= u.count) { return; }
+  let q = part[g.x].x;
+  let at = q.xyz * 2.0 / u.h - 0.5;
+  let b = vec3<i32>(floor(at));
+  let f = fract(at);
+  let s = 2 * u.n;
+  for (var k = 0; k < 8; k++) {
+    let o = corner(k);
+    let w3 = share(f, o);
+    let w = w3.x * w3.y * w3.z;
+    let c = clamp(b + o, vec3<i32>(0), s - 1);
+    let i = 2u * u32(c.x + s.x * (c.y + s.y * c.z));
+    atomicAdd(&fine[i], i32(w * FIX));
+    atomicAdd(&fine[i + 1u], i32(w * q.w * FIX));
+  }
+}
+`;
+
+const PARTICLE = 80; // bytes
+
+export class Water3D {
+  static async create(device, options) {
+    const w = new Water3D(device, options);
+    await w.build();
+    return w;
+  }
+
+  /** `size` in cells, `cell` in metres, `fill(x, y, z)` whether water starts there. */
+  constructor(
+    device,
+    { size, cell, fill, velocity, dt = 1 / 240, sweeps = 30 }
+  ) {
+    Object.assign(this, { device, size, cell, dt, sweeps });
+    this.time = 0;
+    this.steps = 0;
+    this.gravity = 9.81;
+    this.flip = 0.96;
+    this.even = 0.5; // how much of a crowd each step lets out
+    this.easing = 8;
+    this.ball = [0, 0, 0, 0];
+    this.drift = [0, 0, 0];
+    this.nodes = (size[0] + 1) * (size[1] + 1) * (size[2] + 1);
+    const h = cell;
+    const list = [];
+    let seed = 7;
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let k = 0; k < 2 * size[2]; k++)
+      for (let j = 0; j < 2 * size[1]; j++)
+        for (let i = 0; i < 2 * size[0]; i++) {
+          const at = [i, j, k].map(
+            (c) => (c + 0.5 + 0.35 * (random() - 0.5)) * h * 0.5
+          );
+          if (
+            !fill((i + 0.5) * h * 0.5, (j + 0.5) * h * 0.5, (k + 0.5) * h * 0.5)
+          )
+            continue;
+          list.push(
+            ...at,
+            0,
+            ...(velocity?.(...at) ?? [0, 0, 0]),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          );
+        }
+    this.count = list.length / 20;
+    const storage =
+      GPUBufferUsage.STORAGE |
+      GPUBufferUsage.COPY_SRC |
+      GPUBufferUsage.COPY_DST;
+    const buffer = (bytes, usage = storage) =>
+      device.createBuffer({ size: bytes, usage });
+    this.uniform = buffer(80, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    this.particles = buffer(Math.max(this.count, 1) * PARTICLE);
+    device.queue.writeBuffer(this.particles, 0, new Float32Array(list));
+    this.fineCount = 8 * size[0] * size[1] * size[2];
+    this.buffers = [
+      this.uniform,
+      this.particles,
+      buffer(this.nodes * 28), // acc
+      buffer(this.nodes * 16), // vel
+      buffer(this.nodes * 16), // old
+      buffer(this.nodes * 16), // face
+      buffer(this.nodes * 16), // cell
+      buffer(this.nodes * 4), // pres
+      buffer(this.fineCount * 8), // fine
+    ];
+    this.fine = this.buffers[8];
+  }
+
+  async build() {
+    const { device } = this;
+    const module = device.createShaderModule({ code: WGSL });
+    const bindGroupLayout = device.createBindGroupLayout({
+      entries: this.buffers.map((_, binding) => ({
+        binding,
+        visibility: GPUShaderStage.COMPUTE,
+        buffer: { type: binding === 0 ? "uniform" : "storage" },
+      })),
+    });
+    this.group = device.createBindGroup({
+      layout: bindGroupLayout,
+      entries: this.buffers.map((buffer, binding) => ({
+        binding,
+        resource: { buffer },
+      })),
+    });
+    const layout = device.createPipelineLayout({
+      bindGroupLayouts: [bindGroupLayout],
+    });
+    const make = (entryPoint, constants) =>
+      device.createComputePipelineAsync({
+        layout,
+        compute: { module, entryPoint, constants },
+      });
+    const names = [
+      "wipe",
+      "wipeFine",
+      "toGrid",
+      "grid",
+      "balance",
+      "project",
+      "shifts",
+      "toParticles",
+      "draw",
+    ];
+    const made = await Promise.all([
+      ...names.map((n) => make(n)),
+      make("press", { SHADE: 0 }),
+      make("press", { SHADE: 1 }),
+      make("ease", { SHADE: 0 }),
+      make("ease", { SHADE: 1 }),
+      make("spread", { ROUND: 1 }),
+      make("spread", { ROUND: 2 }),
+    ]);
+    this.pipes = Object.fromEntries(
+      [...names, "red", "black", "ease1", "ease2", "spread1", "spread2"].map(
+        (n, i) => [n, made[i]]
+      )
+    );
+  }
+
+  settings() {
+    const [nx, ny, nz] = this.size;
+    const data = new ArrayBuffer(80);
+    new Int32Array(data, 0, 4).set([nx, ny, nz, this.count]);
+    new Float32Array(data, 16).set([
+      this.cell,
+      this.dt,
+      this.gravity,
+      this.flip,
+      ...this.ball,
+      ...this.drift,
+      0,
+      // The best over-relaxation for a box this size, a little under it.
+      this.omega ?? 2 / (1 + Math.sin(Math.PI / Math.max(...this.size))) - 0.06,
+      this.even,
+      this.time,
+      0,
+    ]);
+    this.device.queue.writeBuffer(this.uniform, 0, data);
+  }
+
+  /** `steps` steps of `dt`; the settings hold for all of them. */
+  step(steps = 1, encoder = this.device.createCommandEncoder(), stamps) {
+    this.settings();
+    const [nx, ny, nz] = this.size;
+    const pass = encoder.beginComputePass(
+      stamps ? { timestampWrites: stamps } : undefined
+    );
+    pass.setBindGroup(0, this.group);
+    const run = (name, ...groups) => {
+      pass.setPipeline(this.pipes[name]);
+      pass.dispatchWorkgroups(...groups);
+    };
+    const many = Math.ceil(this.count / 64);
+    const all = [nx, ny, nz].map((n) => Math.ceil((n + 1) / 4));
+    const half = [Math.ceil(nx / 16), Math.ceil(ny / 8), Math.ceil(nz / 4)];
+    for (let k = 0; k < steps; k++) {
+      run("wipe", Math.ceil((this.nodes * 7) / 256));
+      run("toGrid", many);
+      run("grid", ...all);
+      run("balance", ...all);
+      for (let s = 0; s < this.sweeps; s++) {
+        run("red", ...half);
+        run("black", ...half);
+      }
+      run("project", ...all);
+      for (let s = 0; s < this.easing; s++) {
+        run("ease1", ...half);
+        run("ease2", ...half);
+      }
+      run("shifts", ...all);
+      run("spread1", ...all);
+      run("spread2", ...all);
+      run("toParticles", many);
+    }
+    pass.end();
+    this.time += steps * this.dt;
+    this.steps += steps;
+    return encoder;
+  }
+
+  /** Fills the finer grid the picture is drawn from. */
+  field(encoder) {
+    const pass = encoder.beginComputePass();
+    pass.setBindGroup(0, this.group);
+    pass.setPipeline(this.pipes.wipeFine);
+    pass.dispatchWorkgroups(Math.ceil((this.fineCount * 2) / 256));
+    pass.setPipeline(this.pipes.draw);
+    pass.dispatchWorkgroups(Math.ceil(this.count / 64));
+    pass.end();
+  }
+
+  /** A copy of a buffer's numbers, for the checks. */
+  async read(which) {
+    const from = this.buffers[which];
+    const to = this.device.createBuffer({
+      size: from.size,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    const encoder = this.device.createCommandEncoder();
+    encoder.copyBufferToBuffer(from, 0, to, 0, from.size);
+    this.device.queue.submit([encoder.finish()]);
+    await to.mapAsync(GPUMapMode.READ);
+    const out = new Float32Array(to.getMappedRange().slice(0));
+    to.destroy();
+    return out;
+  }
+
+  destroy() {
+    for (const b of this.buffers) b.destroy();
+  }
+}

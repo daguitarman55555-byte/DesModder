@@ -151,6 +151,12 @@ Two defects set how the water differed from the experiments:
 | Run-up, H 30 cm          | 2.27 H       | 2.01 H    | 2.60 H       | 2.43 H    | 2.35 H           |
 | Dam-break front          | 7.5%         | 8.3%      | 9.6%         | 10.3%     | Martin & Moyce   |
 
+Since then `surfaceCut` finds the surface from the sum of the two densities,
+which is exact under a flat surface, where a line between them was up to 0.07
+of a cell out. Still water at 1 cm creeps at 0.04 cm/s (median) and not 0.30,
+the short wave's damping is 0.19 /s and not 0.29 (5 mm: 0.04), and the other
+checks hold; the run-up of 30 cm reads 1.94 H, within its runs' scatter.
+
 Not better everywhere: the run-up at 1 cm is lower (the jet is about a cell
 thick there), as is the 20 cm one at 5 mm, and still water creeps at 3–4 mm/s
 (median) where it crept at 0.3. The measured damping includes the tank's front

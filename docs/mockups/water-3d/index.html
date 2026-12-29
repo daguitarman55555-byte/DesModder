@@ -1,0 +1,398 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>3D water, mock-up</title>
+<style>
+  html,
+  body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #fff;
+    font:
+      14px/1.4 system-ui,
+      sans-serif;
+    color: #222;
+  }
+  body.dark {
+    background: #050505;
+    color: #ddd;
+  }
+  canvas {
+    width: 100vw;
+    height: 100vh;
+    display: block;
+    touch-action: none;
+    cursor: grab;
+  }
+  canvas.ball {
+    cursor: move;
+  }
+  #panel {
+    position: fixed;
+    top: 12px;
+    right: 12px;
+    width: 218px;
+    padding: 12px 14px;
+    background: #ffffffee;
+    border: 1px solid #ccc;
+    border-radius: 6px;
+  }
+  .dark #panel {
+    background: #161616ee;
+    border-color: #444;
+  }
+  #panel h1 {
+    font-size: 15px;
+    margin: 0 0 8px;
+  }
+  #panel p {
+    margin: 10px 0 5px;
+    font-size: 12px;
+    opacity: 0.75;
+  }
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  button {
+    font: inherit;
+    font-size: 13px;
+    padding: 4px 9px;
+    border: 1px solid #bbb;
+    border-radius: 4px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+  }
+  button.on {
+    background: #2d70b3;
+    border-color: #2d70b3;
+    color: #fff;
+  }
+  #says {
+    font-size: 12px;
+    opacity: 0.8;
+    margin-top: 10px;
+    min-height: 34px;
+  }
+</style>
+<canvas></canvas>
+<div id="panel">
+  <h1>Water in 3D</h1>
+  <div class="row" id="scene"></div>
+  <p>Ball</p>
+  <div class="row" id="ball"></div>
+  <p>Speed</p>
+  <div class="row" id="speed"></div>
+  <p>Detail</p>
+  <div class="row" id="detail"></div>
+  <p>Paper</p>
+  <div class="row" id="paper"></div>
+  <div id="says"></div>
+</div>
+<script type="module">
+  import { Water3D } from "./solver.js";
+  import { WaterLook } from "./look.js";
+
+  const says = document.querySelector("#says");
+  const canvas = document.querySelector("canvas");
+  const adapter = await navigator.gpu?.requestAdapter({
+    powerPreference: "high-performance",
+  });
+  if (!adapter) {
+    says.textContent = "This browser has no WebGPU, which the 3D water needs.";
+    throw new Error("No WebGPU");
+  }
+  const timed = adapter.features.has("timestamp-query");
+  const device = await adapter.requestDevice({
+    requiredFeatures: timed ? ["timestamp-query"] : [],
+  });
+  device.addEventListener("uncapturederror", (e) =>
+    console.error(e.error.message)
+  );
+  const context = canvas.getContext("webgpu");
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  context.configure({ device, format });
+
+  const ROOM = [1, 0.75, 0.5];
+  const CELLS = { Normal: 64, Fine: 96, Finest: 128 };
+  const SCENES = {
+    Dam: { fill: (x, y) => x < 0.32 && y < 0.42 },
+    Drop: {
+      fill: (x, y, z) =>
+        y < 0.14 || Math.hypot(x - 0.5, y - 0.42, z - 0.25) < 0.12,
+    },
+    Slosh: { fill: (x, y) => y < 0.2 + 0.09 * Math.cos(Math.PI * x) },
+    Corners: {
+      fill: (x, y, z) =>
+        y < 0.36 && ((x < 0.24 && z < 0.24) || (x > 0.76 && z > 0.26)),
+    },
+    Still: { fill: (x, y) => y < 0.26 },
+  };
+  const state = {
+    scene: "Dam",
+    ball: "On",
+    speed: "1",
+    detail: "Normal",
+    paper: "White",
+  };
+  let water, look, hold;
+  const camera = {
+    turn: -0.55,
+    tilt: 0.36,
+    far: 1.95,
+    zoom: Math.tan(0.36),
+    at: [0.58, 0.24, 0.25],
+  };
+  const ball = {
+    at: [0.66, 0.16, 0.25],
+    r: 0.075,
+    goal: undefined,
+    v: [0, 0, 0],
+  };
+
+  let making = 0;
+  async function begin() {
+    const turn = ++making;
+    const n = CELLS[state.detail];
+    const next = await Water3D.create(device, {
+      size: ROOM.map((l) => Math.round(l * n)),
+      cell: 1 / n,
+      dt: n > 100 ? 1 / 480 : 1 / 240,
+      sweeps: Math.round((30 * n) / 64),
+      fill: (x, y, z) =>
+        SCENES[state.scene].fill(x, y, z) &&
+        (state.ball === "Off" ||
+          Math.hypot(x - ball.at[0], y - ball.at[1], z - ball.at[2]) > ball.r),
+    });
+    if (turn !== making) return next.destroy();
+    look?.destroy();
+    water?.destroy();
+    water = next;
+    then = 0;
+    look = new WaterLook(device, water, format);
+  }
+
+  const chips = (id, names, act) => {
+    const row = document.querySelector("#" + id);
+    const mark = () =>
+      [...row.children].forEach((b) =>
+        b.classList.toggle("on", b.dataset.v === state[id])
+      );
+    for (const [value, label] of names) {
+      const b = document.createElement("button");
+      b.dataset.v = value;
+      b.textContent = label;
+      b.onclick = () => {
+        state[id] = value;
+        mark();
+        act?.();
+      };
+      row.append(b);
+    }
+    mark();
+  };
+  const same = (list) => list.map((n) => [n, n]);
+  chips("scene", same(Object.keys(SCENES)), begin);
+  chips("ball", same(["On", "Off"]));
+  chips("speed", [
+    ["1", "Real"],
+    ["0.5", "1/2"],
+    ["0.25", "1/4"],
+    ["0", "Pause"],
+  ]);
+  chips("detail", same(Object.keys(CELLS)), begin);
+  chips("paper", same(["White", "Black"]), () =>
+    document.body.classList.toggle("dark", state.paper === "Black")
+  );
+
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  function view() {
+    const { turn, tilt, far, at, zoom } = camera;
+    const ahead = [
+      -Math.sin(turn) * Math.cos(tilt),
+      -Math.sin(tilt),
+      -Math.cos(turn) * Math.cos(tilt),
+    ];
+    const right = [Math.cos(turn), 0, -Math.sin(turn)];
+    const up = [
+      right[1] * ahead[2] - right[2] * ahead[1],
+      right[2] * ahead[0] - right[0] * ahead[2],
+      right[0] * ahead[1] - right[1] * ahead[0],
+    ];
+    return {
+      eye: at.map((c, i) => c - ahead[i] * far),
+      right,
+      up,
+      ahead,
+      zoom,
+    };
+  }
+  const ray = (e) => {
+    const v = view();
+    const x =
+      ((2 * e.clientX) / innerWidth - 1) * (innerWidth / innerHeight) * v.zoom;
+    const y = (1 - (2 * e.clientY) / innerHeight) * v.zoom;
+    const d = v.ahead.map((a, i) => a + x * v.right[i] + y * v.up[i]);
+    return { v, d };
+  };
+  const onBall = (e) => {
+    if (state.ball === "Off") return;
+    const { v, d } = ray(e);
+    const q = v.eye.map((c, i) => c - ball.at[i]);
+    const a = dot(d, d),
+      b = dot(q, d);
+    return b * b - a * (dot(q, q) - (1.25 * ball.r) ** 2) > 0;
+  };
+  canvas.onpointerdown = (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    hold = { ball: onBall(e), x: e.clientX, y: e.clientY };
+  };
+  canvas.onpointermove = (e) => {
+    if (!hold) return canvas.classList.toggle("ball", !!onBall(e));
+    if (hold.ball) {
+      // In the plane through the ball that faces the eye.
+      const { v, d } = ray(e);
+      const depth = dot(
+        ball.at.map((c, i) => c - v.eye[i]),
+        v.ahead
+      );
+      ball.goal = v.eye.map((c, i) =>
+        Math.min(
+          ROOM[i] - ball.r - 0.01,
+          Math.max(ball.r + 0.01, c + d[i] * depth)
+        )
+      );
+    } else {
+      camera.turn -= (e.clientX - hold.x) * 0.006;
+      camera.tilt = Math.min(
+        1.45,
+        Math.max(0.03, camera.tilt + (e.clientY - hold.y) * 0.006)
+      );
+      hold.x = e.clientX;
+      hold.y = e.clientY;
+    }
+  };
+  canvas.onpointerup = canvas.onpointercancel = () => (hold = undefined);
+  canvas.onwheel = (e) => {
+    e.preventDefault();
+    camera.far = Math.min(
+      4,
+      Math.max(0.6, camera.far * Math.exp(e.deltaY * 0.001))
+    );
+  };
+
+  // What a frame costs the graphics card, measured there.
+  const clock = timed && {
+    set: device.createQuerySet({ type: "timestamp", count: 2 }),
+    a: device.createBuffer({
+      size: 16,
+      usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC,
+    }),
+    b: device.createBuffer({
+      size: 16,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    }),
+    busy: false,
+    ms: undefined,
+  };
+  let waiting = 0;
+  let owed = 0,
+    last = performance.now(),
+    frames = 0,
+    since = last,
+    rate = 0,
+    then = 0,
+    pace = 1;
+  function advance(seconds) {
+    owed += Math.min(seconds, 0.05) * +state.speed;
+    const n = Math.floor(owed / water.dt + 1e-6);
+    owed -= n * water.dt;
+    for (let k = 0; k < n; k++) {
+      const on = state.ball === "On";
+      const v = [0, 1, 2].map((i) => {
+        const want = ball.goal ? (ball.goal[i] - ball.at[i]) / 0.04 : 0;
+        return Math.min(2.2, Math.max(-2.2, want));
+      });
+      if (on) ball.at = ball.at.map((c, i) => c + v[i] * water.dt);
+      water.ball = [...ball.at, on ? ball.r : 0];
+      water.drift = v;
+      device.queue.submit([water.step(1).finish()]);
+    }
+  }
+  function draw(target, size) {
+    const encoder = device.createCommandEncoder();
+    const measure = clock && !clock.busy;
+    look.draw(
+      encoder,
+      target,
+      size,
+      view(),
+      state.paper === "Black",
+      measure
+        ? {
+            querySet: clock.set,
+            beginningOfPassWriteIndex: 0,
+            endOfPassWriteIndex: 1,
+          }
+        : undefined
+    );
+    if (measure) {
+      encoder.resolveQuerySet(clock.set, 0, 2, clock.a, 0);
+      encoder.copyBufferToBuffer(clock.a, 0, clock.b, 0, 16);
+      clock.busy = true;
+    }
+    device.queue.submit([encoder.finish()]);
+    if (measure)
+      clock.b.mapAsync(GPUMapMode.READ).then(() => {
+        const [x, y] = new BigInt64Array(clock.b.getMappedRange());
+        clock.ms = Number(y - x) / 1e6;
+        clock.b.unmap();
+        clock.busy = false;
+      });
+  }
+  function frame(now) {
+    if (!window.byHand) requestAnimationFrame(frame);
+    if (!water) return;
+    // Where the graphics card is still busy with two pictures the water waits:
+    // the motion slows and nothing piles up.
+    if (waiting > 1 && !window.byHand) {
+      last = now;
+      return;
+    }
+    const ratio = Math.min(devicePixelRatio, 1.5);
+    const size = [innerWidth, innerHeight].map((l) => Math.round(l * ratio));
+    if (canvas.width !== size[0] || canvas.height !== size[1])
+      [canvas.width, canvas.height] = size;
+    if (!window.byHand) advance((now - last) / 1000);
+    last = now;
+    draw(context.getCurrentTexture().createView(), size);
+    waiting++;
+    device.queue.onSubmittedWorkDone().then(() => waiting--);
+    frames++;
+    if (now - since > 500) {
+      rate = (frames * 1000) / (now - since);
+      pace = ((water.time - then) * 1000) / (now - since);
+      then = water.time;
+      frames = 0;
+      since = now;
+      says.textContent = `${water.count.toLocaleString("en")} particles, ${rate.toFixed(0)} pictures a second, ${pace < 0.97 * state.speed ? `slowed to ${pace.toFixed(2)} of real speed` : "in time"}. Drag the ball, or drag beside it to turn the tank.`;
+    }
+  }
+  await begin();
+  window.mock = {
+    state,
+    camera,
+    ball,
+    begin,
+    clock,
+    get water() {
+      return water;
+    },
+    advance,
+    frame,
+  };
+  requestAnimationFrame(frame);
+</script>

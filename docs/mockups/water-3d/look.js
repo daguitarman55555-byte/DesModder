@@ -1,0 +1,476 @@
+// The picture of the 3D water: each pixel's ray is followed into the tank,
+// bent at the surface, tinted by the water it crosses, and bent again on the
+// way out. The light on the floor is thrown there ray by ray as well.
+
+const FIELD = /* wgsl */ `
+@group(0) @binding(0) var<storage, read> fine: array<i32>;
+@group(0) @binding(1) var source: texture_3d<f32>;
+@group(0) @binding(2) var to: texture_storage_3d<rgba16float, write>;
+override AXIS: i32 = 0;
+@compute @workgroup_size(4, 4, 4) fn load(@builtin(global_invocation_id) g: vec3<u32>) {
+  let s = textureDimensions(to);
+  if (any(g >= s)) { return; }
+  let i = 2u * (g.x + s.x * (g.y + s.y * g.z));
+  textureStore(to, g, vec4<f32>(f32(fine[i]), f32(fine[i + 1u]), 0.0, 0.0) / 524288.0);
+}
+@compute @workgroup_size(4, 4, 4) fn blur(@builtin(global_invocation_id) g: vec3<u32>) {
+  let s = vec3<i32>(textureDimensions(to));
+  let c = vec3<i32>(g);
+  if (any(c >= s)) { return; }
+  var e = vec3<i32>(0);
+  e[AXIS] = 1;
+  var v = 0.375 * textureLoad(source, c, 0);
+  v += 0.25 * (textureLoad(source, max(c - e, vec3<i32>(0)), 0) + textureLoad(source, min(c + e, s - 1), 0));
+  v += 0.0625 * (textureLoad(source, max(c - 2 * e, vec3<i32>(0)), 0) + textureLoad(source, min(c + 2 * e, s - 1), 0));
+  textureStore(to, c, v);
+}`;
+
+const SCENE = /* wgsl */ `
+struct V {
+  eye: vec4<f32>, right: vec4<f32>, up: vec4<f32>, ahead: vec4<f32>, // w: aspect, zoom, pixel, dark
+  room: vec4<f32>, // the tank's size, and a cell
+  ball: vec4<f32>,
+  sun: vec4<f32>,
+};
+@group(0) @binding(0) var<uniform> v: V;
+@group(0) @binding(1) var field: texture_3d<f32>;
+@group(0) @binding(2) var soft: sampler;
+fn wet(p: vec3<f32>) -> vec2<f32> { return textureSampleLevel(field, soft, p / v.room.xyz, 0.0).xy; }
+fn normal(p: vec3<f32>) -> vec3<f32> {
+  let e = 0.7 * v.room.w;
+  let x = vec3<f32>(e, 0.0, 0.0); let y = vec3<f32>(0.0, e, 0.0); let z = vec3<f32>(0.0, 0.0, e);
+  let g = vec3<f32>(wet(p - x).x - wet(p + x).x, wet(p - y).x - wet(p + y).x, wet(p - z).x - wet(p + z).x);
+  return g / max(length(g), 1e-5);
+}
+fn meet(o: vec3<f32>, d: vec3<f32>) -> f32 { // the ball
+  if (v.ball.w <= 0.0) { return 1e9; }
+  let q = o - v.ball.xyz;
+  let b = dot(q, d);
+  let k = b * b - dot(q, q) + v.ball.w * v.ball.w;
+  if (k < 0.0) { return 1e9; }
+  let t = -b - sqrt(k);
+  return select(1e9, t, t > 1e-4);
+}`;
+
+const LIGHT = /* wgsl */ `${SCENE}
+@group(0) @binding(3) var<storage, read_write> hits: array<atomic<i32>>;
+@group(0) @binding(4) var floor_: texture_storage_2d<rgba16float, write>;
+@compute @workgroup_size(64) fn clear(@builtin(global_invocation_id) g: vec3<u32>) {
+  if (g.x < arrayLength(&hits)) { atomicStore(&hits[g.x], 0); }
+}
+// Three by three rays for each point of the floor.
+@compute @workgroup_size(8, 8) fn throw_(@builtin(global_invocation_id) g: vec3<u32>) {
+  let s = vec2<f32>(textureDimensions(floor_));
+  let down = normalize(v.sun.xyz);
+  let top = v.room.y - 0.5 * v.room.w;
+  // Aimed at an even net of places on the floor and beside it, since the sun
+  // comes in through the glass of the sides too.
+  let aim = (vec2<f32>(g.xy) + 0.5) / (3.0 * s) * v.room.xz + min(down.xz / -down.y * top, vec2<f32>(0.0));
+  let lean = -down.xz / down.y;
+  var p = vec3<f32>(aim.x - lean.x * top, top, aim.y - lean.y * top);
+  let step = 0.5 * v.room.w;
+  var d = down;
+  let far = top / -down.y;
+  var strength = 1.0;
+  // Where it comes in, and whether through a side.
+  let q0 = (select(v.room.xyz, vec3<f32>(0.0), d > vec3<f32>(0.0)) - p) / d;
+  var t = max(max(q0.x, q0.z), 0.0) + 1e-4;
+  if (t >= far || meet(p, d) < far) { return; }
+  let e = p + d * t;
+  if (any(e.xz < vec2<f32>(0.0)) || any(e.xz > v.room.xz)) { return; }
+  if (t > 2e-4 && wet(e).x > 0.5) {
+    let n = select(vec3<f32>(0.0, 0.0, -sign(d.z)), vec3<f32>(-sign(d.x), 0.0, 0.0), q0.x > q0.z);
+    p = e;
+    d = refract(d, n, 1.0 / 1.333);
+    if (meet(p, d) < 1e8) { return; }
+    t = 1e9;
+  }
+  while (t < far) {
+    t += step;
+    if (wet(p + d * t).x > 0.5) {
+      var lo = t - step; var hi = t;
+      for (var k = 0; k < 5; k++) { let m = 0.5 * (lo + hi); if (wet(p + d * m).x > 0.5) { hi = m; } else { lo = m; } }
+      p += d * hi;
+      d = refract(d, normal(p), 1.0 / 1.333);
+      strength = 0.97 * (1.0 - 0.6 * clamp(wet(p).y * 3.0, 0.0, 1.0));
+      if (dot(d, d) < 0.5 || meet(p, d) < 1e8) { return; }
+      break;
+    }
+  }
+  if (d.y > -0.05) { return; }
+  // Water throws what meets the glass from inside back in.
+  let r = p.xz - d.xz / d.y * p.y;
+  let q = v.room.xz - abs(v.room.xz - abs(r));
+  let c = q / v.room.xz * s - 0.5;
+  let b = floor(c); let f = c - b;
+  for (var k = 0; k < 4; k++) {
+    let o = vec2<f32>(f32(k & 1), f32(k >> 1));
+    let i = b + o;
+    if (any(i < vec2<f32>(0.0)) || any(i >= s)) { continue; }
+    let w = mix(1.0 - f, f, o);
+    atomicAdd(&hits[u32(i.x) + u32(i.y) * u32(s.x)], i32(strength * w.x * w.y * 1024.0));
+  }
+}
+@compute @workgroup_size(8, 8) fn gather(@builtin(global_invocation_id) g: vec3<u32>) {
+  let s = vec2<i32>(textureDimensions(floor_));
+  let c = vec2<i32>(g.xy);
+  if (any(c >= s)) { return; }
+  var sum = 0.0; var all_ = 0.0;
+  for (var j = -1; j <= 1; j++) { for (var i = -1; i <= 1; i++) {
+    let q = c + vec2<i32>(i, j);
+    if (any(q < vec2<i32>(0)) || any(q >= s)) { continue; }
+    let w = f32((2 - abs(i)) * (2 - abs(j)));
+    sum += w * f32(atomicLoad(&hits[u32(q.x + q.y * s.x)])); all_ += w;
+  } }
+  textureStore(floor_, c, vec4<f32>(sum / all_ / 1024.0 / 9.0, 0.0, 0.0, 1.0));
+}`;
+
+const VIEW = /* wgsl */ `${SCENE}
+@group(0) @binding(3) var lit: texture_2d<f32>;
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+  return vec4<f32>(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0);
+}
+fn paper() -> vec3<f32> { return mix(vec3<f32>(1.0), vec3<f32>(0.02), v.ahead.w); }
+fn sky(d: vec3<f32>) -> vec3<f32> {
+  let day = mix(vec3<f32>(0.80, 0.87, 0.92), vec3<f32>(0.98, 0.99, 1.0), smoothstep(-0.1, 0.7, d.y));
+  let night = mix(vec3<f32>(0.03, 0.05, 0.08), vec3<f32>(0.16, 0.22, 0.30), smoothstep(0.0, 0.8, d.y));
+  let s = max(dot(d, -normalize(v.sun.xyz)), 0.0);
+  return mix(day, night, v.ahead.w) + vec3<f32>(1.0, 0.97, 0.9) * (0.9 * pow(s, 900.0) + 0.12 * pow(s, 30.0));
+}
+// Lines a tenth of a metre apart, as wide on the screen near and far.
+fn ruled(p: vec2<f32>, wide: f32) -> f32 {
+  let q = abs(fract(p * 10.0 - 0.5) - 0.5) / 10.0;
+  let w = 0.7 * wide;
+  let fade = clamp(0.012 / wide - 0.15, 0.0, 1.0);
+  return fade * (1.0 - smoothstep(0.0, 1.6 * w, min(q.x, q.y)));
+}
+fn ground(p: vec3<f32>, slant: f32, far: f32) -> vec3<f32> {
+  let inside = p.x > 0.0 && p.z > 0.0 && p.x < v.room.x && p.z < v.room.z;
+  let wide = far * v.up.w * v.right.w / max(slant, 0.15) + 1e-5;
+  var c = paper();
+  let line = mix(vec3<f32>(0.80), vec3<f32>(0.30), v.ahead.w);
+  c = mix(c, line, 0.9 * ruled(p.xz, wide));
+  if (inside) {
+    let light = textureSampleLevel(lit, soft, p.xz / v.room.xz, 0.0).x;
+    let l = 0.52 + 0.48 * min(light, 2.8);
+    c = c * l + v.ahead.w * vec3<f32>(0.05, 0.10, 0.13) * light;
+  } else {
+    let q = p.xz - 0.5 * v.room.xz;
+    c = mix(c, paper(), smoothstep(1.0, 1.9, length(q)));
+  }
+  return c;
+}
+fn around(o: vec3<f32>, d: vec3<f32>, far: f32) -> vec3<f32> {
+  if (d.y < -1e-3) { let t = -o.y / d.y; return ground(o + d * t, -d.y, far + t); }
+  return paper();
+}
+fn metal(p: vec3<f32>, d: vec3<f32>, under: bool) -> vec3<f32> {
+  let n = normalize(p - v.ball.xyz);
+  let l = -normalize(v.sun.xyz);
+  let r = reflect(d, n);
+  let shine = pow(max(dot(r, l), 0.0), 60.0);
+  let base = vec3<f32>(0.90, 0.36, 0.16);
+  var c = base * (0.30 + 0.62 * max(dot(n, l), 0.0) + 0.14 * n.y);
+  c += 0.10 * sky(r) * (0.3 + 0.7 * pow(1.0 + dot(n, d), 3.0));
+  return c + select(0.7, 0.25, under) * shine;
+}
+fn fresnel(c: f32) -> f32 { return 0.02 + 0.98 * pow(1.0 - clamp(c, 0.0, 1.0), 5.0); }
+fn edge(p: vec3<f32>, wide: f32) -> f32 {
+  // Near two walls at once: an edge of the tank.
+  let a = min(p, v.room.xyz - p);
+  let least = min(a.x, min(a.y, a.z));
+  let most = max(a.x, max(a.y, a.z));
+  let second = a.x + a.y + a.z - least - most;
+  return 1.0 - smoothstep(0.8 * wide, 2.0 * wide, second);
+}
+fn leave(o: vec3<f32>, d: vec3<f32>) -> f32 {
+  let t = (select(vec3<f32>(0.0), v.room.xyz, d > vec3<f32>(0.0)) - o) / d;
+  return min(t.x, min(t.y, t.z));
+}
+@fragment fn fs(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+  let px = v.up.w;
+  let s = vec2<f32>(at.x * px - v.eye.w, 1.0 - at.y * px) * v.right.w;
+  var d = normalize(v.ahead.xyz + s.x * v.right.xyz + s.y * v.up.xyz);
+  var o = v.eye.xyz;
+  d = select(d, vec3<f32>(1e-6), abs(d) < vec3<f32>(1e-6));
+  let a = (vec3<f32>(0.0) - o) / d;
+  let b = (v.room.xyz - o) / d;
+  let lo = min(a, b);
+  let near = max(max(lo.x, lo.y), max(lo.z, 0.0));
+  let hi = max(a, b);
+  if (near >= min(hi.x, min(hi.y, hi.z))) { return vec4<f32>(around(o, d, 0.0), 1.0); }
+  let frame = mix(vec3<f32>(0.45, 0.50, 0.54), vec3<f32>(0.55, 0.62, 0.68), v.ahead.w);
+  var far = near;
+  let wide = far * px * v.right.w;
+  o += d * (near + 1e-5);
+  var seen = vec3<f32>(0.0);
+  var clear_ = vec3<f32>(1.0);
+  let front = 0.75 * edge(o, wide);
+  seen += front * frame; clear_ *= 1.0 - front;
+  let ds = 0.5 * v.room.w;
+  var inside = wet(o).x > 0.5;
+  if (inside) { // through the glass, straight into water
+    let n = -vec3<f32>(vec3<bool>(near == lo.x, near == lo.y, near == lo.z)) * sign(d);
+    let f = fresnel(-dot(d, n));
+    seen += clear_ * f * sky(reflect(d, n));
+    clear_ *= 1.0 - f;
+    d = refract(d, n, 1.0 / 1.333);
+  }
+  let drink = vec3<f32>(2.6, 0.62, 0.36);
+  let glow = mix(vec3<f32>(0.10, 0.42, 0.52), vec3<f32>(0.02, 0.15, 0.21), v.ahead.w);
+  var budget = 340;
+  for (var turn = 0; turn < 7; turn++) {
+    let out = leave(o, d);
+    let ball = meet(o, d);
+    let end = min(out, ball);
+    var t = 0.0;
+    var crossed = false;
+    var froth = 0.0;
+    while (t < end && budget > 0) {
+      budget--;
+      let next = min(t + ds, end);
+      let w = wet(o + d * next);
+      if (inside) { froth += w.y * (next - t); }
+      if ((w.x > 0.5) != inside) {
+        var x = t; var y = next;
+        for (var k = 0; k < 5; k++) { let m = 0.5 * (x + y); if ((wet(o + d * m).x > 0.5) != inside) { y = m; } else { x = m; } }
+        t = y; crossed = true; break;
+      }
+      t = next;
+      if (next >= end) { break; }
+    }
+    if (inside) {
+      let white = 1.0 - exp(-froth * 55.0);
+      let keep = exp(-drink * t);
+      seen += clear_ * (1.0 - keep) * glow;
+      clear_ *= keep;
+      seen += clear_ * white * mix(0.93, 0.62, v.ahead.w);
+      clear_ *= 1.0 - white;
+    }
+    far += t;
+    o += d * t;
+    if (!crossed || max(clear_.x, max(clear_.y, clear_.z)) < 0.01) {
+      if (ball <= out) { seen += clear_ * metal(o, d, inside); break; }
+      let rim = 0.6 * edge(o, far * px * v.right.w);
+      seen += clear_ * rim * frame; clear_ *= 1.0 - rim;
+      if (o.y < 1e-3) { seen += clear_ * ground(vec3<f32>(clamp(o.x, 1e-4, v.room.x - 1e-4), 0.0, clamp(o.z, 1e-4, v.room.z - 1e-4)), abs(d.y), far); break; }
+      if (!inside) { seen += clear_ * around(o, d, far); break; }
+      // Out through the glass, or thrown back by it.
+      let a2 = min(o, v.room.xyz - o);
+      let m = min(a2.x, min(a2.y, a2.z));
+      let n = -vec3<f32>(vec3<bool>(a2.x == m, a2.y == m, a2.z == m)) * sign(d);
+      let r = refract(d, n, 1.333);
+      if (dot(r, r) < 0.5) { d = reflect(d, n); o += d * 1e-4 + n * 1e-4; continue; }
+      seen += clear_ * around(o, r, far);
+      break;
+    }
+    var n = normal(o);
+    let foam = clamp(wet(o).y * 2.2 - 0.12, 0.0, 0.92);
+    let l = 0.80 + 0.20 * max(dot(n, -normalize(v.sun.xyz)), 0.0);
+    seen += clear_ * foam * l * mix(1.0, 0.7, v.ahead.w);
+    clear_ *= 1.0 - foam;
+    if (inside) { n = -n; }
+    n = select(n, normalize(n - d * (dot(n, d) + 0.02)), dot(n, d) > 0.0);
+    let r = refract(d, n, select(1.0 / 1.333, 1.333, inside));
+    if (dot(r, r) < 0.5) { d = reflect(d, n); o += d * 0.3 * ds; continue; }
+    // Schlick on the side with air, where the angle is the wider one.
+    let f = fresnel(select(-dot(d, n), -dot(r, n), inside));
+    seen += clear_ * f * select(sky(reflect(d, n)), glow, inside);
+    clear_ *= 1.0 - f;
+    d = r;
+    inside = !inside;
+    o += d * 0.25 * ds;
+  }
+  return vec4<f32>(seen, 1.0);
+}`;
+
+export class WaterLook {
+  constructor(device, water, format) {
+    Object.assign(this, { device, water });
+    const { size, cell } = water;
+    this.room = size.map((n) => n * cell);
+    const fine = size.map((n) => 2 * n);
+    this.groups = fine.map((n) => Math.ceil(n / 4));
+    const texture = () =>
+      device.createTexture({
+        size: fine,
+        dimension: "3d",
+        format: "rgba16float",
+        usage:
+          GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+      });
+    this.textures = [texture(), texture()];
+    const [a, b] = this.textures.map((t) => t.createView());
+    const module = device.createShaderModule({ code: FIELD });
+    const layout = device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: 4, buffer: { type: "read-only-storage" } },
+        { binding: 1, visibility: 4, texture: { viewDimension: "3d" } },
+        {
+          binding: 2,
+          visibility: 4,
+          storageTexture: { viewDimension: "3d", format: "rgba16float" },
+        },
+      ],
+    });
+    const group = (from, to) =>
+      device.createBindGroup({
+        layout,
+        entries: [
+          { binding: 0, resource: { buffer: water.fine } },
+          { binding: 1, resource: from },
+          { binding: 2, resource: to },
+        ],
+      });
+    const compute = (module, entryPoint, layout, constants) =>
+      device.createComputePipeline({
+        layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+        compute: { module, entryPoint, constants },
+      });
+    const blur = [0, 1, 2].map((AXIS) =>
+      compute(module, "blur", layout, { AXIS })
+    );
+    // Load into b; then b, a, b, a ... twice over each axis ends in b.
+    this.field = [[compute(module, "load", layout), group(a, b)]];
+    for (let k = 0; k < 6; k++)
+      this.field.push([blur[k % 3], k % 2 ? group(a, b) : group(b, a)]);
+
+    this.uniform = device.createBuffer({
+      size: 112,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    const sampler = device.createSampler({
+      magFilter: "linear",
+      minFilter: "linear",
+    });
+    const spots = [4 * size[0], 4 * size[2]];
+    this.spots = spots;
+    const lit = device.createTexture({
+      size: spots,
+      format: "rgba16float",
+      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    const hits = device.createBuffer({
+      size: spots[0] * spots[1] * 4,
+      usage: GPUBufferUsage.STORAGE,
+    });
+    const shared = (stage) => [
+      { binding: 0, visibility: stage, buffer: {} },
+      { binding: 1, visibility: stage, texture: { viewDimension: "3d" } },
+      { binding: 2, visibility: stage, sampler: {} },
+    ];
+    const resources = [
+      { binding: 0, resource: { buffer: this.uniform } },
+      { binding: 1, resource: b },
+      { binding: 2, resource: sampler },
+    ];
+    const lightLayout = device.createBindGroupLayout({
+      entries: [
+        ...shared(4),
+        { binding: 3, visibility: 4, buffer: { type: "storage" } },
+        {
+          binding: 4,
+          visibility: 4,
+          storageTexture: { format: "rgba16float" },
+        },
+      ],
+    });
+    const light = device.createShaderModule({ code: LIGHT });
+    this.light = ["clear", "throw_", "gather"].map((n) =>
+      compute(light, n, lightLayout)
+    );
+    this.lightGroup = device.createBindGroup({
+      layout: lightLayout,
+      entries: [
+        ...resources,
+        { binding: 3, resource: { buffer: hits } },
+        { binding: 4, resource: lit.createView() },
+      ],
+    });
+    const viewLayout = device.createBindGroupLayout({
+      entries: [...shared(2), { binding: 3, visibility: 2, texture: {} }],
+    });
+    const view = device.createShaderModule({ code: VIEW });
+    this.view = device.createRenderPipeline({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [viewLayout] }),
+      vertex: { module: view, entryPoint: "vs" },
+      fragment: { module: view, entryPoint: "fs", targets: [{ format }] },
+    });
+    this.viewGroup = device.createBindGroup({
+      layout: viewLayout,
+      entries: [...resources, { binding: 3, resource: lit.createView() }],
+    });
+    this.owned = [...this.textures, lit, hits, this.uniform];
+  }
+
+  /** Draws into `target`, seen from `camera` { eye, right, up, ahead, zoom }. */
+  draw(encoder, target, [width, height], camera, dark = false, stamps) {
+    const { water, device } = this;
+    const sun = [-0.38, -1, -0.28];
+    const down = 2 / height;
+    device.queue.writeBuffer(
+      this.uniform,
+      0,
+      new Float32Array([
+        ...camera.eye,
+        width / height,
+        ...camera.right,
+        camera.zoom,
+        ...camera.up,
+        down,
+        ...camera.ahead,
+        dark ? 1 : 0,
+        ...this.room,
+        water.cell,
+        ...water.ball,
+        ...sun,
+        0,
+      ])
+    );
+    water.field(encoder);
+    let pass = encoder.beginComputePass();
+    for (const [pipe, group] of this.field) {
+      pass.setPipeline(pipe);
+      pass.setBindGroup(0, group);
+      pass.dispatchWorkgroups(...this.groups);
+    }
+    pass.setBindGroup(0, this.lightGroup);
+    const [nx, nz] = this.spots;
+    const groups = [
+      [Math.ceil((nx * nz) / 64)],
+      [nx, nz].map((n, i) =>
+        Math.ceil(
+          (3 *
+            n *
+            (1 + (Math.abs(sun[2 * i]) * this.room[1]) / this.room[2 * i])) /
+            8
+        )
+      ),
+      [Math.ceil(nx / 8), Math.ceil(nz / 8)],
+    ];
+    this.light.forEach((pipe, i) => {
+      pass.setPipeline(pipe);
+      pass.dispatchWorkgroups(...groups[i]);
+    });
+    pass.end();
+    pass = encoder.beginRenderPass({
+      colorAttachments: [
+        {
+          view: target,
+          loadOp: "clear",
+          storeOp: "store",
+          clearValue: [1, 1, 1, 1],
+        },
+      ],
+      ...(stamps && { timestampWrites: stamps }),
+    });
+    pass.setPipeline(this.view);
+    pass.setBindGroup(0, this.viewGroup);
+    pass.draw(3);
+    pass.end();
+  }
+
+  destroy() {
+    for (const o of this.owned) o.destroy();
+  }
+}
