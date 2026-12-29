@@ -101,6 +101,12 @@ The liquid comes next (brief §8.0).
 - **Half precision keeps its mass.** What rounding drops from eight populations
   goes to the ninth, fluid at rest, which is stored in full. Without it a closed
   box gained mass, and its pressure rose by a sixth of rho U^2 an hour of flow.
+- **Curved walls keep mass in a closed box.** Interpolated bounce-back returns a
+  blend of two populations, not what reached the wall. In a stirred box with a
+  disc in it the pressure rose by 0.4 rho U^2 an hour of flow. What the wall did
+  not give back now stays in the cell at rest, and the pressure holds to 0.001.
+  A tunnel lets the difference out at its end, and is better without this: on
+  the DFG cylinder it took the lift swing from 0.1% off to 2.2%.
 - **The clock** steps a fixed dt; frames only decide how many steps to run. A
   slow machine runs slower than real time and says so, and never changes the
   physics.

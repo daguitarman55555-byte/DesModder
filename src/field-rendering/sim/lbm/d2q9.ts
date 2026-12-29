@@ -568,6 +568,7 @@ export class CpuD2Q9 {
         ? undefined
         : shiftedEquilibrium(0, ...this.sponge.reference).map(r);
     const layer = this.inletLayer;
+    const closed = !isOpen(boundaries.left) && !isOpen(boundaries.right);
     for (let n = 0; n < count; n++) {
       // Last step's row means, which the layer reads while this step updates
       // them, as the GPU reads one set and writes the other.
@@ -598,6 +599,7 @@ export class CpuD2Q9 {
           let linkFx = 0;
           let linkFy = 0;
           let linkBody = 0;
+          let kept = 0;
           for (let i = 0; i < Q; i++) {
             let sx = x - CX[i];
             let sy = y - CY[i];
@@ -667,8 +669,16 @@ export class CpuD2Q9 {
               linkFx -= CX[i] * (out + incoming);
               linkFy -= CY[i] * (out + incoming);
               linkBody = body;
+              // An interpolated wall gives back a blend of two populations,
+              // not what reached it, and a closed box with a disc in it
+              // gained mass for as long as it ran. There the difference stays
+              // in the cell, at rest, where it pushes nothing. A tunnel lets
+              // it out at the end, and is better without: on the DFG cylinder
+              // keeping it takes the lift swing from 0.1% off to 2.2%.
+              kept = r(kept + r(out - incoming));
             }
           }
+          if (closed) g[0] = r(g[0] + kept);
           this.cellForce[2 * k] = linkFx;
           this.cellForce[2 * k + 1] = linkFy;
           this.cellBody[k] = linkBody;

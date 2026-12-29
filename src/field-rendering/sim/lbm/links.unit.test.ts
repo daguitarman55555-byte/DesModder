@@ -98,6 +98,43 @@ describe("interpolated bounce-back", () => {
   });
 });
 
+describe("a closed box with a curved solid in it", () => {
+  test("neither gains nor loses mass", () => {
+    const nx = 24;
+    const grid = {
+      nx,
+      ny: nx,
+      centre: (i: number, j: number) => [i, j] as const,
+    };
+    const signed = (x: number, y: number) =>
+      Math.hypot(x - 11.3, y - 12.6) - 4.2;
+    const solid = new Uint8Array(nx * nx);
+    for (let k = 0; k < solid.length; k++)
+      if (signed(k % nx, Math.floor(k / nx)) <= 0) solid[k] = 1;
+    const wall = { kind: "noSlip" } as const;
+    const lattice = new CpuD2Q9({
+      nx,
+      ny: nx,
+      tau: 0.55,
+      collision: "central",
+    });
+    lattice.setBoundaries({ left: wall, right: wall, bottom: wall, top: wall });
+    lattice.solid = solid;
+    lattice.links = computeLinks(grid, solid, () => signed).q;
+    // Swirled off centre, so that the walls are pushed unevenly.
+    lattice.forceField = Float64Array.from({ length: 2 * nx * nx }, (_, n) => {
+      const k = n >> 1;
+      return 1e-5 * (n % 2 ? (k % nx) - 8 : 8 - Math.floor(k / nx));
+    });
+    lattice.initialize(() => ({ ux: 0, uy: 0 }));
+    lattice.step(3000);
+    let mass = 0;
+    for (const [k, d] of lattice.deltaRho.entries()) if (!solid[k]) mass += d;
+    expect(Math.max(...lattice.ux)).toBeGreaterThan(0.005);
+    expect(Math.abs(mass)).toBeLessThan(1e-10);
+  });
+});
+
 describe("momentum-exchange force", () => {
   test("at steady state, the drag on a body balances the force on the fluid", () => {
     // A periodic box pushed along x, with one cylinder: nothing else can take

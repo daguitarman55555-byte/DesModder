@@ -69,7 +69,12 @@ testWithPage(
       // the Intel GPU, a few roundings of populations near 0.03.
       expect(worst(one.populations, cpu.populations)).toBeLessThan(5e-8);
       cpu.step(99);
-      expect(worst(hundred.populations, cpu.populations)).toBeLessThan(2e-7);
+      // Rounding, by how it grows: with BGK 2.2e-8 after a step, 2.4e-7 after
+      // a hundred and only 3.2e-7 after four hundred, near tau = 1/2 where
+      // it hardly fades. Central moments let it fade: 3.0e-8 after a hundred.
+      expect(worst(hundred.populations, cpu.populations)).toBeLessThan(
+        collision === "bgk" ? 3.5e-7 : 1e-7
+      );
     }
     await driver.disablePlugin("vector-tools");
   },

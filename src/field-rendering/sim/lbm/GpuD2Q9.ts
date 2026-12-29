@@ -342,6 +342,7 @@ void main() {
   float g[9];
   float linkFx = 0.0;
   float linkFy = 0.0;
+  float kept = 0.0;
   int linkBody = 0;
 #if OPEN_ONLY == 1
 ${each(
@@ -392,9 +393,13 @@ ${each((i) => {
       g[${i}] = incoming;
       linkFx -= float(CXS[${i}]) * (outgoing + incoming);
       linkFy -= float(CYS[${i}]) * (outgoing + incoming);
+      kept += outgoing - incoming;
       linkBody = body[${i}];
     }`;
 })}
+    // What an interpolated wall did not give back stays, at rest, where no
+    // side is open to let it out. See CpuD2Q9.step.
+    if (u_kind[0] < 3 && u_kind[1] < 3) g[0] += kept;
 #endif
 
   // The uniform force plus this cell's share of a force field.
