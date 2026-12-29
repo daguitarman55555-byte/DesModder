@@ -140,6 +140,20 @@ function waterTab(fluids: Fluids) {
         )}
       </If>
       {chips(
+        "Graphs in the tank",
+        () => (config().solid ? "solid" : "ghost"),
+        [
+          { value: "solid", label: "Solid" },
+          { value: "ghost", label: "Water goes through" },
+        ],
+        (value) => water.setSolid(value === "solid")
+      )}
+      <p class="dsm-fluids-hint">
+        Curves stand in the water as thin walls and shaded regions as solids:
+        try y = x², x² + y² &lt; 1 or a slider. They push the water as they
+        move, and a playing slider keeps to the water's own time.
+      </p>
+      {chips(
         "Speed",
         () => String(config().speed),
         [

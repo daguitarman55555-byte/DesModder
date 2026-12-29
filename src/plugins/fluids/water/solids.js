@@ -1,0 +1,537 @@
+/**
+ * What stands in the water: shapes from the graph and the disc, as one signed
+ * distance on the corners of the solver's cells, metres, negative inside.
+ * From it comes how much of each cell's face is open (Batty, Bertails &
+ * Bridson 2007), so water runs along a slope instead of down its steps.
+ *
+ * A shape that changes moves there instead of jumping: every corner's
+ * distance goes to its new value, and how fast it falls is how fast the
+ * surface there comes on.
+ */
+
+/** Distances further than this many cells are all the same to the water. */
+const FAR = 8;
+/** Half of a curve's thickness as a wall, in cells: thinner ones leak. */
+const HALF_WALL = 1;
+/** How soon a shape is where the graph has it: a frame, in seconds of water. */
+const CATCH_UP = 1 / 60;
+/**
+ * Nothing moves faster than this, metres a second. A slider plays by the
+ * clock on the wall, and water in slow motion would take it for a bullet.
+ */
+const FASTEST = 2;
+/** The furthest a wall is taken along whole, in cells; else it dissolves. */
+const WHOLE = 4;
+/** A face less open than this is shut. */
+const SHUT = 0.01;
+
+export class Solids {
+  constructor(fNumX, fNumY, h) {
+    this.nx = fNumX;
+    this.ny = fNumY;
+    this.h = h;
+    const cells = fNumX * fNumY;
+    const field = () => new Float32Array(cells);
+    /** The shapes' distance now, by corner: the nearer of the two below. */
+    this.shape = field().fill(FAR * h);
+    // Filled shapes and thin walls: where from, where to and where between.
+    const pair = () => ({
+      fill: field().fill(FAR * h),
+      wall: field().fill(FAR * h),
+    });
+    this.from = pair();
+    this.to = pair();
+    this.now = pair();
+    this.gone = 1;
+    /** Counts the shapes' changes, for whoever draws them. */
+    this.drawn = 0;
+    this.far = { fill: 0, wall: 0 };
+    this.speed = field();
+    this.hasShape = false;
+    this.moving = false;
+    /** With the disc: distance and velocity, by corner. */
+    this.d = field();
+    this.vx = field();
+    this.vy = field();
+    /** Open share of the face left of, and below, each cell. */
+    this.wu = field();
+    this.wv = field();
+    /** Velocity of what shuts the rest of those faces. */
+    this.su = field();
+    this.sv = field();
+    /** Open share of what the particles around spread over a cell. */
+    this.open = field().fill(1);
+    this.active = false;
+    this.version = 0;
+    this.walls();
+  }
+
+  /** The tank alone. */
+  walls() {
+    const { nx, ny, wu, wv } = this;
+    for (let i = 0; i < nx; i++)
+      for (let j = 0; j < ny; j++) {
+        const inside = i > 0 && j > 0 && i < nx - 1 && j < ny - 1;
+        wu[i * ny + j] = inside && i > 1 ? 1 : 0;
+        wv[i * ny + j] = inside && j > 1 ? 1 : 0;
+      }
+    this.su.fill(0);
+    this.sv.fill(0);
+    this.open.fill(1);
+  }
+
+  /** Where the shapes are to be from now on; `at once` for a scene's start. */
+  aim(shapes, atOnce = false) {
+    const to = rasterize(shapes, this);
+    let fresh = atOnce;
+    // The same curve sampled again for another view of the paper is not.
+    for (const kind of ["fill", "wall"])
+      fresh ||= furthest(to[kind], this.to[kind]) > 0.05 * this.h;
+    if (!fresh) return;
+    const { from, now } = this;
+    for (const kind of ["fill", "wall"]) {
+      from[kind].set(atOnce ? to[kind] : now[kind]);
+      this.far[kind] = furthest(to[kind], from[kind]);
+    }
+    this.to = to;
+    this.gone = 0;
+  }
+
+  /** Moves everything on by dt and measures the faces, where any did move. */
+  update(dt, disc) {
+    let moved = false;
+    if (this.gone < 1 || this.moving) {
+      this.advance(dt);
+      moved = true;
+    }
+    if (disc.active || this.hadDisc) moved = true;
+    this.hadDisc = disc.active;
+    if (!moved) return;
+    this.version++;
+    const active = disc.active || this.hasShape;
+    if (!active) {
+      if (this.active) this.walls();
+      this.active = false;
+      return;
+    }
+    this.active = true;
+    this.compose(disc);
+    this.measure();
+  }
+
+  /** Takes the shapes a step nearer to where they are going. */
+  advance(dt) {
+    const { h, shape, speed, from, to, now, far } = this;
+    this.moving = this.gone < 1;
+    // Half a cell a step at most, or a wall passes over particles.
+    const way = Math.max(far.fill, far.wall, 1e-9);
+    const step = Math.min(0.5 * h, FASTEST * dt) / way;
+    this.gone = Math.min(1, this.gone + Math.min(dt / CATCH_UP, step));
+    const { gone } = this;
+    // Half way between two places a thin wall is in neither: what the two
+    // leave of it there is made up for.
+    const thin = far.wall < WHOLE * h ? Math.min(gone, 1 - gone) * far.wall : 0;
+    let least = Infinity;
+    for (let c = 0; c < shape.length; c++) {
+      const a = from.fill[c] + gone * (to.fill[c] - from.fill[c]);
+      const b = from.wall[c] + gone * (to.wall[c] - from.wall[c]) - thin;
+      now.fill[c] = a;
+      now.wall[c] = b;
+      const d = Math.min(a, b);
+      speed[c] = (shape[c] - d) / dt;
+      shape[c] = d;
+      if (d < least) least = d;
+    }
+    this.hasShape = least < 0;
+    this.drawn++;
+  }
+
+  compose(disc) {
+    const { nx, ny, h, shape, speed, d, vx, vy } = this;
+    const cx = disc.x / h;
+    const cy = disc.y / h;
+    for (let i = 0; i < nx; i++)
+      for (let j = 0; j < ny; j++) {
+        const c = i * ny + j;
+        d[c] = shape[c];
+        vx[c] = vy[c] = 0;
+        if (speed[c] !== 0) {
+          const a = shape[i < nx - 1 ? c + ny : c] - shape[i > 0 ? c - ny : c];
+          const b = shape[j < ny - 1 ? c + 1 : c] - shape[j > 0 ? c - 1 : c];
+          const l = Math.hypot(a, b);
+          if (l > 0) {
+            vx[c] = (speed[c] * a) / l;
+            vy[c] = (speed[c] * b) / l;
+          }
+        }
+        if (!disc.active) continue;
+        const e = h * Math.hypot(i - cx, j - cy) - disc.r;
+        if (e >= d[c]) continue;
+        d[c] = Math.max(e, -FAR * h);
+        vx[c] = disc.vx;
+        vy[c] = disc.vy;
+      }
+  }
+
+  measure() {
+    const { nx, ny, d, vx, vy, wu, wv, su, sv, open } = this;
+    this.walls();
+    const { h } = this;
+    for (let i = 1; i < nx - 1; i++)
+      for (let j = 1; j < ny - 1; j++) {
+        const c = i * ny + j;
+        // Corners: here, right, above, both.
+        const a = d[c];
+        const b = d[c + ny];
+        const e = d[c + 1];
+        const f = d[c + ny + 1];
+        if (i > 1) {
+          wu[c] = share(a, e);
+          su[c] = 0.5 * (vx[c] + vx[c + 1]);
+        }
+        if (j > 1) {
+          wv[c] = share(a, b);
+          sv[c] = 0.5 * (vy[c] + vy[c + ny]);
+        }
+        // foldDensity's share: the tent reaches half a cell past the cell.
+        const mid = 0.25 * (a + b + e + f);
+        if (mid > 1.5 * h) continue;
+        const gx = 0.5 * (b + f - a - e);
+        const gy = 0.5 * (e + f - a - b);
+        let part = 0;
+        for (let k = 0; k < 64; k++) {
+          const x = ((k & 7) - 3.5) / 4;
+          const y = ((k >> 3) - 3.5) / 4;
+          if (mid + x * gx + y * gy > 0)
+            part += (1 - Math.abs(x)) * (1 - Math.abs(y));
+        }
+        open[c] = Math.max(part / 16, 0.3);
+      }
+  }
+
+  /** Distance to the nearest solid at a point, and in `out` the way off it. */
+  at(x, y, out) {
+    const { nx, ny, h, d } = this;
+    const gx = Math.min(Math.max(x / h, 0), nx - 1.001);
+    const gy = Math.min(Math.max(y / h, 0), ny - 1.001);
+    const i = Math.floor(gx);
+    const j = Math.floor(gy);
+    const s = gx - i;
+    const t = gy - j;
+    const c = i * ny + j;
+    const a = d[c];
+    const b = d[c + ny];
+    const e = d[c + 1];
+    const f = d[c + ny + 1];
+    const dx = (1 - t) * (b - a) + t * (f - e);
+    const dy = (1 - s) * (e - a) + s * (f - b);
+    const l = Math.hypot(dx, dy);
+    out[0] = l > 0 ? dx / l : 0;
+    out[1] = l > 0 ? dy / l : 1;
+    return (1 - s) * ((1 - t) * a + t * e) + s * ((1 - t) * b + t * f);
+  }
+
+  /** Velocity of the nearest solid at a point, into `out`. */
+  velocityAt(x, y, out) {
+    const { nx, ny, h, vx, vy } = this;
+    const i = Math.min(Math.max(Math.round(x / h), 0), nx - 1);
+    const j = Math.min(Math.max(Math.round(y / h), 0), ny - 1);
+    out[0] = vx[i * ny + j];
+    out[1] = vy[i * ny + j];
+  }
+}
+
+/** The part of an edge outside the solid, from the distances at its ends. */
+function share(a, b) {
+  if (a >= 0 && b >= 0) return 1;
+  if (a < 0 && b < 0) return 0;
+  const open = Math.max(a, b) / Math.abs(a - b);
+  return open < SHUT ? 0 : open;
+}
+
+function furthest(a, b) {
+  let most = 0;
+  for (let c = 0; c < a.length; c++)
+    most = Math.max(most, Math.abs(a[c] - b[c]));
+  return most;
+}
+
+/**
+ * Signed distance on the corners of the grid from filled outlines, and from
+ * curves, which stand as thin walls. Metres. What lies outside `seen`, the
+ * part of the paper that the graph was sampled for, stays as it was.
+ */
+export function rasterize({ fills, walls, seen }, grid) {
+  const { nx, ny, h } = grid;
+  const far = FAR * h;
+  const empty = () => new Float32Array(nx * ny).fill(far);
+  let fill;
+  let wall;
+  if (fills.length > 0) {
+    const inside = new Inside(fills, grid);
+    fill = distances(pieces(fills, true, grid, inside), grid);
+    for (let i = 0; i < nx; i++)
+      for (let j = 0; j < ny; j++) {
+        const c = i * ny + j;
+        fill[c] = Math.min(far, fill[c]);
+        if (inside.corner(i, j)) fill[c] = -fill[c];
+      }
+  } else fill = empty();
+  if (walls.length > 0) {
+    wall = distances(pieces(walls, false, grid), grid);
+    for (let c = 0; c < wall.length; c++)
+      wall[c] = Math.min(far, wall[c] - HALF_WALL * h);
+  } else wall = empty();
+  if (seen)
+    for (let i = 0; i < nx; i++)
+      for (let j = 0; j < ny; j++) {
+        const x = i * h;
+        const y = j * h;
+        if (x >= seen[0] && y >= seen[1] && x <= seen[2] && y <= seen[3])
+          continue;
+        const c = i * ny + j;
+        fill[c] = grid.to.fill[c];
+        wall[c] = grid.to.wall[c];
+      }
+  return { fill, wall };
+}
+
+/** Where each outline of several in one list ends: NaN parts them. */
+function ends(p) {
+  const count = p.length >> 1;
+  const next = new Int32Array(count);
+  let first = 0;
+  for (let k = 0; k < count; k++) {
+    if (Number.isNaN(p[2 * k])) {
+      next[k] = -1;
+      first = k + 1;
+    } else if (k + 1 < count && !Number.isNaN(p[2 * k + 2])) next[k] = k + 1;
+    else next[k] = first;
+  }
+  return next;
+}
+
+/** Which points of a fine grid lie in any of some closed outlines. */
+class Inside {
+  constructor(fills, { nx, ny, h }) {
+    // Outlines that touch are told from edges by looking on both sides.
+    this.fine = fills.length > 1 ? 4 : 1;
+    const { fine } = this;
+    this.cols = nx * fine;
+    this.rows = ny * fine;
+    this.step = h / fine;
+    this.mask = new Uint8Array(this.cols * this.rows);
+    for (const outline of fills) this.add(outline);
+  }
+  add(p) {
+    const { cols, rows, step, mask } = this;
+    const count = p.length >> 1;
+    const next = ends(p);
+    let low = Infinity;
+    let high = -Infinity;
+    for (let k = 0; k < count; k++) {
+      if (next[k] < 0) continue;
+      low = Math.min(low, p[2 * k + 1]);
+      high = Math.max(high, p[2 * k + 1]);
+    }
+    const first = Math.max(0, Math.ceil(low / step));
+    const last = Math.min(rows - 1, Math.floor(high / step));
+    if (!(first <= last)) return;
+    const cuts = Array.from({ length: last - first + 1 }, () => []);
+    for (let k = 0; k < count; k++) {
+      const l = next[k];
+      if (l < 0) continue;
+      const y0 = p[2 * k + 1] / step;
+      const y1 = p[2 * l + 1] / step;
+      const x0 = p[2 * k] / step;
+      const x1 = p[2 * l] / step;
+      const from = Math.max(first, Math.ceil(Math.min(y0, y1)));
+      const to = Math.min(last, Math.ceil(Math.max(y0, y1)) - 1);
+      for (let j = from; j <= to; j++)
+        cuts[j - first].push(x0 + ((j - y0) / (y1 - y0)) * (x1 - x0));
+    }
+    cuts.forEach((row, j) => {
+      row.sort((a, b) => a - b);
+      for (let k = 0; k + 1 < row.length; k += 2) {
+        const from = Math.max(0, Math.ceil(row[k]));
+        const to = Math.min(cols - 1, Math.floor(row[k + 1]));
+        for (let i = from; i <= to; i++) mask[(j + first) * cols + i] = 1;
+      }
+    });
+  }
+  corner(i, j) {
+    return this.mask[j * this.fine * this.cols + i * this.fine] === 1;
+  }
+  point(x, y) {
+    const i = Math.round(x / this.step);
+    const j = Math.round(y / this.step);
+    return (
+      i >= 0 &&
+      j >= 0 &&
+      i < this.cols &&
+      j < this.rows &&
+      this.mask[j * this.cols + i] === 1
+    );
+  }
+}
+
+/** The lines in short pieces near the tank: x0, y0, x1, y1 each. */
+function pieces(lines, closed, { nx, ny, h }, inside) {
+  const out = [];
+  const margin = FAR * h;
+  const right = nx * h + margin;
+  const top = ny * h + margin;
+  const longest = 4 * h;
+  for (const p of lines) {
+    const count = p.length >> 1;
+    const next = ends(p);
+    for (let k = 0; k < count; k++) {
+      const l = next[k];
+      // Going back is the closing side, which an open curve has not.
+      if (l < 0 || (!closed && l <= k)) continue;
+      let x0 = p[2 * k];
+      let y0 = p[2 * k + 1];
+      const dx = p[2 * l] - x0;
+      const dy = p[2 * l + 1] - y0;
+      // Only the part of it by the tank (Liang & Barsky).
+      let from = 0;
+      let to = 1;
+      for (const [a, b] of [
+        [-dx, x0 + margin],
+        [dx, right - x0],
+        [-dy, y0 + margin],
+        [dy, top - y0],
+      ]) {
+        if (a === 0) {
+          if (b < 0) to = -1;
+        } else if (a < 0) from = Math.max(from, b / a);
+        else to = Math.min(to, b / a);
+      }
+      if (!(from <= to)) continue;
+      x0 += from * dx;
+      y0 += from * dy;
+      const ex = (to - from) * dx;
+      const ey = (to - from) * dy;
+      const length = Math.hypot(ex, ey);
+      const parts = Math.max(1, Math.ceil(length / longest));
+      for (let m = 0; m < parts; m++) {
+        const a = m / parts;
+        const b = (m + 1) / parts;
+        if (inside?.fine > 1 && length > 0) {
+          // An edge with solid on both sides is no edge.
+          const x = x0 + 0.5 * (a + b) * ex;
+          const y = y0 + 0.5 * (a + b) * ey;
+          const sx = (-0.4 * h * ey) / length;
+          const sy = (0.4 * h * ex) / length;
+          if (inside.point(x + sx, y + sy) && inside.point(x - sx, y - sy))
+            continue;
+        }
+        out.push(x0 + a * ex, y0 + a * ey, x0 + b * ex, y0 + b * ey);
+      }
+    }
+  }
+  return new Float32Array(out);
+}
+
+/**
+ * Each corner's distance to the nearest piece: measured beside each piece, and
+ * which piece is nearest handed from corner to corner (Danielsson 1980), as
+ * far as FAR. In cells while it works.
+ */
+function distances(pieces, { nx, ny, h }) {
+  const p = pieces.map((x) => x / h);
+  const limit = (FAR + 1) ** 2;
+  const best = new Float32Array(nx * ny).fill(limit);
+  const near = new Int32Array(nx * ny).fill(-1);
+  const count = p.length / 4;
+  // Each piece's direction over its length squared, so that nothing divides.
+  const along = new Float32Array(2 * count);
+  for (let k = 0; k < count; k++) {
+    const ex = p[4 * k + 2] - p[4 * k];
+    const ey = p[4 * k + 3] - p[4 * k + 1];
+    const l2 = ex * ex + ey * ey;
+    along[2 * k] = l2 > 0 ? ex / l2 : 0;
+    along[2 * k + 1] = l2 > 0 ? ey / l2 : 0;
+  }
+  const tryAt = (c, i, j, k) => {
+    const x = i - p[4 * k];
+    const y = j - p[4 * k + 1];
+    let t = x * along[2 * k] + y * along[2 * k + 1];
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const dx = x - t * (p[4 * k + 2] - p[4 * k]);
+    const dy = y - t * (p[4 * k + 3] - p[4 * k + 1]);
+    const d2 = dx * dx + dy * dy;
+    if (d2 < best[c]) {
+      best[c] = d2;
+      near[c] = k;
+    }
+  };
+  let i0 = nx;
+  let i1 = -1;
+  let j0 = ny;
+  let j1 = -1;
+  for (let k = 0; k < count; k++) {
+    const x0 = Math.min(p[4 * k], p[4 * k + 2]);
+    const x1 = Math.max(p[4 * k], p[4 * k + 2]);
+    const y0 = Math.min(p[4 * k + 1], p[4 * k + 3]);
+    const y1 = Math.max(p[4 * k + 1], p[4 * k + 3]);
+    const a0 = Math.max(0, Math.floor(x0) - 1);
+    const a1 = Math.min(nx - 1, Math.ceil(x1) + 1);
+    const b0 = Math.max(0, Math.floor(y0) - 1);
+    const b1 = Math.min(ny - 1, Math.ceil(y1) + 1);
+    if (a0 > a1 || b0 > b1) continue;
+    for (let i = a0; i <= a1; i++)
+      for (let j = b0; j <= b1; j++) tryAt(i * ny + j, i, j, k);
+    i0 = Math.min(i0, a0);
+    i1 = Math.max(i1, a1);
+    j0 = Math.min(j0, b0);
+    j1 = Math.max(j1, b1);
+  }
+  // Only the part of the tank that anything reaches.
+  i0 = Math.max(1, i0 - FAR);
+  j0 = Math.max(1, j0 - FAR);
+  i1 = Math.min(nx - 2, i1 + FAR);
+  j1 = Math.min(ny - 2, j1 + FAR);
+  const sweep = (s) => {
+    const di = s * ny;
+    for (let a = 0; a <= i1 - i0; a++)
+      for (let b = 0; b <= j1 - j0; b++) {
+        const i = s > 0 ? i0 + a : i1 - a;
+        const j = s > 0 ? j0 + b : j1 - b;
+        const c = i * ny + j;
+        // From the four corners the sweep has been to; most have no news.
+        const k0 = near[c - di];
+        const k1 = near[c - s];
+        const k2 = near[c - di - s];
+        const k3 = near[c - di + s];
+        if (k0 >= 0 && k0 !== near[c]) tryAt(c, i, j, k0);
+        if (k1 >= 0 && k1 !== near[c]) tryAt(c, i, j, k1);
+        if (k2 >= 0 && k2 !== k0 && k2 !== near[c]) tryAt(c, i, j, k2);
+        if (k3 >= 0 && k3 !== k0 && k3 !== near[c]) tryAt(c, i, j, k3);
+      }
+  };
+  // The outermost corners, which the sweeps read but do not set.
+  const rim = () => {
+    const from = (i, j, a, b) => {
+      const k = near[a * ny + b];
+      if (k >= 0) tryAt(i * ny + j, i, j, k);
+    };
+    for (let i = 0; i < nx; i++) {
+      const a = Math.min(nx - 2, Math.max(1, i));
+      from(i, 0, a, 1);
+      from(i, ny - 1, a, ny - 2);
+    }
+    for (let j = 0; j < ny; j++) {
+      const b = Math.min(ny - 2, Math.max(1, j));
+      from(0, j, 1, b);
+      from(nx - 1, j, nx - 2, b);
+    }
+  };
+  for (let round = 0; round < 2 && count > 0; round++) {
+    sweep(1);
+    sweep(-1);
+    rim();
+  }
+  for (let c = 0; c < best.length; c++) best[c] = h * Math.sqrt(best[c]);
+  return best;
+}

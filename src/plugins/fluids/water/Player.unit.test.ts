@@ -116,6 +116,7 @@ test("a saved setting that makes no sense falls back to the default", () => {
     scene: "dam",
     detail: "normal",
     speed: "auto",
+    solid: true,
     place: undefined,
   });
 });

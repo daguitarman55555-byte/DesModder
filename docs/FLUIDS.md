@@ -16,13 +16,14 @@ Only one fluid is on the paper at a time: starting one stops the other.
 
 ## How the water is built
 
-| Part            | Where                                | What it does                                                   |
-| --------------- | ------------------------------------ | -------------------------------------------------------------- |
-| The solver      | `water/flip.js`, `water/gpu-flip.js` | particles carry the water, a grid keeps its volume (FLIP/APIC) |
-| Its worker      | `water/solver.inline.ts`             | solves in a thread of its own, sends finished pictures         |
-| The clock       | `water/Player.ts`                    | which two pictures to draw, and how far between them           |
-| The drawing     | `water/WaterView.ts`                 | surface, bending of the graph behind, foam, faint light        |
-| What joins them | `water/WaterSession.ts`              | the canvas on the paper, the pointer, saved settings, recovery |
+| Part              | Where                                     | What it does                                                   |
+| ----------------- | ----------------------------------------- | -------------------------------------------------------------- |
+| The solver        | `water/flip.js`, `water/gpu-flip.js`      | particles carry the water, a grid keeps its volume (FLIP/APIC) |
+| Its worker        | `water/solver.inline.ts`                  | solves in a thread of its own, sends finished pictures         |
+| What stands in it | `water/graphShapes.ts`, `water/solids.js` | graphs read from Desmos, as distances and open faces           |
+| The clock         | `water/Player.ts`                         | which two pictures to draw, and how far between them           |
+| The drawing       | `water/WaterView.ts`                      | surface, bending of the graph behind, foam, faint light        |
+| What joins them   | `water/WaterSession.ts`                   | the canvas on the paper, the pointer, saved settings, recovery |
 
 The solver never runs on the page's own thread, so it cannot slow Desmos down.
 The page only draws: it puts the water between two solved pictures at the
@@ -41,13 +42,66 @@ If the worker fails or the graphics card drops it, the scene begins again by
 itself, twice at most, and the panel says so.
 
 The two solver files are the liquid bench's (`docs/mockups/flip-bench`), where
-`water.cjs` scores them against experiments; a change to one belongs in both.
+`water.cjs` scores them against experiments; a change to one belongs in both, except what stands in the water: the bench
+knows only a disc.
+
+## Graphs in the water
+
+![a parabola and a disc in a dam break](assets/fluids-graphs.png)
+
+Curves stand in the water as thin walls and shaded regions as solids:
+functions, implicit equations and inequalities, parametric and polar curves,
+polygons and a table's lines. The panel can switch that off.
+
+Nothing is worked out twice. Desmos keeps the points of every curve and the
+outline of every region it has drawn, and those are read, when Desmos has
+drawn something anew and at no other time.
+
+- **Distances.** The outlines become a signed distance on the corners of the
+  solver's cells. A curve is a wall two cells thick, since water leaks through
+  a thinner one.
+- **Faces partly open** (Batty, Bertails and Bridson 2007). A slope cuts cells
+  instead of filling them, so water slides on it and does not hang on steps.
+- **Slivers.** The open corner of a cell beside a solid often holds no
+  particle. Counted as air it had no pressure, and still water streamed into
+  it at 20 cm/s; it counts as water where most of its opening is to water.
+- **Motion.** A new outline is moved to over a frame, never jumped to, and how
+  fast the distance falls is how fast the surface pushes. Two places of a thin
+  wall half mixed are neither, so the wall is thickened by what the mixing
+  takes. Nothing moves faster than 2 m/s.
+- **Playing sliders keep the water's time.** Where the water runs in slow
+  motion a slider went on by the clock, and hit it as many times too fast.
+
+| Check                                                | CPU, 1 cm      | GPU, 5 mm      | Exact |
+| ---------------------------------------------------- | -------------- | -------------- | ----- |
+| Pull down a slope of 10°, 30°, 40°, over g sin       | 0.99 0.98 0.99 | 1.00 0.99 0.99 | 1     |
+| Still water in a bowl, median speed                  | 0.12 cm/s      | 0.04 cm/s      | 0     |
+| Still water over a disc, median speed                | 0.06 cm/s      | 0.06 cm/s      | 0     |
+| Particles that pass a wall pushed at 36 cm/s for 4 s | 0 of 5814      | 0 of 24272     | 0     |
+
+A step with a still shape costs 10% more than one without, a new outline
+0.4 ms at 1 cm and 0.7 ms at 5 mm, all of it on the water's own thread. The
+shape in the water is shown up to a tenth of a second behind the curve that
+Desmos draws, as long as the solver is ahead of the screen.
+
+## How long it holds
+
+Fourteen modes ran 30 minutes each by the clock in a browser, six and then
+eight at a time: no broken cell, half of all frames in the screen's own time
+(16.7 or 17.9 ms), 99% within 20.7 ms, and no more memory at the end than at
+the start but for a moving solid in the tunnel (63 to 72 MB; its sped-up run
+stays under 90). Six of the nine water runs kept real time. The paddle ran at
+a quarter, Fine at two thirds, and water that is pulled about without end at a
+seventh of it, on a computer busy with seven other browsers.
+
+Sped up, the tunnel and the box ran a full 24 hours of flow with no broken
+cell. That shows the numbers do not drift apart. It does not show a browser
+open for 24 hours.
 
 ## Not built
 
 - Surface tension, and air trapped under water.
-- The graph's own shapes as solids in the water. The tunnel and the box have
-  them.
+- Points as solids, floating things that the water moves, and shapes in 3D.
 
 ## Slow computers, busy computers
 

@@ -28,6 +28,21 @@ precision highp sampler2D;
 uniform vec2 uDomain, uGrid; // the tank in metres, the field in texels
 uniform float uH, uS;        // solver cell, field texel
 uniform vec4 uObstacle;
+// The graph's shapes: distance on the corners of the cells, columns as rows,
+// in the two pictures this one is between.
+uniform sampler2D uSolidA, uSolidB;
+uniform vec4 uSolid; // corners up and across, 1 where there are any
+uniform float uSolidMix;
+float shapes(vec2 p) {
+  vec2 c = (p.yx / uH + 0.5) / uSolid.xy;
+  return mix(texture(uSolidA, c).r, texture(uSolidB, c).r, uSolidMix);
+}
+// Distance to the nearest solid in the tank.
+float solid(vec2 p) {
+  float d = uObstacle.w > 0. ? length(p - uObstacle.xy) - uObstacle.z : 1e3;
+  return uSolid.z > 0. ? min(d, shapes(p)) : d;
+}
+bool solids() { return uObstacle.w > 0. || uSolid.z > 0.; }
 uniform sampler2D uField;
 vec4 raw(vec2 p) { return texture(uField, p / uS / uGrid); }
 // What a particle spills into a wall or the disc is given back, so water
@@ -39,7 +54,7 @@ vec4 field(vec2 p) {
   if (x) f += raw(vec2(m.x, p.y));
   if (y) f += raw(vec2(p.x, m.y));
   if (x && y) f += raw(m);
-  if (uObstacle.w > 0.) f.rgb /= mix(0.42, 1., smoothstep(-0.3, 1.5, (length(p - uObstacle.xy) - uObstacle.z) / uH));
+  if (solids()) f.rgb /= mix(0.42, 1., smoothstep(-0.3, 1.5, solid(p) / uH));
   return f;
 }
 // Over 0.5 in water: the smooth surface, or a jet or drop too thin for it.
@@ -191,6 +206,17 @@ vec4 look(vec2 p) {
     vec2 d = refract(normalize(uSun), vec2(0., 1.), 1. / 1.333), q = p - uObstacle.xy;
     if (dot(q, d) > 0.) sun *= mix(0.88, 1., smoothstep(-0.7 * uH, 0.7 * uH, abs(q.x * d.y - q.y * d.x) - uObstacle.z));
   }
+  if (uSolid.z > 0.) { // and the shapes'
+    vec2 d = -refract(normalize(uSun), vec2(0., 1.), 1. / 1.333);
+    float far = 1.5 * uH, clear = 1.;
+    for (int k = 0; k < 10; k++) {
+      float gap = shapes(p + d * far);
+      clear = min(clear, smoothstep(-0.7, 0.7, gap / uH));
+      far += max(gap, 0.7 * uH);
+      if (p.y + d.y * far > uDomain.y) break;
+    }
+    sun *= mix(0.88, 1., clear);
+  }
   c *= 0.74 + 0.30 * min(sun, 3.);
   c += vec3(0.006, 0.030, 0.040) * (0.5 + 0.5 * min(sun, 2.5));
   // On black paper there is nothing behind for the water to take light from:
@@ -209,8 +235,8 @@ vec4 look(vec2 p) {
   float white = froth(p, thick) * smoothstep(0.03, 0.3, thick);
   white = max(white, 0.75 * smoothstep(0.35, 1., thick));
   c = mix(c, vec3(0.95, 0.975, 0.985) * (0.86 + 0.1 * min(sun, 1.4)), 0.92 * white);
-  if (uObstacle.w > 0.) {
-    float d = length(p - uObstacle.xy) - uObstacle.z;
+  if (solids()) {
+    float d = solid(p);
     c *= 1. - 0.25 * exp(-max(d, 0.) / (0.8 * uH));
   }
   return vec4(c * inside, inside);
@@ -218,6 +244,15 @@ vec4 look(vec2 p) {
 void main() {
   vec2 p = uv * uDomain;
   o = look(p);
+  if (uSolid.z > 0. && p.x > uH && p.x < uDomain.x - uH && p.y > uH) {
+    // Glass in the graph's own colours, with an edge.
+    float d = shapes(p), px = fwidth(p.x);
+    float body = 1. - smoothstep(-px, 0., d);
+    float edge = 1. - smoothstep(0.75 * px, 1.5 * px, abs(d + px));
+    vec3 glass = mix(behind(p), vec3(0.42, 0.47, 0.50), 0.22);
+    glass = mix(glass, vec3(0.24, 0.29, 0.32), 0.75 * edge);
+    o = mix(o, vec4(glass, 1.), body);
+  }
   if (uObstacle.w > 0.) {
     float px = fwidth(p.x), d = length(p - uObstacle.xy) - uObstacle.z;
     float disc = 1. - smoothstep(0., px, d);
@@ -259,6 +294,8 @@ export class WaterView {
   private readonly lit = this.target();
   private readonly litTmp = this.target();
   private readonly paper = this.gl.createTexture();
+  private readonly solids = [this.gl.createTexture(), this.gl.createTexture()];
+  private readonly solidNow: Key["solid"][] = [undefined, undefined];
   private readonly empty = this.gl.createVertexArray();
   private readonly points = this.gl.createVertexArray();
   private readonly buffers = [0, 1, 2].map(() => this.gl.createBuffer());
@@ -276,6 +313,7 @@ export class WaterView {
     this.light = this.link(VS_LIGHT, FS_LIGHT);
     this.blur = this.link(VS_FULL, FS_BLUR);
     this.view = this.link(VS_FULL, FS_VIEW);
+    for (const texture of this.solids) this.smooth(texture);
     this.smooth(this.paper);
     gl.texImage2D(
       gl.TEXTURE_2D,
@@ -349,7 +387,22 @@ export class WaterView {
         to.disc.active ? 1 : 0,
       ],
       uSun: SUN,
+      uSolidA: 3,
+      uSolidB: 4,
+      uSolid: [
+        Math.round(tank.height / tank.h),
+        Math.round(tank.width / tank.h),
+        to.solid ? 1 : 0,
+        0,
+      ],
+      uSolidMix: [from.solid ? mix : 1],
     };
+    if (to.solid) {
+      this.sendSolid(0, from.solid ?? to.solid, tank);
+      this.sendSolid(1, to.solid, tank);
+    }
+    this.bind(3, this.solids[0]);
+    this.bind(4, this.solids[1]);
 
     const wide = 1.9 * tank.h;
     const thin = 1.15 * tank.h;
@@ -407,6 +460,29 @@ export class WaterView {
     });
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.activeTexture(gl.TEXTURE0);
+  }
+
+  private sendSolid(
+    at: 0 | 1,
+    solid: Float32Array,
+    { width, height, h }: Tank
+  ) {
+    if (this.solidNow[at] === solid) return;
+    this.solidNow[at] = solid as Float32Array<ArrayBuffer>;
+    const { gl } = this;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.solids[at]);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.R16F,
+      Math.round(height / h),
+      Math.round(width / h),
+      0,
+      gl.RED,
+      gl.FLOAT,
+      solid
+    );
   }
 
   /** Gives the card the two pictures it is between, where they are new. */

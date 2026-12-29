@@ -53,6 +53,7 @@ export default class Fluids extends PluginController<Settings> {
   get water() {
     this.current ??= new WaterSession({
       calc: this.calc,
+      paper: this.cc,
       load: () => this.settings.water,
       save: (text) => this.dsm.setPluginSetting("fluids", "water", text),
       changed: () => {
@@ -102,7 +103,7 @@ export default class Fluids extends PluginController<Settings> {
   }
   afterDisable() {
     this.detachPanel();
-    this.current?.stop();
+    this.current?.dispose();
     this.current = undefined;
     this.dsm.pillboxMenus?.removePillboxButton(BUTTON);
   }

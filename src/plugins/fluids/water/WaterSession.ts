@@ -3,9 +3,11 @@
  * the pointer on it. Nothing of it runs or takes memory until it is started.
  */
 import type { Calc } from "#globals";
-import type { FromSolver, Tank, ToSolver } from "./messages";
+import { GraphShapes, type Paper } from "./graphShapes";
+import type { FromSolver, Key, Shapes, Tank, ToSolver } from "./messages";
 import { Player } from "./Player";
 import { SCENES, sceneOf, type SceneId } from "./scenes";
+import { SliderClock, type Ticking } from "./SliderClock";
 // @ts-expect-error The build hands this file over as text; see its first lines.
 import solverCode from "./solver.inline";
 import { WaterView, type Place } from "./WaterView";
@@ -20,6 +22,10 @@ const PAPER_AGE = 1000;
 const READOUT = 250;
 /** Cells across a metre, by detail. */
 const CELL = { normal: 0.01, fine: 0.005 } as const;
+/** How long the view must lie still before the graph is read, milliseconds. */
+const VIEW_RESTS = 120;
+/** A shape counts as moving for this long after it last did, milliseconds. */
+const STILL_MOVING = 500;
 /** Times a run may be begun again by itself. */
 const TRIES = 2;
 
@@ -30,6 +36,8 @@ export interface WaterConfig {
   detail: Detail;
   /** "auto", or how fast to show it: 1 is real time. */
   speed: "auto" | number;
+  /** Whether the water meets what is on the graph. */
+  solid: boolean;
   /** The tank's lower left corner and a metre's length, in graph units. */
   place?: { x: number; y: number; metre: number };
 }
@@ -38,6 +46,7 @@ export const DEFAULT_WATER: WaterConfig = {
   scene: "dam",
   detail: "normal",
   speed: "auto",
+  solid: true,
 };
 
 export function readWaterConfig(text: string): WaterConfig {
@@ -47,13 +56,14 @@ export function readWaterConfig(text: string): WaterConfig {
   } catch {
     return { ...DEFAULT_WATER };
   }
-  const { scene, detail, speed, place } = saved;
+  const { scene, detail, speed, solid, place } = saved;
   const real = (x: unknown): x is number =>
     typeof x === "number" && Number.isFinite(x);
   return {
     scene: SCENES.some(({ id }) => id === scene) ? scene! : DEFAULT_WATER.scene,
     detail: detail === "fine" ? "fine" : "normal",
     speed: real(speed) && speed > 0 && speed <= 1 ? speed : "auto",
+    solid: solid !== false,
     place:
       place &&
       real(place.x) &&
@@ -67,6 +77,8 @@ export function readWaterConfig(text: string): WaterConfig {
 
 export interface WaterHost {
   calc: Calc;
+  /** Where Desmos keeps what it has drawn. */
+  paper: Paper & Ticking;
   load: () => string;
   save: (text: string) => void;
   /** The panel has something new to show. */
@@ -105,7 +117,18 @@ export class WaterSession {
     this.tell({ type: "solve", duration })
   );
 
-  constructor(private readonly host: WaterHost) {}
+  private readonly graph: GraphShapes;
+  private readonly sliders: SliderClock;
+  private movedAt = -Infinity;
+  private shapedAt = -Infinity;
+  private solid: Key["solid"];
+
+  constructor(private readonly host: WaterHost) {
+    this.graph = new GraphShapes(host.paper);
+    this.sliders = new SliderClock(host.paper, () =>
+      this.running && this.playing && this.solid ? this.speed : 1
+    );
+  }
 
   private read?: { text: string; config: WaterConfig };
   /** Read afresh only when the text has changed: every frame asks for it. */
@@ -145,6 +168,7 @@ export class WaterSession {
       return;
     }
     if (!this.inView) this.fitToView();
+    this.sliders.attach();
     this.playing = true;
     this.begin();
   }
@@ -156,7 +180,16 @@ export class WaterSession {
     this.player.reset();
     this.player.wanted = speed;
     this.worker ??= this.hire();
-    this.tell({ type: "start", run: this.run, scene, cell: CELL[detail] });
+    this.graph.forget();
+    const shapes = this.shapes() ?? { fills: [], walls: [] };
+    this.solid = undefined;
+    this.tell({
+      type: "start",
+      run: this.run,
+      scene,
+      cell: CELL[detail],
+      shapes,
+    });
     this.before = 0;
     this.request();
     this.host.changed();
@@ -174,6 +207,12 @@ export class WaterSession {
     this.host.changed();
   }
 
+  /** Empties the tank and leaves nothing behind in Desmos. */
+  dispose() {
+    this.stop();
+    this.sliders.detach();
+  }
+
   setPlaying(playing: boolean) {
     this.playing = playing;
     this.before = 0;
@@ -183,6 +222,12 @@ export class WaterSession {
   setDetail(detail: Detail) {
     this.set({ detail });
     if (this.running) this.start();
+    this.host.changed();
+  }
+  setSolid(solid: boolean) {
+    this.set({ solid });
+    this.graph.forget();
+    this.request();
     this.host.changed();
   }
   setSpeed(speed: WaterConfig["speed"]) {
@@ -263,6 +308,9 @@ export class WaterSession {
     }
     this.tank = solved.tank;
     this.engine = solved.engine;
+    const { key } = solved;
+    if (key.solid === undefined) key.solid = this.solid;
+    else this.solid = key.solid;
     this.player.receive(solved);
     this.request();
   }
@@ -291,8 +339,43 @@ export class WaterSession {
     });
   }
 
+  /** What the graph has standing in the tank, where that has changed. */
+  private shapes(): Shapes | undefined {
+    const { place, solid } = this.config;
+    if (!place) return undefined;
+    if (!solid) {
+      const had = this.solid;
+      return had ? { fills: [], walls: [] } : undefined;
+    }
+    const read = this.graph.read(place);
+    if (!read) return undefined;
+    const { left, right, bottom, top } =
+      this.host.calc.graphpaperBounds.mathCoordinates;
+    const { x, y, metre } = place;
+    // Desmos draws a curve only as far as it is seen.
+    return {
+      ...read,
+      seen: [
+        (left - x) / metre,
+        (bottom - y) / metre,
+        (right - x) / metre,
+        (top - y) / metre,
+      ],
+    };
+  }
+
   private draw(now: number) {
     const begun = performance.now();
+    if (this.playing && this.tank && begun - this.movedAt > VIEW_RESTS) {
+      const shapes = this.shapes();
+      if (shapes) {
+        this.tell({ type: "shapes", shapes });
+        this.shapedAt = begun;
+      }
+      // What moves is shown nearer to where the solver has it.
+      this.player.dragging =
+        this.pointer !== undefined || begun - this.shapedAt < STILL_MOVING;
+    }
     if (this.playing) {
       if (this.before > 0) this.player.tick((now - this.before) / 1000);
       this.before = now;
@@ -374,7 +457,10 @@ export class WaterSession {
       this.paperAt = Math.min(this.paperAt, performance.now() - PAPER_AGE + 20);
       this.request();
     };
-    this.host.calc.observe(BOUNDS, stale);
+    this.host.calc.observe(BOUNDS, () => {
+      this.movedAt = performance.now();
+      stale();
+    });
     this.host.calc.observeEvent(CHANGED, stale);
     // Before Desmos hears of it, or a pull through the water moves the paper.
     parent.addEventListener("pointerdown", this.onDown, true);
@@ -443,7 +529,6 @@ export class WaterSession {
   }
 
   private hold(active: boolean, [x, y]: readonly [number, number]) {
-    this.player.dragging = active;
     this.tell({ type: "drag", drag: { active, x, y } });
   }
 

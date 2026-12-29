@@ -181,3 +181,76 @@ testWithPage(
   },
   60000
 );
+
+testWithPage(
+  "Fluids: graphs hold the water, and shaded shapes push it",
+  async (driver) => {
+    await driver.page.setViewport({ width: 1280, height: 800 });
+    await driver.enablePlugin("fluids");
+    await driver.evaluate(() => {
+      Calc.setMathBounds({ left: -1, right: 11, bottom: -1, top: 7 });
+      Calc.setExpressions([
+        { id: "bowl", latex: "y=0.5(x-2.5)^2+0.5" },
+        { id: "k", latex: "k=1.5" },
+        { id: "disc", latex: "(x-k)^2+(y-1.6)^2<0.1" },
+      ]);
+      const { water } = DSM.fluids!;
+      (water as any).set({ place: { x: 0, y: 0, metre: 5 }, detail: "normal" });
+    });
+    // Where the water is, in the graph's units, and how much of it is wrong.
+    const look = async () =>
+      await driver.evaluate(() => {
+        const { shown } = (DSM.fluids!.water as any).player;
+        const { pos, count, solid } = shown.to;
+        const k = Calc.controller.getItemModel("k") as any;
+        const at = Number(k.latex.split("=")[1]);
+        const points = Array.from({ length: count }, (_, i) => [
+          5 * pos[2 * i],
+          5 * pos[2 * i + 1],
+        ]);
+        const bowl = (x: number) => 0.5 * (x - 2.5) ** 2 + 0.5;
+        return {
+          solid: Boolean(solid),
+          over: points.filter(([x, y]) => y > bowl(x)).length,
+          onCurve: points.filter(([x, y]) => Math.abs(y - bowl(x)) < 0.02)
+            .length,
+          inDisc: points.filter(([x, y]) => Math.hypot(x - at, y - 1.6) < 0.25)
+            .length,
+        };
+      });
+    await driver.waitForFunction(() => {
+      const { graphSketches } = Calc.controller.getGrapher() as any;
+      return graphSketches.bowl && graphSketches.disc;
+    });
+    await driver.evaluate(() => DSM.fluids!.water.start("rest"));
+    await waterReaches(driver, 0.2);
+    const first = await look();
+    expect(first.solid).toBe(true);
+    expect(first.over).toBeGreaterThan(200);
+    expect(first.onCurve).toBe(0);
+    expect(first.inDisc).toBe(0);
+
+    // The disc goes through the water, and what the bowl holds stays in it.
+    for (let k = 1.5; k < 3.4; k += 0.1)
+      await driver.evaluate(async (k) => {
+        Calc.setExpression({ id: "k", latex: `k=${k.toFixed(2)}` });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }, k);
+    const then = await driver.evaluate(() => DSM.fluids!.water.time);
+    await waterReaches(driver, then + 0.4);
+    const last = await look();
+    expect(last.inDisc).toBe(0);
+    expect(last.onCurve).toBe(0);
+    expect(Math.abs(last.over - first.over)).toBeLessThan(0.03 * first.over);
+
+    // Switched off, nothing stands in the water any more.
+    await driver.evaluate(() => DSM.fluids!.water.setSolid(false));
+    await driver.waitForFunction(
+      () => (DSM.fluids!.water as any).player.shown.to.solid === null
+    );
+    await driver.evaluate(() => DSM.fluids!.water.stop());
+    await driver.disablePlugin("fluids");
+    await driver.setBlank();
+  },
+  60000
+);

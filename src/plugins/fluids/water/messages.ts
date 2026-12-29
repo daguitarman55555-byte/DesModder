@@ -1,5 +1,15 @@
 import type { Disc, SceneId } from "./scenes";
 
+/** What stands in the water, in the tank's metres: x, y, x, y and on. */
+export interface Shapes {
+  /** Closed outlines of solids; NaN parts one with several, for holes. */
+  fills: Float32Array[];
+  /** Curves, which stand as thin walls. */
+  walls: Float32Array[];
+  /** The part of the paper they were read from: x and y from, x and y to. */
+  seen?: [number, number, number, number];
+}
+
 /** Where the pointer's disc is wanted, in metres. */
 export interface Drag {
   active: boolean;
@@ -8,7 +18,8 @@ export interface Drag {
 }
 
 export type ToSolver =
-  | { type: "start"; run: number; scene: SceneId; cell: number }
+  | { type: "start"; run: number; scene: SceneId; cell: number; shapes: Shapes }
+  | { type: "shapes"; shapes: Shapes }
   /** Solve this much more time, in seconds, and send the picture. */
   | { type: "solve"; duration: number }
   | { type: "drag"; drag: Drag };
@@ -29,6 +40,11 @@ export interface Key {
   pos: Float32Array<ArrayBuffer>;
   spray: Float32Array<ArrayBuffer>;
   disc: Disc;
+  /**
+   * Signed distance to the graph's shapes on the corners of the cells, column
+   * by column; null for none, and left out where it is as before.
+   */
+  solid?: Float32Array<ArrayBuffer> | null;
 }
 
 export interface FromSolver {

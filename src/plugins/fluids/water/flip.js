@@ -9,8 +9,9 @@
  *
  * - The rest density is the seeding density, not the mean of the first step,
  *   which counts the thin surface cells and so lets the interior compress.
- * - The obstacle pushes particles out to its rim and removes only the
- *   velocity into it, so a fast obstacle cannot leave particles inside.
+ * - What stands in the water is measured in solids.js, with faces partly
+ *   open, instead of whole cells: the bench knows only a disc. It pushes
+ *   particles out to its rim, so a fast one cannot leave any inside.
  * - Steps are sized by a CFL number, so the caller can trade speed for
  *   accuracy and the bench can say what each choice costs.
  * - It reports volume, the dam-break front and the surface height.
@@ -19,6 +20,8 @@
  * [i h, (i+1) h] x [j h, (j+1) h]; u sits on its left face, v on its bottom
  * face. Columns 0 and fNumX-1 and row 0 are walls; the top is open.
  */
+import { Solids } from "./solids.js";
+
 const FLUID = 0;
 const AIR = 1;
 const SOLID = 2;
@@ -71,6 +74,12 @@ export class FlipFluid {
     this.cellParticleIds = new Int32Array(maxParticles);
 
     this.obstacle = { active: false, x: 0, y: 0, r: 0, vx: 0, vy: 0 };
+    this.solids = new Solids(this.fNumX, this.fNumY, h);
+    // Faces whose velocity a particle may take: beside liquid, or carried
+    // on into a solid.
+    this.goodU = new Uint8Array(cells);
+    this.goodV = new Uint8Array(cells);
+    this.slivers = new Int32Array(cells);
     this.time = 0;
     this.maxSpeed = 0;
 
@@ -105,31 +114,37 @@ export class FlipFluid {
         if (inside(x, y)) this.addParticle(x, y);
   }
 
-  /** Walls plus the obstacle's cells, with the obstacle's velocity on them. */
-  updateSolids() {
-    this.s.set(this.wallS);
-    const o = this.obstacle;
-    if (!o.active) return;
-    const { h, fNumX, fNumY } = this;
-    const n = fNumY;
-    const reach = o.r + h;
-    const i0 = Math.max(1, Math.floor((o.x - reach) / h));
-    const i1 = Math.min(fNumX - 2, Math.ceil((o.x + reach) / h));
-    const j0 = Math.max(1, Math.floor((o.y - reach) / h));
-    const j1 = Math.min(fNumY - 2, Math.ceil((o.y + reach) / h));
-    for (let i = i0; i <= i1; i++)
-      for (let j = j0; j <= j1; j++) {
-        const dx = (i + 0.5) * h - o.x;
-        const dy = (j + 0.5) * h - o.y;
-        if (dx * dx + dy * dy < o.r * o.r) {
-          const c = i * n + j;
-          this.s[c] = 0;
-          this.u[c] = o.vx;
-          this.u[c + n] = o.vx;
-          this.v[c] = o.vy;
-          this.v[c + 1] = o.vy;
-        }
-      }
+  /** The walls, the shapes and the disc: which cells and faces are open. */
+  updateSolids(dt) {
+    const { solids, s, wallS, fNumY: n } = this;
+    const { version } = solids;
+    solids.update(dt, this.obstacle);
+    if (solids.version === version) return;
+    s.set(wallS);
+    if (!solids.active) return;
+    const { wu, wv } = solids;
+    for (let c = n; c < this.fNumCells - n; c++)
+      if (wu[c] + wu[c + n] + wv[c] + wv[c + 1] === 0) s[c] = 0;
+  }
+
+  /** The graph's shapes, metres; `atOnce` also takes the water out of them. */
+  setShapes(shapes, atOnce = false) {
+    this.solids.aim(shapes, atOnce);
+    if (!atOnce) return;
+    this.updateSolids(1);
+    const { pos, vel, r, solids } = this;
+    if (!solids.active) return;
+    const off = [0, 0];
+    let kept = 0;
+    for (let i = 0; i < this.numParticles; i++) {
+      if (solids.at(pos[2 * i], pos[2 * i + 1], off) < r) continue;
+      pos[2 * kept] = pos[2 * i];
+      pos[2 * kept + 1] = pos[2 * i + 1];
+      vel[2 * kept] = vel[2 * i];
+      vel[2 * kept + 1] = vel[2 * i + 1];
+      kept++;
+    }
+    this.numParticles = kept;
   }
 
   /** Gravity on every particle; with `move`, also move it by its own velocity. */
@@ -223,7 +238,8 @@ export class FlipFluid {
     const left = h;
     const right = (fNumX - 1) * h;
     const floor = h;
-    const o = this.obstacle;
+    const { solids } = this;
+    const off = [0, 0];
     for (let i = 0; i < this.numParticles; i++) {
       const x = pos[2 * i];
       const y = pos[2 * i + 1];
@@ -231,14 +247,12 @@ export class FlipFluid {
       if (x - left < h) this.rub(i, x - left, 0, 1, 0, dt, nu);
       if (right - x < h) this.rub(i, right - x, 0, 1, 0, dt, nu);
       if (y - floor < h) this.rub(i, y - floor, 1, 0, 0, dt, nu);
-      if (o.active) {
-        const dx = x - o.x;
-        const dy = y - o.y;
-        const d = Math.hypot(dx, dy);
-        if (d > 0 && d - o.r < h) {
-          const tx = -dy / d;
-          const ty = dx / d;
-          this.rub(i, d - o.r, tx, ty, o.vx * tx + o.vy * ty, dt, nu);
+      if (solids.active) {
+        const d = solids.at(x, y, off);
+        if (d < h) {
+          const [nx, ny] = off;
+          solids.velocityAt(x, y, off);
+          this.rub(i, d, -ny, nx, off[1] * nx - off[0] * ny, dt, nu);
         }
       }
     }
@@ -272,23 +286,21 @@ export class FlipFluid {
     // neighbour above wrapped into the next column's floor; splash held
     // against it in the 5 mm paddle ran away to 27 m/s (trace.cjs).
     const maxY = (fNumY - 1) * h - r;
-    const o = this.obstacle;
-    const reach = o.r + r;
+    const { solids } = this;
+    const off = [0, 0];
     for (let i = 0; i < this.numParticles; i++) {
       let x = pos[2 * i];
       let y = pos[2 * i + 1];
-      if (o.active) {
-        const dx = x - o.x;
-        const dy = y - o.y;
-        const d2 = dx * dx + dy * dy;
-        if (d2 < reach * reach) {
-          const d = Math.sqrt(d2) || 1e-9;
-          const nx = d2 > 0 ? dx / d : 0;
-          const ny = d2 > 0 ? dy / d : 1;
-          x = o.x + nx * reach;
-          y = o.y + ny * reach;
-          const vn = (vel[2 * i] - o.vx) * nx + (vel[2 * i + 1] - o.vy) * ny;
-          if (vn < 0) {
+      if (solids.active) {
+        const d = solids.at(x, y, off);
+        if (d < r) {
+          const [nx, ny] = off;
+          x += (r - d) * nx;
+          y += (r - d) * ny;
+          solids.velocityAt(x, y, off);
+          const vn =
+            (vel[2 * i] - off[0]) * nx + (vel[2 * i + 1] - off[1]) * ny;
+          if (vn < 0 && !this.onGrid[i]) {
             vel[2 * i] -= vn * nx;
             vel[2 * i + 1] -= vn * ny;
           }
@@ -318,6 +330,7 @@ export class FlipFluid {
    */
   transferVelocities(toGrid, flipRatio, apic = false) {
     const { fNumX, fNumY, h, invH, pos, vel, cellType, s, aff } = this;
+    const { wu, wv, su, sv } = this.solids;
     const n = fNumY;
     const h2 = 0.5 * h;
     const np = this.numParticles;
@@ -345,7 +358,7 @@ export class FlipFluid {
       const f = component === 0 ? this.u : this.v;
       const prevF = component === 0 ? this.prevU : this.prevV;
       const d = component === 0 ? this.du : this.dv;
-      const offset = component === 0 ? n : 1;
+      const good = component === 0 ? this.goodU : this.goodV;
 
       for (let i = 0; i < np; i++) {
         const x = clamp(pos[2 * i], h, (fNumX - 1) * h);
@@ -395,10 +408,10 @@ export class FlipFluid {
           // A face counts if it borders liquid and no solid. Müller also
           // counts solid faces, whose change over a step is zero; a particle
           // on the floor then never has its gravity cancelled (rest.cjs).
-          const valid0 = faceValid(cellType[nr0], cellType[nr0 - offset]);
-          const valid1 = faceValid(cellType[nr1], cellType[nr1 - offset]);
-          const valid2 = faceValid(cellType[nr2], cellType[nr2 - offset]);
-          const valid3 = faceValid(cellType[nr3], cellType[nr3 - offset]);
+          const valid0 = good[nr0];
+          const valid1 = good[nr1];
+          const valid2 = good[nr2];
+          const valid3 = good[nr3];
           const w = valid0 * d0 + valid1 * d1 + valid2 * d2 + valid3 * d3;
           if (component === 0) this.onGrid[i] = w > 0 ? 1 : 0;
           else if (w <= 0) this.onGrid[i] = 0;
@@ -441,11 +454,8 @@ export class FlipFluid {
         for (let i = 0; i < fNumX; i++)
           for (let j = 0; j < fNumY; j++) {
             const c = i * n + j;
-            const solid = cellType[c] === SOLID;
-            if (solid || (i > 0 && cellType[c - n] === SOLID))
-              this.u[c] = this.prevU[c];
-            if (solid || (j > 0 && cellType[c - 1] === SOLID))
-              this.v[c] = this.prevV[c];
+            if (wu[c] === 0) this.u[c] = su[c];
+            if (wv[c] === 0) this.v[c] = sv[c];
           }
       }
     }
@@ -497,32 +507,9 @@ export class FlipFluid {
       d[c + n - 2] += d[c + n - 1];
       d[c] = d[c + n - 1] = 0;
     }
-    // The obstacle takes its share of the cells around it too.
-    const o = this.obstacle;
-    if (!o.active) return;
-    const { h } = this;
-    const reach = o.r + 1.5 * h;
-    const i0 = Math.max(1, Math.floor((o.x - reach) / h));
-    const i1 = Math.min(fNumX - 2, Math.ceil((o.x + reach) / h));
-    const j0 = Math.max(1, Math.floor((o.y - reach) / h));
-    const j1 = Math.min(fNumY - 2, Math.ceil((o.y + reach) / h));
-    for (let i = i0; i <= i1; i++)
-      for (let j = j0; j <= j1; j++) {
-        const dx = (i + 0.5) * h - o.x;
-        const dy = (j + 0.5) * h - o.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist > reach || dist < o.r) continue;
-        // The share of the cell's tent-shaped weight outside the disc.
-        let open = 0;
-        for (let a = 0; a < 8; a++)
-          for (let b = 0; b < 8; b++) {
-            const x = (a - 3.5) / 4;
-            const y = (b - 3.5) / 4;
-            if ((dx + x * h) ** 2 + (dy + y * h) ** 2 > o.r * o.r)
-              open += (1 - Math.abs(x)) * (1 - Math.abs(y));
-          }
-        d[i * n + j] /= Math.max(open / 16, 0.3);
-      }
+    // Solids take their share of the cells around them too.
+    const { active, open } = this.solids;
+    if (active) for (let c = 0; c < d.length; c++) d[c] /= open[c];
   }
 
   /**
@@ -540,6 +527,35 @@ export class FlipFluid {
     if (dc <= half) return 1; // a film or drop thinner than a cell
     const both = (Math.min(dc, 2 * half) + da) / (2 * half);
     return Math.min(1, Math.max(0.1, both - 0.5));
+  }
+
+  /**
+   * The open sliver of a cell beside a solid often has no particle in it,
+   * though the water around it is full. As air it held no pressure, and water
+   * at rest streamed into it. It is water where most of its opening is to
+   * water, asked twice as slivers lie side by side.
+   */
+  fillSlivers() {
+    const { cellType, slivers, fNumY: n } = this;
+    const { wu, wv, open } = this.solids;
+    for (let pass = 0; pass < 2; pass++) {
+      let count = 0;
+      for (let c = n; c < this.fNumCells - n; c++) {
+        if (open[c] === 1 || cellType[c] !== AIR) continue;
+        let lean = 0;
+        const look = (a, w) => {
+          if (cellType[a] === FLUID) lean += w;
+          else if (cellType[a] === AIR) lean -= w;
+        };
+        look(c - n, wu[c]);
+        look(c + n, wu[c + n]);
+        look(c - 1, wv[c]);
+        look(c + 1, wv[c + 1]);
+        if (lean > 0) slivers[count++] = c;
+      }
+      if (count === 0) return;
+      for (let k = 0; k < count; k++) cellType[slivers[k]] = FLUID;
+    }
   }
 
   /**
@@ -590,7 +606,8 @@ export class FlipFluid {
         driftScale > 0 ? "drift" : "main",
         driftScale === 0 && this.warmStart !== false
       );
-    const { fNumX, fNumY, s, cellType } = this;
+    const { fNumX, fNumY, cellType } = this;
+    const { wu, wv } = this.solids;
     const n = fNumY;
     p.fill(0);
     const cp = (this.density * this.h) / dt;
@@ -601,17 +618,15 @@ export class FlipFluid {
         for (let j = 1; j < fNumY - 1; j++) {
           const c = i * n + j;
           if (cellType[c] !== FLUID) continue;
-          const left = c - n;
           const right = c + n;
-          const bottom = c - 1;
           const top = c + 1;
-          const sx0 = s[left];
-          const sx1 = s[right];
-          const sy0 = s[bottom];
-          const sy1 = s[top];
+          const sx0 = wu[c];
+          const sx1 = wu[right];
+          const sy0 = wv[c];
+          const sy1 = wv[top];
           const ss = sx0 + sx1 + sy0 + sy1;
           if (ss === 0) continue;
-          let div = u[right] - u[c] + v[top] - v[c];
+          let div = this.outflow(u, v, c, compensateDrift);
           if (compensateDrift) {
             const compression = this.particleDensity[c] - rest;
             if (compression > 0) div -= driftScale * compression;
@@ -624,6 +639,27 @@ export class FlipFluid {
           v[top] += sy1 * pr;
         }
     }
+  }
+
+  /**
+   * What leaves a cell: through the open part of its faces with the water,
+   * and with whatever shuts the rest, which only moves things when `still`
+   * is not set.
+   */
+  outflow(u, v, c, still) {
+    const { wu, wv, su, sv, active } = this.solids;
+    const a = c + this.fNumY;
+    const b = c + 1;
+    if (!active) return u[a] - u[c] + v[b] - v[c];
+    const open = wu[a] * u[a] - wu[c] * u[c] + wv[b] * v[b] - wv[c] * v[c];
+    if (still) return open;
+    return (
+      open +
+      (1 - wu[a]) * su[a] -
+      (1 - wu[c]) * su[c] +
+      (1 - wv[b]) * sv[b] -
+      (1 - wv[c]) * sv[c]
+    );
   }
 
   /**
@@ -648,7 +684,8 @@ export class FlipFluid {
     key = "main",
     warm = false
   ) {
-    const { fNumX, fNumY, s, cellType } = this;
+    const { fNumX, fNumY, cellType } = this;
+    const { wu, wv } = this.solids;
     const n = fNumY;
     const N = this.fNumCells;
     if (!this.pcgWs) this.pcgWs = {};
@@ -686,16 +723,23 @@ export class FlipFluid {
       for (let j = 1; j < fNumY - 1; j++) {
         const c = i * n + j;
         if (cellType[c] !== FLUID) continue;
-        const ss = s[c - n] + s[c + n] + s[c - 1] + s[c + 1];
+        const ss = wu[c] + wu[c + n] + wv[c] + wv[c + 1];
         if (ss === 0) continue;
         list[count++] = c;
         diag[c] = ss;
-        if (cut)
-          for (const a of [c - n, c + n, c - 1, c + 1])
-            if (cellType[a] === AIR) diag[c] += 1 / this.surfaceCut(c, a) - 1;
-        if (cellType[c + n] === FLUID) ai[c] = -1;
-        if (cellType[c + 1] === FLUID) aj[c] = -1;
-        let div = u[c + n] - u[c] + v[c + 1] - v[c];
+        if (cut) {
+          const more = (a, w) => {
+            if (w > 0 && cellType[a] === AIR)
+              diag[c] += w * (1 / this.surfaceCut(c, a) - 1);
+          };
+          more(c - n, wu[c]);
+          more(c + n, wu[c + n]);
+          more(c - 1, wv[c]);
+          more(c + 1, wv[c + 1]);
+        }
+        if (cellType[c + n] === FLUID) ai[c] = -wu[c + n];
+        if (cellType[c + 1] === FLUID) aj[c] = -wv[c + 1];
+        let div = this.outflow(u, v, c, driftScale > 0);
         if (driftScale > 0) {
           // Two cells deep in the water, correct both ways; nearer the
           // surface only push out. Pushing out alone ratchets: sloshing
@@ -848,8 +892,8 @@ export class FlipFluid {
             return step / this.surfaceCut(a, c);
           return step;
         };
-        if (s[c] > 0 && s[c - n] > 0) u[c] += across(c - n);
-        if (s[c] > 0 && s[c - 1] > 0) v[c] += across(c - 1);
+        if (wu[c] > 0) u[c] += across(c - n);
+        if (wv[c] > 0) v[c] += across(c - 1);
       }
     const cp = (this.density * this.h) / dt;
     for (let c = 0; c < N; c++) p[c] = cp * q[c];
@@ -950,6 +994,17 @@ export class FlipFluid {
     }
   }
 
+  /** The open faces beside liquid, whose velocity the solve has set. */
+  markGood() {
+    const { cellType, fNumY: n, goodU, goodV } = this;
+    const { wu, wv } = this.solids;
+    for (let c = 0; c < this.fNumCells; c++) {
+      const liquid = cellType[c] === FLUID;
+      goodU[c] = wu[c] > 0 && (liquid || cellType[c - n] === FLUID) ? 1 : 0;
+      goodV[c] = wv[c] > 0 && (liquid || cellType[c - 1] === FLUID) ? 1 : 0;
+    }
+  }
+
   /**
    * Carry the projected velocity two faces out into the air, each unknown
    * face taking the mean of its known neighbours (Bridson, ch. 4). Without
@@ -958,7 +1013,7 @@ export class FlipFluid {
    * scene).
    */
   extrapolateVelocity(layers = 2) {
-    const { fNumX, fNumY, cellType } = this;
+    const { fNumX, fNumY, solids, wallS } = this;
     const n = fNumY;
     const N = this.fNumCells;
     if (!this.knownU) {
@@ -969,11 +1024,12 @@ export class FlipFluid {
     for (let component = 0; component < 2; component++) {
       const f = component === 0 ? this.u : this.v;
       const known = component === 0 ? this.knownU : this.knownV;
+      const good = component === 0 ? this.goodU : this.goodV;
       const offset = component === 0 ? n : 1;
       for (let c = 0; c < N; c++) {
-        const a = cellType[c];
-        const b = c - offset >= 0 ? cellType[c - offset] : SOLID;
-        known[c] = a !== AIR || b !== AIR ? 1 : 0;
+        // The tank's walls keep their own; other solids get the water's.
+        const wall = wallS[c] === 0 || c < offset || wallS[c - offset] === 0;
+        known[c] = wall || good[c] ? 1 : 0;
       }
       const tmp = this.knownTmp;
       for (let layer = 0; layer < layers; layer++) {
@@ -994,6 +1050,67 @@ export class FlipFluid {
             }
           }
         known.set(tmp);
+      }
+    }
+    if (solids.active) this.slideAlongSolids();
+  }
+
+  /**
+   * The velocity carried into a solid keeps what runs along it and takes the
+   * solid's own across it (Batty et al. 2007), so water beside a slope is
+   * neither held nor led into it.
+   */
+  slideAlongSolids() {
+    const { u, v, knownU, knownV, goodU, goodV, h, fNumX, fNumY } = this;
+    const { wallS, solids } = this;
+    const { wu, wv } = solids;
+    const n = fNumY;
+    const off = [0, 0];
+    const own = [0, 0];
+    const todo = [];
+    const mean = (f, known, a, b, c, d) => {
+      const k = known[a] + known[b] + known[c] + known[d];
+      if (k === 0) return 0;
+      return (
+        (known[a] * f[a] +
+          known[b] * f[b] +
+          known[c] * f[c] +
+          known[d] * f[d]) /
+        k
+      );
+    };
+    for (let i = 1; i < fNumX - 1; i++)
+      for (let j = 1; j < fNumY - 1; j++) {
+        const c = i * n + j;
+        if (wu[c] === 0 && knownU[c] && wallS[c - n] > 0) {
+          const x = i * h;
+          const y = (j + 0.5) * h;
+          const w = mean(v, knownV, c, c + 1, c - n, c - n + 1);
+          solids.at(x, y, off);
+          solids.velocityAt(x, y, own);
+          const [nx, ny] = off;
+          const across = (u[c] - own[0]) * nx + (w - own[1]) * ny;
+          todo.push(0, c, u[c] - across * nx);
+        }
+        if (wv[c] === 0 && knownV[c] && wallS[c - 1] > 0) {
+          const x = (i + 0.5) * h;
+          const y = j * h;
+          const w = mean(u, knownU, c, c + n, c - 1, c + n - 1);
+          solids.at(x, y, off);
+          solids.velocityAt(x, y, own);
+          const [nx, ny] = off;
+          const across = (w - own[0]) * nx + (v[c] - own[1]) * ny;
+          todo.push(1, c, v[c] - across * ny);
+        }
+      }
+    for (let k = 0; k < todo.length; k += 3) {
+      const c = todo[k + 1];
+      if (todo[k] === 0) {
+        u[c] = todo[k + 2];
+        goodU[c] = 1;
+      } else {
+        v[c] = todo[k + 2];
+        goodV[c] = 1;
       }
     }
   }
@@ -1072,7 +1189,7 @@ export class FlipFluid {
     this.driftBand = o.driftBand ?? 0;
     this.wallDensity = o.wallDensity !== false;
     this.cutSurface = o.cutSurface !== false && this.solver === "pcg";
-    this.updateSolids();
+    this.updateSolids(dt);
     const gridAdvect = o.advect === "grid";
     if (gridAdvect) this.advectThroughGrid(dt);
     this.integrateParticles(dt, o.gx ?? 0, o.gy ?? -9.81, !gridAdvect);
@@ -1083,7 +1200,9 @@ export class FlipFluid {
     this.transferVelocities(true, 0, apic);
     this.updateParticleDensity();
     if (this.cutSurface) this.markSurface();
+    if (this.solids.active) this.fillSlivers();
     this.solveIncompressibility(iters, dt, omega);
+    this.markGood();
     if (gridAdvect) this.extrapolateVelocity();
     this.transferVelocities(false, o.flipRatio ?? 0.9, apic);
     if (o.wallFriction !== false) this.applyWallFriction(dt);
@@ -1174,11 +1293,6 @@ export class FlipFluid {
     }
     return h;
   }
-}
-
-function faceValid(a, b) {
-  if (a === SOLID || b === SOLID) return 0;
-  return a === FLUID || b === FLUID ? 1 : 0;
 }
 
 function clamp(x, lo, hi) {

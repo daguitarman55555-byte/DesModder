@@ -5,7 +5,7 @@
  */
 import { FlipFluid } from "./flip.js";
 import { GpuFlip } from "./gpu-flip.js";
-import type { Drag, FromSolver, ToSolver } from "./messages";
+import type { Drag, FromSolver, Shapes, ToSolver } from "./messages";
 import { DISC_RADIUS, sceneOf } from "./scenes";
 import { Spray } from "./Spray";
 
@@ -37,6 +37,9 @@ let drive: ((dt: number, dragging: boolean) => void) | undefined;
 let spray = new Spray();
 let drag: Drag = { active: false, x: 0, y: 0 };
 let paddle = false;
+/** Shapes that have come since the last step; only the newest count. */
+let shapes: Shapes | undefined;
+let drawn = -1;
 
 function start(m: Extract<ToSolver, { type: "start" }>) {
   const scene = sceneOf(m.scene);
@@ -52,6 +55,9 @@ function start(m: Extract<ToSolver, { type: "start" }>) {
     maxParticles: Math.ceil(((scene.width * scene.height) / (h * h)) * 3.3),
   });
   scene.setup(fluid);
+  fluid.setShapes(m.shapes, true);
+  shapes = undefined;
+  drawn = -1;
   drive = scene.driver?.(fluid);
   paddle = scene.id === "paddle";
   spray = new Spray();
@@ -84,6 +90,8 @@ function moveDisc(dt: number) {
 
 function solve(duration: number) {
   const begun = performance.now();
+  if (shapes) fluid.setShapes(shapes);
+  shapes = undefined;
   let left = duration;
   let steps = 0;
   while (left > 1e-9) {
@@ -111,6 +119,9 @@ function send(steps = 0, stepMs = 0, since = performance.now()) {
     : Number.isFinite(sum)
       ? undefined
       : "The water went unstable.";
+  const { solids } = fluid;
+  const news = solids.drawn !== drawn;
+  ({ drawn } = solids);
   const message: FromSolver = {
     run,
     engine,
@@ -128,6 +139,7 @@ function send(steps = 0, stepMs = 0, since = performance.now()) {
       pos,
       spray: spray.of(fluid),
       disc: { ...fluid.obstacle },
+      ...(news && { solid: solids.hasShape ? solids.shape.slice() : null }),
     },
     cost: {
       step: steps > 0 ? stepMs / steps : 0,
@@ -142,6 +154,7 @@ function send(steps = 0, stepMs = 0, since = performance.now()) {
 self.onmessage = (event: MessageEvent<ToSolver>) => {
   const m = event.data;
   if (m.type === "drag") ({ drag } = m);
+  else if (m.type === "shapes") ({ shapes } = m);
   else if (m.type === "start") {
     start(m);
     send();

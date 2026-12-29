@@ -28,6 +28,7 @@
  * surfaceAt). Works on the page and in a worker (OffscreenCanvas).
  */
 import { FlipFluid } from "./flip.js";
+import { Solids } from "./solids.js";
 
 const PW = 512; // particle texture width
 const SPREAD = 64; // interleaving of the particle draws
@@ -42,32 +43,41 @@ precision highp sampler2D;
 uniform ivec2 N;
 uniform float h;
 uniform float r;
-uniform vec4 obs;   // x, y, radius, active
-uniform vec2 obsV;
 uniform float rest, cut; // particles in a full cell; solve to the cut surface
 const float FLUID = 0., AIR = 1., SOLID = 2.;
 const ivec2 E1 = ivec2(1, 0), E2 = ivec2(0, 1);
 bool inGrid(ivec2 c) { return c.x >= 0 && c.y >= 0 && c.x < N.x && c.y < N.y; }
-bool obsCell(ivec2 c) {
-  if (obs.w <= 0. || c.x < 1 || c.y < 1 || c.x > N.x - 2 || c.y > N.y - 2) return false;
-  vec2 d = (vec2(c) + 0.5) * h - obs.xy;
-  return dot(d, d) < obs.z * obs.z;
-}
-bool solidCell(ivec2 c) {
-  if (c.x <= 0 || c.y <= 0 || c.x >= N.x - 1 || c.y >= N.y - 1) return true;
-  return obsCell(c);
-}
+bool inTank(ivec2 c) { return c.x > 0 && c.y > 0 && c.x < N.x - 1 && c.y < N.y - 1; }
+// Every program is built twice, with solids.js in the tank and without.
+#ifdef SHAPES
+// The open share of the faces left of and below a cell, and the velocity of
+// what shuts the rest; coarse grids have the shares only.
+uniform sampler2D faceT;
+vec2 wAt(ivec2 c) { return inGrid(c) ? texelFetch(faceT, c, 0).xy : vec2(0.); }
+#endif
 `;
 
 const CELL = `
 uniform sampler2D cellT;
 float typeAt(ivec2 c) { return inGrid(c) ? texelFetch(cellT, c, 0).r : SOLID; }
 float sAt(ivec2 c) { return typeAt(c) == SOLID ? 0. : 1.; }
+// How open the sides of a cell are, and all of them.
+#ifdef SHAPES
+#define SHARED(f, c) dot(sides(c), vec4(f(c + E1), f(c - E1), f(c + E2), f(c - E2)))
+vec4 sides(ivec2 c) {
+  vec2 w = wAt(c);
+  return vec4(wAt(c + E1).x, w.x, wAt(c + E2).y, w.y);
+}
+float openings(ivec2 c) { return dot(sides(c), vec4(1.)); }
+#else
+#define SHARED(f, c) (f(c + E1) + f(c - E1) + f(c + E2) + f(c - E2))
+float openings(ivec2 c) { return sAt(c + E1) + sAt(c - E1) + sAt(c + E2) + sAt(c - E2); }
+#endif
 // The matrix's diagonal: open sides, or with the surface cut what \`mark\` left.
 // Coarse grids have one channel, so theirs is always the open sides.
 float diagOf(ivec2 c) {
   float b = texelFetch(cellT, c, 0).b;
-  return cut > 0. && b > 0. ? b : sAt(c + E1) + sAt(c - E1) + sAt(c + E2) + sAt(c - E2);
+  return cut > 0. && b > 0. ? b : openings(c);
 }
 // flip.js surfaceCut, from the densities of a liquid cell and an air cell.
 float surfaceCut(float dc, float da) {
@@ -81,21 +91,38 @@ void main() {
   gl_Position = vec4(p, 0., 1.);
 }`;
 
-// Walls and the obstacle, as handleParticleCollisions.
-const COLLIDE = `
-void collide(inout vec2 p, inout vec2 v) {
-  if (obs.w > 0.) {
-    vec2 d = p - obs.xy;
-    float d2 = dot(d, d);
-    float reach = obs.z + r;
-    if (d2 < reach * reach) {
-      float dl = max(sqrt(d2), 1e-9);
-      vec2 n = d2 > 0. ? d / dl : vec2(0., 1.);
-      p = obs.xy + n * reach;
-      float vn = dot(v - obsV, n);
-      if (vn < 0.) v -= vn * n;
-    }
+// Distance to the solids at a point, and the way off them (solids.js, at).
+const SOLIDS = `
+#ifdef SHAPES
+uniform sampler2D solidT; // by corner: distance, velocity, open share of a cell
+float solidAt(vec2 p, out vec2 off) {
+  vec2 g = clamp(p / h, vec2(0.), vec2(N) - 1.001), f = floor(g), t = g - f;
+  ivec2 c = ivec2(f);
+  float a = texelFetch(solidT, c, 0).x, b = texelFetch(solidT, c + E1, 0).x;
+  float d = texelFetch(solidT, c + E2, 0).x, e = texelFetch(solidT, c + E1 + E2, 0).x;
+  vec2 s = vec2(mix(b - a, e - d, t.y), mix(d - a, e - b, t.x));
+  float l = length(s);
+  off = l > 0. ? s / l : vec2(0., 1.);
+  return mix(mix(a, b, t.x), mix(d, e, t.x), t.y);
+}
+vec2 solidSpeed(vec2 p) {
+  return texelFetch(solidT, clamp(ivec2(round(p / h)), ivec2(0), N - 1), 0).yz;
+}
+#endif
+`;
+
+// Walls and solids, as handleParticleCollisions.
+const COLLIDE = `${SOLIDS}
+void collide(inout vec2 p, inout vec2 v, bool flying) {
+#ifdef SHAPES
+  vec2 n;
+  float d = solidAt(p, n);
+  if (d < r) {
+    p += (r - d) * n;
+    float vn = dot(v - solidSpeed(p), n);
+    if (vn < 0. && flying) v -= vn * n;
   }
+#endif
   p = clamp(p, vec2(h + r), vec2(float(N.x - 1) * h - r, float(N.y - 1) * h - r));
 }
 `;
@@ -176,6 +203,9 @@ void main() {
   // Normalise the sums; solid faces take the solid's velocity. Cell types.
   prep: {
     fs: `${COMMON}
+#ifdef SHAPES
+uniform sampler2D solidT;
+#endif
 uniform sampler2D accU, accV, accC;
 layout(location = 0) out vec4 oVel;
 layout(location = 1) out vec4 oCell;
@@ -184,29 +214,29 @@ void main() {
   vec4 au = texelFetch(accU, c, 0), av = texelFetch(accV, c, 0), ac = texelFetch(accC, c, 0);
   float u = au.g > 0. ? au.r / au.g : 0.;
   float v = av.g > 0. ? av.r / av.g : 0.;
-  bool sc = solidCell(c);
-  if (sc || solidCell(c - E1)) u = obsCell(c) || obsCell(c - E1) ? obsV.x : 0.;
-  if (sc || solidCell(c - E2)) v = obsCell(c) || obsCell(c - E2) ? obsV.y : 0.;
+  bool sc = !inTank(c);
+#ifdef SHAPES
+  vec4 w = texelFetch(faceT, c, 0);
+  sc = sc || w.x + w.y + wAt(c + E1).x + wAt(c + E2).y == 0.;
+  if (w.x == 0.) u = w.z;
+  if (w.y == 0.) v = w.w;
+#else
+  if (sc || !inTank(c - E1)) u = 0.;
+  if (sc || !inTank(c - E2)) v = 0.;
+#endif
   oVel = vec4(u, v, 0., 0.);
   // flip.js foldDensity: what particles beside a wall gave the wall's cells
-  // belongs to the cell beside it, and the obstacle takes a share of its
-  // neighbours'.
+  // belongs to the cell beside it, and solids take a share of the cells
+  // around them.
   float dens = 0.;
-  if (!(c.x < 1 || c.y < 1 || c.x > N.x - 2 || c.y > N.y - 2)) {
+  if (inTank(c)) {
     int x0 = c.x == 1 ? -1 : 0, x1 = c.x == N.x - 2 ? 1 : 0;
     int y0 = c.y == 1 ? -1 : 0, y1 = c.y == N.y - 2 ? 1 : 0;
     for (int i = x0; i <= x1; i++)
       for (int j = y0; j <= y1; j++) dens += texelFetch(accC, c + ivec2(i, j), 0).r;
-    vec2 d = (vec2(c) + 0.5) * h - obs.xy;
-    float dist = length(d);
-    if (obs.w > 0. && dist <= obs.z + 1.5 * h && dist >= obs.z) {
-      float open = 0.;
-      for (int a = 0; a < 64; a++) {
-        vec2 x = (vec2(a & 7, a >> 3) - 3.5) / 4., q = d + x * h;
-        if (dot(q, q) > obs.z * obs.z) open += (1. - abs(x.x)) * (1. - abs(x.y));
-      }
-      dens /= max(open / 16., 0.3);
-    }
+#ifdef SHAPES
+    dens /= texelFetch(solidT, c, 0).w;
+#endif
   }
   oCell = vec4(sc ? SOLID : ac.g > 0. ? FLUID : AIR, dens, 0., 0.);
 }`,
@@ -228,6 +258,7 @@ float marked(ivec2 c) {
 void main() {
   ivec2 c = ivec2(gl_FragCoord.xy);
   float t = marked(c), dc = dAt(c), sum = 0.;
+#ifndef SHAPES // else the slivers come first, then diagonal below
   if (t == FLUID) {
     ivec2 e[4] = ivec2[4](E1, -E1, E2, -E2);
     for (int i = 0; i < 4; i++) {
@@ -235,7 +266,55 @@ void main() {
       sum += a == SOLID ? 0. : a == AIR ? 1. / surfaceCut(dc, dAt(c + e[i])) : 1.;
     }
   }
+#endif
   o = vec4(t, dc, sum, 0.);
+}`,
+  },
+
+  // flip.js fillSlivers, one pass of it.
+  sliver: {
+    fs: `${COMMON}${CELL}
+uniform sampler2D solidT;
+out vec4 o;
+float lean(ivec2 c) { float t = typeAt(c); return t == FLUID ? 1. : t == AIR ? -1. : 0.; }
+void main() {
+  ivec2 c = ivec2(gl_FragCoord.xy);
+  o = texelFetch(cellT, c, 0);
+  if (o.r != AIR || texelFetch(solidT, c, 0).w == 1.) return;
+  if (SHARED(lean, c) > 0.) o.r = FLUID;
+}`,
+  },
+
+  // The matrix's diagonal between solids.
+  diagonal: {
+    fs: `${COMMON}${CELL}
+out vec4 o;
+void main() {
+  ivec2 c = ivec2(gl_FragCoord.xy);
+  o = texelFetch(cellT, c, 0);
+  o.b = 0.;
+  if (o.r != FLUID) return;
+  ivec2 e[4] = ivec2[4](E1, -E1, E2, -E2);
+  vec4 w = sides(c);
+  for (int i = 0; i < 4; i++) {
+    if (w[i] == 0.) continue;
+    vec4 a = texelFetch(cellT, c + e[i], 0);
+    o.b += a.r == AIR && cut > 0. ? w[i] / surfaceCut(o.g, a.g) : w[i];
+  }
+}`,
+  },
+
+  // Open shares of a coarse grid's faces: the mean of the two they are of.
+  coarseFace: {
+    fs: `${COMMON}
+uniform sampler2D fineF;
+uniform ivec2 NF;
+out vec4 o;
+vec2 f(ivec2 c) { return c.x < NF.x && c.y < NF.y ? texelFetch(fineF, c, 0).xy : vec2(0.); }
+void main() {
+  ivec2 c = ivec2(gl_FragCoord.xy) * 2;
+  vec2 a = f(c);
+  o = vec4(0.5 * (a.x + f(c + E2).x), 0.5 * (a.y + f(c + E1).y), 0., 0.);
 }`,
   },
 
@@ -257,10 +336,14 @@ bool deepInside(ivec2 c) {
 void main() {
   ivec2 c = ivec2(gl_FragCoord.xy);
   vec4 cell = texelFetch(cellT, c, 0);
-  float ss = sAt(c + E1) + sAt(c - E1) + sAt(c + E2) + sAt(c - E2);
-  if (cell.r != FLUID || ss == 0.) { o = vec4(0.); return; }
+  if (cell.r != FLUID || openings(c) == 0.) { o = vec4(0.); return; }
   vec4 v = texelFetch(vel0, c, 0);
-  float div = texelFetch(vel0, c + E1, 0).x - v.x + texelFetch(vel0, c + E2, 0).y - v.y;
+  vec2 on = vec2(texelFetch(vel0, c + E1, 0).x, texelFetch(vel0, c + E2, 0).y);
+  float div = on.x - v.x + on.y - v.y;
+#ifdef SHAPES // flip.js outflow
+  vec4 w = texelFetch(faceT, c, 0), wr = texelFetch(faceT, c + E1, 0), wt = texelFetch(faceT, c + E2, 0);
+  div = mix(wr.z, on.x, wr.x) - mix(w.z, v.x, w.x) + mix(wt.w, on.y, wt.y) - mix(w.w, v.y, w.y);
+#endif
   float b = 0.;
   if (driftScale > 0.) {
     float raw = cell.g - rest;
@@ -286,7 +369,7 @@ void main() {
   if (typeAt(c) != FLUID || ss == 0.) { o = vec4(0.); return; }
   if (((c.x + c.y) & 1) != parity) { o = vec4(q); return; }
   float b = texelFetch(rhsT, c, 0)[chan];
-  float gs = (b + nb(c + E1) + nb(c - E1) + nb(c + E2) + nb(c - E2)) / ss;
+  float gs = (b + SHARED(nb, c)) / ss;
   o = vec4(q + omega * (gs - q));
 }`,
   },
@@ -306,7 +389,7 @@ void main() {
   float ss = diagOf(c);
   if (typeAt(c) != FLUID || ss == 0.) { oQ = vec4(0.); oR = vec4(0.); return; }
   float q = nq(c);
-  float Aq = ss * q - nq(c + E1) - nq(c - E1) - nq(c + E2) - nq(c - E2);
+  float Aq = ss * q - SHARED(nq, c);
   oQ = vec4(q);
   oR = vec4(texelFetch(rhsT, c, 0)[chan] - Aq);
 }`,
@@ -323,7 +406,7 @@ void main() {
   float ss = diagOf(c);
   if (typeAt(c) != FLUID || ss == 0.) { o = vec4(0.); return; }
   float d = nd(c);
-  float Ad = ss * d - nd(c + E1) - nd(c - E1) - nd(c + E2) - nd(c - E2);
+  float Ad = ss * d - SHARED(nd, c);
   o = vec4(Ad, d * Ad, 0., 0.);
 }`,
   },
@@ -410,6 +493,13 @@ out vec4 o;
 float fType(ivec2 c) { return c.x >= 0 && c.y >= 0 && c.x < NF.x && c.y < NF.y ? texelFetch(fineT, c, 0).r : SOLID; }
 float fs_(ivec2 c) { return fType(c) == SOLID ? 0. : 1.; }
 float fq(ivec2 c) { return fType(c) == FLUID ? texelFetch(qF, c, 0).r : 0.; }
+#ifdef SHAPES
+uniform sampler2D fineF;
+vec2 fw(ivec2 c) { return c.x >= 0 && c.y >= 0 && c.x < NF.x && c.y < NF.y ? texelFetch(fineF, c, 0).xy : vec2(0.); }
+vec4 fsides(ivec2 c) { vec2 w = fw(c); return vec4(fw(c + E1).x, w.x, fw(c + E2).y, w.y); }
+#else
+vec4 fsides(ivec2 c) { return vec4(fs_(c + E1), fs_(c - E1), fs_(c + E2), fs_(c - E2)); }
+#endif
 void main() {
   ivec2 C = ivec2(gl_FragCoord.xy);
   if (texelFetch(coarseT, C, 0).r != FLUID) { o = vec4(0.); return; }
@@ -418,9 +508,10 @@ void main() {
     ivec2 c = C * 2 + ivec2(i & 1, i >> 1);
     if (fType(c) != FLUID) continue;
     float b = texelFetch(fineT, c, 0).b;
-    float ss = cut > 0. && b > 0. ? b : fs_(c + E1) + fs_(c - E1) + fs_(c + E2) + fs_(c - E2);
+    vec4 w = fsides(c);
+    float ss = cut > 0. && b > 0. ? b : dot(w, vec4(1.));
     if (ss == 0.) continue;
-    float Aq = ss * fq(c) - fq(c + E1) - fq(c - E1) - fq(c + E2) - fq(c - E2);
+    float Aq = ss * fq(c) - dot(w, vec4(fq(c + E1), fq(c - E1), fq(c + E2), fq(c - E2)));
     sum += texelFetch(rhsF, c, 0)[chan] - Aq;
   }
   o = vec4(0.5 * sum);
@@ -459,7 +550,7 @@ void main() {
   float q = nq(c);
   if (((c.x + c.y) & 1) != parity) { o = vec4(q); return; }
   float b = texelFetch(rhsT, c, 0).r;
-  o = vec4((b + nq(c + E1) + nq(c - E1) + nq(c + E2) + nq(c - E2)) / ss);
+  o = vec4((b + SHARED(nq, c)) / ss);
 }`,
   },
 
@@ -475,7 +566,7 @@ void main() {
   float ss = diagOf(c);
   if (typeAt(c) != FLUID || ss == 0.) { o = vec4(0.); return; }
   float b = texelFetch(rhsT, c, 0)[chan];
-  float Aq = ss * nq(c) - nq(c + E1) - nq(c - E1) - nq(c + E2) - nq(c - E2);
+  float Aq = ss * nq(c) - SHARED(nq, c);
   o = vec4(abs(b - Aq), abs(b), 0., 0.);
 }`,
   },
@@ -499,6 +590,16 @@ void main() {
   vec4 v0 = texelFetch(vel0, c, 0);
   float q = Q(c), s = sAt(c), t = typeAt(c);
   float u = v0.x, v = v0.y;
+#ifdef SHAPES
+  // flip.js markGood and extrapolateVelocity: known are the liquid's open
+  // faces and the tank's own; solids get the water's.
+  vec2 w = wAt(c);
+  if (w.x > 0.) u += across(c, c - E1);
+  if (w.y > 0.) v += across(c, c - E2);
+  bvec2 good = bvec2(w.x > 0. && (t == FLUID || typeAt(c - E1) == FLUID), w.y > 0. && (t == FLUID || typeAt(c - E2) == FLUID));
+  o = vec4(u, v, good.x || !inTank(c) || !inTank(c - E1) ? 1. : 0., good.y || !inTank(c) || !inTank(c - E2) ? 1. : 0.);
+  return;
+#endif
   if (s > 0. && sAt(c - E1) > 0.) u += across(c, c - E1);
   if (s > 0. && sAt(c - E2) > 0.) v += across(c, c - E2);
   o = vec4(u, v, t != AIR || typeAt(c - E1) != AIR ? 1. : 0., t != AIR || typeAt(c - E2) != AIR ? 1. : 0.);
@@ -528,6 +629,36 @@ void main() {
 }`,
   },
 
+  // flip.js slideAlongSolids.
+  slide: {
+    fs: `${COMMON}${SOLIDS}
+uniform sampler2D X;
+out vec4 o;
+void main() {
+  ivec2 c = ivec2(gl_FragCoord.xy);
+  o = texelFetch(X, c, 0);
+  if (!inTank(c)) return;
+  vec4 f = o;
+  vec2 w = wAt(c), n, own;
+  if (w.x == 0. && f.z > 0. && inTank(c - E1)) {
+    vec4 a = texelFetch(X, c + E2, 0), b = texelFetch(X, c - E1, 0), d = texelFetch(X, c - E1 + E2, 0);
+    float k = f.w + a.w + b.w + d.w;
+    float v = k > 0. ? (f.w * f.y + a.w * a.y + b.w * b.y + d.w * d.y) / k : 0.;
+    vec2 p = (vec2(c) + vec2(0., 0.5)) * h;
+    solidAt(p, n);
+    o.x -= dot(vec2(f.x, v) - solidSpeed(p), n) * n.x;
+  }
+  if (w.y == 0. && f.w > 0. && inTank(c - E2)) {
+    vec4 a = texelFetch(X, c + E1, 0), b = texelFetch(X, c - E2, 0), d = texelFetch(X, c - E2 + E1, 0);
+    float k = f.z + a.z + b.z + d.z;
+    float u = k > 0. ? (f.z * f.x + a.z * a.x + b.z * b.x + d.z * d.x) / k : 0.;
+    vec2 p = (vec2(c) + vec2(0.5, 0.)) * h;
+    solidAt(p, n);
+    o.y -= dot(vec2(u, f.y) - solidSpeed(p), n) * n.y;
+  }
+}`,
+  },
+
   // Move particles: through last step's grid (RK2), or by their own
   // velocity; then gravity and collisions.
   advect: {
@@ -536,10 +667,7 @@ uniform sampler2D P0, F, velX;
 uniform float dt, gridAdvect, hasField;
 uniform vec2 g;
 out vec4 o;
-float face(ivec2 c, int k) {
-  if (obsCell(c) || obsCell(c - (k == 0 ? E1 : E2))) return k == 0 ? obsV.x : obsV.y;
-  return texelFetch(velX, c, 0)[k];
-}
+float face(ivec2 c, int k) { return texelFetch(velX, c, 0)[k]; }
 float sampleKnown(int k, vec2 p, float fallback) {
   float dx = k == 0 ? 0. : 0.5 * h, dy = k == 0 ? 0.5 * h : 0.;
   float x = clamp(p.x, h, float(N.x - 1) * h), y = clamp(p.y, h, float(N.y - 1) * h);
@@ -562,9 +690,10 @@ void main() {
   vec4 p = texelFetch(P0, ivec2(gl_FragCoord.xy), 0);
   if (pid() >= np) { o = p; return; }
   vec2 x = p.xy, v = p.zw;
+  bool flying = texelFetch(F, ivec2(gl_FragCoord.xy), 0).r == 0.;
   if (gridAdvect > 0.) {
     if (hasField > 0.) {
-      if (texelFetch(F, ivec2(gl_FragCoord.xy), 0).r == 0.) x += dt * v;
+      if (flying) x += dt * v;
       else {
         vec2 m = x + 0.5 * dt * vec2(sampleKnown(0, x, v.x), sampleKnown(1, x, v.y));
         x += dt * vec2(sampleKnown(0, m, v.x), sampleKnown(1, m, v.y));
@@ -575,7 +704,7 @@ void main() {
     v += dt * g;
     x += dt * v;
   }
-  collide(x, v);
+  collide(x, v, flying);
   o = vec4(x, v);
 }`,
   },
@@ -633,20 +762,25 @@ void main() {
       move -= d * (0.5 * (minDist - dl) / dl);
     }
   vec2 x = p.xy + move, v = p.zw;
-  collide(x, v);
+  collide(x, v, false);
   o = vec4(x, v);
 }`,
   },
 
   // Grid to particle (FLIP or APIC), then wall friction by the log law.
   g2p: {
-    fs: `${COMMON}${CELL}${PARTICLE}
+    fs: `${COMMON}${CELL}${PARTICLE}${SOLIDS}
 uniform sampler2D P0, P1, F, velX, vel0;
 uniform float flipRatio, apic, friction, dt;
 layout(location = 0) out vec4 oP;
 layout(location = 1) out vec4 oA;
 layout(location = 2) out vec4 oF;
 float faceValid(ivec2 c, ivec2 off) {
+#ifdef SHAPES
+  int k = off.x == 1 ? 0 : 1;
+  if (!inTank(c) || !inTank(c - off)) return 0.;
+  if (wAt(c)[k] == 0.) return texelFetch(velX, c, 0)[2 + k];
+#endif
   float a = typeAt(c), b = typeAt(c - off);
   if (a == SOLID || b == SOLID) return 0.;
   return a == FLUID || b == FLUID ? 1. : 0.;
@@ -711,14 +845,14 @@ void main() {
     if (x - h < h) v = rub(v, x - h, vec2(0., 1.), 0.);
     if (float(N.x - 1) * h - x < h) v = rub(v, float(N.x - 1) * h - x, vec2(0., 1.), 0.);
     if (y - h < h) v = rub(v, y - h, vec2(1., 0.), 0.);
-    if (obs.w > 0.) {
-      vec2 d = p.xy - obs.xy;
-      float dl = length(d);
-      if (dl > 0. && dl - obs.z < h) {
-        vec2 tg = vec2(-d.y, d.x) / dl;
-        v = rub(v, dl - obs.z, tg, dot(obsV, tg));
-      }
+#ifdef SHAPES
+    vec2 n;
+    float d = solidAt(p.xy, n);
+    if (d < h) {
+      vec2 tg = vec2(-n.y, n.x);
+      v = rub(v, d, tg, dot(solidSpeed(p.xy), tg));
     }
+#endif
   }
   oP = vec4(p.xy, v);
   oA = vec4(gu, gv);
@@ -734,6 +868,9 @@ uniform float dt;
 out vec4 o;
 float Q(ivec2 c) { return inGrid(c) ? texelFetch(qT, c, 0).r : 0.; }
 float faceVal(ivec2 c, ivec2 off) {
+#ifdef SHAPES
+  return wAt(c)[off.x == 1 ? 0 : 1] > 0. ? Q(c - off) - Q(c) : 0.;
+#endif
   return sAt(c) > 0. && sAt(c - off) > 0. ? Q(c - off) - Q(c) : 0.;
 }
 float sampleFace(int k, vec2 p) {
@@ -761,7 +898,7 @@ void main() {
   if (pid() >= np) { o = p; return; }
   vec2 x = p.xy + dt * vec2(sampleFace(0, p.xy), sampleFace(1, p.xy));
   vec2 v = p.zw;
-  collide(x, v);
+  collide(x, v, false);
   o = vec4(x, v);
 }`,
   },
@@ -816,13 +953,16 @@ function compile(gl, type, src) {
   return s;
 }
 
-function program(ctx, name) {
-  if (ctx.programs[name]) return ctx.programs[name];
+function program(ctx, name, shapes) {
+  const key = shapes ? `${name}+` : name;
+  if (ctx.programs[key]) return ctx.programs[key];
+  const of = (code) =>
+    shapes ? code.replace("#version 300 es\n", "$&#define SHAPES\n") : code;
   const { gl } = ctx;
   const def = PROGRAMS[name];
   const p = gl.createProgram();
-  gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, def.vs || FULL_VS));
-  gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, def.fs));
+  gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, of(def.vs || FULL_VS)));
+  gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, of(def.fs)));
   gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS))
     throw new Error(name + ": " + gl.getProgramInfoLog(p));
@@ -835,7 +975,7 @@ function program(ctx, name) {
       type: info.type,
     };
   }
-  return (ctx.programs[name] = { p, uniforms });
+  return (ctx.programs[key] = { p, uniforms });
 }
 
 export class GpuFlip {
@@ -868,6 +1008,7 @@ export class GpuFlip {
     this.maxParticles = maxParticles;
     this.numParticles = 0;
     this.obstacle = { active: false, x: 0, y: 0, r: 0, vx: 0, vy: 0 };
+    this.solids = new Solids(this.fNumX, this.fNumY, h);
     this.time = 0;
     this.speedReads = []; // readbacks of the fastest particle in flight
     this.speedKnown = { v: 0, time: 0 };
@@ -912,6 +1053,9 @@ export class GpuFlip {
     this.vel0 = tex(nx, ny, RGBA32F);
     this.cell = tex(nx, ny, RGBA32F);
     this.cell0 = tex(nx, ny, RGBA32F); // before `mark`
+    this.cell1 = tex(nx, ny, RGBA32F); // between the passes beside solids
+    this.faceT = tex(nx, ny, RGBA32F);
+    this.solidT = tex(nx, ny, RGBA32F);
     this.cutNow = false; // whether the solve running now meets the cut surface
     this.rhs = tex(nx, ny, RG32F);
     this.q = pair(nx, ny, R32F);
@@ -925,7 +1069,9 @@ export class GpuFlip {
     ];
     this.binT = tex(this.NB[0], this.NB[1], RGBA32F);
     // Multigrid levels: level 0 is the grid itself.
-    this.levels = [{ N: [nx, ny], type: this.cell, rhs: this.rhs }];
+    this.levels = [
+      { N: [nx, ny], type: this.cell, rhs: this.rhs, face: this.faceT },
+    ];
     for (let w = nx, hh = ny; Math.max(w, hh) > 8; ) {
       w = Math.ceil(w / 2);
       hh = Math.ceil(hh / 2);
@@ -933,6 +1079,7 @@ export class GpuFlip {
         N: [w, hh],
         type: tex(w, hh, R32F),
         rhs: tex(w, hh, R32F),
+        face: tex(w, hh, RG32F),
         q: pair(w, hh, R32F),
       });
     }
@@ -1004,15 +1151,14 @@ export class GpuFlip {
 
   run(name, uniforms, targets, opts = {}) {
     const gl = this.gl;
-    const prog = program(this.ctx, name);
+    const prog = program(this.ctx, name, this.solids.active);
     gl.useProgram(prog.p);
-    const o = this.obstacle;
     const all = {
       N: [this.fNumX, this.fNumY],
       h: this.h,
       r: this.r,
-      obs: [o.x, o.y, o.r, o.active ? 1 : 0],
-      obsV: [o.vx, o.vy],
+      faceT: this.faceT,
+      solidT: this.solidT,
       np: this.numParticles,
       rest: this.restDensity,
       cut: this.cutNow ? 1 : 0,
@@ -1205,6 +1351,59 @@ export class GpuFlip {
         if (inside(x, y)) this.addParticle(x, y);
   }
 
+  // ---------------------------------------------------------- solids
+  setShapes(shapes, atOnce = false) {
+    this.solids.aim(shapes, atOnce);
+    if (!atOnce) return;
+    this.updateSolids(1);
+    const { pending, solids, r } = this;
+    if (!solids.active) return;
+    // A scene's water is still on its way to the graphics card.
+    const off = [0, 0];
+    const kept = [];
+    for (let k = 0; k < pending.length; k += 4)
+      if (solids.at(pending[k], pending[k + 1], off) >= r)
+        kept.push(...pending.slice(k, k + 4));
+    this.numParticles = this.pendingStart + kept.length / 4;
+    this.pending = kept;
+  }
+
+  updateSolids(dt) {
+    const { solids, fNumX: nx, fNumY: ny, gl } = this;
+    const { version } = solids;
+    solids.update(dt, this.obstacle);
+    if (solids.version === version || !solids.active) return;
+    this.upload ??= new Float32Array(4 * nx * ny);
+    const { upload } = this;
+    const send = (tex, ...parts) => {
+      for (let i = 0; i < nx; i++)
+        for (let j = 0; j < ny; j++)
+          for (let k = 0; k < 4; k++)
+            upload[4 * (j * nx + i) + k] = parts[k][i * ny + j];
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texSubImage2D(
+        gl.TEXTURE_2D,
+        0,
+        0,
+        0,
+        nx,
+        ny,
+        gl.RGBA,
+        gl.FLOAT,
+        upload
+      );
+    };
+    send(this.faceT, solids.wu, solids.wv, solids.su, solids.sv);
+    send(this.solidT, solids.d, solids.vx, solids.vy, solids.open);
+    for (let l = 1; l < this.levels.length; l++) {
+      const lv = this.levels[l];
+      const fine = this.levels[l - 1];
+      this.run("coarseFace", { N: lv.N, NF: fine.N, fineF: fine.face }, [
+        lv.face,
+      ]);
+    }
+  }
+
   // ---------------------------------------------------------- the step
   scatter(apic = 0) {
     this.run(
@@ -1224,6 +1423,7 @@ export class GpuFlip {
           "sor",
           {
             N: lv.N,
+            faceT: lv.face,
             qT: pair.a,
             cellT: lv.type,
             rhsT: lv.rhs,
@@ -1259,6 +1459,7 @@ export class GpuFlip {
         {
           N: next.N,
           NF: lv.N,
+          fineF: lv.face,
           fineT: lv.type,
           qF: qs[l].a,
           rhsF: lv.rhs,
@@ -1280,6 +1481,7 @@ export class GpuFlip {
         "prolongSor",
         {
           N: lv.N,
+          faceT: lv.face,
           qT: qs[l].a,
           qC: qs[l + 1].a,
           cellT: lv.type,
@@ -1293,6 +1495,7 @@ export class GpuFlip {
         "sor",
         {
           N: lv.N,
+          faceT: lv.face,
           qT: qs[l].a,
           cellT: lv.type,
           rhsT: lv.rhs,
@@ -1403,6 +1606,7 @@ export class GpuFlip {
   step(dt, o) {
     this.flush();
     this.version++;
+    this.updateSolids(dt);
     const apic = o.transfer === "apic" ? 1 : 0;
     const gridAdvect = o.advect === "grid";
     const cgIters = o.cgIters ?? 6;
@@ -1467,7 +1671,16 @@ export class GpuFlip {
       this.cell0,
     ]);
     const cutSurface = o.cutSurface !== false;
-    if (cutSurface) this.run("mark", { cellT: this.cell0 }, [this.cell]);
+    if (this.solids.active) {
+      const { cell0, cell1 } = this;
+      if (cutSurface) this.run("mark", { cellT: cell0 }, [cell1]);
+      else this.run("sliver", { cellT: cell0 }, [cell1]);
+      this.run("sliver", { cellT: cell1 }, [cell0]);
+      this.run("sliver", { cellT: cell0 }, [cell1]);
+      this.cutNow = cutSurface;
+      this.run("diagonal", { cellT: cell1 }, [this.cell]);
+      this.cutNow = false;
+    } else if (cutSurface) this.run("mark", { cellT: this.cell0 }, [this.cell]);
     else {
       [this.cell, this.cell0] = [this.cell0, this.cell];
       this.levels[0].type = this.cell;
@@ -1508,6 +1721,10 @@ export class GpuFlip {
         this.run("extrapolate", { X: this.velX.a }, [this.velX.b]);
         this.velX.swap();
       }
+    if (this.solids.active) {
+      this.run("slide", { X: this.velX.a }, [this.velX.b]);
+      this.velX.swap();
+    }
     this.hasField = true;
 
     // Grid to particles, wall friction.
