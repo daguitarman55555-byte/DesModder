@@ -170,6 +170,9 @@ this.dsm?.calmPoint(this, $t) || (this.updateZeroBuffer($t), this.updateExtremum
 
 ## Send lists of curves from the worker in one block
 
+Also hears which dense curves the page wants drawn in full, now that they are
+at rest (index.ts).
+
 *Description* `Send lists of curves in one block`
 
 *worker_only*
@@ -184,6 +187,7 @@ this.sendMessage("changeSetResult", $result)
 *Replace* `send` with
 
 ```js
+self.dsm_faster?.startChange($e, this.context);
 let $result = this.context.processChangeSet($e);
 this.sendMessage("changeSetResult", self.dsm_faster?.packGraphs($result) ?? $result)
 ```
@@ -544,4 +548,30 @@ $out = dsmEndless ? $total : $chunk.Piecewise([
   $total,
   $nan
 ])
+```
+
+## Trace curves given by an equation with less work
+
+*Description* `Draw implicit equations with less work`
+
+*worker_only*
+
+*Find* => `implicit`
+
+```js
+function $trace($f, $domain) {
+  let $r = $grid($f, $domain);
+  return {segments: $r.contours.strokeSegments, fillSegments: $r.contours.fillSegments, resolved: $r.quadTree.resolved}
+}
+```
+
+*Replace* `implicit` with
+
+```js
+function $trace($f, $domain) {
+  let dsmCurve = self.dsm_faster?.implicitCurve($f, $domain);
+  if (dsmCurve) return dsmCurve;
+  let $r = $grid($f, $domain);
+  return {segments: $r.contours.strokeSegments, fillSegments: $r.contours.fillSegments, resolved: $r.quadTree.resolved}
+}
 ```

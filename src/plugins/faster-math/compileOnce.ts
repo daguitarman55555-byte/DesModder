@@ -1,3 +1,4 @@
+import { type CertainSign, certainSignCode } from "./certainSign";
 import { optimizeLoops } from "./optimizeLoops";
 
 /**
@@ -63,6 +64,36 @@ function build(source: string, first: number, count: number): Factory {
   ) as Factory;
 }
 
+/** By text, what makes the function that knows its sign over a rectangle. */
+const signs = new Map<string, Factory | undefined>();
+const madeFrom = new WeakMap<
+  object,
+  { source: string; builtIn: unknown; constants: unknown[] }
+>();
+
+/** For a function of x and y that `compileOnce` gave. */
+export function certainSignOf(fn: object): CertainSign | undefined {
+  const from = madeFrom.get(fn);
+  if (!from) return undefined;
+  const { source, builtIn, constants } = from;
+  let factory = signs.get(source);
+  if (!factory && !signs.has(source)) {
+    try {
+      const code = certainSignCode(source);
+      if (code !== undefined)
+        // eslint-disable-next-line no-new-func, @typescript-eslint/no-implied-eval
+        factory = new Function("BuiltIn", "_E", "_C", code) as Factory;
+    } catch {
+      // Without it, every square is looked at.
+    }
+    if (signs.size >= MOST_KEPT) signs.delete(signs.keys().next().value!);
+    signs.set(source, factory);
+  }
+  return factory?.(builtIn, undefined, constants, undefined) as
+    | CertainSign
+    | undefined;
+}
+
 /** What `new Function(…, source)(…)` in Desmos gives, compiled once. */
 export function compileOnce(
   source: string,
@@ -84,5 +115,8 @@ export function compileOnce(
   factories.set(key, factory);
   const all =
     lifted.numbers.length > 0 ? [...constants, ...lifted.numbers] : constants;
-  return factory(builtIn, errorMsg, all, meta);
+  const fn = factory(builtIn, errorMsg, all, meta);
+  if (lifted.source.startsWith("var fn = (function(x,y)"))
+    madeFrom.set(fn, { source: lifted.source, builtIn, constants: all });
+  return fn;
 }

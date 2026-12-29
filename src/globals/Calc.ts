@@ -413,6 +413,21 @@ interface CalcPrivate {
         sendMessage: (payload: unknown) => void;
       };
       notifyWhenSynced: (cb: () => void) => void;
+      hasJobInWorker: () => boolean;
+      /** Called with each answer from the worker. */
+      reportEvaluatorResults: (results: {
+        graphData?: {
+          addedGraphs?: Record<string, { resolved?: boolean }[]>;
+          removedGraphs?: Record<string, true>;
+        };
+      }) => void;
+      changeSets: {
+        hasPendingChanges: () => boolean;
+        /** `change` is run on what goes next and on what a new worker gets. */
+        applyToChangeSets: (
+          change: (changeSet: Record<string, unknown>) => void
+        ) => void;
+      };
     };
     listModel: {
       // add properties as needed

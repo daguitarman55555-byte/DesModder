@@ -1,9 +1,10 @@
-import { compileOnce } from "./compileOnce";
+import { certainSignOf, compileOnce } from "./compileOnce";
 import { eachCurve } from "./curveLists";
 import { addPoint, calmPoint, rememberLast } from "./curvePoints";
 import { drawRest } from "./drawRun";
 import type { Compiled } from "./desmosChunk";
 import { packGraphs, unpackGraphs } from "./packBranches";
+import { type Domain, implicitCurve, startChange } from "./implicitCurves";
 import { PlacedCurve } from "./placedCurve";
 
 /** Give `curve` a function that is compiled the first time it is read. */
@@ -40,6 +41,9 @@ export const faster = {
   addPoint,
   calmPoint,
   rememberLast,
+  startChange,
+  implicitCurve: (f: Parameters<typeof implicitCurve>[0], domain: Domain) =>
+    implicitCurve(f, domain, certainSignOf(f)),
   /** Whether each list holds a fraction. Desmos never changes a list. */
   knownFractions: new WeakMap<object, boolean>(),
   /** The pen settings Desmos last drew a curve with. */

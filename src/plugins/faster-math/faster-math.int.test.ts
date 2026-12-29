@@ -166,3 +166,50 @@ testWithPage("A field of arrows drawn as one list is right", async (driver) => {
   await driver.clean();
   return clean;
 });
+
+testWithPage("A dense implicit curve fills in at rest", async (driver) => {
+  await driver.evaluate(() =>
+    (window as any).Calc.setMathBounds({
+      left: -10,
+      right: 10,
+      bottom: -7,
+      top: 7,
+    })
+  );
+  await values(driver, [
+    "a=1",
+    "\\sin\\left(x^{2}+y^{2}\\right)=\\cos\\left(axy\\right)",
+  ]);
+  const drawn = async () =>
+    await driver.evaluate(() => {
+      const [b] = (window as any).Calc.controller.grapher2d.graphSketches.r1
+        .branches;
+      return {
+        resolved: b.resolved as boolean,
+        points: (b.segments as number[][]).flatMap((s) => [...s]),
+      };
+    });
+  // Moving the slider is what cuts it short.
+  await driver.evaluate(async () => {
+    for (let i = 1; i <= 8; i++) {
+      (window as any).Calc.setExpression({ id: "r0", latex: `a=1.${i}` });
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    }
+  });
+  await driver.evaluate(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+  });
+  const { resolved, points } = await drawn();
+  expect(resolved).toBe(true);
+  let worst = 0;
+  for (let i = 0; i < points.length; i += 2) {
+    const [x, y] = [points[i], points[i + 1]];
+    const f = Math.sin(x * x + y * y) - Math.cos(1.8 * x * y);
+    worst = Math.max(worst, Math.abs(f));
+  }
+  expect(points.length).toBeGreaterThan(5000);
+  expect(worst).toBeLessThan(0.05);
+
+  await driver.clean();
+  return clean;
+});

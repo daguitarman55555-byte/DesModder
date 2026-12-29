@@ -52,49 +52,58 @@ function placed(known: Placed | undefined, point: Point, map: Place): Placed {
 const NEAR = 1e-9;
 
 /** Far off the screen, rounding is larger than NEAR. */
-const within = (p: Point) => Math.abs(p[0]) < 1e5 && Math.abs(p[1]) < 1e5;
+const within = (x: number, y: number) => Math.abs(x) < 1e5 && Math.abs(y) < 1e5;
 
 /**
- * Is `s` within tolerance of the line on from `o` through `i`? The square
+ * Is (x, y) within tolerance of the line on from o through i? The square
  * roots in Desmos's version take most of its time, and cancel. Without them
  * the answer can differ only next to a limit, and there they are taken.
  */
-function onLine(o: Point, i: Point, s: Point, acc: Accumulator) {
-  const dx = i[0] - o[0];
-  const dy = i[1] - o[1];
-  const sx = s[0] - o[0];
-  const sy = s[1] - o[1];
+export function onLine(
+  ox: number,
+  oy: number,
+  ix: number,
+  iy: number,
+  x: number,
+  y: number,
+  xtolerance: number,
+  ytolerance: number
+) {
+  const dx = ix - ox;
+  const dy = iy - oy;
+  const sx = x - ox;
+  const sy = y - oy;
   const square = dx * dx + dy * dy;
-  if (square > 1e-100 && within(o) && within(i) && within(s)) {
+  if (square > 1e-100 && within(ox, oy) && within(ix, iy) && within(x, y)) {
     const t = (sx * dx + sy * dy) / square;
     if (t < 1 - NEAR) return false;
     if (t > 1 + NEAR && t < 1e6) {
-      const { xtolerance, ytolerance } = acc;
       const ex = Math.abs(sx - t * dx);
       const ey = Math.abs(sy - t * dy);
       if (ex > xtolerance + NEAR || ey > ytolerance + NEAR) return false;
       if (ex < xtolerance - NEAR && ey < ytolerance - NEAR) return true;
     }
   }
-  const u = Math.hypot(dx, dy);
+  // Three numbers, as in Desmos: with two, the last digit can differ.
+  const u = Math.hypot(dx, dy, 0);
   if (u === 0) return false;
   const a = (sx / u) * (dx / u) + (sy / u) * (dy / u);
   if (a < 1) return false;
   return (
-    Math.abs(s[0] - (o[0] + a * dx)) <= acc.xtolerance &&
-    Math.abs(s[1] - (o[1] + a * dy)) <= acc.ytolerance
+    Math.abs(x - (ox + a * dx)) <= xtolerance &&
+    Math.abs(y - (oy + a * dy)) <= ytolerance
   );
 }
 
 /** Is (ax, ay) shorter than (bx, by)? */
-function shorter(ax: number, ay: number, bx: number, by: number) {
+export function shorter(ax: number, ay: number, bx: number, by: number) {
   const a = ax * ax + ay * ay;
   const b = bx * bx + by * by;
   if (a > 1e-200 && b > 1e-200 && a < 1e200 && b < 1e200) {
     if (a < b * (1 - NEAR)) return true;
     if (a > b * (1 + NEAR)) return false;
   }
-  return Math.hypot(ax, ay) < Math.hypot(bx, by);
+  return Math.hypot(ax, ay, 0) < Math.hypot(bx, by, 0);
 }
 
 /** Desmos's `addPoint`, for points of a plane. */
@@ -124,7 +133,16 @@ export function addPoint(acc: Accumulator, t: Point) {
   const pivot = placed(acc.dsmPivot, pivotPoint, map);
   acc.dsmPivot = pivot;
   if (
-    !onLine(last.at, pivot.at, here.at, acc) ||
+    !onLine(
+      last.at[0],
+      last.at[1],
+      pivot.at[0],
+      pivot.at[1],
+      here.at[0],
+      here.at[1],
+      acc.xtolerance,
+      acc.ytolerance
+    ) ||
     shorter(x - t[0], y - t[1], x - pendingPoint[0], y - pendingPoint[1])
   ) {
     if (acc.dsmPending?.point === pendingPoint) acc.dsmLast = acc.dsmPending;

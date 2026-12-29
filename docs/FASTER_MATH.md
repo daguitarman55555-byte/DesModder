@@ -190,6 +190,59 @@ the last digit.
 In a worker, reading `self.anything` is slow. Hooks that run for every point
 must read `self.dsm_faster` once and keep it.
 
+## Implicit equations
+
+`x² + y² = 20`, `sin(xy) > a` and the like. Desmos cuts the picture into
+squares, cuts again where the function bends or crosses zero, and walks along
+the zero line. The same method is used here (`implicitCurves.ts`), with:
+
+- **Each number found once.** Neighbouring squares ask the same questions about
+  the side they share. Everything is kept in flat blocks of numbers. With only
+  this, all 216 curves compared came out identical to Desmos to the last digit.
+- **Squares proven empty are not looked into** (`certainSign.ts`). The formula
+  is worked out for a whole square at once: x from 1 to 2 and y from 3 to 5
+  make x·y from 3 to 10. If all of that lies on one side of zero, no curve can
+  be there. 38,773 such claims were checked at 60 points each: none was wrong.
+- **Four times as many squares at rest.** Desmos stops at 16,384 squares and
+  leaves dense curves broken. While a slider moves that limit stays; 0.3 s after
+  the last change `index.ts` asks for the cut curves again with 65,536.
+
+Next to a skipped square a curve can have other points than in Desmos. Of the
+216 curves, 204 stayed within 0.6 pixels of each other. The 12 others are all
+curves Desmos cuts short and this does not.
+
+Milliseconds of work for one slider step, same number of squares:
+
+| Equation                | Desmos | Now  |
+| ----------------------- | ------ | ---- |
+| `sin(x²+y²) = cos(axy)` | 120.5  | 38.0 |
+| `sin(x²+y²) > a−1`      | 111.5  | 30.5 |
+| `tan(xy) = a`           | 96.5   | 25.8 |
+| `tan(x) = tan(y)+a`     | 65.8   | 14.9 |
+| `ln(x²+y²) = sin(ax)`   | 5.1    | 0.7  |
+| `(x²+y²−a)³ = x²y³`     | 4.3    | 0.9  |
+| `x²+y² = 20+a`          | 2.3    | 1.7  |
+| 30 equations together   | 742    | 223  |
+
+In Chrome, picture updates a second while a slider moves (60 is the most):
+
+| Graph                    | Plugin off | On   |
+| ------------------------ | ---------- | ---- |
+| 50 closed quartic curves | 3.0        | 28.9 |
+| `sin(x²+y²) = cos(axy)`  | 11.0       | 22.5 |
+| `tan(xy) = a`            | 14.9       | 33.5 |
+| `sin(x²+y²) > a−1`       | 15.9       | 39.0 |
+| a sum in x and y         | 6.5        | 16.9 |
+
+The first drawing of a dense curve can take longer than in Desmos, because it is
+now drawn whole: 173 ms against 117 for `sin(x²+y²) = cos(axy)`, 93 against 68
+for `tan(xy) = a`.
+
+![A dense curve, complete at rest](assets/faster-math-implicit.png)
+
+Not helped: 3D surfaces and logarithmic axes, which go to Desmos's own code.
+`tan(xy) = a` and others that jump still use up all their squares on the jumps.
+
 ## Not covered yet
 
 - Terms that need every one of them: cos(i²x), x^(i²), mod(i, m) for m over
@@ -197,5 +250,5 @@ must read `self.dsm_faster` once and keep it.
 - A sum inside a sum: the inner one is improved, the outer one is not.
 - ∫ of a wave over millions of turns: 93 s for y = ∫ sin(at) dt with x to
   3 million, with or without this.
-- Integrals, implicit equations, 3D and huge numbers: nothing yet.
+- Integrals, 3D and huge numbers: nothing yet.
 - With 100 or more separate curves, half the time is the page redrawing rows.
