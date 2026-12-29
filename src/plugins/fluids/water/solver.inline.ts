@@ -65,6 +65,9 @@ function pour({ liquids: all, gravity }: Runs) {
   liquids = all;
   OPTIONS.viscosity = liquids[0].viscosity;
   OPTIONS.gy = -gravity;
+  // Several cost more, and half again as long a step changes nothing in how a
+  // lava pour splashes, nor in a mercury one more than chance does.
+  OPTIONS.cfl = liquids.length > 1 ? 1.5 : 1;
 }
 const thick = () => OPTIONS.viscosity >= THICK;
 
@@ -239,7 +242,8 @@ self.onmessage = (event: MessageEvent<ToSolver>) => {
   if (m.type === "drag") {
     ({ drag } = m);
     draw(drag);
-  } else if (m.type === "liquid") {
+  } else if (m.type === "ready") GpuFlip.ready();
+  else if (m.type === "liquid") {
     pour(m.liquid);
     if (fluid && (thick() || liquids.length > 1)) toGpu();
     if (m.whole) fluid?.kinds?.fill(0);

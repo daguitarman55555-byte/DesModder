@@ -43,6 +43,8 @@ export type ToSolver =
       shapes: Shapes;
       liquid: Runs;
     }
+  /** Several liquids may be asked for soon. */
+  | { type: "ready" }
   /** `whole`: all there is becomes the first of them. */
   | { type: "liquid"; liquid: Runs; whole: boolean }
   | { type: "shapes"; shapes: Shapes }

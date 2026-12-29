@@ -223,6 +223,7 @@ export class WaterSession {
       cell: CELL[detail],
       shapes,
     });
+    this.ready();
     this.before = 0;
     this.request();
     this.host.changed();
@@ -263,7 +264,12 @@ export class WaterSession {
     if (whole) contents.fill(liquid);
     contents.renew(host.find);
     this.tell({ type: "liquid", liquid: this.runs, whole });
+    this.ready();
     this.request();
+  }
+  /** What several liquids need takes a second: begun as soon as one may come. */
+  private ready() {
+    if (this.host.placing()) this.tell({ type: "ready" });
   }
 
   setPlaying(playing: boolean) {

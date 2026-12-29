@@ -1233,8 +1233,10 @@ function context() {
   if (!gl) return null;
   for (const e of ["EXT_color_buffer_float", "EXT_float_blend"])
     if (!gl.getExtension(e)) return null;
+  // With it asked for, programs are compiled beside each other.
+  gl.getExtension("KHR_parallel_shader_compile");
   gl.bindVertexArray(gl.createVertexArray());
-  shared = { gl, programs: {}, fbos: new Map(), nextId: 1 };
+  shared = { gl, programs: {}, begun: {}, fbos: new Map(), nextId: 1 };
   return shared;
 }
 
@@ -1242,15 +1244,17 @@ function compile(gl, type, src) {
   const s = gl.createShader(type);
   gl.shaderSource(s, src);
   gl.compileShader(s);
-  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS))
-    throw new Error(gl.getShaderInfoLog(s) + "\n" + src);
   return s;
 }
 
-function program(ctx, name, shapes, mixed) {
-  const key = mixed ? `${name}*` : shapes ? `${name}+` : name;
+const keyOf = (name, shapes, mixed) =>
+  mixed ? `${name}*` : shapes ? `${name}+` : name;
+
+/** Has a program compiled, without waiting for it: asking how it went would. */
+function begin(ctx, name, shapes, mixed) {
+  const key = keyOf(name, shapes, mixed);
+  if (ctx.begun[key]) return ctx.begun[key];
   const define = `#define SHAPES\n${mixed ? "#define MIXED\n" : ""}`;
-  if (ctx.programs[key]) return ctx.programs[key];
   const of = (code) =>
     shapes || mixed ? code.replace("#version 300 es\n", `$&${define}`) : code;
   const { gl } = ctx;
@@ -1259,8 +1263,18 @@ function program(ctx, name, shapes, mixed) {
   gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, of(def.vs || FULL_VS)));
   gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, of(def.fs)));
   gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS))
-    throw new Error(name + ": " + gl.getProgramInfoLog(p));
+  return (ctx.begun[key] = p);
+}
+
+function program(ctx, name, shapes, mixed) {
+  const key = keyOf(name, shapes, mixed);
+  if (ctx.programs[key]) return ctx.programs[key];
+  const { gl } = ctx;
+  const p = begin(ctx, name, shapes, mixed);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+    const logs = gl.getAttachedShaders(p).map((s) => gl.getShaderInfoLog(s));
+    throw new Error([name, gl.getProgramInfoLog(p), ...logs].join("\n"));
+  }
   const uniforms = {};
   const count = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
   for (let i = 0; i < count; i++) {
@@ -1280,6 +1294,14 @@ export class GpuFlip {
     } catch (e) {
       return false;
     }
+  }
+
+  /** Has what several liquids need compiled, before the first is poured. */
+  static ready() {
+    if (!GpuFlip.available()) return;
+    const ctx = context();
+    for (const name in PROGRAMS) begin(ctx, name, true, true);
+    ctx.gl.flush();
   }
 
   constructor({ width, height, h, maxParticles, density = 1000 }) {
@@ -2105,7 +2127,7 @@ export class GpuFlip {
     // The coarser grids cannot see a curve's thin wall, so with one the solve
     // comes on slowly: 6 left a tenth of the error, and jets of 5 m/s.
     const graph = this.solids.hasShape;
-    const cgIters = o.cgIters ?? (graph || this.mixed ? 8 : 6);
+    const cgIters = o.cgIters ?? (graph ? 8 : 6);
     const every = o.driftEvery ?? 4;
     this.stepCount++;
     const drift = o.compensateDrift !== false && this.stepCount % every === 0;
