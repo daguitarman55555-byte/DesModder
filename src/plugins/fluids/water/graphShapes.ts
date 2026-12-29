@@ -113,17 +113,20 @@ export class GraphShapes {
   }
 
   /** The shapes on the graph where they are new, else nothing. */
-  read(frame: Frame): Pick<Shapes, "fills" | "walls"> | undefined {
+  read(frame: Frame): Pick<Shapes, "fills" | "walls" | "names"> | undefined {
     const sketches = (this.paper.getGrapher() as Grapher | undefined)
       ?.graphSketches;
     const found: (readonly Branch[])[] = [];
+    const ids: string[] = [];
     for (const id in sketches) {
       const branches = sketches[id]?.branches;
       if (!branches?.length) continue;
       const item = this.paper.getItemModel(id) as
         | { secret?: boolean }
         | undefined;
-      if (item && !item.secret) found.push(branches);
+      if (!item || item.secret) continue;
+      found.push(branches);
+      ids.push(id);
     }
     const now = [frame.x, frame.y, frame.metre, ...found];
     if (
@@ -132,8 +135,18 @@ export class GraphShapes {
     )
       return undefined;
     this.seen = now;
-    const shapes = { fills: [], walls: [] };
-    for (const branches of found) addSketch(shapes, branches, frame);
+    const names = { fills: [] as string[], walls: [] as string[] };
+    const shapes = { fills: [], walls: [], names };
+    found.forEach((branches, k) => {
+      addSketch(shapes, branches, frame);
+      // One that falls in more pieces than before is not what it was.
+      for (const kind of ["fills", "walls"] as const) {
+        const first = names[kind].length;
+        const count = shapes[kind].length - first;
+        for (let m = 0; m < count; m++)
+          names[kind].push(`${ids[k]}/${m}/${count}`);
+      }
+    });
     return shapes;
   }
 }

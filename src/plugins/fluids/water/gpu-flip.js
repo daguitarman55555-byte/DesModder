@@ -549,23 +549,30 @@ void main() {
 
   // Sum over 16x16 blocks: of X.r Y.r (mode 0), X.g (1), X.r (2) or X.b (3).
   sum: {
-    fs: `${COMMON}
+    // A point adds up a block of 16 by 16, and all fall on the one pixel.
+    vs: `${COMMON}
 uniform sampler2D X, Y;
 uniform ivec2 size;
 uniform int mode;
-out vec4 o;
+flat out float s;
 void main() {
-  ivec2 b = ivec2(gl_FragCoord.xy) * 16;
-  float s = 0.;
+  int wide = (size.x + 15) / 16;
+  ivec2 b = ivec2(gl_VertexID % wide, gl_VertexID / wide) * 16;
+  s = 0.;
   for (int i = 0; i < 16; i++)
     for (int j = 0; j < 16; j++) {
       ivec2 c = b + ivec2(i, j);
       if (c.x >= size.x || c.y >= size.y) continue;
       vec4 t = texelFetch(X, c, 0);
-      s += mode == 0 ? t.r * texelFetch(Y, c, 0).r : mode == 1 ? t.g : mode == 3 ? t.b : t.r;
+      s += mode == 0 ? t.r * texelFetch(Y, c, 0).r : t.g;
     }
-  o = vec4(s);
+  gl_Position = vec4(0., 0., 0., 1.);
+  gl_PointSize = 1.;
 }`,
+    fs: `${COMMON}
+flat in float s;
+out vec4 o;
+void main() { o = vec4(s); }`,
   },
 
   // Multigrid: a coarse cell is liquid if any of its four is, solid if all
@@ -784,14 +791,14 @@ void main() {
 }`,
   },
 
-  // What the speeds there are leave over: r, and r . r / diagonal to sum.
+  // What the speeds there are leave over.
   stirRest: {
     fs: `${COMMON}${STIR}
 uniform sampler2D W;
 out vec4 o;
 void main() {
   ivec2 c = ivec2(gl_FragCoord.xy);
-  vec3 left = vec3(0.);
+  vec2 left = vec2(0.);
   vec4 w = texelFetch(W, c, 0);
   for (int a = 0; a < 2; a++) {
     if (w[2 + a] == 0.) continue;
@@ -805,62 +812,43 @@ void main() {
       + wb * nearer(here, c - back, a) * AT(c - back, a)
       + w.y * (beside(here, c - side, a) * AT(c - side, a) - x[1 - a] + AT(c - back, 1 - a))
       + st * (beside(here, c + side, a) * AT(c + side, a) + AT(c + side, 1 - a) - AT(c + side - back, 1 - a));
-    left.z += left[a] * left[a] / w[2 + a];
   }
-  o = vec4(left, 0.);
+  o = vec4(left, 0., 0.);
 }`,
   },
 
-  // The matrix times a way to go, and the two multiplied to sum.
-  stirDoes: {
+  // One round: what is left at `eT`, what is to be added to the speeds, over the
+  // diagonal, and how the round before went. (e now, e before.)
+  stirGo: {
     fs: `${COMMON}
-uniform sampler2D W, dT;
+uniform sampler2D W, rT, eT;
+uniform float far, keep;
 out vec4 o;
-#define D(q) texelFetch(dT, q, 0).xy
+#define D(q) texelFetch(eT, q, 0).xy
 void main() {
   ivec2 c = ivec2(gl_FragCoord.xy);
-  o = vec4(0.);
+  vec4 e = texelFetch(eT, c, 0);
   vec4 w = texelFetch(W, c, 0);
+  o = vec4(0.);
   if (w.z + w.w == 0.) return;
   float l = texelFetch(W, c - E1, 0).x, b = texelFetch(W, c - E2, 0).x;
   float t = texelFetch(W, c + E2, 0).y, r = texelFetch(W, c + E1, 0).y;
-  vec2 d = D(c), L = D(c - E1), R = D(c + E1), B = D(c - E2), T = D(c + E2);
+  vec2 d = e.xy, L = D(c - E1), R = D(c + E1), B = D(c - E2), T = D(c + E2);
   float TL = D(c + E2 - E1).y, RB = D(c + E1 - E2).x;
-  if (w.z > 0.) o.x = w.z * d.x - w.x * R.x - l * L.x - w.y * (B.x - d.y + L.y) - t * (T.x + T.y - TL);
-  if (w.w > 0.) o.y = w.w * d.y - w.x * T.y - b * B.y - w.y * (L.y - d.x + B.x) - r * (R.y + R.x - RB);
-  o.z = dot(o.xy, d);
+  vec2 rest = texelFetch(rT, c, 0).xy, next = vec2(0.);
+  if (w.z > 0.) next.x = (rest.x + w.x * R.x + l * L.x + w.y * (B.x - d.y + L.y) + t * (T.x + T.y - TL)) / w.z - d.x;
+  if (w.w > 0.) next.y = (rest.y + w.x * T.y + b * B.y + w.y * (L.y - d.x + B.x) + r * (R.y + R.x - RB)) / w.w - d.y;
+  o = vec4(d + far * next + keep * (d - e.zw), d);
 }`,
   },
-
-  // Conjugate gradients as pcgUpdate and pcgDir, over the diagonal alone. Once
-  // hardly anything is left it stands still: what is left is rounding.
-  stirGo: {
+  stirEnd: {
     fs: `${COMMON}
-uniform sampler2D W, X, rT, dT, adT, sigT, dAdT, begunT;
-layout(location = 0) out vec4 oX;
-layout(location = 1) out vec4 oR;
-void main() {
-  ivec2 c = ivec2(gl_FragCoord.xy);
-  float dAd = texelFetch(dAdT, ivec2(0), 0).r, sig = texelFetch(sigT, ivec2(0), 0).r;
-  float far = dAd > 0. && sig > 1e-9 * texelFetch(begunT, ivec2(0), 0).r ? sig / dAd : 0.;
-  vec2 all_ = texelFetch(W, c, 0).zw;
-  oX = texelFetch(X, c, 0);
-  oX.xy += far * texelFetch(dT, c, 0).xy;
-  vec2 r = texelFetch(rT, c, 0).xy - far * texelFetch(adT, c, 0).xy;
-  oR = vec4(r, dot(r * r, vec2(all_.x > 0. ? 1. / all_.x : 0., all_.y > 0. ? 1. / all_.y : 0.)), 0.);
-}`,
-  },
-  stirTurn: {
-    fs: `${COMMON}
-uniform sampler2D W, rT, dT, newT, oldT;
-uniform float first;
+uniform sampler2D X, eT;
 out vec4 o;
 void main() {
   ivec2 c = ivec2(gl_FragCoord.xy);
-  float old = texelFetch(oldT, ivec2(0), 0).r;
-  float beta = first > 0. || old == 0. ? 0. : texelFetch(newT, ivec2(0), 0).r / old;
-  vec2 all_ = texelFetch(W, c, 0).zw, r = texelFetch(rT, c, 0).xy;
-  o = vec4(vec2(all_.x > 0. ? r.x / all_.x : 0., all_.y > 0. ? r.y / all_.y : 0.) + beta * texelFetch(dT, c, 0).xy, 0., 0.);
+  o = texelFetch(X, c, 0);
+  o.xy += texelFetch(eT, c, 0).xy;
 }`,
   },
 
@@ -1484,12 +1472,6 @@ export class GpuFlip {
       sig: pair(1, 1, R32F),
       dAd: tex(1, 1, R32F),
     };
-    this.gridChain = [];
-    for (let w = nx, hh = ny; w > 1 || hh > 1; ) {
-      w = Math.ceil(w / 16);
-      hh = Math.ceil(hh / 16);
-      this.gridChain.push(tex(w, hh, R32F));
-    }
     this.chain = [];
     let w = PW;
     let hh = this.PH;
@@ -1920,11 +1902,15 @@ export class GpuFlip {
     this.sent = solids.version;
     this.upload ??= new Float32Array(4 * nx * ny);
     const { upload } = this;
-    const send = (tex, ...parts) => {
+    const send = (tex, a, b, c, d) => {
       for (let i = 0; i < nx; i++)
-        for (let j = 0; j < ny; j++)
-          for (let k = 0; k < 4; k++)
-            upload[4 * (j * nx + i) + k] = parts[k][i * ny + j];
+        for (let j = 0; j < ny; j++) {
+          const [to, from] = [4 * (j * nx + i), i * ny + j];
+          upload[to] = a[from];
+          upload[to + 1] = b[from];
+          upload[to + 2] = c[from];
+          upload[to + 3] = d[from];
+        }
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.texSubImage2D(
         gl.TEXTURE_2D,
@@ -2045,18 +2031,9 @@ export class GpuFlip {
 
   /** Sum a grid field into a 1x1 texture (mode as the `sum` shader). */
   sum(X, Y, mode, target) {
-    let size = [this.fNumX, this.fNumY];
-    let src = X;
-    this.gridChain.forEach((t, k) => {
-      const out = k === this.gridChain.length - 1 ? target : t;
-      this.run(
-        "sum",
-        { X: src, Y: k === 0 ? Y : src, size, mode: k === 0 ? mode : 2 },
-        [out]
-      );
-      src = out;
-      size = [t._w, t._h];
-    });
+    const size = [this.fNumX, this.fNumY];
+    const points = Math.ceil(size[0] / 16) * Math.ceil(size[1] / 16);
+    this.run("sum", { X, Y, size, mode }, [target], { points });
   }
 
   /**
@@ -2120,62 +2097,40 @@ export class GpuFlip {
   }
 
   /**
-   * flip.js `stir`: the stress of a thick liquid, by conjugate gradients over
-   * the diagonal, and the pressure once more. `k` is how far a step's rubbing
-   * spreads, in cells squared, which is what the rounds it needs go by.
+   * flip.js `stir`: the stress of a thick liquid, and the pressure once more. `k`
+   * is how far a step's rubbing spreads, in cells squared.
+   *
+   * By Chebyshev's rounds over the diagonal, which take a few more than
+   * conjugate gradients do and have nothing to add up in between: a pass each,
+   * where those took seven. Each edge of a cell binds four speeds and stands in
+   * the diagonal of each, so the matrix over it is nowhere more than 4; and what
+   * a speed weighs is at least so much of its diagonal.
    */
   stir(k, dt, o) {
-    const { W, x, r, d, ad, sig, dAd, begun, rhs, q } = (this.stirring ??=
-      this.stirrer());
+    const { W, x, r, e, rhs, q } = (this.stirring ??= this.stirrer());
     const { velX, cell: cellT } = this;
     this.run("stirOff", { X: velX.a }, [x.a]);
     const spread = this.mixed ? dt / (this.h * this.h) : k;
     this.run("stirAll", { X: x.a, cellT, k: spread }, [W]);
-    this.run("stirRest", { X: x.a, W }, [r.a]);
-    this.sum(r.a, r.a, 3, sig.a);
-    this.sum(r.a, r.a, 3, begun);
-    const turn = (first) => {
-      this.run(
-        "stirTurn",
-        {
-          W,
-          rT: r.a,
-          dT: d.a,
-          newT: first ? sig.a : sig.b,
-          oldT: sig.a,
-          first: first ? 1 : 0,
-        },
-        [d.b]
-      );
-      d.swap();
-      if (!first) sig.swap();
-    };
-    turn(true);
+    this.run("stirRest", { X: x.a, W }, [r]);
+    this.clear(e.a);
+    const [most, least] = [4, 1 / (1 + 8 * k)];
+    const [middle, half] = [(most + least) / 2, (most - least) / 2];
     const rounds =
-      o.stirRounds ?? Math.min(Math.ceil(3 + 10 * Math.sqrt(k)), MOST_ROUNDS);
+      o.stirRounds ??
+      Math.min(Math.ceil(2.7 * Math.sqrt(most / least)), MOST_ROUNDS);
+    let far = 1 / middle;
     for (let n = 0; n < rounds; n++) {
-      this.run("stirDoes", { W, dT: d.a }, [ad]);
-      this.sum(ad, ad, 3, dAd);
-      this.run(
-        "stirGo",
-        {
-          W,
-          X: x.a,
-          rT: r.a,
-          dT: d.a,
-          adT: ad,
-          sigT: sig.a,
-          dAdT: dAd,
-          begunT: begun,
-        },
-        [x.b, r.b]
-      );
-      x.swap();
-      r.swap();
-      if (n === rounds - 1) break;
-      this.sum(r.a, r.a, 3, sig.b);
-      turn(false);
+      const keep = n === 0 ? 0 : far * middle - 1;
+      this.run("stirGo", { W, rT: r, eT: e.a, far, keep }, [e.b]);
+      e.swap();
+      far =
+        n === 0
+          ? 1 / (middle - half ** 2 / (2 * middle))
+          : 1 / (middle - (half / 2) ** 2 * far);
     }
+    this.run("stirEnd", { X: x.a, eT: e.a }, [x.b]);
+    x.swap();
     this.run(
       "rhs",
       { cellT, vel0: x.a, band: 0, driftScale: 0, driftSurface: 0 },
@@ -2202,12 +2157,8 @@ export class GpuFlip {
     return {
       W: this.tex(nx, ny, RGBA32F),
       x: this.pair(nx, ny, RGBA32F),
-      r: this.pair(nx, ny, RGBA32F),
-      d: this.pair(nx, ny, RG32F),
-      ad: this.tex(nx, ny, RGBA32F),
-      sig: this.pair(1, 1, R32F),
-      dAd: this.tex(1, 1, R32F),
-      begun: this.tex(1, 1, R32F),
+      r: this.tex(nx, ny, RGBA32F),
+      e: this.pair(nx, ny, RGBA32F),
       rhs: this.tex(nx, ny, RG32F),
       q: this.pair(nx, ny, R32F),
     };

@@ -133,7 +133,8 @@ function byPlace(a, b, close) {
   return undefined;
 }
 
-function match(a, b, filled, close) {
+/** The points of both by which one is the other a little further on, if it is. */
+export function match(a, b, filled, close) {
   const n = b.length;
   // The usual case: the same points, each a little further on.
   if (a.length === n) {
@@ -157,8 +158,12 @@ function match(a, b, filled, close) {
     const to = lineUp(from.slice(0, -2), b);
     return pair(from, to, along(from), along(to));
   }
-  return byPlace(a, b, close) ?? pair(a, b, along(a), along(b));
+  return byPlace(a, b, close);
 }
+
+/** As match, and what has nothing in common by how far along each point is. */
+export const matchAny = (a, b, filled, close) =>
+  match(a, b, filled, close) ?? pair(a, b, along(a), along(b));
 
 const joined = (list) => {
   const out = [];
@@ -170,36 +175,54 @@ const joined = (list) => {
 };
 
 /**
- * The way from one set of shapes to the next, or nothing where they are not
- * the same shapes elsewhere. `close` is how near counts as that, in metres.
+ * The way from one set of shapes to the next, or nothing where none of them is
+ * the same elsewhere. `close` is how near counts as that, in metres.
+ *
+ * Each is found again by its name. One that was not there before, that goes, or
+ * that falls apart has nowhere to come from: it is left to who asks, in
+ * `leaves` and `comes`, and does not keep the rest from their ways.
  */
 export class Morph {
   static between(from, to, close) {
     /** What stays, and what goes from where to where. */
     const still = { fills: [], walls: [] };
     const going = { fills: [], walls: [] };
+    const leaves = { fills: [], walls: [] };
+    const comes = { fills: [], walls: [] };
+    let some = false;
     for (const kind of ["fills", "walls"]) {
-      if (from[kind].length !== to[kind].length) return undefined;
-      for (let k = 0; k < to[kind].length; k++) {
-        const a = from[kind][k];
-        const b = to[kind][k];
-        if (same(a, b)) {
-          still[kind].push(b);
-          continue;
+      const named = from.names && to.names;
+      if (!named && from[kind].length !== to[kind].length) return undefined;
+      const name = (shapes, k) => (named ? shapes.names[kind][k] : k);
+      const had = new Map(from[kind].map((a, k) => [name(from, k), a]));
+      to[kind].forEach((b, k) => {
+        const a = had.get(name(to, k));
+        if (a && same(a, b)) still[kind].push(b);
+        else {
+          const pa = a && parts(a);
+          const pb = parts(b);
+          if (pa?.length !== pb.length) {
+            comes[kind].push(b);
+            return;
+          }
+          const pairs = pa.map((p, m) =>
+            matchAny(p, pb[m], kind === "fills", close)
+          );
+          going[kind].push([
+            joined(pairs.map((p) => p[0])),
+            joined(pairs.map((p) => p[1])),
+          ]);
         }
-        const pa = parts(a);
-        const pb = parts(b);
-        if (pa.length !== pb.length) return undefined;
-        const pairs = pa.map((p, m) =>
-          match(p, pb[m], kind === "fills", close)
-        );
-        going[kind].push([
-          joined(pairs.map((p) => p[0])),
-          joined(pairs.map((p) => p[1])),
-        ]);
-      }
+        some = true;
+        had.delete(name(to, k));
+      });
+      leaves[kind].push(...had.values());
     }
-    return new Morph(still, going);
+    if (!some) return undefined;
+    const morph = new Morph(still, going);
+    const odd = [leaves, comes].some((s) => s.fills.length + s.walls.length);
+    if (odd) Object.assign(morph, { leaves, comes });
+    return morph;
   }
 
   constructor(still, going) {

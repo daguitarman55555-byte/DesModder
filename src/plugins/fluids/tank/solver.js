@@ -15,6 +15,7 @@
 // a push by one over the density there. Those that do not mix part again, as
 // drops would. (As in ../water/gpu-flip.js, where it is told in full.)
 
+import { Order } from "./order.js";
 import { SURFACE } from "./equation.js";
 
 /** The most liquids at once, and the most points of a stroke that pours one. */
@@ -23,6 +24,8 @@ const POINTS = 8;
 /** Spreading less than this, in cells squared a step, a liquid rubs less than
  * the grid itself does. */
 const THIN = 3e-4;
+/** What may be left of the rubbing to be done, squared. */
+const LEFT = "1e-6";
 /** Numbers a node has in `acc`: with several liquids, what a cell holds too. */
 export const STRIDE = { plain: 7, mixed: 16 };
 /** Liquids that do not mix part in drops this wide, metres. */
@@ -33,10 +36,14 @@ const DROP = 0.003;
  */
 const LONGEST = 0.0436;
 const CELLS_A_STEP = 1.2;
+/** Water this fast somewhere, metres a second, is not calm. */
+const STIRRED = 1;
 /** A tank of more corners than this has its steps sent off in parts, and so many
  * rounds of rubbing in one. */
 const LARGE = 500000;
 const ROUNDS = 6;
+/** Steps from one lot of particles put in order to the next. */
+const LOT_EVERY = 4;
 /** What it may gain on the last word of how fast it is, seconds of falling. */
 const SINCE = 0.05;
 /** The part of the tank that can be filled: past this nothing could move. */
@@ -140,6 +147,7 @@ fn within1(s: vec4<f32>) -> f32 {
   // What goes to the grid is momentum over mass.
   let kind = u.kinds[u32(q.v.w)];
   let weighs = select(1.0, kind.x, MIXED);
+  let differs = kind.xyz - u.kinds[0].xyz;
   for (var a = 0; a < 3; a++) {
     let at = x - shift(a);
     let b = vec3<i32>(floor(at));
@@ -165,7 +173,8 @@ fn within1(s: vec4<f32>) -> f32 {
     let i = STRIDE * id(clamp(b + o, vec3<i32>(0), u.n - 1));
     let w = s.x * s.y * s.z * FIX;
     atomicAdd(&acc[i + 6u], i32(round(w)));
-    if (MIXED) { for (var m = 0; m < 3; m++) { atomicAdd(&acc[i + 7u + u32(m)], i32(round(w * kind[m]))); } }
+    // By how much each differs from the first liquid, which most of it is.
+    if (MIXED) { for (var m = 0; m < 3; m++) { if (differs[m] != 0.0) { atomicAdd(&acc[i + 7u + u32(m)], i32(round(w * differs[m]))); } } }
   }
 }
 
@@ -232,6 +241,7 @@ fn within1(s: vec4<f32>) -> f32 {
 fn holds(c: vec3<i32>) -> vec4<f32> {
   if (!within(c)) { return vec4<f32>(0.0); }
   let i = STRIDE * id(c) + 6u;
+  if (atomicLoad(&acc[i]) == 0) { return vec4<f32>(0.0); }
   return vec4<f32>(f32(atomicLoad(&acc[i])), f32(atomicLoad(&acc[i + 1u])), f32(atomicLoad(&acc[i + 2u])), f32(atomicLoad(&acc[i + 3u])));
 }
 @compute @workgroup_size(4, 4, 4) fn blend(@builtin(global_invocation_id) g: vec3<u32>) {
@@ -241,7 +251,7 @@ fn holds(c: vec3<i32>) -> vec4<f32> {
   if (m.x < 0.05 * FIX) {
     for (var k = 0; k < 27; k++) { m += holds(c + vec3<i32>(k % 3, (k / 3) % 3, k / 9) - 1); }
   }
-  let q = select(vec3<f32>(1.0, -14.0, 1.0), m.yzw / max(m.x, 1.0), m.x > 0.0);
+  let q = select(vec3<f32>(1.0, -14.0, 1.0), u.kinds[0].xyz + m.yzw / max(m.x, 1.0), m.x > 0.0);
   let i = STRIDE * id(c);
   atomicStore(&acc[i + 10u], bitcast<i32>(q.x));
   atomicStore(&acc[i + 11u], bitcast<i32>(exp(q.y)));
@@ -274,6 +284,14 @@ fn holds(c: vec3<i32>) -> vec4<f32> {
 // be a quarter out, one way low in a cell and the other way high in it.
 fn reach(wet: f32, dry: f32) -> f32 { return clamp(min(wet, 1.0) + dry - 0.5, 0.1, 1.0); }
 
+fn hangs(c: vec3<i32>) -> bool {
+  for (var y = c.y - 1; y >= 0; y--) {
+    let above = id(vec3<i32>(c.x, y + 1, c.z));
+    if (open_(above, 1) < 0.5) { return false; }
+    if (cell[id(vec3<i32>(c.x, y, c.z))].z < 0.5) { return true; }
+  }
+  return false;
+}
 @compute @workgroup_size(4, 4, 4) fn balance(@builtin(global_invocation_id) g: vec3<u32>) {
   let c = vec3<i32>(g);
   if (!within(c)) { return; }
@@ -305,12 +323,17 @@ fn reach(wet: f32, dry: f32) -> f32 { return clamp(min(wet, 1.0) + dry - 0.5, 0.
     out += dot(skin, moves(x, solid(x, 0.0)));
   }
   cell[i].x = -(u.h / u.dt) * out;
-  cell[i].w = u.even * clamp(cell[i].y - 1.0, select(-0.5, 0.0, surface), 0.5);
+  cell[i].w = u.even * clamp(cell[i].y - 1.0, select(-0.5, 0.0, surface || face[i].w < 0.0), 0.5);
   old[i].w = 0.0;
-  face[i].w = select(0.0, 1.0 / diagonal, diagonal > 1e-4);
+  // Water lets go of the tank's roof, and of a solid's underside where it hangs
+  // there over air: nothing holds it up. Under a solid it stands beneath it is
+  // held by the air's weight. Such a cell is told by a sign, and never pulls.
+  let roof = !surface && (c.y == u.n.y - 1 || (open_(id(c + axis(1)), 1) < 0.5 && hangs(c)));
+  face[i].w = select(0.0, select(1.0, -1.0, roof) / diagonal, diagonal > 1e-4);
 }
 
 override SHADE: i32 = 0;
+override AFTER: bool = false; // what is to be added to the pressure there was
 override ROUND: u32 = 1u;
 @compute @workgroup_size(8, 8, 4) fn press(@builtin(global_invocation_id) g: vec3<u32>) {
   var c = vec3<i32>(i32(g.x) * 2, i32(g.y), i32(g.z));
@@ -326,7 +349,9 @@ override ROUND: u32 = 1u;
   if (lo.y > 0.0) { sum += lo.y * pres[i - u32(s.x)]; }
   if (lo.z > 0.0) { sum += lo.z * pres[i - u32(s.x * s.y)]; }
   sum += face[r].x * pres[r] + face[t].y * pres[t] + face[k].z * pres[k];
-  pres[i] = mix(pres[i], sum * face[i].w, u.omega);
+  let p = mix(pres[i], sum * abs(face[i].w), u.omega);
+  let least = select(0.0, -bitcast<f32>(atomicLoad(&acc[STRIDE * i + 3u])), AFTER);
+  pres[i] = select(p, max(p, least), face[i].w < 0.0);
 }
 
 @compute @workgroup_size(4, 4, 4) fn project(@builtin(global_invocation_id) g: vec3<u32>) {
@@ -357,9 +382,20 @@ override ROUND: u32 = 1u;
 //
 // Kept meanwhile: the speeds before in acc 0 to 2, the pressure in acc 3, how
 // far each face is from a solid in acc 4 to 6, and in old.w whether a cell counts, as the liquid's or as the solid it rubs on.
-@compute @workgroup_size(4, 4, 4) fn keep(@builtin(global_invocation_id) g: vec3<u32>) {
+//
+// The groups of 4 by 4 by 4 with any such liquid in them are listed in fine,
+// and only those are solved: beside a blob of lava most of a tank has none.
+var<workgroup> any_: atomic<u32>;
+@compute @workgroup_size(4, 4, 4) fn keep(@builtin(global_invocation_id) g: vec3<u32>, @builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_index) l: u32) {
   let c = vec3<i32>(g);
-  if (any(c > u.n)) { return; }
+  if (all(c <= u.n)) { if (kept(c)) { atomicStore(&any_, 1u); } }
+  workgroupBarrier();
+  if (l == 0u && atomicLoad(&any_) > 0u) {
+    let k = u32(atomicAdd(&fine[blocks()], 1));
+    atomicStore(&fine[blocks() + 3u + k], bitcast<i32>(w.x + 1024u * (w.y + 1024u * w.z)));
+  }
+}
+fn kept(c: vec3<i32>) -> bool {
   let i = id(c);
   for (var a = 0; a < 3; a++) {
     let x = (vec3<f32>(c) + shift(a)) * u.h;
@@ -369,6 +405,8 @@ override ROUND: u32 = 1u;
     }
     atomicStore(&acc[STRIDE * i + 4u + u32(a)], bitcast<i32>(s.w));
     atomicStore(&acc[STRIDE * i + u32(a)], bitcast<i32>(vel[i][a]));
+    // Read beside the groups that are solved.
+    hold(i, 3u + u32(a), 0.0);
   }
   atomicStore(&acc[STRIDE * i + 3u], bitcast<i32>(pres[i]));
   pres[i] = 0.0;
@@ -376,12 +414,13 @@ override ROUND: u32 = 1u;
   // Whether any liquid is about that is thick enough to matter: beside lava
   // most of a tank of water has nothing to do here.
   var near = 0.0;
-  for (var k = 0; k < 27; k++) {
+  for (var k = 0; k < 27 && near == 0.0; k++) {
     let q = c + vec3<i32>(k % 3, (k / 3) % 3, k / 9) - 1;
     if (within(q)) { let m = id(q); if (!MIXED || viscous(m) > ${THIN} * heavy(m)) { near = max(near, cell[m].z); } }
   }
   cell[i].w = near;
   if (within(c)) { old[i].w = max(cell[i].z, f32(solid((vec3<f32>(c) + 0.5) * u.h, 0.0).w < 0.0)); }
+  return near > 0.0;
 }
 @compute @workgroup_size(4, 4, 4) fn restore(@builtin(global_invocation_id) g: vec3<u32>) {
   let c = vec3<i32>(g);
@@ -392,6 +431,7 @@ override ROUND: u32 = 1u;
 fn off(i: u32, a: i32) -> f32 { return bitcast<f32>(atomicLoad(&acc[STRIDE * i + 4u + u32(a)])); }
 // A face's neighbour in a solid stands for the solid's skin on the way there.
 fn nearer(d: f32, i: u32, a: i32) -> f32 {
+  if (d > 1.5 * u.h) { return 1.0; }
   let there = off(i, a);
   return select(1.0, 1.0 / clamp(d / (d - there), 0.1, 1.0), there <= 0.0);
 }
@@ -417,6 +457,22 @@ fn round_(c: vec3<i32>, d: vec3<i32>, e: vec3<i32>) -> f32 {
   let thin = 1.0 / vec4<f32>(viscous(id(c)), viscous(id(c - e)), viscous(id(d)), viscous(id(d - e)));
   return 0.25 * many * many / dot(there, thin);
 }
+// The three edges that begin at a node, by the axis they go along. Asked for by
+// four rows each in every round, and dear: kept where the sums of the liquids'
+// sorts were, which nobody needs any more.
+@compute @workgroup_size(4, 4, 4) fn edges(@builtin(global_invocation_id) g: vec3<u32>) {
+  let c = vec3<i32>(g);
+  if (!MIXED || any(c > u.n)) { return; }
+  for (var a = 0; a < 3; a++) {
+    let e = axis((a + 1) % 3);
+    let w = round_(c, c - axis((a + 2) % 3), e);
+    atomicStore(&acc[STRIDE * id(c) + 7u + u32(a)], bitcast<i32>(w));
+  }
+}
+fn edge(k: vec3<i32>, c: vec3<i32>, next: vec3<i32>, a: i32, b: i32) -> f32 {
+  if (!MIXED) { return round_(c, next, axis(a)); }
+  return more(id(k), 7u + u32(3 - a - b));
+}
 fn row(c: vec3<i32>, a: i32, search: bool) -> vec2<f32> {
   let e = axis(a);
   let i = id(c);
@@ -424,8 +480,8 @@ fn row(c: vec3<i32>, a: i32, search: bool) -> vec2<f32> {
   let d = off(i, a);
   let ahead = 2.0 * viscous(i) * counts(c) * nearer(d, id(c + e), a);
   let behind = 2.0 * viscous(m) * counts(c - e) * nearer(d, m, a);
-  let mass = weighs(i, m);
-  var all_ = mass + ahead + behind;
+  var all_ = ahead + behind;
+  if (!search) { all_ += weighs(i, m); }
   var sum = ahead * speed(id(c + e), a, search) + behind * speed(m, a, search);
   let own = viscous(i) * counts(c) + viscous(m) * counts(c - e);
   for (var b = 0; b < 3; b++) {
@@ -435,13 +491,14 @@ fn row(c: vec3<i32>, a: i32, search: bool) -> vec2<f32> {
       let way = f32(2 * s - 1);
       let next = c + (2 * s - 1) * f;
       if (next[b] < 0 || next[b] >= u.n[b]) { all_ += own; continue; } // the glass, half a cell off
-      let w = round_(c, next, e);
       let close = nearer(d, id(next), a);
       let k = c + s * f;
+      let w = edge(k, c, next, a, b);
       all_ += w * close;
       sum += w * (close * speed(id(next), a, search) + way * (speed(id(k), b, search) - speed(id(k - e), b, search)));
     }
   }
+  if (search) { all_ = 1.0 / held(i, 9u + u32(a)); }
   return vec2<f32>(all_, all_ * speed(i, a, search) - sum);
 }
 
@@ -450,17 +507,27 @@ fn row(c: vec3<i32>, a: i32, search: bool) -> vec2<f32> {
 // 8) and one over the diagonal (9 to 11). After them come the sums of the groups, and before those the numbers
 // of a round: what is left, squared, and the length of the next stride.
 fn sums() -> u32 { return 12u * u32((u.n.x + 1) * (u.n.y + 1) * (u.n.z + 1)); }
+// After those sums: how many groups are solved, as a dispatch wants it, and which.
+fn blocks() -> u32 { let s = vec3<u32>(u.n + 4) / 4u; return sums() + 4u + s.x * s.y * s.z; }
+fn block(k: u32, at: vec3<u32>) -> vec3<i32> {
+  let b = u32(atomicLoad(&fine[blocks() + 3u + k]));
+  return vec3<i32>(4u * vec3<u32>(b & 1023u, (b >> 10u) & 1023u, b >> 20u) + at);
+}
+// Done where a thousandth is left of what there was to do.
+fn done() -> bool {
+  let had = bitcast<f32>(atomicLoad(&fine[sums()]));
+  return !(had > max(${LEFT} * bitcast<f32>(atomicLoad(&fine[sums() + 3u])), 1e-20));
+}
 var<workgroup> part_: array<f32, 64>;
 fn gather(w: vec3<u32>, l: u32) {
   if (l == 0u) {
     var t = 0.0;
     for (var k = 0; k < 64; k++) { t += part_[k]; }
-    let s = vec3<u32>(u.n + 4) / 4u;
-    atomicStore(&fine[sums() + 4u + w.x + s.x * (w.y + s.y * w.z)], bitcast<i32>(t));
+    atomicStore(&fine[sums() + 4u + w.x], bitcast<i32>(t));
   }
 }
-@compute @workgroup_size(4, 4, 4) fn begin(@builtin(global_invocation_id) g: vec3<u32>, @builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_index) l: u32) {
-  let c = vec3<i32>(g);
+@compute @workgroup_size(4, 4, 4) fn begin(@builtin(local_invocation_id) at: vec3<u32>, @builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_index) l: u32) {
+  let c = block(w.x, at);
   part_[l] = 0.0;
   if (all(c <= u.n)) {
     let i = id(c);
@@ -482,25 +549,77 @@ fn gather(w: vec3<u32>, l: u32) {
   workgroupBarrier();
   gather(w, l);
 }
-@compute @workgroup_size(4, 4, 4) fn tryout(@builtin(global_invocation_id) g: vec3<u32>, @builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_index) l: u32) {
-  let c = vec3<i32>(g);
+// What a group's rows ask for, with a node all round it. Each number is wanted by
+// some eight rows: fetched once for all it takes a third of the time.
+var<workgroup> go_: array<vec3<f32>, 216>;
+var<workgroup> edge_: array<vec3<f32>, 216>;
+var<workgroup> mid_: array<f32, 216>; // twice a cell's viscosity, where it counts
+fn by_(q: vec3<i32>) -> u32 { return u32(q.x + 1 + 6 * (q.y + 1 + 6 * (q.z + 1))); }
+fn fetch(first: vec3<i32>, j: u32) {
+  let c = first + vec3<i32>(i32(j % 6u), i32((j / 6u) % 6u), i32(j / 36u)) - 1;
+  var go = vec3<f32>(0.0);
+  var w = vec3<f32>(0.0);
+  var mid = 0.0;
+  if (all(c >= vec3<i32>(0)) && all(c <= u.n)) {
+    let i = id(c);
+    for (var a = 0; a < 3; a++) {
+      go[a] = held(i, 3u + u32(a));
+      if (MIXED) { w[a] = more(i, 7u + u32(a)); }
+      else { w[a] = round_(c, c - axis((a + 2) % 3), axis((a + 1) % 3)); }
+    }
+    mid = 2.0 * viscous(i) * counts(c);
+  }
+  go_[j] = go; edge_[j] = w; mid_[j] = mid;
+}
+// As row does, for the way to go.
+fn does_(c: vec3<i32>, q: vec3<i32>, a: i32) -> f32 {
+  let i = id(c);
+  let by = held(i, 9u + u32(a));
+  if (by <= 0.0) { return 0.0; }
+  let e = axis(a);
+  let d = off(i, a);
+  let beside = d <= 1.5 * u.h;
+  var ahead = mid_[by_(q)];
+  var behind = mid_[by_(q - e)];
+  if (beside) { ahead *= nearer(d, id(c + e), a); behind *= nearer(d, id(c - e), a); }
+  var sum = ahead * go_[by_(q + e)][a] + behind * go_[by_(q - e)][a];
+  for (var b = 0; b < 3; b++) {
+    if (b == a) { continue; }
+    let f = axis(b);
+    for (var s = 0; s < 2; s++) {
+      let way = 2 * s - 1;
+      if (c[b] + way < 0 || c[b] + way >= u.n[b]) { continue; }
+      let k = q + s * f;
+      let w = edge_[by_(k)][3 - a - b];
+      var there = go_[by_(q + way * f)][a];
+      if (beside) { there *= nearer(d, id(c + way * f), a); }
+      sum += w * (there + f32(way) * (go_[by_(k)][b] - go_[by_(k - e)][b]));
+    }
+  }
+  return go_[by_(q)][a] / by - sum;
+}
+@compute @workgroup_size(4, 4, 4) fn tryout(@builtin(local_invocation_id) at: vec3<u32>, @builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_index) l: u32) {
+  let c = block(w.x, at);
+  let more_ = !done();
   part_[l] = 0.0;
-  if (all(c <= u.n)) {
+  if (more_) { for (var j = l; j < 216u; j += 64u) { fetch(c - vec3<i32>(at), j); } }
+  workgroupBarrier();
+  if (more_ && all(c <= u.n)) {
     let i = id(c);
     for (var a = 0; a < 3; a++) {
       var does = 0.0;
-      if (free(c, a)) { does = row(c, a, true).y; }
+      if (free(c, a)) { does = does_(c, vec3<i32>(at), a); }
       hold(i, 6u + u32(a), does);
-      part_[l] += does * held(i, 3u + u32(a));
+      part_[l] += does * go_[by_(vec3<i32>(at))][a];
     }
   }
   workgroupBarrier();
   gather(w, l);
 }
-@compute @workgroup_size(4, 4, 4) fn stride(@builtin(global_invocation_id) g: vec3<u32>, @builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_index) l: u32) {
-  let c = vec3<i32>(g);
+@compute @workgroup_size(4, 4, 4) fn stride(@builtin(local_invocation_id) at: vec3<u32>, @builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_index) l: u32) {
+  let c = block(w.x, at);
   part_[l] = 0.0;
-  if (all(c <= u.n)) {
+  if (!done() && all(c <= u.n)) {
     let i = id(c);
     let far = bitcast<f32>(atomicLoad(&fine[sums() + 1u]));
     for (var a = 0; a < 3; a++) {
@@ -515,9 +634,9 @@ fn gather(w: vec3<u32>, l: u32) {
   workgroupBarrier();
   gather(w, l);
 }
-@compute @workgroup_size(4, 4, 4) fn turn(@builtin(global_invocation_id) g: vec3<u32>) {
-  let c = vec3<i32>(g);
-  if (any(c > u.n)) { return; }
+@compute @workgroup_size(4, 4, 4) fn turn(@builtin(local_invocation_id) at: vec3<u32>, @builtin(workgroup_id) w: vec3<u32>) {
+  let c = block(w.x, at);
+  if (done() || any(c > u.n)) { return; }
   let i = id(c);
   let more = bitcast<f32>(atomicLoad(&fine[sums() + 2u]));
   for (var a = 0; a < 3; a++) {
@@ -530,20 +649,19 @@ fn gather(w: vec3<u32>, l: u32) {
 // 2: how much of the last way to keep.
 var<workgroup> whole_: array<f32, 256>;
 @compute @workgroup_size(256) fn total(@builtin(local_invocation_index) l: u32) {
-  let s = vec3<u32>(u.n + 4) / 4u;
+  let many = u32(atomicLoad(&fine[blocks()]));
   var t = 0.0;
-  for (var k = l; k < s.x * s.y * s.z; k += 256u) { t += bitcast<f32>(atomicLoad(&fine[sums() + 4u + k])); }
+  for (var k = l; k < many; k += 256u) { t += bitcast<f32>(atomicLoad(&fine[sums() + 4u + k])); }
   whole_[l] = t;
   workgroupBarrier();
   if (l != 0u) { return; }
   t = 0.0;
   for (var k = 0; k < 256; k++) { t += whole_[k]; }
   let had = bitcast<f32>(atomicLoad(&fine[sums()]));
-  // Done where a hundred-thousandth is left: past that it divides rounding.
-  let first = bitcast<f32>(atomicLoad(&fine[sums() + 3u]));
   if (ROUND == 0u) { atomicStore(&fine[sums() + 3u], bitcast<i32>(t)); }
-  if (ROUND == 1u) { atomicStore(&fine[sums() + 1u], bitcast<i32>(select(0.0, had / t, t > 1e-20 && had > 1e-10 * first))); return; }
-  if (ROUND == 2u) { atomicStore(&fine[sums() + 2u], bitcast<i32>(select(0.0, t / had, had > 1e-20 && had > 1e-10 * first))); }
+  if (ROUND > 0u && done()) { return; }
+  if (ROUND == 1u) { atomicStore(&fine[sums() + 1u], bitcast<i32>(select(0.0, had / t, t > 1e-20))); return; }
+  if (ROUND == 2u) { atomicStore(&fine[sums() + 2u], bitcast<i32>(t / had)); }
   atomicStore(&fine[sums()], bitcast<i32>(t));
 }
 
@@ -565,7 +683,7 @@ var<workgroup> whole_: array<f32, 256>;
   if (lo.y > 0.0) { sum += lo.y * old[i - u32(s.x)].w; }
   if (lo.z > 0.0) { sum += lo.z * old[i - u32(s.x * s.y)].w; }
   sum += face[r].x * old[r].w + face[t].y * old[t].w + face[k].z * old[k].w;
-  old[i].w = mix(old[i].w, sum * face[i].w, 1.6);
+  old[i].w = mix(old[i].w, sum * abs(face[i].w), 1.6);
 }
 // The shift at each face, in cells, kept where the sums of this step were.
 @compute @workgroup_size(4, 4, 4) fn shifts(@builtin(global_invocation_id) g: vec3<u32>) {
@@ -926,6 +1044,13 @@ export class Water3D {
       buffer(this.fineCount * 8), // fine
     ];
     [this.fine] = this.buffers.slice(8);
+    /** Where fine tells which groups are solved for thickness: blocks() there. */
+    const groups = size.reduce((all, n) => all * Math.ceil((n + 1) / 4), 1);
+    this.blocksAt = 4 * (12 * this.nodes + 4 + groups);
+    const { INDIRECT, COPY_DST, COPY_SRC } = GPUBufferUsage;
+    this.args = buffer(12, INDIRECT | COPY_DST);
+    this.none = buffer(12, COPY_SRC | COPY_DST);
+    device.queue.writeBuffer(this.none, 0, new Uint32Array([0, 1, 1]));
   }
 
   async build() {
@@ -938,6 +1063,9 @@ export class Water3D {
       })),
     });
     this.groupLayout = bindGroupLayout;
+    const { size, cell, fine: tally } = this;
+    this.order = new Order(device, { size, cell, tally });
+    const ordered = this.order.build();
     this.bind();
     const layout = device.createPipelineLayout({
       bindGroupLayouts: this.solid?.drawn
@@ -945,7 +1073,8 @@ export class Water3D {
         : [bindGroupLayout],
     });
     this.layout = layout;
-    this.plain = await this.compile(false);
+    [this.plain] = await Promise.all([this.compile(false), ordered]);
+    this.order.bind(this.particles);
     this.pipes = this.plain;
     if (this.begins) await this.seed(this.begins);
   }
@@ -1019,12 +1148,14 @@ export class Water3D {
       "mark",
       "pour",
       "seed",
-      ...(mixed ? ["blend", "weigh"] : []),
+      ...(mixed ? ["blend", "weigh", "edges"] : []),
     ];
     const made = await Promise.all([
       ...names.map((n) => make(n)),
       make("press", { SHADE: 0 }),
       make("press", { SHADE: 1 }),
+      make("press", { SHADE: 0, AFTER: 1 }),
+      make("press", { SHADE: 1, AFTER: 1 }),
       make("ease", { SHADE: 0 }),
       make("ease", { SHADE: 1 }),
       make("spread", { ROUND: 1 }),
@@ -1034,7 +1165,16 @@ export class Water3D {
     return Object.fromEntries(
       [
         ...names,
-        ...["red", "black", "ease1", "ease2", "spread1", "spread2"],
+        ...[
+          "red",
+          "black",
+          "redAfter",
+          "blackAfter",
+          "ease1",
+          "ease2",
+          "spread1",
+          "spread2",
+        ],
         ...["total0", "total1", "total2"],
       ].map((n, i) => [n, made[i]])
     );
@@ -1077,6 +1217,15 @@ export class Water3D {
   /** What a step's rubbing spreads over, in cells squared. */
   get thick() {
     return this.spreads(this.viscosity);
+  }
+  /** How many rounds that takes at most. */
+  get rubs() {
+    return this.rubsIn(this.dt);
+  }
+  /** The same in a step of so many seconds. */
+  rubsIn(dt) {
+    const thick = (this.thick * dt) / this.dt;
+    return thick > 0 ? Math.min(Math.ceil(3 + 6 * Math.sqrt(thick)), 32) : 0;
   }
   spreads(viscosity) {
     const thick = (viscosity * this.dt) / this.cell ** 2;
@@ -1128,6 +1277,7 @@ export class Water3D {
     this.device.queue.submit([encoder.finish()]);
   }
   marked(encoder, work) {
+    this.changes = (this.changes ?? 0) + 1;
     const pass = encoder.beginComputePass();
     pass.setBindGroup(0, this.group);
     if (this.solid?.drawn) pass.setBindGroup(1, this.solid.group);
@@ -1153,6 +1303,7 @@ export class Water3D {
     );
     this.buffers[1] = this.particles;
     this.bind();
+    this.order.bind(this.particles);
     // What is under way may still be reading the old one.
     this.device.queue.onSubmittedWorkDone().then(() => particles.destroy());
   }
@@ -1225,6 +1376,16 @@ export class Water3D {
       encoder = this.device.createCommandEncoder();
       open();
     };
+    /** Copies between two passes. */
+    const copy = (from, at, to, there) => {
+      pass.end();
+      encoder.copyBufferToBuffer(from, at, to, there, 12);
+      open();
+    };
+    const some = (name) => {
+      pass.setPipeline(this.pipes[name]);
+      pass.dispatchWorkgroupsIndirect(this.args, 0);
+    };
     const run = (name, ...groups) => {
       // An empty tank has no particles to move.
       if (groups[0] === 0) return;
@@ -1235,13 +1396,12 @@ export class Water3D {
     const all = [nx, ny, nz].map((n) => Math.ceil((n + 1) / 4));
     const half = [Math.ceil(nx / 16), Math.ceil(ny / 8), Math.ceil(nz / 4)];
     const { thick } = this;
-    const rounds =
-      this.rounds ?? Math.min(Math.ceil(3 + 6 * Math.sqrt(thick)), 32);
-    const press = (sweeps) => {
+    const rounds = this.rounds ?? this.rubs;
+    const press = (sweeps, after = "") => {
       run("balance", ...all);
       for (let s = 0; s < sweeps; s++) {
-        run("red", ...half);
-        run("black", ...half);
+        run("red" + after, ...half);
+        run("black" + after, ...half);
       }
       run("project", ...all);
     };
@@ -1259,18 +1419,21 @@ export class Water3D {
       press(this.mixed ? Math.ceil(1.5 * this.sweeps) : this.sweeps);
       cut();
       if (thick > 0) {
+        copy(this.none, 0, this.fine, this.blocksAt);
         run("keep", ...all);
-        run("begin", ...all);
+        if (this.mixed) run("edges", ...all);
+        copy(this.fine, this.blocksAt, this.args, 0);
+        some("begin");
         run("total0", 1);
         for (let s = 0; s < rounds; s++) {
-          run("tryout", ...all);
+          some("tryout");
           run("total1", 1);
-          run("stride", ...all);
+          some("stride");
           run("total2", 1);
-          run("turn", ...all);
+          some("turn");
           if (s % ROUNDS === ROUNDS - 1) cut();
         }
-        press(this.after ?? 12);
+        press(this.after ?? 12, "After");
         run("restore", ...all);
         cut();
       }
@@ -1289,6 +1452,9 @@ export class Water3D {
       run("toParticles", many);
     }
     pass.end();
+    const lots = (n) => Math.floor(n / LOT_EVERY);
+    if (lots(this.steps + steps) > lots(this.steps))
+      this.order.run(encoder, this.count);
     this.time += steps * this.dt;
     this.steps += steps;
     return encoder;
@@ -1297,8 +1463,9 @@ export class Water3D {
   /** How long a step may be, seconds; not less than `least`. */
   stride(least) {
     const { gravity: g, cell, fastest } = this;
-    // Between two liquids there are quicker ripples.
-    const longer = this.mixed ? LONGEST / 4 : LONGEST;
+    // Between two liquids there are quicker ripples, which matter in calm water.
+    const calm = !(fastest > STIRRED);
+    const longer = this.mixed && calm ? LONGEST / 4 : LONGEST;
     const longest = Math.min(
       Math.sqrt((longer * cell) / Math.max(g, 1e-9)),
       0.1
@@ -1377,6 +1544,8 @@ export class Water3D {
   }
 
   destroy() {
-    for (const b of [...this.buffers, ...this.answers]) b.destroy();
+    this.order?.destroy();
+    for (const b of [...this.buffers, ...this.answers, this.args, this.none])
+      b.destroy();
   }
 }

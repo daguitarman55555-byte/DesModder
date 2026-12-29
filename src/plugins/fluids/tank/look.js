@@ -251,9 +251,31 @@ const OVER = ${Boolean(over)};
 ${
   over
     ? `@group(0) @binding(4) var picture: texture_2d<f32>;
+// The point of the screen that is being drawn.
+var<private> own_: vec2<f32>;
+// Whether the graph itself stands before this place, seen past the water.
+fn hidden(p: vec3<f32>) -> bool {
+  if (!GRAPH) { return false; }
+  let c = v.on * vec4<f32>(p, 1.0);
+  let e = v.back * vec4<f32>(c.xy / c.w, -1.0, 1.0);
+  let d = normalize(e.xyz / e.w - p);
+  let h = v.room.w;
+  var t = 1.5 * h;
+  for (var k = 0; k < 60; k++) {
+    let x = p + t * d;
+    if (any(x < vec3<f32>(0.0)) || any(x > v.room.xyz)) { return false; }
+    let near = away(x);
+    if (near < 0.0) { return true; }
+    t += max(0.5 * h, 0.8 * near);
+  }
+  return false;
+}
+// Where that is so the picture has the graph's other side there. Seen straight
+// on, without the water's bending, is the nearest there is to it.
 fn seenAt(p: vec3<f32>) -> vec3<f32> {
   let c = v.on * vec4<f32>(p, 1.0);
-  let q = textureSampleLevel(picture, soft, vec2<f32>(0.5, -0.5) * c.xy / c.w + 0.5, 0.0);
+  let at = select(vec2<f32>(0.5, -0.5) * c.xy / c.w + 0.5, own_, hidden(p));
+  let q = textureSampleLevel(picture, soft, at, 0.0);
   return q.rgb + (1.0 - q.a) * paper();
 }
 // A sheet stands in the water as a plate, thicker than the graph draws it: past
@@ -266,7 +288,8 @@ fn bare(p: vec3<f32>) -> bool {
   let off = abs(q - textureLoad(picture, vec2<i32>(1), 0));
   return max(off.x, max(off.y, off.z)) < 0.006;
 }`
-    : `fn seenAt(p: vec3<f32>) -> vec3<f32> { return paper(); }
+    : `var<private> own_: vec2<f32>;
+fn seenAt(p: vec3<f32>) -> vec3<f32> { return paper(); }
 fn bare(p: vec3<f32>) -> bool { return false; }`
 }
 @group(0) @binding(3) var lit: texture_2d<f32>;
@@ -395,6 +418,7 @@ fn told(p: vec3<f32>) -> vec2<f32> {
   var o = v.eye.xyz;
   if (OVER) {
     let c = vec2<f32>(at.xy * px) * vec2<f32>(1.0 / v.eye.w, -1.0) + vec2<f32>(-1.0, 1.0);
+    own_ = vec2<f32>(0.5, -0.5) * c + 0.5;
     let p0 = v.back * vec4<f32>(c, -1.0, 1.0);
     let p1 = v.back * vec4<f32>(c, 1.0, 1.0);
     o = p0.xyz / p0.w;
@@ -450,9 +474,10 @@ fn told(p: vec3<f32>) -> vec2<f32> {
     var struck = false;
     var froth = 0.0;
     var shut = false;
+    var stride = ds;
     while (t < end && budget > 0) {
       budget--;
-      let next = min(t + ds, end);
+      let next = min(t + stride, end);
       if (MIXED && inside) {
         let here = o + d * 0.5 * (t + next);
         ink(here);
@@ -479,6 +504,13 @@ fn told(p: vec3<f32>) -> vec2<f32> {
         t = x; struck = true; break;
       }
       let w = wet(o + d * next);
+      // In empty air the blur has nothing for two cells about: there it may go
+      // on by one and a half, if the graph is no nearer; deep in water by one.
+      stride = ds;
+      if ((!inside && w.x < 1e-4) || (inside && w.x > 0.98)) {
+        stride = select(3.0, 2.0, inside) * ds;
+        if (GRAPH) { stride = clamp(0.8 * away(o + d * next), ds, stride); }
+      }
       if (inside) { froth += w.y * (next - t); }
       if ((w.x > 0.5) != inside) {
         var x = t; var y = next;
@@ -829,6 +861,46 @@ export class WaterLook {
     });
   }
 
+  /** Where the water is, as the picture needs it, and the light on the floor. */
+  study(encoder, sun) {
+    const { water, device } = this;
+    water.field(encoder);
+    const pass = encoder.beginComputePass();
+    if (water.solid?.drawn) pass.setBindGroup(1, water.solid.group);
+    if (this.mixed) {
+      const inks = this.liquids.slice(0, KINDS).flatMap(inked);
+      device.queue.writeBuffer(this.inks, 0, new Float32Array(inks));
+      const [pipe, group] = this.tint;
+      pass.setPipeline(pipe);
+      pass.setBindGroup(0, group);
+      pass.dispatchWorkgroups(...water.size.map((n) => Math.ceil(n / 4)));
+    }
+    for (const [pipe, group] of this.field) {
+      pass.setPipeline(pipe);
+      pass.setBindGroup(0, group);
+      pass.dispatchWorkgroups(...this.groups);
+    }
+    pass.setBindGroup(0, this.lightGroup);
+    const [nx, nz] = this.spots;
+    const groups = [
+      [Math.ceil((nx * nz) / 64)],
+      [nx, nz].map((n, i) =>
+        Math.ceil(
+          (3 *
+            n *
+            (1 + (Math.abs(sun[2 * i]) * this.room[1]) / this.room[2 * i])) /
+            8
+        )
+      ),
+      [Math.ceil(nx / 8), Math.ceil(nz / 8)],
+    ];
+    this.light.forEach((pipe, i) => {
+      pass.setPipeline(pipe);
+      pass.dispatchWorkgroups(...groups[i]);
+    });
+    pass.end();
+  }
+
   /** Draws into `target`, seen from `camera` { eye, right, up, ahead, zoom }. */
   draw(encoder, target, [width, height], camera, dark = false, stamps) {
     const { water, device, liquid, over } = this;
@@ -866,42 +938,20 @@ export class WaterLook {
         ...(camera.on ?? new Array(16).fill(0)),
       ])
     );
-    water.field(encoder);
-    let pass = encoder.beginComputePass();
-    if (water.solid?.drawn) pass.setBindGroup(1, water.solid.group);
-    if (this.mixed) {
-      const inks = this.liquids.slice(0, KINDS).flatMap(inked);
-      device.queue.writeBuffer(this.inks, 0, new Float32Array(inks));
-      const [pipe, group] = this.tint;
-      pass.setPipeline(pipe);
-      pass.setBindGroup(0, group);
-      pass.dispatchWorkgroups(...water.size.map((n) => Math.ceil(n / 4)));
-    }
-    for (const [pipe, group] of this.field) {
-      pass.setPipeline(pipe);
-      pass.setBindGroup(0, group);
-      pass.dispatchWorkgroups(...this.groups);
-    }
-    pass.setBindGroup(0, this.lightGroup);
-    const [nx, nz] = this.spots;
-    const groups = [
-      [Math.ceil((nx * nz) / 64)],
-      [nx, nz].map((n, i) =>
-        Math.ceil(
-          (3 *
-            n *
-            (1 + (Math.abs(sun[2 * i]) * this.room[1]) / this.room[2 * i])) /
-            8
-        )
-      ),
-      [Math.ceil(nx / 8), Math.ceil(nz / 8)],
-    ];
-    this.light.forEach((pipe, i) => {
-      pass.setPipeline(pipe);
-      pass.dispatchWorkgroups(...groups[i]);
-    });
-    pass.end();
-    pass = encoder.beginRenderPass({
+    // The graph may be drawn anew over water that has not gone on: then what
+    // is known of the water still holds.
+    const { solid } = water;
+    const news = [water.steps, water.changes, solid?.changes, water.since];
+    if (
+      water.ball[3] > 0 ||
+      solid?.graph ||
+      !this.last?.every((x, i) => x === news[i]) ||
+      this.lastLiquids !== this.liquids
+    )
+      this.study(encoder, sun);
+    this.last = news;
+    this.lastLiquids = this.liquids;
+    const pass = encoder.beginRenderPass({
       colorAttachments: [
         {
           view: target,

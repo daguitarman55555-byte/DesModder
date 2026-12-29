@@ -257,7 +257,11 @@ const jobs = {
           const w = await make({
             size: [n, n, n],
             cell: h,
-            fill: (x, y, z) => Math.hypot(x - c, y - c, z - c) > r,
+            // Not the corners: a tank takes only so much.
+            fill: (x, y, z) => {
+              const off = Math.hypot(x - c, y - c, z - c);
+              return off > r && off < 0.36;
+            },
             solid: equation
               ? solidOf(
                   `(x - ${c} - ${U / (2 * T)}t^2)^2 + (y - ${c})^2 + (z - ${c})^2 = ${(r * r).toFixed(6)}`

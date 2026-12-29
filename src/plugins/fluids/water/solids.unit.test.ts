@@ -212,3 +212,38 @@ test("a shaded floor on the move only lifts the water, however sampled", () => {
   // The floor itself moves at 0.16; torn off it, the water went at 7.
   expect(most).toBeLessThan(0.9);
 });
+
+test("what appears or goes does not keep the rest from their way", () => {
+  const f = tank(1, 1);
+  const shapes = (x: number, other?: string) => ({
+    fills: [circle(x, 0.5, 0.04), ...(other ? [circle(0.5, 0.85, 0.05)] : [])],
+    walls: [],
+    names: { fills: ["disc/0/1", ...(other ? [other] : [])], walls: [] },
+  });
+  // The holes along the disc's row: where it is, and how wide.
+  const hole = () => {
+    let sum = 0;
+    let count = 0;
+    for (let x = 0.1; x < 0.9; x += H / 4)
+      if (f.solids.at(x, 0.5, [0, 0]) < 0) {
+        sum += x;
+        count++;
+      }
+    return [sum / count, (count * H) / 4];
+  };
+  const none = { active: false };
+  f.solids.aim(shapes(0.3), true);
+  f.solids.update(1, none);
+  for (const other of ["comes/0/1", undefined]) {
+    const [from] = hole();
+    const to = from < 0.4 ? 0.45 : 0.3;
+    f.solids.aim(shapes(to, other), false, 0.1);
+    while (f.solids.gone < 1) {
+      f.solids.update(0.005, none);
+      const [x, wide] = hole();
+      expect(x).toBeCloseTo(from + f.solids.gone * (to - from), 2);
+      expect(wide).toBeGreaterThan(0.07);
+    }
+  }
+  expect(f.solids.at(0.5, 0.85, [0, 0])).toBeGreaterThan(0);
+});

@@ -348,12 +348,14 @@ export class DrawnSolid {
    * knows; or for the first, one equation's `level` there.
    */
   move(shape, seconds) {
+    this.changes = (this.changes ?? 0) + 1;
     this.from = 1 - this.from;
     this.write(shape, [1 - this.from]);
     this.when(seconds);
   }
   /** There at once, as if it had always been. */
   put(shape) {
+    this.changes = (this.changes ?? 0) + 1;
     this.write(shape, [0, 1]);
     this.when(1);
   }

@@ -54,10 +54,17 @@ const MOST_MOVING = 0.12;
 const EASES = 0.05;
 const YIELDS = 0.97;
 /** The part of a frame the graphics card may be busy with water. */
-const BUSY = 0.75;
-/** What the picture costs beside the water in it, in steps. */
-const PICTURE = 0.7;
+const BUSY = 0.72;
+/** Where there is more to do than time for it, steps as short as that would be
+ * for the few fastest drops alone: the shortest may be so long. */
+const STEP_BUSY = 1 / 150;
+/** What a picture costs beside the water in it, for before one was timed, ms. */
+const PICTURE = 3;
 const SLOWEST = 0.05;
+/** What a step costs beside the rubbing of thick liquids, in rounds of it. */
+const RUBS = 10;
+/** The most of the room above what is on the graph that water begins in. */
+const HALF = 0.5;
 /** A shape counts as moving for this long after it last did, milliseconds. */
 const STILL_MOVING = 150;
 const READOUT = 250;
@@ -255,6 +262,7 @@ export class TankSession {
   private waiting = 0;
   /** Milliseconds of the graphics card's time a step takes. */
   private stepCost = 1;
+  private pictureCost = PICTURE;
   /** Steps in the picture being made, and when the one before was done. */
   private steps = 0;
   private doneAt = 0;
@@ -490,8 +498,17 @@ export class TankSession {
     );
     // From the bottom up, layer by layer, till there is as much as asked.
     const cell = 1 / n;
+    // Half of what room there is at most, or a high floor puts it at the roof.
+    let room = 0;
+    for (let k = 1; k < n; k += 4)
+      for (let j = 1; j < n; j += 4)
+        for (let i = 1; i < n; i += 4)
+          if (solid.at(i * cell, j * cell, k * cell) > 0) room++;
     let level = 0;
-    let left = scene.amount;
+    let left = Math.min(
+      scene.amount,
+      (HALF * room) / Math.ceil((n - 1) / 4) ** 3
+    );
     while (left > 0 && level < 1) {
       let open = 0;
       for (let k = 0; k < n; k++)
@@ -596,11 +613,12 @@ export class TankSession {
       water.prepare().then(again, () => {});
       return;
     }
-    const [several, thin] = [water.mixed, water.thick === 0];
+    const [several, rubs] = [water.mixed, water.rubs];
     water.setLiquids(list.map((l) => stuffOf(l, water.times)));
     // What it will cost is not known yet, but how much more it may.
     if (water.mixed && !several) this.stepCost *= 2;
-    if (water.thick > 0 && thin) this.stepCost *= 3;
+    if (water.rubs > rubs)
+      this.stepCost *= rubs === 0 ? 3 : (RUBS + water.rubs) / (RUBS + rubs);
     if (tank.look.mixed !== water.mixed) {
       const { look } = tank;
       tank.look = new WaterLook(device, water, look.format, true);
@@ -882,10 +900,12 @@ export class TankSession {
       }
     }
     // As fast as there is time for, where the graph is to be drawn beside it.
-    const longest = moves ? STEP : tank.water.stride(STEP);
+    const busy = this.able < 0.9;
+    const longest = tank.water.stride(busy ? STEP_BUSY : STEP);
     const asks = (this.config.speed * this.frameLasts) / longest;
     const fits =
-      (BUSY * 1000 * this.frameLasts) / Math.max(this.stepCost, 0.1) - PICTURE;
+      (BUSY * 1000 * this.frameLasts - this.pictureCost) /
+      Math.max(this.stepCost * this.dearer(longest), 0.1);
     // Slower at once, before a picture is late; faster again little by little.
     const may = Math.max(SLOWEST, Math.min(1, fits / asks));
     this.able += (may < this.able ? 0.5 : EASES) * (may - this.able);
@@ -898,6 +918,8 @@ export class TankSession {
         this.owed + passed * this.config.speed * this.able,
         (moving ? MOST_MOVING : MOST) * Math.max(1, this.config.speed)
       );
+    // After a late picture it does not hurry: that made the next one late too.
+    if (fits > 1) this.owed = Math.min(this.owed, fits * longest);
     // Water waits for the picture of what moves, and for the graphics card.
     const waits =
       (!fresh && now - this.movedAt < STILL_MOVING) ||
@@ -945,6 +967,12 @@ export class TankSession {
     }
     if (this.playing) this.request();
   };
+
+  /** How much more than of late a step of so many seconds may cost. */
+  private dearer(dt: number) {
+    const { water } = this.tank!;
+    return Math.max(1, (RUBS + water.rubsIn(dt)) / (RUBS + water.rubs));
+  }
 
   /** Desmos's own picture, for what is seen through the water. */
   private look() {
@@ -1017,11 +1045,16 @@ export class TankSession {
       this.waiting--;
       // Its work began when it was sent, or when that before it was done.
       const now = performance.now();
-      const each = (now - Math.max(sent, this.doneAt)) / (steps + PICTURE);
+      const took = now - Math.max(sent, this.doneAt);
       this.doneAt = now;
       // What costs more all at once is believed sooner than what costs less.
+      if (steps === 0) {
+        this.pictureCost += 0.1 * (Math.min(took, 8) - this.pictureCost);
+        return;
+      }
+      const each = Math.max(took - this.pictureCost, 0.3 * took) / steps;
       const share = each > this.stepCost ? 0.5 : 0.1;
-      if (steps > 0) this.stepCost += share * (each - this.stepCost);
+      this.stepCost += share * (each - this.stepCost);
     });
   }
 

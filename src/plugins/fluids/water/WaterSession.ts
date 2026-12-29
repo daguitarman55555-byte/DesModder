@@ -35,6 +35,8 @@ const CELL = { normal: 0.01, fine: 0.005 } as const;
 const VIEW_RESTS = 120;
 /** A shape counts as moving for this long after it last did, milliseconds. */
 const STILL_MOVING = 500;
+/** As far as a point of a curve goes in a frame at the most, in metres. */
+const CLOSE = 0.05;
 const REFUSED = {
   full: "The tank is full.",
   single:
@@ -147,6 +149,7 @@ export class WaterSession {
   private movedAt = -Infinity;
   private shapedAt = -Infinity;
   private wentAt = -Infinity;
+  private rows = "";
   private solid: Key["solid"];
   private readonly contents = new Contents();
   private pours?: number;
@@ -452,6 +455,19 @@ export class WaterSession {
   }
 
   /**
+   * Whether what the rows say has changed, however that came about: a value
+   * dragged, typed, or set by a program. Desmos tells of the view the same way.
+   */
+  private rewritten() {
+    let rows = "";
+    for (const item of this.host.calc.controller.getAllItemModels())
+      if ("latex" in item) rows += `${item.id}:${item.latex ?? ""};`;
+    const news = rows !== this.rows;
+    this.rows = rows;
+    return news;
+  }
+
+  /**
    * Whether the graph moves by itself, or did a moment ago. Then its curves are
    * held to the water's while the view moves too, or they come apart.
    */
@@ -492,7 +508,10 @@ export class WaterSession {
       const { from, to, mix } = shown;
       const number =
         (from.shapes ?? 0) + mix * ((to.shapes ?? 0) - (from.shapes ?? 0));
-      const moved = this.playing && this.curves.show(free ? undefined : number);
+      const metre = this.config.place?.metre ?? 1;
+      const moved =
+        this.playing &&
+        this.curves.show(free ? undefined : number, CLOSE * metre);
       if ((moved || now - this.paperAt > PAPER_AGE) && this.paper) {
         this.paperAt = now;
         view.setPaper(this.paper);
@@ -578,7 +597,11 @@ export class WaterSession {
       this.movedAt = performance.now();
       stale();
     });
-    this.host.calc.observeEvent(CHANGED, stale);
+    this.rewritten();
+    this.host.calc.observeEvent(CHANGED, () => {
+      if (this.rewritten()) this.wentAt = performance.now();
+      stale();
+    });
     // Before Desmos hears of it, or a pull through the water moves the paper.
     parent.addEventListener("pointerdown", this.onDown, true);
     parent.addEventListener("mousedown", this.onOther, true);

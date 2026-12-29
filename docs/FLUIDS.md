@@ -88,6 +88,13 @@ drawn something anew and at no other time.
   pushes. No step takes a wall further than half a cell, or water passes it.
   Desmos samples a curve anew as it moves, with more points or fewer, so the
   points of functions are paired by where they are, not by their number.
+- **Between two frames.** Desmos draws a curve sixty times a second, or ten
+  where forty solids move, and the water is mostly between two of those. So is
+  the curve now, its points paired as the solver pairs them. Drawn at the nearer
+  of the two, the fastest curves were half a frame's way off.
+- **One by one.** An outline is found again among the next by the row it comes
+  from. One that appears or falls apart used to take the pairing from all of
+  them, and circles beside it lagged by 20 pixels while it lasted.
 - **Up to the line.** The solver keeps water a cell off a curve, and behind one
   that moves off a little more. No air could get in there, and it is less than
   the solver can tell, so the water is drawn up to the line.
@@ -108,9 +115,9 @@ drawn something anew and at no other time.
 | Particles that pass a wall pushed at 36 cm/s for 4 s | 0 of 5814      | 0 of 24272     | 0     |
 
 Water and a curve on the move agree on the screen within 0.1 to 0.2 pixels,
-and 1 pixel at worst, whether a slider plays or the curve is moved by hand.
-Drawing it costs the page about 0.7 ms a frame for the water and 0.4 ms each
-time Desmos draws its curve again.
+and 1 pixel at worst, whether a slider plays or a value is changed by hand, and
+whether or not the graph is zoomed meanwhile. What the page pays for both is 0.7
+to 0.9 ms a frame, and 1.5 with forty solids.
 
 A step with a still shape costs 10% more than one without at 1 cm. At 5 mm the
 pressure takes a third longer beside a graph: the coarser grids cannot see a
@@ -127,9 +134,12 @@ while the tank runs.
 - How a liquid moves goes by its viscosity over its density, and by gravity. So
   mercury, 13.6 times as heavy as water, runs like water. That is not a
   shortcut: the density cancels where the only other thing about is air.
-- Thickness is the full viscous stress, solved for the end of each step by
-  conjugate gradients, after the pressure and before a second one. Only so does
-  a thick liquid keep turning as one body, cling to walls and pile up.
+- Thickness is the full viscous stress, solved for the end of each step after
+  the pressure and before a second one. Only so does a thick liquid keep turning
+  as one body, cling to walls and pile up. By conjugate gradients on the
+  processor; on the graphics card in 2D by Chebyshev's rounds, which take a few
+  more but one pass each for seven, having nothing to add up. They leave under
+  0.5% of what thickness changes, 2% for lava at steps of 8 ms.
 - Rubbing that would spread less than 0.02 of a cell a step is left out: the
   grid blurs more than that. Water, milk and mercury fall there.
 - What is thicker than milk is always solved on the graphics card in 2D, where
@@ -203,7 +213,8 @@ Left alone for minutes, still water over mercury used to stir itself to 2 cm/s
 and stay there: a calm tank takes long steps, and the smallest ripple between
 the two beats too fast for them. A step is now at most a fifth of a radian of
 that beat, and it stays below 0.3 cm/s for the first minute and a half and
-below 0.6 after.
+below 0.6 after. In 3D that holds only while nothing goes faster than 1 m/s:
+splashing water has no such calm to lose.
 
 ### Surfaces that move
 
@@ -243,6 +254,20 @@ its `check.mjs` holds the numbers.
   Fine: two numbers a column are sent, and the graphics card does the rest.
   Sending every corner of the grid cost 2.4 and 6.9.
 
+- **Under a roof.** A graph that is solid above the water held on to what
+  splashed up against it: a solid lets no water through, away from it neither,
+  and 21% of the water hung there. Now the pressure under a roof may push and
+  not pull, so the water comes off. Only where air lies somewhere below: a ball
+  under water carries along the water it should (1.00 to 1.07 of theory), which
+  the first try at this broke and `check.mjs mass` caught.
+- **No more than fits.** Under `z = ln(x² + y²)` a scene's usual share of the
+  tank was more than the room there is above the graph, and was pressed to the
+  ceiling. The water begins in at most half of that room.
+- **In order.** Particles that lie together in the tank are kept together in
+  memory, sorted half a million at a time every fourth step (`tank/order.js`).
+  Unsorted they mixed as the water did, and a step's cost rose from 19 to 53 ms
+  within 12 minutes. This was the lag that grew with time.
+
 What four steps, a sixtieth of a second, cost an RTX 5080 (505,000 and
 1,765,000 particles, the tank half full):
 
@@ -267,32 +292,36 @@ by that much and thickness by its square, and the same cells solve it.
 Five rounds in the browser on an RTX 5080, each worse than the last. Late is a
 frame that took more than 25 ms, in some 8 s; speed is that of real time.
 
-| Scene                                                            | Was                        | Is                    |
-| ---------------------------------------------------------------- | -------------------------- | --------------------- |
-| 2D: osmium at 25 times water's weight on "feathers"              | crashed                    | speed 1               |
-| 2D: a block closing on the water                                 | speed 0.21                 | 1                     |
-| 2D: ten rings of solids and honey on Jupiter                     | speed 0.14                 | 0.5                   |
-| 3D: six spheres rising and falling                               | 41 a second                | 60                    |
-| 3D: a cut sheet and a cylinder, moving                           | 8 late                     | none                  |
-| 3D: a scene begun anew, Normal and Fine                          | stood 0.3 and 0.9 s        | none late             |
-| 3D: three liquids at Fine                                        | 15 to 44 late              | none late, speed 0.1  |
-| 3D: surfaces typed over one another                              | water at 69,000 m/s        | 14 at most            |
-| 3D: gravity changed while a second liquid pours                  | stopped                    | runs                  |
-| 3D: a torus with a restriction, moving                           | 5.8 ms of the page a frame | 1.0                   |
-| 3D: `x ≤ a`, which Desmos draws as part of the plane             | stopped                    | runs                  |
-| 2D: 40 moving solids, 7 liquids, zooming, gravity changing, Fine |                            | none late, speed 0.25 |
-| 3D: 8 moving solids, 7 liquids, gravity changing, Fine           |                            | none late, speed 0.07 |
-| 2D: circles on a playing slider while the graph is zoomed        | holes 51 px off the circle | 0.7 px                |
+| Scene                                                            | Was                        | Is                   |
+| ---------------------------------------------------------------- | -------------------------- | -------------------- |
+| 2D: osmium at 25 times water's weight on "feathers"              | crashed                    | speed 1              |
+| 2D: a block closing on the water                                 | speed 0.21                 | 1                    |
+| 2D: ten rings of solids and honey on Jupiter                     | speed 0.14                 | 0.5                  |
+| 3D: six spheres rising and falling                               | 41 a second                | 60                   |
+| 3D: a cut sheet and a cylinder, moving                           | 8 late                     | none                 |
+| 3D: a scene begun anew, Normal and Fine                          | stood 0.3 and 0.9 s        | none late            |
+| 3D: three liquids at Fine                                        | 15 to 44 late              | none late, speed 0.1 |
+| 3D: surfaces typed over one another                              | water at 69,000 m/s        | 14 at most           |
+| 3D: gravity changed while a second liquid pours                  | stopped                    | runs                 |
+| 3D: a torus with a restriction, moving                           | 5.8 ms of the page a frame | 1.0                  |
+| 3D: `x ≤ a`, which Desmos draws as part of the plane             | stopped                    | runs                 |
+| 2D: 40 moving solids, 7 liquids, zooming, gravity changing, Fine | speed 0.16                 | 0.16 to 0.26         |
+| 3D: 8 moving solids, 7 liquids, gravity changing, Fine           | speed 0.07                 | 0.15                 |
+| 3D: everything at once, Normal                                   | speed 0.39                 | 0.5                  |
+| 3D: 40 spheres, two liquids, Normal                              | speed 0.3                  | 0.5                  |
+| 2D: circles on a playing slider while the graph is zoomed        | holes 51 px off the circle | 0.2 px               |
+| 2D: the same, the value set by a program                         | 7 px                       | 0.2 px               |
+| 2D: 20 circles among 40 solids, seven liquids, typical and 95%   | 4.2 and 22 px              | 0.4 and 1.6 px       |
 
-That last one no number of frames showed, only a film: the shapes went to the
-water once the view lay still, and Desmos drew on meanwhile. Two gaps are left. A
-value changed by something other than a slider while the view moves is 7 px off,
-and the fastest of 40 solids in seven liquids at a quarter speed 2 to 5.
+The circles under a zoom no number of frames showed, only a film: the shapes went
+to the water once the view lay still, and Desmos drew on meanwhile.
 
 What gives where a scene is too much is speed: slow motion, never a late frame.
 The page itself held up for 40 ms by something else costs that one frame and
-none after it. One frame in 8 s is late with `ln(x² + y²) sin(5z + a) = 1` and two
-more like it, and is late without any water too.
+none after it. With `ln(x² + y²) sin(5z + a) = 1` and two more like it a frame in
+some 6 s is late: five in three runs without any water, three in three with it.
+The page has nothing to do at those moments, so nothing here can mend it. Desmos
+alone, with an empty graph, loses one in 1,400.
 
 ## How long it holds
 

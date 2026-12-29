@@ -42,6 +42,16 @@ export const WALL_STEP = 0.5;
 /** And a filled shape at least twice as thick, which nothing passes through. */
 const FILL_STEP = 1;
 
+/** Eight by eight places about a corner, and what each counts. */
+const TENT_X = Float64Array.from({ length: 64 }, (_, k) => ((k & 7) - 3.5) / 4);
+const TENT_Y = Float64Array.from(
+  { length: 64 },
+  (_, k) => ((k >> 3) - 3.5) / 4
+);
+const TENT = TENT_X.map(
+  (x, k) => (1 - Math.abs(x)) * (1 - Math.abs(TENT_Y[k]))
+);
+
 export class Solids {
   constructor(fNumX, fNumY, h) {
     this.nx = fNumX;
@@ -142,10 +152,14 @@ export class Solids {
         ? undefined
         : Morph.between(begun, shapes, Math.max(2 * apart, 2 * h));
     this.still = undefined;
+    /** What goes and what comes, where that is not all: by distance alone. */
+    this.odd = undefined;
     if (this.morph) {
       const { still } = this.morph;
       if (still.fills.length + still.walls.length > 0)
         this.still = rasterize({ ...still, seen: shapes.seen }, this);
+      const { leaves, comes } = this.morph;
+      if (comes) this.odd = [leaves, comes].map((s) => rasterize(s, this));
     }
     this.gone = 0;
   }
@@ -161,10 +175,16 @@ export class Solids {
     const order = (kind, moved) => {
       let m = 0;
       return shapes[kind].map((b) =>
-        still[kind].includes(b) ? b : moved[m++]
+        still[kind].includes(b) || morph.comes?.[kind].includes(b)
+          ? b
+          : moved[m++]
       );
     };
-    return { fills: order("fills", fills), walls: order("walls", walls) };
+    return {
+      fills: order("fills", fills),
+      walls: order("walls", walls),
+      names: shapes.names,
+    };
   }
 
   /** Seconds until they are there. */
@@ -253,20 +273,40 @@ export class Solids {
       // Half way between two places a thin wall is in neither: what the two
       // leave of it there is made up for.
       thin = Math.min(gone, 1 - gone) * far.wall;
-    for (let c = 0; c < shape.length; c++) {
-      const fill = a.fill[c] + mix * (b.fill[c] - a.fill[c]);
-      const wall = a.wall[c] + mix * (b.wall[c] - a.wall[c]) - thin;
-      now.fill[c] = fill;
-      now.wall[c] = wall;
-      const d = Math.min(fill, wall);
+    const [fillA, wallA, fillB, wallB] = [a.fill, a.wall, b.fill, b.wall];
+    const [fills, walls, fill0, wall0] = [
+      now.fill,
+      now.wall,
+      from.fill,
+      from.wall,
+    ];
+    const { length } = shape;
+    const morphs = this.morph !== undefined;
+    for (let c = 0; c < length; c++) {
+      const fill = fillA[c] + mix * (fillB[c] - fillA[c]);
+      const wall = wallA[c] + mix * (wallB[c] - wallA[c]) - thin;
+      fills[c] = fill;
+      walls[c] = wall;
+      const d = fill < wall ? fill : wall;
       // What was not there before did not come from anywhere: it has no speed.
-      const came = this.morph || from.fill[c] < near || from.wall[c] < near;
+      const came =
+        fill0[c] < near || wall0[c] < near || (morphs && !this.isOdd(c, d));
       speed[c] = came ? (shape[c] - d) / dt : 0;
       shape[c] = d;
       if (d < least) least = d;
     }
     this.hasShape = least < 0;
     this.drawn++;
+  }
+
+  /** Whether what is nearest here is only just coming, or going. */
+  isOdd(c, d) {
+    const { odd, gone } = this;
+    if (!odd) return false;
+    const [a, b] = odd;
+    const fill = a.fill[c] + gone * (b.fill[c] - a.fill[c]);
+    const wall = a.wall[c] + gone * (b.wall[c] - a.wall[c]);
+    return Math.min(fill, wall) <= d + 0.1 * this.h;
   }
 
   /**
@@ -276,17 +316,23 @@ export class Solids {
    * to either side. Drawn at every step it was most of what a step cost.
    */
   between(way) {
-    const { from, to, gone, morph, still, h } = this;
+    const { from, to, gone, morph, still, odd, h } = this;
     const count = Math.ceil(way / h - 1e-6);
     const at = (k) => {
       if (k === 0) return from;
       if (k >= count) return to;
       const seen = this.shapes.seen;
-      const drawn = rasterize({ ...morph.at(k / count), seen }, this);
+      const drawn = rasterize({ ...morph.at(k / count), seen }, this, 1);
       if (still)
         for (let c = 0; c < drawn.fill.length; c++) {
           drawn.fill[c] = Math.min(drawn.fill[c], still.fill[c]);
           drawn.wall[c] = Math.min(drawn.wall[c], still.wall[c]);
+        }
+      if (odd)
+        for (const kind of ["fill", "wall"]) {
+          const [d, a, b] = [drawn[kind], odd[0][kind], odd[1][kind]];
+          for (let c = 0; c < d.length; c++)
+            d[c] = Math.min(d[c], a[c] + (k / count) * (b[c] - a[c]));
         }
       return drawn;
     };
@@ -314,14 +360,14 @@ export class Solids {
         if (speed[c] !== 0) {
           const a = shape[i < nx - 1 ? c + ny : c] - shape[i > 0 ? c - ny : c];
           const b = shape[j < ny - 1 ? c + 1 : c] - shape[j > 0 ? c - 1 : c];
-          const l = Math.hypot(a, b);
+          const l = Math.sqrt(a * a + b * b);
           if (l > 0) {
             vx[c] = (speed[c] * a) / l;
             vy[c] = (speed[c] * b) / l;
           }
         }
         if (!disc.active) continue;
-        const e = h * Math.hypot(i - cx, j - cy) - disc.r;
+        const e = h * Math.sqrt((i - cx) ** 2 + (j - cy) ** 2) - disc.r;
         if (e >= d[c]) continue;
         d[c] = Math.max(e, -FAR * h);
         vx[c] = disc.vx;
@@ -333,6 +379,7 @@ export class Solids {
     const { nx, ny, d, vx, vy, wu, wv, su, sv, open } = this;
     this.walls();
     const { h } = this;
+    const reach = 1.5 * h;
     for (let i = 1; i < nx - 1; i++)
       for (let j = 1; j < ny - 1; j++) {
         const c = i * ny + j;
@@ -341,6 +388,8 @@ export class Solids {
         const b = d[c + ny];
         const e = d[c + 1];
         const f = d[c + ny + 1];
+        // Most of the tank: open, as walls() has left it.
+        if (a > reach && b > reach && e > reach && f > reach) continue;
         if (i > 1) {
           wu[c] = share(a, e);
           su[c] = 0.5 * (vx[c] + vx[c + 1]);
@@ -351,16 +400,17 @@ export class Solids {
         }
         // foldDensity's share: the tent reaches half a cell past the cell.
         const mid = 0.25 * (a + b + e + f);
-        if (mid > 1.5 * h) continue;
+        if (mid > reach) continue;
+        // As far in as this, all of it is.
+        if (a < -reach && b < -reach && e < -reach && f < -reach) {
+          open[c] = 0.3;
+          continue;
+        }
         const gx = 0.5 * (b + f - a - e);
         const gy = 0.5 * (e + f - a - b);
         let part = 0;
-        for (let k = 0; k < 64; k++) {
-          const x = ((k & 7) - 3.5) / 4;
-          const y = ((k >> 3) - 3.5) / 4;
-          if (mid + x * gx + y * gy > 0)
-            part += (1 - Math.abs(x)) * (1 - Math.abs(y));
-        }
+        for (let k = 0; k < 64; k++)
+          if (mid + TENT_X[k] * gx + TENT_Y[k] * gy > 0) part += TENT[k];
         open[c] = Math.max(part / 16, 0.3);
       }
   }
@@ -411,9 +461,13 @@ function share(a, b) {
  */
 function furthest(a, b, near) {
   let most = 0;
-  for (let c = 0; c < a.length; c++) {
-    if (Math.abs(a[c]) > near && Math.abs(b[c]) > near) continue;
-    most = Math.max(most, Math.abs(a[c] - b[c]));
+  const { length } = a;
+  for (let c = 0; c < length; c++) {
+    const [x, y] = [a[c], b[c]];
+    const off = x > y ? x - y : y - x;
+    if (off <= most) continue;
+    if ((x > near || x < -near) && (y > near || y < -near)) continue;
+    most = off;
   }
   return most;
 }
@@ -421,17 +475,25 @@ function furthest(a, b, near) {
 /**
  * Signed distance on the corners of the grid from filled outlines, and from
  * curves, which stand as thin walls. Metres. What lies outside `seen`, the
- * part of the paper that the graph was sampled for, stays as it was.
+ * part of the paper that the graph was sampled for, stays as it was. One round
+ * is right to a few hundredths of a cell for two cells about an edge, which is
+ * all that a place passed through on the way is asked for.
  */
-export function rasterize({ fills, walls, seen }, grid) {
+export function rasterize(
+  { fills: fine, walls: thin, seen },
+  grid,
+  rounds = 2
+) {
   const { nx, ny, h } = grid;
+  const fills = fine.map((p) => coarser(p, h));
+  const walls = thin.map((p) => coarser(p, h));
   const far = FAR * h;
   const empty = () => new Float32Array(nx * ny).fill(far);
   let fill;
   let wall;
   if (fills.length > 0) {
     const inside = new Inside(fills, grid);
-    fill = distances(pieces(fills, true, grid, inside), grid);
+    fill = distances(pieces(fills, true, grid, inside), grid, rounds);
     for (let i = 0; i < nx; i++)
       for (let j = 0; j < ny; j++) {
         const c = i * ny + j;
@@ -440,7 +502,7 @@ export function rasterize({ fills, walls, seen }, grid) {
       }
   } else fill = empty();
   if (walls.length > 0) {
-    wall = distances(pieces(walls, false, grid), grid);
+    wall = distances(pieces(walls, false, grid), grid, rounds);
     for (let c = 0; c < wall.length; c++)
       wall[c] = Math.min(far, wall[c] - HALF_WALL * h);
   } else wall = empty();
@@ -456,6 +518,52 @@ export function rasterize({ fills, walls, seen }, grid) {
         wall[c] = grid.to.wall[c];
       }
   return { fill, wall };
+}
+
+/**
+ * An outline in as few points as the grid can tell apart. Desmos has some seven
+ * to a cell, and each costs as much as a long piece. Points go that lie within
+ * a two hundred and fiftieth of a cell of the way past them, in pieces up to two cells.
+ */
+export function coarser(p, h) {
+  const count = p.length >> 1;
+  const out = [];
+  const longest = (2 * h) ** 2;
+  const most = 0.004 * h;
+  let x = NaN;
+  let y = NaN;
+  // The two ways out of the last point kept between which all since then are
+  // passed near enough.
+  let [lx, ly, rx, ry] = [0, 0, 0, 0];
+  let open = true;
+  for (let k = 0; k < count; k++) {
+    const [px, py] = [p[2 * k], p[2 * k + 1]];
+    if (k + 1 < count) {
+      // NaN, on either side, compares as false, and the point stays.
+      const vx = px - x;
+      const vy = py - y;
+      const ex = p[2 * k + 2] - x;
+      const ey = p[2 * k + 3] - y;
+      const l = ex * ex + ey * ey;
+      const on = ex * vx + ey * vy;
+      if (l < longest && on >= 0 && on <= l) {
+        const long = Math.sqrt(vx * vx + vy * vy);
+        if (long > most) {
+          const [nx, ny] = [(-vy * most) / long, (vx * most) / long];
+          const [ax, ay, bx, by] = [vx + nx, vy + ny, vx - nx, vy - ny];
+          if (open || ax * ly - ay * lx > 0) [lx, ly] = [ax, ay];
+          if (open || bx * ry - by * rx < 0) [rx, ry] = [bx, by];
+          open = false;
+        }
+        if (open || (ex * ly - ey * lx >= 0 && ex * ry - ey * rx <= 0))
+          continue;
+      }
+    }
+    out.push(px, py);
+    [x, y] = [px, py];
+    open = true;
+  }
+  return out;
 }
 
 /** Where each outline of several in one list ends: NaN parts them. */
@@ -614,7 +722,7 @@ function pieces(lines, closed, { nx, ny, h }, inside) {
  * which piece is nearest handed from corner to corner (Danielsson 1980), as
  * far as FAR. In cells while it works.
  */
-function distances(pieces, { nx, ny, h }) {
+function distances(pieces, { nx, ny, h }, rounds) {
   const p = pieces.map((x) => x / h);
   const limit = (FAR + 1) ** 2;
   const best = new Float32Array(nx * ny).fill(limit);
@@ -703,7 +811,7 @@ function distances(pieces, { nx, ny, h }) {
       from(nx - 1, j, nx - 2, b);
     }
   };
-  for (let round = 0; round < 2 && count > 0; round++) {
+  for (let round = 0; round < rounds && count > 0; round++) {
     sweep(1);
     sweep(-1);
     rim();

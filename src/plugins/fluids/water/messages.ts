@@ -7,6 +7,8 @@ export interface Shapes {
   fills: Float32Array[];
   /** Curves, which stand as thin walls. */
   walls: Float32Array[];
+  /** What each is, by which it is found again among the next. */
+  names?: { fills: string[]; walls: string[] };
   /** Counts the shapes sent. */
   number?: number;
   /** When they are to be there, seconds of water. */
